@@ -399,9 +399,10 @@ describe('消息菜单及触屏操作', () => {
         await act(async () => root.render(createElement(ChatPane, props)));
         const repeat = host.querySelector('.weq-message-repeat');
         expect(repeat).not.toBeNull();
-        expect(repeat?.parentElement?.classList.contains('weq-repeat-content')).toBe(true);
-        expect(repeat?.parentElement?.querySelector('.message-content')).not.toBeNull();
-        expect(repeat?.parentElement?.querySelector('.weq-message-heading')).toBeNull();
+        expect(repeat?.parentElement?.classList.contains('weq-message-side')).toBe(true);
+        const repeatWrap = repeat?.closest('.weq-repeat-content');
+        expect(repeatWrap?.querySelector('.message-content')).not.toBeNull();
+        expect(repeatWrap?.querySelector('.weq-message-heading')).toBeNull();
         await openMenu();
         expect(menuButton()?.disabled).toBe(false);
         await act(async () => menuButton()!.click());

@@ -112,6 +112,12 @@ export class DeletedMsgStore {
     });
   }
 
+  listHiddenNativeIds() {
+    return Object.entries(this.store.data)
+      .filter(([, record]) => record.hidden && record.source !== 'sent-cache')
+      .map(([id]) => id);
+  }
+
   listHiddenIds(kind: 'c2c' | 'group', conv: string): string[] {
     return this.listIds(kind, conv).filter((id) =>
       id.startsWith('roaming:')

@@ -131,3 +131,50 @@ it('等值刷新继续阻止迟到首次补全，拒绝旧结果不重建 Map', 
   expect(f.get().profileByUid).toBe(first);
   expect(f.host.textContent).toBe('当前备注');
 });
+
+it('在途资料查询合并后续面板需求，每批不超过 200 人，跳过已刷新的排队项', async () => {
+  let finish!: (profiles: Profile[]) => void;
+  mock.query
+    .mockReset()
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    )
+    .mockResolvedValue([]);
+  const f = fixture([]);
+  const ids = Array.from({ length: 201 }, (_, i) => 'u_' + i);
+  act(() => {
+    f.get().resolveProfiles(['u_first']);
+    f.get().resolveProfiles(['u_first', 'u_a', ...ids.slice(0, 100)]);
+    f.get().resolveProfiles(ids.slice(50));
+  });
+  expect(mock.query).toHaveBeenCalledOnce();
+  await act(async () =>
+    f.get().refreshProfiles(['u_a'], undefined, async () => [{ uid: 'u_a', remark: '新备注' }]),
+  );
+  await act(async () => finish([]));
+  expect(mock.query).toHaveBeenCalledTimes(3);
+  expect(mock.query).toHaveBeenNthCalledWith(2, { uids: ids.slice(0, 200) });
+  expect(mock.query).toHaveBeenNthCalledWith(3, { uids: ids.slice(200) });
+  expect(f.host.textContent).toBe('新备注');
+});
+
+it('切号卸载后不再发送旧账号排队的资料请求', async () => {
+  let finish!: (profiles: Profile[]) => void;
+  mock.query.mockReset().mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  const f = fixture([]);
+  act(() => {
+    f.get().resolveProfiles(['u_first']);
+    f.get().resolveProfiles(['u_next']);
+  });
+  cleanups.pop()!();
+  await act(async () => finish([]));
+  expect(mock.query).toHaveBeenCalledOnce();
+});

@@ -1,6 +1,7 @@
 import { useContext, type ReactElement } from 'react';
 import { X } from 'lucide-react';
 import { GroupFeatureSurface, type GroupFeaturePresentation } from './GroupFeatureSurface';
+import { GROUP_FEATURE_FRAMES } from './groupDialogFrames.shared';
 import { GroupNoticeActions } from './qq-actions/GroupNoticeActions';
 import { withQQAccountScope } from './qq-actions/shared.shared';
 import {
@@ -61,26 +62,26 @@ function GroupAnnouncementsBody({
           embedded={embedded}
           presentation={presentation}
           anchor={anchor}
-          title="群公告"
-          className="modal-scrim group-announcements-scrim"
+          title={GROUP_FEATURE_FRAMES.announcements.title}
+          className={GROUP_FEATURE_FRAMES.announcements.layerClass(presentation)}
           onClose={closing.requestClose}
         >
           <section
-            className="group-announcements-dialog"
-            role="region"
-            aria-label={`${groupName}的群公告`}
+            className={GROUP_FEATURE_FRAMES.announcements.frameClass}
+            role={GROUP_FEATURE_FRAMES.announcements.role(embedded)}
+            aria-label={GROUP_FEATURE_FRAMES.announcements.ariaLabel(groupName)}
             onMouseDown={(event) => event.stopPropagation()}
           >
             <header>
               <div>
-                <strong>群公告</strong>
+                <strong>{GROUP_FEATURE_FRAMES.announcements.title}</strong>
                 <span>{groupName}</span>
               </div>
               <button
                 className="icon-button"
                 type="button"
-                title="关闭"
-                aria-label="关闭群公告"
+                title={GROUP_FEATURE_FRAMES.announcements.closeTitle}
+                aria-label={GROUP_FEATURE_FRAMES.announcements.closeLabel}
                 onClick={closing.requestClose}
               >
                 <X size={18} />

@@ -1204,6 +1204,7 @@ export function VoicePanel({
   onUseTranscriptDraft,
   onExitVoiceMode,
   onSendAiVoice,
+  onRecordBodyVisibleChange,
 }: {
   conversationId: string;
   conversationLabel: string;
@@ -1222,9 +1223,16 @@ export function VoicePanel({
   onUseTranscriptDraft: () => void;
   onExitVoiceMode: () => void;
   onSendAiVoice: (draft: AiVoiceDraft) => void;
+  /** 仅录音标签页会挂载 .voice-panel-body，通知外层 .chat-pane 切换高度类名。 */
+  onRecordBodyVisibleChange?: (visible: boolean) => void;
 }) {
   const [preferredTab, setTab] = usePreferenceState('voicePanelTab');
   const tab = preferredTab === 'ai' && !groupId ? 'record' : preferredTab;
+  const recordBodyVisible = tab === 'record';
+  useLayoutEffect(() => {
+    onRecordBodyVisibleChange?.(recordBodyVisible);
+    return () => onRecordBodyVisibleChange?.(false);
+  }, [recordBodyVisible, onRecordBodyVisibleChange]);
   const tabActive = useTabActive();
   const { recorder, owner, input, start, loadAudio, registerInline } =
     useContext(VoiceCaptureContext)!;

@@ -1,12 +1,20 @@
 import { createElement } from 'react';
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import type { MessageMetaDisplayMode } from '@weq/service/client-preferences';
 import { MessageProvenance } from '../src/renderer/src/components/MessageProvenance';
 import {
   ShowMessageDateContext,
+  ShowMessageDeviceContext,
+  ShowMessageRoamingContext,
   ShowMessageSeqContext,
   ShowMessageTimeContext,
+  chooseSideMetaLayout,
+  messageLocatorText,
 } from '../src/renderer/src/components/MessageProvenance.shared';
+import type { Conversation } from '../src/renderer/src/im-template/template/types';
 import {
   beijingDay,
   daySeconds,
@@ -17,12 +25,18 @@ import { visibleListRange } from '../src/renderer/src/components/WindowedList.sh
 import { WindowedList } from '../src/renderer/src/components/WindowedList';
 
 function metadata(
-  seq: boolean,
-  time: boolean,
+  seq: MessageMetaDisplayMode,
+  time: MessageMetaDisplayMode,
   system = false,
-  date = false,
+  date: MessageMetaDisplayMode = 'off',
   createdAt: string | undefined = '2026-10-16T17:02:03Z',
   alwaysShowTime = false,
+  roaming: MessageMetaDisplayMode = 'off',
+  device: MessageMetaDisplayMode = 'off',
+  extra: {
+    source?: 'roaming';
+    deviceSource?: import('../src/shared/message_device_source').MessageDeviceSourceWire;
+  } = {},
 ) {
   return renderToStaticMarkup(
     createElement(
@@ -34,11 +48,20 @@ function metadata(
         createElement(
           ShowMessageDateContext.Provider,
           { value: date },
-          createElement(MessageProvenance, {
-            system,
-            alwaysShowTime,
-            message: { msgSeq: '42', createdAt },
-          }),
+          createElement(
+            ShowMessageRoamingContext.Provider,
+            { value: roaming },
+            createElement(
+              ShowMessageDeviceContext.Provider,
+              { value: device },
+              createElement(MessageProvenance, {
+                system,
+                placement: alwaysShowTime ? 'heading' : 'side',
+                alwaysShowTime,
+                message: { msgSeq: '42', createdAt, ...extra },
+              }),
+            ),
+          ),
         ),
       ),
     ),
@@ -46,40 +69,443 @@ function metadata(
 }
 
 describe('消息元信息', () => {
-  it('序号与精确到秒的时间分别设置，系统灰条不显示序号', () => {
-    expect(metadata(false, false)).toBe('');
+  it('序号与精确到秒的时间支持三态，系统灰条不显示序号', () => {
+    expect(metadata('off', 'off')).toBe('');
     const seq = document.createElement('div');
-    seq.innerHTML = metadata(true, false);
+    seq.innerHTML = metadata('always', 'off');
     expect(seq.textContent).toBe('seq 42');
+    expect(seq.querySelector('.weq-message-seq button.weq-message-seq-copy')?.textContent).toBe(
+      'seq 42',
+    );
     expect(seq.querySelector('.weq-message-seq .weq-number')?.textContent).toBe('42');
-    expect(metadata(true, false)).not.toContain('<time');
-    expect(metadata(false, true)).toContain('01:02:03');
-    expect(metadata(false, true)).not.toContain('seq 42');
-    expect(metadata(true, true, true)).toBe('');
-    expect(metadata(true, true, true)).not.toContain('seq 42');
-  });
-  it('日期独立开关，按北京时间以 yyyy-mm-dd 显示并可与时间组合', () => {
-    expect(metadata(false, false, false, true)).toContain('>2026-10-17</time>');
-    expect(metadata(false, true, false, true)).toContain('>2026-10-17 01:02:03</time>');
-    expect(metadata(true, true, true, true)).toBe('');
-    expect(metadata(true, true, true, true)).not.toContain('seq 42');
-    expect(metadata(false, false, false, true, '2026-01-02T03:04:05Z')).toContain(
-      '>2026-01-02</time>',
-    );
-    expect(metadata(false, false, false, true, '2026-10-16T15:59:59Z')).toContain(
-      '>2026-10-16</time>',
-    );
-    expect(metadata(false, true, false, true, 'invalid')).toBe('');
-    expect(metadata(false, true, false, true, '')).toBe('');
+    expect(metadata('always', 'off')).not.toContain('<time');
+    expect(metadata('off', 'always')).toContain('01:02:03');
+    expect(metadata('off', 'always')).not.toContain('seq 42');
+    expect(metadata('hover', 'off')).toContain('is-hover-only');
+    expect(metadata('hover', 'always')).toContain('weq-meta-hover-group');
+    expect(metadata('hover', 'always')).toContain('weq-meta-always-group');
+    expect(metadata('always', 'always', true)).toBe('');
+    expect(metadata('always', 'always', true)).not.toContain('seq 42');
   });
 
-  it('独立结果行沿用北京时间格式并保留序号显示规则', () => {
-    expect(metadata(false, false, false, false, undefined, true)).toContain('>01:02:03</time>');
-    expect(metadata(true, false, true, true, undefined, true)).toContain(
+  it('日期独立三态，按北京时间以 yyyy-mm-dd 显示并可与时间组合', () => {
+    expect(metadata('off', 'off', false, 'always')).toContain('>2026-10-17</time>');
+    expect(metadata('off', 'always', false, 'always')).toContain('>2026-10-17 01:02:03</time>');
+    expect(metadata('always', 'always', true, 'always')).toBe('');
+    expect(metadata('off', 'off', false, 'always', '2026-01-02T03:04:05Z')).toContain(
+      '>2026-01-02</time>',
+    );
+    expect(metadata('off', 'off', false, 'always', '2026-10-16T15:59:59Z')).toContain(
+      '>2026-10-16</time>',
+    );
+    expect(metadata('off', 'always', false, 'always', 'invalid')).toBe('');
+    expect(metadata('off', 'always', false, 'always', '')).toBe('');
+  });
+
+  it('独立结果行强制显示北京时间且漫游与设备来源跟随设置，picker 保持关闭', () => {
+    const html = metadata('always', 'off', false, 'off', undefined, true, 'always', 'always', {
+      source: 'roaming',
+      deviceSource: { fromAppId: 1001, fromInstId: 537391628 },
+    });
+    const box = document.createElement('div');
+    box.innerHTML = html;
+    expect(box.textContent).toContain('seq 42');
+    expect(html).toContain('>01:02:03</time>');
+    expect(html).toContain('漫游');
+    expect(html).toContain('weq-message-device-icon');
+    const pickerHtml = renderToStaticMarkup(
+      createElement(
+        ShowMessageSeqContext.Provider,
+        { value: 'always' },
+        createElement(
+          ShowMessageRoamingContext.Provider,
+          { value: 'always' },
+          createElement(
+            ShowMessageDeviceContext.Provider,
+            { value: 'always' },
+            createElement(MessageProvenance, {
+              placement: 'heading',
+              surface: 'picker',
+              alwaysShowDate: true,
+              alwaysShowTime: true,
+              message: {
+                msgSeq: '42',
+                createdAt: '2026-10-16T17:02:03Z',
+                source: 'roaming',
+                deviceSource: { fromAppId: 1001, fromInstId: 537391628 },
+              },
+            }),
+          ),
+        ),
+      ),
+    );
+    expect(pickerHtml).toContain('>2026-10-17 01:02:03</time>');
+    expect(pickerHtml).not.toContain('seq 42');
+    expect(pickerHtml).not.toContain('漫游');
+    expect(pickerHtml).not.toContain('weq-message-device-icon');
+    expect(metadata('always', 'off', true, 'always', undefined, true)).toContain(
       '>2026-10-17 01:02:03</time>',
     );
-    expect(metadata(true, false, true, true, undefined, true)).not.toContain('seq 42');
-    expect(metadata(false, false, false, false, '', true)).toBe('');
+    expect(metadata('always', 'off', true, 'always', undefined, true)).not.toContain('seq 42');
+    expect(metadata('off', 'off', false, 'off', '', true)).toBe('');
+  });
+
+  it('主聊天流设备来源仅展示图标且无可见文字（含未知占位、离线回落与机器人留空）', () => {
+    const recognized = metadata('off', 'off', false, 'off', undefined, false, 'off', 'always', {
+      deviceSource: { fromAppId: 1001, fromInstId: 537391628 },
+    });
+    const box = document.createElement('div');
+    box.innerHTML = recognized;
+    expect(box.querySelector('.weq-message-device-icon')?.getAttribute('aria-label')).toContain(
+      'Windows QQ',
+    );
+    expect(box.textContent).toBe('');
+
+    box.innerHTML = metadata('off', 'off', false, 'off', undefined, false, 'off', 'always', {
+      deviceSource: { sequenceHint: { platform: 'desktop' } },
+    });
+    expect(box.querySelector('.weq-message-device-icon')?.getAttribute('title')).toBe(
+      '桌面端（推测）',
+    );
+    expect(box.textContent).toBe('');
+    expect(box.querySelector('.weq-message-device-icon[data-inferred]')).not.toBeNull();
+    const unknown = metadata('off', 'off', false, 'off', undefined, false, 'off', 'always', {
+      deviceSource: { fromAppId: 1001, fromInstId: 537405695 },
+    });
+    box.innerHTML = unknown;
+    expect(box.querySelector('.weq-message-device-icon')?.getAttribute('aria-label')).toBe(
+      '未知端 537405695',
+    );
+    expect(box.textContent).toBe('');
+
+    const fallback = metadata('off', 'off', false, 'off', undefined, false, 'off', 'always', {
+      offlineDeviceCluster: 'ios-ipad',
+    });
+    box.innerHTML = fallback;
+    expect(box.querySelector('.weq-message-device-icon')?.getAttribute('aria-label')).toBe(
+      'iOS / iPad',
+    );
+    expect(box.querySelector('.weq-message-device-icon[data-inferred="weak"]')).not.toBeNull();
+    expect(box.textContent).toBe('');
+
+    const ipad = metadata('off', 'off', false, 'off', undefined, false, 'off', 'always', {
+      deviceSource: { fromAppId: 1001, fromInstId: 537397083 },
+    });
+    box.innerHTML = ipad;
+    expect(
+      box.querySelector('.weq-message-device-icon.is-pad')?.getAttribute('aria-label'),
+    ).toContain('iPad QQ');
+    expect(box.querySelector('.weq-message-device-icon[data-inferred]')).toBeNull();
+
+    const androidPad = metadata('off', 'off', false, 'off', undefined, false, 'off', 'always', {
+      deviceSource: { fromAppId: 1001, fromInstId: 537407186 },
+    });
+    box.innerHTML = androidPad;
+    expect(
+      box.querySelector('.weq-message-device-icon.is-pad')?.getAttribute('aria-label'),
+    ).toContain('Android 平板 QQ');
+    expect(box.querySelector('.weq-message-device-icon[data-inferred]')).toBeNull();
+
+    const bot = metadata('off', 'off', false, 'off', undefined, false, 'off', 'always', {
+      deviceSource: { fromAppId: 3091 },
+    });
+    expect(bot).toBe('');
+  });
+
+  it('主聊天流设备来源图标传入回调时可点击并阻止冒泡', () => {
+    const reactEnv = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    const previousActEnv = reactEnv.IS_REACT_ACT_ENVIRONMENT;
+    reactEnv.IS_REACT_ACT_ENVIRONMENT = true;
+    const onOpenDeviceDetails = vi.fn();
+    const onParentClick = vi.fn();
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    try {
+      act(() => {
+        root.render(
+          createElement(
+            'div',
+            { onClick: onParentClick },
+            createElement(
+              ShowMessageDeviceContext.Provider,
+              { value: 'always' },
+              createElement(MessageProvenance, {
+                placement: 'side',
+                message: { deviceSource: { fromAppId: 1001, fromInstId: 537391628 } },
+                onOpenDeviceDetails,
+              }),
+            ),
+          ),
+        );
+      });
+      const iconButton = host.querySelector<HTMLButtonElement>('button.weq-message-device-icon');
+      expect(iconButton).not.toBeNull();
+      expect(iconButton?.getAttribute('aria-label')).toContain('Windows QQ');
+      act(() => iconButton?.click());
+      expect(onOpenDeviceDetails).toHaveBeenCalledOnce();
+      expect(onParentClick).not.toHaveBeenCalled();
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+      reactEnv.IS_REACT_ACT_ENVIRONMENT = previousActEnv;
+    }
+  });
+
+  it('seq 点击复制单行定位串，界面文案保持 seq <序号>', async () => {
+    const groupConv = {
+      type: 'group',
+      id: 'group:123456789',
+      title: '测试群',
+      avatarUrl: null,
+      otherUser: null,
+      group: {
+        id: 'g1',
+        name: '测试群',
+        identityLabel: '群号',
+        identityValue: '123456789',
+        avatarUrl: null,
+        announcement: null,
+        memberCount: 1,
+        role: 'member',
+      },
+      members: [],
+      updatedAt: '',
+      lastMessage: null,
+    } satisfies Conversation;
+    const directConv = (id: string, identityValue: string, extra?: Partial<Conversation>) =>
+      ({
+        type: 'direct',
+        id,
+        title: '好友',
+        avatarUrl: null,
+        otherUser: {
+          id: id.replace(/^service:/, ''),
+          identityLabel: 'QQ',
+          identityValue,
+          username: 'peer',
+          displayName: '好友',
+          avatarUrl: null,
+        },
+        group: null,
+        members: [],
+        updatedAt: '',
+        lastMessage: null,
+        ...extra,
+      }) as Conversation;
+
+    expect(
+      messageLocatorText(
+        '42',
+        { id: '7669105866341663773', msgId: '7669105866341663773' },
+        groupConv,
+      ),
+    ).toBe('group:123456789 seq:42 msgId:7669105866341663773');
+    expect(messageLocatorText('42', { id: 'opt:temp', msgId: undefined }, groupConv)).toBe(
+      'group:123456789 seq:42',
+    );
+    expect(messageLocatorText('42', { id: '0', msgId: '0' }, groupConv)).toBe(
+      'group:123456789 seq:42',
+    );
+    expect(
+      messageLocatorText(
+        '42',
+        { id: '123', msgId: '7669105866341663773' },
+        directConv('u_alice', '10001'),
+      ),
+    ).toBe('c2c:u_alice(10001) seq:42 msgId:7669105866341663773');
+    expect(messageLocatorText('42', { id: '123' }, directConv('u_alice', 'u_alice'))).toBe(
+      'c2c:u_alice seq:42 msgId:123',
+    );
+    expect(messageLocatorText('42', { id: '123' }, directConv('10001', '10001'))).toBe(
+      'c2c:10001 seq:42 msgId:123',
+    );
+    expect(
+      messageLocatorText(
+        '42',
+        { id: '123' },
+        directConv('service:999', '999', { directoryKind: 'service' }),
+      ),
+    ).toBe('service:999 seq:42 msgId:123');
+    expect(
+      messageLocatorText(
+        '42',
+        { id: '123' },
+        directConv('u_off', '20002', { directoryKind: 'official' }),
+      ),
+    ).toBe('official:u_off(20002) seq:42 msgId:123');
+    expect(
+      messageLocatorText(
+        '42',
+        { id: '123' },
+        directConv('guild:node_1', 'node_1', { directoryKind: 'guild' }),
+      ),
+    ).toBe('guild:node_1 seq:42 msgId:123');
+    expect(
+      messageLocatorText(
+        '42',
+        { id: '123' },
+        directConv('u_ai', 'u_ai', {
+          directoryKind: 'aiAssistant',
+          aiAssistantSessionId: 'sess_1',
+        }),
+      ),
+    ).toBe('aiAssistant:sess_1 seq:42 msgId:123');
+    expect(
+      messageLocatorText(
+        '42',
+        {
+          id: '123',
+          forwardSnapshot: { kind: 'group', conv: '123456789', carrierId: '999999' },
+        },
+        null,
+      ),
+    ).toBe('group:123456789 carrier:999999 seq:42 msgId:123');
+    expect(messageLocatorText('42', { id: '123' }, directConv('virtual:tip', '10001'))).toBe(
+      'seq 42',
+    );
+    expect(
+      messageLocatorText(
+        '42',
+        { id: '123' },
+        directConv('u_clone', '10001', { generated: { kind: 'clone', id: 'c1' } as never }),
+      ),
+    ).toBe('seq 42');
+    expect(messageLocatorText('42', { id: '123' }, undefined)).toBe('seq 42');
+
+    const reactEnv = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    const previousActEnv = reactEnv.IS_REACT_ACT_ENVIRONMENT;
+    reactEnv.IS_REACT_ACT_ENVIRONMENT = true;
+    const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => {
+        root.render(
+          createElement(
+            ShowMessageSeqContext.Provider,
+            { value: 'always' },
+            createElement(MessageProvenance, {
+              placement: 'side',
+              conversation: groupConv,
+              message: { id: '7669105866341663773', msgId: '7669105866341663773', msgSeq: '42' },
+            }),
+          ),
+        );
+      });
+      const button = host.querySelector<HTMLButtonElement>('button.weq-message-seq-copy');
+      expect(button?.textContent).toBe('seq 42');
+      expect(button?.getAttribute('title')).toBe(
+        '复制消息定位信息：group:123456789 seq:42 msgId:7669105866341663773',
+      );
+      await act(async () => button?.click());
+      expect(writeText.mock.calls).toEqual([['group:123456789 seq:42 msgId:7669105866341663773']]);
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+      writeText.mockRestore();
+      reactEnv.IS_REACT_ACT_ENVIRONMENT = previousActEnv;
+    }
+  });
+
+  it('单栏侧边元信息排布优先横排、允许不超消息高度的竖叠，否则落到下方', () => {
+    const icon = { width: 16, height: 16 };
+    const time = { width: 48, height: 14 };
+    const seq = { width: 46, height: 14 };
+    const roaming = { width: 22, height: 14 };
+
+    // 短气泡有充足宽度：单行横排
+    expect(
+      chooseSideMetaLayout({
+        availableWidth: 120,
+        messageHeight: 39,
+        items: [icon, time],
+      }),
+    ).toEqual({ mode: 'inline' });
+
+    // 中等气泡放不下横排（70px）但放得下两行竖叠（48px，32+2=34px <= 39px）
+    expect(
+      chooseSideMetaLayout({
+        availableWidth: 56,
+        messageHeight: 39,
+        items: [icon, time],
+      }),
+    ).toEqual({ mode: 'stacked', stackedWidth: 49 });
+
+    // 长气泡宽度不足以容纳最宽单项：落到下方
+    expect(
+      chooseSideMetaLayout({
+        availableWidth: 40,
+        messageHeight: 39,
+        items: [icon, time],
+      }),
+    ).toEqual({ mode: 'below' });
+
+    // 单行气泡 + 3 项需折成 3 行（48+2=50px > 39px）：不得撑高气泡，落到下方
+    expect(
+      chooseSideMetaLayout({
+        availableWidth: 60,
+        messageHeight: 39,
+        items: [icon, seq, time],
+      }),
+    ).toEqual({ mode: 'below' });
+
+    // 图片等高气泡（124px）+ 4 项竖叠仍远小于消息高度：保留在侧边
+    expect(
+      chooseSideMetaLayout({
+        availableWidth: 60,
+        messageHeight: 124,
+        items: [icon, roaming, seq, time],
+      }),
+    ).toEqual({ mode: 'stacked', stackedWidth: 49 });
+
+    // 极矮气泡（24px）放不下竖叠（34px）且宽度不足横排：落到下方
+    expect(
+      chooseSideMetaLayout({
+        availableWidth: 56,
+        messageHeight: 24,
+        items: [icon, time],
+      }),
+    ).toEqual({ mode: 'below' });
+
+    // 极矮气泡（16px）连底部 2px 留白后都会超出：即便够宽也落到下方
+    expect(
+      chooseSideMetaLayout({
+        availableWidth: 120,
+        messageHeight: 16,
+        items: [icon, time],
+      }),
+    ).toEqual({ mode: 'below' });
+
+    // 预留 +1 按钮宽度与高度：总宽足够时保持横排，不够时自动降级
+    expect(
+      chooseSideMetaLayout({
+        availableWidth: 110,
+        messageHeight: 39,
+        items: [icon, time],
+        actionWidth: 30,
+        actionHeight: 22,
+      }),
+    ).toEqual({ mode: 'inline' });
+    expect(
+      chooseSideMetaLayout({
+        availableWidth: 92,
+        messageHeight: 39,
+        items: [icon, time],
+        actionWidth: 30,
+        actionHeight: 22,
+      }),
+    ).toEqual({ mode: 'stacked', stackedWidth: 49 });
+    expect(
+      chooseSideMetaLayout({
+        availableWidth: 78,
+        messageHeight: 39,
+        items: [icon, time],
+        actionWidth: 30,
+        actionHeight: 22,
+      }),
+    ).toEqual({ mode: 'below' });
   });
 });
 

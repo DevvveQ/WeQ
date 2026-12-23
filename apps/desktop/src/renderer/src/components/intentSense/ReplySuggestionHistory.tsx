@@ -117,7 +117,7 @@ export function ReplySuggestionHistory({
 
   // 同样的文字可能属于不同轮次，只按正式栏持有的轮次 ID 去重。
   const entries = useMemo(() => {
-    const list = (history.data ?? []).filter((entry) => entry.id !== currentRoundId).toReversed();
+    const list = (history.data ?? []).filter((entry) => entry.id !== currentRoundId).reverse();
     if (archivedWhileFetching) list.push(archivedWhileFetching);
     return list;
   }, [history.data, currentRoundId, archivedWhileFetching]);

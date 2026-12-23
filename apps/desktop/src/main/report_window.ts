@@ -22,6 +22,7 @@ import { readFile } from 'node:fs/promises';
 import { resolveResource } from './resource';
 import { loadIsolatedHtml } from './html_load';
 import { windowDecorationOptions, installWindowControls } from './window_controls';
+import { floatingWindowTypeOption } from './linux_window_backend';
 
 /** 本地静态资源源码缓存（首次读盘后常驻；空串=资源缺失，裸 html 仍可看）。 */
 const assetCache = new Map<string, string>();
@@ -70,6 +71,7 @@ export async function openReportWindow(htmlPath: string): Promise<void> {
     title: '报告预览',
     autoHideMenuBar: true,
     ...windowDecorationOptions(),
+    ...floatingWindowTypeOption(),
     backgroundColor: '#ffffff',
     webPreferences: {
       sandbox: true,

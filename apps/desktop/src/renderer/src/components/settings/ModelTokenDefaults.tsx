@@ -6,20 +6,8 @@ import {
 import { trpc } from '../../trpc/client';
 import { useTabActive } from '../RetainedTabs.shared';
 import { AutoSave } from './AutoSave';
+import { parseTokenCount } from './apiServiceHelpers';
 import { QueryError, Row } from './controls';
-
-function parseTokenCount(input: string): number | undefined {
-  const match = /^(\d*)(?:\.(\d+))?(?:\s*([km])|e([+-]?\d+))?$/i.exec(input.trim());
-  if (!match) return undefined;
-  const [, whole, fraction = '', unit, exponent] = match;
-  const scale = unit ? (unit.toLowerCase() === 'm' ? 6 : 3) : Number(exponent ?? 0);
-  const rawDigits = `${whole}${fraction}`;
-  const digits = rawDigits.replace(/0+$/, '');
-  const power = scale - fraction.length + rawDigits.length - digits.length;
-  if (!digits || power < 0) return undefined;
-  const tokens = Number(`${digits}e${power}`);
-  return Number.isSafeInteger(tokens) ? tokens : undefined;
-}
 
 function formatTokenCount(value: number | null): string {
   if (value === null) return '';

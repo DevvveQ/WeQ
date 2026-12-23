@@ -1,5 +1,5 @@
 import { Languages } from 'lucide-react';
-import { useChatTimelineNavigation } from './useChatTimelineNavigation';
+import { useChatTimelineNavigation, type BottomJumpStore } from './useChatTimelineNavigation';
 import { ChatTimeline } from './chatTimeline';
 import {
   messageGroups,
@@ -11,7 +11,12 @@ import {
 } from './chatTimelineModel';
 import type { ConversationInteraction } from '../../../../shared/conversation_interaction';
 import { PICKED_BROWSER_FILE_MAX_BYTES } from '../../../../shared/browser_file_upload';
-import { accountBinding, preferenceValue, usePreferenceValues } from '../../lib/clientPreferences';
+import {
+  accountBinding,
+  changePreference,
+  preferenceValue,
+  usePreferenceValues,
+} from '../../lib/clientPreferences';
 import {
   searchSlashEmojis,
   type SlashEmojiFace,
@@ -88,7 +93,11 @@ import { QQMessageEssenceAction } from '../../components/QQMessageEssenceAction'
 import { MessageTodoAction, TypingStatus } from '../../components/qq-actions/ChatActions';
 import { MessageFavoriteEmojiAction } from '../../components/qq-actions/MessageFavoriteEmojiAction';
 import { MessageMediaRevealAction } from '../../components/MessageMediaRevealAction';
-import { messageMediaTarget, messageMediaSaveSource } from '../../lib/messageMediaTarget';
+import {
+  messageMediaTarget,
+  messageMediaSaveSource,
+  messageRawVoiceSaveSource,
+} from '../../lib/messageMediaTarget';
 import { quickReactions, reactionItems } from '../../lib/reactionItems';
 import { messageFavoriteEmojiUrl } from '../../lib/messageFavoriteEmoji';
 import { ConversationDirectoryContext } from '../../lib/conversationDirectory';
@@ -181,6 +190,7 @@ import { releaseObjectUrl } from '../../lib/objectUrl';
 import '../../styles/composer-image-preview.css';
 import '../../styles/composer-grouped-actions.css';
 import { ChatBackdrop } from '../../components/ChatBackdrop';
+import { hasChatBackdrop } from '../../components/ChatBackdrop.shared';
 import { useChatBackdrop } from '../../hooks/useDressSkin';
 import type { GroupMemberWire } from '../../../../main/ipc/serde';
 import type { GroupMemberSearchView } from '../../hooks/useGroupMemberSearch';
@@ -316,6 +326,7 @@ import { prepareReeditDraft } from './composerReedit';
 import { ComposerResizeHandle } from './composer';
 import {
   createComposerLineBreak,
+  deleteAdjacentComposerMention,
   focusComposerEnd,
   getActiveComposerMentionTrigger,
   getActiveComposerSlashTrigger,
@@ -346,6 +357,21 @@ import { useTabActive } from '../../components/RetainedTabs.shared';
 import { loadHiddenMessageIds, saveHiddenMessageIds } from './hiddenMessages';
 import { MessageRow } from './messageRow';
 import { grayTipOf, isAntiRecallInterceptTip, messageElements } from './messageRow.shared';
+import {
+  buildGrayTipFoldProjection,
+  buildLongImageItems,
+  clampCollapseGrayTipsThreshold,
+  expandFoldSelectionIds,
+  resolveFoldSelectionState,
+  type GrayTipFoldGroup,
+} from './grayTipFold';
+import { GrayTipFoldRow } from '../../components/GrayTipFoldRow';
+import {
+  GrayTipFoldContextMenu,
+  type GrayTipFoldContextMenuState,
+} from '../../components/GrayTipFoldContextMenu';
+import { GrayTipNamesContext } from '../../lib/grayTipProfile';
+import type { TimelineLocationSettled } from '../../lib/timelineViewport';
 import { IntentSenseProvider } from '../../components/intentSense/context';
 import { useIntentSenseStatus } from '../../components/intentSense/context.shared';
 import { intentTimelineTargets, messageHasIntentText } from '../../lib/intentTimeline';
@@ -362,7 +388,7 @@ import { animateReactionConfirmation } from '../../components/SetEmojiReactions.
 import type { MessageContextMenuState, MessageDetailsSelection } from './messageContextMenu';
 import { messageCardElements } from './messageContextMenu.shared';
 import { isForceClick, runForceClick } from '../../lib/forceClick';
-import type { MessageRecordEdited } from '../../components/MessageDetails';
+import type { MessageDetailsTab, MessageRecordEdited } from '../../components/MessageDetails';
 import type { MessageRenderer } from './messageRenderers';
 import { filterMentionMembers, mentionText } from './mentions';
 import { canRepeatMessage, repeatTarget } from '../../lib/messageRepeat';
@@ -391,7 +417,7 @@ import '../../styles/new-message-preview.css';
 import '../../styles/conversation-loading.css';
 import type { ConversationReadingPosition } from '../../lib/conversationReadingPosition';
 import { MessageTimeDivider } from './messageTime';
-import { shouldShowMessageTime } from './messageTime.shared';
+import { isSameMessageCalendarDay, shouldShowMessageTime } from './messageTime.shared';
 import { MessageGapDivider, MessageLoadFailure } from './messageGap';
 import { indexEmptySequences, isSeqBetween, messageGapCount } from './messageGap.shared';
 import { defaultConversationPreference } from './preferences';
@@ -408,7 +434,7 @@ import type {
   User,
 } from './types';
 import { dockStopTone, unreadDockKind, type UnreadDockKind } from './unreadDock';
-import { UnreadDockJumpButton, type ChatJumpStop } from './unreadDockButton';
+import { ChatJumpStack, UnreadDockJumpButton, type ChatJumpStop } from './unreadDockButton';
 import { displayGroupName, displayUserName } from './user';
 import { OnlineStatus } from '../../components/OnlineStatus';
 import { client, trpc } from '../../trpc/client';
@@ -824,6 +850,30 @@ export type ChatPaneProps = {
   knownEmptySeqs?: ReadonlySet<string>;
 };
 
+function BottomJumpPillGate({
+  store,
+  forceShow,
+  allowScrollButton,
+  active,
+  ariaLabel,
+  children,
+}: {
+  store: BottomJumpStore;
+  forceShow: boolean;
+  allowScrollButton: boolean;
+  active: boolean;
+  ariaLabel: string;
+  children: ReactNode;
+}) {
+  const showBottomJump = useSyncExternalStore(store.subscribe, store.getSnapshot);
+  if (!forceShow && !(showBottomJump && allowScrollButton)) return null;
+  return (
+    <NewMessagePill active={active} ariaLabel={ariaLabel}>
+      {children}
+    </NewMessagePill>
+  );
+}
+
 export function ChatPane(props: ChatPaneProps) {
   const voice = useVoiceMode();
   const content = <ChatPaneContent {...props} />;
@@ -1002,13 +1052,18 @@ function ChatPaneContent({
     swipeToQuote,
     slashEmojiEnabled,
     memeSuggestEnabled,
+    collapseConsecutiveGrayTips,
+    collapseGrayTipsThreshold,
   } = usePreferenceValues([
     'autoFetchMissingMessages',
     'showUnreadDivider',
     'swipeToQuote',
     'slashEmojiEnabled',
     'memeSuggestEnabled',
+    'collapseConsecutiveGrayTips',
+    'collapseGrayTipsThreshold',
   ]);
+  const grayTipFallbackNames = useContext(GrayTipNamesContext);
   const autoFetchGaps = tabActive && autoFetchMissing;
   const [readingJump, setReadingJump] = useState<{
     run: NonNullable<ChatPaneProps['onJumpToReadingPosition']>;
@@ -1113,6 +1168,22 @@ function ChatPaneContent({
   const sidecarOpen = useWorkspaceSidecarOpen();
   // 桌面沿用收纳偏好；手机输入区常驻，但进入会话不自动聚焦。
   const [composerCollapsed, setComposerCollapsed] = useState(loadComposerCollapsed);
+  const [intentSuggestLayout, setIntentSuggestLayout] = useState<{
+    visible: boolean;
+    historyOpen: boolean;
+  }>({ visible: false, historyOpen: false });
+  const handleIntentSuggestLayout = useCallback(
+    (next: { visible: boolean; historyOpen: boolean }) => {
+      setIntentSuggestLayout((prev) =>
+        prev.visible === next.visible && prev.historyOpen === next.historyOpen ? prev : next,
+      );
+    },
+    [],
+  );
+  const [memeSuggestVisible, setMemeSuggestVisible] = useState(false);
+  const [voiceRecordBodyVisible, setVoiceRecordBodyVisible] = useState(false);
+  const [groupSectionsHovered, setGroupSectionsHovered] = useState(false);
+  const [conversationActionsVisible, setConversationActionsVisible] = useState(false);
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [fontOpen, setFontOpen] = useState(false);
   const composerFontAvailable = Boolean(
@@ -1476,10 +1547,13 @@ function ChatPaneContent({
     setContextMenu(null);
   };
   const messageDetailsScope = JSON.stringify([user.id, conversation?.id, accountBinding()]);
+  const messageDetailsOpenSeq = useRef(0);
   const [messageDetails, setMessageDetails] = useState<{
     scope: string;
     selection: MessageDetailsSelection;
     target?: Parameters<typeof client.account.messageRecordDetails.query>[0];
+    initialTab?: MessageDetailsTab;
+    openSeq: number;
   } | null>(null);
   // Local "清空聊天记录" hide set (localStorage). Per-message delete no longer
   // touches this — deleted messages stay visible under an overlay; this set
@@ -1822,6 +1896,123 @@ function ChatPaneContent({
         message.id === unreadBoundaryId || timelineGaps.has(message.id),
     });
   }, [groupConsecutiveMessages, visibleMessages, deletedKeys, timelineGaps, unreadBoundaryId]);
+  const [foldMenu, setFoldMenu] = useState<GrayTipFoldContextMenuState | null>(null);
+  const foldScope = JSON.stringify([user.id, conversation?.type, conversation?.id]);
+  const [expandedFoldState, setExpandedFoldState] = useState<{
+    scope: string;
+    groups: ReadonlyMap<string, readonly string[]>;
+  }>(() => ({ scope: foldScope, groups: new Map() }));
+  const expandedFoldGroups = useMemo(
+    () =>
+      expandedFoldState.scope === foldScope
+        ? expandedFoldState.groups
+        : new Map<string, readonly string[]>(),
+    [expandedFoldState, foldScope],
+  );
+  const pendingFoldLocateRef = useRef<{
+    scope: string;
+    id: string;
+    options?: {
+      align?: 'start' | 'center' | 'end';
+      flash?: boolean;
+      focus?: boolean;
+      onSettled?: TimelineLocationSettled;
+    };
+  } | null>(null);
+  const foldGroupsRef = useRef<ReadonlyMap<string, GrayTipFoldGroup>>(new Map());
+  const messageToFoldGroupRef = useRef<ReadonlyMap<string, string>>(new Map());
+  const foldEnabled =
+    collapseConsecutiveGrayTips &&
+    (conversation?.type === 'direct' || conversation?.type === 'group');
+  const foldThreshold = clampCollapseGrayTipsThreshold(collapseGrayTipsThreshold);
+  const foldProjection = useMemo(
+    () =>
+      buildGrayTipFoldProjection(visibleMessages, {
+        enabled: foldEnabled,
+        threshold: foldThreshold,
+        expandedGroups: expandedFoldGroups,
+        conversation: conversation ?? undefined,
+        user,
+        fallbackNames: grayTipFallbackNames,
+        breakBefore: (previous, message) =>
+          timelineGaps.has(message.id) ||
+          message.id === unreadBoundaryId ||
+          !isSameMessageCalendarDay(previous.createdAt, message.createdAt),
+      }),
+    [
+      visibleMessages,
+      foldEnabled,
+      foldThreshold,
+      expandedFoldGroups,
+      conversation,
+      user,
+      grayTipFallbackNames,
+      timelineGaps,
+      unreadBoundaryId,
+    ],
+  );
+  foldGroupsRef.current = foldProjection.groups;
+  messageToFoldGroupRef.current = foldProjection.messageToGroupId;
+  const expandFoldGroup = useCallback(
+    (groupId: string) => {
+      const group = foldGroupsRef.current.get(groupId);
+      if (!group) return;
+      if (selectionAnchor.current === groupId && group.memberIds[0]) {
+        selectionAnchor.current = group.memberIds[0];
+      }
+      setExpandedFoldState((prev) => {
+        const current =
+          prev.scope === foldScope ? prev.groups : new Map<string, readonly string[]>();
+        const frozen = current.get(groupId);
+        if (
+          frozen &&
+          frozen.length === group.memberIds.length &&
+          frozen.every((id, index) => id === group.memberIds[index])
+        ) {
+          return prev;
+        }
+        const next = new Map(current);
+        next.set(groupId, [...group.memberIds]);
+        return { scope: foldScope, groups: next };
+      });
+    },
+    [foldScope, selectionAnchor],
+  );
+  const collapseFoldGroup = useCallback(
+    (groupId: string) => {
+      const group = foldGroupsRef.current.get(groupId);
+      if (group && selectionAnchor.current && group.memberIds.includes(selectionAnchor.current)) {
+        selectionAnchor.current = groupId;
+      }
+      setExpandedFoldState((prev) => {
+        if (prev.scope !== foldScope || !prev.groups.has(groupId)) return prev;
+        const next = new Map(prev.groups);
+        next.delete(groupId);
+        return { scope: foldScope, groups: next };
+      });
+    },
+    [foldScope, selectionAnchor],
+  );
+  const onMissingScrollTarget = useCallback(
+    (
+      id: string,
+      options?: {
+        align?: 'start' | 'center' | 'end';
+        flash?: boolean;
+        focus?: boolean;
+        onSettled?: TimelineLocationSettled;
+      },
+    ) => {
+      const groupId = messageToFoldGroupRef.current.get(id);
+      if (!groupId) return false;
+      const group = foldGroupsRef.current.get(groupId);
+      if (!group || group.expanded) return false;
+      pendingFoldLocateRef.current = { scope: foldScope, id, options };
+      expandFoldGroup(groupId);
+      return true;
+    },
+    [expandFoldGroup, foldScope],
+  );
   const compactHeader = useMobileWebLayout();
   const desktopMessageRecords = useClosingContent(
     !compactHeader && tabActive ? (messageRecords ?? null) : null,
@@ -1900,6 +2091,60 @@ function ChatPaneContent({
   const messageImage = useMessageImage();
   selectionCancelRef.current = selectionFlow.cancel;
   const selectionOrder = selectionFlow.order;
+  const displaySelectableOrder = useMemo(() => {
+    if (!foldProjection.groups.size) return selectionOrder;
+    const emitted = new Set<string>();
+    const order: string[] = [];
+    for (const id of selectionOrder) {
+      const groupId = foldProjection.messageToGroupId.get(id);
+      const group = groupId ? foldProjection.groups.get(groupId) : undefined;
+      if (group && !group.expanded) {
+        if (!emitted.has(group.id)) {
+          emitted.add(group.id);
+          order.push(group.id);
+        }
+        continue;
+      }
+      order.push(id);
+    }
+    return order;
+  }, [selectionOrder, foldProjection.groups, foldProjection.messageToGroupId]);
+  const visualSelectedIds = useMemo(() => {
+    if (!foldProjection.groups.size) return selectedIds;
+    const next = new Set(selectedIds);
+    for (const group of foldProjection.groups.values()) {
+      if (!group.expanded && group.memberIds.every((id) => selectedIds.has(id))) {
+        for (const memberId of group.memberIds) next.delete(memberId);
+        next.add(group.id);
+      }
+    }
+    return next;
+  }, [selectedIds, foldProjection.groups]);
+  const handleSelectionChange = useCallback(
+    (ids: Set<string>) => {
+      const expanded = expandFoldSelectionIds(ids, foldGroupsRef.current);
+      for (const id of ids) {
+        const group = foldGroupsRef.current.get(id);
+        if (group) {
+          for (const member of group.members) selection.messageCache.set(member.id, member);
+        }
+      }
+      selectionFlow.onChange(expanded);
+    },
+    [selectionFlow.onChange, selection.messageCache],
+  );
+  const handleBeforeSelect = useCallback(
+    (id: string, modifiers: { shiftKey?: boolean; ctrlKey?: boolean; metaKey?: boolean }) => {
+      if (
+        foldGroupsRef.current.has(id) ||
+        (selectionAnchor.current && foldGroupsRef.current.has(selectionAnchor.current))
+      ) {
+        return false;
+      }
+      return selectionFlow.beforeSelect(id, modifiers);
+    },
+    [selectionFlow.beforeSelect, selectionAnchor],
+  );
   const hasComposerExtensions = Boolean(composerTools || composerAttachments);
   const hasComposerParameters = Boolean(composerParameters);
   useLayoutEffect(() => {
@@ -1975,7 +2220,7 @@ function ChatPaneContent({
     isActiveConversation,
     resetReadGesture,
     requestReadAtBottom,
-    showBottomJump,
+    bottomJumpStore,
     timelineEnabled,
     timelineContentRef,
     observeMessageVisibility,
@@ -2028,6 +2273,13 @@ function ChatPaneContent({
       ? [unreadStop, importantStop, readingStop]
       : [dockStop, readingStop]
   ).filter((stop): stop is ChatJumpStop => !!stop);
+  const jumpSlots = jumpStops.map((stop) =>
+    stop.kind === 'reading'
+      ? 'reading'
+      : chatJumpLayout === 'combined'
+        ? 'combined'
+        : unreadDockKind(stop),
+  );
   const importantListStop =
     chatJumpLayout === 'separate' ? (importantStop ?? unreadStop) : dockStop;
   function dismissReadingJump() {
@@ -2065,6 +2317,20 @@ function ChatPaneContent({
     messageScrollRef.current = element;
     onTimelineElement?.(element);
   });
+  useLayoutEffect(() => {
+    const pending = pendingFoldLocateRef.current;
+    if (!pending) return;
+    if (pending.scope !== foldScope) {
+      pendingFoldLocateRef.current = null;
+      return;
+    }
+    const scroll = messageScrollRef.current;
+    if (!scroll) return;
+    const viewport = timelineViewport(scroll);
+    if (viewport?.hasMessage && !viewport.hasMessage(pending.id)) return;
+    pendingFoldLocateRef.current = null;
+    if (viewport) viewport.scrollTo(pending.id, pending.options);
+  }, [foldProjection, foldScope, messageScrollRef]);
   const pagingOlder = useStableCallback((element: HTMLElement) => {
     if (hasOlder && !loading && !loadingOlder) void onLoadOlder?.(element);
   });
@@ -2072,6 +2338,7 @@ function ChatPaneContent({
     if (!atLatest && !loading && !loadingNewer && !loadingOlder) void onLoadNewer?.(element);
   });
   const pagingEnabled = Boolean(onLoadOlder || onLoadNewer);
+  const hasVisibleMessages = visibleMessages.length > 0;
   useEffect(() => {
     const element = messageScrollRef.current;
     if (!tabActive || !pagingEnabled || !element) return;
@@ -2080,7 +2347,7 @@ function ChatPaneContent({
     tabActive,
     pagingEnabled,
     conversation?.id,
-    visibleMessages.length,
+    hasVisibleMessages,
     hasOlder,
     atLatest,
     loading,
@@ -2093,6 +2360,16 @@ function ChatPaneContent({
   const rowRestore = useStableCallback(onRestoreMessage);
   const rowSwipeReply = useStableCallback(startQuote);
   const rowContext = useStableCallback(openMessageMenu);
+  const rowOpenDeviceDetails = useStableCallback((message: Message) => {
+    openMessageDetails(
+      {
+        message,
+        cardElements: messageCardElements({ message }),
+      },
+      'device',
+    );
+    setContextMenu(null);
+  });
   const quoteSearchMessage = useStableCallback((message: Message) => {
     if (tabActive && !restrictedSource && !readOnly && message.conversationId === conversation?.id)
       startQuote(message);
@@ -2406,15 +2683,15 @@ function ChatPaneContent({
     if (picked?.length) await performBatchAction(action, picked, approvedWarnings);
   }
   const multi = useMultiSelection({
-    ids: selectionOrder,
-    selected: selectedIds,
-    onChange: selectionFlow.onChange,
+    ids: displaySelectableOrder,
+    selected: visualSelectedIds,
+    onChange: handleSelectionChange,
     enabled: selectionMode,
     disabled: !tabActive || Boolean(selectionMenu) || selectionFlow.busy || recallBusy,
     onStart: () => setSelectionMode(true),
     onExit: exitSelection,
     anchorRef: selectionAnchor,
-    beforeSelect: selectionFlow.beforeSelect,
+    beforeSelect: handleBeforeSelect,
   });
   useLayoutEffect(() => {
     if (multi.focusRequest && messageScrollRef.current)
@@ -2428,10 +2705,10 @@ function ChatPaneContent({
     enabled:
       tabActive && Boolean(conversation) && !selectionMenu && !selectionFlow.busy && !recallBusy,
     selectionMode,
-    selected: selectedIds,
-    orderedIds: selectionOrder,
+    selected: visualSelectedIds,
+    orderedIds: displaySelectableOrder,
     anchorRef: selectionAnchor,
-    onChange: selectionFlow.onChange,
+    onChange: handleSelectionChange,
     onStart: () => setSelectionMode(true),
     onSelect: (id, modifiers) => multi.toggle(id, modifiers),
   });
@@ -2449,7 +2726,13 @@ function ChatPaneContent({
   );
   const displayedGapSelected = (gap: SelectionGap) =>
     previewGapIndex ? previewGapIndex.containsGap(gap) : selectionFlow.gapSelected(gap);
-  const displayedSelectedIds = marquee.previewIds ?? selectedIds;
+  const displayedSelectedIds = useMemo(
+    () =>
+      marquee.previewIds
+        ? expandFoldSelectionIds(marquee.previewIds, foldProjection.groups)
+        : selectedIds,
+    [marquee.previewIds, selectedIds, foldProjection.groups],
+  );
   const copySelectedMessagesText = useCallback(async () => {
     if (!conversation) return;
     if (selectionBlockedReason) {
@@ -2547,6 +2830,9 @@ function ChatPaneContent({
   useEffect(() => {
     setEmojiOpen(false);
     setToolsOpen(false);
+    setArkOpen(false);
+    setRedPacketOpen(false);
+    setFontOpen(false);
     // 切会话就关掉位置菜单与两个位置面板 —— 位置共享面板卸载会停心跳，
     // 等价于「退出上一场共享」。
     setLocationMenu(null);
@@ -3149,6 +3435,26 @@ function ChatPaneContent({
     };
   }, [tabActive, mentionMenu]);
 
+  // 软键盘滑空格移动光标、拖动光标手柄等操作不触发 keyup/mouseup，靠 selectionchange
+  // 持续同步选区，避免长按头像等清空系统选区的入口丢失当前光标位置。
+  useEffect(() => {
+    if (!tabActive) return;
+    const syncSelection = () => {
+      const editor = mobileComposerExpanded
+        ? (expandedComposerEditorRef.current ?? composerEditorRef.current)
+        : composerEditorRef.current;
+      if (!editor || editor.ownerDocument.activeElement !== editor) return;
+      const selection = window.getSelection();
+      if (!selection?.rangeCount) return;
+      const range = selection.getRangeAt(0);
+      if (isNodeInside(editor, range.startContainer) && isNodeInside(editor, range.endContainer)) {
+        composerSelectionRef.current = range.cloneRange();
+      }
+    };
+    document.addEventListener('selectionchange', syncSelection);
+    return () => document.removeEventListener('selectionchange', syncSelection);
+  }, [tabActive, mobileComposerExpanded]);
+
   function currentComposerEditor() {
     if (mobileComposerExpanded) {
       return expandedComposerEditorRef.current ?? composerEditorRef.current;
@@ -3370,8 +3676,9 @@ function ChatPaneContent({
         document.createTextNode(' '),
       ]);
     } else {
-      insertComposerNode(editor, token, composerSelectionRef.current);
-      insertComposerNode(editor, document.createTextNode(' '), null);
+      const fragment = document.createDocumentFragment();
+      fragment.append(token, document.createTextNode(' '));
+      insertComposerNode(editor, fragment, composerSelectionRef.current);
     }
 
     syncComposerBody(editor);
@@ -3383,7 +3690,6 @@ function ChatPaneContent({
     setAvatarMenu(null);
     if (isMobileWebComposer()) setComposerCollapsed(false);
     insertMention(sender as GroupMember);
-    window.requestAnimationFrame(() => focusComposerEnd(currentComposerEditor()));
   }
 
   /**
@@ -4716,17 +5022,25 @@ function ChatPaneContent({
   /**
    * 随机表情面板「发送」：把「faceId + 目录三件套 + innerId」编成一枚 face 元素
    * token（superSticker.resultId = innerId），同样走 `extraTokens` 单独成一条消息。
-   * 收端/乐观渲染都会播 `lottie/<faceId>_<innerId>.json` 那个结果片段。
+   * 收端/乐观渲染会播 `lottie/<faceId>_<innerId>.json` 那个结果片段；但新版本协议
+   * 服务器端不再接受指定随机结果，发送后提示用户结果可能无效。
    */
   async function sendRandomFace(draft: RandomFaceDraft) {
     setEmojiOpen(false);
     setPendingQuote(null);
-    await submitMessage({
+    const sent = await submitMessage({
       extraTokens: [randomFaceToken(draft)],
       text: '',
       keepBody: true,
       omitQuote: true,
     });
+    if (sent) {
+      pushToast({
+        tone: 'warning',
+        title: '随机可能无效',
+        summary: '新版本协议服务器端不再接受指定随机结果',
+      });
+    }
   }
 
   /**
@@ -4767,12 +5081,26 @@ function ChatPaneContent({
     void submitMessage();
   }
 
-  const composerBeforeInputRef = useRef<(event: InputEvent) => void>(() => {});
-  composerBeforeInputRef.current = (event: InputEvent) => {
-    if (event.inputType !== 'insertParagraph' && event.inputType !== 'insertLineBreak') {
+  const composerBeforeInputRef = useRef<(event: InputEvent, editor: HTMLDivElement) => void>(
+    () => {},
+  );
+  composerBeforeInputRef.current = (event: InputEvent, editor: HTMLDivElement) => {
+    if (composerComposing.current || event.isComposing) {
       return;
     }
-    if (composerComposing.current || event.isComposing) {
+    if (event.inputType === 'deleteContentBackward' || event.inputType === 'deleteContentForward') {
+      if (readOnly) {
+        event.preventDefault();
+        return;
+      }
+      const direction = event.inputType === 'deleteContentBackward' ? 'backward' : 'forward';
+      if (deleteAdjacentComposerMention(editor, direction)) {
+        event.preventDefault();
+        syncComposerBody(editor);
+      }
+      return;
+    }
+    if (event.inputType !== 'insertParagraph' && event.inputType !== 'insertLineBreak') {
       return;
     }
     if (readOnly) {
@@ -4787,12 +5115,19 @@ function ChatPaneContent({
     }
   };
   useEffect(() => {
-    const editor = composerEditorRef.current;
-    if (!editor) return;
-    const onBeforeInput = (event: InputEvent) => composerBeforeInputRef.current(event);
-    editor.addEventListener('beforeinput', onBeforeInput);
-    return () => editor.removeEventListener('beforeinput', onBeforeInput);
-  }, [conversation?.id, composerVisible]);
+    const editors = [composerEditorRef.current, expandedComposerEditorRef.current].filter(
+      (editor): editor is HTMLDivElement => editor !== null,
+    );
+    if (!editors.length) return;
+    const cleanups = editors.map((editor) => {
+      const onBeforeInput = (event: InputEvent) => composerBeforeInputRef.current(event, editor);
+      editor.addEventListener('beforeinput', onBeforeInput);
+      return () => editor.removeEventListener('beforeinput', onBeforeInput);
+    });
+    return () => {
+      for (const cleanup of cleanups) cleanup();
+    };
+  }, [conversation?.id, composerVisible, mobileComposerExpanded]);
 
   function handleComposerKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
     if (readOnly) {
@@ -5585,10 +5920,49 @@ function ChatPaneContent({
   function handleTimelineKeyDown(event: ReactKeyboardEvent<HTMLDivElement>): void {
     if (event.defaultPrevented || event.nativeEvent.isComposing) return;
     const focused = timelineFocusedRow();
-    if (event.target !== event.currentTarget && event.target !== focused) return;
-    const ids = visibleMessages.map((message) => message.id);
+    const targetEl = event.target instanceof Element ? event.target : null;
+    const inFoldInnerAction = Boolean(
+      focused &&
+        targetEl &&
+        focused.contains(targetEl) &&
+        targetEl.closest('[data-weq-fold-inner-action]'),
+    );
+    const isArrowKey =
+      event.key === 'ArrowRight' ||
+      event.key === 'ArrowLeft' ||
+      event.key === 'ArrowDown' ||
+      event.key === 'ArrowUp';
+    if (
+      event.target !== event.currentTarget &&
+      event.target !== focused &&
+      !(inFoldInnerAction && isArrowKey)
+    )
+      return;
+    const ids = foldProjection.focusOrder;
     if (!ids.length) return;
     const currentId = focused?.dataset.messageId;
+
+    if (event.key === 'ArrowRight' && focused?.dataset.weqFoldRole === 'collapsed') {
+      const groupId = focused.dataset.weqFoldId;
+      if (groupId) {
+        event.preventDefault();
+        expandFoldGroup(groupId);
+        focusTimelineRow(`${groupId}:header`);
+        return;
+      }
+    }
+    if (event.key === 'ArrowLeft' && focused) {
+      const foldRole = focused.dataset.weqFoldRole;
+      const groupId =
+        focused.dataset.weqFoldId ||
+        focused.closest<HTMLElement>('[data-weq-fold-id]')?.dataset.weqFoldId;
+      if (groupId && foldRole !== 'collapsed') {
+        event.preventDefault();
+        collapseFoldGroup(groupId);
+        focusTimelineRow(groupId);
+        return;
+      }
+    }
 
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
@@ -5735,6 +6109,23 @@ function ChatPaneContent({
     selection.messageCache.set(message.id, message);
     setSelectedIds((previous) => new Set([...previous, message.id]));
     selectionAnchor.current = message.id;
+  }
+
+  function toggleSelectFoldGroup(group: GrayTipFoldGroup, event?: ReactMouseEvent) {
+    window.getSelection()?.removeAllRanges();
+    multi.toggle(group.id, event);
+  }
+
+  function openFoldContextMenu(event: ReactMouseEvent, group: GrayTipFoldGroup) {
+    event.preventDefault();
+    event.stopPropagation();
+    setContextMenu(null);
+    setFoldMenu({
+      group,
+      x: event.clientX,
+      y: event.clientY,
+      anchor: (event.currentTarget as HTMLElement) ?? null,
+    });
   }
 
   function toggleSelectMessage(message: Message, event?: ReactMouseEvent) {
@@ -6306,13 +6697,19 @@ function ChatPaneContent({
     }
   }
 
-  function openMessageDetails(selection: MessageDetailsSelection) {
+  function openMessageDetails(selection: MessageDetailsSelection, initialTab?: MessageDetailsTab) {
     const binding = accountBinding() ?? recallBinding;
     const target =
       binding?.expectedAccountUin === user.identityValue
         ? messageDetailsTarget(binding, conversation, selection.message)
         : undefined;
-    setMessageDetails({ scope: messageDetailsScope, selection, target });
+    setMessageDetails({
+      scope: messageDetailsScope,
+      selection,
+      target,
+      initialTab,
+      openSeq: ++messageDetailsOpenSeq.current,
+    });
   }
 
   function _requestClearConversationMessages() {
@@ -6709,12 +7106,66 @@ function ChatPaneContent({
       standalone: (message) => deletedKeys.has(deletionIdentity(message.id)),
       breakBefore: (message) => timelineGaps.has(message.id) || message.id === unreadBoundaryId,
     });
+    const layoutByMessageId = new Map(picked.map((message, index) => [message.id, layout[index]!]));
+    const imageItems = buildLongImageItems(picked, foldProjection);
     try {
-      const incomplete = await messageImage.copy(source, picked.length, (start, end) => (
+      const incomplete = await messageImage.copy(source, imageItems.length, (start, end) => (
         <div className="weq-virtual-timeline">
-          {picked.slice(start, end).map((message, batchIndex) => {
+          {imageItems.slice(start, end).map((item, batchIndex) => {
             const index = start + batchIndex;
-            const { groupPosition, showTime } = layout[index]!;
+            if (item.kind === 'fold-summary') {
+              const previousItem = imageItems[index - 1];
+              const previousTime =
+                previousItem?.kind === 'message'
+                  ? previousItem.message.createdAt
+                  : previousItem?.group.members.at(-1)?.createdAt;
+              const firstMember = item.group.members[0];
+              const firstTime = firstMember?.createdAt;
+              return (
+                <div
+                  className="weq-virtual-timeline-row"
+                  data-weq-message-image-row
+                  key={item.group.id}
+                  style={{
+                    paddingBlockEnd: messageTimelineSpacing(
+                      undefined,
+                      index === imageItems.length - 1,
+                    ),
+                  }}
+                >
+                  {firstTime ? (
+                    <MessageTimeDivider
+                      value={firstTime}
+                      visible={!previousTime || shouldShowMessageTime(previousTime, firstTime)}
+                      precision="second"
+                    />
+                  ) : null}
+                  {firstMember?.id === visibleUnreadBoundaryId ? (
+                    <div
+                      className="weq-unread-divider"
+                      role="separator"
+                      aria-label="以下为未读消息"
+                    >
+                      <div className="weq-unread-divider-content" aria-hidden>
+                        以下为未读消息
+                      </div>
+                    </div>
+                  ) : null}
+                  <GrayTipFoldRow
+                    mode="collapsed"
+                    group={item.group}
+                    conversation={conversation ?? undefined}
+                    user={user}
+                    forImage
+                  />
+                </div>
+              );
+            }
+            const message = item.message;
+            const { groupPosition, showTime } = layoutByMessageId.get(message.id) ?? {
+              groupPosition: undefined,
+              showTime: false,
+            };
             return (
               <div
                 className="weq-virtual-timeline-row"
@@ -6723,7 +7174,7 @@ function ChatPaneContent({
                 style={{
                   paddingBlockEnd: messageTimelineSpacing(
                     groupPosition,
-                    index === picked.length - 1,
+                    index === imageItems.length - 1,
                   ),
                 }}
               >
@@ -6743,6 +7194,7 @@ function ChatPaneContent({
                 ) : null}
                 <MessageRow
                   {...timelineMessageAppearance(message, groupPosition)}
+                  surface="timeline"
                   alwaysShowSenderName
                 />
               </div>
@@ -6773,8 +7225,19 @@ function ChatPaneContent({
         messageHistoryActive && 'with-message-history',
         !composerVisible && !selectionMode && 'without-composer',
         hasComposerExtensions && !selectionMode && 'has-composer-extensions',
+        Boolean(headerActions) && 'has-header-actions',
+        (conversation.type === 'group' || conversation.type === 'direct') &&
+          conversationActionsVisible &&
+          'has-conversation-actions',
         compactHeader && 'has-compact-header',
         conversation.type === 'group' ? 'with-group-info' : '',
+        conversation.type === 'group' &&
+          groupInfoPresent &&
+          groupInfoVisible &&
+          !sidecarOpen &&
+          !messageHistoryActive &&
+          groupSectionsHovered &&
+          'is-group-sections-hovered',
         conversation.type === 'group' &&
           (groupInfoCollapsed || sidecarOpen) &&
           !messageHistoryActive
@@ -6783,14 +7246,58 @@ function ChatPaneContent({
         mobileGroupInfoVisible && 'is-mobile-group-info-open',
         groupInfoOverlay && groupInfoPresent && 'is-mobile-group-info-present',
         composerCollapsed && !selectionMode ? 'composer-collapsed' : '',
+        (composerVisible || selectionMode) && voicePanelActive && 'has-composer-voice',
+        (composerVisible || selectionMode) &&
+          voicePanelActive &&
+          voiceRecordBodyVisible &&
+          'has-composer-voice-record',
+        (composerVisible || selectionMode) && hasQuote && 'has-composer-quote',
+        (composerVisible || selectionMode) &&
+          pendingSuperEmoji !== null &&
+          'has-composer-single-send',
+        (composerVisible || selectionMode) && mediaAttachments.length > 0 && 'has-composer-media',
+        (composerVisible || selectionMode) &&
+          composerPanelReplacesEditor &&
+          'has-composer-panel-replaces-editor',
+        (composerVisible || selectionMode) &&
+          !mobileComposerExpanded &&
+          ((composerFontAvailable && fontOpen) || emojiOpen) &&
+          'has-composer-emoji-panel',
+        (composerVisible || selectionMode) &&
+          toolsOpen &&
+          hasPlusActions &&
+          'has-composer-plus-panel',
+        intentSupported &&
+          !composerCollapsed &&
+          !selectionMode &&
+          conversation?.type !== undefined &&
+          !readOnly &&
+          memeSuggestEnabled &&
+          onSendMeme &&
+          memeSuggestVisible &&
+          'has-meme-suggest',
+        intentSupported &&
+          !composerCollapsed &&
+          !selectionMode &&
+          conversation?.type !== undefined &&
+          intentSuggestLayout.visible &&
+          'has-int-suggest',
+        intentSupported &&
+          !composerCollapsed &&
+          !selectionMode &&
+          conversation?.type !== undefined &&
+          intentSuggestLayout.visible &&
+          intentSuggestLayout.historyOpen &&
+          'has-int-history-open',
         selectionMode ? 'selection-mode' : '',
         mobileComposerLong ? 'mobile-composer-long' : '',
         mobileComposerExpanded ? 'mobile-composer-expanded-open' : '',
       )}
+      data-chat-backdrop={hasChatBackdrop(backdrop) ? '' : undefined}
       data-group-info-motion={groupInfoMotionId === conversation.id ? '' : undefined}
       style={paneStyle}
       onPointerDownCapture={(event) => {
-        multi.rootProps.onPointerDownCapture();
+        multi.rootProps.onPointerDownCapture(event);
         handleReadGesture(event);
       }}
       onClickCapture={(event) => {
@@ -6938,7 +7445,20 @@ function ChatPaneContent({
         }
         status={
           peerTyping ? (
-            <span className="weq-online-status weq-online-status-typing" role="status">
+            <span
+              className={cn(
+                'weq-online-status weq-online-status-typing',
+                /正在(?:输入|讲话)/.test(peerTyping) && 'is-active',
+              )}
+              role="status"
+            >
+              {/正在(?:输入|讲话)/.test(peerTyping) ? (
+                <span className="weq-typing-dots" aria-hidden="true">
+                  <span />
+                  <span />
+                  <span />
+                </span>
+              ) : null}
               <span>{peerTyping}</span>
               {peerTypingAction}
             </span>
@@ -6955,7 +7475,20 @@ function ChatPaneContent({
         }
         mobileStatus={
           peerTyping ? (
-            <span className="weq-online-status weq-online-status-typing" role="status">
+            <span
+              className={cn(
+                'weq-online-status weq-online-status-typing',
+                /正在(?:输入|讲话)/.test(peerTyping) && 'is-active',
+              )}
+              role="status"
+            >
+              {/正在(?:输入|讲话)/.test(peerTyping) ? (
+                <span className="weq-typing-dots" aria-hidden="true">
+                  <span />
+                  <span />
+                  <span />
+                </span>
+              ) : null}
               <span>{peerTyping}</span>
               {peerTypingAction}
             </span>
@@ -6980,6 +7513,7 @@ function ChatPaneContent({
             {conversation.type === 'group' || conversation.type === 'direct' ? (
               <ConversationMessageActions
                 conversation={conversation}
+                onVisibleChange={setConversationActionsVisible}
                 onRoaming={onOpenRoamingBackfill}
                 onAdd={onAddMessage}
                 onDeleted={
@@ -7113,9 +7647,11 @@ function ChatPaneContent({
       >
         <ChatTimeline
           messages={visibleMessages}
+          displayRows={foldEnabled ? foldProjection.rows : undefined}
+          onMissingScrollTarget={foldEnabled ? onMissingScrollTarget : undefined}
           gaps={timelineGaps}
           groupPositions={groupPositions}
-          orderedIds={selectionOrder}
+          orderedIds={displaySelectableOrder}
           scrollRef={messageScrollRef}
           contentRef={timelineContentRef}
           scope={`${user.id}:${conversation.id}`}
@@ -7175,67 +7711,52 @@ function ChatPaneContent({
                 (() => {
                   // 灰条分流 + 气泡组装统一走 messageRow 的 MessageRow —— 转发窗口与合成转发
                   // 预览用的是同一份实现，所以三处的画法不会再各写一套。
-                  const out: React.ReactNode[] = [];
-                  timeline.items.forEach((virtualRow) => {
-                    const index = virtualRow.index;
-                    const cached = rowCache.get(index);
-                    if (cached?.key === virtualRow.key) {
-                      out.push(cached.node);
-                      return;
-                    }
-                    const message = visibleMessages[index];
-                    if (!message) return;
-                    const deleted = deletedKeys.has(deletionIdentity(message.id));
-                    const layoutState = message.qqElements?.some(
-                      ({ type }) => type === 'grayTipRevoke',
-                    )
-                      ? 'recall-tip'
-                      : message.deletedKind || deleted
-                        ? 'deleted'
-                        : message.recall
-                          ? 'recalled'
-                          : undefined;
-                    const blockStart = out.length;
-                    const previous = visibleMessages[index - 1];
-                    const gap = timelineGaps.get(message.id);
-                    if (gap) {
-                      out.push(
-                        <MessageGapDivider
-                          key={`gap-${message.id}`}
-                          id={gap.id}
-                          selectionMode={selectionMode}
-                          selected={displayedGapSelected(gap)}
-                          selectionProps={multi.itemProps(gap.id)}
-                          count={gap.count}
-                          autoFetch={gap.autoFetch}
-                          onOpen={
-                            conversation && onOpenGapMessages
-                              ? (automatic) =>
-                                  onOpenGapMessages(
-                                    {
-                                      conversation,
-                                      previousSeq: gap.previousSeq,
-                                      currentSeq: gap.currentSeq,
-                                      count: gap.count,
-                                    },
-                                    automatic,
-                                  )
-                              : undefined
-                          }
-                        />,
-                      );
-                    }
-                    out.push(
-                      <Fragment key={virtualRow.key}>
+                  const renderLeadingDecorations = (
+                    anchorMessage: Message,
+                    previousMessage: Message | undefined,
+                  ) => {
+                    const gap = timelineGaps.get(anchorMessage.id);
+                    return (
+                      <>
+                        {gap ? (
+                          <MessageGapDivider
+                            key={`gap-${anchorMessage.id}`}
+                            id={gap.id}
+                            selectionMode={selectionMode}
+                            selected={displayedGapSelected(gap)}
+                            selectionProps={multi.itemProps(gap.id)}
+                            count={gap.count}
+                            autoFetch={gap.autoFetch}
+                            onOpen={
+                              conversation && onOpenGapMessages
+                                ? (automatic) =>
+                                    onOpenGapMessages(
+                                      {
+                                        conversation,
+                                        previousSeq: gap.previousSeq,
+                                        currentSeq: gap.currentSeq,
+                                        count: gap.count,
+                                      },
+                                      automatic,
+                                    )
+                                : undefined
+                            }
+                          />
+                        ) : null}
                         <MessageTimeDivider
-                          value={message.createdAt}
-                          visible={shouldShowMessageTime(previous?.createdAt, message.createdAt)}
-                          animate={Boolean(message.optimistic || message.outgoingId)}
+                          value={anchorMessage.createdAt}
+                          visible={shouldShowMessageTime(
+                            previousMessage?.createdAt,
+                            anchorMessage.createdAt,
+                          )}
+                          animate={Boolean(anchorMessage.optimistic || anchorMessage.outgoingId)}
                           precision={
-                            conversation.generated || message.optimistic ? 'millisecond' : 'second'
+                            conversation.generated || anchorMessage.optimistic
+                              ? 'millisecond'
+                              : 'second'
                           }
                         />
-                        {message.id === displayedUnreadBoundaryId ? (
+                        {anchorMessage.id === displayedUnreadBoundaryId ? (
                           <div
                             className="weq-unread-divider"
                             role="separator"
@@ -7254,7 +7775,7 @@ function ChatPaneContent({
                                     messageScrollRef.current?.focus({ preventScroll: true });
                                   setDismissedUnreadDivider({
                                     scope: unreadDividerScope,
-                                    messageId: message.id,
+                                    messageId: anchorMessage.id,
                                   });
                                 }}
                               >
@@ -7268,8 +7789,91 @@ function ChatPaneContent({
                             </div>
                           </div>
                         ) : null}
+                      </>
+                    );
+                  };
+                  const out: React.ReactNode[] = [];
+                  timeline.items.forEach((virtualRow) => {
+                    const rowPosition = virtualRow.index;
+                    const cached = rowCache.get(rowPosition);
+                    if (cached?.key === virtualRow.key) {
+                      out.push(cached.node);
+                      return;
+                    }
+                    const displayRow = foldEnabled ? foldProjection.rows[rowPosition] : undefined;
+                    if (displayRow && displayRow.kind !== 'message') {
+                      const selectionInfo =
+                        displayRow.kind === 'fold-collapsed'
+                          ? resolveFoldSelectionState(displayRow.group, displayedSelectedIds)
+                          : { state: 'none' as const, selectedCount: 0 };
+                      const firstMember = displayRow.group.members[0];
+                      const previousBeforeGroup =
+                        visibleMessages[displayRow.group.firstMemberIndex - 1];
+                      const node = (
+                        <div
+                          className="weq-virtual-timeline-row"
+                          role="listitem"
+                          aria-posinset={rowPosition + 1}
+                          aria-setsize={foldProjection.rows.length}
+                          key={virtualRow.key}
+                          data-index={rowPosition}
+                          data-weq-motion-key={virtualRow.key}
+                          data-weq-fold-id={displayRow.group.id}
+                          data-weq-fold-row-kind={displayRow.kind}
+                          style={{ paddingBlockEnd: rowSpacing(rowPosition) }}
+                          ref={timeline.measure}
+                        >
+                          {displayRow.kind !== 'fold-footer' && firstMember
+                            ? renderLeadingDecorations(firstMember, previousBeforeGroup)
+                            : null}
+                          <GrayTipFoldRow
+                            mode={
+                              displayRow.kind === 'fold-collapsed'
+                                ? 'collapsed'
+                                : displayRow.kind === 'fold-header'
+                                  ? 'header'
+                                  : 'footer'
+                            }
+                            group={displayRow.group}
+                            conversation={conversation ?? undefined}
+                            user={user}
+                            selectionMode={selectionMode}
+                            selectionState={selectionInfo.state}
+                            selectedCount={selectionInfo.selectedCount}
+                            onExpand={expandFoldGroup}
+                            onCollapse={collapseFoldGroup}
+                            onToggleSelect={toggleSelectFoldGroup}
+                            onContextMenu={openFoldContextMenu}
+                          />
+                        </div>
+                      );
+                      rowCache.set(rowPosition, { key: virtualRow.key, node });
+                      out.push(node);
+                      return;
+                    }
+                    const index = displayRow ? displayRow.messageIndex : rowPosition;
+                    const message = displayRow ? displayRow.message : visibleMessages[index];
+                    if (!message) return;
+                    const deleted = deletedKeys.has(deletionIdentity(message.id));
+                    const layoutState = message.qqElements?.some(
+                      ({ type }) => type === 'grayTipRevoke',
+                    )
+                      ? 'recall-tip'
+                      : message.deletedKind || deleted
+                        ? 'deleted'
+                        : message.recall
+                          ? 'recalled'
+                          : undefined;
+                    const blockStart = out.length;
+                    const previous = visibleMessages[index - 1];
+                    out.push(
+                      <Fragment key={virtualRow.key}>
+                        {!displayRow?.isFirstInFold
+                          ? renderLeadingDecorations(message, previous)
+                          : null}
                         <MessageRow
                           {...timelineMessageAppearance(message, groupPositions?.[index])}
+                          surface="timeline"
                           active={activeContextMenu?.message.id === message.id}
                           onRestore={rowRestore}
                           onContextMenu={rowContext}
@@ -7292,6 +7896,7 @@ function ChatPaneContent({
                           onStartOutgoing={
                             !sendAvailable || currentPreference.blocked ? undefined : rowStart
                           }
+                          onOpenDeviceDetails={rowOpenDeviceDetails}
                           repeatAction={
                             !selectionMode &&
                             onRepeatMessage &&
@@ -7336,12 +7941,17 @@ function ChatPaneContent({
                           pendingAction={
                             pendingActions[message.id] ? (
                               <span
-                                className="weq-message-sending"
+                                className="weq-msg-status-tag is-pending"
                                 role="status"
                                 aria-label={pendingActions[message.id]}
                                 title={pendingActions[message.id]}
                               >
-                                <Loader2 size={15} />
+                                <Loader2 size={12} className="weq-spin" aria-hidden />
+                                <span>
+                                  {pendingActions[message.id] === '正在撤回消息'
+                                    ? '撤回中…'
+                                    : pendingActions[message.id]}
+                                </span>
                               </span>
                             ) : undefined
                           }
@@ -7366,19 +7976,29 @@ function ChatPaneContent({
                             jumpRequest?.messageId === message.id && 'is-search-hit',
                           )}
                           role="listitem"
-                          aria-posinset={index + 1}
-                          aria-setsize={visibleMessages.length}
+                          aria-posinset={rowPosition + 1}
+                          aria-setsize={
+                            foldEnabled ? foldProjection.rows.length : visibleMessages.length
+                          }
                           key={virtualRow.key}
-                          data-index={index}
+                          data-index={rowPosition}
                           data-weq-motion-key={virtualRow.key}
                           data-weq-motion-state={layoutState}
-                          style={{ paddingBlockEnd: rowSpacing(index) }}
+                          data-weq-fold-id={displayRow?.foldGroupId}
+                          data-weq-fold-member={displayRow?.foldGroupId ? '' : undefined}
+                          data-weq-fold-tail={
+                            displayRow?.isTailInFoldWithoutFooter ? '' : undefined
+                          }
+                          data-weq-sync-placeholder={
+                            message.emptyKind === 'syncPlaceholder' ? '' : undefined
+                          }
+                          style={{ paddingBlockEnd: rowSpacing(rowPosition) }}
                           ref={timeline.measure}
                         >
                           {children}
                         </div>
                       );
-                      rowCache.set(index, { key: virtualRow.key, node });
+                      rowCache.set(rowPosition, { key: virtualRow.key, node });
                       out.push(node);
                     }
                   });
@@ -7388,7 +8008,9 @@ function ChatPaneContent({
                       className={cn('weq-virtual-timeline', timeline.enabled && 'is-windowed')}
                       role="list"
                       aria-label="聊天消息"
-                      data-total-items={visibleMessages.length}
+                      data-total-items={
+                        foldEnabled ? foldProjection.rows.length : visibleMessages.length
+                      }
                       data-prewarm-enabled={timeline.prewarmEnabled || undefined}
                     >
                       {preview}
@@ -7436,121 +8058,109 @@ function ChatPaneContent({
       <OverlayScrollbar
         scrollRef={messageScrollRef}
         className="weq-message-scrollbar"
-        refreshKey={`${conversation.id}:${visibleMessages.length}:${timelineEnabled}`}
+        refreshKey={`${conversation.id}:${visibleMessages.length === 0}:${timelineEnabled}`}
       />
 
-      {showNewMessagePill ||
-      (showBottomJump && mediaSettings.data?.showScrollToBottomButton !== false) ? (
-        <NewMessagePill
-          active={tabActive}
-          ariaLabel={bottomUnreadCount > 0 ? '新消息' : '定位到底部'}
-        >
-          {onPreviewLatest ? (
-            <button
-              className="new-message-preview"
-              type="button"
-              title={bottomUnreadCount > 0 ? '预览新消息' : '预览最新消息'}
-              aria-label={bottomUnreadCount > 0 ? '预览新消息' : '预览最新消息'}
-              onClick={() => onPreviewLatest(conversation)}
-            >
-              <Eye size={15} />
-            </button>
-          ) : null}
+      <BottomJumpPillGate
+        store={bottomJumpStore}
+        forceShow={showNewMessagePill}
+        allowScrollButton={mediaSettings.data?.showScrollToBottomButton !== false}
+        active={tabActive}
+        ariaLabel={bottomUnreadCount > 0 ? '新消息' : '定位到底部'}
+      >
+        {onPreviewLatest ? (
           <button
-            className="new-message-bottom"
+            className="new-message-preview"
             type="button"
-            title="定位到底部"
-            aria-label="定位到底部"
-            disabled={jumpingToLatest}
-            onClick={() => void jumpToBottomAndRead()}
+            title={bottomUnreadCount > 0 ? '预览新消息' : '预览最新消息'}
+            aria-label={bottomUnreadCount > 0 ? '预览新消息' : '预览最新消息'}
+            onClick={() => onPreviewLatest(conversation)}
           >
-            {jumpingToLatest ? <Loader2 size={14} /> : <ChevronDown size={14} strokeWidth={2.8} />}
-            {bottomUnreadCount > 0 ? (
-              <span>
-                <span className="weq-number weq-number-inherit">
-                  {formatUnreadJumpCount(bottomUnreadCount)}
-                </span>{' '}
-                条新消息
-              </span>
-            ) : null}
+            <Eye size={15} />
           </button>
-        </NewMessagePill>
-      ) : null}
-
-      {jumpStops.length || joinEffectGroup ? (
-        <div
-          className="weq-chat-jump-stack"
-          key={`unread-dock:${conversation.type}:${conversation.id}`}
+        ) : null}
+        <button
+          className="new-message-bottom"
+          type="button"
+          title="定位到底部"
+          aria-label="定位到底部"
+          disabled={jumpingToLatest}
+          onClick={() => void jumpToBottomAndRead()}
         >
-          {joinEffectGroup && joinEffectBinding ? (
-            <GroupJoinEffect
-              key={`${joinEffectBinding.expectedAccountConfigId}:${joinEffectGroup}`}
-              binding={joinEffectBinding}
-              groupId={joinEffectGroup}
-              user={user}
-            />
+          {jumpingToLatest ? <Loader2 size={14} /> : <ChevronDown size={14} strokeWidth={2.8} />}
+          {bottomUnreadCount > 0 ? (
+            <span>
+              <span className="weq-number weq-number-inherit">
+                {formatUnreadJumpCount(bottomUnreadCount)}
+              </span>{' '}
+              条新消息
+            </span>
           ) : null}
-          {jumpStops.map((stop) => {
-            const reading = stop.kind === 'reading';
-            const importantKind =
-              stop.kind !== 'reading' && stop.kind !== 'unread' ? stop.kind : undefined;
-            const anchorsImportantList = stop === importantListStop;
-            const dismissLabel = dismissJumpLabel(stop);
-            const dismiss = () => dismissJumpStop(stop);
-            return (
-              <div
-                key={
-                  reading
-                    ? 'reading'
-                    : chatJumpLayout === 'combined'
-                      ? 'combined'
-                      : importantKind
-                        ? 'important'
-                        : 'unread'
-                }
-                ref={anchorsImportantList ? importantDockRef : undefined}
-                className={cn(
-                  'unread-dock-button weq-chat-jump',
-                  !reading && 'weq-important-dock',
-                  `tone-${reading ? 'info' : dockStopTone(stop)}`,
-                )}
-                data-important-kind={importantKind}
-              >
-                <UnreadDockJumpButton
-                  stop={stop}
-                  importantRemaining={dockImportantRemaining}
-                  jumping={reading ? readingJump?.run === onJumpToReadingPosition : dockJumping}
-                  onJump={() => void (reading ? jumpToSavedReadingPosition() : jumpDockStop(stop))}
-                  onOpenImportant={!reading && canOpenImportant ? openImportantMessages : undefined}
-                  onSwipeDismiss={compactHeader ? dismiss : undefined}
-                />
-                {anchorsImportantList && !compactHeader && canOpenImportant ? (
-                  <button
-                    type="button"
-                    title="展开重要消息列表"
-                    aria-label="展开重要消息列表"
-                    aria-expanded={importantMessagesActive}
-                    aria-controls="weq-important-messages"
-                    onClick={openImportantMessages}
-                  >
-                    <ListFilter size={14} />
-                  </button>
-                ) : null}
-                {!compactHeader ? (
-                  <button
-                    type="button"
-                    title={dismissLabel}
-                    aria-label={dismissLabel}
-                    onClick={dismiss}
-                  >
-                    <X size={14} aria-hidden />
-                  </button>
-                ) : null}
-              </div>
-            );
-          })}
-        </div>
-      ) : null}
+        </button>
+      </BottomJumpPillGate>
+
+      <ChatJumpStack slots={jumpSlots} key={`unread-dock:${conversation.type}:${conversation.id}`}>
+        {joinEffectGroup && joinEffectBinding ? (
+          <GroupJoinEffect
+            key={`${joinEffectBinding.expectedAccountConfigId}:${joinEffectGroup}`}
+            binding={joinEffectBinding}
+            groupId={joinEffectGroup}
+            user={user}
+          />
+        ) : null}
+        {jumpStops.map((stop, index) => {
+          const reading = stop.kind === 'reading';
+          const importantKind =
+            stop.kind !== 'reading' && stop.kind !== 'unread' ? stop.kind : undefined;
+          const anchorsImportantList = stop === importantListStop;
+          const dismissLabel = dismissJumpLabel(stop);
+          const dismiss = () => dismissJumpStop(stop);
+          return (
+            <div
+              key={jumpSlots[index]}
+              data-jump-slot={jumpSlots[index]}
+              ref={anchorsImportantList ? importantDockRef : undefined}
+              className={cn(
+                'unread-dock-button weq-chat-jump',
+                !reading && 'weq-important-dock',
+                `tone-${reading ? 'info' : dockStopTone(stop)}`,
+              )}
+              data-important-kind={importantKind}
+            >
+              <UnreadDockJumpButton
+                stop={stop}
+                importantRemaining={dockImportantRemaining}
+                jumping={reading ? readingJump?.run === onJumpToReadingPosition : dockJumping}
+                onJump={() => void (reading ? jumpToSavedReadingPosition() : jumpDockStop(stop))}
+                onOpenImportant={!reading && canOpenImportant ? openImportantMessages : undefined}
+                onSwipeDismiss={compactHeader ? dismiss : undefined}
+              />
+              {anchorsImportantList && !compactHeader && canOpenImportant ? (
+                <button
+                  type="button"
+                  title="展开重要消息列表"
+                  aria-label="展开重要消息列表"
+                  aria-expanded={importantMessagesActive}
+                  aria-controls="weq-important-messages"
+                  onClick={openImportantMessages}
+                >
+                  <ListFilter size={14} />
+                </button>
+              ) : null}
+              {!compactHeader ? (
+                <button
+                  type="button"
+                  title={dismissLabel}
+                  aria-label={dismissLabel}
+                  onClick={dismiss}
+                >
+                  <X size={14} aria-hidden />
+                </button>
+              ) : null}
+            </div>
+          );
+        })}
+      </ChatJumpStack>
 
       {conversation.type === 'group' ? (
         <>
@@ -7623,6 +8233,7 @@ function ChatPaneContent({
               onOpenLeftMembers={
                 onOpenGroupLeftMembers ? () => onOpenGroupLeftMembers(conversation) : undefined
               }
+              onSidebarHoverChange={setGroupSectionsHovered}
             />
           ) : null}
         </>
@@ -7679,6 +8290,7 @@ function ChatPaneContent({
         <MemeSuggestBar
           subscribeText={subscribeComposerText}
           scope={`${conversation.type}:${conversation.id}`}
+          onVisibleChange={setMemeSuggestVisible}
           onSendMeme={(item) => onSendMeme(conversation, item)}
         />
       ) : null}
@@ -7695,6 +8307,7 @@ function ChatPaneContent({
           latestMessageId={latestSuggestionId}
           messages={visibleMessages}
           messageScrollRef={messageScrollRef}
+          onLayoutStateChange={handleIntentSuggestLayout}
           onLocate={async (target) => {
             await jumpToSeq({
               msgId: target.msgId,
@@ -7728,6 +8341,11 @@ function ChatPaneContent({
             voicePanelActive && 'voice-open',
             dropActive && 'is-dropping',
             selectionMode && 'selection-mode',
+            Boolean(composerParameters) && 'has-assistant-parameters',
+            !mobileComposerExpanded &&
+              ((composerFontAvailable && fontOpen) || emojiOpen) &&
+              'has-emoji-panel',
+            toolsOpen && hasPlusActions && 'has-plus-panel',
           )}
           onDragOver={handleComposerDragOver}
           onDragLeave={handleComposerDragLeave}
@@ -7977,8 +8595,10 @@ function ChatPaneContent({
               renderMessage={(message) => (
                 <MessageRow
                   {...timelineMessageAppearance(message)}
+                  surface="independent"
                   alwaysShowSenderName
                   alwaysShowTime
+                  onOpenDeviceDetails={rowOpenDeviceDetails}
                 />
               )}
               onClose={() => batchReview.finish(null)}
@@ -8267,6 +8887,7 @@ function ChatPaneContent({
               onTextChange={setSpeechDraftText}
               onUseTranscriptDraft={applyTranscriptToEmptyDraft}
               onExitVoiceMode={closeVoicePanel}
+              onRecordBodyVisibleChange={setVoiceRecordBodyVisible}
               groupId={
                 conversation.type === 'group' ? Number(conversation.group.identityValue) : undefined
               }
@@ -8735,6 +9356,7 @@ function ChatPaneContent({
       ) : null}
       {activeContextMenu ? (
         <MessageContextMenu
+          conversation={conversation}
           onClose={() => setContextMenu(null)}
           metadataPrecision={
             !grayTipOf(activeContextMenu.message)
@@ -8885,6 +9507,16 @@ function ChatPaneContent({
                 }
               : undefined
           }
+          onSaveRawVoice={
+            activeContextMenu.mediaTarget &&
+            messageRawVoiceSaveSource(activeContextMenu.mediaTarget)
+              ? () => {
+                  const source = messageRawVoiceSaveSource(activeContextMenu.mediaTarget!);
+                  setContextMenu(null);
+                  if (source) void mediaSave.run(source);
+                }
+              : undefined
+          }
           downloadDisabled={mediaSave.disabled}
           onDelete={
             onDeleteMessage && !messageBatchBlockReason(activeContextMenu.message, 'delete')
@@ -8967,6 +9599,25 @@ function ChatPaneContent({
               },
             },
           ]}
+        />
+      ) : null}
+      {foldMenu && foldProjection.groups.has(foldMenu.group.id) ? (
+        <GrayTipFoldContextMenu
+          state={{ ...foldMenu, group: foldProjection.groups.get(foldMenu.group.id)! }}
+          selectionState={
+            resolveFoldSelectionState(
+              foldProjection.groups.get(foldMenu.group.id)!,
+              displayedSelectedIds,
+            ).state
+          }
+          onClose={() => setFoldMenu(null)}
+          onExpand={expandFoldGroup}
+          onCollapse={collapseFoldGroup}
+          onToggleSelectGroup={(group) => {
+            if (!selectionMode) setSelectionMode(true);
+            toggleSelectFoldGroup(group);
+          }}
+          onDisableFolding={() => void changePreference('collapseConsecutiveGrayTips', false)}
         />
       ) : null}
       {avatarMenu ? (
@@ -9052,7 +9703,7 @@ function ChatPaneContent({
       ) : null}
       {messageDetails && messageDetails.scope === messageDetailsScope ? (
         <MessageDetails
-          key={messageDetails.selection.message.id}
+          key={`${messageDetails.selection.message.id}:${messageDetails.openSeq}`}
           selection={messageDetails.selection}
           conversation={conversation ?? undefined}
           user={user}
@@ -9062,6 +9713,7 @@ function ChatPaneContent({
             new Set(selfIdentityValues(user)),
             messageDetails.selection.message.senderId,
           )}
+          initialTab={messageDetails.initialTab}
           onClose={() => setMessageDetails(null)}
         />
       ) : null}
@@ -9069,7 +9721,6 @@ function ChatPaneContent({
   );
   const gallery = (
     <ChatMediaGallery
-      key={conversation?.id}
       scopeKey={conversation?.id}
       conv={
         conversation?.type === 'group'

@@ -16,10 +16,7 @@ import { Avatar } from './primitives';
 import type { MainView, SettingsTab, User } from './types';
 import { displayUserName } from './user';
 import '../../styles/rail-navigation.css';
-import {
-  useWorkspaceActiveTitle,
-  useWorkspaceMainPageOpen,
-} from '../../components/WorkspacePages.shared';
+import { useWorkspaceMainPageOpen } from '../../components/WorkspacePages.shared';
 import { preloadWorkspace } from '../../components/lazyWorkspaces.shared';
 import { ReminderCount, ReminderDot } from '../../components/ReminderBadge';
 import { useWorkspaceSettingsBadge } from '../../hooks/useWorkspaceEntryBadges';
@@ -57,7 +54,6 @@ export function AppRail({
   showTools = true,
   footerContent,
   hideAvatar = false,
-  activeRailItem,
 }: {
   user: User;
   view: MainView;
@@ -82,21 +78,13 @@ export function AppRail({
   showTools?: boolean;
   footerContent?: ReactNode;
   hideAvatar?: boolean;
-  activeRailItem?: 'settings' | 'dressup';
 }) {
   const [profileOpen, setProfileOpen] = useState(false);
   const railRef = useRef<HTMLElement | null>(null);
   const yunli = useThemeStore((state) => state.componentStyle === 'yunli');
   const Settings = APP_NAVIGATION.settings.icon;
-  const activeTitle = useWorkspaceActiveTitle();
   const mainPageOpen = useWorkspaceMainPageOpen();
-  const activePage =
-    activeTitle === APP_NAVIGATION.dressup.label
-      ? 'dressup'
-      : activeTitle === APP_NAVIGATION.settings.label
-        ? 'settings'
-        : undefined;
-  const activeView = activePage ?? activeRailItem ?? view;
+  const activeView = view;
   const reselectMessages =
     activeView === 'messages' && !mainPageOpen ? onMessageBadgeClick : undefined;
   const developmentDressTools = useDevelopmentDressTools();
@@ -241,6 +229,7 @@ export function AppRail({
                     id === 'tools' && !showTools && 'rail-desktop-hidden',
                   )}
                   title={label}
+                  aria-label={label}
                   aria-current={activeView === id ? 'page' : undefined}
                   onPointerEnter={() => {
                     if (workspace) preloadWorkspace(workspace);

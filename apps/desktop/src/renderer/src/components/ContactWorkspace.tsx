@@ -1,3 +1,4 @@
+import { PersonHistory } from './contactProfile/PersonHistory';
 import { useState, type ReactNode } from 'react';
 import { DEFAULT_CONTACT_CARD, type ContactCardContent } from '@weq/service/contact-card';
 import type { Contact } from '../im-template/template/types';
@@ -14,7 +15,6 @@ import { IntentProfileDialog } from './intentSense/IntentProfileDialog';
 import { useIntentSenseStatus } from './intentSense/context.shared';
 import { usePersonRelationship } from '../lib/contactRelationship';
 import { ContactContent } from './contactProfile/ContactContent';
-import { GroupSenderNameHistory } from './contactProfile/GroupSenderNameHistory';
 import { ContactGroupWorkspace } from './contactProfile/ContactGroupWorkspace';
 import { ProfileDisclosure } from './contactProfile/ProfileDisclosure';
 import { ContactSection } from './contactProfile/ContactRow';
@@ -35,6 +35,7 @@ export function ContactWorkspace({
   scrollRequest = 0,
   onTabChange,
   onNavigateAway,
+  onNavigate,
 }: {
   contact: Contact;
   identityBody?: ReactNode;
@@ -43,6 +44,7 @@ export function ContactWorkspace({
   scrollRequest?: number;
   onTabChange?: (tab: ContactWorkspaceTab) => void;
   onNavigateAway: () => void;
+  onNavigate?: (action: () => void) => void;
   children?: ReactNode;
 }) {
   const [localTab, setLocalTab] = useState<ContactWorkspaceTab>('profile');
@@ -71,7 +73,7 @@ export function ContactWorkspace({
     onTabChange?.(key);
   }
   const opened = detail ?? requested;
-  function content(fields: ContactCardContent[]) {
+  function content(fields: ContactCardContent[], trailing?: ReactNode) {
     return (
       <ContactContent
         person={contact}
@@ -79,7 +81,9 @@ export function ContactWorkspace({
         full
         technicalDetails={false}
         fields={fields}
+        trailing={trailing}
         onSection={select}
+        onNavigateToSpace={onNavigate}
       />
     );
   }
@@ -90,28 +94,35 @@ export function ContactWorkspace({
         <>
           {self?.feedback}
           {identityBody}
-          {content([
-            'gender',
-            'age',
-            'birthday',
-            'constellation',
-            'zodiac',
-            'bloodType',
-            'region',
-            'occupation',
-            'school',
-            'company',
-            'description',
-            'email',
-            'level',
-            'likes',
-            'privileges',
-            'energy',
-            'sports',
-            'botDescription',
-            'botFeatures',
-          ])}
-          <GroupSenderNameHistory person={contact} />
+          {content(
+            [
+              'gender',
+              'age',
+              'birthday',
+              'constellation',
+              'zodiac',
+              'bloodType',
+              'relationshipStatus',
+              'region',
+              'occupation',
+              'school',
+              'company',
+              'companyRegion',
+              'companyAddress',
+              'description',
+              'email',
+              'level',
+              'likes',
+              'privileges',
+              'energy',
+              'sports',
+              'qzoneName',
+              'qzoneDescription',
+              'botDescription',
+              'botFeatures',
+            ],
+            <PersonHistory person={contact} />,
+          )}
         </>
       );
     if (key === 'marks')

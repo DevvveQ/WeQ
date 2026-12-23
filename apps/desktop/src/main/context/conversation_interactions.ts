@@ -13,6 +13,15 @@ import {
 
 type Kind = ConversationInteraction['kind'];
 type InteractionConversation = Pick<ConversationInteraction, 'kind' | 'conv'>;
+type StoredInteractionRow = {
+  msgSeq?: bigint;
+  senderUid?: string;
+  elements: Element[];
+};
+type StoredInteractionBatch = {
+  c2c?: readonly (StoredInteractionRow & { targetUid: string })[];
+  group?: readonly (StoredInteractionRow & { targetGroupCode: string })[];
+};
 type ScanTargets = Map<Kind, Set<string>>;
 type InteractionBaseline = {
   latest: Map<string, bigint>;
@@ -22,6 +31,9 @@ type Watermarks = Pick<UnreadInfoService, 'getUnreadInfos' | 'onCountsChanged'>;
 const kinds: Kind[] = ['c2c', 'group'];
 const chatType = (kind: Kind) => (kind === 'group' ? 2 : 1);
 const convKey = (kind: Kind, conv: string) => `${chatType(kind)}_${conv}`;
+/** 持续落库期间合并连续全量互动扫描的最小冷却间隔，避免每次文件变化都重扫。 */
+const FULL_SCAN_MIN_INTERVAL_MS = 3_000;
+const FULL_SCAN_MAX_BACKOFF_MS = 10_000;
 
 export function incomingConversationInteraction(
   elements: Element[],
@@ -45,6 +57,25 @@ export function incomingConversationInteraction(
     const [actor, target] = parsePokeDirection(element);
     if (actor && target && !self.has(actor)) return 'poke';
   }
+}
+
+function detectInteractionAction(
+  elements: Element[],
+  self: ReadonlySet<string>,
+  seq: bigint | undefined,
+  senderUid?: string,
+): ConversationInteraction['action'] | undefined {
+  return (
+    incomingConversationInteraction(elements, self) ??
+    (seq === 0n &&
+    senderUid &&
+    !self.has(senderUid) &&
+    !elements.some(
+      ({ kind }) => kind === 'grayTipPoke' || kind === 'grayTipXml' || kind === 'grayTipRevoke',
+    )
+      ? 'seqless'
+      : undefined)
+  );
 }
 
 interface InteractionState {
@@ -93,11 +124,18 @@ export class ConversationInteractionBadges {
   private readonly baselines = new Map<Kind, InteractionBaseline>();
   private stopWatermarks?: () => void;
   private eligible = new Set<string>();
+  // StrictMode 重订阅与快照 getter 可复用同一轮候选，不重复展开历史。
+  private badgeCache?: {
+    candidates: BadgeCandidate[];
+    eligible: ReadonlySet<string>;
+    events: ConversationInteraction[];
+  };
   private scanInFlight?: Promise<void>;
   private timer?: ReturnType<typeof setTimeout>;
   private scheduledAt?: number;
   private reconcileAt?: number;
   private targetAt?: number;
+  private nextFullScanAt?: number;
   private proxyTargets: ScanTargets = new Map();
   private proxyRevision = 0;
   private watching = false;
@@ -159,7 +197,11 @@ export class ConversationInteractionBadges {
   }
 
   get badgeEvents(): ConversationInteraction[] {
-    return this.store.data.candidates.flatMap(
+    if (!this.eligible.size) return [];
+    const candidates = this.store.data.candidates;
+    if (this.badgeCache?.candidates === candidates && this.badgeCache.eligible === this.eligible)
+      return this.badgeCache.events;
+    const events = candidates.flatMap(
       ({ kind, conv, msgId, action, storedWithoutSeq, targetSeq }) => {
         const event: ConversationInteraction = {
           kind,
@@ -172,6 +214,8 @@ export class ConversationInteractionBadges {
         return this.eligible.has(conversationInteractionId(event)) ? [event] : [];
       },
     );
+    this.badgeCache = { candidates, eligible: this.eligible, events };
+    return events;
   }
 
   unsequencedIds(kind: Kind, conv: string): bigint[] {
@@ -206,11 +250,13 @@ export class ConversationInteractionBadges {
       this.scheduledAt = undefined;
       this.reconcileAt = undefined;
       this.targetAt = undefined;
+      this.nextFullScanAt = undefined;
       this.proxyTargets.clear();
       if (!watching) {
         this.stopWatermarks?.();
         this.stopWatermarks = undefined;
         this.eligible.clear();
+        this.badgeCache = undefined;
         this.publish();
       }
     }
@@ -220,25 +266,67 @@ export class ConversationInteractionBadges {
       if (this.store.data.candidates.some(({ kind, conv }) => changed.has(convKey(kind, conv))))
         void this.project(this.generation).catch(() => {});
     });
-    const delay = this.baselines.size || this.scanInFlight ? (defer ? 3000 : 400) : 0;
-    this.reconcileAt = Math.min(this.reconcileAt ?? Infinity, Date.now() + delay);
+    const now = Date.now();
+    const delay =
+      this.baselines.size || this.scanInFlight ? (defer ? FULL_SCAN_MIN_INTERVAL_MS : 400) : 0;
+    const earliest =
+      delay > 0 && this.nextFullScanAt !== undefined
+        ? Math.max(now + delay, this.nextFullScanAt)
+        : now + delay;
+    this.reconcileAt = Math.min(this.reconcileAt ?? Infinity, earliest);
     this.scheduleScan();
   }
 
-  observeProxyConversations(targets: readonly InteractionConversation[]): void {
-    if (this.reads.signal.aborted || !this.enabled() || !targets.length) return;
-    if (!this.watching) this.requestScan();
+  private enqueueScopedTargets(targets: readonly InteractionConversation[]): boolean {
+    let added = false;
     for (const { kind, conv } of targets) {
+      if (!conv) continue;
       let conversations = this.proxyTargets.get(kind);
       if (!conversations) {
         conversations = new Set();
         this.proxyTargets.set(kind, conversations);
       }
-      if (conversations.size < 128) conversations.add(conv);
+      if (conversations.size < 128) {
+        conversations.add(conv);
+        added = true;
+      }
     }
+    return added;
+  }
+
+  observeProxyConversations(targets: readonly InteractionConversation[]): void {
+    if (this.reads.signal.aborted || !this.enabled() || !targets.length) return;
+    if (!this.watching) this.requestScan();
+    if (!this.enqueueScopedTargets(targets)) return;
     this.targetAt ??= Date.now() + 250;
-    // 代理知道目标，其他同时发生的库变化仍有固定期限校准。
-    this.reconcileAt ??= Date.now() + 3000;
+    // 代理知道目标，其他同时发生的库变化仍有固定期限校准，同时遵守全量扫描冷却上限。
+    this.reconcileAt ??= Math.max(Date.now() + FULL_SCAN_MIN_INTERVAL_MS, this.nextFullScanAt ?? 0);
+    this.scheduleScan();
+  }
+
+  /**
+   * 消费数据库监听已捞出的新增消息：仅当本批消息含他人拍一拍、撤回灰条或无序号消息时，
+   * 对对应会话安排 250ms 定向扫描，绕开高频刷屏时的全量扫描冷却；普通消息零额外读库。
+   */
+  observeStoredMessages(change: StoredInteractionBatch): void {
+    if (this.reads.signal.aborted || !this.enabled()) return;
+    const targets: InteractionConversation[] = [];
+    const seen = new Set<string>();
+    const collect = (kind: Kind, conv: string, row: StoredInteractionRow) => {
+      if (!conv) return;
+      const key = `${kind}:${conv}`;
+      if (seen.has(key)) return;
+      if (!detectInteractionAction(row.elements, this.self, row.msgSeq, row.senderUid)) return;
+      seen.add(key);
+      targets.push({ kind, conv });
+    };
+    for (const row of change.c2c ?? []) collect('c2c', row.targetUid, row);
+    for (const row of change.group ?? []) collect('group', row.targetGroupCode, row);
+    if (!targets.length) return;
+    if (!this.watching) this.requestScan();
+    if (!this.baselines.size) return;
+    if (!this.enqueueScopedTargets(targets)) return;
+    this.targetAt ??= Date.now() + 250;
     this.scheduleScan();
   }
 
@@ -246,6 +334,7 @@ export class ConversationInteractionBadges {
     this.proxyRevision++;
     this.proxyTargets.clear();
     this.targetAt = undefined;
+    this.nextFullScanAt = undefined;
     if (this.reconcileAt !== undefined || this.scanInFlight) this.requestScan();
     else this.scheduleScan();
   }
@@ -270,9 +359,29 @@ export class ConversationInteractionBadges {
           targets = this.proxyTargets;
           this.proxyTargets = new Map();
         }
+        const hadBaseline = !targets && this.baselines.size > 0;
+        const startedAt = Date.now();
+        const generation = this.generation;
+        const proxyRevision = this.proxyRevision;
         this.scanInFlight = this.scan(targets)
           .catch(() => {})
           .finally(() => {
+            if (
+              hadBaseline &&
+              !this.reads.signal.aborted &&
+              this.generation === generation &&
+              this.proxyRevision === proxyRevision
+            ) {
+              const now = Date.now();
+              const elapsed = Math.max(0, now - startedAt);
+              const cooldown = Math.min(
+                FULL_SCAN_MAX_BACKOFF_MS,
+                Math.max(FULL_SCAN_MIN_INTERVAL_MS, elapsed * 5),
+              );
+              this.nextFullScanAt = now + cooldown;
+              if (this.reconcileAt !== undefined && this.reconcileAt < this.nextFullScanAt)
+                this.reconcileAt = this.nextFullScanAt;
+            }
             this.scanInFlight = undefined;
             this.scheduleScan();
           });
@@ -318,17 +427,7 @@ export class ConversationInteractionBadges {
       const old = this.baselines.get(kind);
       const idsByConversation = new Map<string, Set<string>>();
       for (const { seq, conv, msgId, sentAt, senderUid, elements } of window.tips) {
-        const action =
-          incomingConversationInteraction(elements, this.self) ??
-          (seq === 0n &&
-          senderUid &&
-          !this.self.has(senderUid) &&
-          !elements.some(
-            ({ kind }) =>
-              kind === 'grayTipPoke' || kind === 'grayTipXml' || kind === 'grayTipRevoke',
-          )
-            ? 'seqless'
-            : undefined);
+        const action = detectInteractionAction(elements, this.self, seq, senderUid);
         if (!action || !conv || !msgId || msgId === '0') continue;
         const event = { kind, conv, msgId, action };
         const id = conversationInteractionId(event);
@@ -481,7 +580,10 @@ export class ConversationInteractionBadges {
     });
     const changed =
       eligible.size !== this.eligible.size || [...eligible].some((id) => !this.eligible.has(id));
-    this.eligible = eligible;
+    if (changed) {
+      this.eligible = eligible;
+      this.badgeCache = undefined;
+    }
     if (retained.length !== state.candidates.length || dismissed.length)
       this.store.replace({
         ...state,
@@ -496,7 +598,7 @@ export class ConversationInteractionBadges {
     groupCode: string;
     id: number;
     eventTime: number;
-    targetSeq: number;
+    targetSeq: string;
     operatorUid: string;
     targetIsSelf: boolean;
     added: boolean;
@@ -514,14 +616,14 @@ export class ConversationInteractionBadges {
     ) {
       return;
     }
+    const targetSeq = input.targetSeq.trim();
+    const validTargetSeq = /^[1-9]\d*$/.test(targetSeq) ? targetSeq : '';
     const event: ConversationInteraction = {
       kind: 'group',
       conv: input.groupCode,
       msgId: String(input.id),
       action: 'reaction',
-      ...(Number.isSafeInteger(input.targetSeq) && input.targetSeq > 0
-        ? { targetSeq: String(input.targetSeq) }
-        : {}),
+      ...(validTargetSeq ? { targetSeq: validTargetSeq } : {}),
     };
     if (!validEvent(event)) return;
     const id = conversationInteractionId(event);
@@ -602,6 +704,7 @@ export class ConversationInteractionBadges {
           if (!read.has(id) || (event.action !== 'recall' && event.seen)) return [event];
           changed = true;
           this.eligible.delete(id);
+          this.badgeCache = undefined;
           acknowledged.add(id);
           if (event.action !== 'recall') return [{ ...event, seen: true }];
           confirmedRecalls.add(id);

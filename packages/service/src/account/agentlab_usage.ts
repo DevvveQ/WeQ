@@ -162,6 +162,7 @@ export class TokenUsageStore {
       db.exec(`
         PRAGMA busy_timeout = 1000;
         PRAGMA journal_mode = WAL;
+        PRAGMA journal_size_limit = 1048576;
         CREATE TABLE IF NOT EXISTS api_usage (
           id TEXT PRIMARY KEY NOT NULL,
           ts INTEGER NOT NULL,

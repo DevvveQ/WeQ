@@ -144,6 +144,8 @@ export interface ConversationIdentity {
   name: string;
   remark: string;
   groupNick: string;
+  /** 40050 — latest message timestamp (unix seconds). */
+  sendTime?: bigint;
 }
 
 /**
@@ -545,7 +547,7 @@ export class RecentContactDb {
           AND ("40094" <> '' OR "41135" <> '' OR "41148" <> ''))`
       : '';
     const rows = await this.qq.query(
-      `SELECT "40021","40030","40010","40094","41135","41148"
+      `SELECT "40021","40030","40010","40094","41135","41148","40050"
        FROM recent_contact_v3_table WHERE "40021" LIKE ? ESCAPE '\\'
          OR CAST("40030" AS TEXT) LIKE ? ESCAPE '\\' OR "40094" LIKE ? ESCAPE '\\'
          OR "41135" LIKE ? ESCAPE '\\' OR "41148" LIKE ? ESCAPE '\\'
@@ -560,6 +562,7 @@ export class RecentContactDb {
       name: toStr(row[3]),
       remark: toStr(row[4]),
       groupNick: toStr(row[5]),
+      sendTime: toBigint(row[6]),
     }));
   }
 

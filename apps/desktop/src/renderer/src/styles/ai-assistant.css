@@ -353,9 +353,14 @@
   cursor: pointer;
 }
 
-.ai-session-switcher-item:hover,
 .ai-session-switcher-item.is-active {
-  background: color-mix(in srgb, var(--weq-accent-effective) 10%, transparent);
+  background: color-mix(in srgb, var(--weq-accent-effective) 12%, transparent);
+}
+
+@media (hover: hover) {
+  .ai-session-switcher-item:not(.is-active):hover {
+    background: color-mix(in srgb, var(--weq-fg-primary) 5%, transparent);
+  }
 }
 
 .ai-session-switcher-item-title {
@@ -375,6 +380,6 @@
 /* .chat-pane 的子项都吃 z-index:1，header 与 message-scroll 同层时后者按 DOM
  * 顺序画在上面，session 切换器的下拉会被消息区盖住。这里只在存在切换器时把
  * header 抬到消息区之上（不加 position，保持网格项语义）。 */
-.chat-pane:has(.ai-session-switcher) > .chat-header {
+.chat-pane.has-header-actions > .chat-header {
   z-index: 2;
 }

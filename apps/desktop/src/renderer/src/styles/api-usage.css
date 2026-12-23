@@ -67,10 +67,15 @@
   transform-box: fill-box;
   cursor: pointer;
 }
-.weq-usage-line-dot:hover,
 .weq-usage-line-dot.is-active {
   fill: var(--weq-accent-effective);
-  transform: scale(1.08);
+  transform: scale(1.12);
+}
+@media (hover: hover) {
+  .weq-usage-line-dot:not(.is-active):hover {
+    fill: color-mix(in srgb, var(--weq-accent-effective) 72%, var(--weq-fg-secondary));
+    transform: scale(1.06);
+  }
 }
 .weq-usage-line-tooltip {
   position: absolute;
@@ -352,8 +357,7 @@
   border-bottom: 1px solid var(--weq-border-subtle);
 }
 
-.weq-usage-accounting-table small,
-.weq-usage-model-name {
+.weq-usage-accounting-table small {
   display: block;
   margin-top: 3px;
   color: var(--weq-fg-secondary);

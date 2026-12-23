@@ -1,8 +1,10 @@
 import {
   AGENTLAB_PROVIDER_CATALOG,
   fetchProviderModels,
+  imageGenerationBaseUrl,
   normalizeModelConfig,
   normalizeProviderConfig,
+  requestImageGeneration,
   resolveEndpoint,
   testChatEndpoint,
   detectModelCapabilities,
@@ -30,6 +32,7 @@ const DEFAULT_MODEL_FIELDS = {
   chat: 'defaultModel',
   vision: 'defaultVisionModel',
   embedding: 'defaultEmbeddingModel',
+  image: 'defaultImageModel',
 } as const;
 const DEFAULT_MODEL_LABELS = {
   chat: '默认聊天模型',
@@ -72,8 +75,6 @@ export class AgentLabConfigService {
   }
 
   getDefaultModel(capability: AgentLabModelCapability = 'chat'): AgentLabModelRef | null {
-    // 生图模型由各功能独立选择，不提供全局默认生图模型。
-    if (capability === 'image') return null;
     return this.userConfig.getSettings().agentLab[DEFAULT_MODEL_FIELDS[capability]];
   }
 
@@ -94,7 +95,7 @@ export class AgentLabConfigService {
     if (!ref) return null;
     const endpoint = this.resolveDefaultEndpoint(ref, 'vision');
     const effort = this.userConfig.getSettings().agentLab.defaultVisionReasoningEffort;
-    return effort && effort !== 'off' ? { ...endpoint, reasoningEffort: effort } : endpoint;
+    return effort ? { ...endpoint, reasoningEffort: effort } : endpoint;
   }
 
   getDefaultVisionReasoningEffort(): string {
@@ -120,6 +121,14 @@ export class AgentLabConfigService {
     return this.setDefaultModel(ref, 'embedding');
   }
 
+  getDefaultImageModelStatus() {
+    return this.getDefaultModelStatus('image');
+  }
+
+  setDefaultImageModel(ref: AgentLabModelRef | null) {
+    return this.setDefaultModel(ref, 'image');
+  }
+
   getDefaultModelStatus(capability: AgentLabModelCapability = 'chat') {
     const ref = this.getDefaultModel(capability);
     if (!ref) return { ref: null, available: false, error: null };
@@ -136,7 +145,6 @@ export class AgentLabConfigService {
   }
 
   setDefaultModel(ref: AgentLabModelRef | null, capability: AgentLabModelCapability = 'chat') {
-    if (capability === 'image') throw new Error('生图模型请在对应功能中单独选择');
     const next = ref ? { providerId: ref.providerId.trim(), model: ref.model.trim() } : null;
     if (next && (next.providerId.includes('\0') || next.model.includes('\0')))
       throw new Error(`${DEFAULT_MODEL_LABELS[capability]}引用无效`);
@@ -220,12 +228,18 @@ export class AgentLabConfigService {
       throw new Error(
         `已保存的模型不支持${DEFAULT_MODEL_LABELS[capability].slice(2)}用途：${ref.model}`,
       );
+    const resolved = resolveEndpoint(
+      provider,
+      model,
+      capability === 'embedding' || capability === 'image'
+        ? undefined
+        : this.getModelTokenDefaults(),
+    );
     return {
-      ...resolveEndpoint(
-        provider,
-        model,
-        capability === 'embedding' ? undefined : this.getModelTokenDefaults(),
-      ),
+      ...resolved,
+      ...(capability === 'image'
+        ? { baseUrl: imageGenerationBaseUrl(resolved.baseUrl), kind: 'image' as const }
+        : {}),
       providerId: provider.id,
       providerName: provider.name,
       modelIdentity: modelEndpointIdentity(ref, provider.baseUrl),
@@ -283,6 +297,25 @@ export class AgentLabConfigService {
       onUsage: this.onUsage,
     };
     if (!input.capability || input.capability === 'chat') return testChatEndpoint(endpoint);
+    if (input.capability === 'image') {
+      try {
+        await requestImageGeneration(
+          {
+            ...endpoint,
+            baseUrl: imageGenerationBaseUrl(endpoint.baseUrl),
+            kind: 'image',
+            timeoutMs: 60_000,
+          },
+          {
+            prompt: '生成一张简单的测试图片：白色背景，中间一个蓝色圆形。不要包含文字。',
+            size: '1024x1024',
+          },
+        );
+        return { ok: true };
+      } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : String(error) };
+      }
+    }
     const [result] = await detectModelCapabilities(endpoint, [input.capability]);
     return result?.status === 'supported'
       ? { ok: true }

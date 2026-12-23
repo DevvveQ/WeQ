@@ -70,7 +70,7 @@ afterEach(() => {
 });
 
 describe('私聊正在输入状态广播', () => {
-  it('开启全部后：输入框不再有开关按钮，仍有输入时按十秒节流广播', async () => {
+  it('开启全部后：输入框不再有开关按钮，仍有输入时按八秒节流广播', async () => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(100_000);
@@ -101,13 +101,13 @@ describe('私聊正在输入状态广播', () => {
         undefined,
         { refreshCaches: false, feedback: 'silent' },
       ]);
-      vi.setSystemTime(109_999);
+      vi.setSystemTime(107_999);
       await input();
       expect(session.send).toHaveBeenCalledTimes(1);
-      vi.setSystemTime(110_000);
+      vi.setSystemTime(108_000);
       await input(1);
       expect(session.send).toHaveBeenCalledTimes(2);
-      vi.setSystemTime(120_000);
+      vi.setSystemTime(116_000);
       session.busy = true;
       await input();
       session.busy = false;

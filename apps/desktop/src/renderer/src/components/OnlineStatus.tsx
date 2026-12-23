@@ -91,7 +91,7 @@ export function OnlineStatus({
     status.type === 10 && status.subType === 2000 ? status.customStatus?.text?.trim() : '';
   const withBaseStatus = showBaseStatus || Boolean(customText);
   const detail = withBaseStatus
-    ? status.subTypeName || customText || status.displayStatus
+    ? status.statusDetail || status.subTypeName || customText || status.displayStatus
     : status.displayStatus;
   const hasDetail = withBaseStatus && detail !== status.typeName;
 

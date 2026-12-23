@@ -96,11 +96,16 @@
   color: var(--weq-fg-secondary);
 }
 
-.weq-record-filter-trigger:hover,
 .weq-record-filter-trigger[aria-expanded='true'],
 .weq-record-filter-trigger[data-active] {
   background: var(--muted);
   color: var(--primary);
+}
+@media (hover: hover) {
+  .weq-record-filter-trigger:not([aria-expanded='true'], [data-active]):hover {
+    background: color-mix(in srgb, var(--weq-fg-primary) 6%, transparent);
+    color: var(--weq-fg-primary);
+  }
 }
 
 .weq-record-sender-avatar {

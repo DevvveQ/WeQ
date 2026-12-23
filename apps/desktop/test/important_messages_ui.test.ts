@@ -2,6 +2,7 @@ import { act, createElement as h } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ImportantMessagesList } from '../src/renderer/src/components/ImportantMessages';
+import { mockAutoPageObserver } from './helpers/intersection_observer';
 const rpc = vi.hoisted(() => ({ query: vi.fn(), previews: vi.fn() }));
 vi.mock('../src/renderer/src/trpc/client', () => ({
   client: {
@@ -115,6 +116,7 @@ it('定位进行中防止重复请求，结束后可以再定位', async () => {
   expect(hit().disabled).toBe(false);
 });
 it('八类多选与全选清空沿用搜索选择方式，分页重置游标，失败可重试', async () => {
+  const io = mockAutoPageObserver();
   rpc.query.mockResolvedValueOnce(page(['102'], '102'));
   await render();
   const filterToggle = host.querySelector<HTMLButtonElement>('[aria-label="筛选重要消息"]')!;
@@ -122,18 +124,13 @@ it('八类多选与全选清空沿用搜索选择方式，分页重置游标，�
   expect(filters.hidden).toBe(true);
   await act(async () => filterToggle.click());
   expect(filters.hidden).toBe(false);
-  expect(
-    host.querySelector('.weq-important-more')?.compareDocumentPosition(host.querySelector('ul')!) &
-      Node.DOCUMENT_POSITION_FOLLOWING,
-  ).toBeTruthy();
-  rpc.query.mockResolvedValueOnce(page(['101']));
-  await act(async () =>
-    [...host.querySelectorAll('button')]
-      .find((button) => button.textContent === '加载更早消息')!
-      .click(),
+  expect(host.querySelector('ul')?.firstElementChild?.classList.contains('weq-auto-page')).toBe(
+    true,
   );
+  rpc.query.mockResolvedValueOnce(page(['101']));
+  await io.triggerAll();
   expect(rpc.query.mock.calls.at(-1)?.[0].before).toBe('102');
-  expect(host.querySelectorAll('li')).toHaveLength(2);
+  expect(host.querySelectorAll('[data-important-seq]')).toHaveLength(2);
   expect(
     [...host.querySelectorAll<HTMLElement>('[data-important-seq]')].map(
       (item) => item.dataset.importantSeq,
@@ -249,6 +246,7 @@ it('切换来源后丢弃迟到结果', async () => {
 });
 
 it('关闭时不轮询；重新打开自动补新摘要，不丢已加载旧页或重复已有行', async () => {
+  const io = mockAutoPageObserver();
   rpc.query.mockResolvedValueOnce(page(['102', '101'], '101'));
   await render();
   await act(async () => root.render(h(ImportantMessagesList, { ...props, open: false })));
@@ -262,10 +260,6 @@ it('关闭时不轮询；重新打开自动补新摘要，不丢已加载旧页�
   ).toEqual(['101', '102', '103']);
   expect(rpc.query.mock.calls.at(-1)?.[0].before).toBeUndefined();
   rpc.query.mockResolvedValueOnce(page(['100']));
-  await act(async () =>
-    [...host.querySelectorAll('button')]
-      .find((item) => item.textContent === '加载更早消息')!
-      .click(),
-  );
+  await io.triggerAll();
   expect(rpc.query.mock.calls.at(-1)?.[0].before).toBe('101');
 });

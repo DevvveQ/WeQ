@@ -11,6 +11,7 @@ import { UserRoundMinus, X } from 'lucide-react';
 import { EmptyState } from './EmptyState';
 import { Avatar, GroupMembersSkeleton } from '../im-template/template/primitives';
 import { OverlayLayer } from './OverlayLayer';
+import { GROUP_LEFT_MEMBERS_FRAME } from './groupDialogFrames.shared';
 import { cn } from '../im-template/template/classNames';
 import '../styles/group-left-members.css';
 import { ProfileAvatar } from './ProfileAvatar';
@@ -45,20 +46,20 @@ export function GroupLeftMembersDialog({
 
   return (
     <OverlayLayer
-      presentation="popover"
-      title="已退群成员"
-      className={cn('modal-scrim', 'group-info-detail-scrim', 'weq-group-left-members-layer')}
+      presentation={GROUP_LEFT_MEMBERS_FRAME.presentation}
+      title={GROUP_LEFT_MEMBERS_FRAME.title}
+      className={cn(GROUP_LEFT_MEMBERS_FRAME.layerClass)}
       onClose={onClose}
     >
       <section
-        className={cn('group-info-detail-dialog', 'weq-group-left-members')}
+        className={cn(GROUP_LEFT_MEMBERS_FRAME.frameClass)}
         role="dialog"
-        aria-label="已退群成员"
+        aria-label={GROUP_LEFT_MEMBERS_FRAME.title}
         onMouseDown={(event) => event.stopPropagation()}
       >
         <header>
           <div>
-            <strong>已退群成员</strong>
+            <strong>{GROUP_LEFT_MEMBERS_FRAME.title}</strong>
             <span>{groupName}</span>
           </div>
           <button className={cn('icon-button')} type="button" title="关闭" onClick={onClose}>

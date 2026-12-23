@@ -4,6 +4,7 @@ import regions from '@resources/weather/regions.json';
 // 保持渲染器独立于协议包的 Node 传输入口。
 export const BATTERY_STATUS = 1000;
 export const WEATHER_STATUS = 1030;
+export const STEPS_STATUS = 2017;
 
 type Region = { code: string; name: string; children?: Region[] };
 

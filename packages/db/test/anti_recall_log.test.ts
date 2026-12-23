@@ -75,6 +75,45 @@ function insertRow(
 }
 
 describe('AntiRecallDb recall log (offline fixture)', () => {
+  it('无记录表、缺时间列或已有等价索引时跳过自动写入', async () => {
+    createFixture(false);
+    const create = vi.spyOn(nt, 'tryCreateIndex');
+    const ready = vi.fn(async () => true);
+    expect((await db.inspect()).missingTimeIndex).toBe(false);
+    fixtureDb(dbPath).exec('CREATE TABLE weq_recall_log(msgid INTEGER PRIMARY KEY)');
+    expect(await db.tryCreateTimeIndex(ready)).toBe(false);
+    fixtureDb(dbPath).exec(
+      'ALTER TABLE weq_recall_log ADD COLUMN recall_ts INTEGER; CREATE INDEX equivalent ON weq_recall_log(recall_ts, msgid)',
+    );
+    const refreshed = new AntiRecallDb(nt, { dbPath });
+    expect(await refreshed.tryCreateTimeIndex(ready)).toBe(true);
+    expect(ready).not.toHaveBeenCalled();
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it('不同排序规则的时间索引无法加速增量查询，仍需补建', async () => {
+    createFixture(false);
+    fixtureDb(dbPath).exec(`
+      CREATE TABLE weq_recall_log(msgid INTEGER PRIMARY KEY, recall_ts INTEGER);
+      CREATE INDEX wrong_order ON weq_recall_log(recall_ts COLLATE NOCASE);
+    `);
+    expect(await db.inspect()).toMatchObject({ missingTimeIndex: true, hasTimeIndex: false });
+    expect(await db.tryCreateTimeIndex(async () => true)).toBe(true);
+    expect(await db.inspect()).toMatchObject({ missingTimeIndex: false, hasTimeIndex: true });
+  });
+
+  it('旧表缺少消息 ID 时停止安装，原记录保持不变', async () => {
+    createFixture(false);
+    fixtureDb(dbPath).exec(`CREATE TABLE weq_recall_log(orig_body BLOB);
+      INSERT INTO weq_recall_log VALUES (X'FF')`);
+    const write = vi.spyOn(nt, 'executeSqlWrite');
+    await expect(db.reconcile([], true)).rejects.toThrow('缺少消息 ID');
+    expect(write).not.toHaveBeenCalled();
+    expect(
+      fixtureDb(dbPath).prepare('SELECT hex(orig_body) AS body FROM weq_recall_log').get(),
+    ).toMatchObject({ body: 'FF' });
+  });
+
   it('按实际触发器定义核对覆盖，识别部分安装、旧范围与残留规则', async () => {
     createFixture(false);
     fixtureDb(dbPath).exec(`
@@ -99,7 +138,11 @@ describe('AntiRecallDb recall log (offline fixture)', () => {
       state: 'partial',
       byKind: { c2c: 'missing', group: 'installed', dataline: 'none' },
     });
-    expect((await db.reconcile(targets)).changed).toBe(false);
+    fixtureDb(dbPath).exec('DROP INDEX weq_recall_by_time');
+    expect(await db.reconcile(targets)).toMatchObject({ changed: false, hasTimeIndex: true });
+    fixtureDb(dbPath).exec(`DROP INDEX weq_recall_by_time;
+      CREATE INDEX weq_recall_by_time ON weq_recall_log(conv, recall_ts)`);
+    expect(await db.reconcile(targets)).toMatchObject({ changed: false, hasTimeIndex: false });
     fixtureDb(dbPath).exec(`DROP TRIGGER weq_anti_recall_group;
       CREATE TRIGGER weq_anti_recall_group AFTER INSERT ON c2c_msg_table BEGIN SELECT 1; END;`);
     expect(compareAntiRecallRules(await db.status(), targets, false).state).toBe('mismatch');
@@ -350,5 +393,31 @@ describe('AntiRecallDb recall log (offline fixture)', () => {
       (await db.listRecallsSince({ recallTs: 1700000500, msgId: big })).map((r) => r.msgid),
     ).toEqual([String(bigger)]);
     expect(await db.listRecallsSince({ recallTs: 1700000500, msgId: bigger })).toEqual([]);
+  });
+
+  it('确认 weq_recall_log 存在后跨实例跳过重复 sqlite_master 探测，删表后仍安全退回空结果', async () => {
+    createFixture(true);
+    insertRow(10, 'group', '777', 1700000010);
+    const sqls: string[] = [];
+    const orig = nt.executeSql.bind(nt);
+    vi.spyOn(nt, 'executeSql').mockImplementation((path, sql, params) => {
+      sqls.push(sql);
+      return orig(path, sql, params);
+    });
+
+    // 首次读取探测一次 sqlite_master 并查询撤回表
+    expect(await db.listRecallsSince({ recallTs: 0 })).toHaveLength(1);
+    expect(sqls.filter((s) => s.includes('sqlite_master'))).toHaveLength(1);
+
+    // 后续轮询（包括重新 new AntiRecallDb 借用同 binding）不再查 sqlite_master
+    const second = new AntiRecallDb(nt, { dbPath, key: 'fixture-key' });
+    expect(await second.listRecallsSince({ recallTs: 1700000010, msgId: 10n })).toEqual([]);
+    expect(sqls.filter((s) => s.includes('sqlite_master'))).toHaveLength(1);
+
+    // 若外部删表，优雅返回空并清除缓存，下一次恢复先探测
+    fixtureDb(dbPath).exec('DROP TABLE weq_recall_log');
+    expect(await second.listRecallsSince({ recallTs: 0 })).toEqual([]);
+    expect(await second.listRecallsSince({ recallTs: 0 })).toEqual([]);
+    expect(sqls.filter((s) => s.includes('sqlite_master'))).toHaveLength(2);
   });
 });

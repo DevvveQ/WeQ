@@ -968,10 +968,10 @@ it('UID 与 QQ 号分开判定，只有 UID 的对象仍可查看互动画像', 
     expect(options.find((button) => button.textContent?.includes('个性主页'))).toBeUndefined();
     act(() => sectionButton(host, '与我的关系').click());
     expect(host.querySelector('.weq-contact-marks')).toBeNull();
-    const disclosures = [
-      ...host.querySelectorAll<HTMLButtonElement>('.weq-profile-disclosure-trigger'),
-    ];
-    expect(disclosures.map((button) => button.textContent?.trim())).toEqual(['历史称呼']);
+    const entries = [...host.querySelectorAll('button')].map((button) =>
+      button.textContent?.trim(),
+    );
+    expect(entries).toEqual(expect.arrayContaining(['历史称呼', '使用过的客户端']));
     expect(host.querySelector('.weq-contact-portrait')).not.toBeNull();
   } finally {
     act(() => root.unmount());

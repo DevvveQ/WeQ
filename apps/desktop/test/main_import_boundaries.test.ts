@@ -49,11 +49,21 @@ const imports = files(root).flatMap((path) => {
 });
 
 it.each([
-  ['voice', true],
-  ['mcp/openai_tools', false],
-  ['capture_session', false],
-] as const)('主进程 %s 统一加载方式，不再产生无效动态导入', (name, dynamic) => {
+  { name: 'voice', dynamic: true, dynamicSources: [] },
+  { name: 'mcp/openai_tools', dynamic: false, dynamicSources: [] },
+  { name: 'capture_session', dynamic: false, dynamicSources: [] },
+  { name: 'online_transcribe', dynamic: false, dynamicSources: [] },
+  { name: 'media_protocol', dynamic: false, dynamicSources: [] },
+  { name: 'protocol_asset_url', dynamic: false, dynamicSources: [] },
+])('主进程 $name 统一加载方式，不再产生无效动态导入', ({ name, dynamic, dynamicSources }) => {
   const consumers = imports.filter((entry) => entry.target === resolve(root, name));
   expect(consumers.length).toBeGreaterThan(0);
-  expect(consumers.filter((entry) => entry.dynamic !== dynamic)).toEqual([]);
+  const exceptions = new Set(dynamicSources.map((source) => resolve(root, source)));
+  for (const source of exceptions) {
+    expect(consumers.filter((entry) => entry.source === source && entry.dynamic)).toHaveLength(1);
+  }
+  if (exceptions.size > 0) expect(consumers.some((entry) => !entry.dynamic)).toBe(true);
+  expect(
+    consumers.filter((entry) => entry.dynamic !== (exceptions.has(entry.source) || dynamic)),
+  ).toEqual([]);
 });

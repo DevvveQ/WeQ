@@ -9,6 +9,7 @@ import { ToolbarLabel } from './CompactToolbar';
 import { observeCompactToolbar } from './CompactToolbar.shared';
 import { useEffect, useMemo, useState, type ReactElement } from 'react';
 import { OverlayLayer } from './OverlayLayer';
+import { captureOverlayScopeChain } from '../lib/overlayStack';
 import { ChevronLeft, ChevronRight, Copy, Store, RefreshCw, X } from 'lucide-react';
 import type { MarketPackFeeType } from '@weq/service';
 import { trpc } from '@renderer/trpc/client';
@@ -78,6 +79,8 @@ export function MarketFaceLightbox(): ReactElement | null {
   // 切号或宿主卸载时释放浮层及原消息锚点。
   useEffect(() => close, [account, close]);
 
+  const parentScopeChain = useMemo(() => captureOverlayScopeChain(anchor), [anchor]);
+
   if (typeof document === 'undefined' || !packId) return null;
 
   return (
@@ -85,6 +88,7 @@ export function MarketFaceLightbox(): ReactElement | null {
       <OverlayLayer
         fade
         presentation="popover"
+        parentScopeChain={parentScopeChain}
         anchor={anchor}
         anchorPlacement="side"
         className="weq-mface-popover-layer"

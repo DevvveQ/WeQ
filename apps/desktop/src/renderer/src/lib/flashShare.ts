@@ -9,7 +9,7 @@
  *
  * 短码本身就是**公开分享链接**（`https://qfile.qq.com/q/<code>`），所以：
  *   · 对账：发送侧 0x93cf 回执的 `shareUrl` 就是同一个短码，直接拿来当签名；
- *   · 查看：卡片直接把这一页嵌进 `FlashShareDialog`，不需要 filesetId。
+ *   · 查看：点击降级卡片复制这条公开链接到剪贴板，不需要 filesetId。
  * 只有「按 filesetId 走匿名 RPC 列目录 / 下载」那条路才要 uuid，而降级消息里根本没有
  * uuid、protocol 也没法从短码反查（0x93d3_1 传短码 = 100002）—— 那条路不碰降级消息。
  */

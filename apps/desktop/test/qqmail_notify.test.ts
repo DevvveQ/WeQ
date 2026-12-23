@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   context: {} as { services?: unknown; account?: unknown },
   focused: false,
+  minimized: false,
   options: [] as { title: string; body: string }[],
   click: null as (() => void) | null,
   show: vi.fn(),
@@ -29,7 +30,7 @@ vi.mock('../src/main/main_window', () => ({
   getMainWindow: () => ({
     isDestroyed: () => false,
     isFocused: () => mocks.focused,
-    isMinimized: () => false,
+    isMinimized: () => mocks.minimized,
     show: () => {},
     focus: mocks.focus,
   }),
@@ -46,6 +47,7 @@ let mail: { status(): { notifications: boolean }; events: { emit: ReturnType<typ
 beforeEach(() => {
   mocks.options = [];
   mocks.focused = false;
+  mocks.minimized = false;
   mocks.click = null;
   mocks.show.mockReset();
   mocks.focus.mockReset();
@@ -54,6 +56,24 @@ beforeEach(() => {
   mocks.context = { services: { mail }, account: { context: { uin: '12345678' } } };
 });
 describe('邮箱系统通知', () => {
+  it.each([
+    { focused: true, minimized: false, expected: 0 },
+    { focused: false, minimized: false, expected: 1 },
+    { focused: false, minimized: true, expected: 1 },
+  ])('双渠道邮件提醒，聚焦=$focused 最小化=$minimized', ({ focused, minimized, expected }) => {
+    mocks.focused = focused;
+    mocks.minimized = minimized;
+    Object.assign(mocks.context, {
+      bootstrap: {
+        userConfig: {
+          getSettings: () => ({ notificationEvents: { mail: { banner: true, system: true } } }),
+        },
+      },
+    });
+    setNotificationForeground({ view: 'messages', conversationKey: null });
+    handleMailNotification('12345678', notice);
+    expect(mocks.show).toHaveBeenCalledTimes(expected);
+  });
   it('只显示通用文案，当前账号点击后打开邮件', () => {
     handleMailNotification('12345678', notice);
     expect(mocks.show).toHaveBeenCalledTimes(1);

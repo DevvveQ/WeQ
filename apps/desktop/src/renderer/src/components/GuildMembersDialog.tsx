@@ -1,12 +1,13 @@
 import type { inferRouterOutputs } from '@trpc/server';
-import { ChevronLeft, ChevronRight, UsersRound, X } from 'lucide-react';
-import { useId, useMemo, useState } from 'react';
+import { UsersRound, X } from 'lucide-react';
+import { useId, useMemo } from 'react';
 import type { AppRouter } from '../../../shared/router';
 import type { QQWriteBinding } from '../hooks/useQQWriteSession';
 import { trpc } from '../trpc/client';
+import { AutoPageSentinel } from './AutoPageSentinel';
 import { Modal } from './Dialog';
 import { EmptyState } from './EmptyState';
-import { LoadingSpinner, PanelLoading } from './LoadingIndicator';
+import { PanelLoading } from './LoadingIndicator';
 import { QqAvatar } from './QqAvatar';
 import '../styles/guild-members.css';
 
@@ -30,7 +31,6 @@ export function GuildMembersDialog({
   onClose: () => void;
 }) {
   const titleId = useId();
-  const [pageIndex, setPageIndex] = useState(0);
   const query = trpc.account.guild.memberPage.useInfiniteQuery(
     { ...binding, guild: guildId, channelId },
     {
@@ -42,38 +42,33 @@ export function GuildMembersDialog({
       getNextPageParam: (page) => page.next ?? undefined,
     },
   );
-  const pages = useMemo(() => {
+  const members = useMemo(() => {
+    if (!query.data?.pages.length) return undefined;
     // 服务端可能在后续页重复返回已列出的成员。
     const seen = new Set<string>();
-    return query.data?.pages.map((page) =>
-      page.items.filter(({ tinyId }) => {
-        if (seen.has(tinyId)) return false;
-        seen.add(tinyId);
-        return true;
-      }),
-    );
-  }, [query.data]);
-  const members = pages?.[pageIndex];
-  const hasCachedNext = Boolean(pages?.[pageIndex + 1]);
-  const next = query.data?.pages[pageIndex]?.next;
-  const repeatedCursor =
-    !hasCachedNext &&
-    !!next &&
-    query.data?.pages.some(
-      (page, index) =>
-        index < pageIndex &&
-        page.next?.index === next.index &&
-        page.next?.transBuf === next.transBuf,
-    );
-
-  async function goNext() {
-    if (hasCachedNext) {
-      setPageIndex(pageIndex + 1);
-    } else if (enabled && next && !repeatedCursor && !query.isFetching) {
-      const result = await query.fetchNextPage({ cancelRefetch: false });
-      if (result.data?.pages[pageIndex + 1]) setPageIndex(pageIndex + 1);
+    const list: MemberPage['items'] = [];
+    for (const page of query.data.pages) {
+      for (const member of page.items) {
+        if (seen.has(member.tinyId)) continue;
+        seen.add(member.tinyId);
+        list.push(member);
+      }
     }
-  }
+    return list;
+  }, [query.data]);
+  const fetchedPages = query.data?.pages ?? [];
+  const lastPage = fetchedPages.at(-1);
+  const next = lastPage?.next;
+  const repeatedCursor =
+    !!next &&
+    fetchedPages
+      .slice(0, -1)
+      .some((page) => page.next?.index === next.index && page.next?.transBuf === next.transBuf);
+
+  const loadMore = () => {
+    if (enabled && next && !repeatedCursor && !query.isFetching)
+      void query.fetchNextPage({ cancelRefetch: false });
+  };
 
   return (
     <Modal
@@ -100,12 +95,22 @@ export function GuildMembersDialog({
           <X size={17} aria-hidden />
         </button>
       </header>
-      <div className="weq-guild-members-body" key={pageIndex}>
+      <div className="weq-guild-members-body">
         {members?.length ? (
-          <ul className="weq-guild-members-list" aria-label="当前页成员">
+          <ul className="weq-guild-members-list" aria-label="频道成员列表">
             {members.map((member) => (
               <MemberRow key={member.tinyId} member={member} />
             ))}
+            <AutoPageSentinel
+              as="li"
+              active={enabled && !repeatedCursor}
+              hasMore={Boolean(next)}
+              loading={query.isFetchingNextPage}
+              error={query.isError}
+              loadingText="正在加载更多成员…"
+              onLoad={loadMore}
+              resetKey={next ? `${next.index}:${next.transBuf}` : ''}
+            />
           </ul>
         ) : query.isInitialLoading ? (
           <PanelLoading>正在加载成员…</PanelLoading>
@@ -127,39 +132,27 @@ export function GuildMembersDialog({
           />
         ) : (
           <EmptyState
-            title={members ? '此页暂无成员' : '频道暂不可用'}
+            title={members ? '暂无成员' : '频道暂不可用'}
             icon={<UsersRound />}
             role="status"
           />
         )}
       </div>
-      {members && (
+      {members && (repeatedCursor || query.isError) && (
         <footer className="weq-guild-members-footer">
-          {repeatedCursor ? (
-            <p role="status">QQ 返回了重复的分页游标。</p>
-          ) : query.isError && !hasCachedNext ? (
-            <p role="status">下一页加载失败，点击「下一页」重试。</p>
-          ) : null}
-          <button
-            type="button"
-            className="weq-set-btn"
-            disabled={pageIndex === 0 || query.isFetchingNextPage}
-            onClick={() => setPageIndex(pageIndex - 1)}
-          >
-            <ChevronLeft size={15} aria-hidden /> 上一页
-          </button>
-          <span role="status" className="weq-guild-members-page">
-            第 {pageIndex + 1} 页
-          </span>
-          <button
-            type="button"
-            className="weq-set-btn"
-            disabled={!hasCachedNext && (!enabled || !next || !!repeatedCursor || query.isFetching)}
-            onClick={() => void goNext()}
-          >
-            下一页{' '}
-            {query.isFetchingNextPage ? <LoadingSpinner /> : <ChevronRight size={15} aria-hidden />}
-          </button>
+          <p role="status">
+            {repeatedCursor ? 'QQ 返回了重复的分页游标。' : '更多成员加载失败，请重试。'}
+          </p>
+          {query.isError && !repeatedCursor && (
+            <button
+              type="button"
+              className="weq-set-btn weq-set-btn-soft"
+              disabled={!enabled || query.isFetching}
+              onClick={loadMore}
+            >
+              重试加载更多
+            </button>
+          )}
         </footer>
       )}
     </Modal>

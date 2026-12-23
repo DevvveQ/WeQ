@@ -48,6 +48,30 @@ it('启动观察按阶段收集直接读取的行，只对有限结果值估算�
     clock.mockRestore();
   }
 });
+it('独立连接建索引时前台读取仍能完成，同库写入继续互斥', async () => {
+  const gate = Promise.withResolvers<boolean>();
+  const write = vi.fn(async () => 1);
+  const read = vi.fn(async () => [[42]]);
+  const nt = {
+    executeSql: read,
+    executeSqlWrite: write,
+    tryCreateIndex: vi.fn(() => gate.promise),
+    closeDb: vi.fn(),
+  } as unknown as NtHelperBinding;
+  const db = new QqDb(nt, { dbPath: '/synthetic/index.db' });
+  const index = withDatabasePriority('background', () => db.tryCreateIndex('by_time', 'log', 'ts'));
+  expect(nt.tryCreateIndex).toHaveBeenCalledOnce();
+  const foreground = db.query('SELECT 42');
+  expect(read).toHaveBeenCalledOnce();
+  const update = db.write('UPDATE log SET ts=1');
+  expect(await foreground).toEqual([[42]]);
+  expect(write).not.toHaveBeenCalled();
+  gate.resolve(true);
+  expect(await index).toBe(true);
+  expect(await update).toBe(1);
+  expect(write).toHaveBeenCalledOnce();
+});
+
 it('维护中前台写入立即拒绝，后台写入在队列外暂停，读取仍可完成且暂停可取消', async () => {
   const path = '/synthetic/maintenance-write.db';
   const write = vi.fn(async () => 1);

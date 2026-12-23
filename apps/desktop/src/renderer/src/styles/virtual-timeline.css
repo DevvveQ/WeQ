@@ -28,11 +28,7 @@
 }
 .weq-virtual-timeline.is-windowed > .weq-virtual-timeline-row {
   position: absolute;
-}
-
-.weq-virtual-timeline.is-windowed[data-prewarm-enabled] {
-  /* 让 Chromium 提前记录已预挂载完整行的画面。 */
-  filter: blur(0.01px);
+  contain: style;
 }
 
 .weq-timeline-scroll-preview-clip {

@@ -19,6 +19,7 @@ import { qqEssenceTargetParts } from '../lib/qqEssenceTarget';
 import { QQEssenceAction } from './QQMessageEssenceAction';
 import '../styles/group-essence-dialog.css';
 import '../styles/group-essence-actions.css';
+import { AutoPageSentinel } from './AutoPageSentinel';
 import { ContactEmptyState } from './contactProfile/ContactRow';
 
 /** 显示用的群精华数据（已转换） */
@@ -266,14 +267,14 @@ export function GroupEssenceDialog({
             </ContactEmptyState>
           )}
           {loadMore ? (
-            <button
-              type="button"
-              className="weq-group-text-action"
-              disabled={loadMore.loading}
-              onClick={loadMore.onLoad}
-            >
-              加载更多精华
-            </button>
+            <AutoPageSentinel
+              hasMore
+              loading={loadMore.loading}
+              error={Boolean(onlineError)}
+              loadingText="正在拉取更多精华…"
+              onLoad={loadMore.onLoad}
+              resetKey={visible.length}
+            />
           ) : null}
         </div>
       </section>

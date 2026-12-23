@@ -1,7 +1,19 @@
 import { constants } from 'node:fs';
-import { copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm } from 'node:fs/promises';
+import {
+  copyFile,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  realpath,
+  rename,
+  rm,
+} from 'node:fs/promises';
+import { createConnection } from 'node:net';
 import { createHash } from 'node:crypto';
 import { dirname, join, resolve } from 'node:path';
+import { setTimeout as pause } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import {
   AUTHORIZATION_TARGETS,
@@ -12,6 +24,7 @@ import {
   acquireProcessLock,
   exists,
   hashFile,
+  processIsAlive,
   readCache,
   readJson,
   writeJson,
@@ -32,6 +45,8 @@ const inputs = [
   'rust-toolchain',
   'rust-toolchain.toml',
   '.cargo',
+  'authorization-helper/src',
+  'authorization-helper/build.rs',
   'authorization-helper/Cargo.toml',
   'src',
   'vendor',
@@ -93,14 +108,37 @@ export async function nativeSourceFingerprint(
     ...Object.keys(env).filter((name) => name.startsWith('CARGO_PROFILE_')),
   ].sort())
     hash.update(`${name}=${env[name] ?? ''}\0`);
-  for (const path of files) {
-    hash.update(`${path}\0`);
+  const hashEntry = async (rootDir, relPath) => {
+    const full = join(rootDir, relPath);
+    hash.update(`${relPath}\0`);
     try {
-      hash.update(await hashFile(join(source, path)));
+      hash.update(await hashFile(full));
     } catch (error) {
-      if (error.code !== 'ENOENT') throw error;
-      hash.update('missing');
+      if (error.code === 'ENOENT') {
+        hash.update('missing');
+        return;
+      }
+      if (error.code === 'EISDIR') {
+        // Submodule gitlink (mode 160000): fingerprint its HEAD and working tree files.
+        const head = (
+          await run('git', ['rev-parse', 'HEAD'], { cwd: full, env, capture: true })
+        ).trim();
+        const subListed = await run(
+          'git',
+          ['ls-files', '-z', '--cached', '--others', '--exclude-standard'],
+          { cwd: full, env, capture: true },
+        );
+        hash.update(`submodule:${head}\0`);
+        for (const subPath of [...new Set(subListed.split('\0').filter(Boolean))].sort()) {
+          await hashEntry(full, subPath);
+        }
+        return;
+      }
+      throw error;
     }
+  };
+  for (const path of files) {
+    await hashEntry(source, path);
   }
   return hash.digest('hex');
 }
@@ -149,7 +187,9 @@ export async function verifyNativeBundle(
     const path = require('node:path');
     const nt = require(process.argv[1]);
     assert.equal(nt.getInitStatus(), 0, 'native 初始化失败或构建已过期');
-    assert.equal(nt.getBuildInfo().isDev, process.argv[3] === 'local', 'native 来源模式不一致');
+    const info = nt.getBuildInfo();
+    assert.equal(info.isDev, process.argv[3] === 'local', 'native 来源模式不一致');
+    assert.notEqual(info.hostAuthorization, 'denied', '此正式组件需要有效的设备开发授权，或使用本地 nt_helper 源码编译开发版');
     assert.equal(typeof nt.ptFetchOidbPskey, 'function', '当前 native 缺少 QQ 空间和频道所需的 ptFetchOidbPskey，请更新配套 native 后重新启动');
     for (const kind of process.argv[3] === 'local' ? ['font', 'bubble', 'widget'] : []) {
       const { response: { items } } = JSON.parse(fs.readFileSync(path.join(process.argv[2], 'resources/dress', 'ranking-' + kind + '.json')));
@@ -169,34 +209,266 @@ export async function verifyNativeBundle(
   );
 }
 
-export async function assertNativeUnused(
+function nativeInUseError(pids, message) {
+  const list = pids.join(', ');
+  return Object.assign(
+    new Error(
+      message ??
+        `当前仓库的 native 正被使用（PID ${list}），如需更新，请先停止占用它的后台服务或开发进程`,
+    ),
+    { code: 'NATIVE_IN_USE', pids },
+  );
+}
+
+export async function findNativeHolders(
   root,
   { platform = nativePlatform(), run = runCommand } = {},
 ) {
   const addon = join(root, platform.directory, 'nt_helper.node');
-  if (!(await exists(addon))) return;
+  if (!(await exists(addon))) return [];
   if (process.platform === 'darwin') {
     let pids;
     try {
       pids = await run('/usr/sbin/lsof', ['-t', addon], { capture: true });
     } catch (error) {
-      if (error.exitCode === 1) return;
+      if (error.exitCode === 1) return [];
       throw error;
     }
-    if (pids.trim())
-      throw new Error('当前仓库的 native 正被使用，请先退出相应 WeQ 或 Web 开发进程');
-  } else if (process.platform === 'linux') {
+    return [...new Set(pids.trim().split(/\s+/).filter(Boolean))];
+  }
+  if (process.platform === 'linux') {
+    const holders = [];
     for (const pid of await readdir('/proc')) {
       if (!/^\d+$/.test(pid)) continue;
       try {
-        if ((await readFile(`/proc/${pid}/maps`, 'utf8')).includes(addon))
-          throw new Error('当前仓库的 native 正被使用，请先退出相应 WeQ 或 Web 开发进程');
+        if ((await readFile(`/proc/${pid}/maps`, 'utf8')).includes(addon)) holders.push(pid);
       } catch (error) {
         if (!['ENOENT', 'ESRCH', 'EACCES', 'EPERM'].includes(error.code)) throw error;
       }
     }
+    return holders;
   }
   // Windows 的已加载 DLL 由系统文件共享规则阻止替换，安装事务会恢复已经替换的文件。
+  return [];
+}
+
+export async function assertNativeUnused(root, options = {}) {
+  const pids = await findNativeHolders(root, options);
+  if (pids.length) throw nativeInUseError(pids);
+}
+
+function repoDaemonEntries(repoRoots) {
+  return repoRoots.flatMap((dir) => [
+    join(dir, 'resources/weqbot/weqbot-daemon.mjs'),
+    join(dir, 'vendor/weqbot/packages/node/src/daemon-entry.ts'),
+  ]);
+}
+
+export function parseRepoWeqbotDaemonCommand(command, repoRoots) {
+  const text = command.trim();
+  for (const entry of repoDaemonEntries(repoRoots)) {
+    const marker = `${entry} --serve --account `;
+    let index = text.indexOf(marker);
+    while (index !== -1) {
+      if (index === 0 || /\s/.test(text[index - 1])) {
+        const match = /^([1-9]\d*) --socket (.+)$/.exec(text.slice(index + marker.length));
+        if (match) return { entry, uin: match[1], socketPath: match[2].trim() };
+      }
+      index = text.indexOf(marker, index + 1);
+    }
+  }
+  return null;
+}
+
+function parseRepoWeqbotDaemonArgv(argv, repoRoots) {
+  const entries = new Set(repoDaemonEntries(repoRoots));
+  for (let i = 0; i <= argv.length - 5; i++) {
+    if (
+      entries.has(argv[i]) &&
+      argv[i + 1] === '--serve' &&
+      argv[i + 2] === '--account' &&
+      /^[1-9]\d*$/.test(argv[i + 3]) &&
+      argv[i + 4] === '--socket' &&
+      argv[i + 5]
+    ) {
+      return { entry: argv[i], uin: argv[i + 3], socketPath: argv[i + 5] };
+    }
+  }
+  return null;
+}
+
+function requestDaemonControl(socketPath, method, params = {}, timeoutMs = 3_000) {
+  return new Promise((resolvePromise, rejectPromise) => {
+    const socket = createConnection(socketPath);
+    let buffer = '';
+    let settled = false;
+    const finish = (fn, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      socket.destroy();
+      fn(value);
+    };
+    const timer = setTimeout(
+      () => finish(rejectPromise, new Error(`WeqBot daemon 控制请求超时（${method}）`)),
+      timeoutMs,
+    );
+    socket.on('error', (error) => finish(rejectPromise, error));
+    socket.on('connect', () => {
+      socket.write(`${JSON.stringify({ v: 1, kind: 'request', id: 1, method, params })}\n`);
+    });
+    socket.on('data', (chunk) => {
+      buffer += chunk.toString('utf8');
+      const newline = buffer.indexOf('\n');
+      if (newline === -1) return;
+      let envelope;
+      try {
+        envelope = JSON.parse(buffer.slice(0, newline));
+      } catch (error) {
+        finish(rejectPromise, error);
+        return;
+      }
+      if (envelope?.v !== 1 || envelope?.kind !== 'response' || envelope?.id !== 1) {
+        finish(rejectPromise, new Error('WeqBot daemon 控制响应协议无效'));
+        return;
+      }
+      if (envelope.ok) finish(resolvePromise, envelope.result);
+      else
+        finish(
+          rejectPromise,
+          Object.assign(new Error(envelope.error?.message ?? 'WeqBot daemon 控制请求失败'), {
+            code: envelope.error?.code,
+          }),
+        );
+    });
+  });
+}
+
+async function readRepoDaemonHolder(pid, repoRoots, { run = runCommand } = {}) {
+  if (process.platform === 'linux') {
+    const raw = await readFile(`/proc/${pid}/cmdline`, 'utf8');
+    return parseRepoWeqbotDaemonArgv(raw.split('\0').filter(Boolean), repoRoots);
+  }
+  if (process.platform === 'darwin') {
+    const command = await run('/bin/ps', ['-ww', '-p', String(pid), '-o', 'command='], {
+      capture: true,
+    });
+    return parseRepoWeqbotDaemonCommand(command, repoRoots);
+  }
+  return null;
+}
+
+export async function releaseAttachedDaemons(
+  root,
+  pids,
+  {
+    run = runCommand,
+    log = startupLog,
+    request = requestDaemonControl,
+    isAlive = processIsAlive,
+    readHolder = readRepoDaemonHolder,
+    timeoutMs = 10_000,
+  } = {},
+) {
+  const realRoot = await realpath(root).catch(() => resolve(root));
+  const repoRoots = [...new Set([resolve(root), realRoot])];
+  const targets = [];
+  // 先确认全部占用者都是本仓库的非独立模式 daemon，再开始停止，避免误停无辜进程。
+  for (const pidText of pids) {
+    const pid = Number(pidText);
+    if (!Number.isSafeInteger(pid) || pid <= 1) return { released: false };
+    if (!isAlive(pid)) continue;
+    let parsed;
+    try {
+      parsed = await readHolder(pid, repoRoots, { run });
+    } catch {
+      if (!isAlive(pid)) continue;
+      return { released: false };
+    }
+    if (!parsed) return { released: false };
+    let info;
+    try {
+      info = await lstat(parsed.socketPath);
+    } catch {
+      return { released: false };
+    }
+    if (!info.isSocket()) return { released: false };
+    let status;
+    try {
+      status = await request(parsed.socketPath, 'status', {}, 3_000);
+    } catch {
+      return { released: false };
+    }
+    if (status?.mode === 'standalone') {
+      return {
+        released: false,
+        error: nativeInUseError(
+          pids,
+          `当前仓库的 native 正被独立模式 WeqBot daemon（PID ${pid}）使用，未自动停止以免断开在线会话`,
+        ),
+      };
+    }
+    targets.push({ pid, ...parsed });
+  }
+  if (!targets.length) return { released: true };
+  log(
+    `正在停止占用旧 native 的有头模式 WeqBot daemon（PID ${targets.map((item) => item.pid).join(', ')}）以更新本地构建`,
+    'info',
+    'native',
+  );
+  for (const target of targets) {
+    try {
+      await request(
+        target.socketPath,
+        'shutdown',
+        { reason: 'native-update', unlessMode: 'standalone' },
+        timeoutMs,
+      );
+    } catch (error) {
+      if (error?.code === 'ALREADY_ONLINE') {
+        return {
+          released: false,
+          error: nativeInUseError(
+            pids,
+            `当前仓库的 native 正被独立模式 WeqBot daemon（PID ${target.pid}）使用，未自动停止以免断开在线会话`,
+          ),
+        };
+      }
+      return { released: false, error };
+    }
+    const deadline = Date.now() + timeoutMs;
+    while (isAlive(target.pid) || (await exists(target.socketPath))) {
+      if (Date.now() >= deadline) {
+        return {
+          released: false,
+          error: nativeInUseError(
+            pids,
+            `等待占用 native 的 WeqBot daemon（PID ${target.pid}）退出超时`,
+          ),
+        };
+      }
+      await pause(25);
+    }
+  }
+  return { released: true };
+}
+
+async function ensureNativeUnusedForUpdate(root, options) {
+  const { unused, releaseDaemons } = options;
+  try {
+    await unused(root, options);
+  } catch (error) {
+    if (
+      error?.code !== 'NATIVE_IN_USE' ||
+      !Array.isArray(error.pids) ||
+      !error.pids.length ||
+      (process.platform !== 'darwin' && process.platform !== 'linux')
+    )
+      throw error;
+    const outcome = await releaseDaemons(root, error.pids, options);
+    if (!outcome.released) throw outcome.error ?? error;
+    await unused(root, options);
+  }
 }
 
 export async function installNativeBundle({
@@ -278,28 +550,36 @@ export async function prepareNative(
     verify = verifyNativeBundle,
     install = installNativeBundle,
     unused = assertNativeUnused,
+    releaseDaemons = releaseAttachedDaemons,
     platform = nativePlatform(),
   } = {},
 ) {
   const marker = await readCache(join(root, 'native/.installed.json'));
-  const options = { env, run, platform };
+  const options = { env, run, log, platform, unused, releaseDaemons };
   if (config.mode === 'local') {
     const source = config.source;
-    await unused(root, options);
     try {
       if (!(await exists(join(source, 'Cargo.toml'))))
         throw new Error(`找不到 native 源码：${source}`);
       const sourceFingerprint = await nativeSourceFingerprint(source, options);
+      const buildHelper = await exists(join(source, 'authorization-helper/Cargo.toml'));
+      const helperPath = `${platform.directory}/${platform.helper}`;
+      const helperDigest = marker?.files?.find((f) => markerPath(f.path) === helperPath)?.sha256;
       if (
         marker?.localBuild?.sourceFingerprint === sourceFingerprint &&
         marker.localBuild.platform === platform.key &&
         marker.localBuild.profile === devProfile &&
+        (!buildHelper ||
+          (marker.localBuild.developmentHelper === true &&
+            (await exists(join(root, helperPath))) &&
+            helperDigest === (await hashFile(join(root, helperPath))))) &&
         (await bundleMatches(root, marker, platform))
       ) {
         await verify(root, root, { ...options, local: true });
         log('本地 native 与源码一致，复用现有构建', 'debug', 'native');
         return;
       }
+      await ensureNativeUnusedForUpdate(root, options);
       const buildEnv = {
         ...env,
         NT_HELPER_PACK_DRESS: '0',
@@ -349,6 +629,26 @@ export async function prepareNative(
           ],
           { cwd: source, env: buildEnv, log, scope: 'native' },
         );
+        if (buildHelper) {
+          await run(
+            'cargo',
+            [
+              'build',
+              '--profile',
+              devProfile,
+              '--config',
+              devProfileConfig,
+              '--locked',
+              '-p',
+              'weq-authorization-helper',
+              '--target',
+              platform.target,
+              '-j',
+              String(config.jobs),
+            ],
+            { cwd: source, env: buildEnv, log, scope: 'native' },
+          );
+        }
         if (sourceFingerprint !== (await nativeSourceFingerprint(source, options)))
           throw new Error('编译期间 native 输入发生变化，未安装，请重试');
         staging = await mkdtemp(join(target, '.weq-dev-native-'));
@@ -358,6 +658,19 @@ export async function prepareNative(
           join(target, platform.target, devProfile, platform.library),
           join(staging, platform.directory, 'nt_helper.node'),
         );
+        if (buildHelper) {
+          const executable = join(target, platform.target, devProfile, platform.helper);
+          const info = JSON.parse(
+            await run(executable, ['build-info'], { cwd: source, capture: true }),
+          );
+          if (
+            info.channel !== 'development' ||
+            info.isDev !== true ||
+            info.target !== platform.target
+          )
+            throw new Error('开发权限助手未使用隔离通道');
+          await copy(executable, join(staging, helperPath));
+        }
         for (const kind of kinds)
           await copy(
             join(dress.directory, `${kind}.dat`),
@@ -370,6 +683,7 @@ export async function prepareNative(
           platform: platform.key,
           profile: devProfile,
           pairedDress: true,
+          developmentHelper: buildHelper,
           dressFingerprint: dress.fingerprint,
           dressSeed: dress.seed,
           isDev: true,
@@ -448,7 +762,7 @@ export async function prepareNative(
     log(`发布版 native 已就绪（${tag}）`, 'debug', 'native');
     return;
   }
-  await unused(root, options);
+  await ensureNativeUnusedForUpdate(root, options);
   await mkdir(join(root, 'native'), { recursive: true });
   const staging = await mkdtemp(join(root, 'native/.dev-fetch-'));
   try {

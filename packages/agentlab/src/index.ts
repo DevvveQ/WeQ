@@ -52,6 +52,7 @@ export {
   resolveEndpoint,
   migrateLegacyModel,
   migrateLegacyAgentLab,
+  migrateLegacyImageProviders,
   type LegacyProviderModel,
 } from './provider';
 export {

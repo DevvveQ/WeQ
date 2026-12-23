@@ -13,6 +13,7 @@ export function QrResultModalHost() {
           <RenderDocumentContext.Provider key={session.id} value={session.ownerDocument}>
             <QrResultPanel
               standalone
+              parentScopeChain={session.parentScopeChain}
               codes={session.codes}
               onClose={() => closeQrResultModal(session.ownerDocument, session.id)}
             />

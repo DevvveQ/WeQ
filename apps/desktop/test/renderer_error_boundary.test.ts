@@ -25,8 +25,69 @@ it('Remote 启动渲染异常立即上报，不把原始错误暴露给手机壳
     act(() => root.render(h(RendererErrorBoundary, null, h(Broken))));
     expect(window.weqRemoteStartup?.state).toBe('error');
     expect(window.weqRemoteStartup?.message).not.toContain('private-message-and-token');
+    expect(window.weqRemoteStartup?.message).toContain('Error');
+    expect(window.weqRemoteStartup?.message).toContain('组件：Broken');
   } finally {
     act(() => root.unmount());
+  }
+});
+
+it('标准 JS 运行时异常上报脱敏摘要、组件名与脚本位置', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  const root = createRoot(host, { onCaughtError: () => {} });
+  window.weqRemoteStartup = { state: 'loading', message: '正在加载界面模块' };
+  function BrokenToast(): null {
+    throw new TypeError('toasts.toReversed is not a function token=secret-value');
+  }
+  try {
+    act(() => root.render(h(RendererErrorBoundary, null, h(BrokenToast))));
+    expect(window.weqRemoteStartup?.state).toBe('error');
+    expect(window.weqRemoteStartup?.message).toContain(
+      'TypeError: toasts.toReversed is not a function',
+    );
+    expect(window.weqRemoteStartup?.message).toContain('组件：BrokenToast');
+    expect(window.weqRemoteStartup?.message).toMatch(/位置：[^；]+:\d+:\d+/);
+    expect(window.weqRemoteStartup?.message).not.toContain('secret-value');
+    expect(host.textContent).toContain('TypeError: toasts.toReversed is not a function');
+    expect(host.textContent).not.toContain('secret-value');
+  } finally {
+    act(() => root.unmount());
+  }
+});
+
+it('超长运行时异常消息仍保留位置与组件，并收敛异常 name', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  const root = createRoot(host, { onCaughtError: () => {} });
+  window.weqRemoteStartup = { state: 'loading', message: '正在加载界面模块' };
+  const longError = new TypeError(`${'x'.repeat(400)} 123456789`);
+  function LongBroken(): null {
+    throw longError;
+  }
+  try {
+    act(() => root.render(h(RendererErrorBoundary, null, h(LongBroken))));
+    expect(window.weqRemoteStartup?.message).toContain('组件：LongBroken');
+    expect(window.weqRemoteStartup?.message).toMatch(/位置：[^；]+:\d+:\d+/);
+    expect(window.weqRemoteStartup?.message).not.toContain('123456789');
+  } finally {
+    act(() => root.unmount());
+  }
+
+  const host2 = document.createElement('div');
+  const root2 = createRoot(host2, { onCaughtError: () => {} });
+  window.weqRemoteStartup = { state: 'loading', message: '正在加载界面模块' };
+  const custom = new Error('private-custom-message');
+  custom.name = 'private name with spaces';
+  function CustomBroken(): null {
+    throw custom;
+  }
+  try {
+    act(() => root2.render(h(RendererErrorBoundary, null, h(CustomBroken))));
+    expect(window.weqRemoteStartup?.message).toContain('（Error；');
+    expect(window.weqRemoteStartup?.message).not.toContain('private');
+  } finally {
+    act(() => root2.unmount());
   }
 });
 

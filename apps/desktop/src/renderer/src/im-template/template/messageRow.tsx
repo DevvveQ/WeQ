@@ -20,6 +20,7 @@ import { GrayTipFileRecvMessage } from '../../components/GrayTipFileRecvMessage'
 import { GrayTipTempSessionMessage } from '../../components/GrayTipTempSessionMessage';
 import { GroupCallEndedMessage } from '../../components/GroupCallEndedMessage';
 import { EmptyMessageTip } from '../../components/EmptyMessageTip';
+import { shouldShowEmptyMessageDevice } from '../../components/EmptyMessageTip.shared';
 import { ReactionEventTip, type ReactionEventTipData } from '../../components/ReactionEventTip';
 import {
   InputStatusEventTip,
@@ -33,6 +34,8 @@ import type { ReactionInteraction } from '../../components/SetEmojiReactions';
 import { isSelfIdentity, selfIdentityValues } from '../../lib/selfIdentity';
 import { VirtualConversationBadge } from '../../components/VirtualConversationAvatar';
 import { type GrayTipMatch, grayTipOf, isAntiRecallInterceptTip } from './messageRow.shared';
+import type { MessageDisplaySurface } from '../../components/MessageProvenance.shared';
+import type { ProfileTarget } from '../../lib/profileNavigation';
 import type { MessageGroupPosition } from './chatTimelineModel';
 
 /**
@@ -152,6 +155,16 @@ export const MessageRow = memo(function MessageRow({
   alwaysShowSenderName,
   alwaysShowTime,
   alwaysShowDate,
+  surface,
+  align,
+  variant,
+  embeddedInItem = false,
+  profileTarget,
+  avatarOverride,
+  headingExtra,
+  rowClassName,
+  intentEnabled,
+  intentAnalyzable,
   active = false,
   deleted = false,
   deletedKind,
@@ -165,6 +178,7 @@ export const MessageRow = memo(function MessageRow({
   onReedit,
   onDismissUnsent,
   onStartOutgoing,
+  onOpenDeviceDetails,
   onAvatarClick,
   getAvatarChatShortcut,
   onAvatarContextMenu,
@@ -195,6 +209,16 @@ export const MessageRow = memo(function MessageRow({
   alwaysShowSenderName?: boolean;
   alwaysShowTime?: boolean;
   alwaysShowDate?: boolean;
+  surface?: MessageDisplaySurface;
+  align?: 'auto' | 'start';
+  variant?: 'timeline' | 'compact' | 'plain';
+  embeddedInItem?: boolean;
+  profileTarget?: ProfileTarget;
+  avatarOverride?: ReactNode;
+  headingExtra?: ReactNode;
+  rowClassName?: string;
+  intentEnabled?: boolean;
+  intentAnalyzable?: boolean;
   active?: boolean;
   deleted?: boolean;
   deletedKind?: 'weq' | 'qq';
@@ -213,6 +237,7 @@ export const MessageRow = memo(function MessageRow({
   /** 「可能未送达」占位的移除（见 MessageBubble 的同名 prop）。 */
   onDismissUnsent?: (message: Message) => void;
   onStartOutgoing?: (message: Message) => void;
+  onOpenDeviceDetails?: (message: Message) => void;
   onAvatarClick?: (sender: User, anchor: { x: number; y: number }) => void;
   getAvatarChatShortcut?: (sender: User) => ProfileShortcut | undefined;
   onAvatarContextMenu?: (event: ReactMouseEvent, sender: User) => void;
@@ -261,19 +286,20 @@ export const MessageRow = memo(function MessageRow({
         className={[
           grayTipClassName,
           'weq-system-message-row',
-          'weq-message-selectable',
-          selectionMode ? 'selection-mode' : '',
-          selected ? 'is-selected' : '',
+          !embeddedInItem ? 'weq-message-selectable' : '',
+          !embeddedInItem && selectionMode ? 'selection-mode' : '',
+          !embeddedInItem && selected ? 'is-selected' : '',
         ]
           .filter(Boolean)
           .join(' ')}
-        data-message-id={message.id}
-        data-weq-select-id={selectionMode ? message.id : undefined}
-        data-weq-selection-id={selectionMode ? message.id : undefined}
-        tabIndex={selectionMode ? 0 : -1}
+        data-message-id={embeddedInItem ? undefined : message.id}
+        data-weq-select-id={!embeddedInItem && selectionMode ? message.id : undefined}
+        data-weq-selection-id={!embeddedInItem && selectionMode ? message.id : undefined}
+        data-weq-touch-context={!embeddedInItem && onContextMenu && !selectionMode ? '' : undefined}
+        tabIndex={embeddedInItem ? undefined : selectionMode ? 0 : -1}
         onContextMenu={onContextMenu ? (event) => onContextMenu(event, message) : undefined}
         onClickCapture={
-          selectionMode && onToggleSelect
+          !embeddedInItem && selectionMode && onToggleSelect
             ? (event) => {
                 event.preventDefault();
                 event.stopPropagation();
@@ -282,12 +308,22 @@ export const MessageRow = memo(function MessageRow({
             : undefined
         }
       >
-        {selectionMode ? <MessageSelectionMark selected={selected} /> : null}
+        {!embeddedInItem && selectionMode ? <MessageSelectionMark selected={selected} /> : null}
         <SystemMessageContent
           message={message}
+          conversation={conversation}
           alwaysShowTime={alwaysShowTime}
           alwaysShowDate={alwaysShowDate}
           showMetadata={gt.kind === 'emptyMessage'}
+          showDevice={
+            gt.kind !== 'emptyMessage' ||
+            shouldShowEmptyMessageDevice(
+              (gt.el.data?.emptyKind as EmptyMessageKind | undefined) ?? 'unsupported',
+              message,
+              conversation,
+              user,
+            )
+          }
         >
           <GrayTipLine
             gt={gt}
@@ -320,6 +356,16 @@ export const MessageRow = memo(function MessageRow({
       alwaysShowSenderName={alwaysShowSenderName}
       alwaysShowTime={alwaysShowTime}
       alwaysShowDate={alwaysShowDate}
+      surface={surface}
+      align={align}
+      variant={variant}
+      embeddedInItem={embeddedInItem}
+      profileTarget={profileTarget}
+      avatarOverride={avatarOverride}
+      headingExtra={headingExtra}
+      rowClassName={rowClassName}
+      intentEnabled={intentEnabled}
+      intentAnalyzable={intentAnalyzable}
       active={active}
       renderers={renderers}
       deleted={deleted}
@@ -334,6 +380,7 @@ export const MessageRow = memo(function MessageRow({
       onReedit={onReedit}
       onDismissUnsent={onDismissUnsent}
       onStartOutgoing={onStartOutgoing}
+      onOpenDeviceDetails={onOpenDeviceDetails}
       onAvatarClick={onAvatarClick}
       getAvatarChatShortcut={getAvatarChatShortcut}
       onAvatarContextMenu={onAvatarContextMenu}

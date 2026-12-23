@@ -1,7 +1,8 @@
 import { AnimatedDetails } from '../../components/AnimatedDetails';
+import { AutoPageSentinel } from '../../components/AutoPageSentinel';
 import { NumericText } from '../../components/NumericText';
 import { useEffect, useState } from 'react';
-import { ChevronDown, Search } from 'lucide-react';
+import { Search } from 'lucide-react';
 import { client } from '../../trpc/client';
 import { useMultiSelection } from '../../hooks/useMultiSelection';
 import { previewNodes, previewNodesToText } from '../../lib/conversationPreview';
@@ -155,15 +156,19 @@ export function MessageScopePicker({
                 </span>
               </label>
             ))}
+            <AutoPageSentinel
+              hasMore={Boolean(next)}
+              loading={busy}
+              error={Boolean(error)}
+              loadingText="加载消息…"
+              onLoad={() => {
+                if (next) setCursor(next);
+              }}
+              resetKey={
+                next ? `${keyword.trim()}:${next.time}:${next.rowId}:${next.msgId ?? ''}` : ''
+              }
+            />
           </div>
-          {busy ? (
-            <p role="status">加载消息…</p>
-          ) : next ? (
-            <button type="button" onClick={() => setCursor(next)}>
-              <ChevronDown size={15} />
-              加载更多
-            </button>
-          ) : null}
           {selected.filter((id) => !rows.some((row) => row.msgId === id)).length > 0 ? (
             <AnimatedDetails>
               <summary>当前列表之外的已选消息</summary>

@@ -42,10 +42,18 @@ describe('恢复默认设置的可读预览', () => {
       describeSettingsReset(item('home:home', { preferQqShow: false }, { preferQqShow: true })),
     ).toEqual([{ label: '优先展示 QQ 秀', text: '关闭 → 开启' }]);
   });
-  it('三类默认模型清空时显示对应能力，不混用聊天文案', () => {
+  it('四类默认模型清空与群聊默认回退显示对应能力，不混用聊天文案', () => {
     expect(formatResetValue(null, 'api-default:model')).toBe('未设置默认聊天模型');
     expect(formatResetValue(null, 'api-default:vision-model')).toBe('未设置默认视觉模型');
     expect(formatResetValue(null, 'api-default:embedding-model')).toBe('未设置默认向量模型');
+    expect(formatResetValue(null, 'api-default:image-model')).toBe('未设置默认生图模型');
+    expect(formatResetValue({ useDefault: true }, 'group-events-model:imageProviderRef')).toBe(
+      '使用默认生图模型',
+    );
+    expect(formatResetValue(null, 'group-events-model:imageProviderRef')).toBe('使用默认生图模型');
+    expect(formatResetValue({ useDefault: true }, 'group-events-model:textProviderRef')).toBe(
+      '使用默认聊天模型',
+    );
   });
   it('预览自动获取原图大小上限将 0 展示为不限大小', () => {
     expect(formatResetValue(0, 'chat-image-preview:autoDownloadPreviewOriginalMaxMiB')).toBe(
@@ -89,7 +97,7 @@ describe('恢复默认设置的可读预览', () => {
       { label: '将隐藏', text: '学校' },
       {
         label: '个人资料顺序',
-        text: '性别 → 年龄 → 生日 → 星座 → 所在地 → 生肖 → 血型 → 学校 → 职业 → 公司 → 邮箱 → 个人说明',
+        text: '性别 → 年龄 → 生日 → 星座 → 生肖 → 血型 → 感情状况 → 所在地 → 学校 → 职业 → 公司 → 公司所在地 → 公司详细地址 → 邮箱 → 个人说明',
       },
     ]);
   });
@@ -101,12 +109,17 @@ describe('恢复默认设置的可读预览', () => {
     ).toEqual([{ label: '已是默认', text: '字段显示与排列顺序均为默认设置' }]);
     const current = structuredClone(DEFAULT_CONTACT_CARD);
     current.groupOrder.reverse();
+    current.order.splice(-2, 2, 'clientHistory', 'senderNameHistory');
     expect(
       describeSettingsReset(item('contact-card:contactCard', current, DEFAULT_CONTACT_CARD)),
     ).toEqual([
       {
+        label: '聊天记录顺序',
+        text: '历史称呼 → 使用过的客户端',
+      },
+      {
         label: '群内资料顺序',
-        text: '退群状态 → 群昵称 → 群角色 → 专属头衔 → 群等级 → 入群时间 → 最后群发言时间 → 禁言截止 → 历史称呼',
+        text: '退群状态 → 群昵称 → 群角色 → 专属头衔 → 群等级 → 入群时间 → 最后群发言时间 → 禁言截止',
       },
     ]);
   });

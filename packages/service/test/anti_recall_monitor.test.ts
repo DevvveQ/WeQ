@@ -8,7 +8,11 @@ import {
   AntiRecallDb,
   QqDb,
   configureQqDatabaseReadOnly,
+  maintainDatabases,
   scheduleDatabase,
+  withDatabasePriority,
+  databasePerformance,
+  databaseRequestPriority,
   type RecallBaseline,
   type RecallLogRow,
 } from '@weq/db';
@@ -71,6 +75,7 @@ function fixture(
   );
   const nt = createSqliteStub();
   const close = vi.spyOn(nt, 'closeDb');
+  const watermarks = vi.fn(async () => []);
   const notify = vi.fn();
   const observed = vi.fn();
   const resolveQqPid = vi.fn<() => number | null>(() => null);
@@ -78,7 +83,7 @@ function fixture(
     {
       msgDbPath: path,
       context: { dbKey: '', algos: {}, uin: '10001' },
-      recentContacts: { listSeqWatermarks: async () => [] },
+      recentContacts: { listSeqWatermarks: watermarks },
     } as unknown as AccountSession,
     {
       native: { ntHelper: nt },
@@ -99,7 +104,7 @@ function fixture(
     },
   );
   services.push(service);
-  return { service, nt, path, close, notify, observed, resolveQqPid };
+  return { service, nt, path, close, notify, observed, resolveQqPid, watermarks };
 }
 function rows(count: number, start = 1): RecallLogRow[] {
   return Array.from({ length: count }, (_, index) => ({
@@ -112,7 +117,10 @@ function rows(count: number, start = 1): RecallLogRow[] {
     recallTs: 1,
   }));
 }
-const poll = () => state.tasks.at(-1)!.onDbFileChangeHook(change);
+const poll = async () => {
+  await state.tasks.at(-1)!.onDbFileChangeHook(change);
+  await turn();
+};
 afterEach(() => {
   configureQqDatabaseReadOnly(() => false);
   for (const service of services.splice(0)) service.stopMonitor();
@@ -140,6 +148,389 @@ it('缺少灰条与本人自撤开关的配置默认开启，明确保存的关�
     recallTip: false,
     exemptSelfRecall: false,
   });
+});
+
+it('关闭时不查库，开启后优先取基线，结构核对和增量监听放入后台', async () => {
+  const { service, nt } = fixture(undefined, false, false);
+  const priorities: string[] = [];
+  const inspect = vi.spyOn(AntiRecallDb.prototype, 'inspect');
+  const execute = nt.executeSql;
+  vi.spyOn(nt, 'executeSql').mockImplementation((...args) => {
+    priorities.push(databaseRequestPriority());
+    return execute.apply(nt, args);
+  });
+  service.startMonitor();
+  await poll();
+  expect(priorities).toEqual([]);
+  await service.setScope('all');
+  await turn();
+  expect(inspect).toHaveBeenCalledOnce();
+  expect(priorities[0]).toBe('interactive');
+  expect(priorities.at(-1)).toBe('background');
+  priorities.length = 0;
+  await poll();
+  expect(new Set(priorities)).toEqual(new Set(['background']));
+  await service.listRecalls('group', '123456');
+  expect(priorities.at(-1)).toBe('interactive');
+});
+
+it('监听和窗口共用一次核对，已有索引时不再定时查库', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+  const { service, path, nt } = fixture();
+  fixtureDb(path).exec('CREATE INDEX by_time ON weq_recall_log(recall_ts)');
+  const inspect = vi.spyOn(AntiRecallDb.prototype, 'inspect');
+  const create = vi.spyOn(nt, 'tryCreateIndex');
+  service.startMonitor();
+  await Promise.all([service.getStatus(), service.getTriggerNotice()]);
+  await turn();
+  expect(service.recallTimeIndexed).toBe(true);
+  await vi.advanceTimersByTimeAsync(360_000);
+  expect(inspect).toHaveBeenCalledOnce();
+  expect(create).not.toHaveBeenCalled();
+});
+
+it('未打开窗口也能补索引，快速停用再启用取消旧任务并重新核对', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+  const { service, nt } = fixture();
+  const create = vi.spyOn(nt, 'tryCreateIndex');
+  service.startMonitor();
+  await turn();
+  expect(service.recallTimeIndexed).toBe(false);
+  await service.setEnabled(false);
+  await service.setEnabled(true);
+  await turn();
+  await vi.advanceTimersByTimeAsync(6000);
+  expect(create).toHaveBeenCalledOnce();
+  expect(service.recallTimeIndexed).toBe(true);
+});
+
+it.each([true, false])(
+  '批量读取占用期间，撤回监听只放行有时间索引的短读（索引 %s）',
+  async (indexed) => {
+    const { service, nt, path, notify } = fixture();
+    nt.executeDatabaseRead = async ({ sql, params }) => ({
+      rows: await nt.executeSql(path, sql, params),
+      timing: { nativeQueueMs: 0, connectionWaitMs: 0, connectionOpenMs: 0, executionMs: 0 },
+    });
+    const db = fixtureDb(path);
+    db.exec(
+      indexed
+        ? 'CREATE INDEX by_time ON weq_recall_log(recall_ts)'
+        : 'CREATE INDEX weq_recall_by_time ON weq_recall_log(conv, recall_ts)',
+    );
+    const gate = deferred<void>();
+    const report = withDatabasePriority('background', () =>
+      scheduleDatabase(path, () => gate.promise, nt, undefined, { read: true }),
+    );
+    try {
+      service.startMonitor();
+      await turn();
+      expect(service.recallTimeIndexed).toBe(indexed);
+      db.exec(
+        "INSERT INTO weq_recall_log VALUES (8,'123456','group','u_sender','u_revoker',1,1,NULL)",
+      );
+      await poll();
+      expect(notify).toHaveBeenCalledTimes(indexed ? 1 : 0);
+      expect(databasePerformance(path).queued).toBe(indexed ? 0 : 1);
+    } finally {
+      gate.resolve(undefined);
+      await report;
+    }
+    await vi.waitFor(() => expect(notify).toHaveBeenCalledOnce());
+  },
+);
+
+it('撤回查询未完成时，新文件变化仍能触发原文采集，增量查询合并到最后一次', async () => {
+  const { DbWatchService } =
+    await vi.importActual<typeof import('../src/account/db_watch')>('../src/account/db_watch');
+  vi.useFakeTimers({ toFake: ['performance'] });
+  const { service, path, watermarks } = fixture(undefined, true);
+  const gate = deferred<RecallLogRow[]>();
+  const page = vi
+    .spyOn(AntiRecallDb.prototype, 'listRecallsSince')
+    .mockReturnValueOnce(gate.promise)
+    .mockResolvedValue([]);
+  const watch = new DbWatchService();
+  service.startMonitor();
+  await turn();
+  watermarks.mockClear();
+  watch.mount(state.tasks.at(-1)!);
+  try {
+    for (const n of [1, 2, 3]) {
+      writeFileSync(path + '-change', 'x'.repeat(n));
+      watch.pollNow();
+      await turn();
+    }
+    expect(page).toHaveBeenCalledOnce();
+    expect(watermarks).toHaveBeenCalledTimes(3);
+    gate.resolve([]);
+    await turn();
+    expect(page).toHaveBeenCalledTimes(2);
+  } finally {
+    watch.dispose();
+    gate.resolve([]);
+    await service.dispose();
+  }
+});
+
+it.each([
+  [350, 3500],
+  [700, 5000],
+])('耗时 %i ms 的监听合并变化，停用后取消补查', async (duration, cooldown) => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+  const { service, observed } = fixture();
+  const first = deferred<RecallLogRow[]>();
+  const second = deferred<RecallLogRow[]>();
+  const page = vi
+    .spyOn(AntiRecallDb.prototype, 'listRecallsSince')
+    .mockReturnValueOnce(first.promise)
+    .mockReturnValueOnce(second.promise)
+    .mockResolvedValue([]);
+  service.startMonitor();
+  await turn();
+  const initial = poll();
+  await vi.advanceTimersByTimeAsync(duration);
+  await poll();
+  first.resolve([]);
+  await initial;
+  await poll();
+  await poll();
+  await vi.advanceTimersByTimeAsync(cooldown - 1);
+  expect(page).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(page).toHaveBeenCalledTimes(2);
+  await poll();
+  await vi.advanceTimersByTimeAsync(duration);
+  second.resolve(rows(1));
+  await turn();
+  expect(observed).toHaveBeenCalledOnce();
+  await service.setScope('off');
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(page).toHaveBeenCalledTimes(2);
+});
+
+it('缺时间索引不提示重装，空闲时只补索引，缺列仍由手动安装补齐', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+  const { service, path, nt, resolveQqPid } = fixture(undefined, false, true, false, {
+    recallTip: false,
+  });
+  for (const kind of ['group', 'c2c', 'dataline']) {
+    fixtureDb(path).exec(`CREATE TABLE ${kind}_msg_table(
+      [40001],[40002],[40003],[40011],[40012],[40020],[40021],[40027],[40800])`);
+  }
+  await service.applyTriggers('install');
+  fixtureDb(path).exec(`
+    DROP INDEX weq_recall_by_time;
+    ALTER TABLE weq_recall_log DROP COLUMN graytip_done;
+    INSERT INTO weq_recall_log (msgid, recall_ts, orig_body) VALUES (7,1,X'FE');`);
+  const writes = vi.spyOn(nt, 'executeSqlWrite');
+  const create = vi.spyOn(nt, 'tryCreateIndex');
+  resolveQqPid.mockReturnValue(123);
+  const triggers = () =>
+    fixtureDb(path)
+      .prepare("SELECT name, sql FROM sqlite_master WHERE type='trigger' ORDER BY name")
+      .all();
+  const before = triggers();
+  await vi.advanceTimersByTimeAsync(61_000);
+  service.startMonitor();
+  await turn();
+  const [status, notice] = await Promise.all([service.getStatus(), service.getTriggerNotice()]);
+  expect(status).toMatchObject({ databaseRules: { state: 'installed' }, triggerNotice: null });
+  expect(notice).toBeNull();
+  await turn();
+  await vi.advanceTimersByTimeAsync(4000);
+  await service.listRecalls('group', '123456');
+  await vi.advanceTimersByTimeAsync(4900);
+  expect(create).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(200);
+  expect(create).toHaveBeenCalledOnce();
+  expect(writes).not.toHaveBeenCalled();
+  expect(triggers()).toEqual(before);
+  expect(
+    fixtureDb(path)
+      .prepare("SELECT name FROM pragma_table_info('weq_recall_log') WHERE name='graytip_done'")
+      .get(),
+  ).toBeUndefined();
+  expect(
+    fixtureDb(path).prepare("SELECT name FROM sqlite_master WHERE name='weq_recall_by_time'").get(),
+  ).toBeDefined();
+  await vi.advanceTimersByTimeAsync(310_000);
+  expect(await service.getTriggerNotice()).toBeNull();
+  await vi.advanceTimersByTimeAsync(6000);
+  expect(create).toHaveBeenCalledOnce();
+  expect(await service.applyTriggers('install')).toMatchObject({
+    databaseRules: { state: 'installed' },
+    triggerNotice: null,
+    restartSuggested: false,
+  });
+  const db = fixtureDb(path);
+  expect(
+    db.prepare('SELECT hex(orig_body) AS body FROM weq_recall_log WHERE msgid=7').get(),
+  ).toMatchObject({ body: 'FE' });
+  expect(
+    db
+      .prepare(
+        'EXPLAIN QUERY PLAN SELECT msgid, conv FROM weq_recall_log WHERE recall_ts >= 1 ORDER BY recall_ts, msgid LIMIT 200',
+      )
+      .all(),
+  ).toContainEqual(
+    expect.objectContaining({ detail: expect.stringContaining('weq_recall_by_time') }),
+  );
+});
+
+it.each(['只读', '维护', '停用', '切号', '旧组件'] as const)(
+  '等待空闲期间遇到%s不发起索引写入',
+  async (reason) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    const { service, nt, path } = fixture();
+    const writes = vi.spyOn(nt, 'executeSqlWrite');
+    if (reason === '旧组件') delete nt.tryCreateIndex;
+    service.startMonitor();
+    await turn();
+    await service.getStatus();
+    await turn();
+    const release = reason === '维护' ? maintainDatabases([path]) : undefined;
+    try {
+      if (reason === '只读') configureQqDatabaseReadOnly(() => true);
+      if (reason === '停用') await service.setEnabled(false);
+      if (reason === '切号') service.stopMonitor();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(writes).not.toHaveBeenCalled();
+      expect(
+        fixtureDb(path).prepare("SELECT name FROM sqlite_master WHERE type='index'").all(),
+      ).toEqual([]);
+    } finally {
+      release?.();
+    }
+  },
+);
+
+it.each(['启动前', '等待空闲时'] as const)('%s进入维护，结束后无窗口也能补索引', async (when) => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+  const { service, path, nt } = fixture();
+  const create = vi.spyOn(nt, 'tryCreateIndex');
+  let release = when === '启动前' ? maintainDatabases([path]) : undefined;
+  try {
+    service.startMonitor();
+    await turn();
+    release ??= maintainDatabases([path]);
+    await vi.advanceTimersByTimeAsync(75_000);
+    expect(create).not.toHaveBeenCalled();
+  } finally {
+    release?.();
+  }
+  await vi.advanceTimersByTimeAsync(6000);
+  expect(create).toHaveBeenCalledOnce();
+  expect(service.recallTimeIndexed).toBe(true);
+});
+
+it('首次核对失败后自动恢复，停用时取消待重试任务', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+  const { service, path } = fixture();
+  fixtureDb(path).exec('CREATE INDEX by_time ON weq_recall_log(recall_ts)');
+  const inspect = vi
+    .spyOn(AntiRecallDb.prototype, 'inspect')
+    .mockRejectedValueOnce(new Error('busy'));
+  service.startMonitor();
+  await turn();
+  expect(service.recallTimeIndexed).toBeUndefined();
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(service.recallTimeIndexed).toBe(true);
+  inspect.mockRejectedValueOnce(new Error('busy'));
+  service.stopMonitor();
+  service.startMonitor();
+  await turn();
+  await service.setScope('off');
+  await vi.advanceTimersByTimeAsync(120_000);
+  expect(inspect).toHaveBeenCalledTimes(3);
+});
+
+it('窗口先查失败不占用首次核对的缓存期', async () => {
+  const { service, path } = fixture();
+  fixtureDb(path).exec('CREATE INDEX by_time ON weq_recall_log(recall_ts)');
+  const gate = deferred<RecallBaseline>();
+  vi.spyOn(AntiRecallDb.prototype, 'latestRecallBaseline').mockReturnValueOnce(gate.promise);
+  vi.spyOn(AntiRecallDb.prototype, 'inspect').mockRejectedValueOnce(new Error('busy'));
+  service.startMonitor();
+  await expect(service.getStatus()).rejects.toThrow('busy');
+  gate.resolve(baselineAt(0));
+  await turn();
+  expect(service.recallTimeIndexed).toBe(true);
+});
+
+it('建索引调用失败后按五分钟退避，无窗口也能恢复', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+  const { service, nt } = fixture();
+  const create = vi.spyOn(nt, 'tryCreateIndex').mockRejectedValueOnce(new Error('fixture failure'));
+  service.startMonitor();
+  await turn();
+  await vi.advanceTimersByTimeAsync(300_000);
+  expect(create).toHaveBeenCalledOnce();
+  expect(service.recallTimeIndexed).toBe(false);
+  await vi.advanceTimersByTimeAsync(6000);
+  expect(create).toHaveBeenCalledTimes(2);
+  expect(service.recallTimeIndexed).toBe(true);
+});
+
+it('持续水位查询时等队列空档建索引，不抢占在途查询', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+  const { service, nt, path } = fixture();
+  const create = vi.spyOn(nt, 'tryCreateIndex');
+  service.startMonitor();
+  await turn();
+  await service.getStatus();
+  await turn();
+  const db = new QqDb(nt, { dbPath: path });
+  for (let i = 0; i < 29; i++) {
+    await vi.advanceTimersByTimeAsync(1000);
+    await db.query('SELECT 1');
+  }
+  const gate = deferred<void>();
+  const blocking = scheduleDatabase(path, () => gate.promise, nt, undefined, { read: true });
+  await vi.advanceTimersByTimeAsync(3000);
+  expect(create).not.toHaveBeenCalled();
+  gate.resolve(undefined);
+  await blocking;
+  await vi.advanceTimersByTimeAsync(200);
+  expect(create).toHaveBeenCalledOnce();
+});
+
+it('持续收到消息时即使读取队列排空也暂缓建索引，空闲后再次核对可补建', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+  const { service, nt } = fixture();
+  const create = vi.spyOn(nt, 'tryCreateIndex');
+  service.startMonitor();
+  await turn();
+  expect(service.recallTimeIndexed).toBe(false);
+  for (let i = 0; i < 35; i++) {
+    await poll();
+    await vi.advanceTimersByTimeAsync(1000);
+  }
+  expect(create).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(36_000);
+  expect(create).toHaveBeenCalledOnce();
+  expect(service.recallTimeIndexed).toBe(true);
+});
+
+it('索引遇锁后退避，状态核对不反复争锁，恢复后保留触发器原有提示', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+  const { service, nt } = fixture();
+  const create = vi.spyOn(nt, 'tryCreateIndex').mockResolvedValueOnce(false);
+  service.startMonitor();
+  await turn();
+  await service.getStatus();
+  await turn();
+  await vi.advanceTimersByTimeAsync(61000);
+  expect(create).toHaveBeenCalledOnce();
+  expect(await service.getTriggerNotice()).toEqual({ state: 'missing', action: 'install' });
+  await vi.advanceTimersByTimeAsync(6000);
+  expect(create).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(300_000);
+  expect(service.recallTimeIndexed).toBe(true);
+  expect(await service.getTriggerNotice()).toEqual({ state: 'missing', action: 'install' });
+  await vi.advanceTimersByTimeAsync(500);
+  expect(create).toHaveBeenCalledTimes(2);
+  expect(service.statusSnapshot()).toMatchObject({ error: '', restartSuggested: false });
 });
 
 it('连续落库只触发一次补查，停止监听会取消冷却期内的补查', async () => {
@@ -477,6 +868,7 @@ it('QQ 运行时确实改动触发器才提示重启，QQ 换进程后自然消�
   expect(await service.getTriggerNotice()).toEqual({ state: 'missing', action: 'install' });
   expect(writes).not.toHaveBeenCalled();
   await service.applyTriggers('install');
+  expect(service.recallTimeIndexed).toBe(true);
   expect(await service.getStatus()).toMatchObject({
     restartSuggested: true,
     databaseRules: { state: 'installed' },

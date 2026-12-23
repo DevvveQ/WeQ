@@ -758,6 +758,39 @@ const CSS = `
   .qz-gem-quote { display: block; margin-top: 2mm; overflow: hidden; font-family: var(--serif); font-size: 14pt; line-height: 1.7; letter-spacing: 1px; color: var(--ink); text-overflow: ellipsis; white-space: nowrap; }
   .qz-gem-meta { margin-top: 1.5mm; font-size: 8pt; letter-spacing: 2px; color: var(--ink-faint); }
   .qz-gem-meta b { font-family: var(--serif); font-size: 12pt; font-weight: 600; color: var(--qz-gold); }
+  /* 常用设备分布页 */
+  .dv { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 7mm; }
+  .dv-kicker { display: flex; justify-content: space-between; align-items: baseline; font-size: 8pt; letter-spacing: 3px; color: var(--ink-soft); }
+  .dv-kicker-meta { font-size: 7.5pt; letter-spacing: 2px; color: var(--ink-faint); }
+  .dv-kicker-meta b { font-family: var(--serif); font-size: 10pt; font-weight: 600; color: var(--ink-soft); }
+  .dv-lede { margin-top: 3mm; font-family: var(--serif); font-size: 12pt; letter-spacing: 2px; color: var(--ink-soft); }
+  .dv-word { margin-top: 1mm; font-family: var(--serif); font-size: 54pt; font-weight: 600; line-height: 1.05; color: var(--ink); }
+  .dv-share-line { display: flex; align-items: baseline; gap: 4mm; margin-top: 2mm; }
+  .dv-share { font-family: var(--serif); font-size: 28pt; font-weight: 600; color: var(--accent); }
+  .dv-sub { font-size: 8.5pt; letter-spacing: 2px; color: var(--ink-muted); }
+  .dv-note { margin-top: 2mm; max-width: 145mm; font-family: var(--serif); font-size: 9.5pt; line-height: 1.8; color: var(--ink-muted); }
+  .dv-group { padding-top: 4mm; border-top: 0.25mm solid var(--hair); }
+  .dv-group-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 3mm; }
+  .dv-group-head b { font-size: 7.5pt; font-weight: 600; letter-spacing: 3px; color: var(--accent); }
+  .dv-group-head span { font-size: 7.5pt; color: var(--ink-muted); }
+  .dv-row { display: grid; grid-template-columns: 36mm 1fr 14mm 18mm; align-items: center; gap: 3mm; margin-top: 2.5mm; }
+  .dv-name { font-size: 9pt; color: var(--ink); }
+  .dv-name em { display: block; font-style: normal; font-size: 7pt; color: var(--ink-muted); }
+  .dv-track { height: 1mm; border-radius: 999px; background: var(--hair); overflow: hidden; }
+  .dv-fill { display: block; height: 100%; background: var(--accent); border-radius: inherit; }
+  .dv-fill.is-ios { background: color-mix(in srgb, var(--ink) 62%, transparent); }
+  .dv-fill.is-desktop { background: color-mix(in srgb, var(--rhythm) 80%, var(--ink) 20%); }
+  .dv-pct { text-align: right; font-family: var(--serif); font-size: 11pt; font-weight: 600; color: var(--ink); }
+  .dv-cnt { text-align: right; font-family: var(--mono); font-size: 7.5pt; color: var(--ink-muted); }
+  .dv-builds { display: flex; flex-wrap: wrap; gap: 1mm 3mm; margin-top: 3mm; font-size: 8pt; line-height: 1.6; color: var(--ink-soft); }
+  .dv-build-item { white-space: nowrap; }
+  .dv-band { display: flex; padding-top: 4mm; border-top: 0.25mm solid var(--hair); }
+  .dv-cell { flex: 1; padding-right: 4mm; }
+  .dv-cell + .dv-cell { padding-left: 4mm; border-left: 0.25mm solid var(--hair); }
+  .dv-dt { display: block; font-size: 7pt; letter-spacing: 2px; color: var(--ink-muted); }
+  .dv-dd { margin-top: 1mm; display: flex; align-items: baseline; gap: 1mm; }
+  .dv-dd b { font-family: var(--serif); font-size: 18pt; font-weight: 600; color: var(--ink); }
+  .dv-dd i { font-style: normal; font-size: 8pt; color: var(--ink-muted); }
   .qz-gem-mark { display: flex; align-items: center; justify-content: center; width: 36mm; height: 24mm; border: 0.3mm solid color-mix(in srgb, var(--qz) 58%, transparent); font-family: var(--serif); font-size: 14mm; color: color-mix(in srgb, var(--qz) 62%, transparent); }
   .qz-reel { margin-top: 8mm; padding-top: 3mm; border-top: 0.25mm solid var(--hair); }
   .qz-reel-in { font-size: 7pt; letter-spacing: 5px; color: var(--ink-faint); }
@@ -2461,6 +2494,121 @@ function qzoneSlide(data: Record<string, unknown>): string {
     </div>${slideFoot(`${reportPeriodLabel(year)} · QZONE`)}`;
 }
 
+function devicesSlide(data: Record<string, unknown>): string {
+  const year = Number(data.year ?? 0);
+  const clusterTotal = Number(data.clusterTotal ?? 0);
+  const c2cTotal = Number(data.c2cTotal ?? 0);
+  const groupTotal = Number(data.groupTotal ?? 0);
+  const botTotal = Number(data.botTotal ?? 0);
+  const friendTotal = Number(data.friendTotal ?? 0);
+  const multiDeviceFriendCount = Number(data.multiDeviceFriendCount ?? 0);
+  const clusters = Array.isArray(data.clusters)
+    ? (data.clusters as Array<Record<string, unknown>>).filter(
+        (item) => Number(item.count ?? 0) > 0,
+      )
+    : [];
+  const live = (data.live ?? null) as Record<string, unknown> | null;
+  const liveTotal = Number(live?.total ?? 0);
+  const livePlatforms = Array.isArray(live?.platforms)
+    ? (live.platforms as Array<Record<string, unknown>>).slice(0, 6)
+    : [];
+  const liveBuilds = Array.isArray(live?.topBuilds)
+    ? (live.topBuilds as Array<Record<string, unknown>>).slice(0, 6)
+    : [];
+  const topLive = livePlatforms[0];
+  const topCluster = clusters[0];
+  const heroLabel = String(topLive?.label ?? topCluster?.label ?? '暂无记录');
+  const heroShareRaw = Number(topLive?.share ?? topCluster?.share ?? 0);
+  const pct = (share: number) =>
+    share <= 0 ? '0%' : Math.round(share * 100) > 0 ? `${Math.round(share * 100)}%` : '&lt;1%';
+  const originText = (origin: string) =>
+    origin === 'override'
+      ? '手动标注'
+      : origin === 'verified'
+        ? '已核验'
+        : origin === 'inferred'
+          ? '按构建号推断'
+          : '未收录';
+  const liveSection =
+    liveTotal > 0
+      ? `<div class="dv-group">
+          <div class="dv-group-head">
+            <b>实时记录的发送端</b>
+            <span>${fmt(liveTotal)} 条${Number(live?.botCount ?? 0) > 0 ? ` · 另含 ${fmt(Number(live?.botCount ?? 0))} 条机器人` : ''}${Number(live?.officialCount ?? 0) > 0 ? ` · ${fmt(Number(live?.officialCount ?? 0))} 条公众号` : ''}</span>
+          </div>
+          ${livePlatforms
+            .map((item) => {
+              const share = Number(item.share ?? 0);
+              return `<div class="dv-row">
+                <span class="dv-name">${escapeHtml(item.label)}</span>
+                <span class="dv-track"><i class="dv-fill" style="width:${Math.max(2, Math.round(share * 100))}%"></i></span>
+                <span class="dv-pct">${pct(share)}</span>
+                <span class="dv-cnt">${fmt(Number(item.count ?? 0))}</span>
+              </div>`;
+            })
+            .join('')}
+          ${
+            liveBuilds.length > 0
+              ? `<p class="dv-builds"><span>高频版本：</span>${liveBuilds
+                  .map(
+                    (b) =>
+                      `<span class="dv-build-item">${escapeHtml(b.label)}（${fmt(Number(b.count ?? 0))}，${originText(String(b.origin ?? 'unknown'))}）</span>`,
+                  )
+                  .join('')}</p>`
+              : ''
+          }
+        </div>`
+      : '';
+  const clusterSection =
+    clusterTotal > 0
+      ? `<div class="dv-group">
+          <div class="dv-group-head">
+            <b>本地消息特征分布</b>
+            <span>私聊 ${fmt(c2cTotal)} 条 · 群聊 ${fmt(groupTotal)} 条</span>
+          </div>
+          ${clusters
+            .map((item) => {
+              const key = String(item.key ?? 'android');
+              const share = Number(item.share ?? 0);
+              const friendCount = Number(item.friendCount ?? 0);
+              return `<div class="dv-row">
+                <span class="dv-name">${escapeHtml(item.label)}${friendCount > 0 ? `<em>${fmt(friendCount)} 位好友主力</em>` : ''}</span>
+                <span class="dv-track"><i class="dv-fill is-${escapeHtml(key)}" style="width:${Math.max(2, Math.round(share * 100))}%"></i></span>
+                <span class="dv-pct">${pct(share)}</span>
+                <span class="dv-cnt">${fmt(Number(item.count ?? 0))}</span>
+              </div>`;
+            })
+            .join('')}
+        </div>`
+      : '';
+  return `${slideOpen('OS')}
+    <div class="dv">
+      <div class="dv-kicker">
+        <span>${escapeHtml(reportEraLabel(year))} · 常用设备分布</span>
+        <span class="dv-kicker-meta">${liveTotal > 0 ? `<b>${fmt(liveTotal)}</b> 条实时记录` : ''}${liveTotal > 0 && clusterTotal > 0 ? ' / ' : ''}${clusterTotal > 0 ? `<b>${fmt(friendTotal)}</b> 位私聊好友` : ''}</span>
+      </div>
+      <div>
+        <p class="dv-lede">${isAllTimeYear(year) ? '有记录以来' : `${escapeHtml(year)} 年`}，对面最常拿起的设备是——</p>
+        <div class="dv-word">${escapeHtml(heroLabel)}</div>
+        <div class="dv-share-line">
+          <span class="dv-share">${pct(heroShareRaw)}</span>
+          <span class="dv-sub">${liveTotal > 0 ? `完整模式实时记录 · ${fmt(liveTotal)} 条人类消息` : `本地消息特征参考 · ${fmt(clusterTotal)} 条消息`}</span>
+        </div>
+        <p class="dv-note">${liveTotal > 0 ? '实时记录源自完整模式接收的消息构建号；本地特征参考基于收到的纯文本与群引用回复，两套数据分开统计。' : '依据收到的私聊纯文本、群纯文本与引用回复特征推断，不区分具体桌面系统或 iPhone / iPad。'}</p>
+      </div>
+      ${liveSection}
+      ${clusterSection}
+      ${
+        clusterTotal > 0 || botTotal > 0
+          ? `<div class="dv-band">
+              ${clusterTotal > 0 ? `<div class="dv-cell"><span class="dv-dt">私聊参考</span><span class="dv-dd"><b>${fmt(c2cTotal)}</b><i>条</i></span></div><div class="dv-cell"><span class="dv-dt">群聊参考</span><span class="dv-dd"><b>${fmt(groupTotal)}</b><i>条</i></span></div><div class="dv-cell"><span class="dv-dt">多端活跃好友</span><span class="dv-dd"><b>${fmt(multiDeviceFriendCount)}</b><i>位</i></span></div>` : ''}
+              ${botTotal > 0 ? `<div class="dv-cell"><span class="dv-dt">已单列机器人消息</span><span class="dv-dd"><b>${fmt(botTotal)}</b><i>条</i></span></div>` : ''}
+            </div>`
+          : ''
+      }
+    </div>${slideFoot(`${reportPeriodLabel(year)} · DEVICES`)}`;
+}
+
 function genericSlide(slide: ExportSlide): string {
   return `${slideOpen(slide.page.category)}
     <div class="eyebrow">${escapeHtml(slide.page.category)}</div>
@@ -2540,6 +2688,7 @@ export function buildReportHtml(
       if (slide.page.id === 'months') return monthsSlide(data, inlinedAsset);
       if (slide.page.id === 'mate') return mateSlide(data, inlinedAsset);
       if (slide.page.id === 'qzone') return qzoneSlide(data);
+      if (slide.page.id === 'devices') return devicesSlide(data);
       if (slide.page.id === 'end') return endSlide(data);
       return genericSlide(slide);
     })

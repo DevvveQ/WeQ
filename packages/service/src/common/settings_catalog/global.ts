@@ -35,7 +35,6 @@ export const APP_SETTINGS_RESET_POLICY = {
   oneBotByUin: 'api',
   weqAssistant: 'connection',
   agentLab: 'api',
-  imageProviders: 'api',
   aiImages: 'preference',
   windowCloseBehavior: 'preference',
   windowsStyleControls: 'preference',
@@ -54,6 +53,8 @@ export const APP_SETTINGS_RESET_POLICY = {
   showMessageSeq: 'preference',
   showMessageDate: 'preference',
   showMessageTime: 'preference',
+  showMessageRoaming: 'preference',
+  showMessageDevice: 'preference',
   showMessageUnreadBadge: 'preference',
   showContactUnreadCount: 'preference',
   readFromFirstUnread: 'preference',
@@ -180,13 +181,8 @@ export function globalSettingsDefaults(
     if (groups.has('services') || groups.has('api'))
       Object.assign(result, { externalRkey: structuredClone(defaults.externalRkey) });
     else retain(['externalRkey']);
-    const providers = groups.has('api') ? undefined : result.agentLab?.providers;
-    const models = groups.has('api') ? undefined : result.agentLab?.models;
-    result.agentLab = {
-      ...structuredClone(defaults.agentLab),
-      ...(providers ? { providers } : {}),
-      ...(models ? { models } : {}),
-    };
+    if (groups.has('api')) Object.assign(result, { agentLab: structuredClone(defaults.agentLab) });
+    else retain(['agentLab']);
   }
   return result;
 }

@@ -35,6 +35,12 @@ function createLazySection<Props extends object>(
 const globalSettings = createLazySection(() =>
   import('./GlobalSettingsSection').then((m) => m.GlobalSettingsSection),
 );
+const fileSaving = createLazySection(() =>
+  import('./FileSavingSection').then((m) => m.FileSavingSection),
+);
+const clearReadRecords = createLazySection(() =>
+  import('./ClearReadRecordsSetting').then((m) => m.ClearReadRecordsSetting),
+);
 const dataSaver = createLazySection(() =>
   import('./DataSaverSettings').then((m) => m.DataSaverSettings),
 );
@@ -65,17 +71,11 @@ const accountBasics = createLazySection(() =>
 const longTermAuthorization = createLazySection(() =>
   import('./LongTermAuthorizationSection').then((m) => m.LongTermAuthorizationSection),
 );
-const apiProviders = createLazySection(() =>
-  import('./ApiProvidersSection').then((m) => m.ApiProvidersSection),
-);
-const apiModels = createLazySection(() =>
-  import('./ApiModelsSection').then((m) => m.ApiModelsSection),
+const apiServices = createLazySection(() =>
+  import('./ApiServicesSection').then((m) => m.ApiServicesSection),
 );
 const ttsProviders = createLazySection(() =>
   import('./VoiceTranscribeSection').then((m) => m.TtsProvidersCard),
-);
-const imageProviders = createLazySection(() =>
-  import('./ImageProvidersCard').then((m) => m.ImageProvidersCard),
 );
 const intentSense = createLazySection(() =>
   import('./IntentSenseSection').then((m) => m.IntentSenseSection),
@@ -143,6 +143,9 @@ const loginAccountPanel = createLazySection(() =>
   import('../LoginAccountPanel').then((m) => m.LoginAccountPanel),
 );
 const reverseTool = createLazySection(() => import('../ReverseTool').then((m) => m.ReverseTool));
+const debugPacketSender = createLazySection(() =>
+  import('./DebugPacketSender').then((m) => m.DebugPacketSender),
+);
 const signerStatusCard = createLazySection(() =>
   import('./SignerStatusCard').then((m) => m.SignerStatusCard),
 );
@@ -160,6 +163,8 @@ const accountEnvExport = createLazySection(() =>
 );
 
 export const LazyGlobalSettingsSection = globalSettings.Component;
+export const LazyFileSavingSection = fileSaving.Component;
+export const LazyClearReadRecordsSetting = clearReadRecords.Component;
 export const LazyDataSaverSettings = dataSaver.Component;
 export const LazyHelpSection = helpSection.Component;
 export const LazyVersionSection = versionSection.Component;
@@ -170,10 +175,8 @@ export const LazyMailSettingsSection = mailSettings.Component;
 export const LazyPrivacySection = privacySection.Component;
 export const LazyAccountBasicsSection = accountBasics.Component;
 export const LazyLongTermAuthorizationSection = longTermAuthorization.Component;
-export const LazyApiProvidersSection = apiProviders.Component;
-export const LazyApiModelsSection = apiModels.Component;
+export const LazyApiServicesSection = apiServices.Component;
 export const LazyTtsProvidersCard = ttsProviders.Component;
-export const LazyImageProvidersCard = imageProviders.Component;
 export const LazyIntentSenseSection = intentSense.Component;
 export const LazyGroupEventsSection = groupEvents.Component;
 export const LazyInteractionProfileSection = interactionProfile.Component;
@@ -198,6 +201,7 @@ export const LazyResourceManagementSection = resourceManagement.Component;
 export const LazyAntiRecallDialog = antiRecallDialog.Component;
 export const LazyLoginAccountPanel = loginAccountPanel.Component;
 export const LazyReverseTool = reverseTool.Component;
+export const LazyDebugPacketSender = debugPacketSender.Component;
 export const LazySignerStatusCard = signerStatusCard.Component;
 export const LazyUsagePanel = usagePanel.Component;
 export const LazyLogPerformanceSettings = logPerformanceSettings.Component;
@@ -208,6 +212,7 @@ const PAGE_PRELOADERS: Partial<Record<SettingsPageId, ReadonlyArray<() => Promis
   startup: [startupSection.preload],
   home: [homeSettings.preload],
   global: [globalSettings.preload],
+  saving: [fileSaving.preload],
   privacy: [privacySection.preload],
   'anti-recall': [antiRecallDialog.preload],
   'contact-card': [contactCardSettings.preload],
@@ -222,8 +227,7 @@ const PAGE_PRELOADERS: Partial<Record<SettingsPageId, ReadonlyArray<() => Promis
   'intent-sense': [intentSense.preload],
   'group-events': [groupEvents.preload],
   'interaction-profile': [interactionProfile.preload],
-  'api-providers': [apiProviders.preload, ttsProviders.preload, imageProviders.preload],
-  'api-models': [apiModels.preload],
+  'api-services': [apiServices.preload, ttsProviders.preload],
   'model-usage': [usagePanel.preload],
   account: [accountBasics.preload],
   'long-term-authorization': [longTermAuthorization.preload],
@@ -246,6 +250,7 @@ const PAGE_PRELOADERS: Partial<Record<SettingsPageId, ReadonlyArray<() => Promis
     callUdpTrace.preload,
     signerStatusCard.preload,
     accountEnvExport.preload,
+    clearReadRecords.preload,
     reverseTool.preload,
   ],
   logs: [logPerformanceSettings.preload],

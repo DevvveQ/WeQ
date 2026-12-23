@@ -22,6 +22,21 @@ export {
   isAntiRecallInterceptTipPreview,
   type AntiRecallInterceptTipPayload,
 } from './domain/msg/anti_recall_tip';
+export {
+  analyzeOfflineClientCluster,
+  analyzeOfflineClientClusterFromBlob,
+  inferLiveClientClusterFromElems,
+  inferOfflineClientCluster,
+  inferOfflineClientClusterFromBlob,
+  parse40801MergedFields,
+  type LiveWireClientClusterHint,
+  type Merged40801Fields,
+  type OfflineClientClusterAnalysis,
+  type OfflineClientClusterDiagnostic,
+  type OfflineClientClusterHint,
+  type OfflineClientClusterKind,
+  type OfflineClientClusterScope,
+} from './client_cluster';
 
 // Wire schemas are intentionally NOT re-exported wholesale here — import them
 // directly from `@weq/codec/proto/<area>/<table>` so the import path stays

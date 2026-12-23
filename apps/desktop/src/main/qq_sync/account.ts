@@ -26,6 +26,7 @@ import type { RecallJournalEntry } from './recall_journal';
 import type { SyncProxyStatus } from './ipc';
 import { hashDatalineText } from './dataline_echo';
 import { qqSyncRequest, subscribeQqLive } from './runtime';
+import type { LiveDeviceSourceInput } from '../message_device_sources';
 import {
   decodeLivePush,
   LiveMessages,
@@ -55,6 +56,7 @@ export interface AccountQqSyncOptions {
   antiRecall?: AntiRecallService;
   liveEnabled?(): boolean;
   onLiveMessages?(messages: LiveMessage[]): void;
+  onLiveDeviceSources?(sources: LiveDeviceSourceInput[]): void;
   onLiveUpdates?(updates: LivePushUpdates): void;
   onLiveClosed?(): void;
   allowLiveMessage?(message: GapFetchedMessage): boolean;
@@ -189,7 +191,8 @@ export class AccountQqSync {
         this.liveStats.receivedFrames++;
         this.liveStats.lastReceivedAt = now;
         if (this.recallActive) this.liveRecallRevision++;
-        const { rows: messages, updates } = decodeLivePush(body, selfUid, uin, now);
+        const { rows: messages, updates, deviceSources } = decodeLivePush(body, selfUid, uin, now);
+        if (deviceSources.length) this.options.onLiveDeviceSources?.(deviceSources);
         const decoded = messages.filter((row) => this.options.allowLiveMessage?.(row) !== false);
         const rows = this.liveMessages.accept(decoded, now);
         this.liveStats.acceptedMessages += rows.length;

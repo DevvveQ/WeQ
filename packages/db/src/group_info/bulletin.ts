@@ -42,6 +42,7 @@ export class GroupBulletinDb {
    * List bulletins for a group.
    */
   async listBulletins(groupCode: bigint, limit = 50, offset = 0): Promise<GroupBulletin[]> {
+    if (!(await this.qq.hasTable('group_bulletin'))) return [];
     const rows = await this.qq.query(
       `SELECT ${SELECT_COLUMNS} FROM group_bulletin WHERE "60001" = ? LIMIT ? OFFSET ?`,
       [groupCode, limit, offset],

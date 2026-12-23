@@ -43,6 +43,7 @@ export async function collectBatchedDevelopmentDetails(
   };
   const surfaces: Record<string, unknown> = {},
     components: Record<string, unknown> = {};
+  // 大类之间让出，类内按 4 ms 预算分批。每个空选择器都等待空闲回调会耗尽 IPC 时限。
   await yieldIfNeeded(true);
   for (const [key, selector] of Object.entries(SURFACES)) {
     if (!selector) continue;
@@ -63,8 +64,9 @@ export async function collectBatchedDevelopmentDetails(
       descendantElements,
       omitted: nodes.length - sampled,
     };
-    await yieldIfNeeded(true);
+    await yieldIfNeeded();
   }
+  await yieldIfNeeded(true);
   for (const [key, selector] of Object.entries(COMPONENTS)) {
     const nodes = document.querySelectorAll(selector),
       sampled = Math.min(nodes.length, 512);
@@ -79,8 +81,9 @@ export async function collectBatchedDevelopmentDetails(
       hiddenByAttribute,
       omitted: nodes.length - sampled,
     };
-    await yieldIfNeeded(true);
+    await yieldIfNeeded();
   }
+  await yieldIfNeeded(true);
   const images = document.querySelectorAll('img'),
     videos = document.querySelectorAll('video'),
     canvases = document.querySelectorAll('canvas');

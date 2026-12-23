@@ -20,6 +20,7 @@ import {
   parsePttTransPush,
   pttTransCmd,
   sendPacket,
+  type PttTransPush,
 } from '@weqbot/protocol';
 import {
   getLogger,
@@ -31,6 +32,7 @@ import {
 import { getAppContext, requirePlatform } from './context/app_context';
 import {
   prepareCaptureSession,
+  probeCaptureBackend,
   startAccountCapture,
   isAccountCaptureCurrent,
   stopAccountCapture,
@@ -47,6 +49,70 @@ const BATCH_TIMEOUT_MS = 30_000;
 const POLL_WINDOW_MS = 800;
 /** MsgPush 命令字（抓包帧按它过滤；识别 push 类型仍以 msgType/subType 为准）。 */
 const MSG_PUSH_CMD = 'trpc.msg.olpush.OlPushService.MsgPush';
+
+/** 单条在线转写重组缓冲上限（UTF-8 字节）。 */
+const MAX_TRANSCRIPT_BYTES = 1024 * 1024;
+const utf8Decoder = new TextDecoder();
+
+interface ChunkState {
+  totalLen: number;
+  buffer: Uint8Array;
+  /** 已收到的 UTF-8 字节闭开区间 `[start, end)`（按序合并）。 */
+  ranges: Array<[number, number]>;
+}
+
+/** 按 `msgId` 合并长语音分片推送（兼容乱序、重复分片与跨多字节字符拆分）。 */
+class PttPushAssembler {
+  private readonly partial = new Map<string, ChunkState>();
+
+  push(push: PttTransPush): string | undefined {
+    const id = push.msgId.toString();
+    const { textBytes, totalLen, offset } = push;
+    if (totalLen === 0 || (offset === 0 && textBytes.length >= totalLen)) {
+      this.partial.delete(id);
+      return push.text;
+    }
+    if (
+      totalLen > MAX_TRANSCRIPT_BYTES ||
+      offset < 0 ||
+      textBytes.length === 0 ||
+      offset + textBytes.length > totalLen
+    ) {
+      return undefined;
+    }
+    let state = this.partial.get(id);
+    if (!state || state.totalLen !== totalLen) {
+      state = { totalLen, buffer: new Uint8Array(totalLen), ranges: [] };
+      this.partial.set(id, state);
+    }
+    state.buffer.set(textBytes, offset);
+    const merged: Array<[number, number]> = [];
+    let start = offset;
+    let end = offset + textBytes.length;
+    let inserted = false;
+    for (const [a, b] of state.ranges) {
+      if (b < start) {
+        merged.push([a, b]);
+      } else if (end < a) {
+        if (!inserted) {
+          merged.push([start, end]);
+          inserted = true;
+        }
+        merged.push([a, b]);
+      } else {
+        start = Math.min(start, a);
+        end = Math.max(end, b);
+      }
+    }
+    if (!inserted) merged.push([start, end]);
+    state.ranges = merged;
+    if (merged.length === 1 && merged[0]![0] === 0 && merged[0]![1] === totalLen) {
+      this.partial.delete(id);
+      return utf8Decoder.decode(state.buffer);
+    }
+    return undefined;
+  }
+}
 
 /** 同步代理已建立并持续解密 MsgPush 时提供的只读旁听源。 */
 export interface QqSyncPushSource {
@@ -119,13 +185,14 @@ export class OnlineVoiceTranscriber {
     uin: string,
     request: OnlineTranscribeRequest,
     checkAccount: () => void,
+    opts?: { allowCaptureElevation?: boolean },
   ): Promise<string | undefined> {
     return this.run(async () => {
       checkAccount();
       const borrowed = this.armed?.uin === uin && this.isSessionCurrent(this.armed);
       if (this.isArmed() && !borrowed) throw new Error('另一个语音转写会话仍在运行，请稍后重试。');
       try {
-        if (!borrowed) await this.armSession(uin, checkAccount);
+        if (!borrowed) await this.armSession(uin, checkAccount, opts);
         checkAccount();
         const result = await this.transcribeBatch([request], 1);
         checkAccount();
@@ -160,6 +227,7 @@ export class OnlineVoiceTranscriber {
   private async armSession(
     uin: string,
     checkAccount?: () => void,
+    opts?: { allowCaptureElevation?: boolean },
   ): Promise<{ pid: number; elevated: boolean; hasD2Key: boolean }> {
     checkAccount?.();
     if (this.armed && this.armed.uin === uin && this.isSessionCurrent(this.armed)) {
@@ -194,6 +262,12 @@ export class OnlineVoiceTranscriber {
           transport: 'qq-sync',
         });
         return { pid, elevated: false, hasD2Key: true };
+      }
+    }
+    if (opts?.allowCaptureElevation === false) {
+      const support = probeCaptureBackend();
+      if (!support.available || !support.elevated) {
+        throw new Error('QQ 在线转写未就绪（免提权模式下需连接 QQ 同步代理或已具备抓包权限）');
       }
     }
     const handle = await startAccountCapture(uin);
@@ -284,6 +358,7 @@ export class OnlineVoiceTranscriber {
     const pending = new Map<string, OnlineTranscribeRequest>();
     const expectedIds = new Set(reqs.map((req) => req.msgId));
     const arrived = new Map<string, string>();
+    const assembler = new PttPushAssembler();
     let liveClosed = false;
     let wakeLive: (() => void) | undefined;
     const unsubscribe =
@@ -293,13 +368,16 @@ export class OnlineVoiceTranscriber {
               const push = parsePttTransPush(new Uint8Array(body));
               if (!push) return;
               const id = push.msgId.toString();
+              if (!pending.has(id) && !expectedIds.has(id)) return;
+              const complete = assembler.push(push);
+              if (complete === undefined) return;
               const req = pending.get(id);
               if (req) {
-                texts[req.fileName] = push.text;
+                texts[req.fileName] = complete;
                 pending.delete(id);
                 if (pending.size === 0) wakeLive?.();
-              } else if (expectedIds.has(id)) {
-                arrived.set(id, push.text);
+              } else {
+                arrived.set(id, complete);
               }
             },
             () => {
@@ -319,6 +397,7 @@ export class OnlineVoiceTranscriber {
         missing,
         pending,
         arrived,
+        assembler,
         () => liveClosed,
         (wake) => {
           wakeLive = wake;
@@ -341,6 +420,7 @@ export class OnlineVoiceTranscriber {
     missing: Set<string>,
     pending: Map<string, OnlineTranscribeRequest>,
     arrived: Map<string, string>,
+    assembler: PttPushAssembler,
     isLiveClosed: () => boolean,
     setWakeLive: (wake: (() => void) | undefined) => void,
     onLog?: StageLog,
@@ -418,7 +498,7 @@ export class OnlineVoiceTranscriber {
         onLog?.('QQ 同步代理实时推送连接已断开，剩余语音交回本地模型。', 'warn');
       }
     } else {
-      await this.pollCapturePushes(armed, pending, texts, onLog);
+      await this.pollCapturePushes(armed, pending, texts, assembler, onLog);
     }
 
     for (const req of pending.values()) {
@@ -432,9 +512,10 @@ export class OnlineVoiceTranscriber {
     armed: Extract<ArmedSession, { mode: 'capture' }>,
     pending: Map<string, OnlineTranscribeRequest>,
     texts: Record<string, string>,
+    assembler: PttPushAssembler,
     onLog?: StageLog,
   ): Promise<void> {
-    // ---- 捞 push：按 msgId 归集 ----
+    // ---- 捞 push：按 msgId 归集并重组分片 ----
     const deadline = Date.now() + BATCH_TIMEOUT_MS;
     let cursor = armed.cursor;
     while (pending.size > 0 && Date.now() < deadline) {
@@ -454,9 +535,12 @@ export class OnlineVoiceTranscriber {
         if (frame.cmd !== MSG_PUSH_CMD || !frame.bodyHex) continue;
         const push = parsePttTransPush(new Uint8Array(Buffer.from(frame.bodyHex, 'hex')));
         if (!push) continue;
-        const req = pending.get(push.msgId.toString());
+        const id = push.msgId.toString();
+        const req = pending.get(id);
         if (!req) continue;
-        texts[req.fileName] = push.text;
+        const complete = assembler.push(push);
+        if (complete === undefined) continue;
+        texts[req.fileName] = complete;
         pending.delete(req.msgId);
       }
     }

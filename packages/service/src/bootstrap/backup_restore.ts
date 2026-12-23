@@ -5,7 +5,11 @@ import {
   qqCapabilityAllowsOnline,
 } from '../common/qq_capability_mode';
 import { createHash, randomUUID } from 'node:crypto';
-import { isDefaultModelSelection, migrateLegacyAgentLab } from '@weq/agentlab';
+import {
+  isDefaultModelSelection,
+  migrateLegacyAgentLab,
+  migrateLegacyImageProviders,
+} from '@weq/agentlab';
 import {
   existsSync,
   lstatSync,
@@ -22,7 +26,11 @@ import {
 } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { writeFileAtomicSync } from '../common/atomic_write';
-import { accountOrderDefaults } from '../common/client_preferences';
+import {
+  accountOrderDefaults,
+  MESSAGE_META_DISPLAY_KEYS,
+  normalizeMessageMetaDisplayMode,
+} from '../common/client_preferences';
 import { SCOPED_NOTIFICATION_EVENTS } from '../common/notification_settings';
 import {
   DRAFT_MEDIA_DIR,
@@ -953,6 +961,12 @@ function configPlan(
       const defaultEmbeddingModel = preserveEmbedding
         ? previous.defaultEmbeddingModel
         : value.agentLab.defaultEmbeddingModel;
+      const preserveImage =
+        value.agentLab.defaultImageModel === undefined ||
+        (choice.conflict === 'skip' && previous.defaultImageModel !== undefined);
+      const defaultImageModel = preserveImage
+        ? previous.defaultImageModel
+        : value.agentLab.defaultImageModel;
       const tokenDefaults = Object.fromEntries(
         (
           [
@@ -995,6 +1009,7 @@ function configPlan(
         ...(defaultModel !== undefined ? { defaultModel } : {}),
         ...(defaultVisionModel !== undefined ? { defaultVisionModel } : {}),
         ...(defaultEmbeddingModel !== undefined ? { defaultEmbeddingModel } : {}),
+        ...(defaultImageModel !== undefined ? { defaultImageModel } : {}),
         ...tokenDefaults,
       };
       if (value.agentLab.defaultModel !== undefined && preserveDefault)
@@ -1003,15 +1018,62 @@ function configPlan(
         skipped.push('api:llm-default-vision');
       if (value.agentLab.defaultEmbeddingModel !== undefined && preserveEmbedding)
         skipped.push('api:llm-default-embedding');
+      if (value.agentLab.defaultImageModel !== undefined && preserveImage)
+        skipped.push('api:llm-default-image');
     }
     if (value.imageProviders !== undefined) {
-      settings.imageProviders = mergeRows(
-        Array.isArray(base.imageProviders) ? base.imageProviders : [],
-        value.imageProviders,
-        choice.conflict,
-        skipped,
-        'api:image',
-      );
+      const currentAgent = record(settings.agentLab)
+        ? settings.agentLab
+        : record(base.agentLab)
+          ? base.agentLab
+          : {};
+      const baseNormalized = migrateLegacyAgentLab({
+        providers: currentAgent.providers,
+        models: currentAgent.models,
+      });
+      const migratedImage = migrateLegacyImageProviders({
+        providers: baseNormalized.providers,
+        models: baseNormalized.models,
+        imageProviders: value.imageProviders,
+      });
+      settings.agentLab = {
+        ...currentAgent,
+        providers: mergeRows(
+          baseNormalized.providers,
+          migratedImage.providers,
+          choice.conflict,
+          skipped,
+          'api:llm',
+        ),
+        models: mergeRows(
+          baseNormalized.models,
+          migratedImage.models,
+          choice.conflict,
+          skipped,
+          'api:llm-model',
+        ),
+      };
+      const groups = record(settings.sharedPreferences) ? settings.sharedPreferences : {};
+      const groupEvents = record(groups.groupEvents) ? groups.groupEvents : null;
+      if (
+        groupEvents &&
+        typeof groupEvents.imageProviderId === 'string' &&
+        groupEvents.imageProviderId.trim()
+      ) {
+        const mappedRef = migratedImage.refByLegacyId.get(groupEvents.imageProviderId.trim());
+        const { imageProviderId: _legacyId, ...restGroupEvents } = groupEvents;
+        settings.sharedPreferences = {
+          ...groups,
+          groupEvents: {
+            ...restGroupEvents,
+            ...(mappedRef &&
+            (groupEvents.imageProviderRef == null || choice.conflict === 'overwrite')
+              ? { imageProviderRef: mappedRef }
+              : {}),
+          },
+        };
+      }
+      delete settings.imageProviders;
     }
     if (value.ttsProviders !== undefined) {
       settings.voiceTranscribe = merge(base.voiceTranscribe, {
@@ -1087,6 +1149,9 @@ function configPlan(
     delete settings.quitConfirmSuppressed;
     delete settings.reportReadEnabled;
     delete settings.manualReadReportEnabled;
+  }
+  for (const key of MESSAGE_META_DISPLAY_KEYS) {
+    if (key in settings) settings[key] = normalizeMessageMetaDisplayMode(settings[key]);
   }
   return {
     ...current,

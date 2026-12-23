@@ -64,7 +64,7 @@ html[data-theme='light'],
   --destructive-foreground: oklch(0.99 0 0);
   --border: oklch(0.91 0 0);
   --input: oklch(0.91 0 0);
-  --ring: color-mix(in srgb, var(--weq-accent-effective) 50%, transparent);
+  --ring: rgba(0, 153, 255, 0.5);
   --radius: 0.5rem;
   /* streamdown 的表格外层/代码块头用 bg-sidebar + border-sidebar。 */
   --sidebar: var(--card);
@@ -79,29 +79,20 @@ html[data-theme='light'],
    * 只用明度与透明通道分层：文字最深（与底拉开对比）、底色最浅、描边居中。
    * 三件套分开定义，是因为它们叠在不同的底上（卡片、行内确认条、徽章）。
    */
-  --weq-warn-fg: color-mix(in srgb, var(--weq-accent-effective) 55%, #0a2f52);
+  --weq-warn-fg: #0a4b84;
   --weq-warn-solid: var(--weq-accent-effective);
-  --weq-warn-bg: color-mix(in srgb, var(--weq-accent-effective) 10%, transparent);
-  --weq-warn-border: color-mix(in srgb, var(--weq-accent-effective) 34%, transparent);
+  --weq-warn-bg: rgba(0, 153, 255, 0.1);
+  --weq-warn-border: rgba(0, 153, 255, 0.34);
   --weq-bg-app: var(--background);
   --weq-bg-surface: var(--card);
   --weq-bg-elevated: oklch(0.985 0 0);
-  --weq-chat-glow-primary: color-mix(in srgb, var(--weq-accent-effective) 18%, transparent);
-  --weq-chat-glow-secondary: color-mix(
-    in srgb,
-    var(--weq-accent-effective) 10%,
-    rgba(255, 220, 83, 0.22)
-  );
-  --weq-chat-glow-tertiary: color-mix(
-    in srgb,
-    var(--weq-accent-effective) 8%,
-    rgba(83, 206, 144, 0.22)
-  );
-  --weq-chat-glow-quaternary: color-mix(
-    in srgb,
-    var(--weq-accent-effective) 7%,
-    rgba(132, 126, 224, 0.16)
-  );
+  /* 旧内核（如 Android WebView < 111）不支持 color-mix()，且 Tailwind v4 的自动回退会把
+   * color-mix(in srgb, var(--weq-accent-effective) p%, ...) 削成不透明原色；显式给中性回退，
+   * 再由下方 @supports (color: color-mix(...)) 启用主题混色。 */
+  --weq-chat-glow-primary: rgba(0, 153, 255, 0.12);
+  --weq-chat-glow-secondary: rgba(255, 220, 83, 0.22);
+  --weq-chat-glow-tertiary: rgba(83, 206, 144, 0.22);
+  --weq-chat-glow-quaternary: rgba(132, 126, 224, 0.16);
   --weq-chat-bg:
     radial-gradient(86% 72% at 8% -12%, var(--weq-chat-glow-primary) 0, transparent 54%),
     radial-gradient(72% 62% at 92% 8%, var(--weq-chat-glow-secondary) 0, transparent 48%),
@@ -114,47 +105,75 @@ html[data-theme='light'],
   --weq-fg-primary: var(--foreground);
   --weq-danger-solid-background: #a91727;
   --weq-danger-solid-foreground: #ffffff;
-  --weq-danger-solid-hover: color-mix(in srgb, var(--weq-danger-solid-background) 92%, #000000);
+  --weq-danger-solid-hover: #9b1524;
   --weq-list-alert-ink: #a61d2b;
   --weq-list-info-ink: #205bb5;
   --weq-list-attention-ink: #805500;
-  --weq-control-selected-background: color-mix(
-    in srgb,
-    var(--weq-accent-effective) 14%,
-    var(--weq-bg-surface)
-  );
+  --weq-control-selected-background: rgba(0, 153, 255, 0.12);
   --weq-list-selected-background: var(--weq-control-selected-background);
   --weq-fg-secondary: oklch(0.45 0.02 248);
   --weq-fg-muted: oklch(0.58 0.015 248);
   /* 普通分区、列表与菜单统一用 1px 实线及此颜色；仅临时确认区保留虚线。 */
-  --weq-border-subtle: color-mix(
-    in srgb,
-    var(--weq-accent-effective) 12%,
-    color-mix(in srgb, var(--weq-fg-primary) 16%, transparent)
-  );
-  --weq-border-strong: color-mix(
-    in srgb,
-    var(--weq-accent-effective) 18%,
-    color-mix(in srgb, var(--weq-fg-primary) 28%, transparent)
-  );
+  --weq-border-subtle: rgba(15, 23, 42, 0.14);
+  --weq-border-strong: rgba(15, 23, 42, 0.24);
   --weq-overlay: rgba(255, 255, 255, 0.72);
   /* Frosted bars (chat header / composer / group-info panel). Translucent so the
    * single --chat-surface gradient stays continuous behind them, with a blur to
    * read as glass. See chat.css. */
-  --weq-bar-surface: color-mix(in srgb, var(--weq-bg-surface) 58%, transparent);
+  --weq-bar-surface: rgba(255, 255, 255, 0.72);
   --weq-bar-border: var(--weq-border-subtle);
   --weq-shadow-soft: 0 18px 40px -26px rgba(7, 31, 61, 0.28);
   --weq-shadow-card: 0 24px 60px -28px rgba(7, 31, 61, 0.18);
 }
 
+@supports (color: color-mix(in srgb, red, red)) {
+  :root,
+  html[data-theme='light'],
+  [data-component-preview] {
+    --ring: color-mix(in srgb, var(--weq-accent-effective) 50%, transparent);
+    --weq-warn-fg: color-mix(in srgb, var(--weq-accent-effective) 55%, #0a2f52);
+    --weq-warn-bg: color-mix(in srgb, var(--weq-accent-effective) 10%, transparent);
+    --weq-warn-border: color-mix(in srgb, var(--weq-accent-effective) 34%, transparent);
+    --weq-chat-glow-primary: color-mix(in srgb, var(--weq-accent-effective) 18%, transparent);
+    --weq-chat-glow-secondary: color-mix(
+      in srgb,
+      var(--weq-accent-effective) 10%,
+      rgba(255, 220, 83, 0.22)
+    );
+    --weq-chat-glow-tertiary: color-mix(
+      in srgb,
+      var(--weq-accent-effective) 8%,
+      rgba(83, 206, 144, 0.22)
+    );
+    --weq-chat-glow-quaternary: color-mix(
+      in srgb,
+      var(--weq-accent-effective) 7%,
+      rgba(132, 126, 224, 0.16)
+    );
+    --weq-danger-solid-hover: color-mix(in srgb, var(--weq-danger-solid-background) 92%, #000000);
+    --weq-control-selected-background: color-mix(
+      in srgb,
+      var(--weq-accent-effective) 14%,
+      var(--weq-bg-surface)
+    );
+    --weq-border-subtle: color-mix(
+      in srgb,
+      var(--weq-accent-effective) 12%,
+      color-mix(in srgb, var(--weq-fg-primary) 16%, transparent)
+    );
+    --weq-border-strong: color-mix(
+      in srgb,
+      var(--weq-accent-effective) 18%,
+      color-mix(in srgb, var(--weq-fg-primary) 28%, transparent)
+    );
+    --weq-bar-surface: color-mix(in srgb, var(--weq-bg-surface) 58%, transparent);
+  }
+}
+
 html[data-theme='dark'],
 .dark,
 :where(html[data-theme='dark']) [data-component-preview] {
-  --weq-control-selected-background: color-mix(
-    in srgb,
-    var(--weq-accent-effective) 18%,
-    var(--weq-bg-surface)
-  );
+  --weq-control-selected-background: rgba(86, 168, 247, 0.18);
   --weq-list-selected-background: var(--weq-control-selected-background);
   --weq-list-alert-ink: #ffa39e;
   --weq-list-info-ink: #94c5ff;
@@ -177,66 +196,95 @@ html[data-theme='dark'],
   --destructive-foreground: oklch(0.985 0 0);
   --border: oklch(1 0 0 / 10%);
   --input: oklch(1 0 0 / 15%);
-  --ring: color-mix(in srgb, var(--weq-accent-effective) 55%, transparent);
+  --ring: rgba(86, 168, 247, 0.55);
   --sidebar: var(--card);
   --sidebar-foreground: var(--foreground);
 
   --weq-accent: #56a8f7;
   /* 深色态：文字往白里提一档才够对比，底色 / 描边都比浅色态重一点。 */
-  --weq-warn-fg: color-mix(in srgb, var(--weq-accent-effective) 55%, #ffffff);
+  --weq-warn-fg: #b9ddff;
   --weq-warn-solid: var(--weq-accent-effective);
-  --weq-warn-bg: color-mix(in srgb, var(--weq-accent-effective) 16%, transparent);
-  --weq-warn-border: color-mix(in srgb, var(--weq-accent-effective) 40%, transparent);
+  --weq-warn-bg: rgba(86, 168, 247, 0.16);
+  --weq-warn-border: rgba(86, 168, 247, 0.4);
   --weq-bg-app: var(--background);
   --weq-bg-surface: var(--card);
   --weq-bg-elevated: oklch(0.24 0.01 250);
-  --weq-chat-glow-primary: color-mix(in srgb, var(--weq-accent-effective) 30%, transparent);
-  --weq-chat-glow-secondary: color-mix(
-    in srgb,
-    var(--weq-accent-effective) 16%,
-    rgba(86, 168, 247, 0.1)
-  );
-  --weq-chat-glow-tertiary: color-mix(
-    in srgb,
-    var(--weq-accent-effective) 12%,
-    rgba(83, 206, 144, 0.08)
-  );
-  --weq-chat-glow-quaternary: color-mix(
-    in srgb,
-    var(--weq-accent-effective) 10%,
-    rgba(132, 126, 224, 0.07)
-  );
+  --weq-chat-glow-primary: rgba(86, 168, 247, 0.22);
+  --weq-chat-glow-secondary: rgba(86, 168, 247, 0.1);
+  --weq-chat-glow-tertiary: rgba(83, 206, 144, 0.08);
+  --weq-chat-glow-quaternary: rgba(132, 126, 224, 0.07);
   --weq-chat-bg:
     radial-gradient(125% 78% at 6% -10%, var(--weq-chat-glow-primary) 0, transparent 52%),
     radial-gradient(110% 72% at 104% 2%, var(--weq-chat-glow-secondary) 0, transparent 50%),
     radial-gradient(84% 72% at 82% 100%, var(--weq-chat-glow-tertiary) 0, transparent 56%),
     radial-gradient(74% 66% at 22% 90%, var(--weq-chat-glow-quaternary) 0, transparent 58%),
-    linear-gradient(
-      165deg,
-      color-mix(in srgb, var(--weq-accent-effective) 11%, #14161a),
-      color-mix(in srgb, var(--weq-accent-effective) 5%, #111317)
-    );
+    linear-gradient(165deg, #14161a, #111317);
   --weq-chat-bubble-other: #262729;
   --weq-chat-bubble-mine: #505257;
   --weq-chat-bubble-active: #333436;
   --weq-fg-primary: var(--foreground);
   --weq-fg-secondary: oklch(0.82 0.01 250);
   --weq-fg-muted: oklch(0.7 0.01 250);
-  --weq-border-subtle: color-mix(
-    in srgb,
-    var(--weq-accent-effective) 16%,
-    rgba(255, 255, 255, 0.1)
-  );
-  --weq-border-strong: color-mix(
-    in srgb,
-    var(--weq-accent-effective) 26%,
-    rgba(255, 255, 255, 0.16)
-  );
+  --weq-border-subtle: rgba(255, 255, 255, 0.12);
+  --weq-border-strong: rgba(255, 255, 255, 0.2);
   --weq-overlay: rgba(21, 24, 29, 0.78);
-  --weq-bar-surface: color-mix(in srgb, var(--weq-bg-surface) 55%, transparent);
+  --weq-bar-surface: rgba(34, 34, 34, 0.72);
   --weq-bar-border: var(--weq-border-subtle);
   --weq-shadow-soft: 0 18px 40px -24px rgba(0, 0, 0, 0.52);
   --weq-shadow-card: 0 22px 46px -24px rgba(0, 0, 0, 0.48);
+}
+
+@supports (color: color-mix(in srgb, red, red)) {
+  html[data-theme='dark'],
+  .dark,
+  :where(html[data-theme='dark']) [data-component-preview] {
+    --weq-control-selected-background: color-mix(
+      in srgb,
+      var(--weq-accent-effective) 18%,
+      var(--weq-bg-surface)
+    );
+    --weq-ring: color-mix(in srgb, var(--weq-accent-effective) 55%, transparent);
+    --weq-warn-fg: color-mix(in srgb, var(--weq-accent-effective) 55%, #ffffff);
+    --weq-warn-bg: color-mix(in srgb, var(--weq-accent-effective) 16%, transparent);
+    --weq-warn-border: color-mix(in srgb, var(--weq-accent-effective) 40%, transparent);
+    --weq-chat-glow-primary: color-mix(in srgb, var(--weq-accent-effective) 30%, transparent);
+    --weq-chat-glow-secondary: color-mix(
+      in srgb,
+      var(--weq-accent-effective) 16%,
+      rgba(86, 168, 247, 0.1)
+    );
+    --weq-chat-glow-tertiary: color-mix(
+      in srgb,
+      var(--weq-accent-effective) 12%,
+      rgba(83, 206, 144, 0.08)
+    );
+    --weq-chat-glow-quaternary: color-mix(
+      in srgb,
+      var(--weq-accent-effective) 10%,
+      rgba(132, 126, 224, 0.07)
+    );
+    --weq-chat-bg:
+      radial-gradient(125% 78% at 6% -10%, var(--weq-chat-glow-primary) 0, transparent 52%),
+      radial-gradient(110% 72% at 104% 2%, var(--weq-chat-glow-secondary) 0, transparent 50%),
+      radial-gradient(84% 72% at 82% 100%, var(--weq-chat-glow-tertiary) 0, transparent 56%),
+      radial-gradient(74% 66% at 22% 90%, var(--weq-chat-glow-quaternary) 0, transparent 58%),
+      linear-gradient(
+        165deg,
+        color-mix(in srgb, var(--weq-accent-effective) 11%, #14161a),
+        color-mix(in srgb, var(--weq-accent-effective) 5%, #111317)
+      );
+    --weq-border-subtle: color-mix(
+      in srgb,
+      var(--weq-accent-effective) 16%,
+      rgba(255, 255, 255, 0.1)
+    );
+    --weq-border-strong: color-mix(
+      in srgb,
+      var(--weq-accent-effective) 26%,
+      rgba(255, 255, 255, 0.16)
+    );
+    --weq-bar-surface: color-mix(in srgb, var(--weq-bg-surface) 55%, transparent);
+  }
 }
 
 html {
@@ -253,20 +301,11 @@ html {
  * ──────────────────────────────────────────────────────────────────── */
 
 html[data-background='plain'] {
-  --weq-chat-bg: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--weq-accent-effective) 3.5%, white),
-    color-mix(in srgb, var(--weq-accent-effective) 1.6%, white)
-  );
+  --weq-chat-bg: linear-gradient(180deg, #fafcff, #f8faff);
 }
 
 html[data-background='paper'] {
   --weq-chat-bg:
-    radial-gradient(
-      130% 96% at 50% -28%,
-      color-mix(in srgb, var(--weq-accent-effective) 5%, transparent) 0,
-      transparent 62%
-    ),
     repeating-linear-gradient(
       135deg,
       rgba(255, 255, 255, 0) 0 10px,
@@ -280,59 +319,32 @@ html[data-background='grid'] {
   --weq-chat-bg:
     linear-gradient(0deg, rgba(0, 0, 0, 0.032) 1px, transparent 1px) 0 0 / 20px 20px,
     linear-gradient(90deg, rgba(0, 0, 0, 0.032) 1px, transparent 1px) 0 0 / 20px 20px,
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--weq-accent-effective) 3%, white),
-      color-mix(in srgb, var(--weq-accent-effective) 1.2%, white)
-    );
+    linear-gradient(180deg, #fafcff, #f8faff);
 }
 
 html[data-background='dots'] {
   --weq-chat-bg:
     radial-gradient(circle at 1px 1px, rgba(0, 0, 0, 0.075) 0 0.8px, transparent 1px) 0 0 / 16px
     16px,
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--weq-accent-effective) 2.8%, white),
-      color-mix(in srgb, var(--weq-accent-effective) 1.1%, white)
-    );
+    linear-gradient(180deg, #fafcff, #f8faff);
 }
 
 html[data-background='wash'] {
-  --weq-chat-bg: linear-gradient(
-    145deg,
-    color-mix(in srgb, var(--weq-accent-effective) 5.5%, white) 0%,
-    #fbfcff 34%,
-    #fffdf7 68%,
-    #fafdfb 100%
-  );
+  --weq-chat-bg: linear-gradient(145deg, #f3f7ff 0%, #fbfcff 34%, #fffdf7 68%, #fafdfb 100%);
 }
 
 html[data-background='telegram'] {
   --weq-chat-bg:
     url('../../../../../../resources/img/chat-doodle-tile.svg') 0 0 / 1040px 860px repeat,
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--weq-accent-effective) 2.4%, white),
-      color-mix(in srgb, var(--weq-accent-effective) 1.2%, white)
-    );
+    linear-gradient(180deg, #f9fbff, #f7f9fd);
 }
 
 html[data-theme='dark'][data-background='plain'] {
-  --weq-chat-bg: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--weq-accent-effective) 9%, #16181c),
-    color-mix(in srgb, var(--weq-accent-effective) 4.5%, #131419)
-  );
+  --weq-chat-bg: linear-gradient(180deg, #16181c, #131419);
 }
 
 html[data-theme='dark'][data-background='paper'] {
   --weq-chat-bg:
-    radial-gradient(
-      130% 96% at 50% -28%,
-      color-mix(in srgb, var(--weq-accent-effective) 10%, transparent) 0,
-      transparent 62%
-    ),
     repeating-linear-gradient(
       135deg,
       rgba(255, 255, 255, 0) 0 10px,
@@ -346,42 +358,158 @@ html[data-theme='dark'][data-background='grid'] {
   --weq-chat-bg:
     linear-gradient(0deg, rgba(255, 255, 255, 0.05) 1px, transparent 1px) 0 0 / 20px 20px,
     linear-gradient(90deg, rgba(255, 255, 255, 0.05) 1px, transparent 1px) 0 0 / 20px 20px,
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--weq-accent-effective) 10%, #161a18),
-      color-mix(in srgb, var(--weq-accent-effective) 4.5%, #121513)
-    );
+    linear-gradient(180deg, #161a18, #121513);
 }
 
 html[data-theme='dark'][data-background='dots'] {
   --weq-chat-bg:
     radial-gradient(circle at 1px 1px, rgba(255, 255, 255, 0.1) 0 0.8px, transparent 1px) 0 0 / 16px
     16px,
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--weq-accent-effective) 9%, #171b19),
-      color-mix(in srgb, var(--weq-accent-effective) 4%, #121513)
-    );
+    linear-gradient(180deg, #171b19, #121513);
 }
 
 html[data-theme='dark'][data-background='wash'] {
-  --weq-chat-bg: linear-gradient(
-    145deg,
-    color-mix(in srgb, var(--weq-accent-effective) 12%, #1a2027) 0%,
-    #181d24 34%,
-    #1d1b20 68%,
-    #161b19 100%
-  );
+  --weq-chat-bg: linear-gradient(145deg, #1a2027 0%, #181d24 34%, #1d1b20 68%, #161b19 100%);
 }
 
 html[data-theme='dark'][data-background='telegram'] {
   --weq-chat-bg:
     url('../../../../../../resources/img/chat-doodle-tile.svg') 0 0 / 1040px 860px repeat,
-    linear-gradient(
+    linear-gradient(180deg, #181c21, #14171b);
+}
+
+@supports (color: color-mix(in srgb, red, red)) {
+  html[data-background='plain'] {
+    --weq-chat-bg: linear-gradient(
       180deg,
-      color-mix(in srgb, var(--weq-accent-effective) 7%, #181c21),
-      color-mix(in srgb, var(--weq-accent-effective) 3.4%, #14171b)
+      color-mix(in srgb, var(--weq-accent-effective) 3.5%, white),
+      color-mix(in srgb, var(--weq-accent-effective) 1.6%, white)
     );
+  }
+
+  html[data-background='paper'] {
+    --weq-chat-bg:
+      radial-gradient(
+        130% 96% at 50% -28%,
+        color-mix(in srgb, var(--weq-accent-effective) 5%, transparent) 0,
+        transparent 62%
+      ),
+      repeating-linear-gradient(
+        135deg,
+        rgba(255, 255, 255, 0) 0 10px,
+        rgba(0, 0, 0, 0.012) 10px 11px,
+        rgba(255, 255, 255, 0) 11px 22px
+      ),
+      linear-gradient(180deg, #fdfdfc 0%, #f9faf7 56%, #f6f7f3 100%);
+  }
+
+  html[data-background='grid'] {
+    --weq-chat-bg:
+      linear-gradient(0deg, rgba(0, 0, 0, 0.032) 1px, transparent 1px) 0 0 / 20px 20px,
+      linear-gradient(90deg, rgba(0, 0, 0, 0.032) 1px, transparent 1px) 0 0 / 20px 20px,
+      linear-gradient(
+        180deg,
+        color-mix(in srgb, var(--weq-accent-effective) 3%, white),
+        color-mix(in srgb, var(--weq-accent-effective) 1.2%, white)
+      );
+  }
+
+  html[data-background='dots'] {
+    --weq-chat-bg:
+      radial-gradient(circle at 1px 1px, rgba(0, 0, 0, 0.075) 0 0.8px, transparent 1px) 0 0 / 16px
+      16px,
+      linear-gradient(
+        180deg,
+        color-mix(in srgb, var(--weq-accent-effective) 2.8%, white),
+        color-mix(in srgb, var(--weq-accent-effective) 1.1%, white)
+      );
+  }
+
+  html[data-background='wash'] {
+    --weq-chat-bg: linear-gradient(
+      145deg,
+      color-mix(in srgb, var(--weq-accent-effective) 5.5%, white) 0%,
+      #fbfcff 34%,
+      #fffdf7 68%,
+      #fafdfb 100%
+    );
+  }
+
+  html[data-background='telegram'] {
+    --weq-chat-bg:
+      url('../../../../../../resources/img/chat-doodle-tile.svg') 0 0 / 1040px 860px repeat,
+      linear-gradient(
+        180deg,
+        color-mix(in srgb, var(--weq-accent-effective) 2.4%, white),
+        color-mix(in srgb, var(--weq-accent-effective) 1.2%, white)
+      );
+  }
+
+  html[data-theme='dark'][data-background='plain'] {
+    --weq-chat-bg: linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--weq-accent-effective) 9%, #16181c),
+      color-mix(in srgb, var(--weq-accent-effective) 4.5%, #131419)
+    );
+  }
+
+  html[data-theme='dark'][data-background='paper'] {
+    --weq-chat-bg:
+      radial-gradient(
+        130% 96% at 50% -28%,
+        color-mix(in srgb, var(--weq-accent-effective) 10%, transparent) 0,
+        transparent 62%
+      ),
+      repeating-linear-gradient(
+        135deg,
+        rgba(255, 255, 255, 0) 0 10px,
+        rgba(255, 255, 255, 0.02) 10px 11px,
+        rgba(255, 255, 255, 0) 11px 22px
+      ),
+      linear-gradient(180deg, #1c211d 0%, #181c19 56%, #151815 100%);
+  }
+
+  html[data-theme='dark'][data-background='grid'] {
+    --weq-chat-bg:
+      linear-gradient(0deg, rgba(255, 255, 255, 0.05) 1px, transparent 1px) 0 0 / 20px 20px,
+      linear-gradient(90deg, rgba(255, 255, 255, 0.05) 1px, transparent 1px) 0 0 / 20px 20px,
+      linear-gradient(
+        180deg,
+        color-mix(in srgb, var(--weq-accent-effective) 10%, #161a18),
+        color-mix(in srgb, var(--weq-accent-effective) 4.5%, #121513)
+      );
+  }
+
+  html[data-theme='dark'][data-background='dots'] {
+    --weq-chat-bg:
+      radial-gradient(circle at 1px 1px, rgba(255, 255, 255, 0.1) 0 0.8px, transparent 1px) 0 0 /
+      16px 16px,
+      linear-gradient(
+        180deg,
+        color-mix(in srgb, var(--weq-accent-effective) 9%, #171b19),
+        color-mix(in srgb, var(--weq-accent-effective) 4%, #121513)
+      );
+  }
+
+  html[data-theme='dark'][data-background='wash'] {
+    --weq-chat-bg: linear-gradient(
+      145deg,
+      color-mix(in srgb, var(--weq-accent-effective) 12%, #1a2027) 0%,
+      #181d24 34%,
+      #1d1b20 68%,
+      #161b19 100%
+    );
+  }
+
+  html[data-theme='dark'][data-background='telegram'] {
+    --weq-chat-bg:
+      url('../../../../../../resources/img/chat-doodle-tile.svg') 0 0 / 1040px 860px repeat,
+      linear-gradient(
+        180deg,
+        color-mix(in srgb, var(--weq-accent-effective) 7%, #181c21),
+        color-mix(in srgb, var(--weq-accent-effective) 3.4%, #14171b)
+      );
+  }
 }
 
 /* Authoritative themed canvas for the chat main column (and empty state) in dark
@@ -1108,13 +1236,15 @@ html[data-theme='dark'] .weq-shimmer-block {
   transition: none !important;
 }
 
-/* 短折叠组共用一套网格轨道，可保留内容到收拢结束。 */
+/* 短折叠组共用一套网格轨道，可保留内容到收拢结束；显式限制列宽避免子项撑开横向滚动。 */
 .weq-disclosure-panel {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
 }
 .weq-disclosure-panel > div {
   display: flow-root;
+  min-width: 0;
   min-height: 0;
   overflow: clip;
 }
@@ -2368,8 +2498,10 @@ html[data-theme='dark'] .weq-mface-detail-nav {
       color 140ms ease,
       box-shadow 140ms ease;
   }
-  .weq-source-tab:hover {
-    color: #16344f;
+  @media (hover: hover) {
+    .weq-source-tab:not(.is-active):hover {
+      color: #16344f;
+    }
   }
   .weq-source-tab.is-active {
     color: #0a4d80;
@@ -4230,7 +4362,7 @@ html[data-theme='dark'] .app-shell .rail-footer .weq-rail-privacy-btn {
 /* 有聊天背景时让消息区透出来。上面那条是 !important，所以这条也得是 —— 它给的
  * --chat-surface 是不透明的，会把 .chat-pane 里的背景层整个盖掉（现象：只有群资料
  * 栏能看见背景，聊天区一片纯色）。 */
-.weq-readonly-chat .chat-pane:has(> .weq-chat-backdrop) .message-scroll {
+.weq-readonly-chat .chat-pane[data-chat-backdrop] .message-scroll {
   background: transparent !important;
 }
 
@@ -8808,111 +8940,6 @@ html[data-theme='dark'] .weq-flash-footer {
   color: var(--weq-fg-muted);
 }
 
-/* ================= 闪传分享弹窗（竖屏小窗口 + 干净头部） ================= */
-.weq-flash-share {
-  display: flex;
-  flex-direction: column;
-  width: 430px;
-  height: 640px;
-  max-height: calc(100vh - 3rem);
-  background: #ffffff;
-}
-.weq-flash-share-head {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.65rem 0.75rem 0.65rem 1rem;
-  border-bottom: 1px solid var(--weq-border-subtle);
-  background: #fbfcfd;
-}
-.weq-flash-share-title {
-  flex: 1;
-  min-width: 0;
-  font-size: 13px;
-  font-weight: 600;
-  color: #1f1f1f;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.weq-flash-share-close {
-  display: grid;
-  place-items: center;
-  width: 26px;
-  height: 26px;
-  border: none;
-  border-radius: 7px;
-  background: transparent;
-  color: #8a8f99;
-  cursor: pointer;
-}
-.weq-flash-share-close:hover {
-  background: #eef0f2;
-  color: #1f1f1f;
-}
-.weq-flash-share-body {
-  display: flex;
-  position: relative;
-  flex: 1;
-  min-height: 0;
-  background: #ffffff;
-}
-.weq-flash-share-webview {
-  flex: 1 1 auto;
-  min-width: 0;
-  min-height: 0;
-  border: none;
-}
-.weq-flash-share-loading {
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  display: grid;
-  place-items: center;
-  color: #909094;
-  background: #ffffff;
-}
-.weq-flash-share-error {
-  display: grid;
-  place-items: center;
-  height: 100%;
-  padding: 1rem;
-  text-align: center;
-  font-size: 13px;
-  color: #909094;
-}
-
-/* 闪传弹窗深色模式：nativeTheme.themeSource 会随应用主题驱动
- * prefers-color-scheme，故媒体查询即可跟随深浅色切换。 */
-@media (prefers-color-scheme: dark) {
-  .weq-flash-share {
-    background: #171d25;
-  }
-  .weq-flash-share-head {
-    background: #1b222c;
-  }
-  .weq-flash-share-title {
-    color: #e8ecf1;
-  }
-  .weq-flash-share-close {
-    color: #8a94a6;
-  }
-  .weq-flash-share-close:hover {
-    background: rgba(255, 255, 255, 0.08);
-    color: #f2f5f8;
-  }
-  .weq-flash-share-body {
-    background: #171d25;
-  }
-  .weq-flash-share-loading {
-    color: #8a94a6;
-    background: #171d25;
-  }
-  .weq-flash-share-error {
-    color: #8a94a6;
-  }
-}
-
 /* ================= 通话记录 (语音 / 视频 / 屏幕共享 / 远程协作) ================= */
 /* Rendered as an INLINE icon+text inside the message's normal bubble — no
    bubble takeover (matches the user's spec: "渲染在气泡框里面"). Failed/rejected
@@ -9703,7 +9730,7 @@ html[data-theme='dark'] .weq-decoration-card-preview {
   color: #b54a4a;
 }
 
-.weq-forward-row {
+.weq-forward-row:where(:not(.message-line)) {
   display: flex;
   align-items: flex-start;
   gap: 10px;
@@ -12000,6 +12027,10 @@ html[data-theme='dark'] .weq-provider-modal {
   margin-top: -2.6em;
   width: 5.2em;
   height: 5.2em;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
   pointer-events: auto;
   cursor: grab;
   touch-action: none;
@@ -14177,269 +14208,7 @@ html[data-theme='dark'] .message-line.is-deleted .message-bubble {
   opacity: 0.85;
 }
 
-/* Veil is now a positioning layer only (no grey wash) — it anchors the status
-   pill + restore button to the bubble's bottom-right. pointer-events pass
-   through except on the button, so bubble text stays selectable. */
-.message-line.is-deleted .weq-msg-deleted-veil {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: flex-end;
-  justify-content: flex-end;
-  gap: 6px;
-  padding: 6px;
-  border-radius: inherit;
-  background: transparent;
-  pointer-events: none;
-}
-
-/* Flat status caption (not a pill). WeQ delete = accent tint. */
-.message-line.is-deleted .weq-msg-deleted-badge {
-  display: inline-flex;
-  align-items: center;
-  box-sizing: border-box;
-  min-height: var(--weq-msg-chip-height, 22px);
-  gap: var(--weq-msg-chip-gap, 4px);
-  padding: 1px var(--weq-msg-chip-padding-x, 8px);
-  font-size: var(--weq-msg-chip-font-size, 11px);
-  font-weight: 500;
-  line-height: var(--weq-msg-chip-line-height, 1.4);
-  letter-spacing: 0.01em;
-  color: color-mix(in srgb, var(--weq-accent-effective) 80%, var(--weq-fg-muted));
-  background: color-mix(in srgb, var(--weq-accent-effective) 9%, transparent);
-  border: 1px solid color-mix(in srgb, var(--weq-accent-effective) 22%, transparent);
-  border-radius: var(--weq-msg-status-radius, 6px);
-}
-html[data-theme='dark'] .message-line.is-deleted:not(.is-qq-deleted) .weq-msg-deleted-badge {
-  color: color-mix(in srgb, var(--weq-accent-effective) 78%, var(--weq-fg-primary));
-  background: color-mix(in srgb, var(--weq-accent-effective) 14%, transparent);
-  border-color: color-mix(in srgb, var(--weq-accent-effective) 30%, transparent);
-}
-
-/* Accent 恢复 button — flattened (small radius, no heavy shadow). */
-.message-line.is-deleted .weq-msg-restore {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 10px;
-  font-size: 11px;
-  font-weight: 500;
-  line-height: 1.7;
-  color: var(--weq-accent-solid-foreground, #ffffff);
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--weq-accent-solid) 92%, white),
-    var(--weq-accent-solid)
-  );
-  border: 1px solid color-mix(in srgb, var(--weq-accent-solid) 60%, black 6%);
-  border-radius: 6px;
-  cursor: pointer;
-  pointer-events: auto;
-  transition: filter 0.12s ease;
-}
-.message-line.is-deleted .weq-msg-restore:hover {
-  filter: brightness(1.05);
-}
-.message-line.is-deleted .weq-msg-restore:disabled {
-  cursor: default;
-  color: var(--weq-fg-muted);
-  background: var(--weq-bg-surface);
-  border-color: var(--weq-border-subtle);
-  filter: none;
-}
-
-/* QQ-native recall / delete-from-another-client: NOT restorable. Same accent
-   caption as WeQ delete, just quieter (lower opacity) — the "QQ删除" label
-   itself carries the "can't restore" meaning, no separate hue needed. */
-.message-line.is-deleted.is-qq-deleted .weq-msg-deleted-badge {
-  color: color-mix(in srgb, var(--weq-accent-effective) 58%, var(--weq-fg-muted));
-  background: color-mix(in srgb, var(--weq-accent-effective) 6%, transparent);
-  border-color: color-mix(in srgb, var(--weq-accent-effective) 15%, transparent);
-}
-
-/* "QQ删除" tag: styled together with the restore button under .weq-deleted-row
-   above (shares the in-chat amber frosted-pill language). No standalone rule. */
-
-/* ─────────────────────────────────────────────────────────────────────────
-   Anti-recall 撤回 tag (im-template/messageBubble)
-   Unlike delete, an intercepted recall leaves the message content intact — so
-   there's no veil. The content is dimmed separately from its caption naming
-   who recalled it (self vs admin). Flat accent caption (not a pill): small
-   radius, non-bold, theme accent instead of amber. */
-.weq-msg-recall-tag {
-  display: inline-flex;
-  align-items: center;
-  box-sizing: border-box;
-  min-height: var(--weq-msg-chip-height, 22px);
-  gap: var(--weq-msg-chip-gap, 4px);
-  padding: 1px var(--weq-msg-chip-padding-x, 8px);
-  font-size: var(--weq-msg-chip-font-size, 11px);
-  font-weight: 500;
-  line-height: var(--weq-msg-chip-line-height, 1.4);
-  letter-spacing: 0.01em;
-  color: color-mix(in srgb, var(--weq-accent-effective) 76%, var(--weq-fg-muted));
-  background: color-mix(in srgb, var(--weq-accent-effective) 8%, transparent);
-  border: 1px solid color-mix(in srgb, var(--weq-accent-effective) 22%, transparent);
-  border-radius: var(--weq-msg-status-radius, 6px);
-  width: fit-content;
-  user-select: none;
-}
-html[data-theme='dark'] .weq-msg-recall-tag {
-  color: color-mix(in srgb, var(--weq-accent-effective) 78%, var(--weq-fg-primary));
-  background: color-mix(in srgb, var(--weq-accent-effective) 14%, transparent);
-  border-color: color-mix(in srgb, var(--weq-accent-effective) 30%, transparent);
-}
-.weq-msg-recall-tag svg {
-  opacity: 0.85;
-}
-
-/* ─────────────────────────────────────────────────────────────────────────
-   乐观渲染标识 (im-template/messageBubble)
-   发出去但还没被 QQ 同步回来的合并转发：气泡下方一枚小标签告诉你它的状态。
-   sending = 转圈呼吸，sent = 静默绿，failed = 红。这条消息只活在前端 state 里。 */
-.weq-message-provenance {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 4px;
-  color: var(--weq-fg-secondary);
-  font-size: 11px;
-  line-height: 1.5;
-  letter-spacing: 0;
-}
-
-.weq-message-seq {
-  font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere;
-  user-select: text;
-}
-
-.weq-graytip-band > .weq-message-provenance {
-  justify-content: center;
-}
-
-.weq-msg-optimistic-tag {
-  display: inline-flex;
-  align-items: center;
-  box-sizing: border-box;
-  min-height: var(--weq-msg-chip-height, 22px);
-  gap: var(--weq-msg-chip-gap, 4px);
-  padding: 1px var(--weq-msg-chip-padding-x, 8px);
-  font-size: var(--weq-msg-chip-font-size, 11px);
-  font-weight: 500;
-  line-height: var(--weq-msg-chip-line-height, 1.4);
-  letter-spacing: 0.01em;
-  border-radius: var(--weq-msg-status-radius, 6px);
-  width: fit-content;
-  user-select: none;
-  color: var(--weq-fg-muted);
-  background: var(--weq-msg-chip-bg, color-mix(in srgb, var(--weq-fg-muted) 10%, transparent));
-  border: 1px solid
-    var(--weq-msg-chip-border, color-mix(in srgb, var(--weq-fg-muted) 22%, transparent));
-}
-
-.weq-msg-optimistic-tag.is-sending svg {
-  animation: weq-msg-optimistic-pulse 1.1s ease-in-out infinite;
-}
-
-.weq-msg-optimistic-tag.is-sent {
-  color: color-mix(in srgb, #16a34a 82%, var(--weq-fg-primary));
-  background: color-mix(in srgb, #16a34a 10%, transparent);
-  border-color: color-mix(in srgb, #16a34a 24%, transparent);
-}
-html[data-theme='dark'] .weq-msg-optimistic-tag.is-sent {
-  color: #4ade80;
-  background: color-mix(in srgb, #4ade80 12%, transparent);
-  border-color: color-mix(in srgb, #4ade80 28%, transparent);
-}
-
-.weq-msg-optimistic-tag.is-failed {
-  color: #dc2626;
-  background: color-mix(in srgb, #dc2626 9%, transparent);
-  border-color: color-mix(in srgb, #dc2626 24%, transparent);
-}
-html[data-theme='dark'] .weq-msg-optimistic-tag.is-failed {
-  color: #ff8080;
-  background: color-mix(in srgb, #ff6b6b 14%, transparent);
-  border-color: color-mix(in srgb, #ff6b6b 30%, transparent);
-}
-
-/* 回执 seq=0：服务端收下却没分配序号 = 大概率被静默丢弃，用琥珀色区别于成功的绿色。 */
-.weq-msg-optimistic-tag.is-rejected {
-  color: color-mix(in srgb, #b45309 86%, var(--weq-fg-primary));
-  background: color-mix(in srgb, #e0a800 12%, transparent);
-  border-color: color-mix(in srgb, #d97706 28%, transparent);
-}
-html[data-theme='dark'] .weq-msg-optimistic-tag.is-rejected {
-  color: #facc15;
-  background: color-mix(in srgb, #f0c33c 14%, transparent);
-  border-color: color-mix(in srgb, #f0c33c 32%, transparent);
-}
-
-@keyframes weq-msg-optimistic-pulse {
-  0%,
-  100% {
-    opacity: 0.4;
-  }
-  50% {
-    opacity: 1;
-  }
-}
-
-/* ─────────────────────────────────────────────────────────────────────────
-   群精华 / 群待办胶囊 (im-template/messageBubble)
-   共用同一套尺寸、圆角与深浅主题混色基准，并排放在 .weq-msg-meta-chips 行里。 */
-.weq-msg-meta-pill {
-  display: inline-flex;
-  align-items: center;
-  box-sizing: border-box;
-  height: var(--weq-msg-chip-height, 22px);
-  gap: var(--weq-msg-chip-gap, 4px);
-  padding: 0 var(--weq-msg-chip-padding-x, 8px);
-  font-size: var(--weq-msg-chip-font-size, 11px);
-  font-weight: 500;
-  line-height: 1;
-  letter-spacing: 0.01em;
-  border-radius: var(--weq-msg-chip-radius, 999px);
-  border: 1px solid transparent;
-  backdrop-filter: blur(3px);
-  white-space: nowrap;
-  width: fit-content;
-  user-select: none;
-  pointer-events: none;
-}
-
-.weq-msg-meta-pill svg {
-  flex-shrink: 0;
-}
-
-.weq-msg-essence-badge {
-  color: color-mix(in srgb, var(--weq-accent-effective) 82%, var(--weq-fg-primary));
-  background: color-mix(in srgb, var(--weq-accent-effective) 10%, var(--weq-bg-surface));
-  border-color: color-mix(in srgb, var(--weq-accent-effective) 28%, var(--weq-bg-surface));
-}
-html[data-theme='dark'] .weq-msg-essence-badge {
-  color: color-mix(in srgb, var(--weq-accent-effective) 78%, var(--weq-fg-primary));
-  background: color-mix(in srgb, var(--weq-accent-effective) 16%, transparent);
-  border-color: color-mix(in srgb, var(--weq-accent-effective) 34%, transparent);
-}
-
-.weq-msg-todo-badge {
-  color: var(--weq-msg-todo-tone, #0f766e);
-  background: var(--weq-msg-todo-bg, color-mix(in srgb, #0f766e 9%, var(--weq-bg-surface)));
-  border-color: var(--weq-msg-todo-border, color-mix(in srgb, #0f766e 26%, var(--weq-bg-surface)));
-}
-
-.weq-msg-todo-badge.is-completed {
-  color: var(--weq-fg-secondary);
-  background: color-mix(in srgb, var(--weq-fg-muted) 9%, var(--weq-bg-surface));
-  border-color: color-mix(in srgb, var(--weq-fg-muted) 22%, var(--weq-bg-surface));
-}
-html[data-theme='dark'] .weq-msg-todo-badge.is-completed {
-  color: color-mix(in srgb, var(--weq-fg-secondary) 90%, var(--weq-fg-primary));
-  background: color-mix(in srgb, var(--weq-fg-primary) 7%, transparent);
-  border-color: color-mix(in srgb, var(--weq-fg-primary) 16%, transparent);
-}
+/* 已删除、防撤回、乐观发送与属性胶囊样式已归拢至 message-metadata.css。 */
 
 /* ─────────────────────────────────────────────────────────────────────────
    Gray-tip 液体带 (chatPane)
@@ -14941,7 +14710,7 @@ html[data-theme='dark'] .essence-unknown {
   -webkit-app-region: no-drag;
 }
 
-.group-announcements-dialog header {
+.group-announcements-dialog > header {
   display: flex;
   min-width: 0;
   align-items: center;
@@ -14951,19 +14720,19 @@ html[data-theme='dark'] .essence-unknown {
   border-bottom: 1px solid var(--weq-border-subtle);
 }
 
-.group-announcements-dialog header div {
+.group-announcements-dialog > header > div {
   display: grid;
   min-width: 0;
   gap: 4px;
 }
 
-.group-announcements-dialog header strong {
+.group-announcements-dialog > header strong {
   color: var(--weq-fg-primary);
   font-size: 17px;
   font-weight: 600;
 }
 
-.group-announcements-dialog header span {
+.group-announcements-dialog > header span {
   overflow: hidden;
   color: var(--weq-fg-muted);
   font-size: 12px;
@@ -14997,41 +14766,12 @@ html[data-theme='dark'] .essence-unknown {
   gap: 10px;
 }
 
-.group-bulletin-item.is-current {
-  background: color-mix(in srgb, var(--weq-accent-effective) 8%, var(--weq-bg-elevated));
-  border-color: color-mix(in srgb, var(--weq-accent-effective) 25%, var(--weq-border-subtle));
-}
-
-.group-bulletin-layout {
-  display: flex;
-  gap: 10px;
-  align-items: flex-start;
-}
-
-.group-bulletin-layout .avatar {
-  width: 40px;
-  height: 40px;
-  flex-shrink: 0;
-  margin-top: 2px;
-}
-
-.group-bulletin-main {
-  flex: 1;
-  min-width: 0;
-}
-
 .group-bulletin-header {
   display: flex;
   align-items: baseline;
   gap: 8px;
   margin-bottom: 8px;
   flex-wrap: wrap;
-}
-
-.group-bulletin-publisher-name {
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--weq-fg-primary);
 }
 
 .group-bulletin-date {

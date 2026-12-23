@@ -15,6 +15,8 @@
  *   WEQ_NATIVE_DIR  override for the native/ bundle (see @weq/native loader).
  */
 
+import { isSea } from 'node:sea';
+import { loadNative, readNativeBuildInfo } from '@weq/native';
 import { createHash, randomBytes } from 'node:crypto';
 import { applyRestoredHostPreferences } from '@weq/desktop/main/context/backup_host_preferences';
 import { weqAppDataRoot } from '@weq/platform';
@@ -139,6 +141,14 @@ async function main(): Promise<void> {
   setAccountInstanceScope(new AccountInstances(desktopRoot));
   const statistics = startOverviewStatistics(DATA_DIR);
   process.once('exit', () => statistics.close());
+  // 在监听端口前完成握手，不能以仅能显示登录页的状态宣告启动成功。
+  if (isSea()) {
+    loadNative();
+    const info = readNativeBuildInfo();
+    if (!info?.sealActive || info.hostAuthorization !== 'verified') {
+      throw new Error('Web 原生组件未密封或宿主未获授权，请使用配套的完整发布包');
+    }
+  }
   initAppContext(DATA_DIR);
   const intentEngine = getIntentSenseLocalEngine();
   setIntentSenseLocalEngine(intentEngine);

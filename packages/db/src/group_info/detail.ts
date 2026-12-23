@@ -112,7 +112,9 @@ export class GroupDetailDb {
   private async detailColumns(): Promise<string> {
     const columns = await this.qq.tableColumns('group_detail_info_ver1');
     return DETAIL_COLUMNS.map((column) =>
-      column === '60340' && !columns.has(column) ? 'NULL' : `group_detail_info_ver1."${column}"`,
+      (column === '60340' || column === '60241' || column === '60242') && !columns.has(column)
+        ? 'NULL'
+        : `group_detail_info_ver1."${column}"`,
     ).join(',');
   }
 

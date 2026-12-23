@@ -294,7 +294,7 @@ export function QzoneAlbumDestination({
           if (detail.picKey !== media.picKey) throw new Error('相册详情与当前媒体不匹配。');
           const src = media.kind === 'video' ? detail.videoUrl : detail.imageUrl;
           if (!src && !media.src) throw new Error('相册未返回媒体地址。');
-          return { kind: media.kind, src: src ? albumMediaUrl(src) : media.src };
+          return { kind: media.kind, src: src ? albumMediaUrl(src, media.kind) : media.src };
         },
       },
     ];
@@ -839,7 +839,12 @@ function OpenQzoneAlbumDialog({
     lastRefresh.current = refreshKey;
     const run = ++runRef.current;
     const controller = new AbortController();
-    const signal = manual ? AbortSignal.any([controller.signal, manual.signal]) : controller.signal;
+    const cancelManual = () => controller.abort();
+    if (manual) {
+      if (manual.signal.aborted) controller.abort();
+      else manual.signal.addEventListener('abort', cancelManual, { once: true });
+    }
+    const signal = controller.signal;
     let live = true;
     setRefreshing(true);
     setAlbumsError(null);
@@ -897,6 +902,7 @@ function OpenQzoneAlbumDialog({
       });
     return () => {
       live = false;
+      manual?.signal.removeEventListener('abort', cancelManual);
       controller.abort();
       setRefreshing(false);
     };
@@ -1178,7 +1184,7 @@ function useAlbumGridSelection({
       ...multi.rootProps,
       ...marquee.handlers,
       onPointerDownCapture: (event: PointerEvent<HTMLDivElement>) => {
-        multi.rootProps.onPointerDownCapture();
+        multi.rootProps.onPointerDownCapture(event);
         marquee.handlers.onPointerDownCapture(event);
       },
     },
@@ -1463,8 +1469,8 @@ export function MediaView({
       photos.map((photo) => ({
         key: photoKey(photo),
         kind: photo.isVideo ? 'video' : 'image',
-        src: albumMediaUrl(photo.url || photo.thumbUrl),
-        poster: albumMediaUrl(photo.thumbUrl || photo.url),
+        src: albumMediaUrl(photo.url || photo.thumbUrl, photo.isVideo ? 'video' : 'image'),
+        poster: albumMediaUrl(photo.thumbUrl || photo.url, 'image'),
         title: photo.name,
         progressTarget: albumMediaTransferTarget(hostUin, topicId, photoKey(photo)),
         load: photo.picKey
@@ -1491,6 +1497,7 @@ export function MediaView({
                     photo.isVideo
                       ? detail.videoUrl
                       : detail.imageUrl || photo.url || photo.thumbUrl,
+                    photo.isVideo ? 'video' : 'image',
                   ),
                   kind: photo.isVideo ? ('video' as const) : ('image' as const),
                 };

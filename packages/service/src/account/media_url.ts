@@ -735,12 +735,14 @@ export async function downloadUrlToFile(
       const res = await (options.fetcher ?? networkFetch)(url, { signal: controller.signal });
       armTimeout(options.idleTimeoutMs ?? 30_000);
       const ct = (res.headers.get('content-type') ?? '').toLowerCase();
-      if (
-        !res.ok ||
-        !res.body ||
-        (!options.allowText &&
-          (ct.startsWith('text/') || ct.includes('json') || ct.includes('xml')))
-      ) {
+      const mime = (ct.split(';', 1)[0] ?? '').trim();
+      const isRejectedTextType =
+        mime.startsWith('text/') ||
+        mime === 'application/json' ||
+        mime.endsWith('+json') ||
+        mime === 'application/xml' ||
+        mime.endsWith('+xml');
+      if (!res.ok || !res.body || (!options.allowText && isRejectedTextType)) {
         await res.body?.cancel();
         retry = res.status === 429 || res.status >= 500;
         if (!retry || attempt === attempts - 1)

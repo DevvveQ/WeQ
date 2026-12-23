@@ -15,6 +15,7 @@ export const SETTINGS_PAGE_LABELS = {
   'contact-card': '联系人名片',
   appearance: '主题与布局',
   global: '通知与提醒',
+  saving: '文件保存',
   'main-navigation': '主导航',
   contacts: '联系人页',
   startup: '启动与退出',
@@ -28,8 +29,7 @@ export const SETTINGS_PAGE_LABELS = {
   'call-recording': '通话与录音',
   qzone: 'QQ 空间',
   mail: 'QQ 邮箱',
-  'api-providers': 'API 供应商',
-  'api-models': 'API 模型',
+  'api-services': 'API 服务',
   'model-usage': 'API 用量',
   'ai-privacy': 'AI 隐私',
   'intent-sense': '意图感知',
@@ -66,13 +66,14 @@ export const SETTINGS_PAGE_LABELS = {
 export type SettingsPageId = keyof typeof SETTINGS_PAGE_LABELS;
 export type SectionId =
   | SettingsPageId
+  | 'api-providers'
+  | 'api-models'
   | 'agentlab'
   | 'notification-badges'
   | 'qq-proxy'
   | 'qq-status-reminders'
   | 'performance-monitor'
   | 'applock'
-  | 'saving'
   | 'storage'
   | 'rkey'
   | 'media'
@@ -100,7 +101,7 @@ export const SETTINGS_GROUPS: Array<{
   {
     id: 'general',
     label: '通用',
-    sections: ['startup', 'global', 'resource-loading', 'data-saver'],
+    sections: ['startup', 'global', 'saving', 'resource-loading', 'data-saver'],
   },
   {
     id: 'appearance',
@@ -141,7 +142,7 @@ export const SETTINGS_GROUPS: Array<{
   {
     id: 'ai-config',
     label: 'AI 配置',
-    sections: ['api-providers', 'api-models', 'model-usage', 'ai-privacy'],
+    sections: ['api-services', 'model-usage', 'ai-privacy'],
   },
   {
     id: 'ai-features',
@@ -217,6 +218,8 @@ function chatMessagePageFor(settingId: string): SettingsPageId {
     [
       'custom-message-display',
       'group-consecutive-messages',
+      'collapse-consecutive-gray-tips',
+      'collapse-gray-tips-threshold',
       'show-empty-messages',
       'show-reaction-events',
       'show-input-status-events',
@@ -224,6 +227,8 @@ function chatMessagePageFor(settingId: string): SettingsPageId {
       'message-seq',
       'message-date',
       'message-time',
+      'message-roaming',
+      'message-device',
       'group-message-name',
       'group-message-level',
       'group-message-title',
@@ -648,58 +653,65 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
   },
   {
     id: 'llm-providers',
-    section: 'api-providers',
-    label: '已保存的服务商',
-    aliases: ['已保存的 provider', 'API 供应商'],
-    from: ['api-providers', 'agentlab'],
+    section: 'api-services',
+    label: '服务商与模型',
+    aliases: ['已保存的服务商', '已保存的 provider', 'API 供应商', 'API 服务'],
+    from: ['api-services', 'api-providers', 'agentlab'],
   },
   {
     id: 'llm-models',
-    section: 'api-models',
+    section: 'api-services',
     label: '模型',
     aliases: ['已保存的模型', 'API 模型'],
-    from: ['api-models', 'agentlab'],
+    from: ['api-services', 'api-models', 'agentlab'],
   },
   {
     id: 'llm-default-model',
-    section: 'api-models',
+    section: 'api-services',
     label: '默认聊天模型',
-    from: ['api-models', 'agentlab'],
+    from: ['api-services', 'api-models', 'agentlab'],
   },
   {
     id: 'llm-default-context-window',
-    section: 'api-models',
+    section: 'api-services',
     label: '默认上下文窗口',
     aliases: ['上下文预算', '上下文长度'],
-    from: ['api-models', 'agentlab'],
+    from: ['api-services', 'api-models', 'agentlab'],
   },
   {
     id: 'llm-default-max-output',
-    section: 'api-models',
+    section: 'api-services',
     label: '默认最大输出',
     aliases: ['输出上限', '最大输出 Token'],
-    from: ['api-models', 'agentlab'],
+    from: ['api-services', 'api-models', 'agentlab'],
   },
   {
     id: 'llm-default-vision-model',
-    section: 'api-models',
+    section: 'api-services',
     label: '默认视觉模型',
     aliases: ['图片分析模型'],
-    from: ['api-models', 'agentlab'],
+    from: ['api-services', 'api-models', 'agentlab'],
   },
   {
     id: 'llm-default-vision-effort',
-    section: 'api-models',
+    section: 'recognition',
     label: '图片解读思考强度',
     aliases: ['视觉思考强度', '图片思考强度'],
-    from: ['api-models', 'agentlab'],
+    from: ['api-services', 'api-models', 'agentlab'],
   },
   {
     id: 'llm-default-embedding-model',
-    section: 'api-models',
+    section: 'api-services',
     label: '默认向量模型',
     aliases: ['嵌入模型', 'Embedding 模型'],
-    from: ['api-models', 'agentlab'],
+    from: ['api-services', 'api-models', 'agentlab'],
+  },
+  {
+    id: 'llm-default-image-model',
+    section: 'api-services',
+    label: '默认生图模型',
+    aliases: ['生图默认模型', '默认绘图模型', '默认漫画模型'],
+    from: ['api-services', 'api-models', 'agentlab'],
   },
   {
     id: 'ai-images-intent',
@@ -737,6 +749,13 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
     from: ['diagnostics'],
   },
   {
+    id: 'clear-local-read-records',
+    section: 'diagnostics',
+    label: '清除 WeQ 已读记录',
+    aliases: ['WeQ 已读记录', '重置已读记录', '清除已读标记'],
+    from: ['diagnostics', 'chat-messages', 'message-display'],
+  },
+  {
     id: 'signer-status',
     section: 'diagnostics',
     label: '签名器（wrapper.node）',
@@ -744,16 +763,16 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
   },
   {
     id: 'image-providers',
-    section: 'api-providers',
+    section: 'api-services',
     label: '生图模型',
     aliases: ['生图服务', '图片生成', '生图模型服务', 'images/generations'],
-    from: ['api-providers', 'agentlab'],
+    from: ['api-services', 'api-providers', 'api-models', 'agentlab'],
   },
   {
     id: 'tts-providers',
-    section: 'api-providers',
+    section: 'api-services',
     label: 'TTS 语音合成',
-    from: ['api-providers', 'agentlab', 'tts'],
+    from: ['api-services', 'api-providers', 'agentlab', 'tts'],
   },
   {
     id: 'home-settings',
@@ -777,6 +796,20 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
     label: 'QQNT 抓包',
     aliases: ['ntqq 抓包'],
     from: ['diagnostics'],
+  },
+  {
+    id: 'default-save-mode',
+    section: 'saving',
+    label: '默认保存方式',
+    aliases: ['导出保存方式', '每次询问', '自动保存'],
+    from: ['saving', 'weq-storage', 'storage'],
+  },
+  {
+    id: 'default-save-dir',
+    section: 'saving',
+    label: '默认保存目录',
+    aliases: ['默认导出目录', '保存位置', '默认保存文件夹'],
+    from: ['saving', 'weq-storage', 'storage'],
   },
   {
     id: 'weq-space-cleanup',
@@ -835,7 +868,6 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
     label: '令牌可访问的账号',
     aliases: ['默认令牌尚未授权任何账号', '只读授权当前账号', 'MCP 账号权限'],
     from: ['mcp'],
-    desktopOnly: true,
   },
   ...(
     [
@@ -1206,6 +1238,15 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
       ['auto-transcribe-voice', '语音消息自动转文字', '语音自动识别'],
       ['custom-message-display', '消息样式与预览', '内容显示', '自定义消息显示'],
       ['group-consecutive-messages', '合并连续发言', '连续发言分组', '消息分组'],
+      [
+        'collapse-consecutive-gray-tips',
+        '自动折叠连续灰条',
+        '折叠灰条',
+        '合并灰条',
+        '折叠系统提示',
+        '连续灰条',
+      ],
+      ['collapse-gray-tips-threshold', '连续灰条折叠阈值', '灰条阈值', '折叠条数'],
       ['show-empty-messages', '显示无正文消息', '无正文占位', '空消息', '占位消息'],
       [
         'show-reaction-events',
@@ -1225,9 +1266,11 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
         '对方曾输入',
       ],
       ['animate-inline-faces', '播放小表情动画', '系统表情', '动图', '静态图', 'APNG'],
-      ['message-seq', '显示消息序号（seq）'],
-      ['message-date', '显示发送日期'],
-      ['message-time', '显示发送时间', '显示发送时间（精确到秒）'],
+      ['message-seq', '显示消息序号（seq）', '消息序号（seq）'],
+      ['message-date', '显示发送日期', '日期'],
+      ['message-time', '显示发送时间', '显示发送时间（精确到秒）', '时间'],
+      ['message-roaming', '漫游标记', '显示漫游标记'],
+      ['message-device', '设备来源', '显示发送设备来源'],
       [
         'group-message-name',
         '发送者名称',
@@ -1319,8 +1362,8 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
   {
     id: 'prefer-remote-cdn',
     section: 'resource-loading',
-    label: 'Remote 缺少资源时优先直取',
-    aliases: ['Remote 缺图时优先直取', '手机直接加载图片', '手机 CDN'],
+    label: 'Remote 直连 QQ 服务器',
+    aliases: ['Remote 缺少资源时优先直取', 'Remote 缺图时优先直取', '手机直接加载图片', '手机 CDN'],
     from: ['remote', 'resource-loading'],
   },
   {
@@ -1516,7 +1559,6 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
     section: 'version',
     label: '软件更新',
     from: ['version'],
-    desktopOnly: true,
   },
   {
     id: 'update-check-interval',
@@ -1524,7 +1566,6 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
     label: '自动检查更新频率',
     aliases: ['更新间隔', '更新分钟', '永不检查更新'],
     from: ['version'],
-    desktopOnly: true,
   },
   {
     id: 'update-prerelease',
@@ -1532,7 +1573,6 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
     label: '检查测试版',
     aliases: ['测试版更新', 'Beta 更新'],
     from: ['version'],
-    desktopOnly: true,
   },
   {
     id: 'assistant-service',
@@ -1552,7 +1592,6 @@ const SECTION_REDIRECTS: Partial<
   'performance-monitor': { section: 'logs', settingId: 'performance-monitor' },
   home: { section: 'home', settingId: 'home-settings' },
   'notification-badges': { section: 'main-navigation' },
-  saving: { section: 'global' },
   storage: { section: 'weq-storage' },
   'anti-recall': { section: 'anti-recall', settingId: 'anti-recall' },
   media: { section: 'resource-loading' },
@@ -1566,8 +1605,10 @@ const SECTION_REDIRECTS: Partial<
   'intent-models': { section: 'enhancement-packs', settingId: 'enhancement-intent' },
   voice: { section: 'recognition' },
   ocr: { section: 'recognition' },
-  tts: { section: 'api-providers', settingId: 'tts-providers' },
-  agentlab: { section: 'api-models' },
+  'api-providers': { section: 'api-services', settingId: 'llm-providers' },
+  'api-models': { section: 'api-services', settingId: 'llm-models' },
+  tts: { section: 'api-services', settingId: 'tts-providers' },
+  agentlab: { section: 'api-services' },
   help: { section: 'faq' },
   updates: { section: 'version' },
   daemon: { section: 'version', settingId: 'builtin-components' },

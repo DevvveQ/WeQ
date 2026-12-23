@@ -10,7 +10,6 @@ import { OperationError } from '@weq/service';
 import {
   COMIC_STYLE_IDS,
   normalizeGroupEventsConfig,
-  resolveImageProviderEndpoint,
   type GroupEventsStatus,
   type GroupEventsJobSnapshot,
 } from '@weq/service';
@@ -34,7 +33,7 @@ const groupIdSchema = z.string().regex(/^\d{1,20}$/, '群号无效');
 
 const configPatchSchema = z.object({
   textProviderRef: agentLabModelSelectionSchema.nullable().optional(),
-  imageProviderId: z.string().min(1).nullable().optional(),
+  imageProviderRef: agentLabModelSelectionSchema.nullable().optional(),
   comicStyle: z.enum(COMIC_STYLE_IDS).optional(),
   customStylePrompt: z.string().max(300).optional(),
 });
@@ -73,14 +72,10 @@ export function sharedGroupEventsStatus(): GroupEventsStatus {
       return false;
     }
   };
-  const imageAvailable = (providerId: string | null) => {
-    if (!providerId) return false;
-    const provider = boot.userConfig
-      .getSettings()
-      .imageProviders.find((item) => item.id === providerId);
-    if (!provider) return false;
+  const imageAvailable = (ref: typeof config.imageProviderRef | null) => {
     try {
-      resolveImageProviderEndpoint(provider);
+      if (!ref) return false;
+      boot.agentLabConfig.resolveEndpoint(ref, 'image');
       return true;
     } catch {
       return false;
@@ -88,12 +83,12 @@ export function sharedGroupEventsStatus(): GroupEventsStatus {
   };
   return {
     textProviderRef: config.textProviderRef,
-    imageProviderId: config.imageProviderId,
+    imageProviderRef: config.imageProviderRef,
     comicStyle: config.comicStyle,
     customStylePrompt: config.customStylePrompt,
     groupOverrides: {},
     textConfigured: available(config.textProviderRef),
-    imageConfigured: imageAvailable(config.imageProviderId),
+    imageConfigured: imageAvailable(config.imageProviderRef),
     comicDefaultAnonymous: boot.userConfig.getSettings().aiPrivacy.comicDefaultAnonymous,
   };
 }
@@ -103,11 +98,14 @@ export const groupEventsFeatureProcedures = {
   getStatus: procedure.query(() => sharedGroupEventsStatus()),
 
   setConfig: procedure.input(configPatchSchema).mutation(async ({ input }) => {
-    const { textProviderRef, ...rest } = input;
+    const { textProviderRef, imageProviderRef, ...rest } = input;
     const patch = {
       ...rest,
       ...(textProviderRef !== undefined
         ? { textProviderRef: textProviderRef ?? { useDefault: true as const } }
+        : {}),
+      ...(imageProviderRef !== undefined
+        ? { imageProviderRef: imageProviderRef ?? { useDefault: true as const } }
         : {}),
     };
     const services = getAppContext().services;

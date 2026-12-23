@@ -1,41 +1,4 @@
-/* 群聊事件分析窗口：事件时间线与漫画两页，复用设置控件与主题 token，深浅模式自动跟随。 */
-.weq-group-events-scrim {
-  display: grid;
-  place-items: center;
-  padding: 24px;
-}
-
-.weq-group-events {
-  display: flex;
-  flex-direction: column;
-  width: min(900px, calc(100vw - 32px));
-  max-height: min(88vh, 920px);
-  min-height: 0;
-  border-radius: 16px;
-  background: var(--weq-bg-elevated, var(--weq-bg, #fff));
-  color: var(--weq-fg-primary);
-  border: 1px solid var(--weq-border, rgba(127, 127, 127, 0.25));
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.3);
-  overflow: hidden;
-}
-
-.weq-group-events-head {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  padding: 14px 18px;
-  border-bottom: 1px solid var(--weq-border, rgba(127, 127, 127, 0.2));
-}
-
-.weq-group-events-title {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-  flex: 1;
-}
-
-.weq-group-events-title > svg,
+/* 群聊事件分析窗口：事件时间线与漫画两页，复用设置控件与主题 token，深浅模式自动跟随。外壳规则见 group-events-frame.css。 */
 .weq-group-events-banner > svg {
   flex-shrink: 0;
 }
@@ -47,23 +10,6 @@
 
 .weq-group-events-banner > button {
   flex: 0 0 auto;
-}
-
-.weq-group-events-title > div {
-  display: grid;
-  min-width: 0;
-}
-
-.weq-group-events-title strong {
-  font-size: 15px;
-}
-
-.weq-group-events-title span {
-  font-size: 12px;
-  color: var(--weq-fg-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* 顶部分页 */
@@ -1584,15 +1530,6 @@ html[data-theme][data-weq-input-modality='keyboard'] .weq-ge-collection-search:f
 }
 
 @media (max-width: 640px) {
-  .weq-group-events-scrim {
-    padding: 8px;
-    place-items: center stretch;
-  }
-
-  .weq-group-events-head {
-    flex-wrap: wrap;
-  }
-
   .weq-group-events-head .weq-ge-tabs {
     order: 3;
     width: 100%;
@@ -1602,11 +1539,6 @@ html[data-theme][data-weq-input-modality='keyboard'] .weq-ge-collection-search:f
   .weq-group-events-head .weq-ge-tabs .weq-ge-tab {
     flex: 1 1 0;
     padding: 6px 8px;
-  }
-
-  .weq-group-events {
-    width: 100%;
-    max-height: calc(100vh - 16px);
   }
 
   .weq-group-events-body {

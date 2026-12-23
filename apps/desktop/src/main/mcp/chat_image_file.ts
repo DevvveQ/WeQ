@@ -45,9 +45,10 @@ export async function chatImageFileForTool(target: {
   }
   if (pic.type !== 'pic') return { ...target, found: false };
   const { data } = pic;
+  const sendTimeMs = Number(row.sendTime) * 1000;
   const query = new URLSearchParams({
     name: String(data.fileName ?? ''),
-    t: String(row.sendTime),
+    t: String(sendTimeMs),
     token: String(data.fileToken ?? ''),
     md5: String(data.md5 ?? ''),
     orig: String(data.originalUrl ?? ''),
@@ -58,7 +59,7 @@ export async function chatImageFileForTool(target: {
   if (resolved?.path && resolved.variant !== 'thumb')
     return { ...target, found: true, localPath: resolved.path, variant: 'original' };
   const cached = await services.fileSearch.findFile(
-    Number(row.sendTime),
+    sendTimeMs,
     String(data.fileName ?? ''),
     'pic',
     String(data.md5 ?? '') || undefined,

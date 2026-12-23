@@ -1,5 +1,6 @@
 import { BrowserWindow, screen } from 'electron';
 import { WINDOW_LAYOUTS } from './window_layout';
+import { floatingWindowTypeOption } from './linux_window_backend';
 
 const windows = new WeakMap<BrowserWindow, BrowserWindow>();
 
@@ -32,6 +33,7 @@ export async function openBootstrapSettingsWindow(
     height: Math.min(WINDOW_LAYOUTS.chat.height, area.height),
     show: false,
     autoHideMenuBar: true,
+    ...floatingWindowTypeOption(),
     webPreferences: {
       session: owner.webContents.session,
       preload: options.preload,

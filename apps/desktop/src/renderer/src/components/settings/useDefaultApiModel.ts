@@ -33,7 +33,9 @@ export function useDefaultApiModel(capability: AgentLabModelCapability = 'chat',
       ? trpc.bootstrap.getAgentLabDefaultModel.useQuery
       : capability === 'vision'
         ? trpc.bootstrap.getDefaultVisionModel.useQuery
-        : trpc.bootstrap.getDefaultEmbeddingModel.useQuery;
+        : capability === 'embedding'
+          ? trpc.bootstrap.getDefaultEmbeddingModel.useQuery
+          : trpc.bootstrap.getDefaultImageModel.useQuery;
   return useQuery(undefined, {
     enabled: active && enabled,
     refetchOnWindowFocus: false,

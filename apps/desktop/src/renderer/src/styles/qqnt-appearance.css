@@ -237,7 +237,7 @@ html:is([data-component-style='qqnt'], [data-component-style='yunli'])[data-them
 
 /* 自定义聊天背景仍透出画布，图片背景继续使用原有遮罩。 */
 html:is([data-component-style='qqnt'], [data-component-style='yunli'])[data-theme]
-.chat-pane:has(> .weq-chat-backdrop) {
+.chat-pane[data-chat-backdrop] {
   --weq-bar-surface: color-mix(in srgb, var(--weq-bg-surface) 82%, transparent);
 }
 

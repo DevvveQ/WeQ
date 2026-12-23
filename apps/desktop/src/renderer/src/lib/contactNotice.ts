@@ -95,6 +95,7 @@ export type GroupNoticeInbox = NoticeInbox & {
   onRefresh?: () => void;
   loadMoreNormal?: () => void;
   loadMoreFiltered?: () => void;
+  nextCursorKey?: string;
 };
 
 export function groupNoticeReadId(notice: Pick<GroupJoinRequest, 'id' | 'sequence' | 'isDoubt'>) {

@@ -12,6 +12,7 @@ import {
   ChevronRight,
   CircleHelp,
   CircleMinus,
+  Footprints,
   RefreshCw,
   Smartphone,
   Smile,
@@ -28,8 +29,10 @@ import { FacePicker } from './compose/FacePicker';
 import { FaceEmoji } from './FaceEmoji';
 import { OnlineStatusIcon } from './OnlineStatus';
 import { BatteryStatusFields, WeatherStatusFields } from './OnlineStatusDetailsFields';
+import { QQSportsDialog } from './QQSportsDialog';
 import {
   BATTERY_STATUS,
+  STEPS_STATUS,
   WEATHER_STATUS,
   batteryPercent,
   emptyWeatherDraft,
@@ -155,6 +158,7 @@ function StatusForm({
   const [error, setError] = useState('');
   const [devicePage, setDevicePage] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const [sportsOpen, setSportsOpen] = useState(false);
   const [description, setDescription] = useState('');
   const [modelShow, setModelShow] = useState('Android');
   const [submitted, setSubmitted] = useState(false);
@@ -208,6 +212,7 @@ function StatusForm({
   const isCustom = base === 10 && extended === 2000;
   const isBattery = effectiveExtended === BATTERY_STATUS;
   const isWeather = effectiveExtended === WEATHER_STATUS;
+  const isSteps = effectiveExtended === STEPS_STATUS;
   const percent = isBattery ? batteryPercent(battery.percent) : undefined;
   const weatherDetails = isWeather ? weatherStatusDetails(weather) : undefined;
   const valid =
@@ -312,6 +317,7 @@ function StatusForm({
           disabled={pending || devicePending}
           onClick={() => {
             setChoosingFace(false);
+            setSportsOpen(false);
             setDevicePage(true);
           }}
         >
@@ -401,7 +407,9 @@ function StatusForm({
                 value={base ?? ''}
                 renderOptionIcon={baseStatusIcon}
                 onChange={(event) => {
-                  updateDraft({ base: Number(event.target.value) });
+                  const next = Number(event.target.value);
+                  updateDraft({ base: next });
+                  if (next !== 10) setSportsOpen(false);
                   setWeatherLoading(false);
                 }}
               >
@@ -427,6 +435,7 @@ function StatusForm({
               onClick={() => {
                 updateDraft({ base: 10, extended: isCustom ? 0 : 2000 });
                 setChoosingFace(false);
+                setSportsOpen(false);
                 setWeatherLoading(false);
               }}
             >
@@ -494,46 +503,66 @@ function StatusForm({
               </div>
             ) : null}
             {base === 10 ? (
-              <label>
-                <span>扩展在线状态</span>
-                <FormSelect
-                  aria-label="扩展在线状态"
-                  className="weq-qq-write-input"
-                  value={extended}
-                  renderOptionIcon={(value) => extendedStatusIcon(value, presetIcons)}
-                  onChange={(event) => {
-                    const next = Number(event.target.value);
-                    updateDraft({ extended: next });
-                    setError('');
-                    setDetailsOpen(next === BATTERY_STATUS || next === WEATHER_STATUS);
-                    setChoosingFace(false);
-                    setWeatherLoading(false);
-                  }}
-                >
-                  <option value={0}>无扩展状态</option>
-                  <option value={2000}>自定义状态</option>
-                  {!presets.data?.some(({ value }) => value === BATTERY_STATUS) ? (
-                    <option value={BATTERY_STATUS}>我的电量</option>
-                  ) : null}
-                  {!presets.data?.some(({ value }) => value === WEATHER_STATUS) ? (
-                    <option value={WEATHER_STATUS}>今日天气</option>
-                  ) : null}
-                  {(presets.data ?? [])
-                    .filter((option) => option.value !== 0 && option.value !== 2000)
-                    .map((option) => (
-                      <option key={option.value} value={option.value}>
-                        {option.label}
-                      </option>
-                    ))}
-                  {extended !== 0 &&
-                  extended !== 2000 &&
-                  extended !== BATTERY_STATUS &&
-                  extended !== WEATHER_STATUS &&
-                  !presets.data?.some((option) => option.value === extended) ? (
-                    <option value={extended}>未识别（{extended}）</option>
-                  ) : null}
-                </FormSelect>
-              </label>
+              <>
+                <label>
+                  <span>扩展在线状态</span>
+                  <FormSelect
+                    aria-label="扩展在线状态"
+                    className="weq-qq-write-input"
+                    value={extended}
+                    renderOptionIcon={(value) => extendedStatusIcon(value, presetIcons)}
+                    onChange={(event) => {
+                      const next = Number(event.target.value);
+                      updateDraft({ extended: next });
+                      setError('');
+                      setDetailsOpen(next === BATTERY_STATUS || next === WEATHER_STATUS);
+                      if (next !== STEPS_STATUS) setSportsOpen(false);
+                      setChoosingFace(false);
+                      setWeatherLoading(false);
+                    }}
+                  >
+                    <option value={0}>无扩展状态</option>
+                    <option value={2000}>自定义状态</option>
+                    {!presets.data?.some(({ value }) => value === BATTERY_STATUS) ? (
+                      <option value={BATTERY_STATUS}>我的电量</option>
+                    ) : null}
+                    {!presets.data?.some(({ value }) => value === WEATHER_STATUS) ? (
+                      <option value={WEATHER_STATUS}>今日天气</option>
+                    ) : null}
+                    {(presets.data ?? [])
+                      .filter((option) => option.value !== 0 && option.value !== 2000)
+                      .map((option) => (
+                        <option key={option.value} value={option.value}>
+                          {option.label}
+                        </option>
+                      ))}
+                    {extended !== 0 &&
+                    extended !== 2000 &&
+                    extended !== BATTERY_STATUS &&
+                    extended !== WEATHER_STATUS &&
+                    !presets.data?.some((option) => option.value === extended) ? (
+                      <option value={extended}>未识别（{extended}）</option>
+                    ) : null}
+                  </FormSelect>
+                </label>
+                {isSteps ? (
+                  <button
+                    type="button"
+                    className="weq-self-status-custom-toggle weq-self-status-shortcut"
+                    aria-haspopup="dialog"
+                    onClick={() => setSportsOpen(true)}
+                  >
+                    <Footprints
+                      size={15}
+                      className="weq-self-status-custom-icon"
+                      aria-hidden="true"
+                    />
+                    <span>QQ 运动</span>
+                    <small>查看或上报步数</small>
+                    <ChevronRight size={14} aria-hidden="true" />
+                  </button>
+                ) : null}
+              </>
             ) : null}
           </fieldset>
           {presets.error ? <p role="alert">扩展状态读取失败：{presets.error.message}</p> : null}
@@ -565,6 +594,13 @@ function StatusForm({
           </footer>
         </form>
       )}
+      {sportsOpen && isSteps && !devicePage ? (
+        <QQSportsDialog
+          key={`${binding.expectedAccountConfigId}:${binding.expectedAccountUin}`}
+          uin={binding.expectedAccountUin}
+          onClose={() => setSportsOpen(false)}
+        />
+      ) : null}
       {detailsOpen && hasDetails ? (
         <Modal
           centered

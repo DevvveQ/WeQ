@@ -74,6 +74,7 @@ const target = z
         v === 'credentials' ||
         v === 'qq-proxy' ||
         v === 'qq-status-reminders' ||
+        v === 'api-models' ||
         SETTINGS_RESET_CARDS.some(([p]) => p === v),
     ),
     card: z
@@ -127,9 +128,11 @@ async function entries(ctx: RpcContext, selected: Set<SettingsResetCardId>): Pro
       b.setAutoFollowLatestMessages({ enabled: defaults.autoFollowLatestMessages }),
     showScrollToBottomButton: () =>
       b.setShowScrollToBottomButton({ enabled: defaults.showScrollToBottomButton }),
-    showMessageSeq: () => b.setShowMessageSeq({ enabled: defaults.showMessageSeq }),
-    showMessageDate: () => b.setShowMessageDate({ enabled: defaults.showMessageDate }),
-    showMessageTime: () => b.setShowMessageTime({ enabled: defaults.showMessageTime }),
+    showMessageSeq: () => b.setShowMessageSeq({ mode: defaults.showMessageSeq }),
+    showMessageDate: () => b.setShowMessageDate({ mode: defaults.showMessageDate }),
+    showMessageTime: () => b.setShowMessageTime({ mode: defaults.showMessageTime }),
+    showMessageRoaming: () => b.setShowMessageRoaming({ mode: defaults.showMessageRoaming }),
+    showMessageDevice: () => b.setShowMessageDevice({ mode: defaults.showMessageDevice }),
     showAvatarPendant: () => b.setShowAvatarPendant({ enabled: defaults.showAvatarPendant }),
     showChatQqShow: () => b.setShowChatQqShow({ enabled: defaults.showChatQqShow }),
     qqShowCacheMinutes: () => b.setQqShowCacheMinutes({ minutes: defaults.qqShowCacheMinutes }),
@@ -166,6 +169,7 @@ async function entries(ctx: RpcContext, selected: Set<SettingsResetCardId>): Pro
     qqStatusIndicatorEnabled: () =>
       b.setQqStatusIndicatorEnabled({ enabled: defaults.qqStatusIndicatorEnabled }),
     preferCdn: () => b.setPreferCdn({ enabled: defaults.preferCdn }),
+    exportSaveMode: () => b.setExportSaveMode({ mode: defaults.exportSaveMode }),
     preferRemoteCdn: () => b.setPreferCdn({ enabled: defaults.preferRemoteCdn, remote: true }),
     logRetentionDays: applyDefaultLogPolicy,
     logCapacityMiB: applyDefaultLogPolicy,
@@ -296,6 +300,9 @@ async function entries(ctx: RpcContext, selected: Set<SettingsResetCardId>): Pro
   bind('call-directory:dir', current.callRecording.dir, defaults.callRecording.dir, () =>
     b.setCallRecording({ dir: defaults.callRecording.dir }),
   );
+  bind('file-saving:dir', current.defaultExportDir, defaults.defaultExportDir, () =>
+    b.setDefaultExportDir({ dir: defaults.defaultExportDir }),
+  );
 
   bind('api-default:model', current.agentLab.defaultModel, defaults.agentLab.defaultModel, () =>
     b.setAgentLabDefaultModel({ ref: defaults.agentLab.defaultModel }),
@@ -307,7 +314,7 @@ async function entries(ctx: RpcContext, selected: Set<SettingsResetCardId>): Pro
     () => b.setDefaultVisionModel({ ref: defaults.agentLab.defaultVisionModel }),
   );
   bind(
-    'api-default:vision-effort',
+    'vision-analysis:vision-effort',
     current.agentLab.defaultVisionReasoningEffort,
     defaults.agentLab.defaultVisionReasoningEffort,
     () =>
@@ -320,6 +327,12 @@ async function entries(ctx: RpcContext, selected: Set<SettingsResetCardId>): Pro
     current.agentLab.defaultEmbeddingModel,
     defaults.agentLab.defaultEmbeddingModel,
     () => b.setDefaultEmbeddingModel({ ref: defaults.agentLab.defaultEmbeddingModel }),
+  );
+  bind(
+    'api-default:image-model',
+    current.agentLab.defaultImageModel,
+    defaults.agentLab.defaultImageModel,
+    () => b.setDefaultImageModel({ ref: defaults.agentLab.defaultImageModel }),
   );
   bind(
     'api-default:context-window',
@@ -353,12 +366,12 @@ async function entries(ctx: RpcContext, selected: Set<SettingsResetCardId>): Pro
         }),
     );
     bind(
-      'group-events-model:imageProviderId',
-      groupEvents.imageProviderId,
-      DEFAULT_GROUP_EVENTS_CONFIG.imageProviderId,
+      'group-events-model:imageProviderRef',
+      groupEvents.imageProviderRef,
+      DEFAULT_GROUP_EVENTS_CONFIG.imageProviderRef,
       () =>
         shared.groupEvents.setConfig({
-          imageProviderId: DEFAULT_GROUP_EVENTS_CONFIG.imageProviderId,
+          imageProviderRef: DEFAULT_GROUP_EVENTS_CONFIG.imageProviderRef,
         }),
     );
     bind(
@@ -520,8 +533,18 @@ async function entries(ctx: RpcContext, selected: Set<SettingsResetCardId>): Pro
     b.setWeqAssistantEnabled({ enabled: defaults.weqAssistant.enabled }),
   );
 
+  const u = updateRouter.createCaller(ctx);
+  bind(
+    'update:interval',
+    current.updateCheckIntervalMinutes,
+    defaults.updateCheckIntervalMinutes,
+    () => u.setInterval({ minutes: defaults.updateCheckIntervalMinutes }),
+  );
+  bind('update:prerelease', current.updateCheckPrerelease, defaults.updateCheckPrerelease, () =>
+    u.setPrerelease({ enabled: defaults.updateCheckPrerelease }),
+  );
+
   if (!ctx.authorize) {
-    const u = updateRouter.createCaller(ctx);
     if (selected.has('web')) {
       const web = await r.webStatus();
       bind('web:enabled', web.enabled, false, () => r.setWebEnabled({ enabled: false }));
@@ -536,15 +559,6 @@ async function entries(ctx: RpcContext, selected: Set<SettingsResetCardId>): Pro
         r.setTailscaleEnabled({ enabled: false }),
       );
     }
-    bind(
-      'update:interval',
-      current.updateCheckIntervalMinutes,
-      defaults.updateCheckIntervalMinutes,
-      () => u.setInterval({ minutes: defaults.updateCheckIntervalMinutes }),
-    );
-    bind('update:prerelease', current.updateCheckPrerelease, defaults.updateCheckPrerelease, () =>
-      u.setPrerelease({ enabled: defaults.updateCheckPrerelease }),
-    );
   }
   const services = context.services;
   {

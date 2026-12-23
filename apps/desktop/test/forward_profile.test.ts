@@ -41,9 +41,6 @@ vi.mock('../src/renderer/src/components/QqMessageContent', async () => {
   const appearance = await import('../src/renderer/src/state/messageAppearance');
   return { ...contexts, ...appearance, QqMessageContent: () => h('p', null, '合成正文') };
 });
-vi.mock('../src/renderer/src/im-template/template/messageRow', () => ({
-  grayTipOf: () => null,
-}));
 
 it('转发引用用同一包内的唯一可信序号，时间偏移不阻止打开正文', () => {
   const source: ForwardRecordWire = {
@@ -243,11 +240,15 @@ it('转发记录沿用时间分隔与元数据设置，仍仅头像打开名片'
         { value: open },
         h(
           ShowMessageSeqContext.Provider,
-          { value: showMetadata },
+          { value: showMetadata ? 'always' : 'off' },
           h(
             ShowMessageDateContext.Provider,
-            { value: showMetadata },
-            h(ShowMessageTimeContext.Provider, { value: showMetadata }, h(ForwardWindowHost)),
+            { value: showMetadata ? 'always' : 'off' },
+            h(
+              ShowMessageTimeContext.Provider,
+              { value: showMetadata ? 'always' : 'off' },
+              h(ForwardWindowHost),
+            ),
           ),
         ),
       ),
@@ -270,20 +271,21 @@ it('转发记录沿用时间分隔与元数据设置，仍仅头像打开名片'
       }),
     );
     await act(async () => vi.dynamicImportSettled());
-    const author = document.querySelector<HTMLElement>('.weq-forward-author')!;
-    expect(author.tagName).toBe('HEADER');
-    expect(author.querySelectorAll('button')).toHaveLength(1);
-    const name = author.querySelector<HTMLElement>('.weq-forward-row-name')!;
-    expect(name.classList.contains('message-name')).toBe(true);
+    const firstLine = document.querySelector<HTMLElement>('.message-line.weq-forward-row')!;
+    expect(firstLine.classList.contains('theirs')).toBe(true);
+    expect(firstLine.dataset.messageVariant).toBe('compact');
+    expect(firstLine.querySelectorAll('.message-avatar-button')).toHaveLength(1);
+    const name = firstLine.querySelector<HTMLElement>('.message-name')!;
+    expect(name.textContent).toBe('本地昵称');
     expect(name.closest('button')).toBeNull();
-    const dialog = author.closest('[role="dialog"]')!;
+    const dialog = firstLine.closest('[role="dialog"]')!;
     const times = Array.from(dialog.querySelectorAll('time'));
     expect(times.map((time) => time.textContent)).toEqual(['昨天 06:13', '昨天 06:23']);
     expect(times[0]?.title).toBe('2023-11-15 06:13:20（北京时间）');
-    expect(author.parentElement?.previousElementSibling).toBe(times[0]);
+    expect(firstLine.previousElementSibling).toBe(times[0]);
     expect(dialog.textContent).not.toContain('seq 42');
     await act(async () => render(true));
-    expect(dialog.querySelectorAll('.weq-forward-author')).toHaveLength(5);
+    expect(dialog.querySelectorAll('.message-line.weq-forward-row')).toHaveLength(5);
     expect(dialog.textContent).toContain('seq 71');
     act(() =>
       acceptPreferences(
@@ -291,11 +293,16 @@ it('转发记录沿用时间分隔与元数据设置，仍仅头像打开名片'
         false,
       ),
     );
-    expect(author.textContent).toContain('seq 42');
-    expect(author.querySelector('time')?.textContent).toBe('2023-11-15 06:13:20');
-    expect(dialog.querySelectorAll('.weq-message-seq')).toHaveLength(1);
-    expect(dialog.querySelectorAll('.weq-forward-author')).toHaveLength(4);
-    expect(dialog.textContent).not.toContain('seq 71');
+    expect(firstLine.querySelector('.weq-message-provenance.is-side')?.textContent).toContain(
+      'seq 42',
+    );
+    expect(firstLine.querySelector('.weq-message-provenance.is-side time')?.textContent).toBe(
+      '2023-11-15 06:13:20',
+    );
+    // 合并连续发言后续条隐藏头像与昵称，但仍保留侧栏消息元数据（与主聊天一致）。
+    expect(dialog.querySelectorAll('.weq-message-seq')).toHaveLength(2);
+    expect(dialog.querySelectorAll('.message-avatar-button')).toHaveLength(4);
+    expect(dialog.textContent).toContain('seq 71');
     expect(dialog.textContent).not.toContain('1970-01-01');
     act(() => {
       name.click();
@@ -303,8 +310,8 @@ it('转发记录沿用时间分隔与元数据设置，仍仅头像打开名片'
     });
     expect(open).not.toHaveBeenCalled();
     act(() =>
-      author
-        .querySelector('.weq-forward-avatar')!
+      firstLine
+        .querySelector('.message-avatar-button')!
         .dispatchEvent(
           new MouseEvent('click', { bubbles: true, clientX: 40, clientY: 60, detail: 1 }),
         ),
@@ -312,7 +319,7 @@ it('转发记录沿用时间分隔与元数据设置，仍仅头像打开名片'
     expect(open).toHaveBeenCalledOnce();
     expect(open).toHaveBeenLastCalledWith(
       expect.objectContaining({ id: '', identityValue: '10002', displayName: '本地昵称' }),
-      { x: 40, y: 60, trigger: author.querySelector('button') },
+      { x: 40, y: 60, trigger: firstLine.querySelector('.message-avatar-button') },
       undefined,
     );
     expect(useForwardStore.getState().windows).toHaveLength(1);

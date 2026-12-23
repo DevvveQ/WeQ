@@ -94,6 +94,7 @@ export function MediaPreviewHost() {
                 {...session}
                 ownerDocument={target}
                 standaloneWindow={standaloneWindow}
+                parentScopeChain={standaloneWindow ? undefined : session.parentScopeChain}
                 onClose={() => closeMediaPreview(session.ownerDocument!, session.id)}
               />
             ) : (
@@ -104,6 +105,7 @@ export function MediaPreviewHost() {
                 active={session.active}
                 ownerDocument={target}
                 standaloneWindow={standaloneWindow}
+                parentScopeChain={standaloneWindow ? undefined : session.parentScopeChain}
                 onClose={() => closeMediaPreview(session.ownerDocument!, session.id)}
               >
                 <div className="weq-panel-loading" role={failed ? 'alert' : 'status'}>

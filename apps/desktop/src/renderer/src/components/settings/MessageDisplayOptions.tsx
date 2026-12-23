@@ -1,18 +1,27 @@
 import { Monitor, UsersRound } from 'lucide-react';
-import type { InputStatusDisplayMode } from '@weq/service/client-preferences';
+import {
+  MESSAGE_META_DISPLAY_MODES,
+  normalizeMessageMetaDisplayMode,
+  type InputStatusDisplayMode,
+  type MessageMetaDisplayKey,
+  type MessageMetaDisplayMode,
+} from '@weq/service/client-preferences';
 import {
   changePreference,
   preferenceValue,
   useClientPreferences,
+  usePreferenceValue,
 } from '../../lib/clientPreferences';
 import { useMobileWebLayout } from '../../hooks/useMobileWebViewport';
 import { trpc } from '../../trpc/client';
 import { FormSelect } from '../FormSelect';
 import { SegmentedControl } from '../SegmentedControl';
 import { useTabActive } from '../RetainedTabs.shared';
+import { AutoSave } from './AutoSave';
 import { Card, Row } from './controls';
 import { QqShowSettings } from './QqShowSettings';
 import { SharedDisplayToggle } from './SharedDisplayToggle';
+import { useNumericSettingDraft } from './useNumericSettingDraft';
 import '../../styles/message-display-settings.css';
 import '../../styles/search-scope.css';
 
@@ -22,34 +31,104 @@ const inputStatusOptions = [
   { value: 'all', label: '全部' },
 ] as const;
 
-function InputStatusDisplayControl() {
-  useClientPreferences((state) => state.tick);
+const messageMetaModeOptions = [
+  { value: 'off', label: '关闭' },
+  { value: 'hover', label: '悬停显示' },
+  { value: 'always', label: '常驻显示' },
+] as const satisfies readonly { value: MessageMetaDisplayMode; label: string }[];
+
+const messageMetaRows: readonly [MessageMetaDisplayKey, string, string, string][] = [
+  ['showMessageDate', 'message-date', '日期', '按北京时间显示 yyyy-mm-dd。'],
+  ['showMessageTime', 'message-time', '时间', '按北京时间精确到秒。'],
+  ['showMessageSeq', 'message-seq', '消息序号（seq）', '在气泡外侧显示会话内序号，点击可复制。'],
+  ['showMessageRoaming', 'message-roaming', '漫游标记', '标注来自漫游缓存且未写入本机原库的消息。'],
+  [
+    'showMessageDevice',
+    'message-device',
+    '设备来源',
+    '在完整模式实时捕获后，以中性图标标注已识别的发送端。',
+  ],
+];
+
+function ModeSelectControl<T extends string>({
+  label,
+  options,
+  value,
+  disabled,
+  onChange,
+}: {
+  label: string;
+  options: readonly { value: T; label: string }[];
+  value: T;
+  disabled?: boolean;
+  onChange: (next: T) => void;
+}) {
   const compact = useMobileWebLayout();
-  const value = preferenceValue('showInputStatusEvents', 'off');
-  const save = (next: InputStatusDisplayMode) =>
-    void changePreference('showInputStatusEvents', next);
   return compact ? (
     <FormSelect
       className="weq-set-input weq-chat-jump-select"
-      aria-label="显示私聊输入状态动态"
+      aria-label={label}
       value={value}
+      disabled={disabled}
       onChange={(event) => {
-        const option = inputStatusOptions.find((entry) => entry.value === event.target.value);
-        if (option) save(option.value);
+        const option = options.find((entry) => entry.value === event.target.value);
+        if (option) onChange(option.value);
       }}
     >
-      {inputStatusOptions.map((option) => (
+      {options.map((option) => (
         <option key={option.value} value={option.value}>
           {option.label}
         </option>
       ))}
     </FormSelect>
   ) : (
-    <SegmentedControl<InputStatusDisplayMode>
+    <SegmentedControl<T>
+      label={label}
+      options={options}
+      value={value}
+      disabled={disabled}
+      onChange={onChange}
+    />
+  );
+}
+
+function InputStatusDisplayControl() {
+  useClientPreferences((state) => state.tick);
+  const value = preferenceValue('showInputStatusEvents', 'off');
+  return (
+    <ModeSelectControl<InputStatusDisplayMode>
       label="显示私聊输入状态动态"
       options={inputStatusOptions}
       value={value}
-      onChange={save}
+      onChange={(next) => void changePreference('showInputStatusEvents', next)}
+    />
+  );
+}
+
+function MessageMetaDisplayControl({
+  name,
+  label,
+  initial,
+  disabled,
+}: {
+  name: MessageMetaDisplayKey;
+  label: string;
+  initial?: unknown;
+  disabled?: boolean;
+}) {
+  useClientPreferences((state) => state.tick);
+  const fallback = normalizeMessageMetaDisplayMode(initial, 'off');
+  const raw = preferenceValue(name, fallback);
+  const value = MESSAGE_META_DISPLAY_MODES.includes(raw)
+    ? raw
+    : normalizeMessageMetaDisplayMode(raw, fallback);
+  return (
+    <ModeSelectControl<MessageMetaDisplayMode>
+      label={label}
+      options={messageMetaModeOptions}
+      value={value}
+      disabled={disabled}
+      onChange={(next) => void changePreference(name, next)}
     />
   );
 }
@@ -71,19 +150,52 @@ const groups = [
       ['showGroupMemberTitle', 'group-message-title', '头衔与身份'],
     ],
   },
-  {
-    label: '消息元数据',
-    options: [
-      ['showMessageDate', 'message-date', '日期'],
-      ['showMessageTime', 'message-time', '时间'],
-      ['showMessageSeq', 'message-seq', '消息序号（seq）'],
-    ],
-  },
 ] as const;
+
+function CollapseGrayTipsThresholdControl() {
+  const ready = useClientPreferences((state) => state.ready);
+  useClientPreferences((state) => state.tick);
+  const count = preferenceValue('collapseGrayTipsThreshold', 3);
+  const [draft, setDraft] = useNumericSettingDraft(
+    'collapse-gray-tips-threshold',
+    ready ? count : undefined,
+    count,
+  );
+  const value = draft.trim() ? Number(draft) : '';
+  const valid = typeof value === 'number' && Number.isInteger(value) && value >= 2 && value <= 50;
+  return (
+    <AutoSave
+      value={value}
+      saved={count}
+      ready={ready}
+      valid={valid}
+      save={async (next) => {
+        if (!(await changePreference('collapseGrayTipsThreshold', Number(next))))
+          throw new Error('折叠阈值未保存，请重试');
+      }}
+      reset={() => setDraft(String(count))}
+    >
+      <input
+        className="weq-set-input weq-set-input-sm"
+        type="number"
+        min={2}
+        max={50}
+        step={1}
+        value={draft}
+        aria-label="连续灰条折叠阈值"
+        aria-invalid={!valid}
+        disabled={!ready}
+        onChange={(event) => setDraft(event.target.value)}
+      />
+    </AutoSave>
+  );
+}
 
 export function MessageDisplayOptions() {
   const active = useTabActive();
   const settings = trpc.bootstrap.getSettings.useQuery(undefined, { enabled: active });
+  const showTypingBadge = usePreferenceValue('showTypingBadge', false);
+  const collapseGrayTips = usePreferenceValue('collapseConsecutiveGrayTips', false);
   useClientPreferences((state) => state.tick);
   const renderGroup = (group: (typeof groups)[number]) => (
     <Row
@@ -128,7 +240,22 @@ export function MessageDisplayOptions() {
       <Card title="发送者与消息信息" icon={<UsersRound size={15} />}>
         <QqShowSettings />
         {renderGroup(groups[1])}
-        {renderGroup(groups[2])}
+        {messageMetaRows.map(([key, settingId, label, desc]) => (
+          <Row
+            key={key}
+            settingId={settingId}
+            label={label}
+            desc={desc}
+            control={
+              <MessageMetaDisplayControl
+                name={key}
+                label={label}
+                initial={settings.data?.[key]}
+                disabled={!settings.data}
+              />
+            }
+          />
+        ))}
       </Card>
       <Card title="消息外观" icon={<Monitor size={15} />} settingId="custom-message-display">
         {renderGroup(groups[0])}
@@ -143,6 +270,26 @@ export function MessageDisplayOptions() {
           control={<SharedDisplayToggle name="groupConsecutiveMessages" label="合并连续发言" />}
         />
         <Row
+          settingId="collapse-consecutive-gray-tips"
+          desc="将连续出现的低优先级系统提示收起为一条灰条，可随时展开或收起；全员禁言、改群名等关键提示保持单独显示。"
+          control={
+            <span
+              data-setting-fallback={!collapseGrayTips ? 'collapse-gray-tips-threshold' : undefined}
+            >
+              <SharedDisplayToggle name="collapseConsecutiveGrayTips" label="自动折叠连续灰条" />
+            </span>
+          }
+        />
+        {collapseGrayTips ? (
+          <Row
+            settingId="collapse-gray-tips-threshold"
+            indent
+            label="折叠阈值"
+            desc="连续可折叠灰条至少达到此条数时才会合并（2–50，默认 5）。"
+            control={<CollapseGrayTipsThresholdControl />}
+          />
+        ) : null}
+        <Row
           settingId="show-empty-messages"
           desc="以居中灰条显示无正文占位、同步水位占位、漫游已撤回或删除空槽及暂未解析的消息。"
           control={<SharedDisplayToggle name="showEmptyMessages" label="显示无正文消息" />}
@@ -155,7 +302,11 @@ export function MessageDisplayOptions() {
         <Row
           settingId="show-input-status-events"
           label="显示私聊输入状态动态"
-          desc="完整模式默认在本地记录对方私聊输入时间（不含内容），此项仅控制私聊聊天流中灰条的显示方式。"
+          desc={
+            showTypingBadge
+              ? '完整模式默认在本地记录对方私聊输入时间（不含内容），控制私聊聊天流中灰条的显示；关闭后「正在输入红点」仅提示实时输入，不再保留「曾输入」静止圆点。'
+              : '完整模式默认在本地记录对方私聊输入时间（不含内容），此项仅控制私聊聊天流中灰条的显示方式。'
+          }
           control={<InputStatusDisplayControl />}
         />
       </Card>

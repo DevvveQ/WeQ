@@ -2,6 +2,7 @@ import { act, createElement, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { MessageScopePicker } from '../src/renderer/src/views/export/MessageScopePicker';
+import { mockAutoPageObserver } from './helpers/intersection_observer';
 
 const rpc = vi.hoisted(() => ({ query: vi.fn(), latest: vi.fn(), before: vi.fn() }));
 vi.mock('../src/renderer/src/trpc/client', () => ({
@@ -20,6 +21,7 @@ afterEach(() => {
 
 it('频道范围按原始 seq 分页，保留列表外的离散已选身份，不使用普通聊天消息源', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const io = mockAutoPageObserver();
   rpc.latest.mockResolvedValue(
     Array.from({ length: 50 }, (_, index) => ({
       msgId: String(100 - index),
@@ -47,10 +49,7 @@ it('频道范围按原始 seq 分页，保留列表外的离散已选身份，�
     expect(rpc.query).not.toHaveBeenCalled();
     expect(rpc.latest).toHaveBeenCalledWith({ nodeId: '100', limit: 50, stablePaging: true });
     expect(host.textContent).toContain('当前列表之外的已选消息');
-    const more = [...host.querySelectorAll('button')].find((button) =>
-      button.textContent?.includes('加载更多'),
-    )!;
-    await act(async () => more.click());
+    await io.triggerAll();
     expect(rpc.before).toHaveBeenCalledWith({
       nodeId: '100',
       beforeSeq: '9007199254741050',

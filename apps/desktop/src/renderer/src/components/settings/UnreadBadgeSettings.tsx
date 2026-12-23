@@ -7,6 +7,7 @@ import {
   MENU_BADGE_SETTINGS,
   SETTINGS_BADGE_SETTINGS,
 } from '@weq/service/client-preferences';
+import { usePreferenceValue } from '../../lib/clientPreferences';
 import { Card, Row, SectionHeader } from './controls';
 import { SharedDisplayToggle } from './SharedDisplayToggle';
 import { MailNotificationSettings } from './MailNotificationSettings';
@@ -27,6 +28,11 @@ export function BadgeSettingRow(
 }
 
 export function ConversationListBadgeRows() {
+  const showInputStatusEvents = usePreferenceValue('showInputStatusEvents', 'off');
+  const typingBadgeDesc =
+    showInputStatusEvents === 'off'
+      ? '在会话外收到对方输入状态时，以呼吸灯圆点提示实时输入（约 12 秒超时、收到停止推送或新消息时消失）。当前未开启「显示私聊输入状态动态」，不保留「曾输入」静止圆点。未读数字优先。'
+      : '在会话外收到对方输入状态时在私聊列表提示：实时输入用呼吸灯圆点，未查看的「曾输入」记录保留静止圆点，进入会话或收到新消息后清除。未读数字优先。';
   return (
     <>
       <BadgeSettingRow
@@ -40,7 +46,7 @@ export function ConversationListBadgeRows() {
         name="showTypingBadge"
         settingId="conversation-typing-badge"
         label="正在输入红点"
-        desc="在会话外收到对方的输入状态时在私聊列表提示。收到消息后优先显示未读数字。"
+        desc={typingBadgeDesc}
         fallback={false}
       />
       {AGGREGATE_BADGE_SETTINGS.map(([, key, id, label]) => (

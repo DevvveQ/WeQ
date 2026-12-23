@@ -168,7 +168,6 @@ html[data-privacy]
   .weq-applock-bind-qr > img,
   .weq-remote-pair > img,
   .weq-forward-avatar-face,
-  .weq-forward-row-name,
   .weq-forward-preview-title,
   .weq-forward-preview-line,
   .weq-mf-nested-title,
@@ -210,7 +209,6 @@ html[data-privacy]
   .weq-remote-device-main > strong,
   .weq-redbag-qr-img,
   .weq-redbag-qr-amount,
-  .weq-flash-share-title,
   .weq-echo-stack-where em,
   .weq-call-fact-sub em,
   .weq-call-rank-name

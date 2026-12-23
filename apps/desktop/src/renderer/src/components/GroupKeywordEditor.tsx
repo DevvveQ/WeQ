@@ -24,6 +24,7 @@ import { accountBinding } from '../lib/clientPreferences';
 import { filterByName } from '../lib/nameSearch';
 import { useMultiSelection } from '../hooks/useMultiSelection';
 import { Avatar } from '../im-template/template/primitives';
+import { AutoPageSentinel } from './AutoPageSentinel';
 import { cn } from '../im-template/template/classNames';
 import { ProfileAvatar } from './ProfileAvatar';
 import { previewMemberView } from '../hooks/useGroupProfile';
@@ -511,7 +512,8 @@ export function GroupKeywordEditor({
                             </button>
                           </p>
                         ) : null}
-                        {memberQuery.trim() !== needle || candidates.isFetching ? (
+                        {memberQuery.trim() !== needle ||
+                        (candidates.isFetching && !candidates.isFetchingNextPage) ? (
                           <p role="status">正在读取成员…</p>
                         ) : null}
                         {searchResults.length === 0 &&
@@ -533,15 +535,14 @@ export function GroupKeywordEditor({
                             </button>
                           ))
                         )}
-                        {candidates.hasNextPage ? (
-                          <button
-                            type="button"
-                            disabled={candidates.isFetching}
-                            onClick={() => void candidates.fetchNextPage()}
-                          >
-                            加载更多成员
-                          </button>
-                        ) : null}
+                        <AutoPageSentinel
+                          hasMore={Boolean(candidates.hasNextPage)}
+                          loading={candidates.isFetchingNextPage}
+                          error={Boolean(candidates.error)}
+                          loadingText="正在读取成员…"
+                          onLoad={() => void candidates.fetchNextPage()}
+                          resetKey={`${needle}:${searchResults.length}`}
+                        />
                       </div>
                     ) : (
                       <div className="group-keyword-scope-hint">

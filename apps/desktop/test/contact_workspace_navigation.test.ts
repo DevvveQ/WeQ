@@ -527,3 +527,44 @@ it('离开联系人再返回保留当前详情，关闭资料回到目录后仍�
   act(() => p.state().changeContactTab('groups'));
   expect(p.state().contactOverviewOpen).toBe(false);
 });
+
+it('平级设置与装扮页保留来源并支持逐级返回，主动切换主导航后清除旧来源', () => {
+  const p = mount();
+  act(() => p.state().switchView('home'));
+  act(() => p.state().openPage('settings'));
+  expect(p.state().view).toBe('settings');
+  act(() => p.state().openPage('settings'));
+  act(() => p.state().openPage('dressup'));
+  expect(p.state().view).toBe('dressup');
+  act(() => p.state().backPage('home'));
+  expect(p.state().view).toBe('settings');
+  act(() => p.state().backPage('home'));
+  expect(p.state().view).toBe('home');
+
+  act(() => p.state().selectConversation('fixture-conversation'));
+  act(() => p.state().openPage('settings'));
+  act(() => p.state().openContactDetails(person));
+  expect(p.state().view).toBe('contacts');
+  act(() => p.state().backContact());
+  expect(p.state().view).toBe('settings');
+  act(() => p.state().backPage('home'));
+  expect(p.state().view).toBe('messages');
+  expect(p.state().activeConversationId).toBe('fixture-conversation');
+
+  act(() => p.state().openPage('settings'));
+  act(() => p.state().switchView('contacts'));
+  act(() => p.state().backPage('home'));
+  expect(p.state().view).toBe('home');
+});
+
+it('单栏从更多进入设置后按返回恢复原页', () => {
+  vi.stubGlobal('matchMedia', (media: string) =>
+    Object.assign(new EventTarget(), { matches: media.includes('max-width'), media }),
+  );
+  const p = mount();
+  act(() => p.state().switchView('more'));
+  act(() => p.state().openPage('settings'));
+  expect(p.state().view).toBe('settings');
+  act(() => p.state().backPage('messages'));
+  expect(p.state().view).toBe('more');
+});

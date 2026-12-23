@@ -2,7 +2,7 @@ const rows = {},
   regions: never[] = [],
   options = {};
 const friendPreferences = { grouping: 'qq', sort: 'remark', descending: false };
-const groupPreferences = { grouping: 'notify', sort: 'remark', descending: false };
+const groupPreferences = { grouping: 'identity', sort: 'remark', descending: false };
 export function useContactDirectoryOrder(kind: string) {
   return {
     preferences: kind === 'friends' ? friendPreferences : groupPreferences,

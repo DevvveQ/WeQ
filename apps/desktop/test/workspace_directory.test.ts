@@ -226,3 +226,44 @@ it('隐藏和已删除会话保留独立可解析目录，主列表只保留聚�
   expect(c.current.hiddenConversationsById.get('10001')?.hidden).toBe(true);
   expect(c.current.deletedConversationsById.get('u_deleted')?.deleted).toBe(true);
 });
+
+it('群通知保留撤管记录、处理人和未识别类型，待审批记录不把邀请人当处理人', async () => {
+  const c = await fixture();
+  const row = {
+    msgTime: 1700000000,
+    status: 16,
+    verifyStatus: 0,
+    groupUin: '10001',
+    groupName: '测试群',
+    operatedUid: 'u_peer',
+    operatedUin: '',
+    operatedNick: '成员',
+    operatorUid: 'u_owner',
+    operatorUin: '',
+    operatorNick: '群主',
+    opTime: 0,
+    remark: '',
+    systemRemark: '',
+    sourceTable: 'group_notify_list',
+  };
+  await c.render({
+    groupNotifies: {
+      data: [
+        row,
+        {
+          ...row,
+          msgTime: row.msgTime - 1,
+          status: 99,
+          systemRemark: '附言',
+          sourceTable: 'doubt_group_notify_list',
+        },
+        { ...row, msgTime: row.msgTime - 2, status: 1, verifyStatus: 1 },
+      ],
+    },
+  });
+  expect(c.current.groupRequests).toMatchObject([
+    { action: '被取消管理员权限', operator: { id: 'u_owner' }, handleState: 'none' },
+    { action: '群通知', systemRemark: '附言', isDoubt: true },
+    { action: '申请加入', operator: null },
+  ]);
+});

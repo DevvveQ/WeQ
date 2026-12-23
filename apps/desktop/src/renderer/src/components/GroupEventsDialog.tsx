@@ -73,6 +73,7 @@ import type { GroupMemberWire, UserProfileWire } from '../views/workspace/types'
 import { Modal } from './Dialog';
 import { EmptyState } from './EmptyState';
 import { OverlayLayer } from './OverlayLayer';
+import { GROUP_EVENTS_FRAME } from './groupDialogFrames.shared';
 import { cn } from '../im-template/template/classNames';
 import { requestOpenSettings } from '../lib/callSettingsBridge';
 import { useComicPreviewWindow } from '../state/comicPreviewWindow';
@@ -104,6 +105,7 @@ import {
   type OrganizePreset,
   type ResolvedRange,
 } from './GroupEventsDialog.shared';
+import '../styles/group-events-frame.css';
 import '../styles/group-events.css';
 
 type EventsTab = 'events' | 'quotes' | 'comics';
@@ -1006,22 +1008,22 @@ export function GroupEventsDialog({
 
   return (
     <OverlayLayer
-      presentation="modal"
-      title="群聊事件"
-      className={cn('modal-scrim', 'weq-group-events-scrim')}
+      presentation={GROUP_EVENTS_FRAME.presentation}
+      title={GROUP_EVENTS_FRAME.title}
+      className={GROUP_EVENTS_FRAME.layerClass}
       onClose={onClose}
     >
       <section
-        className="weq-group-events"
+        className={GROUP_EVENTS_FRAME.frameClass}
         role="dialog"
-        aria-label={`群聊事件：${groupName}`}
+        aria-label={GROUP_EVENTS_FRAME.ariaLabel(groupName)}
         onMouseDown={(event) => event.stopPropagation()}
       >
         <header className="weq-group-events-head">
           <div className="weq-group-events-title">
             <Clapperboard size={18} aria-hidden />
             <div>
-              <strong>群聊事件</strong>
+              <strong>{GROUP_EVENTS_FRAME.title}</strong>
               <span title={groupName}>{groupName}</span>
             </div>
           </div>
@@ -1080,8 +1082,8 @@ export function GroupEventsDialog({
           <button
             className="icon-button"
             type="button"
-            title="关闭"
-            aria-label="关闭"
+            title={GROUP_EVENTS_FRAME.closeTitle}
+            aria-label={GROUP_EVENTS_FRAME.closeLabel}
             onClick={onClose}
           >
             <X size={18} />

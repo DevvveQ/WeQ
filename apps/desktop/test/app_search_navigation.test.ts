@@ -77,10 +77,10 @@ function navigationContext() {
   return {
     setSearchDismissed: vi.fn(),
     setSearchFocused: vi.fn(),
-    setSettingsOpen: vi.fn(),
     setSettingsSearchTarget: vi.fn(),
     setMaintenanceTool: vi.fn(),
-    setDressUpOpen: vi.fn(),
+    shell: { view: 'home', openPage: vi.fn() },
+    developmentDressTools: true,
   };
 }
 
@@ -282,7 +282,7 @@ describe('功能搜索实际导航', () => {
     const context = {
       ...navigationContext(),
       user,
-      shell: { view: 'messages', openContactDetails: vi.fn() },
+      shell: { view: 'messages', openContactDetails: vi.fn(), openPage: vi.fn() },
       flushAllDirtyDrafts: vi.fn(),
       setMemberCard: vi.fn(),
       setPrivatePreview: vi.fn(),
@@ -292,7 +292,7 @@ describe('功能搜索实际导航', () => {
     searchHandler(context)(entry);
     expect(context.shell.openContactDetails).toHaveBeenCalledWith({ ...user, createdAt: '' }, tab);
     expect(context.flushAllDirtyDrafts).toHaveBeenCalledOnce();
-    expect(context.setDressUpOpen).not.toHaveBeenCalledWith(true);
+    expect(context.shell.openPage).not.toHaveBeenCalled();
   });
   it('导航确认未放行时不切换工具或清除设置现场', () => {
     const context = {
@@ -303,7 +303,7 @@ describe('功能搜索实际导航', () => {
     searchHandler(context)(searchAppEntries('群文件导出')[0]!);
     expect(context.settingsNavigation.navigate).toHaveBeenCalledOnce();
     expect(context.setToolSearchRequest).not.toHaveBeenCalled();
-    expect(context.setSettingsOpen).not.toHaveBeenCalled();
+    expect(context.shell.openPage).not.toHaveBeenCalled();
   });
   it('群搜索进入临时会话时分别保留真实群名和备注，供群名片使用', () => {
     const setTemporaryConversations = vi.fn();
@@ -337,8 +337,6 @@ describe('功能搜索实际导航', () => {
         shell: {},
         searchQuery: '',
         user: { identityValue: '10001' },
-        setSettingsOpen: vi.fn(),
-        setDressUpOpen: vi.fn(),
       },
     );
     open({ category: 'group', groupCode: '20001', name: '真实群名', remark: '群备注' });
@@ -416,7 +414,35 @@ describe('功能搜索实际导航', () => {
     };
     searchHandler(context)(searchAppEntries(query, true)[0]!);
     expect(context.setDressUpTarget).toHaveBeenCalledWith({ kind, revision: expect.any(Number) });
-    expect(context.setDressUpOpen).toHaveBeenLastCalledWith(true);
+    expect(context.shell.openPage).toHaveBeenCalledWith('dressup');
+  });
+  it('装扮工具关闭时搜索直达不会打开页面或重置装扮目标', () => {
+    const context = {
+      ...navigationContext(),
+      developmentDressTools: false,
+      setDressUpTarget: vi.fn(),
+    };
+    searchHandler(context)(searchAppEntries('商城表情', true)[0]!);
+    expect(context.setDressUpTarget).not.toHaveBeenCalled();
+    expect(context.shell.openPage).not.toHaveBeenCalled();
+  });
+  it('设置搜索定位具体设置并打开设置主视图', () => {
+    const context = {
+      ...navigationContext(),
+      setSettingsSection: vi.fn(),
+    };
+    const entry = searchAppEntries('斜杠表情快捷输入')[0]!;
+    expect(entry.target.kind).toBe('setting');
+    if (entry.target.kind !== 'setting') throw new Error('未找到设置搜索目标');
+    searchHandler(context)(entry);
+    expect(context.setSettingsSection).toHaveBeenCalledWith(entry.target.section);
+    expect(context.setSettingsSearchTarget).toHaveBeenLastCalledWith({
+      section: entry.target.section,
+      item: entry.target.item,
+      settingId: entry.target.settingId,
+      revision: expect.any(Number),
+    });
+    expect(context.shell.openPage).toHaveBeenCalledWith('settings');
   });
   it('频道私聊切到频道会话视图并进消息页，不沿用旧的消息定位', () => {
     const context = {
@@ -438,10 +464,8 @@ describe('功能搜索实际导航', () => {
     const context = {
       setSearchDismissed: vi.fn(),
       setSearchFocused: vi.fn(),
-      setSettingsOpen: vi.fn(),
       setSettingsSearchTarget: vi.fn(),
       setMaintenanceTool: vi.fn(),
-      setDressUpOpen: vi.fn(),
       mobileLayout: false,
       flushAllDirtyDrafts: vi.fn(),
       setSurfaceNavigation: vi.fn(),

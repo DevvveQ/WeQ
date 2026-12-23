@@ -4,6 +4,7 @@ import type { DatabaseReadTiming, NtHelperBinding } from '@weq/native';
 import { databaseUnderMaintenance } from './maintenance';
 import {
   beginQueryTrace,
+  safeQuerySource,
   databaseQueryDiagnostics,
   withDatabaseWorkPhase,
   type QuerySource,
@@ -13,6 +14,7 @@ import { measureDatabaseStartup, recordDatabaseStartupRows } from './startup_dia
 
 export type DatabasePriority = 'interactive' | 'background';
 export type DatabaseWorkload = 'latency' | 'bulk';
+export type DatabaseFailureKind = 'busy' | 'schema' | 'corrupt' | 'other';
 export const DEFAULT_DATABASE_READ_CONCURRENCY = 4;
 export const MAX_DATABASE_READ_CONCURRENCY = 8;
 let readConcurrency = DEFAULT_DATABASE_READ_CONCURRENCY;
@@ -194,9 +196,14 @@ function summary(data: Series) {
 interface Job {
   sequence: number;
   read: boolean;
+  /** 独立连接建索引仍与其他写入互斥，执行期间允许后来到达的短读取。 */
+  buildingIndex: boolean;
+  /** 本次读取带短时间片预算，超时后由调用方拆批重试，与整句 120s 真实超时分开计数。 */
+  budgeted: boolean;
   workload: DatabaseWorkload;
   nativeTiming?: DatabaseReadTiming;
   trace?: QueryTrace;
+  source?: QuerySource;
   at: number;
   startedAtMs?: number;
   cancelledQueryCount?: number;
@@ -286,6 +293,10 @@ const metrics = new Map<
     execution: Series;
     phases: Partial<Record<MessageWorkPhase, Series>>;
     failed: number;
+    cancelled: number;
+    timedOut: number;
+    budgetTimedOut: number;
+    failureKinds: Record<DatabaseFailureKind, number>;
     rows: number;
     peakQueued: number;
     indexed: number;
@@ -305,6 +316,10 @@ function metric(key: string) {
       execution: series(),
       phases: {},
       failed: 0,
+      cancelled: 0,
+      timedOut: 0,
+      budgetTimedOut: 0,
+      failureKinds: { busy: 0, schema: 0, corrupt: 0, other: 0 },
       rows: 0,
       peakQueued: 0,
       indexed: 0,
@@ -330,13 +345,21 @@ export async function measureMessageWork<T>(
   }
 }
 
+function classifyDatabaseFailure(error: unknown): DatabaseFailureKind {
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  if (/database is (locked|busy)|sqlite_busy|sqlite_locked/i.test(message)) return 'busy';
+  if (/no such (table|column|index|function)|has no column/i.test(message)) return 'schema';
+  if (/malformed|corrupt|not a database|hmac|decrypt/i.test(message)) return 'corrupt';
+  return 'other';
+}
+
 /** JS 侧非抢占调度；不把 native Promise 总耗时冒称原生执行耗时。 */
 export function scheduleDatabase<T>(
   dbPath: string,
   run: () => Promise<T>,
   binding: object = defaultBinding,
   source?: QuerySource,
-  options: { read?: boolean; bulk?: boolean } = {},
+  options: { read?: boolean; bulk?: boolean; buildingIndex?: boolean; budgeted?: boolean } = {},
 ): Promise<T> {
   const path = resolve(dbPath),
     key = `${bindingId(binding)}:${path}`,
@@ -409,12 +432,15 @@ export function scheduleDatabase<T>(
     const job: Job = {
       sequence: ++nextJobSequence,
       read: options.read === true,
+      buildingIndex: options.buildingIndex === true,
+      budgeted: options.budgeted === true,
       workload:
         signal && promotedSignals.has(signal)
           ? 'latency'
           : options.bulk === true
             ? 'bulk'
             : (context?.workload ?? 'latency'),
+      source,
       trace: beginQueryTrace(path, kind, source, state.current?.trace),
       at: performance.now(),
       priority: kind,
@@ -425,7 +451,7 @@ export function scheduleDatabase<T>(
         const jsQueueWaitMs = performance.now() - job.at;
         record(data.wait, jsQueueWaitMs);
         const began = performance.now();
-        if (notifySlow) job.startedAtMs = began;
+        job.startedAtMs = began;
         let outcome: SlowDatabaseOperation['outcome'] = 'ok';
         if (job.trace) {
           job.trace.priority = job.priority;
@@ -446,10 +472,19 @@ export function scheduleDatabase<T>(
           resolve(result);
         } catch (error) {
           outcome = error instanceof Error && error.name === 'AbortError' ? 'cancelled' : 'failed';
-          if (job.trace)
-            job.trace.outcome =
-              error instanceof Error && error.name === 'AbortError' ? 'cancelled' : 'failed';
+          if (job.trace) job.trace.outcome = outcome;
+          // 保留历史总数的口径，另列已开始后取消、超时、短预算分片超时及其他脱敏失败分类。
           data.failed++;
+          if (outcome === 'cancelled') data.cancelled++;
+          else if (
+            error instanceof Error &&
+            /database_query_(execution|wait)_timeout/.test(error.message)
+          ) {
+            data.timedOut++;
+            if (job.budgeted) data.budgetTimedOut++;
+          } else {
+            data.failureKinds[classifyDatabaseFailure(error)]++;
+          }
           reject(error);
         } finally {
           const ended = performance.now();
@@ -496,8 +531,11 @@ export function scheduleDatabase<T>(
     state.pump ??= () => {
       const capable =
         typeof (state.binding as Partial<NtHelperBinding>).executeDatabaseRead === 'function';
-      const limit = capable ? readConcurrency : 1;
-      if (state.active.size >= limit || [...state.active].some((item) => !item.read)) return;
+      // 写任务只在队列排空后开始，完成之前始终排在 active 首位。
+      const writer = state.current;
+      if (writer && !writer.read && !writer.buildingIndex) return;
+      const limit = (capable ? readConcurrency : 1) + (writer?.buildingIndex ? 1 : 0);
+      if (state.active.size >= limit) return;
       let bulkActive = [...state.active].some((item) => item.workload === 'bulk');
       const writeAt = state.writes
         ? Math.min(
@@ -607,12 +645,40 @@ export async function waitForDatabaseQuiet(
   return false;
 }
 
+// 仅在完整采样时展开两个长任务的来源。未结束的工作尚未计入历史耗时。
+function slowJob(job: Job | undefined, now: number) {
+  if (!job || now - (job.startedAtMs ?? job.at) <= SLOW_DATABASE_OPERATION_MS) return;
+  return {
+    ...safeQuerySource(job.source),
+    sequence: job.sequence,
+    priority: job.priority,
+    workload: job.read ? job.workload : 'write',
+    jsQueueWaitMs: (job.startedAtMs ?? now) - job.at,
+    nativePromiseAwaitMs: job.startedAtMs === undefined ? null : now - job.startedAtMs,
+  };
+}
+
 /** 固定字段、无 SQL／参数／路径；仅供脱敏诊断，不暴露账号标识。 */
-export function databasePerformance(dbPath: string) {
+export function databasePerformance(dbPath: string, options?: { sampleSlowJobs: boolean }) {
   const key = resolve(dbPath),
     data = metric(key),
     active = [...queues.values()].filter((queue) => queue.path === key);
   const waiting = active.flatMap((queue) => [...queue.interactive, ...queue.background]);
+  const now = performance.now();
+  let oldestQueued: Job | undefined;
+  for (const job of waiting) if (!oldestQueued || job.at < oldestQueued.at) oldestQueued = job;
+  let oldestRunning: Job | undefined;
+  if (options?.sampleSlowJobs) {
+    for (const queue of active) {
+      for (const job of queue.active) {
+        if (
+          job.startedAtMs !== undefined &&
+          job.startedAtMs < (oldestRunning?.startedAtMs ?? Infinity)
+        )
+          oldestRunning = job;
+      }
+    }
+  }
   return {
     schemaVersion: 1,
     jsQueueWait: summary(data.wait),
@@ -624,9 +690,17 @@ export function databasePerformance(dbPath: string) {
     configuredReadConcurrency: readConcurrency,
     queued: waiting.length,
     inFlight: active.reduce((sum, queue) => sum + queue.active.size, 0),
-    oldestWaitMs: waiting.length
-      ? Math.max(0, performance.now() - Math.min(...waiting.map((job) => job.at)))
-      : 0,
+    oldestWaitMs: oldestQueued ? Math.max(0, now - oldestQueued.at) : 0,
+    ...(options?.sampleSlowJobs
+      ? {
+          cancelled: data.cancelled,
+          timedOut: data.timedOut,
+          budgetTimedOut: data.budgetTimedOut,
+          failureKinds: { ...data.failureKinds },
+          oldestQueued: slowJob(oldestQueued, now),
+          oldestRunning: slowJob(oldestRunning, now),
+        }
+      : {}),
     peakQueued: data.peakQueued,
     failed: data.failed,
     returnedRows: data.rows,

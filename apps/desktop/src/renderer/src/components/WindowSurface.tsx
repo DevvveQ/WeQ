@@ -82,6 +82,8 @@ export function WindowSurface({
   role = 'dialog',
   dismissOnOutside = true,
   exitFade = true,
+  parentScope,
+  parentScopeChain,
 }: {
   children: ReactNode;
   open?: boolean;
@@ -97,6 +99,8 @@ export function WindowSurface({
   role?: 'dialog' | 'presentation';
   dismissOnOutside?: boolean;
   exitFade?: boolean;
+  parentScope?: symbol;
+  parentScopeChain?: readonly symbol[];
 }) {
   const document = useRenderDocument();
   const view = document.defaultView;
@@ -147,7 +151,12 @@ export function WindowSurface({
   const latest = useRef(box);
   latest.current = box;
   const [layerRevision, setLayerRevision] = useState(0);
-  const { layer, scope } = useOverlayLayerScope(active, { revision: layerRevision });
+  const { layer, scope } = useOverlayLayerScope(active, {
+    revision: layerRevision,
+    parent: parentScope,
+    parentChain: parentScopeChain,
+    elementRef: layerRef,
+  });
   const raise = () => setLayerRevision((current) => current + 1);
   const gesture = useRef<{
     pointerId: number;

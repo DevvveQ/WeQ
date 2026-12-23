@@ -164,3 +164,118 @@ it('写入的账号记录能被重新读出（端到端走真实 UserConfigServi
   const saved = JSON.parse(readFileSync(join(root, 'config', 'accounts', files[0]!), 'utf-8'));
   expect(saved).toMatchObject({ uin: '22222', uid: 'u_real' });
 });
+
+it('只交接本轮自动进入目标的隔离结果，按迁移后账号与密钥核对且只用一次', async () => {
+  const rec = record({ dbKey: '' });
+  const dir = rec.dataDir!;
+  for (const name of ['nt_msg.db', 'profile_info.db']) writeFileSync(join(dir, name), 'synthetic');
+  const ready = { status: 'ready', preview: { uin: '22222', uid: 'u_self' }, mobile: false };
+  f.probe.mockResolvedValue(ready);
+  const { service } = fakeConfig([rec]);
+  const migrate = (id: string) => migrateStaticAccountIdentity(platform, service, id);
+  expect((await migrate('other')).startupProbe).toBeUndefined();
+  const { startupProbe, resolvedStartupConfigId } = await migrate(rec.configId);
+  expect(resolvedStartupConfigId).toBe(accountConfigId('22222', dir));
+  expect(await startupProbe!(dir, '22222')).toEqual(ready);
+  expect(await startupProbe!(dir, '22222')).toBeUndefined();
+  expect(await (await migrate(rec.configId)).startupProbe!(dir, '11111')).toBeUndefined();
+  expect(await (await migrate(rec.configId)).startupProbe!(fixture(), '22222')).toBeUndefined();
+  rec.dbKey = 'synthetic';
+  const encryptedReady = {
+    status: 'ready',
+    dbKey: 'synthetic',
+    preview: { uin: '22222', uid: 'u_self' },
+    mobile: true,
+  };
+  f.probe.mockResolvedValue(encryptedReady);
+  const encrypted = await migrate(rec.configId);
+  expect(await encrypted.startupProbe!(dir, '22222', 'wrong-key')).toBeUndefined();
+  expect(await (await migrate(rec.configId)).startupProbe!(dir, '22222', 'synthetic')).toEqual(
+    encryptedReady,
+  );
+});
+
+it('未变动的已核验静态备份在重启时跳过子进程探测，同路径替换文件后自动重新核验', async () => {
+  const root = fixture();
+  const dir = join(root, 'backup');
+  const otherDir = join(root, 'backup-other');
+  mkdirSync(dir, { recursive: true });
+  mkdirSync(otherDir, { recursive: true });
+  for (const d of [dir, otherDir]) {
+    for (const name of ['nt_msg.db', 'profile_info.db']) writeFileSync(join(d, name), 'synthetic');
+  }
+  const targetId = accountConfigId('11111', dir);
+  const otherId = accountConfigId('33333', otherDir);
+  mkdirSync(join(root, 'config', 'accounts'), { recursive: true });
+  writeFileSync(
+    join(root, 'config', 'accounts', `${targetId}.json`),
+    JSON.stringify(
+      { ...record({ configId: targetId, dataDir: dir, dbKey: '' }), uin: '11111' },
+      null,
+      2,
+    ),
+  );
+  writeFileSync(
+    join(root, 'config', 'accounts', `${otherId}.json`),
+    JSON.stringify(
+      { ...record({ configId: otherId, dataDir: otherDir, dbKey: '' }), uin: '33333' },
+      null,
+      2,
+    ),
+  );
+  const { UserConfigService } = await import('@weq/service');
+  const service = new UserConfigService({ appDataRoot: () => root });
+  f.probe.mockResolvedValue({
+    status: 'ready',
+    preview: { uin: '11111', uid: 'u_1' },
+    mobile: false,
+  });
+
+  // 首次启动：仅核验当前启动目标，不阻塞于无关静态备份。
+  const first = await migrateStaticAccountIdentity(platform, service, targetId, {
+    onlyConfigId: targetId,
+  });
+  expect(first.checked).toBe(1);
+  expect(first.skippedVerified).toBe(0);
+  expect(f.probe).toHaveBeenCalledTimes(1);
+
+  // 第二次重启：文件未变，跳过子进程探测并交接 startupProbe。
+  f.probe.mockClear();
+  const second = await migrateStaticAccountIdentity(platform, service, targetId, {
+    onlyConfigId: targetId,
+  });
+  expect(second.checked).toBe(0);
+  expect(second.skippedVerified).toBe(1);
+  expect(f.probe).not.toHaveBeenCalled();
+  const handedOff = await second.startupProbe!(dir, '11111');
+  expect(handedOff).toMatchObject({ status: 'ready', preview: { uin: '11111' } });
+
+  // 同路径替换为另一账号备份后：印记失配，自动重新探测并更正身份。
+  writeFileSync(join(dir, 'nt_msg.db'), 'replaced-backup-payload');
+  f.probe.mockResolvedValue({
+    status: 'ready',
+    preview: { uin: '44444', uid: 'u_4' },
+    mobile: false,
+  });
+  const third = await migrateStaticAccountIdentity(platform, service, targetId, {
+    onlyConfigId: targetId,
+  });
+  expect(third.checked).toBe(1);
+  expect(third.resolvedStartupConfigId).toBe(accountConfigId('44444', dir));
+  expect(third.corrected).toHaveLength(1);
+});
+
+it.each(['nt_msg.db', 'profile_info.db', 'nt_msg.db-wal', 'profile_info.db-journal'])(
+  '校验后 %s 变化则不再复用该结果',
+  async (file) => {
+    const rec = record({ dbKey: '' });
+    const dir = rec.dataDir!;
+    for (const name of ['nt_msg.db', 'profile_info.db'])
+      writeFileSync(join(dir, name), 'synthetic');
+    f.probe.mockResolvedValue({ status: 'ready', preview: { uin: rec.uin }, mobile: false });
+    const { service } = fakeConfig([rec]);
+    const { startupProbe } = await migrateStaticAccountIdentity(platform, service, rec.configId);
+    writeFileSync(join(dir, file), 'changed');
+    expect(await startupProbe!(dir, rec.uin)).toBeUndefined();
+  },
+);

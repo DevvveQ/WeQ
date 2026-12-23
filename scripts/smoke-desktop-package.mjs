@@ -82,7 +82,43 @@ const svg = await satori(
 assert.ok(svg.includes('<svg'));
 console.log('PASS satori 封面渲染依赖');
 
-if (process.platform === 'darwin' && process.arch === 'x64') {
+// 基础包仅携带增强清单（electron-builder.yml 已排除 onnxruntime / sherpa 等专用引擎）；
+// 仍存在内置引擎目录时执行内存推理校验，否则确认两个专用引擎都未残留在 asar / 解包目录中并指向 verify-enhancement-engines.mjs。
+assert.ok(existsSync(join(resources, 'enhancements/manifest.json')), '缺少增强引擎固定清单');
+assert.equal(
+  existsSync(join(asar, 'node_modules/onnxruntime-node')),
+  false,
+  '基础包 asar 不应携带 onnxruntime-node',
+);
+assert.equal(
+  existsSync(join(asar, 'node_modules/sherpa-onnx-node')),
+  false,
+  '基础包 asar 不应携带 sherpa-onnx-node',
+);
+const hasBundledOnnx = existsSync(join(resources, 'node_modules/onnxruntime-node'));
+const hasBundledSherpa = existsSync(
+  join(resources, 'app.asar.unpacked/node_modules/sherpa-onnx-node'),
+);
+assert.equal(
+  hasBundledOnnx,
+  hasBundledSherpa,
+  '内置 onnxruntime-node 与 sherpa-onnx-node 打包状态不一致',
+);
+if (!hasBundledOnnx) {
+  assert.equal(
+    existsSync(join(resources, 'app.asar.unpacked/node_modules/onnxruntime-node')),
+    false,
+    '拆分包 unpacked 目录不应携带 onnxruntime-node',
+  );
+  assert.equal(
+    existsSync(join(resources, 'node_modules/sherpa-onnx-node')),
+    false,
+    '拆分包 resources/node_modules 不应携带 sherpa-onnx-node',
+  );
+  console.log(
+    'SKIP ONNX CPU 推理：基础包已按清单拆出专用引擎（由 verify-enhancement-engines.mjs 单独验收）',
+  );
+} else if (process.platform === 'darwin' && process.arch === 'x64') {
   console.log('SKIP Intel Mac：当前 ONNX Runtime 未提供该平台绑定，与现有产品限制一致');
 } else {
   packagedModule(workerRequire, 'onnxruntime-node');
@@ -116,16 +152,22 @@ if (process.platform === 'darwin' && process.arch === 'x64') {
 
 // 与转写 worker 一致，从物理解包目录加载，不借用主进程的 asar 支持。
 const transcribeRequire = createRequire(join(resources, 'app.asar.unpacked/package.json'));
-packagedModule(transcribeRequire, 'sherpa-onnx-node');
-const sherpa = transcribeRequire('sherpa-onnx-node');
-assert.equal(typeof sherpa.OfflineRecognizer, 'function');
-const sherpaVersion = typeof sherpa.version === 'function' ? sherpa.version() : sherpa.version;
-assert.equal(typeof sherpaVersion, 'string');
-assert.ok(sherpaVersion.length > 0);
 const bindingPlatform = process.platform === 'win32' ? 'win' : process.platform;
 const binding = `sherpa-onnx-${bindingPlatform}-${process.arch}`;
-assert.ok(existsSync(join(resources, 'app.asar.unpacked/node_modules', binding)));
-console.log('PASS sherpa 语音引擎原生绑定加载（不下载模型）');
+if (!hasBundledSherpa) {
+  console.log(
+    'SKIP sherpa 语音引擎：基础包已按清单拆出专用引擎（由 verify-enhancement-engines.mjs 单独验收）',
+  );
+} else {
+  packagedModule(transcribeRequire, 'sherpa-onnx-node');
+  const sherpa = transcribeRequire('sherpa-onnx-node');
+  assert.equal(typeof sherpa.OfflineRecognizer, 'function');
+  const sherpaVersion = typeof sherpa.version === 'function' ? sherpa.version() : sherpa.version;
+  assert.equal(typeof sherpaVersion, 'string');
+  assert.ok(sherpaVersion.length > 0);
+  assert.ok(existsSync(join(resources, 'app.asar.unpacked/node_modules', binding)));
+  console.log('PASS sherpa 语音引擎原生绑定加载（不下载模型）');
+}
 
 if (process.platform === 'darwin') {
   for (const directory of [
@@ -188,12 +230,15 @@ async function probeWorker(name, plan, expected, params) {
     await closed;
   }
 }
-const transcription = await probeWorker('transcribeWorker.mjs', {}, 'final', {
-  wavData: Buffer.alloc(0),
-  sampleRate: 16000,
-});
-assert.equal(transcription.text, '');
-console.log('PASS 转写 worker 实体启动、原生依赖加载及 IPC 往返（不下载模型）');
+assert.ok(existsSync(join(resources, 'out/main/transcribeWorker.mjs')));
+if (hasBundledSherpa) {
+  const transcription = await probeWorker('transcribeWorker.mjs', {}, 'final', {
+    wavData: Buffer.alloc(0),
+    sampleRate: 16000,
+  });
+  assert.equal(transcription.text, '');
+  console.log('PASS 转写 worker 实体启动、原生依赖加载及 IPC 往返（不下载模型）');
+}
 const image = await probeWorker('imageWorker.mjs', {}, undefined, {
   id: 1,
   operation: 'preview',

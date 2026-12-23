@@ -57,19 +57,19 @@ try {
     );
     await page.evaluate(() => window.startupBatchQa.busy(false));
     await page.waitForFunction(() => window.startupBatchQa.requests.length === 2);
-    for (let stage = 2; stage < 5; stage++) {
+    for (let stage = 2; stage < 6; stage++) {
       await page.evaluate((stage) => window.startupBatchQa.complete(stage), stage);
       await page.waitForFunction(
         (count) => window.startupBatchQa.requests.length === count,
         stage + 1,
       );
     }
-    await page.evaluate(() => window.startupBatchQa.complete(5));
+    await page.evaluate(() => window.startupBatchQa.complete(6));
     await page.waitForTimeout(100);
     const requests = await page.evaluate(() => window.startupBatchQa.requests);
     assert.deepEqual(
       requests.map((r) => r.stage),
-      [1, 2, 3, 4, 5],
+      [1, 2, 3, 4, 5, 6],
     );
     if (process.env.WEQ_STARTUP_ARTIFACTS) {
       await mkdir(process.env.WEQ_STARTUP_ARTIFACTS, { recursive: true });

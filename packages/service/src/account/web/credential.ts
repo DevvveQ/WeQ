@@ -198,9 +198,11 @@ export class WebCredentialProvider {
     const pid = this.resolvePid();
     this.trackPid(pid);
     this.trackCapabilityMode();
-    if (this.skeyTask?.pid === pid) await this.skeyTask.task;
+    if (this.skeyPid === pid && this.skey) return this.skey;
+    // 后台预热只是预热：真正需要 skey 时按需单飞拉取，不依赖监视器下一轮重试。
+    await this.primeSkey(pid);
     if (this.skeyPid !== pid || !this.skey)
-      throw new OperationError('全局 skey 尚未在 QQ 在线会话就绪时预取。', 'unavailable');
+      throw new OperationError('全局 skey 暂不可用，请稍后重试。', 'unavailable');
     return this.skey;
   }
 
@@ -339,9 +341,13 @@ export class WebCredentialProvider {
     if (!requireFullCookie) return undefined;
     if (domain !== QZONE_DOMAIN)
       throw new OperationError('该域没有可用的完整 CookieJar。', 'unavailable');
-    if (this.skeyTask?.pid === pid) await this.skeyTask.task;
-    const cookie = this.cookieByDomain.get(domain);
-    if (!cookie) throw new OperationError('QZone 完整 CookieJar 尚未预取。', 'unavailable');
+    let cookie = this.cookieByDomain.get(domain);
+    if (!cookie) {
+      await this.primeSkey(pid).catch(() => undefined);
+      cookie = this.cookieByDomain.get(domain);
+    }
+    if (!cookie)
+      throw new OperationError('QZone 完整 CookieJar 获取失败，请稍后重试。', 'unavailable');
     return cookie;
   }
 

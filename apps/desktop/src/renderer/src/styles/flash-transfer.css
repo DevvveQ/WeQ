@@ -1,11 +1,11 @@
 /* 闪传浏览与统一任务详情，沿用应用主题和背景。 */
 .weq-ft,
-.weq-flash-share {
-  -webkit-app-region: no-drag;
-}
-.weq-ft {
+.weq-ft-history {
   --ft-surface: color-mix(in srgb, var(--weq-bg-surface) 94%, transparent);
   --ft-hover: color-mix(in srgb, var(--weq-fg-primary) 4%, transparent);
+}
+.weq-ft {
+  -webkit-app-region: no-drag;
   display: flex;
   flex-direction: column;
   width: 520px;
@@ -14,7 +14,8 @@
   background: var(--ft-surface);
   color: var(--weq-fg-primary);
 }
-html[data-theme='dark'] .weq-ft {
+html[data-theme='dark'] .weq-ft,
+html[data-theme='dark'] .weq-ft-history {
   --ft-surface: color-mix(in srgb, var(--weq-bg-surface) 97%, transparent);
   --ft-hover: color-mix(in srgb, var(--weq-fg-primary) 7%, transparent);
 }
@@ -66,15 +67,195 @@ html[data-theme='dark'] .weq-ft {
   background: var(--ft-hover);
   color: var(--weq-fg-primary);
 }
-.weq-ft button:disabled {
+.weq-ft button:disabled,
+.weq-ft-history button:disabled {
   opacity: 0.45;
   cursor: default;
 }
 .weq-ft button:focus-visible,
+.weq-ft-history button:focus-visible,
 .weq-ft-card:focus-visible,
 .weq-ft input:focus-visible {
   outline: 2px solid var(--weq-accent-effective);
   outline-offset: 2px;
+}
+.weq-ft-btn.is-active {
+  background: var(--ft-hover);
+  color: var(--weq-accent-ink);
+}
+.weq-ft-history {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  background: var(--ft-surface);
+  color: var(--weq-fg-primary);
+}
+.weq-ft-history-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  padding: 12px 12px 10px 16px;
+  border-bottom: 1px solid var(--weq-border-subtle);
+}
+.weq-ft-history-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+}
+.weq-ft-history-title {
+  flex: 0 0 auto;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--weq-fg-primary);
+  white-space: nowrap;
+}
+.weq-ft-history-subtitle {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--weq-fg-muted);
+}
+.weq-ft-history-count {
+  flex: 0 0 auto;
+  color: var(--weq-fg-muted);
+  font-size: 11px;
+}
+.weq-ft-history-refresh {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  flex: 0 0 auto;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--weq-fg-secondary);
+  cursor: pointer;
+}
+.weq-ft-history-refresh:hover:not(:disabled) {
+  background: var(--ft-hover);
+  color: var(--weq-fg-primary);
+}
+.weq-ft-history-list {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  padding: 8px;
+}
+.weq-ft-history-state {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 160px;
+  padding: 12px;
+  font-size: 12px;
+  color: var(--weq-fg-secondary);
+  text-align: center;
+}
+.weq-ft-history-state.is-error {
+  color: var(--weq-danger);
+}
+.weq-ft-history-state p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.weq-ft-change-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 7px 8px;
+  border-radius: 6px;
+  min-width: 0;
+}
+.weq-ft-change-item:hover {
+  background: var(--ft-hover);
+}
+.weq-ft-change-kind {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  flex: 0 0 auto;
+  border-radius: 7px;
+  background: var(--ft-hover);
+  color: var(--weq-fg-secondary);
+}
+.weq-ft-change-kind.is-add,
+.weq-ft-change-kind.is-create {
+  color: var(--weq-ok, #22c55e);
+  background: color-mix(in srgb, var(--weq-ok, #22c55e) 14%, transparent);
+}
+.weq-ft-change-kind.is-delete {
+  color: var(--weq-danger);
+  background: color-mix(in srgb, var(--weq-danger) 13%, transparent);
+}
+.weq-ft-change-kind.is-manage {
+  color: var(--weq-accent-ink);
+  background: color-mix(in srgb, var(--weq-accent-effective) 12%, transparent);
+}
+.weq-ft-change-avatar {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  flex: 0 0 auto;
+  border: 1px solid var(--weq-border-subtle);
+  border-radius: 50%;
+  overflow: hidden;
+  background: var(--ft-hover);
+  color: var(--weq-fg-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+}
+.weq-ft-change-avatar img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.weq-ft-change-main {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 1;
+  min-width: 0;
+}
+.weq-ft-change-desc {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--weq-fg-primary);
+  overflow-wrap: anywhere;
+}
+.weq-ft-change-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--weq-fg-muted);
+}
+.weq-ft-change-actor {
+  color: var(--weq-fg-secondary);
+  font-weight: 500;
 }
 .weq-ft-crumbs {
   display: flex;
@@ -206,6 +387,60 @@ html[data-theme='dark'] .weq-ft {
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+.weq-ft-batch-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.weq-ft-batch-group + .weq-ft-batch-group {
+  margin-top: 10px;
+}
+.weq-ft-batch-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 4px 8px 6px;
+  font-size: 12px;
+  color: var(--weq-fg-secondary);
+  min-width: 0;
+}
+.weq-ft-batch-sep {
+  color: var(--weq-fg-muted);
+}
+.weq-ft-batch-uploader {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.weq-ft-batch-avatar {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  flex: 0 0 auto;
+  border: 1px solid var(--weq-border-subtle);
+  border-radius: 50%;
+  overflow: hidden;
+  background: var(--ft-hover);
+  color: var(--weq-fg-secondary);
+  font-size: 10px;
+  line-height: 1;
+}
+.weq-ft-batch-avatar img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.weq-ft-batch-uploader-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .weq-ft-card {
   display: flex;

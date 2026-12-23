@@ -215,6 +215,80 @@ async function stageLegacyChunk(
     base64: btoa(binary),
   });
 }
+
+const STAGED_SEND_MEDIA_KINDS = new Set(['image', 'video', 'bubbleVideo', 'flashPhoto']);
+
+function safeUploadName(raw: string, kind: string): string {
+  const fallback = kind === 'video' || kind === 'bubbleVideo' ? 'video.mp4' : 'image.png';
+  const cleaned = Array.from(raw.replaceAll(/[\\/:]/g, '_'), (char) =>
+    char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127 ? '' : char,
+  )
+    .join('')
+    .trim();
+  if (!cleaned || cleaned === '.' || cleaned === '..') return fallback;
+  if (cleaned.length <= 255) return cleaned;
+  const dot = cleaned.lastIndexOf('.');
+  const ext = dot > 0 && cleaned.length - dot <= 16 ? cleaned.slice(dot) : '';
+  return `${cleaned.slice(0, 255 - ext.length)}${ext}`;
+}
+
+function fileToStage(element: Record<string, unknown>): File | null {
+  const kind = String(element.kind ?? '');
+  if (!IS_WEB || !STAGED_SEND_MEDIA_KINDS.has(kind)) return null;
+  const source = element.source;
+  if (source instanceof File) {
+    const safe = safeUploadName(source.name || String(element.fileName ?? ''), kind);
+    return source.name === safe
+      ? source
+      : new File([source], safe, { type: source.type, lastModified: source.lastModified });
+  }
+  if (source instanceof Uint8Array && source.byteLength > BROWSER_FILE_CHUNK_BYTES) {
+    const safe = safeUploadName(String(element.fileName ?? ''), kind);
+    return new File([new Uint8Array(source)], safe);
+  }
+  return null;
+}
+
+/** Web/Remote 将发送元素中的文件或超过 1 MiB 的媒体字节改为二进制分段暂存路径，并在调用结束后回收。 */
+export async function withStagedSendElements<T>(
+  elements: readonly unknown[],
+  binding: FileBinding | undefined,
+  options: {
+    signal?: AbortSignal;
+    onProgress?: (received: number, total: number) => void;
+  },
+  run: (elements: unknown[]) => Promise<T>,
+): Promise<T> {
+  const targets = elements.map((raw) =>
+    raw && typeof raw === 'object' ? fileToStage(raw as Record<string, unknown>) : null,
+  );
+  if (!targets.some(Boolean)) return run([...elements]);
+  if (!binding?.expectedAccountUin || !binding.expectedAccountConfigId)
+    throw new Error('账号来源未就绪，请重新打开会话');
+  const totalBytes = targets.reduce((sum, file) => sum + (file?.size ?? 0), 0);
+  const stagedIds: string[] = [];
+  const next = [...elements];
+  let completedBytes = 0;
+  try {
+    for (let i = 0; i < targets.length; i++) {
+      const file = targets[i];
+      if (!file) continue;
+      options.signal?.throwIfAborted();
+      const staged = await stageAccountFile(file, binding, options.signal, (received) =>
+        options.onProgress?.(completedBytes + received, totalBytes),
+      );
+      stagedIds.push(staged.uploadId);
+      completedBytes += file.size;
+      next[i] = { ...(next[i] as Record<string, unknown>), source: staged.path };
+    }
+    return await run(next);
+  } finally {
+    for (const uploadId of stagedIds) {
+      void client.account.pickedFileDiscard.mutate({ ...binding, uploadId }).catch(() => {});
+    }
+  }
+}
+
 import {
   forgetUpload,
   readUploadReceipt,

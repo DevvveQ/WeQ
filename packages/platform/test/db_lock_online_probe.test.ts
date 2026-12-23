@@ -21,7 +21,7 @@ it('Windows 和 Linux 的轮询区分确认无人持库与探测失败', async (
           createLinuxPlatform(
             native,
             () => root,
-            () => uid,
+            (u) => (u === uin ? uid : null),
           ),
       ],
     ] as const) {
@@ -43,6 +43,9 @@ it('Windows 和 Linux 的轮询区分确认无人持库与探测失败', async (
       await expect(instance.resolveQqPidAsync!(uin)).rejects.toThrow('probe threw');
       expect(instance.resolveQqPid(uin)).toBeNull();
       expect(probe).toHaveBeenCalledWith(path);
+      // 宿主机上不存在该账号的 QQ 数据库时视为确认离线，不抛探测故障告警。
+      await expect(instance.resolveQqPidAsync!('999999999')).resolves.toBeNull();
+      expect(instance.resolveQqPid('999999999')).toBeNull();
     }
   } finally {
     rmSync(root, { recursive: true, force: true });

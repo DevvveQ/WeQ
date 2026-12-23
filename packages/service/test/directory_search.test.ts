@@ -533,4 +533,187 @@ describe('联系人和群聊的对象搜索', () => {
     });
     expect(f.members).not.toHaveBeenCalled();
   });
+
+  it('同匹配度联系人按亲密度（负反馈/非好友归零）、好友关系、最近消息时间与 UID 回退排序', async () => {
+    const f = fixture();
+    resolveMock(f.buddies, [
+      { uid: 'u_f_hi', uin: 10001n },
+      { uid: 'u_f_lo', uin: 10002n },
+      { uid: 'u_f_zero_new', uin: 10003n },
+      { uid: 'u_f_zero_old', uin: 10004n },
+      { uid: 'u_f_hidden_hi', uin: 10005n },
+      { uid: 'u_f_deleted_hi', uin: 10006n },
+      { uid: 'u_f_no_conv_hi', uin: 10007n },
+      { uid: 'u_f_card_hi', uin: 10008n },
+    ]);
+    resolveMock(f.cached, [
+      { uid: 'u_f_hi', uin: '10001', nick: '小明', remark: '', isFriend: true, intimacyScore: 500 },
+      { uid: 'u_f_lo', uin: '10002', nick: '小明', remark: '', isFriend: true, intimacyScore: 100 },
+      {
+        uid: 'u_f_zero_new',
+        uin: '10003',
+        nick: '小明',
+        remark: '',
+        isFriend: true,
+        intimacyScore: 0,
+      },
+      {
+        uid: 'u_f_zero_old',
+        uin: '10004',
+        nick: '小明',
+        remark: '',
+        isFriend: true,
+        intimacyScore: 0,
+      },
+      {
+        uid: 'u_f_hidden_hi',
+        uin: '10005',
+        nick: '小明',
+        remark: '',
+        isFriend: true,
+        intimacyScore: 999,
+      },
+      {
+        uid: 'u_f_deleted_hi',
+        uin: '10006',
+        nick: '小明',
+        remark: '',
+        isFriend: true,
+        intimacyScore: 999,
+      },
+      {
+        uid: 'u_f_no_conv_hi',
+        uin: '10007',
+        nick: '小明',
+        remark: '',
+        isFriend: true,
+        intimacyScore: 999,
+      },
+      {
+        uid: 'u_stranger_stale_hi',
+        uin: '10009',
+        nick: '小明',
+        remark: '',
+        isFriend: false,
+        intimacyScore: 9999,
+      },
+      {
+        uid: 'u_stranger_old',
+        uin: '10010',
+        nick: '小明',
+        remark: '',
+        isFriend: false,
+        intimacyScore: 0,
+      },
+    ]);
+    resolveMock(f.members, {
+      items: [
+        {
+          groupCode: '20001',
+          uid: 'u_f_card_hi',
+          uin: '10008',
+          nick: '无关昵称',
+          card: '小明',
+        },
+      ],
+      total: 1,
+    });
+    resolveMock(f.profiles, [
+      {
+        uid: 'u_f_card_hi',
+        uin: 10008n,
+        nick: '小明',
+        remark: '',
+        avatarUrl: '',
+        intimacyScore: 800,
+      },
+    ]);
+    resolveMock(f.recent, [
+      {
+        targetUid: 'u_f_hi',
+        targetUin: '10001',
+        chatType: 1,
+        name: '小明',
+        remark: '',
+        groupNick: '',
+        sendTime: 10n,
+      },
+      {
+        targetUid: 'u_f_lo',
+        targetUin: '10002',
+        chatType: 1,
+        name: '小明',
+        remark: '',
+        groupNick: '',
+        sendTime: 20n,
+      },
+      {
+        targetUid: 'u_f_zero_new',
+        targetUin: '10003',
+        chatType: 1,
+        name: '小明',
+        remark: '',
+        groupNick: '',
+        sendTime: 300n,
+      },
+      {
+        targetUid: 'u_f_zero_old',
+        targetUin: '10004',
+        chatType: 1,
+        name: '小明',
+        remark: '',
+        groupNick: '',
+        sendTime: 100n,
+      },
+      {
+        targetUid: 'u_stranger_stale_hi',
+        targetUin: '10009',
+        chatType: 1,
+        name: '小明',
+        remark: '',
+        groupNick: '',
+        sendTime: 500n,
+      },
+      {
+        targetUid: 'u_stranger_old',
+        targetUin: '10010',
+        chatType: 1,
+        name: '小明',
+        remark: '',
+        groupNick: '',
+        sendTime: 50n,
+      },
+    ]);
+    resolveMock(f.hidden, [
+      { targetUid: 'u_f_hidden_hi', targetUin: '10005', chatType: 'KCHATTYPEC2C' },
+    ]);
+    resolveMock(f.deleted, [{ targetUid: 'u_f_deleted_hi', chatType: 1 }]);
+    resolveMock(f.current, [
+      { targetUid: 'u_f_hidden_hi', notifyLevel: 1, sendTime: 400n },
+      { targetUid: 'u_f_card_hi', notifyLevel: 1, sendTime: 15n },
+    ]);
+    const hits = await searchContacts(f.session, '小明');
+    expect(hits.map((hit) => hit.uid)).toEqual([
+      'u_f_card_hi', // 仅群名片命中，但补查到活跃会话 → 800
+      'u_f_hi', // 500
+      'u_f_lo', // 100
+      'u_f_hidden_hi', // 隐藏 → 亲密度归零，但好友身份仍在，recent sendTime=400 最高
+      'u_f_zero_new', // 0, sendTime=300
+      'u_f_zero_old', // 0, sendTime=100
+      'u_f_deleted_hi', // 已删除 → 亲密度归零，无活跃会话 sendTime=0
+      'u_f_no_conv_hi', // 无会话 → 亲密度归零，sendTime=0，按 UID 排在 deleted 后
+      'u_stranger_stale_hi', // 非好友旧亲密度归零，sendTime=500 排在非好友前列
+      'u_stranger_old', // 非好友，sendTime=50
+    ]);
+    expect(hits[0]).not.toHaveProperty('intimacyScore');
+    expect(hits[0]).not.toHaveProperty('lastMsgTime');
+    expect(f.current).toHaveBeenCalledWith(
+      expect.arrayContaining(['u_f_card_hi', 'u_f_hidden_hi', 'u_f_deleted_hi', 'u_f_no_conv_hi']),
+    );
+    expect(
+      (await f.service.quickSearch('小明', 3, ['contact'], 'all', ['qq'])).contacts.map(
+        (hit) => hit.uid,
+      ),
+    ).toEqual(['u_f_card_hi', 'u_f_hi', 'u_f_lo']);
+  });
 });

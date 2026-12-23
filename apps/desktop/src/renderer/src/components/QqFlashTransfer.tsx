@@ -12,7 +12,7 @@
  * regardless of how deeply they're nested.
  *
  * 点击卡片不再换 sharelink 开 webview，而是直接打开文件浏览弹窗
- * （FlashTransferViewer，匿名 HTTP2RPC 拉列表）。「分享」按钮在浏览弹窗里。
+ * （FlashTransferViewer，匿名 HTTP2RPC 拉列表）。浏览弹窗的「分享」按钮复制分享链接。
  *
  * 另一条降级路径见 {@link QqFlashTransferLink}：Linux / 鸿蒙端收到的闪传没有卡片
  * 元素、没有 filesetId，只有一条带分享短码的纯文本，不走浏览弹窗。
@@ -21,7 +21,7 @@
 import { useMemo, useState, type ReactElement } from 'react';
 import { mediaUrl } from '../lib/resourceUrl';
 import { cachedAvatarUrl } from '../lib/avatarCache';
-import { FlashShareDialog } from './FlashShareDialog';
+import { copyTextToClipboard } from '../im-template/template/clipboard';
 import { FlashTransferViewer } from './FlashTransferViewer';
 import { useToast } from './Toast.shared';
 import { formatBytes } from '../lib/format';
@@ -203,34 +203,32 @@ export function QqFlashTransfer({
  * 卡片元素、`flashTransferInfo`、filesetId 全都没有，只剩 `qfile.qq.com/q/<code>`。
  *
  * 这里**不去反查 filesetId**（那只能去抠分享页的 SSR，等于把对方的网页当接口用，太脆），
- * 而是用短码本来就自带的东西 —— 它是个**公开分享链接**。点卡片直接把这一页嵌进
- * {@link FlashShareDialog}（页面上就能浏览 / 下载），所以这条路径零额外请求、不需要
- * filesetId，也不会因为 qfile 改版而悄悄失效。
+ * 而是用短码本来就自带的东西 —— 它是个**公开分享链接**。点卡片直接复制分享链接，
+ * 所以这条路径零额外请求、不需要 filesetId，也不会因为 qfile 改版而悄悄失效。
  *
  * 对账另说：短码在 MainView 里当乐观卡片的签名用（见 lib/flashShare）。
  */
 export function QqFlashTransferLink({ code }: { code: string }): ReactElement {
-  const [shareOpen, setShareOpen] = useState(false);
+  const pushToast = useToast((s) => s.push);
+  async function copyShareUrl(): Promise<void> {
+    const url = `https://qfile.qq.com/q/${encodeURIComponent(code)}`;
+    if (await copyTextToClipboard(url)) {
+      pushToast({ tone: 'success', message: '已复制分享链接', detail: url });
+    } else {
+      pushToast({ tone: 'error', message: '复制分享链接失败', detail: url });
+    }
+  }
   return (
-    <>
-      <FlashCardView
-        title="闪传文件"
-        desc="QQ闪传分享 · 点击打开查看"
-        cover=""
-        fallbackCover={[]}
-        tailIcon=""
-        tailText="QQ闪传"
-        id={code}
-        onOpen={() => setShareOpen(true)}
-      />
-      {shareOpen ? (
-        <FlashShareDialog
-          title="QQ闪传"
-          url={`https://qfile.qq.com/q/${encodeURIComponent(code)}`}
-          onClose={() => setShareOpen(false)}
-        />
-      ) : null}
-    </>
+    <FlashCardView
+      title="闪传文件"
+      desc="QQ闪传分享 · 点击复制链接"
+      cover=""
+      fallbackCover={[]}
+      tailIcon=""
+      tailText="QQ闪传"
+      id={code}
+      onOpen={() => void copyShareUrl()}
+    />
   );
 }
 export type { FlashTransferView } from './QqFlashTransfer.shared';

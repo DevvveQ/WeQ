@@ -2,6 +2,7 @@ import { act, createElement as h } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { GroupFileMessageResults } from '../src/renderer/src/components/GroupFileMessageResults';
+import { mockAutoPageObserver } from './helpers/intersection_observer';
 const rpc = vi.hoisted(() => ({ query: vi.fn() }));
 vi.mock('../src/renderer/src/trpc/client', () => ({
   client: { account: { findGroupFileMessages: { query: rpc.query } } },
@@ -25,6 +26,7 @@ let root: Root;
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.clearAllMocks();
+  rpc.query.mockReset();
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
@@ -51,14 +53,13 @@ it('仅挂载定位结果时查询，唯一命中携带精确消息 ID 跳转', 
   expect(props.onJump).toHaveBeenCalledWith('12', '90012');
 });
 it('多条命中不自动跳转，保留分页结果并允许逐条选择', async () => {
+  const io = mockAutoPageObserver();
   const before = { msgId: '90011', msgSeq: '11', sendTime: '1794380000' };
   rpc.query.mockResolvedValueOnce({ messages: [row('12'), row('11')], nextBefore: before });
   await render();
   expect(props.onJump).not.toHaveBeenCalled();
   rpc.query.mockResolvedValueOnce({ messages: [row('10')], nextBefore: null });
-  await act(async () =>
-    [...host.querySelectorAll('button')].find((b) => b.textContent === '查找更早记录')!.click(),
-  );
+  await io.triggerAll();
   expect(rpc.query.mock.calls.at(-1)?.[0].before).toEqual(before);
   const hits = host.querySelectorAll<HTMLButtonElement>('li button');
   expect(hits.length).toBe(3);

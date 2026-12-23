@@ -14,6 +14,7 @@ import { monthsPage } from './months/compute';
 import { matePage } from './mate/compute';
 import { endPage } from './end/compute';
 import { qzonePage } from './qzone/compute';
+import { devicesPage } from './devices/compute';
 
 /** The only service-side registration point for official report pages. */
 export const reportPages: ReadonlyArray<ReportPageDefinition> = [
@@ -31,6 +32,7 @@ export const reportPages: ReadonlyArray<ReportPageDefinition> = [
   dressPage,
   voicePage,
   qzonePage,
+  devicesPage,
   endPage,
 ];
 
@@ -53,5 +55,6 @@ export {
   monthsPage,
   matePage,
   qzonePage,
+  devicesPage,
   endPage,
 };

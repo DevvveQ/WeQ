@@ -16,9 +16,14 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { OverlayLayer } from '@renderer/components/OverlayLayer';
+import { WindowSurface } from '@renderer/components/WindowSurface';
 import {
   useOverlayLayer,
+  useOverlayLayerScope,
   useToastLayer,
+  overlayScopeForElement,
+  captureOverlayScopeChain,
+  resolveOverlayParent,
   OVERLAY_BASE_LAYER,
   OVERLAY_TOAST_LAYER,
 } from '@renderer/lib/overlayStack';
@@ -302,5 +307,273 @@ describe('浮层外壳 OverlayLayer', () => {
     roots.push(root);
     hosts.push(host);
     expect(document.querySelector('body > .weq-overlay-layer')).toBeNull();
+  });
+
+  it('根部宿主通过触发元素反查父窗身份，父窗置前时仍保持在父窗之上', () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    let anchor: HTMLButtonElement | null = null;
+    let windowLayer = () => 0;
+    let popoverLayer = () => 0;
+
+    function App({ showPopover }: { showPopover: boolean }) {
+      return createElement(
+        'div',
+        null,
+        createElement(
+          WindowSurface,
+          { mode: 'floating', title: '预览会话', onClose: () => {} },
+          createElement(
+            'button',
+            {
+              type: 'button',
+              ref: (node: HTMLButtonElement | null) => {
+                anchor = node;
+              },
+            },
+            '商城表情',
+          ),
+        ),
+        showPopover
+          ? createElement(
+              OverlayLayer,
+              {
+                presentation: 'popover',
+                className: 'root-mface-probe',
+                parentScope: overlayScopeForElement(anchor),
+                anchor,
+                onClose: () => {},
+              },
+              createElement('div', null, '表情浮层'),
+            )
+          : null,
+      );
+    }
+
+    act(() => {
+      root.render(createElement(App, { showPopover: false }));
+    });
+    const winEl = document.querySelector('body > .weq-window-layer') as HTMLElement;
+    expect(winEl).toBeTruthy();
+    expect(anchor).toBeTruthy();
+    windowLayer = () => Number(winEl.style.zIndex);
+
+    act(() => {
+      root.render(createElement(App, { showPopover: true }));
+    });
+    const popEl = document.querySelector(
+      'body > .weq-overlay-layer.root-mface-probe',
+    ) as HTMLElement;
+    expect(popEl).toBeTruthy();
+    popoverLayer = () => Number(popEl.style.zIndex);
+    expect(popoverLayer()).toBeGreaterThan(windowLayer());
+
+    // 模拟在浮窗内再次点击同一锚点或焦点回到浮窗触发置前。
+    act(() => {
+      anchor!.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true }));
+    });
+    expect(popoverLayer()).toBeGreaterThan(windowLayer());
+
+    roots.push(root);
+    hosts.push(host);
+  });
+
+  it('中间菜单关闭后，祖先链仍可解析到仍在场的父窗', () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    let menuBtn: HTMLButtonElement | null = null;
+
+    function Parent({ showMenu }: { showMenu: boolean }) {
+      const parentRef = (node: HTMLDivElement | null) => {
+        if (node) parentNode = node;
+      };
+      return createElement(
+        OverlayLayer,
+        { className: 'chain-parent', onClose: () => {} },
+        createElement(
+          'div',
+          { ref: parentRef },
+          showMenu
+            ? createElement(
+                OverlayLayer,
+                { layerKind: 'menu', className: 'chain-menu', onClose: () => {} },
+                createElement(
+                  'button',
+                  {
+                    type: 'button',
+                    ref: (node: HTMLButtonElement | null) => {
+                      menuBtn = node;
+                    },
+                  },
+                  '识别二维码',
+                ),
+              )
+            : null,
+        ),
+      );
+    }
+    let parentNode: HTMLDivElement | null = null;
+
+    act(() => {
+      root.render(createElement(Parent, { showMenu: true }));
+    });
+    expect(parentNode).toBeTruthy();
+    expect(menuBtn).toBeTruthy();
+    const chain = captureOverlayScopeChain(menuBtn);
+    expect(chain).toHaveLength(2);
+    expect(resolveOverlayParent(chain, document)).toBe(chain![0]);
+
+    act(() => {
+      root.render(createElement(Parent, { showMenu: false }));
+    });
+    expect(resolveOverlayParent(chain, document)).toBe(chain![1]);
+
+    roots.push(root);
+    hosts.push(host);
+  });
+
+  it('已在顶层的浮层改挂新父窗时更新归属，不随旧父窗抬升', () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    const refs: Record<string, HTMLDivElement | null> = { a: null, b: null };
+
+    function TestHost({
+      parentKey,
+      revA,
+      revB,
+    }: {
+      parentKey: 'a' | 'b';
+      revA: number;
+      revB: number;
+    }) {
+      const a = useOverlayLayerScope(true, { revision: revA, elementRef: { current: refs.a } });
+      const b = useOverlayLayerScope(true, { revision: revB, elementRef: { current: refs.b } });
+      const childParent = parentKey === 'a' ? a.scope : b.scope;
+      const c = useOverlayLayerScope(true, { parent: childParent });
+      return createElement(
+        'div',
+        null,
+        createElement('div', {
+          'data-a': a.layer ?? 0,
+          ref: (n: HTMLDivElement | null) => (refs.a = n),
+        }),
+        createElement('div', {
+          'data-b': b.layer ?? 0,
+          ref: (n: HTMLDivElement | null) => (refs.b = n),
+        }),
+        createElement('div', { 'data-c': c.layer ?? 0 }),
+      );
+    }
+
+    const read = (attr: string) => Number(host.querySelector(`[${attr}]`)?.getAttribute(attr));
+
+    act(() => {
+      root.render(createElement(TestHost, { parentKey: 'a', revA: 0, revB: 0 }));
+    });
+    expect(read('data-c')).toBeGreaterThan(read('data-a'));
+    expect(read('data-c')).toBeGreaterThan(read('data-b'));
+
+    // c 已在顶层，改挂到 b；顺序未变也应更新 parent。
+    act(() => {
+      root.render(createElement(TestHost, { parentKey: 'b', revA: 0, revB: 0 }));
+    });
+    // 抬升旧父窗 a 时，c 不再跟随 a 上移。
+    act(() => {
+      root.render(createElement(TestHost, { parentKey: 'b', revA: 1, revB: 0 }));
+    });
+    expect(read('data-a')).toBeGreaterThan(read('data-c'));
+    // 抬升新父窗 b 时，c 跟随 b 保持在其之上。
+    act(() => {
+      root.render(createElement(TestHost, { parentKey: 'b', revA: 1, revB: 1 }));
+    });
+    expect(read('data-c')).toBeGreaterThan(read('data-b'));
+
+    roots.push(root);
+    hosts.push(host);
+  });
+
+  it('同帧关闭菜单并打开根部宿主时，宿主自动接回仍在场的父浮窗', () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    let menuBtn: HTMLButtonElement | null = null;
+    let anchor: HTMLButtonElement | null = null;
+
+    function App({ showMenu, chain }: { showMenu: boolean; chain?: readonly symbol[] }) {
+      return createElement(
+        'div',
+        null,
+        createElement(
+          WindowSurface,
+          { mode: 'floating', title: '预览会话', onClose: () => {} },
+          createElement(
+            'button',
+            {
+              type: 'button',
+              ref: (node: HTMLButtonElement | null) => {
+                anchor = node;
+              },
+            },
+            '浮窗内按钮',
+          ),
+          showMenu
+            ? createElement(
+                OverlayLayer,
+                { layerKind: 'menu', className: 'same-tick-menu', onClose: () => {} },
+                createElement(
+                  'button',
+                  {
+                    type: 'button',
+                    ref: (node: HTMLButtonElement | null) => {
+                      menuBtn = node;
+                    },
+                  },
+                  '识别二维码',
+                ),
+              )
+            : null,
+        ),
+        chain
+          ? createElement(
+              OverlayLayer,
+              {
+                presentation: 'popover',
+                className: 'same-tick-host',
+                parentScopeChain: chain,
+                onClose: () => {},
+              },
+              createElement('div', null, '二维码结果'),
+            )
+          : null,
+      );
+    }
+
+    act(() => {
+      root.render(createElement(App, { showMenu: true }));
+    });
+    const chain = captureOverlayScopeChain(menuBtn);
+    expect(chain).toHaveLength(2);
+
+    // 模拟菜单 onClick：同一批渲染中先关菜单、再挂根部宿主。
+    act(() => {
+      root.render(createElement(App, { showMenu: false, chain }));
+    });
+    const winEl = document.querySelector('body > .weq-window-layer') as HTMLElement;
+    const hostEl = document.querySelector(
+      'body > .weq-overlay-layer.same-tick-host',
+    ) as HTMLElement;
+    expect(Number(hostEl.style.zIndex)).toBeGreaterThan(Number(winEl.style.zIndex));
+
+    // 随后置前原浮窗，根部宿主应已接回该浮窗分支并继续位于其上。
+    act(() => {
+      anchor!.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true }));
+    });
+    expect(Number(hostEl.style.zIndex)).toBeGreaterThan(Number(winEl.style.zIndex));
+
+    roots.push(root);
+    hosts.push(host);
   });
 });

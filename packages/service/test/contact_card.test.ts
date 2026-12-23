@@ -26,12 +26,19 @@ describe('联系人名片偏好', () => {
     expect(saved.order[0]).toBe('energy');
   });
   it('同一份全局配置进入现有备份且可恢复', () => {
-    const contactCard = normalizeContactCard({
-      visible: { energy: true, senderNameHistory: false, category: false },
+    const legacy = {
+      visible: { energy: true, senderNameHistory: true, category: false },
       order: ['qid', ...CONTACT_IDENTITY_BODY_FIELDS.filter((key) => key !== 'qid'), 'energy'],
       groupOrder: ['senderNameHistory', ...DEFAULT_CONTACT_CARD.groupOrder],
-    });
+    };
+    expect(() => validateWeqAppSettings({ contactCard: legacy })).not.toThrow();
+    expect(() => validateWeqAppSettings({ contactCard: { groupOrder: ['unknown'] } })).toThrow();
+    const contactCard = normalizeContactCard(legacy);
     expect(contactCard.order.filter(isContactIdentityBodyField)[0]).toBe('qid');
+    expect(contactCard.visible.senderNameHistory).toBe(true);
+    expect(contactCard.visible.clientHistory).toBe(false);
+    expect(contactCard.groupOrder).not.toContain('senderNameHistory');
+    expect(contactCard.order.slice(-2)).toEqual(['senderNameHistory', 'clientHistory']);
     const snapshot = snapshotWeqSettings({ ...DEFAULT_APP_SETTINGS, contactCard });
     expect(() => validateWeqAppSettings(snapshot)).not.toThrow();
     expect(snapshot.contactCard).toEqual(contactCard);
@@ -65,10 +72,16 @@ describe('联系人名片偏好', () => {
       'lastSpeakAt',
       'muteUntil',
       'senderNameHistory',
+      'clientHistory',
       'signatureUpdated',
       'occupation',
       'zodiac',
       'bloodType',
+      'relationshipStatus',
+      'companyRegion',
+      'companyAddress',
+      'qzoneName',
+      'qzoneDescription',
       'energy',
       'sports',
       'friendClue',
@@ -80,6 +93,17 @@ describe('联系人名片偏好', () => {
       'uid',
       'remark',
       'signature',
+    ]);
+    expect(
+      value.order.slice(value.order.indexOf('birthday'), value.order.indexOf('occupation')),
+    ).toEqual([
+      'birthday',
+      'constellation',
+      'zodiac',
+      'bloodType',
+      'relationshipStatus',
+      'region',
+      'school',
     ]);
     expect(value.groupOrder.slice(0, 4)).toEqual([
       'leftGroup',
@@ -105,6 +129,7 @@ describe('联系人名片偏好', () => {
       groupOrder: ['joinedAt'],
     });
     expect(value.order.slice(0, 2)).toEqual(['energy', 'company']);
+    expect(value.order.slice(2, 4)).toEqual(['companyRegion', 'companyAddress']);
     expect(value.order).toHaveLength(DEFAULT_CONTACT_CARD.order.length);
     expect(value.order.filter(isContactIdentityBodyField)).toEqual(CONTACT_IDENTITY_BODY_FIELDS);
     expect(value.visible.energy).toBe(true);
@@ -121,7 +146,6 @@ describe('联系人名片偏好', () => {
       'groupLevel',
       'lastSpeakAt',
       'muteUntil',
-      'senderNameHistory',
     ]);
     expect(value.visible.senderNameHistory).toBe(true);
   });

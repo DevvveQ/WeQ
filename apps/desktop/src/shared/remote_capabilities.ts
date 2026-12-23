@@ -1,26 +1,118 @@
-/** Remote 的产品能力与屏幕布局无关；正常业务数据和导出暂存不属于电脑文件管理。 */
-const computerProcedures = new Set([
+/**
+ * 客户端能力与防失联规则单源。
+ *
+ * 原则：完全信任已认证各端；仅在以下三类边界拦截：
+ * 1. 防失联与原地数据库修复/覆盖恢复（Web 与 Remote 均仅限桌面端）；
+ * 2. 宿主机物理能力与目录/系统环境（Remote 不可操作本机弹窗、路径或系统设置）；
+ * 3. Remote 设备账号控制（禁止 Remote 给自己修改授权范围或绕过账号隔离）。
+ */
+const lockoutAndRepairProcedures = new Set([
+  'update.install',
+  'remote.setWebEnabled',
+  'remote.setWebAutoStart',
+  'remote.webToken',
+  'remote.status',
+  'remote.setEnabled',
+  'remote.setMode',
+  'remote.setTailscaleEnabled',
+  'remote.changeNetwork',
+  'remote.refreshNetwork',
+  'remote.openLogin',
+  'remote.invite',
+  'remote.decide',
+  'remote.revoke',
+  'remote.decideAccountAccess',
+  'remote.setAccountConfigIds',
+  'remote.accounts',
+  'remote.pairingAccounts',
+  'bootstrap.launchQq',
+  'bootstrap.restartQq',
+  'bootstrap.backupRestart',
+  'dbRepair.resumeReport',
+  'dbRepair.scanAccount',
+  'dbRepair.appendScan',
+  'dbRepair.repairSelected',
+  'dbRepair.repairStorage',
+  'dbRepair.stopMaintenance',
+  'dbRepair.prepareEndMaintenance',
+  'dbRepair.endMaintenance',
+  'dbRepair.deleteReport',
+  'dbRepair.setRepairBackupMode',
+  'dbRepair.setCheckupConcurrency',
+  'dbRepair.resetCacheLocation',
+  'dbRepair.backup',
+  'dbRepair.restore',
+  'dbRepair.deleteBackup',
+  'dbRepair.deleteRecord',
+  'account.dbExplorer.updateCell',
+  'account.dbExplorer.insertRow',
+  'account.dbExplorer.deleteRow',
+]);
+
+/** 需要宿主机原生弹窗、访达定位或本机系统环境的能力。 */
+const hostPhysicalProcedures = new Set([
   'bootstrap.pickTencentFilesRoot',
   'bootstrap.pickMsgDb',
   'bootstrap.pickStaticDbDir',
+  'bootstrap.pickCacheDir',
+  'bootstrap.pickCallRecordingDir',
+  'bootstrap.pickDefaultExportDir',
+  'bootstrap.pickExportSaveDirectory',
+  'bootstrap.pickExternalChatpicDir',
+  'bootstrap.revealStorageItem',
+  'bootstrap.backupPick',
+  'bootstrap.backupOpenDirectory',
+  'bootstrap.backupRevealExport',
+  'bootstrap.setAutostart',
+  'bootstrap.setShowWindowOnAutostart',
+  'bootstrap.setWindowCloseBehavior',
+  'bootstrap.setWindowsStyleControls',
+  'bootstrap.openQqDataAccessSettings',
+  'bootstrap.qqDebugCopyAction',
+  'bootstrap.qqDebugCopyPermission',
+  'account.pickDecryptOutputDir',
+  'account.pickQzoneAlbumExportDir',
+  'account.pickGroupAlbumExportDir',
+  'account.pickGroupFileExportDir',
+  'account.pickExportBaselineDirectory',
+  'dbRepair.pickCacheLocation',
+  'dbRepair.exportMaintenanceReport',
+  'dbRepair.exportLegacyReport',
+  'dbRepair.revealReport',
+  'dbRepair.revealBackup',
+  'wonderfulTools.pickDatabase',
+  'help.openFolder',
+  'performanceMonitor.openFolder',
+  'exportViewer.revealMedia',
+]);
+
+/** Remote 端额外限制的电脑目录管理与本机文件清理操作（正常业务数据和导出暂存不受影响）。 */
+const remoteHostDirectoryProcedures = new Set([
   'bootstrap.scanStaticDirs',
   'bootstrap.scanStaticDirsProgress',
   'bootstrap.testStaticDir',
-  'bootstrap.pickCacheDir',
   'bootstrap.clearCacheDir',
   'bootstrap.clearStorageData',
   'bootstrap.clearWeqCache',
   'bootstrap.setLogRetentionDays',
-  'help.clearLogHistory',
-  'bootstrap.revealStorageItem',
-  'bootstrap.pickCallRecordingDir',
-  'bootstrap.pickDefaultExportDir',
   'bootstrap.setDefaultExportDir',
   'bootstrap.setExportSaveMode',
   'bootstrap.setExportSaveDefaults',
-  'bootstrap.pickExportSaveDirectory',
   'bootstrap.setExternalChatpic',
-  'bootstrap.pickExternalChatpicDir',
+  'help.clearLogHistory',
+  'account.resourceCleanup.cleanup',
+  'account.resourceCleanup.control',
+  'exportViewer.scan',
+  'exportViewer.scanProgress',
+  'wonderfulTools.peekDatabaseHeader',
+  'wonderfulTools.fetchOtherDeviceKey',
+  'wonderfulTools.loginAccountRemoveA1',
+  'wonderfulTools.loginAccountDelete',
+  'wonderfulTools.loginAccountRotateGuid',
+]);
+
+/** 禁止 Remote 通过 MCP 默认令牌、账号授权或跨账号工具绕过自身授权范围。 */
+const remoteScopeProcedures = new Set([
   'bootstrap.getMcpClientConfig',
   'bootstrap.regenerateMcpToken',
   'bootstrap.getMcpAccountGrants',
@@ -29,55 +121,70 @@ const computerProcedures = new Set([
   'bootstrap.revokeMcpAccountToken',
   'bootstrap.installMcpToAgents',
   'bootstrap.listMcpAgentTargets',
-  'bootstrap.setAutostart',
-  'bootstrap.setShowWindowOnAutostart',
-  'bootstrap.setWindowCloseBehavior',
-  'bootstrap.setWindowsStyleControls',
-  'bootstrap.openQqDataAccessSettings',
-  'bootstrap.qqDebugCopyAction',
-  'bootstrap.qqDebugCopyPermission',
-  'bootstrap.backupPick',
-  'bootstrap.backupOpenDirectory',
-  'bootstrap.backupRevealExport',
-  'bootstrap.backupRestart',
-  'account.pickDecryptOutputDir',
-  'account.pickQzoneAlbumExportDir',
-  'account.pickGroupAlbumExportDir',
-  'account.pickGroupFileExportDir',
-  'account.pickExportBaselineDirectory',
-  'account.listExportBaselines',
-  'account.resourceCleanup.cleanup',
-  'account.resourceCleanup.control',
-  'account.dbExplorer.updateCell',
-  'account.dbExplorer.insertRow',
-  'account.dbExplorer.deleteRow',
-  'wonderfulTools.pickDatabase',
-  'wonderfulTools.peekDatabaseHeader',
-  'wonderfulTools.fetchOtherDeviceKey',
-  'wonderfulTools.loginAccountRemoveA1',
-  'wonderfulTools.loginAccountDelete',
-  'wonderfulTools.loginAccountRotateGuid',
-  'help.openFolder',
-  'performanceMonitor.openFolder',
-  'exportViewer.scan',
-  'exportViewer.scanProgress',
-  'exportViewer.revealMedia',
-  'update.setInterval',
-  'update.setPrerelease',
-  'update.check',
-  'update.download',
-  'update.install',
+  'wonderfulTools.exportAccountEnv',
+  'wonderfulTools.overview',
+  'wonderfulTools.scanKey',
+  'wonderfulTools.cancelKeyScan',
+  'wonderfulTools.onKeyScanProgress',
+  'wonderfulTools.captureStart',
+  'wonderfulTools.capturePoll',
+  'wonderfulTools.captureStop',
+  'wonderfulTools.captureExport',
+  'wonderfulTools.loginAccountsOverview',
 ]);
 
-export const REMOTE_UNSUPPORTED_MESSAGE =
-  'WeQ Remote 不支持管理电脑文件或电脑系统环境，请在电脑端操作。';
+/** 按账号授权的 Remote 会话不可枚举或重建其他账号的配置与登录态。 */
+const remoteAccountScopedProcedures = new Set([
+  'bootstrap.readConfig',
+  'bootstrap.listAccounts',
+  'bootstrap.listAccountConfigs',
+  'bootstrap.resolveQqPid',
+  'bootstrap.probeOnline',
+  'bootstrap.dbFileSizes',
+  'bootstrap.ntDataSizes',
+  'bootstrap.accountDirSizeProgress',
+  'bootstrap.testDatabaseKey',
+  'bootstrap.verifyAccountKey',
+  'bootstrap.fetchAccount',
+  'bootstrap.quickLogin',
+  'bootstrap.qrLogin',
+  'bootstrap.rebuildAccount',
+]);
 
-export function remoteProcedureUnavailable(path: string, input: unknown): boolean {
-  if (computerProcedures.has(path) || path.startsWith('dbRepair.')) return true;
+export const LOCKOUT_UNSUPPORTED_MESSAGE = '此操作可能导致断连或需要本机处理，请在电脑端操作。';
+
+export const REMOTE_UNSUPPORTED_MESSAGE =
+  'WeQ Remote 不支持管理电脑文件、系统环境或修改授权范围，请在电脑端操作。';
+
+function isWriteSql(path: string, input: unknown): boolean {
+  return (
+    path === 'account.dbExplorer.runSql' &&
+    Boolean(input && typeof input === 'object' && 'sql' in input) &&
+    (typeof (input as { sql: unknown }).sql !== 'string' ||
+      !/^\s*(select|with|explain)\b/i.test((input as { sql: string }).sql))
+  );
+}
+
+export function webProcedureUnavailable(path: string, input: unknown): boolean {
+  return lockoutAndRepairProcedures.has(path) || isWriteSql(path, input);
+}
+
+export function remoteProcedureUnavailable(
+  path: string,
+  input: unknown,
+  accountScoped = false,
+): boolean {
+  if (
+    lockoutAndRepairProcedures.has(path) ||
+    hostPhysicalProcedures.has(path) ||
+    remoteHostDirectoryProcedures.has(path) ||
+    remoteScopeProcedures.has(path) ||
+    (accountScoped && remoteAccountScopedProcedures.has(path))
+  )
+    return true;
   if (path === 'bootstrap.setCallRecording' && input && typeof input === 'object')
     return ['dir', 'systemAudio', 'udpTrace'].some((key) => Object.hasOwn(input, key));
-  if (path === 'account.dbExplorer.runSql' && input && typeof input === 'object' && 'sql' in input)
-    return typeof input.sql !== 'string' || !/^\s*(select|with|explain)\b/i.test(input.sql);
+  if (isWriteSql(path, input)) return true;
   if (path === 'account.startExport' && input && typeof input === 'object')
     return 'baselineDirectory' in input && Boolean(input.baselineDirectory);
   if (path === 'exportViewer.pick')
@@ -91,7 +198,12 @@ export function remoteProcedureUnavailable(path: string, input: unknown): boolea
   return false;
 }
 
-const computerSettingsPages = new Set(['weq-storage', 'qq-accounts', 'long-term-authorization']);
+const computerSettingsPages = new Set([
+  'saving',
+  'weq-storage',
+  'qq-accounts',
+  'long-term-authorization',
+]);
 const computerSettingIds = new Set([
   'database-repair',
   'weq-space-cleanup',
@@ -104,10 +216,9 @@ const computerSettingIds = new Set([
   'long-term-authorization',
   'startup-enabled',
   'window-close-behavior',
+  'mcp-account-access',
   'mcp-connection',
   'mcp-install',
-  'update-check-interval',
-  'update-prerelease',
   'log-retention',
   'log-capacity',
   'log-storage',
@@ -116,6 +227,7 @@ const computerSettingIds = new Set([
 const computerResetCards = new Set([
   'startup-system',
   'window',
+  'file-saving',
   'call-directory',
   'call-trace',
   'external-chatpic',

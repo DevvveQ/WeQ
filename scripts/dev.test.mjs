@@ -25,6 +25,7 @@ import {
   processIsAlive,
   prepareElectron,
   prepareBot,
+  prepareWeqbotDaemon,
   prepareNetwork,
   readJson,
   writeJson,
@@ -328,13 +329,22 @@ test('一行入口按依赖、宿主、native、网络、启动顺序执行，�
       return '/network helper';
     },
     bot: async () => events.push('bot'),
+    weqbotDaemon: async () => events.push('weqbotDaemon'),
     launch: async (args, environment) => {
       events.push('launch');
       launch = { args, options: { env: environment } };
     },
   };
   await startDevelopment({ ...hooks, args: ['--', '--foo=space value', '--enable-dress-tools'] });
-  assert.deepEqual(events, ['dependencies', 'electron', 'native', 'network', 'bot', 'launch']);
+  assert.deepEqual(events, [
+    'dependencies',
+    'electron',
+    'native',
+    'network',
+    'bot',
+    'weqbotDaemon',
+    'launch',
+  ]);
   assert(launch.args.includes(`--user-data-dir=${join(root, '.dev-profile')}`));
   assert(launch.args.includes('--foo=space value'));
   assert(launch.args.includes('--enable-dress-tools'));
@@ -345,7 +355,14 @@ test('一行入口按依赖、宿主、native、网络、启动顺序执行，�
   assert.equal(launch.options.env.WEQ_DEV_STDERR_TTY, '0');
   events.length = 0;
   await startDevelopment({ ...hooks, args: ['--prepare-only'] });
-  assert.deepEqual(events, ['dependencies', 'electron', 'native', 'network', 'bot']);
+  assert.deepEqual(events, [
+    'dependencies',
+    'electron',
+    'native',
+    'network',
+    'bot',
+    'weqbotDaemon',
+  ]);
   events.length = 0;
   await assert.rejects(
     startDevelopment({
@@ -357,17 +374,6 @@ test('一行入口按依赖、宿主、native、网络、启动顺序执行，�
     /native failed/,
   );
   assert.deepEqual(events, ['dependencies', 'electron']);
-  events.length = 0;
-  await assert.rejects(
-    startDevelopment({
-      ...hooks,
-      unused: async () => {
-        throw new Error('in use');
-      },
-    }),
-    /in use/,
-  );
-  assert.deepEqual(events, []);
   await writeJson(join(root, 'weq.dev.local.json'), { userDataDir: null });
   const args = ['--enable-dress-tools'];
   await startDevelopment({ ...hooks, args });
@@ -400,12 +406,12 @@ test('--fresh 每次使用空临时目录，退出与启动失败都清理目录
     env: { WEQ_DEV_DATA_ROOT: existing },
     args: ['--', '--fresh', '--enable-dress-tools'],
     log: silent,
-    unused: silent,
     dependencies: silent,
     electron: silent,
     native: silent,
     network: silent,
     bot: silent,
+    weqbotDaemon: silent,
     launch: async (args, env) => {
       assert.deepEqual(args, ['--enable-dress-tools']);
       const profile = env.WEQ_DEV_DATA_ROOT;
@@ -441,18 +447,24 @@ test('缓存启动仅报环境摘要与停止，native 回退及 prepare-only �
   const root = await fixture(t);
   const lines = [];
   let environment;
+  let preparationFinished = 0;
   const hooks = {
     repo: root,
-    env: { WEQ_DEV_RESTART: '1', WEQ_DEV_STARTUP_WARNING: '1' },
+    env: { WEQ_DEV_RESTART: '1', WEQ_DEV_STARTUP_WARNING: '1', WEQ_DEV_STARTED_AT: '1' },
     log: (...line) => lines.push(line),
-    unused: async () => {},
-    dependencies: async () => {},
+    dependencies: async (_repo, { env }) => {
+      assert.equal(env.WEQ_DEV_STARTED_AT, undefined);
+      await new Promise((done) => setTimeout(done, 20));
+      preparationFinished = Date.now();
+    },
     electron: async () => '/electron',
     native: async () => {},
     network: async () => '/network',
     bot: async () => {},
+    weqbotDaemon: async () => {},
     launch: async (_args, env) => {
       environment = env;
+      assert(Number(env.WEQ_DEV_STARTED_AT) >= preparationFinished);
       return 0;
     },
   };
@@ -463,6 +475,7 @@ test('缓存启动仅报环境摘要与停止，native 回退及 prepare-only �
   assert.equal(environment.WEQ_DEV_RESTART, undefined);
   assert.equal(environment.WEQ_DEV_STARTUP_WARNING, undefined);
   assert(Number(environment.WEQ_DEV_STARTED_AT) > 0);
+  assert.equal(hooks.env.WEQ_DEV_STARTED_AT, '1');
   lines.length = 0;
   await startDevelopment({ ...hooks, native: async () => ({ fallback: true }) });
   assert.match(lines[0][0], /使用旧 native，本次源码改动未生效/);
@@ -539,6 +552,45 @@ test('机器人运行时按 esbuild 的实际输入缓存，缺失、源码变�
   assert.equal(builds, 3);
 });
 
+test('WeqBot daemon 按 vendor/weqbot 实际输入和构建脚本缓存，变化或损坏时补构建', async (t) => {
+  const root = await fixture(t);
+  const manifest = await readJson(join(root, 'package.json'));
+  manifest.scripts = { 'build:weqbot-daemon': 'fixture-daemon-build' };
+  await writeJson(join(root, 'package.json'), manifest);
+  await mkdir(join(root, 'vendor/weqbot'), { recursive: true });
+  await mkdir(join(root, 'scripts'), { recursive: true });
+  await writeFile(join(root, 'vendor/weqbot/daemon-entry.ts'), 'source');
+  await writeFile(join(root, 'scripts/build-weqbot-daemon.mjs'), 'script-v1');
+  let builds = 0;
+  const options = {
+    env: { npm_execpath: '/pnpm.cjs' },
+    log: silent,
+    run: async (_command, args, runOptions) => {
+      assert.deepEqual(args.slice(1, 3), ['run', 'build:weqbot-daemon']);
+      assert.equal(
+        runOptions.env.WEQBOT_DAEMON_METAFILE,
+        join(root, '.weq-dev/weqbot-daemon-meta.json'),
+      );
+      builds++;
+      await mkdir(join(root, 'resources/weqbot'), { recursive: true });
+      await writeFile(join(root, 'resources/weqbot/weqbot-daemon.mjs'), `daemon-${builds}`);
+      await writeJson(runOptions.env.WEQBOT_DAEMON_METAFILE, {
+        inputs: { 'daemon-entry.ts': {} },
+      });
+    },
+  };
+  await prepareWeqbotDaemon(root, options);
+  await prepareWeqbotDaemon(root, options);
+  assert.equal(builds, 1);
+  await writeFile(join(root, 'vendor/weqbot/daemon-entry.ts'), 'changed');
+  await prepareWeqbotDaemon(root, options);
+  await writeFile(join(root, 'scripts/build-weqbot-daemon.mjs'), 'script-v2');
+  await prepareWeqbotDaemon(root, options);
+  await writeFile(join(root, 'resources/weqbot/weqbot-daemon.mjs'), 'corrupted');
+  await prepareWeqbotDaemon(root, options);
+  assert.equal(builds, 4);
+});
+
 test('真实 pnpm run 为带空格路径完整传递构建参数，元数据留在开发缓存而非分发资源目录', async (t) => {
   const root = await fixture(t);
   await writeJson(join(root, 'package.json'), {
@@ -590,7 +642,7 @@ test('开发锁拒绝同时启动并在失败后释放，可恢复已退出的�
   await assert.rejects(
     runDevelopment({
       repo: root,
-      unused: () => {
+      dependencies: () => {
         throw new Error('failed');
       },
     }),

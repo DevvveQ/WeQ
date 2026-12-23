@@ -53,9 +53,10 @@ describe('设置的两级导航', () => {
     ['默认视觉模型', 'llm-default-vision-model'],
     ['默认向量模型', 'llm-default-embedding-model'],
     ['嵌入模型', 'llm-default-embedding-model'],
+    ['默认生图模型', 'llm-default-image-model'],
   ])('%s 搜索直达对应默认模型设置', (keyword, settingId) => {
     const entry = searchAppEntries(keyword)[0];
-    expect(entry?.target).toMatchObject({ kind: 'setting', section: 'api-models', settingId });
+    expect(entry?.target).toMatchObject({ kind: 'setting', section: 'api-services', settingId });
   });
   it('助手默认模型与 API 默认聊天模型可以分别搜索', () => {
     expect(searchAppEntries('助手默认聊天模型')[0]?.target).toMatchObject({
@@ -141,8 +142,10 @@ describe('设置的两级导航', () => {
     expect(settingsSectionFor('ocr')).toBe('recognition');
     expect(settingsSectionFor('local-models')).toBe('enhancement-packs');
     expect(settingsSectionFor('intent-models')).toBe('enhancement-packs');
-    expect(settingsSectionFor('tts')).toBe('api-providers');
-    expect(settingsSectionFor('agentlab')).toBe('api-models');
+    expect(settingsSectionFor('tts')).toBe('api-services');
+    expect(settingsSectionFor('agentlab')).toBe('api-services');
+    expect(settingsSectionFor('api-providers')).toBe('api-services');
+    expect(settingsSectionFor('api-models')).toBe('api-services');
   });
 
   it('资源加载与 QQ 数据维护的旧入口分别归入通用和 QQ', () => {
@@ -165,7 +168,7 @@ describe('设置的两级导航', () => {
     ['登录账号列表', '设备标识与登录账号', 'QQ'],
     ['数据库宽容', '数据库管理', 'QQ'],
     ['资源目录管理', '资源管理', 'QQ'],
-    ['已保存的 provider', '已保存的服务商', 'AI 配置'],
+    ['已保存的 provider', '服务商与模型', 'AI 配置'],
     ['AI 隐私', 'AI 隐私', 'AI 配置'],
     ['群名片优先', '人物称呼', 'AI 配置'],
     ['默认匿名', '匿名与脱敏', 'AI 配置'],

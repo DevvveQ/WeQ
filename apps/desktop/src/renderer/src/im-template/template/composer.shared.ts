@@ -16,22 +16,26 @@ export function insertComposerNode(
   savedRange: Range | null,
   focus = true,
 ) {
-  if (focus) editor.focus();
+  const last = node instanceof DocumentFragment ? node.lastChild : node;
+  if (!last) return;
 
   // 空编辑器里可能残留浏览器占位 <br>/<div>，插图或表情前先清掉，避免序列化多出换行。
   if (editor.childNodes.length > 0 && !serializeComposer(editor)) {
     editor.replaceChildren();
   }
 
-  const range =
+  // 必须在 editor.focus() 之前读取选区：失焦或被清空选区后，focus() 会把浏览器选区
+  // 重置到开头并同步触发 onFocus 覆盖 savedRange，导致插入固定落在最前面。
+  const range = (
     !focus &&
     savedRange &&
     isNodeInside(editor, savedRange.startContainer) &&
     isNodeInside(editor, savedRange.endContainer)
-      ? savedRange.cloneRange()
-      : getComposerRange(editor, savedRange);
-  const last = node instanceof DocumentFragment ? node.lastChild : node;
-  if (!last) return;
+      ? savedRange
+      : getComposerRange(editor, savedRange)
+  ).cloneRange();
+  if (focus) editor.focus();
+
   range.deleteContents();
   range.insertNode(node);
   range.setStartAfter(last);
@@ -538,6 +542,88 @@ function appendText(editor: HTMLElement, value: string) {
       editor.append(document.createTextNode(line));
     }
   });
+}
+
+function isComposerMentionToken(node: Node | null): node is HTMLElement {
+  return (
+    node instanceof HTMLElement &&
+    node.classList.contains('composer-mention-token') &&
+    node.contentEditable === 'false'
+  );
+}
+
+function adjacentComposerMention(
+  editor: HTMLElement,
+  range: Range,
+  direction: 'backward' | 'forward',
+): HTMLElement | null {
+  const { startContainer, startOffset } = range;
+  if (startContainer.nodeType === Node.TEXT_NODE) {
+    const length = startContainer.textContent?.length ?? 0;
+    if (direction === 'backward' ? startOffset > 0 : startOffset < length) return null;
+  }
+  let candidate: Node | null =
+    startContainer.nodeType === Node.TEXT_NODE
+      ? direction === 'backward'
+        ? startContainer.previousSibling
+        : startContainer.nextSibling
+      : direction === 'backward'
+        ? (startContainer.childNodes[startOffset - 1] ?? null)
+        : (startContainer.childNodes[startOffset] ?? null);
+  let parent: Node | null = startContainer;
+  while (parent && parent !== editor) {
+    while (candidate) {
+      if (candidate.nodeType === Node.TEXT_NODE && !candidate.textContent?.length) {
+        candidate = direction === 'backward' ? candidate.previousSibling : candidate.nextSibling;
+        continue;
+      }
+      return isComposerMentionToken(candidate) ? candidate : null;
+    }
+    if (startContainer.nodeType !== Node.TEXT_NODE) return null;
+    candidate = direction === 'backward' ? parent.previousSibling : parent.nextSibling;
+    parent = parent.parentNode;
+  }
+  while (candidate) {
+    if (candidate.nodeType === Node.TEXT_NODE && !candidate.textContent?.length) {
+      candidate = direction === 'backward' ? candidate.previousSibling : candidate.nextSibling;
+      continue;
+    }
+    return isComposerMentionToken(candidate) ? candidate : null;
+  }
+  return null;
+}
+
+/** 原子删除紧邻光标的 @ token，并把光标钉在原位置，避免移动端软键盘退格乱跳。 */
+export function deleteAdjacentComposerMention(
+  editor: HTMLElement,
+  direction: 'backward' | 'forward',
+): boolean {
+  const selection = editor.ownerDocument.getSelection();
+  if (!selection?.isCollapsed || !selection.rangeCount) return false;
+  const range = selection.getRangeAt(0);
+  if (!isNodeInside(editor, range.startContainer) || !isNodeInside(editor, range.endContainer)) {
+    return false;
+  }
+  const token = adjacentComposerMention(editor, range, direction);
+  if (!token?.parentNode) return false;
+  const parent = token.parentNode;
+  const previous = token.previousSibling;
+  const next = token.nextSibling;
+  const index = Array.prototype.indexOf.call(parent.childNodes, token) as number;
+  token.remove();
+  const nextRange = editor.ownerDocument.createRange();
+  if (previous?.nodeType === Node.TEXT_NODE && next?.nodeType === Node.TEXT_NODE) {
+    const offset = previous.textContent?.length ?? 0;
+    previous.textContent = `${previous.textContent ?? ''}${next.textContent ?? ''}`;
+    next.remove();
+    nextRange.setStart(previous, offset);
+  } else {
+    nextRange.setStart(parent, Math.min(index, parent.childNodes.length));
+  }
+  nextRange.collapse(true);
+  selection.removeAllRanges();
+  selection.addRange(nextRange);
+  return true;
 }
 
 export function isNodeInside(parent: Node, child: Node) {

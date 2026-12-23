@@ -102,7 +102,7 @@ describe('聊天阅读偏好', () => {
     const { restrictedModeBannerEnabled: _banner, ...legacy } = snapshot;
     expect(() => validateWeqAppSettings(legacy)).not.toThrow();
     expect(() => validateWeqAppSettings({ restrictedModeBannerEnabled: 'false' })).toThrow();
-    f.service.setSettings({ showMessageTime: true });
+    f.service.setSettings({ showMessageTime: 'always' });
     expect(f.open().getSettings().restrictedModeBannerEnabled).toBe(false);
     const restored = fixture();
     restored.service.setSettings(snapshot);
@@ -139,7 +139,7 @@ describe('消息汇总红点', () => {
       showMessageUnreadBadge: false,
       realtimeEnabled: true,
     });
-    reopened.setSettings({ showMessageTime: true });
+    reopened.setSettings({ showMessageTime: 'always' });
     expect(new UserConfigService(platform).getSettings().showMessageUnreadBadge).toBe(false);
     reopened.setSettings({ showMessageUnreadBadge: true });
     expect(new UserConfigService(platform).getSettings().showMessageUnreadBadge).toBe(true);
@@ -157,20 +157,20 @@ describe('阅读与群助手', () => {
       showGroupAssistantMessageCount: false,
     };
     expect(DEFAULT_APP_SETTINGS).toMatchObject(defaults);
-    expect(config.getSettings()).toMatchObject({ ...defaults, showMessageTime: true });
+    expect(config.getSettings()).toMatchObject({ ...defaults, showMessageTime: 'always' });
     config.setSettings({ readFromFirstUnread: true });
     config.setSettings({ autoFollowLatestMessages: false });
     config.setSettings({ jumpToLatestAfterSend: false });
     config.setSettings({ showScrollToBottomButton: false });
     config.setSettings({ showGroupAssistantMessageCount: true });
-    config.setSettings({ showMessageTime: false });
+    config.setSettings({ showMessageTime: 'off' });
     expect(new UserConfigService(platform).getSettings()).toMatchObject({
       readFromFirstUnread: true,
       autoFollowLatestMessages: false,
       jumpToLatestAfterSend: false,
       showScrollToBottomButton: false,
       showGroupAssistantMessageCount: true,
-      showMessageTime: false,
+      showMessageTime: 'off',
     });
     config.setSettings(defaults);
     expect(new UserConfigService(platform).getSettings()).toMatchObject(defaults);
@@ -305,13 +305,13 @@ describe('关闭窗口与退出提醒', () => {
     const f = fixture({ settings: { quitConfirmSuppressed: value, preferCdn: true } });
     expect(DEFAULT_APP_SETTINGS).not.toHaveProperty('quitConfirmSuppressed');
     expect(f.service.getSettings()).not.toHaveProperty('quitConfirmSuppressed');
-    const legacy = { quitConfirmSuppressed: value, showMessageTime: true };
+    const legacy = { quitConfirmSuppressed: value, showMessageTime: 'always' as const };
     if (value !== undefined) expect(() => validateWeqAppSettings(legacy)).not.toThrow();
     f.service.setSettings(legacy);
     const reloaded = new UserConfigService(f.platform).getSettings();
     expect(reloaded).not.toHaveProperty('quitConfirmSuppressed');
     expect(reloaded.preferCdn).toBe(true);
-    expect(reloaded.showMessageTime).toBe(true);
+    expect(reloaded.showMessageTime).toBe('always');
     expect(
       JSON.parse(readFileSync(join(f.root, 'config.json'), 'utf8')).settings,
     ).not.toHaveProperty('quitConfirmSuppressed');
@@ -353,11 +353,11 @@ describe('导出保存策略', () => {
     const f = fixture();
     for (const mode of ['preset', 'before'] as const) {
       f.service.setSettings({ exportSaveMode: mode, defaultExportDir: '/fixture' });
-      f.service.setSettings({ showMessageTime: true });
+      f.service.setSettings({ showMessageTime: 'always' });
       const reloaded = new UserConfigService(f.platform).getSettings();
       expect(reloaded.exportSaveMode).toBe(mode);
       expect(reloaded.defaultExportDir).toBe('/fixture');
-      expect(reloaded.showMessageTime).toBe(true);
+      expect(reloaded.showMessageTime).toBe('always');
     }
   });
 });

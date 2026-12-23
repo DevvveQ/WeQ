@@ -94,7 +94,7 @@ async function run() {
   const waitForViewport = (seq, visible) =>
     page.waitForFunction(
       ({ seq, visible }) => {
-        const scroll = document.querySelector('.message-scroll');
+        const scroll = document.querySelector('.chat-pane > .message-scroll');
         if (!scroll) return false;
         const row = scroll.querySelector(`[data-message-id="row-${seq}"]`);
         const bounds = scroll.getBoundingClientRect();
@@ -161,9 +161,15 @@ async function run() {
     await assertDismissed(entryDock);
 
     const important = newest - 10;
-    await page.goto(`${base}&unread-from=${seq}&important-seqs=${important},${newest}`);
-    const mentionDock = page.getByTitle('下一条：有人@我', { exact: true });
-    const replyDock = page.getByTitle('下一条：有人回复我', { exact: true });
+    const highlighted = `${base}&unread-from=${seq}&important-seqs=${important},${newest}`;
+    // 退场动画的副本仍带有 title，只检查可交互的按钮。
+    const buttons = page.getByRole('button');
+    const mentionDock = buttons.and(page.getByTitle('下一条：有人@我', { exact: true }));
+    const replyDock = buttons.and(page.getByTitle('下一条：有人回复我', { exact: true }));
+    await page.goto(highlighted);
+    await dock.waitFor();
+    assert.equal((await mentionDock.count()) + (await replyDock.count()), 0);
+    await page.goto(`${highlighted}&group`);
     await waitForViewport(newest, true);
     await waitForViewport(important, false);
     await mentionDock.waitFor();
@@ -205,7 +211,9 @@ async function run() {
 
   await page.goto(`${timelineURL}?count=50&unread-from=1001&read-progress`);
   await waitForViewport(1001, true);
+  await settleViewport();
   await page.evaluate(() => window.timelineTest.grow('row-1001'));
+  await settleViewport();
   const read = () => page.evaluate(() => window.timelineTest.readSequences());
   const wheel = async (delta) => {
     const before = await page.locator('.message-scroll').evaluate((scroll) => scroll.scrollTop);
@@ -242,9 +250,19 @@ async function run() {
   assert(!(await read()).includes('1020'), '跳到会话底部保留中间跳过的未读');
 
   if (output) await mkdir(output, { recursive: true });
+  // 切换过渡会短暂保留旧会话的滚动容器，定位与滚轮都只操作当前会话。
+  const live = page.locator('.chat-pane > .message-scroll');
+  const scrollIntoHistory = async () => {
+    await live.hover();
+    await page.mouse.wheel(0, -600);
+    await page.waitForFunction(() => {
+      const scroll = document.querySelector('.chat-pane > .message-scroll');
+      return scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop > 300;
+    });
+    await settleViewport();
+  };
   const snapshot = () =>
-    page.evaluate(() => {
-      const scroll = document.querySelector('.message-scroll');
+    live.evaluate((scroll) => {
       const last = scroll.querySelector('[role="listitem"]:last-child');
       const bounds = scroll.getBoundingClientRect();
       const rect = last?.getBoundingClientRect();
@@ -271,53 +289,60 @@ async function run() {
       await page.evaluate((theme) => {
         document.documentElement.dataset.theme = theme;
       }, theme);
-      await page.waitForSelector('.message-line');
-      await page.waitForSelector('.weq-intent-chips .weq-intent-pill:not(.is-loading)');
-      await page.waitForTimeout(500);
+      const intent = live.locator('.weq-intent-chips .weq-intent-pill:not(.is-loading)').first();
+      await intent.waitFor();
+      await settleViewport();
       const state = await snapshot();
       await page.evaluate(() => window.timelineTest.growTail());
       await page.waitForTimeout(500);
       const afterGrowth = await snapshot();
       await page.setViewportSize({ width, height: 800 });
-      await page.waitForTimeout(250);
+      await settleViewport();
       const afterResize = await snapshot();
       if (output && count === 50)
         await page.screenshot({ path: resolve(output, `${theme}-${width}.png`) });
-      await page.locator('.message-scroll').hover();
-      await page.mouse.wheel(0, -600);
-      await page.waitForTimeout(250);
+      await scrollIntoHistory();
       const beforeHistoryGrowth = await page.evaluate(() => window.timelineTest.capture());
       await page.evaluate(() => window.timelineTest.growTail());
-      await page.waitForTimeout(250);
+      await settleViewport();
       const afterHistoryGrowth = await page.evaluate(() => window.timelineTest.capture());
       const historyPreserved =
         beforeHistoryGrowth.anchorId === afterHistoryGrowth.anchorId &&
         Math.abs(beforeHistoryGrowth.offset - afterHistoryGrowth.offset) < 3;
+      const previous = await live.getAttribute('data-snapshot-conversation');
       await page.evaluate(() => window.timelineTest.reenter());
-      await page.waitForTimeout(500);
+      await page.waitForFunction(
+        (id) =>
+          document.querySelector('.chat-pane > .message-scroll')?.dataset.snapshotConversation !==
+          id,
+        previous,
+      );
+      await intent.waitFor();
+      await settleViewport();
       const afterReentry = await snapshot();
       await page.evaluate(() => window.timelineTest.beginEntry());
-      await page.waitForTimeout(100);
+      await live.getByRole('status').filter({ hasText: '正在加载消息' }).waitFor();
       await page.evaluate((count) => window.timelineTest.entryStage(count), count);
-      await page.waitForTimeout(500);
+      await waitForViewport(1000 + count, true);
+      await settleViewport();
       const duringLoading = await snapshot();
       await page.evaluate(() => window.timelineTest.growTail());
-      await page.waitForTimeout(250);
+      await settleViewport();
       const duringLoadingGrowth = await snapshot();
       // 首屏 25 条补到 50 条时会切换为虚拟列表，关闭自动跟随也应定位到最新。
       await page.evaluate(
         (count) => window.timelineTest.entryStage(Math.max(50, count + 10), true),
         count,
       );
-      await page.waitForTimeout(500);
+      await waitForViewport(1000 + Math.max(50, count + 10), true);
+      await settleViewport();
       const afterLoading = await snapshot();
       await page.evaluate(() => window.timelineTest.beginEntry());
-      await page.waitForTimeout(100);
+      await live.getByRole('status').filter({ hasText: '正在加载消息' }).waitFor();
       await page.evaluate((count) => window.timelineTest.entryStage(count), count);
-      await page.waitForTimeout(500);
-      await page.locator('.message-scroll').hover();
-      await page.mouse.wheel(0, -600);
-      await page.waitForTimeout(250);
+      await waitForViewport(1000 + count, true);
+      await settleViewport();
+      await scrollIntoHistory();
       const loadingAnchor = await page.evaluate(() => window.timelineTest.capture());
       await page.evaluate((count) => window.timelineTest.entryStage(count + 10, true), count);
       await page.waitForTimeout(500);

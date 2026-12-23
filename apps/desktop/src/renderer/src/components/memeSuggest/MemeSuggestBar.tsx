@@ -104,6 +104,7 @@ export function MemeSuggestBar({
   subscribeText,
   onSendMeme,
   onBusyChange,
+  onVisibleChange,
   trackRef,
   scope,
 }: {
@@ -116,6 +117,8 @@ export function MemeSuggestBar({
   onSendMeme: (item: MemeSendItem) => Promise<void>;
   /** 有图正在发送时通知外层。 */
   onBusyChange?: (busy: boolean) => void;
+  /** 条本身显隐时通知外层，供 .chat-pane 切换布局类名（避免 :has() 扫描整棵聊天树）。 */
+  onVisibleChange?: (visible: boolean) => void;
   /** 挂载点需要把轨道 ref 交给外层做布局诊断。 */
   trackRef?: RefObject<HTMLDivElement | null>;
   /** 会话切换时立即清空退场残留。 */
@@ -124,8 +127,21 @@ export function MemeSuggestBar({
   const [wordsReady, setWordsReady] = useState(() => wordSet !== null);
   const [keyword, setKeyword] = useState('');
   const [sendingId, setSendingId] = useState<string | null>(null);
+  const [trackedScope, setTrackedScope] = useState(scope);
   const latestText = useRef('');
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  if (trackedScope !== scope) {
+    setTrackedScope(scope);
+    setKeyword('');
+    setSendingId(null);
+  }
+  useEffect(() => {
+    latestText.current = '';
+    if (timer.current) {
+      clearTimeout(timer.current);
+      timer.current = null;
+    }
+  }, [scope]);
 
   // 词库只在第一次真正需要时加载（组件首次挂载即开始，失败静默）。
   useEffect(() => {
@@ -183,6 +199,11 @@ export function MemeSuggestBar({
   const closing = activePayload === null && displayed !== null;
   const displayedItems = displayed?.items ?? EMPTY_ITEMS;
   const displayedKeyword = displayed?.keyword ?? '';
+  const hasDisplayedItems = displayedItems.length > 0;
+  useLayoutEffect(() => {
+    onVisibleChange?.(hasDisplayedItems);
+    return () => onVisibleChange?.(false);
+  }, [hasDisplayedItems, onVisibleChange]);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const previousKeyword = useRef('');

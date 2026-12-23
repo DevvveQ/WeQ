@@ -25,10 +25,12 @@ import { useToastApi } from './Toast.shared';
 import {
   isMessageRecordIdentifier,
   messageRecordField,
+  messageRecordSyncHint,
   messageSnapshotField,
   snapshotRecordFields,
   type MessageRecordFields,
 } from './MessageDetails.shared';
+import { MessageDeviceTab } from './MessageDeviceTab';
 import '../styles/message-details.css';
 
 type Target = Parameters<typeof client.account.messageRecordDetails.query>[0];
@@ -43,9 +45,11 @@ const tabs = [
   { value: 'body', label: '正文' },
   { value: 'dress', label: '装扮' },
   { value: 'metadata', label: '元数据' },
+  { value: 'device', label: '设备来源' },
   { value: 'structure', label: '结构化数据' },
 ] as const;
 type Tab = (typeof tabs)[number]['value'];
+export type MessageDetailsTab = Tab;
 const sections = [
   ['elements', '消息元素', ListTree],
   ['card', '卡片载荷', Braces],
@@ -86,6 +90,7 @@ function RecordValue({ value, numberFont }: { value: string | number; numberFont
 
 function Metadata({ record, snapshot }: { record: MessageRecordFields; snapshot?: boolean }) {
   const describe = snapshot ? messageSnapshotField : messageRecordField;
+  const syncHint = snapshot ? null : messageRecordSyncHint(record);
   const [blob, setBlob] = useState<{ hex: string; columnName: string }>();
   return (
     <>
@@ -98,6 +103,17 @@ function Metadata({ record, snapshot }: { record: MessageRecordFields; snapshot?
           </tr>
         </thead>
         <tbody>
+          {syncHint ? (
+            <tr>
+              <th scope="row">
+                <span>{syncHint.name}</span>
+              </th>
+              <td>{syncHint.display}</td>
+              <td>
+                <NumericText>{syncHint.basis}</NumericText>
+              </td>
+            </tr>
+          ) : null}
           {Object.entries(record.columns).map(([field, value]) => {
             const { name, display } = describe(field, value, record);
             const isScalar = typeof value === 'string' || typeof value === 'number';
@@ -161,6 +177,7 @@ export function MessageDetails({
   forwardRecord,
   onEdited,
   isSender = false,
+  initialTab = 'body',
   onClose,
 }: {
   selection: MessageDetailsSelection;
@@ -171,6 +188,7 @@ export function MessageDetails({
   forwardRecord?: ComponentProps<typeof QqMessageContent>['forwardRecord'];
   onEdited?: MessageRecordEdited;
   isSender?: boolean;
+  initialTab?: MessageDetailsTab;
   onClose: () => void;
 }) {
   const { message, cardElements } = selection;
@@ -178,7 +196,7 @@ export function MessageDetails({
     message.sender ??
     (conversation && user ? resolveMessageSender(message, conversation, user) : undefined);
   const senderName = message.sender?.displayName || snapshot?.sendNick || sender?.displayName;
-  const [tab, setTab] = useState<Tab>('body');
+  const [tab, setTab] = useState<Tab>(initialTab);
   const [selectedSection, setSection] = useState<Section>('elements');
   const [editing, setEditing] = useState(false);
   const [visualRecord, setVisualRecord] = useState<{
@@ -452,6 +470,24 @@ export function MessageDetails({
             ) : (
               unavailable
             )
+          ) : null}
+          {tab === 'device' ? (
+            <MessageDeviceTab
+              message={message}
+              offlineClusterHint={snapshot?.offlineDeviceHint ?? null}
+              isForwardSnapshot={Boolean(snapshot || message.forwardSnapshot)}
+              target={
+                target && (target.kind === 'group' || target.kind === 'c2c')
+                  ? {
+                      kind: target.kind,
+                      conv: target.conv,
+                      msgId: target.msgId,
+                      expectedAccountUin: target.expectedAccountUin,
+                      expectedAccountConfigId: target.expectedAccountConfigId,
+                    }
+                  : undefined
+              }
+            />
           ) : null}
           {tab === 'structure' ? (
             <div className="weq-message-detail-structure">

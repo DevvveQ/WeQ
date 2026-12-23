@@ -24,12 +24,12 @@ export class FlashTransferFilesService {
     if (!existing) managers.set(key, new WeakRef(this.downloads));
   }
 
-  /** 拉一个目录（普通或压缩包内部）的完整列表。 */
+  /** 拉一个目录（普通或压缩包内部）的完整列表和上传人资料。 */
   async listFiles(filesetId: string, parentId: string, zipFileId = ''): Promise<FlashListResult> {
     const isZip = zipFileId.length > 0;
-    const files = isZip
-      ? await this.client.listCompressedFiles(filesetId, zipFileId, parentId)
-      : await this.client.listFiles(filesetId, parentId);
-    return { filesetId, isZip, files };
+    const { files, uploaders } = isZip
+      ? await this.client.listCompressedDirectory(filesetId, zipFileId, parentId)
+      : await this.client.listDirectory(filesetId, parentId);
+    return { filesetId, isZip, files, uploaders };
   }
 }

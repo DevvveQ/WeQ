@@ -1,7 +1,8 @@
 import { AnimatedDetails } from '../../components/AnimatedDetails';
+import { AutoPageSentinel } from '../../components/AutoPageSentinel';
 import { NumericText } from '../../components/NumericText';
-import { useEffect, useMemo, useState } from 'react';
-import { ChevronDown, RefreshCw, Search } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { RefreshCw, Search } from 'lucide-react';
 import { client } from '../../trpc/client';
 import { useQzoneRequests } from '../../hooks/useQzoneRequests';
 import { useMultiSelection } from '../../hooks/useMultiSelection';
@@ -34,11 +35,13 @@ export function QzoneScopePicker({
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [retry, setRetry] = useState(0);
+  const requestedOffset = useRef<number | null>(null);
   const { run, cancel } = useQzoneRequests();
   const exact = selected !== undefined;
   const changeMode = useExactSelectionMode(`${selfUin}:${hostUin}`, selected, onChange);
   useEffect(() => {
     if (!exact) {
+      requestedOffset.current = null;
       setRows([]);
       setOffset(0);
       setNext(null);
@@ -77,6 +80,11 @@ export function QzoneScopePicker({
       cancel();
     };
   }, [exact, active, selfUin, hostUin, offset, retry, run, cancel]);
+  const loadNext = useCallback(() => {
+    if (!active || busy || error || next === null || requestedOffset.current === next) return;
+    requestedOffset.current = next;
+    setOffset(next);
+  }, [active, busy, error, next]);
   const visible = useMemo(
     () =>
       rows.filter((row) =>
@@ -130,6 +138,7 @@ export function QzoneScopePicker({
             resetKey={keyword}
             scrollToKey={multi.focusRequest?.id}
             scrollRevision={multi.focusRequest?.revision}
+            onNearEnd={loadNext}
             renderItem={(row) => (
               <label className="weq-qzone-scope-row" {...multi.itemProps(row.tid)}>
                 <input type="checkbox" readOnly checked={selected.includes(row.tid)} />
@@ -166,17 +175,25 @@ export function QzoneScopePicker({
                 type="button"
                 aria-label="重试读取说说范围"
                 title="重试读取说说范围"
-                onClick={() => setRetry((value) => value + 1)}
+                onClick={() => {
+                  requestedOffset.current = null;
+                  setRetry((value) => value + 1);
+                }}
               >
                 <RefreshCw size={15} aria-hidden />
               </button>
             </div>
-          ) : next !== null ? (
-            <button type="button" onClick={() => setOffset(next)}>
-              <ChevronDown size={15} />
-              加载更多说说
-            </button>
-          ) : null}
+          ) : (
+            <AutoPageSentinel
+              active={active}
+              hasMore={next !== null}
+              loading={busy}
+              error={Boolean(error)}
+              loadingText="读取说说…"
+              onLoad={loadNext}
+              resetKey={next ?? ''}
+            />
+          )}
         </>
       ) : null}
     </section>

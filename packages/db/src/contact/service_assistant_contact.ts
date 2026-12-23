@@ -39,6 +39,7 @@ export class ServiceAssistantContactDb {
 
   /** All 服务号 contacts. The table only ever holds a handful of rows. */
   async listContacts(): Promise<ServiceAssistantContact[]> {
+    if (!(await this.qq.hasTable('service_assistant_contact'))) return [];
     const rows = await this.qq.query(
       `SELECT "41102","40094","41110","40050","40001" FROM service_assistant_contact`,
     );

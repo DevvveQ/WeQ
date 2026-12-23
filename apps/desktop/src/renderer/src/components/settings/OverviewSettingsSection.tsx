@@ -18,7 +18,6 @@ import type { inferRouterOutputs } from '@trpc/server';
 import type { AppRouter } from '../../../../shared/router';
 import { trpc } from '../../trpc/client';
 import { clientSurface } from '../../lib/clientSurface';
-import { IS_WEB } from '../../lib/target.shared';
 import { useTabActive } from '../RetainedTabs.shared';
 import { NumericText } from '../NumericText';
 import { QueryError, SectionHeader } from './controls';
@@ -378,7 +377,7 @@ function cardStatuses(
 
   const phone = data.remote;
   remote.value = {
-    unavailable: IS_WEB ? '请在电脑端查看' : '当前宿主不可用',
+    unavailable: '当前宿主不可用',
     off: '连接已关闭',
     ready: phone.pairedCount ? `已配对 ${phone.pairedCount} 台` : '等待配对',
     starting: '正在启动',

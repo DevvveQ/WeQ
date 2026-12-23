@@ -25,7 +25,7 @@ import { AvatarPicture } from '../../components/AvatarPicture';
 import { useSelfFace } from './useSelfFace';
 import { useReportView } from './reportContext';
 import type { ExportSlide } from './exportHtml';
-import { useOverlayLayer } from '../../lib/overlayStack';
+import { OverlayLayerContext, useOverlayLayerScope } from '../../lib/overlayStack';
 import { useSurfaceEscape, useSurfaceEscapeDismissal } from '../../lib/surfaceEscape';
 
 /** 说说一次最多带 9 张图（Qzone 服务端限制）。 */
@@ -61,9 +61,9 @@ export function QzoneShareLightbox({
   onClose: () => void;
 }): ReactElement {
   const pushToast = useToast((s) => s.push);
-  const layer = useOverlayLayer(true);
   const surface = useRef<HTMLDivElement>(null);
-  useSurfaceEscape(surface, onClose, true, true, 100, undefined, true);
+  const { layer, scope } = useOverlayLayerScope(true, { elementRef: surface });
+  useSurfaceEscape(surface, onClose, true, true, 100, scope, true);
   useSurfaceEscapeDismissal(surface, onClose, true);
   const selfFace = useSelfFace();
   const { overlayHostRef } = useReportView();
@@ -170,122 +170,124 @@ export function QzoneShareLightbox({
       aria-label="分享到 QQ 空间"
       onClick={onClose}
     >
-      <div
-        className="weq-qzshare-card"
-        {...selection.rootProps}
-        onClick={(e) => e.stopPropagation()}
-        onKeyDown={(event) => {
-          selection.rootProps.onKeyDown(event);
-          event.stopPropagation();
-        }}
-      >
-        <header className="weq-qzshare-head">
-          <div className="weq-qzshare-title">
-            <span className="weq-qzshare-title-main">分享到 QQ 空间</span>
-            <span className="weq-qzshare-title-sub">一页一张图 · 最多 9 张</span>
-          </div>
-        </header>
-
-        <div className="weq-qzshare-body">
-          {/* ── 页面选择 + 预览 ─────────────────────────── */}
-          <div className="weq-qzshare-pages">
-            {slides.map((slide, i) => {
-              const checked = selected.has(i);
-              return (
-                <button
-                  key={slide.page.id}
-                  type="button"
-                  className={`weq-qzshare-page${checked ? ' is-checked' : ''}`}
-                  aria-pressed={checked}
-                  {...selection.itemProps(i)}
-                >
-                  <span className="weq-qzshare-page-check" aria-hidden>
-                    {checked ? <Check size={12} strokeWidth={3} /> : null}
-                  </span>
-                  <span className="weq-qzshare-page-ghost">{slide.page.category}</span>
-                  <span className="weq-qzshare-page-title">{slide.page.title}</span>
-                  <span className="weq-qzshare-page-desc">{slide.page.description}</span>
-                </button>
-              );
-            })}
-          </div>
-
-          {/* ── 文案（可改） + 权限 + 分享者预览 ─────────── */}
-          <div className="weq-qzshare-compose">
-            <div className="weq-qzshare-preview">
-              <AvatarPicture className="weq-qzshare-avatar" src={selfFace.avatarUrl} />
-              <div className="weq-qzshare-preview-meta">
-                <span className="weq-qzshare-nick">{selfFace.nick || '我'}</span>
-                <span className="weq-qzshare-scope">
-                  {UGC_RIGHT_OPTIONS.find((o) => o.value === ugcRight)?.label}
-                </span>
-              </div>
+      <OverlayLayerContext.Provider value={scope}>
+        <div
+          className="weq-qzshare-card"
+          {...selection.rootProps}
+          onClick={(e) => e.stopPropagation()}
+          onKeyDown={(event) => {
+            selection.rootProps.onKeyDown(event);
+            event.stopPropagation();
+          }}
+        >
+          <header className="weq-qzshare-head">
+            <div className="weq-qzshare-title">
+              <span className="weq-qzshare-title-main">分享到 QQ 空间</span>
+              <span className="weq-qzshare-title-sub">一页一张图 · 最多 9 张</span>
             </div>
-            <textarea
-              className="weq-qzshare-text"
-              value={content}
-              maxLength={2000}
-              rows={5}
-              onChange={(e) => setContent(e.target.value)}
-              aria-label="说说文案（可修改）"
-            />
-            {/* 九宫格顺序预览：第 N 格 = 发出的第 N 张图，空格是未选满的留位。 */}
-            <div className="weq-qzshare-grid" aria-label="发送顺序九宫格预览">
-              {Array.from({ length: QZONE_MAX_IMAGES }, (_, slot) => {
-                const slideIndex = orderedSelected[slot];
-                const slide = slideIndex != null ? slides[slideIndex] : null;
-                return (
-                  <span
-                    // biome-ignore lint/suspicious/noArrayIndexKey: 固定九槽的位次即身份，不会重排。
-                    key={slot}
-                    className={`weq-qzshare-grid-cell${slide ? ' is-filled' : ''}`}
-                    title={slide ? `第 ${slot + 1} 张：${slide.page.title}` : '空位'}
-                  >
-                    {slide ? <b className="weq-qzshare-grid-num">{slot + 1}</b> : null}
-                  </span>
-                );
-              })}
-            </div>
-            <div className="weq-qzshare-rightrow" role="radiogroup" aria-label="可见权限">
-              {UGC_RIGHT_OPTIONS.map((option) => {
-                const Icon = option.icon;
+          </header>
+
+          <div className="weq-qzshare-body">
+            {/* ── 页面选择 + 预览 ─────────────────────────── */}
+            <div className="weq-qzshare-pages">
+              {slides.map((slide, i) => {
+                const checked = selected.has(i);
                 return (
                   <button
-                    key={option.value}
+                    key={slide.page.id}
                     type="button"
-                    role="radio"
-                    aria-checked={ugcRight === option.value}
-                    className={`weq-qzshare-right${ugcRight === option.value ? ' is-active' : ''}`}
-                    onClick={() => setUgcRight(option.value)}
+                    className={`weq-qzshare-page${checked ? ' is-checked' : ''}`}
+                    aria-pressed={checked}
+                    {...selection.itemProps(i)}
                   >
-                    <Icon size={14} aria-hidden />
-                    {option.label}
+                    <span className="weq-qzshare-page-check" aria-hidden>
+                      {checked ? <Check size={12} strokeWidth={3} /> : null}
+                    </span>
+                    <span className="weq-qzshare-page-ghost">{slide.page.category}</span>
+                    <span className="weq-qzshare-page-title">{slide.page.title}</span>
+                    <span className="weq-qzshare-page-desc">{slide.page.description}</span>
                   </button>
                 );
               })}
             </div>
-          </div>
-        </div>
 
-        <footer className="weq-qzshare-foot">
-          <span className={`weq-qzshare-count${overLimit ? ' is-over' : ''}`}>
-            已选 {selected.size} / {QZONE_MAX_IMAGES} 张
-          </span>
-          <div className="weq-qzshare-actions">
-            <button type="button" className="weq-qzshare-cancel" onClick={onClose}>
-              取消
-            </button>
-            <button
-              type="button"
-              className="weq-qzshare-send"
-              disabled={!canSubmit}
-              onClick={() => void share()}
-            >
-              发表说说
-            </button>
+            {/* ── 文案（可改） + 权限 + 分享者预览 ─────────── */}
+            <div className="weq-qzshare-compose">
+              <div className="weq-qzshare-preview">
+                <AvatarPicture className="weq-qzshare-avatar" src={selfFace.avatarUrl} />
+                <div className="weq-qzshare-preview-meta">
+                  <span className="weq-qzshare-nick">{selfFace.nick || '我'}</span>
+                  <span className="weq-qzshare-scope">
+                    {UGC_RIGHT_OPTIONS.find((o) => o.value === ugcRight)?.label}
+                  </span>
+                </div>
+              </div>
+              <textarea
+                className="weq-qzshare-text"
+                value={content}
+                maxLength={2000}
+                rows={5}
+                onChange={(e) => setContent(e.target.value)}
+                aria-label="说说文案（可修改）"
+              />
+              {/* 九宫格顺序预览：第 N 格 = 发出的第 N 张图，空格是未选满的留位。 */}
+              <div className="weq-qzshare-grid" aria-label="发送顺序九宫格预览">
+                {Array.from({ length: QZONE_MAX_IMAGES }, (_, slot) => {
+                  const slideIndex = orderedSelected[slot];
+                  const slide = slideIndex != null ? slides[slideIndex] : null;
+                  return (
+                    <span
+                      // biome-ignore lint/suspicious/noArrayIndexKey: 固定九槽的位次即身份，不会重排。
+                      key={slot}
+                      className={`weq-qzshare-grid-cell${slide ? ' is-filled' : ''}`}
+                      title={slide ? `第 ${slot + 1} 张：${slide.page.title}` : '空位'}
+                    >
+                      {slide ? <b className="weq-qzshare-grid-num">{slot + 1}</b> : null}
+                    </span>
+                  );
+                })}
+              </div>
+              <div className="weq-qzshare-rightrow" role="radiogroup" aria-label="可见权限">
+                {UGC_RIGHT_OPTIONS.map((option) => {
+                  const Icon = option.icon;
+                  return (
+                    <button
+                      key={option.value}
+                      type="button"
+                      role="radio"
+                      aria-checked={ugcRight === option.value}
+                      className={`weq-qzshare-right${ugcRight === option.value ? ' is-active' : ''}`}
+                      onClick={() => setUgcRight(option.value)}
+                    >
+                      <Icon size={14} aria-hidden />
+                      {option.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           </div>
-        </footer>
-      </div>
+
+          <footer className="weq-qzshare-foot">
+            <span className={`weq-qzshare-count${overLimit ? ' is-over' : ''}`}>
+              已选 {selected.size} / {QZONE_MAX_IMAGES} 张
+            </span>
+            <div className="weq-qzshare-actions">
+              <button type="button" className="weq-qzshare-cancel" onClick={onClose}>
+                取消
+              </button>
+              <button
+                type="button"
+                className="weq-qzshare-send"
+                disabled={!canSubmit}
+                onClick={() => void share()}
+              >
+                发表说说
+              </button>
+            </div>
+          </footer>
+        </div>
+      </OverlayLayerContext.Provider>
     </div>,
     portalTarget,
   );

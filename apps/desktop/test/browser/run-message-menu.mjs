@@ -481,7 +481,8 @@ try {
   await catalog.getByRole('button', { name: '/续标识', exact: true }).click();
   assert.equal(await page.evaluate(() => window.menuActions.at(-1)), '424:true');
 
-  await open(1280, 900, false);
+  // 默认横幅位于右上角，将菜单动作区与右上角横幅重叠，验证前景菜单优先接收点击。
+  await open(1280, 30, false);
   await page.evaluate(() => window.menuFixtureShowUpdate());
   const update = page.getByRole('status').filter({ hasText: '开发更新已就绪，点击重启' });
   await update.and(page.locator('.show')).waitFor();
@@ -489,22 +490,30 @@ try {
     Promise.all(element.getAnimations().map((item) => item.finished)),
   );
   const updateBounds = await update.boundingBox();
-  const deleteAction = page.getByRole('menuitem', { name: '本地删除', exact: true });
-  const deleteBounds = await deleteAction.boundingBox();
-  assert(updateBounds && deleteBounds);
-  const x = Math.max(updateBounds.x, deleteBounds.x);
-  const y = Math.max(updateBounds.y, deleteBounds.y);
-  const right = Math.min(updateBounds.x + updateBounds.width, deleteBounds.x + deleteBounds.width);
-  const bottom = Math.min(
-    updateBounds.y + updateBounds.height,
-    deleteBounds.y + deleteBounds.height,
-  );
-  assert(
-    right > x && bottom > y,
-    `更新横幅须与菜单操作重叠：${JSON.stringify({ updateBounds, deleteBounds })}`,
-  );
-  await page.mouse.click((x + right) / 2, (y + bottom) / 2);
-  assert.equal(await page.evaluate(() => window.menuActions.at(-1)), '本地删除');
+  assert(updateBounds);
+  const menuItems = page.getByRole('menu').locator('[role="menuitem"]:not([aria-haspopup])');
+  const itemCount = await menuItems.count();
+  let overlap = null;
+  for (let index = 0; index < itemCount; index += 1) {
+    const candidate = menuItems.nth(index);
+    const label = (
+      (await candidate.getAttribute('aria-label')) || (await candidate.innerText())
+    ).trim();
+    if (!label || label === '更多表情' || (await candidate.isDisabled())) continue;
+    const bounds = await candidate.boundingBox();
+    if (!bounds) continue;
+    const x = Math.max(updateBounds.x, bounds.x);
+    const y = Math.max(updateBounds.y, bounds.y);
+    const right = Math.min(updateBounds.x + updateBounds.width, bounds.x + bounds.width);
+    const bottom = Math.min(updateBounds.y + updateBounds.height, bounds.y + bounds.height);
+    if (right > x && bottom > y) {
+      overlap = { label, x: (x + right) / 2, y: (y + bottom) / 2 };
+      break;
+    }
+  }
+  assert(overlap, `更新横幅须与菜单操作重叠：${JSON.stringify({ updateBounds })}`);
+  await page.mouse.click(overlap.x, overlap.y);
+  assert.equal(await page.evaluate(() => window.menuActions.at(-1)), overlap.label);
   await page.keyboard.press('Escape');
   await page.getByRole('menu').waitFor({ state: 'detached' });
   await update.getByRole('button', { name: '重启应用' }).click();

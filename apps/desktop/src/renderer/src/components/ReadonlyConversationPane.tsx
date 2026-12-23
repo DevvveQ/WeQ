@@ -1,3 +1,4 @@
+import { AutoPageSentinel } from './AutoPageSentinel';
 import { EmptyState } from './EmptyState';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Search, RefreshCw, SearchX } from 'lucide-react';
@@ -327,7 +328,7 @@ export function ReadonlyConversationPane({
           }}
         >
           <form
-            className="weq-conversation-notice"
+            className="weq-conversation-notice has-input"
             onSubmit={(event) => {
               event.preventDefault();
               if (keyword.trim()) void find();
@@ -362,12 +363,15 @@ export function ReadonlyConversationPane({
               {readonlyMessageText(hit.elements) || '[消息]'}
             </button>
           ))}
-          {searchMore ? (
-            <button type="button" disabled={searching} onClick={() => void find(true)}>
-              加载更多
-            </button>
-          ) : null}
-          {searching ? <p role="status">正在搜索本地记录…</p> : null}
+          <AutoPageSentinel
+            hasMore={searchMore}
+            loading={searching}
+            error={Boolean(searchError)}
+            loadingText="正在搜索本地记录…"
+            onLoad={() => void find(true)}
+            resetKey={`${searchTerm.current}:${hits.length}`}
+          />
+          {searching && !searchMore ? <p role="status">正在搜索本地记录…</p> : null}
           {searched && !searching && !searchError && !hits.length ? (
             <EmptyState compact role="status" icon={<SearchX />} title="未找到匹配消息" />
           ) : null}

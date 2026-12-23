@@ -25,6 +25,8 @@ import { JsonStore } from '../src/common/json_store';
 import { networkCost, UNKNOWN_NETWORK } from '../src/common/data_saver';
 import { updateClientNetwork, updateTransferPolicy } from '../src/common/transfer_policy';
 import type { AccountSession } from '@weq/account';
+import { databaseRequestSignal } from '@weq/db';
+import type { AiImagePort } from '@weq/agentlab';
 import {
   DEFAULT_ANALYSIS_CONTEXT_MESSAGES,
   DEFAULT_SUGGESTION_CONTEXT_MESSAGES,
@@ -41,6 +43,7 @@ interface StubMsg {
   elements: Array<
     | { kind: 'text' | 'at'; textContent: string; atTargetUid?: string }
     | { kind: 'face'; faceText: string }
+    | { kind: 'pic' }
   >;
 }
 
@@ -1831,6 +1834,108 @@ describe('IntentSenseService', () => {
     expect(analyze).toHaveBeenCalledOnce();
   });
 
+  it('取消读取中的画像会通知数据库并让该轮立即结束，迟到的消息不影响重试', async () => {
+    const session = makeSession([]);
+    const pending = Promise.withResolvers<Awaited<ReturnType<typeof session.c2cMsgs.listLatest>>>();
+    const reading = Promise.withResolvers<AbortSignal | undefined>();
+    vi.mocked(session.c2cMsgs.listLatest).mockImplementationOnce(() => {
+      reading.resolve(databaseRequestSignal());
+      return pending.promise;
+    });
+    const cachedTimeline = vi.fn(async () => []);
+    const svc = new IntentSenseService(session, dir, { gapHistory: { cachedTimeline } });
+    await svc.setConfig({ profileEnabled: true, profileEngine: 'heuristic' });
+    const events: IntentProfileProgress[] = [];
+    svc.onProfileProgress((event) => events.push(event));
+    const running = svc.getProfile('u_peer');
+    const signal = await reading.promise;
+    expect(svc.cancelProfile('u_peer')).toBe(true);
+    expect(signal?.aborted).toBe(true);
+    await expect(running).resolves.toBeNull();
+    expect(svc.cancelProfile('u_peer')).toBe(false);
+    expect(events.map((event) => event.stage)).toEqual(['loading_messages', 'cancelled']);
+
+    const retry = svc.getProfile('u_peer', { manual: true });
+    pending.resolve([]);
+    await expect(retry).resolves.toBeNull();
+    expect(cachedTimeline).toHaveBeenCalledOnce();
+    expect(events.map((event) => event.stage)).toEqual([
+      'loading_messages',
+      'cancelled',
+      'loading_messages',
+      'empty',
+    ]);
+  });
+
+  it('取消读取中的画像会中止图片预处理，保留上次结果', async () => {
+    const rows = [textMsg(1n, 'u_peer', '合成样本', 1000)];
+    const preparing = Promise.withResolvers<AbortSignal | undefined>();
+    const stopped = vi.fn();
+    const prepare: AiImagePort['prepare'] = ({ signal }) => {
+      preparing.resolve(signal);
+      return new Promise((_resolve, reject) =>
+        signal?.addEventListener(
+          'abort',
+          () => {
+            stopped();
+            reject(signal.reason);
+          },
+          { once: true },
+        ),
+      );
+    };
+    const svc = new IntentSenseService(makeSession(rows), dir, { images: { prepare } });
+    await svc.setConfig({ profileEnabled: true, profileEngine: 'heuristic' });
+    const previous = await svc.getProfile('u_peer');
+    expect(previous).not.toBeNull();
+    rows[0]!.elements.push({ kind: 'pic' });
+    const running = svc.getProfile('u_peer', { manual: true });
+    const signal = await preparing.promise;
+    expect(svc.cancelProfile('u_peer')).toBe(true);
+    expect(signal?.aborted).toBe(true);
+    expect(stopped).toHaveBeenCalledOnce();
+    await expect(running).resolves.toBe(previous);
+    await expect(svc.getProfile('u_peer', { cachedOnly: true })).resolves.toBe(previous);
+  });
+
+  it('取消画像可退出情绪补齐，已提交的本地推断返回后不写入取消样本', async () => {
+    const analyzing = Promise.withResolvers<void>();
+    const pending = Promise.withResolvers<Awaited<ReturnType<IntentLocalEnginePort['analyze']>>>();
+    const analyze = vi.fn(() => {
+      analyzing.resolve();
+      return pending.promise;
+    });
+    const svc = new IntentSenseService(
+      makeSession([textMsg(1n, 'u_peer', '合成样本', 1000)]),
+      dir,
+      { localEngine: makeLocalPort(analyze) },
+    );
+    await svc.setConfig({
+      enabled: true,
+      engine: 'local',
+      profileEnabled: true,
+      profileEngine: 'api',
+    });
+    const events: IntentProfileProgress[] = [];
+    svc.onProfileProgress((event) => events.push(event));
+    const running = svc.getProfile('u_peer', { manual: true });
+    await analyzing.promise;
+    expect(svc.cancelProfile('u_peer')).toBe(true);
+    await expect(running).resolves.toBeNull();
+    expect(events.at(-1)?.stage).toBe('cancelled');
+
+    pending.resolve({
+      intent: 'chat',
+      emotion: 'joy',
+      intensity: 70,
+      sentiment: 80,
+      confidence: 1,
+    });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(svc.getMessageAnalyses('c2c', 'u_peer', ['1'])).toEqual([]);
+    expect(events.at(-1)?.stage).toBe('cancelled');
+  });
+
   it('画像阶段事件包含真实补齐进度、可回放且不向 cachedOnly 发事件', async () => {
     let releaseAnalyze!: () => void;
     const gate = new Promise<void>((resolve) => {
@@ -2557,7 +2662,7 @@ describe('IntentSenseService', () => {
     },
   );
 
-  it('自己发送时默认分析、不推荐，两个开关独立保存', async () => {
+  it('自己发送时默认分析和推荐，两个开关独立保存', async () => {
     const msgs = [textMsg(1n, 'u_self', '自己发出的合成消息', 1000)];
     const analyze = vi.fn(async () => ({
       intent: 'chat' as const,
@@ -2570,7 +2675,7 @@ describe('IntentSenseService', () => {
       localEngine: makeLocalPort(analyze),
     });
     await svc.setConfig({ enabled: true, engine: 'local', suggestionsEnabled: true });
-    expect(svc.getStatus()).toMatchObject({ analyzeAfterSelf: true, suggestAfterSelf: false });
+    expect(svc.getStatus()).toMatchObject({ analyzeAfterSelf: true, suggestAfterSelf: true });
     await svc.setConfig({
       analyzeAfterSelf: false,
       suggestAfterSelf: true,
@@ -2741,7 +2846,7 @@ describe('IntentSenseService', () => {
     const status = new IntentSenseService(makeSession([]), dir).getStatus();
     expect(DEFAULT_SUGGESTION_CONTEXT_MESSAGES).toBe(30);
     expect(status).toMatchObject({
-      suggestAfterSelf: false,
+      suggestAfterSelf: true,
       suggestionFallbackEnabled: false,
       suggestionContextMessages: DEFAULT_SUGGESTION_CONTEXT_MESSAGES,
     });

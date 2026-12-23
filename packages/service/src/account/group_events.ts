@@ -20,8 +20,6 @@ import { join } from 'node:path';
 import type { AccountSession } from '@weq/account';
 import type { GroupMsg } from '@weq/db';
 import {
-  isDefaultModelSelection,
-  legacyImageProviderId,
   normalizeModelSelection,
   pickMessageText,
   requestApiJson,
@@ -106,8 +104,8 @@ export const DEFAULT_GROUP_SETTINGS: GroupSettings = {
 
 export interface GroupEventsGlobalConfig {
   textProviderRef: AgentLabModelSelection;
-  /** 选中的生图服务商配置 ID（AppSettings.imageProviders）。 */
-  imageProviderId: string | null;
+  /** 选中的生图模型引用（来自 AgentLab 服务商模型，capability 含 image；支持跟随默认生图模型）。 */
+  imageProviderRef: AgentLabModelSelection;
   comicStyle: ComicStyleId;
   customStylePrompt: string;
 }
@@ -119,7 +117,7 @@ export interface GroupEventsConfig extends GroupEventsGlobalConfig {
 
 export const DEFAULT_GROUP_EVENTS_CONFIG: GroupEventsConfig = {
   textProviderRef: { useDefault: true },
-  imageProviderId: null,
+  imageProviderRef: { useDefault: true },
   comicStyle: 'classic',
   customStylePrompt: '',
   groupOverrides: {},
@@ -364,10 +362,8 @@ export interface GroupEventsOptions {
   preferences?: PreferencePersistence<GroupEventsConfig>;
   resolveEndpoint?: (
     ref: AgentLabModelSelection,
-    capability?: 'chat' | 'embedding' | 'vision',
+    capability?: 'chat' | 'embedding' | 'vision' | 'image',
   ) => AgentLabEndpoint;
-  /** 按生图服务商配置 ID 解析端点（AppSettings.imageProviders）。 */
-  resolveImageEndpoint?: (providerId: string) => AgentLabEndpoint;
   gapHistory?: Pick<GapHistoryService, 'cachedTimeline' | 'groupEventPage'>;
   /** 读取全局 AI 隐私策略（称呼优先级、备注许可、默认匿名与事件脱敏）。 */
   getAiPrivacy?: () => AiPrivacySettings;
@@ -455,20 +451,13 @@ export function normalizeGroupEventsConfig(raw: unknown): GroupEventsConfig {
     p.textProviderRef == null
       ? { useDefault: true }
       : (normalizeModelSelection(p.textProviderRef) ?? { useDefault: true });
-  const legacyConfig = p as Partial<GroupEventsConfig> & { imageProviderRef?: unknown };
-  let imageProviderId =
-    typeof p.imageProviderId === 'string' && p.imageProviderId.trim()
-      ? p.imageProviderId.trim()
-      : null;
-  // 兼容旧版保存的 agentLab 生图模型引用，按迁移时生成的稳定 ID 对应。
-  if (!imageProviderId && legacyConfig.imageProviderRef != null) {
-    const legacy = normalizeModelSelection(legacyConfig.imageProviderRef);
-    if (legacy && !isDefaultModelSelection(legacy))
-      imageProviderId = legacyImageProviderId(legacy.providerId, legacy.model);
-  }
+  const imageProviderRef: AgentLabModelSelection =
+    p.imageProviderRef == null
+      ? { useDefault: true }
+      : (normalizeModelSelection(p.imageProviderRef) ?? { useDefault: true });
   return {
     textProviderRef: textRef,
-    imageProviderId,
+    imageProviderRef,
     comicStyle: normalizeComicStyleId(p.comicStyle),
     customStylePrompt:
       typeof p.customStylePrompt === 'string' ? p.customStylePrompt.trim().slice(0, 300) : '',
@@ -892,10 +881,9 @@ export class GroupEventsService {
   }
 
   private imageEndpoint(): AgentLabEndpoint | null {
-    const providerId = this.config.imageProviderId;
-    if (!providerId || !this.opts.resolveImageEndpoint) return null;
+    if (!this.opts.resolveEndpoint) return null;
     try {
-      return this.opts.resolveImageEndpoint(providerId);
+      return this.opts.resolveEndpoint(this.config.imageProviderRef, 'image');
     } catch {
       return null;
     }
@@ -904,7 +892,7 @@ export class GroupEventsService {
   getStatus(): GroupEventsStatus {
     return {
       textProviderRef: this.config.textProviderRef,
-      imageProviderId: this.config.imageProviderId,
+      imageProviderRef: this.config.imageProviderRef,
       comicStyle: this.config.comicStyle,
       customStylePrompt: this.config.customStylePrompt,
       groupOverrides: { ...this.config.groupOverrides },
@@ -929,11 +917,11 @@ export class GroupEventsService {
           ? { useDefault: true }
           : (normalizeModelSelection(patch.textProviderRef) ?? { useDefault: true as const });
     }
-    if (patch.imageProviderId !== undefined) {
-      next.imageProviderId =
-        typeof patch.imageProviderId === 'string' && patch.imageProviderId.trim()
-          ? patch.imageProviderId.trim()
-          : null;
+    if (patch.imageProviderRef !== undefined) {
+      next.imageProviderRef =
+        patch.imageProviderRef == null
+          ? { useDefault: true }
+          : (normalizeModelSelection(patch.imageProviderRef) ?? { useDefault: true as const });
     }
     if (patch.comicStyle !== undefined && patch.comicStyle in COMIC_STYLES) {
       next.comicStyle = patch.comicStyle;
@@ -2673,7 +2661,7 @@ export class GroupEventsService {
     const imageEndpoint = this.imageEndpoint();
     if (!imageEndpoint) {
       throw new Error(
-        '未配置生图模型，请先在设置 → AI 配置 → API 供应商 → 生图模型 中配置，并在设置 → AI 功能 → 群聊事件 中选择。',
+        '未配置生图模型，请先在设置 → AI 配置 → API 服务 中添加并勾选「生图」能力，并设为默认生图模型或在设置 → AI 功能 → 群聊事件 中选择。',
       );
     }
     const textEndpoint = this.textEndpoint();
@@ -2848,7 +2836,7 @@ export class GroupEventsService {
     const imageEndpoint = this.imageEndpoint();
     if (!imageEndpoint) {
       throw new Error(
-        '未配置生图模型，请先在设置 → AI 配置 → API 供应商 → 生图模型 中配置，并在设置 → AI 功能 → 群聊事件 中选择。',
+        '未配置生图模型，请先在设置 → AI 配置 → API 服务 中添加并勾选「生图」能力，并设为默认生图模型或在设置 → AI 功能 → 群聊事件 中选择。',
       );
     }
     const store = this.store(groupId);

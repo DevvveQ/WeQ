@@ -9,6 +9,7 @@
  */
 
 import { create } from 'zustand';
+import { captureOverlayScopeChain } from '../lib/overlayStack';
 import '../styles/redbag-dialog.css';
 
 export interface RedBagQrcodeResult {
@@ -22,6 +23,7 @@ export interface RedBagQrcodeResult {
   totalNum: number;
   /** 总金额，单位分。 */
   totalAmount: number;
+  parentScopeChain?: readonly symbol[];
 }
 
 interface RedBagQrcodeStore {
@@ -42,5 +44,8 @@ export const useRedBagQrcodeStore = create<RedBagQrcodeStore>((set) => ({
 
 /** 命令式打开红包二维码灯箱。 */
 export function openRedBagQrcode(result: RedBagQrcodeResult): void {
-  useRedBagQrcodeStore.getState().open(result);
+  useRedBagQrcodeStore.getState().open({
+    ...result,
+    parentScopeChain: result.parentScopeChain ?? captureOverlayScopeChain(),
+  });
 }

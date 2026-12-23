@@ -8,8 +8,8 @@
  *   40020  senderUid       (TEXT)
  *   40027  targetGroupCode (INTEGER as text — 群号; conversation key, indexed)
  *   40033  senderUin       (INTEGER — sender QQ number)
- *   40040  sentSource      (INTEGER — 1 = locally originated / genuinely sent
- *                          by this account; 0 = sync copy, e.g. self-forwarded)
+ *   40040  sentSource      (INTEGER — 账号发送标记；1 不等于当前设备发出，含本人转发与
+ *                          部分通话记录，0 含收到及少量他端补拉行)
  *   40050  sendTime        (INTEGER, unix seconds)
  *   40058  dayTimestamp    (INTEGER — midnight timestamp of the day)
  *   40800  msgBody         (BLOB — protobuf repeated ElementWire)
@@ -19,6 +19,7 @@
  * order by 40003 to hit the `(40027,40003)` composite index.
  */
 
+import { inferOfflineClientClusterFromBlob } from '@weq/codec';
 import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
 import { databaseRequestSignal } from '../query_schedule';
 import type { DatabaseAlgorithms, NtHelperBinding, SqlRow, SqlValue } from '@weq/native';
@@ -29,7 +30,15 @@ import {
   type RawInteractionRow,
   type RawSentSpeechRow,
 } from './group_interactions_agg';
+import {
+  readPersonHistoryPage,
+  readPersonHistoryRecent,
+  type PersonHistoryRequest,
+  type PersonHistoryRecentRequest,
+} from './person_history';
+import { readContactDeviceSamples, tallyClientClustersFromTable } from './device_tally';
 import type {
+  ClientClusterTally,
   DressTally,
   GroupInteractionTally,
   GroupMsg,
@@ -44,6 +53,7 @@ import {
   decodeDress,
   emptyDressTally,
   readMessageSendStatuses,
+  readReplySourcePointer,
   reportRowBatches,
   reportSpeechBatches,
   tallyDressFromTable,
@@ -67,10 +77,11 @@ import {
   type BrowseDirection,
 } from './browse';
 import { type SalvageStreamOptions, windowPlanFrom } from '../salvage';
-import { nativeHistoryCursor, newestHistoryPage, type HistoryCursor } from './history';
+import { nativeHistoryRange, newestHistoryPage, type HistoryCursor } from './history';
 import { groupDirectoryTimes, recentGroupDirectoryTimes } from './directory_times';
 import { listDeletedRefs } from './deleted_refs';
 import { readMessageSourceRows } from './export_source';
+import { GroupTimeIndex } from './group_time_index';
 import { GroupSenderNameIndex } from './group_sender_name_index';
 import { profileSenderNamePeriods } from './profile_sender_name_periods';
 import { GroupSenderPeriodIndex } from './group_sender_period_index';
@@ -155,6 +166,8 @@ export function isSenderUid(uid: string | null | undefined): boolean {
 }
 
 export interface GroupMsgDbOptions {
+  /** 仅在读取完整的静态备份时复用群内时间摘要。 */
+  staticTimeIndex?: () => boolean;
   senderNameIndexPath?: string | (() => string);
   /** Absolute path to nt_msg.db. */
   dbPath: string;
@@ -165,13 +178,27 @@ export interface GroupMsgDbOptions {
 }
 
 export class GroupMsgDb {
+  personHistoryRecent(request: PersonHistoryRecentRequest) {
+    return readPersonHistoryRecent(this.qq, request);
+  }
+
+  personHistoryPage(request: PersonHistoryRequest) {
+    return readPersonHistoryPage(this.qq, request);
+  }
+
+  contactDeviceSamples(partition: string, uid: string) {
+    return readContactDeviceSamples(this.qq, 'group', partition, uid);
+  }
+
   private readonly qq: QqDb;
+  private readonly timeIndex: GroupTimeIndex;
   private readonly senderNameIndexPath?: () => string;
   private senderNameIndex?: GroupSenderNameIndex;
   private senderPeriodIndex?: GroupSenderPeriodIndex;
 
   constructor(nt: NtHelperBinding, opts: GroupMsgDbOptions) {
     this.qq = new QqDb(nt, { dbPath: opts.dbPath, key: opts.key, algo: opts.algo });
+    this.timeIndex = new GroupTimeIndex(this.qq, opts.staticTimeIndex);
     const path = opts.senderNameIndexPath;
     this.senderNameIndexPath = typeof path === 'function' ? path : path ? () => path : undefined;
   }
@@ -229,16 +256,39 @@ export class GroupMsgDb {
     return this.senderNameIndex?.pending ?? false;
   }
 
+  private hasSendTypeColumnCache: Promise<boolean> | null = null;
+
+  /** 检测表是否含 `40013`（sendType）列；兼容精简夹具或旧库。 */
+  private hasSendTypeColumn(): Promise<boolean> {
+    if (!this.hasSendTypeColumnCache) {
+      this.hasSendTypeColumnCache = this.qq
+        .tableColumns('group_msg_table')
+        .then((cols) => cols.has('40013'))
+        .catch(() => false);
+    }
+    return this.hasSendTypeColumnCache;
+  }
+
   private async syncPlaceholderExcludeSql(): Promise<string> {
     return (await hasGroupSyncPlaceholderColumns(this.qq)) ? NOT_GROUP_SYNC_PLACEHOLDER_SQL : '';
   }
 
-  private async messageFields(): Promise<string> {
+  private async messageFields(includeSendType = false): Promise<string> {
     const columns = await this.qq.tableColumns('group_msg_table');
-    return [
+    const fields = [
       SELECT_COLUMNS,
       ...SENDER_NAME_COLUMNS.map((column) => (columns.has(column) ? `"${column}"` : 'NULL')),
-    ].join(',');
+    ];
+    if (includeSendType) fields.push(columns.has('40013') ? '"40013"' : 'NULL');
+    return fields.join(',');
+  }
+
+  /** 为主聊天流查询附加 `40013`（固定落在第 14 索引位，兼容缺列夹具）。 */
+  private async renderColumns(withSenderNames = false): Promise<string> {
+    if (withSenderNames) return this.messageFields(true);
+    return (await this.hasSendTypeColumn())
+      ? `${SELECT_COLUMNS},NULL,NULL,"40013"`
+      : `${SELECT_COLUMNS},NULL,NULL,NULL`;
   }
   get sourcePath(): string {
     return this.qq.dbPath;
@@ -276,13 +326,8 @@ export class GroupMsgDb {
 
   async calendar(targetGroupCode: string, bounds?: Required<MessageBounds>) {
     const exclude = await this.syncPlaceholderExcludeSql();
-    return queryMessageDays(
-      this.qq,
-      'group_msg_table',
-      '"40027"=?',
-      targetGroupCode,
-      bounds,
-      exclude || undefined,
+    return this.timeIndex.read(targetGroupCode, bounds ?? {}, ({ from, clause, value }) =>
+      queryMessageDays(this.qq, from, clause, value, bounds, exclude || undefined),
     );
   }
 
@@ -304,15 +349,21 @@ export class GroupMsgDb {
     limit = 500,
     direction: BrowseDirection = 'older',
   ) {
-    const rows = await queryBrowsePage(
-      this.qq,
-      'group_msg_table',
-      SELECT_COLUMN_NAMES,
-      { clause: '"40027"=?', value: conv },
+    const rows = await this.timeIndex.read(
+      conv,
       filter,
-      cursor,
-      limit,
-      direction,
+      (partition) =>
+        queryBrowsePage(
+          this.qq,
+          'group_msg_table',
+          SELECT_COLUMN_NAMES,
+          partition,
+          filter,
+          cursor,
+          limit,
+          direction,
+        ),
+      { cursor, limit, direction },
     );
     const timeIndex = SELECT_COLUMN_NAMES.indexOf('40050');
     const bodyIndex = SELECT_COLUMN_NAMES.indexOf('40800');
@@ -321,14 +372,8 @@ export class GroupMsgDb {
 
   async boundary(targetGroupCode: string, newest: boolean, bounds?: MessageBounds) {
     const exclude = await this.syncPlaceholderExcludeSql();
-    return queryMessageBoundary(
-      this.qq,
-      'group_msg_table',
-      '"40027"=?',
-      targetGroupCode,
-      newest,
-      bounds,
-      exclude || undefined,
+    return this.timeIndex.read(targetGroupCode, bounds ?? {}, ({ from, clause, value }) =>
+      queryMessageBoundary(this.qq, from, clause, value, newest, bounds, exclude || undefined),
     );
   }
 
@@ -340,7 +385,7 @@ export class GroupMsgDb {
   ): Promise<GroupMsg[]> {
     const exclude = includeSyncPlaceholders ? '' : NOT_GROUP_SYNC_PLACEHOLDER_SQL;
     const rows = await this.qq.query(
-      `SELECT ${SELECT_COLUMNS} FROM group_msg_table
+      `SELECT ${await this.renderColumns()} FROM group_msg_table
         WHERE "40027" = ?${exclude ? ` AND ${exclude}` : ''}
         ${ORDER_NEWEST_FIRST}
         LIMIT ?`,
@@ -358,7 +403,7 @@ export class GroupMsgDb {
     const rows = await newestHistoryPage(
       this.qq,
       'group_msg_table',
-      SELECT_COLUMNS,
+      await this.renderColumns(),
       { clause: '"40027"=?', value: targetGroupCode },
       limit,
       before,
@@ -371,7 +416,7 @@ export class GroupMsgDb {
   async listHistory(
     targetGroupCode: string,
     options: {
-      cursor?: { msgSeq: bigint; sendTime: bigint; msgId: bigint };
+      cursor?: HistoryCursor;
       min: bigint;
       max: bigint;
       descending: boolean;
@@ -379,18 +424,18 @@ export class GroupMsgDb {
       includeSyncPlaceholders?: boolean;
     },
   ): Promise<GroupMsg[]> {
-    const cursor = nativeHistoryCursor(options.cursor, options.descending);
+    const { cursor, min, max } = nativeHistoryRange(options);
     const direction = options.descending ? 'DESC' : 'ASC';
     const exclude = options.includeSyncPlaceholders ? '' : NOT_GROUP_SYNC_PLACEHOLDER_SQL;
     const rows = await this.qq.query(
-      `SELECT ${SELECT_COLUMNS} FROM group_msg_table WHERE "40027" = ? AND "40003" BETWEEN ? AND ?
+      `SELECT ${await this.renderColumns()} FROM group_msg_table WHERE "40027" = ? AND "40003" BETWEEN ? AND ?
        ${exclude ? `AND ${exclude}` : ''}
        ${cursor ? `AND ("40003","40050","40001") ${options.descending ? '<' : '>'} (?,?,?)` : ''}
        ORDER BY "40003" ${direction}, "40050" ${direction}, "40001" ${direction} LIMIT ?`,
       [
         targetGroupCode,
-        options.min,
-        options.max,
+        min,
+        max,
         ...(cursor ? [cursor.msgSeq, cursor.sendTime, cursor.msgId] : []),
         BigInt(options.limit),
       ],
@@ -407,7 +452,7 @@ export class GroupMsgDb {
   ): Promise<GroupMsg[]> {
     const exclude = includeSyncPlaceholders ? '' : NOT_GROUP_SYNC_PLACEHOLDER_SQL;
     const rows = await this.qq.query(
-      `SELECT ${SELECT_COLUMNS} FROM group_msg_table
+      `SELECT ${await this.renderColumns(wantsRecordedGroupSenderNames())} FROM group_msg_table
         WHERE "40027" = ? AND "40003" < ?${exclude ? ` AND ${exclude}` : ''}
         ${ORDER_NEWEST_FIRST}
         LIMIT ?`,
@@ -425,7 +470,7 @@ export class GroupMsgDb {
   ): Promise<GroupMsg[]> {
     const exclude = includeSyncPlaceholders ? '' : NOT_GROUP_SYNC_PLACEHOLDER_SQL;
     const rows = await this.qq.query(
-      `SELECT ${wantsRecordedGroupSenderNames() ? await this.messageFields() : SELECT_COLUMNS} FROM group_msg_table
+      `SELECT ${await this.renderColumns(wantsRecordedGroupSenderNames())} FROM group_msg_table
         WHERE "40027" = ? AND "40003" > ?${exclude ? ` AND ${exclude}` : ''}
         ${ORDER_OLDEST_FIRST}
         LIMIT ?`,
@@ -503,7 +548,7 @@ export class GroupMsgDb {
   ): Promise<GroupMsg[]> {
     const exclude = includeSyncPlaceholders ? '' : NOT_GROUP_SYNC_PLACEHOLDER_SQL;
     const rows = await this.qq.query(
-      `SELECT ${SELECT_COLUMNS} FROM group_msg_table
+      `SELECT ${await this.renderColumns()} FROM group_msg_table
         WHERE "40027" = ? AND "40003" >= ?${exclude ? ` AND ${exclude}` : ''}
         ${ORDER_NEWEST_FIRST}
         LIMIT ?`,
@@ -796,6 +841,16 @@ export class GroupMsgDb {
     return readMessageSendStatuses(this.qq, 'group_msg_table', ids);
   }
 
+  readReplySourcePointer(targetGroupCode: string, replyMsgId: bigint) {
+    return readReplySourcePointer(
+      this.qq,
+      'group_msg_table',
+      '"40027" = ?',
+      targetGroupCode,
+      replyMsgId,
+    );
+  }
+
   /**
    * Fetch full rows by msgSeq (40003) within ONE group (40027 = group code),
    * so the query hits the (40027,40003) composite index. Used to resolve FTS
@@ -807,7 +862,7 @@ export class GroupMsgDb {
     if (seqs.length === 0) return [];
     const placeholders = seqs.map(() => '?').join(',');
     const rows = await this.qq.query(
-      `SELECT ${SELECT_COLUMNS} FROM group_msg_table
+      `SELECT ${await this.renderColumns()} FROM group_msg_table
         WHERE "40027" = ? AND "40003" IN (${placeholders}) AND ${NOT_GROUP_SYNC_PLACEHOLDER_SQL}
         ${ORDER_NEWEST_FIRST}`,
       [targetGroupCode, ...seqs],
@@ -1038,10 +1093,9 @@ export class GroupMsgDb {
   }
 
   /**
-   * 从数据本身推断账号自己的 uin + uid：群聊没有 c2c 的 40021 对端列，只能靠
-   * QQ 的 40040 自证（1 = 本机真实按下发送键，排除「自己转发别人消息」的同步副本）。
-   * 取这些行里最常见的 (40033, 40020) 组合 —— 完全离线、与库本身自洽，
-   * 不依赖 profile_info / 会话身份。
+   * 从数据本身推断账号自己的 uin + uid：群聊没有 c2c 的 40021 对端列，使用
+   * QQ 的 `40040 = 1` 账号发送标记（会含少量 `40011=19` 通话和本人转发，但
+   * 众数仍稳定落在本账号）。取最常见的 `(40033, 40020)` 组合 —— 完全离线。
    *
    * 40020 必须「像 uid」：删除/撤回留下的占位行会把群号写进这一列。
    * 没有发过言时返回 `{ uin: null, uid: null }`。
@@ -1084,8 +1138,9 @@ export class GroupMsgDb {
     if (!opts.senderUid && !(opts.selfUin !== undefined && opts.selfUin > 0n)) {
       return buildWeekdayHourlyGrid([]);
     }
-    // 复用 `weq_annual_sendtime_dir_group("40050","40040")` 覆盖索引，零回表且口径与总览页一致。
-    const conditions: string[] = [`"40050" > 0`, `"40040" = 1`];
+    // 复用 `weq_annual_sendtime_src_group("40050","40013")` 覆盖索引，零回表且口径与总览页一致。
+    const sentExpr = (await this.hasSendTypeColumn()) ? `"40013" IN (1, 2, 4, 5)` : `"40040" = 1`;
+    const conditions: string[] = [`"40050" > 0`, sentExpr];
     const params: SqlValue[] = [];
     if (opts.startTime != null && opts.startTime > 0) {
       conditions.push(`"40050" >= ?`);
@@ -1331,41 +1386,49 @@ export class GroupMsgDb {
   }
 
   /**
-   * Split the whole table's rows in a time window into sent / received, in ONE
-   * pass. Sent means QQ's own 40040 marker = 1 (locally originated by this
-   * account), which excludes self-forwarded copies of other people's messages
-   * even though their senderUid is ours. No account identity is needed any
-   * more. Everything else — other members' rows and sync copies alike — is
-   * counted as received. This is the cheapest shape (one scan, no body
-   * decode).
+   * 统计时间窗内群消息的发出与收到数量。
+   *
+   * 拆成两段纯索引查询，避免把 `40027` / `40800` / `40011` / `40012` 过滤塞进主扫描
+   * 导致覆盖索引退化为千万级回表（实测 2026 年 1,171 万行曾达 45s）：
+   *   1. 裸 `("40050","40013")` 覆盖扫描算出 `(total, sent)`；
+   *   2. 复用 QQ 既有 `group_msg_table_idx40011_40012_40027` 扣除同步占位空壳。
+   *
+   * 实测 2026 年仅 9 条非 `(1,1)` 的 `40027` 脏分区行（0.00008%），年度概览不为此回表。
+   * 精简夹具缺 `40013` 时退回 `"40040" = 1`。
    */
   async countByDirection(
     opts: { startTime?: number; endTime?: number } = {},
   ): Promise<{ sent: number; received: number }> {
-    const conditions: string[] = [VALID_GROUP_PARTITION_SQL];
-    const exclude = await this.syncPlaceholderExcludeSql();
-    if (exclude) conditions.push(exclude);
+    const timeConditions: string[] = [];
     const whereParams: SqlValue[] = [];
     if (opts.startTime != null && opts.startTime > 0) {
-      conditions.push(`"40050" >= ?`);
+      timeConditions.push(`"40050" >= ?`);
       whereParams.push(BigInt(opts.startTime));
     }
     if (opts.endTime != null && opts.endTime > 0) {
-      conditions.push(`"40050" < ?`);
+      timeConditions.push(`"40050" < ?`);
       whereParams.push(BigInt(opts.endTime));
     }
-    const where = conditions.length > 0 ? ` WHERE ${conditions.join(' AND ')}` : '';
-    // 一次条件聚合，不用 `GROUP BY`：分组会多一个临时 B-tree，而 `40040` 的取值
-    // 只有 0/1，总数与「发出的」两条一算，收到数就是它们的差。年度报告第一页要
-    // 求开屏即出，这条查询在三张表 × 多个页面里被反复调用，值得省这一趟排序。
+    const timeWhere = timeConditions.length > 0 ? ` WHERE ${timeConditions.join(' AND ')}` : '';
+    const sentExpr = (await this.hasSendTypeColumn()) ? `"40013" IN (1, 2, 4, 5)` : `"40040" = 1`;
     const rows = await this.qq.query(
-      `SELECT COUNT(*) AS n, SUM(CASE WHEN "40040" = 1 THEN 1 ELSE 0 END) AS sent
-       FROM group_msg_table${where}`,
+      `SELECT COUNT(*) AS n, SUM(CASE WHEN ${sentExpr} THEN 1 ELSE 0 END) AS sent
+       FROM group_msg_table${timeWhere}`,
       whereParams,
     );
-    const total = Number(rows[0]?.[0] ?? 0);
-    const sent = Number(rows[0]?.[1] ?? 0);
-    const received = total - sent;
+    let total = Number(rows[0]?.[0] ?? 0);
+    let sent = Number(rows[0]?.[1] ?? 0);
+    if (await hasGroupSyncPlaceholderColumns(this.qq)) {
+      const syncConditions = [`"40011" = 1`, `"40012" = 1`, `"40800" IS NULL`, ...timeConditions];
+      const syncRows = await this.qq.query(
+        `SELECT COUNT(*) AS n, SUM(CASE WHEN ${sentExpr} THEN 1 ELSE 0 END) AS sent
+         FROM group_msg_table WHERE ${syncConditions.join(' AND ')}`,
+        whereParams,
+      );
+      total = Math.max(0, total - Number(syncRows[0]?.[0] ?? 0));
+      sent = Math.max(0, sent - Number(syncRows[0]?.[1] ?? 0));
+    }
+    const received = Math.max(0, total - sent);
     return { sent, received };
   }
 
@@ -1463,6 +1526,13 @@ export class GroupMsgDb {
     return tallyDressFromTable(this.qq, 'group_msg_table', conditions, params, emptyDressTally());
   }
 
+  /** 统计收到的群纯文本与引用回复（`40013=0, 2/1 或 9/33`）在合并后 `40801` 参考端簇上的分布。 */
+  async tallyClientClusters(
+    opts: { startTime?: number; endTime?: number } = {},
+  ): Promise<ClientClusterTally> {
+    return tallyClientClustersFromTable(this.qq, 'group_msg_table', 'group', opts);
+  }
+
   /**
    * 群内「每个发送者发了多少条」—— 一次 `GROUP BY 40020` 的索引扫描，不解码任何正文。
    *
@@ -1525,11 +1595,13 @@ export class GroupMsgDb {
     cursor?: BrowseCursor,
     limit = 2000,
   ) {
-    const query = browseConditions('"40027"=?', conv, filter, cursor, 'newer');
-    const rows = await this.qq.query(
-      `SELECT rowid,"40020",COALESCE("40050",0) FROM group_msg_table WHERE ${query.clause} AND ${SENDER_UID_SQL} ORDER BY COALESCE("40050",0) ASC,rowid ASC LIMIT ?`,
-      [...query.params, BigInt(limit)],
-    );
+    const rows = await this.timeIndex.read(conv, filter, ({ from, clause, value }) => {
+      const query = browseConditions(clause, value, filter, cursor, 'newer');
+      return this.qq.query(
+        `SELECT rowid,"40020",COALESCE("40050",0) FROM ${from} WHERE ${query.clause} AND ${SENDER_UID_SQL} ORDER BY COALESCE("40050",0) ASC,rowid ASC LIMIT ?`,
+        [...query.params, BigInt(limit)],
+      );
+    });
     return rows.map((row) => ({
       rowId: String(row[0]),
       uid: String(row[1] ?? ''),
@@ -1545,11 +1617,18 @@ export class GroupMsgDb {
     cursor?: BrowseCursor,
     limit = 500,
   ) {
-    const query = browseConditions('"40027"=?', conv, filter, cursor, 'newer');
-    const rows = await this.qq.query(
-      `SELECT rowid,"40001","40003","40020","40033",COALESCE("40050",0) FROM group_msg_table
+    const rows = await this.timeIndex.read(
+      conv,
+      filter,
+      ({ from, clause, value }) => {
+        const query = browseConditions(clause, value, filter, cursor, 'newer');
+        return this.qq.query(
+          `SELECT rowid,"40001","40003","40020","40033",COALESCE("40050",0) FROM ${from}
        WHERE ${query.clause} ORDER BY COALESCE("40050",0) ASC,rowid ASC LIMIT ?`,
-      [...query.params, BigInt(limit)],
+          [...query.params, BigInt(limit)],
+        );
+      },
+      { cursor, limit, direction: 'newer' },
     );
     return rows.map((row) => ({
       rowId: String(row[0]),
@@ -1735,6 +1814,7 @@ export class GroupMsgDb {
 
   /** Drop the cached native connection. Call on account switch / shutdown. */
   close(): void {
+    this.timeIndex.close();
     this.senderNameIndex?.close();
     this.senderPeriodIndex?.close();
     this.qq.close();
@@ -1754,6 +1834,19 @@ function weekStartDate(seconds: number): string {
 function rowToGroupMsg(row: SqlRow): GroupMsg {
   const msgType = toBigint(row[8]);
   const subType = toBigint(row[9]);
+  const isSyncPlaceholder = row[5] == null && msgType === 1n && subType === 1n;
+  const raw40801 = row[10] instanceof Uint8Array ? row[10] : undefined;
+  const sendTypeRaw = row.length > 14 && row[14] != null ? Number(toBigint(row[14])) : null;
+  const offlineDeviceCluster =
+    !isSyncPlaceholder && raw40801 && sendTypeRaw !== null
+      ? inferOfflineClientClusterFromBlob(
+          'group',
+          raw40801,
+          Number(msgType),
+          Number(subType),
+          sendTypeRaw,
+        )?.kind
+      : undefined;
   const message: GroupMsg = {
     msgId: toBigint(row[0]),
     senderUid: toStr(row[1]),
@@ -1766,8 +1859,10 @@ function rowToGroupMsg(row: SqlRow): GroupMsg {
     msgType,
     subType,
     decoration: decodeDress(row[10]),
+    ...(offlineDeviceCluster ? { offlineDeviceCluster } : {}),
     msgRandom: toBigint(row[11]),
-    ...(row[5] == null && msgType === 1n && subType === 1n ? { syncPlaceholder: true } : {}),
+    ...(sendTypeRaw !== null ? { sendType: BigInt(sendTypeRaw) } : {}),
+    ...(isSyncPlaceholder ? { syncPlaceholder: true } : {}),
   };
   if (row.length > SELECT_COLUMN_NAMES.length) {
     const sender = senderNameAtTime(row[12], row[13]);

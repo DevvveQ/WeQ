@@ -67,15 +67,12 @@ import type {
   AgentLabModelConfig,
   AgentLabModelRef,
   AgentLabProviderConfig,
-  ImageProviderConfig,
   TtsProviderConfig,
 } from '@weq/agentlab';
 import {
-  legacyImageProviderId,
   migrateLegacyAgentLab,
+  migrateLegacyImageProviders,
   normalizeImagePreferences,
-  normalizeImageProviderVendor,
-  normalizeImageProviders,
   type AiImagePreferences,
 } from '@weq/agentlab';
 import {
@@ -125,8 +122,10 @@ import {
 import { migrateSharedPreferences } from './shared_preferences_migration';
 import {
   displayPreferenceKeys,
+  normalizeMessageMetaDisplayMode,
   preferenceDefaults,
   validatePreferencePatch,
+  type MessageMetaDisplayMode,
 } from '../common/client_preferences';
 import { getLogger, logErrorContext } from '../common/logger';
 import {
@@ -899,6 +898,7 @@ export interface AgentLabSettings {
   defaultVisionModel: AgentLabModelRef | null;
   defaultVisionReasoningEffort: string;
   defaultEmbeddingModel: AgentLabModelRef | null;
+  defaultImageModel: AgentLabModelRef | null;
   defaultContextWindowTokens: number;
   defaultMaxOutputTokens: number | null;
 }
@@ -1069,8 +1069,6 @@ export interface AppSettings {
   oneBotByUin: Record<string, OneBotConfig>;
   weqAssistant: WeqAssistantConfig;
   agentLab: AgentLabSettings;
-  /** 生图服务商与模型配置（独立于 LLM，设置页与 TTS 放在一起）。 */
-  imageProviders: ImageProviderConfig[];
   aiImages: AiImagePreferences;
   /** 点击关闭按钮时的行为。默认 'tray'（最小化到托盘，后台服务继续运行）。 */
   windowCloseBehavior: WindowCloseBehavior;
@@ -1119,12 +1117,16 @@ export interface AppSettings {
   showMessageBubble: boolean;
   /** 按消息记录渲染字体；本地个性装扮可覆盖。 */
   showMessageFont: boolean;
-  /** Show the original conversation sequence beside each message. */
-  showMessageSeq: boolean;
-  /** 逐条显示 yyyy-mm-dd 格式的北京时间日期，与时间开关独立。 */
-  showMessageDate: boolean;
-  /** 逐条显示精确到秒的北京时间，与序号开关独立。 */
-  showMessageTime: boolean;
+  /** 消息序号（seq）在主聊天流的显示方式，兼容旧布尔值。 */
+  showMessageSeq: MessageMetaDisplayMode;
+  /** yyyy-mm-dd 北京时间日期在主聊天流的显示方式，兼容旧布尔值。 */
+  showMessageDate: MessageMetaDisplayMode;
+  /** 精确到秒的北京时间在主聊天流的显示方式，兼容旧布尔值。 */
+  showMessageTime: MessageMetaDisplayMode;
+  /** 漫游标记在主聊天流的显示方式。 */
+  showMessageRoaming: MessageMetaDisplayMode;
+  /** 发送设备来源图标在主聊天流的显示方式。 */
+  showMessageDevice: MessageMetaDisplayMode;
   /** 左栏「消息」入口显示汇总未读角标，不改变阅读状态。 */
   showMessageUnreadBadge: boolean;
   /** 联系人界面的好友与群聊显示未读消息数，不改变阅读状态。 */
@@ -1472,10 +1474,10 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
     defaultVisionModel: null,
     defaultVisionReasoningEffort: 'off',
     defaultEmbeddingModel: null,
+    defaultImageModel: null,
     defaultContextWindowTokens: DEFAULT_MODEL_CONTEXT_WINDOW_TOKENS,
     defaultMaxOutputTokens: DEFAULT_MODEL_MAX_OUTPUT_TOKENS,
   },
-  imageProviders: [],
   aiImages: normalizeImagePreferences(null),
   windowCloseBehavior: 'tray',
   windowsStyleControls: false,
@@ -1491,9 +1493,11 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   showMsgDecoration: true,
   showMessageBubble: true,
   showMessageFont: preferenceDefaults.showMessageFont,
-  showMessageSeq: false,
-  showMessageDate: false,
-  showMessageTime: false,
+  showMessageSeq: 'off',
+  showMessageDate: 'off',
+  showMessageTime: 'off',
+  showMessageRoaming: 'off',
+  showMessageDevice: 'off',
   showMessageUnreadBadge: true,
   showContactUnreadCount: false,
   readFromFirstUnread: false,
@@ -1891,7 +1895,7 @@ export class UserConfigService {
    */
   renameAccountConfigId(
     oldConfigId: string,
-    patch: { uin: string; configId: string; uid?: string },
+    patch: { uin: string; configId: string; uid?: string; identityVerifiedStamp?: string },
   ): string | null {
     if (!oldConfigId || !patch.configId || oldConfigId === patch.configId) return null;
     if (existsSync(join(this.root, 'config', 'accounts', `${patch.configId}.json`))) return null;
@@ -1914,6 +1918,9 @@ export class UserConfigService {
       uin: patch.uin,
       configId: patch.configId,
       ...(patch.uid ? { uid: patch.uid } : {}),
+      ...(patch.identityVerifiedStamp
+        ? { identityVerifiedStamp: patch.identityVerifiedStamp }
+        : {}),
     };
     try {
       writeFileAtomicSync(
@@ -1960,6 +1967,29 @@ export class UserConfigService {
       movedDirs: moved,
     });
     return patch.configId;
+  }
+
+  /** 记录静态账号已通过权威身份核验的文件印记，后续未变动启动可跳过重复探测。 */
+  markAccountIdentityVerified(configId: string, stamp: string): void {
+    if (!configId || !stamp) return;
+    const path = join(this.root, 'config', 'accounts', `${configId}.json`);
+    if (!existsSync(path)) return;
+    try {
+      const record = normalizeAccountConfig(
+        JSON.parse(readFileSync(path, 'utf-8')) as AccountConfig,
+      );
+      if (record.identityVerifiedStamp === stamp) return;
+      writeFileAtomicSync(
+        path,
+        JSON.stringify({ ...record, identityVerifiedStamp: stamp }, null, 2),
+      );
+    } catch (error) {
+      this.logger.warn('failed to persist static identity stamp', {
+        event: 'mark-static-identity-stamp-failed',
+        configId,
+        ...logErrorContext(error),
+      });
+    }
   }
 
   /** 目录改名；源不存在或目标已存在时跳过（不覆盖已有数据）。 */
@@ -2359,47 +2389,50 @@ export class UserConfigService {
       this.write({ settings: { ...(s ?? {}), agentLab: nextAgentLab } as UserConfig['settings'] });
       return this.settingsSnapshot();
     }
-    // 旧版把生图模型混在 agentLab.models 里（capability 含 image）：迁移为独立生图服务商配置。
-    if (s && !Object.hasOwn(s, 'imageProviders')) {
+    // 旧版把生图模型单独存在 imageProviders：幂等并回 agentLab.providers / models，
+    // 复用相同 (baseUrl, apiKey) 的服务商，并转换 sharedPreferences.groupEvents.imageProviderId。
+    if (s && Object.hasOwn(s, 'imageProviders')) {
+      const { imageProviders: legacyImageProviders, ...restSettings } =
+        s as UserConfig['settings'] & {
+          imageProviders?: unknown;
+        };
       const normalized = normalizeAgentLabSettings(s.agentLab);
-      const imageModels = normalized.models.filter((model) => model.capabilities.includes('image'));
-      if (imageModels.length > 0) {
-        const providersById = new Map(
-          normalized.providers.map((provider) => [provider.id, provider]),
-        );
-        const imageProviders: ImageProviderConfig[] = [];
-        for (const model of imageModels) {
-          const provider = providersById.get(model.providerId);
-          if (!provider) continue;
-          imageProviders.push({
-            id: legacyImageProviderId(model.providerId, model.id),
-            name: `${provider.name} · ${model.label || model.id}`,
-            vendor: normalizeImageProviderVendor(provider.vendor),
-            baseUrl: provider.baseUrl,
-            apiKey: provider.apiKey,
-            model: model.id,
-            createdAt: model.createdAt,
-            updatedAt: model.updatedAt,
-          });
-        }
-        const models = normalized.models.flatMap((model) => {
-          if (!model.capabilities.includes('image')) return [model];
-          const capabilities = model.capabilities.filter((capability) => capability !== 'image');
-          return capabilities.length > 0 ? [{ ...model, capabilities }] : [];
-        });
-        this.write({
-          settings: {
-            ...s,
-            agentLab: {
-              ...(s.agentLab as Record<string, unknown> | undefined),
-              providers: normalized.providers,
-              models,
-            },
-            imageProviders,
-          } as UserConfig['settings'],
-        });
-        return this.settingsSnapshot();
+      const migrated = migrateLegacyImageProviders({
+        providers: normalized.providers,
+        models: normalized.models,
+        imageProviders: legacyImageProviders,
+      });
+      const nextSettings: Record<string, unknown> = { ...restSettings };
+      if (migrated.migratedCount > 0) {
+        nextSettings.agentLab = {
+          ...(s.agentLab as Record<string, unknown> | undefined),
+          providers: migrated.providers,
+          models: migrated.models,
+        };
       }
+      const rawShared = s.sharedPreferences;
+      const rawGroupEvents = rawShared?.groupEvents as
+        | (Record<string, unknown> & { imageProviderId?: unknown; imageProviderRef?: unknown })
+        | undefined;
+      if (
+        rawGroupEvents &&
+        typeof rawGroupEvents.imageProviderId === 'string' &&
+        rawGroupEvents.imageProviderId.trim()
+      ) {
+        const mappedRef = migrated.refByLegacyId.get(rawGroupEvents.imageProviderId.trim());
+        const { imageProviderId: _legacyId, ...restGroupEvents } = rawGroupEvents;
+        nextSettings.sharedPreferences = {
+          ...rawShared,
+          groupEvents: {
+            ...restGroupEvents,
+            ...(mappedRef && rawGroupEvents.imageProviderRef == null
+              ? { imageProviderRef: mappedRef }
+              : {}),
+          },
+        };
+      }
+      this.write({ settings: nextSettings as UserConfig['settings'] });
+      return this.settingsSnapshot();
     }
     const resources = localModelResources(s);
     // 只补资源引用，不重写原始 provider / 密钥和未知旧字段；不搬动任何模型文件。
@@ -2482,9 +2515,14 @@ export class UserConfigService {
       showMsgDecoration: s?.showMsgDecoration ?? d.showMsgDecoration,
       showMessageBubble: s?.showMessageBubble ?? s?.showMsgDecoration ?? d.showMessageBubble,
       showMessageFont: s?.showMessageFont ?? s?.showMsgDecoration ?? d.showMessageFont,
-      showMessageSeq: s?.showMessageSeq ?? d.showMessageSeq,
-      showMessageDate: s?.showMessageDate ?? d.showMessageDate,
-      showMessageTime: s?.showMessageTime ?? d.showMessageTime,
+      showMessageSeq: normalizeMessageMetaDisplayMode(s?.showMessageSeq, d.showMessageSeq),
+      showMessageDate: normalizeMessageMetaDisplayMode(s?.showMessageDate, d.showMessageDate),
+      showMessageTime: normalizeMessageMetaDisplayMode(s?.showMessageTime, d.showMessageTime),
+      showMessageRoaming: normalizeMessageMetaDisplayMode(
+        s?.showMessageRoaming,
+        d.showMessageRoaming,
+      ),
+      showMessageDevice: normalizeMessageMetaDisplayMode(s?.showMessageDevice, d.showMessageDevice),
       showMessageUnreadBadge: s?.showMessageUnreadBadge ?? d.showMessageUnreadBadge,
       showContactUnreadCount: s?.showContactUnreadCount ?? d.showContactUnreadCount,
       readFromFirstUnread: s?.readFromFirstUnread ?? d.readFromFirstUnread,
@@ -2614,6 +2652,7 @@ export class UserConfigService {
           s?.agentLab?.defaultVisionReasoningEffort,
         ),
         defaultEmbeddingModel: normalizeAgentLabDefaultModel(s?.agentLab?.defaultEmbeddingModel),
+        defaultImageModel: normalizeAgentLabDefaultModel(s?.agentLab?.defaultImageModel),
         defaultContextWindowTokens:
           modelTokenCount(s?.agentLab?.defaultContextWindowTokens) ??
           d.agentLab.defaultContextWindowTokens,
@@ -2623,7 +2662,6 @@ export class UserConfigService {
             : (modelTokenCount(s?.agentLab?.defaultMaxOutputTokens) ??
               d.agentLab.defaultMaxOutputTokens),
       },
-      imageProviders: normalizeImageProviders(s?.imageProviders),
       aiImages: normalizeImagePreferences(s?.aiImages),
     };
     this.settingsCache = { source: s, value };
@@ -2745,9 +2783,23 @@ export class UserConfigService {
       showMessageBubble:
         patch.showMessageBubble ?? patch.showMsgDecoration ?? current.showMessageBubble,
       showMessageFont: patch.showMessageFont ?? patch.showMsgDecoration ?? current.showMessageFont,
-      showMessageSeq: patch.showMessageSeq ?? current.showMessageSeq,
-      showMessageDate: patch.showMessageDate ?? current.showMessageDate,
-      showMessageTime: patch.showMessageTime ?? current.showMessageTime,
+      showMessageSeq: normalizeMessageMetaDisplayMode(patch.showMessageSeq, current.showMessageSeq),
+      showMessageDate: normalizeMessageMetaDisplayMode(
+        patch.showMessageDate,
+        current.showMessageDate,
+      ),
+      showMessageTime: normalizeMessageMetaDisplayMode(
+        patch.showMessageTime,
+        current.showMessageTime,
+      ),
+      showMessageRoaming: normalizeMessageMetaDisplayMode(
+        patch.showMessageRoaming,
+        current.showMessageRoaming,
+      ),
+      showMessageDevice: normalizeMessageMetaDisplayMode(
+        patch.showMessageDevice,
+        current.showMessageDevice,
+      ),
       showMessageUnreadBadge: patch.showMessageUnreadBadge ?? current.showMessageUnreadBadge,
       showContactUnreadCount: patch.showContactUnreadCount ?? current.showContactUnreadCount,
       readFromFirstUnread: patch.readFromFirstUnread ?? current.readFromFirstUnread,
@@ -2935,6 +2987,10 @@ export class UserConfigService {
           patch.agentLab?.defaultEmbeddingModel !== undefined
             ? normalizeAgentLabDefaultModel(patch.agentLab.defaultEmbeddingModel)
             : current.agentLab.defaultEmbeddingModel,
+        defaultImageModel:
+          patch.agentLab?.defaultImageModel !== undefined
+            ? normalizeAgentLabDefaultModel(patch.agentLab.defaultImageModel)
+            : current.agentLab.defaultImageModel,
         defaultContextWindowTokens:
           modelTokenCount(patch.agentLab?.defaultContextWindowTokens) ??
           current.agentLab.defaultContextWindowTokens,
@@ -2944,10 +3000,6 @@ export class UserConfigService {
             : (modelTokenCount(patch.agentLab?.defaultMaxOutputTokens) ??
               current.agentLab.defaultMaxOutputTokens),
       },
-      imageProviders:
-        patch.imageProviders !== undefined
-          ? normalizeImageProviders(patch.imageProviders)
-          : current.imageProviders,
       aiImages: normalizeImagePreferences({ ...current.aiImages, ...patch.aiImages }),
     };
     const stored: DeepPartial<AppSettings> = { ...next };
@@ -2985,7 +3037,6 @@ export class UserConfigService {
       mcpEnabled: next.mcp.enabled,
       mcpPort: next.mcp.port,
       agentLabProviderCount: next.agentLab.providers.length,
-      imageProviderCount: next.imageProviders.length,
       externalRkeyServerCount: next.externalRkey.servers.length,
       ssePushServerCount: next.ssePush.servers.length,
       ssePushEnabled: next.ssePush.enabledServerId !== null,

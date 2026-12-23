@@ -45,6 +45,7 @@ describe('设置重构的规范目标与旧入口分流', () => {
     expect(settingsGroupFor('startup').sections).toEqual([
       'startup',
       'global',
+      'saving',
       'resource-loading',
       'data-saver',
     ]);
@@ -73,9 +74,8 @@ describe('设置重构的规范目标与旧入口分流', () => {
       'database-management',
       'diagnostics',
     ]);
-    expect(settingsGroupFor('api-providers').sections).toEqual([
-      'api-providers',
-      'api-models',
+    expect(settingsGroupFor('api-services').sections).toEqual([
+      'api-services',
       'model-usage',
       'ai-privacy',
     ]);
@@ -105,7 +105,19 @@ describe('设置重构的规范目标与旧入口分流', () => {
     { section: 'applock', item: '启用应用锁', target: 'privacy', settingId: 'app-lock' },
     { section: 'applock', item: '解锁方式', target: 'privacy', settingId: 'unlock-method' },
     { section: 'applock', item: '空闲自动锁定', target: 'privacy', settingId: 'auto-lock' },
-    { section: 'saving', target: 'global' },
+    { section: 'saving', target: 'saving' },
+    {
+      section: 'storage',
+      item: '默认保存目录',
+      target: 'saving',
+      settingId: 'default-save-dir',
+    },
+    {
+      section: 'diagnostics',
+      item: '清除 WeQ 已读记录',
+      target: 'diagnostics',
+      settingId: 'clear-local-read-records',
+    },
     { section: 'storage', target: 'weq-storage' },
     {
       section: 'storage',
@@ -211,8 +223,10 @@ describe('设置重构的规范目标与旧入口分流', () => {
     { section: 'applock', item: '隐私模式', target: 'privacy', settingId: 'privacy-mode' },
     { section: 'daemon', target: 'version', settingId: 'builtin-components' },
     { section: 'assistant', target: 'assistant' },
-    { section: 'tts', target: 'api-providers' },
-    { section: 'agentlab', target: 'api-models' },
+    { section: 'api-providers', target: 'api-services', settingId: 'llm-providers' },
+    { section: 'api-models', target: 'api-services', settingId: 'llm-models' },
+    { section: 'tts', target: 'api-services', settingId: 'tts-providers' },
+    { section: 'agentlab', target: 'api-services' },
     { section: 'local-models', target: 'enhancement-packs' },
     { section: 'intent-models', target: 'enhancement-packs', settingId: 'enhancement-intent' },
     { section: 'help', target: 'faq' },

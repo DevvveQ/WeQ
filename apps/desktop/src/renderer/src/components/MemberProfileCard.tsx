@@ -1,3 +1,4 @@
+import { PersonHistory } from './contactProfile/PersonHistory';
 import type { ProfilePoint } from '../lib/profileCardMotion';
 import { useContext, useEffect, type ReactNode } from 'react';
 import type { User } from '../im-template/template/types';
@@ -120,6 +121,14 @@ export function MemberProfileCard({
                     leading={
                       <ContactGroupContent
                         person={person}
+                        settings={settings}
+                        onNavigate={onClose}
+                      />
+                    }
+                    trailing={
+                      <PersonHistory
+                        person={person}
+                        groupCode={person.profileContext?.groupCode}
                         settings={settings}
                         onNavigate={onClose}
                       />

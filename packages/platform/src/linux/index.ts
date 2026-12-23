@@ -111,7 +111,7 @@ export function createLinuxPlatform(
   // The account's database must be held by QQ itself.
   const probeQqPid = (uin: string): number | null => {
     const dbPath = findNtMsgDb(uid(uin), home, override());
-    if (!dbPath) throw new Error('找不到该账号的 QQ 消息数据库');
+    if (!dbPath) return null;
     const probe = native.ntHelper.probeDbLock(dbPath);
     if (!probe.success) throw new Error(probe.msg || '无法检查 QQ 消息数据库的占用状态');
     return probe.holders.find((holder) => isQqProcessName(holder.name))?.pid ?? null;

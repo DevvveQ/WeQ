@@ -404,6 +404,37 @@ export function mergeDressTally(parts: DressTally[]): DressTally {
   return out;
 }
 
+export interface ReplySourcePointer {
+  sourceClientSeq: bigint;
+  sourceSendTime: bigint;
+}
+
+/**
+ * 按需读取引用消息行的 `40850`（引用源序号）与 `40851`（引用源时间，群表恒 0）。
+ * 缺少 `40850` 列的精简夹具或无有效值时返回 `null`。
+ */
+export async function readReplySourcePointer(
+  qq: QqDb,
+  table: string,
+  partitionClause: string,
+  partitionValue: SqlValue,
+  replyMsgId: bigint,
+): Promise<ReplySourcePointer | null> {
+  const columns = await qq.tableColumns(table);
+  if (!columns.has('40850')) return null;
+  const timeExpr = columns.has('40851') ? '"40851"' : '0';
+  const rows = await qq.query(
+    `SELECT "40850", ${timeExpr} FROM ${table} WHERE "40001" = ? AND ${partitionClause} LIMIT 1`,
+    [replyMsgId, partitionValue],
+  );
+  const row = rows[0];
+  if (!row) return null;
+  const sourceClientSeq = toBigint(row[0]);
+  const sourceSendTime = toBigint(row[1]);
+  if (sourceClientSeq <= 0n && sourceSendTime <= 0n) return null;
+  return { sourceClientSeq, sourceSendTime };
+}
+
 export function toBigint(v: SqlValue | undefined): bigint {
   if (typeof v === 'bigint') return v;
   if (typeof v === 'number') return BigInt(v);

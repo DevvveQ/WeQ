@@ -136,6 +136,7 @@ export function GrayTipRevokeMessage({
             user={user}
           />
           <span className="px-1">的消息</span>
+          {recallDisplayText && <span className="weq-graytip-muted">{recallDisplayText}</span>}
         </>
       )}
     </div>

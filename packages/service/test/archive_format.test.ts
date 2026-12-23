@@ -97,6 +97,77 @@ describe('正式导出格式', () => {
     }
   });
 
+  it('群聊启用资料导出时忽略群资料中的 undefined 属性', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'weq-archive-group-profile-'));
+    const outputPath = join(root, 'messages.json');
+    const msgs = {
+      getGroupAfter: async () => [
+        {
+          targetGroupCode: '20001',
+          msgId: 1n,
+          msgSeq: 1n,
+          senderUid: 'u_fixture',
+          senderUin: 10002n,
+          sendTime: 1793800000n,
+          elements: [{ type: 'text', data: { textContent: '合成正文' } }],
+        },
+      ],
+      getGroupSeqlessAfterRowId: async () => [],
+    } as unknown as MsgService;
+    try {
+      await exportArchiveConversation(msgs, {
+        kind: 'group',
+        conv: '20001',
+        outputPath,
+        format: 'json',
+        archive: {
+          ...options,
+          content: {
+            messages: 'local',
+            voice: 'none',
+            images: 'none',
+            videos: 'none',
+            files: 'none',
+            bubble: 'none',
+            font: 'none',
+            avatar: 'none',
+            widget: 'none',
+            qqFaces: 'none',
+            profiles: 'local',
+          },
+        },
+        profiles: {
+          groupByCode: async () => ({
+            groupCode: '20001',
+            groupName: '合成群',
+            remark: '',
+            memberCount: 2,
+            maxMemberCount: 100,
+            ownerUid: 'u_owner',
+            createTime: 1793800000,
+            leaveFlag: 0,
+            address: undefined,
+          }),
+          profilesByUids: async () => [],
+          listBuddies: async () => [],
+          listCategories: async () => [],
+          listGroupMembers: async () => [],
+          groupOwnerUid: async () => 'u_owner',
+        },
+      });
+      const { archive } = await readArchiveFile(outputPath, 'json');
+      const group = archive.records.find(
+        (row) => row.kind === 'directory' && row.data.type === 'group',
+      );
+      expect(group).toBeDefined();
+      const attrNames = (group!.native?.attributes ?? []).map((item) => item.name);
+      expect(attrNames).toContain('source.memberCount');
+      expect(attrNames).not.toContain('source.address');
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it('数字键按 UTF-16 顺序直接编码，大整数不经过数值转换', () => {
     expect(canonical({ 2: 'b', 10: 'a' })).toBe('{"10":"a","2":"b"}');
     expect(() => canonical({ n: 9007199254740992 })).toThrow('整数精度');

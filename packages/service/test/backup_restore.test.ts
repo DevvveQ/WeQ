@@ -472,6 +472,8 @@ it.each([
   ['overwrite', 'defaultVisionModel'],
   ['skip', 'defaultEmbeddingModel'],
   ['overwrite', 'defaultEmbeddingModel'],
+  ['skip', 'defaultImageModel'],
+  ['overwrite', 'defaultImageModel'],
 ] as const)('默认模型恢复兼容旧备份、明确清空及本机冲突（%s/%s）', (conflict, field) => {
   const localRef = { providerId: 'local', model: 'local-chat' };
   const importedRef = { providerId: 'imported', model: 'imported-chat' };
@@ -551,7 +553,7 @@ it.each([false, true])('旧退出提醒字段在真实备份恢复事务中被�
   expect(applyPendingWeqBackupRestore(f.root, f.cache)?.status).toBe('applied');
   const saved = read(join(f.root, 'config.json'));
   expect(saved.settings).not.toHaveProperty('quitConfirmSuppressed');
-  expect(saved.settings).toHaveProperty('showMessageTime', false);
+  expect(saved.settings).toHaveProperty('showMessageTime', 'off');
 });
 
 it.each(['skip', 'overwrite'] as const)(

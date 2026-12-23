@@ -238,9 +238,14 @@ it('必须产物名来自实际 builder 宏规则，AppImage 与 tar 的 x64 名
 it('真实 Git 图验证共享祖先、dev 独有提交和标签检出不匹配，不访问远端', () => {
   const dir = mkdtempSync(join(tmpdir(), 'weq-release-plan-'));
   temporary.push(dir);
+  // 从 linked worktree 的 Git hook 运行测试时，不能让临时仓库继承 GIT_DIR 等指向真实仓库的变量。
+  const env = { ...process.env };
+  const local = execFileSync('git', ['rev-parse', '--local-env-vars'], { encoding: 'utf8' });
+  for (const key of local.trim().split(/\s+/)) delete env[key];
   const git = (...args: string[]) =>
     execFileSync('git', args, {
       cwd: dir,
+      env,
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
     }).trim();
@@ -269,7 +274,7 @@ it('真实 Git 图验证共享祖先、dev 独有提交和标签检出不匹配�
     const child = spawnSync(
       process.execPath,
       [join(root, 'scripts/release-control.mjs'), 'classify'],
-      { cwd: dir, env: { ...process.env, TAG: tag, GITHUB_OUTPUT: output }, encoding: 'utf8' },
+      { cwd: dir, env: { ...env, TAG: tag, GITHUB_OUTPUT: output }, encoding: 'utf8' },
     );
     return { child, output: readFileSync(output, 'utf8') };
   };
@@ -326,9 +331,13 @@ it('只有最后公开任务可发布，任一平台失败不会越过该任务�
 it('手动 Windows 预检不进入发布分类，也不上传产物', () => {
   expect(workflow.jobs.gate?.if).toBe("github.event_name == 'push'");
   const steps = workflow.jobs.windows?.steps ?? [];
-  expect(steps.find((step) => step.run?.includes('--publish never'))?.if).toBe(
-    "github.event_name == 'workflow_dispatch'",
-  );
+  const stage = steps.find((step) => step.run?.includes('--dir --publish never'));
+  expect(stage?.run).toContain('--win');
+  expect(
+    steps.find(
+      (step) => step.run?.includes('--prepackaged') && step.run.includes('--publish never'),
+    )?.if,
+  ).toBe("github.event_name == 'workflow_dispatch'");
   for (const command of ['--publish always', 'upload-enhancement-engines.mjs'])
     expect(steps.find((step) => step.run?.includes(command))?.if).toBe(
       "github.event_name == 'push'",

@@ -1,4 +1,11 @@
-import { createContext, useContext, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
+import {
+  createContext,
+  useContext,
+  useLayoutEffect,
+  useRef,
+  useSyncExternalStore,
+  type RefObject,
+} from 'react';
 import { useRenderDocument } from './renderDocument';
 
 /** Portal 保留 React 上下文：子浮层始终高于所属父窗的最新层级。 */
@@ -10,7 +17,37 @@ export const OVERLAY_TOAST_LAYER = 4000;
 /** 每两层之间为通知横幅留一层。 */
 const OVERLAY_LAYER_STEP = 2;
 export type OverlayKind = 'surface' | 'menu';
-type OverlayEntry = { parent: symbol | undefined; kind: OverlayKind };
+type OverlayEntry = {
+  parent: symbol | undefined;
+  parentChain?: readonly symbol[];
+  kind: OverlayKind;
+};
+
+function sameScopeChain(left?: readonly symbol[], right?: readonly symbol[]): boolean {
+  if (left === right) return true;
+  if (!left || !right || left.length !== right.length) return false;
+  return left.every((item, index) => item === right[index]);
+}
+
+const elementScopes = new WeakMap<Element, symbol>();
+
+function asElement(target: EventTarget | Node | null | undefined): Element | null {
+  if (!target || typeof target !== 'object') return null;
+  if ('nodeType' in target) {
+    const node = target as Node;
+    return node.nodeType === 1 ? (node as Element) : node.parentElement;
+  }
+  return null;
+}
+
+/** 绑定浮层根节点与其层级身份，供跨 Portal 的全局宿主反查所属父窗。 */
+export function registerOverlayElement(element: Element | null, scope: symbol): () => void {
+  if (!element) return () => {};
+  elementScopes.set(element, scope);
+  return () => {
+    if (elementScopes.get(element) === scope) elementScopes.delete(element);
+  };
+}
 
 function layerAt(index: number) {
   return OVERLAY_BASE_LAYER + (index + 1) * OVERLAY_LAYER_STEP;
@@ -24,14 +61,34 @@ function createOverlayStack() {
     for (const listener of listeners) listener();
   };
   function descendsFrom(key: symbol, ancestor: symbol): boolean {
-    for (let parent = entries.get(key)?.parent; parent; parent = entries.get(parent)?.parent)
+    const seen = new Set<symbol>();
+    for (let parent = entries.get(key)?.parent; parent; parent = entries.get(parent)?.parent) {
+      if (seen.has(parent)) break;
+      seen.add(parent);
       if (parent === ancestor) return true;
+    }
     return false;
   }
   return {
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => listeners.delete(listener);
+    },
+    has(key: symbol) {
+      return entries.has(key);
+    },
+    chainFrom(key: symbol): symbol[] {
+      const chain: symbol[] = [];
+      const seen = new Set<symbol>();
+      for (
+        let current: symbol | undefined = key;
+        current && entries.has(current) && !seen.has(current);
+        current = entries.get(current)?.parent
+      ) {
+        seen.add(current);
+        chain.push(current);
+      }
+      return chain;
     },
     layerFor(key: symbol) {
       const index = order.indexOf(key);
@@ -42,19 +99,47 @@ function createOverlayStack() {
     },
     activate(key: symbol, entry: OverlayEntry) {
       const exists = entries.has(key);
+      const prev = entries.get(key);
+      const safeParent = (candidate: symbol | undefined) =>
+        candidate && candidate !== key && !descendsFrom(candidate, key) ? candidate : undefined;
+      const parentChain = entry.parentChain?.length ? entry.parentChain : undefined;
+      const parent = parentChain
+        ? parentChain.find((candidate) => entries.has(candidate) && safeParent(candidate))
+        : safeParent(entry.parent);
+      const safeEntry: OverlayEntry = {
+        parent,
+        ...(parentChain ? { parentChain } : {}),
+        kind: entry.kind,
+      };
       if (!exists && layerAt(order.length) >= OVERLAY_TOAST_LAYER)
         throw new Error('同时打开的浮层过多。');
       // 父窗置前时整组移动，保留子浮层之间的顺序。
       const children = order.filter((item) => descendsFrom(item, key));
       const branch = new Set([key, ...children]);
       const next = [...order.filter((item) => !branch.has(item)), ...branch];
-      if (exists && next.every((item, index) => item === order[index])) return;
-      entries.set(key, entry);
+      const orderChanged =
+        !exists ||
+        next.length !== order.length ||
+        next.some((item, index) => item !== order[index]);
+      const metaChanged =
+        prev?.parent !== safeEntry.parent ||
+        prev?.kind !== safeEntry.kind ||
+        !sameScopeChain(prev?.parentChain, safeEntry.parentChain);
+      if (!orderChanged && !metaChanged) return;
+      entries.set(key, safeEntry);
       order = next;
-      notify();
+      if (orderChanged || prev?.kind !== safeEntry.kind) notify();
     },
     release(key: symbol) {
       if (!entries.delete(key)) return;
+      // 仅对携带祖先链的根部宿主做回退接管；React 子树节点保留原父窗身份，父窗重开时仍保持成组。
+      for (const [id, entry] of entries) {
+        if (!entry.parentChain || entry.parent !== key) continue;
+        const nextParent = entry.parentChain.find(
+          (candidate) => candidate !== id && entries.has(candidate) && !descendsFrom(candidate, id),
+        );
+        entries.set(id, { ...entry, parent: nextParent });
+      }
       order = order.filter((item) => item !== key);
       notify();
     },
@@ -78,6 +163,46 @@ function stackFor(document: Document) {
 
 export function hasOverlayDescendant(scope: symbol, document: Document): boolean {
   return stacks.get(document)?.hasDescendant(scope) ?? false;
+}
+
+/** 从触发元素所在 DOM 链向上查找当前仍存活的浮层身份。 */
+export function overlayScopeForElement(
+  target: EventTarget | Node | null | undefined,
+): symbol | undefined {
+  const element = asElement(target);
+  if (!element) return undefined;
+  const stack = stacks.get(element.ownerDocument);
+  if (!stack) return undefined;
+  for (let node: Element | null = element; node; node = node.parentElement) {
+    const scope = elementScopes.get(node);
+    if (scope && stack.has(scope)) return scope;
+  }
+  return undefined;
+}
+
+/** 记录触发时的祖先链，异步打开或菜单已关闭后仍可归属到仍在场的父窗。 */
+export function captureOverlayScopeChain(
+  target?: EventTarget | Node | null,
+): readonly symbol[] | undefined {
+  const fallback = typeof document === 'undefined' ? undefined : document.activeElement;
+  const element = asElement(target !== undefined ? target : fallback);
+  if (!element) return undefined;
+  const stack = stacks.get(element.ownerDocument);
+  if (!stack) return undefined;
+  const scope = overlayScopeForElement(element);
+  if (!scope) return undefined;
+  const chain = stack.chainFrom(scope);
+  return chain.length ? chain : undefined;
+}
+
+export function resolveOverlayParent(
+  chain: readonly symbol[] | undefined,
+  ownerDocument: Document | undefined,
+): symbol | undefined {
+  if (!chain?.length || !ownerDocument) return undefined;
+  const stack = stacks.get(ownerDocument);
+  if (!stack) return undefined;
+  return chain.find((scope) => stack.has(scope));
 }
 
 export function useToastLayer() {
@@ -108,10 +233,23 @@ export function useOverlayLayer(active: boolean, kind?: OverlayKind): number | u
 /** 外壳把稳定身份传给 Portal 子树，不以会随排序变化的层号标识父窗。 */
 export function useOverlayLayerScope(
   active: boolean,
-  { kind = 'surface', revision = 0 }: { kind?: OverlayKind; revision?: number } = {},
+  {
+    kind = 'surface',
+    revision = 0,
+    parent: explicitParent,
+    parentChain,
+    elementRef,
+  }: {
+    kind?: OverlayKind;
+    revision?: number;
+    parent?: symbol;
+    parentChain?: readonly symbol[];
+    elementRef?: RefObject<Element | null>;
+  } = {},
 ) {
   const stack = stackFor(useRenderDocument());
-  const parent = useContext(OverlayLayerContext);
+  const contextParent = useContext(OverlayLayerContext);
+  const parent = explicitParent ?? contextParent;
   const key = useRef(Symbol('overlay')).current;
   const previousRevision = useRef(revision);
   const layer = useSyncExternalStore(
@@ -121,12 +259,20 @@ export function useOverlayLayerScope(
   );
   useLayoutEffect(() => {
     if (!active) return;
-    stack.activate(key, { parent, kind });
-    return () => stack.release(key);
-  }, [active, key, parent, kind, stack]);
+    stack.activate(key, { parent, parentChain, kind });
+  }, [active, key, parent, parentChain, kind, stack]);
   useLayoutEffect(() => {
-    if (active && revision !== previousRevision.current) stack.activate(key, { parent, kind });
+    if (!active) return;
+    return () => stack.release(key);
+  }, [active, key, stack]);
+  useLayoutEffect(() => {
+    if (active && revision !== previousRevision.current)
+      stack.activate(key, { parent, parentChain, kind });
     previousRevision.current = revision;
-  }, [active, key, parent, kind, revision, stack]);
+  }, [active, key, parent, parentChain, kind, revision, stack]);
+  useLayoutEffect(() => {
+    if (!active || !elementRef) return;
+    return registerOverlayElement(elementRef.current, key);
+  }, [active, elementRef, key]);
   return { layer: active ? layer : undefined, scope: key };
 }

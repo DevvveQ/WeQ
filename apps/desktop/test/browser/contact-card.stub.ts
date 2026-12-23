@@ -105,17 +105,175 @@ function value(path: string, input: Record<string, unknown>) {
       hasMore: false,
       cursor: null,
     };
-  if (path === 'account.groupSenderNames') {
-    const point = {
-      groupCode: '10003',
-      groupName: '合成群',
-      msgId: '102',
-      msgSeq: '52',
-      sendTime: 1725217445,
+  if (path === 'account.qqActions.qzoneSpaceProfile') return null;
+  if (path === 'account.listGroupEssenceSeqs') return [];
+  const anchor = { kind: 'group', conv: '10003', id: '102', seq: '52', time: 1725217445 };
+  const qaRecord = qa as unknown as Record<string, unknown>;
+  let historyState = qaRecord.historyState as
+    | Map<string, { status: string; background: boolean; pausedByUser?: boolean }>
+    | undefined;
+  if (!historyState) {
+    historyState = new Map();
+    qaRecord.historyState = historyState;
+  }
+  if (path === 'account.personHistory.control') {
+    const target = input.target as { uid: string; scope: string; groupCode?: string };
+    const key = `${target.uid}:${target.scope}:${target.groupCode ?? ''}`;
+    const action = input.action as string;
+    const prev = historyState.get(key) ?? {
+      status: 'idle',
+      background: false,
+      pausedByUser: false,
     };
+    const next =
+      action === 'start' || action === 'restart'
+        ? { status: 'running', background: false, pausedByUser: false }
+        : action === 'pause'
+          ? { status: 'paused', background: prev.background, pausedByUser: true }
+          : action === 'background'
+            ? { status: 'running', background: true, pausedByUser: false }
+            : action === 'close' && !prev.background && prev.status === 'running'
+              ? { status: 'paused', background: false, pausedByUser: false }
+              : prev;
+    historyState.set(key, next);
     return {
-      rows: [{ ...point, kind: 'card', name: '旧群昵称', first: point, last: point }],
-      indexPending: false,
+      ...next,
+      scanned:
+        next.status === 'idle'
+          ? []
+          : [
+              ...(target.scope === 'all' || target.scope === 'c2c'
+                ? [{ kind: 'c2c', scanned: 256, scannedTime: 1725217445, done: false }]
+                : []),
+              ...(target.scope !== 'c2c'
+                ? [{ kind: 'group', scanned: 1024, scannedTime: 1725217445, done: false }]
+                : []),
+            ],
+    };
+  }
+  if (path === 'account.personHistory.conversations')
+    return (input.filter as { field: string }).field === 'nickname'
+      ? [
+          { last: anchor, count: 1 },
+          { last: { ...anchor, conv: '10004' }, count: 2 },
+        ]
+      : [{ last: anchor, count: 1 }];
+  if (path === 'account.personHistory.periods')
+    return { rows: [{ first: anchor, last: anchor, count: 1 }] };
+  if (path === 'account.personHistory.preview')
+    return {
+      mode: 'qq',
+      deletedIds: [],
+      hiddenIds: [],
+      hasMore: false,
+      nextCursor: null,
+      items: [
+        {
+          kind: 'group',
+          conv: input.conv,
+          msgId: '102',
+          msgSeq: '52',
+          msgRandom: '12',
+          senderUid: 'u_sample',
+          senderUin: '10002',
+          sendTime: '1725217445',
+          elements: [{ type: 'text', data: { textContent: '按称呼筛选的消息' } }],
+        },
+      ],
+    };
+  if (path === 'account.personHistory.summary') {
+    const target = input.target as { tab: string; scope: string };
+    const point = anchor;
+    const rows =
+      target.tab === 'names' && target.scope !== 'c2c'
+        ? [
+            {
+              field: 'nickname',
+              value: '旧昵称',
+              first: point,
+              last: point,
+              count: 3,
+              inferred: 0,
+            },
+            {
+              field: 'card',
+              groupCode: '10003',
+              groupName: '合成群',
+              value: '旧群昵称',
+              first: point,
+              last: point,
+              count: 1,
+              inferred: 0,
+            },
+          ]
+        : target.tab === 'devices'
+          ? [
+              {
+                field: 'platform',
+                value: 'Android',
+                icon: 'android',
+                count: 155,
+                inferred: 152,
+                first: { ...point, time: point.time - 64 * 86400 },
+                last: point,
+                children: [
+                  ...['9.5.0.44475', '9.3.95.44050'].map((version, i) => {
+                    const value = '小米手机 ' + (i + 1);
+                    const stat = {
+                      platform: 'Android',
+                      count: i + 2,
+                      inferred: i ? 0 : 2,
+                      first: { ...point, time: point.time - 1200 },
+                      last: point,
+                    };
+                    return {
+                      ...stat,
+                      field: 'device',
+                      value,
+                      icon: 'android',
+                      children: [{ ...stat, field: 'version', device: value, value: version }],
+                    };
+                  }),
+                  {
+                    field: 'device',
+                    value: '未识别设备',
+                    platform: 'Android',
+                    count: 150,
+                    inferred: 150,
+                    first: { ...point, time: point.time - 64 * 86400 },
+                    last: point,
+                  },
+                ],
+              },
+            ]
+          : [];
+    const fullTarget = input.target as {
+      uid: string;
+      tab: string;
+      scope: string;
+      groupCode?: string;
+    };
+    const key = `${fullTarget.uid}:${fullTarget.scope}:${fullTarget.groupCode ?? ''}`;
+    const state = historyState.get(key) ?? { status: 'idle', background: false };
+    return {
+      task: {
+        ...state,
+        scanned:
+          state.status === 'idle'
+            ? []
+            : [
+                ...(fullTarget.scope === 'all' || fullTarget.scope === 'c2c'
+                  ? [{ kind: 'c2c', scanned: 256, scannedTime: 1725217445, done: false }]
+                  : []),
+                ...(fullTarget.scope !== 'c2c'
+                  ? [{ kind: 'group', scanned: 1024, scannedTime: 1725217445, done: false }]
+                  : []),
+              ],
+      },
+      count: rows[0]?.count ?? 0,
+      complete: false,
+      rows,
+      hints: [],
     };
   }
   const uin = String(input.uin || '10002');
@@ -496,20 +654,23 @@ function rpc(path: string[] = []): unknown {
           record(name, input);
           let closed = false;
           queueMicrotask(() => {
-            if (!closed) {
-              handlers.onData({
-                kind: 'item',
-                item: {
-                  revision: 101,
-                  url: 'https://fixture.invalid/qqshow.png',
-                  md5: 'fixture',
-                  bytes: 100,
-                },
-                scanned: 101,
-                ceiling: 101,
-              });
-              handlers.onData({ kind: 'done', scanned: 101, ceiling: 101, truncated: false });
+            if (closed) return;
+            if (name === 'backgroundTasks.onTaskPage') {
+              handlers.onData('qa-page');
+              return;
             }
+            handlers.onData({
+              kind: 'item',
+              item: {
+                revision: 101,
+                url: 'https://fixture.invalid/qqshow.png',
+                md5: 'fixture',
+                bytes: 100,
+              },
+              scanned: 101,
+              ceiling: 101,
+            });
+            handlers.onData({ kind: 'done', scanned: 101, ceiling: 101, truncated: false });
           });
           return {
             unsubscribe() {
@@ -517,7 +678,11 @@ function rpc(path: string[] = []): unknown {
             },
           };
         };
-      if (key === 'mutate') return async () => {};
+      if (key === 'mutate')
+        return async (input: Record<string, unknown> = {}) => {
+          record(name, input);
+          if (name === 'account.personHistory.control') return value(name, input);
+        };
       if (key === 'getData') return () => undefined;
       return rpc([...path, String(key)]);
     },

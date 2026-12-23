@@ -770,7 +770,7 @@ it('群聊连续发送文字时，后发消息先准备好字体也不会跳过�
       root.render(
         h(
           ShowMessageTimeContext.Provider,
-          { value: true },
+          { value: 'always' },
           h(QueryClientProvider, { client }, h(ContentSelectionProvider, null, h(MainView))),
         ),
       );
@@ -795,7 +795,7 @@ it('群聊连续发送文字时，后发消息先准备好字体也不会跳过�
       );
       expect(rows.map((row) => Boolean(row.querySelector('.weq-message-provenance')))).toEqual([
         true,
-        false,
+        true,
       ]);
       expect(rows[1]?.textContent).toContain('第二条普通文字');
     };
@@ -862,14 +862,14 @@ it('同人来讯在推送和落库读称呼期间持续分组，确认称呼不�
   };
   const headers = () =>
     [...host.querySelectorAll('.message-line[data-message-id]')].map((line) => ({
-      body: line.querySelector('.weq-repeat-content')?.textContent,
+      body: line.querySelector('.message-content')?.textContent,
       title: line.querySelector('.message-name')?.textContent,
       showMetadata: Boolean(line.querySelector('.weq-message-provenance')),
     }));
   const grouped = (seq: number) => ({
     body: `来讯 ${seq}`,
     title: undefined,
-    showMetadata: false,
+    showMetadata: true,
   });
   const head = (seq: number, title: string) => ({
     body: `来讯 ${seq}`,
@@ -885,7 +885,7 @@ it('同人来讯在推送和落库读称呼期间持续分组，确认称呼不�
       root.render(
         h(
           ShowMessageTimeContext.Provider,
-          { value: true },
+          { value: 'always' },
           h(QueryClientProvider, { client }, h(ContentSelectionProvider, null, h(MainView))),
         ),
       );

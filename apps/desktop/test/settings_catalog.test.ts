@@ -220,8 +220,25 @@ describe('feature_search', () => {
         item: '显示消息序号（seq）',
         settingId: 'message-seq',
       });
-      for (const keyword of ['缓存目录', '默认保存目录', '默认保存方式'])
-        expect(searchAppEntries(keyword)).toEqual([]);
+      expect(searchAppEntries('缓存目录')).toEqual([]);
+      expect(searchAppEntries('默认保存目录')[0]?.target).toEqual({
+        kind: 'setting',
+        section: 'saving',
+        item: '默认保存目录',
+        settingId: 'default-save-dir',
+      });
+      expect(searchAppEntries('默认保存方式')[0]?.target).toEqual({
+        kind: 'setting',
+        section: 'saving',
+        item: '默认保存方式',
+        settingId: 'default-save-mode',
+      });
+      expect(searchAppEntries('清除 WeQ 已读记录')[0]?.target).toEqual({
+        kind: 'setting',
+        section: 'diagnostics',
+        item: '清除 WeQ 已读记录',
+        settingId: 'clear-local-read-records',
+      });
     });
 
     it('所有可见设置分区均可搜索，条目身份唯一且排名稳定', () => {

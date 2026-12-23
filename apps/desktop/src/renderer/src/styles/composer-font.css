@@ -27,8 +27,10 @@
   white-space: nowrap;
 }
 
-.composer-font-sizes button:enabled:hover {
-  background: color-mix(in srgb, var(--weq-accent-effective) 7%, transparent);
+@media (hover: hover) {
+  .composer-font-sizes button:enabled:not([aria-pressed='true']):hover {
+    background: color-mix(in srgb, var(--weq-accent-effective) 6%, transparent);
+  }
 }
 
 .composer-font-sizes button[aria-pressed='true'] {

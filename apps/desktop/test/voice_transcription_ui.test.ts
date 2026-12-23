@@ -81,7 +81,7 @@ const message: Message = {
   createdAt: '2026-10-28T10:00:00+08:00',
   qqElements: [{ type: 'ptt', data: { fileName: 'fixture.silk', pttDuration: 5 } }],
 };
-function Chat({ stored = '', identity = 'fixture.silk' }: { stored?: string; identity?: string }) {
+function Chat({ stored, identity = 'fixture.silk' }: { stored?: string; identity?: string }) {
   const [menu, setMenu] = useState(false);
   const data = { ...message.qqElements![0]!.data, fileName: identity, pttTranscript: stored };
   return h(
@@ -160,6 +160,15 @@ afterEach(() => {
 });
 
 describe('语音消息转换入口', () => {
+  it('QQ 已保存空结果时直接显示未识别到内容，不触发自动转写', async () => {
+    state.automatic = true;
+    render({ stored: '' });
+    act(() => state.intersection?.([{ isIntersecting: true }]));
+    await settle();
+    expect(transcript()?.textContent).toBe('（未识别到内容）');
+    expect(state.transcribe).not.toHaveBeenCalled();
+  });
+
   it('右键收起已有结果，消息重新挂载后仍可展开原文字', async () => {
     state.model = '';
     render({ stored: '已有文字' });

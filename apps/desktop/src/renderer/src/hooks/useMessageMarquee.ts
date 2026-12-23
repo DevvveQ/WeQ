@@ -15,6 +15,12 @@ type MarqueePointerEvent = Pick<
   'pointerId' | 'clientX' | 'clientY' | 'preventDefault'
 >;
 
+// 消息内打开的浮窗通过 Portal 挂在列表外，React 捕获事件仍会经过列表。
+// 框选只能接管列表自身的指针，否则 setPointerCapture 会把浮窗的点击转给列表。
+function isListEvent(event: MouseEvent<HTMLDivElement>) {
+  return event.currentTarget.contains(event.target as Node);
+}
+
 export function marqueeMessageIds(
   rows: readonly { id: string; top: number; bottom: number }[],
   start: number,
@@ -125,8 +131,14 @@ export function useMessageMarquee({
       Math.max(0, Math.min(drag.element.clientHeight, drag.clientY - bounds.top)) +
       drag.element.scrollTop;
     drag.endY = y;
-    for (const row of timelineViewport(drag.element)?.geometry() ?? []) drag.rows.set(row.id, row);
-    for (const row of drag.element.querySelectorAll<HTMLElement>('[data-message-id]')) {
+    for (const row of timelineViewport(drag.element)?.geometry() ?? []) {
+      if (row.id.startsWith('fold:') && (row.id.endsWith(':header') || row.id.endsWith(':footer')))
+        continue;
+      drag.rows.set(row.id, row);
+    }
+    for (const row of drag.element.querySelectorAll<HTMLElement>(
+      '[data-message-id]:not([data-weq-fold-role="header"]):not([data-weq-fold-role="footer"])',
+    )) {
       const rect = row.getBoundingClientRect();
       if (rect.height <= 0) continue;
       drag.rows.set(row.dataset.messageId!, {
@@ -236,12 +248,14 @@ export function useMessageMarquee({
       drag.modifiers.metaKey ||
       drag.modifiers.shiftKey
     ) {
-      const row = [...drag.element.querySelectorAll<HTMLElement>('[data-message-id]')].find(
-        (row) => {
-          const rect = row.getBoundingClientRect();
-          return rect.height > 0 && event.clientY >= rect.top && event.clientY <= rect.bottom;
-        },
-      );
+      const row = [
+        ...drag.element.querySelectorAll<HTMLElement>(
+          '[data-message-id]:not([data-weq-fold-role="header"]):not([data-weq-fold-role="footer"])',
+        ),
+      ].find((row) => {
+        const rect = row.getBoundingClientRect();
+        return rect.height > 0 && event.clientY >= rect.top && event.clientY <= rect.bottom;
+      });
       const id = row?.dataset.messageId;
       if (id) {
         suppressClick.current = true;
@@ -278,14 +292,15 @@ export function useMessageMarquee({
           gesture.current ||
           event.button !== 0 ||
           event.pointerType === 'touch' ||
-          !(event.target instanceof Element)
+          !(event.target instanceof Element) ||
+          !isListEvent(event)
         )
           return;
         suppressClick.current = false;
         const modified = event.ctrlKey || event.metaKey || event.shiftKey;
         if (
           event.target.closest(
-            'input, textarea, select, [contenteditable="true"], [data-windowed-scrollbar]',
+            'input, textarea, select, [contenteditable="true"], [data-windowed-scrollbar], [data-weq-fold-toggle]',
           )
         )
           return;
@@ -342,13 +357,13 @@ export function useMessageMarquee({
         element.setPointerCapture?.(event.pointerId);
       },
       onContextMenuCapture: (event: MouseEvent<HTMLDivElement>) => {
-        if (enabled && event.ctrlKey) {
+        if (enabled && event.ctrlKey && isListEvent(event)) {
           event.preventDefault();
           event.stopPropagation();
         }
       },
       onClickCapture: (event: MouseEvent<HTMLDivElement>) => {
-        if (!suppressClick.current) return;
+        if (!suppressClick.current || !isListEvent(event)) return;
         suppressClick.current = false;
         event.preventDefault();
         event.stopPropagation();

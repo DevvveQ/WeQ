@@ -1,6 +1,6 @@
 {
   "name": "@weq/codec",
-  "version": "2.8.7",
+  "version": "2.8.8",
   "private": true,
   "type": "module",
   "exports": {
@@ -10,15 +10,19 @@
     "./element": "./src/element/index.ts",
     "./domain": "./src/domain/index.ts",
     "./pinyin-search": "./src/pinyin_search.ts",
+    "./qq-client-builds": "./src/qq_client_builds.ts",
+    "./client-cluster": "./src/client_cluster.ts",
     "./proto/*": "./src/proto/*.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "vitest run",
+    "test": "node ../../scripts/run-vitest.mjs",
     "test:watch": "vitest"
   },
   "dependencies": {
     "@protobuf-ts/runtime": "^2.11.1",
+    "@weq/network": "workspace:*",
+    "@weqbot/protocol": "workspace:*",
     "pinyin-pro": "3.26.0",
     "zod": "4.6.6"
   },

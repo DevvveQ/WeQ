@@ -2,7 +2,6 @@
 .weq-msg-recall-tag.weq-msg-reedit-trigger,
 .weq-msg-deleted-badge.weq-msg-reedit-trigger {
   cursor: pointer;
-  min-height: 24px;
   letter-spacing: 0;
 }
 .weq-msg-reedit-trigger:hover {
@@ -13,7 +12,9 @@
   outline-offset: 2px;
 }
 .weq-msg-optimistic-tag.weq-msg-reedit-trigger.is-armed,
-.weq-msg-recall-tag.weq-msg-reedit-trigger:is(:hover, :focus-visible),
+.weq-msg-recall-tag.weq-msg-reedit-trigger:hover,
+:where(:root:not([data-weq-input-modality='pointer']))
+  .weq-msg-recall-tag.weq-msg-reedit-trigger:focus-visible,
 .weq-msg-deleted-badge.weq-msg-reedit-trigger.is-armed {
   color: var(--weq-fg-primary);
   background: color-mix(in srgb, var(--weq-accent-effective) 10%, transparent);
@@ -30,10 +31,16 @@
   grid-area: 1 / 1;
 }
 .weq-msg-recall-action,
-.weq-msg-recall-tag:is(:hover, :focus-visible) .weq-msg-recall-label {
+.weq-msg-recall-tag:hover .weq-msg-recall-label,
+:where(:root:not([data-weq-input-modality='pointer']))
+  .weq-msg-recall-tag:focus-visible
+  .weq-msg-recall-label {
   visibility: hidden;
 }
-.weq-msg-recall-tag:is(:hover, :focus-visible) .weq-msg-recall-action {
+.weq-msg-recall-tag:hover .weq-msg-recall-action,
+:where(:root:not([data-weq-input-modality='pointer']))
+  .weq-msg-recall-tag:focus-visible
+  .weq-msg-recall-action {
   visibility: visible;
 }
 
@@ -42,6 +49,8 @@
   opacity: 0.6;
 }
 html[data-theme='dark'] .weq-msg-reedit-trigger.is-armed,
-html[data-theme='dark'] .weq-msg-recall-tag.weq-msg-reedit-trigger:is(:hover, :focus-visible) {
+html[data-theme='dark'] .weq-msg-recall-tag.weq-msg-reedit-trigger:hover,
+html[data-theme='dark']:not([data-weq-input-modality='pointer'])
+  .weq-msg-recall-tag.weq-msg-reedit-trigger:focus-visible {
   background: color-mix(in srgb, var(--weq-accent-effective) 18%, transparent);
 }

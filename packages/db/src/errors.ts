@@ -102,12 +102,13 @@ export interface CorruptionSuspectInfo {
 const GUARDED_METHODS: ReadonlySet<string> = new Set([
   'executeSql',
   'executeSqlWithKey',
+  'tryCreateIndex',
   'executeSqlWrite',
   'executeSqlWriteWithKey',
 ]);
 
 /**
- * Return a transparent proxy of `nt` that watches the four `executeSql*`
+ * Return a transparent proxy of `nt` that watches the database
  * methods: whenever one rejects with a {@link isLikelyCorruptionError} error,
  * `onSuspected` is invoked (best-effort — its own throw is swallowed) and the
  * original error is re-thrown unchanged. Every other method/property is

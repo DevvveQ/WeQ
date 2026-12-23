@@ -1,3 +1,4 @@
+import { signedFixtureEnv, writeSignedManifest } from './test-signed-manifest.mjs';
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import { createHash } from 'node:crypto';
@@ -142,19 +143,16 @@ test('真实 fetch 命令的 host 验证失败后保留旧 addon、marker 和版
   const bytes = Buffer.from('synthetic invalid addon');
   const asset = `nt_helper-${platform}.node`;
   await writeFile(join(source, asset), bytes);
-  await writeFile(
-    join(source, 'manifest.json'),
-    JSON.stringify({
-      tag: 'nt-helper-fixture',
-      platforms: {
-        [platform]: {
-          asset,
-          size: bytes.length,
-          sha256: createHash('sha256').update(bytes).digest('hex'),
-        },
+  await writeSignedManifest(source, {
+    tag: 'nt-helper-fixture',
+    platforms: {
+      [platform]: {
+        asset,
+        size: bytes.length,
+        sha256: createHash('sha256').update(bytes).digest('hex'),
       },
-    }),
-  );
+    },
+  });
   const result = spawnSync(
     process.execPath,
     [
@@ -165,13 +163,35 @@ test('真实 fetch 命令的 host 验证失败后保留旧 addon、marker 和版
       root,
       '--no-dress',
       '--no-authorization',
-      '--verify',
+      '--version',
+      'nt-helper-fixture',
       '--write-pin',
     ],
-    { encoding: 'utf8', timeout: 15000 },
+    { encoding: 'utf8', timeout: 15000, env: signedFixtureEnv },
   );
   assert.notEqual(result.status, 0, result.stdout);
   assert.match(result.stderr, /验证失败/);
+  await rm(join(source, 'manifest.json.sig'));
+  const unsigned = spawnSync(
+    process.execPath,
+    [
+      fileURLToPath(new URL('./fetch-native.mjs', import.meta.url)),
+      '--from-dir',
+      source,
+      '--root',
+      root,
+      '--version',
+      'nt-helper-fixture',
+      '--write-pin',
+    ],
+    {
+      encoding: 'utf8',
+      timeout: 15000,
+      env: { ...signedFixtureEnv, NT_HELPER_REQUIRE_MANIFEST_SIG: '0' },
+    },
+  );
+  assert.notEqual(unsigned.status, 0);
+  assert.match(unsigned.stderr, /更新版本锚需要已验签/);
   assert.equal(await readFile(join(native, 'nt_helper.node'), 'utf8'), 'original addon');
   assert.equal(await readFile(join(root, 'native/.installed.json'), 'utf8'), oldMarker);
   assert.equal(await readFile(join(root, 'native/pinned.json'), 'utf8'), oldPin);

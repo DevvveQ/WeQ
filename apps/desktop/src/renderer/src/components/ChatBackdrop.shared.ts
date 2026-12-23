@@ -5,3 +5,11 @@ export const DRESS_OPACITY_PREVIEW = {
 } as const;
 
 export type DressOpacityKind = keyof typeof DRESS_OPACITY_PREVIEW;
+
+export function hasChatBackdrop(backdrop: {
+  imageUrl: string;
+  videoUrl: string;
+  widgetId: string;
+}) {
+  return Boolean(backdrop.imageUrl || backdrop.videoUrl || backdrop.widgetId);
+}

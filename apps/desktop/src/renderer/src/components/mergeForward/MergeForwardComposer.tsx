@@ -65,20 +65,17 @@ import {
   X,
 } from 'lucide-react';
 import { QqMessageContent } from '../QqMessageContent';
-import { GrayTipLine } from '../../im-template/template/messageRow';
+import { GrayTipLine, MessageRow } from '../../im-template/template/messageRow';
+import type { MessageRenderer } from '../../im-template/template/messageRenderers';
+import type { Conversation, Message, User } from '../../im-template/template/types';
 import { grayTipOf } from '../../im-template/template/messageRow.shared';
 import { FaceEmoji } from '../FaceEmoji';
 import { FacePicker } from '../compose/FacePicker';
 import { QqAvatar } from '../QqAvatar';
-import { TimeLabel } from '../TimeLabel';
-import { NumericText } from '../NumericText';
+import { qqAvatarUrl } from '../QqAvatar.shared';
 import { WindowedList } from '../WindowedList';
 import { useToast } from '../Toast.shared';
-import { useMsgDecoration } from '../../hooks/useMsgDecoration';
-import { useActiveWidget } from '../../hooks/useActiveWidget.shared';
-import { localDressApplies } from '../../lib/dressSkin';
-import { useBubbleFontFx } from '../../hooks/useBubbleFontFx';
-import { useOverlayLayer } from '../../lib/overlayStack';
+import { OverlayLayerContext, useOverlayLayer, useOverlayLayerScope } from '../../lib/overlayStack';
 import { localFileUrl } from '../../lib/resourceUrl';
 import { trpc } from '../../trpc/client';
 import { pickAccountFile } from '../../lib/accountFilePicker';
@@ -699,7 +696,75 @@ function InsertButton({ onClick }: { onClick: () => void }): ReactElement {
   );
 }
 
-/** 一行预览消息：头像 + 昵称 + 时间 + 气泡（带装扮）。 */
+const COMPOSER_CONVERSATION: Conversation = {
+  type: 'merged',
+  mergedKind: 'hidden',
+  id: 'composer-preview',
+  title: '合成预览',
+  avatarUrl: null,
+  otherUser: null,
+  group: null,
+  members: [],
+  updatedAt: '',
+  lastMessage: null,
+};
+
+const COMPOSER_VIEWER: User = {
+  id: '',
+  identityLabel: 'UID',
+  identityValue: '',
+  username: '',
+  displayName: '',
+  avatarUrl: null,
+};
+
+function composerMessage({
+  id,
+  uin,
+  uid,
+  name,
+  time,
+  msgSeq,
+  segs,
+  decoration,
+  treatGrayTipAsBubble,
+}: {
+  id: string;
+  uin?: string;
+  uid?: string;
+  name: string;
+  time: number;
+  msgSeq?: number;
+  segs: MfSeg[];
+  decoration?: MfDecoration;
+  treatGrayTipAsBubble: boolean;
+}): Message {
+  const nested = isNestedContent(segs);
+  const elements = nested || treatGrayTipAsBubble ? [] : segsToRenderElements(segs);
+  const senderId = uid || uin || id;
+  return {
+    id,
+    msgId: id,
+    msgSeq: msgSeq !== undefined && msgSeq > 0 ? String(msgSeq) : undefined,
+    conversationId: COMPOSER_CONVERSATION.id,
+    senderId,
+    sender: {
+      id: senderId,
+      uid: uid || undefined,
+      identityLabel: uin ? 'QQ' : 'UID',
+      identityValue: uin || uid || '',
+      username: senderId,
+      displayName: name,
+      avatarUrl: uin ? qqAvatarUrl(uin) : null,
+    },
+    body: '',
+    qqElements: elements,
+    createdAt: time > 0 ? new Date(time * 1000).toISOString() : '',
+    decoration,
+  };
+}
+
+/** 一行预览消息：统一走 MessageRow（紧凑变体、左对齐、侧栏元信息）。 */
 function PreviewRow({
   node,
   readOnly,
@@ -721,27 +786,81 @@ function PreviewRow({
   onContextMenu: (x: number, y: number) => void;
   dragHandle?: ReactNode;
 }): ReactElement {
-  const rowRef = useRef<HTMLDivElement | null>(null);
-  const msgDec = useMsgDecoration(node.decoration, rowRef);
-  const { widget: activeWidget, scope: activeScope } = useActiveWidget();
-  const fontFxAttr = useBubbleFontFx(msgDec.fontFx, rowRef);
-  const widget =
-    msgDec.widget ??
-    (localDressApplies(activeScope, false, Boolean(node.decoration?.widgetId))
-      ? activeWidget
-      : null);
   const name = node.sender?.name || node.sender?.uin || '未知用户';
-  const avatar = <QqAvatar uin={node.sender?.uin} size={40} className="weq-mf-avatar-img" />;
+  const message = useMemo(
+    () =>
+      composerMessage({
+        id: node.sourceMsgId ?? node.id,
+        uin: node.sender?.uin,
+        uid: node.sender?.uid,
+        name,
+        time: node.time,
+        msgSeq: node.msgSeq,
+        segs: node.segs,
+        decoration: node.decoration,
+        // 编辑态保留灰条在气泡槽位内，避免 MessageRow 的灰条分支隐藏编辑控件。
+        treatGrayTipAsBubble: !readOnly,
+      }),
+    [node, name, readOnly],
+  );
+  const renderers = useMemo<MessageRenderer[]>(
+    () => [
+      {
+        id: 'mf-node',
+        match: () => true,
+        render: ({ fontSize }) => <NodeBubble node={node} fontSize={fontSize} />,
+      },
+    ],
+    [node],
+  );
+  const avatarOverride = readOnly ? undefined : (
+    <CompositionButton
+      type="button"
+      className="weq-forward-avatar weq-mf-avatar"
+      title="点击 / 右键修改发送人"
+      onClick={onAvatar}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        onAvatar();
+      }}
+    >
+      <QqAvatar uin={node.sender?.uin} size={32} className="weq-mf-avatar-img" />
+    </CompositionButton>
+  );
+  const headingExtra = readOnly ? undefined : (
+    <>
+      {dragHandle}
+      <NodeTimeInput time={node.time} onChange={onChangeTime} />
+      <NodeSeqInput seq={node.msgSeq} onChange={onChangeSeq} />
+      <CompositionButton type="button" className="weq-mf-row-edit" onClick={onOpen}>
+        <Pencil size={12} /> 编辑
+      </CompositionButton>
+      <CompositionButton
+        type="button"
+        className={cn('weq-mf-row-dress', node.decoration && 'is-on')}
+        title="编辑装扮（气泡 / 挂件 / 字体）"
+        onClick={onEditDress}
+      >
+        <Sparkles size={12} /> 装扮
+      </CompositionButton>
+    </>
+  );
   return (
-    <div
-      ref={rowRef}
-      className="weq-forward-row weq-mf-row"
-      data-bubble={msgDec.bubbleId || undefined}
-      data-font={msgDec.fontId || undefined}
-      data-weq-system-font={msgDec.systemFont || undefined}
-      data-fontfx={fontFxAttr}
-      data-widget={widget?.animated ? widget.itemId : undefined}
-      data-record-widget={node.decoration?.widgetId || undefined}
+    <MessageRow
+      message={message}
+      conversation={COMPOSER_CONVERSATION}
+      user={COMPOSER_VIEWER}
+      sender={message.sender}
+      renderers={renderers}
+      surface={readOnly ? 'composer-readonly' : 'composer-edit'}
+      align="start"
+      variant="compact"
+      intentEnabled={false}
+      avatarOverride={avatarOverride}
+      headingExtra={headingExtra}
+      rowClassName={cn('weq-forward-row weq-mf-row', !readOnly && 'is-editable')}
+      grayTipClassName="weq-forward-graytip"
       onContextMenu={
         readOnly
           ? undefined
@@ -750,55 +869,7 @@ function PreviewRow({
               onContextMenu(event.clientX, event.clientY);
             }
       }
-    >
-      {readOnly ? (
-        <span className="weq-forward-avatar">{avatar}</span>
-      ) : (
-        <CompositionButton
-          type="button"
-          className="weq-forward-avatar weq-mf-avatar"
-          title="点击 / 右键修改发送人"
-          onClick={onAvatar}
-          onContextMenu={(event) => {
-            event.preventDefault();
-            onAvatar();
-          }}
-        >
-          {avatar}
-        </CompositionButton>
-      )}
-      <div className="weq-forward-row-main weq-mf-row-main">
-        <div className="weq-forward-row-meta weq-mf-row-meta">
-          {readOnly ? null : dragHandle}
-          <span className="weq-forward-row-name weq-mf-row-name">{name}</span>
-          {readOnly ? (
-            <>
-              <TimeLabel value={node.time * 1000} className="weq-mf-row-detail" tabbable={false} />
-              <NodeSeqInput seq={node.msgSeq} />
-            </>
-          ) : (
-            <>
-              <NodeTimeInput time={node.time} onChange={onChangeTime} />
-              <NodeSeqInput seq={node.msgSeq} onChange={onChangeSeq} />
-              <CompositionButton type="button" className="weq-mf-row-edit" onClick={onOpen}>
-                <Pencil size={12} /> 编辑
-              </CompositionButton>
-              <CompositionButton
-                type="button"
-                className={cn('weq-mf-row-dress', node.decoration && 'is-on')}
-                title="编辑装扮（气泡 / 挂件 / 字体）"
-                onClick={onEditDress}
-              >
-                <Sparkles size={12} /> 装扮
-              </CompositionButton>
-            </>
-          )}
-        </div>
-        <div className="weq-forward-bubble weq-mf-bubble qq-bubble-shell">
-          <NodeBubble node={node} fontSize={msgDec.fontSize} />
-        </div>
-      </div>
-    </div>
+    />
   );
 }
 
@@ -807,16 +878,9 @@ function NodeSeqInput({
   onChange,
 }: {
   seq?: number;
-  onChange?: (seq: number | undefined) => void;
+  onChange: (seq: number | undefined) => void;
 }): ReactElement | null {
-  if (!useContext(ShowMessageSeqContext)) return null;
-  if (!onChange) {
-    return seq === undefined ? null : (
-      <span className="weq-mf-row-detail">
-        <NumericText>{`seq ${seq}`}</NumericText>
-      </span>
-    );
-  }
+  if (useContext(ShowMessageSeqContext) === 'off') return null;
   return (
     <label className="weq-mf-field weq-mf-seq">
       <span>seq</span>
@@ -1634,65 +1698,15 @@ function RecordMessages({
               />
             </div>
           ) : (
-            <div className="weq-forward-row weq-mf-record-msg">
-              <div className="weq-forward-avatar weq-mf-avatar">
-                <QqAvatar uin={msg.userUin} size={34} />
-              </div>
-              <div className="weq-forward-row-main weq-mf-row-main">
-                <div className="weq-forward-row-meta weq-mf-row-meta">
-                  <span className="weq-forward-row-name weq-mf-row-name">
-                    {msg.nickname || msg.userUin || 'QQ用户'}
-                  </span>
-                  <NodeTimeInput
-                    time={msg.time}
-                    onChange={(time) => patch(msg.id, { ...msg, time })}
-                  />
-                  <NodeSeqInput
-                    seq={msg.msgSeq}
-                    onChange={(msgSeq) => patch(msg.id, { ...msg, msgSeq })}
-                  />
-                  <CompositionButton
-                    type="button"
-                    className="weq-mf-row-edit"
-                    onClick={() => setEditingId(msg.id)}
-                  >
-                    <Pencil size={12} /> 编辑
-                  </CompositionButton>
-                  <div className="weq-mf-seg-actions">
-                    <CompositionButton
-                      type="button"
-                      onClick={() => move(msg.id, -1)}
-                      disabled={index === 0}
-                      disabledReason="已经是第一项，不能继续上移"
-                      title="上移"
-                    >
-                      ↑
-                    </CompositionButton>
-                    <CompositionButton
-                      type="button"
-                      onClick={() => move(msg.id, 1)}
-                      disabled={index === visible.length - 1}
-                      disabledReason="已经是最后一条消息，不能继续下移"
-                      title="下移"
-                    >
-                      ↓
-                    </CompositionButton>
-                    <CompositionButton
-                      data-danger="outline"
-                      type="button"
-                      className="danger"
-                      onClick={() => remove(msg.id)}
-                      title="删除这条消息"
-                    >
-                      <Trash2 size={13} />
-                    </CompositionButton>
-                  </div>
-                </div>
-                <div className="weq-forward-bubble weq-mf-bubble qq-bubble-shell">
-                  <SegBubble segs={msg.segs} time={msg.time} />
-                </div>
-              </div>
-            </div>
+            <NestedRecordRow
+              msg={msg}
+              isFirst={index === 0}
+              isLast={index === visible.length - 1}
+              onPatch={(next) => patch(msg.id, next)}
+              onEdit={() => setEditingId(msg.id)}
+              onMove={(delta) => move(msg.id, delta)}
+              onRemove={() => remove(msg.id)}
+            />
           )}
         </div>
       ))}
@@ -1701,6 +1715,103 @@ function RecordMessages({
         <Plus size={15} /> 添加消息
       </CompositionButton>
     </div>
+  );
+}
+
+function NestedRecordRow({
+  msg,
+  isFirst,
+  isLast,
+  onPatch,
+  onEdit,
+  onMove,
+  onRemove,
+}: {
+  msg: MfRecordNode;
+  isFirst: boolean;
+  isLast: boolean;
+  onPatch: (next: MfRecordNode) => void;
+  onEdit: () => void;
+  onMove: (delta: -1 | 1) => void;
+  onRemove: () => void;
+}): ReactElement {
+  const name = msg.nickname || msg.userUin || 'QQ用户';
+  const message = useMemo(
+    () =>
+      composerMessage({
+        id: msg.id,
+        uin: msg.userUin,
+        name,
+        time: msg.time,
+        msgSeq: msg.msgSeq,
+        segs: msg.segs,
+        decoration: msg.decoration,
+        treatGrayTipAsBubble: true,
+      }),
+    [msg.id, msg.userUin, name, msg.time, msg.msgSeq, msg.segs, msg.decoration],
+  );
+  const renderers = useMemo<MessageRenderer[]>(
+    () => [
+      {
+        id: 'mf-record-seg',
+        match: () => true,
+        render: ({ fontSize }) => <SegBubble segs={msg.segs} time={msg.time} fontSize={fontSize} />,
+      },
+    ],
+    [msg.segs, msg.time],
+  );
+  return (
+    <MessageRow
+      message={message}
+      conversation={COMPOSER_CONVERSATION}
+      user={COMPOSER_VIEWER}
+      sender={message.sender}
+      renderers={renderers}
+      surface="composer-edit"
+      align="start"
+      variant="compact"
+      intentEnabled={false}
+      rowClassName="weq-forward-row weq-mf-record-msg is-editable"
+      grayTipClassName="weq-forward-graytip"
+      headingExtra={
+        <>
+          <NodeTimeInput time={msg.time} onChange={(time) => onPatch({ ...msg, time })} />
+          <NodeSeqInput seq={msg.msgSeq} onChange={(msgSeq) => onPatch({ ...msg, msgSeq })} />
+          <CompositionButton type="button" className="weq-mf-row-edit" onClick={onEdit}>
+            <Pencil size={12} /> 编辑
+          </CompositionButton>
+          <div className="weq-mf-seg-actions">
+            <CompositionButton
+              type="button"
+              onClick={() => onMove(-1)}
+              disabled={isFirst}
+              disabledReason="已经是第一项，不能继续上移"
+              title="上移"
+            >
+              ↑
+            </CompositionButton>
+            <CompositionButton
+              type="button"
+              onClick={() => onMove(1)}
+              disabled={isLast}
+              disabledReason="已经是最后一条消息，不能继续下移"
+              title="下移"
+            >
+              ↓
+            </CompositionButton>
+            <CompositionButton
+              data-danger="outline"
+              type="button"
+              className="danger"
+              onClick={onRemove}
+              title="删除这条消息"
+            >
+              <Trash2 size={13} />
+            </CompositionButton>
+          </div>
+        </>
+      }
+    />
   );
 }
 
@@ -2350,7 +2461,7 @@ function PortaledPopover({
   const document = useRenderDocument();
   const viewport = document.defaultView ?? window;
   const ref = useRef<HTMLDivElement | null>(null);
-  const layer = useOverlayLayer(true);
+  const { layer, scope } = useOverlayLayerScope(true, { elementRef: ref });
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
   useSurfaceRemovalFade(ref, { enabled: pos !== null });
   // 搜索结果加载完 / 手动表单展开会让浮层变高，重新量一次位置，免得底部越出视口。
@@ -2416,7 +2527,7 @@ function PortaledPopover({
         visibility: pos ? 'visible' : 'hidden',
       }}
     >
-      {children}
+      <OverlayLayerContext.Provider value={scope}>{children}</OverlayLayerContext.Provider>
     </div>,
     document.body,
   );

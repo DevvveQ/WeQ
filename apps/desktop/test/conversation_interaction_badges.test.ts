@@ -142,6 +142,14 @@ it('按真实水位和消息身份确认互动，后续有序号的消息释放�
       expect(changed.mock.calls.at(-1)?.[0]).toContainEqual({ ...readRecall, bannerPending: true });
     });
     expect(badges.unsequencedIds('c2c', 'u_peer')).toEqual([31n, 32n]);
+    const cachedBadges = badges.badgeEvents;
+    expect(badges.badgeEvents).toBe(cachedBadges);
+    const second = vi.fn();
+    const stopSecond = badges.subscribe(second);
+    expect(second.mock.calls[0]?.[0].find((event: { msgId: string }) => event.msgId === '21')).toBe(
+      cachedBadges.find((event) => event.msgId === '21'),
+    );
+    stopSecond();
     badges.observeRecall({ ...notice, msgId: '30', origSeq: '102' }, true);
     badges.acknowledge([conversationInteractionId(recall)], true);
     expect(badges.badgeEvents).toContainEqual(recall);
@@ -508,7 +516,7 @@ it('存在 nt_uid_mapping_table 时私聊互动扫描和锚点按真实 sortNo �
       groupCode: '10002',
       id: 901,
       eventTime: now,
-      targetSeq: 50,
+      targetSeq: '50',
       operatorUid: 'u_peer',
       targetIsSelf: false,
       added: true,
@@ -517,7 +525,7 @@ it('存在 nt_uid_mapping_table 时私聊互动扫描和锚点按真实 sortNo �
       groupCode: '10002',
       id: 902,
       eventTime: now,
-      targetSeq: 51,
+      targetSeq: '51',
       operatorUid: 'u_self',
       targetIsSelf: false,
       added: true,
@@ -526,7 +534,7 @@ it('存在 nt_uid_mapping_table 时私聊互动扫描和锚点按真实 sortNo �
       groupCode: '10002',
       id: 903,
       eventTime: now,
-      targetSeq: 52,
+      targetSeq: '52',
       operatorUid: 'u_peer',
       targetIsSelf: true,
       added: false,
@@ -546,6 +554,191 @@ it('存在 nt_uid_mapping_table 时私聊互动扫描和锚点按真实 sortNo �
   } finally {
     badges.dispose();
     closeAllFixtureDbs();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it('持续落库期间合并连续全量互动扫描，空闲后首轮仍保持 400ms 响应', async () => {
+  vi.useFakeTimers();
+  const dir = mkdtempSync(join(tmpdir(), 'weq-interaction-cooldown-'));
+  const recentInteractionWindow = vi.fn(async () => ({ latest: new Map(), tips: [] }));
+  const session = {
+    context: { uin: '10001' },
+    selfUid: 'u_self',
+    recentContacts: { recentInteractionWindow, recentInteractionAnchors: async () => new Map() },
+  } as unknown as AccountSession;
+  const badges = new ConversationInteractionBadges(
+    session,
+    join(dir, 'badges.json'),
+    () => true,
+    () => ({
+      getUnreadInfos: async () => [],
+      onCountsChanged: () => () => {},
+    }),
+  );
+  try {
+    badges.subscribe(() => {});
+    await vi.advanceTimersByTimeAsync(0);
+    expect(recentInteractionWindow).toHaveBeenCalledTimes(2);
+    recentInteractionWindow.mockClear();
+
+    // 空闲后首次变化在 400ms 内完成全量扫描
+    badges.requestScan();
+    await vi.advanceTimersByTimeAsync(400);
+    expect(recentInteractionWindow).toHaveBeenCalledTimes(2);
+    recentInteractionWindow.mockClear();
+
+    // 冷却期内连续触发多次 requestScan 合并为 3000ms 后一次全量扫描
+    for (let i = 0; i < 4; i++) {
+      await vi.advanceTimersByTimeAsync(500);
+      badges.requestScan();
+    }
+    expect(recentInteractionWindow).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(999);
+    expect(recentInteractionWindow).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(recentInteractionWindow).toHaveBeenCalledTimes(2);
+    recentInteractionWindow.mockClear();
+
+    // 空闲超过 3000ms 后再次变化恢复 400ms 响应
+    await vi.advanceTimersByTimeAsync(3500);
+    badges.requestScan();
+    await vi.advanceTimersByTimeAsync(400);
+    expect(recentInteractionWindow).toHaveBeenCalledTimes(2);
+  } finally {
+    badges.dispose();
+    vi.useRealTimers();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it('全量冷却期内收到含互动的新增消息时 250ms 内定向扫描，普通或本人消息不额外读库', async () => {
+  vi.useFakeTimers();
+  const dir = mkdtempSync(join(tmpdir(), 'weq-interaction-stored-scoped-'));
+  const sentAt = Math.floor(Date.now() / 1000);
+  let rows: Awaited<ReturnType<RecentContactDb['recentInteractionWindow']>>['tips'] = [];
+  const recentInteractionWindow = vi.fn<RecentContactDb['recentInteractionWindow']>(
+    async (kind, _since, conversations) => ({
+      latest: new Map(kind === 'group' ? [['10002', 20n]] : [['u_peer', 11n]]),
+      tips:
+        kind === 'group'
+          ? rows.filter((tip) => !conversations || conversations.includes(tip.conv))
+          : [],
+    }),
+  );
+  const session = {
+    context: { uin: '10001' },
+    selfUid: 'u_self',
+    recentContacts: { recentInteractionWindow, recentInteractionAnchors: async () => new Map() },
+  } as unknown as AccountSession;
+  const badges = new ConversationInteractionBadges(
+    session,
+    join(dir, 'badges.json'),
+    () => true,
+    () => ({
+      getUnreadInfos: async (targets) =>
+        targets.map((target) => ({
+          ...target,
+          peer: `${target.chatType}_${target.uid}`,
+          latestSeq: '20',
+          readSeq: '19',
+        })),
+      onCountsChanged: () => () => {},
+    }),
+  );
+  try {
+    badges.subscribe(() => {});
+    await vi.advanceTimersByTimeAsync(0);
+    expect(recentInteractionWindow).toHaveBeenCalledTimes(2);
+    recentInteractionWindow.mockClear();
+
+    // 触发一轮全量扫描进入 3000ms 冷却期
+    badges.requestScan();
+    await vi.advanceTimersByTimeAsync(400);
+    expect(recentInteractionWindow).toHaveBeenCalledTimes(2);
+    recentInteractionWindow.mockClear();
+
+    // 冷却期内持续落库：普通文本与本人发出的戳一戳/无序号消息不触发定向读库
+    badges.requestScan();
+    badges.observeStoredMessages({
+      c2c: [
+        {
+          targetUid: 'u_peer',
+          msgSeq: 12n,
+          senderUid: 'u_peer',
+          elements: [{ kind: 'text', text: '普通消息' }],
+        },
+        {
+          targetUid: 'u_peer',
+          msgSeq: 0n,
+          senderUid: 'u_self',
+          elements: [{ kind: 'text', text: '本人无序号' }],
+        },
+      ],
+      group: [
+        {
+          targetGroupCode: '10002',
+          msgSeq: 20n,
+          senderUid: 'u_self',
+          elements: [
+            {
+              kind: 'grayTipPoke',
+              detailedId: 1061,
+              grayTipXmlContent: '<qq uid="u_self"/><nor txt="拍了拍"/><qq uid="u_peer"/>',
+            },
+          ],
+        },
+      ],
+    });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(recentInteractionWindow).not.toHaveBeenCalled();
+
+    // 冷却期内收到他人戳一戳：250ms 内仅定向扫目标群并立刻生成红点，不等 3000ms 冷却
+    const incomingPoke = [
+      {
+        kind: 'grayTipPoke' as const,
+        detailedId: 1061,
+        grayTipXmlContent: '<qq uid="u_peer"/><nor txt="拍了拍"/><qq uid="u_self"/>',
+      },
+    ];
+    rows = [
+      {
+        conv: '10002',
+        msgId: '9001',
+        seq: 20n,
+        sentAt,
+        senderUid: 'u_peer',
+        elements: incomingPoke,
+      },
+    ] as typeof rows;
+    badges.observeStoredMessages({
+      group: [
+        {
+          targetGroupCode: '10002',
+          msgSeq: 20n,
+          senderUid: 'u_peer',
+          elements: incomingPoke,
+        },
+      ],
+    });
+    await vi.advanceTimersByTimeAsync(250);
+    expect(recentInteractionWindow.mock.calls.map(([kind, , targets]) => [kind, targets])).toEqual([
+      ['group', ['10002']],
+    ]);
+    expect(badges.badgeEvents.map((event) => event.msgId)).toEqual(['9001']);
+    recentInteractionWindow.mockClear();
+
+    // 原计划的全量兜底校准仍在 3000ms 冷却边界触发，未被定向扫描额外推迟
+    await vi.advanceTimersByTimeAsync(2249);
+    expect(recentInteractionWindow).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(recentInteractionWindow.mock.calls.map(([kind, , targets]) => [kind, targets])).toEqual([
+      ['c2c', undefined],
+      ['group', undefined],
+    ]);
+  } finally {
+    badges.dispose();
+    vi.useRealTimers();
     rmSync(dir, { recursive: true, force: true });
   }
 });

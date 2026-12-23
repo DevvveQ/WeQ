@@ -1,7 +1,6 @@
 import { eventTimeFormatter } from '@weq/time';
-import { useId, useRef, useState } from 'react';
+import { useId, useRef, useState, type ReactNode } from 'react';
 import {
-  ArrowDown,
   ChevronRight,
   GraduationCap,
   History,
@@ -11,12 +10,12 @@ import {
   Zap,
 } from 'lucide-react';
 import type { PersonalityLabel, PersonalityPhoto } from '@weqbot/protocol';
+import { AutoPageSentinel } from './AutoPageSentinel';
 import { Modal } from './Dialog';
 import { OverlayLayer } from './OverlayLayer';
 import { SegmentedControl } from './SegmentedControl';
 import { ProfileDetailsEntry, ProfileDetailsContent } from './ProfileDetailsEntry';
-import { ProfileDisplayEntry, ProfileDisplaySettingField } from './ProfileDisplaySettings';
-import { useSelfProfileFields } from './SelfProfileFields.shared';
+import { ProfileDisplayEntry } from './ProfileDisplaySettings';
 import { SelfSignatureComposer } from './SelfSignatureComposer';
 import {
   SignatureInteractions,
@@ -71,7 +70,6 @@ export function ProfileExtraDialog({
   onClose: () => void;
   anchor?: HTMLElement | null;
 }) {
-  const self = useSelfProfileFields();
   const id = useId();
   const title = {
     details: '详细资料',
@@ -96,11 +94,6 @@ export function ProfileExtraDialog({
         </button>
       </header>
       {view === 'signatures' ? <SelfSignatureComposer uin={uin} /> : null}
-      {view === 'education' && self?.uin === uin ? (
-        <div className="weq-extras-range-row">
-          <ProfileDisplaySettingField field="education" />
-        </div>
-      ) : null}
       <ProfileExtrasContent uin={uin} view={view} />
     </Modal>
   );
@@ -392,6 +385,7 @@ function More({
   error,
   hasMore,
   warning,
+  resetKey,
   load,
 }: {
   online: boolean;
@@ -399,8 +393,10 @@ function More({
   error: unknown;
   hasMore: boolean;
   warning: string | null;
+  resetKey: string | number;
   load: () => void;
 }) {
+  const failed = Boolean(error || warning);
   return (
     <footer className="weq-extras-more">
       {warning ? (
@@ -408,15 +404,21 @@ function More({
       ) : error ? (
         <p role="status">本页读取失败，已加载内容保留。</p>
       ) : null}
-      {hasMore || error || warning || loading ? (
-        <button
-          className="weq-set-btn weq-set-btn-soft"
-          type="button"
-          disabled={!online || loading}
-          onClick={load}
-        >
-          {error || warning ? <RefreshCw size={14} aria-hidden /> : <ArrowDown size={14} />}
-          {loading ? '读取中…' : error || warning ? '重试本页' : '加载更多'}
+      <AutoPageSentinel
+        active={online}
+        hasMore={hasMore}
+        loading={loading}
+        error={failed}
+        loadingText="读取中…"
+        retryLabel="重试本页"
+        onLoad={load}
+        onRetry={online ? load : undefined}
+        resetKey={resetKey}
+      />
+      {failed && !online ? (
+        <button className="weq-set-btn weq-set-btn-soft" type="button" disabled>
+          <RefreshCw size={14} aria-hidden />
+          重试本页
         </button>
       ) : null}
     </footer>
@@ -471,6 +473,7 @@ function Signatures({ input, online }: { input: Target; online: boolean }) {
           error={query.error}
           hasMore={Boolean(query.hasNextPage)}
           warning={warning}
+          resetKey={items.length}
           load={() =>
             void (warning
               ? query.refetch({ refetchPage: (_page, index, pages) => index === pages.length - 1 })
@@ -560,6 +563,7 @@ function QuestionList({
           error={query.error}
           hasMore={Boolean(query.hasNextPage)}
           warning={warning}
+          resetKey={items.length}
           load={() =>
             void (warning
               ? query.refetch({ refetchPage: (_page, index, pages) => index === pages.length - 1 })
@@ -584,7 +588,6 @@ export function ProfileLabelAlbum({
   disabled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
-  const [photoRevision, setPhotoRevision] = useState(0);
   const anchor = useRef<HTMLButtonElement>(null);
   const id = useId();
   const title = label.text || '未命名标签';
@@ -601,51 +604,80 @@ export function ProfileLabelAlbum({
       >
         {title}
       </button>
-      {open ? (
-        <OverlayLayer presentation="popover" anchor={anchor.current} onClose={() => setOpen(false)}>
-          <section
-            id={id}
-            className="weq-label-album"
-            aria-label={`${title}相册`}
-            data-privacy-sensitive
-          >
-            <header className="weq-extras-header">
-              <h2>{title}</h2>
-              <button
-                type="button"
-                title="关闭相册"
-                aria-label="关闭标签相册"
-                onClick={() => setOpen(false)}
-              >
-                <X size={16} />
-              </button>
-            </header>
-            <div className="weq-label-album-content">
-              {input.uin === input.expectedAccountUin ? (
-                <ProfileDisplaySettingField field="personalityLabels" />
-              ) : null}
-              <ProfileLabelLikes users={label.likeUsers ?? []} total={label.likes} />
-              {input.uin === input.expectedAccountUin ? (
-                <PersonalityPhotoUploader
-                  input={input}
-                  label={label}
-                  online={online}
-                  refresh={async () => {
-                    await refresh();
-                    setPhotoRevision((value) => value + 1);
-                  }}
-                />
-              ) : null}
-              <Photos
-                key={`${label.id}:${photoRevision}`}
-                input={input}
-                online={online}
-                label={label}
-              />
-            </div>
-          </section>
-        </OverlayLayer>
+      {open && (
+        <ProfileLabelAlbumPopover
+          id={id}
+          title={title}
+          anchor={anchor.current}
+          onClose={() => setOpen(false)}
+        >
+          <ProfileLabelAlbumContent input={input} online={online} label={label} refresh={refresh} />
+        </ProfileLabelAlbumPopover>
+      )}
+    </>
+  );
+}
+
+export function ProfileLabelAlbumPopover({
+  id,
+  title,
+  anchor,
+  onClose,
+  children,
+}: {
+  id: string;
+  title: string;
+  anchor: HTMLElement | null;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <OverlayLayer presentation="popover" anchor={anchor} onClose={onClose}>
+      <section
+        id={id}
+        className="weq-label-album"
+        aria-label={`${title}相册`}
+        data-privacy-sensitive
+      >
+        <header className="weq-extras-header">
+          <h2>{title}</h2>
+          <button type="button" title="关闭相册" aria-label="关闭标签相册" onClick={onClose}>
+            <X size={16} />
+          </button>
+        </header>
+        <div className="weq-label-album-content">{children}</div>
+      </section>
+    </OverlayLayer>
+  );
+}
+
+export function ProfileLabelAlbumContent({
+  input,
+  online,
+  label,
+  refresh,
+}: {
+  input: Target;
+  online: boolean;
+  label: PersonalityLabel;
+  refresh: () => Promise<unknown>;
+}) {
+  const [photoRevision, setPhotoRevision] = useState(0);
+  return (
+    <>
+      <ProfileLabelLikes users={label.likeUsers ?? []} total={label.likes} />
+      {input.uin === input.expectedAccountUin ? (
+        <PersonalityPhotoUploader
+          input={input}
+          label={label}
+          online={online}
+          refresh={async () => {
+            await refresh();
+            setPhotoRevision((value) => value + 1);
+          }}
+        />
       ) : null}
+      <Photos key={`${label.id}:${photoRevision}`} input={input} online={online} label={label} />
     </>
   );
 }
@@ -711,6 +743,7 @@ function Photos({
           error={query.error}
           hasMore={Boolean(query.hasNextPage)}
           warning={warning}
+          resetKey={items.length}
           load={() =>
             void (warning
               ? query.refetch({ refetchPage: (_page, index, pages) => index === pages.length - 1 })

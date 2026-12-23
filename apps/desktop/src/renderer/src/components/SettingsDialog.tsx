@@ -27,6 +27,7 @@ import {
   Moon,
   Palette,
   Radio,
+  Send,
   Smile,
   Sun,
   Type,
@@ -74,24 +75,26 @@ import {
   MainNavigationSettings,
 } from './settings/UnreadBadgeSettings';
 import { useRemoteClient } from '../lib/remoteClient';
+import { useDevelopmentPacketTools } from '../hooks/useDevelopmentPacketTools';
 import { OverviewSettingsSection } from './settings/OverviewSettingsSection';
 import {
   LazyAccountBasicsSection,
   LazyAccountEnvExport,
-  LazyApiProvidersSection,
-  LazyApiModelsSection,
+  LazyApiServicesSection,
   LazyAntiRecallDialog,
   LazyAssistantSection,
   LazyBackupSection,
   LazyBrowserAccessSection,
   LazyCallRecordingSection,
   LazyCallUdpTraceSettings,
+  LazyClearReadRecordsSetting,
   LazyContactCardSettings,
   LazyDatabaseManagementSection,
   LazyDataMaintenanceSection,
   LazyDataSaverSettings,
   LazyEnhancementPacksSection,
   LazyExternalRkeySection,
+  LazyFileSavingSection,
   LazyGlobalSettingsSection,
   LazyHelpSection,
   LazyHomeSettingsSection,
@@ -111,11 +114,11 @@ import {
   LazyReplySuggestionsSection,
   LazyAiPrivacySection,
   LazyResourceManagementSection,
+  LazyDebugPacketSender,
   LazyReverseTool,
   LazySignerStatusCard,
   LazySsePushSection,
   LazyStartupSection,
-  LazyImageProvidersCard,
   LazyTtsProvidersCard,
   LazyUsagePanel,
   LazyVersionSection,
@@ -147,6 +150,7 @@ const SETTINGS_PAGE_RENDERERS: Record<
   appearance: () => <AppearanceSection page="appearance" />,
   home: () => <LazyHomeSettingsSection />,
   global: () => <LazyGlobalSettingsSection />,
+  saving: () => <LazyFileSavingSection />,
   'main-navigation': () => <MainNavigationSettings />,
   contacts: () => <ContactAppearanceSettings />,
   privacy: () => <LazyPrivacySection />,
@@ -171,16 +175,14 @@ const SETTINGS_PAGE_RENDERERS: Record<
   'intent-sense': () => <LazyIntentSenseSection />,
   'group-events': () => <LazyGroupEventsSection />,
   'interaction-profile': () => <LazyInteractionProfileSection />,
-  'api-providers': () => (
+  'api-services': () => (
     <>
-      <LazyApiProvidersSection />
+      <LazyApiServicesSection />
       <div className="weq-set">
         <LazyTtsProvidersCard />
-        <LazyImageProvidersCard />
       </div>
     </>
   ),
-  'api-models': () => <LazyApiModelsSection />,
   'model-usage': (_, target) => (
     <ModelUsageSection initialPeriod={target?.apiUsagePeriod} key={target?.apiUsagePeriod} />
   ),
@@ -376,6 +378,20 @@ function DiagnosticsSettingsSection({
 }): ReactElement {
   const remote = useRemoteClient();
   const beforeLogin = useContext(BeforeLoginSettingsContext);
+  const packetTools = useDevelopmentPacketTools();
+  const [reverseSeed, setReverseSeed] = useState<{
+    id: number;
+    text: string;
+    encoding?: 'hex' | 'base64';
+  } | null>(null);
+  const sendToReverse = (hex: string): void => {
+    setReverseSeed({ id: Date.now() + Math.random(), text: hex, encoding: 'hex' });
+    window.setTimeout(() => {
+      document
+        .querySelector('[data-setting-id="reverse-tool"]')
+        ?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }, 0);
+  };
   return (
     <div className="weq-set">
       <SectionHeader
@@ -403,12 +419,22 @@ function DiagnosticsSettingsSection({
       <LazyCallUdpTraceSettings />
       <LazySignerStatusCard />
       <LazyAccountEnvExport disabled={beforeLogin} />
+      <LazyClearReadRecordsSetting disabled={beforeLogin} />
+      {!remote && packetTools ? (
+        <Card
+          title="协议发包调试（开发版）"
+          icon={<Send size={15} strokeWidth={1.8} />}
+          settingId="debug-packet"
+        >
+          <LazyDebugPacketSender onSendToReverse={sendToReverse} />
+        </Card>
+      ) : null}
       <Card
         title="Protobuf / JCE 逆向"
         icon={<Code2 size={15} strokeWidth={1.8} />}
         settingId="reverse-tool"
       >
-        <LazyReverseTool />
+        <LazyReverseTool externalInput={reverseSeed} />
       </Card>
     </div>
   );

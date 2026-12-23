@@ -17,7 +17,7 @@ it('旧配置使用默认预算，新预算包括零值均可持久化并恢复'
   fixture.service.setSettings({ chatImageCacheMiB: 256 });
   expect(fixture.open().getSettings().chatImageCacheMiB).toBe(256);
   fixture.service.setSettings({ chatImageCacheMiB: 0 });
-  fixture.service.setSettings({ showMessageTime: true });
+  fixture.service.setSettings({ showMessageTime: 'always' });
   expect(fixture.open().getSettings().chatImageCacheMiB).toBe(0);
 });
 

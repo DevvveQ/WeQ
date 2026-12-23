@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
-import { C2cMsgDb } from '@weq/db';
+import { C2cMsgDb, GroupMsgDb } from '@weq/db';
 import { closeAllFixtureDbs, createSqliteStub, fixtureDb } from '@weq/testkit';
 
 let root = '';
@@ -35,4 +35,44 @@ it('私聊引用按会话、client sequence、发送者及时间消歧，不把 
   expect(await db.resolveReplySeq({ uid: 'u_peer' }, 7n)).toBeNull();
   expect(await db.resolveReplySeq({ uid: 'u_peer' }, 7n, undefined, 1700000001n)).toBe(121n);
   expect(await db.resolveReplySeq({ uid: 'u_missing' }, 7n)).toBeUndefined();
+});
+
+it('按需读取引用行 40850/40851 兜底锚点，兼容缺列夹具与群表 40851=0', async () => {
+  root = mkdtempSync(join(tmpdir(), 'weq-reply-ptr-'));
+  const dbPath = join(root, 'synthetic.db');
+  fixtureDb(dbPath).exec(`
+    CREATE TABLE c2c_msg_table ("40001" INTEGER,"40021" TEXT,"40027" INTEGER,"40850" INTEGER,"40851" INTEGER);
+    INSERT INTO c2c_msg_table VALUES
+      (1001,'u_peer',1,7,1700000001),
+      (1002,'u_peer',1,0,0),
+      (1003,'u_other',2,9,1700000009);
+    CREATE TABLE group_msg_table ("40001" INTEGER,"40027" TEXT,"40850" INTEGER,"40851" INTEGER);
+    INSERT INTO group_msg_table VALUES
+      (2001,'12345',88,0),
+      (2002,'12345',0,0),
+      (2003,'99999',99,0);
+  `);
+  const stub = createSqliteStub();
+  const c2c = new C2cMsgDb(stub, { dbPath });
+  const group = new GroupMsgDb(stub, { dbPath });
+  expect(await c2c.readReplySourcePointer({ sortNo: 1n }, 1001n)).toEqual({
+    sourceClientSeq: 7n,
+    sourceSendTime: 1700000001n,
+  });
+  expect(await c2c.readReplySourcePointer({ sortNo: 1n }, 1002n)).toBeNull();
+  expect(await c2c.readReplySourcePointer({ sortNo: 1n }, 1003n)).toBeNull();
+  expect(await group.readReplySourcePointer('12345', 2001n)).toEqual({
+    sourceClientSeq: 88n,
+    sourceSendTime: 0n,
+  });
+  expect(await group.readReplySourcePointer('12345', 2002n)).toBeNull();
+  expect(await group.readReplySourcePointer('12345', 2003n)).toBeNull();
+
+  const strippedPath = join(root, 'stripped.db');
+  fixtureDb(strippedPath).exec(
+    `CREATE TABLE c2c_msg_table ("40001" INTEGER,"40027" INTEGER); INSERT INTO c2c_msg_table VALUES (1,1);`,
+  );
+  expect(
+    await new C2cMsgDb(stub, { dbPath: strippedPath }).readReplySourcePointer({ sortNo: 1n }, 1n),
+  ).toBeNull();
 });

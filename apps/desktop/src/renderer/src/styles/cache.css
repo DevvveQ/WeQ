@@ -170,9 +170,11 @@
     box-shadow 140ms ease;
 }
 
-.weq-cache-cat:hover {
-  background: color-mix(in srgb, var(--weq-bg-surface) 88%, transparent);
-  border-color: color-mix(in srgb, var(--weq-accent-effective) 22%, transparent);
+@media (hover: hover) {
+  .weq-cache-cat:not(.is-active):hover {
+    background: color-mix(in srgb, var(--weq-bg-surface) 88%, transparent);
+    border-color: color-mix(in srgb, var(--weq-accent-effective) 22%, transparent);
+  }
 }
 
 .weq-cache-cat.is-active {
@@ -1164,9 +1166,11 @@
     color 130ms ease;
 }
 
-.weq-cache-avatar-tab:hover:not(:disabled) {
-  border-color: color-mix(in srgb, var(--weq-accent-effective) 40%, transparent);
-  color: var(--weq-accent-effective);
+@media (hover: hover) {
+  .weq-cache-avatar-tab:not(:disabled, .is-on):hover {
+    border-color: color-mix(in srgb, var(--weq-accent-effective) 32%, transparent);
+    color: var(--weq-fg-primary);
+  }
 }
 
 .weq-cache-avatar-tab.is-on {
@@ -2622,18 +2626,17 @@ html[data-theme='dark'] .weq-cache-cat {
   background: rgba(255, 255, 255, 0.03);
 }
 
-html[data-theme='dark'] .weq-cache-cat:hover,
 html[data-theme='dark'] .weq-cache-cat.is-active {
   background: rgba(255, 255, 255, 0.06);
-}
-
-html[data-theme='dark'] .weq-cache-cat:hover {
-  border-color: color-mix(in srgb, var(--weq-accent-effective) 20%, transparent);
-}
-
-html[data-theme='dark'] .weq-cache-cat.is-active {
   border-color: color-mix(in srgb, var(--weq-accent-effective) 36%, transparent);
   box-shadow: 0 10px 26px -18px rgba(0, 0, 0, 0.58);
+}
+
+@media (hover: hover) {
+  html[data-theme='dark'] .weq-cache-cat:not(.is-active):hover {
+    background: rgba(255, 255, 255, 0.045);
+    border-color: color-mix(in srgb, var(--weq-accent-effective) 20%, transparent);
+  }
 }
 
 html[data-theme='dark'] .weq-cache-cat-icon {
@@ -2889,14 +2892,17 @@ html[data-theme='dark'] .weq-cache-avatar-tab {
   color: #c3ceda;
 }
 
-html[data-theme='dark'] .weq-cache-avatar-tab:hover:not(:disabled),
 html[data-theme='dark'] .weq-cache-avatar-tab.is-on {
   border-color: color-mix(in srgb, var(--weq-accent-effective) 50%, transparent);
   color: var(--weq-accent-ink);
+  background: color-mix(in srgb, var(--weq-accent-effective) 14%, transparent);
 }
 
-html[data-theme='dark'] .weq-cache-avatar-tab.is-on {
-  background: color-mix(in srgb, var(--weq-accent-effective) 14%, transparent);
+@media (hover: hover) {
+  html[data-theme='dark'] .weq-cache-avatar-tab:not(:disabled, .is-on):hover {
+    border-color: color-mix(in srgb, var(--weq-accent-effective) 32%, rgba(255, 255, 255, 0.14));
+    color: #e9eef5;
+  }
 }
 
 html[data-theme='dark'] .weq-cache-avatar-thumb {
@@ -4153,18 +4159,6 @@ html[data-theme='dark'] .weq-filerow-name {
 /* ══════════════════════════════════════════════════════════════════════════
  * 整体资源分析弹窗
  * ════════════════════════════════════════════════════════════════════════ */
-
-.weq-ra-layer {
-  position: fixed;
-  inset: 0;
-  z-index: 1200;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 28px;
-  background: rgba(10, 14, 20, 0.5);
-  backdrop-filter: blur(3px);
-}
 
 .weq-ra-dialog {
   display: flex;

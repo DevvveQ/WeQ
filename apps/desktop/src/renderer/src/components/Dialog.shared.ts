@@ -11,6 +11,7 @@
 
 import type { ReactNode } from 'react';
 import { create } from 'zustand';
+import { captureOverlayScopeChain } from '../lib/overlayStack';
 import '../styles/dialog-layout.css';
 
 export type DialogTone = 'error' | 'warning' | 'info';
@@ -45,6 +46,12 @@ export interface DialogRequest {
   /** When false, no close affordance (used for fatal native errors). */
   dismissible: boolean;
   ownerDocument?: Document;
+  parentScopeChain?: readonly symbol[];
+}
+
+function captureDialogParent(ownerDocument?: Document): readonly symbol[] | undefined {
+  const doc = ownerDocument ?? (typeof document === 'undefined' ? undefined : document);
+  return captureOverlayScopeChain(doc?.activeElement ?? null);
 }
 
 interface DialogStore {
@@ -85,6 +92,7 @@ export const useDialog = create<DialogStore>((set, get) => ({
         message,
         dismissible: opts?.dismissible ?? true,
         ownerDocument: opts?.ownerDocument,
+        parentScopeChain: captureDialogParent(opts?.ownerDocument),
       },
     });
   },
@@ -100,6 +108,7 @@ export const useDialog = create<DialogStore>((set, get) => ({
         message,
         dismissible: true,
         ownerDocument: opts?.ownerDocument,
+        parentScopeChain: captureDialogParent(opts?.ownerDocument),
       },
     });
   },
@@ -116,6 +125,7 @@ export const useDialog = create<DialogStore>((set, get) => ({
           message,
           dismissible: true,
           ownerDocument: opts?.ownerDocument,
+          parentScopeChain: captureDialogParent(opts?.ownerDocument),
           confirm: {
             danger: opts?.danger,
             okLabel: opts?.okLabel ?? '确定',
@@ -139,6 +149,7 @@ export const useDialog = create<DialogStore>((set, get) => ({
           message,
           dismissible: true,
           ownerDocument: opts?.ownerDocument,
+          parentScopeChain: captureDialogParent(opts?.ownerDocument),
           password: {
             okLabel: opts?.okLabel ?? '确定',
             cancelLabel: opts?.cancelLabel ?? '取消',

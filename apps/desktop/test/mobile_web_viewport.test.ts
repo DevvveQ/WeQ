@@ -122,3 +122,131 @@ it.each([false, true])('键盘只占用一次底部空间（布局视口同步�
     element.remove();
   }
 });
+
+it('原生键盘接管时按动画阶段提交高度、安全区与滚动补偿，不在切页时抢先瞬切', () => {
+  vi.stubGlobal(
+    'visualViewport',
+    Object.assign(new EventTarget(), { height: 844, offsetTop: 96, scale: 1 }),
+  );
+  vi.stubGlobal('innerHeight', 844);
+  const posted: string[] = [];
+  vi.stubGlobal('webkit', {
+    messageHandlers: { weqKeyboard: { postMessage: (value: string) => posted.push(value) } },
+  });
+  window.weqRemoteKeyboard = {
+    phase: 'settle',
+    height: 0,
+    target: 0,
+    durationMs: 0,
+    easing: '',
+    safeBottom: 34,
+  };
+  const element = document.createElement('div');
+  element.className = 'app-shell-root';
+  const pane = document.createElement('div');
+  pane.className = 'chat-pane';
+  const scroll = document.createElement('div');
+  scroll.className = 'message-scroll';
+  let scrollTopValue = 1352;
+  Object.defineProperty(scroll, 'scrollTop', {
+    get: () => scrollTopValue,
+    set: (value: number) => {
+      scrollTopValue = value;
+    },
+  });
+  Object.defineProperty(scroll, 'clientHeight', { get: () => 648 });
+  Object.defineProperty(scroll, 'scrollHeight', { get: () => 2000 });
+  const composer = document.createElement('div');
+  composer.className = 'composer';
+  pane.append(scroll, composer);
+  element.append(pane);
+  document.body.append(element);
+
+  const stop = observeMobileWebViewport(element);
+  try {
+    expect(posted).toEqual(['managed']);
+    expect(element.style.getPropertyValue('--weq-mobile-viewport-height')).toBe('844px');
+    expect(element.style.getPropertyValue('--weq-mobile-viewport-top')).toBe('0px');
+
+    // 动画展开首帧保持原高度，避免整页与虚拟列表提前重排；导航不提前归零。
+    window.weqRemoteKeyboard = {
+      phase: 'start',
+      height: 0,
+      target: 336,
+      durationMs: 250,
+      easing: 'cubic-bezier(0.25, 1, 0.5, 1)',
+      safeBottom: 34,
+    };
+    window.dispatchEvent(new Event('weq-remote-keyboard'));
+    expect(element.hasAttribute('data-weq-keyboard-animating')).toBe(true);
+    expect(element.style.getPropertyValue('--weq-mobile-viewport-height')).toBe('844px');
+    window.dispatchEvent(new CustomEvent('weq-mobile-navigate', { detail: { direction: 'back' } }));
+    expect(element.hasAttribute('data-weq-keyboard-animating')).toBe(true);
+
+    // 落定时一次性提交高度、安全区与滚动位置，保持消息贴底零跳动。
+    window.weqRemoteKeyboard = {
+      phase: 'end',
+      height: 336,
+      target: 336,
+      durationMs: 0,
+      easing: '',
+      safeBottom: 34,
+    };
+    window.dispatchEvent(new Event('weq-remote-keyboard'));
+    expect(element.hasAttribute('data-weq-keyboard-animating')).toBe(false);
+    expect(element.style.getPropertyValue('--weq-mobile-viewport-height')).toBe('508px');
+    expect(element.style.getPropertyValue('--weq-mobile-safe-bottom')).toBe('0px');
+    expect(scrollTopValue).toBe(1654);
+
+    // 收起动画开始时立即扩回整屏并用 transform 承接位移，结束后清空 transform。
+    window.weqRemoteKeyboard = {
+      phase: 'start',
+      height: 336,
+      target: 0,
+      durationMs: 0,
+      easing: '',
+      safeBottom: 34,
+    };
+    window.dispatchEvent(new Event('weq-remote-keyboard'));
+    expect(element.style.getPropertyValue('--weq-mobile-viewport-height')).toBe('844px');
+    expect(composer.style.transform).toContain('translate3d(0, -302px, 0)');
+    window.weqRemoteKeyboard = {
+      phase: 'end',
+      height: 0,
+      target: 0,
+      durationMs: 0,
+      easing: '',
+      safeBottom: 34,
+    };
+    window.dispatchEvent(new Event('weq-remote-keyboard'));
+    expect(composer.style.transform).toBe('');
+    expect(element.style.getPropertyValue('--weq-mobile-safe-bottom')).toBe('');
+
+    // 原有内联 transform 需要在键盘动画结束后完整恢复。
+    composer.style.transform = 'translateX(12px)';
+    window.weqRemoteKeyboard = {
+      phase: 'start',
+      height: 0,
+      target: 336,
+      durationMs: 250,
+      easing: 'cubic-bezier(0.25, 1, 0.5, 1)',
+      safeBottom: 34,
+    };
+    window.dispatchEvent(new Event('weq-remote-keyboard'));
+    window.weqRemoteKeyboard = {
+      phase: 'end',
+      height: 336,
+      target: 336,
+      durationMs: 0,
+      easing: '',
+      safeBottom: 34,
+    };
+    window.dispatchEvent(new Event('weq-remote-keyboard'));
+    expect(composer.style.transform).toBe('translateX(12px)');
+  } finally {
+    stop();
+    delete window.weqRemoteKeyboard;
+    delete (window as unknown as { webkit?: unknown }).webkit;
+    element.remove();
+  }
+});

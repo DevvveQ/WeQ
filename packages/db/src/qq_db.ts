@@ -108,7 +108,7 @@ export class QqDb {
               () => this.pooledRead(sql, values, 15),
               this.nt,
               queryDiagnosticSource(sql),
-              { read: true },
+              { read: true, budgeted: true },
             )
           : read
             ? await scheduleDatabase(
@@ -125,7 +125,7 @@ export class QqDb {
                   ),
                 this.nt,
                 queryDiagnosticSource(sql),
-                { read: true },
+                { read: true, budgeted: true },
               )
             : await this.query(sql, values);
         return { rows, limit };
@@ -288,7 +288,7 @@ export class QqDb {
         },
         this.nt,
         queryDiagnosticSource(sql),
-        { read: true, bulk: true },
+        { read: true, bulk: true, budgeted: true },
       ).finally(() => budget.onState?.(undefined));
     }
     return scheduleDatabase(
@@ -399,6 +399,31 @@ export class QqDb {
       ...(extras.hints && extras.hints.length > 0 ? { hints: extras.hints } : {}),
       ...(extras.onSkipped ? { onSkipped: extras.onSkipped } : {}),
     });
+  }
+
+  /** 旧组件的普通写入会阻塞队列等锁，不能用作后台索引的回退。 */
+  async tryCreateIndex(index: string, table: string, column: string): Promise<boolean> {
+    const create = this.nt.tryCreateIndex;
+    if (!create) return false;
+    return scheduleDatabase(
+      this.dbPath,
+      () =>
+        withQqDatabaseWrite(async () => {
+          assertDatabaseWritable(this.dbPath);
+          return create.call(
+            this.nt,
+            this.dbPath,
+            index,
+            table,
+            column,
+            this.encrypted ? this.key : null,
+            this.encrypted ? this.algo : null,
+          );
+        }),
+      this.nt,
+      queryDiagnosticSource(`CREATE INDEX IF NOT EXISTS ${index} ON ${table}(${column})`),
+      { buildingIndex: true },
+    );
   }
 
   /**

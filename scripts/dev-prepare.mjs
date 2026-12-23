@@ -223,21 +223,32 @@ export function electronPackage(root) {
   return dirname(require.resolve('electron/package.json'));
 }
 
-export async function prepareBot(
+async function prepareEsbuildArtifact(
   root,
+  spec,
   { env = process.env, run = runCommand, log = startupLog } = {},
 ) {
-  const directory = join(root, 'resources/bot-runtime');
-  const artifact = join(directory, 'bot.mjs');
-  const markerPath = join(root, '.weq-dev/bot-build.json');
-  const metaPath = join(root, '.weq-dev/bot-meta.json');
+  const artifact = join(root, spec.artifact);
+  const markerPath = join(root, spec.marker);
+  const metaPath = join(root, spec.meta);
+  const baseDir = resolve(root, spec.metaBaseDir ?? '.');
   const manifest = await readJson(join(root, 'package.json'));
   const fingerprint = async (inputs) => {
     const digest = createHash('sha256')
-      .update(manifest.scripts['build:bot'])
+      .update(manifest.scripts[spec.script])
+      .update('\0')
       .update(await hashFile(join(root, 'pnpm-lock.yaml')));
+    for (const extra of spec.extraFingerprintFiles ?? []) {
+      digest.update(`extra:${extra}\0`);
+      try {
+        digest.update(await hashFile(resolve(root, extra)));
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error;
+        digest.update('missing');
+      }
+    }
     for (const path of Object.keys(inputs).sort())
-      digest.update(`${path}\0`).update(await hashFile(resolve(root, path)));
+      digest.update(`${path}\0`).update(await hashFile(resolve(baseDir, path)));
     return digest.digest('hex');
   };
   const previous = await readCache(markerPath);
@@ -247,37 +258,69 @@ export async function prepareBot(
         previous.fingerprint === (await fingerprint(previous.inputs)) &&
         previous.sha256 === (await hashFile(artifact))
       ) {
-        log('机器人运行时已就绪', 'debug', 'build');
+        log(`${spec.label}已就绪`, 'debug', 'build');
         return;
       }
     } catch (error) {
       if (error.code !== 'ENOENT') throw error;
     }
   }
-  log('正在构建机器人运行时', 'info', 'build');
+  log(`正在构建${spec.label}`, 'info', 'build');
   const started = performance.now();
   await mkdir(dirname(metaPath), { recursive: true });
   // 元数据路径经环境变量传递：走脚本参数会被 cmd.exe 再解析一次，路径带空格时
   // 会被拆成多个参数（Windows CI 上 `--metafile=<带空格路径>` 就是这样断的）。
-  const [command, args] = pnpmCommand(['run', 'build:bot'], env);
+  const [command, args] = pnpmCommand(['run', spec.script], env);
   await run(command, args, {
     cwd: root,
-    env: { ...env, WEQ_BOT_METAFILE: metaPath },
+    env: { ...env, [spec.metaEnv]: metaPath },
     log,
     scope: 'build',
   });
   const meta = await readJson(metaPath);
   if (!meta?.inputs || !Object.keys(meta.inputs).length || !(await exists(artifact)))
-    throw new Error('机器人运行时构建产物或输入清单缺失');
+    throw new Error(`${spec.label}构建产物或输入清单缺失`);
   await writeJson(markerPath, {
     inputs: meta.inputs,
     fingerprint: await fingerprint(meta.inputs),
     sha256: await hashFile(artifact),
   });
   log(
-    `机器人运行时构建完成（耗时 ${((performance.now() - started) / 1000).toFixed(1)}s）`,
+    `${spec.label}构建完成（耗时 ${((performance.now() - started) / 1000).toFixed(1)}s）`,
     'info',
     'build',
+  );
+}
+
+export async function prepareBot(root, options = {}) {
+  return prepareEsbuildArtifact(
+    root,
+    {
+      label: '机器人运行时',
+      script: 'build:bot',
+      artifact: 'resources/bot-runtime/bot.mjs',
+      marker: '.weq-dev/bot-build.json',
+      meta: '.weq-dev/bot-meta.json',
+      metaEnv: 'WEQ_BOT_METAFILE',
+    },
+    options,
+  );
+}
+
+export async function prepareWeqbotDaemon(root, options = {}) {
+  return prepareEsbuildArtifact(
+    root,
+    {
+      label: 'WeqBot daemon',
+      script: 'build:weqbot-daemon',
+      artifact: 'resources/weqbot/weqbot-daemon.mjs',
+      marker: '.weq-dev/weqbot-daemon-build.json',
+      meta: '.weq-dev/weqbot-daemon-meta.json',
+      metaEnv: 'WEQBOT_DAEMON_METAFILE',
+      metaBaseDir: 'vendor/weqbot',
+      extraFingerprintFiles: ['scripts/build-weqbot-daemon.mjs'],
+    },
+    options,
   );
 }
 

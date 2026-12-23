@@ -10,6 +10,7 @@ import {
   ShowMessageTimeContext,
   ShowMessageSeqContext,
   ShowMessageDateContext,
+  ShowMessageRoamingContext,
 } from '../src/renderer/src/components/MessageProvenance.shared';
 import { SystemMessageContent } from '../src/renderer/src/components/MessageProvenance';
 import { HoverTooltip } from '../src/renderer/src/components/HoverTooltip';
@@ -81,7 +82,11 @@ it.each<{
   const projected = messageToTemplate(toMessageWire(wire), direct, user);
   const content = text(
     renderToStaticMarkup(
-      createElement(MessageRow, { message: projected, conversation: direct, user }),
+      createElement(
+        ShowMessageRoamingContext.Provider,
+        { value: 'always' },
+        createElement(MessageRow, { message: projected, conversation: direct, user }),
+      ),
     ),
   );
   expect(projected.id).toBe('roaming:protocol:42:10');
@@ -93,7 +98,11 @@ it.each<{
   expect(unparsed.body).toBe('[无正文占位]');
   const unparsedContent = text(
     renderToStaticMarkup(
-      createElement(MessageRow, { message: unparsed, conversation: direct, user }),
+      createElement(
+        ShowMessageRoamingContext.Provider,
+        { value: 'always' },
+        createElement(MessageRow, { message: unparsed, conversation: direct, user }),
+      ),
     ),
   );
   expect(unparsedContent).toContain('无正文占位');
@@ -161,17 +170,21 @@ describe('撤回灰条的精确身份', () => {
 });
 
 describe('系统消息共用行', () => {
-  it('无效时间不生成提示，漫游来源标记仍常驻', () => {
+  it('无效时间不生成提示，漫游来源标记仅在常驻时显示且无悬停淡入', () => {
     const html = renderToStaticMarkup(
       createElement(
         ShowMessageTimeContext.Provider,
-        { value: true },
+        { value: 'always' },
         createElement(
-          SystemMessageContent,
-          {
-            message: { createdAt: 'invalid', source: 'roaming', sourceFormat: 'protocol' },
-          },
-          '合成系统消息',
+          ShowMessageRoamingContext.Provider,
+          { value: 'always' },
+          createElement(
+            SystemMessageContent,
+            {
+              message: { createdAt: 'invalid', source: 'roaming', sourceFormat: 'protocol' },
+            },
+            '合成系统消息',
+          ),
         ),
       ),
     );
@@ -181,6 +194,19 @@ describe('系统消息共用行', () => {
     expect(line?.hasAttribute('title')).toBe(false);
     expect(line?.hasAttribute('tabindex')).toBe(false);
     expect(line?.textContent).toBe('合成系统消息漫游');
+    const hoverHtml = renderToStaticMarkup(
+      createElement(
+        ShowMessageRoamingContext.Provider,
+        { value: 'hover' },
+        createElement(
+          SystemMessageContent,
+          { message: { createdAt: 'invalid', source: 'roaming', sourceFormat: 'protocol' } },
+          '合成系统消息',
+        ),
+      ),
+    );
+    expect(hoverHtml).not.toContain('漫游');
+    expect(hoverHtml).not.toContain('weq-meta-hover');
   });
   it('共用浮层支持悬停及键盘聚焦，点击人物和右键菜单不被时间提示吞掉', async () => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -195,7 +221,7 @@ describe('系统消息共用行', () => {
         root.render(
           createElement(
             ShowMessageTimeContext.Provider,
-            { value: true },
+            { value: 'always' },
             createElement(
               'div',
               { onContextMenu: menu },
@@ -249,10 +275,10 @@ describe('系统消息共用行', () => {
     const html = renderToStaticMarkup(
       createElement(
         ShowMessageSeqContext.Provider,
-        { value: true },
+        { value: 'always' },
         createElement(
           ShowMessageTimeContext.Provider,
-          { value: true },
+          { value: 'always' },
           createElement(MessageRow, { message: system, conversation: group, user }),
         ),
       ),
@@ -266,13 +292,45 @@ describe('系统消息共用行', () => {
     expect(line?.hasAttribute('data-time-detail')).toBe(false);
     expect(doc.querySelector('.weq-message-seq')).toBeNull();
   });
+  it('灰条行在有右键菜单且非多选模式时启用触屏长按菜单标记', () => {
+    const system = { ...message, qqElements: [{ type: 'grayTipRevoke', data: {} }] };
+    const normal = new DOMParser().parseFromString(
+      renderToStaticMarkup(
+        createElement(MessageRow, {
+          message: system,
+          conversation: group,
+          user,
+          onContextMenu: () => {},
+        }),
+      ),
+      'text/html',
+    );
+    expect(
+      normal.querySelector('.weq-system-message-row')?.hasAttribute('data-weq-touch-context'),
+    ).toBe(true);
+    const selecting = new DOMParser().parseFromString(
+      renderToStaticMarkup(
+        createElement(MessageRow, {
+          message: system,
+          conversation: group,
+          user,
+          selectionMode: true,
+          onContextMenu: () => {},
+        }),
+      ),
+      'text/html',
+    );
+    expect(
+      selecting.querySelector('.weq-system-message-row')?.hasAttribute('data-weq-touch-context'),
+    ).toBe(false);
+  });
   it('未开启日期和时间时不增加时间提示或键盘停靠点，日期单独开启也可查看完整时间', () => {
     const system = { ...message, qqElements: [{ type: 'grayTipRevoke', data: {} }] };
     for (const showDate of [false, true]) {
       const html = renderToStaticMarkup(
         createElement(
           ShowMessageDateContext.Provider,
-          { value: showDate },
+          { value: showDate ? 'always' : 'off' },
           createElement(MessageRow, { message: system, conversation: group, user }),
         ),
       );

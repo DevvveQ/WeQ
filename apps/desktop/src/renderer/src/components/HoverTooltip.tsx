@@ -164,7 +164,7 @@ export function HoverTooltip() {
             : null;
       return element?.closest(HINT_OWNER) ?? null;
     };
-    const enter = (next: Element | null, x: number, y: number): void => {
+    const enter = (next: Element | null, x: number, y: number, immediate = false): void => {
       if (next && next === owner) return;
       clear();
       const title = next ? hint(next) : null;
@@ -186,7 +186,7 @@ export function HoverTooltip() {
         visible = true;
         setTooltip({ text, ...point });
       };
-      if (next.closest('[data-hover-delay="0"]')) show();
+      if (immediate || next.closest('[data-hover-delay="0"]')) show();
       else timer = setTimeout(show, HOVER_DELAY_MS);
     };
     const over = (event: PointerEvent): void => {
@@ -217,13 +217,13 @@ export function HoverTooltip() {
         keyboardNavigation = true;
       if ((event.key === 'Enter' || event.key === ' ') && event.target instanceof window.Element) {
         const next = event.target.closest('[data-time-detail]');
-        if (next) {
+        if (next && !next.closest('.selection-mode')) {
           event.preventDefault();
           event.stopPropagation();
           if (owner === next && visible) clear();
           else {
             const bounds = next.getBoundingClientRect();
-            enter(next, bounds.left, bounds.bottom + 8);
+            enter(next, bounds.left, bounds.bottom + 8, true);
           }
           return;
         }
@@ -234,14 +234,16 @@ export function HoverTooltip() {
       keyboardNavigation = false;
       clearTimeout(touchTimer);
       consumedTouch = false;
-      clear();
       const element = event.target instanceof window.Element ? event.target : null;
+      const timeDetail = element?.closest('[data-time-detail]') ?? null;
+      // 保留当前已打开的时间浮层，让紧接着的 click 能将其切换关闭。
+      if (!(event.button === 0 && visible && owner && timeDetail === owner)) clear();
       if (event.pointerType !== 'touch' || !element?.closest('[data-hover-delay="0"] button'))
         return;
       touchStart = { x: event.clientX, y: event.clientY };
       touchTimer = setTimeout(() => {
         consumedTouch = true;
-        enter(findOwner(element), event.clientX + 12, event.clientY + 18);
+        enter(findOwner(element), event.clientX + 12, event.clientY + 18, true);
       }, 460);
     };
     const touchEnd = (): void => {
@@ -255,13 +257,13 @@ export function HoverTooltip() {
     const touchClick = (event: MouseEvent): void => {
       const next =
         event.target instanceof window.Element ? event.target.closest('[data-time-detail]') : null;
-      if (next) {
+      if (next && !next.closest('.selection-mode')) {
         event.preventDefault();
         event.stopImmediatePropagation();
         if (owner === next && visible) clear();
         else {
           const bounds = next.getBoundingClientRect();
-          enter(next, bounds.left, bounds.bottom + 8);
+          enter(next, bounds.left, bounds.bottom + 8, true);
         }
         return;
       }
@@ -271,6 +273,7 @@ export function HoverTooltip() {
       event.stopImmediatePropagation();
     };
     const menuContext = (event: MouseEvent): void => {
+      clear();
       if (
         event.target instanceof window.Element &&
         event.target.closest('[data-hover-delay="0"]')

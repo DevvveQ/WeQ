@@ -54,6 +54,7 @@ export function TitleBar({
       <button
         type="button"
         className={`app-title-bar-logo-wrap${homeActive ? ' is-active' : ''}`}
+        aria-current={homeActive ? 'page' : undefined}
         title={APP_NAVIGATION.home.label}
         onClick={onGoHome}
       >

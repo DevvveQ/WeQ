@@ -2,15 +2,15 @@
  *
  * 布局与 `.weq-int-suggest` 同构（直接挂在 `.chat-pane` 的网格里），所以高度、
  * 磨砂底、边框都沿用同一套语义 token；两者叠加时的行数与 `--composer-top-offset`
- * 在下面的 `:has()` 规则里合并计算，避免拖拽条 / 收起把手压到新条上。
+ * 由 `.chat-pane` 上的 `.has-meme-suggest` / `.has-int-suggest` 状态类合并计算。
  */
 
-.chat-pane:has(> .weq-meme-suggest) {
+.chat-pane.has-meme-suggest {
   --weq-meme-suggest-bar-height: 76px;
 }
 
 /* 与回复建议条同时存在：网格多一行，输入框偏移累加。更具体的选择器优先。 */
-.chat-pane:has(> .weq-meme-suggest):has(> .weq-int-suggest) {
+.chat-pane.has-meme-suggest.has-int-suggest {
   --composer-top-offset: calc(
     var(--weq-meme-suggest-bar-height) +
     var(--weq-int-suggest-bar-height, 34px)
@@ -23,7 +23,7 @@
     var(--composer-height, 190px);
 }
 
-.chat-pane:has(> .weq-meme-suggest):not(:has(> .weq-int-suggest)) {
+.chat-pane.has-meme-suggest:not(.has-int-suggest) {
   --composer-top-offset: var(--weq-meme-suggest-bar-height);
   grid-template-rows:
     var(--chat-header-height)
@@ -33,19 +33,19 @@
 }
 
 /* 历史展开时回复建议条自己会长高；这里只需保证新条仍在输入框正上方。 */
-.chat-pane:has(> .weq-meme-suggest):has(> .weq-int-suggest.is-history-open) {
+.chat-pane.has-meme-suggest.has-int-history-open {
   --composer-top-offset: calc(
     var(--weq-meme-suggest-bar-height) +
     var(--weq-int-suggest-bar-height, 34px)
   );
 }
 
-.chat-pane:has(> .weq-meme-suggest) > .group-info-panel {
+.chat-pane.has-meme-suggest > .group-info-panel {
   grid-row: 2 / -2;
 }
 
 /* 没有回复建议条时，新条自己的上边线就是输入区与消息区的分隔，输入框不再画。 */
-.chat-pane:has(> .weq-meme-suggest):not(:has(> .weq-int-suggest)) > .composer {
+.chat-pane.has-meme-suggest:not(.has-int-suggest) > .composer {
   border-top: 0;
   padding-top: 6px;
 

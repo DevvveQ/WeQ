@@ -1,7 +1,11 @@
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { useNotificationPolicy } from '../src/renderer/src/lib/notificationPolicy';
+import {
+  useNotificationPolicy,
+  notificationEnabled,
+  setNotificationAppLockedState,
+} from '../src/renderer/src/lib/notificationPolicy';
 import { useMessageNotifications } from '../src/renderer/src/hooks/useMessageNotifications';
 import { useToast } from '../src/renderer/src/components/Toast.shared';
 import type { NewMessagesWire } from '../src/main/ipc/routers/account';
@@ -180,10 +184,103 @@ function Probe(props: Partial<Options>) {
   notifyReaction = handlers.notifyReaction;
   return null;
 }
+it.each([
+  { banner: true, system: true, focused: true, visible: true, expected: 'banner' },
+  { banner: true, system: true, focused: false, visible: true, expected: 'system' },
+  { banner: true, system: true, focused: false, visible: false, expected: 'system' },
+  { banner: false, system: true, focused: true, visible: true, expected: 'system' },
+  { banner: true, system: false, focused: false, visible: false, expected: 'banner' },
+])(
+  '私聊渠道 $banner/$system 聚焦=$focused 可见=$visible → $expected',
+  async ({ banner, system, focused, visible, expected }) => {
+    vi.spyOn(document, 'hasFocus').mockReturnValue(focused);
+    Object.defineProperty(document, 'visibilityState', {
+      configurable: true,
+      value: visible ? 'visible' : 'hidden',
+    });
+    useNotificationPolicy
+      .getState()
+      .setEvents({ ...useNotificationPolicy.getState().events, directMessage: { banner, system } });
+    const root = createRoot(document.createElement('div'));
+    try {
+      await act(async () =>
+        root.render(createElement(Probe, { foregroundConversation: focused ? 'other' : 'peer' })),
+      );
+      await act(async () => f.receive?.(batch('99')));
+      expect(useToast.getState().toasts).toHaveLength(expected === 'banner' ? 1 : 0);
+      expect(f.notify).toHaveBeenCalledTimes(expected === 'system' ? 1 : 0);
+    } finally {
+      await act(async () => root.unmount());
+    }
+  },
+);
+
+it('邮件、撤回、关键词、联系人和助手回复按焦点择一，锁定时走系统，任务不受影响', () => {
+  const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+  Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+  const events = { ...useNotificationPolicy.getState().events };
+  const messages = ['mail', 'recall', 'keyword', 'contact', 'assistantReply'] as const;
+  for (const event of [...messages, 'taskFailure'] as const)
+    events[event] = { banner: true, system: true };
+  useNotificationPolicy.getState().setEvents(events);
+  const assertChannels = (foreground: boolean) => {
+    for (const event of messages) {
+      expect(notificationEnabled(event, 'banner')).toBe(foreground);
+      expect(notificationEnabled(event, 'system')).toBe(!foreground);
+    }
+    expect(notificationEnabled('taskFailure', 'banner')).toBe(true);
+    expect(notificationEnabled('taskFailure', 'system')).toBe(true);
+  };
+  assertChannels(true);
+  focus.mockReturnValue(false);
+  assertChannels(false);
+  focus.mockReturnValue(true);
+  try {
+    setNotificationAppLockedState(true);
+    assertChannels(false);
+  } finally {
+    setNotificationAppLockedState(false);
+  }
+});
+
+it('同一窗口切换焦点只影响后续消息，聚焦当前会话时静默', async () => {
+  const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+  Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+  useNotificationPolicy.getState().setEvents({
+    ...useNotificationPolicy.getState().events,
+    directMessage: { banner: true, system: true },
+  });
+  const root = createRoot(document.createElement('div'));
+  try {
+    await act(async () => root.render(createElement(Probe, { foregroundConversation: 'other' })));
+    await act(async () => f.receive?.(batch('301')));
+    expect(useToast.getState().toasts).toHaveLength(1);
+    expect(f.notify).not.toHaveBeenCalled();
+    focus.mockReturnValue(false);
+    window.dispatchEvent(new Event('blur'));
+    await act(async () => f.receive?.(batch('302')));
+    expect(f.notify).toHaveBeenCalledOnce();
+    expect(f.notify).toHaveBeenCalledWith(
+      expect.objectContaining({ seq: '302', title: '测试联系人' }),
+    );
+    focus.mockReturnValue(true);
+    window.dispatchEvent(new Event('focus'));
+    await act(async () => root.render(createElement(Probe, { foregroundConversation: 'peer' })));
+    await act(async () => f.receive?.(batch('303')));
+    expect(f.notify).toHaveBeenCalledOnce();
+    expect(useToast.getState().toasts).toMatchObject([
+      { title: '测试联系人', messageReadTarget: { seq: '301' } },
+    ]);
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
 it.each([false, true])(
   '输入提醒走统一双渠道与范围，前台会话静默，免打扰默认仍提醒，保留隐私（Web=%s）',
   async (web) => {
     f.web = web;
+    vi.spyOn(document, 'hasFocus').mockReturnValue(false);
     useNotificationPolicy.getState().setEvents({
       ...normalizeNotificationEvents(undefined),
       inputStatus: { banner: true, system: true },
@@ -218,14 +315,14 @@ it.each([false, true])(
       }
       expect(
         useToast.getState().toasts.filter((toast) => toast.event === 'inputStatus'),
-      ).toHaveLength(1);
+      ).toHaveLength(web ? 1 : 0);
       f.locked = true;
       await act(async () => root.render(createElement(Probe)));
       notifyInput('peer', 18000);
       // 稳定 key 原地替换横幅，不堆叠多条
       expect(
         useToast.getState().toasts.filter((toast) => toast.event === 'inputStatus'),
-      ).toHaveLength(1);
+      ).toHaveLength(web ? 1 : 0);
       if (web) {
         expect(notify).toHaveBeenLastCalledWith(
           expect.objectContaining({ title: 'WeQ', body: '收到新提醒' }),
@@ -241,7 +338,7 @@ it.each([false, true])(
       Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
       await act(async () => root.render(createElement(Probe, { foregroundConversation: 'peer' })));
       // 切入并聚焦该私聊后自动收起已有输入状态横幅与系统通知
-      expect(useToast.getState().leaving.length).toBeGreaterThan(0);
+      expect(useToast.getState().leaving.length).toBe(web ? 1 : 0);
       expect(f.dismissBrowserByKey).toHaveBeenCalledWith('input:fixture:peer');
       notifyInput('peer', 24000);
       expect(notify).toHaveBeenCalledTimes(2);
@@ -254,7 +351,8 @@ it.each([false, true])(
         ),
       );
       notifyInput('peer', 30000);
-      expect(notify).toHaveBeenCalledTimes(3);
+      expect(notify).toHaveBeenCalledTimes(web ? 3 : 2);
+      expect(useToast.getState().toasts.at(-1)?.event).toBe('inputStatus');
     } finally {
       await act(async () => root.unmount());
     }
@@ -264,6 +362,7 @@ it.each([false, true])(
   '戳一戳通知支持双渠道与范围，不受免打扰影响，前台会话静默（Web=%s）',
   async (web) => {
     f.web = web;
+    vi.spyOn(document, 'hasFocus').mockReturnValue(false);
     useNotificationPolicy.getState().setEvents({
       ...normalizeNotificationEvents(undefined),
       directMessage: { banner: false, system: false },
@@ -329,7 +428,8 @@ it.each([false, true])(
         expect(notify.mock.calls[0]?.[0]).not.toHaveProperty('readSeq');
       }
       const pokeToast = useToast.getState().toasts.find((toast) => toast.event === 'poke');
-      expect(pokeToast).toMatchObject({ key: expectedPokeKey });
+      if (web) expect(pokeToast).toMatchObject({ key: expectedPokeKey });
+      else expect(pokeToast).toBeUndefined();
       expect(pokeToast?.messageReadTarget).toBeUndefined();
       useToast
         .getState()
@@ -399,6 +499,7 @@ it('同一批两次戳一戳累计为 2 次', async () => {
 
 it.each([false, true])('群聊连续戳一戳跨批次合并为一条并累计次数（Web=%s）', async (web) => {
   f.web = web;
+  vi.spyOn(document, 'hasFocus').mockReturnValue(false);
   useNotificationPolicy.getState().setEvents({
     ...normalizeNotificationEvents(undefined),
     groupMessage: { banner: false, system: false },
@@ -482,12 +583,13 @@ it.each([false, true])('群聊连续戳一戳跨批次合并为一条并累计�
     const activePokes = state.toasts.filter(
       (toast) => toast.event === 'poke' && !state.leaving.includes(toast.id),
     );
-    expect(activePokes).toHaveLength(1);
-    expect(activePokes[0]).toMatchObject({
-      key: pokeKey('9002'),
-      title: '戳一戳 · 测试群 · 2 次',
-      summary: '本地群名片戳了戳你',
-    });
+    expect(activePokes).toHaveLength(web ? 1 : 0);
+    if (web)
+      expect(activePokes[0]).toMatchObject({
+        key: pokeKey('9002'),
+        title: '戳一戳 · 测试群 · 2 次',
+        summary: '本地群名片戳了戳你',
+      });
     expect(resolveGroupSenderName).toHaveBeenCalled();
   } finally {
     await act(async () => root.unmount());
@@ -777,7 +879,7 @@ it('后来的普通消息不覆盖另一渠道的 @你预览和位置', async ()
   const next = Object.fromEntries(
     Object.keys(events).map((event) => [event, { banner: false, system: false }]),
   ) as typeof events;
-  next.groupMessage = { banner: true, system: true };
+  next.groupMessage = { banner: true, system: false };
   next.mentionMe.system = true;
   act(() => useNotificationPolicy.getState().setEvents(next));
   const root = createRoot(document.createElement('div'));
@@ -814,8 +916,8 @@ it('后来的普通消息不覆盖另一渠道的 @你预览和位置', async ()
         conv: '10003',
         seq: '61',
         anchorId: '61',
-        title: '@你 · 测试群 · 共 3 条新消息',
-        body: '10002：请确认报名\n最新：10002：消息正文',
+        title: '@你 · 测试群',
+        body: '10002：请确认报名',
       }),
     );
     expect(useToast.getState().toasts.at(-1)).toMatchObject({
@@ -836,82 +938,89 @@ it('后来的普通消息不覆盖另一渠道的 @你预览和位置', async ()
   }
 });
 
-it.each([
-  {
-    seq: '170',
-    event: 'mentionAll',
-    origSenderUid: 'peer',
-    mention: { atTargetUid: 'all', textContent: '@全体成员' },
-    title: '@全体成员 · 测试群',
-    body: '来自 测试成员',
-  },
-  {
-    seq: '171',
-    event: 'mentionMe',
-    origSenderUid: 'other',
-    mention: { atTargetUid: 'self', textContent: '@测试账号' },
-    title: '@你 · 测试群',
-    body: '来自 测试成员',
-  },
-  {
-    seq: '172',
-    event: 'replyMe',
-    origSenderUid: 'self',
-    title: '回复你 · 测试群',
-    body: '测试成员回复了你',
-  },
-  {
-    seq: '173',
-    event: 'groupMessage',
-    origSenderUid: 'other',
-    title: '测试群',
-    body: '测试成员引用了一条消息',
-  },
-])('只有引用和可选 @ 时，横幅与系统通知按 $event 显示', async (scenario) => {
-  const both = { banner: true, system: true };
-  act(() =>
-    useNotificationPolicy.getState().setEvents({
-      ...useNotificationPolicy.getState().events,
-      groupMessage: both,
-      mentionAll: both,
-      mentionMe: both,
-      replyMe: both,
-    }),
-  );
-  const root = createRoot(document.createElement('div'));
-  try {
-    await act(async () =>
-      root.render(createElement(Probe, { resolveGroupSenderName: () => '测试成员' })),
+for (const focused of [true, false])
+  it.each([
+    {
+      seq: '170',
+      event: 'mentionAll',
+      origSenderUid: 'peer',
+      mention: { atTargetUid: 'all', textContent: '@全体成员' },
+      title: '@全体成员 · 测试群',
+      body: '来自 测试成员',
+    },
+    {
+      seq: '171',
+      event: 'mentionMe',
+      origSenderUid: 'other',
+      mention: { atTargetUid: 'self', textContent: '@测试账号' },
+      title: '@你 · 测试群',
+      body: '来自 测试成员',
+    },
+    {
+      seq: '172',
+      event: 'replyMe',
+      origSenderUid: 'self',
+      title: '回复你 · 测试群',
+      body: '测试成员回复了你',
+    },
+    {
+      seq: '173',
+      event: 'groupMessage',
+      origSenderUid: 'other',
+      title: '测试群',
+      body: '测试成员引用了一条消息',
+    },
+  ])(`只有引用和可选 @ 时按 $event 显示（聚焦=${focused}）`, async (scenario) => {
+    vi.spyOn(document, 'hasFocus').mockReturnValue(focused);
+    const both = { banner: true, system: true };
+    act(() =>
+      useNotificationPolicy.getState().setEvents({
+        ...useNotificationPolicy.getState().events,
+        groupMessage: both,
+        mentionAll: both,
+        mentionMe: both,
+        replyMe: both,
+      }),
     );
-    const { seq, event, origSenderUid, mention, title, body } = scenario;
-    await act(async () =>
-      f.receive?.(
-        batch(seq, {
-          kind: 'group',
-          conv: '10003',
-          elements: [
-            {
-              type: 'reply',
-              data: {
-                origSenderUid,
-                origElements: [{ type: 'text', data: { textContent: '被引用的原文' } }],
+    const root = createRoot(document.createElement('div'));
+    try {
+      await act(async () =>
+        root.render(createElement(Probe, { resolveGroupSenderName: () => '测试成员' })),
+      );
+      const { seq, event, origSenderUid, mention, title, body } = scenario;
+      await act(async () =>
+        f.receive?.(
+          batch(seq, {
+            kind: 'group',
+            conv: '10003',
+            elements: [
+              {
+                type: 'reply',
+                data: {
+                  origSenderUid,
+                  origElements: [{ type: 'text', data: { textContent: '被引用的原文' } }],
+                },
               },
-            },
-            ...(mention ? [{ type: 'at', data: mention }] : []),
-            { type: 'text', data: { textContent: ' ' } },
-          ],
-        }),
-      ),
-    );
-    expect(useToast.getState().toasts).toMatchObject([{ event, title, summary: body }]);
-    expect(f.notify).toHaveBeenCalledOnce();
-    expect(f.notify).toHaveBeenCalledWith(
-      expect.objectContaining({ reasons: [event], seq, title, body }),
-    );
-  } finally {
-    await act(async () => root.unmount());
-  }
-});
+              ...(mention ? [{ type: 'at', data: mention }] : []),
+              { type: 'text', data: { textContent: ' ' } },
+            ],
+          }),
+        ),
+      );
+      if (focused) {
+        expect(useToast.getState().toasts).toMatchObject([{ event, title, summary: body }]);
+        expect(f.notify).not.toHaveBeenCalled();
+        return;
+      }
+      expect(useToast.getState().toasts).toHaveLength(0);
+      expect(f.notify).toHaveBeenCalledOnce();
+      expect(f.notify).toHaveBeenCalledWith(
+        expect.objectContaining({ reasons: [event], seq, title, body }),
+      );
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
 
 it('群关键词只在所选群的已开启渠道接管普通通知', async () => {
   const events = useNotificationPolicy.getState().events;
@@ -930,6 +1039,7 @@ it('群关键词只在所选群的已开启渠道接管普通通知', async () =
     );
     expect(f.notify).not.toHaveBeenCalled();
     expect(useToast.getState().toasts.at(-1)).toMatchObject({ event: 'groupMessage' });
+    vi.spyOn(document, 'hasFocus').mockReturnValue(false);
     f.scopes.keyword = { mode: 'selected', targets: ['group:10004'] };
     await act(async () =>
       f.receive?.(batch('86', { kind: 'group', conv: '10003', groupKeyword: true })),
@@ -996,7 +1106,8 @@ it.each([
     }
   },
 );
-it('私聊引用和 QQ 回复标记都只走普通私聊通知', async () => {
+it.each([true, false])('私聊引用和 QQ 回复标记都只走普通私聊通知（聚焦=%s）', async (focused) => {
+  vi.spyOn(document, 'hasFocus').mockReturnValue(focused);
   const events = useNotificationPolicy.getState().events;
   act(() =>
     useNotificationPolicy.getState().setEvents({
@@ -1023,19 +1134,25 @@ it('私聊引用和 QQ 回复标记都只走普通私聊通知', async () => {
       f.receive?.(batch('90', { elements: [{ type: 'reply', data: { origSenderUid: 'self' } }] }));
       f.receive?.(batch('91'));
     });
-    expect(f.notify.mock.calls.length).toBeGreaterThan(0);
-    expect(f.notify.mock.calls.every(([input]) => input.reasons.join() === 'directMessage')).toBe(
-      true,
-    );
-    expect(useToast.getState().toasts.map(({ event }) => event)).toEqual(['directMessage']);
-    expect(useToast.getState().toasts.at(-1)).toMatchObject({
-      title: '测试联系人 · 共 2 条新消息',
-    });
+    if (!focused) expect(f.notify.mock.calls.length).toBeGreaterThan(0);
+    if (!focused)
+      expect(f.notify.mock.calls.every(([input]) => input.reasons.join() === 'directMessage')).toBe(
+        true,
+      );
+    if (focused)
+      expect(useToast.getState().toasts.map(({ event }) => event)).toEqual(['directMessage']);
+    if (focused)
+      expect(useToast.getState().toasts.at(-1)).toMatchObject({
+        title: '测试联系人 · 共 2 条新消息',
+      });
+    if (focused) expect(f.notify).not.toHaveBeenCalled();
+    else expect(useToast.getState().toasts).toHaveLength(0);
   } finally {
     await act(async () => root.unmount());
   }
 });
 it('特别关心默认提醒免打扰会话，仍遵循显式设置的范围', async () => {
+  vi.spyOn(document, 'hasFocus').mockReturnValue(false);
   const events = useNotificationPolicy.getState().events;
   act(() =>
     useNotificationPolicy.getState().setEvents({
@@ -1068,7 +1185,7 @@ it('特别关心默认提醒免打扰会话，仍遵循显式设置的范围', a
     expect(f.notify).toHaveBeenLastCalledWith(
       expect.objectContaining({ conv: 'peer', reasons: ['specialCare'] }),
     );
-    expect(useToast.getState().toasts.at(-1)).toMatchObject({ event: 'specialCare' });
+    expect(useToast.getState().toasts).toHaveLength(0);
     f.scopes.specialCare = { mode: 'nonMuted', targets: [] };
     await act(async () => f.receive?.(batch('93')));
     expect(f.notify).toHaveBeenCalledOnce();
@@ -1378,170 +1495,193 @@ it('群提醒词优先级不清楚时不抢发普通通知', async () => {
   }
 });
 
-it('表情回应仅在他人贴表情回应本人消息时触发统一横幅与系统通知，并携带目标 seq', async () => {
-  useNotificationPolicy.getState().setEvents({
-    ...normalizeNotificationEvents(undefined),
-    reaction: { banner: true, system: true },
-  });
-  const root = createRoot(document.createElement('div'));
-  try {
-    await act(async () =>
-      root.render(
-        createElement(Probe, {
-          resolveGroupSenderName: () => '群友甲',
-        }),
-      ),
-    );
-    // 取消回应 / 回应他人消息 / 本人操作均不触发
-    await act(async () => {
-      notifyReaction({
-        id: 1,
-        groupCode: '10003',
-        targetSeq: 88,
-        emojiCode: '128077',
-        operatorUid: 'u_peer',
-        added: false,
-        eventTime: 1700000100,
-        targetSenderUid: 'self',
-        targetSenderUin: '10001',
-        targetIsSelf: true,
-      });
-      notifyReaction({
-        id: 2,
-        groupCode: '10003',
-        targetSeq: 89,
-        emojiCode: '128077',
-        operatorUid: 'u_peer',
-        added: true,
-        eventTime: 1700000101,
-        targetSenderUid: 'u_other',
-        targetSenderUin: '20002',
-        targetIsSelf: false,
-      });
-      notifyReaction({
-        id: 3,
-        groupCode: '10003',
-        targetSeq: 90,
-        emojiCode: '128077',
-        operatorUid: 'self',
-        added: true,
-        eventTime: 1700000102,
-        targetSenderUid: 'self',
-        targetSenderUin: '10001',
-        targetIsSelf: true,
-      });
-    });
-    expect(useToast.getState().toasts).toHaveLength(0);
-    expect(f.notify).not.toHaveBeenCalled();
-
-    await act(async () => {
-      notifyReaction({
-        id: 4,
-        groupCode: '10003',
-        targetSeq: 91,
-        emojiCode: '128077',
-        operatorUid: 'u_peer',
-        added: true,
-        eventTime: 1700000103,
-        targetSenderUid: 'self',
-        targetSenderUin: '10001',
-        targetIsSelf: true,
-      });
-      await Promise.resolve();
-    });
-    expect(useToast.getState().toasts).toEqual([
-      expect.objectContaining({
-        event: 'reaction',
-        key: '["interaction","10001","fixture"]:["group","10003","4","reaction"]',
-        title: '表情回应 · 测试群',
-        summary: '群友甲 用 👍 回应了你的消息',
-        detail: '群友甲 用 👍 回应了你的消息',
-        action: expect.objectContaining({ label: '定位消息' }),
-      }),
-    ]);
-    expect(f.notify).toHaveBeenCalledWith(
-      expect.objectContaining({
-        kind: 'group',
-        conv: '10003',
-        seq: '91',
-        reasons: ['reaction'],
-        dismissKey: '["interaction","10001","fixture"]:["group","10003","4","reaction"]',
-        title: '表情回应 · 测试群',
-        body: '群友甲 用 👍 回应了你的消息',
-      }),
-    );
-  } finally {
-    await act(async () => root.unmount());
-  }
-});
-
-it('同会话跨批次累计：单条原样、多条共 N 条，已读只扣减并在归零后收起', async () => {
-  act(() =>
+it.each([true, false])(
+  '表情回应仅在他人贴表情回应本人消息时触发统一横幅与系统通知，并携带目标 seq（聚焦=%s）',
+  async (focused) => {
+    vi.spyOn(document, 'hasFocus').mockReturnValue(focused);
     useNotificationPolicy.getState().setEvents({
-      ...useNotificationPolicy.getState().events,
-      directMessage: { banner: true, system: true },
-    }),
-  );
-  const root = createRoot(document.createElement('div'));
-  const binding = { expectedAccountUin: '10001', expectedAccountConfigId: 'fixture' };
-  try {
-    await act(async () => root.render(createElement(Probe)));
-    await act(async () => f.receive?.(batch('100')));
-    expect(f.notify).toHaveBeenLastCalledWith(
-      expect.objectContaining({ title: '测试联系人', body: '消息正文' }),
-    );
-    expect(useToast.getState().toasts.at(-1)).toMatchObject({
-      title: '测试联系人',
-      summary: '消息正文',
+      ...normalizeNotificationEvents(undefined),
+      reaction: { banner: true, system: true },
     });
-    const toastId = useToast.getState().toasts.at(-1)!.id;
+    const root = createRoot(document.createElement('div'));
+    try {
+      await act(async () =>
+        root.render(
+          createElement(Probe, {
+            resolveGroupSenderName: () => '群友甲',
+          }),
+        ),
+      );
+      // 取消回应 / 回应他人消息 / 本人操作均不触发
+      await act(async () => {
+        notifyReaction({
+          id: 1,
+          groupCode: '10003',
+          targetSeq: '88',
+          emojiCode: '128077',
+          operatorUid: 'u_peer',
+          added: false,
+          eventTime: 1700000100,
+          targetSenderUid: 'self',
+          targetSenderUin: '10001',
+          targetIsSelf: true,
+        });
+        notifyReaction({
+          id: 2,
+          groupCode: '10003',
+          targetSeq: '89',
+          emojiCode: '128077',
+          operatorUid: 'u_peer',
+          added: true,
+          eventTime: 1700000101,
+          targetSenderUid: 'u_other',
+          targetSenderUin: '20002',
+          targetIsSelf: false,
+        });
+        notifyReaction({
+          id: 3,
+          groupCode: '10003',
+          targetSeq: '90',
+          emojiCode: '128077',
+          operatorUid: 'self',
+          added: true,
+          eventTime: 1700000102,
+          targetSenderUid: 'self',
+          targetSenderUin: '10001',
+          targetIsSelf: true,
+        });
+      });
+      expect(useToast.getState().toasts).toHaveLength(0);
+      expect(f.notify).not.toHaveBeenCalled();
 
-    await act(async () =>
-      f.receive?.(batch('101', { elements: [{ type: 'text', data: { textContent: '第二条' } }] })),
-    );
-    expect(f.notify).toHaveBeenLastCalledWith(
-      expect.objectContaining({ title: '测试联系人 · 共 2 条新消息', body: '第二条' }),
-    );
-    expect(useToast.getState().toasts).toHaveLength(1);
-    expect(useToast.getState().toasts.at(-1)).toMatchObject({
-      id: toastId,
-      title: '测试联系人 · 共 2 条新消息',
-      summary: '第二条',
-      messageReadTarget: expect.objectContaining({ seq: '101' }),
-    });
-    const callsAfterTwo = f.notify.mock.calls.length;
-    await act(async () => f.receive?.(batch('101')));
-    expect(f.notify.mock.calls.length).toBe(callsAfterTwo);
+      await act(async () => {
+        notifyReaction({
+          id: 4,
+          groupCode: '10003',
+          targetSeq: '91',
+          emojiCode: '128077',
+          operatorUid: 'u_peer',
+          added: true,
+          eventTime: 1700000103,
+          targetSenderUid: 'self',
+          targetSenderUin: '10001',
+          targetIsSelf: true,
+        });
+        await Promise.resolve();
+      });
+      if (focused)
+        expect(useToast.getState().toasts).toEqual([
+          expect.objectContaining({
+            event: 'reaction',
+            key: '["interaction","10001","fixture"]:["group","10003","4","reaction"]',
+            title: '表情回应 · 测试群',
+            summary: '群友甲 用 👍 回应了你的消息',
+            detail: '群友甲 用 👍 回应了你的消息',
+            action: expect.objectContaining({ label: '定位消息' }),
+          }),
+        ]);
+      if (!focused)
+        expect(f.notify).toHaveBeenCalledWith(
+          expect.objectContaining({
+            kind: 'group',
+            conv: '10003',
+            seq: '91',
+            reasons: ['reaction'],
+            dismissKey: '["interaction","10001","fixture"]:["group","10003","4","reaction"]',
+            title: '表情回应 · 测试群',
+            body: '群友甲 用 👍 回应了你的消息',
+          }),
+        );
+      if (focused) expect(f.notify).not.toHaveBeenCalled();
+      else expect(useToast.getState().toasts).toHaveLength(0);
+    } finally {
+      await act(async () => root.unmount());
+    }
+  },
+);
 
-    useToast
-      .getState()
-      .dismissReadMessages(binding, [{ chatType: 1, uid: 'peer', readSeq: '100' }]);
-    await act(async () => undefined);
-    expect(useToast.getState().leaving).toEqual([]);
-    expect(f.notify).toHaveBeenLastCalledWith(
-      expect.objectContaining({ title: '测试联系人', body: '第二条', readSeq: '101' }),
+it.each([true, false])(
+  '同会话跨批次累计：单条原样、多条共 N 条，已读只扣减并在归零后收起（聚焦=%s）',
+  async (focused) => {
+    vi.spyOn(document, 'hasFocus').mockReturnValue(focused);
+    act(() =>
+      useNotificationPolicy.getState().setEvents({
+        ...useNotificationPolicy.getState().events,
+        directMessage: { banner: true, system: true },
+      }),
     );
-    expect(useToast.getState().toasts.at(-1)).toMatchObject({
-      id: toastId,
-      title: '测试联系人',
-      summary: '第二条',
-    });
+    const root = createRoot(document.createElement('div'));
+    const binding = { expectedAccountUin: '10001', expectedAccountConfigId: 'fixture' };
+    try {
+      await act(async () => root.render(createElement(Probe)));
+      await act(async () => f.receive?.(batch('100')));
+      if (!focused)
+        expect(f.notify).toHaveBeenLastCalledWith(
+          expect.objectContaining({ title: '测试联系人', body: '消息正文' }),
+        );
+      if (focused)
+        expect(useToast.getState().toasts.at(-1)).toMatchObject({
+          title: '测试联系人',
+          summary: '消息正文',
+        });
+      const toastId = useToast.getState().toasts.at(-1)?.id;
 
-    useToast
-      .getState()
-      .dismissReadMessages(binding, [{ chatType: 1, uid: 'peer', readSeq: '101' }]);
-    expect(useToast.getState().leaving).toContain(toastId);
-    await act(async () => undefined);
+      await act(async () =>
+        f.receive?.(
+          batch('101', { elements: [{ type: 'text', data: { textContent: '第二条' } }] }),
+        ),
+      );
+      if (!focused)
+        expect(f.notify).toHaveBeenLastCalledWith(
+          expect.objectContaining({ title: '测试联系人 · 共 2 条新消息', body: '第二条' }),
+        );
+      if (focused) expect(useToast.getState().toasts).toHaveLength(1);
+      if (focused)
+        expect(useToast.getState().toasts.at(-1)).toMatchObject({
+          id: toastId,
+          title: '测试联系人 · 共 2 条新消息',
+          summary: '第二条',
+          messageReadTarget: expect.objectContaining({ seq: '101' }),
+        });
+      const callsAfterTwo = f.notify.mock.calls.length;
+      await act(async () => f.receive?.(batch('101')));
+      if (!focused) expect(f.notify.mock.calls.length).toBe(callsAfterTwo);
 
-    await act(async () => f.receive?.(batch('102')));
-    expect(f.notify).toHaveBeenLastCalledWith(
-      expect.objectContaining({ title: '测试联系人', body: '消息正文' }),
-    );
-    expect(useToast.getState().toasts.at(-1)).toMatchObject({ title: '测试联系人' });
-  } finally {
-    await act(async () => root.unmount());
-  }
-});
+      useToast
+        .getState()
+        .dismissReadMessages(binding, [{ chatType: 1, uid: 'peer', readSeq: '100' }]);
+      await act(async () => undefined);
+      expect(useToast.getState().leaving).toEqual([]);
+      if (!focused)
+        expect(f.notify).toHaveBeenLastCalledWith(
+          expect.objectContaining({ title: '测试联系人', body: '第二条', readSeq: '101' }),
+        );
+      if (focused)
+        expect(useToast.getState().toasts.at(-1)).toMatchObject({
+          id: toastId,
+          title: '测试联系人',
+          summary: '第二条',
+        });
+
+      useToast
+        .getState()
+        .dismissReadMessages(binding, [{ chatType: 1, uid: 'peer', readSeq: '101' }]);
+      if (focused) expect(useToast.getState().leaving).toContain(toastId);
+      await act(async () => undefined);
+
+      await act(async () => f.receive?.(batch('102')));
+      if (!focused)
+        expect(f.notify).toHaveBeenLastCalledWith(
+          expect.objectContaining({ title: '测试联系人', body: '消息正文' }),
+        );
+      if (focused) expect(useToast.getState().toasts.at(-1)).toMatchObject({ title: '测试联系人' });
+      if (focused) expect(f.notify).not.toHaveBeenCalled();
+      else expect(useToast.getState().toasts).toHaveLength(0);
+    } finally {
+      await act(async () => root.unmount());
+    }
+  },
+);
 
 it('手动关闭应用内横幅只结束横幅这一轮，下一条消息从单条重新开始', async () => {
   act(() =>

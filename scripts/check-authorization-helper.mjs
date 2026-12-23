@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import { lstatSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { verifyManifestSig } from './verify-release-manifest.mjs';
 import {
   authorizationArtifact,
   authorizationExecutable,
@@ -37,10 +38,59 @@ export function packagedAuthorizationPath(appDirectory, platform) {
   return join(root, 'native', os, arch, authorizationExecutable(platform));
 }
 
-export function installedNativeManifest() {
-  const file =
-    process.env.WEQ_NATIVE_MANIFEST ?? new URL('../native/.installed.json', import.meta.url);
-  return JSON.parse(readFileSync(file, 'utf8'));
+export function installedNativeManifest(
+  file = process.env.WEQ_NATIVE_MANIFEST ?? new URL('../native/.installed.json', import.meta.url),
+  publicKey,
+) {
+  const bytes = readFileSync(file);
+  const record = JSON.parse(bytes.toString('utf8'));
+  if (record.releaseProof !== undefined) {
+    const proof = record.releaseProof;
+    if (typeof proof?.manifest !== 'string' || typeof proof.signature !== 'string')
+      throw new Error('安装记录缺少完整发布签名');
+    const raw = Buffer.from(proof.manifest, 'base64');
+    if (!verifyManifestSig(raw, proof.signature, publicKey)) throw new Error('安装记录签名无效');
+    const manifest = JSON.parse(raw.toString('utf8'));
+    if (manifest.tag !== record.tag || manifest.commit !== record.commit)
+      throw new Error('安装记录与签名清单版本不符');
+    return manifest;
+  }
+  const adjacent = `${file instanceof URL ? fileURLToPath(file) : file}.sig`;
+  try {
+    const sig = readFileSync(adjacent, 'utf8');
+    if (!verifyManifestSig(bytes, sig, publicKey)) throw new Error('发布清单签名无效');
+    return record;
+  } catch (err) {
+    if (err?.code !== 'ENOENT') throw err;
+  }
+  // Transition bridge for the strictly-pinned pre-signing legacy release only.
+  const pinFile = new URL('../native/pinned.json', import.meta.url);
+  const pin = JSON.parse(readFileSync(pinFile, 'utf8'));
+  const hasPinnedManifest =
+    typeof pin?.manifestSha256 === 'string' && /^[a-f0-9]{64}$/i.test(pin.manifestSha256);
+  if (
+    hasPinnedManifest &&
+    record.tag === pin.tag &&
+    record.commit === pin.commit &&
+    Array.isArray(record.files) &&
+    pin.platforms &&
+    typeof pin.platforms === 'object'
+  ) {
+    const matchingAddons = record.files.filter((entry) => {
+      const m = /^native\/([^/]+\/[^/]+)\/nt_helper\.node$/.exec(
+        String(entry?.path ?? '').replaceAll('\\', '/'),
+      );
+      if (!m) return false;
+      const expected = pin.platforms[m[1].replace('/', '-')]?.sha256;
+      return (
+        typeof expected === 'string' &&
+        typeof entry?.sha256 === 'string' &&
+        entry.sha256.toLowerCase() === expected.toLowerCase()
+      );
+    });
+    if (matchingAddons.length > 0) return record;
+  }
+  throw new Error('缺少必需的发布清单签名');
 }
 
 /** 签名前可比对内容；签名后仅核对不会被签名改写的构建契约。 */
@@ -54,6 +104,7 @@ export function verifyPackagedAuthorization(
     required: true,
   });
   const file = packagedAuthorizationPath(appDirectory, platform);
+  const addonFile = join(dirname(file), 'nt_helper.node');
   if (beforeSigning) {
     const stat = lstatSync(file);
     if (!stat.isFile()) throw new Error('打包后的权限助手不是普通文件');
@@ -61,12 +112,20 @@ export function verifyPackagedAuthorization(
     if (size !== entry.size) throw new Error('打包后的权限助手体积与原始资产不一致');
     if (createHash('sha256').update(readFileSync(file)).digest('hex') !== entry.sha256)
       throw new Error('打包后的权限助手内容与原始资产不一致');
+    const addonEntry = manifest.platforms?.[platform];
+    const addonStat = lstatSync(addonFile);
+    if (
+      !addonStat.isFile() ||
+      addonStat.size !== addonEntry?.size ||
+      createHash('sha256').update(readFileSync(addonFile)).digest('hex') !== addonEntry.sha256
+    )
+      throw new Error('打包后的原生模块与签名清单不一致');
   }
   const info = verifyAuthorizationHelper(file, platform, {
     production: true,
     expected: manifest.authorization[platform],
   });
-  const addon = createRequire(import.meta.url)(join(dirname(file), 'nt_helper.node'));
+  const addon = createRequire(import.meta.url)(addonFile);
   const addonInfo = addon.getBuildInfo();
   validateNativeBuildInfo(addonInfo, { production: true, expected: info });
   validateAuthorizationContract(addonInfo, info, { required: true });
@@ -80,7 +139,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       throw new Error('用法：check-authorization-helper <app-directory> <platform> <manifest>');
     verifyPackagedAuthorization(resolve(appDirectory), platform, {
       required: true,
-      manifest: JSON.parse(readFileSync(manifestFile, 'utf8')),
+      manifest: installedNativeManifest(manifestFile),
     });
     console.log('打包权限助手构建契约验证通过，未安装服务或访问 QQ');
   } catch (error) {

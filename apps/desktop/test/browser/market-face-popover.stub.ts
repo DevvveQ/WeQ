@@ -18,9 +18,16 @@ const marketEmoji = {
   },
   getPackKey: { useQuery: () => ({ data: null, isLoading: false }) },
 };
+const bootstrap = new Proxy(Object(Reflect.get(Object(base), 'bootstrap')), {
+  get: (target, key) =>
+    key === 'getDevelopmentFeatures'
+      ? { useQuery: () => ({ data: { dressTools: true }, isLoading: false }) }
+      : Reflect.get(target, key),
+});
 const account = new Proxy(Object(Reflect.get(Object(base), 'account')), {
   get: (target, key) => (key === 'marketEmoji' ? marketEmoji : Reflect.get(target, key)),
 });
 export const trpc = new Proxy(Object(base), {
-  get: (target, key) => (key === 'account' ? account : Reflect.get(target, key)),
+  get: (target, key) =>
+    key === 'account' ? account : key === 'bootstrap' ? bootstrap : Reflect.get(target, key),
 });

@@ -248,15 +248,39 @@ export function mergeRoamingTimeline<T extends TimelineRow>(
     (row) => row.recall || !protectedKeys.has(identity(row)),
   );
   const sentIdentities = new Set<string>();
+  const sentVoiceIdentities = new Set<string>();
+  const sentFileIdentities = new Set<string>();
   const syncedIdentities = new Set<string>();
   const historyIdentities = new Set<string>();
   for (const row of candidates) {
+    const isVerified = kind === 'group' || row.ntSeqVerified === true;
     const key = verifiedTimelineIdentity(kind, row);
+    if (key && (row.localSent || row.sentFromWeq)) sentIdentities.add(key);
+    if (isVerified && (row.localSent || row.sentFromWeq)) {
+      const voiceKey = sentVoiceIdentity(row);
+      if (voiceKey) sentVoiceIdentities.add(voiceKey);
+      const token = singleFileToken(row);
+      if (token && row.senderUid && timelineSeq(row.msgSeq) !== null)
+        sentFileIdentities.add(`${row.msgSeq}:${token}:${row.senderUid}`);
+    }
     if (!key) continue;
-    if (row.localSent || row.sentFromWeq) sentIdentities.add(key);
     if (row.localSent || !row.sourceFormat) continue;
     syncedIdentities.add(key);
     if (!row.livePush) historyIdentities.add(key);
+  }
+  if (sentIdentities.size || sentVoiceIdentities.size || sentFileIdentities.size) {
+    result = result.map((row) => {
+      if (row.localSent || row.sentFromWeq || timelineSeq(row.msgSeq) === null) return row;
+      const rowKey = timelineMessageIdentity(row);
+      const voiceKey = sentVoiceIdentity(row);
+      const token = singleFileToken(row);
+      const fileKey = token && row.senderUid ? `${row.msgSeq}:${token}:${row.senderUid}` : null;
+      return (rowKey !== null && sentIdentities.has(rowKey)) ||
+        (voiceKey !== null && sentVoiceIdentities.has(voiceKey)) ||
+        (fileKey !== null && sentFileIdentities.has(fileKey))
+        ? { ...row, sentFromWeq: true }
+        : row;
+    });
   }
   for (const row of candidates) {
     const zeroSeqSent = Boolean(options.allowZeroSeq && isZeroSeqLocalSent(row));

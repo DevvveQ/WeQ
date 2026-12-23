@@ -43,10 +43,15 @@
   border-radius: 4px;
   color: var(--weq-fg-secondary);
 }
-.weq-directory-toolbar button:hover,
 .weq-directory-toolbar button[aria-pressed='true'] {
   color: var(--weq-accent-effective);
   background: color-mix(in srgb, var(--weq-accent-effective) 12%, transparent);
+}
+@media (hover: hover) {
+  .weq-directory-toolbar button:not([aria-pressed='true']):hover {
+    color: var(--weq-fg-primary);
+    background: color-mix(in srgb, var(--weq-fg-primary) 6%, transparent);
+  }
 }
 .weq-directory-toolbar input {
   flex: 1 1 60px;

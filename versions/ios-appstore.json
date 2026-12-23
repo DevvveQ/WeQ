@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "source": "https://itunes.apple.com/lookup?id=444934666&country=cn",
+  "latest": {
+    "version": "9.5.0",
+    "releaseDate": "2026-12-18",
+    "releaseTimestamp": "2026-12-18T03:11:13Z",
+    "minimumOsVersion": "15.0",
+    "fileSizeBytes": 970831872
+  },
+  "releases": [
+    {
+      "version": "9.5.0",
+      "releaseDate": "2026-12-18",
+      "releaseTimestamp": "2026-12-18T03:11:13Z",
+      "minimumOsVersion": "15.0",
+      "fileSizeBytes": 970831872
+    }
+  ]
+}

@@ -139,6 +139,7 @@ function fixture() {
       getGroupDetail: vi.fn(async () => null),
       listGroupDirectory: vi.fn(async () => []),
       getMemberInfo: vi.fn(async () => null),
+      observedJoinMethod: vi.fn(() => undefined),
       joinMethod: vi.fn(async () => undefined),
       getMessagePolicy: vi.fn(async (groupId: number) => ({
         groupId,
@@ -436,21 +437,48 @@ describe('QQ 写 IPC 边界', () => {
     };
     await expect(f.caller.profileDetails({ ...binding, uids: [self.uid] })).rejects.toThrow('切换');
   });
-  it('成员资料携带核实的进群方式，补查期间切换账号时丢弃结果', async () => {
+  it('成员资料和禁言回读只带已知的进群方式，不查历史消息', async () => {
     const f = fixture();
     const request = { ...binding, groupId: 123, uid: 'u_peer' };
     f.services.groupInfo.getMemberInfo = async () => ({ ...groupMember, joinTime: 1500 });
-    f.services.groupInfo.joinMethod = async () => 'invite' as const;
-    await expect(f.caller.memberDetails(request)).resolves.toMatchObject({
+    const details = await f.caller.memberDetails(request);
+    expect(details).toMatchObject({
       uid: 'u_peer',
       groupCode: '123',
-      joinMethod: 'invite',
+      joinTime: 1500,
+      muteUntil: 0,
     });
+    expect(details).not.toHaveProperty('joinMethod');
+    f.services.groupInfo.observedJoinMethod = () => 'invite';
+    await expect(f.caller.memberDetails(request)).resolves.toMatchObject({ joinMethod: 'invite' });
+    expect(f.services.groupInfo.joinMethod).not.toHaveBeenCalled();
+  });
+  it('只补查本次入群记录，目标不符或补查期间切换账号时丢弃结果', async () => {
+    const f = fixture();
+    const input = { ...binding, groupId: 123, uid: 'u_peer', joinTime: 1500 };
+    await expect(f.caller.memberJoinMethod(input)).resolves.toBeNull();
+    f.services.groupInfo.getMemberInfo = async () => ({
+      ...groupMember,
+      joinTime: 1500,
+      memberFlag: 1,
+    });
+    await expect(f.caller.memberJoinMethod(input)).resolves.toBeNull();
+    f.services.groupInfo.getMemberInfo = async () => ({ ...groupMember, joinTime: 1500 });
+    await expect(f.caller.memberJoinMethod({ ...input, uid: 'u_other' })).rejects.toThrow(
+      '目标不一致',
+    );
+    await expect(f.caller.memberJoinMethod({ ...input, groupId: 124 })).rejects.toThrow(
+      '目标不一致',
+    );
+    await expect(f.caller.memberJoinMethod({ ...input, joinTime: 1300 })).resolves.toBeNull();
+    expect(f.services.groupInfo.joinMethod).not.toHaveBeenCalled();
+    f.services.groupInfo.joinMethod = async () => 'invite' as const;
+    await expect(f.caller.memberJoinMethod(input)).resolves.toBe('invite');
     f.services.groupInfo.joinMethod = async () => {
       f.switchAccount();
       return 'approve' as const;
     };
-    await expect(f.caller.memberDetails(request)).rejects.toThrow('切换');
+    await expect(f.caller.memberJoinMethod(input)).rejects.toThrow('切换');
   });
   it('成员详情读取期间切号，不能回填到新来源', async () => {
     const f = fixture();

@@ -219,10 +219,12 @@ export function SetEmojiReactions({
                 emojiType={item.emojiType}
                 label={item.emojiId}
               />
-              <span className={cn('msg-reaction-count', loading && 'is-loading')}>
-                <span className="msg-reaction-count-value" aria-hidden={loading || undefined}>
-                  <span className="weq-number weq-number-inherit">{item.setNum}</span>
-                </span>
+              <span className="msg-reaction-count">
+                {item.setNum > 0 ? (
+                  <span className="msg-reaction-count-value">
+                    <span className="weq-number weq-number-inherit">{item.setNum}</span>
+                  </span>
+                ) : null}
                 {loading ? (
                   <span className="msg-reaction-loading" role="status" aria-label={loadingLabel}>
                     <Loader2 size={12} aria-hidden="true" />

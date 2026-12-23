@@ -61,8 +61,9 @@ import { isSelfIdentity, selfIdentityValues } from '../../lib/selfIdentity';
 import { MessageSelectionMark } from '../MessageSelectionMark';
 import { MessageTranslationResult } from '../MessageTextResult';
 import { IntentSenseContext } from '../intentSense/context.shared';
+import type { MessageDetailsTab } from '../MessageDetails';
 import { MessageDetails } from '../lazyMainPanels';
-import { MessageProvenance } from '../MessageProvenance';
+import { pickMessageMetaFields } from '../MessageProvenance.shared';
 import type { MessageRenderer } from '../../im-template/template/messageRenderers';
 import type { Conversation, GroupMember, Message, User } from '../../im-template/template/types';
 import '../../styles/qzone.css';
@@ -183,7 +184,19 @@ export function ChatRecordsModal({
   const [category, setCategory] = useState<ConversationRecordType | ''>('');
   const { trigger: recordTrigger, cancelPress: cancelRecordPress } = useRecordMenuTrigger();
   const [contextMenu, setContextMenu] = useState<RecordMenuMessage | null>(null);
-  const [details, setDetails] = useState<MessageDetailsSelection | null>(null);
+  const [detailsState, setDetailsState] = useState<{
+    selection: MessageDetailsSelection;
+    initialTab?: MessageDetailsTab;
+  } | null>(null);
+  const details = detailsState?.selection ?? null;
+  const openDeviceDetails = useCallback(
+    (row: Message) =>
+      setDetailsState({
+        selection: { message: row, cardElements: row.qqElements ?? [] },
+        initialTab: 'device',
+      }),
+    [],
+  );
   const [recordBodies, setRecordBodies] = useState<
     ReadonlyMap<string, NonNullable<Message['qqElements']>>
   >(() => new Map());
@@ -930,6 +943,20 @@ export function ChatRecordsModal({
     () => createSearchHighlighter(regexError ? '' : trimmedKeyword, { regex }),
     [regex, regexError, trimmedKeyword],
   );
+  const plainHighlightRenderers = useMemo<MessageRenderer[]>(
+    () => [
+      {
+        id: 'record-plain-highlight',
+        match: () => true,
+        render: ({ message }) => (
+          <span className="message-content weq-chatrecords-msg-content" data-privacy-sensitive>
+            {highlighter.render(message.body)}
+          </span>
+        ),
+      },
+    ],
+    [highlighter],
+  );
   if (suspended) return null;
   const dateLabel = startDay
     ? endDay && endDay !== startDay
@@ -1232,11 +1259,15 @@ export function ChatRecordsModal({
                                           user={recordUser}
                                           sender={message.sender}
                                           renderers={renderers}
+                                          surface="independent"
+                                          embeddedInItem
+                                          intentEnabled={!embedded}
                                           alwaysShowSenderName
                                           alwaysShowTime
                                           alwaysShowDate={!fixed}
                                           deletedKind={message.deletedKind}
                                           recallRevokerName={message.recallRevokerName}
+                                          onOpenDeviceDetails={openDeviceDetails}
                                           textResult={
                                             translation ? (
                                               <MessageTranslationResult
@@ -1260,34 +1291,22 @@ export function ChatRecordsModal({
                                         ) : null}
                                       </>
                                     ) : (
-                                      <>
-                                        <RecordSenderAvatar
-                                          sender={{
-                                            id: message.senderId,
-                                            label: message.sender?.displayName ?? '',
-                                            avatar: message.sender?.avatarUrl,
-                                          }}
-                                        />
-                                        <span className="weq-chatrecords-msg-text">
-                                          <span className="weq-chatrecords-msg-meta weq-message-heading">
-                                            <span data-privacy-sensitive>
-                                              {message.historicalSenderName ||
-                                                message.sender?.displayName}
-                                            </span>
-                                            <MessageProvenance
-                                              message={message}
-                                              alwaysShowTime
-                                              alwaysShowDate={!fixed}
-                                            />
-                                          </span>
-                                          <span
-                                            className="weq-chatrecords-msg-content"
-                                            data-privacy-sensitive
-                                          >
-                                            {highlighter.render(hit.content)}
-                                          </span>
-                                        </span>
-                                      </>
+                                      <MessageRow
+                                        message={message}
+                                        conversation={conversation}
+                                        user={recordUser}
+                                        sender={message.sender}
+                                        align="start"
+                                        variant="plain"
+                                        surface="independent"
+                                        embeddedInItem
+                                        intentEnabled={false}
+                                        alwaysShowSenderName
+                                        alwaysShowTime
+                                        alwaysShowDate={!fixed}
+                                        onOpenDeviceDetails={openDeviceDetails}
+                                        renderers={plainHighlightRenderers}
+                                      />
                                     )}
                                   </div>
                                 );
@@ -1370,15 +1389,16 @@ export function ChatRecordsModal({
             selectionAnchor.current = contextMenu.message.id;
             setSelection((selected) => new Set([...(selected ?? []), contextMenu.message.id]));
           }}
-          onDetails={setDetails}
+          onDetails={(selection) => setDetailsState({ selection })}
           onResolveBody={resolveRecordBody}
           onClose={() => setContextMenu(null)}
         />
       ) : null}
       {details ? (
         <MessageDetails
-          key={details.message.id}
+          key={`${details.message.id}:${detailsState?.initialTab ?? 'body'}`}
           selection={details}
+          initialTab={detailsState?.initialTab}
           conversation={actionConversation}
           user={recordUser}
           target={messageDetailsTarget(accountBinding, actionConversation, details.message)}
@@ -1386,7 +1406,7 @@ export function ChatRecordsModal({
             new Set(selfIdentityValues(recordUser)),
             details.message.senderId,
           )}
-          onClose={() => setDetails(null)}
+          onClose={() => setDetailsState(null)}
         />
       ) : null}
     </div>
@@ -1515,8 +1535,7 @@ function messageFromHit(
     deletedKind: hit.deletedKind,
     recall: hit.recall,
     recallRevokerName: resolveRecallRevokerName(record, conversation, members),
-    source: hit.source,
-    sourceFormat: hit.sourceFormat,
+    ...pickMessageMetaFields(hit),
   };
 }
 

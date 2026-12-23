@@ -18,6 +18,8 @@ export type TimelineLocationSettled = (result: TimelineLocationResult) => void;
 
 export interface TimelineViewport {
   scrollRevision?(): number;
+  distanceFromStart?(): number;
+  olderLookaheadPx?(): number;
   isUserScrolling?(): boolean;
   measureRows?(rows: Iterable<HTMLDivElement>, anchor?: HTMLDivElement | null): void;
   cancelScroll?(): void;

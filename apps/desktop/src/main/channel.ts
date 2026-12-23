@@ -28,6 +28,7 @@ import { getLogger, logErrorContext } from '@weq/service';
 import { getAppContext } from './context/app_context';
 import { setChannelTuringCookieReader } from './guild_turing';
 import { windowDecorationOptions, installWindowControls } from './window_controls';
+import { floatingWindowTypeOption } from './linux_window_backend';
 import { setLegacyGuildTicketStore } from './ipc/routers/guild';
 import { CHANNEL_PSKEY_DOMAIN, CHANNEL_URL, resolveChannelPartition } from './channel_session';
 
@@ -107,6 +108,7 @@ async function openChannelWindow(): Promise<void> {
     title: 'QQ 频道',
     autoHideMenuBar: true,
     ...windowDecorationOptions(),
+    ...floatingWindowTypeOption(),
     backgroundColor: '#ffffff',
     webPreferences: {
       // Per-account, on-disk cookie jar — the whole point of the feature.
@@ -128,7 +130,10 @@ async function openChannelWindow(): Promise<void> {
   // shares this partition and its cookies land in the same per-account jar.
   win.webContents.setWindowOpenHandler(() => ({
     action: 'allow',
-    overrideBrowserWindowOptions: windowDecorationOptions(),
+    overrideBrowserWindowOptions: {
+      ...windowDecorationOptions(),
+      ...floatingWindowTypeOption(),
+    },
   }));
   win.webContents.on('did-create-window', (child, details) =>
     installWindowControls(child, details.options.frame === false),

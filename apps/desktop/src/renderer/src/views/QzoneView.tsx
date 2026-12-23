@@ -7,7 +7,7 @@ import { FormSelect } from '../components/FormSelect';
 import { SegmentedControl } from '../components/SegmentedControl';
 import { NumericText } from '../components/NumericText';
 import { EmptyState } from '../components/EmptyState';
-import { isSingleColumnLayout } from '../lib/responsiveLayout';
+import { isMobileClient, isSingleColumnLayout } from '../lib/responsiveLayout';
 import { keepElementAnchored } from '../lib/anchorScroll';
 import { QZONE_SECTION_FEATURES, type QzoneFeatureSection } from '@weq/service/feature-catalog';
 import {
@@ -2466,13 +2466,15 @@ function PostActionsBody({
   );
   const focusId = focusComment?.id;
   const focusUin = focusComment?.uin;
+  const hasFocusComment = Boolean(focusId && focusUin);
   useEffect(() => {
     if (focusId && focusUin) setExpanded('comments');
   }, [focusId, focusUin]);
   useEffect(() => {
-    if (expanded === 'comments')
+    // 移动端展开评论区或通知定位评论时不再抢焦点，避免误弹软键盘遮挡阅读。
+    if (expanded === 'comments' && !hasFocusComment && !isMobileClient())
       ref.current?.querySelector<HTMLInputElement>('[aria-label="说说评论"]')?.focus();
-  }, [expanded]);
+  }, [expanded, hasFocusComment]);
   const [likes, setLikes] = useState<QzoneLikesResult | null>(null);
   const [likeError, setLikeError] = useState('');
   const [loading, setLoading] = useState(false);

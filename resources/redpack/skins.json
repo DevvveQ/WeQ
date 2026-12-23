@@ -1,7 +1,7 @@
 {
-  "generatedAt": 1797532970,
-  "count": 841,
-  "range": [1039, 2688],
+  "generatedAt": 1797958966,
+  "count": 845,
+  "range": [1039, 2692],
   "skins": [
     {
       "id": 1039,
@@ -12616,6 +12616,66 @@
       "extra": "https://moggy-image-1251316161.file.myqcloud.com/img/202611/c416f5a447cfa0cc8c819f3350c61153.png",
       "jumpText": "领取同款封面",
       "jumpUrl": "https://i.qianbao.qq.com/wallet/applyRedpacketCover/index.html?_wv=33554432&skin_code=RiZAi2mMtkPKlhX0YuEFEkdcOTx8gNkK",
+      "ttl": 43200
+    },
+    {
+      "id": 2689,
+      "name": "橱窗故事",
+      "state": 1,
+      "source": "腾讯设计开放平台",
+      "cover": "https://moggy-image-1251316161.file.myqcloud.com/img/202605/68172e266519567164a807f2dd580346.png",
+      "image": "https://moggy-image-1251316161.file.myqcloud.com/img/202612/28ce5fb32c790b8443e023e3ad264398.png",
+      "preview": "https://moggy-image-1251316161.file.myqcloud.com/img/202612/40f6a725a5ef38656eaa4bdebee9b02b.png",
+      "popup": "https://moggy-image-1251316161.file.myqcloud.com/img/202612/685a60ef3783e4f67a2e008ca785ab15.png",
+      "background": "https://moggy-image-1251316161.file.myqcloud.com/img/202612/98f7f28d069664a7cfb46515a2791ec0.png",
+      "extra": "https://moggy-image-1251316161.file.myqcloud.com/img/202612/b435692899e6315d56560b0f85ff778e.png",
+      "jumpText": "领取同款封面",
+      "jumpUrl": "https://i.qianbao.qq.com/wallet/applyRedpacketCover/index.html?_wv=33554432&skin_code=RgBEzhHXw0BEZ0y67I8aKXpGLUhtohXi",
+      "ttl": 43200
+    },
+    {
+      "id": 2690,
+      "name": "陪在身边",
+      "state": 1,
+      "source": "腾讯设计开放平台",
+      "cover": "https://moggy-image-1251316161.file.myqcloud.com/img/202605/68172e266519567164a807f2dd580346.png",
+      "image": "https://moggy-image-1251316161.file.myqcloud.com/img/202612/e159524618d19fa7e3bc7fe37432ece1.png",
+      "preview": "https://moggy-image-1251316161.file.myqcloud.com/img/202612/8c9018254a39c9fec0754270eb4cbfb0.png",
+      "popup": "https://moggy-image-1251316161.file.myqcloud.com/img/202612/39a6977145b222e5a3b54f1cffca63e6.png",
+      "background": "https://moggy-image-1251316161.file.myqcloud.com/img/202612/3499dfb07313b195fa69ea511620e462.png",
+      "extra": "https://moggy-image-1251316161.file.myqcloud.com/img/202612/89cd52ef38a21f9facde2201265760d8.png",
+      "jumpText": "领取同款封面",
+      "jumpUrl": "https://i.qianbao.qq.com/wallet/applyRedpacketCover/index.html?_wv=33554432&skin_code=J8cHQwDUhMkQJ7G2yPEZNPBrbqGWKlFb",
+      "ttl": 43200
+    },
+    {
+      "id": 2691,
+      "name": "等待奇迹",
+      "state": 1,
+      "source": "腾讯设计开放平台",
+      "cover": "https://moggy-image-1251316161.file.myqcloud.com/img/202605/68172e266519567164a807f2dd580346.png",
+      "image": "https://moggy-image-1251316161.file.myqcloud.com/img/202612/7f7cb994e5ec11e5285b0cc4557e8b2b.png",
+      "preview": "https://moggy-image-1251316161.file.myqcloud.com/img/202612/215e4ba333ec9eb91bff7e882eaac613.png",
+      "popup": "https://moggy-image-1251316161.file.myqcloud.com/img/202612/ab6feed834ef47fb70a07916e1c9daaf.png",
+      "background": "https://moggy-image-1251316161.file.myqcloud.com/img/202612/1285059ff76f1861dd0f972e150b1fcd.png",
+      "extra": "https://moggy-image-1251316161.file.myqcloud.com/img/202612/6243ae4511d471dde07f17feeeb0a07c.png",
+      "jumpText": "领取同款封面",
+      "jumpUrl": "https://i.qianbao.qq.com/wallet/applyRedpacketCover/index.html?_wv=33554432&skin_code=Gv0f4XMDHXhEV0Jo4UBS22lXFUroBGBU",
+      "ttl": 43200
+    },
+    {
+      "id": 2692,
+      "name": "饼干屋",
+      "state": 9,
+      "source": "腾讯设计开放平台",
+      "cover": "https://moggy-image-1251316161.file.myqcloud.com/img/202605/68172e266519567164a807f2dd580346.png",
+      "image": "https://moggy-image-1251316161.file.myqcloud.com/img/202612/b7be2c1a77c73b517d056764f99f854f.png",
+      "preview": "https://moggy-image-1251316161.file.myqcloud.com/img/202612/8ac9325019e6919d7854fc920231e093.png",
+      "popup": "https://moggy-image-1251316161.file.myqcloud.com/img/202612/75325b34f8905cf5bcffd1b440320748.png",
+      "background": "https://moggy-1251316161.file.myqcloud.com/hbSkin/202612/2e0c68d7af7b1683.jpg",
+      "extra": "https://moggy-image-1251316161.file.myqcloud.com/img/202612/86b16fd3c0517a2c27b9408f810047e5.png",
+      "jumpText": "",
+      "jumpUrl": "",
       "ttl": 43200
     }
   ]

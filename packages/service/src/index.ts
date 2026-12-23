@@ -1172,6 +1172,7 @@ export type {
   SendDress,
   SendElement,
   SendElementsParams,
+  VideoCoverExtractor,
   PreparedChatFont,
   SendForwardMessageParams,
   SendForwardNodeInput,
@@ -1193,6 +1194,7 @@ export {
 export type {
   FlashListFile,
   FlashListResult,
+  FlashUploader,
   FlashSelection,
   FlashDownloadFile,
   FlashDownloadTask,
@@ -1490,6 +1492,7 @@ export {
   resolveImageProviderEndpoint,
   validateImageProviderConfig,
   requestImageGeneration,
+  migrateLegacyImageProviders,
 } from '@weq/agentlab';
 export type {
   ImageProviderVendor,
@@ -1616,3 +1619,10 @@ export type {
   DatabaseMaintenanceRow,
   DatabaseMaintenanceOperation,
 } from './account/db_repair/maintenance_types';
+export {
+  developmentPacketToolsEnabled,
+  requireDevelopmentPacketTools,
+  describeDebugPacketSign,
+  sendDebugPacket,
+} from './common/debug_packet_gate';
+export type { SendDebugPacketInput } from './common/debug_packet_gate';

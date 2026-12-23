@@ -75,7 +75,9 @@ try {
       );
       assert.equal(await panel.evaluate((node) => node.scrollWidth <= node.clientWidth + 1), true);
       if (output) await page.screenshot({ path: resolve(output, `${theme}-${width}.png`) });
-      await panel.getByRole('button', { name: '加载更多' }).click();
+      await panel.evaluate((element) => {
+        element.scrollTop = element.scrollHeight;
+      });
       await panel.getByText('已到可读取末页').waitFor();
       assert.equal(await panel.locator('.weq-qzn-forward-row').count(), 3);
       assert.equal(await panel.getByRole('button', { name: '加载更多' }).count(), 0);

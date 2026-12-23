@@ -8,6 +8,7 @@ import {
 } from './chatMediaSize';
 
 const MAX_PRELOAD_ROWS = 48;
+const MAX_RETAINED_ROWS = 32;
 
 export function estimateTimelineRowHeight(message: Message | undefined): number {
   if (!message) return 96;
@@ -78,4 +79,37 @@ export function timelineViewportRange(
   extend(-1, viewportHeight * (direction === 'backward' ? aheadViewports : 1));
   extend(1, viewportHeight * (direction === 'forward' ? aheadViewports : 1));
   return defaultRangeExtractor({ ...range, startIndex: start, endIndex: end, overscan: 0 });
+}
+
+/** 减速、停顿时前方缓冲也会收窄。两侧从近到远共用预算，只保留连续的已挂载行。 */
+export function retainTimelineBuffer(
+  rendered: Set<number>,
+  near: readonly number[],
+  remaining: number,
+  mounted: (position: number) => boolean,
+  bytesAt: (position: number) => number,
+) {
+  if (!near.length) return;
+  const limit = rendered.size + MAX_RETAINED_ROWS;
+  const retain = (position: number) => {
+    if (rendered.has(position)) return true;
+    if (!mounted(position)) return false;
+    const bytes = bytesAt(position);
+    if (bytes > remaining) return false;
+    remaining -= bytes;
+    rendered.add(position);
+    return true;
+  };
+  let left = true;
+  let right = true;
+  for (
+    let distance = 1;
+    distance <= MAX_RETAINED_ROWS && (left || right) && remaining > 0;
+    distance++
+  ) {
+    if (left) left = retain(near[0]! - distance);
+    if (rendered.size >= limit) break;
+    if (right) right = retain(near[near.length - 1]! + distance);
+    if (rendered.size >= limit) break;
+  }
 }

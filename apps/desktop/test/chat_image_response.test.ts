@@ -2,10 +2,10 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import sharp from 'sharp';
 import { chatImageResponse } from '../src/main/chat_image_response';
-import { imageThumbnail } from '../src/main/image_processor';
+import { imageProcessor, imageThumbnail } from '../src/main/image_processor';
 import { PREVIEW_MAX_SIDE } from '../src/main/image_preview';
 import { setupImageWorker } from './support/image-worker';
 
@@ -138,6 +138,106 @@ it('多帧 GIF 仍返回动画，不能被小图优化变成静态首帧', async
   const output = Buffer.from(await response.arrayBuffer());
   expect(output).toEqual(input);
   expect((await sharp(output).metadata()).pages).toBe(2);
+});
+
+async function makeGif(pages: number, width = 8, height = 8): Promise<Buffer> {
+  const pixels = Buffer.alloc(width * height * pages * 3);
+  for (let frame = 0; frame < pages; frame++) {
+    for (let pixel = 0; pixel < width * height; pixel++) {
+      const offset = (frame * width * height + pixel) * 3;
+      pixels[offset + (frame % 2 === 0 ? 0 : 2)] = 255;
+    }
+  }
+  return sharp(pixels, { raw: { width, height: height * pages, channels: 3, pageHeight: height } })
+    .gif({ delay: Array(pages).fill(30) })
+    .toBuffer();
+}
+
+it('120 帧小 GIF 按总像素预算保留动画，省流量仍只解首帧', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'weq-chat-animation-budget-'));
+  roots.push(root);
+  const path = join(root, '0123456789abcdef0123456789abcdef01234567');
+  const input = await makeGif(120, 32, 32);
+  await writeFile(path, input);
+  const full = await chatImageResponse(path);
+  expect(full.headers.get('Content-Type')).toBe('image/gif');
+  expect(Buffer.from(await full.arrayBuffer())).toEqual(input);
+
+  const reduced = await chatImageResponse(path, undefined, undefined, true);
+  expect(reduced.headers.get('Content-Type')).toBe('image/webp');
+  const output = await sharp(Buffer.from(await reduced.arrayBuffer())).metadata();
+  expect(output.pages ?? 1).toBe(1);
+});
+
+it('超过帧数预算时只解首帧并持久化，不能返回 SVG 占位', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'weq-chat-animation-static-'));
+  roots.push(root);
+  const path = join(root, 'animation.gif');
+  const cacheDir = join(root, 'thumbs');
+  const input = await makeGif(257);
+  await writeFile(path, input);
+  const first = await chatImageResponse(
+    path,
+    undefined,
+    undefined,
+    false,
+    'account',
+    false,
+    cacheDir,
+  );
+  expect(first.headers.get('Content-Type')).toBe('image/webp');
+  const bytes = Buffer.from(await first.arrayBuffer());
+  const metadata = await sharp(bytes).metadata();
+  expect(metadata.pages ?? 1).toBe(1);
+  expect(metadata.width).toBe(8);
+  const { data } = await sharp(bytes).raw().toBuffer({ resolveWithObject: true });
+  expect(data[0]).toBeGreaterThan(240);
+  expect(data[2]).toBeLessThan(15);
+  const { readdir } = await import('node:fs/promises');
+  for (let i = 0; i < 40; i++) {
+    try {
+      if ((await readdir(cacheDir)).some((name) => name.endsWith('.webp'))) break;
+    } catch {
+      // 后台落盘可能尚未开始。
+    }
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  const second = await chatImageResponse(
+    path,
+    undefined,
+    undefined,
+    false,
+    'account',
+    false,
+    cacheDir,
+  );
+  expect(Buffer.from(await second.arrayBuffer())).toEqual(bytes);
+  expect((await readdir(cacheDir)).filter((name) => name.endsWith('.webp'))).toHaveLength(1);
+});
+
+it.each([
+  { label: '帧数未超上限但总像素超预算', width: 500, height: 300, pages: 240 },
+  { label: '单帧像素超预算', width: 3000, height: 2000, pages: 2 },
+])('$label 时同样只解首帧', async ({ width, height, pages }) => {
+  const root = await mkdtemp(join(tmpdir(), 'weq-chat-animation-pixels-'));
+  roots.push(root);
+  const path = join(root, 'animation.gif');
+  await writeFile(path, await makeGif(120));
+  const realRun = imageProcessor.run;
+  const spy = vi
+    .spyOn(imageProcessor, 'run')
+    .mockImplementation((request) =>
+      request.operation === 'metadata'
+        ? Promise.resolve({ width, height, pages })
+        : realRun(request),
+    );
+  try {
+    const response = await chatImageResponse(path);
+    expect(response.headers.get('Content-Type')).toBe('image/webp');
+    expect((await sharp(Buffer.from(await response.arrayBuffer())).metadata()).pages ?? 1).toBe(1);
+  } finally {
+    spy.mockRestore();
+  }
 });
 
 it('传入磁盘缓存目录时持久化缩略图并在二次请求直接复用', async () => {

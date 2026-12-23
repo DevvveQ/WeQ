@@ -194,40 +194,49 @@ function makeService(
     import('../src/account/gap_history').GapHistoryService,
     'groupEventPage' | 'cachedTimeline'
   >,
+  options: { defaultImageConfigured?: boolean } = {},
 ) {
   return new GroupEventsService(harness.session, storeDir, {
     gapHistory,
     now: () => nowMs,
-    resolveEndpoint: () => ({
-      baseUrl: 'https://text.invalid/v1',
-      apiKey: 'synthetic',
-      model: 'text-model',
-      feature: 'group-events-analysis',
-    }),
-    resolveImageEndpoint: () => ({
-      baseUrl: 'https://image.invalid/v1',
-      apiKey: 'synthetic',
-      model: 'image-model',
-      feature: 'group-comic-image',
-    }),
+    resolveEndpoint: (ref, capability) => {
+      if (capability === 'image') {
+        const useDefault = 'useDefault' in ref && ref.useDefault === true;
+        if (useDefault && !options.defaultImageConfigured) {
+          throw new Error('未设置默认生图模型');
+        }
+        return {
+          baseUrl: 'https://image.invalid/v1',
+          apiKey: 'synthetic',
+          model: useDefault ? 'default-image-model' : ref.model,
+          feature: 'group-comic-image',
+        };
+      }
+      return {
+        baseUrl: 'https://text.invalid/v1',
+        apiKey: 'synthetic',
+        model: 'text-model',
+        feature: 'group-events-analysis',
+      };
+    },
   });
 }
 
 async function configureModels(service: GroupEventsService) {
   await service.setConfig({
     textProviderRef: { useDefault: true },
-    imageProviderId: 'image-provider',
+    imageProviderRef: { providerId: 'p1', model: 'image-model' },
     comicStyle: 'classic',
   });
 }
 
 describe('配置与群隔离', () => {
-  it('默认风格为原版漫画、生图模型为空、群设置默认关闭且自动整理开、自动生图关、提炼发言开', async () => {
+  it('默认风格为原版漫画、生图模型跟随全局默认、群设置默认关闭且自动整理开、自动生图关、提炼发言开', async () => {
     const harness = makeHarness();
     const service = makeService(harness);
     const status = service.getStatus();
     expect(status.comicStyle).toBe('classic');
-    expect(status.imageProviderId).toBeNull();
+    expect(status.imageProviderRef).toEqual({ useDefault: true });
     expect(status.textConfigured).toBe(true);
     expect(status.imageConfigured).toBe(false);
     expect(service.getGroupSettings(GROUP_A)).toEqual({
@@ -235,6 +244,12 @@ describe('配置与群隔离', () => {
       autoAnalyze: true,
       autoComic: false,
       collectQuotes: true,
+    });
+    const withDefaultImage = makeService(harness, dir, undefined, { defaultImageConfigured: true });
+    expect(withDefaultImage.getStatus().imageProviderRef).toEqual({ useDefault: true });
+    expect(withDefaultImage.getStatus().imageConfigured).toBe(true);
+    expect(normalizeGroupEventsConfig({ imageProviderRef: null }).imageProviderRef).toEqual({
+      useDefault: true,
     });
   });
 
@@ -617,12 +632,15 @@ describe('手动重新整理、失败与取消', () => {
     });
     const service = new GroupEventsService(harness.session, dir, {
       now: () => nowMs,
-      resolveEndpoint: () => ({
-        baseUrl: 'https://text.invalid/v1',
-        apiKey: 'synthetic',
-        model: 'text-model',
-        feature: 'group-events-analysis',
-      }),
+      resolveEndpoint: (_ref, capability) => {
+        if (capability === 'image') throw new Error('no image model');
+        return {
+          baseUrl: 'https://text.invalid/v1',
+          apiKey: 'synthetic',
+          model: 'text-model',
+          feature: 'group-events-analysis',
+        };
+      },
     });
     await service.setGroupSettings(GROUP_A, {
       enabled: true,
@@ -1120,7 +1138,10 @@ describe('群友漫画：选角、匿名、两阶段与重试', () => {
       messages: [msg(GROUP_A, 1, 'u_alice', '消息', nowSec - 600)],
     });
     const service = makeService(harness);
-    await service.setConfig({ textProviderRef: { useDefault: true }, imageProviderId: null });
+    await service.setConfig({
+      textProviderRef: { useDefault: true },
+      imageProviderRef: { useDefault: true },
+    });
     const event = await seedEvent(harness, service);
     await expect(
       service.generateComic(GROUP_A, {
@@ -1496,18 +1517,20 @@ describe('AI 隐私策略接入群聊事件与漫画', () => {
         comicDefaultAnonymous: true,
         anonymizeGroupEvents: true,
       }),
-      resolveEndpoint: () => ({
-        baseUrl: 'https://text.invalid/v1',
-        apiKey: 'synthetic',
-        model: 'text-model',
-        feature: 'group-events-analysis',
-      }),
-      resolveImageEndpoint: () => ({
-        baseUrl: 'https://image.invalid/v1',
-        apiKey: 'synthetic',
-        model: 'image-model',
-        feature: 'group-comic-image',
-      }),
+      resolveEndpoint: (_ref, capability) =>
+        capability === 'image'
+          ? {
+              baseUrl: 'https://image.invalid/v1',
+              apiKey: 'synthetic',
+              model: 'image-model',
+              feature: 'group-comic-image',
+            }
+          : {
+              baseUrl: 'https://text.invalid/v1',
+              apiKey: 'synthetic',
+              model: 'text-model',
+              feature: 'group-events-analysis',
+            },
     });
     await configureModels(service);
     expect(service.getStatus().comicDefaultAnonymous).toBe(true);
@@ -1556,18 +1579,20 @@ describe('AI 隐私策略接入群聊事件与漫画', () => {
     });
     const service = new GroupEventsService(harness.session, dir, {
       now: () => nowSec * 1000,
-      resolveEndpoint: () => ({
-        baseUrl: 'https://text.invalid/v1',
-        apiKey: 'synthetic',
-        model: 'text-model',
-        feature: 'group-events-analysis',
-      }),
-      resolveImageEndpoint: () => ({
-        baseUrl: 'https://image.invalid/v1',
-        apiKey: 'synthetic',
-        model: 'image-model',
-        feature: 'group-comic-image',
-      }),
+      resolveEndpoint: (_ref, capability) =>
+        capability === 'image'
+          ? {
+              baseUrl: 'https://image.invalid/v1',
+              apiKey: 'synthetic',
+              model: 'image-model',
+              feature: 'group-comic-image',
+            }
+          : {
+              baseUrl: 'https://text.invalid/v1',
+              apiKey: 'synthetic',
+              model: 'text-model',
+              feature: 'group-events-analysis',
+            },
     });
     await configureModels(service);
     await service.setGroupSettings(GROUP_A, {

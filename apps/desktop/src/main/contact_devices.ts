@@ -1,0 +1,182 @@
+import type { QqClientBuildCatalog } from '@weq/codec/qq-client-builds';
+import {
+  resolveDeviceSourcePresentation,
+  type DeviceSourceForm,
+  type DeviceSourceIconKind,
+  type MessageDeviceOverride,
+  type MessageDeviceSourceWire,
+  type OfflineClientClusterKind,
+} from '../shared/message_device_source';
+import type { MessageDeviceSourceStore } from './message_device_sources';
+
+import {
+  alternatingVersions,
+  neighborPlatform,
+  sequenceGroups,
+  type SequenceSample as Sample,
+} from '../shared/device_sequences';
+
+export function privateSequenceSample(
+  row: Sample,
+  source: MessageDeviceSourceWire | undefined,
+  resolve: (
+    source?: MessageDeviceSourceWire,
+    cluster?: OfflineClientClusterKind,
+  ) => ReturnType<typeof resolveDeviceSourcePresentation>,
+) {
+  if (
+    source?.sentFromWeq ||
+    source?.fromAppId === 3091 ||
+    source?.fromAppId === 1016 ||
+    source?.liveCluster === 'bot' ||
+    row.cluster === 'bot' ||
+    (source?.liveCluster && row.cluster && source.liveCluster !== row.cluster)
+  )
+    return;
+  const cluster = row.cluster ?? source?.liveCluster;
+  const match = source?.fromInstId ? resolve(source, cluster) : null;
+  const platform = match?.autoBuild?.platform;
+  if (
+    !match ||
+    match.matchKind === 'offline-40801' ||
+    match.matchKind === 'live-flags' ||
+    (match.matchKind === 'verified' &&
+      ((cluster === 'android-main' && platform === 'android') ||
+        (cluster === 'ios-ipad' && platform === 'ios') ||
+        (cluster === 'desktop' && ['macos', 'windows', 'linux'].includes(platform ?? ''))))
+  )
+    return { time: row.time, clientSeq: row.clientSeq, cluster, source };
+}
+
+export function sequenceEvidence(rows: readonly Sample[]) {
+  return sequenceGroups(rows).map(({ cluster, peak: groups }) => ({
+    cluster,
+    groupCount: groups.length,
+    start: Math.min(...groups.map((g) => g[0]!.time)),
+    end: Math.max(...groups.map((g) => g.at(-1)!.time)),
+    labels: [] as string[],
+  }));
+}
+
+export function contactDevices(
+  samples: { privateRows: (Sample & { seq: string })[]; groupRows: (Sample & { seq: string })[] },
+  store: Pick<MessageDeviceSourceStore, 'recentGroupSources' | 'lookupBatch'>,
+  uid: string,
+  groupCode: string | undefined,
+  catalog: QqClientBuildCatalog,
+  overrides: Readonly<Record<string, MessageDeviceOverride>>,
+) {
+  const entries = new Map<
+    string,
+    {
+      label: string;
+      kind: DeviceSourceIconKind;
+      form?: DeviceSourceForm;
+      first: number;
+      last: number;
+      count: number;
+      inferred: boolean;
+      supplemented: number;
+    }
+  >();
+  const versions = new Map<string, { time: number; label: string }[]>();
+  const group = store.recentGroupSources(uid);
+  const inGroup = new Map(
+    group.filter((item) => item.conv === groupCode).map((item) => [item.seq, item]),
+  );
+  const privateSamples: (Sample & { source?: MessageDeviceSourceWire })[] = [];
+  const events: {
+    supplemented?: boolean;
+    time: number;
+    source?: MessageDeviceSourceWire;
+    cluster?: OfflineClientClusterKind;
+  }[] = group.filter((item) => item.conv !== groupCode);
+  const resolved = new Map<string, ReturnType<typeof resolveDeviceSourcePresentation>>();
+  function resolve(source?: MessageDeviceSourceWire, cluster?: OfflineClientClusterKind) {
+    const key = [source?.fromAppId, source?.fromInstId, source?.liveCluster, cluster].join('/');
+    if (!resolved.has(key))
+      resolved.set(key, resolveDeviceSourcePresentation(source, catalog, overrides, cluster));
+    return resolved.get(key) ?? null;
+  }
+  function addLocal(rows: typeof samples.privateRows, kind: 'group' | 'c2c', conv: string) {
+    const live = store.lookupBatch(
+      kind,
+      conv,
+      rows.filter((row) => kind === 'c2c' || !inGroup.has(row.seq)).map((row) => row.seq),
+    );
+    for (const row of rows) {
+      const current = kind === 'group' ? inGroup.get(row.seq) : undefined;
+      const source = current?.source ?? live.get(row.seq);
+      if (current) inGroup.delete(row.seq);
+      if (
+        source?.sentFromWeq ||
+        source?.fromAppId === 3091 ||
+        source?.fromAppId === 1016 ||
+        source?.liveCluster === 'bot' ||
+        row.cluster === 'bot'
+      )
+        continue;
+      if (kind === 'c2c') {
+        const sample = privateSequenceSample(row, source, resolve);
+        if (sample) privateSamples.push(sample);
+      }
+      events.push({ ...row, source });
+    }
+  }
+  addLocal(samples.privateRows, 'c2c', uid);
+  privateSamples.forEach((sample, i) => {
+    if (sample.source?.fromInstId) return;
+    const cluster = neighborPlatform(privateSamples, i)?.platform;
+    if (cluster) events.push({ time: sample.time, cluster, supplemented: true });
+  });
+  if (groupCode) addLocal(samples.groupRows, 'group', groupCode);
+  events.push(...inGroup.values());
+  for (const { time, source, cluster, supplemented } of events.sort((a, b) => a.time - b.time)) {
+    if (!(time > 0) || source?.sentFromWeq || cluster === 'bot' || source?.liveCluster === 'bot')
+      continue;
+    const match = resolve(source, cluster);
+    if (!match?.iconKind || match.iconKind === 'official' || !match.menuLabel) continue;
+    const { menuLabel: label, iconKind: kind, iconForm: form } = match;
+    const id = `${kind}/${form ?? ''}/${label}`;
+    const entry = entries.get(id) ?? {
+      label,
+      kind,
+      ...(form ? { form } : {}),
+      first: time,
+      last: time,
+      count: 0,
+      supplemented: 0,
+      inferred: match.matchKind === 'inferred' || match.matchKind === 'unknown',
+    };
+    entry.last = time;
+    entry.count++;
+    if (supplemented) entry.supplemented++;
+    entries.set(id, entry);
+    if (
+      match.matchKind !== 'verified' ||
+      !match.versionLabel ||
+      match.autoBuild?.versions?.length !== 1
+    )
+      continue;
+    const list = versions.get(match.platformLabel) ?? [];
+    list.push({ time, label });
+    versions.set(match.platformLabel, list);
+  }
+  const hints = sequenceEvidence(privateSamples).map(({ cluster, start, end, groupCount }) => ({
+    groupCount,
+    start,
+    end,
+    platform: resolveDeviceSourcePresentation(null, catalog, overrides, cluster)?.menuLabel ?? '',
+    labels: [] as string[],
+  }));
+  for (const [platform, runs] of versions) {
+    const pair = alternatingVersions(runs);
+    if (pair) hints.push({ platform, groupCount: pair.labels.length, ...pair });
+  }
+  return {
+    entries: Array.from(entries.values())
+      .sort((a, b) => b.last - a.last)
+      .slice(0, 20),
+    hints,
+  };
+}

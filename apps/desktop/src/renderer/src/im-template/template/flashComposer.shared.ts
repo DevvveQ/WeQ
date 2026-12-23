@@ -3,6 +3,7 @@ import { attachmentKindOf, classifyByName, readVideoMeta } from './composerMedia
 import { fileExtIcon } from '../../lib/groupFile';
 import { fileIconUrl } from '../../lib/resourceUrl';
 import { formatBytes } from '../../lib/format';
+import { FLASH_TRANSFER_DEFAULT_VALIDITY_DAYS } from '../../../../shared/flash_transfer';
 
 /** 待发送的一个文件（渲染层只知道路径 / 名字 / 大小；字节在主进程读）。 */
 export interface FlashDraftFile {
@@ -10,6 +11,54 @@ export interface FlashDraftFile {
   path: string;
   name: string;
   size: number;
+  /** 相对所选文件夹根目录的路径（选择根由 `resolveFlashDraftPaths` 统一剥离）。 */
+  relativePath?: string;
+}
+
+/**
+ * 把一组闪传草稿的「选择时相对路径」整理成相对 fileset 根目录的路径。
+ *
+ * 规则：
+ * - 所有文件都来自同一个顶层文件夹（例如 webkitRelativePath 都以 `test1/` 开头）：
+ *   剥掉共同顶层文件夹，把它作为默认标题 `rootFolder`（与 QQ 抓包一致：选中的根文件夹
+ *   作为 fileset 标题，不单独占一个目录条目）。
+ * - 混入散文件、或多个顶层文件夹：保留完整相对路径，目录结构仍进 fileset。
+ * - 单个文件 / 没有相对路径：保持扁平（不产生目录条目）。
+ */
+export function resolveFlashDraftPaths<T extends { relativePath?: string }>(
+  files: T[],
+): { files: T[]; rootFolder?: string } {
+  if (files.length === 0) return { files };
+  const segments = files.map((file) => {
+    const raw = file.relativePath?.replace(/\\/g, '/') ?? '';
+    const parts = raw.split('/').filter((part) => part !== '' && part !== '.');
+    return parts;
+  });
+  if (segments.some((parts) => parts.length === 0)) {
+    return {
+      files: files.map((file, index) =>
+        segments[index]!.length > 0 ? { ...file, relativePath: segments[index]!.join('/') } : file,
+      ),
+    };
+  }
+  const firstSegments = segments.map((parts) => parts[0]!);
+  const rootFolder = firstSegments[0]!;
+  const sameRoot = firstSegments.every((segment) => segment === rootFolder);
+  if (sameRoot && segments.every((parts) => parts.length > 1)) {
+    return {
+      files: files.map((file, index) => ({
+        ...file,
+        relativePath: segments[index]!.slice(1).join('/'),
+      })),
+      rootFolder,
+    };
+  }
+  return {
+    files: files.map((file, index) => ({
+      ...file,
+      relativePath: segments[index]!.join('/'),
+    })),
+  };
 }
 
 // ── 卡片 JSON（与真机 richui 同构，解析见 QqFlashTransfer.parseFlashTransfer）──────
@@ -41,8 +90,12 @@ export function buildFlashCardMarkdown(params: {
 }
 
 /** 闪传卡片的人类可读描述行（`1.23 MB · 3 项 · 14 天后过期`）。 */
-export function flashDescOf(files: { size: number }[], count = files.length): string {
-  return `${formatBytes(files.reduce((sum, file) => sum + (file.size || 0), 0))} · ${count} 项 · 14 天后过期`;
+export function flashDescOf(
+  files: { size: number }[],
+  count = files.length,
+  validityDays = FLASH_TRANSFER_DEFAULT_VALIDITY_DAYS,
+): string {
+  return `${formatBytes(files.reduce((sum, file) => sum + (file.size || 0), 0))} · ${count} 项 · ${validityDays} 天后过期`;
 }
 
 /**
@@ -55,6 +108,8 @@ export function buildFlashOptimisticElement(params: {
   coverUrl?: string;
   fileBytes: number;
   filesetId?: string;
+  /** 有效期天数；缺省 14 天，与 `flashTransferInfo.createTime`（到期时间）一致。 */
+  validityDays?: number;
 }): unknown {
   return {
     type: 'markdown',
@@ -70,7 +125,9 @@ export function buildFlashOptimisticElement(params: {
         fileSetId: params.filesetId ?? '',
         fileBytes: params.fileBytes,
         // 与实卡一致，该字段表示到期时间。
-        createTime: Math.floor(Date.now() / 1000) + 14 * 86400,
+        createTime:
+          Math.floor(Date.now() / 1000) +
+          (params.validityDays ?? FLASH_TRANSFER_DEFAULT_VALIDITY_DAYS) * 86400,
       },
     },
   };

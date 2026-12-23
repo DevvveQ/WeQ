@@ -1,10 +1,10 @@
 /* 主页面共用的视觉层；不改变各功能的分栏、滚动和业务布局。 */
 .weq-workspace-content,
 .weq-workspace-page-fallback {
-  --weq-page-bar: color-mix(in srgb, var(--weq-bg-surface) 82%, transparent);
-  --weq-page-item: color-mix(in srgb, var(--weq-bg-surface) 72%, transparent);
-  --weq-page-hover: color-mix(in srgb, var(--weq-fg-primary) 6%, transparent);
-  --weq-page-selected: color-mix(in srgb, var(--weq-accent-effective) 12%, transparent);
+  --weq-page-bar: var(--weq-bg-surface);
+  --weq-page-item: var(--weq-bg-surface);
+  --weq-page-hover: rgba(0, 0, 0, 0.06);
+  --weq-page-selected: var(--weq-list-selected-background, rgba(0, 153, 255, 0.12));
   --weq-page-accent-ink: var(--weq-accent-ink, var(--weq-fg-primary));
   background: var(--weq-chat-bg);
   color: var(--weq-fg-primary);
@@ -15,11 +15,28 @@
 }
 
 html[data-theme='dark'] :is(.weq-workspace-content, .weq-workspace-page-fallback) {
-  --weq-page-bar: color-mix(in srgb, var(--weq-bg-surface) 88%, transparent);
-  --weq-page-item: color-mix(in srgb, var(--weq-bg-surface) 78%, transparent);
-  --weq-page-hover: color-mix(in srgb, var(--weq-fg-primary) 9%, transparent);
-  --weq-page-selected: color-mix(in srgb, var(--weq-accent-effective) 18%, transparent);
+  --weq-page-bar: var(--weq-bg-surface);
+  --weq-page-item: var(--weq-bg-surface);
+  --weq-page-hover: rgba(255, 255, 255, 0.09);
+  --weq-page-selected: var(--weq-list-selected-background, rgba(86, 168, 247, 0.18));
   --weq-page-accent-ink: var(--weq-accent-ink, var(--weq-fg-primary));
+}
+
+@supports (color: color-mix(in srgb, red, red)) {
+  .weq-workspace-content,
+  .weq-workspace-page-fallback {
+    --weq-page-bar: color-mix(in srgb, var(--weq-bg-surface) 82%, transparent);
+    --weq-page-item: color-mix(in srgb, var(--weq-bg-surface) 72%, transparent);
+    --weq-page-hover: color-mix(in srgb, var(--weq-fg-primary) 6%, transparent);
+    --weq-page-selected: color-mix(in srgb, var(--weq-accent-effective) 12%, transparent);
+  }
+
+  html[data-theme='dark'] :is(.weq-workspace-content, .weq-workspace-page-fallback) {
+    --weq-page-bar: color-mix(in srgb, var(--weq-bg-surface) 88%, transparent);
+    --weq-page-item: color-mix(in srgb, var(--weq-bg-surface) 78%, transparent);
+    --weq-page-hover: color-mix(in srgb, var(--weq-fg-primary) 9%, transparent);
+    --weq-page-selected: color-mix(in srgb, var(--weq-accent-effective) 18%, transparent);
+  }
 }
 
 /* 明确高于旧弹窗的深色规则，避免页面被不透明底色截断。 */

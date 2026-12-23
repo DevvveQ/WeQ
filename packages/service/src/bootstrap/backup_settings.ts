@@ -18,7 +18,11 @@ import { normalizeQzonePagination } from '../common/qzone_pagination';
 import { DEFAULT_CONTACT_CARD } from '../common/contact_card';
 import { mailPollIntervalMinutes } from '../account/mail/wire';
 import { validateWeqAccountPreference } from './backup_accounts';
-import { validatePreferencePatch } from '../common/client_preferences';
+import {
+  MESSAGE_META_DISPLAY_MODES,
+  validatePreferencePatch,
+  type MessageMetaDisplayMode,
+} from '../common/client_preferences';
 import type { SharedPreferences } from '../common/shared_preferences';
 import {
   normalizedSharedPreferences,
@@ -32,7 +36,6 @@ import { isComicStyleId } from '../common/group_event_styles';
 export type WeqAppBackupSettings = Omit<
   AppSettings,
   | 'agentLab'
-  | 'imageProviders'
   | 'mcp'
   | 'oneBotByUin'
   | 'externalRkey'
@@ -51,7 +54,6 @@ export type WeqAppBackupPatch = PartialSettings<Omit<WeqAppBackupSettings, 'comp
   Pick<AppSettingsPatch, 'composerFont' | 'sendWithQqFont' | 'sendWithDressFont'>;
 export interface WeqApiBackupSettings {
   agentLab: AppSettings['agentLab'];
-  imageProviders: AppSettings['imageProviders'];
   ttsProviders: AppSettings['voiceTranscribe']['ttsProviders'];
   mcp: AppSettings['mcp'];
   oneBotByUin: AppSettings['oneBotByUin'];
@@ -64,7 +66,6 @@ export interface WeqApiBackupSettings {
 export function snapshotWeqSettings(settings: AppSettings): WeqAppBackupSettings {
   const {
     agentLab: _agent,
-    imageProviders: _imageProviders,
     mcp: _mcp,
     oneBotByUin: _oneBot,
     externalRkey: _rkey,
@@ -100,7 +101,6 @@ function isLegacyOneBotBackup(value: Record<string, unknown>): boolean {
 export function snapshotWeqApiSettings(settings: AppSettings): WeqApiBackupSettings {
   return structuredClone({
     agentLab: settings.agentLab,
-    imageProviders: settings.imageProviders,
     ttsProviders: settings.voiceTranscribe.ttsProviders,
     mcp: settings.mcp,
     oneBotByUin: settings.oneBotByUin,
@@ -361,8 +361,27 @@ export function validateWeqAppSettings(value: unknown): asserts value is WeqAppB
     defaultMessageFont,
     sendWithQqFont,
     sendWithDressFont,
+    showMessageDate,
+    showMessageTime,
+    showMessageSeq,
+    showMessageRoaming,
+    showMessageDevice,
     ...scalarSettings
   } = input;
+  for (const [key, entry] of [
+    ['showMessageDate', showMessageDate],
+    ['showMessageTime', showMessageTime],
+    ['showMessageSeq', showMessageSeq],
+    ['showMessageRoaming', showMessageRoaming],
+    ['showMessageDevice', showMessageDevice],
+  ] as const) {
+    if (
+      entry !== undefined &&
+      typeof entry !== 'boolean' &&
+      !MESSAGE_META_DISPLAY_MODES.includes(entry as MessageMetaDisplayMode)
+    )
+      fail(`settings.${key}`);
+  }
   if (qqCapabilityMode !== undefined && !isQqCapabilityMode(qqCapabilityMode))
     fail('settings.qqCapabilityMode');
   // 旧备份允许携带已退役字段，但不再将它写回正式设置。
@@ -469,7 +488,11 @@ export function validateWeqAppSettings(value: unknown): asserts value is WeqAppB
       shape(card.visible, DEFAULT_CONTACT_CARD.visible, 'settings.contactCard.visible');
     for (const key of ['order', 'groupOrder'] as const) {
       const list = card[key];
-      const known: readonly string[] = DEFAULT_CONTACT_CARD[key];
+      // 旧备份把历史称呼放在群内资料中，载入时 normalizeContactCard 会移除旧排序项。
+      const known: readonly string[] =
+        key === 'groupOrder'
+          ? [...DEFAULT_CONTACT_CARD.groupOrder, 'senderNameHistory']
+          : DEFAULT_CONTACT_CARD.order;
       if (
         list !== undefined &&
         (!Array.isArray(list) ||
@@ -986,6 +1009,7 @@ export function validateWeqApiSettings(
         'defaultVisionModel',
         'defaultVisionReasoningEffort',
         'defaultEmbeddingModel',
+        'defaultImageModel',
         'defaultContextWindowTokens',
         'defaultMaxOutputTokens',
       ],
@@ -1015,6 +1039,12 @@ export function validateWeqApiSettings(
     if (agent.defaultEmbeddingModel !== undefined && agent.defaultEmbeddingModel !== null) {
       const path = 'api.agentLab.defaultEmbeddingModel';
       const ref = fields(agent.defaultEmbeddingModel, path, ['providerId', 'model']);
+      string(ref.providerId, `${path}.providerId`, true);
+      string(ref.model, `${path}.model`, true);
+    }
+    if (agent.defaultImageModel !== undefined && agent.defaultImageModel !== null) {
+      const path = 'api.agentLab.defaultImageModel';
+      const ref = fields(agent.defaultImageModel, path, ['providerId', 'model']);
       string(ref.providerId, `${path}.providerId`, true);
       string(ref.model, `${path}.model`, true);
     }

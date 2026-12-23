@@ -102,8 +102,10 @@ try {
       ? route.continue()
       : route.abort(),
   );
-  if (gapRecovery) await checkGapRecovery(page);
-  else if (layoutMotion) await checkLayoutMotion(page);
+  if (gapRecovery) {
+    await checkGapRecovery(page);
+    await checkTouchPaging(page);
+  } else if (layoutMotion) await checkLayoutMotion(page);
   else await checkScroll(page);
 } finally {
   await browser?.close();
@@ -176,6 +178,26 @@ async function checkLayoutMotion(page) {
   for (const reducedMotion of ['no-preference', 'reduce']) {
     const reduced = reducedMotion === 'reduce';
     await page.emulateMedia({ reducedMotion });
+    await page.goto(`${base}/timeline.html?count=4&entry&reactions`);
+    const chip = page.locator('.msg-reaction').first();
+    await chip.waitFor();
+    for (const self of [true, false]) {
+      await clear();
+      const buttons = await page.locator('.msg-reaction').elementHandles();
+      await chip.click();
+      await page.locator('.msg-reaction[aria-busy="true"]').waitFor();
+      await page.evaluate(async () => {
+        window.timelineTest.updateReaction(null);
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      });
+      const count = chip.locator('.msg-reaction-count-value');
+      assert.equal(await count.isVisible(), true, '等待读回期间保留已有计数');
+      await page.evaluate((self) => window.timelineTest.updateReaction(self), self);
+      await page.locator(`.msg-reaction:first-child[aria-pressed="${self}"]:enabled`).waitFor();
+      for (const button of buttons) assert.ok(await button.isVisible(), '保留原有表情按钮');
+      assert.equal(await count.textContent(), self ? '3' : '2');
+      assert.equal(await sample('row-1002', '.msg-reactions'), null, '已有回应行不重播入场');
+    }
     await page.goto(`${base}/timeline.html?count=180&entry&send-motion`);
     const message = (id) => page.locator(`.message-line[data-message-id="${id}"]`);
     const viewport = page.locator('.message-scroll');
@@ -448,7 +470,7 @@ async function checkLayoutMotion(page) {
       -1,
       () =>
         message('row-1073')
-          .getByRole('button', { name: '展开文字' })
+          .getByRole('button', { name: '展开转文字结果' })
           .evaluate((button) => button.click()),
       () => transcript.waitFor(),
     );
@@ -560,6 +582,42 @@ async function checkLayoutMotion(page) {
   const first = await sample('row-1001', '.message-line');
   assert.match(first?.frames[0].transform, /translateY\([1-9]/);
   console.log('实时收发、撤回与删除、译文与转写、发送失败、会话移位及减少动态效果通过');
+}
+
+async function checkTouchPaging(page) {
+  // 群聊首批 25 条翻页时切入虚拟列表，私聊首批 50 条已经虚拟化。
+  for (const count of [25, 50]) {
+    await page.goto(
+      `http://127.0.0.1:${server.httpServer.address().port}/test/browser/timeline.html?count=${count}&mobile-input&entry&touch-paging`,
+    );
+    const scroll = page.locator('.message-scroll');
+    await page.locator(`[data-message-id="row-${1000 + count}"]`).waitFor();
+    const result = await scroll.evaluate(async (element, count) => {
+      const frame = () => new Promise(requestAnimationFrame);
+      const touch = (type) => element.dispatchEvent(new TouchEvent(type, { bubbles: true }));
+      element.scrollTop = 250;
+      for (let i = 0; i < 10; i++) await frame();
+      touch('touchstart');
+      touch('touchmove');
+      element.scrollTop = 60;
+      const top = () =>
+        element.querySelector('[data-message-id="row-1001"]').getBoundingClientRect().top;
+      const before = top();
+      if (count === 50) touch('touchend');
+      const drift = [];
+      for (let i = 0; i < 8; i++) {
+        await frame();
+        drift.push(top() - before);
+      }
+      if (count === 25) touch('touchend');
+      return { drift, requests: window.timelineTest.olderRequests() };
+    }, count);
+    assert.ok(
+      result.drift.every((delta) => Math.abs(delta) <= 1),
+      JSON.stringify({ count, result }),
+    );
+    assert.equal(result.requests, 1, '手势期间补入旧页后重复请求历史消息');
+  }
 }
 
 async function checkGapRecovery(page) {

@@ -5,6 +5,7 @@ export const SETTINGS_RESET_CARDS = [
   ['startup', 'startup-system', '开机启动'],
   ['startup', 'startup-page', '启动时进入'],
   ['startup', 'window', '关闭窗口'],
+  ['saving', 'file-saving', '文件保存'],
   ['home', 'home', '主页'],
   ['appearance', 'window-appearance', '窗口外观'],
   ['appearance', 'theme-mode', '主题模式'],
@@ -47,7 +48,8 @@ export const SETTINGS_RESET_CARDS = [
   ['qzone', 'qzone-pagination', '在线翻页限速'],
   ['qzone', 'qzone-public-refresh', '空友爱看'],
   ['mail', 'mail', '邮箱提醒'],
-  ['api-models', 'api-default', '默认模型与容量'],
+  ['api-services', 'api-default', '默认模型与容量'],
+  ['recognition', 'vision-analysis', '图片解读'],
   ['ai-privacy', 'ai-privacy-policy', '称呼与匿名策略'],
   ['weq-assistant', 'assistant-config', '助手生成与执行'],
   ['weq-assistant', 'assistant-images', '图片处理'],
@@ -99,7 +101,7 @@ export const SETTINGS_RESET_CARDS = [
 export type SettingsResetCardId = (typeof SETTINGS_RESET_CARDS)[number][1];
 export type SettingsResetPageId = (typeof SETTINGS_RESET_CARDS)[number][0];
 export type SettingsResetTarget = {
-  page: SettingsResetPageId | 'credentials' | 'qq-proxy' | 'qq-status-reminders';
+  page: SettingsResetPageId | 'credentials' | 'qq-proxy' | 'qq-status-reminders' | 'api-models';
   card?: SettingsResetCardId;
 };
 export interface SettingsResetItem {
@@ -140,7 +142,7 @@ export function planSettingsReset<
       (selection.retry || JSON.stringify(item.current) !== JSON.stringify(item.defaultValue)),
   );
 }
-const previousResetPages: Partial<Record<SettingsResetCardId, SettingsPageId>> = {
+const previousResetPages: Partial<Record<SettingsResetCardId, SettingsPageId | 'api-models'>> = {
   web: 'remote',
   home: 'startup',
   'message-content': 'message-display',
@@ -148,6 +150,7 @@ const previousResetPages: Partial<Record<SettingsResetCardId, SettingsPageId>> =
   'call-trace': 'call-recording',
   rkey: 'credentials',
   'data-saver': 'resource-loading',
+  'api-default': 'api-models',
   realtime: 'account',
   'database-read': 'account',
 };

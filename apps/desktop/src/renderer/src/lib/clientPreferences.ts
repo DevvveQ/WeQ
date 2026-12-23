@@ -5,6 +5,8 @@ import {
   legacyPreferenceKeys,
   displayPreferenceKeys,
   isRecord,
+  MESSAGE_META_DISPLAY_KEYS,
+  normalizeMessageMetaDisplayMode,
   preferenceDefaults,
   readingPositionJumpModeFallback,
   validatePreferencePatch,
@@ -401,9 +403,24 @@ export async function initializePreferences() {
 }
 export function effectiveDisplaySettings<T extends object>(settings: T): T {
   const result = { ...settings };
-  for (const key of displayPreferenceKeys)
+  for (const key of displayPreferenceKeys) {
+    if (MESSAGE_META_DISPLAY_KEYS.some((modeKey) => modeKey === key)) {
+      if (key in shared || pending.has(key))
+        Object.assign(result, {
+          [key]: normalizeMessageMetaDisplayMode(preferenceValue(key)),
+        });
+      else if (key in result)
+        Object.assign(result, {
+          [key]: normalizeMessageMetaDisplayMode(
+            (result as Record<string, unknown>)[key],
+            preferenceDefaults[key] as 'off' | 'hover' | 'always',
+          ),
+        });
+      continue;
+    }
     if (typeof preferenceDefaults[key] === 'boolean' && (key in shared || pending.has(key)))
       Object.assign(result, { [key]: preferenceValue(key) });
+  }
   return result;
 }
 export function accountBinding() {

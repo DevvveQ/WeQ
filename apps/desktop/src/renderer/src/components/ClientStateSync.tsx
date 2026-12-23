@@ -56,6 +56,7 @@ function invalidateModelSettings(utils: SettingsUtils) {
   void utils.bootstrap.getAgentLabDefaultModel.invalidate();
   void utils.bootstrap.getDefaultVisionModel.invalidate();
   void utils.bootstrap.getDefaultEmbeddingModel.invalidate();
+  void utils.bootstrap.getDefaultImageModel.invalidate();
 }
 
 function invalidateSettingsChange(utils: SettingsUtils, change?: SettingsChange) {
@@ -174,16 +175,20 @@ export function ClientStateSync() {
     if (checkingWorkspace) return;
     let active = true;
     let initialize = false;
+    let initFailed = false;
     const snapshots = coalesceSnapshotReads(async () => {
       if (initialize) {
         initialize = false;
         await initializePreferences().then(
-          () => active && setReadFailures(0),
-          (error) =>
-            active &&
-            !remoteWorkspaceCheckPending() &&
-            !isWebTransportError(error) &&
-            setReadFailures((count) => count + 1),
+          () => {
+            initFailed = false;
+            if (active) setReadFailures(0);
+          },
+          (error) => {
+            initFailed = true;
+            if (active && !remoteWorkspaceCheckPending() && !isWebTransportError(error))
+              setReadFailures((count) => count + 1);
+          },
         );
       } else {
         await client.clientState.snapshot
@@ -197,18 +202,27 @@ export function ClientStateSync() {
           .catch(() => {});
       }
     });
-    const refresh = () => {
+    const refresh = (invalidate: boolean) => {
       if (!active || remoteWorkspaceCheckPending()) return;
       initialize = true;
       snapshots.request();
-      void utils.bootstrap.getSettings.invalidate();
-      void utils.settingsReset.presetMatch.invalidate();
-      invalidateModelSettings(utils);
+      if (invalidate) {
+        void utils.bootstrap.getSettings.invalidate();
+        void utils.settingsReset.presetMatch.invalidate();
+        invalidateModelSettings(utils);
+      }
     };
-    refreshPreferences.current = refresh;
-    refresh();
+    refreshPreferences.current = () => refresh(true);
+    refresh(false);
+    let startedOnce = false;
     const sub = client.clientState.changed.subscribe(undefined, {
-      onStarted: refresh,
+      onStarted: () => {
+        if (!startedOnce) {
+          startedOnce = true;
+          if (!initFailed) return;
+        }
+        refresh(true);
+      },
       onData: (event) => {
         if (active && invalidateSettingsChange(utils, event.settings)) snapshots.request();
       },

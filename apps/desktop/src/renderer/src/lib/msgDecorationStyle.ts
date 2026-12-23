@@ -42,10 +42,7 @@ import {
  * `position:absolute; inset:0` 而拉满整个消息列表，见 git blame 2066029 修复）。
  */
 function lineContentSel(attr: 'bubble' | 'font', id: number, suffix = ''): string {
-  return (
-    `.message-line[data-${attr}="${id}"] ${BUBBLE_CONTENT}${suffix}, ` +
-    `.weq-forward-row[data-${attr}="${id}"] ${BUBBLE_CONTENT}${suffix}`
-  );
+  return `.message-line[data-${attr}="${id}"] ${BUBBLE_CONTENT}${suffix}`;
 }
 
 /** Selector: any message line (timeline or forward row) whose bubble id matches. */
@@ -64,10 +61,7 @@ function bubbleSel(bubbleId: number): string {
  * 否则只加到逗号列表最后一项（见 {@link lineContentSel} 的同款说明）。
  */
 function theirsBubbleSel(bubbleId: number, suffix = ''): string {
-  return (
-    `.message-line.theirs[data-bubble="${bubbleId}"] ${BUBBLE_CONTENT}${suffix}, ` +
-    `.weq-forward-row[data-bubble="${bubbleId}"] ${BUBBLE_CONTENT}${suffix}`
-  );
+  return `.message-line.theirs[data-bubble="${bubbleId}"] ${BUBBLE_CONTENT}${suffix}`;
 }
 
 function fontSel(fontId: number): string {
@@ -84,9 +78,7 @@ function fontMineLineSel(fontId: number): string {
 }
 
 function fontTheirsLineSel(fontId: number): string {
-  return (
-    `.message-line[data-font="${fontId}"].theirs, ` + `.weq-forward-row[data-font="${fontId}"]`
-  );
+  return `.message-line[data-font="${fontId}"].theirs`;
 }
 
 /**
@@ -255,10 +247,7 @@ export function injectFontCss(fontId: number, font: FontDerived | null, staticOn
 
 /** Selector: the pendant overlay element inside a message line whose widget id matches. */
 function widgetSel(widgetId: number): string {
-  return (
-    `.message-line[data-widget="${widgetId}"] .weq-avatar-pendant-img, ` +
-    `.weq-forward-row[data-widget="${widgetId}"] .weq-avatar-pendant-img`
-  );
+  return `.message-line[data-widget="${widgetId}"] .weq-avatar-pendant-img`;
 }
 
 /**

@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   dismissConfigured: vi.fn(async () => 1),
+  dismissConfiguredBatch: vi.fn(async () => 1),
   dismissRead: vi.fn(async () => 1),
   dismissBrowserByKey: vi.fn(() => 0),
   dismissReadBrowser: vi.fn(() => 0),
@@ -17,6 +18,7 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
   client: {
     bootstrap: {
       dismissConfiguredNotification: { mutate: mocks.dismissConfigured },
+      dismissConfiguredNotifications: { mutate: mocks.dismissConfiguredBatch },
     },
     account: {
       messageNotifications: {
@@ -28,6 +30,7 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
 
 import {
   dismissNotificationSystem,
+  dismissNotificationSystems,
   dismissReadNotificationSystem,
   markNotificationSystemActive,
   resetNotificationSystemDismissCacheForTest,
@@ -86,4 +89,19 @@ describe('notificationPolicy dismiss IPC batching and dedupe', () => {
       { chatType: 1, uid: 'u_0', readSeq: '2' },
     ]);
   });
+});
+
+it('历史已读标识一次提交，重挂载不重复，批次失败后允许重试', async () => {
+  const keys = Array.from({ length: 176 }, (_, index) => `interaction:${index}`);
+  mocks.dismissConfiguredBatch.mockRejectedValueOnce(new Error('fixture'));
+  dismissNotificationSystems([...keys, keys[0]!]);
+  await flushMicrotasks();
+  expect(mocks.dismissConfiguredBatch).toHaveBeenCalledWith({ keys });
+  expect(mocks.dismissConfigured).not.toHaveBeenCalled();
+  dismissNotificationSystems(keys);
+  await flushMicrotasks();
+  expect(mocks.dismissConfiguredBatch).toHaveBeenCalledTimes(2);
+  dismissNotificationSystems(keys);
+  await flushMicrotasks();
+  expect(mocks.dismissConfiguredBatch).toHaveBeenCalledTimes(2);
 });

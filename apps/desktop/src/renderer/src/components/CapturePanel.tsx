@@ -50,9 +50,12 @@ import {
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
+  Check,
+  ChevronDown,
   Download,
   FileJson,
   FileText,
+  ListChecks,
   Loader2,
   Pause,
   Play,
@@ -95,6 +98,7 @@ interface CaptureSupportWire {
   available: boolean;
   backend: string;
   elevated: boolean;
+  longTermAuthorized?: boolean;
   hint: string;
   platform: string;
 }
@@ -130,6 +134,17 @@ const SPLIT_MAX = 0.78;
 const STACKED_MEDIA_QUERY = '(max-width: 600px)';
 /** 原包小于该字节数的一律当噪声丢掉（TCP ack / 心跳之流）。 */
 const MIN_RAW_BYTES = 75;
+/** 与 capture-panel.css 中表头 / 行高保持一致，用于拖拽选区换算行号。 */
+const LIST_HEAD_HEIGHT = 24;
+const LIST_ROW_HEIGHT = 25;
+
+/** 列表右键菜单的定位点与作用目标。 */
+interface CaptureContextMenuState {
+  x: number;
+  y: number;
+  key: string;
+  keys: string[];
+}
 
 function errMsg(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -173,6 +188,13 @@ function frameState(f: CaptureFrameWire): FrameState {
 /** 该帧要展示给「解密数据」那栏的字节：优先正文，退回完整明文。 */
 function framePayload(f: CaptureFrameWire): Uint8Array {
   return hexToBytes(f.bodyHex || f.plainHex);
+}
+
+/** 组内至少有一帧解出了明文（明文帧或成功解密的密文帧）。 */
+function groupDecrypted(g: CaptureGroup): boolean {
+  return Boolean(
+    (g.c2s && frameState(g.c2s) !== 'failed') || (g.s2c && frameState(g.s2c) !== 'failed'),
+  );
 }
 
 /** 一组（发包 + 收包）原始帧的字节数。 */
@@ -565,6 +587,188 @@ function ExportMenu({
     : null;
 }
 
+/** 列表行右键菜单：多选 / 删除 / 导出（含同组收发包）。 */
+function CaptureContextMenu({
+  x,
+  y,
+  keys,
+  multi,
+  busy,
+  onMulti,
+  onDelete,
+  onCancelMulti,
+  onExport,
+  onClose,
+}: {
+  x: number;
+  y: number;
+  keys: string[];
+  multi: boolean;
+  busy: boolean;
+  onMulti: () => void;
+  onDelete: () => void;
+  onCancelMulti: () => void;
+  onExport: (format: 'json' | 'jsonl') => void;
+  onClose: () => void;
+}): ReactElement | null {
+  const document = useRenderDocument();
+  const view = document.defaultView ?? window;
+  const active = useTabActive();
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+  const [exportOpen, setExportOpen] = useState(false);
+  const layer = useOverlayLayer(active, 'menu');
+
+  useEffect(() => {
+    if (!active) return;
+    const margin = 6;
+    const el = menuRef.current;
+    const width = el?.offsetWidth ?? 220;
+    const height = el?.offsetHeight ?? 150;
+    let left = x;
+    let top = y;
+    if (left + width > view.innerWidth - margin) left = x - width;
+    left = Math.max(margin, Math.min(left, view.innerWidth - width - margin));
+    if (top + height > view.innerHeight - margin) top = view.innerHeight - height - margin;
+    top = Math.max(margin, top);
+    setPos({ left, top });
+  }, [active, view, x, y, exportOpen, multi, keys.length]);
+
+  useEffect(() => {
+    if (!active) return;
+    const onDown = (e: PointerEvent): void => {
+      if (menuRef.current?.contains(e.target as Node)) return;
+      onClose();
+    };
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') onClose();
+    };
+    document.addEventListener('pointerdown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('pointerdown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [active, document, onClose]);
+
+  if (!active) return null;
+
+  const exportSubmenu = exportOpen ? (
+    <div className="weq-cap-menu-subitems" role="group" aria-label="导出格式">
+      <button
+        type="button"
+        role="menuitem"
+        disabled={busy}
+        onClick={() => onExport('json')}
+        title="一份自包含的文档（meta + frames），适合直接看或发给别人"
+      >
+        <FileJson size={13} />
+        <span>
+          JSON
+          <em>自包含文档，含解析树</em>
+        </span>
+      </button>
+      <button
+        type="button"
+        role="menuitem"
+        disabled={busy}
+        onClick={() => onExport('jsonl')}
+        title="每行一帧，方便用 jq / grep 流式筛"
+      >
+        <FileText size={13} />
+        <span>
+          JSONL
+          <em>每行一帧，便于流式处理</em>
+        </span>
+      </button>
+    </div>
+  ) : null;
+
+  return createPortal(
+    <div
+      ref={menuRef}
+      className="weq-cap-menu weq-cap-ctx"
+      role="menu"
+      aria-label="抓包操作"
+      style={{
+        left: pos?.left ?? x,
+        top: pos?.top ?? y,
+        zIndex: layer,
+        visibility: pos ? 'visible' : 'hidden',
+      }}
+    >
+      {multi ? (
+        <>
+          <button
+            type="button"
+            role="menuitem"
+            className="is-danger"
+            disabled={busy || keys.length === 0}
+            onClick={onDelete}
+          >
+            <Trash2 size={14} />
+            <span>删除选中（{keys.length} 项）</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className={exportOpen ? 'is-open' : undefined}
+            disabled={busy || keys.length === 0}
+            onClick={() => setExportOpen((prev) => !prev)}
+          >
+            <Download size={14} />
+            <span>导出选中（收发一起）</span>
+            <ChevronDown size={12} className="weq-cap-menu-chev" />
+          </button>
+          {exportSubmenu}
+          <button
+            type="button"
+            role="menuitem"
+            className="weq-cap-menu-muted"
+            onClick={onCancelMulti}
+          >
+            <ListChecks size={14} />
+            <span>取消多选</span>
+          </button>
+        </>
+      ) : (
+        <>
+          <button type="button" role="menuitem" disabled={busy} onClick={onMulti}>
+            <ListChecks size={14} />
+            <span>
+              多选
+              <em>点击其它行勾选，或拖拽选择区域</em>
+            </span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="is-danger"
+            disabled={busy || keys.length === 0}
+            onClick={onDelete}
+          >
+            <Trash2 size={14} />
+            <span>删除</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className={exportOpen ? 'is-open' : undefined}
+            disabled={busy || keys.length === 0}
+            onClick={() => setExportOpen((prev) => !prev)}
+          >
+            <Download size={14} />
+            <span>导出（收发一起）</span>
+            <ChevronDown size={12} className="weq-cap-menu-chev" />
+          </button>
+          {exportSubmenu}
+        </>
+      )}
+    </div>,
+    document.body,
+  );
+}
+
 export function CapturePanel({
   accounts,
   initialUin,
@@ -595,11 +799,18 @@ export function CapturePanel({
   const [error, setError] = useState<string | null>(null);
   const [diagnosing, setDiagnosing] = useState(false);
   const [installGuide, setInstallGuide] = useState(false);
-  /** 过滤：方向 + 关键字（命令字 / seq）。 */
+  /** 过滤：方向 + 仅已解密 + 关键字（命令字 / seq）。 */
   const [dirFilter, setDirFilter] = useState<'all' | 'c2s' | 's2c'>('all');
+  const [decryptedOnly, setDecryptedOnly] = useState(false);
   const [query, setQuery] = useState('');
   /** 选中的组；null = 跟随最新一组。 */
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  /** 多选模式与勾选的组 key。 */
+  const [multiMode, setMultiMode] = useState(false);
+  const [checkedKeys, setCheckedKeys] = useState<Set<string>>(() => new Set());
+  const [contextMenu, setContextMenu] = useState<CaptureContextMenuState | null>(null);
+  /** 鼠标拖拽选区范围（visible 下标，闭区间）。 */
+  const [dragRange, setDragRange] = useState<{ start: number; end: number } | null>(null);
   const [split, setSplit] = useState(DEFAULT_SPLIT);
   const [stacked, setStacked] = useState(() => view.matchMedia(STACKED_MEDIA_QUERY).matches);
   const [dragging, setDragging] = useState(false);
@@ -613,6 +824,17 @@ export function CapturePanel({
   const splitRef = useRef<HTMLDivElement | null>(null);
   const followRef = useRef(true);
   const dragRef = useRef(false);
+  const visibleRef = useRef<CaptureGroup[]>([]);
+  const dragSelectRef = useRef<{
+    pointerId: number;
+    anchorIndex: number;
+    startX: number;
+    startY: number;
+    additive: boolean;
+    active: boolean;
+  } | null>(null);
+  const dragRangeRef = useRef<{ start: number; end: number } | null>(null);
+  const suppressClickRef = useRef(false);
 
   useEffect(() => {
     alive.current = true;
@@ -648,6 +870,10 @@ export function CapturePanel({
   useEffect(() => {
     if (!active) {
       setExportAnchor(null);
+      setContextMenu(null);
+      setDragRange(null);
+      dragSelectRef.current = null;
+      dragRangeRef.current = null;
       setInstallGuide(false);
     }
   }, [active]);
@@ -751,6 +977,9 @@ export function CapturePanel({
       setFrames([]);
       setDropped(0);
       setSelectedKey(null);
+      setCheckedKeys(new Set());
+      setMultiMode(false);
+      setContextMenu(null);
       const nextSession = {
         pid: s.pid,
         sessionId: s.sessionId,
@@ -786,6 +1015,10 @@ export function CapturePanel({
     setFrames([]);
     setDropped(0);
     setSelectedKey(null);
+    setCheckedKeys(new Set());
+    setMultiMode(false);
+    setContextMenu(null);
+    setDragRange(null);
     if (owned) {
       try {
         await client.wonderfulTools.captureStop.mutate({
@@ -803,6 +1036,10 @@ export function CapturePanel({
     setFrames([]);
     setDropped(0);
     setSelectedKey(null);
+    setCheckedKeys(new Set());
+    setMultiMode(false);
+    setContextMenu(null);
+    setDragRange(null);
   }, []);
 
   /** 重新读一次后端能力（提权状态 / Npcap）——排查「抓不到 / 解不开」时用。 */
@@ -844,7 +1081,8 @@ export function CapturePanel({
       const list = bySeq.get(f.seq);
       let g = list?.find((it) => (f.direction === 'c2s' ? !it.c2s : !it.s2c));
       if (!g) {
-        g = { key: `${f.seq}:${i}`, seq: f.seq, order: i };
+        // key 用组内首帧 cursor（单调递增且删除其它帧也不会漂移），多选/删除靠它定位。
+        g = { key: `${f.seq}:${f.cursor}`, seq: f.seq, order: i };
         if (list) list.push(g);
         else bySeq.set(f.seq, [g]);
       }
@@ -864,11 +1102,111 @@ export function CapturePanel({
     return groups.filter((g) => {
       if (dirFilter === 'c2s' && !g.c2s) return false;
       if (dirFilter === 's2c' && !g.s2c) return false;
+      if (decryptedOnly && !groupDecrypted(g)) return false;
       if (!q) return true;
       const cmd = `${g.c2s?.cmd ?? ''} ${g.s2c?.cmd ?? ''}`.toLowerCase();
       return cmd.includes(q) || String(g.seq).includes(q);
     });
-  }, [groups, dirFilter, deferredQuery]);
+  }, [groups, dirFilter, decryptedOnly, deferredQuery]);
+  visibleRef.current = visible;
+
+  // 过滤条件变化 / 帧删除后，把已不可见的勾选项剔掉，避免误删误导出隐藏行。
+  useEffect(() => {
+    if (checkedKeys.size === 0) return;
+    const available = new Set(visible.map((g) => g.key));
+    let changed = false;
+    const next = new Set<string>();
+    for (const key of checkedKeys) {
+      if (available.has(key)) next.add(key);
+      else changed = true;
+    }
+    if (!changed) return;
+    setCheckedKeys(next);
+    if (next.size === 0) setMultiMode(false);
+  }, [visible, checkedKeys]);
+
+  // 多选模式下一个都没勾选时自动退出，避免停留在空多选态。
+  useEffect(() => {
+    if (multiMode && checkedKeys.size === 0) setMultiMode(false);
+  }, [multiMode, checkedKeys]);
+
+  // 列表内左键拖拽选区：按固定行高把指针纵坐标换成 visible 下标区间。
+  useEffect(() => {
+    if (!active) return undefined;
+    const indexAt = (clientY: number): number => {
+      const el = scrollRef.current;
+      const list = visibleRef.current;
+      if (!el || list.length === 0) return 0;
+      const rect = el.getBoundingClientRect();
+      const contentY = clientY - rect.top + el.scrollTop - LIST_HEAD_HEIGHT;
+      const raw = Math.floor(contentY / LIST_ROW_HEIGHT);
+      return Math.min(list.length - 1, Math.max(0, raw));
+    };
+    const onMove = (e: PointerEvent): void => {
+      const drag = dragSelectRef.current;
+      if (!drag || e.pointerId !== drag.pointerId) return;
+      if (!drag.active) {
+        if (Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) < 4) return;
+        drag.active = true;
+      }
+      e.preventDefault();
+      const el = scrollRef.current;
+      if (el) {
+        const rect = el.getBoundingClientRect();
+        const edge = 24;
+        if (e.clientY < rect.top + edge) el.scrollTop = Math.max(0, el.scrollTop - 12);
+        else if (e.clientY > rect.bottom - edge) el.scrollTop += 12;
+      }
+      const current = indexAt(e.clientY);
+      const range = {
+        start: Math.min(drag.anchorIndex, current),
+        end: Math.max(drag.anchorIndex, current),
+      };
+      dragRangeRef.current = range;
+      setDragRange(range);
+    };
+    const finish = (e: PointerEvent, canceled: boolean): void => {
+      const drag = dragSelectRef.current;
+      if (!drag || e.pointerId !== drag.pointerId) return;
+      dragSelectRef.current = null;
+      const range = dragRangeRef.current;
+      dragRangeRef.current = null;
+      setDragRange(null);
+      if (!drag.active || canceled) return;
+      suppressClickRef.current = true;
+      if (!range) return;
+      const rows = visibleRef.current.slice(range.start, range.end + 1);
+      if (rows.length === 0) return;
+      const keys = rows.map((g) => g.key);
+      if (drag.additive) {
+        setCheckedKeys((prev) => {
+          const next = new Set(prev);
+          for (const key of keys) next.add(key);
+          return next;
+        });
+        setMultiMode(true);
+        setSelectedKey(keys[keys.length - 1] ?? null);
+      } else if (rows.length === 1) {
+        setCheckedKeys(new Set());
+        setMultiMode(false);
+        setSelectedKey(keys[0] ?? null);
+      } else {
+        setCheckedKeys(new Set(keys));
+        setMultiMode(true);
+        setSelectedKey(keys[keys.length - 1] ?? null);
+      }
+    };
+    const onUp = (e: PointerEvent): void => finish(e, false);
+    const onCancel = (e: PointerEvent): void => finish(e, true);
+    view.addEventListener('pointermove', onMove);
+    view.addEventListener('pointerup', onUp);
+    view.addEventListener('pointercancel', onCancel);
+    return () => {
+      view.removeEventListener('pointermove', onMove);
+      view.removeEventListener('pointerup', onUp);
+      view.removeEventListener('pointercancel', onCancel);
+    };
+  }, [active, view]);
   const rowVirtualizer = useVirtualizer({
     count: visible.length,
     getScrollElement: () => scrollRef.current,
@@ -890,20 +1228,30 @@ export function CapturePanel({
   );
 
   /**
-   * 导出当前列表里**符合过滤条件**的帧（也就是用户眼前看到的这些）：合并每个组
-   * 的发包 / 收包，按时间顺序拍平后交给主进程落盘。
+   * 导出抓包帧：
+   *   - 不传 target：导出当前列表里**符合过滤条件**的全部组（收发一起）；
+   *   - target.frames：只导出单帧（右侧详情「导出此帧」）；
+   *   - target.groups：导出指定组（右键导出 / 导出选中），每组都带收发两个方向。
    *
    * 走 `captureExport`：桌面端弹系统保存框；Web 端写进导出目录并回带下载地址。
    */
   const runExport = useCallback(
-    async (format: 'json' | 'jsonl', frame?: CaptureFrameWire): Promise<void> => {
+    async (
+      format: 'json' | 'jsonl',
+      target?: { frames?: CaptureFrameWire[]; groups?: CaptureGroup[]; suffix?: string },
+    ): Promise<void> => {
       if (!alive.current || !activeRef.current || view.closed) return;
       setExportAnchor(null);
       if (exporting) return;
-      const exportFrames: CaptureFrameWire[] = frame ? [frame] : [];
-      for (const g of frame ? [] : visible) {
-        if (g.c2s) exportFrames.push(g.c2s);
-        if (g.s2c) exportFrames.push(g.s2c);
+      const exportFrames: CaptureFrameWire[] = [];
+      if (target?.frames) {
+        exportFrames.push(...target.frames);
+      } else {
+        const sourceGroups = target?.groups ?? visible;
+        for (const g of sourceGroups) {
+          if (g.c2s) exportFrames.push(g.c2s);
+          if (g.s2c) exportFrames.push(g.s2c);
+        }
       }
       exportFrames.sort((a, b) => a.cursor - b.cursor);
       if (exportFrames.length === 0) {
@@ -923,7 +1271,7 @@ export function CapturePanel({
         const account = accounts.find((a) => a.uin === selectedUin);
         const nameParts = [
           'capture',
-          frame ? `${frame.seq}_${frame.direction}_${frame.cursor}` : null,
+          target?.suffix ?? null,
           account?.name || selectedUin || 'unknown',
           session ? `${session.iface}` : null,
         ].filter(Boolean);
@@ -982,6 +1330,77 @@ export function CapturePanel({
       }
     },
     [accounts, exporting, selectedUin, session, visible, document, view, notificationToast],
+  );
+
+  /** 删除若干组：把组内收发两帧从本地列表移除（不影响抓包会话 / 游标）。 */
+  const deleteGroupsByKeys = useCallback(
+    (keys: string[]): void => {
+      const keySet = new Set(keys);
+      const cursors = new Set<number>();
+      for (const g of groups) {
+        if (!keySet.has(g.key)) continue;
+        if (g.c2s) cursors.add(g.c2s.cursor);
+        if (g.s2c) cursors.add(g.s2c.cursor);
+      }
+      if (cursors.size === 0) return;
+      setFrames((prev) => prev.filter((f) => !cursors.has(f.cursor)));
+      setSelectedKey((prev) => (prev && keySet.has(prev) ? null : prev));
+      setCheckedKeys(new Set());
+      setMultiMode(false);
+      setDragRange(null);
+    },
+    [groups],
+  );
+
+  /** 导出若干组（每组的发包 + 收包一起）。 */
+  const exportGroupsByKeys = useCallback(
+    async (format: 'json' | 'jsonl', keys: string[]): Promise<void> => {
+      const keySet = new Set(keys);
+      const targetGroups = groups.filter((g) => keySet.has(g.key));
+      if (targetGroups.length === 0) {
+        setError('没有可导出的帧');
+        return;
+      }
+      const suffix =
+        targetGroups.length === 1
+          ? `${targetGroups[0]!.seq}_${targetGroups[0]!.c2s?.cursor ?? targetGroups[0]!.s2c?.cursor ?? 'g'}`
+          : `selected_${targetGroups.length}`;
+      await runExport(format, { groups: targetGroups, suffix });
+    },
+    [groups, runExport],
+  );
+
+  const startMultiSelect = useCallback((key: string): void => {
+    setContextMenu(null);
+    setMultiMode(true);
+    setSelectedKey(key);
+    setCheckedKeys(new Set([key]));
+  }, []);
+
+  const cancelMultiSelect = useCallback((): void => {
+    setMultiMode(false);
+    setCheckedKeys((prev) => (prev.size > 0 ? new Set() : prev));
+  }, []);
+
+  const selectRow = useCallback(
+    (key: string, modifier: boolean): void => {
+      setContextMenu(null);
+      if (multiMode || modifier) {
+        setSelectedKey(key);
+        setCheckedKeys((prev) => {
+          const next = new Set(multiMode ? prev : []);
+          if (next.has(key)) next.delete(key);
+          else next.add(key);
+          return next;
+        });
+        setMultiMode(true);
+        return;
+      }
+      setSelectedKey(key);
+      setCheckedKeys((prev) => (prev.size > 0 ? new Set() : prev));
+      setMultiMode(false);
+    },
+    [multiMode],
   );
 
   const frameStats = useMemo(() => {
@@ -1043,7 +1462,7 @@ export function CapturePanel({
   };
 
   const supportWarn = support && !support.available;
-  const needsElevation = support?.available && !support.elevated;
+  const needsElevation = support?.available && !support.elevated && !support.longTermAuthorized;
   const noKey = Boolean(session) && !session?.hasD2Key;
   const primaryLabel = busy ? '正在开启…' : running ? '暂停' : session ? '继续' : '开始抓包';
 
@@ -1265,6 +1684,17 @@ export function CapturePanel({
                 </button>
               ))}
             </div>
+            <div className="weq-cap-seg" role="group" aria-label="解密状态过滤">
+              <button
+                type="button"
+                className={`weq-cap-seg-btn${decryptedOnly ? ' is-on' : ''}`}
+                aria-pressed={decryptedOnly}
+                onClick={() => setDecryptedOnly((prev) => !prev)}
+                title="只显示解密成功（含未加密明文）的抓包"
+              >
+                仅已解密
+              </button>
+            </div>
             <input
               className="weq-cap-search"
               type="search"
@@ -1299,11 +1729,18 @@ export function CapturePanel({
                   const cmd = g.c2s?.cmd ?? g.s2c?.cmd ?? null;
                   const totalBytes = groupRawBytes(g);
                   const failed = [g.c2s, g.s2c].some((f) => f && frameState(f) === 'failed');
+                  const dragPreview =
+                    dragRange !== null &&
+                    virtualRow.index >= dragRange.start &&
+                    virtualRow.index <= dragRange.end;
+                  const checked = checkedKeys.has(g.key) || dragPreview;
                   return (
                     <button
                       key={g.key}
                       type="button"
-                      className={`weq-cap-row${activeKey === g.key ? ' is-sel' : ''}`}
+                      className={`weq-cap-row${activeKey === g.key ? ' is-sel' : ''}${
+                        checked ? ' is-checked' : ''
+                      }`}
                       style={{
                         position: 'absolute',
                         top: 0,
@@ -1311,7 +1748,49 @@ export function CapturePanel({
                         right: 0,
                         transform: `translateY(${virtualRow.start}px)`,
                       }}
-                      onClick={() => setSelectedKey(g.key)}
+                      onPointerDown={(e) => {
+                        if (e.button !== 0) return;
+                        suppressClickRef.current = false;
+                        dragSelectRef.current = {
+                          pointerId: e.pointerId,
+                          anchorIndex: virtualRow.index,
+                          startX: e.clientX,
+                          startY: e.clientY,
+                          additive: e.ctrlKey || e.metaKey,
+                          active: false,
+                        };
+                      }}
+                      onClick={(e) => {
+                        if (suppressClickRef.current) {
+                          suppressClickRef.current = false;
+                          return;
+                        }
+                        selectRow(g.key, e.ctrlKey || e.metaKey);
+                      }}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setExportAnchor(null);
+                        if (multiMode && checkedKeys.has(g.key)) {
+                          setSelectedKey(g.key);
+                          setContextMenu({
+                            x: e.clientX,
+                            y: e.clientY,
+                            key: g.key,
+                            keys: [...checkedKeys],
+                          });
+                        } else {
+                          setSelectedKey(g.key);
+                          setCheckedKeys(new Set());
+                          setMultiMode(false);
+                          setContextMenu({
+                            x: e.clientX,
+                            y: e.clientY,
+                            key: g.key,
+                            keys: [g.key],
+                          });
+                        }
+                      }}
                     >
                       <span className="is-cmd" title={cmd ?? undefined}>
                         {cmd ?? '（无命令字）'}
@@ -1331,6 +1810,7 @@ export function CapturePanel({
                         </span>
                       </span>
                       <span className="is-id">
+                        {checked ? <Check size={11} aria-hidden /> : null}
                         <span className="weq-number weq-number-inherit">{g.order + 1}</span>
                       </span>
                     </button>
@@ -1348,9 +1828,18 @@ export function CapturePanel({
               ) : (
                 ''
               )}
-              {activeGroup ? '（选择 1 项）' : ''}
+              {multiMode || checkedKeys.size > 1
+                ? `（已选 ${checkedKeys.size} 项）`
+                : activeGroup
+                  ? '（选择 1 项）'
+                  : ''}
             </span>
             <span className="weq-cap-spacer" />
+            {multiMode || checkedKeys.size > 1 ? (
+              <button type="button" className="weq-cap-btn is-tiny" onClick={cancelMultiSelect}>
+                取消多选
+              </button>
+            ) : null}
             {selectedKey && selectedKey !== newestKey ? (
               <button
                 type="button"
@@ -1359,9 +1848,9 @@ export function CapturePanel({
               >
                 回到最新
               </button>
-            ) : (
+            ) : !multiMode ? (
               <span className="weq-cap-hint">{running ? '跟随最新' : ''}</span>
-            )}
+            ) : null}
           </div>
         </section>
 
@@ -1411,7 +1900,12 @@ export function CapturePanel({
             <GroupDetail
               group={activeGroup}
               exporting={exporting}
-              onExport={(frame) => void runExport('json', frame)}
+              onExport={(frame) =>
+                void runExport('json', {
+                  frames: [frame],
+                  suffix: `${frame.seq}_${frame.direction}_${frame.cursor}`,
+                })
+              }
             />
           ) : (
             <div className="weq-cap-empty is-detail">
@@ -1427,6 +1921,32 @@ export function CapturePanel({
           busy={exporting}
           onPick={(format) => void runExport(format)}
           onClose={() => setExportAnchor(null)}
+        />
+      ) : null}
+      {contextMenu ? (
+        <CaptureContextMenu
+          key={`${contextMenu.x}:${contextMenu.y}:${contextMenu.key}:${contextMenu.keys.join(',')}`}
+          x={contextMenu.x}
+          y={contextMenu.y}
+          keys={contextMenu.keys}
+          multi={multiMode}
+          busy={exporting}
+          onMulti={() => startMultiSelect(contextMenu.key)}
+          onDelete={() => {
+            const keys = contextMenu.keys;
+            setContextMenu(null);
+            deleteGroupsByKeys(keys);
+          }}
+          onCancelMulti={() => {
+            cancelMultiSelect();
+            setContextMenu(null);
+          }}
+          onExport={(format) => {
+            const keys = contextMenu.keys;
+            setContextMenu(null);
+            void exportGroupsByKeys(format, keys);
+          }}
+          onClose={() => setContextMenu(null)}
         />
       ) : null}
       {installGuide ? (

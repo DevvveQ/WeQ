@@ -124,18 +124,6 @@
   text-align: center;
   overflow-wrap: anywhere;
 }
-.group-album-more {
-  display: block;
-  width: 100%;
-  min-height: 34px;
-  margin-top: 12px;
-  border: 1px solid var(--weq-border-subtle);
-  border-radius: 6px;
-  background: transparent;
-  color: var(--weq-fg-primary);
-  font-size: 12px;
-  cursor: pointer;
-}
 .group-album-browser .group-album-toolbar {
   justify-content: flex-start;
   flex-wrap: wrap;

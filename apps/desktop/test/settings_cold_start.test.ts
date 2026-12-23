@@ -7,6 +7,12 @@ import { MainView } from '../src/renderer/src/views/MainView';
 import { ContentSelectionProvider } from '../src/renderer/src/state/contentSelection';
 import { useViewState } from '../src/renderer/src/state/view';
 import { SettingsDialog } from '../src/renderer/src/components/lazyWorkspaces';
+import {
+  ContactProfileDialog,
+  MemberProfileCard,
+} from '../src/renderer/src/components/lazyMainPanels';
+import { SelfProfileAvatar } from '../src/renderer/src/components/SelfProfileAvatar';
+import type { User } from '../src/renderer/src/im-template/template/types';
 
 function pressSettingsEscape(host: HTMLElement) {
   const page = host.querySelector<HTMLElement>('.weq-workspace-page')!;
@@ -50,10 +56,12 @@ vi.mock('../src/renderer/src/trpc/client', () => {
 });
 vi.mock('../src/renderer/src/im-template/template/chatShell', () => ({
   ChatShell: ({
+    user,
     mainContent,
     children,
     onOpenSettings,
   }: {
+    user: User;
     mainContent: ReactNode;
     children: ReactNode;
     onOpenSettings: () => void;
@@ -61,6 +69,7 @@ vi.mock('../src/renderer/src/im-template/template/chatShell', () => ({
     h(
       'div',
       null,
+      h(SelfProfileAvatar, { user }),
       h('button', { onClick: onOpenSettings, 'aria-label': '打开设置' }, '设置'),
       mainContent,
       children,
@@ -143,5 +152,49 @@ it('冷启动打开设置和切换数据源后重新打开，均只保留一个�
     queryClient.clear();
     host.remove();
     consoleError.mockRestore();
+  }
+}, 20_000);
+
+it('在完整资料页上打开设置后，可通过左上角头像再次进入完整资料页', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('localStorage', new Storage());
+  useViewState.getState().setOpenedUin('10001');
+  fixture.configId = 'source-a';
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const click = (label: string) =>
+    act(async () => document.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!.click());
+  try {
+    await Promise.all([
+      MemberProfileCard.preload(),
+      ContactProfileDialog.preload(),
+      SettingsDialog.preload(),
+    ]);
+    await act(async () =>
+      root.render(
+        h(
+          QueryClientProvider,
+          { client: queryClient },
+          h(ContentSelectionProvider, null, h(MainView)),
+        ),
+      ),
+    );
+    const openProfile = async () => {
+      await click('查看我的名片');
+      await click('打开完整资料页');
+    };
+    await openProfile();
+    expect(host.querySelector('.weq-contact-profile-content')).not.toBeNull();
+    await click('打开设置');
+    expect(host.querySelector('.weq-settings-dialog:not([hidden] *)')).not.toBeNull();
+    await openProfile();
+    expect(host.querySelector('.weq-settings-dialog')).toBeNull();
+    expect(host.querySelector('.weq-contact-profile-content:not([hidden] *)')).not.toBeNull();
+  } finally {
+    act(() => root.unmount());
+    queryClient.clear();
+    host.remove();
   }
 }, 20_000);

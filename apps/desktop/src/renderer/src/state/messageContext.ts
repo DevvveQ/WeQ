@@ -19,6 +19,8 @@ export interface ReplyJumpTarget {
   onMissing?: () => void;
   /** 已知原消息时优先精确匹配，兼容序号为空或同序号的漫游记录。 */
   msgId?: string;
+  /** 引用消息自身的 40001 msgId，用于在缺失或重号时按需读取行级 40850/40851。 */
+  replyMsgId?: string;
   /** origMsgSeq (tag 47402) — the 40003 anchor for GROUP messages. */
   seq?: number | string;
   /** origMsgIndex (tag 47419) — the 40003 anchor for C2C messages. */

@@ -90,6 +90,9 @@ export type MessageWire = {
   localSent?: boolean;
   sentFromWeq?: true;
   livePush?: true;
+  deviceSource?: import('../../../../shared/message_device_source').MessageDeviceSourceWire;
+  offlineDeviceCluster?: import('@weq/codec').OfflineClientClusterKind;
+  sendType?: string;
   sourceFormat?: 'native' | 'protocol';
   source?: 'roaming';
   ntSeqVerified?: boolean;
@@ -130,7 +133,7 @@ export type MessageWire = {
   recall?: RecallInfo;
   /**
    * Per-message decoration from column 40801 (0 = not set).
-   * `fontId1Raw` / `fontId2Raw` 是字体两槽位的原始 wire 值（41525 / 41531），
+   * `fontId1Raw` / `fontId2Raw` 是铭牌与字体的原始 wire 值（41525 / 41531），
    * 转发时原样透传；不要用 `fontId` 反推（会丢 bit 16）。
    */
   decoration?: {
@@ -150,6 +153,9 @@ export type ChatMsgWire = {
   localSent?: boolean;
   sentFromWeq?: true;
   livePush?: true;
+  deviceSource?: import('../../../../shared/message_device_source').MessageDeviceSourceWire;
+  offlineDeviceCluster?: import('@weq/codec').OfflineClientClusterKind;
+  sendType?: string;
   sourceFormat?: 'native' | 'protocol';
   source?: 'roaming';
   ntSeqVerified?: boolean;

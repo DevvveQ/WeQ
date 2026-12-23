@@ -2,6 +2,7 @@ import { FormSelect } from '../FormSelect';
 import * as timeFormat from '@weq/time';
 import { useMemo, useState, type ReactElement } from 'react';
 import { RefreshCw, RotateCcw, Search } from 'lucide-react';
+import { AutoPageSentinel } from '../AutoPageSentinel';
 import { MessageHistorySurface } from '../MessageHistorySurface';
 import { MessageHistoryRow } from './MessageHistoryRow';
 import { NumericText } from '../NumericText';
@@ -224,31 +225,44 @@ export function DeletedMessagesModal({
           </button>
         </p>
       ) : null}
-      {hasMore && !error ? (
-        <button
-          type="button"
-          className="weq-important-more"
-          disabled={loading}
-          onClick={onLoadMore}
-        >
-          {loading ? '正在读取更早消息…' : '加载更早消息'}
-        </button>
-      ) : null}
       {loading && !rows.length && !hasMore ? (
         <p role="status">正在读取已删除消息…</p>
       ) : !filtered.length && !error ? (
-        <p role="status">
-          {hasMore
-            ? '已加载的记录中没有符合条件的消息'
-            : filtering
-              ? '没有符合条件的消息'
-              : '没有已删除的消息'}
-          {filtering ? (
-            <button type="button" className="weq-msglist-reset" onClick={resetFilters}>
-              清除筛选
-            </button>
+        <>
+          <p role="status">
+            {hasMore
+              ? '已加载的记录中没有符合条件的消息'
+              : filtering
+                ? '没有符合条件的消息'
+                : '没有已删除的消息'}
+            {filtering ? (
+              <button type="button" className="weq-msglist-reset" onClick={resetFilters}>
+                清除筛选
+              </button>
+            ) : null}
+          </p>
+          {hasMore && onLoadMore ? (
+            filtering ? (
+              <button
+                type="button"
+                className="weq-important-more"
+                disabled={loading}
+                onClick={onLoadMore}
+              >
+                {loading ? '正在读取更早消息…' : '继续查找更早消息'}
+              </button>
+            ) : (
+              <AutoPageSentinel
+                hasMore={hasMore}
+                loading={loading}
+                error={Boolean(error)}
+                loadingText="正在读取更早消息…"
+                onLoad={onLoadMore}
+                resetKey={rows.length}
+              />
+            )
           ) : null}
-        </p>
+        </>
       ) : filtered.length ? (
         <ul aria-label="已删除消息列表">
           {filtered.map((row) => (
@@ -281,6 +295,17 @@ export function DeletedMessagesModal({
               }
             />
           ))}
+          {hasMore && onLoadMore ? (
+            <AutoPageSentinel
+              as="li"
+              hasMore={hasMore}
+              loading={loading}
+              error={Boolean(error)}
+              loadingText="正在读取更早消息…"
+              onLoad={onLoadMore}
+              resetKey={rows.length}
+            />
+          ) : null}
         </ul>
       ) : null}
     </MessageHistorySurface>

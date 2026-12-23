@@ -341,7 +341,7 @@ export async function transcribeFoundVoices(
   const transcripts: Record<string, string> = {};
   let reused = 0;
   for (const ref of voices) {
-    if (ref.transcript) {
+    if (ref.transcript !== undefined) {
       transcripts[ref.fileName] = ref.transcript;
       reused += 1;
     }
@@ -361,8 +361,8 @@ export async function transcribeFoundVoices(
     return Boolean(fetchSilk && ref.fileToken && !ref.expired);
   };
 
-  const items = voices.filter((ref) => !ref.transcript && canAttempt(ref));
-  const hopeless = voices.filter((ref) => !ref.transcript && !canAttempt(ref));
+  const items = voices.filter((ref) => ref.transcript === undefined && canAttempt(ref));
+  const hopeless = voices.filter((ref) => ref.transcript === undefined && !canAttempt(ref));
   if (hopeless.length > 0) {
     onLog?.(`${hopeless.length} 条语音本机没有文件、也取不回来（没有可用的转写），已跳过`, 'warn');
   }

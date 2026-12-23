@@ -13,6 +13,11 @@ import {
   type QqLiveBusinessEvent,
   type QqLivePeer,
 } from '../../shared/qq_live_business';
+import {
+  inferLiveClientClusterFromElems,
+  normalizePositiveInt,
+} from '../../shared/message_device_source';
+import type { LiveDeviceSourceInput } from '../message_device_sources';
 
 const LIVE_WINDOW_MS = 30_000;
 const LIMIT = 512;
@@ -203,6 +208,7 @@ export type LiveMessage = GapFetchedMessage & { livePeer: QqLivePeer };
 export function decodeLivePush(body: Uint8Array, selfUid: string, selfUin: string, now: number) {
   const { messages } = decodePushEnvelope(body);
   const rows: LiveMessage[] = [];
+  const deviceSources: LiveDeviceSourceInput[] = [];
   const updates: LivePushUpdates = {
     reads: [],
     groups: [],
@@ -211,7 +217,7 @@ export function decodeLivePush(body: Uint8Array, selfUid: string, selfUin: strin
     interactions: [],
     business: [],
   };
-  if (!selfUid) return { rows, updates };
+  if (!selfUid) return { rows, updates, deviceSources };
   let haveReads = false;
   let routedReads = true;
   const groups = new Map<string, boolean>();
@@ -335,25 +341,72 @@ export function decodeLivePush(body: Uint8Array, selfUid: string, selfUin: strin
       !uidPattern.test(peers.fromUid) ||
       !CHAT_PUSH_TYPES.has(head.msgType ?? 0) ||
       (head.msgType === 82 && !group) ||
-      age < -5000 ||
-      age > LIVE_WINDOW_MS ||
       ((head.msgType === 141 || head.msgType === 166) &&
-        PRIVATE_CONTROL_COMMANDS.has(head.c2cCmd ?? 0)) ||
-      raw.body?.richText?.elems?.some((element) => !isLiveWireElement(element))
+        PRIVATE_CONTROL_COMMANDS.has(head.c2cCmd ?? 0))
     )
       continue;
     const sent = peers.fromUid === selfUid;
     const conv = group ? String(group) : sent ? peers.toUid : peers.fromUid;
     if (!conv) continue;
+    const msgSeqRaw = group ? head.sequence : head.ntMsgSeq;
+    const validPrivateTarget =
+      uidPattern.test(conv) &&
+      (sent
+        ? !peers.fromUin || String(peers.fromUin) === selfUin
+        : peers.toUid === selfUid && String(peers.toUin) === selfUin);
+    const validMsgRoute = group
+      ? Boolean(head.sequence)
+      : Boolean(head.ntMsgSeq && validPrivateTarget && conv !== selfUid);
+    // 设备来源采集允许自聊、延时补推及暂不支持实时预览的富媒体消息，不再被 isLiveWireElement 提前拦截。
+    const validDeviceRoute = group
+      ? Boolean(head.sequence)
+      : Boolean(head.ntMsgSeq && validPrivateTarget);
+    const fromAppId = normalizePositiveInt(peers.fromAppId);
+    const fromInstId = normalizePositiveInt(peers.fromInstId);
+    const wireElems = raw.body?.richText?.elems as readonly Record<string, unknown>[] | undefined;
+    const clientSeq = !group ? normalizePositiveInt(head.sequence) : undefined;
+    const liveWire = inferLiveClientClusterFromElems(
+      group ? 'group' : 'c2c',
+      wireElems,
+      group ? undefined : { seq: Number(msgSeqRaw), clientSeq },
+    );
+    const liveDeviceSource =
+      fromAppId || fromInstId || liveWire.cluster || liveWire.elemTags.length
+        ? {
+            ...(fromAppId ? { fromAppId } : {}),
+            ...(fromInstId ? { fromInstId } : {}),
+            ...(liveWire.cluster ? { liveCluster: liveWire.cluster } : {}),
+            ...(liveWire.elemTags.length ? { elemTags: liveWire.elemTags } : {}),
+            ...(clientSeq ? { clientSeq } : {}),
+          }
+        : undefined;
     if (
-      group
-        ? !head.sequence
-        : !head.ntMsgSeq ||
-          !uidPattern.test(conv) ||
-          conv === selfUid ||
-          (sent
-            ? Boolean(peers.fromUin && String(peers.fromUin) !== selfUin)
-            : peers.toUid !== selfUid || String(peers.toUin) !== selfUin)
+      liveDeviceSource &&
+      validDeviceRoute &&
+      msgSeqRaw &&
+      (head.msgType === 82 ||
+        head.msgType === 141 ||
+        head.msgType === 166 ||
+        head.msgType === 208 ||
+        head.msgType === 529)
+    ) {
+      const msgTimeMs = head.timestamp && head.timestamp > 0 ? head.timestamp * 1000 : now;
+      deviceSources.push({
+        ...(group && !sent && peers.fromUid ? { senderUid: peers.fromUid } : {}),
+        kind: group ? 'group' : 'c2c',
+        conv,
+        msgSeq: String(msgSeqRaw),
+        msgRandom: String(head.msgId),
+        ...liveDeviceSource,
+        ...(sent ? { isSelf: true } : {}),
+        capturedAt: Math.min(msgTimeMs, now),
+      });
+    }
+    if (
+      !validMsgRoute ||
+      age < -5000 ||
+      age > LIVE_WINDOW_MS ||
+      raw.body?.richText?.elems?.some((element) => !isLiveWireElement(element))
     )
       continue;
     try {
@@ -387,6 +440,7 @@ export function decodeLivePush(body: Uint8Array, selfUid: string, selfUin: strin
                 : {}),
             },
         ...(temporary ? { msgSeq: String(head.ntMsgSeq) } : {}),
+        ...(liveDeviceSource ? { deviceSource: liveDeviceSource } : {}),
         elements,
         sourceFormat: 'protocol',
         livePush: true,
@@ -423,7 +477,7 @@ export function decodeLivePush(body: Uint8Array, selfUid: string, selfUin: strin
       // 新消息和群资料仍可处理，已读留给数据库。
     }
   }
-  return { rows, updates };
+  return { rows, updates, deviceSources };
 }
 
 type IdentityRow = Pick<GapFetchedMessage, 'kind' | 'conv' | 'msgSeq' | 'msgRandom' | 'senderUid'>;

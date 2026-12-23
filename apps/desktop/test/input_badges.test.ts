@@ -8,7 +8,7 @@ import { expect, it, vi } from 'vitest';
 import { useInputBadges } from '../src/renderer/src/hooks/useInputBadges';
 import { useQqLiveBusiness } from '../src/renderer/src/hooks/useQqLiveBusiness';
 import type { InputStatusBadgeStateWire, InputStatusEventWire } from '../src/shared/input_status';
-import type { QqLiveBusinessBatch } from '../src/shared/qq_live_business';
+import { INPUT_STATUS_MS, type QqLiveBusinessBatch } from '../src/shared/qq_live_business';
 
 const live = vi.hoisted(() => ({
   emit: (_batch: QqLiveBusinessBatch) => {},
@@ -47,9 +47,19 @@ it('输入红点解绑单会话记录开关，默认留存并支持从持久化�
   let restored: InputStatusBadgeStateWire[] | undefined = [
     { uid: 'u_restored', unseenAt: Math.max(1_000, Date.now() - 60_000) },
   ];
+  let latestPeerMessage: { uid: string; id: string; atMs: number } | undefined;
+  let keepHistory = true;
   const binding = { expectedAccountUin: '123', expectedAccountConfigId: 'source' };
-  function View({ scope, peer = 'u_current' }: { scope: string; peer?: string }) {
-    badges = useInputBadges(scope, contacts, peer, restored, onSeen);
+  function View({
+    scope,
+    peer = 'u_current',
+    history = keepHistory,
+  }: {
+    scope: string;
+    peer?: string;
+    history?: boolean;
+  }) {
+    badges = useInputBadges(scope, contacts, peer, restored, onSeen, history);
     typing = useQqLiveBusiness(
       binding,
       peer,
@@ -58,12 +68,18 @@ it('输入红点解绑单会话记录开关，默认留存并支持从持久化�
       badges.record,
       undefined,
       onRecordEvent,
+      latestPeerMessage,
     );
     return null;
   }
-  const render = (scope: string, peer = 'u_current') =>
-    act(async () => root.render(createElement(View, { scope, peer })));
-  const fire = (uid: string, speaking = false, delay = 6000, record?: InputStatusEventWire) =>
+  const render = (scope: string, peer = 'u_current', history = keepHistory) =>
+    act(async () => root.render(createElement(View, { scope, peer, history })));
+  const fire = (
+    uid: string,
+    speaking = false,
+    delay = INPUT_STATUS_MS,
+    record?: InputStatusEventWire,
+  ) =>
     act(() =>
       live.emit({
         events: [{ kind: 'input-status', uid, speaking, expiresAt: Date.now() + delay, record }],
@@ -97,11 +113,23 @@ it('输入红点解绑单会话记录开关，默认留存并支持从持久化�
       sampleCount: 1,
       stopped: false,
     };
-    fire('u_current', false, 6000, record);
+    fire('u_current', false, INPUT_STATUS_MS, record);
     expect(onRecordEvent).toHaveBeenCalledWith(record);
     expect(label('u_current')).toBeUndefined();
     expect(typing).toBe('对方正在输入…');
     expect(onSeen).toHaveBeenCalledWith('u_current', expect.any(Number));
+
+    // 旧消息（早于本次输入）不会误清正在输入；新消息到达后立刻清除
+    latestPeerMessage = { uid: 'u_current', id: 'm_old', atMs: Date.now() - 10_000 };
+    await render('one', 'u_current');
+    expect(typing).toBe('对方正在输入…');
+    latestPeerMessage = { uid: 'u_current', id: 'm_new', atMs: Date.now() };
+    await render('one', 'u_current');
+    expect(typing).toBeUndefined();
+
+    // 再次输入后收到停止推送同样清除
+    fire('u_current', false, INPUT_STATUS_MS, record);
+    expect(typing).toBe('对方正在输入…');
 
     act(() =>
       live.emit({
@@ -129,7 +157,7 @@ it('输入红点解绑单会话记录开关，默认留存并支持从持久化�
       sampleCount: 1,
       stopped: false,
     };
-    fire('u_peer', false, 6000, peerRecord);
+    fire('u_peer', false, INPUT_STATUS_MS, peerRecord);
     expect(label('u_peer')).toBe('对方正在输入');
     act(() =>
       live.emit({
@@ -179,7 +207,7 @@ it('输入红点解绑单会话记录开关，默认留存并支持从持久化�
     });
     fire('u_current');
     expect(label('u_current')).toBe('对方正在输入');
-    advance(6100);
+    advance(INPUT_STATUS_MS + 100);
     expect(label('u_current')).toContain('曾输入');
     focus.mockReturnValue(true);
     act(() => {
@@ -196,6 +224,31 @@ it('输入红点解绑单会话记录开关，默认留存并支持从持久化�
     fire('u_current');
     await render('one');
     expect(badges!.conversations.size).toBe(0);
+
+    // 关闭灰条（keepHistory=false）时，不恢复历史红点，实时输入结束即消失
+    restored = [{ uid: 'u_restored_off', unseenAt: Math.max(1_000, Date.now() - 30_000) }];
+    keepHistory = false;
+    await render('three', 'u_current', false);
+    expect(label('u_restored_off')).toBeUndefined();
+    fire('u_live_only', false, INPUT_STATUS_MS);
+    expect(label('u_live_only')).toBe('对方正在输入');
+    advance(INPUT_STATUS_MS + 100);
+    expect(label('u_live_only')).toBeUndefined();
+
+    // 从 keepHistory=true 切到 false 时，立刻清除静态「曾输入」红点但保留实时输入
+    keepHistory = true;
+    await render('four', 'u_current', true);
+    fire('u_static', false, INPUT_STATUS_MS);
+    advance(INPUT_STATUS_MS + 100);
+    expect(label('u_static')).toBe('对方曾输入，尚未收到消息');
+    fire('u_still_typing', false, INPUT_STATUS_MS);
+    expect(label('u_still_typing')).toBe('对方正在输入');
+    keepHistory = false;
+    await render('four', 'u_current', false);
+    expect(label('u_static')).toBeUndefined();
+    expect(label('u_still_typing')).toBe('对方正在输入');
+    advance(INPUT_STATUS_MS + 100);
+    expect(label('u_still_typing')).toBeUndefined();
   } finally {
     act(() => root.unmount());
     vi.useRealTimers();
@@ -211,7 +264,7 @@ it('正在查看的私聊行能显示输入红点，免打扰变灰，未读数�
   const host = document.createElement('div');
   document.body.append(host);
   const root = createRoot(host);
-  function render(muted: boolean, unreadCount: number) {
+  function render(muted: boolean, unreadCount: number, typingLabel = '对方正在输入') {
     const conversations = [{ ...seed, unreadCount }];
     act(() =>
       root.render(
@@ -220,7 +273,7 @@ it('正在查看的私聊行能显示输入红点，免打扰变灰，未读数�
           {
             value: {
               rows: conversations,
-              typingBadges: new Map([[seed.id, '对方正在输入']]),
+              typingBadges: new Map([[seed.id, typingLabel]]),
               virtual: [],
               onVirtual: () => {},
               onCreate: () => {},
@@ -237,12 +290,18 @@ it('正在查看的私聊行能显示输入红点，免打扰变灰，未读数�
       ),
     );
   }
-  const dot = () => host.querySelector('.row-unread[aria-label="对方正在输入"]');
+  const dot = (label = '对方正在输入') => host.querySelector(`.row-unread[aria-label="${label}"]`);
   try {
     render(false, 0);
     expect(dot()?.getAttribute('data-tone')).toBe('notice');
+    expect(dot()?.classList.contains('row-unread-typing-live')).toBe(true);
     render(true, 0);
     expect(dot()?.getAttribute('data-tone')).toBe('muted');
+    expect(dot()?.classList.contains('row-unread-typing-live')).toBe(true);
+    render(false, 0, '对方曾输入，尚未收到消息');
+    expect(dot('对方曾输入，尚未收到消息')?.classList.contains('row-unread-typing-live')).toBe(
+      false,
+    );
     render(false, 3);
     expect(dot()).toBeNull();
     expect(host.querySelector('.row-unread')?.textContent).toBe('3');

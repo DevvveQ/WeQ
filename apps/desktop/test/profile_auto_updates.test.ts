@@ -27,6 +27,7 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
   trpc: {
     account: {
       getAccountConfig: { useQuery: () => ({ data: { uin: '10001', configId: 'source-a' } }) },
+      getGroupAlbumAccessState: { useQuery: () => ({ data: undefined }) },
       getProfileByUin: { useQuery: () => ({ data: null }) },
       contactMetrics: { snapshot: { useQuery: () => ({ data: { rows: {} } }) } },
       groupMemberPreview: { useQuery: () => ({}) },

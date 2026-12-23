@@ -17,6 +17,7 @@ import { RemotePairing, tokenHash } from '../src/main/remote/pairing';
 import { RemoteWebGateway } from '../src/main/remote/web_gateway';
 import { createWebHost, lookupDownload } from '../src/main/web/host';
 import { withWebAccountRoute } from '../src/main/web/account_route';
+import { createTrpcHandler } from '../src/main/web/trpc_adapter';
 import { DesktopMcpGateway, mcpCredentialId } from '../src/main/desktop_services/mcp_gateway';
 import { McpGrants, mcpGrantInput } from '../src/main/desktop_services/mcp_grants';
 import {
@@ -978,6 +979,43 @@ it('固定网页会话签发的文件下载不能交给另一个会话', () => {
     expect(withWebAccountRoute(a, () => lookupDownload(id))).toBeDefined();
     expect(withWebAccountRoute(b, () => lookupDownload(id))).toBeUndefined();
   } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it('经 HTTP POST 的 tRPC 变更请求保留账号路由上下文并签发可读取的下载链接', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'weq-trpc-scoped-download-'));
+  const file = join(root, 'demo.mp3');
+  writeFileSync(file, 'audio');
+  const route = '/_weq/account/101/33333333-3333-4333-8333-333333333333';
+  const other = '/_weq/account/101/44444444-4444-4444-8444-444444444444';
+  const host = createWebHost({ exportDir: root, version: 'test' });
+  const appRouter = router({
+    download: procedure.mutation(() => host.registerDownload!(file, 'demo.mp3', 'file')),
+  });
+  const trpc = createTrpcHandler(appRouter, undefined, host);
+  const server = createServer((req, res) => {
+    withWebAccountRoute(route, () => trpc(req, res));
+  });
+  try {
+    const base = `http://127.0.0.1:${await listenPrivate(server)}`;
+    const response = await fetch(`${base}/trpc/download`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ json: null }),
+    });
+    expect(response.status).toBe(200);
+    const payload = (await response.json()) as {
+      result?: { data?: { json?: { url: string }; url?: string } };
+    };
+    const url = payload.result?.data?.json?.url ?? payload.result?.data?.url ?? '';
+    expect(url.startsWith(`${route}/_download/`)).toBe(true);
+    const id = url.split('/').at(-1)!;
+    expect(withWebAccountRoute(route, () => lookupDownload(id))).toBeDefined();
+    expect(withWebAccountRoute(other, () => lookupDownload(id))).toBeUndefined();
+    expect(lookupDownload(id)).toBeUndefined();
+  } finally {
+    stopPrivate(server);
     rmSync(root, { recursive: true, force: true });
   }
 });

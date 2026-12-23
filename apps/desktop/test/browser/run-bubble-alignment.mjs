@@ -83,7 +83,10 @@ try {
                   '一段用于检查窄屏自动换行且不应超出气泡的长文本'.repeat(4),
                 ]) {
                   const line = document.createElement('div');
-                  line.className = side === 'forward' ? 'weq-forward-row' : `message-line ${side}`;
+                  line.className =
+                    side === 'forward'
+                      ? 'message-line theirs weq-forward-row'
+                      : `message-line ${side}`;
                   if (path === 'message') line.dataset.bubble = '272';
                   else if (side === 'forward') continue;
                   line.innerHTML =

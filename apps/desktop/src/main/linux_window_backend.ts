@@ -46,6 +46,10 @@ export function resolveOzonePlatform(
  * 平铺 Wayland 合成器（Hyprland/sway）默认把新顶层窗平铺，需要靠非 `normal` 的窗口类型
  * 让 WM 当浮动窗处理。`toolbar` 是侵入性最小的一种（与 `splash` 不同，它保留任务栏入口）。
  * `WEQ_WINDOW_TYPE=normal` 或其它值可覆盖/关闭。
+ *
+ * 注意：这是应用能要求 WM 悬浮的唯一通道（原生 Wayland 的 xdg-shell 没有窗口类型），
+ * 所以每个可见的 `BrowserWindow` / `window.open` 覆盖选项都要展开本函数；漏掉的新窗口
+ * 会在平铺合成器上被铺满。
  */
 export function floatingWindowType(
   platform: NodeJS.Platform = process.platform,

@@ -3,7 +3,7 @@
   place-items: center;
   min-width: 12px;
   height: 18px;
-  overflow: clip;
+  position: relative;
 }
 
 .msg-reaction-count-value,
@@ -11,16 +11,20 @@
   grid-area: 1 / 1;
 }
 
-.msg-reaction-count.is-loading .msg-reaction-count-value {
-  visibility: hidden;
+.msg-reaction-count-value + .msg-reaction-loading {
+  position: absolute;
+  right: -6px;
+  bottom: 0;
+  color: var(--weq-accent-effective);
+}
+
+.msg-reaction-count-value + .msg-reaction-loading svg {
+  width: 8px;
+  height: 8px;
 }
 
 .msg-reaction-loading {
   display: inline-flex;
-  color: var(--weq-fg-secondary);
-}
-
-html[data-theme='dark'] .msg-reaction-loading {
   color: var(--weq-fg-secondary);
 }
 

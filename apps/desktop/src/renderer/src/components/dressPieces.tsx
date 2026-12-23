@@ -7,7 +7,7 @@
  */
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { CSSProperties, PointerEvent as ReactPointerEvent, SyntheticEvent } from 'react';
+import type { CSSProperties, SyntheticEvent } from 'react';
 import {
   forceCollide,
   forceManyBody,
@@ -20,7 +20,7 @@ import { refreshAvatarUrl } from '../lib/avatarCache';
 import { useAvatarUrl } from '../hooks/useAvatarUrl';
 import { useAvatarImage } from '../hooks/useAvatarImage';
 import { useTabActive } from './RetainedTabs.shared';
-import { boundTagPosition } from './dressPieces.shared';
+import { boundTagPosition, useTagDrag } from './dressPieces.shared';
 import { DressImage } from './DressImage';
 import { AvatarPictureFrame } from './AvatarPicture';
 
@@ -180,6 +180,7 @@ export function ScreenRain({ src, count = 9 }: { src: string; count?: number }) 
 interface TagNode extends SimulationNodeDatum {
   label: string;
   r: number;
+  dragOrigin?: { x: number; y: number };
 }
 
 export function TagRing({
@@ -188,19 +189,24 @@ export function TagRing({
   /** 环半径的常数项（px）。与 CSS 的 `--weq-tag-radius` 公式必须同值。 */
   radiusPad = 78,
   contained = false,
+  onTagClick,
+  activeTag,
 }: {
   tags: string[];
   max?: number;
   radiusPad?: number;
   contained?: boolean;
+  onTagClick?: (tag: string, anchor: HTMLButtonElement) => void;
+  activeTag?: string;
 }) {
   const items = useMemo(() => tags.slice(0, max), [tags, max]);
-  const key = items.join(' ');
+  const key = JSON.stringify(items);
+  const dragHandlers = useTagDrag();
   const hostRef = useRef<HTMLDivElement>(null);
-  const elsRef = useRef<Array<HTMLSpanElement | null>>([]);
+  const elsRef = useRef<Array<HTMLButtonElement | null>>([]);
   const nodesRef = useRef<TagNode[]>([]);
   const simRef = useRef<Simulation<TagNode, undefined> | null>(null);
-  const centerRef = useRef({ x: 0, y: 0 });
+  const radiusRef = useRef(0);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: items 由 key 代表内容身份
   useEffect(() => {
@@ -213,14 +219,17 @@ export function TagRing({
       return { label, r: 37, x: Math.cos(a) * 0.5, y: Math.sin(a) * 0.5 };
     });
     nodesRef.current = nodes;
-    let ringRadius = 0;
 
     function render(): void {
       for (let i = 0; i < nodes.length; i += 1) {
         const el = elsRef.current[i];
         const n = nodes[i];
-        if (el && n) {
-          const position = boundTagPosition(n.x ?? 0, n.y ?? 0, contained ? ringRadius : undefined);
+        if (el && n && !n.dragOrigin) {
+          const position = boundTagPosition(
+            n.x ?? 0,
+            n.y ?? 0,
+            contained ? radiusRef.current : undefined,
+          );
           el.style.translate = `${position.x.toFixed(1)}px ${position.y.toFixed(1)}px`;
         }
       }
@@ -236,11 +245,11 @@ export function TagRing({
     function layout(): void {
       const box = host!.getBoundingClientRect();
       // 舞台是正方形，边长即 --weq-orb-size；环半径沿用 CSS 里 --weq-tag-radius 的公式。
-      ringRadius = box.width * 0.52 + radiusPad;
+      const ringRadius = box.width * 0.52 + radiusPad;
+      radiusRef.current = ringRadius;
       const half = (elsRef.current[0]?.offsetWidth ?? 74) / 2;
       for (const n of nodes) n.r = half;
       // 坐标系原点取容器中心（CSS 已把每片的中心对到中心），故 radial 圆心是 (0, 0)。
-      centerRef.current = { x: box.width / 2, y: box.height / 2 };
       if (contained) render();
       sim
         .force('radial', forceRadial<TagNode>(ringRadius, 0, 0).strength(0.09))
@@ -260,29 +269,26 @@ export function TagRing({
     };
   }, [key, items.length, radiusPad, contained]);
 
-  function startDrag(index: number, event: ReactPointerEvent<HTMLSpanElement>): void {
+  function moveTag(index: number, target: HTMLButtonElement, dx: number, dy: number) {
     const node = nodesRef.current[index];
     if (!node) return;
-    event.currentTarget.setPointerCapture(event.pointerId);
-    event.currentTarget.classList.add('is-dragging');
-    node.fx = node.x;
-    node.fy = node.y;
-    simRef.current?.alphaTarget(0.3).restart();
+    if (!node.dragOrigin) {
+      node.dragOrigin = boundTagPosition(
+        node.x ?? 0,
+        node.y ?? 0,
+        contained ? radiusRef.current : undefined,
+      );
+      simRef.current?.alphaTarget(0.3).restart();
+    }
+    node.fx = node.dragOrigin.x + dx;
+    node.fy = node.dragOrigin.y + dy;
+    target.style.translate = `${node.fx}px ${node.fy}px`;
   }
 
-  function moveDrag(index: number, event: ReactPointerEvent<HTMLSpanElement>): void {
+  function releaseTag(index: number) {
     const node = nodesRef.current[index];
-    if (!node || node.fx == null) return;
-    const box = hostRef.current?.getBoundingClientRect();
-    if (!box) return;
-    node.fx = event.clientX - box.left - centerRef.current.x;
-    node.fy = event.clientY - box.top - centerRef.current.y;
-  }
-
-  function endDrag(index: number, event: ReactPointerEvent<HTMLSpanElement>): void {
-    const node = nodesRef.current[index];
-    event.currentTarget.classList.remove('is-dragging');
     if (!node) return;
+    node.dragOrigin = undefined;
     node.fx = null;
     node.fy = null;
     simRef.current?.alphaTarget(0);
@@ -293,8 +299,11 @@ export function TagRing({
   return (
     <div className="weq-tagring" ref={hostRef}>
       {items.map((tag, i) => (
-        <span
+        <button
+          type="button"
           className="weq-tag"
+          tabIndex={onTagClick ? undefined : -1}
+          aria-expanded={onTagClick ? activeTag === tag : undefined}
           key={tag}
           ref={(el) => {
             elsRef.current[i] = el;
@@ -305,13 +314,14 @@ export function TagRing({
               '--weq-tag-float-dur': `${(4.4 + ((i * 7) % 5) * 0.62).toFixed(2)}s`,
             } as CSSProperties
           }
-          onPointerDown={(e) => startDrag(i, e)}
-          onPointerMove={(e) => moveDrag(i, e)}
-          onPointerUp={(e) => endDrag(i, e)}
-          onPointerCancel={(e) => endDrag(i, e)}
+          {...dragHandlers(
+            (target, dx, dy) => moveTag(i, target, dx, dy),
+            () => releaseTag(i),
+            onTagClick ? (target) => onTagClick(tag, target) : undefined,
+          )}
         >
           <span className="weq-tag-body">{tag}</span>
-        </span>
+        </button>
       ))}
     </div>
   );

@@ -75,13 +75,19 @@ import { usePrivacyStore } from './state/privacy';
 import { useAccountSwitch } from './state/accountSwitch';
 import {
   ShowMessageDateContext,
+  ShowMessageDeviceContext,
+  ShowMessageRoamingContext,
   ShowMessageSeqContext,
   ShowMessageTimeContext,
 } from './components/MessageProvenance.shared';
+import { MessageDeviceDirectoryProvider } from './components/MessageDeviceDirectoryProvider';
 import { ContentSelectionProvider } from './state/contentSelection';
 import { ChatImageCacheProvider } from './components/ChatImageCacheProvider';
 import { DEFAULT_CHAT_IMAGE_CACHE_MIB } from '@weq/service/chat-image-cache';
-import { preferenceDefaults } from '@weq/service/client-preferences';
+import {
+  normalizeMessageMetaDisplayMode,
+  preferenceDefaults,
+} from '@weq/service/client-preferences';
 import { RendererRecoveryNotice } from './components/RendererRecoveryNotice';
 import { RemoteStartupReporter } from './components/RemoteStartupReporter';
 import { StartupProgressReporter } from './components/StartupProgressReporter';
@@ -130,15 +136,29 @@ function TextMarkdownProvider({
       >
         <ChatQqShowEnabledContext.Provider value={settings.data?.showChatQqShow ?? true}>
           <MsgDecorationEnabledContext.Provider value={messageDecoration}>
-            <ShowMessageSeqContext.Provider value={settings.data?.showMessageSeq ?? false}>
-              <ShowMessageDateContext.Provider value={settings.data?.showMessageDate ?? false}>
-                <ShowMessageTimeContext.Provider value={settings.data?.showMessageTime ?? false}>
-                  <ChatImageCacheProvider
-                    scope={cacheScope}
-                    budgetMiB={settings.data?.chatImageCacheMiB ?? DEFAULT_CHAT_IMAGE_CACHE_MIB}
+            <ShowMessageSeqContext.Provider
+              value={normalizeMessageMetaDisplayMode(settings.data?.showMessageSeq)}
+            >
+              <ShowMessageDateContext.Provider
+                value={normalizeMessageMetaDisplayMode(settings.data?.showMessageDate)}
+              >
+                <ShowMessageTimeContext.Provider
+                  value={normalizeMessageMetaDisplayMode(settings.data?.showMessageTime)}
+                >
+                  <ShowMessageRoamingContext.Provider
+                    value={normalizeMessageMetaDisplayMode(settings.data?.showMessageRoaming)}
                   >
-                    {children}
-                  </ChatImageCacheProvider>
+                    <ShowMessageDeviceContext.Provider
+                      value={normalizeMessageMetaDisplayMode(settings.data?.showMessageDevice)}
+                    >
+                      <ChatImageCacheProvider
+                        scope={cacheScope}
+                        budgetMiB={settings.data?.chatImageCacheMiB ?? DEFAULT_CHAT_IMAGE_CACHE_MIB}
+                      >
+                        {children}
+                      </ChatImageCacheProvider>
+                    </ShowMessageDeviceContext.Provider>
+                  </ShowMessageRoamingContext.Provider>
                 </ShowMessageTimeContext.Provider>
               </ShowMessageDateContext.Provider>
             </ShowMessageSeqContext.Provider>
@@ -299,50 +319,52 @@ function WorkspaceApp(): ReactElement {
         <SelfPendantProvider accountOpen={view === 'main' && !switching}>
           {/* 生效挂件与自己的静态挂件同层级广播,也必须盖住转发窗口。 */}
           <ActiveWidgetProvider accountOpen={view === 'main' && !switching}>
-            {switching ? (
-              <main className="weq-home-shell h-screen overflow-hidden font-sans text-[#142235]">
-                <WarmupSplash progress={switchProgress} hint={switchHint} />
-              </main>
-            ) : view === 'bootstrap' ? (
-              <BootstrapView />
-            ) : (
-              <ContentSelectionProvider key={openedUin ?? ''}>
-                <Suspense fallback={<WorkspaceStartupLoading />}>
-                  <MainView />
-                </Suspense>
-              </ContentSelectionProvider>
-            )}
-            <RemoteDataCacheDialog />
-            <DialogHost />
-            <ClientDocumentPreview />
-            <RemoteStartupReporter />
-            <StartupProgressReporter />
-            <AccountSwitchRequestHost />
-            <RemoteRequests />
-            <ToastHost />
-            <AppUpdateNotifications />
-            <NotificationClickBridge />
-            <RendererRecoveryNotice ready={view === 'bootstrap' && homeStage !== 'booting'} />
-            {IS_WEB && <WebConnectionStatus />}
-            {view === 'main' && <WebNotifications />}
-            <HoverTooltip />
-            <DbRepairWindowHost />
-            <CaptureWindowHost />
-            <LogPerformanceWindowHost />
-            <DatabaseBrowserWindowHost />
-            <GroupComicPreviewWindowHost />
-            <DesktopOnly>
-              <CloseConfirmDialog />
-            </DesktopOnly>
-            <RestrictedModeHost />
-            <DesktopOnly>
-              <AppLockOverlay />
-            </DesktopOnly>
-            <MediaPreviewHost />
-            <QrResultModalHost />
-            <RedBagDetailHost />
-            <RedBagQrcodeHost />
-            <MarketFaceLightbox />
+            <MessageDeviceDirectoryProvider accountOpen={view === 'main' && !switching}>
+              {switching ? (
+                <main className="weq-home-shell h-screen overflow-hidden font-sans text-[#142235]">
+                  <WarmupSplash progress={switchProgress} hint={switchHint} />
+                </main>
+              ) : view === 'bootstrap' ? (
+                <BootstrapView />
+              ) : (
+                <ContentSelectionProvider key={openedUin ?? ''}>
+                  <Suspense fallback={<WorkspaceStartupLoading />}>
+                    <MainView />
+                  </Suspense>
+                </ContentSelectionProvider>
+              )}
+              <RemoteDataCacheDialog />
+              <DialogHost />
+              <ClientDocumentPreview />
+              <RemoteStartupReporter />
+              <StartupProgressReporter />
+              <AccountSwitchRequestHost />
+              {(view === 'main' || homeStage !== 'booting') && <RemoteRequests />}
+              <ToastHost />
+              {(view === 'main' || homeStage !== 'booting') && <AppUpdateNotifications />}
+              <NotificationClickBridge />
+              <RendererRecoveryNotice ready={view === 'bootstrap' && homeStage !== 'booting'} />
+              {IS_WEB && <WebConnectionStatus />}
+              {view === 'main' && <WebNotifications />}
+              <HoverTooltip />
+              <DbRepairWindowHost />
+              <CaptureWindowHost />
+              <LogPerformanceWindowHost />
+              <DatabaseBrowserWindowHost />
+              <GroupComicPreviewWindowHost />
+              <DesktopOnly>
+                <CloseConfirmDialog />
+              </DesktopOnly>
+              <RestrictedModeHost />
+              <DesktopOnly>
+                <AppLockOverlay />
+              </DesktopOnly>
+              <MediaPreviewHost />
+              <QrResultModalHost />
+              <RedBagDetailHost />
+              <RedBagQrcodeHost />
+              <MarketFaceLightbox />
+            </MessageDeviceDirectoryProvider>
           </ActiveWidgetProvider>
         </SelfPendantProvider>
       </TextMarkdownProvider>
@@ -351,7 +373,7 @@ function WorkspaceApp(): ReactElement {
   return (
     <AnnouncementCenter
       active={view === 'main' || homeStage !== 'booting'}
-      canOpenUpdateSettings={!IS_WEB && !switching && view === 'main'}
+      canOpenUpdateSettings={!switching && view === 'main'}
     >
       {workspace}
     </AnnouncementCenter>

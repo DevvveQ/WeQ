@@ -19,6 +19,7 @@ import {
   NEW_FRIEND,
 } from '../../../vendor/weqbot/packages/protocol/src/push/schemas';
 import { mergeRoamingTimeline } from '@weq/service/roaming-timeline';
+import { INPUT_STATUS_MS } from '../src/shared/qq_live_business';
 import { decodeLivePush, LiveMessages } from '../src/main/qq_sync/live_messages';
 import { coalesceLiveDbWatch, createLiveMessageObservers } from '../src/main/qq_sync/live_db_watch';
 import { createNtMsgDbHook, setProxyMessageReadSharing, type DbWatchTask } from '@weq/service';
@@ -88,6 +89,7 @@ it('将好友、群和输入状态通知分派给业务层，忽略其他账号�
       notice(528, 277, input(self)),
       notice(528, 277, input('u_other')),
       notice(528, 277, input(self), now - 7000),
+      notice(528, 277, input(self), now - INPUT_STATUS_MS - 1000),
       notice(
         732,
         12,
@@ -110,7 +112,13 @@ it('将好友、群和输入状态通知分派给业务层，忽略其他账号�
     { kind: 'group-request', groupCode: '70001' },
     { kind: 'group-request', groupCode: '70002' },
     { kind: 'group-request', groupCode: '70003' },
-    { kind: 'input-status', uid: 'u_peer', speaking: true, expiresAt: now + 6000 },
+    { kind: 'input-status', uid: 'u_peer', speaking: true, expiresAt: now + INPUT_STATUS_MS },
+    {
+      kind: 'input-status',
+      uid: 'u_peer',
+      speaking: true,
+      expiresAt: now - 7000 + INPUT_STATUS_MS,
+    },
     { kind: 'group-mute', groupCode: '70001', uid: self, duration: 60, at: now },
     { kind: 'group-essence', groupCode: '70001', sequence: '100', active: true, at: now },
   ]);
@@ -599,13 +607,151 @@ it('输入停止明确清除当前状态，未知枚举与过期停止不透出'
     },
   });
   const result = decodeLivePush(
-    body(input(2), input(1), input(99), input(2, now - 7000)),
+    body(
+      input(2),
+      input(1),
+      input(99),
+      input(2, now - INPUT_STATUS_MS),
+      input(2, now - INPUT_STATUS_MS - 1000),
+    ),
     self,
     account,
     now,
   );
   expect(result.updates.business).toEqual([
     { kind: 'input-status', uid: 'u_peer', speaking: false, stopped: true, expiresAt: now },
-    { kind: 'input-status', uid: 'u_peer', speaking: false, expiresAt: now + 6000 },
+    { kind: 'input-status', uid: 'u_peer', speaking: false, expiresAt: now + INPUT_STATUS_MS },
+  ]);
+});
+
+it('实时设备来源覆盖未入预览白名单的富媒体、私聊特征推断（含本人回推与自聊）及延时补推', () => {
+  const unsupportedGroupRich = {
+    contentHead: { msgType: 82, sequence: 201, timestamp: 1, msgId: 11 },
+    responseHead: {
+      fromUid: 'u_peer',
+      fromUin: 10002,
+      fromAppId: 1001,
+      fromInstId: 537391628,
+      grp: { groupUin: 70001 },
+    },
+    body: { richText: { elems: [{ groupFile: { filename: 'a.bin' } }] } },
+  };
+  const selfPrivateDesktop = {
+    contentHead: { msgType: 166, sequence: 33018, ntMsgSeq: 202, timestamp: now / 1000, msgId: 12 },
+    responseHead: {
+      fromUid: self,
+      fromUin: Number(account),
+      fromAppId: 1001,
+      toUid: 'u_peer',
+      toUin: 10002,
+    },
+    body: {
+      richText: {
+        elems: [
+          { text: { str: 'hi' } },
+          { bubble: { id: 0 } },
+          { generalFlags: { bubbleDiyTextId: 0, widgetId: 0, font: { fontId2: 0 } } },
+        ],
+      },
+    },
+  };
+  const selfChatAndroid = {
+    contentHead: { msgType: 166, sequence: 51037, ntMsgSeq: 203, timestamp: now / 1000, msgId: 13 },
+    responseHead: {
+      fromUid: self,
+      fromUin: Number(account),
+      fromAppId: 1001,
+      toUid: self,
+      toUin: Number(account),
+    },
+    body: {
+      richText: {
+        elems: [
+          { generalFlags: { flag16: 0, font: { flag41: 0, flag55: 0 } } },
+          { bubble: { id: 0 } },
+          { commonElem: { serviceType: 48, businessType: 10, pbElem: Uint8Array.of(1) } },
+        ],
+      },
+    },
+  };
+  const result = decodeLivePush(
+    body(unsupportedGroupRich, selfPrivateDesktop, selfChatAndroid),
+    self,
+    account,
+    now,
+  );
+  expect(result.rows.map((row) => row.msgSeq)).toEqual(['202']);
+  expect(result.deviceSources).toEqual([
+    {
+      kind: 'group',
+      conv: '70001',
+      msgSeq: '201',
+      senderUid: 'u_peer',
+      msgRandom: '11',
+      fromAppId: 1001,
+      fromInstId: 537391628,
+      elemTags: [13],
+      capturedAt: 1000,
+    },
+    {
+      kind: 'c2c',
+      conv: 'u_peer',
+      msgSeq: '202',
+      msgRandom: '12',
+      fromAppId: 1001,
+      liveCluster: 'desktop',
+      elemTags: [1, 9, 37],
+      clientSeq: 33018,
+      isSelf: true,
+      capturedAt: now,
+    },
+    {
+      kind: 'c2c',
+      conv: self,
+      msgSeq: '203',
+      msgRandom: '13',
+      fromAppId: 1001,
+      liveCluster: 'android-main',
+      elemTags: [37, 9, 53],
+      clientSeq: 51037,
+      isSelf: true,
+      capturedAt: now,
+    },
+  ]);
+});
+
+it('私聊语音 msgType=208 也采集实时设备来源', () => {
+  const voiceIos = {
+    contentHead: { msgType: 208, sequence: 33070, ntMsgSeq: 818, timestamp: now / 1000, msgId: 21 },
+    responseHead: {
+      fromUid: 'u_peer',
+      fromUin: 10002,
+      fromAppId: 1001,
+      toUid: self,
+      toUin: Number(account),
+    },
+    body: {
+      richText: {
+        elems: [
+          { generalFlags: { bubbleDiyTextId: 0, flag16: 0, widgetId: 0, font: { flag96: 0 } } },
+          { bubble: { id: 0 } },
+          { commonElem: { serviceType: 48, businessType: 12, pbElem: Uint8Array.of(1) } },
+        ],
+      },
+    },
+  };
+  const result = decodeLivePush(body(voiceIos), self, account, now);
+  expect(result.deviceSources).toEqual([
+    {
+      kind: 'c2c',
+      conv: 'u_peer',
+      msgSeq: '818',
+      msgRandom: '21',
+      fromAppId: 1001,
+      liveCluster: 'ios-ipad',
+      elemTags: [37, 9, 53],
+      clientSeq: 33070,
+      capturedAt: now,
+    },
   ]);
 });

@@ -8,7 +8,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
-import { useOverlayLayer } from '../lib/overlayStack';
+import { OverlayLayerContext, useOverlayLayerScope } from '../lib/overlayStack';
 import { topSurface, useSurfaceEscape } from '../lib/surfaceEscape';
 import { useViewState } from '../state/view';
 import { useRenderDocument } from '../lib/renderDocument';
@@ -28,6 +28,7 @@ export function MediaPreviewShell({
   onClose,
   ownerDocument: suppliedDocument,
   standaloneWindow: suppliedStandaloneWindow,
+  parentScopeChain,
   active = true,
   onKeyDown,
   onBackdrop,
@@ -44,6 +45,7 @@ export function MediaPreviewShell({
   onClose: () => void;
   ownerDocument?: Document;
   standaloneWindow?: boolean;
+  parentScopeChain?: readonly symbol[];
   active?: boolean;
   onKeyDown?: (event: KeyboardEvent<HTMLDivElement>) => void;
   onBackdrop?: (side: 'left' | 'right') => void;
@@ -85,7 +87,10 @@ export function MediaPreviewShell({
       closeRef.current();
     }
   }, [account]);
-  const layer = useOverlayLayer(active);
+  const { layer, scope } = useOverlayLayerScope(active, {
+    parentChain: parentScopeChain,
+    elementRef: root,
+  });
   useEffect(() => {
     const element = root.current;
     if (!active || !element || !onWheelAt) return;
@@ -104,7 +109,7 @@ export function MediaPreviewShell({
     element.addEventListener('wheel', wheel, { passive: false });
     return () => element.removeEventListener('wheel', wheel);
   }, [active, root, onWheelAt]);
-  useSurfaceEscape(root, onEscape, active, true, 100, undefined, true);
+  useSurfaceEscape(root, onEscape, active, true, 100, scope, true);
   useLayoutEffect(() => {
     if (!active) return;
     for (const snapshot of ownerDocument.querySelectorAll(
@@ -168,38 +173,40 @@ export function MediaPreviewShell({
       style={{ zIndex: layer, display: active ? undefined : 'none' }}
       onKeyDown={onKeyDown}
     >
-      {!standaloneWindow ? (
-        <header className="weq-preview-header">
-          <span className="weq-preview-title" title={title}>
-            {title}
-          </span>
-          <span className="weq-preview-count" aria-live="polite">
-            <span className="weq-number weq-number-inherit">{count}</span>
-          </span>
-          <button
-            type="button"
-            className="weq-lightbox-close"
-            aria-label="关闭预览"
-            title="关闭预览"
-            onClick={onClose}
-          >
-            <X size={22} />
-          </button>
-        </header>
-      ) : null}
-      <div
-        className="weq-preview-viewport"
-        onPointerDown={onMediaPointerDown}
-        style={{ touchAction: onMediaPointerDown ? 'none' : undefined }}
-        onMouseDown={(event) => {
-          if (event.target !== event.currentTarget) return;
-          const bounds = event.currentTarget.getBoundingClientRect();
-          onBackdrop?.(event.clientX < bounds.left + bounds.width / 2 ? 'left' : 'right');
-        }}
-      >
-        {children}
-      </div>
-      {footer && <footer className="weq-preview-footer">{footer}</footer>}
+      <OverlayLayerContext.Provider value={scope}>
+        {!standaloneWindow ? (
+          <header className="weq-preview-header">
+            <span className="weq-preview-title" title={title}>
+              {title}
+            </span>
+            <span className="weq-preview-count" aria-live="polite">
+              <span className="weq-number weq-number-inherit">{count}</span>
+            </span>
+            <button
+              type="button"
+              className="weq-lightbox-close"
+              aria-label="关闭预览"
+              title="关闭预览"
+              onClick={onClose}
+            >
+              <X size={22} />
+            </button>
+          </header>
+        ) : null}
+        <div
+          className="weq-preview-viewport"
+          onPointerDown={onMediaPointerDown}
+          style={{ touchAction: onMediaPointerDown ? 'none' : undefined }}
+          onMouseDown={(event) => {
+            if (event.target !== event.currentTarget) return;
+            const bounds = event.currentTarget.getBoundingClientRect();
+            onBackdrop?.(event.clientX < bounds.left + bounds.width / 2 ? 'left' : 'right');
+          }}
+        >
+          {children}
+        </div>
+        {footer && <footer className="weq-preview-footer">{footer}</footer>}
+      </OverlayLayerContext.Provider>
     </div>,
     ownerDocument.body,
   );

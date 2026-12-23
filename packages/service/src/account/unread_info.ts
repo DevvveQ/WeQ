@@ -1306,17 +1306,13 @@ export class UnreadInfoService {
         target = { kind: 'group', groupUin: Number(uid), sequence: Number(seq) };
       } else if (chatType === 1 && /^u_[A-Za-z0-9_-]+$/.test(uid)) {
         const sortNo = this.session.uidMap.sortNoByUid(uid);
-        const rows = await this.session.c2cMsgs.listBySeqsInPartition(
+        const rows = await this.session.c2cMsgs.readReportCandidates(
           sortNo === undefined ? { uid } : { sortNo },
-          [seq],
+          seq,
         );
         // 灰条可能与正文共用 NT 序号；发送方序号不参与已读上报。
         const candidates = rows.filter(
-          (row) =>
-            row.msgSeq === seq &&
-            row.msgType !== undefined &&
-            row.msgType > BigInt(MsgType.NULL) &&
-            row.msgType !== BigInt(MsgType.GRAY_TIP),
+          (row) => row.msgType > BigInt(MsgType.NULL) && row.msgType !== BigInt(MsgType.GRAY_TIP),
         );
         const row = candidates[0];
         if (

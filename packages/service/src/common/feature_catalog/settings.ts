@@ -18,6 +18,10 @@ function settingsPageFeatureId(page: SettingsPageId) {
 const pageDetails: Partial<
   Record<SettingsPageId, Pick<FeatureDefinition, 'summary' | 'docs' | 'tools'>>
 > = {
+  saving: {
+    summary: '设置导出和文件另存的默认保存方式与默认保存目录。',
+    docs: ['guide/settings.md', 'guide/export.md'],
+  },
   'database-management': {
     summary: '设置 QQ 数据库的监听与读取，查看体检和修复入口，浏览或导出数据库。',
     docs: ['guide/settings.md', 'guide/database-view.md'],

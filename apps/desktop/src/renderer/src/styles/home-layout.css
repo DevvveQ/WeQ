@@ -208,7 +208,7 @@ html[data-component-style='yunli'] .weq-home-tag {
   box-shadow: 0 3px 10px color-mix(in srgb, var(--weq-fg-primary) 3%, transparent);
   pointer-events: auto;
   cursor: grab;
-  touch-action: pan-y;
+  touch-action: none;
 }
 html[data-component-style='yunli'] .weq-home-tag:nth-child(even) {
   left: calc(50% + var(--tag-space));
@@ -220,7 +220,7 @@ html[data-component-style='yunli'] .weq-home-tag:active {
   color: var(--weq-home-ink);
   border-color: currentColor;
 }
-html[data-component-style='yunli'] .weq-home-tag:active {
+html[data-component-style='yunli'] .weq-home-tag.is-dragging {
   z-index: 1;
   cursor: grabbing;
 }
@@ -280,7 +280,7 @@ html[data-component-style='yunli'] .weq-chathome-verse-measure {
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  html[data-component-style='yunli'] .weq-home-tag:not(:active) {
+  html[data-component-style='yunli'] .weq-home-tag:not(.is-dragging) {
     transition:
       translate 260ms ease-out,
       color 120ms,

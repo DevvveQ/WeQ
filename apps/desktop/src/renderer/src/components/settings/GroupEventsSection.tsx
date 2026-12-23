@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { isDefaultModelSelection } from '@weq/agentlab/model-selection';
 import { BookImage, Image as ImageIcon, Palette, Settings2 } from 'lucide-react';
 import { COMIC_STYLES, COMIC_STYLE_IDS, type ComicStyleId } from '@weq/service/group-event-styles';
 import { trpc } from '../../trpc/client';
@@ -18,19 +19,11 @@ export function GroupEventsSection() {
     staleTime: 0,
     refetchOnMount: 'always',
   });
-  const imageProviders = trpc.bootstrap.listImageProviders.useQuery(undefined, {
-    enabled: active,
-    refetchOnWindowFocus: false,
-    staleTime: 0,
-    refetchOnMount: 'always',
-  });
   const save = trpc.settings.groupEvents.setConfig.useMutation();
   const utils = trpc.useUtils();
   const showError = useDialog((s) => s.showError);
   const [saving, setSaving] = useState(false);
   const s = status.data;
-  const imageProviderOptions = imageProviders.data ?? [];
-  const savedImageId = s?.imageProviderId ?? null;
   const disabled = !active || !s || Boolean(status.error) || status.isLoading || saving;
 
   async function patch(input: Parameters<typeof save.mutateAsync>[0]): Promise<void> {
@@ -90,30 +83,20 @@ export function GroupEventsSection() {
           label="生图模型"
           desc={
             s && !s.imageConfigured
-              ? savedImageId && imageProviderOptions.some((item) => item.id === savedImageId)
-                ? '当前所选生图模型配置不完整或不可用，请在「API 供应商」页检查；仅限制生成漫画，事件整理仍可使用。'
-                : '尚未选择可用的生图模型。请先在「API 供应商」页的「生图模型」卡片中添加，缺少生图模型时只限制生成漫画，事件整理仍可使用。'
+              ? !isDefaultModelSelection(s.imageProviderRef)
+                ? '当前所选生图模型配置不完整或不可用，请在「API 服务」页检查并确认已勾选「生图」能力；仅限制生成漫画，事件整理仍可使用。'
+                : '尚未选择可用的生图模型。请先在「API 服务」页添加模型并勾选「生图」能力，并设为默认生图模型或在此处单独选择；缺少生图模型时只限制生成漫画，事件整理仍可使用。'
               : '仅支持 OpenAI 兼容的图片生成接口（/images/generations）。只发送角色设定、画风和分镜。'
           }
           control={
-            <FormSelect
-              className="weq-set-input"
-              aria-label="群聊事件生图模型"
-              value={savedImageId ?? ''}
-              disabled={disabled || imageProviders.isLoading}
-              onChange={(event) => void patch({ imageProviderId: event.target.value || null })}
-            >
-              <option value="">未选择</option>
-              {savedImageId && !imageProviderOptions.some((item) => item.id === savedImageId) ? (
-                <option value={savedImageId}>已保存但不可用：{savedImageId}</option>
-              ) : null}
-              {imageProviderOptions.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.name}
-                  {item.model ? ` · ${item.model}` : ''}
-                </option>
-              ))}
-            </FormSelect>
+            <ApiModelSelect
+              label="群聊事件生图模型"
+              value={s?.imageProviderRef ?? null}
+              disabled={disabled}
+              capability="image"
+              allowDefault
+              onChange={(imageProviderRef) => void patch({ imageProviderRef })}
+            />
           }
         />
         <Row

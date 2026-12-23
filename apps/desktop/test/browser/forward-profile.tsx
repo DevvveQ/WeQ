@@ -75,9 +75,9 @@ function Fixture() {
     <ProfileNavigationContext.Provider
       value={(user, anchor, group) => setCard({ user, anchor, group })}
     >
-      <ShowMessageSeqContext.Provider value>
-        <ShowMessageDateContext.Provider value>
-          <ShowMessageTimeContext.Provider value>
+      <ShowMessageSeqContext.Provider value="always">
+        <ShowMessageDateContext.Provider value="always">
+          <ShowMessageTimeContext.Provider value="always">
             <ForwardWindowHost />
           </ShowMessageTimeContext.Provider>
         </ShowMessageDateContext.Provider>

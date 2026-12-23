@@ -4,10 +4,10 @@
 }
 .weq-mail-workspace {
   container-type: inline-size;
-  --mail-accent-ink: color-mix(in srgb, var(--weq-accent-effective) 40%, var(--weq-fg-primary));
-  --mail-hover: color-mix(in srgb, var(--weq-fg-primary) 5%, transparent);
-  --mail-selected: color-mix(in srgb, var(--weq-accent-effective) 11%, var(--weq-bg-surface));
-  --mail-surface: color-mix(in srgb, var(--weq-bg-surface) 94%, transparent);
+  --mail-accent-ink: var(--weq-accent-ink, var(--weq-fg-primary));
+  --mail-hover: rgba(0, 0, 0, 0.05);
+  --mail-selected: var(--weq-list-selected-background, rgba(0, 153, 255, 0.12));
+  --mail-surface: var(--weq-bg-surface);
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -19,9 +19,22 @@
   letter-spacing: 0;
 }
 html[data-theme='dark'] .weq-mail-workspace {
-  --mail-hover: color-mix(in srgb, var(--weq-fg-primary) 8%, transparent);
-  --mail-selected: color-mix(in srgb, var(--weq-accent-effective) 18%, var(--weq-bg-surface));
-  --mail-surface: color-mix(in srgb, var(--weq-bg-surface) 96%, transparent);
+  --mail-hover: rgba(255, 255, 255, 0.08);
+  --mail-selected: var(--weq-list-selected-background, rgba(86, 168, 247, 0.18));
+  --mail-surface: var(--weq-bg-surface);
+}
+@supports (color: color-mix(in srgb, red, red)) {
+  .weq-mail-workspace {
+    --mail-accent-ink: color-mix(in srgb, var(--weq-accent-effective) 40%, var(--weq-fg-primary));
+    --mail-hover: color-mix(in srgb, var(--weq-fg-primary) 5%, transparent);
+    --mail-selected: color-mix(in srgb, var(--weq-accent-effective) 11%, var(--weq-bg-surface));
+    --mail-surface: color-mix(in srgb, var(--weq-bg-surface) 94%, transparent);
+  }
+  html[data-theme='dark'] .weq-mail-workspace {
+    --mail-hover: color-mix(in srgb, var(--weq-fg-primary) 8%, transparent);
+    --mail-selected: color-mix(in srgb, var(--weq-accent-effective) 18%, var(--weq-bg-surface));
+    --mail-surface: color-mix(in srgb, var(--weq-bg-surface) 96%, transparent);
+  }
 }
 .weq-mail-workspace [hidden],
 .weq-mail-retained[hidden] {

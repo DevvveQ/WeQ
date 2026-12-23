@@ -1,6 +1,6 @@
 {
   "name": "@weq/network",
-  "version": "2.8.7",
+  "version": "2.8.8",
   "private": true,
   "type": "module",
   "exports": {
@@ -13,7 +13,7 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "node ../../scripts/run-vitest.mjs"
   },
   "dependencies": {
     "semver": "7.8.5",

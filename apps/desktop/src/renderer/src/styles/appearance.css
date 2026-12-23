@@ -76,8 +76,14 @@ html[data-theme]
   text-decoration-color: currentColor;
 }
 
-html[data-theme] :is(.weq-settings-nav-item.is-active, .weq-tools-child-menu > button:hover) {
+html[data-theme] .weq-settings-nav-item.is-active {
   color: var(--weq-accent-ink, var(--weq-fg-primary));
+}
+
+@media (hover: hover) {
+  html[data-theme] .weq-tools-child-menu > button:hover {
+    color: var(--weq-accent-ink, var(--weq-fg-primary));
+  }
 }
 
 html[data-theme] :is(.composer-send:not(:disabled), .message-action-button.primary),

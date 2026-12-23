@@ -109,12 +109,22 @@ export function createPageSnapshotStorage(source: () => SnapshotStorage) {
       pending.delete(key);
       pending.set(key, { value, onError });
       if (cancelFlush) return;
-      if (typeof window.requestIdleCallback === 'function') {
-        const id = window.requestIdleCallback(flush, { timeout: 500 });
-        cancelFlush = () => window.cancelIdleCallback(id);
+      const host = window;
+      const run = () => {
+        cancelFlush = undefined;
+        // 宿主窗口已销毁或被替换（如测试 teardown 后定时器晚到）时丢弃待写，避免补写错位或报错。
+        if (typeof window === 'undefined' || window !== host) {
+          pending.clear();
+          return;
+        }
+        flush();
+      };
+      if (typeof host.requestIdleCallback === 'function') {
+        const id = host.requestIdleCallback(run, { timeout: 500 });
+        cancelFlush = () => host.cancelIdleCallback(id);
       } else {
-        const timer = window.setTimeout(flush, 50);
-        cancelFlush = () => window.clearTimeout(timer);
+        const timer = host.setTimeout(run, 50);
+        cancelFlush = () => host.clearTimeout(timer);
       }
     },
     hasDrafts(scope: string): boolean {

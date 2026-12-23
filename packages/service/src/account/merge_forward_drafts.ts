@@ -113,7 +113,14 @@ function normalizeDecoration(raw: unknown): MergeForwardNode['decoration'] | und
   const fontId1Raw = asOptionalNumber(raw.fontId1Raw);
   const fontId2Raw = asOptionalNumber(raw.fontId2Raw);
   const fontSizeRaw = asOptionalNumber(raw.fontSizeRaw);
-  if (!bubbleId && !fontId && !widgetId && !fontSizeRaw && !messageFontSizeEffect({ fontId2Raw })) {
+  if (
+    !bubbleId &&
+    !fontId &&
+    !fontId1Raw &&
+    !widgetId &&
+    !fontSizeRaw &&
+    !messageFontSizeEffect({ fontId2Raw })
+  ) {
     return undefined;
   }
   return {

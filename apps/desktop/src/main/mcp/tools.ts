@@ -37,6 +37,7 @@ import { createPinyinMatcher } from '@weq/codec/pinyin-search';
 import { dressKind } from '@weqbot/protocol';
 import { getAppContext, type AccountServices } from '../context/app_context';
 import { fullModeAllowed } from '../context/full_mode';
+import { runVoiceTranscription } from '../voice_transcribe';
 import { assertAccountToolScope, toolExecutionOptions } from './account_scope';
 import { mailAttachmentForTool, mailDetailForTool, mailSummaryForTool } from './mail_tools';
 import { chatVideoForTool } from './chat_video_download';
@@ -5426,13 +5427,11 @@ export const AI_TOOLS: AiTool[] = [
   tool({
     name: 'transcribe_voice_message',
     description:
-      '把某条消息里的本地语音（ptt）交给 WeQ 已下载的语音转写模型即时转成文字。' +
-      '除了文字，SenseVoice 还会给出说话人的语气情绪 emotion（如 开心/难过/生气）和识别到的非语音声音事件 events' +
-      '（如 笑声/掌声/背景音）——它们是模型自带的多任务输出，回答“对方说话什么语气”这类问题时很有用。' +
-      '只读本机已缓存的语音文件、不联网拉取，结果**不会写回数据库**（要写回 QQ 供导出复用属于改库副作用，不在本工具范围）。' +
-      '如果该语音之前已经转写（get_message_details 的 media[].transcript 非空），直接读即可，无需再调本工具。' +
+      '把某条消息里的语音（ptt）转成文字，结果**不会写回数据库**。' +
+      '默认 engine=auto：优先复用消息内已有转写（refresh=true 时跳过），再按 WeQ 设置顺序在 QQ 官方在线转写（需 QQ 在线且已连接同步代理或免提权抓包）与本地模型（缓存缺失时自动按 rkey/OIDB 补拉语音）间回退；也可用 engine=online/local 指定通道。' +
+      '走本地 SenseVoice 时还会给出说话人的语气情绪 emotion 和非语音声音事件 events。' +
       '定位消息用 msgId：get_messages 开 includeIds 或 list_recalled_messages 会返回。' +
-      '当消息里有多个语音时可传 fileName 指定；不传则尝试全部。模型未下载/未配置时返回明确错误。',
+      '当消息里有多个语音时可传 fileName 指定；不传则尝试全部。',
     input: z.object({
       kind: z.enum(['c2c', 'group']).describe('会话类型（数据线设备 uid 也按 c2c）'),
       conv: z.string().min(1).describe('私聊为对方 uid，群聊为群号'),
@@ -5441,10 +5440,19 @@ export const AI_TOOLS: AiTool[] = [
         .string()
         .optional()
         .describe('可选：只转写该文件名的 ptt（同一消息带多个语音时用）'),
+      engine: z
+        .enum(['auto', 'online', 'local'])
+        .default('auto')
+        .describe('auto=优先已有转写并按 WeQ 设置顺序回退；online / local=只走指定通道'),
+      refresh: z
+        .boolean()
+        .optional()
+        .describe('为 true 时忽略消息内已有转写，重新执行转写（默认 false）'),
     }),
-    run: async ({ kind, conv, msgId, fileName }) => {
+    run: async ({ kind, conv, msgId, fileName, engine, refresh }) => {
       const ctx = toolContext();
       const { account, check } = accountReadScope();
+      const { signal } = toolExecutionOptions();
       const id = safeBigint(msgId);
       if (id === null) throw new Error(`msgId 无效：${msgId}（应为数字字符串）`);
       const resolvedConv = await resolveConv(account, kind, conv);
@@ -5477,37 +5485,59 @@ export const AI_TOOLS: AiTool[] = [
         };
       }
 
+      const sendTimeMs = Number(row.sendTime) * 1000;
       const results: Array<Record<string, unknown>> = [];
       for (const ptt of ptts) {
         const name = String(ptt.data.fileName ?? '');
+        const token = String(ptt.data.fileToken ?? '');
+        const stored = ptt.data.pttTranscript?.trim();
         const entry: Record<string, unknown> = {
           fileName: name || undefined,
           durationSec: Number(ptt.data.pttDuration ?? 0) || undefined,
         };
-        const hit = name
-          ? await account.fileSearch.findFile(Number(row.sendTime), name, 'ptt')
-          : { source: null, thumb: null };
-        check();
-        if (!hit.source) {
-          entry.ok = false;
-          entry.error = '本机没有该语音的缓存文件（可能是旧消息被清理，或从未下载到本地）。';
+        if (engine === 'auto' && !refresh && stored !== undefined) {
+          entry.ok = true;
+          entry.transcript = stored;
+          entry.source = 'stored';
+          entry.engine = '已有转写（消息内记录）';
+          entry.cached = true;
           results.push(entry);
           continue;
         }
-        const res = await ctx.transcribeSilk(hit.source);
+        const res = await runVoiceTranscription({
+          ctx,
+          services: account,
+          t: sendTimeMs,
+          name,
+          token,
+          msgId: id,
+          msgIdStr: msgId,
+          conv: kind === 'group' ? resolvedConv : '',
+          ...(kind === 'c2c' ? { peerUid: resolvedConv } : {}),
+          engine,
+          allowCaptureElevation: false,
+          loadOnlineMessage: async () => row,
+          transcribeLocalFile: (silkPath) => ctx.transcribeSilk(silkPath),
+          checkSource: check,
+          signal,
+        });
         check();
-        if (res.ok && res.text) {
+        if (res.success && res.text) {
+          const source = res.source === 'qq' ? 'online' : 'local';
           entry.ok = true;
           entry.transcript = res.text;
+          entry.source = source;
+          entry.offline = source === 'local';
+          entry.engine = source === 'online' ? 'QQ 官方在线转写' : '本地离线模型';
           // Emotion / sound events come free with SenseVoice — surface them as
           // structured fields so the model can reason about tone, not just words.
           if (res.emotion) entry.emotion = res.emotion.label;
           if (res.events?.length) entry.events = res.events.map((e) => e.label);
         } else {
           entry.ok = false;
-          entry.error = res.error ?? '语音转写失败';
+          entry.error = res.error ?? '语音转写未返回有效文字';
           entry.hint =
-            '模型未下载时请先在 WeQ「设置 → 应用 → 增强包」下载「本地语音转写」模型；结果不会写回数据库。';
+            '可切换 engine=online/local；本地模型未下载时请先在 WeQ「设置 → 应用 → 增强包」下载「本地语音转写」，在线转写需 QQ 在线且已连接同步代理或具备免提权抓包权限。';
         }
         results.push(entry);
       }
@@ -5522,8 +5552,8 @@ export const AI_TOOLS: AiTool[] = [
         count: results.length,
         results,
         hint: allOk
-          ? '转写结果仅本工具返回；如需把文字写回语音消息（QQ 也会显示），请在内置助手里使用带写库能力的入口。'
-          : '部分语音转写失败，多为模型未就绪或本地音频缺失。',
+          ? '转写结果仅本次返回，未写回 QQ 聊天数据库；如需写回供导出复用，请在 WeQ 界面中转写。'
+          : '部分语音转写失败，请检查各条 error（可参考本地模型状态、语音在线补拉与 QQ 在线转写就绪条件）。',
       };
     },
   }),
@@ -5760,12 +5790,9 @@ export const AI_TOOLS: AiTool[] = [
         } else if (pic.type === 'pic') {
           const isEmoji = Number(pic.data.subType) === 1;
           picMd5 = String(pic.data.md5 ?? '');
+          const sendTimeMs = Number(row.sendTime) * 1000;
           const hit = fileName
-            ? await svc.fileSearch.findFile(
-                Number(row.sendTime),
-                fileName,
-                isEmoji ? 'emoji' : 'pic',
-              )
+            ? await svc.fileSearch.findFile(sendTimeMs, fileName, isEmoji ? 'emoji' : 'pic')
             : { source: null, thumb: null };
           localPath = hit.source ?? hit.thumb ?? null;
           localVariant = hit.source ? 'original' : hit.thumb ? 'thumb' : 'unknown';
@@ -5777,7 +5804,7 @@ export const AI_TOOLS: AiTool[] = [
           };
           downloadQuery = new URLSearchParams({
             name: fileName,
-            t: String(Number(row.sendTime)),
+            t: String(sendTimeMs),
             token: online.fileToken,
             md5: picMd5,
             orig: String(pic.data.originalUrl ?? ''),

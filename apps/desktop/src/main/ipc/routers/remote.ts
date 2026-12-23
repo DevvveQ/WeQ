@@ -1,4 +1,3 @@
-import { TRPCError } from '@trpc/server';
 import { observable } from '@trpc/server/observable';
 import { z } from 'zod/v3';
 import { getHost } from '@weq/service';
@@ -19,12 +18,7 @@ import {
   setDesktopWebEnabled,
 } from '../../desktop_services/host';
 
-// Web 服务的 ctx.authorize 不能变成本机管理权限；网络端只挂专用最小 HTTP API。
-const local = procedure.use(({ ctx, next }) => {
-  if (ctx.authorize)
-    throw new TRPCError({ code: 'FORBIDDEN', message: '仅允许桌面端管理远程连接。' });
-  return next();
-});
+// 权限与防失联拦截统一在 shared/remote_capabilities.ts 与 trpc.ts 中间件执行。
 
 const dismissedPairingBanners = new Set<string>();
 const pairingBannerListeners = new Set<(ids: string[]) => void>();
@@ -36,18 +30,18 @@ function savedRemoteAccounts() {
 }
 
 export const remoteRouter = router({
-  webStatus: local.query(() => desktopWebStatus()),
-  setWebEnabled: local
+  webStatus: procedure.query(() => desktopWebStatus()),
+  setWebEnabled: procedure
     .input(z.object({ enabled: z.boolean() }))
     .mutation(({ input }) => setDesktopWebEnabled(input.enabled)),
-  setWebAutoStart: local
+  setWebAutoStart: procedure
     .input(z.object({ enabled: z.boolean() }))
     .mutation(({ input }) => setDesktopWebAutoStart(input.enabled)),
-  webToken: local.mutation(() => desktopWebToken()),
-  status: local.query(() =>
+  webToken: procedure.mutation(() => desktopWebToken()),
+  status: procedure.query(() =>
     desktopServiceCommand('remote.status', undefined, () => remoteRuntime.status()),
   ),
-  pairingBannersChanged: local.subscription(() =>
+  pairingBannersChanged: procedure.subscription(() =>
     observable<string[]>((emit) => {
       const receive = (ids: string[]) => emit.next(ids);
       pairingBannerListeners.add(receive);
@@ -55,7 +49,7 @@ export const remoteRouter = router({
       return () => pairingBannerListeners.delete(receive);
     }),
   ),
-  dismissPairingBanner: local.input(z.string().uuid()).mutation(({ input }) => {
+  dismissPairingBanner: procedure.input(z.string().uuid()).mutation(({ input }) => {
     if (dismissedPairingBanners.has(input)) return;
     dismissedPairingBanners.add(input);
     if (dismissedPairingBanners.size > 256)
@@ -63,7 +57,7 @@ export const remoteRouter = router({
     const ids = [...dismissedPairingBanners];
     for (const receive of pairingBannerListeners) receive(ids);
   }),
-  setEnabled: local.input(z.object({ enabled: z.boolean() })).mutation(({ input }) =>
+  setEnabled: procedure.input(z.object({ enabled: z.boolean() })).mutation(({ input }) =>
     desktopServiceCommand(
       'remote.enabled',
       {
@@ -77,24 +71,24 @@ export const remoteRouter = router({
       },
     ),
   ),
-  setMode: local
+  setMode: procedure
     .input(z.object({ mode: remoteConnectionMode }))
     .mutation(({ input }) =>
       desktopServiceCommand('remote.mode', input.mode, () => remoteRuntime.setMode(input.mode)),
     ),
-  setTailscaleEnabled: local.input(z.object({ enabled: z.boolean() })).mutation(({ input }) =>
+  setTailscaleEnabled: procedure.input(z.object({ enabled: z.boolean() })).mutation(({ input }) =>
     desktopServiceCommand('remote.tailscale', input.enabled, async () => {
       await remoteRuntime.setTailscaleEnabled(input.enabled);
       return remoteRuntime.status();
     }),
   ),
-  changeNetwork: local.mutation(() =>
+  changeNetwork: procedure.mutation(() =>
     desktopServiceCommand('remote.changeNetwork', undefined, () => remoteRuntime.changeNetwork()),
   ),
-  refreshNetwork: local.mutation(() =>
+  refreshNetwork: procedure.mutation(() =>
     desktopServiceCommand('remote.refreshNetwork', undefined, () => remoteRuntime.refreshNetwork()),
   ),
-  openLogin: local.mutation(async () => {
+  openLogin: procedure.mutation(async () => {
     const status = await desktopServiceCommand('remote.status', undefined, () =>
       remoteRuntime.status(),
     );
@@ -103,37 +97,37 @@ export const remoteRouter = router({
       throw new Error('尚未获取到登录链接：电脑暂时无法访问 Tailscale 控制面，请稍后重试。');
     await getHost().openExternal(url);
   }),
-  invite: local
+  invite: procedure
     .input(remoteInviteInput)
     .mutation(({ input }) =>
       desktopServiceCommand('remote.invite', input, () => remoteRuntime.invite(input)),
     ),
-  decide: local
+  decide: procedure
     .input(remotePairingDecisionInput)
     .mutation(({ input }) =>
       desktopServiceCommand('remote.decide', input, () =>
         remoteRuntime.pairing.decide(input.id, input.approve, input.configIds),
       ),
     ),
-  revoke: local
+  revoke: procedure
     .input(z.object({ id: z.string().uuid() }))
     .mutation(({ input }) =>
       desktopServiceCommand('remote.revoke', input.id, () =>
         remoteRuntime.pairing.revoke(input.id),
       ),
     ),
-  decideAccountAccess: local.input(remoteAccountAccessDecisionInput).mutation(({ input }) =>
+  decideAccountAccess: procedure.input(remoteAccountAccessDecisionInput).mutation(({ input }) =>
     desktopServiceCommand('remote.decideAccountAccess', input, () => {
       throw new Error('账号访问申请已失效。');
     }),
   ),
-  accounts: local.query(() => savedRemoteAccounts()),
-  pairingAccounts: local.query(async () => {
+  accounts: procedure.query(() => savedRemoteAccounts()),
+  pairingAccounts: procedure.query(async () => {
     const accounts = await savedRemoteAccounts();
     const currentConfigId = getAppContext().services?.accountConfig.getConfigId() ?? null;
     return { accounts, currentConfigId };
   }),
-  setAccountConfigIds: local
+  setAccountConfigIds: procedure
     .input(z.object({ id: z.string().uuid(), configIds: z.array(z.string()).max(256) }))
     .mutation(({ input }) =>
       desktopServiceCommand('remote.accountConfigIds', input, () =>

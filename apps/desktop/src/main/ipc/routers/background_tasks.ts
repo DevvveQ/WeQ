@@ -5,6 +5,7 @@ import { procedure, router } from '../trpc';
 import { hideAnalysisReportTask, restoreAnalysisReportTasks } from './analysis_reports';
 import { getAppContext } from '../../context/app_context';
 import { removeCalendarTask, restoreCalendarTasks } from './conversation_calendar';
+import { restoreHistoryTask } from '../../person_history_tasks';
 import { getUpdateActions } from '../../update/state';
 import { watchTaskPage } from '../../task_page';
 import { forgetEnhancementTask } from '../../enhancements/tasks';
@@ -30,6 +31,7 @@ export const backgroundTasksRouter = router({
     if (input?.configId) {
       restoreRecordedTasks(input, {
         retryClone: retryRecordedClone,
+        restoreHistory: restoreHistoryTask,
         retryContacts: retryGroupMemberOrderTask,
         retryShare: retryQzoneShare,
         retryCleanup: retryResourceCleanup,
@@ -88,13 +90,14 @@ export const backgroundTasksRouter = router({
     const task = backgroundTasks.snapshot().find((task) => task.id === input.id);
     if (!task || !backgroundTaskVisible(task, input.scope)) throw new Error('任务已失效');
     if (ctx.authorize && input.action === 'open') throw new Error('请在桌面端定位本机文件');
-    if (ctx.authorize && task.kind === 'update') throw new Error('仅允许桌面端管理应用更新。');
+    if (ctx.authorize && task.kind === 'update' && input.action === 'install')
+      throw new Error('仅允许桌面端安装应用更新。');
     await backgroundTasks.act(input.id, input.action);
     return true;
   }),
 });
 
-export async function removeHostBackgroundTask(task: BackgroundTask, web: boolean) {
+export async function removeHostBackgroundTask(task: BackgroundTask, _web: boolean) {
   if (task.kind === 'contacts') {
     const services = getAppContext().services;
     const account = services?.accountConfig.getRecord();
@@ -104,7 +107,7 @@ export async function removeHostBackgroundTask(task: BackgroundTask, web: boolea
   }
   if (task.kind === 'calendar' && !removeCalendarTask(task)) return false;
   if (task.kind === 'update') {
-    if (web || getUpdateActions().forgetDownloadTask?.(task.id) === false) return false;
+    if (getUpdateActions().forgetDownloadTask?.(task.id) === false) return false;
   }
   if (task.kind === 'model' && task.destination === 'enhancement-packs') {
     const packs = getAppContext().bootstrap?.enhancements?.packs;

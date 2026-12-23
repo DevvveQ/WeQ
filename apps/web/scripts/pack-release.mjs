@@ -19,6 +19,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { currentTarget, LABELS, nativeRel } from './platform.mjs';
 import { validateRuntimeMetadata, readRuntimeSource } from './runtime-deps.mjs';
+import { verifyHost, webHostName } from '../../../scripts/host-proof.mjs';
 import { versionInput } from '../../../scripts/version-input.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -35,6 +36,10 @@ const label = LABELS[target];
 
 for (const entry of [
   'server.mjs',
+  'server-main.mjs',
+  'web-entry.cjs',
+  webHostName,
+  'weq-web.sig',
   'attachWorker.mjs',
   'imageWorker.mjs',
   'coverWorker.mjs',
@@ -45,6 +50,7 @@ for (const entry of [
   'check-node.cjs',
   'public',
   'native',
+  'native/pinned.json',
   'resources',
   'node_modules',
   'package.json',
@@ -55,6 +61,7 @@ for (const entry of [
   console.error(`dist/${entry} missing — run \`pnpm build && pnpm deps\` first`);
   process.exit(1);
 }
+verifyHost(dist, 'web');
 const metadata = validateRuntimeMetadata(dist, readRuntimeSource(resolve(appRoot, '../..')));
 if (metadata.target !== target) throw new Error('Web 运行依赖平台与打包平台不一致');
 if (JSON.parse(readFileSync(join(dist, 'package.json'), 'utf8')).version !== version)

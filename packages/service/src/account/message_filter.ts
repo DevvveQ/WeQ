@@ -147,7 +147,12 @@ function hasLink(element: ClassifiedElement): boolean {
   if (!news) return false;
   return [news.jumpUrl, news.qqdocurl, news.url].some((value) => {
     if (typeof value !== 'string' || !/^https?:\/\//i.test(value.trim())) return false;
-    return URL.canParse(value);
+    try {
+      new URL(value);
+      return true;
+    } catch {
+      return false;
+    }
   });
 }
 

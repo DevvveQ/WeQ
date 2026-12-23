@@ -68,7 +68,10 @@ try {
       if (fixture === 'contact-card') {
         await page.evaluate(() => {
           const qa = window.contactCardQa;
-          qa.configure({ ...qa.settings, visible: { ...qa.settings.visible, photos: true } });
+          qa.configure({
+            ...qa.settings,
+            visible: { ...qa.settings.visible, photos: true, senderNameHistory: true },
+          });
         });
         await card.locator('.weq-profile-photo').last().waitFor({ state: 'attached' });
       }
@@ -173,6 +176,52 @@ try {
             await page.screenshot({ path: resolve(output, `${fixture}-${width}-${theme}.png`) });
         }
       }
+      if (fixture === 'contact-card') {
+        const history = card.getByRole('button', { name: '历史称呼', exact: true });
+        for (const reducedMotion of ['no-preference', 'reduce']) {
+          await page.emulateMedia({ reducedMotion });
+          await page.mouse.move(0, 0);
+          const body = card.locator('.weq-contact-card-body');
+          const animated = await body.evaluate(async (node) => {
+            node.scrollTop = 0;
+            const field = document.createElement('div');
+            field.className = 'weq-profile-data-row';
+            field.textContent = '新增字段';
+            node.firstElementChild.prepend(field);
+            await Promise.resolve();
+            const runs = field.getAnimations().length > 0;
+            await Promise.all(field.getAnimations().map((animation) => animation.finished));
+            field.remove();
+            return runs;
+          });
+          assert.equal(animated, reducedMotion === 'no-preference');
+          await page.waitForTimeout(240);
+          await checkWheel(page, body);
+          const middle = body.locator('.weq-profile-data-row').nth(5);
+          await middle.evaluate((row) => row.scrollIntoView({ block: 'center' }));
+          await checkPosition(middle, '.weq-contact-card-body');
+          await history.evaluate((button) => {
+            const body = button.closest('.weq-contact-card-body');
+            body.scrollTop = body.scrollHeight;
+          });
+          await page.mouse.move(0, 0);
+          await checkPosition(history, '.weq-contact-card-body');
+          await history.hover();
+          await page.mouse.down();
+          await checkPosition(history, '.weq-contact-card-body');
+          await page.mouse.up();
+          await page.getByRole('tab', { name: '历史称呼', exact: true }).waitFor();
+          await page.keyboard.press('Escape');
+          await card.waitFor();
+        }
+        await page.setViewportSize({ width: 1280, height: 600 });
+        await page.goto(
+          `http://127.0.0.1:${server.httpServer.address().port}/test/browser/contact-card.html?person-history`,
+        );
+        const entry = page.getByRole('button', { name: '历史称呼', exact: true });
+        await entry.hover();
+        await checkPosition(entry, '.weq-profile-workspace-body');
+      }
       assert.deepEqual(errors, []);
     } finally {
       await page.close();
@@ -182,4 +231,70 @@ try {
   console.log(JSON.stringify({ passed: true, results }));
 } finally {
   await browser?.close();
+}
+
+async function checkPosition(locator, selector) {
+  const drift = await locator.evaluate(async (target, selector) => {
+    const body = target.closest(selector);
+    const top = () => target.getBoundingClientRect().top;
+    const start = top();
+    const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+    const field = document.createElement('div');
+    field.className = 'weq-profile-data-row';
+    const content = body.querySelector(':scope > :not([hidden])');
+    content.prepend(field);
+    let worst = 0;
+    for (const size of [96, 200, 48, 0]) {
+      if (size) field.style.height = `${size}px`;
+      else field.remove();
+      const end = performance.now() + 240;
+      do {
+        await frame();
+        worst = Math.max(worst, Math.abs(top() - start));
+      } while (performance.now() < end);
+    }
+    return worst;
+  }, selector);
+  assert.ok(drift <= 1, `分批补全或收起资料时，目标移动了 ${drift}px`);
+}
+
+async function checkWheel(page, body) {
+  const bounds = await body.boundingBox();
+  await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+  await body.evaluate((node) => {
+    node.scrollTop = Math.round((node.scrollHeight - node.clientHeight) / 2);
+  });
+  for (const step of [16, 16, 16, -16, -16]) {
+    const start = await body.evaluate((node) => node.scrollTop);
+    await page.mouse.wheel(0, step);
+    const drift = await body.evaluate(
+      async (node, { start, step }) => {
+        const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+        for (let i = 0; node.scrollTop === start && i < 30; i++) await frame();
+        if (node.scrollTop !== start + step) throw new Error('未收到完整滚轮输入');
+        const box = node.getBoundingClientRect();
+        const visible = [...node.querySelectorAll('.weq-profile-data-row')].filter((row) => {
+          const rect = row.getBoundingClientRect();
+          return rect.height && rect.top >= box.top && rect.bottom <= box.bottom;
+        });
+        if (visible.length < 3) throw new Error(`可见行不足：${visible.length}`);
+        const target = step > 0 ? visible.at(-1) : visible[0];
+        const top = target.getBoundingClientRect().top;
+        const field = document.createElement('div');
+        field.className = 'weq-profile-data-row';
+        field.textContent = '新到的资料';
+        visible[Math.floor(visible.length / 2)].before(field);
+        let worst = 0;
+        for (let i = 0; i < 4; i++) {
+          await frame();
+          worst = Math.max(worst, Math.abs(target.getBoundingClientRect().top - top));
+        }
+        field.remove();
+        await frame();
+        return Math.max(worst, Math.abs(target.getBoundingClientRect().top - top));
+      },
+      { start, step },
+    );
+    assert.ok(drift <= 1, `滚动 ${step}px 途中补全或收起可见字段时，前方的行偏移了 ${drift}px`);
+  }
 }

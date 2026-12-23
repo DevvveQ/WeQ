@@ -1,4 +1,5 @@
 import { AnimatedDetails } from '../AnimatedDetails';
+import { AutoPageSentinel } from '../AutoPageSentinel';
 import { NumericText } from '../NumericText';
 import { QQLevel } from '../QQLevel';
 import { EmptyState } from '../EmptyState';
@@ -224,15 +225,12 @@ function ItemList({ items }: { items: HistoryItem[] }) {
           </li>
         ))}
       </ul>
-      {items.length > limit ? (
-        <button
-          type="button"
-          className="weq-profile-section-action"
-          onClick={() => setLimit((v) => v + 20)}
-        >
-          继续显示（<span className="weq-number weq-number-inherit">{items.length - limit}</span>）
-        </button>
-      ) : null}
+      <AutoPageSentinel
+        hasMore={items.length > limit}
+        loading={false}
+        onLoad={() => setLimit((v) => v + 20)}
+        resetKey={`${items.length}:${limit}`}
+      />
     </>
   );
 }

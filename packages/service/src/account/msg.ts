@@ -28,6 +28,8 @@ import {
 import type {
   C2cMsg,
   CalendarSenderFilter,
+  PersonHistoryRequest,
+  PersonHistoryRecentRequest,
   GroupMsg,
   BrowseCursor,
   HistoryCursor,
@@ -291,6 +293,30 @@ export class MsgService {
 
   recordedC2cSenderNames(conv: string, ids: readonly string[]) {
     return this.session.c2cMsgs.recordedSenderNames(conv, ids);
+  }
+
+  async personHistoryRecent(request: PersonHistoryRecentRequest) {
+    if (request.kind === 'group') return this.session.groupMsgs.personHistoryRecent(request);
+    const part = request.self ? undefined : await this.c2cPagePartition(request.uid);
+    return this.session.c2cMsgs.personHistoryRecent(
+      request,
+      part && 'sortNo' in part ? part.sortNo : undefined,
+    );
+  }
+
+  personHistoryPage(request: PersonHistoryRequest) {
+    const db = request.kind === 'group' ? this.session.groupMsgs : this.session.c2cMsgs;
+    return db.personHistoryPage(request);
+  }
+
+  async contactDeviceSamples(uid: string, groupCode?: string) {
+    const part = await this.c2cPagePartition(uid);
+    const privateRows =
+      'sortNo' in part ? await this.session.c2cMsgs.contactDeviceSamples(part.sortNo, uid) : [];
+    const groupRows = groupCode
+      ? await this.session.groupMsgs.contactDeviceSamples(groupCode, uid)
+      : [];
+    return { privateRows, groupRows };
   }
 
   async groupSenderNames(
@@ -1146,12 +1172,14 @@ export class MsgService {
         (el): el is Extract<Element, { kind: 'ptt' }> =>
           el.kind === 'ptt' && (!fileName || el.fileName === fileName),
       );
-      if (!ptt || ptt.pttTranscript === text || (options.ifEmpty && ptt.pttTranscript))
+      if (
+        !ptt ||
+        ptt.pttTranscript === text ||
+        (options.ifEmpty && ptt.pttTranscript !== undefined)
+      )
         return false;
       ptt.pttTranscript = text;
-      // QQ 写转录结果时同时置这两个 flag（参考行 c2c 7669105866341663773，全库
-      // 观测到 45924 恒 1 / 45926 恒 2）。它们是 QQ 判断「这条已经转过文字了」的
-      // 依据 —— 只写 45923 的话 QQ 本体不认，还会再转一次。
+      // 沿用 QQ 的转写标记。自动识别须保留已有结果，包括明确写入的空字符串。
       ptt.pttFlag45924 = 1;
       ptt.pttFlag45926 = 2;
       if (options.current && !options.current()) return false;
@@ -1371,6 +1399,10 @@ export class MsgService {
     return this.deleted?.listIds(kind, conv) ?? [];
   }
 
+  hiddenNativeMessageIds() {
+    return this.deleted?.listHiddenNativeIds() ?? [];
+  }
+
   getHiddenDeletedMsgIds(kind: 'c2c' | 'group', conv: string): string[] {
     return this.deleted?.listHiddenIds(kind, conv) ?? [];
   }
@@ -1490,6 +1522,12 @@ export class MsgService {
       sendTime,
       senderUid,
     );
+  }
+
+  readReplySourcePointer(kind: 'c2c' | 'group', conv: string, replyMsgId: bigint) {
+    return kind === 'group'
+      ? this.session.groupMsgs.readReplySourcePointer(conv, replyMsgId)
+      : this.c2cDbFor(conv).readReplySourcePointer(this.c2cPartition(conv), replyMsgId);
   }
 
   /** Resolve a reply to a local row, never to its embedded quote snapshot. */

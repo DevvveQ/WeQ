@@ -29,6 +29,7 @@ import type {
 import {
   decodeElement,
   decodeMsgDressWire,
+  inferOfflineClientClusterFromBlob,
   withFlashPhotoFlag,
   type MsgCacheRecord,
   type SetEmojiItem,
@@ -151,6 +152,15 @@ export interface GroupMemberWire {
   titleDisplay: number | null;
   customTitle: string;
   memberLevel: number;
+  honorIds?: number[];
+  privilege?: number;
+  specialConcerned?: number;
+  specialShield?: number;
+  globalGroupLevel?: number;
+  globalGroupPoint?: number;
+  specialTitleExpireTime?: number;
+  autoRemark?: string;
+  memberRealLevel?: number;
 }
 
 export interface BuddyWire {
@@ -287,7 +297,14 @@ export interface ChatMsgWire {
   cachedBubbles?: import('@weq/service').MessageBubbleSkin[];
   localSent?: boolean;
   sentFromWeq?: true;
+  /** 当前正文来自 QQ 代理实时推送。 */
   livePush?: true;
+  /** 实时推送捕获的发送端标识（来自消息来源索引）。 */
+  deviceSource?: import('../../shared/message_device_source').MessageDeviceSourceWire;
+  /** 本地 `40801` 参考端簇推断（无实时记录时供主聊天流与菜单兜底，底层与构建表推断分开）。 */
+  offlineDeviceCluster?: import('@weq/codec').OfflineClientClusterKind;
+  /** 本地消息列 `40013` 发送来源（`1` 为写入当前数据库的本机 QQ 客户端）。 */
+  sendType?: string;
   sourceFormat?: 'native' | 'protocol';
   source?: 'roaming';
   ntSeqVerified?: boolean;
@@ -459,6 +476,8 @@ export function c2cMsgToWire(m: RenderC2cMsg): ChatMsgWire {
     deletedKind: m.deletedKind,
     recall: m.recall,
     decoration: m.decoration,
+    ...(m.offlineDeviceCluster ? { offlineDeviceCluster: m.offlineDeviceCluster } : {}),
+    ...(m.sendType !== undefined ? { sendType: m.sendType.toString() } : {}),
   };
 }
 
@@ -480,6 +499,8 @@ export function groupMsgToWire(m: RenderGroupMsg): ChatMsgWire {
     deletedKind: m.deletedKind,
     recall: m.recall,
     decoration: m.decoration,
+    ...(m.offlineDeviceCluster ? { offlineDeviceCluster: m.offlineDeviceCluster } : {}),
+    ...(m.sendType !== undefined ? { sendType: m.sendType.toString() } : {}),
   };
 }
 
@@ -817,6 +838,17 @@ export function groupMemberToWire(m: GroupMember): GroupMemberWire {
     titleDisplay: m.titleDisplay,
     customTitle: m.customTitle,
     memberLevel: m.memberLevel,
+    ...(m.honorIds && m.honorIds.length > 0 ? { honorIds: m.honorIds } : {}),
+    ...(m.privilege !== undefined ? { privilege: m.privilege } : {}),
+    ...(m.specialConcerned !== undefined ? { specialConcerned: m.specialConcerned } : {}),
+    ...(m.specialShield !== undefined ? { specialShield: m.specialShield } : {}),
+    ...(m.globalGroupLevel !== undefined ? { globalGroupLevel: m.globalGroupLevel } : {}),
+    ...(m.globalGroupPoint !== undefined ? { globalGroupPoint: m.globalGroupPoint } : {}),
+    ...(m.specialTitleExpireTime !== undefined
+      ? { specialTitleExpireTime: m.specialTitleExpireTime }
+      : {}),
+    ...(m.autoRemark ? { autoRemark: m.autoRemark } : {}),
+    ...(m.memberRealLevel !== undefined ? { memberRealLevel: m.memberRealLevel } : {}),
   };
 }
 
@@ -970,14 +1002,20 @@ export function onlineStatusToWire(status: FormattedOnlineStatus): OnlineStatusW
  * everything else (msgId, senderUin, sendTime, sendNick, senderInfo, …) is
  * passed through {@link sanitize} so bigints / bytes survive IPC.
  */
-export function forwardRecordToWire(record: MsgCacheRecord): unknown {
+export function forwardRecordToWire(
+  record: MsgCacheRecord,
+  fallbackScope: 'c2c' | 'group' = 'c2c',
+): unknown {
+  const scope = record.chatType === 2 ? 'group' : record.chatType === 1 ? 'c2c' : fallbackScope;
   const elements = Array.isArray(record.elements)
     ? toRenderElements(
         withFlashPhotoFlag(record.elements, record.msgType, record.msgSubType).map(decodeElement),
       )
     : [];
   const subMsgs = Array.isArray((record as { subMsgs?: unknown }).subMsgs)
-    ? (record as { subMsgs: MsgCacheRecord[] }).subMsgs.map(forwardRecordToWire)
+    ? (record as { subMsgs: MsgCacheRecord[] }).subMsgs.map((child) =>
+        forwardRecordToWire(child, scope),
+      )
     : [];
 
   // Sanitize the carrier fields (msgId/senderUin/sendTime + sender avatar block
@@ -995,13 +1033,34 @@ export function forwardRecordToWire(record: MsgCacheRecord): unknown {
   const carrier = sanitize(rest) as Record<string, unknown>;
   if (record.senderUin !== undefined) carrier.senderUin = String(record.senderUin);
   if (record.flag40005) carrier.clientSeq = String(record.flag40005);
+  if (typeof record.msgSubType === 'number') carrier.msgSubType = record.msgSubType;
+  if (record.sendType !== undefined) carrier.sendType = record.sendType.toString();
   const decoration = proto40801 instanceof Uint8Array ? decodeMsgDressWire(proto40801) : null;
+  const clusterHint =
+    proto40801 instanceof Uint8Array
+      ? inferOfflineClientClusterFromBlob(
+          scope,
+          proto40801,
+          record.msgType ?? null,
+          record.msgSubType ?? null,
+          record.sendType ?? null,
+          undefined,
+          {
+            seq: record.msgSeq,
+            clientSeq: record.flag40005,
+            text: record.elements?.length === 1 ? record.elements[0]?.textContent : undefined,
+          },
+        )
+      : null;
   return {
     ...carrier,
     recordIdentity: forwardCacheIdentity(record),
     elements,
     subMsgs,
     ...(decoration ? { decoration } : {}),
+    ...(clusterHint
+      ? { offlineDeviceCluster: clusterHint.kind, offlineDeviceHint: clusterHint }
+      : {}),
   };
 }
 

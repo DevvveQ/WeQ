@@ -134,6 +134,7 @@ vi.mock('../src/renderer/src/trpc/client', () => {
           }),
         },
         getAccountConfig: { useQuery: () => ({ data: { uin: '10001', configId: state.config } }) },
+        getGroupAlbumAccessState: { useQuery: () => ({ data: undefined }) },
         qqActions: {
           groupSelectedTags: { useQuery: () => ({ data: undefined }) },
           groupJoinManagement: { useQuery: () => ({ data: undefined }) },

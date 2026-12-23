@@ -401,12 +401,14 @@ export class WeqBackupService {
         (Array.isArray(api.agentLab.models) && api.agentLab.models.length > 0) ||
         api.agentLab.defaultModel !== null ||
         api.agentLab.defaultVisionModel !== null ||
+        api.agentLab.defaultVisionReasoningEffort !==
+          DEFAULT_APP_SETTINGS.agentLab.defaultVisionReasoningEffort ||
         api.agentLab.defaultEmbeddingModel !== null ||
+        api.agentLab.defaultImageModel !== null ||
         api.agentLab.defaultContextWindowTokens !==
           DEFAULT_APP_SETTINGS.agentLab.defaultContextWindowTokens ||
         api.agentLab.defaultMaxOutputTokens !==
           DEFAULT_APP_SETTINGS.agentLab.defaultMaxOutputTokens ||
-        api.imageProviders.length > 0 ||
         api.ttsProviders.length > 0 ||
         api.mcp.enabled ||
         Boolean(api.mcp.token) ||

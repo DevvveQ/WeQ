@@ -16,6 +16,7 @@ import {
   COMPOSER_FONT_SIZES,
   OperationError,
   developmentDressToolsEnabled,
+  developmentPacketToolsEnabled,
   MAX_LOG_RETENTION_DAYS,
 } from '@weq/service';
 import { isHistoryCapacityMiB, type HistoryCapacityMiB } from '@weq/service/settings-catalog';
@@ -71,7 +72,11 @@ import {
   createOtherDeviceKeyContext,
   describeSignerCache,
 } from '@weq/service';
-import { readQqVersion } from '@weq/platform';
+import {
+  QqRuntimeModulesMissingError,
+  readQqVersion,
+  type QqRuntimeModuleIssue,
+} from '@weq/platform';
 import {
   bindExportSaveRequest,
   exportOutputPlanInput,
@@ -127,7 +132,8 @@ import {
   takeAccountSwitchRequest,
   type AccountSwitchRequest,
 } from '../../account_switch_bus';
-import { readNativeBuildInfo } from '@weq/native';
+import { readNativeBuildInfo, readSipEnabledAsync } from '@weq/native';
+import { computeStaticBackupStamp } from '../../static_account_identity_migration';
 import { procedure, router } from '../trpc';
 import { isStartupSafeMode } from '../../startup_recovery';
 import { fullModeAllowed } from '../../context/full_mode';
@@ -143,13 +149,7 @@ import {
   type VoiceDownloadProgress,
   type OcrDownloadProgress,
   type TtsProviderConfig,
-  type ImageProviderConfig,
   type DirSizeProgress,
-  IMAGE_PROVIDER_CATALOG,
-  imageGenerationBaseUrl,
-  resolveImageProviderEndpoint,
-  validateImageProviderConfig,
-  requestImageGeneration,
   validateChatpicRoot,
   normalizeNapcatBaseUrl,
   normalizeSsePushUrl,
@@ -160,6 +160,8 @@ import {
 } from '@weq/service';
 import { runBackupProbe } from '../../backup_probe';
 import { resolveOnlineInstances } from '../../capture_session';
+import { ensureUidForUin } from '../../context/account_identity';
+export { ensureUidForUin } from '../../context/account_identity';
 import {
   backupLoginDbPaths,
   scanBackupCandidates,
@@ -329,37 +331,6 @@ function hostOfServerUrl(url: string): string {
   }
 }
 
-/**
- * Ensure the uin→uid mapping is registered so linux path resolution
- * (`platform.ntMsgDbPath(uin)` etc., which hashes uid into the account dir)
- * works during the login flow — before the account is saved to config. Reads
- * the decrypted login.db account list and seeds the in-memory registry. No-op
- * on win32 (paths key off uin there) and when the uid is already known.
- */
-export async function ensureUidForUin(
-  boot: ReturnType<typeof requireBootstrap>,
-  uin: string,
-): Promise<string | null> {
-  try {
-    const accounts = await boot.detect.listAccounts();
-    const match = accounts.find((a) => a.uin === uin && a.uid);
-    if (match?.uid) {
-      rememberAccountUid(uin, match.uid);
-      // 解析出来的 uid 顺手落盘：它只在这里能拿到（login.db），而账号记录一旦
-      // 有了 uid，重启后 / 下次开账号都不用再解析一遍 login.db。
-      boot.userConfig.setAccountUid(uin, match.uid);
-      return match.uid;
-    }
-  } catch (e) {
-    logger.warn('ensureUidForUin failed to resolve uid', {
-      event: 'ensure-uid-failed',
-      uin,
-      error: e instanceof Error ? e.message : String(e),
-    });
-  }
-  return null;
-}
-
 function storageRoots(): StorageRoot[] {
   const host = getHost();
   return [
@@ -500,7 +471,7 @@ export const bootstrapRouter = router({
   ...intentSenseModelProcedures,
   ...enhancementProcedures,
 
-  getOverviewStatus: procedure.query(({ ctx }) => overviewStatus(!ctx.authorize)),
+  getOverviewStatus: procedure.query(() => overviewStatus()),
 
   getOverviewStatistics: procedure.query(() => {
     const statistics = overviewStatistics();
@@ -752,12 +723,20 @@ export const bootstrapRouter = router({
   signerStatus: procedure.query(async () => {
     const platform = requirePlatform();
     const safeMode = isStartupSafeMode();
-    const wrapperPath = safeMode
-      ? null
-      : await resolveSignerWrapper(platform, getAppContext().account?.context.uin);
-    const warmup = await awaitSignerWarmup();
+    let wrapperPath: string | null = null;
+    let runtimeIssue: QqRuntimeModuleIssue | null = null;
+    if (!safeMode) {
+      try {
+        wrapperPath = await resolveSignerWrapper(platform, getAppContext().account?.context.uin);
+      } catch (error) {
+        if (error instanceof QqRuntimeModulesMissingError) runtimeIssue = error.issue;
+        else throw error;
+      }
+    }
+    const warmup = runtimeIssue ? null : await awaitSignerWarmup();
     return {
       safeMode,
+      runtimeIssue,
       ...describeSignerCache(platform.appDataRoot(), wrapperPath, readQqVersion(wrapperPath)),
       /** 只展示同一模块的预热结果，不混入旧账号／安装版本。 */
       warmup: warmup?.wrapperPath === wrapperPath ? warmup : null,
@@ -837,7 +816,9 @@ export const bootstrapRouter = router({
    *
    * 只提供系统状态；读取能力取决于目标和读取端的签名，不能单凭 SIP 判断。
    */
-  sipEnabled: procedure.query(() => requirePlatform().sipEnabled()),
+  sipEnabled: procedure.query(() =>
+    process.platform === 'darwin' ? readSipEnabledAsync() : requirePlatform().sipEnabled(),
+  ),
 
   /** Online-instance probe (with the single-process uin-iteration refinement). */
   probeOnline: procedure
@@ -990,6 +971,7 @@ export const bootstrapRouter = router({
 
   getDevelopmentFeatures: procedure.query(() => ({
     dressTools: developmentDressToolsEnabled(),
+    packetTools: developmentPacketToolsEnabled(),
   })),
 
   /**
@@ -1122,13 +1104,18 @@ export const bootstrapRouter = router({
     }),
 
   /**
-   * 设置导出中心的默认保存目录（null = 清除，恢复逐任务弹窗）。
+   * 设置导出中心的默认保存目录（null = 清除，若当前为自动保存则原子切回每次询问）。
    */
   setDefaultExportDir: procedure
     .input(z.object({ dir: z.string().min(1).nullable() }))
     .mutation(({ input }) => {
       if (input.dir) assertQqFileWriteAllowed(input.dir);
-      requireBootstrap().userConfig.setSettings({ defaultExportDir: input.dir });
+      const config = requireBootstrap().userConfig;
+      const patch =
+        input.dir === null && config.getSettings().exportSaveMode === 'preset'
+          ? { defaultExportDir: null, exportSaveMode: 'before' as const }
+          : { defaultExportDir: input.dir };
+      config.setSettings(patch);
       return true;
     }),
 
@@ -1443,6 +1430,16 @@ export const bootstrapRouter = router({
     .input(z.object({ key: z.string().min(1).max(512) }))
     .mutation(({ input }) => getHost().dismissSystemNotification?.(input.key) ?? 0),
 
+  dismissConfiguredNotifications: procedure
+    .input(z.object({ keys: z.array(z.string().min(1).max(512)).max(2048) }))
+    .mutation(({ input }) => {
+      const host = getHost();
+      return [...new Set(input.keys)].reduce(
+        (total, key) => total + (host.dismissSystemNotification?.(key) ?? 0),
+        0,
+      );
+    }),
+
   dismissPrivateNotifications: procedure.mutation(
     () => getHost().dismissPrivateSystemNotifications?.() ?? 0,
   ),
@@ -1726,21 +1723,68 @@ export const bootstrapRouter = router({
       return true;
     }),
 
-  /** 是否显示会话内消息序号。 */
-  setShowMessageSeq: procedure.input(z.object({ enabled: z.boolean() })).mutation(({ input }) => {
-    requireBootstrap().userConfig.setSettings({ showMessageSeq: input.enabled });
-    return true;
-  }),
+  /** 消息序号（seq）在主聊天流的显示方式（兼容旧布尔）。 */
+  setShowMessageSeq: procedure
+    .input(
+      z
+        .object({
+          mode: z.enum(['off', 'hover', 'always']).optional(),
+          enabled: z.boolean().optional(),
+        })
+        .refine((v) => v.mode !== undefined || v.enabled !== undefined),
+    )
+    .mutation(({ input }) => {
+      requireBootstrap().userConfig.setSettings({
+        showMessageSeq: input.mode ?? (input.enabled ? 'always' : 'off'),
+      });
+      return true;
+    }),
 
-  setShowMessageDate: procedure.input(z.object({ enabled: z.boolean() })).mutation(({ input }) => {
-    requireBootstrap().userConfig.setSettings({ showMessageDate: input.enabled });
-    return true;
-  }),
+  setShowMessageDate: procedure
+    .input(
+      z
+        .object({
+          mode: z.enum(['off', 'hover', 'always']).optional(),
+          enabled: z.boolean().optional(),
+        })
+        .refine((v) => v.mode !== undefined || v.enabled !== undefined),
+    )
+    .mutation(({ input }) => {
+      requireBootstrap().userConfig.setSettings({
+        showMessageDate: input.mode ?? (input.enabled ? 'always' : 'off'),
+      });
+      return true;
+    }),
 
-  setShowMessageTime: procedure.input(z.object({ enabled: z.boolean() })).mutation(({ input }) => {
-    requireBootstrap().userConfig.setSettings({ showMessageTime: input.enabled });
-    return true;
-  }),
+  setShowMessageTime: procedure
+    .input(
+      z
+        .object({
+          mode: z.enum(['off', 'hover', 'always']).optional(),
+          enabled: z.boolean().optional(),
+        })
+        .refine((v) => v.mode !== undefined || v.enabled !== undefined),
+    )
+    .mutation(({ input }) => {
+      requireBootstrap().userConfig.setSettings({
+        showMessageTime: input.mode ?? (input.enabled ? 'always' : 'off'),
+      });
+      return true;
+    }),
+
+  setShowMessageRoaming: procedure
+    .input(z.object({ mode: z.enum(['off', 'hover', 'always']) }))
+    .mutation(({ input }) => {
+      requireBootstrap().userConfig.setSettings({ showMessageRoaming: input.mode });
+      return true;
+    }),
+
+  setShowMessageDevice: procedure
+    .input(z.object({ mode: z.enum(['off', 'hover', 'always']) }))
+    .mutation(({ input }) => {
+      requireBootstrap().userConfig.setSettings({ showMessageDevice: input.mode });
+      return true;
+    }),
 
   setShowMessageUnreadBadge: procedure
     .input(z.object({ enabled: z.boolean() }))
@@ -2294,8 +2338,7 @@ export const bootstrapRouter = router({
     return userConfig.getSettings().mcp;
   }),
 
-  getMcpAccountGrants: procedure.query(async ({ ctx }) => {
-    if (ctx.authorize) throw new Error('请在桌面管理 MCP 授权。');
+  getMcpAccountGrants: procedure.query(async () => {
     const access = await desktopServiceCommand<{
       accounts: { configId: string; displayName: string; uin: string; static: boolean }[];
       grants: {
@@ -2312,15 +2355,15 @@ export const bootstrapRouter = router({
     };
   }),
 
-  setMcpAccountGrant: procedure.input(mcpGrantInput).mutation(({ input, ctx }) => {
-    if (ctx.authorize || !hasDesktopServices()) throw new Error('请在桌面管理 MCP 授权。');
+  setMcpAccountGrant: procedure.input(mcpGrantInput).mutation(({ input }) => {
+    if (!hasDesktopServices()) throw new Error('请在桌面管理 MCP 授权。');
     return desktopServiceCommand('mcp.grant', input, () => undefined);
   }),
 
   createMcpAccountToken: procedure
     .input(z.object({ label: z.string().trim().min(1).max(64) }))
-    .mutation(async ({ input, ctx }) => {
-      if (ctx.authorize || !hasDesktopServices()) throw new Error('请在桌面管理 MCP 授权。');
+    .mutation(async ({ input }) => {
+      if (!hasDesktopServices()) throw new Error('请在桌面管理 MCP 授权。');
       const token = await desktopServiceCommand<string>('mcp.create', input.label, () => {
         throw new Error('MCP 服务暂不可用。');
       });
@@ -2329,8 +2372,8 @@ export const bootstrapRouter = router({
 
   revokeMcpAccountToken: procedure
     .input(z.object({ id: z.string().regex(/^[a-f0-9]{64}$/) }))
-    .mutation(({ input, ctx }) => {
-      if (ctx.authorize || !hasDesktopServices()) throw new Error('请在桌面管理 MCP 授权。');
+    .mutation(({ input }) => {
+      if (!hasDesktopServices()) throw new Error('请在桌面管理 MCP 授权。');
       return desktopServiceCommand('mcp.revoke', input.id, () => undefined);
     }),
 
@@ -2841,6 +2884,21 @@ export const bootstrapRouter = router({
         .strict(),
     )
     .mutation(({ input }) => requireBootstrap().agentLabConfig.setDefaultEmbeddingModel(input.ref)),
+  getDefaultImageModel: procedure.query(() =>
+    requireBootstrap().agentLabConfig.getDefaultImageModelStatus(),
+  ),
+  setDefaultImageModel: procedure
+    .input(
+      z
+        .object({
+          ref: z
+            .object({ providerId: z.string().trim().min(1), model: z.string().trim().min(1) })
+            .strict()
+            .nullable(),
+        })
+        .strict(),
+    )
+    .mutation(({ input }) => requireBootstrap().agentLabConfig.setDefaultImageModel(input.ref)),
   setAiImagePreference: procedure
     .input(
       z
@@ -3020,106 +3078,7 @@ export const bootstrapRouter = router({
     )
     .mutation(({ input }) => requireBootstrap().agentLabConfig.detectCapabilities(input)),
 
-  // ---- 生图模型服务商（设置 → API 供应商；与 TTS 放在一起）----
-
-  /** 生图服务商模板（新建一键带入 Base URL 与默认模型）。 */
-  getImageProviderCatalog: procedure.query(() => IMAGE_PROVIDER_CATALOG),
-
-  /** 已保存的生图服务商/模型列表。 */
-  listImageProviders: procedure.query(() => {
-    return requireBootstrap().userConfig.getSettings().imageProviders;
-  }),
-
-  /** 新增/更新一个生图服务商（按 id upsert，保留 createdAt）。 */
-  saveImageProvider: procedure
-    .input(
-      z.object({
-        id: z.string().min(1),
-        name: z.string().min(1),
-        vendor: z.enum(['siliconflow', 'openai', 'openai-compatible']),
-        baseUrl: z.string().min(1),
-        apiKey: z.string().default(''),
-        model: z.string().min(1),
-      }),
-    )
-    .mutation(({ input }) => {
-      const cfg = requireBootstrap().userConfig;
-      const now = Date.now();
-      const existing = cfg.getSettings().imageProviders;
-      const prior = existing.find((provider) => provider.id === input.id);
-      const saved: ImageProviderConfig = {
-        ...input,
-        name: input.name.trim(),
-        baseUrl: imageGenerationBaseUrl(input.baseUrl),
-        apiKey: input.apiKey.trim(),
-        model: input.model.trim(),
-        createdAt: prior?.createdAt ?? now,
-        updatedAt: now,
-      };
-      validateImageProviderConfig(saved);
-      const next = [...existing.filter((provider) => provider.id !== input.id), saved].sort(
-        (a, b) => b.updatedAt - a.updatedAt,
-      );
-      cfg.setSettings({ imageProviders: next });
-      return saved;
-    }),
-
-  /** 删除一个生图服务商。 */
-  deleteImageProvider: procedure
-    .input(z.object({ id: z.string().min(1) }))
-    .mutation(({ input }) => {
-      const cfg = requireBootstrap().userConfig;
-      const next = cfg.getSettings().imageProviders.filter((provider) => provider.id !== input.id);
-      cfg.setSettings({ imageProviders: next });
-      return true;
-    }),
-
-  /** 「测试」：用该配置请求一张小测试图，校验连通性与返回格式。 */
-  testImageProvider: procedure
-    .input(
-      z.object({
-        id: z.string().default('test'),
-        name: z.string().default('test'),
-        vendor: z.enum(['siliconflow', 'openai', 'openai-compatible']),
-        baseUrl: z.string().min(1),
-        apiKey: z.string().default(''),
-        model: z.string().min(1),
-      }),
-    )
-    .mutation(async ({ input }) => {
-      const bootstrap = requireBootstrap();
-      const now = Date.now();
-      const cfg: ImageProviderConfig = {
-        ...input,
-        name: input.name.trim() || 'test',
-        baseUrl: imageGenerationBaseUrl(input.baseUrl),
-        apiKey: input.apiKey.trim(),
-        model: input.model.trim(),
-        createdAt: now,
-        updatedAt: now,
-      };
-      try {
-        const endpoint = {
-          ...resolveImageProviderEndpoint(cfg),
-          timeoutMs: 60_000,
-          onUsage: (u: import('@weq/agentlab').AgentLabUsage) =>
-            bootstrap.apiUsage.record({
-              ...u,
-              ts: u.startedAt ?? Date.now(),
-              scope: 'connection-test',
-            }),
-        };
-        await requestImageGeneration(endpoint, {
-          prompt: '生成一张简单的测试图片：白色背景，中间一个蓝色圆形。不要包含文字。',
-          size: '1024x1024',
-        });
-        return { ok: true };
-      } catch (error) {
-        return { ok: false, error: error instanceof Error ? error.message : String(error) };
-      }
-    }),
-
-  // ---- TTS 服务商（设置 → 语音配置；克隆体发语音/语音克隆用）----
+  // ---- TTS 服务商（设置 → API 服务；克隆体发语音/语音克隆用）----
 
   /** 厂商模板（新建 provider 一键带入 + 表单字段提示）。 */
   getTtsCatalog: procedure.query(() => {
@@ -3724,6 +3683,7 @@ export const bootstrapRouter = router({
         uid: z.string().optional(),
         dbKey: z.string(),
         algo: algoSchema.optional(),
+        algos: z.record(z.string(), algoSchema).optional(),
         displayName: z.string().optional(),
         avatarUrl: z.string().optional(),
         dataDir: z.string().optional(),
@@ -3746,10 +3706,12 @@ export const bootstrapRouter = router({
       const uid = input.uid || (await ensureUidForUin(requireBootstrap(), input.uin)) || '';
       if (uid) rememberAccountUid(input.uin, uid);
 
-      let algos: Record<string, import('@weq/native').DatabaseAlgorithms> = {};
+      const algos: Record<string, import('@weq/native').DatabaseAlgorithms> = {
+        ...(input.algos ?? {}),
+      };
       if (input.algo) {
-        algos = { 'nt_msg.db': input.algo };
-      } else {
+        algos['nt_msg.db'] = input.algo;
+      } else if (!algos['nt_msg.db']) {
         const msgDbPath = platform.ntMsgDbPath(input.uin);
         if (!msgDbPath) {
           throw new Error(`nt_msg.db not found for uin=${input.uin}`);
@@ -3758,11 +3720,9 @@ export const bootstrapRouter = router({
         if (!probe.success || !probe.pageHmacAlgorithm || !probe.kdfHmacAlgorithm) {
           throw new Error('数据库密钥不正确，无法打开。');
         }
-        algos = {
-          'nt_msg.db': {
-            pageHmacAlgorithm: probe.pageHmacAlgorithm,
-            kdfHmacAlgorithm: probe.kdfHmacAlgorithm,
-          },
+        algos['nt_msg.db'] = {
+          pageHmacAlgorithm: probe.pageHmacAlgorithm,
+          kdfHmacAlgorithm: probe.kdfHmacAlgorithm,
         };
       }
 
@@ -3781,24 +3741,26 @@ export const bootstrapRouter = router({
         ),
       );
       // 顺带把该账号在 login.db 里的 A1 payload（native 已用设备 guid 解出）记进
-      // 账号配置。`setAccount` 已经 seed 好记录，这里再 patch。整段 best-effort：
-      // 解不出来 / 没有 A1 就跳过，绝不影响开账号。
+      // 账号配置。best-effort 后台执行，避免解密 login.db 阻塞账号首屏返回。
       {
         const services = ctx.services;
-        if (services) {
-          try {
-            const accounts = await requireBootstrap().detect.listAccounts();
-            const row = accounts.find((a) => a.uin === input.uin);
-            if (row?.a1Payload) services.accountConfig.setA1Payload(row.a1Payload);
-            // 同一个 native 调用顺手带回了设备 guid；已有记录时 setGuid 自身会跳过。
-            if (row?.guid) services.accountConfig.setGuid(row.guid);
-          } catch (e) {
-            logger.warn('failed to resolve a1 payload (non-fatal)', {
-              event: 'a1-payload-resolve-failed',
-              accountUin: input.uin,
-              ...logErrorContext(e),
+        const session = ctx.account;
+        if (services && session) {
+          void requireBootstrap()
+            .detect.listAccounts()
+            .then((accounts) => {
+              if (ctx.account !== session) return;
+              const row = accounts.find((a) => a.uin === input.uin);
+              if (row?.a1Payload) services.accountConfig.setA1Payload(row.a1Payload);
+              if (row?.guid) services.accountConfig.setGuid(row.guid);
+            })
+            .catch((e) => {
+              logger.warn('failed to resolve a1 payload (non-fatal)', {
+                event: 'a1-payload-resolve-failed',
+                accountUin: input.uin,
+                ...logErrorContext(e),
+              });
             });
-          }
         }
       }
       // Must land AFTER setAccount — that's what seeds the config record the
@@ -3886,6 +3848,7 @@ export const bootstrapRouter = router({
         dirPath: z.string().min(1),
         dbKey: z.string().optional(),
         algo: algoSchema.optional(),
+        algos: z.record(z.string(), algoSchema).optional(),
         mobile: z.boolean().optional(),
         preview: z.object({
           uin: z.string().min(1),
@@ -3898,42 +3861,61 @@ export const bootstrapRouter = router({
         }),
       }),
     )
-    .mutation(async ({ input }) => {
+    .mutation(async ({ input, ctx: rpc }) => {
       requireRemoteSavedDirectory(input.dirPath, undefined, true);
       const ctx = getAppContext();
       const dirPath = await resolveBackupDirectory(input.dirPath);
       if (!dirPath) throw new Error('未找到 nt_msg.db / profile_info.db');
-      // 真正切换账号前再次在隔离进程验证，避免旧客户端绕过目录探测。
-      const loginDbPaths = (() => {
-        try {
-          return backupLoginDbPaths(requirePlatform());
-        } catch {
-          return [];
-        }
-      })();
       // 不把调用方给的 uin 当作必须成立的断言：旧版本可能把 uin 猜错（见
       // static_account_identity_migration），这里以探测出的权威身份为准，否则
       // 老账号会永远打不开。preview 只用来展示，`setStaticAccount` 收到的也是
       // probe 的结果，配置随之被纠正。
-      const checked = await runBackupProbe({
-        dirPath,
-        dbKey: input.dbKey,
-        ...(loginDbPaths.length ? { loginDbPaths } : {}),
+      const checked = await measureDatabaseStartup('backupProbe', async () => {
+        if (rpc.startupProbe) {
+          const ready = await rpc.startupProbe(dirPath, input.preview.uin, input.dbKey);
+          if (ready) return ready;
+        }
+        const loginDbPaths = (() => {
+          try {
+            return backupLoginDbPaths(requirePlatform());
+          } catch {
+            return [];
+          }
+        })();
+        return runBackupProbe({
+          dirPath,
+          dbKey: input.dbKey,
+          ...(loginDbPaths.length ? { loginDbPaths } : {}),
+        });
       });
       if (checked.status === 'needKey') throw new Error('此备份需要数据库密钥，请先验证。');
       if (checked.status === 'error') throw new Error(checked.error);
       const dbKey = checked.dbKey;
-      const algos: Record<string, import('@weq/native').DatabaseAlgorithms> | undefined = input.algo
-        ? { 'nt_msg.db': input.algo }
-        : undefined;
+      const mergedAlgos: Record<string, import('@weq/native').DatabaseAlgorithms> = {
+        ...(input.algos ?? {}),
+        ...(input.algo ? { 'nt_msg.db': input.algo } : {}),
+      };
+      const algos = Object.keys(mergedAlgos).length > 0 ? mergedAlgos : undefined;
+      const isMobile = Boolean(input.mobile || checked.mobile);
 
       await measureDatabaseStartup('openAccount', () =>
         ctx.setStaticAccount(dirPath, checked.preview, {
           ...(dbKey ? { dbKey } : {}),
           ...(algos ? { algos } : {}),
-          ...(input.mobile || checked.mobile ? { mobile: true } : {}),
+          ...(isMobile ? { mobile: true } : {}),
         }),
       );
+      if (!isMobile || dbKey) {
+        const configId = ctx.services?.accountConfig.getConfigId();
+        const userConfig = ctx.bootstrap?.userConfig;
+        if (configId && userConfig) {
+          void computeStaticBackupStamp(dirPath)
+            .then((stamp) => {
+              if (stamp) userConfig.markAccountIdentityVerified(configId, stamp);
+            })
+            .catch(() => undefined);
+        }
+      }
       return ctx.account!.context;
     }),
 

@@ -1,6 +1,7 @@
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { NativeBuildInfo } from '@weq/native';
 import { Storage } from 'happy-dom';
 import { DEFAULT_APP_SETTINGS } from '@weq/service';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -25,6 +26,7 @@ const conditional = vi.hoisted(() => ({
   mode: undefined as QqCapabilityMode | undefined,
   platform: 'linux',
   sip: true as boolean | null,
+  nativeInfo: undefined as Partial<NativeBuildInfo> | undefined,
 }));
 
 vi.mock('../src/renderer/src/trpc/client', () => {
@@ -34,6 +36,7 @@ vi.mock('../src/renderer/src/trpc/client', () => {
         ? conditional.settings
         : { ...DEFAULT_APP_SETTINGS, ...conditional.settings, qqCapabilityMode: conditional.mode };
     if (name === 'systemInfo') return { platformKind: conditional.platform };
+    if (name === 'getNativeBuildInfo') return conditional.nativeInfo;
     if (name === 'sipEnabled') return conditional.sip;
     if (name === 'getAccountConfig')
       return {
@@ -90,6 +93,7 @@ afterEach(() => {
   conditional.platform = 'linux';
   conditional.mode = undefined;
   conditional.sip = true;
+  conditional.nativeInfo = undefined;
   vi.unstubAllGlobals();
 });
 
@@ -214,11 +218,11 @@ describe('设置归位后的实际页面', () => {
       f.render('resource-loading');
       expect(f.body().querySelector('[aria-label="优先直连 QQ 加载图片"]')).not.toBeNull();
       expect(f.body().textContent).toContain('缺失时代取并缓存');
-      f.render('api-providers');
-      expect(f.body().textContent).toContain('API 供应商');
+      f.render('api-services');
+      expect(f.body().textContent).toContain('API 服务');
       expect(f.body().textContent).not.toContain('已保存的 provider');
-      f.render('api-models');
-      expect(f.body().textContent).toContain('API 模型');
+      expect(f.body().textContent).toContain('默认模型与容量');
+      expect(f.body().textContent).toContain('服务商与模型');
     } finally {
       f.close();
     }
@@ -344,11 +348,11 @@ describe('设置归位后的实际页面', () => {
       f.close();
     }
   });
-  it('旧 TTS 页面直接定位 API 供应商页内语音分区，不打开编辑弹窗', () => {
+  it('旧 TTS 页面直接定位 API 服务页内语音分区，不打开编辑弹窗', () => {
     const f = mount('tts');
     try {
       expect(f.host.querySelector('.weq-settings-nav-item.is-active')?.textContent).toBe(
-        'API 供应商',
+        'API 服务',
       );
       expect(
         f.body().querySelector<HTMLElement>('[data-search-highlight]')?.dataset.settingId,
@@ -479,10 +483,15 @@ describe('设置归位后的实际页面', () => {
       ).toEqual([
         '显示 QQ 秀头像',
         '群消息发送者',
-        '消息元数据',
+        '日期',
+        '时间',
+        '消息序号（seq）',
+        '漫游标记',
+        '设备来源',
         '个性装扮',
         '播放小表情动画',
         '合并连续发言',
+        '自动折叠连续灰条',
         '显示无正文消息',
         '显示他人表情回应动态',
         '显示私聊输入状态动态',
@@ -502,11 +511,14 @@ describe('设置归位后的实际页面', () => {
           (node) => node.textContent,
         ),
       ).toEqual(['发送者名称', '等级', '头衔与身份']);
-      expect(
-        [...display.querySelectorAll('[aria-label="消息元数据"] button')].map(
-          (node) => node.textContent,
-        ),
-      ).toEqual(['日期', '时间', '消息序号（seq）']);
+      for (const label of ['日期', '时间', '消息序号（seq）', '漫游标记', '设备来源']) {
+        expect(
+          [...display.querySelectorAll(`[aria-label="${label}"] [role="radio"]`)].map(
+            (node) => node.textContent,
+          ),
+          label,
+        ).toEqual(['关闭', '悬停显示', '常驻显示']);
+      }
       act(() => tabs.find((tab) => tab.textContent === '消息发送')!.click());
       expect(f.body().querySelector('[data-setting-id="typing-status"]')).not.toBeNull();
       expect(f.body().querySelector('[data-setting-id="read-sync"]')).toBeNull();
@@ -746,6 +758,33 @@ describe('设置归位后的实际页面', () => {
       host.remove();
     }
   });
+  it.each([
+    [undefined, '密封状态未知', '宿主授权未知'],
+    [{ isDev: false, sealActive: false }, '未密封', '宿主授权未知'],
+    [{ isDev: true, sealActive: false, hostAuthorization: 'local' }, '未密封', '本地开发构建'],
+    [{ sealActive: true }, '密封验签通过', '宿主授权未知'],
+    [{ sealActive: true, hostAuthorization: 'lease' }, '密封验签通过', '开发授权有效'],
+    [{ sealActive: true, hostAuthorization: 'denied' }, '密封验签通过', '宿主未授权'],
+    [
+      { sealActive: true, hostAuthorization: 'verified', expireTime: 1 },
+      '密封验签通过',
+      '宿主已授权',
+    ],
+  ] as const)('版本页区分文件密封和宿主授权 %j', (info, seal, host) => {
+    conditional.nativeInfo = info;
+    const f = mount('version');
+    try {
+      const guard = f.body().querySelector('.weq-nbp-mod-guard')!;
+      expect(guard.querySelector('.weq-nbp-guard-sub')?.textContent).toBe(seal);
+      expect(guard.querySelector('.weq-nbp-mode-tag')?.textContent).toBe(host);
+      expect(guard.textContent?.includes('已过期')).toBe(conditional.nativeInfo?.expireTime === 1);
+      expect(guard.querySelector('.weq-nbp-lock-dot') !== null).toBe(info?.sealActive === true);
+      expect(guard.querySelector('.weq-nbp-rainbow-halo')).not.toBeNull();
+    } finally {
+      f.close();
+    }
+  });
+
   it('版本、日志与反馈各自成页，旧入口仍可达', () => {
     const f = mount('version');
     try {
@@ -782,7 +821,7 @@ describe('设置归位后的实际页面', () => {
     }
   });
   it('设置不提供独立的好友克隆页及克隆创建入口', () => {
-    const f = mount('api-models');
+    const f = mount('api-services');
     try {
       expect(
         [...f.host.querySelectorAll('.weq-settings-nav-item')].map((item) => item.textContent),
@@ -843,6 +882,15 @@ describe('设置归位后的实际页面', () => {
       expect(f.body().textContent).not.toContain('现有配置');
       expect(f.body().textContent).not.toContain('默认保存目录');
       expect(f.body().querySelector('[aria-label="默认导出保存方式"]')).toBeNull();
+      f.render('saving');
+      expect(f.host.querySelector('.weq-settings-nav-item.is-active')?.textContent).toBe(
+        '文件保存',
+      );
+      expect(f.body().textContent).toContain('默认保存方式');
+      expect(f.body().textContent).toContain('默认保存目录');
+      expect(f.body().querySelector('[aria-label="默认导出保存方式"]')).not.toBeNull();
+      f.render('diagnostics');
+      expect(f.body().querySelector('[data-setting-id="clear-local-read-records"]')).not.toBeNull();
     } finally {
       f.close();
     }

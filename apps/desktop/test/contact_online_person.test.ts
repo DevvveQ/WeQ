@@ -16,10 +16,12 @@ import { DEFAULT_CONTACT_CARD, normalizeContactCard } from '@weq/service/contact
 import { ConversationDirectoryContext } from '../src/renderer/src/lib/conversationDirectory';
 import { ConversationSettingsNavigationContext } from '../src/renderer/src/lib/conversationSettingsNavigation';
 import { useAvatarUrl } from '../src/renderer/src/hooks/useAvatarUrl';
+import { QzoneNavigationContext } from '../src/renderer/src/lib/qzoneNavigation';
 import type { ProfilePerson } from '../src/renderer/src/hooks/useContactCard';
 
 const state = vi.hoisted(() => ({
   onlinePerson: vi.fn(),
+  spaceProfile: vi.fn(),
   peerQqShow: vi.fn(),
   getCardDisplayNames: vi.fn(),
   details: vi.fn(),
@@ -40,7 +42,10 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
   client: {
     account: {
       getCardDisplayNames: { query: state.getCardDisplayNames },
-      qqActions: { onlinePerson: { query: state.onlinePerson } },
+      qqActions: {
+        onlinePerson: { query: state.onlinePerson },
+        qzoneSpaceProfile: { query: state.spaceProfile },
+      },
       dressup: {
         peerQqShow: { query: state.peerQqShow },
         peerHome: { query: async () => ({}) },
@@ -155,6 +160,7 @@ describe('名片在线基础资料补全、冷却与强刷', () => {
     clearContactOnlinePersonStateForTest();
     state.online = true;
     state.getCardDisplayNames.mockResolvedValue({ name: '云端昵称', remark: '' });
+    state.spaceProfile.mockReset().mockResolvedValue({ name: '', description: '', personal: {} });
     state.onlinePerson.mockResolvedValue({
       uin: 10002,
       uid: 'u_stranger',
@@ -197,6 +203,90 @@ describe('名片在线基础资料补全、冷却与强刷', () => {
     host.remove();
     vi.unstubAllGlobals();
     vi.useRealTimers();
+  });
+
+  it('完整资料复用空间个人档，名片按开关显示并打开同一个空间', async () => {
+    vi.useFakeTimers();
+    const queryClient = new QueryClient();
+    const openSpace = vi.fn();
+    const onNavigate = vi.fn();
+    const person = { ...cachedPerson, extInfo: { ...cachedPerson.extInfo!, bloodType: 1 } };
+    state.spaceProfile.mockResolvedValue({
+      name: '合成空间',
+      description: '第一行\n第二行',
+      relationship: '恋爱中',
+      personal: {
+        bloodType: 'AB',
+        hometown: '杭州',
+        company: '合成公司',
+        companyRegion: '浙江 杭州',
+        companyAddress: '示例路',
+      },
+    });
+    const fields = [
+      'bloodType',
+      'relationshipStatus',
+      'region',
+      'company',
+      'companyRegion',
+      'companyAddress',
+      'qzoneName',
+      'qzoneDescription',
+    ] as const;
+    function render(full: boolean, settings = DEFAULT_CONTACT_CARD) {
+      return act(async () => {
+        root.render(
+          renderTree(
+            queryClient,
+            h(
+              QzoneNavigationContext.Provider,
+              { value: openSpace },
+              h(ContactContent, { person, settings, full, fields: [...fields], onNavigate }),
+            ),
+          ),
+        );
+      });
+    }
+    await render(true);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(state.spaceProfile).toHaveBeenCalledWith(
+      {
+        expectedAccountUin: '10001',
+        expectedAccountConfigId: 'source',
+        hostUin: '10002',
+      },
+      { signal: expect.any(AbortSignal) },
+    );
+    expect(host.querySelector('[data-profile-field="bloodType"]')?.textContent).toContain('A 型');
+    expect(host.textContent).toContain('家乡杭州');
+    expect(host.textContent).toContain('公司合成公司');
+    expect(host.querySelector('[data-profile-field="companyAddress"]')?.textContent).toContain(
+      '示例路',
+    );
+    expect(host.querySelector('[data-profile-field="relationshipStatus"]')?.textContent).toContain(
+      '恋爱中',
+    );
+    expect(
+      host.querySelector('[data-profile-field="qzoneName"]')?.closest('section')?.textContent,
+    ).toContain('QQ 账号');
+    expect(host.querySelector('[data-profile-field="qzoneDescription"] .is-summary')).toBeNull();
+    await render(false);
+    expect(host.textContent).not.toContain('合成空间');
+    await render(
+      false,
+      normalizeContactCard({ visible: { qzoneName: true, qzoneDescription: true } }),
+    );
+    expect(
+      host.querySelector('[data-profile-field="qzoneDescription"] .is-summary')?.textContent,
+    ).toBe('第一行\n第二行');
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('[data-profile-field="qzoneName"] button')!.click(),
+    );
+    expect(onNavigate).toHaveBeenCalledOnce();
+    expect(openSpace).toHaveBeenCalledWith('10002', '旧昵称');
+    expect(state.spaceProfile).toHaveBeenCalledTimes(1);
   });
 
   it('缺失 QID、签名、性别、年龄时只合并发一次 onlinePerson，短时间重开不重复补全', async () => {

@@ -53,7 +53,7 @@ html[data-theme='dark'] .weq-message-selectable.is-selected::before {
     border-color 0.12s ease;
 }
 
-.weq-message-selectable.is-selected > .message-select-mark {
+.weq-message-selectable:is(.is-selected, .is-indeterminate) > .message-select-mark {
   border-color: var(--weq-accent-solid);
   background: var(--weq-accent-solid);
   color: var(--weq-accent-solid-foreground);

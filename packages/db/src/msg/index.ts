@@ -14,6 +14,12 @@ export { GroupMsgDb } from './group';
 export { withRecordedGroupSenderNames } from './group_sender_history';
 export { isSenderUid } from './group';
 export type { GroupMsgDbOptions } from './group';
+export type {
+  PersonHistoryPage,
+  PersonHistoryRequest,
+  PersonHistoryRecentRequest,
+  PersonHistoryRow,
+} from './person_history';
 
 export { ForwardMsgDb } from './forward';
 export type { ForwardMsgDbOptions, ForwardCacheKind } from './forward';
@@ -79,10 +85,18 @@ export {
   type RawSentSpeechRow,
 } from './group_interactions_agg';
 export { decodeBody, decodeDress, emptyDressTally, mergeDressTally, tallyDressBlobs } from './util';
+export {
+  emptyClientClusterCounts,
+  emptyClientClusterTally,
+  mergeClientClusterCounts,
+} from './device_tally';
 export type {
   C2cMsg,
   C2cPeerDayTally,
   C2cInitiationTally,
+  ClientClusterCounts,
+  ClientClusterTally,
+  PeerClusterTally,
   SentWeekdayHourlyGrid,
   SentSpeechRow,
   DressTally,

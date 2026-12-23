@@ -1,5 +1,5 @@
 import { useInfiniteQuery } from '@tanstack/react-query';
-import { useCallback, useEffect, useMemo } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo } from 'react';
 import { LocateFixed, X } from 'lucide-react';
 import {
   CALENDAR_SOURCE_LABELS,
@@ -27,6 +27,7 @@ import { AssistantReplyContent } from '../views/agentlab/AssistantReplyContent';
 import { persistedAssistantTurn } from '../views/agentlab/assistantTranscript';
 import { AgentMessageContent } from '../views/agentlab/ChatBubble';
 import { cloneChatMessages, cloneChatUser } from '../views/agentlab/cloneChatAdapter';
+import { withWindowDevices } from '../views/workspace/deviceWindow';
 import {
   extractGrayTipUids,
   messageToTemplate,
@@ -59,6 +60,8 @@ const groupPreviewScopeOptions = [
 export function CalendarDayPreview({
   target,
   day,
+  history,
+  conversationTitle,
   senderFilter,
   groupMode = 'sender',
   onGroupModeChange,
@@ -72,7 +75,7 @@ export function CalendarDayPreview({
   onLocateMessage,
 }: {
   target: CalendarTarget;
-  day: string;
+  conversationTitle?: ReactNode;
   senderFilter?: { uid?: string; uin?: string };
   groupMode?: 'sender' | 'all';
   onGroupModeChange?: (mode: 'sender' | 'all') => void;
@@ -88,7 +91,20 @@ export function CalendarDayPreview({
     anchor: CalendarAnchor,
     record?: CalendarLocated['record'],
   ) => void;
-}) {
+} & (
+  | { day: string; history?: never }
+  | {
+      day?: never;
+      history: Pick<
+        Parameters<typeof client.account.personHistory.preview.query>[0],
+        'target' | 'filter'
+      > & {
+        count: number;
+        anchor?: { id: string; time: number; seq: number };
+        onJumpLatest?: () => void;
+      };
+    }
+)) {
   const isGroup = target.kind === 'group';
   const canToggleGroupScope =
     isGroup && Boolean(calendarSenderFilterKey(senderFilter)) && Boolean(onGroupModeChange);
@@ -98,21 +114,49 @@ export function CalendarDayPreview({
   const isQqChat = target.kind === 'c2c' || target.kind === 'group' || target.kind === 'dataline';
 
   const query = useInfiniteQuery({
-    queryKey: ['calendar-day-preview', binding, day, targetKey, senderKey],
-    queryFn: ({ pageParam }: { pageParam?: DayPreviewCursor }) =>
-      client.account.calendarOverview.dayPreview.query({
-        ...binding,
-        target,
-        day,
-        ...(effectiveSender ? { senderFilter: effectiveSender } : {}),
-        ...(pageParam ? { cursor: pageParam } : {}),
-        limit: PAGE_SIZE,
-      }),
+    queryKey: history
+      ? [
+          'person-history-preview',
+          binding,
+          targetKey,
+          history.target,
+          history.filter,
+          history.anchor ? [history.anchor.time, history.anchor.id] : null,
+        ]
+      : ['calendar-day-preview', binding, day, targetKey, senderKey],
+    queryFn: ({
+      pageParam,
+    }: {
+      pageParam?: DayPreviewCursor;
+    }): Promise<
+      DayPreviewResult | Awaited<ReturnType<typeof client.account.personHistory.preview.query>>
+    > =>
+      history
+        ? client.account.personHistory.preview.query({
+            ...binding,
+            target: history.target,
+            filter: history.filter,
+            kind: isGroup ? 'group' : 'c2c',
+            conv: target.conv,
+            ...(pageParam
+              ? { offset: pageParam.offset }
+              : history.anchor
+                ? { anchor: { time: history.anchor.time, id: history.anchor.id } }
+                : {}),
+          })
+        : client.account.calendarOverview.dayPreview.query({
+            ...binding,
+            target,
+            day,
+            ...(effectiveSender ? { senderFilter: effectiveSender } : {}),
+            ...(pageParam ? { cursor: pageParam } : {}),
+            limit: PAGE_SIZE,
+          }),
     getNextPageParam: (last) => (last.hasMore ? (last.nextCursor ?? undefined) : undefined),
     retry: false,
-    cacheTime: 5 * 60_000,
+    cacheTime: history ? 60000 : 5 * 60_000,
     staleTime: 60_000,
-    refetchOnMount: false,
+    refetchOnMount: history ? 'always' : false,
     refetchOnWindowFocus: false,
   });
 
@@ -143,6 +187,9 @@ export function CalendarDayPreview({
   );
 
   const pages = query.data?.pages ?? [];
+  const hasNewer = Boolean(
+    history && pages[0]?.mode === 'qq' && 'hasNewer' in pages[0] && pages[0].hasNewer,
+  );
   const chronologicalPages = useMemo(() => [...pages].reverse(), [pages]);
   const qqWires = useMemo(() => {
     const out: ChatMsgWire[] = [];
@@ -227,7 +274,11 @@ export function CalendarDayPreview({
 
   const presentation = useMemo(() => {
     if (isQqChat) {
-      const projected = withRecordedSenderName ? qqRows.map(withRecordedSenderName) : qqRows;
+      const baseRows =
+        target.kind === 'c2c' && target.conv.startsWith('u_')
+          ? withWindowDevices(qqRows, target.conv)
+          : qqRows;
+      const projected = withRecordedSenderName ? baseRows.map(withRecordedSenderName) : baseRows;
       const replyIndex = createReplyPreviewIndex(projected);
       const groupMap = isGroup
         ? new Map(conversation.members.map((member) => [member.id, member]))
@@ -478,26 +529,41 @@ export function CalendarDayPreview({
     [isQqChat, isGroup, locateMessage, onLocateMessage, target],
   );
 
-  const subtitle = `${day} · ${CALENDAR_SOURCE_LABELS[target.kind]}${
-    canToggleGroupScope ? (effectiveSender ? ' · 仅 TA 发言' : ' · 群全部消息') : ''
-  }`;
+  const subtitle = history
+    ? `${history.filter.value} · ${history.count} 条消息`
+    : `${day} · ${CALENDAR_SOURCE_LABELS[target.kind]}${
+        canToggleGroupScope ? (effectiveSender ? ' · 仅 TA 发言' : ' · 群全部消息') : ''
+      }`;
   const errorText =
-    query.error instanceof Error ? query.error.message : query.isError ? '读取当天消息失败' : null;
+    query.error instanceof Error ? query.error.message : query.isError ? '读取消息失败' : null;
 
   return (
-    <section className="weq-overview-calendar-preview" aria-label="当天消息预览">
+    <section
+      className="weq-overview-calendar-preview"
+      aria-label={history ? '匹配消息预览' : '当天消息预览'}
+    >
       <GapMessagesModal
-        key={`${day}:${targetKey}:${senderKey ?? ''}`}
+        key={`${day ?? 'history'}:${targetKey}:${senderKey ?? ''}:${history?.anchor ? `${history.anchor.time}:${history.anchor.id}:${history.anchor.seq}` : 'latest'}`}
         preview
         embedded
-        independent={Boolean(effectiveSender)}
+        independent={Boolean(history || effectiveSender)}
+        showTimeDividers={!effectiveSender}
         initialScrollTop={initialScrollTop}
         onScrollPositionChange={onScrollPositionChange}
+        focusMessageId={history?.anchor?.id}
+        focusRevision={history?.anchor?.seq}
         title={target.name || target.conv}
+        titleContent={conversationTitle}
         subtitle={subtitle}
-        backLabel="返回当天会话列表"
+        backLabel={history ? '返回统计' : '返回当天会话列表'}
         backButtonClassName="weq-calendar-preview-back"
-        emptyText={effectiveSender ? '当天没有 TA 的发言' : '当天没有可显示的消息'}
+        emptyText={
+          history
+            ? '未找到可预览的本地消息'
+            : effectiveSender
+              ? '当天没有 TA 的发言'
+              : '当天没有可显示的消息'
+        }
         headerActions={
           <div className="weq-calendar-preview-actions">
             {canToggleGroupScope ? (
@@ -511,7 +577,7 @@ export function CalendarDayPreview({
             <button
               type="button"
               className="weq-set-btn weq-set-btn-soft weq-calendar-preview-jump"
-              title="在主窗口打开并定位到该会话当天消息"
+              title={history ? '定位到最后一条匹配消息' : '在主窗口打开并定位到该会话当天消息'}
               disabled={locating}
               onClick={onJumpToConversation}
             >
@@ -540,11 +606,13 @@ export function CalendarDayPreview({
         loadingMore={query.isFetchingNextPage}
         error={presentation.messages.length ? null : errorText}
         hasMore={Boolean(query.hasNextPage)}
+        hasNewer={hasNewer}
         moreFailed={Boolean(errorText)}
         totalCount={presentation.messages.length}
         showSenderProfiles={isQqChat}
         actions={isQqChat ? context.actionsFor?.(conversation) : undefined}
         onLoadMore={() => void query.fetchNextPage()}
+        onJumpLatest={history?.onJumpLatest}
         onRetry={() => void query.refetch()}
         onClose={onClose}
         onLocateMessage={locateMessage}

@@ -57,6 +57,15 @@ export interface NativeBuildInfo {
    * 接口版本的旧 `.node`。
    */
   authorizationInterface?: number;
+  /**
+   * 是否通过内嵌 `.nbp_sec` 密封签名校验（由加载器在 `require` 前验算填入，
+   * 不依赖二进制自报）。缺省或 `false` 表示未密封（本地开发态或过渡期旧包）。
+   */
+  sealActive?: boolean;
+  /** 当前进程的宿主策略或认证结果，旧组件不提供。文件密封与宿主授权互不推导。 */
+  hostAuthorization?: 'local' | 'lease' | 'verified' | 'denied';
+  /** 构建时的公开 NTDR v2 密钥标识，供发布验收核对。 */
+  dressKeyIds?: string[];
 }
 
 // ---------- QQ process / login detection ---------------------------------
@@ -821,6 +830,8 @@ export interface NtHelperBinding {
   readQqUnreadCounts?(options: QqUnreadReadOptions): Promise<QqUnreadSnapshot>;
   clearQqUnreadCache?(pid?: number): number;
   // --- init / health ---
+  beginHostAuth?(publicKey: Buffer): Buffer | null;
+  authenticateHost?(nonce: Buffer, signature: Buffer): boolean;
   getInitStatus(): InitStatus;
   /**
    * Build time / validity window reported by the binary. Absent on older
@@ -1138,6 +1149,15 @@ export interface NtHelperBinding {
     algo?: DatabaseAlgorithms | null,
     layout?: string | null,
   ): Promise<string>;
+  /** 仅建单列索引，独立短连接遇 SQLite 锁立即返回 false。 */
+  tryCreateIndex?(
+    dbPath: string,
+    index: string,
+    table: string,
+    column: string,
+    key?: string | null,
+    algo?: DatabaseAlgorithms | null,
+  ): Promise<boolean>;
   executeSqlWrite(dbPath: string, sql: string, params?: SqlValue[] | null): Promise<number>;
   executeSqlWriteWithKey(
     dbPath: string,

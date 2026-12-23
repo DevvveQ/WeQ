@@ -65,6 +65,23 @@ function isAbortError(error: unknown) {
   );
 }
 
+/** 从当前页向两侧扩散选取最近的空闲页，让后台预取优先覆盖相邻页面。 */
+function pickNearestIdlePage(
+  pages: ReportManifest['pages'],
+  currentIndex: number,
+  isIdle: (pageId: string) => boolean,
+  predicate: (pageId: string) => boolean,
+): ReportManifest['pages'][number] | undefined {
+  if (currentIndex < 0) return pages.find((page) => predicate(page.id) && isIdle(page.id));
+  for (let distance = 1; distance < pages.length; distance += 1) {
+    const next = pages[currentIndex + distance];
+    if (next && predicate(next.id) && isIdle(next.id)) return next;
+    const prev = pages[currentIndex - distance];
+    if (prev && predicate(prev.id) && isIdle(prev.id)) return prev;
+  }
+  return undefined;
+}
+
 const ReportPageContent = memo(function ReportPageContent({
   page,
   data,
@@ -376,7 +393,7 @@ function ReportDeckView({
   const generationRef = useRef(0);
   const fontRequest = useRef(0);
   const inFlight = useRef(
-    new Map<string, { requestId: string; promise: Promise<void>; cancellable: boolean }>(),
+    new Map<string, { requestId: string; promise: Promise<void>; foreground: boolean }>(),
   );
   const reduceMotion = usePrefersReducedMotion();
   /** 全屏播放的宿主：元素级全屏请求打在报告根节点上，应用自己的标题栏与图标栏留在外面。 */
@@ -557,23 +574,27 @@ function ReportDeckView({
     [entry, pageCache, cacheKey],
   );
 
-  /** 加载一页；成功、失败、取消都 resolve，让顺序队列继续往下走。 */
+  /** 加载一页；成功、失败、取消都 resolve，让调度队列继续往下走。 */
   const loadPage = useCallback(
-    async (pageId: string, cancellable = false): Promise<void> => {
+    async (pageId: string, foreground = false): Promise<void> => {
       const currentGeneration = generationRef.current;
       const pending = inFlight.current.get(pageId);
       if (pending) {
-        if (!cancellable) return pending.promise;
-        // 后台预取同页时用户来到了这一页：沿用同一次计算，但把取消权交给
-        // 当前可见页，之后离开时仍可安全取消。
-        pending.cancellable = true;
+        if (!foreground || pending.foreground) return pending.promise;
+        // 后台预取同页时用户来到了这一页：沿用同一次计算，交出取消权并通知主进程提权。
+        pending.foreground = true;
+        void client.account.annualReport.promotePageData
+          .mutate({ requestId: pending.requestId })
+          .catch(() => undefined);
         return pending.promise;
       }
       const requestId = crypto.randomUUID();
-      const entry = { requestId, promise: undefined as unknown as Promise<void>, cancellable };
+      const entry = { requestId, promise: undefined as unknown as Promise<void>, foreground };
       const clearInFlight = () => {
         if (inFlight.current.get(pageId) === entry) inFlight.current.delete(pageId);
       };
+      const isActiveEntry = () => inFlight.current.get(pageId) === entry;
+      const canApplyResult = () => isActiveEntry() || !inFlight.current.has(pageId);
       const work = (async () => {
         setStates((current) => ({ ...current, [pageId]: { status: 'loading' } }));
         try {
@@ -581,28 +602,36 @@ function ReportDeckView({
             year,
             pageId,
             requestId,
+            ...(foreground ? { priority: 'foreground' as const } : {}),
             ...scope,
           });
           if (generationRef.current !== currentGeneration) return;
-          clearInFlight();
           if (result.status === 'error' && result.error?.code === 'CANCELLED') {
+            if (!isActiveEntry()) return;
+            clearInFlight();
             setStates((current) => ({ ...current, [pageId]: { status: 'cancelled' } }));
             return;
           }
           if (result.status === 'ok') {
+            if (!canApplyResult()) return;
+            clearInFlight();
             cachePageResult(pageId, { status: 'ok', data: result.data });
             setStates((current) => ({ ...current, [pageId]: { status: 'ok', data: result.data } }));
           } else if (result.status === 'unavailable') {
+            if (!canApplyResult()) return;
+            clearInFlight();
             cachePageResult(pageId, { status: 'unavailable' });
             dropUnavailablePage(pageId);
           } else {
+            if (!isActiveEntry()) return;
+            clearInFlight();
             setStates((current) => ({
               ...current,
               [pageId]: { status: 'error', error: result.error?.message ?? '页面加载失败' },
             }));
           }
         } catch (error) {
-          if (generationRef.current !== currentGeneration) return;
+          if (generationRef.current !== currentGeneration || !isActiveEntry()) return;
           clearInFlight();
           if (isAbortError(error)) {
             setStates((current) => ({ ...current, [pageId]: { status: 'cancelled' } }));
@@ -657,24 +686,30 @@ function ReportDeckView({
   }, [leaving, navigation]);
 
   const currentStatus = currentPage ? states[currentPage.id]?.status : undefined;
-  const cancelPage = useCallback((pageId: string) => {
+  const cancelPage = useCallback((pageId: string, resetToIdle = false) => {
     const pending = inFlight.current.get(pageId);
     if (!pending) return;
     inFlight.current.delete(pageId);
-    setStates((current) => ({ ...current, [pageId]: { status: 'cancelled' } }));
+    setStates((current) => {
+      if (!resetToIdle) return { ...current, [pageId]: { status: 'cancelled' } };
+      if (current[pageId]?.status !== 'loading') return current;
+      const next = { ...current };
+      delete next[pageId];
+      return next;
+    });
     void client.account.annualReport.cancelPageData
       .mutate({ requestId: pending.requestId })
       .catch(() => undefined);
   }, []);
 
-  // 只取消明确离开的当前任务；后台预取相邻页不带 cancellable，不跟着翻页误杀。
+  // 离开前台加载页时取消它；被抢占的后台预取由调度 effect 以 resetToIdle 静默取消。
   const previousVisiblePage = useRef<string | undefined>(currentSlide);
   useEffect(() => {
     const previous = previousVisiblePage.current;
     previousVisiblePage.current = currentSlide;
     if (!tabActive || !previous || previous === currentSlide || previous === ENTRY_SLIDE) return;
     const pending = inFlight.current.get(previous);
-    if (pending?.cancellable) cancelPage(previous);
+    if (pending?.foreground) cancelPage(previous);
   }, [cancelPage, currentSlide, tabActive]);
 
   useLayoutEffect(() => {
@@ -685,25 +720,49 @@ function ReportDeckView({
     if (slide) slide.scrollTop = pageScroll.current.get(currentSlide) ?? 0;
   }, [tabActive, currentSlide, currentStatus, onEntry]);
 
-  // 本地统计只维持一个请求，翻页时下一笔优先处理当前页。QQ 空间走
-  // 独立网络，慢请求不挡住本地卡片，也不因连续翻页重复启动。
+  // 本地统计只维持一个请求，当前页优先并可抢占后台预取；后台预取从当前页向两侧扩散。
+  // QQ 空间走独立网络，慢请求不挡住本地卡片，也不因连续翻页重复启动。
   useEffect(() => {
     if (!tabActive || onEntry || !manifestCurrent) return;
     const isIdle = (pageId: string) => !states[pageId] && !inFlight.current.has(pageId);
-    const localBusy = [...inFlight.current.keys()].some((pageId) => pageId !== 'qzone');
-    const nextLocal = pages.find((page) => page.id !== 'qzone' && isIdle(page.id));
-    const qzone = pages.find((page) => page.id === 'qzone' && isIdle(page.id));
+    const activeLocal = [...inFlight.current.entries()].filter(([pageId]) => pageId !== 'qzone');
+    const localBusy = activeLocal.length > 0;
+    const currentIndex = currentPage ? pages.indexOf(currentPage) : -1;
 
-    if (currentPage && isIdle(currentPage.id) && (currentPage.id === 'qzone' || !localBusy)) {
-      void loadPage(currentPage.id, true);
-      return;
+    if (currentPage) {
+      const pendingCurrent = inFlight.current.get(currentPage.id);
+      if (pendingCurrent && !pendingCurrent.foreground) {
+        // 后台预取正好算到当前页：直接转正并提权，不丢掉已有进度。
+        void loadPage(currentPage.id, true);
+        return;
+      }
+      if (isIdle(currentPage.id)) {
+        if (currentPage.id !== 'qzone' && localBusy) {
+          for (const [pageId, entry] of activeLocal) {
+            if (!entry.foreground) cancelPage(pageId, true);
+          }
+        }
+        const stillLocalBusy = [...inFlight.current.keys()].some((pageId) => pageId !== 'qzone');
+        if (currentPage.id === 'qzone' || !stillLocalBusy) {
+          void loadPage(currentPage.id, true);
+          return;
+        }
+      }
     }
+
+    const nextLocal = pickNearestIdlePage(
+      pages,
+      currentIndex,
+      isIdle,
+      (pageId) => pageId !== 'qzone',
+    );
+    const qzone = pages.find((page) => page.id === 'qzone' && isIdle(page.id));
     const next = localBusy ? (!nextLocal ? qzone : undefined) : (nextLocal ?? qzone);
     if (next)
       return scheduleBackgroundLoad(() => {
         if (isIdle(next.id)) return loadPage(next.id);
       }, SLIDE_EXIT_MS);
-  }, [tabActive, onEntry, manifestCurrent, currentPage, pages, states, loadPage]);
+  }, [tabActive, onEntry, manifestCurrent, currentPage, pages, states, loadPage, cancelPage]);
 
   const retryPage = (pageId: string) => {
     setStates((current) => {

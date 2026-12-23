@@ -15,7 +15,15 @@ const f = vi.hoisted(() => ({
   })),
 }));
 vi.mock('electron', () => ({
-  app: { getPath: () => f.root, isPackaged: false },
+  app: {
+    getPath: (name: string) =>
+      name === 'downloads'
+        ? join(f.root, 'downloads')
+        : name === 'desktop'
+          ? join(f.root, 'desktop')
+          : f.root,
+    isPackaged: false,
+  },
   dialog: { showOpenDialog: f.open, showSaveDialog: f.save },
   shell: {},
   nativeImage: {},
@@ -31,13 +39,15 @@ beforeEach(() => {
   vi.clearAllMocks();
   f.defaultDirectory = null;
 });
-it('保存位置优先同类历史，其次默认目录，最后桌面；不同用途相互独立', async () => {
+it('保存位置优先同类历史，其次默认目录，最后下载；不同用途相互独立', async () => {
   const configured = join(f.root, 'configured');
   const previous = join(f.root, 'previous');
   mkdirSync(configured);
   mkdirSync(previous);
   await electronHost.pickSaveTarget({ defaultName: 'first.png', locationKey: 'image' });
-  expect(f.save.mock.calls.at(-1)?.[0]).toMatchObject({ defaultPath: join(f.root, 'first.png') });
+  expect(f.save.mock.calls.at(-1)?.[0]).toMatchObject({
+    defaultPath: join(f.root, 'downloads', 'first.png'),
+  });
   f.defaultDirectory = configured;
   await electronHost.pickSaveTarget({ defaultName: 'second.png', locationKey: 'image' });
   expect(f.save.mock.calls.at(-1)?.[0]).toMatchObject({

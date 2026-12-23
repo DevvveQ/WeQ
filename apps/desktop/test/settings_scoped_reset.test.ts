@@ -295,7 +295,7 @@ describe('设置预设', () => {
     });
     expect(await api.presetMatch()).toBeNull();
     const { items, revision } = await api.previewPreset('geek');
-    expect(items).toHaveLength(88);
+    expect(items).toHaveLength(96);
     expect(items).toContainEqual(
       expect.objectContaining({
         id: 'message-content:animateInlineFaces',
@@ -312,14 +312,22 @@ describe('设置预设', () => {
       componentStyle: 'yunli',
       showInteractionBadge: true,
       showTypingBadge: true,
+      collapseConsecutiveGrayTips: true,
       showEmptyMessages: true,
       showReactionEvents: true,
-      showInputStatusEvents: 'unsent',
+      showInputStatusEvents: 'all',
       animateInlineFaces: false,
       stickerClickModeWide: 'smart',
       stickerClickModeNarrow: 'smart',
     });
     expect(result.qqCapabilityMode).toBe('complete');
+    expect(result).toMatchObject({
+      showMessageDate: 'off',
+      showMessageTime: 'always',
+      showMessageDevice: 'always',
+      showMessageSeq: 'hover',
+      showMessageRoaming: 'hover',
+    });
     expect(result.contactCard.visible).toMatchObject({
       signature: false,
       qid: true,
@@ -370,8 +378,13 @@ describe('设置预设', () => {
     const friendly = await api.previewPreset('friendly');
     await api.applyPreset({ preset: 'friendly', revision: friendly.revision });
     expect(await api.presetMatch()).toBe('friendly');
-    expect(config.getSettings().contactCard.visible.sports).toBe(false);
+    expect(config.getSettings().contactCard.visible).toMatchObject({
+      sports: false,
+      senderNameHistory: false,
+      clientHistory: false,
+    });
     expect(config.getSettings().sharedPreferences.client).toMatchObject({
+      collapseConsecutiveGrayTips: false,
       showReactionEvents: false,
       showInputStatusEvents: 'off',
       stickerClickModeWide: 'insert',
@@ -882,22 +895,29 @@ describe('分级恢复默认', () => {
     state.settings.agentLab.defaultModel = { providerId: 'p', model: 'chat' };
     state.settings.agentLab.defaultVisionModel = { providerId: 'p', model: 'vision' };
     state.settings.agentLab.defaultEmbeddingModel = { providerId: 'p', model: 'embedding' };
+    state.settings.agentLab.defaultImageModel = { providerId: 'p', model: 'image' };
     state.settings.agentLab.defaultContextWindowTokens = 240_000;
     state.settings.agentLab.defaultMaxOutputTokens = null;
-    const preview = await caller().preview({ page: 'api-models', card: 'api-default' });
+    const preview = await caller().preview({ page: 'api-services', card: 'api-default' });
     expect(preview.items.map((item) => item.label)).toEqual([
       '默认聊天模型',
       '默认视觉模型',
-      '图片解读思考强度',
       '默认向量模型',
+      '默认生图模型',
       '默认上下文窗口',
       '默认最大输出',
     ]);
-    await caller().restore({ page: 'api-models', card: 'api-default', source: null });
+    // 旧页面 id 仍兼容预览该卡片。
+    const legacyPreview = await caller().preview({ page: 'api-models', card: 'api-default' });
+    expect(legacyPreview.items.map((item) => item.id)).toEqual(
+      preview.items.map((item) => item.id),
+    );
+    await caller().restore({ page: 'api-services', card: 'api-default', source: null });
     expect(state.calls).toEqual([
       ['setAgentLabDefaultModel', { ref: null }],
       ['setDefaultVisionModel', { ref: null }],
       ['setDefaultEmbeddingModel', { ref: null }],
+      ['setDefaultImageModel', { ref: null }],
       [
         'setAgentLabModelTokenDefaults',
         { defaultContextWindowTokens: DEFAULT_APP_SETTINGS.agentLab.defaultContextWindowTokens },
@@ -907,6 +927,12 @@ describe('分级恢复默认', () => {
         { defaultMaxOutputTokens: DEFAULT_APP_SETTINGS.agentLab.defaultMaxOutputTokens },
       ],
     ]);
+    state.calls.length = 0;
+    state.settings.agentLab.defaultVisionReasoningEffort = 'high';
+    const visionPreview = await caller().preview({ page: 'recognition', card: 'vision-analysis' });
+    expect(visionPreview.items.map((item) => item.label)).toEqual(['图片解读思考强度']);
+    await caller().restore({ page: 'recognition', card: 'vision-analysis', source: null });
+    expect(state.calls).toEqual([['setDefaultVisionReasoningEffort', { effort: 'off' }]]);
   });
   it('历史消息补全的恢复预览包含条件隐藏的配置，打开会话的恢复不包含它们', async () => {
     state.settings.sharedPreferences.client = {

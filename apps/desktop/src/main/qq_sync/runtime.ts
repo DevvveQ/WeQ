@@ -2,7 +2,7 @@ import { connect } from 'node:net';
 import { execFile, spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { link, mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
+import { access, link, mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -12,16 +12,34 @@ import { resolveChildWorkerPath } from '../worker_path';
 import {
   DEFAULT_QQ_SYNC_PORT,
   QQ_SYNC_CONTROL_VERSION,
+  readQqSyncBuildId,
   requestProxy,
   type SyncProxyConfig,
   type SyncProxyRequest,
   type SyncProxyStatus,
 } from './ipc';
 
+declare global {
+  var __WEQ_QQ_SYNC_BUILD_ID__: string | undefined;
+}
+
 const starting = new Map<string, Promise<{ config: SyncProxyConfig; status: SyncProxyStatus }>>();
 const enabledByRoot = new Map<string, { enabled: boolean; expiresAt: number }>();
+const expectedBuildIds = new Map<string, string>();
 const moduleDir = dirname(fileURLToPath(import.meta.url));
 const runCommand = promisify(execFile);
+
+/** 优先使用随当前主进程一起构建的 buildId；未打包环境仅首次从磁盘读取并缓存。 */
+export function resolveExpectedQqSyncBuildId(entry: string): string | undefined {
+  if (typeof globalThis.__WEQ_QQ_SYNC_BUILD_ID__ === 'string') {
+    return globalThis.__WEQ_QQ_SYNC_BUILD_ID__;
+  }
+  const cached = expectedBuildIds.get(entry);
+  if (cached) return cached;
+  const buildId = readQqSyncBuildId(entry);
+  if (buildId) expectedBuildIds.set(entry, buildId);
+  return buildId;
+}
 
 export function isQqSyncProxyEnabled(root: string): boolean {
   const now = Date.now();
@@ -115,12 +133,27 @@ async function ensureQqSyncController(root: string, deferListen = false) {
   if (prior) return prior;
   const promise = (async () => {
     const config = await ensureConfig(root);
+    const entry = resolveChildWorkerPath('qqSyncWorker.mjs', moduleDir);
+    const expectedBuildId = resolveExpectedQqSyncBuildId(entry);
+    const isCurrent = (candidate: SyncProxyStatus | undefined): boolean =>
+      Boolean(
+        candidate &&
+          (candidate.protocolVersion ?? 1) >= QQ_SYNC_CONTROL_VERSION &&
+          (!expectedBuildId || candidate.buildId === expectedBuildId),
+      );
     const readStatus = () => requestProxy<SyncProxyStatus>(config, { op: 'status' }, 1000);
     const status = await readStatus().catch(() => undefined);
-    if (status && (status.protocolVersion ?? 1) >= QQ_SYNC_CONTROL_VERSION)
-      return { config, status };
-    const entry = resolveChildWorkerPath('qqSyncWorker.mjs', moduleDir);
+    if (status && isCurrent(status)) return { config, status };
     if (status) {
+      getLogger().info('升级 QQ 同步代理', {
+        scope: 'qq-sync',
+        event: 'qq-proxy-upgrade',
+        pid: status.pid,
+        fromProtocol: status.protocolVersion ?? 1,
+        toProtocol: QQ_SYNC_CONTROL_VERSION,
+        fromBuildId: status.buildId?.slice(0, 12),
+        toBuildId: expectedBuildId?.slice(0, 12),
+      });
       if (!Number.isSafeInteger(status.pid) || status.pid <= 1)
         throw new Error('旧代理进程信息无效');
       await writeFile(
@@ -141,16 +174,22 @@ async function ensureQqSyncController(root: string, deferListen = false) {
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
       }
-      // 旧监护进程在正常退出时释放锁，随后再启动新版。
+      // 旧监护进程在子进程正常退出后会删除 supervisor.json，等锁释放后再拉起新版。
+      const supervisorLock = join(root, 'qq-client-sync', 'supervisor.json');
       for (let attempt = 0; attempt < 30; attempt++) {
-        await new Promise((resolve) => setTimeout(resolve, 100));
+        let workerAlive = true;
         try {
           process.kill(status.pid, 0);
-        } catch {
-          break;
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === 'ESRCH') workerAlive = false;
         }
+        const lockExists = await access(supervisorLock).then(
+          () => true,
+          () => false,
+        );
+        if (!workerAlive && !lockExists) break;
+        await new Promise((resolve) => setTimeout(resolve, 100));
       }
-      await new Promise((resolve) => setTimeout(resolve, 300));
     }
     const child = spawn(
       process.execPath,
@@ -176,8 +215,7 @@ async function ensureQqSyncController(root: string, deferListen = false) {
     for (let attempt = 0; attempt < 30; attempt++) {
       await new Promise((resolve) => setTimeout(resolve, 200));
       const current = await readStatus().catch(() => undefined);
-      if (current && (current.protocolVersion ?? 1) >= QQ_SYNC_CONTROL_VERSION)
-        return { config, status: current };
+      if (current && isCurrent(current)) return { config, status: current };
     }
     throw new Error(status ? 'QQ 同步代理升级后未就绪' : 'QQ 同步代理控制进程未就绪');
   })();

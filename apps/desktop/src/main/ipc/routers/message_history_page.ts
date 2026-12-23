@@ -5,6 +5,7 @@ import {
   timelineRowKey,
   timelineSeq,
 } from '../../../shared/roaming_timeline';
+import { finalizeMessageWires } from '../message_wire_enrichment';
 import { roamingMsgToWire } from '../roaming_message_wire';
 import { c2cMsgToWire, groupMsgToWire, type ChatMsgWire } from '../serde';
 
@@ -23,7 +24,7 @@ function compare(a: MessageHistoryCursor, b: MessageHistoryCursor) {
 }
 
 export async function readMessageHistoryPage(
-  { msgs, gapHistory }: AccountServices,
+  { msgs, gapHistory, dressInstall, deviceSources }: AccountServices,
   input: {
     record: 'recalled' | 'deleted';
     kind: 'group' | 'c2c';
@@ -101,11 +102,12 @@ export async function readMessageHistoryPage(
       : (rows as Parameters<typeof c2cMsgToWire>[0][]).map(c2cMsgToWire)
     ).map((row) => [row.msgId, row]),
   );
+  const resultRows = page.flatMap(({ key, wire }) => {
+    const row = wire ?? local.get(key.id);
+    return (record === 'recalled' ? row?.recall : row?.deletedKind) && row ? [row] : [];
+  });
   return {
-    rows: page.flatMap(({ key, wire }) => {
-      const row = wire ?? local.get(key.id);
-      return (record === 'recalled' ? row?.recall : row?.deletedKind) && row ? [row] : [];
-    }),
+    rows: finalizeMessageWires({ dressInstall, deviceSources }, kind, conv, resultRows),
     nextBefore: ordered.length > limit ? page.at(-1)!.key : null,
   };
 }

@@ -62,8 +62,8 @@ vi.mock('../src/renderer/src/components/intentSense/IntentSuggestionBar', () => 
     return null;
   },
 }));
-vi.mock('../src/renderer/src/components/intentSense/MessageIntentSense', () => ({
-  MessageIntentSense: () => null,
+vi.mock('../src/renderer/src/components/intentSense/useMessageIntentSense', () => ({
+  useMessageIntentSense: () => ({ chipsNode: null, overlaysNode: null, showChips: false }),
 }));
 vi.mock('../src/renderer/src/trpc/client', () => {
   const proxy = (): unknown =>

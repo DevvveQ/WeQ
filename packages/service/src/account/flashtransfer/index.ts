@@ -5,6 +5,7 @@ export { FlashTransferFilesService } from './service';
 export type {
   FlashListFile,
   FlashListResult,
+  FlashUploader,
   FlashSelection,
   FlashDownloadFile,
   FlashDownloadTask,

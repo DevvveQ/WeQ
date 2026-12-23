@@ -10,7 +10,7 @@
  * service stringifies them at the JSON boundary.
  */
 
-import type { Element, SetEmojiItem, MsgDecoration } from '@weq/codec';
+import type { Element, MsgDecoration, OfflineClientClusterKind, SetEmojiItem } from '@weq/codec';
 
 export interface C2cMsg {
   msgId: bigint;
@@ -63,6 +63,8 @@ export interface C2cMsg {
   sendType?: bigint;
   /** Per-message decoration (column 40801): bubble/font/widget itemIds. */
   decoration?: MsgDecoration;
+  /** 本地 `40801` 参考端簇推断（私聊 2/1 且 40013∈{0,1,2}，与实时构建号严格分开）。 */
+  offlineDeviceCluster?: OfflineClientClusterKind;
 }
 
 export type SenderNameAtTime = { name: string; kind: 'display' | 'nickname' };
@@ -98,6 +100,10 @@ export interface GroupMsg {
   msgRandom?: bigint;
   /** Per-message decoration (column 40801): bubble/font/widget itemIds. */
   decoration?: MsgDecoration;
+  /** 列 40013：本机发送／其他端同步／收到。 */
+  sendType?: bigint;
+  /** 本地合并 `40801` 参考端簇推断（群聊 2/1 或 9/33 且 40013∈{0,1,2}，与实时构建号严格分开）。 */
+  offlineDeviceCluster?: OfflineClientClusterKind;
   /**
    * 群聊 `total_seq` 同步水位占位空壳（`40011=1, 40012=1, 40041=2, 40009=1, 40800 IS NULL, 40900 IS NULL`）。
    * QQ 用于垫平本地 `MAX(40008)`，不是已删除或撤回的聊天消息。
@@ -204,9 +210,9 @@ export interface GroupInteractionTally {
 
 /**
  * One (peer, calendar-day) bucket of private-chat messages — the atomic unit
- * for the annual report's private-chat highlights page. Direction is derived
- * per row with the same rule as `countByDirection` (40021 is always the peer,
- * so a row whose senderUid differs from the peer was sent by the account).
+ * for the annual report's private-chat highlights page. Direction uses
+ * `40013 IN (1, 2, 4, 5)` when available (falling back to `40020 != 40021` on
+ * minimal fixtures without `40013`).
  */
 export interface C2cPeerDayTally {
   /** Conversation peer (column 40021). */
@@ -224,9 +230,9 @@ export interface C2cPeerDayTally {
  * 不是消息条数。
  *
  * 同一会话里相邻两条消息的间隔超过 `CONVERSATION_GAP_SECONDS` 时，下一条消息
- * 所在的那一侧记一次「开场」；时间窗内该会话的第一条消息也记一次。方向沿用
- * `countByDirection` 的自证判据（40021 恒为对端，senderUid != targetUid 即我
- * 发出的消息），所以无需外部身份。
+ * 所在的那一侧记一次「开场」；时间窗内该会话的第一条消息也记一次。方向与
+ * `countByDirection` 一致：优先按 `40013 IN (1, 2, 4, 5)`，缺列时退回
+ * `40020 != 40021`。
  */
 export interface C2cInitiationTally {
   /** Conversation peer (column 40021). */
@@ -289,7 +295,7 @@ export interface DressOutfitTally {
 export interface DressTally {
   /** 气泡 itemId → 用它发出的消息条数。 */
   bubble: Record<number, number>;
-  /** 聊天字体 itemId → 条数。40801 里字体有 41525 / 41531 两个 tag，解码已归一。 */
+  /** 聊天字体 itemId → 条数。从 40801 的 41531 解码。 */
   font: Record<number, number>;
   /** 头像挂件 itemId → 条数。 */
   widget: Record<number, number>;
@@ -297,6 +303,23 @@ export interface DressTally {
   decorated: number;
   /** `"bubbleId:fontId:widgetId"` → 这套的使用情况。 */
   outfits: Record<string, DressOutfitTally>;
+}
+
+/** 离线 `40801` 参考端簇计数（排除机器人后的人类端簇为 android / ios / desktop）。 */
+export interface ClientClusterCounts {
+  android: number;
+  ios: number;
+  desktop: number;
+  bot: number;
+}
+
+export interface PeerClusterTally extends ClientClusterCounts {
+  peerUid: string;
+}
+
+export interface ClientClusterTally {
+  totals: ClientClusterCounts;
+  peers: PeerClusterTally[];
 }
 
 /**

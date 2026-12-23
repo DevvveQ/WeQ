@@ -661,6 +661,7 @@ export async function openStaticAccount(
   // 数据线消息表结构同 c2c，复用 C2cMsgDb 只换表名。
   const datalineMsgs = new C2cMsgDb(nt, { ...opts(msgDbPath), table: 'dataline_msg_table' });
   const groupMsgs = new GroupMsgDb(nt, {
+    staticTimeIndex: () => !salvage?.level(),
     ...opts(msgDbPath),
     senderNameIndexPath: () =>
       join(

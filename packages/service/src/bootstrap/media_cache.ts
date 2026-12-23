@@ -215,6 +215,18 @@ export class MediaCacheService {
     return promise;
   }
 
+  /** 只读未过期的磁盘缓存；缺失或已过期返回 null，绝不回源下载。 */
+  async getCached(
+    url: string,
+    subdir: CacheSubdir = 'avatar',
+    ttl?: number,
+  ): Promise<MediaBlob | null> {
+    if (!isHttpUrl(url)) return null;
+    const effectiveTtl = ttl ?? ttlForSubdir(subdir);
+    if (effectiveTtl === 0) return null;
+    return this.readFromDisk(url, subdir, effectiveTtl);
+  }
+
   /** 只读已有缓存，包括过期条目；导出不因 TTL 删图或隐式回源。 */
   async getLocal(url: string, subdir: CacheSubdir = 'avatar'): Promise<MediaBlob | null> {
     if (!isHttpUrl(url)) return null;

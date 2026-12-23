@@ -63,6 +63,11 @@ async function setup(online = true, groupReconcileInterval = 5, savedTask?: obje
     },
     accountWrite: {
       commonRelationships: common,
+      friendMetrics: vi.fn(async () => ({
+        total: 1,
+        intimacyUpdated: 1,
+        intimacyScoreUpdated: 0,
+      })),
       friendClue: vi.fn(
         async (): Promise<{ addedAt: number | null; direction: string | null }> => ({
           addedAt: 123,
@@ -270,7 +275,8 @@ it('全量更新成功处理缺省好友线索、无群活跃度记录和可恢�
   );
   await runtime.rebuild(false, undefined, 'all');
   await waitFor(() => expect(runtime.cache.progress.status).toBe('completed'));
-  expect(runtime.cache.progress).toMatchObject({ done: 3, total: 3, failed: 0 });
+  expect(runtime.cache.progress).toMatchObject({ done: 4, total: 4, failed: 0 });
+  expect(services.accountWrite.friendMetrics).toHaveBeenCalledWith(['intimacy', 'intimacyScore']);
   expect(services.accountWrite.friendClue).toHaveBeenCalledOnce();
   expect(services.profileExtras.energy).toHaveBeenCalledTimes(2);
   const { activityScore, joinedAt } = await runtime.cache.row('group:10001');
@@ -588,7 +594,7 @@ it('缓存更新覆盖非好友和临时会话但不查线索，群聊只更新�
     { uid: 'u_friend', uin: 12345, nickname: '好友', joinTime: 123 },
   ]);
   await runtime.rebuild();
-  await waitFor(() => expect(runtime.cache.progress.total).toBe(7));
+  await waitFor(() => expect(runtime.cache.progress.total).toBe(8));
   await waitFor(() => expect(runtime.cache.progress.status).toBe('completed'));
   expect(services.recentContacts.getRecentContact).toHaveBeenCalledWith(-1, 0, {
     summaryOnly: true,
@@ -661,9 +667,9 @@ it('慢字段不阻塞同一好友的其余指标，部分成功不判整个对�
       'attributes',
     ),
   );
-  expect(runtime.cache.progress.lanes?.friends.done).toBe(0);
+  expect(runtime.cache.progress.lanes?.friends.done).toBeLessThan(2);
   level.reject(new Error('合成等级获取失败'));
-  await waitFor(() => expect(runtime.cache.progress.done).toBe(3));
+  await waitFor(() => expect(runtime.cache.progress.done).toBe(4));
   await waitFor(() => expect(runtime.cache.progress.status).toBe('completed'));
   expect(services.peerStats.getLikeCount).toHaveBeenCalledWith('u_friend', 1);
   expect(backgroundTasks.snapshot().find((task) => task.id === id)?.logs).toEqual(

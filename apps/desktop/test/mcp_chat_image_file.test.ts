@@ -67,6 +67,7 @@ it('uses the existing original downloader for the requested image index without 
   });
   expect(getGroupMessageById).toHaveBeenCalledWith('123', 9007199254740993n);
   expect(resolve.mock.calls[0]?.[0].get('name')).toBe('actual.png');
+  expect(resolve.mock.calls[0]?.[0].get('t')).toBe('1792461600000');
   expect(resolve.mock.calls[0]?.[1]).toBe(true);
   expect(findFile).not.toHaveBeenCalled();
 });
@@ -75,6 +76,7 @@ it('keeps thumbnail provenance and does not resolve a row from another conversat
   resolve.mockRejectedValue(new Error('original not available'));
   findFile.mockResolvedValue({ source: null, thumb: '/fixture/thumb.png' });
   expect(await chatImageFileForTool(target)).toMatchObject({ variant: 'thumbnail' });
+  expect(findFile).toHaveBeenCalledWith(1792461600000, 'actual.png', 'pic', undefined);
   getGroupMessageById.mockResolvedValue({ ...row, targetGroupCode: '456' });
   resolve.mockClear();
   expect(await chatImageFileForTool(target)).toEqual({ ...target, found: false });

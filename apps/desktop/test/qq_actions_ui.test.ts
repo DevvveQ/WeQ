@@ -246,6 +246,9 @@ vi.mock('../src/renderer/src/trpc/client', () => {
         getAccountConfig: {
           useQuery: () => ({ data: { uin: '10001', configId: state.configId } }),
         },
+        getGroupAlbumAccessState: {
+          useQuery: () => ({ data: { qqOnline: true, attachEnabled: true } }),
+        },
         getProfile: { useQuery: () => ({ data: null }) },
         listCategories: { useQuery: () => ({ data: state.data.categories }) },
         qqActions: Object.fromEntries(
@@ -1524,6 +1527,7 @@ describe('QQ 主动操作的实际界面', () => {
     currentAnnouncement = '保留已读摘要';
     f.update();
     expect(f.host.textContent).toContain(currentAnnouncement);
+    expect(f.host.textContent).not.toContain('当前公告');
     expect(f.host.textContent).not.toContain('正在读取公告');
     bulletinsStatus = undefined;
     currentAnnouncement = undefined;
@@ -1794,7 +1798,7 @@ describe('QQ 主动操作的实际界面', () => {
       h(GroupAnnouncementsDialog, {
         groupCode: '123',
         groupName: '合成群与长名称布局检查',
-        currentAnnouncement: '当前公告摘要',
+        currentAnnouncement: '另行展示的群资料摘要',
         bulletins: [
           {
             fid: 'local-b',
@@ -1808,6 +1812,7 @@ describe('QQ 主动操作的实际界面', () => {
         onClose: vi.fn(),
       }),
     );
+    expect(f.host.textContent).not.toContain('另行展示的群资料摘要');
     captureManagement(f.host, 'reader');
     act(() => f.button('新建公告').click());
     value(f.host, '新公告内容', '准备发布的合成公告正文。\n第二行内容');

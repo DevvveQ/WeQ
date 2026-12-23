@@ -55,6 +55,7 @@
 .weq-window-content > .weq-deleted,
 .weq-window-content > .weq-compose,
 .weq-window-content > .weq-ft,
+.weq-window-content > .weq-ft-history,
 .weq-window-content > .weq-blob-dialog {
   width: 100%;
   height: 100%;

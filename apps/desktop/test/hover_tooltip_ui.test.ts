@@ -337,3 +337,61 @@ it('靠近右下角时按完整提示尺寸向左、向上避让', async () => {
     button.remove();
   }
 });
+
+it('时间详情浮层支持轻点立即弹出与再点关闭，不吞右键且在多选模式下放行点击', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.useFakeTimers();
+  const host = document.createElement('div');
+  const row = document.createElement('div');
+  const label = document.createElement('span');
+  label.textContent = '对方曾输入（约 12 秒）';
+  label.title = '2026-12-20 09:00:00 – 2026-12-20 09:00:12（北京时间）';
+  label.setAttribute('data-time-detail', '');
+  label.tabIndex = 0;
+  row.append(label);
+  document.body.append(host, row);
+  const root = createRoot(host);
+  const bubble = () => document.querySelector('[role="tooltip"]');
+  try {
+    act(() => root.render(createElement(HoverTooltip)));
+
+    await act(async () => {
+      label.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
+      label.click();
+    });
+    expect(bubble()?.textContent).toBe('2026-12-20 09:00:00 – 2026-12-20 09:00:12（北京时间）');
+
+    await act(async () => {
+      label.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
+      label.click();
+    });
+    expect(bubble()).toBeNull();
+
+    await act(async () => {
+      label.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
+      label.click();
+    });
+    expect(bubble()?.textContent).toBe('2026-12-20 09:00:00 – 2026-12-20 09:00:12（北京时间）');
+
+    const menuEvent = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+    await act(async () => {
+      label.dispatchEvent(menuEvent);
+    });
+    expect(menuEvent.defaultPrevented).toBe(false);
+    expect(bubble()).toBeNull();
+
+    row.classList.add('selection-mode');
+    const selectClick = vi.fn();
+    row.addEventListener('click', selectClick);
+    await act(async () => {
+      label.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
+      label.click();
+    });
+    expect(selectClick).toHaveBeenCalledOnce();
+    expect(bubble()).toBeNull();
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    row.remove();
+  }
+});

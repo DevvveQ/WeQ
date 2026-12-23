@@ -11,7 +11,7 @@ import { networkFetch } from '@weq/network';
  * pagination_info 分页（OpenList 只拉第一页 70 条，这里补全到 isEnd）。
  */
 import { getLogger, logErrorContext } from '../../common/logger';
-import type { FlashListFile } from './types';
+import type { FlashListFile, FlashUploader } from './types';
 
 const BASE_URL = 'https://qfile.qq.com';
 /** 匿名 QQ UIN（OpenList 同款）。 */
@@ -29,6 +29,7 @@ const logger = getLogger().child({ scope: 'flash-transfer-http' });
 
 interface RawFileEntry {
   name?: string;
+  path?: string;
   is_dir?: boolean;
   file_size?: string;
   file_physical_size?: string;
@@ -38,6 +39,9 @@ interface RawFileEntry {
   fileset_id?: string;
   cli_fileid?: string;
   file_sha1?: string;
+  uploader_id?: string;
+  upload_batch_id?: string;
+  create_timestamp?: string;
   physical?: {
     id?: string;
     status?: number;
@@ -46,11 +50,24 @@ interface RawFileEntry {
   };
 }
 
+interface RawUploader {
+  uploader_id?: string;
+  nickname?: string;
+  avatar_url?: string;
+  is_self?: boolean;
+  is_creator?: boolean;
+}
+
+interface RawUploaderInfo {
+  uploaders?: RawUploader[];
+}
+
 interface RawFileList {
   pagination_info?: string;
   parent_id?: string;
   is_end?: boolean;
   depth?: number;
+  uploader_info?: RawUploaderInfo;
   file_list?: RawFileEntry[];
 }
 
@@ -75,7 +92,7 @@ interface ReqInfo {
   req_depth: number;
   count: number;
   pagination_info: string | null;
-  filter_condition: { file_category: number };
+  filter_condition: { file_category: number; exclude_deleted: boolean };
   sort_conditions: Array<{ sort_field: number; sort_order: number }>;
 }
 
@@ -111,20 +128,55 @@ function parseSize(value: string | undefined): number {
   return Number.isFinite(n) && n > 0 ? n : 0;
 }
 
+function parseTimestamp(value: string | undefined): number {
+  if (!value) return 0;
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+function fileNameOf(raw: RawFileEntry): string {
+  const name = raw.name?.trim();
+  if (name) return name;
+  const fromPath = raw.path
+    ?.split('/')
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .at(-1);
+  return fromPath || '未知文件';
+}
+
 function mapFile(raw: RawFileEntry): FlashListFile {
   const physical = raw.physical ?? {};
   return {
-    name: raw.name || '未知文件',
+    name: fileNameOf(raw),
     isDir: raw.is_dir === true,
-    fileSize: parseSize(raw.file_physical_size || raw.file_size),
+    // 目录与压缩包内条目的物理大小常为 "0"，逻辑大小 file_size 才是总大小。
+    fileSize: parseSize(raw.file_size) || parseSize(raw.file_physical_size),
     fileId: raw.srv_fileid || raw.cli_fileid || physical.id || '',
     parentId: raw.parent_id || raw.srv_parent_fileid || '',
     filesetId: raw.fileset_id || '',
     physicalId: physical.id || '',
     cliFileId: raw.cli_fileid || '',
+    uploaderId: raw.uploader_id || '',
+    uploadBatchId: raw.upload_batch_id || '',
+    createTimestamp: parseTimestamp(raw.create_timestamp),
     status: physical.status ?? 0,
     fileSha1: raw.file_sha1,
   };
+}
+
+function mapUploaders(raw: RawUploaderInfo | undefined): FlashUploader[] {
+  return (raw?.uploaders ?? []).flatMap((uploader) => {
+    const id = uploader.uploader_id ?? '';
+    if (!id) return [];
+    return [
+      {
+        id,
+        nickname: uploader.nickname || id,
+        avatarUrl: uploader.avatar_url ?? '',
+      },
+    ];
+  });
 }
 
 function assertOk(body: { retcode?: number; message?: string }, what: string): void {
@@ -190,8 +242,11 @@ export class FlashTransferClient {
           req_depth: 1,
           count,
           pagination_info: pagination,
-          filter_condition: { file_category: 0 },
-          sort_conditions: [{ sort_field: 0, sort_order: 0 }],
+          filter_condition: { file_category: 0, exclude_deleted: true },
+          sort_conditions: [
+            { sort_field: 4, sort_order: 2 },
+            { sort_field: 0, sort_order: 1 },
+          ],
         },
       ],
       support_folder_status: true,
@@ -217,28 +272,39 @@ export class FlashTransferClient {
     return item;
   }
 
-  /** 拉取普通目录的完整文件列表（自动翻页到 isEnd）。 */
-  async listFiles(filesetId: string, parentId: string): Promise<FlashListFile[]> {
-    const out: FlashListFile[] = [];
+  /** 拉取普通目录的完整文件列表及上传人资料（自动翻页到 isEnd）。 */
+  async listDirectory(
+    filesetId: string,
+    parentId: string,
+  ): Promise<{ files: FlashListFile[]; uploaders: FlashUploader[] }> {
+    const files: FlashListFile[] = [];
+    let uploaders: FlashUploader[] = [];
     let pagination: string | null = null;
 
     for (let page = 0; page < MAX_PAGES; page += 1) {
       const list = await this.filePage(filesetId, parentId, PAGE_SIZE, pagination);
       if (!list) break;
-      out.push(...(list.file_list ?? []).map(mapFile));
+      if (!uploaders.length) uploaders = mapUploaders(list.uploader_info);
+      files.push(...(list.file_list ?? []).map(mapFile));
       if (list.is_end || !list.pagination_info) break;
       pagination = list.pagination_info;
     }
-    return out;
+    return { files, uploaders };
   }
 
-  /** 拉取压缩包内部目录的完整文件列表（自动翻页到 isEnd）。 */
-  async listCompressedFiles(
+  /** 拉取普通目录的完整文件列表（自动翻页到 isEnd）。 */
+  async listFiles(filesetId: string, parentId: string): Promise<FlashListFile[]> {
+    return (await this.listDirectory(filesetId, parentId)).files;
+  }
+
+  /** 拉取压缩包内部目录的完整文件列表及上传人资料（自动翻页到 isEnd）。 */
+  async listCompressedDirectory(
     filesetId: string,
     cliFileId: string,
     parentId: string,
-  ): Promise<FlashListFile[]> {
-    const out: FlashListFile[] = [];
+  ): Promise<{ files: FlashListFile[]; uploaders: FlashUploader[] }> {
+    const files: FlashListFile[] = [];
+    let uploaders: FlashUploader[] = [];
     let pagination: string | null = null;
 
     for (let page = 0; page < MAX_PAGES; page += 1) {
@@ -263,11 +329,21 @@ export class FlashTransferClient {
       assertOk(resp, 'GetCompressedFileFolder');
       const list = resp.data?.file_lists?.[0];
       if (!list) break;
-      out.push(...(list.file_list ?? []).map(mapFile));
+      if (!uploaders.length) uploaders = mapUploaders(list.uploader_info);
+      files.push(...(list.file_list ?? []).map(mapFile));
       if (list.is_end || !list.pagination_info) break;
       pagination = list.pagination_info;
     }
-    return out;
+    return { files, uploaders };
+  }
+
+  /** 拉取压缩包内部目录的完整文件列表（自动翻页到 isEnd）。 */
+  async listCompressedFiles(
+    filesetId: string,
+    cliFileId: string,
+    parentId: string,
+  ): Promise<FlashListFile[]> {
+    return (await this.listCompressedDirectory(filesetId, cliFileId, parentId)).files;
   }
 
   /** 按 physicalId 换下载直链（batchId 与 fileUuid 都用 physicalId，OpenList 同款）。 */

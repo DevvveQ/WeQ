@@ -44,11 +44,18 @@ export function AppLockOverlay(): ReactElement | null {
     refetchOnMount: 'always',
   });
 
-  // 验证器 / 系统认证可用性：与左栏上锁按钮、设置页共用同一查询，
-  // 设置页在绑定 / 解绑后 invalidate，锁屏拿到的一直是最新状态。
+  const autoLockMinutes = settings.data?.autoLockMinutes ?? 0;
+  const appLock = settings.data?.appLock;
+  const inMain = view === 'main';
+  const method = appLock?.method ?? 'totp';
+  const lockEnabled = appLock?.enabled ?? false;
+  const needsAuthStatus = lockEnabled || locked;
+
+  // 验证器 / 系统认证可用性：未启用应用锁且未锁屏时不提前探测系统认证/TOTP。
   const systemAuthQuery = useQuery({
     queryKey: SYSTEM_AUTH_STATUS_QUERY_KEY,
     queryFn: fetchSystemAuthStatus,
+    enabled: needsAuthStatus && (method === 'system' || locked),
     staleTime: 0,
     refetchOnMount: 'always',
     refetchOnWindowFocus: false,
@@ -56,17 +63,12 @@ export function AppLockOverlay(): ReactElement | null {
   const totpQuery = useQuery({
     queryKey: TOTP_STATUS_QUERY_KEY,
     queryFn: fetchTotpStatus,
+    enabled: needsAuthStatus && (method === 'totp' || locked),
     staleTime: 0,
     refetchOnMount: 'always',
     refetchOnWindowFocus: false,
   });
   const [unlocking, setUnlocking] = useState(false);
-
-  const autoLockMinutes = settings.data?.autoLockMinutes ?? 0;
-  const appLock = settings.data?.appLock;
-  const inMain = view === 'main';
-  const method = appLock?.method ?? 'totp';
-  const lockEnabled = appLock?.enabled ?? false;
 
   // Leaving the main view (switch account / sign out) clears the lock — the
   // bootstrap home is its own gate and a stale lock there would trap the user.

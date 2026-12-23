@@ -2,6 +2,7 @@ import { act, createElement as h } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { QzoneForwardAction } from '../src/renderer/src/components/QzoneForwardAction';
+import { mockAutoPageObserver } from './helpers/intersection_observer';
 
 const { query, cancel } = vi.hoisted(() => ({ query: vi.fn(), cancel: vi.fn(async () => {}) }));
 vi.mock('../src/renderer/src/trpc/client', () => ({
@@ -37,6 +38,7 @@ afterEach(() => {
   if (root) act(() => root.unmount());
   host?.remove();
   vi.clearAllMocks();
+  query.mockReset();
   vi.unstubAllGlobals();
 });
 async function setup(autoRead = true) {
@@ -76,13 +78,11 @@ it('未悬停也自动校准数量；悬停复用首屏，不增加按钮或发�
   expect(onSpace).toHaveBeenCalledWith('10003', '合成用户');
 });
 it('按游标追加并去重，遇重复末页停止而不伪造已取得总数', async () => {
+  const io = mockAutoPageObserver();
   query.mockResolvedValueOnce(result()).mockResolvedValueOnce(result([], null, 'repeated-page'));
   await setup();
   await open();
-  const more = [...document.querySelectorAll('button')].find(
-    (button) => button.textContent === '加载更多',
-  )!;
-  await act(async () => more.click());
+  await io.triggerAll();
   expect(query.mock.calls[1]![0].cursor).toEqual(cursor);
   expect(document.querySelectorAll('.weq-qzn-forward-row')).toHaveLength(1);
   expect(document.body.textContent).toContain('已读取 1 人 · 共 1288 次转发');
@@ -91,17 +91,14 @@ it('按游标追加并去重，遇重复末页停止而不伪造已取得总数'
   expect(query).toHaveBeenCalledTimes(2);
 });
 it('后续页失败保留名单，重试仍用失败的游标', async () => {
+  const io = mockAutoPageObserver();
   query
     .mockResolvedValueOnce(result())
     .mockRejectedValueOnce(new Error('合成读取失败'))
     .mockResolvedValueOnce(result([person(), person('b', '第二条转发语')], null, 'complete'));
   await setup();
   await open();
-  await act(async () =>
-    [...document.querySelectorAll('button')]
-      .find((button) => button.textContent === '加载更多')!
-      .click(),
-  );
+  await io.triggerAll();
   expect(document.querySelectorAll('.weq-qzn-forward-row')).toHaveLength(1);
   await act(async () =>
     document.querySelector<HTMLButtonElement>('[title="重试转发名单"]')!.click(),
@@ -127,16 +124,13 @@ it('动态卸载后取消自己的自动读取，不接受迟到回包', async (
   expect(host.querySelector('[aria-label="转发"]')).toBeNull();
 });
 it('关闭再打开保留翻页结果，不重复读取首屏', async () => {
+  const io = mockAutoPageObserver();
   query
     .mockResolvedValueOnce(result())
     .mockResolvedValueOnce(result([person('b', '第二页')], null, 'complete'));
   await setup();
   await open();
-  await act(async () =>
-    [...document.querySelectorAll('button')]
-      .find((button) => button.textContent === '加载更多')!
-      .click(),
-  );
+  await io.triggerAll();
   await act(async () =>
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })),
   );

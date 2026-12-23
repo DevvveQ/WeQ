@@ -70,10 +70,12 @@ import { resolveChatBackdrop, syncDressSkin, syncDressSkinPreloaded } from '../h
 import { useNearViewport } from '../hooks/useNearViewport';
 import { keepElementAnchored } from '../lib/anchorScroll';
 import { useDevelopmentDressTools } from '../hooks/useDevelopmentDressTools';
+import { useMobileBack } from '../hooks/useMobileNavigation';
 import { useMobileWebLayout } from '../hooks/useMobileWebViewport';
 import { useVideoPlaybackSlot } from '../hooks/useVideoPlaybackSlot';
 import { fontFaces } from '../lib/fontFaces';
 import { acquireDecorationStyle } from '../lib/decorationResources';
+import { useSurfaceEscape } from '../lib/surfaceEscape';
 import { useDressDownload } from '../hooks/useDressDownload';
 import { useMultiSelection } from '../hooks/useMultiSelection';
 import { DirectoryToolbar } from './DirectoryToolbar';
@@ -82,8 +84,10 @@ import { pickAccountFile } from '../lib/accountFilePicker';
 import type { DressOpacityKind } from './ChatBackdrop.shared';
 import { ChatBackdrop, ScreenWidget } from './ChatBackdrop';
 import { WorkspacePage } from './WorkspacePages';
+import { PageSnapshotScope } from './PageSnapshots';
 import { usePageState } from './PageSnapshots.shared';
 import { PageScrollSnapshot } from './PageScrollSnapshot';
+import { useTabActive } from './RetainedTabs.shared';
 import { pageValue } from '../lib/pageSnapshots';
 import { MarketEmojiBrowserLightbox } from '../views/export/MarketEmojiBrowserLightbox';
 import { RedPackSkinWall } from './gift/RedPackSkinWall';
@@ -309,12 +313,14 @@ function DressListSkeleton(): ReactElement {
 
 export function DressUpDialog({
   onClose,
+  embedded = false,
   initialKind,
   initialEmojiPackId,
   initialEmojiPackName,
   onOpenConversationSettings,
 }: {
   onClose: () => void;
+  embedded?: boolean;
   /** 从全局搜索等入口直达某个页签（表情页签会带上要定位的表情包）。 */
   initialKind?: DressKind;
   initialEmojiPackId?: string;
@@ -322,7 +328,11 @@ export function DressUpDialog({
   onOpenConversationSettings?: (request: ConversationSettingsRequest) => void;
 }): ReactElement {
   const mobile = useMobileWebLayout();
+  const tabActive = useTabActive();
+  const pageRef = useRef<HTMLDivElement>(null);
   const developmentDressTools = useDevelopmentDressTools();
+  useMobileBack(embedded && tabActive && Boolean(onClose), onClose, 20, () => pageRef.current);
+  useSurfaceEscape(pageRef, embedded ? onClose : undefined, embedded && tabActive, false, false);
   const dialog = useAppDialog();
   const download = useDressDownload();
   const utils = trpc.useUtils();
@@ -1370,8 +1380,8 @@ export function DressUpDialog({
     );
   }
 
-  return (
-    <WorkspacePage title="个性装扮" onClose={onClose} standalone mobileChrome={mobile}>
+  const content = (
+    <>
       {download.prompt}
       <div className="weq-dress-dialog" role="region" aria-labelledby="weq-dress-title">
         <header className="weq-dress-head">
@@ -1538,6 +1548,34 @@ export function DressUpDialog({
           </div>
         ) : null}
       </div>
+    </>
+  );
+
+  return embedded ? (
+    <div
+      ref={pageRef}
+      className="weq-workspace-page weq-workspace-embedded-page"
+      role="region"
+      aria-label="个性装扮"
+      tabIndex={-1}
+    >
+      <PageSnapshotScope name="workspace:main:个性装扮">
+        <PageScrollSnapshot
+          style={{
+            display: 'flex',
+            flex: 1,
+            minWidth: 0,
+            minHeight: 0,
+            flexDirection: 'column',
+          }}
+        >
+          {content}
+        </PageScrollSnapshot>
+      </PageSnapshotScope>
+    </div>
+  ) : (
+    <WorkspacePage title="个性装扮" onClose={onClose} standalone mobileChrome={mobile}>
+      {content}
     </WorkspacePage>
   );
 }

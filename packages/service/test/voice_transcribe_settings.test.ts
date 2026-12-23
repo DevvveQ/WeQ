@@ -22,7 +22,7 @@ describe('识别与转写设置', () => {
     const f = configFixture({ settings: { voiceTranscribe: { modelId: 'legacy-model' } } });
     expect(f.open().getSettings().voiceTranscribe.autoTranscribe).toBe(false);
     f.service.setSettings({ voiceTranscribe: { autoTranscribe: true } });
-    f.service.setSettings({ showMessageTime: true });
+    f.service.setSettings({ showMessageTime: 'always' });
     expect(f.open().getSettings().voiceTranscribe).toMatchObject({
       modelId: 'legacy-model',
       autoTranscribe: true,

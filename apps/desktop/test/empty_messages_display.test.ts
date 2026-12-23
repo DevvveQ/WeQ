@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { resolveEmptyMessageSender } from '../src/renderer/src/components/EmptyMessageTip.shared';
+import {
+  resolveEmptyMessageSender,
+  shouldShowEmptyMessageDevice,
+} from '../src/renderer/src/components/EmptyMessageTip.shared';
 import {
   indexEmptySequences,
   messageGapCount,
@@ -9,6 +12,7 @@ import { SELF_LABEL } from '../src/renderer/src/lib/selfIdentity';
 import {
   isEmptyMessage,
   isRenderableMessage,
+  messageToTemplate,
   resolveEmptyMessageKind,
   toMessageWire,
 } from '../src/renderer/src/views/workspace/messageProjection';
@@ -258,7 +262,124 @@ describe('empty messages display & false-gap suppression', () => {
       name: '好友备注',
     });
 
-    // 6. deleted 空槽不显示发送者
+    // 6. 私聊无发送者身份或占位 senderId 时不得默认归给对方
+    const systemDirectPlaceholder: Message = {
+      ...makeMsg('74084'),
+      conversationId: 'u_peer',
+      senderId: 'system',
+      senderUid: '',
+      emptyKind: 'placeholder',
+    };
+    expect(
+      resolveEmptyMessageSender('placeholder', systemDirectPlaceholder, directConv, selfUser),
+    ).toBeNull();
+    const zeroDirectPlaceholder: Message = {
+      ...makeMsg('74085'),
+      conversationId: 'u_peer',
+      senderId: '0',
+      senderUid: '',
+      emptyKind: 'recalled',
+    };
+    expect(
+      resolveEmptyMessageSender('recalled', zeroDirectPlaceholder, directConv, selfUser),
+    ).toBeNull();
+
+    // 7. deleted 空槽不显示发送者
     expect(resolveEmptyMessageSender('deleted', directPeerMsg, directConv, selfUser)).toBeNull();
+  });
+
+  it('drops epoch-zero timestamps on empty messages and hides device icon on timeless senderless slots', () => {
+    const selfUser: User = {
+      id: 'self:10001',
+      uid: 'u_self',
+      identityLabel: 'QQ',
+      identityValue: '10001',
+      username: '10001',
+      displayName: '我自己',
+    };
+    const groupConv: GroupConversation = {
+      id: '938162139',
+      type: 'group',
+      group: {
+        id: '938162139',
+        identityLabel: '群号',
+        identityValue: '938162139',
+        name: '测试群',
+      },
+      members: [],
+      unreadCount: 0,
+    };
+
+    const timelessPlaceholder = messageToTemplate(
+      makeWire({
+        msgId: '7722029414989196545',
+        msgSeq: '817108',
+        senderUid: '',
+        senderUin: '0',
+        sendTime: '0',
+        emptyKind: 'placeholder',
+      }),
+      groupConv,
+      selfUser,
+    );
+    expect(timelessPlaceholder.createdAt).toBe('');
+    expect(
+      shouldShowEmptyMessageDevice('placeholder', timelessPlaceholder, groupConv, selfUser),
+    ).toBe(false);
+
+    const invalidTimeSync = messageToTemplate(
+      makeWire({
+        msgId: '102',
+        msgSeq: '817109',
+        senderUid: '938162139',
+        senderUin: '0',
+        sendTime: '',
+        emptyKind: 'syncPlaceholder',
+      }),
+      groupConv,
+      selfUser,
+    );
+    expect(invalidTimeSync.createdAt).toBe('');
+    expect(
+      shouldShowEmptyMessageDevice('syncPlaceholder', invalidTimeSync, groupConv, selfUser),
+    ).toBe(false);
+
+    const datedPlaceholder = messageToTemplate(
+      makeWire({
+        msgId: '103',
+        msgSeq: '817110',
+        senderUid: '',
+        senderUin: '0',
+        sendTime: '1797924411',
+        emptyKind: 'placeholder',
+      }),
+      groupConv,
+      selfUser,
+    );
+    expect(datedPlaceholder.createdAt).toBe('2026-12-22T07:26:51.000Z');
+    expect(shouldShowEmptyMessageDevice('placeholder', datedPlaceholder, groupConv, selfUser)).toBe(
+      true,
+    );
+
+    expect(shouldShowEmptyMessageDevice('deleted', datedPlaceholder, groupConv, selfUser)).toBe(
+      false,
+    );
+    // 有发送者即使缺时间也保留设备来源展示；仅无发送者且无时间才隐藏。
+    const senderWithNoTime = messageToTemplate(
+      makeWire({
+        msgId: '104',
+        msgSeq: '817111',
+        senderUid: 'u_alice',
+        senderUin: '30003',
+        sendTime: '0',
+        emptyKind: 'placeholder',
+      }),
+      groupConv,
+      selfUser,
+    );
+    expect(senderWithNoTime.createdAt).toBe('');
+    expect(shouldShowEmptyMessageDevice('placeholder', senderWithNoTime, groupConv, selfUser)).toBe(
+      true,
+    );
   });
 });

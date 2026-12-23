@@ -205,3 +205,25 @@ export function messageMediaSaveSource(target: MessageMediaTarget): MediaSaveSou
     ...(progressTarget ? { progressTarget } : {}),
   };
 }
+
+/** 语音原始 SILK 文件保存来源（独立于现有 WAV 转码保存）。 */
+export function messageRawVoiceSaveSource(target: MessageMediaTarget): MediaSaveSource | null {
+  if (target.kind !== 'ptt' || !target.url) return null;
+  try {
+    const parsed = new URL(target.url, 'http://127.0.0.1');
+    const isPtt =
+      (parsed.protocol === 'weq-media:' && parsed.hostname === 'ptt') ||
+      parsed.pathname === '/_media/ptt';
+    if (!isPtt) return null;
+    parsed.searchParams.set('format', 'raw');
+    const url = target.url.startsWith('/') ? `${parsed.pathname}${parsed.search}` : parsed.href;
+    return {
+      kind: 'url',
+      url,
+      name: target.name || undefined,
+      mediaKind: 'voice',
+    };
+  } catch {
+    return null;
+  }
+}

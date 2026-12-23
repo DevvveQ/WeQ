@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import { MAX_INTENT_CONTEXT_MESSAGES } from '@weq/service/intent-context';
 import type { Message, User } from '../im-template/template/types';
+import { hasActiveModal } from '../lib/overlayStack';
 import { useMessageBatchReview } from '../hooks/useMessageBatchReview';
 import type { MessageBatchAction } from '../lib/messageBatchAction';
 import { MessageBatchActionDialog } from './MessageBatchActionDialog';
@@ -49,7 +50,11 @@ import {
 } from '../lib/messageClipboard';
 import { originalMessageClipboard } from '../lib/originalMessageClipboard';
 import { writeMentionClipboard } from '../lib/mentionClipboard';
-import { messageMediaSaveSource, messageMediaTarget } from '../lib/messageMediaTarget';
+import {
+  messageMediaSaveSource,
+  messageMediaTarget,
+  messageRawVoiceSaveSource,
+} from '../lib/messageMediaTarget';
 import { messageForwardTarget } from '../lib/messageForwardTarget';
 import { selectMessageIds, type SelectionModifiers } from '../lib/messageSelection';
 import { exportMedia } from '../lib/mediaExport';
@@ -74,6 +79,7 @@ import { MessageSelectionMark } from './MessageSelectionMark';
 import { MessageMediaRevealAction } from './MessageMediaRevealAction';
 import { useMediaSave } from './MediaSaveControls.shared';
 import { MessageFavoriteEmojiAction } from './qq-actions/MessageFavoriteEmojiAction';
+import type { MessageDetailsTab } from './MessageDetails';
 import { MessageDetails } from './lazyMainPanels';
 import { MessageMenuButton } from './MessageMenuButton';
 import { useToast } from './Toast.shared';
@@ -126,7 +132,11 @@ export function ForwardRecordList({
   entries: ForwardEntry[];
   actions: ForwardActions;
   groupMessages: boolean;
-  renderRow: (entry: ForwardEntry, standalone?: boolean) => ReactNode;
+  renderRow: (
+    entry: ForwardEntry,
+    standalone?: boolean,
+    onOpenDeviceDetails?: (entry: ForwardEntry, message: Message) => void,
+  ) => ReactNode;
   dismissRef: { current: (() => boolean) | null };
 }) {
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -145,7 +155,15 @@ export function ForwardRecordList({
   const [details, setDetails] = useState<{
     selection: MessageDetailsSelection;
     entry: ForwardEntry;
+    initialTab?: MessageDetailsTab;
   }>();
+  const openDeviceDetails = useCallback((entry: ForwardEntry, message: Message) => {
+    setDetails({
+      selection: { message, cardElements: messageCardElements({ message }) },
+      entry,
+      initialTab: 'device',
+    });
+  }, []);
   const [merging, setMerging] = useState(false);
   const mergePending = useRef(false);
   const press = useRef<{
@@ -320,7 +338,7 @@ export function ForwardRecordList({
     point: { x: number; y: number },
     variant: 'desktop' | 'mobile',
   ) {
-    useForwardStore.getState().bringToFront(win.id);
+    if (!hasActiveModal(origin.ownerDocument)) useForwardStore.getState().bringToFront(win.id);
     const state = messageTarget(entry, origin, target);
     const selection = origin.ownerDocument.getSelection();
     const selected =
@@ -606,6 +624,7 @@ export function ForwardRecordList({
 
   const media = menu?.state.mediaTarget;
   const save = media ? messageMediaSaveSource(media) : null;
+  const rawVoice = media ? messageRawVoiceSaveSource(media) : null;
   const canExport = Boolean(
     requestExport && win.exportSource && !win.exportSource.carrierId.startsWith('optimistic-'),
   );
@@ -722,7 +741,7 @@ export function ForwardRecordList({
               {mode ? (
                 <span className="sr-only">{ids.has(entry.id) ? '已选中' : '未选中'}</span>
               ) : null}
-              {renderRow(entry)}
+              {renderRow(entry, false, openDeviceDetails)}
             </div>
           </Fragment>
         ))}
@@ -910,6 +929,14 @@ export function ForwardRecordList({
                 }
               : undefined
           }
+          onSaveRawVoice={
+            rawVoice
+              ? () => {
+                  closeMenu();
+                  void mediaSave.run(rawVoice);
+                }
+              : undefined
+          }
           downloadDisabled={mediaSave.disabled}
           forwardVoice={{
             carrierId: win.rootMsgId,
@@ -955,8 +982,9 @@ export function ForwardRecordList({
       )}
       {details ? (
         <MessageDetails
-          key={details.entry.id}
+          key={`${details.entry.id}:${details.initialTab ?? 'body'}`}
           selection={details.selection}
+          initialTab={details.initialTab}
           snapshot={details.entry.record}
           isSender={details.entry.record.isSender}
           forwardRecord={{
@@ -973,7 +1001,7 @@ export function ForwardRecordList({
           user={previewUser}
           renderMessage={(message) => {
             const entry = entriesById.get(message.id);
-            return entry ? renderRow(entry, true) : null;
+            return entry ? renderRow(entry, true, openDeviceDetails) : null;
           }}
           onClose={() => review.finish(null)}
           onContinue={review.finish}

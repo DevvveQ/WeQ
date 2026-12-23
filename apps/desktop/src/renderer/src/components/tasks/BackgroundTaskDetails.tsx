@@ -21,6 +21,7 @@ import { isWebTransportError } from '../../lib/webTransportError';
 import { useDialog } from '../Dialog.shared';
 import type { TaskLogLine } from '../TaskLogConsole';
 import { CalendarTaskDetails } from '../CalendarTaskDetails';
+import { TaskResultNavigationContext } from '../../lib/taskResultNavigation';
 import { CalendarTaskNavigationContext } from '../../lib/calendarNavigation';
 import { ContactTaskStages } from './ContactTaskStages';
 import { backgroundTaskNavigation } from './backgroundTaskNavigation';
@@ -117,14 +118,14 @@ function TaskDetails({
   const task = archivedDetails.data ? { ...archivedDetails.data, ...entry.task } : entry.task;
   const outgoing = useOutgoingTaskProgress(task);
   const openCalendarTask = useContext(CalendarTaskNavigationContext);
-  const canManageTask = !IS_WEB || task.kind !== 'update';
   const cache = usePageDataCache();
   const cacheKey = JSON.stringify(['background-task', task.id, scope]);
   const maintenance = trpc.dbRepair.maintenance.useQuery(
     { uin: task.scope?.uin ?? '', configId: task.scope?.configId },
     { enabled: task.destination === 'db-checkup' && !!task.scope?.uin, refetchInterval: 2000 },
   );
-  const navigation = backgroundTaskNavigation(task);
+  const resultNavigation = useContext(TaskResultNavigationContext);
+  const navigation = backgroundTaskNavigation(task, resultNavigation ?? undefined);
   const hostDetails = trpc.backgroundTasks.details.useQuery(
     { id: task.id, scope, updatedAt: task.updatedAt },
     {
@@ -186,7 +187,8 @@ function TaskDetails({
     await run();
     await refresh();
   };
-  const taskActions: TaskQuickAction[] = (canManageTask ? task.actions : [])
+  const taskActions: TaskQuickAction[] = task.actions
+    .filter((action) => !IS_WEB || task.kind !== 'update' || action.id !== 'install')
     .filter(
       (action) =>
         !archived ||
@@ -289,7 +291,9 @@ function TaskDetails({
           statusLabel={outgoing?.label ?? task.statusLabel}
           progress={outgoing?.percent ?? task.progress}
           showProgress={
-            task.kind !== 'calendar' && (task.kind !== 'send-media' || task.status === 'running')
+            task.kind !== 'calendar' &&
+            task.kind !== 'person-history' &&
+            (task.kind !== 'send-media' || task.status === 'running')
           }
           note={
             task.kind === 'contacts' && task.subtasks?.length

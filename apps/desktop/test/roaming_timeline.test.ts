@@ -146,7 +146,13 @@ describe('roaming timeline projection', () => {
     expect(mergeRoamingTimeline('group', [remote], [sent])).toEqual([enriched]);
 
     const original = { ...remote, source: undefined, sourceFormat: undefined };
-    expect(mergeRoamingTimeline('group', [original], [remote, sent])).toEqual([original]);
+    const mergedOriginal = mergeRoamingTimeline('group', [original], [remote, sent]);
+    expect(mergedOriginal).toEqual([{ ...original, sentFromWeq: true }]);
+    expect(original.sentFromWeq).toBeUndefined();
+    const other = row(121, { msgId: '900000002', msgRandom: '9999', senderUid: 'u_other' });
+    expect(
+      mergeRoamingTimeline('group', [other], [sent]).find((item) => item.msgId === other.msgId),
+    ).toBe(other);
   });
   it('实时推送先接管发送气泡，历史副本和 QQ 原库陆续到达时维持一条', () => {
     const sent = row(120, {
@@ -169,7 +175,9 @@ describe('roaming timeline projection', () => {
     expect(enriched).toEqual([{ ...history, sentFromWeq: true }]);
 
     const original = { ...history, source: undefined, sourceFormat: undefined };
-    expect(mergeRoamingTimeline('c2c', [original], [...enriched, live])).toEqual([original]);
+    expect(mergeRoamingTimeline('c2c', [original], [...enriched, live])).toEqual([
+      { ...original, sentFromWeq: true },
+    ]);
   });
   it('只用可信私聊序号继承发送身份并去重', () => {
     const sent = row(120, {
@@ -206,7 +214,9 @@ describe('roaming timeline projection', () => {
       localSent: true,
       ntSeqVerified: true,
     };
-    expect(mergeRoamingTimeline('c2c', [actual], [cached])).toEqual([actual]);
+    expect(mergeRoamingTimeline('c2c', [actual], [cached])).toEqual([
+      { ...actual, sentFromWeq: true },
+    ]);
     expect(mergeRoamingTimeline('c2c', [actual], [{ ...cached, sendTime: '1235' }])).toHaveLength(
       2,
     );
@@ -303,6 +313,37 @@ describe('roaming timeline projection', () => {
     const merged = mergeRoamingTimeline('group', originals, [roaming]);
     expect(merged).toEqual(originals);
     expect(merged.map(timelineRowKey)).toEqual(['10', '11']);
+  });
+  it('单文件与私聊原库无 ntSeqVerified 时仍按已验证发送缓存回填 sentFromWeq', () => {
+    const fileToken = 'weq-file-token-1';
+    const localFile: TimelineRow = row(200, {
+      msgId: '9000000200',
+      senderUid: 'u_me',
+      msgRandom: '42',
+      elements: [{ type: 'file', data: { fileToken } }],
+    });
+    const sentFile: TimelineRow = {
+      ...localFile,
+      msgId: '42',
+      sourceFormat: 'protocol',
+      localSent: true,
+      ntSeqVerified: true,
+    };
+    expect(mergeRoamingTimeline('c2c', [localFile], [sentFile])).toEqual([
+      { ...localFile, sentFromWeq: true },
+    ]);
+    // 未核验私聊序号的缓存行不得污染本地行
+    expect(
+      mergeRoamingTimeline('c2c', [localFile], [{ ...sentFile, ntSeqVerified: false }]).find(
+        (item) => item.msgId === localFile.msgId,
+      ),
+    ).toBe(localFile);
+    // 同随机号但不同 senderUid 也不得回填
+    expect(
+      mergeRoamingTimeline('c2c', [localFile], [{ ...sentFile, senderUid: 'u_other' }]).find(
+        (item) => item.msgId === localFile.msgId,
+      ),
+    ).toBe(localFile);
   });
   it('does not mix legacy C2C numbering with confirmed NT sequences', () => {
     expect(

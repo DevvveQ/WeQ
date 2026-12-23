@@ -93,6 +93,11 @@ export function createSqliteStub(): NtHelperBinding {
 
     executeSqlWithKey: async (dbPath, sql, _key, _algo, params) => runSelect(dbPath, sql, params),
 
+    tryCreateIndex: async (dbPath, index, table, column) => {
+      runWrite(dbPath, `CREATE INDEX IF NOT EXISTS [${index}] ON [${table}]([${column}])`, []);
+      return true;
+    },
+
     executeSqlWrite: async (dbPath, sql, params) => runWrite(dbPath, sql, params),
 
     executeSqlWriteWithKey: async (dbPath, sql, _key, _algo, params) =>

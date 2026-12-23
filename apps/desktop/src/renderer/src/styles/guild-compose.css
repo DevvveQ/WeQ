@@ -219,10 +219,15 @@
   cursor: pointer;
 }
 
-.weq-guild-compose-tool:hover:not(:disabled),
 .weq-guild-compose-tool[aria-pressed='true'] {
-  background: var(--weq-surface-hover, color-mix(in srgb, var(--weq-fg-primary) 7%, transparent));
-  color: var(--weq-fg-primary);
+  background: var(--weq-control-selected-background);
+  color: var(--weq-accent-ink, var(--weq-fg-primary));
+}
+@media (hover: hover) {
+  .weq-guild-compose-tool:not(:disabled, [aria-pressed='true']):hover {
+    background: var(--weq-surface-hover, color-mix(in srgb, var(--weq-fg-primary) 6%, transparent));
+    color: var(--weq-fg-primary);
+  }
 }
 
 .weq-guild-compose-tool:disabled {

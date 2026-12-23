@@ -25,7 +25,7 @@ import {
   useDataSaver,
 } from '../lib/dataSaver';
 import { requestOpenSettings } from '../lib/callSettingsBridge';
-import { OVERLAY_BASE_LAYER, useOverlayLayer } from '../lib/overlayStack';
+import { OVERLAY_BASE_LAYER, OverlayLayerContext, useOverlayLayerScope } from '../lib/overlayStack';
 import { useSurfaceEscapeDismissal } from '../lib/surfaceEscape';
 import { useExitMotion } from '../hooks/useExitMotion';
 import { SegmentedControl } from './SegmentedControl';
@@ -60,7 +60,7 @@ export function DataSaverMenu() {
   const mounted = useRef(true);
   const pending = useRef(false);
   const titleId = useId();
-  const layer = useOverlayLayer(open);
+  const { layer, scope } = useOverlayLayerScope(open, { elementRef: panel });
   const present = useExitMotion(panel, open);
   const visible = enabled || Boolean(status?.temporary);
   const close = useCallback(() => setOpen(false), []);
@@ -189,56 +189,39 @@ export function DataSaverMenu() {
               data-closing={!open || undefined}
               style={{ ...position, zIndex: open ? layer : OVERLAY_BASE_LAYER }}
             >
-              <header>
-                <h2 id={titleId}>
-                  <CloudDownload size={17} aria-hidden />
-                  省流量模式
-                </h2>
-                <button
-                  type="button"
-                  className="weq-set-iconbtn"
-                  title="关闭省流量菜单"
-                  aria-label="关闭省流量菜单"
-                  onClick={close}
-                >
-                  <X size={16} aria-hidden />
-                </button>
-              </header>
-              <div className="weq-data-saver-menu-body">
-                <p role="status">
-                  {enabled ? '正在节省流量' : '正常加载'}
-                  <NumericText>
-                    {status?.temporary ? ` · ${temporaryLabel(status.temporary)}` : ''}
-                  </NumericText>
-                </p>
-                <div className="weq-data-saver-menu-field">
-                  <span>基础设置</span>
-                  <SegmentedControl<DataSaverMode>
-                    label="省流量基础设置"
-                    value={status?.mode ?? dataSaverMode}
-                    options={dataSaverModeOptions}
-                    disabled={busy || !status}
-                    onChange={(mode) =>
-                      void perform(async () => {
-                        if (!(await changePreference('dataSaverMode', mode)))
-                          throw new Error(
-                            useClientPreferences.getState().error || '省流量设置未保存，请重试',
-                          );
-                        await refreshDataSaverStatus();
-                      })
-                    }
-                  />
-                </div>
-                {(status?.mode ?? dataSaverMode) === 'auto' ? (
-                  <div className="weq-data-saver-menu-metered">
-                    <span>使用流量时自动启用</span>
-                    <Toggle
-                      label="使用流量时自动启用"
-                      checked={dataSaverOnMetered}
+              <OverlayLayerContext.Provider value={scope}>
+                <header>
+                  <h2 id={titleId}>
+                    <CloudDownload size={17} aria-hidden />
+                    省流量模式
+                  </h2>
+                  <button
+                    type="button"
+                    className="weq-set-iconbtn"
+                    title="关闭省流量菜单"
+                    aria-label="关闭省流量菜单"
+                    onClick={close}
+                  >
+                    <X size={16} aria-hidden />
+                  </button>
+                </header>
+                <div className="weq-data-saver-menu-body">
+                  <p role="status">
+                    {enabled ? '正在节省流量' : '正常加载'}
+                    <NumericText>
+                      {status?.temporary ? ` · ${temporaryLabel(status.temporary)}` : ''}
+                    </NumericText>
+                  </p>
+                  <div className="weq-data-saver-menu-field">
+                    <span>基础设置</span>
+                    <SegmentedControl<DataSaverMode>
+                      label="省流量基础设置"
+                      value={status?.mode ?? dataSaverMode}
+                      options={dataSaverModeOptions}
                       disabled={busy || !status}
-                      onChange={(value) =>
+                      onChange={(mode) =>
                         void perform(async () => {
-                          if (!(await changePreference('dataSaverOnMetered', value)))
+                          if (!(await changePreference('dataSaverMode', mode)))
                             throw new Error(
                               useClientPreferences.getState().error || '省流量设置未保存，请重试',
                             );
@@ -247,118 +230,137 @@ export function DataSaverMenu() {
                       }
                     />
                   </div>
-                ) : null}
-                <div className="weq-data-saver-menu-actions">
-                  <button
-                    type="button"
-                    className="weq-set-btn weq-set-btn-soft"
-                    disabled={busy || !status}
-                    onClick={() => {
-                      setTarget(!enabled);
-                      setDuration('exit');
-                      setError('');
-                    }}
-                  >
-                    <Power size={14} aria-hidden />
-                    {enabled ? '临时关闭' : '临时开启'}
-                  </button>
-                  {status?.temporary ? (
+                  {(status?.mode ?? dataSaverMode) === 'auto' ? (
+                    <div className="weq-data-saver-menu-metered">
+                      <span>使用流量时自动启用</span>
+                      <Toggle
+                        label="使用流量时自动启用"
+                        checked={dataSaverOnMetered}
+                        disabled={busy || !status}
+                        onChange={(value) =>
+                          void perform(async () => {
+                            if (!(await changePreference('dataSaverOnMetered', value)))
+                              throw new Error(
+                                useClientPreferences.getState().error || '省流量设置未保存，请重试',
+                              );
+                            await refreshDataSaverStatus();
+                          })
+                        }
+                      />
+                    </div>
+                  ) : null}
+                  <div className="weq-data-saver-menu-actions">
                     <button
                       type="button"
                       className="weq-set-btn weq-set-btn-soft"
-                      disabled={busy}
-                      onClick={() => void perform(clearTemporaryDataSaver)}
+                      disabled={busy || !status}
+                      onClick={() => {
+                        setTarget(!enabled);
+                        setDuration('exit');
+                        setError('');
+                      }}
                     >
-                      <RotateCcw size={14} aria-hidden />
-                      恢复基础设置
+                      <Power size={14} aria-hidden />
+                      {enabled ? '临时关闭' : '临时开启'}
                     </button>
-                  ) : null}
-                </div>
-                {target !== null ? (
-                  <div className="weq-data-saver-duration">
-                    <SegmentedControl<'tasks' | 'exit' | 'minutes'>
-                      label="临时省流量期限"
-                      value={duration}
-                      disabled={busy}
-                      options={[
-                        {
-                          value: 'tasks',
-                          label: '直到全部任务完成',
-                          hidden: target,
-                          disabled: status?.pendingTasks === null || !status?.pendingTasks,
-                          title:
-                            status?.pendingTasks === null
-                              ? '任务状态尚未确认'
-                              : !status?.pendingTasks
-                                ? '暂无未完成任务'
-                                : undefined,
-                        },
-                        { value: 'exit', label: '直到 WeQ 退出' },
-                        { value: 'minutes', label: '自定义分钟数' },
-                      ]}
-                      onChange={setDuration}
-                    />
-                    {duration === 'minutes' ? (
-                      <label className="weq-data-saver-minutes">
-                        <input
-                          className="weq-set-input"
-                          type="number"
-                          aria-label="临时省流量分钟数"
-                          min={1}
-                          max={1440}
-                          step={1}
-                          value={minutes}
-                          disabled={busy}
-                          onChange={(event) => setMinutes(event.target.value)}
-                        />
-                        <span>分钟</span>
-                      </label>
+                    {status?.temporary ? (
+                      <button
+                        type="button"
+                        className="weq-set-btn weq-set-btn-soft"
+                        disabled={busy}
+                        onClick={() => void perform(clearTemporaryDataSaver)}
+                      >
+                        <RotateCcw size={14} aria-hidden />
+                        恢复基础设置
+                      </button>
                     ) : null}
+                  </div>
+                  {target !== null ? (
+                    <div className="weq-data-saver-duration">
+                      <SegmentedControl<'tasks' | 'exit' | 'minutes'>
+                        label="临时省流量期限"
+                        value={duration}
+                        disabled={busy}
+                        options={[
+                          {
+                            value: 'tasks',
+                            label: '直到全部任务完成',
+                            hidden: target,
+                            disabled: status?.pendingTasks === null || !status?.pendingTasks,
+                            title:
+                              status?.pendingTasks === null
+                                ? '任务状态尚未确认'
+                                : !status?.pendingTasks
+                                  ? '暂无未完成任务'
+                                  : undefined,
+                          },
+                          { value: 'exit', label: '直到 WeQ 退出' },
+                          { value: 'minutes', label: '自定义分钟数' },
+                        ]}
+                        onChange={setDuration}
+                      />
+                      {duration === 'minutes' ? (
+                        <label className="weq-data-saver-minutes">
+                          <input
+                            className="weq-set-input"
+                            type="number"
+                            aria-label="临时省流量分钟数"
+                            min={1}
+                            max={1440}
+                            step={1}
+                            value={minutes}
+                            disabled={busy}
+                            onChange={(event) => setMinutes(event.target.value)}
+                          />
+                          <span>分钟</span>
+                        </label>
+                      ) : null}
+                      <button
+                        type="button"
+                        className="weq-set-btn weq-set-btn-primary"
+                        data-weq-dialog-confirm
+                        disabled={
+                          busy ||
+                          (duration === 'minutes' && !validMinutes) ||
+                          (duration === 'tasks' && !status?.pendingTasks)
+                        }
+                        onClick={() =>
+                          void perform(() =>
+                            temporarilySetDataSaver(
+                              duration === 'minutes'
+                                ? { enabled: target, duration, minutes: Number(minutes) }
+                                : duration === 'tasks'
+                                  ? { enabled: false, duration }
+                                  : { enabled: target, duration },
+                            ),
+                          )
+                        }
+                      >
+                        {busy ? (
+                          <LoaderCircle size={14} className="weq-data-saver-progress" aria-hidden />
+                        ) : (
+                          <Clock size={14} aria-hidden />
+                        )}
+                        {target ? '确认临时开启' : '确认临时关闭'}
+                      </button>
+                    </div>
+                  ) : null}
+                  {error || preferenceError ? <p role="alert">{error || preferenceError}</p> : null}
+                  <footer>
                     <button
                       type="button"
-                      className="weq-set-btn weq-set-btn-primary"
-                      data-weq-dialog-confirm
-                      disabled={
-                        busy ||
-                        (duration === 'minutes' && !validMinutes) ||
-                        (duration === 'tasks' && !status?.pendingTasks)
-                      }
-                      onClick={() =>
-                        void perform(() =>
-                          temporarilySetDataSaver(
-                            duration === 'minutes'
-                              ? { enabled: target, duration, minutes: Number(minutes) }
-                              : duration === 'tasks'
-                                ? { enabled: false, duration }
-                                : { enabled: target, duration },
-                          ),
-                        )
-                      }
+                      className="weq-set-btn weq-set-btn-soft"
+                      onClick={() => {
+                        close();
+                        requestOpenSettings('dataSaver');
+                      }}
                     >
-                      {busy ? (
-                        <LoaderCircle size={14} className="weq-data-saver-progress" aria-hidden />
-                      ) : (
-                        <Clock size={14} aria-hidden />
-                      )}
-                      {target ? '确认临时开启' : '确认临时关闭'}
+                      <Settings size={14} aria-hidden />
+                      完整设置
                     </button>
-                  </div>
-                ) : null}
-                {error || preferenceError ? <p role="alert">{error || preferenceError}</p> : null}
-                <footer>
-                  <button
-                    type="button"
-                    className="weq-set-btn weq-set-btn-soft"
-                    onClick={() => {
-                      close();
-                      requestOpenSettings('dataSaver');
-                    }}
-                  >
-                    <Settings size={14} aria-hidden />
-                    完整设置
-                  </button>
-                </footer>
-              </div>
+                  </footer>
+                </div>
+              </OverlayLayerContext.Provider>
             </section>,
             document.body,
           )

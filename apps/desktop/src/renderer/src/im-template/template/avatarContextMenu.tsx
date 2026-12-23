@@ -12,13 +12,13 @@ import {
   Award,
   UserMinus,
 } from 'lucide-react';
-import { useLayoutEffect, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useSurfaceRemovalFade } from '../../hooks/useSurfaceRemovalFade';
 import { useTabPanelMotion } from '../../hooks/useTabPanelMotion';
 import type { User } from './types';
 import { cn } from './classNames';
-import { useSurfaceOutside } from '../../lib/surfaceOutside';
+import { consumeTrailingClick, useSurfaceOutside } from '../../lib/surfaceOutside';
 import { useTabActive } from '../../components/RetainedTabs.shared';
 import { useOverlayLayer } from '../../lib/overlayStack';
 import { useRenderDocument } from '../../lib/renderDocument';
@@ -107,6 +107,7 @@ export function AvatarContextMenu({
   const layer = useOverlayLayer(active, 'menu');
   useSurfaceRemovalFade(menuRef, { enabled: active });
   useSurfaceOutside(menuRef, onClose, active);
+  const lastPointerTypeRef = useRef<string | null>(null);
   const [muteOpen, setMuteOpen] = useState(false);
   const moderationDisabled = Boolean(moderationBlockedReason);
   const hasModeration =
@@ -140,151 +141,180 @@ export function AvatarContextMenu({
 
   if (!active) return null;
   return createPortal(
-    <div
-      ref={menuRef}
-      data-weq-surface-motion="enter"
-      role="menu"
-      className={cn('message-context-menu', 'avatar-context-menu')}
-      style={{ left: state.x, top: state.y, zIndex: layer }}
-      onMouseDown={(event) => {
-        event.preventDefault();
-        event.stopPropagation();
-      }}
-      onPointerDown={(event) => event.stopPropagation()}
-      onTouchStart={(event) => event.stopPropagation()}
-    >
-      {onMention ? (
-        <button type="button" title="在输入框里 @ 这个人" onClick={() => onMention(state.sender)}>
-          <AtSign size={17} />
-          <span>@Ta</span>
-        </button>
-      ) : null}
-      <button
-        type="button"
-        title={pokeBlockedReason ?? '戳一戳'}
-        disabled={Boolean(pokeBlockedReason)}
-        onClick={() => onPoke(state.sender)}
+    <>
+      <div
+        className="avatar-context-menu-scrim"
+        aria-hidden="true"
+        style={{ position: 'fixed', inset: 0, zIndex: layer }}
+        onMouseDown={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+        }}
+        onPointerDown={(event) => event.stopPropagation()}
+        onTouchStart={(event) => event.stopPropagation()}
+        onClick={(event) => event.stopPropagation()}
+      />
+      <div
+        ref={menuRef}
+        data-weq-surface-motion="enter"
+        role="menu"
+        className={cn('message-context-menu', 'avatar-context-menu')}
+        style={{ left: state.x, top: state.y, zIndex: layer }}
+        onPointerDownCapture={(event) => {
+          lastPointerTypeRef.current = event.pointerType;
+        }}
+        onTouchStartCapture={() => {
+          lastPointerTypeRef.current = 'touch';
+        }}
+        onClickCapture={() => {
+          if (lastPointerTypeRef.current === 'touch') {
+            lastPointerTypeRef.current = null;
+            consumeTrailingClick(document);
+          } else {
+            lastPointerTypeRef.current = null;
+          }
+        }}
+        onMouseDown={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+        }}
+        onPointerDown={(event) => event.stopPropagation()}
+        onTouchStart={(event) => event.stopPropagation()}
+        onClick={(event) => event.stopPropagation()}
       >
-        <Hand size={17} />
-        <span>戳一戳</span>
-      </button>
+        {onMention ? (
+          <button type="button" title="在输入框里 @ 这个人" onClick={() => onMention(state.sender)}>
+            <AtSign size={17} />
+            <span>@Ta</span>
+          </button>
+        ) : null}
+        <button
+          type="button"
+          title={pokeBlockedReason ?? '戳一戳'}
+          disabled={Boolean(pokeBlockedReason)}
+          onClick={() => onPoke(state.sender)}
+        >
+          <Hand size={17} />
+          <span>戳一戳</span>
+        </button>
 
-      {onAnalyze ? (
-        <button type="button" title="分析此成员" onClick={() => onAnalyze(state.sender)}>
-          <BarChart3 size={17} />
-          <span>分析此成员</span>
-        </button>
-      ) : null}
-      {hasModeration ? <div className={cn('message-context-menu-separator')} /> : null}
+        {onAnalyze ? (
+          <button type="button" title="分析此成员" onClick={() => onAnalyze(state.sender)}>
+            <BarChart3 size={17} />
+            <span>分析此成员</span>
+          </button>
+        ) : null}
+        {hasModeration ? <div className={cn('message-context-menu-separator')} /> : null}
 
-      {showChangeCard && onChangeCard ? (
-        <button
-          type="button"
-          title={moderationBlockedReason ?? '修改群昵称'}
-          disabled={moderationDisabled}
-          onClick={() => onChangeCard(state.sender)}
-        >
-          <Pencil size={17} />
-          <span>修改群昵称</span>
-        </button>
-      ) : null}
-      {showChangeTitle && onChangeTitle ? (
-        <button
-          type="button"
-          title={moderationBlockedReason ?? '编辑专属头衔'}
-          disabled={moderationDisabled}
-          onClick={() => onChangeTitle(state.sender)}
-        >
-          <Award size={17} />
-          <span>编辑专属头衔</span>
-        </button>
-      ) : null}
-      {showKick && onKick ? (
-        <button
-          data-danger="outline"
-          type="button"
-          title={moderationBlockedReason ?? '踢出群聊'}
-          disabled={moderationDisabled}
-          onClick={() => onKick(state.sender)}
-        >
-          <UserMinus size={17} />
-          <span>踢出群聊</span>
-        </button>
-      ) : null}
-      {showMute && onMute ? (
-        <>
+        {showChangeCard && onChangeCard ? (
           <button
             type="button"
-            className={cn('avatar-context-menu-mute')}
-            title={moderationBlockedReason ?? '设置禁言'}
+            title={moderationBlockedReason ?? '修改群昵称'}
             disabled={moderationDisabled}
-            onClick={() => setMuteOpen((open) => !open)}
+            onClick={() => onChangeCard(state.sender)}
           >
-            <MicOff size={17} />
-            <span>设置禁言</span>
-            <ChevronRight size={14} className={cn('avatar-context-menu-caret')} />
+            <Pencil size={17} />
+            <span>修改群昵称</span>
           </button>
-          {muteOpen ? (
-            <div className={cn('avatar-context-submenu')}>
-              {MUTE_DURATIONS.map((item) => (
-                <button
-                  key={item.seconds}
-                  type="button"
-                  disabled={moderationDisabled}
-                  onClick={() => onMute(state.sender, item.seconds)}
-                >
-                  <span>{item.label}</span>
-                </button>
-              ))}
-            </div>
-          ) : null}
-        </>
-      ) : null}
-      {showUnmute && onUnmute ? (
-        <button
-          type="button"
-          title={moderationBlockedReason ?? unmuteBlockedReason ?? '解除禁言'}
-          disabled={moderationDisabled || Boolean(unmuteBlockedReason)}
-          onClick={() => onUnmute(state.sender)}
-        >
-          <Mic size={17} />
-          <span>解除禁言</span>
-        </button>
-      ) : null}
-      {showSetAdmin && onToggleAdmin ? (
-        <button
-          type="button"
-          title={moderationBlockedReason ?? '设为管理员'}
-          disabled={moderationDisabled}
-          onClick={() => onToggleAdmin(state.sender, true)}
-        >
-          <ShieldPlus size={17} />
-          <span>设为管理员</span>
-        </button>
-      ) : null}
-      {showUnsetAdmin && onAdminPermissions ? (
-        <button
-          type="button"
-          disabled={moderationDisabled}
-          title={moderationBlockedReason ?? '管理员权限'}
-          onClick={() => onAdminPermissions(state.sender)}
-        >
-          <ShieldCheck size={17} />
-          <span>管理员权限</span>
-        </button>
-      ) : null}
-      {showUnsetAdmin && onToggleAdmin ? (
-        <button
-          type="button"
-          title={moderationBlockedReason ?? '取消管理员'}
-          disabled={moderationDisabled}
-          onClick={() => onToggleAdmin(state.sender, false)}
-        >
-          <ShieldMinus size={17} />
-          <span>取消管理员</span>
-        </button>
-      ) : null}
-    </div>,
+        ) : null}
+        {showChangeTitle && onChangeTitle ? (
+          <button
+            type="button"
+            title={moderationBlockedReason ?? '编辑专属头衔'}
+            disabled={moderationDisabled}
+            onClick={() => onChangeTitle(state.sender)}
+          >
+            <Award size={17} />
+            <span>编辑专属头衔</span>
+          </button>
+        ) : null}
+        {showKick && onKick ? (
+          <button
+            data-danger="outline"
+            type="button"
+            title={moderationBlockedReason ?? '踢出群聊'}
+            disabled={moderationDisabled}
+            onClick={() => onKick(state.sender)}
+          >
+            <UserMinus size={17} />
+            <span>踢出群聊</span>
+          </button>
+        ) : null}
+        {showMute && onMute ? (
+          <>
+            <button
+              type="button"
+              className={cn('avatar-context-menu-mute')}
+              title={moderationBlockedReason ?? '设置禁言'}
+              disabled={moderationDisabled}
+              onClick={() => setMuteOpen((open) => !open)}
+            >
+              <MicOff size={17} />
+              <span>设置禁言</span>
+              <ChevronRight size={14} className={cn('avatar-context-menu-caret')} />
+            </button>
+            {muteOpen ? (
+              <div className={cn('avatar-context-submenu')}>
+                {MUTE_DURATIONS.map((item) => (
+                  <button
+                    key={item.seconds}
+                    type="button"
+                    disabled={moderationDisabled}
+                    onClick={() => onMute(state.sender, item.seconds)}
+                  >
+                    <span>{item.label}</span>
+                  </button>
+                ))}
+              </div>
+            ) : null}
+          </>
+        ) : null}
+        {showUnmute && onUnmute ? (
+          <button
+            type="button"
+            title={moderationBlockedReason ?? unmuteBlockedReason ?? '解除禁言'}
+            disabled={moderationDisabled || Boolean(unmuteBlockedReason)}
+            onClick={() => onUnmute(state.sender)}
+          >
+            <Mic size={17} />
+            <span>解除禁言</span>
+          </button>
+        ) : null}
+        {showSetAdmin && onToggleAdmin ? (
+          <button
+            type="button"
+            title={moderationBlockedReason ?? '设为管理员'}
+            disabled={moderationDisabled}
+            onClick={() => onToggleAdmin(state.sender, true)}
+          >
+            <ShieldPlus size={17} />
+            <span>设为管理员</span>
+          </button>
+        ) : null}
+        {showUnsetAdmin && onAdminPermissions ? (
+          <button
+            type="button"
+            disabled={moderationDisabled}
+            title={moderationBlockedReason ?? '管理员权限'}
+            onClick={() => onAdminPermissions(state.sender)}
+          >
+            <ShieldCheck size={17} />
+            <span>管理员权限</span>
+          </button>
+        ) : null}
+        {showUnsetAdmin && onToggleAdmin ? (
+          <button
+            type="button"
+            title={moderationBlockedReason ?? '取消管理员'}
+            disabled={moderationDisabled}
+            onClick={() => onToggleAdmin(state.sender, false)}
+          >
+            <ShieldMinus size={17} />
+            <span>取消管理员</span>
+          </button>
+        ) : null}
+      </div>
+    </>,
     document.body,
   );
 }

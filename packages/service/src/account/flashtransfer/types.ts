@@ -20,9 +20,22 @@ export interface FlashListFile {
   physicalId: string;
   /** 压缩包内条目的 cli_fileid（普通条目为空）。 */
   cliFileId: string;
-  /** physical.status：2=上传完成可下载。 */
+  /** 上传者 id（配合列表响应 uploaders 取昵称和头像）。 */
+  uploaderId: string;
+  /** 本文件中上传批次 id；同一次添加的文件共享批次、时间与上传者。 */
+  uploadBatchId: string;
+  /** 上传时间（毫秒 Unix 时间戳），未知为 0。 */
+  createTimestamp: number;
+  /** physical.status：2=上传完成可下载，4=已删除的历史残留条目。 */
   status: number;
   fileSha1?: string;
+}
+
+/** 文件集级上传人资料（来自列表响应的 uploader_info）。 */
+export interface FlashUploader {
+  id: string;
+  nickname: string;
+  avatarUrl: string;
 }
 
 export interface FlashListResult {
@@ -31,6 +44,7 @@ export interface FlashListResult {
   /** true 表示这份列表来自压缩包内部。 */
   isZip: boolean;
   files: FlashListFile[];
+  uploaders: FlashUploader[];
 }
 
 /** 用户勾选的一个条目，交给下载解析器展开成具体文件。 */

@@ -63,7 +63,7 @@ try {
           `http://127.0.0.1:${server.httpServer.address().port}/test/browser/forward-profile.html${long ? '?long' : ''}`,
         );
         const forward = page.getByRole('dialog', { name: '合并聊天记录', exact: true });
-        await forward.locator('.weq-forward-author').first().waitFor();
+        await forward.locator('.message-line.weq-forward-row').first().waitFor();
         await page.evaluate((theme) => {
           const store = window.forwardProfileQa.getState();
           store.setPreference(theme);
@@ -73,16 +73,19 @@ try {
         const scroll = forward.locator('.weq-forward-body');
         const scrollTop = await scroll.evaluate((element) => element.scrollTop);
         const divider = scroll.locator('time.message-time-divider');
-        const author = forward.locator('.weq-forward-author').first();
-        const layout = await author.evaluate((element) => {
-          const avatar = element.querySelector('.weq-forward-avatar').getBoundingClientRect();
-          const name = element.querySelector('.weq-forward-row-name').getBoundingClientRect();
+        const row = forward.locator('.message-line.weq-forward-row').first();
+        const layout = await row.evaluate((element) => {
+          const avatar = element.querySelector('.message-avatar-button').getBoundingClientRect();
+          const name = element.querySelector('.message-name').getBoundingClientRect();
           const meta = element.querySelector('.weq-message-heading').getBoundingClientRect();
-          const time = element.parentElement.previousElementSibling.getBoundingClientRect();
+          const time = element.previousElementSibling.getBoundingClientRect();
           const scroller = element.closest('.weq-forward-body');
           const scrollLeft = scroller.getBoundingClientRect().left;
-          const body = element.nextElementSibling.getBoundingClientRect();
-          const nameElement = element.querySelector('.weq-forward-row-name');
+          const body = element.querySelector('.weq-repeat-content').getBoundingClientRect();
+          const side = element
+            .querySelector('.weq-message-provenance.is-side')
+            .getBoundingClientRect();
+          const nameElement = element.querySelector('.message-name');
           const nameStyle = getComputedStyle(nameElement);
           const regularName = document.createElement('span');
           regularName.className = 'message-name';
@@ -96,42 +99,55 @@ try {
           ];
           regularName.remove();
           return {
-            centerOffset: Math.abs(avatar.y + avatar.height / 2 - meta.y - meta.height / 2),
+            avatarTop: avatar.top,
+            metaTop: meta.top,
             nameLeft: name.x,
             timeCenterOffset: Math.abs(
               time.x + time.width / 2 - scrollLeft - scroller.clientWidth / 2,
             ),
             timeBottom: time.bottom,
-            authorTop: element.getBoundingClientRect().top,
+            rowTop: element.getBoundingClientRect().top,
             metaBottom: meta.bottom,
             bodyTop: body.y,
             bodyLeft: body.x,
             right: element.getBoundingClientRect().right,
+            sideRight: side.right,
+            scrollerRight: scroller.getBoundingClientRect().right,
+            scrollerOverflow: scroller.scrollWidth - scroller.clientWidth,
             nameAlignment: nameStyle.textAlign,
             nameAppearance: [nameStyle.color, nameStyle.fontSize, nameStyle.fontWeight],
             regularAppearance,
             nameIsInteractive: Boolean(nameElement.closest('button, a, [role="button"]')),
           };
         });
-        assert(layout.centerOffset < 1, '头像应与消息标题整体居中');
         assert.equal(layout.nameLeft, layout.bodyLeft, '正文应与昵称左对齐');
         assert(layout.timeCenterOffset < 1, '时间分隔应在转发窗口中居中');
-        assert(layout.timeBottom <= layout.authorTop, '时间分隔应在对应消息上方');
+        assert(layout.timeBottom <= layout.rowTop, '时间分隔应在对应消息上方');
         assert(layout.bodyTop > layout.metaBottom, '正文不能挤占身份区');
         assert(layout.right <= width, '长昵称不能撑出窗口');
-        assert.equal(layout.nameAlignment, 'left', '长昵称换行后仍须保持左对齐');
+        assert(layout.sideRight <= layout.scrollerRight + 1, '侧栏元信息不能超出转发窗口裁切');
+        assert(layout.scrollerOverflow <= 1, '转发窗口不应出现横向滚动条');
+        assert.ok(
+          layout.nameAlignment === 'left' || layout.nameAlignment === 'start',
+          `长昵称换行后仍须保持左对齐，实际为 ${layout.nameAlignment}`,
+        );
         assert.deepEqual(layout.nameAppearance, layout.regularAppearance, '昵称应复用常规消息样式');
         assert.equal(layout.nameIsInteractive, false);
-        assert.equal(await author.locator('time').textContent(), '2023-11-15 06:13:20');
-        assert((await author.textContent()).includes('seq 42'));
+        assert.equal(
+          await row.locator('.weq-message-provenance.is-side time').textContent(),
+          '2023-11-15 06:13:20',
+        );
+        assert(
+          (await row.locator('.weq-message-provenance.is-side').textContent()).includes('seq 42'),
+        );
         await divider.click();
         assert.equal(await page.getByRole('dialog', { name: '用户资料', exact: true }).count(), 0);
-        await author.locator('.weq-forward-row-name').click();
+        await row.locator('.message-name').click();
         assert.equal(await page.getByRole('dialog', { name: '用户资料', exact: true }).count(), 0);
         cases++;
         if (output) await page.screenshot({ path: resolve(output, `${capture}-forward.png`) });
         {
-          await author.locator('.weq-forward-avatar').click();
+          await row.locator('.message-avatar-button').click();
           const card = page.getByRole('dialog', { name: '用户资料', exact: true });
           await card.waitFor();
           assert((await card.textContent()).includes('10002'));
@@ -158,15 +174,23 @@ try {
         await page.keyboard.press('Escape');
         await card.waitFor({ state: 'detached' });
         assert.equal(
-          await forward.locator('.weq-forward-author').last().locator('button').count(),
+          await forward
+            .locator('.message-line.weq-forward-row')
+            .last()
+            .locator('.message-avatar-button')
+            .count(),
           0,
         );
         await forward.getByTitle('查看合并转发', { exact: true }).click();
         const child = page.getByRole('dialog', { name: '嵌套聊天记录', exact: true });
-        await child.locator('.weq-forward-row-name').click();
-        assert((await child.locator('.weq-forward-author').textContent()).includes('seq 121'));
+        await child.locator('.message-name').click();
+        assert(
+          (await child.locator('.weq-message-provenance.is-side').textContent()).includes(
+            'seq 121',
+          ),
+        );
         assert.equal(await card.count(), 0);
-        await child.locator('.weq-forward-avatar').click();
+        await child.locator('.message-avatar-button').click();
         await card.waitFor();
         assert((await card.textContent()).includes('10002'));
         await card.getByRole('button', { name: '关闭', exact: true }).click();

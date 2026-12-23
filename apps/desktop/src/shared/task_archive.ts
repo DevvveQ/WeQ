@@ -118,6 +118,7 @@ export function backgroundArchivePolicy(
         task.kind === 'qzone-share' ||
         task.kind === 'favorite-import' ||
         task.kind === 'calendar' ||
+        task.kind === 'person-history' ||
         (task.kind === 'resource' && task.destination === 'resource-cleanup') ||
         (task.kind === 'album-upload' && Boolean(task.groupAlbum)) ||
         (task.kind === 'analysis' && Boolean(task.reportId))) &&

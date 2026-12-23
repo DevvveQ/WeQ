@@ -1,6 +1,7 @@
 import { detectImageFormat } from '@weqbot/protocol';
 import { toProtocolAssetUrl } from '../../protocol_asset_url';
 import { readResponseBytes } from '../../bounded_response';
+import { handleMediaRequest } from '../../media_protocol';
 
 const MAX_BYTES = 20 * 1024 * 1024;
 
@@ -18,7 +19,6 @@ export async function readFavoriteEmojiMedia(raw: string, current: () => void): 
   )
     throw new Error('请选择聊天中的图片或表情');
   url.searchParams.set('v', 'original');
-  const { handleMediaRequest } = await import('../../media_protocol');
   current();
   const signal = AbortSignal.timeout(120_000);
   const response = await handleMediaRequest(new Request(url, { signal }), current);

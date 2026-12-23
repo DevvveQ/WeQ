@@ -22,6 +22,8 @@ import { useMemo, useState, type ReactElement } from 'react';
 import { X, Copy, Save, Binary, Braces } from 'lucide-react';
 import { buildEditTree, encodeEditTree, PbEncodeError, type PbNode } from '@weq/codec/raw';
 import { useAppDialog } from '../../lib/dialogUtils';
+import { useRenderDocument } from '../../lib/renderDocument';
+import { copyTextToClipboard } from '../../im-template/template/clipboard';
 import { BlobProtoTree } from './BlobProtoTree';
 import { OverlayLayer } from '../../components/OverlayLayer';
 import '../../styles/cache.css';
@@ -58,6 +60,7 @@ export function BlobHexModal({
   onSave?: (hex: string) => Promise<void>;
 }): ReactElement {
   const dialog = useAppDialog();
+  const ownerDocument = useRenderDocument();
   const [data, setData] = useState<number[]>(() => parseHex(hex));
   const [bulk, setBulk] = useState<string>(() => formatHexBlock(parseHex(hex)));
   const [saving, setSaving] = useState(false);
@@ -119,7 +122,11 @@ export function BlobHexModal({
   async function copyProtoJson(): Promise<void> {
     if (!proto) return;
     try {
-      await navigator.clipboard.writeText(JSON.stringify(pbNodesToJson(proto.nodes), null, 2));
+      const ok = await copyTextToClipboard(
+        JSON.stringify(pbNodesToJson(proto.nodes), null, 2),
+        ownerDocument,
+      );
+      if (!ok) throw new Error('无法写入剪贴板');
       dialog.success('已复制', 'Protobuf 已复制为 JSON（bytes 字段以 hex 表示）');
     } catch (e) {
       dialog.error('复制失败', e instanceof Error ? e.message : String(e));
@@ -128,7 +135,9 @@ export function BlobHexModal({
 
   async function copyHex(): Promise<void> {
     try {
-      await navigator.clipboard.writeText(bytesToHex(data));
+      const hexText = bytesToHex(data);
+      const ok = hexText ? await copyTextToClipboard(hexText, ownerDocument) : true;
+      if (!ok) throw new Error('无法写入剪贴板');
       dialog.success('已复制', `${data.length} 字节的 Hex 已复制到剪贴板`);
     } catch (e) {
       dialog.error('复制失败', e instanceof Error ? e.message : String(e));

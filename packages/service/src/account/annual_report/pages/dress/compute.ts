@@ -16,8 +16,7 @@ import type { DressKindData, DressOutfit, DressPageData, DressItemUsage } from '
  * 展示条件：至少用过一款聊天字体。这一页的主角是「气泡里的字是什么形状」，一款
  * 字体都没用过的人翻到这页只剩裸气泡，不如不出现。
  *
- * ⚠️ 字体在 40801 里有两个 tag（41525 首选、41531 是字节序交换过的备用值），归一
- * 由 codec 的 `decodeMsgDressColumn` 负责，这里拿到的 fontId 已经是同一个口径。
+ * 聊天字体由 decodeMsgDressColumn 从 41531 解码，铭牌 41525 不参与统计。
  */
 export const dressPage: ReportPageDefinition<DressPageData> = {
   manifest: {

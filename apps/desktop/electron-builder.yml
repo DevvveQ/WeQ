@@ -9,9 +9,9 @@ copyright: Copyright © 2026 weQ contributors
 directories:
   output: release/${version}
   buildResources: build
-beforePack: ../../scripts/prepare-desktop-package.mjs
-afterPack: ../../scripts/trim-desktop-package.mjs
-afterSign: ../../scripts/verify-desktop-authorization.mjs
+beforePack: ./build/hooks/before-pack.mjs
+afterPack: ./build/hooks/after-pack.mjs
+afterSign: ./build/hooks/after-sign.mjs
 files:
   - "out/**/*"
   - "!out/main/force-click.node"
@@ -37,6 +37,8 @@ files:
   - "!node_modules/@receptron/laya/**"
   - "!node_modules/@huggingface/tokenizers/**"
 extraResources:
+  - from: ../../native/pinned.json
+    to: native-pinned.json
   - from: out/main/qqSyncWorker.mjs
     to: out/main/qqSyncWorker.mjs
   - from: out/main/analysisReportsWorker.mjs
@@ -218,7 +220,7 @@ mac:
     - zh_CN
     - zh_TW
   icon: ../../resources/brand/logo.png
-  sign: ../../scripts/sign-macos.mjs
+  sign: ./build/hooks/sign-macos.mjs
   # 仅主进程读取 QQ 调试副本；渲染子进程沿用默认继承权限。
   entitlements: build/entitlements.mac.plist
   extendInfo:

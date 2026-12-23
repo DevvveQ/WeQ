@@ -161,6 +161,8 @@ export interface FriendSearchHit {
 
 export interface CachedContactSearchHit extends FriendSearchHit {
   isFriend: boolean;
+  /** 20083 列：QQ 内部亲密度分（kU64IntimacyScore，用于联系人搜索排序）。 */
+  intimacyScore?: number;
 }
 
 export interface ProfileInfoDbOptions {
@@ -247,6 +249,12 @@ export class ProfileInfoDb {
 
   private column(id: string, alias?: string): string {
     return this.columns && !this.columns.has(id) ? 'NULL' : `${alias ? `${alias}.` : ''}"${id}"`;
+  }
+
+  private async intimacyScoreColumn(alias?: string): Promise<string> {
+    if (this.columns) return this.columns.has('20083') ? this.column('20083', alias) : 'NULL';
+    const columns = await this.qq.tableColumns(this.table);
+    return columns.has('20083') ? `${alias ? `${alias}.` : ''}"20083"` : 'NULL';
   }
 
   private async profileColumns(): Promise<string> {
@@ -422,16 +430,18 @@ export class ProfileInfoDb {
     const needle = keyword.trim();
     if (!needle) return [];
     const like = `%${escapeLike(needle)}%`;
+    const intimacyCol = await this.intimacyScoreColumn('p');
     const rows = await this.qq.query(
       `WITH people AS (
         SELECT p."1000" AS uid, COALESCE(NULLIF(${this.column('1002', 'p')}, 0), b."1002") AS uin,
           p."20002" AS nick, ${this.column('20009', 'p')} AS remark,
-          ${this.column('20004', 'p')} AS avatar, b."1000" IS NOT NULL AS friend
+          ${this.column('20004', 'p')} AS avatar, b."1000" IS NOT NULL AS friend,
+          COALESCE(${intimacyCol}, 0) AS intimacy_score
         FROM ${this.table} p LEFT JOIN buddy_list b ON b."1000" = p."1000"
         UNION ALL
-        SELECT b."1000", b."1002", '', '', NULL, 1 FROM buddy_list b
+        SELECT b."1000", b."1002", '', '', NULL, 1, 0 FROM buddy_list b
         WHERE NOT EXISTS (SELECT 1 FROM ${this.table} p WHERE p."1000" = b."1000")
-      ) SELECT uid, uin, nick, remark, avatar, friend FROM people
+      ) SELECT uid, uin, nick, remark, avatar, friend, intimacy_score FROM people
       WHERE uid LIKE ? ESCAPE '\\' OR CAST(uin AS TEXT) LIKE ? ESCAPE '\\'
         OR nick LIKE ? ESCAPE '\\' OR remark LIKE ? ESCAPE '\\'
         ${includePinyinCandidates ? "OR (friend AND (nick <> '' OR remark <> ''))" : ''}
@@ -445,6 +455,7 @@ export class ProfileInfoDb {
       remark: String(row[3] ?? ''),
       avatarUrl: String(row[4] ?? '') || null,
       isFriend: Number(row[5]) === 1,
+      intimacyScore: Number(row[6] ?? 0),
     }));
   }
 

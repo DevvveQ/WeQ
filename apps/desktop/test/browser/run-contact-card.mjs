@@ -142,9 +142,24 @@ if (process.argv.includes('--gestures')) {
         await page.waitForLoadState('networkidle');
         await cardVisual.first().waitFor({ state: 'detached' });
 
+        // 触屏竖屏等待双击窗结束再打开名片，双击戳一戳期间不弹出或残留名片。
+        await tapAvatar(1);
+        await page.waitForTimeout(100);
+        assert.equal(
+          await card.count(),
+          0,
+          'portrait touch waits for double-tap window before opening',
+        );
+        await card.waitFor();
+        await Promise.all([
+          fade('out'),
+          card.getByRole('button', { name: '关闭', exact: true }).click(),
+        ]);
+        await cardVisual.first().waitFor({ state: 'detached' });
+
         await tapAvatar(2);
         assert.ok(await face.evaluate((node) => node.getAnimations().length > 0));
-        await card.waitFor({ state: 'hidden', timeout: 5000 });
+        assert.equal(await card.count(), 0, 'portrait double tap never opens the profile card');
         assert.deepEqual(await actions(), ['fixture.poke']);
         const { x, y, width, height } = await avatar.boundingBox();
         await page.mouse.dblclick(x + width / 2, y + height / 2);
@@ -152,7 +167,7 @@ if (process.argv.includes('--gestures')) {
         assert.deepEqual(await actions(), ['fixture.poke', 'fixture.poke']);
         await cardVisual.first().waitFor({ state: 'detached' });
         await page.mouse.click(x + width / 2, y + height / 2);
-        await waitForOpenCard();
+        await card.waitFor();
         await page.mouse.down();
         assert.ok(await face.evaluate((node) => node.getAnimations().length > 0));
         await page.mouse.move(x + width + 10, y + height / 2);
@@ -182,6 +197,10 @@ if (process.argv.includes('--gestures')) {
         assert.deepEqual(await actions(), afterBurst, 'each consecutive touch pair sends once');
         assert.equal(await card.count(), 0);
         await page.setViewportSize({ width: 844, height: 390 });
+        await tapAvatar(1);
+        assert.equal(await card.count(), 1, 'landscape touch still opens the card immediately');
+        await page.keyboard.press('Escape');
+        await cardVisual.first().waitFor({ state: 'detached' });
         await tapAvatar(2);
         await card.waitFor({ state: 'hidden' });
         assert.deepEqual(await actions(), [...afterBurst, 'fixture.chat']);
@@ -202,7 +221,7 @@ if (process.argv.includes('--gestures')) {
           });
         });
         const earlierActions = await actions();
-        const afterDoubleClickWindow = () => page.waitForTimeout(340);
+        const afterDoubleClickWindow = () => page.waitForTimeout(420);
         await tapAvatar(1);
         await card.waitFor();
         await afterDoubleClickWindow();
@@ -276,6 +295,24 @@ if (process.argv.includes('--gestures')) {
           afterJitter,
           'dragging beyond the second press tolerance cancels even near the first click',
         );
+
+        // 触屏轻触时若手指滚动超过 4px、两击间隔略超 300ms 或两击偏移 20px，仍应触发戳一戳且不打开名片。
+        await page.keyboard.press('Escape');
+        await cardVisual.first().waitFor({ state: 'detached' });
+        const touchBounds = await avatar.boundingBox();
+        const touchX = touchBounds.x + touchBounds.width / 2;
+        const touchY = touchBounds.y + touchBounds.height / 2;
+        const beforeTouchRegressions = await actions();
+        await page.touchscreen.tap(touchX - 10, touchY);
+        await page.waitForTimeout(300);
+        await page.touchscreen.tap(touchX + 10, touchY);
+        assert.equal(await card.count(), 0, 'wider touch double-tap window keeps the card closed');
+        assert.deepEqual(
+          await actions(),
+          [...beforeTouchRegressions, 'fixture.poke'],
+          'two thumb taps 20px and 300ms+ apart still poke',
+        );
+        await afterDoubleClickWindow();
         assert.deepEqual(errors, []);
         console.log(`${engine.name()}: profile gestures and fades passed`);
       } finally {
@@ -365,39 +402,222 @@ try {
   const url = `http://127.0.0.1:${server.httpServer.address().port}/test/browser/contact-card.html`;
   if (!baseline) {
     await page.setViewportSize({ width: 390, height: 800 });
-    await page.goto(`${url}?history-speech`);
+    await page.goto(`${url}?person-history`, { timeout: 90000 });
     const history = page.getByRole('button', { name: '历史称呼', exact: true });
-    await history.click();
-    await page.getByRole('button', { name: '查看使用时段' }).click();
-    const speech = page.getByRole('button', { name: '查看本群发言' });
-    await speech.scrollIntoViewIfNeeded();
-    const entry = await speech.boundingBox();
-    await speech.press('Enter');
-    const popover = page.getByRole('dialog', { name: '本群发言', exact: true });
-    await popover.getByText('合成本群发言').waitFor();
-    const box = await popover.boundingBox();
-    assert.ok(box.width <= 390 && box.x >= 0 && box.x + box.width <= 390);
-    assert.ok(box.height <= 362 && box.y >= 0 && box.y + box.height <= 800);
-    assert.ok(box.y + box.height <= entry.y || box.y >= entry.y + entry.height);
-    const call = await page.evaluate(() =>
-      window.contactCardQa.calls.find(({ path }) => path === 'account.browseConversation'),
+    await history.waitFor();
+    assert.ok(
+      await page.evaluate(
+        () =>
+          !window.contactCardQa.calls.some(({ path }) => path.startsWith('account.personHistory.')),
+      ),
     );
-    assert.equal(call.input.conv, '10003');
-    assert.equal(call.input.filter.sender, 'u_sample');
-    if (output) await page.screenshot({ path: resolve(output, 'history-speech-popover.png') });
+    await history.click();
+    const names = page.getByRole('tab', { name: '历史称呼', exact: true });
+    const devices = page.getByRole('tab', { name: '使用过的客户端', exact: true });
+    const scope = (name) => page.getByRole('radio', { name, exact: true });
+    await page.getByText('旧群昵称', { exact: true }).waitFor();
+    assert.equal(await names.getAttribute('aria-selected'), 'true');
+    assert.equal(await scope('全部').getAttribute('aria-checked'), 'true');
+    await scope('群聊').click();
+    await devices.click();
+    assert.equal(await scope('群聊').getAttribute('aria-checked'), 'true');
+    await names.click();
+    await page.getByText('旧群昵称', { exact: true }).waitFor();
+    await page.getByText(/已扫到 2024-09-02/).waitFor();
+    const box = await page.getByRole('dialog').filter({ has: names }).boundingBox();
+    assert.ok(box.x >= 0 && box.x + box.width <= 390 && box.y >= 0 && box.y + box.height <= 800);
+    if (output) await page.screenshot({ path: resolve(output, 'history-names.png') });
+    await page.getByText('旧群昵称', { exact: true }).click();
+    await page.getByText('按称呼筛选的消息', { exact: true }).first().waitFor();
+    assert.equal(await page.getByTitle('切换会话').count(), 0);
+    const back = page.getByRole('button', { name: '返回统计' });
+    await back.click();
+    await page.getByText('旧昵称', { exact: true }).click();
+    const picker = page.getByTitle('切换会话');
+    await picker.click();
+    const search = page.getByRole('searchbox', { name: '搜索会话' });
+    await search.waitFor();
+    await page.waitForFunction(
+      () => document.activeElement?.getAttribute('aria-label') === '搜索会话',
+    );
+    await search.fill('合成群');
+    await page.getByRole('button', { name: /合成群.*1 条/, pressed: true }).waitFor();
+    await search.fill('无匹配');
+    await page.getByText('未找到匹配会话').waitFor();
+    await search.fill('10004');
+    await page.getByRole('button', { name: /10004.*2 条/ }).click();
+    await page.waitForFunction(
+      () =>
+        window.contactCardQa.calls.findLast((c) => c.path === 'account.personHistory.preview')
+          ?.input.conv === '10004',
+    );
+    assert.equal(await picker.textContent(), '10004');
+    await back.click();
+    await page.getByText('旧群昵称', { exact: true }).waitFor();
     await page.keyboard.press('Escape');
-    await popover.waitFor({ state: 'detached' });
-    assert.ok(await speech.evaluate((node) => node === document.activeElement));
-    assert.equal((await speech.boundingBox()).y, entry.y);
-    assert.equal(await history.getAttribute('aria-expanded'), 'true');
-    await page.getByRole('button', { name: '收起使用时段' }).waitFor();
-    await speech.click();
-    await popover.waitFor();
-    await page.getByText('联系人资料', { exact: true }).click();
-    await popover.waitFor({ state: 'detached' });
-    assert.equal(await history.getAttribute('aria-expanded'), 'true');
-    report.push({ kind: 'history-speech-popover', calls: [call] });
+    await names.waitFor({ state: 'detached' });
+    await history.waitFor();
+    assert.ok(
+      await page.evaluate(() =>
+        window.contactCardQa.calls.some(
+          (c) => c.path === 'account.personHistory.control' && c.input.action === 'start',
+        ),
+      ),
+    );
+    assert.ok(
+      await page.evaluate(() =>
+        window.contactCardQa.calls.some(
+          (c) => c.path === 'account.personHistory.control' && c.input.action === 'close',
+        ),
+      ),
+    );
     await page.setViewportSize({ width: 1280, height: 720 });
+    await page.getByRole('button', { name: '打开名片', exact: true }).click();
+    const card = page.getByRole('dialog', { name: '用户资料', exact: true });
+    await card.waitFor();
+    assert.equal(await card.getByRole('button', { name: '使用过的客户端' }).count(), 0);
+    await page.evaluate(() => {
+      const qa = window.contactCardQa;
+      qa.configure({ ...qa.settings, visible: { ...qa.settings.visible, clientHistory: true } });
+    });
+    await card.getByRole('button', { name: '使用过的客户端' }).click();
+    assert.equal(await devices.getAttribute('aria-selected'), 'true');
+    assert.equal(await scope('本群').getAttribute('aria-checked'), 'true');
+    await page.getByText(/已扫到 2024-09-02/).waitFor();
+    const tree = page.locator('.weq-history-scroll');
+    const latest = tree.getByText('9.5.0.44475', { exact: true });
+    assert.equal(await latest.count(), 0);
+    const date = tree.getByRole('button', { name: /^小米手机 1，首次/ });
+    assert.equal(await date.getAttribute('aria-expanded'), 'false');
+    assert.equal(await date.textContent(), '24/09/02');
+    const platformDate = tree.getByRole('button', { name: /^Android，首次/ });
+    assert.equal(await platformDate.textContent(), '24/06/30–24/09/02');
+    const platformDateMetrics = await platformDate.evaluate((el) => ({
+      scrollWidth: el.scrollWidth,
+      clientWidth: el.clientWidth,
+      height: el.getBoundingClientRect().height,
+    }));
+    assert.ok(
+      platformDateMetrics.scrollWidth <= platformDateMetrics.clientWidth,
+      `compact date overflow: ${JSON.stringify(platformDateMetrics)}`,
+    );
+    assert.ok(
+      platformDateMetrics.height <= 36,
+      `compact date wrapped unexpectedly: ${JSON.stringify(platformDateMetrics)}`,
+    );
+    const tooltip = page.locator('#weq-hover-tooltip');
+    await date.hover();
+    await tooltip.waitFor({ timeout: 5000 });
+    assert.match(await tooltip.textContent(), /首次 .*末次/);
+    const before = await latest.count();
+    const device = tree.getByText('小米手机 2', { exact: true });
+    const position = await device.boundingBox();
+    await date.click();
+    await tooltip.waitFor({ state: 'hidden' });
+    const jumps = page.getByRole('dialog', { name: /^小米手机 1，首次/ });
+    await jumps.getByRole('button', { name: /定位首次消息.*02:44:05/ }).waitFor();
+    await jumps.getByRole('button', { name: /定位末次消息.*03:04:05/ }).waitFor();
+    assert.deepEqual(await device.boundingBox(), position);
+    assert.equal(await latest.count(), before);
+    await page.keyboard.press('Escape');
+    await jumps.waitFor({ state: 'detached' });
+    await date.press('Enter');
+    await jumps.waitFor();
+    await page.keyboard.press('Escape');
+    await jumps.waitFor({ state: 'detached' });
+    assert.equal(await tree.locator('.weq-history-meta').count(), 0);
+    await date.click();
+    await jumps.waitFor();
+    await jumps.getByRole('button', { name: /定位首次消息.*02:44:05/ }).click();
+    await jumps.waitFor({ state: 'detached' });
+    await devices.waitFor();
+    await page.waitForFunction(
+      () =>
+        window.contactCardQa.calls.findLast((c) => c.path === 'account.personHistory.preview')
+          ?.input.anchor?.id === '102',
+    );
+    await tree.getByText('Android', { exact: true }).click();
+    await page.waitForFunction(
+      () =>
+        window.contactCardQa.calls.findLast((c) => c.path === 'account.personHistory.preview')
+          ?.input.filter.field === 'platform',
+    );
+    await tree.getByText('小米手机 1', { exact: true }).click();
+    await page.waitForFunction(
+      () =>
+        window.contactCardQa.calls.findLast((c) => c.path === 'account.personHistory.preview')
+          ?.input.filter.field === 'device',
+    );
+    assert.equal(await tree.locator('.weq-history-date-link').count(), 0);
+    await tree.getByRole('button', { name: '展开小米手机 1的版本' }).click();
+    await latest.waitFor();
+    const platformLabelBox = await tree.getByText('Android', { exact: true }).boundingBox();
+    const deviceLabelBox = await tree.getByText('小米手机 1', { exact: true }).boundingBox();
+    const versionLabelBox = await latest.boundingBox();
+    assert.ok(
+      deviceLabelBox.x > platformLabelBox.x,
+      `device should indent right of platform: ${JSON.stringify({ platformLabelBox, deviceLabelBox })}`,
+    );
+    assert.ok(
+      versionLabelBox.x >= deviceLabelBox.x,
+      `version should not shift left of device: ${JSON.stringify({ deviceLabelBox, versionLabelBox })}`,
+    );
+    await tree.getByRole('button', { name: '收起Android的设备' }).click();
+    assert.equal(await latest.count(), 0);
+    await tree.getByRole('button', { name: '展开Android的设备' }).click();
+    await latest.click();
+    await page.waitForFunction(
+      () =>
+        window.contactCardQa.calls.findLast((c) => c.path === 'account.personHistory.preview')
+          ?.input.filter.field === 'version',
+    );
+    await page.getByLabel('匹配消息预览').waitFor();
+    await page.getByText('按称呼筛选的消息', { exact: true }).first().waitFor();
+    if (output) await page.screenshot({ path: resolve(output, 'history-devices.png') });
+    assert.equal(
+      await page.evaluate(
+        () =>
+          window.contactCardQa.calls.findLast((c) => c.path === 'account.personHistory.preview')
+            .input.filter.value,
+      ),
+      '9.5.0.44475',
+    );
+    await page.getByRole('button', { name: '收起预览' }).click();
+    await names.click();
+    await scope('全部').click();
+    await page.getByText('旧群昵称', { exact: true }).waitFor();
+    const groupTabs = page.getByRole('group', { name: '按来源筛选' });
+    await groupTabs.waitFor();
+    assert.equal(await tree.locator('.weq-history-date-link').first().textContent(), '2024/09/02');
+    assert.ok(!(await tree.textContent()).includes('首次 2024-'));
+    if (output) await page.screenshot({ path: resolve(output, 'history-names-desktop.png') });
+    await groupTabs.getByRole('button', { name: '合成群', exact: true }).click();
+    assert.equal(await tree.getByText('旧昵称', { exact: true }).count(), 0);
+    await tree.getByText('旧群昵称', { exact: true }).waitFor();
+    await groupTabs.getByRole('button', { name: '全部', exact: true }).click();
+    await tree.getByText('旧昵称', { exact: true }).waitFor();
+    await page.getByRole('button', { name: '后台进行' }).click();
+    await names.waitFor({ state: 'detached' });
+    assert.ok(
+      await page.evaluate(() =>
+        window.contactCardQa.calls.some(
+          (c) => c.path === 'account.personHistory.control' && c.input.action === 'background',
+        ),
+      ),
+    );
+    await card.waitFor();
+    const calls = await page.evaluate(() =>
+      window.contactCardQa.calls.filter(({ path }) => path === 'account.personHistory.summary'),
+    );
+    assert.equal(calls[0].input.target.scope, 'all');
+    assert.equal(calls[0].input.target.uid, 'u_sample');
+    assert.ok(
+      calls.some(
+        ({ input: { target } }) =>
+          target.tab === 'devices' && target.scope === 'current' && target.groupCode === '10003',
+      ),
+    );
+    report.push({ kind: 'person-history', calls });
   }
   await page.goto(`${url}?slow=1`);
   await page.locator('.weq-member-pop').waitFor();
@@ -796,6 +1016,7 @@ try {
         refreshed.filter((call) => call.path === 'account.getCardDisplayNames').length >= 2,
     );
     assert.equal(await page.getByRole('button', { name: '标签相册', exact: true }).count(), 0);
+    await workspace.getByText('个性展示', { exact: true }).filter({ visible: true }).click();
     await page.getByRole('button', { name: /没有照片的标签/ }).click();
     await page.getByText('暂无照片', { exact: true }).waitFor();
     assert.equal(await page.locator('.weq-label-album').count(), 1);
@@ -817,8 +1038,10 @@ try {
           );
         }, theme);
         await page.getByRole('button', { name: '资料页', exact: true }).click();
-        if (width > 720) await page.getByRole('button', { name: '概览', exact: true }).click();
-        else await page.getByRole('tab', { name: '概览', exact: true }).click();
+        await workspace
+          .locator('button')
+          .filter({ hasText: /^个人资料$/, visible: true })
+          .click();
         const overflow = await page.evaluate(
           () => document.documentElement.scrollWidth > innerWidth,
         );
@@ -828,14 +1051,15 @@ try {
         await page.getByRole('button', { name: '名片设置', exact: true }).click();
         await page.getByRole('switch', { name: 'QQ 能量值', exact: true }).waitFor();
         const settings = page.locator('[data-setting-id="contact-card"]');
-        assert.equal(await settings.locator(':scope > .weq-set-card').count(), 7);
+        assert.equal(await settings.locator(':scope > .weq-set-card').count(), 9);
         assert.equal(await settings.locator('.weq-set-card .weq-set-card').count(), 0);
         assert.equal(
-          await settings.getByText('可点击顶部头像预览效果', { exact: true }).count(),
+          await settings.getByRole('switch', { name: '使用过的客户端', exact: true }).count(),
           1,
         );
         assert.equal(await settings.locator('[data-setting-id="contact-card-preview"]').count(), 0);
         assert.deepEqual(await settings.locator('.weq-set-card-title').allTextContents(), [
+          '全部字段',
           '身份区',
           '群内资料',
           '个人资料',
@@ -843,6 +1067,7 @@ try {
           '个性展示',
           'QQ 账号',
           '机器人信息',
+          '聊天记录',
         ]);
         assert.deepEqual(
           await settings
@@ -867,6 +1092,7 @@ try {
           ['contact-card-display-sort', 'order'],
           ['contact-card-account-sort', 'order'],
           ['contact-card-bot-sort', 'order'],
+          ['contact-card-history-sort', 'order'],
           ['contact-card-group-sort', 'groupOrder'],
         ]) {
           const list = page.locator(`#${id}`);
@@ -1029,7 +1255,16 @@ try {
     await page.evaluate(() => {
       const qa = window.contactCardQa;
       qa.mode = 'nonfriend';
-      qa.notify();
+      qa.configure({
+        ...qa.settings,
+        visible: {
+          ...qa.settings.visible,
+          nickname: true,
+          friendRelationship: true,
+          accountIdentity: true,
+          muteUntil: true,
+        },
+      });
     });
     await page.getByText('非好友', { exact: true }).waitFor();
     await page.evaluate(() => {
@@ -1084,18 +1319,22 @@ try {
       qa.mode = 'self';
       qa.notify();
     });
-    await page.locator('.weq-profile-name').click();
+    await page.getByRole('button', { name: '打开完整资料页', exact: true }).click();
     await page.locator('.weq-contact-workspace-v2').waitFor();
-    assert.ok(
-      await page.evaluate(() =>
-        Boolean(
-          document.querySelector('option[value="edit"]') ||
-            [...document.querySelectorAll('.weq-profile-directory button')].find(
-              (button) => button.textContent === '编辑资料',
-            ),
-        ),
+    await page.getByRole('button', { name: '历史称呼', exact: true }).click();
+    await page.getByText('旧群昵称', { exact: true }).waitFor();
+    assert.equal(
+      await page.evaluate(
+        () =>
+          window.contactCardQa.calls
+            .filter((c) => c.path === 'account.personHistory.summary')
+            .at(-1).input.target.uid,
       ),
+      'u_self',
     );
+    await page.getByRole('tab', { name: '使用过的客户端' }).click();
+    await page.getByText('小米手机 1', { exact: true }).waitFor();
+    await page.keyboard.press('Escape');
     report.push({ kind: 'identity-matrix', calls: [] });
     await page.evaluate(() => {
       window.contactCardQa.account = '10004';

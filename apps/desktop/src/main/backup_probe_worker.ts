@@ -11,10 +11,14 @@ async function main() {
     if (Buffer.byteLength(input) > 16384) throw new Error('备份探测请求过大');
   }
   const request = backupProbeInput.parse(JSON.parse(input));
+  const start = performance.now();
   process.chdir(dirname(resolveNtHelperPath()));
   const { ntHelper } = loadNative();
-  const result = await inspectBackupDatabases(ntHelper, request);
-  process.stdout.write(`${JSON.stringify(result)}\n`, () => process.exit(0));
+  const loaded = performance.now();
+  const timing = { nativeLoadMs: Math.round(loaded - start), identityMs: 0, inspectMs: 0 };
+  const result = await inspectBackupDatabases(ntHelper, request, timing);
+  timing.inspectMs = Math.round(performance.now() - loaded);
+  process.stdout.write(`${JSON.stringify({ ...result, timing })}\n`, () => process.exit(0));
 }
 
 void main().catch(() => {

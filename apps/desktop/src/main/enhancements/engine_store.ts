@@ -31,6 +31,42 @@ import {
 import { releaseContentVersion } from './release_catalog';
 
 const execute = promisify(execFile);
+const TRANSIENT_FS_CODES = new Set(['EPERM', 'EBUSY', 'EACCES']);
+const WINDOWS_RENAME_RETRY_DELAYS_MS = [100, 200, 400, 800, 1600, 2400];
+
+/**
+ * Windows 下探测子进程刚退出时，系统或杀毒软件可能短暂持有已映射 .dll/.node 的句柄；
+ * 对瞬态 EPERM/EBUSY/EACCES 做有限退避重试，避免刚验证通过的引擎在落盘重命名时误报失败。
+ */
+export async function renameWithWindowsRetry(
+  source: string,
+  target: string,
+  options: {
+    platform?: NodeJS.Platform;
+    delaysMs?: readonly number[];
+    renameImpl?: typeof rename;
+  } = {},
+): Promise<void> {
+  const platform = options.platform ?? process.platform;
+  const delays = options.delaysMs ?? WINDOWS_RENAME_RETRY_DELAYS_MS;
+  const renameImpl = options.renameImpl ?? rename;
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      await renameImpl(source, target);
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (
+        platform !== 'win32' ||
+        !code ||
+        !TRANSIENT_FS_CODES.has(code) ||
+        attempt >= delays.length
+      )
+        throw error;
+      await new Promise((resolve) => setTimeout(resolve, delays[attempt]));
+    }
+  }
+}
 
 export async function enhancementFileHash(path: string): Promise<string> {
   const hash = createHash('sha256');
@@ -638,7 +674,7 @@ export class EnhancementEngineStore {
           // 同内容的损坏安装只替换已知文件，附加文件及仍可用的旧资源保留。
           for (const file of payload) {
             await mkdir(dirname(join(destination, file.path)), { recursive: true });
-            await rename(join(staging, file.path), join(destination, file.path));
+            await renameWithWindowsRetry(join(staging, file.path), join(destination, file.path));
           }
           for (const file of artifact.files.filter((entry) => entry.link)) {
             const target = join(destination, file.path);
@@ -646,20 +682,23 @@ export class EnhancementEngineStore {
             await mkdir(dirname(target), { recursive: true });
             try {
               await link(join(destination, file.link!), temporary);
-              await rename(temporary, target);
+              await renameWithWindowsRetry(temporary, target);
             } finally {
-              await rm(temporary, { force: true });
+              await rm(temporary, { force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
             }
           }
-          await rename(join(staging, 'ready.json'), join(destination, 'ready.json'));
+          await renameWithWindowsRetry(
+            join(staging, 'ready.json'),
+            join(destination, 'ready.json'),
+          );
         } else {
           if (existsSync(join(destination, 'ready.json')))
             throw new Error('增强引擎目标已存在，请刷新后重试');
-          await rm(destination, { recursive: true, force: true });
-          await rename(staging, destination);
+          await rm(destination, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+          await renameWithWindowsRetry(staging, destination);
         }
       } else {
-        await rename(staging, destination);
+        await renameWithWindowsRetry(staging, destination);
       }
       this.locations.set(kind, { directory: destination, receipt });
       if (!this.options.stagingOnly) this.adopt(this, kind);
@@ -668,7 +707,10 @@ export class EnhancementEngineStore {
       return destination;
     } finally {
       this.transfers.delete(kind);
-      await rm(staging, { recursive: true, force: true });
+      // 清理临时目录失败不能覆盖主流程真实错误，也不应在已落盘后误报安装失败。
+      await rm(staging, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(
+        () => {},
+      );
     }
   }
 

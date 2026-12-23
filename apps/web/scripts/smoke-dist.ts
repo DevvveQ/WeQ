@@ -8,8 +8,9 @@
  * Requires `pnpm build` first. Run: npx tsx apps/web/scripts/smoke-dist.ts
  */
 
-import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { fork, spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { once } from 'node:events';
 import { tmpdir } from 'node:os';
@@ -57,6 +58,17 @@ const target = currentTarget();
 const runtimeSource = readRuntimeSource(resolve(here, '../../..'));
 const [platform, arch] = target.split('-');
 check(existsSync(join(dist, 'native', platform!, arch!)), `native/${platform}/${arch} shipped`);
+const nativePin = join(dist, 'native', 'pinned.json');
+const nativeAddon = join(dist, 'native', platform!, arch!, 'nt_helper.node');
+const pinnedSha = existsSync(nativePin)
+  ? JSON.parse(readFileSync(nativePin, 'utf8')).platforms?.[target]?.sha256
+  : undefined;
+check(
+  typeof pinnedSha === 'string' &&
+    existsSync(nativeAddon) &&
+    createHash('sha256').update(readFileSync(nativeAddon)).digest('hex') === pinnedSha,
+  'packaged native matches the pinned SHA-256',
+);
 
 check(!existsSync(join(dist, 'resources', 'daemon')), 'no independent daemon shipped');
 
@@ -130,9 +142,48 @@ writeFileSync(
 `,
 );
 
+const signedHost = existsSync(join(dist, 'weq-web.sig'));
 const useShellLauncher = process.platform !== 'win32';
+if (signedHost) {
+  const host = join(dist, process.platform === 'win32' ? 'weq-web.exe' : 'weq-web');
+  const rejected = spawnSync(host, ['-e', 'process.exit(0)'], {
+    encoding: 'utf8',
+    timeout: 30000,
+  });
+  check(
+    rejected.status !== 0 && rejected.stderr?.includes('不支持的 Web 启动参数'),
+    'signed Web host rejects arbitrary scripts',
+  );
+  const worker = fork(join(dist, 'imageWorker.mjs'), [], {
+    execPath: host,
+    execArgv: [],
+    serialization: 'advanced',
+    stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
+  });
+  const timeout = setTimeout(() => worker.kill(), 20000);
+  try {
+    const response = Promise.race([
+      once(worker, 'message').then(([reply]) => reply?.result?.width > 0),
+      once(worker, 'exit').then(() => false),
+    ]);
+    worker.send({
+      id: 1,
+      operation: 'metadata',
+      input: join(dist, 'resources/brand/logo.png'),
+      maxPixels: 20000000,
+    });
+    check(await response, 'signed Web host runs packaged image worker over IPC');
+  } finally {
+    clearTimeout(timeout);
+    if (worker.connected) worker.disconnect();
+  }
+}
 const serverEnv = {
   ...process.env,
+  HOME: join(smokeScratch, 'profile'),
+  USERPROFILE: join(smokeScratch, 'profile'),
+  APPDATA: join(smokeScratch, 'profile'),
+  XDG_CONFIG_HOME: join(smokeScratch, 'profile'),
   WEQ_TOKEN: TOKEN,
   WEQ_HOST: '127.0.0.1',
   WEQ_PORT: String(PORT),
@@ -255,18 +306,32 @@ try {
   const version = await (
     await fetch(`${base}/trpc/bootstrap.getVersionInfo`, { headers: { cookie } })
   ).json();
-  check(
-    version?.result?.data?.json?.node === process.versions.node,
-    `post-auth tRPC confirms server runs Node ${process.versions.node}`,
-  );
+  if (signedHost) {
+    const response = await fetch(`${base}/trpc/bootstrap.getNativeBuildInfo`, {
+      headers: { cookie },
+    });
+    const build = (await response.json())?.result?.data?.json;
+    check(
+      response.ok && build?.sealActive === true && build?.hostAuthorization === 'verified',
+      'signed Web host has an authenticated session and a verified seal',
+    );
+  } else {
+    check(
+      version?.result?.data?.json?.node === process.versions.node,
+      `post-auth tRPC confirms server runs Node ${process.versions.node}`,
+    );
+  }
 
-  const intent = await (
-    await fetch(`${base}/trpc/account.intentSense.getStatus`, { headers: { cookie } })
-  ).json();
+  const intentResponse = await fetch(`${base}/trpc/account.intentSense.getStatus`, {
+    headers: { cookie },
+  });
+  const intent = await intentResponse.json();
   check(
-    intent?.result?.data?.json?.localAvailable === true,
+    intentResponse.ok && intent?.result?.data?.json?.localAvailable === true,
     'standalone Web registers local intent engine',
   );
+  if (!intentResponse.ok || intent?.result?.data?.json?.localAvailable !== true)
+    console.error(`intent status HTTP ${intentResponse.status}: ${JSON.stringify(intent)}`);
 
   const shell = await (await fetch(base, { headers: { accept: 'text/html', cookie } })).text();
   check(shell.includes('/assets/'), 'post-auth → SPA shell');
@@ -280,11 +345,30 @@ try {
   await probeRuntime(dist, target);
   const native = spawnSync(
     process.execPath,
-    ['-e', 'require(process.argv[1]);', join(dist, 'native', platform!, arch!, 'nt_helper.node')],
-    { cwd: smokeScratch, encoding: 'utf8' },
+    [
+      '-e',
+      signedHost
+        ? `const assert = require('node:assert/strict');
+           const nt = require(process.argv[1]);
+           assert.equal(nt.getBuildInfo().hostAuthorization, 'denied');
+           assert.throws(() => nt.signRedBagRequest(Buffer.from('smoke')), /Host authentication required/);
+           assert.deepEqual(nt.getDressResourceKeyIds(), []);`
+        : 'require(process.argv[1]);',
+      nativeAddon,
+    ],
+    {
+      cwd: smokeScratch,
+      encoding: 'utf8',
+      env: {
+        ...serverEnv,
+        NODE_OPTIONS: '',
+        NINEBIRD_DEV_LEASE: '',
+      },
+    },
   );
   if (native.status !== 0) throw new Error(native.stderr || 'nt_helper failed to load');
   check(true, 'packaged native and WASM modules load');
+  if (signedHost) check(true, 'plain Node is denied protected native operations');
   await checkSqliteWorker();
 
   console.log(failed === 0 ? '\nALL PASS' : `\n${failed} FAILED`);
@@ -294,7 +378,9 @@ try {
 } finally {
   if (server.exitCode === null && server.signalCode === null) {
     const exited = once(server, 'exit');
-    server.kill();
+    if (signedHost && process.platform === 'win32' && server.pid) {
+      spawnSync('taskkill', ['/pid', String(server.pid), '/t', '/f']);
+    } else server.kill();
     const force = setTimeout(() => server.kill('SIGKILL'), 2000);
     try {
       await exited;

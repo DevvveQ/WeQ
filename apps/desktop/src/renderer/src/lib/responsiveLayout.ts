@@ -41,7 +41,7 @@ export function isTouchClient() {
 
 let layoutWidth = 0;
 let layoutHeight = 0;
-function deviceLandscape(): boolean {
+export function deviceLandscape(): boolean {
   const editing = document.activeElement?.matches('input, textarea, [contenteditable="true"]');
   if (layoutWidth !== window.innerWidth || !editing) {
     layoutWidth = window.innerWidth;

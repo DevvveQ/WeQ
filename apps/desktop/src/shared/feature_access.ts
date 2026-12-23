@@ -17,6 +17,7 @@ const standaloneHiddenSettings = new Set([
   'unlock-method',
   'auto-lock',
   'totp-authenticator',
+  'mcp-account-access',
 ]);
 type Observation = 'ready' | 'missing' | 'stale';
 export type FeatureAccess =

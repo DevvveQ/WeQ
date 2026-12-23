@@ -37,6 +37,26 @@ export type StickerClickMode = (typeof STICKER_CLICK_MODES)[number];
 export const STICKER_CLICK_MODE_KEYS = ['stickerClickModeWide', 'stickerClickModeNarrow'] as const;
 export const INPUT_STATUS_DISPLAY_MODES = ['off', 'unsent', 'all'] as const;
 export type InputStatusDisplayMode = (typeof INPUT_STATUS_DISPLAY_MODES)[number];
+export const MESSAGE_META_DISPLAY_MODES = ['off', 'hover', 'always'] as const;
+export type MessageMetaDisplayMode = (typeof MESSAGE_META_DISPLAY_MODES)[number];
+export const MESSAGE_META_DISPLAY_KEYS = [
+  'showMessageDate',
+  'showMessageTime',
+  'showMessageSeq',
+  'showMessageRoaming',
+  'showMessageDevice',
+] as const;
+export type MessageMetaDisplayKey = (typeof MESSAGE_META_DISPLAY_KEYS)[number];
+export function normalizeMessageMetaDisplayMode(
+  value: unknown,
+  fallback: MessageMetaDisplayMode = 'off',
+): MessageMetaDisplayMode {
+  if (value === true) return 'always';
+  if (value === false) return 'off';
+  return MESSAGE_META_DISPLAY_MODES.includes(value as MessageMetaDisplayMode)
+    ? (value as MessageMetaDisplayMode)
+    : fallback;
+}
 const LEGACY_REACTION_EVENT_MODES = ['off', 'self', 'all'] as const;
 
 export const preferenceDefaults = {
@@ -84,14 +104,18 @@ export const preferenceDefaults = {
   showMessageFont: false,
   showAvatarPendant: false,
   showChatQqShow: true,
-  showMessageTime: false,
-  showMessageDate: false,
-  showMessageSeq: false,
+  showMessageTime: 'off' as MessageMetaDisplayMode,
+  showMessageDate: 'off' as MessageMetaDisplayMode,
+  showMessageSeq: 'off' as MessageMetaDisplayMode,
+  showMessageRoaming: 'off' as MessageMetaDisplayMode,
+  showMessageDevice: 'off' as MessageMetaDisplayMode,
   showEmptyMessages: false,
   showReactionEvents: false,
   showInputStatusEvents: 'off' as InputStatusDisplayMode,
   animateInlineFaces: true,
   groupConsecutiveMessages: false,
+  collapseConsecutiveGrayTips: false,
+  collapseGrayTipsThreshold: 3,
   showUnreadDivider: false,
   showReadingPositionButton: true,
   mergeChatJumpButtons: true,
@@ -188,6 +212,8 @@ export const displayPreferenceKeys: readonly PreferenceKey[] = [
   'showMessageTime',
   'showMessageDate',
   'showMessageSeq',
+  'showMessageRoaming',
+  'showMessageDevice',
 ];
 export const legacyPreferenceKeys: Partial<Record<PreferenceKey, string>> = {
   preference: 'weq.theme-preference',
@@ -225,13 +251,17 @@ export function validatePreferencePatch(value: unknown): asserts value is Prefer
     else if (key === 'background')
       valid = ['plain', 'paper', 'grid', 'dots', 'wash', 'telegram'].includes(String(entry));
     else if (key === 'componentStyle')
-      valid = ['qqnt', 'yunli', 'classic', 'minimal', 'retro'].includes(String(entry));
+      valid = ['qqnt', 'yunli', 'classic', 'minimal', 'retro', 'liuli', 's4u', 'starrail'].includes(
+        String(entry),
+      );
     else if (key === 'density') valid = entry === 'comfortable' || entry === 'compact';
     else if (key === 'toastDirection') valid = isToastDirection(entry);
     else if (key === 'mailListWidth')
       valid = typeof entry === 'number' && Number.isFinite(entry) && entry >= 280 && entry <= 560;
     else if (key === 'missingMessageContextCount')
       valid = typeof entry === 'number' && Number.isInteger(entry) && entry >= 1 && entry <= 500;
+    else if (key === 'collapseGrayTipsThreshold')
+      valid = typeof entry === 'number' && Number.isInteger(entry) && entry >= 2 && entry <= 50;
     else if (key === 'contactOrder')
       valid =
         isRecord(entry) &&
@@ -272,7 +302,14 @@ export function validatePreferencePatch(value: unknown): asserts value is Prefer
       valid = STICKER_CLICK_MODES.some((mode) => mode === entry);
     else if (key === 'showInputStatusEvents')
       valid = INPUT_STATUS_DISPLAY_MODES.some((mode) => mode === entry);
-    else if (key === 'showReactionEvents') {
+    else if (MESSAGE_META_DISPLAY_KEYS.some((modeKey) => modeKey === key)) {
+      if (typeof entry === 'boolean') {
+        if (!Object.isFrozen(value)) value[key] = entry ? 'always' : 'off';
+        valid = true;
+      } else {
+        valid = MESSAGE_META_DISPLAY_MODES.some((mode) => mode === entry);
+      }
+    } else if (key === 'showReactionEvents') {
       if (typeof entry === 'boolean') valid = true;
       else if (LEGACY_REACTION_EVENT_MODES.some((mode) => mode === entry)) {
         if (!Object.isFrozen(value)) value[key] = entry === 'all';

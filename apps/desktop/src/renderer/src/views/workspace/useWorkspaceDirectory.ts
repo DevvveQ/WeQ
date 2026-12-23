@@ -46,7 +46,6 @@ import {
   buddyToContact,
   groupDetailToConversation,
   buddyRequestToContactRequest,
-  GROUP_NOTIFY_ACTION,
   groupNotifyToGroupRequest,
   contactToConversation,
   createRecentContactProjection,
@@ -956,7 +955,6 @@ export function useWorkspaceDirectory({
   const groupRequests = useMemo(
     () =>
       ((groupNotifies.data ?? []) as GroupNotifyWire[])
-        .filter((n) => Object.hasOwn(GROUP_NOTIFY_ACTION, n.status))
         .map((n) => groupNotifyToGroupRequest(n, profileByUid, groupsById))
         .filter((r): r is NonNullable<typeof r> => r !== null),
     [groupNotifies.data, profileByUid, groupsById],

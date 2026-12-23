@@ -157,6 +157,7 @@ function ContactProfilePage({
                 scrollRequest={scrollRequest}
                 onTabChange={onTabChange}
                 onNavigateAway={onClose}
+                onNavigate={(action) => void closing.confirmLeave(action)}
                 personalityProfile={toPersonalityProfile(
                   {
                     name: person.displayName,

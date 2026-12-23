@@ -329,12 +329,33 @@ html[data-component-style='retro'][data-theme]
     .weq-rail-account-ctx-menu,
     .weq-select
   )
-  :is(button, [role='option'], [role='menuitem']):is(:hover, [aria-selected='true']):not(
+  :is(button, [role='option'], [role='menuitem'])[aria-selected='true']:not(
     :disabled,
     [aria-disabled='true']
   ):not([data-danger]) {
   background: var(--weq-skin-selection);
   color: var(--weq-skin-selection-fg);
+}
+
+@media (hover: hover) {
+  html[data-component-style='retro'][data-theme]
+    body
+    :is(
+      .message-context-menu,
+      .weq-conversation-actions-menu,
+      .weq-directory-scope-menu,
+      .weq-rail-account-ctx-menu,
+      .weq-select
+    )
+    :is(button, [role='option'], [role='menuitem']):not(
+      [aria-selected='true'],
+      :disabled,
+      [aria-disabled='true'],
+      [data-danger]
+    ):hover {
+    background: color-mix(in srgb, var(--weq-skin-selection) 16%, transparent);
+    color: var(--weq-fg-primary);
+  }
 }
 
 /* 文本消息使用方形薄框；纯图片、表情、语音和卡片仍由各自渲染器负责。 */

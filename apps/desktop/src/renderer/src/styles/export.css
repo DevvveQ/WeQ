@@ -2194,14 +2194,16 @@ html[data-theme='dark'] .weq-exp {
   color: #e9eef5;
 }
 
-html[data-theme='dark'] .weq-exp-mode:hover,
 html[data-theme='dark'] .weq-exp-mode.is-active {
   background: rgba(255, 255, 255, 0.06);
-}
-
-html[data-theme='dark'] .weq-exp-mode.is-active {
   border-color: color-mix(in srgb, var(--weq-accent-effective) 36%, transparent);
   box-shadow: 0 10px 26px -18px rgba(0, 0, 0, 0.58);
+}
+
+@media (hover: hover) {
+  html[data-theme='dark'] .weq-exp-mode:not(.is-active):hover {
+    background: rgba(255, 255, 255, 0.04);
+  }
 }
 
 html[data-theme='dark'] .weq-exp-mode.is-active .weq-exp-mode-icon {

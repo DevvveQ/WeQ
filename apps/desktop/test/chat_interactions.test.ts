@@ -188,7 +188,7 @@ describe('发送状态', () => {
       const html = renderToStaticMarkup(
         createElement(
           ShowMessageTimeContext.Provider,
-          { value: true },
+          { value: 'always' },
           createElement(MessageBubble, {
             message: { ...demo.messages[0]!, optimistic: 'sending' },
             conversation: demo.conversations.find((item) => item.type === type)!,
@@ -207,11 +207,18 @@ describe('发送状态', () => {
       );
       const doc = new DOMParser().parseFromString(html, 'text/html');
       const spinner = doc.querySelector('.weq-message-sending')!;
-      expect(spinner.parentElement?.classList.contains('weq-repeat-content')).toBe(true);
-      expect(spinner.parentElement?.querySelector('.message-content')).not.toBeNull();
-      expect(spinner.parentElement?.querySelector('.weq-message-heading')).toBeNull();
-      expect(spinner.parentElement?.querySelector('.fixture-pending')).toBeNull();
-      expect(doc.querySelector('.weq-message-heading .weq-message-provenance')).not.toBeNull();
+      expect(spinner.parentElement?.classList.contains('weq-message-side')).toBe(true);
+      const repeatWrap = spinner.closest('.weq-repeat-content')!;
+      expect(repeatWrap.querySelector('.message-content')).not.toBeNull();
+      expect(repeatWrap.querySelector('.weq-message-heading')).toBeNull();
+      expect(repeatWrap.querySelector('.fixture-pending')).toBeNull();
+      expect(doc.querySelector('.weq-message-heading .weq-message-provenance')).toBeNull();
+      expect(
+        doc.querySelector(
+          '.weq-repeat-content > .weq-message-side > .weq-message-provenance.is-side',
+        ),
+      ).not.toBeNull();
+      expect(doc.querySelector('.weq-msg-lifecycle-row .fixture-pending')).not.toBeNull();
       expect(doc.querySelector('.weq-message-repeat')).toBeNull();
       expect(doc.querySelector('.message-line > .weq-message-sending')).toBeNull();
     }
@@ -230,6 +237,30 @@ describe('发送状态', () => {
     expect(bubble('sent', false, () => {})).not.toContain('weq-msg-dismiss-unsent');
     // 宿主没接这个回调时（只读视图）不渲染按钮，避免点了没反应。
     expect(bubble('sent', true)).not.toContain('weq-msg-dismiss-unsent');
+  });
+  it('同时存在撤回与已删除时，在生命周期行内并排显示撤回标、删除标与恢复按钮', () => {
+    const html = renderToStaticMarkup(
+      createElement(MessageBubble, {
+        message: {
+          ...demo.messages[0]!,
+          recall: { revokeUid: 'u_peer', sameSender: true, recallTs: 1700000000 },
+        },
+        conversation,
+        sender: demo.user,
+        mine: false,
+        senderName: '测试用户',
+        deletedKind: 'weq',
+        onRestore: async () => {},
+        onContextMenu: () => {},
+        onLongPress: () => {},
+      }),
+    );
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const row = doc.querySelector('.weq-msg-lifecycle-row');
+    expect(row).not.toBeNull();
+    expect(row?.querySelector('.weq-msg-recall-tag')).not.toBeNull();
+    expect(row?.querySelector('.weq-msg-deleted-badge')).not.toBeNull();
+    expect(row?.querySelector('.weq-msg-restore')).not.toBeNull();
   });
 });
 

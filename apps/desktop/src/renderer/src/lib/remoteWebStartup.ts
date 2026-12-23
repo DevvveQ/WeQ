@@ -40,21 +40,63 @@ declare global {
 }
 
 let lastReloadNotice: string | undefined;
+let applyingReloadNotice = false;
+let pendingReloadFailed: (() => void) | undefined;
 
-export function notifyRemoteReload(id: string) {
+export type RemoteReloadKind = 'release' | 'reload';
+
+export function notifyRemoteReload(id: string, kind: RemoteReloadKind = 'release') {
   if (lastReloadNotice === id) return;
+  if (pendingReloadFailed) {
+    window.removeEventListener('weq-remote-reload-failed', pendingReloadFailed);
+    pendingReloadFailed = undefined;
+  }
   lastReloadNotice = id;
-  useToast.getState().push({
+  applyingReloadNotice = false;
+  const useNativeReload =
+    kind === 'release' && typeof window.weqRemoteShell?.reloadRelease === 'function';
+  const directReload = kind === 'reload' || useNativeReload;
+  const toastId = useToast.getState().push({
     key: releaseNoticeKey,
     title: 'WeQ 界面更新已就绪',
-    summary: '打开连接菜单即可更新界面。',
+    summary: useNativeReload
+      ? '点击即可切换至新界面，不断开当前连接。'
+      : kind === 'reload'
+        ? '重新加载当前页面即可生效。'
+        : '打开连接菜单即可更新界面。',
     tone: 'info',
     durationKind: 'long',
     system: false,
-    action: {
-      label: '连接菜单',
-      run: () => window.weqRemoteShell?.openMenu(),
-    },
+    action: directReload
+      ? {
+          label: '立即更新',
+          icon: 'reload',
+          keepOpen: true,
+          run: () => {
+            if (applyingReloadNotice) return;
+            applyingReloadNotice = true;
+            if (useNativeReload) {
+              const handleFailure = () => {
+                window.removeEventListener('weq-remote-reload-failed', handleFailure);
+                if (pendingReloadFailed === handleFailure) pendingReloadFailed = undefined;
+                if (lastReloadNotice !== id) return;
+                applyingReloadNotice = false;
+                useToast.getState().update(toastId, {
+                  summary: '暂时无法更新界面，请稍后重试。',
+                });
+              };
+              pendingReloadFailed = handleFailure;
+              window.addEventListener('weq-remote-reload-failed', handleFailure, { once: true });
+              window.weqRemoteShell?.reloadRelease?.();
+            } else {
+              window.location.reload();
+            }
+          },
+        }
+      : {
+          label: '连接菜单',
+          run: () => window.weqRemoteShell?.openMenu(),
+        },
   });
 }
 
@@ -157,6 +199,7 @@ export function watchRemoteRelease() {
   let version = document.querySelector<HTMLMetaElement>(
     'meta[name="weq-local-web-release"]',
   )?.content;
+  const localDocument = Boolean(version);
   let supported = true;
   let canWait = false;
   let request: AbortController | undefined;
@@ -190,8 +233,14 @@ export function watchRemoteRelease() {
       canWait = response.headers.get('X-WeQ-Local-Release-Wait') === '1';
       if (canWait) delay = 0;
       if (!/^[a-f0-9]{64}$/.test(available)) return;
-      if (!version) version = available;
-      else if (available !== version) {
+      if (!version) {
+        // 旧版手机网关在直连在线页时仍会回传磁盘旧缓存；首次无本地版本标记就收到哈希时，只启动离线准备并停止提醒。
+        if (!localDocument && !params.has('since')) {
+          supported = false;
+          return;
+        }
+        version = available;
+      } else if (available !== version) {
         version = available;
         notifyRemoteReload(available);
       }
@@ -213,7 +262,7 @@ export function watchRemoteRelease() {
   });
   document.addEventListener('visibilitychange', refresh);
   window.addEventListener('weq-remote-connection', refresh);
-  const notifyHmr = () => notifyRemoteReload('hmr');
+  const notifyHmr = () => notifyRemoteReload('hmr', 'reload');
   window.addEventListener('weq-remote-reload-needed', notifyHmr);
   if (window.weqRemoteReloadNeeded) notifyHmr();
   refresh();

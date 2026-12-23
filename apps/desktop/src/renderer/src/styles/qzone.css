@@ -245,9 +245,6 @@
 button.weq-qzn-home-stat .weq-qzn-home-stat-label {
   color: var(--primary);
 }
-.weq-qzn-personal-profile dd {
-  margin: 0;
-}
 .weq-qzn-home-overview .weq-qzn-status,
 .weq-qzn-home-overview .weq-qzn-error {
   margin: 0;
@@ -278,18 +275,31 @@ button.weq-qzn-home-stat .weq-qzn-home-stat-label {
 }
 .weq-qzn-personal-profile {
   display: grid;
-  gap: 8px;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: baseline;
+  gap: 8px 12px;
   margin: 0;
   font-size: 13px;
 }
 .weq-qzn-personal-profile > div {
-  display: grid;
-  grid-template-columns: 6em minmax(0, 1fr);
-  gap: 8px;
+  display: contents;
+}
+@supports (grid-template-columns: subgrid) {
+  .weq-qzn-personal-profile > div {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+    align-items: baseline;
+  }
 }
 .weq-qzn-personal-profile dd {
+  margin: 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+.weq-qzn-personal-profile .weq-qzn-emoji {
+  width: 1.25em;
+  height: 1.25em;
 }
 .weq-qzn-space-profile-form {
   display: grid;

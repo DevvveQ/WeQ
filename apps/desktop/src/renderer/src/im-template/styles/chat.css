@@ -83,8 +83,8 @@
 
 /* 磨砂栏本来是半透明的（好让 chat-main 的渐变透上来），背后换成照片后对比度会塌。
  * 有背景时把它们调实一档 —— 仍然是玻璃感，但字读得清。 */
-.chat-pane:has(> .weq-chat-backdrop) > .chat-header,
-.chat-pane:has(> .weq-chat-backdrop) > .composer {
+.chat-pane[data-chat-backdrop] > .chat-header,
+.chat-pane[data-chat-backdrop] > .composer {
   background: color-mix(in srgb, var(--weq-bg-surface) 82%, transparent);
 }
 
@@ -197,7 +197,7 @@ html[data-component-style='yunli']:not(
     opacity: 0.56;
   }
 
-  .chat-pane:has(> .weq-group-sections:hover) > .group-info-toggle,
+  .chat-pane.is-group-sections-hovered > .group-info-toggle,
   .group-info-toggle:is(:hover, :focus-visible),
   .chat-pane:hover > .group-info-toggle[aria-expanded='false'] {
     opacity: 1;
@@ -278,7 +278,7 @@ html[data-component-style='yunli']:not(
 
 @media (prefers-reduced-motion: no-preference) {
   .chat-pane[data-group-info-motion] > .group-info-toggle,
-  .chat-pane:not(:has(.composer-resize:active)) > .composer-toggle {
+  body:not(.is-resizing-composer) .chat-pane > .composer-toggle {
     transition:
       translate var(--weq-chat-slide),
       opacity 100ms ease-out,
@@ -480,8 +480,10 @@ html[data-component-style='yunli']:not(
   cursor: pointer;
 }
 
-.icon-button:hover {
-  background: #eeeeee;
+@media (hover: hover) {
+  .icon-button:hover {
+    background: #eeeeee;
+  }
 }
 
 .icon-button.active {
@@ -838,12 +840,11 @@ html[data-theme] .message-line .message-avatar-button:focus-visible {
  * 更接近 QQ 里的存在感，高度按原图比例自然向上伸展（绝对定位，不撑高消息行）。透明底，
  * 深浅模式都不需要额外底色；阴影只为让浅底上的白色服饰有轮廓。
  */
-.weq-avatar-pendant:has(> .weq-qqshow-avatar:not([hidden])) {
+.weq-avatar-pendant.has-qqshow {
   z-index: 1;
 }
 
-.weq-avatar-pendant:has(> .weq-qqshow-avatar:not([hidden]))
-  > :is(.avatar, .weq-avatar-pendant-img) {
+.weq-avatar-pendant.has-qqshow > :is(.avatar, .weq-avatar-pendant-img) {
   display: none;
 }
 
@@ -1086,32 +1087,30 @@ html[data-theme='dark'] .weq-qqshow-avatar {
 }
 
 /* 只缩同行之间的透明留白。译文、表态等跟在气泡后时，保留它们的间隔。 */
-.message-line:is([data-grouped-dress-bubble='middle'], [data-grouped-dress-bubble='last']) :is(
-    .message-bubble > .weq-repeat-content,
-    .weq-forward-bubble
-  )
+.message-line:is(
+    [data-grouped-dress-bubble='middle'],
+    [data-grouped-dress-bubble='last']
+  ) .message-bubble
+  > .weq-repeat-content
   > .message-content {
   margin-block-start: calc(-1 * var(--weq-bubble-group-trim-start, 0px));
 }
 
 .message-line:is([data-grouped-dress-bubble='first'], [data-grouped-dress-bubble='middle'])
-  :is(
-    .message-bubble
-      > .weq-repeat-content:last-child
-      > .message-content:not(:has(.qq-voice-wrap > .weq-message-expansion)),
-    .weq-forward-bubble > .message-content:last-child
-  ) {
+  .message-bubble
+  > .weq-repeat-content:last-child
+  > .message-content:not(:has(.qq-voice-wrap > .weq-message-expansion)) {
   margin-block-end: calc(-1 * var(--weq-bubble-group-trim-end, 0px));
 }
 
 .message-line.theirs:is([data-message-group='first'], [data-message-group='middle'])
-  > :is(.message-bubble, .weq-forward-row-main)
+  > .message-bubble
   .message-content {
   border-end-start-radius: 3px;
 }
 
 .message-line.theirs:is([data-message-group='middle'], [data-message-group='last'])
-  > :is(.message-bubble, .weq-forward-row-main)
+  > .message-bubble
   .message-content {
   border-start-start-radius: 3px;
 }
@@ -1800,6 +1799,11 @@ html[data-theme='dark']
   font-family: var(--im-font-body, Inter, ui-sans-serif, system-ui, sans-serif);
 }
 
+.avatar-context-menu-scrim {
+  background: transparent;
+  -webkit-app-region: no-drag;
+}
+
 .message-context-menu button {
   display: grid;
   width: 100%;
@@ -1817,6 +1821,7 @@ html[data-theme='dark']
   font-weight: 400;
   letter-spacing: 0.01em;
   cursor: pointer;
+  touch-action: manipulation;
 }
 
 .message-context-menu button svg {
@@ -1824,8 +1829,10 @@ html[data-theme='dark']
   opacity: 0.82;
 }
 
-.message-context-menu button:hover {
-  background: #f1f1f1;
+@media (hover: hover) {
+  .message-context-menu button:hover {
+    background: #f1f1f1;
+  }
 }
 
 /* 不可用的菜单项（如「引用」遇到系统消息 / 缺少会话内序号）：置灰且不跟着高亮。
@@ -2687,8 +2694,10 @@ html[data-theme='dark'] .member-role-badge.admin {
   cursor: pointer;
 }
 
-.composer-tools button:hover {
-  background: #eeeeee;
+@media (hover: hover) {
+  .composer-tools button:hover {
+    background: #eeeeee;
+  }
 }
 
 .composer-tools button.active {
@@ -2799,10 +2808,11 @@ html[data-theme='dark'] .composer-send:disabled {
 }
 
 .composer-mention-token {
-  display: inline;
+  display: inline-block;
   color: #2f7df2;
   font-weight: 500;
   white-space: nowrap;
+  pointer-events: none;
 }
 
 .mention-menu {
@@ -2844,9 +2854,14 @@ html[data-theme='dark'] .composer-send:disabled {
   cursor: pointer;
 }
 
-.mention-menu button.active,
-.mention-menu button:hover {
-  background: #f1f1f2;
+.mention-menu button.active {
+  background: #eceef2;
+}
+
+@media (hover: hover) {
+  .mention-menu button:not(.active):hover {
+    background: #f5f6f8;
+  }
 }
 
 .mention-menu .avatar {

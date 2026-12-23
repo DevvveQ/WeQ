@@ -16,6 +16,7 @@
  * addon, subsequent calls return the cached bundle.
  */
 
+import { ECDH, generateKeyPairSync, sign } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { existsSync, statSync, appendFileSync, mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -24,6 +25,11 @@ import { fileURLToPath } from 'node:url';
 import type { NativeBuildInfo, NativeBundle, NtHelperBinding } from './types';
 import { InitStatus } from './types';
 import { withProcessTransport } from './process_transport';
+import {
+  isPackagedElectronRuntime,
+  validateNativeDirOverride,
+  verifyAddonBeforeRequire,
+} from './provenance';
 
 export const INIT_ERROR_MESSAGES: Record<InitStatus, string> = {
   [InitStatus.Success]: 'Initialization successful',
@@ -37,6 +43,8 @@ const here = dirname(fileURLToPath(import.meta.url));
 const requireFromHere = createRequire(import.meta.url);
 
 let cached: NativeBundle | undefined;
+// 缓存已校验的组件及其密封状态。授权可在运行中变更，每次查询都要读取当前状态。
+let verifiedAddon: { path: string; ntHelper: NtHelperBinding; sealActive: boolean } | undefined;
 const loadedPaths = new WeakMap<object, string>();
 
 /** 已实际载入的绑定路径，供只读元数据子进程复用，不重新猜测组件来源。 */
@@ -102,6 +110,32 @@ export interface LoadNativeOptions {
   nativeRoot?: string;
 }
 
+export function authenticateNativeHost(
+  binding: Pick<NtHelperBinding, 'beginHostAuth' | 'authenticateHost'>,
+  required: boolean,
+): void {
+  if (!binding.beginHostAuth && !binding.authenticateHost && !required) return;
+  if (!binding.beginHostAuth || !binding.authenticateHost)
+    throw new Error('Native host handshake unavailable');
+  const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+  const { x, y } = publicKey.export({ format: 'jwk' });
+  const point = Buffer.concat([
+    Buffer.from([4]),
+    Buffer.from(x!, 'base64url'),
+    Buffer.from(y!, 'base64url'),
+  ]);
+  const key = ECDH.convertKey(point, 'prime256v1', undefined, undefined, 'compressed') as Buffer;
+  const nonce = binding.beginHostAuth(key);
+  if (nonce == null && !required) return;
+  if (!Buffer.isBuffer(nonce) || nonce.length !== 32)
+    throw new Error('Native host authentication refused');
+  const sig = sign('sha256', Buffer.concat([Buffer.from('NBP-HOST-SESSION-V1:'), nonce, key]), {
+    key: privateKey,
+    dsaEncoding: 'ieee-p1363',
+  });
+  if (!binding.authenticateHost(nonce, sig)) throw new Error('Native host authentication failed');
+}
+
 export function loadNative(opts: LoadNativeOptions = {}): NativeBundle {
   if (cached) return cached;
 
@@ -124,11 +158,18 @@ export function loadNative(opts: LoadNativeOptions = {}): NativeBundle {
   const ntHelperPath = join(platformRoot, 'nt_helper.node');
   logVerbose('[loadNative] nt_helper path:', ntHelperPath);
   assertExists(ntHelperPath, 'nt_helper.node');
-  logVerbose('[loadNative] nt_helper.node exists, attempting to require...');
+  const { sealActive } = verifyAddonBeforeRequire(ntHelperPath, nativeRoot);
+  logVerbose('[loadNative] nt_helper.node provenance verified, attempting to require...');
 
   let ntHelper: NtHelperBinding;
   try {
-    ntHelper = withProcessTransport(requireFromHere(ntHelperPath) as NtHelperBinding);
+    const binding = requireFromHere(ntHelperPath) as NtHelperBinding;
+    // Electron 的脚本型后台进程只使用离线接口，仍需完整通过来源、密封和初始化检查。
+    const packaged = isPackagedElectronRuntime();
+    if (!(packaged && process.env.ELECTRON_RUN_AS_NODE)) {
+      authenticateNativeHost(binding, packaged && sealActive);
+    }
+    ntHelper = withProcessTransport(binding);
     logToFile('[loadNative] nt_helper.node loaded successfully');
   } catch (err) {
     logToFile('[loadNative] Failed to require nt_helper.node:', err);
@@ -152,6 +193,7 @@ export function loadNative(opts: LoadNativeOptions = {}): NativeBundle {
   loadedPaths.set(ntHelper, ntHelperPath);
 
   cached = { ntHelper };
+  verifiedAddon = { path: ntHelperPath, ntHelper, sealActive };
   logToFile('[loadNative] Native module loaded and cached successfully', {
     nativeRoot,
     elapsedMs: Date.now() - startedAt,
@@ -162,6 +204,7 @@ export function loadNative(opts: LoadNativeOptions = {}): NativeBundle {
 /** Drop the cached bundle. Mostly for tests. */
 export function resetNativeCache(): void {
   cached = undefined;
+  verifiedAddon = undefined;
 }
 
 /**
@@ -188,16 +231,19 @@ export function resolveNtHelperPath(opts: LoadNativeOptions = {}): string {
  * predates `getBuildInfo()` (older builds).
  */
 export function readNativeBuildInfo(opts: LoadNativeOptions = {}): NativeBuildInfo | null {
-  let addonPath: string;
   try {
-    addonPath = resolveNtHelperPath(opts);
-  } catch {
-    return null;
-  }
-  try {
-    const ntHelper = requireFromHere(addonPath) as NtHelperBinding;
-    if (typeof ntHelper.getBuildInfo !== 'function') return null;
-    return ntHelper.getBuildInfo();
+    const nativeRoot = opts.nativeRoot ?? resolveNativeRoot();
+    const path = join(resolvePlatformRoot(nativeRoot), 'nt_helper.node');
+    if (verifiedAddon?.path !== path) {
+      assertExists(path, 'nt_helper.node');
+      // 先验证来源、摘要与密封，禁止探测元数据时提前执行未验证的原生代码。
+      const { sealActive } = verifyAddonBeforeRequire(path, nativeRoot);
+      const ntHelper = requireFromHere(path) as NtHelperBinding;
+      verifiedAddon = { path, ntHelper, sealActive };
+    }
+    const { ntHelper, sealActive } = verifiedAddon;
+    const info = ntHelper.getBuildInfo?.();
+    return info ? { ...info, sealActive } : null;
   } catch {
     return null;
   }
@@ -253,12 +299,14 @@ function resolveNativeRoot(): string {
   const override = process.env.WEQ_NATIVE_DIR;
   if (override) {
     logVerbose('[resolveNativeRoot] Found WEQ_NATIVE_DIR override:', override);
-    if (!existsSync(override)) {
-      logToFile('[resolveNativeRoot] WEQ_NATIVE_DIR path does not exist:', override);
-      throw new Error(`WEQ_NATIVE_DIR points at non-existent directory: ${override}`);
+    try {
+      const validated = validateNativeDirOverride(override);
+      logVerbose('[resolveNativeRoot] Using validated WEQ_NATIVE_DIR:', validated);
+      return validated;
+    } catch (err) {
+      logToFile('[resolveNativeRoot] Rejected WEQ_NATIVE_DIR override:', err);
+      throw err;
     }
-    logVerbose('[resolveNativeRoot] Using WEQ_NATIVE_DIR:', override);
-    return override;
   }
 
   // Production: Electron sets process.resourcesPath when packaged. The bundle

@@ -1,11 +1,19 @@
 import type { AccountSession } from '@weq/account';
 import {
+  databaseRequestPriority,
+  databaseRequestSignal,
+  emptyClientClusterTally,
   mergeDressTally,
+  promoteDatabaseSignal,
+  withDatabasePriority,
   type C2cInitiationTally,
   type C2cPeerDayTally,
+  type ClientClusterTally,
   type DressTally,
+  type GroupInteractionTally,
   type SentWeekdayHourlyGrid,
 } from '@weq/db';
+import type { DevicesLiveSummary } from './pages/devices/types';
 import type {
   DressNameResolver,
   ReportQueries,
@@ -48,8 +56,13 @@ export function createReportQueries(
     resolveDressNames?: DressNameResolver;
     resolveEmojiNames?: (faceIds: number[]) => Promise<Record<number, string>>;
     qzone?: ReportQzoneCapability;
+    summarizeLiveDevices?: (
+      startTime: number,
+      endTime: number,
+    ) => Promise<DevicesLiveSummary | null>;
     worker?: AnnualReportWorkerClient;
     signal?: AbortSignal;
+    onLinkSignal?: (parent: AbortSignal, child: AbortSignal) => void;
   } = {},
 ): ReportQueries {
   // 自己的 uid 在会话打开时就解析好了（见 AccountSession.selfUid）—— uid 目录
@@ -65,14 +78,21 @@ export function createReportQueries(
     groupSent: number;
     groupReceived: number;
   };
-  const countCache = new Map<string, Promise<DirectionCounts>>();
-  const dressCache = new Map<string, Promise<DressTally>>();
-  const dayTallyCache = new Map<string, Promise<C2cPeerDayTally[]>>();
-  const initiationCache = new Map<string, Promise<C2cInitiationTally[]>>();
-  const weekdayHourlyCache = new Map<string, Promise<SentWeekdayHourlyGrid>>();
+  type SharedEntry<T> = {
+    promise: Promise<T>;
+    controller: AbortController;
+    signal: AbortSignal;
+    waiters: number;
+    settled: boolean;
+  };
+  const countCache = new Map<string, SharedEntry<DirectionCounts>>();
+  const dressCache = new Map<string, SharedEntry<DressTally>>();
+  const dayTallyCache = new Map<string, SharedEntry<C2cPeerDayTally[]>>();
+  const initiationCache = new Map<string, SharedEntry<C2cInitiationTally[]>>();
+  const weekdayHourlyCache = new Map<string, SharedEntry<SentWeekdayHourlyGrid>>();
   const groupCountCache = new Map<
     string,
-    Promise<
+    SharedEntry<
       Array<{
         groupCode: string;
         groupName: string;
@@ -82,8 +102,86 @@ export function createReportQueries(
       }>
     >
   >();
-  const interactionCache = new Map<string, Promise<import('@weq/db').GroupInteractionTally>>();
+  const interactionCache = new Map<string, SharedEntry<GroupInteractionTally>>();
   const qzonePostsCache = new Map<string, Promise<ReportQzonePost[]>>();
+  const deviceClusterCache = new Map<
+    string,
+    SharedEntry<{ c2c: ClientClusterTally; group: ClientClusterTally }>
+  >();
+  const liveDeviceCache = new Map<string, SharedEntry<DevicesLiveSummary | null>>();
+
+  /**
+   * 共享窗口缓存按等待者引用计数取消，并支持前台页对已入队的后台共享查询提权：
+   * 最后一个等待者取消时同步摘缓存并中止底层信号；还有其他页面等待时不连带中止。
+   */
+  async function runShared<T>(
+    cache: Map<string, SharedEntry<T>>,
+    key: string,
+    work: (entrySignal: AbortSignal) => Promise<T>,
+  ): Promise<T> {
+    const callerSignal = databaseRequestSignal();
+    callerSignal?.throwIfAborted();
+    const currentPriority = databaseRequestPriority();
+    let entry = cache.get(key);
+    if (!entry) {
+      const controller = new AbortController();
+      const entrySignal = options.signal
+        ? AbortSignal.any([options.signal, controller.signal])
+        : controller.signal;
+      const created: SharedEntry<T> = {
+        promise: Promise.resolve() as Promise<T>,
+        controller,
+        signal: entrySignal,
+        waiters: 0,
+        settled: false,
+      };
+      created.promise = withDatabasePriority(
+        currentPriority,
+        () => work(entrySignal),
+        entrySignal,
+      ).then(
+        (value) => {
+          created.settled = true;
+          return value;
+        },
+        (error: unknown) => {
+          created.settled = true;
+          if (cache.get(key) === created) cache.delete(key);
+          throw error;
+        },
+      );
+      // 防止最后一个等待者已通过上层取消提前退出时产生未处理 rejection。
+      void created.promise.catch(() => undefined);
+      cache.set(key, created);
+      entry = created;
+    } else if (!entry.settled && currentPriority === 'interactive') {
+      promoteDatabaseSignal(entry.signal);
+    }
+    const activeEntry = entry;
+    activeEntry.waiters += 1;
+    const canDetach = callerSignal !== undefined && callerSignal !== options.signal;
+    if (canDetach) options.onLinkSignal?.(callerSignal, activeEntry.signal);
+    let detached = false;
+    const detach = () => {
+      if (detached) return;
+      detached = true;
+      activeEntry.waiters -= 1;
+      if (!activeEntry.settled && activeEntry.waiters === 0) {
+        if (cache.get(key) === activeEntry) cache.delete(key);
+        activeEntry.controller.abort(callerSignal?.reason);
+      }
+    };
+    if (canDetach) callerSignal.addEventListener('abort', detach, { once: true });
+    try {
+      return await activeEntry.promise;
+    } finally {
+      if (canDetach) callerSignal.removeEventListener('abort', detach);
+      if (!activeEntry.settled && !callerSignal?.aborted && !detached) {
+        detached = true;
+        activeEntry.waiters -= 1;
+      }
+    }
+  }
   let memberSweepCache: Promise<
     Array<{
       groupCode: string;
@@ -143,12 +241,10 @@ export function createReportQueries(
        * real private chats (c2c_msg_table) and group chats (group_msg_table)
        * are counted — dataline / service tables are never queried here.
        */
-      async countByDirection(startTime: number, endTime: number) {
-        const key = `${startTime}:${endTime}`;
-        let running = countCache.get(key);
-        if (!running) {
-          running = Promise.all([
-            // 两表方向都直接读 QQ 的 40040 = 1 本端原发标记，无需 uidMap。
+      countByDirection(startTime: number, endTime: number) {
+        return runShared(countCache, `${startTime}:${endTime}`, () =>
+          Promise.all([
+            // 两表方向由底层按 "40013" IN (1, 2, 4, 5) 统计（缺 40013 列时回退 40040 = 1），无需 uidMap；不等于当前设备发出。
             session.c2cMsgs.countByDirection({ startTime, endTime }),
             session.groupMsgs.countByDirection({ startTime, endTime }),
           ]).then(([c2c, group]) => ({
@@ -156,14 +252,8 @@ export function createReportQueries(
             c2cReceived: c2c.received,
             groupSent: group.sent,
             groupReceived: group.received,
-          }));
-          countCache.set(key, running);
-          // 失败时清掉缓存，页面重试可以重新扫；成功结果保留供 availability/compute 复用。
-          void running.catch(() => {
-            countCache.delete(key);
-          });
-        }
-        return running;
+          })),
+        );
       },
     },
     dress: {
@@ -174,24 +264,17 @@ export function createReportQueries(
        * 与 countByDirection 同款的 per-window 记忆化：availability 探一次、compute
        * 再取一次，只扫一遍库。
        */
-      async tally(startTime: number, endTime: number) {
-        const key = `${startTime}:${endTime}`;
-        let running = dressCache.get(key);
-        if (!running) {
-          running = Promise.all([
+      tally(startTime: number, endTime: number) {
+        return runShared(dressCache, `${startTime}:${endTime}`, () =>
+          Promise.all([
             session.c2cMsgs.tallyDress({ startTime, endTime }),
             session.groupMsgs.tallyDress({
               startTime,
               endTime,
               ...(selfUid ? { senderUid: selfUid } : selfUin > 0n ? { selfUin } : {}),
             }),
-          ]).then(([c2c, group]) => mergeDressTally([c2c, group]));
-          dressCache.set(key, running);
-          void running.catch(() => {
-            dressCache.delete(key);
-          });
-        }
-        return running;
+          ]).then(([c2c, group]) => mergeDressTally([c2c, group])),
+        );
       },
       /** 宿主没注入解析器时一律返回空表 —— 渲染层会退回 `#itemId`。 */
       names(kind, itemIds) {
@@ -282,47 +365,37 @@ export function createReportQueries(
        * 与 compute 问同一个时间窗时共享同一次扫描，因此返回数组共享只读、按
        * 自己发言数降序，调用方不要原地修改。
        */
-      async countRows(startTime: number, endTime: number) {
-        const key = `${startTime}:${endTime}`;
-        let running = groupCountCache.get(key);
-        if (!running) {
-          running = (async () => {
-            const groups = await session.groupDetail.listAll(2000, 0);
-            const codes = groups.map((group) => String(group.groupCode));
-            if (codes.length === 0) return [];
-            const rows = await session.groupMsgs.countByGroupAndDirection(codes, {
-              startTime,
-              endTime,
-              ...(selfUid ? { senderUid: selfUid } : selfUin > 0n ? { selfUin } : {}),
-            });
-            const byCode = new Map(rows.map((row) => [row.groupCode, row]));
-            return groups
-              .map((group) => {
-                const code = String(group.groupCode);
-                const bucket = byCode.get(code);
-                return {
-                  groupCode: code,
-                  groupName: group.groupName || code,
-                  memberCount: group.memberCount,
-                  sentCount: bucket?.sent ?? 0,
-                  totalCount: bucket?.total ?? 0,
-                };
-              })
-              .filter((row) => row.sentCount > 0)
-              .sort(
-                (a, b) =>
-                  b.sentCount - a.sentCount ||
-                  b.totalCount - a.totalCount ||
-                  a.groupName.localeCompare(b.groupName, 'zh'),
-              );
-          })();
-          groupCountCache.set(key, running);
-          // 失败时清掉缓存，页面重试可以重新扫；成功结果保留供 availability / compute 复用。
-          void running.catch(() => {
-            groupCountCache.delete(key);
+      countRows(startTime: number, endTime: number) {
+        return runShared(groupCountCache, `${startTime}:${endTime}`, async () => {
+          const groups = await session.groupDetail.listAll(2000, 0);
+          const codes = groups.map((group) => String(group.groupCode));
+          if (codes.length === 0) return [];
+          const rows = await session.groupMsgs.countByGroupAndDirection(codes, {
+            startTime,
+            endTime,
+            ...(selfUid ? { senderUid: selfUid } : selfUin > 0n ? { selfUin } : {}),
           });
-        }
-        return running;
+          const byCode = new Map(rows.map((row) => [row.groupCode, row]));
+          return groups
+            .map((group) => {
+              const code = String(group.groupCode);
+              const bucket = byCode.get(code);
+              return {
+                groupCode: code,
+                groupName: group.groupName || code,
+                memberCount: group.memberCount,
+                sentCount: bucket?.sent ?? 0,
+                totalCount: bucket?.total ?? 0,
+              };
+            })
+            .filter((row) => row.sentCount > 0)
+            .sort(
+              (a, b) =>
+                b.sentCount - a.sentCount ||
+                b.totalCount - a.totalCount ||
+                a.groupName.localeCompare(b.groupName, 'zh'),
+            );
+        });
       },
       /**
        * 冠军群的正文按批次解码。
@@ -383,37 +456,28 @@ export function createReportQueries(
        * 群聊互动页的聚合。同窗口记忆化：availability / compute 之间只扫一次全正文。
        * 返回的对象是共享只读的，compute 不原地修改，只在上面做取名与收口。
        */
-      async interactionTally(startTime: number, endTime: number) {
-        const key = `${startTime}:${endTime}`;
-        let running = interactionCache.get(key);
-        if (!running) {
+      interactionTally(startTime: number, endTime: number) {
+        return runShared(interactionCache, `${startTime}:${endTime}`, async (entrySignal) => {
           const identity = {
             senderUid: selfUid || undefined,
             selfUin: selfUin > 0n ? selfUin : undefined,
           };
-          running = (async () => {
-            const native = await session.groupMsgs.tallyInteractionsNative({
-              startTime,
-              endTime,
-              ...identity,
-            });
-            if (native !== null) return native;
-            if (options.worker) {
-              return options.worker.runInteractions(
-                session.groupMsgs.rawInteractionGroupBatches({ startTime, endTime }),
-                identity,
-                options.signal,
-              );
-            }
-            return session.groupMsgs.tallyInteractions({ startTime, endTime, ...identity });
-          })();
-          interactionCache.set(key, running);
-          // 失败时清掉缓存，页面重试可以重新扫；成功结果保留供重进页面复用。
-          void running.catch(() => {
-            interactionCache.delete(key);
+          const native = await session.groupMsgs.tallyInteractionsNative({
+            startTime,
+            endTime,
+            ...identity,
           });
-        }
-        return running;
+          if (native !== null) return native;
+          entrySignal.throwIfAborted();
+          if (options.worker) {
+            return options.worker.runInteractions(
+              session.groupMsgs.rawInteractionGroupBatches({ startTime, endTime }),
+              identity,
+              entrySignal,
+            );
+          }
+          return session.groupMsgs.tallyInteractions({ startTime, endTime, ...identity });
+        });
       },
       /** 群资料批量取名。不排序、缺资料即缺席，调用方自己拿群号兜底。 */
       async details(groupCodes: string[]) {
@@ -488,35 +552,19 @@ export function createReportQueries(
        * 同一个时间窗的同一批桶（一个问「哪一天」、一个问「哪个人」），共享这一次
        * 全表扫描。**返回的数组是共享只读的**，调用方不得原地修改。
        */
-      async peerDayTallies(startTime: number, endTime: number) {
-        const key = `${startTime}:${endTime}`;
-        let running = dayTallyCache.get(key);
-        if (!running) {
-          running = session.c2cMsgs.peerDayTallies({ startTime, endTime });
-          dayTallyCache.set(key, running);
-          // 失败时清掉缓存，页面重试可以重新扫。
-          void running.catch(() => {
-            dayTallyCache.delete(key);
-          });
-        }
-        return running;
+      peerDayTallies(startTime: number, endTime: number) {
+        return runShared(dayTallyCache, `${startTime}:${endTime}`, () =>
+          session.c2cMsgs.peerDayTallies({ startTime, endTime }),
+        );
       },
       /**
        * 同款 per-window 记忆化。开场页只有一个查询面，SQL 里会按会话序号排一次
        * 序，因此单独缓存这次结果（与 peerDayTallies 不是同一个聚合，不能共用）。
        */
-      async initiationTallies(startTime: number, endTime: number) {
-        const key = `${startTime}:${endTime}`;
-        let running = initiationCache.get(key);
-        if (!running) {
-          running = session.c2cMsgs.initiationTallies({ startTime, endTime });
-          initiationCache.set(key, running);
-          // 失败时清掉缓存，页面重试可以重新扫。
-          void running.catch(() => {
-            initiationCache.delete(key);
-          });
-        }
-        return running;
+      initiationTallies(startTime: number, endTime: number) {
+        return runShared(initiationCache, `${startTime}:${endTime}`, () =>
+          session.c2cMsgs.initiationTallies({ startTime, endTime }),
+        );
       },
       /**
        * 只解码一个会话在某个时间窗内的正文 —— 热词只针对「最忙那天」，
@@ -565,25 +613,17 @@ export function createReportQueries(
        * 与 peerDayTallies 同款的 per-window 记忆化：availability 只问一次方向，
        * compute 再取同一时间窗，只扫一遍两张表。
        */
-      async sentWeekdayHourlyTallies(startTime: number, endTime: number) {
-        const key = `${startTime}:${endTime}`;
-        let running = weekdayHourlyCache.get(key);
-        if (!running) {
-          running = Promise.all([
+      sentWeekdayHourlyTallies(startTime: number, endTime: number) {
+        return runShared(weekdayHourlyCache, `${startTime}:${endTime}`, () =>
+          Promise.all([
             session.c2cMsgs.sentWeekdayHourlyTallies({ startTime, endTime }),
             session.groupMsgs.sentWeekdayHourlyTallies({
               startTime,
               endTime,
               ...(selfUid ? { senderUid: selfUid } : selfUin > 0n ? { selfUin } : {}),
             }),
-          ]).then(([c2c, group]) => mergeWeekdayHourlyGrids([c2c, group]));
-          weekdayHourlyCache.set(key, running);
-          // 失败时清掉缓存，页面重试可以重新扫。
-          void running.catch(() => {
-            weekdayHourlyCache.delete(key);
-          });
-        }
-        return running;
+          ]).then(([c2c, group]) => mergeWeekdayHourlyGrids([c2c, group])),
+        );
       },
     },
     qzone: {
@@ -617,6 +657,27 @@ export function createReportQueries(
       likeCount(tid: string) {
         if (!options.qzone) return Promise.resolve(null);
         return options.qzone.fetchLikeCount(tid);
+      },
+    },
+    devices: {
+      clusterTally(startTime: number, endTime: number) {
+        return runShared(deviceClusterCache, `${startTime}:${endTime}`, () => {
+          const readC2c =
+            typeof session.c2cMsgs.tallyClientClusters === 'function'
+              ? session.c2cMsgs.tallyClientClusters({ startTime, endTime })
+              : Promise.resolve(emptyClientClusterTally());
+          const readGroup =
+            typeof session.groupMsgs.tallyClientClusters === 'function'
+              ? session.groupMsgs.tallyClientClusters({ startTime, endTime })
+              : Promise.resolve(emptyClientClusterTally());
+          return Promise.all([readC2c, readGroup]).then(([c2c, group]) => ({ c2c, group }));
+        });
+      },
+      liveSummary(startTime: number, endTime: number) {
+        if (!options.summarizeLiveDevices) return Promise.resolve(null);
+        return runShared(liveDeviceCache, `${startTime}:${endTime}`, () =>
+          options.summarizeLiveDevices!(startTime, endTime),
+        );
       },
     },
     meta: {

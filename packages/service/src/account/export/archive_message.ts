@@ -914,11 +914,13 @@ export async function exportArchiveConversation(
             {
               profile: 'full',
               observedAt,
-              attributes: Object.entries(properties).map(([name, value]) => ({
-                target: '/data',
-                name: `source.${name}`,
-                value: nativeValue(value),
-              })),
+              attributes: Object.entries(properties)
+                .filter(([, value]) => value !== undefined)
+                .map(([name, value]) => ({
+                  target: '/data',
+                  name: `source.${name}`,
+                  value: nativeValue(value),
+                })),
             },
           );
           entry.observation.id = stableId('observation', [

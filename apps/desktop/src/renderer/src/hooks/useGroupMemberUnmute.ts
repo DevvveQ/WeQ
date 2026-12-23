@@ -46,14 +46,13 @@ export function useGroupMemberUnmute({
     Number.isSafeInteger(groupId) &&
     groupId <= 0xffffffff &&
     /^u_[A-Za-z0-9_-]+$/.test(uid);
-  const details = trpc.account.qqWrite.memberDetails.useQuery(
-    { ...session.binding!, groupId, uid },
-    {
-      ...PROFILE_QUERY_OPTIONS,
-      enabled: readDetails && active && valid && Boolean(session.binding),
-      staleTime: 0,
-    },
-  );
+  const target = { ...session.binding!, groupId, uid };
+  const enabled = readDetails && active && valid && Boolean(session.binding);
+  const details = trpc.account.qqWrite.memberDetails.useQuery(target, {
+    ...PROFILE_QUERY_OPTIONS,
+    enabled,
+    staleTime: 0,
+  });
   const member = details.data?.uid === uid ? details.data : undefined;
   const targetRole = member
     ? role === 'owner'
@@ -105,5 +104,7 @@ export function useGroupMemberUnmute({
     busy: session.busy,
     unmute,
     member,
+    memberTarget: enabled ? target : null,
+    memberLoading: details.isInitialLoading,
   };
 }

@@ -63,6 +63,8 @@ export function Modal({
   portalTarget,
   mobileChrome = false,
   exitFade = true,
+  parentScope,
+  parentScopeChain,
 }: {
   onClose?: () => void;
   children: ReactNode;
@@ -91,13 +93,21 @@ export function Modal({
   mobileChrome?: boolean;
   /** 条件卸载关闭时淡出画面；默认开启，加载占位或密码确认可关闭。 */
   exitFade?: boolean;
+  /** 根部宿主按触发时记录的所属层挂入父窗分支。 */
+  parentScope?: symbol;
+  /** 根部宿主传入完整祖先链，中间菜单关闭后自动接回仍在场的父窗。 */
+  parentScopeChain?: readonly symbol[];
 }): ReactElement | null {
   const document = useRenderDocument();
   const tabActive = useTabActive();
   const active = tabActive && open;
   const windowed = presentation === 'floating' || presentation === 'anchored';
-  const { layer, scope } = useOverlayLayerScope(active && !windowed);
   const ref = useRef<HTMLDivElement>(null);
+  const { layer, scope } = useOverlayLayerScope(active && !windowed, {
+    parent: parentScope,
+    parentChain: parentScopeChain,
+    elementRef: ref,
+  });
   const sensitiveLayer =
     Boolean(className?.includes('weq-password-modal')) ||
     Boolean(layerClassName?.includes('weq-lock-layer'));
@@ -164,6 +174,8 @@ export function Modal({
         onClose={onClose}
         dismissOnOutside={dismissOnOutside}
         exitFade={exitFade}
+        parentScope={parentScope}
+        parentScopeChain={parentScopeChain}
       >
         <ContactFieldHistoryBoundary>{children}</ContactFieldHistoryBoundary>
       </WindowSurface>
@@ -189,7 +201,7 @@ export function Modal({
     <div
       ref={ref}
       tabIndex={-1}
-      className={`weq-dialog-layer${IS_WEB ? ' weq-web-dialog-layer' : ''}${layerClassName ? ` ${layerClassName}` : ''}${presentation !== 'modal' ? ' weq-nonmodal-layer' : ''}${presentation === 'panel' ? ' weq-centered-panel' : ''}${presentation === 'popover' ? ' is-popover' : ''}${placement.position ? ' is-anchored-popover' : ''}`}
+      className={`weq-dialog-layer${IS_WEB ? ' weq-web-dialog-layer' : ''}${layerClassName ? ` ${layerClassName}` : ''}${presentation !== 'modal' ? ' weq-nonmodal-layer' : ''}${presentation === 'panel' ? ' weq-centered-panel' : ''}${presentation === 'popover' ? ' is-popover' : ''}${placement.anchored ? ' is-anchored-popover' : ''}`}
       data-weq-surface-motion={
         tabActive ? (presentation === 'popover' ? 'enter' : 'fade') : undefined
       }
@@ -275,6 +287,7 @@ export function DialogHost(): ReactElement | null {
       <Modal
         key={current.id}
         open={request !== null}
+        parentScopeChain={current.parentScopeChain}
         presentation={
           current.confirm || current.password || !current.dismissible ? 'modal' : 'panel'
         }

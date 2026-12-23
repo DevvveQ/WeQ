@@ -30,14 +30,27 @@ test('解析 security 搜索列表时去掉引号并保留顺序', () => {
   assert.deepEqual(parseKeychainSearchList('\n'), []);
 });
 
-test('实际打包器可以加载含固定证书校验的 ESM 签名钩子', async () => {
+test('实际打包器可以加载含固定证书校验的 ESM 签名与生命周期钩子', async () => {
   const { resolveFunction } = libraryRequire('app-builder-lib/out/util/resolve');
-  const hook = await resolveFunction(
-    'module',
-    fileURLToPath(new URL('./sign-macos.mjs', import.meta.url)),
-    'sign',
+  const desktopDir = fileURLToPath(new URL('../apps/desktop', import.meta.url));
+  const config = load(
+    await readFile(new URL('../apps/desktop/electron-builder.yml', import.meta.url), 'utf8'),
   );
-  assert.equal(typeof hook, 'function');
+  const originalCwd = process.cwd();
+  process.chdir(desktopDir);
+  try {
+    for (const [spec, exportName] of [
+      [config.beforePack, 'beforePack'],
+      [config.afterPack, 'afterPack'],
+      [config.afterSign, 'afterSign'],
+      [config.mac.sign, 'sign'],
+    ]) {
+      const hook = await resolveFunction('module', spec, exportName, desktopDir);
+      assert.equal(typeof hook, 'function', `${exportName} (${spec}) must resolve to a function`);
+    }
+  } finally {
+    process.chdir(originalCwd);
+  }
 });
 
 test('没有自动发现的 Apple 身份时，实际打包器仍进入自定义固定证书签名', async (t) => {

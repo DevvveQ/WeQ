@@ -149,8 +149,10 @@
   color: var(--weq-accent-effective);
   background: color-mix(in srgb, var(--weq-accent-effective) 8%, transparent);
 }
-.weq-sports-presets > button:hover {
-  border-color: var(--weq-accent-effective);
+@media (hover: hover) {
+  .weq-sports-presets > button:not([aria-pressed='true']):hover {
+    border-color: color-mix(in srgb, var(--weq-accent-effective) 45%, var(--weq-border-subtle));
+  }
 }
 .weq-sports-hint {
   margin: 0;

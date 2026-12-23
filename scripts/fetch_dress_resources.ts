@@ -298,11 +298,9 @@ interface Band {
  * （`fetch-state.json`）里记的 `scannedTo` 为准，两者取大 —— 这样不用再回来手改这里。
  */
 const BANDS: Record<Type, Band[]> = {
-  bubble: [
-    { lo: 1, hi: 1_000_000, floor: 60_000 },
-    { lo: 1_000_000, hi: 2_000_000, floor: 1_000_050 },
-    { lo: 2_000_000, hi: Number.MAX_SAFE_INTEGER, floor: 2_180_000 },
-  ],
+  // 低段 [1, 1000000) 与 [1000000, 2000000) 已连续半年 hit 0（截至 2026-12-23，
+  // 两段最后命中分别停在 57547 / 1000037），不再续爬；需要时可手动 --bubble --A-B。
+  bubble: [{ lo: 2_000_000, hi: Number.MAX_SAFE_INTEGER, floor: 2_180_000 }],
   font: [{ lo: 1, hi: Number.MAX_SAFE_INTEGER, floor: 62_000 }],
   widget: [{ lo: 1, hi: Number.MAX_SAFE_INTEGER, floor: 200_000 }],
 };
@@ -690,8 +688,11 @@ async function fetchType(nt: Nt, pid: number, type: Type, state: FetchState): Pr
   // 已出现过的 id（含历史记录里任一分包），用来判断某 id 是否「有货」。
   const present = new Set<number>(idsOf(existing));
   // 本类上次跑完的记录（没有就用空数组，落到 BANDS 里的引导值）。以它为基础合并，
-  // 中途 Ctrl-C 时不会把本次没跑到的段的旧记录抹掉。
-  const prevBands = state.types[type] ?? [];
+  // 中途 Ctrl-C 时不会把本次没跑到的段的旧记录抹掉；已退役的段（不在 BANDS 里）顺手丢弃。
+  const activeBands = BANDS[type];
+  const prevBands = (state.types[type] ?? []).filter((b) =>
+    activeBands.some((band) => band.lo === b.lo && band.hi === b.hi),
+  );
   const bandStates: BandState[] = [...prevBands];
 
   for (const band of BANDS[type]) {

@@ -9,6 +9,7 @@ import { SparkPage } from '../src/renderer/src/views/annual-report/pages/SparkPa
 const fixture = vi.hoisted(() => ({
   query: vi.fn(),
   cancel: vi.fn(),
+  promote: vi.fn(),
   manifest: {
     year: 2025,
     availableYears: [2025, 0],
@@ -27,6 +28,7 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
       annualReport: {
         getPageData: { query: fixture.query },
         cancelPageData: { mutate: fixture.cancel },
+        promotePageData: { mutate: fixture.promote },
       },
     },
   },
@@ -251,6 +253,7 @@ it('旧年度入口仍保留年份选择，进入报告前不启动正文统计'
       year: 2025,
       pageId: 'overview',
       requestId: expect.any(String),
+      priority: 'foreground',
     });
   } finally {
     act(() => root.unmount());
@@ -287,6 +290,7 @@ it('配置后的年度报告直接读取第一页，原年份、账号身份与�
       year: 2025,
       pageId: 'overview',
       requestId: expect.any(String),
+      priority: 'foreground',
       ...scope,
     });
     expect(fixture.query.mock.calls.filter((call) => call[0].pageId === 'overview')).toHaveLength(
@@ -386,6 +390,126 @@ it('跳页优先读取当前卡片，空间请求和本地请求同时失效时�
     fixture.manifest.pages = original;
     local.resolve({ status: 'unavailable' });
     qzone.resolve({ status: 'unavailable' });
+    act(() => root.unmount());
+    host.remove();
+  }
+});
+
+it('跳页抢占后台预取并从当前页向两侧扩散，被抢占页稍后重新加载且不被标为取消', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('requestIdleCallback', undefined);
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+  fixture.cancel.mockResolvedValue({ cancelled: true });
+  fixture.promote.mockResolvedValue({ promoted: true });
+  const original = fixture.manifest.pages;
+  fixture.manifest.pages = [
+    { id: 'overview', title: '总览' },
+    { id: 'rhythm', title: '作息' },
+    { id: 'spark', title: '火花' },
+    { id: 'friends', title: '好友' },
+    { id: 'dress', title: '装扮' },
+  ];
+  const pendingByPage = new Map<string, PromiseWithResolvers<{ status: 'ok'; data: object }>>();
+  fixture.query.mockImplementation(({ pageId }) => {
+    if (pageId === 'overview') return Promise.resolve({ status: 'ok', data: {} });
+    const deferred = Promise.withResolvers<{ status: 'ok'; data: object }>();
+    pendingByPage.set(pageId, deferred);
+    return deferred.promise;
+  });
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const flush = async (ms = 0) => {
+    await act(async () => {
+      if (ms > 0) await vi.advanceTimersByTimeAsync(ms);
+      else await Promise.resolve();
+    });
+  };
+  try {
+    await act(async () => root.render(createElement(AnnualReportView, { configuredYear: 2025 })));
+    // 等过 SLIDE_EXIT_MS 后后台预取启动 rhythm（不带 priority: 'foreground'）。
+    await flush(400);
+    const prefetchCall = fixture.query.mock.calls.find(([arg]) => arg.pageId === 'rhythm')?.[0];
+    expect(prefetchCall).toBeDefined();
+    expect(prefetchCall.priority).toBeUndefined();
+
+    // 跳到尚未加载的 friends：应静默取消 rhythm 预取并立刻以前台优先级发起 friends。
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('[aria-label="第 4 页：好友"]')!.click(),
+    );
+    expect(fixture.cancel).toHaveBeenCalledWith({ requestId: prefetchCall.requestId });
+    const friendsCall = fixture.query.mock.calls.find(([arg]) => arg.pageId === 'friends')?.[0];
+    expect(friendsCall).toMatchObject({ pageId: 'friends', priority: 'foreground' });
+
+    // 旧预取稍后以 AbortError 结束，不能把 rhythm 标成 cancelled。
+    await act(async () => {
+      pendingByPage.get('rhythm')!.reject(new DOMException('aborted', 'AbortError'));
+      pendingByPage.get('friends')!.resolve({ status: 'ok', data: {} });
+    });
+
+    // friends 完成后按「当前页向两侧扩散」依次预取 dress → spark → rhythm。
+    await flush(400);
+    expect(fixture.query.mock.calls.at(-1)?.[0].pageId).toBe('dress');
+    await act(async () => pendingByPage.get('dress')!.resolve({ status: 'ok', data: {} }));
+    await flush(400);
+    expect(fixture.query.mock.calls.at(-1)?.[0].pageId).toBe('spark');
+    await act(async () => pendingByPage.get('spark')!.resolve({ status: 'ok', data: {} }));
+    await flush(400);
+    expect(fixture.query.mock.calls.at(-1)?.[0].pageId).toBe('rhythm');
+    await act(async () => pendingByPage.get('rhythm')!.resolve({ status: 'ok', data: {} }));
+    expect(host.querySelector('[aria-label="第 2 页：作息"]')).not.toBeNull();
+  } finally {
+    vi.useRealTimers();
+    fixture.manifest.pages = original;
+    for (const deferred of pendingByPage.values()) deferred.resolve({ status: 'ok', data: {} });
+    act(() => root.unmount());
+    host.remove();
+  }
+});
+
+it('跳到正在后台预取的页面时复用并提权请求，离开时仍会取消', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('requestIdleCallback', undefined);
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+  fixture.cancel.mockResolvedValue({ cancelled: true });
+  fixture.promote.mockResolvedValue({ promoted: true });
+  const original = fixture.manifest.pages;
+  fixture.manifest.pages = [
+    { id: 'overview', title: '总览' },
+    { id: 'rhythm', title: '作息' },
+    { id: 'end', title: '结尾' },
+  ];
+  const rhythm = Promise.withResolvers<{ status: 'ok'; data: object }>();
+  fixture.query.mockImplementation(({ pageId }) =>
+    pageId === 'rhythm' ? rhythm.promise : Promise.resolve({ status: 'ok', data: {} }),
+  );
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(createElement(AnnualReportView, { configuredYear: 2025 })));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(400);
+    });
+    const rhythmCallsBefore = fixture.query.mock.calls.filter(([arg]) => arg.pageId === 'rhythm');
+    expect(rhythmCallsBefore).toHaveLength(1);
+    const requestId = rhythmCallsBefore[0]![0].requestId;
+
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('[aria-label="第 2 页：作息"]')!.click(),
+    );
+    expect(fixture.query.mock.calls.filter(([arg]) => arg.pageId === 'rhythm')).toHaveLength(1);
+    expect(fixture.promote).toHaveBeenCalledWith({ requestId });
+
+    // 转正后离开该页，取消权已归当前页。
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('[aria-label="第 3 页：结尾"]')!.click(),
+    );
+    expect(fixture.cancel).toHaveBeenCalledWith({ requestId });
+  } finally {
+    vi.useRealTimers();
+    fixture.manifest.pages = original;
+    rhythm.resolve({ status: 'ok', data: {} });
     act(() => root.unmount());
     host.remove();
   }

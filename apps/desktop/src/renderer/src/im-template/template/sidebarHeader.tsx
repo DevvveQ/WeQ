@@ -197,7 +197,7 @@ export function SidebarHeader({
       </div>
       {showSearch ? (
         <div className={cn('search-row')}>
-          <label className={cn('search-box')}>
+          <label className={cn('search-box', query && 'has-query')}>
             <Search size={22} />
             <input
               value={query}

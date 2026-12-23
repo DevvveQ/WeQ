@@ -107,9 +107,8 @@ describe('旧后台入口退役', () => {
   });
   it('Windows 查询失败不能把权限错误直接当成任务不存在', async () => {
     const denied = Object.assign(new Error('synthetic denied'), { code: 1 });
-    run.mockImplementation(async (command: string) => {
-      if (command.endsWith('powershell.exe'))
-        return { stdout: JSON.stringify([{ TaskName: 'weq-daemon', TaskPath: '\\' }]) };
+    run.mockImplementation(async (_command: string, args: string[]) => {
+      if (args.includes('CSV')) return { stdout: '"\\weq-daemon","N/A","Ready"\r\n' };
       throw denied;
     });
     await expect(retireLegacyDaemon({ platform: 'win32', home, env: {}, run })).rejects.toThrow(
@@ -117,13 +116,25 @@ describe('旧后台入口退役', () => {
     );
     expect(fixture.stop).not.toHaveBeenCalled();
   });
-  it('Windows 经系统列表确认任务不存在后可继续，无需旧二进制', async () => {
-    run.mockImplementation(async (command: string) => {
-      if (command.endsWith('powershell.exe')) return { stdout: '[]' };
+  it('Windows 经 schtasks 列表缓存确认两个旧任务均不存在后可继续，不调 PowerShell', async () => {
+    run.mockImplementation(async (_command: string, args: string[]) => {
+      if (args.includes('CSV')) return { stdout: '"\\OtherTask","N/A","Ready"\r\n' };
       throw Object.assign(new Error('synthetic absent'), { code: 1 });
     });
     await retireLegacyDaemon({ platform: 'win32', home, env: {}, run });
+    expect(run.mock.calls.some(([command]) => /powershell/i.test(command))).toBe(false);
+    expect(run.mock.calls.filter(([, args]) => args.includes('CSV'))).toHaveLength(1);
     expect(run.mock.calls.some(([, args]) => args.includes('/Delete'))).toBe(false);
     expect(fixture.stop).toHaveBeenCalledOnce();
+  });
+  it('Windows 列表输出无法解析时报错，不静默当作任务不存在', async () => {
+    run.mockImplementation(async (_command: string, args: string[]) => {
+      if (args.includes('CSV')) return { stdout: 'unexpected localized output' };
+      throw Object.assign(new Error('synthetic absent'), { code: 1 });
+    });
+    await expect(retireLegacyDaemon({ platform: 'win32', home, env: {}, run })).rejects.toThrow(
+      '无法核实旧计划任务是否存在',
+    );
+    expect(fixture.stop).not.toHaveBeenCalled();
   });
 });

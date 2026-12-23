@@ -8,19 +8,19 @@ import * as timeFormat from '@weq/time';
  *   - 软件更新（检查 / 下载 / 安装）
  *
  * native 构建信息直接来自二进制自报的 `getBuildInfo()`（`bootstrap.getNativeBuildInfo`），
- * 不经过 native 加载校验 —— 构建过期时设置页仍要能显示出那个过期时间。
+ * 读取前校验文件来源和密封，跳过业务初始化，过期时仍可显示截止时间。
  * **有效期天数不在前端定义**：这里只展示后端报出的时间戳并算剩余天数。
  */
 
 import { useState, type ReactElement } from 'react';
-import { Boxes, Info, RefreshCw } from 'lucide-react';
+import { Boxes, Info, Lock, RefreshCw, Shield, ShieldCheck } from 'lucide-react';
 import { NumericText } from '../NumericText';
 import { trpc } from '../../trpc/client';
 import { useQQAutoRefresh } from '../../hooks/useQQAutoRefresh';
 import { Card, SectionHeader } from './controls';
 import { UpdateCard } from './UpdateCard';
-import { DesktopOnly } from '../../lib/target';
 import logoUrl from '@resources/brand/logo.png';
+import '../../styles/native-protection.css';
 
 /** ISO → 「2026-10-16 08:39」本地时间；无效返回 null。 */
 function fmtDateTime(iso: string | null | undefined): string | null {
@@ -33,6 +33,111 @@ function fmtRemaining(expireMs: number): string {
   return `${delta <= 0 ? '已过期 ' : ''}${timeFormat.formatDuration(Math.abs(delta) / 1000, 'approximate')}`;
 }
 
+function H3CoF6Icon(): ReactElement {
+  return (
+    <svg viewBox="0 0 110 96" width="26" height="23" fill="none">
+      <text
+        x="55"
+        y="24"
+        textAnchor="middle"
+        fontSize="21"
+        fontWeight="600"
+        fontFamily="ui-sans-serif, system-ui, -apple-system, sans-serif"
+        fill="currentColor"
+      >
+        H
+        <tspan dy="5" fontSize="14">
+          3
+        </tspan>
+        <tspan dy="-5">CoF</tspan>
+        <tspan dy="5" fontSize="14">
+          6
+        </tspan>
+      </text>
+      <line
+        x1="56"
+        y1="28"
+        x2="60"
+        y2="41"
+        stroke="currentColor"
+        strokeWidth="2.8"
+        strokeLinecap="round"
+      />
+      <polygon
+        points="13,56 41,49 52,70 43,90 15,92 5,74"
+        stroke="currentColor"
+        strokeWidth="2.6"
+        strokeLinejoin="round"
+        fill="none"
+      />
+      <line
+        x1="16"
+        y1="60"
+        x2="39"
+        y2="54"
+        stroke="currentColor"
+        strokeWidth="2.1"
+        strokeLinecap="round"
+      />
+      <line
+        x1="10"
+        y1="73"
+        x2="18"
+        y2="87"
+        stroke="currentColor"
+        strokeWidth="2.1"
+        strokeLinecap="round"
+      />
+      <line
+        x1="40"
+        y1="86"
+        x2="47"
+        y2="71"
+        stroke="currentColor"
+        strokeWidth="2.1"
+        strokeLinecap="round"
+      />
+      <polyline
+        points="41,49 60,41 81,53 74,73"
+        stroke="currentColor"
+        strokeWidth="2.6"
+        strokeLinejoin="round"
+        strokeLinecap="round"
+        fill="none"
+      />
+      <line
+        x1="52"
+        y1="70"
+        x2="64"
+        y2="74"
+        stroke="currentColor"
+        strokeWidth="2.6"
+        strokeLinecap="round"
+      />
+      <line
+        x1="60"
+        y1="46.5"
+        x2="75.5"
+        y2="55.5"
+        stroke="currentColor"
+        strokeWidth="2.1"
+        strokeLinecap="round"
+      />
+      <text
+        x="71"
+        y="83"
+        textAnchor="middle"
+        fontSize="16"
+        fontWeight="700"
+        fontFamily="ui-sans-serif, system-ui, -apple-system, sans-serif"
+        className="weq-nbp-molecule-n"
+      >
+        H
+      </text>
+    </svg>
+  );
+}
+
 export function VersionSection(): ReactElement {
   const autoRefresh = useQQAutoRefresh(true);
   const version = trpc.bootstrap.getVersionInfo.useQuery(undefined, autoRefresh);
@@ -40,7 +145,7 @@ export function VersionSection(): ReactElement {
 
   const [refreshing, setRefreshing] = useState(false);
   const v = version.data;
-  const n = native.data ?? null;
+  const n = native.error ? null : (native.data ?? null);
 
   const buildText = fmtDateTime(n?.buildTime ? new Date(n.buildTime * 1000).toISOString() : null);
   const expireText = fmtDateTime(
@@ -48,6 +153,26 @@ export function VersionSection(): ReactElement {
   );
   const remaining = n?.expireTime ? fmtRemaining(n.expireTime * 1000) : null;
   const expired = Boolean(n?.expireTime && n.expireTime * 1000 <= Date.now());
+  const sealed = n?.sealActive === true;
+  const SealIcon = sealed ? ShieldCheck : Shield;
+  const sealLabel = native.isLoading
+    ? '正在检查密封…'
+    : sealed
+      ? '密封验签通过'
+      : n?.sealActive === false
+        ? '未密封'
+        : '密封状态未知';
+  const authorization = n?.hostAuthorization;
+  const hostLabel =
+    authorization === 'local'
+      ? '本地开发构建'
+      : authorization === 'lease'
+        ? '开发授权有效'
+        : authorization === 'verified'
+          ? '宿主已授权'
+          : authorization === 'denied'
+            ? '宿主未授权'
+            : '宿主授权未知';
 
   async function onRefresh(): Promise<void> {
     setRefreshing(true);
@@ -86,7 +211,7 @@ export function VersionSection(): ReactElement {
               </span>
             ) : null}
           </div>
-          {(version.error || native.error) && (
+          {(version.error || native.error || (!native.isLoading && !n)) && (
             <button
               type="button"
               className="weq-set-btn weq-set-btn-soft"
@@ -116,32 +241,117 @@ export function VersionSection(): ReactElement {
         icon={<Boxes size={15} strokeWidth={1.8} />}
         settingId="builtin-components"
       >
-        <div className="weq-set-hero">
-          <Boxes size={28} strokeWidth={1.6} aria-hidden style={{ flexShrink: 0 }} />
-          <div className="weq-set-hero-info">
-            <span className="weq-set-row-label">nt_helper.node</span>
-            <span className="weq-set-hero-sub">
-              <NumericText>
-                {native.isLoading
-                  ? '读取中…'
-                  : n?.isDev
-                    ? '开发构建，无有效期限制'
-                    : buildText
-                      ? `构建于 ${buildText}`
-                      : '构建时间未知'}
-              </NumericText>
-            </span>
-            {!n?.isDev && expireText ? (
-              <span className={`weq-set-hero-sig${expired ? ' weq-set-note-warn' : ''}`}>
-                <NumericText>{`有效期至 ${expireText}（${remaining ?? ''}）`}</NumericText>
+        <div className={`weq-nbp-duo${expired ? ' weq-nbp-duo-expired' : ''}`}>
+          {/* Module 1: nt_helper.node */}
+          <div className="weq-nbp-mod weq-nbp-mod-host">
+            <div className="weq-nbp-host-icon" aria-hidden>
+              <Boxes size={20} strokeWidth={1.75} />
+            </div>
+            <div className="weq-nbp-info">
+              <span className="weq-nbp-mod-name">nt_helper.node</span>
+              <span className="weq-set-hero-sub">
+                <NumericText>
+                  {native.isLoading
+                    ? '读取中…'
+                    : n?.isDev
+                      ? '开发构建，无有效期限制'
+                      : buildText
+                        ? `构建于 ${buildText}`
+                        : '构建时间未知'}
+                </NumericText>
               </span>
-            ) : null}
+              {!n?.isDev && expireText ? (
+                <span className={`weq-set-hero-sig${expired ? ' weq-set-note-warn' : ''}`}>
+                  <NumericText>{`有效期至 ${expireText}（${remaining ?? ''}）`}</NumericText>
+                </span>
+              ) : null}
+            </div>
+          </div>
+
+          {/* Ambient bidirectional verification animation (non-interactive) */}
+          <div className="weq-nbp-bridge" aria-hidden>
+            <span className="weq-nbp-molecule weq-nbp-molecule-out weq-nbp-mol-d1">
+              <H3CoF6Icon />
+            </span>
+            <span className="weq-nbp-molecule weq-nbp-molecule-out weq-nbp-mol-d2">
+              <H3CoF6Icon />
+            </span>
+            <span className="weq-nbp-molecule weq-nbp-molecule-out weq-nbp-mol-d3">
+              <H3CoF6Icon />
+            </span>
+            <span className="weq-nbp-molecule weq-nbp-molecule-in weq-nbp-mol-i1">
+              <H3CoF6Icon />
+            </span>
+            <span className="weq-nbp-molecule weq-nbp-molecule-in weq-nbp-mol-i2">
+              <H3CoF6Icon />
+            </span>
+            <span className="weq-nbp-molecule weq-nbp-molecule-in weq-nbp-mol-i3">
+              <H3CoF6Icon />
+            </span>
+            <div className="weq-nbp-lane">
+              <span className="weq-nbp-packet weq-nbp-packet-out" />
+            </div>
+            <span className="weq-nbp-bridge-orb">
+              <span className="weq-nbp-bridge-orb-core">
+                {sealed ? <Lock size={11} strokeWidth={2.5} /> : <Shield size={11} />}
+              </span>
+            </span>
+            <div className="weq-nbp-lane">
+              <span className="weq-nbp-packet weq-nbp-packet-in" />
+            </div>
+            <span className="weq-nbp-bridge-caption">NineBirdProtect</span>
+          </div>
+
+          {/* Module 2: NineBirdProtect Ultimate */}
+          <div className="weq-nbp-mod-guard">
+            <span className="weq-nbp-rainbow-halo" aria-hidden />
+            <div className="weq-nbp-guard-content">
+              <span className="weq-nbp-mist" aria-hidden />
+              <div className="weq-nbp-icon-wrap" aria-hidden>
+                <span className="weq-nbp-icon-glow" />
+                <span className="weq-nbp-icon-ring">
+                  <span className="weq-nbp-icon-core">
+                    <SealIcon size={19} strokeWidth={1.9} />
+                  </span>
+                </span>
+                {sealed && (
+                  <span className="weq-nbp-lock-dot">
+                    <Lock size={8} strokeWidth={2.6} />
+                  </span>
+                )}
+              </div>
+              <div className="weq-nbp-info">
+                <span className="weq-nbp-guard-title">NineBirdProtect Ultimate</span>
+                <span className="weq-nbp-guard-sub">
+                  {sealed && <Lock size={10} aria-hidden className="weq-nbp-guard-sub-lock" />}
+                  {sealLabel}
+                </span>
+                {!native.isLoading && (
+                  <div className="weq-nbp-meta-row">
+                    <span
+                      className={`weq-nbp-mode-tag${
+                        authorization === 'denied'
+                          ? ' weq-nbp-mode-tag-warn'
+                          : (authorization === 'verified' || authorization === 'lease')
+                            ? ''
+                            : ' weq-nbp-mode-tag-dev'
+                      }`}
+                    >
+                      {hostLabel}
+                    </span>
+                    {expired && (
+                      <span className="weq-nbp-mode-tag weq-nbp-mode-tag-warn">已过期</span>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
           </div>
         </div>
         {!native.isLoading && !n ? (
           <p className="weq-set-note">
-            <Info size={12} strokeWidth={1.9} aria-hidden /> 当前内置组件不提供构建信息（较早的
-            native 构建）；跑一次 <code>pnpm native:fetch</code> 更新即可看到。
+            <Info size={12} strokeWidth={1.9} aria-hidden /> 无法确认内置组件状态，请重试或更新
+            WeQ。
           </p>
         ) : null}
         {expired ? (
@@ -152,10 +362,8 @@ export function VersionSection(): ReactElement {
         ) : null}
       </Card>
 
-      {/* Software update — the web build can't replace its own binary. */}
-      <DesktopOnly>
-        <UpdateCard />
-      </DesktopOnly>
+      {/* Software update — check/download are available across clients; installing/restarting stays desktop-only. */}
+      <UpdateCard />
     </div>
   );
 }

@@ -149,6 +149,26 @@ async function run() {
       assert.equal(await all.count(), before - 1);
     }
 
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.goto(`${fixture}?jump-layout=separate`);
+    const positions = await page.getByTitle('收起重要消息跳转').evaluate(async (close) => {
+      const stack = close.closest('.weq-chat-jump-stack');
+      const settle = () =>
+        Promise.all(stack.getAnimations({ subtree: true }).map((a) => a.finished));
+      await settle();
+      const [upper, middle, lower] = stack.querySelectorAll('.weq-chat-jump');
+      const top = (row) => row.getBoundingClientRect().top;
+      const before = [top(upper), top(middle), top(lower)];
+      close.click();
+      await new Promise(requestAnimationFrame);
+      const during = [top(upper), top(stack.querySelector('[inert]')), top(lower)];
+      await settle();
+      return { before, during, after: [top(upper), top(lower)] };
+    });
+    assert.deepEqual(positions.during, positions.before, '收起中间提示时，三行应从原位开始过渡');
+    assert.deepEqual(positions.after, positions.before.slice(0, 2), '仅下方提示上移补位');
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+
     await page.goto(`${fixture}?jump-layout=combined`);
     await reading.waitFor();
     for (const button of [
@@ -282,26 +302,30 @@ async function run() {
       await page.locator('.weq-important-messages').waitFor({ state: 'hidden' });
     }
   }
-  await page.setViewportSize({ width: 1180, height: 800 });
+  await page.setViewportSize({ width: 1180, height: 420 });
+  await page.goto(fixture);
   await open();
-  await page.locator('.weq-important-row').first().click();
+  assert.equal(await page.locator('.weq-important-messages [data-important-seq]').count(), 20);
+  await page.locator('.weq-important-row').last().click();
   await page.waitForFunction(() => document.querySelector('output').dataset.locateCount === '1');
-  await page.locator('.weq-important-row').first().click();
+  await page.locator('.weq-important-row').last().click();
   await page.waitForFunction(() => document.querySelector('output').dataset.locateCount === '2');
-  assert.equal(await page.locator('.weq-important-messages li').count(), 20);
   const anchor = page.locator('[data-important-seq="1015"]');
-  await anchor.evaluate((element) => element.scrollIntoView({ block: 'center' }));
-  const anchorTop = (await anchor.boundingBox()).y;
-  await page.getByRole('button', { name: '加载更早消息', exact: true }).click();
+  const anchorTop = await page.locator('.weq-important-messages > ul').evaluate((element) => {
+    element.scrollTop = 0;
+    return element.querySelector('[data-important-seq="1015"]').getBoundingClientRect().top;
+  });
   await page.waitForFunction(
-    () => document.querySelectorAll('.weq-important-messages li').length === 30,
+    () => document.querySelectorAll('.weq-important-messages [data-important-seq]').length === 30,
   );
   assert.ok(Math.abs((await anchor.boundingBox()).y - anchorTop) < 2, '向上补页应保留原可见位置');
+  await page.setViewportSize({ width: 1180, height: 800 });
+  await page.getByRole('button', { name: '筛选重要消息', exact: true }).click();
   await page.getByRole('button', { name: '全部类型', exact: true }).click();
   await page.getByText('未选择消息类型', { exact: true }).waitFor();
   await page.locator('[data-weq-select-id="replyMe"]').click();
   await page.waitForFunction(
-    () => document.querySelectorAll('.weq-important-messages li').length === 5,
+    () => document.querySelectorAll('.weq-important-messages [data-important-seq]').length === 5,
   );
   await page.keyboard.press('Escape');
   await page.locator('.weq-important-messages').waitFor({ state: 'hidden' });
@@ -317,6 +341,7 @@ async function run() {
   await page.evaluate(() => {
     window.importantMode = 'error';
   });
+  await page.getByRole('button', { name: '筛选重要消息', exact: true }).click();
   await page.locator('[data-weq-select-id="atMe"]').click();
   await page.getByRole('alert').waitFor();
   await page.evaluate(() => {
@@ -344,7 +369,7 @@ async function run() {
   assert.equal(await page.locator('.unread-dock-label').textContent(), '跳到首条未读');
   await page.locator('[data-important-seq="1024"]').click({ button: 'right' });
   await page.getByRole('menuitem', { name: '定位到原消息', exact: true }).click();
-  assert.equal(await page.locator('.weq-important-row').count(), 20);
+  assert.equal(await page.locator('.weq-important-row').count(), 30);
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: '预览会话', exact: true }).click();
   await page.locator('.qa-preview .message-bubble').first().click({ button: 'right' });

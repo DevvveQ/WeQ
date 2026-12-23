@@ -15,7 +15,7 @@ import { promises as fsp } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { gunzipSync, inflateSync } from 'node:zlib';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   decode,
   encode,
@@ -33,6 +33,7 @@ import {
   DATALINE_UPLOAD_REQUEST,
   DATALINE_UPLOAD_RESPONSE,
   makeSolidPng,
+  NTV2_UPLOAD_REQ_TOP,
   NTV2_UPLOAD_RESP_TOP,
   type SendImageElement,
 } from '@weqbot/protocol';
@@ -860,6 +861,15 @@ describe('MessageSendService.sendText（离线集成）', () => {
     nested73: { flag1: 0, flag2: 0, flag3: 0, flag4: 0, flag7: 0 },
     flag96: 0,
   };
+  const minimalFontWireFields = {
+    fontId2: 0x10000,
+    flag25: 0,
+    flag30: 0,
+    flag31: 0,
+    flag34: 0,
+    nested73: { flag2: 0 },
+    flag96: 0,
+  };
   const defaultDress = [
     { generalFlags: { bubbleDiyTextId: 0, flag16: 0, widgetId: 0, font: fontWireFields } },
     { bubble: { id: 0 } },
@@ -973,9 +983,7 @@ describe('MessageSendService.sendText（离线集成）', () => {
         elements: [{ kind: 'text', textContent: '账号气泡' }],
         preparedChatFont: preview.font,
       });
-      expect(elemsOf(native.calls[0]!.body).filter((elem) => 'bubble' in elem)).toEqual([
-        { bubble: { id: 0 } },
-      ]);
+      expect(elemsOf(native.calls[0]!.body).filter((elem) => 'bubble' in elem)).toEqual([]);
       expect(saved[0]).toMatchObject({
         localSent: true,
         decoration: { bubbleId: 2116371, fontId: peerType === 'group' ? 31001 : 0 },
@@ -1045,7 +1053,7 @@ describe('MessageSendService.sendText（离线集成）', () => {
             bubbleDiyTextId: 0,
             flag16: 0,
             widgetId: 22,
-            font: fontWireFields,
+            font: minimalFontWireFields,
           },
         },
         { bubble: { id: 11 } },
@@ -1081,7 +1089,6 @@ describe('MessageSendService.sendText（离线集成）', () => {
     expect(elemsOf(native.calls[0]!.body)[0]).toEqual({
       generalFlags: {
         bubbleDiyTextId: 0,
-        flag16: 0,
         widgetId: 0,
         font: { ...fontWireFields, fontId2: 72057 },
       },
@@ -1092,10 +1099,7 @@ describe('MessageSendService.sendText（离线集成）', () => {
       elements: [{ kind: 'text', textContent: '明确不带字体' }],
       preparedChatFont: null,
     });
-    expect(elemsOf(native.calls[1]!.body)).toEqual([
-      ...defaultDress,
-      { text: { str: '明确不带字体' } },
-    ]);
+    expect(elemsOf(native.calls[1]!.body)).toEqual([{ text: { str: '明确不带字体' } }]);
     expect(saved[1]!.decoration).toBeUndefined();
   });
 
@@ -1153,21 +1157,23 @@ describe('MessageSendService.sendText（离线集成）', () => {
         const body = decode(SEND_MESSAGE_REQUEST, call.body) as {
           messageBody: { richText: { elems: Record<string, unknown>[] } };
         };
-        expect(body.messageBody.richText.elems).toEqual([
-          {
-            generalFlags: {
-              bubbleDiyTextId: 0,
-              flag16: 0,
-              widgetId: 0,
-              font: {
-                ...fontWireFields,
-                fontId2: peerType === 'group' ? [72057, 66173][index] : 0x10000,
-              },
-            },
-          },
-          { bubble: { id: 0 } },
-          { text: { str: ['第一条', '第二条'][index] } },
-        ]);
+        expect(body.messageBody.richText.elems).toEqual(
+          peerType === 'group'
+            ? [
+                {
+                  generalFlags: {
+                    bubbleDiyTextId: 0,
+                    widgetId: 0,
+                    font: {
+                      ...fontWireFields,
+                      fontId2: [72057, 66173][index],
+                    },
+                  },
+                },
+                { text: { str: ['第一条', '第二条'][index] } },
+              ]
+            : [{ text: { str: ['第一条', '第二条'][index] } }],
+        );
       }
     },
   );
@@ -1235,7 +1241,12 @@ describe('MessageSendService.sendText（离线集成）', () => {
       text: '保留其他装扮',
       dress: { bubbleId: 11, widgetId: 22 },
     });
-    expect(saved[0]!.decoration).toEqual({ bubbleId: 11, widgetId: 22, fontId: 31001 });
+    expect(saved[0]!.decoration).toEqual({
+      bubbleId: 11,
+      widgetId: 22,
+      fontId: 31001,
+      fontId2Raw: 72057,
+    });
   });
 
   it('纯表情消息不读取或附加文本字体快照', async () => {
@@ -1295,7 +1306,6 @@ describe('MessageSendService.sendText（离线集成）', () => {
     expect(request.messageBody.richText.elems[0]).toEqual({
       generalFlags: {
         bubbleDiyTextId: 0,
-        flag16: 0,
         widgetId: 0,
         font: { ...fontWireFields, fontId2: 0x01017684 },
       },
@@ -1331,10 +1341,7 @@ describe('MessageSendService.sendText（离线集成）', () => {
     const request = decode(SEND_MESSAGE_REQUEST, native.calls[0]!.body) as {
       messageBody: { richText: { elems: Record<string, unknown>[] } };
     };
-    expect(request.messageBody.richText.elems).toEqual([
-      ...defaultDress,
-      { text: { str: '缺少当前原值' } },
-    ]);
+    expect(request.messageBody.richText.elems).toEqual([{ text: { str: '缺少当前原值' } }]);
   });
 
   it('同款并发发送合并历史原值查询', async () => {
@@ -1427,10 +1434,7 @@ describe('MessageSendService.sendText（离线集成）', () => {
       expect(result.hint).toBeUndefined();
       expect(historyReads).toBe(1); // 私聊发送水位查询，不是字体历史。
       expect(snapshotReads).toBe(0);
-      expect(elemsOf(native.calls[0]!.body)).toEqual([
-        ...(tempGroupCode ? [] : defaultDress),
-        { text: { str: '普通字体' } },
-      ]);
+      expect(elemsOf(native.calls[0]!.body)).toEqual([{ text: { str: '普通字体' } }]);
       expect(saved[0]!.decoration).toBeUndefined();
     },
   );
@@ -1476,7 +1480,6 @@ describe('MessageSendService.sendText（离线集成）', () => {
       expect(elemsOf(native.calls[0]!.body)[0]).toEqual({
         generalFlags: {
           bubbleDiyTextId: 0,
-          flag16: 0,
           widgetId: 0,
           font: { ...fontWireFields, fontId2: 0x10000 | 0x11d56 },
         },
@@ -1515,7 +1518,6 @@ describe('MessageSendService.sendText（离线集成）', () => {
       expect(elemsOf(native.calls[0]!.body)[0]).toEqual({
         generalFlags: {
           bubbleDiyTextId: 0,
-          flag16: 0,
           widgetId: 0,
           font: { ...fontWireFields, fontId2: 72057 },
         },
@@ -1534,7 +1536,6 @@ describe('MessageSendService.sendText（离线集成）', () => {
       expect(elemsOf(native.calls[0]!.body)[0]).toEqual({
         generalFlags: {
           bubbleDiyTextId: 0,
-          flag16: 0,
           widgetId: 0,
           font: { ...fontWireFields, fontId2: 0x10000 | 0x7684 },
         },
@@ -1544,10 +1545,7 @@ describe('MessageSendService.sendText（离线集成）', () => {
     it('选用的 itemId 超出 16 位时不发送，避免截断成另一款', async () => {
       const { native, svc } = withDressFont({ activeFontId: 0x10000, useAccountFont: false });
       await svc.sendText({ ...group, text: '超范围' });
-      expect(elemsOf(native.calls[0]!.body)).toEqual([
-        ...defaultDress,
-        { text: { str: '超范围' } },
-      ]);
+      expect(elemsOf(native.calls[0]!.body)).toEqual([{ text: { str: '超范围' } }]);
     });
 
     it('准备阶段与真实请求使用同一份装扮字体，本地回显跟着写', async () => {
@@ -1630,9 +1628,13 @@ describe('MessageSendService.sendText（离线集成）', () => {
         });
       }
       await svc.sendElements({ ...group, elements });
-      expect(elemsOf(native.calls[2]!.body)[0]).toMatchObject({
-        generalFlags: { font: { fontId2: sample.itemId ? 0x10acd : 0x10000, flag34: 0 } },
-      });
+      if (sample.itemId) {
+        expect(elemsOf(native.calls[2]!.body)[0]).toMatchObject({
+          generalFlags: { font: { fontId2: 0x10acd, flag34: 0 } },
+        });
+      } else {
+        expect(elemsOf(native.calls[2]!.body)).toEqual([{ text: { str: '字号特效' } }]);
+      }
     });
 
     it.each([
@@ -1664,10 +1666,7 @@ describe('MessageSendService.sendText（离线集成）', () => {
           preparedChatFont: { fontId: 22045, fontId2Raw: 0x11d56 },
           dress: { fontId2Raw: 0x11d56 },
         });
-        expect(elemsOf(native.calls[0]!.body)).toEqual([
-          ...defaultDress,
-          { text: { str: '普通字体' } },
-        ]);
+        expect(elemsOf(native.calls[0]!.body)).toEqual([{ text: { str: '普通字体' } }]);
         await svc.sendText({ ...group, text: '装扮字体' });
         expect(elemsOf(native.calls[1]!.body)[0]).toMatchObject({
           generalFlags: { font: { fontId2: 0x11d56 } },
@@ -1966,7 +1965,36 @@ describe('MessageSendService.sendText（离线集成）', () => {
     };
     expect(common.serviceType).toBe(2);
     expect(common.businessType).toBe(1);
-    expect(Array.from(common.pbElem)).toEqual([0x08, 0x01]);
+    // 按真机抓包写满 10 个字段：type=1、combo=0（38 00）也显式写出。
+    expect(Buffer.from(common.pbElem).toString('hex')).toBe(
+      '08011200180020002a0032003800400048005000',
+    );
+  });
+
+  it('戳一戳互动表情 pokeId=0、combo=0 时 pbElem 仍显式写满 10 个字段', async () => {
+    const native = fakeNative();
+    const svc = new MessageSendService(native as never, fakeSession(), () => 1);
+    const outcome = await svc.sendElements({
+      peerType: 'c2c',
+      targetId: 'u_friend',
+      elements: [{ kind: 'pokeEmoji', pokeId: 0 }],
+    });
+
+    expect(outcome.ok).toBe(true);
+    const body = decode(SEND_MESSAGE_REQUEST, native.calls[0]!.body) as {
+      messageBody?: { richText?: { elems?: Record<string, unknown>[] } };
+    };
+    const common = body.messageBody?.richText?.elems?.[0]?.commonElem as {
+      serviceType: number;
+      businessType: number;
+      pbElem?: Uint8Array;
+    };
+    expect(common.serviceType).toBe(2);
+    // businessType 与 pokeId 同步；proto3 缺省 0 不写，解码按 0 处理。
+    expect(common.businessType ?? 0).toBe(0);
+    expect(Buffer.from(common.pbElem ?? []).toString('hex')).toBe(
+      '08001200180020002a0032003800400048005000',
+    );
   });
 
   it('空文本当场报错，不发包', async () => {
@@ -1986,7 +2014,7 @@ describe('MessageSendService.sendText（离线集成）', () => {
       for (const text of [' ', '\n', '\n\n', ' \t\r\n ', '\n 正文 \n']) {
         await svc.sendText({ peerType, targetId: '20002', text });
         const body = decode(SEND_MESSAGE_REQUEST, native.calls.at(-1)!.body);
-        expect(body.messageBody.richText.elems).toEqual([...defaultDress, { text: { str: text } }]);
+        expect(body.messageBody.richText.elems).toEqual([{ text: { str: text } }]);
       }
       await svc.sendText({ peerType, targetId: '20002', text: '', replyToMsgSeq: 7 });
       const body = decode(SEND_MESSAGE_REQUEST, native.calls.at(-1)!.body);
@@ -2047,7 +2075,7 @@ describe('MessageSendService.sendText（离线集成）', () => {
     ]);
   });
 
-  it('群聊未指定装扮时保留默认气泡和字体骨架', async () => {
+  it('群聊纯文本未指定装扮时不附带默认气泡和字体骨架', async () => {
     const native = fakeNative();
     const svc = new MessageSendService(native as never, fakeSession(), () => 1);
     await svc.sendText({ peerType: 'group', targetId: '2863253201', text: '你好' });
@@ -2056,7 +2084,7 @@ describe('MessageSendService.sendText（离线集成）', () => {
       messageBody?: { richText?: { elems?: Record<string, unknown>[] } };
     };
     const elems = body.messageBody?.richText?.elems ?? [];
-    expect(elems).toEqual([...defaultDress, { text: { str: '你好' } }]);
+    expect(elems).toEqual([{ text: { str: '你好' } }]);
   });
 
   it('非法装扮 id：联网之前就拦下', async () => {
@@ -3382,5 +3410,203 @@ describe('私聊引用 pbReserve 与 clientSequence 水位', () => {
       subType: 1,
       atTargetUid: 'all',
     });
+  });
+});
+
+describe('视频封面兜底提取', () => {
+  const TINY_MP4 = Uint8Array.from([
+    0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x6d, 0x70, 0x34, 0x32, 0x00, 0x00, 0x00, 0x00,
+    0x6d, 0x70, 0x34, 0x32, 0x69, 0x73, 0x6f, 0x6d,
+  ]);
+  const TINY_JPEG = Buffer.from(
+    '/9j/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/2wBDAQoLCw4NDhwQEBw7KCIoOzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozv/wAARCAADAAIDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAL/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAABQb/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCgFICf/9k=',
+    'base64',
+  );
+
+  function makeVideoNtMock() {
+    const oidbBodies: Uint8Array[] = [];
+    const base = fakeNative();
+    return {
+      oidbBodies,
+      native: {
+        ...base,
+        async sendOidbPacket(
+          _pid: number,
+          command: number,
+          _subCommand: number,
+          body: Buffer,
+        ): Promise<Buffer> {
+          oidbBodies.push(new Uint8Array(body));
+          if (command === 0x11e9 || command === 0x11ea) {
+            return Buffer.from(
+              encode(NTV2_UPLOAD_RESP_TOP, {
+                respHead: { retCode: 0 },
+                upload: {
+                  msgInfo: {
+                    msgInfoBody: [
+                      { index: { fileUuid: 'mock-video-uuid' }, fileExist: true },
+                      { index: { fileUuid: 'mock-cover-uuid' }, fileExist: true },
+                    ],
+                  },
+                },
+              }),
+            );
+          }
+          return Buffer.alloc(0);
+        },
+      },
+    };
+  }
+
+  function coverInfoFromReq(body: Uint8Array) {
+    const req = decode(NTV2_UPLOAD_REQ_TOP, body) as {
+      upload?: {
+        uploadInfo?: Array<{
+          fileInfo?: { fileName?: string; fileSize?: number; type?: { picFormat?: number } };
+        }>;
+      };
+    };
+    return req.upload?.uploadInfo?.[1]?.fileInfo;
+  }
+
+  function makeService(
+    native: ReturnType<typeof makeVideoNtMock>['native'],
+    extractVideoCover: NonNullable<ConstructorParameters<typeof MessageSendService>[17]>,
+  ) {
+    return new MessageSendService(
+      native as never,
+      fakeSession(),
+      () => 1,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      extractVideoCover,
+    );
+  }
+
+  it('缺少封面时调用宿主兜底提取并按 JPEG 上 wire，支持空 thumb 与 bubbleVideo', async () => {
+    const { oidbBodies, native } = makeVideoNtMock();
+    const extractVideoCover = vi.fn().mockResolvedValue(new Uint8Array(TINY_JPEG));
+    const svc = makeService(native, extractVideoCover);
+
+    const outcome = await svc.sendElements({
+      peerType: 'c2c',
+      targetId: '20002',
+      elements: [
+        {
+          kind: 'video',
+          source: TINY_MP4,
+          fileName: 'IMG_2048.mov',
+          thumb: new Uint8Array(0),
+          width: 358,
+          height: 472,
+          duration: 19,
+        },
+        {
+          kind: 'bubbleVideo',
+          source: TINY_MP4,
+          fileName: 'bubble.mov',
+          width: 358,
+          height: 472,
+          duration: 3,
+        },
+      ],
+    });
+    expect(outcome.ok).toBe(true);
+    expect(extractVideoCover).toHaveBeenCalledTimes(2);
+    expect(extractVideoCover).toHaveBeenNthCalledWith(1, {
+      source: TINY_MP4,
+      fileName: 'IMG_2048.mov',
+    });
+    expect(coverInfoFromReq(oidbBodies[0]!)).toMatchObject({
+      fileSize: TINY_JPEG.byteLength,
+      type: { picFormat: 1000 },
+    });
+    expect(coverInfoFromReq(oidbBodies[1]!)).toMatchObject({
+      fileSize: TINY_JPEG.byteLength,
+      type: { picFormat: 1000 },
+    });
+  });
+
+  it('已有封面或秒传指纹时跳过宿主提取；提取失败或返回 null 不阻断发送', async () => {
+    const { oidbBodies, native } = makeVideoNtMock();
+    const extractVideoCover = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('decoder error'))
+      .mockResolvedValueOnce(null);
+    const svc = makeService(native, extractVideoCover);
+
+    const withThumb = await svc.sendElements({
+      peerType: 'c2c',
+      targetId: '20002',
+      elements: [
+        {
+          kind: 'video',
+          source: TINY_MP4,
+          thumb: new Uint8Array(TINY_JPEG),
+          fileName: 'has-cover.mov',
+          width: 358,
+          height: 472,
+        },
+      ],
+    });
+    expect(withThumb.ok).toBe(true);
+    expect(extractVideoCover).not.toHaveBeenCalled();
+
+    const withFingerprint = await svc.sendElements({
+      peerType: 'c2c',
+      targetId: '20002',
+      elements: [
+        {
+          kind: 'video',
+          source: '',
+          fileName: 'forward.mp4',
+          fingerprint: {
+            md5Hex: '00'.repeat(16),
+            sha1Hex: '00'.repeat(20),
+            fileSize: 123,
+          },
+        },
+      ],
+    });
+    expect(withFingerprint.ok).toBe(true);
+    expect(extractVideoCover).not.toHaveBeenCalled();
+
+    const failedFallback = await svc.sendElements({
+      peerType: 'c2c',
+      targetId: '20002',
+      elements: [
+        {
+          kind: 'video',
+          source: TINY_MP4,
+          thumb: new Uint8Array(0),
+          fileName: 'bad1.mov',
+          width: 358,
+          height: 472,
+        },
+        {
+          kind: 'video',
+          source: TINY_MP4,
+          fileName: 'bad2.mov',
+          width: 358,
+          height: 472,
+        },
+      ],
+    });
+    expect(failedFallback.ok).toBe(true);
+    expect(extractVideoCover).toHaveBeenCalledTimes(2);
+    expect(coverInfoFromReq(oidbBodies[2]!)?.fileName?.endsWith('.png')).toBe(true);
+    expect(coverInfoFromReq(oidbBodies[3]!)?.fileName?.endsWith('.png')).toBe(true);
   });
 });

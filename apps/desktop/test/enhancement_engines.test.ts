@@ -5,7 +5,10 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { c as archive } from 'tar';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { EnhancementEngineStore } from '../src/main/enhancements/engine_store';
+import {
+  EnhancementEngineStore,
+  renameWithWindowsRetry,
+} from '../src/main/enhancements/engine_store';
 import {
   enhancementEngineCompatibility,
   ENHANCEMENT_ENGINE_RECIPES,
@@ -276,5 +279,43 @@ describe('增强引擎分发与就绪状态', () => {
     );
     await expect(f.store.ensure('onnx')).rejects.toThrow('归档条目');
     expect(f.probe).not.toHaveBeenCalled();
+  });
+
+  it('Windows 上重命名遇瞬态 EPERM/EBUSY 退避重试后成功，非瞬态错误及其他平台不重试', async () => {
+    const renameMock = vi
+      .fn()
+      .mockRejectedValueOnce(Object.assign(new Error('locked'), { code: 'EPERM' }))
+      .mockRejectedValueOnce(Object.assign(new Error('busy'), { code: 'EBUSY' }))
+      .mockResolvedValueOnce(undefined);
+    await renameWithWindowsRetry('/tmp/a', '/tmp/b', {
+      platform: 'win32',
+      delaysMs: [0, 0],
+      renameImpl: renameMock as never,
+    });
+    expect(renameMock).toHaveBeenCalledTimes(3);
+
+    const posixMock = vi
+      .fn()
+      .mockRejectedValue(Object.assign(new Error('perm'), { code: 'EPERM' }));
+    await expect(
+      renameWithWindowsRetry('/tmp/a', '/tmp/b', {
+        platform: 'linux',
+        delaysMs: [0, 0],
+        renameImpl: posixMock as never,
+      }),
+    ).rejects.toThrow('perm');
+    expect(posixMock).toHaveBeenCalledTimes(1);
+
+    const enoentMock = vi
+      .fn()
+      .mockRejectedValue(Object.assign(new Error('missing'), { code: 'ENOENT' }));
+    await expect(
+      renameWithWindowsRetry('/tmp/a', '/tmp/b', {
+        platform: 'win32',
+        delaysMs: [0, 0],
+        renameImpl: enoentMock as never,
+      }),
+    ).rejects.toThrow('missing');
+    expect(enoentMock).toHaveBeenCalledTimes(1);
   });
 });

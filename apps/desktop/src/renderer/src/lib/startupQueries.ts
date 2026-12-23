@@ -1,13 +1,13 @@
 import { scheduleBackgroundLoad } from './backgroundLoad';
 
-export type StartupQueryStage = 0 | 1 | 2 | 3 | 4 | 5;
+export type StartupQueryStage = 0 | 1 | 2 | 3 | 4 | 5 | 6;
 
 export function nextStartupQueryStage(
   stage: StartupQueryStage,
   firstPageReady: boolean,
   previousBatchSettled: boolean,
 ): StartupQueryStage | null {
-  if (!firstPageReady || stage === 5 || (stage > 0 && !previousBatchSettled)) return null;
+  if (!firstPageReady || stage === 6 || (stage > 0 && !previousBatchSettled)) return null;
   return (stage + 1) as StartupQueryStage;
 }
 

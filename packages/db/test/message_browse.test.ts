@@ -170,6 +170,32 @@ it('日期页可走普通复合时间索引，空时间与零时间的跨页顺�
   expect(newer.map(({ message }) => message.msgId)).toEqual([21n, 1n, 2n]);
 });
 
+it('无日期筛选时按普通时间索引定位游标，双向翻页合并空时间和零时间', async () => {
+  const { group, groupBinding, sql } = fixture();
+  sql.exec(`CREATE INDEX by_conversation_time ON group_msg_table ("40027","40050");
+    INSERT INTO group_msg_table ("40001","40027","40020","40050") VALUES
+      (11,'777','u_alice',0),(12,'777','u_alice',NULL),(13,'777','u_alice',-1),
+      (14,'777','u_alice',0),(15,'777','u_alice',-2),(16,'777','u_bob',NULL),
+      (17,'999','u_alice',NULL);`);
+  const execute = vi.spyOn(groupBinding, 'executeSql');
+  await group.browse('777', {}, { time: 1, rowId: '1' }, 2);
+  const [, statement, params] = execute.mock.calls.at(-1)!;
+  const plan = sql.prepare(`EXPLAIN QUERY PLAN ${statement}`).all(...(params ?? []));
+  expect(plan.some(({ detail }) => /by_conversation_time.*40050</.test(String(detail)))).toBe(true);
+
+  const older = [4n, 2n, 1n, 14n, 12n, 11n, 7n, 6n, 13n, 15n];
+  for (const direction of ['older', 'newer'] as const) {
+    const expected = direction === 'older' ? older : [...older].reverse();
+    let cursor: { time: bigint; rowId: string } | undefined;
+    for (let offset = 0; offset <= expected.length; offset += 2) {
+      const page = await group.browse('777', { sender: 'u_alice' }, cursor, 2, direction);
+      expect(page.map(({ message }) => message.msgId)).toEqual(expected.slice(offset, offset + 2));
+      const last = page.at(-1);
+      if (last) cursor = { time: last.message.sendTime, rowId: last.rowId };
+    }
+  }
+});
+
 it('QQ 号和 UID 可同时匹配多个发送者，并保留会话及时间条件', async () => {
   const { group, c2c } = fixture();
   const start = Date.parse('2026-10-15T00:00:00+08:00') / 1000;
@@ -250,4 +276,116 @@ it('dailyDigestStats 一次聚合全天群聊与私聊统计及北京小时分�
     { peerUid: 'u_peer', total: 3, myCount: 2, lastSec: start + 1 },
     { peerUid: 'u_peer2', total: 2, myCount: 0, lastSec: start + 3 },
   ]);
+});
+
+function largeStaticGroup() {
+  const { sql, group, groupBinding } = fixture();
+  sql.exec(`
+    ALTER TABLE group_msg_table ADD COLUMN "40058" INTEGER;
+    CREATE INDEX "day "" key" ON group_msg_table ("40027", "40058");
+    CREATE INDEX seq ON group_msg_table ("40027", "40003");
+    WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i < 4300)
+    INSERT INTO group_msg_table ("40001","40027","40003","40020","40050","40058")
+    SELECT 9007199254740992+i,'444',i,'u_a',1700000000+i/3,i/300 FROM seq;
+    INSERT INTO group_msg_table ("40001","40027","40003","40020","40050","40058") VALUES
+      (7001,'444',4,'u_b',1700001433,-5),(7002,'444',5,'u_b',1700001433,0),
+      (7003,'444',0,'u_b',NULL,1),(7004,'444',0,'u_b',0,1),
+      (7005,'444',2,'u_b',-1,NULL);
+  `);
+  return {
+    sql,
+    group,
+    groupBinding,
+    indexed: new GroupMsgDb(groupBinding, {
+      dbPath: join(dir, 'nt_msg.db'),
+      staticTimeIndex: () => true,
+    }),
+  };
+}
+
+it('静态群按真实时间摘要收窄索引；跨日期键的同秒消息、错位键和空时间在双向分页中不重不漏', async () => {
+  const { group, indexed, groupBinding, sql } = largeStaticGroup();
+  const execute = vi.spyOn(groupBinding, 'executeSql');
+  for (const direction of ['older', 'newer'] as const) {
+    const all = await group.browseRows('444', {}, undefined, 5000, direction);
+    const ids: string[] = [];
+    let cursor: { time: bigint; rowId: string } | undefined;
+    for (let i = 0; i < all.length; i += 413) {
+      const page = await indexed.browseRows('444', {}, cursor, 413, direction);
+      ids.push(...page.map((row) => row.rowId));
+      const last = page.at(-1)!;
+      cursor = { time: last.time, rowId: last.rowId };
+    }
+    expect(ids).toEqual(all.map((row) => row.rowId));
+  }
+  const bounds = { start: 1700001432, end: 1700001433 };
+  expect(await indexed.calendar('444', bounds)).toEqual(await group.calendar('444', bounds));
+  expect(await indexed.boundary('444', true, bounds)).toEqual(
+    await group.boundary('444', true, bounds),
+  );
+  expect(await indexed.browseAnalysisHeaders('444', bounds)).toEqual(
+    await group.browseAnalysisHeaders('444', bounds),
+  );
+  expect(await indexed.browseSenderTimeline('444', bounds)).toEqual(
+    await group.browseSenderTimeline('444', bounds),
+  );
+  expect(await indexed.browse('444', { ...bounds, sender: 'u_b' })).toEqual(
+    await group.browse('444', { ...bounds, sender: 'u_b' }),
+  );
+  expect(execute.mock.calls.filter(([, q]) => q.includes('GROUP BY "40058"'))).toHaveLength(1);
+  const [, sqlText, values] = execute.mock.calls.find(([, q]) => q.includes('"40058" IN'))!;
+  const plan = sql.prepare(`EXPLAIN QUERY PLAN ${sqlText}`).all(...(values ?? []));
+  expect(plan.some((row) => String(row.detail).includes('40027=? AND 40058=?'))).toBe(true);
+});
+
+it('静态群并发查询合并摘要；WAL 追加后重算，新日期键的记录可以被找到', async () => {
+  const { groupBinding, indexed, sql } = largeStaticGroup();
+  sql.exec('PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; PRAGMA user_version=1;');
+  const execute = vi.spyOn(groupBinding, 'executeSql');
+  const bounds = { start: 1800000000, end: 1800000001 };
+  const [rows, days] = await Promise.all([
+    indexed.browseRows('444', bounds),
+    indexed.calendar('444', bounds),
+  ]);
+  expect([rows, days]).toEqual([[], []]);
+  expect(execute.mock.calls.filter(([, q]) => q.includes('GROUP BY "40058"'))).toHaveLength(1);
+  sql.exec(
+    `INSERT INTO group_msg_table ("40001","40027","40003","40050","40058") VALUES (8000,'444',1,1800000000,78)`,
+  );
+  expect((await indexed.browse('444', bounds)).map((row) => row.message.msgId)).toEqual([8000n]);
+  expect(execute.mock.calls.filter(([, q]) => q.includes('GROUP BY "40058"'))).toHaveLength(2);
+});
+
+it('缺日期列、已有会话时间索引或摘要读取失败时，静态群仍可按原条件读消息', async () => {
+  const { groupBinding, sql } = fixture();
+  const indexed = new GroupMsgDb(groupBinding, {
+    dbPath: join(dir, 'nt_msg.db'),
+    staticTimeIndex: () => true,
+  });
+  const execute = vi.spyOn(groupBinding, 'executeSql');
+  expect(await indexed.browseRows('777', {})).toHaveLength(6);
+  sql.exec(
+    'ALTER TABLE group_msg_table ADD COLUMN "40058" INTEGER; CREATE INDEX day ON group_msg_table ("40027","40058"); CREATE INDEX time ON group_msg_table ("40027","40050");',
+  );
+  expect(await indexed.browseRows('777', {})).toHaveLength(6);
+  expect(execute.mock.calls.every(([, q]) => !q.includes('INDEXED BY'))).toBe(true);
+  execute.mockRejectedValueOnce(new Error('探测失败'));
+  expect(await indexed.browseRows('888', {})).toHaveLength(2);
+});
+
+it('扫描到取页之间源库发生变化时，按完整条件重查，不返回旧摘要裁剪的结果', async () => {
+  const { indexed, groupBinding, sql } = largeStaticGroup();
+  const execute = groupBinding.executeSql.bind(groupBinding);
+  let changed = false;
+  vi.spyOn(groupBinding, 'executeSql').mockImplementation(async (path, q, params) => {
+    if (!changed && q.includes('"40058" IN')) {
+      changed = true;
+      sql.exec(
+        `INSERT INTO group_msg_table ("40001","40027","40003","40050","40058") VALUES (8200,'444',1,1800000000,122)`,
+      );
+    }
+    return execute(path, q, params);
+  });
+  expect((await indexed.browse('444', {}, undefined, 1))[0]!.message.msgId).toBe(8200n);
+  expect(changed).toBe(true);
 });

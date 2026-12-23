@@ -17,7 +17,14 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ApplyFileset, ApplyUpload, decode, encode, PrepareUpload } from '@weqbot/protocol';
+import {
+  ApplyFileset,
+  ApplyUpload,
+  CommitFile,
+  decode,
+  encode,
+  PrepareUpload,
+} from '@weqbot/protocol';
 import type { AccountSession } from '@weq/account';
 import { FlashTransferService } from '../src/account/flash_transfer';
 
@@ -347,5 +354,51 @@ describe('FlashTransferService 发送时序', () => {
 
     expect(roleOf(prep[0]!.body)).toBe(1); // 封面
     expect(roleOf(prep[1]!.body)).toBe(0); // 主文件
+  });
+
+  it('透传嵌套相对路径与 90 天有效期到 0x93cf / 0x93d0', async () => {
+    const nt = fakeNative();
+    const svc = new FlashTransferService(nt, fakeSession(), () => PID);
+    const result = await svc.sendFlashTransfer({
+      files: [{ path: mainPath, name: 'a.txt', relativePath: 'folder/a.txt' }],
+      peerType: 'c2c',
+      targetId: '20002',
+      validitySeconds: 90 * 86400,
+      uploader: { uin: '10001', nickname: 'me', uid: 'u_me' },
+    });
+    await result.uploaded;
+
+    const applyBody = nt.calls.find((c) => c.command === 0x93cf)!.body;
+    const applyReq = decode(ApplyFileset.reqSchema, applyBody) as {
+      fileInfo: { fileName: string; fileCount: number; field16: number };
+      validitySeconds: number;
+    };
+    expect(applyReq.fileInfo).toMatchObject({ fileName: 'a.txt', fileCount: 1, field16: 2 });
+    expect(applyReq.validitySeconds).toBe(7776000);
+
+    const commitBody = nt.calls.find((c) => c.command === 0x93d0)!.body;
+    const commit = decode(CommitFile.reqSchema, commitBody) as {
+      commitInfo: Array<Record<string, unknown>>;
+    };
+    expect(commit.commitInfo).toHaveLength(2);
+    expect(commit.commitInfo[0]).toMatchObject({
+      field3: 1,
+      formatCode: 25,
+      fileName: 'folder',
+      field5: 1,
+      field6: 1,
+      field12: 1,
+      field24: '',
+      field4: '',
+    });
+    expect(commit.commitInfo[1]).toMatchObject({
+      field3: 0,
+      fileName: 'a.txt',
+      field4: commit.commitInfo[0]!.fileUuid,
+      field5: 2,
+      field6: 2,
+      field12: 0,
+      field24: '1_',
+    });
   });
 });

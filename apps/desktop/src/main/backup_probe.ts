@@ -1,7 +1,7 @@
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolveNtHelperPath } from '@weq/native';
-import { runOwnedChild } from '@weq/service';
+import { getLogger, runOwnedChild } from '@weq/service';
 import {
   backupProbeInput,
   backupProbeResult,
@@ -25,6 +25,7 @@ export async function runBackupProbe(
     options.workerPath ??
     resolveChildWorkerPath('backupProbeWorker.mjs', dirname(fileURLToPath(import.meta.url)));
   const nativeRoot = options.nativeRoot ?? dirname(dirname(dirname(resolveNtHelperPath())));
+  const start = performance.now();
   const result = await runOwnedChild(options.executable ?? process.execPath, [worker], {
     input: JSON.stringify(request),
     env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', WEQ_NATIVE_DIR: nativeRoot },
@@ -38,7 +39,24 @@ export async function runBackupProbe(
     );
   }
   try {
-    return backupProbeResult.parse(JSON.parse(result.stdout.trim()));
+    const reply = JSON.parse(result.stdout.trim());
+    const checked = backupProbeResult.parse(reply);
+    // 只写耗时，不能把探测结果里的路径、密钥和身份信息带进诊断日志。
+    const durationMs = Math.round(performance.now() - start);
+    if (durationMs >= 500 && reply.timing) {
+      const { nativeLoadMs, inspectMs, identityMs } = reply.timing;
+      if ([nativeLoadMs, inspectMs, identityMs].every(Number.isFinite)) {
+        getLogger().debug('离线库隔离探测耗时', {
+          event: 'backup-probe-timing',
+          durationMs,
+          processOverheadMs: Math.max(0, durationMs - nativeLoadMs - inspectMs),
+          nativeLoadMs,
+          inspectMs,
+          identityMs,
+        });
+      }
+    }
+    return checked;
   } catch {
     throw new Error('备份数据库探测进程未返回有效结果。');
   }

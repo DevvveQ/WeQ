@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  buildVitestArgs,
+  evaluatePhase3Skip,
   groupStepsByPhase,
   isBiomeTarget,
   isTypecheckTarget,
@@ -80,6 +82,57 @@ test('改动开发脚本与工作流时触发对应脚本单测', () => {
   const ids = steps.map((step) => step.id);
   assert.ok(ids.includes('test-ci-scripts'));
   assert.ok(ids.includes('test-dev-bootstrap'));
+});
+
+test('改动普通脚本只运行同名单测，编排与发布脚本才运行整组 test:ci-scripts', () => {
+  const scriptTestFiles = new Set([
+    'scripts/refresh-qq-client-builds.test.mjs',
+    'scripts/publish-aur.test.mjs',
+  ]);
+
+  const targeted = planFastChecks(['scripts/refresh-qq-client-builds.mjs'], {
+    baseRef: 'origin/dev',
+    scriptTestFiles,
+  });
+  assert.ok(!targeted.some((step) => step.id === 'test-ci-scripts'));
+  const targetedStep = targeted.find((step) => step.id === 'test-scripts-targeted');
+  assert.ok(targetedStep);
+  assert.deepEqual(targetedStep.args, ['--test', 'scripts/refresh-qq-client-builds.test.mjs']);
+  assert.deepEqual(
+    groupStepsByPhase(targeted).typechecks.map((s) => s.id),
+    ['test-scripts-targeted'],
+  );
+
+  const testOnly = planFastChecks(['scripts/publish-aur.test.mjs'], {
+    baseRef: 'origin/dev',
+    scriptTestFiles,
+  });
+  assert.deepEqual(testOnly.find((step) => step.id === 'test-scripts-targeted')?.args, [
+    '--test',
+    'scripts/publish-aur.test.mjs',
+  ]);
+
+  const noTest = planFastChecks(['scripts/sso_send.ts'], {
+    baseRef: 'origin/dev',
+    scriptTestFiles,
+  });
+  assert.ok(!noTest.some((step) => step.id === 'test-ci-scripts'));
+  assert.ok(!noTest.some((step) => step.id === 'test-scripts-targeted'));
+
+  for (const fullFile of [
+    'scripts/ci-fast.mjs',
+    'scripts/affected-tests.mjs',
+    'scripts/check-submodules.mjs',
+    'scripts/release-control.mjs',
+    '.github/workflows/ci.yml',
+  ]) {
+    const fullSteps = planFastChecks([fullFile], { baseRef: 'origin/dev', scriptTestFiles });
+    assert.ok(
+      fullSteps.some((step) => step.id === 'test-ci-scripts'),
+      `${fullFile} 应触发整组 test-ci-scripts`,
+    );
+    assert.ok(!fullSteps.some((step) => step.id === 'test-scripts-targeted'));
+  }
 });
 
 test('push 阶段设置 submodulesVerified 时跳过重复子模块校验但保留其余门禁', () => {
@@ -212,7 +265,8 @@ test('纯样式或图片改动不触发费时的 TypeScript 类型检查，仅�
 });
 
 test('resolveVitestWorkers 与 resolveTestConcurrency 按核数与环境变量动态分配并发', () => {
-  assert.equal(resolveVitestWorkers('desktop', {}, 10), 4);
+  assert.equal(resolveVitestWorkers('desktop', {}, 10), 6);
+  assert.equal(resolveVitestWorkers('desktop', {}, 8), 4);
   assert.equal(resolveVitestWorkers('service', {}, 10), 6);
   assert.equal(resolveVitestWorkers('desktop', {}, 2), 2);
   assert.equal(resolveVitestWorkers('service', { WEQ_CI_FAST_WORKERS: '3' }, 10), 3);
@@ -246,11 +300,48 @@ test('groupStepsByPhase 将前置检查、下游类型检查与包单测分阶�
   );
 });
 
-test('parseCliArgs 支持 --fail-fast / --bail 与 --continue 参数', () => {
+test('parseCliArgs 支持 --deep、--fail-fast / --bail 与 --continue 参数', () => {
+  assert.equal(parseCliArgs(['--deep']).deep, true);
+  assert.equal(parseCliArgs([]).deep, false);
   assert.equal(parseCliArgs(['--fail-fast']).failFast, true);
   assert.equal(parseCliArgs(['--bail']).failFast, true);
   assert.equal(parseCliArgs(['--continue']).continueOnError, true);
   assert.equal(parseCliArgs(['--no-bail']).continueOnError, true);
+});
+
+test('evaluatePhase3Skip 在前置检查或类型检查失败时默认跳过单测，--continue 放行', () => {
+  const biomeFail = [{ step: { id: 'biome', name: 'Biome 增量检查' }, result: { ok: false } }];
+  const okTypecheck = [
+    { step: { id: 'typecheck-desktop-web', name: 'TS web' }, result: { ok: true } },
+  ];
+  const failTypecheck = [
+    { step: { id: 'typecheck-desktop-web', name: 'TS web' }, result: { ok: false } },
+  ];
+
+  assert.equal(evaluatePhase3Skip(biomeFail, okTypecheck), '前置检查未通过（Biome 增量检查）');
+  assert.equal(evaluatePhase3Skip(biomeFail, okTypecheck, { continueOnError: true }), null);
+  assert.equal(evaluatePhase3Skip([], failTypecheck), '类型检查未通过');
+  assert.equal(evaluatePhase3Skip([], failTypecheck, { continueOnError: true }), null);
+  assert.equal(evaluatePhase3Skip([], okTypecheck), null);
+});
+
+test('buildVitestArgs 在非 TTY 下默认追加 --reporter=dot，TTY 下保持默认输出', () => {
+  assert.deepEqual(
+    buildVitestArgs('/path/vitest.mjs', { files: ['test/a.test.ts'], workers: 6, isTTY: false }),
+    [
+      '/path/vitest.mjs',
+      'run',
+      'test/a.test.ts',
+      '--maxWorkers=6',
+      '--minWorkers=1',
+      '--bail=1',
+      '--reporter=dot',
+    ],
+  );
+  assert.deepEqual(
+    buildVitestArgs('/path/vitest.mjs', { files: ['test/a.test.ts'], workers: 6, isTTY: true }),
+    ['/path/vitest.mjs', 'run', 'test/a.test.ts', '--maxWorkers=6', '--minWorkers=1', '--bail=1'],
+  );
 });
 
 test('packages 类型检查仅在共享配置或 weqbot 变更时扩大至全包，桌面端复用统一 tsconfig', () => {

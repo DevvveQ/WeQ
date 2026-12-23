@@ -71,10 +71,15 @@ vi.mock('../src/main/context/app_context', () => {
   };
 });
 vi.mock('../src/main/capture_session', () => ({
-  probeCaptureBackend: () => ({ available: state.onlineReady }),
+  probeCaptureBackend: () => ({ available: state.onlineReady, elevated: state.onlineReady }),
 }));
 vi.mock('../src/main/online_transcribe', () => ({
-  onlineTranscriber: { transcribeOne: state.transcribeOnline },
+  onlineTranscriber: {
+    canUseQqSync: vi.fn(async () => false),
+    isArmed: () => false,
+    armedUin: () => null,
+    transcribeOne: state.transcribeOnline,
+  },
 }));
 vi.mock('../src/main/voice', () => ({
   decodeSilkToWav16kBuffer: async () => Buffer.from('synthetic-wav'),
@@ -279,6 +284,7 @@ it('手动和自动转写均按优先级交给 QQ 并可回退本地或反向回
     '10001',
     expect.objectContaining({ msgId: '42', peerUin: '10003', fileName: input.name }),
     expect.any(Function),
+    { allowCaptureElevation: true },
   );
   expect(state.infer).not.toHaveBeenCalled();
 
@@ -306,29 +312,32 @@ it('手动和自动转写均按优先级交给 QQ 并可回退本地或反向回
   expect(state.transcribeOnline).toHaveBeenCalledTimes(5);
 });
 
-it('已有原文时跳过自动识别，识别中的迟到结果也沿用已保存的原文', async () => {
-  const api = accountRouter.createCaller({});
-  const stored = { elements: [{ kind: 'ptt', fileName: input.name, pttTranscript: '合成原文' }] };
-  state.read.mockResolvedValueOnce(stored);
-  expect(await api.transcribeVoice({ ...input, automatic: true })).toMatchObject({
-    success: true,
-    text: '合成原文',
-  });
-  expect(state.infer).not.toHaveBeenCalled();
+it.each(['合成原文', ''])(
+  '已有原文 %j 时跳过自动识别，识别中的迟到结果也沿用已保存的原文',
+  async (text) => {
+    const api = accountRouter.createCaller({});
+    const stored = { elements: [{ kind: 'ptt', fileName: input.name, pttTranscript: text }] };
+    state.read.mockResolvedValueOnce(stored);
+    expect(await api.transcribeVoice({ ...input, automatic: true })).toMatchObject({
+      success: true,
+      text,
+    });
+    expect(state.infer).not.toHaveBeenCalled();
 
-  state.read.mockResolvedValueOnce(null).mockResolvedValueOnce(stored);
-  state.write.mockResolvedValueOnce(false);
-  expect(await api.transcribeVoice({ ...input, automatic: true })).toMatchObject({
-    success: true,
-    text: '合成原文',
-  });
-  expect(state.write).toHaveBeenCalledWith(
-    42n,
-    input.name,
-    '合成识别结果',
-    expect.objectContaining({ ifEmpty: true }),
-  );
-});
+    state.read.mockResolvedValueOnce(null).mockResolvedValueOnce(stored);
+    state.write.mockResolvedValueOnce(false);
+    expect(await api.transcribeVoice({ ...input, automatic: true })).toMatchObject({
+      success: true,
+      text,
+    });
+    expect(state.write).toHaveBeenCalledWith(
+      42n,
+      input.name,
+      '合成识别结果',
+      expect.objectContaining({ ifEmpty: true }),
+    );
+  },
+);
 it('包内语音有相同消息 ID 时也只返回转写，不写 QQ 消息', async () => {
   const result = await accountRouter.createCaller({}).transcribeVoice({
     ...input,

@@ -3,6 +3,7 @@ import { QrCode } from 'lucide-react';
 import type { QrDecodeResult } from '../../../shared/qr_decode';
 import type { MessageMediaTarget } from '../../../shared/message_media';
 import { dataSaverActive } from '../lib/dataSaver';
+import { captureOverlayScopeChain } from '../lib/overlayStack';
 import { getCachedQrResult, scanImageQrCodes } from '../lib/qrImageScan';
 import { useRenderDocument } from '../lib/renderDocument';
 import { useDialog } from './Dialog.shared';
@@ -138,10 +139,11 @@ export function ImageQrMenuAction({
   // 探测中与已确认无码时不渲染，避免普通图片右键菜单先闪出按钮再消失造成跳动。
   if (probe.status === 'probing' || probe.status === 'empty-original') return null;
 
-  const run = async () => {
+  const run = async (trigger: EventTarget | null) => {
+    const parentScopeChain = captureOverlayScopeChain(trigger);
     onClose?.();
     if (probe.status === 'hit') {
-      openQrResultModal({ codes: probe.result.codes, ownerDocument });
+      openQrResultModal({ codes: probe.result.codes, ownerDocument, parentScopeChain });
       return;
     }
     try {
@@ -197,7 +199,7 @@ export function ImageQrMenuAction({
         toast.push({ tone: 'info', durationKind: 'success', title: '未识别到二维码' });
         return;
       }
-      openQrResultModal({ codes: result.codes, ownerDocument });
+      openQrResultModal({ codes: result.codes, ownerDocument, parentScopeChain });
     } catch (error) {
       toast.push({
         tone: 'error',
@@ -228,7 +230,7 @@ export function ImageQrMenuAction({
             ? '缩略图未发现二维码，点击下载原图重试'
             : '识别图片中的二维码或条码'
       }
-      onClick={() => void run()}
+      onClick={(event) => void run(event.currentTarget)}
     >
       <QrCode size={18} strokeWidth={1.75} aria-hidden />
       <span>{label}</span>

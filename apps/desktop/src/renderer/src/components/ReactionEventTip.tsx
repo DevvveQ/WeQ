@@ -5,14 +5,16 @@ import { isSelfIdentity, SELF_LABEL, selfIdentityValues } from '../lib/selfIdent
 import { ReplyJumpContext } from '../state/messageContext';
 import { FaceEmoji } from './FaceEmoji';
 import { GrayTipPerson } from './GrayTipPerson';
+import { normalizePositiveSeq } from './grayTipImg.shared';
 
 export interface ReactionEventTipData {
   id: number;
   groupCode: string;
-  targetSeq: number;
+  targetSeq: string | number;
   emojiCode: string;
+  emojiType?: number;
   operatorUid: string;
-  added: boolean;
+  added?: boolean;
   eventTime: number;
   targetSenderUid: string;
   targetSenderUin: string;
@@ -61,11 +63,14 @@ export function ReactionEventTip({
       : '';
   const targetName = !isOpaqueFallback(rawTargetName) ? rawTargetName : '';
 
-  const targetSeq =
-    Number.isSafeInteger(data?.targetSeq) && data.targetSeq > 0 ? data.targetSeq : 0;
+  const targetSeq = normalizePositiveSeq(data?.targetSeq);
   const emojiCode = typeof data?.emojiCode === 'string' ? data.emojiCode.trim() : '';
   const faceId = emojiCode ? Number(emojiCode) : Number.NaN;
-  const emojiType = emojiCode.length > 3 ? 2 : 1;
+  const emojiType =
+    typeof data?.emojiType === 'number' && Number.isInteger(data.emojiType) && data.emojiType > 0
+      ? data.emojiType
+      : undefined;
+  const addedState = data?.added === true ? true : data?.added === false ? false : undefined;
 
   const messageLink = targetSeq ? (
     <button
@@ -74,7 +79,7 @@ export function ReactionEventTip({
       title="跳转到原消息"
       onClick={(event) => {
         event.stopPropagation();
-        jumpToMessage({ seq: String(targetSeq) });
+        jumpToMessage({ seq: targetSeq });
       }}
     >
       消息
@@ -96,7 +101,7 @@ export function ReactionEventTip({
       ) : (
         <span>有人</span>
       )}
-      {data?.added ? (
+      {addedState === true ? (
         <>
           <span>回应了</span>
           {targetName ? (
@@ -116,7 +121,7 @@ export function ReactionEventTip({
           {messageLink}
           <span>：</span>
         </>
-      ) : (
+      ) : addedState === false ? (
         <>
           <span>取消了对</span>
           {targetName ? (
@@ -135,6 +140,26 @@ export function ReactionEventTip({
           )}
           {messageLink}
           <span>的回应：</span>
+        </>
+      ) : (
+        <>
+          <span>互动了</span>
+          {targetName ? (
+            <>
+              <GrayTipPerson
+                identities={targetIsSelf ? selfIdentityValues(user) : targetIdentities}
+                name={targetName}
+                conversation={conversation}
+                message={message}
+                user={user}
+              />
+              <span>的</span>
+            </>
+          ) : (
+            <span>一条</span>
+          )}
+          {messageLink}
+          <span>：</span>
         </>
       )}
       {emojiCode && Number.isInteger(faceId) && faceId >= 0 ? (

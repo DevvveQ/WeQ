@@ -96,12 +96,14 @@ export function GapMessagesModal({
   loadingMore,
   error,
   hasMore,
+  hasNewer = false,
   moreFailed,
   cancelled = false,
   moreCancelled = false,
   totalCount,
   notice,
   onLoadMore,
+  onJumpLatest,
   onCancel,
   onCancelMore,
   onClose,
@@ -110,12 +112,15 @@ export function GapMessagesModal({
   anchor: popoverAnchor,
   onRetry,
   title,
+  titleContent,
   subtitle: providedSubtitle,
   backLabel = '返回资料',
   backButtonClassName,
   headerActions,
   initialScrollTop,
   onScrollPositionChange,
+  focusMessageId,
+  focusRevision: _focusRevision,
   emptyText,
   messageNotice,
   onLocateMessage,
@@ -123,6 +128,7 @@ export function GapMessagesModal({
   actions,
   showSenderProfiles = true,
   independent = !preview,
+  showTimeDividers = !independent,
   deletedIds,
   hiddenIds,
 }: {
@@ -139,6 +145,8 @@ export function GapMessagesModal({
   error: string | null;
   /** 缺口还有更旧的一页可拉。 */
   hasMore: boolean;
+  /** 预览定位到较早消息窗口时，下方还有更新的消息。 */
+  hasNewer?: boolean;
   /** 拉取更多失败：哨兵停止自动触发，显示重试按钮。 */
   moreFailed: boolean;
   /** 首屏主动取消（无结果时显示中性提示而非错误页）。 */
@@ -149,6 +157,7 @@ export function GapMessagesModal({
   totalCount: number;
   notice?: string;
   onLoadMore: () => void;
+  onJumpLatest?: () => void;
   onCancel?: () => void;
   onCancelMore?: () => void;
   onClose: () => void;
@@ -159,6 +168,7 @@ export function GapMessagesModal({
   anchor?: HTMLElement;
   onRetry?: () => void;
   title?: string;
+  titleContent?: ReactNode;
   subtitle?: string;
   backLabel?: string;
   backButtonClassName?: string;
@@ -166,6 +176,9 @@ export function GapMessagesModal({
   /** 切回已浏览过的预览时恢复上次滚动位置；未传入则默认定位到底部。 */
   initialScrollTop?: number;
   onScrollPositionChange?: (position: { scrollTop: number; atBottom: boolean }) => void;
+  /** 在预览列表内定位并高亮指定消息。 */
+  focusMessageId?: string;
+  focusRevision?: number;
   emptyText?: string;
   /** 只读预览中逐条展示的附注，例如跳过发送的原因。 */
   messageNotice?: (message: Message) => string | undefined;
@@ -175,6 +188,8 @@ export function GapMessagesModal({
   showSenderProfiles?: boolean;
   /** 仅看某个成员、缺少可靠会话位置等选区逐条展示作者与时间。 */
   independent?: boolean;
+  /** 按时间间隔插入居中日期／时间分割线；默认在非 independent 视图开启。 */
+  showTimeDividers?: boolean;
   deletedIds?: ReadonlySet<string>;
   hiddenIds?: ReadonlySet<string>;
 }): ReactElement {
@@ -322,7 +337,9 @@ export function GapMessagesModal({
   const sentinelRef = useRef<HTMLDivElement | null>(null);
   const historyRef = useRef<HTMLDivElement | null>(null);
   const initialPositioned = useRef(false);
-  const followBottom = useRef(initialScrollTop === undefined);
+  const focusSettled = useRef(false);
+  const suppressAutoScrollUntil = useRef(0);
+  const followBottom = useRef(initialScrollTop === undefined && !focusMessageId);
   const earlierPending = useRef(false);
   const anchor = useRef<ReturnType<typeof captureReadingAnchor> | null>(null);
   const replyScope = useRef(conversation.id);
@@ -394,13 +411,23 @@ export function GapMessagesModal({
     if (!preview || !element) return;
     if (loading) {
       initialPositioned.current = false;
-      followBottom.current = initialScrollTop === undefined;
+      focusSettled.current = false;
+      suppressAutoScrollUntil.current = 0;
+      followBottom.current = initialScrollTop === undefined && !focusMessageId;
       anchor.current = null;
       earlierPending.current = false;
       return;
     }
     if (!initialPositioned.current && (messages.length || hasMore)) {
-      if (initialScrollTop !== undefined) {
+      if (focusMessageId) {
+        focusSettled.current = true;
+        followBottom.current = false;
+        if (revealTimelineMessage(element, focusMessageId, true)) {
+          suppressAutoScrollUntil.current = performance.now() + 250;
+        } else {
+          element.scrollTop = element.scrollHeight;
+        }
+      } else if (initialScrollTop !== undefined) {
         element.scrollTop = initialScrollTop;
         followBottom.current = false;
       } else {
@@ -424,7 +451,17 @@ export function GapMessagesModal({
         atBottom: element.scrollHeight - element.clientHeight - element.scrollTop < 40,
       });
     }
-  }, [preview, loading, loadingMore, messages, hasMore, initialScrollTop]);
+  }, [preview, loading, loadingMore, messages, hasMore, initialScrollTop, focusMessageId]);
+  useEffect(() => {
+    const element = scrollRef.current;
+    if (!preview || !element || loading || !focusMessageId || !messages.length) return;
+    if (focusSettled.current) return;
+    focusSettled.current = true;
+    followBottom.current = false;
+    if (revealTimelineMessage(element, focusMessageId, true)) {
+      suppressAutoScrollUntil.current = performance.now() + 250;
+    }
+  }, [preview, loading, focusMessageId, messages.length]);
   useEffect(() => {
     if (!preview || !historyRef.current) return;
     const observer = new ResizeObserver(() => {
@@ -485,7 +522,7 @@ export function GapMessagesModal({
           ) : null}
           <div className="weq-compose-titlewrap">
             <strong id={titleId} className="weq-compose-title">
-              {title ?? (preview ? '预览消息' : '缺失消息')}
+              {titleContent ?? title ?? (preview ? '预览消息' : '缺失消息')}
             </strong>
             <span className="weq-compose-sub">{subtitle}</span>
           </div>
@@ -516,9 +553,19 @@ export function GapMessagesModal({
                 'weq-deleted-scroll',
                 preview && 'weq-private-preview-scroll',
               )}
+              onWheel={() => {
+                suppressAutoScrollUntil.current = 0;
+              }}
+              onTouchStart={() => {
+                suppressAutoScrollUntil.current = 0;
+              }}
+              onPointerDown={() => {
+                suppressAutoScrollUntil.current = 0;
+              }}
               onScroll={(event) => {
                 if (!preview || loading) return;
                 const element = event.currentTarget;
+                if (performance.now() < suppressAutoScrollUntil.current) return;
                 followBottom.current =
                   element.scrollHeight - element.clientHeight - element.scrollTop < 40;
                 if (initialPositioned.current) {
@@ -570,6 +617,11 @@ export function GapMessagesModal({
                   <span className="weq-gap-empty-hint">
                     {emptyText ?? (preview ? '没有本地聊天记录' : '没有可拉取的消息')}
                   </span>
+                  {preview && hasNewer && onJumpLatest ? (
+                    <button type="button" className="weq-retry-button" onClick={onJumpLatest}>
+                      回到最新消息
+                    </button>
+                  ) : null}
                 </div>
               ) : (
                 <div ref={historyRef}>
@@ -664,7 +716,7 @@ export function GapMessagesModal({
                         }}
                       >
                         {selection ? <MessageSelectionMark selected={selected} /> : null}
-                        {!independent ? (
+                        {showTimeDividers ? (
                           <MessageTimeDivider
                             value={message.createdAt}
                             visible={shouldShowMessageTime(
@@ -680,6 +732,7 @@ export function GapMessagesModal({
                           conversation={conversation}
                           user={user}
                           sender={sender}
+                          surface={independent ? 'independent' : 'preview'}
                           showSenderName={showSenderNames}
                           alwaysShowSenderName={independent}
                           alwaysShowTime={independent}
@@ -688,6 +741,7 @@ export function GapMessagesModal({
                           deletedKind={message.deletedKind}
                           recallRevokerName={message.recallRevokerName}
                           grayTipClassName="weq-preview-system-row"
+                          onOpenDeviceDetails={menu.openDeviceDetails}
                           onAvatarClick={preview && showSenderProfiles ? openMember : undefined}
                           textResult={
                             translation ? (
@@ -703,6 +757,13 @@ export function GapMessagesModal({
                       </div>
                     );
                   })}
+                  {preview && hasNewer && onJumpLatest ? (
+                    <div className="weq-gap-footer">
+                      <button type="button" className="weq-retry-button" onClick={onJumpLatest}>
+                        回到最新消息
+                      </button>
+                    </div>
+                  ) : null}
                   {!preview ? (
                     <div className="weq-gap-footer">
                       {loadingMore ? (

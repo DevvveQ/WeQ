@@ -18,7 +18,7 @@ import { Check, Loader2, Search, Trophy, WifiOff, X } from 'lucide-react';
 import type { DressMallItem } from '@weq/service';
 import { encodeSelectedDressFont, messageFontSizeEffect } from '@weq/codec';
 import { trpc } from '../../trpc/client';
-import { useOverlayLayer } from '../../lib/overlayStack';
+import { OverlayLayerContext, useOverlayLayerScope } from '../../lib/overlayStack';
 import { useRenderDocument } from '../../lib/renderDocument';
 import { useSurfaceEscape } from '../../lib/surfaceEscape';
 import { IS_WEB } from '../../lib/target.shared';
@@ -28,10 +28,10 @@ import { DRESS_KIND_ICONS, FEATURE_ICONS } from '../../lib/featureIcons.shared';
 import { closeFromScrim } from '../../im-template/template/modalUtils';
 import { cn } from '../../im-template/template/classNames';
 import { QqMessageContent } from '../QqMessageContent';
-import { QqAvatar } from '../QqAvatar';
-import { AvatarPendantImage } from '../AvatarPendantImage';
-import { useMsgDecoration } from '../../hooks/useMsgDecoration';
-import { useBubbleFontFx } from '../../hooks/useBubbleFontFx';
+import { qqAvatarUrl } from '../QqAvatar.shared';
+import { MessageRow } from '../../im-template/template/messageRow';
+import type { MessageRenderer } from '../../im-template/template/messageRenderers';
+import type { Conversation, Message, User } from '../../im-template/template/types';
 import { segsToRenderElements, type MfDecoration, type MfSeg } from './model';
 import '../../styles/dialog-layout.css';
 
@@ -56,7 +56,46 @@ function normalize(dec: MfDecoration): MfDecoration | undefined {
 
 // ───────────────────────────── 实时预览 ─────────────────────────────
 
-/** 一张样例气泡，按当前装扮渲染（与预览行同一条装扮注入链）。 */
+const PREVIEW_CONVERSATION: Conversation = {
+  type: 'merged',
+  mergedKind: 'hidden',
+  id: 'dress-preview',
+  title: '装扮预览',
+  avatarUrl: null,
+  otherUser: null,
+  group: null,
+  members: [],
+  updatedAt: '',
+  lastMessage: null,
+};
+
+const PREVIEW_USER: User = {
+  id: '',
+  identityLabel: 'UID',
+  identityValue: '',
+  username: '',
+  displayName: '',
+  avatarUrl: null,
+};
+
+const PREVIEW_SEGS: MfSeg[] = [{ t: 'text', id: 'dress-preview', text: '装扮预览 Aa 123' }];
+const PREVIEW_ELEMENTS = segsToRenderElements(PREVIEW_SEGS);
+const PREVIEW_RENDERERS: MessageRenderer[] = [
+  {
+    id: 'dress-preview',
+    match: () => true,
+    render: ({ fontSize }) => (
+      <QqMessageContent
+        elements={PREVIEW_ELEMENTS as never}
+        sendTimeMs={0}
+        msgId="dress-preview"
+        fontSize={fontSize}
+      />
+    ),
+  },
+];
+
+/** 一张样例气泡，复用 MessageRow 与主聊天同一条装扮注入链。 */
 function DressPreview({
   decoration,
   uin,
@@ -65,45 +104,42 @@ function DressPreview({
   /** 这条消息的发送人 uin —— 头像与挂件都挂在它上面。 */
   uin?: string;
 }): ReactElement {
-  const rowRef = useRef<HTMLDivElement | null>(null);
-  const msgDec = useMsgDecoration(
-    {
-      bubbleId: decoration.bubbleId,
-      fontId: decoration.fontId,
-      widgetId: decoration.widgetId,
-    },
-    rowRef,
-  );
-  const fontFxAttr = useBubbleFontFx(msgDec.fontFx, rowRef);
-  const previewSegs = useMemo<MfSeg[]>(
-    () => [{ t: 'text', id: 'dress-preview', text: '装扮预览 Aa 123' }],
-    [],
-  );
-  const elements = useMemo(() => segsToRenderElements(previewSegs), [previewSegs]);
+  const message = useMemo<Message>(() => {
+    const senderId = uin || 'dress-preview';
+    return {
+      id: 'dress-preview',
+      msgId: 'dress-preview',
+      conversationId: PREVIEW_CONVERSATION.id,
+      senderId,
+      sender: {
+        id: senderId,
+        identityLabel: uin ? 'QQ' : 'UID',
+        identityValue: uin || '',
+        username: senderId,
+        displayName: '',
+        avatarUrl: uin ? qqAvatarUrl(uin) : null,
+      },
+      body: '装扮预览 Aa 123',
+      qqElements: PREVIEW_ELEMENTS,
+      createdAt: '',
+      decoration,
+    };
+  }, [decoration, uin]);
 
   return (
-    <div
-      ref={rowRef}
-      className="weq-forward-row weq-mf-dress-preview"
-      data-bubble={msgDec.bubbleId || undefined}
-      data-font={msgDec.fontId || undefined}
-      data-weq-system-font={msgDec.systemFont || undefined}
-      data-fontfx={fontFxAttr}
-      data-widget={msgDec.widget ? decoration.widgetId : undefined}
-    >
-      <div className="weq-forward-avatar weq-mf-dress-preview-avatar">
-        <QqAvatar uin={uin} size={40} className="weq-mf-avatar-img" />
-        <AvatarPendantImage widget={msgDec.widget} />
-      </div>
-      <div className="weq-forward-bubble weq-mf-bubble qq-bubble-shell">
-        <QqMessageContent
-          elements={elements as never}
-          sendTimeMs={0}
-          msgId="dress-preview"
-          fontSize={msgDec.fontSize}
-        />
-      </div>
-    </div>
+    <MessageRow
+      message={message}
+      conversation={PREVIEW_CONVERSATION}
+      user={PREVIEW_USER}
+      sender={message.sender}
+      renderers={PREVIEW_RENDERERS}
+      showSenderName={false}
+      surface="timeline"
+      align="start"
+      variant="compact"
+      intentEnabled={false}
+      rowClassName="weq-forward-row weq-mf-dress-preview"
+    />
   );
 }
 
@@ -123,8 +159,8 @@ export function MsgDressEditor({
   onClose: () => void;
 }): ReactElement {
   const document = useRenderDocument();
-  const layer = useOverlayLayer(true);
   const layerRef = useRef<HTMLDivElement>(null);
+  const { layer, scope } = useOverlayLayerScope(true, { elementRef: layerRef });
   useMobileWebViewport(layerRef, IS_WEB);
   const ref = useRef<HTMLDivElement>(null);
   // 在提交和子层自动聚焦前记住触发点，关闭时回到原窗口的原控件。
@@ -139,7 +175,7 @@ export function MsgDressEditor({
   const [names, setNames] = useState<Partial<Record<DressKind, string>>>({});
 
   // 商城灯箱打开时层级高于本卡片，topSurface 会自动把 Escape 与 Tab 让给上层。
-  useSurfaceEscape(ref, onClose, true, true);
+  useSurfaceEscape(ref, onClose, true, true, 100, scope);
   useEffect(() => {
     const previous = returnFocus.current;
     ref.current?.querySelector<HTMLInputElement>('input')?.focus();
@@ -195,104 +231,106 @@ export function MsgDressEditor({
       role="presentation"
       onMouseDown={closeFromScrim(onClose)}
     >
-      <div
-        ref={ref}
-        className="weq-mf-dress-card"
-        role="dialog"
-        aria-modal="true"
-        aria-label="编辑装扮"
-      >
-        <header className="weq-mf-dress-head">
-          <span className="weq-mf-dress-head-icon">
-            <FEATURE_ICONS.dressup size={15} aria-hidden />
-          </span>
-          <strong>编辑装扮</strong>
-        </header>
+      <OverlayLayerContext.Provider value={scope}>
+        <div
+          ref={ref}
+          className="weq-mf-dress-card"
+          role="dialog"
+          aria-modal="true"
+          aria-label="编辑装扮"
+        >
+          <header className="weq-mf-dress-head">
+            <span className="weq-mf-dress-head-icon">
+              <FEATURE_ICONS.dressup size={15} aria-hidden />
+            </span>
+            <strong>编辑装扮</strong>
+          </header>
 
-        <div className="weq-mf-dress-preview-wrap">
-          <DressPreview decoration={dec} uin={uin} />
+          <div className="weq-mf-dress-preview-wrap">
+            <DressPreview decoration={dec} uin={uin} />
+          </div>
+
+          <div className="weq-mf-dress-fields">
+            {rows.map(({ kind, value }) => (
+              <div className="weq-mf-dress-field" key={kind}>
+                <span className="weq-mf-dress-field-label">
+                  {KIND_META[kind].icon}
+                  {KIND_META[kind].label}
+                </span>
+                <input
+                  className="weq-mf-input weq-mf-dress-input"
+                  inputMode="numeric"
+                  placeholder="id"
+                  value={value > 0 ? String(value) : ''}
+                  onChange={(e) => setNumber(kind, e.target.value)}
+                  aria-label={`${KIND_META[kind].label} id`}
+                />
+                <span className="weq-mf-dress-name" title={names[kind]}>
+                  {names[kind] ?? ''}
+                </span>
+                <CompositionButton
+                  type="button"
+                  className="weq-mf-dress-mall"
+                  onClick={() => setPickFor(kind)}
+                >
+                  <Search size={12} />
+                  商城
+                </CompositionButton>
+                <CompositionButton
+                  data-danger="outline"
+                  type="button"
+                  className="weq-mf-dress-clear"
+                  title="清除"
+                  disabled={value <= 0}
+                  disabledReason="尚未设置此项装扮"
+                  onClick={() => clear(kind)}
+                >
+                  <X size={13} strokeWidth={2} />
+                </CompositionButton>
+              </div>
+            ))}
+          </div>
+
+          {dec.fontId > 0 ? (
+            <p className="weq-mf-dress-note">字体按回退槽写入，个别机型可能不生效。</p>
+          ) : null}
+
+          <footer className="weq-mf-dress-foot">
+            <CompositionButton
+              data-danger="outline"
+              type="button"
+              className="weq-mf-soft"
+              disabled={!hasAny}
+              disabledReason="尚未设置任何装扮"
+              onClick={() => {
+                commit({ bubbleId: 0, fontId: 0, widgetId: 0 });
+                setNames({});
+              }}
+            >
+              清除全部
+            </CompositionButton>
+            <span className="weq-mf-inline-spacer" />
+            <CompositionButton type="button" className="weq-mf-primary" onClick={onClose}>
+              完成
+            </CompositionButton>
+          </footer>
         </div>
 
-        <div className="weq-mf-dress-fields">
-          {rows.map(({ kind, value }) => (
-            <div className="weq-mf-dress-field" key={kind}>
-              <span className="weq-mf-dress-field-label">
-                {KIND_META[kind].icon}
-                {KIND_META[kind].label}
-              </span>
-              <input
-                className="weq-mf-input weq-mf-dress-input"
-                inputMode="numeric"
-                placeholder="id"
-                value={value > 0 ? String(value) : ''}
-                onChange={(e) => setNumber(kind, e.target.value)}
-                aria-label={`${KIND_META[kind].label} id`}
-              />
-              <span className="weq-mf-dress-name" title={names[kind]}>
-                {names[kind] ?? ''}
-              </span>
-              <CompositionButton
-                type="button"
-                className="weq-mf-dress-mall"
-                onClick={() => setPickFor(kind)}
-              >
-                <Search size={12} />
-                商城
-              </CompositionButton>
-              <CompositionButton
-                data-danger="outline"
-                type="button"
-                className="weq-mf-dress-clear"
-                title="清除"
-                disabled={value <= 0}
-                disabledReason="尚未设置此项装扮"
-                onClick={() => clear(kind)}
-              >
-                <X size={13} strokeWidth={2} />
-              </CompositionButton>
-            </div>
-          ))}
-        </div>
-
-        {dec.fontId > 0 ? (
-          <p className="weq-mf-dress-note">字体按回退槽写入，个别机型可能不生效。</p>
-        ) : null}
-
-        <footer className="weq-mf-dress-foot">
-          <CompositionButton
-            data-danger="outline"
-            type="button"
-            className="weq-mf-soft"
-            disabled={!hasAny}
-            disabledReason="尚未设置任何装扮"
-            onClick={() => {
-              commit({ bubbleId: 0, fontId: 0, widgetId: 0 });
-              setNames({});
+        {pickFor ? (
+          <DressMallPicker
+            kind={pickFor}
+            currentId={
+              pickFor === 'bubble' ? dec.bubbleId : pickFor === 'font' ? dec.fontId : dec.widgetId
+            }
+            onBack={() => setPickFor(null)}
+            onPick={(item) => {
+              setNumber(pickFor, String(item.itemId));
+              setNames((cur) => ({ ...cur, [pickFor]: item.name }));
+              setPickFor(null);
             }}
-          >
-            清除全部
-          </CompositionButton>
-          <span className="weq-mf-inline-spacer" />
-          <CompositionButton type="button" className="weq-mf-primary" onClick={onClose}>
-            完成
-          </CompositionButton>
-        </footer>
-      </div>
-
-      {pickFor ? (
-        <DressMallPicker
-          kind={pickFor}
-          currentId={
-            pickFor === 'bubble' ? dec.bubbleId : pickFor === 'font' ? dec.fontId : dec.widgetId
-          }
-          onBack={() => setPickFor(null)}
-          onPick={(item) => {
-            setNumber(pickFor, String(item.itemId));
-            setNames((cur) => ({ ...cur, [pickFor]: item.name }));
-            setPickFor(null);
-          }}
-        />
-      ) : null}
+          />
+        ) : null}
+      </OverlayLayerContext.Provider>
     </div>,
     document.body,
   );
@@ -313,11 +351,11 @@ function DressMallPicker({
   onBack: () => void;
 }): ReactElement {
   const document = useRenderDocument();
-  const layer = useOverlayLayer(true);
   const layerRef = useRef<HTMLDivElement>(null);
+  const { layer, scope } = useOverlayLayerScope(true, { elementRef: layerRef });
   useMobileWebViewport(layerRef, IS_WEB);
   const ref = useRef<HTMLDivElement>(null);
-  useSurfaceEscape(ref, onBack, true, true, 100, undefined, true);
+  useSurfaceEscape(ref, onBack, true, true, 100, scope, true);
   useEffect(() => {
     ref.current?.focus({ preventScroll: true });
   }, [document]);
@@ -345,115 +383,122 @@ function DressMallPicker({
       role="presentation"
       onMouseDown={closeFromScrim(onBack)}
     >
-      <div
-        ref={ref}
-        tabIndex={-1}
-        className="weq-mf-mall-card"
-        role="dialog"
-        aria-modal="true"
-        aria-label="选择装扮"
-      >
-        <header className="weq-mf-dress-head">
-          <span className="weq-mf-dress-head-icon">{KIND_META[kind].icon}</span>
-          <strong>选择{KIND_META[kind].label}</strong>
-          <CompositionButton type="button" className="weq-mf-dress-x" title="返回" onClick={onBack}>
-            <X size={15} strokeWidth={2} />
-          </CompositionButton>
-        </header>
-
-        <form
-          className="weq-mf-mall-search"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (!draft.trim()) return;
-            setKeyword(draft.trim());
-          }}
+      <OverlayLayerContext.Provider value={scope}>
+        <div
+          ref={ref}
+          tabIndex={-1}
+          className="weq-mf-mall-card"
+          role="dialog"
+          aria-modal="true"
+          aria-label="选择装扮"
         >
-          <Search size={14} strokeWidth={1.8} />
-          <input
-            className="weq-mf-mall-search-input"
-            value={draft}
-            spellCheck={false}
-            placeholder={online ? '搜索装扮名，回车确认' : '搜索需要登录 QQ 客户端'}
-            disabled={!online}
-            onChange={(e) => setDraft(e.target.value)}
-          />
-          {keyword ? (
+          <header className="weq-mf-dress-head">
+            <span className="weq-mf-dress-head-icon">{KIND_META[kind].icon}</span>
+            <strong>选择{KIND_META[kind].label}</strong>
             <CompositionButton
               type="button"
               className="weq-mf-dress-x"
-              title="清空"
-              onClick={() => {
-                setDraft('');
-                setKeyword('');
-              }}
+              title="返回"
+              onClick={onBack}
             >
-              <X size={13} strokeWidth={2} />
+              <X size={15} strokeWidth={2} />
             </CompositionButton>
-          ) : null}
-        </form>
+          </header>
 
-        {searching && !online ? (
-          <div className="weq-mf-mall-empty is-warn">
-            <WifiOff size={20} />
-            <span>搜索需要登录 QQ 客户端，清空关键词可离线浏览排行。</span>
-          </div>
-        ) : query.error ? (
-          <div className="weq-mf-mall-empty is-warn">
-            <WifiOff size={20} />
-            <span>{query.error.message}</span>
-          </div>
-        ) : query.isInitialLoading ? (
-          <div className="weq-mf-mall-empty">
-            <Loader2 size={18} className="weq-mf-spin" />
-            <span>加载中…</span>
-          </div>
-        ) : items.length === 0 ? (
-          <div className="weq-mf-mall-empty">
-            <FEATURE_ICONS.dressup size={20} aria-hidden />
-            <span>{searching ? '没有匹配的装扮' : '没有结果'}</span>
-          </div>
-        ) : (
-          <div className="weq-mf-mall-grid">
-            {items.map((it) => (
+          <form
+            className="weq-mf-mall-search"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!draft.trim()) return;
+              setKeyword(draft.trim());
+            }}
+          >
+            <Search size={14} strokeWidth={1.8} />
+            <input
+              className="weq-mf-mall-search-input"
+              value={draft}
+              spellCheck={false}
+              placeholder={online ? '搜索装扮名，回车确认' : '搜索需要登录 QQ 客户端'}
+              disabled={!online}
+              onChange={(e) => setDraft(e.target.value)}
+            />
+            {keyword ? (
               <CompositionButton
-                key={it.itemId}
                 type="button"
-                className={cn('weq-mf-mall-item', it.itemId === currentId && 'is-current')}
-                title={it.name}
-                onClick={() => onPick(it)}
+                className="weq-mf-dress-x"
+                title="清空"
+                onClick={() => {
+                  setDraft('');
+                  setKeyword('');
+                }}
               >
-                <span className="weq-mf-mall-thumb">
-                  {it.previewLargeUrl || it.previewUrl ? (
-                    <img
-                      src={dressUrl(it.previewLargeUrl || it.previewUrl)}
-                      alt={it.name}
-                      loading="lazy"
-                    />
-                  ) : (
-                    <span className="weq-mf-mall-noimg">无预览</span>
-                  )}
-                  {it.itemId === currentId ? (
-                    <span className="weq-mf-mall-check">
-                      <Check size={12} strokeWidth={3} />
-                    </span>
-                  ) : null}
-                </span>
-                <span className="weq-mf-mall-name">{it.name}</span>
-                <span className="weq-mf-mall-id">
-                  #<span className="weq-number weq-number-inherit">{it.itemId}</span>
-                </span>
+                <X size={13} strokeWidth={2} />
               </CompositionButton>
-            ))}
-          </div>
-        )}
+            ) : null}
+          </form>
 
-        {!searching && !query.isInitialLoading && items.length > 0 ? (
-          <p className="weq-mf-mall-hint">
-            <Trophy size={12} /> 排行榜前 20 名，其他款式可搜索
-          </p>
-        ) : null}
-      </div>
+          {searching && !online ? (
+            <div className="weq-mf-mall-empty is-warn">
+              <WifiOff size={20} />
+              <span>搜索需要登录 QQ 客户端，清空关键词可离线浏览排行。</span>
+            </div>
+          ) : query.error ? (
+            <div className="weq-mf-mall-empty is-warn">
+              <WifiOff size={20} />
+              <span>{query.error.message}</span>
+            </div>
+          ) : query.isInitialLoading ? (
+            <div className="weq-mf-mall-empty">
+              <Loader2 size={18} className="weq-mf-spin" />
+              <span>加载中…</span>
+            </div>
+          ) : items.length === 0 ? (
+            <div className="weq-mf-mall-empty">
+              <FEATURE_ICONS.dressup size={20} aria-hidden />
+              <span>{searching ? '没有匹配的装扮' : '没有结果'}</span>
+            </div>
+          ) : (
+            <div className="weq-mf-mall-grid">
+              {items.map((it) => (
+                <CompositionButton
+                  key={it.itemId}
+                  type="button"
+                  className={cn('weq-mf-mall-item', it.itemId === currentId && 'is-current')}
+                  title={it.name}
+                  onClick={() => onPick(it)}
+                >
+                  <span className="weq-mf-mall-thumb">
+                    {it.previewLargeUrl || it.previewUrl ? (
+                      <img
+                        src={dressUrl(it.previewLargeUrl || it.previewUrl)}
+                        alt={it.name}
+                        loading="lazy"
+                      />
+                    ) : (
+                      <span className="weq-mf-mall-noimg">无预览</span>
+                    )}
+                    {it.itemId === currentId ? (
+                      <span className="weq-mf-mall-check">
+                        <Check size={12} strokeWidth={3} />
+                      </span>
+                    ) : null}
+                  </span>
+                  <span className="weq-mf-mall-name">{it.name}</span>
+                  <span className="weq-mf-mall-id">
+                    #<span className="weq-number weq-number-inherit">{it.itemId}</span>
+                  </span>
+                </CompositionButton>
+              ))}
+            </div>
+          )}
+
+          {!searching && !query.isInitialLoading && items.length > 0 ? (
+            <p className="weq-mf-mall-hint">
+              <Trophy size={12} /> 排行榜前 20 名，其他款式可搜索
+            </p>
+          ) : null}
+        </div>
+      </OverlayLayerContext.Provider>
     </div>,
     document.body,
   );

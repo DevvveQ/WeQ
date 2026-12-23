@@ -20,6 +20,7 @@ export const CONTACT_CARD_FIELDS = [
   ['region', '所在地', true],
   ['zodiac', '生肖', false],
   ['bloodType', '血型', false],
+  ['relationshipStatus', '感情状况', false],
   ['school', '学校', false],
   ['occupation', '职业', false],
   ['labels', '标签', false],
@@ -35,11 +36,17 @@ export const CONTACT_CARD_FIELDS = [
   ['energy', 'QQ 能量值', false],
   ['likes', '累计获赞', false],
   ['company', '公司', false],
+  ['companyRegion', '公司所在地', false],
+  ['companyAddress', '公司详细地址', false],
   ['email', '邮箱', false],
   ['description', '个人说明', false],
   ['friendClue', '好友添加信息', false],
   ['botDescription', '机器人简介', true],
   ['botFeatures', '机器人功能', true],
+  ['qzoneName', '空间名称', false],
+  ['qzoneDescription', '空间说明', false],
+  ['senderNameHistory', '历史称呼', false],
+  ['clientHistory', '使用过的客户端', false],
 ] as const;
 export const CONTACT_GROUP_FIELDS = [
   ['groupNickname', '群昵称', true],
@@ -50,7 +57,6 @@ export const CONTACT_GROUP_FIELDS = [
   ['joinedAt', '入群时间', false],
   ['lastSpeakAt', '最后群发言时间', false],
   ['muteUntil', '禁言截止', false],
-  ['senderNameHistory', '历史称呼', false],
 ] as const;
 export type ContactCardField = (typeof CONTACT_CARD_FIELDS)[number][0];
 export const CONTACT_IDENTITY_BODY_FIELDS = [
@@ -88,9 +94,10 @@ export const DEFAULT_CONTACT_CARD: ContactCardSettings = {
       'age',
       'birthday',
       'constellation',
-      'region',
       'zodiac',
       'bloodType',
+      'relationshipStatus',
+      'region',
       'school',
       'occupation',
       'labels',
@@ -110,6 +117,8 @@ export const DEFAULT_CONTACT_CARD: ContactCardSettings = {
       'qid',
       'uid',
       'company',
+      'companyRegion',
+      'companyAddress',
       'email',
       'description',
       'friendClue',
@@ -121,6 +130,10 @@ export const DEFAULT_CONTACT_CARD: ContactCardSettings = {
       'accountIdentity',
       'remark',
       'signature',
+      'qzoneName',
+      'qzoneDescription',
+      'senderNameHistory',
+      'clientHistory',
     ] satisfies ContactCardField[],
     CONTACT_CARD_FIELDS.map(([key]) => key),
   ),
@@ -149,8 +162,19 @@ function groupOrder(value: unknown): ContactGroupField[] {
 }
 function cardOrder(value: unknown): ContactCardField[] {
   const normalized = order(value, DEFAULT_CONTACT_CARD.order);
+  if (!Array.isArray(value) || value.length === 0) return normalized;
+  // 已保存的字段仍按原顺序，新资料行首次出现时靠近相关字段。
+  for (const [key, after] of [
+    ['relationshipStatus', 'bloodType'],
+    ['companyRegion', 'company'],
+    ['companyAddress', 'companyRegion'],
+  ] as const) {
+    if (value.includes(key)) continue;
+    normalized.splice(normalized.indexOf(key), 1);
+    normalized.splice(normalized.indexOf(after) + 1, 0, key);
+  }
   const withIntimacyOrder =
-    Array.isArray(value) && value.includes('intimacy') && !value.includes('intimacyScore')
+    value.includes('intimacy') && !value.includes('intimacyScore')
       ? normalized.flatMap((key) =>
           key === 'intimacy'
             ? (['intimacy', 'intimacyScore'] as const)
@@ -159,12 +183,7 @@ function cardOrder(value: unknown): ContactCardField[] {
               : [key],
         )
       : normalized;
-  if (
-    !Array.isArray(value) ||
-    value.length === 0 ||
-    (value.includes('remark') && value.includes('qqNumber'))
-  )
-    return withIntimacyOrder;
+  if (value.includes('remark') && value.includes('qqNumber')) return withIntimacyOrder;
   // 旧版身份正文使用固定顺序，保留其渲染顺序和其他分区已保存的排序。
   let index = 0;
   return withIntimacyOrder.map((key) =>

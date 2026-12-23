@@ -12,11 +12,13 @@ import type { NtHelperBinding } from '@weq/native';
 import { isDatalineUid } from '@weq/codec';
 import {
   createFlashFileset,
+  GetFilesetChangeRecords,
   GetFilesetDetail,
   SendFlashMsg,
   SendTuwenArk,
   stageFlashFileset,
   uploadFlashMainFiles,
+  type FlashChangeRecord,
   type FlashUploadItem,
   type FlashUploadOptions,
   type FlashUploaderInfo,
@@ -52,6 +54,8 @@ export class FlashTransferService {
     name?: string;
     /** 可选封面：PNG / JPEG 路径。 */
     thumbPath?: string;
+    /** 可选有效期（秒）；缺省沿用 weqbot 默认 14 天，支持 14/90/180 天。 */
+    validitySeconds?: number;
     /** 在发消息前准备本地预览，避免接收回显比发送回执更早。 */
     beforePublish?: (filesetUuid: string) => Promise<void>;
     beforeSend?: (command?: string) => void;
@@ -85,6 +89,7 @@ export class FlashTransferService {
     const pending = await createFlashFileset(nt, pid, params.files, {
       ...(params.name?.trim() ? { name: params.name.trim() } : {}),
       ...(params.thumbPath ? { thumbPath: params.thumbPath } : {}),
+      ...(params.validitySeconds !== undefined ? { validitySeconds: params.validitySeconds } : {}),
       uploader: params.uploader,
     });
 
@@ -210,6 +215,15 @@ export class FlashTransferService {
     return entries.find((entry) => entry.shareUrl !== '')?.shareUrl ?? '';
   }
 
+  /** 拉取文件集的添加 / 删除 / 管理变更记录（含操作人昵称与头像）。 */
+  async getChangeRecords(filesetUuid: string): Promise<FlashChangeRecord[]> {
+    const id = filesetUuid.trim();
+    if (!id) throw new Error('闪传卡片缺少文件集身份。');
+    return GetFilesetChangeRecords.invoke(this.nt, this.resolvePid(), {
+      filesetUuid: id,
+    });
+  }
+
   /**
    * 群反馈：把一组本地文件（正文 + 日志）以闪传形式发到群聊。
    *
@@ -234,6 +248,9 @@ export class FlashTransferService {
       targetId: String(params.groupId),
       ...(params.options.name ? { name: params.options.name } : {}),
       ...(params.options.thumbPath ? { thumbPath: params.options.thumbPath } : {}),
+      ...(params.options.validitySeconds !== undefined
+        ? { validitySeconds: params.options.validitySeconds }
+        : {}),
       uploader: params.options.uploader,
     });
   }

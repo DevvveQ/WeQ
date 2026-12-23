@@ -18,7 +18,8 @@
  * 环境变量：WEQBOT_DAEMON_OUT
  */
 
-import { mkdir, readFile, stat } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
@@ -33,13 +34,16 @@ function option(name) {
 
 export async function buildWeqbotDaemon(
   outfile = resolve(root, 'resources', 'weqbot', 'weqbot-daemon.mjs'),
+  { metafile } = {},
 ) {
   await mkdir(dirname(outfile), { recursive: true });
-  await build({
+  const result = await build({
+    ...(metafile ? { metafile: true } : {}),
     absWorkingDir: vendorRoot,
     entryPoints: [join(vendorRoot, 'packages', 'node', 'src', 'daemon-entry.ts')],
     outfile,
     bundle: true,
+    write: false,
     platform: 'node',
     format: 'esm',
     target: 'node24',
@@ -51,6 +55,21 @@ export async function buildWeqbotDaemon(
       js: "import { createRequire as __weqbotCreateRequire } from 'node:module'; const require = __weqbotCreateRequire(import.meta.url);",
     },
   });
+  const output = result.outputFiles?.[0];
+  if (!output) throw new Error(`未生成 daemon 产物：${outfile}`);
+  // 在产物头部固化确定性摘要，避免运行期再读取被覆盖的磁盘文件。
+  const bundleId = createHash('sha256').update(output.contents).digest('hex');
+  await writeFile(
+    outfile,
+    Buffer.concat([
+      Buffer.from(`globalThis.__WEQBOT_BUNDLE_ID__ = "${bundleId}";\n`),
+      output.contents,
+    ]),
+  );
+  if (metafile && result.metafile) {
+    await mkdir(dirname(metafile), { recursive: true });
+    await writeFile(metafile, JSON.stringify(result.metafile));
+  }
   const { size } = await stat(outfile);
   return { outfile, size };
 }
@@ -79,7 +98,9 @@ export async function assertNoNativeBinary(outfile) {
 
 if (resolve(process.argv[1] ?? '') === fileURLToPath(import.meta.url)) {
   const out = option('--out') ?? process.env.WEQBOT_DAEMON_OUT;
-  const result = await buildWeqbotDaemon(out ? resolve(out) : undefined);
+  const result = await buildWeqbotDaemon(out ? resolve(out) : undefined, {
+    metafile: process.env.WEQBOT_DAEMON_METAFILE || undefined,
+  });
   await assertNoNativeBinary(result.outfile);
   process.stdout.write(
     `[weqbot-daemon] ${(result.size / 1024 / 1024).toFixed(1)} MB → ${result.outfile.replace(`${root}/`, '')}\n`,

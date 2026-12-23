@@ -20,7 +20,7 @@ import {
   type ForwardWindowState,
   type ForwardRecordWire,
 } from '../state/forwardWindow';
-import { OverlayLayerContext, useOverlayLayerScope } from '../lib/overlayStack';
+import { hasActiveModal, OverlayLayerContext, useOverlayLayerScope } from '../lib/overlayStack';
 import { useSurfaceEscape } from '../lib/surfaceEscape';
 import { useSurfaceRemovalFade } from '../hooks/useSurfaceRemovalFade';
 import { visibleViewport } from '../lib/visibleViewport';
@@ -55,7 +55,11 @@ function PendingWindow({ win }: { win: ForwardWindowState }) {
       aria-label={win.title}
       aria-busy="true"
       onPointerDownCapture={(event) => {
-        if (event.currentTarget.contains(event.target as Node)) raise(win.id);
+        if (
+          !hasActiveModal(event.currentTarget.ownerDocument) &&
+          event.currentTarget.contains(event.target as Node)
+        )
+          raise(win.id);
       }}
     >
       <header className="weq-forward-header" style={{ cursor: 'default' }}>
@@ -356,11 +360,15 @@ export function ForwardWindowHost({
 }): ReactElement | null {
   const windows = useForwardStore((s) => s.windows);
   const revision = useForwardStore((s) => s.zTop);
-  const { layer, scope } = useOverlayLayerScope(windows.length > 0, { revision });
+  const layerRef = useRef<HTMLDivElement>(null);
+  const { layer, scope } = useOverlayLayerScope(windows.length > 0, {
+    revision,
+    elementRef: layerRef,
+  });
   useLayoutEffect(() => () => useForwardStore.setState({ windows: [] }), []);
   if (typeof document === 'undefined' || windows.length === 0) return null;
   return createPortal(
-    <div className="weq-forward-layer" style={{ zIndex: layer }} aria-live="polite">
+    <div ref={layerRef} className="weq-forward-layer" style={{ zIndex: layer }} aria-live="polite">
       <OverlayLayerContext.Provider value={scope}>
         <Suspense fallback={windows.map((win) => <PendingWindow key={win.id} win={win} />)}>
           <Content windows={windows} actions={actions} viewer={viewer} />

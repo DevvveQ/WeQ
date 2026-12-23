@@ -1,8 +1,24 @@
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { connect } from 'node:net';
 import type { SyncCredential, RecallPolicy } from './proxy';
 
 export const DEFAULT_QQ_SYNC_PORT = 19081;
 export const QQ_SYNC_CONTROL_VERSION = 7;
+
+export function readQqSyncBuildId(entry: string): string | undefined {
+  let content: Buffer;
+  try {
+    content = readFileSync(entry);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw error;
+  }
+  const match = /const __WEQ_QQ_SYNC_BUILD_ID__ = "([a-f0-9]{64}|[a-f0-9-]{36})";/.exec(
+    content.subarray(0, 256).toString('utf8'),
+  );
+  return match ? match[1] : createHash('sha256').update(content).digest('hex');
+}
 
 export interface SyncProxyConfig {
   socket: string;
@@ -24,6 +40,7 @@ export interface SyncProxyStatus {
   usingFallbackPort?: boolean;
   error?: string;
   protocolVersion?: number;
+  buildId?: string;
   recallError?: string;
   filteredRecalls?: number;
   filteredDatalineEchoes?: number;

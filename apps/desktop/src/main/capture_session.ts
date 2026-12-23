@@ -23,7 +23,7 @@ import {
   resolveDeviceGuid,
 } from '@weq/service';
 import { requireBootstrap, requirePlatform } from './context/app_context';
-import { ensureUidForUin } from './ipc/routers/bootstrap';
+import { ensureUidForUin } from './context/account_identity';
 import {
   toCaptureFrameWire,
   type CaptureBatchWire,

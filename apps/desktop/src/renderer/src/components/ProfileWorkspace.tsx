@@ -3,6 +3,7 @@ import { TabActivity } from './RetainedTabs';
 import { DraftCloseContext, useDraftClose } from '../lib/draftClose';
 import { fadeInSurface } from '../lib/surfaceMotion';
 import { keepElementAnchored } from '../lib/anchorScroll';
+import { stabilizeProfile } from '../lib/profileRows';
 import '../styles/profile-workspace.css';
 
 /**
@@ -96,6 +97,12 @@ export function ProfileWorkspace<K extends string>({
       block: 'start',
     });
   }, [selected, scrollTarget, scrollRequest]);
+  useLayoutEffect(() => {
+    const body = scroll.current;
+    const content = body?.querySelector<HTMLElement>(':scope > [role="region"]:not([hidden])');
+    if ((selected === 'profile' || selected === 'group') && body && content)
+      return stabilizeProfile(body, content);
+  }, [selected]);
   function select(key: K) {
     if (key === selected) return;
     void closing.confirmLeave(() => {

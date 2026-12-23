@@ -1,6 +1,8 @@
 import { createRoot } from 'react-dom/client';
 import { QqFlashTransfer } from '../../src/renderer/src/components/QqFlashTransfer';
 import { FlashTransferViewer } from '../../src/renderer/src/components/FlashTransferViewer';
+import { HoverTooltip } from '../../src/renderer/src/components/HoverTooltip';
+import { useMessageMarquee } from '../../src/renderer/src/hooks/useMessageMarquee';
 import {
   useThemeStore,
   type ThemePreference,
@@ -45,9 +47,35 @@ function CoverFixture() {
   );
 }
 
+function ChatFixture() {
+  const marquee = useMessageMarquee({
+    enabled: true,
+    selectionMode: false,
+    selected: new Set(),
+    onStart: () => {},
+    onChange: () => {},
+  });
+  return (
+    <>
+      <HoverTooltip />
+      <div
+        className="message-scroll"
+        style={{ width: '100vw', height: '100vh' }}
+        {...marquee.handlers}
+      >
+        <div className="message-bubble">
+          <QqFlashTransfer markdownContent="" info={{ fileSetId: 'fixture' }} />
+        </div>
+      </div>
+    </>
+  );
+}
+
 createRoot(document.getElementById('root')!).render(
   location.search === '?covers' ? (
     <CoverFixture />
+  ) : location.search === '?chat' ? (
+    <ChatFixture />
   ) : (
     <>
       <style>{'body{margin:0;min-height:100vh;background:var(--weq-chat-bg)}'}</style>

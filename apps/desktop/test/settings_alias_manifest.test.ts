@@ -90,9 +90,9 @@ it('旧装扮 ID 只定位新气泡项，AI 同名别名按页面隔离', () => 
     resolveSettingsTarget({ section: 'interaction-profile', item: '运行方式' }).settingId,
   ).toBe('profile-engine');
 });
-it('旧独立 TTS 入口定位 API 供应商页内的语音分区，而非只打开页首 LLM', () => {
+it('旧独立 TTS 入口定位 API 服务页内的语音分区，而非只打开页首 LLM', () => {
   expect(resolveSettingsTarget({ section: 'tts' })).toMatchObject({
-    section: 'api-providers',
+    section: 'api-services',
     settingId: 'tts-providers',
   });
 });

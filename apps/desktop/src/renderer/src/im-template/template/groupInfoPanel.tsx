@@ -258,6 +258,7 @@ export function GroupInfoPanel({
   onOpenLuckyWord,
   activeFeature,
   onClose,
+  onSidebarHoverChange,
 }: {
   membersOnly?: boolean;
   memberHeadingId?: string;
@@ -330,11 +331,17 @@ export function GroupInfoPanel({
   onOpenLuckyWord?: () => void;
   activeFeature?: GroupSidebarFeature;
   onClose?: () => void;
+  /** 侧栏悬停时通知外层 .chat-pane 显隐切换把手，避免 :has(> .weq-group-sections:hover)。 */
+  onSidebarHoverChange?: (hovered: boolean) => void;
 }) {
   const active = useTabActive();
   const suspended = hidden || closing;
   const memberPanelRef = useRef<HTMLElement | null>(null);
   const groupId = conversation.id;
+  useEffect(() => {
+    if (layout !== 'sidebar' || !onSidebarHoverChange) return;
+    return () => onSidebarHoverChange(false);
+  }, [layout, onSidebarHoverChange]);
   useEffect(() => {
     const panel = memberPanelRef.current;
     if (!active || suspended || !panel || !onMemberVisibilityChange) return;
@@ -979,6 +986,9 @@ export function GroupInfoPanel({
         layout === 'profile' && 'weq-group-profile-details',
       )}
       aria-label={layout === 'sidebar' ? '群聊侧栏' : '群聊资料'}
+      onPointerEnter={layout === 'sidebar' ? () => onSidebarHoverChange?.(true) : undefined}
+      onPointerLeave={layout === 'sidebar' ? () => onSidebarHoverChange?.(false) : undefined}
+      onPointerCancel={layout === 'sidebar' ? () => onSidebarHoverChange?.(false) : undefined}
       onKeyDown={(event) => {
         if (
           event.key === 'Escape' &&

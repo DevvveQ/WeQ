@@ -72,6 +72,7 @@ export type OnlineStatusInfo = {
   subType: number;
   subTypeName: string;
   subTypeIcon?: string;
+  statusDetail?: string;
   displayStatus: string;
   customStatus?: { faceId: number; text: string; faceType: number };
 };
@@ -434,6 +435,9 @@ export type Message = {
   localSent?: boolean;
   sentFromWeq?: true;
   livePush?: true;
+  deviceSource?: import('../../../../shared/message_device_source').MessageDeviceSourceWire;
+  offlineDeviceCluster?: import('@weq/codec').OfflineClientClusterKind;
+  sendType?: string;
   decoration?: {
     bubbleId: number;
     fontId: number;
@@ -557,7 +561,9 @@ export type MainView =
   | 'qzone'
   | 'mail'
   | 'channel'
-  | 'annual';
+  | 'annual'
+  | 'settings'
+  | 'dressup';
 export type ContactTab = 'friends' | 'groups';
 export type ContactNoticeView = 'friend' | 'group';
 export type SettingsTab = 'general' | 'notifications' | 'account';

@@ -21,7 +21,15 @@ import { collectAlbumMedia } from './account_resource_exports';
 import { favoriteImportPlan, pendingFavoriteImports } from './favorite_import_resume';
 
 const receiptSchema = downloadTaskReceipt.extend({
-  kind: z.enum(['clone', 'favorite-import', 'resource', 'album-upload', 'contacts', 'qzone-share']),
+  kind: z.enum([
+    'clone',
+    'favorite-import',
+    'resource',
+    'album-upload',
+    'contacts',
+    'qzone-share',
+    'person-history',
+  ]),
   name: z.string(),
   display: z
     .object({
@@ -82,7 +90,8 @@ export function recordAccountTask(taskId: string, scope?: BackgroundTaskScope, r
         task.kind !== 'resource' &&
         task.kind !== 'album-upload' &&
         task.kind !== 'contacts' &&
-        task.kind !== 'qzone-share')
+        task.kind !== 'qzone-share' &&
+        task.kind !== 'person-history')
     )
       return;
     const { store, session } = owner;
@@ -162,7 +171,7 @@ export function lastAlbumVideoTask(
   albumId: string,
   retryAlbumVideo?: RetryAlbumVideo,
 ) {
-  restoreRecordedTasks(scope, { retryAlbumVideo });
+  restoreRecordedTasks(scope, { retryAlbumVideo }, 'album-upload');
   return backgroundTasks
     .snapshot()
     .filter(
@@ -196,6 +205,7 @@ function verifiedClone(receipt: Receipt) {
 }
 
 interface RecordedTaskCallbacks {
+  restoreHistory?: (task: BackgroundTask, request: unknown) => void;
   retryClone?: (id: string, scope: BackgroundTaskScope, request: unknown) => Promise<void>;
   retryContacts?: (id: string, scope: BackgroundTaskScope, request: unknown) => void;
   retryShare?: (id: string, scope: BackgroundTaskScope, request: unknown) => void;
@@ -208,6 +218,7 @@ interface RecordedTaskCallbacks {
 export function restoreRecordedTasks(
   scope: BackgroundTaskScope,
   callbacks: RecordedTaskCallbacks = {},
+  only?: 'person-history' | 'album-upload',
 ) {
   const {
     retryClone,
@@ -224,7 +235,14 @@ export function restoreRecordedTasks(
   const ids = restored.get(session) ?? new Set<string>();
   restored.set(session, ids);
   for (const receipt of store.data) {
-    if (!retryClone && receipt.kind !== 'album-upload') continue;
+    if (only && receipt.kind !== only) continue;
+    if (receipt.kind === 'person-history') {
+      if (!callbacks.restoreHistory || ids.has(receipt.id)) continue;
+      ids.add(receipt.id);
+      const { request, messageSource: _source, ...saved } = receipt;
+      callbacks.restoreHistory({ ...saved, scope, actions: [] }, request);
+      continue;
+    }
     if (!retryContacts && receipt.kind === 'contacts') continue;
     if (!retryShare && receipt.kind === 'qzone-share') continue;
     if (ids.has(receipt.id)) continue;

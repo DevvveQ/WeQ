@@ -14,11 +14,23 @@ import { TaskQuickActions, type TaskQuickAction } from './TaskQuickActions';
 
 export function backgroundTaskNavigation(
   task: BackgroundTask,
-  forwardResult?: { opened: () => void; choosing: () => void },
+  result?: { opened?: () => void; dismiss: () => void },
 ): TaskQuickAction | null {
   const binding = task.scope?.configId
     ? { expectedAccountUin: task.scope.uin, expectedAccountConfigId: task.scope.configId }
     : undefined;
+  if (task.personHistory && binding) {
+    const detail = task.personHistory;
+    return {
+      id: 'open-person-history',
+      label: detail.tab === 'names' ? '查看历史称呼' : '查看使用过的客户端',
+      icon: <ExternalLink size={14} />,
+      run: () => {
+        window.dispatchEvent(new CustomEvent('weq:open-person-history', { detail }));
+        result?.dismiss();
+      },
+    };
+  }
   if (task.messageTarget && binding) {
     const target = task.messageTarget;
     return {
@@ -75,13 +87,13 @@ export function backgroundTaskNavigation(
               kind: 'forwarded-conversations',
               targets,
               binding,
-              onOpened: targets.length === 1 ? forwardResult?.opened : undefined,
+              onOpened: targets.length === 1 ? result?.opened : undefined,
             },
             label,
             binding,
           ),
         );
-        if (targets.length > 1) forwardResult?.choosing();
+        if (targets.length > 1) result?.dismiss();
         // 等到目标会话真正打开再确认，选择器本身没有结果回执。
         return false;
       },
@@ -153,7 +165,7 @@ export function backgroundTaskNavigation(
           notificationSource({ kind: 'app', target: { kind: 'contact-overview' } }, '查看群交集'),
         ),
     };
-  if (task.kind === 'update' && !IS_WEB)
+  if (task.kind === 'update')
     return {
       id: 'open-app-update',
       label: '打开版本与更新',

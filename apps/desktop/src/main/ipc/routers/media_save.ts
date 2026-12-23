@@ -1,3 +1,4 @@
+import { networkScope } from '@weq/service/network-scope';
 import { z } from 'zod/v3';
 import { describeExportOutput, exportOutputFileName, getHost } from '@weq/service';
 import { mediaSaveTaskDisplay } from '@weq/service/task-display';
@@ -6,12 +7,14 @@ import { taskMessageSourceInput } from '../../task_message_source';
 import { savedMediaSourceKey } from '../../message_media_local';
 import { mediaTransferTarget } from '../../../shared/transfer_progress';
 import {
+  directSaveSource,
   mediaSaveSourceInput,
   planSource,
   recoverableMedia,
   savePlannedMedia,
   type MediaResumeRequest,
 } from '../../media_save';
+import { hostDataSaver } from '../../data_saver';
 import { procedure, router } from '../trpc';
 import {
   bindExportSaveRequest,
@@ -42,6 +45,30 @@ function resolveMediaTask(input: z.infer<typeof mediaTaskRef>) {
 }
 
 export const mediaSaveRouter = router({
+  direct: procedure
+    .input(exportAccountBindingInput.required().extend({ source: mediaSaveSourceInput }))
+    .mutation(async ({ input }) => {
+      const { services, bootstrap } = getAppContext();
+      if (
+        !services ||
+        !getHost().remoteClient ||
+        !bootstrap?.userConfig.getSettings().preferRemoteCdn
+      )
+        return null;
+      const check = bindExportSaveRequest(input, () => {
+        const ctx = getAppContext();
+        return {
+          uin: ctx.account?.context.uin.toString(),
+          configId: ctx.services?.accountConfig.getRecord()?.configId,
+          services: ctx.services,
+        };
+      });
+      if (await hostDataSaver(networkScope.getStore()?.restricted)) return null;
+      check();
+      const result = await directSaveSource(services, input.source, check);
+      check();
+      return bootstrap.userConfig.getSettings().preferRemoteCdn ? result : null;
+    }),
   save: procedure.input(saveInput).mutation(async ({ input }) => {
     const context = getAppContext(),
       services = context.services;

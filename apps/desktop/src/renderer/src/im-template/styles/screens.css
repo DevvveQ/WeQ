@@ -152,24 +152,29 @@ html[data-theme='dark'] .bot-detail-head strong {
   color: #eef0f3;
 }
 
-html[data-theme='dark'] .rail-nav button:not(.weq-reminder-count):hover,
 html[data-theme='dark'] .rail-nav button:not(.weq-reminder-count).active,
-html[data-theme='dark'] .icon-button:hover,
 html[data-theme='dark'] .icon-button.active,
-html[data-theme='dark'] .sidebar-add:hover,
 html[data-theme='dark'] .sidebar-add.active,
-html[data-theme='dark'] .contact-tools > button:hover,
 html[data-theme='dark'] .contact-tools > button.active,
-html[data-theme='dark'] .message-context-menu button:hover,
-html[data-theme='dark'] .rail-menu-popover button:hover,
-html[data-theme='dark'] .sidebar-add-menu button:hover,
-html[data-theme='dark'] .notice-mini-menu button:hover,
-html[data-theme='dark'] .emoji-grid button:hover,
-html[data-theme='dark'] .kaomoji-grid button:hover,
-html[data-theme='dark'] .emoji-tabs button:hover,
-html[data-theme='dark'] .bot-list-row:hover,
 html[data-theme='dark'] .bot-list-row.active {
   background: #3f4144;
+}
+
+@media (hover: hover) {
+  html[data-theme='dark'] .rail-nav button:not(.weq-reminder-count, .active):hover,
+  html[data-theme='dark'] .icon-button:not(.active):hover,
+  html[data-theme='dark'] .sidebar-add:not(.active):hover,
+  html[data-theme='dark'] .contact-tools > button:not(.active):hover,
+  html[data-theme='dark'] .message-context-menu button:hover,
+  html[data-theme='dark'] .rail-menu-popover button:hover,
+  html[data-theme='dark'] .sidebar-add-menu button:hover,
+  html[data-theme='dark'] .notice-mini-menu button:hover,
+  html[data-theme='dark'] .emoji-grid button:hover,
+  html[data-theme='dark'] .kaomoji-grid button:hover,
+  html[data-theme='dark'] .emoji-tabs button:hover,
+  html[data-theme='dark'] .bot-list-row:not(.active):hover {
+    background: #313437;
+  }
 }
 
 html[data-theme='dark'] .sidebar-add {
@@ -177,15 +182,26 @@ html[data-theme='dark'] .sidebar-add {
   color: #c9cdd4;
 }
 
-html[data-theme='dark'] .sidebar-add:hover,
 html[data-theme='dark'] .sidebar-add.active {
   background: #34373b;
   color: #f2f4f7;
 }
 
-html[data-theme='dark'] .rail-nav button:not(.weq-reminder-count).active,
-html[data-theme='dark'] .rail-footer button:not(.weq-reminder-count):hover {
+@media (hover: hover) {
+  html[data-theme='dark'] .sidebar-add:not(.active):hover {
+    background: #2c2f33;
+    color: #f2f4f7;
+  }
+}
+
+html[data-theme='dark'] .rail-nav button:not(.weq-reminder-count).active {
   color: #26a8ff;
+}
+
+@media (hover: hover) {
+  html[data-theme='dark'] .rail-footer button:not(.weq-reminder-count):hover {
+    color: #26a8ff;
+  }
 }
 
 html[data-theme='dark'] .sidebar,
@@ -369,9 +385,14 @@ html[data-theme='dark'] .mention-menu button {
   color: #eef0f3;
 }
 
-html[data-theme='dark'] .mention-menu button.active,
-html[data-theme='dark'] .mention-menu button:hover {
-  background: #292c31;
+html[data-theme='dark'] .mention-menu button.active {
+  background: #2f3339;
+}
+
+@media (hover: hover) {
+  html[data-theme='dark'] .mention-menu button:not(.active):hover {
+    background: #23262b;
+  }
 }
 
 html[data-theme='dark'] .mention-menu .mention-role-badge.owner {
@@ -491,9 +512,11 @@ html[data-theme='dark'] .composer-tools button {
   color: #aeb1b7;
 }
 
-html[data-theme='dark'] .composer-tools button:hover {
-  background: #202123;
-  color: #eef0f3;
+@media (hover: hover) {
+  html[data-theme='dark'] .composer-tools button:hover {
+    background: #202123;
+    color: #eef0f3;
+  }
 }
 
 html[data-theme='dark'] .composer-tools button.active {
@@ -649,9 +672,14 @@ html[data-theme='dark'] .contact-tools > button {
   color: #e8eaed;
 }
 
-html[data-theme='dark'] .contact-tools > button:hover,
 html[data-theme='dark'] .contact-tools > button.active {
   background: #242526;
+}
+
+@media (hover: hover) {
+  html[data-theme='dark'] .contact-tools > button:not(.active):hover {
+    background: #1e2022;
+  }
 }
 
 html[data-theme='dark'] .contact-tab-switch {
@@ -801,10 +829,15 @@ html[data-theme='dark'] .tools-detail-related > span {
   color: #9ea2aa;
 }
 
-html[data-theme='dark'] .tools-row:hover,
-html[data-theme='dark'] .tools-detail-related button:hover,
 html[data-theme='dark'] .tools-detail-related button.active {
   background: #242526;
+}
+
+@media (hover: hover) {
+  html[data-theme='dark'] .tools-row:hover,
+  html[data-theme='dark'] .tools-detail-related button:not(.active):hover {
+    background: #1f2123;
+  }
 }
 
 html[data-theme='dark'] .tools-row-label,

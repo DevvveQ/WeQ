@@ -1,16 +1,22 @@
 import { describe, expect, it } from 'vitest';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import {
   decode,
   encode,
   FetchStrangerRemarks,
+  FRIEND_MUTUAL_MARK_REQ_BYTES,
+  GetFriendSnsPage,
+  message,
+  MoveFriendCategory,
   SetFriendRemark,
   SetGroupMessagePolicy,
-  GetFriendSnsPage,
-  MoveFriendCategory,
   SetOnlineStatus,
   SyncBusinessInfo,
 } from '@weqbot/protocol';
 import { AccountWriteService, type AccountWriteIdentity } from '../src/account/account_write';
+import { ContactMetricsService } from '../src/account/contact_metrics';
 import { OnlineStatusService, OnlineType, ONLINE_TYPE_NAMES } from '../src/account/online_status';
 
 function fixture(
@@ -333,5 +339,85 @@ describe('账号写操作编排', () => {
       uid: 'u_group_peer',
       remark: null,
     });
+  });
+
+  it('friendMetrics 批量写入密友值与亲密度，空 type=8 不清零已有缓存', async () => {
+    const mutualLayer = message([
+      { name: 'scoreInfo', tag: 2, type: message([{ name: 'score', tag: 1, type: 'uint64' }]) },
+    ]);
+    const intimacyLayer = message([{ name: 'score', tag: 3, type: 'double' }]);
+    const root = await mkdtemp(join(tmpdir(), 'weq-fd4-metrics-'));
+    const cache = new ContactMetricsService(join(root, 'metrics.json'), () => true);
+    try {
+      await cache.project('friend:10002', { intimacyScore: 127 }, 100);
+      await cache.project('friend:10003', { intimacyScore: 55 }, 100);
+      const reqBodies: Buffer[] = [];
+      const service = new AccountWriteService(
+        {
+          sendOidbPacket: async (_pid, command, _sub, body) => {
+            expect(command).toBe(GetFriendSnsPage.command);
+            reqBodies.push(body);
+            return Buffer.from(
+              encode(GetFriendSnsPage.respWithMetricsSchema, {
+                selfUin: 10001n,
+                isEnd: true,
+                friends: [
+                  {
+                    uid: 'u_a',
+                    uin: 10002n,
+                    categoryId: 0,
+                    additional: [
+                      { type: 6, layer: encode(mutualLayer, { scoreInfo: { score: 1811n } }) },
+                      { type: 8, layer: new Uint8Array(0) },
+                    ],
+                  },
+                  {
+                    uid: 'u_b',
+                    uin: 10003n,
+                    categoryId: 0,
+                    additional: [
+                      { type: 6, layer: encode(mutualLayer, { scoreInfo: {} }) },
+                      { type: 8, layer: encode(intimacyLayer, { score: 423 }) },
+                    ],
+                  },
+                ],
+              }),
+            );
+          },
+          sendPacket: async () => Buffer.alloc(0),
+        },
+        {
+          uin: '10001',
+          selfUid: 'u_self',
+          getBuddy: async () => null,
+          listCategories: async () => [],
+        },
+        () => 1,
+        () => {},
+      );
+      service.contactMetrics = cache;
+
+      const summary = await service.friendMetrics();
+      expect(summary).toEqual({ total: 2, intimacyUpdated: 2, intimacyScoreUpdated: 1 });
+      const decodedReq = decode(GetFriendSnsPage.reqWithMetricsSchema, reqBodies[0]!);
+      const profiles = decodedReq.profiles as Array<{ type: number; payload: Uint8Array }>;
+      expect(profiles.map((p) => p.type)).toEqual([1, 4, 6, 8]);
+      expect(Buffer.from(profiles[2]!.payload)).toEqual(Buffer.from(FRIEND_MUTUAL_MARK_REQ_BYTES));
+      expect(profiles[3]!.payload.length).toBe(0);
+
+      // u_a：密友值更新为 1811，空 type=8 保留旧亲密度 127
+      expect(await cache.row('friend:10002')).toMatchObject({
+        intimacy: { value: 1811, state: 'ready' },
+        intimacyScore: { value: 127, state: 'ready' },
+      });
+      // u_b：空 type=6 tag 2 明确写 0，type=8 写 423
+      expect(await cache.row('friend:10003')).toMatchObject({
+        intimacy: { value: 0, state: 'ready' },
+        intimacyScore: { value: 423, state: 'ready' },
+      });
+    } finally {
+      await cache.dispose();
+      await rm(root, { recursive: true, force: true });
+    }
   });
 });

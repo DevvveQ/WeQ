@@ -29,7 +29,7 @@ import { Avatar } from '../../im-template/template/primitives';
 import type { Contact } from '../../im-template/template/types';
 import { displayUserName } from '../../im-template/template/user';
 import { CopyButton } from '../CopyButton';
-import { contactBirth } from '../../lib/contactBirth';
+import { contactBirth, contactBirthdayText } from '../../lib/contactBirth';
 import { albumMediaUrl, collectionImageUrl, dressUrl, qqShowUrl } from '../../lib/resourceUrl';
 import { ShimmerImage } from '../ShimmerImage';
 import {
@@ -77,7 +77,9 @@ import { ContactFieldHistoryButton } from './ContactFieldHistory';
 import { useContactFieldHistoryAvailable } from './ContactFieldHistory.shared';
 import { useGroupMemberUnmute } from '../../hooks/useGroupMemberUnmute';
 import { CalendarNavigationContext } from '../../lib/calendarNavigation';
-import { GroupSenderNameHistory } from './GroupSenderNameHistory';
+import { QzoneNavigationContext } from '../../lib/qzoneNavigation';
+import { useQzoneSpaceProfile } from '../../hooks/useQzoneSpaceProfile';
+import { QzoneInlineText } from '../QzoneEmoji';
 import { useGroupMemberTimeNavigation } from '../../hooks/useGroupMemberTimeNavigation';
 import { previewMemberView } from '../../hooks/useGroupProfile';
 import { SelfProfileSlot } from '../SelfProfileFields';
@@ -89,6 +91,7 @@ import {
   ContactOnlineOccupation,
   ContactOnlineRegion,
   ContactOnlineSchool,
+  ContactSchoolRow,
 } from './ContactOnlineFields';
 import { useTabActive } from '../RetainedTabs.shared';
 export type { ContactCardGroup } from '../../lib/contactCardSections';
@@ -103,6 +106,11 @@ const automaticFields: readonly ContactCardContent[] = [
   'energy',
   'sports',
   'company',
+  'relationshipStatus',
+  'companyRegion',
+  'companyAddress',
+  'qzoneName',
+  'qzoneDescription',
   'description',
   'email',
   'friendClue',
@@ -371,7 +379,8 @@ export function ContactIdentity({
     localOnly,
     fields: omitBody ? [] : undefined,
   });
-  const avatarClass = `weq-profile-avatar${person.clone ? ' weq-clone-profile-avatar' : ''}`;
+  const [hasPendant, setHasPendant] = useState(false);
+  const avatarClass = `weq-profile-avatar${person.clone ? ' weq-clone-profile-avatar' : ''}${hasPendant ? ' has-pendant' : ''}`;
   const personQq =
     !person.clone && ['QQ', 'UIN'].includes(person.identityLabel) ? person.identityValue : '';
   useEffect(() => {
@@ -382,7 +391,7 @@ export function ContactIdentity({
       <Avatar name={title} avatarUrl={person.avatarUrl} seed={person.identityValue} />
       {person.clone ? <VirtualConversationBadge /> : null}
       {pendant && !person.clone && ['QQ', 'UIN'].includes(person.identityLabel) ? (
-        <ContactPendant person={person} />
+        <ContactPendant person={person} onVisibleChange={setHasPendant} />
       ) : null}
     </>
   );
@@ -529,11 +538,22 @@ function IdentityNumber({ label, value }: { label: string; value: string }) {
   );
 }
 
-function ContactPendant({ person }: { person: ProfilePerson }) {
+function ContactPendant({
+  person,
+  onVisibleChange,
+}: {
+  person: ProfilePerson;
+  onVisibleChange: (visible: boolean) => void;
+}) {
   const result = useContactDress(person.identityValue, person.kind !== 'bot');
   const url = result.data?.widgetUrl;
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
-  return url && failedUrl !== url ? (
+  const visible = Boolean(url && failedUrl !== url);
+  useEffect(() => {
+    onVisibleChange(visible);
+    return () => onVisibleChange(false);
+  }, [visible, onVisibleChange]);
+  return visible && url ? (
     <img
       className="weq-contact-pendant"
       src={dressUrl(url)}
@@ -618,9 +638,11 @@ function ContactStats({
 function ExtraField({
   person,
   field,
+  fallbackValue,
 }: {
   person: ProfilePerson;
   field: 'company' | 'description' | 'email' | 'hometown';
+  fallbackValue?: string;
 }) {
   const session = useQQWriteSession(`contact-details:${person.id}`, true);
   const active = useTabActive();
@@ -634,8 +656,14 @@ function ExtraField({
   );
   const data = query.data?.targetUin === person.identityValue ? query.data : null;
   if (field === 'hometown')
-    return <ContactRow label="家乡" value={data?.errors.hometown ?? data?.hometownText} />;
-  if (field === 'company') return <ContactRow label="公司" value={data?.company} />;
+    return (
+      <ContactRow
+        label="家乡"
+        value={data?.hometownText || fallbackValue || data?.errors.hometown}
+      />
+    );
+  if (field === 'company')
+    return <ContactRow label="公司" value={data?.company || fallbackValue} />;
   if (field === 'description')
     return <ContactRow label="个人说明" value={data?.personalDescription} />;
   const email = data?.email ?? undefined;
@@ -930,7 +958,7 @@ export function ContactGroupContent({
     name: displayUserName(person),
     role: cachedMember.role,
     muteUntil: cachedMember.muteUntil,
-    readDetails: visibleOrder.some((key) => key !== 'senderNameHistory' && key !== 'leftGroup'),
+    readDetails: visibleOrder.some((key) => key !== 'leftGroup'),
   });
   const freshMember = action.member ? previewMemberView(action.member) : null;
   const member = freshMember
@@ -972,13 +1000,20 @@ export function ContactGroupContent({
   );
   function memberTimeRow(key: 'joinedAt' | 'lastSpeakAt', label: string, value?: string | null) {
     const time = memberTimeReadout(value);
-    return (
+    const row = (
       <ContactRow
         label={label}
         value={time}
         onActivate={time && navigate ? () => void locate(key) : undefined}
         activateTitle={`定位到${label}`}
       />
+    );
+    if (key !== 'joinedAt' || !time) return row;
+    return (
+      <>
+        {row}
+        <MemberJoinMethod action={action} />
+      </>
     );
   }
   const editable = relationship !== 'nonmember' && !member.leftGroup;
@@ -1003,26 +1038,9 @@ export function ContactGroupContent({
     ),
     leftGroup: member.leftGroup ? <ContactEmptyState>已退出这个群</ContactEmptyState> : null,
     groupLevel: <ContactRow label="群等级" value={groupLevel} />,
-    joinedAt: (
-      <>
-        {memberTimeRow('joinedAt', '入群时间', member.joinedAt)}
-        {member.joinedAt && (
-          <ContactRow
-            label="进群方式"
-            value={
-              action.member?.joinMethod === 'invite'
-                ? '受邀入群'
-                : action.member?.joinMethod === 'approve'
-                  ? '申请获批'
-                  : '未知（暂无入群记录）'
-            }
-          />
-        )}
-      </>
-    ),
+    joinedAt: memberTimeRow('joinedAt', '入群时间', member.joinedAt),
     lastSpeakAt: memberTimeRow('lastSpeakAt', '最后群发言', member.lastSpeakAt),
     muteUntil: <MemberMuteUntil action={action} />,
-    senderNameHistory: <GroupSenderNameHistory person={person} groupCode={context.groupCode} />,
   };
   if (full)
     return (
@@ -1037,17 +1055,37 @@ export function ContactGroupContent({
       fields
       title={context.groupName ? `群内资料 · ${context.groupName}` : '群内资料'}
     >
-      {visibleOrder.map((key) =>
-        key === 'senderNameHistory' ? (
-          <Fragment key={key}>{rows[key]}</Fragment>
-        ) : (
-          <div className="weq-profile-row-slot" key={key}>
-            {rows[key]}
-          </div>
-        ),
-      )}
+      {visibleOrder.map((key) => (
+        <div className="weq-profile-row-slot" key={key}>
+          {rows[key]}
+        </div>
+      ))}
     </ContactSection>
   );
+}
+
+function MemberJoinMethod({
+  action: { member, memberTarget, memberLoading },
+}: {
+  action: ReturnType<typeof useGroupMemberUnmute>;
+}) {
+  const joinTime = member?.memberFlag === 1 ? 0 : (member?.joinTime ?? 0);
+  const input =
+    memberTarget && !member?.joinMethod && joinTime > 1 ? { ...memberTarget, joinTime } : null;
+  const query = useQuery({
+    ...PROFILE_QUERY_OPTIONS,
+    queryKey: ['group-member-join-method', input],
+    queryFn: () => client.account.qqWrite.memberJoinMethod.query(input!),
+    enabled: !!input,
+    refetchOnMount: true,
+  });
+  const method = member?.joinMethod ?? query.data;
+  let value = '未知（暂无入群记录）';
+  if (method === 'invite') value = '受邀入群';
+  else if (method === 'approve') value = '申请获批';
+  else if (memberLoading || query.isInitialLoading) value = '正在查询…';
+  else if (query.error) value = '查询失败';
+  return <ContactRow label="进群方式" value={value} />;
 }
 
 function MemberMuteUntil({ action }: { action: ReturnType<typeof useGroupMemberUnmute> }) {
@@ -1071,8 +1109,10 @@ export function ContactContent({
   fields,
   onSection,
   onNavigate,
+  onNavigateToSpace,
   localOnly = false,
   leading,
+  trailing,
   preview = false,
   technicalDetails = full,
 }: {
@@ -1082,9 +1122,12 @@ export function ContactContent({
   fields?: ContactCardContent[];
   onSection?: (section: ContactWorkspaceTab) => void;
   onNavigate?: () => void;
+  onNavigateToSpace?: (action: () => void) => void;
   localOnly?: boolean;
   /** 名片宿主的补充分区（群内资料）：显示在「个人资料」之前。 */
   leading?: ReactNode;
+  /** 宿主附加分区（如历史记录入口）：留在 `.weq-contact-sections` 内共用分隔线与空态规则。 */
+  trailing?: ReactNode;
   /** 设置页预览：只渲染内容，不提供跳转。 */
   preview?: boolean;
   technicalDetails?: boolean;
@@ -1093,6 +1136,7 @@ export function ContactContent({
     null,
   );
   const navigate = useContext(ContactWorkspaceNavigationContext);
+  const openSpace = useContext(QzoneNavigationContext);
   const relationship = usePersonRelationship(person);
   const self = useSelfProfileFields();
   const enabled = (key: ContactCardContent) =>
@@ -1129,6 +1173,47 @@ export function ContactContent({
       [ext?.country, ext?.province, ext?.city].map((part) => part?.trim()).filter(Boolean),
     ),
   ].join(' · ');
+  const hasBirthday = Boolean(contactBirthdayText(birth) || birth.ranges.length);
+  const bloodType = bloodTypeText(ext?.bloodType);
+  const spaceSession = useQQWriteSession(`contact-space:${person.identityValue}`, true);
+  const needsSpace =
+    (
+      [
+        'qzoneName',
+        'qzoneDescription',
+        'relationshipStatus',
+        'companyRegion',
+        'companyAddress',
+      ] as const
+    ).some(enabled) ||
+    (enabled('bloodType') && !bloodType) ||
+    (enabled('gender') && !genderValue && !self?.fields.gender) ||
+    (enabled('age') && ageValue === null && !self?.fields.age) ||
+    (enabled('birthday') && !hasBirthday && !self?.fields.birthday) ||
+    (enabled('constellation') && !birth.constellation && !self?.fields.constellation) ||
+    (enabled('region') && !region && !self?.fields.region) ||
+    (enabled('occupation') && !occupation && !self?.fields.profession) ||
+    (enabled('company') && !self?.fields.company);
+  const spaceQuery = useQzoneSpaceProfile(
+    spaceSession.binding,
+    person.identityValue,
+    onlineFallback && needsSpace && spaceSession.available,
+  );
+  const space = onlineFallback ? spaceQuery.data : undefined;
+  const spacePersonal = space?.personal;
+  const displayedAge = ageValue ?? spacePersonal?.age;
+  const spaceBloodType = spacePersonal?.bloodType;
+  const spaceName = space?.name.trim();
+  const spaceDescription = space?.description.trim();
+  function goToSpace() {
+    if (!openSpace) return;
+    const action = () => {
+      onNavigate?.();
+      openSpace(person.identityValue, person.nick || person.displayName);
+    };
+    if (onNavigateToSpace) onNavigateToSpace(action);
+    else action();
+  }
   const school = [ext?.school?.trim(), ext?.degree?.trim()].filter(Boolean).join(' · ');
   const relationIds = [
     ...new Set([person.extRelation?.displayId, ...(person.extRelation?.preselectedIds ?? [])]),
@@ -1159,29 +1244,43 @@ export function ContactContent({
     ),
     gender: (
       <SelfProfileSlot field="gender">
-        {<ContactRow label="性别" value={genderValue} />}
+        <ContactRow label="性别" value={genderValue || spacePersonal?.gender} />
       </SelfProfileSlot>
     ),
     age: (
       <SelfProfileSlot field="age">
         <ContactRow
           label="年龄"
-          value={ageValue === null ? null : <NumericText>{`${ageValue} 岁`}</NumericText>}
+          value={displayedAge == null ? null : <NumericText>{`${displayedAge} 岁`}</NumericText>}
         />
       </SelfProfileSlot>
     ),
     birthday: (
       <SelfProfileSlot field="birthday">
-        <ContactBirthdayRow birth={birth} />
+        <ContactBirthdayRow birth={birth} fallback={spacePersonal?.birthday} />
       </SelfProfileSlot>
     ),
     constellation: (
       <SelfProfileSlot field="constellation">
-        <ContactRow label="星座" value={birth.constellation?.name} />
+        <ContactRow
+          label="星座"
+          value={birth.constellation?.name ?? spacePersonal?.constellation}
+        />
       </SelfProfileSlot>
     ),
     zodiac: <ContactRow label="生肖" value={chineseZodiacText(ext?.zodiac)} />,
-    bloodType: <ContactRow label="血型" value={bloodTypeText(ext?.bloodType)} />,
+    bloodType: (
+      <ContactRow
+        label="血型"
+        value={
+          bloodType ??
+          (spaceBloodType && (spaceBloodType === '其他' ? spaceBloodType : `${spaceBloodType} 型`))
+        }
+      />
+    ),
+    relationshipStatus: space?.relationship ? (
+      <ContactRow label="感情状况" value={space.relationship} />
+    ) : null,
     occupation: (
       <SelfProfileSlot field="profession">
         {!onlineFallback || (occupation && !online.forceRefreshed) ? (
@@ -1189,7 +1288,7 @@ export function ContactContent({
         ) : (
           <ContactOnlineOccupation
             uin={person.identityValue}
-            fallbackValue={occupation ?? undefined}
+            fallbackValue={occupation ?? spacePersonal?.occupation}
           />
         )}
       </SelfProfileSlot>
@@ -1200,46 +1299,34 @@ export function ContactContent({
           {!onlineFallback || (region && !online.forceRefreshed) ? (
             <ContactRow label="所在地" value={region} />
           ) : (
-            <ContactOnlineRegion uin={person.identityValue} fallbackValue={region} />
+            <ContactOnlineRegion
+              uin={person.identityValue}
+              fallbackValue={region || spacePersonal?.region}
+            />
           )}
         </SelfProfileSlot>
         <SelfProfileSlot field="hometown">
-          {onlineFallback ? <ExtraField person={person} field="hometown" /> : null}
+          {onlineFallback ? (
+            <ExtraField person={person} field="hometown" fallbackValue={spacePersonal?.hometown} />
+          ) : null}
         </SelfProfileSlot>
       </>
     ),
-    school: (
-      <SelfProfileSlot
-        field="education"
-        valueHasAction
-        renderValue={(value) => (
-          <button
-            type="button"
-            className="weq-profile-data-action"
-            title="查看教育经历"
-            onClick={(event) => open('education', event.currentTarget)}
-          >
-            {value}
-          </button>
-        )}
-      >
-        {!onlineFallback || (ext?.school?.trim() && !online.forceRefreshed) ? (
-          <ContactRow
-            label="学校"
-            value={school}
-            onActivate={(anchor) => open('education', anchor)}
-            activateTitle="查看教育经历"
-          />
-        ) : (
-          <ContactOnlineSchool
-            uin={person.identityValue}
-            cachedDegree={ext?.degree}
-            fallbackValue={school}
-            onOpen={(anchor) => open('education', anchor)}
-          />
-        )}
-      </SelfProfileSlot>
-    ),
+    school:
+      !onlineFallback || (ext?.school?.trim() && !online.forceRefreshed) ? (
+        <ContactSchoolRow
+          uin={person.identityValue}
+          value={school}
+          onOpen={(anchor) => open('education', anchor)}
+        />
+      ) : (
+        <ContactOnlineSchool
+          uin={person.identityValue}
+          cachedDegree={ext?.degree}
+          fallbackValue={school}
+          onOpen={(anchor) => open('education', anchor)}
+        />
+      ),
     labels: personal ? (
       <ProfileDisplayEntry field="personalityLabels" unframed>
         <LabelsRow person={person} preview={preview} />
@@ -1366,8 +1453,32 @@ export function ContactContent({
       personal && relationship === 'friend' ? <FriendClue uid={person.uid || person.id} /> : null,
     company: personal ? (
       <SelfProfileSlot field="company">
-        <ExtraField person={person} field="company" />
+        <ExtraField person={person} field="company" fallbackValue={spacePersonal?.company} />
       </SelfProfileSlot>
+    ) : null,
+    companyRegion: spacePersonal?.companyRegion ? (
+      <ContactRow label="公司所在地" value={spacePersonal.companyRegion} />
+    ) : null,
+    companyAddress: spacePersonal?.companyAddress ? (
+      <ContactRow label="公司详细地址" value={spacePersonal.companyAddress} />
+    ) : null,
+    qzoneName: spaceName ? (
+      <ContactRow
+        label="空间名称"
+        onActivate={openSpace ? goToSpace : undefined}
+        activateTitle="查看空间"
+      >
+        <span className="weq-contact-space-text">
+          <QzoneInlineText content={spaceName} />
+        </span>
+      </ContactRow>
+    ) : null,
+    qzoneDescription: spaceDescription ? (
+      <ContactRow label="空间说明">
+        <span className={`weq-contact-space-text${full ? '' : ' is-summary'}`}>
+          <QzoneInlineText content={spaceDescription} />
+        </span>
+      </ContactRow>
     ) : null,
     description: personal ? (
       <SelfProfileSlot field="personalNote">
@@ -1439,7 +1550,7 @@ export function ContactContent({
   const sectioned = titled.length > 1;
   return (
     <>
-      {titled.length || leading ? (
+      {titled.length || leading || trailing ? (
         <div className="weq-profile-data weq-contact-sections">
           {leading}
           {titled.map((block) =>
@@ -1458,6 +1569,7 @@ export function ContactContent({
           ) : techBlock ? (
             <ContactTechnicalDetails>{techBlock.rows}</ContactTechnicalDetails>
           ) : null}
+          {trailing}
         </div>
       ) : null}
       {!visibleBlocks.length ? (

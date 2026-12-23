@@ -16,10 +16,11 @@ import { openExternalLink } from '../lib/openExternalLink';
 import { openMediaPreview } from './mediaPreviewStore.shared';
 import { useToast } from './Toast.shared';
 import { uploadGuildImages } from '../lib/guildUpload';
+import { AutoPageSentinel } from './AutoPageSentinel';
 import { Modal } from './Dialog';
 import { FaceEmoji } from './FaceEmoji';
 import { GuildRichEditor, type GuildRichEditorHandle } from './GuildRichEditor';
-import { LoadingIndicator, PanelLoading } from './LoadingIndicator';
+import { PanelLoading } from './LoadingIndicator';
 import { QqAvatar } from './QqAvatar';
 import { formatRelativeTime } from '@weq/time';
 import '../styles/guild-comments.css';
@@ -411,24 +412,17 @@ export function GuildCommentsDialog({
                   />
                 ))}
               </ul>
-              {(cursor ?? query.data?.next) && (
-                <div className="weq-guild-comments-more">
-                  <button
-                    type="button"
-                    className="weq-guild-comments-load"
-                    disabled={loadingMore}
-                    onClick={() => void loadMoreComments()}
-                  >
-                    {loadingMore ? (
-                      <LoadingIndicator>正在加载…</LoadingIndicator>
-                    ) : moreFailed ? (
-                      '加载失败 · 重试'
-                    ) : (
-                      '加载更多评论'
-                    )}
-                  </button>
-                </div>
-              )}
+              <AutoPageSentinel
+                hasMore={Boolean(cursor ?? query.data?.next)}
+                loading={loadingMore}
+                error={moreFailed}
+                loadingText="正在加载评论…"
+                retryLabel="加载失败 · 重试"
+                onLoad={() => void loadMoreComments()}
+                onRetry={() => void loadMoreComments()}
+                resetKey={(cursor ?? query.data?.next)?.attchInfo ?? ''}
+                className="weq-guild-comments-more"
+              />
             </>
           )}
         </div>

@@ -12,6 +12,7 @@ import {
 import { changeInput } from './support/form-controls';
 import { usePreviews } from '../src/renderer/src/components/mediaPreviewStore.shared';
 import { useGroupMemberRosterOrder } from '../src/renderer/src/lib/groupMemberRosterOrder';
+import { mockAutoPageObserver } from './helpers/intersection_observer';
 
 const nativeReads = vi.hoisted(() => vi.fn());
 vi.mock('../src/renderer/src/trpc/client', async () => {
@@ -856,7 +857,7 @@ it('会话搜索的消息菜单显示原消息元数据，引用和多选转发�
     const menu = document.querySelector<HTMLElement>('[aria-label="消息操作"]')!;
     expect(menu.textContent).toContain('2026-11-28 00:05:06');
     expect(menu.textContent).toContain('QQ 原生漫游');
-    expect(button('复制消息序号 35')).toBeTruthy();
+    expect(button('复制消息定位信息 35')).toBeTruthy();
     expect(button('显示 Markdown')).toBeTruthy();
     expect(menu.textContent).not.toMatch(/撤回|本地删除|\+1|更多表情/);
     await act(async () => button('引用').click());
@@ -928,7 +929,9 @@ it('会话正则保留原始空格和转义，关闭后恢复普通关键字搜�
 
 it('全局正则拦截无效语法，两类结果独立，可续查和打开原消息', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const io = mockAutoPageObserver();
   const box = document.createElement('div');
+  document.body.append(box);
   const root = createRoot(box);
   const binding = { expectedAccountUin: '10001', expectedAccountConfigId: 'fixture' };
   const open = vi.fn();
@@ -963,7 +966,7 @@ it('全局正则拦截无效语法，两类结果独立，可续查和打开原�
       await vi.advanceTimersByTimeAsync(360);
     });
     expect(box.querySelectorAll('mark')).toHaveLength(2);
-    await act(async () => box.querySelector<HTMLButtonElement>('.weq-set-btn')!.click());
+    await io.triggerAll();
     await act(async () => {
       await vi.advanceTimersByTimeAsync(10);
     });
@@ -977,5 +980,6 @@ it('全局正则拦截无效语法，两类结果独立，可续查和打开原�
     );
   } finally {
     act(() => root.unmount());
+    box.remove();
   }
 });

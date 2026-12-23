@@ -424,6 +424,7 @@ export async function mediaForElement(
 ): Promise<ElementMedia | null> {
   const d = el.data as Record<string, unknown>;
   const fileName = str(d.fileName).trim();
+  const sendTimeMs = sendTimeSec * 1000;
   const out: ElementMedia = { kind: el.type, foundLocally: false };
   if (el.type === 'pic') {
     out.fileName = fileName || undefined;
@@ -444,7 +445,7 @@ export async function mediaForElement(
       }
     }
     if (!fileName) return out.ocrText ? out : null;
-    const hit = await locator.findFile(sendTimeSec, fileName, isEmoji ? 'emoji' : 'pic');
+    const hit = await locator.findFile(sendTimeMs, fileName, isEmoji ? 'emoji' : 'pic');
     out.localPath = hit.source ?? (isEmoji ? hit.thumb : undefined) ?? undefined;
     out.thumbnailPath = hit.thumb ?? undefined;
     out.foundLocally = Boolean(out.localPath || out.thumbnailPath);
@@ -454,9 +455,9 @@ export async function mediaForElement(
     out.fileName = fileName || undefined;
     out.fileSize = num(d.fileSize);
     out.durationSec = num(d.pttDuration);
-    out.transcript = str(d.pttTranscript).trim() || undefined;
+    out.transcript = typeof d.pttTranscript === 'string' ? d.pttTranscript.trim() : undefined;
     if (fileName) {
-      const hit = await locator.findFile(sendTimeSec, fileName, 'ptt');
+      const hit = await locator.findFile(sendTimeMs, fileName, 'ptt');
       out.localPath = hit.source ?? undefined;
       out.foundLocally = Boolean(out.localPath);
     }
@@ -470,7 +471,7 @@ export async function mediaForElement(
     out.height = num(d.videoHeight);
     out.widthHeightLabel = out.width && out.height ? `${out.width}×${out.height}` : undefined;
     if (fileName) {
-      const hit = await locator.findFile(sendTimeSec, fileName, 'video');
+      const hit = await locator.findFile(sendTimeMs, fileName, 'video');
       out.localPath = hit.source ?? undefined;
       out.thumbnailPath = hit.thumb ?? undefined;
       out.foundLocally = Boolean(out.localPath || out.thumbnailPath);
@@ -501,7 +502,7 @@ export async function mediaForElement(
         (await locator.resolveFileThumbnailCache(el).catch(() => null)) ?? undefined;
     }
     if (fileName) {
-      const hit = await locator.findFile(sendTimeSec, fileName, 'file');
+      const hit = await locator.findFile(sendTimeMs, fileName, 'file');
       out.localPath = hit.source ?? undefined;
     }
     out.foundLocally = Boolean(out.localPath || out.thumbnailPath);

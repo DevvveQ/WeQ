@@ -22,6 +22,7 @@ import { useContext, useEffect, useState, type ReactElement } from 'react';
 import { redbagSkinUrl, resourceUrl } from '../lib/resourceUrl';
 import { QqAvatar } from './QqAvatar';
 import { client } from '../trpc/client';
+import { captureOverlayScopeChain } from '../lib/overlayStack';
 import { openRedBagDetail } from './RedBagDetailDialog.shared';
 import { ChatAvatarMenuContext } from '../lib/chatNavigation';
 import { useAppDialog } from '../lib/dialogUtils';
@@ -172,8 +173,9 @@ export function QqWallet({
    * 点红包卡片 → 先看在线注入状态（与发消息按钮同条件），有则开领取明细灯箱。
    * 条件不满足时给一条提示，不让用户对着一个没反应的卡片发呆。
    */
-  const handleOpenDetail = (): void => {
+  const handleOpenDetail = (event: { currentTarget: EventTarget | null }): void => {
     if (!msgId || !conv) return;
+    const parentScopeChain = captureOverlayScopeChain(event.currentTarget);
     void (async () => {
       try {
         const access = await client.account.getGroupAlbumAccessState.query();
@@ -191,6 +193,7 @@ export function QqWallet({
         msgId,
         kind: kind ?? 'c2c',
         conv,
+        parentScopeChain,
         ...(skinIdStr ? { skinId: Number(skinIdStr) } : {}),
         ...(avatarMenuContext ? { avatarMenuContext } : {}),
       });
@@ -212,7 +215,7 @@ export function QqWallet({
           ? (e) => {
               if (e.key === 'Enter' || e.key === ' ') {
                 e.preventDefault();
-                handleOpenDetail();
+                handleOpenDetail(e);
               }
             }
           : undefined

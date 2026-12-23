@@ -7,6 +7,13 @@
  */
 
 export type { Platform, QqSigningMode } from './types';
+export {
+  QqRuntimeModulesMissingError,
+  describeMissingQqRuntimeModule,
+  formatQqRuntimeModuleIssue,
+  isErrnoPathMissing,
+  type QqRuntimeModuleIssue,
+} from './runtime_modules';
 import { candidateQqRoots as darwinQqRoots } from './darwin/paths';
 import { candidateQqRoots as linuxQqRoots } from './linux/paths';
 import { candidateTencentFilesRoots } from './win32/paths';

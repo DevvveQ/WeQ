@@ -20,6 +20,7 @@
 
 import { isGroupTempChatType } from '@weq/codec';
 import { archiveScheduledExportBatch } from '../task_archive';
+import { extractHostVideoCover } from '../video_cover';
 
 async function resolveNonFriendRemarkGroupId(
   session: {
@@ -104,7 +105,6 @@ import { VipBadgeService } from '../vip_badge';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { loadNativeSafe, readNativeBuildInfo, type NativeBuildInfo } from '@weq/native';
-import { resolveImageProviderEndpoint } from '@weq/agentlab';
 import {
   AnnualReportIndexDb,
   GroupNotifyStatus,
@@ -324,6 +324,14 @@ import { mountContactNoticeWatch } from '../contact_notice_watch';
 import { CONTACT_NOTICE_LIMIT } from '../../shared/contact_notices';
 import { InputStatusStore } from '../input_status';
 import { ReactionEventStore } from '../reaction_events';
+import {
+  getClientBuildOverrideStore,
+  MessageDeviceSourceStore,
+  summarizeLiveDevicesForReport,
+} from '../message_device_sources';
+import { nodeHostPlatform } from '../../shared/message_device_source';
+import { currentSendOrigin } from '../send_origin';
+import { getQqClientBuildCatalogCached } from '../qq_client_builds';
 import type { LiveReactionUpdate } from '../qq_sync/live_messages';
 import type { QqLiveBusinessBatch, QqLivePeer } from '../../shared/qq_live_business';
 import { ContactDirectoryRuntime } from './contact_metrics';
@@ -573,7 +581,7 @@ async function recordLiveReaction(
   try {
     recorded = services.reactionEvents.record({
       groupCode: reaction.groupCode,
-      targetSeq: reaction.sequence,
+      targetSeq: String(reaction.sequence),
       emojiCode: reaction.code,
       operatorUid: reaction.operatorUid,
       added: reaction.added,
@@ -800,7 +808,8 @@ function mountDbWatch(session: AccountSession): void {
             if (
               !groupCode ||
               (notice.status !== GroupNotifyStatus.SetAdmin &&
-                notice.status !== GroupNotifyStatus.RevokeAdmin)
+                notice.status !== GroupNotifyStatus.RevokeAdmin &&
+                notice.status !== GroupNotifyStatus.RevokeAdminNotice)
             )
               continue;
             const key = `${groupCode}:${notice.operatedUser?.uid}:${notice.status}:${notice.msgTime}`;
@@ -904,7 +913,16 @@ function mountDbWatch(session: AccountSession): void {
       const c2c = new Set((change.dataline ?? []).map((message) => message.targetUid));
       for (const row of change.c2c) {
         if (isStoredIncomingMessage(row) && row.senderUid && row.senderUid !== session.selfUid) {
-          ctx.services?.inputStatus.observeIncomingMessage(row.targetUid, now);
+          const sendTimeSec = Number(row.sendTime);
+          ctx.services?.inputStatus.observeIncomingMessage(row.targetUid, now, {
+            sendTimeMs:
+              Number.isFinite(sendTimeSec) && sendTimeSec > 0
+                ? sendTimeSec >= 1e12
+                  ? Math.floor(sendTimeSec)
+                  : Math.floor(sendTimeSec * 1000)
+                : undefined,
+            msgRandom: row.msgRandom?.toString(),
+          });
           if (source)
             tryGetHost()?.dismissSystemNotification?.(inputNotificationKey(source, row.targetUid));
         }
@@ -947,6 +965,7 @@ function mountDbWatch(session: AccountSession): void {
         if (!confirmed?.sameText || row.setEmojiList?.length) groups.add(row.targetGroupCode);
       }
       autoOcrController.observeNewMessages(change);
+      ctx.services?.interactionBadges.observeStoredMessages(change);
       dbEventBus.emit('new', change, confirmedNotices);
       notification.publishTargets(change.file, [
         ...[...c2c].map((conv) => ({ kind: 'c2c' as const, conv })),
@@ -1192,7 +1211,7 @@ function warmAnnualReportIndex(ctx: AppContext, session: AccountSession, platfor
 const closingOneBotAccounts = new WeakSet<AccountSession>();
 const closingOneBotDaemons = new Map<string, Promise<void>>();
 
-/** 关账号时先取消数据库观察，再结束 daemon；退出应用仍只断开控制连接。 */
+/** 关账号时先取消数据库观察，再结束 daemon；退出应用时停止非独立模式 daemon，独立上线模式仅断开连接。 */
 async function shutdownAccountOneBot(ctx: AppContext): Promise<void> {
   const session = ctx.account;
   if (!session) return;
@@ -1510,6 +1529,7 @@ export interface AccountServices {
   proxyReactions?: GroupReactionWatch;
   inputStatus: InputStatusStore;
   reactionEvents: ReactionEventStore;
+  deviceSources: MessageDeviceSourceStore;
   interactionBadges: ConversationInteractionBadges;
   accountConfig: AccountConfigService;
   /** Manifest-first, compile-time annual report page service. */
@@ -2190,6 +2210,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       await this.services?.antiRecall.dispose();
       this.services?.inputStatus.dispose();
       this.services?.reactionEvents.dispose();
+      this.services?.deviceSources.dispose();
       this.services?.interactionBadges.dispose();
       await waitForUnreadWrites();
       await this.services?.contactDirectory?.dispose();
@@ -2388,21 +2409,6 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             scope: u.feature ?? 'other',
           }),
       });
-      const resolveImageEndpoint = (providerId: string) => {
-        const provider = userConfig
-          .getSettings()
-          .imageProviders.find((item) => item.id === providerId);
-        if (!provider) throw new Error(`生图服务商不存在：${providerId}`);
-        return {
-          ...resolveImageProviderEndpoint(provider),
-          onUsage: (u: import('@weq/agentlab').AgentLabUsage) =>
-            tokenUsage.record({
-              ...u,
-              ts: u.startedAt ?? Date.now(),
-              scope: u.feature ?? 'other',
-            }),
-        };
-      };
       // 删除记录：哪些消息是 WeQ 删的 + 原始 40011/40012（恢复用），按账号落盘。
       const deletedMsgs = new DeletedMsgStore(
         join(userConfig.cacheDir(join('deleted', exportConfigId)), 'deleted.json'),
@@ -2516,20 +2522,15 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         undefined,
         (conv) => gapHistory.cachedTimeline('c2c', conv, 0, 0, 200, true),
       );
-      const roamingBackfill = await createRoamingBackfill(
-        userConfig,
-        session,
-        accountConfig,
-        exportConfigId,
-        msgs,
-        gapHistory,
-      );
+      const [roamingBackfill] = await Promise.all([
+        createRoamingBackfill(userConfig, session, accountConfig, exportConfigId, msgs, gapHistory),
+        dressInstall.prepareMessageRendering(),
+      ]);
       // 只捕获本账号的服务，不在查询时读取可能已切号的 this.services。
       const contentSearch = new ContentSearchStore(
         join(userConfig.cacheDir(join('content-search', exportConfigId)), 'observed.json'),
       );
       let generatedSources: GeneratedSearchSources | undefined;
-      await dressInstall.prepareMessageRendering();
       const proxyReactions = new GroupReactionWatch(
         (group, seqs) => session.groupMsgs.listReactionStates(group, seqs),
         () => this.account === session,
@@ -2552,6 +2553,10 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         liveEnabled: () =>
           this.account === session && userConfig.getSetting('qqCapabilityMode') === 'complete',
         allowLiveMessage: (row) => !deletedMsgs.isHiddenCached(row),
+        onLiveDeviceSources: (sources) => {
+          if (this.account !== session) return;
+          this.services?.deviceSources.recordBatch(sources);
+        },
         onLiveMessages: (messages) => {
           if (this.account !== session) return;
           const incoming = messages.filter((row) => row.senderUid !== session.selfUid);
@@ -2574,7 +2579,18 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             const { kind, conv, livePeer } = rows[rows.length - 1]!;
             const incomingRows = rows.filter((row) => row.senderUid !== session.selfUid);
             if (kind === 'c2c' && incomingRows.length) {
-              this.services?.inputStatus.observeIncomingMessage(conv, liveMessageAt);
+              for (const row of incomingRows) {
+                const sendTimeSec = Number(row.sendTime);
+                this.services?.inputStatus.observeIncomingMessage(conv, liveMessageAt, {
+                  sendTimeMs:
+                    Number.isFinite(sendTimeSec) && sendTimeSec > 0
+                      ? sendTimeSec >= 1e12
+                        ? Math.floor(sendTimeSec)
+                        : Math.floor(sendTimeSec * 1000)
+                      : undefined,
+                  msgRandom: row.msgRandom,
+                });
+              }
               tryGetHost()?.dismissSystemNotification?.(inputNotificationKey(exportConfigId, conv));
             }
             this.services?.unreadInfo.observeLiveUnread(
@@ -2627,10 +2643,15 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           const at = Date.now();
           for (const { groupCode, directory } of groups)
             dbEventBus.emit('group-info-changed', { at, groupCode, directory });
+          const clientPrefs = userConfig.getSharedPreference('client');
+          const recordBadge =
+            clientPrefs.showTypingBadge === true &&
+            (clientPrefs.showInputStatusEvents === 'unsent' ||
+              clientPrefs.showInputStatusEvents === 'all');
           for (const event of business) {
             if (event.kind !== 'input-status') continue;
             try {
-              this.services?.inputStatus.observe(event, at);
+              this.services?.inputStatus.observe(event, at, recordBadge);
             } catch (error) {
               console.warn('[input-status] 无法处理输入状态', error);
             }
@@ -2664,7 +2685,9 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             : null;
         },
       });
-      setProxyMessageReadSharing(session, () => qqClientSync.isLiveEnabled());
+      // online 与代理模式下均存在多个 nt_msg.db 监听器（桌面、防撤回归档、群关键词、SSE、Bot），
+      // 同一 file.observation 共享正文读取与水位查询可避免重复解密同一批新消息。
+      setProxyMessageReadSharing(session, () => true);
       const unifiedSearch = new UnifiedSearchService(session, {
         searchMessageStates: (kind, conv, rows) => msgs.searchMessageStates(kind, conv, rows),
         searchContent: (category, keyword, limit, offset) =>
@@ -2715,6 +2738,15 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             'accounts',
             exportConfigId,
             'reaction-events.sqlite',
+          ),
+        ),
+        deviceSources: new MessageDeviceSourceStore(
+          join(
+            platform.appDataRoot(),
+            'config',
+            'accounts',
+            exportConfigId,
+            'message-device-sources.sqlite',
           ),
         ),
         interactionBadges: new ConversationInteractionBadges(
@@ -2789,6 +2821,18 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           preferences: userConfig.getSharedPreference('annualReport'),
           workerPath: resolveAnnualReportWorkerPath(),
           resolveDressNames: createDressNameResolver(dressInstall),
+          summarizeLiveDevices: async (startSec, endSec) => {
+            const store = this.services?.deviceSources;
+            if (!store) return null;
+            const appDataRoot = platform.appDataRoot();
+            return summarizeLiveDevicesForReport(
+              store,
+              getQqClientBuildCatalogCached(appDataRoot, false),
+              getClientBuildOverrideStore(appDataRoot).listOverrides(),
+              startSec,
+              endSec,
+            );
+          },
           qzone: createReportQzoneCapability(webQuery, session.context.uin, () => {
             const record = accountConfig.getRecord();
             return fullModeAllowed(this, session) && Boolean(record?.qqOnline && record.qqPid);
@@ -3124,7 +3168,6 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
               ['groupOverrides'],
             ),
             resolveEndpoint: resolveAgentEndpoint,
-            resolveImageEndpoint,
             gapHistory,
             getAiPrivacy: () => userConfig.getSettings().aiPrivacy,
           },
@@ -3238,6 +3281,37 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           async (message) => {
             await gapHistory.retainForBatch([message]);
             if (getAppContext().account !== session) return;
+            try {
+              if (
+                message.localSent &&
+                message.msgSeq &&
+                message.msgSeq !== '0' &&
+                message.conv &&
+                (message.kind === 'group' || message.ntSeqVerified === true)
+              ) {
+                const sendTimeSec = Number(message.sendTime);
+                const hostPlatform = nodeHostPlatform();
+                const sendOrigin = currentSendOrigin();
+                this.services?.deviceSources.recordBatch([
+                  {
+                    kind: message.kind,
+                    conv: message.conv,
+                    msgSeq: message.msgSeq,
+                    msgRandom: message.msgRandom,
+                    isSelf: true,
+                    sentFromWeq: true,
+                    ...(hostPlatform ? { hostPlatform } : {}),
+                    ...(sendOrigin ? { sendOrigin } : {}),
+                    capturedAt:
+                      Number.isFinite(sendTimeSec) && sendTimeSec > 0
+                        ? sendTimeSec * 1000
+                        : Date.now(),
+                  },
+                ]);
+              }
+            } catch {
+              // 来源索引为辅助元数据，写入失败不影响发消息主流程。
+            }
             this.services?.unreadInfo.invalidateSent(message.kind, message.conv);
             this.services?.qqClientSync?.sent(message);
             dbEventBus.emit('roaming', {
@@ -3272,6 +3346,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           (token, name, size, path) =>
             favoriteImportFiles.rememberSentFile(token, name, size, path),
           (entry) => gapHistory.retainSentFile(entry),
+          (input) => extractHostVideoCover(input),
         ),
         interaction: new InteractionService(platform.native.ntHelper, session, resolveOnlinePid),
         groupModeration: new GroupModerationService(
@@ -3356,7 +3431,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       // Persist credentials + metadata, keyed by data directory. Must run
       // before the monitor starts so its patches land on an existing record.
       accountConfig.save(metadata);
-      await accountConfig.refreshDisplayName();
+      void accountConfig.refreshDisplayName();
       const mail = this.services.mail;
       mail.startBackground({
         notifications:
@@ -3556,6 +3631,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       await this.services?.antiRecall.dispose();
       this.services?.inputStatus.dispose();
       this.services?.reactionEvents.dispose();
+      this.services?.deviceSources.dispose();
       this.services?.interactionBadges.dispose();
       await waitForUnreadWrites();
       await this.services?.contactDirectory?.dispose();
@@ -3724,21 +3800,6 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             scope: u.feature ?? 'other',
           }),
       });
-      const resolveImageEndpoint = (providerId: string) => {
-        const provider = userConfig
-          .getSettings()
-          .imageProviders.find((item) => item.id === providerId);
-        if (!provider) throw new Error(`生图服务商不存在：${providerId}`);
-        return {
-          ...resolveImageProviderEndpoint(provider),
-          onUsage: (u: import('@weq/agentlab').AgentLabUsage) =>
-            tokenUsage.record({
-              ...u,
-              ts: u.startedAt ?? Date.now(),
-              scope: u.feature ?? 'other',
-            }),
-        };
-      };
       // 删除记录：与在线会话同一份存储（按 exportConfigId 落盘），静态账号也可删/恢复。
       const deletedMsgs = new DeletedMsgStore(
         join(userConfig.cacheDir(join('deleted', exportConfigId)), 'deleted.json'),
@@ -3820,19 +3881,14 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         undefined,
         (conv) => gapHistory.cachedTimeline('c2c', conv, 0, 0, 200, true),
       );
-      const roamingBackfill = await createRoamingBackfill(
-        userConfig,
-        session,
-        accountConfig,
-        exportConfigId,
-        msgs,
-        gapHistory,
-      );
+      const [roamingBackfill] = await Promise.all([
+        createRoamingBackfill(userConfig, session, accountConfig, exportConfigId, msgs, gapHistory),
+        dressInstall.prepareMessageRendering(),
+      ]);
       const contentSearch = new ContentSearchStore(
         join(userConfig.cacheDir(join('content-search', exportConfigId)), 'observed.json'),
       );
       let generatedSources: GeneratedSearchSources | undefined;
-      await dressInstall.prepareMessageRendering();
       const unifiedSearch = new UnifiedSearchService(session, {
         searchMessageStates: (kind, conv, rows) => msgs.searchMessageStates(kind, conv, rows),
         searchContent: (category, keyword, limit, offset) =>
@@ -3869,6 +3925,15 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             'accounts',
             exportConfigId,
             'reaction-events.sqlite',
+          ),
+        ),
+        deviceSources: new MessageDeviceSourceStore(
+          join(
+            platform.appDataRoot(),
+            'config',
+            'accounts',
+            exportConfigId,
+            'message-device-sources.sqlite',
           ),
         ),
         interactionBadges: new ConversationInteractionBadges(
@@ -3911,6 +3976,18 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           preferences: userConfig.getSharedPreference('annualReport'),
           workerPath: resolveAnnualReportWorkerPath(),
           resolveDressNames: createDressNameResolver(dressInstall),
+          summarizeLiveDevices: async (startSec, endSec) => {
+            const store = this.services?.deviceSources;
+            if (!store) return null;
+            const appDataRoot = platform.appDataRoot();
+            return summarizeLiveDevicesForReport(
+              store,
+              getQqClientBuildCatalogCached(appDataRoot, false),
+              getClientBuildOverrideStore(appDataRoot).listOverrides(),
+              startSec,
+              endSec,
+            );
+          },
           qzone: createReportQzoneCapability(webQuery, session.context.uin, () => {
             const record = accountConfig.getRecord();
             return fullModeAllowed(this, session) && Boolean(record?.qqOnline && record.qqPid);
@@ -4221,7 +4298,6 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
               ['groupOverrides'],
             ),
             resolveEndpoint: resolveAgentEndpoint,
-            resolveImageEndpoint,
             gapHistory,
             getAiPrivacy: () => userConfig.getSettings().aiPrivacy,
           },
@@ -4326,6 +4402,37 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           async (message) => {
             await gapHistory.retainForBatch([message]);
             if (getAppContext().account !== session) return;
+            try {
+              if (
+                message.localSent &&
+                message.msgSeq &&
+                message.msgSeq !== '0' &&
+                message.conv &&
+                (message.kind === 'group' || message.ntSeqVerified === true)
+              ) {
+                const sendTimeSec = Number(message.sendTime);
+                const hostPlatform = nodeHostPlatform();
+                const sendOrigin = currentSendOrigin();
+                this.services?.deviceSources.recordBatch([
+                  {
+                    kind: message.kind,
+                    conv: message.conv,
+                    msgSeq: message.msgSeq,
+                    msgRandom: message.msgRandom,
+                    isSelf: true,
+                    sentFromWeq: true,
+                    ...(hostPlatform ? { hostPlatform } : {}),
+                    ...(sendOrigin ? { sendOrigin } : {}),
+                    capturedAt:
+                      Number.isFinite(sendTimeSec) && sendTimeSec > 0
+                        ? sendTimeSec * 1000
+                        : Date.now(),
+                  },
+                ]);
+              }
+            } catch {
+              // 来源索引为辅助元数据，写入失败不影响发消息主流程。
+            }
             this.services?.unreadInfo.invalidateSent(message.kind, message.conv);
             this.services?.qqClientSync?.sent(message);
             dbEventBus.emit('roaming', {
@@ -4360,6 +4467,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           (token, name, size, path) =>
             favoriteImportFiles.rememberSentFile(token, name, size, path),
           (entry) => gapHistory.retainSentFile(entry),
+          (input) => extractHostVideoCover(input),
         ),
         interaction: new InteractionService(platform.native.ntHelper, session, livePid),
         groupModeration: new GroupModerationService(
@@ -4430,7 +4538,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         ...(selfPreview.displayName ? { displayName: selfPreview.displayName } : {}),
         ...(selfPreview.avatarUrl ? { avatarUrl: selfPreview.avatarUrl } : {}),
       });
-      await accountConfig.refreshDisplayName();
+      void accountConfig.refreshDisplayName();
       const mail = this.services.mail;
       mail.startBackground({
         notifications:
@@ -4582,6 +4690,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       unmountDbWatch();
       this.services?.inputStatus.dispose();
       this.services?.reactionEvents.dispose();
+      this.services?.deviceSources.dispose();
       this.services?.interactionBadges.dispose();
       state.ssePush?.stop();
       state.ssePush = null;

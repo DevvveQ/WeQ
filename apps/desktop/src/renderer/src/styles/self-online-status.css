@@ -105,9 +105,15 @@ html[data-density='compact'] .weq-contact-self-status-row {
 .weq-self-status-custom-toggle > svg {
   flex-shrink: 0;
 }
-.weq-self-status-custom-toggle:is([aria-pressed='true'], :hover:not(:disabled)) {
+.weq-self-status-custom-toggle[aria-pressed='true'] {
   border-color: var(--weq-accent-effective);
-  background: color-mix(in srgb, var(--weq-accent-effective) 8%, var(--weq-bg-surface));
+  background: color-mix(in srgb, var(--weq-accent-effective) 10%, var(--weq-bg-surface));
+}
+@media (hover: hover) {
+  .weq-self-status-custom-toggle:not(:disabled, [aria-pressed='true']):hover {
+    border-color: color-mix(in srgb, var(--weq-accent-effective) 45%, var(--weq-border-subtle));
+    background: color-mix(in srgb, var(--weq-fg-primary) 4%, var(--weq-bg-surface));
+  }
 }
 .weq-self-status-custom-toggle:focus-visible {
   outline: 2px solid var(--weq-accent-effective);
@@ -116,6 +122,11 @@ html[data-density='compact'] .weq-contact-self-status-row {
 .weq-self-status-custom-toggle:disabled {
   opacity: 0.55;
   cursor: default;
+}
+.weq-self-status-shortcut > small {
+  flex-shrink: 0;
+  color: var(--weq-fg-secondary);
+  font-size: 11px;
 }
 .weq-self-status-dialog .weq-qq-write-custom {
   gap: 4px;

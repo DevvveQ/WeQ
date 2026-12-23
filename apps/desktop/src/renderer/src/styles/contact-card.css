@@ -314,7 +314,7 @@ html[data-theme='dark'] .weq-contact-card {
 
 /* 挂件预览与 QQ 装扮页一致：头像直径为挂件图片的 60%，两者同心。
  * 挂件占按钮的 152%，头像也按这个尺寸换算，不能套用主页的特殊缩放。 */
-.weq-contact-identity .weq-profile-avatar:has(.weq-contact-pendant) {
+.weq-contact-identity .weq-profile-avatar.has-pendant {
   display: inline-grid;
   place-items: center;
   overflow: visible;
@@ -323,13 +323,13 @@ html[data-theme='dark'] .weq-contact-card {
   border-radius: 50%;
 }
 
-.weq-contact-identity .weq-profile-avatar:has(.weq-contact-pendant) .avatar {
+.weq-contact-identity .weq-profile-avatar.has-pendant .avatar {
   width: calc(152% * 0.6);
   height: calc(152% * 0.6);
   border-radius: 50%;
 }
 
-.weq-contact-identity .weq-profile-avatar:has(.weq-contact-pendant) .avatar img {
+.weq-contact-identity .weq-profile-avatar.has-pendant .avatar img {
   border-radius: 50%;
 }
 
@@ -340,7 +340,11 @@ html[data-theme='dark'] .weq-contact-card {
 
 .weq-contact-card
   .weq-contact-identity-body:not(:empty)
-  + .weq-contact-sections:has(.weq-profile-data-row, .weq-profile-disclosure) {
+  + .weq-contact-sections:has(
+    .weq-profile-data-row,
+    .weq-profile-disclosure,
+    .weq-profile-entry-row
+  ) {
   margin-top: 10px;
   padding-top: 8px;
   border-top: 1px solid var(--weq-border-subtle);
@@ -351,7 +355,7 @@ html[data-theme='dark'] .weq-contact-card {
 .weq-contact-card .weq-contact-sections
   > .weq-profile-section-block:not(:last-child):not(
     .weq-profile-section-block--fields:not(
-      :has(.weq-profile-row-slot > *, > .weq-profile-disclosure)
+      :has(.weq-profile-row-slot > *, > .weq-profile-disclosure, .weq-profile-entry-row)
     )
   ) {
   padding-bottom: 10px;
@@ -369,7 +373,7 @@ html[data-theme='dark'] .weq-contact-card {
   .weq-contact-sections
   > .weq-profile-section-block:not(
     .weq-profile-section-block--fields:not(
-      :has(.weq-profile-row-slot > *, > .weq-profile-disclosure)
+      :has(.weq-profile-row-slot > *, > .weq-profile-disclosure, .weq-profile-entry-row)
     )
   )
   ~ .weq-profile-section-block {
@@ -386,7 +390,13 @@ html[data-theme='dark'] .weq-contact-card {
 
 .weq-contact-card
   .weq-contact-sections:not(
-    :has(.weq-profile-data-row, .weq-profile-disclosure, .weq-profile-tech, .weq-empty-state)
+    :has(
+      .weq-profile-data-row,
+      .weq-profile-disclosure,
+      .weq-profile-entry-row,
+      .weq-profile-tech,
+      .weq-empty-state
+    )
   ) {
   display: none;
 }
@@ -395,6 +405,7 @@ html[data-theme='dark'] .weq-contact-card {
   .weq-contact-sections:has(
     .weq-profile-data-row,
     .weq-profile-disclosure,
+    .weq-profile-entry-row,
     .weq-profile-tech,
     .weq-empty-state
   )
@@ -943,4 +954,16 @@ html[data-theme='dark'] .weq-profile-dialog.weq-contact-profile-v2 {
     width: 44px;
     height: 44px;
   }
+}
+.weq-contact-space-text.is-summary {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.weq-contact-space-text .weq-qzn-emoji {
+  width: 1.25em;
+  height: 1.25em;
+  vertical-align: text-bottom;
 }

@@ -19,6 +19,7 @@ export function ClientDocumentPreview() {
     <Modal
       onClose={close}
       centered
+      parentScopeChain={item.parentScopeChain}
       width="min(960px, 100%)"
       className="weq-client-document"
       labelledBy="weq-client-document-title"

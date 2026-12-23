@@ -39,18 +39,10 @@ import {
 import { screenWidgetAssetsPath, screenWidgetUrl } from '../lib/resourceUrl';
 import { widenLottie } from '../lib/widenLottie';
 import { useLottiePlayback } from '../hooks/useLottiePlayback';
+import { hasChatBackdrop } from './ChatBackdrop.shared';
 import '../styles/chat-backdrop.css';
 
-export function ChatBackdrop({
-  imageUrl,
-  videoUrl,
-  widgetId,
-  backgroundOpacity,
-  widgetOpacity,
-  onWidgetReady,
-  backgroundFollowsGlobal = true,
-  widgetFollowsGlobal = true,
-}: {
+export function ChatBackdrop(props: {
   /** 底图 url。空串 = 不画底图(但挂件仍可单独生效)。 */
   imageUrl: string;
   /** 动态背景 url(本地 mp4/webm/mov)。与 imageUrl 二选一,空串 = 不是视频背景。 */
@@ -63,7 +55,17 @@ export function ChatBackdrop({
   backgroundFollowsGlobal?: boolean;
   widgetFollowsGlobal?: boolean;
 }): ReactElement | null {
-  if (!imageUrl && !videoUrl && !widgetId) return null;
+  if (!hasChatBackdrop(props)) return null;
+  const {
+    imageUrl,
+    videoUrl,
+    widgetId,
+    backgroundOpacity,
+    widgetOpacity,
+    onWidgetReady,
+    backgroundFollowsGlobal = true,
+    widgetFollowsGlobal = true,
+  } = props;
 
   const style = {
     '--weq-chat-backdrop-opacity': backgroundOpacity,

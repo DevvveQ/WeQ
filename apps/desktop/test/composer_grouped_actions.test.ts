@@ -4,6 +4,7 @@ import { Storage } from 'happy-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ChatPane } from '../src/renderer/src/im-template/template/chatPane';
 import { ConversationActionsMenu } from '../src/renderer/src/components/ConversationActionsMenu';
+import { useToast } from '../src/renderer/src/components/Toast.shared';
 import { createTemplateDemoData } from './support/templateDemoData';
 import {
   attachmentToElement,
@@ -12,29 +13,48 @@ import {
 import { composerTextToElements } from '../src/renderer/src/im-template/template/draftElements';
 
 vi.mock('../src/renderer/src/trpc/client', () => {
-  const proxy = (): unknown =>
-    new Proxy(() => proxy(), {
-      get: (_target, key) =>
-        key === 'useQuery'
-          ? () => ({ data: undefined, isLoading: false })
-          : key === 'useMutation'
-            ? () => ({ mutate: vi.fn() })
-            : key === 'catalog'
-              ? {
-                  useQuery: () => ({
-                    data: {
-                      faces: [
-                        {
-                          key: 'synthetic',
-                          label: '合成表情',
-                          unicode: false,
-                          items: [{ id: '14', desc: '合成微笑', unicode: false, glyph: '' }],
-                        },
-                      ],
-                    },
-                  }),
-                }
-              : proxy(),
+  const proxy = (path: string[] = []): unknown =>
+    new Proxy(() => proxy(path), {
+      get: (_target, key) => {
+        const name = String(key);
+        if (name === 'useQuery') {
+          if (path.join('.') === 'account.sysEmoji.randomFaces')
+            return () => ({
+              data: {
+                items: [
+                  {
+                    faceId: 358,
+                    desc: '/骰子',
+                    packId: 'pack',
+                    stickerId: 'sticker',
+                    stickerType: 1,
+                    innerIds: ['1', '2', '3'],
+                  },
+                ],
+              },
+              isLoading: false,
+            });
+          return () => ({ data: undefined, isLoading: false });
+        }
+        if (name === 'useMutation') return () => ({ mutate: vi.fn() });
+        if (name === 'catalog') {
+          return {
+            useQuery: () => ({
+              data: {
+                faces: [
+                  {
+                    key: 'synthetic',
+                    label: '合成表情',
+                    unicode: false,
+                    items: [{ id: '14', desc: '合成微笑', unicode: false, glyph: '' }],
+                  },
+                ],
+              },
+            }),
+          };
+        }
+        return proxy([...path, name]);
+      },
     });
   return { trpc: proxy(), client: proxy() };
 });
@@ -216,6 +236,33 @@ it.each([false, true])('私聊互动表情保留发送，不再提供窗口抖�
   expect(composerTextToElements(send.mock.calls[0]![0])).toEqual([
     expect.objectContaining({ kind: 'pokeEmoji' }),
   ]);
+});
+
+it('互动表情发送带结果的随机表情后提示随机结果可能无效', async () => {
+  useToast.setState({ toasts: [], leaving: [] });
+  const { host, send } = await mount();
+  clickTitle(host, '表情');
+  clickTitle(host, '互动表情');
+  const panel = host.querySelector('[aria-label="互动表情"]')!;
+  clickTitle(panel, '骰子');
+  const submit = panel.querySelector<HTMLButtonElement>('button[title="发送随机表情"]')!;
+  expect(submit.disabled).toBe(false);
+  await act(async () => submit.click());
+  expect(send).toHaveBeenCalledOnce();
+  expect(composerTextToElements(send.mock.calls[0]![0])).toEqual([
+    expect.objectContaining({
+      kind: 'face',
+      superSticker: expect.objectContaining({ resultId: '1' }),
+    }),
+  ]);
+  expect(useToast.getState().toasts).toEqual([
+    expect.objectContaining({
+      tone: 'warning',
+      title: '随机可能无效',
+      summary: '新版本协议服务器端不再接受指定随机结果',
+    }),
+  ]);
+  useToast.setState({ toasts: [], leaving: [] });
 });
 
 it('群聊语音按钮直接打开录音面板，文字转语音内联并保留 AI 声聊', async () => {

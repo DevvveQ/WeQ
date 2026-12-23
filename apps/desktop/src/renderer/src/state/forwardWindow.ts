@@ -38,6 +38,10 @@ export interface ForwardRecordWire {
     fontSizeRaw?: number;
     cachedBubble?: MessageBubbleSkin;
   };
+  msgSubType?: number;
+  sendType?: string;
+  offlineDeviceCluster?: import('@weq/codec').OfflineClientClusterKind;
+  offlineDeviceHint?: import('@weq/codec').OfflineClientClusterHint;
 }
 
 export interface ForwardWindowState {

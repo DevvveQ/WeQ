@@ -7,7 +7,7 @@ import {
   interactionBannerPrefix,
 } from '../../../shared/conversation_interaction';
 import { useToast } from '../components/Toast.shared';
-import { dismissNotificationSystem } from '../lib/notificationPolicy';
+import { dismissNotificationSystems } from '../lib/notificationPolicy';
 import { toMessageWire } from '../views/workspace/messageProjection';
 import type { MessageWire } from '../views/workspace/types';
 
@@ -40,11 +40,9 @@ export function useConversationInteractionBadges(
         onData: (next) => {
           if (!active) return;
           seen = new Set(next.seen);
-          for (const id of next.seen) {
-            if (dismissedSeen.has(id)) continue;
-            dismissedSeen.add(id);
-            dismissNotificationSystem(prefix + id);
-          }
+          const fresh = next.seen.filter((id) => !dismissedSeen.has(id));
+          for (const id of fresh) dismissedSeen.add(id);
+          if (fresh.length) dismissNotificationSystems(fresh.map((id) => prefix + id));
           if (dismissedSeen.size > 1024) dismissedSeen = new Set(next.seen);
           closeReadBanners(useToast.getState());
           setSnapshot({ scope, ...next });

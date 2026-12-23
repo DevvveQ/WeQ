@@ -31,7 +31,7 @@ import {
 import { procedure, router } from '../trpc';
 import { boundClientState } from './client_state';
 
-/** 逐条消息装扮（列 40801）。0 = 未设置。raw 字段是字体两槽位的原始 wire 值。 */
+/** 逐条消息装扮（列 40801）。0 = 未设置。raw 字段是铭牌与字体的原始 wire 值。 */
 const decoration = z
   .object({
     bubbleId: z.number().int().nonnegative(),

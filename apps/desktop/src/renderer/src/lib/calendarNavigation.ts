@@ -30,3 +30,7 @@ export interface PersonCalendarOpening {
 export const PersonCalendarNavigationContext = createContext<
   ((target: PersonCalendarOpening) => void) | null
 >(null);
+
+export const CalendarPreviewContextProvider = createContext<
+  import('../components/CalendarDayPreview.shared').CalendarPreviewContext | null
+>(null);

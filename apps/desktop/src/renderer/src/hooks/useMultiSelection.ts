@@ -116,6 +116,7 @@ export function useMultiSelection<K extends string | number>({
     choice.focus({ preventScroll: true });
   }, [document]);
   const pointer = useRef<string | null>(null);
+  const lastPointerType = useRef('');
   const refocusAfterUpdate = useRef(false);
   useEffect(() => {
     if (!refocusAfterUpdate.current) return;
@@ -153,7 +154,7 @@ export function useMultiSelection<K extends string | number>({
       selectionValues: new Map([...values.values()].map((id) => [String(id), id])),
     };
   }, [ids, getSelectionId]);
-  const update = (next: Set<string>) => {
+  const update = (next: Set<string>, refocus = true) => {
     const mapped = new Set<K>();
     const previousValues = new Map([...current.current].map((id) => [String(id), id]));
     for (const key of next) {
@@ -161,10 +162,10 @@ export function useMultiSelection<K extends string | number>({
       if (value !== undefined) mapped.add(value);
     }
     current.current = mapped;
-    refocusAfterUpdate.current = true;
+    refocusAfterUpdate.current = refocus;
     onChange(mapped);
   };
-  const toggle = (id: K, modifiers: SelectionModifiers = {}) => {
+  const toggle = (id: K, modifiers: SelectionModifiers = {}, refocus = true) => {
     if (locked) return;
     const key = String(id);
     if (!values.has(key)) return;
@@ -178,6 +179,7 @@ export function useMultiSelection<K extends string | number>({
         anchor.current,
         modifiers,
       ),
+      refocus,
     );
     if (!modifiers.shiftKey || !anchor.current || !values.has(anchor.current)) anchor.current = key;
   };
@@ -206,6 +208,7 @@ export function useMultiSelection<K extends string | number>({
         tabIndex: disabled || locked ? -1 : 0,
         'aria-disabled': disabled || locked || undefined,
         onPointerDownCapture: (event: PointerEvent<HTMLElement>) => {
+          lastPointerType.current = event.pointerType;
           pointer.current = null;
           if (
             disabled ||
@@ -217,11 +220,14 @@ export function useMultiSelection<K extends string | number>({
             return;
           event.preventDefault();
           event.stopPropagation();
+          const fromTouch = event.pointerType === 'touch';
           pointer.current = String(id);
-          latest.current.toggle(id, event);
-          event.currentTarget.focus();
+          latest.current.toggle(id, event, !fromTouch);
+          if (!fromTouch) event.currentTarget.focus();
         },
         onClickCapture: (event: MouseEvent<HTMLElement>) => {
+          const fromTouch = event.detail > 0 && lastPointerType.current === 'touch';
+          lastPointerType.current = '';
           if (
             disabled ||
             latest.current.locked ||
@@ -245,9 +251,10 @@ export function useMultiSelection<K extends string | number>({
           )
             event.preventDefault();
           event.stopPropagation();
-          if (!handledPointer) latest.current.toggle(id, event);
+          if (!handledPointer) latest.current.toggle(id, event, !fromTouch);
           pointer.current = null;
-          event.currentTarget.focus();
+          // 触屏轻点不再强行把焦点拉到按钮上；鼠标与键盘仍保持焦点以衔接 Shift/Space 导航。
+          if (!fromTouch) event.currentTarget.focus();
         },
         onContextMenuCapture: (event: MouseEvent<HTMLElement>) => {
           if (event.ctrlKey) event.preventDefault();
@@ -313,7 +320,10 @@ export function useMultiSelection<K extends string | number>({
   }, [enabled, locked, document, ElementClass]);
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (locked) return;
-    if (!['Control', 'Meta', 'Shift', 'Alt'].includes(event.key)) setInputMode('keyboard');
+    if (!['Control', 'Meta', 'Shift', 'Alt'].includes(event.key)) {
+      lastPointerType.current = '';
+      setInputMode('keyboard');
+    }
     if (
       event.altKey ||
       !(event.target instanceof ElementClass) ||
@@ -372,7 +382,8 @@ export function useMultiSelection<K extends string | number>({
       onFocusCapture: () => {
         keyboardOwner = root.current;
       },
-      onPointerDownCapture: () => {
+      onPointerDownCapture: (event: PointerEvent<HTMLElement>) => {
+        lastPointerType.current = event.pointerType;
         keyboardOwner = root.current;
         setInputMode('pointer');
       },

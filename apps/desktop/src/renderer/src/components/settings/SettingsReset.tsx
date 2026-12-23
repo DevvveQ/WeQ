@@ -257,7 +257,10 @@ export function SettingsResetProvider({ page, children }: { page: string; childr
           utils.bootstrap.getAgentLabDefaultModel.invalidate(),
           utils.bootstrap.getDefaultVisionModel.invalidate(),
           utils.bootstrap.getDefaultEmbeddingModel.invalidate(),
+          utils.bootstrap.getDefaultImageModel.invalidate(),
         );
+      if (cards.has('vision-analysis'))
+        refresh.push(utils.bootstrap.getDefaultVisionReasoningEffort.invalidate());
       if (cards.has('typing')) refresh.push(utils.bootstrap.getTypingStatusSettings.invalidate());
       if (cards.has('intent-basic'))
         refresh.push(

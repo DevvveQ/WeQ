@@ -9,11 +9,12 @@ import {
   loadConfig,
   prepareDependencies,
   prepareBot,
+  prepareWeqbotDaemon,
   prepareElectron,
   prepareNetwork,
   ProcessLockBusy,
 } from './dev-prepare.mjs';
-import { assertNativeUnused, nativePlatform, prepareNative } from './dev-native.mjs';
+import { nativePlatform, prepareNative } from './dev-native.mjs';
 import { runCommand, startupLog } from './dev-process.mjs';
 import { openRunningDevelopmentWindow } from './dev-window.mjs';
 
@@ -67,7 +68,7 @@ export async function startDevelopment({
   native = prepareNative,
   network = prepareNetwork,
   bot = prepareBot,
-  unused = assertNativeUnused,
+  weqbotDaemon = prepareWeqbotDaemon,
   launch = async (args, environment, executable) => {
     const { launchDevElectron } = await import('./prepare-dev-electron.mjs');
     return launchDevElectron(['--', ...args], environment, executable);
@@ -88,19 +89,18 @@ export async function startDevelopment({
   delete childEnv.WEQ_DEV_RESTART;
   delete childEnv.WEQ_DEV_STARTUP_WARNING;
   delete childEnv.WEQ_DEV_DATA_ROOT;
-  childEnv.WEQ_DEV_STARTED_AT = String(Date.now());
+  delete childEnv.WEQ_DEV_STARTED_AT;
   delete childEnv.ELECTRON_RUN_AS_NODE;
   delete childEnv.ELECTRON_OVERRIDE_DIST_PATH;
   const options = { env: childEnv, log, run };
   const started = performance.now();
-  // 在依赖安装与任何替换前检查当前仓库，避免维护仍在使用的开发环境。
-  await unused(repo, options);
   await dependencies(repo, options);
   const executable = await electron(repo, options);
   const nativeResult = await native(repo, config.native, options);
   if (nativeResult?.fallback) childEnv.WEQ_DEV_STARTUP_WARNING = '1';
   const helper = await network(repo, options);
   await bot(repo, options);
+  await weqbotDaemon(repo, options);
   childEnv.WEQ_NATIVE_DIR = join(repo, 'native');
   childEnv.NT_HELPER_DRESS_DIR = join(repo, 'resources/dress');
   childEnv.WEQ_REMOTE_HELPER = helper;
@@ -136,6 +136,7 @@ export async function startDevelopment({
       childEnv.WEQ_DEV_DATA_ROOT = freshRoot;
       log(`全新启动使用临时数据目录 ${freshRoot}`);
     }
+    childEnv.WEQ_DEV_STARTED_AT = String(Date.now());
     status = await launch(launchArgs, childEnv, executable);
   } finally {
     if (freshRoot)

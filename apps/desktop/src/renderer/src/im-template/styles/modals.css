@@ -118,9 +118,14 @@
   color: var(--weq-accent-effective, #0099f7);
 }
 
-.bot-list-row:hover,
 .bot-list-row.active {
-  background: color-mix(in srgb, var(--weq-accent-effective) 8%, transparent);
+  background: color-mix(in srgb, var(--weq-accent-effective) 10%, transparent);
+}
+
+@media (hover: hover) {
+  .bot-list-row:not(.active):hover {
+    background: color-mix(in srgb, var(--weq-fg-primary) 5%, transparent);
+  }
 }
 
 .bot-list-row .avatar {

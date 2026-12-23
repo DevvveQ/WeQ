@@ -50,12 +50,12 @@ it('普通 Web 的只读页隐藏恢复入口，含可恢复字段的页面仍�
   });
   const render = (page: string) =>
     act(() => root.render(h(SettingsResetProvider, { page }, h(SettingsResetButton))));
-  for (const page of ['remote', 'version']) {
+  render('remote');
+  expect(host.querySelector('button')).toBeNull();
+  for (const page of ['version', 'startup']) {
     render(page);
-    expect(host.querySelector('button')).toBeNull();
+    expect(host.querySelector('button')).not.toBeNull();
   }
-  render('startup');
-  expect(host.querySelector('button')).not.toBeNull();
 });
 
 it('恢复预览明确电脑与账号范围，省略全局标签', async () => {

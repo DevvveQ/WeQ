@@ -1,0 +1,735 @@
+/*
+ * NineBirdProtect Ultimate — Two-module ambient interaction showcase
+ * with smooth rotating rainbow RGB aurora border for Settings → Version → 内置组件.
+ * Uses a dedicated outer border ring + opaque inner content layer so the conic gradient
+ * NEVER bleeds through the middle of the card.
+ */
+
+@property --nbp-angle {
+  syntax: '<angle>';
+  initial-value: 0deg;
+  inherits: false;
+}
+
+@keyframes nbp-rotate {
+  to {
+    --nbp-angle: 360deg;
+  }
+}
+
+@keyframes nbp-rainbow-flow {
+  0% {
+    background-position: 0% 50%;
+  }
+  100% {
+    background-position: 200% 50%;
+  }
+}
+
+@keyframes nbp-pulse-soft {
+  0%,
+  100% {
+    opacity: 0.78;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.07);
+  }
+}
+
+@keyframes nbp-mist-drift {
+  0%,
+  100% {
+    transform: translate(-4%, -3%) scale(1);
+    opacity: 0.56;
+  }
+  50% {
+    transform: translate(5%, 4%) scale(1.1);
+    opacity: 0.85;
+  }
+}
+
+@keyframes nbp-packet-right {
+  0% {
+    left: -26px;
+    opacity: 0;
+  }
+  14% {
+    opacity: 1;
+  }
+  84% {
+    opacity: 1;
+  }
+  100% {
+    left: calc(100% + 6px);
+    opacity: 0;
+  }
+}
+
+@keyframes nbp-packet-left {
+  0% {
+    left: calc(100% + 6px);
+    opacity: 0;
+  }
+  14% {
+    opacity: 1;
+  }
+  84% {
+    opacity: 1;
+  }
+  100% {
+    left: -26px;
+    opacity: 0;
+  }
+}
+
+@keyframes nbp-orb-sync {
+  0%,
+  100% {
+    box-shadow:
+      0 0 0 0 rgba(99, 102, 241, 0.28),
+      0 2px 10px -2px rgba(99, 102, 241, 0.36);
+    transform: scale(1);
+  }
+  50% {
+    box-shadow:
+      0 0 0 6px rgba(56, 189, 248, 0),
+      0 2px 16px -1px rgba(44, 214, 170, 0.48);
+    transform: scale(1.06);
+  }
+}
+
+@keyframes nbp-host-ping {
+  0%,
+  100% {
+    border-color: rgba(59, 130, 246, 0.22);
+  }
+  50% {
+    border-color: rgba(59, 130, 246, 0.46);
+  }
+}
+
+/* Outer stage */
+.weq-nbp-duo {
+  --nbp-card-bg: #ffffff;
+  --nbp-host-bg: #f8fbff;
+  --nbp-core: #f8faff;
+  --nbp-track: rgba(148, 163, 184, 0.26);
+  --nbp-label-muted: #64748b;
+  --nbp-text-glow: linear-gradient(
+    90deg,
+    #e11d48 0%,
+    #ea580c 18%,
+    #0d9488 38%,
+    #2563eb 58%,
+    #7c3aed 78%,
+    #e11d48 100%
+  );
+  --nbp-border-grad: conic-gradient(
+    from var(--nbp-angle),
+    #ff4d7e 0deg,
+    #ffb347 65deg,
+    #fde047 115deg,
+    #2cd6aa 175deg,
+    #38bdf8 230deg,
+    #6366f1 280deg,
+    #c084fc 325deg,
+    #ff4d7e 360deg
+  );
+
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 124px minmax(0, 1.24fr);
+  align-items: center;
+  gap: 0;
+  padding: 10px 6px 8px;
+  border-radius: 16px;
+  overflow: visible;
+}
+
+.weq-nbp-duo-expired {
+  --nbp-border-grad: conic-gradient(
+    from var(--nbp-angle),
+    #ef4444 0deg,
+    #f59e0b 120deg,
+    #dc2626 240deg,
+    #ef4444 360deg
+  );
+  --nbp-text-glow: linear-gradient(90deg, #b91c1c, #d97706, #dc2626, #b91c1c);
+}
+
+/* Left module: nt_helper.node */
+.weq-nbp-mod-host {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  min-height: 82px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--nbp-host-bg);
+  border: 1px solid rgba(59, 130, 246, 0.24);
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.8) inset,
+    0 6px 18px -12px rgba(37, 99, 235, 0.22);
+  animation: nbp-host-ping 3.4s ease-in-out infinite;
+}
+
+.weq-nbp-host-icon {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  background: linear-gradient(135deg, rgba(59, 130, 246, 0.14), rgba(14, 165, 233, 0.1));
+  border: 1px solid rgba(59, 130, 246, 0.22);
+  color: #2563eb;
+}
+
+/* Right module: seamless rainbow RGB outer ring + opaque inner content */
+.weq-nbp-mod-guard {
+  position: relative;
+  z-index: 2;
+  min-width: 0;
+  min-height: 82px;
+  padding: 2px;
+  border-radius: 16px;
+  background: var(--nbp-border-grad);
+  animation: nbp-rotate 4.5s linear infinite;
+  box-shadow:
+    0 8px 24px -10px rgba(99, 102, 241, 0.34),
+    0 4px 16px -8px rgba(44, 214, 170, 0.26);
+}
+
+/* Soft outer ambient rainbow halo */
+.weq-nbp-rainbow-halo {
+  position: absolute;
+  inset: -3px;
+  border-radius: 18px;
+  background: var(--nbp-border-grad);
+  filter: blur(11px);
+  opacity: 0.42;
+  animation: nbp-rotate 4.5s linear infinite;
+  pointer-events: none;
+  z-index: -1;
+}
+
+/* Opaque inner surface prevents any conic-gradient seam bleeding through the card */
+.weq-nbp-guard-content {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  min-height: 78px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--nbp-card-bg);
+  overflow: hidden;
+}
+
+/* Subtle aurora mist inside the opaque card */
+.weq-nbp-mist {
+  position: absolute;
+  inset: -25%;
+  pointer-events: none;
+  z-index: 0;
+  filter: blur(16px);
+  background:
+    radial-gradient(circle at 14% 28%, rgba(255, 77, 126, 0.14), transparent 44%),
+    radial-gradient(circle at 52% 85%, rgba(44, 214, 170, 0.14), transparent 45%),
+    radial-gradient(circle at 86% 32%, rgba(99, 102, 241, 0.15), transparent 44%);
+  animation: nbp-mist-drift 6.8s ease-in-out infinite;
+}
+
+/* Glowing rainbow squircle icon housing */
+.weq-nbp-icon-wrap {
+  position: relative;
+  flex: none;
+  width: 42px;
+  height: 42px;
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+  z-index: 2;
+}
+
+.weq-nbp-icon-glow {
+  position: absolute;
+  inset: -3px;
+  border-radius: 15px;
+  background: var(--nbp-border-grad);
+  filter: blur(8px);
+  opacity: 0.5;
+  animation: nbp-rotate 3.8s linear infinite;
+  pointer-events: none;
+}
+
+.weq-nbp-icon-ring {
+  position: relative;
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  padding: 1.5px;
+  background: var(--nbp-border-grad);
+  animation: nbp-rotate 3.8s linear infinite;
+  display: grid;
+}
+
+.weq-nbp-icon-core {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  border-radius: 10.5px;
+  background: var(--nbp-core);
+  color: #4f46e5;
+}
+
+.weq-nbp-duo-expired .weq-nbp-icon-core {
+  color: #dc2626;
+}
+
+.weq-nbp-lock-dot {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  width: 17px;
+  height: 17px;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  background: linear-gradient(135deg, #2563eb, #7c3aed 55%, #ec4899);
+  color: #fff;
+  border: 2px solid var(--nbp-card-bg);
+  box-shadow: 0 2px 6px rgba(124, 58, 237, 0.38);
+  z-index: 3;
+}
+
+.weq-nbp-duo-expired .weq-nbp-lock-dot {
+  background: linear-gradient(135deg, #dc2626, #f59e0b);
+}
+
+/* Text stacks */
+.weq-nbp-info {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+}
+
+.weq-nbp-mod-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: #102d49;
+  line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.weq-nbp-guard-title {
+  font-size: 13.5px;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+  line-height: 1.25;
+  background: var(--nbp-text-glow);
+  background-size: 200% auto;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: nbp-rainbow-flow 3.4s linear infinite;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.weq-nbp-guard-sub {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #475569;
+  overflow-wrap: anywhere;
+}
+
+.weq-nbp-guard-sub-lock {
+  flex: none;
+  color: #6366f1;
+  animation: nbp-pulse-soft 2.6s ease-in-out infinite;
+}
+
+.weq-nbp-duo-expired .weq-nbp-guard-sub-lock {
+  color: #dc2626;
+}
+
+.weq-nbp-meta-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+/* Status chip */
+.weq-nbp-mode-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  color: #0f766e;
+  background: rgba(20, 184, 166, 0.12);
+  border: 1px solid rgba(20, 184, 166, 0.28);
+  overflow-wrap: anywhere;
+}
+
+.weq-nbp-mode-tag::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: currentColor;
+  box-shadow: 0 0 6px currentColor;
+}
+
+.weq-nbp-mode-tag-dev {
+  color: #4f46e5;
+  background: rgba(99, 102, 241, 0.11);
+  border-color: rgba(99, 102, 241, 0.26);
+}
+
+.weq-nbp-mode-tag-warn {
+  color: #b91c1c;
+  background: rgba(239, 68, 68, 0.12);
+  border-color: rgba(239, 68, 68, 0.3);
+}
+
+@keyframes nbp-molecule-out {
+  0% {
+    left: -18px;
+    opacity: 0;
+    transform: translateY(-50%) scale(0.76) rotate(-6deg);
+  }
+  16% {
+    opacity: 1;
+    transform: translateY(-50%) scale(1) rotate(0deg);
+  }
+  50% {
+    opacity: 0.96;
+    transform: translateY(-54%) scale(1.04) rotate(2deg);
+  }
+  84% {
+    opacity: 1;
+    transform: translateY(-50%) scale(1) rotate(0deg);
+  }
+  100% {
+    left: calc(100% - 14px);
+    opacity: 0;
+    transform: translateY(-50%) scale(0.76) rotate(6deg);
+  }
+}
+
+@keyframes nbp-molecule-in {
+  0% {
+    left: calc(100% - 14px);
+    opacity: 0;
+    transform: translateY(-50%) scale(0.76) rotate(6deg);
+  }
+  16% {
+    opacity: 1;
+    transform: translateY(-50%) scale(1) rotate(0deg);
+  }
+  50% {
+    opacity: 0.96;
+    transform: translateY(-46%) scale(1.04) rotate(-2deg);
+  }
+  84% {
+    opacity: 1;
+    transform: translateY(-50%) scale(1) rotate(0deg);
+  }
+  100% {
+    left: -18px;
+    opacity: 0;
+    transform: translateY(-50%) scale(0.76) rotate(-6deg);
+  }
+}
+
+/* Center rainbow bridge */
+.weq-nbp-bridge {
+  position: relative;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  height: 92px;
+  user-select: none;
+  pointer-events: none;
+}
+
+.weq-nbp-molecule {
+  position: absolute;
+  left: 0;
+  width: 26px;
+  height: 23px;
+  display: grid;
+  place-items: center;
+  color: #1e293b;
+  z-index: 4;
+}
+
+.weq-nbp-molecule-out {
+  top: 26%;
+  filter: drop-shadow(0 0 5px rgba(56, 189, 248, 0.52))
+    drop-shadow(0 0 9px rgba(99, 102, 241, 0.36));
+  animation: nbp-molecule-out 3.6s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+
+.weq-nbp-molecule-in {
+  top: 66%;
+  filter: drop-shadow(0 0 5px rgba(44, 214, 170, 0.52))
+    drop-shadow(0 0 9px rgba(192, 132, 252, 0.38));
+  animation: nbp-molecule-in 3.6s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+
+.weq-nbp-mol-d1 {
+  animation-delay: 0s;
+}
+
+.weq-nbp-mol-d2 {
+  animation-delay: 1.2s;
+}
+
+.weq-nbp-mol-d3 {
+  animation-delay: 2.4s;
+}
+
+.weq-nbp-mol-i1 {
+  animation-delay: 0.6s;
+}
+
+.weq-nbp-mol-i2 {
+  animation-delay: 1.8s;
+}
+
+.weq-nbp-mol-i3 {
+  animation-delay: 3s;
+}
+
+.weq-nbp-molecule-n {
+  fill: #4f64a8;
+}
+
+html[data-theme='dark'] .weq-nbp-molecule {
+  color: #e2e8f0;
+}
+
+html[data-theme='dark'] .weq-nbp-molecule-out {
+  filter: drop-shadow(0 0 7px rgba(56, 189, 248, 0.72))
+    drop-shadow(0 0 12px rgba(129, 140, 248, 0.55));
+}
+
+html[data-theme='dark'] .weq-nbp-molecule-in {
+  filter: drop-shadow(0 0 7px rgba(45, 212, 191, 0.72))
+    drop-shadow(0 0 12px rgba(192, 132, 252, 0.58));
+}
+
+html[data-theme='dark'] .weq-nbp-molecule-n {
+  fill: #93b4ff;
+}
+
+.weq-nbp-lane {
+  position: relative;
+  width: 100%;
+  height: 2px;
+  border-radius: 999px;
+  background: var(--nbp-track);
+  overflow: hidden;
+}
+
+.weq-nbp-packet {
+  position: absolute;
+  top: -1px;
+  left: 0;
+  width: 26px;
+  height: 4px;
+  border-radius: 999px;
+}
+
+.weq-nbp-packet-out {
+  background: linear-gradient(90deg, transparent, #38bdf8 42%, #6366f1 100%);
+  box-shadow: 0 0 9px rgba(56, 189, 248, 0.85);
+  animation: nbp-packet-right 2.3s cubic-bezier(0.42, 0, 0.58, 1) infinite;
+}
+
+.weq-nbp-packet-in {
+  background: linear-gradient(90deg, #2cd6aa 0%, #c084fc 52%, transparent);
+  box-shadow: 0 0 9px rgba(192, 132, 252, 0.85);
+  animation: nbp-packet-left 2.3s cubic-bezier(0.42, 0, 0.58, 1) infinite;
+  animation-delay: 1.15s;
+}
+
+.weq-nbp-duo-expired .weq-nbp-packet-out,
+.weq-nbp-duo-expired .weq-nbp-packet-in {
+  background: linear-gradient(90deg, transparent, #ef4444 50%, #f59e0b 100%);
+  box-shadow: 0 0 8px rgba(239, 68, 68, 0.78);
+}
+
+.weq-nbp-bridge-orb {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  translate: -50% -50%;
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  padding: 1.5px;
+  background: var(--nbp-border-grad);
+  animation:
+    nbp-rotate 3.8s linear infinite,
+    nbp-orb-sync 2.4s ease-in-out infinite;
+  display: grid;
+  z-index: 3;
+}
+
+.weq-nbp-bridge-orb-core {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--nbp-card-bg);
+  color: #6366f1;
+}
+
+.weq-nbp-duo-expired .weq-nbp-bridge-orb-core {
+  color: #dc2626;
+}
+
+.weq-nbp-bridge-caption {
+  position: absolute;
+  bottom: 1px;
+  left: 50%;
+  translate: -50% 0;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  background: var(--nbp-text-glow);
+  background-size: 200% auto;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: nbp-rainbow-flow 3.8s linear infinite;
+  white-space: nowrap;
+}
+
+/* Dark theme tuning */
+html[data-theme='dark'] .weq-nbp-duo {
+  --nbp-card-bg: #111521;
+  --nbp-host-bg: #141a28;
+  --nbp-core: #141928;
+  --nbp-track: rgba(148, 163, 184, 0.2);
+  --nbp-label-muted: #94a3b8;
+  --nbp-text-glow: linear-gradient(
+    90deg,
+    #ff6b9d 0%,
+    #ffc773 18%,
+    #4ff0c6 38%,
+    #60a5fa 58%,
+    #c084fc 78%,
+    #ff6b9d 100%
+  );
+}
+
+html[data-theme='dark'] .weq-nbp-mod-name {
+  color: #e2e8f0;
+}
+
+html[data-theme='dark'] .weq-nbp-host-icon {
+  color: #60a5fa;
+  background: linear-gradient(135deg, rgba(59, 130, 246, 0.2), rgba(14, 165, 233, 0.14));
+  border-color: rgba(96, 165, 250, 0.28);
+}
+
+html[data-theme='dark'] .weq-nbp-icon-core,
+html[data-theme='dark'] .weq-nbp-bridge-orb-core {
+  color: #93c5fd;
+}
+
+html[data-theme='dark'] .weq-nbp-guard-sub {
+  color: #cbd5e1;
+}
+
+html[data-theme='dark'] .weq-nbp-guard-sub-lock {
+  color: #a5b4fc;
+}
+
+html[data-theme='dark'] .weq-nbp-mode-tag {
+  color: #5eead4;
+  background: rgba(20, 184, 166, 0.16);
+  border-color: rgba(45, 212, 191, 0.32);
+}
+
+html[data-theme='dark'] .weq-nbp-mode-tag-dev {
+  color: #a5b4fc;
+  background: rgba(99, 102, 241, 0.18);
+  border-color: rgba(129, 140, 248, 0.34);
+}
+
+html[data-theme='dark'] .weq-nbp-mode-tag-warn {
+  color: #fca5a5;
+  background: rgba(239, 68, 68, 0.18);
+  border-color: rgba(248, 113, 113, 0.32);
+}
+
+/* Stack cleanly on narrow containers */
+@media (max-width: 560px) {
+  .weq-nbp-duo {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  .weq-nbp-guard-title {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .weq-nbp-bridge {
+    height: 46px;
+    width: 100%;
+  }
+
+  .weq-nbp-bridge-caption {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .weq-nbp-mod-host,
+  .weq-nbp-mod-guard,
+  .weq-nbp-rainbow-halo,
+  .weq-nbp-mist,
+  .weq-nbp-icon-glow,
+  .weq-nbp-icon-ring,
+  .weq-nbp-guard-title,
+  .weq-nbp-guard-sub-lock,
+  .weq-nbp-packet-out,
+  .weq-nbp-packet-in,
+  .weq-nbp-molecule,
+  .weq-nbp-bridge-orb,
+  .weq-nbp-bridge-caption {
+    animation: none;
+  }
+}

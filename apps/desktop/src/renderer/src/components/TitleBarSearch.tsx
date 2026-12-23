@@ -49,7 +49,7 @@ export function TitleBarSearch({
   const expanded = pinned || (!persistent && hovered && !suppressHover);
   const panelOpen = expanded && Boolean(results);
   const showPanel = useExitMotion(panel, panelOpen);
-  const { layer, scope } = useOverlayLayerScope(showPanel);
+  const { layer, scope } = useOverlayLayerScope(showPanel, { elementRef: panel });
   useLayoutEffect(() => {
     if (panelOpen) lastResults.current = results;
     else if (!showPanel) lastResults.current = null;
@@ -145,26 +145,30 @@ export function TitleBarSearch({
       const rect = root.current?.getBoundingClientRect();
       if (!rect) return;
       const width = Math.min(720, Math.max(0, window.innerWidth - 16));
+      const zoomed = Boolean(
+        window.visualViewport && Math.abs(window.visualViewport.scale - 1) > 0.01,
+      );
+      const keyboard = !zoomed ? window.weqRemoteKeyboard : undefined;
+      const viewportBottom = keyboard
+        ? Math.max(0, window.innerHeight - Math.max(0, keyboard.target || 0))
+        : (window.visualViewport?.height ?? window.innerHeight) +
+          (window.visualViewport?.offsetTop ?? 0);
       setPosition({
         left: Math.max(8, Math.min(rect.left, window.innerWidth - width - 8)),
         top: rect.bottom + 6,
         width,
-        maxHeight: Math.max(
-          0,
-          (window.visualViewport?.height ?? window.innerHeight) +
-            (window.visualViewport?.offsetTop ?? 0) -
-            rect.bottom -
-            14,
-        ),
+        maxHeight: Math.max(0, viewportBottom - rect.bottom - 14),
         overflowY: 'auto',
       });
     };
     update();
     window.addEventListener('resize', update);
+    window.addEventListener('weq-remote-keyboard', update);
     window.visualViewport?.addEventListener('resize', update);
     window.visualViewport?.addEventListener('scroll', update);
     return () => {
       window.removeEventListener('resize', update);
+      window.removeEventListener('weq-remote-keyboard', update);
       window.visualViewport?.removeEventListener('resize', update);
       window.visualViewport?.removeEventListener('scroll', update);
     };

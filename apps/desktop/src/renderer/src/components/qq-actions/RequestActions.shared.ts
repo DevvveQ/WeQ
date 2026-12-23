@@ -280,5 +280,6 @@ export function useGroupNoticeInbox(
     onRefresh: activity.enabled ? () => run() : undefined,
     loadMoreNormal: loadMore('group', normal.data?.nextCursor),
     loadMoreFiltered: loadMore('filteredGroup', filtered.data?.nextCursor),
+    nextCursorKey: `${normal.data?.nextCursor ?? ''}|${filtered.data?.nextCursor ?? ''}`,
   };
 }

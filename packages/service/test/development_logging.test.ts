@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { scheduleDatabase, SLOW_DATABASE_OPERATION_MS } from '@weq/db';
+import { recordNativeReadTiming } from '../../db/src/query_schedule';
 import { configureDevelopmentLogging } from '../src/common/development_logging';
 import {
   configureConsoleLogger,
@@ -126,12 +127,12 @@ it('一次慢操作在终端和文件中仅记一条，定位真实操作并汇�
   release();
   await Promise.all([first, ...waiting]);
   expect(f.lines).toEqual([
-    '00:00:00 WARN  database  慢操作  FixtureReader.read  原生等待 3.2s  受影响查询 20  最长阻塞 3.1s\n',
+    '00:00:00 WARN  database  等待过久  FixtureReader.read  原生请求等待 3.2s  受影响查询 20  最长阻塞 3.1s\n',
   ]);
   expect(await f.records()).toEqual([
     expect.objectContaining({
       level: 'warn',
-      message: '数据库慢操作',
+      message: '数据库等待超过阈值',
       context: expect.objectContaining({
         operationId,
         event: 'database-slow',
@@ -206,8 +207,8 @@ it('重复慢请求及数据库操作仅合并终端，文件保留各次耗时�
   }
   flushConsoleLogger();
   expect(f.lines).toHaveLength(4);
-  expect(f.lines[2]).toContain('慢操作汇总  FixtureReader.read  本轮 3 次');
-  expect(f.lines[2]).toContain('原生等待 1.2～3.6s，均值 2.2s');
+  expect(f.lines[2]).toContain('等待过久汇总  FixtureReader.read  本轮 3 次');
+  expect(f.lines[2]).toContain('原生请求等待 1.2～3.6s，均值 2.2s');
   expect(f.lines[3]).toContain('慢请求汇总  account.getOnlineStatus  本轮 3 次');
   expect(f.lines[3]).toContain('耗时 2.4～7.2s，均值 4.4s');
   const records = await f.records();
@@ -256,4 +257,71 @@ it('不把刚好达到阈值的操作记为慢操作，不输出空的影响字�
   expect(records[0].context).not.toHaveProperty('affectedQueryCount');
   expect(f.lines[0]).not.toContain('受影响查询');
   expect(f.lines[0]).not.toContain('最长阻塞');
+});
+
+it('原生已完成但主线程回调迟到不告警；真正的 SQL 慢操作仍立即告警', async () => {
+  const f = fixture();
+  const native = (executionMs: number) => ({
+    nativeQueueMs: 1,
+    connectionWaitMs: 1,
+    connectionOpenMs: 1,
+    executionMs,
+  });
+  await scheduleDatabase('/synthetic/log-host-delay.db', async () => {
+    recordNativeReadTiming(native(1));
+    f.at(600);
+  });
+  expect(f.lines).toEqual([]);
+  expect(await f.records()).toEqual([
+    expect.objectContaining({
+      level: 'debug',
+      context: expect.objectContaining({
+        event: 'database-host-delay',
+        nativeTotalMs: 4,
+        hostDelayMs: 596,
+      }),
+    }),
+  ]);
+  await scheduleDatabase('/synthetic/log-native-slow.db', async () => {
+    recordNativeReadTiming(native(520));
+    f.at(1200);
+  });
+  expect(f.lines).toEqual([expect.stringContaining('慢操作')]);
+  expect(f.lines[0]).toContain('原生阶段合计 523ms');
+  expect(await f.records()).toContainEqual(
+    expect.objectContaining({
+      level: 'warn',
+      context: expect.objectContaining({
+        event: 'database-slow',
+        nativeTotalMs: 523,
+        hostDelayMs: 77,
+      }),
+    }),
+  );
+});
+
+it('主线程回调延迟不触发首屏告警，原生已完成的查询只留 DEBUG 记录', async () => {
+  const f = fixture();
+  configureConsoleLogger({
+    development: true,
+    processName: 'desktop-main',
+    env: {},
+    color: false,
+    startup: { startedAt: 0, restarting: false, warning: false },
+    sink: (line) => f.lines.push(line),
+  });
+  await scheduleDatabase('/synthetic/log-startup-host-delay.db', async () => {
+    recordNativeReadTiming({
+      nativeQueueMs: 1,
+      connectionWaitMs: 1,
+      connectionOpenMs: 1,
+      executionMs: 1,
+    });
+    f.at(600);
+  });
+  getLogger().info('应用已就绪', { scope: 'desktop-main', event: 'app-ready' });
+  expect(f.lines).toHaveLength(1);
+  expect(f.lines[0]).toContain('应用已就绪');
+  expect(f.lines[0]).not.toContain('告警');
+  expect(await f.records()).toEqual([expect.objectContaining({ level: 'debug' })]);
 });

@@ -2,6 +2,7 @@ import {
   type HostBridge,
   type FlashTransferDownloadManager,
   type FlashSelection,
+  type FlashTransferFilesService,
   sanitizeSegment,
 } from '@weq/service';
 import { prepareExportDestination } from './export_save';
@@ -90,6 +91,48 @@ export async function registerFlashDownloadOutput(
     })),
     `${sanitizeSegment(task?.filesetName ?? '', '闪传下载')}.zip`,
   );
+}
+
+/** 单文件不预先建立下载任务。优先复用同一文件集内仍可读的成品。 */
+export async function prepareFlashDownload(
+  item: FlashSelection,
+  manager: Pick<FlashTransferDownloadManager, 'list' | 'load'>,
+  client: Pick<FlashTransferFilesService['client'], 'getDownloadUrl'>,
+  host: Pick<HostBridge, 'registerDownload'>,
+  current: () => void,
+) {
+  if (item.isDir || !item.physicalId || !host.registerDownload) return null;
+  await manager.load();
+  current();
+  const batches = manager.list(
+    (file) =>
+      file.filesetId === item.filesetId &&
+      file.physicalId === item.physicalId &&
+      file.status === 'done',
+    false,
+  );
+  const name = sanitizeSegment(item.name, '闪传文件', { maxLen: 200 });
+  for (const batch of batches) {
+    for (const file of batch.files) {
+      const info = await lstat(file.targetPath).catch(() => null);
+      current();
+      if (
+        !info?.isFile() ||
+        info.size !== file.downloadedBytes ||
+        (item.fileSize > 0 && info.size !== item.fileSize)
+      )
+        continue;
+      return { kind: 'cached' as const, ...host.registerDownload(file.targetPath, name, 'file') };
+    }
+  }
+  const url = await client.getDownloadUrl(item.physicalId);
+  current();
+  return {
+    kind: 'flash' as const,
+    url,
+    name,
+    ...(item.fileSize > 0 ? { size: item.fileSize } : {}),
+  };
 }
 
 /** 目录选择取消时不解析目录、不创建任务；宿主负责分别记忆闪传的保存位置。 */

@@ -115,6 +115,32 @@ export function decodeElement(wire: ProtoDecodeStructType<typeof ElementWire>): 
     return { kind, ...wire } as Element;
   }
 
+  if (type === ElementType.EMOJI_BOUNCE) {
+    // 新版 QQ 外层 52132 恒为 13（WeqBot 的 field1），真实表情 id 在
+    // detail.flag52142；非零时覆盖外层 id，旧的 52132 仅在 detail 缺失/为 0 时兜底。
+    // 次数在 52133（旧注释错当 bool，导致 10 被压成 true）。
+    const detail = wire.emojiBounceDetail;
+    const detailId = detail?.flag52142;
+    const emojiBounceId =
+      detailId !== undefined && detailId !== 0 ? detailId : (wire.emojiBounceId ?? 0);
+    const emojiBounceName = wire.emojiBounceName || detail?.name || detail?.textSummary || '';
+    const rawCount = wire.emojiBounceCount;
+    const emojiBounceCount = rawCount === undefined ? undefined : rawCount | 0;
+    const count = emojiBounceCount ?? 0;
+    const existingSummary = wire.emojiBounceTextSummary || wire.emojiBouncePcText || '';
+    const label = emojiBounceName ? `[${emojiBounceName}]` : '[表情]';
+    const summary = existingSummary || (count > 0 ? `弹射了${count}个${label}` : '');
+    return {
+      ...wire,
+      kind: 'emojiBounce',
+      emojiBounceId,
+      ...(emojiBounceCount !== undefined ? { emojiBounceCount } : {}),
+      emojiBounceName,
+      emojiBounceTextSummary: summary,
+      emojiBouncePcText: wire.emojiBouncePcText || summary,
+    } as Element;
+  }
+
   // 推荐消息 / 操作栏：与内联键盘共用 48751/48753 的行/按钮结构，但要摊平成
   // `rows` 并把按钮动作码（48770 → 48780）提到按钮顶层。
   if (type === ElementType.RECOMMENDED_MSG || type === ElementType.ACTION_BAR) {

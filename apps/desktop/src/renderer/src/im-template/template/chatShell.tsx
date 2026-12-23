@@ -36,7 +36,6 @@ export function ChatShell({
   activeNotice,
   contactOverviewActive = false,
   sidebarWidth,
-  settingsOpen = false,
   mainOpen,
   messageBadgeCount,
   onMessageBadgeClick,
@@ -78,7 +77,6 @@ export function ChatShell({
   refreshingContacts,
   onSidebarWidthChange,
   onGoHome,
-  activeRailItem,
 }: {
   user: User;
   selfProfileGroup?: ProfileGroup;
@@ -88,7 +86,6 @@ export function ChatShell({
   activeNotice: ContactNoticeView | null;
   contactOverviewActive?: boolean;
   sidebarWidth: number;
-  settingsOpen?: boolean;
   mainOpen: boolean;
   messageBadgeCount: number;
   onMessageBadgeClick?: () => void;
@@ -131,7 +128,6 @@ export function ChatShell({
   refreshingContacts?: boolean;
   onSidebarWidthChange: (width: number) => void;
   onGoHome?: () => void;
-  activeRailItem?: 'settings' | 'dressup';
 }) {
   const pageOpen = useWorkspacePageOpen();
   const mobilePage = useWorkspaceMobilePage();
@@ -143,8 +139,7 @@ export function ChatShell({
   useMobileWebViewport(root, sharedShell);
   const mainPageOpen = useWorkspaceMainPageOpen();
   const sidecarOpen = useWorkspaceSidecarOpen();
-  const sidebarHidden =
-    sidebarWidth <= 0 || settingsOpen || mainPageOpen || (view === 'messages' && sidecarOpen);
+  const sidebarHidden = sidebarWidth <= 0 || mainPageOpen || (view === 'messages' && sidecarOpen);
   // 宽屏主视图原位替换时淡入；单栏由 MobileNavigationRuntime 负责转场。
   const previousView = useRef(view);
   useLayoutEffect(() => {
@@ -158,7 +153,8 @@ export function ChatShell({
     '--sidebar-width': `${sidebarHidden ? 0 : sidebarWidth}px`,
   } as CSSProperties;
   const mobileDetail =
-    !mobilePage && (pageOpen || ((view === 'messages' || view === 'contacts') && mainOpen));
+    !mobilePage &&
+    (pageOpen || view === 'settings' || ((view === 'messages' || view === 'contacts') && mainOpen));
   const mobileWorkspace =
     Boolean(mobilePage) ||
     (view !== 'messages' && view !== 'contacts' && view !== 'tools' && view !== 'more');
@@ -282,7 +278,6 @@ export function ChatShell({
       <div className={cn('app-shell', view === 'tools' && 'app-shell-tools')} style={shellStyle}>
         <AppRail
           user={user}
-          activeRailItem={activeRailItem}
           view={view}
           onViewChange={onViewChange}
           onOpenSettings={onOpenSettings}

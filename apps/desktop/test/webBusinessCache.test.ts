@@ -70,8 +70,24 @@ describe('Web 业务持久缓存', () => {
     const first = createQueryClient(web);
     const stop = watchBusinessCache(first, scope, storage);
     const contact = ['contact-profile', '10001', 'source-a', 'u_peer'];
+    const onlinePerson = ['contact-online-person', '10001', 'source-a', '10002'];
+    const foreignOnlinePerson = ['contact-online-person', '10001', 'source-b', '10002'];
     const group = ['group-profile', binding, '12345'];
     const online = nestedKey('profileExtras.region', { ...binding, uin: '10002' });
+    const spaceProfile = nestedKey('qqActions.qzoneSpaceProfile', {
+      ...binding,
+      hostUin: '10002',
+    });
+    const friendClue = nestedKey('qqWrite.friendClue', { ...binding, uid: 'u_peer' });
+    const memberDetails = nestedKey('qqWrite.memberDetails', {
+      ...binding,
+      groupId: 12345,
+      uid: 'u_peer',
+    });
+    const joinMethod = ['group-member-join-method', { ...binding, groupId: 12345, uid: 'u_peer' }];
+    const selectedTags = nestedKey('qqActions.groupSelectedTags', { ...binding, groupId: 12345 });
+    const memberPreview = nestedKey('groupMemberPreview', { ...binding, groupCode: '12345' });
+    const similarity = nestedKey('profileExtras.similarity', { ...binding, uin: '10002' });
     const settings = contactCardSettingsKey(binding);
     const foreign = ['group-profile', other, '12345'];
     const groupManagement = nestedKey('qqActions.groupJoinManagement', {
@@ -79,8 +95,17 @@ describe('Web 业务持久缓存', () => {
       groupId: 12345,
     });
     first.setQueryData(contact, { nick: '上次昵称' });
+    first.setQueryData(onlinePerson, { nickname: '在线昵称' });
+    first.setQueryData(foreignOnlinePerson, { nickname: '其他来源昵称' });
     first.setQueryData(group, { groupName: '上次群名' });
     first.setQueryData(online, { regionText: '上次所在地' });
+    first.setQueryData(spaceProfile, { name: '上次空间' });
+    first.setQueryData(friendClue, { source: '群聊' });
+    first.setQueryData(memberDetails, { card: '上次群名片' });
+    first.setQueryData(joinMethod, 'invite');
+    first.setQueryData(selectedTags, ['游戏']);
+    first.setQueryData(memberPreview, { members: ['u_peer'] });
+    first.setQueryData(similarity, { score: 88 });
     first.setQueryData(settings, { visible: { region: true } });
     first.setQueryData(foreign, { groupName: '另一个来源的群名' });
     first.setQueryData(groupManagement, { question: '管理员设置' });
@@ -90,9 +115,20 @@ describe('Web 业务持久缓存', () => {
     const next = createQueryClient(web);
     await restoreBusinessCache(next, otherScope, storage);
     expect(next.getQueryData(group)).toBeUndefined();
+    expect(next.getQueryData(onlinePerson)).toBeUndefined();
+    expect(next.getQueryData(spaceProfile)).toBeUndefined();
     await restoreBusinessCache(next, scope, storage);
     expect(next.getQueryData(foreign)).toBeUndefined();
+    expect(next.getQueryData(foreignOnlinePerson)).toBeUndefined();
     expect(next.getQueryData(groupManagement)).toBeUndefined();
+    expect(next.getQueryData(onlinePerson)).toEqual({ nickname: '在线昵称' });
+    expect(next.getQueryData(spaceProfile)).toEqual({ name: '上次空间' });
+    expect(next.getQueryData(friendClue)).toEqual({ source: '群聊' });
+    expect(next.getQueryData(memberDetails)).toEqual({ card: '上次群名片' });
+    expect(next.getQueryData(joinMethod)).toBe('invite');
+    expect(next.getQueryData(selectedTags)).toEqual(['游戏']);
+    expect(next.getQueryData(memberPreview)).toEqual({ members: ['u_peer'] });
+    expect(next.getQueryData(similarity)).toEqual({ score: 88 });
     expect(next.getQueryData(settings)).toEqual({ visible: { region: true } });
     expect(next.getQueryData(key('listProfiles'))).toEqual(web ? ['目录资料'] : undefined);
 

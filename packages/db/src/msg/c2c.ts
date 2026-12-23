@@ -9,8 +9,8 @@
  *   40027  sortNo      (INTEGER — per-account peer index; the *indexed* key)
  *   40030  targetUin   (INTEGER — peer QQ number)
  *   40033  senderUin   (INTEGER)
- *   40040  sentSource  (INTEGER — 1 = locally originated / genuinely sent by
- *                     this account; 0 = sync copy, e.g. self-forwarded rows)
+ *   40040  sentSource  (INTEGER — 账号发送标记；1 不等于当前设备发出，含本人转发与
+ *                     部分通话记录，0 含收到及大量他端漫游补拉行，勿单独用于判「我发」)
  *   40050  sendTime    (INTEGER, unix seconds)
  *   40800  msgBody     (BLOB — protobuf repeated ElementWire)
  *
@@ -22,17 +22,26 @@
  * the conversation still loads (just slower).
  */
 
+import { inferOfflineClientClusterFromBlob } from '@weq/codec';
 import type { DatabaseAlgorithms, NtHelperBinding, SqlRow, SqlValue } from '@weq/native';
 import { readMessageSourceRows } from './export_source';
 import { senderNameAtTime } from './group_sender_history';
-import { nativeHistoryCursor, newestHistoryPage, type HistoryCursor } from './history';
+import { nativeHistoryRange, newestHistoryPage, type HistoryCursor } from './history';
 import { directoryTimePage } from './directory_times';
 import { listDeletedRefs } from './deleted_refs';
 import type { RawSentSpeechRow } from './group_interactions_agg';
+import {
+  readPersonHistoryPage,
+  readPersonHistoryRecent,
+  type PersonHistoryRequest,
+  type PersonHistoryRecentRequest,
+} from './person_history';
+import { readContactDeviceSamples, tallyClientClustersFromTable } from './device_tally';
 import type {
   C2cInitiationTally,
   C2cMsg,
   C2cPeerDayTally,
+  ClientClusterTally,
   DressTally,
   SentSpeechRow,
   SentWeekdayHourlyGrid,
@@ -44,6 +53,7 @@ import {
   decodeDress,
   emptyDressTally,
   readMessageSendStatuses,
+  readReplySourcePointer,
   reportRowBatches,
   reportSpeechBatches,
   tallyDressFromTable,
@@ -140,6 +150,18 @@ export interface C2cMsgDbOptions {
 }
 
 export class C2cMsgDb {
+  personHistoryRecent(request: PersonHistoryRecentRequest, sortNo?: bigint) {
+    return readPersonHistoryRecent(this.qq, request, sortNo);
+  }
+
+  personHistoryPage(request: PersonHistoryRequest) {
+    return readPersonHistoryPage(this.qq, request);
+  }
+
+  contactDeviceSamples(partition: bigint, uid: string) {
+    return readContactDeviceSamples(this.qq, 'c2c', partition, uid);
+  }
+
   private readonly qq: QqDb;
   private readonly table: string;
   private hasChatTypeColumnCache: Promise<boolean> | null = null;
@@ -342,7 +364,7 @@ export class C2cMsgDb {
   async listHistory(
     part: C2cPartition,
     options: {
-      cursor?: { msgSeq: bigint; sendTime: bigint; msgId: bigint };
+      cursor?: HistoryCursor;
       min: bigint;
       max: bigint;
       descending: boolean;
@@ -351,7 +373,7 @@ export class C2cMsgDb {
     },
   ): Promise<C2cMsg[]> {
     const { clause, value } = partitionWhere(part);
-    const cursor = nativeHistoryCursor(options.cursor, options.descending);
+    const { cursor, min, max } = nativeHistoryRange(options);
     const direction = options.descending ? 'DESC' : 'ASC';
     const sequence = options.includeSeqless ? 'COALESCE("40003",0)' : '"40003"';
     const rows = await this.qq.query(
@@ -360,8 +382,8 @@ export class C2cMsgDb {
        ORDER BY ${sequence} ${direction}, "40050" ${direction}, "40001" ${direction} LIMIT ?`,
       [
         value,
-        options.min,
-        options.max,
+        min,
+        max,
         ...(cursor ? [cursor.msgSeq, cursor.sendTime, cursor.msgId] : []),
         BigInt(options.limit),
       ],
@@ -780,6 +802,16 @@ export class C2cMsgDb {
     return readMessageSendStatuses(this.qq, this.table, ids);
   }
 
+  /** 同一序号可同时有正文和灰条。保留全部候选，已读上报无需读取正文和装扮。 */
+  async readReportCandidates(part: C2cPartition, seq: bigint) {
+    const { clause, value } = partitionWhere(part);
+    const rows = await this.qq.query(
+      `SELECT "40050", "40011" FROM ${this.table} WHERE ${clause} AND "40003" = ?`,
+      [value, seq],
+    );
+    return rows.map(([time, type]) => ({ sendTime: toBigint(time), msgType: toBigint(type) }));
+  }
+
   /**
    * Fetch full rows by msgSeq (40003) within ONE partition (40027), so the
    * query hits the (40027,40003) composite index. Used to resolve FTS search
@@ -827,6 +859,11 @@ export class C2cMsgDb {
     const [first, second] = rows;
     if (!first) return;
     return !second || Number(first[1]) > Number(second[1]) ? toBigint(first[0]) : null;
+  }
+
+  readReplySourcePointer(part: C2cPartition, replyMsgId: bigint) {
+    const { clause, value } = partitionWhere(part);
+    return readReplySourcePointer(this.qq, this.table, clause, value, replyMsgId);
   }
 
   /**
@@ -949,12 +986,11 @@ export class C2cMsgDb {
 
   /**
    * Split the whole table's rows in a time window into sent / received, in ONE
-   * pass. Sent means QQ's own 40040 marker = 1 (locally originated by this
-   * account), which excludes self-forwarded copies of other people's messages
-   * even though their senderUid is ours. Everything else — real incoming rows
-   * and sync copies alike — is counted as received. Excludes dataline /
-   * service tables — callers pass the exact C2cMsgDb instance they want
-   * (c2c = private chats only).
+   * pass. Prefer `40013 IN (1, 2, 4, 5)` (self / other-device / self-forward /
+   * self-multi-forward) whenever column `40013` exists — QQ's `40040 = 1`
+   * misses roaming-pulled other-device self-sent rows (72.7% in one 2025
+   * sample) and marks some incoming `40011=19` call rows as 1. Minimal test
+   * fixtures without `40013` fall back to `40040 = 1`.
    */
   async countByDirection(
     opts: { startTime?: number; endTime?: number } = {},
@@ -970,10 +1006,9 @@ export class C2cMsgDb {
       params.push(BigInt(opts.endTime));
     }
     const where = conditions.length > 0 ? ` WHERE ${conditions.join(' AND ')}` : '';
-    // 与 GroupMsgDb.countByDirection 同款：一次条件聚合代替 `GROUP BY`，省掉
-    // 那个临时 B-tree。`40040` 只有 0/1 两种取值，所以收到数 = 总数 − 发出数。
+    const sentExpr = (await this.hasSendTypeColumn()) ? `"40013" IN (1, 2, 4, 5)` : `"40040" = 1`;
     const rows = await this.qq.query(
-      `SELECT COUNT(*) AS n, SUM(CASE WHEN "40040" = 1 THEN 1 ELSE 0 END) AS sent
+      `SELECT COUNT(*) AS n, SUM(CASE WHEN ${sentExpr} THEN 1 ELSE 0 END) AS sent
        FROM ${this.table}${where}`,
       params,
     );
@@ -981,6 +1016,21 @@ export class C2cMsgDb {
     const sent = Number(rows[0]?.[1] ?? 0);
     const received = total - sent;
     return { sent, received };
+  }
+
+  private hasSendTypeColumnCache: Promise<boolean> | null = null;
+
+  /**
+   * 检测表是否含 `40013`（sendType）列；兼容精简夹具或旧库。
+   */
+  private hasSendTypeColumn(): Promise<boolean> {
+    if (!this.hasSendTypeColumnCache) {
+      this.hasSendTypeColumnCache = this.qq
+        .tableColumns(this.table)
+        .then((cols) => cols.has('40013'))
+        .catch(() => false);
+    }
+    return this.hasSendTypeColumnCache;
   }
 
   /**
@@ -1026,11 +1076,14 @@ export class C2cMsgDb {
       params.push(BigInt(opts.endTime));
     }
     const where = ` WHERE ${conditions.join(' AND ')}`;
+    const sentExpr = (await this.hasSendTypeColumn())
+      ? `"40013" IN (1, 2, 4, 5)`
+      : `"40020" != "40021" AND "40020" != ''`;
     const rows = await this.qq.query(
       `SELECT "40021",
               strftime('%Y-%m-%d',"40050",'unixepoch','+8 hours') AS day,
               COUNT(*) AS total,
-              SUM(CASE WHEN "40020" != "40021" AND "40020" != '' THEN 1 ELSE 0 END) AS mine
+              SUM(CASE WHEN ${sentExpr} THEN 1 ELSE 0 END) AS mine
        FROM ${this.table}${where}
        GROUP BY "40021", day`,
       params,
@@ -1046,15 +1099,15 @@ export class C2cMsgDb {
   /**
    * 一个时间窗内**自己发出的**私聊按「星期 × 北京小时」聚合，返回 7×24 矩阵。
    *
-   * 方向沿用 {@link countByDirection} 的自证判据（40021 恒为对端、senderUid 与
-   * 对端不同即我发），小时/星期用显式八小时偏移与报告口径对齐。只扫
-   * 40050 一个字段做 GROUP BY，不触碰消息体 —— 这是作息页最低成本的形状。
+   * 方向与 {@link countByDirection} 保持一致：有 `40013` 列时按
+   * `"40013" IN (1, 2, 4, 5)`（不漏掉 `40040=0` 的他端漫游补拉行），精简夹具
+   * 缺少 `40013` 时退回 `"40040" = 1`。小时/星期使用显式八小时偏移。
    */
   async sentWeekdayHourlyTallies(
     opts: { startTime?: number; endTime?: number } = {},
   ): Promise<SentWeekdayHourlyGrid> {
-    // 复用 `weq_annual_sendtime_dir_c2c("40050","40040")` 覆盖索引，零回表并用纯整数算术替代 strftime。
-    const conditions: string[] = [`"40050" > 0`, `"40040" = 1`];
+    const sentExpr = (await this.hasSendTypeColumn()) ? `"40013" IN (1, 2, 4, 5)` : `"40040" = 1`;
+    const conditions: string[] = [`"40050" > 0`, sentExpr];
     const params: SqlValue[] = [];
     if (opts.startTime != null && opts.startTime > 0) {
       conditions.push(`"40050" >= ?`);
@@ -1079,11 +1132,9 @@ export class C2cMsgDb {
   /**
    * 自己发出的消息，逐条解码正文 —— 年度报告「我的话」页的原始素材。
    *
-   * 方向沿用 {@link countByDirection} 的自证判据（40021 恒为对端、senderUid 与
-   * 对端不同即我发）。与作息页不同，这一页必须看**说了什么**，所以 40800 每一行
-   * 都要解；空 body 的行直接滤掉。窗口时间用调用方给的 unix 秒半开区间。
-   *
-   * 逐批输出正文，只保留当前批次。
+   * 方向与 {@link countByDirection} 一致：有 `40013` 列时用
+   * `"40013" IN (1, 2, 4, 5)`，缺列时退回 `"40020" != "40021" AND "40020" != ''`。
+   * 窗口时间用调用方给的 unix 秒半开区间；逐批输出正文，只保留当前批次。
    */
   /** 原生 Rust「我的话」单遍扫描（私聊+群聊 + 结巴分词）；旧产物不支持时返回 null。 */
   async summarizeVoiceNative(optionsJson: string): Promise<string | null> {
@@ -1093,12 +1144,10 @@ export class C2cMsgDb {
   async *rawSentSpeechBatches(
     opts: { startTime?: number; endTime?: number } = {},
   ): AsyncGenerator<RawSentSpeechRow[]> {
-    const conditions: string[] = [
-      `"40050" > 0`,
-      `"40020" != "40021"`,
-      `"40020" != ''`,
-      `length("40800") > 0`,
-    ];
+    const sentConds = (await this.hasSendTypeColumn())
+      ? [`"40013" IN (1, 2, 4, 5)`]
+      : [`"40020" != "40021"`, `"40020" != ''`];
+    const conditions: string[] = [`"40050" > 0`, ...sentConds, `length("40800") > 0`];
     const params: SqlValue[] = [];
     if (opts.startTime != null && opts.startTime > 0) {
       conditions.push(`"40050" >= ?`);
@@ -1128,12 +1177,10 @@ export class C2cMsgDb {
   async *sentSpeechBatches(
     opts: { startTime?: number; endTime?: number } = {},
   ): AsyncGenerator<SentSpeechRow[]> {
-    const conditions: string[] = [
-      `"40050" > 0`,
-      `"40020" != "40021"`,
-      `"40020" != ''`,
-      `length("40800") > 0`,
-    ];
+    const sentConds = (await this.hasSendTypeColumn())
+      ? [`"40013" IN (1, 2, 4, 5)`]
+      : [`"40020" != "40021"`, `"40020" != ''`];
+    const conditions: string[] = [`"40050" > 0`, ...sentConds, `length("40800") > 0`];
     const params: SqlValue[] = [];
     if (opts.startTime != null && opts.startTime > 0) {
       conditions.push(`"40050" >= ?`);
@@ -1174,8 +1221,10 @@ export class C2cMsgDb {
     const gapSeconds = opts.gapSeconds ?? CONVERSATION_GAP_SECONDS;
     // 按会话分组把消息排回原始先后：同 40027 内 40003 递增；灰色提示共用 seq
     // 时再由 sendTime / msgId 落定 —— 与 buddy_analytics 逐会话扫描的次序一致。
+    const hasSendType = await this.hasSendTypeColumn();
+    const selectCols = hasSendType ? `"40021","40020","40050","40013"` : `"40021","40020","40050"`;
     const rows = await this.qq.query(
-      `SELECT "40021","40020","40050"
+      `SELECT ${selectCols}
        FROM ${this.table}
        WHERE ${conditions.join(' AND ')}
        ORDER BY "40027" ASC, "40003" ASC, "40050" ASC, "40001" ASC`,
@@ -1195,7 +1244,10 @@ export class C2cMsgDb {
         prevTime = 0;
       }
       const sender = toStr(row[1]);
-      const mine = sender !== '' && sender !== peerUid;
+      const sendType = hasSendType ? Number(row[3] ?? -1) : -1;
+      const mine = hasSendType
+        ? sendType === 1 || sendType === 2 || sendType === 4 || sendType === 5
+        : sender !== '' && sender !== peerUid;
       const bucket = buckets.get(peerUid);
       if (!bucket) {
         buckets.set(peerUid, {
@@ -1263,6 +1315,16 @@ export class C2cMsgDb {
       params.push(BigInt(opts.endTime));
     }
     return tallyDressFromTable(this.qq, this.table, conditions, params, emptyDressTally());
+  }
+
+  /** 统计收到的私聊纯文本（`40013=0, 2/1`）在 `40801` 参考端簇上的总体与按好友分布。 */
+  async tallyClientClusters(
+    opts: { startTime?: number; endTime?: number } = {},
+  ): Promise<ClientClusterTally> {
+    if (this.table !== 'c2c_msg_table') {
+      return { totals: { android: 0, ios: 0, desktop: 0, bot: 0 }, peers: [] };
+    }
+    return tallyClientClustersFromTable(this.qq, 'c2c_msg_table', 'c2c', opts);
   }
 
   /**
@@ -1428,6 +1490,21 @@ export class C2cMsgDb {
 }
 
 function rowToC2cMsg(row: SqlRow): C2cMsg {
+  const msgType = toBigint(row[8]);
+  const subType = toBigint(row[9]);
+  const raw40801 = row[10] instanceof Uint8Array ? row[10] : undefined;
+  const sendTypeRaw = row[13] == null ? null : Number(toBigint(row[13]));
+  const offlineDeviceCluster = raw40801
+    ? inferOfflineClientClusterFromBlob(
+        'c2c',
+        raw40801,
+        Number(msgType),
+        Number(subType),
+        sendTypeRaw,
+        row[6] instanceof Uint8Array ? row[6] : undefined,
+        { seq: Number(row[7]), clientSeq: Number(row[12]) },
+      )?.kind
+    : undefined;
   return {
     msgId: toBigint(row[0]),
     senderUid: toStr(row[1]),
@@ -1437,9 +1514,10 @@ function rowToC2cMsg(row: SqlRow): C2cMsg {
     sendTime: toBigint(row[5]),
     elements: decodeBody(row[6], row[8], row[9]),
     msgSeq: toBigint(row[7]),
-    msgType: toBigint(row[8]),
-    subType: toBigint(row[9]),
+    msgType,
+    subType,
     decoration: decodeDress(row[10]),
+    ...(offlineDeviceCluster ? { offlineDeviceCluster } : {}),
     msgRandom: toBigint(row[11]),
     clientSeq: toBigint(row[12]),
     sendType: toBigint(row[13]),
@@ -1448,21 +1526,5 @@ function rowToC2cMsg(row: SqlRow): C2cMsg {
 
 /** As {@link rowToC2cMsg} but for a `SELECT rowid, …` row (indices shifted +1). */
 function rowToC2cMsgWithRowId(row: SqlRow): C2cMsg & { rowId: bigint } {
-  return {
-    rowId: toBigint(row[0]),
-    msgId: toBigint(row[1]),
-    senderUid: toStr(row[2]),
-    targetUid: toStr(row[3]),
-    targetUin: toBigint(row[4]),
-    senderUin: toBigint(row[5]),
-    sendTime: toBigint(row[6]),
-    elements: decodeBody(row[7], row[9], row[10]),
-    msgSeq: toBigint(row[8]),
-    msgType: toBigint(row[9]),
-    subType: toBigint(row[10]),
-    decoration: decodeDress(row[11]),
-    msgRandom: toBigint(row[12]),
-    clientSeq: toBigint(row[13]),
-    sendType: toBigint(row[14]),
-  };
+  return { ...rowToC2cMsg(row.slice(1)), rowId: toBigint(row[0]) };
 }

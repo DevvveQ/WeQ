@@ -9,6 +9,15 @@ const fieldLabels: Record<string, string> = {
   ...metricLabels,
   resources: '资源缓存',
   renderer: '渲染资源',
+  graphics: '图形加速',
+  compositing: '画面合成',
+  rasterization: '光栅化',
+  rendererTimeout: '主窗口采样超时',
+  detailed: '请求页面详情',
+  windowAtRequest: '请求时窗口状态',
+  windowAtTimeout: '超时时窗口状态',
+  documentVisibleAtRequest: '请求时页面可见',
+  documentVisibleAtTimeout: '超时时页面可见',
   privateBytes: '私有内存',
   retainedImages: '受管图片',
   retainedBytes: '受管图片内存',
@@ -59,9 +68,37 @@ const fieldLabels: Record<string, string> = {
   failed: '失败',
   durationMs: '累计耗时（ms）',
   maxMs: '最大耗时（ms）',
+  cancelled: '其中已取消',
+  timedOut: '其中已超时',
+  budgetTimedOut: '其中短预算分片超时',
+  failureKinds: '其他失败分类',
+  busy: '锁忙冲突',
+  schema: '结构/表缺失',
+  corrupt: '损坏/解密异常',
+  recallTimeIndexed: '撤回记录有时间索引（上次核对）',
+  jsQueueWait: '调度排队',
+  nativePromiseAwait: '等待原生返回',
+  nativeQueueMs: '原生排队',
+  connectionWait: '等待连接',
+  connectionOpen: '打开连接',
+  nativeExecutionMs: '原生执行',
+  samples: '近期样本数',
+  totalMs: '累计耗时（ms）',
+  p50Ms: '近期中位数（ms）',
+  p95Ms: '近期 P95（ms）',
   queued: '排队中',
   inFlight: '在途任务',
   oldestWaitMs: '最长等待（ms）',
+  oldestQueued: '排队最久的任务',
+  oldestRunning: '运行最久的任务',
+  configuredReadConcurrency: '读取并发上限',
+  sequence: '任务编号',
+  caller: '调用来源',
+  fingerprint: '查询指纹',
+  workload: '任务类型',
+  priority: '优先级',
+  jsQueueWaitMs: '排队耗时（ms）',
+  nativePromiseAwaitMs: '原生等待（ms）',
   peakQueued: '最高排队数',
   returnedRows: '累计返回行',
   caches: 'Chromium 缓存',
@@ -73,6 +110,35 @@ const fieldLabels: Record<string, string> = {
   liveSizeBytes: '已解码大小',
   processMemory: '原生进程内存',
   heap: 'V8 堆（KiB）',
+};
+const windowStates = {
+  focused: '前台聚焦',
+  visible: '可见未聚焦',
+  minimized: '已最小化',
+  hidden: '已隐藏',
+  destroyed: '已销毁',
+  unavailable: '不可用',
+};
+const graphicsStates = {
+  disabled_software: '软件处理（硬件加速已关闭）',
+  unavailable_software: '软件处理（硬件加速不可用）',
+  disabled_off: '已关闭',
+  disabled_off_ok: '已关闭',
+  unavailable_off: '不可用',
+  unavailable_off_ok: '不可用',
+  enabled_readback: '硬件加速（性能受限）',
+  enabled_force: '所有页面使用硬件加速',
+  enabled: '硬件加速',
+  enabled_on: '已开启',
+  enabled_force_on: '强制开启',
+};
+const detailLabels: Record<string, Record<string, string>> = {
+  compositing: graphicsStates,
+  rasterization: graphicsStates,
+  windowAtRequest: windowStates,
+  windowAtTimeout: windowStates,
+  workload: { latency: '普通读取', bulk: '批量读取', write: '写入' },
+  priority: { interactive: '交互', background: '后台' },
 };
 export function DetailTree({ value }: { value: unknown }) {
   if (value === null || value === undefined)
@@ -112,7 +178,7 @@ export function DetailTree({ value }: { value: unknown }) {
                   : key.endsWith('Bytes')
                     ? `${(item / 1048576).toFixed(2)} MiB`
                     : item.toLocaleString('zh-CN', { maximumFractionDigits: 2 })
-                : String(item);
+                : (detailLabels[key]?.[String(item)] ?? String(item));
         return (
           <div key={key}>
             <dt>{label}</dt>

@@ -12,7 +12,11 @@ import type { Conversation, Message } from '../../im-template/template/types';
 import { conversationExportSelection, ordinaryQqConversation } from '../../lib/conversationActions';
 import { messageForwardTarget } from '../../lib/messageForwardTarget';
 import { messageHasIntentText } from '../../lib/intentTimeline';
-import { messageMediaSaveSource, messageMediaTarget } from '../../lib/messageMediaTarget';
+import {
+  messageMediaSaveSource,
+  messageMediaTarget,
+  messageRawVoiceSaveSource,
+} from '../../lib/messageMediaTarget';
 import { messageTranslationText } from '../../lib/messageTranslation';
 import { exportMedia } from '../../lib/mediaExport';
 import { messageContentClipboard, type MessageClipboard } from '../../lib/messageClipboard';
@@ -87,6 +91,7 @@ export function RecordMessageMenu({
     menu.elementIndex === undefined ? messageForwardTarget(message, menu.target) : undefined;
   const mediaTarget = forwardTarget ? undefined : messageMediaTarget(mediaMessage, menu.target);
   const mediaSource = mediaTarget && messageMediaSaveSource(mediaTarget);
+  const rawVoiceSource = mediaTarget && messageRawVoiceSaveSource(mediaTarget);
   const image = ['pic', 'emoji', 'mface'].includes(mediaTarget?.kind ?? '')
     ? mediaTarget?.url
     : mediaTarget?.copyImageUrl;
@@ -130,6 +135,7 @@ export function RecordMessageMenu({
 
   return (
     <MessageContextMenu
+      conversation={conversation}
       state={{ ...menu, message, forwardTarget, mediaTarget }}
       metadataPrecision={
         grayTipOf(message) ? undefined : conversation.generated ? 'millisecond' : 'second'
@@ -186,6 +192,14 @@ export function RecordMessageMenu({
           ? () => {
               onClose();
               void mediaSave.run(mediaSource);
+            }
+          : undefined
+      }
+      onSaveRawVoice={
+        rawVoiceSource
+          ? () => {
+              onClose();
+              void mediaSave.run(rawVoiceSource);
             }
           : undefined
       }

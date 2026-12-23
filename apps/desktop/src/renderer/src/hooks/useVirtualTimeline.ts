@@ -32,7 +32,7 @@ import {
 } from '../lib/conversationReadingPosition';
 import { IS_ELECTRON } from '../lib/target.shared';
 import { scheduleBackgroundLoad } from '../lib/backgroundLoad';
-import { timelineViewportRange } from '../lib/timelinePreload';
+import { retainTimelineBuffer, timelineViewportRange } from '../lib/timelinePreload';
 import { advanceTimelinePrewarm, TIMELINE_PREWARM_BUDGET } from '../lib/timelinePrewarm';
 import '../styles/virtual-timeline.css';
 import { useMobileWebLayout } from './useMobileWebViewport';
@@ -75,6 +75,7 @@ export function useVirtualTimeline({
   estimateSize,
   warmBytesAt,
   warmBudgetBytes = TIMELINE_PREWARM_BUDGET,
+  onMissingScrollTarget,
 }: {
   ids: string[];
   keys?: string[];
@@ -85,11 +86,22 @@ export function useVirtualTimeline({
   estimateSize: (index: number) => number;
   warmBytesAt?: (index: number) => number;
   warmBudgetBytes?: number;
+  onMissingScrollTarget?: (
+    id: string,
+    options?: {
+      align?: 'start' | 'center' | 'end';
+      flash?: boolean;
+      focus?: boolean;
+      onSettled?: TimelineLocationSettled;
+    },
+  ) => boolean;
 }) {
   const mobileWeb = useMobileWebLayout();
   const enabled = ids.length > TIMELINE_VIRTUAL_THRESHOLD;
   const activeRef = useRef(active);
   activeRef.current = active;
+  const onMissingScrollTargetRef = useRef(onMissingScrollTarget);
+  onMissingScrollTargetRef.current = onMissingScrollTarget;
   const deliveringOffset = useRef(false);
   const reportTimelineOffset = useRef<((offset: number, scrolling: boolean) => void) | null>(null);
   const touching = useRef(false);
@@ -101,7 +113,10 @@ export function useVirtualTimeline({
     velocity: 0,
     at: 0,
   });
-  if (motion.current.scope !== scope) motion.current = { scope, direction: 0, velocity: 0, at: 0 };
+  if (motion.current.scope !== scope) {
+    motion.current = { scope, direction: 0, velocity: 0, at: 0 };
+    mountedIndexes.current = new Set();
+  }
   const [scrollRange] = useState(createScrollRangeStore);
   useSyncExternalStore(scrollRange.subscribe, scrollRange.getSnapshot);
   const observeTimelineOffset: typeof observeElementOffset = useCallback((instance, callback) => {
@@ -228,39 +243,46 @@ export function useVirtualTimeline({
         extend(near[0]! - 1, -1);
         extend(near[near.length - 1]! + 1, 1);
       }
-      // 快速折返时复用刚离开视口的行，只保留紧邻缓冲区且仍在预算内的已挂载内容。
       const instance = instanceRef.current;
-      if (canPrewarm && instance?.isScrolling && warmBytesAt && near.length) {
-        const step = instance.scrollDirection === 'forward' ? -1 : 1;
-        const boundary = step < 0 ? near[0]! : near[near.length - 1]!;
+      if (canPrewarm && instance && warmBytesAt && near.length) {
         let remaining = warmBudgetBytes;
         for (const position of warmPositions) remaining -= warmBytesAt(position);
-        for (let distance = 1; distance <= 32 && remaining > 0; distance++) {
-          const position = boundary + step * distance;
-          if (rendered.has(position)) continue;
-          if (!mountedIndexes.current.has(position) || !instance.elementsCache.has(keys[position]!))
-            break;
-          remaining -= warmBytesAt(position);
-          if (remaining < 0) break;
-          rendered.add(position);
-        }
+        retainTimelineBuffer(
+          rendered,
+          near,
+          remaining,
+          (position) =>
+            mountedIndexes.current.has(position) && instance.elementsCache.has(keys[position]!),
+          warmBytesAt,
+        );
       }
       const anchorId = thresholdAnchor.current?.anchorId;
       const anchorIndex = anchorId ? index.get(anchorId) : undefined;
       if (anchorIndex !== undefined) rendered.add(anchorIndex);
       // 正在播放的语音／视频不因滚出视口而中断；其他离屏媒体随虚拟行释放。
-      for (const media of scrollRef.current?.querySelectorAll<HTMLElement>(
-        '.qq-media-voice.is-playing, video',
-      ) ?? []) {
-        if (media instanceof HTMLVideoElement && media.paused) continue;
-        const id = media.closest<HTMLElement>('[data-message-id]')?.dataset.messageId;
-        const position = id ? index.get(id) : undefined;
-        if (position !== undefined) rendered.add(position);
+      // 无活跃媒体时用 live HTMLCollection O(1) 跳过全树选择器扫描。
+      const scrollEl = scrollRef.current;
+      if (
+        scrollEl &&
+        (scrollEl.getElementsByClassName('is-playing').length > 0 ||
+          scrollEl.getElementsByTagName('video').length > 0)
+      ) {
+        for (const media of scrollEl.querySelectorAll<HTMLElement>(
+          '.qq-media-voice.is-playing, video',
+        )) {
+          if (media instanceof HTMLVideoElement && media.paused) continue;
+          const id = media.closest<HTMLElement>('[data-message-id]')?.dataset.messageId;
+          const position = id ? index.get(id) : undefined;
+          if (position !== undefined) rendered.add(position);
+        }
       }
       return [...rendered].sort((a, b) => a - b);
     },
     [index, keys, nearRows, scrollRef, warmPositions, canPrewarm, warmBytesAt, warmBudgetBytes],
   );
+  // ref 挂载回调期间延后同步测高，避免单次 React 提交内逐行 getClientRects + 写样式引发 N 次强制重排；
+  // 统一在同帧绘制前的 useLayoutEffect 里一次读完、一次 resizeItems 批写。
+  const deferringRefMeasure = useRef(false);
   const virtualizer = useVirtualizer<HTMLDivElement, HTMLDivElement>({
     count: ids.length,
     enabled: ids.length > 0,
@@ -289,7 +311,13 @@ export function useVirtualTimeline({
       // RO 已交付正高度时不重新触发布局。
       if (observed !== undefined && observed > 0) return observed;
       const index = instance.indexFromElement(element);
-      const cached = instance.itemSizeCache.get(instance.options.getItemKey(index));
+      const key = instance.options.getItemKey(index);
+      const cached = instance.itemSizeCache.get(key);
+      if (!entry && deferringRefMeasure.current) {
+        return (
+          cached ?? instance.measurementsCache[index]?.size ?? instance.options.estimateSize(index)
+        );
+      }
       const range = instance.range;
       // 额外预挂载的离屏行先登记观察，避免 React 提交时逐行强制布局。
       if (
@@ -397,12 +425,20 @@ export function useVirtualTimeline({
   );
   useLayoutEffect(() => {
     mountedIndexes.current = new Set(virtualItems?.map(({ index }) => index));
-  }, [virtualItems]);
+  }, [scope, virtualItems]);
+  const headKey = keys[0];
+  const previousHead = useRef({ scope, key: headKey });
   const resizedAnchorIndex = useRef(-1);
   virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item, _delta, instance) => {
     if (!enabled) return false;
-    // 缺口条在锚点正文之前，即使两者位于同一虚拟行也需要补偿。
+    // 缺口条和时间分隔线在锚点正文之前，即使两者位于同一虚拟行也需要补偿。
     if (item.index === resizedAnchorIndex.current) return true;
+    if (
+      item.index > 0 &&
+      previousHead.current.scope === scope &&
+      item.key === previousHead.current.key
+    )
+      return true;
     const offset = instance.scrollOffset ?? 0;
     // 已经完全滚过的行增高时，连同位置一起补偿，向上滚动时也保住正在读的消息。
     return instance.itemSizeCache.has(item.key) ? item.end <= offset : item.start < offset;
@@ -594,6 +630,26 @@ export function useVirtualTimeline({
     };
     const release = registerTimelineViewport(scroll, {
       scrollRevision: () => scrollRevision.current,
+      distanceFromStart: () =>
+        context.current.windowed
+          ? (context.current.virtualizer.scrollOffset ?? scroll.scrollTop)
+          : scroll.scrollTop,
+      olderLookaheadPx: () => {
+        const current = motion.current;
+        const now = performance.now();
+        // 仅在真实用户输入驱动的向上滚动中启用提前预读，避免程序化设 scrollTop 误触发分页。
+        if (
+          !context.current.active ||
+          current.direction !== -1 ||
+          current.velocity <= 0.15 ||
+          now - current.at > 260 ||
+          now - lastInputAt > 260
+        )
+          return 0;
+        const height = scroll.clientHeight;
+        if (height <= 0) return 0;
+        return Math.min(Math.max(480, height * 1.4), Math.max(320, current.velocity * 420));
+      },
       isUserScrolling: () =>
         touching.current ||
         (context.current.virtualizer.isScrolling &&
@@ -616,6 +672,9 @@ export function useVirtualTimeline({
       capture: () => (context.current.active ? undefined : suspendedAnchor.current),
       hasMessage: (id) => context.current.index.has(id),
       scrollTo: (id, options) => {
+        if (!context.current.index.has(id) && onMissingScrollTargetRef.current?.(id, options)) {
+          return true;
+        }
         scrollRevision.current++;
         return position(id, options?.align ?? 'center', {
           flash: options?.flash,
@@ -709,6 +768,18 @@ export function useVirtualTimeline({
   }, [active, scope, scrollRef, settleLocation, virtualizer]);
 
   useLayoutEffect(() => {
+    const previous = previousHead.current;
+    // 翻页时原首行可能失去时间分隔线。空闲时 ref 已经测量，滚动中则在
+    // 本次提交内补测，保留原首行身份直到两条路径都完成，再恢复阅读位置。
+    if (active && enabled && previous.scope === scope && previous.key && previous.key !== headKey) {
+      const row = virtualizer.elementsCache.get(previous.key);
+      const scroll = scrollRef.current;
+      if (scroll && row?.isConnected) timelineViewport(scroll)?.measureRows?.([row]);
+    }
+    previousHead.current = { scope, key: headKey };
+  }, [active, enabled, headKey, scope, scrollRef, virtualizer]);
+
+  useLayoutEffect(() => {
     const saved = thresholdAnchor.current;
     thresholdAnchor.current = undefined;
     const scroll = scrollRef.current;
@@ -745,6 +816,16 @@ export function useVirtualTimeline({
     new Map<ReturnType<typeof virtualizer.options.getItemKey>, HTMLDivElement>(),
   );
   const detachedRows = useRef(false);
+  const previousScopeRef = useRef(scope);
+  if (previousScopeRef.current !== scope) {
+    // 复用聊天容器切会话时，清空上一个会话遗留的行高缓存与待测队列，防止内存累积和窗口缩放后使用过期行高。
+    previousScopeRef.current = scope;
+    virtualizer.itemSizeCache.clear();
+    pendingScrollMeasurements.current.clear();
+    virtualizer.cancelScroll();
+  }
+  const measureEnvRef = useRef({ enabled, mobileWeb, warmPositions });
+  measureEnvRef.current = { enabled, mobileWeb, warmPositions };
   useLayoutEffect(() => {
     if (detachedRows.current) {
       detachedRows.current = false;
@@ -753,14 +834,10 @@ export function useVirtualTimeline({
     }
     const pending = pendingScrollMeasurements.current;
     if (!pending.size) return;
-    // 先读完本次提交的高度，再让虚拟列表更新行位置和阅读锚点。
+    // 先读完本次提交的全部高度，再一次 resizeItems 批写，彻底消除逐行强制重排。
     const measurements: [index: number, height: number][] = [];
     for (const [id, element] of pending) {
-      if (
-        element.isConnected &&
-        virtualizer.elementsCache.get(id) === element &&
-        !virtualizer.itemSizeCache.has(id)
-      ) {
+      if (element.isConnected && virtualizer.elementsCache.get(id) === element) {
         measurements.push([
           virtualizer.indexFromElement(element),
           virtualizer.options.measureElement(element, undefined, virtualizer),
@@ -768,7 +845,7 @@ export function useVirtualTimeline({
       }
     }
     pending.clear();
-    virtualizer.resizeItems(measurements);
+    if (measurements.length) virtualizer.resizeItems(measurements);
   });
 
   const measure = useCallback(
@@ -777,23 +854,50 @@ export function useVirtualTimeline({
         detachedRows.current = true;
         return;
       }
-      virtualizer.measureElement(element);
-      const range = virtualizer.range;
-      if (!element.isConnected || !enabled || !virtualizer.isScrolling || !range) return;
+      deferringRefMeasure.current = true;
+      try {
+        virtualizer.measureElement(element);
+      } finally {
+        deferringRefMeasure.current = false;
+      }
+      if (!element.isConnected) return;
       const index = virtualizer.indexFromElement(element);
-      // 运行在桌面宽窗时，RO 会在绘制前交付其余行；移动布局仍使用原有主动测量。
+      if (index < 0 || index >= virtualizer.options.count) return;
+      const id = virtualizer.options.getItemKey(index);
+      if (virtualizer.itemSizeCache.has(id)) return;
+      const {
+        enabled: isWindowed,
+        mobileWeb: isMobile,
+        warmPositions: warmSet,
+      } = measureEnvRef.current;
+      const range = virtualizer.range;
+      const isProgrammaticScroll = Boolean(
+        (virtualizer as unknown as { scrollState?: unknown }).scrollState,
+      );
+      if (!virtualizer.isScrolling || isProgrammaticScroll) {
+        // 空闲/首屏/程序定位/补页后批量测高：只跳过离屏预热行，所有正式挂载行在同一 useLayoutEffect 一次读高、一次批写，
+        // 既避免逐行强制重排，也保证首帧绘制前末行高度已准确落地不跳动。
+        if (
+          isWindowed &&
+          range &&
+          warmSet.has(index) &&
+          (index < range.startIndex || index > range.endIndex)
+        )
+          return;
+        pendingScrollMeasurements.current.set(id, element);
+        return;
+      }
+      if (!isWindowed || !range) return;
+      // 运行在桌面宽窗滚动中时，RO 会在绘制前交付其余行；仅首行同步入批保锚点。
       if (
         index < range.startIndex ||
         index > range.endIndex ||
-        (IS_ELECTRON && !mobileWeb && index !== range.startIndex)
+        (IS_ELECTRON && !isMobile && index !== range.startIndex)
       )
         return;
-      const id = virtualizer.options.getItemKey(index);
-      if (virtualizer.itemSizeCache.has(id)) return;
-      // 当前首行决定阅读锚点，继续集中读高并批量修正位置。
       pendingScrollMeasurements.current.set(id, element);
     },
-    [enabled, mobileWeb, virtualizer],
+    [virtualizer],
   );
 
   return {

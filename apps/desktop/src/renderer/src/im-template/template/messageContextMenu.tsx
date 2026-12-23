@@ -1,4 +1,5 @@
 import {
+  useContext,
   useEffect,
   useCallback,
   useId,
@@ -30,8 +31,15 @@ import { NumericText } from '../../components/NumericText';
 import { MessageMenuButton } from '../../components/MessageMenuButton';
 import { MessageMenuContext } from '../../components/MessageMenuButton.shared';
 import { MessageSequenceLabel } from '../../components/MessageProvenance';
-import { messageSequence, showsRoamingSource } from '../../components/MessageProvenance.shared';
-import type { Message } from './types';
+import { inputStatusTimeRange } from '../../components/InputStatusEventTip.shared';
+import {
+  MessageDeviceDirectoryContext,
+  messageSequence,
+  messageLocatorText,
+  resolveMessageDeviceView,
+  showsRoamingSource,
+} from '../../components/MessageProvenance.shared';
+import type { Conversation, Message } from './types';
 import { cn } from './classNames';
 import { canRepeatMessage } from '../../lib/messageRepeat';
 import { messageLogicalKey } from '../../lib/messageSelection';
@@ -42,7 +50,11 @@ import { messageMediaTarget } from '../../lib/messageMediaTarget';
 import { useSurfaceOutside } from '../../lib/surfaceOutside';
 import { useSurfaceRemovalFade } from '../../hooks/useSurfaceRemovalFade';
 import { useTabPanelMotion } from '../../hooks/useTabPanelMotion';
-import { OverlayLayerContext, useOverlayLayerScope } from '../../lib/overlayStack';
+import {
+  OverlayLayerContext,
+  registerOverlayElement,
+  useOverlayLayerScope,
+} from '../../lib/overlayStack';
 import { useRenderDocument } from '../../lib/renderDocument';
 import { useTabActive } from '../../components/RetainedTabs.shared';
 import { VoiceTranscribeMenuAction } from '../../components/VoiceTranscribeMenuAction';
@@ -75,6 +87,7 @@ export type MessageContextMenuState = {
 
 type Props = {
   state: MessageContextMenuState;
+  conversation?: Conversation | null;
   metadataPrecision?: 'second' | 'millisecond';
   metadataSequence?: string;
   onClose?: () => void;
@@ -98,6 +111,7 @@ type Props = {
   deleteLabel?: string;
   onDownloadImage?: (url: string, message: Message) => void;
   onSaveMedia?: () => void;
+  onSaveRawVoice?: () => void;
   downloadDisabled?: boolean;
   reactionCatalog?: readonly ReactionItem[];
   onSetReaction?: (message: Message, code: string, isSet: boolean) => void;
@@ -137,17 +151,34 @@ export function MessageContextMenu(props: Props) {
   const messageKey = messageLogicalKey(message);
   const metadataId = useId();
   const time = props.metadataPrecision
-    ? formatDateTime(message.createdAt, props.metadataPrecision)
+    ? (inputStatusTimeRange(message, props.metadataPrecision) ??
+      formatDateTime(message.createdAt, props.metadataPrecision))
     : '';
   const seq = props.metadataPrecision
     ? messageSequence(props.metadataSequence ?? message.msgSeq)
     : null;
   const roaming = Boolean(props.metadataPrecision && showsRoamingSource(message));
-  const hasMetadata = Boolean(time || seq || roaming);
+  const deviceDirectory = useContext(MessageDeviceDirectoryContext);
+  const hasDeviceInstId = Boolean(props.metadataPrecision && message.deviceSource?.fromInstId);
+  useEffect(() => {
+    if (hasDeviceInstId) deviceDirectory.ensureLoaded?.();
+  }, [hasDeviceInstId, deviceDirectory.ensureLoaded]);
+  const { presentation: devicePresentation } = resolveMessageDeviceView(
+    message,
+    deviceDirectory,
+    Boolean(props.metadataPrecision),
+  );
+  const deviceText = devicePresentation?.menuLabel ?? null;
+  const hasMetadata = Boolean(time || seq || roaming || deviceText);
   const timeId = time ? `${metadataId}-time` : undefined;
   const roamingId = roaming ? `${metadataId}-roaming` : undefined;
+  const deviceId = deviceText ? `${metadataId}-device` : undefined;
   const originElement = state.originElement;
   const { panel: menuRef } = useTabPanelMotion(JSON.stringify([messageKey, state.x, state.y]));
+  useLayoutEffect(
+    () => (tabActive ? registerOverlayElement(menuRef.current, scope) : undefined),
+    [tabActive, menuRef, scope],
+  );
   useSurfaceRemovalFade(menuRef, { enabled: tabActive });
   const focusedIndex = useRef(0);
   const restoreFocus = useRef(true);
@@ -292,7 +323,7 @@ export function MessageContextMenu(props: Props) {
           ? Node.DOCUMENT_POSITION_PRECEDING
           : Node.DOCUMENT_POSITION_FOLLOWING;
         next =
-          (event.shiftKey ? order.toReversed() : order).find(
+          (event.shiftKey ? [...order].reverse() : order).find(
             (element) => origin && Boolean(origin.compareDocumentPosition(element) & direction),
           ) ?? null;
       }
@@ -384,7 +415,9 @@ export function MessageContextMenu(props: Props) {
           role={pickerOpen ? 'dialog' : 'menu'}
           aria-label={pickerOpen ? '贴表情' : '消息操作'}
           aria-describedby={
-            pickerOpen ? undefined : [timeId, roamingId].filter(Boolean).join(' ') || undefined
+            pickerOpen
+              ? undefined
+              : [timeId, roamingId, deviceId].filter(Boolean).join(' ') || undefined
           }
           data-hover-delay="0"
           className={cn(
@@ -535,6 +568,17 @@ export function MessageContextMenu(props: Props) {
                             save,
                             props.downloadDisabled ? '正在准备媒体保存，请稍候' : null,
                           ),
+                      ...(media?.kind === 'ptt' && props.onSaveRawVoice
+                        ? [
+                            action(
+                              'save-raw-voice',
+                              '保存语音原件',
+                              <Download {...icon} />,
+                              props.onSaveRawVoice,
+                              props.downloadDisabled ? '正在准备媒体保存，请稍候' : null,
+                            ),
+                          ]
+                        : []),
                     ])}
                   </div>
                   <div className="message-reveal-action">{props.revealAction}</div>
@@ -594,10 +638,21 @@ export function MessageContextMenu(props: Props) {
                       <NumericText>{time}</NumericText>（北京时间）
                     </span>
                   ) : null}
-                  {seq ? <MessageSequenceLabel seq={seq} inMenu /> : null}
+                  {seq ? (
+                    <MessageSequenceLabel
+                      seq={seq}
+                      copyText={messageLocatorText(seq, message, props.conversation)}
+                      inMenu
+                    />
+                  ) : null}
                   {roaming ? (
                     <span id={roamingId} aria-hidden="true">
                       {message.sourceFormat === 'native' ? 'QQ 原生漫游' : 'WeQ 漫游缓存'}
+                    </span>
+                  ) : null}
+                  {deviceText ? (
+                    <span id={deviceId} aria-hidden="true">
+                      {deviceText}
                     </span>
                   ) : null}
                 </p>

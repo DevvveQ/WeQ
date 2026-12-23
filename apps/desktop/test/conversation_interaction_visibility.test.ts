@@ -15,6 +15,7 @@ import {
   useConversationInteractionBadges,
 } from '../src/renderer/src/hooks/useConversationInteractionBadges';
 import { useToast } from '../src/renderer/src/components/Toast.shared';
+import * as notificationPolicy from '../src/renderer/src/lib/notificationPolicy';
 
 const interactionPush = vi.hoisted(() => ({
   onData: undefined as ((snapshot: ConversationInteractionSnapshot) => void) | undefined,
@@ -220,4 +221,38 @@ it('将未进入序号分页的消息按时间和身份插回窗口，不重复�
     second,
     next,
   ]);
+});
+
+it('互动重订阅把历史已读标识合为一批，重复快照不再发送', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const dismiss = vi
+    .spyOn(notificationPolicy, 'dismissNotificationSystems')
+    .mockImplementation(() => {});
+  const root = createRoot(document.createElement('div'));
+  const binding = { expectedAccountUin: '10001', expectedAccountConfigId: 'history' };
+  const ids = Array.from({ length: 176 }, (_, index) =>
+    conversationInteractionId({
+      kind: 'c2c',
+      conv: 'history-peer',
+      msgId: String(index),
+      action: 'recall',
+    }),
+  );
+  function Probe() {
+    useConversationInteractionBadges(binding, true);
+    return null;
+  }
+  try {
+    act(() => root.render(h(Probe)));
+    act(() => interactionPush.onData?.({ pending: [], badges: [], seen: ids }));
+    expect(dismiss).toHaveBeenCalledWith(
+      ids.map((id) => interactionBannerPrefix('10001', 'history') + id),
+    );
+    act(() => interactionPush.onData?.({ pending: [], badges: [], seen: ids }));
+    expect(dismiss).toHaveBeenCalledOnce();
+  } finally {
+    act(() => root.unmount());
+    dismiss.mockRestore();
+    vi.unstubAllGlobals();
+  }
 });

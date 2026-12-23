@@ -116,7 +116,7 @@ html
     .weq-qzn-composer footer,
     .weq-qzn-public-composer > div,
     .weq-content-toolbar > div,
-    .weq-conversation-notice:has(> input)
+    .weq-conversation-notice.has-input
   )
   > :is(button, input, .weq-select-trigger):where(:not(.icon-button)) {
   align-self: stretch;

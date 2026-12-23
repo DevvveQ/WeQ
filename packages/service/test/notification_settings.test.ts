@@ -152,7 +152,7 @@ it('通知配置保存重开保留，单列更新不覆盖其他渠道，未触�
   });
   expect(f.service.getSettings().notificationEvents.recall.system).toBe(true);
   f.service.setSettings({ notificationEvents: { mail: { banner: true } } });
-  f.service.setSettings({ showMessageTime: true });
+  f.service.setSettings({ showMessageTime: 'always' });
   expect(f.open().getSettings().notificationEvents.mail).toEqual({ banner: true, system: false });
   expect(f.open().getSettings().notificationEvents.runtime.banner).toBe(false);
   expect(f.open().getSettings().notificationEvents.recall.system).toBe(true);
@@ -244,7 +244,7 @@ it('单会话覆盖独立保存，重开后优先于范围；清除后重新跟�
 });
 it('首次旧账号迁移前保存无关设置，不固化通知默认值遮蔽随后迁入的旧选择', () => {
   const f = configFixture();
-  f.service.setSettings({ showMessageTime: true });
+  f.service.setSettings({ showMessageTime: 'always' });
   expect(f.service.read().settings?.notificationEvents).toBeUndefined();
   f.service.patchSharedPreference('mail', { mailNotifications: false });
   f.service.patchSharedPreference('antiRecall', { notifyEnabled: true });

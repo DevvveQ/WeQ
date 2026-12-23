@@ -10,6 +10,7 @@ import {
   rm,
   writeFile,
 } from 'node:fs/promises';
+import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -20,7 +21,9 @@ import {
   nativeFiles,
   nativePlatform,
   nativeSourceFingerprint,
+  parseRepoWeqbotDaemonCommand,
   prepareNative,
+  releaseAttachedDaemons,
 } from './dev-native.mjs';
 import { exists, hashFile, readJson, writeJson } from './dev-prepare.mjs';
 import { runCommand } from './dev-process.mjs';
@@ -61,9 +64,15 @@ async function sourceFixture(t) {
   await mkdir(join(source, 'src'), { recursive: true });
   await mkdir(join(source, 'build_support'), { recursive: true });
   await mkdir(join(source, 'dress-packer/src'), { recursive: true });
+  await writeFile(
+    join(source, 'dress-packer/Cargo.toml'),
+    '[package]\nname="nt-helper-dress-pack"\n[workspace]\n',
+  );
+  await writeFile(join(source, 'dress-packer/Cargo.lock'), 'version = 4\n');
   await writeFile(join(source, 'dress-packer/src/main.rs'), 'fixture packer');
   await writeFile(join(source, 'build_support/dress.rs'), 'fixture dress packer');
   await writeFile(join(source, 'Cargo.toml'), '[package]\nname="nt-helper"');
+  await writeFile(join(source, 'Cargo.lock'), 'version = 4\n');
   await writeFile(join(source, 'src/lib.rs'), 'fixture source');
   await writeFile(join(source, '.gitignore'), 'resources/dress/*_resources\ntarget/\n');
   await mkdir(join(source, 'resources/dress'), { recursive: true });
@@ -77,7 +86,10 @@ async function sourceFixture(t) {
 }
 
 async function fakeDressPack(args, options) {
-  assert.equal(args[args.indexOf('-p') + 1], 'nt-helper-dress-pack');
+  assert(!args.includes('-p'));
+  const manifest = args[args.indexOf('--manifest-path') + 1];
+  assert(manifest?.endsWith(join('dress-packer', 'Cargo.toml')));
+  assert(args[args.indexOf('--target-dir') + 1]);
   assert(args.includes('--release'));
   const output = args.at(-1);
   await mkdir(output);
@@ -344,8 +356,16 @@ test('local 按目标编译、移除发布时间戳、保持成套验证，源�
   let packs = 0;
   let packedSeed;
   let verifications = 0;
+  let helpers = 0;
+  await mkdir(join(source, 'authorization-helper'), { recursive: true });
+  await writeFile(join(source, 'authorization-helper/Cargo.toml'), '[package]');
+  const helper = join(target, platform.target, 'weq-dev', platform.helper);
   const run = async (command, args, options) => {
     if (command === 'git') return runCommand(command, args, options);
+    if (command === helper) {
+      assert.deepEqual(args, ['build-info']);
+      return JSON.stringify({ channel: 'development', isDev: true, target: platform.target });
+    }
     assert.equal(command, 'cargo');
     assert.equal(options.env.BUILD_TIMESTAMP, undefined);
     assert.equal(options.env.CARGO_BUILD_TARGET, undefined);
@@ -355,6 +375,11 @@ test('local 按目标编译、移除发布时间戳、保持成套验证，源�
       packs++;
       packedSeed = options.env.DRESS_KEY_SEED;
       return fakeDressPack(args, options);
+    }
+    if (args.includes('weq-authorization-helper')) {
+      assert.equal(args[args.indexOf('--profile') + 1], 'weq-dev');
+      await writeFile(helper, `helper-${++helpers}`);
+      return;
     }
     builds++;
     assert.equal(options.env.DRESS_KEY_SEED, packedSeed, 'native 使用缓存装扮的同一密钥');
@@ -384,6 +409,8 @@ test('local 按目标编译、移除发布时间戳、保持成套验证，源�
   assert.equal(builds, 1);
   assert.equal(packs, 1);
   assert.equal(verifications, 2);
+  assert.equal(helpers, 1);
+  assert.equal(await readFile(join(root, platform.directory, platform.helper), 'utf8'), 'helper-1');
   const installed = await readJson(join(root, 'native/.installed.json'));
   assert.equal(installed.localBuild.profile, 'weq-dev');
   await writeJson(join(root, 'native/.installed.json'), {
@@ -408,12 +435,24 @@ test('local 按目标编译、移除发布时间戳、保持成套验证，源�
   await writeFile(join(source, 'src/lib.rs'), 'another change');
   await prepareNative(root, config, options);
   assert.equal(packs, 1, '源码提交变化不重新打包或更换缓存密钥');
+  await writeFile(join(source, 'Cargo.toml'), '[package]\nname="nt-helper"\nversion="2.8.9"');
+  await writeFile(join(source, 'Cargo.lock'), 'version = 4\n# unrelated dep\n');
+  await prepareNative(root, config, options);
+  assert.equal(packs, 1, '根 Cargo.toml/Cargo.lock 变化不重新打包');
   await writeFile(join(source, 'resources/dress/font_resources'), 'changed raw');
   await prepareNative(root, config, options);
   assert.equal(packs, 2, '原始资源变化才重新打包');
   await writeFile(join(source, 'dress-packer/src/main.rs'), 'changed packer');
   await prepareNative(root, config, options);
   assert.equal(packs, 3, '打包工具变化重新打包');
+  await writeFile(join(source, 'dress-packer/Cargo.lock'), 'version = 4\n# packer dep\n');
+  await prepareNative(root, config, options);
+  assert.equal(packs, 4, '打包工具独立锁文件变化重新打包');
+  const installedHelper = join(root, platform.directory, platform.helper);
+  await writeFile(installedHelper, 'broken');
+  await prepareNative(root, config, options);
+  assert.equal(await readFile(installedHelper, 'utf8'), `helper-${helpers}`);
+  assert.equal(helpers, builds);
   assert.equal(await exists(join(target, '.weq-dev-build-lock')), false);
 });
 
@@ -559,6 +598,59 @@ opt-level = 3
   );
   assert.match(release.stderr, /codegen-units=1(?:\s|`)/);
   assert.doesNotMatch(release.stderr, /incremental=|lto=off/);
+});
+
+test('local native 被占用时可复用当前构建，源码变化则仅在旧构建可用时继续', async (t) => {
+  const { root, source, platform } = await sourceFixture(t);
+  await fill(root, platform, 'old');
+  const old = await marker(root, platform, {
+    localBuild: {
+      sourceFingerprint: await nativeSourceFingerprint(source),
+      platform: platform.key,
+      profile: 'weq-dev',
+    },
+  });
+  const record = join(root, 'native/.installed.json');
+  await writeJson(record, old);
+  const busy = new Error('native in use');
+  let occupancyChecks = 0;
+  let verifications = 0;
+  const prepare = () =>
+    prepareNative(
+      root,
+      { mode: 'local', source, jobs: 2 },
+      {
+        platform,
+        log: silent,
+        async unused() {
+          occupancyChecks++;
+          throw busy;
+        },
+        async verify(bundle, repo, flags) {
+          assert.equal(bundle, root);
+          assert.equal(repo, root);
+          assert.equal(flags.local, true);
+          verifications++;
+        },
+        run: async (command, args, options) => {
+          assert.equal(command, 'git', '占用时不编译');
+          return runCommand(command, args, options);
+        },
+      },
+    );
+
+  assert.equal(await prepare(), undefined);
+  assert.equal(occupancyChecks, 0);
+  await writeFile(join(source, 'src/lib.rs'), 'changed while native is in use');
+  assert.deepEqual(await prepare(), { fallback: true });
+  assert.equal(occupancyChecks, 1);
+  assert.equal(verifications, 2);
+  assert.deepEqual(await readJson(record), old);
+  assert.equal(await bundleMatches(root, old, platform), true);
+
+  await writeFile(join(root, nativeFiles(platform)[0]), 'broken');
+  await assert.rejects(prepare(), (error) => error === busy);
+  assert.equal(verifications, 2);
 });
 
 test('local 编译失败复用通过校验的现有构建，不改来源记录，下次启动仍重试编译', async (t) => {
@@ -798,4 +890,130 @@ test('独立装扮缓存校验哈希、来源与缺件；失败不替换旧缓�
     assert.deepEqual(await readFile(join(first.directory, 'font.dat')), old);
     assert.deepEqual(await readdir(target), ['.weq-dev-dress']);
   }
+});
+
+test('解析本仓库 weqbot daemon 命令行（含空格路径）并排除其他仓库或多余参数', () => {
+  const repo = '/tmp/WeQ dev repo';
+  const entry = join(repo, 'resources/weqbot/weqbot-daemon.mjs');
+  const socketPath = '/tmp/weqbot run/weqbot-1541519346.sock';
+  assert.deepEqual(
+    parseRepoWeqbotDaemonCommand(
+      `/path/to/Electron ${entry} --serve --account 1541519346 --socket ${socketPath}`,
+      [repo],
+    ),
+    { entry, uin: '1541519346', socketPath },
+  );
+  assert.equal(
+    parseRepoWeqbotDaemonCommand(
+      `/path/to/Electron /other/WeQ/resources/weqbot/weqbot-daemon.mjs --serve --account 1541519346 --socket ${socketPath}`,
+      [repo],
+    ),
+    null,
+  );
+  assert.equal(
+    parseRepoWeqbotDaemonCommand(
+      `/path/to/Electron ${entry} --serve --account abc --socket ${socketPath}`,
+      [repo],
+    ),
+    null,
+  );
+});
+
+test('更新 native 时仅优雅停止本仓库非独立模式 weqbot daemon，独立模式与混合占用均不误停', async (t) => {
+  if (process.platform === 'win32') return t.skip('Unix socket 用例仅限 POSIX');
+  const { root } = await fixture(t);
+  const entry = join(root, 'resources/weqbot/weqbot-daemon.mjs');
+  const shortTmp = await mkdtemp(join(tmpdir(), 'wq-d-'));
+  t.after(() => rm(shortTmp, { recursive: true, force: true }));
+  const makeDaemon = async (mode, replyAlreadyOnline = false) => {
+    const socketPath = join(shortTmp, `d-${Math.random().toString(36).slice(2, 8)}.sock`);
+    const events = [];
+    let alive = true;
+    const server = createServer((conn) => {
+      let buf = '';
+      conn.on('data', (chunk) => {
+        buf += chunk.toString('utf8');
+        const idx = buf.indexOf('\n');
+        if (idx === -1) return;
+        const req = JSON.parse(buf.slice(0, idx));
+        buf = buf.slice(idx + 1);
+        events.push({ method: req.method, params: req.params });
+        if (req.method === 'status') {
+          conn.write(
+            `${JSON.stringify({ v: 1, kind: 'response', id: req.id, ok: true, result: { mode } })}\n`,
+          );
+          return;
+        }
+        if (req.method === 'shutdown' && replyAlreadyOnline) {
+          conn.write(
+            `${JSON.stringify({ v: 1, kind: 'response', id: req.id, ok: false, error: { code: 'ALREADY_ONLINE', message: 'standalone' } })}\n`,
+          );
+          return;
+        }
+        if (req.method === 'shutdown') {
+          conn.write(
+            `${JSON.stringify({ v: 1, kind: 'response', id: req.id, ok: true, result: null })}\n`,
+          );
+          alive = false;
+          conn.end();
+          server.close(() => void rm(socketPath, { force: true }));
+        }
+      });
+    });
+    await new Promise((resolveListen) => server.listen(socketPath, resolveListen));
+    t.after(() => new Promise((done) => server.close(() => done())));
+    return { socketPath, events, isAlive: () => alive };
+  };
+
+  // 独立模式：不发 shutdown
+  const standalone = await makeDaemon('standalone');
+  const standaloneRes = await releaseAttachedDaemons(root, ['4001'], {
+    log: silent,
+    isAlive: standalone.isAlive,
+    readHolder: async () => ({ entry, uin: '10001', socketPath: standalone.socketPath }),
+  });
+  assert.equal(standaloneRes.released, false);
+  assert.match(standaloneRes.error.message, /独立模式/);
+  assert.deepEqual(
+    standalone.events.map((e) => e.method),
+    ['status'],
+  );
+
+  // 混合占用（一个是 attached，一个是未知进程）：先全量校验，绝不误停 attached
+  const attachedSafe = await makeDaemon('attached');
+  const mixedRes = await releaseAttachedDaemons(root, ['4002', '4003'], {
+    log: silent,
+    isAlive: (pid) => (pid === 4002 ? attachedSafe.isAlive() : true),
+    readHolder: async (pid) =>
+      pid === 4002 ? { entry, uin: '10002', socketPath: attachedSafe.socketPath } : null,
+  });
+  assert.equal(mixedRes.released, false);
+  assert.deepEqual(attachedSafe.events, [{ method: 'status', params: {} }]);
+
+  // shutdown 时恰好切到独立模式：尊重 ALREADY_ONLINE，不强杀
+  const racing = await makeDaemon('attached', true);
+  const racingRes = await releaseAttachedDaemons(root, ['4004'], {
+    log: silent,
+    isAlive: racing.isAlive,
+    readHolder: async () => ({ entry, uin: '10004', socketPath: racing.socketPath }),
+  });
+  assert.equal(racingRes.released, false);
+  assert.match(racingRes.error.message, /独立模式/);
+  assert.deepEqual(
+    racing.events.map((e) => e.method),
+    ['status', 'shutdown'],
+  );
+
+  // 有头模式（attached）：优雅发送 shutdown({ unlessMode: 'standalone' }) 并等待退出
+  const attached = await makeDaemon('attached');
+  const okRes = await releaseAttachedDaemons(root, ['4005'], {
+    log: silent,
+    isAlive: attached.isAlive,
+    readHolder: async () => ({ entry, uin: '10005', socketPath: attached.socketPath }),
+  });
+  assert.equal(okRes.released, true);
+  assert.deepEqual(attached.events, [
+    { method: 'status', params: {} },
+    { method: 'shutdown', params: { reason: 'native-update', unlessMode: 'standalone' } },
+  ]);
 });

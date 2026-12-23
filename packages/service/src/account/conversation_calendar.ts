@@ -40,6 +40,7 @@ export interface CalendarBatch {
   }>;
   cursor?: unknown;
   done: boolean;
+  reset?: boolean;
   progress?: CalendarScanProgress;
 }
 export interface CalendarScanProgress {
@@ -1107,6 +1108,25 @@ export class ConversationCalendarJob {
         if (!this.current()) return;
         if (owner.generation !== generation) continue;
         this.connectionWaits.delete(task);
+        if (page.reset) {
+          this.releaseRows(task);
+          task.count = 0;
+          task.counted = false;
+          task.detailed = false;
+          task.cursor = undefined;
+          task.progress = undefined;
+          task.readStartedAt = undefined;
+          task.failures = 0;
+          task.successfulBatches = 0;
+          task.limit = CALENDAR_BATCH_SIZE;
+          this.sortedRows.delete(task.day);
+          this.log(
+            'info',
+            task.source.kind,
+            `${task.day} · ${CALENDAR_SOURCE_LABELS[task.source.kind]}｜索引已更新，从头使用新索引续查`,
+          );
+          continue;
+        }
         const applicable = page.rows.filter(
           (message) => message.time >= task.start && message.time < task.end,
         );

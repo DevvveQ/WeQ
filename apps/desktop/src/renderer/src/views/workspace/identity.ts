@@ -256,6 +256,7 @@ export const GROUP_NOTIFY_ACTION: Record<number, string> = {
   11: '被管理员拒绝加入',
   13: '退出了群聊',
   15: '被取消管理员权限',
+  16: '被取消管理员权限',
 };
 
 /** 61003 —— 这条通知的处理状态。 */
@@ -313,9 +314,10 @@ export function groupNotifyToGroupRequest(
     createdAt,
   );
   const handleState = GROUP_NOTIFY_HANDLE_STATE[notify.verifyStatus] ?? 'none';
-  // 处理人只在真的有人处理过时才有意义 —— 未处理的申请里 61007 可能残留邀请人。
+  // 管理员变更无需审批也有操作人，待审批申请的 61007 则可能是邀请人。
+  const roleChange = notify.status === 3 || notify.status === 15 || notify.status === 16;
   const operator =
-    notify.operatorUid && (handleState === 'agreed' || handleState === 'refused')
+    notify.operatorUid && (roleChange || handleState === 'agreed' || handleState === 'refused')
       ? groupNotifyUserToContact(
           notify.operatorUid,
           notify.operatorUin,

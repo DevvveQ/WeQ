@@ -61,6 +61,15 @@ it('远端秒级时间用北京时间，本地无时区日期保留原值，异�
   expect(mergeGroupNotices([local])[0]!.date).toBe('2026-10-20 01:30:00');
   expect(mergeGroupNotices([], [{ ...online, publishTime: Number.MAX_VALUE }])[0]!.date).toBe('');
 });
+it('公告时间支持 IPC 秒数字符串，无法使用的时间按来源回退', () => {
+  const seconds = String(Date.parse('2026-10-19T18:00:00Z') / 1000);
+  const expected = '2026-10-20 02:00:00';
+  expect(mergeGroupNotices([{ ...local, ctime: seconds }])[0]!.date).toBe(expected);
+  const fallback = { ...local, ctime: '0', msgTime: seconds };
+  expect(mergeGroupNotices([fallback])[0]!.date).toBe(expected);
+  expect(mergeGroupNotices([fallback], [{ ...online, publishTime: 0 }])[0]!.date).toBe(expected);
+  expect(mergeGroupNotices([{ ...local, ctime: '0', msgTime: '0' }])[0]!.date).toBe('');
+});
 it('在线与本地正文都解码换行和空格，不把正文作为 HTML 渲染或反复解码', () => {
   const text = '第一行&#10;第二行&nbsp;@合成成员&nbsp;&amp; &lt;b&gt;正文&lt;/b&gt; &amp;#10;';
   const expected = '第一行\n第二行\u00a0@合成成员\u00a0& <b>正文</b> &#10;';

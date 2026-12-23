@@ -302,11 +302,17 @@ html[data-theme][data-weq-input-modality='keyboard']
   color: var(--weq-fg-secondary);
 }
 
-.weq-select .weq-source-tab:hover,
 .weq-select .weq-source-tab.is-active {
   color: var(--weq-fg-primary);
   background: color-mix(in srgb, var(--weq-accent-effective) 15%, var(--weq-bg-surface));
   box-shadow: none;
+}
+@media (hover: hover) {
+  .weq-select .weq-source-tab:not(.is-active):hover {
+    color: var(--weq-fg-primary);
+    background: color-mix(in srgb, var(--weq-fg-primary) 6%, var(--weq-bg-surface));
+    box-shadow: none;
+  }
 }
 
 .weq-select .weq-select-right {

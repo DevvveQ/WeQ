@@ -7,6 +7,7 @@ import {
   stripThinkingParameters,
   THINKING_MODES,
 } from '../src/thinking';
+import { resolveReasoningEffort } from '../src/api_usage';
 
 it.each(THINKING_MODES)('思考格式 %s 按开启/关闭写入并剥离请求体', (mode) => {
   const thinking = { mode, levels: ['off', 'high'] } as const;
@@ -108,4 +109,23 @@ it('规范化思考配置拒绝非法格式与空档位', () => {
   expect(
     normalizeThinkingConfig({ mode: 'reasoning_effort', levels: [' high ', 'high', ''] }),
   ).toEqual({ mode: 'reasoning_effort', levels: ['high'] });
+});
+
+it('未配置 thinking 或不包含 off 时 resolveReasoningEffort 对 off 返回 null', () => {
+  const base = { baseUrl: 'https://example.invalid/v1', apiKey: 'k', model: 'm' };
+  expect(resolveReasoningEffort({ ...base, reasoningEffort: 'off' })).toBeNull();
+  expect(
+    resolveReasoningEffort({
+      ...base,
+      thinking: { mode: 'reasoning_effort', levels: ['low', 'high'] },
+      reasoningEffort: 'off',
+    }),
+  ).toBeNull();
+  expect(
+    resolveReasoningEffort({
+      ...base,
+      thinking: { mode: 'reasoning_effort', levels: ['off', 'low', 'high'] },
+      reasoningEffort: 'off',
+    }),
+  ).toBe('off');
 });

@@ -153,7 +153,12 @@ export function sortFriends(
     if (sort === 'nick') return text(contact.nick);
     if (sort === 'uin') return friendDirectoryNumber(contact);
     if (sort === 'age') return births.get(contact)!.ageOrder;
-    if (sort === 'intimacy') return positive(contact.intimacy);
+    if (sort === 'intimacy') {
+      const cached = friendMetric(rows, contact, 'intimacy');
+      return typeof cached === 'number' && Number.isFinite(cached) && cached >= 0
+        ? cached
+        : positive(contact.intimacy);
+    }
     if (sort === 'sigUpdateTime') return profileTimeSeconds(contact.sigUpdateTime);
     if (sort === 'lastMessageAt') {
       const time = friendMetric(rows, contact, sort);

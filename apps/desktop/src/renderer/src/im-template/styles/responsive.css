@@ -60,8 +60,10 @@
   cursor: pointer;
 }
 
-.tools-row:hover {
-  background: #f3f4f6;
+@media (hover: hover) {
+  .tools-row:hover {
+    background: #f3f4f6;
+  }
 }
 
 .tools-row-icon {
@@ -246,10 +248,16 @@
   cursor: pointer;
 }
 
-.tools-detail-related button.active,
-.tools-detail-related button:hover {
+.tools-detail-related button.active {
   border-color: #d9e8fb;
   background: #eef6ff;
+}
+
+@media (hover: hover) {
+  .tools-detail-related button:not(.active):hover {
+    border-color: #e2e8f0;
+    background: #f6f8fb;
+  }
 }
 
 .tools-detail-related strong {
@@ -593,13 +601,13 @@
   -webkit-appearance: none;
 }
 
-:where(html[data-weq-layout='single']) .search-box:has(input:not(:placeholder-shown)) {
+:where(html[data-weq-layout='single']) .search-box.has-query {
   grid-template-columns: 22px minmax(0, 1fr);
   justify-content: stretch;
 }
 
 :where(html[data-weq-layout='single']) .search-box:focus-within input,
-:where(html[data-weq-layout='single']) .search-box:has(input:not(:placeholder-shown)) input {
+:where(html[data-weq-layout='single']) .search-box.has-query input {
   width: 100%;
 }
 
@@ -674,9 +682,14 @@
   height: 18px;
 }
 
-:where(html[data-weq-layout='single']) .contact-tools > button:hover,
 :where(html[data-weq-layout='single']) .contact-tools > button.active {
   background: #f3f4f7;
+}
+
+@media (hover: hover) {
+  :where(html[data-weq-layout='single']) .contact-tools > button:not(.active):hover {
+    background: #f7f8fa;
+  }
 }
 
 :where(html[data-weq-layout='single']) .contact-tools > button + button {
@@ -746,23 +759,23 @@
   background: #f1f2f4;
 }
 
-:where(html[data-weq-layout='single']) .chat-pane:has(.composer > .emoji-panel),
-:where(html[data-weq-layout='single']) .chat-pane:has(.composer > .composer-plus-panel) {
+:where(html[data-weq-layout='single']) .chat-pane.has-composer-emoji-panel,
+:where(html[data-weq-layout='single']) .chat-pane.has-composer-plus-panel {
   --composer-height: var(--mobile-composer-panel-height, 336px) !important;
 }
 
-:where(html[data-weq-layout='single']) .chat-pane:has(.composer > .emoji-panel) {
+:where(html[data-weq-layout='single']) .chat-pane.has-composer-emoji-panel {
   --mobile-composer-panel-height: min(
     452px,
     calc(var(--weq-mobile-viewport-height, 100dvh) - 112px)
   );
 }
 
-:where(html[data-weq-layout='single']) .chat-pane:has(.composer > .emoji-panel) .composer {
+:where(html[data-weq-layout='single']) .chat-pane.has-composer-emoji-panel .composer {
   grid-template-rows: var(--mobile-composer-editor-height, 42px) 48px minmax(0, 1fr);
 }
 
-:where(html[data-weq-layout='single']) .chat-pane:has(.composer > .composer-plus-panel) .composer {
+:where(html[data-weq-layout='single']) .chat-pane.has-composer-plus-panel .composer {
   grid-template-rows: var(--mobile-composer-editor-height, 42px) 48px minmax(0, 1fr);
 }
 
@@ -896,6 +909,10 @@
   overflow-y: hidden;
 }
 
+:where(html[data-weq-layout='single']) .avatar-context-menu button {
+  min-height: 44px;
+}
+
 :where(html[data-weq-layout='single']) .message-context-menu-mobile {
   z-index: 85;
   width: min(64vw, 224px);
@@ -937,8 +954,10 @@
   height: 21px;
 }
 
-:where(html[data-weq-layout='single']) .message-context-menu-mobile button:hover {
-  background: rgba(255, 255, 255, 0.08);
+@media (hover: hover) {
+  :where(html[data-weq-layout='single']) .message-context-menu-mobile button:hover {
+    background: rgba(255, 255, 255, 0.08);
+  }
 }
 
 :where(html[data-weq-layout='single'])
@@ -1836,9 +1855,16 @@ html:where([data-weq-layout='single'])[data-theme='dark'] .contact-tab-switch {
   color: #eef0f3;
 }
 
-html:where([data-weq-layout='single'])[data-theme='dark'] .contact-tools > button:hover,
 html:where([data-weq-layout='single'])[data-theme='dark'] .contact-tools > button.active {
   background: #23272a;
+}
+
+@media (hover: hover) {
+  html:where([data-weq-layout='single'])[data-theme='dark']
+    .contact-tools
+    > button:not(.active):hover {
+    background: #1e2124;
+  }
 }
 
 html:where([data-weq-layout='single'])[data-theme='dark'] .mobile-detail-row,
@@ -1908,8 +1934,7 @@ html:where([data-weq-layout='single'])[data-theme='dark']
   button:focus-visible,
 html:where([data-weq-layout='single'])[data-theme='dark']
   .mobile-composer-expanded-tools
-  button.active,
-html:where([data-weq-layout='single'])[data-theme='dark'] .tools-row:hover {
+  button.active {
   background: #24272a;
 }
 

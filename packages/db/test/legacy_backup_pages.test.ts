@@ -10,6 +10,14 @@ import { GroupMemberDb } from '../src/group_info/member';
 import { GroupEssenceDb } from '../src/group_info/essence';
 import { GroupExtDb } from '../src/group_info/ext';
 import { GroupMemberLevelInfoDb } from '../src/group_info/member_level';
+import { GroupBulletinDb } from '../src/group_info/bulletin';
+import { GroupNotifyDb } from '../src/group_info/notify';
+import { RecentContactTopDb } from '../src/contact/recent_contact_top';
+import { HiddenSessionDb } from '../src/contact/hidden_session';
+import { ServiceAssistantContactDb } from '../src/contact/service_assistant_contact';
+import { DraftDb } from '../src/contact/draft';
+import { BuddyRequestDb } from '../src/profile/buddy_req';
+import { CategoryDb } from '../src/profile/category';
 import { DeletedSessionDb } from '../src/contact/deleted_session';
 import { FileAssistantDb } from '../src/file_assistant/file_assistant';
 import { GroupDetailDb } from '../src/group_info/detail';
@@ -96,6 +104,36 @@ it('旧备份没有可选功能表时返回空结果，不阻断群资料和会�
   expect(await new GroupMemberLevelInfoDb(nt, opts).getLevelInfo(777n)).toBeNull();
   expect(await new DeletedSessionDb(nt, opts).listDeletedSessions()).toEqual([]);
   expect(await new MiscDb(nt, opts).getUserOnlineStatus('u_member')).toBeNull();
+  expect(await new GroupBulletinDb(nt, opts).listBulletins(777n)).toEqual([]);
+  expect(await new GroupNotifyDb(nt, opts).listNormal()).toEqual([]);
+  expect(await new GroupNotifyDb(nt, opts).listDoubt()).toEqual([]);
+  expect(await new RecentContactTopDb(nt, opts).getTopContacts()).toEqual([]);
+  expect(await new HiddenSessionDb(nt, opts).listHiddenSessions()).toEqual([]);
+  expect(await new ServiceAssistantContactDb(nt, opts).listContacts()).toEqual([]);
+  expect(await new DraftDb(nt, opts).listDrafts()).toEqual([]);
+  expect(await new DraftDb(nt, opts).getSnapshot(2, '777')).toEqual({
+    draft: null,
+    body: null,
+    exists: false,
+  });
+  expect(await new BuddyRequestDb(nt, opts).listRequests()).toEqual([]);
+  expect(await new CategoryDb(nt, opts).listCategories()).toEqual([]);
+});
+
+it('旧群资料缺少可选 60340/60241/60242 列时仍正常读取基础群资料', async () => {
+  const { sql, nt, opts } = fixture();
+  sql.exec(`CREATE TABLE group_detail_info_ver1 (
+    "60001" INTEGER PRIMARY KEY, "60007" TEXT, "60216" TEXT, "60217" TEXT,
+    "60026" TEXT, "60002" TEXT, "60004" INTEGER, "60005" INTEGER,
+    "60006" INTEGER, "60218" TEXT, "60224" TEXT);
+    INSERT INTO group_detail_info_ver1 VALUES (777,'旧备份群','公告','简介','备注','u_owner',10,100,20,'标签','');`);
+  const detail = await new GroupDetailDb(nt, opts).getDetail(777n);
+  expect(detail).toMatchObject({
+    groupCode: 777n,
+    groupName: '旧备份群',
+    customLabels: [],
+    address: undefined,
+  });
 });
 
 it('定向群扩展读取仅返回指定群，保留零活跃度和同一行的其他资料', async () => {
@@ -198,7 +236,9 @@ it.each([false, true])('群消息历史称呼与旧表兼容（有历史字段 %
     await db.browse('777', {});
     await db.exportSourceRows('777', ['9007199254740993'], false);
     expect(statements.length).toBeGreaterThan(0);
-    expect(statements.every((sql) => !/40090|40093|pragma_table_info/.test(sql))).toBe(true);
+    // 仅允许首次读取缓存探测一次 40013 列存在性；默认不读取或探测 40090/40093 历史称呼列。
+    expect(statements.every((sql) => !/40090|40093/.test(sql))).toBe(true);
+    expect(statements.filter((sql) => /pragma_table_info/.test(sql)).length).toBeLessThanOrEqual(1);
     expect(await db.recordedSenderNames('777', ['9007199254740993'])).toEqual(
       hasNames ? [{ msgId: '9007199254740993', sender: { name: '旧称呼', kind: 'display' } }] : [],
     );
@@ -219,6 +259,11 @@ it.each([false, true])('群消息历史称呼与旧表兼容（有历史字段 %
       first: { msgId: '9007199254740993', msgSeq: '0' },
       last: { msgId: '9007199254740994', msgSeq: '2' },
     });
+    // 只出现在名称首尾的空格不能被当作历史名称中的匹配字符。
+    expect(await db.senderNames({ groupCode: '777', keyword: ' 旧称呼', limit: 10 })).toEqual([]);
+    expect(await db.senderNames({ groupCode: '777', keyword: '旧昵称', limit: 10 })).toMatchObject([
+      { senderUid: 'u_a', kind: 'nickname', name: '旧昵称' },
+    ]);
     const aliases = await db.senderNames({ senderUid: 'u_a', limit: 10 });
     expect(aliases.map(({ groupCode, kind, name }) => [groupCode, kind, name])).toEqual([
       ['888', 'display', '另一个群的称呼'],
@@ -446,19 +491,22 @@ it('称呼时段先显示近期结果，索引分页和重开都不再访问原�
   };
   const config = { ...opts, senderNameIndexPath: `${opts.dbPath}.names.sqlite` };
   const filter = { senderUid: 'u_speaker', limit: 1 };
+  // CI 与其他测试共享 worker，后台扫描不应依赖默认的 1 秒轮询窗口。
+  const polling = { timeout: 10_000 };
   const initial = new GroupMsgDb(binding, config);
   try {
     expect(await initial.senderNamePeriods(filter)).toMatchObject({ rows: [], indexPending: true });
     await expect
-      .poll(() => initial.senderNamePeriods(filter))
+      .poll(() => initial.senderNamePeriods(filter), polling)
       .toMatchObject({
         rows: [{ name: '新昵称', first: { msgId: '9001', groupCode: '888' } }],
         indexPending: true,
       });
-    expect(openedFullRead).toBe(true);
+    await expect.poll(() => openedFullRead, polling).toBe(true);
+    expect((await initial.senderNamePeriods(filter)).indexPending).toBe(true);
     release();
     await expect
-      .poll(async () => (await initial.senderNamePeriods(filter)).indexPending)
+      .poll(async () => (await initial.senderNamePeriods(filter)).indexPending, polling)
       .toBe(false);
     const before = sourceReads;
     expect((await initial.senderNamePeriods({ ...filter, offset: 1 })).rows).toMatchObject([
@@ -485,7 +533,7 @@ it('称呼时段先显示近期结果，索引分页和重开都不再访问原�
   } finally {
     reopened.close();
   }
-});
+}, 15_000);
 
 it('称呼索引局部更新低于最大行号的补录，并保留其他称呼插入造成的间隔', async () => {
   const { sql, nt, opts } = fixture();
@@ -656,4 +704,155 @@ it('高密度同名块保留长时段，频繁改名分小块且详情从本地�
   } finally {
     db.close();
   }
+});
+
+it('资料历史按来源群隔离并跳过同步占位，缺少客户端、昵称列仍保留群内称呼', async () => {
+  const { sql, nt, opts } = fixture();
+  sql.exec(`CREATE TABLE group_msg_table (
+      "40001" INTEGER, "40003" INTEGER, "40020" TEXT, "40027" INTEGER,
+      "40011" INTEGER, "40050" INTEGER, "40090" TEXT
+    );
+    INSERT INTO group_msg_table VALUES
+      (1,1,'u_member',111,2,100,' 甲 '),
+      (2,1,'u_member',222,2,101,'乙'),
+      (3,2,'u_member',111,1,102,'占位'),
+      (4,3,'u_member',111,5,103,'灰条'),
+      (5,3,'u_other',111,2,103,'丙'),
+      (6,4,'u_member',0,2,104,'无效');
+    CREATE INDEX group_part ON group_msg_table("40027","40003")`);
+  const db = new GroupMsgDb(nt, opts);
+  const input = { kind: 'group' as const, self: false, uid: 'u_member', limit: 10 };
+  const all = await db.personHistoryPage(input);
+  expect(all.rows).toMatchObject([
+    { conv: '222', card: '乙' },
+    { conv: '111', card: '甲' },
+  ]);
+  const scoped = await db.personHistoryPage({ ...input, groupCode: '111' });
+  expect(scoped.rows).toEqual([
+    {
+      kind: 'group',
+      msgId: '1',
+      seq: '1',
+      time: 100,
+      conv: '111',
+      isSelf: false,
+      card: '甲',
+      clientSeq: 0,
+    },
+  ]);
+  const missingTable = new C2cMsgDb(nt, opts);
+  expect((await missingTable.personHistoryPage({ ...input, kind: 'c2c' })).rows).toEqual([]);
+});
+
+it('单群历史分页走复合索引，处理重复序号、空命中时间戳和增量翻页', async () => {
+  const { sql, nt, opts } = fixture();
+  sql.exec(`CREATE TABLE group_msg_table (
+      "40001" INTEGER PRIMARY KEY, "40003" INTEGER, "40020" TEXT, "40027" INTEGER,
+      "40011" INTEGER, "40050" INTEGER, "40090" TEXT
+    );
+    INSERT INTO group_msg_table VALUES
+      (1,0,'u_member',111,2,100,'零一'),
+      (2,0,'u_member',111,2,101,'零二'),
+      (3,50,'u_other',111,2,200,'他人一'),
+      (4,50,'u_other',111,2,201,'他人二'),
+      (5,51,'u_member',111,2,202,'甲'),
+      (6,99,'u_member',222,2,999,'外群');
+    CREATE INDEX group_part ON group_msg_table("40027","40003")`);
+  const db = new GroupMsgDb(nt, opts);
+  const base = { kind: 'group' as const, self: false, uid: 'u_member', groupCode: '111', limit: 2 };
+  const p1 = await db.personHistoryPage(base);
+  expect(p1).toMatchObject({
+    indexed: true,
+    scanned: 2,
+    scannedTime: 201,
+    highWater: '51:5',
+    nextCursor: '50:4',
+  });
+  expect(p1.rows.map((r) => r.msgId)).toEqual(['5']);
+  const p2 = await db.personHistoryPage({ ...base, indexed: true, cursor: p1.nextCursor });
+  expect(p2).toMatchObject({
+    indexed: true,
+    scanned: 2,
+    scannedTime: 101,
+    nextCursor: '0:2',
+  });
+  expect(p2.rows.map((r) => r.msgId)).toEqual(['2']);
+  const empty = await db.personHistoryPage({ ...base, uid: 'u_nobody' });
+  expect(empty).toMatchObject({
+    indexed: true,
+    rows: [],
+    scanned: 2,
+    scannedTime: 201,
+    highWater: '51:5',
+    nextCursor: '50:4',
+  });
+  const p3 = await db.personHistoryPage({ ...base, indexed: true, cursor: p2.nextCursor });
+  expect(p3).toMatchObject({ indexed: true, scanned: 1, scannedTime: 100 });
+  expect(p3.nextCursor).toBeUndefined();
+  expect(p3.rows.map((r) => r.msgId)).toEqual(['1']);
+  sql.exec(`INSERT INTO group_msg_table VALUES
+    (7,52,'u_member',111,2,300,'新甲'),
+    (8,52,'u_member',111,2,301,'新乙'),
+    (9,53,'u_member',111,2,302,'新丙')`);
+  const inc1 = await db.personHistoryPage({ ...base, indexed: true, after: p1.highWater });
+  expect(inc1).toMatchObject({ indexed: true, scanned: 2, scannedTime: 301, nextCursor: '52:8' });
+  expect(inc1.rows.map((r) => r.msgId)).toEqual(['9', '8']);
+  const inc2 = await db.personHistoryPage({
+    ...base,
+    indexed: true,
+    after: p1.highWater,
+    cursor: inc1.nextCursor,
+  });
+  expect(inc2).toMatchObject({ indexed: true, scanned: 1, scannedTime: 300 });
+  expect(inc2.nextCursor).toBeUndefined();
+  expect(inc2.rows.map((r) => r.msgId)).toEqual(['7']);
+  sql.exec(`INSERT INTO group_msg_table VALUES (10,NULL,'u_member',111,2,400,'空序号')`);
+  const withNull = await db.personHistoryPage(base);
+  expect(withNull.indexed).toBeUndefined();
+  expect(withNull.rows.map((r) => r.msgId)).toEqual(['10', '9']);
+  sql.exec('DROP INDEX group_part');
+  const dropped = await db.personHistoryPage({
+    ...base,
+    indexed: true,
+    cursor: '50:4',
+    after: '51:5',
+  });
+  expect(dropped.indexed).toBe(false);
+  expect(dropped.rows.map((r) => r.msgId)).toEqual(['10', '9']);
+});
+
+it('资料历史按会话索引取近况，按群号和序号批量回查时仍核对发言人并分批去重', async () => {
+  const { sql, nt, opts } = fixture();
+  sql.exec(`CREATE TABLE group_msg_table (
+      "40001" INTEGER, "40003" INTEGER, "40020" TEXT, "40027" TEXT,
+      "40011" INTEGER, "40050" INTEGER, "40090" TEXT
+    );
+    INSERT INTO group_msg_table VALUES
+      (1,1,'u_member','111',2,100,'甲'),
+      (2,2,'u_member','111',2,101,'乙'),
+      (3,1,'u_member','222',2,102,'丙'),
+      (4,2,'u_other','222',2,103,'丁');
+    CREATE INDEX group_part ON group_msg_table("40027","40003");
+    CREATE TABLE c2c_msg_table AS SELECT *, "40020" AS "40021" FROM group_msg_table;
+    CREATE INDEX c2c_part ON c2c_msg_table("40027","40003")`);
+  const db = new GroupMsgDb(nt, opts);
+  const input = { kind: 'group' as const, self: false, uid: 'u_member', limit: 1 };
+  expect(await db.personHistoryRecent({ ...input, groupCode: '111' })).toMatchObject([
+    { msgId: '2' },
+  ]);
+  expect(await db.personHistoryRecent({ ...input, groupCode: '222' })).toEqual([]);
+  const groupSources = [
+    ...Array.from({ length: 256 }, () => ({ conv: '111', seq: '1' })),
+    { conv: '222', seq: '1' },
+    { conv: '222', seq: '2' },
+  ];
+  expect(await db.personHistoryRecent({ ...input, groupSources, limit: 258 })).toMatchObject([
+    { msgId: '1', conv: '111', card: '甲' },
+    { msgId: '3', conv: '222', card: '丙' },
+  ]);
+  const c2c = new C2cMsgDb(nt, opts);
+  expect(await c2c.personHistoryRecent({ ...input, kind: 'c2c' }, 111n)).toMatchObject([
+    { msgId: '2' },
+  ]);
+  expect(await c2c.personHistoryRecent({ ...input, kind: 'c2c', self: true })).toEqual([]);
 });

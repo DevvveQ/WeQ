@@ -193,7 +193,6 @@ function resolveTarget(
     const task = backgroundTasks.snapshot().find((row) => row.id === identity[1]);
     if (task) {
       if (
-        (task.kind === 'update' && web) ||
         (task.foreground && !viewingResult && (!saved || backgroundResult(saved) !== ref.result)) ||
         !backgroundTaskVisible(task, scope)
       )
@@ -216,8 +215,7 @@ function resolveTarget(
   }
   const task =
     saved && backgroundResult(saved) === ref.result ? saved : (windowSnapshot(ref, scope) ?? saved);
-  if (!task || !backgroundTaskVisible(task, scope) || (task.kind === 'update' && web))
-    return undefined;
+  if (!task || !backgroundTaskVisible(task, scope)) return undefined;
   return {
     result: backgroundResult(task),
     ...backgroundArchivePolicy(task),
@@ -390,12 +388,7 @@ export const taskArchiveRouter = router({
       const { store } = context;
       const { busy } = store.storeFor(ref.id);
       const previous = store.get(ref.id);
-      if (
-        !isTaskArchived(previous, ref.result) ||
-        busy.has(ref.id) ||
-        (ctx.authorize && previous?.snapshot?.kind === 'update')
-      )
-        return false;
+      if (!isTaskArchived(previous, ref.result) || busy.has(ref.id)) return false;
       const target = resolveTarget(context, ref, Boolean(ctx.authorize));
       if (target && (!target.manual || target.result !== ref.result)) return false;
       // 同一条记录的恢复、归档、续作和删除不能交错。

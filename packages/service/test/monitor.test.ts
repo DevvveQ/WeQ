@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AccountSession } from '@weq/account';
-import type { Platform, QqSigningMode } from '@weq/platform';
+import { QqRuntimeModulesMissingError, type Platform, type QqSigningMode } from '@weq/platform';
 import type { AccountConfig, AccountConfigService } from '../src/account/user_config';
 import { createCachedAttachHook, type AttachHook } from '../src/bootstrap/attach';
 import { AccountMonitorService } from '../src/account/monitor';
@@ -24,7 +24,11 @@ vi.mock('../src/account/user_config', () => ({
 
 const material = { a2: 'aa', d2: 'bb', d2Key: 'cc'.repeat(16), secToken: 'g0Re+NHuibp5' };
 
-function fixture(stored = false, onCredentialsReady?: () => void) {
+function fixture(
+  stored = false,
+  onCredentialsReady?: () => void,
+  onWebSkeyReady?: () => Promise<void>,
+) {
   let pid: number | null = 42;
   let enabled = true;
   let registered = false;
@@ -94,6 +98,8 @@ function fixture(stored = false, onCredentialsReady?: () => void) {
     hook as AttachHook,
     undefined,
     onCredentialsReady,
+    undefined,
+    onWebSkeyReady,
   );
   return {
     monitor,
@@ -303,6 +309,7 @@ describe('account monitor authorization and SSO readiness', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(f.monitor.credentialsPending).toBe(false);
     expect(f.monitor.credentialIssue).toEqual({
+      kind: 'authorization-repair',
       title: '长期授权需要修复',
       message: '长期授权需要修复：权限助手接口已更新，请修复后重试。',
     });
@@ -1097,6 +1104,80 @@ describe('account monitor closed-session isolation', () => {
       expect(tickets.rkeys).toHaveBeenCalledTimes(2);
       expect(tickets.clientKey).toHaveBeenCalledTimes(1);
       expect(tickets.dress).toHaveBeenCalledTimes(1);
+    } finally {
+      f.monitor.stop();
+    }
+  });
+
+  it('旧 QQ 进程因热更新删除映射模块时停止空转重试，重启换 PID 后自动恢复', async () => {
+    const f = fixture(true);
+    const prepare = vi.fn(async (pid: number) => {
+      if (pid === 42) {
+        const root = '/fixture/qq';
+        throw new QqRuntimeModulesMissingError(
+          `${root}/versions/7.0.5-55173/QQUpdate.app/Contents/Resources/app/wrapper.node`,
+        );
+      }
+    });
+    f.platform.prepareQqRuntimeModules = prepare;
+    f.monitor.start();
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(prepare).toHaveBeenCalledTimes(1);
+      expect(prepare).toHaveBeenCalledWith(42);
+      expect(f.monitor.credentialsPending).toBe(false);
+      expect(f.monitor.credentialIssue).toMatchObject({
+        kind: 'qq-restart-required',
+        title: 'QQ 运行模块已失效',
+      });
+
+      // 同一旧 PID 仍在运行：多轮 pidPoll 与退避窗口都不应重复探测已删除模块。
+      await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
+      expect(prepare).toHaveBeenCalledTimes(1);
+
+      // QQ 重启为新 PID：自动清除提示并重新登记会话。
+      f.setPid(99);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(prepare).toHaveBeenCalledWith(99);
+      expect(f.monitor.credentialIssue).toBeNull();
+      expect(f.nt.setSsoSession).toHaveBeenCalled();
+    } finally {
+      f.monitor.stop();
+    }
+  });
+
+  it('keeps transient Web skey preload failures at debug and warns only after sustained failures', async () => {
+    const logger = getLogger().child({});
+    const debug = vi.spyOn(logger, 'debug');
+    const warn = vi.spyOn(logger, 'warn');
+    const child = vi.spyOn(getLogger(), 'child').mockReturnValueOnce(logger);
+    const onWebSkeyReady = vi.fn(async () => {
+      throw new Error('ptlogin2 jump 未下发 skey');
+    });
+    const f = fixture(false, undefined, onWebSkeyReady);
+    child.mockRestore();
+    const driver = f.monitor as unknown as {
+      preloadWebSkey: (pid: number, generation: number) => Promise<void>;
+      generation: number;
+    };
+    const preloadEvents = () =>
+      [...debug.mock.calls, ...warn.mock.calls].filter(
+        ([, context]) => context?.event === 'preload-web-skey-failed',
+      );
+    const warnEvents = () =>
+      warn.mock.calls.filter(([, context]) => context?.event === 'preload-web-skey-failed');
+
+    try {
+      for (let attempt = 1; attempt <= 4; attempt += 1) {
+        await driver.preloadWebSkey(42, driver.generation);
+        expect(preloadEvents()).toHaveLength(attempt);
+        expect(warnEvents()).toHaveLength(0);
+        vi.setSystemTime(Date.now() + 61_000);
+      }
+      await driver.preloadWebSkey(42, driver.generation);
+      expect(preloadEvents()).toHaveLength(5);
+      expect(warnEvents()).toHaveLength(1);
+      expect(warn.mock.calls.at(-1)?.[1]).toMatchObject({ failures: 5 });
     } finally {
       f.monitor.stop();
     }

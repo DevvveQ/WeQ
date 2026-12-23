@@ -28,14 +28,14 @@ import {
   dataAccessRestriction,
   type Restriction,
 } from '../lib/restrictedMode';
-import { IS_MAC } from '../lib/target.shared';
+import { IS_MAC, IS_WEB } from '../lib/target.shared';
 import { isWebTransportError } from '../lib/webTransportError';
 import { QqDataAccessNotice } from '../views/bootstrap/QqDataAccessNotice';
 import { useRestrictedMode, type AuthorizationRequest } from '../state/restrictedMode';
 import { useViewState } from '../state/view';
 import { useToastApi } from './Toast.shared';
 import { notificationSource } from '../lib/notificationNavigation.shared';
-import { useOverlayLayer } from '../lib/overlayStack';
+import { OverlayLayerContext, useOverlayLayerScope } from '../lib/overlayStack';
 import { topSurface } from '../lib/surfaceEscape';
 import { requestOpenSettings } from '../lib/callSettingsBridge';
 import '../styles/restricted-mode.css';
@@ -110,9 +110,11 @@ export function RestrictedModeIndicator({ persistent = false }: { persistent?: b
   const requests = useRestrictedMode((s) => s.requests);
   const open = useRestrictedMode((s) => s.open);
   const authorizationIssue = reasons.some((reason) => reason.code === 'authorization');
+  const restartIssue = reasons.some((reason) => reason.code === 'qq-restart');
   const entering =
     useRestrictedMode((s) => s.enteringSince !== null && s.requests.length === 0) &&
-    !authorizationIssue;
+    !authorizationIssue &&
+    !restartIssue;
   const awaitingAuthorization = requests.length > 0;
   const access = trpc.account.getGroupAlbumAccessState.useQuery(undefined, { enabled: false });
   const proxy = useQqProxyStatus(false, access);
@@ -268,7 +270,9 @@ export function RestrictedModeHost() {
   const enteringManually = useRestrictedMode((s) => s.enteringManually);
   const awaitingAuthorization = requests.length > 0;
   const authorizationIssue = reasons.some((reason) => reason.code === 'authorization');
-  const entering = enteringSince !== null && !awaitingAuthorization && !authorizationIssue;
+  const restartIssue = reasons.some((reason) => reason.code === 'qq-restart');
+  const entering =
+    enteringSince !== null && !awaitingAuthorization && !authorizationIssue && !restartIssue;
   const previousUin = useRef(uin);
   const panel = useRef<HTMLElement>(null);
   const previous = useRef('');
@@ -281,6 +285,13 @@ export function RestrictedModeHost() {
   const refreshAfterLogin = useRef<() => Promise<void>>(async () => {});
   const [error, setError] = useState('');
   const [dataRetried, setDataRetried] = useState(false);
+  const restartQq = trpc.bootstrap.restartQq.useMutation({
+    onSuccess: () => {
+      setError('');
+      void utils.account.getGroupAlbumAccessState.invalidate();
+    },
+    onError: (err) => setError(err.message),
+  });
   const operation = useRef(0);
   const operationBusy = useRef(false);
   const launchOperation = useRef(0);
@@ -389,8 +400,14 @@ export function RestrictedModeHost() {
     },
     [],
   );
-  // 由运行 QQ 的宿主判断系统；Web 客户端的操作系统不能代表宿主。
-  const sip = trpc.bootstrap.sipEnabled.useQuery(undefined, { staleTime: 60_000 });
+  const homeStage = useViewState((s) => s.homeStage);
+  // 由运行 QQ 的宿主判断系统（Web/Remote 也可能连接 macOS 宿主）；仅在桌面启动引导 splash 期延后查 csrutil。
+  const sip = trpc.bootstrap.sipEnabled.useQuery(undefined, {
+    enabled:
+      (IS_MAC || IS_WEB) &&
+      (homeStage !== 'booting' || view === 'main' || open || active || Boolean(reason)),
+    staleTime: 60_000,
+  });
   const showDebugCopy =
     IS_MAC &&
     sip.data === true &&
@@ -567,7 +584,7 @@ export function RestrictedModeHost() {
   useEffect(() => {
     if (open && !showOnline && !showProxy) useRestrictedMode.getState().setOpen(false);
   }, [open, showOnline, showProxy]);
-  const layer = useOverlayLayer(showDetails);
+  const { layer, scope } = useOverlayLayerScope(showDetails, { elementRef: panel });
   useEffect(() => {
     if (reasonSource !== sourceKey) return;
     // 能力查询可能早于共享设置刷新。主动启用则会在凭据查询追上前先进入流程。
@@ -860,28 +877,52 @@ export function RestrictedModeHost() {
       {reason?.code === 'authorization' && (
         <LongTermAuthorizationLink beforeNavigate={closeDetails} />
       )}
-      {offline && (
-        <button
-          type="button"
-          className="weq-set-btn weq-set-btn-primary"
-          disabled={busy || launching}
-          aria-busy={launching}
-          onClick={() => void startQq()}
-        >
-          {launching ? (
-            <LoaderCircle size={14} className="weq-restricted-progress-icon" />
-          ) : (
-            <Play size={14} />
-          )}
-          {launching
-            ? '正在打开 QQ'
-            : qqRunning
-              ? active
-                ? '登录当前账号'
-                : '打开 QQ 登录窗口'
-              : '打开 QQ'}
-        </button>
-      )}
+      {reason?.code === 'qq-restart' &&
+        (IS_WEB ? (
+          <p className="weq-set-note" role="status">
+            请在电脑端重启 QQ 后重试。
+          </p>
+        ) : (
+          <button
+            type="button"
+            className="weq-set-btn weq-set-btn-primary"
+            disabled={busy || launching || restartQq.isPending}
+            onClick={() => {
+              setError('');
+              restartQq.mutate();
+            }}
+          >
+            <RefreshCw size={14} className={restartQq.isPending ? 'weq-spin' : undefined} />
+            {restartQq.isPending ? '正在重启 QQ…' : '重启 QQ'}
+          </button>
+        ))}
+      {offline &&
+        (IS_WEB ? (
+          <p className="weq-set-note" role="status">
+            请在电脑端打开并登录 QQ。
+          </p>
+        ) : (
+          <button
+            type="button"
+            className="weq-set-btn weq-set-btn-primary"
+            disabled={busy || launching}
+            aria-busy={launching}
+            onClick={() => void startQq()}
+          >
+            {launching ? (
+              <LoaderCircle size={14} className="weq-restricted-progress-icon" />
+            ) : (
+              <Play size={14} />
+            )}
+            {launching
+              ? '正在打开 QQ'
+              : qqRunning
+                ? active
+                  ? '登录当前账号'
+                  : '打开 QQ 登录窗口'
+                : '打开 QQ'}
+          </button>
+        ))}
       {canRetryCredentials && (
         <button
           type="button"
@@ -939,93 +980,95 @@ export function RestrictedModeHost() {
         className="weq-restricted-panel"
         style={{ zIndex: layer }}
       >
-        <header>
-          <h2 id={titleId}>QQ 功能状态</h2>
-          <button
-            type="button"
-            className="weq-set-iconbtn"
-            title="关闭详情"
-            aria-label="关闭详情"
-            onClick={closeDetails}
-          >
-            <X size={16} aria-hidden />
-          </button>
-        </header>
-        <div className="weq-restricted-body">
-          {showOnline && (
-            <section aria-label="QQ 在线能力" className="weq-qq-status-section">
-              <h3>
-                <Zap size={15} aria-hidden /> QQ 在线能力
-              </h3>
-              {!onlineStep && (
-                <p role="status">
-                  {fullModeConfirmed
-                    ? '当前账号的 QQ 在线能力已就绪。'
-                    : active
-                      ? '正在检查当前账号的 QQ 在线能力。'
-                      : '打开 QQ 账号后，WeQ 会检查该账号的在线能力。'}
-                </p>
-              )}
-              {onlineStep === 'entering' && <p role="status">正在启用 QQ 在线能力，请稍候。</p>}
-              {reason && (
-                <>
-                  {reason.code === 'data-access' ? (
-                    <QqDataAccessNotice showRetry={false} checked={dataRetried} />
-                  ) : (
-                    <div className="weq-restricted-reason">
-                      <h4>{reason.title}</h4>
-                      {!(showDebugCopy && (offline || sipLimited)) && <p>{reason.guidance}</p>}
-                    </div>
-                  )}
-                  {proxyLogin && <p>{qqProxySetupGuide(proxyLogin.port)}</p>}
-                  {error && <p role="alert">{error}</p>}
-                  {actions}
-                </>
-              )}
-              {authorizationRequest && (
-                <AuthorizationForm
-                  key={`${authorizationRequest.kind}:${authorizationRequest.token}`}
-                  request={authorizationRequest}
-                />
-              )}
-            </section>
-          )}
-          {showProxy && (
-            <section aria-label="QQ 代理连接" className="weq-qq-status-section">
-              <h3>
-                <Network size={15} aria-hidden /> QQ 代理连接
-              </h3>
-              <p role="status">
-                {proxyConnecting || proxyStatus.waiting ? (
-                  <LoadingIndicator>{proxyLabel}</LoadingIndicator>
-                ) : (
-                  proxyLabel
+        <OverlayLayerContext.Provider value={scope}>
+          <header>
+            <h2 id={titleId}>QQ 功能状态</h2>
+            <button
+              type="button"
+              className="weq-set-iconbtn"
+              title="关闭详情"
+              aria-label="关闭详情"
+              onClick={closeDetails}
+            >
+              <X size={16} aria-hidden />
+            </button>
+          </header>
+          <div className="weq-restricted-body">
+            {showOnline && (
+              <section aria-label="QQ 在线能力" className="weq-qq-status-section">
+                <h3>
+                  <Zap size={15} aria-hidden /> QQ 在线能力
+                </h3>
+                {!onlineStep && (
+                  <p role="status">
+                    {fullModeConfirmed
+                      ? '当前账号的 QQ 在线能力已就绪。'
+                      : active
+                        ? '正在检查当前账号的 QQ 在线能力。'
+                        : '打开 QQ 账号后，WeQ 会检查该账号的在线能力。'}
+                  </p>
                 )}
-              </p>
-              {proxyAttention && proxyImpact && <p>暂时无法使用{proxyImpact}。</p>}
-              {proxyStatus.isError ? (
-                <p role="alert">暂时无法确认代理连接，稍后会自动再试。</p>
-              ) : proxyAttention && proxy && !proxyConnecting ? (
-                <>
-                  {proxy.error && <p role="alert">{proxy.error}</p>}
-                  {!proxy.running && !proxy.error && <p role="alert">本机代理尚未启动。</p>}
-                  {canConfigureProxy && <p>{qqProxySetupGuide(proxy.port)}</p>}
-                </>
-              ) : null}
-              {canConfigureProxy ? (
-                <QqProxyRecovery
-                  key={sourceKey}
-                  onLaunch={refreshProxyAndOnline}
-                  needsCurrentLogin={false}
-                >
-                  {proxySettings}
-                </QqProxyRecovery>
-              ) : (
-                proxySettings && <div className="weq-restricted-actions">{proxySettings}</div>
-              )}
-            </section>
-          )}
-        </div>
+                {onlineStep === 'entering' && <p role="status">正在启用 QQ 在线能力，请稍候。</p>}
+                {reason && (
+                  <>
+                    {reason.code === 'data-access' ? (
+                      <QqDataAccessNotice showRetry={false} checked={dataRetried} />
+                    ) : (
+                      <div className="weq-restricted-reason">
+                        <h4>{reason.title}</h4>
+                        {!(showDebugCopy && (offline || sipLimited)) && <p>{reason.guidance}</p>}
+                      </div>
+                    )}
+                    {proxyLogin && <p>{qqProxySetupGuide(proxyLogin.port)}</p>}
+                    {error && <p role="alert">{error}</p>}
+                    {actions}
+                  </>
+                )}
+                {authorizationRequest && (
+                  <AuthorizationForm
+                    key={`${authorizationRequest.kind}:${authorizationRequest.token}`}
+                    request={authorizationRequest}
+                  />
+                )}
+              </section>
+            )}
+            {showProxy && (
+              <section aria-label="QQ 代理连接" className="weq-qq-status-section">
+                <h3>
+                  <Network size={15} aria-hidden /> QQ 代理连接
+                </h3>
+                <p role="status">
+                  {proxyConnecting || proxyStatus.waiting ? (
+                    <LoadingIndicator>{proxyLabel}</LoadingIndicator>
+                  ) : (
+                    proxyLabel
+                  )}
+                </p>
+                {proxyAttention && proxyImpact && <p>暂时无法使用{proxyImpact}。</p>}
+                {proxyStatus.isError ? (
+                  <p role="alert">暂时无法确认代理连接，稍后会自动再试。</p>
+                ) : proxyAttention && proxy && !proxyConnecting ? (
+                  <>
+                    {proxy.error && <p role="alert">{proxy.error}</p>}
+                    {!proxy.running && !proxy.error && <p role="alert">本机代理尚未启动。</p>}
+                    {canConfigureProxy && <p>{qqProxySetupGuide(proxy.port)}</p>}
+                  </>
+                ) : null}
+                {canConfigureProxy ? (
+                  <QqProxyRecovery
+                    key={sourceKey}
+                    onLaunch={refreshProxyAndOnline}
+                    needsCurrentLogin={false}
+                  >
+                    {proxySettings}
+                  </QqProxyRecovery>
+                ) : (
+                  proxySettings && <div className="weq-restricted-actions">{proxySettings}</div>
+                )}
+              </section>
+            )}
+          </div>
+        </OverlayLayerContext.Provider>
       </section>
     )
   );

@@ -1,3 +1,4 @@
+import { AutoPageSentinel } from './AutoPageSentinel';
 import { usePreferenceState } from '../lib/clientPreferences';
 import { ToolbarLabel } from './CompactToolbar';
 import { filterByName } from '../lib/nameSearch';
@@ -643,12 +644,12 @@ function AlbumListView({
           ))}
         </div>
       )}
-      {filtered.length > visibleCount && (
-        <button type="button" className="group-album-more" onClick={onMore}>
-          显示更多（<span className="weq-number weq-number-inherit">{visibleCount}</span> /{' '}
-          <span className="weq-number weq-number-inherit">{filtered.length}</span>）
-        </button>
-      )}
+      <AutoPageSentinel
+        hasMore={filtered.length > visibleCount}
+        loading={false}
+        onLoad={onMore}
+        resetKey={`${search}:${sort}:${filtered.length}:${visibleCount}`}
+      />
     </>
   );
 }
@@ -737,31 +738,32 @@ function AlbumMediaView({
     () =>
       (preview?.items ?? []).map((item) => {
         const full = item.originalUrl || item.previewUrl;
+        const fullKind = item.kind === 'video' && item.originalUrl ? 'video' : 'image';
         return {
           key: mediaKey(item),
-          kind: item.kind === 'video' && item.originalUrl ? 'video' : 'image',
+          kind: fullKind,
           isLivePhoto:
             item.isLivePhoto === true && item.kind === 'video' && Boolean(item.originalUrl),
           saveLabel: item.kind === 'video' && !item.originalUrl ? '保存视频封面' : undefined,
-          src: full ? albumMediaUrl(full) : '',
+          src: full ? albumMediaUrl(full, fullKind) : '',
           saveSource: {
             kind: 'url',
-            url: albumMediaUrl(full),
+            url: albumMediaUrl(full, fullKind),
             name:
               item.kind === 'video' && !item.originalUrl
                 ? `${item.fileName || '视频'}-封面`
                 : item.fileName,
           },
-          poster: item.previewUrl ? albumMediaUrl(item.previewUrl) : undefined,
+          poster: item.previewUrl ? albumMediaUrl(item.previewUrl, 'image') : undefined,
           title: item.fileName || (item.kind === 'video' ? '群相册视频' : '群相册图片'),
           ...(item.kind === 'image' &&
           item.previewUrl &&
           item.originalUrl &&
           item.previewUrl !== item.originalUrl
             ? {
-                src: albumMediaUrl(item.previewUrl),
+                src: albumMediaUrl(item.previewUrl, 'image'),
                 load: async () => ({
-                  src: albumMediaUrl(item.originalUrl),
+                  src: albumMediaUrl(item.originalUrl, 'image'),
                   kind: 'image' as const,
                 }),
               }
@@ -940,15 +942,12 @@ function AlbumMediaView({
           )}
         </p>
       )}
-      {filtered.length > visibleCount && (
-        <button
-          type="button"
-          className="group-album-more"
-          onClick={() => setVisibleCount((count) => count + 120)}
-        >
-          显示更多
-        </button>
-      )}
+      <AutoPageSentinel
+        hasMore={filtered.length > visibleCount}
+        loading={false}
+        onLoad={() => setVisibleCount((count) => count + 120)}
+        resetKey={`${search}:${kind}:${filtered.length}:${visibleCount}`}
+      />
       {preview && (
         <MediaPreview
           key={preview.key}

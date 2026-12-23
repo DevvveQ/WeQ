@@ -102,3 +102,33 @@ it('avatar 缓存 30 分钟内仍命中，不重复请求', async () => {
   expect(hit.fromCache).toBe(true);
   expect(fetcher).toHaveBeenCalledTimes(1);
 });
+
+it('getCached 只读未过期条目，不触发回源下载', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'weq-media-getcached-'));
+  roots.push(root);
+  const cache = new MediaCacheService({
+    cacheDir: (subdir) => {
+      const dir = join(root, subdir);
+      mkdirSync(dir, { recursive: true });
+      return dir;
+    },
+  });
+  const fetcher = vi
+    .fn()
+    .mockImplementation(
+      async () => new Response('fresh', { headers: { 'content-type': 'image/png' } }),
+    );
+  vi.stubGlobal('fetch', fetcher);
+
+  const missingUrl = 'https://c2cpicdw.qpic.cn/offpic_new//1-2-0123456789abcdef0123456789abcdef/0';
+  expect(await cache.getCached(missingUrl, 'avatar')).toBeNull();
+  expect(fetcher).not.toHaveBeenCalled();
+
+  await cache.get(missingUrl, 'avatar');
+  expect((await cache.getCached(missingUrl, 'avatar'))?.fromCache).toBe(true);
+  const stale = new Date(Date.now() - 2 * HOUR);
+  const hash = createHash('sha1').update(missingUrl).digest('hex');
+  await utimes(join(root, 'avatar', `${hash}.png`), stale, stale);
+  expect(await cache.getCached(missingUrl, 'avatar')).toBeNull();
+  expect(fetcher).toHaveBeenCalledTimes(1);
+});

@@ -32,19 +32,61 @@ html[data-theme] .weq-notice-dialog.weq-notice-panel {
   background: transparent;
 }
 
+.app-shell .weq-notice-dialog .notice-card-request,
 .weq-notice-dialog .notice-card-request {
   position: relative;
   display: grid;
-  grid-template-columns: 32px minmax(0, 1fr) 76px;
+  container-type: inline-size;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: start;
-  gap: 10px;
+  gap: 10px 12px;
+  width: min(480px, 100%);
   min-width: 0;
+  min-height: 0;
   margin: 0;
-  padding: 12px;
+  padding: 14px 16px 14px 18px;
   border: 1px solid var(--weq-border-subtle);
-  border-radius: 6px;
-  background: transparent;
+  border-radius: var(--weq-radius-card, var(--radius, 10px));
+  background: var(--weq-bg-elevated);
   color: var(--weq-fg-primary);
+  overflow: hidden;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease;
+}
+
+.app-shell .weq-notice-dialog .notice-card-request:hover,
+.weq-notice-dialog .notice-card-request:hover {
+  border-color: color-mix(in srgb, var(--weq-accent-effective) 28%, var(--weq-border-subtle));
+  background: color-mix(in srgb, var(--weq-bg-elevated) 96%, var(--weq-accent-effective));
+}
+
+.app-shell .weq-notice-dialog .notice-card-request.is-pending,
+.weq-notice-dialog .notice-card-request.is-pending {
+  border-color: color-mix(in srgb, var(--weq-accent-effective) 22%, var(--weq-border-subtle));
+}
+
+.app-shell .weq-notice-dialog .notice-card-request.is-pending:hover,
+.weq-notice-dialog .notice-card-request.is-pending:hover {
+  border-color: color-mix(in srgb, var(--weq-accent-effective) 38%, var(--weq-border-subtle));
+}
+
+/* 左侧状态条内缩并加圆角，避免被大圆角卡片裁切出斜尖。 */
+.app-shell .weq-notice-dialog .notice-card-request::before,
+.weq-notice-dialog .notice-card-request::before {
+  content: '';
+  position: absolute;
+  top: max(12px, var(--weq-radius-card, 10px));
+  bottom: max(12px, var(--weq-radius-card, 10px));
+  left: 0;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: transparent;
+}
+
+.app-shell .weq-notice-dialog .notice-card-request.is-pending::before,
+.weq-notice-dialog .notice-card-request.is-pending::before {
+  background: var(--weq-accent-effective);
 }
 
 .weq-notice-dialog .weq-notice-scroll {
@@ -54,26 +96,32 @@ html[data-theme] .weq-notice-dialog.weq-notice-panel {
 }
 
 .weq-notice-dialog .notice-card-request > .notice-request-actions {
-  grid-column: 2 / -1;
-  margin-top: 6px;
+  grid-column: 1 / -1;
+  margin-top: 2px;
 }
 
 .weq-notice-dialog .notice-card-request:has(> .notice-doubt-mark) > .notice-request-actions {
-  margin-bottom: 24px;
+  margin-bottom: 18px;
+}
+
+.app-shell .weq-notice-dialog .notice-card-request > .notice-doubt-mark,
+.weq-notice-dialog .notice-card-request > .notice-doubt-mark {
+  border-radius: 0 0 var(--weq-radius-card, var(--radius, 10px)) 0;
 }
 
 .weq-notice-dialog .notice-card-request .avatar {
-  width: 32px;
-  height: 32px;
-  font-size: 13px;
+  width: 36px;
+  height: 36px;
+  margin-top: 0;
+  font-size: 14px;
 }
 
 .weq-notice-dialog .notice-avatar-button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
+  width: 36px;
+  height: 36px;
   padding: 0;
   border: 0;
   border-radius: 50%;
@@ -91,25 +139,29 @@ html[data-theme] .weq-notice-dialog.weq-notice-panel {
   outline-offset: 2px;
 }
 
-/* 身份区跨头像和正文两列，不继承单独头像按钮的固定尺寸。 */
+/* 身份区放在卡片首行左侧，与右侧状态及时间垂直对齐。 */
 .weq-notice-dialog .notice-card-request:has(> .notice-identity) {
-  grid-template-columns: 32px minmax(0, 1fr) 76px;
-  gap: 4px 10px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px 12px;
 }
 
 .weq-notice-dialog .notice-avatar-button.notice-identity {
-  grid-column: 1 / 3;
+  grid-column: 1;
+  grid-row: 1;
+  align-self: center;
   width: fit-content;
   max-width: 100%;
   height: auto;
-  min-height: 32px;
+  min-height: 36px;
   gap: 10px;
+  padding-inline-end: 4px;
   justify-content: flex-start;
-  border-radius: 4px;
+  border-radius: 8px;
   text-align: left;
   font: inherit;
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
+  color: var(--weq-fg-primary);
 }
 
 .weq-notice-dialog .notice-identity .avatar {
@@ -121,34 +173,58 @@ html[data-theme] .weq-notice-dialog.weq-notice-panel {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  color: var(--weq-fg-primary);
 }
 
 .weq-notice-dialog .notice-card-request > .notice-copy {
-  grid-column: 2;
+  grid-column: 1 / -1;
+  grid-row: 2;
 }
 
 .weq-notice-dialog .notice-card-request > .notice-meta {
-  grid-column: 3;
-  grid-row: 1 / 3;
+  grid-column: 2;
+  grid-row: 1;
+  align-self: center;
+  margin-top: 0;
 }
 
-.weq-notice-dialog .notice-copy,
-.weq-notice-dialog .notice-meta {
+.weq-notice-dialog .notice-copy {
   display: grid;
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
 }
 
-.weq-notice-dialog .notice-line-head,
+.weq-notice-dialog .notice-meta {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.app-shell .weq-notice-dialog .notice-card-request .notice-line-group,
 .weq-notice-dialog .notice-line-group {
   display: flex;
+  flex-wrap: nowrap;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  color: var(--weq-fg-secondary);
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.app-shell .weq-notice-dialog .notice-card-request .notice-line-head,
+.weq-notice-dialog .notice-line-head {
+  display: flex;
   flex-wrap: wrap;
+  align-items: baseline;
   gap: 4px 6px;
   min-width: 0;
   margin: 0;
-  color: var(--weq-fg-primary);
-  font-size: 13px;
-  line-height: 1.5;
+  color: var(--weq-fg-secondary);
+  font-size: 12px;
+  line-height: 1.45;
   overflow-wrap: anywhere;
 }
 
@@ -171,9 +247,9 @@ html[data-theme] .weq-notice-dialog.weq-notice-panel {
   background: transparent;
   font-family: inherit;
   font-size: 12px;
-  font-weight: 400;
+  font-weight: 500;
   line-height: inherit;
-  color: var(--weq-fg-secondary);
+  color: var(--weq-fg-primary);
   text-align: left;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -181,7 +257,7 @@ html[data-theme] .weq-notice-dialog.weq-notice-panel {
 }
 
 .weq-notice-dialog .notice-card-request .notice-copy button.notice-group-name:hover {
-  color: var(--weq-accent-effective);
+  color: var(--weq-accent-ink, var(--weq-accent-effective));
   text-decoration: underline;
   text-underline-offset: 3px;
 }
@@ -191,18 +267,29 @@ html[data-theme] .weq-notice-dialog.weq-notice-panel {
   outline-offset: 2px;
 }
 
-.weq-notice-dialog .notice-action-text,
-.weq-notice-dialog .notice-operator,
-.weq-notice-dialog .notice-sysremark {
+/* 覆盖 index.css 中 .notice-copy p > span:first-child 的加粗与强调色，避免与昵称、徽标、主按钮争抢视线。 */
+.app-shell .weq-notice-dialog .notice-card-request .notice-copy p > span.notice-action-text,
+.weq-notice-dialog .notice-action-text {
   min-width: 0;
   color: var(--weq-fg-secondary);
   font-size: 12px;
-  line-height: 1.5;
+  font-weight: 400;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.weq-notice-dialog .notice-operator,
+.weq-notice-dialog .notice-sysremark {
+  min-width: 0;
+  color: var(--weq-fg-muted);
+  font-size: 11px;
+  line-height: 1.45;
   overflow-wrap: anywhere;
 }
 
 .weq-notice-dialog.weq-notice-panel .notice-card-request .notice-operator {
   overflow: visible;
+  padding-right: 0;
   white-space: normal;
 }
 
@@ -211,16 +298,23 @@ html[data-theme] .weq-notice-dialog.weq-notice-panel {
   gap: 4px;
   min-width: 0;
   margin: 0;
+  padding: 8px 11px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--weq-fg-primary) 4.5%, transparent);
+}
+
+html[data-theme='dark'] .weq-notice-dialog .notice-fields {
+  background: color-mix(in srgb, var(--weq-fg-primary) 6%, transparent);
 }
 
 .weq-notice-dialog .notice-field {
   display: grid;
-  grid-template-columns: minmax(0, 42px) minmax(0, 1fr);
+  grid-template-columns: auto minmax(0, 1fr);
   align-items: baseline;
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
   font-size: 12px;
-  line-height: 1.6;
+  line-height: 1.55;
 }
 
 .weq-notice-dialog .notice-field dt,
@@ -231,7 +325,21 @@ html[data-theme] .weq-notice-dialog.weq-notice-panel {
   overflow-wrap: anywhere;
 }
 
-.weq-notice-dialog .notice-field dt,
+.weq-notice-dialog .notice-field dt {
+  font-size: 12px;
+  color: var(--weq-fg-muted);
+  white-space: nowrap;
+}
+
+.app-shell .weq-notice-dialog .notice-card-request .notice-field dd,
+.weq-notice-dialog .notice-field dd {
+  overflow: visible;
+  font-size: 12.5px;
+  color: var(--weq-fg-primary);
+  text-overflow: clip;
+  white-space: normal;
+}
+
 .weq-notice-dialog .notice-meta time {
   color: var(--weq-fg-muted);
 }
@@ -240,34 +348,70 @@ html[data-theme] .weq-notice-dialog.weq-notice-panel {
   justify-items: end;
   text-align: right;
   font-size: 11px;
-  line-height: 1.5;
-  overflow-wrap: anywhere;
+  line-height: 1.4;
 }
 
 .weq-notice-dialog.weq-notice-panel .notice-card-request .notice-meta time {
-  max-width: 76px;
+  max-width: none;
   font-variant-numeric: tabular-nums;
-  white-space: normal;
+  white-space: nowrap;
+}
+
+@container (max-width: 340px) {
+  .weq-notice-dialog.weq-notice-panel .notice-card-request .notice-meta time {
+    max-width: 78px;
+    white-space: normal;
+  }
+  .notice-request-category {
+    flex: 1 1 100%;
+    max-width: none;
+  }
 }
 
 .weq-notice-dialog .notice-state {
   display: inline-block;
   max-width: 100%;
-  padding: 2px 5px;
-  border-radius: 4px;
-  color: var(--weq-accent-effective);
-  background: color-mix(in srgb, var(--weq-accent-effective) 10%, transparent);
+  padding: 2px 8px;
+  border-radius: 999px;
+  color: var(--weq-accent-ink, var(--weq-accent-effective));
+  background: color-mix(in srgb, var(--weq-accent-effective) 12%, transparent);
   font-size: 11px;
+  font-weight: 500;
   font-style: normal;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+/* 卡片内已有实心主按钮「同意」，待处理徽标改用柔和底色以保持唯一视觉焦点。 */
+.app-shell .weq-notice-dialog .notice-card-request .notice-state.is-pending,
+.weq-notice-dialog .notice-state.is-pending {
+  background: color-mix(in srgb, var(--weq-accent-effective) 14%, transparent);
+  color: var(--weq-accent-ink, var(--weq-accent-effective));
+  font-weight: 600;
+}
+
+.app-shell .weq-notice-dialog .notice-card-request .notice-state.is-agreed,
+.weq-notice-dialog .notice-state.is-agreed {
+  background: color-mix(in srgb, var(--weq-accent-effective) 10%, transparent);
+  color: var(--weq-fg-secondary);
+}
+
+.app-shell .weq-notice-dialog .notice-card-request .notice-state.is-refused,
+.weq-notice-dialog .notice-state.is-refused {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--weq-border-strong);
+  color: var(--weq-fg-secondary);
 }
 
 .notice-request-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: flex-start;
   gap: 8px;
   min-width: 0;
+  padding-top: 10px;
+  border-top: 1px solid color-mix(in srgb, var(--weq-border-subtle) 85%, transparent);
 }
 
 .notice-request-actions:empty {
@@ -283,6 +427,7 @@ html[data-theme] .weq-notice-dialog.weq-notice-panel {
 }
 
 .weq-notice-dialog .notice-sysremark {
+  padding-right: 0;
   white-space: normal;
   overflow: visible;
 }
@@ -292,27 +437,31 @@ html[data-theme] .weq-notice-dialog.weq-notice-panel {
   flex: 1 1 140px;
   width: auto;
   min-width: 0;
-  padding: 5px 7px;
-  border: 1px solid var(--weq-border-subtle);
-  border-radius: 4px;
-  background: transparent;
-  color: var(--weq-fg-primary);
+  min-height: 32px;
+  height: 32px;
+  padding: 4px 10px;
+  border-radius: var(--weq-skin-input-radius, 6px);
   font: inherit;
   font-size: 12px;
 }
 
 .notice-request-options {
   display: flex;
-  flex: 1 1 220px;
+  flex: 1 1 100%;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 8px;
+  gap: 8px;
   min-width: 0;
 }
 
 .notice-request-category {
-  flex: 1 1 120px;
+  flex: 0 1 148px;
+  min-width: 112px;
   max-width: 180px;
+  min-height: 32px;
+  height: 32px;
+  padding: 4px 10px;
+  font-size: 12px;
 }
 
 .notice-request-perm-toggle {
@@ -321,22 +470,38 @@ html[data-theme] .weq-notice-dialog.weq-notice-panel {
   align-items: center;
   justify-content: center;
   gap: 4px;
-  min-height: 30px;
-  padding: 4px 10px;
-  border: 1px solid var(--weq-border-strong);
-  border-radius: 4px;
-  background: transparent;
+  min-height: 32px;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--weq-border-subtle);
+  border-radius: var(--weq-skin-input-radius, 6px);
+  background: color-mix(in srgb, var(--weq-fg-primary) 3%, transparent);
   color: var(--weq-fg-secondary);
   font: inherit;
   font-size: 12px;
   white-space: nowrap;
   cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
+}
+
+.notice-request-perm-toggle:hover:not(:disabled) {
+  border-color: var(--weq-border-strong);
+  background: color-mix(in srgb, var(--weq-fg-primary) 6%, transparent);
+  color: var(--weq-fg-primary);
 }
 
 .notice-request-perm-toggle[aria-pressed='true'] {
-  border-color: color-mix(in srgb, var(--weq-accent-effective) 58%, var(--weq-border-strong));
+  border-color: color-mix(in srgb, var(--weq-accent-effective) 52%, transparent);
   background: color-mix(in srgb, var(--weq-accent-effective) 14%, transparent);
-  color: var(--weq-fg-primary);
+  color: var(--weq-accent-ink, var(--weq-accent-effective));
+  font-weight: 500;
+}
+
+.notice-request-perm-toggle[aria-pressed='true']:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--weq-accent-effective) 20%, transparent);
 }
 
 .notice-request-perm-toggle:disabled {
@@ -353,7 +518,9 @@ html[data-theme] .weq-notice-dialog.weq-notice-panel {
   display: flex;
   flex: none;
   flex-wrap: nowrap;
-  gap: 6px;
+  align-items: center;
+  gap: 8px;
+  margin-inline-start: auto;
 }
 
 .notice-request-buttons button {
@@ -361,44 +528,31 @@ html[data-theme] .weq-notice-dialog.weq-notice-panel {
   flex: none;
   align-items: center;
   justify-content: center;
-  gap: 4px;
-  min-height: 30px;
-  padding: 4px 8px;
-  border: 1px solid var(--weq-border-strong);
-  border-radius: 4px;
-  background: transparent;
-  color: var(--weq-fg-primary);
+  gap: 5px;
+  min-height: 32px;
+  height: 32px;
+  padding: 0 12px;
   font: inherit;
   font-size: 12px;
+  font-weight: 500;
   white-space: nowrap;
-  cursor: pointer;
 }
 
 .notice-request-buttons button > svg {
   flex: none;
 }
 
-.notice-request-buttons button:first-child {
-  border-color: var(--weq-accent-effective);
-  color: var(--weq-accent-effective);
+html[data-density='compact'] .notice-request-actions input,
+html[data-density='compact'] .notice-request-category,
+html[data-density='compact'] .notice-request-perm-toggle,
+html[data-density='compact'] .notice-request-buttons button {
+  min-height: 28px;
+  height: 28px;
 }
 
-.notice-request-buttons button:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--weq-accent-effective) 12%, transparent);
-}
-
-.notice-request-buttons button:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-.notice-request-buttons button:focus-visible,
 .notice-request-actions input:focus-visible {
   outline: 2px solid var(--weq-accent-effective);
   outline-offset: 2px;
-}
-
-html[data-theme='dark'] .notice-request-buttons button:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--weq-accent-effective) 20%, transparent);
 }
 
 html[data-theme='dark'] .weq-notice-dialog[role='dialog'] {
@@ -410,8 +564,28 @@ html[data-theme='dark'] .weq-notice-layer {
   background: color-mix(in srgb, var(--background) 75%, transparent);
 }
 
-html[data-theme='dark'] .weq-notice-dialog .notice-state {
+html[data-theme='dark'] .weq-notice-dialog .notice-state.is-pending,
+html[data-theme='dark']
+  .app-shell
+  .weq-notice-dialog
+  .notice-card-request
+  .notice-state.is-pending {
   background: color-mix(in srgb, var(--weq-accent-effective) 18%, transparent);
+}
+
+html[data-theme='dark'] .weq-notice-dialog .notice-state.is-agreed,
+html[data-theme='dark'] .app-shell .weq-notice-dialog .notice-card-request .notice-state.is-agreed {
+  background: color-mix(in srgb, var(--weq-accent-effective) 14%, transparent);
+  color: var(--weq-fg-secondary);
+}
+
+html[data-theme='dark'] .weq-notice-dialog .notice-state.is-refused,
+html[data-theme='dark']
+  .app-shell
+  .weq-notice-dialog
+  .notice-card-request
+  .notice-state.is-refused {
+  color: var(--weq-fg-secondary);
 }
 
 @keyframes weq-notice-enter {

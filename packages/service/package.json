@@ -1,6 +1,6 @@
 {
   "name": "@weq/service",
-  "version": "2.8.7",
+  "version": "2.8.8",
   "private": true,
   "type": "module",
   "exports": {
@@ -87,11 +87,12 @@
     "./feature-catalog/navigation": "./src/common/feature_catalog/navigation.ts",
     "./settings-catalog/navigation": "./src/common/settings_catalog/navigation.ts",
     "./settings-catalog/ai": "./src/common/settings_catalog/ai.ts",
-    "./settings-catalog/reset": "./src/common/settings_catalog/reset.ts"
+    "./settings-catalog/reset": "./src/common/settings_catalog/reset.ts",
+    "./debug-packet": "./src/common/debug_packet.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "vitest run",
+    "test": "node ../../scripts/run-vitest.mjs",
     "test:watch": "vitest"
   },
   "dependencies": {

@@ -9,6 +9,7 @@ import { GroupAlbumFeedDialog } from '../src/renderer/src/components/GroupAlbumF
 import { useViewState } from '../src/renderer/src/state/view';
 import { albumMediaUrl, interactiveMediaUrl } from '../src/renderer/src/lib/resourceUrl';
 import { QzoneCardNavigationContext } from '../src/renderer/src/lib/qzoneNavigation';
+import { mockAutoPageObserver } from './helpers/intersection_observer';
 
 const rpc = vi.hoisted(() => ({
   configId: 'source-a',
@@ -266,6 +267,7 @@ it('同号切来源立即关闭旧卡片，不把迟到响应放入新来源，�
 });
 it('评论翻页去重并合并回复，分页输入保留目标和账号来源', async () => {
   const f = fixture();
+  const io = mockAutoPageObserver();
   rpc.feed
     .mockResolvedValueOnce({ ...page(), hasMore: true, nextCursor: 'next', totalComments: 2 })
     .mockResolvedValueOnce({
@@ -282,11 +284,7 @@ it('评论翻页去重并合并回复，分页输入保留目标和账号来源'
       onOpenAlbum: () => {},
     }),
   );
-  await click(
-    [...document.querySelectorAll<HTMLButtonElement>('button')].find(
-      (node) => node.textContent === '加载更多评论',
-    )!,
-  );
+  await io.triggerAll();
   expect(rpc.feed.mock.calls[1]?.[0]).toEqual({
     ...binding,
     groupCode: target.groupCode,
@@ -316,7 +314,7 @@ it('精确媒体可直接预览；不存在时明确提示，不打开第一张�
       document.querySelector('[aria-label="群相册动态媒体预览"]'),
   ).not.toBeNull();
   expect(document.querySelector('[aria-label="群相册动态媒体预览"] img')?.getAttribute('src')).toBe(
-    interactiveMediaUrl(albumMediaUrl(page().media[1]!.url)),
+    interactiveMediaUrl(albumMediaUrl(page().media[1]!.url, 'image')),
   );
   await render('missing');
   expect(document.body.textContent).toContain('未找到卡片指定的媒体');
@@ -426,12 +424,13 @@ it('媒体暂缺后刷新可重新定位，不因旧失败永久跳过自动预�
   expect(document.querySelector('[aria-label="刷新动态"]')).toBeNull();
   await click(button('重试读取动态媒体'));
   expect(document.querySelector('[aria-label="群相册动态媒体预览"] img')?.getAttribute('src')).toBe(
-    interactiveMediaUrl(albumMediaUrl(page().media[1]!.url)),
+    interactiveMediaUrl(albumMediaUrl(page().media[1]!.url, 'image')),
   );
   expect(document.body.textContent).not.toContain('未找到卡片指定的媒体');
 });
 it('分页失败后可再次点击加载同一页，不因游标未变而无响应', async () => {
   vi.useFakeTimers();
+  const io = mockAutoPageObserver();
   const f = fixture();
   rpc.feed
     .mockResolvedValueOnce({ ...page(), hasMore: true, nextCursor: 'next' })
@@ -445,20 +444,17 @@ it('分页失败后可再次点击加载同一页，不因游标未变而无响�
       onOpenAlbum: () => {},
     }),
   );
-  const more = () =>
-    [...document.querySelectorAll<HTMLButtonElement>('button')].find(
-      (node) => node.textContent === '加载更多评论',
-    )!;
-  await click(more());
+  await io.triggerAll();
   await act(async () => {
     await vi.advanceTimersByTimeAsync(3000);
   });
   expect(document.body.textContent).toContain('synthetic-page-error');
   rpc.feed.mockResolvedValue({ ...page(), comments: [comment('c2')] });
-  await click(more());
+  await click(document.querySelector<HTMLButtonElement>('[aria-label="重试读取动态"]')!);
   expect(document.querySelector('[data-comment-id="c2"]')).not.toBeNull();
 });
 it('检测多页游标循环，保留已经核对的评论，不合并重复位置的响应', async () => {
+  const io = mockAutoPageObserver();
   const f = fixture();
   rpc.feed
     .mockResolvedValueOnce({ ...page(), hasMore: true, nextCursor: 'a' })
@@ -478,12 +474,8 @@ it('检测多页游标循环，保留已经核对的评论，不合并重复位�
       onOpenAlbum: () => {},
     }),
   );
-  const more = () =>
-    [...document.querySelectorAll<HTMLButtonElement>('button')].find(
-      (node) => node.textContent === '加载更多评论',
-    )!;
-  await click(more());
-  await click(more());
+  await io.triggerAll();
+  await io.triggerAll();
   expect(document.body.textContent).toContain('分页位置重复');
   expect(document.querySelector('[data-comment-id="c1"]')).not.toBeNull();
   expect(document.querySelector('[data-comment-id="c2"]')).not.toBeNull();
@@ -556,7 +548,7 @@ it('视频只有封面时保留视频标识，预览明确提示而不冒充可�
   expect(document.body.textContent).toContain('视频本体未返回，仅显示封面');
   expect(document.querySelector('[aria-label="群相册动态媒体预览"] video')).toBeNull();
   expect(document.querySelector('[aria-label="群相册动态媒体预览"] img')?.getAttribute('src')).toBe(
-    interactiveMediaUrl(albumMediaUrl(cover)),
+    interactiveMediaUrl(albumMediaUrl(cover, 'image')),
   );
 });
 it('大批次媒体本地分批显示，原结果不被截断', async () => {
@@ -569,6 +561,7 @@ it('大批次媒体本地分批显示，原结果不被截断', async () => {
     })),
     totalMedia: 150,
   });
+  const io = mockAutoPageObserver();
   await f.render(
     h(GroupAlbumFeedDialog, {
       target,
@@ -579,11 +572,7 @@ it('大批次媒体本地分批显示，原结果不被截断', async () => {
     }),
   );
   expect(document.querySelectorAll('.group-feed-media-item')).toHaveLength(60);
-  await click(
-    [...document.querySelectorAll<HTMLButtonElement>('button')].find(
-      (node) => node.textContent === '显示更多媒体',
-    )!,
-  );
+  await io.triggerAll();
   expect(document.querySelectorAll('.group-feed-media-item')).toHaveLength(120);
   expect(document.body.textContent).toContain('本次返回 150 项媒体');
 });

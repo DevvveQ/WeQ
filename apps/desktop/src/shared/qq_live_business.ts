@@ -1,6 +1,6 @@
 import type { InputStatusEventWire } from './input_status';
 
-export const INPUT_STATUS_MS = 6000;
+export const INPUT_STATUS_MS = 12_000;
 /** Android 9.3.90 官方 AIO 输入状态常量；2 为停止，3 为语音输入。 */
 export const QQ_INPUT_STATUS = { typing: 1, stopped: 2, speaking: 3 } as const;
 
@@ -24,8 +24,9 @@ export type QqLiveBusinessEvent =
       kind: 'group-reaction';
       id: number;
       groupCode: string;
-      targetSeq: number;
+      targetSeq: string;
       emojiCode: string;
+      emojiType?: number;
       operatorUid: string;
       added: boolean;
       eventTime: number;
