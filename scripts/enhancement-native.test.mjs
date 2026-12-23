@@ -25,15 +25,23 @@ test('发布预检拒绝旧原生接口、同步冒充异步及错密钥来源�
       ],
       { encoding: 'utf8', stdio: 'pipe' },
     );
-  const fixture = (methods) =>
-    `module.exports={getInitStatus:()=>0,getBuildInfo:()=>({isDev:false}),${methods}};`;
+  const keyId = 'c'.repeat(32);
+  const fixture = (methods, state = 'denied') =>
+    `module.exports={getInitStatus:()=>0,getBuildInfo:()=>({isDev:false, hostAuthorization:'${state}',dressKeyIds:['${keyId}']}),getDressResourceKeyIds:()=>[],${methods}};`;
   await writeFile(addon, fixture(''));
   assert.throws(check);
   const methods = `getDressResourceKeyId:()=>"${commit}",clearDressResourceIndexes:()=>{},validateDressResourceIndexes:()=>Promise.resolve(false),reloadDressResourceIndexes:()=>Promise.resolve(false)`;
+  await writeFile(addon, fixture(methods, 'local'));
+  assert.throws(check);
   await writeFile(addon, fixture(methods));
   assert.match(check(), /配套密钥身份通过/);
   await writeFile(addon, fixture(methods.replace('()=>Promise.resolve(false)', '()=>false')));
   assert.throws(check);
   await writeFile(addon, fixture(methods.replace(commit, 'b'.repeat(40))));
+  assert.throws(check);
+  await writeFile(manifest, JSON.stringify({ format: 'ntdr-v2', keyId }));
+  await writeFile(addon, fixture(methods));
+  assert.match(check(), /配套密钥身份通过/);
+  await writeFile(manifest, JSON.stringify({ format: 'ntdr-v2', keyId: 'd'.repeat(32) }));
   assert.throws(check);
 });

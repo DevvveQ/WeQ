@@ -227,3 +227,19 @@ test('桌面五个平台强制助手，Web 不取助手，打包前后均有门�
   );
   assert.doesNotMatch(await readFile(join(root, 'scripts/sign-macos.mjs'), 'utf8'), /options.arch/);
 });
+
+test('正式 Web 和桌面宿主先完成打包与签名，再进行验收和分发', async () => {
+  const workflow = load(await readFile(join(root, '.github/workflows/release.yml'), 'utf8'));
+  for (const job of ['windows', 'linux-x64', 'linux-arm64', 'web']) {
+    const { steps } = workflow.jobs[job];
+    const web = job === 'web';
+    const at = (text) => steps.findIndex((s) => s.run?.includes(text));
+    const build = at(web ? 'build-host.mjs' : '--dir --publish never');
+    const sign = at(`sign-host.mjs ${web ? 'web' : 'desktop'}`);
+    const publish = at(web ? 'pack:release' : '--prepackaged');
+    assert(build >= 0 && build < sign && sign < publish, job);
+    assert.equal(steps[build].env?.WEQ_RELEASE_SIGNING_KEY, undefined);
+    assert.match(steps[sign].env.WEQ_RELEASE_SIGNING_KEY, /secrets\.WEQ_RELEASE_SIGNING_KEY/);
+    if (web) assert(sign < at('test:dist') && at('test:dist') < publish);
+  }
+});

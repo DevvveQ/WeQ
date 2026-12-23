@@ -1,6 +1,6 @@
 const values: Record<string, unknown> = {
   'bootstrap.getVersionInfo': { app: 'fixture', electron: 'fixture', chrome: '', node: '' },
-  'bootstrap.getNativeBuildInfo': { isDev: true },
+  'bootstrap.getNativeBuildInfo': { isDev: false, sealActive: true, hostAuthorization: 'verified' },
   'bootstrap.enhancementPacks': {
     packs: [],
     preferences: { autoCheck: true, autoInstall: false },

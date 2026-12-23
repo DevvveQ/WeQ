@@ -45,6 +45,8 @@ const inputs = [
   'rust-toolchain',
   'rust-toolchain.toml',
   '.cargo',
+  'authorization-helper/src',
+  'authorization-helper/build.rs',
   'authorization-helper/Cargo.toml',
   'src',
   'vendor',
@@ -185,7 +187,9 @@ export async function verifyNativeBundle(
     const path = require('node:path');
     const nt = require(process.argv[1]);
     assert.equal(nt.getInitStatus(), 0, 'native 初始化失败或构建已过期');
-    assert.equal(nt.getBuildInfo().isDev, process.argv[3] === 'local', 'native 来源模式不一致');
+    const info = nt.getBuildInfo();
+    assert.equal(info.isDev, process.argv[3] === 'local', 'native 来源模式不一致');
+    assert.notEqual(info.hostAuthorization, 'denied', '此正式组件需要有效的设备开发授权，或使用本地 nt_helper 源码编译开发版');
     assert.equal(typeof nt.ptFetchOidbPskey, 'function', '当前 native 缺少 QQ 空间和频道所需的 ptFetchOidbPskey，请更新配套 native 后重新启动');
     for (const kind of process.argv[3] === 'local' ? ['font', 'bubble', 'widget'] : []) {
       const { response: { items } } = JSON.parse(fs.readFileSync(path.join(process.argv[2], 'resources/dress', 'ranking-' + kind + '.json')));
@@ -558,10 +562,17 @@ export async function prepareNative(
       if (!(await exists(join(source, 'Cargo.toml'))))
         throw new Error(`找不到 native 源码：${source}`);
       const sourceFingerprint = await nativeSourceFingerprint(source, options);
+      const buildHelper = await exists(join(source, 'authorization-helper/Cargo.toml'));
+      const helperPath = `${platform.directory}/${platform.helper}`;
+      const helperDigest = marker?.files?.find((f) => markerPath(f.path) === helperPath)?.sha256;
       if (
         marker?.localBuild?.sourceFingerprint === sourceFingerprint &&
         marker.localBuild.platform === platform.key &&
         marker.localBuild.profile === devProfile &&
+        (!buildHelper ||
+          (marker.localBuild.developmentHelper === true &&
+            (await exists(join(root, helperPath))) &&
+            helperDigest === (await hashFile(join(root, helperPath))))) &&
         (await bundleMatches(root, marker, platform))
       ) {
         await verify(root, root, { ...options, local: true });
@@ -618,6 +629,26 @@ export async function prepareNative(
           ],
           { cwd: source, env: buildEnv, log, scope: 'native' },
         );
+        if (buildHelper) {
+          await run(
+            'cargo',
+            [
+              'build',
+              '--profile',
+              devProfile,
+              '--config',
+              devProfileConfig,
+              '--locked',
+              '-p',
+              'weq-authorization-helper',
+              '--target',
+              platform.target,
+              '-j',
+              String(config.jobs),
+            ],
+            { cwd: source, env: buildEnv, log, scope: 'native' },
+          );
+        }
         if (sourceFingerprint !== (await nativeSourceFingerprint(source, options)))
           throw new Error('编译期间 native 输入发生变化，未安装，请重试');
         staging = await mkdtemp(join(target, '.weq-dev-native-'));
@@ -627,6 +658,19 @@ export async function prepareNative(
           join(target, platform.target, devProfile, platform.library),
           join(staging, platform.directory, 'nt_helper.node'),
         );
+        if (buildHelper) {
+          const executable = join(target, platform.target, devProfile, platform.helper);
+          const info = JSON.parse(
+            await run(executable, ['build-info'], { cwd: source, capture: true }),
+          );
+          if (
+            info.channel !== 'development' ||
+            info.isDev !== true ||
+            info.target !== platform.target
+          )
+            throw new Error('开发权限助手未使用隔离通道');
+          await copy(executable, join(staging, helperPath));
+        }
         for (const kind of kinds)
           await copy(
             join(dress.directory, `${kind}.dat`),
@@ -639,6 +683,7 @@ export async function prepareNative(
           platform: platform.key,
           profile: devProfile,
           pairedDress: true,
+          developmentHelper: buildHelper,
           dressFingerprint: dress.fingerprint,
           dressSeed: dress.seed,
           isDev: true,

@@ -358,7 +358,7 @@
   font-size: 11.5px;
   font-weight: 600;
   color: #475569;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .weq-nbp-guard-sub-lock {
@@ -391,7 +391,7 @@
   color: #0f766e;
   background: rgba(20, 184, 166, 0.12);
   border: 1px solid rgba(20, 184, 166, 0.28);
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .weq-nbp-mode-tag::before {
@@ -701,13 +701,18 @@ html[data-theme='dark'] .weq-nbp-mode-tag-warn {
     gap: 12px;
   }
 
+  .weq-nbp-guard-title {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
   .weq-nbp-bridge {
-    height: 36px;
+    height: 46px;
     width: 100%;
   }
 
   .weq-nbp-bridge-caption {
-    bottom: -2px;
+    display: none;
   }
 }
 

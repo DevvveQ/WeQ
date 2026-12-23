@@ -347,8 +347,16 @@ test('local 按目标编译、移除发布时间戳、保持成套验证，源�
   let packs = 0;
   let packedSeed;
   let verifications = 0;
+  let helpers = 0;
+  await mkdir(join(source, 'authorization-helper'), { recursive: true });
+  await writeFile(join(source, 'authorization-helper/Cargo.toml'), '[package]');
+  const helper = join(target, platform.target, 'weq-dev', platform.helper);
   const run = async (command, args, options) => {
     if (command === 'git') return runCommand(command, args, options);
+    if (command === helper) {
+      assert.deepEqual(args, ['build-info']);
+      return JSON.stringify({ channel: 'development', isDev: true, target: platform.target });
+    }
     assert.equal(command, 'cargo');
     assert.equal(options.env.BUILD_TIMESTAMP, undefined);
     assert.equal(options.env.CARGO_BUILD_TARGET, undefined);
@@ -358,6 +366,11 @@ test('local 按目标编译、移除发布时间戳、保持成套验证，源�
       packs++;
       packedSeed = options.env.DRESS_KEY_SEED;
       return fakeDressPack(args, options);
+    }
+    if (args.includes('weq-authorization-helper')) {
+      assert.equal(args[args.indexOf('--profile') + 1], 'weq-dev');
+      await writeFile(helper, `helper-${++helpers}`);
+      return;
     }
     builds++;
     assert.equal(options.env.DRESS_KEY_SEED, packedSeed, 'native 使用缓存装扮的同一密钥');
@@ -387,6 +400,8 @@ test('local 按目标编译、移除发布时间戳、保持成套验证，源�
   assert.equal(builds, 1);
   assert.equal(packs, 1);
   assert.equal(verifications, 2);
+  assert.equal(helpers, 1);
+  assert.equal(await readFile(join(root, platform.directory, platform.helper), 'utf8'), 'helper-1');
   const installed = await readJson(join(root, 'native/.installed.json'));
   assert.equal(installed.localBuild.profile, 'weq-dev');
   await writeJson(join(root, 'native/.installed.json'), {
@@ -417,6 +432,11 @@ test('local 按目标编译、移除发布时间戳、保持成套验证，源�
   await writeFile(join(source, 'dress-packer/src/main.rs'), 'changed packer');
   await prepareNative(root, config, options);
   assert.equal(packs, 3, '打包工具变化重新打包');
+  const installedHelper = join(root, platform.directory, platform.helper);
+  await writeFile(installedHelper, 'broken');
+  await prepareNative(root, config, options);
+  assert.equal(await readFile(installedHelper, 'utf8'), `helper-${helpers}`);
+  assert.equal(helpers, builds);
   assert.equal(await exists(join(target, '.weq-dev-build-lock')), false);
 });
 

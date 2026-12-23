@@ -95,12 +95,16 @@ const shared = {
       "import { createRequire as __weqCreateRequire } from 'node:module';",
       "import { fileURLToPath as __weqFromFileUrl } from 'node:url';",
       "import { dirname as __weqDirname } from 'node:path';",
+      "import { isSea as __weqIsSea } from 'node:sea';",
+      // 显式启动的脚本和 -e 探针继续走原来的 Node，不能在已授权宿主内执行任意代码。
+      'const __weqChildNode = __weqIsSea() ? process.env.WEQ_WEB_NODE : process.execPath;',
       'const require = __weqCreateRequire(import.meta.url);',
       'const __weqFilename = __weqFromFileUrl(import.meta.url);',
       'const __weqDirnameValue = __weqDirname(__weqFilename);',
     ].join('\n'),
   },
   define: {
+    'process.execPath': '__weqChildNode',
     __filename: '__weqFilename',
     __dirname: '__weqDirnameValue',
     __WEQ_VERSION__: JSON.stringify(version),
@@ -109,6 +113,10 @@ const shared = {
   logLevel: 'info',
 };
 
+// 防止复用 dist 时残留上一次签过名的宿主和入口。
+for (const name of ['weq-web', 'weq-web.exe', 'weq-web.sig', 'server-main.mjs', 'web-entry.cjs']) {
+  rmSync(join(dist, name), { force: true });
+}
 for (const [name, entry] of Object.entries(ENTRIES)) {
   await build({ ...shared, entryPoints: [entry], outfile: join(dist, `${name}.mjs`) });
 }
@@ -124,7 +132,7 @@ if (!existsSync(nativeSrc)) {
 rmSync(join(dist, 'native'), { recursive: true, force: true });
 mkdirSync(dirname(join(dist, 'native', nativeRelPath)), { recursive: true });
 cpSync(nativeSrc, join(dist, 'native', nativeRelPath), { recursive: true });
-// 独立 Web 走普通 Node，原生加载器需要仓库固定的哈希校验无封印的旧构建。
+// 独立 Web 使用同一份固定清单校验随包的原生组件。
 cpSync(join(NATIVE_SRC, 'pinned.json'), join(dist, 'native', 'pinned.json'));
 
 // resources/ — brand assets etc. read at runtime.
@@ -166,6 +174,7 @@ writeFileSync(
     '',
     `需要 ${nodeRequirement}（不内置，推荐 ${recommendedMajor} LTS）。`,
     '',
+    '正式包通过原命令自动进入签名宿主，请保留完整解压目录。',
     '启动：',
     '  Windows：双击 start.bat',
     '  Linux  ：./start.sh',

@@ -8,12 +8,12 @@ import * as timeFormat from '@weq/time';
  *   - 软件更新（检查 / 下载 / 安装）
  *
  * native 构建信息直接来自二进制自报的 `getBuildInfo()`（`bootstrap.getNativeBuildInfo`），
- * 不经过 native 加载校验 —— 构建过期时设置页仍要能显示出那个过期时间。
+ * 读取前校验文件来源和密封，跳过业务初始化，过期时仍可显示截止时间。
  * **有效期天数不在前端定义**：这里只展示后端报出的时间戳并算剩余天数。
  */
 
 import { useState, type ReactElement } from 'react';
-import { Boxes, Info, Lock, RefreshCw, ShieldCheck } from 'lucide-react';
+import { Boxes, Info, Lock, RefreshCw, Shield, ShieldCheck } from 'lucide-react';
 import { NumericText } from '../NumericText';
 import { trpc } from '../../trpc/client';
 import { useQQAutoRefresh } from '../../hooks/useQQAutoRefresh';
@@ -145,7 +145,7 @@ export function VersionSection(): ReactElement {
 
   const [refreshing, setRefreshing] = useState(false);
   const v = version.data;
-  const n = native.data ?? null;
+  const n = native.error ? null : (native.data ?? null);
 
   const buildText = fmtDateTime(n?.buildTime ? new Date(n.buildTime * 1000).toISOString() : null);
   const expireText = fmtDateTime(
@@ -154,6 +154,25 @@ export function VersionSection(): ReactElement {
   const remaining = n?.expireTime ? fmtRemaining(n.expireTime * 1000) : null;
   const expired = Boolean(n?.expireTime && n.expireTime * 1000 <= Date.now());
   const sealed = n?.sealActive === true;
+  const SealIcon = sealed ? ShieldCheck : Shield;
+  const sealLabel = native.isLoading
+    ? '正在检查密封…'
+    : sealed
+      ? '密封验签通过'
+      : n?.sealActive === false
+        ? '未密封'
+        : '密封状态未知';
+  const authorization = n?.hostAuthorization;
+  const hostLabel =
+    authorization === 'local'
+      ? '本地开发构建'
+      : authorization === 'lease'
+        ? '开发授权有效'
+        : authorization === 'verified'
+          ? '宿主已授权'
+          : authorization === 'denied'
+            ? '宿主未授权'
+            : '宿主授权未知';
 
   async function onRefresh(): Promise<void> {
     setRefreshing(true);
@@ -192,7 +211,7 @@ export function VersionSection(): ReactElement {
               </span>
             ) : null}
           </div>
-          {(version.error || native.error) && (
+          {(version.error || native.error || (!native.isLoading && !n)) && (
             <button
               type="button"
               className="weq-set-btn weq-set-btn-soft"
@@ -274,13 +293,13 @@ export function VersionSection(): ReactElement {
             </div>
             <span className="weq-nbp-bridge-orb">
               <span className="weq-nbp-bridge-orb-core">
-                <Lock size={11} strokeWidth={2.5} />
+                {sealed ? <Lock size={11} strokeWidth={2.5} /> : <Shield size={11} />}
               </span>
             </span>
             <div className="weq-nbp-lane">
               <span className="weq-nbp-packet weq-nbp-packet-in" />
             </div>
-            <span className="weq-nbp-bridge-caption">nbTLS-Ultra+</span>
+            <span className="weq-nbp-bridge-caption">NineBirdProtect</span>
           </div>
 
           {/* Module 2: NineBirdProtect Ultimate */}
@@ -292,63 +311,47 @@ export function VersionSection(): ReactElement {
                 <span className="weq-nbp-icon-glow" />
                 <span className="weq-nbp-icon-ring">
                   <span className="weq-nbp-icon-core">
-                    <ShieldCheck size={19} strokeWidth={1.9} />
+                    <SealIcon size={19} strokeWidth={1.9} />
                   </span>
                 </span>
-                <span className="weq-nbp-lock-dot">
-                  <Lock size={8} strokeWidth={2.6} />
-                </span>
+                {sealed && (
+                  <span className="weq-nbp-lock-dot">
+                    <Lock size={8} strokeWidth={2.6} />
+                  </span>
+                )}
               </div>
               <div className="weq-nbp-info">
                 <span className="weq-nbp-guard-title">NineBirdProtect Ultimate</span>
                 <span className="weq-nbp-guard-sub">
-                  <Lock
-                    size={10}
-                    strokeWidth={2.4}
-                    aria-hidden
-                    className="weq-nbp-guard-sub-lock"
-                  />
-                  <span>
-                    {native.isLoading
-                      ? '正在检查保护状态…'
-                      : sealed
-                        ? '鸠加固保护中'
-                        : n?.isDev
-                          ? '本地开发构建'
-                          : n
-                            ? '基础哈希校验'
-                            : '保护状态未知'}
-                  </span>
+                  {sealed && <Lock size={10} aria-hidden className="weq-nbp-guard-sub-lock" />}
+                  {sealLabel}
                 </span>
-                {!native.isLoading && n ? (
+                {!native.isLoading && (
                   <div className="weq-nbp-meta-row">
                     <span
                       className={`weq-nbp-mode-tag${
-                        expired
+                        authorization === 'denied'
                           ? ' weq-nbp-mode-tag-warn'
-                          : n.isDev || !sealed
-                            ? ' weq-nbp-mode-tag-dev'
-                            : ''
+                          : (authorization === 'verified' || authorization === 'lease')
+                            ? ''
+                            : ' weq-nbp-mode-tag-dev'
                       }`}
                     >
-                      {expired
-                        ? '已过期'
-                        : n.isDev
-                          ? '本地开发态'
-                          : sealed
-                            ? '已密封保护'
-                            : '未密封过渡版'}
+                      {hostLabel}
                     </span>
+                    {expired && (
+                      <span className="weq-nbp-mode-tag weq-nbp-mode-tag-warn">已过期</span>
+                    )}
                   </div>
-                ) : null}
+                )}
               </div>
             </div>
           </div>
         </div>
         {!native.isLoading && !n ? (
           <p className="weq-set-note">
-            <Info size={12} strokeWidth={1.9} aria-hidden /> 当前内置组件不提供构建信息（较早的
-            native 构建）；跑一次 <code>pnpm native:fetch</code> 更新即可看到。
+            <Info size={12} strokeWidth={1.9} aria-hidden /> 无法确认内置组件状态，请重试或更新
+            WeQ。
           </p>
         ) : null}
         {expired ? (

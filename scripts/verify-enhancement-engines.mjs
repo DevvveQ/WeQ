@@ -30,13 +30,19 @@ if (process.argv.includes('--native-only')) {
       `
     const assert=require('node:assert/strict'); const fs=require('node:fs');
     const nt=require(process.argv[1]); const manifest=JSON.parse(fs.readFileSync(process.argv[2],'utf8'));
-    assert.equal(nt.getInitStatus(),0); assert.equal(nt.getBuildInfo().isDev,false,'发布不能使用开发 native');
+    assert.equal(nt.getInitStatus(),0);
+    const info=nt.getBuildInfo();
+    assert.equal(info.isDev,false,'发布不能使用开发 native');
+    assert.equal(info.hostAuthorization,'denied','需要带宿主校验的新原生组件和无开发授权的验收进程');
     for (const name of ['getDressResourceKeyId','validateDressResourceIndexes','reloadDressResourceIndexes','clearDressResourceIndexes'])
       assert.equal(typeof nt[name],'function','缺少 '+name+'，请先发布配套 native 并更新版本锚');
-    const keys=nt.getDressResourceKeyIds?.();
+    // 普通 Node 只能核对随密封组件发布的公开标识，实际读取由原生发布流水线在临时授权下测试。
+    const keys=info.dressKeyIds;
+    assert.ok(Array.isArray(keys),'原生组件缺少装扮密钥标识');
+    assert.deepEqual(nt.getDressResourceKeyIds(),[],'未授权进程不应取得运行时密钥环');
     if(process.argv[3]==='true') assert.ok(keys?.length && keys.every(id=>/^[a-f0-9]{32}$/.test(id)),'发布 native 缺少 NTDR v2 密钥');
     if(manifest.format==='ntdr-v2') assert.ok(keys?.includes(manifest.keyId),'native 缺少指定的 NTDR v2 密钥');
-    else if(!keys) assert.equal(nt.getDressResourceKeyId(),manifest.nativeCommit,'native 与旧索引密钥身份不匹配');
+    else assert.equal(nt.getDressResourceKeyId(),manifest.nativeCommit,'native 与旧索引密钥身份不匹配');
     (async()=>{
       for (const name of ['validateDressResourceIndexes','reloadDressResourceIndexes']) {
         const result=nt[name]('weq-native-probe-missing-'+process.pid); assert.equal(typeof result.then,'function',name+' 必须是异步接口');

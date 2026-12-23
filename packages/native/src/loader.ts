@@ -43,7 +43,8 @@ const here = dirname(fileURLToPath(import.meta.url));
 const requireFromHere = createRequire(import.meta.url);
 
 let cached: NativeBundle | undefined;
-let cachedBuildInfo: { path: string; info: NativeBuildInfo | null } | undefined;
+// 缓存已校验的组件及其密封状态。授权可在运行中变更，每次查询都要读取当前状态。
+let verifiedAddon: { path: string; ntHelper: NtHelperBinding; sealActive: boolean } | undefined;
 const loadedPaths = new WeakMap<object, string>();
 
 /** 已实际载入的绑定路径，供只读元数据子进程复用，不重新猜测组件来源。 */
@@ -188,17 +189,7 @@ export function loadNative(opts: LoadNativeOptions = {}): NativeBundle {
   loadedPaths.set(ntHelper, ntHelperPath);
 
   cached = { ntHelper };
-  try {
-    cachedBuildInfo = {
-      path: ntHelperPath,
-      info:
-        typeof ntHelper.getBuildInfo === 'function'
-          ? { ...ntHelper.getBuildInfo(), sealActive }
-          : null,
-    };
-  } catch {
-    cachedBuildInfo = undefined;
-  }
+  verifiedAddon = { path: ntHelperPath, ntHelper, sealActive };
   logToFile('[loadNative] Native module loaded and cached successfully', {
     nativeRoot,
     elapsedMs: Date.now() - startedAt,
@@ -209,7 +200,7 @@ export function loadNative(opts: LoadNativeOptions = {}): NativeBundle {
 /** Drop the cached bundle. Mostly for tests. */
 export function resetNativeCache(): void {
   cached = undefined;
-  cachedBuildInfo = undefined;
+  verifiedAddon = undefined;
 }
 
 /**
@@ -236,29 +227,19 @@ export function resolveNtHelperPath(opts: LoadNativeOptions = {}): string {
  * predates `getBuildInfo()` (older builds).
  */
 export function readNativeBuildInfo(opts: LoadNativeOptions = {}): NativeBuildInfo | null {
-  let nativeRoot: string;
-  let addonPath: string;
-  let sealActive = false;
   try {
-    nativeRoot = opts.nativeRoot ?? resolveNativeRoot();
-    const platformRoot = resolvePlatformRoot(nativeRoot);
-    addonPath = join(platformRoot, 'nt_helper.node');
-    if (cachedBuildInfo && cachedBuildInfo.path === addonPath) return cachedBuildInfo.info;
-    assertExists(addonPath, 'nt_helper.node');
-    // Verify provenance/hash/seal BEFORE calling require() so an untrusted binary
-    // can never execute DllMain/.init_array constructors via build-info probing.
-    ({ sealActive } = verifyAddonBeforeRequire(addonPath, nativeRoot));
-  } catch {
-    return null;
-  }
-  try {
-    const ntHelper = requireFromHere(addonPath) as NtHelperBinding;
-    const info =
-      typeof ntHelper.getBuildInfo === 'function'
-        ? { ...ntHelper.getBuildInfo(), sealActive }
-        : null;
-    cachedBuildInfo = { path: addonPath, info };
-    return info;
+    const nativeRoot = opts.nativeRoot ?? resolveNativeRoot();
+    const path = join(resolvePlatformRoot(nativeRoot), 'nt_helper.node');
+    if (verifiedAddon?.path !== path) {
+      assertExists(path, 'nt_helper.node');
+      // 先验证来源、摘要与密封，禁止探测元数据时提前执行未验证的原生代码。
+      const { sealActive } = verifyAddonBeforeRequire(path, nativeRoot);
+      const ntHelper = requireFromHere(path) as NtHelperBinding;
+      verifiedAddon = { path, ntHelper, sealActive };
+    }
+    const { ntHelper, sealActive } = verifiedAddon;
+    const info = ntHelper.getBuildInfo?.();
+    return info ? { ...info, sealActive } : null;
   } catch {
     return null;
   }
