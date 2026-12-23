@@ -62,6 +62,10 @@ export interface NativeBuildInfo {
    * 不依赖二进制自报）。缺省或 `false` 表示未密封（本地开发态或过渡期旧包）。
    */
   sealActive?: boolean;
+  /** 当前进程的宿主策略或认证结果，旧组件不提供。文件密封与宿主授权互不推导。 */
+  hostAuthorization?: 'local' | 'lease' | 'verified' | 'denied';
+  /** 构建时的公开 NTDR v2 密钥标识，供发布验收核对。 */
+  dressKeyIds?: string[];
 }
 
 // ---------- QQ process / login detection ---------------------------------

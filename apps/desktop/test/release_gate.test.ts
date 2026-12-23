@@ -326,9 +326,13 @@ it('只有最后公开任务可发布，任一平台失败不会越过该任务�
 it('手动 Windows 预检不进入发布分类，也不上传产物', () => {
   expect(workflow.jobs.gate?.if).toBe("github.event_name == 'push'");
   const steps = workflow.jobs.windows?.steps ?? [];
-  expect(steps.find((step) => step.run?.includes('--publish never'))?.if).toBe(
-    "github.event_name == 'workflow_dispatch'",
-  );
+  const stage = steps.find((step) => step.run?.includes('--dir --publish never'));
+  expect(stage?.run).toContain('--win');
+  expect(
+    steps.find(
+      (step) => step.run?.includes('--prepackaged') && step.run.includes('--publish never'),
+    )?.if,
+  ).toBe("github.event_name == 'workflow_dispatch'");
   for (const command of ['--publish always', 'upload-enhancement-engines.mjs'])
     expect(steps.find((step) => step.run?.includes(command))?.if).toBe(
       "github.event_name == 'push'",

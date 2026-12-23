@@ -9,6 +9,13 @@
 | `pinned.json` | 入库 | 已验证 native release 的版本锚 | 对同一明确 tag 验证后使用 `--write-pin` 更新 |
 | `.installed.json` | **不入库** | fetch 脚本记录本机安装的 tag 与资产校验信息 | fetch 自动维护 |
 
+## 宿主和组件的发布顺序
+
+1. 先合入 NineBirdProtect，更新 nt_helper 的子模块提交。使用配套的 nt_helper_release 工作流生成密封组件、权限助手和同源装扮索引。构建机上的临时验收授权只用于本次验证。
+2. 核对新发布清单与资产，使用 `node scripts/fetch-native.mjs --version <tag> --require-fresh --require-authorization --verify --write-pin` 更新固定版本。同步检查 `resources/dress/index-manifest.json` 的 `nativeCommit`。旧组件缺少 `hostAuthorization`，不能通过新版独立 Web 的发布验收。
+3. 桌面版 macOS 沿用固定签名身份。Windows 和 Linux 在解包目录生成后对可执行文件与 `resources/app.asar` 联合签名，再从该目录生成安装包。独立 Web 在各目标平台安装冻结依赖，用打包专用的 Node 26 构建宿主并签名，随后用原支持的 Node 版本进行启动验收。签名步骤沿用 `WEQ_RELEASE_SIGNING_KEY`。轮换公钥时需同步更新 NineBirdProtect 的宿主验签公钥。
+4. 本地按 `weq.dev.json` 的默认配置执行 `pnpm dev` 即可。配套源码会同时构建开发通道的助手。显式使用正式原生包开发时，受保护功能需要有效的设备开发授权。授权文件不随安装包分发。
+
 ## 布局约定（加载器与 nt_helper 内部都按这个找文件）
 
 ```

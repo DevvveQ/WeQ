@@ -1,6 +1,7 @@
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { NativeBuildInfo } from '@weq/native';
 import { Storage } from 'happy-dom';
 import { DEFAULT_APP_SETTINGS } from '@weq/service';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -25,6 +26,7 @@ const conditional = vi.hoisted(() => ({
   mode: undefined as QqCapabilityMode | undefined,
   platform: 'linux',
   sip: true as boolean | null,
+  nativeInfo: undefined as Partial<NativeBuildInfo> | undefined,
 }));
 
 vi.mock('../src/renderer/src/trpc/client', () => {
@@ -34,6 +36,7 @@ vi.mock('../src/renderer/src/trpc/client', () => {
         ? conditional.settings
         : { ...DEFAULT_APP_SETTINGS, ...conditional.settings, qqCapabilityMode: conditional.mode };
     if (name === 'systemInfo') return { platformKind: conditional.platform };
+    if (name === 'getNativeBuildInfo') return conditional.nativeInfo;
     if (name === 'sipEnabled') return conditional.sip;
     if (name === 'getAccountConfig')
       return {
@@ -90,6 +93,7 @@ afterEach(() => {
   conditional.platform = 'linux';
   conditional.mode = undefined;
   conditional.sip = true;
+  conditional.nativeInfo = undefined;
   vi.unstubAllGlobals();
 });
 
@@ -754,6 +758,33 @@ describe('设置归位后的实际页面', () => {
       host.remove();
     }
   });
+  it.each([
+    [undefined, '密封状态未知', '宿主授权未知'],
+    [{ isDev: false, sealActive: false }, '未密封', '宿主授权未知'],
+    [{ isDev: true, sealActive: false, hostAuthorization: 'local' }, '未密封', '本地开发构建'],
+    [{ sealActive: true }, '密封验签通过', '宿主授权未知'],
+    [{ sealActive: true, hostAuthorization: 'lease' }, '密封验签通过', '开发授权有效'],
+    [{ sealActive: true, hostAuthorization: 'denied' }, '密封验签通过', '宿主未授权'],
+    [
+      { sealActive: true, hostAuthorization: 'verified', expireTime: 1 },
+      '密封验签通过',
+      '宿主已授权',
+    ],
+  ] as const)('版本页区分文件密封和宿主授权 %j', (info, seal, host) => {
+    conditional.nativeInfo = info;
+    const f = mount('version');
+    try {
+      const guard = f.body().querySelector('.weq-nbp-mod-guard')!;
+      expect(guard.querySelector('.weq-nbp-guard-sub')?.textContent).toBe(seal);
+      expect(guard.querySelector('.weq-nbp-mode-tag')?.textContent).toBe(host);
+      expect(guard.textContent?.includes('已过期')).toBe(conditional.nativeInfo?.expireTime === 1);
+      expect(guard.querySelector('.weq-nbp-lock-dot') !== null).toBe(info?.sealActive === true);
+      expect(guard.querySelector('.weq-nbp-rainbow-halo')).not.toBeNull();
+    } finally {
+      f.close();
+    }
+  });
+
   it('版本、日志与反馈各自成页，旧入口仍可达', () => {
     const f = mount('version');
     try {

@@ -177,9 +177,18 @@ jobs:
           Write-Host "== electron-builder.yml ==";
           Get-Content apps/desktop/electron-builder.yml -Raw | Write-Host
 
+      - name: Stage desktop host
+        run: pnpm --filter @weq/desktop exec electron-builder --win --dir --publish never
+
+      - name: Sign packaged host and app archive
+        id: desktop_host
+        env:
+          WEQ_RELEASE_SIGNING_KEY: ${{ secrets.WEQ_RELEASE_SIGNING_KEY }}
+        run: node scripts/sign-host.mjs desktop
+
       - name: Package + publish release
         if: github.event_name == 'push'
-        run: pnpm --filter @weq/desktop exec electron-builder --win --publish always
+        run: pnpm --filter @weq/desktop exec electron-builder --win --prepackaged "${{ steps.desktop_host.outputs.directory }}" --publish always
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # electron-builder 在 DEBUG=electron-builder 下很啰嗦；
@@ -188,7 +197,7 @@ jobs:
 
       - name: Package only (no Release)
         if: github.event_name == 'workflow_dispatch'
-        run: pnpm --filter @weq/desktop exec electron-builder --win --publish never
+        run: pnpm --filter @weq/desktop exec electron-builder --win --prepackaged "${{ steps.desktop_host.outputs.directory }}" --publish never
 
       - name: Verify packaged database maintenance
         shell: pwsh
@@ -309,8 +318,17 @@ jobs:
           mv apps/desktop/package.json apps/desktop/package.dev.json
           mv apps/desktop/package.release.json apps/desktop/package.json
 
+      - name: Stage desktop host
+        run: pnpm --filter @weq/desktop exec electron-builder --linux --x64 --dir --publish never
+
+      - name: Sign packaged host and app archive
+        id: desktop_host
+        env:
+          WEQ_RELEASE_SIGNING_KEY: ${{ secrets.WEQ_RELEASE_SIGNING_KEY }}
+        run: node scripts/sign-host.mjs desktop
+
       - name: Package + publish release
-        run: pnpm --filter @weq/desktop exec electron-builder --linux --x64 --publish always
+        run: pnpm --filter @weq/desktop exec electron-builder --linux --x64 --prepackaged "${{ steps.desktop_host.outputs.directory }}" --publish always
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           DEBUG: electron-builder
@@ -419,8 +437,17 @@ jobs:
           mv apps/desktop/package.json apps/desktop/package.dev.json
           mv apps/desktop/package.release.json apps/desktop/package.json
 
+      - name: Stage desktop host
+        run: pnpm --filter @weq/desktop exec electron-builder --linux --arm64 --dir --publish never
+
+      - name: Sign packaged host and app archive
+        id: desktop_host
+        env:
+          WEQ_RELEASE_SIGNING_KEY: ${{ secrets.WEQ_RELEASE_SIGNING_KEY }}
+        run: node scripts/sign-host.mjs desktop
+
       - name: Package + publish release
-        run: pnpm --filter @weq/desktop exec electron-builder --linux --arm64 --publish always
+        run: pnpm --filter @weq/desktop exec electron-builder --linux --arm64 --prepackaged "${{ steps.desktop_host.outputs.directory }}" --publish always
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           DEBUG: electron-builder
@@ -844,6 +871,24 @@ jobs:
       # 不需要联网 npm install。resvg 按平台选 binding，单平台包只装当前那份。
       - name: Install runtime deps into dist/
         run: pnpm --filter @weq/web deps
+
+      # 仅生成发行宿主使用 Node 26，原来的启动命令仍兼容 Node 22 和 24。
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '26.13.1'
+          architecture: ${{ matrix.architecture }}
+          package-manager-cache: false
+      - name: Build standalone Web host
+        run: node apps/web/scripts/build-host.mjs
+      - name: Sign standalone Web host
+        env:
+          WEQ_RELEASE_SIGNING_KEY: ${{ secrets.WEQ_RELEASE_SIGNING_KEY }}
+        run: node scripts/sign-host.mjs web
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+          architecture: ${{ matrix.architecture }}
+          package-manager-cache: false
 
       # 发布前先启动打包产物验一遍，别把跑不起来的包传上去。
       - name: Smoke-test packaged server

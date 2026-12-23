@@ -1,0 +1,35 @@
+import { strict as assert } from 'node:assert';
+import { generateKeyPairSync } from 'node:crypto';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, copyFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { signHost, verifyHost, webHostName } from './host-proof.mjs';
+
+test('宿主签名绑定程序、角色及桌面应用内容', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'weq host proof '));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+  const keys = [publicKey];
+  const web = join(root, webHostName);
+  const desktop = join(root, process.platform === 'win32' ? 'weQ.exe' : 'weq');
+  const archive = join(root, 'resources/app.asar');
+  mkdirSync(join(root, 'resources'));
+  for (const path of [web, desktop, archive]) writeFileSync(path, 'fixture');
+  assert.throws(() => signHost(root, 'web', undefined, keys), /缺少/);
+  assert.throws(() => signHost(root, 'web', privateKey), /不匹配/);
+  assert.throws(() => signHost(root, 'other', privateKey, keys), /未知/);
+  signHost(root, 'web', privateKey, keys);
+  verifyHost(root, 'web', keys);
+  assert.throws(() => verifyHost(root, 'web'), /验证失败/);
+  copyFileSync(join(root, 'weq-web.sig'), join(root, 'weq-desktop.sig'));
+  assert.throws(() => verifyHost(root, 'desktop', keys), /验证失败/);
+  signHost(root, 'desktop', privateKey, keys);
+  verifyHost(root, 'desktop', keys);
+  writeFileSync(archive, 'modified');
+  assert.throws(() => verifyHost(root, 'desktop', keys), /验证失败/);
+  writeFileSync(web, 'modified');
+  assert.throws(() => verifyHost(root, 'web', keys), /验证失败/);
+  writeFileSync(join(root, 'weq-web.sig'), 'short');
+  assert.throws(() => verifyHost(root, 'web', keys), /验证失败/);
+});
