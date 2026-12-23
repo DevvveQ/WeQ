@@ -109,6 +109,7 @@ export function activateProfile(
   const view = document.defaultView;
   const previous = topSurface(document, false);
   const closesCard = previous && ownsProfileCard(previous, event.currentTarget, click?.nativeEvent);
+  let deferOpen = false;
   if (view && click && click.detail > 0 && plainPrimaryClick(click.nativeEvent)) {
     const pointer = clickPointer(click.nativeEvent, document, view);
     const landscape = isLandscape(view);
@@ -116,6 +117,7 @@ export function activateProfile(
     // 次数由 WeQ 自己的时间窗决定，鼠标 click.detail 仍可能包含更早的点击。
     if ((action || closesCard) && (pointer === 'touch' || pointer === 'mouse')) {
       const windowMs = pointer === 'touch' ? TOUCH_DOUBLE_CLICK_MS : MOUSE_DOUBLE_CLICK_MS;
+      deferOpen = pointer === 'touch' && !landscape && Boolean(action) && !closesCard;
       const newCard = () => {
         const current = topSurface(document, false);
         return current !== previous ? current : undefined;
@@ -129,16 +131,17 @@ export function activateProfile(
         pointer,
         windowMs,
         () => {
-          const current = action && !closesCard ? newCard() : undefined;
+          const current = action && !closesCard && !deferOpen ? newCard() : undefined;
           if (current) dismissProfileCard(current);
           action?.();
         },
+        deferOpen ? openProfile : undefined,
         avatar
           ? () => {
               if (!avatar.isConnected) return;
               const reducedMotion = view.matchMedia('(prefers-reduced-motion: reduce)').matches;
               const finishAvatar = pressProfileAvatar(avatar, reducedMotion);
-              const current = !reducedMotion && !closesCard ? newCard() : undefined;
+              const current = !reducedMotion && !closesCard && !deferOpen ? newCard() : undefined;
               const fade = current
                 ? previewProfileCardDismissal(current, POKE_PRESS_MS, windowMs)
                 : undefined;
@@ -152,7 +155,7 @@ export function activateProfile(
     }
   }
   if (closesCard) dismissProfileCard(previous);
-  else openProfile();
+  else if (!deferOpen) openProfile();
 }
 
 /** 首击可能换页、卸载菜单或用名片盖住入口。第二击仍以首击的坐标和动作识别。 */
@@ -163,6 +166,7 @@ function captureSecondClick(
   pointer: 'mouse' | 'touch',
   windowMs: number,
   action: () => void,
+  onSingleClick?: () => void,
   onPress?: () => ((confirmed: boolean) => void) | undefined,
 ) {
   const x = first.clientX;
@@ -178,8 +182,11 @@ function captureSecondClick(
         clientY <= bounds.bottom + TOUCH_BOUNDS_SLOP));
   const listeners = new AbortController();
   const capture = { capture: true, signal: listeners.signal };
-  // 定时器仅作兜底回收，多留余量避免首击挂载名片卡顿导致窗内事件被提前取消。
-  let timer = view.setTimeout(cancel, windowMs + DOUBLE_CLICK_TIMER_GRACE_MS);
+  // 延迟打开名片时到双击窗结束即触发单击；即时打开模式多留余量，避免首击挂载名片卡顿误取消。
+  let timer = view.setTimeout(
+    onSingleClick ? expire : cancel,
+    onSingleClick ? windowMs : windowMs + DOUBLE_CLICK_TIMER_GRACE_MS,
+  );
   let pressed: PointerEvent | undefined;
   let finishPress: ((confirmed: boolean) => void) | undefined;
   // 两击之间的偏移与第二击自身的拖动分别判断，避免轻微抖动叠加后被误取消。
@@ -190,6 +197,15 @@ function captureSecondClick(
     view.clearTimeout(timer);
     listeners.abort();
     pendingClicks.delete(document);
+  }
+
+  function expire() {
+    if (pressed) {
+      timer = view.setTimeout(cancel, DOUBLE_CLICK_TIMER_GRACE_MS);
+      return;
+    }
+    stopListening();
+    onSingleClick?.();
   }
 
   function cancel() {
