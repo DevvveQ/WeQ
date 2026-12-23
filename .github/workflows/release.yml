@@ -937,9 +937,12 @@ jobs:
         env:
           WEQ_WEB_DIST: ${{ runner.temp }}/weq-web-smoke
         run: |
-          mkdir -p "$WEQ_WEB_DIST"
-          tar -xzf apps/web/release/*.tar.gz -C "$WEQ_WEB_DIST"
-          test -s "$WEQ_WEB_DIST/weq-web.sig"
+          # Git Bash 的 tar -C 需要 POSIX 路径，Node 进程仍读取原生 Windows 路径。
+          dest="$WEQ_WEB_DIST"
+          if [ "$RUNNER_OS" = Windows ]; then dest=$(cygpath -u "$dest"); fi
+          mkdir -p "$dest"
+          tar -xzf apps/web/release/*.tar.gz -C "$dest"
+          test -s "$dest/weq-web.sig"
           pnpm --filter @weq/web test:dist
 
       - name: Upload to release

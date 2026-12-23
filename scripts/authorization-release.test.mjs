@@ -242,7 +242,10 @@ test('正式 Web 和桌面宿主先完成打包与签名，再进行验收和分
     assert.match(steps[sign].env.WEQ_RELEASE_SIGNING_KEY, /secrets\.WEQ_RELEASE_SIGNING_KEY/);
     if (web) {
       assert(publish < at('test:dist') && at('test:dist') < at('gh release upload'));
-      assert.match(steps[at('test:dist')].run, /tar -xzf .*\.tar\.gz/);
+      const smoke = steps[at('test:dist')];
+      assert.ok(smoke.run.includes('dest=$(cygpath -u "$dest")'));
+      assert.ok(smoke.run.includes('tar -xzf apps/web/release/*.tar.gz -C "$dest"'));
+      assert.match(smoke.env.WEQ_WEB_DIST, /runner\.temp/);
     }
   }
 });
