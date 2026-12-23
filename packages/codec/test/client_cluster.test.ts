@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  analyzeOfflineClientCluster,
+  analyzeOfflineClientClusterFromBlob,
   inferLiveClientClusterFromElems,
   inferOfflineClientCluster,
   inferOfflineClientClusterFromBlob,
@@ -531,5 +533,109 @@ describe('40801 离线端簇推断（合并重复分项）', () => {
     ];
     expect(inferLiveClientClusterFromElems('c2c', liveAndroidFlag).cluster).toBeNull();
     expect(inferLiveClientClusterFromElems('group', liveIosPic).cluster).toBeNull();
+  });
+
+  it('为所有信息不足与粗略端簇分支给出具体原因与可能客户端', () => {
+    const emptyGroupReply = wrap40801([
+      ...fieldVarint(41502, 0),
+      ...fieldVarint(41510, 0),
+      ...fieldVarint(41519, 337),
+      ...fieldVarint(41522, 0),
+    ]);
+    const replyAnalysis = analyzeOfflineClientClusterFromBlob('group', emptyGroupReply, 9, 33, 0);
+    expect(replyAnalysis.hint).toBeNull();
+    expect(replyAnalysis.diagnostic.reason).toContain('6 个端簇判断字段全部缺失');
+    expect(replyAnalysis.diagnostic.missingTags).toEqual([
+      41511, 41512, 41521, 41528, 41531, 41532,
+    ]);
+    expect(replyAnalysis.diagnostic.possibleClients).toContain('经典 PCQQ');
+    expect(replyAnalysis.diagnostic.possibleClients).toContain('iOS / iPad');
+    expect(replyAnalysis.diagnostic.possibleClients.endsWith('。')).toBe(false);
+
+    const groupIosOnReply = wrap40801([
+      ...fieldVarint(41502, 0),
+      ...fieldVarint(41511, 0),
+      ...fieldVarint(41512, 0),
+      ...fieldVarint(41528, 0),
+    ]);
+    const disabledAnalysis = analyzeOfflineClientClusterFromBlob(
+      'group',
+      groupIosOnReply,
+      9,
+      33,
+      0,
+    );
+    expect(disabledAnalysis.hint).toBeNull();
+    expect(disabledAnalysis.diagnostic.reason).toContain('引用回复（9/33）');
+    expect(disabledAnalysis.diagnostic.reason).toContain('未启用该推断');
+    expect(disabledAnalysis.diagnostic.possibleClients).toContain('iPhone QQ');
+    expect(disabledAnalysis.diagnostic.possibleClients).not.toContain('）（');
+
+    const groupPartial = wrap40801([
+      ...fieldVarint(41502, 0),
+      ...fieldVarint(41511, 0),
+      ...fieldVarint(41512, 0),
+      ...fieldVarint(41521, 0),
+    ]);
+    const partialAnalysis = analyzeOfflineClientClusterFromBlob('group', groupPartial, 2, 1, 0);
+    expect(partialAnalysis.hint).toBeNull();
+    expect(partialAnalysis.diagnostic.reason).toContain('41521 与 41532 未同时出现');
+
+    const no40801 = analyzeOfflineClientCluster('group_msg_table', {
+      '40011': 2,
+      '40012': 1,
+      '40013': 1,
+    });
+    expect(no40801.hint).toBeNull();
+    expect(no40801.diagnostic.reason).toContain('没有 40801');
+    expect(no40801.diagnostic.possibleClients).toContain('桌面端 QQ');
+    expect(no40801.diagnostic.possibleClients).toContain('经典 PCQQ');
+
+    const forwardCopy = analyzeOfflineClientClusterFromBlob('group', emptyGroupReply, 2, 1, 4);
+    expect(forwardCopy.hint).toBeNull();
+    expect(forwardCopy.diagnostic.reason).toContain('转发副本');
+    expect(forwardCopy.diagnostic.reason).toContain('透传');
+
+    const mergedForward = analyzeOfflineClientClusterFromBlob('c2c', emptyGroupReply, 8, 0, 0);
+    expect(mergedForward.hint).toBeNull();
+    expect(mergedForward.diagnostic.reason).toContain('合并转发（8/0）');
+    expect(mergedForward.diagnostic.possibleClients).toContain('HarmonyOS QQ');
+
+    const c2cTrap = wrap40801([
+      ...fieldVarint(41502, 0),
+      ...fieldVarint(41511, 0),
+      ...fieldVarint(41532, 0),
+    ]);
+    const trapAnalysis = analyzeOfflineClientClusterFromBlob('c2c', c2cTrap, 2, 1, 0);
+    expect(trapAnalysis.hint).toBeNull();
+    expect(trapAnalysis.diagnostic.reason).toContain('含 41532');
+
+    const c2cPicNoMd5 = wrap40801([...fieldVarint(41502, 0), ...fieldVarint(41511, 0)]);
+    const picAnalysis = analyzeOfflineClientClusterFromBlob('c2c', c2cPicNoMd5, 2, 2, 0);
+    expect(picAnalysis.hint).toBeNull();
+    expect(picAnalysis.diagnostic.reason).toContain('40800.45424');
+    expect(picAnalysis.diagnostic.possibleClients).toContain('约两成 iOS 新图');
+
+    const stickerAnalysis = analyzeOfflineClientClusterFromBlob('c2c', c2cPicNoMd5, 2, 4096, 0);
+    expect(stickerAnalysis.hint).toBeNull();
+    expect(stickerAnalysis.diagnostic.possibleClients).toContain('5/208');
+    expect(stickerAnalysis.diagnostic.possibleClients).not.toContain('约两成');
+
+    const noVipGroupReply = wrap40801([...fieldVarint(41502, 0), ...fieldVarint(41510, 0)]);
+    const noVipAnalysis = analyzeOfflineClientClusterFromBlob('group', noVipGroupReply, 9, 33, 0);
+    expect(noVipAnalysis.diagnostic.reason).not.toContain('基础会员/铭牌');
+
+    const groupDesktop = wrap40801([
+      ...fieldVarint(41502, 0),
+      ...fieldVarint(41528, 0),
+      ...fieldVarint(41531, 0),
+    ]);
+    const desktopAnalysis = analyzeOfflineClientClusterFromBlob('group', groupDesktop, 2, 1, 0);
+    expect(desktopAnalysis.hint?.kind).toBe('desktop');
+    expect(desktopAnalysis.diagnostic.possibleClients).toContain('群聊未排除');
+
+    const otherTable = analyzeOfflineClientCluster('data_line_msg_table', {});
+    expect(otherTable.hint).toBeNull();
+    expect(otherTable.diagnostic.reason).toContain('data_line_msg_table');
   });
 });

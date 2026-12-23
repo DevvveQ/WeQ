@@ -1216,3 +1216,58 @@ it('sendOrigin 支持旧库补列、双向合并与 wire 透传，且不拆年�
     store.dispose();
   }
 });
+
+it('getCaptureCoverage 按捕获时间索引准确返回前后边界与空库状态', () => {
+  const dir = makeTempDir();
+  const store = new MessageDeviceSourceStore(join(dir, 'coverage.sqlite'));
+  try {
+    expect(store.getCaptureCoverage(1798039002_000)).toEqual({
+      hasRecords: false,
+      earliestAt: null,
+      latestAt: null,
+      prevAt: null,
+      nextAt: null,
+    });
+    store.recordBatch([
+      {
+        kind: 'group',
+        conv: '839351743',
+        msgSeq: '5879',
+        fromAppId: 1001,
+        fromInstId: 537410832,
+        capturedAt: 1798038959_000,
+      },
+      {
+        kind: 'group',
+        conv: '839351743',
+        msgSeq: '5884',
+        fromAppId: 1001,
+        fromInstId: 537403723,
+        capturedAt: 1798039080_000,
+      },
+    ]);
+    expect(store.getCaptureCoverage(1798039002_000)).toEqual({
+      hasRecords: true,
+      earliestAt: 1798038959_000,
+      latestAt: 1798039080_000,
+      prevAt: 1798038959_000,
+      nextAt: 1798039080_000,
+    });
+    expect(store.getCaptureCoverage(1798038000_000)).toEqual({
+      hasRecords: true,
+      earliestAt: 1798038959_000,
+      latestAt: 1798039080_000,
+      prevAt: null,
+      nextAt: 1798038959_000,
+    });
+    expect(store.getCaptureCoverage(1798039500_000)).toEqual({
+      hasRecords: true,
+      earliestAt: 1798038959_000,
+      latestAt: 1798039080_000,
+      prevAt: 1798039080_000,
+      nextAt: null,
+    });
+  } finally {
+    store.dispose();
+  }
+});

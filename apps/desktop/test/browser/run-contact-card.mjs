@@ -152,7 +152,7 @@ if (process.argv.includes('--gestures')) {
         assert.deepEqual(await actions(), ['fixture.poke', 'fixture.poke']);
         await cardVisual.first().waitFor({ state: 'detached' });
         await page.mouse.click(x + width / 2, y + height / 2);
-        await waitForOpenCard();
+        await card.waitFor();
         await page.mouse.down();
         assert.ok(await face.evaluate((node) => node.getAnimations().length > 0));
         await page.mouse.move(x + width + 10, y + height / 2);
@@ -202,7 +202,7 @@ if (process.argv.includes('--gestures')) {
           });
         });
         const earlierActions = await actions();
-        const afterDoubleClickWindow = () => page.waitForTimeout(340);
+        const afterDoubleClickWindow = () => page.waitForTimeout(420);
         await tapAvatar(1);
         await card.waitFor();
         await afterDoubleClickWindow();
@@ -276,6 +276,22 @@ if (process.argv.includes('--gestures')) {
           afterJitter,
           'dragging beyond the second press tolerance cancels even near the first click',
         );
+
+        // 触屏轻触时若手指滚动超过 4px、两击间隔略超 300ms 或两击偏移 20px，仍应触发戳一戳。
+        const touchBounds = await avatar.boundingBox();
+        const touchX = touchBounds.x + touchBounds.width / 2;
+        const touchY = touchBounds.y + touchBounds.height / 2;
+        const beforeTouchRegressions = await actions();
+        await page.touchscreen.tap(touchX - 10, touchY);
+        await page.waitForTimeout(320);
+        await page.touchscreen.tap(touchX + 10, touchY);
+        assert.equal(await card.count(), 0, 'wider touch double-tap window keeps the card closed');
+        assert.deepEqual(
+          await actions(),
+          [...beforeTouchRegressions, 'fixture.poke'],
+          'two thumb taps 20px and 320ms apart still poke',
+        );
+        await afterDoubleClickWindow();
         assert.deepEqual(errors, []);
         console.log(`${engine.name()}: profile gestures and fades passed`);
       } finally {

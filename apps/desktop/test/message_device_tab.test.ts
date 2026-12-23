@@ -226,4 +226,191 @@ describe('MessageDeviceTab 固定三栏展示', () => {
       '<th scope="row">分发渠道</th><td>三星、应用宝、应用汇</td>',
     );
   });
+
+  it('三栏信息不足时均展示具体原因与可能客户端（含重启空窗、40801 缺字段、未收录构建号与粗略端簇）', () => {
+    trpcState.details = {
+      data: {
+        live: null,
+        override: null,
+        autoMatch: null,
+        offlineCluster: null,
+        offlineDiagnostic: {
+          reason:
+            '群聊引用回复的 40801 仅保留基础会员/铭牌信息，6 个端簇判断字段全部缺失，证据不足。',
+          possibleClients:
+            '默认装扮下常见于桌面端 QQ（Windows NTQQ / macOS QQ / Linux QQ）、经典 PCQQ 或手表 QQ；若为图片、回复等非纯文本，iOS / iPad / iOS TIM 也会省略这些字段',
+          presentTags: [],
+          missingTags: [41511, 41512, 41521, 41528, 41531, 41532],
+        },
+        offlineReadError: false,
+        liveCapture: {
+          enabled: true,
+          coverage: {
+            hasRecords: true,
+            earliestAt: 1798000000_000,
+            latestAt: 1798039162_000,
+            prevAt: 1798038959_000,
+            nextAt: 1798039080_000,
+          },
+        },
+        msgTimeMs: 1798039002_000,
+      },
+      isInitialLoading: false,
+      isError: false,
+    };
+    const gapHtml = renderToStaticMarkup(
+      createElement(MessageDeviceTab, { message: baseMessage, target }),
+    );
+    const gapText = gapHtml.replace(/<[^>]+>/g, '');
+    expect(gapText).toContain('WeQ 未运行、重启或断线期间');
+    expect(gapText).toContain('原因见上方「实时来源记录」');
+    expect(gapText).toContain('6 个端簇判断字段全部缺失');
+    expect(gapText).toContain('41511, 41512, 41521, 41528, 41531, 41532');
+    expect(gapText).toContain('可能客户端：');
+    expect(gapText).toContain('经典 PCQQ');
+    expect(gapText).not.toContain('。。');
+
+    trpcState.details = {
+      data: {
+        live: { fromAppId: 1001, fromInstId: 537499999, liveCluster: 'desktop' },
+        override: null,
+        autoMatch: null,
+        offlineCluster: null,
+        liveCapture: {
+          enabled: true,
+          coverage: {
+            hasRecords: true,
+            earliestAt: 1798000000_000,
+            latestAt: 1798039162_000,
+            prevAt: 1798038959_000,
+            nextAt: 1798039080_000,
+          },
+        },
+      },
+      isInitialLoading: false,
+      isError: false,
+    };
+    const unknownBuildHtml = renderToStaticMarkup(
+      createElement(MessageDeviceTab, {
+        message: {
+          ...baseMessage,
+          deviceSource: { fromAppId: 1001, fromInstId: 537499999, liveCluster: 'desktop' },
+        },
+        target,
+      }),
+    );
+    expect(unknownBuildHtml).toContain('537499999 暂未收录');
+    expect(unknownBuildHtml).toContain('手表 QQ');
+
+    trpcState.details = {
+      data: {
+        live: { fromAppId: 1001, liveCluster: 'ios-ipad' },
+        override: null,
+        autoMatch: null,
+        offlineCluster: offlineHint,
+      },
+      isInitialLoading: false,
+      isError: false,
+    };
+    const noBuildLiveHtml = renderToStaticMarkup(
+      createElement(MessageDeviceTab, {
+        message: { ...baseMessage, deviceSource: { fromAppId: 1001, liveCluster: 'ios-ipad' } },
+        target,
+      }),
+    );
+    expect(noBuildLiveHtml).toContain('未携带构建号（from_instid');
+    expect(noBuildLiveHtml).toContain('服务端未在该实时消息中下发构建号');
+    expect(noBuildLiveHtml).toContain('iPhone QQ、iPad QQ 或 iOS TIM');
+    expect(noBuildLiveHtml).toContain('Windows NTQQ、macOS QQ、Linux QQ');
+
+    // 1) local-client (sendType='1', live=null) 不应走「未收到实时推送」分支
+    trpcState.details = {
+      data: { live: null, override: null, autoMatch: null, offlineCluster: null },
+      isInitialLoading: false,
+      isError: false,
+    };
+    const localClientHtml = renderToStaticMarkup(
+      createElement(MessageDeviceTab, {
+        message: { ...baseMessage, sendType: '1' },
+        target,
+      }),
+    );
+    expect(localClientHtml).toContain('仅确认由本机 QQ');
+    expect(localClientHtml).not.toContain('未捕获到此消息的实时发送端记录');
+
+    // 2) sequenceHint-only 不应跳过相邻消息说明
+    const seqHtml = renderToStaticMarkup(
+      createElement(MessageDeviceTab, {
+        message: { ...baseMessage, deviceSource: { sequenceHint: { platform: 'ios-ipad' } } },
+        target,
+      }),
+    );
+    expect(seqHtml).toContain('仅根据相邻私聊消息的平台推测');
+    expect(seqHtml).toContain('iPhone QQ、iPad QQ 或 iOS TIM');
+
+    // 3) WeQ 本机 macOS 发送即使带 android-main liveCluster，也不得在标注栏回显 Android
+    trpcState.details = {
+      data: {
+        live: {
+          fromAppId: 1001,
+          hostPlatform: 'macos',
+          sentFromWeq: true,
+          liveCluster: 'android-main',
+        },
+        override: null,
+        autoMatch: null,
+        offlineCluster: null,
+      },
+      isInitialLoading: false,
+      isError: false,
+    };
+    const weqMacHtml = renderToStaticMarkup(
+      createElement(MessageDeviceTab, {
+        message: {
+          ...baseMessage,
+          sentFromWeq: true,
+          deviceSource: {
+            fromAppId: 1001,
+            hostPlatform: 'macos',
+            sentFromWeq: true,
+            liveCluster: 'android-main',
+          },
+        },
+        target,
+      }),
+    );
+    expect(weqMacHtml).toContain('macOS QQ（本机 WeQ 发送）');
+    expect(weqMacHtml).not.toContain('Android 手机 QQ');
+
+    // 4) 已核验完整构建号的转发快照：标注栏与本地特征参考均不再误贴全平台「可能客户端」
+    trpcState.details = { data: undefined, isInitialLoading: false, isError: false };
+    const verifiedForwardHtml = renderToStaticMarkup(
+      createElement(MessageDeviceTab, {
+        message: { ...baseMessage, deviceSource: { fromAppId: 1001, fromInstId: 537403722 } },
+        isForwardSnapshot: true,
+      }),
+    );
+    expect(verifiedForwardHtml).toContain('当前视图不支持修改构建号（537403722）的手动标注');
+    expect(verifiedForwardHtml).not.toContain('可能客户端：Windows NTQQ');
+
+    // 5) 未收录构建号回退 offline-40801 时保留构建号说明
+    trpcState.details = {
+      data: {
+        live: { fromAppId: 1001, fromInstId: 537499999 },
+        override: null,
+        autoMatch: null,
+        offlineCluster: offlineHint,
+      },
+      isInitialLoading: false,
+      isError: false,
+    };
+    const offlineWithUnknownBuildHtml = renderToStaticMarkup(
+      createElement(MessageDeviceTab, {
+        message: { ...baseMessage, deviceSource: { fromAppId: 1001, fromInstId: 537499999 } },
+        target,
+      }),
+    );
+    expect(offlineWithUnknownBuildHtml).toContain('构建号 537499999 暂未收录');
+    expect(offlineWithUnknownBuildHtml).not.toContain('实时侧未提供可用构建号');
+  });
 });
