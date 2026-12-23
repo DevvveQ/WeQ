@@ -85,6 +85,8 @@ interface Crumb {
 }
 
 const ZIP_RE = /\.(zip|rar|7z)$/i;
+/** qfile 物理状态 4：文件已删除；列表接口仍会返回这类历史残留条目。 */
+const DELETED_FILE_STATUS = 4;
 
 function fileExtIcon(fileName: string): string {
   const ext = fileName.split('.').pop()?.toLowerCase() ?? '';
@@ -197,23 +199,25 @@ function flashDirectoryEntries(
     .map((c) => c.name)
     .join('/');
   const isZipCtx = zipFileId.length > 0;
-  return (result.files ?? []).map((raw) => {
-    const name = raw.name || '未知文件';
-    const path = prefix ? `${prefix}/${name}` : name;
-    const status = isZipCtx ? 2 : Number(raw.status ?? 0);
-    return {
-      name,
-      isDir: raw.isDir === true,
-      fileSize: Number(raw.fileSize ?? 0),
-      fileId: raw.fileId || '',
-      physicalId: raw.physicalId || '',
-      filesetId: raw.filesetId || filesetId,
-      status,
-      path,
-      isZipContent: isZipCtx,
-      zipFileId: isZipCtx ? zipFileId : '',
-    } as FlashEntry;
-  });
+  return (result.files ?? [])
+    .filter((raw) => Number(raw.status ?? 0) !== DELETED_FILE_STATUS)
+    .map((raw) => {
+      const name = raw.name || '未知文件';
+      const path = prefix ? `${prefix}/${name}` : name;
+      const status = isZipCtx ? 2 : Number(raw.status ?? 0);
+      return {
+        name,
+        isDir: raw.isDir === true,
+        fileSize: Number(raw.fileSize ?? 0),
+        fileId: raw.fileId || '',
+        physicalId: raw.physicalId || '',
+        filesetId: raw.filesetId || filesetId,
+        status,
+        path,
+        isZipContent: isZipCtx,
+        zipFileId: isZipCtx ? zipFileId : '',
+      } as FlashEntry;
+    });
 }
 
 export function FlashTransferViewer({

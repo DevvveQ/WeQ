@@ -183,6 +183,55 @@ it('无可下载文件时不跳转，也不提示创建成功', async () => {
   }
 });
 
+it('过滤已删除的历史条目，不计入列表和全选', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  fixture.directory.mockResolvedValueOnce({
+    files: [
+      {
+        name: '保留.txt',
+        fileId: 'keep',
+        physicalId: 'physical-keep',
+        status: 2,
+        fileSize: 100,
+        isDir: false,
+      },
+      {
+        name: '未知文件',
+        fileId: 'deleted-1',
+        physicalId: '',
+        status: 4,
+        fileSize: 2433,
+        isDir: false,
+      },
+      {
+        name: '未知文件',
+        fileId: 'deleted-2',
+        physicalId: '',
+        status: 4,
+        fileSize: 5119,
+        isDir: false,
+      },
+    ],
+  });
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  try {
+    await act(async () =>
+      root.render(
+        h(FlashTransferViewer, { filesetId: 'fixture', title: '合成资料', onClose: vi.fn() }),
+      ),
+    );
+    expect(host.querySelectorAll('.weq-ft-card')).toHaveLength(1);
+    expect(host.textContent).toContain('保留.txt');
+    expect(host.textContent).not.toContain('未知文件');
+    expect(host.textContent).toContain('1 项');
+    act(() => host.querySelector<HTMLInputElement>('.weq-ft-select-all input')!.click());
+    expect(host.textContent).toContain('已选 1 项');
+  } finally {
+    act(() => root.unmount());
+  }
+});
+
 it('返回已读目录立即显示缓存，刷新失败保留旧文件', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const host = document.createElement('div');
