@@ -13,7 +13,12 @@ import {
   type MessageBatchAction,
   type reviewMessageBatch,
 } from '../lib/messageBatchAction';
-import { useContext } from 'react';
+import { useContext, useMemo } from 'react';
+import type { QQWriteBinding } from '../hooks/useQQWriteSession';
+import { messageDetailsTarget } from '../lib/messageDetailsTarget';
+import { isSelfIdentity, selfIdentityValues } from '../lib/selfIdentity';
+import { messageCardElements } from '../im-template/template/messageContextMenu.shared';
+import { MessageDetails } from './lazyMainPanels';
 import { ConvContext, ForwardCarrierContext, ForwardKindContext } from '../state/messageContext';
 import '../styles/message-batch-action.css';
 
@@ -25,6 +30,7 @@ export function MessageBatchActionDialog({
   batch,
   conversation,
   user,
+  detailsBinding,
   renderers,
   deleted,
   renderMessage,
@@ -35,6 +41,7 @@ export function MessageBatchActionDialog({
   batch: Batch;
   conversation?: Conversation | null;
   user: User;
+  detailsBinding?: QQWriteBinding | null;
   renderers?: MessageRenderer[];
   deleted?: (message: Message) => boolean;
   renderMessage?: (message: Message) => ReactNode;
@@ -42,6 +49,8 @@ export function MessageBatchActionDialog({
   onClose: () => void;
 }) {
   const id = useId();
+  const [deviceDetails, setDeviceDetails] = useState<Message | null>(null);
+  const selfIds = useMemo(() => new Set(selfIdentityValues(user)), [user]);
   const inheritedCarrier = useContext(ForwardCarrierContext);
   const snapshot = batch.rows[0]?.message.forwardSnapshot;
   const carrier = snapshot
@@ -147,6 +156,7 @@ export function MessageBatchActionDialog({
                           alwaysShowTime
                           deleted={deleted?.(message)}
                           renderers={renderers}
+                          onOpenDeviceDetails={setDeviceDetails}
                         />
                       ))
                     }
@@ -181,6 +191,25 @@ export function MessageBatchActionDialog({
           {possible ? `继续（${selected.length} 条）` : '关闭'}
         </button>
       </footer>
+      {deviceDetails ? (
+        <MessageDetails
+          key={`${deviceDetails.id}:device`}
+          selection={{
+            message: deviceDetails,
+            cardElements: messageCardElements({ message: deviceDetails }),
+          }}
+          initialTab="device"
+          conversation={source}
+          user={user}
+          target={
+            detailsBinding?.expectedAccountUin === user.identityValue
+              ? messageDetailsTarget(detailsBinding, source, deviceDetails)
+              : undefined
+          }
+          isSender={isSelfIdentity(selfIds, deviceDetails.senderId)}
+          onClose={() => setDeviceDetails(null)}
+        />
+      ) : null}
     </Modal>
   );
 }

@@ -12466,6 +12466,7 @@ function MainWorkspace(): ReactElement {
         key={`${previewScope}:${resolvedPreviewConversation.id}:${privatePreview.source}:${privatePreview.sender ?? ''}`}
         preview
         independent={Boolean(privatePreview.sender)}
+        showTimeDividers
         embedded={!floatingPreview && !privatePreview.anchor}
         anchor={privatePreview.anchor}
         title={
@@ -12536,6 +12537,7 @@ function MainWorkspace(): ReactElement {
       embedded={recalls.origin === 'settings'}
       conversation={recalledConv}
       user={user}
+      detailsBinding={pinSession.binding}
       messages={recalledTemplateMessages}
       renderers={messageRenderers}
       loading={recalledLoading}
@@ -14643,6 +14645,7 @@ function MainWorkspace(): ReactElement {
               {...forwardReview.review}
               conversation={forwardReviewSource ?? selectedConversation}
               user={user}
+              detailsBinding={pinSession.binding}
               renderers={messageRenderers}
               deleted={(message) => deletedIdentities.has(deletionIdentity(message.id))}
               onClose={() => forwardReview.finish(null)}

@@ -79,6 +79,7 @@ import { MessageSelectionMark } from './MessageSelectionMark';
 import { MessageMediaRevealAction } from './MessageMediaRevealAction';
 import { useMediaSave } from './MediaSaveControls.shared';
 import { MessageFavoriteEmojiAction } from './qq-actions/MessageFavoriteEmojiAction';
+import type { MessageDetailsTab } from './MessageDetails';
 import { MessageDetails } from './lazyMainPanels';
 import { MessageMenuButton } from './MessageMenuButton';
 import { useToast } from './Toast.shared';
@@ -131,7 +132,11 @@ export function ForwardRecordList({
   entries: ForwardEntry[];
   actions: ForwardActions;
   groupMessages: boolean;
-  renderRow: (entry: ForwardEntry, standalone?: boolean) => ReactNode;
+  renderRow: (
+    entry: ForwardEntry,
+    standalone?: boolean,
+    onOpenDeviceDetails?: (entry: ForwardEntry, message: Message) => void,
+  ) => ReactNode;
   dismissRef: { current: (() => boolean) | null };
 }) {
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -150,7 +155,15 @@ export function ForwardRecordList({
   const [details, setDetails] = useState<{
     selection: MessageDetailsSelection;
     entry: ForwardEntry;
+    initialTab?: MessageDetailsTab;
   }>();
+  const openDeviceDetails = useCallback((entry: ForwardEntry, message: Message) => {
+    setDetails({
+      selection: { message, cardElements: messageCardElements({ message }) },
+      entry,
+      initialTab: 'device',
+    });
+  }, []);
   const [merging, setMerging] = useState(false);
   const mergePending = useRef(false);
   const press = useRef<{
@@ -728,7 +741,7 @@ export function ForwardRecordList({
               {mode ? (
                 <span className="sr-only">{ids.has(entry.id) ? '已选中' : '未选中'}</span>
               ) : null}
-              {renderRow(entry)}
+              {renderRow(entry, false, openDeviceDetails)}
             </div>
           </Fragment>
         ))}
@@ -969,8 +982,9 @@ export function ForwardRecordList({
       )}
       {details ? (
         <MessageDetails
-          key={details.entry.id}
+          key={`${details.entry.id}:${details.initialTab ?? 'body'}`}
           selection={details.selection}
+          initialTab={details.initialTab}
           snapshot={details.entry.record}
           isSender={details.entry.record.isSender}
           forwardRecord={{
@@ -987,7 +1001,7 @@ export function ForwardRecordList({
           user={previewUser}
           renderMessage={(message) => {
             const entry = entriesById.get(message.id);
-            return entry ? renderRow(entry, true) : null;
+            return entry ? renderRow(entry, true, openDeviceDetails) : null;
           }}
           onClose={() => review.finish(null)}
           onContinue={review.finish}

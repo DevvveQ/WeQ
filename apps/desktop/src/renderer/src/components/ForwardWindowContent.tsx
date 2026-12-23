@@ -30,7 +30,7 @@ import { MessageTimeDivider } from '../im-template/template/messageTime';
 import { preferenceValue, useClientPreferences } from '../lib/clientPreferences';
 import { hasActiveModal } from '../lib/overlayStack';
 import { useSurfaceEscape } from '../lib/surfaceEscape';
-import type { Conversation, User } from '../im-template/template/types';
+import type { Conversation, Message, User } from '../im-template/template/types';
 import { visibleViewport } from '../lib/visibleViewport';
 import { ChatMediaGallery } from './ChatMediaGallery';
 import { ForwardRecordList, type ForwardActions } from './ForwardRecordList';
@@ -375,7 +375,11 @@ function ForwardScroll({
     );
   }
 
-  const renderRow = (entry: ForwardEntry, standalone = false) => (
+  const renderRow = (
+    entry: ForwardEntry,
+    standalone = false,
+    onOpenDeviceDetails?: (entry: ForwardEntry, message: Message) => void,
+  ) => (
     <ForwardRow
       win={win}
       entry={entry}
@@ -383,6 +387,7 @@ function ForwardScroll({
       interactive={Boolean(actions)}
       standalone={standalone}
       surfaceRef={surfaceRef}
+      onOpenDeviceDetails={onOpenDeviceDetails}
     />
   );
   if (actions)
@@ -415,6 +420,7 @@ const ForwardRow = memo(function ForwardRow({
   interactive,
   standalone,
   surfaceRef,
+  onOpenDeviceDetails,
 }: {
   win: ForwardWindowState;
   entry: ForwardEntry;
@@ -422,7 +428,12 @@ const ForwardRow = memo(function ForwardRow({
   interactive: boolean;
   standalone: boolean;
   surfaceRef: RefObject<HTMLElement | null>;
+  onOpenDeviceDetails?: (entry: ForwardEntry, message: Message) => void;
 }): ReactElement {
+  const handleOpenDeviceDetails = useCallback(
+    (msg: Message) => onOpenDeviceDetails?.(entry, msg),
+    [onOpenDeviceDetails, entry],
+  );
   const { record, sendTimeMs, reply } = entry;
   const replyTargetId = reply?.targetId;
   const kind: 'c2c' | 'group' = win.kind === 'group' ? 'group' : 'c2c';
@@ -517,6 +528,7 @@ const ForwardRow = memo(function ForwardRow({
       align="start"
       variant="compact"
       embeddedInItem={interactive}
+      onOpenDeviceDetails={onOpenDeviceDetails ? handleOpenDeviceDetails : undefined}
       profileTarget={profileTarget}
       rowClassName="weq-forward-row"
       grayTipClassName="weq-forward-graytip"

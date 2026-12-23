@@ -8491,6 +8491,7 @@ function ChatPaneContent({
                   surface="independent"
                   alwaysShowSenderName
                   alwaysShowTime
+                  onOpenDeviceDetails={rowOpenDeviceDetails}
                 />
               )}
               onClose={() => batchReview.finish(null)}

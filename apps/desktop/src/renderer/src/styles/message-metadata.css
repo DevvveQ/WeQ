@@ -144,9 +144,11 @@ html[data-theme='dark'] {
   color: var(--weq-msg-meta-color);
 }
 
-/* ── 窄预览面板（日历/历史、批量确认、名片预览、撤回列表、搜索气泡）预留外侧元数据宽度，避免宽窗口下被裁切 ── */
+/* ── 窄预览面板（日历/历史、转发窗口、合成转发只读预览、批量确认、名片预览、撤回列表、搜索气泡）预留外侧元数据宽度，避免宽窗口下被裁切 ── */
 :is(
   .weq-overview-calendar-preview,
+  .weq-forward-window,
+  .weq-mf-preview,
   .weq-message-batch-preview,
   .weq-private-preview-inline,
   .weq-deleted-scroll,
@@ -159,6 +161,8 @@ html[data-theme='dark'] {
 html:not([data-weq-layout='single'])
   :is(
     .weq-overview-calendar-preview,
+    .weq-forward-window,
+    .weq-mf-preview,
     .weq-message-batch-preview,
     .weq-private-preview-inline,
     .weq-deleted-scroll,

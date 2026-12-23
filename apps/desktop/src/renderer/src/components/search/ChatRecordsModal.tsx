@@ -189,6 +189,14 @@ export function ChatRecordsModal({
     initialTab?: MessageDetailsTab;
   } | null>(null);
   const details = detailsState?.selection ?? null;
+  const openDeviceDetails = useCallback(
+    (row: Message) =>
+      setDetailsState({
+        selection: { message: row, cardElements: row.qqElements ?? [] },
+        initialTab: 'device',
+      }),
+    [],
+  );
   const [recordBodies, setRecordBodies] = useState<
     ReadonlyMap<string, NonNullable<Message['qqElements']>>
   >(() => new Map());
@@ -1259,15 +1267,7 @@ export function ChatRecordsModal({
                                           alwaysShowDate={!fixed}
                                           deletedKind={message.deletedKind}
                                           recallRevokerName={message.recallRevokerName}
-                                          onOpenDeviceDetails={(row) =>
-                                            setDetailsState({
-                                              selection: {
-                                                message: row,
-                                                cardElements: row.qqElements ?? [],
-                                              },
-                                              initialTab: 'device',
-                                            })
-                                          }
+                                          onOpenDeviceDetails={openDeviceDetails}
                                           textResult={
                                             translation ? (
                                               <MessageTranslationResult
@@ -1304,6 +1304,7 @@ export function ChatRecordsModal({
                                         alwaysShowSenderName
                                         alwaysShowTime
                                         alwaysShowDate={!fixed}
+                                        onOpenDeviceDetails={openDeviceDetails}
                                         renderers={plainHighlightRenderers}
                                       />
                                     )}

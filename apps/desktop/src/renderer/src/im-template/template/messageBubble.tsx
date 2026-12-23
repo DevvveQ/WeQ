@@ -748,6 +748,9 @@ function MessageBubbleBody({
         animate={outgoingMetadata}
         alwaysShowTime={alwaysShowTime}
         alwaysShowDate={alwaysShowDate}
+        onOpenDeviceDetails={
+          onOpenDeviceDetails && !selectionMode ? () => onOpenDeviceDetails(message) : undefined
+        }
       />
     ) : null;
   const sideAction =

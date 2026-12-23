@@ -226,6 +226,7 @@ describe('统一消息视图与元信息契约', () => {
         variant: 'plain',
         embeddedInItem: true,
         intentEnabled: false,
+        onOpenDeviceDetails: () => {},
       }),
     );
     const independentDoc = new DOMParser().parseFromString(independentCont, 'text/html');
@@ -233,7 +234,9 @@ describe('统一消息视图与元信息契约', () => {
     expect(independentCont).toContain('weq-message-heading is-continuation');
     expect(independentDoc.body.textContent).toContain('seq 99');
     expect(independentDoc.body.textContent).toContain('漫游');
-    expect(independentCont).toContain('weq-message-device-icon');
+    expect(
+      independentDoc.querySelector('.weq-message-heading button.weq-message-device-icon'),
+    ).not.toBeNull();
 
     const independentBubble = wrap(
       createElement(MessageRow, {

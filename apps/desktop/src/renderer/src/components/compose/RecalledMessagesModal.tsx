@@ -16,6 +16,10 @@ import * as timeFormat from '@weq/time';
 import { useMemo, useState, type ReactElement } from 'react';
 import { LoadingIndicator } from '../LoadingIndicator';
 import { CornerUpRight, RotateCcw, Search, RefreshCw } from 'lucide-react';
+import type { QQWriteBinding } from '../../hooks/useQQWriteSession';
+import { messageDetailsTarget } from '../../lib/messageDetailsTarget';
+import { MessageDetails } from '../lazyMainPanels';
+import { messageCardElements } from '../../im-template/template/messageContextMenu.shared';
 import { AutoPageSentinel } from '../AutoPageSentinel';
 import { MessageHistorySurface } from '../MessageHistorySurface';
 import { MessageHistoryRow } from './MessageHistoryRow';
@@ -69,6 +73,7 @@ function byLabel(a: [string, string], b: [string, string]): number {
 export function RecalledMessagesModal({
   conversation,
   user,
+  detailsBinding,
   messages,
   renderers,
   loading,
@@ -82,6 +87,7 @@ export function RecalledMessagesModal({
 }: {
   conversation: Conversation;
   user: User;
+  detailsBinding?: QQWriteBinding | null;
   /** Recalled messages, newest-recall-first, already built via messageToTemplate. */
   messages: Message[];
   renderers?: MessageRenderer[];
@@ -103,13 +109,14 @@ export function RecalledMessagesModal({
   const [revokerFilter, setRevokerFilter] = useState<string>(ALL);
   const [senderFilter, setSenderFilter] = useState<string>(ALL);
   const [query, setQuery] = useState('');
+  const [deviceDetails, setDeviceDetails] = useState<Message | null>(null);
+  const selfIds = useMemo(() => new Set(selfIdentityValues(user)), [user]);
 
   // One pass turns each message into a display row (labels + filter keys), so the
   // render body and both option lists stay trivial.
   const rows = useMemo<RecallRow[]>(() => {
-    const self = new Set(selfIdentityValues(user));
     return messages.map((message) => {
-      const mine = isSelfIdentity(self, message.senderId);
+      const mine = isSelfIdentity(selfIds, message.senderId);
       const sender = resolveMessageSender(message, conversation, user);
       const recall = (message as { recall?: RecallInfo }).recall;
       const revokerName = (message as { recallRevokerName?: string }).recallRevokerName;
@@ -145,7 +152,7 @@ export function RecalledMessagesModal({
             : undefined,
       };
     });
-  }, [messages, conversation, user]);
+  }, [messages, conversation, user, selfIds]);
 
   const revokerOptions = useMemo(() => {
     const map = new Map<string, string>();
@@ -272,6 +279,7 @@ export function RecalledMessagesModal({
       alwaysShowTime
       renderers={renderers}
       hideRecallTag
+      onOpenDeviceDetails={setDeviceDetails}
     />
   );
 
@@ -467,6 +475,25 @@ export function RecalledMessagesModal({
           </div>
         </ConvContext.Provider>
       </ForwardKindContext.Provider>
+      {deviceDetails ? (
+        <MessageDetails
+          key={`${deviceDetails.id}:device`}
+          selection={{
+            message: deviceDetails,
+            cardElements: messageCardElements({ message: deviceDetails }),
+          }}
+          initialTab="device"
+          conversation={conversation}
+          user={user}
+          target={
+            detailsBinding?.expectedAccountUin === user.identityValue
+              ? messageDetailsTarget(detailsBinding, conversation, deviceDetails)
+              : undefined
+          }
+          isSender={isSelfIdentity(selfIds, deviceDetails.senderId)}
+          onClose={() => setDeviceDetails(null)}
+        />
+      ) : null}
     </div>
   );
 }
