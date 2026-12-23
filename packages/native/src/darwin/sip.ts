@@ -18,11 +18,13 @@
  * 结果**进程内缓存一次**：SIP 只有在重启后才可能变，而这是每个会话都会问的。
  */
 
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 
 const CSRUTIL = '/usr/bin/csrutil';
 
 let cached: boolean | null | undefined;
+let inflight: Promise<boolean | null> | undefined;
+let generation = 0;
 
 /**
  * SIP 是否开启。`true` = 开着（读内存一定失败），`false` = 已关闭，
@@ -33,9 +35,29 @@ export function readSipEnabled(): boolean | null {
   return cached;
 }
 
+/** 异步读取 SIP 状态并共享进程内缓存，避免启动期在主线程阻塞执行 csrutil。 */
+export function readSipEnabledAsync(): Promise<boolean | null> {
+  if (cached !== undefined) return Promise.resolve(cached);
+  if (inflight) return inflight;
+  const gen = generation;
+  inflight = new Promise<boolean | null>((resolve) => {
+    execFile(CSRUTIL, ['status'], { encoding: 'utf8', timeout: 5000 }, (error, stdout) => {
+      const value = error ? null : parseSipStatus(stdout);
+      if (gen === generation) {
+        cached = value;
+        inflight = undefined;
+      }
+      resolve(value);
+    });
+  });
+  return inflight;
+}
+
 /** 清掉缓存（测试与「用户改完 SIP 重试」用）。 */
 export function resetSipCache(): void {
+  generation++;
   cached = undefined;
+  inflight = undefined;
 }
 
 function probeSipEnabled(): boolean | null {

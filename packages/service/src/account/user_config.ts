@@ -133,6 +133,12 @@ export interface AccountConfig {
   dataDir?: string;
   /** 静态备份的完整账号根；dataDir 保留数据库目录以兼容已有配置 ID 和设置。 */
   backupAccountDir?: string;
+  /**
+   * 静态备份最近一次经权威身份核验通过时的文件印记（`v1:<nt_msg.db>/<profile_info.db>`）。
+   * 备份文件未变动且无 WAL/journal 旁路日志时，重启可直接跳过重复子进程探测；
+   * 一旦同路径替换或改动备份，印记失配，自动重新核验。
+   */
+  identityVerifiedStamp?: string;
   /** Last seen display name / nickname (for the picker). */
   displayName?: string;
   /** Cached avatar URL (for the picker), if resolved. */
@@ -312,6 +318,8 @@ export interface AccountConfigMetadata {
   /** Set alongside `static` when the backup was identified as an Android phone
    *  backup (auto-derived SQLCipher key). Shows the Android icon in the picker. */
   mobile?: boolean;
+  /** 静态备份已通过权威身份核验的文件印记。 */
+  identityVerifiedStamp?: string;
 }
 
 /**
@@ -393,6 +401,9 @@ export class AccountConfigService {
       ...(metadata.avatarUrl ? { avatarUrl: metadata.avatarUrl } : {}),
       ...(metadata.static === true ? { static: true } : {}),
       ...(metadata.mobile === true ? { mobile: true } : {}),
+      ...(metadata.identityVerifiedStamp
+        ? { identityVerifiedStamp: metadata.identityVerifiedStamp }
+        : {}),
       lastLoginAt: Date.now(),
     };
     delete config.nativeMediaDir;

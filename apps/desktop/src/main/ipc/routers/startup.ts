@@ -40,4 +40,37 @@ export const startupRouter = router({
           : null;
       return { backup, snapshot: { native, current, settings, config, home } };
     }),
+  /** 桌面启动单次握手：合并 nativeStatus、desktopStartup、currentAccount、账号配置与本人资料。 */
+  desktopBootstrap: procedure.query(async ({ ctx }) => {
+    const boot = bootstrapRouter.createCaller(ctx);
+    const native = await boot.nativeStatus();
+    if (native) {
+      return {
+        native,
+        startup: null,
+        current: null,
+        config: undefined,
+        selfProfile: undefined,
+      };
+    }
+    const startup = await boot.desktopStartup();
+    const current = await boot.currentAccount();
+    if (!current) {
+      return {
+        native: null,
+        startup,
+        current: null,
+        config: undefined,
+        selfProfile: undefined,
+      };
+    }
+    const account = accountRouter.createCaller(ctx);
+    const [config, selfProfile] = await Promise.all([
+      Promise.resolve()
+        .then(() => account.getAccountConfig())
+        .catch(() => undefined),
+      account.getSelfProfile().catch(() => undefined),
+    ]);
+    return { native: null, startup, current, config, selfProfile };
+  }),
 });

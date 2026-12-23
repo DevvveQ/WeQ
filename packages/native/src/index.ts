@@ -22,7 +22,7 @@ export {
 export type { LoadNativeOptions, NativeLoadResult } from './loader';
 export { MAX_FAST_DECRYPT_BYTES, selectDatabaseDecryptMethod } from './decrypt';
 export type { DatabaseDecryptMode, DatabaseDecryptMethod } from './decrypt';
-export { readSipEnabled, resetSipCache, parseSipStatus } from './darwin/sip';
+export { readSipEnabled, readSipEnabledAsync, resetSipCache, parseSipStatus } from './darwin/sip';
 export {
   resolveSudoPath,
   runSudo,

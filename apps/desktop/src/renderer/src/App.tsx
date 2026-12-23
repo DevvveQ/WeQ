@@ -339,9 +339,9 @@ function WorkspaceApp(): ReactElement {
               <RemoteStartupReporter />
               <StartupProgressReporter />
               <AccountSwitchRequestHost />
-              <RemoteRequests />
+              {(view === 'main' || homeStage !== 'booting') && <RemoteRequests />}
               <ToastHost />
-              <AppUpdateNotifications />
+              {(view === 'main' || homeStage !== 'booting') && <AppUpdateNotifications />}
               <NotificationClickBridge />
               <RendererRecoveryNotice ready={view === 'bootstrap' && homeStage !== 'booting'} />
               {IS_WEB && <WebConnectionStatus />}

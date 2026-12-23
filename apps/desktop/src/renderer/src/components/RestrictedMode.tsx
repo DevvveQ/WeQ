@@ -400,8 +400,14 @@ export function RestrictedModeHost() {
     },
     [],
   );
-  // 由运行 QQ 的宿主判断系统；Web 客户端的操作系统不能代表宿主。
-  const sip = trpc.bootstrap.sipEnabled.useQuery(undefined, { staleTime: 60_000 });
+  const homeStage = useViewState((s) => s.homeStage);
+  // 由运行 QQ 的宿主判断系统（Web/Remote 也可能连接 macOS 宿主）；仅在桌面启动引导 splash 期延后查 csrutil。
+  const sip = trpc.bootstrap.sipEnabled.useQuery(undefined, {
+    enabled:
+      (IS_MAC || IS_WEB) &&
+      (homeStage !== 'booting' || view === 'main' || open || active || Boolean(reason)),
+    staleTime: 60_000,
+  });
   const showDebugCopy =
     IS_MAC &&
     sip.data === true &&
