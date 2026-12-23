@@ -659,6 +659,7 @@ import {
   flashDescOf,
 } from '../im-template/template/flashComposer.shared';
 import type { FlashSendPayload } from '../im-template/template/flashComposer';
+import { FLASH_TRANSFER_DEFAULT_VALIDITY_DAYS } from '../../../shared/flash_transfer';
 import {
   arkCardSignature,
   buildContactPlaceholderArk,
@@ -10645,11 +10646,13 @@ function MainWorkspace(): ReactElement {
     const first = payload.files[0];
     const title =
       payload.name.trim() ||
+      payload.defaultName ||
       (payload.files.length === 1 && first
         ? first.name
         : `${first?.name ?? '文件'}等${payload.files.length}个文件`);
+    const validityDays = payload.validityDays ?? FLASH_TRANSFER_DEFAULT_VALIDITY_DAYS;
     const fileBytes = payload.files.reduce((sum, file) => sum + (file.size || 0), 0);
-    const desc = flashDescOf(payload.files);
+    const desc = flashDescOf(payload.files, payload.files.length, validityDays);
     const coverUrl = payload.coverDataUrl || undefined;
 
     const optimisticId = `optimistic-${mfId('fl')}`;
@@ -10676,6 +10679,7 @@ function MainWorkspace(): ReactElement {
             desc,
             ...(coverUrl ? { coverUrl } : {}),
             fileBytes,
+            validityDays,
           }),
         ],
         state: 'sending',
@@ -10693,8 +10697,15 @@ function MainWorkspace(): ReactElement {
         ...request,
         peerType: target.peerType,
         targetId: target.targetId,
-        files: payload.files.map((file) => ({ path: file.path, name: file.name })),
-        ...(payload.name.trim() ? { name: payload.name.trim() } : {}),
+        files: payload.files.map((file) => ({
+          path: file.path,
+          name: file.name,
+          ...(file.relativePath ? { relativePath: file.relativePath } : {}),
+        })),
+        ...(payload.name.trim() || payload.defaultName
+          ? { name: payload.name.trim() || payload.defaultName }
+          : {}),
+        validityDays,
         ...(payload.coverDataUrl ? { coverBase64: payload.coverDataUrl } : {}),
         ...(payload.previewDataUrl ? { previewBase64: payload.previewDataUrl } : {}),
       });
@@ -10713,6 +10724,7 @@ function MainWorkspace(): ReactElement {
             ...(coverUrl ? { coverUrl } : {}),
             fileBytes,
             filesetId: result.filesetUuid,
+            validityDays,
           }),
         ],
       });

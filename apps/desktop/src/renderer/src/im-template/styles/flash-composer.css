@@ -169,6 +169,27 @@
 .flash-lightbox-input:focus {
   border-color: var(--weq-accent-effective);
 }
+.flash-validity-options {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.flash-validity-option {
+  border: 1px solid var(--im-color-line);
+  border-radius: 8px;
+  padding: 6px 10px;
+  background: transparent;
+  color: var(--weq-fg-secondary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.flash-validity-option.is-active {
+  border-color: var(--weq-accent-effective);
+  background: color-mix(in srgb, var(--weq-accent-effective) 12%, transparent);
+  color: var(--weq-accent-effective);
+}
 .flash-lightbox-files {
   padding: 4px 10px;
   margin: 0;

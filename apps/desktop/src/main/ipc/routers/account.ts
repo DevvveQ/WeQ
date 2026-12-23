@@ -26,7 +26,11 @@ import { setReactionWithRecent } from '../../recent_reactions';
 import { ChatFileForward } from '../../chat_file_forward';
 import { chatFileForwardInput } from '../../../shared/chat_file_forward';
 import { flashUploadImages, saveFlashCover } from '../../flash_cover';
-import { FLASH_TRANSFER_MAX_FILES } from '../../../shared/flash_transfer';
+import {
+  FLASH_TRANSFER_DEFAULT_VALIDITY_DAYS,
+  FLASH_TRANSFER_MAX_FILES,
+  flashTransferValiditySeconds,
+} from '../../../shared/flash_transfer';
 import { forwardCacheKindInput } from '../../../shared/forward_cache';
 import {
   albumAccessState,
@@ -8482,9 +8486,18 @@ export const accountRouter = router({
         targetId: z.string().min(1),
         tempGroupCode: tempGroupCodeInput,
         files: z
-          .array(z.object({ path: z.string().min(1), name: z.string().optional() }))
+          .array(
+            z.object({
+              path: z.string().min(1),
+              name: z.string().optional(),
+              /** 相对 fileset 根的路径（目录层级用 `/` 分隔），由文件选择时的相对路径剥离共同根目录得到。 */
+              relativePath: z.string().max(4096).optional(),
+            }),
+          )
           .min(1)
           .max(FLASH_TRANSFER_MAX_FILES),
+        /** 有效期天数：14 / 90 / 180，缺省 14 天。 */
+        validityDays: z.union([z.literal(14), z.literal(90), z.literal(180)]).optional(),
         /** fileset 标题（卡片名）；缺省由服务层按文件名 / 数量拼。 */
         name: z.string().max(120).optional(),
         /** 封面 PNG / JPEG（可带 data URL 前缀），≤ 1 MB。 */
@@ -8514,6 +8527,9 @@ export const accountRouter = router({
         ...(input.tempGroupCode !== undefined ? { tempGroupCode: input.tempGroupCode } : {}),
         ...(input.name?.trim() ? { name: input.name.trim() } : {}),
         ...(coverPath ? { thumbPath: coverPath } : {}),
+        validitySeconds: flashTransferValiditySeconds(
+          input.validityDays ?? FLASH_TRANSFER_DEFAULT_VALIDITY_DAYS,
+        ),
         beforePublish: async (filesetUuid) => {
           // 真消息可能只回默认图。缓存本次实际上传的封面，缓存失败不阻断发送。
           if (coverBytes && record?.configId) {

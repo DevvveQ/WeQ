@@ -54,6 +54,8 @@ export class FlashTransferService {
     name?: string;
     /** 可选封面：PNG / JPEG 路径。 */
     thumbPath?: string;
+    /** 可选有效期（秒）；缺省沿用 weqbot 默认 14 天，支持 14/90/180 天。 */
+    validitySeconds?: number;
     /** 在发消息前准备本地预览，避免接收回显比发送回执更早。 */
     beforePublish?: (filesetUuid: string) => Promise<void>;
     beforeSend?: (command?: string) => void;
@@ -87,6 +89,7 @@ export class FlashTransferService {
     const pending = await createFlashFileset(nt, pid, params.files, {
       ...(params.name?.trim() ? { name: params.name.trim() } : {}),
       ...(params.thumbPath ? { thumbPath: params.thumbPath } : {}),
+      ...(params.validitySeconds !== undefined ? { validitySeconds: params.validitySeconds } : {}),
       uploader: params.uploader,
     });
 
@@ -245,6 +248,9 @@ export class FlashTransferService {
       targetId: String(params.groupId),
       ...(params.options.name ? { name: params.options.name } : {}),
       ...(params.options.thumbPath ? { thumbPath: params.options.thumbPath } : {}),
+      ...(params.options.validitySeconds !== undefined
+        ? { validitySeconds: params.options.validitySeconds }
+        : {}),
       uploader: params.options.uploader,
     });
   }

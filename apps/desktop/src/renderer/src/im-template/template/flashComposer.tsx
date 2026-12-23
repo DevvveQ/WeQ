@@ -21,12 +21,18 @@ import { fileIconUrl } from '../../lib/resourceUrl';
 import { IS_WEB } from '../../lib/target.shared';
 import { stageAccountFile } from '../../lib/accountFilePicker';
 import { formatBytes } from '../../lib/format';
-import { FLASH_TRANSFER_MAX_FILES } from '../../../../shared/flash_transfer';
+import {
+  FLASH_TRANSFER_DEFAULT_VALIDITY_DAYS,
+  FLASH_TRANSFER_MAX_FILES,
+  FLASH_TRANSFER_VALIDITY_DAYS,
+  type FlashTransferValidityDays,
+} from '../../../../shared/flash_transfer';
 import {
   type FlashDraftFile,
   type FlashCover,
   flashDescOf,
   composeFlashCover,
+  resolveFlashDraftPaths,
 } from './flashComposer.shared';
 
 /** 交给应用层的闪传载荷。 */
@@ -34,12 +40,24 @@ export interface FlashSendPayload {
   files: FlashDraftFile[];
   /** fileset 标题（卡片名）；空串 = 让服务层按文件名 / 数量拼。 */
   name: string;
+  /** 选中的单个文件夹根名；用户没填标题时作为默认标题（与 QQ 闪传文件夹一致）。 */
+  defaultName?: string;
+  /** 闪传有效期天数：14 / 90 / 180，缺省 14 天。 */
+  validityDays: FlashTransferValidityDays;
   /**
    * 封面（`data:image/png;base64,…` 或 `data:image/jpeg;base64,…`）；空串 = 不带封面。
    * 默认封面是本地生成的 JPEG；自选封面在 1 MB 内使用原图，较大的图片转为缩略图。
    */
   coverDataUrl: string;
   previewDataUrl?: string;
+}
+
+/** 拖拽目录时 `File.webkitRelativePath` 为空，用它补回相对路径（含拖入的根文件夹名）。 */
+const droppedRelativePaths = new WeakMap<File, string>();
+
+function selectionPathOf(file: File): string | undefined {
+  const path = file.webkitRelativePath || droppedRelativePaths.get(file) || '';
+  return path ? path.replace(/\\/g, '/') : undefined;
 }
 
 /** 自选封面按文件头校验，兼容扩展名或 MIME 不准确的图片。 */
@@ -73,13 +91,24 @@ async function sniffCoverType(file: File): Promise<'png' | 'jpeg' | null> {
  * （大文件不落内存），没有本机路径时，Web 端暂存文件，桌面端提示重新选择。
  */
 async function toDraft(file: File): Promise<FlashDraftFile | null> {
+  const relativePath = selectionPathOf(file);
   const path = window.weq?.pathForFile?.(file) ?? '';
   if (!path) {
     if (!IS_WEB) return null;
     const staged = await stageAccountFile(file);
-    return { path: staged.path, name: staged.fileName, size: staged.size };
+    return {
+      path: staged.path,
+      name: staged.fileName,
+      size: staged.size,
+      ...(relativePath ? { relativePath } : {}),
+    };
   }
-  return { path, name: file.name || path.split(/[\\/]/).pop() || path, size: file.size ?? 0 };
+  return {
+    path,
+    name: file.name || path.split(/[\\/]/).pop() || path,
+    size: file.size ?? 0,
+    ...(relativePath ? { relativePath } : {}),
+  };
 }
 
 /** 递归展开拖进来的目录（`webkitGetAsEntry`）。 */
@@ -115,27 +144,31 @@ async function collectEntries(items: DataTransferItemList | null): Promise<File[
       batch.push(...chunk);
     }
   };
-  const walk = async (entry: FileSystemEntry): Promise<void> => {
+  const walk = async (entry: FileSystemEntry, dirPath: string): Promise<void> => {
     if (entry.isFile) {
       const file = await new Promise<File | null>((resolve) => {
         (entry as FileSystemFileEntry).file(resolve, () => resolve(null));
       });
-      if (file) out.push(file);
+      if (file) {
+        if (dirPath) droppedRelativePaths.set(file, `${dirPath}/${file.name}`);
+        out.push(file);
+      }
       return;
     }
     if (entry.isDirectory) {
+      const nextDir = dirPath ? `${dirPath}/${entry.name}` : entry.name;
       const children = await readAll((entry as FileSystemDirectoryEntry).createReader());
-      for (const child of children) await walk(child);
+      for (const child of children) await walk(child, nextDir);
     }
   };
-  for (const entry of roots) await walk(entry);
+  for (const entry of roots) await walk(entry, '');
   return out;
 }
 
 function fileKey(file: File) {
   return (
     window.weq?.pathForFile?.(file) ||
-    JSON.stringify([file.webkitRelativePath, file.name, file.size, file.lastModified])
+    JSON.stringify([selectionPathOf(file), file.name, file.size, file.lastModified])
   );
 }
 
@@ -154,6 +187,9 @@ export function FlashComposer({
 }) {
   const [files, setFiles] = useState(initialFiles);
   const [name, setName] = useState('');
+  const [validityDays, setValidityDays] = useState<FlashTransferValidityDays>(
+    FLASH_TRANSFER_DEFAULT_VALIDITY_DAYS,
+  );
   const [iconsOnly, setIconsOnly] = useState(false);
   const [custom, setCustom] = useState<string>();
   const [generated, setGenerated] = useState<{
@@ -186,7 +222,12 @@ export function FlashComposer({
   const cover = custom || (ready ? generated.cover?.url : undefined);
   const pending = reading || (!custom && !ready);
   const busy = reading || sending;
-  const title = files.length === 1 ? files[0]?.name : `${files[0]?.name} 等 ${files.length} 个文件`;
+  const folderName = resolveFlashDraftPaths(
+    files.map((file) => ({ relativePath: selectionPathOf(file) })),
+  ).rootFolder;
+  const title =
+    folderName ||
+    (files.length === 1 ? files[0]?.name : `${files[0]?.name} 等 ${files.length} 个文件`);
   useEffect(() => {
     if (custom || ready) return;
     const controller = new AbortController();
@@ -251,18 +292,21 @@ export function FlashComposer({
     setSending(true);
     setError('');
     try {
-      const draft: FlashDraftFile[] = [];
+      const rawDraft: FlashDraftFile[] = [];
       for (const file of files) {
         const item = await toDraft(file);
         if (!mounted.current) return;
         if (!item) throw new Error('无法读取文件，请重新选择。');
-        draft.push(item);
+        rawDraft.push(item);
       }
+      const { files: draft, rootFolder } = resolveFlashDraftPaths(rawDraft);
       const previewDataUrl =
         !custom && !iconsOnly && ready ? generated.cover?.previewDataUrl : undefined;
       await onSend({
         files: draft,
         name: name.trim(),
+        ...(rootFolder ? { defaultName: rootFolder } : {}),
+        validityDays,
         coverDataUrl: cover,
         ...(previewDataUrl ? { previewDataUrl } : {}),
       });
@@ -407,9 +451,26 @@ export function FlashComposer({
                 onChange={(event) => setName(event.currentTarget.value)}
               />
             </label>
+            <div className="flash-lightbox-row">
+              <span className="flash-lightbox-label">有效期</span>
+              <div className="flash-validity-options" role="group" aria-label="闪传有效期">
+                {FLASH_TRANSFER_VALIDITY_DAYS.map((days) => (
+                  <button
+                    key={days}
+                    type="button"
+                    className={cn('flash-validity-option', validityDays === days && 'is-active')}
+                    aria-pressed={validityDays === days}
+                    disabled={busy}
+                    onClick={() => setValidityDays(days)}
+                  >
+                    <NumericText>{days}</NumericText> 天
+                  </button>
+                ))}
+              </div>
+            </div>
             <div className="flash-lightbox-meta">
               <span>
-                <NumericText>{flashDescOf(files)}</NumericText>
+                <NumericText>{flashDescOf(files, files.length, validityDays)}</NumericText>
               </span>
               <button type="button" disabled={busy} onClick={() => filesInput.current?.click()}>
                 <FilePlus2 size={14} />
