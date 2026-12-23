@@ -277,3 +277,11 @@ test('手动全平台预检启动真实桌面宿主和 Web 包，所有发布操
     }
   }
 });
+
+test('发布预检和普通推送的 CI 独立排队，同一分支的新提交不会取消预检', async () => {
+  const ci = load(await readFile(join(root, '.github/workflows/ci.yml'), 'utf8'));
+  const release = load(await readFile(join(root, '.github/workflows/release.yml'), 'utf8'));
+  assert.notEqual(ci.name, release.name);
+  assert.equal(release.jobs.checks.uses, './.github/workflows/ci.yml');
+  assert.match(ci.concurrency.group, /github\.workflow.*github\.ref/);
+});

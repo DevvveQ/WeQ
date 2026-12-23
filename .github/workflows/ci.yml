@@ -26,7 +26,8 @@ on:
 
 # A newer commit on the same ref supersedes in-flight runs.
 concurrency:
-  group: ci-${{ github.ref }}
+  # 工作流被复用时 github.workflow 是调用方名称，普通推送不能取消同分支的发布预检。
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
