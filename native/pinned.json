@@ -1,25 +1,25 @@
 {
-  "manifestSha256": "39dca128f9a8a69d6d0ab5b36c748638a6bb3d012588dec00237972618ea394b",
-  "tag": "nt-helper-20261222-89579bd",
-  "commit": "89579bd6fd26cfcc3f83ae56800e54c93e5fca16",
-  "builtAt": "2026-12-22T23:14:38.000Z",
-  "expiresAt": "2027-02-20T23:14:38.000Z",
-  "pinnedAt": "2026-12-22",
+  "manifestSha256": "de4f978291122ced06210b1857ab170868381fbd2d9dc19e79ae14a72793d0f2",
+  "tag": "nt-helper-20261223-bee7ee1",
+  "commit": "bee7ee12da4771d31836dc4862dc2a496548ec03",
+  "builtAt": "2026-12-23T17:05:18.000Z",
+  "expiresAt": "2027-02-21T17:05:18.000Z",
+  "pinnedAt": "2026-12-23",
   "platforms": {
     "win32-x64": {
-      "sha256": "eb4d88bdb0a418dbe481d2e98affae7727f1496b93281807f08be2a583a85cc3"
+      "sha256": "72288811e28c84657855f3f389306ce997b0a3091115b13971fe8b506d30fe80"
     },
     "linux-x64": {
-      "sha256": "6d5f1fb6933d056c35f08404705be76288afb0fc089d4867499850f2a36aa6c7"
+      "sha256": "8804e54f6cb1fb7a7f3d6c192b789e8fe5b9306fcbed3b4af90c0c8bdfb05261"
     },
     "linux-arm64": {
-      "sha256": "3265a7641455fb3b7f724ffa62692e49327a5b4e8486c3a75856edbce8bf7524"
+      "sha256": "0d948a6560a2b8e44b5871ebefd7433babf2bc97baf2f821f12a095caa1ca1c9"
     },
     "darwin-x64": {
-      "sha256": "8b41fa2abab95d3564e414a66590170ff855898b4b3fb6010fd94a4c1fa5c0cb"
+      "sha256": "b3f8fddcb7eaacfc2c7a21d901dc6b5f540d586660ddab02fa70117b22421eb9"
     },
     "darwin-arm64": {
-      "sha256": "1bd806959a0490506409fb1d16b2bd38f9afce03ad68e9ad87aa1140d5e4ec09"
+      "sha256": "a9454ecef607c05983b972502d770f3f575e6c8948b7965bb75ca9682f18d8d7"
     }
   },
   "note": "WeQ 认这一份 native 构建（pnpm native:fetch 默认取它）。升级时对同一明确 tag 使用 --version 验证并 --write-pin，同时更新兼容的 resources/dress/index-manifest.json，提交两份版本锚。"
