@@ -259,6 +259,11 @@ it.each([false, true])('群消息历史称呼与旧表兼容（有历史字段 %
       first: { msgId: '9007199254740993', msgSeq: '0' },
       last: { msgId: '9007199254740994', msgSeq: '2' },
     });
+    // 只出现在名称首尾的空格不能被当作历史名称中的匹配字符。
+    expect(await db.senderNames({ groupCode: '777', keyword: ' 旧称呼', limit: 10 })).toEqual([]);
+    expect(await db.senderNames({ groupCode: '777', keyword: '旧昵称', limit: 10 })).toMatchObject([
+      { senderUid: 'u_a', kind: 'nickname', name: '旧昵称' },
+    ]);
     const aliases = await db.senderNames({ senderUid: 'u_a', limit: 10 });
     expect(aliases.map(({ groupCode, kind, name }) => [groupCode, kind, name])).toEqual([
       ['888', 'display', '另一个群的称呼'],

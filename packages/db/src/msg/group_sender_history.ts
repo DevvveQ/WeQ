@@ -79,18 +79,21 @@ export async function groupSenderNames(
   }
   const alternatives = present.map((column) => (column === '40090' ? "'display'" : "'nickname'"));
   const field = (column: (typeof SENDER_NAME_COLUMNS)[number]) =>
-    columns.has(column) ? `trim("${column}")` : 'NULL';
+    columns.has(column) ? `"${column}"` : 'NULL';
+  // 首尾无空格的非空关键词命中时，去除名称两端空格不影响匹配。先筛再清理，避免逐条重复 trim。
+  const searchName = filter.keyword?.trim() === filter.keyword ? 'rawName' : 'trim(rawName)';
+  const match = filter.keyword ? `instr(lower(${searchName}),lower(?)) > 0` : "trim(rawName) <> ''";
   const sql = `WITH kinds(kind) AS (VALUES ${alternatives.map((kind) => `(${kind})`).join(',')}),
     observations AS (
       SELECT "40027" AS groupCode,"40020" AS senderUid,"40033" AS senderUin,
-        CASE kind WHEN 'display' THEN ${field('40090')} ELSE ${field('40093')} END AS name,
+        CASE kind WHEN 'display' THEN ${field('40090')} ELSE ${field('40093')} END AS rawName,
         kind,printf('%020d:%020d:%020d',"40050","40001","40003") AS evidence
       FROM group_msg_table CROSS JOIN kinds WHERE ${where.join(' AND ')}
     ),
     grouped AS (
-      SELECT groupCode,senderUid,MAX(senderUin) AS senderUin,name,kind,
+      SELECT groupCode,senderUid,MAX(senderUin) AS senderUin,trim(rawName) AS name,kind,
         MIN(evidence) AS first,MAX(evidence) AS last
-      FROM observations WHERE name <> '' ${filter.keyword ? 'AND instr(lower(name),lower(?)) > 0' : ''}
+      FROM observations WHERE ${match}
       GROUP BY groupCode,senderUid,name,kind
     )
     ${
