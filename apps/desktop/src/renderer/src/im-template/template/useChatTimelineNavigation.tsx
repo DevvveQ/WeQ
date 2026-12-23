@@ -23,6 +23,31 @@ type ObservedTimelineRow = {
 const READ_GESTURE_MS = 1000;
 const DOCK_VISIBLE_MS = 180;
 
+export interface BottomJumpStore {
+  subscribe(listener: () => void): () => void;
+  getSnapshot(): boolean;
+  set(next: boolean): void;
+}
+
+function createBottomJumpStore(): BottomJumpStore {
+  let value = false;
+  const listeners = new Set<() => void>();
+  return {
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    getSnapshot: () => value,
+    set(next) {
+      if (value === next) return;
+      value = next;
+      for (const listener of listeners) listener();
+    },
+  };
+}
+
 export function useChatTimelineNavigation({
   atLatest,
   conversation,
@@ -150,7 +175,9 @@ export function useChatTimelineNavigation({
   // Surfaces the floating "jump to bottom" pill; cleared once at the bottom.
   const [newMessagePill, setNewMessagePill] = useState(0);
 
-  const [showBottomJump, setShowBottomJump] = useState(false);
+  // 用外部订阅隔离底栏跳转按钮显隐，避免滚动换向触发整棵 9,900+ 行 ChatPane 重渲染和 rowCache 失效。
+  const [bottomJumpStore] = useState(createBottomJumpStore);
+  const setShowBottomJump = bottomJumpStore.set;
 
   const lastScrollTopRef = useRef(0);
 
@@ -464,8 +491,10 @@ export function useChatTimelineNavigation({
     keepLatestInView,
     followReadEnabled,
     navigationKey,
+    setShowBottomJump,
   ]);
 
+  const hasVisibleMessages = visibleMessages.length > 0;
   useLayoutEffect(() => {
     const scroll = messageScrollRef.current;
     const content = timelineContentRef.current;
@@ -484,14 +513,7 @@ export function useChatTimelineNavigation({
       observer.disconnect();
       mutation.disconnect();
     };
-  }, [
-    tabActive,
-    loading,
-    conversation?.id,
-    visibleMessages.length,
-    timelineEnabled,
-    keepLatestInView,
-  ]);
+  }, [tabActive, loading, conversation?.id, hasVisibleMessages, timelineEnabled, keepLatestInView]);
 
   // 历史窗口不追加实时消息；沿用服务端已排除自己的入站未读数，不用序号差猜条数。
   useEffect(() => {
@@ -943,7 +965,12 @@ export function useChatTimelineNavigation({
         )
           ready.add(seq);
       };
-      for (const [target, { id, seq, readable, reply }] of rows) {
+      // 有 IntersectionObserver 回报时只扫描已知相交行，跳过几十条离屏预挂载／预热行的 getBoundingClientRect。
+      const scanTargets = observer && observerDelivered ? intersecting : rows.keys();
+      for (const target of scanTargets) {
+        const entry = rows.get(target);
+        if (!entry) continue;
+        const { id, seq, readable, reply } = entry;
         const trackDock = observeDock && (!importantJump || importantJump.target?.id === id);
         const trackUnread =
           trackDock &&
@@ -1111,11 +1138,19 @@ export function useChatTimelineNavigation({
       }
       report(seen);
     };
+    const intersecting = new Set<Element>();
+    let observerDelivered = false;
     const observer =
       typeof IntersectionObserver === 'undefined'
         ? undefined
         : new IntersectionObserver(
             (entries) => {
+              observerDelivered = true;
+              for (const entry of entries) {
+                if (entry.isIntersecting || entry.intersectionRatio > 0)
+                  intersecting.add(entry.target);
+                else intersecting.delete(entry.target);
+              }
               scheduleRead();
               report(
                 entries.flatMap(({ target, intersectionRatio }) => {
@@ -1189,7 +1224,12 @@ export function useChatTimelineNavigation({
         )
           next.set(target, { id, report: shouldReport, seq, readable, reply });
       }
-      for (const target of rows.keys()) if (!next.has(target)) observer?.unobserve(target);
+      for (const target of rows.keys()) {
+        if (!next.has(target)) {
+          observer?.unobserve(target);
+          intersecting.delete(target);
+        }
+      }
       for (const target of next.keys()) if (!rows.has(target)) observer?.observe(target);
       rows = next;
       // 预挂载不等于可见。首次及无观察器时直接检查，滚动时复用原有订阅。
@@ -1314,7 +1354,7 @@ export function useChatTimelineNavigation({
       readGestureUntil.current = 0;
     },
     requestReadAtBottom,
-    showBottomJump,
+    bottomJumpStore,
     timelineEnabled,
     timelineContentRef,
     observeMessageVisibility,

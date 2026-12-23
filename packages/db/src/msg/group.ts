@@ -452,7 +452,7 @@ export class GroupMsgDb {
   ): Promise<GroupMsg[]> {
     const exclude = includeSyncPlaceholders ? '' : NOT_GROUP_SYNC_PLACEHOLDER_SQL;
     const rows = await this.qq.query(
-      `SELECT ${await this.renderColumns()} FROM group_msg_table
+      `SELECT ${await this.renderColumns(wantsRecordedGroupSenderNames())} FROM group_msg_table
         WHERE "40027" = ? AND "40003" < ?${exclude ? ` AND ${exclude}` : ''}
         ${ORDER_NEWEST_FIRST}
         LIMIT ?`,

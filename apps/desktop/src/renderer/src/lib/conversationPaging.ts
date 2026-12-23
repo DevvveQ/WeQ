@@ -28,10 +28,12 @@ export function observeConversationPaging(
   function check(): void {
     frame = null;
     if (stopped || !isConversationPagingVisible(scroll)) return;
+    const viewport = timelineViewport(scroll);
     const threshold = Math.max(32, scroll.clientHeight / 5);
+    const olderThreshold = Math.max(threshold, viewport?.olderLookaheadPx?.() ?? 0);
     // iOS 手势结束前，虚拟列表已补入旧页，原生 scrollTop 仍可能停在页首。
-    const top = timelineViewport(scroll)?.distanceFromStart?.() ?? scroll.scrollTop;
-    if (top <= threshold || scroll.scrollHeight <= scroll.clientHeight + 32) older(scroll);
+    const top = viewport?.distanceFromStart?.() ?? scroll.scrollTop;
+    if (top <= olderThreshold || scroll.scrollHeight <= scroll.clientHeight + 32) older(scroll);
     if (scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight <= threshold) newer(scroll);
   }
   function schedule(): void {

@@ -24,6 +24,33 @@ import { messageBubble } from '../lib/messageBubbles';
 import { MessageImageContext } from '../lib/messageImageContext';
 import type { Message } from '../im-template/template/types';
 
+type DecorationVisibilityCallback = (visible: boolean) => void;
+const sharedVisibilityCallbacks = new Map<Element, DecorationVisibilityCallback>();
+let sharedVisibilityObserver: IntersectionObserver | null = null;
+let sharedObserverCtor: typeof IntersectionObserver | null = null;
+
+function getSharedDecorationObserver(): IntersectionObserver | null {
+  if (typeof IntersectionObserver === 'undefined') return null;
+  if (sharedVisibilityObserver && sharedObserverCtor === IntersectionObserver) {
+    return sharedVisibilityObserver;
+  }
+  sharedVisibilityObserver?.disconnect();
+  sharedObserverCtor = IntersectionObserver;
+  sharedVisibilityObserver = new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) {
+        if (entry.target) {
+          sharedVisibilityCallbacks.get(entry.target)?.(entry.isIntersecting);
+        } else {
+          for (const callback of sharedVisibilityCallbacks.values()) callback(entry.isIntersecting);
+        }
+      }
+    },
+    { rootMargin: '200px' },
+  );
+  return sharedVisibilityObserver;
+}
+
 /**
  * Async per-message decoration. Returns the resolved widget overlay (or null).
  *
@@ -74,20 +101,26 @@ export function useMsgDecoration(
   useLayoutEffect(() => {
     if (image || !needsVisibility) return;
     const node = element?.current;
-    if (!node || typeof IntersectionObserver === 'undefined') return;
-    // 新记录接替发送预览时，不能等异步可见性回调才恢复已缓存的字体与气泡。
-    const rect = node.getBoundingClientRect();
-    if (rect.width || rect.height)
-      setVisible(rect.bottom >= -200 && rect.top <= window.innerHeight + 200);
-    const observer = new IntersectionObserver(
-      ([entry]) => setVisible(entry?.isIntersecting ?? false),
-      {
-        rootMargin: '200px',
-      },
-    );
+    const observer = getSharedDecorationObserver();
+    if (!node || !observer) return;
+    // 仅刚发送的回显消息同步读一次几何以立即恢复装扮，其余滚动新挂载行全部交由共享 IO 异步交付，避免同步强制布局。
+    if (outgoing) {
+      const rect = node.getBoundingClientRect();
+      if (rect.width || rect.height)
+        setVisible(rect.bottom >= -200 && rect.top <= window.innerHeight + 200);
+    }
+    sharedVisibilityCallbacks.set(node, setVisible);
     observer.observe(node);
-    return () => observer.disconnect();
-  }, [element, image, needsVisibility]);
+    return () => {
+      sharedVisibilityCallbacks.delete(node);
+      observer.unobserve?.(node);
+      if (sharedVisibilityCallbacks.size === 0 && sharedVisibilityObserver === observer) {
+        observer.disconnect();
+        sharedVisibilityObserver = null;
+        sharedObserverCtor = null;
+      }
+    };
+  }, [element, image, needsVisibility, outgoing]);
   // 按种类共享缓存，挂件不影响字体与气泡的就绪状态。
   const bubbleQuery = trpc.account.dressup.resolveMsgDecoration.useQuery(
     { bubbleId, fontId: 0, widgetId: 0 },
