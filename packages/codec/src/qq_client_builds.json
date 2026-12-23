@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-23T19:23:47Z",
+  "updatedAt": "2026-12-23T21:23:34Z",
   "sources": {
     "qqdecoder": "https://github.com/CattaFish/qqDecoder/blob/main/data/qq_subid_map.json",
     "weq": "https://github.com/DevvveQ/WeQ/blob/dev/scripts/refresh-qq-client-builds.mjs",
@@ -781,10 +781,12 @@
     "537413087": {"platform":"android","versions":["9.5.0.44475"],"forms":["phone"],"channels":["official"],"sources":["official-android","qq-subid-supplement"]},
     "537413088": {"platform":"android","versions":["9.5.0.44475"],"forms":["phone"],"channels":["三星","应用宝","应用汇"],"releaseDates":["2026-12-17","2026-12-18","2026-12-19"],"sources":["android-store-appchina","android-store-yingyongbao","qq-subid-supplement","qqdecoder","qqnt-patcher","qqnt-patcher-android"]},
     "537413089": {"platform":"android","versions":["9.5.0"],"forms":["phone"],"channels":["vivo"],"sources":["android-store-vivo"]},
+    "537413090": {"platform":"android","versions":["9.5.0"],"forms":["phone"],"channels":["华为"],"sources":["android-store-huawei"]},
     "537413091": {"platform":"android","versions":["9.5.0.44475"],"forms":["phone"],"channels":["荣耀"],"releaseDates":["2026-12-21"],"sources":["qqdecoder","qqnt-patcher-android"]},
     "537413126": {"platform":"android","versions":["9.5.0.44475"],"forms":["pad"],"channels":["official"],"sources":["official-android","qq-subid-supplement"]},
     "537413127": {"platform":"android","versions":["9.5.0.44475"],"forms":["pad"],"channels":["三星","应用宝","应用汇"],"releaseDates":["2026-12-17","2026-12-18","2026-12-19"],"sources":["android-store-appchina","android-store-yingyongbao","qq-subid-supplement","qqdecoder","qqnt-patcher","qqnt-patcher-android"]},
     "537413128": {"platform":"android","versions":["9.5.0"],"forms":["pad"],"channels":["vivo"],"sources":["android-store-vivo"]},
+    "537413129": {"platform":"android","versions":["9.5.0"],"forms":["pad"],"channels":["华为"],"sources":["android-store-huawei"]},
     "537413130": {"platform":"android","versions":["9.5.0.44475"],"forms":["pad"],"channels":["荣耀"],"releaseDates":["2026-12-21"],"sources":["qqdecoder","qqnt-patcher-android"]}
   }
 }
