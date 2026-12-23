@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
@@ -16,6 +16,16 @@ afterEach(() => {
   db?.close();
   closeAllFixtureDbs();
   if (dir) rmSync(dir, { recursive: true, force: true });
+});
+
+it('精简备份缺少 misc.db 时不创建空库，补入损坏的文件后仍报告读取错误', async () => {
+  dir = mkdtempSync(join(tmpdir(), 'weq-online-status-'));
+  const dbPath = join(dir, 'misc.db');
+  db = new MiscDb(createSqliteStub(), { dbPath });
+  await expect(db.getUserOnlineStatus('u_fixture')).resolves.toBeNull();
+  expect(existsSync(dbPath)).toBe(false);
+  writeFileSync(dbPath, 'not a SQLite database');
+  await expect(db.getUserOnlineStatus('u_fixture')).rejects.toThrow(/not a database/i);
 });
 
 it('自定义状态的数值表情字段不会触发 EOF，基础及扩展状态一并读回', async () => {
