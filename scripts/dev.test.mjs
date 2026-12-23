@@ -447,11 +447,16 @@ test('缓存启动仅报环境摘要与停止，native 回退及 prepare-only �
   const root = await fixture(t);
   const lines = [];
   let environment;
+  let preparationFinished = 0;
   const hooks = {
     repo: root,
-    env: { WEQ_DEV_RESTART: '1', WEQ_DEV_STARTUP_WARNING: '1' },
+    env: { WEQ_DEV_RESTART: '1', WEQ_DEV_STARTUP_WARNING: '1', WEQ_DEV_STARTED_AT: '1' },
     log: (...line) => lines.push(line),
-    dependencies: async () => {},
+    dependencies: async (_repo, { env }) => {
+      assert.equal(env.WEQ_DEV_STARTED_AT, undefined);
+      await new Promise((done) => setTimeout(done, 20));
+      preparationFinished = Date.now();
+    },
     electron: async () => '/electron',
     native: async () => {},
     network: async () => '/network',
@@ -459,6 +464,7 @@ test('缓存启动仅报环境摘要与停止，native 回退及 prepare-only �
     weqbotDaemon: async () => {},
     launch: async (_args, env) => {
       environment = env;
+      assert(Number(env.WEQ_DEV_STARTED_AT) >= preparationFinished);
       return 0;
     },
   };
@@ -469,6 +475,7 @@ test('缓存启动仅报环境摘要与停止，native 回退及 prepare-only �
   assert.equal(environment.WEQ_DEV_RESTART, undefined);
   assert.equal(environment.WEQ_DEV_STARTUP_WARNING, undefined);
   assert(Number(environment.WEQ_DEV_STARTED_AT) > 0);
+  assert.equal(hooks.env.WEQ_DEV_STARTED_AT, '1');
   lines.length = 0;
   await startDevelopment({ ...hooks, native: async () => ({ fallback: true }) });
   assert.match(lines[0][0], /使用旧 native，本次源码改动未生效/);

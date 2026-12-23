@@ -89,7 +89,7 @@ export async function startDevelopment({
   delete childEnv.WEQ_DEV_RESTART;
   delete childEnv.WEQ_DEV_STARTUP_WARNING;
   delete childEnv.WEQ_DEV_DATA_ROOT;
-  childEnv.WEQ_DEV_STARTED_AT = String(Date.now());
+  delete childEnv.WEQ_DEV_STARTED_AT;
   delete childEnv.ELECTRON_RUN_AS_NODE;
   delete childEnv.ELECTRON_OVERRIDE_DIST_PATH;
   const options = { env: childEnv, log, run };
@@ -136,6 +136,7 @@ export async function startDevelopment({
       childEnv.WEQ_DEV_DATA_ROOT = freshRoot;
       log(`全新启动使用临时数据目录 ${freshRoot}`);
     }
+    childEnv.WEQ_DEV_STARTED_AT = String(Date.now());
     status = await launch(launchArgs, childEnv, executable);
   } finally {
     if (freshRoot)

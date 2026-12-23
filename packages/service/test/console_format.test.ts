@@ -94,6 +94,7 @@ describe('终端可读排版', () => {
       caller: 'FixtureReader.read',
       fingerprint: 'aaaaaaaaaaaaaaaa',
       nativePromiseAwaitMs: 3200,
+      nativeTotalMs: 3200,
       jsQueueWaitMs: 900,
       affectedQueryCount: 28,
       maxBlockedMs: 3100,
@@ -102,7 +103,7 @@ describe('终端可读排版', () => {
     };
     const plain = formatConsoleRecord('warn', '数据库慢操作', context, options);
     expect(plain).toBe(
-      '00:00:00 WARN  database  慢操作  FixtureReader.read  原生等待 3.2s  受影响查询 28  最长阻塞 3.1s\n',
+      '00:00:00 WARN  database  慢操作  FixtureReader.read  原生阶段合计 3.2s  受影响查询 28  最长阻塞 3.1s\n',
     );
     expect(
       stripVTControlCharacters(
@@ -114,7 +115,9 @@ describe('终端可读排版', () => {
       details: true,
     });
     expect(details).toContain('指纹 aaaaaaaaaaaaaaaa');
+    expect(details).toContain('原生请求等待 3.2s');
     expect(details).toContain('排队 900ms');
+    expect(details).toContain('原生阶段合计 3.2s');
     expect(details).toContain('优先级 后台');
     expect(details.match(/FixtureReader.read/g)).toHaveLength(1);
     const fallback = formatConsoleRecord(
@@ -344,10 +347,42 @@ describe('终端可读排版', () => {
     for (const value of [
       '耗时 8.6s',
       '排队 1.2s',
-      '原生等待 7.4s',
+      '原生请求等待 7.4s',
       'fixture-account',
       'fixture-task',
     ])
       expect(line).toContain(value);
   });
+});
+
+it('已知原生计时的回调延迟单列，旧原生缺计时只称等待过久', () => {
+  const host = formatConsoleRecord(
+    'debug',
+    '数据库原生已完成，主线程回调延迟',
+    {
+      scope: 'database',
+      event: 'database-host-delay',
+      nativePromiseAwaitMs: 615,
+      nativeTotalMs: 4,
+      hostDelayMs: 611,
+      outcome: 'ok',
+    },
+    options,
+  );
+  expect(host).toContain('主线程回调延迟 611ms');
+  expect(host).toContain('原生请求等待 615ms');
+  expect(host).not.toContain('慢操作');
+  expect(
+    formatConsoleRecord(
+      'warn',
+      '数据库等待超过阈值',
+      {
+        scope: 'database',
+        event: 'database-slow',
+        nativePromiseAwaitMs: 615,
+        outcome: 'ok',
+      },
+      options,
+    ),
+  ).toContain('等待过久');
 });

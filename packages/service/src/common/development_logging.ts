@@ -44,28 +44,51 @@ export function configureDevelopmentLogging(development: boolean, processName: s
   });
   stopSlow?.();
   stopSlow = observeSlowDatabaseOperations((sample) => {
-    const slow = sample.nativePromiseAwaitMs > SLOW_DATABASE_OPERATION_MS;
-    if (!slow && sample.outcome === 'ok') return;
-    getLogger()[sample.outcome === 'cancelled' ? 'debug' : 'warn'](
-      slow ? '数据库慢操作' : sample.outcome === 'failed' ? '数据库操作失败' : '数据库操作已取消',
-      {
-        scope: 'database',
-        event: slow
-          ? 'database-slow'
-          : sample.outcome === 'failed'
-            ? 'database-failed'
-            : 'database-cancelled',
-        caller: sample.caller,
-        nativePromiseAwaitMs: sample.nativePromiseAwaitMs,
-        ...(sample.nativeTiming ? { nativeTiming: sample.nativeTiming } : {}),
-        ...(sample.affectedQueryCount
-          ? { affectedQueryCount: sample.affectedQueryCount, maxBlockedMs: sample.maxBlockedMs }
-          : {}),
-        jsQueueWaitMs: sample.jsQueueWaitMs,
-        priority: sample.priority,
-        outcome: sample.outcome,
-        fingerprint: sample.fingerprint,
-      },
-    );
+    const timing = sample.nativeTiming;
+    const nativeTotalMs = timing
+      ? timing.nativeQueueMs +
+        timing.connectionWaitMs +
+        timing.connectionOpenMs +
+        timing.executionMs
+      : undefined;
+    const hostDelayMs =
+      nativeTotalMs === undefined
+        ? undefined
+        : Math.max(0, sample.nativePromiseAwaitMs - nativeTotalMs);
+    const slow = (nativeTotalMs ?? sample.nativePromiseAwaitMs) > SLOW_DATABASE_OPERATION_MS;
+    const hostDelay = (hostDelayMs ?? 0) > SLOW_DATABASE_OPERATION_MS;
+    if (!slow && !hostDelay && sample.outcome === 'ok') return;
+    const event = slow
+      ? 'database-slow'
+      : sample.outcome === 'failed'
+        ? 'database-failed'
+        : sample.outcome === 'cancelled'
+          ? 'database-cancelled'
+          : 'database-host-delay';
+    const message = slow
+      ? nativeTotalMs === undefined
+        ? '数据库等待超过阈值'
+        : '数据库慢操作'
+      : event === 'database-failed'
+        ? '数据库操作失败'
+        : event === 'database-cancelled'
+          ? '数据库操作已取消'
+          : '数据库原生已完成，主线程回调延迟';
+    getLogger()[
+      sample.outcome === 'cancelled' || event === 'database-host-delay' ? 'debug' : 'warn'
+    ](message, {
+      scope: 'database',
+      event,
+      caller: sample.caller,
+      nativePromiseAwaitMs: sample.nativePromiseAwaitMs,
+      ...(timing ? { nativeTiming: timing, nativeTotalMs, hostDelayMs } : {}),
+      ...(sample.affectedQueryCount
+        ? { affectedQueryCount: sample.affectedQueryCount, maxBlockedMs: sample.maxBlockedMs }
+        : {}),
+      jsQueueWaitMs: sample.jsQueueWaitMs,
+      priority: sample.priority,
+      outcome: sample.outcome,
+      fingerprint: sample.fingerprint,
+    });
   });
 }

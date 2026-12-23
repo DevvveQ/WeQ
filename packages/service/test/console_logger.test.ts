@@ -75,7 +75,7 @@ describe('开发终端', () => {
       logger.write('info', 'opened', { scope: 'app-context', event: 'open-account-success' });
       expect(lines).toEqual([]);
       logger.write('info', 'ready', { scope: 'desktop-main', event: 'app-ready' });
-      expect(lines[0]).toContain(warning ? '启动存在异常' : '应用重启就绪');
+      expect(lines[0]).toContain(warning ? '启动期间有告警' : '应用重启就绪');
       expect(lines[0]).toContain('耗时 1.5s');
       logger.write('info', 'opened', { scope: 'app-context', event: 'open-account-success' });
       logger.write('info', 'MCP', { scope: 'mcp-server', event: 'mcp-start' });
@@ -101,7 +101,7 @@ describe('开发终端', () => {
     logger.write('info', 'ready', { scope: 'desktop-main', event: 'app-ready' });
     expect(lines).toHaveLength(2);
     expect(lines[0]).toContain('账号打开失败');
-    expect(lines[1]).toContain('界面已就绪（启动存在异常');
+    expect(lines[1]).toContain('界面已就绪（启动期间有告警');
   });
   it('开发默认 info，正式关闭，支持显式打开和关闭', () => {
     const dev = fixture();
@@ -242,6 +242,7 @@ describe('开发终端', () => {
         outcome: 'ok',
         jsQueueWaitMs: durationMs,
         nativePromiseAwaitMs: durationMs + 100,
+        nativeTotalMs: durationMs + 100,
         nativeTiming: { executeMs: durationMs - 100 },
         affectedQueryCount: index + 1,
         maxBlockedMs: durationMs - 100,
@@ -255,7 +256,7 @@ describe('开发终端', () => {
     f.logger.flush();
     const summary = stripVTControlCharacters(f.lines[1]!);
     expect(summary).toContain('慢操作汇总  fixture.ts:12  近 4.5 秒 3 次');
-    expect(summary).toContain('原生等待 1.3～8.7s，均值 3.83s');
+    expect(summary).toContain('原生阶段合计 1.3～8.7s，均值 3.83s');
     expect(summary).toContain('受影响查询 6  最长阻塞 8.5s');
     expect(summary).not.toContain('指纹');
     expect(summary).not.toContain('排队');

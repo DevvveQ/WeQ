@@ -5,7 +5,9 @@ export const consoleTimingLabels = {
   durationMs: '耗时',
   elapsedMs: '耗时',
   jsQueueWaitMs: '排队',
-  nativePromiseAwaitMs: '原生等待',
+  nativePromiseAwaitMs: '原生请求等待',
+  nativeTotalMs: '原生阶段合计',
+  hostDelayMs: '主线程回调延迟',
 } as const;
 export interface ConsoleTimingStats {
   count: number;
@@ -105,7 +107,7 @@ const eventTitles: Record<string, Record<string, string>> = {
     'tray-create': '托盘已创建',
     'app-ready': '应用已就绪',
     'app-restart-ready': '应用重启就绪',
-    'app-ready-with-warnings': '界面已就绪（启动存在异常，见前文）',
+    'app-ready-with-warnings': '界面已就绪（启动期间有告警，见前文）',
     'create-window': '主窗口已创建',
   },
   'app-context': {
@@ -127,6 +129,7 @@ const eventTitles: Record<string, Record<string, string>> = {
   'mcp-server': { 'mcp-start': 'MCP 服务已启动', 'mcp-stop': 'MCP 服务已停止' },
   database: {
     'database-slow': '慢操作',
+    'database-host-delay': '主线程回调延迟',
     'database-failed': '操作失败',
     'database-cancelled': '操作已取消',
   },
@@ -141,7 +144,13 @@ function formatSummary(
     summary.windowMs < 1000 ? '本轮' : `近 ${Number((summary.windowMs / 1000).toFixed(2))} 秒`;
   const metrics: string[] = [];
   for (const [key, label] of Object.entries(consoleTimingLabels)) {
-    if (hideQueue && key === 'jsQueueWaitMs') continue;
+    if (hideQueue && (key === 'jsQueueWaitMs' || key === 'hostDelayMs')) continue;
+    if (
+      hideQueue &&
+      key === 'nativePromiseAwaitMs' &&
+      summary.timings.nativeTotalMs?.count === summary.count
+    )
+      continue;
     const stats = summary.timings[key as keyof typeof consoleTimingLabels];
     if (!stats?.count) continue;
     const divisor = stats.max < 1000 ? 1 : 1000;
@@ -200,6 +209,13 @@ export function formatConsoleRecord(
       ? plain(context.caller)
       : undefined;
   let title = eventTitles[scope]?.[String(context.event)] ?? plain(message);
+  if (
+    databaseOperation &&
+    context.event === 'database-slow' &&
+    context.outcome === 'ok' &&
+    typeof context.nativeTotalMs !== 'number'
+  )
+    title = '等待过久';
   if (databaseOperation && context.event === 'database-slow' && context.outcome !== 'ok') {
     if (context.outcome === 'failed') title = '慢操作失败';
     else if (context.outcome === 'cancelled') title = '慢操作已取消';
@@ -267,6 +283,19 @@ export function formatConsoleRecord(
     if (databaseCaller && key === 'caller' && typeof context.path !== 'string') continue;
     if (databaseOperation && !options.details) {
       if (key === 'priority') continue;
+      if (
+        key === 'nativePromiseAwaitMs' &&
+        context.event === 'database-slow' &&
+        typeof context.nativeTotalMs === 'number'
+      )
+        continue;
+      if (
+        key === 'nativeTotalMs' &&
+        context.event !== 'database-slow' &&
+        context.event !== 'database-host-delay'
+      )
+        continue;
+      if (key === 'hostDelayMs' && context.event !== 'database-host-delay') continue;
       if (context.event === 'database-slow' && key === 'jsQueueWaitMs') continue;
     }
     if ((key === 'affectedQueryCount' || key === 'maxBlockedMs') && !context[key]) continue;
