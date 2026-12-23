@@ -229,6 +229,7 @@ export function AppRail({
                     id === 'tools' && !showTools && 'rail-desktop-hidden',
                   )}
                   title={label}
+                  aria-label={label}
                   aria-current={activeView === id ? 'page' : undefined}
                   onPointerEnter={() => {
                     if (workspace) preloadWorkspace(workspace);
