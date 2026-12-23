@@ -4861,7 +4861,10 @@ function MainWorkspace(): ReactElement {
   };
   const groupEssenceStatus = trpc.account.getGroupEssencePageSequences.useQuery(essenceInput, {
     ...essenceOptions,
-    enabled: groupExtrasReady && !essenceDialog,
+    enabled:
+      groupExtrasReady &&
+      !essenceDialog &&
+      Boolean(sendAccess.data?.qqOnline && sendAccess.data.attachEnabled),
   });
   const groupEssence = trpc.account.listGroupEssenceMessages.useQuery(
     { ...pinSession.binding, groupCode: selectedUid, limit: 10, offset: 0 },

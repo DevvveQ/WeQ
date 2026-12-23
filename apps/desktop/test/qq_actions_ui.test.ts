@@ -246,6 +246,9 @@ vi.mock('../src/renderer/src/trpc/client', () => {
         getAccountConfig: {
           useQuery: () => ({ data: { uin: '10001', configId: state.configId } }),
         },
+        getGroupAlbumAccessState: {
+          useQuery: () => ({ data: { qqOnline: true, attachEnabled: true } }),
+        },
         getProfile: { useQuery: () => ({ data: null }) },
         listCategories: { useQuery: () => ({ data: state.data.categories }) },
         qqActions: Object.fromEntries(

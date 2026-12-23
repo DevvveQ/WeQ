@@ -67,8 +67,14 @@ export function useGroupEntranceQuestion(
   cachedQuestion?: string | null,
 ) {
   const groupId = Number(groupCode);
-  const canRead =
+  const canReadBase =
     enabled && Boolean(binding) && /^[1-9]\d{0,9}$/.test(groupCode) && groupId <= 0xffffffff;
+  const access = trpc.account.getGroupAlbumAccessState.useQuery(undefined, {
+    enabled: canReadBase,
+    staleTime: 4000,
+    refetchOnWindowFocus: false,
+  });
+  const canRead = canReadBase && Boolean(access.data?.qqOnline && access.data.attachEnabled);
   const validation = trpc.account.qqActions.groupJoinManagement.useQuery(
     { ...binding!, groupId },
     { ...PROFILE_QUERY_OPTIONS, enabled: canRead },

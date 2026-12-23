@@ -2,17 +2,22 @@ import { act, createElement as h } from 'react';
 import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { afterEach, expect, it, vi } from 'vitest';
-import { useGroupProfile } from '../src/renderer/src/hooks/useGroupProfile';
+import {
+  useGroupEntranceQuestion,
+  useGroupProfile,
+} from '../src/renderer/src/hooks/useGroupProfile';
 import { TabActivity } from '../src/renderer/src/components/RetainedTabs';
 import type { GroupConversation } from '../src/renderer/src/im-template/template/types';
 const mock = vi.hoisted(() => ({
   config: 'source-a',
+  access: { qqOnline: false, attachEnabled: false },
   detail: vi.fn(),
   preview: vi.fn(),
   snapshots: vi.fn(),
   names: vi.fn(),
   extended: vi.fn(),
   tags: vi.fn(),
+  join: vi.fn(() => ({})),
 }));
 vi.mock('../src/renderer/src/state/view', () => ({
   useViewState: (select) => select({ openedUin: '10001' }),
@@ -28,9 +33,10 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
   trpc: {
     account: {
       getAccountConfig: { useQuery: () => ({ data: { uin: '10001', configId: mock.config } }) },
+      getGroupAlbumAccessState: { useQuery: () => ({ data: mock.access }) },
       qqActions: {
         groupSelectedTags: { useQuery: mock.tags },
-        groupJoinManagement: { useQuery: () => ({}) },
+        groupJoinManagement: { useQuery: mock.join },
       },
       groupMemberPreview: {
         useQuery: (input, options) =>
@@ -300,4 +306,30 @@ it('同号切换数据源后不显示旧成员或接收迟到响应', async () =
   expect(host.textContent).toContain('source-b');
   expect(host.textContent).not.toContain('旧账号成员');
   expect(mock.preview).toHaveBeenCalledTimes(2);
+});
+it('离线或未附加账号不请求在线入群验证方式', () => {
+  mock.join.mockClear();
+  mock.access = { qqOnline: false, attachEnabled: false };
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const queryClient = new QueryClient();
+  const Probe = () => {
+    const question = useGroupEntranceQuestion(
+      '12345',
+      { expectedAccountUin: '10001', expectedAccountConfigId: 'source-a' },
+      true,
+      '本地问题',
+    );
+    return h('div', null, question ?? '');
+  };
+  act(() => {
+    root.render(h(QueryClientProvider, { client: queryClient }, h(Probe)));
+  });
+  expect(mock.join).toHaveBeenLastCalledWith(
+    { expectedAccountUin: '10001', expectedAccountConfigId: 'source-a', groupId: 12345 },
+    expect.objectContaining({ enabled: false }),
+  );
+  expect(host.textContent).toBe('本地问题');
+  act(() => root.unmount());
+  queryClient.clear();
 });

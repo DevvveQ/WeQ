@@ -44,6 +44,7 @@ vi.mock('../src/renderer/src/trpc/client', async (importOriginal) => ({
   trpc: {
     account: {
       getAccountConfig: { useQuery: () => ({ data: undefined }) },
+      getGroupAlbumAccessState: { useQuery: () => ({ data: undefined }) },
       qqActions: {
         groupJoinManagement: { useQuery: () => ({ data: undefined }) },
         groupSelectedTags: { useQuery: () => ({}) },
