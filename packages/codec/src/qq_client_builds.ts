@@ -324,7 +324,7 @@ export function inferQqClientBuild(
 
   const androidByVersion = new Map<
     string,
-    { phones: number[]; pads: number[]; officialPhone?: number; beta: boolean }
+    { unchanneledPhones: number[]; pads: number[]; officialPhone?: number; beta: boolean }
   >();
   const desktopByBuild = new Map<
     string,
@@ -337,13 +337,13 @@ export function inferQqClientBuild(
       for (const version of entry.versions) {
         let group = androidByVersion.get(version);
         if (!group) {
-          group = { phones: [], pads: [], beta: false };
+          group = { unchanneledPhones: [], pads: [], beta: false };
           androidByVersion.set(version, group);
         }
         if (entry.beta) group.beta = true;
         if (entry.forms?.includes('phone')) {
-          group.phones.push(row.id);
           if (entry.channels?.includes('official')) group.officialPhone = row.id;
+          else if (!entry.channels?.length) group.unchanneledPhones.push(row.id);
         }
         if (entry.forms?.includes('pad')) group.pads.push(row.id);
       }
@@ -376,10 +376,12 @@ export function inferQqClientBuild(
     allEntries.some((row) => row.id >= start && row.id <= end);
 
   for (const [version, group] of androidByVersion.entries()) {
-    if (group.beta || !group.phones.length || !group.pads.length) continue;
-    const phones = [...new Set(group.phones)].sort((a, b) => a - b);
+    if (group.beta || !group.pads.length) continue;
+    const unchanneledPhones = [...new Set(group.unchanneledPhones)].sort((a, b) => a - b);
     const pads = [...new Set(group.pads)].sort((a, b) => a - b);
-    const base = group.officialPhone ?? phones[0]!;
+    // 非 official 渠道（如 vivo/华为/应用商店）位于固定偏移槽位，不能充当槽 0 锚点。
+    const base = group.officialPhone ?? unchanneledPhones[0];
+    if (base === undefined) continue;
     if (
       pads.includes(base + 48) &&
       !pads.includes(base + 39) &&

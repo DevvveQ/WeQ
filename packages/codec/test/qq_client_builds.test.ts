@@ -322,6 +322,41 @@ describe('QQ 发送端构建表', () => {
       forms: ['phone'],
       inference: { rule: 'android-release-39-slot', offset: 7, channelSlot: 7 },
     });
+    // 同版本家族仅有非 official 渠道（如 vivo 3 段版本号）时，不能充当槽 0 锚点干扰正式版推断
+    expect(inferQqClientBuild(537413092)).toMatchObject({
+      platform: 'android',
+      versions: ['9.5.0.44475'],
+      forms: ['phone'],
+      channels: ['小米'],
+      inference: {
+        rule: 'android-release-39-slot',
+        anchorId: '537413087',
+        offset: 5,
+        channelSlot: 5,
+      },
+    });
+    const nonOfficialOnly = {
+      schemaVersion: 1 as const,
+      updatedAt: null,
+      sources: {},
+      entries: {
+        '537510002': {
+          platform: 'android' as const,
+          versions: ['9.7.0'],
+          forms: ['phone'],
+          channels: ['vivo'],
+          sources: ['android-store-vivo'],
+        },
+        '537510041': {
+          platform: 'android' as const,
+          versions: ['9.7.0'],
+          forms: ['pad'],
+          channels: ['vivo'],
+          sources: ['android-store-vivo'],
+        },
+      },
+    };
+    expect(inferQqClientBuild(537510005, nonOfficialOnly)).toBeNull();
     expect(resolveQqClientBuild(537408668)).toMatchObject({
       matchKind: 'verified',
       build: { platform: 'ios', versions: ['9.3.95.616'], forms: ['phone'] },
