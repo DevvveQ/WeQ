@@ -29,6 +29,7 @@ const logger = getLogger().child({ scope: 'flash-transfer-http' });
 
 interface RawFileEntry {
   name?: string;
+  path?: string;
   is_dir?: boolean;
   file_size?: string;
   file_physical_size?: string;
@@ -91,7 +92,7 @@ interface ReqInfo {
   req_depth: number;
   count: number;
   pagination_info: string | null;
-  filter_condition: { file_category: number };
+  filter_condition: { file_category: number; exclude_deleted: boolean };
   sort_conditions: Array<{ sort_field: number; sort_order: number }>;
 }
 
@@ -133,12 +134,24 @@ function parseTimestamp(value: string | undefined): number {
   return Number.isFinite(n) && n > 0 ? n : 0;
 }
 
+function fileNameOf(raw: RawFileEntry): string {
+  const name = raw.name?.trim();
+  if (name) return name;
+  const fromPath = raw.path
+    ?.split('/')
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .at(-1);
+  return fromPath || '未知文件';
+}
+
 function mapFile(raw: RawFileEntry): FlashListFile {
   const physical = raw.physical ?? {};
   return {
-    name: raw.name || '未知文件',
+    name: fileNameOf(raw),
     isDir: raw.is_dir === true,
-    fileSize: parseSize(raw.file_physical_size || raw.file_size),
+    // 目录与压缩包内条目的物理大小常为 "0"，逻辑大小 file_size 才是总大小。
+    fileSize: parseSize(raw.file_size) || parseSize(raw.file_physical_size),
     fileId: raw.srv_fileid || raw.cli_fileid || physical.id || '',
     parentId: raw.parent_id || raw.srv_parent_fileid || '',
     filesetId: raw.fileset_id || '',
@@ -229,8 +242,11 @@ export class FlashTransferClient {
           req_depth: 1,
           count,
           pagination_info: pagination,
-          filter_condition: { file_category: 0 },
-          sort_conditions: [{ sort_field: 0, sort_order: 0 }],
+          filter_condition: { file_category: 0, exclude_deleted: true },
+          sort_conditions: [
+            { sort_field: 4, sort_order: 2 },
+            { sort_field: 0, sort_order: 1 },
+          ],
         },
       ],
       support_folder_status: true,

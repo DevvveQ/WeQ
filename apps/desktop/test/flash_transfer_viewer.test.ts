@@ -514,3 +514,115 @@ it.each(['direct', 'fallback', 'cancel', 'cached'])('单选闪传按手机结果
     act(() => root.unmount());
   }
 });
+
+it('逐级展开嵌套文件夹与压缩包内部目录并选择文件', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const dir = (name: string, fileId: string, cliFileId = fileId) => ({
+    name,
+    fileId,
+    cliFileId,
+    physicalId: '',
+    status: 2,
+    fileSize: 6976,
+    isDir: true,
+    filesetId: 'fixture',
+  });
+  const file = (name: string, fileId: string, physicalId: string, cliFileId = fileId) => ({
+    name,
+    fileId,
+    cliFileId,
+    physicalId,
+    status: 2,
+    fileSize: 138546,
+    isDir: false,
+    filesetId: 'fixture',
+  });
+  fixture.directory
+    .mockResolvedValueOnce({ files: [dir('test2', 'dir-test2')] })
+    .mockResolvedValueOnce({ files: [dir('test3', 'dir-test3')] })
+    .mockResolvedValueOnce({
+      files: [file('516.zip', 'zip-srv', 'zip-physical', 'zip-cli')],
+    })
+    .mockResolvedValueOnce({ files: [dir('516', 'zipped_node_516')] })
+    .mockResolvedValueOnce({ files: [dir('apng', 'zipped_node_apng')] })
+    .mockResolvedValueOnce({
+      files: [file('516.png', 'zipped_node_leaf', 'png-physical')],
+    });
+  fixture.start.mockResolvedValueOnce({
+    started: 1,
+    errors: [],
+    cancelled: false,
+    taskId: 'batch-zip',
+  });
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  try {
+    await act(async () =>
+      root.render(
+        h(FlashTransferViewer, { filesetId: 'fixture', title: 'test1', onClose: vi.fn() }),
+      ),
+    );
+    await act(async () => host.querySelector<HTMLElement>('.weq-ft-card')!.click());
+    expect(fixture.directory).toHaveBeenLastCalledWith({
+      filesetId: 'fixture',
+      parentId: 'dir-test2',
+      zipFileId: '',
+    });
+    expect(host.textContent).toContain('test3');
+
+    await act(async () => host.querySelector<HTMLElement>('.weq-ft-card')!.click());
+    expect(fixture.directory).toHaveBeenLastCalledWith({
+      filesetId: 'fixture',
+      parentId: 'dir-test3',
+      zipFileId: '',
+    });
+    expect(host.textContent).toContain('516.zip');
+
+    // 进入压缩包时用 cli_fileid 作为 GetCompressedFileFolder 的上下文。
+    await act(async () => host.querySelector<HTMLElement>('.weq-ft-card')!.click());
+    expect(fixture.directory).toHaveBeenLastCalledWith({
+      filesetId: 'fixture',
+      parentId: '',
+      zipFileId: 'zip-cli',
+    });
+    expect(host.textContent).toContain('516');
+    expect(host.textContent).toContain('正在浏览压缩包内容');
+
+    await act(async () => host.querySelector<HTMLElement>('.weq-ft-card')!.click());
+    expect(fixture.directory).toHaveBeenLastCalledWith({
+      filesetId: 'fixture',
+      parentId: 'zipped_node_516',
+      zipFileId: 'zip-cli',
+    });
+    expect(host.textContent).toContain('apng');
+
+    await act(async () => host.querySelector<HTMLElement>('.weq-ft-card')!.click());
+    expect(fixture.directory).toHaveBeenLastCalledWith({
+      filesetId: 'fixture',
+      parentId: 'zipped_node_apng',
+      zipFileId: 'zip-cli',
+    });
+    expect(host.textContent).toContain('516.png');
+    expect(host.textContent).toContain('135 KB');
+
+    act(() => host.querySelector<HTMLInputElement>('[aria-label="选择 516.png"]')!.click());
+    await act(async () => host.querySelector<HTMLButtonElement>('.weq-ft-btn-primary')!.click());
+    expect(fixture.start).toHaveBeenCalledWith(
+      expect.objectContaining({
+        selections: [
+          expect.objectContaining({
+            name: '516.png',
+            fileId: 'zipped_node_leaf',
+            physicalId: 'png-physical',
+            isDir: false,
+            isZipContent: true,
+            zipFileId: 'zip-cli',
+            path: 'test2/test3/516.zip/516/apng/516.png',
+          }),
+        ],
+      }),
+    );
+  } finally {
+    act(() => root.unmount());
+  }
+});

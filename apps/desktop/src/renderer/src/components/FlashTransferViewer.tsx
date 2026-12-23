@@ -77,6 +77,8 @@ interface FlashEntry {
   fileId: string;
   physicalId: string;
   filesetId: string;
+  /** 普通目录或压缩包内部条目的原始 cli_fileid；压缩包内部节点与 srv_fileid 相同。 */
+  cliFileId: string;
   uploaderId: string;
   uploadBatchId: string;
   createTimestamp: number;
@@ -258,6 +260,7 @@ function flashDirectoryEntries(
         fileId: raw.fileId || '',
         physicalId: raw.physicalId || '',
         filesetId: raw.filesetId || filesetId,
+        cliFileId: raw.cliFileId || '',
         uploaderId: raw.uploaderId || '',
         uploadBatchId: raw.uploadBatchId || '',
         createTimestamp: Number(raw.createTimestamp ?? 0),
@@ -590,7 +593,9 @@ export function FlashTransferViewer({
   };
 
   const enterItem = (file: FlashEntry): void => {
-    const isZip = ZIP_RE.test(file.name) && !current.zipFileId && file.status === 2;
+    const zipFileId = file.cliFileId || file.fileId;
+    const isZip =
+      ZIP_RE.test(file.name) && !current.zipFileId && file.status === 2 && Boolean(zipFileId);
     if (file.isDir) {
       const next: Crumb[] = [
         ...crumbs,
@@ -600,10 +605,10 @@ export function FlashTransferViewer({
       setSelected(new Map());
       void fetchList(next, file.fileId, current.zipFileId);
     } else if (isZip) {
-      const next: Crumb[] = [...crumbs, { name: file.name, id: '', zipFileId: file.fileId }];
+      const next: Crumb[] = [...crumbs, { name: file.name, id: '', zipFileId }];
       setCrumbs(next);
       setSelected(new Map());
-      void fetchList(next, '', file.fileId);
+      void fetchList(next, '', zipFileId);
     }
   };
 
@@ -661,7 +666,12 @@ export function FlashTransferViewer({
       enterItem(file);
       return;
     }
-    if (ZIP_RE.test(file.name) && !current.zipFileId && isReady(file)) {
+    if (
+      ZIP_RE.test(file.name) &&
+      !current.zipFileId &&
+      isReady(file) &&
+      (file.cliFileId || file.fileId)
+    ) {
       enterItem(file);
       return;
     }
@@ -1187,7 +1197,10 @@ export function FlashTransferViewer({
                               />
                             </label>
                             {file.isDir ||
-                            (ZIP_RE.test(file.name) && !current.zipFileId && ready) ? (
+                            (ZIP_RE.test(file.name) &&
+                              !current.zipFileId &&
+                              ready &&
+                              Boolean(file.cliFileId || file.fileId)) ? (
                               <ChevronRight size={15} className="weq-ft-card-arrow" aria-hidden />
                             ) : (
                               <span className="weq-ft-card-arrow" />
