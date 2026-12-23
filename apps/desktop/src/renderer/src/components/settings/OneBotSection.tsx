@@ -425,8 +425,8 @@ export function OneBotSection(): ReactElement {
         />
         <Row
           label="事件推送"
-          desc="QQ 在线时仅支持调用操作。接收事件请使用 SSE，或退出 QQ 后使用机器人模式。"
-          control={<span>mode 1 无事件</span>}
+          desc="QQ 在线时，WeQ 运行期间可调用操作并转发私聊和群聊新消息；退出 WeQ 会停止此服务，仅独立上线模式继续运行。"
+          control={<span>随 WeQ 运行</span>}
         />
       </Card>
 

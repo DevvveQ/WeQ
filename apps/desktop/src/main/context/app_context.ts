@@ -1211,7 +1211,7 @@ function warmAnnualReportIndex(ctx: AppContext, session: AccountSession, platfor
 const closingOneBotAccounts = new WeakSet<AccountSession>();
 const closingOneBotDaemons = new Map<string, Promise<void>>();
 
-/** 关账号时先取消数据库观察，再结束 daemon；退出应用仍只断开控制连接。 */
+/** 关账号时先取消数据库观察，再结束 daemon；退出应用时停止非独立模式 daemon，独立上线模式仅断开连接。 */
 async function shutdownAccountOneBot(ctx: AppContext): Promise<void> {
   const session = ctx.account;
   if (!session) return;

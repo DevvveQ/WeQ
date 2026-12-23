@@ -10,8 +10,8 @@
  *   1. 账号打开 → spawn 进程、能 ping 通、能收发 `onebot.get` / `onebot.set`；
  *   2. 同 uin 再次 `ensure` 复用，不重复 spawn；
  *   3. `shutdown` 让 daemon 退出并释放 socket；
- *   4. `disconnectAll`（WeQ 退出）**不发 shutdown**，daemon 继续活着、
- *      下一个 runtime 能直接接管。
+ *   4. `disconnectAll` 仅断开控制连接，daemon 继续活着、下一个 runtime 能直接接管；
+ *   5. `shutdownAttached`（WeQ 退出）停止有头模式和空闲 daemon，保留独立上线（mode 2）daemon。
  */
 
 import { spawn } from 'node:child_process';
@@ -310,6 +310,57 @@ it('buildId 一致时复用 daemon，native 变更后自动重启旧 daemon', as
   expect(replacedPing.pid).not.toBe(firstPing.pid);
   expect(replacedPing.buildId).not.toBe(firstPing.buildId);
   await next.shutdown('10002', 'test');
+});
+
+it('shutdownAttached 停止有头模式和空闲 daemon 并释放 socket', async () => {
+  const path = socketOf('10002');
+  await runtime.getOneBot('10002');
+  await runtime.shutdownAttached('app-quit');
+  expect(runtime.size).toBe(0);
+  if (process.platform !== 'win32') expect(existsSync(path)).toBe(false);
+
+  await runtime.attach('10002', {
+    pid: 1234,
+    uid: 'uid-1',
+    guid: 'guid-1',
+    a2: 'aa',
+    d2: 'bb',
+    d2Key: 'cc',
+    subAppId: 537403759,
+  });
+  if (process.platform !== 'win32') expect(existsSync(path)).toBe(true);
+  await runtime.shutdownAttached('app-quit');
+  expect(runtime.size).toBe(0);
+  if (process.platform !== 'win32') expect(existsSync(path)).toBe(false);
+});
+
+it('shutdownAttached 保留独立模式 daemon，disconnectAll 后仍可重新接管', async () => {
+  const path = socketOf('10002');
+  const standalone = spawn(
+    process.execPath,
+    ['--import', 'tsx', FAKE_DAEMON, '--account', '10002', '--socket', path],
+    {
+      stdio: 'ignore',
+      env: { ...process.env, FAKE_DAEMON_MODE: 'standalone' },
+    },
+  );
+  try {
+    await waitFor(() => existsSync(path));
+    await runtime.ensure('10002');
+    await runtime.shutdownAttached('app-quit');
+    runtime.disconnectAll();
+    expect(runtime.size).toBe(0);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(standalone.exitCode).toBeNull();
+    if (process.platform !== 'win32') expect(existsSync(path)).toBe(true);
+
+    const next = makeRuntime();
+    const adopted = await next.ensure('10002');
+    expect((await adopted.peer.request('ping', {})).pid).toBe(standalone.pid);
+    await next.shutdown('10002', 'cleanup');
+  } finally {
+    if (standalone.exitCode === null && standalone.signalCode === null) standalone.kill();
+  }
 });
 
 it('独立模式旧 daemon 不自动重启，保留在线会话', async () => {
