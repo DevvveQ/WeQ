@@ -35,6 +35,12 @@ function createLazySection<Props extends object>(
 const globalSettings = createLazySection(() =>
   import('./GlobalSettingsSection').then((m) => m.GlobalSettingsSection),
 );
+const fileSaving = createLazySection(() =>
+  import('./FileSavingSection').then((m) => m.FileSavingSection),
+);
+const clearReadRecords = createLazySection(() =>
+  import('./ClearReadRecordsSetting').then((m) => m.ClearReadRecordsSetting),
+);
 const dataSaver = createLazySection(() =>
   import('./DataSaverSettings').then((m) => m.DataSaverSettings),
 );
@@ -157,6 +163,8 @@ const accountEnvExport = createLazySection(() =>
 );
 
 export const LazyGlobalSettingsSection = globalSettings.Component;
+export const LazyFileSavingSection = fileSaving.Component;
+export const LazyClearReadRecordsSetting = clearReadRecords.Component;
 export const LazyDataSaverSettings = dataSaver.Component;
 export const LazyHelpSection = helpSection.Component;
 export const LazyVersionSection = versionSection.Component;
@@ -204,6 +212,7 @@ const PAGE_PRELOADERS: Partial<Record<SettingsPageId, ReadonlyArray<() => Promis
   startup: [startupSection.preload],
   home: [homeSettings.preload],
   global: [globalSettings.preload],
+  saving: [fileSaving.preload],
   privacy: [privacySection.preload],
   'anti-recall': [antiRecallDialog.preload],
   'contact-card': [contactCardSettings.preload],
@@ -241,6 +250,7 @@ const PAGE_PRELOADERS: Partial<Record<SettingsPageId, ReadonlyArray<() => Promis
     callUdpTrace.preload,
     signerStatusCard.preload,
     accountEnvExport.preload,
+    clearReadRecords.preload,
     reverseTool.preload,
   ],
   logs: [logPerformanceSettings.preload],

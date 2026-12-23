@@ -1101,13 +1101,18 @@ export const bootstrapRouter = router({
     }),
 
   /**
-   * 设置导出中心的默认保存目录（null = 清除，恢复逐任务弹窗）。
+   * 设置导出中心的默认保存目录（null = 清除，若当前为自动保存则原子切回每次询问）。
    */
   setDefaultExportDir: procedure
     .input(z.object({ dir: z.string().min(1).nullable() }))
     .mutation(({ input }) => {
       if (input.dir) assertQqFileWriteAllowed(input.dir);
-      requireBootstrap().userConfig.setSettings({ defaultExportDir: input.dir });
+      const config = requireBootstrap().userConfig;
+      const patch =
+        input.dir === null && config.getSettings().exportSaveMode === 'preset'
+          ? { defaultExportDir: null, exportSaveMode: 'before' as const }
+          : { defaultExportDir: input.dir };
+      config.setSettings(patch);
       return true;
     }),
 

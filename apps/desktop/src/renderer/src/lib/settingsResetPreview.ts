@@ -154,6 +154,7 @@ function diffObjectFields(
 export function formatResetValue(value: unknown, id = ''): string {
   if (id === 'message-send-font:defaultMessageFont')
     return value === 'account' ? '账号使用的字体' : '普通字体';
+  if (id === 'file-saving:exportSaveMode') return value === 'preset' ? '自动保存' : '每次询问';
   if (
     id === 'message-content:showMessageDate' ||
     id === 'message-content:showMessageTime' ||
@@ -225,6 +226,7 @@ export function formatResetValue(value: unknown, id = ''): string {
     if (id.endsWith('ProviderRef') || id.endsWith(':providerRef')) return '使用默认聊天模型';
     if (id === 'auto-enter:account') return '不自动进入账号';
     if (id === 'call-directory:dir') return 'WeQ 默认录音目录';
+    if (id === 'file-saving:dir') return '未设置';
     if (id === 'external-chatpic:dir') return '未选择目录';
     if (id === 'rkey:enabled' || id === 'sse-targets:enabled') return '未启用';
     return '默认／未设置';

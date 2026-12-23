@@ -169,6 +169,7 @@ async function entries(ctx: RpcContext, selected: Set<SettingsResetCardId>): Pro
     qqStatusIndicatorEnabled: () =>
       b.setQqStatusIndicatorEnabled({ enabled: defaults.qqStatusIndicatorEnabled }),
     preferCdn: () => b.setPreferCdn({ enabled: defaults.preferCdn }),
+    exportSaveMode: () => b.setExportSaveMode({ mode: defaults.exportSaveMode }),
     preferRemoteCdn: () => b.setPreferCdn({ enabled: defaults.preferRemoteCdn, remote: true }),
     logRetentionDays: applyDefaultLogPolicy,
     logCapacityMiB: applyDefaultLogPolicy,
@@ -298,6 +299,9 @@ async function entries(ctx: RpcContext, selected: Set<SettingsResetCardId>): Pro
   }
   bind('call-directory:dir', current.callRecording.dir, defaults.callRecording.dir, () =>
     b.setCallRecording({ dir: defaults.callRecording.dir }),
+  );
+  bind('file-saving:dir', current.defaultExportDir, defaults.defaultExportDir, () =>
+    b.setDefaultExportDir({ dir: defaults.defaultExportDir }),
   );
 
   bind('api-default:model', current.agentLab.defaultModel, defaults.agentLab.defaultModel, () =>

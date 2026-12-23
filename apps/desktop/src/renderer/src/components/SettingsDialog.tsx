@@ -87,12 +87,14 @@ import {
   LazyBrowserAccessSection,
   LazyCallRecordingSection,
   LazyCallUdpTraceSettings,
+  LazyClearReadRecordsSetting,
   LazyContactCardSettings,
   LazyDatabaseManagementSection,
   LazyDataMaintenanceSection,
   LazyDataSaverSettings,
   LazyEnhancementPacksSection,
   LazyExternalRkeySection,
+  LazyFileSavingSection,
   LazyGlobalSettingsSection,
   LazyHelpSection,
   LazyHomeSettingsSection,
@@ -148,6 +150,7 @@ const SETTINGS_PAGE_RENDERERS: Record<
   appearance: () => <AppearanceSection page="appearance" />,
   home: () => <LazyHomeSettingsSection />,
   global: () => <LazyGlobalSettingsSection />,
+  saving: () => <LazyFileSavingSection />,
   'main-navigation': () => <MainNavigationSettings />,
   contacts: () => <ContactAppearanceSettings />,
   privacy: () => <LazyPrivacySection />,
@@ -416,6 +419,7 @@ function DiagnosticsSettingsSection({
       <LazyCallUdpTraceSettings />
       <LazySignerStatusCard />
       <LazyAccountEnvExport disabled={beforeLogin} />
+      <LazyClearReadRecordsSetting disabled={beforeLogin} />
       {!remote && packetTools ? (
         <Card
           title="协议发包调试（开发版）"

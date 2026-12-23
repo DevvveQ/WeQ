@@ -45,6 +45,7 @@ describe('设置重构的规范目标与旧入口分流', () => {
     expect(settingsGroupFor('startup').sections).toEqual([
       'startup',
       'global',
+      'saving',
       'resource-loading',
       'data-saver',
     ]);
@@ -104,7 +105,19 @@ describe('设置重构的规范目标与旧入口分流', () => {
     { section: 'applock', item: '启用应用锁', target: 'privacy', settingId: 'app-lock' },
     { section: 'applock', item: '解锁方式', target: 'privacy', settingId: 'unlock-method' },
     { section: 'applock', item: '空闲自动锁定', target: 'privacy', settingId: 'auto-lock' },
-    { section: 'saving', target: 'global' },
+    { section: 'saving', target: 'saving' },
+    {
+      section: 'storage',
+      item: '默认保存目录',
+      target: 'saving',
+      settingId: 'default-save-dir',
+    },
+    {
+      section: 'diagnostics',
+      item: '清除 WeQ 已读记录',
+      target: 'diagnostics',
+      settingId: 'clear-local-read-records',
+    },
     { section: 'storage', target: 'weq-storage' },
     {
       section: 'storage',

@@ -5,6 +5,7 @@ export const SETTINGS_RESET_CARDS = [
   ['startup', 'startup-system', '开机启动'],
   ['startup', 'startup-page', '启动时进入'],
   ['startup', 'window', '关闭窗口'],
+  ['saving', 'file-saving', '文件保存'],
   ['home', 'home', '主页'],
   ['appearance', 'window-appearance', '窗口外观'],
   ['appearance', 'theme-mode', '主题模式'],

@@ -851,6 +851,15 @@ describe('设置归位后的实际页面', () => {
       expect(f.body().textContent).not.toContain('现有配置');
       expect(f.body().textContent).not.toContain('默认保存目录');
       expect(f.body().querySelector('[aria-label="默认导出保存方式"]')).toBeNull();
+      f.render('saving');
+      expect(f.host.querySelector('.weq-settings-nav-item.is-active')?.textContent).toBe(
+        '文件保存',
+      );
+      expect(f.body().textContent).toContain('默认保存方式');
+      expect(f.body().textContent).toContain('默认保存目录');
+      expect(f.body().querySelector('[aria-label="默认导出保存方式"]')).not.toBeNull();
+      f.render('diagnostics');
+      expect(f.body().querySelector('[data-setting-id="clear-local-read-records"]')).not.toBeNull();
     } finally {
       f.close();
     }

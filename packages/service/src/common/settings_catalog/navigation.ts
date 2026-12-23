@@ -15,6 +15,7 @@ export const SETTINGS_PAGE_LABELS = {
   'contact-card': '联系人名片',
   appearance: '主题与布局',
   global: '通知与提醒',
+  saving: '文件保存',
   'main-navigation': '主导航',
   contacts: '联系人页',
   startup: '启动与退出',
@@ -73,7 +74,6 @@ export type SectionId =
   | 'qq-status-reminders'
   | 'performance-monitor'
   | 'applock'
-  | 'saving'
   | 'storage'
   | 'rkey'
   | 'media'
@@ -101,7 +101,7 @@ export const SETTINGS_GROUPS: Array<{
   {
     id: 'general',
     label: '通用',
-    sections: ['startup', 'global', 'resource-loading', 'data-saver'],
+    sections: ['startup', 'global', 'saving', 'resource-loading', 'data-saver'],
   },
   {
     id: 'appearance',
@@ -749,6 +749,13 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
     from: ['diagnostics'],
   },
   {
+    id: 'clear-local-read-records',
+    section: 'diagnostics',
+    label: '清除 WeQ 已读记录',
+    aliases: ['WeQ 已读记录', '重置已读记录', '清除已读标记'],
+    from: ['diagnostics', 'chat-messages', 'message-display'],
+  },
+  {
     id: 'signer-status',
     section: 'diagnostics',
     label: '签名器（wrapper.node）',
@@ -789,6 +796,20 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
     label: 'QQNT 抓包',
     aliases: ['ntqq 抓包'],
     from: ['diagnostics'],
+  },
+  {
+    id: 'default-save-mode',
+    section: 'saving',
+    label: '默认保存方式',
+    aliases: ['导出保存方式', '每次询问', '自动保存'],
+    from: ['saving', 'weq-storage', 'storage'],
+  },
+  {
+    id: 'default-save-dir',
+    section: 'saving',
+    label: '默认保存目录',
+    aliases: ['默认导出目录', '保存位置', '默认保存文件夹'],
+    from: ['saving', 'weq-storage', 'storage'],
   },
   {
     id: 'weq-space-cleanup',
@@ -1571,7 +1592,6 @@ const SECTION_REDIRECTS: Partial<
   'performance-monitor': { section: 'logs', settingId: 'performance-monitor' },
   home: { section: 'home', settingId: 'home-settings' },
   'notification-badges': { section: 'main-navigation' },
-  saving: { section: 'global' },
   storage: { section: 'weq-storage' },
   'anti-recall': { section: 'anti-recall', settingId: 'anti-recall' },
   media: { section: 'resource-loading' },

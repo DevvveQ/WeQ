@@ -198,7 +198,12 @@ export function remoteProcedureUnavailable(
   return false;
 }
 
-const computerSettingsPages = new Set(['weq-storage', 'qq-accounts', 'long-term-authorization']);
+const computerSettingsPages = new Set([
+  'saving',
+  'weq-storage',
+  'qq-accounts',
+  'long-term-authorization',
+]);
 const computerSettingIds = new Set([
   'database-repair',
   'weq-space-cleanup',
@@ -222,6 +227,7 @@ const computerSettingIds = new Set([
 const computerResetCards = new Set([
   'startup-system',
   'window',
+  'file-saving',
   'call-directory',
   'call-trace',
   'external-chatpic',
