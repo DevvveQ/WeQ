@@ -12,11 +12,13 @@ import type { NtHelperBinding } from '@weq/native';
 import { isDatalineUid } from '@weq/codec';
 import {
   createFlashFileset,
+  GetFilesetChangeRecords,
   GetFilesetDetail,
   SendFlashMsg,
   SendTuwenArk,
   stageFlashFileset,
   uploadFlashMainFiles,
+  type FlashChangeRecord,
   type FlashUploadItem,
   type FlashUploadOptions,
   type FlashUploaderInfo,
@@ -208,6 +210,15 @@ export class FlashTransferService {
       filesetUuid,
     });
     return entries.find((entry) => entry.shareUrl !== '')?.shareUrl ?? '';
+  }
+
+  /** 拉取文件集的添加 / 删除 / 管理变更记录（含操作人昵称与头像）。 */
+  async getChangeRecords(filesetUuid: string): Promise<FlashChangeRecord[]> {
+    const id = filesetUuid.trim();
+    if (!id) throw new Error('闪传卡片缺少文件集身份。');
+    return GetFilesetChangeRecords.invoke(this.nt, this.resolvePid(), {
+      filesetUuid: id,
+    });
   }
 
   /**

@@ -31,13 +31,18 @@ import {
   ArrowLeft,
   ChevronRight,
   Download,
+  FilePlus2,
   FolderOpen,
+  History,
   ListTodo,
   Loader2,
   Pause,
+  Plus,
   RefreshCw,
+  Settings2,
   Share2,
   Square,
+  Trash2,
   X,
 } from 'lucide-react';
 import { Modal } from './Dialog';
@@ -197,6 +202,28 @@ const activeDownload = (batch: DownloadBatch) =>
 
 type FlashDirectory = Awaited<ReturnType<typeof client.account.flashListFiles.query>>;
 type FlashUploader = NonNullable<FlashDirectory['uploaders']>[number];
+type FlashChangeRecord = Awaited<
+  ReturnType<typeof client.account.flashChangeRecords.query>
+>[number];
+
+function flashChangeMeta(action: number): {
+  label: string;
+  tone: 'create' | 'add' | 'delete' | 'manage';
+  Icon: typeof FilePlus2;
+} {
+  switch (action) {
+    case 1:
+      return { label: '新建闪传', tone: 'create', Icon: FilePlus2 };
+    case 2:
+      return { label: '添加文件', tone: 'add', Icon: Plus };
+    case 3:
+      return { label: '删除文件', tone: 'delete', Icon: Trash2 };
+    case 4:
+      return { label: '管理操作', tone: 'manage', Icon: Settings2 };
+    default:
+      return { label: '变更', tone: 'manage', Icon: Settings2 };
+  }
+}
 
 function flashDirectoryKey(filesetId: string, parentId: string, zipFileId: string): string {
   return JSON.stringify(['flash-directory', filesetId, parentId, zipFileId]);
@@ -302,6 +329,7 @@ export function FlashTransferViewer({
   const [directoryCache] = useState(() => new PageDataCache());
   const pageCache = usePageDataCache(directoryCache);
   const listRequest = useRef(0);
+  const changeRequest = useRef(0);
   const parentId = initialTarget?.parentId ?? '';
   const zipFileId = initialTarget?.zipFileId ?? '';
   const [crumbs, setCrumbs] = useState(() => flashCrumbs(title, parentId, zipFileId));
@@ -317,6 +345,10 @@ export function FlashTransferViewer({
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<Map<string, FlashEntry>>(new Map());
   const [sharing, setSharing] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const [historyRecords, setHistoryRecords] = useState<FlashChangeRecord[] | null>(null);
   const [starting, setStarting] = useState(false);
   const [binding, setBinding] = useState<DownloadBinding | null>(null);
   const [batches, setBatches] = useState<DownloadBatch[]>([]);
@@ -494,6 +526,39 @@ export function FlashTransferViewer({
     },
     [filesetId, initialTarget, pageCache],
   );
+
+  const loadHistory = useCallback(async (): Promise<void> => {
+    const request = ++changeRequest.current;
+    setHistoryLoading(true);
+    setHistoryError(null);
+    try {
+      const result = await client.account.flashChangeRecords.query({ filesetId });
+      if (request === changeRequest.current) setHistoryRecords(result);
+    } catch (reason) {
+      if (request === changeRequest.current)
+        setHistoryError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      if (request === changeRequest.current) setHistoryLoading(false);
+    }
+  }, [filesetId]);
+
+  useEffect(
+    () => () => {
+      changeRequest.current += 1;
+    },
+    [],
+  );
+
+  const toggleHistory = (): void => {
+    const next = !historyOpen;
+    setHistoryOpen(next);
+    if (next) {
+      void loadHistory();
+    } else {
+      changeRequest.current += 1;
+      setHistoryLoading(false);
+    }
+  };
 
   // 初始加载根目录。
   useEffect(() => {
@@ -739,6 +804,17 @@ export function FlashTransferViewer({
           <div className="weq-ft-actions">
             <button
               type="button"
+              className={`weq-ft-btn${historyOpen ? ' is-active' : ''}`}
+              onClick={toggleHistory}
+              title={historyOpen ? '收起变更记录' : '变更记录'}
+              aria-label="变更记录"
+              aria-expanded={historyOpen}
+              aria-controls="weq-ft-history"
+            >
+              <History size={15} strokeWidth={1.9} aria-hidden />
+            </button>
+            <button
+              type="button"
               className="weq-ft-btn"
               onClick={() => void handleShare()}
               disabled={sharing}
@@ -762,6 +838,99 @@ export function FlashTransferViewer({
             </button>
           </div>
         </header>
+
+        {historyOpen ? (
+          <section id="weq-ft-history" className="weq-ft-history" aria-label="闪传变更记录">
+            <div className="weq-ft-history-bar">
+              <span className="weq-ft-history-title">变更记录</span>
+              {historyRecords ? (
+                <span className="weq-ft-history-count">
+                  <NumericText>{`${historyRecords.length} 条`}</NumericText>
+                </span>
+              ) : null}
+              <button
+                type="button"
+                className="weq-ft-history-refresh"
+                onClick={() => void loadHistory()}
+                disabled={historyLoading}
+                title="刷新变更记录"
+                aria-label="刷新变更记录"
+              >
+                <RefreshCw
+                  size={13}
+                  strokeWidth={1.9}
+                  className={historyLoading ? 'weq-spin' : undefined}
+                  aria-hidden
+                />
+              </button>
+            </div>
+            <div className="weq-ft-history-list">
+              {historyLoading && !historyRecords ? (
+                <div className="weq-ft-history-state" role="status">
+                  <Loader2 size={18} strokeWidth={1.9} className="weq-spin" aria-hidden />
+                  <span>读取变更记录…</span>
+                </div>
+              ) : historyError ? (
+                <div className="weq-ft-history-state is-error">
+                  <p>加载失败：{historyError}</p>
+                  <button type="button" className="weq-ft-btn" onClick={() => void loadHistory()}>
+                    <RefreshCw size={13} aria-hidden />
+                    重试
+                  </button>
+                </div>
+              ) : !historyRecords || historyRecords.length === 0 ? (
+                <div className="weq-ft-history-state">
+                  <History size={20} strokeWidth={1.6} aria-hidden />
+                  <span>暂无变更记录</span>
+                </div>
+              ) : (
+                historyRecords.map((record) => {
+                  const { label, tone, Icon } = flashChangeMeta(record.action);
+                  const actorName = record.actor.nickname || '未知用户';
+                  const avatar = cachedAvatarUrl(record.actor.avatarUrl);
+                  const time = record.timestamp * 1000;
+                  return (
+                    <article
+                      key={`${record.timestamp}|${record.action}|${record.batchId}|${actorName}|${record.description}`}
+                      className="weq-ft-change-item"
+                    >
+                      <span
+                        className={`weq-ft-change-kind is-${tone}`}
+                        title={label}
+                        aria-label={label}
+                      >
+                        <Icon size={14} strokeWidth={1.9} aria-hidden />
+                      </span>
+                      <span className="weq-ft-change-avatar" title={actorName}>
+                        {avatar ? (
+                          <img src={avatar} alt="" draggable={false} />
+                        ) : (
+                          actorName.slice(0, 1)
+                        )}
+                      </span>
+                      <div className="weq-ft-change-main">
+                        <p className="weq-ft-change-desc">{record.description || label}</p>
+                        <div className="weq-ft-change-meta">
+                          <span className="weq-ft-change-actor" title={actorName}>
+                            {actorName}
+                          </span>
+                          {record.timestamp > 0 ? (
+                            <>
+                              <span aria-hidden>·</span>
+                              <time dateTime={new Date(time).toISOString()}>
+                                {formatUploadTime(time)}
+                              </time>
+                            </>
+                          ) : null}
+                        </div>
+                      </div>
+                    </article>
+                  );
+                })
+              )}
+            </div>
+          </section>
+        ) : null}
 
         <nav className="weq-ft-crumbs">
           <button

@@ -39,6 +39,7 @@ const fixture = vi.hoisted(() => ({
       shareUrl: 'https://qfile.qq.com/q/fixture',
     }),
   ),
+  changeRecords: vi.fn(async (_input: unknown) => [] as unknown[]),
   toast: vi.fn(),
 }));
 vi.mock('../src/renderer/src/lib/taskDownload', () => ({ downloadTaskFile: fixture.cached }));
@@ -70,6 +71,7 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
       flashPrepareDownload: { mutate: fixture.prepare },
       flashStartDownloads: { mutate: fixture.start },
       getFlashShareLink: { mutate: fixture.shareLink },
+      flashChangeRecords: { query: fixture.changeRecords },
     },
   },
 }));
@@ -338,6 +340,63 @@ it('分享按钮复制分享链接并提示', async () => {
       message: '已复制分享链接',
       detail: 'https://qfile.qq.com/q/share-fixture',
     });
+  } finally {
+    act(() => root.unmount());
+  }
+});
+
+it('变更记录按钮紧邻分享按钮，打开后显示操作者头像与时间', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const timestamp = Math.floor(Date.now() / 1000);
+  fixture.changeRecords.mockResolvedValueOnce([
+    {
+      actor: {
+        nickname: 'H3CoF6',
+        avatarUrl: 'https://thirdqq.qlogo.cn/g?b=sdk&s=100&nk=10001',
+      },
+      description: '添加文件：1 项 · 共 4.01 MB',
+      action: 2,
+      timestamp,
+      batchId: '1798025884307',
+    },
+    {
+      actor: { nickname: 'eSTKim', avatarUrl: '' },
+      description: '删除文件：1 项 · 共 336.83 KB',
+      action: 3,
+      timestamp,
+      batchId: '',
+    },
+  ]);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  try {
+    await act(async () =>
+      root.render(
+        h(FlashTransferViewer, { filesetId: 'fixture', title: '合成资料', onClose: vi.fn() }),
+      ),
+    );
+    const historyButton = host.querySelector<HTMLButtonElement>('[aria-label="变更记录"]');
+    expect(historyButton).not.toBeNull();
+    const actions = [...host.querySelectorAll('.weq-ft-actions button')];
+    const historyIndex = actions.indexOf(historyButton!);
+    const shareIndex = actions.findIndex(
+      (button) => button.getAttribute('aria-label') === '复制分享链接',
+    );
+    expect(historyIndex).toBeGreaterThanOrEqual(0);
+    expect(shareIndex).toBe(historyIndex + 1);
+
+    await act(async () => historyButton!.click());
+    expect(fixture.changeRecords).toHaveBeenCalledWith({ filesetId: 'fixture' });
+    const items = host.querySelectorAll('.weq-ft-change-item');
+    expect(items).toHaveLength(2);
+    expect(items[0].textContent).toContain('添加文件：1 项 · 共 4.01 MB');
+    expect(items[0].textContent).toContain('H3CoF6');
+    expect(items[0].textContent).toMatch(/今天 \d{2}:\d{2}/);
+    expect(items[0].querySelector('.weq-ft-change-avatar')?.getAttribute('title')).toBe('H3CoF6');
+    expect(items[0].querySelector('.weq-ft-change-avatar img')).not.toBeNull();
+    expect(items[1].textContent).toContain('eSTKim');
+    expect(items[1].querySelector('.weq-ft-change-avatar')?.textContent).toBe('e');
+    expect(historyButton!.getAttribute('aria-expanded')).toBe('true');
   } finally {
     act(() => root.unmount());
   }

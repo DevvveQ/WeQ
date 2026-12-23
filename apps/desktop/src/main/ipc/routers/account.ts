@@ -9139,6 +9139,26 @@ export const accountRouter = router({
         }
       },
     ),
+  /** 读取闪传文件集的变更记录（需要在线 QQ 发包，获取各次增删改的操作人与时间）。 */
+  flashChangeRecords: procedure
+    .input(z.object({ filesetId: z.string().trim().min(1) }))
+    .query(async ({ input }) => {
+      const ctx = getAppContext();
+      const services = requireServices();
+      const uin = ctx.account?.context.uin;
+      const record = services.accountConfig.getRecord();
+      const offlineMode = !fullModeAllowed(ctx);
+      if (offlineMode) {
+        throw new Error('已开启完全离线模式，无法读取闪传变更记录。');
+      }
+      if (!uin || !record?.qqOnline || !record.qqPid) {
+        throw new Error('QQ 未在线，无法读取闪传变更记录。');
+      }
+      await ctx.bootstrap?.attachHook.ensure(record.qqPid, { uin, uid: record.uid ?? null });
+      if (requireServices() !== services) throw new Error('账号已切换，请重试。');
+      return services.flashTransfer.getChangeRecords(input.filesetId);
+    }),
+
   // ---- 闪传文件浏览 / 下载（匿名 HTTP2RPC，不需 QQ 在线）----
 
   /** 拉一个闪传目录（普通 / 压缩包内部）的完整文件列表。 */
