@@ -958,3 +958,29 @@ it('桌面端跨官方标签的版本交替仍拆分，未知版本不分给任�
     { value: '未识别设备', count: 1 },
   ]);
 });
+
+it('按时间与消息 id 原子计算预览定位窗口，支持同一筛选内直达任意历史消息', async () => {
+  const t: HistoryTarget = { uid: 'u_offset', name: '定位测试', tab: 'names', scope: 'group' };
+  const rows = Array.from({ length: 30 }, (_, i) =>
+    row(i + 1, { time: 100 + i * 10, nickname: i === 25 ? '乙' : '甲' }),
+  );
+  await db.call('write', t, [{ kind: 'group', rows }]);
+  const filter = { field: 'nickname' as const, value: '甲' };
+  const nearLatest = await db.call('messageWindow', { target: t, filter }, 'group', '10003', 0, {
+    time: 390,
+    id: '30',
+  });
+  expect(nearLatest.offset).toBe(0);
+  expect(nearLatest.rows[0]?.id).toBe('30');
+  const nearOld = await db.call('messageWindow', { target: t, filter }, 'group', '10003', 0, {
+    time: 100,
+    id: '1',
+  });
+  expect(nearOld.offset).toBe(8);
+  expect(nearOld.rows.at(-1)?.id).toBe('1');
+  const invalid = await db.call('messageWindow', { target: t, filter }, 'group', '10003', 0, {
+    time: 100,
+    id: 'bad',
+  });
+  expect(invalid.offset).toBe(0);
+});

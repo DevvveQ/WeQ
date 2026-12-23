@@ -526,6 +526,16 @@ try {
     await page.keyboard.press('Escape');
     await jumps.waitFor({ state: 'detached' });
     assert.equal(await tree.locator('.weq-history-meta').count(), 0);
+    await date.click();
+    await jumps.waitFor();
+    await jumps.getByRole('button', { name: /定位首次消息.*02:44:05/ }).click();
+    await jumps.waitFor({ state: 'detached' });
+    await devices.waitFor();
+    await page.waitForFunction(
+      () =>
+        window.contactCardQa.calls.findLast((c) => c.path === 'account.personHistory.preview')
+          ?.input.anchor?.id === '102',
+    );
     await tree.getByText('Android', { exact: true }).click();
     await page.waitForFunction(
       () =>
@@ -541,6 +551,17 @@ try {
     assert.equal(await tree.locator('.weq-history-date-link').count(), 0);
     await tree.getByRole('button', { name: '展开小米手机 1的版本' }).click();
     await latest.waitFor();
+    const platformLabelBox = await tree.getByText('Android', { exact: true }).boundingBox();
+    const deviceLabelBox = await tree.getByText('小米手机 1', { exact: true }).boundingBox();
+    const versionLabelBox = await latest.boundingBox();
+    assert.ok(
+      deviceLabelBox.x > platformLabelBox.x,
+      `device should indent right of platform: ${JSON.stringify({ platformLabelBox, deviceLabelBox })}`,
+    );
+    assert.ok(
+      versionLabelBox.x >= deviceLabelBox.x,
+      `version should not shift left of device: ${JSON.stringify({ deviceLabelBox, versionLabelBox })}`,
+    );
     await tree.getByRole('button', { name: '收起Android的设备' }).click();
     assert.equal(await latest.count(), 0);
     await tree.getByRole('button', { name: '展开Android的设备' }).click();
@@ -563,7 +584,18 @@ try {
     );
     await page.getByRole('button', { name: '收起预览' }).click();
     await names.click();
+    await scope('全部').click();
     await page.getByText('旧群昵称', { exact: true }).waitFor();
+    const groupTabs = page.getByRole('group', { name: '按来源筛选' });
+    await groupTabs.waitFor();
+    assert.equal(await tree.locator('.weq-history-date-link').first().textContent(), '2024/09/02');
+    assert.ok(!(await tree.textContent()).includes('首次 2024-'));
+    if (output) await page.screenshot({ path: resolve(output, 'history-names-desktop.png') });
+    await groupTabs.getByRole('button', { name: '合成群', exact: true }).click();
+    assert.equal(await tree.getByText('旧昵称', { exact: true }).count(), 0);
+    await tree.getByText('旧群昵称', { exact: true }).waitFor();
+    await groupTabs.getByRole('button', { name: '全部', exact: true }).click();
+    await tree.getByText('旧昵称', { exact: true }).waitFor();
     await page.getByRole('button', { name: '后台进行' }).click();
     await names.waitFor({ state: 'detached' });
     assert.ok(

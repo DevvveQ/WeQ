@@ -62,18 +62,27 @@ export function personHistoryRouter(
         selected.extend({
           kind: z.enum(['group', 'c2c']),
           conv: z.string().min(1).max(128),
-          offset,
+          offset: z.number().int().nonnegative().optional(),
+          anchor: z
+            .object({
+              time: z.number().int(),
+              id: z.string().min(1).max(32),
+            })
+            .optional(),
         }),
       )
       .query(async ({ input }) => {
         const { kind, conv } = input;
         const services = current(input);
-        const points = await historyStore(services).call(
-          'messages',
-          selection(input),
+        const sel = selection(input);
+        const store = historyStore(services);
+        const { rows: points, offset: pageOffset } = await store.call(
+          'messageWindow',
+          sel,
           kind,
           conv,
-          input.offset,
+          input.offset ?? 0,
+          input.offset === undefined ? input.anchor : undefined,
         );
         const ids = points
           .slice(0, 50)
@@ -106,7 +115,8 @@ export function personHistoryRouter(
           deletedIds: services.msgs.getDeletedMsgIds(kind, conv),
           hiddenIds,
           hasMore: points.length > 50,
-          nextCursor: points.length > 50 ? { offset: input.offset + 50 } : null,
+          hasNewer: pageOffset > 0,
+          nextCursor: points.length > 50 ? { offset: pageOffset + 50 } : null,
         };
       }),
   });

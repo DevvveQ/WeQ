@@ -612,6 +612,46 @@ function openIndex(load: NodeRequire, path: string, build: typeof buildDeviceTre
           seq: String(row.seq_text),
         }));
     },
+    messageWindow(
+      { target, filter, hidden }: Where,
+      kind: Kind,
+      conv: string,
+      offset: number,
+      anchor?: { time: number; id: string },
+    ) {
+      const convId = lookupStrId(conv);
+      if (convId === undefined) return { rows: [], offset: 0 };
+      const { sql, args } = where(target, filter, hidden);
+      let pageOffset = offset;
+      if (anchor) {
+        const anchorId = parseInt64Opt(anchor.id);
+        if (anchorId !== null) {
+          const newer = Number(
+            db
+              .prepare(
+                `SELECT count(*) AS n FROM messages
+                WHERE ${sql} AND kind=? AND conv=? AND (time,id)>(?,?)`,
+              )
+              .get(...args, kindCode(kind), convId, anchor.time, anchorId)?.n ?? 0,
+          );
+          pageOffset = Math.max(0, newer - 20);
+        }
+      }
+      const rows = db
+        .prepare(
+          `SELECT time,kind,conv,CAST(id AS TEXT) AS id_text,CAST(seq AS TEXT) AS seq_text
+          FROM messages WHERE ${sql} AND kind=? AND conv=? ORDER BY time DESC,id DESC LIMIT 51 OFFSET ?`,
+        )
+        .all(...args, kindCode(kind), convId, pageOffset)
+        .map((row) => ({
+          time: Number(row.time),
+          kind: kindName(row.kind),
+          conv: strOf(Number(row.conv)),
+          id: String(row.id_text),
+          seq: String(row.seq_text),
+        }));
+      return { rows, offset: pageOffset };
+    },
     messagesBySubAppId(subAppId: string): SubAppIdMessageRow[] {
       const subId = lookupStrId(subAppId);
       if (subId === undefined) return [];

@@ -98,7 +98,11 @@ export function CalendarDayPreview({
       history: Pick<
         Parameters<typeof client.account.personHistory.preview.query>[0],
         'target' | 'filter'
-      > & { count: number };
+      > & {
+        count: number;
+        anchor?: { id: string; time: number; seq: number };
+        onJumpLatest?: () => void;
+      };
     }
 )) {
   const isGroup = target.kind === 'group';
@@ -111,7 +115,14 @@ export function CalendarDayPreview({
 
   const query = useInfiniteQuery({
     queryKey: history
-      ? ['person-history-preview', binding, targetKey, history]
+      ? [
+          'person-history-preview',
+          binding,
+          targetKey,
+          history.target,
+          history.filter,
+          history.anchor ? [history.anchor.time, history.anchor.id] : null,
+        ]
       : ['calendar-day-preview', binding, day, targetKey, senderKey],
     queryFn: ({
       pageParam,
@@ -127,7 +138,11 @@ export function CalendarDayPreview({
             filter: history.filter,
             kind: isGroup ? 'group' : 'c2c',
             conv: target.conv,
-            offset: pageParam?.offset,
+            ...(pageParam
+              ? { offset: pageParam.offset }
+              : history.anchor
+                ? { anchor: { time: history.anchor.time, id: history.anchor.id } }
+                : {}),
           })
         : client.account.calendarOverview.dayPreview.query({
             ...binding,
@@ -172,6 +187,9 @@ export function CalendarDayPreview({
   );
 
   const pages = query.data?.pages ?? [];
+  const hasNewer = Boolean(
+    history && pages[0]?.mode === 'qq' && 'hasNewer' in pages[0] && pages[0].hasNewer,
+  );
   const chronologicalPages = useMemo(() => [...pages].reverse(), [pages]);
   const qqWires = useMemo(() => {
     const out: ChatMsgWire[] = [];
@@ -525,13 +543,15 @@ export function CalendarDayPreview({
       aria-label={history ? '匹配消息预览' : '当天消息预览'}
     >
       <GapMessagesModal
-        key={`${day ?? 'history'}:${targetKey}:${senderKey ?? ''}`}
+        key={`${day ?? 'history'}:${targetKey}:${senderKey ?? ''}:${history?.anchor ? `${history.anchor.time}:${history.anchor.id}:${history.anchor.seq}` : 'latest'}`}
         preview
         embedded
         independent={Boolean(history || effectiveSender)}
         showTimeDividers={!effectiveSender}
         initialScrollTop={initialScrollTop}
         onScrollPositionChange={onScrollPositionChange}
+        focusMessageId={history?.anchor?.id}
+        focusRevision={history?.anchor?.seq}
         title={target.name || target.conv}
         titleContent={conversationTitle}
         subtitle={subtitle}
@@ -586,11 +606,13 @@ export function CalendarDayPreview({
         loadingMore={query.isFetchingNextPage}
         error={presentation.messages.length ? null : errorText}
         hasMore={Boolean(query.hasNextPage)}
+        hasNewer={hasNewer}
         moreFailed={Boolean(errorText)}
         totalCount={presentation.messages.length}
         showSenderProfiles={isQqChat}
         actions={isQqChat ? context.actionsFor?.(conversation) : undefined}
         onLoadMore={() => void query.fetchNextPage()}
+        onJumpLatest={history?.onJumpLatest}
         onRetry={() => void query.refetch()}
         onClose={onClose}
         onLocateMessage={locateMessage}
