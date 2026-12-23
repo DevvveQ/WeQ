@@ -38,6 +38,9 @@ interface RawFileEntry {
   fileset_id?: string;
   cli_fileid?: string;
   file_sha1?: string;
+  uploader_id?: string;
+  upload_batch_id?: string;
+  create_timestamp?: string;
   physical?: {
     id?: string;
     status?: number;
@@ -124,6 +127,12 @@ function parseSize(value: string | undefined): number {
   return Number.isFinite(n) && n > 0 ? n : 0;
 }
 
+function parseTimestamp(value: string | undefined): number {
+  if (!value) return 0;
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
 function mapFile(raw: RawFileEntry): FlashListFile {
   const physical = raw.physical ?? {};
   return {
@@ -135,6 +144,9 @@ function mapFile(raw: RawFileEntry): FlashListFile {
     filesetId: raw.fileset_id || '',
     physicalId: physical.id || '',
     cliFileId: raw.cli_fileid || '',
+    uploaderId: raw.uploader_id || '',
+    uploadBatchId: raw.upload_batch_id || '',
+    createTimestamp: parseTimestamp(raw.create_timestamp),
     status: physical.status ?? 0,
     fileSha1: raw.file_sha1,
   };

@@ -240,25 +240,52 @@ it('过滤已删除的历史条目，不计入列表和全选', async () => {
   }
 });
 
-it('显示上传人头像并在悬停标题中给出昵称', async () => {
+it('按上传批次显示上传时间和上传者', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const timestamp = Date.now();
   fixture.directory.mockResolvedValueOnce({
     files: [
       {
-        name: '保留.txt',
-        fileId: 'keep',
-        physicalId: 'physical-keep',
+        name: 'libapng.so',
+        fileId: 'apng',
+        physicalId: 'p-apng',
         status: 2,
-        fileSize: 100,
+        fileSize: 91672,
         isDir: false,
+        uploaderId: 'uploader-1',
+        uploadBatchId: 'batch-1',
+        createTimestamp: timestamp,
+      },
+      {
+        name: 'libaudiohelper.so',
+        fileId: 'audio',
+        physicalId: 'p-audio',
+        status: 2,
+        fileSize: 17816,
+        isDir: false,
+        uploaderId: 'uploader-1',
+        uploadBatchId: 'batch-1',
+        createTimestamp: timestamp,
+      },
+      {
+        name: '516.png',
+        fileId: 'png',
+        physicalId: 'p-png',
+        status: 2,
+        fileSize: 135975,
+        isDir: false,
+        uploaderId: 'uploader-2',
+        uploadBatchId: 'batch-2',
+        createTimestamp: timestamp,
       },
     ],
     uploaders: [
       {
         id: 'uploader-1',
-        nickname: '蔗蓝',
+        nickname: 'H3CoF6',
         avatarUrl: 'https://thirdqq.qlogo.cn/g?b=sdk&s=100&nk=10001',
       },
+      { id: 'uploader-2', nickname: 'eSTKim', avatarUrl: '' },
     ],
   });
   const host = document.createElement('div');
@@ -269,9 +296,18 @@ it('显示上传人头像并在悬停标题中给出昵称', async () => {
         h(FlashTransferViewer, { filesetId: 'fixture', title: '合成资料', onClose: vi.fn() }),
       ),
     );
-    const avatar = host.querySelector('.weq-ft-uploader');
-    expect(avatar?.getAttribute('title')).toBe('蔗蓝');
+    const groups = host.querySelectorAll('.weq-ft-batch-group');
+    expect(groups).toHaveLength(2);
+    expect(groups[0].querySelectorAll('.weq-ft-card')).toHaveLength(2);
+    expect(groups[1].querySelectorAll('.weq-ft-card')).toHaveLength(1);
+    expect(groups[0].textContent).toContain('H3CoF6 添加');
+    expect(groups[1].textContent).toContain('eSTKim 添加');
+    expect(groups[0].textContent).toMatch(/今天 \d{2}:\d{2}/);
+    expect(groups[1].textContent).toMatch(/今天 \d{2}:\d{2}/);
+    const avatar = groups[0].querySelector('.weq-ft-batch-avatar');
+    expect(avatar?.getAttribute('title')).toBe('H3CoF6');
     expect(avatar?.querySelector('img')).not.toBeNull();
+    expect(groups[1].querySelector('.weq-ft-batch-avatar')?.textContent).toBe('e');
   } finally {
     act(() => root.unmount());
   }

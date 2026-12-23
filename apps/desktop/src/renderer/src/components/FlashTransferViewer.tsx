@@ -12,6 +12,7 @@ import { ToolbarLabel } from './CompactToolbar';
 import { observeCompactToolbar } from './CompactToolbar.shared';
 import { NumericText } from './NumericText';
 import { formatBytes as formatSize } from '../lib/format';
+import { calendarParts, formatClock } from '@weq/time';
 import {
   useCallback,
   useEffect,
@@ -71,6 +72,9 @@ interface FlashEntry {
   fileId: string;
   physicalId: string;
   filesetId: string;
+  uploaderId: string;
+  uploadBatchId: string;
+  createTimestamp: number;
   status: number;
   path: string;
   isZipContent: boolean;
@@ -88,6 +92,19 @@ interface Crumb {
 const ZIP_RE = /\.(zip|rar|7z)$/i;
 /** qfile 物理状态 4：文件已删除；列表接口仍会返回这类历史残留条目。 */
 const DELETED_FILE_STATUS = 4;
+const DEFAULT_UPLOAD_BATCH = '__default__';
+
+function formatUploadTime(timestamp: number): string {
+  const parts = calendarParts(timestamp);
+  const today = calendarParts(Date.now());
+  if (!parts || !today) return '';
+  const clock = formatClock(timestamp, 'minute');
+  const diff = today.dayIndex - parts.dayIndex;
+  if (diff === 0) return `今天 ${clock}`;
+  if (diff === 1) return `昨天 ${clock}`;
+  if (parts.year === today.year) return `${parts.month}月${parts.day}日 ${clock}`;
+  return `${parts.year}年${parts.month}月${parts.day}日 ${clock}`;
+}
 
 function fileExtIcon(fileName: string): string {
   const ext = fileName.split('.').pop()?.toLowerCase() ?? '';
@@ -214,12 +231,56 @@ function flashDirectoryEntries(
         fileId: raw.fileId || '',
         physicalId: raw.physicalId || '',
         filesetId: raw.filesetId || filesetId,
+        uploaderId: raw.uploaderId || '',
+        uploadBatchId: raw.uploadBatchId || '',
+        createTimestamp: Number(raw.createTimestamp ?? 0),
         status,
         path,
         isZipContent: isZipCtx,
         zipFileId: isZipCtx ? zipFileId : '',
       } as FlashEntry;
     });
+}
+
+interface UploadBatchGroup {
+  key: string;
+  timestamp: number;
+  uploaderId: string;
+  uploader?: FlashUploader;
+  files: FlashEntry[];
+  showHeader: boolean;
+}
+
+function groupFlashEntries(entries: FlashEntry[], uploaders: FlashUploader[]): UploadBatchGroup[] {
+  const uploadersById = new Map(uploaders.map((uploader) => [uploader.id, uploader]));
+  const grouped = new Map<string, UploadBatchGroup>();
+  for (const entry of entries) {
+    const key = entry.uploadBatchId || DEFAULT_UPLOAD_BATCH;
+    const existing = grouped.get(key);
+    if (existing) {
+      existing.files.push(entry);
+      if (!existing.timestamp && entry.createTimestamp) existing.timestamp = entry.createTimestamp;
+      if (!existing.uploaderId && entry.uploaderId) {
+        existing.uploaderId = entry.uploaderId;
+        existing.uploader = uploadersById.get(entry.uploaderId);
+      }
+      continue;
+    }
+    grouped.set(key, {
+      key,
+      timestamp: entry.createTimestamp,
+      uploaderId: entry.uploaderId,
+      uploader: entry.uploaderId ? uploadersById.get(entry.uploaderId) : undefined,
+      files: [entry],
+      showHeader: false,
+    });
+  }
+  return [...grouped.values()].map((group) => ({
+    ...group,
+    showHeader:
+      group.key !== DEFAULT_UPLOAD_BATCH &&
+      (group.timestamp > 0 || Boolean(group.uploader) || Boolean(group.uploaderId)),
+  }));
 }
 
 export function FlashTransferViewer({
@@ -654,6 +715,7 @@ export function FlashTransferViewer({
     () => Array.from(selected.values()).reduce((sum, f) => sum + f.fileSize, 0),
     [selected],
   );
+  const uploadBatches = useMemo(() => groupFlashEntries(entries, uploaders), [entries, uploaders]);
   const allReadyCount = entries.filter((f) => isReady(f) && !isAncestorSelected(f.path)).length;
   const allChecked =
     allReadyCount > 0 &&
@@ -674,27 +736,6 @@ export function FlashTransferViewer({
           <span className="weq-ft-title" title={crumbs[0]?.name}>
             {crumbs[0]?.name || 'QQ闪传'}
           </span>
-          {uploaders.length > 0 ? (
-            <div className="weq-ft-uploaders" aria-label="上传人">
-              {uploaders.map((uploader) => {
-                const avatar = cachedAvatarUrl(uploader.avatarUrl);
-                return (
-                  <span
-                    key={uploader.id}
-                    className="weq-ft-uploader"
-                    title={uploader.nickname}
-                    aria-label={uploader.nickname}
-                  >
-                    {avatar ? (
-                      <img src={avatar} alt="" draggable={false} />
-                    ) : (
-                      uploader.nickname.slice(0, 1)
-                    )}
-                  </span>
-                );
-              })}
-            </div>
-          ) : null}
           <div className="weq-ft-actions">
             <button
               type="button"
@@ -956,74 +997,110 @@ export function FlashTransferViewer({
             </div>
           ) : (
             <div className="weq-ft-grid">
-              {entries.map((file) => {
-                const ready = isReady(file);
-                const key = selectKey(file);
-                const checked = selected.has(key) || isAncestorSelected(file.path);
-                const icon = file.isDir
-                  ? 'folder.png'
-                  : file.name && ZIP_RE.test(file.name)
-                    ? 'rar.png'
-                    : fileExtIcon(file.name);
+              {uploadBatches.map((batch) => {
+                const uploaderName = batch.uploader?.nickname || batch.uploaderId;
+                const uploaderAvatar = cachedAvatarUrl(batch.uploader?.avatarUrl);
                 return (
-                  <div
-                    key={key}
-                    data-flash-file-id={file.fileId}
-                    role="button"
-                    {...multi.itemProps(key, !ready && !file.isDir)}
-                    className={`weq-ft-card${!ready && !file.isDir ? ' weq-ft-card-muted' : ''}${checked ? ' weq-ft-card-checked' : ''}`}
-                    onClick={() => handleRowClick(file)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' && e.target === e.currentTarget) {
-                        e.preventDefault();
-                        handleRowClick(file);
-                      }
-                    }}
-                  >
-                    <img
-                      className="weq-ft-card-icon"
-                      src={fileIconUrl(icon)}
-                      alt=""
-                      draggable={false}
-                    />
-                    <div className="weq-ft-card-main">
-                      <span className="weq-ft-card-name" title={file.name}>
-                        {file.name}
-                      </span>
-                      <span className="weq-ft-card-meta">
-                        {file.isDir ? (
-                          '文件夹'
-                        ) : (
-                          <span className="weq-number weq-number-inherit">
-                            {formatSize(file.fileSize)}
+                  <section className="weq-ft-batch-group" key={batch.key}>
+                    {batch.showHeader ? (
+                      <div className="weq-ft-batch-head">
+                        {batch.timestamp > 0 ? (
+                          <span className="weq-ft-batch-time">
+                            {formatUploadTime(batch.timestamp)}
                           </span>
-                        )}
-                        {!ready && !file.isDir ? ' · 等待上传' : ''}
-                      </span>
-                    </div>
-                    <FlashFileProgress file={file} />
-                    <label
-                      className={`weq-ft-check${!ready ? ' weq-ft-check-disabled' : ''}`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        if (!(e.target instanceof HTMLInputElement)) e.preventDefault();
-                        toggleSelect(file);
-                      }}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        disabled={starting || !ready || isAncestorSelected(file.path)}
-                        aria-label={`选择 ${file.name}`}
-                        readOnly
-                      />
-                    </label>
-                    {file.isDir || (ZIP_RE.test(file.name) && !current.zipFileId && ready) ? (
-                      <ChevronRight size={15} className="weq-ft-card-arrow" aria-hidden />
-                    ) : (
-                      <span className="weq-ft-card-arrow" />
-                    )}
-                  </div>
+                        ) : null}
+                        {batch.timestamp > 0 && uploaderName ? (
+                          <span className="weq-ft-batch-sep" aria-hidden>
+                            ·
+                          </span>
+                        ) : null}
+                        {uploaderName ? (
+                          <span className="weq-ft-batch-uploader" title={uploaderName}>
+                            <span className="weq-ft-batch-avatar" title={uploaderName} aria-hidden>
+                              {uploaderAvatar ? (
+                                <img src={uploaderAvatar} alt="" draggable={false} />
+                              ) : (
+                                uploaderName.slice(0, 1)
+                              )}
+                            </span>
+                            <span className="weq-ft-batch-uploader-name" title={uploaderName}>
+                              {uploaderName} 添加
+                            </span>
+                          </span>
+                        ) : null}
+                      </div>
+                    ) : null}
+                    {batch.files.map((file) => {
+                      const ready = isReady(file);
+                      const key = selectKey(file);
+                      const checked = selected.has(key) || isAncestorSelected(file.path);
+                      const icon = file.isDir
+                        ? 'folder.png'
+                        : file.name && ZIP_RE.test(file.name)
+                          ? 'rar.png'
+                          : fileExtIcon(file.name);
+                      return (
+                        <div
+                          key={key}
+                          data-flash-file-id={file.fileId}
+                          role="button"
+                          {...multi.itemProps(key, !ready && !file.isDir)}
+                          className={`weq-ft-card${!ready && !file.isDir ? ' weq-ft-card-muted' : ''}${checked ? ' weq-ft-card-checked' : ''}`}
+                          onClick={() => handleRowClick(file)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' && e.target === e.currentTarget) {
+                              e.preventDefault();
+                              handleRowClick(file);
+                            }
+                          }}
+                        >
+                          <img
+                            className="weq-ft-card-icon"
+                            src={fileIconUrl(icon)}
+                            alt=""
+                            draggable={false}
+                          />
+                          <div className="weq-ft-card-main">
+                            <span className="weq-ft-card-name" title={file.name}>
+                              {file.name}
+                            </span>
+                            <span className="weq-ft-card-meta">
+                              {file.isDir ? (
+                                '文件夹'
+                              ) : (
+                                <span className="weq-number weq-number-inherit">
+                                  {formatSize(file.fileSize)}
+                                </span>
+                              )}
+                              {!ready && !file.isDir ? ' · 等待上传' : ''}
+                            </span>
+                          </div>
+                          <FlashFileProgress file={file} />
+                          <label
+                            className={`weq-ft-check${!ready ? ' weq-ft-check-disabled' : ''}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (!(e.target instanceof HTMLInputElement)) e.preventDefault();
+                              toggleSelect(file);
+                            }}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              disabled={starting || !ready || isAncestorSelected(file.path)}
+                              aria-label={`选择 ${file.name}`}
+                              readOnly
+                            />
+                          </label>
+                          {file.isDir || (ZIP_RE.test(file.name) && !current.zipFileId && ready) ? (
+                            <ChevronRight size={15} className="weq-ft-card-arrow" aria-hidden />
+                          ) : (
+                            <span className="weq-ft-card-arrow" />
+                          )}
+                        </div>
+                      );
+                    })}
+                  </section>
                 );
               })}
             </div>

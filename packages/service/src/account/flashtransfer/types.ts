@@ -20,6 +20,12 @@ export interface FlashListFile {
   physicalId: string;
   /** 压缩包内条目的 cli_fileid（普通条目为空）。 */
   cliFileId: string;
+  /** 上传者 id（配合列表响应 uploaders 取昵称和头像）。 */
+  uploaderId: string;
+  /** 本文件中上传批次 id；同一次添加的文件共享批次、时间与上传者。 */
+  uploadBatchId: string;
+  /** 上传时间（毫秒 Unix 时间戳），未知为 0。 */
+  createTimestamp: number;
   /** physical.status：2=上传完成可下载，4=已删除的历史残留条目。 */
   status: number;
   fileSha1?: string;
