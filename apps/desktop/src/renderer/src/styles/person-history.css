@@ -438,7 +438,7 @@ html[data-theme='dark'] .weq-person-history-toolbar > .weq-segmented > button[ar
 .weq-history-compact-date {
   flex: none;
   min-height: 30px;
-  width: 104px;
+  width: 124px;
   text-align: end;
   padding: 0 6px;
   border: 0;
@@ -448,6 +448,7 @@ html[data-theme='dark'] .weq-person-history-toolbar > .weq-segmented > button[ar
   font: inherit;
   font-size: 11px;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
   border-radius: 5px;
 }
 .weq-history-compact-date:is(:hover, :focus-visible) {
@@ -720,6 +721,7 @@ html[data-theme='dark'] .weq-person-history-toolbar > .weq-segmented > button[ar
 @container (max-width: 307px) {
   .weq-history-compact-date {
     width: 70px;
+    white-space: normal;
   }
   .weq-history-stat {
     gap: 4px;

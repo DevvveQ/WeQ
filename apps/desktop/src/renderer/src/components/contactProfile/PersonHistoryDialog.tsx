@@ -676,13 +676,9 @@ function DeviceDates({ row, jump }: DateProps) {
   const from = formatDate(row.first.time * 1000);
   const to = formatDate(row.last.time * 1000);
   const year = formatDate(Date.now()).slice(0, 4);
-  const short = (date: string) => date.slice(date.startsWith(year) ? 5 : 2).replaceAll('-', '/');
-  const range =
-    from === to
-      ? short(from)
-      : short(from) +
-        '–' +
-        (from.slice(0, 4) === to.slice(0, 4) ? to.slice(5).replace('-', '/') : short(to));
+  const omitYear = from.slice(0, 4) === year && to.slice(0, 4) === year;
+  const short = (date: string) => date.slice(omitYear ? 5 : 2).replaceAll('-', '/');
+  const range = from === to ? short(from) : `${short(from)}–${short(to)}`;
   const first = formatDateTime(row.first.time * 1000, 'second');
   const last = formatDateTime(row.last.time * 1000, 'second');
   const timeLabel = row.count === 1 ? `出现于 ${first}` : `首次 ${first}，末次 ${last}`;

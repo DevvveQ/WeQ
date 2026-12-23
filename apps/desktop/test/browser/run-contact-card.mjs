@@ -489,6 +489,22 @@ try {
     assert.equal(await latest.count(), 0);
     const date = tree.getByRole('button', { name: /^小米手机 1，首次/ });
     assert.equal(await date.getAttribute('aria-expanded'), 'false');
+    assert.equal(await date.textContent(), '24/09/02');
+    const platformDate = tree.getByRole('button', { name: /^Android，首次/ });
+    assert.equal(await platformDate.textContent(), '24/06/30–24/09/02');
+    const platformDateMetrics = await platformDate.evaluate((el) => ({
+      scrollWidth: el.scrollWidth,
+      clientWidth: el.clientWidth,
+      height: el.getBoundingClientRect().height,
+    }));
+    assert.ok(
+      platformDateMetrics.scrollWidth <= platformDateMetrics.clientWidth,
+      `compact date overflow: ${JSON.stringify(platformDateMetrics)}`,
+    );
+    assert.ok(
+      platformDateMetrics.height <= 36,
+      `compact date wrapped unexpectedly: ${JSON.stringify(platformDateMetrics)}`,
+    );
     const tooltip = page.locator('#weq-hover-tooltip');
     await date.hover();
     await tooltip.waitFor({ timeout: 5000 });
