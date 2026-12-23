@@ -29,6 +29,18 @@ async function optionalFile(path: string): Promise<string | null> {
   }
 }
 
+function parseWindowsTaskPaths(stdout: string): Set<string> {
+  const paths = new Set<string>();
+  for (const rawLine of stdout.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const match = /^"((?:""|[^"])+)"(?:,|$)/.exec(line);
+    if (!match?.[1]) throw new Error('无法核实旧计划任务是否存在');
+    paths.add(match[1].replace(/""/g, '"').toLowerCase());
+  }
+  return paths;
+}
+
 /** 只退役 WeQ 的固定旧入口，不执行旧二进制、不删除旧数据、不修改系统全局 linger。 */
 export async function retireLegacyDaemon(options: {
   platform: NodeJS.Platform;
@@ -39,6 +51,7 @@ export async function retireLegacyDaemon(options: {
 }): Promise<void> {
   const { platform, home, env, uid = process.getuid?.() } = options;
   const run = options.run ?? runCommand;
+  let listedWindowsTasks: Promise<Set<string>> | null = null;
   if (platform === process.platform && (platform === 'darwin' || platform === 'linux')) {
     const parent = await run('/bin/ps', ['-p', String(process.ppid), '-o', 'comm=']).catch(() => ({
       stdout: '',
@@ -115,35 +128,11 @@ export async function retireLegacyDaemon(options: {
       const task = await run(command, ['/Query', '/TN', label, '/XML']).catch(
         async (error: unknown) => {
           if ((error as { code?: unknown }).code === 1) {
-            const powershell = win32.join(
-              env.SystemRoot ?? 'C:\\Windows',
-              'System32',
-              'WindowsPowerShell',
-              'v1.0',
-              'powershell.exe',
+            listedWindowsTasks ??= run(command, ['/Query', '/FO', 'CSV', '/NH']).then(
+              ({ stdout }) => parseWindowsTaskPaths(stdout),
             );
-            const { stdout } = await run(powershell, [
-              '-NoProfile',
-              '-NonInteractive',
-              '-Command',
-              "$ErrorActionPreference='Stop'; ConvertTo-Json -InputObject @(Get-ScheduledTask -ErrorAction Stop | Select-Object TaskName,TaskPath) -Compress",
-            ]);
-            const tasks: unknown = JSON.parse(stdout);
-            if (
-              !Array.isArray(tasks) ||
-              !tasks.every(
-                (entry: unknown) =>
-                  entry &&
-                  typeof entry === 'object' &&
-                  'TaskName' in entry &&
-                  typeof entry.TaskName === 'string' &&
-                  'TaskPath' in entry &&
-                  typeof entry.TaskPath === 'string',
-              )
-            )
-              throw new Error('无法核实旧计划任务是否存在');
-            if (!tasks.some((entry) => entry.TaskName === label && entry.TaskPath === '\\'))
-              return null;
+            const tasks = await listedWindowsTasks;
+            if (!tasks.has(`\\${label.toLowerCase()}`)) return null;
           }
           throw error;
         },
