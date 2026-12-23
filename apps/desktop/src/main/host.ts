@@ -98,7 +98,7 @@ export function dialogLocations(): DialogLocations {
 function defaultSaveDirectory(selected?: string): string {
   if (selected) return selected;
   return (
-    getAppContext().bootstrap?.userConfig.getSettings().defaultExportDir || app.getPath('desktop')
+    getAppContext().bootstrap?.userConfig.getSettings().defaultExportDir || app.getPath('downloads')
   );
 }
 
