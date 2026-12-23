@@ -740,7 +740,8 @@ html[data-theme='dark'] .weq-person-history-toolbar > .weq-segmented > button[ar
 .weq-history-stat.is-device:focus-visible {
   outline: none;
 }
-.weq-history-stat.is-device:focus-visible::after {
+:where(:root:not([data-weq-input-modality='pointer']))
+  .weq-history-stat.is-device:focus-visible::after {
   outline: 2px solid var(--weq-accent-effective);
   outline-offset: -2px;
 }
