@@ -44,9 +44,25 @@ const fixture = vi.hoisted(() => ({
 }));
 vi.mock('../src/renderer/src/lib/taskDownload', () => ({ downloadTaskFile: fixture.cached }));
 vi.mock('../src/renderer/src/lib/remoteDirect', () => ({ tryRemoteDirect: fixture.direct }));
-vi.mock('../src/renderer/src/components/Dialog', () => ({
-  Modal: ({ children }: { children: ReactNode }) => children,
-}));
+vi.mock('../src/renderer/src/components/Dialog', async () => {
+  const { createElement } = await import('react');
+  return {
+    Modal: ({
+      children,
+      presentation,
+      title,
+    }: {
+      children: ReactNode;
+      presentation?: string;
+      title?: string;
+    }) =>
+      createElement(
+        'div',
+        { 'data-modal-title': title, 'data-modal-presentation': presentation },
+        children,
+      ),
+  };
+});
 vi.mock('../src/renderer/src/components/Toast', () => ({
   useToastApi: () => ({ push: fixture.toast }),
   useToast: () => fixture.toast,
@@ -387,6 +403,12 @@ it('变更记录按钮紧邻分享按钮，打开后显示操作者头像与时�
 
     await act(async () => historyButton!.click());
     expect(fixture.changeRecords).toHaveBeenCalledWith({ filesetId: 'fixture' });
+    const viewerModal = host.querySelector('[data-modal-title="闪传文件"]');
+    const historyModal = host.querySelector('[data-modal-title="变更记录"]');
+    expect(viewerModal).not.toBeNull();
+    expect(historyModal?.getAttribute('data-modal-presentation')).toBe('floating');
+    expect(viewerModal!.contains(historyModal!)).toBe(false);
+    expect(host.querySelector('.weq-ft')!.contains(historyModal!)).toBe(false);
     const items = host.querySelectorAll('.weq-ft-change-item');
     expect(items).toHaveLength(2);
     expect(items[0].textContent).toContain('添加文件：1 项 · 共 4.01 MB');
@@ -397,6 +419,12 @@ it('变更记录按钮紧邻分享按钮，打开后显示操作者头像与时�
     expect(items[1].textContent).toContain('eSTKim');
     expect(items[1].querySelector('.weq-ft-change-avatar')?.textContent).toBe('e');
     expect(historyButton!.getAttribute('aria-expanded')).toBe('true');
+
+    await act(async () =>
+      historyModal!.querySelector<HTMLButtonElement>('[aria-label="关闭变更记录"]')!.click(),
+    );
+    expect(host.querySelector('[data-modal-title="变更记录"]')).toBeNull();
+    expect(historyButton!.getAttribute('aria-expanded')).toBe('false');
   } finally {
     act(() => root.unmount());
   }
