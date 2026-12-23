@@ -127,6 +127,10 @@ function parsePositiveInt64(value: string | null | undefined): bigint | null {
   }
 }
 
+export function canQueryDeviceSource(seq: string | undefined): seq is string {
+  return parsePositiveInt64(seq) !== null;
+}
+
 function parseOptionalRandomInt64(value: string | null | undefined): bigint | null {
   if (!value) return null;
   const text = value.trim();
@@ -647,7 +651,7 @@ export class MessageDeviceSourceStore {
       : null;
   }
 
-  /** 按捕获时间索引 O(log N) 读取最早/最新及目标时刻前后的捕获边界，供详情页解释漏捕原因。 */
+  /** 当前账号跨会话的来源记录边界。时间可沿用消息时间，不能用于推断在线状态。 */
   getCaptureCoverage(targetTimeMs?: number | null): DeviceCaptureCoverage {
     if (!this.hasStore()) {
       return { hasRecords: false, earliestAt: null, latestAt: null, prevAt: null, nextAt: null };

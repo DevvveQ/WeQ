@@ -15,8 +15,6 @@ async function dressFingerprint(source, { run, env }) {
       '--others',
       '--exclude-standard',
       '--',
-      'Cargo.toml',
-      'Cargo.lock',
       'dress-packer',
       'build_support',
       '.cargo',
@@ -31,7 +29,7 @@ async function dressFingerprint(source, { run, env }) {
       ...kinds.map((kind) => `resources/dress/${kind}_resources`),
     ]),
   ].sort();
-  const hash = createHash('sha256').update('weq-dev-dress-v1\0');
+  const hash = createHash('sha256').update('weq-dev-dress-v2\0');
   for (const path of files) {
     hash.update(`${path}\0`);
     try {
@@ -84,8 +82,10 @@ export async function prepareDress(source, target, commit, jobs, { run, env, log
         'run',
         '--locked',
         '--release',
-        '-p',
-        'nt-helper-dress-pack',
+        '--manifest-path',
+        join(source, 'dress-packer/Cargo.toml'),
+        '--target-dir',
+        target,
         '-j',
         String(jobs),
         '--',

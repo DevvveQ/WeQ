@@ -255,17 +255,19 @@ import { proxyNoticeIdentity } from '../../../shared/message_notifications';
 import { withMessageBubbles } from '../message_bubbles';
 import { finalizeMessageWires } from '../message_wire_enrichment';
 import { canAttachDeviceSource } from '../message_device_sources';
-import { getClientBuildOverrideStore, toDeviceSourceWire } from '../../message_device_sources';
+import {
+  getClientBuildOverrideStore,
+  toDeviceSourceWire,
+  canQueryDeviceSource,
+  type DeviceCaptureCoverage,
+} from '../../message_device_sources';
 import { contactDevices } from '../../contact_devices';
 import { getQqClientBuildCatalogCached } from '../../qq_client_builds';
 import {
-  ANY_CLIENT_POSSIBLE,
   analyzeOfflineClientCluster,
-  normalizePositiveInt,
-  type OfflineClientClusterDiagnostic,
-  type OfflineClientClusterHint,
+  type OfflineClientClusterAnalysis,
+  type MessageDeviceSourceRecord,
 } from '../../../shared/message_device_source';
-import { resolveQqClientBuild } from '@weq/codec/qq-client-builds';
 import { dressupRouter } from './dressup';
 import { redpackRouter } from './redpack';
 import { giftMallRouter } from './gift_mall';
@@ -6490,7 +6492,7 @@ export const accountRouter = router({
       );
     }),
 
-  /** 消息详情「设备来源」页签：合并实时来源索引、共享手动标注、构建目录匹配与本地 40801 端簇参考。 */
+  /** 消息详情「设备来源」页签：独立读取来源索引与本地特征，构建目录和标注复用 deviceBuildDirectory。 */
   deviceSourceDetails: procedure
     .input(
       exportAccountBindingInput.required().extend({
@@ -6505,19 +6507,18 @@ export const accountRouter = router({
         input.expectedAccountUin,
         input.expectedAccountConfigId,
       );
-      const appDataRoot = requirePlatform().appDataRoot();
-      const catalog = getQqClientBuildCatalogCached(appDataRoot, true);
-      const live =
-        input.msgSeq && input.msgSeq !== '0'
-          ? services.deviceSources.getForMessage(input.kind, input.conv, input.msgSeq)
-          : null;
-      const overrides = getClientBuildOverrideStore(appDataRoot).listOverrides();
-      const subAppId = normalizePositiveInt(live?.fromInstId);
-      const override = subAppId ? (overrides[String(subAppId)] ?? null) : null;
-      const autoMatch = subAppId ? resolveQqClientBuild(subAppId, catalog) : null;
-      let offlineCluster: OfflineClientClusterHint | null = null;
-      let offlineDiagnostic: OfflineClientClusterDiagnostic | null = null;
-      let offlineReadError = false;
+      let live: MessageDeviceSourceRecord | null = null;
+      let sourceStatus: 'unavailable' | 'found' | 'missing' | 'error' = 'unavailable';
+      if (canQueryDeviceSource(input.msgSeq)) {
+        try {
+          live = services.deviceSources.getForMessage(input.kind, input.conv, input.msgSeq);
+          sourceStatus = live ? 'found' : 'missing';
+        } catch {
+          sourceStatus = 'error';
+        }
+      }
+      let offline: OfflineClientClusterAnalysis | null = null;
+      let localStatus: 'unavailable' | 'found' | 'missing' | 'error' = 'unavailable';
       let msgTimeMs: number | null = null;
       if (input.msgId && input.msgId !== '0' && /^-?\d{1,20}$/.test(input.msgId)) {
         try {
@@ -6543,47 +6544,24 @@ export const accountRouter = router({
             ) {
               msgTimeMs = sendTimeSec * 1000;
             }
-            const analyzed = analyzeOfflineClientCluster(details.table, details.columns);
-            offlineCluster = analyzed.hint;
-            offlineDiagnostic = analyzed.diagnostic;
+            offline = analyzeOfflineClientCluster(details.table, details.columns);
+            localStatus = 'found';
           } else {
-            offlineDiagnostic = {
-              reason: '本地消息库未找到该条记录，无法读取 40801 装扮扩展字段。',
-              possibleClients: ANY_CLIENT_POSSIBLE,
-            };
+            localStatus = 'missing';
           }
         } catch {
-          // 离线端簇仅作参考，读取失败不影响实时来源展示。
-          offlineReadError = true;
+          localStatus = 'error';
         }
-      } else {
-        offlineDiagnostic = {
-          reason: '缺少有效的本地消息 ID（msgId），未读取本地 40801 特征字段。',
-          possibleClients: ANY_CLIENT_POSSIBLE,
-        };
       }
-      let liveCapture = null;
-      if (!live) {
+      let coverage: DeviceCaptureCoverage | null = null;
+      if (sourceStatus === 'missing' && msgTimeMs) {
         try {
-          liveCapture = {
-            enabled: Boolean(services.qqClientSync?.status().live.enabled),
-            coverage: services.deviceSources.getCaptureCoverage(msgTimeMs),
-          };
+          coverage = services.deviceSources.getCaptureCoverage(msgTimeMs);
         } catch {
-          // 漏捕覆盖率仅作排障提示，异常时不阻断详情页展示。
+          // 辅助时间范围不可用时仍返回本条消息的查询结果。
         }
       }
-      return {
-        live,
-        override,
-        autoMatch,
-        offlineCluster,
-        offlineDiagnostic,
-        offlineReadError,
-        liveCapture,
-        msgTimeMs,
-        catalogUpdatedAt: catalog.updatedAt,
-      };
+      return { live, sourceStatus, localStatus, offline, coverage };
     }),
 
   setDeviceBuildOverride: procedure

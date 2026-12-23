@@ -81,13 +81,18 @@ export function fadeRemovedSurface(
       easing: 'ease-in',
       fill: 'both',
     });
+    let fallbackTimer: number | undefined;
     const remove = () => {
+      if (fallbackTimer !== undefined) view.clearTimeout(fallbackTimer);
+      fallbackTimer = undefined;
       snapshot.remove();
       reduced.removeEventListener('change', stopIfReduced);
     };
     const stopIfReduced = () => {
       if (reduced.matches) exit.cancel();
     };
+    // 兜底移除快照，避免部分手机 WebView 未结算 finished 回调导致浮层残影滞留。
+    fallbackTimer = view.setTimeout(remove, surfaceMotionTiming.exit + 200);
     reduced.addEventListener('change', stopIfReduced);
     void exit.finished.then(remove, remove);
   });
