@@ -35,14 +35,14 @@ export function browseRow<T>(
 
 export function browseConditions(
   clause: string,
-  value: SqlValue,
+  value: SqlValue | SqlValue[],
   filter: BrowseFilter,
   cursor?: BrowseCursor,
   direction: BrowseDirection = 'older',
   time = BROWSE_TIME,
 ) {
   const where = [clause];
-  const params: SqlValue[] = [value];
+  const params: SqlValue[] = Array.isArray(value) ? [...value] : [value];
   if (filter.messageIds !== undefined) {
     where.push('"40001" IN (SELECT CAST(value AS INTEGER) FROM json_each(?))');
     params.push(JSON.stringify(filter.messageIds));
@@ -88,12 +88,13 @@ export function queryBrowsePage(
   qq: QqDb,
   table: string,
   columns: readonly string[],
-  partition: { clause: string; value: SqlValue },
+  partition: { from?: string; clause: string; value: SqlValue | SqlValue[] },
   filter: BrowseFilter,
   cursor: BrowseCursor | undefined,
   limit: number,
   direction: BrowseDirection,
 ) {
+  const from = partition.from ?? table;
   const order = direction === 'older' ? 'DESC' : 'ASC';
   const orderPage = `ORDER BY send_time ${order},id ${order} LIMIT ?`;
   const conditions = (time: string) =>
@@ -101,7 +102,7 @@ export function queryBrowsePage(
   const dated = conditions('"40050"');
   const params = [...dated.params, BigInt(limit)];
   // 用原列定位游标并按时间索引取一页。日期筛选会自然排除 NULL。
-  let page = `SELECT rowid AS id,"40050" AS send_time FROM ${table}
+  let page = `SELECT rowid AS id,"40050" AS send_time FROM ${from}
               WHERE ${dated.clause} AND "40050" IS NOT NULL ${orderPage}`;
   if (filter.start === undefined && filter.end === undefined) {
     // NULL 与 0 按行号混排。只扣除严格排在 0 前的行，满页时跳过空时间扫描。
@@ -111,7 +112,7 @@ export function queryBrowsePage(
             SELECT id,send_time FROM dated
             UNION ALL
             SELECT id,0 FROM (
-              SELECT rowid AS id FROM ${table}
+              SELECT rowid AS id FROM ${from}
               WHERE ${undated.clause} AND "40050" IS NULL
               ORDER BY rowid ${order}
               LIMIT ? - (SELECT COUNT(*) FROM dated WHERE send_time${beforeZero}0)

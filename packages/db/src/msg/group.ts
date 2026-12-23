@@ -81,6 +81,7 @@ import { nativeHistoryRange, newestHistoryPage, type HistoryCursor } from './his
 import { groupDirectoryTimes, recentGroupDirectoryTimes } from './directory_times';
 import { listDeletedRefs } from './deleted_refs';
 import { readMessageSourceRows } from './export_source';
+import { GroupTimeIndex } from './group_time_index';
 import { GroupSenderNameIndex } from './group_sender_name_index';
 import { profileSenderNamePeriods } from './profile_sender_name_periods';
 import { GroupSenderPeriodIndex } from './group_sender_period_index';
@@ -165,6 +166,8 @@ export function isSenderUid(uid: string | null | undefined): boolean {
 }
 
 export interface GroupMsgDbOptions {
+  /** 仅在读取完整的静态备份时复用群内时间摘要。 */
+  staticTimeIndex?: () => boolean;
   senderNameIndexPath?: string | (() => string);
   /** Absolute path to nt_msg.db. */
   dbPath: string;
@@ -188,12 +191,14 @@ export class GroupMsgDb {
   }
 
   private readonly qq: QqDb;
+  private readonly timeIndex: GroupTimeIndex;
   private readonly senderNameIndexPath?: () => string;
   private senderNameIndex?: GroupSenderNameIndex;
   private senderPeriodIndex?: GroupSenderPeriodIndex;
 
   constructor(nt: NtHelperBinding, opts: GroupMsgDbOptions) {
     this.qq = new QqDb(nt, { dbPath: opts.dbPath, key: opts.key, algo: opts.algo });
+    this.timeIndex = new GroupTimeIndex(this.qq, opts.staticTimeIndex);
     const path = opts.senderNameIndexPath;
     this.senderNameIndexPath = typeof path === 'function' ? path : path ? () => path : undefined;
   }
@@ -321,13 +326,8 @@ export class GroupMsgDb {
 
   async calendar(targetGroupCode: string, bounds?: Required<MessageBounds>) {
     const exclude = await this.syncPlaceholderExcludeSql();
-    return queryMessageDays(
-      this.qq,
-      'group_msg_table',
-      '"40027"=?',
-      targetGroupCode,
-      bounds,
-      exclude || undefined,
+    return this.timeIndex.read(targetGroupCode, bounds ?? {}, ({ from, clause, value }) =>
+      queryMessageDays(this.qq, from, clause, value, bounds, exclude || undefined),
     );
   }
 
@@ -349,15 +349,21 @@ export class GroupMsgDb {
     limit = 500,
     direction: BrowseDirection = 'older',
   ) {
-    const rows = await queryBrowsePage(
-      this.qq,
-      'group_msg_table',
-      SELECT_COLUMN_NAMES,
-      { clause: '"40027"=?', value: conv },
+    const rows = await this.timeIndex.read(
+      conv,
       filter,
-      cursor,
-      limit,
-      direction,
+      (partition) =>
+        queryBrowsePage(
+          this.qq,
+          'group_msg_table',
+          SELECT_COLUMN_NAMES,
+          partition,
+          filter,
+          cursor,
+          limit,
+          direction,
+        ),
+      { cursor, limit, direction },
     );
     const timeIndex = SELECT_COLUMN_NAMES.indexOf('40050');
     const bodyIndex = SELECT_COLUMN_NAMES.indexOf('40800');
@@ -366,14 +372,8 @@ export class GroupMsgDb {
 
   async boundary(targetGroupCode: string, newest: boolean, bounds?: MessageBounds) {
     const exclude = await this.syncPlaceholderExcludeSql();
-    return queryMessageBoundary(
-      this.qq,
-      'group_msg_table',
-      '"40027"=?',
-      targetGroupCode,
-      newest,
-      bounds,
-      exclude || undefined,
+    return this.timeIndex.read(targetGroupCode, bounds ?? {}, ({ from, clause, value }) =>
+      queryMessageBoundary(this.qq, from, clause, value, newest, bounds, exclude || undefined),
     );
   }
 
@@ -1595,11 +1595,13 @@ export class GroupMsgDb {
     cursor?: BrowseCursor,
     limit = 2000,
   ) {
-    const query = browseConditions('"40027"=?', conv, filter, cursor, 'newer');
-    const rows = await this.qq.query(
-      `SELECT rowid,"40020",COALESCE("40050",0) FROM group_msg_table WHERE ${query.clause} AND ${SENDER_UID_SQL} ORDER BY COALESCE("40050",0) ASC,rowid ASC LIMIT ?`,
-      [...query.params, BigInt(limit)],
-    );
+    const rows = await this.timeIndex.read(conv, filter, ({ from, clause, value }) => {
+      const query = browseConditions(clause, value, filter, cursor, 'newer');
+      return this.qq.query(
+        `SELECT rowid,"40020",COALESCE("40050",0) FROM ${from} WHERE ${query.clause} AND ${SENDER_UID_SQL} ORDER BY COALESCE("40050",0) ASC,rowid ASC LIMIT ?`,
+        [...query.params, BigInt(limit)],
+      );
+    });
     return rows.map((row) => ({
       rowId: String(row[0]),
       uid: String(row[1] ?? ''),
@@ -1615,11 +1617,18 @@ export class GroupMsgDb {
     cursor?: BrowseCursor,
     limit = 500,
   ) {
-    const query = browseConditions('"40027"=?', conv, filter, cursor, 'newer');
-    const rows = await this.qq.query(
-      `SELECT rowid,"40001","40003","40020","40033",COALESCE("40050",0) FROM group_msg_table
+    const rows = await this.timeIndex.read(
+      conv,
+      filter,
+      ({ from, clause, value }) => {
+        const query = browseConditions(clause, value, filter, cursor, 'newer');
+        return this.qq.query(
+          `SELECT rowid,"40001","40003","40020","40033",COALESCE("40050",0) FROM ${from}
        WHERE ${query.clause} ORDER BY COALESCE("40050",0) ASC,rowid ASC LIMIT ?`,
-      [...query.params, BigInt(limit)],
+          [...query.params, BigInt(limit)],
+        );
+      },
+      { cursor, limit, direction: 'newer' },
     );
     return rows.map((row) => ({
       rowId: String(row[0]),
@@ -1805,6 +1814,7 @@ export class GroupMsgDb {
 
   /** Drop the cached native connection. Call on account switch / shutdown. */
   close(): void {
+    this.timeIndex.close();
     this.senderNameIndex?.close();
     this.senderPeriodIndex?.close();
     this.qq.close();
