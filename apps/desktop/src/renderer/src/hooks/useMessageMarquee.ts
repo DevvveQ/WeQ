@@ -15,6 +15,12 @@ type MarqueePointerEvent = Pick<
   'pointerId' | 'clientX' | 'clientY' | 'preventDefault'
 >;
 
+// 消息内打开的浮窗通过 Portal 挂在列表外，React 捕获事件仍会经过列表。
+// 框选只能接管列表自身的指针，否则 setPointerCapture 会把浮窗的点击转给列表。
+function isListEvent(event: MouseEvent<HTMLDivElement>) {
+  return event.currentTarget.contains(event.target as Node);
+}
+
 export function marqueeMessageIds(
   rows: readonly { id: string; top: number; bottom: number }[],
   start: number,
@@ -286,7 +292,8 @@ export function useMessageMarquee({
           gesture.current ||
           event.button !== 0 ||
           event.pointerType === 'touch' ||
-          !(event.target instanceof Element)
+          !(event.target instanceof Element) ||
+          !isListEvent(event)
         )
           return;
         suppressClick.current = false;
@@ -350,13 +357,13 @@ export function useMessageMarquee({
         element.setPointerCapture?.(event.pointerId);
       },
       onContextMenuCapture: (event: MouseEvent<HTMLDivElement>) => {
-        if (enabled && event.ctrlKey) {
+        if (enabled && event.ctrlKey && isListEvent(event)) {
           event.preventDefault();
           event.stopPropagation();
         }
       },
       onClickCapture: (event: MouseEvent<HTMLDivElement>) => {
-        if (!suppressClick.current) return;
+        if (!suppressClick.current || !isListEvent(event)) return;
         suppressClick.current = false;
         event.preventDefault();
         event.stopPropagation();
