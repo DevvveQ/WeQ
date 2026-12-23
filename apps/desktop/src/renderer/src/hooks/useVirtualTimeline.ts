@@ -32,7 +32,7 @@ import {
 } from '../lib/conversationReadingPosition';
 import { IS_ELECTRON } from '../lib/target.shared';
 import { scheduleBackgroundLoad } from '../lib/backgroundLoad';
-import { timelineViewportRange } from '../lib/timelinePreload';
+import { retainTimelineBuffer, timelineViewportRange } from '../lib/timelinePreload';
 import { advanceTimelinePrewarm, TIMELINE_PREWARM_BUDGET } from '../lib/timelinePrewarm';
 import '../styles/virtual-timeline.css';
 import { useMobileWebLayout } from './useMobileWebViewport';
@@ -113,7 +113,10 @@ export function useVirtualTimeline({
     velocity: 0,
     at: 0,
   });
-  if (motion.current.scope !== scope) motion.current = { scope, direction: 0, velocity: 0, at: 0 };
+  if (motion.current.scope !== scope) {
+    motion.current = { scope, direction: 0, velocity: 0, at: 0 };
+    mountedIndexes.current = new Set();
+  }
   const [scrollRange] = useState(createScrollRangeStore);
   useSyncExternalStore(scrollRange.subscribe, scrollRange.getSnapshot);
   const observeTimelineOffset: typeof observeElementOffset = useCallback((instance, callback) => {
@@ -240,22 +243,18 @@ export function useVirtualTimeline({
         extend(near[0]! - 1, -1);
         extend(near[near.length - 1]! + 1, 1);
       }
-      // 快速折返时复用刚离开视口的行，只保留紧邻缓冲区且仍在预算内的已挂载内容。
       const instance = instanceRef.current;
-      if (canPrewarm && instance?.isScrolling && warmBytesAt && near.length) {
-        const step = instance.scrollDirection === 'forward' ? -1 : 1;
-        const boundary = step < 0 ? near[0]! : near[near.length - 1]!;
+      if (canPrewarm && instance && warmBytesAt && near.length) {
         let remaining = warmBudgetBytes;
         for (const position of warmPositions) remaining -= warmBytesAt(position);
-        for (let distance = 1; distance <= 32 && remaining > 0; distance++) {
-          const position = boundary + step * distance;
-          if (rendered.has(position)) continue;
-          if (!mountedIndexes.current.has(position) || !instance.elementsCache.has(keys[position]!))
-            break;
-          remaining -= warmBytesAt(position);
-          if (remaining < 0) break;
-          rendered.add(position);
-        }
+        retainTimelineBuffer(
+          rendered,
+          near,
+          remaining,
+          (position) =>
+            mountedIndexes.current.has(position) && instance.elementsCache.has(keys[position]!),
+          warmBytesAt,
+        );
       }
       const anchorId = thresholdAnchor.current?.anchorId;
       const anchorIndex = anchorId ? index.get(anchorId) : undefined;
@@ -409,7 +408,7 @@ export function useVirtualTimeline({
   );
   useLayoutEffect(() => {
     mountedIndexes.current = new Set(virtualItems?.map(({ index }) => index));
-  }, [virtualItems]);
+  }, [scope, virtualItems]);
   const headKey = keys[0];
   const previousHead = useRef({ scope, key: headKey });
   const resizedAnchorIndex = useRef(-1);

@@ -1,5 +1,8 @@
 import { expect, it } from 'vitest';
-import { timelineViewportRange } from '../src/renderer/src/lib/timelinePreload';
+import {
+  retainTimelineBuffer,
+  timelineViewportRange,
+} from '../src/renderer/src/lib/timelinePreload';
 
 it('未测短气泡按当前实测行高预挂载，不把两屏误算成半屏', () => {
   const rows = timelineViewportRange(
@@ -41,4 +44,40 @@ it('快滚扩大前进侧的完整行覆盖，反向侧仍保留一屏', () => {
   const backward = timelineViewportRange(range, 600, () => 60, 'backward', undefined, 4);
   expect(backward[0]).toBe(60);
   expect(backward.at(-1)).toBe(115);
+});
+
+it('滚动减速时保留缓冲两端的已挂载行，断层外的旧区块不能接回', () => {
+  const near = [50, 51, 52];
+  const mounted = new Set([46, 48, 49, ...near, 53, 54, 55]);
+  const rendered = new Set([...near, 53]);
+  retainTimelineBuffer(
+    rendered,
+    near,
+    4,
+    (position) => mounted.has(position),
+    () => 1,
+  );
+  expect([...rendered].sort()).toEqual([48, 49, 50, 51, 52, 53, 54, 55]);
+});
+
+it('离屏复用受两侧合计行数与剩余预热预算限制，大图放不下时仍能复用另一侧', () => {
+  const near = [60, 61];
+  const rendered = new Set(near);
+  retainTimelineBuffer(
+    rendered,
+    near,
+    3,
+    () => true,
+    (position) => (position === 59 ? 4 : 1),
+  );
+  expect([...rendered]).toEqual([60, 61, 62, 63, 64]);
+  const full = new Set(near);
+  retainTimelineBuffer(
+    full,
+    near,
+    128,
+    () => true,
+    () => 1,
+  );
+  expect(full.size).toBe(near.length + 32);
 });
