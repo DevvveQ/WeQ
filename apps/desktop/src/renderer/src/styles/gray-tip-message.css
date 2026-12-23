@@ -277,12 +277,6 @@ html[data-theme='dark'] .weq-graytip-fold-action {
   user-select: none;
 }
 
-.weq-graytip-fold-time {
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-  margin-inline-start: 2px;
-}
-
 /* 展开组内部紧凑排版：所有成员行高与纵向节奏统一、弱化同步水位占位、为无底栏短组补对称收口线。 */
 .weq-virtual-timeline-row[data-weq-fold-member] {
   --weq-timeline-row-gap: 8px;

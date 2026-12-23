@@ -2022,6 +2022,22 @@ export function buildGrayTipFoldProjection(
     const members = slice.map((item) => item.message);
     const memberIds = members.map((message) => message.id);
     const summary = summarizeGrayTipGroup(slice.map((item) => item.classified));
+    const summaryLineCount = summary.segments?.length ?? 1;
+    // 摘要行数不低于实际条数（无压缩收益，含混合占位时按真实总行数计）时不套壳折叠。
+    if (summaryLineCount >= summary.count) {
+      for (const item of slice) {
+        rows.push({
+          kind: 'message',
+          id: item.message.id,
+          key: rowKey(item.message),
+          message: item.message,
+          messageIndex: item.messageIndex,
+        });
+        selectableOrder.push(item.message.id);
+        focusOrder.push(item.message.id);
+      }
+      return;
+    }
     const group: GrayTipFoldGroup = {
       id,
       members,

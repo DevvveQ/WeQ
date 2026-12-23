@@ -183,11 +183,6 @@ export function GrayTipFoldRow({
     const isMultiline = summarySegments.length > 1;
     const trailingMeta = (
       <>
-        {group.summary.timeSpan ? (
-          <span className="weq-graytip-fold-time weq-graytip-muted">
-            （{group.summary.timeSpan.label}）
-          </span>
-        ) : null}
         {isMixedPlaceholder ? (
           <span className="weq-graytip-fold-meta">（含 {syncPlaceholderCount} 条占位）</span>
         ) : null}
@@ -220,6 +215,7 @@ export function GrayTipFoldRow({
         tabIndex={forImage ? undefined : selectionMode ? 0 : -1}
         aria-expanded={forImage ? undefined : false}
         aria-label={forImage ? undefined : `${group.summary.text}，已折叠`}
+        title={forImage ? undefined : group.summary.text}
         onContextMenu={
           !forImage && onContextMenu ? (event) => onContextMenu(event, group) : undefined
         }

@@ -227,7 +227,10 @@ describe('GrayTipFoldRow 与 syncPlaceholder 设备图标 DOM 契约', () => {
       );
     });
     expect(host.textContent).toContain('👍');
-    expect(host.textContent).toContain('14:00–14:15');
+    expect(host.textContent).not.toContain('14:00–14:15');
+    const collapsedRow = host.querySelector<HTMLElement>('[data-weq-fold-role="collapsed"]')!;
+    expect(collapsedRow.getAttribute('aria-label')).toContain('14:00–14:15');
+    expect(collapsedRow.getAttribute('title')).toContain('14:00–14:15');
     const linkBtn = host.querySelector<HTMLButtonElement>(
       '.weq-graytip-message-link:not([data-weq-fold-toggle])',
     )!;
@@ -239,14 +242,17 @@ describe('GrayTipFoldRow 与 syncPlaceholder 设备图标 DOM 契约', () => {
     expect(jumpToMessage).toHaveBeenCalledWith({ seq: '9007199254740993' });
     expect(onExpand).not.toHaveBeenCalled();
 
-    // 长图导出：保留静态表情与时间跨度，去除全部按钮
+    // 长图导出：保留静态表情，不渲染可见时间跨度，去除全部按钮与悬停提示
     act(() => {
       root.render(
         createElement(GrayTipFoldRow, { mode: 'collapsed', group, forImage: true, onExpand }),
       );
     });
     expect(host.textContent).toContain('👍');
-    expect(host.textContent).toContain('14:00–14:15');
+    expect(host.textContent).not.toContain('14:00–14:15');
+    expect(
+      host.querySelector<HTMLElement>('[data-weq-fold-role="collapsed"]')?.getAttribute('title'),
+    ).toBeNull();
     expect(host.querySelector('button')).toBeNull();
   });
 

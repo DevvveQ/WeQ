@@ -528,13 +528,25 @@ describe('两档连续灰条分类、结构化摘要与交互投影', () => {
     ][0]!;
     expect(gMutual.summary.text).toBe('小明和小红互戳了 2 次');
 
-    // 混合“别人戳你”和“你戳第三人”不误说互戳
+    // 混合“别人戳你”和“你戳第三人”不误说互戳；仅 2 条拆出 2 段（无压缩收益）时不折叠，凑到 3 条才折叠
     const splitSelf = [
       pokeTip('ss1', '<gtip><qq uin="u_alice"/><nor txt="戳了戳"/><qq uin="u_self"/></gtip>'),
       pokeTip('ss2', '<gtip><qq uin="u_self"/><nor txt="戳了戳"/><qq uin="u_bob"/></gtip>'),
     ];
+    expect(
+      buildGrayTipFoldProjection(splitSelf, {
+        enabled: true,
+        threshold: 2,
+        conversation: groupConv,
+        user: selfUser,
+      }).groups.size,
+    ).toBe(0);
+    const splitSelfThree = [
+      ...splitSelf,
+      pokeTip('ss3', '<gtip><qq uin="u_alice"/><nor txt="戳了戳"/><qq uin="u_self"/></gtip>'),
+    ];
     const gSplit = [
-      ...buildGrayTipFoldProjection(splitSelf, {
+      ...buildGrayTipFoldProjection(splitSelfThree, {
         enabled: true,
         threshold: 2,
         conversation: groupConv,
@@ -542,10 +554,26 @@ describe('两档连续灰条分类、结构化摘要与交互投影', () => {
       }).groups.values(),
     ][0]!;
     expect(gSplit.summary.text).not.toContain('互戳');
-    expect(gSplit.summary.text).toContain('小明戳了你');
-    expect(gSplit.summary.text).not.toContain('小明戳了你 1 次');
+    expect(gSplit.summary.text).toContain('小明戳了你 2 次');
     expect(gSplit.summary.text).toContain('你戳了小红');
     expect(gSplit.summary.text).not.toContain('你戳了小红 1 次');
+
+    // 单次戳你 1 条 + 同组其他 2 条贴表情（共 3 条压成 2 段）：不显示「1 次」
+    const singleToSelfWithReactions = [
+      reactionEv('sr1', { targetSeq: '201', targetSenderUid: 'u_self', operatorUid: 'u_alice' }),
+      reactionEv('sr2', { targetSeq: '201', targetSenderUid: 'u_self', operatorUid: 'u_bob' }),
+      pokeTip('sr3', '<gtip><qq uin="u_alice"/><nor txt="戳了戳"/><qq uin="u_self"/></gtip>'),
+    ];
+    const gSingleToSelf = [
+      ...buildGrayTipFoldProjection(singleToSelfWithReactions, {
+        enabled: true,
+        threshold: 3,
+        conversation: groupConv,
+        user: selfUser,
+      }).groups.values(),
+    ][0]!;
+    expect(gSingleToSelf.summary.text).toContain('小明戳了你');
+    expect(gSingleToSelf.summary.text).not.toContain('小明戳了你 1 次');
 
     // 单人连续戳你 2 次仍保留次数
     const twiceToSelf = [
@@ -1033,5 +1061,44 @@ describe('两档连续灰条分类、结构化摘要与交互投影', () => {
     expect(group.summary.text).toBe(
       '江南大学-幸峻毅、下山大学 CSL 等 3 人用 😂×3、❔回应了 joshuaChoi 的消息；江南大学-幸峻毅用 👍回应了下山大学 CSL 的消息',
     );
+  });
+
+  it('摘要行数不低于实际条数（无压缩收益）时不折叠，混合同步占位按总行数判收益', () => {
+    const threeDistinct = [
+      reactionEv('nc1', { targetSeq: '301', targetSenderUid: 'u_self', operatorUid: 'u_alice' }),
+      pokeTip('nc2', '<gtip><qq uin="u_alice"/><nor txt="戳了戳"/><qq uin="u_bob"/></gtip>'),
+      groupTip('nc3', {
+        groupTipType: TipGroupElementType.KMEMBERADD,
+        user1Uid: 'u_bob',
+        user2Uid: 'u_carol',
+      }),
+    ];
+    const distinctProj = buildGrayTipFoldProjection(threeDistinct, {
+      enabled: true,
+      threshold: 3,
+      conversation: groupConv,
+      user: selfUser,
+    });
+    expect(distinctProj.groups.size).toBe(0);
+    expect(distinctProj.rows).toHaveLength(3);
+
+    const mixedWithPlaceholders = [
+      ...threeDistinct,
+      syncSlot('ncp1'),
+      syncSlot('ncp2'),
+      syncSlot('ncp3'),
+      syncSlot('ncp4'),
+      syncSlot('ncp5'),
+    ];
+    const mixedProj = buildGrayTipFoldProjection(mixedWithPlaceholders, {
+      enabled: true,
+      threshold: 3,
+      conversation: groupConv,
+      user: selfUser,
+    });
+    expect(mixedProj.groups.size).toBe(1);
+    const mixedGroup = [...mixedProj.groups.values()][0]!;
+    expect(mixedGroup.summary.segments).toHaveLength(3);
+    expect(mixedGroup.summary.count).toBe(8);
   });
 });
