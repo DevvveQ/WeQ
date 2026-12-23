@@ -99,6 +99,46 @@ describe('verified media publication', () => {
     ).toMatchObject({ ok: true });
     expect(await readFile(join(directory, 'page.html'), 'utf8')).toContain('dependency');
   });
+  it('allows OOXML document responses while keeping XML and JSON error responses rejected', async () => {
+    const zipBytes = Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x00, 0x00]);
+    const allowedTypes = [
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet; charset=binary',
+      'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+    ];
+    for (const [index, type] of allowedTypes.entries()) {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => response(zipBytes, type)),
+      );
+      const dest = join(directory, `doc-${index}.bin`);
+      expect(await downloadUrlToFile('https://fixture.invalid/doc', dest)).toMatchObject({
+        ok: true,
+        bytes: zipBytes.length,
+      });
+      expect(await readFile(dest)).toEqual(zipBytes);
+    }
+
+    const rejectedTypes = [
+      'application/xml; charset=utf-8',
+      'text/xml',
+      'application/soap+xml',
+      'application/json',
+      'application/problem+json',
+    ];
+    for (const [index, type] of rejectedTypes.entries()) {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => response('<error/>', type)),
+      );
+      expect(
+        await downloadUrlToFile(
+          'https://fixture.invalid/error',
+          join(directory, `rejected-${index}.bin`),
+        ),
+      ).toMatchObject({ ok: false });
+    }
+  });
   it('streams a valid image and records byte count and hash', async () => {
     vi.stubGlobal(
       'fetch',
