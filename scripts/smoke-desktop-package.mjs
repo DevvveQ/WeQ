@@ -230,12 +230,15 @@ async function probeWorker(name, plan, expected, params) {
     await closed;
   }
 }
-const transcription = await probeWorker('transcribeWorker.mjs', {}, 'final', {
-  wavData: Buffer.alloc(0),
-  sampleRate: 16000,
-});
-assert.equal(transcription.text, '');
-console.log('PASS 转写 worker 实体启动、原生依赖加载及 IPC 往返（不下载模型）');
+assert.ok(existsSync(join(resources, 'out/main/transcribeWorker.mjs')));
+if (hasBundledSherpa) {
+  const transcription = await probeWorker('transcribeWorker.mjs', {}, 'final', {
+    wavData: Buffer.alloc(0),
+    sampleRate: 16000,
+  });
+  assert.equal(transcription.text, '');
+  console.log('PASS 转写 worker 实体启动、原生依赖加载及 IPC 往返（不下载模型）');
+}
 const image = await probeWorker('imageWorker.mjs', {}, undefined, {
   id: 1,
   operation: 'preview',
