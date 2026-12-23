@@ -87,7 +87,13 @@ export function useChatTimelineNavigation({
     confirmedReadSeq && /^\d{1,20}$/.test(confirmedReadSeq) ? BigInt(confirmedReadSeq) : undefined;
   const navigationKey = useMemo(
     // 跳转期间增减队列不使定位失效，但切换账号、来源或会话会。
-    () => ({ id: conversation?.id, type: conversation?.type, onConsumeUnreadDock }),
+    () => ({
+      id: conversation?.id,
+      type: conversation?.type,
+      onConsumeUnreadDock,
+      // 队列或消息刷新会重建观察器，仍在视口内的目标沿用本次连续可见的起点。
+      dockSince: new Map<string, number>(),
+    }),
     [conversation?.id, conversation?.type, onConsumeUnreadDock],
   );
   const entryVisibility = useMemo(
@@ -194,6 +200,7 @@ export function useChatTimelineNavigation({
         preserveNearbyStops: Boolean(dismissMissingStop || target.importantMessage),
         pending: true,
       };
+      started.dockSince.clear();
       locateTask.current = task;
       let missing = false;
       const onMissing = () => {
@@ -811,16 +818,20 @@ export function useChatTimelineNavigation({
     unreadDockEntryPending ?? (unreadDock === undefined && Boolean(onReadCurrentConversation));
   const observeMessageVisibility = useCallback((): TimelineVisibility | undefined => {
     const scroll = messageScrollRef.current;
+    const { dockSince } = navigationKey;
     if (
       !tabActive ||
       !scroll ||
       !visibleMessages.length ||
       (!entryPending && (loading || loadingNewer))
-    )
+    ) {
+      dockSince.clear();
       return;
+    }
     const observeDock =
       unreadDockViewportActive &&
       (entryPending || unreadTargetId !== undefined || Boolean(importantTargets?.size));
+    if (!observeDock) dockSince.clear();
     if (unreadDockViewportActive && !entryPending && unreadDock) {
       const { importantIds, unreadRows } = entryVisibility;
       if (
@@ -856,8 +867,6 @@ export function useChatTimelineNavigation({
     )
       return;
     let rows = new Map<Element, ObservedTimelineRow>();
-    const dockSince = new Map<string, number>();
-    let lastLocateTask = locateTask.current;
     const replySince = new Map<string, number>();
     let dockTimer: number | undefined;
     const clearVisibleRead = () => {
@@ -889,10 +898,6 @@ export function useChatTimelineNavigation({
       }
       const now = performance.now();
       const locate = locateTask.current;
-      if (locate !== lastLocateTask) {
-        dockSince.clear();
-        lastLocateTask = locate;
-      }
       // 定位带入视口的邻近消息仍可逐条跳转，等用户实际滚动后再按可见状态确认。
       const importantJump =
         locate?.scope === navigationKey && locate.preserveNearbyStops ? locate : null;

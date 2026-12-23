@@ -186,11 +186,11 @@ it('重要消息跳转保留同屏的下一条提醒，手动滚动后恢复可�
       messages.map(({ id }) => h('div', { key: id, 'data-message-id': id })),
     );
   }
-  async function observeViewport() {
+  async function observeViewport(ms = 250) {
     visibility?.dispose();
     visibility = state.observeMessageVisibility();
     visibility?.syncRows();
-    await act(async () => vi.advanceTimersByTimeAsync(250));
+    await act(async () => vi.advanceTimersByTimeAsync(ms));
   }
   try {
     act(() => root.render(h(Harness)));
@@ -220,7 +220,25 @@ it('重要消息跳转保留同屏的下一条提醒，手动滚动后恢复可�
     await act(async () => vi.advanceTimersByTimeAsync(40));
     expect(state.unreadStop).toBeUndefined();
     expect(state.dockImportantRemaining).toBe(1);
-    await act(async () => vi.advanceTimersByTimeAsync(250));
+    // 滑出可读范围、窗口失焦都会中断计时，重新订阅本身不会。
+    await observeViewport(80);
+    act(() => {
+      firstUnreadTop = 120;
+      scrollTo(22);
+    });
+    await act(async () => vi.advanceTimersByTimeAsync(100));
+    act(() => {
+      firstUnreadTop = 60;
+      scrollTo(23);
+    });
+    await act(async () => vi.advanceTimersByTimeAsync(110));
+    expect(state.dockImportantRemaining).toBe(1);
+    window.dispatchEvent(new Event('blur'));
+    await act(async () => vi.advanceTimersByTimeAsync(120));
+    window.dispatchEvent(new Event('focus'));
+    await act(async () => vi.advanceTimersByTimeAsync(110));
+    expect(state.dockImportantRemaining).toBe(1);
+    await observeViewport(110);
     expect(state.dockImportantRemaining).toBe(0);
   } finally {
     visibility?.dispose();
