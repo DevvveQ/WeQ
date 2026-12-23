@@ -5,6 +5,7 @@
  * electron-trpc 0.7 + tRPC v11 requires an explicit transformer on both sides.
  */
 
+import type { StartupBackupProbe } from '../static_account_identity_migration';
 import { initTRPC, TRPCError } from '@trpc/server';
 import { isObservable, observable } from '@trpc/server/observable';
 import superjson from 'superjson';
@@ -24,6 +25,7 @@ import {
 } from '../../shared/remote_capabilities';
 
 export interface RpcContext {
+  startupProbe?: StartupBackupProbe;
   networkClientId?: string;
   authorize?: () => void;
   host?: HostBridge;

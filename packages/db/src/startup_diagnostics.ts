@@ -6,6 +6,7 @@ const SAMPLE_ROW_LIMIT = 128;
 const SAMPLE_TEXT_LIMIT = 16_384;
 
 type StartupPhase =
+  | 'backupProbe'
   | 'openAccount'
   | 'recentContacts'
   | 'watermarks'
@@ -55,6 +56,7 @@ export function measureDatabaseStartup<T>(phase: string, run: () => Promise<T>):
   const observation = current;
   if (!observation || performance.now() >= STARTUP_WINDOW_MS) return run();
   switch (phase) {
+    case 'backupProbe':
     case 'openAccount':
     case 'recentContacts':
     case 'watermarks':

@@ -164,3 +164,36 @@ it('写入的账号记录能被重新读出（端到端走真实 UserConfigServi
   const saved = JSON.parse(readFileSync(join(root, 'config', 'accounts', files[0]!), 'utf-8'));
   expect(saved).toMatchObject({ uin: '22222', uid: 'u_real' });
 });
+
+it('只交接本轮自动进入目标的隔离结果，并按迁移后的账号核对且只用一次', async () => {
+  const rec = record({ dbKey: '' });
+  const dir = rec.dataDir!;
+  for (const name of ['nt_msg.db', 'profile_info.db']) writeFileSync(join(dir, name), 'synthetic');
+  const ready = { status: 'ready', preview: { uin: '22222', uid: 'u_self' }, mobile: false };
+  f.probe.mockResolvedValue(ready);
+  const { service } = fakeConfig([rec]);
+  const migrate = (id: string) => migrateStaticAccountIdentity(platform, service, id);
+  expect((await migrate('other')).startupProbe).toBeUndefined();
+  const { startupProbe } = await migrate(rec.configId);
+  expect(await startupProbe!(dir, '22222')).toEqual(ready);
+  expect(await startupProbe!(dir, '22222')).toBeUndefined();
+  expect(await (await migrate(rec.configId)).startupProbe!(dir, '11111')).toBeUndefined();
+  expect(await (await migrate(rec.configId)).startupProbe!(fixture(), '22222')).toBeUndefined();
+  rec.dbKey = 'synthetic';
+  expect((await migrate(rec.configId)).startupProbe).toBeUndefined();
+});
+
+it.each(['nt_msg.db', 'profile_info.db', 'nt_msg.db-wal', 'profile_info.db-journal'])(
+  '校验后 %s 变化则不再复用该结果',
+  async (file) => {
+    const rec = record({ dbKey: '' });
+    const dir = rec.dataDir!;
+    for (const name of ['nt_msg.db', 'profile_info.db'])
+      writeFileSync(join(dir, name), 'synthetic');
+    f.probe.mockResolvedValue({ status: 'ready', preview: { uin: rec.uin }, mobile: false });
+    const { service } = fakeConfig([rec]);
+    const { startupProbe } = await migrateStaticAccountIdentity(platform, service, rec.configId);
+    writeFileSync(join(dir, file), 'changed');
+    expect(await startupProbe!(dir, rec.uin)).toBeUndefined();
+  },
+);

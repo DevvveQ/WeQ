@@ -3844,27 +3844,32 @@ export const bootstrapRouter = router({
         }),
       }),
     )
-    .mutation(async ({ input }) => {
+    .mutation(async ({ input, ctx: rpc }) => {
       requireRemoteSavedDirectory(input.dirPath, undefined, true);
       const ctx = getAppContext();
       const dirPath = await resolveBackupDirectory(input.dirPath);
       if (!dirPath) throw new Error('未找到 nt_msg.db / profile_info.db');
-      // 真正切换账号前再次在隔离进程验证，避免旧客户端绕过目录探测。
-      const loginDbPaths = (() => {
-        try {
-          return backupLoginDbPaths(requirePlatform());
-        } catch {
-          return [];
-        }
-      })();
       // 不把调用方给的 uin 当作必须成立的断言：旧版本可能把 uin 猜错（见
       // static_account_identity_migration），这里以探测出的权威身份为准，否则
       // 老账号会永远打不开。preview 只用来展示，`setStaticAccount` 收到的也是
       // probe 的结果，配置随之被纠正。
-      const checked = await runBackupProbe({
-        dirPath,
-        dbKey: input.dbKey,
-        ...(loginDbPaths.length ? { loginDbPaths } : {}),
+      const checked = await measureDatabaseStartup('backupProbe', async () => {
+        if (!input.dbKey && rpc.startupProbe) {
+          const ready = await rpc.startupProbe(dirPath, input.preview.uin);
+          if (ready) return ready;
+        }
+        const loginDbPaths = (() => {
+          try {
+            return backupLoginDbPaths(requirePlatform());
+          } catch {
+            return [];
+          }
+        })();
+        return runBackupProbe({
+          dirPath,
+          dbKey: input.dbKey,
+          ...(loginDbPaths.length ? { loginDbPaths } : {}),
+        });
       });
       if (checked.status === 'needKey') throw new Error('此备份需要数据库密钥，请先验证。');
       if (checked.status === 'error') throw new Error(checked.error);

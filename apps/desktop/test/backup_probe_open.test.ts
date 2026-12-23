@@ -69,3 +69,17 @@ it('预检得到的 Android 密钥会交给实际会话，而不是再次在主�
     mobile: true,
   });
 });
+
+it('自动进入复用主进程交接的隔离结果，失效或指定密钥时重新探测', async () => {
+  const dirPath = fixture();
+  const startupProbe = vi.fn().mockResolvedValueOnce({ status: 'ready', mobile: false, preview });
+  const startup = bootstrapRouter.createCaller({ startupProbe });
+  await startup.openStaticAccount({ dirPath, preview: { ...preview, displayName: '旧资料' } });
+  expect(f.probe).not.toHaveBeenCalled();
+  expect(f.open).toHaveBeenCalledWith(expect.any(String), preview, {});
+  await startup.openStaticAccount({ dirPath, preview });
+  expect(f.probe).toHaveBeenCalledOnce();
+  await startup.openStaticAccount({ dirPath, preview, dbKey: 'synthetic' });
+  expect(startupProbe).toHaveBeenCalledTimes(2);
+  expect(f.probe).toHaveBeenCalledTimes(2);
+});

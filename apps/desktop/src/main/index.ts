@@ -68,7 +68,10 @@ import {
   currentAccountRuntime,
   primaryAccountRuntime,
 } from './context/account_runtime';
-import { migrateStaticAccountIdentity } from './static_account_identity_migration';
+import {
+  migrateStaticAccountIdentity,
+  type StartupBackupProbe,
+} from './static_account_identity_migration';
 import { getIntentSenseLocalEngine } from './intent_sense/bridge';
 import { probeQqProtocolHandler } from './context/qq_protocol';
 import { appRouter } from './ipc/router';
@@ -1395,13 +1398,19 @@ async function startDesktop(): Promise<void> {
   userConfig?.getStartupPage();
   // 旧版安卓备份的 uin 是从资料库猜的，可能猜错；纠正它会连带改 configId，
   // 所以必须在账号打开之前、且在任何按 id 建目录的服务之前跑完。
+  let startupProbe: StartupBackupProbe | undefined;
   if (userConfig && !developmentProfile) {
-    await migrateStaticAccountIdentity(requirePlatform(), userConfig).catch((error: unknown) => {
+    const migration = await migrateStaticAccountIdentity(
+      requirePlatform(),
+      userConfig,
+      primaryWindow.startupConfigId ?? userConfig.getAutoEnter()?.configId,
+    ).catch((error: unknown) => {
       logger.warn('static account identity migration failed', {
         event: 'static-account-identity-migration-failed',
         error: error instanceof Error ? error.message : String(error),
       });
     });
+    startupProbe = migration?.startupProbe;
   }
   if (!safeMode && userConfig?.getSettings().weqAssistant.enabled) {
     void getAppContext()
@@ -1586,7 +1595,7 @@ async function startDesktop(): Promise<void> {
     void desktopStartupAccount().start(() =>
       openStartupAccount(
         userConfig,
-        appRouter.createCaller({}).bootstrap,
+        appRouter.createCaller({ startupProbe }).bootstrap,
         process.platform === 'darwin',
         primaryWindow.startupConfigId,
       ),

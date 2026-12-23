@@ -30,6 +30,7 @@ export async function isPlainBackupDatabase(path: string): Promise<boolean> {
 export async function inspectBackupDatabases(
   nt: NtHelperBinding,
   input: BackupProbeInput,
+  timing?: { identityMs: number },
 ): Promise<BackupProbeResult> {
   try {
     const msgPath = join(input.dirPath, 'nt_msg.db');
@@ -70,12 +71,14 @@ export async function inspectBackupDatabases(
         };
       }
     }
+    const identityStart = performance.now();
     const self = await resolveStaticSelfIdentity(nt, input.dirPath, {
       ...(dbKey ? { dbKey } : {}),
       ...(algos ? { algos } : {}),
       ...(input.expectedUin ? { expectedUin: input.expectedUin } : {}),
       ...(seed ? { seed } : {}),
     });
+    if (timing) timing.identityMs = Math.round(performance.now() - identityStart);
     if (!dbKey) {
       const db = new QqDb(nt, { dbPath: msgPath });
       try {
