@@ -105,6 +105,38 @@ describe('开发进程输出', () => {
     expect(lines.at(-1)).toContain('ERROR dev-process');
     expect(lines.at(-1)).toContain(macInputDiagnostics[0]);
   });
+  it.each(['info', 'debug'])('%s 模式只收起完整的 ScreenCaptureAgent 加载提示', (level) => {
+    vi.stubEnv('WEQ_LOG_LEVEL', level);
+    onTestFinished(() => vi.unstubAllEnvs());
+    const lines: string[] = [];
+    const output = createDevelopmentOutput((line) => lines.push(line), false);
+    const benign = '[ScreenCaptureAgent] framework loaded';
+    const failures = [
+      `${benign}: failed`,
+      `2026-12-24 00:37:51.298 Electron[41129:14839633] ${benign} with error`,
+      '[ScreenCaptureAgent] ocrImage failed',
+    ];
+    output.write(`${benign}\n`);
+    output.write(`2026-12-24 00:37:51.298 Electron[41129:14839633] ${benign}\n`);
+    for (const line of failures) output.write(`${line}\n`);
+    output.end();
+    if (level === 'debug') {
+      expect(lines).toHaveLength(5);
+      expect(lines[0]).toContain('DEBUG dev-process');
+      expect(lines[0]).toContain(benign);
+      expect(lines[1]).toContain('DEBUG electron-system');
+      expect(lines[1]).toContain(`Electron: ${benign}`);
+    } else {
+      expect(lines).toHaveLength(3);
+    }
+    expect(lines.slice(-3).join('')).toContain('failed');
+    for (const text of [
+      `${benign}: failed`,
+      `${benign} with error`,
+      '[ScreenCaptureAgent] ocrImage failed',
+    ])
+      expect(lines.slice(-3).join('')).toContain(text);
+  });
   it('区分 Chromium 诊断和启动器输出，保留 Chromium 自报的级别和原文', () => {
     const lines: string[] = [];
     const output = createDevelopmentOutput((line) => lines.push(line), false);

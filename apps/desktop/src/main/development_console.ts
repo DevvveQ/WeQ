@@ -43,6 +43,9 @@ function benignSystemInputDiagnostic(message: string): boolean {
   );
 }
 
+// QQ wrapper.node 直接链接的 ScreenCaptureAgent 在 dlopen 时打印加载提示；仅收起完整原文，DEBUG 保留。
+const benignScreenCaptureDiagnostic = '[ScreenCaptureAgent] framework loaded';
+
 const pluginTimingPattern =
   /\[PLUGIN_TIMINGS\] JavaScript callbacks ran for ([\d.]+s) of this ([\d.]+s) build \(([^)]+)\)\./;
 
@@ -110,7 +113,8 @@ export function createDevelopmentOutput(
     }
     const system = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d+ (\S+)\[\d+:\d+\] (.*)$/.exec(text);
     const benignInput = Boolean(system && benignSystemInputDiagnostic(system[2]!));
-    if (!debug && benignInput) return;
+    const benignFramework = (system ? system[2] : text) === benignScreenCaptureDiagnostic;
+    if (!debug && (benignInput || benignFramework)) return;
     const vite = /^\s*(?:\d{1,2}:\d{2}:\d{2}(?:\s*[AP]M)?\s+)?\[vite\]\s*(.*)$/.exec(text);
     const chromium = /^\[\d+:(?:\d+:)?\d{4}\/\d{6}\.\d+:(INFO|WARNING|ERROR|FATAL):[^\]]+\] /.exec(
       text,
@@ -144,7 +148,7 @@ export function createDevelopmentOutput(
     else {
       const severity = chromium?.[1] ?? message;
       const level =
-        buildTiming || benignInput || requestTlsDiagnostic
+        buildTiming || benignInput || benignFramework || requestTlsDiagnostic
           ? 'debug'
           : /\b(?:error|fatal|failed)\b/i.test(severity)
             ? 'error'
