@@ -238,9 +238,14 @@ it('必须产物名来自实际 builder 宏规则，AppImage 与 tar 的 x64 名
 it('真实 Git 图验证共享祖先、dev 独有提交和标签检出不匹配，不访问远端', () => {
   const dir = mkdtempSync(join(tmpdir(), 'weq-release-plan-'));
   temporary.push(dir);
+  // 从 linked worktree 的 Git hook 运行测试时，不能让临时仓库继承 GIT_DIR 等指向真实仓库的变量。
+  const env = { ...process.env };
+  const local = execFileSync('git', ['rev-parse', '--local-env-vars'], { encoding: 'utf8' });
+  for (const key of local.trim().split(/\s+/)) delete env[key];
   const git = (...args: string[]) =>
     execFileSync('git', args, {
       cwd: dir,
+      env,
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
     }).trim();
@@ -269,7 +274,7 @@ it('真实 Git 图验证共享祖先、dev 独有提交和标签检出不匹配�
     const child = spawnSync(
       process.execPath,
       [join(root, 'scripts/release-control.mjs'), 'classify'],
-      { cwd: dir, env: { ...process.env, TAG: tag, GITHUB_OUTPUT: output }, encoding: 'utf8' },
+      { cwd: dir, env: { ...env, TAG: tag, GITHUB_OUTPUT: output }, encoding: 'utf8' },
     );
     return { child, output: readFileSync(output, 'utf8') };
   };

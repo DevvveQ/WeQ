@@ -240,6 +240,40 @@ test('正式 Web 和桌面宿主先完成打包与签名，再进行验收和分
     assert(build >= 0 && build < sign && sign < publish, job);
     assert.equal(steps[build].env?.WEQ_RELEASE_SIGNING_KEY, undefined);
     assert.match(steps[sign].env.WEQ_RELEASE_SIGNING_KEY, /secrets\.WEQ_RELEASE_SIGNING_KEY/);
-    if (web) assert(sign < at('test:dist') && at('test:dist') < publish);
+    if (web) {
+      assert(publish < at('test:dist') && at('test:dist') < at('gh release upload'));
+      assert.match(steps[at('test:dist')].run, /tar -xzf .*\.tar\.gz/);
+    }
+  }
+});
+
+test('手动全平台预检启动真实桌面宿主和 Web 包，所有发布操作只在标签推送时执行', async () => {
+  const { on, jobs } = load(await readFile(join(root, '.github/workflows/release.yml'), 'utf8'));
+  assert.equal(on.workflow_dispatch.inputs.all_platforms.default, false);
+  for (const name of ['gate', 'prepare', 'mac-merge-update-info', 'notes', 'publish']) {
+    assert.equal(jobs[name].if, "github.event_name == 'push'", name);
+  }
+  for (const name of ['windows', 'linux-x64', 'linux-arm64', 'macos-x64', 'macos-arm64', 'web']) {
+    const job = jobs[name];
+    if (name !== 'windows') {
+      assert.match(job.if, /inputs\.package_candidate && inputs\.all_platforms/);
+      assert.match(job.if, /needs\.windows\.result == 'success'/);
+    }
+    const probe = name === 'web' ? 'test:dist' : 'verify-desktop-host.mjs';
+    assert.ok(
+      job.steps.some((step) => step.run?.includes(probe) && !step.if),
+      name,
+    );
+    for (const step of job.steps) {
+      const run = step.run ?? '';
+      if (/gh release |--publish always|upload-enhancement-engines|set-version\.mjs/.test(run))
+        assert.equal(step.if, "github.event_name == 'push'", step.name);
+      if (run.includes('electron-builder --') && step.if !== "github.event_name == 'push'")
+        assert.match(
+          run,
+          /--publish (?:never|\$\{\{ github.event_name == 'push' && 'always' \|\| 'never' \}\})/,
+          name,
+        );
+    }
   }
 });

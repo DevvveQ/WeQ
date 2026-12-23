@@ -31,6 +31,7 @@ if (Object.keys(manifest.files).length) throw new Error('Web 组件缺失，请�
 
 delete process.env.NODE_OPTIONS;
 delete process.env.NODE_PATH;
+delete process.env.ELECTRON_RUN_AS_NODE;
 delete process.env.NINEBIRD_ROOT_PUBKEY_HEX;
 process.env.WEQ_NATIVE_DIR = join(root, 'native');
 // fork 仅接受内置 worker 的绝对路径，禁止把宿主当作 node -e 或通用脚本解释器。

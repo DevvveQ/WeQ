@@ -187,6 +187,7 @@ import { totpAuthService } from './totp_auth';
 import { screenshotPage } from './link_shot';
 import { guardStorageCleanupStartup } from './storage_cleanup';
 import { weqAppDataRoot } from '@weq/platform';
+import { loadNative, readNativeBuildInfo } from '@weq/native';
 import {
   AccountInstances,
   accountIsRunning,
@@ -209,6 +210,22 @@ import { DesktopServiceRegistry } from './desktop_services/control';
 import { connectDesktopServices, desktopWebStatus } from './desktop_services/host';
 import { setAccountInstanceScope } from './account_instance_scope';
 import type { AccountInstanceInfo } from '../shared/account_instances';
+// 发布预检仅执行固定的只读检查，在启动账户服务和创建窗口之前退出。
+if (app.isPackaged && process.argv.includes('--weq-verify-native-host')) {
+  try {
+    const { ntHelper } = loadNative();
+    const info = readNativeBuildInfo();
+    if (!info?.sealActive || info.isDev || info.hostAuthorization !== 'verified') {
+      throw new Error('正式组件密封或宿主授权校验失败');
+    }
+    if (!ntHelper.getDressResourceKeyIds?.().length) throw new Error('装扮接口未获得授权');
+    // 预检专用返回码，避免把未执行检查的正常退出当作成功。
+    process.exit(42);
+  } catch (error) {
+    console.error('[weq-verify-native-host]', error);
+    process.exit(1);
+  }
+}
 const moduleDir = dirname(fileURLToPath(import.meta.url));
 if (is.dev && process.env.WEQ_DEV_CONSOLE === '1') guardDevelopmentStdio();
 

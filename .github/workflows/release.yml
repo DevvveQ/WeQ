@@ -17,6 +17,10 @@ on:
         description: 对所选分支运行完整 CI 和 Windows 安装包预检，不发布或上传 Release
         type: boolean
         default: true
+      all_platforms:
+        description: Windows 通过后继续验证 Linux、macOS 和五个平台的独立 Web 包，不上传或发布
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -67,6 +71,7 @@ jobs:
     uses: ./.github/workflows/ci.yml
 
   prepare:
+    if: github.event_name == 'push'
     permissions:
       contents: write
     needs: [gate, checks]
@@ -199,6 +204,9 @@ jobs:
         if: github.event_name == 'workflow_dispatch'
         run: pnpm --filter @weq/desktop exec electron-builder --win --prepackaged "${{ steps.desktop_host.outputs.directory }}" --publish never
 
+      - name: Verify packaged native host
+        run: node scripts/verify-desktop-host.mjs
+
       - name: Verify packaged database maintenance
         shell: pwsh
         run: |
@@ -252,7 +260,10 @@ jobs:
   # 而 native binding 都是构建机架构的，两者一旦不一致就会打出坏包
   # （见 electron-builder.yml 里 linux 一节的说明）。
   linux-x64:
-    if: github.event_name == 'push'
+    if: >-
+      ${{ !cancelled() && needs.windows.result == 'success' &&
+        (github.event_name == 'push' ||
+        (github.event_name == 'workflow_dispatch' && inputs.package_candidate && inputs.all_platforms)) }}
     permissions:
       contents: write
     needs: [windows]
@@ -302,6 +313,7 @@ jobs:
           ls -d node_modules/.pnpm/sherpa-onnx-linux-x64@*/node_modules/sherpa-onnx-linux-x64
 
       - name: Sync version from tag
+        if: github.event_name == 'push'
         run: node scripts/set-version.mjs ${{ github.ref_name }}
 
       - name: Build clone-bot runtime
@@ -327,17 +339,20 @@ jobs:
           WEQ_RELEASE_SIGNING_KEY: ${{ secrets.WEQ_RELEASE_SIGNING_KEY }}
         run: node scripts/sign-host.mjs desktop
 
-      - name: Package + publish release
-        run: pnpm --filter @weq/desktop exec electron-builder --linux --x64 --prepackaged "${{ steps.desktop_host.outputs.directory }}" --publish always
+      - name: Package desktop (publish draft on tag only)
+        run: pnpm --filter @weq/desktop exec electron-builder --linux --x64 --prepackaged "${{ steps.desktop_host.outputs.directory }}" --publish ${{ github.event_name == 'push' && 'always' || 'never' }}
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.event_name == 'push' && secrets.GITHUB_TOKEN || '' }}
           DEBUG: electron-builder
 
       # 产物自检：光看构建机架构还不够 —— asar / files 过滤写错一样能让 binding
       # 进不了包。这一步失败就说明 Release 里那份不能要，删掉重打。
+      - name: Verify packaged native host
+        run: xvfb-run -a node scripts/verify-desktop-host.mjs
+
       - name: Verify packaged native modules
         run: |
-          VERSION="${{ github.ref_name }}"
+          VERSION=$(node -p "require('./apps/desktop/package.json').version")
           APP_DIR="$(ls -d apps/desktop/release/${VERSION#v}/linux*-unpacked | head -1)"
           echo "checking $APP_DIR"
           test -d "$APP_DIR/resources/app.asar.unpacked/node_modules/@resvg/resvg-js-linux-x64-gnu"
@@ -350,6 +365,7 @@ jobs:
         run: node scripts/verify-enhancement-engines.mjs
 
       - name: Upload enhancement engines
+        if: github.event_name == 'push'
         run: node scripts/upload-enhancement-engines.mjs
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -374,7 +390,10 @@ jobs:
   # 均为 ELF aarch64），但整体是否可用未验证。用原生 arm64 runner
   # （公开仓库免费）构建，让 sherpa-onnx / resvg 装到正确的 arm64 版本。
   linux-arm64:
-    if: github.event_name == 'push'
+    if: >-
+      ${{ !cancelled() && needs.windows.result == 'success' &&
+        (github.event_name == 'push' ||
+        (github.event_name == 'workflow_dispatch' && inputs.package_candidate && inputs.all_platforms)) }}
     permissions:
       contents: write
     needs: [windows]
@@ -421,6 +440,7 @@ jobs:
           ls -d node_modules/.pnpm/sherpa-onnx-linux-arm64@*/node_modules/sherpa-onnx-linux-arm64
 
       - name: Sync version from tag
+        if: github.event_name == 'push'
         run: node scripts/set-version.mjs ${{ github.ref_name }}
 
       - name: Build clone-bot runtime
@@ -446,15 +466,18 @@ jobs:
           WEQ_RELEASE_SIGNING_KEY: ${{ secrets.WEQ_RELEASE_SIGNING_KEY }}
         run: node scripts/sign-host.mjs desktop
 
-      - name: Package + publish release
-        run: pnpm --filter @weq/desktop exec electron-builder --linux --arm64 --prepackaged "${{ steps.desktop_host.outputs.directory }}" --publish always
+      - name: Package desktop (publish draft on tag only)
+        run: pnpm --filter @weq/desktop exec electron-builder --linux --arm64 --prepackaged "${{ steps.desktop_host.outputs.directory }}" --publish ${{ github.event_name == 'push' && 'always' || 'never' }}
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.event_name == 'push' && secrets.GITHUB_TOKEN || '' }}
           DEBUG: electron-builder
+
+      - name: Verify packaged native host
+        run: xvfb-run -a node scripts/verify-desktop-host.mjs
 
       - name: Verify packaged native modules
         run: |
-          VERSION="${{ github.ref_name }}"
+          VERSION=$(node -p "require('./apps/desktop/package.json').version")
           APP_DIR="$(ls -d apps/desktop/release/${VERSION#v}/linux*-unpacked | head -1)"
           echo "checking $APP_DIR"
           test -d "$APP_DIR/resources/app.asar.unpacked/node_modules/@resvg/resvg-js-linux-arm64-gnu"
@@ -467,6 +490,7 @@ jobs:
         run: node scripts/verify-enhancement-engines.mjs
 
       - name: Upload enhancement engines
+        if: github.event_name == 'push'
         run: node scripts/upload-enhancement-engines.mjs
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -493,7 +517,10 @@ jobs:
   # 两个 macOS 架构共用固定自签发布身份；缺料中止，不退回 ad-hoc。
   # 不是 Apple 公证，首次仍需在「隐私与安全性」中对可信来源手动放行。
   macos-x64:
-    if: github.event_name == 'push'
+    if: >-
+      ${{ !cancelled() && needs.windows.result == 'success' &&
+        (github.event_name == 'push' ||
+        (github.event_name == 'workflow_dispatch' && inputs.package_candidate && inputs.all_platforms)) }}
     permissions:
       contents: write
     needs: [windows]
@@ -538,6 +565,7 @@ jobs:
           test "$ARCH" = "x64" || { echo "expected x64, got $ARCH"; exit 1; }
 
       - name: Sync version from tag
+        if: github.event_name == 'push'
         run: node scripts/set-version.mjs ${{ github.ref_name }}
 
       - name: Build clone-bot runtime
@@ -554,26 +582,32 @@ jobs:
           mv apps/desktop/package.json apps/desktop/package.dev.json
           mv apps/desktop/package.release.json apps/desktop/package.json
 
+      - name: Read package version
+        run: echo "WEQ_PACKAGE_VERSION=$(node -p "require('./apps/desktop/package.json').version")" >> "$GITHUB_ENV"
+
       - name: Prepare fixed macOS signing identity
         run: node scripts/prepare-macos-signing.mjs
         env:
           CSC_LINK: ${{ secrets.CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
 
-      - name: Package + publish release (x64)
-        run: pnpm --filter @weq/desktop exec electron-builder --mac --x64 --publish always
+      - name: Package desktop (publish draft on tag only) (x64)
+        run: pnpm --filter @weq/desktop exec electron-builder --mac --x64 --publish ${{ github.event_name == 'push' && 'always' || 'never' }}
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.event_name == 'push' && secrets.GITHUB_TOKEN || '' }}
           WEQ_MAC_SIGNING_MODE: self-signed
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
           DEBUG: electron-builder
 
       - name: Verify signed ZIP (x64)
-        run: node scripts/verify-macos-signing.mjs "apps/desktop/release/${GITHUB_REF_NAME#v}/weQ-${GITHUB_REF_NAME#v}-mac-x64.zip"
+        run: node scripts/verify-macos-signing.mjs "apps/desktop/release/${WEQ_PACKAGE_VERSION}/weQ-${WEQ_PACKAGE_VERSION}-mac-x64.zip"
+
+      - name: Verify packaged native host
+        run: node scripts/verify-desktop-host.mjs
 
       - name: Verify packaged database maintenance
         run: |
-          resources=$(find "apps/desktop/release/${GITHUB_REF_NAME#v}" -path '*/weQ.app/Contents/Resources' -type d -print -quit)
+          resources=$(find "apps/desktop/release/${WEQ_PACKAGE_VERSION}" -path '*/weQ.app/Contents/Resources' -type d -print -quit)
           test -n "$resources"
           node scripts/verify-native-maintenance.mjs "$resources/out/main" "$resources/native"
 
@@ -585,6 +619,7 @@ jobs:
       # 覆盖（跑得晚的赢）。先把这份 x64 清单另存为 latest-mac-x64.yml 上传，
       # 交给 mac-merge-update-info 合并（见该 job 的注释）。
       - name: Upload per-arch update manifest
+        if: github.event_name == 'push'
         run: |
           VERSION="${{ github.ref_name }}"
           MANIFEST="apps/desktop/release/${VERSION#v}/latest-mac.yml"
@@ -598,6 +633,7 @@ jobs:
         run: node scripts/verify-enhancement-engines.mjs
 
       - name: Upload enhancement engines
+        if: github.event_name == 'push'
         run: node scripts/upload-enhancement-engines.mjs
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -621,7 +657,10 @@ jobs:
   # 原生 arm64 runner（macos-15，macOS 15 arm64）构建，让 sherpa-onnx / resvg
   # 装到正确的 arm64 版本；native/darwin/arm64 预编译二进制随 extraFiles 进包。
   macos-arm64:
-    if: github.event_name == 'push'
+    if: >-
+      ${{ !cancelled() && needs.windows.result == 'success' &&
+        (github.event_name == 'push' ||
+        (github.event_name == 'workflow_dispatch' && inputs.package_candidate && inputs.all_platforms)) }}
     permissions:
       contents: write
     needs: [windows]
@@ -671,6 +710,7 @@ jobs:
           test -d "apps/desktop/node_modules/@resvg/resvg-js-darwin-arm64" || { echo "missing arm64 resvg binding"; exit 1; }
 
       - name: Sync version from tag
+        if: github.event_name == 'push'
         run: node scripts/set-version.mjs ${{ github.ref_name }}
 
       - name: Build clone-bot runtime
@@ -687,26 +727,32 @@ jobs:
           mv apps/desktop/package.json apps/desktop/package.dev.json
           mv apps/desktop/package.release.json apps/desktop/package.json
 
+      - name: Read package version
+        run: echo "WEQ_PACKAGE_VERSION=$(node -p "require('./apps/desktop/package.json').version")" >> "$GITHUB_ENV"
+
       - name: Prepare fixed macOS signing identity
         run: node scripts/prepare-macos-signing.mjs
         env:
           CSC_LINK: ${{ secrets.CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
 
-      - name: Package + publish release (arm64)
-        run: pnpm --filter @weq/desktop exec electron-builder --mac --arm64 --publish always
+      - name: Package desktop (publish draft on tag only) (arm64)
+        run: pnpm --filter @weq/desktop exec electron-builder --mac --arm64 --publish ${{ github.event_name == 'push' && 'always' || 'never' }}
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.event_name == 'push' && secrets.GITHUB_TOKEN || '' }}
           WEQ_MAC_SIGNING_MODE: self-signed
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
           DEBUG: electron-builder
 
       - name: Verify signed ZIP (arm64)
-        run: node scripts/verify-macos-signing.mjs "apps/desktop/release/${GITHUB_REF_NAME#v}/weQ-${GITHUB_REF_NAME#v}-mac-arm64.zip"
+        run: node scripts/verify-macos-signing.mjs "apps/desktop/release/${WEQ_PACKAGE_VERSION}/weQ-${WEQ_PACKAGE_VERSION}-mac-arm64.zip"
+
+      - name: Verify packaged native host
+        run: node scripts/verify-desktop-host.mjs
 
       - name: Verify packaged database maintenance
         run: |
-          resources=$(find "apps/desktop/release/${GITHUB_REF_NAME#v}" -path '*/weQ.app/Contents/Resources' -type d -print -quit)
+          resources=$(find "apps/desktop/release/${WEQ_PACKAGE_VERSION}" -path '*/weQ.app/Contents/Resources' -type d -print -quit)
           test -n "$resources"
           node scripts/verify-native-maintenance.mjs "$resources/out/main" "$resources/native"
 
@@ -715,6 +761,7 @@ jobs:
         run: node scripts/prepare-macos-signing.mjs --cleanup
 
       - name: Upload per-arch update manifest
+        if: github.event_name == 'push'
         run: |
           VERSION="${{ github.ref_name }}"
           MANIFEST="apps/desktop/release/${VERSION#v}/latest-mac.yml"
@@ -728,6 +775,7 @@ jobs:
         run: node scripts/verify-enhancement-engines.mjs
 
       - name: Upload enhancement engines
+        if: github.event_name == 'push'
         run: node scripts/upload-enhancement-engines.mjs
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -754,6 +802,7 @@ jobs:
   # 同时含两个架构 dmg + zip 的 latest-mac.yml 再回传；否则另一个架构的 app
   # 永远收不到自动更新（MacUpdater 按文件名里有没有 arm64 过滤）。
   mac-merge-update-info:
+    if: github.event_name == 'push'
     permissions:
       contents: write
     needs: [macos-x64, macos-arm64]
@@ -800,7 +849,10 @@ jobs:
   #
   # 保留 windows 之后的构建顺序；这里只上传到 prepare 建好的草稿。
   web:
-    if: github.event_name == 'push'
+    if: >-
+      ${{ !cancelled() && needs.windows.result == 'success' &&
+        (github.event_name == 'push' ||
+        (github.event_name == 'workflow_dispatch' && inputs.package_candidate && inputs.all_platforms)) }}
     permissions:
       contents: write
     needs: [windows]
@@ -860,6 +912,7 @@ jobs:
 
       # 版本号会被 esbuild 烘焙进 server.mjs（设置页显示 + 压缩包命名）。
       - name: Sync version from tag
+        if: github.event_name == 'push'
         run: node scripts/set-version.mjs ${{ github.ref_name }}
 
 
@@ -890,14 +943,22 @@ jobs:
           architecture: ${{ matrix.architecture }}
           package-manager-cache: false
 
-      # 发布前先启动打包产物验一遍，别把跑不起来的包传上去。
-      - name: Smoke-test packaged server
-        run: pnpm --filter @weq/web test:dist
-
       - name: Pack tarball
-        run: pnpm --filter @weq/web pack:release ${{ github.ref_name }}
+        run: pnpm --filter @weq/web pack:release
+
+      # 解压后再验收，覆盖归档过滤、可执行权限和签名清单的完整性。
+      - name: Smoke-test extracted Web release
+        shell: bash
+        env:
+          WEQ_WEB_DIST: ${{ runner.temp }}/weq-web-smoke
+        run: |
+          mkdir -p "$WEQ_WEB_DIST"
+          tar -xzf apps/web/release/*.tar.gz -C "$WEQ_WEB_DIST"
+          test -s "$WEQ_WEB_DIST/weq-web.sig"
+          pnpm --filter @weq/web test:dist
 
       - name: Upload to release
+        if: github.event_name == 'push'
         shell: bash
         run: gh release upload "${{ github.ref_name }}" apps/web/release/*.tar.gz --clobber
         env:
@@ -913,6 +974,7 @@ jobs:
   # ======================= Release 说明（中文）=======================
   # 等所有产物上传到草稿后写入发布说明，测试版正文取标签中的 Unreleased。
   notes:
+    if: github.event_name == 'push'
     permissions:
       contents: write
     needs: [gate, prepare, windows, linux-x64, linux-arm64, macos-x64, macos-arm64, mac-merge-update-info, web]
@@ -1053,6 +1115,7 @@ jobs:
           gh release edit "${TAG}" --repo "${REPO}" --notes "${NOTES}"
 
   publish:
+    if: github.event_name == 'push'
     concurrency:
       group: release-feed-${{ github.repository }}
       cancel-in-progress: false
