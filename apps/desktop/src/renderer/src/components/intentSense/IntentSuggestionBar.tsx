@@ -93,6 +93,7 @@ export function IntentSuggestionBar({
   messageScrollRef,
   onInsert,
   onLocate,
+  onLayoutStateChange,
 }: {
   kind: 'c2c' | 'group';
   conv: string;
@@ -103,6 +104,7 @@ export function IntentSuggestionBar({
   messageScrollRef?: RefObject<HTMLDivElement | null>;
   onInsert: (text: string) => void;
   onLocate?: (target: ReplySuggestionHistoryEntry['target']) => void | Promise<void>;
+  onLayoutStateChange?: (state: { visible: boolean; historyOpen: boolean }) => void;
 }): ReactElement | null {
   const notificationToast = useToastApi();
   const tabActive = useTabActive();
@@ -467,6 +469,15 @@ export function IntentSuggestionBar({
     },
     [scope],
   );
+  const suggestHistoryOpen = Boolean(historyPresent);
+  useEffect(() => {
+    if (!onLayoutStateChange) return;
+    onLayoutStateChange({ visible, historyOpen: visible && suggestHistoryOpen });
+  }, [onLayoutStateChange, visible, suggestHistoryOpen]);
+  useEffect(() => {
+    if (!onLayoutStateChange) return;
+    return () => onLayoutStateChange({ visible: false, historyOpen: false });
+  }, [onLayoutStateChange]);
   if (!visible) return null;
   const triggerManualRefresh = async (opts?: { skipImages?: boolean }) => {
     if (refreshPending.current || loading) return;

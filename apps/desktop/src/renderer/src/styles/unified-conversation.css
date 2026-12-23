@@ -51,28 +51,27 @@ html[data-weq-layout='single'] .composer.has-extensions > .composer-tools {
   grid-row: 4;
 }
 html[data-weq-layout='single']
-  .chat-pane.has-composer-extensions:has(.composer > :is(.emoji-panel, .composer-plus-panel)) {
+  .chat-pane.has-composer-extensions:is(.has-composer-emoji-panel, .has-composer-plus-panel) {
   --composer-height: var(--mobile-composer-panel-height, 336px) !important;
 }
-html[data-weq-layout='single']
-  .composer.has-extensions:has(> :is(.emoji-panel, .composer-plus-panel)) {
+html[data-weq-layout='single'] .composer.has-extensions:is(.has-emoji-panel, .has-plus-panel) {
   grid-template-rows: var(--mobile-composer-editor-height, 42px) 48px minmax(0, 1fr);
 }
 html[data-weq-layout='single']
-  .composer.has-extensions:has(> :is(.emoji-panel, .composer-plus-panel))
+  .composer.has-extensions:is(.has-emoji-panel, .has-plus-panel)
   > .composer-extensions {
   display: none;
 }
 html[data-weq-layout='single']
-  .composer.has-extensions:has(> :is(.emoji-panel, .composer-plus-panel))
+  .composer.has-extensions:is(.has-emoji-panel, .has-plus-panel)
   > .composer-editor,
 html[data-weq-layout='single']
-  .composer.has-extensions:has(> :is(.emoji-panel, .composer-plus-panel))
+  .composer.has-extensions:is(.has-emoji-panel, .has-plus-panel)
   > .mobile-composer-expand-button {
   grid-row: 1;
 }
 html[data-weq-layout='single']
-  .composer.has-extensions:has(> :is(.emoji-panel, .composer-plus-panel))
+  .composer.has-extensions:is(.has-emoji-panel, .has-plus-panel)
   > .composer-tools {
   grid-row: 2;
 }
@@ -480,16 +479,16 @@ html[data-theme='dark'] .weq-effort-slider {
   opacity: 0.55;
   cursor: default;
 }
-html[data-weq-layout='single'] .composer.has-extensions:has(.weq-assistant-parameters) {
+html[data-weq-layout='single'] .composer.has-extensions.has-assistant-parameters {
   grid-template-rows: max-content var(--weq-composer-quote-space, 0px) minmax(
       var(--mobile-composer-editor-height, 42px),
       1fr
     ) max-content;
 }
-html[data-weq-layout='single'] .composer:has(.weq-assistant-parameters) > .composer-tools {
+html[data-weq-layout='single'] .composer.has-assistant-parameters > .composer-tools {
   overflow: visible;
 }
-.composer:has(.weq-assistant-parameters) > .composer-tools {
+.composer.has-assistant-parameters > .composer-tools {
   height: auto;
   min-height: 42px;
   flex-wrap: nowrap;
@@ -497,15 +496,15 @@ html[data-weq-layout='single'] .composer:has(.weq-assistant-parameters) > .compo
   align-content: flex-start;
   align-items: center;
 }
-.composer:has(.weq-assistant-parameters) > .composer-tools > button {
+.composer.has-assistant-parameters > .composer-tools > button {
   flex: 0 0 32px;
   width: 32px;
 }
-.composer.has-extensions:has(.weq-assistant-parameters) {
+.composer.has-extensions.has-assistant-parameters {
   grid-template-rows: auto auto var(--weq-composer-quote-space, 0px) minmax(0, 1fr);
 }
 @container (max-width: 620px) {
-  .composer:has(.weq-assistant-parameters) > .composer-tools {
+  .composer.has-assistant-parameters > .composer-tools {
     flex-wrap: wrap;
   }
   .weq-assistant-parameters {

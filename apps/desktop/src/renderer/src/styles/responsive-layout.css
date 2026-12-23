@@ -194,9 +194,13 @@ html[data-weq-mobile-client='true'][data-weq-layout='wide'] .composer-editor {
 html[data-weq-mobile-client='true'][data-weq-layout='wide'] :where(
     .app-shell-root[data-weq-compact-viewport]
   )
-  .chat-pane:not(.composer-collapsed, .selection-mode):has(
-    > .composer:not(.has-media-attachments, .has-extensions)
-      > .composer-editor:not(.composer-row-hidden)
+  .chat-pane:not(
+    .composer-collapsed,
+    .selection-mode,
+    .without-composer,
+    .has-composer-media,
+    .has-composer-extensions,
+    .has-composer-panel-replaces-editor
   ) {
   --composer-height: min(
     var(--desktop-composer-height, 190px),
@@ -234,7 +238,7 @@ html[data-weq-mobile-client='true'][data-weq-layout='wide'] :where(
 
 @media (max-height: 600px) {
   html[data-weq-layout='single']
-    .chat-pane:has(.composer > :is(.emoji-panel, .composer-plus-panel)) {
+    .chat-pane:is(.has-composer-emoji-panel, .has-composer-plus-panel) {
     --composer-height: min(
       var(--mobile-composer-panel-height, 336px),
       calc(var(--weq-mobile-viewport-height, 100dvh) - 112px)

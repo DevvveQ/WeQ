@@ -1144,6 +1144,22 @@ function ChatPaneContent({
   const sidecarOpen = useWorkspaceSidecarOpen();
   // 桌面沿用收纳偏好；手机输入区常驻，但进入会话不自动聚焦。
   const [composerCollapsed, setComposerCollapsed] = useState(loadComposerCollapsed);
+  const [intentSuggestLayout, setIntentSuggestLayout] = useState<{
+    visible: boolean;
+    historyOpen: boolean;
+  }>({ visible: false, historyOpen: false });
+  const handleIntentSuggestLayout = useCallback(
+    (next: { visible: boolean; historyOpen: boolean }) => {
+      setIntentSuggestLayout((prev) =>
+        prev.visible === next.visible && prev.historyOpen === next.historyOpen ? prev : next,
+      );
+    },
+    [],
+  );
+  const [memeSuggestVisible, setMemeSuggestVisible] = useState(false);
+  const [voiceRecordBodyVisible, setVoiceRecordBodyVisible] = useState(false);
+  const [groupSectionsHovered, setGroupSectionsHovered] = useState(false);
+  const [conversationActionsVisible, setConversationActionsVisible] = useState(false);
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [fontOpen, setFontOpen] = useState(false);
   const composerFontAvailable = Boolean(
@@ -7181,8 +7197,19 @@ function ChatPaneContent({
         messageHistoryActive && 'with-message-history',
         !composerVisible && !selectionMode && 'without-composer',
         hasComposerExtensions && !selectionMode && 'has-composer-extensions',
+        Boolean(headerActions) && 'has-header-actions',
+        (conversation.type === 'group' || conversation.type === 'direct') &&
+          conversationActionsVisible &&
+          'has-conversation-actions',
         compactHeader && 'has-compact-header',
         conversation.type === 'group' ? 'with-group-info' : '',
+        conversation.type === 'group' &&
+          groupInfoPresent &&
+          groupInfoVisible &&
+          !sidecarOpen &&
+          !messageHistoryActive &&
+          groupSectionsHovered &&
+          'is-group-sections-hovered',
         conversation.type === 'group' &&
           (groupInfoCollapsed || sidecarOpen) &&
           !messageHistoryActive
@@ -7191,6 +7218,49 @@ function ChatPaneContent({
         mobileGroupInfoVisible && 'is-mobile-group-info-open',
         groupInfoOverlay && groupInfoPresent && 'is-mobile-group-info-present',
         composerCollapsed && !selectionMode ? 'composer-collapsed' : '',
+        (composerVisible || selectionMode) && voicePanelActive && 'has-composer-voice',
+        (composerVisible || selectionMode) &&
+          voicePanelActive &&
+          voiceRecordBodyVisible &&
+          'has-composer-voice-record',
+        (composerVisible || selectionMode) && hasQuote && 'has-composer-quote',
+        (composerVisible || selectionMode) &&
+          pendingSuperEmoji !== null &&
+          'has-composer-single-send',
+        (composerVisible || selectionMode) && mediaAttachments.length > 0 && 'has-composer-media',
+        (composerVisible || selectionMode) &&
+          composerPanelReplacesEditor &&
+          'has-composer-panel-replaces-editor',
+        (composerVisible || selectionMode) &&
+          !mobileComposerExpanded &&
+          ((composerFontAvailable && fontOpen) || emojiOpen) &&
+          'has-composer-emoji-panel',
+        (composerVisible || selectionMode) &&
+          toolsOpen &&
+          hasPlusActions &&
+          'has-composer-plus-panel',
+        intentSupported &&
+          !composerCollapsed &&
+          !selectionMode &&
+          conversation?.type !== undefined &&
+          !readOnly &&
+          memeSuggestEnabled &&
+          onSendMeme &&
+          memeSuggestVisible &&
+          'has-meme-suggest',
+        intentSupported &&
+          !composerCollapsed &&
+          !selectionMode &&
+          conversation?.type !== undefined &&
+          intentSuggestLayout.visible &&
+          'has-int-suggest',
+        intentSupported &&
+          !composerCollapsed &&
+          !selectionMode &&
+          conversation?.type !== undefined &&
+          intentSuggestLayout.visible &&
+          intentSuggestLayout.historyOpen &&
+          'has-int-history-open',
         selectionMode ? 'selection-mode' : '',
         mobileComposerLong ? 'mobile-composer-long' : '',
         mobileComposerExpanded ? 'mobile-composer-expanded-open' : '',
@@ -7415,6 +7485,7 @@ function ChatPaneContent({
             {conversation.type === 'group' || conversation.type === 'direct' ? (
               <ConversationMessageActions
                 conversation={conversation}
+                onVisibleChange={setConversationActionsVisible}
                 onRoaming={onOpenRoamingBackfill}
                 onAdd={onAddMessage}
                 onDeleted={
@@ -8134,6 +8205,7 @@ function ChatPaneContent({
               onOpenLeftMembers={
                 onOpenGroupLeftMembers ? () => onOpenGroupLeftMembers(conversation) : undefined
               }
+              onSidebarHoverChange={setGroupSectionsHovered}
             />
           ) : null}
         </>
@@ -8190,6 +8262,7 @@ function ChatPaneContent({
         <MemeSuggestBar
           subscribeText={subscribeComposerText}
           scope={`${conversation.type}:${conversation.id}`}
+          onVisibleChange={setMemeSuggestVisible}
           onSendMeme={(item) => onSendMeme(conversation, item)}
         />
       ) : null}
@@ -8206,6 +8279,7 @@ function ChatPaneContent({
           latestMessageId={latestSuggestionId}
           messages={visibleMessages}
           messageScrollRef={messageScrollRef}
+          onLayoutStateChange={handleIntentSuggestLayout}
           onLocate={async (target) => {
             await jumpToSeq({
               msgId: target.msgId,
@@ -8239,6 +8313,11 @@ function ChatPaneContent({
             voicePanelActive && 'voice-open',
             dropActive && 'is-dropping',
             selectionMode && 'selection-mode',
+            Boolean(composerParameters) && 'has-assistant-parameters',
+            !mobileComposerExpanded &&
+              ((composerFontAvailable && fontOpen) || emojiOpen) &&
+              'has-emoji-panel',
+            toolsOpen && hasPlusActions && 'has-plus-panel',
           )}
           onDragOver={handleComposerDragOver}
           onDragLeave={handleComposerDragLeave}
@@ -8780,6 +8859,7 @@ function ChatPaneContent({
               onTextChange={setSpeechDraftText}
               onUseTranscriptDraft={applyTranscriptToEmptyDraft}
               onExitVoiceMode={closeVoicePanel}
+              onRecordBodyVisibleChange={setVoiceRecordBodyVisible}
               groupId={
                 conversation.type === 'group' ? Number(conversation.group.identityValue) : undefined
               }

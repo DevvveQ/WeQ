@@ -379,7 +379,8 @@ export function ContactIdentity({
     localOnly,
     fields: omitBody ? [] : undefined,
   });
-  const avatarClass = `weq-profile-avatar${person.clone ? ' weq-clone-profile-avatar' : ''}`;
+  const [hasPendant, setHasPendant] = useState(false);
+  const avatarClass = `weq-profile-avatar${person.clone ? ' weq-clone-profile-avatar' : ''}${hasPendant ? ' has-pendant' : ''}`;
   const personQq =
     !person.clone && ['QQ', 'UIN'].includes(person.identityLabel) ? person.identityValue : '';
   useEffect(() => {
@@ -390,7 +391,7 @@ export function ContactIdentity({
       <Avatar name={title} avatarUrl={person.avatarUrl} seed={person.identityValue} />
       {person.clone ? <VirtualConversationBadge /> : null}
       {pendant && !person.clone && ['QQ', 'UIN'].includes(person.identityLabel) ? (
-        <ContactPendant person={person} />
+        <ContactPendant person={person} onVisibleChange={setHasPendant} />
       ) : null}
     </>
   );
@@ -537,11 +538,22 @@ function IdentityNumber({ label, value }: { label: string; value: string }) {
   );
 }
 
-function ContactPendant({ person }: { person: ProfilePerson }) {
+function ContactPendant({
+  person,
+  onVisibleChange,
+}: {
+  person: ProfilePerson;
+  onVisibleChange: (visible: boolean) => void;
+}) {
   const result = useContactDress(person.identityValue, person.kind !== 'bot');
   const url = result.data?.widgetUrl;
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
-  return url && failedUrl !== url ? (
+  const visible = Boolean(url && failedUrl !== url);
+  useEffect(() => {
+    onVisibleChange(visible);
+    return () => onVisibleChange(false);
+  }, [visible, onVisibleChange]);
+  return visible && url ? (
     <img
       className="weq-contact-pendant"
       src={dressUrl(url)}

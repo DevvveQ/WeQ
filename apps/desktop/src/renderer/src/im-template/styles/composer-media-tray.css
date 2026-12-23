@@ -73,7 +73,7 @@ html[data-theme='dark'] .composer-media-tray > .composer-single-card {
   background: color-mix(in srgb, var(--weq-accent-effective) 10%, transparent);
 }
 
-:where(html[data-weq-layout='single']) .chat-pane:has(.composer.has-media-attachments) {
+:where(html[data-weq-layout='single']) .chat-pane.has-composer-media {
   --composer-height: calc(
     var(--mobile-composer-editor-height, 42px) +
     138px +

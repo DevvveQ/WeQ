@@ -123,7 +123,7 @@ html[data-theme='dark'] {
 }
 
 /* 合成转发编辑态需容纳拖拽柄与表单控件，取消气泡最大宽度限制。 */
-.message-line:is(.weq-mf-row, .weq-mf-record-msg):has(.weq-mf-row-edit) > .message-bubble {
+.message-line:is(.weq-mf-row, .weq-mf-record-msg).is-editable > .message-bubble {
   max-width: 100%;
   flex: 1 1 auto;
 }
@@ -169,9 +169,7 @@ html:not([data-weq-layout='single'])
     .weq-ar-tool .weq-recalled,
     .weq-chatrecords-msg.is-bubble
   )
-  .message-bubble:has(
-    > .weq-repeat-content > .weq-message-side > .weq-message-provenance.is-side:not(.is-hover-only)
-  ) {
+  .message-bubble[data-has-always-meta] {
   max-width: min(75%, calc(100% - 154px));
 }
 
@@ -210,20 +208,14 @@ html:not([data-weq-layout='single'])
 }
 
 /* 单栏（手机竖屏 / ≤760px 窄窗）：存在常驻侧边元数据时，侧边优先、允许竖叠（不超过消息高度），放不下落下方。 */
-html[data-weq-layout='single']
-.message-bubble:has(
-  > .weq-repeat-content > .weq-message-side > .weq-message-provenance.is-side:not(.is-hover-only)
-) {
+html[data-weq-layout='single'] .message-bubble[data-has-always-meta] {
   flex: 1 1 auto;
   min-width: 0;
   max-width: 100%;
   margin-inline: 0;
 }
 
-html[data-weq-layout='single']
-  .weq-repeat-content:has(
-    > .weq-message-side > .weq-message-provenance.is-side:not(.is-hover-only)
-  ) {
+html[data-weq-layout='single'] .weq-repeat-content[data-has-always-meta] {
   display: flex;
   flex-direction: row;
   flex-wrap: wrap;
@@ -233,42 +225,35 @@ html[data-weq-layout='single']
   width: 100%;
 }
 
-html[data-weq-layout='single']
-  .message-line.mine
-  .weq-repeat-content:has(
-    > .weq-message-side > .weq-message-provenance.is-side:not(.is-hover-only)
-  ) {
+html[data-weq-layout='single'] .message-line.mine .weq-repeat-content[data-has-always-meta] {
   flex-direction: row-reverse;
 }
 
-html[data-weq-layout='single']
-  .weq-repeat-content:has(> .weq-message-side > .weq-message-provenance.is-side:not(.is-hover-only))
-  > .message-content {
+html[data-weq-layout='single'] .weq-repeat-content[data-has-always-meta] > .message-content {
   flex: 0 1 auto;
   min-width: 0;
   max-width: 88%;
 }
 
 html[data-weq-layout='single']
-  .weq-repeat-content:has(> .weq-message-side > .weq-message-provenance.is-side:not(.is-hover-only))
+  .weq-repeat-content[data-has-always-meta]
   > .message-content:has(.qq-md pre) {
   max-width: min(88%, 680px);
 }
 
 html[data-weq-layout='single']
-  .weq-repeat-content:has(> .weq-message-side > .weq-message-provenance.is-side:not(.is-hover-only))
+  .weq-repeat-content[data-has-always-meta]
   > .message-content.markdown-image-only {
   max-width: min(90%, 760px);
 }
 
 html[data-weq-layout='single']
-  .weq-repeat-content:has(> .weq-message-side > .weq-message-provenance.is-side:not(.is-hover-only))
+  .weq-repeat-content[data-has-always-meta]
   > .message-content.qq-bot-card {
   max-width: min(88%, 384px);
 }
 
-html[data-weq-layout='single']
-  .weq-message-side:has(> .weq-message-provenance.is-side:not(.is-hover-only)) {
+html[data-weq-layout='single'] .weq-message-side[data-has-always-meta] {
   position: relative;
   display: inline-flex;
   /* DOM 顺序为 [action, provenance]；对方消息视觉上保持 [provenance, action] 紧贴气泡。 */
@@ -281,9 +266,7 @@ html[data-weq-layout='single']
   padding-block-end: 2px;
 }
 
-html[data-weq-layout='single']
-  .message-line.mine
-  .weq-message-side:has(> .weq-message-provenance.is-side:not(.is-hover-only)) {
+html[data-weq-layout='single'] .message-line.mine .weq-message-side[data-has-always-meta] {
   flex-direction: row;
 }
 

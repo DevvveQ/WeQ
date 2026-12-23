@@ -314,7 +314,7 @@ html[data-theme='dark'] .weq-contact-card {
 
 /* 挂件预览与 QQ 装扮页一致：头像直径为挂件图片的 60%，两者同心。
  * 挂件占按钮的 152%，头像也按这个尺寸换算，不能套用主页的特殊缩放。 */
-.weq-contact-identity .weq-profile-avatar:has(.weq-contact-pendant) {
+.weq-contact-identity .weq-profile-avatar.has-pendant {
   display: inline-grid;
   place-items: center;
   overflow: visible;
@@ -323,13 +323,13 @@ html[data-theme='dark'] .weq-contact-card {
   border-radius: 50%;
 }
 
-.weq-contact-identity .weq-profile-avatar:has(.weq-contact-pendant) .avatar {
+.weq-contact-identity .weq-profile-avatar.has-pendant .avatar {
   width: calc(152% * 0.6);
   height: calc(152% * 0.6);
   border-radius: 50%;
 }
 
-.weq-contact-identity .weq-profile-avatar:has(.weq-contact-pendant) .avatar img {
+.weq-contact-identity .weq-profile-avatar.has-pendant .avatar img {
   border-radius: 50%;
 }
 

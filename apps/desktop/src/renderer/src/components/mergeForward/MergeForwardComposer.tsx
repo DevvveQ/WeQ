@@ -859,7 +859,7 @@ function PreviewRow({
       intentEnabled={false}
       avatarOverride={avatarOverride}
       headingExtra={headingExtra}
-      rowClassName="weq-forward-row weq-mf-row"
+      rowClassName={cn('weq-forward-row weq-mf-row', !readOnly && 'is-editable')}
       grayTipClassName="weq-forward-graytip"
       onContextMenu={
         readOnly
@@ -1771,7 +1771,7 @@ function NestedRecordRow({
       align="start"
       variant="compact"
       intentEnabled={false}
-      rowClassName="weq-forward-row weq-mf-record-msg"
+      rowClassName="weq-forward-row weq-mf-record-msg is-editable"
       grayTipClassName="weq-forward-graytip"
       headingExtra={
         <>

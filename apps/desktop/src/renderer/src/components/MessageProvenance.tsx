@@ -247,6 +247,10 @@ export function MessageSideSlot({
     onOpenDeviceDetails,
   });
   const sideRef = useRef<HTMLDivElement>(null);
+  const markedParentsRef = useRef<{ row: HTMLElement | null; bubble: HTMLElement | null }>({
+    row: null,
+    bubble: null,
+  });
   const [singleLayout, setSingleLayout] = useState(
     () =>
       typeof document !== 'undefined' && document.documentElement.dataset.weqLayout === 'single',
@@ -256,10 +260,27 @@ export function MessageSideSlot({
   useLayoutEffect(() => {
     const side = sideRef.current;
     if (!side) return;
+    const row = side.parentElement;
+    const bubble = row?.parentElement ?? null;
     if (!hasAlwaysMeta) {
+      delete side.dataset.hasAlwaysMeta;
+      if (markedParentsRef.current.row) delete markedParentsRef.current.row.dataset.hasAlwaysMeta;
+      if (markedParentsRef.current.bubble) {
+        delete markedParentsRef.current.bubble.dataset.hasAlwaysMeta;
+      }
+      markedParentsRef.current = { row: null, bubble: null };
+      if (row) delete row.dataset.hasAlwaysMeta;
+      if (bubble) delete bubble.dataset.hasAlwaysMeta;
       clearSideMetaLayout(side);
       return;
     }
+    const prev = markedParentsRef.current;
+    if (prev.row && prev.row !== row) delete prev.row.dataset.hasAlwaysMeta;
+    if (prev.bubble && prev.bubble !== bubble) delete prev.bubble.dataset.hasAlwaysMeta;
+    markedParentsRef.current = { row, bubble };
+    side.dataset.hasAlwaysMeta = '1';
+    if (row) row.dataset.hasAlwaysMeta = '1';
+    if (bubble) bubble.dataset.hasAlwaysMeta = '1';
     const update = () => {
       const nextSingle = document.documentElement.dataset.weqLayout === 'single';
       setSingleLayout((prev) => (prev === nextSingle ? prev : nextSingle));
@@ -267,7 +288,6 @@ export function MessageSideSlot({
     };
     update();
     const unsubscribe = subscribeResponsiveLayout(update);
-    const row = side.parentElement;
     const content = row?.querySelector<HTMLElement>(':scope > .message-content');
     const observer =
       singleLayout && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(update) : null;
@@ -280,6 +300,16 @@ export function MessageSideSlot({
       observer?.disconnect();
     };
   }, [hasAlwaysMeta, hasAction, layoutKey, singleLayout]);
+
+  useLayoutEffect(
+    () => () => {
+      const { row, bubble } = markedParentsRef.current;
+      if (row) delete row.dataset.hasAlwaysMeta;
+      if (bubble) delete bubble.dataset.hasAlwaysMeta;
+      markedParentsRef.current = { row: null, bubble: null };
+    },
+    [],
+  );
 
   if (!action && !provenance) return null;
   return (

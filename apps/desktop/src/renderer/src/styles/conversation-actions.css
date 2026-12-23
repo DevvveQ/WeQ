@@ -241,46 +241,31 @@ html[data-theme='dark'] .weq-group-content-actions button {
   border-color: var(--weq-border-strong);
 }
 :where(html[data-weq-layout='single'])
-  .chat-pane:not(.has-compact-header):has(
-    .chat-header-roaming-action,
-    .weq-conversation-message-actions
-  ) {
+  .chat-pane.has-conversation-actions:not(.has-compact-header) {
   --chat-header-height: 84px !important;
 }
 :where(html[data-weq-layout='single'])
-  .chat-pane:not(.has-compact-header):has(
-    .chat-header-roaming-action,
-    .weq-conversation-message-actions
-  )
+  .chat-pane.has-conversation-actions:not(.has-compact-header)
   > .chat-header {
   grid-template-rows: 42px 42px;
   gap: 0 4px;
 }
 :where(html[data-weq-layout='single'])
-  .chat-pane:not(.has-compact-header):has(
-    .chat-header-roaming-action,
-    .weq-conversation-message-actions
-  )
+  .chat-pane.has-conversation-actions:not(.has-compact-header)
   .chat-header
   > .back-button {
   grid-row: 1;
   grid-column: 1;
 }
 :where(html[data-weq-layout='single'])
-  .chat-pane:not(.has-compact-header):has(
-    .chat-header-roaming-action,
-    .weq-conversation-message-actions
-  )
+  .chat-pane.has-conversation-actions:not(.has-compact-header)
   .chat-title {
   grid-row: 1;
   grid-column: 2 / -1;
   overflow: hidden;
 }
 :where(html[data-weq-layout='single'])
-  .chat-pane:not(.has-compact-header):has(
-    .chat-header-roaming-action,
-    .weq-conversation-message-actions
-  )
+  .chat-pane.has-conversation-actions:not(.has-compact-header)
   .chat-actions {
   grid-row: 2;
   grid-column: 1 / -1;
@@ -291,16 +276,13 @@ html[data-theme='dark'] .weq-group-content-actions button {
   scrollbar-width: thin;
 }
 :where(html[data-weq-layout='single'])
-  .chat-pane:not(.has-compact-header):has(
-    .chat-header-roaming-action,
-    .weq-conversation-message-actions
-  )
+  .chat-pane.has-conversation-actions:not(.has-compact-header)
   .chat-actions
   .icon-button {
   flex: 0 0 36px;
 }
 :where(html[data-weq-layout='single'])
-  .chat-pane:not(.has-compact-header):has(.weq-conversation-message-actions)
+  .chat-pane.has-conversation-actions:not(.has-compact-header)
   .chat-actions
   .weq-conversation-message-actions {
   flex: 0 0 auto;

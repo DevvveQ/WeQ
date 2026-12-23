@@ -99,7 +99,7 @@ html[data-theme][data-component-style='yunli']:not([data-weq-layout='single'])
 html[data-theme][data-component-style='yunli']:not([data-weq-layout='single'])
   .app-shell-root
   .chat-main
-  .chat-pane:not(.composer-collapsed):has(> .weq-int-suggest)
+  .chat-pane:not(.composer-collapsed).has-int-suggest
   > .composer:not(.selection-mode) {
   border-top: 0;
   border-top-left-radius: 0;

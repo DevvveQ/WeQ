@@ -601,13 +601,13 @@
   -webkit-appearance: none;
 }
 
-:where(html[data-weq-layout='single']) .search-box:has(input:not(:placeholder-shown)) {
+:where(html[data-weq-layout='single']) .search-box.has-query {
   grid-template-columns: 22px minmax(0, 1fr);
   justify-content: stretch;
 }
 
 :where(html[data-weq-layout='single']) .search-box:focus-within input,
-:where(html[data-weq-layout='single']) .search-box:has(input:not(:placeholder-shown)) input {
+:where(html[data-weq-layout='single']) .search-box.has-query input {
   width: 100%;
 }
 
@@ -759,23 +759,23 @@
   background: #f1f2f4;
 }
 
-:where(html[data-weq-layout='single']) .chat-pane:has(.composer > .emoji-panel),
-:where(html[data-weq-layout='single']) .chat-pane:has(.composer > .composer-plus-panel) {
+:where(html[data-weq-layout='single']) .chat-pane.has-composer-emoji-panel,
+:where(html[data-weq-layout='single']) .chat-pane.has-composer-plus-panel {
   --composer-height: var(--mobile-composer-panel-height, 336px) !important;
 }
 
-:where(html[data-weq-layout='single']) .chat-pane:has(.composer > .emoji-panel) {
+:where(html[data-weq-layout='single']) .chat-pane.has-composer-emoji-panel {
   --mobile-composer-panel-height: min(
     452px,
     calc(var(--weq-mobile-viewport-height, 100dvh) - 112px)
   );
 }
 
-:where(html[data-weq-layout='single']) .chat-pane:has(.composer > .emoji-panel) .composer {
+:where(html[data-weq-layout='single']) .chat-pane.has-composer-emoji-panel .composer {
   grid-template-rows: var(--mobile-composer-editor-height, 42px) 48px minmax(0, 1fr);
 }
 
-:where(html[data-weq-layout='single']) .chat-pane:has(.composer > .composer-plus-panel) .composer {
+:where(html[data-weq-layout='single']) .chat-pane.has-composer-plus-panel .composer {
   grid-template-rows: var(--mobile-composer-editor-height, 42px) 48px minmax(0, 1fr);
 }
 

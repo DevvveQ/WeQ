@@ -17,7 +17,7 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
-import { useContext, useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Conversation } from '../im-template/template/types';
 import {
   conversationAnalysisTarget,
@@ -57,6 +57,7 @@ export function ConversationMessageActions({
   onBug,
   bugOnline = false,
   onGroupEvents,
+  onVisibleChange,
 }: {
   conversation: Conversation;
   onRoaming?: (conversation: Conversation) => void;
@@ -74,6 +75,8 @@ export function ConversationMessageActions({
   onBug?: () => void;
   bugOnline?: boolean;
   onGroupEvents?: () => void;
+  /** 实际是否渲染操作按钮时通知外层 .chat-pane，避免移动端 :has() 扫描。 */
+  onVisibleChange?: (visible: boolean) => void;
 }) {
   const directory = useContext(ConversationDirectoryContext);
   const openWorkspace = useContext(ContactWorkspaceNavigationContext);
@@ -274,7 +277,12 @@ export function ConversationMessageActions({
       : []),
   ];
   // 没有宿主能力的虚拟对象不单独显示空工具栏。
-  if (actions.length === 1 && !tools.length) return null;
+  const visible = !(actions.length === 1 && !tools.length);
+  useLayoutEffect(() => {
+    onVisibleChange?.(visible);
+    return () => onVisibleChange?.(false);
+  }, [visible, onVisibleChange]);
+  if (!visible) return null;
   const menuActions =
     menu && (compact ? actions : actions.find((item) => item.label === menu.label)?.children);
   const open = (button: HTMLButtonElement, label: string) => {

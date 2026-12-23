@@ -328,7 +328,7 @@ export function ReadonlyConversationPane({
           }}
         >
           <form
-            className="weq-conversation-notice"
+            className="weq-conversation-notice has-input"
             onSubmit={(event) => {
               event.preventDefault();
               if (keyword.trim()) void find();

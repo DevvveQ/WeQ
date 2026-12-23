@@ -1,12 +1,19 @@
-import { useContext, useRef, useState } from 'react';
+import { useCallback, useContext, useLayoutEffect, useRef, useState } from 'react';
 import { Avatar } from '../im-template/template/primitives';
 import { cn } from '../im-template/template/classNames';
 import { ChatQqShowEnabledContext, useChatQqShow } from '../lib/chatQqShow';
 import { qqShowUrl } from '../lib/resourceUrl';
 import { AvatarPendantImage } from './AvatarPendantImage';
 
-function QqShowAvatar({ src }: { src: string }) {
+function QqShowAvatar({
+  src,
+  onReadyChange,
+}: {
+  src: string;
+  onReadyChange: (src: string, ready: boolean) => void;
+}) {
   const [ready, setReady] = useState(false);
+  useLayoutEffect(() => () => onReadyChange(src, false), [src, onReadyChange]);
   return (
     <img
       className={cn('weq-qqshow-avatar')}
@@ -18,7 +25,10 @@ function QqShowAvatar({ src }: { src: string }) {
         // URL 已返回不代表图片可绘制。解码失败时继续显示原头像。
         try {
           await image.decode();
-          if (image.isConnected) setReady(true);
+          if (image.isConnected) {
+            setReady(true);
+            onReadyChange(src, true);
+          }
         } catch {
           // QQ 秀保持隐藏。
         }
@@ -55,11 +65,22 @@ export function SenderAvatar({
   const avatarRef = useRef<HTMLSpanElement>(null);
   const qqShowInfo = useChatQqShow(uin, qqShowEnabled, avatarRef);
   const qqShowSrc = qqShowInfo?.url ? qqShowUrl(qqShowInfo.url, qqShowInfo.expiresAt) : '';
+  const [readyQqShowSrc, setReadyQqShowSrc] = useState<string | null>(null);
+  const handleQqShowReadyChange = useCallback((src: string, ready: boolean) => {
+    setReadyQqShowSrc((current) => (ready ? src : current === src ? null : current));
+  }, []);
+  const qqShowReady = Boolean(qqShowSrc && readyQqShowSrc === qqShowSrc);
   return (
-    <span ref={avatarRef} className={cn('weq-avatar-pendant')} title={qqShowSrc ? name : undefined}>
+    <span
+      ref={avatarRef}
+      className={cn('weq-avatar-pendant', qqShowReady && 'has-qqshow')}
+      title={qqShowSrc ? name : undefined}
+    >
       <Avatar name={name} avatarUrl={avatarUrl} seed={seed} resolution={resolution} />
       <AvatarPendantImage widget={widget} fallbackUrl={fallbackUrl} />
-      {qqShowSrc ? <QqShowAvatar key={qqShowSrc} src={qqShowSrc} /> : null}
+      {qqShowSrc ? (
+        <QqShowAvatar key={qqShowSrc} src={qqShowSrc} onReadyChange={handleQqShowReadyChange} />
+      ) : null}
     </span>
   );
 }

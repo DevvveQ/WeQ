@@ -363,13 +363,12 @@ button.composer-single-thumb {
   overflow: hidden;
 }
 
-:where(html:not([data-weq-layout='single']))
-  .chat-pane:has(.composer.voice-open .voice-panel-body) {
+:where(html:not([data-weq-layout='single'])) .chat-pane.has-composer-voice-record {
   --weq-voice-composer-height: calc(190px + var(--weq-composer-quote-space, 0px) * 30 / 38);
 }
 
 :where(html:not([data-weq-layout='single']))
-  .chat-pane:not(.composer-collapsed):has(.composer.voice-open .voice-panel-body) {
+  .chat-pane.has-composer-voice-record:not(.composer-collapsed) {
   --composer-height: max(
     var(--desktop-composer-height, 190px),
     var(--weq-voice-composer-height)
@@ -1242,7 +1241,7 @@ html[data-theme='dark'] .link-card-preview-card {
 
 /* 引用条占正文上面那一行：正文让出一行，整条输入区高度不变（不推挤消息列表）。 */
 
-:where(html:not([data-weq-layout='single'])) .chat-pane:has(> .composer.has-quote) {
+:where(html:not([data-weq-layout='single'])) .chat-pane.has-composer-quote {
   --weq-composer-quote-space: 38px;
 }
 
@@ -1270,7 +1269,7 @@ html[data-theme='dark'] .link-card-preview-card {
  * 压过那条规则。
  */
 
-:where(html[data-weq-layout='single']) .chat-pane:has(.composer.has-single-send) {
+:where(html[data-weq-layout='single']) .chat-pane.has-composer-single-send {
   --composer-height: calc(186px + var(--mobile-composer-safe-bottom)) !important;
 }
 
@@ -1309,8 +1308,11 @@ html[data-theme='dark'] .link-card-preview-card {
      这一整套只在面板没开时生效（下面 :not 链），所以不会把面板那三行布局搞乱。 */
 
 :where(html[data-weq-layout='single'])
-  .chat-pane:has(> .composer.has-quote:not(.voice-open, .selection-mode)):not(
-    :has(> .composer > :is(.emoji-panel, .composer-plus-panel))
+  .chat-pane.has-composer-quote:not(
+    .has-composer-voice,
+    .selection-mode,
+    .has-composer-emoji-panel,
+    .has-composer-plus-panel
   ) {
   --weq-composer-quote-space: 40px;
 }
@@ -1321,8 +1323,10 @@ html[data-theme='dark'] .link-card-preview-card {
     .has-single-send,
     .has-media-attachments,
     .has-extensions,
-    .selection-mode
-  ):not(:has(> .emoji-panel, > .composer-plus-panel)) {
+    .selection-mode,
+    .has-emoji-panel,
+    .has-plus-panel
+  ) {
   grid-template-rows: var(--weq-composer-quote-space, 0px) var(
       --mobile-composer-editor-height,
       42px
@@ -1346,7 +1350,7 @@ html[data-theme='dark'] .link-card-preview-card {
 }
 
 :where(html[data-weq-layout='single'])
-  .composer:has(> .emoji-panel, > .composer-plus-panel)
+  .composer:is(.has-emoji-panel, .has-plus-panel)
   > .composer-quote-slot {
   display: none;
 }
@@ -1501,7 +1505,7 @@ html[data-theme='dark'] .link-card-preview-card {
   box-shadow: none;
 }
 
-:where(html[data-weq-layout='single']) .chat-pane:has(.composer.voice-open) {
+:where(html[data-weq-layout='single']) .chat-pane.has-composer-voice {
   --mobile-voice-height: clamp(150px, 32dvh, 220px);
   --composer-height: calc(
     var(--mobile-voice-height) +

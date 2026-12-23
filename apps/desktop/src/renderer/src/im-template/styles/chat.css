@@ -197,7 +197,7 @@ html[data-component-style='yunli']:not(
     opacity: 0.56;
   }
 
-  .chat-pane:has(> .weq-group-sections:hover) > .group-info-toggle,
+  .chat-pane.is-group-sections-hovered > .group-info-toggle,
   .group-info-toggle:is(:hover, :focus-visible),
   .chat-pane:hover > .group-info-toggle[aria-expanded='false'] {
     opacity: 1;
@@ -278,7 +278,7 @@ html[data-component-style='yunli']:not(
 
 @media (prefers-reduced-motion: no-preference) {
   .chat-pane[data-group-info-motion] > .group-info-toggle,
-  .chat-pane:not(:has(.composer-resize:active)) > .composer-toggle {
+  body:not(.is-resizing-composer) .chat-pane > .composer-toggle {
     transition:
       translate var(--weq-chat-slide),
       opacity 100ms ease-out,
@@ -840,12 +840,11 @@ html[data-theme] .message-line .message-avatar-button:focus-visible {
  * 更接近 QQ 里的存在感，高度按原图比例自然向上伸展（绝对定位，不撑高消息行）。透明底，
  * 深浅模式都不需要额外底色；阴影只为让浅底上的白色服饰有轮廓。
  */
-.weq-avatar-pendant:has(> .weq-qqshow-avatar:not([hidden])) {
+.weq-avatar-pendant.has-qqshow {
   z-index: 1;
 }
 
-.weq-avatar-pendant:has(> .weq-qqshow-avatar:not([hidden]))
-  > :is(.avatar, .weq-avatar-pendant-img) {
+.weq-avatar-pendant.has-qqshow > :is(.avatar, .weq-avatar-pendant-img) {
   display: none;
 }
 
