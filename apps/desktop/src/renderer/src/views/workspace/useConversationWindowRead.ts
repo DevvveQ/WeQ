@@ -185,6 +185,8 @@ export function useConversationWindowSelection(
           (old.kind === 'group' || anchor.source !== 'roaming' || anchor.ntSeqVerified)
         )
           position.anchorSeq = anchor.msgSeq;
+        // 即使未开启自动续读，也保留轻量位置供「跳到上次阅读位置」按钮使用。
+        if (!resumeReadingPosition) conversationWindows.setPosition(windowKey, position);
       } else {
         position = undefined;
         if (atReadingEnd && (resumeReadingPosition || visitedHistoryRef.current))
@@ -197,7 +199,7 @@ export function useConversationWindowSelection(
           anchored: anchoredToLatest,
           hasOlder,
           hasNewer,
-          readingPosition: position,
+          readingPosition: resumeReadingPosition ? position : undefined,
           revision: loadedRevisionRef.current,
           dirty:
             conversationWindows.changedSince(windowKey, loadedRevisionRef.current) ||
@@ -205,7 +207,8 @@ export function useConversationWindowSelection(
           storedAt: Date.now(),
           verifiedAt: windowVerifiedAtRef.current,
         },
-        anchorIndex >= 0 ? anchorIndex : undefined,
+        // 仅在启用“恢复阅读位置”时按阅读锚点裁剪；默认模式保留最新尾部 200 条以维持 anchored 缓存命中。
+        resumeReadingPosition && anchorIndex >= 0 ? anchorIndex : undefined,
       );
     }
     if (trackedMessageScope !== messageScope) {
@@ -482,7 +485,7 @@ export function useConversationWindowEntry(
           (verifyUnknown && !cached.anchored) ||
           Date.now() - cached.verifiedAt > 30_000),
     );
-    if (cached && !dirty && Date.now() - cached.verifiedAt < 3000) {
+    if (cached && !dirty && Date.now() - cached.verifiedAt < 3_000) {
       // 完整首屏可能刚写入缓存，旧 effect 却在交付前被设置更新取消。
       // 新入口接过完整窗口及收尾，不能只跳过查询，留下旧入口的加载状态。
       if (entryLoadingRef.current) {
@@ -508,7 +511,7 @@ export function useConversationWindowEntry(
         cancelled = true;
       };
     }
-    if (!cached) setMessagesLoading(true);
+    setMessagesLoading(true);
     entryLoadingRef.current = true;
     setLoadingNewerMessages(false);
     if (cached?.anchored && resumable) {
@@ -650,8 +653,34 @@ export function useConversationWindowEntry(
             const page = mergeRoamingTimeline(kind, next.rows, [], {
               allowZeroSeq: kind === 'c2c' && isDatalineUid(conv),
             });
+            const hasOverlapOrContiguous = (() => {
+              if (loadedRef.current.length <= limit || page.length === 0) return false;
+              const existingKeys = new Set(loadedRef.current.map(timelineRowKey));
+              if (page.some((row) => existingKeys.has(timelineRowKey(row)))) return true;
+              const firstPageSeq = page[0]?.msgSeq;
+              const lastCachedSeq = loadedRef.current.at(-1)?.msgSeq;
+              if (
+                firstPageSeq &&
+                lastCachedSeq &&
+                /^\d+$/.test(firstPageSeq) &&
+                /^\d+$/.test(lastCachedSeq)
+              ) {
+                return BigInt(firstPageSeq) <= BigInt(lastCachedSeq) + 1n;
+              }
+              return false;
+            })();
+            const preservePagedCache = Boolean(
+              complete &&
+                !resumable &&
+                next.anchored &&
+                cached?.anchored &&
+                next !== cached &&
+                hasOverlapOrContiguous,
+            );
             const rows =
-              complete && localShown ? mergeRefreshedWindow(loadedRef.current, page, limit) : page;
+              complete && (localShown || preservePagedCache)
+                ? mergeRefreshedWindow(loadedRef.current, page, limit)
+                : page;
             if (!complete && !localShown)
               entryScrollIntentRef.current = { selection, revision: null };
             if (!firstRows && next.rows.length) {
@@ -713,7 +742,9 @@ export function useConversationWindowEntry(
             loadedRef.current = rows;
             pendingMessageCommit.current = performance.now();
             setLoaded(rows);
-            setHasOlder(next.hasOlder);
+            setHasOlder(
+              next.hasOlder || (preservePagedCache && loadedRef.current.length > page.length),
+            );
             setHasNewer(next.hasNewer);
             setAnchoredToLatest(next.anchored);
             setMessagesLoading(!complete);
@@ -842,16 +873,31 @@ export function useConversationWindowEntry(
             setHasOlder(false);
             return;
           }
-          // 请求期间用户仍可滚动；只在真正提交旧页前捕获此刻的可见消息。
-          pendingScrollRestoreRef.current = {
-            conversationId: conv,
-            position: captureReadingPosition(scroll, { transient: true }),
-          };
+          // 虚拟列表已接管前置补页锚定时无需重复做一次全行 DOM 二分采集；
+          // 仅非虚拟短列表（或首行尚无虚拟偏移时）才在提交前采集阅读位置。
+          const firstKey = loaded[0] ? timelineRowKey(loaded[0]) : undefined;
+          const virtualOwned = Boolean(
+            firstKey && timelineViewport(scroll)?.offset(firstKey) !== undefined,
+          );
+          if (!virtualOwned) {
+            pendingScrollRestoreRef.current = {
+              conversationId: conv,
+              position: captureReadingPosition(scroll, { transient: true }),
+            };
+          }
+          const wasVerified = verifiedWindowRowsRef.current === loadedRef.current;
           setLoaded((cur) => {
-            if (cur === loaded) return [...fresh, ...cur];
-            const seen = new Set(cur.map(timelineRowKey));
-            const merged = fresh.filter((m) => !seen.has(timelineRowKey(m)));
-            return merged.length ? [...merged, ...cur] : cur;
+            let next: MessageWire[];
+            if (cur === loaded) next = [...fresh, ...cur];
+            else {
+              const seen = new Set(cur.map(timelineRowKey));
+              const merged = fresh.filter((m) => !seen.has(timelineRowKey(m)));
+              next = merged.length ? [...merged, ...cur] : cur;
+            }
+            // 纯翻页扩展了已验证窗口的范围而非数据来源失效，同步更新已验证引用避免离开时误标 dirty。
+            if (wasVerified) verifiedWindowRowsRef.current = next;
+            loadedRef.current = next;
+            return next;
           });
           if (older.length < PAGE_SIZE) setHasOlder(false);
           commitPaging();
@@ -880,6 +926,8 @@ export function useConversationWindowEntry(
       messageBindingRef,
       selectionRef,
       windowRef,
+      loadedRef,
+      verifiedWindowRowsRef,
       setHasOlder,
     ],
   );
@@ -935,11 +983,18 @@ export function useConversationWindowEntry(
           const known = new Set(loaded.map(timelineRowKey));
           const fresh = newer.map(toMessageWire).filter((m) => !known.has(timelineRowKey(m))); // ASC, newer
           if (fresh.length > 0) {
+            const wasVerified = verifiedWindowRowsRef.current === loadedRef.current;
             setLoaded((cur) => {
-              if (cur === loaded) return [...cur, ...fresh];
-              const seen = new Set(cur.map(timelineRowKey));
-              const merged = fresh.filter((m) => !seen.has(timelineRowKey(m)));
-              return merged.length ? [...cur, ...merged] : cur;
+              let next: MessageWire[];
+              if (cur === loaded) next = [...cur, ...fresh];
+              else {
+                const seen = new Set(cur.map(timelineRowKey));
+                const merged = fresh.filter((m) => !seen.has(timelineRowKey(m)));
+                next = merged.length ? [...cur, ...merged] : cur;
+              }
+              if (wasVerified) verifiedWindowRowsRef.current = next;
+              loadedRef.current = next;
+              return next;
             });
             commitPaging();
           }
@@ -974,6 +1029,7 @@ export function useConversationWindowEntry(
       selectionRef,
       setLoadingNewerMessages,
       loadedRef,
+      verifiedWindowRowsRef,
       setHasNewer,
       setAnchoredToLatest,
     ],

@@ -162,11 +162,22 @@ export function useMessageWindowState({
       fresh: (target) => {
         const key = conversationWindowKey(messageScope, target.kind, target.conv);
         const cached = conversationWindows.peek(key);
+        // 用户刚翻过历史或留有阅读锚点的窗口由窗口自身维护，不由投机预取用 25 条尾页覆盖。
+        if (
+          cached &&
+          !cached.prefetched &&
+          (cached.readingPosition ||
+            (!cached.dirty &&
+              !conversationWindows.changedSince(key, cached.revision) &&
+              cached.rows.length > target.limit))
+        ) {
+          return true;
+        }
         return Boolean(
           cached &&
             !cached.dirty &&
             !conversationWindows.changedSince(key, cached.revision) &&
-            Date.now() - cached.verifiedAt < 3000,
+            Date.now() - cached.verifiedAt < 3_000,
         );
       },
       subscribe: (target, readWindow, prefetch, stage, error) => {

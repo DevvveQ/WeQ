@@ -50,20 +50,19 @@ export class ConversationEntryTransition extends Component<Props> {
       !previous.active ||
       scope === previous.scope ||
       previous.waiting ||
-      !scroll?.clientHeight ||
-      (!waiting && (this.entering || !allowsLayoutMotion(scroll)))
+      !waiting ||
+      !scroll?.clientHeight
     )
       return null;
     const content = contentRef.current;
-    const windowed = Boolean(
-      content?.classList.contains('is-windowed') && content.parentNode === scroll,
-    );
+    const hasContent = Boolean(content && content.parentNode === scroll);
+    const windowed = Boolean(hasContent && content?.classList.contains('is-windowed'));
     const visible: Element[] = [];
-    if (windowed && content) {
+    if (hasContent && content) {
       if (content.children.length > MAX_MEASURED_ROWS) return null;
       const bounds = scroll.getBoundingClientRect();
       for (const row of content.children) {
-        if (!row.classList.contains('weq-virtual-timeline-row')) continue;
+        if (windowed && !row.classList.contains('weq-virtual-timeline-row')) continue;
         const rect = row.getBoundingClientRect();
         if (rect.height > 0 && rect.bottom > bounds.top && rect.top < bounds.bottom)
           visible.push(row);
@@ -72,7 +71,7 @@ export class ConversationEntryTransition extends Component<Props> {
     const children = [...scroll.children];
     if (
       !fitsSnapshot(
-        windowed ? [...children.filter((child) => child !== content), ...visible] : children,
+        hasContent ? [...children.filter((child) => child !== content), ...visible] : children,
       )
     )
       return null;
@@ -83,9 +82,15 @@ export class ConversationEntryTransition extends Component<Props> {
     frame.style.width = `${scroll.offsetWidth}px`;
     frame.style.height = `${scroll.offsetHeight}px`;
     for (const child of children) {
-      if (windowed && child === content) {
-        // 保留虚拟列表的几何，但只复制视口里的实渲染行，不复制预挂载行和滚动预览。
-        const timeline = content.cloneNode(false);
+      if (hasContent && child === content) {
+        // 仅复制与当前视口相交的行；短列表非虚拟化时同步过滤离屏行以减少深拷贝成本。
+        const timeline = content.cloneNode(false) as HTMLDivElement;
+        if (!windowed && visible.length) {
+          const first = visible[0] as HTMLElement;
+          const offset = first.offsetTop;
+          if (offset > 0) timeline.style.paddingTop = `${offset}px`;
+          if (content.offsetHeight > 0) timeline.style.minHeight = `${content.offsetHeight}px`;
+        }
         for (const row of visible) timeline.appendChild(row.cloneNode(true));
         frame.append(timeline);
       } else {
