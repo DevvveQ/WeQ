@@ -48,8 +48,7 @@ const MOBILE_CONFIG = [
 ];
 const SOURCES = {
   qqdecoder: 'https://github.com/CattaFish/qqDecoder/blob/main/data/qq_subid_map.json',
-  'napcat-reference':
-    'https://github.com/DevvveQ/napcat_fork/blob/main/packages%2Fnapcat-core%2Fexternal%2Fappid.json',
+  // napcat-reference 为早期手动导入的只读历史快照，CI 不再拉取，故不登记公开链接。
   weq: 'https://github.com/DevvveQ/WeQ/blob/dev/scripts/refresh-qq-client-builds.mjs',
   'official-android':
     'https://im.qq.com/proxy/domain/qq-web.cdn-go.cn/im.qq.com_new/latest/rainbow/mobileConfig.json',

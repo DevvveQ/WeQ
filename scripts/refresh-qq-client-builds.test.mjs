@@ -625,6 +625,7 @@ test('公开鸿蒙配置只登记 9.2.71 手机和平板，刷新不会提升候
     });
   }
   assert.match(catalog.sources['harmony-profiles'], /harmony\.ts/);
+  assert.equal(catalog.sources['napcat-reference'], undefined);
   for (const id of [537405211, 537405222, 537405563, 537405574])
     assert.equal(catalog.entries[id], undefined);
 });

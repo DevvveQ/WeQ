@@ -671,9 +671,12 @@ function parsePersistedCache(raw: string | null): {
       !Number.isFinite(parsed.checkedAt)
     )
       return null;
+    const catalog = parseQqClientBuildCatalog(parsed.catalog);
+    // 清理旧版持久化缓存残留的已下线私有仓库链接；条目的历史来源标签保留不变。
+    delete catalog.sources['napcat-reference'];
     return {
       checkedAt: parsed.checkedAt,
-      catalog: parseQqClientBuildCatalog(parsed.catalog),
+      catalog,
     };
   } catch {
     return null;

@@ -1,9 +1,8 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-23T11:34:14Z",
+  "updatedAt": "2026-12-23T14:35:00Z",
   "sources": {
     "qqdecoder": "https://github.com/CattaFish/qqDecoder/blob/main/data/qq_subid_map.json",
-    "napcat-reference": "https://github.com/DevvveQ/napcat_fork/blob/main/packages%2Fnapcat-core%2Fexternal%2Fappid.json",
     "weq": "https://github.com/DevvveQ/WeQ/blob/dev/scripts/refresh-qq-client-builds.mjs",
     "official-android": "https://im.qq.com/proxy/domain/qq-web.cdn-go.cn/im.qq.com_new/latest/rainbow/mobileConfig.json",
     "official-desktop": "https://raw.githubusercontent.com/DevvveQ/WeQ/main/versions/supported.json",

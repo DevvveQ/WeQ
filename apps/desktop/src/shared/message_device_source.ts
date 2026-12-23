@@ -670,7 +670,7 @@ export const DEVICE_BUILD_SOURCE_LABELS: Readonly<Record<string, string>> = {
   qqdecoder: 'CattaFish/qqDecoder',
   'qqnt-patcher': 'CattaFish/QQNT-Patcher',
   'qqnt-patcher-android': 'CattaFish/QQNT-Patcher（明确标注 Android）',
-  'napcat-reference': 'NapCat 参考表',
+  'napcat-reference': 'NapCat 历史参考表（已归档）',
   'official-android': 'QQ 官方 Android',
   'official-desktop': 'QQ 官方桌面端',
   'qq-subid-supplement': 'GuZhi223 补充表',

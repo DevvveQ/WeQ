@@ -70,4 +70,22 @@ describe('消息设备详情证据', () => {
       expect(presentation?.iconLabel).not.toContain('9.2.90');
     }
   });
+
+  it('已归档的 NapCat 历史参考表保留条目但渲染为纯文本，不带失效外链', () => {
+    const build = resolveQqClientBuild(537246140).build;
+    expect(build?.platform).toBe('linux');
+    expect(build?.versions).toEqual(['3.2.12-28060', '3.2.12-28131']);
+    const evidence = deviceBuildEvidence(build, bundledQqClientBuildCatalog);
+    expect(evidence?.sources).toEqual([
+      {
+        key: 'napcat-reference',
+        label: 'NapCat 历史参考表（已归档）',
+        url: null,
+      },
+    ]);
+    const html = markup(evidence);
+    expect(html).toContain('NapCat 历史参考表（已归档）');
+    expect(html).not.toContain('<a ');
+    expect(html).not.toContain('href=');
+  });
 });

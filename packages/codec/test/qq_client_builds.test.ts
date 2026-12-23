@@ -625,6 +625,43 @@ describe('QQ 发送端构建表', () => {
     });
     await futureCache.refresh();
     expect(futureNetCalls).toBe(1);
+
+    // 旧版缓存中残留的已下线私有 napcat-reference 链接在读取时剥离，但条目来源标签保留
+    const legacyUrlCache = createQqClientBuildResolver({
+      now: () => 5500,
+      ttlMs: 1000,
+      storage: {
+        read: () =>
+          JSON.stringify({
+            schemaVersion: 1,
+            checkedAt: 5400,
+            catalog: {
+              schemaVersion: 1,
+              updatedAt: '2026-12-21T00:00:00Z',
+              sources: {
+                'napcat-reference': 'https://example.invalid/retired/appid.json',
+              },
+              entries: {
+                '537246140': {
+                  platform: 'linux',
+                  versions: ['3.2.12-28060'],
+                  sources: ['napcat-reference'],
+                },
+              },
+            },
+          }),
+        write: () => {},
+      },
+      fetchOptions: { mirrors: [''] },
+      fetcher: async () => {
+        throw new Error('should not fetch within ttl');
+      },
+    });
+    await legacyUrlCache.refresh();
+    expect(legacyUrlCache.catalog().sources['napcat-reference']).toBeUndefined();
+    expect(lookupQqClientBuild(537246140, legacyUrlCache.catalog())?.sources).toEqual([
+      'napcat-reference',
+    ]);
   });
 
   it('远端增量合并保留本地基线，拒绝坏数据、跨平台与跨产品线冲突', async () => {
