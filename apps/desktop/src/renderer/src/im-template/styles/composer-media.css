@@ -928,7 +928,13 @@ button.composer-single-thumb {
   margin: 4px 22px 0 0;
   padding: 5px 6px 5px 10px;
   border-radius: 9px;
-  background: color-mix(in srgb, var(--weq-fg-muted, #858585) 8%, transparent);
+  background: rgba(133, 133, 133, 0.08);
+}
+
+@supports (color: color-mix(in srgb, red, red)) {
+  .composer-quote {
+    background: color-mix(in srgb, var(--weq-fg-muted, #858585) 8%, transparent);
+  }
 }
 
 /* 左侧那根强调色竖条 —— QQ 引用块同款的位置标记。 */
@@ -952,9 +958,15 @@ button.composer-single-thumb {
   height: min(22px, calc(100% - 10px));
   border-radius: 2px;
   background: var(--weq-accent-effective, #0099ff);
-  box-shadow: 0 0 0 1px color-mix(in srgb, currentColor 32%, transparent);
+  box-shadow: 0 0 0 1px rgba(133, 133, 133, 0.32);
   opacity: 0;
   pointer-events: none;
+}
+
+@supports (color: color-mix(in srgb, red, red)) {
+  .weq-quote-source-mark {
+    box-shadow: 0 0 0 1px color-mix(in srgb, currentColor 32%, transparent);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1011,8 +1023,14 @@ button.composer-single-thumb {
 }
 
 .composer-quote-remove:hover {
-  background: color-mix(in srgb, var(--media-danger, #f0483e) 13%, transparent);
+  background: rgba(240, 72, 62, 0.13);
   color: var(--media-danger, #f0483e);
+}
+
+@supports (color: color-mix(in srgb, red, red)) {
+  .composer-quote-remove:hover {
+    background: color-mix(in srgb, var(--media-danger, #f0483e) 13%, transparent);
+  }
 }
 
 @keyframes link-card-in {
