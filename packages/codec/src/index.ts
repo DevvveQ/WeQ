@@ -23,10 +23,8 @@ export {
   type AntiRecallInterceptTipPayload,
 } from './domain/msg/anti_recall_tip';
 export {
-  ANY_CLIENT_POSSIBLE,
   analyzeOfflineClientCluster,
   analyzeOfflineClientClusterFromBlob,
-  describeClusterPossibilities,
   inferLiveClientClusterFromElems,
   inferOfflineClientCluster,
   inferOfflineClientClusterFromBlob,

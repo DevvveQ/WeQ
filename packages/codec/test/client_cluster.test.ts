@@ -535,7 +535,7 @@ describe('40801 离线端簇推断（合并重复分项）', () => {
     expect(inferLiveClientClusterFromElems('group', liveIosPic).cluster).toBeNull();
   });
 
-  it('为所有信息不足与粗略端簇分支给出具体原因与可能客户端', () => {
+  it('区分缺字段、规则不适用、跨平台重合与有效特征', () => {
     const emptyGroupReply = wrap40801([
       ...fieldVarint(41502, 0),
       ...fieldVarint(41510, 0),
@@ -543,14 +543,12 @@ describe('40801 离线端簇推断（合并重复分项）', () => {
       ...fieldVarint(41522, 0),
     ]);
     const replyAnalysis = analyzeOfflineClientClusterFromBlob('group', emptyGroupReply, 9, 33, 0);
+    expect(replyAnalysis.diagnostic.status).toBe('unmatched');
     expect(replyAnalysis.hint).toBeNull();
-    expect(replyAnalysis.diagnostic.reason).toContain('6 个端簇判断字段全部缺失');
+    expect(replyAnalysis.diagnostic.reason).toContain('6 个字段均未出现');
     expect(replyAnalysis.diagnostic.missingTags).toEqual([
       41511, 41512, 41521, 41528, 41531, 41532,
     ]);
-    expect(replyAnalysis.diagnostic.possibleClients).toContain('经典 PCQQ');
-    expect(replyAnalysis.diagnostic.possibleClients).toContain('iOS / iPad');
-    expect(replyAnalysis.diagnostic.possibleClients.endsWith('。')).toBe(false);
 
     const groupIosOnReply = wrap40801([
       ...fieldVarint(41502, 0),
@@ -565,11 +563,10 @@ describe('40801 离线端簇推断（合并重复分项）', () => {
       33,
       0,
     );
+    expect(disabledAnalysis.diagnostic.status).toBe('ambiguous');
     expect(disabledAnalysis.hint).toBeNull();
     expect(disabledAnalysis.diagnostic.reason).toContain('引用回复（9/33）');
     expect(disabledAnalysis.diagnostic.reason).toContain('未启用该推断');
-    expect(disabledAnalysis.diagnostic.possibleClients).toContain('iPhone QQ');
-    expect(disabledAnalysis.diagnostic.possibleClients).not.toContain('）（');
 
     const groupPartial = wrap40801([
       ...fieldVarint(41502, 0),
@@ -586,10 +583,9 @@ describe('40801 离线端簇推断（合并重复分项）', () => {
       '40012': 1,
       '40013': 1,
     });
+    expect(no40801.diagnostic.status).toBe('no-fields');
     expect(no40801.hint).toBeNull();
     expect(no40801.diagnostic.reason).toContain('没有 40801');
-    expect(no40801.diagnostic.possibleClients).toContain('桌面端 QQ');
-    expect(no40801.diagnostic.possibleClients).toContain('经典 PCQQ');
 
     const forwardCopy = analyzeOfflineClientClusterFromBlob('group', emptyGroupReply, 2, 1, 4);
     expect(forwardCopy.hint).toBeNull();
@@ -597,9 +593,9 @@ describe('40801 离线端簇推断（合并重复分项）', () => {
     expect(forwardCopy.diagnostic.reason).toContain('透传');
 
     const mergedForward = analyzeOfflineClientClusterFromBlob('c2c', emptyGroupReply, 8, 0, 0);
+    expect(mergedForward.diagnostic.status).toBe('unsupported');
     expect(mergedForward.hint).toBeNull();
     expect(mergedForward.diagnostic.reason).toContain('合并转发（8/0）');
-    expect(mergedForward.diagnostic.possibleClients).toContain('HarmonyOS QQ');
 
     const c2cTrap = wrap40801([
       ...fieldVarint(41502, 0),
@@ -614,13 +610,16 @@ describe('40801 离线端簇推断（合并重复分项）', () => {
     const picAnalysis = analyzeOfflineClientClusterFromBlob('c2c', c2cPicNoMd5, 2, 2, 0);
     expect(picAnalysis.hint).toBeNull();
     expect(picAnalysis.diagnostic.reason).toContain('40800.45424');
-    expect(picAnalysis.diagnostic.possibleClients).toContain('约两成 iOS 新图');
 
     const stickerAnalysis = analyzeOfflineClientClusterFromBlob('c2c', c2cPicNoMd5, 2, 4096, 0);
     expect(stickerAnalysis.hint).toBeNull();
-    expect(stickerAnalysis.diagnostic.possibleClients).toContain('5/208');
-    expect(stickerAnalysis.diagnostic.possibleClients).not.toContain('约两成');
 
+    expect(picAnalysis.diagnostic.reason).toContain('约两成');
+    expect(stickerAnalysis.diagnostic.reason).toContain('5/208');
+    expect(no40801.messageType).toBe('纯文本');
+    expect(
+      analyzeOfflineClientClusterFromBlob('group', new Uint8Array([1]), 2, 1, 0).diagnostic.status,
+    ).toBe('unparsed');
     const noVipGroupReply = wrap40801([...fieldVarint(41502, 0), ...fieldVarint(41510, 0)]);
     const noVipAnalysis = analyzeOfflineClientClusterFromBlob('group', noVipGroupReply, 9, 33, 0);
     expect(noVipAnalysis.diagnostic.reason).not.toContain('基础会员/铭牌');
@@ -631,8 +630,8 @@ describe('40801 离线端簇推断（合并重复分项）', () => {
       ...fieldVarint(41531, 0),
     ]);
     const desktopAnalysis = analyzeOfflineClientClusterFromBlob('group', groupDesktop, 2, 1, 0);
+    expect(desktopAnalysis.diagnostic.status).toBe('matched');
     expect(desktopAnalysis.hint?.kind).toBe('desktop');
-    expect(desktopAnalysis.diagnostic.possibleClients).toContain('群聊未排除');
 
     const otherTable = analyzeOfflineClientCluster('data_line_msg_table', {});
     expect(otherTable.hint).toBeNull();

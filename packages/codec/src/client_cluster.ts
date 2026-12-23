@@ -13,6 +13,8 @@ export interface OfflineClientClusterHint {
   /** 面向用户的直白来源说明，与构建表同批次规则分开。 */
   originLabel: string;
   basis: string;
+  /** 转发原图也会保留的图片线索。 */
+  forwardedImageRisk?: true;
   note: string;
   botType?: 1 | 2;
   scope: OfflineClientClusterScope;
@@ -21,10 +23,8 @@ export interface OfflineClientClusterHint {
 }
 
 export interface OfflineClientClusterDiagnostic {
-  /** 无法确定具体客户端或仅能给出粗略端簇的直白原因。 */
+  status: 'matched' | 'no-fields' | 'unparsed' | 'unsupported' | 'ambiguous' | 'unmatched';
   reason: string;
-  /** 严格依据实测报告给出的可能客户端范围。 */
-  possibleClients: string;
   /** 参与端簇判定的关键字段中实际出现的标签号。 */
   presentTags?: number[];
   /** 参与端簇判定的关键字段中缺失的标签号。 */
@@ -32,6 +32,8 @@ export interface OfflineClientClusterDiagnostic {
 }
 
 export interface OfflineClientClusterAnalysis {
+  messageType?: string;
+  contentKind?: 'plain-text' | 'picture' | 'other';
   hint: OfflineClientClusterHint | null;
   diagnostic: OfflineClientClusterDiagnostic;
 }
@@ -56,12 +58,9 @@ export interface Merged40801Fields {
   entryCount: number;
 }
 
-const CLUSTER_NOTE_C2C =
-  '根据本地私聊消息的特征字段推断，不区分 iPhone 与 iPad；若实时记录已捕获具体构建号，以实时记录为准。';
-const CLUSTER_NOTE_GROUP =
-  '根据本地群聊消息合并后的特征字段推断，不区分具体桌面系统或 iPhone / iPad；若实时记录已捕获具体构建号，以实时记录为准。';
-const WEQBOT_CLUSTER_A_NOTE =
-  '当前消息属本账号其他端发出；若由 WeQ/WeqBot 发出，默认发包骨架与 Android 特征重合，仅供参考。';
+const CLUSTER_NOTE_C2C = '私聊消息特征只能用来推测平台，不能确定具体版本或机型。';
+const CLUSTER_NOTE_GROUP = '群聊消息仅按字段组合推测平台，字段写入零值也算出现。';
+const WEQBOT_CLUSTER_A_NOTE = '本账号其他端发出的消息可能与 WeQ/WeqBot 的默认特征重合。';
 const ORIGIN_LABEL = '根据本地消息特征推断';
 /** 不含 41532：私聊与群聊实测均存在不含 41519..41525（或不含 41521）但含 41532 的非 Android 样本。 */
 const ANDROID_C2C_STRICT_TAGS = [41519, 41520, 41521, 41522, 41523, 41524, 41525] as const;
@@ -429,30 +428,6 @@ function groupTextCluster(fields: {
 
 const GROUP_CLUSTER_TAGS = [41511, 41512, 41521, 41528, 41531, 41532] as const;
 const C2C_CLUSTER_TAGS = [41511, 41512, ...ANDROID_C2C_STRICT_TAGS, 41532] as const;
-export const ANY_CLIENT_POSSIBLE =
-  'Windows NTQQ / 经典 PCQQ、macOS QQ、Linux QQ、iPhone / iPad、Android 手机 / 平板、HarmonyOS QQ、TIM 或手表 QQ 均有可能';
-
-export function describeClusterPossibilities(
-  kind: OfflineClientClusterKind,
-  scope?: OfflineClientClusterScope,
-  options?: { isSelfOrOtherEnd?: boolean },
-): string {
-  switch (kind) {
-    case 'android-main':
-      return options?.isSelfOrOtherEnd
-        ? 'Android 手机 QQ、Android 平板 QQ 或 Android TIM（本账号他端或未确认发送方式时，也与 WeQ/WeqBot 默认发包骨架重合）'
-        : 'Android 手机 QQ、Android 平板 QQ 或 Android TIM（仅凭当前特征无法区分手机、平板与 TIM）';
-    case 'ios-ipad':
-      return 'iPhone QQ、iPad QQ 或 iOS TIM（仅凭当前特征无法区分手机、平板与 TIM）';
-    case 'desktop':
-      return scope === 'c2c'
-        ? 'Windows NTQQ、macOS QQ、Linux QQ，或部分手表 QQ（私聊纯文本实测会命中同一特征）'
-        : 'Windows NTQQ、macOS QQ 或 Linux QQ（无法区分具体系统；手表 QQ 私聊实测重合，群聊未排除）';
-    case 'bot':
-      return '第三方机器人或官方机器人（含小Q）';
-  }
-}
-
 function splitTagPresence(tags: ReadonlySet<number>, candidates: readonly number[]) {
   const presentTags: number[] = [];
   const missingTags: number[] = [];
@@ -473,25 +448,12 @@ function describeUnsupportedMessageType(msgType: number | null, subType: number 
   return `消息类型 ${msgType ?? '未知'}/${subType ?? '未知'}`;
 }
 
-function buildHintDiagnostic(
-  hint: OfflineClientClusterHint,
-  sendType: number | null,
-): OfflineClientClusterDiagnostic {
-  const isSelfOrOtherEnd = sendType === 2;
-  const reason =
-    hint.kind === 'bot'
-      ? '已命中机器人扩展字段，无法区分具体运行平台。'
-      : hint.kind === 'android-main' && isSelfOrOtherEnd
-        ? '仅命中 Android 主线特征，缺少构建号且本账号他端特征与 WeQ/WeqBot 默认骨架重合。'
-        : '仅命中粗略端簇特征，缺少具体构建号，无法确定系统版本、产品线或手机/平板形态。';
-  return {
-    reason,
-    possibleClients: describeClusterPossibilities(hint.kind, hint.scope, { isSelfOrOtherEnd }),
-  };
+function matched(hint: OfflineClientClusterHint): OfflineClientClusterAnalysis {
+  return { hint, diagnostic: { status: 'matched', reason: hint.basis } };
 }
 
 /**
- * 基于已提取的 `40801` BLOB 和消息类型/方向列，同时返回端簇推断结果与「为什么不足 / 可能是哪些端」诊断。
+ * 基于已提取的 `40801` BLOB 和消息类型/方向列，同时返回端簇推断结果与判断依据。
  *
  * 规则与实测口径：
  * - 先判 `52346.29101` 机器人（1=第三方机器人，2=小Q）；
@@ -519,11 +481,8 @@ export function analyzeOfflineClientClusterFromBlob(
     return {
       hint: null,
       diagnostic: {
-        reason: '本地记录没有 40801 装扮扩展字段（常见于本机新版桌面 QQ 直发、灰条或简化记录）。',
-        possibleClients:
-          sendType === 1
-            ? '本机桌面端 QQ（Windows / macOS / Linux）、经典 PCQQ 或历史 WeQ 发送'
-            : ANY_CLIENT_POSSIBLE,
+        status: 'no-fields',
+        reason: '本地消息没有 40801 装扮扩展字段。',
       },
     };
   }
@@ -532,8 +491,8 @@ export function analyzeOfflineClientClusterFromBlob(
     return {
       hint: null,
       diagnostic: {
+        status: 'unparsed',
         reason: '本地 40801 字段未解析出有效的装扮分项，缺少判断依据。',
-        possibleClients: ANY_CLIENT_POSSIBLE,
       },
     };
   }
@@ -550,21 +509,20 @@ export function analyzeOfflineClientClusterFromBlob(
       scope,
       sampleLabel: scope === 'c2c' ? '私聊机器人扩展字段' : '群聊机器人扩展字段',
     };
-    return { hint, diagnostic: buildHintDiagnostic(hint, sendType) };
+    return matched(hint);
   }
 
   if (sendType !== 0 && sendType !== 1 && sendType !== 2) {
     return {
       hint: null,
       diagnostic: {
+        status: 'unsupported',
         reason:
           sendType === 3
             ? '本地方向标记为灰条或系统提示（40013=3），不对应具体发送端。'
             : sendType === 4 || sendType === 5
               ? `本地方向标记为转发副本（40013=${sendType}），不单独作为原发送端依据（单条转发可能透传原图字段）。`
               : `发送方向标记无效或缺失（40013=${sendType ?? '空'}），未参与本地特征推断。`,
-        possibleClients:
-          sendType === 3 ? '系统或本地生成的提示，无对应发送客户端' : ANY_CLIENT_POSSIBLE,
       },
     };
   }
@@ -574,8 +532,8 @@ export function analyzeOfflineClientClusterFromBlob(
     return {
       hint: null,
       diagnostic: {
+        status: 'unsupported',
         reason: `当前为${describeUnsupportedMessageType(msgType, subType)}，不在本地特征规则覆盖范围内（仅覆盖纯文本、引用回复、图片、表情包、表情、图文混排与语音）。`,
-        possibleClients: ANY_CLIENT_POSSIBLE,
       },
     };
   }
@@ -601,7 +559,7 @@ export function analyzeOfflineClientClusterFromBlob(
         scope,
         sampleLabel,
       };
-      return { hint, diagnostic: buildHintDiagnostic(hint, sendType) };
+      return matched(hint);
     }
     const c2cTags = splitTagPresence(tags, C2C_CLUSTER_TAGS);
     // 含 41532 但缺 41519..41525 的行在实测中多为非 Android 陷阱，不强行归类。
@@ -609,9 +567,9 @@ export function analyzeOfflineClientClusterFromBlob(
       return {
         hint: null,
         diagnostic: {
+          status: 'ambiguous',
           reason:
             '含 41532，但未同时包含 41511、41512 与会员/铭牌字段（41519..41525）；实测存在非 Android 样本，未作推断。',
-          possibleClients: 'iPhone / iPad / iOS TIM、桌面端 QQ，或字段精简的 Android 客户端',
           ...c2cTags,
         },
       };
@@ -627,17 +585,16 @@ export function analyzeOfflineClientClusterFromBlob(
         scope,
         sampleLabel,
       };
-      return { hint, diagnostic: buildHintDiagnostic(hint, sendType) };
+      return matched(hint);
     }
     if (typeRule.mode === 'full' && has41511 && !has41512 && presentExtra.length === 0) {
       if (msgType === 2 && subType === 1 && ambiguousPrivateText(context, body40800)) {
         return {
           hint: null,
           diagnostic: {
+            status: 'ambiguous',
             reason:
               '虽仅含 41511 且缺 41512 与会员/铭牌字段，但命中了闪照、表情弹射、戳一戳兼容提示、默认好友申请或首条消息（40003=40005=1），已撤回桌面端推断。',
-            possibleClients:
-              'Windows NTQQ / macOS QQ / Linux QQ、iPhone / iPad、Android 或服务端兼容提示均有可能',
             ...c2cTags,
           },
         };
@@ -652,7 +609,7 @@ export function analyzeOfflineClientClusterFromBlob(
         scope,
         sampleLabel,
       };
-      return { hint, diagnostic: buildHintDiagnostic(hint, sendType) };
+      return matched(hint);
     }
     if (typeRule.mode === 'c2c-voice' && !has41512 && presentExtra.length === 0) {
       const hint: OfflineClientClusterHint = {
@@ -667,7 +624,7 @@ export function analyzeOfflineClientClusterFromBlob(
         scope,
         sampleLabel,
       };
-      return { hint, diagnostic: buildHintDiagnostic(hint, sendType) };
+      return matched(hint);
     }
     if (
       (sendType === 0 || sendType === 2) &&
@@ -681,20 +638,21 @@ export function analyzeOfflineClientClusterFromBlob(
           shortLabel: 'iOS / iPad',
           label: 'iOS / iPad 特征',
           originLabel: ORIGIN_LABEL,
+          forwardedImageRisk: true,
           basis: '含 40800.45424（32 位 hex），缺 41519..41525 与 41532',
           note: `${baseNote}注意：实测 Windows 桌面端转发 iOS/iPad 原图会透传该字段，仅供参考。`,
           scope,
           sampleLabel,
         };
-        return { hint, diagnostic: buildHintDiagnostic(hint, sendType) };
+        return matched(hint);
       }
       const absentRateHint =
         subType === 2 ? '约两成 iOS 新图同样无 45424' : '少数 iOS 表情包（实测 5/208）同样无 45424';
       return {
         hint: null,
         diagnostic: {
+          status: 'ambiguous',
           reason: `私聊${typeRule.label}缺 41512 与 Android 特征，且 40800.45424 缺失或为空串；服务端会把桌面端与 iOS 规整到相同字段，而${absentRateHint}，故不反推桌面端。`,
-          possibleClients: `Windows NTQQ / macOS QQ / Linux QQ / 经典 PCQQ，或 iPhone / iPad / iOS TIM（${absentRateHint}）`,
           ...c2cTags,
         },
       };
@@ -707,11 +665,8 @@ export function analyzeOfflineClientClusterFromBlob(
       return {
         hint: null,
         diagnostic: {
+          status: 'ambiguous',
           reason: `私聊${typeRule.label}缺 41512 与会员/铭牌特征（41519..41525），桌面端与移动端字段重叠${selfPicNote}，未作推断。`,
-          possibleClients:
-            sendType === 1
-              ? '本机桌面端 QQ（Windows / macOS / Linux）或经典 PCQQ'
-              : 'Windows NTQQ / macOS QQ / Linux QQ / 经典 PCQQ、手表 QQ，或 iPhone / iPad / iOS TIM',
           ...c2cTags,
         },
       };
@@ -719,8 +674,8 @@ export function analyzeOfflineClientClusterFromBlob(
     return {
       hint: null,
       diagnostic: {
-        reason: '私聊 40801 关键字段组合未命中已验证的端簇规则，证据不足。',
-        possibleClients: ANY_CLIENT_POSSIBLE,
+        status: 'unmatched',
+        reason: '私聊消息的 40801 字段组合无法区分平台。',
         ...c2cTags,
       },
     };
@@ -739,42 +694,19 @@ export function analyzeOfflineClientClusterFromBlob(
   const groupTags = splitTagPresence(tags, GROUP_CLUSTER_TAGS);
   if (!kind) {
     const allSixMissing = groupTags.presentTags.length === 0;
-    const hasVipOrNameplate = ANDROID_C2C_STRICT_TAGS.some((tag) => tags.has(tag));
-    const isPlainText = msgType === 2 && subType === 1;
-    const onlyPendantOrFont = !has41511 && !has41512 && !has41521 && !has41532 && (pendant || font);
-    const partialAndroid = !allSixMissing && (has41521 || has41532) && !(has41521 && has41532);
     const reason = allSixMissing
-      ? `群聊${typeRule.label}的 40801 ${hasVipOrNameplate ? '仅保留基础会员/铭牌等字段，' : ''}6 个端簇判断字段全部缺失，证据不足（默认无自定义气泡、挂件和字体时常见）。`
+      ? '用于判断平台的 6 个字段均未出现。不能据此确认发送平台或装扮设置。'
       : has41511 && has41512
-        ? '含 41511、41512，但 41521 与 41532 未同时出现，且缺少挂件/字体辅助字段（41528 或 41531+41532），实测存在跨平台冲突，未作推断。'
-        : `群聊${typeRule.label}的 40801 字段组合未命中已验证的三类端簇规则，证据不足。`;
-    const possibleClients = allSixMissing
-      ? isPlainText
-        ? '默认装扮下常见于桌面端 QQ（Windows NTQQ / macOS QQ / Linux QQ）、经典 PCQQ 或手表 QQ；无法排除未核验客户端'
-        : '桌面端 QQ（Windows NTQQ / macOS QQ / Linux QQ）、经典 PCQQ 或手表 QQ；非纯文本下部分 iOS / iPad / iOS TIM 媒体也会省略这些字段，其他端亦未排除'
-      : onlyPendantOrFont
-        ? 'Windows NTQQ / macOS QQ / Linux QQ、手表 QQ，或非纯文本场景下的 iOS / iPad / iOS TIM'
-        : partialAndroid
-          ? 'Android 手机 / 平板 / TIM，或 iOS / iPad / TIM（个别消息也会单独出现 41521 或 41532）'
-          : ANY_CLIENT_POSSIBLE;
-    return {
-      hint: null,
-      diagnostic: {
-        reason,
-        possibleClients,
-        ...groupTags,
-      },
-    };
+        ? '含 41511、41512，但 41521 与 41532 未同时出现，且缺少挂件或字体辅助字段，无法区分平台。'
+        : '群消息的 40801 字段组合无法区分平台。';
+    return { hint: null, diagnostic: { status: 'unmatched', reason, ...groupTags } };
   }
   if (kind !== 'android-main' && (msgType !== 2 || subType !== 1)) {
-    const basePossible = describeClusterPossibilities(kind, 'group');
     return {
       hint: null,
       diagnostic: {
-        reason: `字段虽符合${kind === 'ios-ipad' ? ' iOS / iPad ' : '桌面端'}组合，但当前为群聊${typeRule.label}（${msgType}/${subType}），而非纯文本（2/1）；非纯文本消息存在跨平台字段重叠，未启用该推断。`,
-        possibleClients: basePossible.endsWith('）')
-          ? `${basePossible.slice(0, -1)}；仅供参考，非纯文本下不能排除其他端）`
-          : `${basePossible}（仅供参考，非纯文本下不能排除其他端）`,
+        status: 'ambiguous',
+        reason: `群聊${typeRule.label}（${msgType}/${subType}）在不同平台的字段可能相同。苹果和桌面端的判断规则仅适用于群聊纯文本，未启用该推断。`,
         ...groupTags,
       },
     };
@@ -811,7 +743,7 @@ export function analyzeOfflineClientClusterFromBlob(
       };
       break;
   }
-  return { hint, diagnostic: buildHintDiagnostic(hint, sendType) };
+  return matched(hint);
 }
 
 export function inferOfflineClientClusterFromBlob(
@@ -985,22 +917,32 @@ export function analyzeOfflineClientCluster(
     return {
       hint: null,
       diagnostic: {
+        status: 'unsupported',
         reason: `当前消息位于 ${table} 表，不在私聊/群聊本地特征推断范围内。`,
-        possibleClients: ANY_CLIENT_POSSIBLE,
       },
     };
   }
   const bytes = columnBytes(columns['40801']);
   const body40800 = bytes?.length && scope === 'c2c' ? columnBytes(columns['40800']) : null;
-  return analyzeOfflineClientClusterFromBlob(
+  const msgType = recordIntColumn(columns['40011']);
+  const subType = recordIntColumn(columns['40012']);
+  const analysis = analyzeOfflineClientClusterFromBlob(
     scope,
     bytes,
-    recordIntColumn(columns['40011']),
-    recordIntColumn(columns['40012']),
+    msgType,
+    subType,
     recordIntColumn(columns['40013']),
     body40800,
     { seq: recordIntColumn(columns['40003']), clientSeq: recordIntColumn(columns['40005']) },
   );
+  analysis.contentKind =
+    msgType === 2 && subType === 1
+      ? 'plain-text'
+      : msgType === 2 && (subType === 2 || subType === 4096)
+        ? 'picture'
+        : 'other';
+  analysis.messageType = classifyOfflineMessageType(scope, msgType, subType)?.label;
+  return analysis;
 }
 
 /** 面向消息详情原始列记录（BLOB 或 `{ data: hex }`）的便捷封装。 */

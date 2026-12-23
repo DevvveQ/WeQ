@@ -1,16 +1,20 @@
-import { createElement } from 'react';
+import { createElement, act } from 'react';
+import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { OfflineClientClusterHint } from '@weq/codec';
 import type { Message } from '../src/renderer/src/im-template/template/types';
 
 const trpcState = vi.hoisted(() => ({
+  fetch: vi.fn(),
+  setData: vi.fn(),
   details: {
     data: undefined as unknown,
     isInitialLoading: false,
     isError: false,
   },
   dir: {
+    isError: false,
     data: undefined as unknown,
   },
 }));
@@ -23,7 +27,7 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
   trpc: {
     useUtils: () => ({
       account: {
-        deviceSourceDetails: { invalidate: vi.fn() },
+        deviceSourceDetails: { fetch: trpcState.fetch, setData: trpcState.setData },
         deviceBuildDirectory: { invalidate: vi.fn() },
         personHistory: { invalidate: vi.fn() },
       },
@@ -78,339 +82,212 @@ const offlineHint: OfflineClientClusterHint = {
   sampleLabel: '私聊收到纯文本',
 };
 
-describe('MessageDeviceTab 固定三栏展示', () => {
+const build = { fromAppId: 1001, fromInstId: 537403723 };
+const group = { ...target, kind: 'group' as const };
+const noMatch = {
+  messageType: '纯文本',
+  contentKind: 'plain-text',
+  hint: null,
+  diagnostic: {
+    status: 'unmatched',
+    reason: '字段不足',
+    missingTags: [41511, 41512, 41521, 41528, 41531, 41532],
+  },
+};
+function render(
+  message: Partial<Message> = {},
+  binding: typeof target | typeof group | undefined = target,
+  snapshot = false,
+) {
+  const root = document.createElement('div');
+  root.innerHTML = renderToStaticMarkup(
+    createElement(MessageDeviceTab, {
+      message: { ...baseMessage, ...message },
+      target: binding,
+      isForwardSnapshot: snapshot,
+    }),
+  );
+  const text = root.textContent;
+  const details = root.querySelector('details')?.textContent;
+  root.querySelector('details')?.remove();
+  return {
+    text,
+    details,
+    summary: root.textContent,
+    buttons: [...root.querySelectorAll('button')].map((b) => b.textContent),
+    fields: [...root.querySelectorAll('dt')].map((dt) => dt.textContent),
+  };
+}
+
+describe('设备来源的结果和依据', () => {
   beforeEach(() => {
+    vi.clearAllMocks();
     trpcState.details = { data: undefined, isInitialLoading: false, isError: false };
-    trpcState.dir = { data: undefined };
+    trpcState.dir = { data: undefined, isError: false };
   });
-
-  it('无构建号且无本地特征参考时仍保留两栏并说明原因，不重复渲染旧兜底句', () => {
-    trpcState.details = {
-      data: { live: null, override: null, autoMatch: null, offlineCluster: null },
-      isInitialLoading: false,
-      isError: false,
+  it('四种组合共用事实行，能否标注取决于构建号，不能根据记录间隔声称断线或猜端', () => {
+    const rows = ['来源记录', '构建号', '本地特征'];
+    for (const [id, offline, title] of [
+      [537403723, noMatch, 'Windows QQ'],
+      [undefined, { hint: offlineHint }, '可能来自桌面端'],
+      [537499999, noMatch, '发送客户端未知'],
+      [undefined, noMatch, '发送客户端未知'],
+    ] as const) {
+      trpcState.details.data = {
+        sourceStatus: id ? 'found' : 'missing',
+        live: id ? { fromInstId: id } : null,
+        offline,
+        localStatus: 'found',
+        coverage: id ? null : { hasRecords: true, prevAt: 1798038959000, nextAt: 1798039080000 },
+      };
+      const view = render({}, group);
+      expect(view.fields).toEqual(rows);
+      expect(view.summary).toContain(title);
+      expect(view.buttons.includes('手动标注')).toBe(Boolean(id));
+      expect(view.text).not.toMatch(/未收到任何实时推送|可能客户端|默认装扮/);
+      if (!id) {
+        expect(view.details).toContain('北京时间');
+        expect(view.summary).not.toContain('北京时间');
+      }
+      if (!id && offline === noMatch) {
+        expect(view.summary).toContain('6 个字段均未出现');
+        expect(view.summary).not.toMatch(/41511|手表|Android|Windows/);
+        expect(view.details).toContain('41511');
+      }
+    }
+  });
+  it('区分有记录无编号、缺少查询键和未收录编号。保留实时和本地证据分歧', () => {
+    trpcState.details.data = {
+      sourceStatus: 'found',
+      live: { liveCluster: 'ios-ipad' },
+      offline: { hint: offlineHint },
     };
-    const html = renderToStaticMarkup(
-      createElement(MessageDeviceTab, { message: baseMessage, target }),
-    );
-    expect(html).toContain('<h3>实时来源记录</h3>');
-    expect(html).toContain('<h3>标注与纠错</h3>');
-    expect(html).toContain('<h3>本地特征参考</h3>');
-    expect(html).toContain('当前消息未记录客户端构建号，暂不支持手动标注');
-    expect(html).toContain('当前消息不满足本地特征参考条件，未据此推断发送端。');
-    expect(html).not.toContain('当前消息没有可用的实时来源记录，也不满足本地消息特征参考条件。');
-    expect(html).not.toContain('手动标注</button>');
+    const view = render();
+    expect(view.summary).toContain('未含构建号');
+    expect(view.summary).toContain('与实时特征不一致');
+    expect(view.buttons).not.toContain('手动标注');
+    trpcState.details.data = { sourceStatus: 'unavailable', localStatus: 'unavailable' };
+    expect(render().summary).toContain('缺少有效消息序号');
+    trpcState.details.data = {
+      sourceStatus: 'found',
+      live: { fromInstId: 537499999 },
+      offline: { hint: offlineHint },
+    };
+    expect(render().summary).toMatch(/可能来自桌面端.*537499999.*未收录/);
+    trpcState.dir.isError = true;
+    expect(render().summary).toContain('内置表未收录');
+    expect(render().buttons).not.toContain('手动标注');
   });
-
-  it('转发快照无 target 时仍展示两栏，有构建号时提示回到原会话修改', () => {
-    const htmlNoHint = renderToStaticMarkup(
-      createElement(MessageDeviceTab, {
-        message: { ...baseMessage, deviceSource: { fromInstId: 537266450 } },
-        isForwardSnapshot: true,
-        offlineClusterHint: null,
-      }),
-    );
-    expect(htmlNoHint).toContain('<h3>标注与纠错</h3>');
-    expect(htmlNoHint).toContain('当前视图不支持修改构建号（537266450）的手动标注');
-    expect(htmlNoHint).toContain('<h3>本地特征参考</h3>');
-    expect(htmlNoHint).toContain('此转发快照没有可用的本地特征参考。');
-
-    const htmlWithHint = renderToStaticMarkup(
-      createElement(MessageDeviceTab, {
-        message: baseMessage,
-        isForwardSnapshot: true,
-        offlineClusterHint: offlineHint,
-      }),
-    );
-    expect(htmlWithHint).toContain('<h3>标注与纠错</h3>');
-    expect(htmlWithHint).toContain('当前消息未记录客户端构建号，暂不支持手动标注');
-    expect(htmlWithHint).toContain('桌面端特征');
-    expect(htmlWithHint).toContain('私聊收到纯文本');
+  it('单个构建号有多个版本时保留全部候选，新编号推测不冒称匹配', () => {
+    const versions = render({ deviceSource: { fromInstId: 537337428 } });
+    expect(versions.summary).toContain('版本未确定');
+    expect(versions.summary).not.toContain('44563');
+    expect(versions.details).toContain('9.9.26-44498');
+    expect(versions.details).toContain('9.9.26-44563');
+    expect(render({ deviceSource: { fromInstId: 537406179 } }).summary).toContain('同批次推测');
+    const harmony = render({ deviceSource: { fromInstId: 537405211 } });
+    expect(harmony.summary).not.toContain('9.2.90');
+    expect(harmony.details).toContain('推测版本');
+    expect(render({ deviceSource: { fromInstId: 537401671 } }).details).toContain('App Store');
+    expect(render({ deviceSource: build }).summary).toContain('官方渠道');
   });
-
-  it('本地发送缓存与查询失败／加载中状态区分提示', () => {
-    const localSentHtml = renderToStaticMarkup(
-      createElement(MessageDeviceTab, {
-        message: { ...baseMessage, localSent: true },
-      }),
-    );
-    expect(localSentHtml).toContain('此本地发送缓存消息没有可用的本地特征参考。');
-
-    trpcState.details = { data: undefined, isInitialLoading: true, isError: false };
-    const loadingHtml = renderToStaticMarkup(
-      createElement(MessageDeviceTab, {
-        message: { ...baseMessage, deviceSource: { liveCluster: 'desktop' } },
-        target,
-      }),
-    );
-    expect(loadingHtml).toContain('正在读取构建号信息…');
-    expect(loadingHtml).toContain('正在读取本地特征参考…');
-    expect(loadingHtml).not.toContain('当前消息不满足本地特征参考条件');
-
+  it('手动标注独立保留自动记录和渠道，转发快照只读', () => {
+    trpcState.dir.data = {
+      overrides: {
+        537397777: { subAppId: '537397777', platform: 'android', label: '自定名称', updatedAt: 1 },
+      },
+    };
+    const message = { deviceSource: { fromInstId: 537397777 } };
+    const v = render(message);
+    expect(v.summary).toContain('自定名称');
+    expect(v.buttons).toContain('恢复自动识别');
+    expect(v.buttons).toContain('修改标注');
+    expect(v.details).toContain('三星、应用宝、应用汇');
+    expect(v.details).toContain('自动识别原值');
+    expect(v.text).toContain('GitHub');
+    const snap = render(message, target, true);
+    expect(snap.summary).toContain('快照只读');
+    expect(snap.buttons).not.toContain('修改标注');
+    expect(snap.details).toContain('原会话');
+  });
+  it('区分本机入口、QQ 本地发送、相邻推测、特殊来源和私聊手表重合范围', () => {
+    const weq = render({
+      sentFromWeq: true,
+      deviceSource: { sendOrigin: 'remote', hostPlatform: 'macos', liveCluster: 'android-main' },
+    });
+    expect(weq.summary).toMatch(/本机 WeQ 发送.*Remote.*macOS/);
+    expect(weq.summary).not.toMatch(/macOS QQ|Android/);
+    expect(render({ sendType: '1' }).summary).toContain('本机 QQ 发送');
+    for (const fromAppId of [3091, 1016]) {
+      const v = render({ deviceSource: { fromAppId, fromInstId: 537499999 } });
+      expect(v.buttons).not.toContain('手动标注');
+      expect(v.text).toContain('537499999');
+    }
+    const seq = render({
+      deviceSource: { sequenceHint: { platform: 'desktop', side: 'previous' } },
+    });
+    expect(seq.details).toContain('上一条');
+    expect(seq.summary).not.toContain('手表');
+    trpcState.details.data = {
+      offline: { hint: offlineHint, contentKind: 'other', messageType: '语音' },
+    };
+    expect(render().summary).not.toContain('手表');
+    trpcState.details.data = { offline: { hint: offlineHint, contentKind: 'plain-text' } };
+    expect(render().summary).toContain('手表 QQ');
+    trpcState.details.data = {
+      offline: { hint: { ...offlineHint, kind: 'ios-ipad', forwardedImageRisk: true } },
+    };
+    expect(render().summary).toContain('转发原图');
+  });
+  it('读取中不提前显示未知，读取失败可重试且保留消息带来的已有依据', () => {
+    trpcState.details.isInitialLoading = true;
+    expect(render().summary).not.toContain('未知');
     trpcState.details = { data: undefined, isInitialLoading: false, isError: true };
-    const errorHtml = renderToStaticMarkup(
-      createElement(MessageDeviceTab, { message: baseMessage, target }),
-    );
-    expect(errorHtml).toContain('读取构建号信息失败，请稍后重新打开详情查看。');
-    expect(errorHtml).toContain('读取本地特征参考失败，请稍后重新打开详情查看。');
+    expect(render().summary).toContain('无法读取设备来源');
+    expect(render().buttons).toContain('重新读取');
+    const known = render({ deviceSource: build });
+    expect(known.summary).toContain('Windows QQ');
+    expect(known.buttons).toContain('重新读取');
   });
-
-  it('实时索引未返回但消息携带构建号时也能读取共享标注并显示修改入口', () => {
-    trpcState.details = {
-      data: { live: null, override: null, autoMatch: null, offlineCluster: offlineHint },
-      isInitialLoading: false,
-      isError: false,
+  it.each(['source', 'local'])('只重试 %s 失败的查询，不覆盖另一路或手动标注', async (part) => {
+    const source = part === 'source';
+    const old = {
+      live: source ? null : build,
+      sourceStatus: source ? 'error' : 'found',
+      localStatus: source ? 'found' : 'error',
+      offline: source ? noMatch : null,
     };
-    trpcState.dir = {
-      data: {
-        overrides: {
-          '537266450': {
-            subAppId: '537266450',
-            platform: 'ios',
-            form: 'pad',
-            label: 'iPad QQ 测试',
-            updatedAt: 1,
-          },
-        },
-      },
-    };
-    const html = renderToStaticMarkup(
-      createElement(MessageDeviceTab, {
-        message: { ...baseMessage, deviceSource: { fromInstId: 537266450 } },
-        target,
-      }),
-    );
-    expect(html).toContain('修改标注');
-    expect(html).toContain('恢复自动识别');
-    expect(html).toContain('前往 GitHub 反馈给开发者');
-    expect(html).toContain('<h3>本地特征参考</h3>');
-    expect(html).toContain('桌面端特征');
-  });
-
-  it('详情页分发渠道统一将 official 与 AppStore 格式化为直白名称，手动标注覆盖时仍保留原渠道', () => {
-    const officialHtml = renderToStaticMarkup(
-      createElement(MessageDeviceTab, {
-        message: { ...baseMessage, deviceSource: { fromAppId: 1001, fromInstId: 537403722 } },
-      }),
-    );
-    expect(officialHtml).toContain('Windows QQ 9.9.37-54395 · 官方');
-    expect(officialHtml).toContain('<th scope="row">分发渠道</th><td>官方</td>');
-
-    const appStoreHtml = renderToStaticMarkup(
-      createElement(MessageDeviceTab, {
-        message: { ...baseMessage, deviceSource: { fromAppId: 1001, fromInstId: 537401671 } },
-      }),
-    );
-    expect(appStoreHtml).toContain('<th scope="row">分发渠道</th><td>App Store</td>');
-
-    trpcState.dir = {
-      data: {
-        overrides: {
-          '537397777': {
-            subAppId: '537397777',
-            platform: 'android',
-            label: '自定名称',
-            updatedAt: 1,
-          },
-        },
-      },
-    };
-    const multiChannelOverrideHtml = renderToStaticMarkup(
-      createElement(MessageDeviceTab, {
-        message: { ...baseMessage, deviceSource: { fromAppId: 1001, fromInstId: 537397777 } },
-        target,
-      }),
-    );
-    expect(multiChannelOverrideHtml).toContain('<span>自定名称</span>');
-    expect(multiChannelOverrideHtml).toContain(
-      '<th scope="row">分发渠道</th><td>三星、应用宝、应用汇</td>',
-    );
-  });
-
-  it('三栏信息不足时均展示具体原因与可能客户端（含重启空窗、40801 缺字段、未收录构建号与粗略端簇）', () => {
-    trpcState.details = {
-      data: {
-        live: null,
-        override: null,
-        autoMatch: null,
-        offlineCluster: null,
-        offlineDiagnostic: {
-          reason:
-            '群聊引用回复的 40801 仅保留基础会员/铭牌信息，6 个端簇判断字段全部缺失，证据不足。',
-          possibleClients:
-            '默认装扮下常见于桌面端 QQ（Windows NTQQ / macOS QQ / Linux QQ）、经典 PCQQ 或手表 QQ；若为图片、回复等非纯文本，iOS / iPad / iOS TIM 也会省略这些字段',
-          presentTags: [],
-          missingTags: [41511, 41512, 41521, 41528, 41531, 41532],
-        },
-        offlineReadError: false,
-        liveCapture: {
-          enabled: true,
-          coverage: {
-            hasRecords: true,
-            earliestAt: 1798000000_000,
-            latestAt: 1798039162_000,
-            prevAt: 1798038959_000,
-            nextAt: 1798039080_000,
-          },
-        },
-        msgTimeMs: 1798039002_000,
-      },
-      isInitialLoading: false,
-      isError: false,
-    };
-    const gapHtml = renderToStaticMarkup(
-      createElement(MessageDeviceTab, { message: baseMessage, target }),
-    );
-    const gapText = gapHtml.replace(/<[^>]+>/g, '');
-    expect(gapText).toContain('WeQ 未运行、重启或断线期间');
-    expect(gapText).toContain('原因见上方「实时来源记录」');
-    expect(gapText).toContain('6 个端簇判断字段全部缺失');
-    expect(gapText).toContain('41511, 41512, 41521, 41528, 41531, 41532');
-    expect(gapText).toContain('可能客户端：');
-    expect(gapText).toContain('经典 PCQQ');
-    expect(gapText).not.toContain('。。');
-
-    trpcState.details = {
-      data: {
-        live: { fromAppId: 1001, fromInstId: 537499999, liveCluster: 'desktop' },
-        override: null,
-        autoMatch: null,
-        offlineCluster: null,
-        liveCapture: {
-          enabled: true,
-          coverage: {
-            hasRecords: true,
-            earliestAt: 1798000000_000,
-            latestAt: 1798039162_000,
-            prevAt: 1798038959_000,
-            nextAt: 1798039080_000,
-          },
-        },
-      },
-      isInitialLoading: false,
-      isError: false,
-    };
-    const unknownBuildHtml = renderToStaticMarkup(
-      createElement(MessageDeviceTab, {
-        message: {
-          ...baseMessage,
-          deviceSource: { fromAppId: 1001, fromInstId: 537499999, liveCluster: 'desktop' },
-        },
-        target,
-      }),
-    );
-    expect(unknownBuildHtml).toContain('537499999 暂未收录');
-    expect(unknownBuildHtml).toContain('手表 QQ');
-
-    trpcState.details = {
-      data: {
-        live: { fromAppId: 1001, liveCluster: 'ios-ipad' },
-        override: null,
-        autoMatch: null,
-        offlineCluster: offlineHint,
-      },
-      isInitialLoading: false,
-      isError: false,
-    };
-    const noBuildLiveHtml = renderToStaticMarkup(
-      createElement(MessageDeviceTab, {
-        message: { ...baseMessage, deviceSource: { fromAppId: 1001, liveCluster: 'ios-ipad' } },
-        target,
-      }),
-    );
-    expect(noBuildLiveHtml).toContain('未携带构建号（from_instid');
-    expect(noBuildLiveHtml).toContain('服务端未在该实时消息中下发构建号');
-    expect(noBuildLiveHtml).toContain('iPhone QQ、iPad QQ 或 iOS TIM');
-    expect(noBuildLiveHtml).toContain('Windows NTQQ、macOS QQ、Linux QQ');
-
-    // 1) local-client (sendType='1', live=null) 不应走「未收到实时推送」分支
-    trpcState.details = {
-      data: { live: null, override: null, autoMatch: null, offlineCluster: null },
-      isInitialLoading: false,
-      isError: false,
-    };
-    const localClientHtml = renderToStaticMarkup(
-      createElement(MessageDeviceTab, {
-        message: { ...baseMessage, sendType: '1' },
-        target,
-      }),
-    );
-    expect(localClientHtml).toContain('仅确认由本机 QQ');
-    expect(localClientHtml).not.toContain('未捕获到此消息的实时发送端记录');
-
-    // 2) sequenceHint-only 不应跳过相邻消息说明
-    const seqHtml = renderToStaticMarkup(
-      createElement(MessageDeviceTab, {
-        message: { ...baseMessage, deviceSource: { sequenceHint: { platform: 'ios-ipad' } } },
-        target,
-      }),
-    );
-    expect(seqHtml).toContain('仅根据相邻私聊消息的平台推测');
-    expect(seqHtml).toContain('iPhone QQ、iPad QQ 或 iOS TIM');
-
-    // 3) WeQ 本机 macOS 发送即使带 android-main liveCluster，也不得在标注栏回显 Android
-    trpcState.details = {
-      data: {
-        live: {
-          fromAppId: 1001,
-          hostPlatform: 'macos',
-          sentFromWeq: true,
-          liveCluster: 'android-main',
-        },
-        override: null,
-        autoMatch: null,
-        offlineCluster: null,
-      },
-      isInitialLoading: false,
-      isError: false,
-    };
-    const weqMacHtml = renderToStaticMarkup(
-      createElement(MessageDeviceTab, {
-        message: {
-          ...baseMessage,
-          sentFromWeq: true,
-          deviceSource: {
-            fromAppId: 1001,
-            hostPlatform: 'macos',
-            sentFromWeq: true,
-            liveCluster: 'android-main',
-          },
-        },
-        target,
-      }),
-    );
-    expect(weqMacHtml).toContain('macOS QQ（本机 WeQ 发送）');
-    expect(weqMacHtml).not.toContain('Android 手机 QQ');
-
-    // 4) 已核验完整构建号的转发快照：标注栏与本地特征参考均不再误贴全平台「可能客户端」
-    trpcState.details = { data: undefined, isInitialLoading: false, isError: false };
-    const verifiedForwardHtml = renderToStaticMarkup(
-      createElement(MessageDeviceTab, {
-        message: { ...baseMessage, deviceSource: { fromAppId: 1001, fromInstId: 537403722 } },
-        isForwardSnapshot: true,
-      }),
-    );
-    expect(verifiedForwardHtml).toContain('当前视图不支持修改构建号（537403722）的手动标注');
-    expect(verifiedForwardHtml).not.toContain('可能客户端：Windows NTQQ');
-
-    // 5) 未收录构建号回退 offline-40801 时保留构建号说明
-    trpcState.details = {
-      data: {
-        live: { fromAppId: 1001, fromInstId: 537499999 },
-        override: null,
-        autoMatch: null,
-        offlineCluster: offlineHint,
-      },
-      isInitialLoading: false,
-      isError: false,
-    };
-    const offlineWithUnknownBuildHtml = renderToStaticMarkup(
-      createElement(MessageDeviceTab, {
-        message: { ...baseMessage, deviceSource: { fromAppId: 1001, fromInstId: 537499999 } },
-        target,
-      }),
-    );
-    expect(offlineWithUnknownBuildHtml).toContain('构建号 537499999 暂未收录');
-    expect(offlineWithUnknownBuildHtml).not.toContain('实时侧未提供可用构建号');
+    trpcState.details.data = old;
+    trpcState.fetch.mockResolvedValue({
+      live: source ? build : null,
+      sourceStatus: source ? 'found' : 'unavailable',
+      localStatus: source ? 'unavailable' : 'found',
+      offline: source ? null : noMatch,
+    });
+    const host = document.createElement('div');
+    const root = createRoot(host);
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    try {
+      await act(async () =>
+        root.render(createElement(MessageDeviceTab, { message: baseMessage, target: group })),
+      );
+      const retry = [...host.querySelectorAll('button')].find((b) => b.textContent === '重新读取');
+      expect(retry).toBeDefined();
+      await act(async () => retry?.click());
+      expect(trpcState.fetch.mock.calls[0]?.[0]).toMatchObject({
+        msgSeq: source ? '42' : undefined,
+        msgId: source ? undefined : '10001',
+      });
+      const update = trpcState.setData.mock.calls[0]?.[1];
+      expect(update(old)).toMatchObject({
+        live: build,
+        offline: noMatch,
+        sourceStatus: 'found',
+        localStatus: 'found',
+      });
+    } finally {
+      await act(async () => root.unmount());
+      vi.unstubAllGlobals();
+    }
   });
 });
