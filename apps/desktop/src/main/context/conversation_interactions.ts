@@ -124,6 +124,12 @@ export class ConversationInteractionBadges {
   private readonly baselines = new Map<Kind, InteractionBaseline>();
   private stopWatermarks?: () => void;
   private eligible = new Set<string>();
+  // StrictMode 重订阅与快照 getter 可复用同一轮候选，不重复展开历史。
+  private badgeCache?: {
+    candidates: BadgeCandidate[];
+    eligible: ReadonlySet<string>;
+    events: ConversationInteraction[];
+  };
   private scanInFlight?: Promise<void>;
   private timer?: ReturnType<typeof setTimeout>;
   private scheduledAt?: number;
@@ -191,7 +197,11 @@ export class ConversationInteractionBadges {
   }
 
   get badgeEvents(): ConversationInteraction[] {
-    return this.store.data.candidates.flatMap(
+    if (!this.eligible.size) return [];
+    const candidates = this.store.data.candidates;
+    if (this.badgeCache?.candidates === candidates && this.badgeCache.eligible === this.eligible)
+      return this.badgeCache.events;
+    const events = candidates.flatMap(
       ({ kind, conv, msgId, action, storedWithoutSeq, targetSeq }) => {
         const event: ConversationInteraction = {
           kind,
@@ -204,6 +214,8 @@ export class ConversationInteractionBadges {
         return this.eligible.has(conversationInteractionId(event)) ? [event] : [];
       },
     );
+    this.badgeCache = { candidates, eligible: this.eligible, events };
+    return events;
   }
 
   unsequencedIds(kind: Kind, conv: string): bigint[] {
@@ -244,6 +256,7 @@ export class ConversationInteractionBadges {
         this.stopWatermarks?.();
         this.stopWatermarks = undefined;
         this.eligible.clear();
+        this.badgeCache = undefined;
         this.publish();
       }
     }
@@ -567,7 +580,10 @@ export class ConversationInteractionBadges {
     });
     const changed =
       eligible.size !== this.eligible.size || [...eligible].some((id) => !this.eligible.has(id));
-    this.eligible = eligible;
+    if (changed) {
+      this.eligible = eligible;
+      this.badgeCache = undefined;
+    }
     if (retained.length !== state.candidates.length || dismissed.length)
       this.store.replace({
         ...state,
@@ -688,6 +704,7 @@ export class ConversationInteractionBadges {
           if (!read.has(id) || (event.action !== 'recall' && event.seen)) return [event];
           changed = true;
           this.eligible.delete(id);
+          this.badgeCache = undefined;
           acknowledged.add(id);
           if (event.action !== 'recall') return [{ ...event, seen: true }];
           confirmedRecalls.add(id);

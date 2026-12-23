@@ -142,6 +142,14 @@ it('按真实水位和消息身份确认互动，后续有序号的消息释放�
       expect(changed.mock.calls.at(-1)?.[0]).toContainEqual({ ...readRecall, bannerPending: true });
     });
     expect(badges.unsequencedIds('c2c', 'u_peer')).toEqual([31n, 32n]);
+    const cachedBadges = badges.badgeEvents;
+    expect(badges.badgeEvents).toBe(cachedBadges);
+    const second = vi.fn();
+    const stopSecond = badges.subscribe(second);
+    expect(second.mock.calls[0]?.[0].find((event: { msgId: string }) => event.msgId === '21')).toBe(
+      cachedBadges.find((event) => event.msgId === '21'),
+    );
+    stopSecond();
     badges.observeRecall({ ...notice, msgId: '30', origSeq: '102' }, true);
     badges.acknowledge([conversationInteractionId(recall)], true);
     expect(badges.badgeEvents).toContainEqual(recall);

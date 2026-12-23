@@ -207,21 +207,36 @@ export function markNotificationSystemActive(key: string | undefined): void {
 }
 
 export function dismissNotificationSystem(key: string): void {
-  if (!key) return;
-  for (const entry of [...webPolicyNotifications]) {
-    if (entry.key === key) closeWebPolicyEntry(entry);
+  if (key) dismissNotificationSystems([key]);
+}
+
+/** 历史已读标识共用一次 IPC；本地通知仍逐项收起，失败后允许重新发送。 */
+export function dismissNotificationSystems(keys: readonly string[]): void {
+  const pending: string[] = [];
+  for (const key of new Set(keys)) {
+    if (!key) continue;
+    for (const entry of [...webPolicyNotifications]) {
+      if (entry.key === key) closeWebPolicyEntry(entry);
+    }
+    dismissBrowserNotificationByKey(key);
+    if (IS_WEB || dismissedSystemKeys.has(key)) continue;
+    dismissedSystemKeys.add(key);
+    while (dismissedSystemKeys.size > MAX_DISMISSED_SYSTEM_KEYS)
+      dismissedSystemKeys.delete(dismissedSystemKeys.values().next().value!);
+    pending.push(key);
   }
-  dismissBrowserNotificationByKey(key);
-  if (IS_WEB) return;
-  if (dismissedSystemKeys.has(key)) return;
-  dismissedSystemKeys.add(key);
-  while (dismissedSystemKeys.size > MAX_DISMISSED_SYSTEM_KEYS)
-    dismissedSystemKeys.delete(dismissedSystemKeys.values().next().value!);
-  void import('../trpc/client')
-    .then(({ client }) => client.bootstrap?.dismissConfiguredNotification?.mutate({ key }))
-    .catch(() => {
-      dismissedSystemKeys.delete(key);
-    });
+  for (let offset = 0; offset < pending.length; offset += MAX_DISMISSED_SYSTEM_KEYS) {
+    const batch = pending.slice(offset, offset + MAX_DISMISSED_SYSTEM_KEYS);
+    void import('../trpc/client')
+      .then(({ client }) =>
+        batch.length === 1
+          ? client.bootstrap?.dismissConfiguredNotification?.mutate({ key: batch[0]! })
+          : client.bootstrap?.dismissConfiguredNotifications?.mutate({ keys: batch }),
+      )
+      .catch(() => {
+        for (const key of batch) dismissedSystemKeys.delete(key);
+      });
+  }
 }
 
 export function dismissReadNotificationSystem(

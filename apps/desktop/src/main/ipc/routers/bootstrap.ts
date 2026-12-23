@@ -1430,6 +1430,16 @@ export const bootstrapRouter = router({
     .input(z.object({ key: z.string().min(1).max(512) }))
     .mutation(({ input }) => getHost().dismissSystemNotification?.(input.key) ?? 0),
 
+  dismissConfiguredNotifications: procedure
+    .input(z.object({ keys: z.array(z.string().min(1).max(512)).max(2048) }))
+    .mutation(({ input }) => {
+      const host = getHost();
+      return [...new Set(input.keys)].reduce(
+        (total, key) => total + (host.dismissSystemNotification?.(key) ?? 0),
+        0,
+      );
+    }),
+
   dismissPrivateNotifications: procedure.mutation(
     () => getHost().dismissPrivateSystemNotifications?.() ?? 0,
   ),
