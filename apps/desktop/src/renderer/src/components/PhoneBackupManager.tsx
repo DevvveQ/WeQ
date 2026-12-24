@@ -225,7 +225,8 @@ export function PhoneBackupManager({
         setPickError('一次只能添加一个备份文件夹，请只拖入一个文件夹。');
         return;
       }
-      const dirPath = window.weq?.pathForFile?.(files[0]) ?? '';
+      const file = files[0];
+      const dirPath = file ? (window.weq?.pathForFile?.(file) ?? '') : '';
       if (!dirPath) {
         setPicked(null);
         setPickError('无法读取拖入文件夹的路径，请点击选择目录。');
