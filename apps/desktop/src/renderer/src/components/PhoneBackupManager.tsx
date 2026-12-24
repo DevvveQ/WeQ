@@ -465,11 +465,11 @@ export function PhoneBackupManager({
                 <FolderOpen size={17} aria-hidden />
                 其他目录
               </h3>
-              <p>
+              {/* <p>
                 把备份文件夹直接拖入框中，或点击框选择；只接受 <code>32 位大写字母/数字</code> 的
                 hash 文件夹（如 <code>DDA34BB01EA7554DA41A8DF5A0EF737B</code>），不支持{' '}
                 <code>temp</code> 或临时库。
-              </p>
+              </p> */}
             </div>
           </div>
           <div
@@ -564,7 +564,7 @@ export function PhoneBackupManager({
                       : '点击选择文件夹，或把文件夹拖到这里'}
                 </strong>
                 <span className="weq-phone-backup-dropzone-desc">
-                  选择后会先校验文件夹名与四个正式库包装头；不会改动 QQ 原始备份。
+                  选择<code> 32 位大写字母/数字</code> 的 hash 文件夹
                 </span>
                 <span className="weq-phone-backup-pick-btn" aria-hidden>
                   {pickBusy ? (
@@ -592,12 +592,12 @@ export function PhoneBackupManager({
                 <Smartphone size={17} aria-hidden />
                 本账号的 msgBackup
               </h3>
-              <p>
+              {/* <p>
                 自动检查账号目录下的 <code>nt_data/msgbackup</code> 与 <code>MsgBackup</code>
                 {data?.current.rootPaths.length
                   ? ` · ${data.current.rootPaths.join(' · ')}`
                   : ' · 未找到账号备份目录'}
-              </p>
+              </p> */}
             </div>
             <span className="weq-phone-backup-count">{candidates.length} 份</span>
           </div>
@@ -663,7 +663,7 @@ export function PhoneBackupManager({
                 <History size={17} aria-hidden />
                 添加历史
               </h3>
-              <p>「打开查看」会在主界面会话列表打开手机备份视图；删除只清理 WeQ 解密缓存。</p>
+              {/* <p>「打开查看」会在主界面会话列表打开手机备份视图；删除只清理 WeQ 解密缓存。</p> */}
             </div>
             <span className="weq-phone-backup-count">{records.length} 条</span>
           </div>
