@@ -7,6 +7,7 @@ import { MONITOR_WINDOWS } from '../shared/monitor_window';
 import { IMAGE_PREVIEW_WINDOW } from '../shared/image_preview_window';
 import { COMIC_PREVIEW_WINDOW } from '../shared/comic_preview_window';
 import { DATABASE_BROWSER_WINDOW } from '../shared/database_window';
+import { PHONE_BACKUP_WINDOW } from '../shared/phone_backup_window';
 import { TOOL_WINDOW_CLOSE_REQUEST } from '../shared/tool_window_close';
 
 /** 让标题栏复用内容区的保存或离开确认。加载中的空白窗口仍可直接关闭。 */
@@ -114,6 +115,7 @@ export function applicationToolPopupOptions(
       ? [
           ...Object.values(MONITOR_WINDOWS),
           DATABASE_BROWSER_WINDOW,
+          PHONE_BACKUP_WINDOW,
           IMAGE_PREVIEW_WINDOW,
           COMIC_PREVIEW_WINDOW,
         ].find((item) => item.name === frameName)

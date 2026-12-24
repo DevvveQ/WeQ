@@ -23,6 +23,7 @@ export type ToolWindowName =
   | 'weq-call'
   | 'weq-group-call'
   | 'weq-capture'
+  | 'weq-phone-backup'
   | 'weq-performance-monitor'
   | 'weq-log-viewer'
   | 'weq-database-browser'

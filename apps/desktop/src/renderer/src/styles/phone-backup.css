@@ -1,25 +1,50 @@
-.weq-phone-backup-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 80;
+body.weq-phone-backup-window-body {
+  margin: 0;
+  min-width: 0;
+  height: 100dvh;
+  overflow: hidden;
+  color: var(--weq-fg-primary);
+}
+
+.weq-phone-backup-window {
   display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100dvh;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.weq-phone-backup-window[hidden] {
+  display: none;
+}
+
+.weq-phone-backup-locked {
+  display: flex;
+  height: 100dvh;
+  flex-direction: column;
+  align-items: center;
   justify-content: center;
-  padding: 18px;
-  background: color-mix(in srgb, var(--weq-bg-app) 78%, #000);
-  backdrop-filter: blur(10px);
+  gap: 12px;
+  color: var(--weq-fg-muted);
 }
 
 .weq-phone-backup-page {
   display: flex;
+  flex: 1;
   flex-direction: column;
-  width: min(1120px, 100%);
+  width: 100%;
   height: 100%;
+  min-height: 0;
   overflow: hidden;
   color: var(--weq-fg-primary);
   background: var(--weq-bg-surface);
-  border: 1px solid var(--weq-border-subtle);
-  border-radius: 20px;
-  box-shadow: var(--weq-shadow-card);
+}
+
+.weq-phone-backup-fallback .weq-phone-backup-window,
+.weq-phone-backup-fallback .weq-phone-backup-page {
+  height: 100%;
+  min-height: 0;
 }
 
 .weq-phone-backup-header {
@@ -35,7 +60,6 @@
   );
 }
 
-.weq-phone-backup-back,
 .weq-phone-backup-icon-btn {
   display: inline-flex;
   align-items: center;
@@ -54,14 +78,12 @@
     color 140ms ease;
 }
 
-.weq-phone-backup-back:hover:not(:disabled),
 .weq-phone-backup-icon-btn:hover:not(:disabled) {
   background: var(--weq-control-selected-background);
   border-color: color-mix(in srgb, var(--weq-accent-effective) 45%, var(--weq-border-subtle));
   color: var(--weq-accent-effective);
 }
 
-.weq-phone-backup-back:disabled,
 .weq-phone-backup-icon-btn:disabled,
 .weq-phone-backup-add-btn:disabled,
 .weq-phone-backup-pick-btn:disabled {
@@ -685,7 +707,6 @@ html[data-theme='dark'] .weq-phone-backup-online.is-online {
   }
 
   .weq-phone-backup-progress-track > i,
-  .weq-phone-backup-back,
   .weq-phone-backup-icon-btn,
   .weq-phone-backup-card,
   .weq-phone-backup-history-item,
@@ -695,15 +716,6 @@ html[data-theme='dark'] .weq-phone-backup-online.is-online {
 }
 
 @media (max-width: 720px) {
-  .weq-phone-backup-overlay {
-    padding: 0;
-  }
-
-  .weq-phone-backup-page {
-    border-radius: 0;
-    border: 0;
-  }
-
   .weq-phone-backup-header {
     padding: 14px;
   }

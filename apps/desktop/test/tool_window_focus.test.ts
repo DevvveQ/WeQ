@@ -12,10 +12,12 @@ import {
 } from '../src/renderer/src/hooks/useCompositionWindow';
 import { useDatabaseBrowserWindow } from '../src/renderer/src/state/databaseBrowserWindow';
 import { useLogPerformanceWindow } from '../src/renderer/src/state/logPerformanceWindow';
+import { usePhoneBackupWindow } from '../src/renderer/src/state/phoneBackupWindow';
 
 afterEach(() => {
   useDatabaseBrowserWindow.getState().dismiss();
   useLogPerformanceWindow.getState().dismiss();
+  usePhoneBackupWindow.getState().dismiss();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -67,32 +69,35 @@ it('标题栏等待当前弹窗的退出处理，取消时保留窗口，确认�
   }
 });
 
-it.each(['weq-database-browser', 'weq-log-viewer', 'weq-performance-monitor'] as const)(
-  '%s 的独立状态入口复用原窗并请求原生焦点',
-  (name) => {
-    const popup = new HappyWindow();
-    const open = vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window);
-    const send = vi.fn();
-    vi.stubGlobal('electron', { ipcRenderer: { send } });
-    const request = () => {
-      if (name === 'weq-database-browser') useDatabaseBrowserWindow.getState().open();
-      else
-        useLogPerformanceWindow.getState().open(name === 'weq-log-viewer' ? 'logs' : 'performance');
-    };
-    try {
-      request();
-      popup.document.body.textContent = '保留查询';
-      send.mockClear();
-      request();
-      expect(open).toHaveBeenCalledOnce();
-      expect(send).toHaveBeenCalledOnce();
-      expect(send).toHaveBeenCalledWith('tool-window:focus', name);
-      expect(popup.document.body.textContent).toBe('保留查询');
-    } finally {
-      popup.close();
-    }
-  },
-);
+it.each([
+  'weq-database-browser',
+  'weq-log-viewer',
+  'weq-performance-monitor',
+  'weq-phone-backup',
+] as const)('%s 的独立状态入口复用原窗并请求原生焦点', (name) => {
+  const popup = new HappyWindow();
+  const open = vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window);
+  const send = vi.fn();
+  vi.stubGlobal('electron', { ipcRenderer: { send } });
+  const request = () => {
+    if (name === 'weq-database-browser') useDatabaseBrowserWindow.getState().open();
+    else if (name === 'weq-phone-backup') usePhoneBackupWindow.getState().open();
+    else
+      useLogPerformanceWindow.getState().open(name === 'weq-log-viewer' ? 'logs' : 'performance');
+  };
+  try {
+    request();
+    popup.document.body.textContent = '保留查询';
+    send.mockClear();
+    request();
+    expect(open).toHaveBeenCalledOnce();
+    expect(send).toHaveBeenCalledOnce();
+    expect(send).toHaveBeenCalledWith('tool-window:focus', name);
+    expect(popup.document.body.textContent).toBe('保留查询');
+  } finally {
+    popup.close();
+  }
+});
 
 it('没有窗口或窗口已关闭时不发送焦点请求', () => {
   const popup = new HappyWindow();

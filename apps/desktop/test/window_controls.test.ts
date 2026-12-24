@@ -33,7 +33,13 @@ it.each(['darwin', 'linux', 'win32'] as const)(
       registerWindowControlsPreference(() => enabled);
       const custom = platform !== 'win32' && enabled;
       expect(windowDecorationOptions()).toEqual(custom ? { frame: false } : {});
-      for (const name of ['weq-call', 'weq-capture', 'weq-db-repair', 'weq-compose']) {
+      for (const name of [
+        'weq-call',
+        'weq-capture',
+        'weq-db-repair',
+        'weq-compose',
+        'weq-phone-backup',
+      ]) {
         const options = applicationToolPopupOptions('about:blank', name)!;
         expect(options.frame).toBe(
           name === 'weq-compose' && platform === 'win32' ? false : !custom,

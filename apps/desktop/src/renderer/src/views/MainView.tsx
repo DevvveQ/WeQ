@@ -163,7 +163,7 @@ import {
 } from '../lib/sequentialForwardReply';
 import { grayTipOf } from '../im-template/template/messageRow.shared';
 import { PhoneBackupConversationPane } from '../components/PhoneBackupConversationPane';
-import { PhoneBackupManager } from '../components/PhoneBackupManager';
+import { PhoneBackupWindowHost } from '../components/PhoneBackupWindow';
 import { useMailNavigation } from '../hooks/useMailNavigation';
 import { useMobilePageSettled } from '../hooks/useMobilePageSettled';
 import { useMobileWebLayout } from '../hooks/useMobileWebViewport';
@@ -472,6 +472,7 @@ import {
 import { useDbRepairWindow } from '../state/dbRepairWindow';
 import { useCaptureWindow } from '../state/captureWindow';
 import { useDatabaseBrowserWindow } from '../state/databaseBrowserWindow';
+import { usePhoneBackupWindow } from '../state/phoneBackupWindow';
 import {
   essenceSequences,
   essenceRefreshInterval,
@@ -1513,7 +1514,6 @@ function MainWorkspace(): ReactElement {
     /** AI 助手打开时默认展示的 sessionId。 */
     sessionId?: string;
   } | null>(null);
-  const [phoneBackupManagerOpen, setPhoneBackupManagerOpen] = useState(false);
   const [phoneBackupChat, setPhoneBackupChat] = useState<{
     backupId: string;
     chatUin: string;
@@ -13124,23 +13124,14 @@ function MainWorkspace(): ReactElement {
     if (!mobileLayout || !mobileBack()) setMobileConversationList(true);
   };
   const openPhoneBackupRecord = useStableCallback(async (id: string) => {
-    if (!pinSession.binding) return;
-    try {
-      await client.phoneBackup.setActive.mutate({ id, ...pinSession.binding });
-      await utils.phoneBackup.overview.invalidate();
-      setPhoneBackupManagerOpen(false);
-      setPhoneBackupChat(null);
-      setMobileConversationList(false);
-      switchConversationView('phoneBackup');
-      setRegularReturnScope(messageScope);
-      shell.switchView('messages', 'detail');
-    } catch (error) {
-      pushToast({
-        tone: 'error',
-        title: '打开手机备份失败',
-        detail: error instanceof Error ? error.message : String(error),
-      });
-    }
+    if (!pinSession.binding) throw new Error('当前账号尚未准备就绪，无法打开手机备份');
+    await client.phoneBackup.setActive.mutate({ id, ...pinSession.binding });
+    await utils.phoneBackup.overview.invalidate();
+    setPhoneBackupChat(null);
+    setMobileConversationList(false);
+    switchConversationView('phoneBackup');
+    setRegularReturnScope(messageScope);
+    shell.switchView('messages', 'detail');
   });
 
   const locateCalendarMessage: CalendarNavigate = (target, anchor, record) => {
@@ -15438,7 +15429,7 @@ function MainWorkspace(): ReactElement {
                               },
                               onCreate: handleCreateClone,
                               onCreateGroup: handleCreateCloneGroup,
-                              onOpenPhoneBackup: () => setPhoneBackupManagerOpen(true),
+                              onOpenPhoneBackup: () => usePhoneBackupWindow.getState().open(),
                             })}
                           >
                             <FriendDirectoryControls>
@@ -15655,11 +15646,7 @@ function MainWorkspace(): ReactElement {
               >
                 <CalendarPreviewContextProvider.Provider value={calendarPreviewContext}>
                   {workspace}
-                  <PhoneBackupManager
-                    open={phoneBackupManagerOpen}
-                    onClose={() => setPhoneBackupManagerOpen(false)}
-                    onOpenRecord={openPhoneBackupRecord}
-                  />
+                  <PhoneBackupWindowHost onOpenRecord={openPhoneBackupRecord} />
                 </CalendarPreviewContextProvider.Provider>
               </GroupNoticeCardNavigationContext.Provider>
             </GroupHistoryNavigationContext.Provider>
