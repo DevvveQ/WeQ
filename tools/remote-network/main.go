@@ -254,7 +254,7 @@ func loginURLFromMessage(message string) string {
 	return message[index : index+length]
 }
 
-// 只有 Tailscale 会访问控制面。代理环境变量生效时，才判断是否可绕过代理。
+// 只有 Tailscale 会访问控制面。代理环境变量生效且代理自身不可达时，才判断是否可绕过代理。
 func setupControlDial(ctx context.Context, control string) {
 	if control == "" {
 		control = os.Getenv("TS_CONTROL_URL")
@@ -276,28 +276,58 @@ func setupControlDial(ctx context.Context, control string) {
 	if err != nil || proxy == nil {
 		return
 	}
-	direct := &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
-		return http.ErrUseLastResponse
-	}, Transport: &http.Transport{}}
-	defer direct.CloseIdleConnections()
-	resp, err := direct.Do(req)
-	if err != nil {
+	bypass, ok := resolveControlProxyBypass(ctx, req, proxy, config.NoProxy, probeControlKey)
+	if !ok {
 		return
 	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return
+	os.Setenv("NO_PROXY", bypass)
+	os.Setenv("no_proxy", bypass)
+}
+
+func resolveControlProxyBypass(
+	ctx context.Context,
+	req *http.Request,
+	proxy *url.URL,
+	noProxy string,
+	probe func(context.Context, *http.Request, *url.URL) bool,
+) (string, bool) {
+	// 可用代理须继续用于控制面与官方 DERP；只有代理不可达且直连可达时才写入绕过列表。
+	if probe(ctx, req, proxy) {
+		return "", false
+	}
+	if !probe(ctx, req, nil) {
+		return "", false
 	}
 	bypass := req.URL.Hostname()
 	if bypass == "controlplane.tailscale.com" {
 		// 官方 DERP 也需要绕过启动终端遗留的不可达代理。
 		bypass = "tailscale.com"
 	}
-	if config.NoProxy != "" {
-		bypass = config.NoProxy + "," + bypass
+	if noProxy != "" {
+		bypass = noProxy + "," + bypass
 	}
-	os.Setenv("NO_PROXY", bypass)
-	os.Setenv("no_proxy", bypass)
+	return bypass, true
+}
+
+func probeControlKey(ctx context.Context, req *http.Request, proxy *url.URL) bool {
+	transport := &http.Transport{Proxy: nil}
+	if proxy != nil {
+		transport.Proxy = http.ProxyURL(proxy)
+	}
+	client := &http.Client{
+		Timeout: 5 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+		Transport: transport,
+	}
+	defer client.CloseIdleConnections()
+	resp, err := client.Do(req)
+	if err != nil {
+		return false
+	}
+	resp.Body.Close()
+	return resp.StatusCode == http.StatusOK
 }
 
 func newBackendProxy(target *url.URL) *httputil.ReverseProxy {

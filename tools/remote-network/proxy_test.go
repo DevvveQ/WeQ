@@ -131,3 +131,80 @@ func TestBackendProxyAllowsSlowBusinessResponse(t *testing.T) {
 		t.Fatalf("slow response: %+v", value)
 	}
 }
+
+func TestResolveControlProxyBypassKeepsWorkingProxy(t *testing.T) {
+	req, err := http.NewRequest(http.MethodGet, "https://controlplane.tailscale.com/key?v=148", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy, _ := url.Parse("http://127.0.0.1:7890")
+	var calls []string
+	bypass, ok := resolveControlProxyBypass(context.Background(), req, proxy, "localhost", func(_ context.Context, _ *http.Request, usedProxy *url.URL) bool {
+		if usedProxy != nil {
+			calls = append(calls, "proxy")
+			return true
+		}
+		calls = append(calls, "direct")
+		return true
+	})
+	if ok || bypass != "" {
+		t.Fatalf("expected working proxy to be kept, got ok=%v bypass=%q", ok, bypass)
+	}
+	if strings.Join(calls, ",") != "proxy" {
+		t.Fatalf("expected only proxy probe, got %v", calls)
+	}
+}
+
+func TestResolveControlProxyBypassFallsBackOnDeadProxy(t *testing.T) {
+	req, err := http.NewRequest(http.MethodGet, "https://controlplane.tailscale.com/key?v=148", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy, _ := url.Parse("http://127.0.0.1:9")
+	bypass, ok := resolveControlProxyBypass(context.Background(), req, proxy, "localhost", func(_ context.Context, _ *http.Request, usedProxy *url.URL) bool {
+		return usedProxy == nil
+	})
+	if !ok || bypass != "localhost,tailscale.com" {
+		t.Fatalf("unexpected bypass result: ok=%v bypass=%q", ok, bypass)
+	}
+
+	customReq, err := http.NewRequest(http.MethodGet, "https://headscale.example/key?v=148", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bypass, ok = resolveControlProxyBypass(context.Background(), customReq, proxy, "", func(_ context.Context, _ *http.Request, usedProxy *url.URL) bool {
+		return usedProxy == nil
+	})
+	if !ok || bypass != "headscale.example" {
+		t.Fatalf("unexpected custom bypass result: ok=%v bypass=%q", ok, bypass)
+	}
+
+	bypass, ok = resolveControlProxyBypass(context.Background(), req, proxy, "localhost", func(context.Context, *http.Request, *url.URL) bool {
+		return false
+	})
+	if ok || bypass != "" {
+		t.Fatalf("expected no bypass when both fail, got ok=%v bypass=%q", ok, bypass)
+	}
+}
+
+func TestProbeControlKeyChecksProxyAndDirect(t *testing.T) {
+	control := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/key" && r.URL.Query().Get("v") == "148" {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer control.Close()
+	req, err := http.NewRequest(http.MethodGet, control.URL+"/key?v=148", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !probeControlKey(context.Background(), req, nil) {
+		t.Fatal("expected direct probe to succeed")
+	}
+	deadProxy, _ := url.Parse("http://127.0.0.1:1")
+	if probeControlKey(context.Background(), req, deadProxy) {
+		t.Fatal("expected unreachable proxy probe to fail")
+	}
+}
