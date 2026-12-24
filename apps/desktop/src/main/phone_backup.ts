@@ -2,10 +2,12 @@
  * QQ 手机消息备份（msgbackup）导入与查看。
  *
  * 目录形如 `<账号>/nt_data/msgbackup/<32 位大写 hex>/`，包含若干「SQLite header 3」
- * 包装头的正式库（一个是消息/文件上下文库，其余是 resfile 附件库）。导入流程：
+ * 包装头的正式库（一个是消息/文件上下文库，其余是 resfile 附件库）。包装头自动识别：
+ * 新 NT msgbackup（protobuf key_meta）与旧版 PCQQ TD/MSG0（`bufSvrSealEnc`）。导入流程：
  *
- *   1. 校验文件夹名与每个库的 1024 字节包装头，解析 key_meta；
- *   2. 逐个库用在线 QQ 的 `0xcde_2` 换密钥（一个失败立即中止，不落任何记录）；
+ *   1. 校验文件夹名与每个库的 1024 字节包装头，解析新格式 key_meta 或旧格式 seal；
+ *   2. 逐个库用在线 QQ 换密钥：新格式走 `0xcde_2`，旧格式走 `sso_cryptsvr.0x12c`
+ *      （一个失败立即中止，不落任何记录）；
  *   3. 调 nt_helper 的 XXTEA 页解密到 WeQ 缓存，落盘前 quick_check 自检；
  *   4. 扫描解密库里的会话表 / resfile，摘要与媒体副本全部留在 WeQ 自己的缓存目录。
  *
@@ -22,6 +24,7 @@ import { plainContentText } from '@weq/service/message-plain-text';
 import {
   attachAndRegisterSsoSession,
   registerSsoSessionFromStored,
+  requestDecryptKeyForLegacySeal,
   requestDecryptKeyForSalt,
   resolveDeviceGuid,
   toRenderElements,
@@ -35,13 +38,20 @@ import { getAppContext, requireBootstrap, requirePlatform } from './context/app_
 const HASH_DIR_RE = /^[0-9A-F]{32}$/;
 const HEADER_LEN = 1024;
 const WRAPPER_MAGIC = Buffer.from('SQLite header 3\0', 'latin1');
+const LEGACY_SEAL_LEN = 61;
+const LEGACY_SEAL_XOR = 0xff ^ 0x3d; // bufSvrSealEnc 长度 0x3d → XOR 0xC2
+
+export type PhoneBackupDbFormat = 'nt' | 'legacyTd';
 
 export interface PhoneBackupDbInfo {
   name: string;
   path: string;
   size: number;
+  format: PhoneBackupDbFormat;
   keyMeta: string;
   dbVersion: string;
+  /** 旧版 TD 头 `bufSvrSealEnc` 按长度 XOR 解码后的 61 字节（hex）；新格式为空串。 */
+  legacySeal: string;
 }
 
 export interface PhoneBackupDirInfo {
@@ -250,7 +260,11 @@ function readVarint(buf: Buffer, cursor: { pos: number }): number {
   throw new Error('备份头 protobuf 截断');
 }
 
-function parseHeaderProtobuf(pb: Buffer): { keyMeta: string; dbVersion: string } {
+type ParsedBackupHeader =
+  | { format: 'nt'; keyMeta: string; dbVersion: string }
+  | { format: 'legacyTd'; legacySeal: Buffer };
+
+function parseHeaderProtobuf(pb: Buffer): ParsedBackupHeader {
   const cursor = { pos: 0 };
   let keyMeta = '';
   let dbVersion = '';
@@ -276,10 +290,48 @@ function parseHeaderProtobuf(pb: Buffer): { keyMeta: string; dbVersion: string }
     }
   }
   if (!/^[0-9a-fA-F]{128}$/.test(keyMeta)) throw new Error('备份头缺少 128 位 key_meta');
-  return { keyMeta, dbVersion };
+  return { format: 'nt', keyMeta, dbVersion };
 }
 
-async function readBackupHeader(path: string): Promise<{ keyMeta: string; dbVersion: string }> {
+function decodeLegacyTdUtf16(raw: Buffer, len: number): string {
+  const key = 0xff ^ (len & 0xff);
+  const decoded = Buffer.allocUnsafe(raw.length);
+  for (let i = 0; i < raw.length; i += 1) decoded[i] = raw[i]! ^ key;
+  return decoded.toString('utf16le');
+}
+
+function parseHeaderLegacyTd(pb: Buffer): ParsedBackupHeader {
+  if (pb.length < 70 || pb[0] !== 0x54 || pb[1] !== 0x44) {
+    throw new Error('TD 备份头过短或缺少 TD 魔数');
+  }
+  const firstLen = pb.readUInt16LE(7);
+  if (firstLen !== 20 || 9 + firstLen > pb.length) throw new Error('TD 备份头首字段异常');
+  const first = decodeLegacyTdUtf16(pb.subarray(9, 9 + firstLen), firstLen);
+  if (first !== 'bValidInit') throw new Error('TD 备份头缺少 bValidInit 字段');
+
+  const sealNameLen = pb.readUInt16LE(38);
+  if (sealNameLen !== 26 || 40 + sealNameLen > pb.length) {
+    throw new Error('TD 备份头 bufSvrSealEnc 字段名异常');
+  }
+  const sealName = decodeLegacyTdUtf16(pb.subarray(40, 40 + sealNameLen), sealNameLen);
+  if (sealName !== 'bufSvrSealEnc') throw new Error('TD 备份头缺少 bufSvrSealEnc 字段');
+
+  const sealLen = pb.readUInt32LE(66);
+  if (sealLen !== LEGACY_SEAL_LEN) {
+    throw new Error(`TD 备份头 bufSvrSealEnc 长度异常：${sealLen}（预期 ${LEGACY_SEAL_LEN}）`);
+  }
+  const sealEnd = 70 + sealLen;
+  if (sealEnd > pb.length) throw new Error('TD 备份头 bufSvrSealEnc 截断');
+  const rawSeal = pb.subarray(70, sealEnd);
+  const legacySeal = Buffer.allocUnsafe(sealLen);
+  for (let i = 0; i < rawSeal.length; i += 1) {
+    legacySeal[i] = rawSeal[i]! ^ LEGACY_SEAL_XOR;
+  }
+  if (legacySeal[0] !== 0x03) throw new Error('TD 备份头 bufSvrSealEnc 内容异常');
+  return { format: 'legacyTd', legacySeal };
+}
+
+async function readBackupHeader(path: string): Promise<ParsedBackupHeader> {
   const handle = await open(path, 'r');
   try {
     const buf = Buffer.alloc(HEADER_LEN);
@@ -295,7 +347,11 @@ async function readBackupHeader(path: string): Promise<{ keyMeta: string; dbVers
     }
     const pbLen = buf.readUInt32LE(0x24);
     if (0x28 + pbLen > HEADER_LEN) throw new Error('包装头 protobuf 长度越界');
-    return parseHeaderProtobuf(buf.subarray(0x28, 0x28 + pbLen));
+    const pb = buf.subarray(0x28, 0x28 + pbLen);
+    if (pb.length >= 2 && pb[0] === 0x54 && pb[1] === 0x44) {
+      return parseHeaderLegacyTd(pb);
+    }
+    return parseHeaderProtobuf(pb);
   } finally {
     await handle.close();
   }
@@ -345,13 +401,13 @@ async function candidateFromPath(
   for (const entry of fileEntries) {
     const path = join(abs, entry.name);
     const fileStat = await stat(path);
-    let header: { keyMeta: string; dbVersion: string };
+    let header: ParsedBackupHeader;
     try {
       header = await readBackupHeader(path);
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
       throw new Error(
-        `文件 ${entry.name} 不是受支持的正式备份库（${detail}）；不支持添加临时库或已解密文件。`,
+        `文件 ${entry.name} 不是受支持的正式备份库（${detail}）；仅支持新版 NT msgbackup 与旧版 PCQQ TD/MSG0 正式库，不支持临时库或已解密文件。`,
       );
     }
     sizeBytes += fileStat.size;
@@ -359,8 +415,10 @@ async function candidateFromPath(
       name: entry.name,
       path,
       size: fileStat.size,
-      keyMeta: header.keyMeta,
-      dbVersion: header.dbVersion,
+      format: header.format,
+      keyMeta: header.format === 'nt' ? header.keyMeta : '',
+      dbVersion: header.format === 'nt' ? header.dbVersion : '',
+      legacySeal: header.format === 'legacyTd' ? header.legacySeal.toString('hex') : '',
     });
   }
   return {
@@ -647,7 +705,10 @@ export async function addPhoneBackup(
       });
       let key: string;
       try {
-        key = await requestDecryptKeyForSalt(nt, pid, db.keyMeta);
+        key =
+          db.format === 'legacyTd'
+            ? await requestDecryptKeyForLegacySeal(nt, pid, Buffer.from(db.legacySeal, 'hex'))
+            : await requestDecryptKeyForSalt(nt, pid, db.keyMeta);
       } catch (error) {
         const detail = error instanceof Error ? error.message : String(error);
         throw new Error(`数据库 ${db.name} 取密钥失败：${detail}`);

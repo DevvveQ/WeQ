@@ -252,9 +252,14 @@ export {
   fetchClientKey,
   fetchDownloadRkeys,
   requestDecryptKeyFromInstance,
+  requestDecryptKeyForLegacySeal,
   requestDecryptKeyForSalt,
 } from './account/online_ticket';
-export type { OnlineTicketNt } from './account/online_ticket';
+export type {
+  OnlineTicketLegacyNt,
+  OnlineTicketNt,
+  OnlineTicketOidbNt,
+} from './account/online_ticket';
 export {
   fetchOtherDeviceDatabaseKey,
   createOtherDeviceKeyContext,

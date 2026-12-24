@@ -904,8 +904,9 @@ export interface NtHelperBinding {
   probeDbLock(dbPath: string): DbLockProbeResult;
   decryptLoginDb(loginDbPath: string, algo: DatabaseAlgorithms): LoginAccount[];
   /**
-   * 手机 msgbackup 正式库解密：1024 包装头 + 8192 字节 XXTEA 页 → 标准 SQLite。
-   * 输出落盘前由 native 校验 SQLite 头并执行 `PRAGMA quick_check`，失败不留产物。
+   * 手机 msgbackup 正式库解密：1024 包装头（新 NT protobuf / 旧版 PCQQ TD）+ 8192 字节
+   * XXTEA 页 → 标准 SQLite。输出落盘前由 native 校验 SQLite 头并执行
+   * `PRAGMA quick_check`，失败不留产物。
    * **可选**：旧产物没有此导出，调用方需先探测。
    */
   decryptMsgBackupDatabase?(
@@ -913,6 +914,16 @@ export interface NtHelperBinding {
     outputPath: string,
     key: string,
   ): Promise<MsgBackupDecryptResult>;
+  /**
+   * 旧版 PCQQ TD/MSG0 手机备份：用包装头 `bufSvrSealEnc` 走 `sso_cryptsvr.0x12c`
+   * 取数据库密钥（与 `0xcde_2` 的 `requestDecryptKeyForSalt` 对称）。
+   *
+   * `seal` 是 TD 头字段按长度取反 XOR 解码后的 61 字节；`pid` 必须先经
+   * `setSsoSession` 登记会话。返回 16 字节原始密钥的 32 位小写 hex，可直接交给
+   * `decryptMsgBackupDatabase`。备份不属于当前账号时服务端通常静默不回包（等待超时），
+   * 由调用方映射提示。**可选**：旧产物没有此导出。
+   */
+  requestDecryptKey12C?(pid: number, seal: Buffer): Promise<string>;
   /**
    * 手机 msgbackup 临时库（TEA-16 反馈模式字段）解密到新的 SQLite 明文副本。
    * **可选**：旧产物没有此导出。

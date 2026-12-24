@@ -19,6 +19,9 @@ import {
 /** OIDB 请求只需要通用发包能力。 */
 export type OnlineTicketOidbNt = Pick<NtHelperBinding, 'sendOidbPacket'>;
 
+/** 旧版 msgbackup 0x12c 取密钥需要的 native 导出（可选能力）。 */
+export type OnlineTicketLegacyNt = Pick<NtHelperBinding, 'requestDecryptKey12C'>;
+
 /** clientKey 已整体收进 native，调用方不需要再自己发 OIDB。 */
 export type OnlineTicketClientKeyNt = Pick<NtHelperBinding, 'ptFetchClientKey'>;
 
@@ -111,6 +114,45 @@ export async function requestDecryptKeyFromInstance(
     const message = error instanceof Error ? error.message : String(error);
     if (message.includes('OIDB error 1006')) {
       throw new Error('数据库不匹配！检查数据库是否属于当前帐号');
+    }
+    throw error;
+  }
+}
+
+/**
+ * 用显式提供的旧版 `bufSvrSealEnc`（TD 头按长度 XOR 解码后的 61 字节）
+ * 经 native 发 `sso_cryptsvr.0x12c` 取数据库密钥。
+ *
+ * 与 {@link requestDecryptKeyForSalt} 的 `0xcde_2` 对称：`pid` 必须已在原生侧
+ * 登记 SSO 会话。0x12c 不签名为裸 SSO 命令；备份不属于当前账号时服务端通常
+ * 静默不回包并等待超时，这里映射成可直接展示给用户的归属提示。
+ */
+export async function requestDecryptKeyForLegacySeal(
+  nt: OnlineTicketLegacyNt,
+  pid: number,
+  seal: Buffer,
+): Promise<string> {
+  const request = nt.requestDecryptKey12C;
+  if (typeof request !== 'function') {
+    throw new Error(
+      '当前 nt_helper 构建过旧，不支持旧版手机备份取密钥；请更新 native 模块后重试。',
+    );
+  }
+  if (seal.length !== 61) {
+    throw new Error(`旧版备份的 bufSvrSealEnc 长度无效：${seal.length}（预期 61 字节）`);
+  }
+  try {
+    const key = await request.call(nt, pid, seal);
+    if (!/^[0-9a-f]{32}$/i.test(key)) {
+      throw new Error('0x12c 返回的数据库密钥格式无效（预期 32 位 hex）。');
+    }
+    return key.toLowerCase();
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (/sso_request_outcome_unknown|sso_request_not_sent|timeout/i.test(message)) {
+      throw new Error(
+        '该备份不属于当前登录的 QQ 账号（0x12c 取密钥无响应：账号不匹配或备份已失效），请登录备份所属账号后再添加。',
+      );
     }
     throw error;
   }

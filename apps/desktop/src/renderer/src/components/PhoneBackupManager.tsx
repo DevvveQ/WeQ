@@ -1,6 +1,6 @@
 /**
  * 「手机备份」管理页面：自动检查本账号 msgbackup / MsgBackup、选择其他 32 位大写 hash 文件夹、
- * 在线 0xcde_2 取密钥解密并保存 WeQ 缓存，以及添加历史管理。
+ * 自动识别新版 NT / 旧版 PCQQ TD 备份并在线取密钥解密到 WeQ 缓存，以及添加历史管理。
  *
  * 原 QQ 备份目录永远只读；这里的删除只清理 WeQ 自己的解密缓存与记录。
  */
@@ -455,7 +455,7 @@ export function PhoneBackupManager({
             >
               <i style={{ width: `${Math.max(2, percent)}%` }} />
             </div>
-            <p>逐个数据库通过 0xcde_2 获取密钥并解密；任一数据库失败会整体中止，不保存半成品。</p>
+            <p>逐个数据库在线获取密钥并解密；任一数据库失败会整体中止，不保存半成品。</p>
           </section>
         ) : null}
 
