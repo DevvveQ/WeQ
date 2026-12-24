@@ -37,6 +37,7 @@ import { resolveOnlineInstances } from './capture_session';
 import { getAppContext, requireBootstrap, requirePlatform } from './context/app_context';
 import type { FileIdentityMeta } from './message_media_local';
 import type { MediaSaveSource } from '../shared/media_save';
+import { messageElementsToWire } from './ipc/serde';
 
 const HASH_DIR_RE = /^[0-9A-F]{32}$/;
 const HEADER_LEN = 1024;
@@ -660,7 +661,7 @@ type PhoneBackupMediaKind = 'pic' | 'emoji' | 'ptt' | 'video' | 'file';
 
 function mediaKindForRenderedElement(element: RenderElement): PhoneBackupMediaKind | null {
   const type = (element as { type?: string }).type;
-  const data = ((element as { data?: Record<string, unknown> }).data ?? {}) as Record<
+  const data = ((element as unknown as { data?: Record<string, unknown> }).data ?? {}) as Record<
     string,
     unknown
   >;
@@ -843,7 +844,7 @@ async function applyBackupMediaFallback(
       result.push(element);
       continue;
     }
-    const data = ((element as { data?: Record<string, unknown> }).data ?? {}) as Record<
+    const data = ((element as unknown as { data?: Record<string, unknown> }).data ?? {}) as Record<
       string,
       unknown
     >;
@@ -1557,5 +1558,21 @@ export async function readPhoneBackupMessages(
     ownerUin: record.ownerUin,
     ownerUid: record.ownerUid,
     messages,
+  };
+}
+
+/**
+ * 备份消息元素走和其他消息路由相同的 IPC 清洗：把 protobuf 实例、bigint 与
+ * 字节数组（含 Node Buffer）转成普通 JSON 形状，避免 superjson 反序列化失败。
+ */
+export function phoneBackupMessagesToWire(
+  result: PhoneBackupMessagesResult,
+): PhoneBackupMessagesResult {
+  return {
+    ...result,
+    messages: result.messages.map((message) => ({
+      ...message,
+      elements: messageElementsToWire(message.elements) as unknown as RenderElement[],
+    })),
   };
 }

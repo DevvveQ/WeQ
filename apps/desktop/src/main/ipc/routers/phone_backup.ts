@@ -13,6 +13,7 @@ import { exportAccountBindingInput } from './export_save';
 import {
   addPhoneBackup,
   inspectPhoneBackupDir,
+  phoneBackupMessagesToWire,
   phoneBackupOverview,
   readPhoneBackupMessages,
   removePhoneBackup,
@@ -110,6 +111,8 @@ export const phoneBackupRouter = router({
     )
     .query(async ({ input }) => {
       assertBinding(input);
-      return readPhoneBackupMessages(input.backupId, input.chatUin);
+      return phoneBackupMessagesToWire(
+        await readPhoneBackupMessages(input.backupId, input.chatUin),
+      );
     }),
 });
