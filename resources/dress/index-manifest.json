@@ -1,23 +1,23 @@
 {
   "schemaVersion": 1,
-  "tag": "dress-bee7ee1",
-  "nativeCommit": "bee7ee12da4771d31836dc4862dc2a496548ec03",
+  "tag": "dress-1fa3637",
+  "nativeCommit": "1fa3637dc62fdadc3529ec14bb42cf944f844e17",
   "format": "ntdr-v1",
-  "baseUrl": "https://github.com/weq-devs/dress-resources/releases/download/dress-bee7ee1",
+  "baseUrl": "https://github.com/weq-devs/dress-resources/releases/download/dress-1fa3637",
   "parts": {
     "bubble": {
       "asset": "dress-bubble.dat",
-      "sha256": "e3c98d95e56b4ded84729b2216a48b1d3585de2e01ea59d256209f4c02f6b939",
+      "sha256": "53d4779ba8d2cfebdd26718dc4d3eb33b6ab61618509a13f0d43b4fb278ea9c6",
       "size": 26633909
     },
     "widget": {
       "asset": "dress-widget.dat",
-      "sha256": "429d70457826d699459cc6669290590c95dc7d93211b9dfc7b07d29a7ca40470",
+      "sha256": "bdd8eb3ca0fbd0e50681e4a46b395c4c5db92e0d9222664dcee2d985f9ef42b0",
       "size": 13992789
     },
     "font": {
       "asset": "dress-font.dat",
-      "sha256": "8e613474c111843e8398e44ba2517d5a7a327d095770f14b429f0681067711b6",
+      "sha256": "928d39025bb92f31f134724f93000ae1136ed502bb0275f9344b353b6d4ac073",
       "size": 2246725
     }
   }
