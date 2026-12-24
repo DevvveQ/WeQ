@@ -393,7 +393,7 @@ describe('新增消息交互', () => {
             '[aria-label="添加会话菜单"] [role="menuitem"]',
           ),
         ].map((item) => item.textContent?.trim());
-      expect(createItems()).toEqual(['新建好友克隆', '新建克隆体群聊']);
+      expect(createItems()).toEqual(['新建好友克隆', '新建克隆体群聊', '手机备份目录']);
       expect(createItem.textContent).toContain('新建好友克隆');
       act(() => createItem.click());
       expect(create).toHaveBeenCalledOnce();
@@ -422,6 +422,7 @@ describe('新增消息交互', () => {
         'QQ 号搜索',
         '群号搜索',
         '新建 WeQ 助手会话',
+        '手机备份目录',
       ]);
       act(() => button(fixture.host, '新建 WeQ 助手会话').click());
       expect(createAssistant).toHaveBeenCalledOnce();
