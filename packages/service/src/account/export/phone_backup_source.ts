@@ -1,11 +1,12 @@
 /**
  * 手机备份（msgbackup）导出源。
  *
- * 备份消息存放在解密后消息库的 `msg_1_<chatUin>` 表里，40900 扩展列自带
- * 已解码所需的原始元素；附件在 `res_1_<chatUin>` 与 `filecontext`/resfile
- * 里，由桌面端读取后以元素索引 + 本地缓存路径交给这里。这个适配源只实现
- * 导出管线用到的 MsgService 子集，让 JSON / TXT / HTML / CSV / XLSX /
- * ChatLab 以及媒体复制原样复用，不读取当前账号的本地消息/缓存/云端媒体。
+ * 备份消息存放在解密后消息库的 `msg_1_<chatUin>`（群聊）或 `msg_3_<chatUin>`
+ * （私聊 / 临时会话）表里，40900 扩展列自带已解码所需的原始元素；附件在对应的
+ * `res_1_<chatUin>` / `res_3_<chatUin>` 与 `filecontext`/resfile 里，由桌面端读取后
+ * 以元素索引 + 本地缓存路径交给这里。这个适配源只实现导出管线用到的 MsgService
+ * 子集，让 JSON / TXT / HTML / CSV / XLSX / ChatLab 以及媒体复制原样复用，不读取
+ * 当前账号的本地消息/缓存/云端媒体。
  */
 
 import type { RenderElement } from '../msg_view';
@@ -16,8 +17,10 @@ import type { MessageJournal } from './message_journal';
 /** 随导出任务持久化的手机备份会话身份快照。 */
 export interface PhoneBackupExportTaskMeta {
   backupId: string;
-  /** 备份消息表后缀：`msg_1_<chatUin>` / `res_1_<chatUin>`。 */
+  /** 备份会话后缀；完整表名见 `msgTable`（群聊 `msg_1_*`、私聊/临时会话 `msg_3_*`）。 */
   chatUin: string;
+  /** 解密消息库里的消息表名；旧任务缺失时按会话类型回退到 `msg_1_/_msg_3_`。 */
+  msgTable?: string;
   /** 导出管线使用的会话类型。 */
   kind: 'group' | 'c2c';
   /** 群聊＝群号；私聊＝对方 uid（未知时可为空串）。 */

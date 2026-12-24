@@ -529,7 +529,7 @@ export interface ExportTask {
   filter?: MessageFilter;
   /** 频道私聊导出任务（kind 仍为 'c2c'，conv = peerTinyId，消息源走 guild_msg.db）。 */
   guild?: GuildExportTaskMeta;
-  /** 手机备份导出任务：消息源走 WeQ 解密缓存里的 msg_1_<chatUin> 表。 */
+  /** 手机备份导出任务：消息源走 WeQ 解密缓存里的 msg_<类型>_<chatUin> 表。 */
   phoneBackup?: PhoneBackupExportTaskMeta;
   /** 确认时复制的本地生成记录，不通过 QQ 消息管线回读。 */
   generated?: GeneratedContentSnapshot;

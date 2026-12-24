@@ -18,6 +18,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { mkdir, open, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, isAbsolute, join, resolve } from 'node:path';
+import { classifyChatType } from '@weq/codec';
 import { plainContentText } from '@weq/service/message-plain-text';
 import {
   attachAndRegisterSsoSession,
@@ -53,6 +54,7 @@ import {
 } from './phone_backup_decode';
 
 const HASH_DIR_RE = /^[0-9A-F]{32}$/;
+const MSG_TABLE_RE = /^msg_(\d+)_(\d+)$/;
 const HEADER_LEN = 1024;
 const WRAPPER_MAGIC = Buffer.from('SQLite header 3\0', 'latin1');
 const LEGACY_SEAL_LEN = 61;
@@ -83,7 +85,7 @@ export interface PhoneBackupDirInfo {
 
 export interface PhoneBackupConversationSummary {
   chatUin: string;
-  /** 群聊 / 私聊（从消息 40900 的 chatType 推导，旧记录在读取时补全）。 */
+  /** 群聊 / 私聊（含临时会话），从消息的 chatType 推导，旧记录在读取时补全。 */
   kind: PhoneBackupConversationKind;
   /** 群聊为群号；私聊为对方 uid（若能解析）。 */
   peerUid: string;
@@ -95,6 +97,8 @@ export interface PhoneBackupConversationSummary {
   lastTime: number;
   lastPreview: string;
   lastSenderName: string;
+  /** 解密消息库里的会话表名（群聊 `msg_1_<群号>`、私聊/临时会话 `msg_3_<对方QQ>`）。 */
+  msgTable?: string;
 }
 
 export interface PhoneBackupRecord {
@@ -863,34 +867,62 @@ async function listTables(nt: NtHelperBinding, dbPath: string): Promise<string[]
 
 // ─── 会话身份补全（复用账号本地资料库）────────────────────────────────────
 
-function inferPhoneBackupConversationIdentity(
+/** 备份库消息表前缀：1 = 群聊，3 = 私聊 / 临时会话。 */
+const MSG_TABLE_PREFIX_KIND: Readonly<Record<string, PhoneBackupConversationKind>> = {
+  '1': 'group',
+  '3': 'direct',
+};
+
+export function parsePhoneBackupMessageTable(name: string): {
+  chatUin: string;
+  tableKind: PhoneBackupConversationKind;
+} | null {
+  const match = MSG_TABLE_RE.exec(name);
+  if (!match) return null;
+  const tableKind = MSG_TABLE_PREFIX_KIND[match[1]!];
+  if (!tableKind) return null;
+  return { chatUin: match[2]!, tableKind };
+}
+
+function isMessageTable(name: string): boolean {
+  return parsePhoneBackupMessageTable(name) !== null;
+}
+
+function resTableForMessageTable(msgTable: string): string {
+  return msgTable.startsWith('msg_') ? `res_${msgTable.slice('msg_'.length)}` : msgTable;
+}
+
+function sameBackupFolder(
+  a: { dirPath: string; dirName: string },
+  b: { dirPath: string; dirName: string },
+): boolean {
+  return a.dirPath === b.dirPath || a.dirName.toUpperCase() === b.dirName.toUpperCase();
+}
+
+export function inferPhoneBackupConversationIdentity(
   chatUin: string,
   row?: Record<string, unknown> | null,
+  tableKind?: PhoneBackupConversationKind,
 ): { kind: PhoneBackupConversationKind; peerUid: string; peerUin: string } {
+  const peerUidValue = optionalString(row?.peerUid);
   const chatType = optionalNumeric(row?.chatType);
-  const peerUid = optionalString(row?.peerUid);
+  const classified = chatType !== undefined ? classifyChatType(chatType) : null;
   const isUid = (value: string) => /^u_/i.test(value);
-  if (chatType === 2) {
-    const code = /^\d+$/.test(peerUid) ? peerUid : chatUin;
-    return { kind: 'group', peerUid: code, peerUin: code };
+  const kind: PhoneBackupConversationKind =
+    classified === 'group'
+      ? 'group'
+      : classified === 'direct'
+        ? 'direct'
+        : (tableKind ?? (isUid(peerUidValue) || isUid(chatUin) ? 'direct' : 'group'));
+  if (kind === 'group') {
+    const code = /^\d+$/.test(peerUidValue) ? peerUidValue : chatUin;
+    return { kind, peerUid: code, peerUin: code };
   }
-  if (chatType === 1) {
-    const peer = peerUid || chatUin;
-    return {
-      kind: 'direct',
-      peerUid: isUid(peer) ? peer : isUid(chatUin) ? chatUin : '',
-      peerUin: /^\d+$/.test(chatUin) ? chatUin : /^\d+$/.test(peer) ? peer : '',
-    };
-  }
-  if (isUid(peerUid) || isUid(chatUin)) {
-    return {
-      kind: 'direct',
-      peerUid: isUid(peerUid) ? peerUid : chatUin,
-      peerUin: /^\d+$/.test(chatUin) ? chatUin : '',
-    };
-  }
-  const numeric = /^\d+$/.test(peerUid) ? peerUid : chatUin;
-  return { kind: 'group', peerUid: numeric, peerUin: numeric };
+  return {
+    kind,
+    peerUid: isUid(peerUidValue) ? peerUidValue : isUid(chatUin) ? chatUin : '',
+    peerUin: /^\d+$/.test(chatUin) ? chatUin : /^\d+$/.test(peerUidValue) ? peerUidValue : '',
+  };
 }
 
 async function resolvePhoneBackupConversationTitle(
@@ -932,14 +964,14 @@ async function resolvePhoneBackupConversationTitle(
 async function readPhoneBackupSampleRow(
   ctx: AccountContext,
   metaDbPath: string,
-  chatUin: string,
+  msgTable: string,
 ): Promise<Record<string, unknown> | null> {
-  const safe = chatUin.replaceAll('"', '""');
+  const safe = msgTable.replaceAll('"', '""');
   let rows: SqlValue[][] = [];
   try {
     rows = await ctx.nt.executeSql(
       metaDbPath,
-      `SELECT extensionData FROM "msg_1_${safe}" ORDER BY _id DESC LIMIT 16`,
+      `SELECT extensionData FROM "${safe}" ORDER BY _id DESC LIMIT 16`,
       null,
     );
   } catch {
@@ -954,16 +986,137 @@ async function readPhoneBackupSampleRow(
   return null;
 }
 
-/** 旧版 record.json 没有 kind / peer 字段：读取时从解密库补全，不要求重新导入。 */
+/** 扫描解密库里的全部会话表（群聊 msg_1_* 与私聊/临时会话 msg_3_*）。 */
+async function scanPhoneBackupConversations(
+  ctx: AccountContext,
+  metaDbPath: string,
+  messageTables: string[],
+): Promise<PhoneBackupConversationSummary[]> {
+  const conversations: PhoneBackupConversationSummary[] = [];
+  for (const msgTable of messageTables) {
+    const table = parsePhoneBackupMessageTable(msgTable);
+    if (!table) continue;
+    const { chatUin, tableKind } = table;
+    const quoted = `"${msgTable.replaceAll('"', '""')}"`;
+    const agg = await ctx.nt.executeSql(
+      metaDbPath,
+      `SELECT COUNT(*), COALESCE(MIN(msgTime), 0), COALESCE(MAX(msgTime), 0) FROM ${quoted}`,
+      null,
+    );
+    const count = Number(agg[0]?.[0] ?? 0);
+    const firstTime = Number(agg[0]?.[1] ?? 0);
+    const lastTime = Number(agg[0]?.[2] ?? 0);
+    const latestRows = await ctx.nt.executeSql(
+      metaDbPath,
+      `SELECT msgTime, msgSeq, msgRandom, extensionData FROM ${quoted} ORDER BY msgTime DESC, msgSeq DESC, _id DESC LIMIT 16`,
+      null,
+    );
+    const latestDecoded = decodeExtension(asBytes(latestRows[0]?.[3]));
+    let sampleRow = latestDecoded.row;
+    if (!sampleRow) {
+      for (const row of latestRows.slice(1)) {
+        const decoded = decodeExtension(asBytes(row[3])).row;
+        if (decoded) {
+          sampleRow = decoded;
+          break;
+        }
+      }
+    }
+    const rendered = toRenderElementsSafe(latestDecoded.elements);
+    let preview = '';
+    try {
+      preview = plainContentText(rendered as never[])
+        .replace(/\s+/g, ' ')
+        .trim();
+    } catch {
+      preview = '';
+    }
+    if (!preview) preview = count > 0 ? '[消息]' : '';
+    const senderName =
+      typeof latestDecoded.row?.sendNick === 'string' && latestDecoded.row.sendNick.trim()
+        ? latestDecoded.row.sendNick.trim()
+        : '';
+    const identity = inferPhoneBackupConversationIdentity(chatUin, sampleRow, tableKind);
+    const title = await resolvePhoneBackupConversationTitle(ctx, chatUin, identity);
+    conversations.push({
+      chatUin,
+      ...identity,
+      title,
+      messageCount: count,
+      firstTime,
+      lastTime,
+      lastPreview: preview.slice(0, 240),
+      lastSenderName: senderName,
+      msgTable,
+    });
+  }
+  conversations.sort((a, b) => b.lastTime - a.lastTime);
+  return conversations;
+}
+
+/**
+ * 读取记录对应的会话列表。旧版 record.json 没有 msgTable 且漏掉了 msg_3_* 私聊/临时会话表：
+ * 发现与解密库里的消息表不一致时自动重新扫描补全，不要求用户重新添加。
+ */
 async function resolveRecordConversations(
   ctx: AccountContext,
   record: PhoneBackupRecord,
-): Promise<PhoneBackupConversationSummary[]> {
+): Promise<{ conversations: PhoneBackupConversationSummary[]; repaired: boolean }> {
   const metaDbPath = join(recordDir(ctx, record.id), 'decrypted', record.metaDbFile);
-  const hasMeta = existsSync(metaDbPath);
-  return Promise.all(
-    record.conversations.map(async (conversation) => {
+  if (!existsSync(metaDbPath)) {
+    return { conversations: record.conversations, repaired: false };
+  }
+  let msgTables: string[] = [];
+  try {
+    const tables = await listTables(ctx.nt, metaDbPath);
+    msgTables = tables
+      .filter(isMessageTable)
+      .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  } catch {
+    msgTables = [];
+  }
+  const tableSet = new Set(msgTables);
+  const stored = record.conversations;
+  const storedTableNames = new Set(
+    stored.map((item) => item.msgTable).filter((name): name is string => Boolean(name)),
+  );
+  const storedComplete =
+    msgTables.length > 0 &&
+    stored.length === msgTables.length &&
+    storedTableNames.size === msgTables.length &&
+    stored.every((item) => Boolean(item.msgTable && tableSet.has(item.msgTable)));
+  if (storedComplete) {
+    const conversations = await Promise.all(
+      stored.map(async (conversation) => {
+        const identity = {
+          kind: conversation.kind,
+          peerUid: conversation.peerUid,
+          peerUin: conversation.peerUin,
+        };
+        const title = await resolvePhoneBackupConversationTitle(
+          ctx,
+          conversation.chatUin,
+          identity,
+          conversation.title,
+        );
+        return { ...conversation, ...identity, title };
+      }),
+    );
+    return { conversations, repaired: false };
+  }
+  if (msgTables.length > 0) {
+    return {
+      conversations: await scanPhoneBackupConversations(ctx, metaDbPath, msgTables),
+      repaired: true,
+    };
+  }
+  // 解密库读取失败或无消息表时保留旧记录字段，尽量从单张表补全身份。
+  const conversations = await Promise.all(
+    stored.map(async (conversation) => {
       const partial = conversation as Partial<PhoneBackupConversationSummary>;
+      const msgTable =
+        partial.msgTable ??
+        `${partial.kind === 'direct' ? 'msg_3' : 'msg_1'}_${conversation.chatUin}`;
       let identity: { kind: PhoneBackupConversationKind; peerUid: string; peerUin: string };
       if (partial.kind === 'group' || partial.kind === 'direct') {
         identity = {
@@ -972,10 +1125,9 @@ async function resolveRecordConversations(
           peerUin: partial.peerUin || conversation.chatUin,
         };
       } else {
-        const sample = hasMeta
-          ? await readPhoneBackupSampleRow(ctx, metaDbPath, conversation.chatUin)
-          : null;
-        identity = inferPhoneBackupConversationIdentity(conversation.chatUin, sample);
+        const sample = await readPhoneBackupSampleRow(ctx, metaDbPath, msgTable);
+        const tableKind = parsePhoneBackupMessageTable(msgTable)?.tableKind;
+        identity = inferPhoneBackupConversationIdentity(conversation.chatUin, sample, tableKind);
       }
       const title = await resolvePhoneBackupConversationTitle(
         ctx,
@@ -986,6 +1138,7 @@ async function resolveRecordConversations(
       return { ...conversation, ...identity, title };
     }),
   );
+  return { conversations, repaired: false };
 }
 
 // ─── 导入 ────────────────────────────────────────────────────────────────────
@@ -997,6 +1150,7 @@ export async function addPhoneBackup(
   const totalHint = 1;
   let stagingDir: string | null = null;
   let finalDir: string | null = null;
+  let previousDir: string | null = null;
   const ctx = getAccountContext();
   const emit = (
     phase: PhoneBackupProgress['phase'],
@@ -1023,7 +1177,10 @@ export async function addPhoneBackup(
     if (typeof nt.decryptMsgBackupDatabase !== 'function') {
       throw new Error('当前 nt_helper 构建过旧，不支持手机备份解密；请更新 native 模块后重试。');
     }
-    const id = randomUUID();
+    const initialState = loadState(ctx);
+    const matchingRecords = initialState.records.filter((item) => sameBackupFolder(item, info));
+    const existingRecord = matchingRecords[0];
+    const id = existingRecord?.id ?? randomUUID();
     mkdirSync(ctx.cacheRoot, { recursive: true });
     stagingDir = join(ctx.cacheRoot, `.staging-${id}`);
     const decryptedDir = join(stagingDir, 'decrypted');
@@ -1082,7 +1239,7 @@ export async function addPhoneBackup(
       } catch {
         tables = [];
       }
-      if (tables.some((name) => /^msg_1_\d+$/.test(name))) messageDbFile = decryptedName;
+      if (tables.some(isMessageTable)) messageDbFile = decryptedName;
       dbFiles.push({
         name: db.name,
         decryptedName,
@@ -1151,61 +1308,15 @@ export async function addPhoneBackup(
 
     const metaTables = await listTables(nt, metaDbPath);
     const msgTables = metaTables
-      .filter((name) => /^msg_1_\d+$/.test(name))
+      .filter(isMessageTable)
       .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
     if (msgTables.length === 0) {
       throw new Error(
-        '解密后的消息库中没有找到 msg_1_<uin> 会话表，可能不是有效的 msgbackup 正式库',
+        '解密后的消息库中没有找到 msg_<类型>_<会话> 会话表，可能不是有效的 msgbackup 正式库',
       );
     }
-    const conversations: PhoneBackupConversationSummary[] = [];
-    let totalMessages = 0;
-    for (const msgTable of msgTables) {
-      const chatUin = msgTable.slice('msg_1_'.length);
-      const quoted = `"${msgTable.replaceAll('"', '""')}"`;
-      const agg = await nt.executeSql(
-        metaDbPath,
-        `SELECT COUNT(*), COALESCE(MIN(msgTime), 0), COALESCE(MAX(msgTime), 0) FROM ${quoted}`,
-        null,
-      );
-      const count = Number(agg[0]?.[0] ?? 0);
-      const firstTime = Number(agg[0]?.[1] ?? 0);
-      const lastTime = Number(agg[0]?.[2] ?? 0);
-      totalMessages += count;
-      const latestRows = await nt.executeSql(
-        metaDbPath,
-        `SELECT msgTime, msgSeq, msgRandom, extensionData FROM ${quoted} ORDER BY msgTime DESC, msgSeq DESC, _id DESC LIMIT 1`,
-        null,
-      );
-      const latest = latestRows[0];
-      const blob = asBytes(latest?.[3]);
-      const { row, elements } = decodeExtension(blob);
-      const rendered = toRenderElementsSafe(elements);
-      let preview = '';
-      try {
-        preview = plainContentText(rendered as never[])
-          .replace(/\s+/g, ' ')
-          .trim();
-      } catch {
-        preview = '';
-      }
-      if (!preview) preview = count > 0 ? '[消息]' : '';
-      const senderName =
-        typeof row?.sendNick === 'string' && row.sendNick.trim() ? row.sendNick.trim() : '';
-      const identity = inferPhoneBackupConversationIdentity(chatUin, row);
-      const title = await resolvePhoneBackupConversationTitle(ctx, chatUin, identity);
-      conversations.push({
-        chatUin,
-        ...identity,
-        title,
-        messageCount: count,
-        firstTime,
-        lastTime,
-        lastPreview: preview.slice(0, 240),
-        lastSenderName: senderName,
-      });
-    }
-    conversations.sort((a, b) => b.lastTime - a.lastTime);
+    const conversations = await scanPhoneBackupConversations(ctx, metaDbPath, msgTables);
+    const totalMessages = conversations.reduce((sum, item) => sum + item.messageCount, 0);
 
     const record: PhoneBackupRecord = {
       id,
@@ -1224,7 +1335,6 @@ export async function addPhoneBackup(
       conversations,
       media,
     };
-    finalDir = recordDir(ctx, id);
     emit('index', 98, '保存到 WeQ 添加历史', { index: total, total });
     await writeFile(
       join(stagingDir, 'record.json'),
@@ -1239,21 +1349,66 @@ export async function addPhoneBackup(
         // 关闭失败不阻塞发布；连接会在空闲后回收。
       }
     }
-    await rename(stagingDir, finalDir);
-    stagingDir = null;
+    for (const matched of matchingRecords) {
+      const matchedDir = recordDir(ctx, matched.id);
+      for (const file of matched.dbFiles) {
+        try {
+          nt.closeDb(join(matchedDir, 'decrypted', file.decryptedName));
+        } catch {
+          // 旧缓存不存在或连接已释放时忽略。
+        }
+      }
+    }
+    const targetDir = recordDir(ctx, id);
+    if (existsSync(targetDir)) {
+      previousDir = join(ctx.cacheRoot, `.previous-${id}-${Date.now()}`);
+      await rename(targetDir, previousDir);
+    }
+    try {
+      await rename(stagingDir, targetDir);
+      stagingDir = null;
+      finalDir = targetDir;
+    } catch (error) {
+      if (previousDir) {
+        await rename(previousDir, targetDir).catch(() => {});
+        previousDir = null;
+      }
+      throw error;
+    }
     const state = loadState(ctx);
-    state.records = [record, ...state.records.filter((item) => item.id !== id)];
+    const superseded = state.records.filter(
+      (item) => sameBackupFolder(item, info) && item.id !== id,
+    );
+    state.records = [record, ...state.records.filter((item) => !sameBackupFolder(item, info))];
+    if (state.activeId && superseded.some((item) => item.id === state.activeId)) {
+      state.activeId = id;
+    }
     saveState(ctx, state);
-    emit('done', 100, `添加完成：${conversations.length} 个会话，${totalMessages} 条消息`, {
-      index: total,
-      total,
-    });
+    if (previousDir) {
+      await rm(previousDir, { recursive: true, force: true }).catch(() => {});
+      previousDir = null;
+    }
+    for (const item of superseded) {
+      await rm(recordDir(ctx, item.id), { recursive: true, force: true }).catch(() => {});
+    }
+    emit(
+      'done',
+      100,
+      `${existingRecord ? '更新' : '添加'}完成：${conversations.length} 个会话，${totalMessages} 条消息`,
+      { index: total, total },
+    );
     return recordSummary(ctx, record);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     emit('error', 100, message);
     if (stagingDir) await rm(stagingDir, { recursive: true, force: true }).catch(() => {});
-    if (finalDir) await rm(finalDir, { recursive: true, force: true }).catch(() => {});
+    if (finalDir) {
+      await rm(finalDir, { recursive: true, force: true }).catch(() => {});
+      if (previousDir) {
+        await rename(previousDir, finalDir).catch(() => {});
+        previousDir = null;
+      }
+    }
     throw error;
   }
 }
@@ -1263,21 +1418,25 @@ export async function addPhoneBackup(
 export async function phoneBackupOverview(): Promise<PhoneBackupOverview> {
   const ctx = getAccountContext();
   const state = loadState(ctx);
-  const records = state.records.map((record) => recordSummary(ctx, record));
   let activeId = state.activeId;
   let active: PhoneBackupOverview['active'] = null;
   const activeRecord = activeId
     ? state.records.find((record) => record.id === activeId)
     : undefined;
   if (activeRecord && existsSync(recordDir(ctx, activeRecord.id))) {
-    const summary = recordSummary(ctx, activeRecord);
+    const resolved = await resolveRecordConversations(ctx, activeRecord);
+    if (resolved.repaired) {
+      activeRecord.conversations = resolved.conversations;
+      saveState(ctx, state);
+    }
     active = {
-      record: summary,
-      conversations: await resolveRecordConversations(ctx, activeRecord),
+      record: recordSummary(ctx, activeRecord),
+      conversations: resolved.conversations,
     };
   } else if (activeId) {
     activeId = null;
   }
+  const records = state.records.map((record) => recordSummary(ctx, record));
   const { rootPaths, candidates } = await listCurrentAccountBackups(ctx.platform, ctx.uin);
   const recordConfig = ctx.services.accountConfig.getRecord();
   return {
@@ -1334,16 +1493,17 @@ export async function readPhoneBackupMessages(
   const record = state.records.find((item) => item.id === backupId);
   if (!record) throw new Error('这条手机备份记录不存在。');
   if (!/^[A-Za-z0-9_-]{1,64}$/.test(chatUin)) throw new Error('会话标识无效。');
-  const conversations = await resolveRecordConversations(ctx, record);
+  const { conversations } = await resolveRecordConversations(ctx, record);
   const conversation = conversations.find((item) => item.chatUin === chatUin);
   if (!conversation) throw new Error('备份中没有这个会话。');
   const dir = recordDir(ctx, record.id);
   const metaDbPath = join(dir, 'decrypted', record.metaDbFile);
   if (!existsSync(metaDbPath)) throw new Error('这条手机备份的解密缓存已不存在，请重新添加。');
   const nt = ctx.nt;
-  const safeChat = chatUin.replaceAll('"', '""');
-  const quotedMsg = `"msg_1_${safeChat}"`;
-  const quotedRes = `"res_1_${safeChat}"`;
+  const msgTable =
+    conversation.msgTable ?? `${conversation.kind === 'direct' ? 'msg_3' : 'msg_1'}_${chatUin}`;
+  const quotedMsg = `"${msgTable.replaceAll('"', '""')}"`;
+  const quotedRes = `"${resTableForMessageTable(msgTable).replaceAll('"', '""')}"`;
   const resRows = await nt
     .executeSql(
       metaDbPath,
@@ -1453,7 +1613,8 @@ export async function startPhoneBackupExport(opts: {
   }
   const formats = [...new Set(opts.formats)];
   if (formats.length === 0) throw new Error('请至少选择一种导出格式。');
-  const conversations = (await resolveRecordConversations(ctx, record)).filter(
+  const { conversations: resolvedConversations } = await resolveRecordConversations(ctx, record);
+  const conversations = resolvedConversations.filter(
     (conversation) => conversation.messageCount > 0,
   );
   if (conversations.length === 0) throw new Error('这份备份里没有可导出的消息。');
@@ -1485,6 +1646,7 @@ export async function startPhoneBackupExport(opts: {
     const meta: PhoneBackupExportTaskMeta = {
       backupId: record.id,
       chatUin: conversation.chatUin,
+      msgTable: conversation.msgTable,
       kind,
       peerUid: conversation.peerUid,
       peerUin: conversation.peerUin,

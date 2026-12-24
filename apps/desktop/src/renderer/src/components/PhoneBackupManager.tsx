@@ -118,6 +118,7 @@ export function PhoneBackupManager({
   const [dragActive, setDragActive] = useState(false);
   const [addingDirPath, setAddingDirPath] = useState<string | null>(null);
   const [addingLabel, setAddingLabel] = useState('');
+  const [addingUpdate, setAddingUpdate] = useState(false);
   const [progress, setProgress] = useState<PhoneBackupProgress | null>(null);
   const [removingId, setRemovingId] = useState<string | null>(null);
   const [openingId, setOpeningId] = useState<string | null>(null);
@@ -140,14 +141,23 @@ export function PhoneBackupManager({
   }, []);
 
   const candidates = useMemo<Candidate[]>(() => data?.current.candidates ?? [], [data]);
+  const records = useMemo<PhoneBackupRecordSummary[]>(() => data?.records ?? [], [data]);
+  const findExistingRecord = useCallback(
+    (dirPath: string, dirName: string) =>
+      records.find(
+        (record) =>
+          record.dirPath === dirPath || record.dirName.toUpperCase() === dirName.toUpperCase(),
+      ) ?? null,
+    [records],
+  );
   const busy = addingDirPath !== null || openingId !== null;
 
   const showErrorToast = useCallback(
-    (message: string) => {
+    (message: string, title = '添加手机备份失败') => {
       pushToast({
         tone: 'error',
         durationKind: 'long',
-        title: '添加手机备份失败',
+        title,
         summary: message,
         detail: message,
       });
@@ -250,19 +260,23 @@ export function PhoneBackupManager({
   );
 
   const addBackup = useCallback(
-    async (dirPath: string, label: string) => {
+    async (dirPath: string, dirName: string) => {
       if (addingRef.current) return;
+      const updating = Boolean(findExistingRecord(dirPath, dirName));
+      const errorTitle = updating ? '更新手机备份失败' : '添加手机备份失败';
       if (!qqOnline) {
         showErrorToast(
           data?.account.uin
-            ? `需要账号 ${data.account.uin} 的 QQ 在线才能添加手机备份。`
-            : '需要当前账号的 QQ 在线才能添加手机备份。',
+            ? `需要账号 ${data.account.uin} 的 QQ 在线才能${updating ? '更新' : '添加'}手机备份。`
+            : `需要当前账号的 QQ 在线才能${updating ? '更新' : '添加'}手机备份。`,
+          errorTitle,
         );
         return;
       }
       addingRef.current = true;
       setAddingDirPath(dirPath);
-      setAddingLabel(label);
+      setAddingLabel(folderShortName(dirName));
+      setAddingUpdate(updating);
       setProgress(null);
       const operationId = crypto.randomUUID();
       subscriptionRef.current?.unsubscribe();
@@ -294,21 +308,30 @@ export function PhoneBackupManager({
         setPicked(null);
         pushToast({
           tone: 'success',
-          title: '手机备份已添加',
+          title: updating ? '手机备份已更新' : '手机备份已添加',
           summary: `${record.conversationCount} 个会话 · ${record.totalMessages} 条消息`,
           detail: `备份文件夹：${record.dirPath}（解密缓存仅保存在 WeQ）`,
         });
       } catch (error) {
-        showErrorToast(errMessage(error));
+        showErrorToast(errMessage(error), errorTitle);
       } finally {
         subscriptionRef.current?.unsubscribe();
         subscriptionRef.current = null;
         addingRef.current = false;
         setAddingDirPath(null);
         setAddingLabel('');
+        setAddingUpdate(false);
       }
     },
-    [binding, data?.account.uin, pushToast, qqOnline, showErrorToast, utils.phoneBackup.overview],
+    [
+      binding,
+      data?.account.uin,
+      findExistingRecord,
+      pushToast,
+      qqOnline,
+      showErrorToast,
+      utils.phoneBackup.overview,
+    ],
   );
 
   const removeRecord = useCallback(
@@ -433,7 +456,7 @@ export function PhoneBackupManager({
   }, [exportFormats, exportMedia, exportRecord, exportSave, exporting, pushToast]);
 
   const activeId = data?.activeId ?? null;
-  const records = data?.records ?? [];
+  const pickedExisting = picked ? findExistingRecord(picked.dirPath, picked.dirName) : null;
   const percent = progress
     ? progress.phase === 'done' || progress.phase === 'error'
       ? 100
@@ -519,7 +542,9 @@ export function PhoneBackupManager({
                 <Loader2 size={18} className="is-spinning" aria-hidden />
               </span>
               <div>
-                <strong>正在添加 {addingLabel}</strong>
+                <strong>
+                  {addingUpdate ? '正在更新' : '正在添加'} {addingLabel}
+                </strong>
                 <span>{progress?.message ?? '准备中…'}</span>
               </div>
               <em>{Math.round(percent)}%</em>
@@ -588,13 +613,21 @@ export function PhoneBackupManager({
                       type="button"
                       className="weq-set-btn weq-set-btn-primary weq-phone-backup-add-btn"
                       disabled={busy || pickBusy || !qqOnline}
-                      title={!qqOnline ? '需要 QQ 在线才能添加手机备份' : '添加选中的手机备份'}
-                      onClick={() =>
-                        void addBackup(picked.dirPath, folderShortName(picked.dirName))
+                      title={
+                        !qqOnline
+                          ? `需要 QQ 在线才能${pickedExisting ? '更新' : '添加'}手机备份`
+                          : pickedExisting
+                            ? '更新选中的手机备份（覆盖旧解密缓存）'
+                            : '添加选中的手机备份'
                       }
+                      onClick={() => void addBackup(picked.dirPath, picked.dirName)}
                     >
-                      <FolderOpen size={15} aria-hidden />
-                      添加
+                      {pickedExisting ? (
+                        <RefreshCw size={15} aria-hidden />
+                      ) : (
+                        <FolderOpen size={15} aria-hidden />
+                      )}
+                      {pickedExisting ? '更新' : '添加'}
                     </button>
                   </article>
                   <div className="weq-phone-backup-dropzone-picked-foot">
@@ -682,42 +715,55 @@ export function PhoneBackupManager({
           </div>
           {candidates.length > 0 ? (
             <div className="weq-phone-backup-cards">
-              {candidates.map((candidate) => (
-                <article key={candidate.dirPath} className="weq-phone-backup-card">
-                  <span className="weq-phone-backup-card-icon" aria-hidden>
-                    <Smartphone size={20} />
-                  </span>
-                  <div className="weq-phone-backup-card-main">
-                    <strong title={candidate.dirName}>{folderShortName(candidate.dirName)}</strong>
-                    <div className="weq-phone-backup-meta">
-                      <span>
-                        <CalendarDays size={13} aria-hidden />
-                        {formatDateTime(candidate.mtimeMs)}
-                      </span>
-                      <span>
-                        <HardDrive size={13} aria-hidden />
-                        {formatBytes(candidate.sizeBytes)}
-                      </span>
-                      <span>
-                        <Database size={13} aria-hidden />
-                        {candidate.databaseCount} 个数据库
-                      </span>
+              {candidates.map((candidate) => {
+                const updating = Boolean(findExistingRecord(candidate.dirPath, candidate.dirName));
+                return (
+                  <article key={candidate.dirPath} className="weq-phone-backup-card">
+                    <span className="weq-phone-backup-card-icon" aria-hidden>
+                      <Smartphone size={20} />
+                    </span>
+                    <div className="weq-phone-backup-card-main">
+                      <strong title={candidate.dirName}>
+                        {folderShortName(candidate.dirName)}
+                      </strong>
+                      <div className="weq-phone-backup-meta">
+                        <span>
+                          <CalendarDays size={13} aria-hidden />
+                          {formatDateTime(candidate.mtimeMs)}
+                        </span>
+                        <span>
+                          <HardDrive size={13} aria-hidden />
+                          {formatBytes(candidate.sizeBytes)}
+                        </span>
+                        <span>
+                          <Database size={13} aria-hidden />
+                          {candidate.databaseCount} 个数据库
+                        </span>
+                      </div>
                     </div>
-                  </div>
-                  <button
-                    type="button"
-                    className="weq-set-btn weq-set-btn-primary weq-phone-backup-add-btn"
-                    disabled={busy || !qqOnline}
-                    title={!qqOnline ? '需要 QQ 在线才能添加手机备份' : '添加这份手机备份'}
-                    onClick={() =>
-                      void addBackup(candidate.dirPath, folderShortName(candidate.dirName))
-                    }
-                  >
-                    <FolderOpen size={15} aria-hidden />
-                    添加
-                  </button>
-                </article>
-              ))}
+                    <button
+                      type="button"
+                      className="weq-set-btn weq-set-btn-primary weq-phone-backup-add-btn"
+                      disabled={busy || !qqOnline}
+                      title={
+                        !qqOnline
+                          ? `需要 QQ 在线才能${updating ? '更新' : '添加'}手机备份`
+                          : updating
+                            ? '更新这份手机备份（覆盖旧解密缓存）'
+                            : '添加这份手机备份'
+                      }
+                      onClick={() => void addBackup(candidate.dirPath, candidate.dirName)}
+                    >
+                      {updating ? (
+                        <RefreshCw size={15} aria-hidden />
+                      ) : (
+                        <FolderOpen size={15} aria-hidden />
+                      )}
+                      {updating ? '更新' : '添加'}
+                    </button>
+                  </article>
+                );
+              })}
             </div>
           ) : (
             <div className="weq-phone-backup-empty-card">

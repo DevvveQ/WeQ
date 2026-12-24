@@ -66,8 +66,15 @@ export function createPhoneBackupExportDeps(
       }
 
       const safeChat = meta.chatUin.replaceAll('"', '""');
-      const quotedMsg = `"msg_1_${safeChat}"`;
-      const quotedRes = `"res_1_${safeChat}"`;
+      const msgTable =
+        meta.msgTable && /^msg_\d+_\d+$/.test(meta.msgTable)
+          ? meta.msgTable
+          : `${meta.kind === 'c2c' ? 'msg_3' : 'msg_1'}_${safeChat}`;
+      const resTable = msgTable.startsWith('msg_')
+        ? `res_${msgTable.slice(4)}`
+        : `res_1_${safeChat}`;
+      const quotedMsg = `"${msgTable.replaceAll('"', '""')}"`;
+      const quotedRes = `"${resTable.replaceAll('"', '""')}"`;
       const resRows = await nt
         .executeSql(
           metaDbPath,
