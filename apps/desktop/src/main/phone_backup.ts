@@ -150,7 +150,7 @@ export interface PhoneBackupOverview {
     conversations: PhoneBackupConversationSummary[];
   } | null;
   current: {
-    rootPath: string | null;
+    rootPaths: string[];
     candidates: PhoneBackupCandidate[];
   };
 }
@@ -377,39 +377,50 @@ export async function inspectPhoneBackupDir(dirPath: string): Promise<PhoneBacku
   return candidateFromPath(dirPath);
 }
 
-async function listCurrentAccountBackups(
+export async function listCurrentAccountBackups(
   platform: Platform,
   uin: string,
 ): Promise<{
-  rootPath: string | null;
+  rootPaths: string[];
   candidates: PhoneBackupCandidate[];
 }> {
+  const candidateRoots: string[] = [];
   const ntData = platform.ntDataDir(uin);
-  if (!ntData) return { rootPath: null, candidates: [] };
-  const rootPath = join(ntData, 'msgbackup');
-  const st = await stat(rootPath).catch(() => null);
-  if (!st?.isDirectory()) return { rootPath, candidates: [] };
-  const entries = await readdir(rootPath, { withFileTypes: true }).catch(() => []);
+  if (ntData) candidateRoots.push(join(ntData, 'msgbackup'));
+  const accountDir = platform.accountDir(uin);
+  if (accountDir) candidateRoots.push(join(accountDir, 'MsgBackup'));
+
+  const rootPaths: string[] = [];
+  const seenRoots = new Set<string>();
   const candidates: PhoneBackupCandidate[] = [];
-  for (const entry of entries) {
-    if (!entry.isDirectory() || !HASH_DIR_RE.test(entry.name)) continue;
-    const dirPath = join(rootPath, entry.name);
-    const info = await stat(dirPath).catch(() => null);
-    if (!info) continue;
-    const files = await readdir(dirPath, { withFileTypes: true }).catch(() => []);
-    const databaseCount = files.filter(
-      (f) => f.isFile() && !f.name.startsWith('.') && !f.name.endsWith('-journal'),
-    ).length;
-    candidates.push({
-      dirPath,
-      dirName: entry.name,
-      mtimeMs: info.mtimeMs,
-      sizeBytes: await dirSize(dirPath),
-      databaseCount,
-    });
+  for (const rootPath of candidateRoots) {
+    const rootKey = platform.kind === 'win32' ? rootPath.toLowerCase() : rootPath;
+    if (seenRoots.has(rootKey)) continue;
+    seenRoots.add(rootKey);
+    const st = await stat(rootPath).catch(() => null);
+    if (!st?.isDirectory()) continue;
+    rootPaths.push(rootPath);
+    const entries = await readdir(rootPath, { withFileTypes: true }).catch(() => []);
+    for (const entry of entries) {
+      if (!entry.isDirectory() || !HASH_DIR_RE.test(entry.name)) continue;
+      const dirPath = join(rootPath, entry.name);
+      const info = await stat(dirPath).catch(() => null);
+      if (!info) continue;
+      const files = await readdir(dirPath, { withFileTypes: true }).catch(() => []);
+      const databaseCount = files.filter(
+        (f) => f.isFile() && !f.name.startsWith('.') && !f.name.endsWith('-journal'),
+      ).length;
+      candidates.push({
+        dirPath,
+        dirName: entry.name,
+        mtimeMs: info.mtimeMs,
+        sizeBytes: await dirSize(dirPath),
+        databaseCount,
+      });
+    }
   }
   candidates.sort((a, b) => b.mtimeMs - a.mtimeMs);
-  return { rootPath, candidates };
+  return { rootPaths, candidates };
 }
 
 // ─── 持久化状态（仅 WeQ 缓存）───────────────────────────────────────────────
@@ -859,7 +870,7 @@ export async function phoneBackupOverview(): Promise<PhoneBackupOverview> {
   } else if (activeId) {
     activeId = null;
   }
-  const { rootPath, candidates } = await listCurrentAccountBackups(ctx.platform, ctx.uin);
+  const { rootPaths, candidates } = await listCurrentAccountBackups(ctx.platform, ctx.uin);
   const recordConfig = ctx.services.accountConfig.getRecord();
   return {
     account: {
@@ -870,7 +881,7 @@ export async function phoneBackupOverview(): Promise<PhoneBackupOverview> {
     records,
     activeId,
     active,
-    current: { rootPath, candidates },
+    current: { rootPaths, candidates },
   };
 }
 

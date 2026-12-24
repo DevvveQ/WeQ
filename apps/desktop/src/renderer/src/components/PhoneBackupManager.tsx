@@ -1,5 +1,5 @@
 /**
- * 「手机备份」管理页面：自动检查本账号 msgbackup、选择其他 32 位大写 hash 文件夹、
+ * 「手机备份」管理页面：自动检查本账号 msgbackup / MsgBackup、选择其他 32 位大写 hash 文件夹、
  * 在线 0xcde_2 取密钥解密并保存 WeQ 缓存，以及添加历史管理。
  *
  * 原 QQ 备份目录永远只读；这里的删除只清理 WeQ 自己的解密缓存与记录。
@@ -593,8 +593,10 @@ export function PhoneBackupManager({
                 本账号的 msgBackup
               </h3>
               <p>
-                自动检查账号目录下的 <code>nt_data/msgbackup</code>
-                {data?.current.rootPath ? ` · ${data.current.rootPath}` : ' · 未找到账号数据目录'}
+                自动检查账号目录下的 <code>nt_data/msgbackup</code> 与 <code>MsgBackup</code>
+                {data?.current.rootPaths.length
+                  ? ` · ${data.current.rootPaths.join(' · ')}`
+                  : ' · 未找到账号备份目录'}
               </p>
             </div>
             <span className="weq-phone-backup-count">{candidates.length} 份</span>
