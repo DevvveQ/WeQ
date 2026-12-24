@@ -7,6 +7,7 @@ import { classifyChatType } from '@weq/codec';
 
 export function conversationSourceLabel(conversation?: Conversation): string | undefined {
   if (!conversation) return undefined;
+  if (conversation.directoryKind === 'phoneBackup') return '手机备份';
   if (conversation.generated)
     return conversation.generated.kind === 'assistant' ? '助手会话' : '克隆会话';
   const kind = readonlyConversationKind(conversation);

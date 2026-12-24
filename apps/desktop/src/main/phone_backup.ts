@@ -17,7 +17,7 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { mkdir, open, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
-import { basename, join, resolve } from 'node:path';
+import { basename, isAbsolute, join, resolve } from 'node:path';
 import { ProtoField, ProtoMsg, decodeElement } from '@weq/codec';
 import { MsgCache } from '@weq/codec/proto/msg/40900';
 import { plainContentText } from '@weq/service/message-plain-text';
@@ -26,6 +26,7 @@ import {
   registerSsoSessionFromStored,
   requestDecryptKeyForLegacySeal,
   requestDecryptKeyForSalt,
+  resolveChatpicFile,
   resolveDeviceGuid,
   toRenderElements,
   type RenderElement,
@@ -34,6 +35,8 @@ import type { NtHelperBinding, SqlValue } from '@weq/native';
 import type { Platform } from '@weq/platform';
 import { resolveOnlineInstances } from './capture_session';
 import { getAppContext, requireBootstrap, requirePlatform } from './context/app_context';
+import type { FileIdentityMeta } from './message_media_local';
+import type { MediaSaveSource } from '../shared/media_save';
 
 const HASH_DIR_RE = /^[0-9A-F]{32}$/;
 const HEADER_LEN = 1024;
@@ -42,6 +45,7 @@ const LEGACY_SEAL_LEN = 61;
 const LEGACY_SEAL_XOR = 0xff ^ 0x3d; // bufSvrSealEnc 长度 0x3d → XOR 0xC2
 
 export type PhoneBackupDbFormat = 'nt' | 'legacyTd';
+export type PhoneBackupConversationKind = 'group' | 'direct';
 
 export interface PhoneBackupDbInfo {
   name: string;
@@ -65,6 +69,12 @@ export interface PhoneBackupDirInfo {
 
 export interface PhoneBackupConversationSummary {
   chatUin: string;
+  /** 群聊 / 私聊（从消息 40900 的 chatType 推导，旧记录在读取时补全）。 */
+  kind: PhoneBackupConversationKind;
+  /** 群聊为群号；私聊为对方 uid（若能解析）。 */
+  peerUid: string;
+  /** 群聊为群号；私聊为对方 QQ 号（若能解析）。 */
+  peerUin: string;
   title: string;
   messageCount: number;
   firstTime: number;
@@ -634,6 +644,327 @@ function sniffExtension(bytes: Buffer): string {
   return 'bin';
 }
 
+// ─── 媒体双路查找：备份附件 → 本地账号缓存/已保存文件 ───────────────────────
+
+const BACKUP_IMAGE_EXT_RE = /\.(?:jpe?g|png|gif|webp|bmp|avif|heic|heif)$/i;
+const BACKUP_VIDEO_EXT_RE = /\.(?:mp4|m4v|mov|webm|mkv|avi)$/i;
+
+interface PhoneBackupResourceRow {
+  resId: string;
+  msgType: number;
+  msgSubType: number;
+  fileSize: number;
+}
+
+type PhoneBackupMediaKind = 'pic' | 'emoji' | 'ptt' | 'video' | 'file';
+
+function mediaKindForRenderedElement(element: RenderElement): PhoneBackupMediaKind | null {
+  const type = (element as { type?: string }).type;
+  const data = ((element as { data?: Record<string, unknown> }).data ?? {}) as Record<
+    string,
+    unknown
+  >;
+  if (type === 'pic') return Number(data.subType) === 1 ? 'emoji' : 'pic';
+  if (type === 'ptt') return 'ptt';
+  if (type === 'video' || type === 'bubbleVideo') return 'video';
+  if (type === 'file') return 'file';
+  return null;
+}
+
+function backupResourceTypesForMedia(kind: PhoneBackupMediaKind): number[] {
+  switch (kind) {
+    case 'pic':
+    case 'emoji':
+      return [1, 4];
+    case 'ptt':
+      return [3];
+    case 'video':
+      return [2, 7];
+    case 'file':
+      return [5];
+  }
+}
+
+function hexIdentityField(value: unknown, length: number): string {
+  return typeof value === 'string' && value.length === length && /^[a-f0-9]+$/i.test(value)
+    ? value.toLowerCase()
+    : '';
+}
+
+async function existingLocalFile(path: string | null | undefined): Promise<string | null> {
+  if (!path) return null;
+  const cleaned = path.replace(/^::NTOSFull::/, '');
+  if (!cleaned || !isAbsolute(cleaned)) return null;
+  try {
+    const info = await stat(cleaned);
+    return info.isFile() && info.size > 0 ? cleaned : null;
+  } catch {
+    return null;
+  }
+}
+
+async function firstExistingLocalFile(
+  paths: Array<string | null | undefined>,
+): Promise<string | null> {
+  for (const path of paths) {
+    const found = await existingLocalFile(path);
+    if (found) return found;
+  }
+  return null;
+}
+
+async function resolveSavedBackupMedia(
+  ctx: AccountContext,
+  source: MediaSaveSource,
+  meta: FileIdentityMeta,
+): Promise<{ path: string } | null> {
+  try {
+    const { resolveSavedMediaFile } = await import('./message_media_local');
+    const saved = await resolveSavedMediaFile(ctx.services, source, meta);
+    return saved ? { path: saved.path } : null;
+  } catch {
+    return null;
+  }
+}
+
+async function resolveLocalBackupMedia(
+  ctx: AccountContext,
+  input: {
+    kind: PhoneBackupMediaKind;
+    sendTime: number;
+    fileName: string;
+    md5: string;
+    token: string;
+    msgId: string;
+    conv: string;
+    fileSize?: number;
+  },
+): Promise<{ source?: string; thumb?: string }> {
+  const services = ctx.services;
+  const timeMs = input.sendTime > 0 ? input.sendTime * 1000 : 0;
+  const fileName = input.fileName.trim();
+  const token = input.token.trim();
+  const md5 = hexIdentityField(input.md5, 32);
+  const sources: Array<string | null | undefined> = [];
+  const thumbs: Array<string | null | undefined> = [];
+  try {
+    if (input.kind === 'file') {
+      if (/^\d+$/.test(input.msgId)) {
+        const info = await services.fileAssistant
+          .getFileInfoByMsgId(BigInt(input.msgId))
+          .catch(() => null);
+        if (info && (!fileName || !info.fileName || info.fileName === fileName)) {
+          sources.push(info.localPath);
+        }
+      }
+      if (token) {
+        sources.push(services.mediaDownload.sentMedia?.find('file', token, md5, fileName));
+        sources.push(
+          await services.fileResource.resolveSentFile(token, fileName).catch(() => null),
+        );
+      }
+      if (token || md5) {
+        const saved = await resolveSavedBackupMedia(
+          ctx,
+          { kind: 'chat-file', msgId: input.msgId, name: fileName, token, conv: input.conv },
+          {
+            ...(md5 ? { md5 } : {}),
+            ...(input.fileSize && input.fileSize > 0 ? { size: input.fileSize } : {}),
+          },
+        );
+        if (saved) sources.push(saved.path);
+      }
+      if (fileName) {
+        const search = await services.fileSearch.findFile(timeMs, fileName, 'file');
+        sources.push(search.source);
+      }
+    } else {
+      const sentKind = input.kind === 'emoji' ? ('pic' as const) : input.kind;
+      if (token) {
+        const ext = input.kind === 'video' ? '.mp4' : input.kind === 'ptt' ? '.silk' : '';
+        sources.push(services.mediaDownload.cachedFile(token, ext));
+        sources.push(services.mediaDownload.sentMedia?.find(sentKind, token, md5, fileName));
+      }
+      if (input.kind === 'emoji' && md5) {
+        thumbs.push(services.mediaDownload.cachedChatSticker(md5));
+      }
+      if (input.kind === 'pic' && md5) {
+        try {
+          const cfg = ctx.boot.userConfig.getSettings().externalChatpic;
+          if (cfg?.enabled && cfg.dir) sources.push(resolveChatpicFile(cfg.dir, md5));
+        } catch {
+          // 外部 chatpic 设置不可用时跳过。
+        }
+      }
+      if (fileName || md5) {
+        const search = await services.fileSearch.findFile(
+          timeMs,
+          fileName,
+          input.kind === 'emoji' ? 'emoji' : input.kind,
+          md5 || undefined,
+        );
+        if (search.source) sources.push(search.source);
+        if (search.thumb) thumbs.push(search.thumb);
+      }
+    }
+  } catch {
+    // 本地账号缓存读取失败不影响备份内容展示。
+  }
+  const source = await firstExistingLocalFile(sources);
+  const thumb = await firstExistingLocalFile(thumbs);
+  return {
+    ...(source ? { source } : {}),
+    ...(thumb ? { thumb } : {}),
+  };
+}
+
+async function applyBackupMediaFallback(
+  ctx: AccountContext,
+  dir: string,
+  record: PhoneBackupRecord,
+  elements: RenderElement[],
+  info: { msgSeq: string; msgRandom: string; sendTime: number; msgId: string; conv: string },
+  resourcesByMessage: Map<string, PhoneBackupResourceRow[]>,
+): Promise<RenderElement[]> {
+  const resourceRows = resourcesByMessage.get(`${info.msgSeq}:${info.msgRandom}`) ?? [];
+  if (!elements.some((element) => mediaKindForRenderedElement(element))) return elements;
+  const mediaPathByResId = new Map<string, string>();
+  for (const row of resourceRows) {
+    const relative = record.media?.[row.resId];
+    if (!relative) continue;
+    const file = await existingLocalFile(join(dir, relative));
+    if (file) mediaPathByResId.set(row.resId, file);
+  }
+  const usedResIds = new Set<string>();
+  const result: RenderElement[] = [];
+  for (const element of elements) {
+    const kind = mediaKindForRenderedElement(element);
+    if (!kind) {
+      result.push(element);
+      continue;
+    }
+    const data = ((element as { data?: Record<string, unknown> }).data ?? {}) as Record<
+      string,
+      unknown
+    >;
+    try {
+      const fileName = optionalString(data.fileName);
+      const token = optionalString(data.fileToken);
+      const md5 =
+        hexIdentityField(data.md5, 32) ||
+        hexIdentityField(data.md5Bytes2, 32) ||
+        hexIdentityField(data.md5Bytes, 32) ||
+        hexIdentityField(data.contentHash, 32);
+      const allowedTypes = backupResourceTypesForMedia(kind);
+      const candidates = resourceRows
+        .filter((row) => !usedResIds.has(row.resId) && allowedTypes.includes(row.msgType))
+        .map((row) => ({ ...row, path: mediaPathByResId.get(row.resId) }))
+        .filter((row): row is PhoneBackupResourceRow & { path: string } => Boolean(row.path));
+
+      const takeLargest = (rows: typeof candidates) =>
+        rows.toSorted((a, b) => b.fileSize - a.fileSize)[0];
+
+      let backupSource: string | undefined;
+      let backupThumb: string | undefined;
+      if (kind === 'pic' || kind === 'emoji') {
+        const image = takeLargest(candidates.filter((row) => BACKUP_IMAGE_EXT_RE.test(row.path)));
+        if (image) {
+          backupSource = image.path;
+          usedResIds.add(image.resId);
+        }
+      } else if (kind === 'ptt') {
+        const voice = takeLargest(candidates);
+        if (voice) {
+          backupSource = voice.path;
+          usedResIds.add(voice.resId);
+        }
+      } else if (kind === 'video') {
+        const source = takeLargest(candidates.filter((row) => BACKUP_VIDEO_EXT_RE.test(row.path)));
+        if (source) {
+          backupSource = source.path;
+          usedResIds.add(source.resId);
+        }
+        const thumb = takeLargest(
+          candidates.filter(
+            (row) => row.resId !== source?.resId && BACKUP_IMAGE_EXT_RE.test(row.path),
+          ),
+        );
+        if (thumb) {
+          backupThumb = thumb.path;
+          usedResIds.add(thumb.resId);
+        }
+      } else if (kind === 'file') {
+        const file = takeLargest(candidates);
+        if (file) {
+          backupSource = file.path;
+          usedResIds.add(file.resId);
+        }
+      }
+
+      let localSource: string | undefined;
+      let localThumb: string | undefined;
+      if (!backupSource || (kind === 'video' && !backupThumb)) {
+        const local = await resolveLocalBackupMedia(ctx, {
+          kind,
+          sendTime: info.sendTime,
+          fileName,
+          md5,
+          token,
+          msgId: info.msgId,
+          conv: info.conv,
+          fileSize: optionalNumeric(data.fileSize),
+        });
+        localSource = local.source;
+        localThumb = local.thumb;
+      }
+      const source = backupSource ?? localSource;
+      const thumb = backupThumb ?? localThumb;
+      const patch: Record<string, unknown> = {};
+      if (kind === 'pic' || kind === 'emoji') {
+        const path = source ?? thumb;
+        if (path) patch.localPath = path;
+      } else if (kind === 'ptt') {
+        if (source) {
+          patch.localPath = source;
+          patch.filePath = source;
+        }
+      } else if (kind === 'video') {
+        if (source) patch.localPath = source;
+        if (thumb) patch.thumbLocalPath = thumb;
+      } else if (kind === 'file') {
+        if (source) {
+          patch.localPath = source;
+          patch.filePath = source;
+          if (BACKUP_IMAGE_EXT_RE.test(source)) patch.fileThumbLocalPath = source;
+        } else if (thumb) {
+          patch.fileThumbLocalPath = thumb;
+        }
+      }
+      for (const path of [
+        patch.localPath,
+        patch.filePath,
+        patch.thumbLocalPath,
+        patch.fileThumbLocalPath,
+      ]) {
+        if (typeof path !== 'string') continue;
+        try {
+          ctx.services.fileResource.trustPath(path);
+        } catch {
+          // 信任路径登记失败不影响读取预览。
+        }
+      }
+      result.push(
+        Object.keys(patch).length > 0
+          ? ({ ...element, data: { ...data, ...patch } } as RenderElement)
+          : element,
+      );
+    } catch {
+      result.push(element);
+    }
+  }
+  return result;
+}
+
 async function listTables(nt: NtHelperBinding, dbPath: string): Promise<string[]> {
   const rows = await nt.executeSql(
     dbPath,
@@ -643,8 +974,144 @@ async function listTables(nt: NtHelperBinding, dbPath: string): Promise<string[]
   return rows.map((row) => String(row[0] ?? '')).filter(Boolean);
 }
 
-function resolveConversationTitle(chatUin: string): string {
-  return `群聊 ${chatUin}`;
+// ─── 会话身份补全（复用账号本地资料库）────────────────────────────────────
+
+function optionalNumeric(value: unknown): number | undefined {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'bigint') return Number(value);
+  if (typeof value === 'string' && /^\d+$/.test(value)) return Number(value);
+  return undefined;
+}
+
+function optionalString(value: unknown): string {
+  if (typeof value === 'string') return value.trim();
+  if (typeof value === 'bigint' || typeof value === 'number') return String(value);
+  return '';
+}
+
+function inferPhoneBackupConversationIdentity(
+  chatUin: string,
+  row?: Record<string, unknown> | null,
+): { kind: PhoneBackupConversationKind; peerUid: string; peerUin: string } {
+  const chatType = optionalNumeric(row?.chatType);
+  const peerUid = optionalString(row?.peerUid);
+  const isUid = (value: string) => /^u_/i.test(value);
+  if (chatType === 2) {
+    const code = /^\d+$/.test(peerUid) ? peerUid : chatUin;
+    return { kind: 'group', peerUid: code, peerUin: code };
+  }
+  if (chatType === 1) {
+    const peer = peerUid || chatUin;
+    return {
+      kind: 'direct',
+      peerUid: isUid(peer) ? peer : isUid(chatUin) ? chatUin : '',
+      peerUin: /^\d+$/.test(chatUin) ? chatUin : /^\d+$/.test(peer) ? peer : '',
+    };
+  }
+  if (isUid(peerUid) || isUid(chatUin)) {
+    return {
+      kind: 'direct',
+      peerUid: isUid(peerUid) ? peerUid : chatUin,
+      peerUin: /^\d+$/.test(chatUin) ? chatUin : '',
+    };
+  }
+  const numeric = /^\d+$/.test(peerUid) ? peerUid : chatUin;
+  return { kind: 'group', peerUid: numeric, peerUin: numeric };
+}
+
+async function resolvePhoneBackupConversationTitle(
+  ctx: AccountContext,
+  chatUin: string,
+  identity: { kind: PhoneBackupConversationKind; peerUid: string; peerUin: string },
+  previousTitle?: string,
+): Promise<string> {
+  try {
+    if (identity.kind === 'group' && /^\d+$/.test(chatUin)) {
+      const detail = await ctx.services.groupInfo.getGroupDetail(BigInt(chatUin));
+      const name = detail?.groupName?.trim();
+      if (name) return name;
+    } else if (identity.kind === 'direct') {
+      let profile = identity.peerUid
+        ? await ctx.services.profile.getProfile(identity.peerUid).catch(() => null)
+        : null;
+      if (!profile && /^\d+$/.test(identity.peerUin)) {
+        profile = await ctx.services.profile
+          .getProfileByUin(BigInt(identity.peerUin))
+          .catch(() => null);
+      }
+      if (!profile && /^\d+$/.test(chatUin)) {
+        profile = await ctx.services.profile.getProfileByUin(BigInt(chatUin)).catch(() => null);
+      }
+      const remark = optionalString(profile?.remark);
+      const nick = optionalString(profile?.nick);
+      const qid = optionalString(profile?.qid);
+      const name = remark || nick || qid;
+      if (name) return name;
+    }
+  } catch {
+    // 本地资料库读取失败时保留备份里的标题口径。
+  }
+  if (previousTitle && !/^(?:群聊|好友|QQ)\s/.test(previousTitle)) return previousTitle;
+  return identity.kind === 'group' ? `群聊 ${chatUin}` : `好友 ${chatUin}`;
+}
+
+async function readPhoneBackupSampleRow(
+  ctx: AccountContext,
+  metaDbPath: string,
+  chatUin: string,
+): Promise<Record<string, unknown> | null> {
+  const safe = chatUin.replaceAll('"', '""');
+  let rows: SqlValue[][] = [];
+  try {
+    rows = await ctx.nt.executeSql(
+      metaDbPath,
+      `SELECT extensionData FROM "msg_1_${safe}" ORDER BY _id DESC LIMIT 16`,
+      null,
+    );
+  } catch {
+    return null;
+  }
+  for (const row of rows) {
+    const blob = asBytes(row[0]);
+    if (!blob || blob.length === 0) continue;
+    const { row: decoded } = decodeExtension(blob);
+    if (decoded) return decoded;
+  }
+  return null;
+}
+
+/** 旧版 record.json 没有 kind / peer 字段：读取时从解密库补全，不要求重新导入。 */
+async function resolveRecordConversations(
+  ctx: AccountContext,
+  record: PhoneBackupRecord,
+): Promise<PhoneBackupConversationSummary[]> {
+  const metaDbPath = join(recordDir(ctx, record.id), 'decrypted', record.metaDbFile);
+  const hasMeta = existsSync(metaDbPath);
+  return Promise.all(
+    record.conversations.map(async (conversation) => {
+      const partial = conversation as Partial<PhoneBackupConversationSummary>;
+      let identity: { kind: PhoneBackupConversationKind; peerUid: string; peerUin: string };
+      if (partial.kind === 'group' || partial.kind === 'direct') {
+        identity = {
+          kind: partial.kind,
+          peerUid: partial.peerUid || conversation.chatUin,
+          peerUin: partial.peerUin || conversation.chatUin,
+        };
+      } else {
+        const sample = hasMeta
+          ? await readPhoneBackupSampleRow(ctx, metaDbPath, conversation.chatUin)
+          : null;
+        identity = inferPhoneBackupConversationIdentity(conversation.chatUin, sample);
+      }
+      const title = await resolvePhoneBackupConversationTitle(
+        ctx,
+        conversation.chatUin,
+        identity,
+        conversation.title,
+      );
+      return { ...conversation, ...identity, title };
+    }),
+  );
 }
 
 // ─── 导入 ────────────────────────────────────────────────────────────────────
@@ -851,9 +1318,12 @@ export async function addPhoneBackup(
       if (!preview) preview = count > 0 ? '[消息]' : '';
       const senderName =
         typeof row?.sendNick === 'string' && row.sendNick.trim() ? row.sendNick.trim() : '';
+      const identity = inferPhoneBackupConversationIdentity(chatUin, row);
+      const title = await resolvePhoneBackupConversationTitle(ctx, chatUin, identity);
       conversations.push({
         chatUin,
-        title: resolveConversationTitle(chatUin),
+        ...identity,
+        title,
         messageCount: count,
         firstTime,
         lastTime,
@@ -927,7 +1397,10 @@ export async function phoneBackupOverview(): Promise<PhoneBackupOverview> {
     : undefined;
   if (activeRecord && existsSync(recordDir(ctx, activeRecord.id))) {
     const summary = recordSummary(ctx, activeRecord);
-    active = { record: summary, conversations: activeRecord.conversations };
+    active = {
+      record: summary,
+      conversations: await resolveRecordConversations(ctx, activeRecord),
+    };
   } else if (activeId) {
     activeId = null;
   }
@@ -986,32 +1459,38 @@ export async function readPhoneBackupMessages(
   const state = loadState(ctx);
   const record = state.records.find((item) => item.id === backupId);
   if (!record) throw new Error('这条手机备份记录不存在。');
-  const conversation = record.conversations.find((item) => item.chatUin === chatUin);
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(chatUin)) throw new Error('会话标识无效。');
+  const conversations = await resolveRecordConversations(ctx, record);
+  const conversation = conversations.find((item) => item.chatUin === chatUin);
   if (!conversation) throw new Error('备份中没有这个会话。');
-  if (!/^\d+$/.test(chatUin)) throw new Error('会话标识无效。');
   const dir = recordDir(ctx, record.id);
   const metaDbPath = join(dir, 'decrypted', record.metaDbFile);
   if (!existsSync(metaDbPath)) throw new Error('这条手机备份的解密缓存已不存在，请重新添加。');
   const nt = ctx.nt;
-  const msgTable = `msg_1_${chatUin}`;
-  const resTable = `res_1_${chatUin}`;
-  const quotedMsg = `"${msgTable}"`;
-  const quotedRes = `"${resTable}"`;
+  const safeChat = chatUin.replaceAll('"', '""');
+  const quotedMsg = `"msg_1_${safeChat}"`;
+  const quotedRes = `"res_1_${safeChat}"`;
   const resRows = await nt
     .executeSql(
       metaDbPath,
-      `SELECT CAST(msgSeq AS TEXT), CAST(msgRandom AS TEXT), CAST(resinfoId AS TEXT) FROM ${quotedRes} ORDER BY _id ASC`,
+      `SELECT CAST(msgSeq AS TEXT), CAST(msgRandom AS TEXT), CAST(resinfoId AS TEXT), msgType, msgSubType, fileSize FROM ${quotedRes} ORDER BY rowid ASC`,
       null,
     )
     .catch(() => []);
-  const resByMessage = new Map<string, string[]>();
+  const resourcesByMessage = new Map<string, PhoneBackupResourceRow[]>();
   for (const row of resRows) {
     const key = `${String(row[0] ?? '')}:${String(row[1] ?? '')}`;
-    const resid = String(row[2] ?? '');
-    if (!resid) continue;
-    const list = resByMessage.get(key);
-    if (list) list.push(resid);
-    else resByMessage.set(key, [resid]);
+    const resId = String(row[2] ?? '');
+    if (!resId) continue;
+    const resource: PhoneBackupResourceRow = {
+      resId,
+      msgType: Number(row[3] ?? 0),
+      msgSubType: Number(row[4] ?? 0),
+      fileSize: Number(row[5] ?? 0),
+    };
+    const list = resourcesByMessage.get(key);
+    if (list) list.push(resource);
+    else resourcesByMessage.set(key, [resource]);
   }
   const rows = await nt.executeSql(
     metaDbPath,
@@ -1019,36 +1498,31 @@ export async function readPhoneBackupMessages(
     null,
   );
   const messages: PhoneBackupMessageWire[] = [];
-  const trusted = new Set<string>();
   for (const row of rows) {
     const sqlTime = String(row[1] ?? '0');
     const sqlSeq = String(row[2] ?? '0');
     const sqlRandom = String(row[3] ?? '0');
     const blob = asBytes(row[4]);
     const { row: decoded, elements } = decodeExtension(blob);
-    const resIds = resByMessage.get(`${sqlSeq}:${sqlRandom}`) ?? [];
-    let picIndex = 0;
-    const patched: unknown[] = [];
-    for (const element of elements) {
-      const kind = (element as { kind?: string })?.kind;
-      if (kind === 'pic') {
-        const resid = resIds[picIndex++];
-        const relative = resid ? record.media[resid] : undefined;
-        if (relative) {
-          const abs = join(dir, relative);
-          if (existsSync(abs)) {
-            if (!trusted.has(abs)) {
-              ctx.services.fileResource.trustPath(abs);
-              trusted.add(abs);
-            }
-            patched.push({ ...(element as Record<string, unknown>), localPath: abs });
-            continue;
-          }
-        }
-      }
-      patched.push(element);
-    }
-    const rendered = toRenderElementsSafe(patched);
+    const msgId =
+      decoded?.msgId !== undefined && decoded?.msgId !== null
+        ? String(decoded.msgId)
+        : String(row[0] ?? '');
+    const renderedBase = toRenderElementsSafe(elements);
+    const rendered = await applyBackupMediaFallback(
+      ctx,
+      dir,
+      record,
+      renderedBase,
+      {
+        msgSeq: sqlSeq,
+        msgRandom: sqlRandom,
+        sendTime: Number(decoded?.sendTime ?? sqlTime) || Number(sqlTime) || 0,
+        msgId,
+        conv: chatUin,
+      },
+      resourcesByMessage,
+    );
     let body = '';
     try {
       body = plainContentText(rendered as never[]);
@@ -1065,10 +1539,6 @@ export async function readPhoneBackupMessages(
       typeof decoded?.sendNick === 'string' && decoded.sendNick.trim()
         ? decoded.sendNick.trim()
         : '';
-    const msgId =
-      decoded?.msgId !== undefined && decoded?.msgId !== null
-        ? String(decoded.msgId)
-        : String(row[0] ?? '');
     messages.push({
       msgId,
       msgSeq: decoded?.msgSeq !== undefined ? String(decoded.msgSeq) : sqlSeq,

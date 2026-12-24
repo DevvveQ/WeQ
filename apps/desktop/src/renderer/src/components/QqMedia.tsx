@@ -1072,7 +1072,7 @@ export function QqFile({
         }
       : undefined);
   const hasMessage = ownHasMessage || Boolean(linkedChatFile);
-  const previewPath = !ownHasMessage ? str(data, 'localPath') : '';
+  const previewPath = str(data, 'localPath');
   const rawPreviewUrl = !ownHasMessage && !previewPath ? str(data, 'localPreviewUrl') : '';
   const previewUrl = rawPreviewUrl.startsWith('blob:') ? rawPreviewUrl : '';
   const mediaSave = useMediaSave({ foreground: true, ownerKey: `${active}:${conv}:${msgId}` });

@@ -1,7 +1,9 @@
 import { classifyChatType } from '@weq/codec';
-import type { Conversation } from '../im-template/template/types';
+import type { Conversation, User } from '../im-template/template/types';
 import { resolveAvatar, avatarFromGroupCode } from './avatarResolver';
 import { previewNodes, previewNodesToText } from './conversationPreview';
+import { contactToConversation, groupDetailToConversation } from '../views/workspace/identity';
+import type { GroupDetailWire, RecentContactWire, UserProfileWire } from '../views/workspace/types';
 
 interface ProfileLike {
   nick?: string;
@@ -197,34 +199,96 @@ export function generatedAggregateRow(
   };
 }
 
-export function phoneBackupConversationRow(item: {
-  backupId: string;
-  chatUin: string;
-  title: string;
-  lastTime: number;
-  lastPreview: string;
-  lastSenderName: string;
-  sourceTag: string;
-}): Conversation {
+/**
+ * 手机备份会话行：复用常规目录的 `contactToConversation` / `groupDetailToConversation`，
+ * 备份只提供会话身份与最新预览，群名、昵称、头像和权限字段都来自当前账号本地目录。
+ */
+export function phoneBackupConversationRow(
+  item: {
+    backupId: string;
+    chatUin: string;
+    title: string;
+    kind: 'group' | 'direct';
+    peerUid: string;
+    peerUin: string;
+    lastTime: number;
+    lastPreview: string;
+    lastSenderName: string;
+    sourceTag: string;
+  },
+  sources: {
+    user: User;
+    detail?: GroupDetailWire | null;
+    profileByUid?: ReadonlyMap<string, UserProfileWire>;
+    groupNameByCode?: ReadonlyMap<string, string>;
+    botUids?: ReadonlySet<string>;
+  },
+): Conversation {
   const updatedAt = new Date((item.lastTime > 0 ? item.lastTime : 0) * 1000).toISOString();
   const preview = item.lastPreview || '';
   const body = item.lastSenderName ? `${item.lastSenderName}：${preview}` : preview || '[消息]';
-  return {
-    id: `phoneBackup:${item.backupId}:${item.chatUin}`,
+  const isGroup = item.kind === 'group';
+  const targetUid = isGroup ? item.peerUid || item.chatUin : item.peerUid || item.chatUin;
+  const targetUin = isGroup
+    ? item.peerUin || item.chatUin
+    : item.peerUin || (/^\d+$/.test(item.chatUin) ? item.chatUin : '');
+  const synthetic = {
+    targetUid,
+    targetUin,
+    chatType: isGroup ? 2 : 1,
+    targetDisplayName: item.title || item.chatUin,
+    targetRemark: '',
+    sendTime: String(item.lastTime || 0),
+    senderUid: '',
+    preview: null,
+    notifyLevel: 0,
+    tempSourceGroupCode: '0',
+  } as unknown as RecentContactWire;
+  const base = contactToConversation(
+    synthetic,
+    sources.user,
+    (sources.groupNameByCode ?? new Map<string, string>()) as ReadonlyMap<string, string>,
+    sources.botUids ?? new Set<string>(),
+    new Map(),
+    new Map(),
+    (sources.profileByUid ?? new Map<string, UserProfileWire>()) as ReadonlyMap<
+      string,
+      Pick<UserProfileWire, 'nick' | 'remark'>
+    >,
+  );
+  let row: Conversation = base ?? {
+    id: item.chatUin,
     directoryKind: 'phoneBackup',
     sourceTag: item.sourceTag,
     type: 'direct',
-    chatType: 2,
+    chatType: isGroup ? 2 : 1,
     otherUser: {
-      id: item.chatUin,
-      identityLabel: '群号',
-      identityValue: item.chatUin,
-      username: item.chatUin,
-      displayName: item.title,
-      avatarUrl: avatarFromGroupCode(item.chatUin) ?? null,
+      id: targetUid,
+      identityLabel: targetUin ? 'QQ' : 'UID',
+      identityValue: targetUin || targetUid,
+      username: targetUid,
+      displayName: item.title || item.chatUin,
+      avatarUrl: null,
     },
     group: null,
     members: [],
+    updatedAt,
+    preference: { pinned: false, muted: false, blocked: false },
+    unreadCount: 0,
+    lastMessage: null,
+  };
+  if (isGroup && sources.detail) {
+    row = groupDetailToConversation(
+      sources.detail,
+      { ...row, type: 'group', group: row.type === 'group' ? row.group : null } as Conversation,
+      sources.user,
+    );
+  }
+  return {
+    ...row,
+    id: `phoneBackup:${item.backupId}:${item.chatUin}`,
+    directoryKind: 'phoneBackup',
+    sourceTag: item.sourceTag,
     updatedAt,
     preference: { pinned: false, muted: false, blocked: false },
     unreadCount: 0,

@@ -105,7 +105,7 @@ export const phoneBackupRouter = router({
     .input(
       exportAccountBindingInput.extend({
         backupId: z.string().min(1),
-        chatUin: z.string().regex(/^\d{1,20}$/),
+        chatUin: z.string().min(1).max(64),
       }),
     )
     .query(async ({ input }) => {

@@ -1298,25 +1298,6 @@ function MainWorkspace(): ReactElement {
     sharedAccountBinding() ?? undefined,
     { enabled: Boolean(pinSession.binding), refetchOnWindowFocus: false, staleTime: 5000 },
   );
-  const phoneBackupRows = useMemo(() => {
-    const active = phoneBackupOverview.data?.active;
-    if (!active) return [];
-    const record = active.record;
-    const dt = new Date(record.backupTime);
-    const date = `${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
-    const sourceTag = `${record.dirName.slice(0, 6)} · ${date}`;
-    return active.conversations.map((conv) =>
-      phoneBackupConversationRow({
-        backupId: record.id,
-        chatUin: conv.chatUin,
-        title: conv.title,
-        lastTime: conv.lastTime,
-        lastPreview: conv.lastPreview,
-        lastSenderName: conv.lastSenderName,
-        sourceTag,
-      }),
-    );
-  }, [phoneBackupOverview.data]);
   // 频道私聊聚合入口：与公众号一样只取「有没有 / 最新一条」，详情在展开面板里拉。
   const guildDirectSessions = useConditionalDirectory(
     getQueryKey(trpc.account.guildDirectListSessions, undefined, 'query'),
@@ -1517,6 +1498,9 @@ function MainWorkspace(): ReactElement {
   const [phoneBackupChat, setPhoneBackupChat] = useState<{
     backupId: string;
     chatUin: string;
+    kind: 'group' | 'direct';
+    peerUid: string;
+    peerUin: string;
     title: string;
     sourceTag: string;
   } | null>(null);
@@ -4501,9 +4485,16 @@ function MainWorkspace(): ReactElement {
           const chatUin = sep >= 0 ? rest.slice(sep + 1) : '';
           const sourceTag = row.sourceTag ?? '';
           if (backupId && chatUin) {
+            const kind = row.type === 'group' ? 'group' : 'direct';
+            const peerUid = row.type === 'group' ? row.group.identityValue : row.otherUser.id;
+            const peerUin =
+              row.type === 'group' ? row.group.identityValue : row.otherUser.identityValue;
             setPhoneBackupChat({
               backupId,
               chatUin,
+              kind,
+              peerUid,
+              peerUin,
               title: conversationRowName(row),
               sourceTag,
             });
@@ -11244,6 +11235,40 @@ function MainWorkspace(): ReactElement {
       : undefined,
   );
   const accountNotifications = useAccountRecords('notifications', messageScope);
+  const phoneBackupRows = useMemo(() => {
+    const active = phoneBackupOverview.data?.active;
+    if (!active) return [];
+    const record = active.record;
+    const dt = new Date(record.backupTime);
+    const date = `${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+    const sourceTag = `${record.dirName.slice(0, 6)} · ${date}`;
+    const detailByCode = new Map(
+      ((allGroups.data ?? []) as GroupDetailWire[]).map((detail) => [detail.groupCode, detail]),
+    );
+    return active.conversations.map((conv) =>
+      phoneBackupConversationRow(
+        {
+          backupId: record.id,
+          chatUin: conv.chatUin,
+          title: conv.title,
+          kind: conv.kind,
+          peerUid: conv.peerUid,
+          peerUin: conv.peerUin,
+          lastTime: conv.lastTime,
+          lastPreview: conv.lastPreview,
+          lastSenderName: conv.lastSenderName,
+          sourceTag,
+        },
+        {
+          user,
+          detail: detailByCode.get(conv.chatUin) ?? null,
+          profileByUid,
+          groupNameByCode,
+          botUids,
+        },
+      ),
+    );
+  }, [phoneBackupOverview.data, allGroups.data, user, profileByUid, groupNameByCode, botUids]);
   const conversationViews = useMemo<ConversationViewDirectory>(() => {
     const withMute = (row: Conversation): Conversation =>
       accountNotifications[generatedMuteKey(row.id)] === true
@@ -13869,6 +13894,9 @@ function MainWorkspace(): ReactElement {
                           key={`${phoneBackupChat.backupId}:${phoneBackupChat.chatUin}`}
                           backupId={phoneBackupChat.backupId}
                           chatUin={phoneBackupChat.chatUin}
+                          kind={phoneBackupChat.kind}
+                          peerUid={phoneBackupChat.peerUid}
+                          peerUin={phoneBackupChat.peerUin}
                           title={phoneBackupChat.title}
                           sourceTag={phoneBackupChat.sourceTag}
                           user={user}

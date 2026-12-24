@@ -1634,13 +1634,16 @@ function ChatPaneContent({
       (item) => item.kind === 'persona' && `virtual:${item.ownerId}` === member.id,
     );
   const clonePrivateTarget = cloneMemberProfile && clonePrivateTargetFor(cloneMemberProfile.member);
+  const phoneBackupSource = conversation?.directoryKind === 'phoneBackup';
   const effectiveOpenGroupMember = dataLine
     ? undefined
     : restrictedSource
-      ? !conversation?.generated || conversation.generated.kind === 'assistant'
-        ? undefined
-        : (member: User, anchor: { x: number; y: number }) =>
-            setCloneMemberProfile({ member, anchor })
+      ? phoneBackupSource
+        ? onOpenGroupMember
+        : !conversation?.generated || conversation.generated.kind === 'assistant'
+          ? undefined
+          : (member: User, anchor: { x: number; y: number }) =>
+              setCloneMemberProfile({ member, anchor })
       : onOpenGroupMember;
   const profileShortcut = useContext(ProfileChatShortcutContext);
   const avatarMenuHost = useContext(ChatAvatarMenuHostContext);
