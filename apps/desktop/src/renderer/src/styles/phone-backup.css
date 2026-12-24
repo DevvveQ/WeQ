@@ -393,6 +393,151 @@ html[data-theme='dark'] .weq-phone-backup-online.is-online {
   background: color-mix(in srgb, var(--weq-accent-effective) 88%, #000);
 }
 
+.weq-phone-backup-dropzone {
+  position: relative;
+  overflow: hidden;
+  border: 1.5px dashed color-mix(in srgb, var(--weq-accent-effective) 42%, var(--weq-border-subtle));
+  border-radius: 18px;
+  background:
+    radial-gradient(
+      circle at 50% 0%,
+      color-mix(in srgb, var(--weq-accent-effective) 9%, transparent),
+      transparent 65%
+    ),
+    color-mix(in srgb, var(--weq-bg-elevated) 30%, var(--weq-bg-surface));
+  transition:
+    border-color 140ms ease,
+    background 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.weq-phone-backup-dropzone:hover {
+  border-color: color-mix(in srgb, var(--weq-accent-effective) 62%, var(--weq-border-subtle));
+}
+
+.weq-phone-backup-dropzone.is-picked {
+  padding: 12px;
+  border-style: solid;
+  border-color: color-mix(in srgb, var(--weq-accent-effective) 30%, var(--weq-border-subtle));
+  background: color-mix(in srgb, var(--weq-accent-effective) 4%, var(--weq-bg-surface));
+}
+
+.weq-phone-backup-dropzone.is-dragging {
+  border-style: solid;
+  border-color: var(--weq-accent-effective);
+  background: color-mix(in srgb, var(--weq-accent-effective) 12%, var(--weq-bg-surface));
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--weq-accent-effective) 16%, transparent),
+    var(--weq-shadow-soft);
+}
+
+.weq-phone-backup-dropzone-idle {
+  display: flex;
+  width: 100%;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 28px 20px;
+  color: inherit;
+  font: inherit;
+  text-align: center;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+
+.weq-phone-backup-dropzone-idle:focus-visible {
+  outline: 2px solid var(--weq-accent-effective);
+  outline-offset: -4px;
+  border-radius: 18px;
+}
+
+.weq-phone-backup-dropzone-idle:disabled {
+  cursor: not-allowed;
+  opacity: 0.62;
+}
+
+.weq-phone-backup-dropzone-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 52px;
+  height: 52px;
+  margin-bottom: 2px;
+  color: var(--weq-accent-effective);
+  background: color-mix(in srgb, var(--weq-accent-effective) 12%, transparent);
+  border-radius: 16px;
+  transition:
+    transform 140ms ease,
+    background 140ms ease;
+}
+
+.weq-phone-backup-dropzone:hover .weq-phone-backup-dropzone-icon,
+.weq-phone-backup-dropzone.is-dragging .weq-phone-backup-dropzone-icon {
+  background: color-mix(in srgb, var(--weq-accent-effective) 18%, transparent);
+  transform: translateY(-2px);
+}
+
+.weq-phone-backup-dropzone-idle > strong {
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.weq-phone-backup-dropzone-desc {
+  max-width: 460px;
+  color: var(--weq-fg-secondary);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.weq-phone-backup-dropzone-idle .weq-phone-backup-pick-btn {
+  margin-top: 6px;
+  pointer-events: none;
+}
+
+.weq-phone-backup-dropzone-picked {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.weq-phone-backup-dropzone-picked .weq-phone-backup-card {
+  background: color-mix(in srgb, var(--weq-bg-elevated) 52%, var(--weq-bg-surface));
+}
+
+.weq-phone-backup-dropzone-picked-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 4px 2px;
+  color: var(--weq-fg-muted);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.weq-phone-backup-dropzone-picked-foot .weq-phone-backup-pick-btn {
+  height: 30px;
+  padding: 0 11px;
+  font-size: 12px;
+  border-radius: 9px;
+}
+
+.weq-phone-backup-dropzone-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--weq-accent-effective);
+  font-size: 13px;
+  font-weight: 650;
+  background: color-mix(in srgb, var(--weq-accent-effective) 14%, var(--weq-bg-surface));
+  pointer-events: none;
+}
+
 .weq-phone-backup-cards,
 .weq-phone-backup-history {
   display: flex;
@@ -709,6 +854,8 @@ html[data-theme='dark'] .weq-phone-backup-online.is-online {
   .weq-phone-backup-progress-track > i,
   .weq-phone-backup-icon-btn,
   .weq-phone-backup-card,
+  .weq-phone-backup-dropzone,
+  .weq-phone-backup-dropzone-icon,
   .weq-phone-backup-history-item,
   .weq-phone-backup-history-actions .weq-set-btn {
     transition: none;
@@ -738,6 +885,14 @@ html[data-theme='dark'] .weq-phone-backup-online.is-online {
   }
 
   .weq-phone-backup-card {
+    flex-wrap: wrap;
+  }
+
+  .weq-phone-backup-dropzone-idle {
+    padding: 22px 14px;
+  }
+
+  .weq-phone-backup-dropzone-picked-foot {
     flex-wrap: wrap;
   }
 

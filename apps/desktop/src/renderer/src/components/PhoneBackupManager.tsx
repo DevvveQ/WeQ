@@ -5,7 +5,15 @@
  * 原 QQ 备份目录永远只读；这里的删除只清理 WeQ 自己的解密缓存与记录。
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type DragEvent,
+  type ReactElement,
+} from 'react';
 import {
   AlertTriangle,
   CalendarDays,
@@ -74,6 +82,10 @@ function folderShortName(dirName: string): string {
   return dirName.length > 10 ? `${dirName.slice(0, 6)}…${dirName.slice(-4)}` : dirName;
 }
 
+function hasDraggedFiles(event: DragEvent<HTMLElement>): boolean {
+  return Array.from(event.dataTransfer?.types ?? []).includes('Files');
+}
+
 export function PhoneBackupManager({
   onClose,
   showCloseButton = true,
@@ -97,6 +109,7 @@ export function PhoneBackupManager({
   const [picked, setPicked] = useState<PickedInfo | null>(null);
   const [pickBusy, setPickBusy] = useState(false);
   const [pickError, setPickError] = useState('');
+  const [dragActive, setDragActive] = useState(false);
   const [addingDirPath, setAddingDirPath] = useState<string | null>(null);
   const [addingLabel, setAddingLabel] = useState('');
   const [progress, setProgress] = useState<PhoneBackupProgress | null>(null);
@@ -104,6 +117,7 @@ export function PhoneBackupManager({
   const [openingId, setOpeningId] = useState<string | null>(null);
   const subscriptionRef = useRef<{ unsubscribe(): void } | null>(null);
   const addingRef = useRef(false);
+  const dragDepthRef = useRef(0);
 
   useEffect(() => {
     return () => {
@@ -114,6 +128,7 @@ export function PhoneBackupManager({
   }, []);
 
   const candidates = useMemo<Candidate[]>(() => data?.current.candidates ?? [], [data]);
+  const busy = addingDirPath !== null || openingId !== null;
 
   const showErrorToast = useCallback(
     (message: string) => {
@@ -128,14 +143,11 @@ export function PhoneBackupManager({
     [pushToast],
   );
 
-  const pickDirectory = useCallback(async () => {
-    if (pickBusy || addingRef.current) return;
+  const inspectPickedPath = useCallback(async (dirPath: string) => {
     setPickBusy(true);
     setPickError('');
     try {
-      const pickedPath = await client.phoneBackup.pickDirectory.mutate();
-      if (!pickedPath) return;
-      const info = await client.phoneBackup.inspectDirectory.query({ dirPath: pickedPath });
+      const info = await client.phoneBackup.inspectDirectory.query({ dirPath });
       setPicked({
         dirPath: info.dirPath,
         dirName: info.dirName,
@@ -150,7 +162,79 @@ export function PhoneBackupManager({
     } finally {
       setPickBusy(false);
     }
-  }, [pickBusy]);
+  }, []);
+
+  const pickDirectory = useCallback(async () => {
+    if (pickBusy || addingRef.current) return;
+    setPickBusy(true);
+    setPickError('');
+    try {
+      const pickedPath = await client.phoneBackup.pickDirectory.mutate();
+      if (!pickedPath) return;
+      await inspectPickedPath(pickedPath);
+    } catch (error) {
+      const message = errMessage(error);
+      setPicked(null);
+      setPickError(message);
+    } finally {
+      setPickBusy(false);
+    }
+  }, [inspectPickedPath, pickBusy]);
+
+  const handleDragEnter = useCallback(
+    (event: DragEvent<HTMLElement>) => {
+      if (busy || !hasDraggedFiles(event)) return;
+      event.preventDefault();
+      dragDepthRef.current += 1;
+      setDragActive(true);
+    },
+    [busy],
+  );
+
+  const handleDragOver = useCallback(
+    (event: DragEvent<HTMLElement>) => {
+      if (busy || !hasDraggedFiles(event)) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'copy';
+      setDragActive(true);
+    },
+    [busy],
+  );
+
+  const handleDragLeave = useCallback((event: DragEvent<HTMLElement>) => {
+    event.preventDefault();
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) setDragActive(false);
+  }, []);
+
+  const handleDrop = useCallback(
+    (event: DragEvent<HTMLElement>) => {
+      if (!hasDraggedFiles(event) && !event.dataTransfer?.files?.length) return;
+      event.preventDefault();
+      dragDepthRef.current = 0;
+      setDragActive(false);
+      if (busy || pickBusy) return;
+      const files = Array.from(event.dataTransfer?.files ?? []);
+      if (files.length === 0) {
+        setPicked(null);
+        setPickError('没有读到拖入的文件夹，请点击选择目录。');
+        return;
+      }
+      if (files.length > 1) {
+        setPicked(null);
+        setPickError('一次只能添加一个备份文件夹，请只拖入一个文件夹。');
+        return;
+      }
+      const dirPath = window.weq?.pathForFile?.(files[0]) ?? '';
+      if (!dirPath) {
+        setPicked(null);
+        setPickError('无法读取拖入文件夹的路径，请点击选择目录。');
+        return;
+      }
+      void inspectPickedPath(dirPath);
+    },
+    [busy, inspectPickedPath, pickBusy],
+  );
 
   const addBackup = useCallback(
     async (dirPath: string, label: string) => {
@@ -245,8 +329,6 @@ export function PhoneBackupManager({
     },
     [binding, confirm, ownerDocument, pushToast, removingId, utils.phoneBackup.overview],
   );
-
-  const busy = addingDirPath !== null || openingId !== null;
 
   const openRecord = useCallback(
     async (id: string) => {
@@ -380,6 +462,133 @@ export function PhoneBackupManager({
           <div className="weq-phone-backup-section-head">
             <div>
               <h3>
+                <FolderOpen size={17} aria-hidden />
+                其他目录
+              </h3>
+              <p>
+                把备份文件夹直接拖入框中，或点击框选择；只接受 <code>32 位大写字母/数字</code> 的
+                hash 文件夹（如 <code>DDA34BB01EA7554DA41A8DF5A0EF737B</code>），不支持{' '}
+                <code>temp</code> 或临时库。
+              </p>
+            </div>
+          </div>
+          <div
+            className={`weq-phone-backup-dropzone${dragActive ? ' is-dragging' : ''}${
+              picked ? ' is-picked' : ''
+            }`}
+            onDragEnter={handleDragEnter}
+            onDragOver={handleDragOver}
+            onDragLeave={handleDragLeave}
+            onDrop={handleDrop}
+          >
+            {picked ? (
+              <>
+                <div className="weq-phone-backup-dropzone-picked">
+                  <article className="weq-phone-backup-card is-picked">
+                    <span className="weq-phone-backup-card-icon" aria-hidden>
+                      <CheckCircle2 size={20} />
+                    </span>
+                    <div className="weq-phone-backup-card-main">
+                      <strong title={picked.dirPath}>{picked.dirName}</strong>
+                      <div className="weq-phone-backup-meta">
+                        <span>
+                          <CalendarDays size={13} aria-hidden />
+                          {formatDateTime(picked.mtimeMs)}
+                        </span>
+                        <span>
+                          <HardDrive size={13} aria-hidden />
+                          {formatBytes(picked.sizeBytes)}
+                        </span>
+                        <span>
+                          <Database size={13} aria-hidden />
+                          {picked.databaseCount} 个数据库
+                        </span>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="weq-set-btn weq-set-btn-primary weq-phone-backup-add-btn"
+                      disabled={busy || pickBusy || !qqOnline}
+                      title={!qqOnline ? '需要 QQ 在线才能添加手机备份' : '添加选中的手机备份'}
+                      onClick={() =>
+                        void addBackup(picked.dirPath, folderShortName(picked.dirName))
+                      }
+                    >
+                      <FolderOpen size={15} aria-hidden />
+                      添加
+                    </button>
+                  </article>
+                  <div className="weq-phone-backup-dropzone-picked-foot">
+                    <span>继续把其他文件夹拖入框中，或重新选择以替换当前目录。</span>
+                    <button
+                      type="button"
+                      className="weq-set-btn weq-phone-backup-pick-btn"
+                      disabled={pickBusy || busy}
+                      onClick={() => void pickDirectory()}
+                    >
+                      {pickBusy ? (
+                        <Loader2 size={15} className="is-spinning" aria-hidden />
+                      ) : (
+                        <FolderSearch size={15} aria-hidden />
+                      )}
+                      {pickBusy ? '检查中…' : '重新选择'}
+                    </button>
+                  </div>
+                </div>
+                {dragActive ? (
+                  <div className="weq-phone-backup-dropzone-overlay" aria-hidden>
+                    <FolderSearch size={22} />
+                    <span>松开鼠标，替换当前文件夹</span>
+                  </div>
+                ) : null}
+              </>
+            ) : (
+              <button
+                type="button"
+                className="weq-phone-backup-dropzone-idle"
+                disabled={pickBusy || busy}
+                onClick={() => void pickDirectory()}
+              >
+                <span className="weq-phone-backup-dropzone-icon" aria-hidden>
+                  {pickBusy ? (
+                    <Loader2 size={24} className="is-spinning" />
+                  ) : (
+                    <FolderSearch size={24} />
+                  )}
+                </span>
+                <strong>
+                  {pickBusy
+                    ? '正在检查文件夹…'
+                    : dragActive
+                      ? '松开鼠标，放入备份文件夹'
+                      : '点击选择文件夹，或把文件夹拖到这里'}
+                </strong>
+                <span className="weq-phone-backup-dropzone-desc">
+                  选择后会先校验文件夹名与四个正式库包装头；不会改动 QQ 原始备份。
+                </span>
+                <span className="weq-phone-backup-pick-btn" aria-hidden>
+                  {pickBusy ? (
+                    <Loader2 size={15} className="is-spinning" />
+                  ) : (
+                    <FolderSearch size={15} />
+                  )}
+                  {pickBusy ? '检查中…' : '选择目录'}
+                </span>
+              </button>
+            )}
+          </div>
+          {pickError ? (
+            <div className="weq-phone-backup-pick-error" role="alert">
+              <AlertTriangle size={15} aria-hidden />
+              <span>{pickError}</span>
+            </div>
+          ) : null}
+        </section>
+
+        <section className="weq-phone-backup-section">
+          <div className="weq-phone-backup-section-head">
+            <div>
+              <h3>
                 <Smartphone size={17} aria-hidden />
                 本账号的 msgBackup
               </h3>
@@ -436,81 +645,11 @@ export function PhoneBackupManager({
               </span>
               <div>
                 <strong>当前账号目录下没有找到手机备份</strong>
-                <p>可以在下方选择其他备份文件夹；请选择 32 位大写字母/数字的 hash 文件夹。</p>
+                <p>
+                  可以在上方「其他目录」选择或拖入备份文件夹；请选择 32 位大写字母/数字的 hash
+                  文件夹。
+                </p>
               </div>
-            </div>
-          )}
-        </section>
-
-        <section className="weq-phone-backup-section">
-          <div className="weq-phone-backup-section-head">
-            <div>
-              <h3>
-                <FolderOpen size={17} aria-hidden />
-                其他目录
-              </h3>
-              <p>
-                请选择 <code>32 位大写字母/数字</code> 的备份文件夹（如{' '}
-                <code>DDA34BB01EA7554DA41A8DF5A0EF737B</code>）；不支持 <code>temp</code> 或临时库。
-              </p>
-            </div>
-            <button
-              type="button"
-              className="weq-set-btn weq-phone-backup-pick-btn"
-              disabled={pickBusy || busy}
-              onClick={() => void pickDirectory()}
-            >
-              {pickBusy ? (
-                <Loader2 size={15} className="is-spinning" aria-hidden />
-              ) : (
-                <FolderSearch size={15} aria-hidden />
-              )}
-              {pickBusy ? '检查中…' : '选择目录'}
-            </button>
-          </div>
-          {pickError ? (
-            <div className="weq-phone-backup-pick-error" role="alert">
-              <AlertTriangle size={15} aria-hidden />
-              <span>{pickError}</span>
-            </div>
-          ) : null}
-          {picked ? (
-            <article className="weq-phone-backup-card is-picked">
-              <span className="weq-phone-backup-card-icon" aria-hidden>
-                <CheckCircle2 size={20} />
-              </span>
-              <div className="weq-phone-backup-card-main">
-                <strong title={picked.dirPath}>{picked.dirName}</strong>
-                <div className="weq-phone-backup-meta">
-                  <span>
-                    <CalendarDays size={13} aria-hidden />
-                    {formatDateTime(picked.mtimeMs)}
-                  </span>
-                  <span>
-                    <HardDrive size={13} aria-hidden />
-                    {formatBytes(picked.sizeBytes)}
-                  </span>
-                  <span>
-                    <Database size={13} aria-hidden />
-                    {picked.databaseCount} 个数据库
-                  </span>
-                </div>
-              </div>
-              <button
-                type="button"
-                className="weq-set-btn weq-set-btn-primary weq-phone-backup-add-btn"
-                disabled={busy || !qqOnline}
-                title={!qqOnline ? '需要 QQ 在线才能添加手机备份' : '添加选中的手机备份'}
-                onClick={() => void addBackup(picked.dirPath, folderShortName(picked.dirName))}
-              >
-                <FolderOpen size={15} aria-hidden />
-                添加
-              </button>
-            </article>
-          ) : (
-            <div className="weq-phone-backup-pick-hint">
-              <FolderSearch size={18} aria-hidden />
-              <span>尚未选择其他目录。选择后会先校验文件夹名与四个正式库包装头。</span>
             </div>
           )}
         </section>
