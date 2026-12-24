@@ -162,15 +162,25 @@ export const callRouter = router({
 
   pushEncodedVideoFrame: procedure
     .input(
-      z.object({ data: z.instanceof(Uint8Array), keyframe: z.boolean(), captureId: z.string() }),
+      z.object({
+        data: z.instanceof(Uint8Array),
+        keyframe: z.boolean(),
+        width: z.number().int().min(1).max(8192),
+        height: z.number().int().min(1).max(8192),
+        captureId: z.string(),
+      }),
     )
     .mutation(({ input }) => {
       if (!input.data.length || input.data.length > CALL_VIDEO_ENCODED_MAX_BYTES)
         return { ok: false };
       return {
         ok:
-          findCallManager()?.pushEncodedVideoFrame(input.data, input.keyframe, input.captureId) ??
-          false,
+          findCallManager()?.pushEncodedVideoFrame(
+            input.data,
+            input.keyframe,
+            input.captureId,
+            input,
+          ) ?? false,
       };
     }),
 
@@ -220,6 +230,7 @@ export const callRouter = router({
   pushVideoFrame: procedure
     .input(
       z.object({
+        captureId: z.string(),
         y: z.instanceof(Uint8Array),
         u: z.instanceof(Uint8Array),
         v: z.instanceof(Uint8Array),
@@ -228,7 +239,7 @@ export const callRouter = router({
     .mutation(({ input }) => {
       const manager = findCallManager();
       if (!manager) return { ok: false };
-      return { ok: manager.pushVideoFrame(input.y, input.u, input.v) };
+      return { ok: manager.pushVideoFrame(input.y, input.u, input.v, input.captureId) };
     }),
 
   /** 通话状态变化（发起 / 振铃 / 接通 / 结束）。 */

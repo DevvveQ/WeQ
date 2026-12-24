@@ -22,6 +22,7 @@ export type CallCameraState = CaptureState;
  */
 export function useCallCamera(options: {
   enabled: boolean;
+  hevc?: boolean;
   captureId: string;
   profile?: VideoProfile;
   onEnded?: () => void;
@@ -74,6 +75,7 @@ export function useCallCamera(options: {
     unsupportedMessage: '当前环境不支持摄像头采集',
     onEnded,
     nativeCamera: true,
+    hevc: options.hevc,
   });
 }
 

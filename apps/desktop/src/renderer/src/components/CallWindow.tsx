@@ -214,6 +214,7 @@ export function CallWindowContent({
   // 摄像头：共享时不采集（否则摄像头指示灯会亮着、白占一路解码）。
   const camera = useCallCamera({
     enabled: capturing && !screenSharing,
+    hevc: info.videoProfile?.codec === 'hevc',
     captureId: info.videoCaptureId ?? '',
     profile: screenProfile(info.videoProfile),
   });

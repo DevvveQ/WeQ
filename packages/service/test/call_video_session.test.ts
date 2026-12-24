@@ -1712,3 +1712,20 @@ describe('关键帧带 RS-FEC', () => {
     expect(video[0]![AUDIO_HEADER_LEN + 2]).toBe(0);
   });
 });
+
+it('bt=15 逐周期统计下行视频分片，无上行时不填编码与尺寸', async () => {
+  const ctx = makeSession({ media: 'video' });
+  await connect(ctx);
+  for (let i = 0; i < 2; i++)
+    ctx.transport.deliver(
+      videoPacket({ gidx: 1, pkgIdx: i, totalPkg: 3, chunk: Uint8Array.of(1, 2) }),
+    );
+  await ctx.timers.advanceAsync(4050);
+  const reports = ctx.transport.sent
+    .map(({ data }) => parseGcsPacket(data))
+    .filter((p) => p?.bodyType === 15);
+  expect(reports.map((p) => [6, 7, 61, 62].map((n) => pbGetVarint(p!.body, n)))).toEqual([
+    [2, 2, 0, 0],
+    [0, 0, 0, 0],
+  ]);
+});

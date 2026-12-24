@@ -43,7 +43,8 @@ function asBytes(value: unknown): Uint8Array | null {
 }
 
 export function registerCallVideoIpc(mainContents: () => WebContents | undefined): void {
-  accountIpc.on(CALL_VIDEO_FRAME_CHANNEL, (_event, raw: unknown) => {
+  accountIpc.on(CALL_VIDEO_FRAME_CHANNEL, (event, raw: unknown) => {
+    if (!isMainFrame(event)) return;
     if (!raw || typeof raw !== 'object') return;
     const frame = raw as Partial<CallVideoFrame>;
     const y = asBytes(frame.y);
@@ -54,22 +55,41 @@ export function registerCallVideoIpc(mainContents: () => WebContents | undefined
     const manager = findCallManager();
     if (!manager) return;
     // 主进程侧还会再校验一次尺寸（见 NativeVideoEncoder.pushFrame）。
-    manager.pushVideoFrame(y, u, v);
+    manager.pushVideoFrame(y, u, v, frame.captureId);
   });
   const isMainFrame = (event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent) =>
     event.sender === mainContents() && event.senderFrame === event.sender.mainFrame;
   accountIpc.handle(CALL_VIDEO_ENCODED_CHANNEL, (event, raw: unknown) => {
     if (!isMainFrame(event) || !raw || typeof raw !== 'object') return false;
-    const frame = raw as { data?: unknown; keyframe?: unknown; captureId?: unknown };
+    const frame = raw as {
+      data?: unknown;
+      keyframe?: unknown;
+      captureId?: unknown;
+      width?: unknown;
+      height?: unknown;
+    };
     const data = asBytes(frame.data);
     if (
       !data?.length ||
       data.length > CALL_VIDEO_ENCODED_MAX_BYTES ||
       typeof frame.keyframe !== 'boolean' ||
+      typeof frame.width !== 'number' ||
+      typeof frame.height !== 'number' ||
+      !Number.isInteger(frame.width) ||
+      !Number.isInteger(frame.height) ||
+      frame.width < 1 ||
+      frame.height < 1 ||
+      frame.width > 8192 ||
+      frame.height > 8192 ||
       typeof frame.captureId !== 'string'
     )
       return false;
-    return findCallManager()?.pushEncodedVideoFrame(data, frame.keyframe, frame.captureId) ?? false;
+    return (
+      findCallManager()?.pushEncodedVideoFrame(data, frame.keyframe, frame.captureId, {
+        width: frame.width,
+        height: frame.height,
+      }) ?? false
+    );
   });
   accountIpc.handle(GROUP_VIDEO_PUSH_CHANNEL, async (event, raw: unknown) => {
     if (!isMainFrame(event) || !raw || typeof raw !== 'object') return;

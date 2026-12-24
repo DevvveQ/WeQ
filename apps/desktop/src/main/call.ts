@@ -34,7 +34,7 @@ import {
   type VideoFramePayload,
 } from '@weq/service';
 import { CallRecorder, type RecordingSnapshot } from './call_recorder';
-import { WebVideoEncoder } from './call_video_encoder';
+import { WebVideoEncoder, NativeVideoEncoder, H264_CAMERA_PROFILE } from './call_video_encoder';
 import {
   CallRecordingStore,
   recordingsRootFor,
@@ -372,7 +372,7 @@ export class CallManager extends EventEmitter {
   }
 
   get busy(): boolean {
-    // t265 是进程级单例。挂断后也要等尚在打开的实例完成清理，下一通才能复用它。
+    // 摄像头打开期间也占用通话管理器。
     return this.session !== null || this.openingVideoEncoder !== null;
   }
 
@@ -400,8 +400,8 @@ export class CallManager extends EventEmitter {
     // 收发的每条数据报都先喂给落盘器；没开开关时 `udpTrace` 为 null，开销接近于零。
     transport.sink = (datagram) => this.udpTrace?.record(datagram);
     const codec = new NativeCallCodec(this.nt, modulesDir);
-    // 渲染层负责编码，主进程维护本端视频规格。
-    const videoEncoder = params.media === 'video' ? new WebVideoEncoder() : null;
+    // 先准备 H.264，收到视频配置后再按需打开 T265。
+    const videoEncoder = params.media === 'video' ? this.createVideoEncoder(modulesDir) : null;
     if (videoEncoder) await videoEncoder.open();
     this.videoEncoder = videoEncoder;
     const session = new CallSession({
@@ -533,10 +533,11 @@ export class CallManager extends EventEmitter {
    *
    * 只在本端视频发送开启时接收，关闭后丢弃未发送的采集帧。
    */
-  pushVideoFrame(y: Uint8Array, u: Uint8Array, v: Uint8Array): boolean {
+  pushVideoFrame(y: Uint8Array, u: Uint8Array, v: Uint8Array, captureId?: string): boolean {
     const session = this.session;
     if (!session) return false;
-    if (!session.snapshot().videoSending) return false;
+    const snapshot = session.snapshot();
+    if (!snapshot.videoSending || snapshot.videoCaptureId !== captureId) return false;
     const encoder = this.videoEncoder;
     if (!encoder) {
       logger.warn('pushVideoFrame：本端没有视频编码器');
@@ -563,9 +564,14 @@ export class CallManager extends EventEmitter {
     return encoder.pushFrame({ y: ny, u: nu, v: nv });
   }
 
-  pushEncodedVideoFrame(data: Uint8Array, keyframe: boolean, captureId: string): boolean {
+  pushEncodedVideoFrame(
+    data: Uint8Array,
+    keyframe: boolean,
+    captureId: string,
+    size?: { width: number; height: number },
+  ): boolean {
     if (this.session?.snapshot().videoCaptureId !== captureId) return false;
-    return this.session?.pushEncodedVideoFrame(data, keyframe) ?? false;
+    return this.session?.pushEncodedVideoFrame(data, keyframe, size) ?? false;
   }
 
   /**
@@ -591,9 +597,17 @@ export class CallManager extends EventEmitter {
     return true;
   }
 
+  private createVideoEncoder(modulesDir: string | null | undefined): WebVideoEncoder {
+    return new WebVideoEncoder(
+      modulesDir && process.versions.electron
+        ? () => new NativeVideoEncoder(this.nt, modulesDir, H264_CAMERA_PROFILE)
+        : undefined,
+    );
+  }
+
   private openCameraEncoder(session: CallSession): Promise<WebVideoEncoder | null> {
     if (this.openingVideoEncoder) return this.openingVideoEncoder;
-    const encoder = new WebVideoEncoder();
+    const encoder = this.createVideoEncoder(this.resolveModulesDir());
     const canSend = () =>
       this.cameraRequested && this.session === session && session.snapshot().state === 'connected';
     this.openingVideoEncoder = encoder

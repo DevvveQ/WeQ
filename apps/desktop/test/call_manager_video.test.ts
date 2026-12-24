@@ -15,6 +15,7 @@ import {
   parseGcsPacket,
   parseVideoPacket,
   pbBytes,
+  pbGetVarint,
   pbVarint,
 } from '@weqbot/protocol';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -131,6 +132,10 @@ function setup() {
     closeCallCodec: vi.fn(),
     encodeCallFrame: vi.fn(() => Buffer.from([1])),
     openVideoEncoder: vi.fn(async () => {}),
+    encodeVideoFrame: vi.fn(() => ({
+      data: Buffer.from([0, 0, 0, 1, 0x26, 1, 1]),
+      keyframe: true,
+    })),
     closeVideoEncoder: vi.fn(),
   };
   const platform = { qqWrapperNodePath: () => '/fixture/qq/wrapper.node' } as Platform;
@@ -157,7 +162,7 @@ function setup() {
     return manager.pushEncodedVideoFrame(data, key, captureId);
   }
 
-  return { manager, open, close, control, createSocket, connect, pushFrame };
+  return { nt, manager, open, close, control, createSocket, connect, pushFrame };
 }
 
 afterEach(async () => {
@@ -167,6 +172,7 @@ afterEach(async () => {
     activeManager = undefined;
     vi.useRealTimers();
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   }
 });
 
@@ -307,4 +313,91 @@ describe('私聊摄像头发送', () => {
     expect(pushFrame(keyframe, true)).toBe(true);
     expect(control.media(VideoSubType.max).length).toBeGreaterThan(0);
   });
+});
+
+function mockElectron() {
+  vi.stubGlobal(
+    'process',
+    Object.create(process, { versions: { value: { ...process.versions, electron: 'test' } } }),
+  );
+}
+
+function videoConfig(id: number) {
+  return pbBytes(
+    2,
+    pbBytes(1, new Uint8Array([...pbVarint(1, id), ...pbVarint(2, 240), ...pbVarint(3, 320)])),
+  );
+}
+
+it('按 bt=19 切换 T265 和 H.264，按周期报告实际发送的格式', async () => {
+  mockElectron();
+  const { nt, manager, control, connect, pushFrame } = setup();
+  await connect('video');
+  const old = manager.current()!.videoCaptureId;
+  control.deliver(19, videoConfig(6));
+  control.deliver(19, videoConfig(6));
+  await vi.advanceTimersByTimeAsync(1);
+  expect(nt.openVideoEncoder).toHaveBeenCalledTimes(1);
+  expect(manager.current()?.videoProfile?.codec).toBe('hevc');
+  expect(pushFrame(keyframe, true, old)).toBe(false);
+  const id = manager.current()!.videoCaptureId;
+  expect(
+    manager.pushVideoFrame(new Uint8Array(76800), new Uint8Array(19200), new Uint8Array(19200), id),
+  ).toBe(true);
+  await vi.advanceTimersByTimeAsync(2000);
+  const reports = () =>
+    control.sent.map((p) => parseGcsPacket(p)).filter((p) => p?.bodyType === 15);
+  const format = () => [61, 62].map((n) => pbGetVarint(reports().at(-1)!.body, n));
+  expect(format()).toEqual([6, 240 * 65536 + 320]);
+  control.deliver(19, videoConfig(88));
+  control.deliver(19, Uint8Array.of(18, 6, 1));
+  expect(manager.current()?.videoCaptureId).toBe(id);
+  control.deliver(19, videoConfig(5));
+  expect(nt.closeVideoEncoder).toHaveBeenCalledTimes(1);
+  expect(manager.current()?.videoProfile?.codec).toBe('h264');
+  expect(pushFrame(followingFrame, false)).toBe(false);
+  expect(pushFrame(keyframe, true, id)).toBe(false);
+  expect(pushFrame(keyframe, true)).toBe(true);
+  const frames = control
+    .media(VideoSubType.max)
+    .map((p) => parseVideoPacket(p)!)
+    .filter((p) => p.rtp.pkgIdx === 0);
+  expect(frames.map((p) => [p.rtp.gidx, p.rtp.fidx, p.payload[3]])).toEqual([
+    [0, 1, 6],
+    [0, 2, 5],
+  ]);
+  expect(control.sent.filter((p) => parseGcsPacket(p)?.bodyType === 20)).toHaveLength(5);
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(format()).toEqual([5, 240 * 65536 + 320]);
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(format()).toEqual([0, 0]);
+});
+
+it('T265 不可用时仍发送并上报 H.264', async () => {
+  mockElectron();
+  const { nt, control, connect, pushFrame } = setup();
+  nt.openVideoEncoder.mockRejectedValueOnce(new Error('不可用'));
+  await connect('video');
+  control.deliver(19, videoConfig(6));
+  await vi.advanceTimersByTimeAsync(1);
+  expect(pushFrame(keyframe, true)).toBe(true);
+  await vi.advanceTimersByTimeAsync(2000);
+  const report = control.sent.map((p) => parseGcsPacket(p)).find((p) => p?.bodyType === 15);
+  expect(pbGetVarint(report!.body, 61)).toBe(5);
+});
+
+it('T265 打开期间改回 H.264，迟到的打开结果立即释放', async () => {
+  mockElectron();
+  const { nt, manager, control, connect, pushFrame } = setup();
+  const pending = Promise.withResolvers<void>();
+  nt.openVideoEncoder.mockReturnValueOnce(pending.promise);
+  await connect('video');
+  const captureId = manager.current()?.videoCaptureId;
+  control.deliver(19, videoConfig(6));
+  control.deliver(19, videoConfig(5));
+  pending.resolve();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(nt.closeVideoEncoder).toHaveBeenCalledTimes(1);
+  expect(manager.current()?.videoCaptureId).toBe(captureId);
+  expect(pushFrame(keyframe, true)).toBe(true);
 });
