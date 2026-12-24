@@ -19,10 +19,10 @@ import {
   CalendarDays,
   CheckCircle2,
   Database,
+  Download,
   Eye,
   FolderOpen,
   FolderSearch,
-  GitMerge,
   HardDrive,
   History,
   Loader2,
@@ -35,10 +35,16 @@ import {
 import { client, trpc } from '../trpc/client';
 import { accountBinding } from '../lib/clientPreferences';
 import { useRenderDocument } from '../lib/renderDocument';
+import { useExportSavePolicy } from '../hooks/useExportSavePolicy';
+import { Modal } from './Dialog';
 import { useDialog } from './Dialog.shared';
+import { ServerSavePrompt } from './ServerSavePrompt';
 import { useToast } from './Toast.shared';
-import type { PhoneBackupProgress } from '../../../main/phone_backup';
+import { FULL_FORMATS, type ExportFormat } from '../views/export/types';
+import type { PhoneBackupProgress, PhoneBackupRecordSummary } from '../../../main/phone_backup';
 import '../styles/phone-backup.css';
+
+type PhoneBackupExportFormat = Exclude<ExportFormat, 'vcard'>;
 
 type Candidate = {
   dirPath: string;
@@ -115,6 +121,12 @@ export function PhoneBackupManager({
   const [progress, setProgress] = useState<PhoneBackupProgress | null>(null);
   const [removingId, setRemovingId] = useState<string | null>(null);
   const [openingId, setOpeningId] = useState<string | null>(null);
+  const [exportRecord, setExportRecord] = useState<PhoneBackupRecordSummary | null>(null);
+  const [exportFormats, setExportFormats] = useState<PhoneBackupExportFormat[]>(['json']);
+  const [exportMedia, setExportMedia] = useState(true);
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState('');
+  const exportSave = useExportSavePolicy();
   const subscriptionRef = useRef<{ unsubscribe(): void } | null>(null);
   const addingRef = useRef(false);
   const dragDepthRef = useRef(0);
@@ -353,6 +365,72 @@ export function PhoneBackupManager({
     },
     [busy, onClose, onOpenRecord, pushToast],
   );
+
+  const openExportDialog = useCallback(
+    (record: PhoneBackupRecordSummary) => {
+      if (busy || !record.cachePresent) return;
+      setExportError('');
+      setExportRecord(record);
+    },
+    [busy],
+  );
+
+  const closeExportDialog = useCallback(() => {
+    if (exporting) return;
+    setExportRecord(null);
+    setExportError('');
+  }, [exporting]);
+
+  const toggleExportFormat = useCallback((format: PhoneBackupExportFormat) => {
+    setExportFormats((current) =>
+      current.includes(format) ? current.filter((item) => item !== format) : [...current, format],
+    );
+  }, []);
+
+  const runExport = useCallback(async () => {
+    if (!exportRecord || exporting || exportFormats.length === 0) return;
+    const expected = exportSave.binding;
+    if (!expected) {
+      setExportError('账号资料尚未就绪，请稍后重试。');
+      return;
+    }
+    setExporting(true);
+    setExportError('');
+    try {
+      const formats = [...exportFormats];
+      const savePolicy = await exportSave.prepareSave(undefined, {
+        kind: 'bundle',
+        name: `手机备份 ${folderShortName(exportRecord.dirName)}`,
+      });
+      if (!savePolicy) return;
+      const result = await client.phoneBackup.startExport.mutate({
+        ...expected,
+        backupId: exportRecord.id,
+        formats,
+        exportMedia,
+        savePolicy,
+      });
+      pushToast({
+        tone: 'success',
+        title: '已创建手机备份导出任务',
+        summary: `${result.taskIds.length} 个会话 · ${formats.join(' / ')}`,
+        detail: '可在导出中心查看进度或另存；只导出备份内已有附件，不补全本机或云端媒体。',
+      });
+      setExportRecord(null);
+    } catch (error) {
+      const message = errMessage(error);
+      setExportError(message);
+      pushToast({
+        tone: 'error',
+        title: '导出手机备份失败',
+        summary: message,
+        detail: message,
+        durationKind: 'long',
+      });
+    } finally {
+      setExporting(false);
+    }
+  }, [exportFormats, exportMedia, exportRecord, exportSave, exporting, pushToast]);
 
   const activeId = data?.activeId ?? null;
   const records = data?.records ?? [];
@@ -753,13 +831,21 @@ export function PhoneBackupManager({
                       </button>
                       <button
                         type="button"
-                        className="weq-set-btn weq-phone-backup-wip"
-                        disabled
-                        title="开发中：合并进电脑数据库"
+                        className="weq-set-btn weq-phone-backup-export-btn"
+                        disabled={
+                          busy ||
+                          !record.cachePresent ||
+                          (exporting && exportRecord?.id === record.id)
+                        }
+                        title={
+                          record.cachePresent
+                            ? '导出这份手机备份（只转换备份内容，不补全媒体）'
+                            : '解密缓存缺失，请重新添加'
+                        }
+                        onClick={() => openExportDialog(record)}
                       >
-                        <GitMerge size={15} aria-hidden />
-                        合并进电脑数据库
-                        <small>开发中</small>
+                        <Download size={15} aria-hidden />
+                        导出
                       </button>
                     </div>
                   </article>
@@ -776,6 +862,104 @@ export function PhoneBackupManager({
           </span>
         </footer>
       </div>
+
+      {exportSave.serverLocation ? (
+        <ServerSavePrompt
+          name={exportSave.serverLocation.name}
+          onChoose={exportSave.chooseServerLocation}
+        />
+      ) : null}
+
+      {exportRecord ? (
+        <Modal
+          title="导出手机备份"
+          width={560}
+          centered
+          className="weq-phone-backup-export-modal"
+          onClose={closeExportDialog}
+        >
+          <div className="weq-phone-backup-export">
+            <p className="weq-phone-backup-export-summary">
+              将备份 <strong>{folderShortName(exportRecord.dirName)}</strong> 中的全部{' '}
+              <strong>{exportRecord.conversationCount}</strong> 个会话（
+              <strong>{exportRecord.totalMessages}</strong>{' '}
+              条消息）转换为所选格式；每个会话会创建一个导出任务。
+            </p>
+            <section className="weq-phone-backup-export-section">
+              <h4>导出格式</h4>
+              <div className="weq-phone-backup-export-formats" role="group" aria-label="导出格式">
+                {FULL_FORMATS.map((format) => {
+                  const checked = exportFormats.includes(format.value);
+                  return (
+                    <button
+                      key={format.value}
+                      type="button"
+                      role="checkbox"
+                      aria-checked={checked}
+                      className={`weq-phone-backup-export-format${checked ? ' is-on' : ''}`}
+                      disabled={exporting}
+                      onClick={() => toggleExportFormat(format.value)}
+                    >
+                      {format.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+            <section className="weq-phone-backup-export-section">
+              <label className="weq-phone-backup-export-media">
+                <input
+                  type="checkbox"
+                  checked={exportMedia}
+                  disabled={exporting}
+                  onChange={(event) => setExportMedia(event.target.checked)}
+                />
+                <span>
+                  <strong>导出备份内已有的媒体</strong>
+                  <small>
+                    只搬运备份附件里的图片、语音、视频和文件，不从本机账号缓存或云端补全缺失媒体。
+                  </small>
+                </span>
+              </label>
+            </section>
+            {exportError ? (
+              <p className="weq-phone-backup-export-error" role="alert">
+                <AlertTriangle size={14} aria-hidden />
+                {exportError}
+              </p>
+            ) : null}
+            <footer className="weq-phone-backup-export-actions">
+              <button
+                type="button"
+                className="weq-set-btn"
+                disabled={exporting}
+                onClick={closeExportDialog}
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                className="weq-set-btn weq-set-btn-primary"
+                disabled={
+                  exporting ||
+                  exportFormats.length === 0 ||
+                  !exportSave.binding ||
+                  busy ||
+                  exportSave.picking
+                }
+                onClick={() => void runExport()}
+              >
+                {exporting || exportSave.picking ? (
+                  <Loader2 size={15} className="is-spinning" aria-hidden />
+                ) : (
+                  <Download size={15} aria-hidden />
+                )}
+                {exporting ? '创建任务中…' : '开始导出'}
+              </button>
+            </footer>
+          </div>
+        </Modal>
+      ) : null}
     </div>
   );
 }

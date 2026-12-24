@@ -1260,6 +1260,12 @@ export {
   type ExportResourceSource,
 } from './account/export/task_manager';
 export {
+  PhoneBackupMsgSource,
+  type PhoneBackupExportDeps,
+  type PhoneBackupExportMessage,
+  type PhoneBackupExportTaskMeta,
+} from './account/export/phone_backup_source';
+export {
   describeViewerFile,
   discoverViewerSources,
   readViewerPage,

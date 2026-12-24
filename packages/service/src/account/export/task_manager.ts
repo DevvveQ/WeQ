@@ -215,6 +215,11 @@ import type {
   GroupExportOptions,
 } from './types';
 import { GuildMsgSource, type GuildExportTaskMeta } from './guild_source';
+import {
+  PhoneBackupMsgSource,
+  type PhoneBackupExportDeps,
+  type PhoneBackupExportTaskMeta,
+} from './phone_backup_source';
 import type { GeneratedContentSnapshot } from '../generated_content';
 import {
   bundleGeneratedResources,
@@ -524,6 +529,8 @@ export interface ExportTask {
   filter?: MessageFilter;
   /** 频道私聊导出任务（kind 仍为 'c2c'，conv = peerTinyId，消息源走 guild_msg.db）。 */
   guild?: GuildExportTaskMeta;
+  /** 手机备份导出任务：消息源走 WeQ 解密缓存里的 msg_1_<chatUin> 表。 */
+  phoneBackup?: PhoneBackupExportTaskMeta;
   /** 确认时复制的本地生成记录，不通过 QQ 消息管线回读。 */
   generated?: GeneratedContentSnapshot;
   generatedResourceCache?: GeneratedResourceCache[];
@@ -875,6 +882,8 @@ export interface MediaDeps {
   chatlab?: ChatlabDeps;
   /** 频道私聊（guild direct）导出源——guild_msg.db / guild1.db，由 app 注入。 */
   guildDirect?: GuildDirectService;
+  /** 手机备份（msgbackup）导出源读取器：由 app 注入，只读 WeQ 解密缓存与备份附件。 */
+  phoneBackup?: PhoneBackupExportDeps;
   /** QQ 空间说说拉取能力（Web CGI；需在线 QQ，由 app 注入）。 */
   qzone?: QzoneExportDeps;
   /** 联系人（好友 / 群成员）资料库拉取能力（由 app 注入）。 */
@@ -929,6 +938,8 @@ export class ExportTaskManager extends EventEmitter {
   private taskLogs = new Map<string, TaskLogLine[]>();
   /** 频道私聊导出任务的消息源缓存（taskId → guild_msg.db 适配源）。 */
   private guildSources = new Map<string, GuildMsgSource>();
+  /** 手机备份导出任务的消息源缓存（taskId → msgbackup 适配源）。 */
+  private phoneBackupSources = new Map<string, PhoneBackupMsgSource>();
   /**
    * 全局任务执行队列（并发 1）：同一时刻只跑一个任务。多会话同时导出时，
    * 后面的任务排队，避免 A 任务的补全还没拉完、B 任务的装扮/消息/媒体已经
@@ -1770,6 +1781,8 @@ export class ExportTaskManager extends EventEmitter {
     filter?: MessageFilter;
     /** 频道私聊导出：会话身份快照（消息源走 guild_msg.db，无漫游补全）。 */
     guild?: GuildExportTaskMeta;
+    /** 手机备份导出：备份会话身份快照（消息源走 WeQ 解密缓存）。 */
+    phoneBackup?: PhoneBackupExportTaskMeta;
     generated?: GeneratedContentSnapshot;
   }): Promise<string> {
     if (opts.filter?.forwardTarget && opts.filter.messageIds?.length !== 1)
@@ -1779,8 +1792,48 @@ export class ExportTaskManager extends EventEmitter {
     const localMessagesOnly =
       opts.filter?.messageIds !== undefined ||
       Boolean(opts.guild) ||
+      Boolean(opts.phoneBackup) ||
       opts.kind === 'official' ||
       opts.kind === 'service';
+    if (opts.phoneBackup) {
+      const phoneMedia = opts.media;
+      opts = {
+        ...opts,
+        content: undefined,
+        exportAvatar: false,
+        completeAvatar: false,
+        chatlab: false,
+        dress: undefined,
+        extra: undefined,
+        incrementalSupport: false,
+        includeIntegrityReport: false,
+        useRecordedSenderName: opts.kind === 'group',
+        ...(phoneMedia
+          ? {
+              media: {
+                ...phoneMedia,
+                completeMessages: false,
+                completeMedia: false,
+                downloadVideo: false,
+                downloadFile: false,
+                downloadPtt: false,
+                transcribeVoice: false,
+                onlineTranscribe: false,
+                completeDress: false,
+                completeDressKinds: undefined,
+                voicePriority: undefined,
+                ocrImages: false,
+                onlineOcr: false,
+                ocrPriority: undefined,
+                ocrPrefilter: undefined,
+                mediaKinds: phoneMedia.mediaKinds
+                  ? { ...phoneMedia.mediaKinds, sysface: false }
+                  : undefined,
+              },
+            }
+          : {}),
+      };
+    }
     if (opts.content && !opts.qzone && !opts.contacts && !opts.collection && !opts.generated) {
       const content = normalizeExportContent(opts.content, {}, localMessagesOnly);
       if (!hasExportContent(content)) throw new Error('请至少选择一项导出内容。');
@@ -1851,7 +1904,7 @@ export class ExportTaskManager extends EventEmitter {
       scanStartedAt: Date.now(),
       extra: opts.extra ? structuredClone(opts.extra) : undefined,
       profile: 'full',
-      incrementalSupport: !opts.chatlab && structuredFormats.length > 0,
+      incrementalSupport: !opts.chatlab && !opts.phoneBackup && structuredFormats.length > 0,
       archiveId: randomUUID(),
     } as const;
     // 清洗 conv (uid/uin/groupCode) 以避免 Windows 文件名非法字符（陌生人 uid 含 *）
@@ -2143,6 +2196,7 @@ export class ExportTaskManager extends EventEmitter {
       ...(wantDress && opts.dress ? { dress: opts.dress } : {}),
       ...(opts.range ? { range: opts.range } : {}),
       ...(opts.guild ? { guild: opts.guild } : {}),
+      ...(opts.phoneBackup ? { phoneBackup: structuredClone(opts.phoneBackup) } : {}),
       ...(opts.filter
         ? {
             filter: {
@@ -2630,8 +2684,29 @@ export class ExportTaskManager extends EventEmitter {
     return task.stages.find((s) => s.key === key);
   }
 
-  /** 该任务的导出消息源：guild 任务用 guild_msg.db 适配源，其余用主库 MsgService。 */
+  private phoneBackupSourceFor(task: ExportTask): PhoneBackupMsgSource {
+    if (!task.phoneBackup) throw new Error('任务缺少手机备份会话信息。');
+    let src = this.phoneBackupSources.get(task.id);
+    if (!src) {
+      const dep = this.deps.phoneBackup;
+      if (!dep) throw new Error('手机备份导出需要注入 phoneBackup 数据源');
+      src = new PhoneBackupMsgSource(
+        dep,
+        task.phoneBackup,
+        task.filter,
+        this.abortControllers.get(task.id)?.signal,
+      );
+      this.phoneBackupSources.set(task.id, src);
+    }
+    src.exportFilter = task.filter;
+    src.exportSignal = this.abortControllers.get(task.id)?.signal;
+    src.exportJournal = this.journals.get(task.id);
+    return src;
+  }
+
+  /** 该任务的导出消息源：guild / 手机备份用适配源，其余用主库 MsgService。 */
   private msgsFor(task: ExportTask): MsgService {
+    if (task.phoneBackup) return this.phoneBackupSourceFor(task) as unknown as MsgService;
     if (!task.guild) {
       let source = this.filteredSources.get(task.id);
       if (!source) {
@@ -2814,7 +2889,8 @@ export class ExportTaskManager extends EventEmitter {
     const deps = this.deps.messageBackfill;
     let promise: Promise<GapFetchedMessage[]> | null = null;
     return () => {
-      if (!deps || task.guild || (task.kind !== 'group' && task.kind !== 'c2c')) return [];
+      if (!deps || task.guild || task.phoneBackup || (task.kind !== 'group' && task.kind !== 'c2c'))
+        return [];
       promise ??= deps.cachedForExport
         ? deps.cachedForExport(task.kind, task.conv)
         : deps.cached(task.kind, task.conv, 1, 0xffffffff);
@@ -2962,6 +3038,7 @@ export class ExportTaskManager extends EventEmitter {
     this.abortControllers.set(id, abort);
     this.filteredSources.delete(id);
     this.guildSources.delete(id);
+    this.phoneBackupSources.delete(id);
     const aborted = (): boolean => abort.signal.aborted;
     const paused = (): boolean => this.tasks.get(id)?.status === 'paused';
 
@@ -2979,7 +3056,9 @@ export class ExportTaskManager extends EventEmitter {
       finishWrite = beginQqFileWrite(explicitTargets);
       const sourceStamp = task.guild
         ? this.deps.guildDirect?.exportSourceStamp?.()
-        : this.msgs.exportSourceStamp?.(task.kind, task.conv);
+        : task.phoneBackup
+          ? `phone-backup:${task.phoneBackup.backupId}:${task.phoneBackup.chatUin}`
+          : this.msgs.exportSourceStamp?.(task.kind, task.conv);
       if (sourceStamp) {
         const binding = {
           source: sourceStamp,
@@ -3141,6 +3220,7 @@ export class ExportTaskManager extends EventEmitter {
       const wantBackfill = Boolean(
         task.media?.completeMessages &&
           !task.guild &&
+          !task.phoneBackup &&
           (task.kind === 'group' || task.kind === 'c2c'),
       );
       let backfillWindow: import('./msg_backfill').BackfillSeqWindow | undefined;
@@ -3312,11 +3392,13 @@ export class ExportTaskManager extends EventEmitter {
       let scan: MediaScanResult | null = null;
 
       const dirs: MediaDirs | null = needsScan
-        ? ntDataDir
-          ? mediaDirsFromNtDataDir(ntDataDir)
-          : accountDir
-            ? mediaDirsFromAccountDir(accountDir)
-            : null
+        ? task.phoneBackup
+          ? { pic: '', video: '', ptt: '', emoji: '', file: '' }
+          : ntDataDir
+            ? mediaDirsFromNtDataDir(ntDataDir)
+            : accountDir
+              ? mediaDirsFromAccountDir(accountDir)
+              : null
         : null;
       if (needsScan && !dirs) {
         // Can't locate on-disk media — skip every media-dependent stage.
@@ -3379,12 +3461,16 @@ export class ExportTaskManager extends EventEmitter {
               roam,
             )
           : Promise.resolve(null);
+      const backupMediaSource = task.phoneBackup ? this.phoneBackupSourceFor(task) : null;
       const mediaScanPromise = scanStage
         ? scanConvMedia(this.msgsFor(task), task.kind, task.conv, dirs!, {
             pageSize: 2000,
             range: task.range,
             roam,
             includeVariants: Boolean(task.content),
+            ...(backupMediaSource
+              ? { elementPath: (element) => backupMediaSource.mediaPathOf(element) }
+              : {}),
           })
         : Promise.resolve(null);
       // 预计算导出总量（本地消息按时间窗计数 + 漫游补全消息），让 message 阶段
@@ -4655,7 +4741,10 @@ export class ExportTaskManager extends EventEmitter {
         Boolean(
           task.guild
             ? this.deps.guildDirect?.exportSourceStamp?.() !== task.resumeBinding.source
-            : this.msgs.exportSourceStamp &&
+            : task.phoneBackup
+              ? `phone-backup:${task.phoneBackup.backupId}:${task.phoneBackup.chatUin}` !==
+                task.resumeBinding.source
+              : this.msgs.exportSourceStamp &&
                 task.resumeBinding.source !== this.msgs.exportSourceStamp(task.kind, task.conv),
         );
       this.touchStage(task, 'finalize', { current: 3, note: '校验导出文件…' });
@@ -4732,6 +4821,7 @@ export class ExportTaskManager extends EventEmitter {
       this.releaseTask(task);
       this.journals.delete(id);
       this.filteredSources.delete(id);
+      this.phoneBackupSources.delete(id);
       this.saveTasks();
       this.emit('progress', {
         taskId: id,
@@ -7038,6 +7128,7 @@ export class ExportTaskManager extends EventEmitter {
         return true;
       }
       this.filteredSources.delete(id);
+      this.phoneBackupSources.delete(id);
       const journal = new MessageJournal(task.journalPath!, undefined, !!task.filter?.messageIds);
       journal.sealed = true;
       this.journals.set(id, journal);
@@ -7073,6 +7164,7 @@ export class ExportTaskManager extends EventEmitter {
       this.finalizing.delete(id);
       this.journals.delete(id);
       this.filteredSources.delete(id);
+      this.phoneBackupSources.delete(id);
       task.updatedAt = Date.now();
       this.saveTasks();
       this.emit('progress', {

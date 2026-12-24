@@ -18,8 +18,6 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { mkdir, open, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, isAbsolute, join, resolve } from 'node:path';
-import { ProtoField, ProtoMsg, decodeElement } from '@weq/codec';
-import { MsgCache } from '@weq/codec/proto/msg/40900';
 import { plainContentText } from '@weq/service/message-plain-text';
 import {
   attachAndRegisterSsoSession,
@@ -28,7 +26,9 @@ import {
   requestDecryptKeyForSalt,
   resolveChatpicFile,
   resolveDeviceGuid,
-  toRenderElements,
+  type ExportFormat,
+  type ExportSavePolicy,
+  type PhoneBackupExportTaskMeta,
   type RenderElement,
 } from '@weq/service';
 import type { NtHelperBinding, SqlValue } from '@weq/native';
@@ -38,6 +38,19 @@ import { getAppContext, requireBootstrap, requirePlatform } from './context/app_
 import type { FileIdentityMeta } from './message_media_local';
 import type { MediaSaveSource } from '../shared/media_save';
 import { messageElementsToWire } from './ipc/serde';
+import {
+  BACKUP_IMAGE_EXT_RE,
+  asBytes,
+  decodeExtension,
+  hexIdentityField,
+  mediaKindForRenderedElement,
+  optionalNumeric,
+  optionalString,
+  selectBackupMediaForKind,
+  toRenderElementsSafe,
+  type PhoneBackupMediaKind,
+  type PhoneBackupResourceRow,
+} from './phone_backup_decode';
 
 const HASH_DIR_RE = /^[0-9A-F]{32}$/;
 const HEADER_LEN = 1024;
@@ -578,50 +591,6 @@ async function ensureOnlineSso(ctx: AccountContext): Promise<number> {
 
 // ─── 解码备份额外 ────────────────────────────────────────────────────────────
 
-const extensionSchema = {
-  row: ProtoField(5, () => MsgCache, { optional: true }),
-} as const;
-const extensionCodec = new ProtoMsg(extensionSchema as never);
-
-function asBytes(value: SqlValue | undefined): Buffer | null {
-  if (value instanceof Uint8Array)
-    return Buffer.from(value.buffer, value.byteOffset, value.byteLength);
-  if (Buffer.isBuffer(value)) return value;
-  return null;
-}
-
-function toRenderElementsSafe(elements: unknown[]): RenderElement[] {
-  try {
-    return toRenderElements(elements as never[]);
-  } catch {
-    return [];
-  }
-}
-
-function decodeExtension(blob: Uint8Array | null): {
-  row: Record<string, unknown> | null;
-  elements: unknown[];
-} {
-  if (!blob || blob.length === 0) return { row: null, elements: [] };
-  let decoded: { row?: Record<string, unknown> | null };
-  try {
-    decoded = extensionCodec.decode(blob as never) as { row?: Record<string, unknown> | null };
-  } catch {
-    return { row: null, elements: [] };
-  }
-  const row = decoded.row ?? null;
-  const wires = Array.isArray(row?.elements) ? (row.elements as unknown[]) : [];
-  const elements: unknown[] = [];
-  for (const wire of wires) {
-    try {
-      elements.push(decodeElement(wire as never));
-    } catch {
-      elements.push({ kind: 'unknown', raw: wire });
-    }
-  }
-  return { row, elements };
-}
-
 function sniffExtension(bytes: Buffer): string {
   if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff)
     return 'jpg';
@@ -646,51 +615,6 @@ function sniffExtension(bytes: Buffer): string {
 }
 
 // ─── 媒体双路查找：备份附件 → 本地账号缓存/已保存文件 ───────────────────────
-
-const BACKUP_IMAGE_EXT_RE = /\.(?:jpe?g|png|gif|webp|bmp|avif|heic|heif)$/i;
-const BACKUP_VIDEO_EXT_RE = /\.(?:mp4|m4v|mov|webm|mkv|avi)$/i;
-
-interface PhoneBackupResourceRow {
-  resId: string;
-  msgType: number;
-  msgSubType: number;
-  fileSize: number;
-}
-
-type PhoneBackupMediaKind = 'pic' | 'emoji' | 'ptt' | 'video' | 'file';
-
-function mediaKindForRenderedElement(element: RenderElement): PhoneBackupMediaKind | null {
-  const type = (element as { type?: string }).type;
-  const data = ((element as unknown as { data?: Record<string, unknown> }).data ?? {}) as Record<
-    string,
-    unknown
-  >;
-  if (type === 'pic') return Number(data.subType) === 1 ? 'emoji' : 'pic';
-  if (type === 'ptt') return 'ptt';
-  if (type === 'video' || type === 'bubbleVideo') return 'video';
-  if (type === 'file') return 'file';
-  return null;
-}
-
-function backupResourceTypesForMedia(kind: PhoneBackupMediaKind): number[] {
-  switch (kind) {
-    case 'pic':
-    case 'emoji':
-      return [1, 4];
-    case 'ptt':
-      return [3];
-    case 'video':
-      return [2, 7];
-    case 'file':
-      return [5];
-  }
-}
-
-function hexIdentityField(value: unknown, length: number): string {
-  return typeof value === 'string' && value.length === length && /^[a-f0-9]+$/i.test(value)
-    ? value.toLowerCase()
-    : '';
-}
 
 async function existingLocalFile(path: string | null | undefined): Promise<string | null> {
   if (!path) return null;
@@ -856,51 +780,13 @@ async function applyBackupMediaFallback(
         hexIdentityField(data.md5Bytes2, 32) ||
         hexIdentityField(data.md5Bytes, 32) ||
         hexIdentityField(data.contentHash, 32);
-      const allowedTypes = backupResourceTypesForMedia(kind);
-      const candidates = resourceRows
-        .filter((row) => !usedResIds.has(row.resId) && allowedTypes.includes(row.msgType))
-        .map((row) => ({ ...row, path: mediaPathByResId.get(row.resId) }))
-        .filter((row): row is PhoneBackupResourceRow & { path: string } => Boolean(row.path));
-
-      const takeLargest = (rows: typeof candidates) =>
-        rows.toSorted((a, b) => b.fileSize - a.fileSize)[0];
-
-      let backupSource: string | undefined;
-      let backupThumb: string | undefined;
-      if (kind === 'pic' || kind === 'emoji') {
-        const image = takeLargest(candidates.filter((row) => BACKUP_IMAGE_EXT_RE.test(row.path)));
-        if (image) {
-          backupSource = image.path;
-          usedResIds.add(image.resId);
-        }
-      } else if (kind === 'ptt') {
-        const voice = takeLargest(candidates);
-        if (voice) {
-          backupSource = voice.path;
-          usedResIds.add(voice.resId);
-        }
-      } else if (kind === 'video') {
-        const source = takeLargest(candidates.filter((row) => BACKUP_VIDEO_EXT_RE.test(row.path)));
-        if (source) {
-          backupSource = source.path;
-          usedResIds.add(source.resId);
-        }
-        const thumb = takeLargest(
-          candidates.filter(
-            (row) => row.resId !== source?.resId && BACKUP_IMAGE_EXT_RE.test(row.path),
-          ),
-        );
-        if (thumb) {
-          backupThumb = thumb.path;
-          usedResIds.add(thumb.resId);
-        }
-      } else if (kind === 'file') {
-        const file = takeLargest(candidates);
-        if (file) {
-          backupSource = file.path;
-          usedResIds.add(file.resId);
-        }
-      }
+      const candidates = resourceRows.flatMap((row) => {
+        const path = mediaPathByResId.get(row.resId);
+        return path ? [{ ...row, path }] : [];
+      });
+      const selected = selectBackupMediaForKind(kind, candidates, usedResIds);
+      const backupSource = selected.source?.path;
+      const backupThumb = selected.thumb?.path;
 
       let localSource: string | undefined;
       let localThumb: string | undefined;
@@ -976,19 +862,6 @@ async function listTables(nt: NtHelperBinding, dbPath: string): Promise<string[]
 }
 
 // ─── 会话身份补全（复用账号本地资料库）────────────────────────────────────
-
-function optionalNumeric(value: unknown): number | undefined {
-  if (typeof value === 'number' && Number.isFinite(value)) return value;
-  if (typeof value === 'bigint') return Number(value);
-  if (typeof value === 'string' && /^\d+$/.test(value)) return Number(value);
-  return undefined;
-}
-
-function optionalString(value: unknown): string {
-  if (typeof value === 'string') return value.trim();
-  if (typeof value === 'bigint' || typeof value === 'number') return String(value);
-  return '';
-}
 
 function inferPhoneBackupConversationIdentity(
   chatUin: string,
@@ -1559,6 +1432,88 @@ export async function readPhoneBackupMessages(
     ownerUid: record.ownerUid,
     messages,
   };
+}
+
+/**
+ * 把一份备份里的全部会话交给常规导出任务管线：只解密缓存 + 备份内附件，
+ * 不补全本机账号/云端媒体，也不写入当前账号的聊天数据库。
+ */
+export async function startPhoneBackupExport(opts: {
+  backupId: string;
+  formats: Array<Exclude<ExportFormat, 'vcard'>>;
+  exportMedia: boolean;
+  savePolicy?: ExportSavePolicy;
+}): Promise<{ taskIds: string[] }> {
+  const ctx = getAccountContext();
+  const state = loadState(ctx);
+  const record = state.records.find((item) => item.id === opts.backupId);
+  if (!record) throw new Error('这条手机备份记录不存在。');
+  if (!existsSync(recordDir(ctx, record.id))) {
+    throw new Error('这条手机备份的解密缓存已不存在，请重新添加。');
+  }
+  const formats = [...new Set(opts.formats)];
+  if (formats.length === 0) throw new Error('请至少选择一种导出格式。');
+  const conversations = (await resolveRecordConversations(ctx, record)).filter(
+    (conversation) => conversation.messageCount > 0,
+  );
+  if (conversations.length === 0) throw new Error('这份备份里没有可导出的消息。');
+
+  const manager = ctx.services.exportManager;
+  const taskIds: string[] = [];
+  const media = opts.exportMedia
+    ? {
+        exportMedia: true,
+        mediaKinds: { image: true, voice: true, video: true, file: true, sysface: false },
+        completeMessages: false,
+        completeMedia: false,
+        downloadVideo: false,
+        downloadFile: false,
+        downloadPtt: false,
+        transcribeVoice: false,
+      }
+    : {
+        exportMedia: false,
+        completeMessages: false,
+        completeMedia: false,
+        downloadVideo: false,
+        downloadFile: false,
+        downloadPtt: false,
+        transcribeVoice: false,
+      };
+  for (const conversation of conversations) {
+    const kind = conversation.kind === 'group' ? 'group' : 'c2c';
+    const meta: PhoneBackupExportTaskMeta = {
+      backupId: record.id,
+      chatUin: conversation.chatUin,
+      kind,
+      peerUid: conversation.peerUid,
+      peerUin: conversation.peerUin,
+      title: conversation.title,
+      ownerUid: record.ownerUid,
+      ownerUin: record.ownerUin,
+    };
+    const conv =
+      kind === 'group'
+        ? conversation.chatUin || conversation.peerUid
+        : conversation.peerUid || conversation.chatUin;
+    const fallbackName =
+      kind === 'group'
+        ? `群聊 ${conversation.chatUin}`
+        : `好友 ${conversation.peerUin || conversation.chatUin}`;
+    const taskId = await manager.startTask({
+      kind,
+      conv,
+      name: conversation.title?.trim() || fallbackName,
+      format: formats[0]!,
+      formats,
+      total: conversation.messageCount,
+      savePolicy: opts.savePolicy,
+      phoneBackup: meta,
+      media,
+    });
+    taskIds.push(taskId);
+  }
+  return { taskIds };
 }
 
 /**

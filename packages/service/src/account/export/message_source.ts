@@ -284,10 +284,12 @@ export async function* iterateGroupMessages(
   const pageSize = opts.pageSize ?? DEFAULT_PAGE_SIZE;
   const matches = compileMessageFilter(msgs.exportFilter);
   const salvage = opts.salvage ?? msgs.salvage;
-  let merged: AsyncGenerator<RenderGroupMsg> = mergeBySendTime(
-    pageGroupBySeq(msgs, groupCode, pageSize, salvage),
-    pageGroupBySeqlessRowId(msgs, groupCode, pageSize, salvage),
-  );
+  let merged: AsyncGenerator<RenderGroupMsg> =
+    msgs.exportGroupMessages?.(groupCode, pageSize) ??
+    mergeBySendTime(
+      pageGroupBySeq(msgs, groupCode, pageSize, salvage),
+      pageGroupBySeqlessRowId(msgs, groupCode, pageSize, salvage),
+    );
   if (opts.roam) {
     merged = mergeBySendTime(merged, roamMessageStream('group', groupCode, opts.roam));
   }

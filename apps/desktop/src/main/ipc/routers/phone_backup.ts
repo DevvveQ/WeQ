@@ -9,7 +9,8 @@ import { getHost } from '@weq/service';
 import { observable } from '@trpc/server/observable';
 import { getAppContext } from '../../context/app_context';
 import { procedure, router } from '../trpc';
-import { exportAccountBindingInput } from './export_save';
+import { messageExportFormatInput } from '../../../shared/message_export_format';
+import { exportAccountBindingInput, exportSavePolicyInput } from './export_save';
 import {
   addPhoneBackup,
   inspectPhoneBackupDir,
@@ -18,6 +19,7 @@ import {
   readPhoneBackupMessages,
   removePhoneBackup,
   setActivePhoneBackup,
+  startPhoneBackupExport,
   subscribePhoneBackupProgress,
   type PhoneBackupProgress,
 } from '../../phone_backup';
@@ -114,5 +116,24 @@ export const phoneBackupRouter = router({
       return phoneBackupMessagesToWire(
         await readPhoneBackupMessages(input.backupId, input.chatUin),
       );
+    }),
+
+  startExport: procedure
+    .input(
+      exportAccountBindingInput.extend({
+        backupId: z.string().min(1),
+        formats: z.array(messageExportFormatInput).min(1).max(16),
+        exportMedia: z.boolean(),
+        savePolicy: exportSavePolicyInput.optional(),
+      }),
+    )
+    .mutation(async ({ input }) => {
+      assertBinding(input);
+      return startPhoneBackupExport({
+        backupId: input.backupId,
+        formats: input.formats,
+        exportMedia: input.exportMedia,
+        savePolicy: input.savePolicy,
+      });
     }),
 });

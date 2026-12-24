@@ -204,6 +204,11 @@ export interface ScanOptions {
   range?: ExportTimeRange;
   /** 漫游补全消息（补全消息里的媒体同样参与搬运 / 补全 / 下载）。 */
   roam?: RoamMessageSource;
+  /**
+   * 已解析的附件路径回调（手机备份导出用）：提供时不再扫描本机媒体目录，
+   * 媒体引用直接指向回调返回的备份附件，缺失的保持 missing。
+   */
+  elementPath?: (element: RenderElement) => string | undefined;
 }
 
 /** Drop a trailing extension and lowercase: `AB.MP4` → `ab`. */
@@ -321,6 +326,7 @@ function collectFromElements(
   fileTtlSec: number,
   msgCtx: { senderUin: string; peerUin: string; isGroup: boolean; forwardMsgId?: string },
   depth = 0,
+  resolveElementPath?: (element: RenderElement) => string | undefined,
 ): void {
   if (depth > 16) return;
   for (const el of els) {
@@ -339,6 +345,7 @@ function collectFromElements(
             forwardMsgId: message.msgId,
           },
           depth + 1,
+          resolveElementPath,
         );
       }
     }
@@ -432,7 +439,7 @@ function collectFromElements(
       fileTTL,
       expiresAt: computeExpiry(kind, uploadTime, uploadTimestamp, fileTTL, expireTimestamp),
       expired: false,
-      path: null,
+      path: resolveElementPath?.(el) ?? null,
       ...(transcript !== undefined ? { transcript } : {}),
       ...(kind === 'pic'
         ? {
@@ -540,6 +547,8 @@ export async function scanConvMedia(
               : '',
         isGroup: kind === 'group',
       },
+      0,
+      opts.elementPath,
     );
   }
   const collectMs = Date.now() - t0;
@@ -558,10 +567,13 @@ export async function scanConvMedia(
     const existing = uniqueByKey.get(key);
     if (!existing) {
       uniqueByKey.set(key, ref);
-    } else if (!existing.transcript && ref.transcript !== undefined) {
-      // 同一条语音被转发 / 重发过时，代表项未必是「已经转过文字」的那条。转写结果是
-      // **白拿**的，别因为先遇到没转写的那条就把它丢掉（写回仍按代表项的 msgId 走）。
-      existing.transcript = ref.transcript;
+    } else {
+      if (!existing.path && ref.path) existing.path = ref.path;
+      if (!existing.transcript && ref.transcript !== undefined) {
+        // 同一条语音被转发 / 重发过时，代表项未必是「已经转过文字」的那条。转写结果是
+        // **白拿**的，别因为先遇到没转写的那条就把它丢掉（写回仍按代表项的 msgId 走）。
+        existing.transcript = ref.transcript;
+      }
     }
     if (MONTH_KINDS.includes(ref.kind)) {
       months[ref.kind].add(monthOf(ref.sendTime));
@@ -584,72 +596,74 @@ export async function scanConvMedia(
 
   // Month-bucketed kinds: only the spanned months, Ori only (the source).
   const variants = new Map<string, NonNullable<MediaRef['localVariants']>>();
-  const dirTasks: Array<{
-    kind: MediaKind;
-    dir: string;
-    role: 'original' | 'thumbnail' | 'preview' | 'cover';
-  }> = [];
-  for (const kind of MONTH_KINDS) {
-    for (const month of months[kind]) {
-      dirTasks.push({ kind, dir: join(dirs[kind], month, 'Ori'), role: 'original' });
-      if (opts.includeVariants)
-        for (const [folder, role] of [
-          ['Thumb', 'thumbnail'],
-          ['ThumbLow', 'thumbnail'],
-          ['Preview', 'preview'],
-          ['Cover', 'cover'],
-        ] as const)
-          dirTasks.push({ kind, dir: join(dirs[kind], month, folder), role });
-    }
-  }
-  // Emoji: all months, both Ori and Thumb (display can be in either).
-  for (const month of await listSubdirs(dirs.emoji)) {
-    dirTasks.push({ kind: 'emoji', dir: join(dirs.emoji, month, 'Ori'), role: 'original' });
-    dirTasks.push({ kind: 'emoji', dir: join(dirs.emoji, month, 'Thumb'), role: 'thumbnail' });
-  }
-
-  await mapLimit(dirTasks, concurrency, async (task) => {
-    let entries: import('node:fs').Dirent[];
-    try {
-      entries = await readdir(task.dir, { withFileTypes: true });
-    } catch {
-      return;
-    }
-    indexedDirs += 1;
-    const map = index[task.kind];
-    for (const e of entries) {
-      if (!e.isFile()) continue;
-      indexedFiles += 1;
-      const stem = stemOf(e.name);
-      if (task.role === 'original' || task.kind === 'emoji')
-        if (!map.has(stem)) map.set(stem, join(task.dir, e.name));
-      if (opts.includeVariants) {
-        const key = `${task.kind}:${task.role === 'original' ? stem : stem.replace(/_\d+$/, '')}`;
-        const entries = variants.get(key) ?? [];
-        entries.push({ path: join(task.dir, e.name), role: task.role });
-        variants.set(key, entries);
+  if (!opts.elementPath) {
+    const dirTasks: Array<{
+      kind: MediaKind;
+      dir: string;
+      role: 'original' | 'thumbnail' | 'preview' | 'cover';
+    }> = [];
+    for (const kind of MONTH_KINDS) {
+      for (const month of months[kind]) {
+        dirTasks.push({ kind, dir: join(dirs[kind], month, 'Ori'), role: 'original' });
+        if (opts.includeVariants)
+          for (const [folder, role] of [
+            ['Thumb', 'thumbnail'],
+            ['ThumbLow', 'thumbnail'],
+            ['Preview', 'preview'],
+            ['Cover', 'cover'],
+          ] as const)
+            dirTasks.push({ kind, dir: join(dirs[kind], month, folder), role });
       }
     }
-  });
+    // Emoji: all months, both Ori and Thumb (display can be in either).
+    for (const month of await listSubdirs(dirs.emoji)) {
+      dirTasks.push({ kind: 'emoji', dir: join(dirs.emoji, month, 'Ori'), role: 'original' });
+      dirTasks.push({ kind: 'emoji', dir: join(dirs.emoji, month, 'Thumb'), role: 'thumbnail' });
+    }
 
-  // Files: recursive walk of File/Ori (no month buckets).
-  await walkFiles(
-    join(dirs.file, 'Ori'),
-    (full, name) => {
-      indexedFiles += 1;
-      const stem = stemOf(name);
-      if (!index.file.has(stem)) index.file.set(stem, full);
-      if (opts.includeVariants) {
-        const key = `file:${stem}`,
-          entries = variants.get(key) ?? [];
-        entries.push({ path: full, role: 'original' });
-        variants.set(key, entries);
+    await mapLimit(dirTasks, concurrency, async (task) => {
+      let entries: import('node:fs').Dirent[];
+      try {
+        entries = await readdir(task.dir, { withFileTypes: true });
+      } catch {
+        return;
       }
-    },
-    () => {
       indexedDirs += 1;
-    },
-  );
+      const map = index[task.kind];
+      for (const e of entries) {
+        if (!e.isFile()) continue;
+        indexedFiles += 1;
+        const stem = stemOf(e.name);
+        if (task.role === 'original' || task.kind === 'emoji')
+          if (!map.has(stem)) map.set(stem, join(task.dir, e.name));
+        if (opts.includeVariants) {
+          const key = `${task.kind}:${task.role === 'original' ? stem : stem.replace(/_\d+$/, '')}`;
+          const entries = variants.get(key) ?? [];
+          entries.push({ path: join(task.dir, e.name), role: task.role });
+          variants.set(key, entries);
+        }
+      }
+    });
+
+    // Files: recursive walk of File/Ori (no month buckets).
+    await walkFiles(
+      join(dirs.file, 'Ori'),
+      (full, name) => {
+        indexedFiles += 1;
+        const stem = stemOf(name);
+        if (!index.file.has(stem)) index.file.set(stem, full);
+        if (opts.includeVariants) {
+          const key = `file:${stem}`,
+            entries = variants.get(key) ?? [];
+          entries.push({ path: full, role: 'original' });
+          variants.set(key, entries);
+        }
+      },
+      () => {
+        indexedDirs += 1;
+      },
+    );
+  }
   const indexBuildMs = Date.now() - t1;
 
   // ---- 3. match (+ TTL classification of the misses) ----
@@ -674,7 +688,7 @@ export async function scanConvMedia(
       );
     const counts = byKind[ref.kind];
     counts.unique += 1;
-    const hit = index[ref.kind].get(ref.stem);
+    const hit = ref.path ?? index[ref.kind].get(ref.stem);
     if (hit) {
       counts.found += 1;
       ref.path = hit;

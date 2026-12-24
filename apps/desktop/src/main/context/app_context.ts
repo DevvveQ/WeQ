@@ -82,6 +82,7 @@ import {
   primaryAccountRuntime,
 } from './account_runtime';
 import { createContactsExportDeps } from './export_contacts';
+import { createPhoneBackupExportDeps } from '../phone_backup_export';
 import { createDbChangeNotification } from '../db_change_notification';
 import { overviewStatistics } from '../overview_statistics';
 import { withAccountInstance } from '../account_instance_scope';
@@ -2967,6 +2968,10 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             },
             // Cache-first avatar resolution for the 导出头像 option.
             guildDirect,
+            phoneBackup: createPhoneBackupExportDeps(() => ({
+              nt: platform.native.ntHelper,
+              cacheRoot: join(userConfig.cacheDir('phone-backup'), exportConfigId),
+            })),
             avatarCache: bootstrap.avatarCache,
             avatarLocal: (uin, variant) =>
               new AvatarResourceService(session, platform).resolveByUinFile('user', uin, variant),
@@ -4085,6 +4090,10 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           userConfig.cacheDir(join('export', exportConfigId)),
           {
             guildDirect,
+            phoneBackup: createPhoneBackupExportDeps(() => ({
+              nt: staticPlatform.native.ntHelper,
+              cacheRoot: join(userConfig.cacheDir('phone-backup'), exportConfigId),
+            })),
             contacts: createContactsExportDeps(profile, groupInfo),
             avatarLocal: (uin, variant) =>
               new AvatarResourceService(session, staticPlatform).resolveByUinFile(
