@@ -162,6 +162,8 @@ import {
   type ForwardReplyPrefix,
 } from '../lib/sequentialForwardReply';
 import { grayTipOf } from '../im-template/template/messageRow.shared';
+import { PhoneBackupConversationPane } from '../components/PhoneBackupConversationPane';
+import { PhoneBackupManager } from '../components/PhoneBackupManager';
 import { useMailNavigation } from '../hooks/useMailNavigation';
 import { useMobilePageSettled } from '../hooks/useMobilePageSettled';
 import { useMobileWebLayout } from '../hooks/useMobileWebViewport';
@@ -575,6 +577,7 @@ import {
   feedConversationRow,
   assistantConversationRow,
   generatedAggregateRow,
+  phoneBackupConversationRow,
 } from '../lib/conversationDirectoryRows';
 import { conversationBatchSelection } from '../../../shared/content_selection';
 import { displayUserName } from '../im-template/template/user';
@@ -1290,6 +1293,29 @@ function MainWorkspace(): ReactElement {
     () => client.account.listServiceAccounts.query(),
     regularDirectoryOptions,
   );
+  const phoneBackupOverview = trpc.phoneBackup.overview.useQuery(
+    sharedAccountBinding() ?? undefined,
+    { enabled: Boolean(pinSession.binding), refetchOnWindowFocus: false, staleTime: 5000 },
+  );
+  const phoneBackupRows = useMemo(() => {
+    const active = phoneBackupOverview.data?.active;
+    if (!active) return [];
+    const record = active.record;
+    const dt = new Date(record.backupTime);
+    const date = `${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+    const sourceTag = `${record.dirName.slice(0, 6)} · ${date}`;
+    return active.conversations.map((conv) =>
+      phoneBackupConversationRow({
+        backupId: record.id,
+        chatUin: conv.chatUin,
+        title: conv.title,
+        lastTime: conv.lastTime,
+        lastPreview: conv.lastPreview,
+        lastSenderName: conv.lastSenderName,
+        sourceTag,
+      }),
+    );
+  }, [phoneBackupOverview.data]);
   // 频道私聊聚合入口：与公众号一样只取「有没有 / 最新一条」，详情在展开面板里拉。
   const guildDirectSessions = useConditionalDirectory(
     getQueryKey(trpc.account.guildDirectListSessions, undefined, 'query'),
@@ -1486,6 +1512,13 @@ function MainWorkspace(): ReactElement {
     anchorId?: string;
     /** AI 助手打开时默认展示的 sessionId。 */
     sessionId?: string;
+  } | null>(null);
+  const [phoneBackupManagerOpen, setPhoneBackupManagerOpen] = useState(false);
+  const [phoneBackupChat, setPhoneBackupChat] = useState<{
+    backupId: string;
+    chatUin: string;
+    title: string;
+    sourceTag: string;
   } | null>(null);
 
   const liveTimelineKeys = useRef(new Map<string, string>());
@@ -1799,6 +1832,13 @@ function MainWorkspace(): ReactElement {
       setConversationView(view);
     },
   );
+  useEffect(() => {
+    if (conversationView !== 'phoneBackup' && phoneBackupChat) setPhoneBackupChat(null);
+  }, [conversationView, phoneBackupChat]);
+  useEffect(() => {
+    const activeId = phoneBackupOverview.data?.active?.record.id;
+    if (phoneBackupChat && activeId !== phoneBackupChat.backupId) setPhoneBackupChat(null);
+  }, [phoneBackupOverview.data, phoneBackupChat]);
   const closeConversationOutsideView = useStableCallback((view: ConversationView) => {
     if (
       view !== conversationView &&
@@ -4451,6 +4491,28 @@ function MainWorkspace(): ReactElement {
           return;
         }
         setMobileConversationList(false);
+        if (row?.directoryKind === 'phoneBackup') {
+          syncDraftsFromPending();
+          setSpecialChat(null);
+          setArkFeedState(null);
+          const rest = row.id.slice('phoneBackup:'.length);
+          const sep = rest.lastIndexOf(':');
+          const backupId = sep >= 0 ? rest.slice(0, sep) : '';
+          const chatUin = sep >= 0 ? rest.slice(sep + 1) : '';
+          const sourceTag = row.sourceTag ?? '';
+          if (backupId && chatUin) {
+            setPhoneBackupChat({
+              backupId,
+              chatUin,
+              title: conversationRowName(row),
+              sourceTag,
+            });
+            shell.switchView('messages', 'detail');
+            return;
+          }
+          return;
+        }
+        setPhoneBackupChat(null);
         if (conversationId.startsWith('guild:')) {
           syncDraftsFromPending();
           setSpecialChat('guild');
@@ -11237,6 +11299,7 @@ function MainWorkspace(): ReactElement {
           'service',
         ),
       ),
+      phoneBackup: phoneBackupRows,
       guild: guildConversationRows,
       hidden: [
         ...temporaryRows.filter((row) => row.hidden),
@@ -11285,6 +11348,7 @@ function MainWorkspace(): ReactElement {
     groupAssistantPins,
     officialAccounts.data,
     serviceAccounts.data,
+    phoneBackupRows,
     guildConversationRows,
     hiddenConversationsById,
     deletedConversationsById,
@@ -11521,13 +11585,15 @@ function MainWorkspace(): ReactElement {
             ? [officialAccounts]
             : conversationView === 'service'
               ? [serviceAccounts]
-              : conversationView === 'guild'
-                ? [guildDirectSessions]
-                : conversationView === 'hidden'
-                  ? [hiddenSessions]
-                  : conversationView === 'deleted'
-                    ? [deletedSessions]
-                    : [contacts, allGroups, hiddenSessions, deletedSessions];
+              : conversationView === 'phoneBackup'
+                ? [phoneBackupOverview]
+                : conversationView === 'guild'
+                  ? [guildDirectSessions]
+                  : conversationView === 'hidden'
+                    ? [hiddenSessions]
+                    : conversationView === 'deleted'
+                      ? [deletedSessions]
+                      : [contacts, allGroups, hiddenSessions, deletedSessions];
   const { error: currentViewError, waitingForRemote } =
     summarizeConversationDirectoryReads(currentViewQueries);
   const currentViewLoading =
@@ -13048,7 +13114,7 @@ function MainWorkspace(): ReactElement {
   useMobileBack(
     mobileLayout &&
       !mobileConversationList &&
-      ((shell.view === 'messages' && Boolean(specialChat || arkFeedState)) ||
+      ((shell.view === 'messages' && Boolean(specialChat || arkFeedState || phoneBackupChat)) ||
         shell.view === 'agentlab'),
     () => setMobileConversationList(true),
     8,
@@ -13057,6 +13123,25 @@ function MainWorkspace(): ReactElement {
   const backSpecialConversation = () => {
     if (!mobileLayout || !mobileBack()) setMobileConversationList(true);
   };
+  const openPhoneBackupRecord = useStableCallback(async (id: string) => {
+    if (!pinSession.binding) return;
+    try {
+      await client.phoneBackup.setActive.mutate({ id, ...pinSession.binding });
+      await utils.phoneBackup.overview.invalidate();
+      setPhoneBackupManagerOpen(false);
+      setPhoneBackupChat(null);
+      setMobileConversationList(false);
+      switchConversationView('phoneBackup');
+      setRegularReturnScope(messageScope);
+      shell.switchView('messages', 'detail');
+    } catch (error) {
+      pushToast({
+        tone: 'error',
+        title: '打开手机备份失败',
+        detail: error instanceof Error ? error.message : String(error),
+      });
+    }
+  });
 
   const locateCalendarMessage: CalendarNavigate = (target, anchor, record) => {
     flushAllDirtyDrafts();
@@ -13328,6 +13413,7 @@ function MainWorkspace(): ReactElement {
               (shell.mainOpen ||
                 shell.view === 'mail' ||
                 (shell.view === 'messages' && Boolean(arkFeedState)) ||
+                (shell.view === 'messages' && Boolean(phoneBackupChat)) ||
                 (shell.view === 'messages' && Boolean(specialChat)) ||
                 (shell.view === 'agentlab' && Boolean(virtualOpen || cloneSearchTarget)))
             }
@@ -13786,6 +13872,19 @@ function MainWorkspace(): ReactElement {
                           searchTarget={guildSearchTarget}
                           onActiveSessionChange={setActiveGuildNodeId}
                           onClose={backSpecialConversation}
+                        />
+                      ) : shell.view === 'messages' && phoneBackupChat ? (
+                        <PhoneBackupConversationPane
+                          key={`${phoneBackupChat.backupId}:${phoneBackupChat.chatUin}`}
+                          backupId={phoneBackupChat.backupId}
+                          chatUin={phoneBackupChat.chatUin}
+                          title={phoneBackupChat.title}
+                          sourceTag={phoneBackupChat.sourceTag}
+                          user={user}
+                          onBack={() => {
+                            if (mobileLayout) backSpecialConversation();
+                            else setPhoneBackupChat(null);
+                          }}
                         />
                       ) : shell.view === 'messages' && arkFeedState?.kind === 'aiAssistant' ? (
                         <AiAssistantConversationPane
@@ -15339,6 +15438,7 @@ function MainWorkspace(): ReactElement {
                               },
                               onCreate: handleCreateClone,
                               onCreateGroup: handleCreateCloneGroup,
+                              onOpenPhoneBackup: () => setPhoneBackupManagerOpen(true),
                             })}
                           >
                             <FriendDirectoryControls>
@@ -15555,6 +15655,11 @@ function MainWorkspace(): ReactElement {
               >
                 <CalendarPreviewContextProvider.Provider value={calendarPreviewContext}>
                   {workspace}
+                  <PhoneBackupManager
+                    open={phoneBackupManagerOpen}
+                    onClose={() => setPhoneBackupManagerOpen(false)}
+                    onOpenRecord={openPhoneBackupRecord}
+                  />
                 </CalendarPreviewContextProvider.Provider>
               </GroupNoticeCardNavigationContext.Provider>
             </GroupHistoryNavigationContext.Provider>

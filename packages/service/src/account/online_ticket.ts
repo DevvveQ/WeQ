@@ -115,3 +115,33 @@ export async function requestDecryptKeyFromInstance(
     throw error;
   }
 }
+
+/**
+ * 用显式提供的 `dbSalt`（128 位十六进制 key_meta）向在线 QQ 请求数据库密钥。
+ *
+ * 与 {@link requestDecryptKeyFromInstance} 的区别：不读文件头 —— 手机 msgbackup
+ * 备份库的 `key_meta` 位于包装头 `0x2b..0xaa`（而非 `nt_msg.db` 的 `0x2f..0xaf`），
+ * 调用方已经从包装头解析出来。服务端按当前 SSO 会话账号校验备份归属，账号不匹配
+ * 时返回 OIDB 1006；这里把它转换成可直接展示给用户的完整错误。
+ */
+export async function requestDecryptKeyForSalt(
+  nt: OnlineTicketOidbNt,
+  pid: number,
+  dbSalt: string,
+): Promise<string> {
+  const salt = dbSalt.trim().toLowerCase();
+  if (!/^[0-9a-f]{128}$/.test(salt)) {
+    throw new Error('数据库备份的 key_meta 无效：需要 128 位十六进制字符串');
+  }
+  try {
+    return await RequestDecryptKey.invoke(nt, pid, salt);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (/OIDB error 1006\b/.test(message)) {
+      throw new Error(
+        '该备份不属于当前登录的 QQ 账号（OIDB 1006：数据库不匹配），请登录备份所属账号后再添加。',
+      );
+    }
+    throw error;
+  }
+}

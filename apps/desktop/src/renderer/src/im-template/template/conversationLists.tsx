@@ -34,6 +34,7 @@ import {
   RefreshCw,
   Plus,
   Sparkles,
+  Smartphone,
   BarChart3,
   CloudDownload,
   Download,
@@ -179,6 +180,7 @@ import { GROUP_NOTIFICATION_SECTIONS, groupNotificationMode } from '../../lib/gr
 import { displayGroupName, displayUserName } from './user';
 import { intimateRelationOf } from '../../lib/profileRelations';
 import '../../styles/contact-relations.css';
+import '../../styles/phone-backup.css';
 
 const VIEW_ICONS = {
   regular: FEATURE_ICONS.messages,
@@ -186,6 +188,7 @@ const VIEW_ICONS = {
   groupAssistant: Users,
   official: Newspaper,
   service: Mail,
+  phoneBackup: Smartphone,
   guild: FEATURE_ICONS.guildDirect,
   hidden: EyeOff,
   deleted: Trash2,
@@ -830,6 +833,18 @@ export function ConversationList({
                     </button>
                   </>
                 )}
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setCreateOpen(false);
+                    directory?.onOpenPhoneBackup?.();
+                  }}
+                  disabled={!directory?.onOpenPhoneBackup}
+                >
+                  <Smartphone size={16} />
+                  手机备份目录
+                </button>
               </div>
             ) : null}
           </div>
@@ -890,7 +905,15 @@ export function ConversationList({
       )}
       {loading && !orderedRows.length ? <ListSkeleton rows={9} /> : null}
       {!loading && !orderedRows.length ? (
-        <EmptyState title="暂无会话" body="" icon={<MessageSquare />} />
+        <EmptyState
+          title="暂无会话"
+          body={
+            view === 'phoneBackup'
+              ? '在「添加会话 → 手机备份目录」里添加手机备份后，从历史记录点「打开查看」'
+              : ''
+          }
+          icon={view === 'phoneBackup' ? <Smartphone /> : <MessageSquare />}
+        />
       ) : null}
       <div className="weq-conversation-viewport" ref={viewportRef} {...clickTargetProps}>
         <WindowedList
@@ -1134,6 +1157,15 @@ export function ConversationList({
                       {isBotConversation(conversation) ? (
                         <small className={cn('bot-badge')} aria-label="机器人" title="机器人">
                           <Bot size={12} strokeWidth={2.4} />
+                        </small>
+                      ) : null}
+                      {conversation.sourceTag ? (
+                        <small
+                          className={cn('weq-phone-backup-tag')}
+                          title={`来自手机备份：${conversation.sourceTag}`}
+                          aria-label={`来自手机备份：${conversation.sourceTag}`}
+                        >
+                          {conversation.sourceTag}
                         </small>
                       ) : null}
                     </>

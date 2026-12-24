@@ -107,6 +107,8 @@ export const ConversationDirectoryContext = createContext<{
   onPreviewWindow?: (rows: readonly Conversation[]) => void;
   onConversationIntent?: (row: Conversation) => void;
   onCalendar?: (query: string) => void;
+  /** 打开「手机备份」管理页面（添加历史 / 选择目录 / 自动检查）。 */
+  onOpenPhoneBackup?: () => void;
 } | null>(null);
 
 export const ContactDirectoryContext = createContext<{

@@ -188,6 +188,7 @@ type ConversationBase = {
     | 'qq'
     | 'official'
     | 'service'
+    | 'phoneBackup'
     | 'guild'
     | 'persona'
     | 'cloneGroup'
@@ -195,6 +196,8 @@ type ConversationBase = {
     /** QQ AI 助手「小Q」（chatType 45），只读。 */
     | 'aiAssistant';
   directoryRead?: { key: string; position: string };
+  /** 手机备份会话行的来源标记（备份日期 / 目录短名）。 */
+  sourceTag?: string;
   deleted?: boolean;
   updatedAt: string;
   /** 仅用于会话列表排序：已落库草稿等活动的毫秒时间，不改写消息时间。 */

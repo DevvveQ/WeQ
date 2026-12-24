@@ -15,6 +15,7 @@ export const CONVERSATION_VIEWS = [
   'groupAssistant',
   'official',
   'service',
+  'phoneBackup',
   'guild',
   'hidden',
   'deleted',
@@ -28,6 +29,7 @@ export const CONVERSATION_VIEW_LABELS: Record<ConversationView, string> = {
   groupAssistant: CONVERSATION_VIEW_FEATURES.groupAssistant.label,
   official: CONVERSATION_VIEW_FEATURES.official.label,
   service: CONVERSATION_VIEW_FEATURES.service.label,
+  phoneBackup: '手机备份',
   guild: '频道私聊',
   hidden: CONVERSATION_VIEW_FEATURES.hidden.label,
   deleted: CONVERSATION_VIEW_FEATURES.deleted.label,
@@ -62,6 +64,7 @@ export interface ConversationViewDirectory {
   groupAssistant: readonly Conversation[];
   official: readonly Conversation[];
   service: readonly Conversation[];
+  phoneBackup?: readonly Conversation[];
   guild: readonly Conversation[];
   hidden: readonly Conversation[];
   deleted: readonly Conversation[];
@@ -74,7 +77,7 @@ export interface AllConversationOptions {
 }
 export interface ActiveDirectoryConversation {
   id: string;
-  category?: 'official' | 'service' | 'guild' | 'clone' | 'assistant';
+  category?: 'official' | 'service' | 'phoneBackup' | 'guild' | 'clone' | 'assistant';
 }
 
 export function conversationViewForTarget(
@@ -89,11 +92,12 @@ export function conversationViewForTarget(
         'groupAssistant',
         'official',
         'service',
+        'phoneBackup',
         'guild',
         'clone',
         'assistant',
       ] as const
-    ).find((kind) => directory?.[kind].some((row) => row.id === id)) ?? 'regular'
+    ).find((kind) => (directory?.[kind] ?? []).some((row) => row.id === id)) ?? 'regular'
   );
 }
 
@@ -115,7 +119,10 @@ export function activeConversationBelongsToView(
 ): boolean {
   if (view === 'all') return !excludedAllConversationIds(directory, options).has(id);
   // 新打开的专类会话可能先显示，列表尚未刷新到对应行。
-  return category === view || directory[view].some((row) => row.id === id && row.type !== 'merged');
+  return (
+    category === view ||
+    (directory[view] ?? []).some((row) => row.id === id && row.type !== 'merged')
+  );
 }
 
 export function conversationViewForSearchTarget(
@@ -165,7 +172,7 @@ export function conversationViewRows(
           ...(options.includeHidden ? directory.hidden : []),
           ...(options.includeDeleted ? directory.deleted : []),
         ]
-      : directory[view];
+      : (directory[view] ?? []);
   const excluded = view === 'all' ? excludedAllConversationIds(directory, options) : null;
   const matches = query.trim() ? createConversationListMatcher(query) : undefined;
   const unique = new Map<string, Conversation>();
@@ -184,6 +191,7 @@ export function conversationViewActions(
 ): readonly ConversationBatchAction[] {
   if (view === 'regular' || view === 'groupAssistant') return QQ_ACTIONS;
   if (view === 'hidden' || view === 'deleted') return ['export', 'roaming', 'roster'];
+  if (view === 'phoneBackup') return [];
   if (view === 'clone' || view === 'assistant') return ['export', 'read', 'delete'];
   if (view === 'all') return [...QQ_ACTIONS, 'delete'];
   return ['export', 'read'];
@@ -202,6 +210,7 @@ export function conversationSupportsAction(
   if (action === 'read' && row.directoryRead) return !row.hidden && !row.deleted;
   if (generated) return false;
   const special =
+    row.directoryKind === 'phoneBackup' ||
     row.directoryKind === 'official' ||
     row.directoryKind === 'service' ||
     row.directoryKind === 'guild' ||

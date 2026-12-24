@@ -252,6 +252,7 @@ export {
   fetchClientKey,
   fetchDownloadRkeys,
   requestDecryptKeyFromInstance,
+  requestDecryptKeyForSalt,
 } from './account/online_ticket';
 export type { OnlineTicketNt } from './account/online_ticket';
 export {

@@ -161,6 +161,7 @@ function Fixture({
       onCreate: () => {},
       onCreateGroup: () => {},
       onCreateAssistant: createAssistant,
+      onOpenPhoneBackup: () => {},
       onPin: pin,
       onExportBatch: exportBatch,
       onDelete: remove,
@@ -332,7 +333,7 @@ it('移动端直接从视图菜单进入分类不新增返回常规层级', () =
 it('菜单直接切换保留视图菜单，助手视图的加号直接新建会话', () => {
   act(() => root.render(h(Fixture)));
   click('[aria-label="会话视图"]');
-  expect(host.querySelectorAll('[role="menuitemradio"]')).toHaveLength(10);
+  expect(host.querySelectorAll('[role="menuitemradio"]')).toHaveLength(11);
   const target = [...host.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')].find(
     (node) => node.textContent === 'WeQ 助手会话',
   )!;
@@ -357,6 +358,7 @@ it('未配置 API 时仅停用 AI 会话创建，配置后恢复', () => {
   expect(items.filter((item) => !item.disabled).map((item) => item.textContent)).toEqual([
     'QQ 号搜索',
     '群号搜索',
+    '手机备份目录',
   ]);
   act(() =>
     root.render(

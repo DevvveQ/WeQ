@@ -818,6 +818,22 @@ export interface TuringSignatureOutput {
   timestamp: number;
 }
 
+/** `ntHelper.decryptMsgBackupDatabase` 的返回。 */
+export interface MsgBackupDecryptResult {
+  pageCount: number;
+  pageSize: number;
+  plaintextBytes: number;
+  quickCheck: string;
+  keyMeta: string;
+}
+
+/** `ntHelper.decryptMsgBackupTempDatabase` 的返回。 */
+export interface MsgBackupTempDecryptResult {
+  msgRows: number;
+  resRows: number;
+  quickCheck: string;
+}
+
 export interface NtHelperBinding {
   getNetworkCost?(): Promise<{
     known: boolean;
@@ -887,6 +903,25 @@ export interface NtHelperBinding {
    */
   probeDbLock(dbPath: string): DbLockProbeResult;
   decryptLoginDb(loginDbPath: string, algo: DatabaseAlgorithms): LoginAccount[];
+  /**
+   * 手机 msgbackup 正式库解密：1024 包装头 + 8192 字节 XXTEA 页 → 标准 SQLite。
+   * 输出落盘前由 native 校验 SQLite 头并执行 `PRAGMA quick_check`，失败不留产物。
+   * **可选**：旧产物没有此导出，调用方需先探测。
+   */
+  decryptMsgBackupDatabase?(
+    inputPath: string,
+    outputPath: string,
+    key: string,
+  ): Promise<MsgBackupDecryptResult>;
+  /**
+   * 手机 msgbackup 临时库（TEA-16 反馈模式字段）解密到新的 SQLite 明文副本。
+   * **可选**：旧产物没有此导出。
+   */
+  decryptMsgBackupTempDatabase?(
+    inputPath: string,
+    outputPath: string,
+    key: string,
+  ): Promise<MsgBackupTempDecryptResult>;
   /**
    * 某账号是否在线 —— 只认「该账号的 `nt_msg.db` 正被 QQ 持有」
    * （Windows：Restart Manager 打开句柄；macOS：libproc 打开文件枚举；

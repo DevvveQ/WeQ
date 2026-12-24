@@ -37,6 +37,7 @@ import { sharedSettingsRouter } from './routers/shared_settings';
 import { performanceMonitorRouter } from './routers/performance_monitor';
 import { qrScanRouter } from './routers/qr_scan';
 import { debugPacketRouter } from './routers/debug_packet';
+import { phoneBackupRouter } from './routers/phone_backup';
 
 const utilityRoutes = {
   settings: sharedSettingsRouter,
@@ -71,6 +72,7 @@ const utilityRoutes = {
   qrScan: qrScanRouter,
   /** 开发版协议发包调试（打包版与生产 Web 默认禁用）。 */
   debugPacket: debugPacketRouter,
+  phoneBackup: phoneBackupRouter,
 };
 
 // 引用两组大型路由的类型，避免在总路由声明中展开全部业务契约。

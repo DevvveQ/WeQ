@@ -196,3 +196,43 @@ export function generatedAggregateRow(
         : null,
   };
 }
+
+export function phoneBackupConversationRow(item: {
+  backupId: string;
+  chatUin: string;
+  title: string;
+  lastTime: number;
+  lastPreview: string;
+  lastSenderName: string;
+  sourceTag: string;
+}): Conversation {
+  const updatedAt = new Date((item.lastTime > 0 ? item.lastTime : 0) * 1000).toISOString();
+  const preview = item.lastPreview || '';
+  const body = item.lastSenderName ? `${item.lastSenderName}：${preview}` : preview || '[消息]';
+  return {
+    id: `phoneBackup:${item.backupId}:${item.chatUin}`,
+    directoryKind: 'phoneBackup',
+    sourceTag: item.sourceTag,
+    type: 'direct',
+    chatType: 2,
+    otherUser: {
+      id: item.chatUin,
+      identityLabel: '群号',
+      identityValue: item.chatUin,
+      username: item.chatUin,
+      displayName: item.title,
+      avatarUrl: avatarFromGroupCode(item.chatUin) ?? null,
+    },
+    group: null,
+    members: [],
+    updatedAt,
+    preference: { pinned: false, muted: false, blocked: false },
+    unreadCount: 0,
+    lastMessage: {
+      id: `phoneBackup:${item.backupId}:${item.chatUin}:last`,
+      senderId: null,
+      body,
+      createdAt: updatedAt,
+    },
+  };
+}
