@@ -606,6 +606,25 @@ it('已入库文件消息即使带有 localPath，仍按消息定位打开而不
   expect(state.open).not.toHaveBeenCalled();
   expect(state.openMessageFile).toHaveBeenCalledOnce();
 });
+it('主进程标记信任的本地路径可按消息打开本机文件', async () => {
+  state.open.mockResolvedValueOnce({ ok: true });
+  const view = await mount(
+    h(QqFile, {
+      data: {
+        fileName: 'report.txt',
+        fileToken: 'token',
+        localPath: '/backup/report.txt',
+        localPathTrusted: true,
+      },
+      sendTimeMs: 1,
+      msgId: '41',
+      conv: '123',
+    }),
+  );
+  await act(async () => view.host.querySelector<HTMLButtonElement>('.qq-media-file-open')!.click());
+  expect(state.open).toHaveBeenCalledWith({ path: '/backup/report.txt' });
+  expect(state.openMessageFile).not.toHaveBeenCalled();
+});
 it.each([false, true])(
   '发送中的网页文件直接下载本地 Blob，不依赖已入库 msgId（remote=%s）',
   async (remote) => {

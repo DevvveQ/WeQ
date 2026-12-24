@@ -825,6 +825,7 @@ async function applyBackupMediaFallback(
       } else if (kind === 'file') {
         if (source) {
           patch.localPath = source;
+          patch.localPathTrusted = true;
           patch.filePath = source;
           if (BACKUP_IMAGE_EXT_RE.test(source)) patch.fileThumbLocalPath = source;
         } else if (thumb) {
