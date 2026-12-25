@@ -267,7 +267,7 @@ function layer(): HTMLElement {
 }
 
 describe('群成员资料卡浮层', () => {
-  it.each([true, false])('本人和他人名片共用聊天记录开关及顺序（本人 %s）', async (self) => {
+  it.each([true, false])('本人和他人名片共用历史记录开关及顺序（本人 %s）', async (self) => {
     preferences.visible = { senderNameHistory: true, clientHistory: true };
     preferences.order = ['clientHistory', 'senderNameHistory'];
     await mountCard(vi.fn(), undefined, MEMBER, self ? undefined : '70001', {
