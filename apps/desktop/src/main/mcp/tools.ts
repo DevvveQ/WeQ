@@ -137,6 +137,7 @@ import {
 import type {
   AntiRecallStatus,
   DressMallItem,
+  GapFetchedMessage,
   OcrResultCache,
   RenderElement,
   SendDress,
@@ -161,6 +162,7 @@ import {
   normalizeMallItems,
   ocrCacheFor,
   ocrCacheKey,
+  OperationError,
   resolveGroupSenderPage,
   logErrorContext,
 } from '@weq/service';
@@ -510,6 +512,15 @@ function safeBigint(text: string): bigint | null {
   }
 }
 
+/** 校验并解析必须为十进制整数字符串的消息 ID / 序号参数，失败记为预期内参数错误。 */
+function parseNumericIdArg(label: string, text: string): bigint {
+  const trimmed = text.trim();
+  if (!/^-?\d+$/.test(trimmed)) {
+    throw new OperationError(`${label} 无效：${text}（应为数字字符串）`, 'expected');
+  }
+  return BigInt(trimmed);
+}
+
 function messageBefore(text: string): bigint | HistoryCursor | undefined {
   const value = text.trim();
   if (!value) return;
@@ -520,7 +531,7 @@ function messageBefore(text: string): bigint | HistoryCursor | undefined {
     if ([msgSeq, sendTime, msgId].every((part) => BigInt.asIntN(64, part) === part))
       return { msgSeq, sendTime, msgId };
   }
-  throw new Error('消息翻页游标无效，请使用上一页返回的 nextBefore');
+  throw new OperationError('消息翻页游标无效，请使用上一页返回的 nextBefore', 'expected');
 }
 
 const nextMessageBefore = (row: HistoryCursor | undefined): string =>
@@ -552,7 +563,7 @@ function parseSearchCursor(text: string): { sendTime: bigint; msgId: bigint } | 
       return { sendTime, msgId };
     }
   }
-  throw new Error('搜索翻页游标无效，请使用上一页返回的 nextBefore');
+  throw new OperationError('搜索翻页游标无效，请使用上一页返回的 nextBefore', 'expected');
 }
 
 const nextSearchCursor = (hit: { sendTime: bigint; msgId: bigint } | undefined): string =>
@@ -1002,8 +1013,7 @@ async function resolveRedBagTarget(
   svc: AccountServices,
   input: { msgId: string; kind: 'c2c' | 'group'; conv: string },
 ): Promise<{ orderId: string; packetId: string; token: string; peerUin: string }> {
-  const id = safeBigint(input.msgId);
-  if (id === null) throw new Error(`msgId 无效：${input.msgId}（应为数字字符串）`);
+  const id = parseNumericIdArg('msgId', input.msgId);
 
   const raw = await svc.msgs.getRawElements(id);
   if (!raw) throw new Error('找不到这条消息（可能已被清理）。');
@@ -2307,9 +2317,7 @@ export const AI_TOOLS: AiTool[] = [
       const selfUin = currentMessageSelfUin();
       if (aroundMsgId?.trim()) {
         if (before.trim()) throw new Error('aroundMsgId 与 before 不能同时传入');
-        const targetId = safeBigint(aroundMsgId);
-        if (targetId === null)
-          throw new Error(`aroundMsgId 无效：${aroundMsgId}（应为数字字符串）`);
+        const targetId = parseNumericIdArg('aroundMsgId', aroundMsgId);
         const around = await svc.msgs.getMessagesAround(
           kind,
           resolvedConv,
@@ -4605,7 +4613,10 @@ export const AI_TOOLS: AiTool[] = [
         const time = Number(match?.[1]);
         const rowId = match ? BigInt(match[2]!) : 0n;
         if (!match || time < startSec || time >= endSec || BigInt.asIntN(64, rowId) !== rowId)
-          throw new Error('日期翻页游标无效，请使用同一日期上一页的 nextBefore');
+          throw new OperationError(
+            '日期翻页游标无效，请使用同一日期上一页的 nextBefore',
+            'expected',
+          );
         cursor = { time, rowId: String(rowId) };
       }
       const { messages: page, nextBefore } = await svc.msgs.getLocalMessageRangePage(
@@ -4970,8 +4981,7 @@ export const AI_TOOLS: AiTool[] = [
     }),
     run: async ({ kind, conv, msgId, maxDepth, limit }) => {
       const { account: svc, check } = accountReadScope();
-      const id = safeBigint(msgId);
-      if (id === null) throw new Error(`msgId 无效：${msgId}（应为数字字符串）`);
+      const id = parseNumericIdArg('msgId', msgId);
       const resolvedConv = conv ? await resolveConv(svc, kind, conv) : undefined;
       check();
       const carrier = resolvedConv
@@ -5103,7 +5113,7 @@ export const AI_TOOLS: AiTool[] = [
         ),
     }),
     run: async ({ kind, conv, msgId, msgSeq, includePayload, includeMedia, includeDecoration }) => {
-      if (!msgId && !msgSeq) throw new Error('请提供 msgId 或 msgSeq。');
+      if (!msgId && !msgSeq) throw new OperationError('请提供 msgId 或 msgSeq。', 'expected');
       const svc = services();
       const resolvedConv = await resolveConv(svc, kind, conv);
       const selfUin = currentMessageSelfUin();
@@ -5123,10 +5133,29 @@ export const AI_TOOLS: AiTool[] = [
           isSelfSet: unknown;
         }>;
       };
+      const cachedRowToDetailRow = (cached: GapFetchedMessage): DetailRow | null => {
+        const parsedId = safeBigint(cached.msgId);
+        const parsedSeq = safeBigint(cached.msgSeq);
+        if (
+          parsedId === null ||
+          parsedSeq === null ||
+          !/^-?\d+$/.test(cached.msgId.trim()) ||
+          !/^-?\d+$/.test(cached.msgSeq.trim())
+        ) {
+          return null;
+        }
+        return {
+          ...cached,
+          msgId: parsedId,
+          msgSeq: parsedSeq,
+          senderUin: safeBigint(cached.senderUin || '0') ?? 0n,
+          sendTime: safeBigint(cached.sendTime || '0') ?? 0n,
+          deletedKind: undefined,
+        };
+      };
       let row: DetailRow | null = null;
       if (msgId) {
-        const id = safeBigint(msgId);
-        if (id === null) throw new Error(`msgId 无效：${msgId}（应为数字字符串）`);
+        const id = parseNumericIdArg('msgId', msgId);
         const local =
           kind === 'group'
             ? await svc.msgs.getGroupMessageById(resolvedConv, id)
@@ -5149,14 +5178,7 @@ export const AI_TOOLS: AiTool[] = [
               ? roamingFallback
               : null;
         row = cachedHit
-          ? {
-              ...cachedHit,
-              msgId: BigInt(cachedHit.msgId),
-              msgSeq: BigInt(cachedHit.msgSeq),
-              senderUin: BigInt(cachedHit.senderUin || '0'),
-              sendTime: BigInt(cachedHit.sendTime),
-              deletedKind: undefined,
-            }
+          ? cachedRowToDetailRow(cachedHit)
           : localConv === resolvedConv
             ? local
             : null;
@@ -5170,19 +5192,30 @@ export const AI_TOOLS: AiTool[] = [
           };
         }
       } else {
-        const seq = safeBigint(msgSeq!);
-        if (seq === null) throw new Error(`msgSeq 无效：${msgSeq}（应为数字字符串）`);
-        const matches =
+        const seq = parseNumericIdArg('msgSeq', msgSeq!);
+        const localMatches =
           kind === 'group'
             ? await svc.msgs.getGroupMessagesBySeq(resolvedConv, seq)
             : await svc.msgs.getC2cMessagesBySeq(resolvedConv, seq);
+        const seqNum = Number(seq);
+        const matches: DetailRow[] =
+          localMatches.length > 0
+            ? localMatches
+            : Number.isSafeInteger(seqNum) &&
+                seqNum >= 0 &&
+                typeof svc.gapHistory?.cached === 'function'
+              ? (await svc.gapHistory.cached(kind, resolvedConv, seqNum, seqNum))
+                  .filter((item) => item.kind === kind && item.conv === resolvedConv)
+                  .map(cachedRowToDetailRow)
+                  .filter((item): item is DetailRow => item !== null)
+              : [];
         if (matches.length === 0) {
           return {
             found: false,
             kind,
             conv: resolvedConv,
             msgSeq,
-            hint: '本地消息表里没有该序号的消息（确认 conv / msgSeq 是否正确，或消息尚未同步）。',
+            hint: '本地消息表与漫游缓存里都没有该序号的消息（确认 conv / msgSeq 是否正确，或消息尚未同步/未拉取漫游）。',
           };
         }
         if (matches.length > 1) {
@@ -5467,8 +5500,7 @@ export const AI_TOOLS: AiTool[] = [
       const ctx = toolContext();
       const { account, check } = accountReadScope();
       const { signal } = toolExecutionOptions();
-      const id = safeBigint(msgId);
-      if (id === null) throw new Error(`msgId 无效：${msgId}（应为数字字符串）`);
+      const id = parseNumericIdArg('msgId', msgId);
       const resolvedConv = await resolveConv(account, kind, conv);
       check();
       const row = await readMcpMessage(account, { kind, conv: resolvedConv, msgId });
@@ -5738,8 +5770,7 @@ export const AI_TOOLS: AiTool[] = [
             '要么给 path（本机图片文件），要么给 kind + conv + msgId 定位聊天里的图片。',
           );
         }
-        const id = safeBigint(msgId);
-        if (id === null) throw new Error(`msgId 无效：${msgId}（应为数字字符串）`);
+        const id = parseNumericIdArg('msgId', msgId);
         const resolvedConv = await resolveConv(svc, kind, conv);
         const row =
           kind === 'group'
@@ -7155,12 +7186,20 @@ export const AI_TOOLS: AiTool[] = [
         count: result.messages.length,
         ...(result.nextStartSeq !== null ? { nextStartSeq: result.nextStartSeq } : {}),
         messages: await Promise.all(
-          result.messages.map(async (m) => ({
-            time: fmtTime(BigInt(m.sendTime)),
-            msgSeq: m.msgSeq,
-            sender: m.senderUin,
-            text: await flattenElementsWithOcr(m.elements, ocrCache),
-          })),
+          result.messages.map(async (m) => {
+            const msgId = m.msgId?.trim() ?? '';
+            const clientSeq = m.clientSeq?.trim() ?? '';
+            return {
+              time: fmtTime(BigInt(m.sendTime)),
+              msgSeq: m.msgSeq,
+              ...(msgId && /^-?\d+$/.test(msgId) ? { msgId } : {}),
+              ...(m.sendTime ? { sendTime: m.sendTime } : {}),
+              ...(m.senderUid ? { senderUid: m.senderUid } : {}),
+              ...(clientSeq && /^[1-9]\d*$/.test(clientSeq) ? { clientSeq } : {}),
+              sender: m.senderUin,
+              text: await flattenElementsWithOcr(m.elements, ocrCache),
+            };
+          }),
         ),
         ...(!result.nextStartSeq && result.fetched === 0
           ? { hint: '这段 seq 服务端没有返回消息（可能超出漫游覆盖范围）。' }
@@ -7725,8 +7764,7 @@ export const AI_TOOLS: AiTool[] = [
       };
 
       if (msgId) {
-        const id = safeBigint(msgId);
-        if (id === null) throw new Error(`msgId 无效：${msgId}（应为数字字符串）`);
+        const id = parseNumericIdArg('msgId', msgId);
         const local =
           kind === 'group'
             ? await svc.msgs.getGroupMessageById(resolvedConv, id)

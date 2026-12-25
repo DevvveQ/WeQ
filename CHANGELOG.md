@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **MCP 漫游回查与参数报错收敛**：`fetch_history_window` 返回附带 `msgId`、`sendTime`、`senderUid`（及私聊 `clientSeq`）以便衔接回查；`get_message_details` 按 `msgSeq` 查询在本地主表未命中时回退漫游缓存；消息 ID、序号及翻页游标校验失败改为 `OperationError('expected')`，不再在控制台刷出堆栈级错误。
 - **联系人列表与群内好友来源容错**：`BuddyDb.listBuddies` 改用动态表/列探测并兼容 `WITHOUT ROWID` 与短预算超时续读，避免缺列或库争抢导致好友分组全 0；前端显式呈现加载失败与重试入口，在线时回退使用好友名册；修复「在本群添加的好友」11–15 位长群号校验拦截与重试期间文案卡死在「读取失败」。
 - **贴表情防闪烁**：新贴 pending 补传 `emojiType` 避免 Unicode 先闪默认图标；将 `reactionBusy` 收窄到目标消息与单枚表情，不再闪切全屏按钮；消除确认瞬态旧快照回弹、撤回短暂空表卸载重挂及 `ReactionLikersPanel` 切换残影重叠。
 - **年度报告跨年急修**：统一「历史以来」与自然年两套时间口径，清理服务端 `manifest` / `availability`、桌面各页与导出 HTML/文件名中硬编码的「这一年 / 全年」；退场切页冻结渲染态、里程表数字改等高 flex 格、复读页消除 460 ms 首帧闪终值，并统一减少动态效果下的首帧终态。

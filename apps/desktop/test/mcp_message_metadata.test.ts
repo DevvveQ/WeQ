@@ -121,6 +121,7 @@ const extraMocks = vi.hoisted(() => ({
     nextStartSeq: null,
     messages: [] as Array<Record<string, unknown>>,
   })),
+  gapCached: vi.fn(async () => [] as Array<Record<string, unknown>>),
   profilesByUids: vi.fn(async (_uids: string[]) => [
     { uid: 'u_peer', uin: 123456n, nick: 'Peer', remark: '同学甲', qid: '' },
   ]),
@@ -176,7 +177,11 @@ vi.mock('../src/main/context/app_context', async () => {
     bootstrap: { userConfig: { getSettings: () => ({ autoAttachQq: true }) } },
     services: {
       accountConfig: { getRecord: () => ({ configId: 'fixture', qqOnline: true, qqPid: 1234 }) },
-      gapHistory: { findByMsgId: cacheRead, fetch: extraMocks.gapFetch },
+      gapHistory: {
+        findByMsgId: cacheRead,
+        cached: extraMocks.gapCached,
+        fetch: extraMocks.gapFetch,
+      },
       profile: {
         getSelfProfile: profileRead,
         getCachedSelfProfile: profileCache.read,
@@ -542,10 +547,93 @@ it('get_message_details supports msgSeq lookup and c2c uin resolution', async ()
     msgSeq: '120',
   });
 
-  // Neither msgId nor msgSeq throws readable error
-  await expect(parse({ kind: 'group', conv: '123', includeMedia: false })).rejects.toThrow(
-    '请提供 msgId 或 msgSeq',
-  );
+  // Neither msgId nor msgSeq throws readable expected OperationError
+  await expect(parse({ kind: 'group', conv: '123', includeMedia: false })).rejects.toMatchObject({
+    name: 'OperationError',
+    diagnostic: 'expected',
+    message: expect.stringContaining('请提供 msgId 或 msgSeq'),
+  });
+
+  // Invalid numeric msgId / msgSeq (including seq-* placeholders and blank strings) downgrade to expected OperationError
+  for (const invalid of [
+    { kind: 'group', conv: '123', msgId: 'seq-224647', includeMedia: false },
+    { kind: 'group', conv: '123', msgId: '   ', includeMedia: false },
+    { kind: 'group', conv: '123', msgSeq: 'seq-17694', includeMedia: false },
+  ]) {
+    await expect(parse(invalid)).rejects.toMatchObject({
+      name: 'OperationError',
+      diagnostic: 'expected',
+      message: expect.stringContaining('应为数字字符串'),
+    });
+  }
+
+  // Fallback to roaming cache when local seq lookup misses (single match, ambiguous, and cross-conv filtering)
+  detailRows.groupBySeq.mockResolvedValueOnce([]);
+  extraMocks.gapCached.mockResolvedValueOnce([
+    {
+      kind: 'group',
+      conv: '999',
+      msgId: '77770',
+      msgSeq: '42',
+      senderUid: 'u_other',
+      senderUin: '10099',
+      sendTime: '1792461600',
+      elements: [{ type: 'text', data: { textContent: 'wrong-conv' } }],
+    },
+    {
+      kind: 'group',
+      conv: '123',
+      msgId: '77771',
+      msgSeq: '42',
+      senderUid: 'u_roam',
+      senderUin: '10001',
+      sendTime: '1792461601',
+      elements: [{ type: 'text', data: { textContent: 'roam-only' } }],
+    },
+  ]);
+  const roamSingle = await parse({ kind: 'group', conv: '123', msgSeq: '42', includeMedia: false });
+  expect(extraMocks.gapCached).toHaveBeenCalledWith('group', '123', 42, 42);
+  expect(roamSingle).toMatchObject({
+    found: true,
+    kind: 'group',
+    conv: '123',
+    msgId: '77771',
+    msgSeq: '42',
+    text: 'roam-only',
+  });
+
+  detailRows.groupBySeq.mockResolvedValueOnce([]);
+  extraMocks.gapCached.mockResolvedValueOnce([
+    {
+      kind: 'group',
+      conv: '123',
+      msgId: '77772',
+      msgSeq: '43',
+      senderUid: 'u_roam',
+      senderUin: '10001',
+      sendTime: '1792461602',
+      elements: [{ type: 'text', data: { textContent: 'dup-a' } }],
+    },
+    {
+      kind: 'group',
+      conv: '123',
+      msgId: '77773',
+      msgSeq: '43',
+      senderUid: 'u_roam',
+      senderUin: '10001',
+      sendTime: '1792461603',
+      elements: [{ type: 'text', data: { textContent: 'dup-b' } }],
+    },
+  ]);
+  const roamMulti = await parse({ kind: 'group', conv: '123', msgSeq: '43', includeMedia: false });
+  expect(roamMulti).toMatchObject({
+    found: false,
+    ambiguous: true,
+    candidates: [
+      expect.objectContaining({ msgId: '77772' }),
+      expect.objectContaining({ msgId: '77773' }),
+    ],
+  });
 });
 
 it('get_message_details returns decoration (40801), reaction emojiType, and Ark summaries', async () => {
@@ -727,8 +815,11 @@ it('get_group_essence supports online paging and fetch_history_window resolves c
     nextStartSeq: null,
     messages: [
       {
+        msgId: '9007199254740995',
         sendTime: '1792461600',
         msgSeq: '50',
+        clientSeq: '12',
+        senderUid: 'u_peer',
         senderUin: '123456',
         elements: [{ type: 'text', data: { textContent: '漫游消息' } }],
       },
@@ -742,7 +833,16 @@ it('get_group_essence supports online paging and fetch_history_window resolves c
     ok: true,
     conv: 'u_peer',
     fetched: 1,
-    messages: [{ msgSeq: '50', text: '漫游消息' }],
+    messages: [
+      {
+        msgId: '9007199254740995',
+        msgSeq: '50',
+        sendTime: '1792461600',
+        senderUid: 'u_peer',
+        clientSeq: '12',
+        text: '漫游消息',
+      },
+    ],
   });
 });
 
