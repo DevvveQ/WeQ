@@ -1,6 +1,7 @@
-import { lstat, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readFile, rename, rm, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { homedir } from 'node:os';
+import { isOfficialQqEntryMain } from '@weq/platform';
 import {
   runOwnedChild,
   type HostBridge,
@@ -63,6 +64,8 @@ export class QqDebugCopyManager {
   constructor(
     private readonly options: {
       source: () => string | null;
+      /** 本机全部非副本 QQ 安装包路径（含官网版与 App Store 版），默认仅包含 `source()`。 */
+      sources?: () => string[];
       home?: string;
       platform?: string;
       executable?: string;
@@ -149,31 +152,122 @@ export class QqDebugCopyManager {
   private async pids(): Promise<number[]> {
     return debugCopyPids(await this.command('/bin/ps', ['-axo', 'pid=,comm=']), this.path);
   }
-  private async sourcePids(source: string): Promise<number[]> {
-    const executable = join(source, 'Contents/MacOS/QQ');
-    return (await this.command('/bin/ps', ['-axo', 'pid=,comm='])).split('\n').flatMap((line) => {
+  private sourceBundles(primary = this.options.source()): string[] {
+    const copyPath = resolve(this.path);
+    const seen = new Set<string>();
+    const bundles: string[] = [];
+    for (const candidate of [primary, ...(this.options.sources?.() ?? [])]) {
+      if (!candidate) continue;
+      const normalized = resolve(candidate);
+      if (normalized === copyPath || seen.has(normalized)) continue;
+      seen.add(normalized);
+      bundles.push(candidate);
+    }
+    return bundles;
+  }
+  private bundleMainPids(output: string, bundle: string): number[] {
+    const executable = join(bundle, 'Contents/MacOS/QQ');
+    return output.split('\n').flatMap((line) => {
       const match = /^\s*([1-9]\d*)\s+(.+?)\s*$/.exec(line);
       return match?.[2] === executable ? [Number(match[1])] : [];
     });
   }
+  private async sourcePids(source: string): Promise<number[]> {
+    return this.bundleMainPids(await this.command('/bin/ps', ['-axo', 'pid=,comm=']), source);
+  }
   private async quitSource(expectedPid?: number): Promise<void> {
-    const source = this.options.source();
-    if (!source || resolve(source) === resolve(this.path))
-      throw new Error('未能确认普通 QQ 的安装位置，请重新检查。');
-    await this.version(source);
+    const primary = this.options.source();
+    const bundles = this.sourceBundles(primary);
+    if (!bundles.length) throw new Error('未能确认普通 QQ 的安装位置，请重新检查。');
     if (expectedPid !== undefined && (await this.pids()).length)
       throw new Error('QQ 调试副本已打开，请重新检查。');
-    const pids = await this.sourcePids(source);
-    if (expectedPid !== undefined && (pids.length !== 1 || pids[0] !== expectedPid))
-      throw new Error('普通 QQ 的运行状态已变化，请重新检查。');
+
+    const processes = await this.command('/bin/ps', ['-axo', 'pid=,comm=']);
+    let targetBundle: string | null =
+      primary && resolve(primary) !== resolve(this.path) ? primary : null;
+    let pids: number[] = [];
+
+    if (expectedPid !== undefined) {
+      for (const bundle of bundles) {
+        const running = this.bundleMainPids(processes, bundle);
+        if (!running.includes(expectedPid)) continue;
+        // 同一安装源开有多个主进程时仍拒绝猜测，避免误退出同源其他账号。
+        if (running.length !== 1) throw new Error('普通 QQ 的运行状态已变化，请重新检查。');
+        targetBundle = bundle;
+        pids = running;
+        break;
+      }
+      if (!targetBundle || pids.length !== 1 || pids[0] !== expectedPid)
+        throw new Error('普通 QQ 的运行状态已变化，请重新检查。');
+    } else {
+      if (!targetBundle) throw new Error('未能确认普通 QQ 的安装位置，请重新检查。');
+      pids = this.bundleMainPids(processes, targetBundle);
+    }
+
+    await this.version(targetBundle);
     this.phase = 'quitting';
-    // 仅显式切换时请求原安装主进程退出，不匹配同名应用、不升级为 SIGKILL。
+    // 仅显式切换时请求目标安装主进程退出，不匹配同名应用、不升级为 SIGKILL。
     if (pids.length) await this.command('/bin/kill', ['-TERM', ...pids.map(String)]);
     for (let attempt = 0; attempt < 60; attempt++) {
-      if (!(await this.sourcePids(source)).length) return;
+      if (!(await this.sourcePids(targetBundle)).length) return;
       await new Promise<void>((resolve) => setTimeout(resolve, 250));
     }
     throw new Error('普通 QQ 尚未退出，未启动调试副本。请完成 QQ 中的退出操作后重试。');
+  }
+  /** 仅修正副本内的非官方入口（如硬编码 `/Applications/QQ.app` 的补丁脚本），不触碰原安装。 */
+  private async sanitizeCopyEntry(bundlePath: string): Promise<void> {
+    const appDir = join(bundlePath, 'Contents/Resources/app');
+    const pkgPath = join(appDir, 'package.json');
+    if (!(await exists(pkgPath))) return;
+    let parsed: Record<string, unknown>;
+    try {
+      parsed = JSON.parse(await readFile(pkgPath, 'utf8')) as Record<string, unknown>;
+    } catch {
+      return;
+    }
+    const main = typeof parsed.main === 'string' ? parsed.main : null;
+    if (isOfficialQqEntryMain(main)) return;
+    const candidates: Array<{ probe: string; entry: string }> = [
+      {
+        probe: join(appDir, 'application.asar'),
+        entry: './application.asar/app_launcher/index.js',
+      },
+      {
+        probe: join(appDir, 'application', 'app_launcher', 'index.js'),
+        entry: './application/app_launcher/index.js',
+      },
+      { probe: join(appDir, 'app_launcher', 'index.js'), entry: './app_launcher/index.js' },
+    ];
+    for (const candidate of candidates) {
+      if (await exists(candidate.probe)) {
+        // 防御软链穿透：若 package.json 为符号链接，先解链再写入新文件，绝不改写副本外目标。
+        if ((await lstat(pkgPath)).isSymbolicLink()) await unlink(pkgPath);
+        parsed.main = candidate.entry;
+        await writeFile(pkgPath, `${JSON.stringify(parsed, null, 2)}\n`, 'utf8');
+        return;
+      }
+    }
+    throw new Error(
+      `QQ 启动入口已被修改（${main}）且缺少官方原入口，请重新安装官方 QQ 后再准备副本。`,
+    );
+  }
+  private async assertCleanCopyEntry(bundlePath: string): Promise<void> {
+    const pkgPath = join(bundlePath, 'Contents/Resources/app/package.json');
+    if (!(await exists(pkgPath))) return;
+    if ((await lstat(pkgPath)).isSymbolicLink()) {
+      throw new Error('副本启动配置是软链接，请退出副本后重新准备。');
+    }
+    try {
+      const parsed = JSON.parse(await readFile(pkgPath, 'utf8')) as { main?: unknown };
+      if (typeof parsed.main === 'string' && !isOfficialQqEntryMain(parsed.main)) {
+        throw new Error(
+          `副本启动入口包含第三方修改（${parsed.main}），可能导致模块双加载，请退出副本后重新准备。`,
+        );
+      }
+    } catch (error) {
+      if (error instanceof SyntaxError) return;
+      throw error;
+    }
   }
   private async stopped(): Promise<void> {
     if ((await this.pids()).length)
@@ -188,6 +282,7 @@ export class QqDebugCopyManager {
     );
     if (!marker.signingVersion)
       throw new Error('副本使用旧签名方式，可能导致 QQ 子进程启动失败，请重新准备副本。');
+    await this.assertCleanCopyEntry(path);
     await this.command('/usr/bin/codesign', [
       '--verify',
       ...(deep ? ['--deep'] : []),
@@ -228,6 +323,7 @@ export class QqDebugCopyManager {
               bundle,
               join(bundle, 'Contents/Info.plist'),
               join(bundle, 'Contents/MacOS/QQ'),
+              join(bundle, 'Contents/Resources/app/package.json'),
               join(bundle, 'Contents/_CodeSignature/CodeResources'),
               join(bundle, 'Contents/Resources', markerName),
             ]
@@ -278,18 +374,18 @@ export class QqDebugCopyManager {
       this.inspection.result,
       this.command('/bin/ps', ['-axo', 'pid=,comm=']),
     ]);
-    const sourceExecutable =
-      result.sourceVersion && result.sourcePath && join(result.sourcePath, 'Contents/MacOS/QQ');
+    const bundles = this.sourceBundles(result.sourcePath);
+    const perBundle = bundles.map((bundle) => this.bundleMainPids(processes, bundle));
+    const sourceRunningPids = [...new Set(perBundle.flat())];
+    const switchableSourcePids = [
+      ...new Set(perBundle.filter((pids) => pids.length === 1).map((pids) => pids[0]!)),
+    ];
     return {
       ...result,
       phase: this.phase,
       runningPids: debugCopyPids(processes, this.path),
-      sourceRunningPids: sourceExecutable
-        ? processes.split('\n').flatMap((line) => {
-            const match = /^\s*([1-9]\d*)\s+(.+?)\s*$/.exec(line);
-            return match?.[2] === sourceExecutable ? [Number(match[1])] : [];
-          })
-        : [],
+      sourceRunningPids,
+      switchableSourcePids,
     };
   }
   private async inspect(source: string | null): Promise<QqDebugCopyStatus> {
@@ -305,6 +401,7 @@ export class QqDebugCopyManager {
       readerReady: false,
       runningPids: [],
       sourceRunningPids: [],
+      switchableSourcePids: [],
       message: supported ? '尚未创建 QQ 调试副本。' : '请在运行 QQ 的 Mac 桌面端管理调试副本。',
     };
     if (!supported) return result;
@@ -439,6 +536,7 @@ export class QqDebugCopyManager {
       await this.command('/bin/cp', ['-cR', source, next]);
       if ((await this.version(next)) !== version || (await this.version(source)) !== version)
         throw new Error('QQ 在准备期间发生更新，请重试。');
+      await this.sanitizeCopyEntry(next);
       const entitlements = { ...(await this.entitlements(source)), [GET_TASK_ALLOW]: true };
       const plist = join(staging, 'entitlements.plist');
       const xml = await this.command(

@@ -74,6 +74,7 @@ import {
 } from '@weq/service';
 import {
   QqRuntimeModulesMissingError,
+  darwinDiscoverQqInstalls,
   readQqVersion,
   type QqRuntimeModuleIssue,
 } from '@weq/platform';
@@ -201,8 +202,10 @@ const qqDebugCopy = new QqDebugCopyManager({
     const executable = requirePlatform().qqExePath();
     if (!executable) return null;
     const bundle = dirname(dirname(dirname(executable)));
-    return bundle.endsWith('/QQ-WeQ.app') ? '/Applications/QQ.app' : bundle;
+    if (!bundle.endsWith('/QQ-WeQ.app')) return bundle;
+    return darwinDiscoverQqInstalls()[0]?.bundlePath ?? '/Applications/QQ.app';
   },
+  sources: () => darwinDiscoverQqInstalls().map((install) => install.bundlePath),
 });
 
 function requireDebugCopyDesktop(): QqDebugCopyManager {
@@ -653,10 +656,13 @@ export const bootstrapRouter = router({
   getQqProcessState: procedure.query(async () => {
     const platform = requirePlatform();
     if (platform.kind === 'darwin' && (await qqDebugCopy.isConfigured())) {
-      const { phase, runningPids, sourceRunningPids } = await qqDebugCopy.status();
+      const { phase, runningPids, sourceRunningPids, switchableSourcePids } =
+        await qqDebugCopy.status();
       const pid = currentLiveAccountPid();
+      const switchable =
+        switchableSourcePids ?? (sourceRunningPids.length === 1 ? sourceRunningPids : []);
       const switchingToDebugCopy =
-        runningPids.length === 0 && sourceRunningPids.length === 1 && sourceRunningPids[0] === pid;
+        pid !== null && runningPids.length === 0 && switchable.includes(pid);
       return {
         running: sourceRunningPids.length > 0 || runningPids.length > 0,
         canRestart: switchingToDebugCopy || (pid !== null && runningPids.includes(pid)),
@@ -690,18 +696,16 @@ export const bootstrapRouter = router({
     const platform = requirePlatform();
     const uin = currentLiveAccountUin();
     if (platform.kind === 'darwin' && (await qqDebugCopy.isConfigured())) {
-      const { runningPids, sourceRunningPids } = await qqDebugCopy.status();
+      const { runningPids, sourceRunningPids, switchableSourcePids } = await qqDebugCopy.status();
+      const switchable =
+        switchableSourcePids ?? (sourceRunningPids.length === 1 ? sourceRunningPids : []);
       const pid = uin
         ? await (platform.resolveQqPidAsync?.(uin) ?? platform.resolveQqPid(uin))
         : null;
       if (pid === null) throw new Error('尚未检测到当前账号登录 QQ，请先登录。');
       if (runningPids.includes(pid)) {
         await restartQq({ ...platform, qqExePath: () => qqDebugCopy.executablePath }, uin);
-      } else if (
-        runningPids.length === 0 &&
-        sourceRunningPids.length === 1 &&
-        sourceRunningPids[0] === pid
-      ) {
+      } else if (runningPids.length === 0 && switchable.includes(pid)) {
         await qqDebugCopy.perform('switch', pid);
       } else {
         throw new Error('当前 QQ 进程状态已变化，请重新检查或打开 QQ 登录窗口。');

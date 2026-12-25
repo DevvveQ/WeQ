@@ -36,5 +36,7 @@ export interface QqDebugCopyStatus {
   readerReady: boolean;
   runningPids: number[];
   sourceRunningPids: number[];
+  /** 允许一键退出并切换到调试副本的普通 QQ PID（仅包含各自安装源下唯一的运行主进程）。 */
+  switchableSourcePids?: number[];
   message: string;
 }
