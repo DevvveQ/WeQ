@@ -49,6 +49,15 @@
 .weq-ev-toolbar {
   border-bottom: 1px solid var(--weq-border-subtle);
 }
+.weq-ev-toolbar > button {
+  box-sizing: border-box;
+  height: 32px;
+  min-width: 32px;
+  min-height: 32px;
+  padding: 0 9px;
+  line-height: 1;
+  white-space: nowrap;
+}
 .weq-ev-layout {
   display: grid;
   grid-template-columns: 230px minmax(0, 1fr);

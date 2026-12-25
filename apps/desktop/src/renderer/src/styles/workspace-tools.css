@@ -698,15 +698,25 @@ html[data-theme='dark'] .weq-tools-modal {
   max-height: calc(100dvh - 72px);
 }
 
-.weq-record-search-input .weq-regex-toggle,
+.weq-record-search-input .weq-regex-toggle {
+  border: 0;
+  cursor: pointer;
+  border-radius: 0.45rem;
+  display: grid;
+  place-items: center;
+  width: 1.7rem;
+  height: 1.7rem;
+  color: var(--weq-fg-secondary);
+  background: transparent;
+}
 .weq-titlebar-search > .weq-regex-toggle {
   border: 0;
   cursor: pointer;
   border-radius: 5px;
   display: grid;
   place-items: center;
-  width: 25px;
-  height: 25px;
+  width: 30px;
+  height: 30px;
   color: var(--weq-fg-secondary);
   background: transparent;
 }

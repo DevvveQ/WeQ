@@ -115,14 +115,19 @@ html[data-theme='dark'] .weq-qqshow-gallery {
 
 .weq-qqshow-gallery-btn {
   display: inline-flex;
+  box-sizing: border-box;
+  height: 26px;
+  min-height: 26px;
   align-items: center;
   gap: 5px;
-  padding: 4px 11px;
+  padding: 0 11px;
   border: 1px solid var(--weq-border-subtle);
   border-radius: 999px;
   background: transparent;
   color: var(--weq-fg-secondary);
   font-size: 11.5px;
+  line-height: 1;
+  white-space: nowrap;
   cursor: pointer;
   transition:
     border-color 0.14s ease,

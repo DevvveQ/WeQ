@@ -745,11 +745,19 @@ html[data-theme='dark'] .weq-mail-workspace {
   gap: 2px;
 }
 .weq-mail-format-buttons button {
-  width: 28px;
-  min-width: 28px;
-  height: 28px;
-  min-height: 28px;
+  width: 32px;
+  min-width: 32px;
+  height: 32px;
+  min-height: 32px;
   padding: 4px;
+}
+@media (pointer: coarse) {
+  .weq-mail-format-buttons button {
+    width: 38px;
+    min-width: 38px;
+    height: 38px;
+    min-height: 38px;
+  }
 }
 .weq-mail-mode {
   display: flex;

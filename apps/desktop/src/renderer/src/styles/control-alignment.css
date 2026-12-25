@@ -11,6 +11,15 @@ html .weq-set-btn.weq-set-btn-sm {
   line-height: 16px;
 }
 
+/* 2px 边框皮肤扣除 1px 纵向内边距，避免按钮被边框顶高 2px 而与无框图标键错位。 */
+html:is([data-component-style='retro'], [data-component-style='s4u']) .weq-set-btn {
+  padding-block: 5px;
+}
+
+html:is([data-component-style='retro'], [data-component-style='s4u']) .weq-set-btn.weq-set-btn-sm {
+  padding-block: 4px;
+}
+
 /* 包装控件也参与拉伸，避免保存组件、分段选择器成为独立的高度来源。
    保留固定比例图标键、checkbox / radio / switch 的固有尺寸，以及多行编辑器的独立高度。 */
 html :is(

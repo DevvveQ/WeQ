@@ -67,6 +67,27 @@
   font-weight: 600;
   color: inherit;
 }
+.weq-collection-title-row > button:not(.weq-col-detail-back) {
+  display: inline-flex;
+  box-sizing: border-box;
+  height: 28px;
+  min-height: 28px;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--weq-accent-effective);
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.weq-collection-title-row > button:not(.weq-col-detail-back):hover {
+  background: color-mix(in srgb, var(--weq-accent-effective) 10%, transparent);
+}
 .weq-collection-total {
   margin-left: 2px;
   padding: 1px 9px;

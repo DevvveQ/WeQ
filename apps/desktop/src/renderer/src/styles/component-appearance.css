@@ -113,6 +113,7 @@ html[data-component-style][data-theme]:not([data-component-style='classic']) bod
       .weq-profile-data-action,
       .weq-profile-section-action,
       .weq-group-text-action,
+      .weq-msg-status-action,
       .notice-avatar-button
     )
   ) {
@@ -124,6 +125,7 @@ html[data-component-style][data-theme]:not([data-component-style='classic']) bod
 html[data-component-style][data-theme]:not([data-component-style='classic']) body
   :is(
     .weq-action-soft,
+    .weq-mf-soft,
     .secondary-button,
     .mode-button:not(.active),
     .weq-set-btn:not(.weq-set-btn-primary),
@@ -150,6 +152,7 @@ html[data-component-style][data-theme]:not([data-component-style='classic']) bod
       .weq-profile-data-action,
       .weq-profile-section-action,
       .weq-group-text-action,
+      .weq-msg-status-action,
       .notice-avatar-button
     )
   ) {
@@ -161,6 +164,7 @@ html[data-component-style][data-theme]:not([data-component-style='classic'])
   body
   :is(
     .weq-action-soft,
+    .weq-mf-soft,
     .secondary-button,
     .mode-button:not(.active),
     .weq-set-btn:not(.weq-set-btn-primary):not(.weq-set-btn-danger):not(.weq-set-btn-del),

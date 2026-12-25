@@ -444,7 +444,7 @@ html[data-theme='dark'] .weq-mf-preview {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 30px;
+  height: 34px;
   padding: 0 11px;
   border: 1px solid var(--weq-border-subtle);
   border-radius: 8px;
@@ -965,7 +965,7 @@ html[data-theme='dark'] .weq-mf-preview {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 28px;
+  height: 34px;
   padding: 0 10px;
   border: 1px dashed color-mix(in srgb, var(--weq-accent-effective) 44%, transparent);
   border-radius: 999px;
@@ -1334,14 +1334,27 @@ html[data-theme='dark'] .weq-mf-preview {
 .weq-mf-nested-done {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
   gap: 4px;
-  padding: 4px 12px;
+  height: 30px;
+  min-height: 30px;
+  padding: 0 12px;
   border: 1px solid transparent;
   border-radius: 999px;
   color: var(--weq-accent-solid-foreground, var(--primary-foreground));
   font-size: 12px;
+  line-height: 1;
   background: var(--weq-accent-solid);
   cursor: pointer;
+}
+
+.weq-mf-nested-bar > .weq-mf-nested-done {
+  height: 34px;
+  min-height: 34px;
+  padding: 0 14px;
+  border-radius: 9px;
+  font-size: 13px;
 }
 
 .weq-mf-nested-done:hover {
@@ -1552,8 +1565,8 @@ html[data-theme='dark'] .weq-mf-preview {
   display: inline-grid;
   place-items: center;
   flex: none;
-  width: 26px;
-  height: 26px;
+  width: 30px;
+  height: 30px;
   border: 0;
   border-radius: 7px;
   color: var(--weq-fg-muted);

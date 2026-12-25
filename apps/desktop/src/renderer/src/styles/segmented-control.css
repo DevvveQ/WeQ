@@ -60,20 +60,40 @@
 }
 
 @media (pointer: fine) {
-  :is(.weq-set-row-ctrl, .weq-set-card-action) > .weq-segmented {
+  :is(.weq-set-row-ctrl, .weq-set-card-action, .weq-mail-formatbar, .weq-cache-panel-head)
+    > .weq-segmented {
     display: flex;
+    box-sizing: border-box;
     min-height: 32px;
     padding: 2px;
   }
 
-  :is(.weq-set-row-ctrl, .weq-set-card-action) > .weq-segmented > button {
+  :is(.weq-set-row-ctrl, .weq-set-card-action, .weq-mail-formatbar, .weq-cache-panel-head)
+    > .weq-segmented
+    > button {
     min-height: 26px;
-    padding-block: 2px;
+    padding-block: 0;
+    line-height: 1;
   }
 
-  /* 立体风格内凹边框略厚，保持四边一致的 1px 留白避免纵横失衡。 */
-  html[data-component-style='retro'] :is(.weq-set-row-ctrl, .weq-set-card-action) > .weq-segmented {
+  /* 立体/S4U 风格边框 2px，留白收至 1px 并配合无额外纵边距保持外框 32px。 */
+  html:is([data-component-style='retro'], [data-component-style='s4u']) :is(
+      .weq-set-row-ctrl,
+      .weq-set-card-action,
+      .weq-mail-formatbar,
+      .weq-cache-panel-head
+    )
+    > .weq-segmented {
+    height: 32px;
     padding: 1px;
+  }
+}
+
+@media (pointer: coarse) {
+  html[data-component-style='s4u']
+    :is(.weq-mail-formatbar, .weq-cache-panel-head)
+    > .weq-segmented {
+    padding: 2px;
   }
 }
 
