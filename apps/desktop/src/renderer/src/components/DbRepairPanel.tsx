@@ -1146,7 +1146,7 @@ export function DbRepairPanel({
   const restoreProgress = backupRestore ? (
     <section className="weq-db-progress is-compact" aria-label="备份恢复进度">
       <header className="weq-db-progress-heading">
-        <strong>{`${backupRestore.dbName} · ${backupRestore.step.message}`}</strong>
+        <strong>{`${backupRestore.dbName}：${backupRestore.step.message}`}</strong>
         <span>
           <NumericText>{restoreCount}</NumericText>
         </span>
@@ -1160,7 +1160,7 @@ export function DbRepairPanel({
   ) : null;
   const scanCoverage = `${scannedCount} / ${checkRows.length} 已体检`;
   const repairAvailability =
-    !detachedCheck && repairCandidates.length ? ` · ${repairCandidates.length} 个可修复` : '';
+    !detachedCheck && repairCandidates.length ? `，${repairCandidates.length} 个可修复` : '';
   const stopping = stop.isLoading || !!operation?.stopping;
   const hasAppendCandidates = canAppendQuick || canAppendDeep;
   const canSubmitAppend = !!(activeScanKind && !stopping && !ending && namesToAppend.length);
@@ -1208,9 +1208,9 @@ export function DbRepairPanel({
       <>
         <NumericText>{`${operation.completedDatabases} / ${operation.totalDatabases} 个数据库完成`}</NumericText>
         {checkingCount > 1 ? (
-          <NumericText>{` · ${checkingCount} 个正在体检`}</NumericText>
+          <NumericText>{`，${checkingCount} 个正在体检`}</NumericText>
         ) : operation.currentDb ? (
-          ` · 当前 ${operation.currentDb}`
+          `，当前 ${operation.currentDb}`
         ) : null}
       </>
     ) : (
@@ -1463,7 +1463,7 @@ export function DbRepairPanel({
               <h2>{paused ? '体检已暂停' : progressTitle}</h2>
               <p>
                 {batchSummary}
-                {paused && locked ? ' · 已完成的检查会保留' : ''}
+                {paused && locked ? '，已完成的检查会保留' : ''}
               </p>
             </div>
             <div className="weq-dbm-hero-actions">
@@ -1652,7 +1652,7 @@ export function DbRepairPanel({
               <h2>数据库</h2>
               {tab === 'report' && !showReportSummary && !repairing && !paused ? (
                 <span className="weq-dbm-dbs-meta">
-                  <NumericText>{`${scanCoverage}${abnormalCount ? ` · ${abnormalCount} 个异常` : ''}${repairAvailability}`}</NumericText>
+                  <NumericText>{`${scanCoverage}${abnormalCount ? `，${abnormalCount} 个异常` : ''}${repairAvailability}`}</NumericText>
                 </span>
               ) : null}
             </div>
@@ -1705,7 +1705,7 @@ export function DbRepairPanel({
               </span>
               {!processRunning && processOperation ? (
                 <span className="weq-dbm-process-hint">
-                  {`${operationLabel(processOperation)} · ${operationStates[processOperation.status]} · ${processOperation.completedDatabases} / ${processOperation.totalDatabases} 个数据库`}
+                  {`${operationLabel(processOperation)}，${operationStates[processOperation.status]}，${processOperation.completedDatabases} / ${processOperation.totalDatabases} 个数据库`}
                 </span>
               ) : null}
               <ChevronDown size={14} className="weq-dbm-chevron" aria-hidden />
@@ -1724,7 +1724,7 @@ export function DbRepairPanel({
           </AnimatedDetails>
         ) : showLiveOperation ? (
           <p className="weq-dbm-operation" role="status">
-            {operationLabel(operation)} · {operationStates[operation.status]} ·{' '}
+            {operationLabel(operation)}，{operationStates[operation.status]}，
             <NumericText>{`${operation.completedDatabases} / ${operation.totalDatabases} 个数据库`}</NumericText>
             {operation.error ? `；${operation.error}` : ''}
           </p>
@@ -1809,7 +1809,7 @@ export function DbRepairPanel({
                   {tightVolume && !spaceError ? (
                     <p title={tightVolume.paths.join('、')}>
                       {repairVolumeLabel(tightVolume.paths, workspacePath)}
-                      {insufficientSpace ? ' · 腾出空间后可开始修复。' : ' · 可用空间低于建议值。'}
+                      {insufficientSpace ? '：腾出空间后可开始修复。' : '：可用空间低于建议值。'}
                     </p>
                   ) : null}
                   {spaceError || workspaceNeedsSpace ? (
@@ -2068,8 +2068,8 @@ export function DbRepairPanel({
                       <div className="weq-dbm-history-main">
                         <strong>{operationLabel(item.operation)}</strong>
                         <span>
-                          <TimeLabel value={item.operation.startedAt} /> ·{' '}
-                          {operationStates[item.operation.status]} ·{' '}
+                          <TimeLabel value={item.operation.startedAt} />，
+                          {operationStates[item.operation.status]}，
                           <NumericText>{`${item.operation.completedDatabases} / ${item.operation.totalDatabases} 个数据库`}</NumericText>
                         </span>
                       </div>
@@ -2126,7 +2126,7 @@ export function DbRepairPanel({
                       </span>
                       <div className="weq-dbm-history-main">
                         <strong>
-                          {record.dbName} · {recordStates[record.state]}
+                          {record.dbName}（{recordStates[record.state]}）
                         </strong>
                         <span>
                           <TimeLabel value={record.at} />
@@ -2303,7 +2303,7 @@ function DatabaseCard(props: DatabaseCardProps) {
       ) : null}
       {showRowStatus ? (
         <span className="weq-dbm-db-note">
-          {waitingFor && row.scanStatus === 'completed' ? '快速体检完成 · ' : ''}
+          {waitingFor && row.scanStatus === 'completed' ? '快速体检完成，' : ''}
           {rowSummary(row)}
         </span>
       ) : null}
@@ -2500,7 +2500,7 @@ function DatabaseDetail({
             <li key={object.name}>
               <Database size={13} aria-hidden />
               <span>
-                {object.name} · 页{' '}
+                {object.name}：页{' '}
                 <NumericText>
                   {object.samplePages.map((page) => page.toLocaleString('zh-CN')).join('、')}
                 </NumericText>
@@ -2535,8 +2535,8 @@ function DatabaseDetail({
               ? row.repair.verification.complete === false
                 ? '已检查部分正常，仍有未核验项'
                 : '结构正常'
-              : '结构异常'}{' '}
-            · 坏页 <NumericText>{row.repair.verification.badPageCount}</NumericText>
+              : '结构异常'}
+            ，坏页 <NumericText>{row.repair.verification.badPageCount}</NumericText>
           </span>
         </div>
       ) : null}
@@ -2589,7 +2589,7 @@ function RepairStorageWarning({
               <dt>{repairVolumeLabel(paths, storage.cachePath)}</dt>
               <dd>
                 <span>
-                  <NumericText>{`${waiting ? '当时可用' : '可用'} ${formatBytesOrUnknown(freeBytes)} · ${insufficient ? '还差' : '建议再腾出'} ${formatBytesOrUnknown(deficit)}`}</NumericText>
+                  <NumericText>{`${waiting ? '当时可用' : '可用'} ${formatBytesOrUnknown(freeBytes)}，${insufficient ? '还差' : '建议再腾出'} ${formatBytesOrUnknown(deficit)}`}</NumericText>
                 </span>
                 <span className="weq-dbm-path">{paths.join('、')}</span>
               </dd>
@@ -2713,7 +2713,7 @@ function ReportView({
           <h2>{operationLabel(operation)}报告</h2>
           <p>
             <NumericText>{view.uin}</NumericText>
-            {view.configId ? ` · ${view.configId}` : ''} · <TimeLabel value={operation.startedAt} />
+            {view.configId ? `（${view.configId}）` : ''}，<TimeLabel value={operation.startedAt} />
           </p>
         </div>
         <Chip
@@ -2789,7 +2789,7 @@ function ReportView({
               执行过程
             </span>
             <span className="weq-dbm-process-hint">
-              {operationLabel(operation)} · {operationStates[operation.status]}
+              {operationLabel(operation)}，{operationStates[operation.status]}
             </span>
             <ChevronDown size={14} className="weq-dbm-chevron" aria-hidden />
           </summary>
@@ -2841,7 +2841,7 @@ function LegacyReport({
         <div>
           <h2>{data.dbName}</h2>
           <p>
-            <TimeLabel value={data.at} /> · {recordStates[data.state]}
+            <TimeLabel value={data.at} />，{recordStates[data.state]}
           </p>
         </div>
         <ExportButtons onExport={onExport} />

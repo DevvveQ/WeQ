@@ -3,6 +3,9 @@
  * 消息窗口、草稿、目录及 DTO 投影分别由 workspace/ 下的模块维护。
  */
 import { videoCoverBytes } from '../lib/videoCover';
+import { sortArkContacts } from '../components/ark/contactArkFields.shared';
+import type { ArkSegEditorContext } from '../components/ark/ArkSegEditor';
+import type { ComposerElementSendPlan } from '../im-template/template/composerElementConvert';
 import type { ProfilePoint } from '../lib/profileCardMotion';
 import { withWindowDevices } from './workspace/deviceWindow';
 import { usePendingTransfers } from './workspace/usePendingTransfers';
@@ -69,6 +72,7 @@ import type {
 } from './workspace/types';
 import { useWorkspaceDrafts } from './workspace/useWorkspaceDrafts';
 import { useWorkspaceDirectory } from './workspace/useWorkspaceDirectory';
+import { resolveEffectiveBuddies } from './workspace/effectiveBuddies';
 import { useLiveRecentContacts } from './workspace/useLiveRecentContacts';
 import {
   mergeUnsequencedInteractionRows,
@@ -539,11 +543,7 @@ import {
   readonlyConversationKind,
 } from '../lib/conversationActions';
 import { fetchMissingContext } from '../lib/missingMessageFetch';
-import {
-  conversationDisplayKey,
-  generatedMuteKey,
-  preferenceDefaults,
-} from '@weq/service/client-preferences';
+import { conversationDisplayKey, generatedMuteKey } from '@weq/service/client-preferences';
 import { createMediaId } from '../im-template/template/composerMedia';
 import type {
   ChatRecordSearchHit,
@@ -581,7 +581,7 @@ import {
   phoneBackupConversationRow,
 } from '../lib/conversationDirectoryRows';
 import { conversationBatchSelection } from '../../../shared/content_selection';
-import { displayUserName } from '../im-template/template/user';
+import { displayGroupName, displayUserName } from '../im-template/template/user';
 import { encodeSelectedDressFont, isDatalineUid } from '@weq/codec';
 import type { CalendarTarget as OverviewCalendarTarget } from '@weq/service/conversation-calendar';
 import {
@@ -613,6 +613,7 @@ import type { SettingsSearchTarget } from '../components/settings/searchTarget';
 import { WorkspaceContent, WorkspacePages } from '../components/WorkspacePages';
 import { WorkspaceStartupLoading } from '../components/WorkspaceStartupLoading';
 import { PanelLoading } from '../components/LoadingIndicator';
+import { DeferredSurfaceLoading } from '../components/DeferredSurfaceLoading';
 import { surfaceLoading } from '../components/DeferredSurfaceLoading.shared';
 import { lazyPanel } from '../lib/lazyPanel';
 import { displayGroupMemberName } from '../im-template/template/user';
@@ -739,7 +740,11 @@ const AnalysisReportPage = lazyPanel<
     import('./analysis/AnalysisReportPage').then((module) => ({
       default: module.AnalysisReportPage,
     })),
-  surfaceLoading('分析报告', { width: 1000 }),
+  surfaceLoading('分析报告', {
+    width: 1000,
+    height: 'min(780px, calc(100dvh - 48px))',
+    className: 'weq-tools-modal',
+  }),
 );
 const SearchGroupContentResult = lazy(() =>
   import('../components/search/SearchGroupContentResult').then((module) => ({
@@ -916,7 +921,13 @@ function MainWorkspace(): ReactElement {
   const confirmReadState = useDialog((s) => s.confirm);
   const pinSession = useQQWriteSession('conversation-pin');
   const configId = pinSession.binding?.expectedAccountConfigId;
-  useContactNoticeUpdates(pinSession.binding);
+  const refreshProfileCacheRef = useRef<((uids?: Iterable<string>) => Promise<void>) | undefined>(
+    undefined,
+  );
+  const selfUidRef = useRef<string | undefined>(undefined);
+  useContactNoticeUpdates(pinSession.binding, (uids) => {
+    void refreshProfileCacheRef.current?.(uids);
+  });
   const messageScope = pinSession.binding
     ? JSON.stringify([
         pinSession.binding.expectedAccountUin,
@@ -1392,10 +1403,63 @@ function MainWorkspace(): ReactElement {
     noticeOptions,
   );
   const openedUin = useViewState((s) => s.openedUin);
+  const buddyAccountConfig = trpc.account.getAccountConfig.useQuery(undefined, {
+    enabled: Boolean(openedUin),
+    refetchOnMount: false,
+  });
+  const onlineBuddyFallbackAllowed = Boolean(
+    pinSession.available &&
+      pinSession.binding &&
+      buddyAccountConfig.data?.uin === pinSession.binding.expectedAccountUin &&
+      buddyAccountConfig.data?.configId === pinSession.binding.expectedAccountConfigId &&
+      !buddyAccountConfig.data?.static,
+  );
+  const needsOnlineBuddyFallback =
+    onlineBuddyFallbackAllowed &&
+    (buddies.isError || (buddies.isFetched && (buddies.data?.length ?? 0) === 0));
+  const onlineFriendRoster = trpc.account.qqWrite.friendRoster.useQuery(pinSession.binding!, {
+    enabled: needsOnlineBuddyFallback,
+    staleTime: 10_000,
+    refetchOnWindowFocus: false,
+    retry: false,
+  });
+  const effectiveBuddies = useMemo(
+    () =>
+      resolveEffectiveBuddies({
+        localBuddies: buddies.data as BuddyWire[] | undefined,
+        localError: buddies.error,
+        localFetched: buddies.isFetched,
+        onlineRosterFriends: onlineFriendRoster.data?.friends,
+        onlineRosterPartial: onlineFriendRoster.data?.partial === true,
+        onlineFallbackAllowed: needsOnlineBuddyFallback,
+      }),
+    [
+      buddies.data,
+      buddies.error,
+      buddies.isFetched,
+      onlineFriendRoster.data?.friends,
+      onlineFriendRoster.data?.partial,
+      needsOnlineBuddyFallback,
+    ],
+  );
+  const effectiveBuddiesQuery = useMemo(
+    () => ({ data: effectiveBuddies.buddies, complete: effectiveBuddies.friendsComplete }),
+    [effectiveBuddies.buddies, effectiveBuddies.friendsComplete],
+  );
+  const buddiesError = buddies.isError
+    ? buddies.error instanceof Error
+      ? buddies.error.message
+      : String(buddies.error ?? '读取好友列表失败')
+    : null;
+  const retryBuddies = useCallback(() => {
+    void buddies.refetch();
+    if (needsOnlineBuddyFallback) void onlineFriendRoster.refetch();
+  }, [buddies, needsOnlineBuddyFallback, onlineFriendRoster]);
   const user = useMemo(
     () => currentUser(openedUin, selfProfile.data),
     [openedUin, selfProfile.data],
   );
+  selfUidRef.current = user?.uid;
   const specialCareUnavailable = specialCareBlocker(sendAccess.data);
   const specialCare = trpc.account.specialCare.useQuery(
     { selfUin: openedUin ?? '' },
@@ -1958,6 +2022,7 @@ function MainWorkspace(): ReactElement {
   const interactionViewportLocked = useAppLock((state) => state.locked);
   const includeHiddenConversations = usePreferenceValue('allConversationsIncludeHidden');
   const includeDeletedConversations = usePreferenceValue('allConversationsIncludeDeleted');
+  const showDeletedInRegularView = usePreferenceValue('showDeletedInRegularView');
   const allConversationOptions = useMemo(
     () => ({
       includeHidden: includeHiddenConversations,
@@ -2073,7 +2138,7 @@ function MainWorkspace(): ReactElement {
           : {
               kind,
               groupCode: conversation.id,
-              groupName: conversation.group.name,
+              groupName: displayGroupName(conversation.group, conversation.id),
               conversationId: conversation.id,
               anchor,
               ownerKey: messageScope,
@@ -2495,7 +2560,10 @@ function MainWorkspace(): ReactElement {
 
   const handleOpenGroupAlbums = useCallback(
     (conversation: Extract<Conversation, { type: 'group' }>) => {
-      const group = { code: conversation.id, name: conversation.group.name };
+      const group = {
+        code: conversation.id,
+        name: displayGroupName(conversation.group, conversation.id),
+      };
       if (
         resolveWorkspaceFeature(
           { id: 'groups.albums', group },
@@ -2541,7 +2609,7 @@ function MainWorkspace(): ReactElement {
       openGroupResourceWindow({
         kind: 'lucky-word',
         groupCode: conversation.id,
-        groupName: conversation.group.name,
+        groupName: displayGroupName(conversation.group, conversation.id),
         ...(initialWordId ? { initialWordId } : {}),
       });
     },
@@ -2636,7 +2704,7 @@ function MainWorkspace(): ReactElement {
       const { kind, conv } = convFetchKey(conversation);
       const title =
         conversation.type === 'group'
-          ? conversation.group.name
+          ? displayGroupName(conversation.group, conversation.id)
           : conversation.otherUser.displayName;
       // 数据线（我的手机/我的电脑）在消息库里是独立的 dataline_msg_table，触发器
       // 也要按 'dataline' 装，否则它和私聊会用错表。
@@ -2660,7 +2728,7 @@ function MainWorkspace(): ReactElement {
     (conversation: Extract<Conversation, { type: 'group' }>) => {
       setGroupEventsDialog({
         groupId: conversation.id,
-        groupName: conversation.group.name,
+        groupName: displayGroupName(conversation.group, conversation.id),
       });
     },
     [],
@@ -2670,7 +2738,7 @@ function MainWorkspace(): ReactElement {
     (conversation: Extract<Conversation, { type: 'group' }>) => {
       setGroupLeftMembersDialog({
         groupCode: conversation.group.identityValue,
-        groupName: conversation.group.name,
+        groupName: displayGroupName(conversation.group, conversation.group.identityValue),
       });
     },
     [],
@@ -2680,7 +2748,7 @@ function MainWorkspace(): ReactElement {
     (conversation: Extract<Conversation, { type: 'group' }>) => {
       setGroupBugDialog({
         groupCode: conversation.id,
-        groupName: conversation.group.name,
+        groupName: displayGroupName(conversation.group, conversation.id),
       });
     },
     [],
@@ -2991,7 +3059,10 @@ function MainWorkspace(): ReactElement {
       }));
   }, []);
 
-  const { statuses: onlineStatusByUid } = useContactOnlineStatuses(buddies.data, contactsPageOpen);
+  const { statuses: onlineStatusByUid } = useContactOnlineStatuses(
+    effectiveBuddies.buddies,
+    contactsPageOpen,
+  );
   const unreadUpdateGuardRef = useRef(createUnreadUpdateGuard());
   const unreadRefreshStateRef = useRef(createUnreadRefreshState());
   const manualReadPendingRef = useRef(new Set<string>());
@@ -3131,6 +3202,7 @@ function MainWorkspace(): ReactElement {
     resolveProfiles,
     refreshProfiles: refreshProfileCache,
   } = useProfileResolver<UserProfileWire>(profiles.data, restoredProfiles);
+  refreshProfileCacheRef.current = (uids) => refreshProfileCache(uids);
   useEffect(() => {
     if (IS_WEB && profileByUid.size)
       queryClient.setQueryData(resolvedProfilesKey, [...profileByUid.values()]);
@@ -3177,7 +3249,7 @@ function MainWorkspace(): ReactElement {
     recentContactsData,
     categories,
     botUidList,
-    buddies,
+    buddies: effectiveBuddiesQuery,
     allGroups,
     topContacts,
     hiddenSessions,
@@ -3198,6 +3270,7 @@ function MainWorkspace(): ReactElement {
     unreadByConv,
     highlightsByConv,
     draftTimesByConv,
+    showDeletedInRegularView,
   });
   /**
    * 关系图谱（群友圈子 / 重合图 / 排行榜）里点某个人：复用聊天里的资料卡。
@@ -3298,14 +3371,16 @@ function MainWorkspace(): ReactElement {
       }
     };
   });
-  const defaultMainView = IS_WEB && isMobileShell() ? 'messages' : 'home';
+  const showHome = displaySettings.data?.home?.showHome ?? true;
+  const defaultMainView = !showHome || (IS_WEB && isMobileShell()) ? 'messages' : 'home';
+  const effectiveStartupView = !showHome && startupView === 'home' ? 'messages' : startupView;
   const shell = useChatShellController({
     conversations: contactDirectoryConversations,
     contacts: profileContacts,
     initialActiveConversationId: null,
-    // 手机直接落在消息列表；桌面保留主页，会话均由用户显式点选。
+    // 手机或隐藏主页时直接落在消息列表；桌面保留主页，会话均由用户显式点选。
     initialView: defaultMainView,
-    startupView,
+    startupView: effectiveStartupView,
     sidebarWidthStorageKey: 'weq.desktop.sidebarWidth.v2',
     history: shellHistory,
     captureMobileReturn,
@@ -3317,6 +3392,9 @@ function MainWorkspace(): ReactElement {
   useEffect(() => {
     if (!developmentDressTools && shell.view === 'dressup') shell.switchView(defaultMainView);
   }, [developmentDressTools, shell, defaultMainView]);
+  useEffect(() => {
+    if (!showHome && shell.view === 'home') shell.switchView('messages');
+  }, [showHome, shell]);
   useEffect(() => {
     if (!settingsOpen) setSettingsSearchTarget(null);
   }, [settingsOpen]);
@@ -3418,7 +3496,8 @@ function MainWorkspace(): ReactElement {
     });
   useEffect(() => {
     setContactsPageOpen(shell.view === 'contacts');
-  }, [shell.view]);
+    if (shell.view === 'messages') syncDraftsFromPending();
+  }, [shell.view, syncDraftsFromPending]);
   const detailContact = shell.view === 'contacts' ? shell.selectedContact : undefined;
   const { uid: detailContactUid, uin: detailContactUin } = contactProfileIdentity(detailContact);
   const cachedContactProfile =
@@ -3666,7 +3745,7 @@ function MainWorkspace(): ReactElement {
       if (!messagesTabActive || !selectedUid || !messageScope) return;
       const groupName =
         selectedConversation?.type === 'group' && selectedConversation.id === groupCode
-          ? selectedConversation.group.name
+          ? displayGroupName(selectedConversation.group, groupCode)
           : groupNameByCode.get(groupCode) || groupCode;
       setGroupSidebarPopover({
         kind: 'announcements',
@@ -5211,8 +5290,19 @@ function MainWorkspace(): ReactElement {
     if (!messageScope || !binding) return;
     const queries = groupInfoQueries(queryClient, messageScope, binding);
     const changedGroups = new Set<string>();
+    const detailChangedGroups = new Set<string>();
     let fileChanged = false;
     let directoryChanged = false;
+    const detailRefresh = createUnreadRefresh(async () => {
+      if (messageScopeRef.current !== messageScope) return true;
+      const codes = [...detailChangedGroups];
+      detailChangedGroups.clear();
+      await Promise.all([
+        utils.account.listAllGroups.invalidate(),
+        codes.length ? refreshRecentTargets(codes) : undefined,
+      ]);
+      return true;
+    }, 500);
     const reconcile = createUnreadRefresh(async () => {
       if (messageScopeRef.current !== messageScope) return true;
       if (directoryChanged) {
@@ -5265,10 +5355,13 @@ function MainWorkspace(): ReactElement {
         if (messageScopeRef.current !== messageScope) return;
         if (change.groupCode) {
           changedGroups.add(change.groupCode);
+          detailChangedGroups.add(change.groupCode);
+          attemptedGroupNames.current.delete(change.groupCode);
+          detailRefresh.request();
         } else {
           // QQ 文件事件缺少群号，优先校准打开的群，目录与未打开群留到低频对账。
           fileChanged = true;
-          directoryChanged = true;
+          if (change.directory !== false) directoryChanged = true;
         }
         refresh.request();
         if (change.directory !== false) reconcile.request();
@@ -5277,10 +5370,36 @@ function MainWorkspace(): ReactElement {
         console.error('[group-members] 群资料变更订阅失败', error);
       },
     });
+    const profileSub = client.account.onProfileInfoChanged.subscribe(binding, {
+      onData(change) {
+        if (messageScopeRef.current !== messageScope || !change.uids.length) return;
+        void refreshProfileCacheRef.current?.(change.uids);
+        refreshRecentTargets(change.uids);
+        void utils.account.listProfiles.invalidate();
+        if (selfUidRef.current && change.uids.includes(selfUidRef.current)) {
+          void utils.account.getSelfProfile.invalidate();
+        }
+        for (const id of change.uids) {
+          void queryClient.invalidateQueries({
+            queryKey: [
+              'contact-profile',
+              binding.expectedAccountUin,
+              binding.expectedAccountConfigId,
+              id,
+            ],
+          });
+        }
+      },
+      onError(error) {
+        console.error('[profile] 资料变更订阅失败', error);
+      },
+    });
     return () => {
+      detailRefresh.dispose();
       refresh.dispose();
       reconcile.dispose();
       sub.unsubscribe();
+      profileSub.unsubscribe();
     };
   }, [
     messageScope,
@@ -5292,6 +5411,8 @@ function MainWorkspace(): ReactElement {
     groupRefreshTargets,
     messageBindingRef,
     messageScopeRef,
+    attemptedGroupNames,
+    refreshRecentTargets,
   ]);
 
   const peerUpdateSource = useRef(noticeAccountKey);
@@ -5312,6 +5433,43 @@ function MainWorkspace(): ReactElement {
               row.uid === target.uid ? { ...row, remark: confirmedRemark } : row,
             );
           });
+          return;
+        }
+        if (target.kind === 'group') {
+          if (target.field && target.value !== undefined) {
+            const fieldKey = target.field === 'name' ? 'groupName' : 'remark';
+            utils.account.listAllGroups.setData({ limit: 2000 }, (previous) =>
+              previous?.map((row) =>
+                row.groupCode === target.groupCode ? { ...row, [fieldKey]: target.value! } : row,
+              ),
+            );
+            setVisibleGroupNames((previous) => {
+              const cached = utils.account.listAllGroups
+                .getData({ limit: 2000 })
+                ?.find((row) => row.groupCode === target.groupCode);
+              if (!cached) {
+                if (!(target.groupCode in previous)) return previous;
+                const next = { ...previous };
+                delete next[target.groupCode];
+                return next;
+              }
+              const nextLabel = displayGroupName({
+                groupName: target.field === 'name' ? target.value : cached.groupName,
+                remark: target.field === 'remark' ? target.value : cached.remark,
+              });
+              if (!nextLabel) {
+                if (!(target.groupCode in previous)) return previous;
+                const next = { ...previous };
+                delete next[target.groupCode];
+                return next;
+              }
+              if (previous[target.groupCode] === nextLabel) return previous;
+              return { ...previous, [target.groupCode]: nextLabel };
+            });
+          }
+          attemptedGroupNames.current.delete(target.groupCode);
+          refreshRecentTargets([target.groupCode]);
+          void utils.account.listAllGroups.invalidate();
           return;
         }
         const key = `${source}:${target.groupCode}:${target.uid}`;
@@ -5348,8 +5506,37 @@ function MainWorkspace(): ReactElement {
         });
         if (needsRefetch) void queryClient.invalidateQueries(filters, { cancelRefetch: false });
       }),
-    [queryClient, refreshProfileCache, updateCachedMembers, updatePreviewMembers],
+    [
+      queryClient,
+      refreshProfileCache,
+      updateCachedMembers,
+      updatePreviewMembers,
+      utils,
+      setVisibleGroupNames,
+      attemptedGroupNames,
+      refreshRecentTargets,
+    ],
   );
+
+  const watchedProfileUidsKey = useMemo(() => {
+    const uids = new Set<string>();
+    if (selectedUid && /^u_[A-Za-z0-9_-]+$/.test(selectedUid)) uids.add(selectedUid);
+    for (const id of visibleConversationIds) {
+      if (/^u_[A-Za-z0-9_-]+$/.test(id)) uids.add(id);
+      if (uids.size >= 512) break;
+    }
+    return [...uids].sort().join(',');
+  }, [selectedUid, visibleConversationIds]);
+  useEffect(() => {
+    const binding = messageBindingRef.current;
+    if (!binding || !messageScope) return;
+    const uids = watchedProfileUidsKey ? watchedProfileUidsKey.split(',') : [];
+    const timer = setTimeout(() => {
+      if (messageScopeRef.current !== messageScope) return;
+      void client.account.setWatchedProfileUids.mutate({ ...binding, uids }).catch(() => {});
+    }, 500);
+    return () => clearTimeout(timer);
+  }, [watchedProfileUidsKey, messageScope, messageBindingRef, messageScopeRef]);
 
   const {
     fetchNextPage: fetchMoreGroupMembers,
@@ -5674,8 +5861,8 @@ function MainWorkspace(): ReactElement {
               { staleTime: 60_000 },
             );
             if (messageScopeRef.current !== source) return;
-            if (detail?.groupName)
-              setVisibleGroupNames((previous) => ({ ...previous, [code]: detail.groupName }));
+            const label = detail ? displayGroupName(detail) : '';
+            if (label) setVisibleGroupNames((previous) => ({ ...previous, [code]: label }));
           } catch {
             attemptedGroupNames.current.delete(code);
           }
@@ -5701,7 +5888,7 @@ function MainWorkspace(): ReactElement {
   useEffect(() => {
     if (!profiles.isFetched) return;
     const uids: string[] = [];
-    for (const buddy of (buddies.data ?? []) as BuddyWire[]) uids.push(buddy.uid);
+    for (const buddy of effectiveBuddies.buddies ?? []) uids.push(buddy.uid);
     for (const request of (buddyRequests.data ?? []) as BuddyRequestWire[])
       uids.push(request.peerUid);
     for (const notify of (groupNotifies.data ?? []) as GroupNotifyWire[]) {
@@ -5720,7 +5907,7 @@ function MainWorkspace(): ReactElement {
     }
     resolveProfiles(uids);
   }, [
-    buddies.data,
+    effectiveBuddies.buddies,
     buddyRequests.data,
     groupNotifies.data,
     hiddenSessions.data,
@@ -7459,7 +7646,7 @@ function MainWorkspace(): ReactElement {
   // The target seq does NOT have to exist as a row: when QQ never synced it
   // (recalled / deleted / unsynced hole) we STILL swap in the window centred on
   // that seq. Landing there makes the neighbouring rows' seq gap render the
-  // clickable 「此处有 N 条消息缺失 · 点击拉取」 divider, and Toast explains the
+  // clickable 「此处有 N 条消息缺失，点击拉取」 divider, and Toast explains the
   // miss — i.e. the user can pull the missing messages instead of being dumped
   // back at the latest page. 普通未读跳转只要求找到区间内第一条真实消息。
   // 等会话选中后，按实际读取窗口的身份拒收迟到结果。
@@ -7675,9 +7862,7 @@ function MainWorkspace(): ReactElement {
           try {
             const rows = await fetchMissingContext(
               targetSeq,
-              preferenceValue('autoFetchMissingMessages')
-                ? preferenceDefaults.missingMessageContextCount
-                : preferenceValue('missingMessageContextCount'),
+              preferenceValue('missingMessageContextCount'),
               (range) =>
                 client.account.fetchGapMessages.query({ ...binding, kind, conv, ...range }),
               () => current() && autoContext(),
@@ -7796,10 +7981,10 @@ function MainWorkspace(): ReactElement {
   // Fast vs. slow is decided from the loaded window's seq range — there is no
   // paging probe. The window is a contiguous seq range (holes are recalled /
   // deleted rows, which no fetch can bring back), so:
-  //   · target in the window                 → scroll + flash (fast path)
-  //   · inside [minSeq, maxSeq] but absent   → a hole: toast, then scroll to the
-  //     nearest neighbour so the clickable 「消息缺失 · 点击拉取」 divider shows
-  //   · outside the range                    → rebuild a centred window (slow
+  //   - target in the window                 → scroll + flash (fast path)
+  //   - inside [minSeq, maxSeq] but absent   → a hole: toast, then scroll to the
+  //     nearest neighbour so the clickable 「消息缺失，点击拉取」 divider shows
+  //   - outside the range                    → rebuild a centred window (slow
   //     path, constant-cost 2 queries). If the target turns out to be a hole
   //     there too, we still land beside it and toast.
   const jumpToSeq = useCallback(
@@ -8134,7 +8319,10 @@ function MainWorkspace(): ReactElement {
 
   const handleOpenGroupFiles = useCallback(
     (conversation: Extract<Conversation, { type: 'group' }>) => {
-      const group = { code: conversation.id, name: conversation.group.name };
+      const group = {
+        code: conversation.id,
+        name: displayGroupName(conversation.group, conversation.id),
+      };
       if (
         resolveWorkspaceFeature(
           { id: 'groups.files', group },
@@ -9779,7 +9967,7 @@ function MainWorkspace(): ReactElement {
       return random;
     };
 
-    let plan: ComposerSendPlan;
+    let plan: ComposerSendPlan | undefined;
     let transferId: string | undefined;
     const reportToHost = (received: number, total: number) => {
       if (transferId && isCurrent())
@@ -9949,6 +10137,7 @@ function MainWorkspace(): ReactElement {
               targetId: target.targetId,
               ...(target.tempGroupCode ? { tempGroupCode: target.tempGroupCode } : {}),
               elements: toIpcElements(elements),
+              ...(preferenceValue('sendBareReply') ? { allowBareReply: true } : {}),
               preparedChatFont,
               transferId,
             });
@@ -9962,7 +10151,12 @@ function MainWorkspace(): ReactElement {
       }
       const reason = composerSendError(error);
       patchOptimistic({ state: 'failed', error: reason });
-      if (!mediaSend) pushToast({ tone: 'error', message: '发送失败', detail: reason });
+      if (!mediaSend || (plan?.kind === 'file' && isCurrent()))
+        pushToast({
+          tone: 'error',
+          message: plan?.kind === 'file' ? '文件发送失败' : '发送失败',
+          detail: reason,
+        });
       throw error;
     } finally {
       if (transferId) transferActivity?.setLocal(transferId);
@@ -9973,7 +10167,12 @@ function MainWorkspace(): ReactElement {
     if (!outcome.ok) {
       const reason = outcome.errMsg || outcome.hint || '服务端拒绝了这条消息';
       patchOptimistic({ state: 'failed', error: reason });
-      if (!mediaSend) pushToast({ tone: 'error', message: '发送失败', detail: reason });
+      if (!mediaSend || (plan?.kind === 'file' && isCurrent()))
+        pushToast({
+          tone: 'error',
+          message: plan?.kind === 'file' ? '文件发送失败' : '发送失败',
+          detail: reason,
+        });
       throw new Error(reason);
     }
 
@@ -9994,20 +10193,30 @@ function MainWorkspace(): ReactElement {
         void utils.account.mediaResource.messageLocations.invalidate();
         void utils.account.mediaResource.groupFileLocations.invalidate();
       }
+      const fileReceipt = {
+        peerType: target.peerType,
+        targetId: target.targetId,
+        ok: fileOutcome.ok,
+        ...(fileOutcome.result !== undefined ? { result: fileOutcome.result } : {}),
+        ...(fileOutcome.privateSequence !== undefined
+          ? { privateSequence: fileOutcome.privateSequence }
+          : {}),
+        ...(fileOutcome.random !== undefined ? { random: fileOutcome.random } : {}),
+      };
+      const fileRejected = target.peerType === 'c2c' && isSeqRejected(fileReceipt);
       patchOptimistic({
         fileSync: { fileId: fileOutcome.fileId, existingMsgIds: fileExistingMsgIds },
-        ...expectedKeysOf({
-          peerType: target.peerType,
-          targetId: target.targetId,
-          ok: fileOutcome.ok,
-          ...(fileOutcome.result !== undefined ? { result: fileOutcome.result } : {}),
-          ...(fileOutcome.privateSequence !== undefined
-            ? { privateSequence: fileOutcome.privateSequence }
-            : {}),
-          ...(fileOutcome.random !== undefined ? { random: fileOutcome.random } : {}),
-        }),
+        ...expectedKeysOf(fileReceipt),
+        ...(fileRejected ? { seqRejected: true } : {}),
         state: 'sent',
       });
+      if (fileRejected) {
+        pushToast({
+          tone: 'warning',
+          message: '文件可能未被服务端接收',
+          detail: '服务端未分配有效消息序号，文件可能未成功送达；可右键移除此占位后重试。',
+        });
+      }
       return outcome;
     }
     if (plan.kind === 'aiVoice' || plan.kind === 'flashTransfer') {
@@ -10181,7 +10390,7 @@ function MainWorkspace(): ReactElement {
       setGroupCallDraft({
         accountUin: user.identityValue,
         groupId: conversation.group.identityValue || conversation.id,
-        groupName: conversation.group.name || conversation.id,
+        groupName: displayGroupName(conversation.group, conversation.id),
         media,
       });
       return;
@@ -10227,7 +10436,8 @@ function MainWorkspace(): ReactElement {
 
   /**
    * Ark 面板「推荐好友 / 推荐群」的可选项：把好友、私聊会话对象及已缓存的个人资料
-   * 与全部群（`allGroups`）拍平成面板能直接过滤的列表（好友优先，按 QQ 号去重）。
+   * 与全部群（`allGroups`）拍平成面板能直接过滤的列表（好友优先，按 QQ 号去重），
+   * 并按最近会话顺序优先、其余按名称排序。
    *
    * 面板自己不碰 trpc（与 `arkLocation` 同一约定），所以这里只交数据、不做增量拉取：
    * 复用主界面已加载的好友、会话与资料缓存，放宽到非好友私聊与已知联系人。
@@ -10236,6 +10446,21 @@ function MainWorkspace(): ReactElement {
     const profileByUid = new Map(
       (profiles.data ?? []).map((profile) => [profile.uid, profile] as const),
     );
+    const recentFriendOrder = new Map<string, number>();
+    const recentGroupOrder = new Map<string, number>();
+    for (const [i, conv] of conversations.entries()) {
+      if (conv.type === 'direct') {
+        const uin = conv.otherUser.identityValue?.trim() ?? '';
+        if (/^[1-9]\d*$/.test(uin) && !recentFriendOrder.has(uin)) {
+          recentFriendOrder.set(uin, i);
+        }
+      } else if (conv.type === 'group') {
+        const code = conv.group.identityValue?.trim() ?? '';
+        if (/^[1-9]\d*$/.test(code) && !recentGroupOrder.has(code)) {
+          recentGroupOrder.set(code, i);
+        }
+      }
+    }
     const seenPersonIds = new Set<string>();
     const friends: ArkContactSource['friends'] = [];
     const pushPerson = (
@@ -10255,7 +10480,7 @@ function MainWorkspace(): ReactElement {
         avatarUrl: cachedAvatarUrl(avatarFromUin(normalizedId, 100) ?? undefined) ?? undefined,
       });
     };
-    for (const buddy of buddies.data ?? []) {
+    for (const buddy of effectiveBuddies.buddies ?? []) {
       const profile = profileByUid.get(buddy.uid);
       // 发给服务端的是 QQ 号（纯数字）；uid 只有当好友列表里没号时才退化使用。
       const id = buddy.uin || profile?.uin || '';
@@ -10288,8 +10513,11 @@ function MainWorkspace(): ReactElement {
       avatarUrl:
         cachedAvatarUrl(avatarFromGroupCode(group.groupCode, 100) ?? undefined) ?? undefined,
     }));
-    return { friends, groups };
-  }, [buddies.data, conversations, profiles.data, allGroups.data]);
+    return {
+      friends: sortArkContacts(friends, recentFriendOrder),
+      groups: sortArkContacts(groups, recentGroupOrder),
+    };
+  }, [effectiveBuddies.buddies, conversations, profiles.data, allGroups.data]);
 
   /**
    * 闪传文件框「发送」—— 面板给一组本地文件 + 封面，这里补上目标会话走 IPC。
@@ -10872,6 +11100,105 @@ function MainWorkspace(): ReactElement {
     }
   }
 
+  const arkContext = useMemo<ArkSegEditorContext>(() => {
+    const binding = pinSession.binding;
+    const online = Boolean(sendAccess.data?.qqOnline && sendAccess.data?.attachEnabled);
+    return {
+      contacts: arkContacts,
+      disabled: !online,
+      disabledHint: online ? undefined : '需要在线 QQ 实例才能由服务端生成卡片',
+      ...(binding
+        ? {
+            onFetchContactArk: async (input) => {
+              const res = await client.account.qqActions.contactArk.mutate({
+                ...binding,
+                ...input,
+              });
+              return res.arkJson;
+            },
+            onPrepareMiniApp: (input) =>
+              client.account.qqActions.miniAppCard.mutate({ ...binding, ...input }),
+          }
+        : {}),
+    };
+  }, [arkContacts, pinSession.binding, sendAccess.data?.attachEnabled, sendAccess.data?.qqOnline]);
+
+  async function sendElementMode(
+    conversation: Conversation,
+    plan: Exclude<ComposerElementSendPlan, { kind: 'normal' }>,
+  ): Promise<boolean> {
+    if (plan.kind === 'forward') {
+      const target = sendTargetOf(conversation);
+      if (!target) throw new Error('这个会话不支持发送聊天记录。');
+      const forwardTarget: MfTarget = {
+        id: conversation.id,
+        kind: target.peerType,
+        conv: target.targetId,
+        ...(target.tempGroupCode ? { tempGroupCode: target.tempGroupCode } : {}),
+        name: conversationRowName(conversation),
+        avatarUrl:
+          conversation.type === 'group'
+            ? conversation.group.avatarUrl
+            : conversation.type === 'direct'
+              ? conversation.otherUser.avatarUrl
+              : null,
+      };
+      const outcome = await forwardMergeDraft(
+        plan.draft,
+        forwardTarget,
+        pinSession.binding ?? undefined,
+      );
+      return outcome !== false;
+    }
+
+    const renderElements = plan.renderElements as RepeatElement[];
+    const body = messageBody(renderElements);
+    const buildPlan = async (): Promise<ComposerSendPlan> => {
+      if (plan.isSingleFile) {
+        const first = plan.elements[0] as { kind: 'file'; source?: unknown; fileName?: string };
+        const stashed = plan.fileAttachments.find((item) => item.index === 0)?.attachment;
+        const fileName = first.fileName || stashed?.name || '文件';
+        if (stashed) {
+          const path = window.weq?.pathForFile?.(stashed.file) ?? '';
+          return path
+            ? { kind: 'file', fileName, path }
+            : { kind: 'file', fileName, file: stashed.file };
+        }
+        if (typeof first.source === 'string' && first.source.trim()) {
+          return { kind: 'file', fileName, path: first.source.trim() };
+        }
+      }
+
+      const elements = plan.elements.map((item) => ({
+        ...(item as unknown as Record<string, unknown>),
+      }));
+      for (const { index, attachment } of plan.fileAttachments) {
+        const entry = elements[index];
+        if (!entry) continue;
+        const path = window.weq?.pathForFile?.(attachment.file) ?? '';
+        entry.source = path
+          ? path
+          : IS_WEB
+            ? attachment.file
+            : new Uint8Array(await attachment.file.arrayBuffer());
+      }
+      return { kind: 'elements', elements };
+    };
+
+    const scope = messageScopeRef.current;
+    await sendMessage(
+      body,
+      undefined,
+      { plan: buildPlan, elements: renderElements },
+      conversation,
+      () =>
+        scope === messageScopeRef.current &&
+        user.identityValue === useViewState.getState().openedUin,
+      pinSession.binding?.expectedAccountConfigId,
+    );
+    return true;
+  }
+
   /**
    * Ark 卡片面板「发送」—— 面板把卡片内容交上来，这里补上**当前会话**的
    * peerType / targetId 再走 IPC。三类载荷对应三条 route：
@@ -11241,7 +11568,7 @@ function MainWorkspace(): ReactElement {
     const record = active.record;
     const dt = new Date(record.backupTime);
     const date = `${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
-    const sourceTag = `${record.dirName.slice(0, 6)} · ${date}`;
+    const sourceTag = `${record.dirName.slice(0, 6)}（${date}）`;
     const detailByCode = new Map(
       ((allGroups.data ?? []) as GroupDetailWire[]).map((detail) => [detail.groupCode, detail]),
     );
@@ -11532,6 +11859,9 @@ function MainWorkspace(): ReactElement {
     handleLiveReaction,
     handleInputStatusRecord,
     latestPeerMessage,
+    (uids) => {
+      void refreshProfileCacheRef.current?.(uids);
+    },
   );
   const notificationSettingsState = (() => {
     if (!convSettings || convSettings.ownerKey !== messageScope || convSettings.kind === 'dataline')
@@ -11871,7 +12201,7 @@ function MainWorkspace(): ReactElement {
           targets.push({
             kind: 'group',
             conv: group.groupCode,
-            name: group.name || groupNameByCode.get(group.groupCode) || group.groupCode,
+            name: displayGroupName(group, group.groupCode),
             avatar: avatarFromGroupCode(group.groupCode) ?? null,
             ancestors: [],
           });
@@ -12101,6 +12431,7 @@ function MainWorkspace(): ReactElement {
     contactScope: string | null;
     conversation: Conversation;
     sender?: string;
+    senderUin?: string;
     cursor?: ProfilePreviewCursor;
     rows: MessageWire[];
     deletedIds?: ReadonlySet<string>;
@@ -12222,6 +12553,7 @@ function MainWorkspace(): ReactElement {
     source: PreviewSource,
     sender?: string,
     anchor?: HTMLElement,
+    senderUin?: string,
   ) {
     // 小Q 不在 c2c_msg_table 里，预览读不到消息；不弹空预览。
     if (conversation.type === 'direct' && conversation.directoryKind === 'aiAssistant') {
@@ -12248,6 +12580,7 @@ function MainWorkspace(): ReactElement {
       contactScope,
       conversation,
       sender,
+      senderUin,
       rows: [],
       loading: true,
       loadingMore: false,
@@ -12284,7 +12617,7 @@ function MainWorkspace(): ReactElement {
       if (!isCurrent()) return;
       const target = convFetchKey(conversation);
       const [page, deleted, hidden] = await Promise.all([
-        readProfilePreviewPage({ ...target, binding, sender }),
+        readProfilePreviewPage({ ...target, binding, sender, senderUin }),
         client.account.deletedMsgIds.query(target),
         client.account.hiddenDeletedMsgIds.query(target),
       ]);
@@ -12297,6 +12630,7 @@ function MainWorkspace(): ReactElement {
         contactScope,
         conversation,
         sender,
+        senderUin,
         cursor: page.cursor,
         rows: page.rows.map(toMessageWire),
         deletedIds: new Set(deleted.map(deletionIdentity)),
@@ -12335,6 +12669,7 @@ function MainWorkspace(): ReactElement {
         ...target,
         beforeSeq: first?.msgSeq,
         sender: snapshot.sender,
+        senderUin: snapshot.senderUin,
         cursor: snapshot.cursor,
       });
       if (
@@ -12628,6 +12963,7 @@ function MainWorkspace(): ReactElement {
             privatePreview.source,
             privatePreview.sender,
             privatePreview.anchor,
+            privatePreview.senderUin,
           )
         }
         onClose={closePrivatePreview}
@@ -12827,6 +13163,8 @@ function MainWorkspace(): ReactElement {
         scope: messageScope,
         tool: target.tool,
         exportMode: target.exportMode,
+        exportTab: target.exportTab,
+        analysisTab: target.analysisTab,
         revision: (previous?.revision ?? 0) + 1,
       }));
     } else if (target.kind === 'clone-create') {
@@ -12852,6 +13190,10 @@ function MainWorkspace(): ReactElement {
       shell.openPage('dressup');
     } else {
       if (shell.view === 'messages' && target.view !== 'messages') flushAllDirtyDrafts();
+      if (target.view === 'home' && !showHome) {
+        shell.switchView('messages', 'open');
+        return;
+      }
       if (target.view === 'guild-direct') {
         setMobileConversationList(true);
         changeConversationView('guild');
@@ -12938,7 +13280,7 @@ function MainWorkspace(): ReactElement {
   const openFeatureLink = useStableCallback((event: Event) => {
     const id: unknown = (event as CustomEvent<unknown>).detail;
     if (typeof id !== 'string' || useAppLock.getState().locked) return;
-    const entry = findLinkedAppEntry(id);
+    const entry = findLinkedAppEntry(id, showHome);
     if (entry) openAppSearchEntry(entry);
   });
   useEffect(() => {
@@ -13447,6 +13789,10 @@ function MainWorkspace(): ReactElement {
             groupNoticeCount={unreadMarkers.requests ? groupNoticeCount : 0}
             onViewChange={(view, navigation) =>
               settingsNavigation.navigate(() => {
+                if (view === 'home' && !showHome) {
+                  shell.switchView('messages', navigation);
+                  return;
+                }
                 if (view === 'guild-direct' || view === 'agentlab') {
                   setMobileConversationList(true);
                   changeConversationView(view === 'guild-direct' ? 'guild' : 'clone');
@@ -13461,8 +13807,10 @@ function MainWorkspace(): ReactElement {
                 shell.switchView(view, navigation);
               })
             }
+            showHome={showHome}
             onGoHome={() =>
               settingsNavigation.navigate(() => {
+                if (!showHome) return;
                 setSurfaceNavigation((value) => value + 1);
                 if (shell.view === 'messages') {
                   flushAllDirtyDrafts();
@@ -13563,6 +13911,7 @@ function MainWorkspace(): ReactElement {
               ) : searchPanelOpen && !groupResourceSearchPanel ? (
                 <SearchResultsPanel
                   key={searchAccountKey}
+                  showHome={showHome}
                   navigation={searchReturn}
                   renderers={messageRenderers}
                   user={user}
@@ -13745,6 +14094,9 @@ function MainWorkspace(): ReactElement {
                         conversationPrefs={currentViewPreferences}
                         drafts={drafts}
                         contacts={buddyContacts}
+                        contactsError={buddiesError}
+                        contactsUsingFallback={effectiveBuddies.usedOnlineFallback}
+                        onRetryContacts={retryBuddies}
                         categoryDefinitions={(categories.data ?? []) as CategoryWire[]}
                         specialContactSections={specialContactSections}
                         historicalContactSections={historicalContactSections}
@@ -13762,9 +14114,13 @@ function MainWorkspace(): ReactElement {
                       />
                       {view === sidebarView && (
                         <OverlayScrollbar
-                          targetSelector='.app-shell .sidebar-body [data-mobile-sidebar-active="true"] [data-retained-panel]:not([hidden])'
+                          targetSelector={
+                            view === 'messages' || view === 'contacts'
+                              ? '.app-shell .sidebar-body [data-mobile-sidebar-active="true"] [data-retained-panel]:not([hidden]) :is(.weq-conversation-window, .weq-contact-directory-scroll)'
+                              : '.app-shell .sidebar-body [data-mobile-sidebar-active="true"] [data-retained-panel]:not([hidden])'
+                          }
                           className="weq-sidebar-scrollbar"
-                          refreshKey={`sidebar:${shell.view}:${shell.query}`}
+                          refreshKey={`sidebar:${shell.view}:${shell.contactTab}:${shell.query}`}
                         />
                       )}
                     </>
@@ -13867,7 +14223,7 @@ function MainWorkspace(): ReactElement {
                   />
                 ) : null}
                 {settingsOpen || dressUpOpen ? null : (
-                  <RetainedTabs snapshotKey="main" activeKey={shell.view} animateSwitch>
+                  <RetainedTabs snapshotKey="main" activeKey={shell.view}>
                     <TabActivity
                       active={
                         shell.view === 'contacts' ||
@@ -13926,7 +14282,7 @@ function MainWorkspace(): ReactElement {
                             else setArkFeedState(null);
                           }}
                         />
-                      ) : shell.view === 'home' ? (
+                      ) : shell.view === 'home' && showHome ? (
                         <ChatHome nickname={user.displayName} avatarUrl={user.avatarUrl} />
                       ) : shell.view === 'agentlab' ? (
                         <Suspense fallback={workspaceLoading}>
@@ -14189,11 +14545,8 @@ function MainWorkspace(): ReactElement {
                               onSendArk={sendArkCard}
                               arkLocation={arkLocation}
                               arkContacts={arkContacts}
-                              defaultSignupGroupCode={
-                                selectedConversation?.type === 'group'
-                                  ? selectedConversation.group.identityValue
-                                  : undefined
-                              }
+                              arkContext={arkContext}
+                              onSendElementMode={sendElementMode}
                               onSendFlash={sendFlashTransfer}
                               onSendFlashPhoto={sendFlashPhoto}
                               onSendBubbleVideo={sendBubbleVideo}
@@ -14411,7 +14764,7 @@ function MainWorkspace(): ReactElement {
             <GroupAlbumDialog
               key={`${albumDialog.groupCode}:${albumDialog.initialAlbumId ?? ''}:${albumDialog.searchRevision ?? ''}`}
               groupCode={albumDialog.groupCode}
-              groupName={albumDialog.groupName}
+              groupName={groupNameByCode.get(albumDialog.groupCode) || albumDialog.groupName}
               initialAlbumId={albumDialog.initialAlbumId}
               onClose={() => setAlbumDialog(null)}
             />
@@ -14420,7 +14773,9 @@ function MainWorkspace(): ReactElement {
             <GroupFileDialog
               key={`${groupFileDialog.groupCode}:${groupFileDialog.initialFolderId ?? ''}:${groupFileDialog.initialFileId ?? ''}:${groupFileDialog.searchRevision ?? ''}`}
               groupCode={groupFileDialog.groupCode}
-              groupName={groupFileDialog.groupName}
+              groupName={
+                groupNameByCode.get(groupFileDialog.groupCode) || groupFileDialog.groupName
+              }
               initialFolderId={groupFileDialog.initialFolderId}
               initialFileId={groupFileDialog.initialFileId}
               onJumpToMessage={(sequence, messageId) =>
@@ -14441,7 +14796,9 @@ function MainWorkspace(): ReactElement {
               presentation="popover"
               anchor={groupSignDialog.anchor}
               groupCode={groupSignDialog.groupCode}
-              groupName={groupSignDialog.groupName}
+              groupName={
+                groupNameByCode.get(groupSignDialog.groupCode) || groupSignDialog.groupName
+              }
               avatarMenuContext={openChatAvatarMenuFromHost}
               onClose={() => setGroupSidebarPopover(null)}
             />
@@ -14452,7 +14809,9 @@ function MainWorkspace(): ReactElement {
               anchor={announcementsDialog.anchor}
               groupCode={announcementsDialog.groupCode}
               avatarMenuContext={announcementsInCurrentGroup ? openChatAvatarMenuFromHost : null}
-              groupName={announcementsDialog.groupName}
+              groupName={
+                groupNameByCode.get(announcementsDialog.groupCode) || announcementsDialog.groupName
+              }
               initialNoticeId={announcementsDialog.noticeId}
               onLocate={(seq, msgId) =>
                 jumpToConvSeq('group', announcementsDialog.groupCode, seq, true, undefined, msgId)
@@ -14487,7 +14846,11 @@ function MainWorkspace(): ReactElement {
               initialDressSlot={convSettings.initialDressSlot}
               kind={convSettings.kind}
               conv={convSettings.conv}
-              title={convSettings.title}
+              title={
+                convSettings.kind === 'group'
+                  ? groupNameByCode.get(convSettings.conv) || convSettings.title
+                  : convSettings.title
+              }
               anchor={convSettings.anchor}
               notificationState={notificationSettingsState}
               members={(convSettings.groupConversation?.members ?? []).map((m) => ({
@@ -14500,6 +14863,17 @@ function MainWorkspace(): ReactElement {
               }))}
               onClose={() => setConvSettings(null)}
               onReopen={reopenConversationSettings}
+              onOpenGroupEvents={
+                convSettings.kind === 'group'
+                  ? () => {
+                      const groupId = convSettings.conv;
+                      const groupName =
+                        groupNameByCode.get(convSettings.conv) || convSettings.title;
+                      setConvSettings(null);
+                      setGroupEventsDialog({ groupId, groupName });
+                    }
+                  : undefined
+              }
             />
           ) : null}
           {remarkTarget && (
@@ -14519,7 +14893,7 @@ function MainWorkspace(): ReactElement {
           {groupBugDialog ? (
             <GroupBugDialog
               groupId={groupBugDialog.groupCode}
-              groupName={groupBugDialog.groupName}
+              groupName={groupNameByCode.get(groupBugDialog.groupCode) || groupBugDialog.groupName}
               onClose={() => setGroupBugDialog(null)}
             />
           ) : null}
@@ -14527,7 +14901,9 @@ function MainWorkspace(): ReactElement {
             <GroupEventsDialog
               key={groupEventsDialog.groupId}
               groupId={groupEventsDialog.groupId}
-              groupName={groupEventsDialog.groupName}
+              groupName={
+                groupNameByCode.get(groupEventsDialog.groupId) || groupEventsDialog.groupName
+              }
               profiles={profileByUid}
               lookupMembers={groupMemberLookup.load}
               onClose={() => setGroupEventsDialog(null)}
@@ -14539,7 +14915,10 @@ function MainWorkspace(): ReactElement {
           {groupLeftMembersDialog ? (
             <GroupLeftMembersDialog
               groupCode={groupLeftMembersDialog.groupCode}
-              groupName={groupLeftMembersDialog.groupName}
+              groupName={
+                groupNameByCode.get(groupLeftMembersDialog.groupCode) ||
+                groupLeftMembersDialog.groupName
+              }
               members={groupLeftMemberRows}
               loading={groupLeftMembers.isFetching}
               error={groupLeftMembers.error ? (groupLeftMembers.error.message ?? '查询失败') : null}
@@ -14577,7 +14956,7 @@ function MainWorkspace(): ReactElement {
               presentation="popover"
               anchor={essenceDialog.anchor}
               groupCode={essenceDialog.groupCode}
-              groupName={essenceDialog.groupName}
+              groupName={groupNameByCode.get(essenceDialog.groupCode) || essenceDialog.groupName}
               essenceMessages={(() => {
                 const essence = (
                   selectedUid === essenceDialog.groupCode ? (groupEssence.data ?? []) : []
@@ -14645,7 +15024,7 @@ function MainWorkspace(): ReactElement {
                       (!memberCard.fromSpace &&
                       selectedConversation?.type === 'group' &&
                       !selectedConversation.generated
-                        ? selectedConversation.group.name
+                        ? displayGroupName(selectedConversation.group, selectedConversation.id)
                         : undefined));
                 return (
                   <MemberProfileCard
@@ -14701,6 +15080,7 @@ function MainWorkspace(): ReactElement {
               self={mergeForwardSelf}
               senderMode={mergeForwardDraft.senderMode}
               members={mergeForwardDraft.members}
+              arkContext={arkContext}
               targets={mergeForwardTargets}
               binding={pinSession.binding}
               sendAvailable={mergeForwardSendAvailable}
@@ -14710,7 +15090,16 @@ function MainWorkspace(): ReactElement {
             />
           ) : null}
           {taskFlashShare?.scope === messageScope && !interactionViewportLocked ? (
-            <Suspense fallback={null}>
+            <Suspense
+              fallback={
+                <DeferredSurfaceLoading
+                  title={taskFlashShare.name || '闪传文件'}
+                  presentation="floating"
+                  width={520}
+                  onClose={() => setTaskFlashShare(null)}
+                />
+              }
+            >
               <SearchFlashTransferViewer
                 key={taskFlashShare.filesetId}
                 filesetId={taskFlashShare.filesetId}
@@ -14737,6 +15126,7 @@ function MainWorkspace(): ReactElement {
             self={mergeForwardSelf}
             targets={mergeForwardTargets}
             sendAvailable={mergeForwardSendAvailable}
+            arkContext={arkContext}
             onClose={compositionWindow.close}
             onForward={forwardMergeDraft}
             onOpenTarget={openForwardTarget}
@@ -15127,18 +15517,31 @@ function MainWorkspace(): ReactElement {
           ? null
           : card,
       );
+      const pendingToastId = pushToast({
+        key: `poke:${groupCode ?? targetId}`,
+        tone: 'info',
+        durationKind: 'success',
+        title: '正在戳一戳…',
+        source: notificationOrigin,
+      });
       void client.account.sendPoke
         .mutate(
           groupCode
             ? { ...binding, peerType: 'group', targetId: groupCode, targetUin: targetId }
             : { ...binding, peerType: 'c2c', targetId },
         )
+        .then(() => {
+          useToast.getState().update(pendingToastId, {
+            tone: 'success',
+            title: '已戳一戳',
+            ttl: 1800,
+          });
+        })
         .catch((error: unknown) =>
-          pushToast({
+          useToast.getState().update(pendingToastId, {
             tone: 'error',
             title: '戳一戳失败',
             detail: error instanceof Error ? error.message : String(error),
-            source: notificationOrigin,
           }),
         );
     },
@@ -15549,6 +15952,12 @@ function MainWorkspace(): ReactElement {
                                                 source === 'contact' ? 'contact' : 'speech',
                                                 person.uid || person.id,
                                                 anchor,
+                                                /^[1-9]\d*$/.test(person.uin || '')
+                                                  ? person.uin
+                                                  : ['QQ', 'UIN'].includes(person.identityLabel) &&
+                                                      /^[1-9]\d*$/.test(person.identityValue || '')
+                                                    ? person.identityValue
+                                                    : undefined,
                                               );
                                             },
                                             close: (anchor) => {

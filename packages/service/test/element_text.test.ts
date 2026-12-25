@@ -240,7 +240,7 @@ describe('formatTime / messageToText', () => {
       senderUin: '10001',
       elements: [{ type: 'text', data: { textContent: 'hi' } } as RenderElement],
     } as unknown as ExportedMessage;
-    expect(messageToText(m)).toBe('10001 · 2026-06-01 12:00:00\nhi');
+    expect(messageToText(m)).toBe('10001  2026-06-01 12:00:00\nhi');
   });
 
   it('TABLE_HEADERS 形状（tabular 导出依赖列序）', () => {

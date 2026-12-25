@@ -39,12 +39,21 @@ vi.mock('../src/renderer/src/im-template/template/primitives', async (importOrig
     },
   };
 });
+const groupEventsEnabledMock = vi.hoisted(() => ({ value: true }));
 vi.mock('../src/renderer/src/trpc/client', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../src/renderer/src/trpc/client')>()),
   trpc: {
     account: {
       getAccountConfig: { useQuery: () => ({ data: undefined }) },
       getGroupAlbumAccessState: { useQuery: () => ({ data: undefined }) },
+      groupEvents: {
+        getGroupSettings: {
+          useQuery: () => ({
+            data: { settings: { enabled: groupEventsEnabledMock.value } },
+          }),
+        },
+        onJob: { useSubscription: () => undefined },
+      },
       qqActions: {
         groupJoinManagement: { useQuery: () => ({ data: undefined }) },
         groupSelectedTags: { useQuery: () => ({}) },
@@ -560,5 +569,14 @@ describe('群资料面板', () => {
     expect(card.querySelector('[role="switch"]')).toBeNull();
     act(() => card.querySelector<HTMLButtonElement>('.weq-group-weq-card-main')!.click());
     expect(openEvents).toHaveBeenCalledOnce();
+  });
+  it('群聊事件有效开关关闭时隐藏侧栏常驻卡片', () => {
+    groupEventsEnabledMock.value = false;
+    try {
+      mountPanel(undefined, undefined, { onOpenGroupEvents: vi.fn() });
+      expect(document.querySelector('.weq-group-weq-card')).toBeNull();
+    } finally {
+      groupEventsEnabledMock.value = true;
+    }
   });
 });

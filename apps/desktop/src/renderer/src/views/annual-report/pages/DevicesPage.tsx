@@ -1,6 +1,6 @@
 import { useEffect, useState, type CSSProperties, type ReactElement } from 'react';
 import type { DevicesClusterItem, DevicesLiveBuildItem, DevicesPageData } from '@weq/service';
-import { isAllTimeYear, reportEraLabel } from '@weq/service/report-time';
+import { reportEraLabel, reportNarrativeEra } from '@weq/service/report-time';
 import { PageFrame, type ReportPageProps } from '../pageFrame';
 import { usePrefersReducedMotion } from '../Odometer.shared';
 
@@ -36,16 +36,20 @@ export function DevicesPage({
   data,
   active,
 }: ReportPageProps<DevicesPageData>): ReactElement {
-  const allTime = isAllTimeYear(data.year);
   const reduce = usePrefersReducedMotion();
   const [drawn, setDrawn] = useState(false);
+  const isDrawn = drawn || (active && reduce);
 
   useEffect(() => {
     if (!active) {
       setDrawn(false);
       return undefined;
     }
-    const timer = window.setTimeout(() => setDrawn(true), reduce ? 0 : 280);
+    if (reduce) {
+      setDrawn(true);
+      return undefined;
+    }
+    const timer = window.setTimeout(() => setDrawn(true), 280);
     return () => window.clearTimeout(timer);
   }, [active, reduce]);
 
@@ -54,17 +58,17 @@ export function DevicesPage({
   const heroLabel = liveTop?.label ?? clusterTop?.label ?? '暂无记录';
   const heroShare = liveTop ? liveTop.share : (clusterTop?.share ?? 0);
   const heroSub = liveTop
-    ? `完整模式实时记录 · ${fmt(data.live?.total ?? 0)} 条人类消息`
-    : `私聊特征参考 · ${fmt(data.clusterTotal)} 条消息`;
+    ? `完整模式实时记录（${fmt(data.live?.total ?? 0)} 条人类消息）`
+    : `私聊特征参考（${fmt(data.clusterTotal)} 条消息）`;
   const hasCluster = data.clusterTotal > 0;
   const visibleClusters = data.clusters.filter((item) => item.count > 0);
   const topBuilds = data.live?.topBuilds.slice(0, 6) ?? [];
 
   return (
     <PageFrame page={page} active={active} ghost="OS" ghostPlacement="bottom-right">
-      <div className="weq-dev" data-drawn={drawn ? 'yes' : 'no'}>
+      <div className="weq-dev" data-drawn={isDrawn ? 'yes' : 'no'}>
         <header className="weq-dev-kicker weq-report-line" style={{ '--i': 1 } as CSSProperties}>
-          <span>{reportEraLabel(data.year)} · 常用设备分布</span>
+          <span>{reportEraLabel(data.year)} / 常用设备分布</span>
           <span className="weq-dev-kicker-meta">
             {data.live ? (
               <>
@@ -82,9 +86,7 @@ export function DevicesPage({
 
         <section className="weq-dev-stage">
           <div className="weq-dev-hero weq-report-line" style={{ '--i': 2 } as CSSProperties}>
-            <p className="weq-dev-lede">
-              {allTime ? '有记录以来' : `${data.year} 年`}，对面最常拿起的设备是——
-            </p>
+            <p className="weq-dev-lede">{reportNarrativeEra(data.year)}，对面最常拿起的设备是——</p>
             <h2 className={`weq-dev-word${heroLabel.length >= 6 ? ' is-long' : ''}`}>
               {heroLabel}
             </h2>
@@ -106,9 +108,15 @@ export function DevicesPage({
                   <b>实时记录的发送端</b>
                   <span>
                     {fmt(data.live.total)} 条
-                    {data.live.botCount > 0 ? ` · 另含 ${fmt(data.live.botCount)} 条机器人` : ''}
-                    {data.live.officialCount > 0
-                      ? ` · ${fmt(data.live.officialCount)} 条公众号`
+                    {data.live.botCount > 0 || data.live.officialCount > 0
+                      ? `，另含 ${[
+                          data.live.botCount > 0 ? `${fmt(data.live.botCount)} 条机器人` : '',
+                          data.live.officialCount > 0
+                            ? `${fmt(data.live.officialCount)} 条公众号`
+                            : '',
+                        ]
+                          .filter(Boolean)
+                          .join('、')}`
                       : ''}
                   </span>
                 </div>

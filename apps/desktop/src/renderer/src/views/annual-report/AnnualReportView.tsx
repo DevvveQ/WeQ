@@ -19,7 +19,14 @@ import {
 } from 'lucide-react';
 import type { ReportManifest } from '@weq/service';
 import { z } from 'zod/v3';
-import { ALL_TIME_YEAR, reportEraLabel, reportPeriodLabel } from '@weq/service/report-time';
+import {
+  ALL_TIME_YEAR,
+  isAllTimeYear,
+  reportEraLabel,
+  reportKindLabel,
+  reportPeriodLabel,
+  reportTimePhrase,
+} from '@weq/service/report-time';
 import { client, trpc } from '../../trpc/client';
 import { EmptyState } from '../../components/EmptyState';
 import { AnnualReportStage } from './AnnualReportStage';
@@ -99,12 +106,13 @@ const ReportPageContent = memo(function ReportPageContent({
  * 各自要扫自己的那几列 / 解自己的正文 —— 这里把它翻译成人话，告诉用户主进程
  * 此刻卡在哪一步，而不是只转一个圈。
  */
-function computationDescription(pageId: string): string {
+function computationDescription(pageId: string, year: number): string {
+  const timePhrase = reportTimePhrase(year);
   switch (pageId) {
     case 'overview':
-      return '正在扫描私聊与群聊消息，统计这一年发出 / 收到多少条';
+      return `正在扫描私聊与群聊消息，统计${timePhrase}发出 / 收到多少条`;
     case 'dress':
-      return '正在扫描这一年发出的消息，统计用过的气泡、字体与挂件';
+      return `正在扫描${timePhrase}发出的消息，统计用过的气泡、字体与挂件`;
     case 'spark':
       return '正在按「会话 × 日期」扫私聊记录，找最忙的一天与最长火花';
     case 'friends':
@@ -132,7 +140,7 @@ function computationDescription(pageId: string): string {
     case 'end':
       return '正在收尾这一份报告';
     default:
-      return '正在本地统计这一年';
+      return isAllTimeYear(year) ? '正在本地统计全部记录' : '正在本地统计这一年';
   }
 }
 
@@ -143,6 +151,7 @@ function computationDescription(pageId: string): string {
  */
 function ReportPageLoading({
   page,
+  year,
   order,
   readyCount,
   total,
@@ -153,6 +162,7 @@ function ReportPageLoading({
   onRetry,
 }: {
   page: ReportManifest['pages'][number];
+  year: number;
   order: number;
   readyCount: number;
   total: number;
@@ -217,10 +227,10 @@ function ReportPageLoading({
             </span>
           </div>
           <p className="weq-report-page-status-title">
-            {queued ? '排队等待统计' : '正在整理'}第 {order} 页 · {page.title}
+            {queued ? '排队等待统计' : '正在整理'}第 {order} 页：{page.title}
           </p>
           {!queued && (
-            <p className="weq-report-page-status-desc">{computationDescription(page.id)}</p>
+            <p className="weq-report-page-status-desc">{computationDescription(page.id, year)}</p>
           )}
           {!queued && cancellable && delayElapsed ? (
             <button type="button" className="weq-report-page-cancel" onClick={onCancel}>
@@ -393,8 +403,19 @@ function ReportDeckView({
   const generationRef = useRef(0);
   const fontRequest = useRef(0);
   const inFlight = useRef(
-    new Map<string, { requestId: string; promise: Promise<void>; foreground: boolean }>(),
+    new Map<
+      string,
+      { requestId: string; promise: Promise<void>; foreground: boolean; demoted: boolean }
+    >(),
   );
+  const cancelAllInFlight = useCallback(() => {
+    for (const pending of inFlight.current.values()) {
+      void client.account.annualReport.cancelPageData
+        .mutate({ requestId: pending.requestId })
+        .catch(() => undefined);
+    }
+    inFlight.current.clear();
+  }, []);
   const reduceMotion = usePrefersReducedMotion();
   /** 全屏播放的宿主：元素级全屏请求打在报告根节点上，应用自己的标题栏与图标栏留在外面。 */
   const rootRef = useRef<HTMLDivElement>(null);
@@ -437,19 +458,24 @@ function ReportDeckView({
    * 当前页注册的翻页守卫，供「我的主场」先处理轮盘转动。
    * 存在 ref 里而不是 state：注册/注销发生在页面的 effect 里，用 state 会让
    * context value 变化再触发页面重渲，绕回来又重新注册。
+   * 绑定注册时的 slide ID：退场页冻结视觉渲染态时不触发卸载前的重渲，
+   * 守卫则按 currentSlideRef 立即失效，避免在退场动画期间截走新页的翻页手势。
    */
-  const guardRef = useRef<PageTurnGuard | null>(null);
+  const guardRef = useRef<{ slide: string | undefined; fn: PageTurnGuard } | null>(null);
+  const currentSlideRef = useRef<string | undefined>(undefined);
   const registerPageGuard = useCallback((guard: PageTurnGuard) => {
-    guardRef.current = guard;
+    const entry = { slide: currentSlideRef.current, fn: guard };
+    guardRef.current = entry;
     return () => {
       // 只清掉自己那个 —— 翻页时新页可能已经先注册上来了。
-      if (guardRef.current === guard) guardRef.current = null;
+      if (guardRef.current === entry) guardRef.current = null;
     };
   }, []);
-  const runPageGuard = useCallback(
-    (direction: 1 | -1) => guardRef.current?.(direction) ?? false,
-    [],
-  );
+  const runPageGuard = useCallback((direction: 1 | -1) => {
+    const entry = guardRef.current;
+    if (!entry || entry.slide !== currentSlideRef.current) return false;
+    return entry.fn(direction);
+  }, []);
 
   const setReportFontId = useCallback((itemId: number | null) => {
     // applyReportFont 会先把 ttf 加载好再落 CSS；失败时静默还原（返回 false），
@@ -463,17 +489,17 @@ function ReportDeckView({
   useLayoutEffect(() => {
     if (appliedDeckKeyRef.current === deckKey) return;
     appliedDeckKeyRef.current = deckKey;
+    cancelAllInFlight();
     const restored = restoreSnapshot();
     setDeck(restored.deck);
     setStates(restored.states);
-    inFlight.current.clear();
     pageScroll.current.clear();
     homeCardIndex.current = 0;
     generationRef.current += 1;
     setReportFontIdState(0);
     fontRequest.current++;
     clearReportFont([rootRef.current, overlayHostRef.current]);
-  }, [deckKey, restoreSnapshot]);
+  }, [deckKey, restoreSnapshot, cancelAllInFlight]);
 
   /**
    * 全屏播放：把整个报告根节点交给 Fullscreen API。
@@ -510,16 +536,16 @@ function ReportDeckView({
     return () => document.removeEventListener('fullscreenchange', onFullscreenChange);
   }, []);
 
-  // 离开报告时把注入的换字样式收干净，别影响应用其余部分。
+  // 离开报告时取消仍在途的页面计算，并把注入的换字样式收干净，别影响应用其余部分。
   useEffect(() => {
     const fontTargets = [rootRef.current, overlayHostRef.current];
     return () => {
       generationRef.current++;
-      inFlight.current.clear();
+      cancelAllInFlight();
       fontRequest.current++;
       clearReportFont(fontTargets);
     };
-  }, []);
+  }, [cancelAllInFlight]);
 
   // 报告是全视口的固定舞台：进来时把页面滚回顶部，上一屏可能已经滚到别处。
   useEffect(() => {
@@ -581,15 +607,21 @@ function ReportDeckView({
       const pending = inFlight.current.get(pageId);
       if (pending) {
         if (!foreground || pending.foreground) return pending.promise;
-        // 后台预取同页时用户来到了这一页：沿用同一次计算，交出取消权并通知主进程提权。
+        // 后台预取或先前降权页再次成为当前页：沿用同一次计算并通知主进程提权。
         pending.foreground = true;
+        pending.demoted = false;
         void client.account.annualReport.promotePageData
           .mutate({ requestId: pending.requestId })
           .catch(() => undefined);
         return pending.promise;
       }
       const requestId = crypto.randomUUID();
-      const entry = { requestId, promise: undefined as unknown as Promise<void>, foreground };
+      const entry = {
+        requestId,
+        promise: undefined as unknown as Promise<void>,
+        foreground,
+        demoted: false,
+      };
       const clearInFlight = () => {
         if (inFlight.current.get(pageId) === entry) inFlight.current.delete(pageId);
       };
@@ -658,6 +690,7 @@ function ReportDeckView({
   const onEntry = entry && index === 0;
   const currentPage = pages[index - pageOffset];
   const currentSlide = onEntry ? ENTRY_SLIDE : currentPage?.id;
+  currentSlideRef.current = currentSlide;
   const [navigation, setNavigation] = useState({
     current: currentSlide,
     index,
@@ -686,31 +719,36 @@ function ReportDeckView({
   }, [leaving, navigation]);
 
   const currentStatus = currentPage ? states[currentPage.id]?.status : undefined;
-  const cancelPage = useCallback((pageId: string, resetToIdle = false) => {
+  const cancelPage = useCallback((pageId: string) => {
     const pending = inFlight.current.get(pageId);
     if (!pending) return;
     inFlight.current.delete(pageId);
-    setStates((current) => {
-      if (!resetToIdle) return { ...current, [pageId]: { status: 'cancelled' } };
-      if (current[pageId]?.status !== 'loading') return current;
-      const next = { ...current };
-      delete next[pageId];
-      return next;
-    });
+    setStates((current) => ({ ...current, [pageId]: { status: 'cancelled' } }));
     void client.account.annualReport.cancelPageData
       .mutate({ requestId: pending.requestId })
       .catch(() => undefined);
   }, []);
 
-  // 离开前台加载页时取消它；被抢占的后台预取由调度 effect 以 resetToIdle 静默取消。
+  const demotePage = useCallback((pageId: string) => {
+    const pending = inFlight.current.get(pageId);
+    if (!pending) return;
+    if (!pending.foreground && pending.demoted) return;
+    pending.foreground = false;
+    pending.demoted = true;
+    void client.account.annualReport.demotePageData
+      .mutate({ requestId: pending.requestId })
+      .catch(() => undefined);
+  }, []);
+
+  // 滑离加载中的前台页时降权到后台继续算完并回填缓存，不再中止在途计算。
   const previousVisiblePage = useRef<string | undefined>(currentSlide);
   useEffect(() => {
     const previous = previousVisiblePage.current;
     previousVisiblePage.current = currentSlide;
     if (!tabActive || !previous || previous === currentSlide || previous === ENTRY_SLIDE) return;
     const pending = inFlight.current.get(previous);
-    if (pending?.foreground) cancelPage(previous);
-  }, [cancelPage, currentSlide, tabActive]);
+    if (pending?.foreground) demotePage(previous);
+  }, [demotePage, currentSlide, tabActive]);
 
   useLayoutEffect(() => {
     if (!tabActive || !currentSlide || (currentStatus !== 'ok' && !onEntry)) return;
@@ -720,7 +758,7 @@ function ReportDeckView({
     if (slide) slide.scrollTop = pageScroll.current.get(currentSlide) ?? 0;
   }, [tabActive, currentSlide, currentStatus, onEntry]);
 
-  // 本地统计只维持一个请求，当前页优先并可抢占后台预取；后台预取从当前页向两侧扩散。
+  // 本地统计优先服务当前页：被抢占的后台预取改为降权保留，不再取消丢进度；后台预取从当前页向两侧扩散。
   // QQ 空间走独立网络，慢请求不挡住本地卡片，也不因连续翻页重复启动。
   useEffect(() => {
     if (!tabActive || onEntry || !manifestCurrent) return;
@@ -732,21 +770,18 @@ function ReportDeckView({
     if (currentPage) {
       const pendingCurrent = inFlight.current.get(currentPage.id);
       if (pendingCurrent && !pendingCurrent.foreground) {
-        // 后台预取正好算到当前页：直接转正并提权，不丢掉已有进度。
+        // 后台预取或降权在途页正好算到当前页：直接转正并提权，不丢掉已有进度。
         void loadPage(currentPage.id, true);
         return;
       }
       if (isIdle(currentPage.id)) {
         if (currentPage.id !== 'qzone' && localBusy) {
           for (const [pageId, entry] of activeLocal) {
-            if (!entry.foreground) cancelPage(pageId, true);
+            if (!entry.demoted) demotePage(pageId);
           }
         }
-        const stillLocalBusy = [...inFlight.current.keys()].some((pageId) => pageId !== 'qzone');
-        if (currentPage.id === 'qzone' || !stillLocalBusy) {
-          void loadPage(currentPage.id, true);
-          return;
-        }
+        void loadPage(currentPage.id, true);
+        return;
       }
     }
 
@@ -762,7 +797,7 @@ function ReportDeckView({
       return scheduleBackgroundLoad(() => {
         if (isIdle(next.id)) return loadPage(next.id);
       }, SLIDE_EXIT_MS);
-  }, [tabActive, onEntry, manifestCurrent, currentPage, pages, states, loadPage, cancelPage]);
+  }, [tabActive, onEntry, manifestCurrent, currentPage, pages, states, loadPage, demotePage]);
 
   const retryPage = (pageId: string) => {
     setStates((current) => {
@@ -836,7 +871,7 @@ function ReportDeckView({
         <EmptyState
           icon={<Sparkles />}
           title={`${reportEraLabel(year)}还没有可讲的卡片`}
-          body="至少需要发出过一条私聊或群聊消息，年度报告才会出现。"
+          body="至少需要发出过一条私聊或群聊消息，这份报告才会出现。"
         />
         <button type="button" onClick={entry ? backToEntry : onRetry}>
           {entry ? '换个年份' : '重新读取'}
@@ -878,9 +913,7 @@ function ReportDeckView({
           >
             {reportPeriodLabel(year)}
           </span>
-          <span className="weq-report-brand-name">
-            {year === ALL_TIME_YEAR ? '全部记录' : '年度报告'}
-          </span>
+          <span className="weq-report-brand-name">{reportKindLabel(year)}</span>
           {scopeLabel ? <span className="weq-report-brand-scope">{scopeLabel}</span> : null}
         </div>
         <div className="weq-report-progress">
@@ -931,17 +964,20 @@ function ReportDeckView({
           const pageIndex = pages.indexOf(page);
           const state = states[page.id] ?? IDLE_PAGE;
           const current = page.id === currentSlide;
-          const active = current && tabActive;
+          const interactive = current && tabActive;
+          // 退场页在 rp-slide-out 期间冻结离开前的渲染态（不立刻翻 active=false），
+          // 避免销毁里程表滚轮或触发 data-enter="out" 反向过渡与退场动画打架。
+          const pageActive = (current || page.id === leaving) && tabActive;
           return (
             <div
               className={`weq-report-slide${current ? ' is-active' : ''}`}
               key={page.id}
               data-slide-direction={navigation.direction}
-              aria-hidden={!active}
-              inert={!active}
-              tabIndex={active ? 0 : -1}
+              aria-hidden={!interactive}
+              inert={!interactive}
+              tabIndex={interactive ? 0 : -1}
               onScroll={
-                active && state.status === 'ok'
+                interactive && state.status === 'ok'
                   ? (event) => pageScroll.current.set(page.id, event.currentTarget.scrollTop)
                   : undefined
               }
@@ -951,6 +987,7 @@ function ReportDeckView({
               state.status === 'cancelled' ? (
                 <ReportPageLoading
                   page={page}
+                  year={year}
                   order={pageIndex + 1}
                   readyCount={readyCount}
                   total={pages.length}
@@ -972,7 +1009,7 @@ function ReportDeckView({
               ) : null}
               {state.status === 'ok' ? (
                 <ReportViewContext.Provider value={page.id === 'end' ? endContext : contextValue}>
-                  <ReportPageContent page={page} data={state.data} active={active} />
+                  <ReportPageContent page={page} data={state.data} active={pageActive} />
                 </ReportViewContext.Provider>
               ) : null}
             </div>

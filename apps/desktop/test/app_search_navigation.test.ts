@@ -380,7 +380,7 @@ describe('功能搜索实际导航', () => {
         { closeWorkspace: vi.fn(), openExport, requestedSelection },
       );
       select('export', mode);
-      expect(openExport).toHaveBeenCalledWith(null, { mode, fixed: false });
+      expect(openExport).toHaveBeenCalledWith(null, { mode, fixed: false, tab: 'export' });
       expect(requestedSelection.current).toBeNull();
     },
   );

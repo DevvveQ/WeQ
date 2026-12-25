@@ -92,7 +92,7 @@
 
 | 方式 | 适用场景 | 入口与文档 |
 | --- | --- | --- |
-| **桌面版内置 Web** | 电脑已运行 WeQ，希望通过本机或局域网浏览器访问同一份数据 | 「设置 → 服务 → 浏览器访问」 · [Web 服务与手机连接](https://devvveq.github.io/WeqDocs/guide/remote-web) |
+| **桌面版内置 Web** | 电脑已运行 WeQ，希望通过本机或局域网浏览器访问同一份数据 | 「设置 → 服务 → 浏览器访问」，详见 [Web 服务与手机连接](https://devvveq.github.io/WeqDocs/guide/remote-web) |
 | **独立 WeQ Web** | NAS、服务器或 WSL 等无桌面环境 | [独立部署说明](./apps/web/README.md) |
 | **WeQ Remote** | 手机与电脑配对，在移动端浏览电脑里的聊天记录 | [WeQ-Remote 仓库](https://github.com/DevvveQ/WeQ-Remote) |
 
@@ -114,7 +114,7 @@ pnpm dev
 
 ## 社区与致谢
 
-- **项目链接**：[问题反馈](https://github.com/DevvveQ/WeQ/issues) · [QQ 交流群](https://qm.qq.com/q/ysMZoAcC1a) · [更新日志](./CHANGELOG.md) · [免责声明与使用说明](https://devvveq.github.io/WeqDocs/guide/disclaimer) · [许可协议](./LICENSE)
+- **项目链接**：[问题反馈](https://github.com/DevvveQ/WeQ/issues)、[QQ 交流群](https://qm.qq.com/q/ysMZoAcC1a)、[更新日志](./CHANGELOG.md)、[免责声明与使用说明](https://devvveq.github.io/WeqDocs/guide/disclaimer)、[许可协议](./LICENSE)
 - **相关项目**：微信聊天记录的导出和分析可使用 [WeChatDataAnalysis](https://github.com/LifeArchiveProject/WeChatDataAnalysis)。
 - **致谢**：感谢 [NapNeko 团队](https://github.com/NapNeko)、[webark-im-template](https://github.com/dogxii/webark-im-template)、[QQBackup](https://github.com/QQBackup) 和所有 [WeQ 贡献者](https://github.com/DevvveQ/WeQ/graphs/contributors)提供的实现参考、聊天界面模板和资料。
 

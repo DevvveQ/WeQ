@@ -55,10 +55,11 @@ export function collectionSearchDocument(
       ? htmlPlainText(item.cachedContent.richMediaContent.rawData)
       : '',
   ].filter((value): value is string => Boolean(value));
-  const sources = [item.author?.strId, item.author?.groupName].filter((value): value is string =>
+  const authorName = item.author?.name?.trim() || item.author?.strId?.trim();
+  const sources = [authorName, item.author?.groupName].filter((value): value is string =>
     Boolean(value),
   );
-  const sourceName = sources.join(' · ');
+  const sourceName = sources.join(' / ');
   return {
     cid: item.cid,
     kind: item.kind,
@@ -68,6 +69,7 @@ export function collectionSearchDocument(
     names: [
       ...titles,
       ...sources,
+      item.author?.strId,
       summary.linkSummary?.publisher,
       summary.richMediaSummary?.publisher,
       summary.videoSummary?.storeFileInfo?.name,

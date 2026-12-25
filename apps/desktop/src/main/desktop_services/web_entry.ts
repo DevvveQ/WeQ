@@ -118,7 +118,7 @@ function selectionPage(
   return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 ${remote ? '<meta name="referrer" content="same-origin">' : ''}
 <meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark">
-<title>WeQ · 打开账号</title><style>
+<title>WeQ - 打开账号</title><style>
 body{font:16px/1.5 system-ui,sans-serif;margin:0;padding:24px;color:CanvasText;background:Canvas}
 main{max-width:32rem;margin:10vh auto}
 header{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:1.125rem}
@@ -173,7 +173,7 @@ ${
           return `${item.authorized ? `<form method="post" action="${returnTo.slice(0, -1)}${ACCOUNT_SELECT}">` : ''}
 ${button}
 <span class="avatar" aria-hidden="true"${avatar}>${escapeHtml(initial)}</span>
-<span class="account-name">${escapeHtml(item.displayName)} <small>${escapeHtml(item.uin)}${item.static ? ' · 静态备份' : ''}</small></span>
+<span class="account-name">${escapeHtml(item.displayName)} <small>${escapeHtml(item.uin)}${item.static ? '（静态备份）' : ''}</small></span>
 <small class="status"${item.online ? ' data-online' : ''}>${status}</small>
 </button>${item.authorized ? '</form>' : ''}`;
         })

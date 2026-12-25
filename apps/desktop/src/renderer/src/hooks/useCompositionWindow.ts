@@ -96,7 +96,7 @@ export function useToolWindowCloseRequest(
 export function mirrorCompositionStyles(
   source: Document,
   target: Document,
-  titleText = 'WeQ · 合成聊天记录',
+  titleText = 'WeQ - 合成聊天记录',
   bodyClass = 'weq-composition-window-body',
 ): () => void {
   if (!target.title) target.title = titleText;
@@ -117,7 +117,6 @@ export function mirrorCompositionStyles(
       'data-theme',
       'data-background',
       'data-component-style',
-      'data-special-number-font',
       'data-privacy',
       'style',
       'lang',
@@ -146,7 +145,7 @@ export function mirrorCompositionStyles(
 export function useCompositionWindow() {
   return useToolWindow({
     name: 'weq-compose',
-    title: 'WeQ · 合成聊天记录',
+    title: 'WeQ - 合成聊天记录',
     width: 1000,
     height: 680,
     bodyClass: 'weq-composition-window-body',

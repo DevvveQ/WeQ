@@ -50,7 +50,8 @@
   right: 0;
   display: grid;
   width: 26px;
-  height: 22px;
+  height: 26px;
+  min-height: 26px;
   flex: 0 0 auto;
   margin-left: auto;
   place-items: center;
@@ -78,7 +79,7 @@
 }
 
 /* 不带 tab 的面板（位置卡片，见 locationCardPanel.tsx）用一行标题代替 tab 条：
- * 高度与 .ark-tabs 对齐（22px 内容 + 上下 6px），切换过去时面板不会跳。 */
+ * 高度与 .ark-tabs 对齐（26px 内容 + 上下 6px），切换过去时面板不会跳。 */
 
 .ark-head {
   display: flex;
@@ -124,15 +125,21 @@
 .ark-tab {
   display: inline-flex;
   flex: 0 0 auto;
+  box-sizing: border-box;
+  height: 26px;
+  min-height: 26px;
   align-items: center;
+  justify-content: center;
   gap: 4px;
-  padding: 4px 9px;
+  padding: 0 9px;
   border: 0;
   border-radius: 999px;
   background: color-mix(in srgb, var(--weq-fg-muted, #858585) 8%, transparent);
   color: var(--weq-fg-secondary, #666666);
   font-family: inherit;
   font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
   cursor: pointer;
   transition:
     background 130ms ease,
@@ -297,6 +304,174 @@
   border: 1px dashed color-mix(in srgb, var(--weq-fg-muted, #858585) 26%, transparent);
   border-radius: 12px;
   color: color-mix(in srgb, var(--weq-fg-muted, #858585) 55%, transparent);
+}
+
+/* 获取网页预览时的 shimmer 骨架：与空占位同尺寸（290×84），结果出来原地换卡。 */
+.ark-preview-skeleton {
+  display: grid;
+  width: 290px;
+  max-width: 100%;
+  min-height: 84px;
+  box-sizing: border-box;
+  grid-template-columns: minmax(0, 1fr) 58px;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 12px;
+  border: 1px solid color-mix(in srgb, var(--im-color-line, #dedede) 72%, transparent);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--weq-fg-muted, #858585) 5%, transparent);
+}
+
+.ark-preview-skeleton-main {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+}
+
+.ark-preview-skeleton-title {
+  width: 74%;
+  height: 13px;
+  border-radius: 999px;
+}
+
+.ark-preview-skeleton-line {
+  width: 100%;
+  height: 9px;
+  border-radius: 999px;
+}
+
+.ark-preview-skeleton-line.is-short {
+  width: 58%;
+}
+
+.ark-preview-skeleton-thumb {
+  width: 58px;
+  height: 58px;
+  border-radius: 9px;
+}
+
+/* ── 图文 Ark 面板（仅 Windows 工具栏入口）────────────────────────────── */
+
+.tuwen-ark-panel {
+  width: min(560px, calc(100% - 28px));
+}
+
+.tuwen-ark-head > svg {
+  color: var(--weq-accent-effective, #0099ff);
+}
+
+.tuwen-ark-body {
+  gap: 10px;
+}
+
+.tuwen-url-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.tuwen-url-row .link-card-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.tuwen-url-row .link-card-input input {
+  padding: 7px 0;
+}
+
+.tuwen-input-clear {
+  display: grid;
+  width: 18px;
+  height: 18px;
+  flex: 0 0 auto;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: color-mix(in srgb, var(--weq-fg-muted, #858585) 90%, transparent);
+  cursor: pointer;
+  transition:
+    background 120ms ease,
+    color 120ms ease;
+}
+
+.tuwen-input-clear:hover {
+  background: color-mix(in srgb, var(--weq-fg-muted, #858585) 16%, transparent);
+  color: var(--weq-fg-primary, #111111);
+}
+
+.tuwen-fetch-btn {
+  display: inline-flex;
+  height: 32px;
+  min-height: 32px;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--weq-accent-effective, #0099ff) 12%, transparent);
+  color: var(--weq-accent-effective, #0099ff);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background 130ms ease,
+    filter 130ms ease,
+    opacity 130ms ease;
+}
+
+.tuwen-fetch-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--weq-accent-effective, #0099ff) 19%, transparent);
+}
+
+.tuwen-fetch-btn:active:not(:disabled) {
+  filter: brightness(0.96);
+}
+
+.tuwen-fetch-btn:disabled {
+  opacity: 0.56;
+  cursor: not-allowed;
+}
+
+.tuwen-fetch-error,
+.tuwen-domain-warning {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-style: normal;
+  line-height: 1.35;
+}
+
+.tuwen-fetch-error {
+  color: var(--media-danger, #f0483e);
+}
+
+.tuwen-domain-warning {
+  color: color-mix(in srgb, var(--weq-warning, #d97706) 88%, var(--weq-fg-primary, #111111));
+}
+
+.tuwen-domain-warning > svg {
+  flex: 0 0 auto;
+}
+
+html[data-theme='dark'] .tuwen-fetch-btn {
+  background: color-mix(in srgb, var(--weq-accent-effective, #0099ff) 18%, transparent);
+}
+
+html[data-theme='dark'] .tuwen-fetch-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--weq-accent-effective, #0099ff) 26%, transparent);
+}
+
+html[data-theme='dark'] .tuwen-domain-warning {
+  color: color-mix(in srgb, var(--weq-warning, #d97706) 48%, #ffffff);
 }
 
 /* 位置卡片的紧凑预览：一行摘要，替换掉重复的静态地图卡（见 locationCardPanel.tsx 的
@@ -863,7 +1038,10 @@ html[data-theme='dark'] .ark-map {
 }
 
 .ark-panel .link-card-btn {
-  padding: 5px 10px;
+  height: 28px;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0 10px;
 }
 
 /* ── 深色下压一档 ────────────────────────────────────────────────────────── */
@@ -883,4 +1061,229 @@ html[data-theme='dark'] .ark-suggest {
 
 html[data-theme='dark'] .ark-contact-list {
   box-shadow: 0 14px 34px rgba(0, 0, 0, 0.6);
+}
+
+/* ── 共享 Ark 分段编辑器（元素编辑模式 / 合成聊天记录共用） ────────────── */
+
+.ark-preview.is-compact {
+  margin-top: 6px;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--im-color-line, #dedede) 72%, transparent);
+  border-radius: 10px;
+}
+
+.weq-ark-seg {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.weq-ark-seg-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.weq-ark-seg-json,
+.weq-ark-seg-gen {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.weq-ark-seg-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.weq-ark-seg-error {
+  color: var(--media-danger, #f0483e);
+  font-size: 11.5px;
+  line-height: 1.35;
+}
+
+/* ── 输入框元素编辑模式 ──────────────────────────────────────────────────── */
+
+.composer > .composer-element-panel {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding: 4px var(--composer-side-inset, 22px) 4px 0;
+  gap: 6px;
+  overflow: hidden;
+}
+
+:where(html[data-weq-layout='single']) .chat-pane.has-composer-element-mode {
+  --mobile-element-mode-height: clamp(240px, 46dvh, 380px);
+  --composer-height: calc(
+    var(--mobile-element-mode-height) +
+    62px +
+    var(--mobile-composer-safe-bottom, 0px)
+  ) !important;
+}
+
+:where(html[data-weq-layout='single']) .chat-pane.has-composer-element-mode .composer {
+  grid-template-rows: var(--mobile-element-mode-height) 48px;
+}
+
+:where(html[data-weq-layout='single'])
+  .chat-pane.has-composer-element-mode
+  .composer
+  > :is(.composer-quote-slot, .mobile-composer-expand-button) {
+  display: none;
+}
+
+:where(html[data-weq-layout='single'])
+  .chat-pane.has-composer-element-mode
+  .composer
+  > .composer-tools {
+  grid-row: 2;
+}
+
+:where(html[data-weq-layout='single']) .composer > .composer-element-panel {
+  grid-row: 1;
+  padding: 6px 8px;
+}
+
+.composer-element-warn-actions {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+}
+
+.composer-element-warn {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 9px;
+  border: 1px solid color-mix(in srgb, var(--media-danger, #f0483e) 35%, transparent);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--media-danger, #f0483e) 8%, transparent);
+  color: var(--weq-fg-primary, #111111);
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.composer-element-warn > svg {
+  flex: 0 0 auto;
+  color: var(--media-danger, #f0483e);
+}
+
+.composer-element-warn > span {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.composer-element-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.composer-element-foot {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+.composer-element-hint {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--weq-fg-muted, #858585);
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composer-element-hint.is-error {
+  color: var(--media-danger, #f0483e);
+}
+
+.composer-element-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--weq-fg-secondary, #555555);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.3;
+  cursor: pointer;
+  transition:
+    background 130ms ease,
+    color 130ms ease,
+    border-color 130ms ease;
+}
+
+.composer-element-btn.ghost {
+  border-color: color-mix(in srgb, var(--im-color-line, #dedede) 80%, transparent);
+  background: color-mix(in srgb, var(--weq-fg-muted, #858585) 6%, transparent);
+}
+
+.composer-element-btn.ghost:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--weq-fg-muted, #858585) 14%, transparent);
+  color: var(--weq-fg-primary, #111111);
+}
+
+.composer-element-clear {
+  display: inline-grid;
+  width: 32px;
+  height: 32px;
+  flex: 0 0 auto;
+  place-items: center;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--im-color-line, #dedede) 80%, transparent);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--weq-fg-muted, #858585) 6%, transparent);
+  color: var(--weq-fg-secondary, #555555);
+  cursor: pointer;
+  transition:
+    background 130ms ease,
+    color 130ms ease,
+    border-color 130ms ease;
+}
+
+.composer-element-clear:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--media-danger, #f0483e) 45%, transparent);
+  background: color-mix(in srgb, var(--media-danger, #f0483e) 10%, transparent);
+  color: var(--media-danger, #f0483e);
+}
+
+.composer-element-clear:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.composer-element-btn.danger {
+  border-color: color-mix(in srgb, var(--media-danger, #f0483e) 45%, transparent);
+  color: var(--media-danger, #f0483e);
+}
+
+.composer-element-btn.danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--media-danger, #f0483e) 12%, transparent);
+}
+
+.composer-element-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }

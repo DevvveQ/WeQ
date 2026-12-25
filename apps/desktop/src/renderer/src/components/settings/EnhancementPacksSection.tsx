@@ -296,7 +296,7 @@ export function EnhancementPacksSection() {
                       title={
                         waiting || canPause
                           ? `${primaryLabel}${pack.name}`
-                          : `${primaryLabel}${pack.name} · ${enhancementBytes(pack.downloadBytes)}${missing ? `\n${missing}` : ''}`
+                          : `${primaryLabel}${pack.name}（${enhancementBytes(pack.downloadBytes)}）${missing ? `\n${missing}` : ''}`
                       }
                       aria-label={`${primaryLabel}${pack.name}`}
                       disabled={Boolean(pack.blocker && !canPause)}
@@ -359,7 +359,7 @@ export function EnhancementPacksSection() {
                     {operation?.total ? (
                       <span className="weq-enhancement-phase" title={operation?.source}>
                         {status}
-                        {operation?.source ? ` · ${operation.source}` : ''}
+                        {operation?.source ? `（${operation.source}）` : ''}
                       </span>
                     ) : null}
                   </div>

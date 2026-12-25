@@ -98,7 +98,7 @@ function MemberRefreshProgress({ task, busy, control }: ReturnType<typeof useGro
       <div role="status">
         {labels[progress.status]}
         {groups.total > 0 && (
-          <NumericText>{` · 已处理 ${groups.done}/${groups.total} 个群${groups.failed ? `，${groups.failed} 个失败` : ''}`}</NumericText>
+          <NumericText>{`，已处理 ${groups.done}/${groups.total} 个群${groups.failed ? `，${groups.failed} 个失败` : ''}`}</NumericText>
         )}
       </div>
       {pending && (
@@ -290,7 +290,7 @@ export function RelationGraphView({
   const showPreviewCount = useCallback((count: number | null) => {
     if (!previewStat.current || !settledStat.current) return;
     if (count !== null) {
-      const label = `${count} 节点 · 预览`;
+      const label = `${count} 节点（预览）`;
       if (previewStat.current.textContent !== label) previewStat.current.textContent = label;
     }
     const previewVisible = count !== null;
@@ -437,13 +437,13 @@ export function RelationGraphView({
             <span ref={previewStat} className="weq-number weq-number-inherit" hidden />
             <span ref={settledStat}>
               {overlapMode && overlap ? (
-                <NumericText>{`${overlap.groups.length} 个群 · ${overlap.totalPeople} 位群友 · ${overlap.pairs.filter((item) => item.weight > 0).length} 对群有交集`}</NumericText>
+                <NumericText>{`${overlap.groups.length} 个群，${overlap.totalPeople} 位群友，${overlap.pairs.filter((item) => item.weight > 0).length} 对群有交集`}</NumericText>
               ) : preparing ? (
                 <span role="status">
                   {mode === 'groups' ? '正在生成群聊网络…' : '正在生成群友圈子…'}
                 </span>
               ) : graph ? (
-                <NumericText>{`${graph.nodes.length} 节点 · ${graphEdgeCount(graph)} 连线 · ${graph.communityCount} 圈子`}</NumericText>
+                <NumericText>{`${graph.nodes.length} 节点，${graphEdgeCount(graph)} 连线，${graph.communityCount} 圈子`}</NumericText>
               ) : (
                 '暂无数据'
               )}
@@ -903,7 +903,7 @@ function GroupPickerModal({ groups, mode, value, onClose, onConfirm }) {
           <div>
             <strong>{title}</strong>
             <span>
-              {mode === 'blacklist' ? '黑名单' : '白名单'} · 共{' '}
+              {mode === 'blacklist' ? '黑名单' : '白名单'}，共{' '}
               {<span className="weq-number weq-number-inherit">{groups.length}</span>} 个群
             </span>
           </div>
@@ -960,12 +960,14 @@ function GroupPickerModal({ groups, mode, value, onClose, onConfirm }) {
                 >
                   <AvatarPicture className="weq-grouppick-avatar" src={avatar} group />
                   <span className="weq-grouppick-meta">
-                    <strong title={group.name}>{group.name || group.code}</strong>
+                    <strong title={group.remark?.trim() || group.name}>
+                      {group.remark?.trim() || group.name || group.code}
+                    </strong>
                     <small>
                       命中{' '}
-                      <span className="weq-number weq-number-inherit">{group.sharedCount}</span> 位
-                      · <span className="weq-number weq-number-inherit">{group.memberCount}</span>{' '}
-                      人
+                      <span className="weq-number weq-number-inherit">{group.sharedCount}</span>{' '}
+                      位，
+                      <span className="weq-number weq-number-inherit">{group.memberCount}</span> 人
                     </small>
                   </span>
                   <span className="weq-grouppick-check">

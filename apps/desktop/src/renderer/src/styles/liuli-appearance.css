@@ -15,7 +15,7 @@
   --weq-skin-popup-radius: var(--weq-radius-card);
   --weq-skin-border-width: 1px;
   --weq-skin-input-border-width: 1px;
-  --weq-skin-primary-border-width: 0px;
+  --weq-skin-primary-border-width: 1px;
   --weq-skin-toggle-radius: 999px;
 
   /* M3 角色：从用户强调色派生主色、次色、第三色与容器层次。
@@ -338,7 +338,7 @@ html[data-theme][data-component-style='liuli']
 }
 
 html[data-theme][data-component-style='liuli'] body :is(.conversation-row, .contact-row) .row-meta {
-  color: var(--weq-liuli-on-glass-3);
+  color: var(--weq-fg-time);
   font-variant-numeric: tabular-nums;
 }
 
@@ -530,7 +530,7 @@ html[data-theme][data-component-style='liuli'] body .message-time-divider {
   padding: 3px 10px;
   border: 1px solid var(--weq-liuli-hairline);
   background: color-mix(in srgb, var(--weq-liuli-surface-high) 82%, transparent);
-  color: var(--weq-liuli-on-glass-2);
+  color: var(--weq-fg-time);
   font-variant-numeric: tabular-nums;
 }
 
@@ -989,10 +989,22 @@ html[data-theme][data-component-style='liuli'] body ::-webkit-scrollbar-thumb:ho
 }
 
 .weq-style-preview[data-component-preview='liuli'] .weq-style-preview-button.is-primary {
-  border-width: 0;
+  border-width: var(--weq-skin-primary-border-width);
   border-color: transparent;
   background: var(--weq-accent-solid);
   color: var(--weq-accent-solid-foreground);
+}
+
+/* 琉璃禁用主按钮保留 1px 透明边框，与次按钮等高但不额外画出描边。 */
+html[data-theme][data-component-style='liuli'] body
+  :is(
+    .weq-action-primary,
+    .primary-button,
+    .composer-send,
+    .weq-clean-go:not(.is-danger),
+    button:is([class*='-primary']:not([data-danger]), .is-primary)
+  ):disabled:not(.weq-set-btn-primary) {
+  border-color: transparent;
 }
 
 @media (prefers-reduced-motion: reduce) {

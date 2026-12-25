@@ -27,7 +27,11 @@ import { useIntentSenseStatus } from './context.shared';
 import { ReplySuggestionHistory } from './ReplySuggestionHistory';
 import { ReplySuggestionDetailsPanel } from './ReplySuggestionDetailsPanel';
 import type { ReplySuggestionHistoryEntry, SuggestionUnsentMessage } from '@weq/service';
-import { INTENT_TUNING, MAX_INTENT_CONTEXT_MESSAGES } from '@weq/service/intent-context';
+import {
+  INTENT_TUNING,
+  MAX_INTENT_CONTEXT_MESSAGES,
+  resolveIntentFeatureEnabled,
+} from '@weq/service/intent-context';
 import type { Message } from '../../im-template/template/types';
 import { formatSuggestionAge } from '../../lib/suggestionExpiry';
 import { useAutomaticAiRestricted } from '../../lib/dataSaver';
@@ -124,8 +128,11 @@ export function IntentSuggestionBar({
   const manual = status.data?.suggestionMode === 'manual' || restricted;
   const replyAllowed =
     replyTargetId !== null || (status.data?.suggestAfterSelf === true && !!latestMessageId);
-  const overridden = status.data?.conversationOverrides?.[`${kind}:${conv}`];
-  const active = overridden !== false && !!status.data?.suggestionsEnabled;
+  const active = resolveIntentFeatureEnabled(
+    status.data?.suggestionsEnabled,
+    status.data?.suggestionOverrides,
+    `${kind}:${conv}`,
+  );
   const unsentMessages = useMemo(() => {
     if (!active || !messages) return undefined;
     const unsent: SuggestionUnsentMessage[] = [];
@@ -626,8 +633,7 @@ export function IntentSuggestionBar({
               <span className="weq-int-suggest-empty weq-int-suggest-expired" title={emptyText}>
                 <span className="weq-int-suggest-expired-label">上次推荐已过期</span>
                 <span className="weq-int-suggest-expired-age">
-                  {' '}
-                  · <NumericText>{expiredAge}</NumericText>前
+                  （<NumericText>{expiredAge}</NumericText>前）
                 </span>
               </span>
             ) : list.length === 0 ? (

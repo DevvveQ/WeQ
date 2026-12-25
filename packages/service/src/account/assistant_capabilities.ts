@@ -31,10 +31,6 @@ export function assistantCapabilityGuidance(
   );
   add(['list_group_members'], '群里定位某人发言可配合 list_group_members 把昵称解析成 uid。');
   add(
-    ['inspect_timeline'],
-    '多人中比较关系亲疏或升温降温时，至少对 2-3 个不同候选分别跑 inspect_timeline 并核对原文，不拿单一排行或单人重复调用下定论。',
-  );
-  add(
     ['get_message_details', 'transcribe_voice_message'],
     '语音先读详情中的 transcript，已有转写直接使用；没有时再 transcribe_voice_message（默认按 WeQ 设置在本地模型与 QQ 在线转写间回退，缺本地缓存时会自动在线补拉）。按返回 source/offline 说明通道；模型或在线转写不可用时如实说明，识别的 emotion 只是模型线索，不是对方真实心理的证明。',
   );
@@ -65,10 +61,6 @@ export function assistantCapabilityGuidance(
   add(
     ['get_red_bag_detail', 'grab_red_bag'],
     '查红包先 get_red_bag_detail，不自动领取；用户明确要求领取时先看 selfClaim，已领取或自己发出的不再抢。grab_red_bag 成功后按返回的领取金额（分）换算展示，不能编造到账或把查询说成已领取。',
-  );
-  add(
-    ['get_db_columns'],
-    '确需数据库探索时列信息工具名是 get_db_columns（配合 list_databases / list_db_tables），不要调用不存在的旧名称。',
   );
   add(
     ['run_js'],

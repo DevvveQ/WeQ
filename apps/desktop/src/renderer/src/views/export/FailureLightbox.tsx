@@ -59,8 +59,8 @@ export function FailureLightbox({
           <div className="weq-exp-dialog-title">
             <strong>导出失败详情</strong>
             <span title={taskName}>
-              {taskName} · 共{' '}
-              <span className="weq-number weq-number-inherit">{failures.length}</span> 个失败
+              {taskName}（共{' '}
+              <span className="weq-number weq-number-inherit">{failures.length}</span> 个失败）
             </span>
           </div>
           <button

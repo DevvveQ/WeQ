@@ -105,7 +105,7 @@ describe('任务结果已读状态', () => {
       const registry = new BackgroundTaskRegistry();
       const taskId = registry.start({
         kind: 'database',
-        name: '数据库体检 · synthetic.db',
+        name: '数据库体检：synthetic.db',
         destination: 'db-checkup',
       });
       if (status !== 'running') registry.finish(taskId, status);
@@ -143,7 +143,7 @@ describe('任务结果已读状态', () => {
     const start = () =>
       registry.start({
         kind: 'database',
-        name: '数据库体检 · synthetic.db',
+        name: '数据库体检：synthetic.db',
         destination: 'db-checkup',
         ownerId: 'checkup-page',
         scope: { uin: 'synthetic' },

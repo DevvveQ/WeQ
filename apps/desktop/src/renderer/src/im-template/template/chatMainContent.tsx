@@ -88,7 +88,8 @@ export function ChatMainContent({
   onSendArk,
   arkLocation,
   arkContacts,
-  defaultSignupGroupCode,
+  arkContext,
+  onSendElementMode,
   onSendFlash,
   onSendFlashPhoto,
   onSendBubbleVideo,
@@ -196,7 +197,8 @@ export function ChatMainContent({
   | 'onSendArk'
   | 'arkLocation'
   | 'arkContacts'
-  | 'defaultSignupGroupCode'
+  | 'arkContext'
+  | 'onSendElementMode'
   | 'onSendFlash'
   | 'onSendFlashPhoto'
   | 'onSendBubbleVideo'
@@ -294,6 +296,7 @@ export function ChatMainContent({
   onSelectTool?: (item: ToolPaneItem) => void;
 }) {
   const groupMessages = useClientPreferences(() => preferenceValue('groupConsecutiveMessages'));
+  const stickyMessageAvatar = useClientPreferences(() => preferenceValue('stickyMessageAvatar'));
   if (view === 'contacts') {
     return (
       <>
@@ -378,6 +381,7 @@ export function ChatMainContent({
         groupMessages &&
         (activeConversation?.type === 'direct' || activeConversation?.type === 'group')
       }
+      stickyMessageAvatar={stickyMessageAvatar}
       composerActions={composerActions}
       messageRenderers={messageRenderers}
       loading={loadingMessages}
@@ -420,7 +424,8 @@ export function ChatMainContent({
       onSendArk={onSendArk}
       arkLocation={arkLocation}
       arkContacts={arkContacts}
-      defaultSignupGroupCode={defaultSignupGroupCode}
+      arkContext={arkContext}
+      onSendElementMode={onSendElementMode}
       onSendFlash={onSendFlash}
       onSendFlashPhoto={onSendFlashPhoto}
       onSendBubbleVideo={onSendBubbleVideo}

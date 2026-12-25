@@ -65,6 +65,8 @@ vi.mock('../src/renderer/src/trpc/client', () => {
         groupName: mock.groupName,
       };
     if (name === 'friendRemarkState') return { remark: mock.remark };
+    if (name === 'groupNameState') return { name: mock.groupName };
+    if (name === 'groupRemarkState') return { remark: mock.remark };
     return {
       categories: mock.categories,
       friends: [{ uid: 'u_peer', categoryId: mock.categoryId }],
@@ -104,6 +106,8 @@ vi.mock('../src/renderer/src/trpc/client', () => {
         qqWrite: {
           peerState: query('peerState'),
           friendRemarkState: query('friendRemarkState'),
+          groupNameState: query('groupNameState'),
+          groupRemarkState: query('groupRemarkState'),
           friendRoster: query('friendRoster'),
           friendRemark: mutation('friendRemark'),
           groupRemark: mutation('groupRemark'),
@@ -489,3 +493,58 @@ it.each([false, true])('备注编辑及读取失败状态（%s）按 Esc 取消�
     document.removeEventListener('keydown', close);
   }
 });
+
+it('QQProfileField 与 ProfileInlineField 空态占位按钮带 is-empty 样式类，有值时不带', () => {
+  render('friendRemark', '');
+  expect(button('编辑备注').textContent).toBe('添加备注');
+  expect(button('编辑备注').classList.contains('is-empty')).toBe(true);
+
+  render('friendRemark', '已有备注');
+  expect(button('编辑备注').textContent).toBe('已有备注');
+  expect(button('编辑备注').classList.contains('is-empty')).toBe(false);
+
+  act(() =>
+    root.render(
+      h(ProfileInlineField, {
+        label: '群昵称',
+        initial: '',
+        editable: true,
+        disabled: false,
+        onSave: async () => true,
+      }),
+    ),
+  );
+  expect(button('编辑群昵称').textContent).toBe('设置群昵称');
+  expect(button('编辑群昵称').classList.contains('is-empty')).toBe(true);
+
+  act(() =>
+    root.render(
+      h(ProfileInlineField, {
+        label: '群昵称',
+        initial: '合成群昵称',
+        editable: true,
+        disabled: false,
+        onSave: async () => true,
+      }),
+    ),
+  );
+  expect(button('编辑群昵称').textContent).toBe('合成群昵称');
+  expect(button('编辑群昵称').classList.contains('is-empty')).toBe(false);
+});
+
+it.each(['friendRemark', 'groupRemark'] as const)(
+  '%s 在离线且为空时保留整行显示未设置文本，恢复在线原地切为添加备注按钮',
+  (field) => {
+    mock.online = false;
+    render(field, '');
+    const row = host.querySelector('.weq-profile-data-row');
+    expect(row).not.toBeNull();
+    expect(row?.querySelector('.weq-profile-data-label')?.textContent).toBe('备注');
+    expect(row?.querySelector('span.weq-contact-value.is-empty')?.textContent).toBe('未设置');
+    expect(host.querySelector('button')).toBeNull();
+
+    mock.online = true;
+    render(field, '');
+    expect(button('编辑备注').textContent).toBe('添加备注');
+  },
+);

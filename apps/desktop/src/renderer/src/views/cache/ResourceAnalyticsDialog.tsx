@@ -541,7 +541,7 @@ function CategoryBars({ stats, totals }: { stats: ResourceStat[]; totals: Totals
                   ) : (
                     <span className="weq-number weq-number-inherit">{pct.toFixed(1)}</span>
                   )}
-                  % · <NumericText>{secondary}</NumericText>
+                  %，<NumericText>{secondary}</NumericText>
                 </small>
               </span>
             </div>
@@ -568,7 +568,7 @@ function ShareBar({
               key={s.label}
               className="weq-ra-shareseg"
               style={{ width: `${(s.bytes / total) * 100}%`, background: s.color }}
-              title={`${s.label} · ${fmtBytes(s.bytes)} · ${s.files} 个`}
+              title={`${s.label}（${fmtBytes(s.bytes)}，${s.files} 个）`}
             />
           ) : null,
         )}
@@ -581,13 +581,13 @@ function ShareBar({
               <i style={{ background: s.color }} />
               <span className="weq-ra-share-lbl">{s.label}</span>
               <span className="weq-ra-share-val">
-                <span className="weq-number weq-number-inherit">{fmtBytes(s.bytes)}</span> ·{' '}
+                <span className="weq-number weq-number-inherit">{fmtBytes(s.bytes)}</span>（
                 {pct >= 10 ? (
                   <span className="weq-number weq-number-inherit">{pct.toFixed(0)}</span>
                 ) : (
                   <span className="weq-number weq-number-inherit">{pct.toFixed(1)}</span>
                 )}
-                %
+                %）
               </span>
             </span>
           );
@@ -633,7 +633,7 @@ function MonthlyBars({
           const bucket = data[m]!;
           const v = metric === 'bytes' ? bucket.bytes : bucket.files;
           const pct = max > 0 ? (v / max) * 100 : 0;
-          const title = `${m} · ${bucket.files} 个文件 · ${fmtBytes(bucket.bytes)}`;
+          const title = `${m}：${bucket.files} 个文件，${fmtBytes(bucket.bytes)}`;
           return (
             <div className="weq-ra-mcol" key={m} title={title}>
               <div className="weq-ra-mtrack">

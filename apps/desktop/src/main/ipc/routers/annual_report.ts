@@ -158,7 +158,7 @@ function buildShareOverlay(nick: string, avatar?: Buffer): string {
     }
   </style>
   <div class="weq-shot-share">${face}${name}</div>
-  <div class="weq-shot-sign">来自 WEQ · github.com/DevvveQ/WeQ</div>`;
+  <div class="weq-shot-sign">来自 WEQ - github.com/DevvveQ/WeQ</div>`;
 }
 
 const reportExportInput = z.object({
@@ -346,7 +346,7 @@ async function executeQzoneShare(id: string, services: AccountServices, initial:
       input.ugcRight,
     );
     backgroundTasks.finish(id, 'completed', {
-      note: `说说已发表 · ${input.richvals.length} 张图`,
+      note: `说说已发表，共 ${input.richvals.length} 张图`,
       qzonePost: published.tid ? { uin: scope.uin, tid: published.tid } : undefined,
     });
     save({ phase: 'finished' });
@@ -494,6 +494,15 @@ export const annualReportRouter = router({
       const entry = pageDataTasks.get(input.requestId);
       if (!entry || entry.controller.signal.aborted) return { promoted: false };
       return { promoted: entry.report.promotePageData(entry.controller.signal) };
+    }),
+
+  /** 将用户已滑离的前台加载请求降回后台队列，保留在途计算与缓存回填。 */
+  demotePageData: procedure
+    .input(z.object({ requestId: z.string().min(1).max(128) }))
+    .mutation(({ input }) => {
+      const entry = pageDataTasks.get(input.requestId);
+      if (!entry || entry.controller.signal.aborted) return { demoted: false };
+      return { demoted: entry.report.demotePageData(entry.controller.signal) };
     }),
 
   /** 取消一个正在计算的单页请求；已结束或未知的 requestId 幂等返回 false。 */

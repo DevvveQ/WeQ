@@ -2,7 +2,7 @@
 import { expect, it } from 'vitest';
 import { composerSubmission } from '../src/renderer/src/im-template/template/composerSubmission';
 
-it('正文、引用和额外 token 按原有顺序交接，保留原始输入快照', () => {
+it('引用排在最前面，正文与额外 token 保持原序，保留原始输入快照', () => {
   const input = {
     body: ' 正文 ',
     singleToken: null,
@@ -10,7 +10,7 @@ it('正文、引用和额外 token 按原有顺序交接，保留原始输入快
     options: { extraTokens: ['语音'] },
   };
   expect(composerSubmission(input)).toEqual({
-    payloadBody: ' 正文 引用语音',
+    payloadBody: '引用 正文 语音',
     empty: false,
     clearsBody: true,
   });
@@ -41,16 +41,28 @@ it.each([' ', '\n', '\n\n', ' \t\r\n', '\n 正文 \n'])('正文 %j 原样提交�
   });
 });
 
-it('只有引用补一个普通空格，真正空消息不可提交', () => {
+it('只有引用默认补一个普通空格，允许裸引用时直接发引用；真正空消息不可提交', () => {
   expect(composerSubmission({ body: '', singleToken: null, quoteToken: null }).empty).toBe(true);
   expect(composerSubmission({ body: '', singleToken: null, quoteToken: '引用' })).toEqual({
-    payloadBody: ' 引用',
+    payloadBody: '引用 ',
+    empty: false,
+    clearsBody: true,
+  });
+  expect(
+    composerSubmission({
+      body: '',
+      singleToken: null,
+      quoteToken: '引用',
+      options: { allowBareReply: true },
+    }),
+  ).toEqual({
+    payloadBody: '引用',
     empty: false,
     clearsBody: true,
   });
   expect(
     composerSubmission({ body: '\n ', singleToken: null, quoteToken: '引用' }).payloadBody,
-  ).toBe('\n 引用');
+  ).toBe('引用\n ');
 });
 
 it('引用带附件或额外元素时不补空格，忽略引用的独立操作仍不可空发', () => {

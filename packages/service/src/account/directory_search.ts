@@ -2,6 +2,7 @@ import type { AccountSession } from '@weq/account';
 import { classifyChatType, toChatTypeNumber, ChatType } from '@weq/codec';
 import { createPinyinMatcher } from '@weq/codec/pinyin-search';
 import { searchNameRank } from './search_policy';
+import { displayGroupName } from '../common/display_name';
 
 export type SearchConversationView = 'regular' | 'hidden' | 'deleted' | 'groupAssistant';
 
@@ -214,7 +215,10 @@ export async function searchContacts(
   for (const row of direct) recordLastMsgTime(row.targetUid, row.sendTime);
   if (recent) for (const [uid, row] of recent) recordLastMsgTime(uid, row.sendTime);
   const groupNames = new Map(
-    details.map((row) => [row.groupCode.toString(), row.groupName || row.remark]),
+    details.map((row) => {
+      const code = row.groupCode.toString();
+      return [code, displayGroupName(row, code)];
+    }),
   );
   type Candidate = {
     uid: string;

@@ -15,6 +15,7 @@ export function ReplySuggestionsSection() {
   return (
     <AiFeatureSettingsLayout
       page="reply-suggestions"
+      resetId="suggestion-basic"
       imageFeature="suggestions"
       settings={settings}
       title="推荐回复"
@@ -46,7 +47,7 @@ export function ReplySuggestionsSection() {
             control={
               <SegmentedControl
                 label="推荐回复模式"
-                value={s ? (s.suggestionMode ?? 'auto') : null}
+                value={s ? (s.suggestionMode ?? 'manual') : null}
                 disabled={disabled}
                 onChange={(suggestionMode) => void patch({ suggestionMode })}
                 options={[
@@ -72,7 +73,7 @@ export function ReplySuggestionsSection() {
             settingId="suggestions-effort"
             ariaLabel="推荐回复思考强度"
             model={s?.suggestionProviderRef ?? null}
-            effort={s?.suggestionReasoningEffort ?? ''}
+            effort={s?.suggestionReasoningEffort ?? 'lowest'}
             disabled={disabled}
             onChange={(suggestionReasoningEffort) => void patch({ suggestionReasoningEffort })}
           />
@@ -84,6 +85,7 @@ export function ReplySuggestionsSection() {
           {s?.suggestionMode !== 'manual' ? (
             <Card
               title="触发方式"
+              resetId="suggestion-trigger"
               settingId="suggestions-advanced"
               icon={<MousePointerClick size={15} strokeWidth={1.8} />}
             >

@@ -63,6 +63,10 @@ it('手机壳的断连和恢复复用同一横幅，Wi-Fi 恢复不提前报成�
   window.weqRemoteShell = { openMenu: vi.fn(), connectionFailed };
   window.weqRemoteConnection = { state: 'connected' };
   await act(async () => window.dispatchEvent(new Event('weq-remote-shell-ready')));
+  // 首次握手阶段不误报连接失败，仅在连接建立后断线重连时上报。
+  expect(connectionFailed).not.toHaveBeenCalled();
+  await act(async () => useWebConnection.getState().connected());
+  await act(async () => useWebConnection.getState().disconnected());
   expect(connectionFailed).toHaveBeenCalledOnce();
   expect(useToast.getState().toasts).toHaveLength(0);
   await act(async () => vi.advanceTimersByTime(2000));
@@ -114,6 +118,8 @@ it('切换入口后的新网页补读恢复回执，不需要先重新显示断�
 });
 
 it('Android 壳接口晚于初始状态就绪时仍补报已有的实时断连', async () => {
+  await act(async () => useWebConnection.getState().connected());
+  await act(async () => useWebConnection.getState().disconnected());
   window.weqRemoteConnection = { state: 'connected' };
   await act(async () => window.dispatchEvent(new Event('weq-remote-connection')));
   const connectionFailed = vi.fn();

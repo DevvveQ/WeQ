@@ -721,6 +721,6 @@ describe('QQ 写 IPC 边界', () => {
       remark: null,
     });
     await f.caller.friendRemarkState({ ...binding, uid: 'u_peer' });
-    expect(recordConfirmedRemark).toHaveBeenCalledWith('u_peer', '');
+    expect(recordConfirmedRemark).toHaveBeenCalledWith('u_peer', '', undefined, 'cloud');
   });
 });

@@ -7,7 +7,8 @@ import { educationDegree, educationRows } from '../../lib/profileEducation';
 import { useTabActive } from '../RetainedTabs.shared';
 import { ProfileDisplayEntry } from '../ProfileDisplaySettings';
 import { useSelfProfileFields } from '../SelfProfileFields.shared';
-import { ContactInlineError, ContactRow } from './ContactRow';
+import { AsyncFieldStatusIcon } from '../AsyncFieldStatusIcon';
+import { ContactRow } from './ContactRow';
 
 function useTarget(uin: string) {
   const session = useQQWriteSession(`contact-details:${uin}`, true);
@@ -62,14 +63,30 @@ function ReadState({
         value={fallbackValue}
         onActivate={onActivate}
         activateTitle={activateTitle}
+        status={
+          enabled && error ? (
+            <AsyncFieldStatusIcon
+              status="error"
+              label={label}
+              error={`${label}刷新失败`}
+              retrying={fetching}
+              onRetry={() => void retry()}
+            />
+          ) : null
+        }
       />
     );
   if (!enabled) return null;
-  if (fetching) return <ContactRow label={label} value="读取中…" />;
   if (error)
     return (
       <ContactRow label={label}>
-        <ContactInlineError message="读取失败" onRetry={() => void retry()} retrying={fetching} />
+        <AsyncFieldStatusIcon
+          status="error"
+          label={label}
+          error={`${label}读取失败`}
+          retrying={fetching}
+          onRetry={() => void retry()}
+        />
       </ContactRow>
     );
   return null;
@@ -184,11 +201,11 @@ export function ContactOnlineSchool({
   )?.record;
   const degree = cachedDegree?.trim();
   const value = legacySchool
-    ? [legacySchool, degree].filter(Boolean).join(' · ')
+    ? [legacySchool, degree].filter(Boolean).join(' ')
     : record
       ? [record.schoolName?.trim(), degree || educationDegree(record.degree)]
           .filter(Boolean)
-          .join(' · ')
+          .join(' ')
       : fallbackValue || degree;
   if (value) return <ContactSchoolRow uin={uin} value={value} onOpen={onOpen} />;
   const fetching = details.isFetching || education.isFetching;
@@ -201,11 +218,12 @@ export function ContactOnlineSchool({
     <ContactSchoolRow
       uin={uin}
       value={
-        !details.enabled ? null : fetching ? (
-          '读取中…'
-        ) : failure ? (
-          <ContactInlineError
-            message="读取失败"
+        !details.enabled ? null : failure ? (
+          <AsyncFieldStatusIcon
+            status="error"
+            label="学校"
+            error="学校读取失败"
+            retrying={fetching}
             onRetry={() => void Promise.all([details.refetch(), education.refetch()])}
           />
         ) : null

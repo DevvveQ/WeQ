@@ -3,14 +3,16 @@
   align-items: center;
   gap: 6px;
   flex-shrink: 0;
+  height: 28px;
   min-height: 28px;
   margin-right: 12px;
-  padding: 4px 8px;
+  padding: 0 8px;
   color: var(--destructive);
   background: transparent;
   border: 0;
   border-radius: 4px;
   font-size: 12px;
+  line-height: 1;
   cursor: pointer;
   -webkit-app-region: no-drag;
 }

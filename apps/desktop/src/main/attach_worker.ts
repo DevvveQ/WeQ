@@ -32,6 +32,10 @@ interface SessionMaterial {
   d2Key?: string;
   /** 12 字符 base64 原文；扫不到就没有这一项。 */
   secToken?: string;
+  secTokenExpire?: number;
+  secTokenSource?: string;
+  /** 命中 SessionForNt 实例对应的 wrapper.node 磁盘路径。 */
+  wrapperPath?: string;
 }
 
 interface AttachResult {

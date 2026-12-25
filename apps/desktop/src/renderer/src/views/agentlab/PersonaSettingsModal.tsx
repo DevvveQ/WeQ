@@ -179,7 +179,8 @@ function WillingTab({
       </p>
       <label className="weq-agentlab-field">
         <span>
-          总体发言意愿：<span className="weq-number weq-number-inherit">{level}</span> · {levelHint}
+          总体发言意愿：<span className="weq-number weq-number-inherit">{level}</span>（{levelHint}
+          ）
         </span>
         <FormRange
           min={0}
@@ -210,7 +211,8 @@ function WillingTab({
       {typoOn ? (
         <label className="weq-agentlab-field">
           <span>
-            手滑频率：<span className="weq-number weq-number-inherit">{typoPct}</span>% · {typoHint}
+            手滑频率：<span className="weq-number weq-number-inherit">{typoPct}</span>%（{typoHint}
+            ）
           </span>
           <FormRange
             min={0}
@@ -421,13 +423,13 @@ function ExportRuntimeCard({ personaId }: { personaId: string }): ReactElement |
 
   const maskedKey = showKey
     ? data.key
-    : `${data.key.slice(0, 6)}${'·'.repeat(12)}${data.key.slice(-4)}`;
+    : `${data.key.slice(0, 6)}${'*'.repeat(12)}${data.key.slice(-4)}`;
 
   return (
     <div className="weq-bot-runtime">
       <div className="weq-bot-runtime-head">
         <Globe size={14} />
-        <span>运行配置 · 已导出</span>
+        <span>运行配置（已导出）</span>
         <span className="weq-bot-runtime-port">
           端口 <span className="weq-number weq-number-inherit">{data.port}</span>
         </span>

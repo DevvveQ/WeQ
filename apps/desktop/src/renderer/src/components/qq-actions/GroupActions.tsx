@@ -61,7 +61,7 @@ function GroupActionsBody({
                 type="button"
                 className="weq-set-btn"
                 aria-label={exit.label}
-                disabled={exit.disabled}
+                disabled={exit.disabled || !permissions.confirmed}
                 onClick={() => void exit.run(groupId, groupName)}
               >
                 {role === 'owner' ? (
@@ -368,7 +368,7 @@ function GroupTodosBody({
             <span className="weq-todo-summary" aria-label="待办内容">
               {latest ? (
                 <>
-                  {latest.completed ? '已完成 · ' : ''}
+                  {latest.completed ? '已完成：' : ''}
                   {latest.text || <NumericText>{`消息 ${latest.sequence}`}</NumericText>}
                 </>
               ) : hasRead ? (

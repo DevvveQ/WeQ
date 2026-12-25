@@ -9,7 +9,7 @@ export function providerDisplayLabels(providers: readonly { id: string; name: st
       const identifier = sameName.some((other) => other.id.endsWith(suffix)) ? provider.id : suffix;
       return [
         provider.id,
-        sameName.length ? `${provider.name} · ${identifier}` : provider.name,
+        sameName.length ? `${provider.name}（${identifier}）` : provider.name,
       ] as const;
     }),
   );

@@ -28,7 +28,7 @@ const reportIcons = { buddy: UserRound, group: Users, member: ContactRound };
 
 function reportIdentity(request: AnalysisReportSummary['request']) {
   if (request.kind === 'member')
-    return `${request.groupName || '群'}（${request.groupCode}） · ${request.memberUin || request.memberUid}`;
+    return `${request.groupName || '群'}（${request.groupCode}）/ ${request.memberUin || request.memberUid}`;
   return request.kind === 'group' ? request.groupCode : request.peerUid;
 }
 
@@ -242,11 +242,11 @@ export function AnalysisReportsTool({
                     <span className="weq-analysis-report-meta">
                       <span>
                         {hasResult ? (
-                          <NumericText>{`已保存 · 版本 ${report.resultRevision}`}</NumericText>
+                          <NumericText>{`已保存（版本 ${report.resultRevision}）`}</NumericText>
                         ) : (
                           '暂无已保存结果'
                         )}
-                        {report.status !== 'completed' ? ` · ${reportStatus[report.status]}` : ''}
+                        {report.status !== 'completed' ? `，${reportStatus[report.status]}` : ''}
                       </span>
                       <span>
                         更新于 <TimeLabel value={report.updatedAt} tabbable={false} />

@@ -1,5 +1,5 @@
 /**
- * 群成员重合 · 交集成员卡片。
+ * 群成员重合 - 交集成员卡片。
  *
  * 和弦图 / 矩阵里点「一对群」时浮出的卡片：上面是两群头像与共同人数，下面是这批
  * 共同成员。点成员交给应用层打开标准资料卡（`MemberProfileCard`），这里不自己造一套
@@ -88,7 +88,7 @@ export function OverlapPairCard({
             <b>
               <span className="weq-number weq-number-inherit">{selection.weight}</span>
             </b>{' '}
-            人{percent > 0 ? <NumericText>{` · 覆盖较小群的 ${percent}%`}</NumericText> : ''}
+            人{percent > 0 ? <NumericText>{`（覆盖较小群的 ${percent}%）`}</NumericText> : ''}
           </span>
         </div>
       </div>

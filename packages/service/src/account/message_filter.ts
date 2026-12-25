@@ -1,3 +1,4 @@
+import { parsePokeParties, TipGroupElementType } from '@weq/codec';
 import type { RenderElement } from './msg_view';
 import { elementsToText } from './export/element_text';
 import { parseArkData } from '../common/arkCards';
@@ -48,6 +49,8 @@ export interface MessageFilter {
   messageIds?: string[];
   forwardTarget?: ForwardExportTarget;
   sender?: string;
+  /** 与 `sender` 属于同一人的 QQ 号（兼容 40020 为空、仅含 40033 或灰条内仅含 UIN 的记录）。 */
+  senderUin?: string;
   senders?: string[];
   recordType?: ConversationRecordType;
   keyword?: string;
@@ -190,6 +193,123 @@ export function matchesConversationRecordType(
       );
 }
 
+function isMatchedIdentity(value: unknown, targets: ReadonlySet<string>): boolean {
+  if (typeof value === 'bigint') return value > 0n && targets.has(value.toString());
+  if (typeof value === 'number')
+    return Number.isFinite(value) && value > 0 && targets.has(String(value));
+  if (typeof value !== 'string') return false;
+  const trimmed = value.trim();
+  return Boolean(trimmed && trimmed !== '0' && targets.has(trimmed));
+}
+
+function hasNoPersonalSender(message: Pick<FilterableMessage, 'senderUid' | 'senderUin'>): boolean {
+  const uid = typeof message.senderUid === 'string' ? message.senderUid.trim() : '';
+  const uin = String(message.senderUin ?? '').trim();
+  return (!uid || /^\d+$/.test(uid)) && (!uin || uin === '0');
+}
+
+function firstXmlGrayTipActorIds(xml: unknown): string[] {
+  if (typeof xml !== 'string' || !xml) return [];
+  const match = xml.match(/<qq(?=\s|\/?>)[^>]*>/i);
+  if (!match) return [];
+  const ids: string[] = [];
+  for (const attr of match[0].matchAll(/\b(uid|uin|jp)\s*=\s*(["'])(.*?)\2/gi)) {
+    const value = attr[3]?.trim();
+    if (value && value !== '0') ids.push(value);
+  }
+  return ids;
+}
+
+function firstJsonGrayTipActorIds(tipJson: unknown): string[] {
+  if (typeof tipJson !== 'string' || !tipJson.trim()) return [];
+  try {
+    const parsed: unknown = JSON.parse(tipJson);
+    if (!parsed || typeof parsed !== 'object' || !('items' in parsed)) return [];
+    const items = (parsed as { items?: unknown }).items;
+    if (!Array.isArray(items)) return [];
+    for (const item of items) {
+      if (!item || typeof item !== 'object') continue;
+      const row = item as Record<string, unknown>;
+      if (row.type !== 'qq' && row.type !== 'url') continue;
+      const param =
+        Array.isArray(row.param) && typeof row.param[0] === 'string' ? row.param[0].trim() : '';
+      const ids = [
+        typeof row.uid === 'string' ? row.uid.trim() : '',
+        typeof row.uin === 'string' || typeof row.uin === 'number' ? String(row.uin).trim() : '',
+        param.startsWith('u_') || (row.type === 'qq' && /^\d+$/.test(param)) ? param : '',
+      ].filter((value) => value && value !== '0');
+      if (ids.length > 0) return ids;
+    }
+  } catch {
+    return [];
+  }
+  return [];
+}
+
+function matchesUnattributedGrayTipActor(
+  elements: readonly RenderElement[],
+  targets: ReadonlySet<string>,
+): boolean {
+  for (const element of elements) {
+    if (element.type === 'grayTipRevoke') {
+      if (
+        isMatchedIdentity(element.data.recallSenderUid, targets) ||
+        isMatchedIdentity(element.data.recallRevokeUid, targets)
+      ) {
+        return true;
+      }
+    } else if (element.type === 'grayTipPoke' || element.type === 'grayTipXml') {
+      const isPokeTip =
+        element.type === 'grayTipPoke' ||
+        /拍了拍|戳了戳/.test(
+          `${typeof element.data.grayTipXmlContent === 'string' ? element.data.grayTipXmlContent : ''}${typeof element.data.tipJson === 'string' ? element.data.tipJson : ''}`,
+        );
+      if (isPokeTip) {
+        const parties = parsePokeParties(element.data as Parameters<typeof parsePokeParties>[0]);
+        if (
+          isMatchedIdentity(parties.initiatorUid, targets) ||
+          isMatchedIdentity(parties.initiatorUin, targets)
+        ) {
+          return true;
+        }
+        continue;
+      }
+      if (isMatchedIdentity(element.data.actionInitiator?.uid, targets)) {
+        return true;
+      }
+      if (
+        firstXmlGrayTipActorIds(element.data.grayTipXmlContent).some((id) =>
+          isMatchedIdentity(id, targets),
+        ) ||
+        firstJsonGrayTipActorIds(element.data.tipJson).some((id) => isMatchedIdentity(id, targets))
+      ) {
+        return true;
+      }
+    } else if (element.type === 'grayTipGroup') {
+      const operator = element.data.muteInfo?.operator;
+      if (
+        isMatchedIdentity(operator?.uid, targets) ||
+        isMatchedIdentity(element.data.user1Uid, targets) ||
+        (Number(element.data.groupTipType) === TipGroupElementType.KMEMBERADD &&
+          isMatchedIdentity(element.data.user2Uid, targets))
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function matchesSenderTargets(message: FilterableMessage, targets: ReadonlySet<string>): boolean {
+  if (
+    isMatchedIdentity(message.senderUid, targets) ||
+    isMatchedIdentity(message.senderUin, targets)
+  ) {
+    return true;
+  }
+  return hasNoPersonalSender(message) && matchesUnattributedGrayTipActor(message.elements, targets);
+}
+
 export function matchesMessageFilter(
   message: FilterableMessage,
   filter?: MessageFilter,
@@ -201,15 +321,15 @@ export function matchesMessageFilter(
     const key = messageSelectionKey(message);
     if (key === null || !(selectedIds ?? new Set(filter.messageIds)).has(key)) return false;
   }
-  if (
-    filter.sender &&
-    filter.sender !== message.senderUid &&
-    filter.sender !== String(message.senderUin)
-  )
-    return false;
+  if (filter.sender || filter.senderUin) {
+    const singleTargets = new Set(
+      [filter.sender, filter.senderUin].filter((v): v is string => Boolean(v && v !== '0')),
+    );
+    if (singleTargets.size && !matchesSenderTargets(message, singleTargets)) return false;
+  }
   if (filter.senders?.length) {
     const senders = selectedSenders ?? new Set(filter.senders);
-    if (!senders.has(message.senderUid) && !senders.has(String(message.senderUin))) return false;
+    if (!matchesSenderTargets(message, senders)) return false;
   }
   if (filter.recordType && !matchesConversationRecordType(message.elements, filter.recordType))
     return false;

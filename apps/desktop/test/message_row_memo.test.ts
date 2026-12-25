@@ -16,8 +16,13 @@ import { useStableCallback } from '../src/renderer/src/hooks/useStableCallback';
 import { mergeRefreshedWindow } from '../src/renderer/src/lib/conversationRefresh';
 import {
   messageGroups,
+  messageGroupSpans,
   selectedMessageLayout,
+  stickyAvatarSpans,
+  stickyAvatarTrackBounds,
+  visibleMessageGroupSpans,
 } from '../src/renderer/src/im-template/template/chatTimelineModel';
+import { estimateTimelineRowHeight } from '../src/renderer/src/lib/timelinePreload';
 import type { Message } from '../src/renderer/src/im-template/template/types';
 
 vi.mock('../src/renderer/src/trpc/client', () => {
@@ -411,4 +416,130 @@ it('行级回调引用稳定，但事件执行的是最新已提交的实现', (
     act(() => root.unmount());
     host.remove();
   }
+});
+
+it('messageGroupSpans 提取跨行连续发言组范围，多图估算按模式切换', () => {
+  expect(
+    messageGroupSpans([undefined, 'first', 'middle', 'last', undefined, 'first', 'last']),
+  ).toEqual([
+    { firstRowIndex: 1, lastRowIndex: 3, firstMessageIndex: 1 },
+    { firstRowIndex: 5, lastRowIndex: 6, firstMessageIndex: 5 },
+  ]);
+  const pics: Message = {
+    id: 'm-pics',
+    conversationId: 'c1',
+    senderId: 'u1',
+    body: '',
+    createdAt: '2026-12-25T12:00:00+08:00',
+    qqElements: [
+      { type: 'pic', data: { width: 800, height: 800 } },
+      { type: 'pic', data: { width: 800, height: 800 } },
+      { type: 'pic', data: { width: 800, height: 800 } },
+    ],
+  };
+  const gridHeight = estimateTimelineRowHeight(pics, { multiImageLayout: 'grid' });
+  const sequenceHeight = estimateTimelineRowHeight(pics, { multiImageLayout: 'sequence' });
+  expect(estimateTimelineRowHeight(pics)).toBe(sequenceHeight);
+  expect(sequenceHeight).toBeGreaterThan(gridHeight);
+});
+
+it('吸顶头像轨道范围按 scrollMargin/holdOffset 换算到容器局部坐标并按连续区间只挂载相交分组', () => {
+  const spans = messageGroupSpans([
+    undefined,
+    'first',
+    'middle',
+    'last',
+    undefined,
+    'first',
+    'last',
+    undefined,
+    'first',
+    'middle',
+    'middle',
+    'last',
+  ]);
+  expect(visibleMessageGroupSpans(spans, [2, 3, 4, 5, 6])).toEqual([
+    { firstRowIndex: 1, lastRowIndex: 3, firstMessageIndex: 1 },
+    { firstRowIndex: 5, lastRowIndex: 6, firstMessageIndex: 5 },
+  ]);
+  // 单个离屏保活行（如播放中的语音在 1，当前视口在 9..10）不会把中间未挂载的分组（5..6）一并挂载。
+  expect(visibleMessageGroupSpans(spans, [1, 9, 10])).toEqual([
+    { firstRowIndex: 1, lastRowIndex: 3, firstMessageIndex: 1 },
+    { firstRowIndex: 8, lastRowIndex: 11, firstMessageIndex: 8 },
+  ]);
+  expect(visibleMessageGroupSpans(spans, [4])).toEqual([]);
+
+  // measurementsCache 坐标含 scrollMargin（如桌面端 paddingTop=26），换算后轨道底边必须严格止于最后一条消息底边。
+  const bounds = stickyAvatarTrackBounds({
+    firstRowStart: 126,
+    lastRowEnd: 244,
+    scrollMargin: 26,
+    holdOffset: 10,
+    firstLineOffset: 24,
+    lastRowSpacing: 18,
+  });
+  expect(bounds).toEqual({ top: 114, height: 76 });
+  expect(bounds.top + bounds.height).toBe(244 - 26 - 10 - 18);
+
+  // 异常估高导致高度非正时收敛为 0，不把轨道撑出最后一条消息之下。
+  expect(
+    stickyAvatarTrackBounds({
+      firstRowStart: 200,
+      lastRowEnd: 210,
+      scrollMargin: 26,
+      firstLineOffset: 12,
+      lastRowSpacing: 18,
+    }),
+  ).toEqual({ top: 186, height: 0 });
+});
+
+it('stickyAvatarSpans 同时覆盖单条普通消息与连续发言组并跳过灰条及孤立续行', () => {
+  const plain = (id: string): Message => ({
+    id,
+    conversationId: 'c1',
+    senderId: 'u1',
+    body: id,
+    createdAt: '2026-12-26T01:00:00+08:00',
+  });
+  const grayTip: Message = {
+    id: 'tip',
+    conversationId: 'c1',
+    senderId: '0',
+    body: '',
+    createdAt: '2026-12-26T01:00:00+08:00',
+    qqElements: [{ type: 'grayTipRevoke', data: { text: '撤回了一条消息' } }],
+  };
+  const messages = [
+    plain('m0'),
+    grayTip,
+    plain('m2'),
+    plain('m3'),
+    plain('m4'),
+    plain('m5'),
+    plain('m6'),
+  ];
+  // 未开启合并连续发言时，每条普通消息各自成为单行吸顶轨道，灰条跳过。
+  expect(stickyAvatarSpans({ messages })).toEqual([
+    { firstRowIndex: 0, lastRowIndex: 0, firstMessageIndex: 0 },
+    { firstRowIndex: 2, lastRowIndex: 2, firstMessageIndex: 2 },
+    { firstRowIndex: 3, lastRowIndex: 3, firstMessageIndex: 3 },
+    { firstRowIndex: 4, lastRowIndex: 4, firstMessageIndex: 4 },
+    { firstRowIndex: 5, lastRowIndex: 5, firstMessageIndex: 5 },
+    { firstRowIndex: 6, lastRowIndex: 6, firstMessageIndex: 6 },
+  ]);
+  // 合并连续发言时，跨行组保持单轨道、单条消息生成单行轨道、孤立 first 退化单行、孤立 last 跳过。
+  expect(
+    stickyAvatarSpans({
+      messages,
+      groupPositions: [undefined, undefined, 'first', 'middle', 'last', 'first', 'last'],
+      rowMessageIndex: (rowIndex) =>
+        rowIndex === 6 ? undefined : rowIndex < 6 ? rowIndex : rowIndex - 1,
+      rowCount: 8,
+    }),
+  ).toEqual([
+    { firstRowIndex: 0, lastRowIndex: 0, firstMessageIndex: 0 },
+    { firstRowIndex: 2, lastRowIndex: 4, firstMessageIndex: 2 },
+    // row 6 为非消息行（如折叠灰条），打断 m5/m6 使其分别退化为孤立 first（保留单行）与孤立 last（跳过）。
+    { firstRowIndex: 5, lastRowIndex: 5, firstMessageIndex: 5 },
+  ]);
 });

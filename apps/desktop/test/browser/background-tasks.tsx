@@ -12,9 +12,9 @@ import '../../src/renderer/src/styles/settings-controls.css';
 import '../../src/renderer/src/styles/workspace-menu.css';
 
 const fixtures: [BackgroundTaskKind, string][] = [
-  ['model', '语音转写模型 · synthetic-model'],
+  ['model', '语音转写模型：synthetic-model'],
   ['update', 'WeQ 更新包'],
-  ['database', '数据库体检 · synthetic.db'],
+  ['database', '数据库体检：synthetic.db'],
   ['backup', 'WeQ 配置备份'],
   ['favorite-import', '收藏表情导入'],
   ['forward', '合成目标群逐条转发'],

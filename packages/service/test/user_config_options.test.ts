@@ -9,7 +9,11 @@ import {
   isToastDuration,
   MAX_TOAST_DURATION_SECONDS,
 } from '../src/common/toast_settings';
-import { DEFAULT_HOME_SETTINGS, normalizeHomeSettings } from '../src/common/home_settings';
+import {
+  DEFAULT_HOME_SETTINGS,
+  normalizeHomeSettings,
+  resolveEffectiveStartupPage,
+} from '../src/common/home_settings';
 import { snapshotWeqSettings, validateWeqAppSettings } from '../src/bootstrap/backup_settings';
 import { configFixture } from './support/user_config';
 import { DEFAULT_UPDATE_CHECK_INTERVAL_MINUTES } from '../src/common/update_settings';
@@ -285,6 +289,7 @@ describe('个性主页', () => {
   it('损坏或缺少的字段回落默认值，不把 false 吞掉', () => {
     expect(
       normalizeHomeSettings({
+        showHome: 'false',
         preferQqShow: 'false',
         showGreeting: false,
         showTags: 'false',
@@ -294,18 +299,29 @@ describe('个性主页', () => {
       ...DEFAULT_HOME_SETTINGS,
       showGreeting: false,
     });
+    expect(normalizeHomeSettings({ showHome: false }).showHome).toBe(false);
+    expect(resolveEffectiveStartupPage('home', { showHome: false })).toBe('messages');
+    expect(resolveEffectiveStartupPage('home', { showHome: true })).toBe('home');
+    expect(resolveEffectiveStartupPage('last', { showHome: false })).toBe('last');
   });
 
   it('主页偏好随全局设置备份，屏蔽词数组可校验并拒绝损坏数据', () => {
     const backup = snapshotWeqSettings({
       ...DEFAULT_APP_SETTINGS,
-      home: { ...DEFAULT_HOME_SETTINGS, preferQqShow: false, blockedWords: ['剧透'] },
+      home: {
+        ...DEFAULT_HOME_SETTINGS,
+        showHome: false,
+        preferQqShow: false,
+        blockedWords: ['剧透'],
+      },
     });
     expect(backup.home.blockedWords).toEqual(['剧透']);
+    expect(backup.home.showHome).toBe(false);
     expect(backup.home.preferQqShow).toBe(false);
     expect(() => validateWeqAppSettings(backup)).not.toThrow();
     for (const home of [
       { blockedWords: [42] },
+      { showHome: 'false' },
       { showTags: 'false' },
       { preferQqShow: 'false' },
       { blockedWords: ['x'.repeat(201)] },

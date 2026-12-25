@@ -1,10 +1,11 @@
-import { Monitor, UsersRound } from 'lucide-react';
+import { Info, LayoutList, MessageSquareDashed, UsersRound } from 'lucide-react';
 import {
   MESSAGE_META_DISPLAY_MODES,
   normalizeMessageMetaDisplayMode,
   type InputStatusDisplayMode,
   type MessageMetaDisplayKey,
   type MessageMetaDisplayMode,
+  type MultiImageLayout,
 } from '@weq/service/client-preferences';
 import {
   changePreference,
@@ -30,6 +31,11 @@ const inputStatusOptions = [
   { value: 'unsent', label: '仅未发送' },
   { value: 'all', label: '全部' },
 ] as const;
+
+const multiImageLayoutOptions = [
+  { value: 'grid', label: '九宫格' },
+  { value: 'sequence', label: '逐张顺序' },
+] as const satisfies readonly { value: MultiImageLayout; label: string }[];
 
 const messageMetaModeOptions = [
   { value: 'off', label: '关闭' },
@@ -101,6 +107,19 @@ function InputStatusDisplayControl() {
       options={inputStatusOptions}
       value={value}
       onChange={(next) => void changePreference('showInputStatusEvents', next)}
+    />
+  );
+}
+
+function MultiImageLayoutControl() {
+  useClientPreferences((state) => state.tick);
+  const value = preferenceValue('multiImageLayout', 'sequence');
+  return (
+    <ModeSelectControl<MultiImageLayout>
+      label="多图排版"
+      options={multiImageLayoutOptions}
+      value={value}
+      onChange={(next) => void changePreference('multiImageLayout', next)}
     />
   );
 }
@@ -237,9 +256,7 @@ export function MessageDisplayOptions() {
   );
   return (
     <>
-      <Card title="发送者与消息信息" icon={<UsersRound size={15} />}>
-        <QqShowSettings />
-        {renderGroup(groups[1])}
+      <Card title="消息信息" icon={<Info size={15} />}>
         {messageMetaRows.map(([key, settingId, label, desc]) => (
           <Row
             key={key}
@@ -257,38 +274,35 @@ export function MessageDisplayOptions() {
           />
         ))}
       </Card>
-      <Card title="消息外观" icon={<Monitor size={15} />} settingId="custom-message-display">
+      <Card title="发送者与装扮" icon={<UsersRound size={15} />}>
+        <QqShowSettings />
+        {renderGroup(groups[1])}
         {renderGroup(groups[0])}
-        <Row
-          settingId="animate-inline-faces"
-          desc="在聊天消息中播放系统小表情的动画。关闭后优先显示静态图。"
-          control={<SharedDisplayToggle name="animateInlineFaces" label="播放小表情动画" />}
-        />
+      </Card>
+      <Card title="排版与折叠" icon={<LayoutList size={15} />} settingId="custom-message-display">
         <Row
           settingId="group-consecutive-messages"
           desc="同一人的连续发言只在组首显示头像和发送者信息。"
           control={<SharedDisplayToggle name="groupConsecutiveMessages" label="合并连续发言" />}
         />
         <Row
-          settingId="collapse-consecutive-gray-tips"
-          desc="将连续出现的低优先级系统提示收起为一条灰条，可随时展开或收起；全员禁言、改群名等关键提示保持单独显示。"
-          control={
-            <span
-              data-setting-fallback={!collapseGrayTips ? 'collapse-gray-tips-threshold' : undefined}
-            >
-              <SharedDisplayToggle name="collapseConsecutiveGrayTips" label="自动折叠连续灰条" />
-            </span>
-          }
+          settingId="sticky-message-avatar"
+          desc="滚动消息时，发送者头像随视口贴边跟随，覆盖单条消息与连续发言组。"
+          control={<SharedDisplayToggle name="stickyMessageAvatar" label="头像随滚动贴边跟随" />}
         />
-        {collapseGrayTips ? (
-          <Row
-            settingId="collapse-gray-tips-threshold"
-            indent
-            label="折叠阈值"
-            desc="连续可折叠灰条至少达到此条数时才会合并（2–50，默认 5）。"
-            control={<CollapseGrayTipsThresholdControl />}
-          />
-        ) : null}
+        <Row
+          settingId="multi-image-layout"
+          label="多图排版"
+          desc="单条消息含多张图片时，按紧凑九宫格合并展示，或保持原始图文顺序逐张排列。"
+          control={<MultiImageLayoutControl />}
+        />
+        <Row
+          settingId="collapse-long-messages"
+          desc="单条消息渲染高度过高时自动折叠，底部半透明渐隐区域点击展开，可随时收起。"
+          control={<SharedDisplayToggle name="collapseLongMessages" label="自动折叠超长消息" />}
+        />
+      </Card>
+      <Card title="灰条与动态" icon={<MessageSquareDashed size={15} />}>
         <Row
           settingId="show-empty-messages"
           desc="以居中灰条显示无正文占位、同步水位占位、漫游已撤回或删除空槽及暂未解析的消息。"
@@ -309,6 +323,26 @@ export function MessageDisplayOptions() {
           }
           control={<InputStatusDisplayControl />}
         />
+        <Row
+          settingId="collapse-consecutive-gray-tips"
+          desc="将连续出现的低优先级系统提示收起为一条灰条，可随时展开或收起；全员禁言、改群名等关键提示保持单独显示。"
+          control={
+            <span
+              data-setting-fallback={!collapseGrayTips ? 'collapse-gray-tips-threshold' : undefined}
+            >
+              <SharedDisplayToggle name="collapseConsecutiveGrayTips" label="自动折叠连续灰条" />
+            </span>
+          }
+        />
+        {collapseGrayTips ? (
+          <Row
+            settingId="collapse-gray-tips-threshold"
+            indent
+            label="折叠阈值"
+            desc="连续可折叠灰条至少达到此条数时才会合并（2–50，默认 3）。"
+            control={<CollapseGrayTipsThresholdControl />}
+          />
+        ) : null}
       </Card>
     </>
   );

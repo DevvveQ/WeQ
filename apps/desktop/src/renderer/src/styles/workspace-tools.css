@@ -19,6 +19,8 @@
 
 .weq-titlebar-search.is-expanded {
   width: 280px;
+  gap: 2px;
+  padding-right: 3px;
   border-color: var(--weq-border-subtle);
   background: var(--weq-bg-surface);
 }
@@ -194,9 +196,29 @@
   margin: 0;
   font-size: 15px;
   font-weight: 600;
+  white-space: nowrap;
 }
 
-.weq-tools-header button {
+.weq-tools-header:has(.weq-tools-header-switch) > h2 {
+  flex: none;
+}
+
+.weq-tools-header-switch {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.weq-tools-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  margin-inline-start: auto;
+}
+
+.weq-tools-header > button,
+.weq-tools-header-actions > button.weq-tools-close {
   display: grid;
   place-items: center;
   width: 32px;
@@ -208,7 +230,8 @@
   cursor: pointer;
 }
 
-.weq-tools-header button:hover {
+.weq-tools-header > button:hover,
+.weq-tools-header-actions > button.weq-tools-close:hover {
   background: color-mix(in srgb, var(--weq-accent-effective) 10%, transparent);
 }
 
@@ -484,6 +507,7 @@
   flex-direction: column;
   width: 100%;
   max-width: none;
+  height: 100%;
   min-height: 0;
   max-height: none;
   margin: 0;
@@ -593,7 +617,7 @@ html[data-theme='dark'] .weq-tools-modal {
   font-weight: 550;
 }
 .weq-export-tool .weq-exp-row-meta small {
-  color: var(--weq-fg-muted);
+  color: var(--weq-fg-time);
 }
 .weq-export-tool .weq-exp-row-check {
   border-color: var(--weq-border-strong);
@@ -674,15 +698,25 @@ html[data-theme='dark'] .weq-tools-modal {
   max-height: calc(100dvh - 72px);
 }
 
-.weq-record-search-input .weq-regex-toggle,
+.weq-record-search-input .weq-regex-toggle {
+  border: 0;
+  cursor: pointer;
+  border-radius: 0.45rem;
+  display: grid;
+  place-items: center;
+  width: 1.7rem;
+  height: 1.7rem;
+  color: var(--weq-fg-secondary);
+  background: transparent;
+}
 .weq-titlebar-search > .weq-regex-toggle {
   border: 0;
   cursor: pointer;
   border-radius: 5px;
   display: grid;
   place-items: center;
-  width: 25px;
-  height: 25px;
+  width: 30px;
+  height: 30px;
   color: var(--weq-fg-secondary);
   background: transparent;
 }

@@ -351,9 +351,9 @@ it('模型明细以模型名为主行，仅在同名多配置、TTS 或未记录
   expect(rows).toEqual([
     { model: 'gpt-6-luna', meta: 'Floway', title: 'prov-c036ccf7' },
     { model: 'deepseek-v4.1-flash', meta: 'Floway', title: 'prov-c036ccf7' },
-    { model: 'model-a', meta: '同名配置 · 1111aaaa', title: 'api-primary-1111aaaa' },
-    { model: 'model-b', meta: '同名配置 · 2222bbbb', title: 'api-backup-2222bbbb' },
-    { model: 'tts-voice', meta: 'Floway · TTS', title: 'prov-c036ccf7' },
-    { model: 'legacy-model', meta: '未知服务商 · 未记录归属', title: '旧记录或未标识请求' },
+    { model: 'model-a', meta: '同名配置 / 1111aaaa', title: 'api-primary-1111aaaa' },
+    { model: 'model-b', meta: '同名配置 / 2222bbbb', title: 'api-backup-2222bbbb' },
+    { model: 'tts-voice', meta: 'Floway / TTS', title: 'prov-c036ccf7' },
+    { model: 'legacy-model', meta: '未知服务商 / 未记录归属', title: '旧记录或未标识请求' },
   ]);
 });

@@ -22,7 +22,9 @@ import {
   remoteAccountAccessDecisionInput,
   remoteConnectionMode,
   remoteInviteInput,
+  remoteLanPortSchema,
   remotePairingDecisionInput,
+  remoteTailscaleOptionsInput,
 } from '../../shared/remote_bootstrap';
 import { migrateRemoteDevices } from './remote_migration';
 import { DesktopMcpGateway, mcpCredentialId } from './mcp_gateway';
@@ -35,6 +37,7 @@ interface DesktopServiceOptions {
   developmentUrl?: string;
   remoteDirectory: string;
   remoteHelper: string;
+  resolveSystemProxy?: (url: string) => Promise<string | undefined>;
 }
 
 async function runDesktopServices(
@@ -87,6 +90,7 @@ async function runDesktopServices(
     stateDir: options.remoteDirectory,
     web: () => new RemoteWebGateway(remote.pairing, createWebEntry),
     readThemeAccent: () => config.getSharedPreference('client').accent ?? '',
+    resolveSystemProxy: options.resolveSystemProxy,
     onRequest: () => {
       void accounts
         .windows()
@@ -118,8 +122,14 @@ async function runDesktopServices(
       }
       case 'remote.mode':
         return remote.setMode(remoteConnectionMode.parse(input));
+      case 'remote.lanPort':
+        await remote.setLanPort(remoteLanPortSchema.parse(input));
+        return remote.status();
       case 'remote.tailscale':
         await remote.setTailscaleEnabled(z.boolean().parse(input));
+        return remote.status();
+      case 'remote.tailscaleOptions':
+        await remote.setTailscaleOptions(remoteTailscaleOptionsInput.parse(input));
         return remote.status();
       case 'remote.changeNetwork':
         return remote.changeNetwork();

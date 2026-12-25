@@ -38,10 +38,16 @@ body.weq-capture-window-body {
   min-width: 0;
   overflow: hidden;
 }
-body.weq-capture-window-body .weq-capture-window-content > .weq-cap {
-  --cap-bg: var(--background);
+body.weq-capture-window-body .weq-capture-window-content > .weq-cap,
+body.weq-capture-window-body .weq-capture-window-content > .weq-udp {
   flex: 1;
   min-width: 0;
+}
+body.weq-capture-window-body .weq-capture-window-content > .weq-cap {
+  --cap-bg: var(--background);
+}
+body.weq-capture-window-body .weq-capture-window-content > .weq-udp {
+  --udp-bg: var(--background);
 }
 .weq-capture-native .weq-cap-bar {
   height: auto;

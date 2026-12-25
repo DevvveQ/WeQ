@@ -23,6 +23,7 @@ import {
   type ReactNode,
 } from 'react';
 import { X } from 'lucide-react';
+import { resolveEffectiveStartupPage } from '@weq/service/home-settings';
 import { trpc, client } from '../trpc/client';
 import { useViewState } from '../state/view';
 import { useDialog } from '../components/Dialog.shared';
@@ -170,7 +171,11 @@ export function BootstrapView(): ReactElement {
     refetchOnWindowFocus: false,
     retry: false,
   });
-  const requestedStartupPage = IS_WEB ? webSettings.data?.startupPage : desktopStartupData?.page;
+  const requestedStartupPage = IS_WEB
+    ? webSettings.data?.startupPage
+      ? resolveEffectiveStartupPage(webSettings.data.startupPage, webSettings.data.home)
+      : undefined
+    : desktopStartupData?.page;
   const startupPage =
     requestedStartupPage === 'home' || requestedStartupPage === 'messages'
       ? requestedStartupPage

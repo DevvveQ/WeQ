@@ -232,13 +232,19 @@ function QqCapabilityActions({
   });
   const auth = useRestrictedMode((state) => state.requests[0]);
   const credentials = reasons.find(
-    ({ code }) => code === 'credentials' || code === 'authorization' || code === 'qq-restart',
+    ({ code }) =>
+      code === 'credentials' ||
+      code === 'authorization' ||
+      code === 'qq-restart' ||
+      code === 'multi-instance',
   );
+  const multiInstance = reasons.some(({ code }) => code === 'multi-instance');
   const missingInstall = install.data?.hasQqExe === false && !current?.qqOnline;
   const needsCopy =
     mac &&
     sip.data === true &&
     !ready &&
+    !multiInstance &&
     (!current?.qqOnline || reasons.some(({ code }) => code === 'sip'));
   const [debugOpen, setDebugOpen] = useState(false);
   const [chosenOriginal, setChosenOriginal] = useState(false);
@@ -250,7 +256,7 @@ function QqCapabilityActions({
   });
   const hostProxy = proxy.data;
   const proxyWaiting = isQqProxyWaiting(hostProxy, current, uin);
-  const needsLogin = !current?.qqOnline && (!uin || current !== undefined);
+  const needsLogin = !multiInstance && !current?.qqOnline && (!uin || current !== undefined);
   const showMacChoice = mac && sip.data === false;
   const refresh = async () => {
     await Promise.all([
@@ -417,12 +423,29 @@ function QqCapabilityActions({
         (credentials || auth || current?.credentialsPending) && (
           <Card
             title={
-              credentials?.code === 'qq-restart' ? '重启 QQ 以恢复在线能力' : '授权读取 QQ 会话'
+              credentials?.code === 'qq-restart'
+                ? '重启 QQ 以恢复在线能力'
+                : credentials?.code === 'multi-instance'
+                  ? credentials.title
+                  : '授权读取 QQ 会话'
             }
             icon={<ShieldCheck size={15} strokeWidth={1.8} />}
           >
-            {auth && credentials?.code !== 'qq-restart' ? (
+            {auth &&
+            credentials?.code !== 'qq-restart' &&
+            credentials?.code !== 'multi-instance' ? (
               <AuthorizationForm key={auth.token} request={auth} />
+            ) : credentials?.code === 'multi-instance' ? (
+              <>
+                <p className="weq-set-note weq-set-note-warn" role="status">
+                  {credentials.guidance}
+                </p>
+                <div className="weq-restricted-actions">
+                  <button type="button" className="weq-set-btn" onClick={() => void refresh()}>
+                    重新检查
+                  </button>
+                </div>
+              </>
             ) : credentials?.code === 'qq-restart' ? (
               <>
                 <p className="weq-set-note weq-set-note-warn" role="status">

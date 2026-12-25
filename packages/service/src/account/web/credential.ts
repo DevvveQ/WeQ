@@ -3,7 +3,7 @@
  *
  * skey 在账号会话内共享，由启动时的 OIDB ClientKey → 一次 Web 跳转预取。
  * p_skey 按域读取：在线档位默认只走 OIDB `0x102a_0`，显式声明为 pt_login 来源
- * 的域（当前为 `ti.qq.com`）直接走 pt_login，不先发 OIDB。低于在线档位时，只有
+ * 的域（当前为 `ti.qq.com`、`yundong.qq.com`）直接走 pt_login，不先发 OIDB。低于在线档位时，只有
  * 用户开启 `ptLoginCredentialsEnabled` 才会探测本地端口并走独立 pt_login 流程。
  * 两个来源之间不做失败回退。CookieJar 也按域缓存，QZone CookieJar 不会用于其它域。
  */

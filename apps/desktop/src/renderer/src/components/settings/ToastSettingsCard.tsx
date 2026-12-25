@@ -20,6 +20,7 @@ import {
 import { useToast } from '../Toast.shared';
 import { SegmentedControl } from '../SegmentedControl';
 import { Card, Row } from './controls';
+import { DurationInput } from '../DurationInput';
 import { useTabActive } from '../RetainedTabs.shared';
 import '../../styles/notification-settings.css';
 
@@ -127,19 +128,21 @@ function DurationRow({
       <Row
         settingId={`toast-${kind}`}
         label={label}
-        desc="1 至 86400 秒；-1 表示不自动关闭"
+        desc="可点选预设或直接输入如 6s、2m（范围 1 秒至 24 小时）。"
         control={
           <div className="weq-toast-duration-control">
-            <input
-              type="number"
-              className="weq-set-input"
-              aria-label={label}
-              min={-1}
+            <DurationInput
+              ariaLabel={label}
+              value={Number.isFinite(seconds) ? seconds : initial}
+              storageUnit="s"
+              allowedUnits={['s', 'm', 'h']}
+              min={1}
               max={MAX_TOAST_DURATION_SECONDS}
-              step={1}
-              value={value}
+              offValue={-1}
+              offLabel="不自动关闭"
+              presets={[3, 6, 10, 30, 60]}
               disabled={disabled}
-              onChange={(event) => setValue(event.target.value)}
+              onChange={(next) => setValue(String(next))}
             />
           </div>
         }

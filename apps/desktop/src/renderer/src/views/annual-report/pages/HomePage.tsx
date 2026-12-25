@@ -8,7 +8,7 @@ import {
   type WheelEvent as ReactWheelEvent,
 } from 'react';
 import type { HomeGroupCard, HomePageData } from '@weq/service';
-import { isAllTimeYear, reportEraLabel } from '@weq/service/report-time';
+import { reportEraLabel, reportNarrativeEra } from '@weq/service/report-time';
 import { PageFrame, type ReportPageProps } from '../pageFrame';
 import { Odometer } from '../Odometer';
 import { useReportView } from '../reportContext';
@@ -44,7 +44,6 @@ const DRAG_STEP = 36;
  * 其余卡片只讲数字与一年内的周曲线。
  */
 export function HomePage({ page, data, active }: ReportPageProps<HomePageData>): ReactElement {
-  const allTime = isAllTimeYear(data.year);
   const top = data.top;
   const rawCards: Array<Partial<HomeGroupCard>> = data.groups?.length
     ? data.groups
@@ -196,7 +195,7 @@ export function HomePage({ page, data, active }: ReportPageProps<HomePageData>):
     <PageFrame page={page} active={active} ghost="群" tone="#a97b2e">
       <div className="weq-home is-wheel" data-has-top={top ? 'yes' : 'no'} onWheel={onWheel}>
         <header className="weq-home-kicker weq-report-line" style={{ '--i': 1 } as CSSProperties}>
-          <span>{reportEraLabel(data.year)} · 我的主场</span>
+          <span>{reportEraLabel(data.year)} / 我的主场</span>
           <span className="weq-home-kicker-meta">
             <b className="weq-number">{fmt(data.activeGroupCount)}</b> 个群说过话
             <i aria-hidden>/</i>
@@ -207,7 +206,7 @@ export function HomePage({ page, data, active }: ReportPageProps<HomePageData>):
         {cards.length > 0 ? (
           <>
             <p className="weq-home-lede weq-report-line" style={{ '--i': 2 } as CSSProperties}>
-              {allTime ? '有记录以来' : `${data.year} 年`}，你把最多的话，留给了这些地方——
+              {reportNarrativeEra(data.year)}，你把最多的话，留给了这些地方——
             </p>
 
             <div
@@ -267,18 +266,13 @@ export function HomePage({ page, data, active }: ReportPageProps<HomePageData>):
                       </strong>
 
                       <p className={`weq-home-wheel-count ${countSizeClass(card.sentCount)}`}>
-                        {isActive ? (
-                          <Odometer
-                            value={card.sentCount}
-                            active={active && isActive}
-                            className="weq-home-wheel-number weq-number"
-                            durationMs={1300}
-                          />
-                        ) : (
-                          <span className="weq-home-wheel-number weq-number">
-                            {fmt(card.sentCount)}
-                          </span>
-                        )}
+                        <Odometer
+                          value={card.sentCount}
+                          active={active && isActive}
+                          instant={!isActive}
+                          className="weq-home-wheel-number weq-number"
+                          durationMs={1300}
+                        />
                         <span className="weq-home-wheel-unit">
                           <b>条</b>
                           <i>发言</i>
@@ -333,7 +327,7 @@ export function HomePage({ page, data, active }: ReportPageProps<HomePageData>):
               <span>
                 {String(activeIndex + 1).padStart(2, '0')} / {String(cards.length).padStart(2, '0')}
               </span>
-              <span className="weq-home-wheel-hint">滚动转动轮盘 · 到底继续向下翻页</span>
+              <span className="weq-home-wheel-hint">滚动转动轮盘，到底继续向下翻页</span>
             </div>
           </>
         ) : (

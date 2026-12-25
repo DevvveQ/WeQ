@@ -1,4 +1,4 @@
-import { Minus, Square, X } from 'lucide-react';
+import { Copy, Minimize2, Minus, Square, X } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { SelfProfileAvatar } from '../../components/SelfProfileAvatar';
 import { OnlineStatus } from '../../components/OnlineStatus';
@@ -13,13 +13,14 @@ import { displayUserName } from './user';
 import logoUrl from '@resources/brand/logo.png';
 import { cn } from './classNames';
 import { DesktopOnly } from '../../lib/target';
-import { useWindowControls } from '../../hooks/useWindowControls';
+import { useWindowControls, useWindowFrameState } from '../../hooks/useWindowControls';
 import type { ProfileGroup } from '../../lib/profileNavigation';
 import { APP_NAVIGATION } from '../../lib/appNavigation';
 
 export function TitleBar({
   user,
   group,
+  showHome = true,
   homeActive = false,
   onGoHome,
   search,
@@ -29,6 +30,7 @@ export function TitleBar({
 }: {
   user: User;
   group?: ProfileGroup;
+  showHome?: boolean;
   homeActive?: boolean;
   onGoHome?: () => void;
   search?: ReactNode;
@@ -37,6 +39,12 @@ export function TitleBar({
   windowOnly?: boolean;
 }) {
   const controls = useWindowControls();
+  const frameState = useWindowFrameState();
+  const maximizeLabel = frameState.fullscreen
+    ? '退出全屏'
+    : frameState.maximized
+      ? '向下还原'
+      : '最大化';
   const handleMinimize = () => {
     window.electron?.ipcRenderer.send('window-minimize');
   };
@@ -50,16 +58,23 @@ export function TitleBar({
   };
 
   return (
-    <div className={cn('app-title-bar', controls === 'native' && 'has-native-controls')}>
-      <button
-        type="button"
-        className={`app-title-bar-logo-wrap${homeActive ? ' is-active' : ''}`}
-        aria-current={homeActive ? 'page' : undefined}
-        title={APP_NAVIGATION.home.label}
-        onClick={onGoHome}
-      >
-        <img src={logoUrl} className="app-title-bar-logo" alt={APP_NAVIGATION.home.label} />
-      </button>
+    <div
+      className={cn(
+        'app-title-bar',
+        controls === 'native' && !frameState.fullscreen && 'has-native-controls',
+      )}
+    >
+      {showHome && (
+        <button
+          type="button"
+          className={`app-title-bar-logo-wrap${homeActive ? ' is-active' : ''}`}
+          aria-current={homeActive ? 'page' : undefined}
+          title={APP_NAVIGATION.home.label}
+          onClick={onGoHome}
+        >
+          <img src={logoUrl} className="app-title-bar-logo" alt={APP_NAVIGATION.home.label} />
+        </button>
+      )}
       {!windowOnly && (
         <div className="app-title-bar-user">
           <SelfProfileAvatar key={`${user.id}:${user.identityValue}`} user={user} group={group}>
@@ -94,13 +109,19 @@ export function TitleBar({
       <DesktopOnly>
         {controls === 'windows' && (
           <div className="app-title-bar-actions">
-            <button onClick={handleMinimize} title="最小化">
+            <button onClick={handleMinimize} title="最小化" aria-label="最小化">
               <Minus size={14} />
             </button>
-            <button onClick={handleMaximize} title="最大化/还原">
-              <Square size={12} />
+            <button onClick={handleMaximize} title={maximizeLabel} aria-label={maximizeLabel}>
+              {frameState.fullscreen ? (
+                <Minimize2 size={13} />
+              ) : frameState.maximized ? (
+                <Copy size={12} />
+              ) : (
+                <Square size={12} />
+              )}
             </button>
-            <button onClick={handleClose} className="close" title="关闭">
+            <button onClick={handleClose} className="close" title="关闭" aria-label="关闭">
               <X size={16} />
             </button>
           </div>

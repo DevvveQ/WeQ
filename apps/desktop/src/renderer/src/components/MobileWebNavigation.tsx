@@ -46,6 +46,7 @@ export function MobileWebNavigation({
   user,
   selfProfileGroup,
   view,
+  showHome = true,
   hidden,
   query,
   onQueryChange,
@@ -68,6 +69,7 @@ export function MobileWebNavigation({
   user: User;
   selfProfileGroup?: ProfileGroup;
   view: MainView;
+  showHome?: boolean;
   hidden: boolean;
   query: string;
   onQueryChange: (query: string) => void;
@@ -134,7 +136,7 @@ export function MobileWebNavigation({
     };
     return subscribeResponsiveLayout(leaveMobile);
   }, [moreOpen, onViewChange]);
-  const tabs = navigationEntries('mobile-tabs');
+  const tabs = navigationEntries('mobile-tabs', false, showHome);
   const primary = tabs.some((entry) => entry.id === view && entry.id !== 'more');
   const active = primary ? view : view === 'home' ? undefined : 'more';
   const locateUnread = active === 'messages' && !mobilePage ? onMessageBadgeClick : undefined;
@@ -157,10 +159,12 @@ export function MobileWebNavigation({
       navigationBadge('unread', mailBadgeCount, `${mailBadgeCount} 封未读邮件`) ??
       navigationBadge('notice', Number(mailBadgePending), '有新邮件'),
   };
-  const moreEntries = navigationEntries('mobile-more', developmentDressTools).map((entry) => ({
-    ...entry,
-    badge: moreBadges[entry.id],
-  }));
+  const moreEntries = navigationEntries('mobile-more', developmentDressTools, showHome).map(
+    (entry) => ({
+      ...entry,
+      badge: moreBadges[entry.id],
+    }),
+  );
   const { badge: moreBadge, description: moreBadgeDescription } = summarizeNavigationBadges(
     moreEntries.map(({ badge }) => badge),
   );

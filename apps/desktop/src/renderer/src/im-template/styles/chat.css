@@ -1,3 +1,5 @@
+@import '../../styles/loading-delay.css';
+
 .chat-main {
   min-width: 0;
   min-height: 0;
@@ -32,6 +34,30 @@
 :where(html:not([data-weq-layout='single']))
   .chat-pane.with-group-info:not(.group-info-collapsed, .with-message-history) {
   --weq-group-sidebar-space: var(--group-info-panel-width);
+}
+
+:where(html:not([data-weq-layout='single']))
+  .chat-pane.with-group-info.is-group-info-overlay:not(.with-message-history) {
+  --weq-group-sidebar-space: 0px;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+:where(html:not([data-weq-layout='single']))
+  .chat-pane.with-group-info.is-group-info-overlay:not(.with-message-history)
+  > .group-info-panel.weq-group-sections:not([hidden]) {
+  position: absolute;
+  grid-area: auto;
+  z-index: var(--weq-chat-side-panel-layer);
+  top: var(--chat-header-height);
+  right: 0;
+  bottom: 0;
+  display: flex;
+  width: min(var(--group-info-panel-width), 100%);
+  min-width: 0;
+  overflow: auto;
+  border-left-color: var(--weq-border-subtle);
+  background: var(--weq-bg-surface);
+  box-shadow: var(--weq-shadow-card);
 }
 
 :where(html:not([data-weq-layout='single'])) .chat-pane > .group-info-panel.weq-group-sections {
@@ -454,7 +480,7 @@ html[data-component-style='yunli']:not(
   min-width: var(--weq-group-sidebar-space, 0px);
 }
 
-.group-header-info-action {
+.icon-button.group-header-info-action {
   width: 28px;
   height: 28px;
   color: #444444;
@@ -564,9 +590,9 @@ html[data-component-style='yunli']:not(
 /* 未读跳转坞 —— 打开会话时按内存快照逐个引导跳转，跳完自动收起。
  *
  * 贴在会话右上角（顶栏下方），三种色调对应告警 / 内容 / 红包：
- *   · alert —— 找你类（@我 / @全体 / 回复我 / 特别关心 / 群提醒词），红
- *   · info  —— 内容类（新文件 / 群公告）与兜底的「新的 N 条未读消息」，蓝
- *   · gold  —— 红包，金
+ *   - alert —— 找你类（@我 / @全体 / 回复我 / 特别关心 / 群提醒词），红
+ *   - info  —— 内容类（新文件 / 群公告）与兜底的「新的 N 条未读消息」，蓝
+ *   - gold  —— 红包，金
  * 全部走主题变量，深浅模式自动适配。
  */
 .weq-chat-jump-stack {
@@ -754,6 +780,142 @@ html[data-component-style='yunli']:not(
   inset-inline-start: 0;
 }
 
+.weq-collapsible-wrap {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: fit-content;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.message-line.mine .weq-collapsible-wrap {
+  align-items: flex-end;
+}
+
+.weq-collapsible-body {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.weq-collapsible-body.is-collapsed {
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    #000 0%,
+    #000 calc(100% - 104px),
+    rgba(0, 0, 0, 0.28) calc(100% - 40px),
+    transparent calc(100% - 12px),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    #000 0%,
+    #000 calc(100% - 104px),
+    rgba(0, 0, 0, 0.28) calc(100% - 40px),
+    transparent calc(100% - 12px),
+    transparent 100%
+  );
+}
+
+.weq-message-fold-fade {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  z-index: 2;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  height: 84px;
+  padding: 0 0 2px;
+  border: 0;
+  border-radius: 0 0 8px 8px;
+  background: transparent;
+  color: var(--weq-fg-secondary, #5f6672);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.3;
+  cursor: pointer;
+  appearance: none;
+  -webkit-tap-highlight-color: transparent;
+  transition: color 0.16s ease;
+}
+
+.weq-message-fold-cue {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  white-space: nowrap;
+  text-shadow: 0 1px 6px color-mix(in srgb, var(--weq-bg-surface, #ffffff) 78%, transparent);
+}
+
+.weq-message-fold-cue svg {
+  transition: transform 0.16s ease;
+}
+
+.weq-message-fold-fade:hover {
+  color: var(--weq-accent-ink, var(--weq-accent-effective, #0099f7));
+}
+
+.weq-message-fold-fade:hover .weq-message-fold-cue svg {
+  transform: translateY(1px);
+}
+
+.weq-message-fold-collapse {
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-top: 4px;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--weq-fg-secondary, #5f6672);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.3;
+  white-space: nowrap;
+  cursor: pointer;
+  appearance: none;
+  -webkit-tap-highlight-color: transparent;
+  transition: color 0.16s ease;
+}
+
+.weq-message-fold-collapse svg {
+  transition: transform 0.16s ease;
+}
+
+.weq-message-fold-collapse:hover {
+  color: var(--weq-accent-ink, var(--weq-accent-effective, #0099f7));
+}
+
+.weq-message-fold-collapse:hover svg {
+  transform: translateY(-1px);
+}
+
+.weq-message-fold-fade:focus-visible,
+.weq-message-fold-collapse:focus-visible {
+  outline: 2px solid var(--weq-accent-ink, var(--weq-accent-effective, #0099f7));
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .weq-message-fold-fade,
+  .weq-message-fold-cue svg,
+  .weq-message-fold-collapse,
+  .weq-message-fold-collapse svg {
+    transition: none;
+  }
+
+  .weq-message-fold-fade:hover .weq-message-fold-cue svg,
+  .weq-message-fold-collapse:hover svg {
+    transform: none;
+  }
+}
+
 .message-line .avatar {
   width: 36px;
   height: 36px;
@@ -811,10 +973,10 @@ html[data-theme] .message-line .message-avatar-button:focus-visible {
 
 .weq-avatar-pendant-img {
   position: absolute;
-  top: -35%;
-  left: -12.5%;
-  width: 125%;
-  height: 147.5%;
+  top: var(--weq-pendant-aio-top, -35%);
+  left: var(--weq-pendant-aio-left, -12.5%);
+  width: var(--weq-pendant-aio-width, 125%);
+  height: var(--weq-pendant-aio-height, 147.5%);
   max-width: none;
   max-height: none;
   background-size: contain;
@@ -828,8 +990,8 @@ html[data-theme] .message-line .message-avatar-button:focus-visible {
 .weq-avatar-pendant-img[data-pendant-format='preview'] {
   top: 50%;
   left: 50%;
-  width: calc(100% / 0.6);
-  height: calc(100% / 0.6);
+  width: calc(100% * var(--weq-pendant-preview-scale, 1 / 0.6));
+  height: calc(100% * var(--weq-pendant-preview-scale, 1 / 0.6));
   transform: translate(-50%, -50%);
 }
 
@@ -953,7 +1115,7 @@ html[data-theme='dark'] .weq-qqshow-avatar {
   padding: 2px 8px;
   border-radius: 999px;
   background: color-mix(in srgb, var(--weq-bg-surface, #ffffff) 34%, transparent);
-  color: var(--weq-fg-secondary);
+  color: var(--weq-fg-time);
   font-size: 12px;
   font-weight: 400;
   line-height: 1.25;
@@ -1036,6 +1198,10 @@ html[data-theme='dark'] .weq-qqshow-avatar {
   border-radius: 8px;
 }
 
+.message-content .qq-md img.qq-md-img-previewable {
+  cursor: zoom-in;
+}
+
 /* QQ markdown 的 `==高亮==`（QQ本身的高亮语法）→ <mark>。QQ 客户端用黄底，这里跟随主题
  * 取强调色的浅底：气泡背景本身可能是深色，固定黄底配白字会刺眼、换主题也不协调。 */
 .message-content .qq-md mark {
@@ -1092,14 +1258,16 @@ html[data-theme='dark'] .weq-qqshow-avatar {
     [data-grouped-dress-bubble='last']
   ) .message-bubble
   > .weq-repeat-content
-  > .message-content {
+  > :is(.message-content, .weq-collapsible-wrap) {
   margin-block-start: calc(-1 * var(--weq-bubble-group-trim-start, 0px));
 }
 
 .message-line:is([data-grouped-dress-bubble='first'], [data-grouped-dress-bubble='middle'])
   .message-bubble
   > .weq-repeat-content:last-child
-  > .message-content:not(:has(.qq-voice-wrap > .weq-message-expansion)) {
+  > :is(.message-content, .weq-collapsible-wrap):not(
+    :has(.qq-voice-wrap > .weq-message-expansion)
+  ) {
   margin-block-end: calc(-1 * var(--weq-bubble-group-trim-end, 0px));
 }
 
@@ -1230,15 +1398,15 @@ html[data-theme='dark'] .weq-qqshow-avatar {
 /* ---- reply quote ------------------------------------------------------- */
 
 /* A reply message stacks the quote box above its own body. */
-html[data-component-style='yunli']:not([data-density='compact']) .message-content {
+html[data-component-style='yunli'] .message-content {
   --weq-bubble-padding-y: 9px;
 }
 
-html[data-component-style='yunli']:not([data-density='compact']) .message-content.qq-has-reply {
+html[data-component-style='yunli'] .message-content.qq-has-reply {
   --weq-bubble-padding-y: 10px;
   gap: 8px;
 }
-html[data-component-style='yunli']:not([data-density='compact']) .qq-reply-quote {
+html[data-component-style='yunli'] .qq-reply-quote {
   padding: 6px 9px;
   border-radius: 8px;
 }
@@ -1345,10 +1513,8 @@ html[data-component-style='yunli']:not([data-density='compact']) .qq-reply-quote
   max-height: 56px;
 }
 
-/* 未加载与失败状态也保持缩略图尺寸，不撑开引用框。 */
+/* 未加载与失败状态沿用缩略图等比盒尺寸，不撑开引用框也不在失败时横向跳宽。 */
 .qq-reply-preview-image .qq-media-missing {
-  width: 96px !important;
-  height: 56px !important;
   min-width: 0;
   min-height: 0;
   max-width: 96px;
@@ -1415,6 +1581,35 @@ html[data-component-style='yunli']:not([data-density='compact']) .qq-reply-quote
 .qq-reply-body {
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+/* 混排消息中的独立卡片块保持自身配色与正文排版，避免继承我方气泡白字或装扮字体。 */
+.message-content .qq-card-block {
+  display: block;
+  max-width: 100%;
+  color: var(--weq-fg-primary, #1f2329);
+  font-family: var(--im-font-body, Inter, ui-sans-serif, system-ui, sans-serif);
+  font-size: 14px;
+  font-weight: 400;
+  font-synthesis: weight style;
+  line-height: 1.4;
+  letter-spacing: normal;
+  white-space: normal;
+  text-align: start;
+}
+
+.message-content .qq-card-block:not(:first-child) {
+  margin-top: 5px;
+}
+
+.message-content .qq-card-block:not(:last-child) {
+  margin-bottom: 5px;
+}
+
+.message-content .qq-card-fallback {
+  display: inline-block;
+  color: var(--weq-fg-secondary, #5f6672);
+  font-size: 13px;
 }
 
 /* A coalesced run of text-like elements (text / at / face) rendered as one
@@ -1962,10 +2157,14 @@ html[data-theme='dark'] .avatar-context-submenu {
   gap: 4px;
   flex: none;
 }
+.group-info-heading > .weq-group-add-member,
 .group-info-member-actions .icon-button {
   width: 28px;
   height: 28px;
   padding: 0;
+}
+.weq-group-add-member + .group-info-member-actions {
+  margin-left: 0;
 }
 
 /* 已退群列表：贴在群资料灯箱的同一套外壳里，列表自己滚动。 */
@@ -2285,7 +2484,7 @@ html[data-theme='dark'] .member-role-badge.admin {
 .group-info-member-row .weq-directory-sort-detail {
   max-inline-size: 100%;
   margin-top: 2px;
-  color: var(--weq-fg-secondary);
+  color: var(--weq-fg-time);
 }
 
 .group-info-member-row .bot-badge {
@@ -2680,7 +2879,7 @@ html[data-theme='dark'] .member-role-badge.admin {
   grid-column: 1 / -1;
   align-items: center;
   gap: 6px;
-  padding-right: 22px;
+  padding-right: var(--composer-side-inset);
 }
 
 .composer-tools button {
@@ -2795,6 +2994,14 @@ html[data-theme='dark'] .composer-send:disabled {
 
 .composer-tools span {
   flex: 1;
+}
+
+.composer-tools .composer-tools-end {
+  margin-inline-start: auto;
+}
+
+.composer-tools .composer-tools-end ~ .weq-assistant-parameters {
+  margin-inline-start: 0;
 }
 
 .composer-tools .composer-mobile-tool,
@@ -2981,18 +3188,6 @@ html[data-theme='dark'] .chat-empty-logo {
 
 .ga-body {
   min-height: 320px;
-}
-
-/* 分析面板先出骨架屏、数据到位后原地换成正文。骨架屏和空态自带动效，
- * 这里只让真正的内容进场，读起来像「骨架落位后内容浮上来」。 */
-:is(.ga-body, .ba-body, .ma-body) > :not(.ga-skeleton, .weq-empty-state) {
-  animation: weq-fade-in var(--weq-motion-enter) var(--weq-motion-ease) both;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  :is(.ga-body, .ba-body, .ma-body) > :not(.ga-skeleton, .weq-empty-state) {
-    animation: none;
-  }
 }
 
 /*
@@ -3890,6 +4085,7 @@ html[data-theme='dark'] .chat-empty-logo {
   display: flex;
   flex-direction: column;
   gap: 20px;
+  animation: weq-loading-delay 120ms step-end both;
 }
 
 /* 骨架屏只给读屏器报一句状态，不参与视觉。 */
@@ -3909,6 +4105,10 @@ html[data-theme='dark'] .chat-empty-logo {
   display: flex;
   align-items: center;
   gap: 14px;
+  padding: 14px 16px;
+  border: 1px solid var(--weq-border-subtle);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--weq-bg-surface) 92%, var(--weq-bg-elevated));
 }
 
 .ga-sk-avatar {
@@ -3921,8 +4121,26 @@ html[data-theme='dark'] .chat-empty-logo {
 .ga-sk-hero-lines {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
   flex: 1;
+  min-width: 0;
+}
+
+.ga-sk-hero-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.ga-sk-chip {
+  width: 68px;
+  height: 22px;
+  border-radius: 999px;
+}
+
+.ga-sk-chip.is-wide {
+  width: 92px;
 }
 
 .ga-sk-grid {

@@ -59,15 +59,18 @@
 
 .weq-lucky-word-draw {
   display: inline-flex;
+  box-sizing: border-box;
+  height: 36px;
+  min-height: 36px;
   align-items: center;
   gap: 6px;
-  padding: 6px 12px;
+  padding: 0 12px;
   border: 1px solid transparent;
   border-radius: 4px;
   background: var(--weq-accent-solid);
   color: var(--weq-accent-solid-foreground);
   font-size: 13px;
-  line-height: 18px;
+  line-height: 1;
   white-space: nowrap;
   font-weight: 600;
   cursor: pointer;

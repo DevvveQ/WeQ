@@ -201,12 +201,12 @@ export function ExternalRkeySection(): ReactElement {
       return;
     }
     const input = { baseUrl: server.baseUrl.trim(), accessToken: server.accessToken.trim() };
-    const label = `${server.name.trim() || 'RKEY'} · ${(server.id || draftId).slice(-8)}`;
+    const label = `${server.name.trim() || 'RKEY'}（${(server.id || draftId).slice(-8)}）`;
     void runConnectionTest(key, label, async () => {
       const result = await client.bootstrap.testExternalRkeyServer.mutate(input);
       return {
         detail: result.name
-          ? `${result.name} · ${formatCacheExpiry(result.expiredTime).text}`
+          ? `${result.name}，${formatCacheExpiry(result.expiredTime).text}`
           : '服务器正常响应',
       };
     });
@@ -296,7 +296,7 @@ export function ExternalRkeySection(): ReactElement {
                       {isEnabled ? <span className="weq-set-server-badge">已启用</span> : null}
                     </div>
                     <div className="weq-set-server-sub" title={server.baseUrl}>
-                      {server.baseUrl} · token 已设置
+                      {server.baseUrl}（token 已设置）
                     </div>
                     <div className={`weq-set-server-cache${cache.expired ? ' is-expired' : ''}`}>
                       {cache.expired ? null : <CheckCircle2 size={12} strokeWidth={2} />}

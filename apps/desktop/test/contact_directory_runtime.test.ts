@@ -1058,7 +1058,7 @@ it('群聊失败明细独立于最近 200 条过程日志，重试成功后清�
   const caller = backgroundTasksRouter.createCaller({});
   const input = { id, scope: task.scope!, lane: 'groups' as const };
   expect(await caller.contactFailures(input)).toEqual([
-    { lane: 'groups', label: '合成群（10001） · 群扩展资料', error: '合成扩展资料读取失败' },
+    { lane: 'groups', label: '合成群（10001）：群扩展资料', error: '合成扩展资料读取失败' },
   ]);
   expect(await caller.contactFailures({ ...input, lane: 'friends' })).toEqual([]);
   await expect(caller.contactFailures({ ...input, scope: null })).rejects.toThrow('失效');

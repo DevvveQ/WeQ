@@ -259,7 +259,7 @@ export function PersonalityHomeDialog({
                 className="weq-perhome-privilege"
                 src={collectionImageUrl(item.iconUrl as string)}
                 alt={item.label}
-                title={item.level ? `${item.label} · ${item.level} 级` : item.label}
+                title={item.level ? `${item.label} ${item.level} 级` : item.label}
                 loading="lazy"
               />
             ))}

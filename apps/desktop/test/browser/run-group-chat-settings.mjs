@@ -118,12 +118,12 @@ try {
         const heading = page.locator('[data-message-id="quote-target"] .weq-message-heading');
         await heading.waitFor();
         assert.match(await heading.textContent(), /本地群昵称/);
-        assert.match(await heading.textContent(), /Lv42 · 测试专属头衔/);
+        assert.match(await heading.textContent(), /Lv42 测试专属头衔/);
         await preferences({ showGroupMemberName: false });
         await page.waitForFunction(
           () => !document.querySelector('.weq-message-heading').textContent.includes('本地群昵称'),
         );
-        assert.match(await heading.textContent(), /Lv42 · 测试专属头衔/);
+        assert.match(await heading.textContent(), /Lv42 测试专属头衔/);
         await preferences({ showGroupMemberTitle: false });
         await page.waitForFunction(() =>
           document.querySelector('.weq-message-heading').textContent.includes('活跃成员'),

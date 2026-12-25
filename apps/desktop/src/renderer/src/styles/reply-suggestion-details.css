@@ -1,8 +1,10 @@
+.weq-dialog-layer.weq-nonmodal-layer.is-popover[tabindex] > .weq-modal.weq-int-round-details,
 .weq-int-round-details {
   display: flex;
   flex-direction: column;
   min-width: 0;
   max-width: calc(100vw - 24px);
+  height: min(520px, 85dvh);
   max-height: min(720px, 85dvh);
   overflow: hidden;
   border: 1px solid var(--weq-border-strong);
@@ -11,6 +13,7 @@
   color: var(--weq-fg-primary);
 }
 .weq-int-round-head {
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -24,6 +27,7 @@
   font-weight: 600;
 }
 .weq-int-round-body {
+  flex: 1 1 auto;
   min-height: 0;
   overflow: auto;
   padding: 16px;

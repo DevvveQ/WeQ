@@ -71,7 +71,7 @@ export function GroupFileMessageResults({
   return (
     <section className="weq-file-message-results" aria-label="群文件原消息" aria-busy={pending}>
       <header>
-        <strong>原消息 · {fileName}</strong>
+        <strong>原消息：{fileName}</strong>
         <button
           type="button"
           className="icon-button"
@@ -99,8 +99,8 @@ export function GroupFileMessageResults({
               <span>
                 <NumericText>
                   {formatFileTime(Number(message.sendTime)) || '发送时间未知'}
-                </NumericText>{' '}
-                · 消息 <span className="weq-number weq-number-inherit">{message.msgSeq}</span>
+                </NumericText>
+                ，消息 <span className="weq-number weq-number-inherit">{message.msgSeq}</span>
               </span>
             </button>
           </li>

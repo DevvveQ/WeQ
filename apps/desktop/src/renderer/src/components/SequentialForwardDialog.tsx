@@ -111,7 +111,7 @@ export function SequentialForwardDialog({
             {messages.length === 1 ? (
               '转发消息'
             ) : (
-              <NumericText>{`逐条转发 · ${messages.length} 条`}</NumericText>
+              <NumericText>{`逐条转发（${messages.length} 条）`}</NumericText>
             )}
           </strong>
           <button type="button" title="关闭" aria-label="关闭" onClick={onClose}>
@@ -139,89 +139,92 @@ export function SequentialForwardDialog({
                   </label>
                   {options.mode === 'text' ? (
                     <label>
-                      非文本消息耗时（秒）
-                      <input
-                        type="number"
+                      非文本消息耗时
+                      <DurationInput
+                        ariaLabel="非文本消息耗时"
+                        value={Number.isFinite(options.nonTextMs) ? options.nonTextMs : 0}
+                        storageUnit="ms"
+                        defaultUnit="s"
+                        allowedUnits={['ms', 's', 'm']}
+                        allowDecimal
                         min={0}
-                        max={3600}
-                        step={0.001}
-                        value={Number.isFinite(options.nonTextMs) ? options.nonTextMs / 1000 : ''}
-                        onChange={(event) =>
-                          setOptions({
-                            ...options,
-                            nonTextMs: Math.round(event.target.valueAsNumber * 1000),
-                          })
+                        max={3_600_000}
+                        presets={[500, 1000, 2000, 5000]}
+                        onChange={(nonTextMs) =>
+                          setOptions({ ...options, nonTextMs: Math.round(nonTextMs) })
                         }
                       />
                     </label>
                   ) : null}
                   {options.mode !== 'original' ? (
                     <label>
-                      {options.mode === 'fixed' ? '间隔（秒）' : '每字间隔（秒）'}
-                      <input
-                        type="number"
-                        min={0}
-                        max={3600}
-                        step={0.001}
+                      {options.mode === 'fixed' ? '发送间隔' : '每字间隔'}
+                      <DurationInput
+                        ariaLabel={options.mode === 'fixed' ? '发送间隔' : '每字间隔'}
                         value={
                           Number.isFinite(
                             options.mode === 'fixed' ? options.intervalMs : options.msPerCharacter,
                           )
                             ? options.mode === 'fixed'
-                              ? options.intervalMs / 1000
-                              : options.msPerCharacter / 1000
-                            : ''
+                              ? options.intervalMs
+                              : options.msPerCharacter
+                            : 0
                         }
-                        onChange={(event) =>
+                        storageUnit="ms"
+                        defaultUnit="s"
+                        allowedUnits={['ms', 's', 'm']}
+                        allowDecimal
+                        min={0}
+                        max={3_600_000}
+                        presets={
+                          options.mode === 'fixed' ? [500, 1000, 2000, 5000] : [50, 100, 200, 500]
+                        }
+                        onChange={(next) =>
                           setOptions({
                             ...options,
                             [options.mode === 'fixed' ? 'intervalMs' : 'msPerCharacter']:
-                              Math.round(event.target.valueAsNumber * 1000),
+                              Math.round(next),
                           })
                         }
                       />
                     </label>
                   ) : null}
                   <label>
-                    随机抖动 ± 秒
-                    <input
-                      type="number"
+                    随机抖动 ±
+                    <DurationInput
+                      ariaLabel="随机抖动"
+                      value={Number.isFinite(options.jitterMs) ? options.jitterMs : 0}
+                      storageUnit="ms"
+                      defaultUnit="s"
+                      allowedUnits={['ms', 's', 'm']}
+                      allowDecimal
                       min={0}
-                      max={3600}
-                      step={0.001}
-                      value={Number.isFinite(options.jitterMs) ? options.jitterMs / 1000 : ''}
-                      onChange={(event) =>
-                        setOptions({
-                          ...options,
-                          jitterMs: Math.round(event.target.valueAsNumber * 1000),
-                        })
+                      max={3_600_000}
+                      presets={[0, 200, 500, 1000]}
+                      onChange={(jitterMs) =>
+                        setOptions({ ...options, jitterMs: Math.round(jitterMs) })
                       }
                     />
                   </label>
                   {options.mode !== 'fixed' ? (
                     <label>
-                      每条消息的最大间隔（秒，-1 为不限）
-                      <input
-                        type="number"
-                        min={-1}
-                        max={3600}
-                        step={0.001}
-                        value={
-                          Number.isFinite(options.maxIntervalMs)
-                            ? options.maxIntervalMs === -1
-                              ? -1
-                              : options.maxIntervalMs / 1000
-                            : ''
-                        }
-                        onChange={(event) =>
+                      每条消息最大间隔
+                      <DurationInput
+                        ariaLabel="每条消息最大间隔"
+                        value={Number.isFinite(options.maxIntervalMs) ? options.maxIntervalMs : -1}
+                        storageUnit="ms"
+                        defaultUnit="s"
+                        allowedUnits={['ms', 's', 'm']}
+                        allowDecimal
+                        min={0}
+                        max={3_600_000}
+                        offValue={-1}
+                        offLabel="不限"
+                        presets={[3000, 5000, 10_000, 30_000]}
+                        onChange={(next) =>
                           setOptions({
                             ...options,
-                            maxIntervalMs:
-                              event.target.valueAsNumber === -1
-                                ? -1
-                                : event.target.valueAsNumber < 0
-                                  ? Number.NaN
-                                  : Math.round(event.target.valueAsNumber * 1000),
+                            maxIntervalMs: next === -1 ? -1 : Math.round(next),
                           })
                         }
                       />
@@ -291,3 +294,4 @@ export function SequentialForwardDialog({
   );
 }
 import { SegmentedControl } from './SegmentedControl';
+import { DurationInput } from './DurationInput';

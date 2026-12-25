@@ -22,6 +22,10 @@
   gap: 8px;
   margin-bottom: 16px;
 }
+.weq-overview-calendar > header > .weq-dialog-x {
+  width: 32px;
+  height: 32px;
+}
 .weq-overview-calendar h3 {
   margin: 0;
   flex: 1;
@@ -338,7 +342,7 @@
 }
 .weq-overview-calendar-time {
   font-size: 11px;
-  color: var(--weq-fg-muted);
+  color: var(--weq-fg-time);
   white-space: nowrap;
   cursor: inherit;
 }

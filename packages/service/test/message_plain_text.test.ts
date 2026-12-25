@@ -22,14 +22,14 @@ describe('统一消息纯文本', () => {
         time: new Date('2026-11-06T06:30:00Z'),
         elements: [{ type: 'text', data: { textContent: '第一行\n\n第三行' } }],
       }),
-    ).toBe('小明 (123456789) · 2026-11-06 14:30:00\n第一行\n\n第三行');
+    ).toBe('小明 (123456789)  2026-11-06 14:30:00\n第一行\n\n第三行');
   });
   it('缺失身份不输出空括号，不重复数字名称，不把 0 当 QQ 号', () => {
     expect(plainSenderText({ name: '小明' })).toBe('小明');
     expect(plainSenderText({ name: '12345', uin: '12345' })).toBe('12345');
     expect(plainSenderText({ uin: '0' })).toBe('未知发送者');
     expect(plainMessageText({ time: new Date('bad'), body: '正文' })).toBe(
-      '未知发送者 · 时间未知\n正文',
+      '未知发送者  时间未知\n正文',
     );
   });
   it('引用不截断，使用真实原发送者，不用外层发送者替代', () => {
@@ -99,7 +99,7 @@ describe('统一消息纯文本', () => {
       },
     };
     expect(plainContentText([forward])).toBe(
-      '[聊天记录]\n  小王 (112233445) · 2026-11-06 13:20:00\n  第一行\n  第二行\n[/聊天记录]',
+      '[聊天记录]\n  小王 (112233445)  2026-11-06 13:20:00\n  第一行\n  第二行\n[/聊天记录]',
     );
     const cyclic: { type: string; data: Record<string, unknown> } = { type: 'reply', data: {} };
     cyclic.data.origElements = [cyclic];

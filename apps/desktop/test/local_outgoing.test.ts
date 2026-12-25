@@ -5,6 +5,7 @@ import {
   canDiscardRejectedMessage,
   captureOutgoingAfterSeq,
   failedOutgoingRemoval,
+  localOutgoingFilePath,
   mergeOptimisticInto,
   needsFailedPreparation,
   matchForwardMessages,
@@ -151,7 +152,7 @@ describe('失败占位清理', () => {
       { ...record, seq: '42' },
       { ...record, cid: '99' },
       { ...record, seqRejected: true },
-      { ...record, fileSync: { fileId: 'published' } },
+      { ...record, state: 'sent', seq: '42', fileSync: { fileId: 'published' } },
       { ...record, convId: '456' },
     ];
     expect(remove(protectedRows)).toBe(protectedRows);
@@ -161,6 +162,86 @@ describe('失败占位清理', () => {
     expect(rows).toHaveLength(protectedRows.length + 1);
     expect(failedOutgoingRemoval(message, '456')).toBeNull();
     expect(failedOutgoingRemoval({ ...message, optimistic: 'sent' }, '123')).toBeNull();
+  });
+
+  it('允许移除未落库/核验失败的文件占位，同时保护已分配序号或已落库的正常文件消息', () => {
+    // 1) 上传/核验失败后已标 failed 且带 fileSync.fileId 的占位 -> 可移除
+    const failedFileMsg = {
+      ...message,
+      id: 'optimistic-file-failed',
+      optimistic: 'failed' as const,
+      optimisticFileId: '/group-file-1',
+    };
+    expect(canDiscardFailedMessage(failedFileMsg)).toBe(true);
+    const removeFailedFile = failedOutgoingRemoval(failedFileMsg, '123')!;
+    expect(
+      removeFailedFile([
+        {
+          id: failedFileMsg.id,
+          convId: '123',
+          state: 'failed',
+          fileSync: { fileId: '/group-file-1' },
+        },
+      ]),
+    ).toEqual([]);
+
+    // 2) 状态已标 sent、无 seq 且未落库的文件占位（带 fileSync.fileId，无 seqRejected）-> 可移除
+    const unpersistedFileMsg = {
+      ...message,
+      id: 'optimistic-file-sent-unpersisted',
+      optimistic: 'sent' as const,
+      msgSeq: undefined,
+      optimisticFileId: '/group-file-2',
+    };
+    expect(canDiscardFailedMessage(unpersistedFileMsg)).toBe(true);
+    const removeUnpersisted = failedOutgoingRemoval(unpersistedFileMsg, '123')!;
+    const unpersistedRow: LocalOutgoingRecord = {
+      id: unpersistedFileMsg.id,
+      convId: '123',
+      state: 'sent',
+      fileSync: { fileId: '/group-file-2' },
+    };
+    expect(removeUnpersisted([unpersistedRow])).toEqual([]);
+
+    // 3) 已有可信 seq、已落库(localSent / 真实 msgId)、漫游或普通非文件 sent 占位 -> 绝不误删
+    expect(canDiscardFailedMessage({ ...unpersistedFileMsg, msgSeq: '88' })).toBe(false);
+    expect(canDiscardFailedMessage({ ...unpersistedFileMsg, localSent: true })).toBe(false);
+    expect(canDiscardFailedMessage({ ...unpersistedFileMsg, id: '9007199254740993' })).toBe(false);
+    expect(canDiscardFailedMessage({ ...unpersistedFileMsg, source: 'roaming' })).toBe(false);
+    expect(canDiscardFailedMessage({ ...unpersistedFileMsg, optimisticFileId: undefined })).toBe(
+      false,
+    );
+    expect(canDiscardFailedMessage({ ...unpersistedFileMsg, optimistic: 'sending' })).toBe(false);
+
+    // 未落库的 sent 文件占位不应冒充发送水位
+    const selection = { id: '123', kind: 'group' as const };
+    expect(
+      captureOutgoingAfterSeq('123', selection, true, [{ msgSeq: '10' }], [[unpersistedRow]]),
+    ).toBeUndefined();
+  });
+
+  it('localOutgoingFilePath 仅从本机发送/失败文件占位提取干净路径', () => {
+    expect(
+      localOutgoingFilePath({
+        ...message,
+        qqElements: [
+          {
+            type: 'file',
+            data: { fileName: 'db.sqlite', localPath: '::NTOSFull::/tmp/db.sqlite' },
+          },
+        ],
+      }),
+    ).toBe('/tmp/db.sqlite');
+    expect(
+      localOutgoingFilePath({
+        ...message,
+        id: '9007199254740993',
+        optimistic: undefined,
+        qqElements: [
+          { type: 'file', data: { fileName: 'db.sqlite', localPath: '/tmp/db.sqlite' } },
+        ],
+      }),
+    ).toBeNull();
   });
   it('已创建过或已受理的提交不能在外层异常里重新插入失败占位', () => {
     const submission = {

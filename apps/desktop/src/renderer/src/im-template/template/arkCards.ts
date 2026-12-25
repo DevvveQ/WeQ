@@ -333,14 +333,14 @@ export interface ArkLocationProvider {
  *
  * 协议里只有 `address`（详细地址）与 `region`（省市区）两个文本字段，**没有**独立
  * 的地点名字段；而一张只写「永外大街车站路12号」的位置卡远不如
- * 「北京南站 · 永外大街车站路12号」有用。所以两边都有时合成一行（用户可以改）。
+ * 「北京南站，永外大街车站路12号」有用。所以两边都有时合成一行（用户可以改）。
  */
 export function composeLocationAddress(title: string, street: string): string {
   const name = title.trim();
   const detail = street.trim();
   if (!name) return detail;
   if (!detail || name === detail) return name;
-  return `${name} · ${detail}`;
+  return `${name}，${detail}`;
 }
 
 /**

@@ -97,7 +97,7 @@ export function ConversationMenuTarget({
             )
           ) : (
             <>
-              {kind === 'group' ? '群聊' : '私聊'} ·{' '}
+              {kind === 'group' ? '群聊' : '私聊'}{' '}
               <CopyButton
                 text={identity}
                 role="menuitem"

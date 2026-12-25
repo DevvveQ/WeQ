@@ -75,9 +75,19 @@ export class ReportPageFiles {
   }
 }
 
+export type InFlightPageEntry = {
+  key: string;
+  controller: AbortController;
+  signal: AbortSignal;
+  promise: Promise<ReportPageResult>;
+  waiters: number;
+  foregroundWaiters: number;
+  settled: boolean;
+};
+
 export class AnnualReportCache {
   private readonly pages = new Map<string, ReportPageResult>();
-  private readonly inFlight = new Map<string, Promise<ReportPageResult>>();
+  private readonly inFlight = new Map<string, InFlightPageEntry>();
   private readonly availability = new Map<string, Promise<PageAvailability>>();
 
   getPage(key: string): ReportPageResult | undefined {
@@ -88,11 +98,11 @@ export class AnnualReportCache {
     this.pages.set(key, value);
   }
 
-  getInFlight(key: string): Promise<ReportPageResult> | undefined {
+  getInFlight(key: string): InFlightPageEntry | undefined {
     return this.inFlight.get(key);
   }
 
-  setInFlight(key: string, value: Promise<ReportPageResult>): void {
+  setInFlight(key: string, value: InFlightPageEntry): void {
     this.inFlight.set(key, value);
   }
 

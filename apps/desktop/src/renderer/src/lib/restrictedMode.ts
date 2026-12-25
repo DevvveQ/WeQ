@@ -11,9 +11,9 @@ export interface OnlineAccess {
   needsMemoryRead?: boolean;
   ssoReady?: boolean;
   credentialsPending?: boolean;
-  /** 需要用户处理的凭据原因（长期授权修复或热更新后需重启 QQ）。 */
+  /** 需要用户处理的凭据原因（长期授权修复、热更新后需重启 QQ 或多开冲突）。 */
   credentialsIssue?: {
-    kind?: 'authorization-repair' | 'qq-restart-required';
+    kind?: 'authorization-repair' | 'qq-restart-required' | 'qq-multi-instance-conflict';
     title: string;
     message: string;
   } | null;
@@ -28,6 +28,7 @@ export interface Restriction {
     | 'checking'
     | 'authorization'
     | 'qq-restart'
+    | 'multi-instance'
     | 'data-access';
   title: string;
   guidance: string;
@@ -96,7 +97,16 @@ export function restrictionReasons(input: {
       : [];
   const access = input.access;
   const reasons: Restriction[] = [];
-  if (!access.qqOnline) reasons.push(offlineRestriction(input.sipEnabled));
+  const multiInstanceConflict = access.credentialsIssue?.kind === 'qq-multi-instance-conflict';
+  if (multiInstanceConflict && access.credentialsIssue) {
+    reasons.push({
+      code: 'multi-instance',
+      title: access.credentialsIssue.title,
+      guidance: access.credentialsIssue.message,
+    });
+  } else if (!access.qqOnline) {
+    reasons.push(offlineRestriction(input.sipEnabled));
+  }
   if (!access.attachEnabled)
     reasons.push({
       code: 'disabled',
@@ -107,13 +117,13 @@ export function restrictionReasons(input: {
     access.hasA2 && access.hasD2 && access.hasD2Key && access.needsMemoryRead !== true;
   const ready =
     sessionReady && access.hasGuid && access.hasUid !== false && access.ssoReady !== false;
-  if (access.qqOnline && access.attachEnabled && access.credentialsIssue)
+  if (access.qqOnline && access.attachEnabled && access.credentialsIssue && !multiInstanceConflict)
     reasons.push({
       code: access.credentialsIssue.kind === 'qq-restart-required' ? 'qq-restart' : 'authorization',
       title: access.credentialsIssue.title,
       guidance: access.credentialsIssue.message,
     });
-  else if (access.qqOnline && access.attachEnabled && !ready) {
+  else if (access.qqOnline && access.attachEnabled && !ready && !multiInstanceConflict) {
     if (input.sipEnabled === true && !sessionReady && !access.credentialsPending)
       reasons.push({
         code: 'sip',

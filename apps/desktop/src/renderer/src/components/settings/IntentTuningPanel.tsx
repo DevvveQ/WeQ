@@ -2,6 +2,7 @@ import { Fragment, useContext, useEffect, useMemo, useRef, type ReactNode } from
 import { z } from 'zod/v3';
 import { usePageDraftConfirmation, usePageState } from '../PageSnapshots.shared';
 import { SlidersHorizontal } from 'lucide-react';
+import type { SettingsResetCardId } from '../../../../shared/settings_reset';
 import { AutoSave } from './AutoSave';
 import {
   INTENT_TUNING,
@@ -11,6 +12,17 @@ import {
   type IntentTuningKey,
 } from '@weq/service/intent-context';
 import { Card, Row } from './controls';
+import { DurationInput } from '../DurationInput';
+import type { DurationUnit } from '../../lib/durationInput';
+
+function durationUnitForKey(key: string): DurationUnit | null {
+  if (key.endsWith('Ms')) return 'ms';
+  if (key.endsWith('Seconds')) return 's';
+  if (key.endsWith('Minutes')) return 'm';
+  if (key.endsWith('Hours')) return 'h';
+  if (key.endsWith('Days')) return 'd';
+  return null;
+}
 import { intentTuningSettingId } from './aiSettingsCatalog';
 import { AiFeatureSettingsContext, useAiFeatureSettings } from './useAiFeatureSettings';
 import { useTabActive } from '../RetainedTabs.shared';
@@ -22,54 +34,77 @@ const TITLES = {
   advanced: '请求与缓存',
 };
 
-const SECTIONS: Record<keyof typeof TITLES, { title: string; keys: readonly IntentTuningKey[] }[]> =
-  {
-    analysis: [
-      {
-        title: '分析范围',
-        keys: [
-          'analysisContextMessages',
-          'backfillMessages',
-          'contextGapMinutes',
-          'contextSpanMinutes',
-        ],
-      },
-      { title: '模型参数', keys: ['analysisTemperature', 'apiBatchMessages'] },
-    ],
-    suggestions: [
-      {
-        title: '回复内容',
-        keys: ['suggestionContextMessages', 'suggestionCount', 'suggestionTargetChars'],
-      },
-      { title: '生成参数', keys: ['suggestionTemperature'] },
-      {
-        title: '缓存与历史',
-        keys: [
-          'suggestionApiTimeoutSeconds',
-          'suggestionApiCooldownSeconds',
-          'suggestionDebounceSeconds',
-          'suggestionCacheSeconds',
-          'suggestionExpiryMinutes',
-          'suggestionHistoryLimit',
-        ],
-      },
-    ],
-    profile: [
-      { title: '统计范围', keys: ['profileMessages', 'profileDecayDays', 'profileGapMinutes'] },
-      {
-        title: '模型推断',
-        keys: ['profileSamples', 'profileMinSamples', 'profileModelTopics', 'profileTemperature'],
-      },
-      { title: '结果展示', keys: ['profileTrendDays', 'profileTopicLimit'] },
-      {
-        title: '请求与缓存',
-        keys: ['profileApiTimeoutSeconds', 'profileApiCooldownSeconds', 'profileCacheSeconds'],
-      },
-    ],
-    advanced: [
-      { title: '请求与缓存', keys: ['apiTimeoutSeconds', 'apiCooldownSeconds', 'cacheEntries'] },
-    ],
-  };
+const SECTIONS: Record<
+  keyof typeof TITLES,
+  { title: string; resetId: SettingsResetCardId; keys: readonly IntentTuningKey[] }[]
+> = {
+  analysis: [
+    {
+      title: '分析范围',
+      resetId: 'intent-analysis',
+      keys: [
+        'analysisContextMessages',
+        'backfillMessages',
+        'contextGapMinutes',
+        'contextSpanMinutes',
+      ],
+    },
+    {
+      title: '模型参数',
+      resetId: 'intent-model',
+      keys: ['analysisTemperature', 'apiBatchMessages'],
+    },
+  ],
+  suggestions: [
+    {
+      title: '回复内容',
+      resetId: 'suggestion-content',
+      keys: ['suggestionContextMessages', 'suggestionCount', 'suggestionTargetChars'],
+    },
+    { title: '生成参数', resetId: 'suggestion-generation', keys: ['suggestionTemperature'] },
+    {
+      title: '缓存与历史',
+      resetId: 'suggestion-cache',
+      keys: [
+        'suggestionApiTimeoutSeconds',
+        'suggestionApiCooldownSeconds',
+        'suggestionDebounceSeconds',
+        'suggestionCacheSeconds',
+        'suggestionExpiryMinutes',
+        'suggestionHistoryLimit',
+      ],
+    },
+  ],
+  profile: [
+    {
+      title: '统计范围',
+      resetId: 'profile-range',
+      keys: ['profileMessages', 'profileDecayDays', 'profileGapMinutes'],
+    },
+    {
+      title: '模型推断',
+      resetId: 'profile-model',
+      keys: ['profileSamples', 'profileMinSamples', 'profileModelTopics', 'profileTemperature'],
+    },
+    {
+      title: '结果展示',
+      resetId: 'profile-display',
+      keys: ['profileTrendDays', 'profileTopicLimit'],
+    },
+    {
+      title: '请求与缓存',
+      resetId: 'profile-cache',
+      keys: ['profileApiTimeoutSeconds', 'profileApiCooldownSeconds', 'profileCacheSeconds'],
+    },
+  ],
+  advanced: [
+    {
+      title: '请求与缓存',
+      resetId: 'intent-cache',
+      keys: ['apiTimeoutSeconds', 'apiCooldownSeconds', 'cacheEntries'],
+    },
+  ],
+};
 
 export function IntentTuningPanel({
   group,
@@ -182,6 +217,7 @@ function TuningFields({
           {section.title === '缓存与历史' ? beforeCache : null}
           <Card
             title={section.title}
+            resetId={section.resetId}
             settingId={
               group === 'profile' && section.title === '统计范围' ? 'profile-advanced' : undefined
             }
@@ -210,23 +246,48 @@ function TuningFields({
                       settingId={intentTuningSettingId(key)}
                       label={rule.label}
                       desc={`${INTENT_TUNING_HELP[key] ? `${INTENT_TUNING_HELP[key]} ` : ''}默认 ${rule.default}；范围 ${rule.min}–${rule.max}。`}
-                      control={
-                        <input
-                          className="weq-set-input"
-                          type="number"
-                          aria-label={'ariaLabel' in rule ? rule.ariaLabel : rule.label}
-                          min={rule.min}
-                          max={rule.max}
-                          step={'step' in rule ? rule.step : 1}
-                          required
-                          value={draft[key] ?? ''}
-                          disabled={disabled || !ready}
-                          onChange={(event) =>
-                            setDraft((current) => ({ ...current, [key]: event.target.value }))
-                          }
-                          style={{ width: 110 }}
-                        />
-                      }
+                      control={(() => {
+                        const unit = durationUnitForKey(key);
+                        const label = 'ariaLabel' in rule ? rule.ariaLabel : rule.label;
+                        if (unit) {
+                          const step = 'step' in rule ? rule.step : 1;
+                          const isExpiry = key === 'suggestionExpiryMinutes';
+                          return (
+                            <DurationInput
+                              ariaLabel={label}
+                              value={draft[key]?.trim() ? Number(draft[key]) : status.data?.[key]}
+                              storageUnit={unit}
+                              min={isExpiry ? 0 : rule.min}
+                              max={rule.max}
+                              step={step}
+                              allowDecimal={step < 1}
+                              offValue={isExpiry ? -1 : undefined}
+                              offLabel={isExpiry ? '永不过期' : undefined}
+                              disabled={disabled || !ready}
+                              onChange={(next) =>
+                                setDraft((current) => ({ ...current, [key]: String(next) }))
+                              }
+                            />
+                          );
+                        }
+                        return (
+                          <input
+                            className="weq-set-input"
+                            type="number"
+                            aria-label={label}
+                            min={rule.min}
+                            max={rule.max}
+                            step={'step' in rule ? rule.step : 1}
+                            required
+                            value={draft[key] ?? ''}
+                            disabled={disabled || !ready}
+                            onChange={(event) =>
+                              setDraft((current) => ({ ...current, [key]: event.target.value }))
+                            }
+                            style={{ width: 110 }}
+                          />
+                        );
+                      })()}
                     />
                   </AutoSave>
                 );

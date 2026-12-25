@@ -775,7 +775,7 @@ export const dressupRouter = router({
         callbg: '通话背景',
       }[kind];
       const batch = items.length > 1;
-      const name = batch ? `${label} · ${items.length} 款` : items[0]!.name || label;
+      const name = batch ? `${label}（${items.length} 款）` : items[0]!.name || label;
       const bundleName = `WeQ-${label}-${items.length}款.zip`;
       const settings = getAppContext().bootstrap?.userConfig.getSettings();
       const policy = await prepareExportDestination(

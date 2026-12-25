@@ -38,9 +38,14 @@ import {
 } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { cn } from './classNames';
-import { voiceModeContext } from './voicePanel.shared';
+import {
+  createComposerModeStore,
+  voiceModeContext,
+  type ComposerModeStore,
+} from './voicePanel.shared';
 import { VoiceTypingStatus } from '../../components/qq-actions/VoiceTypingStatus';
 import { fadeInSurface } from '../../lib/surfaceMotion';
+import { releaseObjectUrl } from '../../lib/objectUrl';
 import { pcm16Samples, startRemoteMedia, needsNativeRemoteMedia } from '../../lib/remoteMedia';
 import {
   decodeAudio,
@@ -1025,14 +1030,31 @@ export function VoiceWorkspace({
   const recorder = useVoiceRecorder();
   const pages = useContext(PagesContext);
   const { takeTranscriptDraft } = recorder;
+  const composerModesRef = useRef<ComposerModeStore | null>(null);
+  if (!composerModesRef.current) composerModesRef.current = createComposerModeStore();
+  const composerModes = composerModesRef.current;
+  useEffect(() => {
+    return () => {
+      for (const entries of composerModes.elementModes.values()) {
+        for (const entry of entries.values()) {
+          if (entry.draft.stash.attachments.size === 0) continue;
+          entry.needsRehydrate = true;
+          for (const item of entry.draft.stash.attachments.values()) {
+            if (item.attachment.url?.startsWith('blob:')) releaseObjectUrl(item.attachment.url);
+          }
+        }
+      }
+    };
+  }, [composerModes]);
   const mode = useMemo(
     () => ({
       returnId,
       setReturnId,
       takeTranscriptDraft: (conversationId: string) =>
         owner?.id === conversationId ? takeTranscriptDraft() : undefined,
+      composerModes,
     }),
-    [owner?.id, returnId, takeTranscriptDraft],
+    [composerModes, owner?.id, returnId, takeTranscriptDraft],
   );
   const registerInline = useCallback((id: string) => {
     const panel = { id };
@@ -1550,10 +1572,10 @@ export function VoicePanel({
             <div className={cn('voice-panel-foot')}>
               <span className={cn('voice-hint')}>
                 {paused ? (
-                  <>已暂停 · {formatClipDuration(recorder.elapsedMs)}</>
+                  <>已暂停（{formatClipDuration(recorder.elapsedMs)}）</>
                 ) : (
                   <>
-                    <kbd>空格</kbd> 长按录音 · 最长 60 秒
+                    <kbd>空格</kbd> 长按录音，最长 60 秒
                   </>
                 )}
               </span>

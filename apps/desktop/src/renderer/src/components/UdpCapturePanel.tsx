@@ -453,7 +453,7 @@ export function UdpCapturePanel(): ReactElement {
         <span className={`weq-udp-led${running ? ' is-live' : ''}`} aria-hidden />
         <span
           className="weq-udp-env"
-          title={session ? `${session.iface} · 端口 ${session.port}` : '未开始'}
+          title={session ? `${session.iface}（端口 ${session.port}）` : '未开始'}
         >
           {session ? <NumericText>{`${session.iface}:${session.port}`}</NumericText> : '未连接'}
         </span>

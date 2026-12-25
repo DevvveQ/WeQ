@@ -1,7 +1,9 @@
 import type { AccountSession } from '@weq/account';
+import { displayGroupName } from '../../common/display_name';
 import {
   databaseRequestPriority,
   databaseRequestSignal,
+  demoteDatabaseSignal,
   emptyClientClusterTally,
   mergeDressTally,
   promoteDatabaseSignal,
@@ -14,6 +16,9 @@ import {
   type SentWeekdayHourlyGrid,
 } from '@weq/db';
 import type { DevicesLiveSummary } from './pages/devices/types';
+import type { MateOverlapInput } from './pages/mate/aggregate';
+import type { SparkTallyInput } from './pages/spark/aggregate';
+import { localDateKey } from './time';
 import type {
   DressNameResolver,
   ReportQueries,
@@ -24,6 +29,15 @@ import { CHAT_FUNCTION_CHARS, CHAT_POS_WHITELIST, CHAT_STOPWORDS } from '@weq/ag
 import { getJiebaDictDirs } from '../text_segment';
 import type { VoiceAggregateSummary } from './pages/voice/aggregate';
 import type { AnnualReportWorkerClient } from './worker_client';
+
+export type SharedSignalBinding = {
+  promote: () => void;
+  demote: () => void;
+};
+
+function isBeijingMidnight(seconds: number): boolean {
+  return seconds === 0 || (Number.isInteger(seconds) && (seconds + 28800) % 86400 === 0);
+}
 
 /** 私聊 / 群聊两份 7×24 矩阵原位相加，缺行缺列按全零补齐。 */
 function mergeWeekdayHourlyGrids(parts: SentWeekdayHourlyGrid[]): SentWeekdayHourlyGrid {
@@ -62,7 +76,7 @@ export function createReportQueries(
     ) => Promise<DevicesLiveSummary | null>;
     worker?: AnnualReportWorkerClient;
     signal?: AbortSignal;
-    onLinkSignal?: (parent: AbortSignal, child: AbortSignal) => void;
+    onLinkSignal?: (parent: AbortSignal, binding: SharedSignalBinding) => (() => void) | undefined;
   } = {},
 ): ReportQueries {
   // 自己的 uid 在会话打开时就解析好了（见 AccountSession.selfUid）—— uid 目录
@@ -83,11 +97,13 @@ export function createReportQueries(
     controller: AbortController;
     signal: AbortSignal;
     waiters: number;
+    interactiveWaiters: number;
     settled: boolean;
   };
   const countCache = new Map<string, SharedEntry<DirectionCounts>>();
   const dressCache = new Map<string, SharedEntry<DressTally>>();
   const dayTallyCache = new Map<string, SharedEntry<C2cPeerDayTally[]>>();
+  const dayTallyWindows = new Map<string, { startTime: number; endTime: number }>();
   const initiationCache = new Map<string, SharedEntry<C2cInitiationTally[]>>();
   const weekdayHourlyCache = new Map<string, SharedEntry<SentWeekdayHourlyGrid>>();
   const groupCountCache = new Map<
@@ -111,8 +127,9 @@ export function createReportQueries(
   const liveDeviceCache = new Map<string, SharedEntry<DevicesLiveSummary | null>>();
 
   /**
-   * 共享窗口缓存按等待者引用计数取消，并支持前台页对已入队的后台共享查询提权：
-   * 最后一个等待者取消时同步摘缓存并中止底层信号；还有其他页面等待时不连带中止。
+   * 共享窗口缓存按等待者引用计数取消，并按 `interactiveWaiters` 计数支持可逆提权/降权：
+   * - 仅当最后一个前台等待者降权或离开（`interactiveWaiters === 0`）时才降回后台；
+   * - 仅当最后一个等待者取消（`waiters === 0`）时才摘缓存并中止底层信号。
    */
   async function runShared<T>(
     cache: Map<string, SharedEntry<T>>,
@@ -133,6 +150,7 @@ export function createReportQueries(
         controller,
         signal: entrySignal,
         waiters: 0,
+        interactiveWaiters: 0,
         settled: false,
       };
       created.promise = withDatabasePriority(
@@ -158,28 +176,56 @@ export function createReportQueries(
       promoteDatabaseSignal(entry.signal);
     }
     const activeEntry = entry;
+    let waiterInteractive = currentPriority === 'interactive';
     activeEntry.waiters += 1;
+    if (waiterInteractive) activeEntry.interactiveWaiters += 1;
     const canDetach = callerSignal !== undefined && callerSignal !== options.signal;
-    if (canDetach) options.onLinkSignal?.(callerSignal, activeEntry.signal);
     let detached = false;
-    const detach = () => {
+    const promoteWaiter = () => {
+      if (detached || waiterInteractive) return;
+      waiterInteractive = true;
+      activeEntry.interactiveWaiters += 1;
+      if (!activeEntry.settled) promoteDatabaseSignal(activeEntry.signal);
+    };
+    const demoteWaiter = () => {
+      if (detached || !waiterInteractive) return;
+      waiterInteractive = false;
+      activeEntry.interactiveWaiters = Math.max(0, activeEntry.interactiveWaiters - 1);
+      if (!activeEntry.settled && activeEntry.interactiveWaiters === 0) {
+        demoteDatabaseSignal(activeEntry.signal);
+      }
+    };
+    const unlink = canDetach
+      ? options.onLinkSignal?.(callerSignal, { promote: promoteWaiter, demote: demoteWaiter })
+      : undefined;
+    const detach = (fromAbort: boolean) => {
       if (detached) return;
       detached = true;
-      activeEntry.waiters -= 1;
-      if (!activeEntry.settled && activeEntry.waiters === 0) {
+      unlink?.();
+      activeEntry.waiters = Math.max(0, activeEntry.waiters - 1);
+      if (waiterInteractive) {
+        waiterInteractive = false;
+        activeEntry.interactiveWaiters = Math.max(0, activeEntry.interactiveWaiters - 1);
+        if (
+          !activeEntry.settled &&
+          activeEntry.waiters > 0 &&
+          activeEntry.interactiveWaiters === 0
+        ) {
+          demoteDatabaseSignal(activeEntry.signal);
+        }
+      }
+      if (fromAbort && !activeEntry.settled && activeEntry.waiters === 0) {
         if (cache.get(key) === activeEntry) cache.delete(key);
         activeEntry.controller.abort(callerSignal?.reason);
       }
     };
-    if (canDetach) callerSignal.addEventListener('abort', detach, { once: true });
+    const onAbort = () => detach(true);
+    if (canDetach) callerSignal.addEventListener('abort', onAbort, { once: true });
     try {
       return await activeEntry.promise;
     } finally {
-      if (canDetach) callerSignal.removeEventListener('abort', detach);
-      if (!activeEntry.settled && !callerSignal?.aborted && !detached) {
-        detached = true;
-        activeEntry.waiters -= 1;
-      }
+      if (canDetach) callerSignal.removeEventListener('abort', onAbort);
+      if (!detached) detach(false);
     }
   }
   let memberSweepCache: Promise<
@@ -382,7 +428,7 @@ export function createReportQueries(
               const bucket = byCode.get(code);
               return {
                 groupCode: code,
-                groupName: group.groupName || code,
+                groupName: displayGroupName(group, code),
                 memberCount: group.memberCount,
                 sentCount: bucket?.sent ?? 0,
                 totalCount: bucket?.total ?? 0,
@@ -406,6 +452,31 @@ export function createReportQueries(
       speechBatches(groupCode: string, startTime: number, endTime: number) {
         return session.groupMsgs.speechBatchesInGroup(groupCode, { startTime, endTime });
       },
+      ...(options.worker && typeof session.groupMsgs?.rawSpeechBatchesInGroup === 'function'
+        ? {
+            summarizeTopics: async (
+              groupCode: string,
+              startTime: number,
+              endTime: number,
+              limit: number,
+              signal?: AbortSignal,
+            ) => {
+              const effectiveSignal = signal ?? options.signal;
+              effectiveSignal?.throwIfAborted();
+              return options.worker!.runGroupTopics(
+                session.groupMsgs.rawSpeechBatchesInGroup(groupCode, { startTime, endTime }),
+                limit,
+                effectiveSignal,
+              );
+            },
+          }
+        : {}),
+      ...(options.worker
+        ? {
+            computeMateOverlap: (input: MateOverlapInput, signal?: AbortSignal) =>
+              options.worker!.runMateOverlap(input, signal ?? options.signal),
+          }
+        : {}),
       /**
        * 我在一个群里的成员身份 + 等级名。只给冠军群查一次；本地成员行 / 群元
        * 数据缺失时返回 null，页面优雅降级而不是编造一个假头衔。
@@ -488,7 +559,7 @@ export function createReportQueries(
         );
         return details.map((group) => ({
           groupCode: String(group.groupCode),
-          groupName: group.groupName || String(group.groupCode),
+          groupName: displayGroupName(group, String(group.groupCode)),
         }));
       },
       /** 一个群里按 uid/uin 批量解析群名片。两个都传时按 uid 去重。 */
@@ -552,8 +623,33 @@ export function createReportQueries(
        * 同一个时间窗的同一批桶（一个问「哪一天」、一个问「哪个人」），共享这一次
        * 全表扫描。**返回的数组是共享只读的**，调用方不得原地修改。
        */
-      peerDayTallies(startTime: number, endTime: number) {
-        return runShared(dayTallyCache, `${startTime}:${endTime}`, () =>
+      async peerDayTallies(startTime: number, endTime: number) {
+        const key = `${startTime}:${endTime}`;
+        if (!dayTallyCache.has(key) && isBeijingMidnight(startTime) && isBeijingMidnight(endTime)) {
+          for (const [cachedKey, window] of dayTallyWindows) {
+            if (!dayTallyCache.has(cachedKey)) {
+              dayTallyWindows.delete(cachedKey);
+              continue;
+            }
+            const coversStart =
+              window.startTime === 0 || (startTime > 0 && window.startTime <= startTime);
+            const coversEnd = window.endTime === 0 || (endTime > 0 && window.endTime >= endTime);
+            if (!coversStart || !coversEnd) continue;
+            const rows = await runShared(dayTallyCache, cachedKey, () =>
+              session.c2cMsgs.peerDayTallies({
+                startTime: window.startTime,
+                endTime: window.endTime,
+              }),
+            );
+            const startDay = startTime > 0 ? localDateKey(startTime) : '';
+            const endDay = endTime > 0 ? localDateKey(endTime) : '';
+            return rows.filter(
+              (row) => (!startDay || row.date >= startDay) && (!endDay || row.date < endDay),
+            );
+          }
+        }
+        dayTallyWindows.set(key, { startTime, endTime });
+        return runShared(dayTallyCache, key, () =>
           session.c2cMsgs.peerDayTallies({ startTime, endTime }),
         );
       },
@@ -575,6 +671,35 @@ export function createReportQueries(
         const part = sortNo !== undefined ? { sortNo } : { uid: peerUid };
         return session.c2cMsgs.listTimeWindow(part, { startTime, endTime });
       },
+      ...(options.worker
+        ? {
+            summarizeSparkTallies: (input: SparkTallyInput, signal?: AbortSignal) =>
+              options.worker!.runSparkTallies(input, signal ?? options.signal),
+          }
+        : {}),
+      ...(options.worker && typeof session.c2cMsgs?.listRawBodiesInWindow === 'function'
+        ? {
+            topWordsInWindow: async (
+              peerUid: string,
+              startTime: number,
+              endTime: number,
+              limit: number,
+              signal?: AbortSignal,
+            ) => {
+              const effectiveSignal = signal ?? options.signal;
+              effectiveSignal?.throwIfAborted();
+              const sortNo = session.uidMap.sortNoByUid(peerUid);
+              const part = sortNo !== undefined ? { sortNo } : { uid: peerUid };
+              const bodies = await session.c2cMsgs.listRawBodiesInWindow(part, {
+                startTime,
+                endTime,
+              });
+              effectiveSignal?.throwIfAborted();
+              if (bodies.length === 0) return [];
+              return options.worker!.runTopWords(bodies, limit, effectiveSignal);
+            },
+          }
+        : {}),
       /**
        * Peer nick / remark / uin 批量解析。profile_info 缓存里没这个人就缺席，
        * 页面用尾号兜底，不在这里做任何 SQL 推断。
@@ -661,7 +786,19 @@ export function createReportQueries(
     },
     devices: {
       clusterTally(startTime: number, endTime: number) {
-        return runShared(deviceClusterCache, `${startTime}:${endTime}`, () => {
+        return runShared(deviceClusterCache, `${startTime}:${endTime}`, async (entrySignal) => {
+          if (
+            options.worker &&
+            typeof session.c2cMsgs?.rawClientClusterGroups === 'function' &&
+            typeof session.groupMsgs?.rawClientClusterGroups === 'function'
+          ) {
+            const [c2cRows, groupRows] = await Promise.all([
+              session.c2cMsgs.rawClientClusterGroups({ startTime, endTime }),
+              session.groupMsgs.rawClientClusterGroups({ startTime, endTime }),
+            ]);
+            entrySignal.throwIfAborted();
+            return options.worker.runDeviceClusters(c2cRows, groupRows, entrySignal);
+          }
           const readC2c =
             typeof session.c2cMsgs.tallyClientClusters === 'function'
               ? session.c2cMsgs.tallyClientClusters({ startTime, endTime })

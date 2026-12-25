@@ -121,7 +121,7 @@ export function ReferenceExportTool({
               <input
                 type="checkbox"
                 className="weq-reference-export-checkbox"
-                aria-label={`选择 ${item.name || ('albumId' in item ? item.albumId : item.tid)} · ${owner}${'albumId' in item ? ` · ${item.albumId}` : ''}`}
+                aria-label={`选择 ${item.name || ('albumId' in item ? item.albumId : item.tid)}（${owner}${'albumId' in item ? `，${item.albumId}` : ''}）`}
                 checked={selected.has(key)}
                 disabled={busy}
                 onChange={() =>
@@ -136,8 +136,8 @@ export function ReferenceExportTool({
               <span className="weq-exp-row-meta">
                 <strong>{item.name || ('albumId' in item ? item.albumId : item.tid)}</strong>
                 <small>
-                  {item.kind.endsWith('-album') ? '整本相册' : '媒体'} · {owner}
-                  {'albumId' in item ? ` · ${item.albumId}` : ''}
+                  {item.kind.endsWith('-album') ? '整本相册' : '媒体'}，{owner}
+                  {'albumId' in item ? `（${item.albumId}）` : ''}
                 </small>
               </span>
               <span className="weq-exp-row-check" aria-hidden>

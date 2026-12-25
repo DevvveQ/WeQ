@@ -73,7 +73,7 @@ function backupDescription(item: StorageUsageItem): string | null {
     at && /(?:Z|[+-]\d{2}:\d{2})$/.test(at) && Number.isFinite(Date.parse(at))
       ? `${eventTimeFormatter.format(new Date(at))}（北京时间）`
       : at || '时间未知';
-  return `${date} · ${status === 'linked' ? '已关联修复记录' : status === 'orphan' ? '无关联修复记录' : '未识别备份'}`;
+  return `${date}，${status === 'linked' ? '已关联修复记录' : status === 'orphan' ? '无关联修复记录' : '未识别备份'}`;
 }
 
 function StorageGroupItems({
@@ -661,9 +661,8 @@ export function GlobalSettingsSection({
           <div className="weq-set-actions weq-storage-toolbar">
             <span className="weq-set-cache-total">
               本页占用 <strong className="weq-number">{formatBytes(totalCacheBytes)}</strong>
-              {' · '}可清理{' '}
-              <strong className="weq-number">{formatBytes(availableCleanupBytes)}</strong>
-              {' · '}可重新生成的缓存{' '}
+              ，可清理 <strong className="weq-number">{formatBytes(availableCleanupBytes)}</strong>
+              ，可重新生成的缓存{' '}
               <strong className="weq-number">{formatBytes(clearableBytes)}</strong>
               {cacheItems.some((item) => item.incomplete) ? '（统计不完整）' : ''}
             </span>
@@ -739,7 +738,7 @@ export function GlobalSettingsSection({
                           {label}
                           {pickedCount > 0 ? (
                             <small>
-                              <NumericText>{` · 已选 ${pickedCount} 项`}</NumericText>
+                              <NumericText>{`（已选 ${pickedCount} 项）`}</NumericText>
                             </small>
                           ) : null}
                         </span>
@@ -761,7 +760,7 @@ export function GlobalSettingsSection({
             {pickedCats.size > 0 && (
               <span className="weq-set-cache-total" role="status">
                 <NumericText>
-                  {`已选可清理 ${formatBytes(cleanupBytes)}${selectedUnavailable > 0 ? ` · ${selectedUnavailable} 项当前无法清理` : ''}`}
+                  {`已选可清理 ${formatBytes(cleanupBytes)}${selectedUnavailable > 0 ? `，${selectedUnavailable} 项当前无法清理` : ''}`}
                 </NumericText>
               </span>
             )}

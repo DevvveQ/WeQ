@@ -1,5 +1,5 @@
 import type { PageAvailability, ReportPageDefinition } from '../../types';
-import { isAllTimeYear, reportYearUnixRange } from '../../time';
+import { reportTimePhrase, reportYearUnixRange } from '../../time';
 import type { RhythmLabel, RhythmPageData, RhythmWindow, RhythmWindowKind } from './types';
 
 /**
@@ -76,11 +76,7 @@ export const rhythmPage: ReportPageDefinition<RhythmPageData> = {
     const hasSent = counts.c2cSent + counts.groupSent > 0;
     return {
       available: hasSent,
-      reason: hasSent
-        ? undefined
-        : isAllTimeYear(year)
-          ? '这段时间你没有发出过消息'
-          : '这一年你没有发出过消息',
+      reason: hasSent ? undefined : `${reportTimePhrase(year)}你没有发出过消息`,
     };
   },
   compute: async ({ year, q }) => {

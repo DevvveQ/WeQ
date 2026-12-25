@@ -245,6 +245,7 @@ export function exportSourceAction(
                   album.kind === 'group-album'
                     ? [album.groupCode, album.albumId]
                     : [album.uin, album.topicId];
+                const idText = id.filter(Boolean).join(' / ');
                 return (
                   <li key={JSON.stringify([album.kind, ...id])}>
                     <TaskQuickActions
@@ -252,7 +253,7 @@ export function exportSourceAction(
                       actions={[
                         {
                           ...action,
-                          label: [action.label, ...id].filter(Boolean).join(' · '),
+                          label: idText ? `${action.label}（${idText}）` : action.label,
                           run: () => {
                             useDialog.getState().close();
                             return action.run();

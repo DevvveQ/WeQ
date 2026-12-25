@@ -11,7 +11,7 @@ function fixture() {
       target: { kind: 'groupBulletin', groupCode, bulletinId: String(index) },
       title: '关键词公告标题',
       content: '关键词公告正文',
-      sourceName: `群 ${groupCode} · 公告`,
+      sourceName: `群 ${groupCode}（公告）`,
       time: 10 - index,
       observedAt: 10,
     }),

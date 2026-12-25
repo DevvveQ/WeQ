@@ -79,7 +79,7 @@ const CATEGORIES: CacheCategory[] = [
     id: 'marketPack',
     group: '表情',
     label: '商城表情包',
-    desc: '我添加的表情包 · 在线解密',
+    desc: '我添加的表情包，支持在线解密',
     icon: <PackageOpen size={18} />,
     ready: true,
   },

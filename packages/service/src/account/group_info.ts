@@ -22,11 +22,20 @@ import { GroupProfileReader } from './group_profile';
 import { GroupMemberPreviewReader, GROUP_PREVIEW_CANDIDATES } from './group_member_preview';
 import type { NtHelperBinding } from '@weq/native';
 import {
+  type ConfirmedFieldOverlay,
+  groupOverlayKey,
+  type GroupOverlayField,
+  type OverlaySource,
+} from './confirmed_overlay';
+import { displayGroupName } from '../common/display_name';
+import {
+  FetchGroupList,
   FetchGroupMemberListPage,
   GetAdminPermissions,
   GetGroupJoinInfo,
   GetGroupMessagePolicies,
   GetGroupOperationInfo,
+  type GroupInfo,
   type GroupOperationInfo,
   type GroupMemberListItem,
   type GroupMessagePolicySnapshot,
@@ -542,6 +551,8 @@ export class GroupInfoService {
     { pid: number; byUid: Map<string, OnlineMemberRole> }
   >();
   private messagePoliciesInflight?: { pid: number; task: Promise<GroupMessagePolicySnapshot[]> };
+  private groupListInflight?: { pid: number; at: number; task: Promise<GroupInfo[]> };
+  private confirmedOverlay?: ConfirmedFieldOverlay;
   private analysis: AnalyticsMessageSource;
 
   constructor(
@@ -554,6 +565,82 @@ export class GroupInfoService {
     this.groupProfiles = new GroupProfileReader(online, () => this.contactMetrics);
     this.groupNotifyService = new GroupNotifyService(session);
     this.analysis = new AnalyticsMessageSource(session);
+  }
+
+  setConfirmedOverlay(overlay: ConfirmedFieldOverlay): void {
+    this.confirmedOverlay = overlay;
+  }
+
+  private applyGroupOverlay(detail: GroupDetail): GroupDetail {
+    const overlay = this.confirmedOverlay;
+    if (!overlay) return detail;
+    const code = detail.groupCode.toString();
+    const groupName = overlay.apply(groupOverlayKey(code, 'name'), detail.groupName);
+    const remark = overlay.apply(groupOverlayKey(code, 'remark'), detail.remark);
+    if (groupName === detail.groupName && remark === detail.remark) return detail;
+    return { ...detail, groupName, remark };
+  }
+
+  /**
+   * 记录经云端读回、WeQ 写入或最新灰条确认的群名/群备注。
+   * 被动观测（cloud / gray-tip）传 `requireCurrent: true`，仅对仍在群列表内的群生效。
+   */
+  async recordConfirmedGroupField(
+    groupCode: string | bigint,
+    field: GroupOverlayField,
+    value: string,
+    options?: {
+      baseLocal?: string;
+      source?: OverlaySource;
+      requireCurrent?: boolean;
+      updatedAt?: number;
+    },
+  ): Promise<boolean> {
+    const overlay = this.confirmedOverlay;
+    if (!overlay) return false;
+    const codeStr = String(groupCode).trim();
+    if (!/^[1-9]\d*$/.test(codeStr)) return false;
+    const code = BigInt(codeStr);
+    if (options?.requireCurrent) {
+      const directory = await this.session.groupDetail.listDirectory(code).catch(() => []);
+      if (directory.length === 0) return false;
+    }
+    let base = options?.baseLocal;
+    if (base === undefined) {
+      const local = await this.session.groupDetail.getDetail(code);
+      base = field === 'name' ? (local?.groupName ?? '') : (local?.remark ?? '');
+    }
+    return overlay.record(
+      groupOverlayKey(codeStr, field),
+      value,
+      base,
+      options?.source ?? 'write',
+      options?.updatedAt,
+    );
+  }
+
+  async fetchOnlineGroupList(force = false): Promise<GroupInfo[]> {
+    if (!this.online) throw new Error('QQ 在线能力未就绪');
+    const { nt, resolvePid } = this.online;
+    const pid = resolvePid();
+    const cached = this.groupListInflight;
+    if (!force && cached && cached.pid === pid && Date.now() - cached.at < 3_000) {
+      return cached.task;
+    }
+    const task = FetchGroupList.invoke(nt, pid).catch((error) => {
+      if (this.groupListInflight?.task === task) this.groupListInflight = undefined;
+      throw error;
+    });
+    this.groupListInflight = { pid, at: Date.now(), task };
+    const rows = await task;
+    if (resolvePid() !== pid) throw new Error('QQ 运行时已切换，请重新读取群列表');
+    return rows;
+  }
+
+  async getGroupRemarkOnline(groupId: number): Promise<string | null> {
+    const rows = await this.fetchOnlineGroupList(true);
+    const match = rows.find((row) => row.groupId === groupId);
+    return match ? match.remark : null;
   }
 
   setAnalysisCache(cache: AnalyticsCacheSource): void {
@@ -589,6 +676,22 @@ export class GroupInfoService {
     if (this.memberRosterCache) this.memberRosterCache.history = history;
   }
 
+  async getSelfJoinTime(groupCode: bigint): Promise<number | undefined> {
+    try {
+      const member = this.session.selfUid
+        ? await this.session.groupMembers.getMember(groupCode, this.session.selfUid)
+        : (
+            await this.session.groupMembers.getMembersByUins(groupCode, [
+              BigInt(this.session.context.uin),
+            ])
+          )[0];
+      if (member?.memberFlag === 0 && member.joinTime > 1) return member.joinTime;
+    } catch {
+      /* 在线资料仍可交付；本地本人记录缺失不触发全群查询。 */
+    }
+    return undefined;
+  }
+
   async getExtendedProfile(
     groupId: number,
     refresh = false,
@@ -598,21 +701,10 @@ export class GroupInfoService {
   ) {
     const result = await this.groupProfiles.read(groupId, refresh, force, priority);
     let joinedAt = result.profile?.joinedAt ?? null;
-    let localJoinedAt: number | undefined;
-    if (joinedAt === null && readLocalJoinTime) {
-      try {
-        const member = this.session.selfUid
-          ? await this.session.groupMembers.getMember(BigInt(groupId), this.session.selfUid)
-          : (
-              await this.session.groupMembers.getMembersByUins(BigInt(groupId), [
-                BigInt(this.session.context.uin),
-              ])
-            )[0];
-        if (member?.memberFlag === 0 && member.joinTime > 1) localJoinedAt = member.joinTime;
-      } catch {
-        /* 在线资料仍可交付；本地本人记录缺失不触发全群查询。 */
-      }
-    }
+    const localJoinedAt =
+      joinedAt === null && readLocalJoinTime
+        ? await this.getSelfJoinTime(BigInt(groupId))
+        : undefined;
     // 再检查账号读取生命周期，拒绝本地查询期间关闭后的迟到结果。
     this.groupProfiles.assertActive();
     if (result.profile && result.updatedAt)
@@ -986,7 +1078,7 @@ export class GroupInfoService {
 
     // 1) My groups (code → name / remark / memberCount).
     // SQLite LIMIT -1 读取全部记录；统计数据不跟随前端展示数量截断。
-    const groupDetails = await this.session.groupDetail.listAll(-1, 0);
+    const groupDetails = await this.listAllGroups(-1, 0);
     const groupMeta = new Map<string, { name: string; remark?: string; memberCount: number }>();
     for (const g of groupDetails) {
       groupMeta.set(g.groupCode.toString(), {
@@ -1325,7 +1417,8 @@ export class GroupInfoService {
    * Get detailed metadata for a single group.
    */
   async getGroupDetail(groupCode: bigint): Promise<GroupDetail | null> {
-    return this.session.groupDetail.getDetail(groupCode);
+    const detail = await this.session.groupDetail.getDetail(groupCode);
+    return detail ? this.applyGroupOverlay(detail) : null;
   }
 
   /**
@@ -1574,25 +1667,39 @@ export class GroupInfoService {
   }
 
   async listAllGroups(limit = 100, offset = 0, groupCodes?: bigint[]): Promise<GroupDetail[]> {
-    return groupCodes
-      ? this.session.groupDetail.detailsByGroupCodes(groupCodes)
-      : this.session.groupDetail.listAll(limit, offset);
+    const rows = groupCodes
+      ? await this.session.groupDetail.detailsByGroupCodes(groupCodes)
+      : await this.session.groupDetail.listAll(limit, offset);
+    return rows.map((detail) => this.applyGroupOverlay(detail));
   }
 
   async searchGroupIdentities(keyword: string) {
-    return this.session.groupDetail.searchIdentities(keyword);
+    const rows = await this.session.groupDetail.searchIdentities(keyword);
+    const overlay = this.confirmedOverlay;
+    if (!overlay) return rows;
+    return rows.map((row) => {
+      const name = overlay.apply(groupOverlayKey(row.groupCode, 'name'), row.name);
+      const remark = overlay.apply(groupOverlayKey(row.groupCode, 'remark'), row.remark);
+      return name === row.name && remark === row.remark ? row : { ...row, name, remark };
+    });
   }
 
   async listExportGroups() {
-    const groups = new Map<string, { groupCode: string; groupName: string; memberCount: number }>();
+    const groups = new Map<
+      string,
+      { groupCode: string; groupName: string; remark: string; memberCount: number }
+    >();
     for (let offset = 0; ; offset += 1000) {
       const page = await this.listAllGroups(1000, offset);
-      for (const group of page)
-        groups.set(group.groupCode.toString(), {
-          groupCode: group.groupCode.toString(),
-          groupName: group.groupName || group.remark,
+      for (const group of page) {
+        const code = group.groupCode.toString();
+        groups.set(code, {
+          groupCode: code,
+          groupName: group.groupName,
+          remark: group.remark,
           memberCount: group.memberCount,
         });
+      }
       if (page.length < 1000) break;
     }
     return [...groups.values()];
@@ -1632,8 +1739,9 @@ export class GroupInfoService {
       });
     for (const row of directory)
       groups.set(row.groupCode, {
-        ...row,
-        groupName: row.groupName || row.groupCode,
+        groupCode: row.groupCode,
+        groupName: displayGroupName(row, row.groupCode),
+        memberCount: row.memberCount,
         source: 'directory',
       });
     return [...groups.values()]
@@ -2406,7 +2514,7 @@ export class GroupInfoService {
     if (!selfUin) return null;
     const myUid: string | undefined = this.session.selfUid || undefined;
 
-    const groupDetails = await this.session.groupDetail.listAll(2000, 0);
+    const groupDetails = await this.listAllGroups(2000, 0);
     let best: SelfGroupLevel | null = null;
     for (const g of groupDetails) {
       const code = g.groupCode.toString();
@@ -2437,7 +2545,12 @@ export class GroupInfoService {
       if (level === null) continue;
 
       if (!best || level > best.myLevel) {
-        best = { code, name: g.groupName || code, memberCount: g.memberCount, myLevel: level };
+        best = {
+          code,
+          name: displayGroupName(g, code),
+          memberCount: g.memberCount,
+          myLevel: level,
+        };
       }
     }
     return best;
@@ -2694,8 +2807,13 @@ export class GroupInfoService {
     const endTime = window ? window.endTime : days > 0 ? now : undefined;
     const selfUid = by === 'me' ? this.session.selfUid : '';
 
-    const groups = await this.session.groupDetail.listAll(2000, 0);
-    const nameByCode = new Map(groups.map((g) => [String(g.groupCode), g.groupName]));
+    const groups = await this.listAllGroups(2000, 0);
+    const nameByCode = new Map(
+      groups.map((g) => {
+        const code = String(g.groupCode);
+        return [code, displayGroupName(g, code)];
+      }),
+    );
     let codes = groups.map((g) => String(g.groupCode));
     if (codes.length === 0) {
       return { windowStart: startTime ?? null, windowEnd: endTime ?? null, by, items: [] };

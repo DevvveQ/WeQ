@@ -82,7 +82,7 @@ it('邮件主题和发件人只出现在未锁定的应用内横幅，系统只�
   };
   act(() => deliver(notice));
   expect(host.querySelector('.weq-toast-title')?.textContent).toBe('项目周报');
-  expect(host.querySelector('.weq-toast-summary')?.textContent).toBe('QQ 邮箱 · 来自 林林');
+  expect(host.querySelector('.weq-toast-summary')?.textContent).toBe('QQ 邮箱：来自 林林');
   expect(host.querySelector('[aria-label="展开详情"]')).toBeNull();
   expect(browserShow).toHaveBeenLastCalledWith(
     expect.objectContaining(MAIL_NOTICE),

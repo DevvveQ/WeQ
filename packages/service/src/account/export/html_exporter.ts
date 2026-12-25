@@ -1,4 +1,5 @@
 import { systemFaceLabel } from '../../common/system_face_text';
+import { displayGroupName } from '../../common/display_name';
 /**
  * HTML exporter — render a conversation as a self-contained web page of chat
  * bubbles (QQ / WeChat style), streamed to disk one message at a time.
@@ -767,7 +768,7 @@ const SCRIPT = `
     if(!total){results.hidden=true;return;}
     var frag=document.createDocumentFragment();
     hits.forEach(function(it){var b2=document.createElement('button');b2.type='button';b2.className='ritem';
-      var mt=document.createElement('span');mt.className='rmeta';mt.textContent=(it.name?it.name+' · ':'')+it.time;
+      var mt=document.createElement('span');mt.className='rmeta';mt.textContent=(it.name?it.name+'  ':'')+it.time;
       var sn=document.createElement('span');sn.className='rsnip';sn.appendChild(snip(it.t,it.low,term));
       b2.appendChild(mt);b2.appendChild(sn);b2.addEventListener('click',function(){jump(it);});frag.appendChild(b2);});
     if(total>hits.length){var mo=document.createElement('div');mo.className='rmore';mo.textContent='仅显示前 '+hits.length+' 条，请输入更精确的关键词';frag.appendChild(mo);}
@@ -811,7 +812,7 @@ export async function exportToHtml(
   let convName = opts.name;
   if (opts.kind === 'group') {
     const meta = deps.groupMeta ? await deps.groupMeta(opts.conv).catch(() => null) : null;
-    if (meta?.name) convName = opts.name || meta.name;
+    if (meta) convName = opts.name || displayGroupName(meta, opts.conv);
     opts.onProgress?.({ current: 0, message: '解析成员…' });
     senders = await resolveGroupSenders(
       msgs,
@@ -847,12 +848,12 @@ export async function exportToHtml(
   const exportedAt = escapeHtml(formatTime(Math.floor(Date.now() / 1000)));
   await writer.write(
     `<!DOCTYPE html>\n<html lang="zh-CN">\n<head>\n<meta charset="utf-8">\n` +
-      `<meta name="viewport" content="width=device-width,initial-scale=1">\n<title>${title} · 聊天记录</title>\n` +
+      `<meta name="viewport" content="width=device-width,initial-scale=1">\n<title>${title} - 聊天记录</title>\n` +
       `<style>${STYLE}</style>\n` +
       (dressCss ? `<style id="dress-css">${dressCss}</style>\n` : '') +
       `</head>\n<body>\n<div class="frame">\n` +
       `<header class="head">\n` +
-      `<div class="head-top"><strong>${title}</strong><small>${kindLabel} · 导出于 ${exportedAt}</small></div>\n` +
+      `<div class="head-top"><strong>${title}</strong><small>${kindLabel}，导出于 ${exportedAt}</small></div>\n` +
       `<div class="search"><input id="q" type="search" placeholder="搜索消息内容…" autocomplete="off" spellcheck="false"><span id="qinfo"></span><div id="results" class="results" hidden></div></div>\n` +
       `</header>\n<main class="log"><div id="log-viewport"><div id="log-spacer-top"></div><div id="log-rows"></div><div id="log-spacer-bottom"></div></div></main>\n` +
       `<script type="application/json" id="log-data">\n[\n`,
@@ -901,7 +902,7 @@ export async function exportToHtml(
         opts.onProgress?.({ current: count, message: `已导出 ${count} 条` });
     }
     await writer.write(
-      `\n]\n</script>\n<footer class="foot">共 ${count} 条消息 · 顶部搜索框可检索并点击跳转</footer>\n</div>\n` +
+      `\n]\n</script>\n<footer class="foot">共 ${count} 条消息，顶部搜索框可检索并点击跳转</footer>\n</div>\n` +
         `<script>${SCRIPT}</script>\n</body>\n</html>\n`,
     );
   } finally {

@@ -1,8 +1,9 @@
 import { useEffect, useState, type CSSProperties, type ReactElement } from 'react';
 import type { OpenerEntry, OpenersPageData } from '@weq/service';
-import { isAllTimeYear, reportEraLabel } from '@weq/service/report-time';
+import { reportEraLabel, reportTimePhrase } from '@weq/service/report-time';
 import { PageFrame, type ReportPageProps } from '../pageFrame';
 import { Odometer } from '../Odometer';
+import { usePrefersReducedMotion } from '../Odometer.shared';
 import { avatarFromUin } from '../../../lib/avatarResolver';
 import { AvatarPicture } from '../../../components/AvatarPicture';
 
@@ -23,18 +24,23 @@ export function OpenersPage({
   data,
   active,
 }: ReportPageProps<OpenersPageData>): ReactElement {
-  const allTime = isAllTimeYear(data.year);
   const selfPct = Math.round(data.selfRatio * 100);
+  const reduce = usePrefersReducedMotion();
   const [open, setOpen] = useState(false);
+  const isOpen = open || (active && reduce);
 
   useEffect(() => {
     if (!active) {
       setOpen(false);
       return undefined;
     }
+    if (reduce) {
+      setOpen(true);
+      return undefined;
+    }
     const timer = window.setTimeout(() => setOpen(true), 560);
     return () => window.clearTimeout(timer);
-  }, [active]);
+  }, [active, reduce]);
 
   const mood =
     selfPct >= 60
@@ -98,7 +104,7 @@ export function OpenersPage({
     <PageFrame page={page} active={active} ghost="先" ghostPlacement="center" tone="#6b4f8f">
       <div className="weq-op">
         <header className="weq-op-kicker weq-report-line" style={{ '--i': 1 } as CSSProperties}>
-          <span>{reportEraLabel(data.year)} · 谁先开口</span>
+          <span>{reportEraLabel(data.year)} / 谁先开口</span>
           <span className="weq-op-kicker-meta">
             <b className="weq-number">{fmt(data.peerCount)}</b> 位朋友
             <i aria-hidden>/</i>
@@ -108,7 +114,7 @@ export function OpenersPage({
 
         <section className="weq-op-hero weq-report-line" style={{ '--i': 2 } as CSSProperties}>
           <p className="weq-op-lede">
-            {allTime ? '有记录以来' : '这一年'}，你鼓起勇气发起了
+            {reportTimePhrase(data.year)}，你鼓起勇气发起了
             <b className="weq-number">{fmt(data.selfStarts)}</b> 场聊天，其中
           </p>
           <div className="weq-op-punch">
@@ -121,7 +127,7 @@ export function OpenersPage({
 
         <section
           className="weq-op-beam weq-report-line"
-          data-open={open ? 'yes' : 'no'}
+          data-open={isOpen ? 'yes' : 'no'}
           style={{ '--i': 3 } as CSSProperties}
         >
           <span className="weq-op-beam-side is-peer">

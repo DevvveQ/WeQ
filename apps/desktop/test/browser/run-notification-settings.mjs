@@ -131,7 +131,10 @@ try {
       ]) {
         const trigger = page.getByRole('button', { name: `${label}：选择提醒会话`, exact: true });
         await trigger.click();
-        const scopeDialog = page.getByRole('dialog', { name: `${label} · 提醒会话`, exact: true });
+        const scopeDialog = page.getByRole('dialog', {
+          name: `${label}：默认提醒范围`,
+          exact: true,
+        });
         const checkScopeLayout = async () => {
           const sizes = await scopeDialog.evaluate((node) => ({
             header: node.querySelector('.weq-page-head').getBoundingClientRect().height,

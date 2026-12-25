@@ -228,7 +228,7 @@ export function BugReportPanel({
       pushToast({
         tone: 'info',
         title: `已读取 ${res.name}`,
-        detail: `前 200 字节 · 文件共 ${res.totalBytes} 字节`,
+        detail: `前 200 字节，文件共 ${res.totalBytes} 字节`,
       });
     } catch (e) {
       showError('读取 hexdump 失败', errMsg(e));
@@ -437,7 +437,7 @@ export function BugReportPanel({
         {hexdump ? (
           <div className="weq-help-bug-hex">
             <div className="weq-help-bug-hex-head">
-              <span>{hexdump.name} · 前 200 字节</span>
+              <span>{hexdump.name}（前 200 字节）</span>
               <span>
                 共 <span className="weq-number weq-number-inherit">{hexdump.totalBytes}</span> 字节
               </span>

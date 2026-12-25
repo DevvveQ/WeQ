@@ -29,7 +29,7 @@ createRoot(document.getElementById('root')!).render(
       />
     ) : (
       <main style={{ maxWidth: 720, margin: '0 auto' }}>
-        <h2 style={{ fontSize: 18 }}>会话日历 · 2026-11</h2>
+        <h2 style={{ fontSize: 18 }}>会话日历（2026-11）</h2>
         <CalendarTaskDetails
           taskId="fixture"
           scope={{ uin: 'fixture', configId: 'live' }}

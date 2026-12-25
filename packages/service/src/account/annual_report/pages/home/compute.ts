@@ -1,8 +1,7 @@
 import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
 import type { PageAvailability, ReportPageDefinition } from '../../types';
-import { isAllTimeYear, reportYearUnixRange } from '../../time';
+import { reportTimePhrase, reportYearUnixRange } from '../../time';
 import { segmentWords } from '../../../text_segment';
-import { weekStartKey } from '../../../analytics_weeks';
 import type { HomeGroupCard, HomeGroupTop, HomePageData, HomeTopicWord } from './types';
 
 /** 词云与话题行共用的素材上限：太多颗词会让背景抢走群名的视线。 */
@@ -33,17 +32,16 @@ export const homePage: ReportPageDefinition<HomePageData> = {
     category: '群聊',
     enabledByDefault: true,
   },
+  resolveManifest: (year) => ({
+    description: `${reportTimePhrase(year)}，你把哪个群聊成了自己的主场。`,
+  }),
   availability: async ({ year, q }): Promise<PageAvailability> => {
     const { startSec, endSec } = reportYearUnixRange(year);
     const counts = await q.overview.countByDirection(startSec, endSec);
     const hasGroupSent = counts.groupSent > 0;
     return {
       available: hasGroupSent,
-      reason: hasGroupSent
-        ? undefined
-        : isAllTimeYear(year)
-          ? '这段时间你没有发出过群聊消息'
-          : '这一年你没有发出过群聊消息',
+      reason: hasGroupSent ? undefined : `${reportTimePhrase(year)}你没有发出过群聊消息`,
     };
   },
   compute: async ({ year, q, signal }): Promise<HomePageData> => {
@@ -98,28 +96,33 @@ export const homePage: ReportPageDefinition<HomePageData> = {
     }));
 
     const lead = ranked[0]!;
-    const wordCounts = new Map<string, number>();
-    let processed = 0;
-    let deadline = performance.now() + 8;
-    for await (const rows of q.group.speechBatches(lead.groupCode, startSec, endSec)) {
-      for (const row of rows) {
-        if ((++processed & 63) === 0 && performance.now() >= deadline) {
-          await yieldToEventLoop(undefined, { signal });
-          deadline = performance.now() + 8;
-        }
-        for (const element of row.elements) {
-          if (element.kind === 'text' && element.textContent) {
-            for (const word of segmentWords(element.textContent)) {
-              wordCounts.set(word, (wordCounts.get(word) ?? 0) + 1);
+    let topics: HomeTopicWord[];
+    if (q.group.summarizeTopics) {
+      topics = await q.group.summarizeTopics(lead.groupCode, startSec, endSec, TOPIC_KEEP, signal);
+    } else {
+      const wordCounts = new Map<string, number>();
+      let processed = 0;
+      let deadline = performance.now() + 8;
+      for await (const rows of q.group.speechBatches(lead.groupCode, startSec, endSec)) {
+        for (const row of rows) {
+          if ((++processed & 63) === 0 && performance.now() >= deadline) {
+            await yieldToEventLoop(undefined, { signal });
+            deadline = performance.now() + 8;
+          }
+          for (const element of row.elements) {
+            if (element.kind === 'text' && element.textContent) {
+              for (const word of segmentWords(element.textContent)) {
+                wordCounts.set(word, (wordCounts.get(word) ?? 0) + 1);
+              }
             }
           }
         }
       }
+      topics = [...wordCounts.entries()]
+        .map(([word, count]) => ({ word, count }))
+        .sort(rankTopics)
+        .slice(0, TOPIC_KEEP);
     }
-    const topics = [...wordCounts.entries()]
-      .map(([word, count]) => ({ word, count }))
-      .sort(rankTopics)
-      .slice(0, TOPIC_KEEP);
 
     const standing = await q.group.standing(lead.groupCode);
     const top: HomeGroupTop = {
@@ -150,21 +153,19 @@ function rankTopics(a: HomeTopicWord, b: HomeTopicWord): number {
   return b.count - a.count || a.word.localeCompare(b.word, 'zh');
 }
 
-/** 报告窗口覆盖多少个「周一起点」——必须与 countWeeklyByGroups 的 SQL 同口径。 */
+/** 报告窗口覆盖多少个「周一起点」——与 countWeeklyByGroups 的北京时间 (+28800) 整数周口径一致。 */
 export function reportWeekSpan(
   startSec: number,
   endSec: number,
   weeklyRows: ReadonlyArray<{ week: number }> = [],
 ): number {
   if (startSec > 0 && endSec > startSec) {
-    const first = localDaySeconds(weekStartKey(new Date(startSec * 1000)));
-    const last = localDaySeconds(weekStartKey(new Date((endSec - 1) * 1000)));
-    return Math.max(1, Math.round((last - first) / (7 * 86400)) + 1);
+    return Math.max(1, reportWeekIndex(endSec - 1) - reportWeekIndex(startSec) + 1);
   }
   return Math.max(1, weeklyRows.reduce((max, row) => Math.max(max, row.week), 0) + 1);
 }
 
-function localDaySeconds(key: string): number {
-  const [year, month, day] = key.split('-').map(Number);
-  return Math.floor(new Date(year!, month! - 1, day!, 0, 0, 0, 0).getTime() / 1000);
+function reportWeekIndex(seconds: number): number {
+  const day = Math.floor((seconds + 28800) / 86400);
+  return Math.floor((day + 3) / 7);
 }

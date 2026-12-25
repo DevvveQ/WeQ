@@ -86,7 +86,7 @@ export function ForwardSelectionAnalysis({
           <strong>
             <NumericText>{entries.length}</NumericText>
           </strong>{' '}
-          条消息 ·{' '}
+          条消息，
           <strong>
             <NumericText>{report.people.length}</NumericText>
           </strong>{' '}
@@ -132,7 +132,7 @@ export function ForwardSelectionAnalysis({
         {report.media.size ? (
           <section>
             <h3>媒体</h3>
-            <p>{[...report.media].map(([label, count]) => `${label} ${count}`).join(' · ')}</p>
+            <p>{[...report.media].map(([label, count]) => `${label} ${count}`).join('、')}</p>
           </section>
         ) : null}
       </div>

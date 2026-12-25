@@ -8,6 +8,7 @@
  * （sd-fadeIn / blurIn / slideUp 等），正文与控件（表格复制/下载/全屏、代码块头）全靠 Tailwind
  * 工具类排版，必须靠下面的 @source 把它的编译产物纳入扫描，否则那些类一个都不会生成。 */
 @import 'streamdown/styles.css';
+@import './loading-delay.css';
 /* Electron 拖拽命中区 ↔ 浮层点击：集中打 no-drag 洞（见文件头注释）。 */
 @import './drag-region.css';
 /* 图片/视频灯箱底部操作条 + OCR 覆盖层与纯文本面板。 */
@@ -36,6 +37,12 @@
  * 工具类才会生成（否则表格控件条退化成行内元素挤在左上角，代码块按钮同样错位）。
  * 路径指向 pnpm 在 apps/desktop/node_modules 下建的 streamdown 软链，改目录结构时要跟着改。 */
 @source '../../../../node_modules/streamdown/dist/*.js';
+
+/* 禁用移动 WebView 自动字体放大（Font Boosting），避免断连或 DOM 重排引发字号跳变。 */
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
 
 /* ──────────────────────────────────────────────────────────────────────
  * Design tokens. shadcn/ui-compatible variable names mapped to Tailwind v4's
@@ -113,6 +120,7 @@ html[data-theme='light'],
   --weq-list-selected-background: var(--weq-control-selected-background);
   --weq-fg-secondary: oklch(0.45 0.02 248);
   --weq-fg-muted: oklch(0.58 0.015 248);
+  --weq-fg-time: oklch(0.58 0.015 248);
   /* 普通分区、列表与菜单统一用 1px 实线及此颜色；仅临时确认区保留虚线。 */
   --weq-border-subtle: rgba(15, 23, 42, 0.14);
   --weq-border-strong: rgba(15, 23, 42, 0.24);
@@ -223,8 +231,9 @@ html[data-theme='dark'],
   --weq-chat-bubble-mine: #505257;
   --weq-chat-bubble-active: #333436;
   --weq-fg-primary: var(--foreground);
-  --weq-fg-secondary: oklch(0.82 0.01 250);
+  --weq-fg-secondary: oklch(0.76 0.01 250);
   --weq-fg-muted: oklch(0.7 0.01 250);
+  --weq-fg-time: oklch(0.64 0.01 250);
   --weq-border-subtle: rgba(255, 255, 255, 0.12);
   --weq-border-strong: rgba(255, 255, 255, 0.2);
   --weq-overlay: rgba(21, 24, 29, 0.78);
@@ -1125,24 +1134,6 @@ html[data-theme='dark'] .weq-shimmer-block {
   --weq-motion-ease: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-@keyframes weq-page-in {
-  from {
-    opacity: 0.55;
-  }
-  to {
-    opacity: 1;
-  }
-}
-@keyframes weq-sidecar-in {
-  from {
-    opacity: 0;
-    translate: 6px 0;
-  }
-  to {
-    opacity: 1;
-    translate: none;
-  }
-}
 @keyframes weq-lightbox-in {
   from {
     opacity: 0;
@@ -1165,16 +1156,6 @@ html[data-theme='dark'] .weq-shimmer-block {
   from {
     opacity: 0;
     transform: translateY(3px) scale(0.99);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-@keyframes weq-list-item-in {
-  from {
-    opacity: 0;
-    transform: translateY(2px);
   }
   to {
     opacity: 1;
@@ -1732,7 +1713,6 @@ html[data-theme='dark'] .weq-mface-detail-nav {
     object-fit: cover;
     background: rgba(255, 255, 255, 0.6);
     border: 1px solid rgba(0, 153, 255, 0.14);
-    transition: opacity 0.25s ease;
   }
 
   .weq-avatar-img.is-pending {
@@ -1947,7 +1927,7 @@ html[data-theme='dark'] .weq-mface-detail-nav {
     flex-direction: column;
     gap: 0.15rem;
     font-size: 12.5px;
-    color: var(--weq-fg-muted);
+    color: var(--weq-fg-time);
   }
   .weq-native-expired-update {
     display: flex;
@@ -3282,6 +3262,10 @@ html[data-theme='dark'] .weq-mface-detail-nav {
   justify-content: space-between;
   margin-bottom: 12px;
 }
+.weq-message-calendar header > .weq-dialog-x {
+  width: 32px;
+  height: 32px;
+}
 
 .weq-calendar-grid button.has-messages {
   background: var(--weq-bg-elevated);
@@ -3885,14 +3869,14 @@ html[data-theme='dark']:where(:not([data-component-style='yunli'])) .app-title-b
 .app-title-bar-signature {
   font-size: 12.5px;
   font-weight: 400;
-  font-style: italic;
-  font-family: Georgia, 'Nimbus Roman No9 L', 'Songti SC', 'KaiTi', '楷体', serif;
+  font-style: normal;
+  font-family: var(--font-sans, inherit);
   color: #5c7c99;
   max-width: 280px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  letter-spacing: 0.03em;
+  letter-spacing: 0;
   opacity: 0.85;
 }
 
@@ -4202,7 +4186,7 @@ html[data-theme='dark'] .app-shell .rail-footer .weq-rail-privacy-btn {
 .app-shell .notice-copy time {
   font-size: 11px;
   line-height: 1.2;
-  color: #999;
+  color: var(--weq-fg-time);
   margin-left: auto;
 }
 
@@ -4264,18 +4248,25 @@ html[data-theme='dark'] .app-shell .rail-footer .weq-rail-privacy-btn {
   height: 16px;
 }
 
-.app-shell .sidebar-body {
+.app-shell .sidebar-body,
+.app-shell .sidebar-body :is(.weq-conversation-window, .weq-contact-directory-scroll) {
   padding-right: 0;
   scrollbar-color: transparent transparent !important;
   scrollbar-width: none !important;
 }
 
-.app-shell .sidebar-body::-webkit-scrollbar {
+.app-shell .sidebar-body::-webkit-scrollbar,
+.app-shell
+  .sidebar-body
+  :is(.weq-conversation-window, .weq-contact-directory-scroll)::-webkit-scrollbar {
   width: 0 !important;
   height: 0 !important;
 }
 
-.app-shell .sidebar-body::-webkit-scrollbar-thumb {
+.app-shell .sidebar-body::-webkit-scrollbar-thumb,
+.app-shell
+  .sidebar-body
+  :is(.weq-conversation-window, .weq-contact-directory-scroll)::-webkit-scrollbar-thumb {
   background: transparent !important;
   box-shadow: none !important;
 }
@@ -4300,10 +4291,14 @@ html[data-theme='dark'] .app-shell .rail-footer .weq-rail-privacy-btn {
   top: 0;
   border-radius: 999px;
   background: rgba(188, 188, 188, 0.86);
-  pointer-events: auto;
+  pointer-events: none;
   cursor: default;
   transition: background-color 120ms ease-out;
   will-change: transform, height;
+}
+
+.weq-custom-scrollbar.is-visible .weq-custom-scrollbar-thumb {
+  pointer-events: auto;
 }
 
 .weq-custom-scrollbar-thumb:hover,
@@ -4478,6 +4473,10 @@ html[data-theme='dark'] .app-shell .rail-footer .weq-rail-privacy-btn {
 }
 
 .weq-rail-account-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 108px;
   padding: 18px 10px;
   color: #8a8a8a;
   font-size: 13px;
@@ -4801,152 +4800,6 @@ html[data-theme='dark'] .app-shell .rail-footer .weq-rail-privacy-btn {
   color: #7f8b99;
 }
 
-.weq-settings-preset-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
-  gap: 12px;
-}
-
-.weq-settings-preset-card {
-  display: grid;
-  gap: 8px;
-  padding: 12px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--card);
-  text-align: left;
-  cursor: pointer;
-  transition:
-    border-color 0.12s ease,
-    background 0.12s ease;
-}
-
-.weq-settings-preset-card:hover {
-  border-color: color-mix(in srgb, var(--weq-accent-effective) 28%, transparent);
-}
-
-.weq-settings-preset-card.is-active {
-  border-color: var(--weq-border-strong);
-  background: color-mix(in srgb, var(--weq-accent-effective) 8%, transparent);
-}
-
-/* Disabled placeholder card (e.g. 组件风格 → 敬请期待). */
-.weq-settings-preset-card.is-locked {
-  cursor: default;
-  opacity: 0.6;
-}
-
-.weq-settings-preset-card.is-locked:hover {
-  border-color: rgba(0, 0, 0, 0.08);
-}
-
-.weq-settings-preset-card strong {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--weq-fg-primary);
-}
-
-.weq-settings-preset-card small {
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--weq-fg-secondary);
-}
-
-.weq-settings-preset-preview {
-  display: block;
-  width: 100%;
-  height: 52px;
-  border-radius: 8px;
-  border: 1px solid rgba(255, 255, 255, 0.38);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25);
-}
-
-.weq-settings-preset-preview.is-bg-plain {
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--weq-accent-effective) 3.5%, white),
-    color-mix(in srgb, var(--weq-accent-effective) 1.6%, white)
-  );
-}
-
-.weq-settings-preset-preview.is-bg-paper {
-  background:
-    radial-gradient(
-      120% 100% at 50% -30%,
-      color-mix(in srgb, var(--weq-accent-effective) 4%, transparent) 0,
-      transparent 64%
-    ),
-    repeating-linear-gradient(
-      135deg,
-      rgba(255, 255, 255, 0) 0 8px,
-      rgba(0, 0, 0, 0.015) 8px 9px,
-      rgba(255, 255, 255, 0) 9px 18px
-    ),
-    linear-gradient(180deg, #fdfdfc, #f7f8f5);
-}
-
-.weq-settings-preset-preview.is-bg-grid {
-  background:
-    linear-gradient(0deg, rgba(0, 0, 0, 0.032) 1px, transparent 1px) 0 0 / 16px 16px,
-    linear-gradient(90deg, rgba(0, 0, 0, 0.032) 1px, transparent 1px) 0 0 / 16px 16px,
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--weq-accent-effective) 2.8%, white),
-      color-mix(in srgb, var(--weq-accent-effective) 1.2%, white)
-    );
-}
-
-.weq-settings-preset-preview.is-bg-dots {
-  background:
-    radial-gradient(circle at 1px 1px, rgba(0, 0, 0, 0.08) 0 0.75px, transparent 0.95px) 0 0 / 14px
-    14px,
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--weq-accent-effective) 2.8%, white),
-      color-mix(in srgb, var(--weq-accent-effective) 1.2%, white)
-    );
-}
-
-.weq-settings-preset-preview.is-bg-wash {
-  background:
-    linear-gradient(
-      145deg,
-      color-mix(in srgb, var(--weq-accent-effective) 5.5%, white) 0%,
-      #fbfcff 34%,
-      #fffdf7 68%,
-      #fafdfb 100%
-    ),
-    linear-gradient(180deg, #ffffff, #fafafa);
-}
-
-.weq-settings-preset-preview.is-bg-telegram {
-  background:
-    url('../../../../../../resources/img/chat-doodle-tile.svg') 0 0 / 244px 202px repeat,
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--weq-accent-effective) 2.2%, white),
-      color-mix(in srgb, var(--weq-accent-effective) 1.2%, white)
-    );
-}
-
-/* 组件风格预览块。 */
-.weq-settings-preset-preview.is-style-classic {
-  background:
-    linear-gradient(135deg, color-mix(in srgb, var(--weq-accent-effective) 22%, white), #ffffff),
-    #ffffff;
-}
-
-.weq-settings-preset-preview.is-style-soon {
-  display: grid;
-  place-items: center;
-  color: #9aa6b4;
-  background: repeating-linear-gradient(
-    45deg,
-    rgba(0, 0, 0, 0.04) 0 6px,
-    rgba(0, 0, 0, 0.02) 6px 12px
-  );
-}
-
 /* ──────────────────────────────────────────────────────────────────────
  * 主题色调色器（色相条 + 明度条 + Hex + 预设快捷色）。
  * ──────────────────────────────────────────────────────────────────── */
@@ -5183,7 +5036,7 @@ html[data-theme='dark'] .app-shell .rail-footer .weq-rail-privacy-btn {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  font-size: 13px;
+  font-size: 14.5px;
   font-weight: 600;
   color: var(--weq-fg-primary);
 }
@@ -5281,9 +5134,9 @@ html[data-theme='dark'] .app-shell .rail-footer .weq-rail-privacy-btn {
 }
 
 .weq-set-row-label {
-  font-size: 14px;
-  font-weight: 500;
-  color: var(--weq-fg-primary);
+  font-size: 13.5px;
+  font-weight: 450;
+  color: color-mix(in srgb, var(--weq-fg-primary) 92%, var(--weq-fg-secondary));
 }
 
 .weq-set-row-icon {
@@ -6395,14 +6248,17 @@ html[data-theme='dark'] .weq-settings-nav {
 html[data-theme='dark'] .weq-settings-nav-title,
 html[data-theme='dark'] .weq-settings-section,
 html[data-theme='dark'] .weq-set,
-html[data-theme='dark'] .weq-set-row-label,
 html[data-theme='dark'] .weq-set-hero-name,
 html[data-theme='dark'] .weq-set-card-title {
-  color: #edf2f7;
+  color: var(--weq-fg-primary);
+}
+
+html[data-theme='dark'] .weq-set-row-label {
+  color: color-mix(in srgb, var(--weq-fg-primary) 92%, var(--weq-fg-secondary));
 }
 
 html[data-theme='dark'] .weq-settings-nav-item {
-  color: #d5dde6;
+  color: color-mix(in srgb, var(--weq-fg-primary) 86%, var(--weq-fg-secondary));
 }
 
 html[data-theme='dark'] .weq-settings-nav-item:hover {
@@ -6425,7 +6281,7 @@ html[data-theme='dark'] .weq-set-account-dir,
 html[data-theme='dark'] .weq-set-account-uin,
 html[data-theme='dark'] .weq-settings-appearance-head span,
 html[data-theme='dark'] .weq-cp-preview-label {
-  color: #99a7b8;
+  color: var(--weq-fg-secondary);
 }
 
 html[data-theme='dark'] .weq-settings-appearance-card,
@@ -6440,8 +6296,7 @@ html[data-theme='dark'] .weq-set-keyfield {
 html[data-theme='dark'] .weq-settings-appearance-head strong,
 html[data-theme='dark'] .weq-set-path,
 html[data-theme='dark'] .weq-set-keyval,
-html[data-theme='dark'] .weq-set-account-name,
-html[data-theme='dark'] .weq-settings-preset-card strong {
+html[data-theme='dark'] .weq-set-account-name {
   color: #edf2f7;
 }
 
@@ -6462,29 +6317,6 @@ html[data-theme='dark'] .weq-set-account-item:hover {
   background: rgba(255, 255, 255, 0.05);
 }
 
-html[data-theme='dark'] .weq-settings-preset-card {
-  border-color: rgba(255, 255, 255, 0.1);
-  background: #141920;
-  color: #d5dde6;
-}
-
-html[data-theme='dark'] .weq-settings-preset-card:hover {
-  border-color: rgba(86, 168, 247, 0.26);
-}
-
-html[data-theme='dark'] .weq-settings-preset-card.is-locked:hover {
-  border-color: rgba(255, 255, 255, 0.1);
-}
-
-html[data-theme='dark'] .weq-settings-preset-card.is-active {
-  background: color-mix(in srgb, var(--weq-accent-effective) 14%, transparent);
-  color: var(--weq-accent-effective);
-}
-
-html[data-theme='dark'] .weq-settings-preset-card small {
-  color: #99a7b8;
-}
-
 html[data-theme='dark'] .weq-set-chk-box {
   border-color: rgba(255, 255, 255, 0.22);
   background: #141920;
@@ -6500,21 +6332,6 @@ html[data-theme='dark'] .weq-cp-swatch {
 
 html[data-theme='dark'] .weq-cp-preview-hex {
   color: #99a7b8;
-}
-
-html[data-theme='dark'] .weq-settings-preset-preview.is-style-classic {
-  background:
-    linear-gradient(135deg, color-mix(in srgb, var(--weq-accent-effective) 30%, #1b2129), #1b2129),
-    #1b2129;
-}
-
-html[data-theme='dark'] .weq-settings-preset-preview.is-style-soon {
-  color: #6b7785;
-  background: repeating-linear-gradient(
-    45deg,
-    rgba(255, 255, 255, 0.05) 0 6px,
-    rgba(255, 255, 255, 0.02) 6px 12px
-  );
 }
 
 .weq-set-badge-ok {
@@ -7547,7 +7364,7 @@ html[data-theme='dark'] .group-info-member-row.is-clickable:hover {
   flex: none;
   margin: 0;
   font-size: 11px;
-  color: #a0a6ad;
+  color: var(--weq-fg-time);
   white-space: nowrap;
 }
 
@@ -8254,7 +8071,7 @@ html[data-theme='dark'] .weq-ark-container.weq-ark-vote:hover {
   background: #f0f0f0;
   display: block;
 }
-/* 位置卡：真·QQ 位置服务静态图 (.weq-ark-map-img) 铺在最底，图钉/地名叠在上层。
+/* 位置卡：真实 QQ 位置服务静态图 (.weq-ark-map-img) 铺在最底，图钉/地名叠在上层。
    下面这层 CSS 仿地图底纹保留为兜底——静态图加载失败 (onError 隐藏 img) 时透出。 */
 .weq-ark-map-view {
   position: relative;
@@ -8279,7 +8096,7 @@ html[data-theme='dark'] .weq-ark-container.weq-ark-vote:hover {
     linear-gradient(90deg, rgba(0, 0, 0, 0.035) 1px, transparent 1px) 0 0 / 24px 100%,
     linear-gradient(160deg, #edf0ea, #e2e6df);
 }
-/* 真·静态地图图层：铺满整卡，压在假底纹之上、图钉/地名之下。 */
+/* 真实静态地图图层：铺满整卡，压在假底纹之上、图钉/地名之下。 */
 .weq-ark-map-img {
   position: absolute;
   inset: 0;
@@ -8292,6 +8109,9 @@ html[data-theme='dark'] .weq-ark-container.weq-ark-vote:hover {
   border: 0;
   color: var(--weq-fg-secondary);
   cursor: pointer;
+}
+.weq-card-preview-zoomable {
+  cursor: zoom-in;
 }
 .weq-ark-map-img.weq-card-load-image {
   inset: auto 8px 8px auto;
@@ -8495,6 +8315,7 @@ html[data-theme='dark'] .weq-ark-contact-sub {
 .weq-ark-activity-cover {
   display: block;
   width: 100%;
+  aspect-ratio: 16 / 9;
   margin-bottom: 10px;
   border-radius: 8px;
   object-fit: cover;
@@ -8612,6 +8433,21 @@ html[data-theme='dark'] .message-line.mine .message-content .qq-at-element {
 }
 .weq-link-footer-icon {
   flex-shrink: 0;
+}
+.weq-link-cover-loading {
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--weq-fg-primary) 6%, transparent) 25%,
+    color-mix(in srgb, var(--weq-fg-primary) 11%, transparent) 50%,
+    color-mix(in srgb, var(--weq-fg-primary) 6%, transparent) 75%
+  );
+  background-size: 200% 100%;
+  animation: weq-shimmer 1.2s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .weq-link-cover-loading {
+    animation: none;
+  }
 }
 
 /* 卡片挂在气泡下方（同语音转录）：原文的蓝链接始终看得见，卡片只是附加信息。
@@ -10332,8 +10168,8 @@ html[data-theme='dark'] .weq-forward-row-name:where(:not(.message-name)) {
 
 /* Markdown 终答 */
 .weq-asst-md {
-  font-size: 13.5px;
-  line-height: 1.65;
+  font-size: inherit;
+  line-height: inherit;
   word-break: break-word;
   /* 气泡外层是 white-space: pre-wrap（QQ 纯文本消息要保留换行），而 streamdown 在
      blockquote / ul / li 之间会吐出真实的 `\n` 文本节点——继承 pre-wrap 时每个都被
@@ -10572,16 +10408,16 @@ html[data-theme='dark'] .weq-forward-row-name:where(:not(.message-name)) {
   line-height: 1.3;
 }
 .weq-asst-md h1 {
-  font-size: 17px;
+  font-size: 1.25em;
 }
 .weq-asst-md h2 {
-  font-size: 16px;
+  font-size: 1.18em;
 }
 .weq-asst-md h3 {
-  font-size: 15px;
+  font-size: 1.1em;
 }
 .weq-asst-md h4 {
-  font-size: 14px;
+  font-size: 1.04em;
 }
 .weq-asst-md ul,
 .weq-asst-md ol {
@@ -10617,7 +10453,7 @@ html[data-theme='dark'] .weq-forward-row-name:where(:not(.message-name)) {
   border-radius: 8px;
   background: var(--weq-bg-elevated, rgba(127, 127, 127, 0.12));
   font-family: var(--font-mono, ui-monospace, monospace);
-  font-size: 12px;
+  font-size: 0.88em;
   line-height: 1.5;
 }
 .weq-asst-md pre code {
@@ -10640,7 +10476,7 @@ html[data-theme='dark'] .weq-forward-row-name:where(:not(.message-name)) {
 .weq-asst-md table {
   margin: 8px 0;
   border-collapse: collapse;
-  font-size: 12.5px;
+  font-size: 0.92em;
   width: auto;
   max-width: 100%;
   display: block;
@@ -11736,7 +11572,7 @@ html[data-theme='dark'] .weq-persona-modal {
     #171d25;
 }
 
-/* ── 服务商配置灯箱（AgentLab / TTS 新建·编辑共用）────────────────────────────
+/* ── 服务商配置灯箱（AgentLab / TTS 新建、编辑共用）────────────────────────────
  * 新建 provider 不再在设置面板里就地展开，而是新开一个灯箱卡片完成，
  * 与「新建克隆」等弹窗保持一致的直觉。 */
 .weq-provider-modal {
@@ -12738,6 +12574,7 @@ html[data-theme='dark'] .weq-provider-modal {
   display: flex;
   flex-direction: column;
   width: min(560px, calc(100vw - 40px));
+  height: min(600px, calc(100vh - 72px));
   max-height: min(640px, calc(100vh - 72px));
   overflow: hidden;
   padding: 24px 20px 18px;
@@ -12745,6 +12582,11 @@ html[data-theme='dark'] .weq-provider-modal {
   border-radius: 16px;
   background: var(--weq-bg-surface);
   box-shadow: 0 30px 70px -26px rgba(7, 31, 61, 0.5);
+}
+
+.weq-mutual-dialog.weq-contact-marks {
+  height: auto;
+  max-height: none;
 }
 
 .weq-mutual-head {
@@ -12771,6 +12613,8 @@ html[data-theme='dark'] .weq-provider-modal {
 }
 
 .weq-mutual-body {
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
   margin-top: 10px;
   padding: 0 2px 2px;
@@ -12894,6 +12738,7 @@ html[data-theme='dark'] .weq-provider-modal {
 }
 
 .weq-mutual-status {
+  flex: 1 1 auto;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -13480,9 +13325,9 @@ html[data-theme='dark'] .weq-provider-modal {
    RecalledMessagesModal）
    两个面板是同一套骨架：顶部工具栏（下拉筛选 + 消息正文搜索）+ 每条消息一张卡片，
    卡片之间以一条细分割线隔开。卡片头承载一行元信息，卡片体是原消息气泡 ——
-     · 撤回面板：谁撤回了谁的消息 + 撤回时间 + 跳转；气泡自带的 .weq-msg-recall-tag
+     - 撤回面板：谁撤回了谁的消息 + 撤回时间 + 跳转；气泡自带的 .weq-msg-recall-tag
        被抑制（hideRecallTag），两处撤回标识不再互相重叠；
-     · 删除面板：删除来源（WeQ / QQ 删除）+ 谁的的消息 + 发送时间 + 恢复；气泡自带的
+     - 删除面板：删除来源（WeQ / QQ 删除）+ 谁的的消息 + 发送时间 + 恢复；气泡自带的
        「已删除 / QQ删除」徽标被抑制（hideDeletedBadge）。
    ───────────────────────────────────────────────────────────────────────── */
 .weq-msglist-toolbar {
@@ -13627,7 +13472,7 @@ html[data-theme='dark'] .weq-provider-modal {
 .weq-msglist-time {
   flex-shrink: 0;
   font-size: 11px;
-  color: var(--weq-fg-muted);
+  color: var(--weq-fg-time);
   font-variant-numeric: tabular-nums;
 }
 .weq-msglist-jump {
@@ -14478,7 +14323,7 @@ html[data-theme='dark'] .weq-ark-feed-back:hover {
 .weq-ark-feed-time {
   text-align: center;
   font-size: 12px;
-  color: var(--weq-fg-muted, #94a3b8);
+  color: var(--weq-fg-time, #94a3b8);
 }
 
 .essence-text {
@@ -14695,7 +14540,8 @@ html[data-theme='dark'] .essence-unknown {
 .group-announcements-dialog {
   display: grid;
   width: min(680px, calc(100vw - 48px));
-  max-height: min(600px, calc(100vh - 64px));
+  height: min(600px, calc(100dvh - 64px));
+  max-height: min(600px, calc(100dvh - 64px));
   grid-template-rows: auto minmax(0, 1fr);
   overflow: hidden;
   border: 1px solid var(--weq-border-subtle);
@@ -14776,7 +14622,7 @@ html[data-theme='dark'] .essence-unknown {
 
 .group-bulletin-date {
   font-size: 11px;
-  color: var(--weq-fg-muted);
+  color: var(--weq-fg-time);
 }
 
 .group-bulletin-content {
@@ -14882,6 +14728,7 @@ html[data-theme='dark'] .essence-unknown {
   align-items: center;
   gap: 10px;
   padding: 9px 12px;
+  animation: weq-loading-delay 120ms step-end both;
 }
 
 .weq-search-skeleton-avatar {
@@ -15151,7 +14998,7 @@ html[data-theme='dark'] .essence-unknown {
 
 .weq-chatrecords-msg-meta {
   font-size: 11px;
-  color: var(--weq-fg-muted);
+  color: var(--weq-fg-time);
 }
 
 .weq-chatrecords-msg-content {
@@ -16028,7 +15875,7 @@ html[data-theme='dark'] .weq-applock-bind-success small {
 .weq-guild-direct-item-time {
   flex: 0 0 auto;
   font-size: 11px;
-  color: var(--weq-fg-muted);
+  color: var(--weq-fg-time);
 }
 
 .weq-guild-direct-item-guild {
@@ -16333,7 +16180,7 @@ html.weq-theme-ripple::view-transition-new(root) {
   color: #f0a92c; /* 金色皇冠 */
 }
 .weq-redbag-detail-item-time {
-  color: var(--weq-fg-muted);
+  color: var(--weq-fg-time);
   font-size: 11px;
 }
 .weq-redbag-detail-item-amount {

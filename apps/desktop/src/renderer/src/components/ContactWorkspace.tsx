@@ -1,5 +1,6 @@
 import { PersonHistory } from './contactProfile/PersonHistory';
 import { useState, type ReactNode } from 'react';
+import { resolveIntentFeatureEnabled } from '@weq/service/intent-context';
 import { DEFAULT_CONTACT_CARD, type ContactCardContent } from '@weq/service/contact-card';
 import type { Contact } from '../im-template/template/types';
 import type { ContactWorkspaceTab } from '../lib/profileNavigation';
@@ -25,6 +26,7 @@ import { ProfileWorkspace } from './ProfileWorkspace';
 import { ContactDressRow } from './contactProfile/ContactDressRow';
 import { GiftWall } from './gift/GiftWall';
 import { ProfileCommonPoints } from './ProfileSummary';
+import { YundongSection } from './YundongSection';
 import '../styles/contact-card.css';
 import '../styles/contact-workspace.css';
 
@@ -115,7 +117,6 @@ export function ContactWorkspace({
               'likes',
               'privileges',
               'energy',
-              'sports',
               'qzoneName',
               'qzoneDescription',
               'botDescription',
@@ -143,14 +144,12 @@ export function ContactWorkspace({
               />
             </ContactSection>
           ) : null}
-          {hasUid ? (
-            <ContactSection title="互动画像" prominent anchor="portrait">
-              <Portrait contact={contact} />
-            </ContactSection>
-          ) : null}
+          {hasUid ? <PortraitSection contact={contact} /> : null}
         </>
       );
     if (key === 'group') return <ContactGroupWorkspace contact={contact} />;
+    if (key === 'yundong')
+      return <YundongSection uin={contact.identityValue} self={isSelf} hasQQ={hasQQ} />;
     return (
       <>
         {content(['qqShow', 'labels', 'photos'])}
@@ -185,22 +184,27 @@ export function ContactWorkspace({
   );
 }
 
-function Portrait({ contact }: { contact: Contact }) {
+function PortraitSection({ contact }: { contact: Contact }) {
   const status = useIntentSenseStatus();
-  return status.data?.profileEnabled ? (
-    <IntentProfileDialog
-      embedded
-      peerUid={contact.uid || contact.id}
-      peerName={contact.displayName}
-      onClose={() => {}}
-    />
-  ) : (
-    <p role="status">
-      {status.isLoading
-        ? '正在读取互动画像状态…'
-        : status.error
-          ? `互动画像状态读取失败：${status.error.message}`
-          : '互动画像未启用'}
-    </p>
+  const peerUid = contact.uid || contact.id;
+  const enabled = resolveIntentFeatureEnabled(
+    status.data?.profileEnabled,
+    status.data?.profileOverrides,
+    `c2c:${peerUid}`,
+  );
+  if (!enabled && !status.error) return null;
+  return (
+    <ContactSection title="互动画像" prominent anchor="portrait">
+      {enabled ? (
+        <IntentProfileDialog
+          embedded
+          peerUid={peerUid}
+          peerName={contact.displayName}
+          onClose={() => {}}
+        />
+      ) : (
+        <p role="status">{`互动画像状态读取失败：${status.error?.message}`}</p>
+      )}
+    </ContactSection>
   );
 }

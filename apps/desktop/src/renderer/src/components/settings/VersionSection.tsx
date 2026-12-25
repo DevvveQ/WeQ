@@ -205,8 +205,8 @@ export function VersionSection(): ReactElement {
             </span>
             {v ? (
               <span className="weq-set-hero-sig">
-                Electron <span className="weq-number weq-number-inherit">{v.electron}</span> ·
-                Chrome <span className="weq-number weq-number-inherit">{v.chrome}</span> · Node{' '}
+                Electron <span className="weq-number weq-number-inherit">{v.electron}</span> /
+                Chrome <span className="weq-number weq-number-inherit">{v.chrome}</span> / Node{' '}
                 <span className="weq-number weq-number-inherit">{v.node}</span>
               </span>
             ) : null}

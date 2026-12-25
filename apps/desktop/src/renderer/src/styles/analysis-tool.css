@@ -17,6 +17,13 @@
   border-bottom: 1px solid var(--weq-border-subtle);
   overflow-x: auto;
 }
+.weq-analysis-reports-embed {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
 .weq-analysis-locked {
   min-width: 0;
   overflow: hidden;
@@ -283,7 +290,7 @@
 }
 .weq-analysis-choice-time {
   flex: none;
-  color: var(--weq-fg-muted);
+  color: var(--weq-fg-time);
   font-size: 11.5px;
   font-variant-numeric: tabular-nums;
 }
@@ -425,8 +432,20 @@
   border-bottom: 1px solid var(--weq-border-subtle);
   font-variant-numeric: tabular-nums;
 }
-.weq-saved-analysis-status button {
+.weq-saved-analysis-status > .weq-saved-analysis-version,
+.weq-saved-analysis-status > .weq-set-btn,
+.weq-saved-analysis-status > .weq-set-iconbtn {
   margin-left: auto;
+}
+.weq-saved-analysis-status
+  > :is(.weq-saved-analysis-version, .weq-set-btn)
+  + :is(.weq-set-btn, .weq-set-iconbtn) {
+  margin-left: 0;
+}
+.weq-saved-analysis-status > .weq-set-iconbtn {
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
 }
 .weq-saved-analysis-version {
   min-width: 0;
@@ -450,6 +469,9 @@ html[data-theme='dark'] .weq-saved-analysis-version {
 @media (pointer: coarse) {
   .weq-saved-analysis-status .weq-set-iconbtn {
     min-width: 44px;
+    min-height: 44px;
+  }
+  .weq-saved-analysis-status .weq-set-btn {
     min-height: 44px;
   }
   .weq-saved-analysis-version {
@@ -574,6 +596,7 @@ html[data-theme='dark'] .weq-analysis-picker {
   flex-direction: column;
   min-height: 0;
   overflow: hidden;
+  animation: weq-loading-delay 120ms step-end both;
 }
 .weq-analysis-skeleton-row {
   display: flex;

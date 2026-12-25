@@ -33,7 +33,7 @@ describe('消息设备详情证据', () => {
       fromInstId: 537900123,
       liveCluster: 'android-main',
     });
-    expect(coarse?.menuLabel).toBe('Android · 537900123');
+    expect(coarse?.menuLabel).toBe('Android（537900123）');
     expect(coarse?.fromInstId).toBe('537900123');
     expect(
       markup(

@@ -177,7 +177,7 @@ export function MatePage({ page, data, active }: ReportPageProps<MatePageData>):
     <PageFrame page={page} active={active} ghost="缘" tone="#3e7f77">
       <div className="weq-mt" data-has-top={top ? 'yes' : 'no'} ref={rootRef}>
         <header className="weq-mt-kicker weq-mt-anim" style={{ '--i': 0 } as CSSProperties}>
-          <span>{reportEraLabel(data.year)} · 还没加好友的同路人</span>
+          <span>{reportEraLabel(data.year)} / 还没加好友的同路人</span>
           <span className="weq-mt-kicker-meta">
             <b className="weq-number">{fmt(data.groupCount)}</b> 个群
             <i aria-hidden>/</i>
@@ -269,7 +269,7 @@ export function MatePage({ page, data, active }: ReportPageProps<MatePageData>):
               {others.length > 0 ? (
                 <div className="weq-mt-switchwrap">
                   <p className="weq-mt-more-in weq-mt-anim" style={{ '--i': 8 } as CSSProperties}>
-                    前五里的其他同路人 · 点一下换到主位
+                    前五里的其他同路人，点一下换到主位
                   </p>
                   <ol className="weq-mt-more">
                     {others.map(({ candidate, rank }, index) => (
@@ -362,7 +362,7 @@ function flyElement(
  * `title`（悬停可看）与 `aria-label`（读得出），信息没丢，版面不脏。
  */
 function GroupCrest({ group, rank }: { group: MateSharedGroup; rank: number }): ReactElement {
-  const label = `${group.groupName} · ${fmt(group.memberCount)} 人`;
+  const label = `${group.groupName}（${fmt(group.memberCount)} 人）`;
   return (
     <span className={`weq-mt-crest-item is-r${rank}`} title={label} role="img" aria-label={label}>
       <AvatarPicture

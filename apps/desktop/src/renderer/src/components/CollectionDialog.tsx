@@ -413,7 +413,7 @@ function CardBody({ it }: { it: CollectionItemWire }): ReactElement {
             <span className="weq-col-media-title">
               语音
               {humanSeconds(a.duration / 1000) ? (
-                <NumericText>{` · ${humanSeconds(a.duration / 1000)}`}</NumericText>
+                <NumericText>{`（${humanSeconds(a.duration / 1000)}）`}</NumericText>
               ) : (
                 ''
               )}
@@ -464,7 +464,7 @@ function CardBody({ it }: { it: CollectionItemWire }): ReactElement {
               {v.title || v.fileName || '视频'}
             </span>
             {humanSize(v.fileSize) ? (
-              <NumericText>{` · ${humanSize(v.fileSize)}`}</NumericText>
+              <NumericText>{`（${humanSize(v.fileSize)}）`}</NumericText>
             ) : (
               ''
             )}

@@ -77,10 +77,10 @@ function formatWeather(weather: NonNullable<OnlineStatusData['weather']>): strin
   const parts: string[] = [];
   const condition = weather.condition.trim();
   if (condition) parts.push(condition);
-  const location = [weather.city.trim(), weather.district.trim()].filter(Boolean).join(' · ');
+  const location = [weather.city.trim(), weather.district.trim()].filter(Boolean).join('');
   if (location) parts.push(location);
   if (Number.isFinite(weather.temperature)) parts.push(`${weather.temperature}°C`);
-  return parts.join(' · ');
+  return parts.join(' ');
 }
 
 function formatBattery(battery: NonNullable<OnlineStatusData['battery']>): string {
@@ -277,7 +277,7 @@ export class OnlineStatusService {
     if (raw.type === OnlineType.ONLINE && raw.subType === WEATHER_STATUS && raw.weather) {
       weather = raw.weather;
       const text = formatWeather(weather);
-      if (text) statusDetail = subTypeName ? `${subTypeName} · ${text}` : text;
+      if (text) statusDetail = subTypeName ? `${subTypeName} ${text}` : text;
     } else if (raw.type === OnlineType.ONLINE && raw.subType === BATTERY_STATUS && raw.battery) {
       battery = raw.battery;
       statusDetail = subTypeName

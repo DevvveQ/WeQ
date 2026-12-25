@@ -949,12 +949,12 @@ export function FlashTransferViewer({
                               <NumericText>{` 等 ${batch.files.length} 个文件`}</NumericText>
                             ) : null}
                           </span>
-                          <span>{batch.foreground ? label : `${label} · 后台`}</span>
+                          <span>{batch.foreground ? label : `${label}（后台）`}</span>
                         </summary>
                         <ul>
                           {batch.files.map((file) => (
                             <li key={file.id}>
-                              {file.relativePath} ·{' '}
+                              {file.relativePath}：
                               {file.pausedByPolicy
                                 ? '省流量模式已暂停'
                                 : downloadLabel[file.status]}
@@ -970,7 +970,7 @@ export function FlashTransferViewer({
                                 </button>
                               )}
                               {file.status === 'downloading' && (
-                                <NumericText>{` · ${formatSize(file.downloadedBytes)} / ${formatSize(file.fileSize)}`}</NumericText>
+                                <NumericText>{`（${formatSize(file.downloadedBytes)} / ${formatSize(file.fileSize)}）`}</NumericText>
                               )}
                             </li>
                           ))}
@@ -1109,11 +1109,6 @@ export function FlashTransferViewer({
                               {formatUploadTime(batch.timestamp)}
                             </span>
                           ) : null}
-                          {batch.timestamp > 0 && uploaderName ? (
-                            <span className="weq-ft-batch-sep" aria-hidden>
-                              ·
-                            </span>
-                          ) : null}
                           {uploaderName ? (
                             <span className="weq-ft-batch-uploader" title={uploaderName}>
                               <span
@@ -1176,7 +1171,7 @@ export function FlashTransferViewer({
                                     {formatSize(file.fileSize)}
                                   </span>
                                 )}
-                                {!ready && !file.isDir ? ' · 等待上传' : ''}
+                                {!ready && !file.isDir ? '（等待上传）' : ''}
                               </span>
                             </div>
                             <FlashFileProgress file={file} />
@@ -1218,7 +1213,7 @@ export function FlashTransferViewer({
           <footer className="weq-ft-foot">
             <span className="weq-ft-foot-summary">
               {selectedCount > 0 ? (
-                <NumericText>{`已选 ${selectedCount} 项 · ${formatSize(selectedSize)}`}</NumericText>
+                <NumericText>{`已选 ${selectedCount} 项（${formatSize(selectedSize)}）`}</NumericText>
               ) : (
                 '未选择文件'
               )}
@@ -1331,12 +1326,9 @@ export function FlashTransferViewer({
                             {actorName}
                           </span>
                           {record.timestamp > 0 ? (
-                            <>
-                              <span aria-hidden>·</span>
-                              <time dateTime={new Date(time).toISOString()}>
-                                {formatUploadTime(time)}
-                              </time>
-                            </>
+                            <time dateTime={new Date(time).toISOString()}>
+                              {formatUploadTime(time)}
+                            </time>
                           ) : null}
                         </div>
                       </div>

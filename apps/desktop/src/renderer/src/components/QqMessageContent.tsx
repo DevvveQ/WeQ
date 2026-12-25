@@ -7,8 +7,8 @@ import { activateProfile } from '../lib/profileClick';
  * Sizing rules:
  *   - Face mixed with other elements → text-sized, inline with the text.
  *   - A lone face:
- *       · classic small yellow face (source 小黄脸表情) → text-sized, in bubble.
- *       · anything else (super emoji, dice, …) → larger square sticker box,
+ *       - classic small yellow face (source 小黄脸表情) → text-sized, in bubble.
+ *       - anything else (super emoji, dice, …) → larger square sticker box,
  *         no bubble background/border.
  *
  * The raw render-view elements are stashed on the template message under
@@ -18,6 +18,7 @@ import { activateProfile } from '../lib/profileClick';
 import {
   useContext,
   useMemo,
+  type ContextType,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
@@ -58,6 +59,7 @@ import {
 import { ForwardMultiMsgPreview } from './ForwardWindow';
 import { isArkMultiMsg } from './ForwardWindow.shared';
 import { QqArk } from './ark/QqArk';
+import { parseArkData, resolveGiftArk } from './ark/arkCards';
 import { QqFlashTransfer, QqFlashTransferLink } from './QqFlashTransfer';
 import { QqWallet } from './QqWallet';
 import { QqGroupReceipt } from './QqGroupReceipt';
@@ -490,7 +492,6 @@ function MentionNode({
       className={cn('qq-at-element', clickable && 'cursor-pointer hover:underline')}
       data-weq-at-uid={uid || undefined}
       data-weq-at-uin={uin || undefined}
-      title={`UID: ${uid || 'unknown'}`}
       role={clickable ? 'button' : undefined}
       data-weq-force-click={clickable ? 'profile' : undefined}
       tabIndex={clickable ? 0 : undefined}
@@ -514,6 +515,320 @@ function MentionNode({
   );
 }
 
+/** Standalone card kinds that render their own chrome (no bubble background when sole). */
+type StandaloneCardKind =
+  | 'arkMultiMsg'
+  | 'ark'
+  | 'flashMarkdown'
+  | 'flashLink'
+  | 'wallet'
+  | 'shareLocation'
+  | 'qqDynamic'
+  | 'multiMsg'
+  | 'structLongMsg';
+
+type IndexedElement = {
+  element: RenderElement;
+  index: number;
+};
+
+type CardRenderEnv = {
+  sender?: import('../im-template/template/types').User | null;
+  sendTimeMs: number;
+  msgId: string;
+  msgSeq?: string;
+  forwardKind: ContextType<typeof ForwardKindContext>;
+  groupCode: string;
+  conversation?: {
+    type?: string;
+    id?: string;
+    otherUser?: { id?: string | null } | null;
+  };
+  forwardSource?: Pick<
+    NonNullable<import('../state/forwardWindow').ForwardWindowState['exportSource']>,
+    'owner' | 'carrierId'
+  >;
+  forwardRecord?: {
+    target: import('@weq/service').ForwardRecordTarget;
+    children?: import('../state/forwardWindow').ForwardRecordWire[];
+    reply?: LocalReply;
+  };
+};
+
+function standaloneCardKindOf(element: RenderElement): StandaloneCardKind | null {
+  switch (element.type) {
+    case 'ark':
+      return isArkMultiMsg(element.data?.arkData) ? 'arkMultiMsg' : 'ark';
+    case 'markdown':
+      return flashTransferInfoOf(element) !== null ? 'flashMarkdown' : null;
+    case 'text':
+      return parseFlashShareCode(String(element.data?.textContent ?? '')) !== null
+        ? 'flashLink'
+        : null;
+    case 'wallet':
+      return 'wallet';
+    case 'shareLocation':
+      return 'shareLocation';
+    case 'qqDynamic':
+      return 'qqDynamic';
+    case 'multiMsg':
+      return 'multiMsg';
+    case 'structLongMsg':
+      return 'structLongMsg';
+    default:
+      return null;
+  }
+}
+
+function cardOnlyClassName(kind: StandaloneCardKind): string {
+  switch (kind) {
+    case 'arkMultiMsg':
+    case 'multiMsg':
+    case 'structLongMsg':
+      return 'qq-has-forward';
+    case 'ark':
+      return 'qq-has-ark';
+    case 'flashMarkdown':
+    case 'flashLink':
+      return 'qq-has-flash';
+    case 'wallet':
+      return 'qq-has-wallet';
+    default:
+      return '';
+  }
+}
+
+function isBotMarkdown(element: RenderElement): boolean {
+  return (
+    element.type === 'markdown' &&
+    flashTransferInfoOf(element) === null &&
+    String(element.data?.markdownContent ?? '') !== ''
+  );
+}
+
+function normalizeTextForDedup(value: string): string {
+  return value
+    .replace(/\r\n?/g, '\n')
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/(^|\n)#{1,6}[ \t]+/g, '$1')
+    .replace(/(\*\*|__|~~|`)/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Only drop unambiguous legacy-client fallback text copies (bot markdown + keyboard /
+ * exact markdown copy, or lone mface + matching bracket label). Real mixed elements
+ * — including reply, cards, media, multiple cards, and arbitrary text — are always kept.
+ */
+function filterLegacyFallbackElements(entries: IndexedElement[]): {
+  filtered: IndexedElement[];
+  botMarkdownCard: boolean;
+  botKeyboardCard: boolean;
+} {
+  const hasKeyboard = entries.some(({ element }) => element.type === 'inlineKeyboard');
+  const markdownEntries = entries.filter(({ element }) => isBotMarkdown(element));
+  const hasOnlyBotCardKinds = entries.every(
+    ({ element }) =>
+      (element.type === 'markdown' && flashTransferInfoOf(element) === null) ||
+      element.type === 'inlineKeyboard' ||
+      (element.type === 'text' && standaloneCardKindOf(element) === null) ||
+      element.type === 'at',
+  );
+  if (markdownEntries.length > 0 && hasOnlyBotCardKinds) {
+    const textEntries = entries.filter(
+      ({ element }) => element.type === 'text' || element.type === 'at',
+    );
+    if (textEntries.length > 0) {
+      if (hasKeyboard) {
+        return {
+          filtered: entries.filter(
+            ({ element }) => element.type !== 'text' && element.type !== 'at',
+          ),
+          botMarkdownCard: true,
+          botKeyboardCard: true,
+        };
+      }
+      const combinedText = normalizeTextForDedup(
+        textEntries.map(({ element }) => plainTextOf(element)).join(''),
+      );
+      const matchesMarkdown =
+        combinedText.length > 0 &&
+        markdownEntries.some(({ element }) => {
+          const content = normalizeTextForDedup(String(element.data?.markdownContent ?? ''));
+          const summary = normalizeTextForDedup(String(element.data?.markdownTextSummary ?? ''));
+          return combinedText === content || (summary.length > 0 && combinedText === summary);
+        });
+      if (matchesMarkdown) {
+        return {
+          filtered: entries.filter(
+            ({ element }) => element.type !== 'text' && element.type !== 'at',
+          ),
+          botMarkdownCard: true,
+          botKeyboardCard: false,
+        };
+      }
+    }
+    return {
+      filtered: entries,
+      botMarkdownCard: hasKeyboard,
+      botKeyboardCard: hasKeyboard,
+    };
+  }
+
+  const mfaceEntries = entries.filter(({ element }) => element.type === 'mface');
+  const hasOnlyMfaceAndText =
+    mfaceEntries.length === 1 &&
+    entries.every(
+      ({ element }) =>
+        element.type === 'mface' ||
+        (element.type === 'text' && standaloneCardKindOf(element) === null),
+    );
+  if (hasOnlyMfaceAndText && entries.length > 1) {
+    const mface = mfaceEntries[0]!.element.data ?? {};
+    const rawName = String(mface.faceName || mface.faceText || '').trim();
+    const bareName = rawName.replace(/^\[|\]$/g, '').trim();
+    const labels = new Set(['[动画表情]', '[商城表情]']);
+    if (rawName) labels.add(rawName);
+    if (bareName) {
+      labels.add(bareName);
+      labels.add(`[${bareName}]`);
+    }
+    const allTextsAreFallback = entries.every(
+      ({ element }) => element.type !== 'text' || labels.has(plainTextOf(element).trim()),
+    );
+    if (allTextsAreFallback) {
+      return {
+        filtered: mfaceEntries,
+        botMarkdownCard: false,
+        botKeyboardCard: false,
+      };
+    }
+  }
+
+  return {
+    filtered: entries,
+    botMarkdownCard: hasKeyboard && markdownEntries.length > 0,
+    botKeyboardCard: hasKeyboard,
+  };
+}
+
+function renderArkNode(
+  arkData: unknown,
+  sender?: import('../im-template/template/types').User | null,
+): ReactNode {
+  const parsed = parseArkData(arkData);
+  const meta =
+    parsed?.meta && typeof parsed.meta === 'object' && !Array.isArray(parsed.meta)
+      ? parsed.meta
+      : null;
+  const metaKeys = meta ? Object.keys(meta) : [];
+  const hasGift = Boolean(resolveGiftArk(parsed));
+  const canRenderCard = hasGift || (metaKeys.length > 0 && meta?.[metaKeys[0]!] != null);
+  if (canRenderCard) return <QqArk arkData={arkData} sender={sender} />;
+  const prompt = typeof parsed?.prompt === 'string' ? parsed.prompt.trim() : '';
+  const fallbackText = typeof arkData === 'string' && !parsed ? arkData.trim() : '';
+  return (
+    <span className="qq-card-fallback">
+      {prompt
+        ? `[卡片: ${prompt}]`
+        : fallbackText
+          ? `[卡片: ${fallbackText.slice(0, 120)}]`
+          : '[卡片消息]'}
+    </span>
+  );
+}
+
+function renderCardNode(
+  entry: IndexedElement,
+  kind: StandaloneCardKind,
+  env: CardRenderEnv,
+): ReactNode {
+  const { element, index } = entry;
+  const data = element.data ?? {};
+  switch (kind) {
+    case 'arkMultiMsg':
+      return (
+        <ForwardMultiMsgPreview
+          data={{ arkData: data.arkData }}
+          msgId={env.msgId}
+          kind={env.forwardKind}
+          elementIndex={index}
+          source={env.forwardSource}
+          parentRecord={env.forwardRecord?.target}
+          nestedRecords={env.forwardRecord?.children}
+        />
+      );
+    case 'ark':
+      return renderArkNode(data.arkData, env.sender);
+    case 'flashMarkdown':
+      return (
+        <QqFlashTransfer
+          markdownContent={String(data.markdownContent ?? '')}
+          info={data.flashTransferInfo}
+        />
+      );
+    case 'flashLink': {
+      const code = parseFlashShareCode(String(data.textContent ?? ''));
+      return code ? <QqFlashTransferLink code={code} /> : null;
+    }
+    case 'wallet': {
+      const redbagType = data.walletRedbagType;
+      if (redbagType === 16) {
+        return <QqGroupReceipt detail={data.walletDetail} groupCode={env.groupCode} />;
+      }
+      const redbagKind =
+        env.conversation?.type === 'group' || env.forwardKind === 'group' ? 'group' : 'c2c';
+      const redbagConv =
+        env.conversation?.type === 'group'
+          ? (env.conversation.id ?? env.groupCode)
+          : (env.conversation?.otherUser?.id ?? '');
+      return (
+        <QqWallet
+          detail={data.walletDetail}
+          redbagType={redbagType}
+          designatedUin={data.walletDesignatedUin}
+          msgId={env.msgId}
+          conv={redbagConv}
+          kind={redbagKind}
+          skinId={
+            (
+              (data.walletDetail as Record<string, unknown> | undefined)?.receiptList as
+                | Record<string, unknown>
+                | undefined
+            )?.skinId as number | undefined
+          }
+        />
+      );
+    }
+    case 'shareLocation':
+      return <QqShareLocation text={data.shareLocationText as string | undefined} />;
+    case 'qqDynamic':
+      return <QqDynamic {...qqDynamicElementProps(data)} />;
+    case 'multiMsg':
+      return (
+        <ForwardMultiMsgPreview
+          data={data}
+          msgId={env.msgId}
+          kind={env.forwardKind}
+          elementIndex={index}
+          source={env.forwardSource}
+          parentRecord={env.forwardRecord?.target}
+          nestedRecords={env.forwardRecord?.children}
+        />
+      );
+    case 'structLongMsg':
+      return (
+        <ForwardMultiMsgPreview
+          data={{ ...data, _label: '长文本消息' }}
+          msgId={env.msgId}
+          kind={env.forwardKind}
+        />
+      );
+  }
+}
+
 /** Render one element inline (media component, face, @-mention or text). */
 function ElementNode({
   element,
@@ -522,6 +837,8 @@ function ElementNode({
   isSender = true,
   callConv,
   fontSizing,
+  botMarkdown,
+  cardEnv,
 }: {
   element: RenderElement;
   sendTimeMs: number;
@@ -530,6 +847,8 @@ function ElementNode({
   /** 会话身份：只有通话气泡用得上（查这通电话有没有录音）。 */
   callConv?: CallConv | null;
   fontSizing?: MessageFontSizing;
+  botMarkdown?: boolean;
+  cardEnv?: CardRenderEnv;
 }): ReactNode {
   if (element.type && MEDIA_KINDS.has(element.type)) {
     return (
@@ -543,11 +862,21 @@ function ElementNode({
     return <MentionNode data={element.data} fontSizing={fontSizing} />;
   }
   if (element.type === 'markdown') {
-    // QQ 原生 markdownElement。闪传卡片（带 flashTransferInfo）在 QqMessageContent
-    // 主体里已被提前认领，走不到这里。
     const data = element.data ?? {};
     const text = String(data.markdownContent || data.markdownTextSummary || '');
-    return text ? <QqMarkdown text={text} fontSizing={fontSizing} /> : null;
+    return text ? <QqMarkdown text={text} bot={botMarkdown} fontSizing={fontSizing} /> : null;
+  }
+  if (element.type === 'inlineKeyboard' && cardEnv) {
+    const data = element.data ?? {};
+    const botAppId = typeof data.botAppId === 'string' ? data.botAppId : undefined;
+    return (
+      <QqInlineKeyboard
+        rows={(data.rows ?? []) as KeyboardButton[][]}
+        groupId={cardEnv.conversation?.type === 'group' ? cardEnv.conversation.id : undefined}
+        sequence={cardEnv.msgSeq}
+        botAppid={botAppId}
+      />
+    );
   }
   if (element.type === 'call') {
     const data = element.data ?? {};
@@ -572,10 +901,10 @@ function ElementNode({
 }
 
 /**
- * Render a list of elements, coalescing every run of text-like elements
- * (text / at / face) into a single inline `<span class="qq-text-run">` so they
- * share one inline flow. Media elements each get their own block wrapper
- * (`.qq-media-line`). 连续普通图片可以在同一媒体行合成网格。
+ * Render a list of elements in original order, coalescing every run of text-like
+ * elements (text / at / face) into a single inline `<span class="qq-text-run">`.
+ * Media elements each get `.qq-media-line`; card elements get `.qq-card-block`
+ * so they keep their own colors/typography even inside a mixed bubble.
  */
 function renderElementNodes(
   elements: RenderElement[],
@@ -586,13 +915,25 @@ function renderElementNodes(
     callConv,
     groupImages = false,
     fontSizing,
-  }: { callConv?: CallConv | null; groupImages?: boolean; fontSizing?: MessageFontSizing } = {},
+    entries,
+    botMarkdown = false,
+    cardEnv,
+  }: {
+    callConv?: CallConv | null;
+    groupImages?: boolean;
+    fontSizing?: MessageFontSizing;
+    entries?: IndexedElement[];
+    botMarkdown?: boolean;
+    cardEnv?: CardRenderEnv;
+  } = {},
 ): ReactNode[] {
+  const indexed = entries ?? elements.map((element, index) => ({ element, index }));
+  const indexedElements = indexed.map(({ element }) => element);
   const textSizing =
     fontSizing?.effect === 'mixed' &&
     !mixedFontSizeApplies(
-      elements
-        .map((element) =>
+      indexed
+        .map(({ element }) =>
           element.type === 'text' || element.type === 'at' ? plainTextOf(element) : '',
         )
         .join(''),
@@ -603,7 +944,7 @@ function renderElementNodes(
   let runStart = -1;
   let runItems: RenderElement[] = [];
   let textOffset = 0;
-  /** 上一个已渲染的元素是不是块级媒体：决定 run 开头那个换行符要不要剥掉。 */
+  /** 上一个已渲染的元素是不是块级元素（媒体/卡片/键盘）：决定 run 开头换行要不要剥掉。 */
   let prevBlock = false;
 
   const flushRun = (nextIsBlock: boolean) => {
@@ -617,7 +958,6 @@ function renderElementNodes(
       const last = items.length - 1;
       items[last] = trimBoundaryNewline(items[last]!, 'end');
     }
-    // 整段只由换行组成（例如两张图片之间那个 `\n`）→ 丢掉，别留一个空行。
     if (items.every((el) => el.type === 'text' && plainTextOf(el) === '')) return;
     out.push(
       <span key={`run-${start}`} className="qq-text-run">
@@ -651,16 +991,28 @@ function renderElementNodes(
   };
 
   let mediaIndex = 0;
-  for (let index = 0; index < elements.length; index++) {
-    const element = elements[index]!;
-    const grid = groupImages ? chatImageGridAt(elements, index) : undefined;
+  for (let index = 0; index < indexed.length; index++) {
+    const entry = indexed[index]!;
+    const element = entry.element;
+    const cardKind = cardEnv ? standaloneCardKindOf(element) : null;
+    if (cardKind && cardEnv) {
+      flushRun(true);
+      prevBlock = true;
+      out.push(
+        <div key={`card-${entry.index}`} className="qq-card-block">
+          {renderCardNode(entry, cardKind, cardEnv)}
+        </div>,
+      );
+      continue;
+    }
+    const grid = groupImages ? chatImageGridAt(indexedElements, index) : undefined;
     if (grid) {
       flushRun(true);
       prevBlock = true;
       const start = index;
       const tiles: ReactNode[] = [];
       for (; index < grid.end; index++) {
-        const picture = elements[index]!;
+        const picture = indexed[index]!.element;
         if (!isChatGridImage(picture)) continue;
         const mediaPosition = mediaIndex++;
         tiles.push(
@@ -680,7 +1032,7 @@ function renderElementNodes(
       index--;
       out.push(
         <div
-          key={`grid-${start}`}
+          key={`grid-${indexed[start]!.index}`}
           className="qq-media-line qq-image-grid"
           data-columns={grid.columns}
           style={{ inlineSize: CHAT_IMAGE_GRID_WIDTH, gap: CHAT_IMAGE_GRID_GAP }}
@@ -699,27 +1051,30 @@ function renderElementNodes(
     )
       mediaIndex++;
     if (isTextLike(element)) {
-      if (runStart === -1) runStart = index;
+      if (runStart === -1) runStart = entry.index;
       runItems.push(element);
       continue;
     }
     const block = isBlockMedia(element);
-    flushRun(block);
-    prevBlock = block;
+    const blockOrFlow = block || element.type === 'inlineKeyboard' || element.type === 'markdown';
+    flushRun(blockOrFlow);
+    prevBlock = blockOrFlow;
     const node = (
       <ElementNode
-        key={`el-${index}`}
+        key={`el-${entry.index}`}
         element={element}
         sendTimeMs={sendTimeMs}
         msgId={msgId}
         isSender={isSender}
         callConv={callConv}
         fontSizing={element.type === 'markdown' ? fontSizing : undefined}
+        botMarkdown={element.type === 'markdown' ? botMarkdown : undefined}
+        cardEnv={cardEnv}
       />
     );
     out.push(
       block ? (
-        <div key={`blk-${index}`} className="qq-media-line">
+        <div key={`blk-${entry.index}`} className="qq-media-line">
           <MediaItemIndexContext.Provider value={mediaPosition}>
             {node}
           </MediaItemIndexContext.Provider>
@@ -791,7 +1146,12 @@ function ReplyPreviewNode({
   if (element.type === 'pic') {
     return (
       <span className="qq-reply-preview-media qq-reply-preview-image">
-        <QqImage data={element.data ?? {}} sendTimeMs={sendTimeMs} conv={conv} />
+        <QqImage
+          data={element.data ?? {}}
+          sendTimeMs={sendTimeMs}
+          conv={conv}
+          maxSize={{ width: 96, height: 56 }}
+        />
       </span>
     );
   }
@@ -808,6 +1168,7 @@ function ReplyPreviewNode({
           sendTimeMs={sendTimeMs}
           msgId={originalMsgId ?? ''}
           conv={conv}
+          maxSize={{ width: 96, height: 56 }}
           fallback={<span>{name ? `[文件] ${name}` : '[文件]'}</span>}
         />
       </span>
@@ -1109,20 +1470,13 @@ function QqMessageContentBody({
     otherUser?: { id?: string | null } | null;
   };
 }) {
-  // A `multiMsg` element (合并转发) always takes over the whole bubble: it
-  // renders as the preview card (title + preview lines + "查看详情" footer).
-  // Click → opens a floating ForwardWindow that does the actual sub-message
-  // lookup. We pick the FIRST multiMsg element because a message never carries
-  // more than one (the proto allows it but QQ NT never produces it).
-  // An `ark` element (结构化卡片：图文/地图/小程序/一起听歌/名片/QQ收藏) likewise
-  // takes over the whole bubble, rendering as its own self-contained card.
-  const arkElement = elements.find((element) => element.type === 'ark');
   const forwardKind = useContext(ForwardKindContext);
   const groupCode = useContext(ConvContext);
   const textMarkdownOn = useContext(TextMarkdownContext);
   const { enabled: linkPreviewOn } = useContext(LinkPreviewContext);
   const openGallery = useChatMediaOpen();
-  const groupImages = !preserveOrder && Boolean(openGallery);
+  const multiImageLayout = usePreferenceValue('multiImageLayout', 'sequence');
+  const groupImages = !preserveOrder && Boolean(openGallery) && multiImageLayout === 'grid';
   /**
    * 通话气泡查录音要用的会话身份。`conversation` 没传时（转发窗口 / 导出预览）
    * 退回 `ConvContext`（那里只有群号），再拿不到就干脆不查 —— 宁可没有播放按钮，
@@ -1134,230 +1488,62 @@ function QqMessageContentBody({
       conversation?.id ?? (kind === 'group' ? groupCode : (conversation?.otherUser?.id ?? ''));
     return conv ? { kind, conv } : null;
   })();
-  if (arkElement && isArkMultiMsg(arkElement.data?.arkData)) {
-    return (
-      <div className={cn('message-content', 'qq-card-only', 'qq-has-forward')}>
-        <ForwardMultiMsgPreview
-          data={{ arkData: arkElement.data?.arkData }}
-          msgId={msgId}
-          kind={forwardKind}
-          elementIndex={elements.indexOf(arkElement)}
-          source={forwardSource}
-          parentRecord={forwardRecord?.target}
-          nestedRecords={forwardRecord?.children}
-        />
-      </div>
-    );
-  }
-  if (arkElement) {
-    return (
-      <div className={cn('message-content', 'qq-card-only', 'qq-has-ark')}>
-        <QqArk arkData={arkElement.data?.arkData} sender={sender} />
-      </div>
-    );
-  }
+  const cardEnv: CardRenderEnv = {
+    sender,
+    sendTimeMs,
+    msgId,
+    msgSeq,
+    forwardKind,
+    groupCode,
+    conversation,
+    forwardSource,
+    forwardRecord,
+  };
 
-  // A `markdown` element carrying `flashTransferInfo` (QQ 闪传) renders as a flash
-  // transfer file card; plain markdown is rendered as Markdown by ElementNode.
-  const flashElement = elements.find((element) => flashTransferInfoOf(element) !== null);
-  if (flashElement) {
-    return (
-      <div className={cn('message-content', 'qq-card-only', 'qq-has-flash')}>
-        <QqFlashTransfer
-          markdownContent={String(flashElement.data?.markdownContent ?? '')}
-          info={flashElement.data?.flashTransferInfo}
-        />
-      </div>
-    );
-  }
-
-  // Linux / 鸿蒙端 QQ 收不到闪传卡片：服务端把它降级成一条纯文本
-  // （`对方通过QQ闪传发送文件给你…https://qfile.qq.com/q/<code>`）。把这段裸文本
-  // 换成原生卡片外观 —— 短码解析出 filesetId 后仍走同一个文件浏览弹窗。
-  const flashLinkCode = elements
-    .map((element) =>
-      element.type === 'text' ? parseFlashShareCode(String(element.data?.textContent ?? '')) : null,
-    )
-    .find((code): code is string => code !== null);
-  if (flashLinkCode) {
-    return (
-      <div className={cn('message-content', 'qq-card-only', 'qq-has-flash')}>
-        <QqFlashTransferLink code={flashLinkCode} />
-      </div>
-    );
-  }
-
-  // A `wallet` element (转账 / 红包 / 群收款) renders as its own card and takes
-  // over the whole bubble - any trailing equivalent text copy is dropped, same
-  // rule as the markdown / mface bot-card branch below.
-  const walletElement = elements.find((element) => element.type === 'wallet');
-  if (walletElement) {
-    const redbagType = walletElement.data?.walletRedbagType;
-    // 群收款 (walletRedbagType=16) 使用专门的组件
-    if (redbagType === 16) {
-      return (
-        <div className={cn('message-content', 'qq-card-only', 'qq-has-wallet')}>
-          <QqGroupReceipt detail={walletElement.data?.walletDetail} groupCode={groupCode} />
-        </div>
-      );
-    }
-    // 转账 / 红包 使用原有组件
-    // 红包明细的会话标识：群 = 群号，私聊 = 对方 uid。
-    const redbagKind = conversation?.type === 'group' || forwardKind === 'group' ? 'group' : 'c2c';
-    const redbagConv =
-      conversation?.type === 'group'
-        ? (conversation.id ?? groupCode)
-        : (conversation?.otherUser?.id ?? '');
-    return (
-      <div className={cn('message-content', 'qq-card-only', 'qq-has-wallet')}>
-        <QqWallet
-          detail={walletElement.data?.walletDetail}
-          redbagType={redbagType}
-          designatedUin={walletElement.data?.walletDesignatedUin}
-          msgId={msgId}
-          conv={redbagConv}
-          kind={redbagKind}
-          skinId={
-            (
-              (walletElement.data?.walletDetail as Record<string, unknown> | undefined)
-                ?.receiptList as Record<string, unknown> | undefined
-            )?.skinId as number | undefined
-          }
-        />
-      </div>
-    );
-  }
-
-  // 位置共享 (elementType=28) — a card with no coordinates to plot; see
-  // QqShareLocation for why a real map is impossible.
-  const shareLocationElement = elements.find((element) => element.type === 'shareLocation');
-  if (shareLocationElement) {
-    return (
-      <div className={cn('message-content', 'qq-card-only')}>
-        <QqShareLocation
-          text={shareLocationElement.data?.shareLocationText as string | undefined}
-        />
-      </div>
-    );
-  }
-
-  // QQ 动态分享卡 (elementType=26) — takes over the bubble like an ark card.
-  const qqDynamicElement = elements.find((element) => element.type === 'qqDynamic');
-  if (qqDynamicElement) {
-    const d = (qqDynamicElement.data ?? {}) as Record<string, unknown>;
-    return (
-      <div className={cn('message-content', 'qq-card-only')}>
-        <QqDynamic {...qqDynamicElementProps(d)} />
-      </div>
-    );
-  }
-
-  // 机器人卡片：QQ 把同一条消息同时写成 markdown 正文 + 一串等效的 text/at 元素
-  // （给不支持 markdown 的老客户端降级用）。两个都渲染会出现重影，所以 markdown
-  // 一旦在场就独占正文，纯文本副本整体丢弃。底部的内联键盘按钮跟在正文后面。
-  // 商城表情（mface）也会携带等效 text 副本，按同一规则独占正文。
-  //
-  // 闪传卡片（markdown 带 flashTransferInfo）在上面已被认领，走不到这里。
-  const keyboardElement = elements.find((element) => element.type === 'inlineKeyboard');
-  const keyboardBotAppId =
-    typeof keyboardElement?.data?.botAppId === 'string' ? keyboardElement.data.botAppId : undefined;
-  const botMarkdown = elements.find(
-    (element) => element.type === 'markdown' && String(element.data?.markdownContent ?? '') !== '',
+  // Pull out all `reply` elements (preserving order) so the quote(s) always sit
+  // above the body, while preserving each element's original index for multiMsg.
+  const indexedElements: IndexedElement[] = elements.map((element, index) => ({ element, index }));
+  const replyEntries = indexedElements.filter(({ element }) => element.type === 'reply');
+  const rawBodyEntries = indexedElements.filter(
+    ({ element }) => element.type !== 'reply' && isMeaningful(element),
   );
-  const botMface = elements.find((element) => element.type === 'mface');
-  if ((botMarkdown || botMface) && (keyboardElement || elements.some((el) => el.type === 'text'))) {
-    const rows = (keyboardElement?.data?.rows ?? []) as KeyboardButton[][];
-    const body = botMarkdown ? (
-      <QqMarkdown text={String(botMarkdown.data?.markdownContent ?? '')} bot />
-    ) : botMface ? (
-      <MediaNode element={botMface} sendTimeMs={sendTimeMs} msgId={msgId} />
-    ) : null;
-    return (
-      <div className={cn('message-content', 'qq-message-inline', 'qq-bot-card')}>
-        {body}
-        <QqInlineKeyboard
-          rows={rows}
-          groupId={conversation?.type === 'group' ? conversation.id : undefined}
-          sequence={msgSeq}
-          botAppid={keyboardBotAppId}
-        />
-      </div>
-    );
-  }
-  // 只有键盘没有正文（未观测，但 proto 允许）——单渲染按钮组。
-  if (keyboardElement) {
-    return (
-      <div className={cn('message-content', 'qq-message-inline', 'qq-bot-card')}>
-        <QqInlineKeyboard
-          rows={(keyboardElement.data?.rows ?? []) as KeyboardButton[][]}
-          groupId={conversation?.type === 'group' ? conversation.id : undefined}
-          sequence={msgSeq}
-          botAppid={keyboardBotAppId}
-        />
-      </div>
-    );
-  }
+  const {
+    filtered: bodyEntries,
+    botMarkdownCard,
+    botKeyboardCard,
+  } = filterLegacyFallbackElements(rawBodyEntries);
+  const bodyElements = bodyEntries.map(({ element }) => element);
+  const loneEntry = replyEntries.length === 0 && bodyEntries.length === 1 ? bodyEntries[0]! : null;
+  const lone = loneEntry?.element ?? null;
 
-  const multiMsgElement = elements.find((element) => element.type === 'multiMsg');
-  if (multiMsgElement) {
+  if (replyEntries.length > 0) {
     return (
-      <div className={cn('message-content', 'qq-card-only', 'qq-has-forward')}>
-        <ForwardMultiMsgPreview
-          data={(multiMsgElement.data ?? {}) as Record<string, unknown>}
-          msgId={msgId}
-          kind={forwardKind}
-          elementIndex={elements.indexOf(multiMsgElement)}
-          source={forwardSource}
-          parentRecord={forwardRecord?.target}
-          nestedRecords={forwardRecord?.children}
-        />
-      </div>
-    );
-  }
-
-  const structLongMsgElement = elements.find((element) => element.type === 'structLongMsg');
-  if (structLongMsgElement) {
-    return (
-      <div className={cn('message-content', 'qq-card-only', 'qq-has-forward')}>
-        <ForwardMultiMsgPreview
-          data={
-            { ...(structLongMsgElement.data ?? {}), _label: '长文本消息' } as Record<
-              string,
-              unknown
-            >
-          }
-          msgId={msgId}
-          kind={forwardKind}
-        />
-      </div>
-    );
-  }
-
-  // A `reply` element renders as a quote box above the body; pull it out so the
-  // body sizing rules below only consider the actual message content.
-  const replyElement = elements.find((element) => element.type === 'reply');
-  const bodyElements = replyElement
-    ? elements.filter((element) => element.type !== 'reply')
-    : elements;
-  const meaningful = bodyElements.filter(isMeaningful);
-  const first = meaningful[0];
-  const lone = !replyElement && meaningful.length === 1 ? first : null;
-
-  if (replyElement) {
-    return (
-      <div className={cn('message-content', 'qq-message-inline', 'qq-has-reply')}>
-        <ReplyQuote
-          data={replyElement.data ?? {}}
-          sendTimeMs={sendTimeMs}
-          msgId={forwardRecord ? undefined : msgId}
-          localReply={forwardRecord?.reply}
-        />
-        {meaningful.length > 0 ? (
+      <div
+        className={cn(
+          'message-content',
+          'qq-message-inline',
+          'qq-has-reply',
+          botKeyboardCard && 'qq-bot-card',
+        )}
+      >
+        {replyEntries.map((entry) => (
+          <ReplyQuote
+            key={`reply-${entry.index}`}
+            data={entry.element.data ?? {}}
+            sendTimeMs={sendTimeMs}
+            msgId={forwardRecord ? undefined : msgId}
+            localReply={forwardRecord?.reply}
+          />
+        ))}
+        {bodyEntries.length > 0 ? (
           <div className="qq-reply-body">
-            {renderElementNodes(meaningful, sendTimeMs, msgId, isSender, {
+            {renderElementNodes(bodyElements, sendTimeMs, msgId, isSender, {
               callConv,
               groupImages,
               fontSizing,
+              entries: bodyEntries,
+              botMarkdown: botMarkdownCard,
+              cardEnv,
             })}
           </div>
         ) : null}
@@ -1365,7 +1551,29 @@ function QqMessageContentBody({
     );
   }
 
-  if (lone) {
+  if (loneEntry && lone) {
+    // A lone standalone card owns its own chrome and strips the bubble background.
+    const cardKind = standaloneCardKindOf(lone);
+    if (cardKind) {
+      return (
+        <div className={cn('message-content', 'qq-card-only', cardOnlyClassName(cardKind))}>
+          {renderCardNode(loneEntry, cardKind, cardEnv)}
+        </div>
+      );
+    }
+    if (lone.type === 'inlineKeyboard') {
+      return (
+        <div className={cn('message-content', 'qq-message-inline', 'qq-bot-card')}>
+          <ElementNode
+            element={lone}
+            sendTimeMs={sendTimeMs}
+            msgId={msgId}
+            isSender={isSender}
+            cardEnv={cardEnv}
+          />
+        </div>
+      );
+    }
     // A lone borderless media element (image/video/sticker/mface) renders with
     // no bubble background — same treatment as a sticker face.
     if ((lone.type && BORDERLESS_MEDIA.has(lone.type)) || isChatVideoAttachment(lone)) {
@@ -1426,14 +1634,17 @@ function QqMessageContentBody({
   // 卡片挂在气泡下面（而不是取代气泡）—— 同语音转录的处理：原文始终看得见，卡片只是
   // 附加信息。数据优先取 QQ 自己扫出来的 urlVerify（本地就有，不出网），没有才让
   // QqLinkCard 查询预览，并在补入卡片时保留聊天阅读位置。
+  const hasOnlyPlainText =
+    bodyElements.length > 0 &&
+    bodyElements.every(
+      (element) => element.type === 'text' && standaloneCardKindOf(element) === null,
+    );
   const soleLinkCard = ((): ReactNode => {
-    if (!linkPreviewOn) return null;
-    if (meaningful.length === 0 || !meaningful.every((element) => element.type === 'text'))
-      return null;
-    const body = meaningful.map((element) => String(element.data?.textContent ?? '')).join('');
+    if (!linkPreviewOn || !hasOnlyPlainText) return null;
+    const body = bodyElements.map((element) => String(element.data?.textContent ?? '')).join('');
     const only = soleLink(body);
     if (!only) return null;
-    const verified = meaningful
+    const verified = bodyElements
       .map((element) => element.data?.urlVerify as UrlVerifyInfo | undefined)
       .find(Boolean);
     return <QqLinkCard url={only} info={verified} />;
@@ -1442,14 +1653,19 @@ function QqMessageContentBody({
   if (soleLinkCard) {
     return (
       <div className={cn('message-content', 'qq-message-inline', 'qq-has-linkcard')}>
-        {renderElementNodes(meaningful, sendTimeMs, msgId, isSender, { callConv, fontSizing })}
+        {renderElementNodes(bodyElements, sendTimeMs, msgId, isSender, {
+          callConv,
+          fontSizing,
+          entries: bodyEntries,
+        })}
         {soleLinkCard}
       </div>
     );
   }
 
   // 仅纯文本允许自动整段渲染，避免吞掉 @ 高亮和表情；显式选择在外层优先处理。
-  const markdownBody = textMarkdownOn ? autoTextMarkdownBody(meaningful) : null;
+  const markdownBody =
+    textMarkdownOn && hasOnlyPlainText ? autoTextMarkdownBody(bodyElements) : null;
   if (markdownBody !== null) {
     return (
       <div className={cn('message-content', 'qq-message-inline')}>
@@ -1458,13 +1674,16 @@ function QqMessageContentBody({
     );
   }
 
-  const nodes = renderElementNodes(meaningful, sendTimeMs, msgId, isSender, {
+  const nodes = renderElementNodes(bodyElements, sendTimeMs, msgId, isSender, {
     callConv,
     groupImages,
     fontSizing,
+    entries: bodyEntries,
+    botMarkdown: botMarkdownCard,
+    cardEnv,
   });
   return (
-    <div className="message-content qq-message-inline">
+    <div className={cn('message-content', 'qq-message-inline', botKeyboardCard && 'qq-bot-card')}>
       <div className="qq-message-body">{nodes}</div>
     </div>
   );

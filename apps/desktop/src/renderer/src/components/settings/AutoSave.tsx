@@ -1,9 +1,9 @@
-import { useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { RefreshCw } from 'lucide-react';
 import { SettingsSaveQueue, settingsSaves } from '../../lib/settingsSaveQueue';
 import { useDraftProtection } from '../../lib/draftClose';
-import { SaveStatusSlotContext } from './controls.shared';
+import { AutoSaveValidationContext, SaveStatusSlotContext } from './controls.shared';
 import { SettingsResetCardContext } from './resetContext';
 import { usePageSnapshotKey } from '../PageSnapshots.shared';
 import '../../styles/settings-autosave.css';
@@ -35,6 +35,17 @@ function AutoSaveField<T>({
   const [, render] = useState(0);
   const slotApi = useContext(SaveStatusSlotContext);
   const [slot, setSlot] = useState<HTMLElement | null>(null);
+  const invalidFieldsRef = useRef<Set<string>>(new Set());
+  const [invalidFieldCount, setInvalidFieldCount] = useState(0);
+  const setFieldInvalid = useCallback((fieldId: string, invalid: boolean) => {
+    const set = invalidFieldsRef.current;
+    const had = set.has(fieldId);
+    if (invalid === had) return;
+    if (invalid) set.add(fieldId);
+    else set.delete(fieldId);
+    setInvalidFieldCount(set.size);
+  }, []);
+  const effectiveValid = valid && invalidFieldCount === 0;
   const mounted = useRef(true);
   const queue = useRef<SettingsSaveQueue<T> | null>(null);
   if (!queue.current)
@@ -42,19 +53,20 @@ function AutoSaveField<T>({
       if (mounted.current) render((n) => n + 1);
     });
   const q = queue.current;
-  const latest = useRef({ value, saved, ready, valid, save, reset, resetKeys });
-  latest.current = { value, saved, ready, valid, save, reset, resetKeys };
+  const latest = useRef({ value, saved, ready, valid: effectiveValid, save, reset, resetKeys });
+  latest.current = { value, saved, ready, valid: effectiveValid, save, reset, resetKeys };
   const composing = useRef(false);
   const card = useContext(SettingsResetCardContext);
   const encoded = JSON.stringify(value);
   const encodedSaved = JSON.stringify(saved);
   const previous = useRef(encoded);
+  const previousValid = useRef(effectiveValid);
   const first = useRef(true);
   const protection = useDraftProtection(
-    ready && (q.dirty || !valid) ? value : null,
+    ready && (q.dirty || !effectiveValid) ? value : null,
     q.status === 'saving',
   );
-  if (!ready || (!q.dirty && valid)) protection.reset(null);
+  if (!ready || (!q.dirty && effectiveValid)) protection.reset(null);
   useEffect(() => {
     if (ready) q.observe(saved);
   }, [encodedSaved, ready, saved, q]);
@@ -66,13 +78,15 @@ function AutoSaveField<T>({
     if (first.current) {
       first.current = false;
       previous.current = encoded;
-      if (encoded !== encodedSaved) q.edit(value, valid, save, null);
+      previousValid.current = effectiveValid;
+      if (encoded !== encodedSaved) q.edit(value, effectiveValid, save, null);
       return;
     }
-    if (previous.current === encoded) return;
+    if (previous.current === encoded && previousValid.current === effectiveValid) return;
     previous.current = encoded;
-    if (!composing.current) q.edit(value, valid, save);
-  }, [encoded, encodedSaved, ready, value, valid, save, q]);
+    previousValid.current = effectiveValid;
+    if (!composing.current) q.edit(value, effectiveValid, save);
+  }, [encoded, encodedSaved, ready, value, effectiveValid, save, q]);
   // 卡片 head 有状态槽位时占位一次；没有就继续渲染在行内。
   useEffect(() => {
     if (slot || !slotApi) return;
@@ -115,7 +129,7 @@ function AutoSaveField<T>({
   }, [q, card]);
   const status = (
     <span className="weq-autosave-status" role={q.status === 'error' ? 'alert' : 'status'}>
-      {!valid && ready
+      {!effectiveValid && ready
         ? '输入无效，尚未保存'
         : q.status === 'error'
           ? `保存失败：${q.error}`
@@ -162,7 +176,9 @@ function AutoSaveField<T>({
         if (state.ready) q.edit(state.value, state.valid, state.save);
       }}
     >
-      {children}
+      <AutoSaveValidationContext.Provider value={setFieldInvalid}>
+        {children}
+      </AutoSaveValidationContext.Provider>
       {slot ? createPortal(status, slot) : status}
     </div>
   );

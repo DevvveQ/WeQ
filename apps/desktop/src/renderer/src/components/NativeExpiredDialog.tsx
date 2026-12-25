@@ -202,7 +202,7 @@ export function NativeExpiredDialog({
                   <span>{pct}%</span>
                   <span>
                     {fmtBytes(progress.transferred)} / {fmtBytes(progress.total)}
-                    {progress.bytesPerSecond > 0 ? ` · ${fmtSpeed(progress.bytesPerSecond)}` : ''}
+                    {progress.bytesPerSecond > 0 ? `（${fmtSpeed(progress.bytesPerSecond)}）` : ''}
                   </span>
                 </div>
               </div>

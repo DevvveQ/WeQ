@@ -70,27 +70,68 @@ export function processIsAlive(pid, platform = process.platform, kill = process.
   }
 }
 
-export async function acquireProcessLock(lock, metadata = {}) {
+const LOCK_HEARTBEAT_MS = 5_000;
+const LOCK_STALE_MS = 30_000;
+
+async function lockOwnerExpired(ownerPath, owner, staleMs, now) {
+  let updatedAt = owner.heartbeatAt;
+  if (!Number.isFinite(updatedAt)) {
+    try {
+      updatedAt = (await stat(ownerPath)).mtimeMs;
+    } catch {
+      return true;
+    }
+  }
+  return now() - updatedAt > staleMs;
+}
+
+export async function acquireProcessLock(
+  lock,
+  metadata = {},
+  { heartbeatMs = LOCK_HEARTBEAT_MS, staleMs = LOCK_STALE_MS, now = Date.now } = {},
+) {
   await mkdir(dirname(lock), { recursive: true });
+  const ownerPath = join(lock, 'owner.json');
   try {
     await mkdir(lock, { mode: 0o700 });
   } catch (error) {
     if (error.code !== 'EEXIST') throw error;
-    const owner = await readCache(join(lock, 'owner.json'));
+    const owner = await readCache(ownerPath);
     if (!Number.isSafeInteger(owner?.pid) || owner.pid <= 0) throw new ProcessLockBusy(lock);
-    if (!processIsAlive(owner.pid)) {
+    if (!processIsAlive(owner.pid) || (await lockOwnerExpired(ownerPath, owner, staleMs, now))) {
       await rm(lock, { recursive: true });
-      return acquireProcessLock(lock, metadata);
+      return acquireProcessLock(lock, metadata, { heartbeatMs, staleMs, now });
     }
     throw new ProcessLockBusy(lock, owner);
   }
+  const writeOwner = () =>
+    writeJson(ownerPath, { ...metadata, pid: process.pid, heartbeatAt: now() });
   try {
-    await writeJson(join(lock, 'owner.json'), { ...metadata, pid: process.pid });
+    await writeOwner();
   } catch (error) {
     await rm(lock, { recursive: true, force: true });
     throw error;
   }
-  return () => rm(lock, { recursive: true, force: true });
+  let pendingWrite = null;
+  let stopped = false;
+  const timer = setInterval(() => {
+    if (stopped || pendingWrite) return;
+    pendingWrite = writeOwner()
+      .catch(() => {})
+      .finally(() => {
+        pendingWrite = null;
+      });
+  }, heartbeatMs);
+  timer.unref?.();
+  let released = false;
+  return async () => {
+    if (released) return;
+    released = true;
+    stopped = true;
+    clearInterval(timer);
+    await pendingWrite;
+    await rm(lock, { recursive: true, force: true });
+  };
 }
 
 export async function loadConfig(root, env = process.env) {

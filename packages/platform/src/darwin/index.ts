@@ -121,8 +121,8 @@ export function createDarwinPlatform(
     try {
       const probe = native.ntHelper.probeDbLock(dbPath);
       if (!probe.success) return null;
-      const holder = probe.holders.find((h) => isQqProcessName(h.name));
-      return holder ? holder.pid : null;
+      const holders = probe.holders.filter((h) => isQqProcessName(h.name));
+      return holders.length === 1 ? holders[0]!.pid : null;
     } catch {
       return null;
     }
@@ -175,6 +175,24 @@ export function createDarwinPlatform(
       } catch (error) {
         runtimeModules.delete(pid);
         throw error;
+      }
+    },
+    rememberQqRuntimeWrapper: (pid, wrapperPath) => {
+      runtimeModules.delete(pid);
+      probeQqRuntimeModules.rememberActiveWrapper(pid, wrapperPath);
+      try {
+        native.ntHelper.rememberQqRuntimeWrapper?.(pid, wrapperPath);
+      } catch {
+        /* ignore optional native sync failure */
+      }
+    },
+    forgetQqRuntimeWrapper: (pid) => {
+      runtimeModules.delete(pid);
+      probeQqRuntimeModules.forgetActiveWrapper(pid);
+      try {
+        native.ntHelper.forgetQqRuntimeWrapper?.(pid);
+      } catch {
+        /* ignore optional native sync failure */
       }
     },
     qqWrapperNodePath: (pid) => {

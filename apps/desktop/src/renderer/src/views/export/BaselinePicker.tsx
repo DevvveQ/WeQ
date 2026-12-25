@@ -87,13 +87,13 @@ export function BaselinePicker({
     <>
       <strong>{item.name}</strong>
       <span>
-        {item.kind === 'group' ? '群聊' : '私聊'} {item.conv} ·{' '}
+        {item.kind === 'group' ? '群聊' : '私聊'} {item.conv}，
         {item.messageCount === null ? (
           '条数未记录'
         ) : (
           <NumericText>{`约 ${item.messageCount} 条`}</NumericText>
-        )}{' '}
-        · {item.formats.join(' / ').toUpperCase() || '格式未记录'} · 记录{' '}
+        )}
+        ，{item.formats.join(' / ').toUpperCase() || '格式未记录'}，记录{' '}
         <span className="weq-number weq-number-inherit">
           {(item.bytes / 1024 / 1024).toFixed(1)}
         </span>{' '}
@@ -110,8 +110,8 @@ export function BaselinePicker({
           '不限结束时间'
         ) : (
           <span className="weq-number weq-number-inherit">{date(item.range.end * 1000)}</span>
-        )}{' '}
-        · 更新{' '}
+        )}
+        ，更新{' '}
         {item.updatedAt ? (
           <span className="weq-number weq-number-inherit">{date(item.updatedAt)}</span>
         ) : (
@@ -204,7 +204,7 @@ export function BaselinePicker({
               return (
                 <fieldset key={key}>
                   <legend>
-                    {group.conv} ·{' '}
+                    {group.conv}：
                     <NumericText>
                       {matches.length === 0
                         ? '未找到相同会话，可创建或重新选择'

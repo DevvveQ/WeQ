@@ -11,6 +11,7 @@ import {
   type SetEmojiItem,
 } from '@weq/codec';
 import { createPinyinMatcher } from '@weq/codec/pinyin-search';
+import { displayGroupName } from '../common/display_name';
 import { algoFor, type AccountSession } from '@weq/account';
 import {
   databaseRequestSignal,
@@ -1092,7 +1093,10 @@ export class UnifiedSearchService {
     const codes = [...new Set(items.map((m) => m.groupCode).filter(Boolean))].map((c) => BigInt(c));
     const details = await this.session.groupDetail.detailsByGroupCodes(codes);
     const nameByCode = new Map(
-      details.map((d) => [d.groupCode.toString(), d.groupName || d.remark]),
+      details.map((d) => {
+        const code = d.groupCode.toString();
+        return [code, displayGroupName(d, code)];
+      }),
     );
     const needle = keyword.trim().toLowerCase();
     return items.map((m) => {
@@ -1126,7 +1130,7 @@ export class UnifiedSearchService {
   private async groupConvName(groupCode: bigint): Promise<string> {
     const details = await this.session.groupDetail.detailsByGroupCodes([groupCode]);
     const d = details[0];
-    return d?.groupName || d?.remark || groupCode.toString();
+    return d ? displayGroupName(d, groupCode.toString()) : groupCode.toString();
   }
 
   private async directorySearch(
@@ -1331,7 +1335,10 @@ export class UnifiedSearchService {
         )
       : [];
     const names = new Map(
-      details.map((group) => [String(group.groupCode), group.groupName || group.remark]),
+      details.map((group) => {
+        const code = String(group.groupCode);
+        return [code, displayGroupName(group, code)];
+      }),
     );
     for (const [code, count] of bulletinCounts) {
       const existing = groupConversations.get(code);
@@ -1562,7 +1569,12 @@ export class UnifiedSearchService {
         const codes = [...new Set(groupTop.map((t) => t.partition))];
         if (!codes.length) return [];
         const details = await this.session.groupDetail.detailsByGroupCodes(codes);
-        const map = new Map(details.map((d) => [d.groupCode.toString(), d.groupName || d.remark]));
+        const map = new Map(
+          details.map((d) => {
+            const code = d.groupCode.toString();
+            return [code, displayGroupName(d, code)];
+          }),
+        );
         return groupTop.map((t) => map.get(t.partition.toString()) || t.partition.toString());
       })(),
     ]);

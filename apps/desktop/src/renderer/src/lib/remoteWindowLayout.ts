@@ -112,16 +112,21 @@ export function observeRemoteWindowLayout(doc: Document): () => void {
       node.style.removeProperty(`--weq-window-chrome-${side}`);
   };
   const update = () => {
-    frame = 0;
+    if (frame) {
+      win.cancelAnimationFrame(frame);
+      frame = 0;
+    }
     if (stopped) return;
-    doc.documentElement.toggleAttribute(
-      'data-weq-inline-native-controls',
-      nativeChrome?.inline === true,
-    );
+    const inline = nativeChrome?.inline === true;
+    if (doc.documentElement.hasAttribute('data-weq-inline-native-controls') !== inline) {
+      doc.documentElement.toggleAttribute('data-weq-inline-native-controls', inline);
+    }
     const viewport = win.visualViewport;
+    // 桌面原生红绿灯本身是固定 CSS 逻辑像素；缩放防抖期间 layout.width 可能短暂滞后于视口，
+    // 直接按其自身基准宽度解析，避免角部占位随窗口宽度等比拉扯后回弹。
     const corners = windowCornerRects(
       nativeChrome?.layout ?? win.weqRemoteWindowLayout,
-      viewport?.width || doc.documentElement.clientWidth,
+      nativeChrome ? nativeChrome.layout.width : viewport?.width || doc.documentElement.clientWidth,
     ).map((rect) => ({
       left: rect.left + (viewport?.offsetLeft || 0),
       right: rect.right + (viewport?.offsetLeft || 0),
@@ -217,8 +222,20 @@ export function observeRemoteWindowLayout(doc: Document): () => void {
   });
   win.addEventListener('weq-remote-window-layout', update);
   const unsubscribeNative = nativeBridge?.onChange((value) => {
+    const prev = nativeChrome;
     nativeChrome = value;
-    update();
+    const sameChrome =
+      prev !== null &&
+      prev !== undefined &&
+      prev.inline === value.inline &&
+      prev.controls === value.controls &&
+      Boolean(prev.fullscreen) === Boolean(value.fullscreen) &&
+      prev.layout.topLeft.width === value.layout.topLeft.width &&
+      prev.layout.topLeft.height === value.layout.topLeft.height &&
+      prev.layout.topRight.width === value.layout.topRight.width &&
+      prev.layout.topRight.height === value.layout.topRight.height;
+    if (sameChrome) schedule();
+    else update();
   });
   win.addEventListener('resize', schedule);
   win.visualViewport?.addEventListener('resize', schedule);

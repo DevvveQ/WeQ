@@ -28,7 +28,7 @@ createRoot(document.getElementById('root')!).render(
             desc="模型资源全局共享，当前账号单独选择画像使用的模型。"
             control={
               <select className="weq-set-input" aria-label="互动画像本地模型资源">
-                <option>自动（自研模型优先） · 未就绪</option>
+                <option>自动（自研模型优先，未就绪）</option>
               </select>
             }
           />

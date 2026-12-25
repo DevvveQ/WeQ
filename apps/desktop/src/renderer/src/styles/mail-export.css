@@ -97,9 +97,13 @@
   white-space: nowrap;
 }
 
-.weq-mail-export-row span,
-.weq-mail-export-row time {
+.weq-mail-export-row span {
   color: var(--weq-fg-secondary);
+  font-size: 12px;
+}
+
+.weq-mail-export-row time {
+  color: var(--weq-fg-time);
   font-size: 12px;
 }
 

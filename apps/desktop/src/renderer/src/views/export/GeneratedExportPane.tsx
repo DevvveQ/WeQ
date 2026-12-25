@@ -326,7 +326,7 @@ export function GeneratedExportPane({
                         <span className="weq-generated-export-session-meta">
                           <span title={session.sessionTitle}>{session.sessionTitle}</span>
                           <span>
-                            · <span className="weq-number weq-number-inherit">{session.count}</span>{' '}
+                            <span className="weq-number weq-number-inherit">{session.count}</span>{' '}
                             条
                           </span>
                         </span>

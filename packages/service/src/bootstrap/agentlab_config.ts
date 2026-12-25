@@ -104,7 +104,7 @@ export class AgentLabConfigService {
 
   setDefaultVisionReasoningEffort(effort: string): string {
     const trimmed = effort.trim();
-    const next = trimmed && trimmed.length <= 64 ? trimmed : 'off';
+    const next = trimmed && trimmed.length <= 64 ? trimmed : 'prefer_off';
     this.userConfig.setSettings({ agentLab: { defaultVisionReasoningEffort: next } });
     return this.getDefaultVisionReasoningEffort();
   }

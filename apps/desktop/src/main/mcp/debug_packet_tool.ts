@@ -14,7 +14,7 @@ export const DEV_DEBUG_PACKET_TOOL = 'debug_send_packet';
 export const debugPacketMcpTool: AiTool = {
   name: DEV_DEBUG_PACKET_TOOL,
   description:
-    '【仅开发版·需写授权】借当前已打开并在线的 QQ 会话发送任意 OIDB 或 Raw SSO 请求，返回回包 hex/base64、签名规则来源与耗时。' +
+    '【仅开发版，需写授权】借当前已打开并在线的 QQ 会话发送任意 OIDB 或 Raw SSO 请求，返回回包 hex/base64、签名规则来源与耗时。' +
     '支持自动剥离匹配的 OIDB 信封（及紧贴其前的 4 字节大端长度前缀），并可覆盖签名策略（auto / sign / unsigned）与 VM mode（2 / 3）。' +
     '仅用于协议研究与联调：可能修改线上状态或触发账号异常；不会返回任何会话凭据。' +
     '注意：此工具走自建 SSO 连接，无法观测官方 QQ 本体是否给命令签名（那类探测仍需 probe-sign）。',

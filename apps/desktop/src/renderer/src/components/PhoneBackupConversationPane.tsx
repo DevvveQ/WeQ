@@ -5,11 +5,12 @@
  * 消息与会话身份，群资料 / 群成员 / 好友资料都走当前账号本地的常规查询。
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { History, RefreshCw } from 'lucide-react';
 import { client, trpc } from '../trpc/client';
 import { accountBinding } from '../lib/clientPreferences';
 import { EmptyState } from './EmptyState';
+import { MessageDeviceDirectoryContext } from './MessageProvenance.shared';
 import { ChatPane } from '../im-template/template/chatPane';
 import type { Conversation, GroupMember, Message, User } from '../im-template/template/types';
 import type { RepeatElement } from '../lib/messageRepeat';
@@ -324,7 +325,7 @@ export function PhoneBackupConversationPane({
               groupCode,
               groupName:
                 conversation.type === 'group'
-                  ? conversation.group.name || effectiveTitle
+                  ? conversation.group.remark?.trim() || conversation.group.name || effectiveTitle
                   : effectiveTitle,
             }
           : {}),
@@ -388,63 +389,70 @@ export function PhoneBackupConversationPane({
   }, [result, conversation, resolvedMembers, user]);
 
   const providerConv = isGroup ? groupCode || chatUin : '';
+  const parentDeviceDirectory = useContext(MessageDeviceDirectoryContext);
+  const phoneBackupDeviceDirectory = useMemo(
+    () => ({ ...parentDeviceDirectory, allowLocalSendType: false }),
+    [parentDeviceDirectory],
+  );
 
   return (
     <>
-      <ConvContext.Provider value={providerConv}>
-        <ChatPane
-          key={key}
-          user={user}
-          conversation={conversation}
-          messages={messages}
-          messageRenderers={renderersDefault}
-          loading={loading && !result}
-          loadError={error || undefined}
-          composerVisible={false}
-          readOnly
-          sendAvailable={false}
-          preference={undefined}
-          draft=""
-          onDraftChange={emptyDraft}
-          onDraftClear={emptyDraft}
-          onSend={noSend}
-          onBack={onBack}
-          atLatest
-          onOpenGroupMember={openGroupMember}
-          mapGroupRosterMember={canQueryGroup ? mapGroupRosterMember : undefined}
-          profileLoading={groupDetail.isLoading}
-          headerActions={
-            sourceTag ? (
-              <span className="weq-phone-backup-pane-tag" title={`来自手机备份：${sourceTag}`}>
-                <History size={13} aria-hidden />
-                {sourceTag}
-              </span>
-            ) : null
-          }
-          timelineNotice={
-            error ? (
-              <button
-                type="button"
-                className="icon-button"
-                aria-label="重新读取备份消息"
-                title="重新读取备份消息"
-                onClick={() => void load()}
-              >
-                <RefreshCw size={16} aria-hidden />
-              </button>
-            ) : null
-          }
-          emptyTimeline={
-            !loading && result && messages.length === 0 ? (
-              <EmptyState
-                title="这个会话没有消息"
-                body="这份手机备份里的该会话表为空。"
-                icon={<History />}
-              />
-            ) : undefined
-          }
-        />
-      </ConvContext.Provider>
+      <MessageDeviceDirectoryContext.Provider value={phoneBackupDeviceDirectory}>
+        <ConvContext.Provider value={providerConv}>
+          <ChatPane
+            key={key}
+            user={user}
+            conversation={conversation}
+            messages={messages}
+            messageRenderers={renderersDefault}
+            loading={loading && !result}
+            loadError={error || undefined}
+            composerVisible={false}
+            readOnly
+            sendAvailable={false}
+            preference={undefined}
+            draft=""
+            onDraftChange={emptyDraft}
+            onDraftClear={emptyDraft}
+            onSend={noSend}
+            onBack={onBack}
+            atLatest
+            onOpenGroupMember={openGroupMember}
+            mapGroupRosterMember={canQueryGroup ? mapGroupRosterMember : undefined}
+            profileLoading={groupDetail.isLoading}
+            headerActions={
+              sourceTag ? (
+                <span className="weq-phone-backup-pane-tag" title={`来自手机备份：${sourceTag}`}>
+                  <History size={13} aria-hidden />
+                  {sourceTag}
+                </span>
+              ) : null
+            }
+            timelineNotice={
+              error ? (
+                <button
+                  type="button"
+                  className="icon-button"
+                  aria-label="重新读取备份消息"
+                  title="重新读取备份消息"
+                  onClick={() => void load()}
+                >
+                  <RefreshCw size={16} aria-hidden />
+                </button>
+              ) : null
+            }
+            emptyTimeline={
+              !loading && result && messages.length === 0 ? (
+                <EmptyState
+                  title="这个会话没有消息"
+                  body="这份手机备份里的该会话表为空。"
+                  icon={<History />}
+                />
+              ) : undefined
+            }
+          />
+        </ConvContext.Provider>
+      </MessageDeviceDirectoryContext.Provider>
       {memberCard ? (
         <MemberProfileCard
           key={`${memberCard.member.id}:${memberCard.groupCode ?? ''}`}

@@ -101,9 +101,13 @@
   font-weight: 600;
 }
 .weq-analysis-report-name > span,
-.weq-analysis-report-detail,
-.weq-analysis-report-meta {
+.weq-analysis-report-detail {
   color: var(--weq-fg-secondary);
+  font-size: 11.5px;
+  line-height: 16px;
+}
+.weq-analysis-report-meta {
+  color: var(--weq-fg-time);
   font-size: 11.5px;
   line-height: 16px;
 }

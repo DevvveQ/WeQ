@@ -99,7 +99,7 @@ export const AssistantSteps = memo(function AssistantSteps({
           {running ? <Loader2 size={13} className="weq-asst-spin" /> : <Brain size={13} />}
           <span>
             {running ? '思考中…' : '思考过程'}
-            {toolCount > 0 ? <NumericText>{` · 调用工具 ${toolCount} 次`}</NumericText> : ''}
+            {toolCount > 0 ? <NumericText>{`（调用工具 ${toolCount} 次）`}</NumericText> : ''}
           </span>
         </button>
       ) : (

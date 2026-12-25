@@ -14,11 +14,13 @@ export function SelfOnlineStatus({
   uin,
   className,
   title,
+  anchorPlacement = 'below',
 }: {
   children: ReactNode;
   uin: string;
   className?: string;
   title?: string;
+  anchorPlacement?: 'above' | 'below' | 'side';
 }) {
   const session = useQQWriteSession('self-online-status-trigger', true);
   const [open, setOpen] = useState(false);
@@ -59,7 +61,10 @@ export function SelfOnlineStatus({
           {children}
         </button>
       ) : (
-        <span className={className} title={title}>
+        <span
+          className={`weq-self-online-status is-readonly${className ? ` ${className}` : ''}`}
+          title={title}
+        >
           {children}
         </span>
       )}
@@ -68,7 +73,7 @@ export function SelfOnlineStatus({
           fade
           presentation="popover"
           anchor={trigger.current}
-          anchorPlacement="side"
+          anchorPlacement={anchorPlacement}
           className="weq-self-status-layer"
           onClose={close}
         >
@@ -96,7 +101,13 @@ export function SelfOnlineStatus({
                 <X size={14} aria-hidden="true" />
               </button>
             </header>
-            <Suspense fallback={<p role="status">正在读取在线状态…</p>}>
+            <Suspense
+              fallback={
+                <p className="weq-self-status-loading" role="status">
+                  正在读取在线状态…
+                </p>
+              }
+            >
               <NotificationSourceProvider
                 source={notificationSource(
                   {

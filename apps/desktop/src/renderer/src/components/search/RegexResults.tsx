@@ -92,7 +92,7 @@ function Matches({
         <span>{sectionLabel}</span>
         <span className="weq-regex-status">
           {statusText}
-          {page ? ` · ${page.hits.length} 条匹配` : ''}
+          {page ? `，${page.hits.length} 条匹配` : ''}
         </span>
       </div>
       {loading && !page?.hits.length ? (

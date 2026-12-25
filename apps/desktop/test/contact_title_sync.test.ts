@@ -2,6 +2,7 @@
 import { expect, it } from 'vitest';
 import { ChatType } from '@weq/codec';
 import { contactSenderName, contactTitle } from '../src/renderer/src/lib/contactTitle';
+import { contactToConversation } from '../src/renderer/src/views/workspace/identity';
 import { chatHeaderTitle } from '../src/renderer/src/im-template/template/conversationDisplay';
 import { createTemplateDemoData } from './support/templateDemoData';
 
@@ -104,4 +105,41 @@ it('更新名称后，数字形态的群临时会话仍保留来源说明', () =
   };
   expect(chatHeaderTitle(updated)).toBe('来自 来源群 的 新备注 临时会话');
   expect(chatHeaderTitle({ ...updated, chatType: ChatType.KCHATTYPEC2C })).toBe('新备注');
+});
+it('群会话备注优先于会话名，但 contactToConversation 保留真实群名供名片标题使用', () => {
+  const row = {
+    ...contact,
+    chatType: ChatType.KCHATTYPEGROUP,
+    targetUid: '20001',
+    targetUin: '0',
+    targetDisplayName: '真实群名',
+    targetRemark: '群备注',
+    sendTime: '1700000000',
+    msgSeq: '1',
+    topTime: '0',
+    pinned: false,
+    senderDisplayName: '',
+    senderNick: '',
+    senderRemark: '',
+    targetAvatar: '',
+    targetGroupNick: '',
+    notifyLevel: 0,
+    tempSourceGroupCode: '0',
+    preview: null,
+  };
+  expect(contactTitle(row)).toBe('群备注');
+  const self = createTemplateDemoData().conversations[0]!.otherUser ?? {
+    id: 'self',
+    identityLabel: 'QQ',
+    identityValue: '10001',
+    username: 'self',
+    displayName: '我',
+    avatarUrl: null,
+  };
+  const conv = contactToConversation(row, self, new Map([['20001', '群备注']]), new Set());
+  expect(conv?.type).toBe('group');
+  if (conv?.type === 'group') {
+    expect(conv.group.name).toBe('真实群名');
+    expect(conv.group.remark).toBe('群备注');
+  }
 });

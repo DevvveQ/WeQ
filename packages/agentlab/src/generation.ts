@@ -19,6 +19,6 @@ export function normalizeCloneGeneration(input?: AgentLabGenerationConfig) {
     useTrainingSamples:
       input?.useTrainingSamples ?? !(legacy?.pairExamples === 0 && legacy?.expressionItems === 0),
     useLongTermMemory: input?.useLongTermMemory ?? legacy?.memoryItems !== 0,
-    ...(effort && effort.length <= 64 && effort !== 'off' ? { reasoningEffort: effort } : {}),
+    ...(effort && effort.length <= 64 ? { reasoningEffort: effort } : {}),
   };
 }

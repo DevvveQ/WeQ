@@ -10,17 +10,20 @@
 import type { ReactElement } from 'react';
 import { useDebouncedLoading } from '../../hooks/useDebouncedLoading';
 
-/** 延迟显示包装：loading 持续不足 delayMs 时不渲染，避免快速查询闪骨架。 */
+/** 延迟显示包装：前 delayMs 以不可见占位保留版面高度，避免 0→骨架→内容 的二次跳动，同时避免快速查询闪骨架。 */
 function DebouncedSkeleton({
   delayMs = 80,
   children,
 }: {
   delayMs?: number;
   children: ReactElement;
-}): ReactElement | null {
+}): ReactElement {
   const visible = useDebouncedLoading(true, delayMs);
-  if (!visible) return null;
-  return children;
+  return (
+    <div className={visible ? 'weq-exp-skel-slot' : 'weq-exp-skel-slot is-pending'} aria-hidden>
+      {children}
+    </div>
+  );
 }
 
 /** 列表行骨架：圆形头像 + 两行文字（会话/数据库/好友/收藏预览列表）。 */
@@ -105,7 +108,7 @@ export function FooterSkeleton({ delayMs = 80 }: { delayMs?: number }): ReactEle
   );
 }
 
-/** 定时任务列表骨架：卡片顶部名称/标签 + meta 行（weq-exp-sched-card 布局）。 */
+/** 定时任务列表骨架：卡片顶部名称/标签 + meta 行 + 历史记录行（3 行 weq-exp-sched-card 布局）。 */
 export function ScheduleListSkeleton({
   cards = 2,
   delayMs = 80,
@@ -128,6 +131,10 @@ export function ScheduleListSkeleton({
               <span className="weq-exp-skel weq-exp-skel-sched-meta-item" />
               <span className="weq-exp-skel weq-exp-skel-sched-meta-item is-short" />
               <span className="weq-exp-skel weq-exp-skel-sched-meta-item" />
+            </span>
+            <span className="weq-exp-skel-sched-history">
+              <span className="weq-exp-skel weq-exp-skel-sched-dot" />
+              <span className="weq-exp-skel weq-exp-skel-sched-history-line" />
             </span>
           </div>
         ))}

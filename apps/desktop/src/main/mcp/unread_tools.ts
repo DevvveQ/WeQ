@@ -1,4 +1,5 @@
 import { datalineName, isDatalineUid } from '@weq/codec';
+import { displayGroupName } from '@weq/service/display-name';
 import { mutedFromNotifyLevel } from '@weq/service/notification-settings';
 import type { AccountServices } from '../context/app_context';
 import { recentContactToWire } from '../ipc/serde';
@@ -99,7 +100,12 @@ export async function listUnreadConversationsForTool(
       : Promise.resolve([]),
   ]);
 
-  const groupNameByCode = new Map(allGroups.map((g) => [g.groupCode.toString(), g.groupName]));
+  const groupNameByCode = new Map(
+    allGroups.map((g) => {
+      const code = g.groupCode.toString();
+      return [code, displayGroupName(g, code)];
+    }),
+  );
   const items: Array<Record<string, unknown>> = [];
   let totalUnreadCount = 0;
   let mutedUnreadConversations = 0;

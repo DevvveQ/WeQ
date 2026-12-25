@@ -36,7 +36,12 @@ import {
   type PersonHistoryRequest,
   type PersonHistoryRecentRequest,
 } from './person_history';
-import { readContactDeviceSamples, tallyClientClustersFromTable } from './device_tally';
+import {
+  readContactDeviceSamples,
+  readRawClientClusterGroups,
+  tallyClientClustersFromTable,
+  type RawGroupClientClusterRow,
+} from './device_tally';
 import type {
   ClientClusterTally,
   DressTally,
@@ -1234,6 +1239,41 @@ export class GroupMsgDb {
   }
 
   /**
+   * 某一个群的全体成员原始 40800 正文批次，供 Worker 线程异步解码与分词。
+   */
+  async *rawSpeechBatchesInGroup(
+    targetGroupCode: string,
+    opts: { startTime?: number; endTime?: number } = {},
+  ): AsyncGenerator<RawSentSpeechRow[]> {
+    const conditions: string[] = [`"40027" = ?`, `"40050" > 0`, `length("40800") > 0`];
+    const params: SqlValue[] = [targetGroupCode];
+    if (opts.startTime != null && opts.startTime > 0) {
+      conditions.push(`"40050" >= ?`);
+      params.push(BigInt(opts.startTime));
+    }
+    if (opts.endTime != null && opts.endTime > 0) {
+      conditions.push(`"40050" < ?`);
+      params.push(BigInt(opts.endTime));
+    }
+    for await (const rows of reportRowBatches(
+      this.qq,
+      'group_msg_table',
+      '"40050","40800"',
+      conditions,
+      params,
+      true,
+    )) {
+      const batch: RawSentSpeechRow[] = [];
+      for (const row of rows) {
+        if (row[1] instanceof Uint8Array && row[1].byteLength > 0) {
+          batch.push({ sendTime: toBigint(row[0]), body: row[1] });
+        }
+      }
+      if (batch.length > 0) yield batch;
+    }
+  }
+
+  /**
    * 某一个群的**全体成员**在时间窗内发出的正文行 —— 年度报告「我的主场」页
    * 给冠军群数词云用。与 {@link sentSpeechBatches} 不同，这一页要的是「大家聊了
    * 什么」，所以不按 sender 过滤，只锁群号与时间窗；空 body 的行在 SQL 侧滤掉。
@@ -1435,61 +1475,100 @@ export class GroupMsgDb {
   /**
    * 时间窗内按群拆分「我发的 / 全群总消息」—— 年度报告「我的主场」页的排行素材。
    *
-   * 与 {@link countByDirection} 同一套自证 marker（senderUid 优先、selfUin
-   * 兜底）；一次 `GROUP BY 群号, 方向` 的扫描只数几列元数据，不碰 40800 正文。
-   * 窗口是报告口径的半开区间 [startTime, endTime) —— 区别于周报用的
-   * {@link countByGroups}（≤ 闭区间），避免把次年初那一秒算进今年。
-   *
-   * ⚠️ `?` 是**位置绑定**：mine marker 参数在 SELECT 里，必须排在 WHERE 组号
-   *    参数之前，不能追加在后面。
+   * 沿用 {@link countByDirection} 的两段式扫描，避免把 `40800` / `40011` / `40012`
+   * 同步占位过滤塞进主查询导致全量回表：
+   *   1. 裸时间/群扫描算出各群 `(total, sent)`（有 `40013` 时复用 `("40050","40013")`
+   *      时间索引并与总览页同口径，缺 `40013` 时回退 `senderUid`/`selfUin`）；
+   *   2. 复用 QQ 既有 `group_msg_table_idx40011_40012_40027` 单独扣除同步占位空壳。
    */
   async countByGroupAndDirection(
     groupCodes: string[],
     opts: { startTime?: number; endTime?: number; senderUid?: string; selfUin?: bigint } = {},
   ): Promise<Array<{ groupCode: string; sent: number; total: number }>> {
     if (groupCodes.length === 0) return [];
-    const mineExpr = opts.senderUid
-      ? `CASE WHEN "40020" = ? AND "40020" != '' THEN 1 ELSE 0 END`
-      : opts.selfUin !== undefined && opts.selfUin > 0n
-        ? `CASE WHEN "40033" = ? THEN 1 ELSE 0 END`
-        : null;
-    if (!mineExpr) {
+    const hasIdentity = Boolean(
+      opts.senderUid || (opts.selfUin !== undefined && opts.selfUin > 0n),
+    );
+    if (!hasIdentity) {
       return groupCodes.map((code) => ({ groupCode: code, sent: 0, total: 0 }));
     }
 
-    const placeholders = groupCodes.map(() => '?').join(',');
-    const conditions: string[] = [`"40027" IN (${placeholders})`];
-    const exclude = await this.syncPlaceholderExcludeSql();
-    if (exclude) conditions.push(exclude);
-    const whereParams: SqlValue[] = [...groupCodes];
+    const hasSendType = await this.hasSendTypeColumn();
+    const mineExpr = hasSendType
+      ? `"40013" IN (1, 2, 4, 5)`
+      : opts.senderUid
+        ? `"40020" = ? AND "40020" != ''`
+        : `"40033" = ?`;
+    const mineParams: SqlValue[] = hasSendType
+      ? []
+      : [opts.senderUid ?? (opts.selfUin !== undefined ? opts.selfUin : 0n)];
+
+    const timeConditions: string[] = [];
+    const timeParams: SqlValue[] = [];
     if (opts.startTime != null && opts.startTime > 0) {
-      conditions.push(`"40050" >= ?`);
-      whereParams.push(BigInt(opts.startTime));
+      timeConditions.push(`"40050" >= ?`);
+      timeParams.push(BigInt(opts.startTime));
     }
     if (opts.endTime != null && opts.endTime > 0) {
-      conditions.push(`"40050" < ?`);
-      whereParams.push(BigInt(opts.endTime));
+      timeConditions.push(`"40050" < ?`);
+      timeParams.push(BigInt(opts.endTime));
     }
-    const mineParam: SqlValue = opts.senderUid ?? (opts.selfUin !== undefined ? opts.selfUin : 0n);
+
+    const timeIndex =
+      groupCodes.length > 1 && timeConditions.length > 0
+        ? await this.qq.findIndexPrefix('group_msg_table', ['40050'])
+        : undefined;
+    const indexClause = timeIndex ? ` INDEXED BY "${timeIndex.replaceAll('"', '""')}"` : '';
+    const placeholders = groupCodes.map(() => '?').join(',');
+    const mainConditions = timeIndex
+      ? timeConditions
+      : [`"40027" IN (${placeholders})`, ...timeConditions];
+    const mainParams: SqlValue[] = timeIndex
+      ? [...mineParams, ...timeParams]
+      : [...mineParams, ...groupCodes, ...timeParams];
+    const mainWhere = mainConditions.length > 0 ? ` WHERE ${mainConditions.join(' AND ')}` : '';
+
     const rows = await this.qq.query(
-      `SELECT "40027", ${mineExpr} AS mine, COUNT(*) AS n
-       FROM group_msg_table
-       WHERE ${conditions.join(' AND ')}
-       GROUP BY 1, 2`,
-      [mineParam, ...whereParams],
+      `SELECT "40027", COUNT(*) AS total, SUM(CASE WHEN ${mineExpr} THEN 1 ELSE 0 END) AS sent
+       FROM group_msg_table${indexClause}${mainWhere}
+       GROUP BY "40027"`,
+      mainParams,
     );
 
     const tally = new Map<string, { sent: number; total: number }>();
     for (const code of groupCodes) tally.set(code, { sent: 0, total: 0 });
     for (const row of rows) {
       const code = String(row[0] ?? '');
-      const mine = Number(row[1] ?? 0);
-      const n = Number(row[2] ?? 0);
       const bucket = tally.get(code);
       if (!bucket) continue;
-      bucket.total += n;
-      if (mine === 1) bucket.sent += n;
+      bucket.total += Number(row[1] ?? 0);
+      bucket.sent += Number(row[2] ?? 0);
     }
+
+    if (await hasGroupSyncPlaceholderColumns(this.qq)) {
+      const syncConditions = [
+        `"40011" = 1`,
+        `"40012" = 1`,
+        `"40800" IS NULL`,
+        `"40027" IN (${placeholders})`,
+        ...timeConditions,
+      ];
+      const syncRows = await this.qq.query(
+        `SELECT "40027", COUNT(*) AS total, SUM(CASE WHEN ${mineExpr} THEN 1 ELSE 0 END) AS sent
+         FROM group_msg_table
+         WHERE ${syncConditions.join(' AND ')}
+         GROUP BY "40027"`,
+        [...mineParams, ...groupCodes, ...timeParams],
+      );
+      for (const row of syncRows) {
+        const code = String(row[0] ?? '');
+        const bucket = tally.get(code);
+        if (!bucket) continue;
+        bucket.total = Math.max(0, bucket.total - Number(row[1] ?? 0));
+        bucket.sent = Math.max(0, bucket.sent - Number(row[2] ?? 0));
+      }
+    }
+
     return [...tally.entries()].map(([groupCode, bucket]) => ({
       groupCode,
       sent: bucket.sent,
@@ -1524,6 +1603,18 @@ export class GroupMsgDb {
       params.push(BigInt(opts.endTime));
     }
     return tallyDressFromTable(this.qq, 'group_msg_table', conditions, params, emptyDressTally());
+  }
+
+  /** 仅返回 SQL GROUP BY 折叠后的 40801 原始分组，供 Worker 线程离线端簇推断。 */
+  async rawClientClusterGroups(
+    opts: { startTime?: number; endTime?: number } = {},
+  ): Promise<RawGroupClientClusterRow[]> {
+    return (await readRawClientClusterGroups(
+      this.qq,
+      'group_msg_table',
+      'group',
+      opts,
+    )) as RawGroupClientClusterRow[];
   }
 
   /** 统计收到的群纯文本与引用回复（`40013=0, 2/1 或 9/33`）在合并后 `40801` 参考端簇上的分布。 */
@@ -1646,9 +1737,9 @@ export class GroupMsgDb {
   /**
    * 每个群在时间窗内**按周**的消息数 —— 年度报告「我的主场」群聊卡片的 sparkline。
    *
-   * 只扫发送时间与群号两列，一次 `GROUP BY 群号, 周序号`；周序号以 `startTime`
-   * 所在周的周一为 0（本地时区），与渲染层的周柱状图同一套口径。不解码任何正文。
-   * 时间窗与报告其它页面一致，使用半开区间 [startTime, endTime)。
+   * 沿用两段式扫描（裸主查询 + 独立扣除同步占位空壳），并用对齐北京时间（UTC+8，
+   * `+28800`）的整数除法替代逐行 `julianday(date(...,'localtime'))`。周序号以
+   * `startTime` 所在周的周一 00:00+08:00 为 0。时间窗使用半开区间 [startTime, endTime)。
    */
   async countWeeklyByGroups(
     groupCodes: string[],
@@ -1656,42 +1747,97 @@ export class GroupMsgDb {
   ): Promise<Array<{ groupCode: string; week: number; count: number }>> {
     if (groupCodes.length === 0) return [];
     const placeholders = groupCodes.map(() => '?').join(',');
-    const conditions = [`"40027" IN (${placeholders})`];
-    const exclude = await this.syncPlaceholderExcludeSql();
-    if (exclude) conditions.push(exclude);
-    const whereParams: SqlValue[] = [...groupCodes];
+    const hasSyncCols = await hasGroupSyncPlaceholderColumns(this.qq);
+    const timeConditions: string[] = [];
+    const timeParams: SqlValue[] = [];
     if (opts.startTime > 0) {
-      conditions.push(`"40050" >= ?`);
-      whereParams.push(BigInt(opts.startTime));
+      timeConditions.push(`"40050" >= ?`);
+      timeParams.push(BigInt(opts.startTime));
+    } else {
+      timeConditions.push(`"40050" > 0`);
     }
     if (opts.endTime > 0) {
-      conditions.push(`"40050" < ?`);
-      whereParams.push(BigInt(opts.endTime));
+      timeConditions.push(`"40050" < ?`);
+      timeParams.push(BigInt(opts.endTime));
     }
     let anchor = opts.startTime;
     if (!(opts.startTime > 0)) {
+      const anchorConds = [`"40027" IN (${placeholders})`, `"40050" > 0`];
+      if (hasSyncCols) anchorConds.push(NOT_GROUP_SYNC_PLACEHOLDER_SQL);
       const first = await this.qq.query(
-        `SELECT MIN("40050") FROM group_msg_table WHERE "40027" IN (${placeholders})`,
+        `SELECT MIN("40050") FROM group_msg_table WHERE ${anchorConds.join(' AND ')}`,
         groupCodes,
       );
       anchor = Number(first[0]?.[0] ?? 0);
     }
-    const firstWeek = weekStartDate(anchor);
+    if (!(anchor > 0)) return [];
+
+    const firstWeekStartSec = BigInt(reportWeekStartSeconds(anchor));
+    const timeIndex =
+      groupCodes.length > 1 && opts.startTime > 0
+        ? await this.qq.findIndexPrefix('group_msg_table', ['40050'])
+        : undefined;
+    const indexClause = timeIndex ? ` INDEXED BY "${timeIndex.replaceAll('"', '""')}"` : '';
+    const allowed = new Set(groupCodes);
+    const mainConditions = timeIndex
+      ? timeConditions
+      : [`"40027" IN (${placeholders})`, ...timeConditions];
+    const mainParams: SqlValue[] = timeIndex
+      ? [firstWeekStartSec, ...timeParams]
+      : [firstWeekStartSec, ...groupCodes, ...timeParams];
+
     const rows = await this.qq.query(
       `SELECT "40027",
-              CAST((julianday(date("40050", 'unixepoch', 'localtime')) -
-                    julianday(?)) / 7 AS INTEGER) AS week,
+              ("40050" - ?) / 604800 AS week,
               COUNT(*)
-         FROM group_msg_table
-        WHERE ${conditions.join(' AND ')}
+         FROM group_msg_table${indexClause}
+        WHERE ${mainConditions.join(' AND ')}
         GROUP BY "40027", week`,
-      [firstWeek, ...whereParams],
+      mainParams,
     );
-    return rows.map((row) => ({
-      groupCode: String(row[0] ?? ''),
-      week: Number(row[1] ?? 0),
-      count: Number(row[2] ?? 0),
-    }));
+
+    const counts = new Map<string, { groupCode: string; week: number; count: number }>();
+    for (const row of rows) {
+      const groupCode = String(row[0] ?? '');
+      if (!allowed.has(groupCode)) continue;
+      const week = Number(row[1] ?? 0);
+      const count = Number(row[2] ?? 0);
+      if (count <= 0) continue;
+      const key = `${groupCode}:${week}`;
+      const existing = counts.get(key);
+      if (existing) existing.count += count;
+      else counts.set(key, { groupCode, week, count });
+    }
+
+    if (hasSyncCols) {
+      const syncConditions = [
+        `"40011" = 1`,
+        `"40012" = 1`,
+        `"40800" IS NULL`,
+        `"40027" IN (${placeholders})`,
+        ...timeConditions,
+      ];
+      const syncRows = await this.qq.query(
+        `SELECT "40027",
+                ("40050" - ?) / 604800 AS week,
+                COUNT(*)
+           FROM group_msg_table
+          WHERE ${syncConditions.join(' AND ')}
+          GROUP BY "40027", week`,
+        [firstWeekStartSec, ...groupCodes, ...timeParams],
+      );
+      for (const row of syncRows) {
+        const groupCode = String(row[0] ?? '');
+        const week = Number(row[1] ?? 0);
+        const key = `${groupCode}:${week}`;
+        const existing = counts.get(key);
+        if (!existing) continue;
+        existing.count -= Number(row[2] ?? 0);
+        if (existing.count <= 0) counts.delete(key);
+      }
+    }
+
+    return [...counts.values()];
   }
 
   /**
@@ -1821,14 +1967,11 @@ export class GroupMsgDb {
   }
 }
 
-/** unix 秒所在周的周一（本地时区）的 `YYYY-MM-DD`，给周序号 SQL 做固定锚点。 */
-function weekStartDate(seconds: number): string {
-  const date = new Date(seconds * 1000);
-  const day = new Date(date.getFullYear(), date.getMonth(), date.getDate());
-  day.setDate(day.getDate() - ((day.getDay() + 6) % 7));
-  return `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, '0')}-${String(
-    day.getDate(),
-  ).padStart(2, '0')}`;
+/** unix 秒所在周的周一 00:00:00+08:00（北京时间），给周序号整数 SQL 做固定锚点。 */
+function reportWeekStartSeconds(seconds: number): number {
+  const day = Math.floor((seconds + 28800) / 86400);
+  const mondayDay = day - ((((day + 3) % 7) + 7) % 7);
+  return mondayDay * 86400 - 28800;
 }
 
 function rowToGroupMsg(row: SqlRow): GroupMsg {

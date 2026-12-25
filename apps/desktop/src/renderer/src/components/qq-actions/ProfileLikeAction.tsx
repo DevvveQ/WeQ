@@ -73,7 +73,7 @@ function ProfileLikeDialogBody({
     >
       <div className="weq-profile-like-dialog">
         <header>
-          <h3 id={titleId}>{name} · 资料卡点赞</h3>
+          <h3 id={titleId}>{name} - 资料卡点赞</h3>
           <ActionIcon label="关闭资料卡点赞" onClick={onClose}>
             <X size={16} />
           </ActionIcon>

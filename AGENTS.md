@@ -29,20 +29,8 @@
 ## 实现与验证
 
 - 首次克隆或切换环境后运行 `pnpm hooks:install`，启用轻量 `pre-commit`/`commit-msg`/`pre-push` 门禁与 Git 原生子模块推送检查（`push.recurseSubmodules=check`）。
-- 按[最小充分验证](./docs/develop/testing.md#日常开发选择最小充分验证)选检查项，不默认重复跑门禁（`pre-commit` 已自动跑 Biome/文档，`pre-push` 已自动跑增量类型检查、文档与子模块校验，线上 CI 跑全量）：文案、图标、局部样式、普通文档或 ≤2 个代码文件的局部小修只跑相关已有用例（有则跑），直接提交推送由 hooks 兜底；改 `packages/*`、共享模块、≥3 个源码文件或需本地全验时再主动跑 `pnpm ci:fast`（全量复核用 `pnpm ci:local`）。单测保持离线并使用脱敏样本与明文 SQLite 夹具；定向单测用 `pnpm --filter <pkg> exec vitest run <files>`，勿在 `pnpm ... test` 后加 `--`（各 Vitest 包经 `scripts/run-vitest.mjs` 硬拦截）。
-- 高频联动防呆：
-  - 改设置注册表 / 功能目录 → `pnpm docs:sync`，并在 `docs` 提交推送后再更新主仓指针；
-  - 改 `docs` 或 `vendor/weqbot` 子模块 → 先推送对应子模块，再推送主仓（可用 `pnpm submodules:check` 核对）；
-  - 改 React 组件文件 → 避免混导非组件工具/常量触发 HMR 告警（CI 开启 `--error-on-warnings`）；
-  - 改 `native/pinned.json` → 同步检查 `resources/dress/index-manifest.json` 的 `nativeCommit` 匹配。
-- 桌面及共用界面复用共享组件、语义 token 和有效主题色。按钮层级、危险等级、深色与独立 Web 页的样式约定见[界面实现](./CONTRIBUTING.md#界面实现)。
-
-## 性能原则
-
-- 变更通知携带已知的会话、成员、字段或版本，仅刷新相关读取及派生结果。未知变化先校准活动项，并合并低频对账。
-- 让前台工作随可见范围或实际变化量增长。保留等值对象引用，给查询输入、挂载数量、缓存与在途任务设置上限，离开时释放或取消无用工作。
-- 大任务拆成可让出的批次，重计算和持久化使用已有隔离手段。主线程接收小进度与按需结果，高频媒体复用二进制通道。
-- 用相同数据、操作和可重复并发负载对照热路径。先核对采样基线和实际运行版本，再看输入、切会话和滚动的长尾，分开记录排队与执行、实机与夹具。
+- 按[最小充分验证](./docs/develop/testing.md#日常开发选择最小充分验证)选检查项：局部小改跑相关单测交由 hooks/CI 兜底，改 `packages/*` 或共享模块跑 `pnpm ci:fast`（全量复核用 `pnpm ci:local`）。单测保持离线并使用脱敏样本与明文 SQLite 夹具；定向单测用 `pnpm --filter <pkg> exec vitest run <files>`。
+- 桌面及共用界面复用共享组件、语义 token 和有效主题色。按钮层级、危险等级、深色与独立 Web 页的样式约定见[界面实现](./CONTRIBUTING.md#界面实现)。热路径与前台性能约束按需查阅[性能原则](./docs/develop/performance-principles.md)。
 
 ## 文档
 

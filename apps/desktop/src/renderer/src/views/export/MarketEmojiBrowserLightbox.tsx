@@ -46,7 +46,7 @@ import { mediaUrl } from '../../lib/resourceUrl';
 import { ShimmerImage } from '../../components/ShimmerImage';
 import { useAppDialog } from '../../lib/dialogUtils';
 import { useExportReportDialog } from './ExportReportControl.shared';
-import { GridSkeleton } from './ExportSkeleton';
+import { useDebouncedLoading } from '../../hooks/useDebouncedLoading';
 
 const PAGE = 60;
 
@@ -113,6 +113,71 @@ function ComposerPackAddButton({
       {adding ? <Loader2 size={14} className="weq-emb-spin" /> : <Plus size={14} />}
       <ToolbarLabel>{added ? '已添加' : adding ? '添加中…' : '添加'}</ToolbarLabel>
     </button>
+  );
+}
+
+function MarketPackGridSkeleton({
+  cells = 12,
+  withButton = false,
+}: {
+  cells?: number;
+  withButton?: boolean;
+}): ReactElement {
+  const visible = useDebouncedLoading(true, 80);
+  return (
+    <div
+      className={visible ? 'weq-market-pack-grid' : 'weq-market-pack-grid weq-market-skel-pending'}
+      aria-hidden
+    >
+      {Array.from({ length: cells }, (_, i) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: 静态占位列表
+        <div className="weq-market-pack-card is-skeleton" key={i}>
+          <span className="weq-market-pack-preview">
+            <span className="weq-exp-skel weq-market-skel-preview" />
+          </span>
+          <span className="weq-emb-pack-meta">
+            <span className="weq-exp-skel weq-market-skel-name" />
+            <span className="weq-exp-skel weq-market-skel-mark" />
+          </span>
+          <span className="weq-market-pack-foot">
+            <span className="weq-exp-skel weq-market-skel-count" />
+            <span
+              className={
+                withButton
+                  ? 'weq-exp-skel weq-market-skel-action is-button'
+                  : 'weq-exp-skel weq-market-skel-action'
+              }
+            />
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function MarketDetailGridSkeleton({ cells = 12 }: { cells?: number }): ReactElement {
+  const visible = useDebouncedLoading(true, 80);
+  return (
+    <div
+      className={
+        visible
+          ? 'weq-mface-lb-scroll weq-emb-emoji-scroll'
+          : 'weq-mface-lb-scroll weq-emb-emoji-scroll weq-market-skel-pending'
+      }
+      aria-hidden
+    >
+      <div className="weq-mface-lb-grid">
+        {Array.from({ length: cells }, (_, i) => (
+          // biome-ignore lint/suspicious/noArrayIndexKey: 静态占位列表
+          <div className="weq-mface-lb-cell is-skeleton" key={i}>
+            <span className="weq-mface-lb-stage">
+              <span className="weq-exp-skel weq-market-skel-emoji" />
+            </span>
+            <span className="weq-exp-skel weq-market-skel-emoji-name" />
+          </div>
+        ))}
+      </div>
+    </div>
   );
 }
 
@@ -221,7 +286,7 @@ function PackDetailPane({
         </p>
       ) : null}
       {detail.isLoading ? (
-        <GridSkeleton cells={10} />
+        <MarketDetailGridSkeleton cells={12} />
       ) : !detail.data ? (
         <div className="weq-mface-lb-state is-error">无法获取这组表情（网络问题或包不存在）</div>
       ) : items.length === 0 ? (
@@ -270,7 +335,7 @@ function EmojiCell({
     <button
       type="button"
       className="weq-mface-lb-cell is-button"
-      title={`${name || hash} · ${insert ? '点击插入输入框' : '点击查看大图'}`}
+      title={`${name || hash}（${insert ? '点击插入输入框' : '点击查看大图'}）`}
       onClick={onOpen}
     >
       <span className="weq-mface-lb-stage">
@@ -669,7 +734,7 @@ function MarketEmojiBrowser({
     loading && entries.length === 0 ? (
       '搜索中…'
     ) : (
-      <NumericText>{`共 ${total.toLocaleString('en-US')} 套${query || feeSel.size || latest ? ' · 已过滤' : ''}`}</NumericText>
+      <NumericText>{`共 ${total.toLocaleString('en-US')} 套${query || feeSel.size || latest ? '（已过滤）' : ''}`}</NumericText>
     );
   const selectionTools = !composerAdd && (
     <DirectoryToolbar
@@ -844,10 +909,7 @@ function MarketEmojiBrowser({
               </div>
             ) : null}
             {loading && entries.length === 0 ? (
-              <div className="weq-emb-pack-list-state">
-                <Loader2 size={16} className="weq-emb-spin" />
-                搜索中…
-              </div>
+              <MarketPackGridSkeleton cells={12} withButton={Boolean(composerAdd)} />
             ) : entries.length === 0 && searchError ? (
               <EmptyState compact icon={<SearchX />} title={searchError} />
             ) : catalog.catalogVersion === null ? (

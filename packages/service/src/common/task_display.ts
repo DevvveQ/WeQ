@@ -5,7 +5,7 @@ import type { ExportTask } from '../account/export/task_manager';
 export interface TaskDisplay {
   action: string;
   subject?: string;
-  /** 仅程序生成的读数使用数字字体，名称按普通文本显示。 */
+  /** 仅程序生成的读数使用等宽数字对齐，名称按普通文本显示。 */
   numericSubject?: boolean;
   context?: string;
   category?: string;
@@ -16,7 +16,7 @@ export const taskInlineText = (value: string) => value.replace(/\s+/gu, ' ').tri
 
 export function taskDisplayTitle(display: TaskDisplay): string {
   const subject = taskInlineText(display.subject ?? '');
-  return `${display.action}${subject ? ` · ${subject}` : ''}`;
+  return `${display.action}${subject ? `：${subject}` : ''}`;
 }
 
 export function taskNoticeTitle(display: TaskDisplay): string {
@@ -271,13 +271,13 @@ export function exportTaskDisplay(task: DisplaySource): TaskDisplay {
             : task.filter?.messageIds
               ? `指定 ${task.filter.messageIds.length} 条消息`
               : generated?.sessionTitle,
-        task.scheduleName ? `定时执行 · ${task.scheduleName}` : undefined,
+        task.scheduleName ? `定时执行：${task.scheduleName}` : undefined,
         task.range && (task.range.start !== null || task.range.end !== null)
           ? `${task.range.start !== null ? taskDate(task.range.start * 1000) : '不限起始'} 至 ${task.range.end !== null ? taskDate(task.range.end * 1000) : '不限结束'}`
           : undefined,
       ]
         .filter(Boolean)
-        .join(' · ') || undefined,
+        .join('，') || undefined,
   };
 }
 

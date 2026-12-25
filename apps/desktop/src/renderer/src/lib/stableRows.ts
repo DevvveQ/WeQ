@@ -11,18 +11,12 @@ function shift(row: Row) {
   return row.offset * (1 - (row.animation?.effect?.getComputedTiming().progress ?? 1));
 }
 
-/** 用于自然排版、行节点有稳定 key 的滚动区。虚拟列表由自己的测量器管理。 */
-export function stabilizeRows(
-  body: HTMLElement,
-  content: HTMLElement,
-  selector: string,
-  autoSize = false,
-) {
+/** 用于固定高度容器内、自然排版且行节点有稳定 key 的滚动区。虚拟列表由自己的测量器管理。 */
+export function stabilizeRows(body: HTMLElement, content: HTMLElement, selector: string) {
   const view = body.ownerDocument.defaultView;
   if (!view?.ResizeObserver || !view.matchMedia) return;
   const motion = view.matchMedia('(prefers-reduced-motion: no-preference)');
   const originalAnchor = body.style.overflowAnchor;
-  const originalMax = body.style.maxHeight;
   body.style.overflowAnchor = 'none';
   let rows = new Map<Element, Row>();
   let width = 0;
@@ -47,10 +41,6 @@ export function stabilizeRows(
     if (pressed) return;
     target = (event.target as Element).closest(selector);
     pressed = event.type === 'pointerdown';
-    // 短名片初次可随资料长高。开始操作后固定可用空间，避免浮层整体移位。
-    if (autoSize && target && body.style.maxHeight === originalMax && body.clientHeight) {
-      body.style.maxHeight = getComputedStyle(body).height;
-    }
   }
   function leave() {
     if (!pressed) target = null;
@@ -173,7 +163,6 @@ export function stabilizeRows(
     view.removeEventListener('pointerup', release, true);
     view.removeEventListener('pointercancel', release, true);
     body.style.overflowAnchor = originalAnchor;
-    body.style.maxHeight = originalMax;
     for (const row of rows.values()) row.animation?.cancel();
   };
 }

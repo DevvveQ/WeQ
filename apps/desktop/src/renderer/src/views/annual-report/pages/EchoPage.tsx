@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type CSSProperties, type ReactElement } from 'react';
 import type { EchoPageData } from '@weq/service';
-import { isAllTimeYear, reportEraLabel } from '@weq/service/report-time';
+import { reportEraLabel, reportNarrativeEra, reportTimePhrase } from '@weq/service/report-time';
 import { PageFrame, type ReportPageProps } from '../pageFrame';
 import { Odometer } from '../Odometer';
 import { usePrefersReducedMotion } from '../Odometer.shared';
@@ -25,19 +25,24 @@ const ECHO_CLIP = 18;
  * 进场时几行字从上往下依次落下，像群里一个人接一个人地跟上。
  */
 export function EchoPage({ page, data, active }: ReportPageProps<EchoPageData>): ReactElement {
-  const allTime = isAllTimeYear(data.year);
-  const era = allTime ? '有记录以来' : `${data.year} 年`;
+  const era = reportNarrativeEra(data.year);
+  const timePhrase = reportTimePhrase(data.year);
   const [drawn, setDrawn] = useState(false);
   const reduce = usePrefersReducedMotion();
+  const isDrawn = drawn || (active && reduce);
 
   useEffect(() => {
     if (!active) {
       setDrawn(false);
       return undefined;
     }
+    if (reduce) {
+      setDrawn(true);
+      return undefined;
+    }
     const timer = window.setTimeout(() => setDrawn(true), 460);
     return () => window.clearTimeout(timer);
-  }, [active]);
+  }, [active, reduce]);
 
   // 主体优先「我参与过的最长一轮」——个人的那一句才值得顶到版心。
   const featured = data.mineLongest ?? data.longest;
@@ -61,13 +66,13 @@ export function EchoPage({ page, data, active }: ReportPageProps<EchoPageData>):
     ? mineFeatured
       ? `一句话被那么多人接住，就不再只是一个人的了——那一次的齐声里，有你。`
       : `你没有跟上那一次，但群里那么多人在同一秒说了同一句话——热闹是会传染的。`
-    : '这一年没有足够长的齐声——下一条被大家跟上的话，可能就由你开头。';
+    : `${timePhrase}没有足够长的齐声——下一条被大家跟上的话，可能就由你开头。`;
 
   return (
     <PageFrame page={page} active={active} ghost="齐" tone="#2f7a7a">
       <div className="weq-echo">
         <header className="weq-echo-kicker weq-report-line" style={{ '--i': 1 } as CSSProperties}>
-          <span>{reportEraLabel(data.year)} · 复读</span>
+          <span>{reportEraLabel(data.year)} / 复读</span>
           <span className="weq-echo-kicker-meta">
             <b className="weq-number">{fmt(data.runs)}</b> 场齐声
             <i aria-hidden>/</i>
@@ -83,11 +88,12 @@ export function EchoPage({ page, data, active }: ReportPageProps<EchoPageData>):
               count={featured.count}
               groupName={featured.groupName}
               mine={mineFeatured}
-              drawn={drawn}
+              active={active}
+              drawn={isDrawn}
               reduce={reduce}
             />
           ) : (
-            <p className="weq-echo-empty">这一年，群里还没唱到同一句。</p>
+            <p className="weq-echo-empty">{timePhrase}，群里还没唱到同一句。</p>
           )}
         </section>
 
@@ -96,7 +102,7 @@ export function EchoPage({ page, data, active }: ReportPageProps<EchoPageData>):
             label="我跟上过"
             value={fmt(data.participated)}
             unit="场"
-            note={data.participated > 0 ? '至少一次，我在人群里' : '这一年你没接上去'}
+            note={data.participated > 0 ? '至少一次，我在人群里' : `${timePhrase}你没接上去`}
           />
           <BandCell
             label="全群齐声"
@@ -135,6 +141,7 @@ function EchoStack({
   count,
   groupName,
   mine,
+  active,
   drawn,
   reduce,
 }: {
@@ -142,6 +149,7 @@ function EchoStack({
   count: number;
   groupName: string;
   mine: boolean;
+  active: boolean;
   drawn: boolean;
   reduce: boolean;
 }): ReactElement {
@@ -171,7 +179,13 @@ function EchoStack({
       </div>
       <p className="weq-echo-stack-count">
         <span>这句话连着响了</span>
-        <Odometer value={count} active={drawn} className="weq-echo-num" durationMs={1500} />
+        <Odometer
+          value={count}
+          active={active}
+          delayMs={460}
+          className="weq-echo-num"
+          durationMs={1500}
+        />
         <span>次</span>
       </p>
       {count > lines ? (

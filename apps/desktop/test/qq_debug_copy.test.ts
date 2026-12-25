@@ -540,3 +540,76 @@ it('非 macOS 不打开权限页面，系统打开失败如实返回', async () 
   host.openExternal.mockRejectedValue(new Error('synthetic settings failure'));
   await expect(f.manager.permission('camera', host)).rejects.toThrow('synthetic settings failure');
 });
+
+it('官网版与 App Store 版并存时同时识别两者进程，切换仅退出目标账号所属的那个安装', async () => {
+  const f = await fixture();
+  const appStore = join(f.home, 'App Store QQ.app');
+  await mkdir(join(appStore, 'Contents/Resources'), { recursive: true });
+  await writeFile(
+    join(appStore, 'Contents/Info.plist'),
+    JSON.stringify({
+      CFBundleIdentifier: 'com.tencent.qq',
+      CFBundleExecutable: 'QQ',
+      CFBundleShortVersionString: '7.0.6',
+      CFBundleVersion: '55723',
+    }),
+  );
+  await writeFile(
+    join(appStore, 'Contents/Resources/entitlements.json'),
+    JSON.stringify({ 'com.apple.security.app-sandbox': true }),
+  );
+  const manager = new QqDebugCopyManager({
+    ...f.options,
+    sources: () => [f.source, appStore],
+  });
+  f.processes(`51 ${f.source}/Contents/MacOS/QQ\n61 ${appStore}/Contents/MacOS/QQ`);
+  expect(await manager.status()).toMatchObject({
+    sourceRunningPids: [51, 61],
+    switchableSourcePids: [51, 61],
+  });
+  // 同一个安装包多开两个进程时，不把它们标为可一键切换，另一安装仍保持可切换。
+  f.processes(
+    `51 ${f.source}/Contents/MacOS/QQ\n52 ${f.source}/Contents/MacOS/QQ\n61 ${appStore}/Contents/MacOS/QQ`,
+  );
+  expect(await manager.status()).toMatchObject({
+    sourceRunningPids: [51, 52, 61],
+    switchableSourcePids: [61],
+  });
+  await manager.perform('switch', 61);
+  // 只优雅退出目标账号所在的 App Store 版进程 61，不动官网版进程 51/52。
+  expect(f.run.mock.calls.filter(([cmd]) => cmd === '/bin/kill').map(([, args]) => args)).toEqual([
+    ['-TERM', '61'],
+  ]);
+});
+
+it('原 QQ 带有第三方自定义入口补丁时，准备副本自动净化副本入口而不改原安装', async () => {
+  const f = await fixture();
+  const appDir = join(f.source, 'Contents/Resources/app');
+  await mkdir(appDir, { recursive: true });
+  await writeFile(join(appDir, 'application.asar'), 'synthetic-asar');
+  await writeFile(
+    join(appDir, 'package.json'),
+    JSON.stringify({ name: 'qq-chat', version: '7.0.1-52892', main: 'loadNineBird.js' }),
+  );
+  await f.manager.perform('prepare');
+  // 副本已自动恢复为官方入口，原安装未被修改。
+  const copyPkg = JSON.parse(
+    await readFile(join(f.target, 'Contents/Resources/app/package.json'), 'utf8'),
+  ) as { main: string };
+  const origPkg = JSON.parse(await readFile(join(appDir, 'package.json'), 'utf8')) as {
+    main: string;
+  };
+  expect(copyPkg.main).toBe('./application.asar/app_launcher/index.js');
+  expect(origPkg.main).toBe('loadNineBird.js');
+  expect((await f.manager.status()).state).toBe('ready');
+
+  // 若旧副本残留了非官方入口，status 应识别为 invalid 引导用户重建。
+  await writeFile(
+    join(f.target, 'Contents/Resources/app/package.json'),
+    JSON.stringify({ name: 'qq-chat', version: '7.0.1-52892', main: 'loadNineBird.js' }),
+  );
+  const fresh = new QqDebugCopyManager(f.options);
+  const bad = await fresh.status();
+  expect(bad.state).toBe('invalid');
+  expect(bad.message).toContain('第三方修改');
+});

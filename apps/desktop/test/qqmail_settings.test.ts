@@ -11,10 +11,16 @@ import {
 import { chooseFormOption } from './support/form-controls';
 
 const mocks = vi.hoisted(() => ({
-  preferences: { showUnread: false, notifications: true, pollIntervalMinutes: 1 },
+  preferences: {
+    showUnread: false,
+    notifications: true,
+    pollIntervalMinutes: 1,
+    imageDisplayMode: 'inline' as 'manual' | 'inline' | 'all',
+  },
   showUnread: vi.fn(),
   notifications: vi.fn(),
   pollInterval: vi.fn(),
+  imageDisplayMode: vi.fn(),
   events: undefined as NotificationEvents | undefined,
   setNotificationEvents: vi.fn(),
   invalidateEvents: vi.fn(),
@@ -43,7 +49,9 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
                 ? mocks.showUnread(input)
                 : 'notifications' in input
                   ? mocks.notifications(input)
-                  : mocks.pollInterval(input),
+                  : 'imageDisplayMode' in input
+                    ? mocks.imageDisplayMode(input)
+                    : mocks.pollInterval(input),
           }),
         },
       },
@@ -63,6 +71,7 @@ beforeEach(() => {
   mocks.showUnread.mockResolvedValue(true);
   mocks.notifications.mockResolvedValue({ notifications: false });
   mocks.pollInterval.mockResolvedValue(5);
+  mocks.imageDisplayMode.mockResolvedValue({ imageDisplayMode: 'all' });
 });
 afterEach(() => {
   useViewState.setState({ openedUin: null });
@@ -110,7 +119,7 @@ describe('QQ 邮箱设置', () => {
   it('查询间隔回显并自动保存到全局，无效输入不提交', async () => {
     vi.useFakeTimers();
     const view = mount();
-    const input = view.host.querySelector<HTMLInputElement>('[type="number"]')!;
+    const input = view.host.querySelector<HTMLInputElement>('input[aria-label="邮件查询间隔"]')!;
     const change = async (value: string) => {
       await act(async () => {
         Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
@@ -122,7 +131,7 @@ describe('QQ 邮箱设置', () => {
       await act(async () => vi.advanceTimersByTimeAsync(2000));
     };
     try {
-      expect(input.value).toBe('1');
+      expect(input.value).toBe('1 分钟');
       await change('5');
       expect(mocks.pollInterval).toHaveBeenCalledWith({ pollIntervalMinutes: 5 });
       mocks.pollInterval.mockClear();
@@ -176,6 +185,23 @@ describe('QQ 邮箱设置', () => {
       expect(
         view.host.querySelector<HTMLButtonElement>('[aria-label="新邮件通知方式"]')?.disabled,
       ).toBe(false);
+    } finally {
+      view.close();
+    }
+  });
+  it('自动显示图片默认仅内嵌，切换即刻保存三档偏好', async () => {
+    const view = mount();
+    try {
+      const group = view.host.querySelector('[aria-label="自动显示图片"]')!;
+      const checked = () =>
+        group.querySelector<HTMLButtonElement>('[aria-checked="true"]')?.textContent;
+      expect(checked()).toBe('仅内嵌');
+      const allBtn = [...group.querySelectorAll('button')].find(
+        (b) => b.textContent === '全部显示',
+      )!;
+      await act(async () => allBtn.click());
+      expect(mocks.imageDisplayMode).toHaveBeenCalledWith({ imageDisplayMode: 'all' });
+      expect(mocks.invalidate).toHaveBeenCalledWith();
     } finally {
       view.close();
     }

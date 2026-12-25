@@ -530,9 +530,9 @@ export function CalendarDayPreview({
   );
 
   const subtitle = history
-    ? `${history.filter.value} · ${history.count} 条消息`
-    : `${day} · ${CALENDAR_SOURCE_LABELS[target.kind]}${
-        canToggleGroupScope ? (effectiveSender ? ' · 仅 TA 发言' : ' · 群全部消息') : ''
+    ? `${history.filter.value}（${history.count} 条消息）`
+    : `${day} ${CALENDAR_SOURCE_LABELS[target.kind]}${
+        canToggleGroupScope ? (effectiveSender ? '（仅 TA 发言）' : '（群全部消息）') : ''
       }`;
   const errorText =
     query.error instanceof Error ? query.error.message : query.isError ? '读取消息失败' : null;

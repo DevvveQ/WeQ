@@ -6,6 +6,10 @@ import { setImmediate } from 'node:timers/promises';
 import type { spawn, ChildProcessWithoutNullStreams } from 'node:child_process';
 import { tokenHash } from '../src/main/remote/pairing';
 import { RemoteRuntime } from '../src/main/remote/runtime';
+import {
+  normalizeTailscaleProxyUrl,
+  parseChromiumProxyResult,
+} from '../src/shared/remote_bootstrap';
 import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -376,6 +380,256 @@ describe('远程服务的故障关闭', () => {
       });
       await runtime.setTailscaleEnabled(true);
       expect(launch).toHaveBeenCalledTimes(2);
+    } finally {
+      runtime.stop();
+      for (const child of children) {
+        child.stdout.destroy();
+        child.stderr.destroy();
+        child.stdin.destroy();
+      }
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('透传系统代理、自定义代理与首选 DERP 区域，且仅重启 Tailscale 辅助进程', async () => {
+    expect(parseChromiumProxyResult('PROXY 127.0.0.1:7890; DIRECT')).toBe('http://127.0.0.1:7890');
+    expect(parseChromiumProxyResult('HTTPS proxy.example:8443')).toBe('https://proxy.example:8443');
+    expect(parseChromiumProxyResult('DIRECT')).toBeUndefined();
+    expect(parseChromiumProxyResult('DIRECT; PROXY 127.0.0.1:7890')).toBeUndefined();
+    expect(parseChromiumProxyResult('SOCKS5 127.0.0.1:1080')).toBeUndefined();
+    expect(() => normalizeTailscaleProxyUrl('socks5://127.0.0.1:1080')).toThrow();
+    expect(() => normalizeTailscaleProxyUrl('http://user:pass@127.0.0.1:7890')).toThrow();
+
+    const children: ChildProcessWithoutNullStreams[] = [];
+    const launch = vi.fn(() => {
+      const child = Object.assign(new EventEmitter(), {
+        stdout: new PassThrough(),
+        stderr: new PassThrough(),
+        stdin: new PassThrough(),
+        exitCode: null,
+        kill: vi.fn(function (this: EventEmitter) {
+          this.emit('exit', 0);
+          return true;
+        }),
+      }) as unknown as ChildProcessWithoutNullStreams;
+      children.push(child);
+      return child;
+    });
+    const resolveSystemProxy = vi.fn(async () => 'PROXY 127.0.0.1:7890; DIRECT');
+    const runtime = new RemoteRuntime(launch as typeof spawn);
+    const dir = mkdtempSync(join(tmpdir(), 'weq-tailscale-options-'));
+    runtime.configure({ helper: process.execPath, stateDir: dir, resolveSystemProxy });
+    try {
+      await runtime.start();
+      children[0].stdout.emit(
+        'data',
+        Buffer.from(
+          `${JSON.stringify({
+            state: 'online',
+            addresses: ['https://192.168.1.8:7691'],
+            fingerprint: 'f'.repeat(64),
+          })}\n`,
+        ),
+      );
+      await setImmediate();
+      await runtime.setTailscaleEnabled(true);
+      expect(resolveSystemProxy).toHaveBeenCalledTimes(1);
+      expect(launch.mock.calls[1]?.[1]).toEqual(
+        expect.arrayContaining([
+          '--proxy-mode',
+          'system',
+          '--system-proxy',
+          'http://127.0.0.1:7890',
+        ]),
+      );
+
+      await runtime.setTailscaleOptions({
+        proxyMode: 'custom',
+        proxyUrl: 'http://127.0.0.1:17890/',
+        preferredDerp: 20,
+      });
+      expect(launch).toHaveBeenCalledTimes(3);
+      expect(children[0].kill).not.toHaveBeenCalled();
+      expect(children[1].kill).toHaveBeenCalledTimes(1);
+      expect(launch.mock.calls[2]?.[1]).toEqual(
+        expect.arrayContaining([
+          '--proxy-mode',
+          'custom',
+          '--proxy-url',
+          'http://127.0.0.1:17890',
+          '--prefer-derp',
+          '20',
+        ]),
+      );
+
+      children[2].stdout.emit(
+        'data',
+        Buffer.from(
+          `${JSON.stringify({
+            state: 'online',
+            address: 'http://100.79.178.98:7691',
+            relay: 'hkg',
+            proxyMode: 'custom',
+            proxyTarget: '127.0.0.1:17890',
+            preferredDerp: 20,
+            derpRegions: [{ id: 20, code: 'hkg', name: 'Hong Kong' }],
+          })}\n`,
+        ),
+      );
+      await setImmediate();
+      expect(runtime.status()).toMatchObject({
+        tailscaleProxyMode: 'custom',
+        tailscaleProxyUrl: 'http://127.0.0.1:17890',
+        tailscalePreferredDerp: 20,
+        network: {
+          relay: 'hkg',
+          proxyMode: 'custom',
+          proxyTarget: '127.0.0.1:17890',
+          preferredDerp: 20,
+          derpRegions: [{ id: 20, code: 'hkg', name: 'Hong Kong' }],
+        },
+      });
+
+      // 辅助进程退出前上报的具体错误消息不应被通用停止文案覆写。
+      children[2].stdout.emit(
+        'data',
+        Buffer.from(`${JSON.stringify({ state: 'error', error: '代理地址无效。' })}\n`),
+      );
+      await setImmediate();
+      children[2].emit('exit', 1);
+      children[2].emit('close', 1);
+      expect(runtime.status().network).toMatchObject({ state: 'error', error: '代理地址无效。' });
+    } finally {
+      runtime.stop();
+      for (const child of children) {
+        child.stdout.destroy();
+        child.stderr.destroy();
+        child.stdin.destroy();
+      }
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('系统代理异步解析期间修改选项不会用旧快照拉起辅助进程', async () => {
+    const children: ChildProcessWithoutNullStreams[] = [];
+    const launch = vi.fn(() => {
+      const child = Object.assign(new EventEmitter(), {
+        stdout: new PassThrough(),
+        stderr: new PassThrough(),
+        stdin: new PassThrough(),
+        exitCode: null,
+        kill: vi.fn(function (this: EventEmitter) {
+          this.emit('exit', 0);
+          return true;
+        }),
+      }) as unknown as ChildProcessWithoutNullStreams;
+      children.push(child);
+      return child;
+    });
+    let releaseProxy!: (value: string) => void;
+    const resolveSystemProxy = vi.fn(
+      () =>
+        new Promise<string>((resolve) => {
+          releaseProxy = resolve;
+        }),
+    );
+    const runtime = new RemoteRuntime(launch as typeof spawn);
+    const dir = mkdtempSync(join(tmpdir(), 'weq-tailscale-race-'));
+    runtime.configure({ helper: process.execPath, stateDir: dir, resolveSystemProxy });
+    try {
+      await runtime.start();
+      children[0].stdout.emit(
+        'data',
+        Buffer.from(
+          `${JSON.stringify({
+            state: 'online',
+            addresses: ['https://192.168.1.8:7691'],
+            fingerprint: 'f'.repeat(64),
+          })}\n`,
+        ),
+      );
+      await setImmediate();
+      const enabling = runtime.setTailscaleEnabled(true);
+      await setImmediate();
+      await runtime.setTailscaleOptions({ proxyMode: 'off', preferredDerp: 7 });
+      releaseProxy('PROXY 127.0.0.1:7890');
+      await enabling;
+      expect(launch).toHaveBeenCalledTimes(2);
+      expect(launch.mock.calls[1]?.[1]).toEqual(
+        expect.arrayContaining(['--proxy-mode', 'off', '--prefer-derp', '7']),
+      );
+    } finally {
+      runtime.stop();
+      for (const child of children) {
+        child.stdout.destroy();
+        child.stderr.destroy();
+        child.stdin.destroy();
+      }
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('修改局域网端口持久化并仅重启局域网辅助进程，同时保留退出前的具体报错', async () => {
+    const children: ChildProcessWithoutNullStreams[] = [];
+    const launch = vi.fn(() => {
+      const child = Object.assign(new EventEmitter(), {
+        stdout: new PassThrough(),
+        stderr: new PassThrough(),
+        stdin: new PassThrough(),
+        exitCode: null,
+        kill: vi.fn(function (this: EventEmitter) {
+          this.emit('exit', 0);
+          return true;
+        }),
+      }) as unknown as ChildProcessWithoutNullStreams;
+      children.push(child);
+      return child;
+    });
+    const runtime = new RemoteRuntime(launch as typeof spawn);
+    const dir = mkdtempSync(join(tmpdir(), 'weq-lan-port-'));
+    runtime.configure({ helper: process.execPath, stateDir: dir });
+    const send = async (child: ChildProcessWithoutNullStreams, event: object) => {
+      child.stdout.emit('data', Buffer.from(`${JSON.stringify(event)}\n`));
+      await setImmediate();
+    };
+    try {
+      expect(runtime.status().lanPort).toBe(7691);
+      await runtime.setLanPort(8691);
+      expect(runtime.status().lanPort).toBe(8691);
+      expect(JSON.parse(readFileSync(join(dir, 'devices.json'), 'utf8'))).toMatchObject({
+        lanPort: 8691,
+      });
+      await runtime.start();
+      expect(launch.mock.calls[0]?.[1]).toEqual(expect.arrayContaining(['--lan-port', '8691']));
+      await send(children[0], {
+        state: 'online',
+        addresses: ['https://192.168.1.8:8691'],
+        fingerprint: 'f'.repeat(64),
+      });
+      await runtime.setTailscaleEnabled(true);
+      expect(launch).toHaveBeenCalledTimes(2);
+      const oldInvite = await runtime.invite({ mode: 'lan' });
+      expect(runtime.status().invitationExpiresAt).toBe(oldInvite.expiresAt);
+      await runtime.setLanPort(9691);
+      expect(runtime.status().invitationExpiresAt).toBeNull();
+      expect(launch).toHaveBeenCalledTimes(3);
+      expect(children[0].kill).toHaveBeenCalledOnce();
+      expect(children[1].kill).not.toHaveBeenCalled();
+      expect(launch.mock.calls[2]?.[1]).toEqual(expect.arrayContaining(['--lan-port', '9691']));
+      children[2].emit('exit', 1);
+      await send(children[2], {
+        state: 'error',
+        error: '端口 9691 无法监听，可能已被占用或没有权限。',
+      });
+      expect(runtime.status().enabled).toBe(false);
+      expect(runtime.status().lanPort).toBe(8691);
+      expect(JSON.parse(readFileSync(join(dir, 'devices.json'), 'utf8'))).toMatchObject({
+        lanPort: 8691,
+      });
+      expect(runtime.status().network).toMatchObject({
+        state: 'error',
+        error: '端口 9691 无法监听，可能已被占用或没有权限。',
+      });
     } finally {
       runtime.stop();
       for (const child of children) {

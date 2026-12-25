@@ -197,7 +197,7 @@ function ComicPreviewContent({
                   <dt>风格</dt>
                   <dd>
                     {comic.styleLabel}
-                    {comic.auto ? ' · 自动生成' : ''}
+                    {comic.auto ? '（自动生成）' : ''}
                   </dd>
                 </div>
                 <div>
@@ -211,7 +211,7 @@ function ComicPreviewContent({
                 <div>
                   <dt>来源</dt>
                   <dd>
-                    {comic.sourceEventIds.length} 个事件 · {comic.panels.length} 格
+                    {comic.sourceEventIds.length} 个事件，{comic.panels.length} 格
                   </dd>
                 </div>
                 {comic.to > comic.from ? (
@@ -232,13 +232,12 @@ function ComicPreviewContent({
                       // biome-ignore lint/suspicious/noArrayIndexKey: 保存的分镜按固定格序展示，不可排序，允许重复画面。
                       <li key={`${comic.id}-${index}`}>
                         <strong className="weq-comic-panel-title">
-                          <Clapperboard size={13} aria-hidden />第 {index + 1} 格 ·{' '}
-                          {panel.eventCode}
-                          {panel.caption ? ` · ${panel.caption}` : ''}
+                          <Clapperboard size={13} aria-hidden />第 {index + 1} 格 {panel.eventCode}
+                          {panel.caption ? `：${panel.caption}` : ''}
                         </strong>
                         <span className="weq-comic-panel-text">
                           <Frame size={12} aria-hidden />
-                          {panel.scene} · {panel.action}
+                          {panel.scene}，{panel.action}
                         </span>
                         {panel.dialogue ? (
                           <em className="weq-comic-panel-dialogue">

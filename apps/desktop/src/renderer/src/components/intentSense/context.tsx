@@ -17,6 +17,7 @@ import { modelSelectionKey } from '@weq/agentlab/model-selection';
 import { useSurfaceRemovalFade } from '../../hooks/useSurfaceRemovalFade';
 import { useAutomaticAiRestricted } from '../../lib/dataSaver';
 import { RefreshCw, X } from 'lucide-react';
+import { resolveIntentFeatureEnabled } from '@weq/service/intent-context';
 import type { IntentAnalysisProgress } from '@weq/service';
 import {
   type IntentAnalysis,
@@ -88,18 +89,23 @@ export function IntentSenseProvider({
   const profilePaused = restricted && statusData?.profileEngine === 'api';
   const suggestAfterSelf = useRef(false);
   suggestAfterSelf.current = statusData?.suggestAfterSelf === true;
-  const overridden = statusData?.conversationOverrides?.[`${kind}:${conv}`];
   const engineOk =
     statusData?.engine === 'local' ? !!statusData.localReady : !!statusData?.apiConfigured;
-  const effective = !!statusData?.enabled && overridden !== false && engineOk;
+  const effective =
+    resolveIntentFeatureEnabled(
+      statusData?.enabled,
+      statusData?.conversationOverrides,
+      `${kind}:${conv}`,
+    ) && engineOk;
+  const profileEffective =
+    kind === 'c2c' &&
+    resolveIntentFeatureEnabled(
+      statusData?.profileEnabled,
+      statusData?.profileOverrides,
+      `c2c:${conv}`,
+    );
   useEffect(() => {
-    if (
-      profilePaused ||
-      kind !== 'c2c' ||
-      !statusData?.profileEnabled ||
-      statusData.profileMode === 'manual'
-    )
-      return;
+    if (profilePaused || !profileEffective || statusData?.profileMode === 'manual') return;
     const timer = setTimeout(() => {
       void utils.account.intentSense.getProfile.invalidate({ peerUid: conv });
     }, 1000);
@@ -109,7 +115,7 @@ export function IntentSenseProvider({
     conv,
     analysisMessageId,
     roamingMessageKey,
-    statusData?.profileEnabled,
+    profileEffective,
     statusData?.profileMode,
     profilePaused,
     utils,
@@ -449,10 +455,10 @@ export function IntentSenseProvider({
   const value = useMemo<IntentSenseContextValue>(
     () => ({
       active: effective,
-      automatic: !analysisPaused && statusData?.analysisMode !== 'manual',
-      persistentDisplay: statusData?.persistentDisplay !== false,
+      automatic: !analysisPaused && statusData?.analysisMode === 'auto',
+      persistentDisplay: statusData?.persistentDisplay === true,
       hoverDisplay: statusData?.hoverDisplay !== false,
-      loadingAnimation: statusData?.loadingAnimation !== false,
+      loadingAnimation: statusData?.loadingAnimation === true,
       cacheState,
       version,
       getAnalysis,
@@ -534,7 +540,7 @@ export function IntentSenseProvider({
               )
             ) : visibleBatch.stopped ? (
               visibleBatch.total ? (
-                <NumericText>{`已停止 · ${visibleBatch.completed ?? 0}/${visibleBatch.total}`}</NumericText>
+                <NumericText>{`已停止（${visibleBatch.completed ?? 0}/${visibleBatch.total}）`}</NumericText>
               ) : (
                 '已停止分析'
               )

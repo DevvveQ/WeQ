@@ -25,6 +25,7 @@ export const GROUP_VIDEO_UPLOAD_MAX_BYTES = 200_000;
 
 /** 一帧 I420 的三个平面（Y 全尺寸、U/V 各四分之一）。 */
 export interface CallVideoFrame {
+  captureId: string;
   y: Uint8Array;
   u: Uint8Array;
   v: Uint8Array;
@@ -50,6 +51,8 @@ export interface CallVideoBridge {
   pushEncodedFrame(frame: {
     data: Uint8Array<ArrayBuffer>;
     keyframe: boolean;
+    width: number;
+    height: number;
     captureId: string;
   }): Promise<boolean>;
   pushGroupFrame(frame: GroupVideoFrame): Promise<void>;

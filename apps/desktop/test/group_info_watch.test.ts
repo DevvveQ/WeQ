@@ -24,7 +24,7 @@ it('监听实际群资料库路径，并在换号和卸载后停止通知', () =
     files: [],
   };
   task?.onDbFileChangeHook(change);
-  expect(emit).toHaveBeenCalledWith(change);
+  expect(emit).toHaveBeenCalledWith({ at: 123 });
   active = false;
   task?.onDbFileChangeHook(change);
   expect(emit).toHaveBeenCalledTimes(1);

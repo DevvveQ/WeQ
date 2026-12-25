@@ -1,3 +1,58 @@
+/* ── 统一头像与挂件几何契约 ───────────────────────────────────────────────
+ * 聊天流（SenderAvatar / AvatarPendantImage）、资料卡 / 群名片（.weq-profile-avatar）
+ * 与个性主页（AvatarOrb）共用同一份比例 token，杜绝挂件加载后位移与比例失真。
+ * ────────────────────────────────────────────────────────────────────── */
+
+:root {
+  /* 资料卡标签列与头像槽共用宽度和间距，确保昵称等行与正文值严格左对齐。 */
+  --weq-profile-label-width: 64px;
+  --weq-profile-row-gap: 18px;
+  /* 正方形预览图（newPreview1/2）与 QQ 装扮页 aioDressPage scale(.6) 同源：头像占画布 60%。 */
+  --weq-pendant-avatar-ratio: 0.6;
+  --weq-pendant-preview-scale: calc(1 / var(--weq-pendant-avatar-ratio));
+  /* 聊天流 AIO 动效挂件（50×59 画布，头像槽 Rect(5, 14, 45, 54)）。 */
+  --weq-pendant-aio-top: -35%;
+  --weq-pendant-aio-left: -12.5%;
+  --weq-pendant-aio-width: 125%;
+  --weq-pendant-aio-height: 147.5%;
+  /* 资料卡固定头像槽（64px）：无挂件铺满为圆角正方形，有挂件就绪后切圆并保持接近大小（57.6px / 54px），0px 布局位移。 */
+  --weq-profile-avatar-stage: var(--weq-profile-label-width);
+  --weq-profile-avatar-plain-size: var(--weq-profile-avatar-stage);
+  --weq-profile-avatar-plain-radius: 14px;
+  --weq-profile-pendant-size: 96px;
+  --weq-profile-avatar-size: calc(
+    var(--weq-profile-pendant-size) *
+    var(--weq-pendant-avatar-ratio)
+  );
+  --weq-profile-avatar-inset: calc(
+    (var(--weq-profile-avatar-stage) - var(--weq-profile-avatar-size)) /
+    2
+  );
+}
+
+@media (max-width: 720px) {
+  :root {
+    --weq-profile-row-gap: 16px;
+    --weq-profile-pendant-size: 90px;
+  }
+}
+
+/* 个性主页头像球与挂件同源比例：无挂件与有挂件保持同一头像占比，避免挂件到达后跳变。 */
+.weq-orb {
+  --weq-widget-scale: 1;
+}
+
+.weq-orb > .weq-orb-img,
+.weq-orb.has-widget > .weq-orb-img {
+  width: calc(100% * var(--weq-pendant-avatar-ratio));
+  height: calc(100% * var(--weq-pendant-avatar-ratio));
+}
+
+.weq-orb > .weq-orb-widget {
+  width: calc(var(--weq-orb-size) * var(--weq-widget-scale));
+  height: calc(var(--weq-orb-size) * var(--weq-widget-scale));
+}
+
 .weq-profile-avatar-button {
   display: inline-flex;
   flex: none;

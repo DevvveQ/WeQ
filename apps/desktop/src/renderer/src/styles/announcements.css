@@ -64,6 +64,7 @@
 .weq-announcements-panel.weq-modal {
   display: flex;
   flex-direction: column;
+  height: min(680px, calc(100dvh - 32px));
   min-height: 0;
   max-height: min(680px, calc(100dvh - 32px));
   margin: 0;
@@ -151,10 +152,13 @@
 }
 
 .weq-announcements-list button > svg,
-.weq-announcement-meta,
-.weq-announcement-status,
-.weq-announcement-empty {
+.weq-announcement-status {
   color: var(--weq-fg-secondary);
+}
+
+.weq-announcement-meta,
+.weq-announcement-empty {
+  color: var(--weq-fg-time);
 }
 
 .weq-announcement-meta {
@@ -229,6 +233,10 @@
   height: 44px;
 }
 
+:where(html[data-weq-layout='single']) .weq-announcements-head .weq-set-btn {
+  min-height: 44px;
+}
+
 @media (max-width: 520px) {
   .weq-announcement-entry.is-startup .weq-announcement-entry-label {
     display: none;
@@ -244,7 +252,7 @@
   justify-content: center;
   gap: 4px;
   padding: 24px 16px;
-  color: var(--weq-fg-secondary);
+  color: var(--weq-fg-time);
   font-size: 13px;
 }
 
@@ -264,13 +272,4 @@
   flex-direction: column;
 }
 
-/* 公告正文随选中项替换，换一条就是一次新的内容入场。 */
-.weq-announcement-article {
-  animation: weq-list-item-in var(--weq-motion-enter) var(--weq-motion-ease);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .weq-announcement-article {
-    animation: none;
-  }
-}
+/* 公告正文直接替换，避免加载完成后先隐再现。 */

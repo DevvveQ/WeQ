@@ -79,6 +79,9 @@ function invalidateSettingsChange(utils: SettingsUtils, change?: SettingsChange)
     void utils.bootstrap.getLocalEngine.invalidate();
     void utils.settings.invalidate();
     void utils.account.intentSense.getStatus.invalidate();
+    void utils.account.groupEvents.getStatus.invalidate();
+    void utils.account.groupEvents.getGroupSettings.invalidate();
+    void utils.account.groupEvents.getGroupState.invalidate();
     void utils.account.antiRecall.getStatus.invalidate();
     void utils.account.antiRecall.getTriggerNotice.invalidate();
     void utils.account.getAssistantConfig.invalidate();
@@ -103,6 +106,7 @@ function invalidateSettingsChange(utils: SettingsUtils, change?: SettingsChange)
       ].includes(field),
     ) ||
     groups.includes('intent') ||
+    groups.includes('groupEvents') ||
     groups.includes('antiRecall')
   ) {
     void utils.bootstrap.getOverviewStatus.invalidate();
@@ -115,6 +119,12 @@ function invalidateSettingsChange(utils: SettingsUtils, change?: SettingsChange)
   if (models || fields.includes('modelResources') || groups.includes('intent')) {
     void utils.settings.intent.getStatus.invalidate();
     void utils.account.intentSense.getStatus.invalidate();
+  }
+  if (models || groups.includes('groupEvents')) {
+    void utils.settings.groupEvents.getStatus.invalidate();
+    void utils.account.groupEvents.getStatus.invalidate();
+    void utils.account.groupEvents.getGroupSettings.invalidate();
+    void utils.account.groupEvents.getGroupState.invalidate();
   }
   if (notifications || groups.includes('antiRecall')) {
     void utils.settings.antiRecall.getStatus.invalidate();

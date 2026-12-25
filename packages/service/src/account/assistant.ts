@@ -57,7 +57,9 @@ import {
   deriveEndpointBudgets,
   estimateContextTokens,
   applyThinkingParameters,
+  isThinkingStrategy,
   THINKING_PARAMETER_KEYS,
+  THINKING_PREFER_OFF,
   resolveThinkingLevel,
   type AgentLabEndpoint,
   type AgentLabModelSelection,
@@ -134,7 +136,7 @@ export interface AssistantTools {
   sampleHitokoto?: (n: number) => Array<{ text: string; from: string }>;
 }
 
-/** 思考等级（reasoning effort）。映射为 OpenAI 兼容请求的 `reasoning_effort` 参数（`off` = 不带）。 */
+/** 思考等级（reasoning effort）。映射为 OpenAI 兼容请求的思考参数（空串 = 跟随模型默认，`off` = 显式关闭）。 */
 export type AssistantReasoningEffort = string;
 
 export interface AssistantConfig {
@@ -143,7 +145,7 @@ export interface AssistantConfig {
   permissionMode?: 'sandbox' | 'unrestricted';
   model?: AgentLabModelSelection;
   customPrompt?: string;
-  /** 思考等级（见 {@link AssistantReasoningEffort}）：非 `off` 时以 `reasoning_effort` 传给模型。 */
+  /** 思考等级（见 {@link AssistantReasoningEffort}）：空串跟随模型，策略值或真实档位按模型配置映射。 */
   reasoningEffort?: AssistantReasoningEffort;
   localLightweight?: boolean;
   /** 外部 MCP 服务器配置（Claude Desktop JSON 或每行 `名字=url`）。 */
@@ -157,7 +159,7 @@ export const DEFAULT_ASSISTANT_CONFIG: AssistantConfig = {
   permissionMode: 'sandbox',
   customPrompt: '',
   mcpServers: '',
-  reasoningEffort: 'off',
+  reasoningEffort: '',
   localLightweight: false,
 };
 
@@ -189,7 +191,10 @@ export function mergeAssistantConfig(
         ? (current.model ?? { useDefault: true })
         : (normalizeModelSelection(patch.model) ?? undefined),
     customPrompt: patch.customPrompt ?? current.customPrompt,
-    reasoningEffort: patch.reasoningEffort ?? current.reasoningEffort,
+    reasoningEffort:
+      patch.reasoningEffort !== undefined
+        ? patch.reasoningEffort.trim()
+        : (current.reasoningEffort ?? '').trim(),
     localLightweight: (patch.localLightweight ?? current.localLightweight) === true,
     mcpServers: patch.mcpServers ?? current.mcpServers,
   };
@@ -439,9 +444,9 @@ const RUN_SNAPSHOT_DEBOUNCE_MS = 500;
 // 本轮内的工具过程永远保留（避免破坏 tool_calls/tool 配对）。
 
 /**
- * 证据追问检测：用户是不是在质疑/追问上一条结论的依据（「真的假的 / 有证据吗 / 原话呢 / 为什么这么说」）。
- * 命中且**上一轮助手确实用过工具**时，systemPrompt 会注入一条硬规则：本轮必须重新调工具查证再答，
- * 禁止复述或为旧结论辩护（见 {@link AssistantService.systemPrompt} 的【本轮特别要求】）。
+ * 证据追问检测：用户是不是在追问/核实上一条结论的依据（「真的假的 / 有证据吗 / 原话呢 / 为什么这么说」）。
+ * 命中且**上一轮助手确实用过工具**时，systemPrompt 会注入核证提示：若上轮未展示直接原话或覆盖不全，
+ * 先补查工具再作答；已有充分原话则标明出处并核对遗漏（见 {@link AssistantService.buildRoundMessages}）。
  * 正则借鉴 WeFlow `EVIDENCE_FOLLOW_UP_PATTERN`。
  */
 const EVIDENCE_FOLLOW_UP_PATTERN =
@@ -1546,7 +1551,7 @@ export class AssistantService {
       ...this.resolveTaskEndpoint(),
       kind: 'chat',
       feature: 'assistant-title',
-      reasoningEffort: 'lowest',
+      reasoningEffort: THINKING_PREFER_OFF,
       onUsage: (u) =>
         this.usage.record({ ...u, ts: u.startedAt ?? Date.now(), scope: 'assistant' }),
     };
@@ -2123,9 +2128,8 @@ export class AssistantService {
     if (state.evidenceFollowUp)
       blocks.push(
         '【本轮特别要求：这是对上一条结论的证据追问】\n' +
-          '用户在质疑你上一条回答的依据。**本轮必须先重新调用本轮可用的消息、检索或时间线工具查证，再作答**，禁止直接复述或辩护。' +
-          '从上一条结论提取具体人名/事件/日期/关键词去检索，别拿追问原话当搜索词，已展示的原话不算本轮新证据。' +
-          '能坐实就补上真实原话（谁、何时说的）；查不到支持内容就如实说明未查到并撤回或降级上一结论。',
+          '用户在追问上一条结论的依据。若上一轮未展示直接原话或证据覆盖不全，先提取关键人名/事件/日期/关键词调用可用工具补查（别拿追问原话当搜索词）；' +
+          '若已有充分真实原话，可直接标明出处并核对是否存在遗漏。能坐实就给出真实原话（谁、何时说的），查不到支持内容就如实说明并撤回或降级上一结论。',
       );
     const systemParts = [
       capabilityGuidance,
@@ -2664,7 +2668,7 @@ export class AssistantService {
    * 结束后返回累积的 { content, reasoning, toolCalls }。runLoop 用它替代 callApi。
    *
    * - 取消：把 `signal` 透传给 fetch —— 用户点停止时在途请求立即中断（抛 AbortError）。
-   * - reasoning：`reasoningEffort` 非 off 时带 `reasoning_effort`；若 provider 不认（400），
+   * - reasoning：按 `endpoint.thinking` 与当前策略/档位写入思考参数；若 provider 不认（400），
    *   去掉该参数重试一次，并回填 `this.reasoningUnsupported` 让本进程后续不再带（防基础聊天回归）。
    * - tool_calls：流式下每片是 `delta.tool_calls[]`，需按 `index` 分槽把 name/arguments 碎片拼全。
    */
@@ -2690,15 +2694,16 @@ export class AssistantService {
     emit: (step: AssistantStep) => void,
     signal: AbortSignal,
   ): Promise<{ content: string; reasoning: string; toolCalls: ApiMessage['tool_calls'] }> {
-    const requested = this.config.reasoningEffort;
+    const requested = (this.config.reasoningEffort ?? '').trim();
     const levels = endpoint.thinking?.levels ?? [];
     let effort: string | null;
     if (!endpoint.thinking || levels.length === 0) {
-      // 未配置思考格式的模型按旧语义处理：非 off 值直接作为 reasoning_effort。
-      effort = requested && requested !== 'off' ? requested : null;
+      // 未配置思考格式的模型按旧语义处理：仅非策略、非 off 值直接作为 reasoning_effort。
+      effort =
+        requested && requested !== 'off' && !isThinkingStrategy(requested) ? requested : null;
     } else {
       effort = resolveThinkingLevel(endpoint.thinking, requested);
-      if (requested && requested !== 'off' && effort === null) {
+      if (requested && requested !== 'off' && !isThinkingStrategy(requested) && effort === null) {
         if (this.taskEndpoint.getStore()?.inheritedEffort) effort = null;
         else throw new Error(`当前模型未声明思考档位 ${requested}，请重新选择思考强度`);
       }

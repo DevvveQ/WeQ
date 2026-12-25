@@ -159,7 +159,7 @@ export const mailRouter = router({
             input.ids === null
               ? '当前邮件筛选范围'
               : input.expandThreads
-                ? `选定 ${input.ids.length} 项 · 展开邮件会话`
+                ? `选定 ${input.ids.length} 项，展开邮件会话`
                 : undefined,
         },
         savePolicy: input.savePolicy,

@@ -3,6 +3,15 @@
   padding-left: 84px;
 }
 
+/* 隐藏主页且左上角无 macOS 红绿灯时，让标题栏头像与左侧导航栏图标中轴对齐。 */
+html:not([data-weq-layout='single']) .app-shell-root:not(
+    .is-mac:has(> .app-title-bar.has-native-controls)
+  )
+  > .app-title-bar:not(:has(> .app-title-bar-logo-wrap)):not([data-weq-window-chrome])
+  > .app-title-bar-user {
+  padding-left: calc((var(--im-rail-width) - 30px) / 2 - 1px);
+}
+
 :where(html[data-weq-layout='single']) .app-shell-root.is-desktop-shell.weq-web-shell {
   --weq-mobile-window-chrome-height: 40px;
 }

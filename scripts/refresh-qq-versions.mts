@@ -231,8 +231,8 @@ async function main() {
       .map((v) => v.version)
       .filter((v, i, all) => all.indexOf(v) === i)
       .join(' / ');
-    const meta = [s.attempt.server, s.attempt.lastModified].filter(Boolean).join(' · ');
-    return `  ${s.attempt.server === 'TAPISIX/2.2.2' ? '✓' : '·'} ${s.url}\n      ${versions}${meta ? `  (${meta})` : ''}`;
+    const meta = [s.attempt.server, s.attempt.lastModified].filter(Boolean).join(', ');
+    return `  ${s.attempt.server === 'TAPISIX/2.2.2' ? '✓' : '-'} ${s.url}\n      ${versions}${meta ? `  (${meta})` : ''}`;
   });
 
   console.log(`QQ 版本清单（合并 ${sources.length} 个源）\n${sourceLines.join('\n')}\n`);

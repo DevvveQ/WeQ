@@ -100,8 +100,8 @@ function Summary({ value }: { value: WeqBackupSummary }) {
         ) : (
           value.parts.map((part) => (
             <span key={part.part}>
-              {LABELS[part.part]} ·{' '}
-              <span className="weq-number weq-number-inherit">{part.files}</span> 个文件 ·{' '}
+              {LABELS[part.part]}：
+              <span className="weq-number weq-number-inherit">{part.files}</span> 个文件，
               <span className="weq-number weq-number-inherit">
                 {(part.bytes / 1024).toFixed(1)}
               </span>{' '}
@@ -133,6 +133,8 @@ export function BackupSection({ api = backupApi }: { api?: BackupApi }) {
   const [scopeMap, setScopeMap] = useState<Record<string, string>>({});
   const [activateServices, setActivateServices] = useState(false);
   const [inventory, setInventory] = useState<Inventory | null>(null);
+  const hasInventoryRef = useRef(false);
+  hasInventoryRef.current = Boolean(inventory);
   const [preview, setPreview] = useState<(Preview & { name: string }) | null>(null);
   const [exportMessage, setExportMessage] = useState<string | null>(null);
   const [downloadUrl, setDownloadUrl] = useState<string | null>(null);
@@ -148,7 +150,9 @@ export function BackupSection({ api = backupApi }: { api?: BackupApi }) {
   const recallConfirmations = removeRecall
     ? recallOffers.flatMap(({ confirmation }) => (confirmation ? [confirmation] : []))
     : [];
-  const [busy, setBusy] = useState<string | null>('正在读取');
+  const [busy, setBusy] = useState<string | null>(null);
+  const [initialLoading, setInitialLoading] = useState(true);
+  const [showInitialLoading, setShowInitialLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const acting = useRef(false);
   const sourceId = useRef<string | null>(null);
@@ -185,15 +189,27 @@ export function BackupSection({ api = backupApi }: { api?: BackupApi }) {
   useEffect(() => {
     if (!active) return;
     let current = true;
+    const isInitial = !hasInventoryRef.current;
+    if (isInitial) setInitialLoading(true);
+    const timer = isInitial
+      ? setTimeout(() => {
+          if (current && alive.current) setShowInitialLoading(true);
+        }, 250)
+      : null;
     void refresh()
       .catch((e: unknown) => {
         if (current && alive.current) setError(String(e));
       })
       .finally(() => {
-        if (current && alive.current) setBusy((value) => (value === '正在读取' ? null : value));
+        if (timer) clearTimeout(timer);
+        if (current && alive.current) {
+          setInitialLoading(false);
+          setShowInitialLoading(false);
+        }
       });
     return () => {
       current = false;
+      if (timer) clearTimeout(timer);
       readSequence.current++;
     };
   }, [active, refresh]);
@@ -455,8 +471,9 @@ export function BackupSection({ api = backupApi }: { api?: BackupApi }) {
   }
   const importBlocked =
     beforeLogin || Boolean(busy || !inventory || pending || result?.clientPending);
+  const statusText = busy ?? (showInitialLoading ? '正在读取' : null);
   return (
-    <div className="weq-set weq-backup" aria-busy={Boolean(busy)}>
+    <div className="weq-set weq-backup" aria-busy={Boolean(busy || initialLoading)}>
       <SectionHeader
         page="backup"
         title="配置备份与恢复"
@@ -480,9 +497,9 @@ export function BackupSection({ api = backupApi }: { api?: BackupApi }) {
           {error}
         </p>
       ) : null}
-      {busy ? (
+      {statusText ? (
         <p role="status" className="weq-set-note">
-          {busy}
+          {statusText}
         </p>
       ) : null}
       {result && (result.status === 'failed' || result.clientPending) ? (
@@ -718,9 +735,9 @@ export function BackupSection({ api = backupApi }: { api?: BackupApi }) {
                             <option value="">沿用备份中的来源</option>
                             {targets.map((account, targetIndex) => (
                               <option key={account.configId} value={account.configId}>
-                                {privacy ? `来源 ${targetIndex + 1}` : account.displayName}
-                                {account.static ? ' · 静态备份' : ' · QQ 账号'}
-                                {account.dataDir && !privacy ? ` · ${account.dataDir}` : ''}
+                                {privacy ? `来源 ${targetIndex + 1}` : account.displayName}（
+                                {account.static ? '静态备份' : 'QQ 账号'}
+                                {account.dataDir && !privacy ? `，${account.dataDir}` : ''}）
                               </option>
                             ))}
                           </FormSelect>

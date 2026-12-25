@@ -74,7 +74,15 @@ export function ReactionLikersPanel({
   onClose: () => void;
 }) {
   const panelRef = useRef<HTMLDivElement | null>(null);
-  useSurfaceRemovalFade(panelRef);
+  // 切换表情时新面板同步挂载，不保留旧面板退场残影，避免两块浮层重叠跳闪。
+  useSurfaceRemovalFade(panelRef, {
+    canShow: () => !document.querySelector('.reaction-likers:not(.weq-surface-exiting)'),
+  });
+  useLayoutEffect(() => {
+    for (const ghost of document.querySelectorAll('.reaction-likers.weq-surface-exiting')) {
+      ghost.remove();
+    }
+  }, []);
   const { layer, scope } = useOverlayLayerScope(true, { elementRef: panelRef });
   useSurfaceOutside(panelRef, onClose, true, {
     anchor: anchorElement,
@@ -147,7 +155,7 @@ export function ReactionLikersPanel({
     );
     el.style.left = `${left}px`;
     el.style.top = `${top}px`;
-  }, [anchor.x, anchor.y, users.length, query.isLoading]);
+  }, [anchor.x, anchor.y, users.length, query.isLoading, query.isError]);
 
   /** 滚到底续传下一页（cookie 分页）。 */
   function onScroll(event: React.UIEvent<HTMLDivElement>) {

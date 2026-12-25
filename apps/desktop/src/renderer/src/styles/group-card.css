@@ -24,7 +24,7 @@
 .weq-group-card .weq-profile-hero {
   flex-direction: row;
   align-items: flex-start;
-  gap: 16px;
+  gap: var(--weq-profile-row-gap);
   text-align: start;
 }
 
@@ -75,7 +75,7 @@
 }
 
 .weq-group-card .weq-profile-avatar {
-  flex: 0 0 64px;
+  flex: 0 0 var(--weq-profile-avatar-stage);
 }
 
 .weq-group-identity {
@@ -97,11 +97,6 @@
   margin: 0;
   color: var(--weq-fg-secondary);
   font-size: 12px;
-}
-
-.weq-group-abnormal::before {
-  content: '·';
-  margin-inline-end: 6px;
 }
 
 /* ---------- 名片内容：简介 / 标签 / 事实行 / 成员预览 ---------- */

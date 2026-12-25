@@ -37,7 +37,8 @@
   gap: 10px;
 }
 .group-member-dialog .group-member-body {
-  min-height: 0;
+  min-height: 84px;
+  align-content: center;
   padding: 12px 16px;
   overflow-y: auto;
 }
@@ -72,5 +73,5 @@ html[data-theme='dark'] .weq-qq-member-edit-title {
 html[data-theme='dark'] .weq-member-inline-field input,
 html[data-theme='dark'] .weq-member-inline-field .weq-select-trigger {
   background: var(--weq-bg-surface);
-  border-color: var(--weq-border-strong);
+  border-color: var(--weq-border-subtle);
 }

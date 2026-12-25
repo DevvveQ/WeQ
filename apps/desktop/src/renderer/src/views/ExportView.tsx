@@ -59,6 +59,7 @@ import { fixProfileAvatarUrl } from '../lib/avatarResolver';
 import { classifyChatType, datalineName, toChatTypeNumber } from '@weq/codec';
 import type { ExportPresets } from '@weq/service';
 import { SegmentedControl } from '../components/SegmentedControl';
+import { ExportViewer } from './ExportViewer';
 import { CheckPill } from '../components/settings/controls';
 import { ChipsSkeleton, PickerListSkeleton, ScheduleListSkeleton } from './export/ExportSkeleton';
 import { ConversationPicker } from './export/ConversationPicker';
@@ -144,13 +145,19 @@ const LazyExportLightbox = lazyPanel<
   ComponentProps<typeof import('./export/ExportLightbox').ExportLightbox>
 >(
   () => import('./export/ExportLightbox').then((m) => ({ default: m.ExportLightbox })),
-  surfaceLoading('导出选项', { width: 620 }),
+  surfaceLoading('导出选项', {
+    width: 'min(920px, calc(100vw - 48px))',
+    height: 'min(680px, 88vh)',
+  }),
 );
 const LazyAlbumExportLightbox = lazyPanel<
   ComponentProps<typeof import('./export/AlbumExportLightbox').AlbumExportLightbox>
 >(
   () => import('./export/AlbumExportLightbox').then((m) => ({ default: m.AlbumExportLightbox })),
-  surfaceLoading('导出群相册', { width: 680 }),
+  surfaceLoading('导出群相册', {
+    width: 'min(620px, calc(100vw - 48px))',
+    height: 'min(540px, 88vh)',
+  }),
 );
 const LazyGroupFileExportLightbox = lazyPanel<
   ComponentProps<typeof import('./export/GroupFileExportLightbox').GroupFileExportLightbox>
@@ -159,13 +166,16 @@ const LazyGroupFileExportLightbox = lazyPanel<
     import('./export/GroupFileExportLightbox').then((m) => ({
       default: m.GroupFileExportLightbox,
     })),
-  surfaceLoading('导出群文件', { width: 680 }),
+  surfaceLoading('导出群文件', {
+    width: 'min(620px, calc(100vw - 48px))',
+    height: 'min(540px, 88vh)',
+  }),
 );
 const LazyFailureLightbox = lazyPanel<
   ComponentProps<typeof import('./export/FailureLightbox').FailureLightbox>
 >(
   () => import('./export/FailureLightbox').then((m) => ({ default: m.FailureLightbox })),
-  surfaceLoading('失败详情', { width: 560 }),
+  surfaceLoading('失败详情', { width: 560, minHeight: 'min(360px, 88vh)' }),
 );
 
 interface ModeDef {
@@ -195,19 +205,19 @@ const MODES: ModeDef[] = (
       id: 'guild',
       label: '频道私聊数据',
       short: '频道私聊',
-      desc: '本地频道私聊 · 完整消息格式（不支持漫游拉取）',
+      desc: '本地频道私聊，完整消息格式（不支持漫游拉取）',
     },
     {
       id: 'generated',
       label: '克隆与助手对话',
       short: '克隆与助手',
-      desc: '本地生成记录 · 按会话导出',
+      desc: '按会话导出本地生成记录',
     },
     {
       id: 'qzone',
       label: 'QQ 空间导出',
       short: 'QQ 空间',
-      desc: '说说 / 相册 · JSON / TXT / HTML',
+      desc: '说说与相册（JSON / TXT / HTML）',
     },
     {
       id: 'contacts',
@@ -263,6 +273,7 @@ interface ConvWire {
   targetUid: string;
   targetUin: string;
   targetDisplayName: string;
+  targetRemark?: string;
   messageCount?: number;
 }
 
@@ -277,6 +288,7 @@ interface SelfProfileWire {
 interface GroupWire {
   groupCode: string;
   groupName: string;
+  remark?: string;
   memberCount: number;
 }
 
@@ -355,7 +367,7 @@ function collectionPreview(it: CollectionItemWire): CollectionPreviewItem {
     }
     case 'audio': {
       const dur = fmtSeconds((it.audio?.duration ?? 0) / 1000);
-      title = dur ? `语音 · ${dur}` : '语音';
+      title = dur ? `语音（${dur}）` : '语音';
       sub = it.audio?.stt ?? '';
       break;
     }
@@ -395,7 +407,7 @@ function collectionPreview(it: CollectionItemWire): CollectionPreviewItem {
           ? it.richMedia?.title || it.richMedia?.subTitle
           : title,
     sub,
-    source: [it.authorName, it.groupName].filter(Boolean).join(' · '),
+    source: [it.authorName, it.groupName].filter(Boolean).join(' / '),
     collectTime: it.collectTime,
   };
 }
@@ -443,8 +455,12 @@ function ExportToolBody({
   surface = 'export',
   initialSelection,
   initialMode,
+  activeTab,
+  initialTab = 'export',
+  onTabChange,
   initialBaselineDirectory,
   onClose,
+  onIncrementFromViewer,
   fixedScope = false,
   lockMode = false,
   contentListRevision,
@@ -470,8 +486,15 @@ function ExportToolBody({
   initialSelection?: ContentSelection;
   databaseTarget?: DatabaseExportTarget;
   initialMode?: ExportMode;
+  activeTab?: 'export' | 'viewer';
+  initialTab?: 'export' | 'viewer';
+  onTabChange?: (tab: 'export' | 'viewer') => void;
   initialBaselineDirectory?: string;
   onClose?: () => void;
+  onIncrementFromViewer?: (source: {
+    conversation?: { kind: 'c2c' | 'group'; conv: string };
+    baselineDirectory?: string;
+  }) => void;
   fixedScope?: boolean;
   /** 由入口（如维护工具）锁死导出类型：不渲染「内容种类」切换器，模式不可更改。 */
   lockMode?: boolean;
@@ -486,6 +509,14 @@ function ExportToolBody({
   const accountUin = useViewState((state) => state.openedUin);
   const active = useTabActive();
   const modeLocked = lockMode || Boolean(databaseTarget);
+  const [localExportTab, setLocalExportTab] = useState<'export' | 'viewer'>(
+    initialTab === 'viewer' && !modeLocked ? 'viewer' : 'export',
+  );
+  const exportTab = !modeLocked ? (activeTab ?? localExportTab) : 'export';
+  const selectExportTab = (next: 'export' | 'viewer') => {
+    setLocalExportTab(next);
+    onTabChange?.(next);
+  };
   const dialog = useAppDialog();
   const report = useExportReportDialog();
   const pushToast = useToast((s) => s.push);
@@ -898,6 +929,20 @@ function ExportToolBody({
     return () => sub.unsubscribe();
   }, [utils, pushToast]);
 
+  const groupItems = useMemo<PickItem[]>(() => {
+    return ((groups.data ?? []) as GroupWire[]).map((g) => ({
+      id: g.groupCode,
+      name: g.remark?.trim() || g.groupName || g.groupCode,
+      avatarUrl: groupAvatarUrl(g.groupCode),
+      kind: 'group',
+      meta: `${fmtCount(g.memberCount || 0)} 人`,
+    }));
+  }, [groups.data]);
+  const groupDisplayNameByCode = useMemo(
+    () => new Map(groupItems.map((g) => [g.id, g.name])),
+    [groupItems],
+  );
+
   const convItems = useMemo<PickItem[]>(() => {
     const counts = conversationCounts.data;
     return ((conversations.data ?? []) as ConvWire[]).map((c) => {
@@ -906,7 +951,11 @@ function ExportToolBody({
       const count = rawCount !== undefined ? Number(rawCount) : undefined;
       const dataline = isDataline(c.chatType);
       const name =
-        c.targetDisplayName || (dataline ? datalineName(c.targetUid) : null) || c.targetUid;
+        (kind === 'group'
+          ? groupDisplayNameByCode.get(c.targetUid) || c.targetRemark || c.targetDisplayName
+          : c.targetRemark || c.targetDisplayName) ||
+        (dataline ? datalineName(c.targetUid) : null) ||
+        c.targetUid;
       const kindLabel = kind === 'group' ? '群聊' : '私聊';
       return {
         id: c.targetUid,
@@ -918,10 +967,10 @@ function ExportToolBody({
         kind,
         uin: c.targetUin,
         total: count ?? 0,
-        meta: count !== undefined ? `${fmtCount(count)} 条 · ${kindLabel}` : kindLabel,
+        meta: count !== undefined ? `${kindLabel}（${fmtCount(count)} 条）` : kindLabel,
       };
     });
-  }, [conversations.data, conversationCounts.data]);
+  }, [conversations.data, conversationCounts.data, groupDisplayNameByCode]);
 
   // 频道私聊选择列表：id = nodeId，总数取会话本地消息计数。
   const guildItems = useMemo<PickItem[]>(() => {
@@ -932,7 +981,7 @@ function ExportToolBody({
         name: c.peerNick || c.peerTinyId,
         avatarUrl: c.peerAvatarUrl,
         total: count,
-        meta: `${fmtCount(count)} 条 · 频道私聊`,
+        meta: `频道私聊（${fmtCount(count)} 条）`,
       };
     });
   }, [guildSessions.data]);
@@ -960,7 +1009,7 @@ function ExportToolBody({
               kind: 'c2c',
               uin: self.uin,
               total: 0,
-              meta: '自己的空间 · 说说',
+              meta: '自己的空间说说',
             },
           ]
         : [];
@@ -980,13 +1029,13 @@ function ExportToolBody({
       })
       .map((c) => ({
         id: c.targetUin,
-        name: c.targetDisplayName || c.targetUid,
+        name: c.targetRemark || c.targetDisplayName || c.targetUid,
         avatarUrl: convAvatarUrl('c2c', c.targetUid, c.targetUin),
         kind: 'c2c' as const,
         uin: c.targetUin,
         total: 0,
         // 导出的内容是目标空间的说说，不是私聊消息 —— 别拿聊天条数当说明。
-        meta: '好友空间 · 说说',
+        meta: '好友空间说说',
       }));
     const byUin = new Map<string, PickItem>();
     const extra: PickItem[] = extraQzoneTargets.map((uin) => ({
@@ -1007,7 +1056,7 @@ function ExportToolBody({
         name: `空间 ${qzoneInitial.uin}`,
         avatarUrl: convAvatarUrl('c2c', '', qzoneInitial.uin),
         kind: 'c2c',
-        meta: '当前空间 · 说说',
+        meta: '当前空间说说',
       });
     for (const uin of Object.keys(qzoneInitial.targets ?? {}))
       if (!items.some((item) => item.id === uin))
@@ -1028,17 +1077,7 @@ function ExportToolBody({
     extraQzoneTargets,
   ]);
 
-  const groupItems = useMemo<PickItem[]>(() => {
-    return ((groups.data ?? []) as GroupWire[]).map((g) => ({
-      id: g.groupCode,
-      name: g.groupName || g.groupCode,
-      avatarUrl: groupAvatarUrl(g.groupCode),
-      kind: 'group',
-      meta: `${fmtCount(g.memberCount || 0)} 人`,
-    }));
-  }, [groups.data]);
-
-  // 好友分组 chips（导出联系人 · 好友）。
+  // 好友分组 chips（导出联系人 / 好友）。
   const catItems = useMemo<Array<{ id: number; name: string; count: number }>>(() => {
     return ((categories.data ?? []) as Array<{ id: number; name: string; buddyCount: number }>).map(
       (c) => ({ id: c.id, name: c.name || `分组${c.id}`, count: Number(c.buddyCount ?? 0) }),
@@ -1855,7 +1894,7 @@ function ExportToolBody({
       if (!savePolicy) return;
       await client.account.createSchedule.mutate({
         ...binding,
-        name: `定时导出聊天记录 · ${targets.length === 1 ? targets[0]!.name : `${targets.length} 个会话`}`,
+        name: `定时导出聊天记录：${targets.length === 1 ? targets[0]!.name : `${targets.length} 个会话`}`,
         // 主格式 = 第一份；多选的全部格式存进 formats，触发时媒体只带一份。
         format: (result.formats[0] ?? format) as Exclude<ExportFormat, 'vcard'>,
         formats: result.formats as Exclude<ExportFormat, 'vcard'>[],
@@ -2017,7 +2056,7 @@ function ExportToolBody({
   const lightboxSummary = (() => {
     if (lightbox === 'album') {
       const g = groupItems.find((it) => it.id === albumGroupId);
-      return g ? `群相册 · ${g.name}` : '群相册';
+      return g ? `群相册：${g.name}` : '群相册';
     }
     if (lightbox === 'contacts') {
       if (contactScope === 'groups')
@@ -2173,7 +2212,28 @@ function ExportToolBody({
       ) : (
         saveLocation
       )}
-      {surface === 'export' && ((!lightbox && !fixedMessages) || editingList) ? (
+      {surface === 'export' &&
+      exportTab === 'viewer' &&
+      !modeLocked &&
+      !fixedMessages &&
+      !lightbox ? (
+        <div className="weq-exp-viewer-embed">
+          <ExportViewer
+            onNavigate={onClose ?? (() => {})}
+            onIncrement={(source) => {
+              if (!source.conversation || !source.baselineDirectory) return;
+              selectExportTab('export');
+              onIncrementFromViewer?.({
+                conversation: source.conversation,
+                baselineDirectory: source.baselineDirectory,
+              });
+            }}
+          />
+        </div>
+      ) : null}
+      {surface === 'export' &&
+      (exportTab !== 'viewer' || modeLocked || fixedMessages || lightbox) &&
+      ((!lightbox && !fixedMessages) || editingList) ? (
         <div className="weq-exp-top">
           {fixedMessages && initialSelection ? (
             <div className="weq-exp-source" role="status">
@@ -2241,7 +2301,7 @@ function ExportToolBody({
                       aria-selected={item.id === mode}
                       className={item.id === mode ? 'is-active' : ''}
                       disabled={submitting || editingList}
-                      title={`${item.label} · ${item.desc}`}
+                      title={`${item.label}：${item.desc}`}
                       onClick={() => setMode(item.id)}
                     >
                       <span className="weq-exp-kind-icon" aria-hidden>
@@ -2366,7 +2426,7 @@ function ExportToolBody({
                     >
                       <header>
                         <strong title={scopeConversation.name}>
-                          {scopeConversation.name} · {mode === 'qzone' ? '说说范围' : '消息范围'}
+                          {scopeConversation.name}（{mode === 'qzone' ? '说说范围' : '消息范围'}）
                         </strong>
                         <button
                           type="button"
@@ -2430,8 +2490,8 @@ function ExportToolBody({
                       <header>
                         <strong>
                           {guildItems.find((item) => item.id === guildScopeId)?.name ??
-                            guildScopeId}{' '}
-                          · 消息范围
+                            guildScopeId}
+                          （消息范围）
                         </strong>
                         <button
                           type="button"
@@ -2490,7 +2550,7 @@ function ExportToolBody({
                     <>
                       <AnimatedDetails className="weq-export-contact-categories">
                         <summary>
-                          好友分组 ·{' '}
+                          好友分组：
                           <NumericText>
                             {catSelection.size ? `已选 ${catSelection.size} 个分组` : '全部好友'}
                           </NumericText>
@@ -2549,8 +2609,8 @@ function ExportToolBody({
                           aria-label="当前群成员范围"
                         >
                           <header>
-                            <strong title={`${memberScopeGroup.name} · 群成员范围`}>
-                              {memberScopeGroup.name} · 群成员范围
+                            <strong title={`${memberScopeGroup.name}（群成员范围）`}>
+                              {memberScopeGroup.name}（群成员范围）
                             </strong>
                             <button
                               type="button"
@@ -2685,18 +2745,18 @@ function ExportToolBody({
                   <span className="weq-exp-foot-hint">
                     {mode === 'qzone' ? (
                       convSelection.size > 0 ? (
-                        <NumericText>{`已选 ${convSelection.size} 个空间 · 灯箱内选择格式与媒体`}</NumericText>
+                        <NumericText>{`已选 ${convSelection.size} 个空间，灯箱内选择格式与媒体`}</NumericText>
                       ) : (
                         '请先选择要导出的空间'
                       )
                     ) : mode === 'guild' ? (
                       guildSelection.size > 0 ? (
-                        <NumericText>{`已选 ${guildSelection.size} 个会话 · 频道私聊仅本地消息，不支持漫游拉取`}</NumericText>
+                        <NumericText>{`已选 ${guildSelection.size} 个会话；频道私聊仅本地消息，不支持漫游拉取`}</NumericText>
                       ) : (
                         '请先选择至少一个频道私聊会话'
                       )
                     ) : convSelection.size > 0 ? (
-                      <NumericText>{`已选 ${convSelection.size} 个会话 · 灯箱内选择格式与内容`}</NumericText>
+                      <NumericText>{`已选 ${convSelection.size} 个会话，灯箱内选择格式与内容`}</NumericText>
                     ) : (
                       '请先选择至少一个会话'
                     )}
@@ -2707,9 +2767,9 @@ function ExportToolBody({
                       friendUids !== undefined ? (
                         <NumericText>{`精确选中 ${friendUids.length} 位好友`}</NumericText>
                       ) : catSelection.size > 0 ? (
-                        <NumericText>{`已选 ${catSelection.size} 个分组 · 灯箱内选择格式与头像`}</NumericText>
+                        <NumericText>{`已选 ${catSelection.size} 个分组，灯箱内选择格式与头像`}</NumericText>
                       ) : (
-                        '全部好友 · 灯箱内选择格式与头像'
+                        '全部好友，灯箱内选择格式与头像'
                       )
                     ) : contactScope === 'groups' ? (
                       groupListIds ? (
@@ -2987,6 +3047,15 @@ function ExportToolBody({
             (!convItems.some((item) => convSelection.has(item.id)) ||
               Object.values(messageSelections).some((ids) => ids?.length === 0))
           }
+          disabledReason={
+            fixedMessages
+              ? !convItems.some((item) => convSelection.has(item.id))
+                ? '请至少选择一个待导出的会话'
+                : Object.values(messageSelections).some((ids) => ids?.length === 0)
+                  ? '部分已选会话未选中任何消息，请点击「编辑列表」调整'
+                  : undefined
+              : undefined
+          }
           onPickPath={async () => {
             dialog.info('选择目录', '目录选择接口待接入，开始导出时将使用系统对话框。');
             return null;
@@ -3019,7 +3088,7 @@ function ExportToolBody({
   );
 }
 
-/** 好友分组多选 chips（导出联系人 · 好友）。空选 = 全部好友。 */
+/** 好友分组多选 chips（导出联系人 / 好友）。空选 = 全部好友。 */
 function CategoryChips({
   items,
   total,
@@ -3041,7 +3110,7 @@ function CategoryChips({
         <strong>好友分组</strong>
         <small>
           {allActive ? (
-            <NumericText>{`全部好友 · ${total} 人`}</NumericText>
+            <NumericText>{`全部好友（${total} 人）`}</NumericText>
           ) : (
             <NumericText>{`已选 ${selected.size} 个分组`}</NumericText>
           )}
@@ -3200,9 +3269,9 @@ function CollectionScope({
             {loading ? (
               '加载中…'
             ) : allActive ? (
-              <NumericText>{`全部收藏 · ${fmtCount(total)} 条`}</NumericText>
+              <NumericText>{`全部收藏（${fmtCount(total)} 条）`}</NumericText>
             ) : (
-              <NumericText>{`已选 ${selected.size} 类 · ${fmtCount(scoped.length)} 条`}</NumericText>
+              <NumericText>{`已选 ${selected.size} 类（${fmtCount(scoped.length)} 条）`}</NumericText>
             )}
           </small>
         </div>
@@ -3295,7 +3364,7 @@ function CollectionScope({
                   <strong title={it.title}>{it.title}</strong>
                   {it.sub || it.source ? (
                     <small title={it.sub || undefined}>
-                      {[it.sub, it.source].filter(Boolean).join(' · ')}
+                      {[it.sub, it.source].filter(Boolean).join('，')}
                     </small>
                   ) : null}
                 </span>
@@ -3341,7 +3410,7 @@ function fmtRel(sec: number | null): string {
 function outcomeLabel(t: { outcome: string; skipReason?: string }): string {
   switch (t.outcome) {
     case 'interrupted':
-      return '已暂停 · 可继续子任务';
+      return '已暂停，可继续子任务';
     case 'running':
       return '运行中';
     case 'completed':
@@ -3353,10 +3422,10 @@ function outcomeLabel(t: { outcome: string; skipReason?: string }): string {
     case 'cancelled':
       return '取消';
     case 'skipped':
-      if (t.skipReason === 'QQ 离线') return '跳过·离线';
-      if (t.skipReason === '上次任务未结束') return '跳过·冲突';
-      if (t.skipReason === '已暂停') return '跳过·暂停';
-      if (t.skipReason === '未选择会话') return '跳过·空';
+      if (t.skipReason === 'QQ 离线') return '跳过（离线）';
+      if (t.skipReason === '上次任务未结束') return '跳过（冲突）';
+      if (t.skipReason === '已暂停') return '跳过（暂停）';
+      if (t.skipReason === '未选择会话') return '跳过（空）';
       return '跳过';
     default:
       return t.outcome;
@@ -3384,8 +3453,8 @@ function scheduleSummary(s: ScheduledTask): string {
       s.options.transcribeVoice ? '转写' : null,
     ]
       .filter(Boolean)
-      .join('·') || '纯文本';
-  return `${cadence} · ${range} · ${media}`;
+      .join('、') || '纯文本';
+  return `${cadence}，${range}，${media}`;
 }
 
 function ScheduleRow({
@@ -3464,8 +3533,8 @@ function ScheduleRow({
             下次{' '}
             <b>
               <span className="weq-number weq-number-inherit">{fmtRunAt(next)}</span>
-            </b>{' '}
-            · <span className="weq-number weq-number-inherit">{fmtRel(next)}</span>
+            </b>
+            （<span className="weq-number weq-number-inherit">{fmtRel(next)}</span>）
           </span>
         </div>
         {schedule.history.length > 0 ? (
@@ -3485,7 +3554,7 @@ function ScheduleRow({
                   type="button"
                   className="weq-set-btn"
                   title={fmtRunAt(run.at)}
-                  aria-label={`查看 ${fmtRunAt(run.at)} · ${label}`}
+                  aria-label={`查看 ${fmtRunAt(run.at)}（${label}）`}
                   onClick={(event) => {
                     if (ids.length === 1) onOpenReceipt(ids[0]!);
                     else setHistoryMenu({ anchor: event.currentTarget, ids });

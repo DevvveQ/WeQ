@@ -82,7 +82,7 @@ function countText(step: DatabaseStepProgress): string | undefined {
     )[step.unit ?? ''] ?? '';
   const prefix = step.step === 'recover-data' && step.unit === 'fields' ? '累计 ' : '';
   const fields =
-    step.processedFields === undefined ? '' : ` · 累计 ${count(step.processedFields)} 个字段`;
+    step.processedFields === undefined ? '' : `，累计 ${count(step.processedFields)} 个字段`;
   return `${prefix}${count(step.completed)}${step.total === undefined ? '' : ` / ${count(step.total)}`}${suffix ? ` ${suffix}` : ''}${fields}`;
 }
 function attention(step: DatabaseStepProgress): boolean {
@@ -96,7 +96,7 @@ function attention(step: DatabaseStepProgress): boolean {
 }
 function label(step: DatabaseStepProgress, cancelled: boolean): string {
   if (step.status === 'incomplete') return '提前结束';
-  if (step.status === 'failed') return step.outcome === 'abnormal' ? '异常 · 检查中断' : '未完成';
+  if (step.status === 'failed') return step.outcome === 'abnormal' ? '异常（检查中断）' : '未完成';
   if (step.status === 'skipped')
     return cancelled ? '已停止' : step.outcome === 'unverified' ? '无法校验' : '已跳过';
   if (step.status === 'completed')
@@ -104,7 +104,7 @@ function label(step: DatabaseStepProgress, cancelled: boolean): string {
       ? { normal: '正常', abnormal: '发现异常', unverified: '未判定' }[step.outcome]
       : '已完成';
   const percent = databaseStepPercent(step);
-  return `${percent === undefined ? '处理中' : `${percent.toFixed(1)}%`}${step.outcome === 'abnormal' ? ' · 异常' : ''}`;
+  return `${percent === undefined ? '处理中' : `${percent.toFixed(1)}%`}${step.outcome === 'abnormal' ? '（异常）' : ''}`;
 }
 
 function groupIntegritySteps(steps: DatabaseStepProgress[]) {
@@ -303,7 +303,7 @@ export function DatabaseMaintenanceProgress({
       {batch && showBatch ? (
         <div className="weq-db-progress-batch">
           <span>
-            <NumericText>{`已完成 ${batch.completedDatabases} / ${batch.totalDatabases} 个数据库${batch.failedDatabases ? ` · ${batch.failedDatabases} 个未完成` : ''}`}</NumericText>
+            <NumericText>{`已完成 ${batch.completedDatabases} / ${batch.totalDatabases} 个数据库${batch.failedDatabases ? `，${batch.failedDatabases} 个未完成` : ''}`}</NumericText>
           </span>
           <span>
             {batch.stopping ? '停止收尾中' : databaseMaintenanceStatusLabel[batch.status]}
@@ -386,7 +386,7 @@ export function DatabaseMaintenanceProgress({
                           : label(steps[0]!, progress.status === 'cancelled')
                         : active
                           ? needsAttention && !open
-                            ? '进行中 · 需查看'
+                            ? '进行中（需查看）'
                             : '进行中'
                           : pending
                             ? '待开始'

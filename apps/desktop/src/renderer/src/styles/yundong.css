@@ -1,0 +1,811 @@
+/* QQ 运动资料分页：今日状态大卡、排行榜与历史步数曲线。 */
+
+.weq-yundong {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+  color: var(--weq-fg-primary);
+}
+
+.weq-yundong button {
+  font: inherit;
+}
+
+/* ---------- 今日状态大卡 ---------- */
+
+.weq-yundong-hero {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  padding: 20px;
+  border: 1px solid color-mix(in srgb, var(--weq-accent-effective) 24%, var(--weq-border-subtle));
+  border-radius: 16px;
+  background:
+    radial-gradient(
+      120% 130% at 100% 0%,
+      color-mix(in srgb, var(--weq-accent-effective) 20%, transparent) 0%,
+      transparent 58%
+    ),
+    linear-gradient(
+      135deg,
+      color-mix(in srgb, var(--weq-bg-surface) 90%, var(--weq-accent-effective)) 0%,
+      var(--weq-bg-surface) 62%
+    );
+  box-shadow: var(--weq-shadow-soft);
+  text-align: left;
+  color: var(--weq-fg-primary);
+}
+
+.weq-yundong-hero.is-editable {
+  cursor: pointer;
+  transition:
+    border-color 140ms ease,
+    transform 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.weq-yundong-hero.is-editable:hover {
+  border-color: color-mix(in srgb, var(--weq-accent-effective) 55%, var(--weq-border-subtle));
+  transform: translateY(-1px);
+}
+
+.weq-yundong-hero.is-editable:focus-visible {
+  outline: 2px solid var(--weq-accent-effective);
+  outline-offset: 2px;
+}
+
+.weq-yundong-hero.is-editable:active {
+  transform: translateY(0);
+}
+
+.weq-yundong-hero-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.weq-yundong-hero-icon {
+  position: relative;
+  display: grid;
+  flex: 0 0 44px;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--weq-accent-effective) 20%, transparent);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--weq-bg-surface) 76%, var(--weq-accent-effective));
+  color: var(--weq-accent-effective);
+}
+
+.weq-yundong-hero-icon > img,
+.weq-yundong-chip-img > img,
+.weq-yundong-badge-img > img {
+  position: relative;
+  z-index: 1;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.weq-yundong-hero-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.weq-yundong-hero-kicker {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.weq-yundong-hero-date {
+  color: var(--weq-fg-secondary);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.weq-yundong-edit {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-inline-start: auto;
+  padding: 6px 10px;
+  border: 1px solid var(--weq-border-subtle);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--weq-bg-surface) 72%, transparent);
+  color: var(--weq-fg-secondary);
+  font-size: 12px;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.weq-yundong-hero.is-editable:hover .weq-yundong-edit {
+  border-color: color-mix(in srgb, var(--weq-accent-effective) 40%, var(--weq-border-subtle));
+  color: var(--weq-accent-effective);
+}
+
+.weq-yundong-hero-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 10px 16px;
+  min-width: 0;
+}
+
+.weq-yundong-hero-steps {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.weq-yundong-hero-steps > strong {
+  font-size: clamp(46px, 9vw, 74px);
+  font-weight: 700;
+  line-height: 0.98;
+  letter-spacing: -0.04em;
+  font-variant-numeric: tabular-nums;
+}
+
+.weq-yundong-hero-steps > span {
+  color: var(--weq-fg-secondary);
+  font-size: 15px;
+  font-weight: 500;
+}
+
+.weq-yundong-title-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px 5px 7px;
+  border: 1px solid color-mix(in srgb, var(--weq-accent-effective) 22%, var(--weq-border-subtle));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--weq-bg-surface) 76%, var(--weq-accent-effective));
+  color: var(--weq-fg-primary);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.weq-yundong-badge-img {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  overflow: hidden;
+  border-radius: 50%;
+  color: var(--weq-accent-effective);
+}
+
+.weq-yundong-hero-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.weq-yundong-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 5px 10px;
+  border: 1px solid var(--weq-border-subtle);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--weq-bg-surface) 68%, transparent);
+  color: var(--weq-fg-secondary);
+  font-size: 12px;
+  line-height: 1.3;
+}
+
+.weq-yundong-chip > svg {
+  flex: none;
+  color: var(--weq-accent-effective);
+}
+
+.weq-yundong-chip.is-progress-text {
+  border-color: transparent;
+  background: transparent;
+  padding-inline: 2px;
+}
+
+.weq-yundong-chip-img {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  overflow: hidden;
+  border-radius: 50%;
+  color: var(--weq-accent-effective);
+}
+
+.weq-yundong-progress {
+  height: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--weq-fg-primary) 10%, transparent);
+}
+
+.weq-yundong-progress > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--weq-accent-effective) 72%, #ffffff),
+    var(--weq-accent-effective)
+  );
+  transition: width 220ms ease;
+}
+
+.weq-yundong-hero-empty {
+  align-items: center;
+  justify-content: center;
+  min-height: 168px;
+  color: var(--weq-fg-secondary);
+  text-align: center;
+}
+
+.weq-yundong-hero-empty p {
+  margin: 0;
+  font-size: 13px;
+}
+
+/* ---------- 卡片与排行榜 ---------- */
+
+.weq-yundong-card {
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--weq-border-subtle);
+  border-radius: 14px;
+  background: var(--weq-bg-surface);
+  box-shadow: 0 12px 30px -26px rgba(7, 31, 61, 0.24);
+}
+
+.weq-yundong-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin-bottom: 10px;
+}
+
+.weq-yundong-card-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  color: var(--weq-fg-primary);
+}
+
+.weq-yundong-card-title > svg {
+  flex: none;
+  color: var(--weq-accent-effective);
+}
+
+.weq-yundong-card-title-text {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.weq-yundong-card-sub {
+  color: var(--weq-fg-muted);
+  font-size: 11.5px;
+  line-height: 1.3;
+}
+
+.weq-yundong-rank-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.weq-yundong-rank-row {
+  display: grid;
+  grid-template-columns: 34px 32px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 9px;
+  min-height: 44px;
+  padding: 4px 8px;
+  border-radius: 8px;
+}
+
+.weq-yundong-rank-row.is-self {
+  background: color-mix(in srgb, var(--weq-accent-effective) 9%, transparent);
+}
+
+.weq-yundong-rank-no {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 0;
+  color: var(--weq-fg-muted);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.weq-yundong-rank-no > svg {
+  flex: none;
+}
+
+.weq-yundong-rank-no[data-rank='1'] {
+  color: #c88a04;
+}
+
+.weq-yundong-rank-no[data-rank='2'] {
+  color: #7d8999;
+}
+
+.weq-yundong-rank-no[data-rank='3'] {
+  color: #b46a3c;
+}
+
+html[data-theme='dark'] .weq-yundong-rank-no[data-rank='1'] {
+  color: #f2c35b;
+}
+
+html[data-theme='dark'] .weq-yundong-rank-no[data-rank='2'] {
+  color: #b8c4d4;
+}
+
+html[data-theme='dark'] .weq-yundong-rank-no[data-rank='3'] {
+  color: #df9a6c;
+}
+
+.weq-yundong-avatar {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  overflow: hidden;
+  border: 1px solid var(--weq-border-subtle);
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--weq-accent-effective) 10%, transparent);
+}
+
+.weq-yundong-avatar > img {
+  position: relative;
+  z-index: 1;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.weq-yundong-avatar-fallback {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  color: var(--weq-accent-effective);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.weq-yundong-rank-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.weq-yundong-rank-nick {
+  overflow: hidden;
+  color: var(--weq-fg-primary);
+  font-size: 13px;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.weq-yundong-me-badge {
+  flex: none;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--weq-accent-effective) 15%, transparent);
+  color: var(--weq-accent-effective);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.weq-yundong-rank-steps {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 3px;
+  color: var(--weq-fg-primary);
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.weq-yundong-rank-steps > span {
+  color: var(--weq-fg-secondary);
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.weq-yundong-rank-divider {
+  height: 1px;
+  margin: 4px 8px;
+  background: var(--weq-border-subtle);
+  list-style: none;
+}
+
+/* ---------- 曲线 ---------- */
+
+.weq-yundong-trend-card .weq-segmented {
+  padding: 2px;
+}
+
+.weq-yundong-trend-card .weq-segmented > button {
+  min-height: 26px;
+  padding: 3px 9px;
+  font-size: 11.5px;
+}
+
+.weq-yundong-chart {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+  margin-top: 2px;
+  touch-action: pan-y;
+  user-select: none;
+}
+
+.weq-yundong-chart svg {
+  display: block;
+  max-width: 100%;
+  overflow: visible;
+}
+
+.weq-yundong-chart-axis {
+  fill: var(--weq-fg-muted);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.weq-yundong-chart-tip {
+  position: absolute;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 6px 10px;
+  border: 1px solid var(--weq-border-subtle);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--weq-bg-elevated) 96%, transparent);
+  box-shadow: var(--weq-shadow-soft);
+  color: var(--weq-fg-primary);
+  font-size: 11px;
+  line-height: 1.35;
+  white-space: nowrap;
+  pointer-events: none;
+  transform: translate(-50%, -4px);
+}
+
+.weq-yundong-chart-tip-date {
+  color: var(--weq-fg-secondary);
+  font-size: 10.5px;
+}
+
+.weq-yundong-chart-tip-value {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.weq-yundong-trend-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  margin-top: 8px;
+  color: var(--weq-fg-secondary);
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.weq-yundong-trend-stats > span {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+}
+
+.weq-yundong-trend-stats :is(.weq-number) {
+  color: var(--weq-fg-primary);
+  font-weight: 600;
+}
+
+/* ---------- 状态与错误 ---------- */
+
+.weq-yundong-unavailable {
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 200px;
+  padding: 24px;
+  border: 1px dashed var(--weq-border-subtle);
+  border-radius: 14px;
+  color: var(--weq-fg-secondary);
+  text-align: center;
+}
+
+.weq-yundong-unavailable p {
+  margin: 0;
+  font-size: 13px;
+}
+
+.weq-yundong-unavailable-icon {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--weq-fg-primary) 6%, transparent);
+  color: var(--weq-fg-muted);
+}
+
+.weq-yundong-empty-small {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 132px;
+  color: var(--weq-fg-muted);
+  font-size: 12px;
+}
+
+.weq-yundong-inline-error {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid color-mix(in srgb, var(--destructive) 26%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--destructive) 7%, transparent);
+  color: var(--destructive);
+}
+
+.weq-yundong-inline-error > svg {
+  flex: none;
+}
+
+.weq-yundong-inline-error-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.weq-yundong-inline-error-text > small {
+  overflow: hidden;
+  color: var(--weq-fg-secondary);
+  font-size: 11px;
+  font-weight: 400;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.weq-yundong-inline-error > button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  min-height: 28px;
+  padding: 4px 9px;
+  border: 1px solid currentColor;
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.weq-yundong-inline-error > button:hover:not(:disabled) {
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+
+.weq-yundong-inline-error > button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+/* ---------- Skeleton ---------- */
+
+.weq-yundong-hero-skeleton {
+  pointer-events: none;
+  box-shadow: none;
+}
+
+.weq-yundong-skeleton-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.weq-yundong-skeleton-row.is-between {
+  justify-content: space-between;
+}
+
+.weq-yundong-skeleton-row.is-rank {
+  min-height: 44px;
+  padding: 4px 8px;
+}
+
+.weq-yundong-sk-lines {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.weq-yundong-sk {
+  display: block;
+  max-width: 100%;
+  border-radius: 6px;
+  background: linear-gradient(
+    100deg,
+    color-mix(in srgb, var(--weq-fg-primary) 5%, transparent) 30%,
+    color-mix(in srgb, var(--weq-fg-primary) 10%, transparent) 48%,
+    color-mix(in srgb, var(--weq-fg-primary) 5%, transparent) 66%
+  );
+  background-size: 220% 100%;
+  animation: weq-yundong-shimmer 1.4s ease-in-out infinite;
+}
+
+.weq-yundong-sk.is-icon {
+  flex: 0 0 44px;
+  width: 44px;
+  height: 44px;
+  border-radius: 14px;
+}
+
+.weq-yundong-sk.is-line {
+  height: 10px;
+}
+
+.weq-yundong-sk.is-line.is-short {
+  height: 8px;
+}
+
+.weq-yundong-sk.is-title {
+  width: 96px;
+  height: 13px;
+}
+
+.weq-yundong-sk.is-number {
+  width: min(210px, 62%);
+  height: 56px;
+  border-radius: 12px;
+}
+
+.weq-yundong-sk.is-pill {
+  height: 26px;
+  border-radius: 999px;
+}
+
+.weq-yundong-sk.is-track {
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+}
+
+.weq-yundong-sk.is-rank-no {
+  width: 24px;
+  height: 12px;
+}
+
+.weq-yundong-sk.is-avatar {
+  flex: 0 0 32px;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+}
+
+.weq-yundong-sk.is-chart {
+  width: 100%;
+  height: 176px;
+  margin-top: 4px;
+  border-radius: 10px;
+}
+
+.weq-yundong-trend-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.weq-yundong-rank-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.weq-yundong-spin {
+  animation: weq-yundong-spin 0.9s linear infinite;
+}
+
+@keyframes weq-yundong-shimmer {
+  from {
+    background-position: 130% 0;
+  }
+  to {
+    background-position: -30% 0;
+  }
+}
+
+@keyframes weq-yundong-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (max-width: 480px) {
+  .weq-yundong-hero {
+    padding: 16px;
+    border-radius: 14px;
+  }
+
+  .weq-yundong-card {
+    padding: 13px;
+  }
+
+  .weq-yundong-hero-steps > strong {
+    font-size: clamp(42px, 13vw, 58px);
+  }
+
+  .weq-yundong-rank-row {
+    grid-template-columns: 30px 30px minmax(0, 1fr) auto;
+    gap: 7px;
+    padding-inline: 4px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .weq-yundong-hero.is-editable,
+  .weq-yundong-progress > span {
+    transition: none;
+  }
+
+  .weq-yundong-hero.is-editable:hover {
+    transform: none;
+  }
+
+  .weq-yundong-sk,
+  .weq-yundong-spin {
+    animation: none;
+  }
+}

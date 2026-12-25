@@ -114,6 +114,26 @@
 .weq-remote-network-details .weq-disclosure-panel > div {
   padding-top: 8px;
 }
+.weq-remote-proxy-form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.weq-remote-proxy-form > input {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 10px;
+  border: 1px solid var(--weq-border-strong);
+  border-radius: 6px;
+  background: var(--weq-bg-surface);
+  color: var(--weq-fg-primary);
+  font-size: 13px;
+}
+.weq-remote-proxy-form > input:focus-visible {
+  outline: 2px solid var(--weq-accent-effective);
+  outline-offset: 2px;
+}
 .weq-remote-pair-footer {
   justify-content: flex-end;
 }
@@ -211,12 +231,16 @@
   flex-wrap: wrap;
   gap: 6px 16px;
 }
-.weq-remote-device-times,
 .weq-remote-activity,
 .weq-remote-device-details {
   font-size: 12px;
   line-height: 1.65;
   color: var(--weq-fg-secondary);
+}
+.weq-remote-device-times {
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--weq-fg-time);
 }
 .weq-remote-activity[data-active='true'] {
   color: var(--weq-accent-effective);

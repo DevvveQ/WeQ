@@ -40,7 +40,7 @@ async function runManagedMediaDownload(
   let bytes = 0;
   let finalUrl = url;
   const transfer = new ManagedDownload({
-    name: options.reportActivity === false ? undefined : `下载 · ${basename(dest)}`,
+    name: options.reportActivity === false ? undefined : `下载：${basename(dest)}`,
     total: options.expectedSize,
     signal: options.signal,
     maxBytes: options.maxBytes,

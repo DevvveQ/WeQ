@@ -31,6 +31,13 @@ import {
 import type { AssistantConfig } from '../account/assistant';
 import { DEFAULT_ASSISTANT_CONFIG } from '../account/assistant';
 import { RETIRED_ASSISTANT_PARAMETERS } from '../account/assistant_config';
+import {
+  GROUP_EVENTS_TUNING,
+  GROUP_EVENTS_TUNING_KEYS,
+  isComicImageSize,
+  isGroupEventsAnalysisMode,
+  isGroupEventsTuningValue,
+} from '../common/group_events_tuning';
 import { isComicStyleId } from '../common/group_event_styles';
 
 export type WeqAppBackupSettings = Omit<
@@ -236,9 +243,13 @@ export function validateSharedPreferences(value: unknown): asserts value is Shar
     if (groups[key] === undefined) continue;
     const group = record(groups[key], `sharedPreferences.${key}`);
     if (
-      ['conversationOverrides', 'targets', 'notifyTargets'].some((field) =>
-        Object.hasOwn(group, field),
-      )
+      [
+        'conversationOverrides',
+        'suggestionOverrides',
+        'profileOverrides',
+        'targets',
+        'notifyTargets',
+      ].some((field) => Object.hasOwn(group, field))
     )
       fail(`sharedPreferences.${key}`);
     validateWeqAccountPreference(file, group);
@@ -248,8 +259,29 @@ export function validateSharedPreferences(value: unknown): asserts value is Shar
       groups.groupEvents,
       'sharedPreferences.groupEvents',
       [],
-      ['textProviderRef', 'imageProviderId', 'imageProviderRef', 'comicStyle', 'customStylePrompt'],
+      [
+        'enabled',
+        'analysisMode',
+        'textProviderRef',
+        'textReasoningEffort',
+        'imageProviderId',
+        'imageProviderRef',
+        'defaultAutoAnalyze',
+        'defaultCollectQuotes',
+        'defaultAutoComic',
+        'comicStyle',
+        'customStylePrompt',
+        'comicImageSize',
+        ...GROUP_EVENTS_TUNING_KEYS,
+      ],
     );
+    if (groupEvents.enabled !== undefined && typeof groupEvents.enabled !== 'boolean')
+      fail('sharedPreferences.groupEvents.enabled');
+    if (
+      groupEvents.analysisMode !== undefined &&
+      !isGroupEventsAnalysisMode(groupEvents.analysisMode)
+    )
+      fail('sharedPreferences.groupEvents.analysisMode');
     for (const refKey of ['textProviderRef', 'imageProviderRef'] as const) {
       const rawRef = groupEvents[refKey];
       if (rawRef === undefined || (refKey === 'imageProviderRef' && rawRef === null)) continue;
@@ -261,6 +293,16 @@ export function validateSharedPreferences(value: unknown): asserts value is Shar
         strings(ref, where, ['providerId', 'model']);
       }
     }
+    if (groupEvents.textReasoningEffort !== undefined) {
+      string(groupEvents.textReasoningEffort, 'sharedPreferences.groupEvents.textReasoningEffort');
+      if (groupEvents.textReasoningEffort.length > 64)
+        fail('sharedPreferences.groupEvents.textReasoningEffort');
+    }
+    for (const key of ['defaultAutoAnalyze', 'defaultCollectQuotes', 'defaultAutoComic'] as const) {
+      // defaultAutoAnalyze 仅保留作旧备份校验兼容，导入与读取时折算进 analysisMode。
+      if (groupEvents[key] !== undefined && typeof groupEvents[key] !== 'boolean')
+        fail(`sharedPreferences.groupEvents.${key}`);
+    }
     if (groupEvents.imageProviderId !== undefined && groupEvents.imageProviderId !== null)
       string(groupEvents.imageProviderId, 'sharedPreferences.groupEvents.imageProviderId', true);
     if (groupEvents.comicStyle !== undefined && !isComicStyleId(groupEvents.comicStyle))
@@ -270,13 +312,22 @@ export function validateSharedPreferences(value: unknown): asserts value is Shar
       if (groupEvents.customStylePrompt.length > 300)
         fail('sharedPreferences.groupEvents.customStylePrompt');
     }
+    if (groupEvents.comicImageSize !== undefined && !isComicImageSize(groupEvents.comicImageSize))
+      fail('sharedPreferences.groupEvents.comicImageSize');
+    for (const key of GROUP_EVENTS_TUNING_KEYS) {
+      const value = groupEvents[key];
+      if (value !== undefined && !isGroupEventsTuningValue(key, value)) {
+        const rule = GROUP_EVENTS_TUNING[key];
+        fail(`sharedPreferences.groupEvents.${key} (${rule.min}–${rule.max})`);
+      }
+    }
   }
   if (groups.mail !== undefined) {
     const mail = fields(
       groups.mail,
       'sharedPreferences.mail',
       [],
-      ['mailNotifications', 'mailShowUnread', 'mailPollIntervalMinutes'],
+      ['mailNotifications', 'mailShowUnread', 'mailPollIntervalMinutes', 'mailImageDisplayMode'],
     );
     for (const key of ['mailNotifications', 'mailShowUnread'])
       if (mail[key] !== undefined && typeof mail[key] !== 'boolean')
@@ -286,6 +337,13 @@ export function validateSharedPreferences(value: unknown): asserts value is Shar
       mailPollIntervalMinutes(mail.mailPollIntervalMinutes) !== mail.mailPollIntervalMinutes
     )
       fail('sharedPreferences.mail.mailPollIntervalMinutes');
+    if (
+      mail.mailImageDisplayMode !== undefined &&
+      mail.mailImageDisplayMode !== 'manual' &&
+      mail.mailImageDisplayMode !== 'inline' &&
+      mail.mailImageDisplayMode !== 'all'
+    )
+      fail('sharedPreferences.mail.mailImageDisplayMode');
   }
   if (groups.annualReport !== undefined) {
     const report = fields(
@@ -511,9 +569,9 @@ export function validateWeqAppSettings(value: unknown): asserts value is WeqAppB
       home,
       'settings.home',
       [],
-      ['preferQqShow', 'showTags', 'showGreeting', 'showHitokoto', 'blockedWords'],
+      ['showHome', 'preferQqShow', 'showTags', 'showGreeting', 'showHitokoto', 'blockedWords'],
     );
-    for (const key of ['preferQqShow', 'showTags', 'showGreeting', 'showHitokoto'])
+    for (const key of ['showHome', 'preferQqShow', 'showTags', 'showGreeting', 'showHitokoto'])
       if (page[key] !== undefined && typeof page[key] !== 'boolean') fail(`settings.home.${key}`);
     if (Object.hasOwn(page, 'blockedWords')) {
       if (!Array.isArray(page.blockedWords) || page.blockedWords.length > 1000)

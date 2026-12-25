@@ -1,7 +1,11 @@
 import type { DbChange, DbWatchService, DbWatchTask } from '@weq/service';
 
 /** A file event may include writes unrelated to the proxy push. Always reconcile the last observation. */
-export function coalesceLiveDbWatch(task: DbWatchTask, hasRecentPush: () => boolean): DbWatchTask {
+export function coalesceLiveDbWatch(
+  task: DbWatchTask,
+  hasRecentPush: () => boolean,
+  shouldFlushImmediately?: () => boolean,
+): DbWatchTask & { flushNow: () => void } {
   let deferred: DbChange | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const flush = () => {
@@ -15,12 +19,19 @@ export function coalesceLiveDbWatch(task: DbWatchTask, hasRecentPush: () => bool
     dbPath: task.dbPath,
     onDbFileChangeHook(file) {
       deferred = file;
-      if (!hasRecentPush()) return flush();
+      if (!hasRecentPush() || shouldFlushImmediately?.()) return flush();
       timer ??= setTimeout(() => {
         void Promise.resolve()
           .then(flush)
           .catch(() => undefined);
       }, 1200).unref();
+    },
+    flushNow() {
+      try {
+        void Promise.resolve(flush()).catch(() => undefined);
+      } catch {
+        // 主动冲刷的异常不向上穿透到触发方。
+      }
     },
     dispose() {
       clearTimeout(timer);

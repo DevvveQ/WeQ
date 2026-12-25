@@ -43,11 +43,11 @@ export function mailBannerCopy(subject: string, sender: string) {
   const from = notificationInlineText(sender, 65);
   const title = notificationInlineText(subject, 70);
   if (!title && !from) return undefined;
-  return { title: title || '新邮件（无主题）', body: from ? `QQ 邮箱 · 来自 ${from}` : 'QQ 邮箱' };
+  return { title: title || '新邮件（无主题）', body: from ? `QQ 邮箱：来自 ${from}` : 'QQ 邮箱' };
 }
 
 export function groupKeywordCopy(keyword: string, group: string, sender: string, text: string) {
-  const title = `群提醒词「${notificationInlineText(keyword, 26)}」 · ${notificationInlineText(group, 36)}`;
+  const title = `群提醒词「${notificationInlineText(keyword, 26)}」：${notificationInlineText(group, 36)}`;
   const body = `${notificationInlineText(sender, 24)}：${notificationInlineText(text, 200) || '发来一条消息'}`;
   return { title, body };
 }

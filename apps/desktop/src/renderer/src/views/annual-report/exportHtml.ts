@@ -13,9 +13,14 @@ import type { ReportPageManifest } from '@weq/service';
 import {
   isAllTimeYear,
   reportCalendarParts,
+  reportDocumentTitle,
   reportEraLabel,
+  reportKindLabel,
+  reportNarrativeEra,
   reportPeriodLabel,
   reportSinceLabel,
+  reportTimePhrase,
+  reportWholeSpanLabel,
 } from '@weq/service/report-time';
 import {
   createReportAssetUrls,
@@ -403,7 +408,6 @@ const CSS = `
   .op-line-say { display: inline; }
   .op-line em { color: var(--open); font-weight: 600; font-style: normal; }
   .op-line-role { margin-right: 3mm; color: var(--open); font-family: var(--sans); font-size: 7.5pt; font-weight: 600; letter-spacing: 3px; }
-  .op-line-dot { margin-right: 3mm; color: var(--ink-faint); }
   /* 我的作息页。人设词走墨色，曲线/墙面用 data-kind 各自的时间色。 */
   .rh-body { flex: 1; display: flex; flex-direction: column; justify-content: center; }
   .rh-kicker { display: flex; justify-content: space-between; align-items: baseline; font-size: 8pt; letter-spacing: 3px; color: var(--ink-soft); }
@@ -824,13 +828,13 @@ const CSS = `
   }
 `;
 
-function slideOpen(ghost: string, ghostCenter = false): string {
+function slideOpen(ghost: string, year: number, ghostCenter = false): string {
   const ghostEl = ghost
     ? `<div class="ghost${ghostCenter ? ' center' : ''}">${escapeHtml(ghost)}</div>`
     : '';
   return `<section class="slide">${ghostEl}
     <div class="brand">
-      <span class="brand-name">WEQ 年度报告</span>
+      <span class="brand-name">WEQ ${escapeHtml(reportKindLabel(year))}</span>
       <span class="brand-tag">QQ CHAT WRAPPED</span>
     </div>
     <div class="body">`;
@@ -866,7 +870,7 @@ function groupCrestImg(
 
 function slideFoot(right: string): string {
   return `</div>
-    <div class="foot"><span>数据来自本机 QQ 聊天记录 · 私聊 + 群聊</span><span>${escapeHtml(right)}</span></div>
+    <div class="foot"><span>数据来自本机 QQ 聊天记录（私聊 + 群聊）</span><span>${escapeHtml(right)}</span></div>
   </section>`;
 }
 
@@ -886,7 +890,7 @@ function overviewSlide(data: Record<string, unknown>): string {
   const since = reportSinceLabel(year, firstMessageTime);
   const eraLabel = reportEraLabel(year) + (since ? `（${since}）` : '');
 
-  return `${slideOpen(isAllTimeYear(year) ? 'ALL' : String(year))}
+  return `${slideOpen(isAllTimeYear(year) ? 'ALL' : String(year), year)}
     <div class="lede">${escapeHtml(eraLabel)}，你把心事敲成了</div>
     <div class="hero">
       <span class="hero-num">${fmt(totalSent)}</span>
@@ -919,7 +923,7 @@ function overviewSlide(data: Record<string, unknown>): string {
         <div class="band-dt">你说 100 句，世界回了</div>
         <div class="band-dd"><span class="band-num">${fmt(echo)}</span><span class="band-unit">句</span></div>
       </div>
-    </div>${slideFoot(`${reportPeriodLabel(year)} · 01`)}`;
+    </div>${slideFoot(`${reportPeriodLabel(year)} / 01`)}`;
 }
 
 /**
@@ -967,7 +971,7 @@ function dressSlide(data: Record<string, unknown>, inlinedAsset: AssetLookup): s
       outfit.widgetName && `挂件「${outfit.widgetName}」`,
     ]
       .filter(Boolean)
-      .join(' · ');
+      .join('、');
 
   const heroLine = hero
     ? hero.samples.reduce((best, s) => (s.length > best.length ? s : best), '')
@@ -1033,7 +1037,7 @@ function dressSlide(data: Record<string, unknown>, inlinedAsset: AssetLookup): s
       ${
         items.length > 0
           ? `<div class="dr-shelf-items">${itemHtml}${moreHtml}</div>`
-          : `<p class="dr-item-empty">这一年没有换过新的${title}，一直保持原样。</p>`
+          : `<p class="dr-item-empty">${escapeHtml(reportTimePhrase(year))}没有换过新的${title}，一直保持原样。</p>`
       }
     </div>`;
   });
@@ -1058,16 +1062,16 @@ function dressSlide(data: Record<string, unknown>, inlinedAsset: AssetLookup): s
         </div>
         <div class="dr-punch">
           <span class="dr-hero-num">${fmt(Number(hero.count ?? 0))}</span>
-          <span class="dr-hero-unit">条消息 · 穿这身</span>
+          <span class="dr-hero-unit">条消息穿这身</span>
         </div>
-        <p class="dr-hero-mini">全年 <b>${coverageText}%</b> 的发言带着装扮${
-          outfitCount > 0 ? `<i aria-hidden>·</i>换过 <b>${fmt(outfitCount)}</b> 身` : ''
+        <p class="dr-hero-mini">${escapeHtml(reportWholeSpanLabel(year))} <b>${coverageText}%</b> 的发言带着装扮${
+          outfitCount > 0 ? `，换过 <b>${fmt(outfitCount)}</b> 身` : ''
         }</p>
         ${wornAs(hero) ? `<p class="dr-hero-note-line">${escapeHtml(wornAs(hero))}</p>` : ''}
       </div>`
     : '';
 
-  return `${slideOpen(isAllTimeYear(year) ? 'ALL' : String(year))}
+  return `${slideOpen(isAllTimeYear(year) ? 'ALL' : String(year), year)}
     <div class="dr">
       <div class="dr-kicker">${escapeHtml(
         reportEraLabel(year),
@@ -1082,14 +1086,14 @@ function dressSlide(data: Record<string, unknown>, inlinedAsset: AssetLookup): s
             </div>
             <div class="dr-foot">
               <span class="dr-foot-note">${escapeHtml(wornAs(hero) || '这套三件，陪你说了很多话。')}</span>
-              <span class="dr-foot-sum">打扮了 <b>${fmt(decorated)}</b> 条消息 · 全年 ${
+              <span class="dr-foot-sum">打扮了 <b>${fmt(decorated)}</b> 条消息（${escapeHtml(reportWholeSpanLabel(year))} ${
                 coverageText
-              }%</span>
+              }%）</span>
             </div>`
-          : `<div class="dr-say">这一年，你还没有记下可说的装扮故事。</div>`
+          : `<div class="dr-say">${escapeHtml(reportTimePhrase(year))}，你还没有记下可说的装扮故事。</div>`
       }
     </div>
-    ${slideFoot(`${reportPeriodLabel(year)} · DRESS`)}`;
+    ${slideFoot(`${reportPeriodLabel(year)} / DRESS`)}`;
 }
 
 /**
@@ -1129,7 +1133,7 @@ function sparkSlide(data: Record<string, unknown>): string {
       ? ''
       : `
     <div class="sp-kicker">
-      <span>${escapeHtml(isAllTimeYear(year) ? '历史以来' : `${year} 年`)} · 全部私聊里，最滚烫的一天</span>
+      <span>${escapeHtml(reportEraLabel(year))} / 全部私聊里，最滚烫的一天</span>
       <span class="sp-kicker-date">${timeFormat.formatPartialDate(top)}</span>
     </div>
     <div class="sp-say">你和 <b>${escapeHtml(top.peerName)}</b></div>
@@ -1155,7 +1159,7 @@ function sparkSlide(data: Record<string, unknown>): string {
     },
   ];
 
-  return `${slideOpen(isAllTimeYear(year) ? 'ALL' : String(year))}
+  return `${slideOpen(isAllTimeYear(year) ? 'ALL' : String(year), year)}
     ${hero}
     <div class="sp-wall">
       <div class="sp-wall-head">
@@ -1175,7 +1179,7 @@ function sparkSlide(data: Record<string, unknown>): string {
         </div>`,
         )
         .join('')}
-    </div>${slideFoot(`${reportPeriodLabel(year)} · SPARK`)}`;
+    </div>${slideFoot(`${reportPeriodLabel(year)} / SPARK`)}`;
 }
 
 /** GitHub 绿墙的静态 HTML：一周一列、一列七格，颜色 = 当天自己发出的条数。 */
@@ -1296,9 +1300,9 @@ function friendsSlide(data: Record<string, unknown>, inlinedAsset: AssetLookup):
        </div>`
     : '<div class="fr-empty">还没有一个有来有往的人——第一条消息，随时可以发</div>';
 
-  return `${slideOpen(isAllTimeYear(year) ? 'ALL' : String(year))}
+  return `${slideOpen(isAllTimeYear(year) ? 'ALL' : String(year), year)}
     <div class="fr-kicker">
-      <span>${escapeHtml(reportEraLabel(year))} · 和你来往最深的人</span>
+      <span>${escapeHtml(reportEraLabel(year))} / 和你来往最深的人</span>
       <span class="fr-kicker-meta">${fmt(friendCount)} 位好友 / ${fmt(totalMessages)} 条私聊</span>
     </div>
     <div class="fr-board spark">
@@ -1309,7 +1313,7 @@ function friendsSlide(data: Record<string, unknown>, inlinedAsset: AssetLookup):
       ${head('聊得最多', '说不完的话，最后都堆成了这座小山')}
       ${vol}
     </div>
-    ${slideFoot(`${reportPeriodLabel(year)} · FRIENDS`)}`;
+    ${slideFoot(`${reportPeriodLabel(year)} / FRIENDS`)}`;
 }
 
 /**
@@ -1377,31 +1381,31 @@ function openersSlide(data: Record<string, unknown>, inlinedAsset: AssetLookup):
     const face = avatarImg(inlinedAsset, entry.peerUin, entry.peerName, 'op-face');
     if (role.kind === 'mine') {
       const minePct = Math.round((entry.selfStarts / entry.totalStarts) * 100);
-      return `${face}<span class="op-line-say"><span class="op-line-role">${roleLabel}</span><span class="op-line-dot">·</span><em>${escapeHtml(
+      return `${face}<span class="op-line-say"><span class="op-line-role">${roleLabel}</span><em>${escapeHtml(
         entry.peerName,
       )}</em>，这 ${fmt(entry.totalStarts)} 场里你先发起 ${fmt(entry.selfStarts)} 次（发起率 ${minePct}%）—— 是你一直在把 TA 找回来。</span>`;
     }
     if (role.kind === 'peer') {
       const peerPct = Math.round((entry.peerStarts / entry.totalStarts) * 100);
-      return `${face}<span class="op-line-say"><span class="op-line-role">${roleLabel}</span><span class="op-line-dot">·</span><em>${escapeHtml(
+      return `${face}<span class="op-line-say"><span class="op-line-role">${roleLabel}</span><em>${escapeHtml(
         entry.peerName,
       )}</em>，这 ${fmt(entry.totalStarts)} 场里 TA 先发起 ${fmt(entry.peerStarts)} 次（发起率 ${peerPct}%）—— 有人总比你早一步想你。</span>`;
     }
     const minePct = Math.round((entry.selfStarts / entry.totalStarts) * 100);
     const peerPct = 100 - minePct;
-    return `${face}<span class="op-line-say"><span class="op-line-role">${roleLabel}</span><span class="op-line-dot">·</span><em>${escapeHtml(
+    return `${face}<span class="op-line-say"><span class="op-line-role">${roleLabel}</span><em>${escapeHtml(
       entry.peerName,
     )}</em>，开场 ${fmt(entry.selfStarts)} : ${fmt(
       entry.peerStarts,
     )}，发起率 ${minePct}% : ${peerPct}% —— 谁先想起谁，都不算抢先。</span>`;
   };
 
-  return `${slideOpen(allTime ? 'ALL' : String(year))}
+  return `${slideOpen(allTime ? 'ALL' : String(year), year)}
     <div class="op-kicker">
-      <span>${escapeHtml(reportEraLabel(year))} · 谁先开口</span>
+      <span>${escapeHtml(reportEraLabel(year))} / 谁先开口</span>
       <span class="op-kicker-meta">${fmt(peerCount)} 位朋友 / ${fmt(totalStarts)} 场开场</span>
     </div>
-    <div class="op-lede">${allTime ? '有记录以来' : '这一年'}，你鼓起勇气发起了 <b>${fmt(
+    <div class="op-lede">${escapeHtml(reportTimePhrase(year))}，你鼓起勇气发起了 <b>${fmt(
       selfStarts,
     )}</b> 场聊天，其中</div>
     <div class="op-punch">
@@ -1428,7 +1432,7 @@ function openersSlide(data: Record<string, unknown>, inlinedAsset: AssetLookup):
            </div>`
         : ''
     }
-    ${slideFoot(`${reportPeriodLabel(year)} · OPENERS`)}`;
+    ${slideFoot(`${reportPeriodLabel(year)} / OPENERS`)}`;
 }
 
 /** 作息页的导出版。动画在静态产物里没有，所以曲线直接落终态、墙面满色。 */
@@ -1464,13 +1468,13 @@ function rhythmSlide(data: Record<string, unknown>): string {
     activeHours,
   });
 
-  return `${slideOpen('24h')}
+  return `${slideOpen('24h', year)}
     <div class="rh-body ${escapeHtml(kind)}">
       <div class="rh-kicker">
-        <span>${escapeHtml(reportEraLabel(year))} · 我的作息</span>
+        <span>${escapeHtml(reportEraLabel(year))} / 我的作息</span>
         <span class="rh-kicker-meta"><b>${fmt(sentTotal)}</b> 条发言 / 一天 <b>${activeHours}</b> 个小时在线</span>
       </div>
-      <div class="rh-lede">${allTime ? '有记录以来' : `${year} 年`}，你的话有它自己的时区——</div>
+      <div class="rh-lede">${escapeHtml(reportNarrativeEra(year))}，你的话有它自己的时区——</div>
       <h2 class="rh-word${word.length >= 4 ? ' long' : ''}">${escapeHtml(word)}</h2>
       <div class="rh-badge">
         <span class="rh-en">${escapeHtml(english)}</span>
@@ -1481,17 +1485,17 @@ function rhythmSlide(data: Record<string, unknown>): string {
       <div class="rh-pulse">
         <div class="rh-pulse-head">
           <span class="rh-pulse-title">一天的心率</span>
-          <span class="rh-pulse-note"><b>${String(peakHour).padStart(2, '0')}:00</b> · ${fmt(
+          <span class="rh-pulse-note"><b>${String(peakHour).padStart(2, '0')}:00</b>（${fmt(
             peakCount,
-          )} 条</span>
+          )} 条）</span>
         </div>
         ${exportPulse(hourly, peakHour)}
       </div>
       <div class="rh-week">
-        <span class="rh-week-title">一周 · 7×24</span>
+        <span class="rh-week-title">一周 7×24</span>
         ${exportRhythmWeek(matrix, kind)}
       </div>
-    </div>${slideFoot(`${reportPeriodLabel(year)} · RHYTHM`)}`;
+    </div>${slideFoot(`${reportPeriodLabel(year)} / RHYTHM`)}`;
 }
 
 /** 静态 SVG 曲线。坐标与屏幕版同一套 Catmull-Rom 平滑。 */
@@ -1694,10 +1698,10 @@ function voiceSlide(data: Record<string, unknown>, inlinedAsset: AssetLookup): s
       </div>`
     : '';
 
-  return `${slideOpen('话')}
+  return `${slideOpen('话', year)}
     <div class="vc">
       <div class="vc-kicker">
-        <span>${escapeHtml(reportEraLabel(year))} · 我的话</span>
+        <span>${escapeHtml(reportEraLabel(year))} / 我的话</span>
         <span class="vc-kicker-meta"><b>${fmt(sentTotal)}</b> 条发言 / <b>${fmt(
           faceTotal,
         )}</b> 个系统表情${picTotal > 0 ? ` / <b>${fmt(picTotal)}</b> 张自定义表情` : ''}</span>
@@ -1711,7 +1715,7 @@ function voiceSlide(data: Record<string, unknown>, inlinedAsset: AssetLookup): s
           ? `说了 ${fmt(heroCount)} 次。不是词穷——是这句话每次都刚好，接住了当时的心情。`
           : '这一页很安静。下一个被你说熟的词，还在路上。'
       }</p>
-    </div>${slideFoot(`${reportPeriodLabel(year)} · VOICE`)}`;
+    </div>${slideFoot(`${reportPeriodLabel(year)} / VOICE`)}`;
 }
 
 /**
@@ -1722,7 +1726,7 @@ function voiceSlide(data: Record<string, unknown>, inlinedAsset: AssetLookup): s
  */
 function interactionsEra(data: Record<string, unknown>): { year: number; era: string } {
   const year = Number(data.year ?? 0);
-  return { year, era: isAllTimeYear(year) ? '有记录以来' : `${year} 年` };
+  return { year, era: reportNarrativeEra(year) };
 }
 
 /** 三次贝塞尔在 t 处的点 —— 弧线上的刻度点。 */
@@ -1804,10 +1808,10 @@ function atSlide(data: Record<string, unknown>): string {
   const fact = (label: string, main: string, sub: string): string =>
     `<p class="at-fact"><span class="at-fact-label">${escapeHtml(label)}</span><span class="at-fact-main">${main}</span><span class="at-fact-sub">${sub}</span></p>`;
 
-  return `${slideOpen('@')}
+  return `${slideOpen('@', year)}
     <div class="at">
       <div class="at-kicker">
-        <span>${escapeHtml(reportEraLabel(year))} · @ 与被 @</span>
+        <span>${escapeHtml(reportEraLabel(year))} / @ 与被 @</span>
         <span class="at-kicker-meta"><b>${fmt(atPeople)}</b> 个名字喊出去<i>/</i><b>${fmt(
           atMePeople,
         )}</b> 个名字喊回来</span>
@@ -1840,7 +1844,7 @@ function atSlide(data: Record<string, unknown>): string {
         </svg>
         <div class="at-arcs-foot">
           <span>每一点 = 一个名字${mineHidden > 0 ? `，另有 ${fmt(mineHidden)} 个` : ''}${
-            atTop ? ` · 最常喊 <em>${escapeHtml(String(atTop.name ?? ''))}</em>` : ''
+            atTop ? `，最常喊 <em>${escapeHtml(String(atTop.name ?? ''))}</em>` : ''
           }</span>
           <span>每一点 = 一个喊过你的人${theirHidden > 0 ? `，另有 ${fmt(theirHidden)} 个` : ''}</span>
         </div>
@@ -1850,23 +1854,23 @@ function atSlide(data: Record<string, unknown>): string {
           '喊出去',
           `<b>${fmt(atTotal)}</b> 次，落在 <em>${fmt(atPeople)}</em> 个名字上`,
           atTop
-            ? `最常被点到：<em>${escapeHtml(String(atTop.name ?? ''))}</em><i> · </i><b>${fmt(
+            ? `最常被点到：<em>${escapeHtml(String(atTop.name ?? ''))}</em>（<b>${fmt(
                 Number(atTop.count ?? 0),
-              )}</b> 次`
-            : '这一年，你还没把谁的名字单独拎出来过。',
+              )}</b> 次）`
+            : `${escapeHtml(reportTimePhrase(year))}，你还没把谁的名字单独拎出来过。`,
         )}
         ${fact(
           '喊回来',
           `<b>${fmt(atMeTotal)}</b> 次，来自 <em>${fmt(atMePeople)}</em> 个人`,
           atMeTop
-            ? `最多的一声在 <em>${escapeHtml(String(atMeTop.groupName ?? ''))}</em><i> · </i><b>${fmt(
+            ? `最多的一声在 <em>${escapeHtml(String(atMeTop.groupName ?? ''))}</em>（<b>${fmt(
                 Number(atMeTop.count ?? 0),
-              )}</b> 次`
+              )}</b> 次）`
             : '还没有哪个群反复喊你的名字。',
         )}
       </div>
       <p class="at-mood">${heroNote}</p>
-    </div>${slideFoot(`${reportPeriodLabel(year)} · MENTIONS`)}`;
+    </div>${slideFoot(`${reportPeriodLabel(year)} / MENTIONS`)}`;
 }
 
 /**
@@ -1925,10 +1929,10 @@ function pokeSlide(data: Record<string, unknown>, inlinedAsset: AssetLookup): st
         ? `最常戳你的是 ${escapeHtml(String(pokeMeTop.name ?? ''))}——有人想你了，就先轻轻碰你一下。`
         : '被戳的次数不多，可每一次都是有人先想起你。';
 
-  return `${slideOpen('戳')}
+  return `${slideOpen('戳', year)}
     <div class="pk">
       <div class="pk-kicker">
-        <span>${escapeHtml(reportEraLabel(year))} · 戳一戳</span>
+        <span>${escapeHtml(reportEraLabel(year))} / 戳一戳</span>
         <span class="pk-kicker-meta">我戳出去 <b>${fmt(pokeTotal)}</b> 次<i>/</i>被戳 <b>${fmt(
           pokeMeTotal,
         )}</b> 次</span>
@@ -1946,7 +1950,7 @@ function pokeSlide(data: Record<string, unknown>, inlinedAsset: AssetLookup): st
       </div>
       <p class="pk-lanes-note">每一点 = 一次戳一戳</p>
       <p class="pk-mood">${mood}</p>
-    </div>${slideFoot(`${reportPeriodLabel(year)} · POKES`)}`;
+    </div>${slideFoot(`${reportPeriodLabel(year)} / POKES`)}`;
 }
 
 /** 「复读」页：同一句话一行行变小变淡 —— 层叠回声。 */
@@ -1971,7 +1975,7 @@ function echoSlide(data: Record<string, unknown>): string {
     ? '一句话被那么多人接住，就不再只是一个人的了——那一次的齐声里，有你。'
     : featured
       ? '你没有跟上那一次，但群里那么多人在同一秒说了同一句话——热闹是会传染的。'
-      : '这一年没有足够长的齐声——下一条被大家跟上的话，可能就由你开头。';
+      : `${escapeHtml(reportTimePhrase(year))}没有足够长的齐声——下一条被大家跟上的话，可能就由你开头。`;
 
   const body = featured
     ? `<p class="ec-where">在「<em>${escapeHtml(
@@ -1985,17 +1989,17 @@ function echoSlide(data: Record<string, unknown>): string {
       <p class="ec-count"><span>这句话连着响了</span><b>${fmt(
         Number(featured.count ?? 0),
       )}</b><span>次</span></p>`
-    : '<p class="ec-where">这一年，群里还没唱到同一句。</p>';
+    : `<p class="ec-where">${escapeHtml(reportTimePhrase(year))}，群里还没唱到同一句。</p>`;
 
   const band = (label: string, value: number, unit: string, note: string): string =>
     `<div class="ec-band-cell"><dt>${escapeHtml(label)}</dt><dd><b>${fmt(
       value,
     )}</b><i>${unit}</i></dd><p class="ec-band-note">${note}</p></div>`;
 
-  return `${slideOpen('齐')}
+  return `${slideOpen('齐', year)}
     <div class="ec">
       <div class="ec-kicker">
-        <span>${escapeHtml(reportEraLabel(year))} · 复读</span>
+        <span>${escapeHtml(reportEraLabel(year))} / 复读</span>
         <span class="ec-kicker-meta"><b>${fmt(runs)}</b> 场齐声<i>/</i><b>${fmt(
           messages,
         )}</b> 条重复</span>
@@ -2007,13 +2011,13 @@ function echoSlide(data: Record<string, unknown>): string {
       }</p>
       ${body}
       <div class="ec-band">
-        ${band('我跟上过', participated, '场', participated > 0 ? '至少一次，我在人群里' : '这一年你没接上去')}
+        ${band('我跟上过', participated, '场', participated > 0 ? '至少一次，我在人群里' : `${escapeHtml(reportTimePhrase(year))}你没接上去`)}
         ${band('全群齐声', runs, '场', `被重复的消息共 ${fmt(messages)} 条`)}
         ${band('我参与的最长一轮', Number(mineLongest?.count ?? 0), '条', escapeHtml(String(mineLongest?.groupName ?? '还没有那一轮')))}
         ${band('全群最长一轮', Number(longest?.count ?? 0), '条', escapeHtml(String(longest?.groupName ?? '还没有那一轮')))}
       </div>
       <p class="ec-mood">${mood}</p>
-    </div>${slideFoot(`${reportPeriodLabel(year)} · ECHO`)}`;
+    </div>${slideFoot(`${reportPeriodLabel(year)} / ECHO`)}`;
 }
 
 /**
@@ -2025,7 +2029,6 @@ function echoSlide(data: Record<string, unknown>): string {
  */
 function homeSlide(data: Record<string, unknown>): string {
   const year = Number(data.year ?? 0);
-  const allTime = isAllTimeYear(year);
   const activeGroupCount = Number(data.activeGroupCount ?? 0);
   const groupSentTotal = Number(data.groupSentTotal ?? 0);
   const top = (data.top ?? null) as {
@@ -2042,11 +2045,11 @@ function homeSlide(data: Record<string, unknown>): string {
   } | null;
 
   if (!top) {
-    return `${slideOpen('群')}
+    return `${slideOpen('群', year)}
       <div class="hm">
-        <div class="hm-kicker"><span>${escapeHtml(reportEraLabel(year))} · 我的主场</span></div>
+        <div class="hm-kicker"><span>${escapeHtml(reportEraLabel(year))} / 我的主场</span></div>
         <p class="hm-mood">群聊记录还在，但本地没有足够的群资料，讲不出这座主场。</p>
-      </div>${slideFoot(`${reportPeriodLabel(year)} · HOME`)}`;
+      </div>${slideFoot(`${reportPeriodLabel(year)} / HOME`)}`;
   }
 
   const name = String(top.groupName ?? top.groupCode ?? '这个群');
@@ -2086,7 +2089,7 @@ function homeSlide(data: Record<string, unknown>): string {
   const topicsHtml =
     topics.length > 0
       ? `<div class="hm-topics">
-          <p class="hm-topics-in">这一年，这里的人都在聊</p>
+          <p class="hm-topics-in">${escapeHtml(reportTimePhrase(year))}，这里的人都在聊</p>
           <p class="hm-topics-words">
             ${topics
               .map(
@@ -2101,15 +2104,15 @@ function homeSlide(data: Record<string, unknown>): string {
   const width = [...name].reduce((sum, char) => sum + (/\p{Script=Han}/u.test(char) ? 1 : 0.62), 0);
   const nameClass = width > 11 ? ' xl' : width > 7 ? ' long' : '';
 
-  return `${slideOpen('群')}
+  return `${slideOpen('群', year)}
     <div class="hm">
       <div class="hm-kicker">
-        <span>${escapeHtml(reportEraLabel(year))} · 我的主场</span>
+        <span>${escapeHtml(reportEraLabel(year))} / 我的主场</span>
         <span class="hm-kicker-meta"><b>${fmt(activeGroupCount)}</b> 个群说过话 / <b>${fmt(
           groupSentTotal,
         )}</b> 条群消息</span>
       </div>
-      <p class="hm-lede">${allTime ? '有记录以来' : `${year} 年`}，你把最多的话，留给了一个地方——</p>
+      <p class="hm-lede">${escapeHtml(reportNarrativeEra(year))}，你把最多的话，留给了一个地方——</p>
       <h2 class="hm-name${nameClass}">${escapeHtml(name)}</h2>
       <p class="hm-countline">
         <span class="hm-count">${fmt(count)}</span>
@@ -2121,7 +2124,7 @@ function homeSlide(data: Record<string, unknown>): string {
       ${sigHtml}
       ${topicsHtml}
       <p class="hm-mood">${fmt(count)} 次开口，次次都有人接。热闹从来不是噪音—— 是有人一直在，把你的话稳稳接住。</p>
-    </div>${slideFoot(`${reportPeriodLabel(year)} · HOME`)}`;
+    </div>${slideFoot(`${reportPeriodLabel(year)} / HOME`)}`;
 }
 
 /**
@@ -2184,7 +2187,7 @@ function monthsSlide(data: Record<string, unknown>, inlinedAsset: AssetLookup): 
       const carried = 'carried' in cell && cell.carried;
       const face = top
         ? avatarImg(inlinedAsset, top.peerUin, String(top.peerName ?? ''), 'mo-mini-face')
-        : '<span class="mo-mini is-empty">·</span>';
+        : '<span class="mo-mini is-empty">—</span>';
       return `<li class="mo-month${ours}${quiet}${carried ? ' carried' : ''}">
         <span class="mo-month-label">${carried ? '<em class="mo-year-tag">去年</em>' : ''}${escapeHtml(label)}</span>
         <span class="mo-mini">${face}</span>
@@ -2194,10 +2197,10 @@ function monthsSlide(data: Record<string, unknown>, inlinedAsset: AssetLookup): 
     })
     .join('');
 
-  return `${slideOpen(String(year))}
+  return `${slideOpen(isAllTimeYear(year) ? 'ALL' : String(year), year)}
     <div class="mo">
       <div class="mo-kicker">
-        <span>${escapeHtml(reportEraLabel(year))} · 陪你走过 12 个月</span>
+        <span>${escapeHtml(reportEraLabel(year))} / 陪你走过 12 个月</span>
         <span class="mo-kicker-meta"><b>${fmt(Number(data.friendCount ?? 0))}</b> 位好友 / <b>${fmt(
           Number(data.totalMessages ?? 0),
         )}</b> 条私聊</span>
@@ -2233,10 +2236,10 @@ function monthsSlide(data: Record<string, unknown>, inlinedAsset: AssetLookup): 
               <ol class="mo-months">${calendar}</ol>
             </div>
             <p class="mo-mood">时间会替你筛人——留下来的，是那个总在对话框另一头、从未缺席的人。</p>`
-          : `<div class="mo-lede">${escapeHtml(reportEraLabel(year))}，这一年还没有足够多的双向私聊，
+          : `<div class="mo-lede">${escapeHtml(reportEraLabel(year))}还没有足够多的双向私聊，
               讲不出「谁陪你走过」的故事。</div>`
       }
-    </div>${slideFoot(`${reportPeriodLabel(year)} · MONTHS`)}`;
+    </div>${slideFoot(`${reportPeriodLabel(year)} / MONTHS`)}`;
 }
 
 /**
@@ -2326,10 +2329,10 @@ function mateSlide(data: Record<string, unknown>, inlinedAsset: AssetLookup): st
       }
     : null;
 
-  return `${slideOpen('缘')}
+  return `${slideOpen('缘', year)}
     <div class="mt">
       <div class="mt-kicker">
-        <span>${escapeHtml(reportEraLabel(year))} · 还没加好友的同路人</span>
+        <span>${escapeHtml(reportEraLabel(year))} / 还没加好友的同路人</span>
         <span class="mt-kicker-meta"><b>${fmt(Number(data.groupCount ?? 0))}</b> 个群 / <b>${fmt(
           Number(data.personCount ?? 0),
         )}</b> 位未加好友的群友</span>
@@ -2384,20 +2387,20 @@ function mateSlide(data: Record<string, unknown>, inlinedAsset: AssetLookup): st
             <p class="mt-mood">${escapeHtml(MATE_MOOD)}</p>`
           : `<p class="mt-lede">在这些群里，还没有一个值得专门加好友的「重逢」。</p>`
       }
-    </div>${slideFoot(`${reportPeriodLabel(year)} · MATE`)}`;
+    </div>${slideFoot(`${reportPeriodLabel(year)} / MATE`)}`;
 }
 
 function endSlide(data: Record<string, unknown>): string {
   const year = Number(data.year ?? 0);
   const allTime = isAllTimeYear(year);
-  return `${slideOpen('FIN', true)}
+  return `${slideOpen('FIN', year, true)}
     <div class="end">
       <div class="end-line">${allTime ? '你说过的话，全都替你收好了。' : '这一年的话，都说到这里了。'}</div>
       <div class="end-title">The End</div>
       <div class="end-sub">聊天记录只留在这台电脑上，哪儿也不去。<br>${
         allTime ? '往后的日子，我们继续写。' : '明年今天，愿你带着更好的故事再来。'
       }</div>
-    </div>${slideFoot(`${reportPeriodLabel(year)} · FIN`)}`;
+    </div>${slideFoot(`${reportPeriodLabel(year)} / FIN`)}`;
 }
 
 /** QQ 空间说说正文 → 一行可读的安全摘录（提及 / 表情 token 只做文本兜底）。 */
@@ -2449,7 +2452,7 @@ function qzoneSlide(data: Record<string, unknown>): string {
       const date = qzoneDay(Number(post.time ?? 0), allTime);
       return `<div class="qz-frame"><span class="qz-frame-date">${escapeHtml(
         date,
-      )}</span>${tags.length > 0 ? `<span class="qz-frame-tag">${tags.join(' · ')}</span>` : ''}<p class="qz-frame-text">${escapeHtml(
+      )}</span>${tags.length > 0 ? `<span class="qz-frame-tag">${tags.join(' ')}</span>` : ''}<p class="qz-frame-text">${escapeHtml(
         qzoneQuote(post.content),
       )}</p></div>`;
     })
@@ -2462,16 +2465,16 @@ function qzoneSlide(data: Record<string, unknown>): string {
           <p class="qz-gem-quote">“${escapeHtml(qzoneQuote(highlight.post.content))}”</p>
           <p class="qz-gem-meta">${escapeHtml(
             qzoneDay(Number(highlight.post.time ?? 0), allTime),
-          )} · <b>${fmt(Number(highlight.count ?? 0))}</b> ${highlight.metric === 'like' ? '次赞' : '条评论'}</p>
+          )}，<b>${fmt(Number(highlight.count ?? 0))}</b> ${highlight.metric === 'like' ? '次赞' : '条评论'}</p>
         </div>
         <div class="qz-gem-mark" aria-hidden>”</div>
       </div>`
     : '';
 
-  return `${slideOpen('忆')}
+  return `${slideOpen('忆', year)}
     <div class="qz">
       <div class="qz-kicker">
-        <span>${escapeHtml(reportEraLabel(year))} · QQ 空间回忆</span>
+        <span>${escapeHtml(reportEraLabel(year))} / QQ 空间回忆</span>
         <span class="qz-kicker-meta">${allTime && firstYear ? `<b>${escapeHtml(firstYear.trim())}</b> 起 / ` : ''}<b>${fmt(
           Number(data.total ?? 0),
         )}</b> 条说说</span>
@@ -2486,12 +2489,12 @@ function qzoneSlide(data: Record<string, unknown>): string {
       ${
         frames
           ? `<div class="qz-reel">
-              <p class="qz-reel-in">时光胶片 · ${allTime ? '往回翻，每一帧都是你' : `这一年，你留在空间里的画面`}</p>
+              <p class="qz-reel-in">时光胶片：${allTime ? '往回翻，每一帧都是你' : `这一年，你留在空间里的画面`}</p>
               <div class="qz-frames">${frames}</div>
             </div>`
           : ''
       }
-    </div>${slideFoot(`${reportPeriodLabel(year)} · QZONE`)}`;
+    </div>${slideFoot(`${reportPeriodLabel(year)} / QZONE`)}`;
 }
 
 function devicesSlide(data: Record<string, unknown>): string {
@@ -2534,7 +2537,17 @@ function devicesSlide(data: Record<string, unknown>): string {
       ? `<div class="dv-group">
           <div class="dv-group-head">
             <b>实时记录的发送端</b>
-            <span>${fmt(liveTotal)} 条${Number(live?.botCount ?? 0) > 0 ? ` · 另含 ${fmt(Number(live?.botCount ?? 0))} 条机器人` : ''}${Number(live?.officialCount ?? 0) > 0 ? ` · ${fmt(Number(live?.officialCount ?? 0))} 条公众号` : ''}</span>
+            <span>${fmt(liveTotal)} 条${(() => {
+              const extra = [
+                Number(live?.botCount ?? 0) > 0
+                  ? `${fmt(Number(live?.botCount ?? 0))} 条机器人`
+                  : '',
+                Number(live?.officialCount ?? 0) > 0
+                  ? `${fmt(Number(live?.officialCount ?? 0))} 条公众号`
+                  : '',
+              ].filter(Boolean);
+              return extra.length > 0 ? `，另含 ${extra.join('、')}` : '';
+            })()}</span>
           </div>
           ${livePlatforms
             .map((item) => {
@@ -2564,7 +2577,7 @@ function devicesSlide(data: Record<string, unknown>): string {
       ? `<div class="dv-group">
           <div class="dv-group-head">
             <b>本地消息特征分布</b>
-            <span>私聊 ${fmt(c2cTotal)} 条 · 群聊 ${fmt(groupTotal)} 条</span>
+            <span>私聊 ${fmt(c2cTotal)} 条，群聊 ${fmt(groupTotal)} 条</span>
           </div>
           ${clusters
             .map((item) => {
@@ -2581,18 +2594,18 @@ function devicesSlide(data: Record<string, unknown>): string {
             .join('')}
         </div>`
       : '';
-  return `${slideOpen('OS')}
+  return `${slideOpen('OS', year)}
     <div class="dv">
       <div class="dv-kicker">
-        <span>${escapeHtml(reportEraLabel(year))} · 常用设备分布</span>
+        <span>${escapeHtml(reportEraLabel(year))} / 常用设备分布</span>
         <span class="dv-kicker-meta">${liveTotal > 0 ? `<b>${fmt(liveTotal)}</b> 条实时记录` : ''}${liveTotal > 0 && clusterTotal > 0 ? ' / ' : ''}${clusterTotal > 0 ? `<b>${fmt(friendTotal)}</b> 位私聊好友` : ''}</span>
       </div>
       <div>
-        <p class="dv-lede">${isAllTimeYear(year) ? '有记录以来' : `${escapeHtml(year)} 年`}，对面最常拿起的设备是——</p>
+        <p class="dv-lede">${escapeHtml(reportNarrativeEra(year))}，对面最常拿起的设备是——</p>
         <div class="dv-word">${escapeHtml(heroLabel)}</div>
         <div class="dv-share-line">
           <span class="dv-share">${pct(heroShareRaw)}</span>
-          <span class="dv-sub">${liveTotal > 0 ? `完整模式实时记录 · ${fmt(liveTotal)} 条人类消息` : `本地消息特征参考 · ${fmt(clusterTotal)} 条消息`}</span>
+          <span class="dv-sub">${liveTotal > 0 ? `完整模式实时记录（${fmt(liveTotal)} 条人类消息）` : `本地消息特征参考（${fmt(clusterTotal)} 条消息）`}</span>
         </div>
         <p class="dv-note">${liveTotal > 0 ? '实时记录源自完整模式接收的消息构建号；本地特征参考基于收到的纯文本与群引用回复，两套数据分开统计。' : '依据收到的私聊纯文本、群纯文本与引用回复特征推断，不区分具体桌面系统或 iPhone / iPad。'}</p>
       </div>
@@ -2606,11 +2619,11 @@ function devicesSlide(data: Record<string, unknown>): string {
             </div>`
           : ''
       }
-    </div>${slideFoot(`${reportPeriodLabel(year)} · DEVICES`)}`;
+    </div>${slideFoot(`${reportPeriodLabel(year)} / DEVICES`)}`;
 }
 
-function genericSlide(slide: ExportSlide): string {
-  return `${slideOpen(slide.page.category)}
+function genericSlide(slide: ExportSlide, year: number): string {
+  return `${slideOpen(slide.page.category, year)}
     <div class="eyebrow">${escapeHtml(slide.page.category)}</div>
     <div class="title">${escapeHtml(slide.page.title)}</div>
     <div class="desc">${escapeHtml(slide.page.description)}</div>
@@ -2690,7 +2703,7 @@ export function buildReportHtml(
       if (slide.page.id === 'qzone') return qzoneSlide(data);
       if (slide.page.id === 'devices') return devicesSlide(data);
       if (slide.page.id === 'end') return endSlide(data);
-      return genericSlide(slide);
+      return genericSlide(slide, year);
     })
     .join('\n');
   return `<!doctype html>
@@ -2698,7 +2711,7 @@ export function buildReportHtml(
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${escapeHtml(reportPeriodLabel(year))} 年度报告</title>
+<title>${escapeHtml(reportDocumentTitle(year))}</title>
 <style>${CSS}${INTERACTIVE_CSS}</style>
 </head>
 <body>

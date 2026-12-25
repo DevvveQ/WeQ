@@ -517,7 +517,7 @@ export function LocationSharePanel({
                   key={item.id}
                   type="button"
                   className={cn('lbs-speed-chip', speed === item.id && 'is-on')}
-                  title={`${item.label} · ${item.metersPerSecond} 米/秒`}
+                  title={`${item.label}（${item.metersPerSecond} 米/秒）`}
                   onClick={() => setSpeed(item.id)}
                 >
                   {item.id === 'walk' ? <Footprints size={13} strokeWidth={2.2} /> : null}
@@ -533,7 +533,7 @@ export function LocationSharePanel({
               {session.status === 2 ? '已结束' : '共享中'}
               <NumericText>
                 {session.lastReportAt
-                  ? ` · ${Math.max(0, Math.round((Date.now() - session.lastReportAt) / 1000))}s 前上报`
+                  ? `，${Math.max(0, Math.round((Date.now() - session.lastReportAt) / 1000))}s 前上报`
                   : ''}
               </NumericText>
             </span>

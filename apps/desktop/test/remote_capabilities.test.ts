@@ -24,6 +24,7 @@ it.each([
   'dbRepair.scanAccount',
   'dbRepair.deleteReport',
   'remote.setEnabled',
+  'remote.setLanPort',
   'remote.setWebEnabled',
   'remote.refreshNetwork',
   'remote.setAccountConfigIds',

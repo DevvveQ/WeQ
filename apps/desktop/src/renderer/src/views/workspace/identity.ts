@@ -9,7 +9,7 @@ import { previewNodes, previewNodesToText } from '../../lib/conversationPreview'
 import { selfIdentityValues } from '../../lib/selfIdentity';
 import { classifyChatType, isGroupTempChatType } from '@weq/codec';
 import { contactSenderName, contactTitle } from '../../lib/contactTitle';
-import { displayGroupMemberName } from '../../im-template/template/user';
+import { displayGroupName, displayGroupMemberName } from '../../im-template/template/user';
 import type { GroupPreviewNameIndex } from '../../lib/visibleConversationProfiles';
 import type {
   Contact,
@@ -341,7 +341,7 @@ export function groupNotifyToGroupRequest(
       conversationId: groupUin,
       identityLabel: group?.identityLabel ?? '群号',
       identityValue: group?.identityValue ?? groupUin,
-      name: notify.groupName || group?.name || groupUin,
+      name: group ? displayGroupName(group, groupUin) : notify.groupName || groupUin,
       avatarUrl: group?.avatarUrl ?? groupAvatarSrc(groupUin),
       announcement: group?.announcement ?? null,
       memberCount: group?.memberCount ?? 0,
@@ -580,10 +580,9 @@ export function contactToConversation(
       otherUser: null,
       group: {
         id: c.targetUid,
-        name:
-          !c.targetDisplayName && !c.targetRemark
-            ? groupNameByCode.get(c.targetUid) || title
-            : title,
+        // 群名片与资料页大标题需要真实群名，备注独立存放，展示位统一经 displayGroupName 取用。
+        name: c.targetDisplayName || c.targetUid,
+        remark: c.targetRemark || null,
         identityLabel: 'Group',
         identityValue: c.targetUid,
         avatarUrl: avatarSrc(c),

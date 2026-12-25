@@ -13,6 +13,7 @@
 .group-album-dialog {
   display: grid;
   width: min(720px, calc(100vw - 48px));
+  height: min(680px, calc(100vh - 64px));
   max-height: min(720px, calc(100vh - 64px));
   grid-template-rows: auto minmax(0, 1fr);
   overflow: hidden;

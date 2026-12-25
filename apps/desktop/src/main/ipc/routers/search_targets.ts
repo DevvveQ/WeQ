@@ -40,9 +40,8 @@ export function createSearchTargetsRouter(
         const check = () => {
           if (resolve(input) !== services) throw new Error('账号已切换');
         };
-        const name =
-          (await services.groupInfo.getGroupDetail(BigInt(input.groupCode)))?.groupName ||
-          input.groupCode;
+        const detail = await services.groupInfo.getGroupDetail(BigInt(input.groupCode));
+        const name = detail?.remark?.trim() || detail?.groupName?.trim() || input.groupCode;
         check();
         if (input.kind === 'groupBulletin') {
           const seen = new Set<string>();

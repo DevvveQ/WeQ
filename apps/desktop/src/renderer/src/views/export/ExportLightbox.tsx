@@ -32,6 +32,7 @@ import { BaselinePicker } from './BaselinePicker';
 import { useRemoteClient } from '../../lib/remoteClient';
 import { ExportReportControl } from './ExportReportControl';
 import { BusinessExportDetails, ExportFormatHint } from './StructuredExportControls';
+import { DEFAULT_RECOGNITION_PRIORITIES } from '@weq/service/recognition-priority';
 import { structuredExportOptions } from './StructuredExportControls.shared';
 import { ExportContentSelector } from './ExportContentSelector';
 import {
@@ -258,6 +259,7 @@ export function ExportLightbox({
   initialSchedule = DEFAULT_SCHEDULE,
   submitting = false,
   disabled = false,
+  disabledReason,
   onPickPath,
   onClose,
   onConfirm,
@@ -287,6 +289,8 @@ export function ExportLightbox({
   initialSchedule?: Schedule;
   submitting?: boolean;
   disabled?: boolean;
+  /** 外部置灰确认按钮时展示给用户的具体原因。 */
+  disabledReason?: string | null;
   /** Optional async directory picker; returns the chosen path or null. */
   onPickPath?: () => Promise<string | null>;
   /**
@@ -351,8 +355,8 @@ export function ExportLightbox({
   const authorizationOptions: ExportOptions = {
     ...opts,
     // 在确认导出前也能预览是否需要授权。实际优先级在确认时读取。
-    voicePriority: isScheduled ? undefined : 'local',
-    ocrPriority: isScheduled ? undefined : 'qq',
+    voicePriority: isScheduled ? undefined : DEFAULT_RECOGNITION_PRIORITIES.voice,
+    ocrPriority: isScheduled ? undefined : DEFAULT_RECOGNITION_PRIORITIES.ocr,
     completeMessages: !noMessageBackfill && opts.completeMessages,
   };
   /** 在线功能在确认导出时授权；选择开关本身不启动抓包。 */
@@ -425,6 +429,18 @@ export function ExportLightbox({
             formats.some((value) => value === 'chatlab.json' || value === 'chatlab.jsonl')
           ? 'ChatLab 需要导出消息正文，请选择消息正文或移除 ChatLab 格式'
           : null;
+
+  const disabledBlockReason =
+    selectionError ??
+    (disabled
+      ? disabledReason?.trim() || '当前暂不可开始导出'
+      : submitting
+        ? '正在创建导出任务，请稍候'
+        : confirming
+          ? '正在检查导出条件，请稍候'
+          : requestingFormat
+            ? '请先确认导出格式提示'
+            : null);
 
   function patch(next: Partial<ExportOptions>): void {
     setOpts((o) => ({ ...o, ...next }));
@@ -522,8 +538,10 @@ export function ExportLightbox({
                 ...opts,
                 voicePriority: isScheduled
                   ? undefined
-                  : (settings?.voiceTranscribe?.priority ?? 'local'),
-                ocrPriority: isScheduled ? undefined : (settings?.ocr?.priority ?? 'qq'),
+                  : (settings?.voiceTranscribe?.priority ?? DEFAULT_RECOGNITION_PRIORITIES.voice),
+                ocrPriority: isScheduled
+                  ? undefined
+                  : (settings?.ocr?.priority ?? DEFAULT_RECOGNITION_PRIORITIES.ocr),
                 ocrConcurrency: settings?.ocr?.onlineConcurrency ?? opts.ocrConcurrency,
                 onlineConcurrency:
                   settings?.voiceTranscribe?.onlineConcurrency ?? opts.onlineConcurrency,
@@ -1013,18 +1031,18 @@ export function ExportLightbox({
           <span
             className="weq-exp-dialog-foot-note"
             id={validationId}
-            role={selectionError ? 'status' : undefined}
+            role={disabledBlockReason ? 'status' : undefined}
           >
-            {selectionError ? (
-              selectionError
+            {disabledBlockReason ? (
+              disabledBlockReason
             ) : isMessageFlow ? (
-              <NumericText>{`${formats.length ? `${formats.length} 种格式` : '仅资源'}${opts.exportMedia ? ' · 含媒体' : ''}${opts.exportAvatar ? ' · 头像' : ''}${
-                opts.dress.bubble || opts.dress.font || opts.dress.widget ? ' · 装扮' : ''
+              <NumericText>{`${formats.length ? `${formats.length} 种格式` : '仅资源'}${opts.exportMedia ? '，含媒体' : ''}${opts.exportAvatar ? '，含头像' : ''}${
+                opts.dress.bubble || opts.dress.font || opts.dress.widget ? '，含装扮' : ''
               }`}</NumericText>
             ) : isQzone ? (
-              <NumericText>{`${wantQzonePosts ? '空间' : ''}${wantQzonePosts && wantQzoneAlbums ? ' + ' : ''}${wantQzoneAlbums ? '相册' : ''} · ${formats.length} 种格式${opts.exportMedia ? ' · 含媒体' : ''}${wantQzonePosts && opts.qzoneInteractions ? ' · 含评论/赞' : ''}`}</NumericText>
+              <NumericText>{`${wantQzonePosts ? '空间' : ''}${wantQzonePosts && wantQzoneAlbums ? ' + ' : ''}${wantQzoneAlbums ? '相册' : ''}，${formats.length} 种格式${opts.exportMedia ? '，含媒体' : ''}${wantQzonePosts && opts.qzoneInteractions ? '，含评论/赞' : ''}`}</NumericText>
             ) : isContacts ? (
-              <NumericText>{`${formats.length} 种格式${opts.exportAvatar ? ' · 含头像' : ''}`}</NumericText>
+              <NumericText>{`${formats.length} 种格式${opts.exportAvatar ? '，含头像' : ''}`}</NumericText>
             ) : null}
           </span>
           <button type="button" className="weq-exp-btn" onClick={onClose}>
@@ -1038,8 +1056,8 @@ export function ExportLightbox({
             disabled={
               submitting || disabled || confirming || requestingFormat || Boolean(selectionError)
             }
-            title={selectionError ?? undefined}
-            aria-describedby={selectionError ? validationId : undefined}
+            title={disabledBlockReason ?? undefined}
+            aria-describedby={disabledBlockReason ? validationId : undefined}
           >
             {submitting ? <Loader2 size={15} className="weq-exp-spin" /> : null}
             {isScheduled ? '创建定时任务' : '开始导出'}

@@ -13,11 +13,16 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { databaseRequestSignal } from '@weq/db';
 import { serialize } from 'node:v8';
-import { CONVERSATION_RECORD_TYPES, MESSAGE_CATEGORIES, OperationError } from '@weq/service';
+import {
+  CONVERSATION_RECORD_TYPES,
+  MESSAGE_CATEGORIES,
+  OperationError,
+  fetchQqUrlInfo,
+} from '@weq/service';
 import { MESSAGE_REGEX_MAX_LENGTH } from '@weq/service/regex-search-pattern';
 import { chatFileThumbnailCacheKey } from '@weq/service/file-image';
 import { chatImageFileLocalPath } from '@weq/service/message-filter';
-import { qqActionUnavailable } from '../../../shared/qq_action_availability';
+import { qqActionUnavailableOn } from '../../../shared/qq_action_availability';
 import { MsgType } from '@weq/codec/proto/msg/40900';
 
 import { z } from 'zod/v3';
@@ -138,9 +143,11 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, extname, join } from 'node:path';
 import { requireChatApi } from './ai_api_status';
 import {
+  boostLiveDbWatch,
   getAppContext,
   requireBootstrap,
   dbEventBus,
+  setWatchedProfileUids,
   matchLiveGroupKeyword,
   type LiveMessageNoticeBatch,
   accountEventBus,
@@ -319,6 +326,7 @@ import {
   type MessagePageOptions,
 } from '@weq/service';
 import type { GroupInfoChange } from '../../group_info_watch';
+import type { ProfileInfoChange } from '../../profile_info_watch';
 import type { QqLiveBusinessBatch, QqLivePeer } from '../../../shared/qq_live_business';
 import type { GroupReactionStates } from '../../qq_sync/group_reaction_watch';
 import {
@@ -1914,6 +1922,12 @@ export const accountRouter = router({
     },
     (input) => requireExpectedAccount(input.expectedAccountUin, input.expectedAccountConfigId),
     assertCurrentAccountWritable,
+    {
+      groupChanged: (groupCode) =>
+        dbEventBus.emit('group-info-changed', { at: Date.now(), groupCode, directory: false }),
+      profileChanged: (uids) =>
+        uids.length && dbEventBus.emit('profile-info-changed', { at: Date.now(), uids }),
+    },
   ),
   analysisReports: createAnalysisReportsRouter((input) =>
     requireExpectedAccount(input.expectedAccountUin, input.expectedAccountConfigId),
@@ -1956,7 +1970,7 @@ export const accountRouter = router({
   memeSuggest: memeSuggestRouter,
   // ---- 消息输入框表情面板（系统/字符/最近/收藏/商城/GIF）----
   emojiPanel: emojiPanelRouter,
-  // ---- 导出中心 · 导出表情包（自己的 / 收到的）----
+  // ---- 导出中心 / 导出表情包（自己的 / 收到的）----
   emojiPack: emojiPackRouter,
   // ---- File 目录 (nt_data/File/Ori) + 下载文件 (file_assistant.db) browser ----
   fileResource: fileResourceRouter,
@@ -2782,7 +2796,7 @@ export const accountRouter = router({
           .object({
             useTrainingSamples: z.boolean().optional(),
             useLongTermMemory: z.boolean().optional(),
-            reasoningEffort: z.string().trim().min(1).max(64).optional(),
+            reasoningEffort: z.string().trim().max(64).optional(),
           })
           .optional(),
         name: z.string().optional(),
@@ -4312,6 +4326,10 @@ export const accountRouter = router({
           start: z.number().int().nonnegative().optional(),
           end: z.number().int().nonnegative().optional(),
           sender: z.string().max(128).optional(),
+          senderUin: z
+            .string()
+            .regex(/^[1-9]\d{0,19}$/)
+            .optional(),
           senders: z.array(z.string().max(128)).optional(),
           recordType: z.enum(CONVERSATION_RECORD_TYPES).optional(),
           keyword: z.string().max(512).optional(),
@@ -5241,6 +5259,44 @@ export const accountRouter = router({
         requireExpectedAccount(input.expectedAccountUin, input.expectedAccountConfigId) !== services
       )
         throw new Error('账号已切换，请重新读取资料');
+      if (input.kind === 'group' && names?.nick) {
+        const changed = await services.groupInfo.recordConfirmedGroupField(
+          input.target,
+          'name',
+          names.nick,
+          { source: 'cloud', requireCurrent: true },
+        );
+        if (changed) {
+          dbEventBus.emit('group-info-changed', {
+            at: Date.now(),
+            groupCode: input.target,
+            directory: false,
+          });
+        }
+      } else if (input.kind === 'user' && local?.uid && local.isFriend && names) {
+        const nickChanged = names.nick
+          ? await services.profile.recordConfirmedField(
+              local.uid,
+              'nick',
+              names.nick,
+              undefined,
+              'cloud',
+            )
+          : false;
+        const remarkChanged =
+          'remark' in names && names.remark !== undefined
+            ? await services.profile.recordConfirmedField(
+                local.uid,
+                'remark',
+                names.remark,
+                undefined,
+                'cloud',
+              )
+            : false;
+        if (nickChanged || remarkChanged) {
+          dbEventBus.emit('profile-info-changed', { at: Date.now(), uids: [local.uid] });
+        }
+      }
       return {
         name: names?.nick ?? '',
         remark: names && 'remark' in names ? names.remark : undefined,
@@ -5427,10 +5483,19 @@ export const accountRouter = router({
   getGroupDetail: directoryProcedure
     .input(exportAccountBindingInput.extend({ groupCode: z.string().min(1) }))
     .query(async ({ input }) => {
-      const detail = await scopedGroupRead(input, (services) =>
-        services.groupInfo.getGroupDetail(BigInt(input.groupCode)),
-      );
-      return detail ? groupDetailToWire(detail) : null;
+      return scopedGroupRead(input, async (services) => {
+        const groupCode = BigInt(input.groupCode);
+        const detail = await services.groupInfo.getGroupDetail(groupCode);
+        if (!detail) return null;
+        const selfJoinedAt =
+          detail.leaveFlag === 0 && typeof services.groupInfo.getSelfJoinTime === 'function'
+            ? await services.groupInfo.getSelfJoinTime(groupCode)
+            : undefined;
+        return {
+          ...groupDetailToWire(detail),
+          ...(typeof selfJoinedAt === 'number' && selfJoinedAt > 1 ? { selfJoinedAt } : {}),
+        };
+      });
     }),
 
   getGroupExtendedProfile: procedure
@@ -6520,6 +6585,7 @@ export const accountRouter = router({
       let offline: OfflineClientClusterAnalysis | null = null;
       let localStatus: 'unavailable' | 'found' | 'missing' | 'error' = 'unavailable';
       let msgTimeMs: number | null = null;
+      let sendType: string | null = null;
       if (input.msgId && input.msgId !== '0' && /^-?\d{1,20}$/.test(input.msgId)) {
         try {
           const details = await services.msgs.messageRecordDetails({
@@ -6528,6 +6594,14 @@ export const accountRouter = router({
             msgId: input.msgId,
           });
           if (details) {
+            const rawSendType = details.columns['40013'];
+            if (typeof rawSendType === 'number' && Number.isInteger(rawSendType)) {
+              sendType = String(rawSendType);
+            } else if (typeof rawSendType === 'bigint') {
+              sendType = rawSendType.toString();
+            } else if (typeof rawSendType === 'string' && /^\d{1,3}$/.test(rawSendType)) {
+              sendType = rawSendType;
+            }
             const rawSendTime = details.columns['40050'];
             const sendTimeSec =
               typeof rawSendTime === 'number'
@@ -6561,7 +6635,9 @@ export const accountRouter = router({
           // 辅助时间范围不可用时仍返回本条消息的查询结果。
         }
       }
-      return { live, sourceStatus, localStatus, offline, coverage };
+      const record = services.accountConfig?.getRecord?.();
+      const allowLocalSendType = !(record?.static || record?.mobile);
+      return { live, sourceStatus, localStatus, offline, coverage, allowLocalSendType, sendType };
     }),
 
   setDeviceBuildOverride: procedure
@@ -7201,6 +7277,7 @@ export const accountRouter = router({
         targetId: input.targetId,
         ...(input.targetUin ? { targetUin: input.targetUin } : {}),
       });
+      boostLiveDbWatch(3000);
       return { ok: true };
     }),
 
@@ -7605,6 +7682,34 @@ export const accountRouter = router({
       };
       dbEventBus.on('group-info-changed', handler);
       return () => dbEventBus.off('group-info-changed', handler);
+    });
+  }),
+
+  /** 登记当前可见/已打开的非好友 UID，供资料库监听精准对比而不扫全表。 */
+  setWatchedProfileUids: procedure
+    .input(
+      exportAccountBindingInput.extend({
+        uids: z.array(z.string().max(128)).max(512),
+      }),
+    )
+    .mutation(({ input }) => {
+      requireExpectedAccount(input.expectedAccountUin, input.expectedAccountConfigId);
+      setWatchedProfileUids(input.uids);
+      return { ok: true as const };
+    }),
+
+  /** 好友或已登记可见联系人的昵称、备注、签名发生变化。 */
+  onProfileInfoChanged: procedure.input(exportAccountBindingInput).subscription(({ input }) => {
+    const services = requireExpectedAccount(
+      input.expectedAccountUin,
+      input.expectedAccountConfigId,
+    );
+    return observable<ProfileInfoChange>((emit) => {
+      const handler = (change: ProfileInfoChange): void => {
+        if (getAppContext().services === services) emit.next(change);
+      };
+      dbEventBus.on('profile-info-changed', handler);
+      return () => dbEventBus.off('profile-info-changed', handler);
     });
   }),
 
@@ -8162,6 +8267,7 @@ export const accountRouter = router({
         random: z.number().int().positive().max(0x7fff_ffff).optional(),
         tempGroupCode: tempGroupCodeInput,
         elements: z.array(z.any()).min(1),
+        allowBareReply: z.boolean().optional(),
         dress: z.any().optional(),
         preparedChatFont: z
           .object({
@@ -8218,6 +8324,7 @@ export const accountRouter = router({
           ...(input.preparedChatFont !== undefined
             ? { preparedChatFont: input.preparedChatFont }
             : {}),
+          ...(input.allowBareReply ? { allowBareReply: true } : {}),
           ...(input.dress ? { dress: input.dress as never } : {}),
           beforeSend: checkCurrent,
           ...(input.transferId
@@ -8690,6 +8797,14 @@ export const accountRouter = router({
     }),
 
   /**
+   * 图文卡片面板的网页预览：调 QQ 的 `get_urlinfoForQQV2` 取标题 / 简介 / 预览图。
+   * 由主进程代取（渲染层 CSP 是 `connect-src 'self'`），首次请求可能较慢。
+   */
+  tuwenUrlInfo: procedure
+    .input(z.object({ url: z.string().trim().min(1).max(512) }))
+    .mutation(({ input }) => fetchQqUrlInfo(input.url)),
+
+  /**
    * 发一张**图文 Ark 卡片**（OIDB 0xdc2_34）：服务端按标题 / 描述 / 跳转链接 /
    * 预览图生成卡片直接下发 —— 与群反馈的 GitHub issue/PR 卡片（`submitIssueArk`）
    * 是**同一条路**。
@@ -8712,7 +8827,7 @@ export const accountRouter = router({
       }),
     )
     .mutation(async ({ input }) => {
-      const unavailable = qqActionUnavailable.sendTuwenArk;
+      const unavailable = qqActionUnavailableOn('sendTuwenArk', process.platform);
       if (unavailable) throw new OperationError(unavailable, 'expected');
       requireQqOnlineForAlbum();
       const targetId = Number(input.targetId);
@@ -8796,7 +8911,7 @@ export const accountRouter = router({
       }),
     )
     .mutation(async ({ input }) => {
-      const unavailable = qqActionUnavailable.sendGroupSignup;
+      const unavailable = qqActionUnavailableOn('sendGroupSignup', process.platform);
       if (unavailable) throw new OperationError(unavailable, 'expected');
       requireQqOnlineForAlbum();
       const services = requireServices();
@@ -9604,7 +9719,7 @@ export const accountRouter = router({
     return page;
   }),
 
-  // ---- 个人空间相册（QQ 空间 · 空间相册查看器）----
+  // ---- 个人空间相册（QQ 空间 / 空间相册查看器）----
 
   /**
    * 某个 QQ 空间（自己或好友）的相册列表。走 qzone web cgi，需要在线 QQ ——
@@ -10064,7 +10179,7 @@ export const accountRouter = router({
         },
         title: file.fileName,
         content: file.uploaderName,
-        sourceName: `群 ${input.groupCode} · ${listing.targetDirectory === '/' ? '根目录' : listing.targetDirectory}`,
+        sourceName: `群 ${input.groupCode}（${listing.targetDirectory === '/' ? '根目录' : listing.targetDirectory}）`,
         time: file.uploadedTime,
       })),
     );

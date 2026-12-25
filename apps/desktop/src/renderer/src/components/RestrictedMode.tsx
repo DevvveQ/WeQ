@@ -54,6 +54,7 @@ function nextOnlineStep(
   if (!showOnline) return awaitingAuthorization ? 'authorization' : undefined;
   const prerequisite =
     reasons.find((reason) => reason.code === 'disabled') ??
+    reasons.find((reason) => reason.code === 'multi-instance') ??
     reasons.find((reason) => reason.code === 'offline');
   if (prerequisite) return prerequisite;
   if (awaitingAuthorization) return 'authorization';
@@ -111,10 +112,12 @@ export function RestrictedModeIndicator({ persistent = false }: { persistent?: b
   const open = useRestrictedMode((s) => s.open);
   const authorizationIssue = reasons.some((reason) => reason.code === 'authorization');
   const restartIssue = reasons.some((reason) => reason.code === 'qq-restart');
+  const multiInstanceIssue = reasons.some((reason) => reason.code === 'multi-instance');
   const entering =
     useRestrictedMode((s) => s.enteringSince !== null && s.requests.length === 0) &&
     !authorizationIssue &&
-    !restartIssue;
+    !restartIssue &&
+    !multiInstanceIssue;
   const awaitingAuthorization = requests.length > 0;
   const access = trpc.account.getGroupAlbumAccessState.useQuery(undefined, { enabled: false });
   const proxy = useQqProxyStatus(false, access);
@@ -271,8 +274,13 @@ export function RestrictedModeHost() {
   const awaitingAuthorization = requests.length > 0;
   const authorizationIssue = reasons.some((reason) => reason.code === 'authorization');
   const restartIssue = reasons.some((reason) => reason.code === 'qq-restart');
+  const multiInstanceIssue = reasons.some((reason) => reason.code === 'multi-instance');
   const entering =
-    enteringSince !== null && !awaitingAuthorization && !authorizationIssue && !restartIssue;
+    enteringSince !== null &&
+    !awaitingAuthorization &&
+    !authorizationIssue &&
+    !restartIssue &&
+    !multiInstanceIssue;
   const previousUin = useRef(uin);
   const panel = useRef<HTMLElement>(null);
   const previous = useRef('');

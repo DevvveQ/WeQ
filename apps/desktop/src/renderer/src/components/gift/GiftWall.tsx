@@ -230,7 +230,7 @@ function WallCard({
       <div className="weq-gift-wall-meta">
         <span className="weq-gift-wall-meta-main">
           <strong title={item.giftName}>{item.giftName}</strong>
-          <small title={`${isSend ? '送给' : '来自'} ${item.nick} · ${item.time}`}>
+          <small title={`${isSend ? '送给' : '来自'} ${item.nick}（${item.time}）`}>
             <span>{isSend ? '送给' : '来自'}</span>{' '}
             <span
               className="weq-gift-wall-person"
@@ -247,7 +247,7 @@ function WallCard({
             >
               <ProfileAvatar target={person}>{item.nick || '神秘好友'}</ProfileAvatar>
             </span>{' '}
-            <span className="weq-gift-wall-time">· {item.time}</span>
+            <span className="weq-gift-wall-time">（{item.time}）</span>
           </small>
         </span>
         <span className="weq-gift-wall-price">

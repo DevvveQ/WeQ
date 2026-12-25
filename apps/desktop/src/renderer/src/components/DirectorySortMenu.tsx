@@ -272,7 +272,7 @@ export function DirectorySortMenu({
       label="排序"
       active={active}
       className={className}
-      title={triggerIcon ? `排序 · ${options[sort]}` : options[sort]}
+      title={triggerIcon ? `排序：${options[sort]}` : options[sort]}
       triggerIcon={triggerIcon}
       highlighted={highlighted}
     >

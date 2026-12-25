@@ -40,6 +40,7 @@ interface ConvWire {
   targetUid: string;
   targetUin: string;
   targetDisplayName: string;
+  targetRemark?: string;
 }
 
 /**
@@ -96,7 +97,7 @@ export function TypingStatusSettingsCard() {
     return ((conversations.data ?? []) as ConvWire[]).filter(isPrivateConversation).map((c) => {
       return {
         id: c.targetUid,
-        name: c.targetDisplayName || c.targetUid,
+        name: c.targetRemark || c.targetDisplayName || c.targetUid,
         avatarUrl: convAvatarUrl('c2c', c.targetUid, c.targetUin),
         kind: 'c2c' as const,
         uin: c.targetUin,

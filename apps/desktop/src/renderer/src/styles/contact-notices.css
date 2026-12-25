@@ -341,7 +341,7 @@ html[data-theme='dark'] .weq-notice-dialog .notice-fields {
 }
 
 .weq-notice-dialog .notice-meta time {
-  color: var(--weq-fg-muted);
+  color: var(--weq-fg-time);
 }
 
 .weq-notice-dialog .notice-meta {
@@ -540,14 +540,6 @@ html[data-theme='dark'] .weq-notice-dialog .notice-fields {
 
 .notice-request-buttons button > svg {
   flex: none;
-}
-
-html[data-density='compact'] .notice-request-actions input,
-html[data-density='compact'] .notice-request-category,
-html[data-density='compact'] .notice-request-perm-toggle,
-html[data-density='compact'] .notice-request-buttons button {
-  min-height: 28px;
-  height: 28px;
 }
 
 .notice-request-actions input:focus-visible {

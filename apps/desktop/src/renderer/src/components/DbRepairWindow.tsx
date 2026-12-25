@@ -39,7 +39,7 @@ export function DbRepairWindowHost() {
   const utils = trpc.useUtils();
   const tool = useToolWindow({
     name: 'weq-db-repair',
-    title: 'WeQ · 数据库修复',
+    title: 'WeQ - 数据库修复',
     width: 1060,
     height: 780,
     bodyClass: 'weq-db-repair-window-body',

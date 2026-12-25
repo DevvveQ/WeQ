@@ -38,10 +38,10 @@ export function CalendarStatisticsProgress({
       <p className="weq-overview-calendar-scan-label">
         {snapshot?.activeScan ? (
           <>
-            <span className="weq-number weq-number-inherit">{snapshot.activeScan.day}</span> ·{' '}
+            <span className="weq-number weq-number-inherit">{snapshot.activeScan.day}</span>{' '}
             {CALENDAR_SOURCE_LABELS[snapshot.activeScan.kind]}
             {snapshot.activeScan.progress ? (
-              <NumericText>{` · ${snapshot.activeScan.progress.phase} · 已处理 ${snapshot.activeScan.progress.processed.toLocaleString('zh-CN')} ${snapshot.activeScan.progress.unit}`}</NumericText>
+              <NumericText>{`：${snapshot.activeScan.progress.phase}，已处理 ${snapshot.activeScan.progress.processed.toLocaleString('zh-CN')} ${snapshot.activeScan.progress.unit}`}</NumericText>
             ) : null}
           </>
         ) : null}

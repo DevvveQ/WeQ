@@ -267,7 +267,7 @@ function layer(): HTMLElement {
 }
 
 describe('群成员资料卡浮层', () => {
-  it.each([true, false])('本人和他人名片共用聊天记录开关及顺序（本人 %s）', async (self) => {
+  it.each([true, false])('本人和他人名片共用历史记录开关及顺序（本人 %s）', async (self) => {
     preferences.visible = { senderNameHistory: true, clientHistory: true };
     preferences.order = ['clientHistory', 'senderNameHistory'];
     await mountCard(vi.fn(), undefined, MEMBER, self ? undefined : '70001', {
@@ -335,6 +335,56 @@ describe('群成员资料卡浮层', () => {
     expect(document.querySelector('.weq-extras-dialog')).toBeNull();
     expect(close).not.toHaveBeenCalled();
     expect(historyTrigger.getAttribute('aria-expanded')).toBe('false');
+  });
+  it.each([
+    ['空签名', ''],
+    ['纯空白签名', '   \n\t '],
+  ])('%s仍保留个性签名入口，点击后按需打开历史签名弹层', async (_label, signature) => {
+    const close = vi.fn();
+    await mountCard(close, undefined, { ...MEMBER, signature });
+    const trigger = layer().querySelector<HTMLButtonElement>('.weq-contact-signature-text');
+    expect(trigger?.textContent).toBe('未设置');
+    expect(trigger?.querySelector('.is-empty')?.textContent).toBe('未设置');
+    expect(document.querySelector('.weq-extras-dialog')).toBeNull();
+    expect(trpc.account.profileExtras.signatureHistory.useInfiniteQuery).not.toHaveBeenCalled();
+    await act(async () => trigger!.click());
+    expect(close).not.toHaveBeenCalled();
+    expect(document.querySelector('.weq-extras-dialog')).not.toBeNull();
+    expect(trpc.account.profileExtras.signatureHistory.useInfiniteQuery).toHaveBeenLastCalledWith(
+      expect.objectContaining({ uin: MEMBER.identityValue }),
+      expect.objectContaining({ enabled: true }),
+    );
+  });
+  it('关闭当前签名但开启签名更新时间时，不显示历史签名按钮', async () => {
+    preferences.visible = { signature: false, signatureUpdated: true };
+    await mountCard(() => {}, undefined, {
+      ...MEMBER,
+      signature: '',
+      sigUpdateTime: 1794390000,
+    });
+    const sig = layer().querySelector('.weq-contact-signature')!;
+    expect(sig.querySelector('.weq-contact-signature-time')?.textContent).toContain('更新于');
+    expect(sig.querySelector('button')).toBeNull();
+  });
+  it.each([
+    ['机器人', { kind: 'bot' as const }],
+    [
+      '企业账号',
+      {
+        extInfo: {
+          isEnterprise: true,
+          occupation: 0,
+          interests: [],
+          privileges: [],
+          interactMarks: [],
+          album: [],
+        },
+      },
+    ],
+    ['本地克隆', { clone: true }],
+  ])('%s签名为空时不展示个性签名历史入口', async (_label, patch) => {
+    await mountCard(() => {}, undefined, { ...MEMBER, signature: '', ...patch });
+    expect(layer().querySelector('.weq-contact-signature')).toBeNull();
   });
   it('没有备注时添加备注仍位于备注行，不再查询或展示扩展备注资料', async () => {
     await mountCard(() => {}, undefined, { ...MEMBER, isFriend: true });
@@ -453,7 +503,7 @@ describe('群成员资料卡浮层', () => {
     const heading = [...layer().querySelectorAll('h3')].find((el) =>
       el.textContent?.startsWith('群内资料'),
     )!;
-    expect(heading.textContent).toBe('群内资料 · 合成群');
+    expect(heading.textContent).toBe('群内资料（合成群）');
     expect(heading.parentElement?.querySelector('.weq-profile-section-note')).toBeNull();
     const container = heading.closest('section')?.parentElement;
     expect(container?.classList.contains('weq-contact-sections')).toBe(true);
@@ -462,7 +512,7 @@ describe('群成员资料卡浮层', () => {
     const titles = [...(container?.querySelectorAll('.weq-profile-subtitle') ?? [])].map(
       (node) => node.textContent,
     );
-    expect(titles[0]).toBe('群内资料 · 合成群');
+    expect(titles[0]).toBe('群内资料（合成群）');
     expect(titles.indexOf('个人资料')).toBeGreaterThan(0);
   });
   it('身份正文默认按 QQ、备注和签名分行，状态位于昵称旁', async () => {
@@ -616,6 +666,31 @@ describe('群成员资料卡浮层', () => {
     );
     expect(section).not.toHaveBeenCalled();
   });
+  it('完整资料正文单独请求 signature 字段且签名为空时仍显示未设置历史入口', async () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    roots.push(root);
+    hosts.push(host);
+    await act(async () =>
+      root.render(
+        createElement(
+          QueryClientProvider,
+          { client: new QueryClient({ defaultOptions: { queries: { retry: false } } }) },
+          createElement(ContactContent, {
+            person: { ...MEMBER, signature: '' },
+            settings: DEFAULT_CONTACT_CARD,
+            full: true,
+            fields: ['signature'],
+          }),
+        ),
+      ),
+    );
+    const trigger = host.querySelector<HTMLButtonElement>('.weq-contact-signature-text');
+    expect(trigger?.textContent).toBe('未设置');
+    await act(async () => trigger!.click());
+    expect(document.querySelector('.weq-extras-dialog')).not.toBeNull();
+  });
   it.each(['u_fixture', 'phone:10002'])(
     '名片状态回退仍并列展示传统与自定义状态：%s',
     async (id) => {
@@ -626,7 +701,7 @@ describe('群成员资料卡浮层', () => {
         customStatus: '正在听音乐',
       });
       expect(layer().querySelector('.weq-contact-title-line')?.textContent).toContain(
-        '忙碌 · 正在听音乐',
+        '忙碌（正在听音乐）',
       );
     },
   );
@@ -1177,36 +1252,30 @@ describe('群成员资料卡浮层', () => {
     });
     expect(closed).toBe(1);
   });
-  it('异步编辑区变高时上移并限制卡片高度，卸载时释放尺寸观察', async () => {
-    let height = 80;
-    const observers = new Map<Element, { resize: () => void; disconnect: () => void }>();
-    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(288);
-    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(() => height);
+  it('名片采用固定高度且不挂卡片级 ResizeObserver，异步内容到达时不漂移，仅随视口缩放重新钳位', async () => {
+    const observed: Element[] = [];
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(390);
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(540);
     vi.stubGlobal(
       'ResizeObserver',
       class {
-        constructor(private readonly resize: () => void) {}
         observe(element: Element) {
-          observers.set(element, { resize: this.resize, disconnect: this.disconnect });
+          observed.push(element);
         }
         disconnect = vi.fn();
       },
     );
-    await mountCard(() => {});
+    await mountCard(() => {}, { x: 120, y: 120 });
     const card = layer().querySelector<HTMLElement>('.weq-member-pop')!;
-    const observer = observers.get(card)!;
-    expect(observer).toBeDefined();
-    const top = Number.parseFloat(card.style.top);
-    height = window.innerHeight;
-    act(() => observer.resize());
-    const expandedTop = Number.parseFloat(card.style.top);
-    const maxHeight = Number.parseFloat(card.style.maxHeight);
-    expect(expandedTop).toBeLessThan(top);
-    expect(expandedTop).toBeGreaterThanOrEqual(10);
-    expect(maxHeight).toBeLessThan(height);
-    expect(expandedTop + maxHeight).toBeLessThanOrEqual(window.innerHeight - 10);
-    act(() => roots.pop()!.unmount());
-    expect(observer.disconnect).toHaveBeenCalledOnce();
+    // 卡片外壳不再监听自身高度变化并反复重定位；内部滚动区保留独立的稳定行观察。
+    expect(observed).not.toContain(card);
+    expect(card.querySelector('.weq-contact-card-header')).not.toBeNull();
+    expect(card.querySelector('.weq-contact-card-body')).not.toBeNull();
+    expect(card.querySelector('.weq-profile-card-actions')).not.toBeNull();
+    const initialTop = Number.parseFloat(card.style.top);
+    const initialMaxHeight = Number.parseFloat(card.style.maxHeight);
+    expect(initialMaxHeight).toBeLessThanOrEqual(540);
+    expect(initialTop + initialMaxHeight).toBeLessThanOrEqual(window.innerHeight - 10);
   });
   it('窗口缩小后旧锚点超出视口时，也会横向夹回窗口内', async () => {
     vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(288);

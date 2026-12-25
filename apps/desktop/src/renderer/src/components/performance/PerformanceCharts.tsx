@@ -334,7 +334,7 @@ export function Chart({
             </span>
           </strong>
           <span>
-            {highlighted ? '所选均值' : '最新均值'} · 峰值{' '}
+            {highlighted ? '所选均值' : '最新均值'}，峰值{' '}
             <span className="weq-number weq-number-inherit">{valueLabel(peak, metric)}</span>
           </span>
         </div>

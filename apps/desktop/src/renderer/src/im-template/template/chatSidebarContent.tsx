@@ -35,6 +35,9 @@ export function ChatSidebarContent({
   conversationPrefs,
   drafts,
   contacts,
+  contactsError,
+  contactsUsingFallback,
+  onRetryContacts,
   query,
   loading,
   onLoadMoreConversations,
@@ -61,6 +64,9 @@ export function ChatSidebarContent({
   conversationPrefs: Record<string, ConversationPreference>;
   drafts: ConversationDrafts;
   contacts: Contact[];
+  contactsError?: string | null;
+  contactsUsingFallback?: boolean;
+  onRetryContacts?: () => void;
   query: string;
   loading?: boolean;
   onLoadMoreConversations?: () => void;
@@ -108,6 +114,9 @@ export function ChatSidebarContent({
         <ContactList
           active={active}
           contacts={contacts}
+          contactsError={contactsError}
+          contactsUsingFallback={contactsUsingFallback}
+          onRetryContacts={onRetryContacts}
           categoryDefinitions={categoryDefinitions}
           specialSections={specialContactSections}
           trailingSections={historicalContactSections}

@@ -266,7 +266,7 @@ function TaskCard({
       type="button"
       className={`weq-exp-card is-${task.status}${active ? ' is-active' : ''}`}
       onClick={onSelect}
-      title={`${taskTitle(task)}${task.generatedResources?.missing || task.resource?.failed ? ' · 部分资源缺失' : ''}`}
+      title={`${taskTitle(task)}${task.generatedResources?.missing || task.resource?.failed ? '（部分资源缺失）' : ''}`}
     >
       {idle ? (
         <span className="weq-exp-card-skeleton" aria-hidden />
@@ -520,9 +520,9 @@ function TaskDetail({
           <span className="weq-exp-detail-meta">
             {taskTypeLabel(t)}
             {t.isMarketPack || t.isEmojiPack || t.resource || t.resourceOnly ? null : (
-              <NumericText>{` · ${fmtFormats(t)}`}</NumericText>
+              <NumericText>{`，${fmtFormats(t)}`}</NumericText>
             )}
-            {' · '}
+            {'，'}
             <span className="weq-number weq-number-inherit">{fmtCount(t.current)}</span>
             {t.total > 0 ? <NumericText>{` / ${fmtCount(t.total)}`}</NumericText> : ''}{' '}
             {t.resource
@@ -533,7 +533,7 @@ function TaskDetail({
                   ? '位'
                   : '条'}
             {t.avatarCount ? (
-              <NumericText>{` · 含头像 ${fmtCount(t.avatarCount)}`}</NumericText>
+              <NumericText>{`，含头像 ${fmtCount(t.avatarCount)}`}</NumericText>
             ) : (
               ''
             )}
@@ -565,7 +565,7 @@ function TaskDetail({
                         : t.status === 'completed' && t.databaseRecoveryRecords?.length
                           ? '部分完成'
                           : t.status === 'completed' && resourceMissing
-                            ? '已完成 · 资源缺失'
+                            ? '已完成（资源缺失）'
                             : statusLabel)}
         </span>
         {overall !== undefined ? (
@@ -638,7 +638,7 @@ function TaskDetail({
           </span>{' '}
           项
           {resourceMissing ? (
-            <NumericText>{` · 缺失 ${fmtCount(t.generatedResources.missing)} 项，正文已保留`}</NumericText>
+            <NumericText>{`，缺失 ${fmtCount(t.generatedResources.missing)} 项，正文已保留`}</NumericText>
           ) : (
             ''
           )}
@@ -675,7 +675,7 @@ function TaskDetail({
             onClick={() => onShowFailures(t, completion.failures)}
           >
             媒体补全 成功{' '}
-            <span className="weq-number weq-number-inherit">{fmtCount(completion.ok)}</span> · 失败{' '}
+            <span className="weq-number weq-number-inherit">{fmtCount(completion.ok)}</span>，失败{' '}
             <span className="weq-number weq-number-inherit">{fmtCount(completion.failed)}</span>
           </button>
         ) : (
@@ -686,7 +686,7 @@ function TaskDetail({
             媒体补全 成功{' '}
             <span className="weq-number weq-number-inherit">{fmtCount(completion.ok)}</span>
             {completion.failed > 0 ? (
-              <NumericText>{` · 失败 ${fmtCount(completion.failed)}`}</NumericText>
+              <NumericText>{`，失败 ${fmtCount(completion.failed)}`}</NumericText>
             ) : (
               ''
             )}
@@ -855,7 +855,7 @@ export function TaskList({
         ) : !isExpanded && hasTasks && completedCount === tasks.length ? (
           <span className="weq-exp-tasks-mini-status is-done">
             <CircleCheck size={12} />
-            {hasMissingResources ? '已完成 · 部分资源缺失' : '全部完成'}
+            {hasMissingResources ? '已完成（部分资源缺失）' : '全部完成'}
           </span>
         ) : !isExpanded && hasTasks ? (
           <span className="weq-exp-tasks-mini-status">

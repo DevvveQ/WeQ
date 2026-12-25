@@ -200,6 +200,32 @@ describe('时间线分组与状态文案', () => {
       formatAutoStatusLine(
         {
           enabled: true,
+          autoAnalyze: false,
+          textConfigured: true,
+          analysisMode: 'manual',
+          nextAutoCheckAt: null,
+          lastSuccessfulCheckAt: null,
+        },
+        NOW_MS,
+      ),
+    ).toEqual({ text: '仅手动整理', title: '全局默认手动，可仅开启本群自动整理' });
+    expect(
+      formatAutoStatusLine(
+        {
+          enabled: true,
+          autoAnalyze: true,
+          textConfigured: true,
+          analysisMode: 'manual',
+          nextAutoCheckAt: null,
+          lastSuccessfulCheckAt: null,
+        },
+        NOW_MS,
+      ),
+    ).toEqual({ text: '自动整理已开启', title: '仅本群自动整理（全局默认手动）' });
+    expect(
+      formatAutoStatusLine(
+        {
+          enabled: true,
           autoAnalyze: true,
           textConfigured: true,
           nextAutoCheckAt: NOW_MS - 1000,
@@ -264,13 +290,13 @@ describe('时间线分组与状态文案', () => {
         enabled: false,
         summary: { ...base.summary, eventCount: 5 },
       }).text,
-    ).toBe('未开启 · 5 条');
+    ).toBe('未开启（5 条）');
     expect(
       resolveSidebarGroupEventsDisplay({
         ...base,
         summary: { ...base.summary, eventCount: 3, failed: true, failedKind: 'auto' },
       }),
-    ).toMatchObject({ text: '3 条 · 失败', tone: 'danger' });
+    ).toMatchObject({ text: '3 条（失败）', tone: 'danger' });
     expect(
       resolveSidebarGroupEventsDisplay({
         ...base,
@@ -282,6 +308,42 @@ describe('时间线分组与状态文案', () => {
         ...base,
         summary: { ...base.summary, eventCount: 5, hasPendingGap: true },
       }).text,
-    ).toBe('5 条 · 待补');
+    ).toBe('5 条（待补）');
+    expect(
+      resolveSidebarGroupEventsDisplay({ ...base, analysisMode: 'manual', autoAnalyze: false }),
+    ).toMatchObject({
+      text: '手动整理',
+      title: expect.stringContaining('全局默认手动'),
+    });
+    expect(
+      resolveSidebarGroupEventsDisplay({ ...base, analysisMode: 'manual', autoAnalyze: true }),
+    ).toMatchObject({
+      text: '待整理',
+      title: expect.stringContaining('自动整理已开启（仅本群，全局默认手动）'),
+    });
+    expect(
+      formatCompletedJobSummary(
+        {
+          groupId: '10001',
+          kind: 'auto',
+          status: 'completed',
+          phase: 'saving',
+          totalBatches: 1,
+          completedBatches: 1,
+          partial: false,
+          from: NOW_SEC - 3600,
+          to: NOW_SEC,
+          truncated: false,
+          messageCount: 12,
+          createdCount: 5,
+          updatedCount: 0,
+          comicSkippedReason: 'too-many-events',
+          startedAt: NOW_MS - 1000,
+          updatedAt: NOW_MS,
+        },
+        NOW_MS,
+        4,
+      ),
+    ).toContain('新事件超过 4 个');
   });
 });

@@ -46,7 +46,9 @@ export interface SenderResolveDeps {
   /** Group: batch-resolve members by uid (one query). */
   resolveGroupMembers?: (groupCode: string, uids: string[]) => Promise<ResolvedGroupMember[]>;
   /** Group: name + owner uid for the meta block. */
-  groupMeta?: (groupCode: string) => Promise<{ name: string; ownerUid: string } | null>;
+  groupMeta?: (
+    groupCode: string,
+  ) => Promise<{ name: string; remark?: string; ownerUid: string } | null>;
   /** c2c: resolve one uid → its uin + nick (+ 可选公开头像覆盖，频道私聊用)。 */
   resolveProfile?: (
     uid: string,

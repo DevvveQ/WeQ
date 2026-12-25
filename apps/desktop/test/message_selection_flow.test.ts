@@ -727,7 +727,7 @@ it('停止加载立即恢复操作并保留选区，不接受在途查询的迟�
     );
     await f.click('[aria-label="停止消息加载"]');
     expect(signal?.aborted).toBe(true);
-    expect(f.host.textContent).toContain('已停止 · 已加载 0 条消息');
+    expect(f.host.textContent).toContain('已停止，已加载 0 条消息');
     expect(f.host.querySelector<HTMLButtonElement>('[aria-label="导出所选消息"]')!.disabled).toBe(
       false,
     );

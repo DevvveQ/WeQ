@@ -125,9 +125,12 @@ export function GraphSearch({
               renderItem={(node) => {
                 const name = graphNodeLabel(node);
                 const number = nodeNumber(node);
-                const detail = [name !== node.label ? node.label : '', number === '0' ? '' : number]
-                  .filter(Boolean)
-                  .join(' · ');
+                const altLabel = name !== node.label ? node.label : '';
+                const displayNumber = number === '0' ? '' : number;
+                const detail =
+                  altLabel && displayNumber
+                    ? `${altLabel}（${displayNumber}）`
+                    : altLabel || displayNumber;
                 return (
                   <button
                     className="weq-graph-search-result"

@@ -457,6 +457,8 @@ export type Message = {
   transferId?: string;
   optimisticError?: string;
   optimisticRejected?: boolean;
+  /** 文件发送回执尚未对账入库时的临时 fileId（用于允许用户移除未落库/核验失败的文件占位）。 */
+  optimisticFileId?: string;
   /** 发起前的已知序号水位，仅用于失败占位定位，不是本条序号或发送确认。 */
   optimisticAfterSeq?: string;
   /** 仅当前界面的发送草稿，供失败消息重新编辑，不写入 QQ 原库。 */

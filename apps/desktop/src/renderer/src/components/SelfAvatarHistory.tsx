@@ -273,6 +273,7 @@ export function SelfAvatarChange() {
           refreshUserAvatar(binding.expectedAccountUin);
           void Promise.all([
             utils.account.getSelfProfile.invalidate(),
+            utils.account.listProfiles.invalidate(),
             utils.account.profileExtras.avatarHistory.invalidate(binding),
           ]).catch(() => {});
           return outcome;

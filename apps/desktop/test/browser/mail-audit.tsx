@@ -29,7 +29,7 @@ const items = [
     subject: '关于下周三产品评审的时间调整与材料准备事项',
     snippet:
       '各位好，原定周三上午十点的评审改为下午两点，会议地点不变。请提前准备各自负责模块的演示材料，并把风险点整理到共享文档里。',
-    sender: { name: '产品经理 · 合成', email: 'pm@example.invalid' },
+    sender: { name: '产品经理（合成）', email: 'pm@example.invalid' },
     time: 1763000000,
     unread: true,
     starred: true,
@@ -96,7 +96,7 @@ const detail: MailDetail = {
   messageId: 'fixture@example.invalid',
   subject: '关于下周三产品评审的时间调整与材料准备事项',
   snippet: '',
-  sender: { name: '产品经理 · 合成', email: 'pm@example.invalid' },
+  sender: { name: '产品经理（合成）', email: 'pm@example.invalid' },
   to: [{ name: '', email: 'self@example.invalid' }],
   cc: [],
   bcc: [],

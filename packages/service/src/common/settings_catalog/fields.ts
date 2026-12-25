@@ -1,5 +1,10 @@
 import type { AppSettings } from '../../bootstrap/user_config';
 import type { IntentSenseConfig } from '../../account/intent_sense';
+import {
+  GROUP_EVENTS_TUNING,
+  GROUP_EVENTS_TUNING_KEYS,
+  groupEventsTuningCardId,
+} from '../group_events_tuning';
 import { INTENT_TUNING, type IntentTuningKey } from '../intent_context';
 import {
   AGGREGATE_BADGE_SETTINGS,
@@ -138,8 +143,6 @@ export const CLIENT_SETTING_FIELDS = (
     ['theme-accent', 'accent', 'theme-accent', '主题色'],
     ['theme-background', 'background', 'theme-background', '界面背景'],
     ['theme-components', 'componentStyle', 'component-style', '组件风格'],
-    ['theme-components', 'density', 'interface-density', '界面密度'],
-    ['theme-font', 'specialNumberFont', 'special-number-font', '数字字体'],
     ['privacy-mode', 'privacyMode', 'privacy-mode', '隐私模式'],
     ['privacy-mode', 'capturePrivacy', 'privacy-menu-capture', '截图临时隐私模式'],
     ['web-notifications', 'webNotifications', 'web-notifications', '浏览器通知授权'],
@@ -168,6 +171,25 @@ export const CLIENT_SETTING_FIELDS = (
       'close-conversation-outside-view',
       '切换视图时关闭不在新视图中的会话',
     ],
+    [
+      'conversation-order',
+      'showDeletedInRegularView',
+      'show-deleted-in-regular-view',
+      '在常规视图显示已删除会话入口',
+    ],
+    [
+      'conversation-order',
+      'allConversationsIncludeHidden',
+      'all-conversations-include-hidden',
+      '在全部会话视图包含已隐藏会话',
+    ],
+    [
+      'conversation-order',
+      'allConversationsIncludeDeleted',
+      'all-conversations-include-deleted',
+      '在全部会话视图包含已删除会话',
+    ],
+    ['conversation-order', 'density', 'interface-density', '紧凑列表'],
     ['unread-jumps', 'showUnreadDivider', 'unread-divider', '显示未读分界线'],
     [
       'unread-jumps',
@@ -181,6 +203,7 @@ export const CLIENT_SETTING_FIELDS = (
     ['unread-jumps', 'combinedChatJumpMode', 'combined-chat-jump-mode', '合并入口'],
     ['quote-replies', 'swipeToQuote', 'swipe-to-quote', '左滑引用消息'],
     ['message-content', 'groupConsecutiveMessages', 'group-consecutive-messages', '合并连续发言'],
+    ['message-content', 'stickyMessageAvatar', 'sticky-message-avatar', '头像随滚动贴边跟随'],
     [
       'message-content',
       'collapseConsecutiveGrayTips',
@@ -202,11 +225,14 @@ export const CLIENT_SETTING_FIELDS = (
       '显示私聊输入状态动态',
     ],
     ['message-content', 'animateInlineFaces', 'animate-inline-faces', '播放小表情动画'],
+    ['message-content', 'multiImageLayout', 'multi-image-layout', '多图排版'],
+    ['message-content', 'collapseLongMessages', 'collapse-long-messages', '自动折叠超长消息'],
     ['message-content', 'showGroupMemberName', 'group-message-name', '显示群消息发送者名称'],
     ['message-content', 'showGroupMemberLevel', 'group-message-level', '显示群成员等级'],
     ['message-content', 'showGroupMemberTitle', 'group-message-title', '显示群成员头衔与身份'],
     ['quote-replies', 'autoMentionOnQuote', 'quote-auto-mention', '群聊引用时自动 @ 对方'],
     ['quote-replies', 'backspaceRemovesQuote', 'quote-backspace-remove', '按退格键移除引用'],
+    ['quote-replies', 'sendBareReply', 'quote-bare-reply', '允许发送裸引用'],
     ['emoji-shortcuts', 'slashEmojiEnabled', 'slash-emoji-input', '斜杠表情快捷输入'],
     ['emoji-shortcuts', 'slashEmojiAutoReplace', 'slash-emoji-auto-replace', '无需回车即自动替换'],
     ['emoji-shortcuts', 'memeSuggestEnabled', 'meme-suggest', '输入联想表情'],
@@ -258,18 +284,6 @@ export const CLIENT_SETTING_FIELDS = (
       'missingMessageContextCount',
       'missing-message-context-count',
       '补全附近消息的条数',
-    ],
-    [
-      'conversation-scope',
-      'allConversationsIncludeHidden',
-      'all-conversations-include-hidden',
-      '包含已隐藏会话',
-    ],
-    [
-      'conversation-scope',
-      'allConversationsIncludeDeleted',
-      'all-conversations-include-deleted',
-      '包含已删除会话',
     ],
   ] as const satisfies readonly (readonly [SettingsResetCardId, PreferenceKey, string, string])[]
 ).map(([card, key, id, label]) => ({
@@ -416,6 +430,8 @@ export const RUNTIME_SETTING_FIELDS: readonly SettingField[] = [
   field('api-default', 'image-model', 'llm-default-image-model', '默认生图模型', 'runtime'),
   field('api-default', 'context-window', 'llm-default-context-window', '默认上下文窗口', 'runtime'),
   field('api-default', 'max-output', 'llm-default-max-output', '默认最大输出', 'runtime'),
+  field('group-events-model', 'enabled', 'group-events-enabled', '启用群聊事件', 'runtime'),
+  field('group-events-model', 'analysisMode', 'group-events-mode', '群聊事件模式', 'runtime'),
   field(
     'group-events-model',
     'textProviderRef',
@@ -425,19 +441,57 @@ export const RUNTIME_SETTING_FIELDS: readonly SettingField[] = [
   ),
   field(
     'group-events-model',
+    'textReasoningEffort',
+    'group-events-text-effort',
+    '群聊事件思考强度',
+    'runtime',
+  ),
+  field(
+    'group-events-model',
     'imageProviderRef',
     'group-events-image-model',
     '群聊事件生图模型',
     'runtime',
   ),
-  field('group-events-model', 'comicStyle', 'group-events-style', '默认漫画风格', 'runtime'),
   field(
-    'group-events-model',
+    'group-events-defaults',
+    'defaultCollectQuotes',
+    'group-events-default-collect-quotes',
+    '新群默认提炼经典发言',
+    'runtime',
+  ),
+  field(
+    'group-events-defaults',
+    'defaultAutoComic',
+    'group-events-default-auto-comic',
+    '新群默认自动生成漫画',
+    'runtime',
+  ),
+  field('group-events-comic', 'comicStyle', 'group-events-style', '默认漫画风格', 'runtime'),
+  field(
+    'group-events-comic',
     'customStylePrompt',
     'group-events-custom-style',
     '自定义漫画风格描述',
     'runtime',
   ),
+  field(
+    'group-events-comic',
+    'comicImageSize',
+    'group-events-comic-size',
+    '默认漫画尺寸',
+    'runtime',
+  ),
+  ...GROUP_EVENTS_TUNING_KEYS.map((key) => {
+    const rule = GROUP_EVENTS_TUNING[key];
+    return field(
+      groupEventsTuningCardId(rule.group),
+      key,
+      `group-events-tuning-${key}`,
+      rule.label,
+      'runtime',
+    );
+  }),
   field('assistant-config', 'config', 'weq-assistant-default-model', '助手生成与执行', 'runtime'),
   field('assistant-images', 'mode', 'ai-images-assistant', '图片处理偏好', 'runtime'),
   field('intent-basic', 'imageMode', 'ai-images-intent', '图片处理偏好', 'runtime'),
@@ -505,6 +559,7 @@ export const RUNTIME_SETTING_FIELDS: readonly SettingField[] = [
   field('update', 'prerelease', 'update-prerelease', '检查测试版', 'runtime'),
   field('navigation-badges', 'unread', 'mail-unread-badge', '邮箱导航未读角标', 'runtime'),
   field('mail', 'poll-interval', 'mail-poll-interval', '邮件查询间隔', 'runtime'),
+  field('mail', 'image-display', 'mail-image-display', '自动显示图片', 'runtime'),
   ...SCOPED_NOTIFICATION_EVENTS.map((event) =>
     field(
       'notification-scopes',

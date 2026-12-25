@@ -404,7 +404,7 @@ export function GroupInfoPanel({
     group.entranceQ,
   );
   // 复用会话工具菜单 / 群事件设置的同 key 查询，只读轻量设置与摘要，不触发 getGroupState。
-  // 旧单测的 trpc 桩可能没有 groupEvents 路由，缺失时静默不查，入口照常渲染。
+  // 缺失路由或有效开关关闭时保持隐藏，避免挂出无用卡片与订阅。
   const showGroupEventsCard =
     active &&
     !suspended &&
@@ -423,15 +423,23 @@ export function GroupInfoPanel({
       enabled: showGroupEventsCard,
       refetchOnWindowFocus: false,
       refetchInterval: (data) =>
-        (liveGroupEventJob?.groupId === conversation.id && liveGroupEventJob.phase) ||
-        data?.summary?.runningPhase
+        data?.settings?.enabled === true &&
+        ((liveGroupEventJob?.groupId === conversation.id && liveGroupEventJob.phase) ||
+          data?.summary?.runningPhase)
           ? 2000
           : false,
     },
   );
+  const groupEventsQueryData = groupEventsSettingsQuery?.data;
+  const groupEventsEnabled = groupEventsQueryData?.settings?.enabled === true;
+  useEffect(() => {
+    if (!groupEventsEnabled) {
+      setLiveGroupEventJob((prev) => (prev?.groupId === conversation.id ? null : prev));
+    }
+  }, [groupEventsEnabled, conversation.id]);
   const groupEventsSubInput = useMemo(() => ({ groupId: conversation.id }), [conversation.id]);
   trpc.account?.groupEvents?.onJob?.useSubscription?.(groupEventsSubInput, {
-    enabled: showGroupEventsCard,
+    enabled: showGroupEventsCard && groupEventsEnabled,
     onData: (next) => {
       if (next.status === 'running') {
         setLiveGroupEventJob({
@@ -447,7 +455,6 @@ export function GroupInfoPanel({
       });
     },
   });
-  const groupEventsQueryData = groupEventsSettingsQuery?.data;
   const groupEventsSettings = groupEventsQueryData?.settings;
   const groupEventsSummary = groupEventsQueryData?.summary;
   const {
@@ -459,6 +466,7 @@ export function GroupInfoPanel({
     queryError: Boolean(groupEventsSettingsQuery?.error),
     textConfigured: groupEventsQueryData?.textConfigured ?? true,
     imageConfigured: groupEventsQueryData?.imageConfigured ?? true,
+    analysisMode: groupEventsQueryData?.analysisMode,
     enabled: Boolean(groupEventsSettings?.enabled),
     autoAnalyze: Boolean(groupEventsSettings?.autoAnalyze),
     autoComic: Boolean(groupEventsSettings?.autoComic),
@@ -653,7 +661,7 @@ export function GroupInfoPanel({
     </section>
   ) : null;
   const groupEventsCard =
-    layout === 'sidebar' && onOpenGroupEvents && !conversation.generated ? (
+    layout === 'sidebar' && onOpenGroupEvents && !conversation.generated && groupEventsEnabled ? (
       <section className="weq-group-weq-card" aria-label="群聊事件">
         <button
           type="button"
@@ -787,9 +795,9 @@ export function GroupInfoPanel({
               className="icon-button group-info-filter-button"
               title={
                 relationship === 'friend'
-                  ? '筛选 · 仅好友'
+                  ? '筛选：仅好友'
                   : relationship === 'nonfriend'
-                    ? '筛选 · 仅非好友'
+                    ? '筛选：仅非好友'
                     : '筛选'
               }
               triggerIcon={<ListFilter size={16} aria-hidden />}

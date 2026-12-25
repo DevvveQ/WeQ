@@ -131,3 +131,19 @@
   strong {
   display: inline;
 }
+
+.composer-send-spin {
+  animation: composer-send-spin 900ms linear infinite;
+}
+
+@keyframes composer-send-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .composer-send-spin {
+    animation-duration: 2400ms;
+  }
+}

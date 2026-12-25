@@ -154,6 +154,10 @@ export function useGroupProfile(
     ? metrics.data?.rows[`group:${conversation.id}`]?.joinedAt?.value
     : null;
   const local = detail.data;
+  const localJoinedAt =
+    enabled && local?.groupCode === conversation.id && local.selfJoinedAt && local.selfJoinedAt > 1
+      ? local.selfJoinedAt
+      : null;
   const entranceQ = useGroupEntranceQuestion(
     conversation.id,
     binding,
@@ -161,6 +165,8 @@ export function useGroupProfile(
     local?.entranceQ || conversation.group.entranceQ,
   );
   const knownName = local?.groupName?.trim() || conversation.group.name?.trim();
+  const isCurrentMember =
+    !conversation.group.membershipKnown || conversation.group.listed !== false;
   const cloudName = useQuery({
     queryKey: ['group-profile-name', binding, conversation.id],
     queryFn: () =>
@@ -169,13 +175,18 @@ export function useGroupProfile(
         target: conversation.id,
         ...binding!,
       }),
-    enabled: enabled && !detail.isFetching && (!knownName?.trim() || knownName === conversation.id),
+    enabled:
+      enabled &&
+      !detail.isFetching &&
+      (isCurrentMember || !knownName?.trim() || knownName === conversation.id),
     ...PROFILE_QUERY_OPTIONS,
   });
   const displayName =
-    knownName && knownName !== conversation.id
-      ? knownName
-      : cloudName.data?.name || knownName || conversation.id;
+    isCurrentMember && cloudName.data?.name
+      ? cloudName.data.name
+      : knownName && knownName !== conversation.id
+        ? knownName
+        : cloudName.data?.name || knownName || conversation.id;
   const localGroup = local
     ? {
         ...conversation.group,
@@ -218,7 +229,10 @@ export function useGroupProfile(
       forceExtended.current = true;
       void extended.refetch();
     },
-    joinedAt: joinedAt ?? (typeof cachedJoin === 'number' && cachedJoin > 1 ? cachedJoin : null),
+    joinedAt:
+      joinedAt ??
+      localJoinedAt ??
+      (typeof cachedJoin === 'number' && cachedJoin > 1 ? cachedJoin : null),
     binding,
     scope: key,
     members: mergeGroupPreviewMembers([

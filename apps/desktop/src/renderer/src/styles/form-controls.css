@@ -3,10 +3,19 @@ html[data-theme] {
   --weq-field-bg: var(--weq-bg-surface);
   --weq-field-fg: var(--weq-fg-primary);
   --weq-field-border: var(--weq-border-strong);
+  --weq-input-border: var(--weq-border-subtle);
   --weq-field-placeholder: var(--weq-fg-muted);
   --weq-field-readonly-bg: var(--weq-bg-elevated);
   --weq-field-disabled-bg: var(--muted);
   --weq-field-disabled-fg: var(--weq-fg-secondary);
+}
+
+html[data-theme]:is(
+  [data-component-style='s4u'],
+  [data-component-style='starrail'],
+  [data-component-style='liuli']
+) {
+  --weq-input-border: var(--weq-field-border);
 }
 
 @supports (color: color-mix(in srgb, red, red)) {
@@ -251,7 +260,7 @@ html:root[data-theme][data-component-style] body
   ):is(:enabled, :disabled):not([hidden]) {
   background: var(--weq-field-bg);
   color: var(--weq-field-fg);
-  border-color: var(--weq-field-border);
+  border-color: var(--weq-input-border);
   border-style: solid;
   border-width: var(--weq-skin-input-border-width, 1px);
   border-radius: var(--weq-skin-input-radius, 6px);
@@ -262,9 +271,13 @@ html:root[data-theme][data-component-style] body
     box-shadow: var(--weq-skin-input-shadow);
   }
 
+  &:not(:disabled, [readonly], :focus, .is-error, [aria-invalid='true']):hover {
+    border-color: var(--weq-border-strong);
+  }
+
   &[readonly] {
     background: var(--weq-field-readonly-bg);
-    border-color: var(--weq-border-strong);
+    border-color: var(--weq-input-border);
     cursor: default;
   }
 
@@ -333,7 +346,7 @@ html:root[data-theme][data-component-style] body
   ):has(input:not([type='hidden']), textarea, .weq-select-trigger):not([hidden]) {
   background: var(--weq-field-bg);
   color: var(--weq-fg-secondary);
-  border-color: var(--weq-field-border);
+  border-color: var(--weq-input-border);
   border-style: solid;
   border-width: var(--weq-skin-input-border-width, 1px);
   border-radius: var(--weq-skin-input-radius, 6px);
@@ -341,7 +354,7 @@ html:root[data-theme][data-component-style] body
 
   &:has([readonly]):not(:has(input:not([readonly]), textarea:not([readonly]))) {
     background: var(--weq-field-readonly-bg);
-    border-color: var(--weq-border-strong);
+    border-color: var(--weq-input-border);
   }
 
   &:has(:disabled):not(:has(input:enabled, textarea:enabled, .weq-select-trigger:enabled)) {
@@ -479,7 +492,7 @@ html[data-theme] :is(.weq-help-bug-editor, .weq-group-bug-editor):has(> textarea
 html:root[data-theme][data-component-style] body :is(.weq-asst-select, .weq-picker-trigger) {
   background: var(--weq-field-bg);
   color: var(--weq-field-fg);
-  border-color: var(--weq-field-border);
+  border-color: var(--weq-input-border);
   border-style: solid;
   border-width: var(--weq-skin-input-border-width, 1px);
   border-radius: var(--weq-skin-input-radius, 6px);

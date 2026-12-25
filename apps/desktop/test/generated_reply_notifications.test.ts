@@ -121,9 +121,9 @@ it('更名原位更新私聊标题、群名与群回复发言者，保留定位�
     });
     const after = useToast.getState().toasts;
     expect(after).toHaveLength(4);
-    expect(after[0]).toMatchObject({ title: '新克隆 · 新回复', summary: '私聊新回复' });
+    expect(after[0]).toMatchObject({ title: '新克隆（新回复）', summary: '私聊新回复' });
     expect(after[1]).toMatchObject({
-      title: '新群 · 新回复',
+      title: '新群（新回复）',
       summary: '新克隆：群聊新回复',
       detail: '新克隆：群聊新回复',
     });
@@ -149,7 +149,7 @@ it('更名原位更新私聊标题、群名与群回复发言者，保留定位�
       conversationId: 'p',
       name: '异账号名称',
     });
-    expect(useToast.getState().toasts[0]!.title).toBe('新克隆 · 新回复');
+    expect(useToast.getState().toasts[0]!.title).toBe('新克隆（新回复）');
   } finally {
     act(() => root.unmount());
   }

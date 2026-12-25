@@ -286,6 +286,86 @@ export const trpc = withFallback({
       energy: {
         useQuery: () => useFixtureQuery(() => ({ targetUin: account, score: 831, level: 1 })),
       },
+      yundongActivity: {
+        useQuery: () =>
+          useFixtureQuery(() => ({
+            targetUin: account,
+            profile: { uin: account, icon: '', nick: '合成名片昵称' },
+            step: {
+              icon: '',
+              name: '步行',
+              steps: 8316,
+              updateTimestamp: 1798216514,
+              praiseCount: 2,
+              praised: false,
+              calorie: { calories: 416, prompt: '1个 苹果', icon: '' },
+              stepTitle: { title: '日行万里', emoji: '', nextTitle: '暴走模式', nextStep: 20001 },
+              stepsChart: null,
+              heartChart: null,
+              device: null,
+            },
+            smartDeviceSummaries: [],
+            activityRecordModules: [],
+            smartDeviceBindRemind: false,
+            aiAuthAuthorized: false,
+          })),
+      },
+      yundongRecords: {
+        useQuery: () =>
+          useFixtureQuery(() => {
+            const now = new Date(Date.now() + 8 * 60 * 60 * 1000);
+            const base = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+            return {
+              targetUin: account,
+              records: Array.from({ length: 30 }, (_, index) => ({
+                dateTimestamp: (base - (29 - index) * 86400000) / 1000 - 8 * 3600,
+                daySteps:
+                  index === 29 ? 8316 : index % 6 === 0 ? 0 : 3600 + ((index * 2311) % 12000),
+                praiseCount: 0,
+                praised: false,
+                smartDeviceSummaries: [],
+              })),
+            };
+          }),
+      },
+      yundongIndex: {
+        useQuery: () =>
+          useFixtureQuery(() => ({
+            targetUin: account,
+            timestamp: Date.now(),
+            newCalendarStart: 0,
+            pageData: {
+              honorRecords: [],
+              isFollowed: false,
+              stepModule: null,
+              markModule: null,
+              rankModule: {
+                rankList: [
+                  { uin: account, nick: '合成名片昵称', steps: 8316 },
+                  { uin: '10002', nick: '林同学', steps: 7200 },
+                  { uin: '10003', nick: '示例好友甲', steps: 6400 },
+                ].map((member, index) => ({
+                  ...member,
+                  icon: '',
+                  rank: index,
+                  phoneModel: '',
+                  praiseCount: 0,
+                  praised: false,
+                  state: 0,
+                  praiseTime: 0,
+                  gapSteps: 0,
+                  honorImage: '',
+                  deviceInfo: null,
+                })),
+                focusedList: [],
+              },
+              news: '',
+              isWelfareDay: false,
+            },
+            composeConfig: {},
+            calendarData: null,
+          })),
+      },
       avatarHistory: { useInfiniteQuery: useHistory },
     },
   },

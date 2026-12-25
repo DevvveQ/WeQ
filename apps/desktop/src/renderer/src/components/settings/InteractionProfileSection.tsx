@@ -18,6 +18,7 @@ export function InteractionProfileSection() {
   return (
     <AiFeatureSettingsLayout
       page="interaction-profile"
+      resetId="profile-basic"
       imageFeature="profile"
       settings={settings}
       title="互动画像"
@@ -45,7 +46,7 @@ export function InteractionProfileSection() {
             control={
               <SegmentedControl
                 label="互动画像模式"
-                value={status.data ? (status.data.profileMode ?? 'auto') : null}
+                value={status.data ? (status.data.profileMode ?? 'manual') : null}
                 disabled={disabled}
                 onChange={(profileMode) => void patch({ profileMode })}
                 options={[
@@ -106,7 +107,7 @@ export function InteractionProfileSection() {
                 indent
                 ariaLabel="互动画像思考强度"
                 model={status.data.profileProviderRef}
-                effort={status.data.profileReasoningEffort ?? ''}
+                effort={status.data.profileReasoningEffort ?? 'lowest'}
                 disabled={disabled}
                 onChange={(profileReasoningEffort) => void patch({ profileReasoningEffort })}
               />
@@ -136,14 +137,14 @@ export function InteractionProfileSection() {
                     <option value={status.data.profileLocalModelId ?? 'auto'}>
                       {status.data.profileLocalModelId && status.data.profileLocalModelId !== 'auto'
                         ? status.data.profileLocalModelId
-                        : '自动选择'}{' '}
-                      · 当前不可用
+                        : '自动选择'}
+                      （当前不可用）
                     </option>
                   ) : null}
                   {(local.data?.models ?? []).map((model) => (
                     <option key={model.id} value={model.id}>
                       {model.name}
-                      {model.downloaded ? ' · 已下载' : ' · 未下载'}
+                      {model.downloaded ? '（已下载）' : '（未下载）'}
                     </option>
                   ))}
                 </FormSelect>

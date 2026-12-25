@@ -73,7 +73,7 @@ function formatDevicePlatformLabel(
   fallback: string,
 ): string {
   const formWord = form === 'pad' ? '平板' : form === 'phone' ? '手机' : '';
-  const withChannel = (base: string) => (channel ? `${base} · ${channel}` : base);
+  const withChannel = (base: string) => (channel ? `${base}（${channel}）` : base);
   if (product === 'watch') return withChannel('QQ 手表');
   if (product === 'tim') {
     if (platform === 'android' || platform === 'ios' || platform === 'harmonyos') {
@@ -179,7 +179,7 @@ function historyStorePath(services: AccountServices) {
     .update(
       JSON.stringify([
         // 索引存有计算后的平台、形态、渠道和版本。规则或表结构更换时按需重建，避免复用旧判断。
-        'device-evidence-v10',
+        'device-evidence-v12',
         session.context.uin,
         services.accountConfig.getRecord()?.configId,
         session.msgDbPath,
@@ -301,6 +301,8 @@ function observations(services: AccountServices, rows: PersonHistoryRow[]) {
     if (!list.length) conversations.set(row.conv, list);
     list.push(row);
   }
+  const record = services.accountConfig?.getRecord?.();
+  const allowLocalSendType = !(record?.static || record?.mobile);
   const output: Observation[] = [];
   const matches = new Map<string, ReturnType<typeof resolveDeviceSourcePresentation>>();
   for (const [conv, list] of conversations) {
@@ -340,13 +342,17 @@ function observations(services: AccountServices, rows: PersonHistoryRow[]) {
         source?.sequenceHint?.platform,
         r.cluster,
         r.sendType,
+        allowLocalSendType,
       ].join('/');
       if (!matches.has(key)) {
         matches.set(
           key,
           resolveDeviceSourcePresentation(source, catalog, overrides, r.cluster, {
-            isSelf: r.isSelf && (r.sendType !== 1 || !!r.cluster || !!source?.liveCluster),
+            isSelf:
+              r.isSelf &&
+              (!allowLocalSendType || r.sendType !== 1 || !!r.cluster || !!source?.liveCluster),
             sendType: r.sendType,
+            allowLocalSendType,
           }),
         );
       }

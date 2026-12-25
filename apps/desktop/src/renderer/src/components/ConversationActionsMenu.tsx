@@ -155,7 +155,7 @@ export function ConversationActionsMenu({
         {item.icon}
         <span>
           {item.label}
-          {item.detail != null ? <> · {item.detail}</> : null}
+          {item.detail != null ? <>（{item.detail}）</> : null}
         </span>
         {item.children ? <ChevronDown size={14} className="weq-menu-expand" aria-hidden /> : null}
       </button>

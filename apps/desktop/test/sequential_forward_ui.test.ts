@@ -515,7 +515,7 @@ it('未选目标就显示时分秒预估，多个并行目标不增加预估，�
     expect(
       labels.find((label) => label.textContent?.includes('最大间隔'))?.querySelector('input')
         ?.value,
-    ).toBe('-1');
+    ).toBe('不限');
     expect(document.querySelector('[aria-label="失败后"] [aria-checked="true"]')?.textContent).toBe(
       '忽略并继续',
     );
@@ -890,10 +890,10 @@ it('卸载配置窗后从任务查看持续进度、目标与完成结果', asyn
     const labels = [...document.querySelectorAll('label')];
     expect(
       labels.find((label) => label.textContent?.includes('每字'))?.querySelector('input')?.value,
-    ).toBe('1');
+    ).toBe('1 秒');
     expect(
       labels.find((label) => label.textContent?.includes('非文本'))?.querySelector('input')?.value,
-    ).toBe('5');
+    ).toBe('5 秒');
     expect(document.querySelector('.weq-forward-estimate')?.textContent).toContain('7 秒');
     act(() =>
       document.querySelector<HTMLButtonElement>('.weq-sequential-forward footer button')!.click(),
@@ -1031,7 +1031,7 @@ it('关闭转发窗保留有效偏好，未完成的数字输入不覆盖保存�
     const restored = [...document.querySelectorAll('label')]
       .find((label) => label.textContent?.includes('每字间隔'))!
       .querySelector('input')!;
-    expect(restored.value).toBe('0.125');
+    expect(restored.value).toBe('125 毫秒');
     expect(
       document.querySelector<HTMLButtonElement>('.weq-sequential-forward footer button')!.disabled,
     ).toBe(true);

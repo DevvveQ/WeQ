@@ -814,12 +814,31 @@ function configPlan(
       settings.sharedPreferences = {
         ...groups,
         ...Object.fromEntries(
-          Object.entries(imported.sharedPreferences).map(([key, value]) => [
-            key,
-            record(value)
-              ? { ...(record(previousGroups[key]) ? previousGroups[key] : {}), ...value }
-              : value,
-          ]),
+          Object.entries(imported.sharedPreferences).map(([key, value]) => {
+            if (!record(value)) return [key, value];
+            const previous = record(previousGroups[key]) ? previousGroups[key] : {};
+            if (key !== 'groupEvents') return [key, { ...previous, ...value }];
+            const { defaultAutoAnalyze: prevLegacy, ...cleanPrev } = previous;
+            const normalizedPrev =
+              'defaultAutoAnalyze' in previous
+                ? {
+                    ...cleanPrev,
+                    analysisMode:
+                      cleanPrev.analysisMode === 'auto' && prevLegacy !== false ? 'auto' : 'manual',
+                  }
+                : cleanPrev;
+            const merged = { ...normalizedPrev, ...value };
+            if (!('defaultAutoAnalyze' in value)) return [key, merged];
+            const { defaultAutoAnalyze, ...rest } = merged;
+            return [
+              key,
+              {
+                ...rest,
+                analysisMode:
+                  rest.analysisMode === 'auto' && defaultAutoAnalyze !== false ? 'auto' : 'manual',
+              },
+            ];
+          }),
         ),
       };
     }
@@ -1445,7 +1464,7 @@ function prepare(
       if (setting === 'intent.json' || setting === 'anti-recall.json') {
         const keys =
           setting === 'intent.json'
-            ? ['conversationOverrides']
+            ? ['conversationOverrides', 'suggestionOverrides', 'profileOverrides']
             : ['enabled', 'method', 'mode', 'targets', 'notifyTargets'];
         data = Buffer.from(
           JSON.stringify(

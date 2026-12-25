@@ -45,7 +45,7 @@ it.each(['停止按钮', '外部取消'] as const)(
       expect(signal.aborted).toBe(true);
       expect(settled).toHaveBeenCalledOnce();
       expect(settled).toHaveBeenCalledWith(signal.reason);
-      expect(host.textContent).toContain('已停止 · 已加载 0 条消息');
+      expect(host.textContent).toContain('已停止，已加载 0 条消息');
       expect(host.querySelector('[aria-label="停止消息加载"]')).toBeNull();
       expect(useToast.getState().toasts[0]).toMatchObject({
         tone: 'warning',
@@ -54,7 +54,7 @@ it.each(['停止按钮', '外部取消'] as const)(
       });
       await act(async () => release());
       await task;
-      expect(host.textContent).toContain('已停止 · 已加载 0 条消息');
+      expect(host.textContent).toContain('已停止，已加载 0 条消息');
       expect(host.textContent).not.toContain('加载范围消息完成');
     } finally {
       await act(async () => release());

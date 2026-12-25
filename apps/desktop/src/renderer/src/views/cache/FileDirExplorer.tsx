@@ -182,7 +182,7 @@ function FileCard({ entry }: { entry: FileResourceEntry }): ReactElement {
           {msg ? (
             msg
           ) : (
-            <NumericText>{`${fmtBytes(entry.size)} · ${fmtDate(entry.mtimeMs)}`}</NumericText>
+            <NumericText>{`${fmtBytes(entry.size)}，${fmtDate(entry.mtimeMs)}`}</NumericText>
           )}
         </div>
       </div>

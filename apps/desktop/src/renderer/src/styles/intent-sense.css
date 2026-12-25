@@ -402,7 +402,7 @@ html[data-theme='dark'] .weq-intent-popover {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 26px;
+  height: 28px;
   min-width: 92px;
   justify-content: center;
   box-sizing: border-box;
@@ -673,13 +673,14 @@ html[data-theme='dark'] .weq-affinity-pill.tier-unrated {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 24px;
+  height: 28px;
+  min-height: 28px;
   padding: 0 9px;
   border: 1px solid var(--weq-border-strong);
   border-radius: 6px;
   background: var(--weq-bg-surface);
   color: var(--weq-fg-primary);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1;
   cursor: pointer;
   white-space: nowrap;
@@ -697,8 +698,8 @@ html[data-theme='dark'] .weq-affinity-pill.tier-unrated {
 .weq-int-profile-dismiss {
   display: grid;
   place-items: center;
-  width: 24px;
-  height: 24px;
+  width: 28px;
+  height: 28px;
   padding: 0;
   border: 0;
   border-radius: 6px;
@@ -1122,7 +1123,7 @@ html[data-theme='dark'] .weq-affinity-pill.tier-unrated {
   padding: 0;
   border: 0;
   background: transparent;
-  color: var(--weq-fg-secondary);
+  color: var(--weq-fg-time);
   font-size: 10px;
   font-variant-numeric: tabular-nums;
   line-height: 1.2;

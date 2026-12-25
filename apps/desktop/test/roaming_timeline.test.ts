@@ -179,6 +179,109 @@ describe('roaming timeline projection', () => {
       { ...original, sentFromWeq: true },
     ]);
   });
+  it('实时推送与本地发送记录任一顺序合并时都保留宿主设备来源且不丢原引用', () => {
+    const sent = row(125, {
+      source: 'roaming',
+      sourceFormat: 'protocol',
+      localSent: true,
+      msgRandom: '4321',
+      senderUid: 'u_me',
+      ntSeqVerified: true,
+      deviceSource: {
+        sentFromWeq: true,
+        hostPlatform: 'macos',
+        sendOrigin: 'desktop',
+      },
+    });
+    const live = row(125, {
+      source: 'roaming',
+      sourceFormat: 'protocol',
+      livePush: true as const,
+      msgRandom: '4321',
+      senderUid: 'u_me',
+      ntSeqVerified: true,
+      deviceSource: {
+        fromAppId: 1001,
+        liveCluster: 'desktop',
+        elemTags: [1, 9, 37],
+      },
+    });
+    const mergedDeviceSource = {
+      fromAppId: 1001,
+      liveCluster: 'desktop',
+      elemTags: [1, 9, 37],
+      sentFromWeq: true,
+      hostPlatform: 'macos',
+      sendOrigin: 'desktop',
+    };
+    expect(mergeRoamingTimeline('c2c', [live], [sent])).toEqual([
+      { ...live, sentFromWeq: true, deviceSource: mergedDeviceSource },
+    ]);
+    expect(mergeRoamingTimeline('c2c', [sent], [live])).toEqual([
+      { ...live, sentFromWeq: true, deviceSource: mergedDeviceSource },
+    ]);
+    const original = row(125, {
+      msgRandom: '4321',
+      senderUid: 'u_me',
+      ntSeqVerified: true,
+      deviceSource: { fromAppId: 1001, liveCluster: 'desktop' },
+    });
+    expect(mergeRoamingTimeline('c2c', [original], [sent])).toEqual([
+      {
+        ...original,
+        sentFromWeq: true,
+        deviceSource: {
+          fromAppId: 1001,
+          liveCluster: 'desktop',
+          sentFromWeq: true,
+          hostPlatform: 'macos',
+          sendOrigin: 'desktop',
+        },
+      },
+    ]);
+    const completeLocal = {
+      ...original,
+      sentFromWeq: true as const,
+      deviceSource: mergedDeviceSource,
+    };
+    expect(mergeRoamingTimeline('c2c', [completeLocal], [sent])[0]).toBe(completeLocal);
+
+    // 经文件身份命中时，候选推送分支同样补齐顶层 sentFromWeq 与宿主 deviceSource
+    const sentFile = row(126, {
+      source: 'roaming',
+      sourceFormat: 'protocol',
+      localSent: true,
+      msgRandom: '1111',
+      senderUid: 'u_me',
+      ntSeqVerified: true,
+      elements: [{ type: 'file', data: { fileToken: 'tok_abc' } }],
+      deviceSource: { sentFromWeq: true, hostPlatform: 'macos', sendOrigin: 'desktop' },
+    });
+    const liveFile = row(126, {
+      msgId: 'message-126-live',
+      source: 'roaming',
+      sourceFormat: 'protocol',
+      livePush: true as const,
+      msgRandom: '2222',
+      senderUid: 'u_me',
+      ntSeqVerified: true,
+      elements: [{ type: 'file', data: { fileToken: 'tok_abc' } }],
+      deviceSource: { fromAppId: 1001 },
+    });
+    expect(mergeRoamingTimeline('c2c', [], [sentFile, liveFile])).toEqual([
+      sentFile,
+      {
+        ...liveFile,
+        sentFromWeq: true,
+        deviceSource: {
+          fromAppId: 1001,
+          sentFromWeq: true,
+          hostPlatform: 'macos',
+          sendOrigin: 'desktop',
+        },
+      },
+    ]);
+  });
   it('只用可信私聊序号继承发送身份并去重', () => {
     const sent = row(120, {
       source: 'roaming',

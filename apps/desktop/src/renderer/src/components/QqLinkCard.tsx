@@ -93,11 +93,24 @@ export const QqLinkCard = memo(function QqLinkCard({
     };
   }
 
+  // 仅当 QQ 消息本身已携带封面地址且正在下载封面时，预留 140px 封面槽位避免加载完成时卡片骤增；
+  // 裸链接在未确认有 OG 卡片前不画假骨架（由 MessageLayoutChange 负责滚位锚定），避免无卡链接闪现空框。
+  const coverPending = Boolean(info && coverUrl && cover.isLoading);
+
   return (
     <span ref={anchor} className="weq-link-card-layout">
       <MessageLayoutChange
         anchor={anchor}
-        details={[['.weq-link-card', Boolean(card), card?.title, card?.desc, Boolean(card?.cover)]]}
+        details={[
+          [
+            '.weq-link-card',
+            Boolean(card),
+            card?.title,
+            card?.desc,
+            Boolean(card?.cover),
+            coverPending,
+          ],
+        ]}
         animateLayout={false}
       />
       {card ? (
@@ -110,16 +123,20 @@ export const QqLinkCard = memo(function QqLinkCard({
         >
           <span className="weq-ark-content">
             <span className="weq-ark-title">{card.title || card.url}</span>
-            {card.cover ? (
+            {card.cover || coverPending ? (
               <>
                 {card.desc ? <span className="weq-ark-desc weq-link-desc">{card.desc}</span> : null}
-                <img
-                  className="weq-ark-preview-big"
-                  src={card.cover}
-                  alt=""
-                  loading="lazy"
-                  style={card.imageKind === 'shot' ? { objectPosition: 'top' } : undefined}
-                />
+                {card.cover ? (
+                  <img
+                    className="weq-ark-preview-big"
+                    src={card.cover}
+                    alt=""
+                    loading="lazy"
+                    style={card.imageKind === 'shot' ? { objectPosition: 'top' } : undefined}
+                  />
+                ) : (
+                  <span className="weq-ark-preview-big weq-link-cover-loading" aria-hidden />
+                )}
               </>
             ) : (
               <span className="weq-ark-desc weq-link-desc">{card.desc || card.url}</span>

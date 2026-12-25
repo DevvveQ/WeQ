@@ -17,6 +17,7 @@ import {
   ContactContent,
   ContactGroupContent,
   ContactIdentity,
+  ContactIdentityBody,
 } from './contactProfile/ContactContent';
 import { ContactActions } from './contactProfile/ContactActions';
 import '../styles/profile-workspace.css';
@@ -74,7 +75,7 @@ export function MemberProfileCard({
           open({ kind: 'person', contact: { createdAt: '', ...person } });
         }
       : undefined;
-  const { canRefresh, refreshing, refresh } = useContactProfileRefresh(person);
+  const { supportsRefresh, canRefresh, refreshing, refresh } = useContactProfileRefresh(person);
   // 关闭后把焦点还给打开名片的那个元素，键盘用户不会「丢了位置」。
   useEffect(() => {
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -92,24 +93,34 @@ export function MemberProfileCard({
         >
           <ProfileCardControls
             onRefresh={
-              !previewContent && !localClone && canRefresh ? () => void refresh() : undefined
+              !previewContent && !localClone && supportsRefresh ? () => void refresh() : undefined
             }
             refreshing={refreshing}
+            refreshDisabled={!canRefresh}
+            refreshTitle={!canRefresh ? 'QQ 在线能力未就绪，暂不可刷新' : undefined}
             onExpand={openProfile}
             onClose={onClose}
           />
           {previewContent || (
             <>
-              {/* 只有正文滚动，底部操作条是卡片 footer：正文在操作条上方干净裁切，
-                    任何滚动位置都不会出现「半截字段行压在按钮上」的观感。 */}
-              <ProfileCardBody key={identityKey}>
+              {/* 固定身份页头 + 独立滚动正文 + 固定底部操作条：卡片尺寸恒定，异步加载不引发整体跳动。 */}
+              <div className="weq-contact-card-header">
                 <ContactIdentity
                   key={`identity:${identityKey}`}
                   person={person}
                   settings={settings}
                   cardBody
+                  omitBody
                   localOnly={!settings.ready}
                   pendant={settings.ready && settings.visible.pendant}
+                />
+              </div>
+              <ProfileCardBody key={identityKey}>
+                <ContactIdentityBody
+                  key={`identity-body:${identityKey}`}
+                  person={person}
+                  settings={settings}
+                  localOnly={!settings.ready}
                 />
                 {!localClone ? (
                   <ContactContent

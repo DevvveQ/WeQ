@@ -133,7 +133,7 @@ export function ConversationOverviewCalendar({
   const scopeLabel = task
     ? (task.scopeLabel ?? '任务范围')
     : person
-      ? `${person.name} · 私聊与共同群`
+      ? `${person.name}，私聊与共同群`
       : viewLabel;
   const latestScopeLabel = useRef(scopeLabel);
   latestScopeLabel.current = scopeLabel;

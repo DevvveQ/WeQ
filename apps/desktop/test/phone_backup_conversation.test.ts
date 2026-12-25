@@ -48,7 +48,7 @@ it('手机备份群会话复用常规群资料构造与只读来源', () => {
       lastTime: 1792824471,
       lastPreview: '最新消息',
       lastSenderName: '成员甲',
-      sourceTag: 'DDA34B · 10-24',
+      sourceTag: 'DDA34B（10-24）',
     },
     { user: self, detail, groupNameByCode: new Map() },
   );
@@ -56,7 +56,7 @@ it('手机备份群会话复用常规群资料构造与只读来源', () => {
     id: 'phoneBackup:backup-1:673646675',
     type: 'group',
     directoryKind: 'phoneBackup',
-    sourceTag: 'DDA34B · 10-24',
+    sourceTag: 'DDA34B（10-24）',
     lastMessage: { body: '成员甲：最新消息' },
   });
   if (row.type !== 'group') throw new Error('群备份会话应保持群类型');
@@ -90,7 +90,7 @@ it('手机备份私聊会话复用常规好友身份和备注', () => {
       lastTime: 1792824471,
       lastPreview: '在吗',
       lastSenderName: '',
-      sourceTag: 'DDA34B · 10-24',
+      sourceTag: 'DDA34B（10-24）',
     },
     {
       user: self,

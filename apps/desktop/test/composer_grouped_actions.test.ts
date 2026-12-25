@@ -138,8 +138,9 @@ it('输入框工具栏共用桌面端按钮列表，位置只保留一个入口�
     '通话',
     '语音',
     '发送图片或文件',
-    '发送 Ark 卡片',
+    '推荐好友或群',
     '位置',
+    '元素编辑模式',
   ]);
   expect(toolbar.querySelector('.composer-mobile-tool')).toBeNull();
   clickTitle(toolbar, '个性字体');

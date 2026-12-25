@@ -403,16 +403,16 @@ function buildSystemPrompt(
 
   // 【输出格式】放最后，作为最强的硬性约束：整段回复必须是 JSON 数组，一个元素 = 一条消息。
   const typeLines = [
-    '  · text = 一条文字消息，content 就是这句话（系统表情如 /捂脸 直接写在文字里）。',
+    '  - text = 一条文字消息，content 就是这句话（系统表情如 /捂脸 直接写在文字里）。',
   ];
   if (hasAnySticker) {
     typeLines.push(
       stickers.length > 0
-        ? '  · emoji = 发一张你的自定义表情，content 填表情清单里的编号（数字字符串），或填 "random" 随机发一张。'
-        : '  · emoji = 发一张你的自定义表情，content 填 "random" 随机挑一张发。',
+        ? '  - emoji = 发一张你的自定义表情，content 填表情清单里的编号（数字字符串），或填 "random" 随机发一张。'
+        : '  - emoji = 发一张你的自定义表情，content 填 "random" 随机挑一张发。',
     );
   }
-  if (voiceEnabled) typeLines.push('  · ptt = 发一条语音，content 是你要说的话。');
+  if (voiceEnabled) typeLines.push('  - ptt = 发一条语音，content 是你要说的话。');
   const allowedTypes = [
     'text',
     ...(hasAnySticker ? ['emoji'] : []),

@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactElement } from 'react';
+import { DurationInput } from '../DurationInput';
 import type {
   ControlHttpClient,
   ControlHttpServer,
@@ -416,7 +417,7 @@ export function OneBotSection(): ReactElement {
               {data?.daemonCheck
                 ? '服务未就绪'
                 : (data?.listeners.length ?? 0) > 0
-                  ? `${data?.listeners.filter((listener) => listener.state === 'listening' || listener.state === 'connected').length ?? 0} 个运行中 · ${data?.listeners.reduce((sum, listener) => sum + (listener.clients ?? 0), 0) ?? 0} 个连接`
+                  ? `${data?.listeners.filter((listener) => listener.state === 'listening' || listener.state === 'connected').length ?? 0} 个运行中，${data?.listeners.reduce((sum, listener) => sum + (listener.clients ?? 0), 0) ?? 0} 个连接`
                   : data?.enabled
                     ? '尚未监听'
                     : '未配置'}
@@ -464,7 +465,7 @@ export function OneBotSection(): ReactElement {
                     ? '未启用'
                     : live
                       ? meta.mode === 'listen'
-                        ? `运行中 · ${listener?.clients ?? 0} 个连接`
+                        ? `运行中，${listener?.clients ?? 0} 个连接`
                         : '已连接'
                       : listener?.state === 'error'
                         ? '启动失败'
@@ -770,18 +771,17 @@ export function OneBotSection(): ReactElement {
 
               {draft.key === 'wsClients' ? (
                 <label>
-                  <span>重连间隔（毫秒）</span>
-                  <input
-                    className="weq-set-input weq-number"
-                    aria-label="重连间隔"
-                    type="number"
+                  <span>重连间隔</span>
+                  <DurationInput
+                    ariaLabel="重连间隔"
+                    value={Number(draft.reconnectIntervalMs) || 5000}
+                    storageUnit="ms"
+                    allowedUnits={['ms', 's', 'm']}
                     min={1000}
-                    placeholder="5000"
-                    value={draft.reconnectIntervalMs}
-                    onChange={(event) =>
+                    presets={[3000, 5000, 10000, 30000]}
+                    onChange={(next) =>
                       setDraft(
-                        (current) =>
-                          current && { ...current, reconnectIntervalMs: event.target.value },
+                        (current) => current && { ...current, reconnectIntervalMs: String(next) },
                       )
                     }
                   />
@@ -790,18 +790,16 @@ export function OneBotSection(): ReactElement {
 
               {draft.key === 'httpClients' ? (
                 <label>
-                  <span>上报超时（毫秒）</span>
-                  <input
-                    className="weq-set-input weq-number"
-                    aria-label="上报超时"
-                    type="number"
+                  <span>上报超时</span>
+                  <DurationInput
+                    ariaLabel="上报超时"
+                    value={Number(draft.timeoutMs) || 10000}
+                    storageUnit="ms"
+                    allowedUnits={['ms', 's', 'm']}
                     min={1000}
-                    placeholder="10000"
-                    value={draft.timeoutMs}
-                    onChange={(event) =>
-                      setDraft(
-                        (current) => current && { ...current, timeoutMs: event.target.value },
-                      )
+                    presets={[5000, 10000, 30000, 60000]}
+                    onChange={(next) =>
+                      setDraft((current) => current && { ...current, timeoutMs: String(next) })
                     }
                   />
                 </label>

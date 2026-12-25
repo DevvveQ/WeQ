@@ -10,7 +10,7 @@ export function compositionPopupOptions(
 ): BrowserWindowConstructorOptions | null {
   if (url !== 'about:blank' || frameName !== 'weq-compose') return null;
   return {
-    title: 'WeQ · 合成聊天记录',
+    title: 'WeQ - 合成聊天记录',
     width: 1000,
     height: 680,
     frame:
@@ -33,13 +33,17 @@ export function controlCompositionWindow(
   window: Pick<
     BrowserWindow,
     'isDestroyed' | 'minimize' | 'isMaximized' | 'maximize' | 'unmaximize'
-  >,
+  > & {
+    isFullScreen?: () => boolean;
+    setFullScreen?: (flag: boolean) => void;
+  },
   action: unknown,
 ): void {
   if (window.isDestroyed()) return;
   if (action === 'minimize') window.minimize();
   else if (action === 'toggle-maximize') {
-    if (window.isMaximized()) window.unmaximize();
+    if (window.isFullScreen?.()) window.setFullScreen?.(false);
+    else if (window.isMaximized()) window.unmaximize();
     else window.maximize();
   }
 }

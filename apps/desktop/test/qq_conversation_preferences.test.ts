@@ -387,9 +387,12 @@ it('好友会话不再查询或编辑备注和分组，保留特别关心及独�
   expect(trpc.account.qqWrite.friendRemarkState.useQuery).not.toHaveBeenCalled();
 });
 
-it('非好友不展示好友空间设置', () => {
+it('非好友不展示好友空间设置，特别关心始终以开关形态渲染不发生控件变形', () => {
   mock.friend = false;
   const host = fixture('c2c');
   expect(host.querySelector('[data-space-target]')).toBeNull();
-  expect(host.querySelector<HTMLButtonElement>('[aria-label="特别关心"]')?.disabled).toBe(true);
+  const specialCare = host.querySelector<HTMLButtonElement>('[aria-label="特别关心"]');
+  expect(specialCare?.classList.contains('weq-set-toggle')).toBe(true);
+  expect(specialCare?.getAttribute('aria-checked')).toBe('mixed');
+  expect(specialCare?.disabled).toBe(true);
 });

@@ -3,6 +3,17 @@
   border-radius: 8px;
   backdrop-filter: none;
 }
+.group-album-browser .group-album-body {
+  display: flex;
+  flex-direction: column;
+}
+.group-album-browser .group-album-media-view {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+  min-height: 0;
+  gap: 12px;
+}
 .group-album-browser header strong {
   overflow-wrap: anywhere;
   font-size: 15px;
@@ -119,7 +130,8 @@
   min-height: 0;
 }
 .group-album-browser .group-album-state {
-  min-height: 160px;
+  flex: 1;
+  min-height: 280px;
   padding: 16px;
   text-align: center;
   overflow-wrap: anywhere;

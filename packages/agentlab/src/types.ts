@@ -201,7 +201,7 @@ export interface AgentLabModelOutput {
 }
 
 export interface AgentLabEndpoint {
-  /** 期望传递的思考强度（'off' 关闭/不传；'lowest' 选模型支持的首个非 off 档位）。 */
+  /** 期望传递的思考强度（'off' 显式关闭；'prefer_off' 优先关闭否则最低；'lowest' 最低开启档）。 */
   reasoningEffort?: string;
   thinking?: AgentLabThinkingConfig;
   requestProperties?: ModelRequestProperties;

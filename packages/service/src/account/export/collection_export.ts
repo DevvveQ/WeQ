@@ -322,7 +322,7 @@ function rowDuration(r: CollectionExportRow): string {
 function rowLocation(r: CollectionExportRow): string {
   const loc = r.location;
   if (!loc) return '';
-  const head = [loc.name, loc.address].filter(Boolean).join(' · ');
+  const head = [loc.name, loc.address].filter(Boolean).join('，');
   const coord = loc.latitude || loc.longitude ? `@${loc.latitude},${loc.longitude}` : '';
   return [head, coord].filter(Boolean).join(' ');
 }

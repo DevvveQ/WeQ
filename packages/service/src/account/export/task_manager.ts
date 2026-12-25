@@ -3514,12 +3514,12 @@ export class ExportTaskManager extends EventEmitter {
         this.log(
           id,
           scanStage ?? 'media',
-          `媒体扫描：引用 ${scan.totalRefs} → 去重 ${scan.uniqueFiles}，本地命中 ${scan.foundFiles}，缺失 ${scan.missingFiles}（过期 ${scan.expiredFiles} · 可下载 ${scan.downloadableFiles}），耗时 ${scan.durationMs}ms`,
+          `媒体扫描：引用 ${scan.totalRefs} → 去重 ${scan.uniqueFiles}，本地命中 ${scan.foundFiles}，缺失 ${scan.missingFiles}（过期 ${scan.expiredFiles}，可下载 ${scan.downloadableFiles}），耗时 ${scan.durationMs}ms`,
         );
         this.log(
           id,
           scanStage ?? 'media',
-          `媒体索引：${scan.indexedDirs} 个目录 / ${scan.indexedFiles} 个文件（收集 ${scan.collectMs}ms · 建索引 ${scan.indexBuildMs}ms · 匹配 ${scan.matchMs}ms）`,
+          `媒体索引：${scan.indexedDirs} 个目录 / ${scan.indexedFiles} 个文件（收集 ${scan.collectMs}ms，建索引 ${scan.indexBuildMs}ms，匹配 ${scan.matchMs}ms）`,
         );
       }
       const dressUsed = dressUsage
@@ -3529,7 +3529,7 @@ export class ExportTaskManager extends EventEmitter {
         this.log(
           id,
           'dress',
-          `装扮扫描：气泡 ${dressUsage.bubbles.size} · 字体 ${dressUsage.fonts.size} · 挂件 ${dressUsage.widgets.size}`,
+          `装扮扫描：气泡 ${dressUsage.bubbles.size}、字体 ${dressUsage.fonts.size}、挂件 ${dressUsage.widgets.size}`,
         );
         if (dressUsed === 0) {
           this.touchStage(
@@ -3542,7 +3542,7 @@ export class ExportTaskManager extends EventEmitter {
       }
 
       // ================= 主并行阶段 =================
-      // 消息导出 / 装扮资产 / 媒体搬运 / 四路补全下载 / 语音解码·转写全部并发；
+      // 消息导出 / 装扮资产 / 媒体搬运 / 四路补全下载 / 语音解码与转写全部并发；
       // sysface / avatar 依赖消息导出收集的 faceId / 发言者，完成后接续执行。
       const jobs: Array<() => Promise<void>> = [];
       let dressExportPromise: Promise<DressExportResult | null> | null = null;
@@ -3568,7 +3568,7 @@ export class ExportTaskManager extends EventEmitter {
                 this.touchStage(task, 'dress', {
                   current: done,
                   total,
-                  note: `${note} · ${done}/${total}`,
+                  note: `${note}（${done}/${total}）`,
                 });
                 this.log(id, 'dress', `${note}（${done}/${total}）`);
               },
@@ -3583,7 +3583,7 @@ export class ExportTaskManager extends EventEmitter {
                 current: r.ok,
                 total: dressUsed,
                 failed: r.failed,
-                note: `已导出 ${r.ok}${r.failed ? ` · 失败 ${r.failed}` : ''}`,
+                note: `已导出 ${r.ok}${r.failed ? `，失败 ${r.failed}` : ''}`,
               },
               { persist: true },
             );
@@ -3770,12 +3770,12 @@ export class ExportTaskManager extends EventEmitter {
               current: r.total,
               total: r.total,
               failed: r.failed,
-              note: `已搬运 ${r.ok}${r.failed ? ` · 失败 ${r.failed}` : ''}`,
+              note: `已搬运 ${r.ok}${r.failed ? `，失败 ${r.failed}` : ''}`,
               ...(r.failures ? { failures: r.failures } : {}),
             },
             { persist: true },
           );
-          this.log(id, 'media', `搬运完成：成功 ${r.ok}${r.failed ? ` · 失败 ${r.failed}` : ''}`);
+          this.log(id, 'media', `搬运完成：成功 ${r.ok}${r.failed ? `，失败 ${r.failed}` : ''}`);
         });
       }
 
@@ -3812,7 +3812,7 @@ export class ExportTaskManager extends EventEmitter {
           this.log(
             id,
             'sysface',
-            `导出表情：系统 ${sysIds.length} 个 · 商城 ${mfaceRefs.length} 张`,
+            `导出表情：系统 ${sysIds.length} 个、商城 ${mfaceRefs.length} 张`,
           );
           let ok = 0;
           let failed = 0;
@@ -3865,7 +3865,7 @@ export class ExportTaskManager extends EventEmitter {
               current: faces.size,
               total: faces.size,
               failed,
-              note: `已导出 ${ok}${failed ? ` · 失败 ${failed}` : ''}`,
+              note: `已导出 ${ok}${failed ? `，失败 ${failed}` : ''}`,
             },
             { persist: true },
           );
@@ -3933,7 +3933,7 @@ export class ExportTaskManager extends EventEmitter {
               current: r.total,
               total: r.total,
               failed: r.failed,
-              note: `已下载 ${r.ok}${r.failed ? ` · 失败 ${r.failed}` : ''}`,
+              note: `已下载 ${r.ok}${r.failed ? `，失败 ${r.failed}` : ''}`,
             },
             { persist: true },
           );
@@ -3989,7 +3989,7 @@ export class ExportTaskManager extends EventEmitter {
               current: r.total,
               total: r.total,
               failed: r.failed,
-              note: `已下载 ${r.ok}${r.failed ? ` · 失败 ${r.failed}` : ''}`,
+              note: `已下载 ${r.ok}${r.failed ? `，失败 ${r.failed}` : ''}`,
             },
             { persist: true },
           );
@@ -4054,7 +4054,7 @@ export class ExportTaskManager extends EventEmitter {
               current: r.total,
               total: r.total,
               failed: r.failed,
-              note: `已解码 ${r.ok}${r.failed ? ` · 失败 ${r.failed}` : ''}`,
+              note: `已解码 ${r.ok}${r.failed ? `，失败 ${r.failed}` : ''}`,
               ...(r.failures ? { failures: r.failures } : {}),
             },
             { persist: true },
@@ -4123,7 +4123,7 @@ export class ExportTaskManager extends EventEmitter {
                   current: r.total,
                   total: r.total,
                   failed: r.failed,
-                  note: `已补全 ${r.ok}${r.failed ? ` · 失败 ${r.failed}` : ''}`,
+                  note: `已补全 ${r.ok}${r.failed ? `，失败 ${r.failed}` : ''}`,
                   ...(r.failures ? { failures: r.failures } : {}),
                 },
                 { persist: true },
@@ -4180,7 +4180,7 @@ export class ExportTaskManager extends EventEmitter {
             id,
             'transcribe',
             `语音转写：共 ${voices.length} 条语音（已存转写 ${stored} 条` +
-              (offDisk > 0 ? ` · 本机没有文件 ${offDisk} 条` : '') +
+              (offDisk > 0 ? `，本机没有文件 ${offDisk} 条` : '') +
               '）',
           );
           this.touchStage(
@@ -4199,7 +4199,7 @@ export class ExportTaskManager extends EventEmitter {
             this.log(
               id,
               'transcribe',
-              `QQ 在线转写可用（并发 ${task.media?.onlineConcurrency ?? 5}） · ${task.media?.voicePriority === 'local' ? '本地模型' : 'QQ 在线'}优先`,
+              `QQ 在线转写可用（并发 ${task.media?.onlineConcurrency ?? 5}），${task.media?.voicePriority === 'local' ? '本地模型' : 'QQ 在线'}优先`,
             );
           }
           const r = await transcribeFoundVoices(
@@ -4286,9 +4286,9 @@ export class ExportTaskManager extends EventEmitter {
               failed: r.failed,
               note:
                 `已转写 ${r.ok}/${r.total}` +
-                (r.failed ? ` · 失败 ${r.failed}` : '') +
+                (r.failed ? `，失败 ${r.failed}` : '') +
                 // total 里还含「本机没有文件、也没法取回」的那些（不是失败，是没辙）。
-                (r.total > r.ok + r.failed ? ` · 无源 ${r.total - r.ok - r.failed}` : ''),
+                (r.total > r.ok + r.failed ? `，无源 ${r.total - r.ok - r.failed}` : ''),
               ...(r.failures ? { failures: r.failures } : {}),
             },
             { persist: true },
@@ -4345,7 +4345,7 @@ export class ExportTaskManager extends EventEmitter {
             this.log(
               id,
               'ocr',
-              `QQ 在线识别可用（并发 ${task.media?.onlineOcrConcurrency ?? 5}） · ${task.media?.ocrPriority === 'local' ? '本地模型' : 'QQ 在线'}优先`,
+              `QQ 在线识别可用（并发 ${task.media?.onlineOcrConcurrency ?? 5}），${task.media?.ocrPriority === 'local' ? '本地模型' : 'QQ 在线'}优先`,
             );
           }
 
@@ -4402,7 +4402,7 @@ export class ExportTaskManager extends EventEmitter {
                 note: f
                   ? f.unavailable
                     ? '筛图模型不可用，本次跳过预筛选'
-                    : `有文字 ${f.withText} · 跳过 ${f.skipped}`
+                    : `有文字 ${f.withText}，跳过 ${f.skipped}`
                   : '没有需要筛的图片',
               },
               { persist: true },
@@ -4455,10 +4455,10 @@ export class ExportTaskManager extends EventEmitter {
               total: r.stage.total,
               failed: r.stage.failed,
               note:
-                `已识别 ${r.stage.ok} 张出文字（在线 ${r.online} · 本地 ${r.local}）` +
-                (r.timeouts > 0 ? ` · 超时 ${r.timeouts}` : '') +
-                (r.cached > 0 ? ` · 缓存命中 ${r.cached}` : '') +
-                (r.stage.failed ? ` · 失败 ${r.stage.failed}` : ''),
+                `已识别 ${r.stage.ok} 张出文字（在线 ${r.online}，本地 ${r.local}）` +
+                (r.timeouts > 0 ? `，超时 ${r.timeouts}` : '') +
+                (r.cached > 0 ? `，缓存命中 ${r.cached}` : '') +
+                (r.stage.failed ? `，失败 ${r.stage.failed}` : ''),
               ...(r.stage.failures ? { failures: r.stage.failures } : {}),
             },
             { persist: true },
@@ -4978,7 +4978,7 @@ export class ExportTaskManager extends EventEmitter {
         ? data.interaction.failed
           ? '互动拉取失败（正文已导出）'
           : data.interaction.posts > 0
-            ? `互动 ${data.interaction.posts} 条 · 评论 ${data.interaction.comments} / 赞 ${data.interaction.likes}`
+            ? `互动 ${data.interaction.posts} 条（评论 ${data.interaction.comments} / 赞 ${data.interaction.likes}）`
             : '未发现评论 / 点赞'
         : undefined;
       if (interactionSummary) this.log(id, 'message', interactionSummary);
@@ -5060,7 +5060,7 @@ export class ExportTaskManager extends EventEmitter {
           total: albums.total,
           failed: albums.failed.length,
           failures: albums.failed.slice(0, 100).map((failure) => ({ stage: 'file', ...failure })),
-          note: `${albums.albums} 本相册 · ${albums.ok} 项${albums.failed.length ? ` · 失败 ${albums.failed.length}` : ''}`,
+          note: `${albums.albums} 本相册，${albums.ok} 项${albums.failed.length ? `，失败 ${albums.failed.length}` : ''}`,
         });
         if (!firstFilePath) firstFilePath = join(outDir, 'albums', `index.${formats[0] ?? 'json'}`);
       }
@@ -5087,9 +5087,9 @@ export class ExportTaskManager extends EventEmitter {
           current: count,
           total: count,
           note: [
-            formats.length > 1 ? `${count} 条 · ${formats.length} 种格式` : `${count} 条说说`,
+            formats.length > 1 ? `${count} 条，${formats.length} 种格式` : `${count} 条说说`,
             ...(interactionSummary ? [interactionSummary] : []),
-          ].join(' · '),
+          ].join('，'),
         },
         { persist: true },
       );
@@ -5102,7 +5102,7 @@ export class ExportTaskManager extends EventEmitter {
             current: mediaOk + mediaFailed + albumCount,
             total: mediaOk + mediaFailed + albumCount,
             failed: mediaFailed + albumMediaFailed,
-            note: `已处理媒体引用 ${mediaOk + albumMediaOk}${mediaFailed + albumMediaFailed ? ` · 失败 ${mediaFailed + albumMediaFailed}` : ''}`,
+            note: `已处理媒体引用 ${mediaOk + albumMediaOk}${mediaFailed + albumMediaFailed ? `，失败 ${mediaFailed + albumMediaFailed}` : ''}`,
           },
           { persist: true },
         );
@@ -5263,7 +5263,7 @@ export class ExportTaskManager extends EventEmitter {
           {
             current: i,
             total: formats.length,
-            note: `正在写入 ${format.toUpperCase()} · ${snapshot.rows.length} ${rowUnit}`,
+            note: `正在写入 ${format.toUpperCase()}（${snapshot.rows.length} ${rowUnit}）`,
           },
           { persist: true },
         );
@@ -5299,7 +5299,7 @@ export class ExportTaskManager extends EventEmitter {
         this.touchStage(task, 'message', {
           current: i + 1,
           total: formats.length,
-          note: `已写入 ${format.toUpperCase()} · ${snapshot.rows.length} ${rowUnit}`,
+          note: `已写入 ${format.toUpperCase()}（${snapshot.rows.length} ${rowUnit}）`,
         });
         this.log(
           id,
@@ -5363,7 +5363,7 @@ export class ExportTaskManager extends EventEmitter {
             current: r.total,
             total: r.total,
             failed: r.failed,
-            note: `已下载 ${r.ok}${r.failed ? ` · 失败 ${r.failed}` : ''}`,
+            note: `已下载 ${r.ok}${r.failed ? `，失败 ${r.failed}` : ''}`,
           },
           { persist: true },
         );
@@ -5923,7 +5923,7 @@ export class ExportTaskManager extends EventEmitter {
           current: total,
           total,
           failed,
-          note: `已下载 ${ok}${failed ? ` · 失败 ${failed}` : ''}`,
+          note: `已下载 ${ok}${failed ? `，失败 ${failed}` : ''}`,
           ...(failures.length ? { failures } : {}),
         },
         { persist: true },
@@ -6075,7 +6075,7 @@ export class ExportTaskManager extends EventEmitter {
                 current: candidates,
                 total: candidates,
                 failed: downloadFailed,
-                note: `成功 ${downloadOk}${downloadFailed ? ` · 失败 ${downloadFailed}` : ''}`,
+                note: `成功 ${downloadOk}${downloadFailed ? `，失败 ${downloadFailed}` : ''}`,
               },
               { persist: true },
             );
@@ -6132,8 +6132,8 @@ export class ExportTaskManager extends EventEmitter {
         this.log(
           id,
           'emojiwrite',
-          `${scopeLabel(scope)}：导出 ${r.written} 张（原图 ${r.copiedOri} · 缩略图补全 ${r.fromThumb}）` +
-            (r.skipped ? ` · 放弃 ${r.skipped}` : ''),
+          `${scopeLabel(scope)}：导出 ${r.written} 张（原图 ${r.copiedOri}，缩略图补全 ${r.fromThumb}）` +
+            (r.skipped ? `，放弃 ${r.skipped}` : ''),
           r.skipped > 0 ? 'warn' : 'info',
         );
       }
@@ -6147,7 +6147,7 @@ export class ExportTaskManager extends EventEmitter {
           current: total,
           total,
           failed: skipped,
-          note: `已导出 ${written} 张${skipped ? ` · 放弃 ${skipped}` : ''}`,
+          note: `已导出 ${written} 张${skipped ? `，放弃 ${skipped}` : ''}`,
           ...(failures.length ? { failures: failures.slice(0, 200) } : {}),
         },
         { persist: true },
@@ -6280,7 +6280,7 @@ export class ExportTaskManager extends EventEmitter {
         : key === 'ptt'
           ? await downloadMissingVoices(scan, mediaRoot, ctx, this.deps.decodeSilk!, onP, 4, onLog)
           : await downloadMissingFiles(scan, mediaRoot, ctx, onP, 4, onLog);
-    onLog(`补全${label}完成：成功 ${r.ok}${r.failed ? ` · 失败 ${r.failed}` : ''}`);
+    onLog(`补全${label}完成：成功 ${r.ok}${r.failed ? `，失败 ${r.failed}` : ''}`);
     this.touchStage(
       task,
       key,
@@ -6289,7 +6289,7 @@ export class ExportTaskManager extends EventEmitter {
         current: r.total,
         total: r.total,
         failed: r.failed,
-        note: `已下载 ${r.ok}${r.failed ? ` · 失败 ${r.failed}` : ''}`,
+        note: `已下载 ${r.ok}${r.failed ? `，失败 ${r.failed}` : ''}`,
         ...(r.failures ? { failures: r.failures } : {}),
       },
       { persist: true },

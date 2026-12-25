@@ -75,6 +75,7 @@ export function SearchDropdown({
   initialPosition,
   onNavigate,
   appSearchEnabled = false,
+  showHome = true,
   aiCreateBlockedReason,
   onAppSearchEnabledChange,
   onSelectAppEntry,
@@ -101,6 +102,7 @@ export function SearchDropdown({
   initialPosition?: SearchPosition;
   onNavigate?: (position: SearchPosition) => void;
   appSearchEnabled?: boolean;
+  showHome?: boolean;
   aiCreateBlockedReason?: string;
   onAppSearchEnabledChange?: (enabled: boolean) => void;
   onSelectAppEntry?: (entry: AppSearchEntry) => void;
@@ -146,8 +148,8 @@ export function SearchDropdown({
   );
   const appResultsExpanded = expandedAppKeyword === keyword;
   const { entries: appEntries, bestRank: appRank } = useMemo(
-    () => rankAppEntries(appEnabled ? keyword : '', developmentDressTools),
-    [keyword, appEnabled, developmentDressTools],
+    () => rankAppEntries(appEnabled ? keyword : '', developmentDressTools, showHome),
+    [keyword, appEnabled, developmentDressTools, showHome],
   );
   const rememberPosition = (focusKey: string) =>
     onNavigate?.({
@@ -327,7 +329,7 @@ export function SearchDropdown({
       >
         <Settings2 size={14} />
         <span>
-          来源 <span className="weq-number weq-number-inherit">{activeSources.length}</span> · 类型{' '}
+          来源 <span className="weq-number weq-number-inherit">{activeSources.length}</span>，类型{' '}
           <span className="weq-number weq-number-inherit">
             {visibleCategories.filter((category) => categories.includes(category)).length}
           </span>
@@ -485,6 +487,7 @@ export function SearchDropdown({
                   <AppSearchResults
                     key="app"
                     keyword={keyword}
+                    showHome={showHome}
                     entries={appEntries}
                     aiCreateBlockedReason={aiCreateBlockedReason}
                     expanded={appResultsExpanded}

@@ -198,7 +198,7 @@ html[data-theme='dark'] .weq-group-weq-card-status.is-warn {
 
 .weq-group-sections .member-list-section > .group-info-heading {
   justify-content: flex-start;
-  min-height: 26px;
+  min-height: 28px;
   gap: 4px;
 }
 
@@ -258,9 +258,9 @@ html:is([data-component-style='qqnt'], [data-component-style='yunli']) .weq-grou
 }
 
 .weq-group-sidebar-close {
-  flex: 0 0 24px;
-  width: 24px;
-  height: 24px;
+  flex: 0 0 28px;
+  width: 28px;
+  height: 28px;
   margin: 0;
 }
 
@@ -379,4 +379,28 @@ html[data-theme][data-component-style='yunli']:not(
   & .group-info-member-row::after {
     content: none;
   }
+}
+
+html[data-theme][data-component-style='yunli']:not(
+    [data-weq-layout='single'],
+    [data-weq-mobile-client='true']
+  )
+  .chat-pane.with-group-info.is-group-info-overlay:not(.with-message-history)
+  > .group-info-panel.weq-group-sections:not([hidden]) {
+  width: min(
+    calc(var(--group-info-panel-width) - var(--weq-pane-gap, 8px)),
+    calc(100% - var(--weq-pane-gap, 8px))
+  );
+  border: 1px solid var(--weq-border-subtle);
+  background: var(--weq-bg-surface);
+  box-shadow: var(--weq-shadow-card);
+}
+
+html[data-theme][data-component-style='yunli']:not(
+    [data-weq-layout='single'],
+    [data-weq-mobile-client='true']
+  )
+  .chat-pane.with-group-info.is-group-info-overlay:not(.with-message-history)
+  > .group-info-panel.weq-group-sections[inert] {
+  translate: calc(100% + var(--weq-pane-gap, 8px)) 0;
 }

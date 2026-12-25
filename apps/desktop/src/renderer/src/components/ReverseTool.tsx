@@ -306,7 +306,7 @@ export function ReverseTool({
           <div className="weq-wtools-rv-result-head">
             <span className={`weq-wtools-rv-kind is-${result.kind}`}>{result.kind}</span>
             <span className="weq-wtools-rv-meta">
-              <span className="weq-number weq-number-inherit">{fieldCount}</span> 个字段 ·{' '}
+              <span className="weq-number weq-number-inherit">{fieldCount}</span> 个字段，
               <NumericText>{bytesLabel(result.bytes)}</NumericText>
             </span>
             {result.prefixNote ? (

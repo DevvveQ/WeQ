@@ -118,6 +118,11 @@ export interface ResolveDeviceSourceOptions {
   isSelf?: boolean;
   /** QQ 本地数据库 `40013` 发送来源（`1` 表示写入当前数据库的本机 QQ 客户端）。 */
   sendType?: number | string;
+  /**
+   * 是否允许将裸 `40013 = 1`（`SendType.LOCAL`）解释为当前桌面端「本机 QQ 发送」。
+   * 默认 true；静态备份与手机备份必须传 false，避免将备份源端的本地发送记录误判为本机桌面 QQ。
+   */
+  allowLocalSendType?: boolean;
 }
 
 export interface DeviceSourcePresentation {
@@ -316,11 +321,11 @@ function compactMenuText(
   channels?: readonly string[] | null,
 ): string {
   const channelText = formatDeviceChannels(channels);
-  const withChannel = (base: string) => (channelText ? `${base} · ${channelText}` : base);
+  const withChannel = (base: string) => (channelText ? `${base}（${channelText}）` : base);
   if (isBuildOnlyInference && version) {
     const shortName =
       product === 'watch' ? 'QQ 手表' : product === 'tim' ? 'TIM' : PLATFORM_LABELS[platform];
-    return withChannel(`${shortName} · ${version}`);
+    return withChannel(`${shortName} ${version}`);
   }
   if (!version && !product && (!forms || forms.length === 0)) {
     return withChannel(PLATFORM_LABELS[platform]);
@@ -337,7 +342,7 @@ function resolveClusterFallback(
 ): DeviceSourcePresentation {
   const originLabel = sourceKind === 'live-flags' ? '根据实时消息特征推断' : '根据本地消息特征推断';
   const offlineCluster = sourceKind === 'offline-40801' ? cluster : null;
-  const menuLabel = (label: string) => (fromInstId ? `${label} · ${fromInstId}` : label);
+  const menuLabel = (label: string) => (fromInstId ? `${label}（${fromInstId}）` : label);
   switch (cluster) {
     case 'bot':
       return {
@@ -473,7 +478,7 @@ export function resolveDeviceSourcePresentation(
     !['live-flags', 'offline-40801', 'verified'].includes(direct.matchKind)
   )
     return direct;
-  const suffix = ` · 本段第 ${hint.group} 组`;
+  const suffix = `，本段第 ${hint.group} 组`;
   return { ...direct, menuLabel: direct.menuLabel + suffix, iconLabel: direct.iconLabel + suffix };
 }
 
@@ -491,6 +496,7 @@ function resolveDirectSource(
   const knownWeq = Boolean(options?.isSentFromWeq || source?.sentFromWeq);
   const suppressAndroidCluster = Boolean(knownWeq || options?.isSelf);
   const sendType = normalizeSendType(options?.sendType);
+  const allowLocalSendType = options?.allowLocalSendType !== false;
   const usableLiveCluster =
     source?.liveCluster && !(suppressAndroidCluster && source.liveCluster === 'android-main')
       ? source.liveCluster
@@ -505,7 +511,8 @@ function resolveDirectSource(
     if (knownWeq) return resolveLocalClientFallback(null);
     if (usableOfflineCluster)
       return resolveClusterFallback(usableOfflineCluster, null, 'offline-40801');
-    if (sendType === 1 && !suppressAndroidCluster) return resolveLocalClientFallback(null);
+    if (sendType === 1 && allowLocalSendType && !suppressAndroidCluster)
+      return resolveLocalClientFallback(null);
     return null;
   }
 
@@ -646,7 +653,7 @@ function resolveDirectSource(
   if (usableOfflineCluster) {
     return resolveClusterFallback(usableOfflineCluster, fromAppId, 'offline-40801', fromInstId);
   }
-  if (!fromInstId && sendType === 1 && !suppressAndroidCluster) {
+  if (!fromInstId && sendType === 1 && allowLocalSendType && !suppressAndroidCluster) {
     return resolveLocalClientFallback(fromAppId);
   }
 
@@ -675,7 +682,6 @@ export function productLabel(product?: QqClientProduct): string {
 
 export const DEVICE_BUILD_SOURCE_LABELS: Readonly<Record<string, string>> = {
   weq: 'WeQ 核验锚点',
-  'weq-platform': 'WeQ 已核实平台',
   qqdecoder: 'CattaFish/qqDecoder',
   'qqnt-patcher': 'CattaFish/QQNT-Patcher',
   'qqnt-patcher-android': 'CattaFish/QQNT-Patcher（明确标注 Android）',

@@ -56,6 +56,8 @@ export interface CollectionAuthor {
   type?: number;
   numId?: bigint;
   strId?: string;
+  /** 由服务层批量补全的作者展示名（remark || nick || groupCard || strId || numId）。 */
+  name?: string;
 }
 
 /** Image descriptor. */

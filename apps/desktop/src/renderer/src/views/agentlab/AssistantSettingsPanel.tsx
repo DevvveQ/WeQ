@@ -1,4 +1,3 @@
-import { FormSelect } from '../../components/FormSelect';
 import {
   createContext,
   useContext,
@@ -254,6 +253,7 @@ function AssistantSettingsFields({
     const current = GLOBAL_GROUPS.find((item) => item.id === id)!;
     return (
       <Card
+        resetId={id === 'model' ? 'assistant-config' : undefined}
         settingId={id === 'model' ? 'weq-assistant-model-settings' : undefined}
         title={current.label}
         icon={current.icon}
@@ -360,22 +360,13 @@ function AssistantSettingsFields({
                       : '中断当前模型请求，工具收尾后带补充继续。'
                 }
                 control={
-                  <FormSelect
-                    className="weq-set-input"
-                    aria-label="运行中默认发送方式"
+                  <SegmentedControl<AssistantSendMode>
+                    label="运行中默认发送方式"
                     value={sendMode}
-                    onChange={(event) =>
-                      void save({ sendMode: event.target.value as AssistantSendMode }).catch(
-                        () => {},
-                      )
-                    }
-                  >
-                    {ASSISTANT_SEND_MODES.map(({ value, label }) => (
-                      <option key={value} value={value}>
-                        {label}
-                      </option>
-                    ))}
-                  </FormSelect>
+                    disabled={saving}
+                    onChange={(next) => void save({ sendMode: next }).catch(() => {})}
+                    options={ASSISTANT_SEND_MODES}
+                  />
                 }
               />
             </ConversationModelSettings>,

@@ -17,6 +17,7 @@ import {
   type DebugPacketVmMode,
 } from '@weq/service/debug-packet';
 import { ArrowDownToLine, Check, Copy, Eraser, RefreshCw, Send } from 'lucide-react';
+import { DurationInput } from '../DurationInput';
 import { trpc } from '../../trpc/client';
 import '../../styles/reverse-tool.css';
 import '../../styles/debug-packet.css';
@@ -168,8 +169,8 @@ export function DebugPacketSender({
             <span>正在检查当前账号 SSO 会话…</span>
           ) : ready ? (
             <span>
-              就绪 · 账号 <span className="weq-number weq-number-inherit">{statusData?.uin}</span> ·
-              PID <span className="weq-number weq-number-inherit">{statusData?.pid}</span> · SSO
+              就绪，账号 <span className="weq-number weq-number-inherit">{statusData?.uin}</span>
+              ，PID <span className="weq-number weq-number-inherit">{statusData?.pid}</span>，SSO
               已登记
             </span>
           ) : (
@@ -339,16 +340,18 @@ export function DebugPacketSender({
           ) : null}
 
           <label className="weq-dp-option-group" htmlFor="weq-dp-timeout">
-            <span>超时 (ms)</span>
-            <input
+            <span>超时</span>
+            <DurationInput
               id="weq-dp-timeout"
-              type="number"
+              ariaLabel="请求超时"
               className="weq-dp-timeout"
+              value={timeoutMs}
+              storageUnit="ms"
+              allowedUnits={['ms', 's', 'm']}
               min={1000}
               max={MAX_DEBUG_PACKET_TIMEOUT_MS}
-              step={1000}
-              value={timeoutMs}
-              onChange={(e) => setTimeoutMs(Number(e.target.value))}
+              presets={[5000, 15000, 30000, 60000]}
+              onChange={(next) => setTimeoutMs(next)}
             />
           </label>
         </div>
@@ -389,12 +392,12 @@ export function DebugPacketSender({
             </span>
             <span className="weq-dp-mono">{result.wireCommand}</span>
             <span className="weq-dp-badge is-neutral">
-              {result.sign.needSign ? `签名 mode ${result.sign.mode}` : '不签名'} ·{' '}
+              {result.sign.needSign ? `签名 mode ${result.sign.mode}` : '不签名'}，
               {RULE_SOURCE_LABELS[result.sign.ruleSource]}
               {result.sign.overridden ? '（覆写）' : ''}
             </span>
             <span className="weq-number weq-number-inherit">
-              请求 {result.requestBodyBytes} B → 回包 {result.replyBytes} B · {result.elapsedMs} ms
+              请求 {result.requestBodyBytes} B → 回包 {result.replyBytes} B，{result.elapsedMs} ms
             </span>
           </div>
 
@@ -530,7 +533,7 @@ export function DebugPacketSender({
                     </span>
                     <span className="weq-dp-history-meta">
                       <span>
-                        {entry.result.replyBytes} B · {entry.result.elapsedMs} ms
+                        {entry.result.replyBytes} B，{entry.result.elapsedMs} ms
                       </span>
                       <span>{formatClock(entry.at)}</span>
                     </span>

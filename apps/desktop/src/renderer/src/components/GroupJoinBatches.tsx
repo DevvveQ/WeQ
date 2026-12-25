@@ -114,7 +114,7 @@ function FaceRow({
         <span
           className="gc-face"
           key={m.uid}
-          title={`${m.displayName} · ${momentText(m.joinTime)} 入群`}
+          title={`${m.displayName}（${momentText(m.joinTime)} 入群）`}
         >
           <ProfileAvatar
             enabled={Boolean(group)}
@@ -198,7 +198,7 @@ function BatchTimeline({ report }: { report: JoinBatchReport }) {
                 top: 8 + (i % 3) * 14,
                 background: toneOf(batch.index),
               }}
-              title={`${member.displayName} · ${momentText(member.joinTime)} 入群`}
+              title={`${member.displayName}（${momentText(member.joinTime)} 入群）`}
             />
           )),
         )}
@@ -268,7 +268,7 @@ export function GroupJoinBatches({
                     <strong>{rangeText(batch.startTime, batch.endTime)}</strong>
                     <small>
                       <span className="weq-number weq-number-inherit">{batch.members.length}</span>{' '}
-                      人 · {spanText(batch.spanSeconds)}
+                      人，{spanText(batch.spanSeconds)}
                     </small>
                   </div>
                   <span className="gc-badge is-normal">

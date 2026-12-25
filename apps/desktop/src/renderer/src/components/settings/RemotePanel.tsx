@@ -1,4 +1,5 @@
 import { AnimatedDetails } from '../AnimatedDetails';
+import { FormSelect } from '../FormSelect';
 import { NumericText } from '../NumericText';
 import { RemoteDeviceDetails, RemoteDeviceTime } from '../RemoteDeviceDetails';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -12,6 +13,7 @@ import {
   Network,
   Play,
   QrCode,
+  Save,
   Square,
   Smartphone,
   Trash2,
@@ -21,9 +23,14 @@ import { RemotePairingDialog, type RemotePairingActions } from './RemotePairingD
 import { useDialog } from '../Dialog.shared';
 import '../../styles/remote.css';
 import {
+  DEFAULT_REMOTE_LAN_PORT,
+  normalizeTailscaleProxyUrl,
   remoteDirectAddresses,
   type RemoteConnectionMode,
   type RemotePairingAttempt,
+  type RemoteTailscaleOptionsInput,
+  type TailscaleDerpRegion,
+  type TailscaleProxyMode,
 } from '../../../../shared/remote_bootstrap';
 import {
   REMOTE_ACTIVITY_WINDOW,
@@ -31,11 +38,83 @@ import {
   type RemoteConnectionInfo,
 } from '../../../../shared/remote_device';
 
+const DERP_CITY_LABELS: Record<string, string> = {
+  hkg: '香港',
+  sin: '新加坡',
+  tok: '东京',
+  sfo: '旧金山',
+  lax: '洛杉矶',
+  sea: '西雅图',
+  den: '丹佛',
+  dfw: '达拉斯',
+  ord: '芝加哥',
+  nyc: '纽约',
+  iad: '阿什本',
+  mia: '迈阿密',
+  tor: '多伦多',
+  fra: '法兰克福',
+  nue: '纽伦堡',
+  ams: '阿姆斯特丹',
+  par: '巴黎',
+  lhr: '伦敦',
+  mad: '马德里',
+  waw: '华沙',
+  hel: '赫尔辛基',
+  syd: '悉尼',
+  bom: '孟买',
+  dbi: '迪拜',
+  sao: '圣保罗',
+  jnb: '约翰内斯堡',
+  nai: '内罗毕',
+};
+
+function formatDerpRegion(region: TailscaleDerpRegion): string {
+  const city = DERP_CITY_LABELS[region.code.toLowerCase()];
+  return `${city ?? region.name} (${region.code})`;
+}
+
+function formatRelayCode(
+  code: string | undefined,
+  regions: TailscaleDerpRegion[] | undefined,
+): string {
+  if (!code) return '—';
+  const matched = regions?.find((region) => region.code.toLowerCase() === code.toLowerCase());
+  if (matched) return formatDerpRegion(matched);
+  const city = DERP_CITY_LABELS[code.toLowerCase()];
+  return city ? `${city} (${code})` : code;
+}
+
+function formatProxyStatus(
+  proxyMode: 'env' | 'system' | 'custom' | 'off' | 'direct' | 'bypass' | undefined,
+  proxyTarget: string | undefined,
+): string {
+  if (!proxyMode) return '—';
+  const suffix = proxyTarget ? `（${proxyTarget}）` : '';
+  switch (proxyMode) {
+    case 'env':
+      return `环境变量代理${suffix}`;
+    case 'system':
+      return `跟随系统${suffix}`;
+    case 'custom':
+      return `自定义代理${suffix}`;
+    case 'bypass':
+      return `代理不可用，已直连${suffix}`;
+    case 'off':
+      return '已关闭代理';
+    case 'direct':
+      return '直连';
+  }
+}
+
 export interface RemoteStatus {
   available: boolean;
   helperInstalled: boolean;
   enabled: boolean;
+  lanPort?: number;
   tailscaleEnabled?: boolean;
+  tailscaleProxyMode?: TailscaleProxyMode;
+  tailscaleProxyUrl?: string;
+  tailscalePreferredDerp?: number;
   mode?: RemoteConnectionMode;
   network: {
     state: 'starting' | 'login' | 'online' | 'offline' | 'error';
@@ -43,6 +122,11 @@ export interface RemoteStatus {
     authUrl?: string;
     error?: string;
     addresses?: string[];
+    relay?: string;
+    proxyMode?: 'env' | 'system' | 'custom' | 'off' | 'direct' | 'bypass';
+    proxyTarget?: string;
+    preferredDerp?: number;
+    derpRegions?: TailscaleDerpRegion[];
   };
   invitationExpiresAt: number | null;
   pairingAttempt?: RemotePairingAttempt | null;
@@ -61,13 +145,20 @@ export interface RemoteStatus {
 
 const remoteEnabledLabel = settingDefinition('remote-enabled').label;
 
+function formatRemoteAddress(address: string): string {
+  const url = new URL(address);
+  return `${url.hostname}:${url.port || (url.protocol === 'https:' ? '443' : '80')}`;
+}
+
 export function RemotePanel({
   data,
   busy,
   error,
   onToggle,
+  onLanPort,
   onLogin,
   onTailscale,
+  onTailscaleOptions,
   onChangeNetwork,
   onInvite,
   onReview,
@@ -81,8 +172,10 @@ export function RemotePanel({
   busy: boolean;
   error: string | null;
   onToggle: (enabled: boolean) => void;
+  onLanPort?: (port: number) => Promise<boolean>;
   onLogin: () => void;
   onTailscale?: (enabled: boolean) => void;
+  onTailscaleOptions?: (options: RemoteTailscaleOptionsInput) => Promise<boolean>;
   onChangeNetwork?: () => void;
   onReview: (id: string) => void;
   onRevoke: (id: string) => void;
@@ -93,8 +186,26 @@ export function RemotePanel({
   const active = useTabActive();
   const [now, setNow] = useState(Date.now);
   const [pairingOpen, setPairingOpen] = useState(false);
+  const savedLanPort = data?.lanPort ?? DEFAULT_REMOTE_LAN_PORT;
+  const savedProxyMode = data?.tailscaleProxyMode ?? 'system';
+  const savedProxyUrl = data?.tailscaleProxyUrl ?? '';
+  const savedPreferredDerp = data?.tailscalePreferredDerp ?? 0;
+  const [lanPortDraft, setLanPortDraft] = useState(String(savedLanPort));
+  const [lanPortError, setLanPortError] = useState<string | null>(null);
+  const [proxyModeDraft, setProxyModeDraft] = useState<TailscaleProxyMode>(savedProxyMode);
+  const [proxyUrlDraft, setProxyUrlDraft] = useState(savedProxyUrl);
+  const [proxyUrlError, setProxyUrlError] = useState<string | null>(null);
   const pairButton = useRef<HTMLButtonElement>(null);
   const restorePairFocus = useRef(false);
+  useEffect(() => {
+    setLanPortDraft(String(savedLanPort));
+    setLanPortError(null);
+  }, [savedLanPort]);
+  useEffect(() => {
+    setProxyModeDraft(savedProxyMode);
+    setProxyUrlDraft(savedProxyUrl);
+    setProxyUrlError(null);
+  }, [savedProxyMode, savedProxyUrl]);
   async function confirmDeviceRemoval(
     { id, name }: RemoteStatus['devices'][number],
     ownerDocument: Document,
@@ -121,6 +232,31 @@ export function RemotePanel({
   const tailscaleRunning = ['starting', 'login', 'online'].includes(networkState);
   const addresses = remoteDirectAddresses(data?.network.addresses ?? [], 'lan');
   const tailscaleAddress = networkState === 'online' ? data?.network.address : undefined;
+  const tailscaleAddresses = (() => {
+    if (!tailscaleAddress) return [];
+    const list: string[] = [];
+    try {
+      const embeddedHost = new URL(tailscaleAddress).hostname;
+      list.push(tailscaleAddress);
+      for (const candidate of data?.network.addresses ?? []) {
+        try {
+          const parsed = new URL(candidate);
+          if (
+            parsed.protocol === 'https:' &&
+            parsed.hostname === embeddedHost &&
+            !list.includes(candidate)
+          ) {
+            list.push(candidate);
+          }
+        } catch {
+          /* 忽略无效地址 */
+        }
+      }
+    } catch {
+      /* 忽略无效地址 */
+    }
+    return list;
+  })();
   const loginReady = !!data?.network.authUrl;
   useEffect(() => {
     if (!active || !enabled) setPairingOpen(false);
@@ -175,6 +311,59 @@ export function RemotePanel({
             </button>
           }
         />
+        <Row
+          settingId="remote-port"
+          label="局域网端口"
+          desc="默认 7691；修改后会重启局域网入口（若正在运行），跨网络节点仍使用内置 7691 / 7692。"
+          control={
+            <form
+              className="weq-set-btn-group"
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (!onLanPort || busy || !data?.helperInstalled) return;
+                const nextPort = Number(lanPortDraft);
+                if (
+                  !lanPortDraft ||
+                  !Number.isInteger(nextPort) ||
+                  nextPort < 1 ||
+                  nextPort > 65535
+                ) {
+                  setLanPortError('请输入 1–65535 之间的端口号。');
+                  return;
+                }
+                setLanPortError(null);
+                setLanPortDraft(String(nextPort));
+                void onLanPort(nextPort);
+              }}
+            >
+              <input
+                className="weq-set-input weq-set-input-sm weq-number"
+                value={lanPortDraft}
+                inputMode="numeric"
+                spellCheck={false}
+                disabled={busy || !data?.helperInstalled || !onLanPort}
+                onChange={(event) => {
+                  setLanPortDraft(event.target.value.replace(/[^0-9]/g, ''));
+                  setLanPortError(null);
+                }}
+                aria-label="局域网端口"
+              />
+              <button
+                type="submit"
+                className="weq-set-btn weq-set-btn-primary weq-set-btn-sm"
+                disabled={busy || !data?.helperInstalled || !onLanPort}
+              >
+                <Save size={13} aria-hidden="true" />
+                保存
+              </button>
+            </form>
+          }
+        />
+        {lanPortError ? (
+          <p className="weq-remote-error" role="alert">
+            {lanPortError}
+          </p>
+        ) : null}
         {data && (!data.available || !data.helperInstalled) ? (
           <p className="weq-remote-muted">
             {!data.available ? '仅桌面端可用' : '网络辅助程序未安装'}
@@ -228,7 +417,9 @@ export function RemotePanel({
             control={
               <div className="weq-remote-addresses">
                 {addresses.length ? (
-                  addresses.map((address) => <code key={address}>{new URL(address).hostname}</code>)
+                  addresses.map((address) => (
+                    <code key={address}>{formatRemoteAddress(address)}</code>
+                  ))
                 ) : (
                   <span className="weq-remote-muted">
                     {enabled ? '暂无可用地址' : '服务未开启'}
@@ -239,26 +430,175 @@ export function RemotePanel({
           />
           <Row
             label="Tailscale 地址"
-            control={tailscaleAddress ? <code>{new URL(tailscaleAddress).hostname}</code> : '—'}
+            control={
+              tailscaleAddresses.length ? (
+                <div className="weq-remote-addresses">
+                  {tailscaleAddresses.map((address) => (
+                    <code key={address}>{formatRemoteAddress(address)}</code>
+                  ))}
+                </div>
+              ) : (
+                '—'
+              )
+            }
           />
           {tailscale ? (
-            <button
-              type="button"
-              className="weq-set-btn"
-              disabled={busy}
-              onClick={async (event) => {
-                const confirmed = await useDialog
-                  .getState()
-                  .confirm(
-                    '更换 Tailscale 网络？',
-                    '通过旧 Tailscale 网络连接的设备会断开。登录新网络后，可以为这些设备重新配对。',
-                    { okLabel: '更换网络', ownerDocument: event.currentTarget.ownerDocument },
-                  );
-                if (confirmed) onChangeNetwork?.();
-              }}
-            >
-              更换 Tailscale 网络
-            </button>
+            <>
+              <Row
+                label="当前中继"
+                control={
+                  <span className="weq-remote-muted">
+                    {formatRelayCode(data?.network.relay, data?.network.derpRegions)}
+                  </span>
+                }
+              />
+              <Row
+                label="代理状态"
+                control={
+                  <span className="weq-remote-muted">
+                    {formatProxyStatus(data?.network.proxyMode, data?.network.proxyTarget)}
+                  </span>
+                }
+              />
+              {onTailscaleOptions ? (
+                <>
+                  <Row
+                    label="中继区域"
+                    desc="仅在该区域可达时优先使用，不可达时自动回退。"
+                    control={
+                      <FormSelect
+                        aria-label="中继区域"
+                        value={String(savedPreferredDerp)}
+                        disabled={busy}
+                        onChange={(event) =>
+                          void onTailscaleOptions({ preferredDerp: Number(event.target.value) })
+                        }
+                      >
+                        <option value="0">自动（推荐）</option>
+                        {savedPreferredDerp > 0 &&
+                        !data?.network.derpRegions?.some(
+                          (region) => region.id === savedPreferredDerp,
+                        ) ? (
+                          <option value={String(savedPreferredDerp)}>
+                            区域 #{savedPreferredDerp}
+                          </option>
+                        ) : null}
+                        {data?.network.derpRegions?.map((region) => (
+                          <option key={region.id} value={String(region.id)}>
+                            {formatDerpRegion(region)}
+                          </option>
+                        ))}
+                      </FormSelect>
+                    }
+                  />
+                  <Row
+                    label="Tailscale 代理"
+                    desc="TUN 模式下系统代理为空，如需经本地代理请选自定义；关闭代理不影响 Windows 自动代理。"
+                    control={
+                      <FormSelect
+                        aria-label="Tailscale 代理"
+                        value={proxyModeDraft}
+                        disabled={busy}
+                        onChange={(event) => {
+                          const nextMode = event.target.value as TailscaleProxyMode;
+                          setProxyModeDraft(nextMode);
+                          setProxyUrlError(null);
+                          if (nextMode === 'custom') {
+                            if (savedProxyUrl) {
+                              void onTailscaleOptions({
+                                proxyMode: 'custom',
+                                proxyUrl: savedProxyUrl,
+                              }).then((ok) => {
+                                if (!ok) {
+                                  setProxyModeDraft(savedProxyMode);
+                                  setProxyUrlDraft(savedProxyUrl);
+                                }
+                              });
+                            }
+                            return;
+                          }
+                          void onTailscaleOptions({ proxyMode: nextMode }).then((ok) => {
+                            if (!ok) {
+                              setProxyModeDraft(savedProxyMode);
+                              setProxyUrlDraft(savedProxyUrl);
+                            }
+                          });
+                        }}
+                      >
+                        <option value="system">跟随系统</option>
+                        <option value="off">关闭代理</option>
+                        <option value="custom">自定义 HTTP 代理</option>
+                      </FormSelect>
+                    }
+                  />
+                  {proxyModeDraft === 'custom' ? (
+                    <form
+                      className="weq-remote-proxy-form"
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        try {
+                          const normalized = normalizeTailscaleProxyUrl(proxyUrlDraft);
+                          setProxyUrlDraft(normalized);
+                          setProxyUrlError(null);
+                          void onTailscaleOptions({
+                            proxyMode: 'custom',
+                            proxyUrl: normalized,
+                          }).then((ok) => {
+                            if (!ok) {
+                              setProxyModeDraft(savedProxyMode);
+                              setProxyUrlDraft(savedProxyUrl);
+                            }
+                          });
+                        } catch (err) {
+                          setProxyUrlError(err instanceof Error ? err.message : '代理地址无效。');
+                        }
+                      }}
+                    >
+                      <input
+                        type="url"
+                        aria-label="自定义 HTTP 代理地址"
+                        placeholder="http://127.0.0.1:7890"
+                        value={proxyUrlDraft}
+                        disabled={busy}
+                        onChange={(event) => {
+                          setProxyUrlDraft(event.target.value);
+                          setProxyUrlError(null);
+                        }}
+                      />
+                      <button
+                        type="submit"
+                        className="weq-set-btn weq-set-btn-primary"
+                        disabled={busy}
+                      >
+                        保存
+                      </button>
+                    </form>
+                  ) : null}
+                  {proxyUrlError ? (
+                    <p className="weq-remote-error" role="alert">
+                      {proxyUrlError}
+                    </p>
+                  ) : null}
+                </>
+              ) : null}
+              <button
+                type="button"
+                className="weq-set-btn"
+                disabled={busy}
+                onClick={async (event) => {
+                  const confirmed = await useDialog
+                    .getState()
+                    .confirm(
+                      '更换 Tailscale 网络？',
+                      '通过旧 Tailscale 网络连接的设备会断开。登录新网络后，可以为这些设备重新配对。',
+                      { okLabel: '更换网络', ownerDocument: event.currentTarget.ownerDocument },
+                    );
+                  if (confirmed) onChangeNetwork?.();
+                }}
+              >
+                更换 Tailscale 网络
+              </button>
+            </>
           ) : null}
         </AnimatedDetails>
       </Card>
@@ -293,7 +633,7 @@ export function RemotePanel({
                 <span>
                   {request.scope === 'web:access'
                     ? '核对校验码并选择要授权的账号'
-                    : '核对手机上的校验码 · 仅在线状态'}
+                    : '核对手机上的校验码（仅在线状态）'}
                 </span>
                 <code className="weq-remote-code">{request.code}</code>
               </div>
@@ -374,7 +714,7 @@ export function RemotePanel({
                               </span>
                               <span className="weq-remote-account-number">
                                 <NumericText>{account.uin}</NumericText>
-                                {account.static ? ' · 静态备份' : null}
+                                {account.static ? '（静态备份）' : null}
                               </span>
                             </span>
                           }

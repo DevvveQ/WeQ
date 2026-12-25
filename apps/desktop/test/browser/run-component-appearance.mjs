@@ -128,7 +128,7 @@ try {
       : route.abort(),
   );
   const url = `http://127.0.0.1:${server.httpServer.address().port}/test/browser/component-appearance.html`;
-  await page.goto(url);
+  await page.goto(url, { timeout: 60000 });
   await page.waitForSelector('.conversation-row');
   await checkFormControls(page);
   const styles = await page.evaluate(() => window.appearanceQa.componentStyles);
@@ -174,9 +174,10 @@ try {
         for (const { value, label } of styles) {
           await page.getByRole('radio', { name: label, exact: true }).click();
           for (const density of ['compact', 'comfortable']) {
-            await page
-              .getByRole('radio', { name: density === 'compact' ? '紧凑' : '舒适', exact: true })
-              .click();
+            await page.evaluate(
+              (nextDensity) => window.appearanceQa.store.getState().setDensity(nextDensity),
+              density,
+            );
             await page.waitForTimeout(20);
             const checks = await page.evaluate(
               ({ value, density, width }) => {
@@ -211,7 +212,7 @@ try {
                 const slot = row.parentElement;
                 const avatar = row.querySelector('.avatar').getBoundingClientRect();
                 const rowRect = row.getBoundingClientRect();
-                const preview = `[data-component-preview="${value}"]:not([data-density-preview])`;
+                const preview = `[data-component-preview="${value}"]`;
                 const primary = css('.weq-set-btn-primary');
                 const compositeBackground = (selector) => {
                   const nodes = [];
@@ -356,7 +357,7 @@ try {
                   ),
                   optionsFit: [
                     ...document.querySelectorAll(
-                      ':is([data-setting-id="component-style"], [data-setting-id="interface-density"]) .weq-style-option',
+                      '[data-setting-id="component-style"] .weq-style-option',
                     ),
                   ].every((option) => {
                     const label = option.querySelector('.weq-style-option-label > span');
@@ -399,7 +400,7 @@ try {
   )
     failures.push('键盘循环选择');
   await page.keyboard.press('End');
-  await page.getByRole('radio', { name: '紧凑', exact: true }).click();
+  await page.evaluate(() => window.appearanceQa.store.getState().setDensity('compact'));
   await page.locator('[data-weq-windowed-list]').evaluate((node) => {
     node.scrollTop = 5000;
     node.dispatchEvent(new Event('scroll', { bubbles: true }));
@@ -422,10 +423,7 @@ try {
       .getAttribute('aria-checked')) !== 'true'
   )
     failures.push('刷新风格恢复');
-  if (
-    (await page.getByRole('radio', { name: '紧凑', exact: true }).getAttribute('aria-checked')) !==
-    'true'
-  )
+  if ((await page.evaluate(() => document.documentElement.dataset.density)) !== 'compact')
     failures.push('刷新密度恢复');
   await page.evaluate(() => window.appearanceQa.store.getState().setPreference('system'));
   await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });

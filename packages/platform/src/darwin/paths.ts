@@ -37,9 +37,9 @@
  */
 
 import { execFileSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import {
   accountDirName,
   firstExistingUnderAccountRoots,
@@ -311,14 +311,157 @@ export function findFileDir(
 
 // ---------- QQ install (app bundle / wrapper.node / version) --------------
 
+export interface DarwinQqInstall {
+  bundlePath: string;
+  executablePath: string;
+  version: string | null;
+  isAppStore: boolean;
+  hasCustomEntry: boolean;
+}
+
+const OFFICIAL_QQ_ENTRY_MAINS = new Set([
+  'application.asar/app_launcher/index.js',
+  'application/app_launcher/index.js',
+  'app_launcher/index.js',
+]);
+
+/** 判断 QQ `package.json` 的 `main` 是否为官方标准入口（非第三方加载器补丁）。 */
+export function isOfficialQqEntryMain(main: string | null | undefined): boolean {
+  if (!main) return true;
+  const normalized = main.trim().replace(/\\/g, '/').replace(/^\.\//, '');
+  return normalized.length === 0 || OFFICIAL_QQ_ENTRY_MAINS.has(normalized);
+}
+
+/**
+ * 比较两个 QQ 版本字符串（如 `7.0.6-55723` vs `7.0.1-52892`）。
+ * 返回正数表示 `a > b`，负数表示 `a < b`，0 表示相等或无法区分。
+ */
+export function compareQqVersionStrings(a: string | null, b: string | null): number {
+  if (a === b) return 0;
+  if (!a) return -1;
+  if (!b) return 1;
+  const parse = (value: string): number[] =>
+    value
+      .trim()
+      .split(/[.\-_+]+/)
+      .map((part) => (/^\d+$/.test(part) ? Number(part) : Number.NaN))
+      .filter((num) => Number.isFinite(num));
+  const left = parse(a);
+  const right = parse(b);
+  const length = Math.max(left.length, right.length);
+  for (let i = 0; i < length; i++) {
+    const diff = (left[i] ?? 0) - (right[i] ?? 0);
+    if (diff !== 0) return diff;
+  }
+  return a.localeCompare(b);
+}
+
+function realpathOrResolve(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return resolve(path);
+  }
+}
+
+function isWeqDebugCopyBundle(bundlePath: string, home: string): boolean {
+  const defaultCopy = join(home, 'Applications', 'QQ-WeQ.app');
+  if (resolve(bundlePath) === resolve(defaultCopy)) return true;
+  if (realpathOrResolve(bundlePath) === realpathOrResolve(defaultCopy)) return true;
+  return existsSync(join(bundlePath, 'Contents', 'Resources', 'weq-debug-copy.json'));
+}
+
+/** 检查单个 `.app` 目录是否为 macOS QQ 安装包并读取版本、渠道与入口完整性。 */
+export function inspectDarwinQqBundle(bundlePath: string): DarwinQqInstall | null {
+  const executablePath = join(bundlePath, 'Contents', 'MacOS', 'QQ');
+  if (!existsSync(executablePath)) return null;
+
+  let version: string | null = null;
+  let isAppStore = existsSync(join(bundlePath, 'Contents', '_MASReceipt'));
+  let hasCustomEntry = false;
+  let confirmedQq = false;
+
+  const pkgPath = join(bundlePath, 'Contents', 'Resources', 'app', 'package.json');
+  if (existsSync(pkgPath)) {
+    try {
+      const pkg = JSON.parse(readFileSync(pkgPath, 'utf8')) as {
+        name?: unknown;
+        productName?: unknown;
+        version?: unknown;
+        buildVersion?: unknown;
+        main?: unknown;
+        isMas?: unknown;
+        isAppStore?: unknown;
+      };
+      if (pkg.name === 'qq-chat' || pkg.productName === 'QQ') confirmedQq = true;
+      if (typeof pkg.version === 'string' && pkg.version.trim()) {
+        const rawVersion = pkg.version.trim();
+        const build =
+          typeof pkg.buildVersion === 'string' && pkg.buildVersion.trim()
+            ? pkg.buildVersion.trim()
+            : null;
+        version =
+          build && !rawVersion.includes('-') && !rawVersion.endsWith(build)
+            ? `${rawVersion}-${build}`
+            : rawVersion;
+      }
+      if (pkg.isMas === true || pkg.isAppStore === true) isAppStore = true;
+      if (typeof pkg.main === 'string' && pkg.main.trim()) {
+        hasCustomEntry = !isOfficialQqEntryMain(pkg.main);
+      }
+    } catch {
+      /* 非法 JSON 不阻断识别，后续以 Info.plist 兜底。 */
+    }
+  }
+
+  if (!confirmedQq) {
+    const plistPath = join(bundlePath, 'Contents', 'Info.plist');
+    if (existsSync(plistPath)) {
+      try {
+        const raw = readFileSync(plistPath);
+        if (raw.includes(Buffer.from('com.tencent.qq'))) confirmedQq = true;
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+  if (!confirmedQq && basename(bundlePath) !== 'QQ.app') return null;
+
+  return {
+    bundlePath,
+    executablePath,
+    version,
+    isAppStore,
+    hasCustomEntry,
+  };
+}
+
+/**
+ * 为多个并存的 macOS QQ 安装包排序（最适合作为默认/调试副本源的排在最前）：
+ * 1) 入口未被第三方补丁改写优先；
+ * 2) 版本号更高优先（避免旧版与已安装的 App Store/新版热更新互相覆盖）；
+ * 3) 同版本同干净度下官网版优先于 App Store 版；
+ * 4) 标准路径 `/Applications/QQ.app` 优先。
+ */
+export function rankQqInstalls(installs: readonly DarwinQqInstall[]): DarwinQqInstall[] {
+  return [...installs].sort((a, b) => {
+    if (a.hasCustomEntry !== b.hasCustomEntry) return a.hasCustomEntry ? 1 : -1;
+    const versionDiff = compareQqVersionStrings(b.version, a.version);
+    if (versionDiff !== 0) return versionDiff;
+    if (a.isAppStore !== b.isAppStore) return a.isAppStore ? 1 : -1;
+    const aStd = a.bundlePath === '/Applications/QQ.app';
+    const bStd = b.bundlePath === '/Applications/QQ.app';
+    if (aStd !== bStd) return aStd ? -1 : 1;
+    return a.bundlePath.localeCompare(b.bundlePath);
+  });
+}
+
 /**
  * Candidate QQ executable locations on macOS, in priority order.
  *
  * `WEQ_QQ_EXE` short-circuits the whole list for anything more exotic. The two
  * static candidates cover standard (`/Applications`) and user-level
- * (`~/Applications`) installs. When all miss, {@link findQqExe} falls back to
- * a lazy, cached Spotlight (`mdfind`) query so relocated / non-standard
- * installs are still discovered without paying the ~100ms probe every call.
+ * (`~/Applications`) installs.
  */
 export function candidateQqExePaths(home = homedir()): string[] {
   const override = process.env.WEQ_QQ_EXE;
@@ -330,42 +473,141 @@ export function candidateQqExePaths(home = homedir()): string[] {
 }
 
 /**
- * Spotlight result cache — `mdfind` is slow (~100ms+) and the answer is
- * stable for a process lifetime, so resolve once and remember (including the
- * negative result, so a miss doesn't re-run the query on every probe).
+ * Spotlight result cache — `mdfind` is slow (~100ms+) and only used as a fallback
+ * when standard application directories have no QQ install. Failed/empty lookups
+ * expire quickly so a transient Spotlight hiccup doesn't poison the process.
  */
-let spotlightQqExe: string | null | undefined;
+const SPOTLIGHT_CACHE_TTL_MS = 30_000;
+let spotlightQqCache: { bundles: string[]; expiresAt: number } | undefined;
 
-/** Locate QQ.app via Spotlight by bundle id; null when unavailable / missing. */
-function findQqExeViaSpotlight(): string | null {
-  if (spotlightQqExe !== undefined) return spotlightQqExe;
-  spotlightQqExe = null;
+function isPlausibleSpotlightInstall(bundlePath: string): boolean {
+  const normalized = bundlePath.replace(/\\/g, '/');
+  if (!normalized.endsWith('.app')) return false;
+  // 排除废纸篓、挂载镜像/外盘、备份快照及隐藏目录下的构建产物。
+  if (
+    normalized.startsWith('/Volumes/') ||
+    normalized.includes('/.Trash/') ||
+    normalized.includes('/.Trashes/') ||
+    normalized.includes('/.MobileBackups') ||
+    normalized.split('/').some((seg) => seg.startsWith('.') && seg.length > 1)
+  )
+    return false;
+  return true;
+}
+
+/** Locate QQ.app bundles via Spotlight by bundle id (fallback only). */
+function findQqBundlesViaSpotlight(): string[] {
+  const now = Date.now();
+  if (spotlightQqCache && spotlightQqCache.expiresAt > now) return spotlightQqCache.bundles;
   try {
     const out = execFileSync('mdfind', ['kMDItemCFBundleIdentifier == "com.tencent.qq"'], {
       encoding: 'utf8',
       timeout: 3000,
       stdio: ['ignore', 'pipe', 'ignore'],
     });
-    const app = out
+    const bundles = out
       .split('\n')
       .map((line) => line.trim())
-      .find((line) => line.length > 0);
-    if (app) {
-      const exe = join(app, 'Contents', 'MacOS', 'QQ');
-      if (existsSync(exe)) spotlightQqExe = exe;
-    }
+      .filter(isPlausibleSpotlightInstall);
+    spotlightQqCache = {
+      bundles,
+      expiresAt: now + (bundles.length > 0 ? 10 * 60_000 : SPOTLIGHT_CACHE_TTL_MS),
+    };
+    return bundles;
   } catch {
-    /* mdfind unavailable / Spotlight not indexed — fall through */
+    spotlightQqCache = { bundles: [], expiresAt: now + SPOTLIGHT_CACHE_TTL_MS };
+    return [];
   }
-  return spotlightQqExe;
 }
 
-/** First QQ executable that exists on disk (static candidates → Spotlight). */
+export interface DiscoverQqInstallsOptions {
+  /** Override application directories scanned for `.app` bundles (mainly for tests). */
+  appDirs?: readonly string[];
+  /** Override Spotlight bundle discovery (mainly for tests; called only when appDirs yield no install). */
+  spotlightBundles?: () => readonly string[];
+  /** Additional bundle paths to exclude (besides `~/Applications/QQ-WeQ.app`). */
+  excludeBundlePaths?: readonly string[];
+}
+
+/**
+ * 枚举本机全部非 WeQ 调试副本的 QQ 安装包（官网版、App Store 版、重命名副本如 `QQ 2.app`），
+ * 按推荐优先级排序返回。
+ *
+ * 优先只扫描 `/Applications` 与 `~/Applications`（纯本地目录枚举，零子进程开销，避免误捞
+ * 工程目录、废纸篓或镜像里的同名包）；仅当标准目录未发现有效安装时才回退 Spotlight。
+ */
+export function discoverQqInstalls(
+  home = homedir(),
+  options?: DiscoverQqInstallsOptions,
+): DarwinQqInstall[] {
+  const excluded = new Set((options?.excludeBundlePaths ?? []).map(realpathOrResolve));
+  const collectFrom = (candidates: readonly string[]): DarwinQqInstall[] => {
+    const seen = new Set<string>();
+    const installs: DarwinQqInstall[] = [];
+    for (const bundle of candidates) {
+      if (isWeqDebugCopyBundle(bundle, home)) continue;
+      const key = realpathOrResolve(bundle);
+      if (excluded.has(key) || seen.has(key)) continue;
+      seen.add(key);
+      const inspected = inspectDarwinQqBundle(bundle);
+      if (inspected) installs.push(inspected);
+    }
+    return rankQqInstalls(installs);
+  };
+
+  const realCandidates: string[] = [];
+  const symlinkCandidates: string[] = [];
+  const appDirs = options?.appDirs ?? ['/Applications', join(home, 'Applications')];
+  // 先加入标准名称 `QQ.app` 真实目录，确保软链不会抢占同 realpath 的真身。
+  for (const dir of appDirs) {
+    const std = join(dir, 'QQ.app');
+    if (existsSync(std)) realCandidates.push(std);
+  }
+  for (const dir of appDirs) {
+    try {
+      const entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) =>
+        a.name.localeCompare(b.name),
+      );
+      for (const entry of entries) {
+        if (!entry.name.endsWith('.app')) continue;
+        const full = join(dir, entry.name);
+        if (entry.isDirectory()) realCandidates.push(full);
+        else if (entry.isSymbolicLink()) symlinkCandidates.push(full);
+      }
+    } catch {
+      /* directory absent or unreadable */
+    }
+  }
+
+  const fromStandard = collectFrom([...realCandidates, ...symlinkCandidates]);
+  if (fromStandard.length > 0) return fromStandard;
+
+  const spotlight = options?.spotlightBundles
+    ? options.spotlightBundles()
+    : findQqBundlesViaSpotlight();
+  return collectFrom(spotlight.filter(isPlausibleSpotlightInstall));
+}
+
+/** Best QQ executable that exists on disk (`WEQ_QQ_EXE` → ranked discovery → legacy fallback). */
 export function findQqExe(home = homedir()): string | null {
+  const override = process.env.WEQ_QQ_EXE;
+  if (override && existsSync(override)) return override;
+  const ranked = discoverQqInstalls(home);
+  if (ranked.length > 0) return ranked[0]!.executablePath;
   for (const p of candidateQqExePaths(home)) {
     if (existsSync(p)) return p;
   }
-  return findQqExeViaSpotlight();
+  for (const bundle of findQqBundlesViaSpotlight()) {
+    if (isWeqDebugCopyBundle(bundle, home)) continue;
+    const exe = join(bundle, 'Contents', 'MacOS', 'QQ');
+    if (existsSync(exe)) return exe;
+  }
+  return null;
+}
+
+/** Derive `<bundle>.app` from `<bundle>.app/Contents/MacOS/QQ`. */
+export function qqBundleFromExe(qqExePath: string): string {
+  return dirname(dirname(dirname(qqExePath)));
 }
 
 /**

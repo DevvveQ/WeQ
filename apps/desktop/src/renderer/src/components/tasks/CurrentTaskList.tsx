@@ -498,7 +498,7 @@ export function CurrentTaskList({
                 ? task.databaseRecoveryRecords?.length
                   ? '部分完成'
                   : missing
-                    ? '完成 · 资源缺失'
+                    ? '完成（资源缺失）'
                     : task.save?.path
                       ? '已保存'
                       : '待保存'
@@ -512,7 +512,7 @@ export function CurrentTaskList({
             : undefined,
         ]
           .filter(Boolean)
-          .join(' · ') || undefined,
+          .join('，') || undefined,
       icon: taskIcon(task),
       detail: renderExport(
         task,
@@ -733,7 +733,7 @@ export function CurrentTaskList({
         job.planning && job.status === 'running'
           ? '检查缺失消息'
           : job.status === 'partial'
-            ? '已完成 · 仍有缺口'
+            ? '已完成（仍有缺口）'
             : job.status === 'pausing'
               ? '暂停收尾中'
               : job.status === 'completed'
@@ -984,7 +984,7 @@ export function CurrentTaskList({
           : task.fileSize > 0
             ? (task.downloadedBytes / task.fileSize) * 100
             : undefined,
-      note: single ? task.filesetName : `${task.filesetName} · ${formatSize(task.fileSize)}`,
+      note: single ? task.filesetName : `${task.filesetName}（${formatSize(task.fileSize)}）`,
       metrics: `${formatSize(task.downloadedBytes)} / ${formatSize(task.fileSize)}`,
       icon: <Download size={16} />,
       quickActions: actions,
@@ -1015,7 +1015,7 @@ export function CurrentTaskList({
             }
           />
           <p>
-            {task.filesetName} · 已完成{' '}
+            {task.filesetName}，已完成{' '}
             <span className="weq-number weq-number-inherit">
               {task.files?.filter((file) => file.status === 'done').length ??
                 (task.status === 'done' ? 1 : 0)}
@@ -1053,8 +1053,8 @@ export function CurrentTaskList({
                           done: '已完成',
                           failed: '失败',
                           cancelled: '已取消',
-                        }[file.status]}{' '}
-                  ·{' '}
+                        }[file.status]}
+                  ，
                   <span className="weq-number weq-number-inherit">
                     {formatSize(file.downloadedBytes)}
                   </span>{' '}
@@ -1502,11 +1502,15 @@ export function CurrentTaskList({
           <div className="weq-current-tasks-summary">
             <span>
               <span className="weq-number weq-number-inherit">{visibleItems.length}</span> 项任务
-              <NumericText>{running ? ` · ${running} 项进行中` : ''}</NumericText>
+              <NumericText>{running ? `（${running} 项进行中）` : ''}</NumericText>
             </span>
             {toolbarAction}
           </div>
-          {!archived && !showArchiveAction ? (
+          {!archived &&
+          !showArchiveAction &&
+          !loading &&
+          cleanupBinding &&
+          archivable.length > 0 ? (
             <div className="weq-current-tasks-actions" data-toolbar-group="">
               <button
                 type="button"

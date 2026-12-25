@@ -45,6 +45,7 @@ html [data-component-preview='s4u'] {
   --weq-fg-primary: var(--weq-s4u-ink);
   --weq-fg-secondary: var(--weq-s4u-ink-secondary);
   --weq-fg-muted: var(--weq-s4u-ink-muted);
+  --weq-fg-time: var(--weq-s4u-ink-muted);
   --weq-border-subtle: color-mix(in srgb, var(--weq-s4u-seam-soft) 42%, transparent);
   --weq-border-strong: var(--weq-s4u-seam-soft);
   --weq-list-selected-background: var(--weq-s4u-selected);
@@ -357,11 +358,14 @@ html[data-component-style='s4u'][data-theme]
 }
 
 html[data-component-style='s4u'][data-theme] body .conversation-row .row-preview-line,
-html[data-component-style='s4u'][data-theme] body .conversation-row .row-meta,
-html[data-component-style='s4u'][data-theme] body .conversation-row .row-muted,
 html[data-component-style='s4u'][data-theme] body .contact-row .contact-card-status,
 html[data-component-style='s4u'][data-theme] body .contact-row .contact-card-signature {
   color: var(--weq-s4u-ink-secondary);
+}
+
+html[data-component-style='s4u'][data-theme] body .conversation-row .row-meta,
+html[data-component-style='s4u'][data-theme] body .conversation-row .row-muted {
+  color: var(--weq-fg-time);
 }
 
 html[data-component-style='s4u'][data-theme] body .avatar {
@@ -996,11 +1000,6 @@ html[data-component-style='s4u'][data-theme]
     button:not(:disabled, [aria-pressed='true']):hover {
     color: var(--weq-s4u-ink-secondary);
   }
-}
-
-html[data-density='compact'][data-component-style='s4u'] {
-  --weq-s4u-message-size: 17px;
-  --weq-s4u-composer-size: 17px;
 }
 
 /* 设置页风格预览：直接展示暖纸、方角行、5px 缺角气泡和硬边框控件。 */

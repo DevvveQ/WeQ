@@ -117,11 +117,6 @@ export class ConversationEntryTransition extends Component<Props> {
     return { layer, frame, scrollTop: scroll.scrollTop };
   }
 
-  override componentDidMount() {
-    const { active, waiting, scrollRef } = this.props;
-    if (active && !waiting && scrollRef.current) this.reveal(scrollRef.current);
-  }
-
   override componentDidUpdate(previous: Props, _state: unknown, snapshot: Snapshot | null) {
     const { active, scope, waiting, scrollRef } = this.props;
     const scroll = scrollRef.current;
@@ -151,13 +146,18 @@ export class ConversationEntryTransition extends Component<Props> {
   }
 
   private reveal(scroll: HTMLDivElement) {
-    if (!allowsLayoutMotion(scroll) || typeof scroll.animate !== 'function') {
+    // 仅在有旧会话画面垫底时交叉溶解；无快照时直接显示，避免刚就绪的消息区从 0 闪空。
+    if (
+      !this.previousFrame ||
+      !allowsLayoutMotion(scroll) ||
+      typeof scroll.animate !== 'function'
+    ) {
       this.stop();
       return;
     }
-    const entering = scroll.animate([{ opacity: 0 }, { opacity: 1 }], timing);
+    const entering = scroll.animate([{ opacity: 0.72 }, { opacity: 1 }], timing);
     this.entering = entering;
-    this.leaving = this.previousFrame?.layer.animate([{ opacity: 1 }, { opacity: 0 }], timing);
+    this.leaving = this.previousFrame.layer.animate([{ opacity: 1 }, { opacity: 0 }], timing);
     void this.leaving?.finished.catch(() => {});
     const finish = () => {
       if (this.entering === entering) this.stop();

@@ -313,7 +313,7 @@ export async function storageParts(
           ? layout.children[entry.name]
           : undefined);
       if (!childLayout) continue;
-      const childSuffix = session?.showName ? ` · ${entry.name}` : suffix;
+      const childSuffix = session?.showName ? `（${entry.name}）` : suffix;
       parts.push(...(await storageParts(child, childLayout, excludedPaths, childSuffix)));
     }
     claimed.add(child);

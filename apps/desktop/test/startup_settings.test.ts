@@ -18,7 +18,12 @@ const fixture = vi.hoisted(() => ({
   paths: [] as string[],
   update: vi.fn(),
   windowUpdate: vi.fn(),
-  settings: { showWindowOnAutostart: false },
+  pageUpdate: vi.fn(),
+  settings: {
+    showWindowOnAutostart: false,
+    startupPage: 'messages' as 'home' | 'messages' | 'last',
+    home: { showHome: true },
+  },
   settingsLoading: false,
   settingsError: null as Error | null,
 }));
@@ -48,7 +53,9 @@ vi.mock('../src/renderer/src/trpc/client', () => {
               mutateAsync:
                 path === 'bootstrap.setShowWindowOnAutostart'
                   ? fixture.windowUpdate
-                  : fixture.update,
+                  : path === 'bootstrap.setStartupPage'
+                    ? fixture.pageUpdate
+                    : fixture.update,
             };
           };
         return proxy(path ? `${path}.${String(key)}` : String(key));
@@ -70,11 +77,16 @@ beforeEach(() => {
   fixture.error = null;
   fixture.paths = [];
   fixture.update.mockReset().mockResolvedValue(fixture.data);
-  fixture.settings = { showWindowOnAutostart: false };
+  fixture.pageUpdate.mockReset().mockResolvedValue('messages');
+  fixture.settings = {
+    showWindowOnAutostart: false,
+    startupPage: 'messages',
+    home: { showHome: true },
+  };
   fixture.settingsLoading = false;
   fixture.settingsError = null;
   fixture.windowUpdate.mockReset().mockImplementation(async ({ enabled }: { enabled: boolean }) => {
-    fixture.settings = { showWindowOnAutostart: enabled };
+    fixture.settings = { ...fixture.settings, showWindowOnAutostart: enabled };
     return enabled;
   });
   useToast.setState({ toasts: [], leaving: [], seq: 0 });
@@ -209,6 +221,27 @@ describe('独立系统自启设置', () => {
       expect(view.host.textContent).toContain('需要系统批准');
       expect(view.host.textContent).toContain('旧后台迁移未完成');
       expect(view.host.textContent).not.toContain('已开启');
+    } finally {
+      view.close();
+    }
+  });
+  it('主页隐藏时启动页禁用主页选项并提示自动回退到消息', () => {
+    fixture.settings = {
+      showWindowOnAutostart: false,
+      startupPage: 'home',
+      home: { showHome: false },
+    };
+    const view = mount();
+    try {
+      const radios = [...view.host.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
+      const homeRadio = radios.find((button) => button.textContent === '主页')!;
+      const messagesRadio = radios.find((button) => button.textContent === '消息')!;
+      expect(homeRadio.disabled).toBe(true);
+      expect(homeRadio.getAttribute('aria-checked')).toBe('false');
+      expect(messagesRadio.getAttribute('aria-checked')).toBe('true');
+      expect(view.host.textContent).toContain('主页已隐藏，启动时将自动打开「消息」');
+      act(() => homeRadio.click());
+      expect(fixture.pageUpdate).not.toHaveBeenCalled();
     } finally {
       view.close();
     }

@@ -23,9 +23,71 @@ import remarkGfm from 'remark-gfm';
 import { shikiCodeHighlighter } from '../views/agentlab/shikiHighlighter';
 import { useDataSaver } from '../lib/dataSaver';
 import { openLink } from '../lib/linkify';
+import { openMediaPreview } from './mediaPreviewStore.shared';
 import type { QqMarkdownProps } from './QqMarkdown';
 import { imageSizeHint, normalizeBotMarkdown } from './qqBotMarkdown';
 import { rehypeMessageFontSize, remarkQqHighlight, remarkQqLineBreaks } from './qqMarkdownPlugins';
+
+const INLINE_BADGE_MAX_PX = 28;
+
+function isSmallInlineImage(width?: number, height?: number): boolean {
+  if (!width || width <= 0) return false;
+  if (height && height > 0) return width <= INLINE_BADGE_MAX_PX && height <= INLINE_BADGE_MAX_PX;
+  return width <= INLINE_BADGE_MAX_PX;
+}
+
+function cleanMarkdownImageTitle(alt: string | undefined, hasHint: boolean): string | undefined {
+  if (!alt) return undefined;
+  const cleaned = hasHint
+    ? alt
+        .replace(/#\d+px/gi, '')
+        .replace(/^img$/i, '')
+        .trim()
+    : alt.trim();
+  return cleaned || undefined;
+}
+
+function openMarkdownImageGallery(img: HTMLImageElement, fallbackSrc: string): void {
+  if (img.closest('a, button.qq-link')) return;
+  if (
+    img.naturalWidth > 0 &&
+    img.naturalHeight > 0 &&
+    isSmallInlineImage(img.naturalWidth, img.naturalHeight)
+  ) {
+    return;
+  }
+  const container = img.closest('.qq-md');
+  const candidates = container
+    ? [...container.querySelectorAll<HTMLImageElement>('img[data-qq-md-preview-src]')]
+    : [img];
+  const gallery = candidates.filter(
+    (el) =>
+      !(
+        el.naturalWidth > 0 &&
+        el.naturalHeight > 0 &&
+        isSmallInlineImage(el.naturalWidth, el.naturalHeight)
+      ),
+  );
+  const targets = gallery.length > 0 ? gallery : [img];
+  const items = targets.map((el, index) => {
+    const src = el.getAttribute('data-qq-md-preview-src') || el.src || fallbackSrc;
+    const title = el.getAttribute('data-qq-md-preview-title') || undefined;
+    return {
+      key: `qq-md-img:${index}:${src}`,
+      kind: 'image' as const,
+      src,
+      title,
+    };
+  });
+  const activeIndex = Math.max(0, targets.indexOf(img));
+  openMediaPreview({
+    items,
+    initialIndex: activeIndex,
+    initialKey: items[activeIndex]?.key,
+    label: '图片预览',
+    ownerDocument: img.ownerDocument,
+  });
+}
 
 const REMARK_PLUGINS = [remarkGfm, remarkQqLineBreaks, remarkQqHighlight];
 const PLUGINS = { code: shikiCodeHighlighter };
@@ -52,11 +114,21 @@ const sanitizeWithMark: NonNullable<BlockProps['rehypePlugins']>[number] | undef
  * 高度必须走 aspect-ratio 而不是内联 height：气泡宽度不够时 max-width 会把宽度收窄，
  * 而内联 height 的优先级压过样式表里的 height:auto，图就被压扁了。
  */
-function MarkdownImage({ src, alt, ...rest }: JSX.IntrinsicElements['img']): ReactElement | null {
+function MarkdownImage({
+  src,
+  alt,
+  className,
+  style,
+  onLoad,
+  onClick,
+  onKeyDown,
+  ...rest
+}: JSX.IntrinsicElements['img']): ReactElement | null {
   const limited = useDataSaver(
     (state) => state.enabled && state.behavior.dataSaverImageLoading !== 'original',
   );
   const [requested, setRequested] = useState<string>();
+  const [smallNatural, setSmallNatural] = useState(false);
   if (!src) return null;
   const hint = imageSizeHint(alt);
   if (limited && requested !== src && /^(?:https?:)?\/\//i.test(src))
@@ -65,20 +137,69 @@ function MarkdownImage({ src, alt, ...rest }: JSX.IntrinsicElements['img']): Rea
         {alt && !hint ? `加载图片（${alt}）` : '加载图片'}
       </button>
     );
-  if (!hint) return <img {...rest} src={src} alt={alt ?? ''} />;
-  return (
-    <img
-      {...rest}
-      src={src}
-      alt={alt ?? ''}
-      width={hint.width}
-      height={hint.height}
-      style={{
+  const inlineBadge = isSmallInlineImage(hint?.width, hint?.height) || smallNatural;
+  const previewTitle = cleanMarkdownImageTitle(alt, Boolean(hint));
+  const mergedClassName = inlineBadge
+    ? className
+    : className
+      ? `${className} qq-md-img-previewable`
+      : 'qq-md-img-previewable';
+  const mergedStyle = hint
+    ? {
+        ...style,
         width: hint.width,
         maxWidth: '100%',
         height: 'auto',
         aspectRatio: hint.height ? `${hint.width} / ${hint.height}` : undefined,
-        objectFit: 'contain',
+        objectFit: 'contain' as const,
+      }
+    : style;
+  return (
+    <img
+      {...rest}
+      className={mergedClassName}
+      src={src}
+      alt={alt ?? ''}
+      width={hint?.width ?? rest.width}
+      height={hint?.height ?? rest.height}
+      style={mergedStyle}
+      data-qq-md-preview-src={inlineBadge ? undefined : src}
+      data-qq-md-preview-title={inlineBadge ? undefined : previewTitle}
+      role={inlineBadge ? rest.role : 'button'}
+      tabIndex={inlineBadge ? rest.tabIndex : 0}
+      title={inlineBadge ? rest.title : (rest.title ?? '点击查看大图')}
+      aria-label={
+        inlineBadge
+          ? rest['aria-label']
+          : (rest['aria-label'] ?? (previewTitle ? `查看大图：${previewTitle}` : '查看大图'))
+      }
+      onLoad={(event) => {
+        const img = event.currentTarget;
+        if (
+          img.naturalWidth > 0 &&
+          img.naturalHeight > 0 &&
+          isSmallInlineImage(img.naturalWidth, img.naturalHeight)
+        ) {
+          setSmallNatural(true);
+        }
+        onLoad?.(event);
+      }}
+      onClick={(event) => {
+        onClick?.(event);
+        if (inlineBadge || event.defaultPrevented) return;
+        if (event.currentTarget.closest('a, button.qq-link')) return;
+        event.stopPropagation();
+        openMarkdownImageGallery(event.currentTarget, src);
+      }}
+      onKeyDown={(event) => {
+        onKeyDown?.(event);
+        if (inlineBadge || event.defaultPrevented) return;
+        if (event.key === 'Enter' || event.key === ' ') {
+          if (event.currentTarget.closest('a, button.qq-link')) return;
+          event.preventDefault();
+          event.stopPropagation();
+          openMarkdownImageGallery(event.currentTarget, src);
+        }
       }}
     />
   );

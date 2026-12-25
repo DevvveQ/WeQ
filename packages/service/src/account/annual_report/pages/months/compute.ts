@@ -1,5 +1,10 @@
 import type { PageAvailability, ReportPageDefinition } from '../../types';
-import { reportCalendarParts, isAllTimeYear, reportYearUnixRange } from '../../time';
+import {
+  isAllTimeYear,
+  reportCalendarParts,
+  reportTimePhrase,
+  reportYearUnixRange,
+} from '../../time';
 import type { MonthCompanionCell, MonthsPageData, CarryoverMonth } from './types';
 
 /**
@@ -56,7 +61,7 @@ export const monthsPage: ReportPageDefinition<MonthsPageData> = {
     const hasSent = counts.c2cSent > 0;
     return {
       available: hasSent,
-      reason: hasSent ? undefined : '这一年你没有发出过私聊消息',
+      reason: hasSent ? undefined : `${reportTimePhrase(year)}你没有发出过私聊消息`,
     };
   },
   compute: async ({ year, q }): Promise<MonthsPageData> => {

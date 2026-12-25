@@ -118,6 +118,7 @@ interface ConvWire {
   targetUid: string;
   targetUin: string;
   targetDisplayName: string;
+  targetRemark?: string;
 }
 
 /**
@@ -279,7 +280,10 @@ export function AntiRecallDialog({
         const kind = kindOf(c.chatType, c.targetUid);
         const dataline = isDataline(c.chatType);
         const name =
-          c.targetDisplayName || (dataline ? datalineName(c.targetUid) : null) || c.targetUid;
+          c.targetRemark ||
+          c.targetDisplayName ||
+          (dataline ? datalineName(c.targetUid) : null) ||
+          c.targetUid;
         const label = kind === 'group' ? '群聊' : kind === 'dataline' ? '数据线' : '私聊';
         return {
           id: c.targetUid,
@@ -667,8 +671,8 @@ export function AntiRecallDialog({
               <span className="weq-ar-record-meta">
                 <strong title={name}>{name}</strong>
                 <small>
-                  <span className="weq-number weq-number-inherit">{fmtCount(row.count)}</span> 条 ·{' '}
-                  {formatWhen(row.lastTs) || (isGroup ? '群聊' : '私聊')}
+                  <span className="weq-number weq-number-inherit">{fmtCount(row.count)}</span> 条（
+                  {formatWhen(row.lastTs) || (isGroup ? '群聊' : '私聊')}）
                 </small>
               </span>
               <ChevronRight size={16} />

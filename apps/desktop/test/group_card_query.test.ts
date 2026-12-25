@@ -127,6 +127,31 @@ it('快速名片关闭成员预览查询，完整资料页保留原来的预览�
   expect(mock.detail).toHaveBeenCalledOnce();
   expect(mock.preview).not.toHaveBeenCalled();
 });
+it('本地 groupDetail 带回本人入群时间时无需等待在线扩展资料即展示', async () => {
+  const { host, render } = fixture();
+  mock.detail.mockResolvedValue({
+    groupCode: '12345',
+    groupName: '本地群名',
+    pinnedAnnounce: '',
+    description: '',
+    remark: '',
+    ownerUid: 'u_owner',
+    createTime: 1700000000,
+    maxMemberCount: 200,
+    memberCount: 20,
+    labels: '',
+    entranceQ: '',
+    leaveFlag: 0,
+    customLabels: [],
+    selfJoinedAt: 1704038401,
+  });
+  mock.extended.mockImplementation(() => new Promise(() => {}));
+  render();
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  });
+  expect(host.textContent).toContain('1704038401');
+});
 it('名片和资料页按需读取本人时间且复用查询；inactive 不启动读取', async () => {
   const { host, render } = fixture();
   render(false);
@@ -142,7 +167,7 @@ it('名片和资料页按需读取本人时间且复用查询；inactive 不启�
     await new Promise((resolve) => setTimeout(resolve, 20));
   });
   expect(mock.detail).toHaveBeenCalledTimes(1);
-  expect(mock.names).not.toHaveBeenCalled();
+  expect(mock.names).toHaveBeenCalledTimes(1);
   expect(mock.preview).toHaveBeenCalledTimes(1);
   expect(mock.extended).toHaveBeenCalledOnce();
   expect(mock.extended).toHaveBeenCalledWith({

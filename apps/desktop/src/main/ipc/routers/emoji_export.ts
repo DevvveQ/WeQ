@@ -1,5 +1,5 @@
 /**
- * `account.emojiPack.*` — 「导出中心 · 导出表情包」的数据源与启动入口。
+ * `account.emojiPack.*` — 「导出中心 / 导出表情包」的数据源与启动入口。
  *
  * 两条来源策略不同（详见 `@weq/service` 的 emoji_export）：
  *   - own      自己的表情：emoji.db 收藏 + 本地 personal_emoji；缺原图用 CDN 补，

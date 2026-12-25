@@ -12,6 +12,7 @@
  */
 
 import { conversationDisplayKey } from '@weq/service/client-preferences';
+import { resolveIntentFeatureEnabled, type IntentFeatureKey } from '@weq/service/intent-context';
 import { useContext, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import {
   accountBinding,
@@ -32,6 +33,7 @@ import {
 import { trpc } from '../trpc/client';
 import { useDialog } from './Dialog.shared';
 import { Card, Row, Toggle } from './settings/controls';
+import { SegmentedControl } from './SegmentedControl';
 import { GroupKeywordEditor, type KeywordMember } from './GroupKeywordEditor';
 import { ConversationSettingsFrame } from './ConversationSettingsFrame';
 import { QQConversationControls } from './QQConversationControls';
@@ -59,6 +61,57 @@ function errMsg(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
+type TriStateValue = 'follow' | 'on' | 'off';
+
+function overrideToTriState(value: boolean | undefined): TriStateValue {
+  return value === true ? 'on' : value === false ? 'off' : 'follow';
+}
+
+function triStateToOverride(value: TriStateValue): boolean | null {
+  return value === 'on' ? true : value === 'off' ? false : null;
+}
+
+function overrideStatusText(override: boolean | undefined, globalValue: boolean | undefined) {
+  if (globalValue === undefined) return '正在读取…';
+  if (override === undefined) return `跟随全局（当前：${globalValue ? '开启' : '关闭'}）`;
+  return override ? '已在此会话强制开启' : '已在此会话关闭';
+}
+
+function TriStateOverrideControl({
+  label,
+  override,
+  globalValue,
+  disabled,
+  onChange,
+}: {
+  label: string;
+  override: boolean | undefined;
+  globalValue: boolean | undefined;
+  disabled: boolean;
+  onChange: (next: boolean | null) => void;
+}) {
+  const globalText = globalValue === undefined ? '' : globalValue ? '开启' : '关闭';
+  return (
+    <SegmentedControl<TriStateValue>
+      label={label}
+      value={
+        globalValue === undefined && override === undefined ? null : overrideToTriState(override)
+      }
+      disabled={disabled}
+      onChange={(next) => onChange(triStateToOverride(next))}
+      options={[
+        {
+          value: 'follow',
+          label: '跟随全局',
+          title: globalText ? `跟随全局（当前：${globalText}）` : '跟随全局设置',
+        },
+        { value: 'on', label: '开启' },
+        { value: 'off', label: '关闭' },
+      ]}
+    />
+  );
+}
+
 export function ConversationSettingsDialog({
   kind,
   conv,
@@ -66,6 +119,7 @@ export function ConversationSettingsDialog({
   members = [],
   onClose,
   onReopen,
+  onOpenGroupEvents,
   anchor,
   notificationState,
   initialSection,
@@ -81,6 +135,7 @@ export function ConversationSettingsDialog({
   members?: KeywordMember[];
   onClose: () => void;
   onReopen?: (section: ConversationSettingsSection) => void;
+  onOpenGroupEvents?: () => void;
   anchor?: HTMLElement;
   notificationState?: { muted: boolean; groupAssistant: boolean };
   initialSection?: ConversationSettingsRequest['initialSection'];
@@ -148,12 +203,14 @@ export function ConversationSettingsDialog({
   );
   const setGroupEventsSettings = trpc.account.groupEvents?.setGroupSettings?.useMutation();
   const groupEventsData = kind === 'group' ? groupEventsQuery?.data : undefined;
+  const groupEventsOverrides = groupEventsData?.overrides;
+  const groupEventsDefaults = groupEventsData?.globalDefaults;
   const [savingGroupEvents, setSavingGroupEvents] = useState(false);
   async function patchGroupEvents(patch: {
-    enabled?: boolean;
-    autoAnalyze?: boolean;
-    autoComic?: boolean;
-    collectQuotes?: boolean;
+    enabled?: boolean | null;
+    autoAnalyze?: boolean | null;
+    autoComic?: boolean | null;
+    collectQuotes?: boolean | null;
   }): Promise<void> {
     if (!setGroupEventsSettings) return;
     setSavingGroupEvents(true);
@@ -168,10 +225,38 @@ export function ConversationSettingsDialog({
     }
   }
   const intentKind = kind === 'group' ? 'group' : 'c2c';
+  const intentKey = `${intentKind}:${conv}`;
   const intentData = intentStatus.data;
-  const intentOverride = intentData?.conversationOverrides?.[`${intentKind}:${conv}`];
+  const intentOverride = intentData?.conversationOverrides?.[intentKey];
+  const suggestionOverride = intentData?.suggestionOverrides?.[intentKey];
+  const profileOverride = intentData?.profileOverrides?.[intentKey];
   const intentEngineOk =
     intentData?.engine === 'local' ? !!intentData.localReady : !!intentData?.apiConfigured;
+  const intentControlsDisabled =
+    intentStatus.isLoading ||
+    !intentData ||
+    Boolean(intentStatus.error) ||
+    setIntentOverride.isLoading;
+  const intentEffective = resolveIntentFeatureEnabled(
+    intentData?.enabled,
+    intentData?.conversationOverrides,
+    intentKey,
+  );
+  const suggestionEffective = resolveIntentFeatureEnabled(
+    intentData?.suggestionsEnabled,
+    intentData?.suggestionOverrides,
+    intentKey,
+  );
+  const profileEffective = resolveIntentFeatureEnabled(
+    intentData?.profileEnabled,
+    intentData?.profileOverrides,
+    intentKey,
+  );
+  const groupEventsDisabled =
+    savingGroupEvents ||
+    !groupEventsData ||
+    Boolean(groupEventsQuery?.error) ||
+    !setGroupEventsSettings;
 
   const scope = status.data ? (status.data.enabled ? status.data.mode : 'off') : 'off';
   const enabled = scope !== 'off';
@@ -250,20 +335,24 @@ export function ConversationSettingsDialog({
     }
   }
 
-  /** 覆盖语义：关 = override false；开 = 清除覆盖（跟随全局）。 */
-  async function onToggleIntent(next: boolean): Promise<void> {
+  /** 三态单会话覆盖：null = 清除覆盖（跟随全局）；true/false = 强制开/关。 */
+  async function onSetIntentFeature(
+    feature: IntentFeatureKey,
+    enabled: boolean | null,
+  ): Promise<void> {
     try {
       const updated = await setIntentOverride.mutateAsync({
         ...source.current,
         kind: intentKind,
         id: conv,
-        enabled: next ? null : false,
+        enabled,
+        feature,
       });
       // 返回值直接写共享缓存：点击即生效。
       if (mounted.current) utils.account.intentSense.getStatus.setData(undefined, updated);
     } catch (e) {
       void intentStatus.refetch();
-      showError('意图感知设置失败', errMsg(e));
+      showError('AI 功能设置失败', errMsg(e));
     }
   }
 
@@ -286,7 +375,9 @@ export function ConversationSettingsDialog({
                 ? '置顶、消息接收与本群身份'
                 : '置顶、免打扰与特别关心'
               : section === 'intentsense'
-                ? '本会话的消息意图与互动画像'
+                ? kind === 'group'
+                  ? '本会话的意图感知与推荐回复'
+                  : '本会话的意图感知、推荐回复与互动画像'
                 : section === 'groupevents'
                   ? '本群的事件整理、经典发言与群友漫画'
                   : section === 'keyword'
@@ -297,7 +388,7 @@ export function ConversationSettingsDialog({
         ...(kind !== 'dataline'
           ? [{ id: 'qq' as const, label: '会话偏好', icon: <Settings2 size={16} /> }]
           : [{ id: 'antirecall' as const, label: '防撤回', icon: <ShieldCheck size={16} /> }]),
-        { id: 'notifications', label: '消息提醒', icon: <Bell size={16} /> },
+        { id: 'notifications', label: '消息提醒', icon: <Bell size={15} strokeWidth={1.75} /> },
         ...(kind === 'group'
           ? [{ id: 'group-management' as const, label: '群管理', icon: <UsersRound size={16} /> }]
           : []),
@@ -320,7 +411,13 @@ export function ConversationSettingsDialog({
             ]
           : []),
         ...(groupKeywords
-          ? [{ id: 'keyword' as const, label: '群关键词', icon: <BellRing size={16} /> }]
+          ? [
+              {
+                id: 'keyword' as const,
+                label: '群关键词',
+                icon: <BellRing size={15} strokeWidth={1.75} />,
+              },
+            ]
           : []),
       ]}
     >
@@ -380,22 +477,46 @@ export function ConversationSettingsDialog({
         <div className="weq-cvs-body-scroll">
           <Card title="本会话" icon={<BrainCircuit size={15} strokeWidth={1.9} />}>
             <Row
-              label="跟随应用设置"
-              desc={'本会话的启用选择'}
+              label="意图感知"
+              desc={overrideStatusText(intentOverride, intentData?.enabled)}
               control={
-                <Toggle
-                  checked={intentOverride !== false}
-                  disabled={
-                    intentStatus.isLoading ||
-                    !intentData ||
-                    Boolean(intentStatus.error) ||
-                    setIntentOverride.isLoading
-                  }
-                  onChange={(next) => void onToggleIntent(next)}
-                  label="本会话意图感知跟随应用设置"
+                <TriStateOverrideControl
+                  label="本会话意图感知"
+                  override={intentOverride}
+                  globalValue={intentData?.enabled}
+                  disabled={intentControlsDisabled}
+                  onChange={(next) => void onSetIntentFeature('intent', next)}
                 />
               }
             />
+            <Row
+              label="推荐回复"
+              desc={overrideStatusText(suggestionOverride, intentData?.suggestionsEnabled)}
+              control={
+                <TriStateOverrideControl
+                  label="本会话推荐回复"
+                  override={suggestionOverride}
+                  globalValue={intentData?.suggestionsEnabled}
+                  disabled={intentControlsDisabled}
+                  onChange={(next) => void onSetIntentFeature('suggestions', next)}
+                />
+              }
+            />
+            {kind === 'c2c' ? (
+              <Row
+                label="互动画像"
+                desc={overrideStatusText(profileOverride, intentData?.profileEnabled)}
+                control={
+                  <TriStateOverrideControl
+                    label="本会话互动画像"
+                    override={profileOverride}
+                    globalValue={intentData?.profileEnabled}
+                    disabled={intentControlsDisabled}
+                    onChange={(next) => void onSetIntentFeature('profile', next)}
+                  />
+                }
+              />
+            ) : null}
             <Row
               label="实际生效状态"
               control={
@@ -404,13 +525,39 @@ export function ConversationSettingsDialog({
                     ? '读取失败，重新打开此窗格可重试。'
                     : !intentData
                       ? '正在读取…'
-                      : intentOverride === false
-                        ? '已在此会话关闭'
-                        : !intentData.enabled
-                          ? '未生效：应用意图感知已关闭'
-                          : !intentEngineOk
-                            ? '未生效：引擎未就绪'
-                            : '已在此会话生效'}
+                      : [
+                          `意图感知：${
+                            !intentEffective
+                              ? intentOverride === false
+                                ? '已在此会话关闭'
+                                : '全局已关闭'
+                              : !intentEngineOk
+                                ? '引擎未就绪'
+                                : '已生效'
+                          }`,
+                          `推荐回复：${
+                            !suggestionEffective
+                              ? suggestionOverride === false
+                                ? '已在此会话关闭'
+                                : '全局已关闭'
+                              : intentData.suggestionApiConfigured === false
+                                ? '未配置模型'
+                                : '已生效'
+                          }`,
+                          ...(kind === 'c2c'
+                            ? [
+                                `互动画像：${
+                                  !profileEffective
+                                    ? profileOverride === false
+                                      ? '已在此会话关闭'
+                                      : '全局已关闭'
+                                    : intentData.profileAvailable === false
+                                      ? '引擎未就绪'
+                                      : '已生效'
+                                }`,
+                              ]
+                            : []),
+                        ].join('；')}
                 </span>
               }
             />
@@ -420,18 +567,14 @@ export function ConversationSettingsDialog({
         <div className="weq-cvs-body-scroll">
           <Card title="群聊事件" icon={<Clapperboard size={15} strokeWidth={1.9} />}>
             <Row
-              label="启用群聊事件分析"
-              desc="随时可在群聊侧栏的「群聊事件」卡片查看状态与入口；开启后可按群启用自动整理与自动生成漫画，外部模型会收到本群消息文本片段与参与者昵称，可能产生 API 费用。"
+              label="启用群聊事件"
+              desc={`${overrideStatusText(groupEventsOverrides?.enabled, groupEventsDefaults?.enabled)}；开启后外部模型会收到本群消息文本片段与参与者昵称，可能产生 API 费用。`}
               control={
-                <Toggle
-                  label="启用群聊事件分析"
-                  checked={groupEventsData?.settings.enabled ?? false}
-                  disabled={
-                    savingGroupEvents ||
-                    !groupEventsData ||
-                    Boolean(groupEventsQuery?.error) ||
-                    !setGroupEventsSettings
-                  }
+                <TriStateOverrideControl
+                  label="本群群聊事件"
+                  override={groupEventsOverrides?.enabled}
+                  globalValue={groupEventsDefaults?.enabled}
+                  disabled={groupEventsDisabled}
                   onChange={(enabled) => void patchGroupEvents({ enabled })}
                 />
               }
@@ -440,36 +583,39 @@ export function ConversationSettingsDialog({
               <>
                 <Row
                   label="自动整理"
-                  desc="首次开启立即整理最近 24 小时；之后进入本群且距上次成功检查满 24 小时才整理。"
+                  desc={`${overrideStatusText(groupEventsOverrides?.autoAnalyze, groupEventsDefaults?.autoAnalyze)}；首次开启整理最近 ${groupEventsData.firstWindowHours ?? 24} 小时，之后满 ${groupEventsData.autoCheckIntervalHours ?? 24} 小时检查。`}
                   control={
-                    <Toggle
-                      label="自动整理群聊事件"
-                      checked={groupEventsData.settings.autoAnalyze}
-                      disabled={savingGroupEvents || !setGroupEventsSettings}
+                    <TriStateOverrideControl
+                      label="本群自动整理"
+                      override={groupEventsOverrides?.autoAnalyze}
+                      globalValue={groupEventsDefaults?.autoAnalyze}
+                      disabled={groupEventsDisabled}
                       onChange={(autoAnalyze) => void patchGroupEvents({ autoAnalyze })}
                     />
                   }
                 />
                 <Row
                   label="提炼经典/逆天发言"
-                  desc="整理事件时顺带提炼群友的经典、逆天原话与点评，在事件时间线可选择展示，并可在发言合集中回看历史。关闭后保留已保存的发言。"
+                  desc={`${overrideStatusText(groupEventsOverrides?.collectQuotes, groupEventsDefaults?.collectQuotes)}；关闭后保留已保存的发言。`}
                   control={
-                    <Toggle
-                      label="提炼群友经典/逆天发言"
-                      checked={groupEventsData.settings.collectQuotes}
-                      disabled={savingGroupEvents || !setGroupEventsSettings}
+                    <TriStateOverrideControl
+                      label="本群提炼经典发言"
+                      override={groupEventsOverrides?.collectQuotes}
+                      globalValue={groupEventsDefaults?.collectQuotes}
+                      disabled={groupEventsDisabled}
                       onChange={(collectQuotes) => void patchGroupEvents({ collectQuotes })}
                     />
                   }
                 />
                 <Row
                   label="自动生成漫画"
-                  desc="自动整理成功且出现新事件时按默认配置生成一张，保存在本机，不会自动发送。"
+                  desc={`${overrideStatusText(groupEventsOverrides?.autoComic, groupEventsDefaults?.autoComic)}；自动整理出现新事件时生成，仅保存在本机。`}
                   control={
-                    <Toggle
-                      label="自动生成群友漫画"
-                      checked={groupEventsData.settings.autoComic}
-                      disabled={savingGroupEvents || !setGroupEventsSettings}
+                    <TriStateOverrideControl
+                      label="本群自动生成漫画"
+                      override={groupEventsOverrides?.autoComic}
+                      globalValue={groupEventsDefaults?.autoComic}
+                      disabled={groupEventsDisabled}
                       onChange={(autoComic) => void patchGroupEvents({ autoComic })}
                     />
                   }
@@ -486,9 +632,33 @@ export function ConversationSettingsDialog({
                     const summary = groupEventsData.summary;
                     const eventCount = summary?.eventCount ?? 0;
                     if (!groupEventsData.settings.enabled) {
-                      return eventCount > 0
-                        ? `未启用（已保留 ${eventCount} 条历史事件）`
-                        : '未启用';
+                      const prefix =
+                        groupEventsOverrides?.enabled === false ? '已在此群关闭' : '全局已关闭';
+                      const hasHistory =
+                        eventCount > 0 ||
+                        (summary?.comicCount ?? 0) > 0 ||
+                        (summary?.failedComicCount ?? 0) > 0 ||
+                        (summary?.pendingComicCount ?? 0) > 0 ||
+                        Boolean(summary?.lastSuccessfulCheckAt);
+                      const statusText =
+                        eventCount > 0
+                          ? `${prefix}（已保留 ${eventCount} 条历史事件）`
+                          : hasHistory
+                            ? `${prefix}（已保留历史记录）`
+                            : prefix;
+                      if (!hasHistory || !onOpenGroupEvents) return statusText;
+                      return (
+                        <>
+                          <span>{statusText}</span>{' '}
+                          <button
+                            type="button"
+                            className="weq-set-btn weq-set-btn-soft weq-set-btn-sm"
+                            onClick={() => onOpenGroupEvents()}
+                          >
+                            查看历史
+                          </button>
+                        </>
+                      );
                     }
                     if (!groupEventsData.textConfigured) {
                       return '已启用：未配置文本模型，暂不能整理';
@@ -501,7 +671,13 @@ export function ConversationSettingsDialog({
                       return '已启用：正在整理事件…';
                     }
                     const notes: string[] = [];
-                    if (!groupEventsData.settings.autoAnalyze) notes.push('仅手动整理');
+                    if (!groupEventsData.settings.autoAnalyze) {
+                      notes.push(
+                        groupEventsData.analysisMode === 'manual' ? '全局默认手动' : '仅手动整理',
+                      );
+                    } else if (groupEventsData.analysisMode === 'manual') {
+                      notes.push('仅本群自动整理');
+                    }
                     if (summary?.failed) {
                       notes.push(
                         summary.failedKind === 'manual' ? '上次手动整理失败' : '上次整理失败',

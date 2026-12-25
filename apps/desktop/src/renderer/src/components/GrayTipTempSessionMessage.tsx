@@ -14,7 +14,7 @@
  */
 
 import type { Conversation } from '../im-template/template/types';
-import { displayUserName } from '../im-template/template/user';
+import { displayGroupName, displayUserName } from '../im-template/template/user';
 import { selfIdentityValues } from '../lib/selfIdentity';
 import { trpc } from '../trpc/client';
 import { GrayTipPerson } from './GrayTipPerson';
@@ -40,9 +40,9 @@ export function GrayTipTempSessionMessage({
 
   const group = (allGroups.data ?? []).find(
     (g) => String((g as { groupCode?: unknown }).groupCode) === tempSessionGroupCode,
-  );
+  ) as { groupName?: string; remark?: string } | undefined;
   // Groups we've since left aren't in the list — fall back to the bare code.
-  const label = (group as { groupName?: string } | undefined)?.groupName || tempSessionGroupCode;
+  const label = group ? displayGroupName(group, tempSessionGroupCode) : tempSessionGroupCode;
   const peer = conversation?.type === 'direct' ? conversation.otherUser : undefined;
 
   return (

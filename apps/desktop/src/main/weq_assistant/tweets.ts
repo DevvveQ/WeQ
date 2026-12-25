@@ -43,7 +43,7 @@ const DEFAULT_TWEET_SEEDS: WeqTweetInput[] = [
   {
     coverPath: '/cover/daily',
     pagePath: '/p/daily',
-    title: 'WeQ 助手 · 欢迎使用',
+    title: 'WeQ 助手 - 欢迎使用',
     contentText: '欢迎使用 WeQ！点击了解这个项目能做什么～',
     prompt: '[WeQ助手] 欢迎使用 WeQ',
     previewText: '[WeQ助手] 欢迎使用 WeQ',
@@ -51,7 +51,7 @@ const DEFAULT_TWEET_SEEDS: WeqTweetInput[] = [
   {
     coverPath: '/cover/stats',
     pagePath: '/p/stats',
-    title: 'WeQ 助手 · 群数据周报',
+    title: 'WeQ 助手 - 群数据周报',
     contentText: '你最活跃群聊的数据周报已生成，点击查看排行 / 活跃时段 / 词云～',
     prompt: '[WeQ助手] 群数据周报',
     previewText: '[WeQ助手] 群数据周报已生成',

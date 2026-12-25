@@ -146,6 +146,7 @@ describe('intent suggestion observability, preprocess skip, and burst merge', ()
       } as never,
     });
     await svc.setConfig({
+      suggestionMode: 'auto',
       suggestionsEnabled: true,
       suggestionProviderRef: { providerId: 'p', model: 'm' },
     });
@@ -223,6 +224,7 @@ describe('intent suggestion observability, preprocess skip, and burst merge', ()
       } as never,
     });
     await svc.setConfig({
+      suggestionMode: 'auto',
       suggestionsEnabled: true,
       suggestionProviderRef: { providerId: 'p', model: 'm' },
     });

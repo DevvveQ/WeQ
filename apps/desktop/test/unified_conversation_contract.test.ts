@@ -15,7 +15,6 @@ import { conversationBatchTargets } from '../src/shared/content_selection';
 import { feedConversationRow } from '../src/renderer/src/lib/conversationDirectoryRows';
 import { ConversationDirectoryContext } from '../src/renderer/src/lib/conversationDirectory';
 import { createTemplateDemoData } from './support/templateDemoData';
-import { chooseFormOption } from './support/form-controls';
 import { acceptAccountState, bindAccountState } from '../src/renderer/src/lib/clientPreferences';
 
 vi.mock('../src/renderer/src/trpc/client', () => import('./browser/unified-conversation.stub'));
@@ -134,8 +133,10 @@ it('助手控制器复用会话页，默认模型设置及会话覆盖独立保�
       slider.dispatchEvent(new Event('input', { bubbles: true }));
     };
     act(() => move('0'));
-    expect(slider.getAttribute('aria-valuetext')).toBe('minimal');
+    expect(slider.getAttribute('aria-valuetext')).toBe('跟随模型');
     act(() => move('1'));
+    expect(slider.getAttribute('aria-valuetext')).toBe('minimal');
+    act(() => move('2'));
     expect(saves()).toHaveLength(before);
     await act(async () => {
       slider.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
@@ -151,16 +152,41 @@ it('助手控制器复用会话页，默认模型设置及会话覆盖独立保�
     });
     expect(requests.some((call) => call.name === 'setAssistantConfig')).toBe(false);
     expect(slider.getAttribute('aria-valuetext')).toBe('high');
+    // 拖回首格「跟随模型」时清空单会话覆盖
+    act(() => {
+      slider.dispatchEvent(
+        new PointerEvent('pointerdown', { bubbles: true, isPrimary: true, button: 0 }),
+      );
+      move('0');
+    });
+    await act(async () => {
+      slider.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+    });
+    expect(
+      requests.findLast((call) => call.name === 'setAssistantSessionGeneration')?.input,
+    ).toEqual({
+      expectedAccountUin: '10000',
+      expectedAccountConfigId: 'synthetic',
+      sessionId: 'session',
+      generation: { reasoningEffort: null },
+    });
+    expect(slider.getAttribute('aria-valuetext')).toBe('跟随模型');
     await act(async () =>
       host.querySelector<HTMLButtonElement>('[aria-label="助手设置"]')!.click(),
     );
     expect(document.querySelector('.weq-cvs-nav-item[aria-current="true"]')?.textContent).toBe(
       '模型设置',
     );
-    const sending = document.querySelector<HTMLButtonElement>('[aria-label="运行中默认发送方式"]')!;
-    expect(sending.dataset.value).toBe('boundary');
+    const sending = document.querySelector<HTMLElement>(
+      '[role="radiogroup"][aria-label="运行中默认发送方式"]',
+    )!;
+    expect(sending.querySelector('[role="radio"][aria-checked="true"]')?.textContent).toBe(
+      '下一步补充',
+    );
     await act(async () => {
-      chooseFormOption(sending, 'queue');
+      [...sending.querySelectorAll<HTMLButtonElement>('[role="radio"]')]
+        .find((button) => button.textContent === '排队发送')!
+        .click();
     });
     expect(
       requests.some(

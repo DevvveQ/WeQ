@@ -4,6 +4,7 @@ import { cn } from '../im-template/template/classNames';
 import { ChatQqShowEnabledContext, useChatQqShow } from '../lib/chatQqShow';
 import { qqShowUrl } from '../lib/resourceUrl';
 import { AvatarPendantImage } from './AvatarPendantImage';
+import '../styles/profile-avatar.css';
 
 function QqShowAvatar({
   src,

@@ -26,6 +26,13 @@ export const overviewPage: ReportPageDefinition<OverviewPageData> = {
     category: '总览',
     enabledByDefault: true,
   },
+  resolveManifest: (year) =>
+    isAllTimeYear(year)
+      ? {
+          title: '历史总览',
+          description: '有记录以来，你敲下多少句话，又收到了多少句回音。',
+        }
+      : {},
   availability: async ({ year, q }): Promise<PageAvailability> => {
     const { startSec, endSec } = reportYearUnixRange(year);
     const counts = await q.overview.countByDirection(startSec, endSec);

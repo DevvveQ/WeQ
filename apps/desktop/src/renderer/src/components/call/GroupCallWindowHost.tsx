@@ -22,7 +22,7 @@ export function GroupCallWindowHost(props: GroupCallWindowProps) {
   const { id, onClose } = props;
   const tool = useToolWindow({
     name: 'weq-group-call',
-    title: 'WeQ · 群通话',
+    title: 'WeQ - 群通话',
     width: 1180,
     height: 720,
     bodyClass: 'weq-call-window-body',

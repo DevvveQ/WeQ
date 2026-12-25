@@ -18,7 +18,8 @@
  * `requireBootstrap()` / `requireGlobalConfig()` guards) is enough.
  */
 
-import { isGroupTempChatType } from '@weq/codec';
+import { isGroupTempChatType, TipGroupElementType } from '@weq/codec';
+import { ConfirmedFieldOverlay } from '@weq/service';
 import { archiveScheduledExportBatch } from '../task_archive';
 import { extractHostVideoCover } from '../video_cover';
 
@@ -320,15 +321,19 @@ import {
   type AccountSession,
 } from '@weq/account';
 import { collectionItemToWire, collectionDetailToWire } from '../ipc/serde';
-import { mountGroupInfoWatch } from '../group_info_watch';
+import { hashGroupInfoSnapshotRow, mountGroupInfoWatch } from '../group_info_watch';
+import { mountProfileInfoWatch } from '../profile_info_watch';
 import { mountContactNoticeWatch } from '../contact_notice_watch';
 import { CONTACT_NOTICE_LIMIT } from '../../shared/contact_notices';
 import { InputStatusStore } from '../input_status';
 import { ReactionEventStore } from '../reaction_events';
 import {
   getClientBuildOverrideStore,
+  mergeDeviceSourceWire,
   MessageDeviceSourceStore,
+  PendingWeqSendTracker,
   summarizeLiveDevicesForReport,
+  toDeviceSourceWire,
 } from '../message_device_sources';
 import { nodeHostPlatform } from '../../shared/message_device_source';
 import { currentSendOrigin } from '../send_origin';
@@ -349,6 +354,16 @@ import { ContactDirectoryRuntime } from './contact_metrics';
  * The account router turns each into a tRPC subscription.
  */
 export const dbEventBus = accountRuntimeEvents();
+
+export function setWatchedProfileUids(uids: readonly string[]): void {
+  const state = runtimeState();
+  const normalized = [...new Set(uids.filter((uid) => /^u_[A-Za-z0-9_-]+$/.test(uid)))].slice(
+    0,
+    512,
+  );
+  state.watchedProfileUids = normalized;
+  state.profileInfoWatchHandle?.setWatchedUids(normalized);
+}
 
 export interface LiveMessageNoticeBatch {
   session: AccountSession;
@@ -399,8 +414,14 @@ const runtimeState = accountRuntimeState(() => {
     dbWatch,
     liveMessageObservers: createLiveMessageObservers(dbWatch),
     dbWatchHandle: null as DbWatchHandle | null,
+    liveDbBoostUntil: 0,
+    flushLiveDbWatch: undefined as (() => void) | undefined,
     releaseUnreadWatch: undefined as (() => void) | undefined,
     groupInfoWatchHandle: null as DbWatchHandle | null,
+    profileInfoWatchHandle: null as
+      | (DbWatchHandle & { setWatchedUids: (uids: readonly string[]) => void })
+      | null,
+    watchedProfileUids: [] as string[],
     contactNoticeWatchHandles: [] as DbWatchHandle[],
     dbChangeNotification: null as ReturnType<typeof createDbChangeNotification<DbChange>> | null,
     ssePush: null as SsePushService | null,
@@ -835,7 +856,53 @@ function mountDbWatch(session: AccountSession): void {
     () => getAppContext().account === session,
     (change) => dbEventBus.emit('group-info-changed', change),
     () => getAppContext().services?.qqClientSync?.hasRecentGroupUpdates() === true,
+    async () => {
+      const groupInfo = getAppContext().services?.groupInfo;
+      if (!groupInfo) return { details: new Map(), directorySignature: '' };
+      const [directory, groups] = await Promise.all([
+        groupInfo.listGroupDirectory(),
+        groupInfo.listAllGroups(2000, 0),
+      ]);
+      const details = new Map<string, string>();
+      for (const group of groups) {
+        details.set(group.groupCode.toString(), hashGroupInfoSnapshotRow(group));
+      }
+      const directorySignature = directory
+        .map((row) => `${row.groupCode}:${row.role ?? ''}:${row.pinned ? 1 : 0}:${row.notifyLevel}`)
+        .sort()
+        .join('|');
+      return { details, directorySignature };
+    },
   );
+  state.profileInfoWatchHandle = mountProfileInfoWatch(
+    state.dbWatch,
+    session.profileInfo.dbPath,
+    () => getAppContext().account === session,
+    async (watchedUids) => {
+      const profileSvc = getAppContext().services?.profile;
+      if (!profileSvc) return [];
+      const buddies = await profileSvc.listBuddies();
+      const uids = [...new Set([...buddies.map((b) => b.uid), ...watchedUids])];
+      if (uids.length === 0) return [];
+      const rows = [];
+      for (let i = 0; i < uids.length; i += 200) {
+        rows.push(...(await profileSvc.profilesByUids(uids.slice(i, i + 200))));
+      }
+      return rows.map((row) => ({
+        uid: row.uid,
+        nick: row.nick,
+        remark: row.remark,
+        signature: row.signature,
+        sigUpdateTime: row.sigUpdateTime,
+        gender: row.gender,
+        avatarUrl: row.avatarUrl,
+      }));
+    },
+    (change) => dbEventBus.emit('profile-info-changed', change),
+  );
+  if (state.watchedProfileUids.length) {
+    state.profileInfoWatchHandle.setWatchedUids(state.watchedProfileUids);
+  }
   const notification = createDbChangeNotification<DbChange>((notice) => {
     if (getAppContext().account !== session) return;
     dbEventBus.emit('changed', notice);
@@ -844,6 +911,7 @@ function mountDbWatch(session: AccountSession): void {
   const hasRecentPush = () =>
     getAppContext().account === session &&
     getAppContext().services?.qqClientSync?.hasRecentLiveMessages() === true;
+  const isDbWatchBoosted = () => Date.now() < state.liveDbBoostUntil;
   const usesSharedRead = () => hasRecentPush() && state.liveMessageObservers.hasConsumer(session);
   const deferredChanges = new WeakSet<DbChange>();
   const reconcile = coalesceLiveDbWatch(
@@ -858,6 +926,7 @@ function mountDbWatch(session: AccountSession): void {
       },
     },
     usesSharedRead,
+    isDbWatchBoosted,
   );
   const messageWatch = createNtMsgDbHook(session, {
     onDbChanged: (file) => {
@@ -964,6 +1033,40 @@ function mountDbWatch(session: AccountSession): void {
         );
         if (confirmed?.receivedLive) confirmedNotices?.add(row);
         if (!confirmed?.sameText || row.setEmojiList?.length) groups.add(row.targetGroupCode);
+        if (!ctx.accountIsStatic) {
+          const sendTimeNum = Number(row.sendTime);
+          const updatedAt =
+            Number.isFinite(sendTimeNum) && sendTimeNum > 0
+              ? sendTimeNum >= 1e12
+                ? Math.floor(sendTimeNum)
+                : Math.floor(sendTimeNum * 1000)
+              : Date.now();
+          for (const el of row.elements) {
+            if (
+              el.kind === 'grayTipGroup' &&
+              el.groupTipType === TipGroupElementType.KGROUPNAMEMODIFIED &&
+              el.groupTipGroupName?.trim()
+            ) {
+              const nextName = el.groupTipGroupName.trim();
+              void ctx.services?.groupInfo
+                .recordConfirmedGroupField(row.targetGroupCode, 'name', nextName, {
+                  source: 'gray-tip',
+                  requireCurrent: true,
+                  updatedAt,
+                })
+                .then((changed) => {
+                  if (changed && getAppContext().account === session) {
+                    dbEventBus.emit('group-info-changed', {
+                      at: Date.now(),
+                      groupCode: row.targetGroupCode,
+                      directory: false,
+                    });
+                  }
+                })
+                .catch(() => undefined);
+            }
+          }
+        }
       }
       autoOcrController.observeNewMessages(change);
       ctx.services?.interactionBadges.observeStoredMessages(change);
@@ -974,21 +1077,26 @@ function mountDbWatch(session: AccountSession): void {
       ]);
     },
   });
-  state.dbWatchHandle = state.dbWatch.mount(
-    coalesceLiveDbWatch(
-      {
-        ...messageWatch,
-        dispose() {
-          reconcile.dispose?.();
-          messageWatch.dispose?.();
-        },
+  const coalescedMessageWatch = coalesceLiveDbWatch(
+    {
+      ...messageWatch,
+      dispose() {
+        state.flushLiveDbWatch = undefined;
+        reconcile.dispose?.();
+        messageWatch.dispose?.();
       },
-      () =>
-        hasRecentPush() &&
-        !state.liveMessageObservers.hasConsumer(session) &&
-        !autoOcrController.needsNewMessages(),
-    ),
+    },
+    () =>
+      hasRecentPush() &&
+      !state.liveMessageObservers.hasConsumer(session) &&
+      !autoOcrController.needsNewMessages(),
+    isDbWatchBoosted,
   );
+  state.flushLiveDbWatch = () => {
+    coalescedMessageWatch.flushNow();
+    reconcile.flushNow();
+  };
+  state.dbWatchHandle = state.dbWatch.mount(coalescedMessageWatch);
   state.releaseUnreadWatch = getAppContext().services?.unreadInfo.attachMessageFileWatch();
 }
 
@@ -1009,6 +1117,8 @@ function unmountDbWatch(): void {
   runtimeState().contactNoticeWatchHandles = [];
   runtimeState().groupInfoWatchHandle?.unmount();
   runtimeState().groupInfoWatchHandle = null;
+  runtimeState().profileInfoWatchHandle?.unmount();
+  runtimeState().profileInfoWatchHandle = null;
   runtimeState().dbChangeNotification?.dispose();
   runtimeState().dbChangeNotification = null;
   runtimeState().dbWatchHandle?.unmount();
@@ -1473,6 +1583,15 @@ function startDbHealthCheck(
     .finally(() => {
       check.finishedAt = Date.now();
     });
+}
+
+/**
+ * 主动动作（如戳一戳）后短时间绕过 live_db_watch 1200ms 延迟，立即刷新主库变更通知。
+ */
+export function boostLiveDbWatch(durationMs = 3000): void {
+  const state = runtimeState();
+  state.liveDbBoostUntil = Math.max(state.liveDbBoostUntil, Date.now() + durationMs);
+  state.flushLiveDbWatch?.();
 }
 
 export interface BootstrapServices {
@@ -2321,6 +2440,11 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         nt: platform.native.ntHelper,
         resolvePid: resolveOnlinePid,
       });
+      const confirmedOverlay = new ConfirmedFieldOverlay({
+        filePath: join(userConfig.cacheDir('confirmed-overlays'), `${exportConfigId}.json`),
+        legacyRemarkPath: join(userConfig.cacheDir('remark-overrides'), `${exportConfigId}.json`),
+      });
+      groupInfo.setConfirmedOverlay(confirmedOverlay);
       groupInfo.setWebQueryService(webQuery);
       groupInfo.setOperationGuard(() => {
         if (this.account !== session) throw new Error('账号或数据源已切换，请重新操作');
@@ -2335,12 +2459,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           nt: platform.native.ntHelper,
           resolvePid: resolveOnlinePid,
         },
-        {
-          remarkOverridesPath: join(
-            userConfig.cacheDir('remark-overrides'),
-            `${exportConfigId}.json`,
-          ),
-        },
+        { confirmedOverlay },
       );
       // 收藏服务：网络优先(微云 collector)、拿不到 p_skey 回退 collection.db。
       // 既进 services，又喂给导出管理器的收藏拉取 dep（拍平投影）。
@@ -2536,6 +2655,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         (group, seqs) => session.groupMsgs.listReactionStates(group, seqs),
         () => this.account === session,
       );
+      const pendingWeqSends = new PendingWeqSendTracker();
       const qqClientSync = new AccountQqSync({
         antiRecall,
         root: qqSyncRoot,
@@ -2556,10 +2676,30 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         allowLiveMessage: (row) => !deletedMsgs.isHiddenCached(row),
         onLiveDeviceSources: (sources) => {
           if (this.account !== session) return;
-          this.services?.deviceSources.recordBatch(sources);
+          this.services?.deviceSources.recordBatch(pendingWeqSends.enrich(sources));
         },
         onLiveMessages: (messages) => {
           if (this.account !== session) return;
+          const nowMs = Date.now();
+          const deviceStore = this.services?.deviceSources;
+          for (const row of messages) {
+            if (row.senderUid !== session.selfUid) continue;
+            const pendingMeta = pendingWeqSends.match(row.kind, row.conv, row.msgRandom, nowMs);
+            if (pendingMeta) {
+              const merged = mergeDeviceSourceWire(row.deviceSource, pendingMeta);
+              if (merged) row.deviceSource = merged;
+              row.sentFromWeq = true;
+              continue;
+            }
+            if (!row.sentFromWeq && deviceStore && row.msgSeq && row.msgSeq !== '0') {
+              const stored = deviceStore.getForMessage(row.kind, row.conv, row.msgSeq);
+              if (stored) {
+                const merged = mergeDeviceSourceWire(row.deviceSource, toDeviceSourceWire(stored));
+                if (merged) row.deviceSource = merged;
+                if (stored.sentFromWeq) row.sentFromWeq = true;
+              }
+            }
+          }
           const incoming = messages.filter((row) => row.senderUid !== session.selfUid);
           const statistics = overviewStatistics();
           if (statistics) {
@@ -3032,7 +3172,9 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
               },
               groupMeta: async (groupCode) => {
                 const detail = await groupInfo.getGroupDetail(BigInt(groupCode));
-                return detail ? { name: detail.groupName, ownerUid: detail.ownerUid } : null;
+                return detail
+                  ? { name: detail.groupName, remark: detail.remark, ownerUid: detail.ownerUid }
+                  : null;
               },
               resolveProfile: async (uid) => {
                 const p = await profile.getProfile(uid);
@@ -3150,7 +3292,6 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
               userConfig,
               'intent',
               join(userConfig.cacheDir(join('intent_sense', exportConfigId)), 'config.json'),
-              ['conversationOverrides'],
             ),
             resolveEndpoint: resolveAgentEndpoint,
             images: createAccountImagePort(session),
@@ -3239,6 +3380,8 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             if (this.account !== session) throw new Error('账号已切换，请重新读取资料');
             return resolveOnlinePid();
           },
+          undefined,
+          webQuery,
         ),
         qqShow: new ChatQqShowService({
           storePath: join(
@@ -3393,6 +3536,35 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         flashTransferFiles: new FlashTransferFilesService(userConfig.cacheDir('flash')),
         lbs: new LbsService(),
       };
+      this.services.messageSend.setSendAttemptObserver(({ kind, conv, random }) => {
+        const hostPlatform = nodeHostPlatform();
+        const sendOrigin = currentSendOrigin();
+        const attempt = pendingWeqSends.begin(kind, conv, random, { hostPlatform, sendOrigin });
+        return {
+          refresh: () => attempt.refresh(),
+          complete: (confirmed) => {
+            attempt.finish(confirmed?.random);
+            if (!confirmed || this.account !== session) return;
+            try {
+              this.services?.deviceSources.recordBatch([
+                {
+                  kind,
+                  conv,
+                  msgSeq: String(confirmed.seq),
+                  msgRandom: String(confirmed.random),
+                  isSelf: true,
+                  sentFromWeq: true,
+                  ...(hostPlatform ? { hostPlatform } : {}),
+                  ...(sendOrigin ? { sendOrigin } : {}),
+                  capturedAt: confirmed.timestamp > 0 ? confirmed.timestamp * 1000 : Date.now(),
+                },
+              ]);
+            } catch {
+              // 来源索引为辅助元数据，写入失败不影响发消息主流程。
+            }
+          },
+        };
+      });
       this.services.contactDirectory = new ContactDirectoryRuntime(
         this.services,
         session,
@@ -3736,16 +3908,12 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       );
       // 静态账号默认离线：在线写操作会通过 `livePid` 抛错，读路径回退本地库。
       const groupInfo = new GroupInfoService(session);
+      // 静态备份账号不挂接或写入云端覆盖层，始终保持本地快照。
       groupInfo.setWebQueryService(webQuery);
       groupInfo.setOperationGuard(() => {
         if (this.account !== session) throw new Error('账号或数据源已切换，请重新操作');
       });
-      const profile = new ProfileService(session, undefined, {
-        remarkOverridesPath: join(
-          userConfig.cacheDir('remark-overrides'),
-          `${exportConfigId}.json`,
-        ),
-      });
+      const profile = new ProfileService(session);
       // 收藏服务：离线时拿不到 p_skey → 自动回退 collection.db。
       const collectionSvc = new CollectionService(
         platform.native.ntHelper,
@@ -4185,7 +4353,9 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
               },
               groupMeta: async (groupCode) => {
                 const detail = await groupInfo.getGroupDetail(BigInt(groupCode));
-                return detail ? { name: detail.groupName, ownerUid: detail.ownerUid } : null;
+                return detail
+                  ? { name: detail.groupName, remark: detail.remark, ownerUid: detail.ownerUid }
+                  : null;
               },
               resolveProfile: async (uid) => {
                 const p = await profile.getProfile(uid);
@@ -4284,7 +4454,6 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
               userConfig,
               'intent',
               join(userConfig.cacheDir(join('intent_sense', exportConfigId)), 'config.json'),
-              ['conversationOverrides'],
             ),
             resolveEndpoint: resolveAgentEndpoint,
             images: createAccountImagePort(session),
@@ -4371,6 +4540,8 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             if (this.account !== session) throw new Error('账号已切换，请重新读取资料');
             return livePid();
           },
+          undefined,
+          webQuery,
         ),
         qqShow: new ChatQqShowService({
           storePath: join(

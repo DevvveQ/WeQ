@@ -1,4 +1,6 @@
 import { isQqCapabilityMode, QQ_CAPABILITY_MODE_LABELS } from '@weq/service/qq-capability-mode';
+import { COMIC_IMAGE_SIZE_LABELS, isComicImageSize } from '@weq/service/group-events-tuning';
+import { comicStyleLabel, isComicStyleId } from '@weq/service/group-event-styles';
 import { DEFAULT_AI_PRIVACY_SETTINGS, normalizeAiPrivacySettings } from '@weq/service/ai-privacy';
 import {
   CONTACT_CARD_FIELDS,
@@ -88,13 +90,16 @@ const stickerClickLabels: Record<string, string> = {
 };
 
 function isReasoningEffortField(id: string): boolean {
+  if (id === 'vision-analysis:vision-effort') return true;
   const key = id.split(':').at(-1) ?? '';
   return key === 'reasoningEffort' || key.endsWith('ReasoningEffort');
 }
 
 function formatReasoningEffort(value: string): string {
-  if (value === 'lowest') return '最低（自动）';
-  if (value === 'off') return '跟随模型';
+  if (!value) return '跟随模型';
+  if (value === 'off') return '关闭';
+  if (value === 'prefer_off') return '自动关闭';
+  if (value === 'lowest') return '低思考';
   return value;
 }
 
@@ -173,8 +178,6 @@ export function formatResetValue(value: unknown, id = ''): string {
     if (value === 'cached') return '缓存时';
     if (value === 'received') return '收到时';
   }
-  if (id === 'theme-font:specialNumberFont' && typeof value === 'boolean')
-    return value ? '特殊数字字体' : '跟随界面字体';
   if (id === 'attach:qqCapabilityMode' && isQqCapabilityMode(value))
     return QQ_CAPABILITY_MODE_LABELS[value];
   if (id === 'startup-system:autostart' && value === 'requiresApproval') return '等待系统批准';
@@ -212,6 +215,11 @@ export function formatResetValue(value: unknown, id = ''): string {
     return value.length ? `已选择 ${value.length} 个会话` : '未选择会话';
   if (isReasoningEffortField(id) && typeof value === 'string') return formatReasoningEffort(value);
   if (value === undefined) return '当前状态未知';
+  if (id === 'group-events-comic:comicStyle' && isComicStyleId(value))
+    return comicStyleLabel(value);
+  if (id === 'group-events-comic:comicImageSize' && isComicImageSize(value))
+    return COMIC_IMAGE_SIZE_LABELS[value].label;
+  if (id === 'conversation-order:density') return value === 'compact' ? '开启' : '关闭';
   if (id === 'damage-reminder:suppressDbDamageReminder' && typeof value === 'boolean')
     return value ? '不再提醒' : '显示提醒';
   if (value === true) return '开启';
@@ -293,9 +301,12 @@ export function formatResetValue(value: unknown, id = ''): string {
       return `${value} 秒`;
     if (/Minutes$/.test(key) || id === 'update:interval' || id === 'mail:poll-interval')
       return `${value} 分钟`;
+    if (/Hours$/.test(key)) return `${value} 小时`;
     if (/Days$/.test(key)) return `${value} 天`;
     if (/MiB$/.test(key)) return `${value} MiB`;
   }
+  if (typeof value === 'string' && id === 'message-content:multiImageLayout')
+    return value === 'sequence' ? '逐张顺序' : '九宫格';
   if (typeof value === 'string' && (id === 'rkey:enabled' || id === 'sse-targets:enabled'))
     return '已启用一个目标';
   return typeof value === 'string' ? (labels[value] ?? value) : String(value);
@@ -324,6 +335,7 @@ export function describeSettingsReset(
     const current = item.current as Record<string, unknown>;
     const defaults = item.defaultValue as Record<string, unknown>;
     const fields = {
+      showHome: '显示主页',
       preferQqShow: '优先展示 QQ 秀',
       showTags: '个性标签',
       showGreeting: '问候语',

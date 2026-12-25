@@ -28,6 +28,7 @@ import { MessageDeviceIcon } from '../MessageDeviceIcon';
 import { SegmentedControl } from '../SegmentedControl';
 import { useTabActive } from '../RetainedTabs.shared';
 import { ContactEmptyState, ContactInlineError, ContactSection } from './ContactRow';
+import { AsyncFieldStatusIcon } from '../AsyncFieldStatusIcon';
 import { CalendarDayPreview } from '../CalendarDayPreview';
 import '../../styles/conversation-overview-calendar.css';
 import '../../styles/contact-workspace.css';
@@ -85,7 +86,8 @@ export default function PersonHistoryDialog({
       <div className="weq-person-history">
         <header className="weq-person-history-head">
           <h3 id={id}>
-            <span data-privacy-sensitive>{target.name}</span> · 聊天记录
+            <span data-privacy-sensitive>{target.name}</span> 的
+            {effectiveNamesOnly ? '历史称呼' : '历史记录'}
           </h3>
           <button type="button" className="weq-compose-x" aria-label="关闭" onClick={onClose}>
             <X size={16} />
@@ -147,7 +149,7 @@ export default function PersonHistoryDialog({
             onClose={onClose}
           />
         ) : (
-          <ContactEmptyState>暂时无法读取聊天记录</ContactEmptyState>
+          <ContactEmptyState>暂时无法读取历史记录</ContactEmptyState>
         )}
       </div>
     </Modal>
@@ -166,7 +168,7 @@ function formatScanPosition(scanned: HistoryScanProgress[] | undefined, scope: S
     else if (item.scanned > 0)
       parts.push(`${prefix}已扫 ${item.scanned.toLocaleString('zh-CN')} 条`);
   }
-  return parts.join(' · ');
+  return parts.join('，');
 }
 
 function Results({
@@ -417,13 +419,13 @@ function Results({
         `${count.toLocaleString()} 条消息`,
       ]
         .filter(Boolean)
-        .join(' · ')
+        .join('，')
     : '';
   return (
     <>
       <div className="weq-history-status">
         <span role="status" data-privacy-sensitive>
-          {target.scope === 'current' ? `${target.groupName || target.groupCode} · ` : null}
+          {target.scope === 'current' ? `${target.groupName || target.groupCode}：` : null}
           {statusText}
         </span>
         {data?.complete && !running && task?.status !== 'paused' && task?.status !== 'failed' ? (
@@ -479,7 +481,17 @@ function Results({
         </div>
       ) : null}
       {query.isError ? (
-        <ContactInlineError message="聊天记录读取失败" onRetry={() => void query.refetch()} />
+        data ? (
+          <AsyncFieldStatusIcon
+            status="error"
+            label="历史记录"
+            error="历史记录读取失败"
+            retrying={query.isFetching}
+            onRetry={() => void query.refetch()}
+          />
+        ) : (
+          <ContactInlineError message="历史记录读取失败" onRetry={() => void query.refetch()} />
+        )
       ) : null}
       <div className={`weq-history-body${filter ? ' has-preview' : ''}`}>
         <div className="weq-history-stats">
@@ -968,7 +980,17 @@ function Periods({
         onLoad={() => void query.fetchNextPage()}
       />
       {query.isError ? (
-        <ContactInlineError message="读取时段失败" onRetry={() => void query.refetch()} />
+        query.data?.pages.some((p) => p.rows.length > 0) ? (
+          <AsyncFieldStatusIcon
+            status="error"
+            label="历史时段"
+            error="读取时段失败"
+            retrying={query.isFetching}
+            onRetry={() => void query.refetch()}
+          />
+        ) : (
+          <ContactInlineError message="读取时段失败" onRetry={() => void query.refetch()} />
+        )
       ) : null}
     </div>
   );
@@ -1024,7 +1046,17 @@ function Messages({
       ) : null}
       {query.isInitialLoading ? <LoadingIndicator /> : null}
       {query.isError ? (
-        <ContactInlineError message="读取消息失败" onRetry={() => void query.refetch()} />
+        current ? (
+          <AsyncFieldStatusIcon
+            status="error"
+            label="历史消息"
+            error="读取消息失败"
+            retrying={query.isFetching}
+            onRetry={() => void query.refetch()}
+          />
+        ) : (
+          <ContactInlineError message="读取消息失败" onRetry={() => void query.refetch()} />
+        )
       ) : null}
       {query.isSuccess && !current ? <ContactEmptyState>未找到匹配消息</ContactEmptyState> : null}
       {current && active && context ? (

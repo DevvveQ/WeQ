@@ -178,8 +178,8 @@ function Library({ friendUin, name, onClose, binding }: Props & { binding: QQWri
                 desc={current ? '正在展示' : ''}
                 emptyHint={card ? '暂无图片' : '点击「抽取」获取幸运词'}
                 meta={[
-                  `我的剩余次数 · ${data.remaining ?? '未知'}`,
-                  `对方剩余次数 · ${data.friendRemaining ?? '未知'}`,
+                  `我的剩余次数：${data.remaining ?? '未知'}`,
+                  `对方剩余次数：${data.friendRemaining ?? '未知'}`,
                 ]}
               />
               {card && !current && (

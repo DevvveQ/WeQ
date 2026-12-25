@@ -281,13 +281,13 @@ export default function PerformanceMonitorView() {
       <div className="weq-perf-context">
         <span>
           {status.data
-            ? `${status.data.host === 'desktop' ? '桌面宿主' : 'Web 服务宿主'} · ${labels[status.data.settings.mode]}`
+            ? `${status.data.host === 'desktop' ? '桌面宿主' : 'Web 服务宿主'}（${labels[status.data.settings.mode]}）`
             : '正在连接宿主'}
         </span>
         <span>
           {<span className="weq-number weq-number-inherit">{time(range.from)}</span>} 至{' '}
-          {<span className="weq-number weq-number-inherit">{time(range.to)}</span>} · 北京时间
-          {!live ? ' · 已暂停跟随' : ''}
+          {<span className="weq-number weq-number-inherit">{time(range.to)}</span>}（北京时间）
+          {!live ? '，已暂停跟随' : ''}
         </span>
       </div>
       {(status.error || status.data?.error) && (
@@ -367,8 +367,8 @@ export default function PerformanceMonitorView() {
                   style={{
                     left: `${Math.max(0, Math.min(100, ((event.at - range.from) / (range.to - range.from)) * 100))}%`,
                   }}
-                  title={`${time(event.at)} · ${eventLabels[event.event] ?? event.event}`}
-                  aria-label={`${eventLabels[event.event] ?? event.event} · ${time(event.at)}`}
+                  title={`${time(event.at)}，${eventLabels[event.event] ?? event.event}`}
+                  aria-label={`${eventLabels[event.event] ?? event.event}，${time(event.at)}`}
                   onClick={() => {
                     setInspector('events');
                     owner.requestAnimationFrame(() =>
@@ -383,7 +383,7 @@ export default function PerformanceMonitorView() {
           </div>
           <div className="weq-perf-readout">
             {hovered ? (
-              <NumericText>{`${hovered.label} · ${time(hovered.start)} 至 ${time(hovered.end)} · ${hovered.count} 次采样`}</NumericText>
+              <NumericText>{`${hovered.label}：${time(hovered.start)} 至 ${time(hovered.end)}（${hovered.count} 次采样）`}</NumericText>
             ) : (
               ''
             )}
@@ -457,12 +457,12 @@ export default function PerformanceMonitorView() {
                         <span className="weq-number weq-number-inherit">
                           {time(detail.data.at)}
                         </span>
-                      }{' '}
-                      · 同步{' '}
+                      }
+                      ，同步{' '}
                       <span className="weq-number weq-number-inherit">
                         {detail.data.syncMs?.toFixed(1) ?? '—'}
                       </span>{' '}
-                      ms · 等待{' '}
+                      ms，等待{' '}
                       <span className="weq-number weq-number-inherit">
                         {detail.data.waitMs?.toFixed(1) ?? '—'}
                       </span>{' '}
@@ -474,8 +474,8 @@ export default function PerformanceMonitorView() {
                         .map((proc) => (
                           <section key={proc.key}>
                             <h4>
-                              {proc.label} ·{' '}
-                              <span className="weq-number weq-number-inherit">{proc.pid}</span>
+                              {proc.label}（
+                              <span className="weq-number weq-number-inherit">{proc.pid}</span>）
                             </h4>
                             <DetailTree
                               value={

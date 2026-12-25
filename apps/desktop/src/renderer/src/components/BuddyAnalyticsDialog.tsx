@@ -300,7 +300,7 @@ export function BuddyAnalyticsDialog({
               <Clock size={15} />
               活跃时间轴
             </h3>
-            <small>所选区间每周一根 · 拖动下方曲线重排</small>
+            <small>所选区间每周一根，拖动下方曲线重排</small>
           </div>
           <GitHubTimeline weeks={data.timeline.weekly} range={range} />
           <RangeTimeline
@@ -354,7 +354,7 @@ export function BuddyAnalyticsDialog({
       <section className={`ba-section${refreshing ? ' ca-refreshing' : ''}`}>
         <h3>
           <MessageSquare size={15} /> 双方发言
-          <small>所选区间 · 每周消息</small>
+          <small>所选区间每周消息</small>
         </h3>
         <div className="ca-people is-buddy">
           <PersonWeekCard

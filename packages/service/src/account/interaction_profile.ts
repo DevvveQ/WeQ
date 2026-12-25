@@ -20,6 +20,7 @@ import type { SuggestionMessage } from './intent_suggestion_prompt';
 import { segmentWords } from './text_segment';
 import { extractJsonBlock } from './intent_json';
 import { automaticAiRestricted } from '../common/transfer_policy';
+import { resolveIntentFeatureEnabled } from '../common/intent_context';
 import { redactSecrets } from '../common/ai_privacy';
 import { getLogger, logErrorContext } from '../common/logger';
 
@@ -207,6 +208,16 @@ export class InteractionProfileService {
     this.activeProgress.clear();
     for (const listener of this.cacheListeners) listener();
   }
+  invalidatePeer(peerUid: string): void {
+    const controller = this.controllers.get(peerUid);
+    if (controller) controller.abort(new Error('互动画像设置已更改，请重新读取'));
+    this.controllers.delete(peerUid);
+    this.cancelledProfiles.delete(peerUid);
+    this.inFlight.delete(peerUid);
+    this.cached.delete(peerUid);
+    this.activeProgress.delete(peerUid);
+    for (const listener of this.cacheListeners) listener();
+  }
   cancelProfile(peerUid: string): boolean {
     const controller = this.controllers.get(peerUid);
     if (!controller || controller.signal.aborted) return false;
@@ -216,10 +227,16 @@ export class InteractionProfileService {
   wasCancelled(peerUid: string): boolean {
     return this.cancelledProfiles.get(peerUid) === this.profileRevision;
   }
+  private isEnabledFor(peerUid: string): boolean {
+    return resolveIntentFeatureEnabled(
+      this.config.profileEnabled,
+      this.config.profileOverrides,
+      `c2c:${peerUid}`,
+    );
+  }
   cachedSummaries() {
-    if (!this.config.profileEnabled) return [];
     return [...this.cached].flatMap(([uid, profile]) =>
-      profile && profile.affinity !== null
+      profile && profile.affinity !== null && this.isEnabledFor(uid)
         ? [{ uid, affinity: profile.affinity, computedAt: profile.computedAt }]
         : [],
     );
@@ -229,6 +246,7 @@ export class InteractionProfileService {
     peerTexts: string[],
     reused: ReadonlyMap<number, NonNullable<ProfileHints['emotions']>[number]>,
     signal?: AbortSignal,
+    peerUid?: string,
   ): Promise<{
     hints: ProfileHints | null;
     status: 'ok' | 'skipped' | 'fallback';
@@ -236,7 +254,8 @@ export class InteractionProfileService {
   }> {
     const revision = this.profileRevision;
     signal?.throwIfAborted();
-    if (!this.config.profileEnabled) return { hints: null, status: 'skipped' };
+    if (peerUid ? !this.isEnabledFor(peerUid) : !this.config.profileEnabled)
+      return { hints: null, status: 'skipped' };
     const mode = this.config.profileEngine;
     if (mode === 'heuristic') return { hints: null, status: 'skipped' };
     if (peerTexts.length === 0) return { hints: null, status: 'skipped' };
@@ -432,7 +451,7 @@ export class InteractionProfileService {
     peerUid: string,
     options?: { cachedOnly?: boolean; automatic?: boolean },
   ): Promise<IntentProfile | null> {
-    if (!this.config.profileEnabled) return Promise.resolve(null);
+    if (!this.isEnabledFor(peerUid)) return Promise.resolve(null);
     if (options?.cachedOnly) return Promise.resolve(this.cached.get(peerUid) ?? null);
     const existing = this.inFlight.get(peerUid);
     if (existing) return existing;
@@ -491,7 +510,7 @@ export class InteractionProfileService {
     let hintsStatus: IntentProfileDiagnostics['hintsStatus'] = 'skipped';
     let fallbackReason: string | undefined;
     try {
-      if (!this.config.profileEnabled) return null;
+      if (!this.isEnabledFor(peerUid)) return null;
       publish({ stage: 'loading_messages' });
       signal.throwIfAborted();
       const rows = await waitForProfileWork(
@@ -576,6 +595,7 @@ export class InteractionProfileService {
             samples.map((row) => row.text),
             reused,
             signal,
+            peerUid,
           )
         : Promise.resolve({
             hints: null as ProfileHints | null,

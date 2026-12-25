@@ -302,17 +302,17 @@ describe('真实输入区与 +1 操作', () => {
         f.host.querySelector('[data-message-id="quoted-message"] .weq-message-heading')!
           .textContent;
       expect(heading()).toContain('我的备注');
-      expect(heading()).toContain('Lv42 · 组长');
+      expect(heading()).toContain('Lv42 组长');
       setPreferences({ showGroupMemberName: false });
       expect(heading()).not.toContain('我的备注');
-      expect(heading()).toContain('Lv42 · 组长');
+      expect(heading()).toContain('Lv42 组长');
       expect(f.host.querySelector('.composer-quote strong')?.textContent).toBe('我的备注');
       setPreferences({ showGroupMemberLevel: false });
       expect(heading()).toContain('我的备注');
       expect(heading()).toContain('组长');
       expect(heading()).not.toContain('Lv42');
       setPreferences({ showGroupMemberTitle: false });
-      expect(heading()).toContain('Lv42 · 活跃成员');
+      expect(heading()).toContain('Lv42 活跃成员');
       expect(heading()).not.toContain('组长');
       setPreferences({
         showGroupMemberName: false,

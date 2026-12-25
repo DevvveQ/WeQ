@@ -1,7 +1,11 @@
 // @vitest-environment node
 import superjson from 'superjson';
 import { describe, expect, it } from 'vitest';
-import { elementsFromEditable, elementsToEditable } from '../src/main/ipc/serde';
+import {
+  collectionItemToWire,
+  elementsFromEditable,
+  elementsToEditable,
+} from '../src/main/ipc/serde';
 
 /**
  * IPC 边界的字节还原。
@@ -48,5 +52,47 @@ describe('elementsFromEditable', () => {
     const restored = elementsFromEditable(boxed).source as Uint8Array;
     expect(restored).toBeInstanceOf(Uint8Array);
     expect(Array.from(restored)).toEqual(Array.from(png));
+  });
+});
+
+describe('collectionItemToWire', () => {
+  const baseItem = {
+    cid: 'cid-1',
+    type: 1,
+    kind: 'text' as const,
+    createTime: 100,
+    modifyTime: 100,
+    collectTime: 100,
+    summary: { textSummary: { text: '示例' } },
+  };
+
+  it('优先消费补全后的 author.name，其次回退 strId 与 numId', () => {
+    expect(
+      collectionItemToWire({
+        ...baseItem,
+        author: { numId: 10001n, strId: 'qid_a', name: '好友备注' },
+      }),
+    ).toMatchObject({ authorName: '好友备注', authorUin: '10001' });
+
+    expect(
+      collectionItemToWire({
+        ...baseItem,
+        author: { numId: 10002n, strId: '来源字符串' },
+      }),
+    ).toMatchObject({ authorName: '来源字符串', authorUin: '10002' });
+
+    expect(
+      collectionItemToWire({
+        ...baseItem,
+        author: { numId: 10003n, strId: '' },
+      }),
+    ).toMatchObject({ authorName: '10003', authorUin: '10003' });
+
+    expect(
+      collectionItemToWire({
+        ...baseItem,
+        author: null,
+      }),
+    ).toMatchObject({ authorName: '', authorUin: '' });
   });
 });

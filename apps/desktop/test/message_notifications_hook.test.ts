@@ -404,7 +404,7 @@ it.each([false, true])(
       if (web) {
         expect(notify).toHaveBeenCalledWith(
           expect.objectContaining({
-            title: '戳一戳 · 测试联系人',
+            title: '戳一戳：测试联系人',
             body: '测试联系人戳了戳你',
             target: { kind: 'c2c', conv: 'peer', seq: '792', msgId: '9001' },
           }),
@@ -417,7 +417,7 @@ it.each([false, true])(
       } else {
         expect(notify).toHaveBeenCalledWith(
           expect.objectContaining({
-            title: '戳一戳 · 测试联系人',
+            title: '戳一戳：测试联系人',
             body: '测试联系人戳了戳你',
             conv: 'peer',
             reasons: ['poke'],
@@ -489,7 +489,7 @@ it('同一批两次戳一戳累计为 2 次', async () => {
     });
     expect(useToast.getState().toasts.at(-1)).toMatchObject({
       event: 'poke',
-      title: '戳一戳 · 测试联系人 · 2 次',
+      title: '戳一戳：测试联系人（2 次）',
       summary: '测试联系人戳了戳你',
     });
   } finally {
@@ -539,7 +539,7 @@ it.each([false, true])('群聊连续戳一戳跨批次合并为一条并累计�
     if (web) {
       expect(f.browserNotify).toHaveBeenLastCalledWith(
         expect.objectContaining({
-          title: '戳一戳 · 测试群',
+          title: '戳一戳：测试群',
           body: '本地群名片戳了戳你',
           target: { kind: 'group', conv: '10003', seq: '800', msgId: '9001' },
         }),
@@ -552,7 +552,7 @@ it.each([false, true])('群聊连续戳一戳跨批次合并为一条并累计�
     } else {
       expect(f.notify).toHaveBeenLastCalledWith(
         expect.objectContaining({
-          title: '戳一戳 · 测试群',
+          title: '戳一戳：测试群',
           body: '本地群名片戳了戳你',
           kind: 'group',
           conv: '10003',
@@ -565,14 +565,14 @@ it.each([false, true])('群聊连续戳一戳跨批次合并为一条并累计�
     await act(async () => f.receive?.(groupPoke('801', '9002')));
     if (web) {
       expect(f.browserNotify).toHaveBeenLastCalledWith(
-        expect.objectContaining({ title: '戳一戳 · 测试群 · 2 次' }),
+        expect.objectContaining({ title: '戳一戳：测试群（2 次）' }),
         expect.objectContaining({ key: pokeKey('9002') }),
       );
       expect(f.dismissBrowserByKey).toHaveBeenCalledWith(pokeKey('9001'));
     } else {
       expect(f.notify).toHaveBeenLastCalledWith(
         expect.objectContaining({
-          title: '戳一戳 · 测试群 · 2 次',
+          title: '戳一戳：测试群（2 次）',
           body: '本地群名片戳了戳你',
           dismissKey: pokeKey('9002'),
         }),
@@ -587,7 +587,7 @@ it.each([false, true])('群聊连续戳一戳跨批次合并为一条并累计�
     if (web)
       expect(activePokes[0]).toMatchObject({
         key: pokeKey('9002'),
-        title: '戳一戳 · 测试群 · 2 次',
+        title: '戳一戳：测试群（2 次）',
         summary: '本地群名片戳了戳你',
       });
     expect(resolveGroupSenderName).toHaveBeenCalled();
@@ -686,7 +686,7 @@ it.each([false, true])('会话摘要的预览和点击目标取最高优先级�
     if (web) {
       expect(f.browserNotify).toHaveBeenLastCalledWith(
         expect.objectContaining({
-          title: '测试群 · 共 2 条新消息',
+          title: '测试群（共 2 条新消息）',
           body: '本地群名片：最后一条正文',
           target: { seq: '21', msgId: '21', kind: 'group', conv: '10003' },
         }),
@@ -695,7 +695,7 @@ it.each([false, true])('会话摘要的预览和点击目标取最高优先级�
     } else {
       expect(f.notify).toHaveBeenLastCalledWith(
         expect.objectContaining({
-          title: '测试群 · 共 2 条新消息',
+          title: '测试群（共 2 条新消息）',
           body: '本地群名片：最后一条正文',
           seq: '21',
           readSeq: '21',
@@ -850,7 +850,7 @@ it('群友回复查看后只扣掉回复，普通消息仍保留到本轮全部�
     );
     const banner = useToast.getState().toasts.at(-1)!;
     expect(banner.event).toBe('replyMe');
-    expect(banner.title).toBe('回复你 · 测试群 · 共 3 条新消息');
+    expect(banner.title).toBe('回复你：测试群（共 3 条新消息）');
     const row = { chatType: 2, uid: group.conv, readSeq: '159', viewedReplySeqs: ['162'] };
     store.dismissReadMessages(binding, [row]);
     store.dismissReadMessages({ ...binding, expectedAccountConfigId: 'backup' }, [
@@ -916,12 +916,12 @@ it('后来的普通消息不覆盖另一渠道的 @你预览和位置', async ()
         conv: '10003',
         seq: '61',
         anchorId: '61',
-        title: '@你 · 测试群',
+        title: '@你：测试群',
         body: '10002：请确认报名',
       }),
     );
     expect(useToast.getState().toasts.at(-1)).toMatchObject({
-      title: '测试群 · 共 3 条新消息',
+      title: '测试群（共 3 条新消息）',
       summary: '10002：消息正文',
     });
     act(() => useToast.getState().toasts.at(-1)!.action!.run());
@@ -945,7 +945,7 @@ for (const focused of [true, false])
       event: 'mentionAll',
       origSenderUid: 'peer',
       mention: { atTargetUid: 'all', textContent: '@全体成员' },
-      title: '@全体成员 · 测试群',
+      title: '@全体成员：测试群',
       body: '来自 测试成员',
     },
     {
@@ -953,14 +953,14 @@ for (const focused of [true, false])
       event: 'mentionMe',
       origSenderUid: 'other',
       mention: { atTargetUid: 'self', textContent: '@测试账号' },
-      title: '@你 · 测试群',
+      title: '@你：测试群',
       body: '来自 测试成员',
     },
     {
       seq: '172',
       event: 'replyMe',
       origSenderUid: 'self',
-      title: '回复你 · 测试群',
+      title: '回复你：测试群',
       body: '测试成员回复了你',
     },
     {
@@ -1143,7 +1143,7 @@ it.each([true, false])('私聊引用和 QQ 回复标记都只走普通私聊通�
       expect(useToast.getState().toasts.map(({ event }) => event)).toEqual(['directMessage']);
     if (focused)
       expect(useToast.getState().toasts.at(-1)).toMatchObject({
-        title: '测试联系人 · 共 2 条新消息',
+        title: '测试联系人（共 2 条新消息）',
       });
     if (focused) expect(f.notify).not.toHaveBeenCalled();
     else expect(useToast.getState().toasts).toHaveLength(0);
@@ -1442,7 +1442,7 @@ it('代理正文到达时等待未确认的特别关心，落库后保留重点�
     expect(f.notify).toHaveBeenCalledOnce();
     expect(f.notify).toHaveBeenCalledWith(
       expect.objectContaining({
-        title: '特别关心 · 测试联系人',
+        title: '特别关心：测试联系人',
         reasons: ['specialCare'],
         anchorId: '123457',
       }),
@@ -1574,7 +1574,7 @@ it.each([true, false])(
           expect.objectContaining({
             event: 'reaction',
             key: '["interaction","10001","fixture"]:["group","10003","4","reaction"]',
-            title: '表情回应 · 测试群',
+            title: '表情回应：测试群',
             summary: '群友甲 用 👍 回应了你的消息',
             detail: '群友甲 用 👍 回应了你的消息',
             action: expect.objectContaining({ label: '定位消息' }),
@@ -1588,7 +1588,7 @@ it.each([true, false])(
             seq: '91',
             reasons: ['reaction'],
             dismissKey: '["interaction","10001","fixture"]:["group","10003","4","reaction"]',
-            title: '表情回应 · 测试群',
+            title: '表情回应：测试群',
             body: '群友甲 用 👍 回应了你的消息',
           }),
         );
@@ -1633,13 +1633,13 @@ it.each([true, false])(
       );
       if (!focused)
         expect(f.notify).toHaveBeenLastCalledWith(
-          expect.objectContaining({ title: '测试联系人 · 共 2 条新消息', body: '第二条' }),
+          expect.objectContaining({ title: '测试联系人（共 2 条新消息）', body: '第二条' }),
         );
       if (focused) expect(useToast.getState().toasts).toHaveLength(1);
       if (focused)
         expect(useToast.getState().toasts.at(-1)).toMatchObject({
           id: toastId,
-          title: '测试联系人 · 共 2 条新消息',
+          title: '测试联系人（共 2 条新消息）',
           summary: '第二条',
           messageReadTarget: expect.objectContaining({ seq: '101' }),
         });
@@ -1696,7 +1696,7 @@ it('手动关闭应用内横幅只结束横幅这一轮，下一条消息从单�
     await act(async () => f.receive?.(batch('200')));
     await act(async () => f.receive?.(batch('201')));
     const toast = useToast.getState().toasts.at(-1)!;
-    expect(toast.title).toBe('测试联系人 · 共 2 条新消息');
+    expect(toast.title).toBe('测试联系人（共 2 条新消息）');
     act(() => {
       useToast.getState().dismiss(toast.id, 'manual');
       useToast.getState().remove(toast.id);
@@ -1721,7 +1721,7 @@ it('系统通知被手动关闭后结束本轮摘要，下一条消息重新从�
     await act(async () => f.receive?.(batch('300')));
     await act(async () => f.receive?.(batch('301')));
     expect(f.notify).toHaveBeenLastCalledWith(
-      expect.objectContaining({ title: '测试联系人 · 共 2 条新消息' }),
+      expect.objectContaining({ title: '测试联系人（共 2 条新消息）' }),
     );
     const dismissKey = f.notify.mock.calls.at(-1)![0].dismissKey;
     expect(dismissKey).toBeTruthy();

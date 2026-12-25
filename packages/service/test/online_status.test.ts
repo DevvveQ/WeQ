@@ -238,8 +238,8 @@ it('库内天气与电量详情进入展示文案并保留解析字段', async (
   });
   await expect(service.getOnlineStatus('u_weather')).resolves.toMatchObject({
     subTypeName: '今日天气',
-    statusDetail: '今日天气 · 霾 · 绵阳 · 江油 · 2°C',
-    displayStatus: '在线 - 今日天气 · 霾 · 绵阳 · 江油 · 2°C',
+    statusDetail: '今日天气 霾 绵阳江油 2°C',
+    displayStatus: '在线 - 今日天气 霾 绵阳江油 2°C',
     weather: {
       condition: '霾',
       city: '绵阳',
@@ -294,7 +294,7 @@ it('协议读回的天气与电量详情也能解析并覆盖本地缓存', asyn
   );
   expect(await weatherService.confirmSelfStatus({ status: 10, extStatus: 1030 })).toBe(true);
   await expect(weatherService.getOnlineStatus('u_self')).resolves.toMatchObject({
-    displayStatus: '在线 - 今日天气 · 霾 · 绵阳 · 江油 · 2°C',
+    displayStatus: '在线 - 今日天气 霾 绵阳江油 2°C',
     weather: { condition: '霾', city: '绵阳', district: '江油', temperature: 2 },
   });
 

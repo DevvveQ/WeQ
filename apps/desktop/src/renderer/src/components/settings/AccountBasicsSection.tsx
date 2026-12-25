@@ -274,7 +274,7 @@ export function AccountBasicsSection({
             </div>
             {cfg?.algos?.['nt_msg.db'] ? (
               <p className="weq-set-note">
-                算法：page {cfg.algos['nt_msg.db'].pageHmacAlgorithm} · kdf{' '}
+                算法：page {cfg.algos['nt_msg.db'].pageHmacAlgorithm}，kdf{' '}
                 {cfg.algos['nt_msg.db'].kdfHmacAlgorithm}
               </p>
             ) : null}

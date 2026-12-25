@@ -248,7 +248,7 @@ function LanguageBar({ items }: { items: Array<{ name: string; bytes: number }> 
             key={it.name}
             className="weq-langbar-seg"
             style={{ width: `${(it.bytes / total) * 100}%`, background: shade(i) }}
-            title={`${it.name} · ${formatBytes(it.bytes)}`}
+            title={`${it.name}（${formatBytes(it.bytes)}）`}
           />
         ))}
       </div>
@@ -273,7 +273,7 @@ function _ColumnChart({ items }: { items: Array<{ name: string; bytes: number }>
   return (
     <div className="weq-cols">
       {top.map((it, i) => (
-        <div key={it.name} className="weq-col" title={`${it.name} · ${formatBytes(it.bytes)}`}>
+        <div key={it.name} className="weq-col" title={`${it.name}（${formatBytes(it.bytes)}）`}>
           <span className="weq-col-size weq-number">{formatBytes(it.bytes)}</span>
           <span className="weq-col-track">
             <span

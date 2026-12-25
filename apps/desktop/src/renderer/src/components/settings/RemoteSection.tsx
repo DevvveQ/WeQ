@@ -9,6 +9,7 @@ import { IS_WEB } from '../../lib/target.shared';
 import { copyTextToClipboard } from '../../im-template/template/clipboard';
 import { useRemotePairingReview } from '../RemoteRequests.shared';
 import { SETTINGS_PAGE_LABELS } from './navigation';
+import { DEFAULT_REMOTE_LAN_PORT } from '../../../../shared/remote_bootstrap';
 
 export function RemoteSection() {
   return (
@@ -43,7 +44,7 @@ function RemoteReadOnlySummary() {
     : {
         unavailable: '当前宿主不可用',
         off: '已关闭',
-        ready: phone.pairedCount ? `运行中 · 已配对 ${phone.pairedCount} 台` : '运行中 · 等待配对',
+        ready: phone.pairedCount ? `运行中，已配对 ${phone.pairedCount} 台` : '运行中，等待配对',
         starting: '正在启动',
         error: '连接失败',
       }[phone.state];
@@ -86,7 +87,7 @@ function LocalBrowserReadOnlySummary() {
       : '暂无法读取状态'
     : data.enabled
       ? data.url
-        ? `运行中 · ${data.url}`
+        ? `运行中（${data.url}）`
         : '运行中'
       : '已停止';
   return (
@@ -288,15 +289,19 @@ function RemoteConnectionSection() {
   const { acting, error, act } = useEntryActions(active, status.refetch, 'WeQ Remote');
   const secret = useSecretCopy(active, '配对链接已复制');
   const toggle = trpc.remote.setEnabled.useMutation();
+  const lanPort = trpc.remote.setLanPort.useMutation();
   const login = trpc.remote.openLogin.useMutation();
   const tailscale = trpc.remote.setTailscaleEnabled.useMutation();
+  const tailscaleOptions = trpc.remote.setTailscaleOptions.useMutation();
   const changeNetwork = trpc.remote.changeNetwork.useMutation();
   const revoke = trpc.remote.revoke.useMutation();
   const accounts = trpc.remote.accounts.useQuery(undefined, { enabled: active });
   const grant = trpc.remote.setAccountConfigIds.useMutation();
   const busy =
     toggle.isLoading ||
+    lanPort.isLoading ||
     tailscale.isLoading ||
+    tailscaleOptions.isLoading ||
     changeNetwork.isLoading ||
     login.isLoading ||
     revoke.isLoading ||
@@ -327,8 +332,25 @@ function RemoteConnectionSection() {
       busy={busy || status.isLoading}
       error={error || secret.error || status.error?.message || null}
       onToggle={(enabled) => void act(() => toggle.mutateAsync({ enabled }))}
+      onLanPort={async (port) => {
+        const previousPort = status.data?.lanPort ?? DEFAULT_REMOTE_LAN_PORT;
+        const result = await act(() => lanPort.mutateAsync({ port }));
+        if (result) {
+          pushToast({
+            tone: 'success',
+            title:
+              result.enabled && previousPort !== port
+                ? `局域网端口已更新为 ${port}，正在重启局域网入口`
+                : `局域网端口已保存为 ${port}`,
+          });
+        }
+        return result !== undefined;
+      }}
       onLogin={() => void act(() => login.mutateAsync())}
       onTailscale={(enabled) => void act(() => tailscale.mutateAsync({ enabled }))}
+      onTailscaleOptions={async (options) =>
+        (await act(() => tailscaleOptions.mutateAsync(options))) !== undefined
+      }
       onChangeNetwork={() => void act(() => changeNetwork.mutateAsync())}
       // 不把入网密钥和二维码留在 React Query mutation cache 中。
       onInvite={(input) => act(() => client.remote.invite.mutate(input))}

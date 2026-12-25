@@ -165,7 +165,7 @@ html[data-theme='dark'] .weq-graytip-fold-divider::after {
 }
 
 .weq-graytip-fold-divider-label {
-  color: var(--weq-fg-muted, var(--weq-fg-secondary));
+  color: var(--weq-fg-time, var(--weq-fg-muted));
   font-variant-numeric: tabular-nums;
 }
 
@@ -220,7 +220,7 @@ html[data-theme='dark'] .weq-graytip-fold-action {
 }
 
 .weq-graytip-fold-meta {
-  color: var(--weq-fg-muted, var(--weq-fg-secondary));
+  color: var(--weq-fg-time, var(--weq-fg-muted));
   font-size: 11px;
   opacity: 0.85;
   white-space: nowrap;
@@ -234,7 +234,7 @@ html[data-theme='dark'] .weq-graytip-fold-action {
 .weq-graytip-fold-count {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
-  color: var(--weq-fg-muted, var(--weq-fg-secondary));
+  color: var(--weq-fg-time, var(--weq-fg-muted));
 }
 
 .weq-graytip-fold-summary {

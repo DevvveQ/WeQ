@@ -777,7 +777,7 @@ export class ConversationCalendarJob {
       this.log(
         'info',
         task.source.kind,
-        `${task.day} · ${CALENDAR_SOURCE_LABELS[task.source.kind]}｜${label}；已计 ${task.count.toLocaleString('zh-CN')} 条消息`,
+        `${task.day} ${CALENDAR_SOURCE_LABELS[task.source.kind]}｜${label}；已计 ${task.count.toLocaleString('zh-CN')} 条消息`,
         `${task.day}:${task.source.kind}:progress`,
       );
     }
@@ -887,7 +887,7 @@ export class ConversationCalendarJob {
     this.log(
       task.error ? 'warn' : 'info',
       task.source.kind,
-      `${task.day} · ${CALENDAR_SOURCE_LABELS[task.source.kind]} · ${phase}｜已计 ${count} 条消息${scanned}；${task.error ?? (task.detailed || (task.counted && task.day !== this.selectedDay) ? '完成' : '进行中')}`,
+      `${task.day} ${CALENDAR_SOURCE_LABELS[task.source.kind]}（${phase}）｜已计 ${count} 条消息${scanned}；${task.error ?? (task.detailed || (task.counted && task.day !== this.selectedDay) ? '完成' : '进行中')}`,
       task.error ? undefined : `${task.day}:${task.source.kind}:progress`,
     );
   }
@@ -1076,7 +1076,7 @@ export class ConversationCalendarJob {
         this.log(
           'info',
           task.source.kind,
-          `${task.day} · ${CALENDAR_SOURCE_LABELS[task.source.kind]}｜开始读取`,
+          `${task.day} ${CALENDAR_SOURCE_LABELS[task.source.kind]}｜开始读取`,
         );
       this.activeWork = task;
       this.lastScan = task;
@@ -1123,7 +1123,7 @@ export class ConversationCalendarJob {
           this.log(
             'info',
             task.source.kind,
-            `${task.day} · ${CALENDAR_SOURCE_LABELS[task.source.kind]}｜索引已更新，从头使用新索引续查`,
+            `${task.day} ${CALENDAR_SOURCE_LABELS[task.source.kind]}｜索引已更新，从头使用新索引续查`,
           );
           continue;
         }
@@ -1223,7 +1223,7 @@ export class ConversationCalendarJob {
           this.log(
             'warn',
             task.source.kind,
-            `${task.day} · ${CALENDAR_SOURCE_LABELS[task.source.kind]}｜读取超出预算，缩小到每批 ${task.limit} 条后续查，已完成计数不清零`,
+            `${task.day} ${CALENDAR_SOURCE_LABELS[task.source.kind]}｜读取超出预算，缩小到每批 ${task.limit} 条后续查，已完成计数不清零`,
           );
           if (++task.failures < 3) continue;
         }

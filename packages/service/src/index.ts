@@ -67,6 +67,11 @@ export {
   isDeletedGroupObservationRaw,
 } from './common/empty_message';
 export type { EmptyMessageKind } from './common/empty_message';
+export { fetchQqUrlInfo } from './common/qq_url_info';
+export type {
+  FetchQqUrlInfoOptions,
+  QqUrlInfo,
+} from './common/qq_url_info';
 
 export {
   UserConfigService,
@@ -405,6 +410,17 @@ export {
 } from './account/buddy_analytics';
 export { GroupNotifyService } from './account/group_notify';
 export type { GroupNotifyOnlineDeps } from './account/group_notify';
+export { displayGroupName, type GroupDisplayNameInput } from './common/display_name';
+export {
+  ConfirmedFieldOverlay,
+  groupOverlayKey,
+  profileOverlayKey,
+  type ConfirmedFieldOverlayOptions,
+  type ConfirmedOverlayEntry,
+  type GroupOverlayField,
+  type OverlaySource,
+  type ProfileOverlayField,
+} from './account/confirmed_overlay';
 export { ProfileService } from './account/profile';
 export type { ProfileOnlineDeps } from './account/profile';
 export {
@@ -544,16 +560,28 @@ export type {
 export { notifyKey } from './account/anti_recall';
 export {
   GroupEventsService,
+  COMIC_IMAGE_SIZES,
+  COMIC_IMAGE_SIZE_LABELS,
   COMIC_STYLES,
   COMIC_STYLE_IDS,
+  DEFAULT_COMIC_IMAGE_SIZE,
   DEFAULT_GROUP_EVENTS_CONFIG,
+  DEFAULT_GROUP_EVENTS_TUNING,
   DEFAULT_GROUP_SETTINGS,
+  GROUP_EVENTS_ANALYSIS_MODES,
   GROUP_EVENTS_MAX_COMIC_EVENTS,
+  GROUP_EVENTS_TUNING,
+  GROUP_EVENTS_TUNING_KEYS,
   normalizeGroupEventsConfig,
 } from './account/group_events';
 export type {
+  ComicImageSize,
   ComicStyleId,
+  GroupEventsAnalysisMode,
+  GroupEventsTuning,
   GroupSettings,
+  GroupSettingsOverride,
+  GroupSettingsPatch,
   GroupEventsConfig,
   GroupEventsGlobalConfig,
   GroupEventsStatus,
@@ -1169,6 +1197,7 @@ export {
   toOutcome,
 } from './account/message_send';
 export type {
+  GetContactCardArkParams,
   MediaSource,
   PttWaveformSource,
   ResolvedSendTarget,

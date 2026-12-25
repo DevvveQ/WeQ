@@ -33,7 +33,7 @@ export async function renderCardPng(spec: CardSpec): Promise<Buffer> {
 export function dailyCardSpec(dateLabel: string): CardSpec {
   return {
     title: '欢迎使用 WeQ！',
-    subtitle: 'NTQQ 本地消息数据库解密 · 解析 · 导出工具',
+    subtitle: 'NTQQ 本地消息数据库解密、解析与导出工具',
     footer: dateLabel,
     tag: '欢迎使用',
   };

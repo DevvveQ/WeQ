@@ -300,9 +300,9 @@ export function DisplaySelfProfileField({
             >
               （{summary}）
             </button>
-          ) : setting?.status === 'known' ? (
+          ) : (
             <span className="weq-profile-display-summary">（{summary}）</span>
-          ) : null
+          )
         ) : (
           props.auxiliary
         )

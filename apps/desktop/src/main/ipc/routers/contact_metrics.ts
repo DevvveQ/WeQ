@@ -93,7 +93,7 @@ export function createContactMetricsRouter(
     cachedProfiles: procedure.input(binding).query(({ input }) => resolve(input).cachedProfiles()),
     localJoins: procedure.input(binding).query(({ input }) => resolve(input).localJoins()),
     groupFriendSources: procedure
-      .input(binding.extend({ groupCode: z.string().regex(/^[1-9]\d{0,9}$/) }))
+      .input(binding.extend({ groupCode: z.string().regex(/^[1-9]\d{0,14}$/) }))
       .query(({ input }) => resolve(input).groupFriendSources(input.groupCode)),
     rebuild: procedure
       .input(

@@ -1,5 +1,5 @@
 /**
- * 群成员重合 · 矩形重叠（热力矩阵）。
+ * 群成员重合 - 矩形重叠（热力矩阵）。
  *
  * 行列都是群，格子 = 两个群的共同成员数。色阶按当前「看大重叠 / 看小重叠」切换：
  *  - 大重叠：对数压缩后越深 = 重合越多，一眼找出「同一批人」的群；
@@ -96,12 +96,12 @@ export function OverlapMatrix({
   }
 
   const hint = hoverSummary
-    ? `${hoverSummary.nameA} ↔ ${hoverSummary.nameB} · ${hoverSummary.weight} 人${
+    ? `${hoverSummary.nameA} ↔ ${hoverSummary.nameB}：${hoverSummary.weight} 人${
         hoverSummary.percent > 0 ? `（覆盖较小群的 ${hoverSummary.percent}%）` : ''
       }`
     : direction === 'small'
-      ? `只看重合 ≤ ${threshold} 人的群对 · 越深越「几乎不重合」`
-      : '颜色越深 = 共同群友越多 · 点格子看成员';
+      ? `只看重合 ≤ ${threshold} 人的群对，越深越「几乎不重合」`
+      : '颜色越深 = 共同群友越多，点格子看成员';
 
   return (
     <div className="weq-ov-matrix">
@@ -109,7 +109,7 @@ export function OverlapMatrix({
         <span className="weq-ov-matrix-hint" title={hint}>
           {hoverSummary ? (
             <>
-              {hoverSummary.nameA} ↔ {hoverSummary.nameB} ·{' '}
+              {hoverSummary.nameA} ↔ {hoverSummary.nameB}：
               <span className="weq-number weq-number-inherit">{hoverSummary.weight}</span> 人
               {hoverSummary.percent > 0 ? (
                 <>
@@ -153,13 +153,15 @@ export function OverlapMatrix({
                   showAvatars ? ' has-avatar' : ''
                 }`}
                 style={{ left: geom.labelW + col * geom.cell, width: geom.cell }}
-                title={group.name}
+                title={group.remark?.trim() || group.name}
                 onClick={() => setHover(null)}
               >
                 {showAvatars ? (
                   <AvatarPicture className="weq-ov-matrix-avatar" src={group.avatarUrl} group />
                 ) : (
-                  <span className="weq-ov-matrix-head-name">{group.name.slice(0, 4)}</span>
+                  <span className="weq-ov-matrix-head-name">
+                    {(group.remark?.trim() || group.name).slice(0, 4)}
+                  </span>
                 )}
               </button>
             ))}
@@ -176,12 +178,12 @@ export function OverlapMatrix({
                   showAvatars ? ' has-avatar' : ''
                 }`}
                 style={{ top: row * geom.cell, width: geom.labelW, height: geom.cell }}
-                title={group.name}
+                title={group.remark?.trim() || group.name}
               >
                 {showAvatars ? (
                   <AvatarPicture className="weq-ov-matrix-avatar" src={group.avatarUrl} group />
                 ) : null}
-                <span className="weq-ov-matrix-rowname">{group.name}</span>
+                <span className="weq-ov-matrix-rowname">{group.remark?.trim() || group.name}</span>
               </div>
             ))}
           </div>
@@ -251,16 +253,12 @@ export function OverlapMatrix({
       </div>
 
       <p className="weq-ov-matrix-foot">
-        <span className="weq-number weq-number-inherit">{groups.length}</span> 个群 ·{' '}
+        <span className="weq-number weq-number-inherit">{groups.length}</span> 个群，
         <span className="weq-number weq-number-inherit">
           {model.pairs.filter((pair) => pair.weight > 0).length}
         </span>{' '}
         对群有交集
-        {hoverSummary ? (
-          <NumericText>{` · 当前这对覆盖 ${hoverSummary.percent}%`}</NumericText>
-        ) : (
-          ''
-        )}
+        {hoverSummary ? <NumericText>{`，当前这对覆盖 ${hoverSummary.percent}%`}</NumericText> : ''}
       </p>
     </div>
   );

@@ -479,22 +479,28 @@ describe('设置归位后的实际页面', () => {
       act(() => tabs.find((tab) => tab.textContent === '消息显示')!.click());
       const display = f.body();
       expect(
+        [...display.querySelectorAll('.weq-set-card-title')].map((node) => node.textContent),
+      ).toEqual(['消息信息', '发送者与装扮', '排版与折叠', '灰条与动态', '正文与预览']);
+      expect(
         [...display.querySelectorAll('.weq-set-row-label')].map((node) => node.textContent),
       ).toEqual([
-        '显示 QQ 秀头像',
-        '群消息发送者',
         '日期',
         '时间',
         '消息序号（seq）',
         '漫游标记',
         '设备来源',
+        '显示 QQ 秀头像',
+        '群消息发送者',
         '个性装扮',
-        '播放小表情动画',
         '合并连续发言',
-        '自动折叠连续灰条',
+        '头像随滚动贴边跟随',
+        '多图排版',
+        '自动折叠超长消息',
         '显示无正文消息',
         '显示他人表情回应动态',
         '显示私聊输入状态动态',
+        '自动折叠连续灰条',
+        '播放小表情动画',
         '语音消息自动转文字',
         '文本消息自动渲染为 Markdown',
         '链接预览卡片',
@@ -972,6 +978,7 @@ describe('设置归位后的实际页面', () => {
         f.body().querySelector('[data-search-highlight]')?.getAttribute('data-setting-id'),
       ).toBe('home-settings');
       for (const [item, id] of [
+        ['显示主页', 'home-show'],
         ['优先展示 QQ 秀', 'home-prefer-qqshow'],
         ['个性标签', 'home-tags'],
         ['问候语', 'home-greeting'],

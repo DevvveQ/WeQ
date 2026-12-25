@@ -126,6 +126,29 @@ export const WORKSPACE_FEATURES = {
     navigation: 'search',
     docs: ['guide/self-profile.md'],
   }),
+  savedAnalysisReports: defineFeature(
+    'analysis.saved-reports',
+    'analysis',
+    '分析报告',
+    ['历史报告', '已保存报告', '查看分析结果'],
+    {
+      parentId: NAVIGATION_FEATURES.analysis.id,
+      context: ['account'],
+      navigation: 'search',
+      docs: ['guide/saved-reports-and-content-export.md#feature-analysis.saved-reports'],
+    },
+  ),
+  exportViewer: defineFeature(
+    'export.viewer',
+    'export',
+    '导出查看器',
+    ['打开导出', 'JSON', 'JSONL'],
+    {
+      parentId: NAVIGATION_FEATURES.export.id,
+      navigation: 'search',
+      docs: ['guide/export.md'],
+    },
+  ),
 };
 
 /** 代表上下文及纯工具能力，未绑定全局搜索入口。 */

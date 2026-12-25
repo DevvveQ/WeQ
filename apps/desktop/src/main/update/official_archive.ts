@@ -2,6 +2,11 @@ import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { lstat } from 'node:fs/promises';
 import { z } from 'zod/v3';
+import {
+  formatGithubReleaseHttpError,
+  formatGithubReleaseNetworkError,
+  formatGithubReleaseParseError,
+} from './github_api_error';
 
 const releaseSchema = z.object({
   tag_name: z.string(),
@@ -59,17 +64,34 @@ export async function fetchOfficialArchive(
     if (asset.prerelease && !includePrerelease) throw new Error('未开启检查测试版');
     return { sha256: asset.sha256, size: asset.size };
   }
-  const response = await networkFetch(
-    `https://api.github.com/repos/${REPOS.weq}/releases/tags/v${encodeURIComponent(version)}`,
-    {
-      signal: AbortSignal.timeout(20_000),
-      redirect: 'error',
-      headers: { Accept: 'application/vnd.github+json' },
-    },
-  );
+  let response: Response;
+  try {
+    response = await networkFetch(
+      `https://api.github.com/repos/${REPOS.weq}/releases/tags/v${encodeURIComponent(version)}`,
+      {
+        signal: AbortSignal.timeout(20_000),
+        redirect: 'error',
+        headers: { Accept: 'application/vnd.github+json' },
+      },
+    );
+  } catch (error) {
+    throw formatGithubReleaseNetworkError('核验官方 Release', error, { notInstalled: true });
+  }
   if (!response.ok)
-    throw new Error(`无法核验官方 Release（HTTP ${response.status}），未安装；请稍后重试。`);
-  return officialArchive(await response.json(), version, fileName, includePrerelease);
+    throw formatGithubReleaseHttpError('核验官方 Release', response.status, { notInstalled: true });
+  let data: unknown;
+  try {
+    data = await response.json();
+  } catch (error) {
+    throw formatGithubReleaseParseError('核验官方 Release', error, { notInstalled: true });
+  }
+  try {
+    return officialArchive(data, version, fileName, includePrerelease);
+  } catch (error) {
+    if (error instanceof z.ZodError)
+      throw formatGithubReleaseParseError('核验官方 Release', error, { notInstalled: true });
+    throw error;
+  }
 }
 export async function verifyOfficialArchive(path: string, expected: OfficialArchive) {
   const stat = await lstat(path);

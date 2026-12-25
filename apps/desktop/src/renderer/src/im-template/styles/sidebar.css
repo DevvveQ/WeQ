@@ -1,3 +1,5 @@
+@import '../../styles/loading-delay.css';
+
 .sidebar {
   grid-column: 2;
   grid-row: 1;
@@ -428,7 +430,7 @@
 
 .row-muted {
   flex: none;
-  color: var(--weq-fg-muted, #9a9a9a);
+  color: var(--weq-fg-time, #9a9a9a);
 }
 
 .conversation-row.active .row-muted {
@@ -541,7 +543,7 @@
   align-self: stretch;
   align-items: center;
   gap: 6px;
-  color: var(--weq-fg-secondary);
+  color: var(--weq-fg-time);
   font-size: 12px;
   font-weight: 400;
 }
@@ -559,7 +561,7 @@
 
 .row-hidden {
   flex: 0 0 auto;
-  color: var(--weq-fg-secondary);
+  color: var(--weq-fg-time);
 }
 
 .conversation-row.active .row-hidden {
@@ -655,11 +657,18 @@
 
 .avatar img {
   position: relative;
-  transition: opacity 0.25s ease;
 }
 
 .avatar.is-loading img {
   opacity: 0;
+}
+
+.avatar-shimmer-layer {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  animation: weq-loading-delay 120ms step-end both;
 }
 
 .avatar-shimmer {

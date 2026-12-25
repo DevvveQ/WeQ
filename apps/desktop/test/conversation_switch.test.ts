@@ -1859,7 +1859,11 @@ it.each([false, true])('切回会话保留未完成的跳转，按类别仅显�
   acceptPreferences({
     revision: 1,
     epoch,
-    values: { mergeChatJumpButtons: false, firstUnreadJumpMode: entryOnly ? 'entry' : 'keep' },
+    values: {
+      mergeChatJumpButtons: false,
+      firstUnreadJumpMode: entryOnly ? 'entry' : 'keep',
+      importantJumpMode: 'keep',
+    },
     records: {},
   });
   const important = { kind: 'atMe', rawKind: 1, msgSeq: '104', senderUid: 'u_peer' };

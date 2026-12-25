@@ -80,7 +80,7 @@ it('漫游检查与拉取贡献同一进行中任务，进度静默，检查失�
   });
   expect(tracker.update('a', failed.items, true)[0]).toMatchObject({
     event: 'taskFailure',
-    task: { id: 'roaming:roam', notificationName: '拉取漫游消息 · 合成群' },
+    task: { id: 'roaming:roam', notificationName: '拉取漫游消息：合成群' },
   });
   const resumed = summarizeWorkspaceTasks({
     roaming: [{ id: 'roam', status: 'running', targets: [{ name: '合成群' }] }],

@@ -393,6 +393,7 @@ html[data-theme='dark'] .weq-gift-dialog {
   grid-template-columns: repeat(auto-fill, minmax(206px, 1fr));
   gap: 16px;
   margin-top: 10px;
+  animation: weq-loading-delay 120ms step-end both;
 }
 
 .weq-gift-skel-card {

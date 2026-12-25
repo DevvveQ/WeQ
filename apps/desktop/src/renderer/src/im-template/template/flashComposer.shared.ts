@@ -89,13 +89,13 @@ export function buildFlashCardMarkdown(params: {
   )})`;
 }
 
-/** 闪传卡片的人类可读描述行（`1.23 MB · 3 项 · 14 天后过期`）。 */
+/** 闪传卡片的人类可读描述行（`1.23 MB，3 项，14 天后过期`）。 */
 export function flashDescOf(
   files: { size: number }[],
   count = files.length,
   validityDays = FLASH_TRANSFER_DEFAULT_VALIDITY_DAYS,
 ): string {
-  return `${formatBytes(files.reduce((sum, file) => sum + (file.size || 0), 0))} · ${count} 项 · ${validityDays} 天后过期`;
+  return `${formatBytes(files.reduce((sum, file) => sum + (file.size || 0), 0))}，${count} 项，${validityDays} 天后过期`;
 }
 
 /**

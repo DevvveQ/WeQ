@@ -205,7 +205,7 @@ export function ApiProviderModal({
     }
     if (!model || modelsError) return;
     const capability = model.capabilities.includes('chat') ? undefined : model.capabilities[0];
-    const label = `${form.name.trim() || 'API'} · ${form.id.slice(-8)} · ${model.id}`;
+    const label = `${form.name.trim() || 'API'}（${form.id.slice(-8)}）/ ${model.id}`;
     void runConnectionTest(testKey, label, async () => {
       const res = await client.bootstrap.testAgentLabProvider.mutate({
         baseUrl: form.baseUrl.trim(),

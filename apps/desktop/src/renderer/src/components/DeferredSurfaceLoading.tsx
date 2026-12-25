@@ -11,8 +11,12 @@ export function DeferredSurfaceLoading({
   presentation = 'modal',
   anchor,
   anchorPlacement,
+  fitAnchorHeight,
+  resizeEdges,
   className,
   width,
+  height,
+  minHeight,
   centered,
   embedded,
   open = true,
@@ -24,8 +28,12 @@ export function DeferredSurfaceLoading({
   | 'presentation'
   | 'anchor'
   | 'anchorPlacement'
+  | 'fitAnchorHeight'
+  | 'resizeEdges'
   | 'className'
   | 'width'
+  | 'height'
+  | 'minHeight'
   | 'open'
   | 'centered'
 > & {
@@ -40,7 +48,7 @@ export function DeferredSurfaceLoading({
   if (embedded) return <PanelLoading />;
 
   const body = (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex h-full min-h-0 flex-1 flex-col">
       <PageShell title={title} titleId={titleId} onClose={onClose}>
         <PanelLoading />
       </PageShell>
@@ -65,9 +73,14 @@ export function DeferredSurfaceLoading({
       presentation={presentation}
       anchor={anchor}
       anchorPlacement={anchorPlacement}
+      fitAnchorHeight={fitAnchorHeight}
+      resizeEdges={resizeEdges}
       className={className}
       width={width}
+      height={height}
+      minHeight={minHeight}
       centered={centered}
+      enterMotion={false}
       exitFade={false}
       onClose={onClose}
     >

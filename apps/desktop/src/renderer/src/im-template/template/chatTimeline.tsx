@@ -1,22 +1,32 @@
 import {
   Component,
   useCallback,
+  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
+  type CSSProperties,
   type Key,
   type ReactNode,
   type RefObject,
 } from 'react';
 import { normalizeChatMessagePrewarmMiB } from '@weq/service/chat-message-prewarm';
 import { useVirtualTimeline } from '../../hooks/useVirtualTimeline';
+import { usePreferenceValue } from '../../lib/clientPreferences';
 import { estimateTimelineRowHeight } from '../../lib/timelinePreload';
 import { estimateTimelinePrewarmBytes } from '../../lib/timelinePrewarm';
 import { IS_ELECTRON } from '../../lib/target.shared';
 import { deletionIdentity } from '../../lib/messageDeletion';
 import type { Message } from './types';
 import type { TimelineDisplayRow } from './grayTipFold';
-import { messageTimelineSpacing, type MessageGroupPosition } from './chatTimelineModel';
+import {
+  messageTimelineSpacing,
+  stickyAvatarSpans,
+  stickyAvatarTrackBounds,
+  visibleMessageGroupSpans,
+  type MessageGroupPosition,
+  type MessageGroupSpan,
+} from './chatTimelineModel';
 import {
   messageElement,
   timelineViewport,
@@ -65,6 +75,10 @@ type ChatTimelineProps = {
   unreadBoundaryClosing?: boolean;
   prewarmBudgetMiB?: number;
   ownSenderId: string;
+  selectionMode?: boolean;
+  renderStickyAvatar?: (
+    message: Message,
+  ) => { mine: boolean; deleted?: boolean; node: ReactNode } | null;
   observeMessageVisibility: () => TimelineVisibility | undefined;
   children: (
     timeline: Pick<
@@ -75,6 +89,7 @@ type ChatTimelineProps = {
     rowSpacing: (index: number) => number,
     preview: ReactNode,
     rowCache: TimelineRowCache,
+    stickyAvatar: ReactNode,
   ) => ReactNode;
 };
 
@@ -597,6 +612,18 @@ export function ChatTimeline(props: ChatTimelineProps) {
 // 预览覆盖范围限制在当前视口前后各 6 屏：足够兜底快速滚动时未挂载的行，
 // 又不让模糊文本层在滚动期间铺满整段历史。
 const PREVIEW_VIEWPORTS = 6;
+const EMPTY_GROUP_SPANS: readonly MessageGroupSpan[] = [];
+
+function resolveFirstLineOffset(rowEl: HTMLElement): number {
+  if (rowEl.childElementCount <= 1) return 0;
+  const lastChild = rowEl.lastElementChild;
+  if (lastChild instanceof HTMLElement && lastChild.classList.contains('message-line')) {
+    return lastChild.offsetTop;
+  }
+  const firstLineEl = rowEl.querySelector<HTMLElement>(':scope > .message-line');
+  return firstLineEl ? firstLineEl.offsetTop : 0;
+}
+
 const PREVIEW_ROWS_PER_SIDE = 256;
 
 function renderScrollPreview(
@@ -696,9 +723,12 @@ function ChatTimelineContent({
   prewarmBudgetMiB,
   deleted,
   ownSenderId,
+  selectionMode,
+  renderStickyAvatar,
   observeMessageVisibility,
   children,
 }: ChatTimelineProps) {
+  const multiImageLayout = usePreferenceValue('multiImageLayout', 'sequence');
   const ids = useMemo(
     () => (displayRows ? displayRows.map((row) => row.id) : messages.map(({ id }) => id)),
     [displayRows, messages],
@@ -739,11 +769,15 @@ function ChatTimelineContent({
                   ? row.message.emptyKind === 'syncPlaceholder'
                     ? 26
                     : 30
-                  : estimateTimelineRowHeight(row.message)) + rowSpacing(index)
+                  : estimateTimelineRowHeight(row.message, { multiImageLayout })) +
+                rowSpacing(index)
               : (row.kind === 'fold-collapsed' ? 36 : 28) + rowSpacing(index),
           )
-        : messages.map((message, index) => estimateTimelineRowHeight(message) + rowSpacing(index)),
-    [displayRows, messages, rowSpacing],
+        : messages.map(
+            (message, index) =>
+              estimateTimelineRowHeight(message, { multiImageLayout }) + rowSpacing(index),
+          ),
+    [displayRows, messages, multiImageLayout, rowSpacing],
   );
   const estimateSize = useCallback(
     (index: number) => estimatedHeights[index] ?? 96,
@@ -766,6 +800,11 @@ function ChatTimelineContent({
       return bytes;
     };
   }, [displayRows, messages, pixelRatio]);
+  const syncStickyTracksRef = useRef<(allowDomMeasure?: boolean) => void>(() => {});
+  const handleMeasurementsChange = useCallback(() => {
+    // 刚由 applyDirectStyles 写完行高与位置：只用缓存偏移同步轨道，不在此处读 offsetTop 触发回流。
+    syncStickyTracksRef.current(false);
+  }, []);
   const timeline = useVirtualTimeline({
     ids,
     keys,
@@ -777,6 +816,7 @@ function ChatTimelineContent({
     warmBytesAt,
     warmBudgetBytes: normalizeChatMessagePrewarmMiB(prewarmBudgetMiB) * 1024 * 1024,
     onMissingScrollTarget,
+    onMeasurementsChange: handleMeasurementsChange,
   });
   void totalCount;
   // 纯滚动只改变列表范围。完整行的布局和内容沿用父组件这次生成的节点。
@@ -817,6 +857,186 @@ function ChatTimelineContent({
       cancelled = true;
     };
   }, [observeMessageVisibility, renderedItems]);
+  const stickyAvatarEnabled = Boolean(renderStickyAvatar);
+  const groupSpans = useMemo(
+    () =>
+      stickyAvatarEnabled
+        ? stickyAvatarSpans({
+            messages,
+            groupPositions,
+            rowMessageIndex: displayRows
+              ? (rowIndex) => {
+                  const row = displayRows[rowIndex];
+                  return row?.kind === 'message' ? row.messageIndex : undefined;
+                }
+              : undefined,
+            rowCount: displayRows ? displayRows.length : messages.length,
+          })
+        : EMPTY_GROUP_SPANS,
+    [displayRows, groupPositions, messages, stickyAvatarEnabled],
+  );
+  const visibleSpans = useMemo(() => {
+    if (!active || !groupSpans.length || !timeline.items.length) return EMPTY_GROUP_SPANS;
+    if (!timeline.enabled) return groupSpans;
+    return visibleMessageGroupSpans(
+      groupSpans,
+      timeline.items.map(({ index }) => index),
+    );
+  }, [active, groupSpans, timeline.enabled, timeline.items]);
+  const stickyTrackRefs = useRef(new Map<Key, HTMLDivElement>());
+  const firstLineOffsetsRef = useRef(new Map<Key, number>());
+  const stickyScopeRef = useRef(scope);
+  if (stickyScopeRef.current !== scope) {
+    stickyScopeRef.current = scope;
+    firstLineOffsetsRef.current.clear();
+  }
+  const syncStickyTracks = useCallback(
+    (allowDomMeasure = true) => {
+      const contentEl = contentRef.current;
+      if (!active || !visibleSpans.length || !contentEl) return;
+      const trackMap = stickyTrackRefs.current;
+      const offsets = firstLineOffsetsRef.current;
+      const updates: Array<{ trackEl: HTMLDivElement; top: number; height: number } | null> = [];
+      if (timeline.enabled) {
+        const virtualizer = timeline.virtualizer;
+        const cache = virtualizer.measurementsCache;
+        const scrollMargin = virtualizer.options.scrollMargin;
+        const firstItem = virtualizer.getVirtualItems()[0];
+        const firstOrigin = firstItem ? cache[firstItem.index] : undefined;
+        const holdOffset = firstItem && firstOrigin ? firstOrigin.start - firstItem.start : 0;
+        const elementsCache = virtualizer.elementsCache;
+        for (const span of visibleSpans) {
+          const firstKey = keys[span.firstRowIndex];
+          if (firstKey === undefined) continue;
+          const trackEl = trackMap.get(firstKey);
+          if (!trackEl) continue;
+          const firstM = cache[span.firstRowIndex];
+          const lastM = cache[span.lastRowIndex];
+          if (!firstM || !lastM) {
+            updates.push(null);
+            continue;
+          }
+          const firstRowEl = elementsCache.get(firstKey);
+          let firstLineOffset = offsets.get(firstKey) ?? 0;
+          if (firstRowEl?.isConnected) {
+            if (firstRowEl.childElementCount <= 1) {
+              firstLineOffset = 0;
+              offsets.set(firstKey, 0);
+            } else if (allowDomMeasure || !offsets.has(firstKey)) {
+              firstLineOffset = resolveFirstLineOffset(firstRowEl);
+              offsets.set(firstKey, firstLineOffset);
+            }
+          }
+          const { top, height } = stickyAvatarTrackBounds({
+            firstRowStart: firstM.start,
+            lastRowEnd: lastM.end,
+            scrollMargin,
+            holdOffset,
+            firstLineOffset,
+            lastRowSpacing: rowSpacing(span.lastRowIndex),
+          });
+          updates.push({ trackEl, top, height });
+        }
+        if (offsets.size > 256) {
+          const activeKeys = new Set<Key>();
+          for (const span of visibleSpans) {
+            const firstKey = keys[span.firstRowIndex];
+            if (firstKey !== undefined) activeKeys.add(firstKey);
+          }
+          for (const key of offsets.keys()) {
+            if (!activeKeys.has(key)) offsets.delete(key);
+          }
+        }
+      } else {
+        const rowEls = new Map<number, HTMLElement>();
+        for (const child of contentEl.children) {
+          if (
+            child instanceof HTMLElement &&
+            child.classList.contains('weq-virtual-timeline-row')
+          ) {
+            const idx = Number(child.dataset.index);
+            if (Number.isInteger(idx)) rowEls.set(idx, child);
+          }
+        }
+        for (const span of visibleSpans) {
+          const firstKey = keys[span.firstRowIndex];
+          if (firstKey === undefined) continue;
+          const trackEl = trackMap.get(firstKey);
+          if (!trackEl) continue;
+          const firstRowEl = rowEls.get(span.firstRowIndex);
+          const lastRowEl = rowEls.get(span.lastRowIndex);
+          if (!firstRowEl || !lastRowEl) {
+            updates.push(null);
+            continue;
+          }
+          const top = firstRowEl.offsetTop + resolveFirstLineOffset(firstRowEl);
+          const bottom =
+            lastRowEl.offsetTop + lastRowEl.offsetHeight - rowSpacing(span.lastRowIndex);
+          updates.push({ trackEl, top, height: Math.max(0, bottom - top) });
+        }
+      }
+      for (const update of updates) {
+        if (!update) continue;
+        const { trackEl, top, height } = update;
+        const nextTop = `${top}px`;
+        const nextHeight = `${height}px`;
+        if (trackEl.style.top !== nextTop) trackEl.style.top = nextTop;
+        if (trackEl.style.height !== nextHeight) trackEl.style.height = nextHeight;
+      }
+    },
+    [active, contentRef, keys, rowSpacing, timeline.enabled, timeline.virtualizer, visibleSpans],
+  );
+  syncStickyTracksRef.current = syncStickyTracks;
+  useLayoutEffect(() => {
+    syncStickyTracks(true);
+  }, [syncStickyTracks, renderedItems, scope, selectionMode, timeline.margin]);
+  useEffect(() => {
+    const contentEl = contentRef.current;
+    // 虚拟模式已由 virtualizer 行级 ResizeObserver + onMeasurementsChange 同步轨道，
+    // 非虚拟短列表（<= 40 行）仅监听容器尺寸变化；两种模式在纯滚动期均零 JS。
+    if (timeline.enabled || !active || !visibleSpans.length || !contentEl) return;
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => {
+      syncStickyTracksRef.current();
+    });
+    ro.observe(contentEl);
+    return () => ro.disconnect();
+  }, [active, contentRef, timeline.enabled, visibleSpans.length]);
+
+  const stickyLayerStyle = useMemo(
+    () => ({ '--weq-sticky-scroll-padding-top': `${timeline.margin}px` }) as CSSProperties,
+    [timeline.margin],
+  );
+  const stickyAvatar =
+    active && renderStickyAvatar && visibleSpans.length > 0 ? (
+      <div className="weq-sticky-avatar-layer" style={stickyLayerStyle}>
+        {visibleSpans.map((span) => {
+          const message = messages[span.firstMessageIndex];
+          const firstKey = keys[span.firstRowIndex];
+          if (!message || firstKey === undefined) return null;
+          const content = renderStickyAvatar(message);
+          if (!content) return null;
+          return (
+            <div
+              key={firstKey}
+              className="weq-sticky-avatar-track"
+              data-sticky-span={`${span.firstRowIndex}-${span.lastRowIndex}`}
+              ref={(node) => {
+                if (node) stickyTrackRefs.current.set(firstKey, node);
+                else stickyTrackRefs.current.delete(firstKey);
+              }}
+            >
+              <div
+                className={`weq-sticky-avatar-item${content.mine ? ' is-mine' : ''}${content.deleted ? ' is-deleted' : ''}${selectionMode ? ' is-selection-mode' : ''}`}
+              >
+                {content.node}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    ) : null;
+
   // 完整行尚未挂载的位置用简化正文兜底。预览层只在滚动期间挂载：静止时可见行都已挂载，
   // 常驻数百行模糊文本只会白占光栅层；virtualizer.isScrolling 变化会触发重渲染
   // （见 virtual-core maybeNotify 的依赖），滚动一开始预览就就位，Chromium 依旧能提前
@@ -825,5 +1045,5 @@ function ChatTimelineContent({
     IS_ELECTRON && active && timeline.enabled && timeline.virtualizer.isScrolling
       ? renderScrollPreview(timeline, messages, displayRows, deleted, ownSenderId)
       : null;
-  return children(timeline, captureContent, rowSpacing, preview, rowCache);
+  return children(timeline, captureContent, rowSpacing, preview, rowCache, stickyAvatar);
 }

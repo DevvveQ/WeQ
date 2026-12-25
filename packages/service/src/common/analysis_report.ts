@@ -7,9 +7,9 @@ export function analysisPeriod(request: {
   const { startTime, endTime, messageIds } = request.scope;
   const dates =
     startTime !== undefined || endTime !== undefined
-      ? `${startTime === undefined ? '最早' : formatDate(unixDate(startTime))} 至 ${endTime === undefined ? '最新' : formatDate(unixDate(endTime))} · 北京时间`
+      ? `${startTime === undefined ? '最早' : formatDate(unixDate(startTime))} 至 ${endTime === undefined ? '最新' : formatDate(unixDate(endTime))}（北京时间）`
       : '';
   if (messageIds !== undefined)
-    return `已选 ${messageIds.length} 条消息${dates ? ` · ${dates}` : ''}`;
+    return `已选 ${messageIds.length} 条消息${dates ? `，${dates}` : ''}`;
   return dates || '全部本地历史';
 }

@@ -1,6 +1,6 @@
 export const DEFAULT_ANALYSIS_CONTEXT_MESSAGES = 4;
-// 推荐窗口不含当前消息；默认保留 30 条上文，共 31 条消息。
-export const DEFAULT_SUGGESTION_CONTEXT_MESSAGES = 30;
+// 推荐窗口不含当前消息；默认保留 20 条上文，共 21 条消息。
+export const DEFAULT_SUGGESTION_CONTEXT_MESSAGES = 20;
 export const MAX_INTENT_CONTEXT_MESSAGES = 100;
 export const DEFAULT_SUGGESTION_HISTORY_LIMIT = 500;
 export const MAX_SUGGESTION_HISTORY_LIMIT = 10000;
@@ -336,6 +336,18 @@ export function validateSuggestionFallbackTexts(value: unknown): string[] {
   });
   if (new Set(texts).size !== texts.length) throw new Error('回退内容不能重复');
   return texts;
+}
+
+export type IntentFeatureKey = 'intent' | 'suggestions' | 'profile';
+
+/** 三态单会话开关求值：覆盖值优先，未设置时跟随全局开关。 */
+export function resolveIntentFeatureEnabled(
+  globalEnabled: boolean | undefined,
+  overrides: Readonly<Record<string, boolean>> | undefined,
+  key: string,
+): boolean {
+  const override = overrides?.[key];
+  return override === undefined ? Boolean(globalEnabled) : override;
 }
 
 export function sampleSuggestionFallback(texts: readonly string[], count: number): string[] {

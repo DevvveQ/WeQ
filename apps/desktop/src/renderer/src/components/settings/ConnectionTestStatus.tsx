@@ -13,7 +13,7 @@ export function ConnectionTestStatus({ testKey }: { testKey: string }) {
   return (
     <div className="weq-autosave-status" role={result.failed ? 'alert' : 'status'}>
       {result.failed ? '测试失败' : '测试通过'}
-      {result.detail ? <> · {result.detail}</> : null}
+      {result.detail ? <>：{result.detail}</> : null}
       {result.action ? (
         <button type="button" className="weq-set-btn weq-set-btn-sm" onClick={result.action.run}>
           {result.action.label}

@@ -10,7 +10,14 @@ import { NumericText } from '../components/NumericText';
  *
  * 样式仍走 `styles/qzone.css` 的 `weq-qzn-*` 类名。
  */
-import { useContext, useEffect, useRef, useState, type ReactElement } from 'react';
+import {
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactElement,
+} from 'react';
 import { CircleDot, Loader2, Pause, Play, VideoOff, Images, RefreshCw } from 'lucide-react';
 import { MediaPreview, type PreviewMedia } from '../components/MediaPreview';
 import { albumMediaUrl, interactiveMediaUrl } from '../lib/resourceUrl';
@@ -203,7 +210,7 @@ export function QzoneVideo({
       : `查看空间${label} ${index + 1}`
     : action.label;
   return (
-    <div className="weq-qzn-video">
+    <div className="weq-qzn-video" data-no-cover={!hasCover || undefined}>
       <button
         type="button"
         className="weq-qzn-video-open weq-media-frame"
@@ -289,14 +296,39 @@ function liveMediaLabel(live: boolean, typePending: boolean) {
   return live ? '实况照片' : typePending ? '媒体' : '视频';
 }
 
-function Picture({ url, index, onOpen }: { url: string; index: number; onOpen: () => void }) {
+function Picture({
+  url,
+  index,
+  onOpen,
+  singleSize,
+}: {
+  url: string;
+  index: number;
+  onOpen: () => void;
+  singleSize?: { width: number; height: number };
+}) {
   const [loadedUrl, setLoadedUrl] = useState<string>();
   const displayUrl = loadedUrl ?? url;
   const media = useAlbumMediaLoadAction(albumMediaUrl(displayUrl), `空间图片 ${index + 1}`);
+  const knownSize =
+    singleSize && singleSize.width > 0 && singleSize.height > 0 ? singleSize : undefined;
+  const fitWidth = knownSize
+    ? knownSize.height > 420
+      ? Math.max(1, Math.round((knownSize.width * 420) / knownSize.height))
+      : knownSize.width
+    : undefined;
+  const frameStyle: CSSProperties | undefined = knownSize
+    ? {
+        width: `min(100%, ${fitWidth}px)`,
+        aspectRatio: `${knownSize.width} / ${knownSize.height}`,
+      }
+    : undefined;
   return (
     <button
       type="button"
       className="weq-qzn-picture weq-media-frame"
+      data-known-size={knownSize ? '' : undefined}
+      style={frameStyle}
       aria-label={media.label}
       title={media.label}
       aria-busy={media.loading || undefined}
@@ -305,6 +337,8 @@ function Picture({ url, index, onOpen }: { url: string; index: number; onOpen: (
       <ShimmerImage
         src={media.src}
         alt={`空间图片 ${index + 1}`}
+        width={knownSize?.width}
+        height={knownSize?.height}
         loading={media.loading ? 'eager' : 'lazy'}
         mediaLoading
         reuseRemoteCache
@@ -330,12 +364,14 @@ function Picture({ url, index, onOpen }: { url: string; index: number; onOpen: (
 /** 图片 / 视频网格 + 点击预览；两类来源同一套九宫格与键盘交互。 */
 export function QzoneMediaGrid({
   images,
+  imageSizes,
   videos = [],
   target,
   album,
   allowPostAlbum = true,
 }: {
   images: string[];
+  imageSizes?: Readonly<Record<string, { width: number; height: number }>>;
   videos?: QzoneMediaVideo[];
   target?: { selfUin: string; hostUin: string; tid: string; time: number };
   album?: QzoneHomeAlbumMedia;
@@ -480,6 +516,7 @@ export function QzoneMediaGrid({
               key={items[index]!.key}
               url={entry.url}
               index={index}
+              singleSize={count === 1 ? imageSizes?.[entry.url] : undefined}
               onOpen={() => setPreview(index)}
             />
           ) : (

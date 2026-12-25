@@ -935,7 +935,7 @@ async function resolvePhoneBackupConversationTitle(
   try {
     if (identity.kind === 'group' && /^\d+$/.test(chatUin)) {
       const detail = await ctx.services.groupInfo.getGroupDetail(BigInt(chatUin));
-      const name = detail?.groupName?.trim();
+      const name = detail?.remark?.trim() || detail?.groupName?.trim();
       if (name) return name;
     } else if (identity.kind === 'direct') {
       let profile = identity.peerUid

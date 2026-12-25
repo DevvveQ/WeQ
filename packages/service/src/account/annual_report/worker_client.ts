@@ -1,6 +1,16 @@
 import { Worker } from 'node:worker_threads';
-import type { GroupInteractionTally, RawInteractionRow, RawSentSpeechRow } from '@weq/db';
+import type {
+  ClientClusterTally,
+  GroupInteractionTally,
+  RawC2cClientClusterRow,
+  RawGroupClientClusterRow,
+  RawInteractionRow,
+  RawSentSpeechRow,
+} from '@weq/db';
 import { getJiebaDictDirs } from '../text_segment';
+import type { MateOverlapInput } from './pages/mate/aggregate';
+import type { MatePageData } from './pages/mate/types';
+import type { SparkTallyInput, SparkTallySummary } from './pages/spark/aggregate';
 import type { VoiceAggregateSummary } from './pages/voice/aggregate';
 
 const IDLE_TERMINATE_MS = 30_000;
@@ -111,6 +121,39 @@ export class AnnualReportWorkerClient {
     }
   }
 
+  async runGroupTopics(
+    batches: AsyncIterable<RawSentSpeechRow[]>,
+    limit: number,
+    signal?: AbortSignal,
+  ): Promise<Array<{ word: string; count: number }>> {
+    const jobId = this.nextJobId++;
+    signal?.throwIfAborted();
+    await this.call({ kind: 'topics:start', jobId, limit, jiebaDirs: getJiebaDictDirs() });
+    const inFlight: Promise<unknown>[] = [];
+    try {
+      for await (const rows of batches) {
+        signal?.throwIfAborted();
+        const task = this.call({ kind: 'topics:batch', jobId, rows });
+        inFlight.push(task);
+        if (inFlight.length >= MAX_IN_FLIGHT_BATCHES) {
+          await inFlight.shift();
+        }
+      }
+      await Promise.all(inFlight);
+      signal?.throwIfAborted();
+      return await this.call<Array<{ word: string; count: number }>>({
+        kind: 'topics:finish',
+        jobId,
+      });
+    } catch (error) {
+      await Promise.allSettled(inFlight);
+      if (!this.disposed && this.worker) {
+        void this.call({ kind: 'abort', jobId }).catch(() => undefined);
+      }
+      throw error;
+    }
+  }
+
   async runInteractions(
     groups: AsyncIterable<{ groupCode: string; rows: RawInteractionRow[] }>,
     opts: { senderUid?: string; selfUin?: bigint },
@@ -144,6 +187,51 @@ export class AnnualReportWorkerClient {
       }
       throw error;
     }
+  }
+
+  async runMateOverlap(input: MateOverlapInput, signal?: AbortSignal): Promise<MatePageData> {
+    signal?.throwIfAborted();
+    const result = await this.call<MatePageData>({ kind: 'mate:compute', input });
+    signal?.throwIfAborted();
+    return result;
+  }
+
+  async runSparkTallies(input: SparkTallyInput, signal?: AbortSignal): Promise<SparkTallySummary> {
+    signal?.throwIfAborted();
+    const result = await this.call<SparkTallySummary>({ kind: 'spark:tallies', input });
+    signal?.throwIfAborted();
+    return result;
+  }
+
+  async runTopWords(
+    bodies: readonly Uint8Array[],
+    limit: number,
+    signal?: AbortSignal,
+  ): Promise<string[]> {
+    signal?.throwIfAborted();
+    const result = await this.call<string[]>({
+      kind: 'spark:topWords',
+      bodies,
+      limit,
+      jiebaDirs: getJiebaDictDirs(),
+    });
+    signal?.throwIfAborted();
+    return result;
+  }
+
+  async runDeviceClusters(
+    c2cRows: readonly RawC2cClientClusterRow[],
+    groupRows: readonly RawGroupClientClusterRow[],
+    signal?: AbortSignal,
+  ): Promise<{ c2c: ClientClusterTally; group: ClientClusterTally }> {
+    signal?.throwIfAborted();
+    const result = await this.call<{ c2c: ClientClusterTally; group: ClientClusterTally }>({
+      kind: 'devices:clusters',
+      c2cRows,
+      groupRows,
+    });
+    signal?.throwIfAborted();
+    return result;
   }
 
   dispose(): void {

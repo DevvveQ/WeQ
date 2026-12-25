@@ -256,8 +256,8 @@ function CustomEmojiLightbox({
     <BlobDialog
       dialogClass="weq-marketemoji-dialog"
       bodyClass="weq-marketemoji-panels"
-      title={`自定义表情 · ${entry.hash.slice(0, 12)}`}
-      meta={`${entry.bucket ? `${entry.bucket} · ` : ''}${panels.length} 个文件`}
+      title={`自定义表情：${entry.hash.slice(0, 12)}`}
+      meta={entry.bucket ? `${entry.bucket}（${panels.length} 个文件）` : `${panels.length} 个文件`}
       onClose={onClose}
     >
       {panels.length === 0 ? (

@@ -186,7 +186,7 @@ export function LogFileSettings() {
         remoteUnsupported
         desc={
           storage.data
-            ? `${historySize(storage.data.bytes)} · ${storage.data.files} 份日志`
+            ? `${historySize(storage.data.bytes)}（${storage.data.files} 份日志）`
             : storage.error
               ? '读取占用失败'
               : '正在读取…'

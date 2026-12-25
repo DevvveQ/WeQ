@@ -411,7 +411,7 @@ export function ChatRecordsModal({
       if (!id) continue;
       const label = [
         ...new Set([member.remark, member.card, member.nick, member.displayName].filter(Boolean)),
-      ].join(' · ');
+      ].join(' / ');
       options.set(id, { id, label: label || id, avatar: member.avatarUrl ?? c2cAvatarSrc(uin) });
     }
     return [...options.values()];

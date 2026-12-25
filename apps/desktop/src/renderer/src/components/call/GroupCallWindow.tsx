@@ -373,7 +373,7 @@ export function GroupCallWindow({
         .map((uin) => `${nameRef.current(uin)} 已退出`),
     ];
     priorMembers.current = present;
-    if (changes.length) setNotice(changes.join(' · '));
+    if (changes.length) setNotice(changes.join('，'));
   }, [info.members, live]);
   useEffect(() => {
     if (!notice) return;
@@ -632,7 +632,7 @@ export function GroupCallWindow({
           <div className="weq-group-call-rail-inner" hidden={rail === 'chat'}>
             <div className="weq-group-call-rail-heading">
               <strong>
-                成员 · <NumericText>{info.members.length}</NumericText>
+                成员（<NumericText>{info.members.length}</NumericText>）
               </strong>
               <button
                 type="button"
@@ -733,7 +733,7 @@ export function GroupCallWindow({
             {pending.length ? (
               <div className="weq-group-call-waiting">
                 <strong>
-                  等待进入 · <NumericText>{pending.length}</NumericText>
+                  等待进入（<NumericText>{pending.length}</NumericText>）
                 </strong>
                 <ul>
                   {pending.map((person) => (

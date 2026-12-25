@@ -81,6 +81,7 @@ export function WindowSurface({
   onClose,
   role = 'dialog',
   dismissOnOutside = true,
+  enterMotion = true,
   exitFade = true,
   parentScope,
   parentScopeChain,
@@ -98,6 +99,7 @@ export function WindowSurface({
   onClose?: () => void;
   role?: 'dialog' | 'presentation';
   dismissOnOutside?: boolean;
+  enterMotion?: boolean;
   exitFade?: boolean;
   parentScope?: symbol;
   parentScopeChain?: readonly symbol[];
@@ -292,6 +294,7 @@ export function WindowSurface({
         aria-labelledby={role === 'dialog' ? labelledBy : undefined}
         aria-label={role === 'dialog' && !labelledBy ? title : undefined}
         data-resize-edges={mode === 'floating' && resizeEdges ? '' : undefined}
+        data-no-enter-motion={!enterMotion || undefined}
         className={`weq-window-surface is-${mode}${className ? ` ${className}` : ''}`}
         style={{ left: box.x, top: box.y, width: box.width, height: box.height }}
         onPointerDownCapture={start}

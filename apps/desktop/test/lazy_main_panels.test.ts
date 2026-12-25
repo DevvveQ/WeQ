@@ -9,11 +9,17 @@ import {
 } from '../src/renderer/src/components/groupDialogFrames.shared';
 import {
   CompositionWorkspace,
+  ConversationIdentityCard,
   GroupAnnouncementsDialog,
   GroupEssenceDialog,
   GroupEventsDialog,
   GroupLeftMembersDialog,
+  GroupMemberKickDialog,
+  GroupMemberRenameDialog,
+  GroupMemberTitleDialog,
+  GroupProfileDialog,
   GroupSignDialog,
+  GroupTodos,
   MailWorkspace,
   MemberProfileCard,
 } from '../src/renderer/src/components/lazyMainPanels';
@@ -24,6 +30,10 @@ const fixture = vi.hoisted(() => ({
   compositionReady: Promise.resolve(),
   profileLoaded: vi.fn(),
   profileReady: Promise.resolve(),
+  groupProfileReady: Promise.resolve(),
+  conversationIdentityReady: Promise.resolve(),
+  groupModerationReady: Promise.resolve(),
+  groupTodosReady: Promise.resolve(),
   groupEventsReady: Promise.resolve(),
   groupLeftMembersReady: Promise.resolve(),
   groupAnnouncementsReady: Promise.resolve(),
@@ -43,6 +53,26 @@ vi.mock('../src/renderer/src/components/MemberProfileCard', async () => {
   fixture.profileLoaded();
   await fixture.profileReady;
   return { MemberProfileCard: () => h('section', { 'aria-label': '合成名片' }) };
+});
+vi.mock('../src/renderer/src/components/groupProfile/GroupProfileSurface', async () => {
+  await fixture.groupProfileReady;
+  return { GroupProfileSurface: () => h('section', { 'aria-label': '正式群名片' }) };
+});
+vi.mock('../src/renderer/src/components/ConversationIdentityCard', async () => {
+  await fixture.conversationIdentityReady;
+  return { ConversationIdentityCard: () => h('section', { 'aria-label': '正式会话资料' }) };
+});
+vi.mock('../src/renderer/src/components/GroupMemberModerationDialogs', async () => {
+  await fixture.groupModerationReady;
+  return {
+    GroupMemberKickDialog: () => h('section', { 'aria-label': '正式踢出确认' }),
+    GroupMemberRenameDialog: () => h('section', { 'aria-label': '正式改群昵称' }),
+    GroupMemberTitleDialog: () => h('section', { 'aria-label': '正式编辑头衔' }),
+  };
+});
+vi.mock('../src/renderer/src/components/qq-actions/GroupActions', async () => {
+  await fixture.groupTodosReady;
+  return { GroupTodos: () => h('section', { 'aria-label': '正式群待办' }) };
 });
 vi.mock('../src/renderer/src/components/GroupEventsDialog', async () => {
   await fixture.groupEventsReady;
@@ -323,6 +353,152 @@ it('群公告、群精华、群打卡加载占位各自保留正式角色、层�
     releaseAnnouncements();
     releaseEssence();
     releaseSign();
+    act(() => root.unmount());
+    host.remove();
+  }
+});
+
+it('群名片、会话资料与群成员管理弹窗的加载占位复用正式名片/弹窗外框', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  let releaseGroup = () => {};
+  let releaseIdentity = () => {};
+  let releaseModeration = () => {};
+  let releaseTodos = () => {};
+  fixture.groupProfileReady = new Promise<void>((resolve) => {
+    releaseGroup = resolve;
+  });
+  fixture.conversationIdentityReady = new Promise<void>((resolve) => {
+    releaseIdentity = resolve;
+  });
+  fixture.groupModerationReady = new Promise<void>((resolve) => {
+    releaseModeration = resolve;
+  });
+  fixture.groupTodosReady = new Promise<void>((resolve) => {
+    releaseTodos = resolve;
+  });
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  try {
+    await act(async () =>
+      root.render(
+        h(GroupProfileDialog, {
+          conversation: {
+            id: '123456',
+            type: 'group',
+            group: { id: '123456', name: '合成群', avatarUrl: null },
+            members: [],
+            messages: [],
+          } as unknown as ComponentProps<typeof GroupProfileDialog>['conversation'],
+          onClose: vi.fn(),
+        }),
+      ),
+    );
+    const groupLoading = document.querySelector<HTMLElement>(
+      'section.weq-member-pop.weq-contact-card[aria-label="群资料"][aria-busy="true"]',
+    );
+    expect(groupLoading).not.toBeNull();
+    expect(groupLoading?.closest('.weq-group-profile-layer')).not.toBeNull();
+    await act(async () => releaseGroup());
+    expect(host.querySelector('[aria-label="正式群名片"]')).not.toBeNull();
+
+    await act(async () =>
+      root.render(
+        h(ConversationIdentityCard, {
+          conversation: {
+            id: 'dataline:mac',
+            type: 'direct',
+            otherUser: {
+              id: 'dataline:mac',
+              username: 'mac',
+              displayName: '我的 Mac',
+              identityLabel: '设备',
+              identityValue: 'mac',
+              avatarUrl: null,
+            },
+            messages: [],
+          } as unknown as ComponentProps<typeof ConversationIdentityCard>['conversation'],
+          anchor: { element: null, rect: new DOMRect(100, 100, 40, 40) },
+          onClose: vi.fn(),
+        }),
+      ),
+    );
+    const identityLoading = document.querySelector<HTMLElement>(
+      'section.weq-member-pop.weq-contact-card[aria-label="会话资料"][aria-busy="true"]',
+    );
+    expect(identityLoading).not.toBeNull();
+    expect(identityLoading?.closest('.weq-member-pop-scrim')).not.toBeNull();
+    await act(async () => releaseIdentity());
+    expect(host.querySelector('[aria-label="正式会话资料"]')).not.toBeNull();
+
+    await act(async () =>
+      root.render(
+        h(
+          'div',
+          null,
+          h(GroupMemberKickDialog, {
+            memberName: '合成成员',
+            onCancel: vi.fn(),
+            onConfirm: vi.fn(),
+          }),
+          h(GroupMemberRenameDialog, {
+            memberName: '合成成员',
+            onCancel: vi.fn(),
+            onConfirm: vi.fn(),
+          }),
+          h(GroupMemberTitleDialog, {
+            groupCode: '123456',
+            uid: 'u_1',
+            memberName: '合成成员',
+            onClose: vi.fn(),
+          }),
+        ),
+      ),
+    );
+    const kickLoading = document.querySelector<HTMLElement>(
+      'section.group-member-dialog[aria-label="踢出群聊"][aria-busy="true"]',
+    );
+    expect(kickLoading).not.toBeNull();
+    expect(kickLoading?.querySelector('footer.group-member-actions')).not.toBeNull();
+    expect(
+      document.querySelector(
+        'section.group-member-dialog[aria-label="修改群昵称"] footer.group-member-actions',
+      ),
+    ).not.toBeNull();
+    const titleLoading = document.querySelector<HTMLElement>(
+      'section.group-member-dialog[aria-label="编辑专属头衔"][aria-busy="true"]',
+    );
+    expect(titleLoading).not.toBeNull();
+    expect(titleLoading?.querySelector('footer.group-member-actions')).toBeNull();
+    await act(async () => releaseModeration());
+    expect(host.querySelector('[aria-label="正式踢出确认"]')).not.toBeNull();
+
+    await act(async () =>
+      root.render(
+        h(GroupTodos, {
+          groupCode: '123456',
+          groupName: '合成群',
+          showSummary: false,
+        }),
+      ),
+    );
+    expect(host.querySelector('.weq-group-todos')).toBeNull();
+    await act(async () =>
+      root.render(
+        h(GroupTodos, {
+          groupCode: '123456',
+          groupName: '合成群',
+          showSummary: true,
+        }),
+      ),
+    );
+    expect(host.querySelector('.weq-group-todos svg')).not.toBeNull();
+    await act(async () => releaseTodos());
+  } finally {
+    releaseGroup();
+    releaseIdentity();
+    releaseModeration();
+    releaseTodos();
     act(() => root.unmount());
     host.remove();
   }

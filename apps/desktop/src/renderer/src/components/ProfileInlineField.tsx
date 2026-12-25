@@ -149,25 +149,28 @@ export function ProfileInlineField({
         </span>
       </form>
     ) : editable && !locked ? (
-      <button
-        ref={trigger}
-        type="button"
-        className="weq-contact-value"
-        aria-label={`编辑${label}`}
-        title={`编辑${label}`}
-        disabled={locked}
-        onClick={(event) => {
-          const selection = event.currentTarget.ownerDocument.getSelection();
-          if (selection?.toString() && event.currentTarget.contains(selection.anchorNode)) return;
-          setDraft(initial);
-          setEditing(true);
-        }}
-      >
-        {options?.find((option) => option.value === initial)?.label ||
-          initial ||
-          placeholder ||
-          `设置${label}`}
-      </button>
+      (() => {
+        const displayValue = options?.find((option) => option.value === initial)?.label || initial;
+        return (
+          <button
+            ref={trigger}
+            type="button"
+            className={`weq-contact-value${displayValue ? '' : ' is-empty'}`}
+            aria-label={`编辑${label}`}
+            title={`编辑${label}`}
+            disabled={locked}
+            onClick={(event) => {
+              const selection = event.currentTarget.ownerDocument.getSelection();
+              if (selection?.toString() && event.currentTarget.contains(selection.anchorNode))
+                return;
+              setDraft(initial);
+              setEditing(true);
+            }}
+          >
+            {displayValue || placeholder || `设置${label}`}
+          </button>
+        );
+      })()
     ) : (
       options?.find((option) => option.value === initial)?.label || initial || null
     );

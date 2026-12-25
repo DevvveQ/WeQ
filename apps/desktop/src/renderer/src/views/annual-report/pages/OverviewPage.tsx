@@ -37,13 +37,18 @@ export function OverviewPage({
   const { year, totalSent, totalReceived, c2cSent, groupSent, spanDays, firstMessageTime } = data;
   const reduce = usePrefersReducedMotion();
   const [railOpen, setRailOpen] = useState(false);
+  const isRailOpen = railOpen || (active && reduce);
 
   useEffect(() => {
     if (!active) {
       setRailOpen(false);
       return undefined;
     }
-    const timer = window.setTimeout(() => setRailOpen(true), reduce ? 0 : 620);
+    if (reduce) {
+      setRailOpen(true);
+      return undefined;
+    }
+    const timer = window.setTimeout(() => setRailOpen(true), 620);
     return () => window.clearTimeout(timer);
   }, [active, reduce]);
 
@@ -71,7 +76,7 @@ export function OverviewPage({
         </div>
 
         <div className="weq-ov-rail weq-report-line" style={{ '--i': 3 } as React.CSSProperties}>
-          <div className="weq-ov-rail-track" data-open={railOpen ? 'yes' : 'no'}>
+          <div className="weq-ov-rail-track" data-open={isRailOpen ? 'yes' : 'no'}>
             <span className="weq-ov-rail-fill is-c2c" style={{ width: `${c2cPct}%` }} />
             <span className="weq-ov-rail-fill is-group" style={{ width: `${groupPct}%` }} />
           </div>

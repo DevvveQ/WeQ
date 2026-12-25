@@ -1,5 +1,7 @@
 import { OperationError } from '../common/operation_error';
 import { assertDatabaseWritable } from '@weq/db';
+import { createHash, randomInt } from 'node:crypto';
+import { createReadStream, statSync } from 'node:fs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
@@ -85,6 +87,67 @@ import type { MediaDownloadService } from './media_download';
 import type { SentMediaKind, StagedSentMedia } from './sent_media_cache';
 
 const logger = getLogger().child({ scope: 'message-send' });
+
+type LocalFileSnapshot = { size: bigint; mtimeNs: bigint; ctimeNs: bigint };
+
+function captureLocalFileSnapshot(filePath: string): LocalFileSnapshot | null {
+  try {
+    const info = statSync(filePath, { bigint: true });
+    if (!info.isFile()) return null;
+    return { size: info.size, mtimeNs: info.mtimeNs, ctimeNs: info.ctimeNs };
+  } catch {
+    return null;
+  }
+}
+
+function assertLocalFileSnapshotUnchanged(
+  filePath: string,
+  initial: LocalFileSnapshot | null,
+): void {
+  if (!initial) return;
+  let current: ReturnType<typeof statSync>;
+  try {
+    current = statSync(filePath, { bigint: true });
+  } catch {
+    throw new Error('上传核验失败：本地文件在上传过程中被移除或不可访问，已中止发送。');
+  }
+  if (
+    current.size !== initial.size ||
+    current.mtimeNs !== initial.mtimeNs ||
+    current.ctimeNs !== initial.ctimeNs
+  ) {
+    throw new Error(
+      '上传核验失败：文件在上传过程中被修改（常见于活动中的数据库或文档），已中止发送；请关闭占用程序或复制副本后重试。',
+    );
+  }
+}
+
+async function verifyLocalFileUnchangedAfterUpload(
+  filePath: string,
+  expectedMd5Hex: string,
+  expectedSize: number,
+): Promise<boolean> {
+  if (!expectedMd5Hex) return true;
+  try {
+    const md5 = createHash('md5');
+    let total = 0;
+    await new Promise<void>((resolve, reject) => {
+      const stream = createReadStream(filePath);
+      stream.on('data', (chunk: string | Buffer) => {
+        const buf = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
+        total += buf.length;
+        md5.update(buf);
+      });
+      stream.on('error', reject);
+      stream.on('end', resolve);
+    });
+    return (
+      total === expectedSize && md5.digest('hex').toLowerCase() === expectedMd5Hex.toLowerCase()
+    );
+  } catch {
+    return false;
+  }
+}
 
 /**
  * 转发 @weqbot/protocol 的元素相关类型：调用方（MCP 工具 / IPC）只依赖 @weq/service，
@@ -278,6 +341,8 @@ export interface SendElementsParams {
   dress?: SendDress;
   /** 群聊的发送快照；null 表示本次按普通字体发送。私聊不发送个性字体。 */
   preparedChatFont?: PreparedChatFont | null;
+  /** 允许仅包含 reply 元素时直接发送裸引用，不再自动补一个空格。 */
+  allowBareReply?: boolean;
 }
 
 export interface PreparedChatFont {
@@ -324,6 +389,17 @@ export interface SendArkCardParams {
   tempGroupCode?: GroupTempSource;
   /** 一段 ark JSON；原样编成 lightApp 元素下发。非空且必须是能 parse 的 JSON。 */
   arkData: string;
+}
+
+/** 仅取推荐好友 / 推荐群卡片 JSON 的参数（不发消息）。 */
+export interface GetContactCardArkParams {
+  beforeSend?: (command?: string) => void;
+  /** 卡片推荐什么：`'qq'` = 好友，`'group'` = 群。 */
+  kind: ContactArkKind;
+  /** 被推荐的好友 QQ 号 / 群号。 */
+  contactId: number;
+  /** 推荐好友时的手机号；缺省由协议层写占位 `'-'`。 */
+  phoneNumber?: string;
 }
 
 /** 推荐好友 / 推荐群的发送参数。 */
@@ -603,6 +679,18 @@ export class MessageSendService {
   private fontWirePending?: { fontId: number; promise: Promise<number | undefined> };
   private readonly c2cClientSeqWatermarks = new Map<string, number>();
   private readonly c2cClientSeqPending = new Map<string, Promise<number>>();
+  private sendAttemptObserver?: (attempt: {
+    kind: 'c2c' | 'group';
+    conv: string;
+    random: number;
+  }) => {
+    refresh: () => void;
+    complete: (confirmed?: { seq: number; random: number; timestamp: number }) => void;
+  };
+
+  setSendAttemptObserver(observer?: typeof this.sendAttemptObserver): void {
+    this.sendAttemptObserver = observer;
+  }
   private assertWritable(): void {
     if (this.session.msgDbPath) assertDatabaseWritable(this.session.msgDbPath);
   }
@@ -1549,13 +1637,22 @@ export class MessageSendService {
     this.assertWritable();
     const filePath = params.path?.trim();
     if (!filePath) throw new Error('文件路径不能为空。');
+    const fileSnapshot = captureLocalFileSnapshot(filePath);
+    const guardedBeforeSend = (command?: string): void => {
+      params.beforeSend?.(command);
+      assertLocalFileSnapshotUnchanged(filePath, fileSnapshot);
+    };
+    const guardedOnUploaded = (): void => {
+      assertLocalFileSnapshotUnchanged(filePath, fileSnapshot);
+      params.onUploaded?.();
+    };
     const deviceUid = String(params.targetId).trim();
     const device = params.peerType === 'c2c' ? datalineDevice(deviceUid) : null;
     if (device && params.tempGroupCode !== undefined)
       throw new Error('设备会话不能使用群临时会话路由');
     if (device) {
       const result = await sendDatalineFile(
-        guardedNative(this.nt, params.beforeSend),
+        guardedNative(this.nt, guardedBeforeSend),
         this.resolvePid(),
         {
           target: {
@@ -1566,12 +1663,33 @@ export class MessageSendService {
           },
           filePath,
           ...(params.fileName?.trim() ? { fileName: params.fileName.trim() } : {}),
-          beforeSend: params.beforeSend,
+          beforeSend: guardedBeforeSend,
           onProgress: params.onProgress,
-          onUploaded: params.onUploaded,
+          onUploaded: guardedOnUploaded,
           log: (message) => logger.info(message, { event: 'device-file-upload' }),
         },
       );
+      if (
+        !result.fastUpload &&
+        !(await verifyLocalFileUnchangedAfterUpload(filePath, result.md5Hex, result.fileSize))
+      ) {
+        return {
+          ok: false,
+          peerType: 'c2c',
+          targetId: deviceUid,
+          uid: deviceUid,
+          scene: 'c2c',
+          kind: 'file',
+          fileId: result.fileId,
+          fileName: result.fileName,
+          fileSize: result.fileSize,
+          md5Hex: result.md5Hex,
+          fastUpload: result.fastUpload,
+          sent: false,
+          errMsg:
+            '上传核验失败：文件在上传期间内容发生变化，服务端可能已丢弃该文件，请复制副本后重试。',
+        };
+      }
       logger.info(
         result.fastUpload
           ? `设备文件秒传命中（未上传字节）: ${result.fileName}`
@@ -1682,17 +1800,37 @@ export class MessageSendService {
     const fileName = params.fileName?.trim();
 
     if (target.scene === 'group') {
-      const result = await sendGroupFile(guardedNative(this.nt, params.beforeSend), pid, {
+      const result = await sendGroupFile(guardedNative(this.nt, guardedBeforeSend), pid, {
         groupId: target.uin,
         filePath,
         selfUin,
         ...(fileName ? { fileName } : {}),
         ...(params.folderId?.trim() ? { folderId: params.folderId } : {}),
         log,
-        beforeSend: params.beforeSend,
+        beforeSend: guardedBeforeSend,
         onProgress: params.onProgress,
-        onUploaded: params.onUploaded,
+        onUploaded: guardedOnUploaded,
       });
+      if (
+        !result.fastUpload &&
+        !(await verifyLocalFileUnchangedAfterUpload(filePath, result.md5Hex, result.fileSize))
+      ) {
+        return {
+          ok: false,
+          peerType: target.peerType,
+          targetId: target.targetId,
+          scene: 'group',
+          kind: 'file',
+          fileId: result.fileId,
+          fileName: result.fileName,
+          fileSize: result.fileSize,
+          md5Hex: result.md5Hex,
+          fastUpload: result.fastUpload,
+          sent: false,
+          errMsg:
+            '上传核验失败：文件在上传期间内容发生变化，服务端可能已丢弃该群文件，请复制副本后重试。',
+        };
+      }
       if (result.published) {
         this.recordConfirmed('group', String(target.uin));
         if (this.retainSentFile && result.fileId) {
@@ -1735,6 +1873,7 @@ export class MessageSendService {
         md5Hex: result.md5Hex,
         fastUpload: result.fastUpload,
         sent: result.published,
+        ...(!result.published ? { errMsg: '群文件上传已完成但发布未通过核验，请重试。' } : {}),
         hint: result.published
           ? `已上传到群文件并发布（fileId=${result.fileId}）`
           : `已上传到群文件但未发布（fileId=${result.fileId}）`,
@@ -1754,7 +1893,7 @@ export class MessageSendService {
       );
     }
 
-    const result = await sendPrivateFile(guardedNative(this.nt, params.beforeSend), pid, {
+    const result = await sendPrivateFile(guardedNative(this.nt, guardedBeforeSend), pid, {
       userUid: target.uid,
       selfUid,
       filePath,
@@ -1767,10 +1906,66 @@ export class MessageSendService {
         : {}),
       ...(fileName ? { fileName } : {}),
       log,
-      beforeSend: params.beforeSend,
+      beforeSend: guardedBeforeSend,
       onProgress: params.onProgress,
-      onUploaded: params.onUploaded,
+      onUploaded: guardedOnUploaded,
     });
+    if (
+      !result.fastUpload &&
+      !(await verifyLocalFileUnchangedAfterUpload(filePath, result.md5Hex, result.fileSize))
+    ) {
+      return {
+        ok: false,
+        peerType: target.peerType,
+        targetId: target.targetId,
+        uid: target.uid,
+        scene: target.scene,
+        kind: 'file',
+        fileId: result.fileId,
+        fileHash: result.fileHash,
+        fileName: result.fileName,
+        fileSize: result.fileSize,
+        md5Hex: result.md5Hex,
+        fastUpload: result.fastUpload,
+        sent: false,
+        finalized: result.finalized,
+        errMsg:
+          '上传核验失败：文件在上传期间内容发生变化，服务端可能已丢弃该文件，请复制副本后重试。',
+      };
+    }
+    if (
+      !result.fastUpload &&
+      !result.finalized &&
+      (!result.receipt?.ok || result.receipt.privateSequence === 0)
+    ) {
+      return {
+        ok: false,
+        peerType: target.peerType,
+        targetId: target.targetId,
+        uid: target.uid,
+        scene: target.scene,
+        kind: 'file',
+        fileId: result.fileId,
+        fileHash: result.fileHash,
+        fileName: result.fileName,
+        fileSize: result.fileSize,
+        md5Hex: result.md5Hex,
+        fastUpload: result.fastUpload,
+        sent: false,
+        finalized: false,
+        ...(result.receipt
+          ? {
+              result: result.receipt.result,
+              random: result.receipt.random,
+              privateSequence: result.receipt.privateSequence,
+              timestamp: result.receipt.timestamp,
+            }
+          : {}),
+        errMsg:
+          result.receipt?.errMsg ||
+          '上传核验失败：私聊文件 finalize 未通过且未分配有效消息序号，文件未成功送达，请重试。',
+      };
+    }
     logger.info(
       result.fastUpload
         ? `私聊文件秒传命中（未上传字节）: ${result.fileName}`
@@ -2086,10 +2281,12 @@ export class MessageSendService {
     const pid = this.resolvePid();
     const previewBubbleId = device ? 0 : this.readCurrentBubbleId();
     // 商城表情：把空 encryptKey 用包密钥补上（同包只查一次）。
-    // 引用本身不算消息正文；只引用时补一个普通空格，其余内容原样保留。
-    const content: SendElement[] = params.elements.every((element) => element.kind === 'reply')
-      ? [...params.elements, { kind: 'text', textContent: ' ' }]
-      : params.elements;
+    // 引用本身不算消息正文；默认补一个普通空格兼容全端，允许裸引用时原样发出。
+    const replyOnly = params.elements.every((element) => element.kind === 'reply');
+    const content: SendElement[] =
+      replyOnly && !params.allowBareReply
+        ? [...params.elements, { kind: 'text', textContent: ' ' }]
+        : params.elements;
     let elements = device ? content : await this.fillMarketFaceKeys(content);
     if (!device && elements.some(needsFaceText)) {
       elements = await this.fillSystemFaceText(elements);
@@ -2104,7 +2301,8 @@ export class MessageSendService {
       (prepared !== undefined
         ? prepared !== null
         : groupFont && (this.sendWithQqFont() || dressFontControlsFont));
-    const hasText = elements.some((element) => element.kind === 'text' || element.kind === 'at');
+    const hasText =
+      !replyOnly && elements.some((element) => element.kind === 'text' || element.kind === 'at');
     const size =
       groupFont && prepared === undefined && hasText ? this.composerFontSize() : undefined;
     const font =
@@ -2151,62 +2349,80 @@ export class MessageSendService {
       await discardStaging();
       throw error;
     }
-    const receipt = await sendMessage(guardedNative(this.nt, params.beforeSend), pid, {
-      ...(clientSequence !== undefined ? { clientSequence } : {}),
-      ...(device
-        ? {
-            dataline: {
-              selfUin: target.uin,
-              selfUid: this.session.selfUid ?? '',
-              deviceUid,
-              terminalType: device === 'pc' ? 1 : device === 'phone' ? 2 : 3,
-            },
-          }
-        : groupTemp
-          ? { groupTemp: { groupUin: groupTemp.groupUin, toUid: groupTemp.toUid } }
-          : target.scene === 'group'
-            ? { groupId: target.uin }
-            : { userUin: target.uin }),
-      // 纯文本私聊允许没有 uid（陌生人第一句）；有就带上（新版客户端以 uid 为准）。
-      // 临时会话不算这条路（toUid 已经由 groupTemp 带走），所以显式排掉。
-      ...(!device && !groupTemp && target.scene === 'c2c' && target.uid
-        ? { userUid: target.uid }
-        : {}),
-      elements: outgoing,
-      random: params.random,
-      // 显式携带当前字体原值；服务器历史回填字体不代表实时推送也带字体。
-      ...(dress ? { dress } : {}),
-      ...(needUpload
-        ? {
-            media: {
-              nt: guardedNative(this.nt, params.beforeSend),
-              pid,
-              uin: this.selfUin(),
-              // 闪照的老式上传（`LongConn.OffPicUp`）要带自己的 uid，其它媒体用不到。
-              ...(this.session.selfUid ? { selfUid: this.session.selfUid } : {}),
-              // 上传链路（会话节点 / 每块 highway 回帧）写进账号日志：真机排查
-              // 「上传成功但收端说过期」时，这是唯一能看到服务端态度的地方。
-              log: (message: string) => logger.info(message, { event: 'media-upload' }),
-              onUploadProgress: params.beforeSend
-                ? (progress) => {
-                    params.beforeSend?.();
-                    params.onUploadProgress?.(progress);
-                  }
-                : params.onUploadProgress,
-              onUploaded: params.beforeSend
-                ? () => {
-                    params.beforeSend?.();
-                    params.onUploaded?.();
-                  }
-                : params.onUploaded,
-            },
-          }
-        : {}),
-    }).catch(async (error: unknown) => {
+    const random = params.random ?? randomInt(1, 0x7fff_ffff);
+    const attempt = !device
+      ? this.sendAttemptObserver?.({
+          kind: target.peerType,
+          conv: target.peerType === 'group' ? String(target.uin) : target.uid || target.targetId,
+          random,
+        })
+      : undefined;
+    let receipt: SendMessageReceipt;
+    try {
+      receipt = await sendMessage(guardedNative(this.nt, params.beforeSend), pid, {
+        ...(clientSequence !== undefined ? { clientSequence } : {}),
+        ...(device
+          ? {
+              dataline: {
+                selfUin: target.uin,
+                selfUid: this.session.selfUid ?? '',
+                deviceUid,
+                terminalType: device === 'pc' ? 1 : device === 'phone' ? 2 : 3,
+              },
+            }
+          : groupTemp
+            ? { groupTemp: { groupUin: groupTemp.groupUin, toUid: groupTemp.toUid } }
+            : target.scene === 'group'
+              ? { groupId: target.uin }
+              : { userUin: target.uin }),
+        // 纯文本私聊允许没有 uid（陌生人第一句）；有就带上（新版客户端以 uid 为准）。
+        // 临时会话不算这条路（toUid 已经由 groupTemp 带走），所以显式排掉。
+        ...(!device && !groupTemp && target.scene === 'c2c' && target.uid
+          ? { userUid: target.uid }
+          : {}),
+        elements: outgoing,
+        random,
+        // 显式携带当前字体原值；服务器历史回填字体不代表实时推送也带字体。
+        ...(dress ? { dress } : {}),
+        ...(needUpload
+          ? {
+              media: {
+                nt: guardedNative(this.nt, params.beforeSend),
+                pid,
+                uin: this.selfUin(),
+                // 闪照的老式上传（`LongConn.OffPicUp`）要带自己的 uid，其它媒体用不到。
+                ...(this.session.selfUid ? { selfUid: this.session.selfUid } : {}),
+                // 上传链路（会话节点 / 每块 highway 回帧）写进账号日志：真机排查
+                // 「上传成功但收端说过期」时，这是唯一能看到服务端态度的地方。
+                log: (message: string) => logger.info(message, { event: 'media-upload' }),
+                onUploadProgress: params.beforeSend
+                  ? (progress) => {
+                      params.beforeSend?.();
+                      params.onUploadProgress?.(progress);
+                    }
+                  : params.onUploadProgress,
+                onUploaded: () => {
+                  params.beforeSend?.();
+                  attempt?.refresh();
+                  params.onUploaded?.();
+                },
+              },
+            }
+          : {}),
+      });
+    } catch (error) {
+      attempt?.complete();
       await discardStaging();
       throw error;
-    });
+    }
 
+    const receiptSequence =
+      target.peerType === 'group' ? receipt.groupSequence : receipt.privateSequence;
+    attempt?.complete(
+      receipt.ok && receiptSequence > 0
+        ? { seq: receiptSequence, random: receipt.random, timestamp: receipt.timestamp }
+        : undefined,
+    );
     if (receipt.ok) this.recordConfirmed(receipt.scene, target.uid || String(target.uin), receipt);
     const uploads = receipt.uploads;
     for (const report of uploads) {
@@ -2326,6 +2542,28 @@ export class MessageSendService {
   }
 
   /**
+   * 仅从服务端取「推荐好友 / 推荐群」卡片 JSON（0x12b6_0 / 0x8b7_5），不直接发消息。
+   * 供分段编辑器生成卡片预览与再编辑，也供群临时会话发送路径复用。
+   */
+  async getContactCardArk(params: GetContactCardArkParams): Promise<{ arkJson: string }> {
+    const pid = this.resolvePid();
+    const phoneNumber = params.phoneNumber?.trim();
+    const arkJson = await getContactArk(guardedNative(this.nt, params.beforeSend), pid, {
+      kind: params.kind,
+      contactId: params.contactId,
+      ...(phoneNumber ? { phoneNumber } : {}),
+    });
+    if (this.resolvePid() !== pid) throw new Error('QQ 会话已切换，请重新生成卡片。');
+    if (!arkJson.trim()) {
+      throw new Error(
+        `服务端没有生成推荐卡片（kind=${params.kind} contactId=${params.contactId}）：` +
+          'ark JSON 为空，不发空白卡。请确认该好友 / 群存在且当前账号可见。',
+      );
+    }
+    return { arkJson };
+  }
+
+  /**
    * 发「推荐好友 / 推荐群」卡片（两步：0x12b6_0 / 0x8b7_5 取卡 → 发元素）。
    *
    * `targetId` 是**发到哪**（当前会话），`contactId` 是**推荐谁**，别填反。
@@ -2339,18 +2577,12 @@ export class MessageSendService {
       if (params.peerType === 'c2c' && datalineDevice(String(params.targetId).trim()))
         throw new Error('设备会话不能使用群临时会话路由');
       this.resolveGroupTempTarget(params.targetId, params.tempGroupCode);
-      const pid = this.resolvePid();
-      const arkJson = await getContactArk(guardedNative(this.nt, params.beforeSend), pid, {
+      const { arkJson } = await this.getContactCardArk({
+        beforeSend: params.beforeSend,
         kind: params.kind,
         contactId: params.contactId,
         ...(phoneNumber ? { phoneNumber } : {}),
       });
-      if (!arkJson.trim()) {
-        throw new Error(
-          `服务端没有生成推荐卡片（kind=${params.kind} contactId=${params.contactId}）：` +
-            'ark JSON 为空，不发空白卡。请确认该好友 / 群存在且当前账号可见。',
-        );
-      }
       const outcome = await this.sendElements({
         beforeSend: params.beforeSend,
         peerType: params.peerType,

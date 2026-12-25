@@ -54,6 +54,11 @@ vi.mock('../src/renderer/src/components/Toast.shared', () => ({
 }));
 
 import { MessageDeviceTab } from '../src/renderer/src/components/MessageDeviceTab';
+import {
+  defaultMessageDeviceDirectory,
+  MessageDeviceDirectoryContext,
+  resolveMessageDeviceView,
+} from '../src/renderer/src/components/MessageProvenance.shared';
 
 const target = {
   kind: 'c2c' as const,
@@ -189,10 +194,16 @@ describe('设备来源的结果和依据', () => {
     expect(harmony.summary).toContain('9.2.90.7735');
     expect(harmony.details).toContain('已知版本');
     expect(render({ deviceSource: { fromInstId: 537405563 } }).summary).toContain('多项证据推测');
+    const macVerified = render({ deviceSource: { fromInstId: 537410833 } });
+    expect(macVerified.summary).toContain('macOS');
+    expect(macVerified.summary).toContain('7.0.6-55723');
+    expect(macVerified.details).toContain('App Store');
+    expect(macVerified.details).toContain('WeQ 核验锚点');
     const mac = render({ deviceSource: { fromInstId: 537404831 } });
+    expect(mac.summary).toContain('同批次推测');
     expect(mac.summary).toContain('macOS');
-    expect(mac.details).toContain('WeQ 已核实平台');
-    expect(mac.details).not.toMatch(/已知版本|App Store|55173/);
+    expect(mac.details).toContain('App Store');
+    expect(mac.details).toContain('7.0.5-55173');
     expect(render({ deviceSource: { fromInstId: 537401671 } }).details).toContain('App Store');
     expect(render({ deviceSource: build }).summary).toContain('官方渠道');
   });
@@ -222,7 +233,49 @@ describe('设备来源的结果和依据', () => {
     });
     expect(weq.summary).toMatch(/本机 WeQ 发送.*Remote.*macOS/);
     expect(weq.summary).not.toMatch(/macOS QQ|Android/);
-    expect(render({ sendType: '1' }).summary).toContain('本机 QQ 发送');
+    const localSend = render({ sendType: '1' });
+    expect(localSend.summary).toContain('本机 QQ 发送');
+    expect(localSend.summary).toContain('本地库标记为本机发送（40013 = 1）');
+    expect(localSend.summary).toContain('本地发送无构建号');
+    expect(localSend.summary).toContain('已命中本地发送字段 40013 = 1');
+    expect(localSend.summary).not.toMatch(/未找到|未取得|无可用信息/);
+    expect(localSend.details).toContain('40013 = 1（本机 QQ 客户端写入）');
+
+    // 静态备份 / 手机备份中的裸 40013 = 1 不误判为本机 QQ 发送，且在详情给出说明
+    trpcState.details.data = {
+      sourceStatus: 'missing',
+      localStatus: 'found',
+      offline: noMatch,
+      allowLocalSendType: false,
+      sendType: '1',
+    };
+    const staticBackup = render({ sendType: '1' });
+    expect(staticBackup.summary).toContain('发送客户端未知');
+    expect(staticBackup.summary).not.toContain('本机 QQ 发送');
+    expect(staticBackup.details).toContain('40013 = 1（静态/手机备份来源，不推定为本机桌面 QQ）');
+
+    // 通过 Context（如手机备份只读视图）关闭 allowLocalSendType 时同样抑制误判
+    trpcState.details.data = undefined;
+    const phoneBackupRoot = document.createElement('div');
+    phoneBackupRoot.innerHTML = renderToStaticMarkup(
+      createElement(
+        MessageDeviceDirectoryContext.Provider,
+        { value: { ...defaultMessageDeviceDirectory, allowLocalSendType: false } },
+        createElement(MessageDeviceTab, {
+          message: { ...baseMessage, sendType: '1' },
+          target: undefined,
+        }),
+      ),
+    );
+    expect(phoneBackupRoot.textContent).toContain('发送客户端未知');
+    expect(phoneBackupRoot.textContent).not.toContain('本机 QQ 发送');
+    expect(
+      resolveMessageDeviceView(
+        { sendType: '1' },
+        { ...defaultMessageDeviceDirectory, allowLocalSendType: false },
+      ).presentation,
+    ).toBeNull();
+    trpcState.details.data = undefined;
     for (const fromAppId of [3091, 1016]) {
       const v = render({ deviceSource: { fromAppId, fromInstId: 537499999 } });
       expect(v.buttons).not.toContain('手动标注');

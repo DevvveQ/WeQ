@@ -6,21 +6,20 @@ import { TaskResultNavigationContext } from '../lib/taskResultNavigation';
 import { onNotificationNavigation } from '../lib/notificationNavigation.shared';
 import { getCloneTasks, subscribeCloneTasks } from '../views/agentlab/cloneTaskStore';
 import type { GeneratedSearchHit } from './search/types';
-import type { ToolSearchRequest } from './search/appSearchCatalog';
+import type {
+  AnalysisWorkspaceTab,
+  ExportWorkspaceTab,
+  ToolSearchRequest,
+} from './search/appSearchCatalog';
 import type { TaskPanelTab } from '@weq/service/feature-catalog';
 import { ShieldAlert, X, Maximize2, Minimize2 } from 'lucide-react';
 import type { ExportAuthorizationIndicatorState } from '../views/export/authorization';
 import { Modal } from './Dialog';
+import { SegmentedControl } from './SegmentedControl';
 import { AnnouncementEntry } from './AnnouncementCenter';
 import { WorkspaceStatusDot } from './WorkspaceStatusDot';
 import { RetainedTabs } from './RetainedTabs';
-import {
-  ExportTool,
-  ExportViewer,
-  AnalysisTool,
-  AnalysisReportsTool,
-  RoamingBackfillPanel,
-} from './lazyWorkspaces';
+import { ExportTool, AnalysisTool, RoamingBackfillPanel } from './lazyWorkspaces';
 import { preloadWorkspace } from './lazyWorkspaces.shared';
 import { useWorkspaceMenu } from '../state/workspaceMenu';
 import { summarizeWorkspaceTasks } from '../lib/workspaceIndicators';
@@ -64,7 +63,7 @@ import {
   type WorkspaceContext,
 } from '../lib/toolTargets';
 
-type Tool = 'export' | 'viewer' | 'backfill' | 'analysis' | 'analysis-reports';
+type Tool = 'export' | 'backfill' | 'analysis';
 
 function TaskToolbarAction({ onExpand }: { onExpand: () => void }) {
   const badge = useWorkspaceTaskBadge();
@@ -146,8 +145,10 @@ export function WorkspaceTools({
   const [analysisTarget, setAnalysisTarget] = useState<AnalysisTarget | undefined>();
   const [analysisMessageIds, setAnalysisMessageIds] = useState<string[] | undefined>();
   const [analysisFixedTarget, setAnalysisFixedTarget] = useState(false);
+  const [analysisTab, setAnalysisTab] = useState<AnalysisWorkspaceTab>('create');
   const [exportFixedScope, setExportFixedScope] = useState(false);
   const [exportMode, setExportMode] = useState<ExportMode | undefined>();
+  const [exportTab, setExportTab] = useState<ExportWorkspaceTab>('export');
   const [exportBaseline, setExportBaseline] = useState<string>();
   const [exportListRevision, setExportListRevision] = useState(0);
   const [roamingTargets, setRoamingTargets] = useState<RoamingTarget[]>([]);
@@ -173,6 +174,7 @@ export function WorkspaceTools({
     closeMenu();
     setExpanded(false);
     setAnalysisFixedTarget(true);
+    setAnalysisTab('create');
     setAnalysisTarget({ ...contentAnalysisRequest.target });
     setAnalysisMessageIds(
       contentAnalysisRequest.messageIds ? [...contentAnalysisRequest.messageIds] : undefined,
@@ -189,6 +191,7 @@ export function WorkspaceTools({
     closeMenu();
     setExpanded(false);
     setAnalysisFixedTarget(true);
+    setAnalysisTab('create');
     setAnalysisTarget({ ...analysisRequest.target });
     setAnalysisMessageIds(undefined);
     setAnalysisSeed((previous) => previous + 1);
@@ -335,7 +338,7 @@ export function WorkspaceTools({
       }),
     [closeMenu],
   );
-  const toolPage = mobile && tool !== 'analysis-reports';
+  const toolPage = mobile;
   const ctx: WorkspaceContext = workspace ?? {
     view: 'messages',
     conversation: currentConversation ?? null,
@@ -345,9 +348,15 @@ export function WorkspaceTools({
   /** 把选中的草稿交给导出面板。 */
   const openExport = (
     nextSelection: ContentSelection | null | undefined,
-    options: { fixed?: boolean; mode?: ExportMode; baselineDirectory?: string } = {},
+    options: {
+      fixed?: boolean;
+      mode?: ExportMode;
+      baselineDirectory?: string;
+      tab?: ExportWorkspaceTab;
+    } = {},
   ) => {
     closeWorkspace();
+    setExportTab(options.tab ?? 'export');
     setExportBaseline(options.baselineDirectory);
     const key = nextSelection && accountKey ? JSON.stringify([accountKey, nextSelection]) : null;
     // 同一份选择重新打开工具时保留面板现场（输入过的草稿、已选格式都还在）。
@@ -374,12 +383,21 @@ export function WorkspaceTools({
   };
 
   /** 主按钮：按当前界面直接进入对应工具。 */
-  const select = (next: Tool, requestedMode?: ExportMode) => {
+  const select = (
+    next: Tool,
+    requestedMode?: ExportMode,
+    options: { exportTab?: ExportWorkspaceTab; analysisTab?: AnalysisWorkspaceTab } = {},
+  ) => {
     closeWorkspace();
     if (next === 'export') {
+      if (options.exportTab === 'viewer') {
+        requestedSelection.current = null;
+        openExport(null, { fixed: false, tab: 'viewer' });
+        return;
+      }
       if (requestedMode) {
         requestedSelection.current = null;
-        openExport(null, { mode: requestedMode, fixed: false });
+        openExport(null, { mode: requestedMode, fixed: false, tab: 'export' });
         return;
       }
       // 主按钮＝按当前界面直接进入。注意不能把 `entry.selection`（带 selected 的对象）
@@ -394,18 +412,28 @@ export function WorkspaceTools({
       openExport(explicit, {
         mode: explicit ? initialExportMode(explicit) : entry.mode,
         fixed: false,
+        tab: 'export',
       });
       return;
     }
     if (next === 'analysis') {
-      // 主按钮：能确定当前对象（群聊 / 好友私聊）就直接固定它；没有就打开完整选择器，
-      // 由使用者在面板里挑（例如从悬浮工具进来、当前在别的页面）。
-      const directTarget =
-        conversationAnalysisTarget(currentConversation) ?? analysisTargetForWorkspace(ctx);
-      setAnalysisFixedTarget(Boolean(directTarget));
-      setAnalysisTarget(directTarget ?? undefined);
-      setAnalysisMessageIds(undefined);
-      setAnalysisSeed((previous) => previous + 1);
+      if (options.analysisTab === 'reports') {
+        setAnalysisFixedTarget(false);
+        setAnalysisTarget(undefined);
+        setAnalysisMessageIds(undefined);
+        setAnalysisTab('reports');
+        setAnalysisSeed((previous) => previous + 1);
+      } else {
+        // 主按钮：能确定当前对象（群聊 / 好友私聊）就直接固定它；没有就打开完整选择器，
+        // 由使用者在面板里挑（例如从悬浮工具进来、当前在别的页面）。
+        const directTarget =
+          conversationAnalysisTarget(currentConversation) ?? analysisTargetForWorkspace(ctx);
+        setAnalysisFixedTarget(Boolean(directTarget));
+        setAnalysisTarget(directTarget ?? undefined);
+        setAnalysisMessageIds(undefined);
+        setAnalysisTab('create');
+        setAnalysisSeed((previous) => previous + 1);
+      }
     }
     if (next === 'backfill') {
       setRoamingTargets([]);
@@ -472,7 +500,11 @@ export function WorkspaceTools({
         searchRequest.taskTab ? { scope: searchRequest.scope, tab: searchRequest.taskTab } : null,
       );
       setExpanded(true);
-    } else selectRef.current(searchRequest.tool, searchRequest.exportMode);
+    } else
+      selectRef.current(searchRequest.tool, searchRequest.exportMode, {
+        exportTab: searchRequest.exportTab,
+        analysisTab: searchRequest.analysisTab,
+      });
   }, [searchRequest, closeMenu, accountScope, onOpenAssistant]);
   const fixedExportScope =
     exportFixedScope &&
@@ -491,11 +523,7 @@ export function WorkspaceTools({
         if (target.kind === 'composition' && onOpenComposition) leave(onOpenComposition);
         else if (
           target.kind === 'tool' &&
-          (target.tool === 'export' ||
-            target.tool === 'analysis' ||
-            target.tool === 'analysis-reports' ||
-            target.tool === 'viewer' ||
-            target.tool === 'backfill')
+          (target.tool === 'export' || target.tool === 'analysis' || target.tool === 'backfill')
         )
           select(target.tool);
       },
@@ -646,19 +674,53 @@ export function WorkspaceTools({
       >
         <header className="weq-tools-header">
           <h2 id="weq-tools-title">{APP_NAVIGATION[tool].label}</h2>
-          {tool === 'export' && exportAuthorization?.needed ? (
+          {tool === 'analysis' && !analysisMessageIds ? (
+            <div className="weq-tools-header-switch">
+              <SegmentedControl<AnalysisWorkspaceTab>
+                label="分析视图"
+                value={analysisTab}
+                onChange={setAnalysisTab}
+                options={[
+                  { value: 'create', label: '新建分析' },
+                  { value: 'reports', label: '已保存报告' },
+                ]}
+              />
+            </div>
+          ) : null}
+          {tool === 'export' && !fixedExportScope ? (
+            <div className="weq-tools-header-switch">
+              <SegmentedControl<ExportWorkspaceTab>
+                label="导出视图"
+                value={exportTab}
+                onChange={setExportTab}
+                options={[
+                  { value: 'export', label: '新建导出' },
+                  { value: 'viewer', label: '导出查看器' },
+                ]}
+              />
+            </div>
+          ) : null}
+          <div className="weq-tools-header-actions">
+            {tool === 'export' && exportAuthorization?.needed ? (
+              <button
+                type="button"
+                className="weq-export-needs-elevation"
+                onClick={exportAuthorization.request}
+              >
+                <ShieldAlert size={15} />
+                需要提权
+              </button>
+            ) : null}
             <button
               type="button"
-              className="weq-export-needs-elevation"
-              onClick={exportAuthorization.request}
+              className="weq-tools-close"
+              onClick={close}
+              title="关闭工具"
+              aria-label="关闭工具"
             >
-              <ShieldAlert size={15} />
-              需要提权
+              <X size={18} />
             </button>
-          ) : null}
-          <button type="button" onClick={close} title="关闭工具" aria-label="关闭工具">
-            <X size={18} />
-          </button>
+          </div>
         </header>
         <RetainedTabs
           snapshotKey="workspace-export"
@@ -681,15 +743,11 @@ export function WorkspaceTools({
                     : undefined
                 }
                 initialMode={exportMode}
+                activeTab={exportTab}
+                onTabChange={setExportTab}
                 initialBaselineDirectory={exportBaseline}
                 onClose={close}
-                fixedScope={fixedExportScope}
-                contentListRevision={fixedExportScope ? undefined : exportListRevision}
-              />
-            ) : tool === 'viewer' ? (
-              <ExportViewer
-                onNavigate={close}
-                onIncrement={(source) => {
+                onIncrementFromViewer={(source) => {
                   if (!source.conversation || !source.baselineDirectory) return;
                   openExport(
                     {
@@ -699,9 +757,16 @@ export function WorkspaceTools({
                       },
                       scope: { type: 'all' },
                     },
-                    { fixed: true, mode: 'full', baselineDirectory: source.baselineDirectory },
+                    {
+                      fixed: true,
+                      mode: 'full',
+                      baselineDirectory: source.baselineDirectory,
+                      tab: 'export',
+                    },
                   );
                 }}
+                fixedScope={fixedExportScope}
+                contentListRevision={fixedExportScope ? undefined : exportListRevision}
               />
             ) : tool === 'analysis' ? (
               <AnalysisTool
@@ -709,12 +774,10 @@ export function WorkspaceTools({
                 initialTarget={analysisTarget}
                 fixedTarget={analysisFixedTarget}
                 messageIds={analysisMessageIds}
+                activeTab={analysisTab}
+                onTabChange={setAnalysisTab}
                 onGenerate={(report) => leave(() => onOpenAnalysis(report))}
-              />
-            ) : tool === 'analysis-reports' ? (
-              <AnalysisReportsTool
                 onOpenReport={(report) => leave(() => onOpenAnalysis(report))}
-                onStartAnalysis={() => setTool('analysis')}
               />
             ) : null
           ) : null}

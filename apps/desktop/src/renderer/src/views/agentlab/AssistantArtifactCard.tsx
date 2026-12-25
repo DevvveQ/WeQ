@@ -228,9 +228,9 @@ export function AssistantArtifactCard({ artifact }: { artifact: AssistantArtifac
           {artifact.name}
         </span>
         <span className="weq-asst-artifact-sub">
-          {kindLabel(artifact.kind)} ·{' '}
-          <span className="weq-number weq-number-inherit">{formatBytes(artifact.bytes)}</span>
-          {stateLabel ? ` · ${stateLabel}` : ''}
+          {kindLabel(artifact.kind)}（
+          <span className="weq-number weq-number-inherit">{formatBytes(artifact.bytes)}</span>）
+          {stateLabel ? `，${stateLabel}` : ''}
         </span>
         {error && (
           <span className="weq-artifact-save-error" role="alert">

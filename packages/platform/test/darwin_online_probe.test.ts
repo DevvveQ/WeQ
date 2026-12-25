@@ -2,7 +2,12 @@ import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import type { ChildProcess } from 'node:child_process';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createQqOnlineProbe, parseQqDbHolders } from '../src/darwin/online_probe';
+import {
+  QqMultiInstanceConflictError,
+  createQqOnlineProbe,
+  parseQqDbHolderPids,
+  parseQqDbHolders,
+} from '../src/darwin/online_probe';
 
 const path = '/fixture/账号/nt_msg.db';
 function child() {
@@ -156,5 +161,26 @@ describe('bounded macOS account online probe', () => {
     pg.emit('close', 0);
     files.emit('close', 2);
     await expect(result).rejects.toThrow('失败');
+  });
+  it('同一账号数据库被多个 QQ 进程同时持有时显式报多开冲突而非冒充离线', async () => {
+    expect(parseQqDbHolderPids(`p456\0cQQ\0\nn${path}\0\np123\0cQQ\0\nn${path}\0\n`, path)).toEqual(
+      [123, 456],
+    );
+    const pg = child(),
+      files = child();
+    const probe = createQqOnlineProbe(
+      vi.fn().mockReturnValueOnce(pg).mockReturnValueOnce(files),
+      (x) => x,
+    );
+    const result = probe(path);
+    pg.stdout.write('123\n456\n');
+    pg.emit('close', 0);
+    files.stdout.write(`p123\0cQQ\0\nn${path}\0\np456\0cQQ\0\nn${path}\0\n`);
+    files.emit('close', 0);
+    await expect(result).rejects.toBeInstanceOf(QqMultiInstanceConflictError);
+    await expect(result).rejects.toMatchObject({
+      code: 'QQ_MULTI_INSTANCE_CONFLICT',
+      pids: [123, 456],
+    });
   });
 });

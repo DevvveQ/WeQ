@@ -76,6 +76,7 @@ export function useVirtualTimeline({
   warmBytesAt,
   warmBudgetBytes = TIMELINE_PREWARM_BUDGET,
   onMissingScrollTarget,
+  onMeasurementsChange,
 }: {
   ids: string[];
   keys?: string[];
@@ -95,6 +96,7 @@ export function useVirtualTimeline({
       onSettled?: TimelineLocationSettled;
     },
   ) => boolean;
+  onMeasurementsChange?: () => void;
 }) {
   const mobileWeb = useMobileWebLayout();
   const enabled = ids.length > TIMELINE_VIRTUAL_THRESHOLD;
@@ -102,6 +104,10 @@ export function useVirtualTimeline({
   activeRef.current = active;
   const onMissingScrollTargetRef = useRef(onMissingScrollTarget);
   onMissingScrollTargetRef.current = onMissingScrollTarget;
+  const onMeasurementsChangeRef = useRef(onMeasurementsChange);
+  onMeasurementsChangeRef.current = onMeasurementsChange;
+  const lastMeasurementsRef = useRef<unknown>(null);
+  const lastHoldOffsetRef = useRef(0);
   const deliveringOffset = useRef(false);
   const reportTimelineOffset = useRef<((offset: number, scrolling: boolean) => void) | null>(null);
   const touching = useRef(false);
@@ -295,6 +301,19 @@ export function useVirtualTimeline({
     useFlushSync: false,
     useAnimationFrameWithResizeObserver: mobileWeb,
     onChange: (instance, sync) => {
+      if (enabled) {
+        const firstItem = instance.getVirtualItems()[0];
+        const origin = firstItem ? instance.measurementsCache[firstItem.index] : undefined;
+        const holdOffset = firstItem && origin ? origin.start - firstItem.start : 0;
+        if (
+          instance.measurementsCache !== lastMeasurementsRef.current ||
+          holdOffset !== lastHoldOffsetRef.current
+        ) {
+          lastMeasurementsRef.current = instance.measurementsCache;
+          lastHoldOffsetRef.current = holdOffset;
+          onMeasurementsChangeRef.current?.();
+        }
+      }
       if (!enabled || !sync || !deliveringOffset.current || !instance.range) return;
       const { startIndex, endIndex } = instance.range;
       for (let index = startIndex; index <= endIndex; index++) {
@@ -458,10 +477,20 @@ export function useVirtualTimeline({
   useLayoutEffect(() => {
     const scroll = scrollRef.current;
     if (!scroll) return;
-    const measurePadding = () =>
+    let paddingFrame: number | null = null;
+    let lastScrollWidth = scroll.clientWidth;
+    const measurePadding = () => {
+      paddingFrame = null;
       setMargin(Number.parseFloat(getComputedStyle(scroll).paddingTop) || 0);
+    };
+    const schedulePaddingMeasure = () => {
+      const nextWidth = scroll.clientWidth;
+      if (nextWidth === lastScrollWidth) return;
+      lastScrollWidth = nextWidth;
+      if (paddingFrame === null) paddingFrame = requestAnimationFrame(measurePadding);
+    };
     measurePadding();
-    const resize = new ResizeObserver(measurePadding);
+    const resize = new ResizeObserver(schedulePaddingMeasure);
     resize.observe(scroll);
     let lastInputAt = -Infinity;
     const cancel = () => {
@@ -740,6 +769,7 @@ export function useVirtualTimeline({
       cancel();
       release();
       resize.disconnect();
+      if (paddingFrame !== null) cancelAnimationFrame(paddingFrame);
       touching.current = false;
       touchMomentum.current = false;
       scroll.removeEventListener('wheel', interrupt);

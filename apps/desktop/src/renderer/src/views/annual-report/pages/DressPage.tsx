@@ -21,7 +21,12 @@
 import { useEffect, useMemo, useState, type CSSProperties, type ReactElement } from 'react';
 import { Check } from 'lucide-react';
 import type { DressItemUsage, DressKindData, DressOutfit, DressPageData } from '@weq/service';
-import { isAllTimeYear, reportEraLabel } from '@weq/service/report-time';
+import {
+  isAllTimeYear,
+  reportEraLabel,
+  reportTimePhrase,
+  reportWholeSpanLabel,
+} from '@weq/service/report-time';
 import { PageFrame, type ReportPageProps } from '../pageFrame';
 import { Odometer } from '../Odometer';
 import { usePrefersReducedMotion } from '../Odometer.shared';
@@ -37,7 +42,9 @@ function fmt(n: number): string {
 }
 
 /** 主体气泡里写什么：优先用那套说过的最长一句真话，一句都没采到才用兜底文案。 */
-const HERO_FALLBACK = '这一年，我最爱这身。';
+function heroFallback(year: number): string {
+  return isAllTimeYear(year) ? '一直最爱这身。' : '这一年，我最爱这身。';
+}
 
 export function DressPage({ page, data, active }: ReportPageProps<DressPageData>): ReactElement {
   const { year } = data;
@@ -82,25 +89,25 @@ export function DressPage({ page, data, active }: ReportPageProps<DressPageData>
 /** 三类单品各自的展柜文案与量词。 */
 const KIND_META: Record<
   'bubble' | 'font' | 'widget',
-  { title: string; unit: string; verb: string; empty: string }
+  { title: string; unit: string; verb: string; empty: (year: number) => string }
 > = {
   bubble: {
     title: '气泡',
     unit: '款',
     verb: '用过',
-    empty: '这一年没换过气泡——素颜上阵，话却说得最真。',
+    empty: (year) => `${reportTimePhrase(year)}没换过气泡——素颜上阵，话却说得最真。`,
   },
   font: {
     title: '字体',
     unit: '款',
     verb: '用过',
-    empty: '这一年一直用系统默认字，心意却不打折扣。',
+    empty: (year) => `${reportTimePhrase(year)}一直用系统默认字，心意却不打折扣。`,
   },
   widget: {
     title: '挂件',
     unit: '款',
     verb: '戴过',
-    empty: '这一年头像上干干净净，一个小饰物都没戴。',
+    empty: (year) => `${reportTimePhrase(year)}头像上干干净净，一个小饰物都没戴。`,
   },
 };
 
@@ -112,7 +119,7 @@ function wornAs(outfit: DressOutfit): string {
     outfit.widgetName && `挂件「${outfit.widgetName}」`,
   ]
     .filter(Boolean)
-    .join(' · ');
+    .join('、');
 }
 
 /**
@@ -140,11 +147,15 @@ function DressWindow({
   era: string;
 }): ReactElement {
   const [shown, setShown] = useState(false);
+  const isShown = shown || (active && reduce);
   const fontReady = outfit.fontId > 0 && assets.fonts.has(outfit.fontId);
   const skin = outfit.bubbleId > 0 ? (assets.bubbles.get(outfit.bubbleId) ?? null) : null;
   const widget = outfit.widgetId > 0 ? (assets.widgets.get(outfit.widgetId) ?? null) : null;
   /** 气泡里写真话：那套说过的最长一句最像「当年的自己」。 */
-  const line = useMemo(() => longest(outfit.samples) || HERO_FALLBACK, [outfit.samples]);
+  const line = useMemo(
+    () => longest(outfit.samples) || heroFallback(data.year),
+    [outfit.samples, data.year],
+  );
   /** 装扮率可能极小（0.x% 被整数化掉），与旧数据带同一档显示成 <1%。 */
   const coverage = data.totalSent > 0 ? Math.round((data.decorated / data.totalSent) * 100) : 0;
   const coverageText = coverage > 0 ? fmt(coverage) : '<1';
@@ -158,12 +169,16 @@ function DressWindow({
       setShown(false);
       return undefined;
     }
-    const timer = window.setTimeout(() => setShown(true), reduce ? 0 : 260);
+    if (reduce) {
+      setShown(true);
+      return undefined;
+    }
+    const timer = window.setTimeout(() => setShown(true), 260);
     return () => window.clearTimeout(timer);
   }, [active, reduce]);
 
   return (
-    <section className="weq-dress-hero" data-shown={shown ? 'yes' : 'no'}>
+    <section className="weq-dress-hero" data-shown={isShown ? 'yes' : 'no'}>
       <p className="weq-dress-kicker">
         {era}，我最爱这身装扮
         <span className="weq-dress-kicker-rule" aria-hidden />
@@ -191,13 +206,14 @@ function DressWindow({
 
           <p className="weq-dress-punch">
             <Odometer value={outfit.count} active={active} className={heroNumClass} />
-            <span className="weq-dress-hero-unit">条消息 · 穿这身</span>
+            <span className="weq-dress-hero-unit">条消息穿这身</span>
           </p>
           <p className="weq-dress-hero-mini">
-            全年 <b className="weq-number">{coverageText}%</b> 的发言带着装扮
+            {reportWholeSpanLabel(data.year)} <b className="weq-number">{coverageText}%</b>{' '}
+            的发言带着装扮
             {data.outfitCount > 0 ? (
               <>
-                <i aria-hidden>·</i>换过 <b className="weq-number">{fmt(data.outfitCount)}</b> 身
+                ，换过 <b className="weq-number">{fmt(data.outfitCount)}</b> 身
               </>
             ) : null}
           </p>
@@ -218,14 +234,19 @@ function DressShowcase({
   assets: DressAssets;
 }): ReactElement {
   return (
-    <aside className="weq-dress-showcase" aria-label="这一年用过的装扮单品">
+    <aside
+      className="weq-dress-showcase"
+      aria-label={`${reportTimePhrase(data.year)}用过的装扮单品`}
+    >
       <div className="weq-dress-showcase-head">
         <b>装扮展柜</b>
-        <span>每一款，都是当年的心情</span>
+        <span>
+          {isAllTimeYear(data.year) ? '每一款，都是当时的心情' : '每一款，都是当年的心情'}
+        </span>
       </div>
-      <ShowcaseShelf kind="bubble" kindData={data.bubble} assets={assets} />
-      <ShowcaseShelf kind="font" kindData={data.font} assets={assets} />
-      <ShowcaseShelf kind="widget" kindData={data.widget} assets={assets} />
+      <ShowcaseShelf kind="bubble" year={data.year} kindData={data.bubble} assets={assets} />
+      <ShowcaseShelf kind="font" year={data.year} kindData={data.font} assets={assets} />
+      <ShowcaseShelf kind="widget" year={data.year} kindData={data.widget} assets={assets} />
     </aside>
   );
 }
@@ -233,10 +254,12 @@ function DressShowcase({
 /** 展柜的一格：左端类别标签 + 右侧该类的商品陈列行。 */
 function ShowcaseShelf({
   kind,
+  year,
   kindData,
   assets,
 }: {
   kind: 'bubble' | 'font' | 'widget';
+  year: number;
   kindData: DressKindData;
   assets: DressAssets;
 }): ReactElement {
@@ -253,7 +276,7 @@ function ShowcaseShelf({
             {meta.unit}
           </span>
         </div>
-        <p className="weq-dress-shelf-empty">{meta.empty}</p>
+        <p className="weq-dress-shelf-empty">{meta.empty(year)}</p>
       </div>
     );
   }
@@ -428,7 +451,7 @@ function FontAdoption({
         onClick={() => onAdopt(adopted ? null : fontId)}
       >
         {adopted ? <Check size={15} aria-hidden /> : null}
-        {adopted ? '已换上 · 点此还原' : '好，换上'}
+        {adopted ? '已换上（点此还原）' : '好，换上'}
       </button>
     </div>
   );

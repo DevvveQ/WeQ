@@ -266,7 +266,7 @@ function EducationRows({ rows }: { rows: ReturnType<typeof educationRows> }) {
             value={
               [record.verifyStatus === 2 ? '已认证' : '', record.hidden === 1 ? '未公开' : '']
                 .filter(Boolean)
-                .join(' · ') || null
+                .join('、') || null
             }
           />
         </div>

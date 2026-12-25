@@ -138,10 +138,10 @@ html[data-theme='dark'] .weq-self-profile-avatar-action {
   padding: 7px 9px;
   color: var(--weq-fg-primary);
   background: var(--weq-bg-surface);
-  border: 1px solid var(--weq-border-strong);
+  border: 1px solid var(--weq-border-subtle);
   border-radius: 6px;
 }
 html[data-theme='dark'] .weq-profile-region-editor .weq-select-trigger,
 html[data-theme='dark'] .weq-profile-region-editor input {
-  border-color: var(--weq-border-strong);
+  border-color: var(--weq-border-subtle);
 }

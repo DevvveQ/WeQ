@@ -40,7 +40,10 @@ export function useFriendSpecialCare(uid: string | undefined) {
   return {
     enabled: state.error ? null : (state.data?.enabled ?? null),
     disabled: !uid || !session.available || session.busy,
+    isFetching: Boolean(state.isFetching),
+    error: state.error ?? null,
     reason: state.error?.message,
+    refetch: state.refetch,
     change,
   };
 }

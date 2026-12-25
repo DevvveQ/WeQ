@@ -1,5 +1,11 @@
 import { FormSelect } from '../FormSelect';
-import { effortOptionLabel, reasoningEffortOptions } from '../../lib/reasoningEffortOptions';
+import { isThinkingStrategy, resolveThinkingLevel } from '@weq/agentlab/thinking';
+import {
+  effortOptionLabel,
+  effortStrategyLabel,
+  REASONING_EFFORT_STRATEGIES,
+  reasoningEffortOptions,
+} from '../../lib/reasoningEffortOptions';
 import type { AgentLabModelSelection } from '@weq/agentlab/model-selection';
 import { isDefaultModelSelection, modelSelectionKey } from '@weq/agentlab/model-selection';
 import { trpc } from '../../trpc/client';
@@ -13,6 +19,7 @@ export function ApiModelRow({
   settingId,
   lastError,
   indent,
+  rowLabel = '服务商与模型',
   description = '使用所选服务商与模型处理消息文本。',
   ...props
 }: {
@@ -21,6 +28,9 @@ export function ApiModelRow({
   value: AgentLabModelSelection | null;
   onChange: (value: AgentLabModelSelection | null) => void;
   label: string;
+  rowLabel?: string;
+  capability?: 'chat' | 'embedding' | 'vision' | 'image';
+  allowDefault?: boolean;
   disabled?: boolean;
   indent?: boolean;
   description?: string;
@@ -29,9 +39,9 @@ export function ApiModelRow({
     <Row
       settingId={settingId}
       indent={indent}
-      label="服务商与模型"
+      label={rowLabel}
       desc={`${description}${lastError ? ` 最近调用失败：${lastError}` : ''}`}
-      control={<ApiModelSelect {...props} allowDefault />}
+      control={<ApiModelSelect {...props} allowDefault={props.allowDefault ?? true} />}
     />
   );
 }
@@ -68,7 +78,11 @@ export function ApiReasoningEffortRow({
     refetchOnWindowFocus: false,
   });
   const defaultModel = useDefaultApiModel(capability, true);
-  const ref = !model || isDefaultModelSelection(model) ? defaultModel.data?.ref : model;
+  const usesDefault = !model || isDefaultModelSelection(model);
+  const ref = usesDefault ? defaultModel.data?.ref : model;
+  const loading =
+    models.isLoading || (usesDefault && defaultModel.isFetching && !defaultModel.data);
+  const loadError = Boolean(models.error || (usesDefault && defaultModel.error));
   const selectedModel =
     ref &&
     models.data?.find(
@@ -78,16 +92,39 @@ export function ApiReasoningEffortRow({
         item.capabilities?.includes(capability) !== false,
     );
   const options = reasoningEffortOptions(selectedModel);
+  const strategyEffort = isThinkingStrategy(effort);
+  const strategyResolved =
+    selectedModel && options.length > 0 && strategyEffort
+      ? resolveThinkingLevel(selectedModel.thinking, effort)
+      : null;
+  const strategyUnresolved =
+    Boolean(selectedModel) && options.length > 0 && strategyEffort && !strategyResolved;
   const storedEffort =
-    Boolean(selectedModel) && options.length > 0 && Boolean(effort) && !options.includes(effort);
-  const value = storedEffort ? effort : options.length ? effort || options[0]! : '';
+    Boolean(selectedModel) &&
+    options.length > 0 &&
+    Boolean(effort) &&
+    !strategyEffort &&
+    !options.includes(effort);
+  const value =
+    storedEffort || strategyEffort ? effort : options.length ? effort || options[0]! : '';
+  const emptyOptionLabel = loading
+    ? '读取中…'
+    : loadError
+      ? '读取失败'
+      : !selectedModel
+        ? usesDefault
+          ? '未设置默认模型'
+          : '未选择模型'
+        : '未配置思考档位';
   const desc = storedEffort
     ? `当前保存的「${effortOptionLabel(effort)}」不被此模型支持，实际不会发送思考参数；请重新选择。`
-    : !selectedModel && emptyModelDesc
-      ? emptyModelDesc
-      : selectedModel && !options.length
-        ? '此模型未配置思考档位。'
-        : description;
+    : strategyUnresolved
+      ? '当前模型没有匹配此策略的思考档位，实际不会发送思考参数。'
+      : !selectedModel && emptyModelDesc
+        ? emptyModelDesc
+        : selectedModel && !options.length
+          ? '此模型未配置思考档位。'
+          : description;
 
   return (
     <Row
@@ -99,10 +136,21 @@ export function ApiReasoningEffortRow({
         <FormSelect
           className="weq-set-input"
           aria-label={ariaLabel ?? label}
-          value={value}
-          disabled={disabled || models.isLoading || options.length === 0}
+          value={options.length > 0 ? value : ''}
+          disabled={disabled || loading || options.length === 0}
           onChange={(event) => onChange(event.target.value)}
         >
+          {options.length === 0 ? (
+            <option value="" data-placeholder disabled>
+              {emptyOptionLabel}
+            </option>
+          ) : (
+            REASONING_EFFORT_STRATEGIES.map((item) => (
+              <option value={item} key={item}>
+                {effortStrategyLabel(item, selectedModel?.thinking)}
+              </option>
+            ))
+          )}
           {options.map((item) => (
             <option value={item} key={item}>
               {effortOptionLabel(item)}
@@ -212,7 +260,7 @@ export function ApiModelSelect({
         {missing && value ? (
           <option value={key(value)}>
             {providers.isLoading || providers.error ? '已保存' : '已保存但不可用'}：
-            {value.providerId} · {value.model}
+            {value.providerId} / {value.model}
           </option>
         ) : null}
         {groups.map((provider) => (
@@ -220,7 +268,7 @@ export function ApiModelSelect({
             {provider.models.map((model) => (
               <option key={model.id} value={key({ providerId: provider.id, model: model.id })}>
                 {model.label || model.id}
-                {groups.length > 1 ? ` · ${groupLabels.get(provider.id)}` : ''}
+                {groups.length > 1 ? `（${groupLabels.get(provider.id)}）` : ''}
               </option>
             ))}
           </optgroup>

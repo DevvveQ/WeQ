@@ -151,8 +151,8 @@ function Metadata({ record, snapshot }: { record: MessageRecordFields; snapshot?
                       aria-haspopup="dialog"
                       onClick={() => setBlob({ hex: value.data, columnName: name ?? field })}
                     >
-                      <NumericText>{value.bytes.toLocaleString('zh-CN')}</NumericText> 字节 · 查看
-                      Hex
+                      <NumericText>{value.bytes.toLocaleString('zh-CN')}</NumericText> 字节（查看
+                      Hex）
                     </button>
                   ) : (
                     <RecordValue value={value === '' ? '""' : value} numberFont={numberFont} />

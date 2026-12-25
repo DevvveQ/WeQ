@@ -57,7 +57,18 @@ async function reply(path: string, input: Record<string, unknown> = {}) {
       notifyTargets: [],
     };
   if (path === 'account.intentSense.getStatus')
-    return { enabled: false, engine: 'api', apiConfigured: true, conversationOverrides: {} };
+    return {
+      enabled: false,
+      suggestionsEnabled: false,
+      profileEnabled: false,
+      engine: 'api',
+      apiConfigured: true,
+      suggestionApiConfigured: true,
+      profileAvailable: true,
+      conversationOverrides: {},
+      suggestionOverrides: {},
+      profileOverrides: {},
+    };
   if (path === 'account.qqActions.qzoneFriendPermissionList') return [];
   if (path === 'clientState.get') return structuredClone(preferences);
   if (path === 'bootstrap.getSettings') return {};

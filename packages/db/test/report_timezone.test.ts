@@ -103,6 +103,18 @@ it('私聊方向统计优先按 40013 归类，避免漏计 40040=0 的他端补
     speeches.push(...batch);
   }
   expect(speeches).toHaveLength(4);
+
+  // 5 小时静默边界（LAG 窗口函数）：恰好等于 18000s 不切分，超过 18000s 才算新开场。
+  add.run(8, 8, 1, 1, 'u_self', 'u_peer', 1, 1, ts + 60 + 18000, body);
+  add.run(9, 9, 1, 1, 'u_self', 'u_peer', 1, 1, ts + 60 + 18000 + 18001, body);
+  add.run(10, 1, 1, 2, 'u_self', 'u_peer2', 2, 0, ts + 10, body);
+  const gapTallies = (await c2c.initiationTallies({ startTime: ts, endTime: ts + 86400 })).sort(
+    (a, b) => a.peerUid.localeCompare(b.peerUid),
+  );
+  expect(gapTallies).toEqual([
+    { peerUid: 'u_peer', mine: 1, theirs: 1, total: 2, myMessages: 6, theirMessages: 3 },
+    { peerUid: 'u_peer2', mine: 1, theirs: 0, total: 1, myMessages: 1, theirMessages: 0 },
+  ]);
 });
 
 it('群聊方向与时段统计优先按 40013 归类，并单独扣除同步占位空壳', async () => {

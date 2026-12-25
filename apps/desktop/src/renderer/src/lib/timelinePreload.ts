@@ -1,4 +1,5 @@
 import { defaultRangeExtractor, type Range } from '@tanstack/react-virtual';
+import type { MultiImageLayout } from '@weq/service/client-preferences';
 import type { Message } from '../im-template/template/types';
 import {
   chatImageGridAt,
@@ -10,12 +11,16 @@ import {
 const MAX_PRELOAD_ROWS = 48;
 const MAX_RETAINED_ROWS = 32;
 
-export function estimateTimelineRowHeight(message: Message | undefined): number {
+export function estimateTimelineRowHeight(
+  message: Message | undefined,
+  options?: { multiImageLayout?: MultiImageLayout },
+): number {
   if (!message) return 96;
   let elementsHeight = 0;
   const elements = message.qqElements ?? [];
+  const useGrid = options?.multiImageLayout === 'grid';
   for (let index = 0; index < elements.length; index++) {
-    const grid = chatImageGridAt(elements, index);
+    const grid = useGrid ? chatImageGridAt(elements, index) : null;
     if (grid) {
       const { count, columns } = grid;
       const tileHeight = (CHAT_IMAGE_GRID_WIDTH - (columns - 1) * CHAT_IMAGE_GRID_GAP) / columns;

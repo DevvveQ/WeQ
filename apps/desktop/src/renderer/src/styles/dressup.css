@@ -391,7 +391,7 @@
 .weq-dress-current-action {
   display: grid;
   width: 28px;
-  height: 32px;
+  height: 28px;
   place-items: center;
   border: 0;
   border-radius: 6px;
@@ -610,6 +610,7 @@
 
 .weq-dress-card-body strong {
   font-size: 13px;
+  line-height: 19px;
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -618,6 +619,7 @@
 
 .weq-dress-card-body small {
   font-size: 11px;
+  line-height: 15px;
   color: var(--weq-fg-muted);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -690,6 +692,10 @@ html[data-theme='dark'] .weq-dress-save {
 
 /* ===== 列表加载骨架(shimmer) =====
  * 与 .weq-dress-card 同构:预览格 + 两行文字 + 按钮,避免首屏在「转圈 / 卡片」间跳版。 */
+.weq-dress-skeleton {
+  animation: weq-loading-delay 120ms step-end both;
+}
+
 .weq-dress-skel-block {
   display: block;
   border-radius: 6px;
@@ -711,17 +717,19 @@ html[data-theme='dark'] .weq-dress-save {
 
 .weq-dress-skel-line {
   width: 68%;
-  height: 10px;
+  height: 13px;
+  margin: 3px 0;
 }
 
 .weq-dress-skel-line.is-short {
   width: 46%;
-  height: 8px;
+  height: 11px;
+  margin: 2px 0;
 }
 
 .weq-dress-skel-btn {
-  flex: 1 1 auto;
-  height: 26px;
+  width: 100%;
+  height: 30px;
   border-radius: 8px;
 }
 

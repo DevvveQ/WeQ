@@ -334,7 +334,7 @@
 
 .weq-exp-row-meta small {
   font-size: 12px;
-  color: #97a2b0;
+  color: var(--weq-fg-time);
 }
 
 .weq-exp-row-check {
@@ -445,6 +445,10 @@ html[data-weq-input='touch'] .weq-exp-dialog-close {
 /* 重构后的分板块宽灯箱 */
 .weq-exp-dialog.is-wide {
   width: min(920px, calc(100vw - 48px));
+}
+
+.weq-exp-modal-scrim > .weq-exp-dialog.is-wide {
+  height: min(680px, 88vh);
 }
 
 .weq-exp-dialog.is-wide .weq-exp-dialog-body {
@@ -622,7 +626,7 @@ html[data-weq-input='touch'] .weq-exp-dialog-close {
   cursor: not-allowed;
 }
 
-/* ===== 灯箱 · 大按钮主开关 ===== */
+/* ===== 灯箱 - 大按钮主开关 ===== */
 .weq-exp-master {
   display: flex;
   align-items: center;
@@ -692,7 +696,7 @@ html[data-weq-input='touch'] .weq-exp-dialog-close {
   line-height: 1.4;
 }
 
-/* ===== 灯箱 · 小多选 chips（媒体子类 / 装扮子类 / 补全） ===== */
+/* ===== 灯箱 - 小多选 chips（媒体子类 / 装扮子类 / 补全） ===== */
 .weq-exp-kinds-wrap {
   display: flex;
   padding: 7px 0 7px 10px;
@@ -752,7 +756,7 @@ html[data-weq-input='touch'] .weq-exp-dialog-close {
   opacity: 0.5;
 }
 
-/* ===== 灯箱 · 导出格式多选 ===== */
+/* ===== 灯箱 - 导出格式多选 ===== */
 .weq-exp-format-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -830,7 +834,7 @@ html[data-weq-input='touch'] .weq-exp-dialog-close {
   flex: 1 1 14rem;
 }
 
-/* ===== 灯箱 · 补全选项（4.1 / 4.2 / 4.3 统一样式） ===== */
+/* ===== 灯箱 - 补全选项（4.1 / 4.2 / 4.3 统一样式） ===== */
 .weq-exp-step-row {
   display: flex;
   flex-direction: column;
@@ -1740,7 +1744,7 @@ html[data-theme='dark'] .weq-exp-card-skeleton {
   font-size: 12px;
 }
 
-/* 媒体补全结果摘要（成功 xx · 失败 xx）。 */
+/* 媒体补全结果摘要（成功 xx，失败 xx）。 */
 .weq-exp-detail-complete {
   display: inline-flex;
   align-items: center;
@@ -1949,6 +1953,7 @@ html[data-theme='dark'] .weq-exp-detail-stage-failures {
 .weq-exp-fail-dialog {
   max-width: 560px;
   width: 92vw;
+  min-height: min(360px, 88vh);
 }
 
 .weq-exp-fail-filters {
@@ -2227,7 +2232,6 @@ html[data-theme='dark'] .weq-exp-mode-text small,
 html[data-theme='dark'] .weq-exp-pane-title span,
 html[data-theme='dark'] .weq-exp-foot-label,
 html[data-theme='dark'] .weq-exp-foot-hint,
-html[data-theme='dark'] .weq-exp-row-meta small,
 html[data-theme='dark'] .weq-exp-list-state,
 html[data-theme='dark'] .weq-exp-empty-desc,
 html[data-theme='dark'] .weq-exp-detail-meta,
@@ -2468,7 +2472,7 @@ html[data-theme='dark'] .weq-exp-sched-empty {
   color: #8a98ad;
 }
 
-/* 好友预览列表（导出联系人 · 好友）：跟随分组 chips，填满余下空间。 */
+/* 好友预览列表（导出联系人 - 好友）：跟随分组 chips，填满余下空间。 */
 .weq-exp-friends {
   flex: 1 1 auto;
   min-height: 0;
@@ -2504,7 +2508,7 @@ html[data-theme='dark'] .weq-exp-sched-empty {
   background: transparent;
 }
 
-/* ---- 导出收藏 · 预览行 ---- */
+/* ---- 导出收藏 - 预览行 ---- */
 
 /* 行首 kind 图标块（对齐好友预览的头像位）。 */
 .weq-exp-col-icon {
@@ -2926,6 +2930,18 @@ html[data-theme='dark'] .weq-emb-sentinel {
   color: #6d7a8c;
 }
 
+.weq-exp-skel-slot {
+  display: contents;
+}
+
+.weq-exp-skel-slot.is-pending > * {
+  visibility: hidden;
+}
+
+.weq-exp-skel-slot.is-pending .weq-exp-skel {
+  animation: none;
+}
+
 /* ---- skeleton / shimmer 占位（导出中心各列表加载态） ---- */
 .weq-exp-skel {
   display: block;
@@ -3020,10 +3036,13 @@ html[data-theme='dark'] .weq-exp-skel {
 .weq-exp-skel-sched-card {
   display: flex;
   flex-direction: column;
-  gap: 13px;
-  padding: 14px;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 88px;
+  box-sizing: border-box;
+  padding: 12px 13px;
   border: 1px solid rgba(0, 0, 0, 0.06);
-  border-radius: 12px;
+  border-radius: 11px;
   background: rgba(255, 255, 255, 0.5);
 }
 
@@ -3069,6 +3088,25 @@ html[data-theme='dark'] .weq-exp-skel-sched-card {
 .weq-exp-skel-sched-meta-item.is-short {
   width: 96px;
   opacity: 0.75;
+}
+
+.weq-exp-skel-sched-history {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.weq-exp-skel-sched-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+
+.weq-exp-skel-sched-history-line {
+  width: 140px;
+  height: 11px;
+  border-radius: 999px;
+  opacity: 0.8;
 }
 
 .weq-exp-skel-grid {

@@ -497,7 +497,7 @@ it('教育经历打开后才查询，展示全部同校记录和院系学历年�
   expect(document.body.textContent).toContain('合成院系');
   expect(document.body.textContent).toContain('本科');
   expect(document.body.textContent).toContain('研究生');
-  expect(document.body.textContent).toContain('2019 年入学 · 2023 年毕业');
+  expect(document.body.textContent).toContain('2019 年入学，2023 年毕业');
   expect(document.body.textContent).toContain('已认证');
   expect(document.body.textContent).not.toContain('加载更多');
 });

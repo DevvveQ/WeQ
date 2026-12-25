@@ -29,7 +29,7 @@ it('生成会话沿用实际消息时间，跳过空占位，汇总摘要不被�
   const row = assistantConversationRow({ id: 'hit', title: '会议', updatedAt: 13500, ...summary });
   const empty = assistantConversationRow({ id: 'new', title: '新会话', updatedAt: 16000 });
   expect(generatedAggregateRow('assistant', [row, empty]).lastMessage?.body).toBe(
-    '会议 · 已生成 报告',
+    '会议：已生成 报告',
   );
   const active = assistantConversationRow({
     id: 'active',
@@ -43,7 +43,7 @@ it('生成会话沿用实际消息时间，跳过空占位，汇总摘要不被�
   });
   expect(active.lastMessage?.body).toBe('会议纪要 请按发言人分组');
   expect(generatedAggregateRow('assistant', [row, active]).lastMessage?.body).toBe(
-    '会议纪要 · 会议纪要 请按发言人分组',
+    '会议纪要：会议纪要 请按发言人分组',
   );
   const group = latestGeneratedActivity(
     [{ senderKind: 'persona', senderId: 'clone-a', text: '[[voice:asset]]', ts: 22000 }],
@@ -310,25 +310,39 @@ it('未加载最近会话页也能从真实隐藏记录重建群聊和私聊，�
   expect(row.type).toBe('group');
   expect(row.hidden).toBe(true);
   expect(row.type === 'group' && row.group.name).toBe('本地群名');
-  const peer = archivedConversationRow({ ...record, targetUid: 'u_peer', chatType: 1 }, 'deleted', {
-    nick: '云昵称',
-    remark: '本地备注',
-    uin: '10002',
-  });
+  const peer = archivedConversationRow(
+    {
+      ...record,
+      targetUid: 'u_peer',
+      chatType: 1,
+      preview: { kind: 'text', textContent: '已删除会话的最后一条消息' },
+    },
+    'deleted',
+    {
+      nick: '云昵称',
+      remark: '本地备注',
+      uin: '10002',
+    },
+  );
   expect(peer.deleted).toBe(true);
   expect(peer.type === 'direct' && peer.otherUser.displayName).toBe('本地备注');
   expect(peer.type === 'direct' && peer.otherUser.identityValue).toBe('10002');
+  expect(peer.lastMessage?.body).toBe('已删除会话的最后一条消息');
+  expect(peer.lastMessage?.previewNodes).toEqual([{ t: 'text', text: '已删除会话的最后一条消息' }]);
 });
 it('会话视图默认不含隐藏与已删除会话，切换视图时关闭范围外会话', () => {
   expect(preferenceDefaults.allConversationsIncludeHidden).toBe(false);
   expect(preferenceDefaults.allConversationsIncludeDeleted).toBe(false);
+  expect(preferenceDefaults.showDeletedInRegularView).toBe(false);
   expect(preferenceDefaults.closeConversationOutsideView).toBe(true);
   expect(() =>
     validatePreferencePatch({
       allConversationsIncludeHidden: true,
       allConversationsIncludeDeleted: false,
+      showDeletedInRegularView: true,
       closeConversationOutsideView: true,
     }),
   ).not.toThrow();
   expect(() => validatePreferencePatch({ allConversationsIncludeHidden: 'true' })).toThrow();
+  expect(() => validatePreferencePatch({ showDeletedInRegularView: 'true' })).toThrow();
 });

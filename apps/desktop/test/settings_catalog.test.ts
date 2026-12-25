@@ -205,7 +205,16 @@ describe('feature_search', () => {
 
     it('功能指向真实入口，设置别名指向具体控件而不是执行配置变更', () => {
       expect(searchAppEntries('年度报告')[0]?.target).toEqual({ kind: 'view', view: 'annual' });
-      expect(searchAppEntries('导出查看器')[0]?.target).toEqual({ kind: 'tool', tool: 'viewer' });
+      expect(searchAppEntries('导出查看器')[0]?.target).toEqual({
+        kind: 'tool',
+        tool: 'export',
+        exportTab: 'viewer',
+      });
+      expect(searchAppEntries('分析报告')[0]?.target).toEqual({
+        kind: 'tool',
+        tool: 'analysis',
+        analysisTab: 'reports',
+      });
       for (const keyword of ['主题模式', '基础模式', '深色模式']) {
         expect(searchAppEntries(keyword)[0]?.target).toEqual({
           kind: 'setting',
@@ -281,5 +290,17 @@ describe('feature_search', () => {
         item,
       });
     });
+
+    it.each(['头像随滚动贴边跟随', '仿 TG 头像', '吸顶头像'])(
+      '%s 定位到消息显示独立开关',
+      (keyword) => {
+        expect(searchAppEntries(keyword)[0]?.target).toEqual({
+          kind: 'setting',
+          section: 'message-content',
+          item: '头像随滚动贴边跟随',
+          settingId: 'sticky-message-avatar',
+        });
+      },
+    );
   });
 });

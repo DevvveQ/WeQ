@@ -216,11 +216,14 @@ function QzoneBatchProgress({ owner }: { owner: string }) {
 }
 
 /** 秒级时间戳 → `YYYY-MM-DD`（媒体格子的日期角标）。 */
-/** 延时 skeleton 包装（快速加载不闪骨架，与导出中心同款）。 */
-function Debounced({ children }: { children: ReactElement }): ReactElement | null {
+/** 延时 skeleton 包装（前 80ms 不可见占位保留网格高度，快速加载不闪骨架也不塌陷）。 */
+function Debounced({ children }: { children: ReactElement }): ReactElement {
   const visible = useDebouncedLoading(true, 80);
-  if (!visible) return null;
-  return children;
+  return (
+    <div className={visible ? 'weq-qzal-skel-slot' : 'weq-qzal-skel-slot is-pending'} aria-hidden>
+      {children}
+    </div>
+  );
 }
 
 /** 相册列表骨架（相册卡片形态）。 */
@@ -241,7 +244,7 @@ function AlbumListSkeleton(): ReactElement {
   );
 }
 
-/** 媒体网格骨架（媒体卡片形态）。 */
+/** 媒体网格骨架（与 .weq-qzal-media-card 同构：边框 + 1:1 缩略图 + 名称/时间元信息）。 */
 function MediaGridSkeleton({ cells = 12 }: { cells?: number }): ReactElement {
   return (
     <Debounced>
@@ -250,6 +253,10 @@ function MediaGridSkeleton({ cells = 12 }: { cells?: number }): ReactElement {
           // biome-ignore lint/suspicious/noArrayIndexKey: 静态占位列表
           <div className="weq-qzal-skel-media" key={i}>
             <span className="weq-qzal-skel weq-qzal-skel-thumb" />
+            <span className="weq-qzal-skel-media-meta">
+              <span className="weq-qzal-skel weq-qzal-skel-media-name" />
+              <span className="weq-qzal-skel weq-qzal-skel-media-time" />
+            </span>
           </div>
         ))}
       </div>
@@ -1264,7 +1271,7 @@ export function AlbumGridView({
                   个媒体
                   {album.desc ? (
                     <>
-                      {' · '}
+                      {'，'}
                       <span data-privacy-sensitive>{album.desc}</span>
                     </>
                   ) : null}
@@ -1431,7 +1438,7 @@ export function MediaView({
     ? `${imgs} 张`
     : !imgs
       ? `${videos} 个视频`
-      : `${imgs} 张 · ${videos} 个视频`;
+      : `${imgs} 张，${videos} 个视频`;
 
   /** 触发翻页：先清失败态，await 完才放开锁（同步防抖，挡同一帧重复触发）。 */
   const triggerLoadMore = useCallback(async (): Promise<void> => {
@@ -1560,9 +1567,9 @@ export function MediaView({
           </button>
         )}
         <span className="weq-qzal-count">
-          {onJumpToAlbum ? null : `${albumName || (embedded ? '未命名相册' : '')} · `}
+          {!onJumpToAlbum && (albumName || embedded) ? `${albumName || '未命名相册'}：` : null}
           <NumericText>{countText}</NumericText>
-          {total > photos.length ? <NumericText>{` · 共 ${total} 项`}</NumericText> : ''}
+          {total > photos.length ? <NumericText>{`，共 ${total} 项`}</NumericText> : ''}
         </span>
         {onJumpToAlbum ? null : <QzoneBatchProgress owner={hostUin} />}
         {embedded && (photos.length > 0 || sharedSelection.selectionMode) ? toolbar : null}

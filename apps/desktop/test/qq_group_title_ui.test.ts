@@ -60,6 +60,18 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
       qqWrite: {
         friendRoster: { useQuery: () => ({ data: undefined }) },
         friendRemarkState: { useQuery: () => ({ data: undefined }) },
+        groupNameState: {
+          useQuery: () => ({
+            data: undefined,
+            refetch: async () => ({ data: { name: '新群名称' } }),
+          }),
+        },
+        groupRemarkState: {
+          useQuery: () => ({
+            data: undefined,
+            refetch: async () => ({ data: { remark: '' } }),
+          }),
+        },
         friendSpecialCareState: { useQuery: () => ({ data: undefined }) },
         friendSpecialCare: { useMutation: () => ({}) },
         friendDisturbState: { useQuery: () => ({ data: undefined, isFetching: false }) },

@@ -98,6 +98,7 @@ import { useConversationClickTarget } from '../../hooks/useConversationClickTarg
 import { useConversationHoverOrder } from '../../hooks/useConversationHoverOrder';
 import { useMobileBack } from '../../hooks/useMobileNavigation';
 import { useMobileWebLayout } from '../../hooks/useMobileWebViewport';
+import { subscribeResponsiveLayout } from '../../lib/responsiveLayout';
 import { usePreferenceValue } from '../../lib/clientPreferences';
 import { useViewState } from '../../state/view';
 import {
@@ -610,23 +611,48 @@ export function ConversationList({
     setKeyword('');
   }, [locateId, locateRevision, setKeyword]);
   useLayoutEffect(() => {
-    const measure = () => {
-      if (!viewportRef.current) return;
-      const listHeight = viewportRef.current.clientHeight;
+    const viewport = viewportRef.current;
+    if (!viewport) return;
+    // 行高仅在密度、外观或响应式断点切换时变化，不在逐像素缩放回调里反复 getComputedStyle。
+    const readRowHeight = () => {
+      const current = viewportRef.current;
+      if (!current) return 62;
       const configured = Number.parseFloat(
-        getComputedStyle(viewportRef.current).getPropertyValue('--weq-conversation-row-height'),
+        getComputedStyle(current).getPropertyValue('--weq-conversation-row-height'),
       );
-      const rowHeight = Number.isFinite(configured) && configured > 0 ? configured : 62;
+      return Number.isFinite(configured) && configured > 0 ? configured : 62;
+    };
+    let resizeFrame: number | null = null;
+    const measure = () => {
+      if (resizeFrame !== null) {
+        window.cancelAnimationFrame(resizeFrame);
+        resizeFrame = null;
+      }
+      const current = viewportRef.current;
+      if (!current) return;
+      const listHeight = current.clientHeight;
+      const rowHeight = readRowHeight();
       setListSize((previous) =>
         previous?.listHeight === listHeight && previous.rowHeight === rowHeight
           ? previous
           : { listHeight, rowHeight },
       );
     };
+    const scheduleMeasure = () => {
+      if (resizeFrame === null) resizeFrame = window.requestAnimationFrame(measure);
+    };
     measure();
-    const observer = new ResizeObserver(measure);
-    if (viewportRef.current) observer.observe(viewportRef.current);
-    return () => observer.disconnect();
+    const observer = new ResizeObserver(scheduleMeasure);
+    observer.observe(viewport);
+    const unsubscribeLayout = subscribeResponsiveLayout(scheduleMeasure);
+    const compactMedia = window.matchMedia?.('(max-width: 720px)');
+    compactMedia?.addEventListener('change', scheduleMeasure);
+    return () => {
+      observer.disconnect();
+      unsubscribeLayout();
+      compactMedia?.removeEventListener('change', scheduleMeasure);
+      if (resizeFrame !== null) window.cancelAnimationFrame(resizeFrame);
+    };
   }, [density, componentStyle]);
   useEffect(() => {
     if (keyword && hasMore && !loadingMore) onLoadMore?.();
@@ -1193,7 +1219,7 @@ export function ConversationList({
                         {showGroupKeyword ? (
                           <span className={cn('row-mention-alert')}>
                             {groupKeywordWords.length > 0
-                              ? `[群提醒词·${groupKeywordWords.join('、')}]`
+                              ? `[群提醒词：${groupKeywordWords.join('、')}]`
                               : '[群提醒词]'}
                           </span>
                         ) : null}
@@ -1263,7 +1289,7 @@ export function ConversationList({
                         title="有新互动"
                       />
                     ) : !unreadCount && muted ? (
-                      <BellOff className="row-muted" size={15} />
+                      <BellOff className="row-muted" size={12} strokeWidth={1.65} />
                     ) : null
                   }
                 />
@@ -1366,9 +1392,9 @@ export function ConversationList({
                         ? '取消免打扰'
                         : '消息免打扰',
                       icon: actionMenu.conversation.preference?.muted ? (
-                        <Bell size={16} />
+                        <Bell size={15} strokeWidth={1.75} />
                       ) : (
-                        <BellOff size={16} />
+                        <BellOff size={15} strokeWidth={1.75} />
                       ),
                       action: () =>
                         directory.onMuteGenerated?.(
@@ -2237,6 +2263,9 @@ const offlineContactStatuses = new Set(['离线', '隐身']);
 const ContactListContent = memo(function ContactListContent({
   active = true,
   contacts,
+  contactsError,
+  contactsUsingFallback = false,
+  onRetryContacts,
   categoryDefinitions = EMPTY_CONTACT_OPTIONS,
   specialSections = EMPTY_CONTACT_OPTIONS,
   trailingSections = EMPTY_CONTACT_OPTIONS,
@@ -2246,6 +2275,9 @@ const ContactListContent = memo(function ContactListContent({
 }: {
   active?: boolean;
   contacts: Contact[];
+  contactsError?: string | null;
+  contactsUsingFallback?: boolean;
+  onRetryContacts?: () => void;
   categoryDefinitions?: readonly {
     id: number;
     name: string;
@@ -2672,12 +2704,31 @@ const ContactListContent = memo(function ContactListContent({
             正在读取在线状态…
           </small>
         )}
-        {!categories.length && !presenceLoading && !friendDirectory?.error && (
+        {!categories.length && !presenceLoading && !friendDirectory?.error && !contactsError && (
           <EmptyState
             title={hasFilters ? '没有符合条件的联系人' : '暂无联系人'}
             body={hasFilters ? '可调整筛选条件。' : '通过 ID 搜索或邀请链接添加联系人。'}
             icon={<UserRound />}
           />
+        )}
+        {contactsError && (
+          <div className="contact-cat-description" role="alert">
+            <small>
+              {contactsUsingFallback
+                ? `本地好友列表读取失败，已临时展示在线名册：${contactsError}`
+                : `好友列表读取失败：${contactsError}`}
+            </small>
+            {onRetryContacts && (
+              <button
+                type="button"
+                title="重新读取好友列表"
+                aria-label="重新读取好友列表"
+                onClick={onRetryContacts}
+              >
+                <RefreshCw size={14} />
+              </button>
+            )}
+          </div>
         )}
         {friendDirectory?.error && (
           <div className="contact-cat-description" role="alert">

@@ -57,7 +57,11 @@ import type {
   MailStatus,
   MailSummary,
 } from '@weq/service/mail';
-import { SYSTEM_MAIL_FOLDERS } from '@weq/service/mail-wire';
+import {
+  DEFAULT_MAIL_IMAGE_DISPLAY_MODE,
+  SYSTEM_MAIL_FOLDERS,
+  type MailImageDisplayMode,
+} from '@weq/service/mail-wire';
 import { useDialog } from '../../components/Dialog.shared';
 import { CheckPill } from '../../components/settings/controls';
 import { useToastApi } from '../../components/Toast.shared';
@@ -130,6 +134,7 @@ export function MailPage({
   active = true,
   searchTarget,
   settingsOpen = false,
+  imageDisplayMode = DEFAULT_MAIL_IMAGE_DISPLAY_MODE,
   onToggleSettings,
 }: {
   api: MailApi;
@@ -137,6 +142,7 @@ export function MailPage({
   active?: boolean;
   searchTarget?: MailOpenTarget | null;
   settingsOpen?: boolean;
+  imageDisplayMode?: MailImageDisplayMode;
   onToggleSettings?: (trigger: HTMLButtonElement) => void;
 }) {
   const notificationToast = useToastApi();
@@ -1381,7 +1387,12 @@ export function MailPage({
                     </div>
                   ) : (
                     <div className="weq-mail-message-content weq-mail-sensitive">
-                      <MailBody key={detail.id} html={detail.html} api={api} />
+                      <MailBody
+                        key={detail.id}
+                        html={detail.html}
+                        api={api}
+                        imageDisplayMode={imageDisplayMode}
+                      />
                     </div>
                   )}
                   {detail.attachments.length ? (
@@ -1406,7 +1417,7 @@ export function MailPage({
                             <span className="weq-number weq-number-inherit">
                               {formatMailSize(item.size)}
                             </span>
-                            {item.big ? ' · 超大附件' : ''}
+                            {item.big ? '（超大附件）' : ''}
                           </small>
                           <button
                             type="button"

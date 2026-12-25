@@ -7,10 +7,12 @@ import {
 } from '../src/renderer/src/lib/contactCardSections';
 
 describe('名片设置分区', () => {
-  it('每个可配置字段恰好归入一个可见分区', () => {
-    const groups = new Set<string>(CONTACT_CARD_SECTIONS.map(({ key }) => key));
+  it('每个可配置字段恰好归入一个可见分区，且分区按本地 → 快速 OIDB → 慢速媒体分层', () => {
+    const keys = CONTACT_CARD_SECTIONS.map(({ key }) => key);
+    const groups = new Set<string>(keys);
     for (const [field] of CONTACT_CARD_FIELDS)
       expect(groups.has(contactCardFieldGroup(field))).toBe(true);
+    expect(keys).toEqual(['identity', 'basic', 'account', 'social', 'display', 'bot', 'history']);
   });
 
   it('按名片实际位置归类身份、展示及账号资料', () => {

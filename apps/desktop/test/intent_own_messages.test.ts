@@ -26,8 +26,10 @@ const fixture = vi.hoisted(() => ({
   },
   context: {
     active: true,
+    automatic: true,
     persistentDisplay: true,
     hoverDisplay: true,
+    loadingAnimation: true,
     version: 1,
     kind: 'group',
     conv: 'fixture',
@@ -84,8 +86,10 @@ beforeEach(() => {
   vi.useFakeTimers();
   fixture.context.getAnalysis.mockReset().mockReturnValue(fixture.result);
   fixture.context.active = true;
+  fixture.context.automatic = true;
   fixture.context.persistentDisplay = true;
   fixture.context.hoverDisplay = true;
+  fixture.context.loadingAnimation = true;
   fixture.context.settled = true;
   fixture.context.isPending.mockReset().mockReturnValue(false);
   fixture.context.isUnavailable.mockReset().mockReturnValue(false);

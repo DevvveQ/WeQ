@@ -3,7 +3,7 @@ import { thinkingLevelLabel } from '@weq/agentlab/thinking';
 import { useEffortFire } from './useEffortFire';
 
 /**
- * 思考档位滑条：levels 只包含模型真实支持的档位（从低到高）。
+ * 思考档位滑条：levels 首项为空串时表示「跟随模型」，其余为模型真实支持的档位（从低到高）。
  * 档位不足两个时禁用且不可拖动；当前值不在档位内时显示最接近的有效档位。
  */
 export function EffortSlider({
@@ -33,7 +33,7 @@ export function EffortSlider({
   const current = levels[nearestIndex] ?? levels[0] ?? '';
   const full = !unavailable && nearestIndex === max;
   const progress = max > 0 ? Math.min(Math.max(boundedPos / max, 0), 1) : 0;
-  const label = current ? thinkingLevelLabel(current) : '不支持';
+  const label = current ? thinkingLevelLabel(current) : levels.length > 0 ? '跟随模型' : '不支持';
   const hint = unavailable ? '当前模型不支持选择思考等级' : label;
   const disabledState = disabled || unavailable;
   const maskEdge = Math.min(progress * 100 + 2, 100);

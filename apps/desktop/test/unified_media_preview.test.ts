@@ -876,39 +876,48 @@ it('文件图片与普通图片共用网格和画廊顺序，保存仍取原文�
       fileThumbLocalPath: '/synthetic/nt_data/File/Thumb/sample_750.jpg',
     },
   });
-  await act(async () =>
-    root.render(
-      h(
-        ChatMediaGallery,
-        {
-          messages: [{ msgId: '4', sendTime: 1, elements: [pic, file, pic] }],
-          conv: '42',
-          kind: 'group',
-        },
+  act(() =>
+    acceptPreferences({ revision: 7, values: { multiImageLayout: 'grid' }, records: {} }, false),
+  );
+  try {
+    await act(async () =>
+      root.render(
         h(
-          MessageImageContext.Provider,
-          { value: true },
-          h(QqMessageContent, { elements: [pic, file, pic], msgId: '4', sendTimeMs: 1000 }),
+          ChatMediaGallery,
+          {
+            messages: [{ msgId: '4', sendTime: 1, elements: [pic, file, pic] }],
+            conv: '42',
+            kind: 'group',
+          },
+          h(
+            MessageImageContext.Provider,
+            { value: true },
+            h(QqMessageContent, { elements: [pic, file, pic], msgId: '4', sendTimeMs: 1000 }),
+          ),
         ),
       ),
-    ),
-  );
-  expect(host.querySelectorAll('.qq-image-grid-tile')).toHaveLength(3);
-  expect(
-    host.querySelector('[aria-label="查看图片：sample.png"] img')?.getAttribute('src'),
-  ).toContain('sample_750.jpg');
-  expect(host.querySelectorAll('.qq-media-image')).toHaveLength(3);
-  const fileButton = host.querySelector<HTMLButtonElement>('[aria-label="查看图片：sample.png"]')!;
-  act(() => fileButton.querySelector('img')!.dispatchEvent(new Event('load')));
-  act(() => fileButton.click());
-  const preview = usePreviews.getState().sessions.get(document);
-  expect(preview?.initialKey).toBe('4:1');
-  expect(preview?.items).toHaveLength(3);
-  expect(preview?.items[1]?.saveSource).toMatchObject({
-    kind: 'chat-file',
-    msgId: '4',
-    token: 'file-token',
-  });
+    );
+    expect(host.querySelectorAll('.qq-image-grid-tile')).toHaveLength(3);
+    expect(
+      host.querySelector('[aria-label="查看图片：sample.png"] img')?.getAttribute('src'),
+    ).toContain('sample_750.jpg');
+    expect(host.querySelectorAll('.qq-media-image')).toHaveLength(3);
+    const fileButton = host.querySelector<HTMLButtonElement>(
+      '[aria-label="查看图片：sample.png"]',
+    )!;
+    act(() => fileButton.querySelector('img')!.dispatchEvent(new Event('load')));
+    act(() => fileButton.click());
+    const preview = usePreviews.getState().sessions.get(document);
+    expect(preview?.initialKey).toBe('4:1');
+    expect(preview?.items).toHaveLength(3);
+    expect(preview?.items[1]?.saveSource).toMatchObject({
+      kind: 'chat-file',
+      msgId: '4',
+      token: 'file-token',
+    });
+  } finally {
+    act(() => acceptPreferences({ revision: 8, values: {}, records: {} }, false));
+  }
   act(() => closeMediaPreview(document));
 });
 it('MOV 附件沿用行内视频和同一组预览，保存仍使用原始聊天文件', async () => {
@@ -1133,32 +1142,43 @@ it('同一消息的连续图片组成网格，按原媒体位置打开并继续�
     picture('after-text'),
   ];
   const message = { msgId: '4', sendTime: 1, elements };
-  await act(async () =>
-    root.render(
-      h(
-        'div',
-        null,
-        h(
-          ChatMediaGallery,
-          { messages: [message] },
-          h(QqMessageContent, { elements, msgId: '4', sendTimeMs: 1000 }),
-        ),
-        h(MediaPreviewHost),
-      ),
-    ),
+  act(() =>
+    acceptPreferences({ revision: 9, values: { multiImageLayout: 'grid' }, records: {} }, false),
   );
-  markImagesLoaded('.qq-image-grid img');
-  const tiles = document.querySelectorAll<HTMLButtonElement>('.qq-image-grid button.qq-media-wrap');
-  expect([...tiles].map((tile) => tile.getAttribute('aria-label'))).toEqual([
-    '查看图片：next.png',
-    '查看图片：last.png',
-  ]);
-  expect(document.querySelector('.qq-message-body')?.textContent).toContain('原有正文');
-  await act(async () => tiles[0]!.click());
-  expect(document.querySelector('.weq-preview-count')?.textContent).toBe('3 / 5');
-  await act(async () => button('下一项媒体').click());
-  expect(document.querySelector('.weq-preview-count')?.textContent).toBe('4 / 5');
-  expect(document.querySelector('.weq-unified-preview img')?.getAttribute('alt')).toBe('last.png');
+  try {
+    await act(async () =>
+      root.render(
+        h(
+          'div',
+          null,
+          h(
+            ChatMediaGallery,
+            { messages: [message] },
+            h(QqMessageContent, { elements, msgId: '4', sendTimeMs: 1000 }),
+          ),
+          h(MediaPreviewHost),
+        ),
+      ),
+    );
+    markImagesLoaded('.qq-image-grid img');
+    const tiles = document.querySelectorAll<HTMLButtonElement>(
+      '.qq-image-grid button.qq-media-wrap',
+    );
+    expect([...tiles].map((tile) => tile.getAttribute('aria-label'))).toEqual([
+      '查看图片：next.png',
+      '查看图片：last.png',
+    ]);
+    expect(document.querySelector('.qq-message-body')?.textContent).toContain('原有正文');
+    await act(async () => tiles[0]!.click());
+    expect(document.querySelector('.weq-preview-count')?.textContent).toBe('3 / 5');
+    await act(async () => button('下一项媒体').click());
+    expect(document.querySelector('.weq-preview-count')?.textContent).toBe('4 / 5');
+    expect(document.querySelector('.weq-unified-preview img')?.getAttribute('alt')).toBe(
+      'last.png',
+    );
+  } finally {
+    act(() => acceptPreferences({ revision: 10, values: {}, records: {} }, false));
+  }
 });
 
 it('独立图片窗口的文件名栏不依赖 React 上下文，其他文档仍保留内联顶栏', () => {
@@ -1182,7 +1202,7 @@ it('独立图片窗口的文件名栏不依赖 React 上下文，其他文档仍
       ),
     );
     expect(popup.document.querySelector('.weq-preview-header')).toBeNull();
-    expect(popup.document.title).toBe('独立图片 · 2 / 3');
+    expect(popup.document.title).toBe('独立图片 - 2 / 3');
     expect(updated).toHaveBeenLastCalledWith({ title: '独立图片', count: '2 / 3' });
     act(() =>
       root.render(
@@ -1198,7 +1218,7 @@ it('独立图片窗口的文件名栏不依赖 React 上下文，其他文档仍
         ),
       ),
     );
-    expect(popup.document.title).toBe('下一张 · 3 / 3');
+    expect(popup.document.title).toBe('下一张 - 3 / 3');
     expect(updated).toHaveBeenLastCalledWith({ title: '下一张', count: '3 / 3' });
     act(() =>
       root.render(
@@ -1248,7 +1268,7 @@ it('桌面各入口的直接预览统一到独立窗，视频可单独打开且�
     expect(open).toHaveBeenCalledTimes(1);
     expect(document.querySelector('[data-weq-media-preview]')).toBeNull();
     expect(popup.document.querySelector('.weq-preview-header')).toBeNull();
-    expect(popup.document.title).toBe('视频B · 1 / 1');
+    expect(popup.document.title).toBe('视频B - 1 / 1');
     expect(popup.document.body.textContent).toContain('业务详情');
     expect(selected).toHaveBeenCalledWith('b');
     await act(async () => root.render(scene(true, '更新后的业务详情')));
@@ -1297,14 +1317,14 @@ it('直接入口在业务页面隐藏时关闭独立窗，再打开保留当前�
     await act(async () =>
       popup.document.querySelector<HTMLButtonElement>('[aria-label="下一项媒体"]')!.click(),
     );
-    expect(popup.document.title).toBe('视频B · 2 / 3');
+    expect(popup.document.title).toBe('视频B - 2 / 3');
     await act(async () => root.render(scene(false)));
     expect(nativeClose).toHaveBeenCalled();
     expect(close).not.toHaveBeenCalled();
     const next = new HappyWindow();
     open.mockReturnValue(next as unknown as Window);
     await act(async () => root.render(scene(true)));
-    await vi.waitFor(() => expect(next.document.title).toBe('视频B · 2 / 3'));
+    await vi.waitFor(() => expect(next.document.title).toBe('视频B - 2 / 3'));
     expect(next.document.querySelector('.weq-preview-header')).toBeNull();
     await act(async () => root.render(scene(false)));
     open.mockReturnValue(null);
@@ -1340,7 +1360,7 @@ it('独立预览窗去掉内部重复标题栏并将图片名称与数量同步�
     expect(popup.document.activeElement).toBe(shell);
     expect(popup.document.documentElement.getAttribute('data-weq-input-modality')).toBe('pointer');
     expect(popup.document.querySelector('.weq-preview-header')).toBeNull();
-    expect(popup.document.title).toBe('图片A · 1 / 3');
+    expect(popup.document.title).toBe('图片A - 1 / 3');
     expect(popup.document.querySelector('.weq-image-preview-window-title')?.textContent).toBe(
       '图片A',
     );
@@ -1350,7 +1370,7 @@ it('独立预览窗去掉内部重复标题栏并将图片名称与数量同步�
 
     const next = popup.document.querySelector<HTMLButtonElement>('[aria-label="下一项媒体"]')!;
     await act(async () => next.click());
-    expect(popup.document.title).toBe('视频B · 2 / 3');
+    expect(popup.document.title).toBe('视频B - 2 / 3');
     expect(popup.document.querySelector('.weq-image-preview-window-title')?.textContent).toBe(
       '视频B',
     );
@@ -1359,7 +1379,7 @@ it('独立预览窗去掉内部重复标题栏并将图片名称与数量同步�
     );
 
     await act(async () => handle.update([...items]));
-    expect(popup.document.title).toBe('视频B · 2 / 3');
+    expect(popup.document.title).toBe('视频B - 2 / 3');
     expect(popup.document.querySelector('.weq-image-preview-window-title')?.textContent).toBe(
       '视频B',
     );
@@ -1371,7 +1391,7 @@ it('独立预览窗去掉内部重复标题栏并将图片名称与数量同步�
       await Promise.resolve();
     });
     style.remove();
-    expect(popup.document.title).toBe('视频B · 2 / 3');
+    expect(popup.document.title).toBe('视频B - 2 / 3');
   } finally {
     act(() => closeMediaPreview(document));
     await Promise.resolve();

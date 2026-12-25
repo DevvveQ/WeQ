@@ -194,7 +194,7 @@ export function CaptureWindowHost() {
   const locked = useAppLock((state) => state.locked);
   const tool = useToolWindow({
     name: 'weq-capture',
-    title: 'WeQ · QQNT 抓包',
+    title: 'WeQ - QQNT 抓包',
     width: 1060,
     height: 780,
     bodyClass: 'weq-capture-window-body',

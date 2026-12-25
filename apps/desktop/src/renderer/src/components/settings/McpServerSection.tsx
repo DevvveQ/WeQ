@@ -386,7 +386,7 @@ export function McpServerSection(): ReactElement {
             data
               ? !enabled || running || waitingForAccount
                 ? serviceAddress
-                : `${serviceAddress} · 服务未监听，可尝试关闭后重新开启`
+                : `${serviceAddress}（服务未监听，可尝试关闭后重新开启）`
               : '—'
           }
           control={
@@ -787,7 +787,7 @@ function McpAccountAccess({
               label="默认令牌尚未授权任何账号"
               desc={
                 current
-                  ? `可先允许客户端只读访问当前账号 ${current.displayName}（${current.uin}${current.static ? ' · 静态备份' : ''}）的聊天记录。也可在下方分别设置权限。`
+                  ? `可先允许客户端只读访问当前账号 ${current.displayName}（${current.uin}${current.static ? '，静态备份' : ''}）的聊天记录。也可在下方分别设置权限。`
                   : '请在下方选择账号并设置权限。只查询聊天记录时，选择「只读」即可。'
               }
               control={
@@ -842,7 +842,7 @@ function McpAccountAccess({
                 const canRead = grant.configIds.includes(configId);
                 const canOperate = !isStatic && grant.writeConfigIds?.includes(configId);
                 const permission = !canRead ? 'none' : canOperate ? 'operate' : 'read';
-                const accountDesc = `${uin}${isStatic ? ' · 静态备份' : ''}`;
+                const accountDesc = `${uin}${isStatic ? '，静态备份' : ''}`;
                 return (
                   <Row
                     key={configId}
@@ -850,7 +850,7 @@ function McpAccountAccess({
                     desc={accountDesc}
                     control={
                       <SegmentedControl<McpAccountPermission>
-                        label={`${grant.label} · ${displayName}（${accountDesc}）权限`}
+                        label={`${grant.label}：${displayName}（${accountDesc}）权限`}
                         value={permission}
                         disabled={updating}
                         options={[

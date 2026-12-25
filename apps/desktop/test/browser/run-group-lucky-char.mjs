@@ -99,7 +99,10 @@ try {
         if (!image.getAttribute('src').startsWith('/_media/dress?'))
           throw new Error('幸运字符绕过了同源缓存代理');
       });
-      assert.equal(await badge.getAttribute('title'), '幸运字符 · 已点亮 3 人');
+      assert.equal(
+        await page.locator('.lucky-char-badge-button').getAttribute('title'),
+        '幸运词：已点亮 3 个字符，点击查看',
+      );
       if (output)
         await page.locator('.chat-header').screenshot({
           path: resolve(output, `lucky-char-${width}-${theme}.png`),

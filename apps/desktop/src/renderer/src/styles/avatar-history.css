@@ -26,16 +26,19 @@
   opacity: 0.5;
   cursor: default;
 }
+.weq-dialog-layer.weq-nonmodal-layer.is-popover[tabindex] > .weq-modal.weq-avatar-history-dialog,
 .weq-avatar-history-dialog {
   display: flex;
   flex-direction: column;
   padding: 0;
+  height: min(620px, calc(100dvh - 32px));
   max-height: calc(100dvh - 32px);
   overflow: hidden;
   color: var(--weq-fg-primary);
   background: var(--weq-bg-surface);
 }
 .weq-avatar-history-header {
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -52,6 +55,7 @@
   overflow-wrap: anywhere;
 }
 .weq-avatar-history-toolbar {
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -60,6 +64,7 @@
   padding: 10px 18px;
 }
 .weq-avatar-history-content {
+  flex: 1 1 auto;
   overflow: auto;
   min-height: 0;
   padding: 0 18px 18px;
@@ -154,7 +159,7 @@
   flex-wrap: wrap;
   justify-content: center;
   gap: 4px 16px;
-  color: var(--weq-fg-secondary);
+  color: var(--weq-fg-time);
   font-size: 13px;
   text-align: center;
   overflow-wrap: anywhere;

@@ -137,7 +137,7 @@ export function QqShowGallery({
             key: qqShowUrl(item.url, item.revision),
             kind: 'image',
             src: qqShowUrl(item.url, item.revision),
-            title: `${name} 的 QQ 秀 · #${item.revision}`,
+            title: `${name} 的 QQ 秀 #${item.revision}`,
           },
         ],
       });
@@ -211,10 +211,10 @@ export function QqShowGallery({
         <p className="weq-qqshow-gallery-hint">
           <NumericText>
             {running
-              ? `从 #${START_REVISION} 起并发扫描，连续 ${EMPTY_STOP} 个版本取不到才收尾 · ${ceilingLabel}`
+              ? `从 #${START_REVISION} 起并发扫描，连续 ${EMPTY_STOP} 个版本取不到才收尾（${ceilingLabel}）`
               : truncated
                 ? `扫描到上限（#${scanned}）仍未收尾，结果可能不完整`
-                : `扫到 #${scanned}，${ceilingLabel} · 历史上传失败的版本会缺号，展柜跳过它们`}
+                : `扫到 #${scanned}，${ceilingLabel}；历史上传失败的版本会缺号，展柜跳过它们`}
           </NumericText>
         </p>
 
@@ -253,7 +253,7 @@ export function QqShowGallery({
                     item.revision === current ? ' is-current' : ''
                   }`}
                   onClick={() => open(item)}
-                  title={`查看大图 · #${item.revision}`}
+                  title={`查看大图（#${item.revision}）`}
                 >
                   <span className="weq-qqshow-gallery-media weq-media-frame">
                     <ShimmerImage

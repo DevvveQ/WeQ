@@ -42,6 +42,7 @@ export function IntentSenseSection() {
   return (
     <AiFeatureSettingsLayout
       page="intent-sense"
+      resetId="intent-basic"
       imageFeature="intent"
       settings={settings}
       title="意图感知"
@@ -70,7 +71,7 @@ export function IntentSenseSection() {
             control={
               <SegmentedControl
                 label="意图感知模式"
-                value={s ? (s.analysisMode ?? 'auto') : null}
+                value={s ? (s.analysisMode ?? 'manual') : null}
                 disabled={disabled}
                 onChange={(analysisMode) => void patch({ analysisMode })}
                 options={[
@@ -123,7 +124,7 @@ export function IntentSenseSection() {
                 indent
                 ariaLabel="意图感知思考强度"
                 model={s.providerRef}
-                effort={s.analysisReasoningEffort ?? ''}
+                effort={s.analysisReasoningEffort ?? 'prefer_off'}
                 disabled={disabled}
                 onChange={(analysisReasoningEffort) => void patch({ analysisReasoningEffort })}
               />
@@ -137,6 +138,7 @@ export function IntentSenseSection() {
         <>
           <Card
             title="显示方式"
+            resetId="intent-display"
             settingId="intent-advanced"
             icon={<Eye size={15} strokeWidth={1.8} />}
           >
@@ -147,7 +149,7 @@ export function IntentSenseSection() {
                 control={
                   <Toggle
                     label="自动分析时显示胶囊动画"
-                    checked={s?.loadingAnimation !== false}
+                    checked={s?.loadingAnimation === true}
                     indeterminate={!s}
                     disabled={disabled || inactive}
                     onChange={(loadingAnimation) => void patch({ loadingAnimation })}
@@ -160,7 +162,7 @@ export function IntentSenseSection() {
               control={
                 <Toggle
                   label="常驻显示"
-                  checked={s?.persistentDisplay !== false}
+                  checked={s?.persistentDisplay === true}
                   indeterminate={!s}
                   disabled={disabled || inactive}
                   onChange={(persistentDisplay) => void patch({ persistentDisplay })}
@@ -181,7 +183,11 @@ export function IntentSenseSection() {
             />
           </Card>
           {s?.analysisMode !== 'manual' ? (
-            <Card title="触发方式" icon={<MousePointerClick size={15} strokeWidth={1.8} />}>
+            <Card
+              title="触发方式"
+              resetId="intent-trigger"
+              icon={<MousePointerClick size={15} strokeWidth={1.8} />}
+            >
               <Row
                 settingId="intent-after-self"
                 control={

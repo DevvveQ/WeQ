@@ -1,5 +1,4 @@
 import { create } from 'zustand';
-import { preferenceDefaults } from '@weq/service/client-preferences';
 import { changePreference, preferenceValue, PREFERENCES_CHANGED } from '../lib/clientPreferences';
 import { accentColors, normalizeHex } from '../../../shared/theme_colors';
 import '../styles/component-appearance.css';
@@ -31,7 +30,6 @@ export const DEFAULT_THEME_SETTINGS = {
   background: 'plain',
   componentStyle: 'qqnt',
   density: 'comfortable',
-  specialNumberFont: preferenceDefaults.specialNumberFont,
 } as const;
 
 const storageKeys = {
@@ -62,7 +60,6 @@ type ThemeState = {
   background: ThemeBackground;
   componentStyle: ThemeComponentStyle;
   density: ThemeDensity;
-  specialNumberFont: boolean;
   initialized: boolean;
   nativeAccentSettings: boolean;
   setPreference: (preference: ThemePreference) => void;
@@ -70,7 +67,6 @@ type ThemeState = {
   setBackground: (background: ThemeBackground) => void;
   setComponentStyle: (componentStyle: ThemeComponentStyle) => void;
   setDensity: (density: ThemeDensity) => void;
-  setSpecialNumberFont: (enabled: boolean) => void;
   syncResolved: () => void;
   hydrate: () => void;
 };
@@ -198,6 +194,7 @@ function applyTheme({
   // Safe when no such window is open; the bridge may be absent in non-electron
   // contexts (tests), hence the optional chaining.
   try {
+    window.weq?.setWindowTheme?.(resolved);
     window.weq?.channel?.setTheme?.(preference);
     window.weq?.qzone?.setTheme?.(preference);
     // The 每日推文 ARK 封面 / 跳转页 render in the main process (no localStorage),
@@ -210,10 +207,6 @@ function persist(key: string, value: string) {
   try {
     window.localStorage.setItem(key, value);
   } catch {}
-}
-
-function applySpecialNumberFont(enabled: boolean) {
-  document.documentElement.dataset.specialNumberFont = enabled ? 'on' : 'off';
 }
 
 /* ── 深浅模式切换的「扩散」动画 ────────────────────────────────────────
@@ -341,11 +334,6 @@ export const useThemeStore = create<ThemeState>((set, get) => ({
     set({ density, initialized: true });
     void changePreference('density', density);
   },
-  setSpecialNumberFont: (specialNumberFont) => {
-    applySpecialNumberFont(specialNumberFont);
-    set({ specialNumberFont });
-    void changePreference('specialNumberFont', specialNumberFont);
-  },
   syncResolved: () => {
     const { preference, accent, background, componentStyle, density } = get();
     const resolved = resolvePreference(preference);
@@ -359,9 +347,7 @@ export const useThemeStore = create<ThemeState>((set, get) => ({
     const background = readBackground();
     const componentStyle = readComponentStyle();
     const density = readDensity();
-    const specialNumberFont = preferenceValue('specialNumberFont');
     applyTheme({ preference, accent, background, componentStyle, density });
-    applySpecialNumberFont(specialNumberFont);
     persist(storageKeys.preference, preference);
     persist(storageKeys.accent, accent);
     persist(storageKeys.background, background);
@@ -374,7 +360,6 @@ export const useThemeStore = create<ThemeState>((set, get) => ({
       background,
       componentStyle,
       density,
-      specialNumberFont,
       initialized: true,
       nativeAccentSettings: nativeThemeAccent() !== undefined,
     });

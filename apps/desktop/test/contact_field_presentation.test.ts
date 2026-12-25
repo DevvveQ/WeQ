@@ -82,14 +82,14 @@ it('日期按已验证的 Unix 秒与北京时间显示，业务枚举、零值�
   expect(fieldHistoryText('bloodType', 3)).toBe('O 型');
   expect(fieldHistoryText('birthday', { birthMonth: 2, birthDay: 3 })).toBe('2 月 3 日');
   expect(fieldHistoryText('region', { country: '中国', province: '上海', city: '上海' })).toBe(
-    '中国 · 上海',
+    '中国 上海',
   );
   expect(fieldHistoryText('signature', '')).toBe('已清空');
   expect(fieldHistoryText('direction', 'outgoing')).toBe('我添加对方');
   expect(fieldHistoryText('status', { type: 70, subType: 0 })).toBe('勿扰');
   expect(
     fieldHistoryText('status', { type: 10, subType: 2000, customStatus: { text: '学习中' } }),
-  ).toBe('在线 · 学习中');
+  ).toBe('在线（学习中）');
   expect(fieldHistoryText('status', { type: 99 })).toBe('状态编号 99');
 });
 it('群标签合并去重，集合识别新增、改名与不再出现，忽略列表次序', () => {
@@ -140,13 +140,13 @@ it('实际教育、装扮和互动标识结构转成业务条目，不展示请�
     fieldHistoryItems('school', [
       { index: 0, schoolName: '示例学校', degree: 6, enrollmentYear: 2020, graduationYear: 2024 },
     ])[0],
-  ).toMatchObject({ title: '示例学校', detail: '本科 · 2020 年入学 · 2024 年毕业' });
+  ).toMatchObject({ title: '示例学校', detail: '本科，2020 年入学，2024 年毕业' });
   expect(
     fieldHistoryItems('dress', {
       targetUin: '10001',
       items: [{ appId: 15, itemId: 0, kind: '气泡', name: '默认' }],
     })[0],
-  ).toMatchObject({ title: '气泡', detail: '默认 · 默认' });
+  ).toMatchObject({ title: '气泡', detail: '默认（默认）' });
   const value = {
     categories: [
       {
@@ -166,7 +166,7 @@ it('实际教育、装扮和互动标识结构转成业务条目，不展示请�
   };
   expect(fieldHistoryItems('marks', value)[0]).toMatchObject({
     title: '火花',
-    detail: '已点亮 · 2 级 · 进度 7 · 佩戴中',
+    detail: '已点亮，2 级，进度 7，佩戴中',
   });
 });
 it('只从同一原始版本补回相同照片编号的 URL，不修改旧索引或借用当前照片', () => {

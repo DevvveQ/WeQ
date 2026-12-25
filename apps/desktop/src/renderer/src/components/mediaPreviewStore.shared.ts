@@ -37,7 +37,7 @@ export function formatPreviewWindowTitle(title: string, count?: string): string 
   const trimmedTitle = title.trim();
   const trimmedCount = count?.trim();
   if (!trimmedTitle) return trimmedCount || IMAGE_PREVIEW_WINDOW.title;
-  return trimmedCount ? `${trimmedTitle} · ${trimmedCount}` : trimmedTitle;
+  return trimmedCount ? `${trimmedTitle} - ${trimmedCount}` : trimmedTitle;
 }
 
 export function initialPreviewWindowHeader(session?: PreviewSession): PreviewWindowHeaderState {
@@ -49,7 +49,7 @@ export function initialPreviewWindowHeader(session?: PreviewSession): PreviewWin
   const item = session.items[safeIndex];
   if (!item) return { title: session.label ?? '媒体预览' };
   const title = item.title || session.label || (item.kind === 'image' ? '图片预览' : '视频预览');
-  const count = `${safeIndex + 1} / ${session.items.length}${item.isLivePhoto ? ' · 实况' : ''}`;
+  const count = `${safeIndex + 1} / ${session.items.length}${item.isLivePhoto ? '（实况）' : ''}`;
   return { title, count };
 }
 

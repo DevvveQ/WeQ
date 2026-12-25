@@ -54,7 +54,7 @@ html[data-theme='dark'] :is([data-component-preview='qqnt'], [data-component-pre
   --weq-qqnt-outline: rgb(255 255 255 / 16%);
   --weq-qqnt-popup-shadow: 0 4px 12px rgb(0 0 0 / 30%);
   --weq-qqnt-preview: #a8a8a8;
-  --weq-qqnt-time: #a8a8a8;
+  --weq-qqnt-time: #969696;
 }
 
 html:is([data-component-style='qqnt'], [data-component-style='yunli'])[data-theme],
@@ -74,6 +74,7 @@ html :is([data-component-preview='qqnt'], [data-component-preview='yunli']) {
   --weq-fg-primary: var(--weq-qqnt-primary);
   --weq-fg-secondary: var(--weq-qqnt-secondary);
   --weq-fg-muted: var(--weq-qqnt-muted);
+  --weq-fg-time: var(--weq-qqnt-time);
   --weq-border-subtle: var(--weq-qqnt-line);
   --weq-border-strong: var(--weq-qqnt-outline);
   --weq-list-selected-background: var(--weq-qqnt-selection);
@@ -302,9 +303,17 @@ html:is([data-component-style='qqnt'], [data-component-style='yunli'])[data-them
 
 html:is([data-component-style='qqnt'], [data-component-style='yunli'])[data-theme]
   body
-  :is(.message-name, .message-time-divider) {
+  .message-name {
   background: transparent;
   color: var(--weq-qqnt-preview);
+  font-weight: 400;
+}
+
+html:is([data-component-style='qqnt'], [data-component-style='yunli'])[data-theme]
+  body
+  .message-time-divider {
+  background: transparent;
+  color: var(--weq-fg-time);
   font-weight: 400;
 }
 

@@ -217,7 +217,7 @@ function MarketFaceCell({
     <button
       type="button"
       className={`weq-mface-lb-cell is-button${active ? ' is-active' : ''}`}
-      title={name ? `${name} · 点击查看大图` : `${hash} · 点击查看大图`}
+      title={name ? `${name}，点击查看大图` : `${hash}，点击查看大图`}
       onClick={onOpen}
     >
       <span className="weq-mface-lb-stage">

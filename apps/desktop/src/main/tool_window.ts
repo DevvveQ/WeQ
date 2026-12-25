@@ -47,6 +47,8 @@ type ToolWindow = Pick<
   isMaximized?: () => boolean;
   maximize?: () => void;
   unmaximize?: () => void;
+  isFullScreen?: () => boolean;
+  setFullScreen?: (flag: boolean) => void;
   close?: () => void;
   webContents?: Pick<WebContents, 'isDestroyed' | 'focus'>;
   once(event: 'closed', listener: () => void): unknown;
@@ -89,7 +91,8 @@ export function createToolWindowRegistry() {
         return true;
       }
       if (action === 'toggle-maximize') {
-        if (window.isMaximized?.()) window.unmaximize?.();
+        if (window.isFullScreen?.()) window.setFullScreen?.(false);
+        else if (window.isMaximized?.()) window.unmaximize?.();
         else window.maximize?.();
         return true;
       }
@@ -141,7 +144,7 @@ export function applicationToolPopupOptions(
   const resource = url === 'about:blank' ? readGroupResourceWindowName(frameName) : null;
   if (resource)
     return {
-      title: `WeQ · ${
+      title: `WeQ - ${
         resource.kind === 'albums'
           ? '群相册'
           : resource.kind === 'files'
@@ -168,7 +171,7 @@ export function applicationToolPopupOptions(
   // 群通话是横屏布局：主舞台 + 缩略条 + 成员栏，需要比私聊通话宽得多。
   if (url === 'about:blank' && frameName === 'weq-group-call')
     return {
-      title: 'WeQ · 群通话',
+      title: 'WeQ - 群通话',
       width: 1180,
       height: 720,
       minWidth: 760,
@@ -186,7 +189,7 @@ export function applicationToolPopupOptions(
     };
   if (url === 'about:blank' && frameName === 'weq-call')
     return {
-      title: 'WeQ · 语音通话',
+      title: 'WeQ - 语音通话',
       width: 400,
       height: 620,
       minWidth: 340,
@@ -204,7 +207,7 @@ export function applicationToolPopupOptions(
     };
   if (url === 'about:blank' && (frameName === 'weq-db-repair' || frameName === 'weq-capture'))
     return {
-      title: frameName === 'weq-capture' ? 'WeQ · QQNT 抓包' : 'WeQ · 数据库修复',
+      title: frameName === 'weq-capture' ? 'WeQ - QQNT 抓包' : 'WeQ - 数据库修复',
       width: 1060,
       height: 780,
       minWidth: 640,

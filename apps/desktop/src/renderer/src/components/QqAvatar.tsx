@@ -7,6 +7,7 @@ import type { ReactElement } from 'react';
 import { UserRound } from 'lucide-react';
 import { useAvatarUrl } from '../hooks/useAvatarUrl';
 import { useAvatarImage } from '../hooks/useAvatarImage';
+import { useDebouncedLoading } from '../hooks/useDebouncedLoading';
 import { useRenderDocument, resourceForRenderDocument } from '../lib/renderDocument';
 import { qqAvatarUrl } from './QqAvatar.shared';
 
@@ -30,6 +31,7 @@ export function QqAvatar({
   );
   const resolved = raw ? resourceForRenderDocument(raw, ownerDocument) : raw;
   const image = useAvatarImage(resolved, { uin });
+  const showPending = useDebouncedLoading(Boolean(resolved) && !image.failed && !image.loaded, 120);
   if (!resolved || image.failed) {
     return (
       <span
@@ -51,7 +53,7 @@ export function QqAvatar({
       alt=""
       width={size}
       height={size}
-      className={`weq-avatar-img ${className}${image.loaded ? '' : ' is-pending'}`}
+      className={`weq-avatar-img ${className}${showPending ? ' is-pending' : ''}`}
       style={{ width: size, height: size }}
       onLoad={image.onLoad}
       onError={image.onError}

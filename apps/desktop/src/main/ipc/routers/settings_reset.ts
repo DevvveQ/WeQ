@@ -2,6 +2,11 @@ import { createHash } from 'node:crypto';
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod/v3';
 import {
+  GROUP_EVENTS_TUNING,
+  GROUP_EVENTS_TUNING_KEYS,
+  groupEventsTuningCardId,
+} from '@weq/service/group-events-tuning';
+import {
   DEFAULT_ANTI_RECALL_CONFIG,
   DEFAULT_APP_SETTINGS,
   DEFAULT_GROUP_EVENTS_CONFIG,
@@ -9,8 +14,10 @@ import {
   mergeAssistantConfig,
 } from '@weq/service';
 import {
+  DEFAULT_MAIL_IMAGE_DISPLAY_MODE,
   DEFAULT_MAIL_POLL_INTERVAL_MINUTES,
   mailPollIntervalMinutes,
+  normalizeMailImageDisplayMode,
 } from '@weq/service/mail-wire';
 import {
   APP_SETTING_FIELDS,
@@ -352,46 +359,41 @@ async function entries(ctx: RpcContext, selected: Set<SettingsResetCardId>): Pro
         defaultMaxOutputTokens: defaults.agentLab.defaultMaxOutputTokens,
       }),
   );
-  if (selected.has('group-events-model')) {
+  const groupEventsCards = [
+    'group-events-model',
+    'group-events-defaults',
+    'group-events-range',
+    'group-events-content',
+    'group-events-params',
+    'group-events-comic',
+    'group-events-request',
+  ] as const;
+  if (groupEventsCards.some((card) => selected.has(card))) {
     const groupEvents = normalizeSharedGroupEventsPreferences(
       config.getSharedPreference('groupEvents'),
     );
-    bind(
-      'group-events-model:textProviderRef',
-      groupEvents.textProviderRef,
-      DEFAULT_GROUP_EVENTS_CONFIG.textProviderRef,
-      () =>
-        shared.groupEvents.setConfig({
-          textProviderRef: DEFAULT_GROUP_EVENTS_CONFIG.textProviderRef,
-        }),
-    );
-    bind(
-      'group-events-model:imageProviderRef',
-      groupEvents.imageProviderRef,
-      DEFAULT_GROUP_EVENTS_CONFIG.imageProviderRef,
-      () =>
-        shared.groupEvents.setConfig({
-          imageProviderRef: DEFAULT_GROUP_EVENTS_CONFIG.imageProviderRef,
-        }),
-    );
-    bind(
-      'group-events-model:comicStyle',
-      groupEvents.comicStyle,
-      DEFAULT_GROUP_EVENTS_CONFIG.comicStyle,
-      () =>
-        shared.groupEvents.setConfig({
-          comicStyle: DEFAULT_GROUP_EVENTS_CONFIG.comicStyle,
-        }),
-    );
-    bind(
-      'group-events-model:customStylePrompt',
-      groupEvents.customStylePrompt,
-      DEFAULT_GROUP_EVENTS_CONFIG.customStylePrompt,
-      () =>
-        shared.groupEvents.setConfig({
-          customStylePrompt: DEFAULT_GROUP_EVENTS_CONFIG.customStylePrompt,
-        }),
-    );
+    const bindGroupEvents = <
+      K extends keyof Omit<typeof DEFAULT_GROUP_EVENTS_CONFIG, 'groupOverrides'>,
+    >(
+      card: (typeof groupEventsCards)[number],
+      key: K,
+    ) =>
+      bind(`${card}:${key}`, groupEvents[key], DEFAULT_GROUP_EVENTS_CONFIG[key], () =>
+        shared.groupEvents.setConfig({ [key]: DEFAULT_GROUP_EVENTS_CONFIG[key] }),
+      );
+    bindGroupEvents('group-events-model', 'enabled');
+    bindGroupEvents('group-events-model', 'analysisMode');
+    bindGroupEvents('group-events-model', 'textProviderRef');
+    bindGroupEvents('group-events-model', 'textReasoningEffort');
+    bindGroupEvents('group-events-model', 'imageProviderRef');
+    bindGroupEvents('group-events-defaults', 'defaultCollectQuotes');
+    bindGroupEvents('group-events-defaults', 'defaultAutoComic');
+    bindGroupEvents('group-events-comic', 'comicStyle');
+    bindGroupEvents('group-events-comic', 'customStylePrompt');
+    bindGroupEvents('group-events-comic', 'comicImageSize');
+    for (const key of GROUP_EVENTS_TUNING_KEYS) {
+      bindGroupEvents(groupEventsTuningCardId(GROUP_EVENTS_TUNING[key].group), key);
+    }
   }
   if (selected.has('assistant-config')) {
     const assistant = shared.assistant;
@@ -651,6 +653,14 @@ async function entries(ctx: RpcContext, selected: Set<SettingsResetCardId>): Pro
       DEFAULT_MAIL_POLL_INTERVAL_MINUTES,
       async () => {
         await shared.mail.patch({ pollIntervalMinutes: DEFAULT_MAIL_POLL_INTERVAL_MINUTES });
+      },
+    );
+    bind(
+      'mail:image-display',
+      normalizeMailImageDisplayMode(mail.imageDisplayMode),
+      DEFAULT_MAIL_IMAGE_DISPLAY_MODE,
+      async () => {
+        await shared.mail.patch({ imageDisplayMode: DEFAULT_MAIL_IMAGE_DISPLAY_MODE });
       },
     );
     if (selected.has('recall-scope')) {

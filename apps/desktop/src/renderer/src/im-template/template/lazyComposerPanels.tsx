@@ -82,15 +82,53 @@ export const GroupGiftPanel = lazyPanel<
     })),
   ({ onClose }) => <GiftLoading title="群礼物" onClose={onClose} />,
 );
-export const ArkPanel = lazyPanel<ComponentProps<typeof import('./arkPanel').ArkPanel>>(
-  () => import('./arkPanel').then((module) => ({ default: module.ArkPanel })),
+export const ContactCardPanel = lazyPanel<
+  ComponentProps<typeof import('./contactCardPanel').ContactCardPanel>
+>(
+  () =>
+    import('./contactCardPanel').then((module) => ({
+      default: module.ContactCardPanel,
+    })),
   ({ panelRef, onClose }) => (
     <ComposerPanelLoading
-      title="发送 Ark 卡片"
+      title="推荐好友或群"
       className="ark-panel"
       panelRef={panelRef}
       onClose={onClose}
     />
+  ),
+);
+export const TuwenArkPanel = lazyPanel<
+  ComponentProps<typeof import('./tuwenArkPanel').TuwenArkPanel>
+>(
+  () =>
+    import('./tuwenArkPanel').then((module) => ({
+      default: module.TuwenArkPanel,
+    })),
+  ({ panelRef, onClose }) => (
+    <ComposerPanelLoading
+      title="图文卡片"
+      className="ark-panel tuwen-ark-panel"
+      panelRef={panelRef}
+      onClose={onClose}
+    />
+  ),
+);
+export const ComposerElementPanel = lazyPanel<
+  ComponentProps<typeof import('./composerElementPanel').ComposerElementPanel>
+>(
+  () =>
+    import('./composerElementPanel').then((module) => ({
+      default: module.ComposerElementPanel,
+    })),
+  () => (
+    <div
+      className="composer-element-panel weq-composer-panel-loading"
+      role="region"
+      aria-label="元素编辑模式"
+    >
+      <PanelLoading startup={false} />
+    </div>
   ),
 );
 export const RedPacketPanel = lazyPanel<

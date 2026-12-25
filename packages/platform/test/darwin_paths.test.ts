@@ -13,11 +13,15 @@ import { afterAll, describe, expect, it } from 'vitest';
 import {
   accountDirName,
   candidateQqRoots,
+  compareQqVersionStrings,
   defaultQqDataRoot,
+  discoverQqInstalls,
   findLoginDbs,
   findNtMsgDb,
   findQqMajorNode,
   findQqWrapperNode,
+  isOfficialQqEntryMain,
+  rankQqInstalls,
 } from '../src/darwin/paths';
 
 const tmpRoots: string[] = [];
@@ -112,5 +116,99 @@ describe('QQ install (app bundle layout)', () => {
     const app = join(tmpRoot(), 'QQ.app');
     mkdirSync(join(app, 'Contents', 'Resources', 'app'), { recursive: true });
     expect(findQqWrapperNode(join(app, 'Contents', 'MacOS', 'QQ'))).toBeNull();
+  });
+
+  it('discovers official + App Store installs, excludes debug copy, and ranks clean newer installs first', () => {
+    const root = tmpRoot();
+    const sysApps = join(root, 'Applications');
+    const userHome = join(root, 'home');
+    const userApps = join(userHome, 'Applications');
+    const makeApp = (
+      dir: string,
+      name: string,
+      opts: {
+        version: string;
+        main?: string;
+        isMas?: boolean;
+        receipt?: boolean;
+        debugCopy?: boolean;
+      },
+    ) => {
+      const app = join(dir, name);
+      mkdirSync(join(app, 'Contents', 'MacOS'), { recursive: true });
+      mkdirSync(join(app, 'Contents', 'Resources', 'app'), { recursive: true });
+      writeFileSync(join(app, 'Contents', 'MacOS', 'QQ'), '');
+      writeFileSync(
+        join(app, 'Contents', 'Resources', 'app', 'package.json'),
+        JSON.stringify({
+          name: 'qq-chat',
+          productName: 'QQ',
+          version: opts.version,
+          main: opts.main ?? './application.asar/app_launcher/index.js',
+          ...(opts.isMas ? { isMas: true } : {}),
+        }),
+      );
+      if (opts.receipt) mkdirSync(join(app, 'Contents', '_MASReceipt'), { recursive: true });
+      if (opts.debugCopy) {
+        writeFileSync(
+          join(app, 'Contents', 'Resources', 'weq-debug-copy.json'),
+          JSON.stringify({
+            format: 1,
+            source: '/Applications/QQ.app',
+            sourceVersion: opts.version,
+          }),
+        );
+      }
+      return app;
+    };
+
+    const patchedOfficial = makeApp(sysApps, 'QQ.app', {
+      version: '7.0.1-52892',
+      main: 'loadNineBird.js',
+    });
+    const masNewer = makeApp(sysApps, 'QQ 2.app', {
+      version: '7.0.6-55723',
+      isMas: true,
+      receipt: true,
+    });
+    makeApp(userApps, 'QQ-WeQ.app', { version: '7.0.1-52892', debugCopy: true });
+
+    const installs = discoverQqInstalls(userHome, {
+      appDirs: [sysApps, userApps],
+      spotlightBundles: () => [],
+    });
+    expect(installs.map((i) => i.bundlePath)).toEqual([masNewer, patchedOfficial]);
+    expect(installs[0]).toMatchObject({
+      version: '7.0.6-55723',
+      isAppStore: true,
+      hasCustomEntry: false,
+    });
+    expect(installs[1]).toMatchObject({
+      version: '7.0.1-52892',
+      isAppStore: false,
+      hasCustomEntry: true,
+    });
+
+    // 同版本且都干净时官网版优先于 App Store 版。
+    const ranked = rankQqInstalls([
+      {
+        bundlePath: '/Applications/QQ 2.app',
+        executablePath: '/Applications/QQ 2.app/Contents/MacOS/QQ',
+        version: '7.0.6-55723',
+        isAppStore: true,
+        hasCustomEntry: false,
+      },
+      {
+        bundlePath: '/Applications/QQ.app',
+        executablePath: '/Applications/QQ.app/Contents/MacOS/QQ',
+        version: '7.0.6-55723',
+        isAppStore: false,
+        hasCustomEntry: false,
+      },
+    ]);
+    expect(ranked[0]?.bundlePath).toBe('/Applications/QQ.app');
+    expect(isOfficialQqEntryMain('./application.asar/app_launcher/index.js')).toBe(true);
+    expect(isOfficialQqEntryMain('loadNineBird.js')).toBe(false);
+    expect(compareQqVersionStrings('7.0.6-55723', '7.0.1-52892')).toBeGreaterThan(0);
   });
 });

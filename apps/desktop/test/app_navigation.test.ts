@@ -102,16 +102,7 @@ describe('共用功能导航', () => {
     expect(actions.onOpenCollection).toHaveBeenCalledOnce();
     expect(actions.onOpenSettings).toHaveBeenCalledOnce();
     expect(actions.onOpenDressUp).toHaveBeenCalledOnce();
-    for (const tool of [
-      'tasks',
-      'assistant',
-      'analysis',
-      'analysis-reports',
-      'export',
-      'viewer',
-      'backfill',
-      'composition',
-    ])
+    for (const tool of ['tasks', 'assistant', 'analysis', 'export', 'backfill', 'composition'])
       expect(actions.onOpenTool).toHaveBeenCalledWith(tool);
     expect(actions.onOpenNotice).toHaveBeenCalledWith('friend');
     expect(actions.onOpenNotice).toHaveBeenCalledWith('group');

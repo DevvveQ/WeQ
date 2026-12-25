@@ -1,8 +1,9 @@
 import { useEffect, useState, type CSSProperties, type ReactElement } from 'react';
 import type { FriendRankEntry, FriendsPageData } from '@weq/service';
-import { isAllTimeYear } from '@weq/service/report-time';
+import { isAllTimeYear, reportEraLabel } from '@weq/service/report-time';
 import { PageFrame, type ReportPageProps } from '../pageFrame';
 import { Odometer } from '../Odometer';
+import { usePrefersReducedMotion } from '../Odometer.shared';
 import { avatarFromUin } from '../../../lib/avatarResolver';
 import { AvatarPicture } from '../../../components/AvatarPicture';
 
@@ -40,22 +41,28 @@ export function FriendsPage({
    * 引线的燃烧与柱子的生长都从 0 起步。与总览页的分割轨同一手法：巨数先落定，
    * 形状后铺开 —— 两件事同时动会互相抢视线。
    */
+  const reduce = usePrefersReducedMotion();
   const [grown, setGrown] = useState(false);
+  const isGrown = grown || (active && reduce);
 
   useEffect(() => {
     if (!active) {
       setGrown(false);
       return undefined;
     }
+    if (reduce) {
+      setGrown(true);
+      return undefined;
+    }
     const timer = window.setTimeout(() => setGrown(true), 620);
     return () => window.clearTimeout(timer);
-  }, [active]);
+  }, [active, reduce]);
 
   return (
     <PageFrame page={page} active={active} ghost={allTime ? 'ALL' : data.year} tone="#c2703d">
       <div className="weq-fr">
         <header className="weq-fr-kicker weq-report-line" style={{ '--i': 1 } as CSSProperties}>
-          <span>{allTime ? '历史以来' : `${data.year} 年`} · 和你来往最深的人</span>
+          <span>{reportEraLabel(data.year)} / 和你来往最深的人</span>
           <span className="weq-fr-kicker-meta">
             <b className="weq-number">{fmt(data.friendCount)}</b> 位好友
             <i aria-hidden>/</i>
@@ -63,8 +70,8 @@ export function FriendsPage({
           </span>
         </header>
 
-        <FuseBoard entries={data.sparkTop} active={active} grown={grown} />
-        <StackBoard entries={data.messageTop} active={active} grown={grown} />
+        <FuseBoard entries={data.sparkTop} active={active} grown={isGrown} />
+        <StackBoard entries={data.messageTop} active={active} grown={isGrown} />
       </div>
     </PageFrame>
   );

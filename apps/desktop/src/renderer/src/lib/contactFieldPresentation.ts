@@ -123,7 +123,7 @@ export function fieldHistoryText(field: string, value: unknown): string {
     return (
       [
         ...new Set([row.country, row.province, row.city].filter((v) => typeof v === 'string' && v)),
-      ].join(' · ') || '未设置'
+      ].join(' ') || '未设置'
     );
   if (field === 'status' && typeof value === 'object') {
     const custom = historyObject(row.customStatus);
@@ -142,8 +142,8 @@ export function fieldHistoryText(field: string, value: unknown): string {
         } as Record<string, string>
       )[String(row.type)] ?? `状态编号 ${text(row.type)}`;
     return row.type === 10 && row.subType === 2000 && typeof wording === 'string' && wording
-      ? `${base} · ${wording}`
-      : `${base}${row.subType ? ` · 扩展状态 ${row.subType}` : ''}`;
+      ? `${base}（${wording}）`
+      : `${base}${row.subType ? `（扩展状态 ${row.subType}）` : ''}`;
   }
   if (typeof value === 'number')
     return `${value.toLocaleString('zh-CN')}${units[field] ? ` ${units[field]}` : ''}`;
@@ -216,19 +216,19 @@ export function fieldHistoryItems(field: string, value: unknown): HistoryItem[] 
           row.enrollmentYear ? `${row.enrollmentYear} 年入学` : '',
           row.graduationYear ? `${row.graduationYear} 年毕业` : '',
           row.hidden === 1 ? '已隐藏' : '',
-        ]).join(' · '),
+        ]).join('，'),
       };
     if (field === 'privileges')
       return {
         key,
         title: `特权 ${row.bizId ?? key}`,
-        detail: `${row.opened ? '已开通' : '未开通'}${typeof row.level === 'number' ? ` · ${row.level} 级` : ''}`,
+        detail: `${row.opened ? '已开通' : '未开通'}${typeof row.level === 'number' ? `（${row.level} 级）` : ''}`,
       };
     if (field === 'dress')
       return {
         key,
         title: text(row.kind ?? row.name),
-        detail: `${text(row.name)}${row.itemId ? ` · 编号 ${row.itemId}` : ' · 默认'}`,
+        detail: `${text(row.name)}${row.itemId ? `（编号 ${row.itemId}）` : '（默认）'}`,
       };
     if (field === 'marks')
       return {
@@ -241,7 +241,7 @@ export function fieldHistoryItems(field: string, value: unknown): HistoryItem[] 
           typeof row.lightupDays === 'number' ? `点亮 ${row.lightupDays} 天` : '',
           typeof row.actDays === 'number' && row.actDays > 0 ? `互动 ${row.actDays} 天` : '',
           row.isWearing ? '佩戴中' : '',
-        ]).join(' · '),
+        ]).join('，'),
       };
     if (field === 'relations')
       return {

@@ -22,7 +22,7 @@ describe('@全体成员候选', () => {
     for (const role of ['owner', 'admin']) {
       expect(
         atAllMentionState({ online: true, data: { role, canManage: true, quota } }),
-      ).toMatchObject({ selectable: true, summary: '个人 2 · 群 4' });
+      ).toMatchObject({ selectable: true, summary: '个人 2，群 4' });
     }
     for (const changed of [
       { canAtAll: false },

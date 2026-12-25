@@ -211,11 +211,11 @@ export function QzoneVideoGrid({
               subtitle={
                 <>
                   <QzoneTime value={tile.uploadedAt} interactive={false} />
-                  {tile.uploadedAt && tile.description ? ' · ' : null}
+                  {tile.uploadedAt && tile.description ? '，' : null}
                   {tile.description ? <span data-privacy-sensitive>{tile.description}</span> : null}
                   {!tile.source ? (
                     <>
-                      {tile.description || tile.uploadedAt ? ' · ' : null}
+                      {tile.description || tile.uploadedAt ? '，' : null}
                       暂无播放地址
                     </>
                   ) : null}

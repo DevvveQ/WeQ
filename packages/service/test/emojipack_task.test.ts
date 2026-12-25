@@ -64,7 +64,7 @@ function waitDone(mgr: ExportTaskManager, taskId: string): Promise<void> {
   });
 }
 
-describe('ExportTaskManager · 导出表情包', () => {
+describe('ExportTaskManager 导出表情包', () => {
   it.each([false, true])(
     'ZIP 按单文件保存，保留失败计数，按选择附带报告：%s',
     async (includeIntegrityReport) => {

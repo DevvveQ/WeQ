@@ -9,7 +9,7 @@
  */
 
 import { NumericText } from './NumericText';
-import { qqActionUnavailable } from '../../../shared/qq_action_availability';
+import { qqActionUnavailableOn } from '../../../shared/qq_action_availability';
 import { useEffect, useMemo, useState, type ReactElement } from 'react';
 import {
   Bug,
@@ -85,8 +85,12 @@ export function GroupBugDialog({
   const pushToast = useToast((s) => s.push);
   const showError = useDialog((s) => s.showError);
   const resolvedTheme = useThemeStore((s) => s.resolved);
+  const tuwenArkUnavailable = qqActionUnavailableOn(
+    'sendTuwenArk',
+    typeof window !== 'undefined' ? window.electron?.process.platform : undefined,
+  );
 
-  /** 路径选择：新 bug / 已有 issue·PR。 */
+  /** 路径选择：新 bug / 已有 issue/PR。 */
   const [mode, setMode] = useState<'new' | 'existing'>('new');
   const { panel: tabPanel } = useTabPanelMotion(mode);
 
@@ -194,6 +198,10 @@ export function GroupBugDialog({
     () => issues?.find((it) => it.number === selectedNumber) ?? null,
     [issues, selectedNumber],
   );
+  const loadingInitialIssues =
+    !manualMode && issues === null && !issuesError && (issuesLoading || activity.enabled);
+  const showManualInputs =
+    manualMode || (!loadingInitialIssues && (issues === null || issues.length === 0));
 
   const submitIssueArk = async (): Promise<void> => {
     const manual = manualMode || issues === null || issues.length === 0;
@@ -264,7 +272,7 @@ export function GroupBugDialog({
               反馈 Bug
             </strong>
             <span>
-              发送到 <b>{groupName}</b> · 帮助 WeQ 变得更好
+              发送到 <b>{groupName}</b>，帮助 WeQ 变得更好
             </span>
           </div>
         </div>
@@ -418,6 +426,13 @@ export function GroupBugDialog({
                 </div>
               ) : null}
 
+              {loadingInitialIssues ? (
+                <div className="weq-group-bug-issues-loading" role="status">
+                  <Loader2 size={14} className="weq-group-bug-spin" aria-hidden />
+                  <span>正在读取 GitHub Issue / PR…</span>
+                </div>
+              ) : null}
+
               {!manualMode && issues !== null && issues.length > 0 ? (
                 <IconPicker
                   width="min(440px, 100%)"
@@ -428,13 +443,13 @@ export function GroupBugDialog({
                   onChange={(v) => setSelectedNumber(Number(v))}
                   options={issues.map((it) => ({
                     value: String(it.number),
-                    label: `#${it.number} · ${it.title}`,
+                    label: `#${it.number} ${it.title}`,
                     icon: kindIcon(it.kind),
                   }))}
                 />
               ) : null}
 
-              {manualMode || issues === null || issues.length === 0 ? (
+              {showManualInputs ? (
                 <div className="weq-group-bug-manual">
                   <div className="weq-group-bug-manual-kind">
                     <button
@@ -503,13 +518,12 @@ export function GroupBugDialog({
             <div className="weq-group-bug-send-row">
               <p className="weq-group-bug-hint">
                 <Github size={12} aria-hidden />
-                {qqActionUnavailable.sendTuwenArk ??
-                  '以图文卡片形式发到群里，点击即可打开对应页面。'}
+                {tuwenArkUnavailable ?? '以图文卡片形式发到群里，点击即可打开对应页面。'}
               </p>
               <button
                 type="button"
                 className="weq-group-bug-btn weq-group-bug-btn-primary"
-                disabled={submittingArk || Boolean(qqActionUnavailable.sendTuwenArk)}
+                disabled={submittingArk || Boolean(tuwenArkUnavailable)}
                 onClick={() => void submitIssueArk()}
               >
                 {submittingArk ? (

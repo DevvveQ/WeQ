@@ -23,8 +23,11 @@
 }
 .weq-database-browser-source {
   flex: none;
+  min-height: 34px;
+  box-sizing: border-box;
   padding: 8px 12px;
   font-size: 12px;
+  line-height: 18px;
   color: var(--weq-fg-secondary);
 }
 .weq-database-browser-fallback .weq-database-browser-window {

@@ -131,9 +131,9 @@ async function executeCleanup(
   backgroundTasks.resume(id);
   const stop = new AbortController();
   const details = plan.completed.map(
-    (row) => `${row.id} · ${row.variant} · 删除 ${row.removed} · 失败 ${row.failed}`,
+    (row) => `${row.id} / ${row.variant}：删除 ${row.removed}，失败 ${row.failed}`,
   );
-  const selected = [...new Set(input.instructions.map((item) => `${item.id} · ${item.variant}`))];
+  const selected = [...new Set(input.instructions.map((item) => `${item.id} / ${item.variant}`))];
   const run: CleanupRun = {
     id,
     save,
@@ -142,13 +142,13 @@ async function executeCleanup(
     failed: 0,
   };
   runs.set(services, run);
-  const completed = new Set(plan.completed.map(({ id, variant }) => `${id} · ${variant}`));
+  const completed = new Set(plan.completed.map(({ id, variant }) => `${id} / ${variant}`));
   const report = (working?: string) => [
     ...details,
-    ...(working ? [`${working} · 清理已开始，未取得完整结果`] : []),
+    ...(working ? [`${working}：清理已开始，未取得完整结果`] : []),
     ...selected
       .filter((item) => item !== working && !completed.has(item))
-      .map((item) => `${item} · 未开始或没有匹配资源`),
+      .map((item) => `${item}：未开始或没有匹配资源`),
   ];
   backgroundTasks.update(id, { details: report() });
   backgroundTasks.setActions(id, [
@@ -165,25 +165,25 @@ async function executeCleanup(
   try {
     save();
     const remaining = plan.instructions.filter(
-      ({ id, variant }) => !completed.has(`${id} · ${variant}`),
+      ({ id, variant }) => !completed.has(`${id} / ${variant}`),
     );
     const earlier = plan.completed.slice();
     const result = await services.resourceCleanup.cleanup(remaining, {
       signal: stop.signal,
       before: (item) => {
         assertResourceSource(services, input);
-        run.current = `${item.id} · ${item.variant}`;
+        run.current = `${item.id} / ${item.variant}`;
         backgroundTasks.update(id, { details: report(run.current) });
         save();
       },
       after: (row) => {
-        const key = `${row.id} · ${row.variant}`;
+        const key = `${row.id} / ${row.variant}`;
         completed.add(key);
         if (!row.failed) plan.completed.push(row);
         run.current = undefined;
         run.processed = completed.size;
         run.failed += row.failed;
-        details.push(`${key} · 删除 ${row.removed} · 失败 ${row.failed}`);
+        details.push(`${key}：删除 ${row.removed}，失败 ${row.failed}`);
         backgroundTasks.update(id, {
           progress: run.total ? (run.processed / run.total) * 100 : undefined,
           details: report(),
@@ -202,7 +202,7 @@ async function executeCleanup(
           ? 'failed'
           : 'completed',
       {
-        note: `已删除 ${result.perTarget.reduce((sum, row) => sum + row.removed, 0)} 个文件 · 失败 ${result.perTarget.reduce((sum, row) => sum + row.failed, 0)} 个 · 文件大小合计 ${(result.freedBytes / 1048576).toFixed(1)} MiB`,
+        note: `已删除 ${result.perTarget.reduce((sum, row) => sum + row.removed, 0)} 个文件，失败 ${result.perTarget.reduce((sum, row) => sum + row.failed, 0)} 个，文件大小合计 ${(result.freedBytes / 1048576).toFixed(1)} MiB`,
         details: stop.signal.aborted ? report() : details,
       },
     );

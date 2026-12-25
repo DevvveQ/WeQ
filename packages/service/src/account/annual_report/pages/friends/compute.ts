@@ -1,5 +1,5 @@
 import type { PageAvailability, ReportPageDefinition } from '../../types';
-import { reportYearUnixRange } from '../../time';
+import { reportTimePhrase, reportYearUnixRange } from '../../time';
 import { dayIndex, longestRun } from '../../day_runs';
 import type { FriendRankEntry, FriendsPageData } from './types';
 
@@ -65,11 +65,7 @@ export const friendsPage: ReportPageDefinition<FriendsPageData> = {
     const hasC2cSent = counts.c2cSent > 0;
     return {
       available: hasC2cSent,
-      reason: hasC2cSent
-        ? undefined
-        : year === 0
-          ? '这段时间你没有发出过私聊消息'
-          : '这一年你没有发出过私聊消息',
+      reason: hasC2cSent ? undefined : `${reportTimePhrase(year)}你没有发出过私聊消息`,
     };
   },
   compute: async ({ year, q }) => {

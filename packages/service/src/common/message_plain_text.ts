@@ -49,7 +49,7 @@ export function plainMessageText(message: PlainMessage, depth = 0): string {
     message.time && Number.isFinite(message.time.getTime())
       ? timestamp.format(message.time)
       : '时间未知';
-  return `${plainSenderText(message)} · ${time}\n${plainContentText(message.elements, message.body, depth, message.resolveSender) || '[消息]'}`;
+  return `${plainSenderText(message)}  ${time}\n${plainContentText(message.elements, message.body, depth, message.resolveSender) || '[消息]'}`;
 }
 
 /** 引用、卡片与转发共用文本语义；只接受显式导出路径，不读取本机缓存路径。 */

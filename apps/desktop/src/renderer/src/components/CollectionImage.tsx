@@ -44,9 +44,13 @@ export function CollectionImage({
       image.ownerDocument.removeEventListener('visibilitychange', update);
     };
   }, []);
+  const loadingClass = ready
+    ? props.className
+    : [props.className, 'is-loading'].filter(Boolean).join(' ');
   return (
     <img
       {...props}
+      className={loadingClass || undefined}
       ref={ref}
       width={dimensions?.width ?? props.width}
       height={dimensions?.height ?? props.height}

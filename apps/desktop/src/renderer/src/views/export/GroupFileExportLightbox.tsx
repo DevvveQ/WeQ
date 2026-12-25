@@ -291,7 +291,7 @@ export function GroupFileExportLightbox({
             </div>
             <span className="group-file-summary">
               {listing ? (
-                <NumericText>{`${listing.folders.length} 个文件夹 · ${listing.files.length} 个文件`}</NumericText>
+                <NumericText>{`${listing.folders.length} 个文件夹，${listing.files.length} 个文件`}</NumericText>
               ) : (
                 ''
               )}
@@ -345,7 +345,7 @@ export function GroupFileExportLightbox({
             <span className="weq-exp-tools-spacer" />
             <span className="weq-exp-tools-count">
               已选 <span className="weq-number weq-number-inherit">{selection.size}</span> 个文件
-              {totalSize > 0 ? <NumericText>{` · ${formatSize(totalSize)}`}</NumericText> : ''}
+              {totalSize > 0 ? <NumericText>{`（${formatSize(totalSize)}）`}</NumericText> : ''}
             </span>
           </div>
 
@@ -400,7 +400,7 @@ export function GroupFileExportLightbox({
                               {folder.totalFileCount}
                             </span>{' '}
                             个文件
-                            {folder.creatorName ? ` · ${folder.creatorName}` : ''}
+                            {folder.creatorName ? `，${folder.creatorName}` : ''}
                           </small>
                         </span>
                         <ChevronRight size={14} className="group-file-chevron" />
@@ -448,9 +448,9 @@ export function GroupFileExportLightbox({
                           <span className="weq-number weq-number-inherit">
                             {formatSize(file.fileSize)}
                           </span>
-                          {file.uploaderName ? ` · ${file.uploaderName}` : ''}
+                          {file.uploaderName ? `，${file.uploaderName}` : ''}
                           {file.uploadedTime ? (
-                            <NumericText>{` · ${formatFileTime(file.uploadedTime)}`}</NumericText>
+                            <NumericText>{`，${formatFileTime(file.uploadedTime)}`}</NumericText>
                           ) : (
                             ''
                           )}

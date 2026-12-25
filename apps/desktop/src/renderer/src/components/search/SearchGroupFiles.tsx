@@ -78,7 +78,7 @@ export function SearchGroupFiles({
               onChange={(event) => setQuery(event.target.value)}
             />
           </div>
-          {directory.isFetching ? (
+          {directory.isFetching && !directory.data ? (
             <div className="weq-search-empty" role="status">
               正在加载
             </div>

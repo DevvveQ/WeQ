@@ -247,10 +247,13 @@ html[data-theme='dark'] .weq-perf-band {
   pointer-events: none;
   overflow-wrap: anywhere;
 }
-.weq-perf-chart-tooltip time,
 .weq-perf-chart-tooltip-range {
   grid-column: 1 / -1;
   color: var(--weq-fg-secondary);
+}
+.weq-perf-chart-tooltip time {
+  grid-column: 1 / -1;
+  color: var(--weq-fg-time);
 }
 .weq-perf-cursor {
   stroke: var(--weq-fg-primary);
@@ -375,7 +378,7 @@ html[data-theme='dark'] .weq-perf-band {
   overflow-wrap: anywhere;
 }
 .weq-perf-event-list time {
-  color: var(--weq-fg-secondary);
+  color: var(--weq-fg-time);
   font-size: 11px;
 }
 .weq-perf-event-list p {

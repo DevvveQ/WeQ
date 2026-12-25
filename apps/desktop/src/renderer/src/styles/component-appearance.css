@@ -1,4 +1,4 @@
-/* 简约（classic）沿用基础控件样式；界面密度独立控制。 */
+/* 简约（classic）沿用基础控件样式；紧凑列表在「外观 → 会话列表」中控制。 */
 :root,
 [data-component-preview] {
   --weq-skin-radius: 2px;
@@ -113,6 +113,7 @@ html[data-component-style][data-theme]:not([data-component-style='classic']) bod
       .weq-profile-data-action,
       .weq-profile-section-action,
       .weq-group-text-action,
+      .weq-msg-status-action,
       .notice-avatar-button
     )
   ) {
@@ -124,6 +125,7 @@ html[data-component-style][data-theme]:not([data-component-style='classic']) bod
 html[data-component-style][data-theme]:not([data-component-style='classic']) body
   :is(
     .weq-action-soft,
+    .weq-mf-soft,
     .secondary-button,
     .mode-button:not(.active),
     .weq-set-btn:not(.weq-set-btn-primary),
@@ -150,6 +152,7 @@ html[data-component-style][data-theme]:not([data-component-style='classic']) bod
       .weq-profile-data-action,
       .weq-profile-section-action,
       .weq-group-text-action,
+      .weq-msg-status-action,
       .notice-avatar-button
     )
   ) {
@@ -161,6 +164,7 @@ html[data-component-style][data-theme]:not([data-component-style='classic'])
   body
   :is(
     .weq-action-soft,
+    .weq-mf-soft,
     .secondary-button,
     .mode-button:not(.active),
     .weq-set-btn:not(.weq-set-btn-primary):not(.weq-set-btn-danger):not(.weq-set-btn-del),
@@ -509,7 +513,7 @@ html[data-component-style][data-theme]:not([data-component-style='classic'])
   outline-offset: 2px;
 }
 
-/* 不改变字号，密度只调整通用控件、设置行、目录及表格的间距。 */
+/* 紧凑列表仅调整桌面端会话与联系人列表行高及头像尺寸。 */
 html[data-density='compact'] {
   --weq-conversation-row-height: 54px;
 }
@@ -525,50 +529,9 @@ html[data-density='compact'] body :is(.conversation-row, .contact-row) .avatar {
   height: 36px;
   min-width: 36px;
 }
-html[data-density='compact'] body :is(.weq-set-row, .preference-row) {
-  min-height: 40px;
-  padding-block: 6px;
-}
-html[data-density='compact']
-  body
-  :is(
-    .weq-action-primary,
-    .weq-action-soft,
-    .weq-set-btn,
-    .primary-button,
-    .secondary-button,
-    .weq-input,
-    .weq-set-input,
-    .weq-set-select
-  ) {
-  min-height: 28px;
-  padding-block: 5px;
-}
-html[data-density='compact'] body :is(.weq-set-input, .weq-set-select, .weq-input) {
-  height: 28px;
-}
-html[data-density='compact'] body :is(.weq-set-card, .weq-settings-appearance-card) {
-  padding-block: 10px;
-  gap: 8px;
-}
-html[data-density='compact']
-  body
-  :is(.message-context-menu:not(.message-menu-v2), .weq-directory-scope-menu)
-  button {
-  min-height: 28px;
-  padding-block: 5px;
-}
-html[data-density='compact'] body table :is(th, td) {
-  padding-block: 6px;
-}
 @media (max-width: 720px), (pointer: coarse) {
   html[data-density='compact'] {
     --weq-conversation-row-height: 64px;
-  }
-  html[data-density='compact']
-    body
-    :is(.weq-set-btn, .primary-button, .secondary-button, .weq-action-primary, .weq-action-soft) {
-    min-height: 44px;
   }
 }
 html:where([data-weq-layout='single'])[data-density='compact'] .app-shell-root.weq-web-shell {
@@ -606,6 +569,13 @@ html:where([data-weq-layout='single'])[data-density='compact']
 .weq-style-options:has(> .weq-style-option:nth-child(4)) {
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
+.weq-style-options.weq-background-options:has(> .weq-style-option:nth-child(4)) {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+.weq-style-options.weq-background-options:has(> .weq-style-option:nth-child(4))
+  > .weq-style-option {
+  grid-column: span 2;
+}
 @container (max-width: 535px) {
   .weq-style-options:has(> .weq-style-option:nth-child(4)) > .weq-style-option {
     grid-column: span 2;
@@ -613,6 +583,10 @@ html:where([data-weq-layout='single'])[data-density='compact']
   .weq-style-options:has(> .weq-style-option:nth-child(4))
     > .weq-style-option:last-child:nth-child(odd) {
     grid-column: 1 / -1;
+  }
+  .weq-style-options.weq-background-options:has(> .weq-style-option:nth-child(4))
+    > .weq-style-option {
+    grid-column: span 3;
   }
 }
 .weq-style-option {
@@ -654,46 +628,6 @@ html:where([data-weq-layout='single'])[data-density='compact']
   position: absolute;
   inset-inline-end: 0;
 }
-.weq-style-options-pair {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-.weq-number-font-options {
-  grid-template-columns: repeat(auto-fit, minmax(min(248px, 100%), 1fr));
-}
-.weq-number-font-options > .weq-style-option {
-  grid-template-columns: minmax(0, 1fr);
-  width: 100%;
-}
-.weq-number-font-preview {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 0;
-  gap: clamp(10px, 3cqi, 16px);
-  padding: 12px 4px;
-  border: var(--weq-skin-border-width) solid var(--weq-skin-border);
-  border-radius: var(--weq-skin-radius);
-  background: var(--weq-chat-bg);
-  color: var(--weq-fg-primary);
-  font-size: 12px;
-  line-height: 1.25;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-.weq-number-font-preview strong {
-  font-weight: 600;
-}
-.weq-number-font-preview > strong:nth-child(3) {
-  font-size: 24px;
-}
-.weq-number-font-preview > strong:nth-child(2) {
-  font-size: 16px;
-}
-.weq-number-font-preview[data-number-font-preview='special'] strong {
-  font-family: var(--weq-font-number);
-  font-size-adjust: cap-height var(--weq-number-cap-height);
-}
-/* 两档密度使用等高画布，展示同一屏可容纳的会话。 */
 .weq-style-preview {
   --weq-preview-row-height: 28px;
   --weq-preview-avatar-size: 17px;
@@ -737,14 +671,6 @@ html:where([data-weq-layout='single'])[data-density='compact']
   --weq-preview-bubble-radius: 0px;
   --weq-preview-bubble-border: var(--weq-skin-border);
   --weq-preview-bubble-shadow: var(--weq-retro-frame);
-}
-.weq-style-preview[data-density-preview] {
-  min-height: 129px;
-}
-.weq-style-preview[data-density-preview='compact'] {
-  --weq-preview-row-height: 21px;
-  --weq-preview-avatar-size: 15px;
-  --weq-preview-input-height: 17px;
 }
 
 .weq-style-preview-bar,
@@ -908,6 +834,149 @@ html[data-theme='dark'] .weq-style-preview-bubble.is-mine,
   color: var(--weq-skin-primary-fg);
   border-color: var(--weq-skin-primary-border);
   border-width: var(--weq-skin-primary-border-width);
+}
+.weq-background-preview {
+  align-content: center;
+  min-height: 76px;
+}
+.weq-background-preview .weq-style-preview-chat {
+  gap: 6px;
+  padding: 0;
+  border-block-start: 0;
+}
+.weq-background-preview .weq-style-preview-bubble:not(.is-mine) {
+  border-color: color-mix(in srgb, var(--weq-fg-primary) 9%, transparent);
+}
+.weq-background-preview .weq-style-preview-bubble.is-mine {
+  color: var(--weq-chat-mine-ink, var(--weq-accent-solid-foreground));
+}
+html:is([data-component-style='qqnt'], [data-component-style='yunli']) .weq-background-preview {
+  --weq-preview-bubble-radius: 12px;
+}
+html[data-component-style='retro'] .weq-background-preview {
+  --weq-preview-bubble-radius: 0px;
+}
+.weq-background-preview[data-background-preview='plain'] {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--weq-accent-effective) 3.5%, white),
+    color-mix(in srgb, var(--weq-accent-effective) 1.6%, white)
+  );
+}
+.weq-background-preview[data-background-preview='paper'] {
+  background:
+    radial-gradient(
+      120% 100% at 50% -30%,
+      color-mix(in srgb, var(--weq-accent-effective) 4%, transparent) 0,
+      transparent 64%
+    ),
+    repeating-linear-gradient(
+      135deg,
+      rgba(255, 255, 255, 0) 0 8px,
+      rgba(0, 0, 0, 0.015) 8px 9px,
+      rgba(255, 255, 255, 0) 9px 18px
+    ),
+    linear-gradient(180deg, #fdfdfc, #f7f8f5);
+}
+.weq-background-preview[data-background-preview='grid'] {
+  background:
+    linear-gradient(0deg, rgba(0, 0, 0, 0.032) 1px, transparent 1px) 0 0 / 16px 16px,
+    linear-gradient(90deg, rgba(0, 0, 0, 0.032) 1px, transparent 1px) 0 0 / 16px 16px,
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--weq-accent-effective) 2.8%, white),
+      color-mix(in srgb, var(--weq-accent-effective) 1.2%, white)
+    );
+}
+.weq-background-preview[data-background-preview='dots'] {
+  background:
+    radial-gradient(circle at 1px 1px, rgba(0, 0, 0, 0.08) 0 0.75px, transparent 0.95px) 0 0 / 14px
+    14px,
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--weq-accent-effective) 2.8%, white),
+      color-mix(in srgb, var(--weq-accent-effective) 1.2%, white)
+    );
+}
+.weq-background-preview[data-background-preview='wash'] {
+  background:
+    linear-gradient(
+      145deg,
+      color-mix(in srgb, var(--weq-accent-effective) 5.5%, white) 0%,
+      #fbfcff 34%,
+      #fffdf7 68%,
+      #fafdfb 100%
+    ),
+    linear-gradient(180deg, #ffffff, #fafafa);
+}
+.weq-background-preview[data-background-preview='telegram'] {
+  background:
+    url('../../../../../../resources/img/chat-doodle-tile.svg') 0 0 / 244px 202px repeat,
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--weq-accent-effective) 2.2%, white),
+      color-mix(in srgb, var(--weq-accent-effective) 1.2%, white)
+    );
+}
+html[data-theme='dark'] .weq-background-preview[data-background-preview='plain'] {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--weq-accent-effective) 9%, #16181c),
+    color-mix(in srgb, var(--weq-accent-effective) 4.5%, #131419)
+  );
+}
+html[data-theme='dark'] .weq-background-preview[data-background-preview='paper'] {
+  background:
+    radial-gradient(
+      130% 96% at 50% -28%,
+      color-mix(in srgb, var(--weq-accent-effective) 10%, transparent) 0,
+      transparent 62%
+    ),
+    repeating-linear-gradient(
+      135deg,
+      rgba(255, 255, 255, 0) 0 10px,
+      rgba(255, 255, 255, 0.02) 10px 11px,
+      rgba(255, 255, 255, 0) 11px 22px
+    ),
+    linear-gradient(180deg, #1c211d 0%, #181c19 56%, #151815 100%);
+}
+html[data-theme='dark'] .weq-background-preview[data-background-preview='grid'] {
+  background:
+    linear-gradient(0deg, rgba(255, 255, 255, 0.05) 1px, transparent 1px) 0 0 / 20px 20px,
+    linear-gradient(90deg, rgba(255, 255, 255, 0.05) 1px, transparent 1px) 0 0 / 20px 20px,
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--weq-accent-effective) 10%, #161a18),
+      color-mix(in srgb, var(--weq-accent-effective) 4.5%, #121513)
+    );
+}
+html[data-theme='dark'] .weq-background-preview[data-background-preview='dots'] {
+  background:
+    radial-gradient(circle at 1px 1px, rgba(255, 255, 255, 0.1) 0 0.8px, transparent 1px) 0 0 / 16px
+    16px,
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--weq-accent-effective) 9%, #171b19),
+      color-mix(in srgb, var(--weq-accent-effective) 4%, #121513)
+    );
+}
+html[data-theme='dark'] .weq-background-preview[data-background-preview='wash'] {
+  background: linear-gradient(
+    145deg,
+    color-mix(in srgb, var(--weq-accent-effective) 12%, #1a2027) 0%,
+    #181d24 34%,
+    #1d1b20 68%,
+    #161b19 100%
+  );
+}
+html[data-theme='dark'] .weq-background-preview[data-background-preview='telegram'] {
+  background:
+    url('../../../../../../resources/img/chat-doodle-tile.svg') 0 0 / 244px 202px repeat,
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--weq-accent-effective) 7%, #181c21),
+      color-mix(in srgb, var(--weq-accent-effective) 3.4%, #14171b)
+    );
 }
 @container (max-width: 360px) {
   .weq-style-option,

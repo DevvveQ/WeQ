@@ -381,7 +381,7 @@ it.each(['20001', '20002', '20003'])(
     );
     expect(host.querySelectorAll('.weq-relationship-status')).toHaveLength(1);
     expect(host.querySelector('.weq-relationship-status')?.textContent).toBe(
-      code === '20001' ? '我在群内· 管理员' : code === '20002' ? '我不在群内' : '入群状态待确认',
+      code === '20001' ? '我在群内管理员' : code === '20002' ? '我不在群内' : '入群状态待确认',
     );
     expect(host.textContent).toContain(group.group.name);
     expect(host.textContent).toContain('20 人');
@@ -397,7 +397,7 @@ it.each(['20001', '20002', '20003'])('独立群名片 %s 保留关系，群外�
   mount(h(GroupProfileDialog, { conversation, onClose: vi.fn() }));
   const profile = document.body.querySelector('[aria-label="群资料"]')!;
   expect(profile.querySelector('.weq-relationship-status')?.textContent).toBe(
-    code === '20001' ? '我在群内· 管理员' : code === '20002' ? '我不在群内' : '入群状态待确认',
+    code === '20001' ? '我在群内管理员' : code === '20002' ? '我不在群内' : '入群状态待确认',
   );
   expect(profile.textContent).not.toContain('群主');
 });

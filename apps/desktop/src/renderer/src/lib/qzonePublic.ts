@@ -438,6 +438,7 @@ export function publicCapabilities(entrances: unknown): {
 
 export function publicGridMedia(media: PublicMedia[]): {
   images: string[];
+  imageSizes: Record<string, { width: number; height: number }>;
   videos: {
     coverUrl: string;
     videoUrl: string;
@@ -446,8 +447,15 @@ export function publicGridMedia(media: PublicMedia[]): {
     mediaIndex: number;
   }[];
 } {
+  const imageSizes: Record<string, { width: number; height: number }> = {};
+  for (const item of media) {
+    if (item.kind === 'image' && item.width > 0 && item.height > 0 && !imageSizes[item.src]) {
+      imageSizes[item.src] = { width: item.width, height: item.height };
+    }
+  }
   return {
     images: media.filter((item) => item.kind === 'image').map((item) => item.src),
+    imageSizes,
     videos: media.flatMap((item, mediaIndex) =>
       item.kind === 'video'
         ? [
@@ -594,6 +602,7 @@ export function qzoneHomeAlbumMedia(view: PublicFeedView): QzoneHomeAlbumMedia |
 }
 
 export function qzoneHomePostPreview(view: PublicFeedView, tid: string): QzoneEmotion {
+  const { images, videos } = publicGridMedia(view.media);
   return {
     tid,
     time: view.time,
@@ -601,7 +610,8 @@ export function qzoneHomePostPreview(view: PublicFeedView, tid: string): QzoneEm
     commentNum: view.commentCount,
     forwardNum: view.forwardCount ?? undefined,
     isPrivate: false,
-    ...publicGridMedia(view.media),
+    images,
+    videos,
   };
 }
 

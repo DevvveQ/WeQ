@@ -1,6 +1,6 @@
 import type { DressTally } from '@weq/db';
 import type { PageAvailability, ReportPageDefinition, ReportQueries } from '../../types';
-import { reportYearUnixRange } from '../../time';
+import { reportTimePhrase, reportYearUnixRange } from '../../time';
 import type { DressKindData, DressOutfit, DressPageData, DressItemUsage } from './types';
 
 /**
@@ -29,6 +29,9 @@ export const dressPage: ReportPageDefinition<DressPageData> = {
     category: '装扮',
     enabledByDefault: true,
   },
+  resolveManifest: (year) => ({
+    description: `${reportTimePhrase(year)}，你把哪身行头穿得最久、穿得最开心。`,
+  }),
   availability: async ({ year, q }): Promise<PageAvailability> => {
     const { startSec, endSec } = reportYearUnixRange(year);
     const tally = await q.dress.tally(startSec, endSec);

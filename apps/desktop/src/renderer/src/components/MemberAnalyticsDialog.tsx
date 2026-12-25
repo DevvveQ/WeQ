@@ -340,7 +340,7 @@ export function MemberAnalyticsDialog({
         <div>
           <strong>聊天分析</strong>
           <span>
-            {member.name} · {groupName}
+            {member.name}（{groupName}）
           </span>
         </div>
         {exportMode ? null : (

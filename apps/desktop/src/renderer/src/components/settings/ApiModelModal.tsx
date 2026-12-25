@@ -511,7 +511,7 @@ export function ApiModelModal({
       });
       return;
     }
-    const label = `${provider.name || '生图'} · ${modelId}`;
+    const label = `${provider.name || '生图'} / ${modelId}`;
     void runConnectionTest(imageTestKey, label, async () => {
       const res = await client.bootstrap.testAgentLabProvider.mutate({
         baseUrl: provider.baseUrl,

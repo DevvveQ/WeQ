@@ -25,7 +25,7 @@ function render(text: string, svg = false) {
 
 it('大小、百分比、时间和超长 seq 只改变数字字体，保留原始文本和精度', () => {
   const text =
-    '已下载 1,234.50 MB / 2 GiB · 42% · 12:34:56 · seq 90071992547409931234–90071992547409931235';
+    '已下载 1,234.50 MB / 2 GiB，42%，12:34:56，seq 90071992547409931234–90071992547409931235';
   const host = render(text);
   expect(host.textContent).toBe(text);
   expect([...host.querySelectorAll('.weq-number')].map((node) => node.textContent)).toEqual([

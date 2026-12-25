@@ -36,7 +36,12 @@ import {
   type PersonHistoryRequest,
   type PersonHistoryRecentRequest,
 } from './person_history';
-import { readContactDeviceSamples, tallyClientClustersFromTable } from './device_tally';
+import {
+  readContactDeviceSamples,
+  readRawClientClusterGroups,
+  tallyClientClustersFromTable,
+  type RawC2cClientClusterRow,
+} from './device_tally';
 import type {
   C2cInitiationTally,
   C2cMsg,
@@ -1199,14 +1204,14 @@ export class C2cMsgDb {
    * 一个时间窗内每个会话的「开场次数」拆分 —— 只扫四列元数据（对端 / 发送者 /
    * 时间 / 会话序号），不触碰 40800 消息体。
    *
-   * 切分规则与 {@link CONVERSATION_GAP_SECONDS} 一致：会话内相邻消息间隔超过
-   * 阈值就是一场新对话，时间窗内的第一条消息也永远算一场（年度报告把一个自然
-   * 年的开场称为「这一年的开场」）。窗口为 0/缺省时覆盖整表，供「历史以来」口径。
+   * 切分规则与 {@link CONVERSATION_GAP_SECONDS} 一致：通过 SQLite `LAG()` 窗口函数
+   * 在库内直接完成会话内 5 小时静默切分与聚合，避免把百万行逐条传回 JS。
+   * 窗口为 0/缺省时覆盖整表，供「历史以来」口径。
    */
   async initiationTallies(
     opts: { startTime?: number; endTime?: number; gapSeconds?: number } = {},
   ): Promise<C2cInitiationTally[]> {
-    const conditions: string[] = [`"40050" > 0`];
+    const conditions: string[] = [`"40050" > 0`, `"40021" IS NOT NULL`, `"40021" != ''`];
     const directCond = await this.directChatTypeCondition();
     if (directCond) conditions.push(directCond);
     const params: SqlValue[] = [];
@@ -1219,57 +1224,66 @@ export class C2cMsgDb {
       params.push(BigInt(opts.endTime));
     }
     const gapSeconds = opts.gapSeconds ?? CONVERSATION_GAP_SECONDS;
-    // 按会话分组把消息排回原始先后：同 40027 内 40003 递增；灰色提示共用 seq
-    // 时再由 sendTime / msgId 落定 —— 与 buddy_analytics 逐会话扫描的次序一致。
+    const gapParam: SqlValue = Number.isInteger(gapSeconds) ? BigInt(gapSeconds) : gapSeconds;
     const hasSendType = await this.hasSendTypeColumn();
-    const selectCols = hasSendType ? `"40021","40020","40050","40013"` : `"40021","40020","40050"`;
+    const mineExpr = hasSendType
+      ? `CASE WHEN "40013" IN (1, 2, 4, 5) THEN 1 ELSE 0 END`
+      : `CASE WHEN "40020" IS NOT NULL AND "40020" != '' AND "40020" != "40021" THEN 1 ELSE 0 END`;
+
     const rows = await this.qq.query(
-      `SELECT ${selectCols}
-       FROM ${this.table}
-       WHERE ${conditions.join(' AND ')}
-       ORDER BY "40027" ASC, "40003" ASC, "40050" ASC, "40001" ASC`,
-      params,
+      `WITH ordered AS (
+         SELECT "40021" AS peer_uid,
+                "40050" AS send_time,
+                ${mineExpr} AS is_mine,
+                LAG("40050") OVER (
+                  PARTITION BY "40021"
+                  ORDER BY "40027" ASC, "40003" ASC, "40050" ASC, "40001" ASC
+                ) AS prev_time
+         FROM ${this.table}
+         WHERE ${conditions.join(' AND ')}
+       )
+       SELECT peer_uid,
+              SUM(CASE WHEN prev_time IS NULL OR send_time - prev_time > ? THEN is_mine ELSE 0 END) AS mine,
+              SUM(CASE WHEN prev_time IS NULL OR send_time - prev_time > ? THEN 1 - is_mine ELSE 0 END) AS theirs,
+              SUM(is_mine) AS my_messages,
+              SUM(1 - is_mine) AS their_messages
+       FROM ordered
+       GROUP BY peer_uid`,
+      [...params, gapParam, gapParam],
     );
 
-    const buckets = new Map<string, C2cInitiationTally>();
-    let lastPeerUid: string | null = null;
-    let prevTime = 0;
+    return rows.map((row) => {
+      const mine = Number(row[1] ?? 0);
+      const theirs = Number(row[2] ?? 0);
+      return {
+        peerUid: String(row[0] ?? ''),
+        mine,
+        theirs,
+        total: mine + theirs,
+        myMessages: Number(row[3] ?? 0),
+        theirMessages: Number(row[4] ?? 0),
+      };
+    });
+  }
+
+  /**
+   * 仅读取单个会话在半开时间窗内的原始 40800 正文 BLOB，供 Worker 线程异步解码分词。
+   */
+  async listRawBodiesInWindow(
+    part: C2cPartition,
+    opts: { startTime: number; endTime: number },
+  ): Promise<Uint8Array[]> {
+    const { clause, value } = partitionWhere(part);
+    const rows = await this.qq.query(
+      `SELECT "40800" FROM ${this.table}
+        WHERE ${clause} AND "40050" >= ? AND "40050" < ? AND length("40800") > 0`,
+      [value, BigInt(Math.floor(opts.startTime)), BigInt(Math.floor(opts.endTime))],
+    );
+    const bodies: Uint8Array[] = [];
     for (const row of rows) {
-      const peerUid = String(row[0] ?? '');
-      if (!peerUid) continue;
-      const sendTime = Number(row[2] ?? 0);
-      if (!Number.isFinite(sendTime) || sendTime <= 0) continue;
-      if (peerUid !== lastPeerUid) {
-        lastPeerUid = peerUid;
-        prevTime = 0;
-      }
-      const sender = toStr(row[1]);
-      const sendType = hasSendType ? Number(row[3] ?? -1) : -1;
-      const mine = hasSendType
-        ? sendType === 1 || sendType === 2 || sendType === 4 || sendType === 5
-        : sender !== '' && sender !== peerUid;
-      const bucket = buckets.get(peerUid);
-      if (!bucket) {
-        buckets.set(peerUid, {
-          peerUid,
-          mine: mine ? 1 : 0,
-          theirs: mine ? 0 : 1,
-          total: 1,
-          myMessages: mine ? 1 : 0,
-          theirMessages: mine ? 0 : 1,
-        });
-      } else {
-        if (mine) bucket.myMessages = (bucket.myMessages ?? 0) + 1;
-        else bucket.theirMessages = (bucket.theirMessages ?? 0) + 1;
-        if (prevTime === 0 || sendTime - prevTime > gapSeconds) {
-          bucket.total++;
-          if (mine) bucket.mine++;
-          else bucket.theirs++;
-        }
-      }
-      prevTime = sendTime;
+      if (row[0] instanceof Uint8Array && row[0].byteLength > 0) bodies.push(row[0]);
     }
-    return [...buckets.values()];
+    return bodies;
   }
 
   /**
@@ -1315,6 +1329,19 @@ export class C2cMsgDb {
       params.push(BigInt(opts.endTime));
     }
     return tallyDressFromTable(this.qq, this.table, conditions, params, emptyDressTally());
+  }
+
+  /** 仅返回 SQL GROUP BY 折叠后的 40801 原始分组，供 Worker 线程离线端簇推断。 */
+  async rawClientClusterGroups(
+    opts: { startTime?: number; endTime?: number } = {},
+  ): Promise<RawC2cClientClusterRow[]> {
+    if (this.table !== 'c2c_msg_table') return [];
+    return (await readRawClientClusterGroups(
+      this.qq,
+      'c2c_msg_table',
+      'c2c',
+      opts,
+    )) as RawC2cClientClusterRow[];
   }
 
   /** 统计收到的私聊纯文本（`40013=0, 2/1`）在 `40801` 参考端簇上的总体与按好友分布。 */

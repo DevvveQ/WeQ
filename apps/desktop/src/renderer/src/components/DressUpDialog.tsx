@@ -292,7 +292,7 @@ function DressCardPreview({
  */
 function DressListSkeleton(): ReactElement {
   return (
-    <div className="weq-dress-grid" aria-hidden>
+    <div className="weq-dress-grid weq-dress-skeleton" aria-hidden>
       {SKELETON_CARD_KEYS.map((k) => (
         <div className="weq-dress-card" key={k}>
           <div className="weq-dress-card-preview">
@@ -303,6 +303,7 @@ function DressListSkeleton(): ReactElement {
             <span className="weq-dress-skel-block weq-dress-skel-line is-short" />
           </div>
           <div className="weq-dress-card-actions">
+            <span className="weq-dress-skel-block weq-dress-skel-btn" />
             <span className="weq-dress-skel-block weq-dress-skel-btn" />
           </div>
         </div>
@@ -859,7 +860,7 @@ export function DressUpDialog({
         <div className="weq-dress-card-body">
           <strong title={name}>{name}</strong>
           <small>
-            {item.labels.slice(0, 2).join(' · ') ||
+            {item.labels.slice(0, 2).join('、') ||
               item.mallName ||
               (item.name && <span className="weq-number weq-number-inherit">#{item.itemId}</span>)}
           </small>
@@ -997,7 +998,7 @@ export function DressUpDialog({
       <section className="weq-dress-usage" aria-labelledby="weq-dress-current-title">
         <header className="weq-dress-usage-heading">
           <h3 id="weq-dress-current-title">使用中的装扮</h3>
-          <p className="weq-dress-local-note">全局默认 · 仅影响 WeQ 本地显示</p>
+          <p className="weq-dress-local-note">全局默认，仅影响 WeQ 本地显示</p>
         </header>
         <div className="weq-dress-current-list">
           {current.map((item) => {

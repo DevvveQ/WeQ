@@ -23,6 +23,7 @@ import { useTabActive } from './RetainedTabs.shared';
 import { boundTagPosition, useTagDrag } from './dressPieces.shared';
 import { DressImage } from './DressImage';
 import { AvatarPictureFrame } from './AvatarPicture';
+import '../styles/profile-avatar.css';
 
 // 挂件是直接拼 CDN 地址、不做探测的,常年会有下架/过期 404。加载失败就把 <img> 藏起来,
 // 别让浏览器画裂图占位 —— 头像本体照常显示,只是没有这个装饰角标。
@@ -113,6 +114,7 @@ export function AvatarOrb({
       {widgetUrl && (
         <DressImage
           className="weq-orb-widget"
+          data-pendant-format="preview"
           src={widgetUrl}
           alt=""
           aria-hidden

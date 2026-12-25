@@ -7,7 +7,7 @@ import {
   type ReactNode,
 } from 'react';
 import type { AtPageData } from '@weq/service';
-import { isAllTimeYear, reportEraLabel } from '@weq/service/report-time';
+import { reportEraLabel, reportNarrativeEra, reportTimePhrase } from '@weq/service/report-time';
 import { PageFrame, type ReportPageProps } from '../pageFrame';
 import { Odometer } from '../Odometer';
 import { usePrefersReducedMotion } from '../Odometer.shared';
@@ -28,20 +28,25 @@ function fmt(n: number): string {
  * 弧在进场时从一端画到另一端，刻度点随后逐枚亮起；翻走再翻回会重播。
  */
 export function AtPage({ page, data, active }: ReportPageProps<AtPageData>): ReactElement {
-  const allTime = isAllTimeYear(data.year);
-  const era = allTime ? '有记录以来' : `${data.year} 年`;
+  const era = reportNarrativeEra(data.year);
+  const timePhrase = reportTimePhrase(data.year);
   const [drawn, setDrawn] = useState(false);
   const reduce = usePrefersReducedMotion();
+  const isDrawn = drawn || (active && reduce);
 
   useEffect(() => {
     if (!active) {
       setDrawn(false);
       return undefined;
     }
+    if (reduce) {
+      setDrawn(true);
+      return undefined;
+    }
     // 与其它页一致：先让巨字自己站定，再让图表动起来（避免同时抢注意力）。
     const timer = window.setTimeout(() => setDrawn(true), 520);
     return () => window.clearTimeout(timer);
-  }, [active]);
+  }, [active, reduce]);
 
   const mineFirst = data.atTotal >= data.atMeTotal;
   const heroCount = mineFirst ? data.atTotal : data.atMeTotal;
@@ -69,7 +74,7 @@ export function AtPage({ page, data, active }: ReportPageProps<AtPageData>): Rea
     <PageFrame page={page} active={active} ghost="@" tone="#3d5a99">
       <div className="weq-call">
         <header className="weq-call-kicker weq-report-line" style={{ '--i': 1 } as CSSProperties}>
-          <span>{reportEraLabel(data.year)} · @ 与被 @</span>
+          <span>{reportEraLabel(data.year)} / @ 与被 @</span>
           <span className="weq-call-kicker-meta">
             <b className="weq-number">{fmt(data.atPeople)}</b> 个名字喊出去
             <i aria-hidden>/</i>
@@ -105,7 +110,7 @@ export function AtPage({ page, data, active }: ReportPageProps<AtPageData>): Rea
           theirs={data.atMeTotal}
           theirsPeople={data.atMePeople}
           mineName={data.atTop?.name ?? null}
-          drawn={drawn}
+          drawn={isDrawn}
           reduce={reduce}
         />
 
@@ -121,12 +126,11 @@ export function AtPage({ page, data, active }: ReportPageProps<AtPageData>): Rea
             sub={
               data.atTop ? (
                 <>
-                  最常被点到：<em data-privacy-sensitive>{data.atTop.name}</em>
-                  <i aria-hidden> · </i>
-                  <b className="weq-number">{fmt(data.atTop.count)}</b> 次
+                  最常被点到：<em data-privacy-sensitive>{data.atTop.name}</em>（
+                  <b className="weq-number">{fmt(data.atTop.count)}</b> 次）
                 </>
               ) : (
-                <>这一年，你还没把谁的名字单独拎出来过。</>
+                <>{timePhrase}，你还没把谁的名字单独拎出来过。</>
               )
             }
           />
@@ -141,9 +145,8 @@ export function AtPage({ page, data, active }: ReportPageProps<AtPageData>): Rea
             sub={
               data.atMeTop ? (
                 <>
-                  最多的一声在 <em data-privacy-sensitive>{data.atMeTop.groupName}</em>
-                  <i aria-hidden> · </i>
-                  <b className="weq-number">{fmt(data.atMeTop.count)}</b> 次
+                  最多的一声在 <em data-privacy-sensitive>{data.atMeTop.groupName}</em>（
+                  <b className="weq-number">{fmt(data.atMeTop.count)}</b> 次）
                 </>
               ) : (
                 <>还没有哪个群反复喊你的名字。</>
@@ -329,7 +332,7 @@ function CallArcs({
           {mineHidden > 0 ? `，另有 ${fmt(mineHidden)} 个` : ''}
           {mineName ? (
             <>
-              <i aria-hidden> · </i>最常喊 <em data-privacy-sensitive>{mineName}</em>
+              ，最常喊 <em data-privacy-sensitive>{mineName}</em>
             </>
           ) : null}
         </span>

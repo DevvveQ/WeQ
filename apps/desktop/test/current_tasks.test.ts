@@ -548,7 +548,7 @@ describe('统一当前任务', () => {
     const display = roamingTaskDisplay(Array.from({ length: 1330 }, () => target));
     expect(display.subject).toContain('1,330');
     expect(taskDisplayTitle(display).length).toBeLessThan(40);
-    const single = { name: '含 · 分隔符\n的原名' };
+    const single = { name: '含：分隔符\n的原名' };
     expect(roamingTaskDisplay([single]).subject).toBe(single.name);
     expect(taskDisplayTitle(roamingTaskDisplay([single]))).not.toContain('\n');
     expect(single.name).toContain('\n');
@@ -711,7 +711,7 @@ describe('统一当前任务', () => {
     const task: BackgroundTask = {
       id: 'checkup-task',
       kind: 'database',
-      name: '数据库体检 · synthetic.db',
+      name: '数据库体检：synthetic.db',
       status: 'running',
       actions: [],
       startedAt: 1,
@@ -733,7 +733,7 @@ describe('统一当前任务', () => {
         {
           id: 'checkup-task',
           kind: 'database',
-          name: '数据库体检 · synthetic.db',
+          name: '数据库体检：synthetic.db',
           destination: 'db-checkup',
           scope: { uin: fixture.accountId, configId: 'fixture-config' },
           reportId: 'fixture-report',
@@ -1303,9 +1303,7 @@ describe('统一当前任务', () => {
       );
       expect(host.textContent).toContain('合成逐条转发');
       expect(host.textContent).not.toContain('旧闪传目录');
-      expect(
-        host.querySelector('[aria-label="归档已结束任务"]')?.classList.contains('weq-set-btn-soft'),
-      ).toBe(true);
+      expect(host.querySelector('[aria-label="归档已结束任务"]')).toBeNull();
       expect(host.textContent).not.toContain('其他账号转发');
       act(() =>
         [...host.querySelectorAll<HTMLButtonElement>('.weq-long-task')]
@@ -1319,6 +1317,9 @@ describe('统一当前任务', () => {
       );
       expect(stop).toHaveBeenCalledOnce();
       act(() => localBackgroundTasks.finish(id, 'completed'));
+      expect(
+        host.querySelector('[aria-label="归档已结束任务"]')?.classList.contains('weq-set-btn-soft'),
+      ).toBe(true);
       await act(async () =>
         host.querySelector<HTMLButtonElement>('[aria-label="归档已结束任务"]')!.click(),
       );
@@ -1566,10 +1567,10 @@ describe('统一当前任务', () => {
       expect(
         [...host.querySelectorAll('.weq-long-task-name')].map((node) => node.textContent),
       ).toEqual([
-        '创建好友克隆 · 合成克隆',
-        '下载闪传文件 · 合成闪传',
-        '拉取漫游消息 · 合成漫游',
-        '导出聊天记录 · 合成导出',
+        '创建好友克隆：合成克隆',
+        '下载闪传文件：合成闪传',
+        '拉取漫游消息：合成漫游',
+        '导出聊天记录：合成导出',
       ]);
       expect(host.querySelector('.weq-long-task-detail')).toBeNull();
       const rows = host.querySelectorAll<HTMLButtonElement>('.weq-long-task');
@@ -1585,7 +1586,7 @@ describe('统一当前任务', () => {
       const completed = [...host.querySelectorAll<HTMLButtonElement>('.weq-long-task')].find(
         (row) => row.textContent?.includes('合成漫游'),
       )!;
-      expect(completed.textContent).toContain('已完成 · 仍有缺口');
+      expect(completed.textContent).toContain('已完成（仍有缺口）');
       expect(completed.querySelector('progress')?.value).toBe(100);
       expect(
         summarizeWorkspaceTasks({ roaming: [{ id: 'same-id', status: 'partial' }] }),

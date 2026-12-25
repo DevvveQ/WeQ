@@ -136,15 +136,15 @@ function PersonaParamsPanel({
 
       <Row label="统计">
         <span className="weq-pp-stats">
-          源消息 <span className="weq-number weq-number-inherit">{stats.sourceMessageCount}</span> ·
-          对方 <span className="weq-number weq-number-inherit">{stats.friendMessageCount}</span> ·
-          轮次 <span className="weq-number weq-number-inherit">{stats.turnCount}</span> · 问答对{' '}
-          <span className="weq-number weq-number-inherit">{stats.pairCount}</span> · 均字{' '}
-          <span className="weq-number weq-number-inherit">{stats.avgFriendMsgChars}</span> · 连发{' '}
-          <span className="weq-number weq-number-inherit">{stats.avgFriendBurst}</span> · 语料{' '}
+          源消息 <span className="weq-number weq-number-inherit">{stats.sourceMessageCount}</span>，
+          对方 <span className="weq-number weq-number-inherit">{stats.friendMessageCount}</span>，
+          轮次 <span className="weq-number weq-number-inherit">{stats.turnCount}</span>，问答对{' '}
+          <span className="weq-number weq-number-inherit">{stats.pairCount}</span>，均字{' '}
+          <span className="weq-number weq-number-inherit">{stats.avgFriendMsgChars}</span>，连发{' '}
+          <span className="weq-number weq-number-inherit">{stats.avgFriendBurst}</span>，语料{' '}
           <span className="weq-number weq-number-inherit">{stats.corpusChars}</span> 字
           {stats.groupStyleMessageCount > 0 ? (
-            <NumericText>{` · 群补采 ${stats.groupStyleMessageCount} 条`}</NumericText>
+            <NumericText>{`，群补采 ${stats.groupStyleMessageCount} 条`}</NumericText>
           ) : (
             ''
           )}
@@ -310,7 +310,7 @@ export function AgentLabView({
           key: `${m.providerId}::${m.id}`,
           providerId: m.providerId,
           model: m.id,
-          label: `${names.get(m.providerId) ?? m.providerId} · ${m.label ?? m.id}`,
+          label: `${names.get(m.providerId) ?? m.providerId} / ${m.label ?? m.id}`,
         }));
     return { chat: build('chat'), embedding: build('embedding'), vision: build('vision') };
   }, [providers.data, modelConfigs.data]);
@@ -521,7 +521,7 @@ export function AgentLabView({
     }
   }
 
-  // 克隆体头部副标题：provider · 模型 · 样本 N 条 · 画像更新时间。
+  // 克隆体头部副标题：provider / 模型，样本 N 条，画像更新时间。
   const selectionLabel = useModelSelectionLabel();
   const visionSelectionLabel = useModelSelectionLabel('vision');
   const embeddingSelectionLabel = useModelSelectionLabel('embedding');
@@ -533,7 +533,7 @@ export function AgentLabView({
         ? (providers.data ?? []).find((pr) => pr.id === ref.providerId)
         : undefined;
     const modelText = selectionLabel(ref, '旧版克隆，请重建');
-    return `${p ? `${p.name} · ` : ''}${modelText} · 样本 ${activePersona.corpusMessageCount} 条 · 更新于 ${personaUpdatedAt(activePersona)}`;
+    return `${p ? `${p.name} / ` : ''}${modelText}，样本 ${activePersona.corpusMessageCount} 条，更新于 ${personaUpdatedAt(activePersona)}`;
   }, [activePersona, providers.data, selectionLabel]);
 
   return (
@@ -560,7 +560,7 @@ export function AgentLabView({
         {sel.kind === 'assistant' ? (
           <>
             <div className="weq-agentlab-list-head weq-asst-list-head">
-              <Sparkles size={15} /> WeQ 助手 · 对话
+              <Sparkles size={15} /> WeQ 助手对话
             </div>
             <button
               className="weq-agentlab-newclone"
@@ -613,7 +613,7 @@ export function AgentLabView({
           </>
         ) : (
           <>
-            <div className="weq-agentlab-list-head">克隆消息 · 模拟对话</div>
+            <div className="weq-agentlab-list-head">克隆消息（模拟对话）</div>
 
             <div className="weq-agentlab-list-label">好友克隆</div>
             <div className="weq-agentlab-list-scroll">

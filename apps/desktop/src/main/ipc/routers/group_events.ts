@@ -8,7 +8,11 @@ import { observable } from '@trpc/server/observable';
 import { z } from 'zod/v3';
 import { OperationError } from '@weq/service';
 import {
+  COMIC_IMAGE_SIZES,
   COMIC_STYLE_IDS,
+  GROUP_EVENTS_ANALYSIS_MODES,
+  GROUP_EVENTS_TUNING,
+  GROUP_EVENTS_TUNING_KEYS,
   normalizeGroupEventsConfig,
   type GroupEventsStatus,
   type GroupEventsJobSnapshot,
@@ -31,18 +35,35 @@ function requireServices(): AccountServices {
 
 const groupIdSchema = z.string().regex(/^\d{1,20}$/, '群号无效');
 
+const tuningPatchShape = Object.fromEntries(
+  GROUP_EVENTS_TUNING_KEYS.map((key) => {
+    const rule = GROUP_EVENTS_TUNING[key];
+    const base = z.number().finite().min(rule.min).max(rule.max);
+    return [key, ('step' in rule ? base : base.int()).optional()];
+  }),
+) as {
+  [K in (typeof GROUP_EVENTS_TUNING_KEYS)[number]]: z.ZodOptional<z.ZodNumber>;
+};
+
 const configPatchSchema = z.object({
+  enabled: z.boolean().optional(),
+  analysisMode: z.enum(GROUP_EVENTS_ANALYSIS_MODES).optional(),
   textProviderRef: agentLabModelSelectionSchema.nullable().optional(),
+  textReasoningEffort: z.string().max(64).optional(),
   imageProviderRef: agentLabModelSelectionSchema.nullable().optional(),
+  defaultCollectQuotes: z.boolean().optional(),
+  defaultAutoComic: z.boolean().optional(),
   comicStyle: z.enum(COMIC_STYLE_IDS).optional(),
   customStylePrompt: z.string().max(300).optional(),
+  comicImageSize: z.enum(COMIC_IMAGE_SIZES).optional(),
+  ...tuningPatchShape,
 });
 
 const groupSettingsSchema = z.object({
-  enabled: z.boolean().optional(),
-  autoAnalyze: z.boolean().optional(),
-  autoComic: z.boolean().optional(),
-  collectQuotes: z.boolean().optional(),
+  enabled: z.boolean().nullable().optional(),
+  autoAnalyze: z.boolean().nullable().optional(),
+  autoComic: z.boolean().nullable().optional(),
+  collectQuotes: z.boolean().nullable().optional(),
 });
 
 const comicRequestSchema = z.object({
@@ -82,10 +103,7 @@ export function sharedGroupEventsStatus(): GroupEventsStatus {
     }
   };
   return {
-    textProviderRef: config.textProviderRef,
-    imageProviderRef: config.imageProviderRef,
-    comicStyle: config.comicStyle,
-    customStylePrompt: config.customStylePrompt,
+    ...config,
     groupOverrides: {},
     textConfigured: available(config.textProviderRef),
     imageConfigured: imageAvailable(config.imageProviderRef),
@@ -116,18 +134,28 @@ export const groupEventsFeatureProcedures = {
       ...patch,
     });
     const { groupOverrides: _rules, ...shared } = next;
-    owner.patchSharedPreference('groupEvents', shared);
+    owner.replaceSharedPreference('groupEvents', shared);
     return sharedGroupEventsStatus();
   }),
 
   /** 群聊事件状态：设置、事件、漫画、检查时间、进度。 */
   getGroupSettings: procedure.input(z.object({ groupId: groupIdSchema })).query(({ input }) => {
     const service = requireServices().groupEvents;
-    const { textConfigured, imageConfigured } = service.getStatus();
+    const status = service.getStatus();
     return {
       settings: service.getGroupSettings(input.groupId),
-      textConfigured,
-      imageConfigured,
+      overrides: service.getGroupSettingOverrides(input.groupId),
+      globalDefaults: {
+        enabled: status.enabled,
+        autoAnalyze: status.analysisMode === 'auto',
+        autoComic: status.defaultAutoComic,
+        collectQuotes: status.defaultCollectQuotes,
+      },
+      textConfigured: status.textConfigured,
+      imageConfigured: status.imageConfigured,
+      analysisMode: status.analysisMode,
+      autoCheckIntervalHours: status.autoCheckIntervalHours,
+      firstWindowHours: status.firstWindowHours,
       summary: service.getGroupSummary(input.groupId),
     };
   }),

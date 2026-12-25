@@ -64,8 +64,13 @@ html[data-theme='dark'] .weq-account-item.is-selected {
   align-items: center;
   gap: 4px;
 }
-.weq-account-info :is(.weq-account-identity, .weq-account-time, .weq-account-path) {
+.weq-account-info :is(.weq-account-identity, .weq-account-path) {
   color: var(--weq-fg-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.weq-account-info .weq-account-time {
+  color: var(--weq-fg-time);
   font-size: 12px;
   line-height: 1.5;
 }

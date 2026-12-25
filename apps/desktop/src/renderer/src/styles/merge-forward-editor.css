@@ -7,13 +7,19 @@
 
 .weq-mf-modal,
 .weq-mf-lib-modal {
+  display: flex;
+  flex-direction: column;
+  height: min(86vh, 720px);
   overflow: hidden;
 }
 
 .weq-mf,
 .weq-mf-lib {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
+  height: 100%;
+  min-height: 0;
   max-height: min(86vh, 760px);
   color: var(--weq-fg-primary);
   background: var(--weq-bg-surface);
@@ -438,7 +444,7 @@ html[data-theme='dark'] .weq-mf-preview {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 30px;
+  height: 34px;
   padding: 0 11px;
   border: 1px solid var(--weq-border-subtle);
   border-radius: 8px;
@@ -755,7 +761,8 @@ html[data-theme='dark'] .weq-mf-preview {
     border-color 0.14s ease;
 }
 
-.weq-mf-row:hover .weq-mf-row-edit {
+:is(.weq-mf-row, .weq-mf-record-msg):is(:hover, :focus-within) .weq-mf-row-edit,
+.weq-mf-row-edit:focus-visible {
   opacity: 1;
 }
 
@@ -959,7 +966,7 @@ html[data-theme='dark'] .weq-mf-preview {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 28px;
+  height: 34px;
   padding: 0 10px;
   border: 1px dashed color-mix(in srgb, var(--weq-accent-effective) 44%, transparent);
   border-radius: 999px;
@@ -1259,6 +1266,15 @@ html[data-theme='dark'] .weq-mf-preview {
   background: color-mix(in srgb, var(--weq-accent-effective) 6%, transparent);
 }
 
+.weq-mf-record-msg .weq-message-heading > .weq-mf-seg-actions {
+  opacity: 0;
+  transition: opacity 0.14s ease;
+}
+
+.weq-mf-record-msg:is(:hover, :focus-within) .weq-message-heading > .weq-mf-seg-actions {
+  opacity: 1;
+}
+
 .weq-mf-record-editor {
   display: flex;
   flex-direction: column;
@@ -1275,6 +1291,35 @@ html[data-theme='dark'] .weq-mf-preview {
   display: flex;
   flex-direction: column;
   gap: 6px;
+}
+
+.weq-mf-reply .weq-mf-grid2 {
+  grid-template-columns: repeat(auto-fit, minmax(168px, 1fr));
+}
+
+.weq-mf-reply .weq-mf-field {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+}
+
+.weq-mf-reply .weq-mf-field > input {
+  flex: none;
+  width: 100%;
+  height: 30px;
+  padding: 0 9px;
+}
+
+.weq-mf-reply .link-card-input {
+  height: 30px;
+  gap: 6px;
+  padding: 0 8px;
+}
+
+.weq-mf-reply .link-card-input input {
+  height: 100%;
+  padding: 0;
+  font-size: 12.5px;
 }
 
 .weq-mf-reply-body {
@@ -1311,14 +1356,27 @@ html[data-theme='dark'] .weq-mf-preview {
 .weq-mf-nested-done {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
   gap: 4px;
-  padding: 4px 12px;
+  height: 30px;
+  min-height: 30px;
+  padding: 0 12px;
   border: 1px solid transparent;
   border-radius: 999px;
   color: var(--weq-accent-solid-foreground, var(--primary-foreground));
   font-size: 12px;
+  line-height: 1;
   background: var(--weq-accent-solid);
   cursor: pointer;
+}
+
+.weq-mf-nested-bar > .weq-mf-nested-done {
+  height: 34px;
+  min-height: 34px;
+  padding: 0 14px;
+  border-radius: 9px;
+  font-size: 13px;
 }
 
 .weq-mf-nested-done:hover {
@@ -1355,7 +1413,8 @@ html[data-theme='dark'] .weq-mf-preview {
     border-color 0.14s ease;
 }
 
-.weq-mf-row:hover .weq-mf-row-dress {
+.weq-mf-row:is(:hover, :focus-within) .weq-mf-row-dress,
+.weq-mf-row-dress:focus-visible {
   opacity: 1;
 }
 
@@ -1529,8 +1588,8 @@ html[data-theme='dark'] .weq-mf-preview {
   display: inline-grid;
   place-items: center;
   flex: none;
-  width: 26px;
-  height: 26px;
+  width: 30px;
+  height: 30px;
   border: 0;
   border-radius: 7px;
   color: var(--weq-fg-muted);
@@ -1590,8 +1649,9 @@ html[data-theme='dark'] .weq-mf-preview {
   gap: 0.6rem;
   width: min(460px, 100%);
   min-width: 0;
-  max-height: min(76dvh, 560px, var(--weq-dialog-max-height, calc(100dvh - 48px)));
-  overflow: auto;
+  height: min(76dvh, 560px, var(--weq-dialog-max-height, calc(100dvh - 24px)));
+  max-height: min(76dvh, 560px, var(--weq-dialog-max-height, calc(100dvh - 24px)));
+  overflow: hidden;
   padding: 0.9rem 1rem 1rem;
   border: 1px solid var(--weq-border-subtle);
   border-radius: 16px;
@@ -1630,10 +1690,12 @@ html[data-theme='dark'] .weq-mf-preview {
 .weq-mf-mall-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  align-content: start;
   gap: 8px;
   flex: 1;
-  min-height: 72px;
+  min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 2px;
 }
 

@@ -83,17 +83,19 @@ export function sourceRecordText(
   status: Details['sourceStatus'] | undefined,
   snapshot: boolean,
   weq: boolean,
+  localSendTypeHit = false,
 ) {
   if (snapshot) return source?.fromInstId ? '快照保留了构建号' : '转发快照，未查询原会话';
   if (weq) {
     const entry = source?.sendOrigin ? `${SEND_ORIGIN_LABELS[source.sendOrigin]} 发起` : '本机 WeQ';
     return source?.hostPlatform
-      ? `${entry} · 电脑为 ${PLATFORM_LABELS[source.hostPlatform]}`
+      ? `${entry}，电脑为 ${PLATFORM_LABELS[source.hostPlatform]}`
       : entry;
   }
   if (status === 'found') return source?.fromInstId ? '已找到' : '已找到，未含构建号';
   if (source?.fromInstId || source?.fromAppId || source?.liveCluster || source?.elemTags?.length)
     return '消息自带来源信息';
+  if (localSendTypeHit) return '本地库标记为本机发送（40013 = 1）';
   if (status === 'error') return '读取失败';
   if (status === 'missing') return '未找到';
   return status === 'unavailable' ? '缺少有效消息序号' : '无法查询';
@@ -125,6 +127,7 @@ export function deviceFeatureText(
   weq: boolean,
   snapshot: boolean,
   watchOverlap: boolean,
+  localSendTypeHit = false,
 ) {
   if (cluster) {
     if (cluster === 'bot') return '含机器人标记';
@@ -149,6 +152,7 @@ export function deviceFeatureText(
     return label;
   }
   if (snapshot) return '快照中没有可用的本地特征';
+  if (localSendTypeHit) return '已命中本地发送字段 40013 = 1';
   if (status === 'error') return '读取失败';
   if (status === 'missing') return '未找到本地消息';
   if (status === 'unavailable') return '缺少有效的消息 ID';

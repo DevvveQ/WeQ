@@ -123,7 +123,7 @@ it('来源不可用与空缓存分别呈现，不暗示已经搜索完整历史'
   ).toBe('本地来源尚不可用');
   expect(
     contentCoverageText({ scope: 'observed-cache', records: 0, limited: false, updatedAt: null }),
-  ).toBe('已缓存内容 · 0 条');
+  ).toBe('已缓存内容：0 条');
 });
 it('同名相册跳转使用精确 id，群文件读取目标目录并高亮精确文件', async () => {
   const albums = ['other', 'target'].map((id) => ({

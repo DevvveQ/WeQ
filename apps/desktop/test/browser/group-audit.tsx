@@ -81,7 +81,7 @@ function conversation(state: string): GroupConversation {
       labels: empty ? '' : '同学',
       customLabels: empty ? [] : ['音乐', '拼车'],
       entranceQ: empty ? null : '入群请说明来意',
-      addressName: empty ? null : '福建 · 厦门',
+      addressName: empty ? null : '福建 厦门',
     },
   } as GroupConversation;
 }

@@ -23,13 +23,24 @@ export const DataMaintenanceDialog = lazyPanel<
 >(
   () =>
     import('./settings/DataMaintenanceDialog').then((m) => ({ default: m.DataMaintenanceDialog })),
-  surfaceLoading('数据维护', { width: 720 }),
+  ({ tool, onClose }) => {
+    if (!tool || tool === 'database' || tool === 'db-repair' || tool === 'capture') return null;
+    return createElement(DeferredSurfaceLoading, {
+      title: '数据与维护',
+      width: 'min(1180px, calc(100vw - 32px))',
+      height: 'min(880px, calc(100dvh - 32px))',
+      onClose,
+    });
+  },
 );
 export const CollectionDialog = lazyPanel<
   ComponentProps<typeof import('./CollectionDialog').CollectionDialog>
 >(
   () => import('./CollectionDialog').then((m) => ({ default: m.CollectionDialog })),
-  surfaceLoading('收藏'),
+  surfaceLoading('收藏', {
+    width: 'min(940px, calc(100vw - 48px))',
+    height: 'min(660px, calc(100vh - 72px))',
+  }),
 );
 export const QzoneWorkspace = lazyPanel<
   ComponentProps<typeof import('../views/QzoneView').QzoneWorkspace>
@@ -51,27 +62,15 @@ export const GroupBugDialog = lazyPanel<
   ComponentProps<typeof import('./GroupBugDialog').GroupBugDialog>
 >(
   () => import('./GroupBugDialog').then((m) => ({ default: m.GroupBugDialog })),
-  surfaceLoading('群问题反馈', { width: 560 }),
+  surfaceLoading('群问题反馈', { width: 560, height: 'min(580px, calc(100dvh - 48px))' }),
 );
 export const ExportTool = lazyPanel<
   ComponentProps<typeof import('../views/ExportView').ExportTool>
 >(() => import('../views/ExportView').then((m) => ({ default: m.ExportTool })), 'inline');
-export const ExportViewer = lazyPanel<
-  ComponentProps<typeof import('../views/ExportViewer').ExportViewer>
->(() => import('../views/ExportViewer').then((m) => ({ default: m.ExportViewer })), 'inline');
 export const AnalysisTool = lazyPanel<
   ComponentProps<typeof import('../views/analysis/AnalysisTool').AnalysisTool>
 >(
   () => import('../views/analysis/AnalysisTool').then((m) => ({ default: m.AnalysisTool })),
-  'inline',
-);
-export const AnalysisReportsTool = lazyPanel<
-  ComponentProps<typeof import('../views/analysis/AnalysisReportsTool').AnalysisReportsTool>
->(
-  () =>
-    import('../views/analysis/AnalysisReportsTool').then((m) => ({
-      default: m.AnalysisReportsTool,
-    })),
   'inline',
 );
 export const RoamingBackfillPanel = lazyPanel<
@@ -92,9 +91,11 @@ export const CloneCreationDialog = lazyPanel<
     })),
   ({ request, onClose }) =>
     createElement(DeferredSurfaceLoading, {
-      title: request.kind === 'group' ? '新建克隆体群聊' : '新建好友克隆',
+      title: request.kind === 'group' ? '新建克隆体群聊' : '新建克隆体',
       centered: true,
       width: 520,
+      height: 'min(540px, 78dvh)',
+      className: 'weq-clone-dialog',
       onClose,
     }),
 );
@@ -111,7 +112,7 @@ export const GuildDirectDialog = lazyPanel<
   ComponentProps<typeof import('./GuildDirectDialog').GuildDirectDialog>
 >(
   () => import('./GuildDirectDialog').then((m) => ({ default: m.GuildDirectDialog })),
-  surfaceLoading('频道私聊'),
+  surfaceLoading('频道私聊', { width: 1100, height: 'min(86vh, 740px)' }),
 );
 export const AnnualReportView = lazyPanel<
   NonNullable<

@@ -55,7 +55,7 @@ afterEach(() => {
 it('只放行登记的手机备份系统窗，并保留 Wayland 悬浮窗口类型', () => {
   const options = applicationToolPopupOptions('about:blank', 'weq-phone-backup');
   expect(options).toMatchObject({
-    title: 'WeQ · 手机备份',
+    title: 'WeQ - 手机备份',
     width: 1080,
     height: 780,
     minWidth: 680,

@@ -226,7 +226,7 @@ function GuildCommentRow({
                     {loading
                       ? '正在加载…'
                       : failed
-                        ? '加载失败 · 重试'
+                        ? '加载失败，重试'
                         : `继续加载回复${hiddenCount ? `（还有 ${countFormat.format(hiddenCount)} 条）` : ''}`}
                   </button>
                 )}
@@ -417,7 +417,7 @@ export function GuildCommentsDialog({
                 loading={loadingMore}
                 error={moreFailed}
                 loadingText="正在加载评论…"
-                retryLabel="加载失败 · 重试"
+                retryLabel="加载失败，重试"
                 onLoad={() => void loadMoreComments()}
                 onRetry={() => void loadMoreComments()}
                 resetKey={(cursor ?? query.data?.next)?.attchInfo ?? ''}

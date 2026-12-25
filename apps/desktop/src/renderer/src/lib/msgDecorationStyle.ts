@@ -245,9 +245,9 @@ export function injectFontCss(fontId: number, font: FontDerived | null, staticOn
   });
 }
 
-/** Selector: the pendant overlay element inside a message line whose widget id matches. */
+/** Selector: the pendant overlay element inside a message line or sticky avatar whose widget id matches. */
 function widgetSel(widgetId: number): string {
-  return `.message-line[data-widget="${widgetId}"] .weq-avatar-pendant-img`;
+  return `:is(.message-line, .weq-sticky-avatar-host)[data-widget="${widgetId}"] .weq-avatar-pendant-img`;
 }
 
 /**

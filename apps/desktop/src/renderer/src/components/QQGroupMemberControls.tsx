@@ -46,7 +46,7 @@ export function QQGroupMemberControls({
           .filter(([key]) => field === 'all' || field === key)
           .map(([key, label, value]) => {
             const editable = relationship !== 'nonmember' && permissions[key];
-            if (!value?.trim() && (!editable || !session.available))
+            if (!value?.trim() && !editable)
               return <ContactRow key={label} label={label} value={null} />;
             // 已有值在权限未知时仍可点击读取；空值必须已有明确可编辑权限。
             const inspect = relationship !== 'nonmember' && (!current || editable);
@@ -54,12 +54,17 @@ export function QQGroupMemberControls({
               <ContactRow key={label} label={label}>
                 {!inspect ? (
                   value
+                ) : !session.available ? (
+                  value?.trim() ? (
+                    value
+                  ) : (
+                    <span className="weq-contact-value is-empty">未设置</span>
+                  )
                 ) : (
                   <button
                     type="button"
-                    className="weq-contact-value"
+                    className={`weq-contact-value${value?.trim() ? '' : ' is-empty'}`}
                     aria-label={`查看${label}`}
-                    disabled={!session.available}
                     onClick={() => setEditing(label)}
                   >
                     {value || `设置${label}`}
@@ -217,7 +222,20 @@ export function QQGroupMemberEditor({
           </button>
         </p>
       );
-    return field === 'title' && matched ? (
+    if (!matched) {
+      if (field !== 'title') return <QQWriteResult result={session.result} />;
+      const pending = Boolean(session.binding) && (state.isLoading || state.isFetching);
+      return (
+        <p role="status" className="weq-qq-write-result">
+          {pending
+            ? '正在读取成员信息…'
+            : !session.binding
+              ? 'QQ 在线能力未就绪'
+              : '暂未读取到该成员信息'}
+        </p>
+      );
+    }
+    return field === 'title' ? (
       <p role="status" className="weq-qq-write-result">
         当前角色不能修改该成员头衔
       </p>

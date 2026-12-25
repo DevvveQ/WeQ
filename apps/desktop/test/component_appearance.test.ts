@@ -37,13 +37,18 @@ describe('组件风格与独立密度', () => {
     expect(document.documentElement.dataset.componentStyle).toBe('qqnt');
     expect(document.documentElement.dataset.background).toBe('plain');
   });
-  it('设置搜索可精确定位到风格与密度条目', () => {
+  it('设置搜索可精确定位到风格与紧凑列表条目', () => {
     expect(resolveSettingsTarget({ section: 'appearance', item: '组件风格' }).settingId).toBe(
       'component-style',
     );
-    expect(resolveSettingsTarget({ section: 'appearance', item: '界面密度' }).settingId).toBe(
-      'interface-density',
-    );
+    expect(resolveSettingsTarget({ section: 'appearance', item: '界面密度' })).toMatchObject({
+      section: 'chat-messages',
+      settingId: 'interface-density',
+    });
+    expect(resolveSettingsTarget({ section: 'chat-messages', item: '紧凑列表' })).toMatchObject({
+      section: 'chat-messages',
+      settingId: 'interface-density',
+    });
   });
   it.each(componentStyles.map((style) => style.value))(
     '%s 应用到根节点并可从存储恢复，不改主题色或背景',

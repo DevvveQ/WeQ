@@ -95,7 +95,7 @@ it('嵌入结果保留真实图片导出与时间口径，已有快照不重复�
           peerName: '合成好友',
           initialData: data,
           embedded: true,
-          periodLabel: '2026-10-01 至 2026-10-18 · 北京时间',
+          periodLabel: '2026-10-01 至 2026-10-18（北京时间）',
           onClose: close,
         }),
       ),
@@ -110,7 +110,7 @@ it('嵌入结果保留真实图片导出与时间口径，已有快照不重复�
         expectedAccountConfigId: 'fixture-source',
         peerUid: 'u_peer',
         data,
-        periodLabel: '2026-10-01 至 2026-10-18 · 北京时间',
+        periodLabel: '2026-10-01 至 2026-10-18（北京时间）',
       }),
     );
     act(() => host.querySelector<HTMLButtonElement>('[title="关闭"]')!.click());

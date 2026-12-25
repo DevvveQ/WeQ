@@ -10,14 +10,14 @@ export function protectMailHtml(html: string, registry: MailAttachmentRegistry):
     if ('tagName' in node) {
       if (node.tagName === 'img') {
         node.attrs = node.attrs.filter(
-          (attr) => !['srcset', 'data-mail-inline'].includes(attr.name),
+          (attr) => !['srcset', 'data-mail-inline', 'data-mail-image-source'].includes(attr.name),
         );
         const src = node.attrs.find((attr) => attr.name === 'src')?.value.trim();
         try {
           if (src) {
             const url = new URL(src, MAIL_ORIGIN);
-            if (url.protocol === 'http:' && isMailDownloadHost(url.hostname))
-              url.protocol = 'https:';
+            const mailHosted = isMailDownloadHost(url.hostname);
+            if (url.protocol === 'http:' && mailHosted) url.protocol = 'https:';
             if (url.protocol === 'https:') {
               const id =
                 imageIds.get(url.href) ??
@@ -25,7 +25,10 @@ export function protectMailHtml(html: string, registry: MailAttachmentRegistry):
               node.attrs = node.attrs.filter((attr) => attr.name !== 'src');
               if (id) {
                 imageIds.set(url.href, id);
-                node.attrs.push({ name: 'data-mail-inline', value: id });
+                node.attrs.push(
+                  { name: 'data-mail-inline', value: id },
+                  { name: 'data-mail-image-source', value: mailHosted ? 'inline' : 'external' },
+                );
               }
             }
           }

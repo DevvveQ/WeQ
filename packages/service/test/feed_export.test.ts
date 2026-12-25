@@ -173,7 +173,7 @@ it.each(['official', 'service'] as const)(
       ).toBe(true);
     }
     const html = readFileSync(join(directory, 'index.html'), 'utf8');
-    expect(html).toContain(`${kind === 'official' ? '公众号' : '服务号'} · 导出于`);
+    expect(html).toContain(`${kind === 'official' ? '公众号' : '服务号'}，导出于`);
     const workbook = new ExcelJS.Workbook();
     await workbook.xlsx.readFile(join(directory, `${baseName}.xlsx`));
     expect(workbook.worksheets[0]?.rowCount).toBe(4);

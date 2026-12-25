@@ -4,6 +4,15 @@ import { isRemoteClient } from './remoteClient';
 export { isRemoteClient } from './remoteClient';
 export type ResponsiveLayout = 'single' | 'wide';
 const SINGLE_COLUMN_MAX_WIDTH = 760;
+export const GROUP_INFO_OVERLAY_ENTER_WIDTH = 640;
+export const GROUP_INFO_OVERLAY_EXIT_WIDTH = 680;
+
+export function resolveNarrowGroupInfoOverlay(width: number, currentlyNarrow: boolean): boolean {
+  if (width <= 0) return currentlyNarrow;
+  return currentlyNarrow
+    ? width < GROUP_INFO_OVERLAY_EXIT_WIDTH
+    : width < GROUP_INFO_OVERLAY_ENTER_WIDTH;
+}
 
 export function resolveResponsiveLayout({
   width,
@@ -43,9 +52,12 @@ let layoutWidth = 0;
 let layoutHeight = 0;
 export function deviceLandscape(): boolean {
   const editing = document.activeElement?.matches('input, textarea, [contenteditable="true"]');
-  if (layoutWidth !== window.innerWidth || !editing) {
+  if (layoutWidth !== window.innerWidth) {
     layoutWidth = window.innerWidth;
     layoutHeight = window.innerHeight;
+  } else if (!editing) {
+    // 同宽下若因断连横幅或系统栏引起短时视口缩水，保留已记录的最大高度，防止误判成横屏。
+    layoutHeight = Math.max(layoutHeight, window.innerHeight);
   }
   const viewportLandscape = window.innerWidth > (layoutHeight || window.innerHeight);
   const screen = window.screen;
@@ -114,20 +126,33 @@ export function getMobileNavigationSnapshot() {
   return mobileNavigationSnapshot;
 }
 
+let initializedSnapshot = false;
+
 function update() {
   const html = document.documentElement;
   const singleColumn = isSingleColumnLayout();
   const mobileClient = isMobileClient();
-  // React 挂载消息行时会反复读取快照，只有视口或客户端变化才重新读取布局。
-  singleColumnSnapshot = singleColumn;
-  mobileNavigationSnapshot = singleColumn || mobileClient;
+  const mobileNavigation = singleColumn || mobileClient;
   const layout = singleColumn ? 'single' : 'wide';
   const input = isTouchClient() ? 'touch' : 'pointer';
   const mobile = String(mobileClient);
+  const changed =
+    !initializedSnapshot ||
+    singleColumnSnapshot !== singleColumn ||
+    mobileNavigationSnapshot !== mobileNavigation ||
+    html.dataset.weqLayout !== layout ||
+    html.dataset.weqInput !== input ||
+    html.dataset.weqMobileClient !== mobile;
+  // React 挂载消息行时会反复读取快照，只有视口或客户端变化才重新读取布局。
+  initializedSnapshot = true;
+  singleColumnSnapshot = singleColumn;
+  mobileNavigationSnapshot = mobileNavigation;
   if (html.dataset.weqLayout !== layout) html.dataset.weqLayout = layout;
   if (html.dataset.weqInput !== input) html.dataset.weqInput = input;
   if (html.dataset.weqMobileClient !== mobile) html.dataset.weqMobileClient = mobile;
-  for (const notify of listeners) notify();
+  if (changed) {
+    for (const notify of listeners) notify();
+  }
 }
 
 export function subscribeResponsiveLayout(notify: () => void): () => void {

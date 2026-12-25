@@ -39,5 +39,5 @@ export function performanceUtilityLabel(metric: Electron.ProcessMetric): string 
     ['Audio Service', 'Network Service', 'Storage Service', 'Video Capture'].find(
       (known) => known === metric.name,
     );
-  return name ? `Utility · ${name}` : 'Utility';
+  return name ? `Utility (${name})` : 'Utility';
 }

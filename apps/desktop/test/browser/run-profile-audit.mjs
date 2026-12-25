@@ -137,7 +137,7 @@ try {
       if (cell.state !== 'empty') {
         assert.equal(
           await page.locator('.weq-profile-subtitle').filter({ hasText: '群内资料' }).textContent(),
-          `群内资料 · ${cell.state === 'long' ? '一个名字特别长的群聊用来测试群上下文标题换行' : '合成群'}`,
+          `群内资料（${cell.state === 'long' ? '一个名字特别长的群聊用来测试群上下文标题换行' : '合成群'}）`,
         );
         for (const field of ['company', 'description', 'email'])
           assert.ok(

@@ -23,12 +23,15 @@ export const ShowMessageDeviceContext = createContext<MessageMetaDisplayMode>('o
 export interface MessageDeviceDirectoryValue {
   catalog: QqClientBuildCatalog;
   overrides: Readonly<Record<string, MessageDeviceOverride>>;
+  /** 静态备份与手机备份下置为 false，禁止裸 40013 = 1 误判为本机桌面 QQ。 */
+  allowLocalSendType?: boolean;
   ensureLoaded?: () => void;
 }
 
 export const defaultMessageDeviceDirectory: MessageDeviceDirectoryValue = {
   catalog: bundledQqClientBuildCatalog,
   overrides: {},
+  allowLocalSendType: true,
 };
 
 export const MessageDeviceDirectoryContext = createContext<MessageDeviceDirectoryValue>(
@@ -341,7 +344,7 @@ export function resolveMessageDeviceView(
     Message,
     'sentFromWeq' | 'localSent' | 'deviceSource' | 'offlineDeviceCluster' | 'sendType'
   >,
-  directory: Pick<MessageDeviceDirectoryValue, 'catalog' | 'overrides'>,
+  directory: Pick<MessageDeviceDirectoryValue, 'catalog' | 'overrides' | 'allowLocalSendType'>,
   enabled = true,
 ): {
   isSentFromWeq: boolean;
@@ -350,13 +353,14 @@ export function resolveMessageDeviceView(
   const isSentFromWeq = Boolean(
     message.sentFromWeq || message.localSent || message.deviceSource?.sentFromWeq,
   );
+  const allowLocalSendType = directory.allowLocalSendType !== false;
   if (
     !enabled ||
     !(
       message.deviceSource ||
       message.offlineDeviceCluster ||
       isSentFromWeq ||
-      message.sendType === '1'
+      (allowLocalSendType && message.sendType === '1')
     )
   ) {
     return { isSentFromWeq, presentation: null };
@@ -368,7 +372,7 @@ export function resolveMessageDeviceView(
       directory.catalog,
       directory.overrides,
       message.offlineDeviceCluster ?? null,
-      { isSentFromWeq, sendType: message.sendType },
+      { isSentFromWeq, sendType: message.sendType, allowLocalSendType },
     ),
   };
 }

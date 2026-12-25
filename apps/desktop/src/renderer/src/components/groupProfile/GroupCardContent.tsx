@@ -18,19 +18,58 @@ import { useTabActive } from '../RetainedTabs.shared';
 import { useGroupFriendSources } from '../../hooks/useGroupFriendSources';
 import type { GroupMemberRelationshipFilter } from '../../../../shared/group_member_order';
 import { GroupProfileAvatarEditor } from './GroupProfileAvatarEditor';
+import { AsyncFieldStatusIcon, type AsyncFieldStatus } from '../AsyncFieldStatusIcon';
 import '../../styles/group-quick-card.css';
 
 type ProfileData = ReturnType<typeof useGroupProfile>;
 
 /** 群名片与完整资料页共用身份正文，历史由宿主的 Provider 提供。 */
+export function GroupCardIdentityBody({ conversation }: { conversation: GroupConversation }) {
+  const { group, generated } = conversation;
+  const relationship = useGroupRelationship(group);
+  const editable =
+    !generated && relationship === 'member' && /^[1-9]\d{0,9}$/.test(conversation.id);
+  const identity = generated?.ownerId ?? group.identityValue;
+  return (
+    <div className="weq-contact-identity-body weq-profile-data">
+      {editable ? (
+        <QQProfileField
+          field="groupRemark"
+          target={conversation.id}
+          initial={group.remark || ''}
+          valueClassName="weq-profile-identity-remark"
+        />
+      ) : (
+        <ContactRow
+          label="备注"
+          value={group.remark}
+          valueClassName="weq-profile-identity-remark"
+        />
+      )}
+      <ContactRow label={generated ? 'ID' : '群号'} value={identity} number copyValue={identity} />
+    </div>
+  );
+}
+
+/** 群名片与完整资料页共用身份页头，快速名片通过 `omitBody` 把备注与群号放进滚动正文。 */
 export function GroupCardIdentity({
   conversation,
   metrics,
   extended,
+  omitBody = false,
+  profileStatus = 'idle',
+  profileError,
+  profileRetrying = false,
+  onRetryProfile,
 }: {
   conversation: GroupConversation;
   metrics: ProfileData['metrics'];
   extended?: ProfileData['extended'];
+  omitBody?: boolean;
+  profileStatus?: AsyncFieldStatus;
+  profileError?: string | null;
+  profileRetrying?: boolean;
+  onRetryProfile?: () => void;
 }) {
   const { group, generated } = conversation;
   const directory = useContext(RelationshipDirectoryContext);
@@ -40,7 +79,6 @@ export function GroupCardIdentity({
   const editable =
     !generated && relationship === 'member' && /^[1-9]\d{0,9}$/.test(conversation.id);
   const name = group.name?.trim() || group.identityValue;
-  const identity = generated?.ownerId ?? group.identityValue;
   const freeze = extended?.profile?.freezeState;
   const statusMetrics =
     freeze != null && extended?.updatedAt
@@ -83,20 +121,31 @@ export function GroupCardIdentity({
         </div>
         <div className="weq-profile-heading" data-privacy-sensitive>
           <div className="weq-contact-title-line">
-            {editable ? (
-              <div className="weq-profile-name weq-group-quick-name-editor">
-                <QQProfileField
-                  field="groupName"
-                  target={conversation.id}
-                  initial={name}
-                  groupRole={role}
-                  inline
+            <div className="weq-contact-name-line">
+              {editable ? (
+                <div className="weq-profile-name weq-group-quick-name-editor">
+                  <QQProfileField
+                    field="groupName"
+                    target={conversation.id}
+                    initial={name}
+                    groupRole={role}
+                    inline
+                  />
+                </div>
+              ) : (
+                <span className="weq-profile-name weq-contact-name">{name}</span>
+              )}
+              <ContactFieldHistoryButton label="群名称" field="groupName" />
+              {profileStatus !== 'idle' || profileError ? (
+                <AsyncFieldStatusIcon
+                  status={profileError ? 'error' : profileStatus}
+                  label="群资料"
+                  error={profileError}
+                  retrying={profileRetrying}
+                  onRetry={onRetryProfile}
                 />
-              </div>
-            ) : (
-              <span className="weq-profile-name weq-contact-name">{name}</span>
-            )}
-            <ContactFieldHistoryButton label="群名称" field="groupName" />
+              ) : null}
+            </div>
           </div>
           {!generated ? <GroupRelationshipStatus group={group} /> : null}
           <div className="weq-group-state-line">
@@ -105,28 +154,7 @@ export function GroupCardIdentity({
           </div>
         </div>
       </header>
-      <div className="weq-contact-identity-body weq-profile-data">
-        {editable ? (
-          <QQProfileField
-            field="groupRemark"
-            target={conversation.id}
-            initial={group.remark || ''}
-            valueClassName="weq-profile-identity-remark"
-          />
-        ) : (
-          <ContactRow
-            label="备注"
-            value={group.remark}
-            valueClassName="weq-profile-identity-remark"
-          />
-        )}
-        <ContactRow
-          label={generated ? 'ID' : '群号'}
-          value={identity}
-          number
-          copyValue={identity}
-        />
-      </div>
+      {omitBody ? null : <GroupCardIdentityBody conversation={conversation} />}
     </>
   );
 }
@@ -187,11 +215,6 @@ export function GroupCardContent({
               <GroupCardDescription text={group.description} />
             </ContactRow>
           ) : null}
-          {full || hasTags ? (
-            <ContactRow label="标签" empty={!hasTags}>
-              <GroupTags group={group} members={conversation.members} />
-            </ContactRow>
-          ) : null}
           <ContactRow
             label="创建时间"
             value={created ? <NumericText>{created}</NumericText> : null}
@@ -205,6 +228,11 @@ export function GroupCardContent({
               <ContactRow label="群地点" value={group.addressName} />
               <ContactRow label="入群问题" value={group.entranceQ} />
             </>
+          ) : null}
+          {full || hasTags ? (
+            <ContactRow label="标签" empty={!hasTags}>
+              <GroupTags group={group} members={conversation.members} />
+            </ContactRow>
           ) : null}
         </ContactSection>
       ) : null}

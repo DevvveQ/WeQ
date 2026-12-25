@@ -267,7 +267,7 @@ export function SavedAnalysisBody({
     >
       <div className="weq-saved-analysis-status">
         {saved?.resultRevision ? (
-          <span>已保存结果 · 版本 {resultRevision}</span>
+          <span>已保存结果（版本 {resultRevision}）</span>
         ) : (
           <span>暂无已保存结果</span>
         )}
@@ -308,13 +308,13 @@ export function SavedAnalysisBody({
             value={version}
             onChange={(event) => setVersion(Number(event.target.value))}
           >
-            <option value={0}>最新结果 · 版本 {saved?.resultRevision}</option>
+            <option value={0}>最新结果（版本 {saved?.resultRevision}）</option>
             {versions.data
               ?.filter((item) => item.resultRevision !== saved?.resultRevision)
               .map((item) => (
                 <option key={item.resultRevision} value={item.resultRevision}>
-                  版本 {item.resultRevision} · {analysisPeriod(item.request)} ·{' '}
-                  {eventTimeFormatter.format(new Date(item.updatedAt))}
+                  版本 {item.resultRevision}，{analysisPeriod(item.request)}（
+                  {eventTimeFormatter.format(new Date(item.updatedAt))}）
                 </option>
               ))}
           </FormSelect>

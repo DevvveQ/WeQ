@@ -134,7 +134,7 @@ export function GroupGiftPanel({
               <small>{groupName ? `${groupName} 的礼物面板` : '群礼物面板'}</small>
             </div>
           </div>
-          <span className="weq-group-gift-mode">仅供查看 · 赠送请到手机 QQ</span>
+          <span className="weq-group-gift-mode">仅供查看，赠送请到手机 QQ</span>
           <button type="button" className="weq-gift-close" title="关闭" onClick={onClose}>
             <X size={17} strokeWidth={2.1} />
           </button>

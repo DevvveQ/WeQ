@@ -36,7 +36,7 @@ function formatTimingsDetail(timings?: ReplySuggestionTimings): string | null {
     const ttft = timings.ttftMs != null ? `（首字 ${duration(timings.ttftMs)}）` : '';
     parts.push(`模型 ${duration(timings.modelMs)}${ttft}`);
   }
-  return parts.length ? parts.join(' · ') : null;
+  return parts.length ? parts.join('，') : null;
 }
 
 function formatContextSummary(ctx?: ReplySuggestionContextSummary): string | null {
@@ -60,7 +60,7 @@ function formatContextSummary(ctx?: ReplySuggestionContextSummary): string | nul
     parts.push(`图片 ${ctx.imagesTotal} 张${detail}`);
   }
   if (ctx.preprocessSkipped) parts.push('已跳过部分预处理');
-  return parts.length ? parts.join(' · ') : null;
+  return parts.length ? parts.join('，') : null;
 }
 
 export function ReplySuggestionDetailsPanel({

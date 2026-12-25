@@ -804,9 +804,9 @@ export function GapMessagesModal({
                       ) : hasMore ? (
                         <div ref={sentinelRef}>
                           {preview ? (
-                            <NumericText>{`已加载 ${messages.length} 条 · 向下加载更早记录`}</NumericText>
+                            <NumericText>{`已加载 ${messages.length} 条，向下加载更早记录`}</NumericText>
                           ) : (
-                            <NumericText>{`已加载 ${messages.length} / 共 ${totalCount} 条 · 向下滚动加载更多`}</NumericText>
+                            <NumericText>{`已加载 ${messages.length} / 共 ${totalCount} 条，向下滚动加载更多`}</NumericText>
                           )}
                         </div>
                       ) : (

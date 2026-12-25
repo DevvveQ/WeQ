@@ -99,7 +99,7 @@ it('输入状态与戳一戳均受统一通知开关约束，无序号与群聊�
     kind: 'c2c' as const,
     conv: 'peer',
     seq: '',
-    title: '戳一戳 · 测试联系人',
+    title: '戳一戳：测试联系人',
     body: '测试联系人戳了戳你',
     private: false,
   };
@@ -131,7 +131,7 @@ it('输入状态与戳一戳均受统一通知开关约束，无序号与群聊�
       seq: '792',
       readSeq: '792',
       dismissKey: '["interaction","10001","fixture"]:["group","group-1","group-poke-792","poke"]',
-      title: '戳一戳 · 测试群',
+      title: '戳一戳：测试群',
       body: '群友戳了戳你',
       private: true,
     }),
@@ -250,7 +250,7 @@ it('会话摘要更新跳过群消息一次性去重，普通按序号的群提�
     kind: 'group' as const,
     conv: 'route-digest-group',
     seq: '701',
-    title: '测试群 · 共 2 条新消息',
+    title: '测试群（共 2 条新消息）',
     body: '正文',
     reasons: ['groupMessage' as const],
     private: false,
@@ -259,7 +259,7 @@ it('会话摘要更新跳过群消息一次性去重，普通按序号的群提�
   };
   expect(await api.notify(base)).toBe(true);
   expect(
-    await api.notify({ ...base, messageId: 'digest:2', title: '测试群 · 共 3 条新消息' }),
+    await api.notify({ ...base, messageId: 'digest:2', title: '测试群（共 3 条新消息）' }),
   ).toBe(true);
   expect(f.notify).toHaveBeenCalledTimes(2);
 

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Image, LoaderCircle } from 'lucide-react';
+import { DEFAULT_MAIL_IMAGE_DISPLAY_MODE, type MailImageDisplayMode } from '@weq/service/mail-wire';
 import type { MailApi } from './api';
-import { mailBodyImages, mailDocument, mailExternalLink } from './content';
+import { mailBodyImages, mailDocument, mailExternalLink, type MailImagePolicy } from './content';
 import { useThemeStore } from '../../state/theme';
 
 function fitPortraitBody(frame: HTMLIFrameElement, doc: Document): (() => void) | undefined {
@@ -37,42 +38,84 @@ function fitPortraitBody(frame: HTMLIFrameElement, doc: Document): (() => void) 
   };
 }
 
-export function MailBody({ html, api }: { html: string; api: MailApi }) {
-  const [images, setImages] = useState(false);
+export function MailBody({
+  html,
+  api,
+  imageDisplayMode = DEFAULT_MAIL_IMAGE_DISPLAY_MODE,
+}: {
+  html: string;
+  api: MailApi;
+  imageDisplayMode?: MailImageDisplayMode;
+}) {
+  const [manualReveal, setManualReveal] = useState(false);
   const [sources, setSources] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
   const [imageError, setImageError] = useState('');
+  const loadedRef = useRef<Set<string>>(new Set());
+  const budgetRef = useRef(0);
   const frame = useRef<HTMLIFrameElement>(null);
   const container = useRef<HTMLDivElement>(null);
   const cleanup = useRef<(() => void) | undefined>(undefined);
   const resolved = useThemeStore((state) => state.resolved);
   const accent = useThemeStore((state) => state.accent);
-  const { ids, hasImages } = useMemo(() => mailBodyImages(html), [html]);
-  const documentHtml = useMemo(() => mailDocument(html, images, sources), [html, images, sources]);
+  const { ids, inlineIds, hasExternal, hasImages } = useMemo(() => mailBodyImages(html), [html]);
+  const policy: MailImagePolicy =
+    imageDisplayMode === 'all'
+      ? 'all'
+      : imageDisplayMode === 'inline'
+        ? manualReveal
+          ? 'all'
+          : 'inline'
+        : manualReveal
+          ? 'all'
+          : 'none';
+  const targetIds = useMemo(
+    () => (policy === 'all' ? ids : policy === 'inline' ? inlineIds : []),
+    [policy, ids, inlineIds],
+  );
+  const showToggle =
+    imageDisplayMode === 'manual' ? hasImages : imageDisplayMode === 'inline' ? hasExternal : false;
+  const toggleLabel =
+    imageDisplayMode === 'inline'
+      ? manualReveal
+        ? '隐藏外链图片'
+        : '显示外链图片'
+      : manualReveal
+        ? '隐藏图片'
+        : '显示图片';
+  const documentHtml = useMemo(
+    () => mailDocument(html, policy, sources, resolved),
+    [html, policy, sources, resolved],
+  );
 
   useEffect(() => {
-    setImages(false);
+    setManualReveal(false);
     setSources({});
     setImageError('');
+    loadedRef.current = new Set();
+    budgetRef.current = 0;
   }, [html]);
   useEffect(() => {
-    if (!images) {
+    setManualReveal(false);
+  }, [imageDisplayMode]);
+  useEffect(() => {
+    const pending = targetIds.filter((id) => !loadedRef.current.has(id));
+    if (!pending.length) {
       setLoading(false);
       return;
     }
     const controller = new AbortController();
-    let index = 0,
-      budget = 0;
-    setLoading(ids.length > 0);
+    let index = 0;
+    setLoading(true);
     setImageError('');
     const load = async (): Promise<void> => {
-      while (index < ids.length && !controller.signal.aborted) {
-        const id = ids[index++]!;
+      while (index < pending.length && !controller.signal.aborted) {
+        const id = pending[index++]!;
         try {
           const result = await api.image(id, controller.signal);
           if (controller.signal.aborted) return;
-          budget += result.base64.length * 0.75;
-          if (budget > 30 * 1024 * 1024) {
+          budgetRef.current += result.base64.length * 0.75;
+          if (budgetRef.current > 30 * 1024 * 1024) {
             setImageError('部分图片超过加载大小上限。');
             return;
           }
@@ -81,6 +124,7 @@ export function MailBody({ html, api }: { html: string; api: MailApi }) {
             !/^[A-Za-z0-9+/=]+$/.test(result.base64)
           )
             continue;
+          loadedRef.current.add(id);
           setSources((current) => ({
             ...current,
             [id]: `data:${result.mime};base64,${result.base64}`,
@@ -94,7 +138,7 @@ export function MailBody({ html, api }: { html: string; api: MailApi }) {
       if (!controller.signal.aborted) setLoading(false);
     });
     return () => controller.abort();
-  }, [images, ids, api]);
+  }, [targetIds, api]);
 
   const applyTheme = useCallback((): void => {
     const parent = container.current,
@@ -119,19 +163,16 @@ export function MailBody({ html, api }: { html: string; api: MailApi }) {
 
   return (
     <div className="weq-mail-body" ref={container}>
-      {hasImages || imageError ? (
+      {showToggle || imageError ? (
         <div className="weq-mail-image-tools">
-          {hasImages ? (
+          {showToggle ? (
             <button
               type="button"
-              aria-pressed={images}
-              onClick={() => {
-                setImages((value) => !value);
-                setSources({});
-              }}
+              aria-pressed={manualReveal}
+              onClick={() => setManualReveal((value) => !value)}
             >
               {loading ? <LoaderCircle size={15} className="weq-mail-spin" /> : <Image size={15} />}
-              {images ? '隐藏图片' : '显示图片'}
+              {toggleLabel}
             </button>
           ) : null}
           {imageError ? <span role="status">{imageError}</span> : null}
@@ -142,6 +183,7 @@ export function MailBody({ html, api }: { html: string; api: MailApi }) {
         title="邮件正文"
         sandbox="allow-same-origin"
         referrerPolicy="no-referrer"
+        style={{ colorScheme: resolved }}
         srcDoc={documentHtml}
         onLoad={({ currentTarget }) => {
           cleanup.current?.();

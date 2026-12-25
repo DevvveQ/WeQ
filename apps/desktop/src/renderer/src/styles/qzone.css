@@ -79,16 +79,21 @@
   border-bottom: 1px solid var(--weq-border-subtle);
 }
 .weq-qzn-navigation nav {
+  align-items: stretch;
   gap: 4px;
+}
+.weq-qzn-navigation nav > button {
+  min-height: 34px;
+  padding-block: 0;
 }
 .weq-qzn-navigation button[aria-current='page'] {
   color: var(--primary);
   background: var(--muted);
 }
 .weq-qzn-navigation .weq-qzn-visit-trigger {
-  flex: 0 0 36px;
-  width: 36px;
-  height: 36px;
+  flex: 0 0 34px;
+  width: 34px;
+  height: 34px;
   padding: 0;
 }
 .weq-overlay-layer[tabindex] > .weq-qzn-visit-popover {
@@ -323,15 +328,6 @@ button.weq-qzn-home-stat .weq-qzn-home-stat-label {
 }
 .weq-qzn-feed-rows {
   position: relative;
-  /* 动态是虚拟列表，逐行动效会跟着滚动反复触发；只在首屏数据到位、容器重建时
-     整块淡入一次，且只动 opacity，不干扰行高测量。 */
-  animation: weq-fade-in var(--weq-motion-enter) var(--weq-motion-ease) both;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .weq-qzn-feed-rows {
-    animation: none;
-  }
 }
 .weq-qzn-feed-rows > .weq-reference-item {
   position: absolute;
@@ -445,7 +441,8 @@ button.weq-qzn-home-stat .weq-qzn-home-stat-label {
   max-height: 420px;
   aspect-ratio: auto;
 }
-.weq-qzn-pictures[data-media-count='1'] > :only-child:has(.weq-image-placeholder) {
+.weq-qzn-pictures[data-media-count='1']
+  > :only-child:not([data-known-size]):has(.weq-image-placeholder) {
   min-width: min(160px, 100%);
   min-height: 120px;
 }
@@ -455,6 +452,10 @@ button.weq-qzn-home-stat .weq-qzn-home-stat-label {
   max-width: 100%;
   max-height: 420px;
   object-fit: contain;
+}
+.weq-qzn-pictures[data-media-count='1'] > .weq-qzn-picture[data-known-size] img {
+  width: 100%;
+  height: 100%;
 }
 .weq-qzn-video > .weq-qzn-live-label,
 .weq-qzn-video > .weq-qzn-live-label:hover {
@@ -524,10 +525,17 @@ button.weq-qzn-home-stat .weq-qzn-home-stat-label {
   display: flex;
   align-items: center;
   justify-content: center;
+  width: 100%;
+  height: 100%;
   min-height: 100px;
   padding: 12px;
   font-size: 12px;
   color: var(--muted-foreground);
+}
+.weq-qzn-pictures[data-media-count='1'] > .weq-qzn-video[data-no-cover] {
+  width: min(100%, 420px);
+  aspect-ratio: 16 / 9;
+  max-height: 320px;
 }
 .weq-qzn-status {
   font-size: 12px;
@@ -775,11 +783,17 @@ button.weq-qzn-home-stat .weq-qzn-home-stat-label {
 }
 .weq-qzn-space-tab {
   display: inline-flex;
-  align-items: center;
+  align-items: stretch;
   gap: 0;
 }
+.weq-qzn-space-tab > button {
+  align-self: stretch;
+  height: auto;
+  min-height: 34px;
+  padding-block: 0;
+}
 .weq-qzn-space-tab > button:last-child {
-  padding: 6px 4px;
+  padding: 0 4px;
   color: var(--muted-foreground);
 }
 .weq-qzn button.weq-qzn-mention {

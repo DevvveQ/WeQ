@@ -584,7 +584,7 @@ function AlbumListView({
           ) : (
             <NumericText>{`${albums.length} 本相册`}</NumericText>
           )}
-          {paused ? ' · 读取已暂停' : ''}
+          {paused ? '，读取已暂停' : ''}
         </p>
       ) : null}
       {error && (
@@ -777,7 +777,7 @@ function AlbumMediaView({
     const photos = items.length - videos;
     if (!videos) return `${photos} 张`;
     if (!photos) return `${videos} 个视频`;
-    return `${photos} 张 · ${videos} 个视频`;
+    return `${photos} 张、${videos} 个视频`;
   }, [items]);
   return (
     <div {...multi.rootProps} className="group-album-media-view">
@@ -966,8 +966,8 @@ function AlbumMediaView({
                 <div className="group-album-preview-meta">
                   <strong title={item.fileName}>{item.fileName || '未命名媒体'}</strong>
                   <span>
-                    {onlyCover ? '视频本体不可用，仅显示封面' : isVideo ? '视频' : '图片'} · 上传者{' '}
-                    {item.uploader || '未知'}
+                    {onlyCover ? '视频本体不可用，仅显示封面；' : isVideo ? '视频，' : '图片，'}
+                    上传者 {item.uploader || '未知'}
                   </span>
                 </div>
                 {state.album && mediaId && /^\d+$/.test(item.batchId) && (

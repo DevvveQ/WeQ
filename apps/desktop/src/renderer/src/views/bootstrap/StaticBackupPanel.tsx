@@ -379,7 +379,9 @@ function BackupCandidateRow({
       <span className="weq-backup-candidate-info">
         <strong>
           {preview ? (
-            <NumericText>{`${preview.displayName || preview.uin} · ${preview.uin}`}</NumericText>
+            <NumericText>
+              {preview.displayName ? `${preview.displayName}（${preview.uin}）` : preview.uin}
+            </NumericText>
           ) : (
             name
           )}
@@ -391,7 +393,7 @@ function BackupCandidateRow({
           ) : (
             <NumericText>{`${databaseCount} 个数据库`}</NumericText>
           )}
-          {' · '}
+          {'，'}
           {databaseBytes === null ? (
             sizePending ? (
               '大小统计中'
@@ -403,7 +405,7 @@ function BackupCandidateRow({
               {`${(sizePending ? '已统计 ' : '') + (databaseBytes / 1024 / 1024).toFixed(1)} MB`}
             </NumericText>
           )}
-          {' · '}
+          {'，'}
           {mediaDir ? '含本地媒体' : '未找到媒体目录'}
         </span>
         {sizeError && <span className="weq-backup-candidate-error">{sizeError}</span>}

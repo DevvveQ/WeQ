@@ -391,7 +391,7 @@ export function GroupAnalyticsDialog({
               <CalendarDays size={15} />
               活跃时间轴
             </h3>
-            <small>所选区间每周一根 · 拖动下方曲线重排</small>
+            <small>所选区间每周一根，拖动下方曲线重排</small>
           </div>
           <GitHubTimeline weeks={report.timeline.weekly} range={range} />
           <RangeTimeline
@@ -476,7 +476,7 @@ export function GroupAnalyticsDialog({
         <h3>
           <Network size={15} />
           小团体
-          <small>5 分钟一段对话 · 拉力 = 发言条数乘积之和</small>
+          <small>5 分钟一段对话，拉力 = 发言条数乘积之和</small>
         </h3>
         {graphError ? (
           <AnalyticsRetry
@@ -497,8 +497,8 @@ export function GroupAnalyticsDialog({
           <Medal size={15} />
           发言排行
           <small>
-            所选区间 · 前 <span className="weq-number weq-number-inherit">{RANKING_LIMIT}</span> 名
-            · 每周发言
+            所选区间前 <span className="weq-number weq-number-inherit">{RANKING_LIMIT}</span>{' '}
+            名每周发言
           </small>
         </h3>
         {reportError ? (

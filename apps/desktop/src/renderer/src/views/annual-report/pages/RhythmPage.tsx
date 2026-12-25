@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState, type CSSProperties, type ReactElement } from 'react';
 import type { RhythmPageData, RhythmWindow, RhythmWindowKind } from '@weq/service';
-import { isAllTimeYear, reportEraLabel } from '@weq/service/report-time';
+import { reportEraLabel, reportNarrativeEra } from '@weq/service/report-time';
 import { PageFrame, type ReportPageProps } from '../pageFrame';
+import { usePrefersReducedMotion } from '../Odometer.shared';
 
 function fmt(n: number): string {
   return new Intl.NumberFormat('zh-CN').format(n);
@@ -30,17 +31,22 @@ const WEEKDAY_NAMES: Record<number, string> = {
  * 两件图共享一天这条坐标，读起来是一件事，不是两张仪表盘。
  */
 export function RhythmPage({ page, data, active }: ReportPageProps<RhythmPageData>): ReactElement {
-  const allTime = isAllTimeYear(data.year);
+  const reduce = usePrefersReducedMotion();
   const [drawn, setDrawn] = useState(false);
+  const isDrawn = drawn || (active && reduce);
 
   useEffect(() => {
     if (!active) {
       setDrawn(false);
       return undefined;
     }
+    if (reduce) {
+      setDrawn(true);
+      return undefined;
+    }
     const timer = window.setTimeout(() => setDrawn(true), 480);
     return () => window.clearTimeout(timer);
-  }, [active]);
+  }, [active, reduce]);
 
   const main = useMemo(
     () => data.windows.find((window) => window.kind === data.label.kind) ?? null,
@@ -53,7 +59,7 @@ export function RhythmPage({ page, data, active }: ReportPageProps<RhythmPageDat
     <PageFrame page={page} active={active} ghost="24h" ghostPlacement="bottom-right">
       <div className="weq-rh" data-kind={data.label.kind}>
         <header className="weq-rh-kicker weq-report-line" style={{ '--i': 1 } as CSSProperties}>
-          <span>{reportEraLabel(data.year)} · 我的作息</span>
+          <span>{reportEraLabel(data.year)} / 我的作息</span>
           <span className="weq-rh-kicker-meta">
             <b className="weq-number">{fmt(data.sentTotal)}</b> 条发言
             <i aria-hidden>/</i>
@@ -64,9 +70,7 @@ export function RhythmPage({ page, data, active }: ReportPageProps<RhythmPageDat
         <section className="weq-rh-stage">
           {/* 左：人设巨字，整页唯一的视觉主角 */}
           <div className="weq-rh-hero weq-report-line" style={{ '--i': 2 } as CSSProperties}>
-            <p className="weq-rh-lede">
-              {allTime ? '有记录以来' : `${data.year} 年`}，你的话有它自己的时区——
-            </p>
+            <p className="weq-rh-lede">{reportNarrativeEra(data.year)}，你的话有它自己的时区——</p>
             <h2 className={`weq-rh-word${data.label.word.length >= 4 ? ' is-long' : ''}`}>
               {data.label.word}
             </h2>
@@ -85,9 +89,9 @@ export function RhythmPage({ page, data, active }: ReportPageProps<RhythmPageDat
               peakHour={data.peakHour}
               peakCount={data.peakCount}
               activeHours={data.activeHours}
-              drawn={drawn}
+              drawn={isDrawn}
             />
-            <WeekWall matrix={data.weekdayHourly} mainKind={data.label.kind} drawn={drawn} />
+            <WeekWall matrix={data.weekdayHourly} mainKind={data.label.kind} drawn={isDrawn} />
           </div>
         </section>
       </div>
@@ -154,8 +158,8 @@ function Pulse({
       <div className="weq-rh-evidence-head">
         <p className="weq-rh-evidence-name">一天的心率</p>
         <p className="weq-rh-evidence-note">
-          <b className="weq-number">{String(peakHour).padStart(2, '0')}:00</b> · {fmt(peakCount)}{' '}
-          条，{activeHours}/24 小时有人说话
+          <b className="weq-number">{String(peakHour).padStart(2, '0')}:00</b>（{fmt(peakCount)}{' '}
+          条），{activeHours}/24 小时有人说话
         </p>
       </div>
       <svg
@@ -223,7 +227,7 @@ function WeekWall({
   );
   return (
     <div className="weq-rh-week" data-drawn={drawn ? 'yes' : 'no'}>
-      <p className="weq-rh-evidence-name is-week">一周 · 7×24</p>
+      <p className="weq-rh-evidence-name is-week">一周 7×24</p>
       <div className="weq-rh-week-body" aria-hidden>
         {WEEKDAY_ROWS.map((dow) => (
           <div className="weq-rh-week-row" key={dow}>
@@ -238,7 +242,7 @@ function WeekWall({
                     // biome-ignore lint/suspicious/noArrayIndexKey: 24 个固定小时位即稳定键，不会重排。
                     key={hour}
                     className={`weq-rh-cell is-${level}${active ? ' is-rhythm' : ''}`}
-                    data-tooltip={`${WEEKDAY_NAMES[dow]} ${HOUR_LABEL(hour)} · ${count} 条`}
+                    data-tooltip={`${WEEKDAY_NAMES[dow]} ${HOUR_LABEL(hour)}：${count} 条`}
                   />
                 );
               })}

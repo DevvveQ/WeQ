@@ -1055,9 +1055,17 @@ html[data-theme='dark'] .weq-phone-backup-online.is-online {
 
 .weq-phone-backup-export-actions {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
   gap: 8px;
   padding-top: 4px;
+}
+
+.weq-phone-backup-export-note {
+  margin-right: auto;
+  color: var(--weq-fg-muted);
+  font-size: 12px;
+  line-height: 1.45;
 }
 
 .weq-phone-backup-export-actions .weq-set-btn {

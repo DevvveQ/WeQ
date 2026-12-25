@@ -15,6 +15,7 @@ describe('邮箱 HTML 凭据边界', () => {
     expect(html).not.toContain('srcset');
     const id = /data-mail-inline="([^"]+)"/.exec(html)?.[1];
     expect(id).toBeDefined();
+    expect(html).toContain('data-mail-image-source="inline"');
     expect(registry.imageUrl(id!).searchParams.get('sid')).toBe('fixture-secret');
     registry.clear();
     expect(() => registry.imageUrl(id!)).toThrow('已失效');
@@ -28,6 +29,7 @@ describe('邮箱 HTML 凭据边界', () => {
     const ids = [...html.matchAll(/data-mail-inline="([^"]+)"/g)].map((match) => match[1]!);
     expect(ids).toHaveLength(2);
     expect(ids[0]).toBe(ids[1]);
+    expect(html).toContain('data-mail-image-source="external"');
     expect(registry.imageUrl(ids[0]!).href).toBe('https://public.example.invalid/p.png');
     expect(html).not.toContain('public.example.invalid');
   });

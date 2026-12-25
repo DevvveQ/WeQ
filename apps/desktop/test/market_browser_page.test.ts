@@ -490,7 +490,7 @@ it('商城表情的添加保存整包，单张插入只选择当前表情', asyn
     expect(insert).not.toHaveBeenCalled();
     act(() => host.querySelector<HTMLButtonElement>('button[title="合成表情包"]')!.click());
     act(() =>
-      host.querySelector<HTMLButtonElement>('button[title="开心 · 点击插入输入框"]')!.click(),
+      host.querySelector<HTMLButtonElement>('button[title="开心（点击插入输入框）"]')!.click(),
     );
     expect(insert).toHaveBeenCalledWith('123', expect.objectContaining({ name: '开心' }));
     expect(add).toHaveBeenCalledOnce();

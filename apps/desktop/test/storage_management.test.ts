@@ -194,7 +194,7 @@ describe('WeQ 存储管理页面', () => {
       {
         ...fixture.items[0]!,
         id: 'database-backup',
-        label: '合成账号 · nt_msg.db',
+        label: '合成账号（nt_msg.db）',
         category: 'db-backups',
         action: 'db-backup',
         requiresExit: true,
@@ -415,7 +415,7 @@ describe('WeQ 存储管理页面', () => {
     fixture.items.push({
       ...fixture.items[0],
       id: 'backup:test',
-      label: '历史数据库备份 · nt_msg.db',
+      label: '历史数据库备份（nt_msg.db）',
       path: '/synthetic/cache/db_repair/account/backups/test',
       category: 'db-backups',
       action: 'db-backup',

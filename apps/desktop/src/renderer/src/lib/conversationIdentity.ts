@@ -1,4 +1,5 @@
 import { ChatType, isDatalineUid, isGroupTempChatType, toChatTypeNumber } from '@weq/codec';
+import { displayGroupName } from '@weq/service/display-name';
 import type { MfTarget } from '../components/mergeForward/model';
 import type { Conversation, ConversationPreference, User } from '../im-template/template/types';
 import { personRelationship, type RelationshipDirectory } from './contactRelationship';
@@ -42,12 +43,18 @@ export function mergeForwardTargetOf(
   groupAssistantIds?: ReadonlySet<string>,
 ): MfTarget {
   if (conversation.type === 'group') {
+    const displayName = displayGroupName(conversation.group, conversation.group.identityValue);
     return {
       id: conversation.id,
       kind: 'group',
       conv: conversation.group.identityValue,
-      name: conversation.group.name,
-      aliases: conversation.group.remark ? [conversation.group.remark] : undefined,
+      name: displayName,
+      aliases:
+        conversation.group.remark &&
+        conversation.group.name &&
+        conversation.group.name !== displayName
+          ? [conversation.group.name]
+          : undefined,
       avatarUrl: conversation.group.avatarUrl,
       groupAssistant: Boolean(groupAssistantIds?.has(conversation.id)),
     };
@@ -106,7 +113,7 @@ export function mergeTemporaryConversationRow(
     ...existing,
     chatType: ChatType.KCHATTYPETEMPC2CFROMGROUP,
     tempSourceGroupCode: tempCode,
-    tempSourceGroupName: temporary.tempSourceGroupName || groupNameByCode.get(tempCode) || tempCode,
+    tempSourceGroupName: groupNameByCode.get(tempCode) || temporary.tempSourceGroupName || tempCode,
   };
 }
 

@@ -224,7 +224,7 @@ export function parseVCardOrMeCard(raw: string): QrContactPayload | null {
           .map((part) => part.trim())
           .filter(Boolean);
         n = parts.length >= 2 ? `${parts[1]} ${parts[0]}` : (parts[0] ?? '');
-      } else if (key === 'ORG' && !org) org = value.replace(/;/g, ' · ').trim();
+      } else if (key === 'ORG' && !org) org = value.replace(/;/g, ' / ').trim();
       else if (key === 'TEL' && !phone) phone = value;
       else if (key === 'EMAIL' && !email) email = value;
     }

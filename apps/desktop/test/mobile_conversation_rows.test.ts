@@ -109,6 +109,23 @@ it('群助手默认及关闭总数时不显示灰点或数字，开启总数不�
 it('虚拟列表跟随 CSS 行高，手机行高增大和切回桌面后均不重叠', () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('localStorage', new Storage());
+  let nextFrame = 1;
+  const frames = new Map<number, FrameRequestCallback>();
+  const raf = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+    const id = nextFrame++;
+    frames.set(id, callback);
+    return id;
+  });
+  const caf = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation((id) => {
+    frames.delete(id);
+  });
+  const flushMeasure = () => {
+    measure();
+    for (const [id, callback] of [...frames]) {
+      frames.delete(id);
+      callback(0);
+    }
+  };
   let measure = () => {};
   vi.stubGlobal(
     'ResizeObserver',
@@ -147,15 +164,17 @@ it('虚拟列表跟随 CSS 行高，手机行高增大和切回桌面后均不�
     expect(secondRow().style.top).toBe('62px');
     const viewport = host.querySelector<HTMLElement>('.weq-conversation-viewport')!;
     viewport.style.setProperty('--weq-conversation-row-height', '76px');
-    act(measure);
+    act(flushMeasure);
     expect(secondRow().style.top).toBe('76px');
     expect(secondRow().style.height).toBe('76px');
     viewport.style.removeProperty('--weq-conversation-row-height');
-    act(measure);
+    act(flushMeasure);
     expect(secondRow().style.top).toBe('62px');
     expect(secondRow().style.height).toBe('62px');
   } finally {
     act(() => root.unmount());
     host.remove();
+    raf.mockRestore();
+    caf.mockRestore();
   }
 });

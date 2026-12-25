@@ -9,6 +9,7 @@ const target = z.object({
 });
 type Binding = z.infer<typeof target>;
 const cursor = z.string().min(1).max(32768).optional();
+const ymd = z.string().regex(/^\d{8}$/);
 export function createProfileExtrasRouter(
   resolve: (input: Binding) => { profileExtras: ProfileExtrasService },
   assertWritable?: (input: Binding) => void,
@@ -25,6 +26,22 @@ export function createProfileExtrasRouter(
   }
   return router({
     sports: procedure.input(target).query(({ input }) => read(input, (s) => s.sports(input.uin))),
+    yundongActivity: procedure
+      .input(target.extend({ date: ymd.optional() }))
+      .query(({ input }) => read(input, (s) => s.yundongActivity(input.uin, input.date))),
+    yundongRecords: procedure
+      .input(
+        target
+          .extend({ beginDate: ymd, endDate: ymd })
+          .refine((value) => value.beginDate <= value.endDate, '开始日期不能晚于结束日期'),
+      )
+      .query(({ input }) =>
+        read(input, (s) => s.yundongRecords(input.uin, input.beginDate, input.endDate)),
+      ),
+    yundongIndex: procedure.input(target).query(({ input }) => {
+      if (input.uin !== input.expectedAccountUin) throw new Error('只能查询本人运动排行榜');
+      return read(input, (s) => s.yundongIndex());
+    }),
     reportSteps: procedure
       .input(
         target

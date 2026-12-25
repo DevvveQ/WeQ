@@ -130,12 +130,12 @@ try {
             });
         }
         await page.getByRole('button', { name: mode, exact: true }).click();
-        await expectStat(/^100 节点 ·/);
+        await expectStat(/^100 节点，/);
         const firstFrame = await page.evaluate(() => window.motionQa.frames);
         await page.waitForFunction((previous) => window.motionQa.frames > previous, firstFrame);
         await slider.press('ArrowRight');
-        await expectStat(/^101 节点 · 预览$/);
-        await expectStat(/^101 节点 · [0-9,]+ 连线/);
+        await expectStat(/^101 节点（预览）$/);
+        await expectStat(/^101 节点，[0-9,]+ 连线/);
 
         // 实际拖动输入，在按住期间来回跨过大范围，比普通提交防抖时间长。
         const box = await slider.boundingBox();
@@ -147,7 +147,7 @@ try {
           const samples = window.motionQa.previewSamples;
           const observer = new MutationObserver(() => {
             const span = stat.querySelector(':scope > span:not([hidden])');
-            const value = /^([0-9]+) 节点 · 预览$/.exec(span?.textContent ?? '');
+            const value = /^([0-9]+) 节点（预览）$/.exec(span?.textContent ?? '');
             if (value) samples.push({ count: Number(value[1]), at: performance.now() });
           });
           observer.observe(stat, { subtree: true, childList: true, attributes: true });
@@ -156,7 +156,7 @@ try {
         await page.mouse.down();
         const inputAt = await page.evaluate(() => performance.now());
         await page.mouse.move(box.x + box.width - 1, y);
-        await expectStat(new RegExp(`^${max} 节点 · 预览$`));
+        await expectStat(new RegExp(`^${max} 节点（预览）$`));
         const held = await snapshot();
         await page.waitForFunction(({ frames, positions }) => {
           const motion = window.motionQa;
@@ -170,12 +170,12 @@ try {
           );
         }, held);
         await page.waitForTimeout(170);
-        assert.equal(await text(), `${max} 节点 · 预览`, '保持按住时新节点已参与力布局');
+        assert.equal(await text(), `${max} 节点（预览）`, '保持按住时新节点已参与力布局');
         const reversalStart = await page.evaluate(() => window.motionQa.previewSamples.length);
         await page.mouse.move(box.x + 1, y);
-        await expectStat(/^1 节点 · 预览$/);
+        await expectStat(/^1 节点（预览）$/);
         await page.mouse.up();
-        await expectStat(/^1 节点 · 0 连线 · 0 圈子$/);
+        await expectStat(/^1 节点，0 连线，0 圈子$/);
         assert.match((await slider.getAttribute('aria-valuetext')) ?? '', /^1 个节点/);
         const samples = await page.evaluate(() => window.motionQa.previewSamples);
         assert(
@@ -193,7 +193,7 @@ try {
         await page.mouse.click(box.x + box.width - 1, y);
         const edges =
           density === 'dense' ? (max * (max - 1)) / 2 : max - 1 + (index === 0 ? 10 : 0);
-        await expectStat(new RegExp(`^${max} 节点 · ${edges} 连线 ·`));
+        await expectStat(new RegExp(`^${max} 节点，${edges} 连线，`));
         if (output)
           await page.screenshot({ path: resolve(output, `slider-${density}-${index}.png`) });
         if (density === 'dense') {
@@ -204,7 +204,7 @@ try {
           await page.mouse.move(box.x + box.width - 8, y);
           await page.mouse.down();
           await page.mouse.move(box.x + 1, y);
-          await expectStat(/^1 节点 · 预览$/);
+          await expectStat(/^1 节点（预览）$/);
           assert.equal(await gpu.isVisible(), false, '密集边层在拖动预览期间隐藏');
           const reducedSamples = await page.evaluate(() => window.motionQa.previewSamples);
           assert(
@@ -216,18 +216,18 @@ try {
           // 在控件外松手也提交当前值。
           await page.mouse.move(box.x + 1, y - 70);
           await page.mouse.up();
-          await expectStat(/^1 节点 · 0 连线 · 0 圈子$/);
+          await expectStat(/^1 节点，0 连线，0 圈子$/);
           await page.emulateMedia({ reducedMotion: 'no-preference' });
         }
         if (density === 'sparse' && index === 0) {
           await page.mouse.move(box.x + box.width - 8, y);
           await page.mouse.down();
           await page.mouse.move(box.x + 1, y);
-          await expectStat(/^1 节点 · 预览$/);
+          await expectStat(/^1 节点（预览）$/);
           await page.mouse.move(box.x + box.width - 1, y);
-          await expectStat(new RegExp(`^${max} 节点 · 预览$`));
+          await expectStat(new RegExp(`^${max} 节点（预览）$`));
           await page.mouse.up();
-          await expectStat(new RegExp(`^${max} 节点 · ${edges} 连线 ·`));
+          await expectStat(new RegExp(`^${max} 节点，${edges} 连线，`));
         }
         if (density === 'dense' && index === 0) {
           // 预览 Worker 尚未确认上一批时，松手仍立即开始构建完整图。
@@ -246,7 +246,7 @@ try {
           await page.mouse.move(box.x + box.width - 1, y, { steps: 3 });
           await page.waitForFunction(() => window.motionQa.previewInFlight);
           await page.mouse.up();
-          await expectStat(new RegExp(`^${max} 节点 · ${edges} 连线 ·`));
+          await expectStat(new RegExp(`^${max} 节点，${edges} 连线，`));
         }
         report.push({ density, mode, max, edges, firstPreviewMs: Math.round(first.at - inputAt) });
       }

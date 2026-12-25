@@ -45,7 +45,7 @@
 
 .weq-guild-message-head time {
   margin-left: auto;
-  color: var(--weq-fg-muted);
+  color: var(--weq-fg-time);
   font-size: 11px;
   white-space: nowrap;
 }

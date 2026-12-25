@@ -171,7 +171,7 @@ export class FlashTransferDownloadManager extends EventEmitter {
           seq: (previous?.seq ?? 0) + 1,
           stage: checkpoint,
           level: stage === 'failed' ? 'error' : stage === 'cancelled' ? 'warn' : 'info',
-          text: `${task.relativePath} · ${label}${stage === 'downloading' && task.fileSize > 0 ? ` · ${Math.min(100, pct * 10)}%` : ''}${task.error ? ` · ${task.error}` : ''}`.slice(
+          text: `${task.relativePath}：${label}${stage === 'downloading' && task.fileSize > 0 ? ` ${Math.min(100, pct * 10)}%` : ''}${task.error ? `，${task.error}` : ''}`.slice(
             0,
             4000,
           ),

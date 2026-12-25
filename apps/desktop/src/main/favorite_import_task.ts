@@ -12,7 +12,7 @@ export function updateFavoriteImportTask(
   ).length;
   const patch = {
     progress: items.length ? (processed / items.length) * 100 : undefined,
-    note: `已处理 ${processed} / ${items.length} · 已确认 ${confirmed}`,
+    note: `已处理 ${processed} / ${items.length}，已确认 ${confirmed}`,
     details: items.map(
       (item, index) =>
         `第 ${index + 1} 项：${
@@ -27,7 +27,7 @@ export function updateFavoriteImportTask(
                 'metadata-failed': '元数据需核对',
                 confirmed: '已确认',
               }[item.state]
-        }${item.issue ? ` · ${item.issue}` : ''}`,
+        }${item.issue ? `（${item.issue}）` : ''}`,
     ),
   };
   if (view.phase !== 'finished') {

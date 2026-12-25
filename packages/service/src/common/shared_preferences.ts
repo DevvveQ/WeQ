@@ -19,7 +19,12 @@ import { normalizeContactOrder } from './contact_directory_preferences';
 import { normalizeIntentSenseConfig, DEFAULT_INTENT_SENSE_CONFIG } from '../account/intent_sense';
 import { normalizeDressConfig } from '../account/dress_config';
 import { mergeAssistantConfig } from '../account/assistant';
-import { mailPollIntervalMinutes } from '../account/mail/wire';
+import {
+  DEFAULT_MAIL_IMAGE_DISPLAY_MODE,
+  mailPollIntervalMinutes,
+  normalizeMailImageDisplayMode,
+  type MailImageDisplayMode,
+} from '../account/mail/wire';
 import { DEFAULT_ANTI_RECALL_CONFIG } from '../account/anti_recall';
 import { DEFAULT_ANNUAL_REPORT_PREFERENCES } from '../account/annual_report/types';
 import { readFileSync } from 'node:fs';
@@ -27,7 +32,9 @@ import { writeFileAtomicSync } from './atomic_write';
 
 export interface SharedPreferenceGroups {
   client: PreferencePatch;
-  intent: Partial<Omit<IntentSenseConfig, 'conversationOverrides'>>;
+  intent: Partial<
+    Omit<IntentSenseConfig, 'conversationOverrides' | 'suggestionOverrides' | 'profileOverrides'>
+  >;
   groupEvents: Partial<Omit<GroupEventsConfig, 'groupOverrides'>>;
   antiRecall: Partial<
     Pick<
@@ -37,7 +44,12 @@ export interface SharedPreferenceGroups {
   >;
   assistant: AssistantConfig;
   dress: Partial<DressConfig>;
-  mail: { mailNotifications?: boolean; mailShowUnread?: boolean; mailPollIntervalMinutes?: number };
+  mail: {
+    mailNotifications?: boolean;
+    mailShowUnread?: boolean;
+    mailPollIntervalMinutes?: number;
+    mailImageDisplayMode?: MailImageDisplayMode;
+  };
   annualReport: Partial<AnnualReportPreferences>;
   order: Record<string, unknown>;
 }
@@ -45,7 +57,10 @@ export type SharedPreferences = Partial<SharedPreferenceGroups>;
 
 export const SHARED_PREFERENCE_DEFINITIONS = {
   client: { backup: 'settings', ruleKeys: [] },
-  intent: { backup: 'settings', ruleKeys: ['conversationOverrides'] },
+  intent: {
+    backup: 'settings',
+    ruleKeys: ['conversationOverrides', 'suggestionOverrides', 'profileOverrides'],
+  },
   groupEvents: { backup: 'settings', ruleKeys: ['groupOverrides'] },
   antiRecall: { backup: 'settings', ruleKeys: ['targets', 'notifyTargets'] },
   assistant: { backup: 'api', ruleKeys: [] },
@@ -77,10 +92,12 @@ export function normalizedSharedPreferences(
   raw: SharedPreferences,
   legacyLocalModelId?: string,
 ): SharedPreferenceGroups {
-  const { conversationOverrides: _rules, ...intent } = normalizeSharedIntentPreferences(
-    raw.intent,
-    legacyLocalModelId,
-  );
+  const {
+    conversationOverrides: _rules,
+    suggestionOverrides: _suggestionRules,
+    profileOverrides: _profileRules,
+    ...intent
+  } = normalizeSharedIntentPreferences(raw.intent, legacyLocalModelId);
   const { groupOverrides: _groupRules, ...groupEvents } = normalizeSharedGroupEventsPreferences(
     raw.groupEvents,
   );
@@ -115,6 +132,10 @@ export function normalizedSharedPreferences(
       mailNotifications: raw.mail?.mailNotifications ?? DEFAULT_NOTIFICATION_EVENTS.mail.system,
       mailShowUnread: raw.mail?.mailShowUnread !== false,
       mailPollIntervalMinutes: mailPollIntervalMinutes(raw.mail?.mailPollIntervalMinutes),
+      mailImageDisplayMode:
+        raw.mail?.mailImageDisplayMode === undefined
+          ? DEFAULT_MAIL_IMAGE_DISPLAY_MODE
+          : normalizeMailImageDisplayMode(raw.mail.mailImageDisplayMode),
     },
     annualReport: { ...structuredClone(DEFAULT_ANNUAL_REPORT_PREFERENCES), ...raw.annualReport },
     order: normalizeContactOrder(raw.order),
@@ -178,7 +199,7 @@ export function sharedPreferencePersistence<
       const next = Object.fromEntries(
         entries.filter(([name]) => !ruleKeys.includes(name)),
       ) as SharedPreferenceGroups[K];
-      if (key === 'assistant') owner.replaceSharedPreference(key, next);
+      if (key === 'assistant' || key === 'groupEvents') owner.replaceSharedPreference(key, next);
       else owner.patchSharedPreference(key, next);
       if (rulesPath) {
         const next = Object.fromEntries(entries.filter(([name]) => ruleKeys.includes(name)));

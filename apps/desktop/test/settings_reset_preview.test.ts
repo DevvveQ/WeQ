@@ -37,10 +37,19 @@ describe('恢复默认设置的可读预览', () => {
       { label: '恢复后', text: '全部适用会话' },
     ]);
   });
-  it('主页预览包含优先展示 QQ 秀', () => {
+  it('主页预览包含显示主页与优先展示 QQ 秀', () => {
     expect(
-      describeSettingsReset(item('home:home', { preferQqShow: false }, { preferQqShow: true })),
-    ).toEqual([{ label: '优先展示 QQ 秀', text: '关闭 → 开启' }]);
+      describeSettingsReset(
+        item(
+          'home:home',
+          { showHome: false, preferQqShow: false },
+          { showHome: true, preferQqShow: true },
+        ),
+      ),
+    ).toEqual([
+      { label: '显示主页', text: '关闭 → 开启' },
+      { label: '优先展示 QQ 秀', text: '关闭 → 开启' },
+    ]);
   });
   it('四类默认模型清空与群聊默认回退显示对应能力，不混用聊天文案', () => {
     expect(formatResetValue(null, 'api-default:model')).toBe('未设置默认聊天模型');
@@ -54,6 +63,15 @@ describe('恢复默认设置的可读预览', () => {
     expect(formatResetValue({ useDefault: true }, 'group-events-model:textProviderRef')).toBe(
       '使用默认聊天模型',
     );
+    expect(formatResetValue('', 'group-events-model:textReasoningEffort')).toBe('跟随模型');
+    expect(formatResetValue('classic', 'group-events-comic:comicStyle')).toBe('原版漫画');
+    expect(formatResetValue('scp_dossier', 'group-events-comic:comicStyle')).toBe(
+      'SCP 异常调查档案风',
+    );
+    expect(formatResetValue('1536x1024', 'group-events-comic:comicImageSize')).toBe(
+      '横版（1536×1024）',
+    );
+    expect(formatResetValue(24, 'group-events-range:autoCheckIntervalHours')).toBe('24 小时');
   });
   it('预览自动获取原图大小上限将 0 展示为不限大小', () => {
     expect(formatResetValue(0, 'chat-image-preview:autoDownloadPreviewOriginalMaxMiB')).toBe(
@@ -97,7 +115,7 @@ describe('恢复默认设置的可读预览', () => {
       { label: '将隐藏', text: '学校' },
       {
         label: '个人资料顺序',
-        text: '性别 → 年龄 → 生日 → 星座 → 生肖 → 血型 → 感情状况 → 所在地 → 学校 → 职业 → 公司 → 公司所在地 → 公司详细地址 → 邮箱 → 个人说明',
+        text: '性别 → 年龄 → 生日 → 星座 → 生肖 → 血型 → 所在地 → 学校 → 职业 → 公司 → 邮箱 → 个人说明 → 感情状况 → 公司所在地 → 公司详细地址',
       },
     ]);
   });
@@ -109,12 +127,17 @@ describe('恢复默认设置的可读预览', () => {
     ).toEqual([{ label: '已是默认', text: '字段显示与排列顺序均为默认设置' }]);
     const current = structuredClone(DEFAULT_CONTACT_CARD);
     current.groupOrder.reverse();
-    current.order.splice(-2, 2, 'clientHistory', 'senderNameHistory');
+    const names = current.order.indexOf('senderNameHistory');
+    const clients = current.order.indexOf('clientHistory');
+    [current.order[names], current.order[clients]] = [
+      current.order[clients]!,
+      current.order[names]!,
+    ];
     expect(
       describeSettingsReset(item('contact-card:contactCard', current, DEFAULT_CONTACT_CARD)),
     ).toEqual([
       {
-        label: '聊天记录顺序',
+        label: '历史记录顺序',
         text: '历史称呼 → 使用过的客户端',
       },
       {
@@ -252,8 +275,12 @@ describe('恢复默认设置的可读预览', () => {
     expect(formatResetValue(true, 'damage-reminder:suppressDbDamageReminder')).toBe('不再提醒');
     expect(formatResetValue(['home', 'off'])).toBe('home、off');
     expect(formatResetValue(undefined)).toBe('当前状态未知');
-    expect(formatResetValue('lowest', 'intent-basic:analysisReasoningEffort')).toBe('最低（自动）');
-    expect(formatResetValue('off', 'suggestion-basic:suggestionReasoningEffort')).toBe('跟随模型');
+    expect(formatResetValue('lowest', 'intent-basic:analysisReasoningEffort')).toBe('低思考');
+    expect(formatResetValue('prefer_off', 'intent-basic:analysisReasoningEffort')).toBe('自动关闭');
+    expect(formatResetValue('off', 'suggestion-basic:suggestionReasoningEffort')).toBe('关闭');
+    expect(formatResetValue('prefer_off', 'vision-analysis:vision-effort')).toBe('自动关闭');
+    expect(formatResetValue('lowest', 'vision-analysis:vision-effort')).toBe('低思考');
+    expect(formatResetValue('off', 'vision-analysis:vision-effort')).toBe('关闭');
     expect(formatResetValue('minimal', 'suggestion-basic:suggestionReasoningEffort')).toBe(
       'minimal',
     );

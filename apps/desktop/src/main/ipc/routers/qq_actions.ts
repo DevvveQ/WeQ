@@ -56,7 +56,7 @@ import {
   type NoticeOperationWire,
 } from '../../../shared/contact_notices';
 import { sameGroupTags } from '../../../shared/group_tags';
-import { qqActionUnavailable } from '../../../shared/qq_action_availability';
+import { qqActionUnavailableOn } from '../../../shared/qq_action_availability';
 import { albumMediaDeleteAllowed, qqResourceOwnedBy } from '@weq/service/qq-permissions';
 
 const binding = z.object({
@@ -694,7 +694,7 @@ export function createQQActionsRouter(
         display: {
           action: '上传群相册视频',
           subject: input.fileName,
-          context: `群 ${input.groupId} · 相册 ${input.albumId}`,
+          context: `群 ${input.groupId}，相册 ${input.albumId}`,
           fileName: true,
         },
         statusLabel: '正在准备上传',
@@ -839,6 +839,23 @@ export function createQQActionsRouter(
         }),
       )
       .mutation(({ input: i }) => read(i, (s) => s.interaction.miniAppCard(i))),
+    contactArk: procedure
+      .input(
+        binding.extend({
+          kind: z.enum(['qq', 'group']),
+          contactId: z.number().int().positive(),
+          phoneNumber: z.string().trim().max(32).optional(),
+        }),
+      )
+      .mutation(({ input: i }) =>
+        read(i, (s) =>
+          s.messageSend.getContactCardArk({
+            kind: i.kind,
+            contactId: i.contactId,
+            ...(i.phoneNumber ? { phoneNumber: i.phoneNumber } : {}),
+          }),
+        ),
+      ),
     aiVoiceCatalog: procedure.input(group).query(({ input: i }) =>
       read(i, async (s) => {
         const groups = await s.groupInfo.listGroupDirectory();
@@ -1162,7 +1179,7 @@ export function createQQActionsRouter(
         }),
       )
       .mutation(({ input: i }) => {
-        const unavailable = qqActionUnavailable.setGroupAdminPermissions;
+        const unavailable = qqActionUnavailableOn('setGroupAdminPermissions', process.platform);
         if (unavailable) throw new OperationError(unavailable, 'expected');
         return write(i, async (s, current) => {
           const userId = await adminTarget(s, i.groupId, i.targetUid);

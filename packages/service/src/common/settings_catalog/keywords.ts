@@ -2,6 +2,7 @@ import type { SettingsPageId } from './navigation';
 
 // 补充检索词按稳定 ID 登记，不再独立声明设置成员或定位目标。
 export const SETTINGS_KEYWORDS: Readonly<Record<string, readonly string[]>> = {
+  'home-show': ['隐藏主页', '关闭主页', '主页图标', '主页入口'],
   'home-tags': ['主页标签'],
   'home-greeting': ['主页问候'],
   'home-hitokoto': ['hitokoto'],
@@ -42,7 +43,7 @@ export const SETTINGS_KEYWORDS: Readonly<Record<string, readonly string[]>> = {
     '崩坏：星穹铁道',
     '毛玻璃',
   ],
-  'interface-density': ['舒适', '紧凑'],
+  'interface-density': ['界面密度', '舒适', '紧凑', '列表密度', '会话行高'],
   'read-first-unread': ['续读', '第一条未读', '从第一条新消息开始阅读'],
   'show-reading-position-button': ['手动续读'],
   'merge-chat-jump-buttons': ['聊天跳转按钮', '合并显示'],
@@ -137,7 +138,16 @@ export const SETTINGS_PAGE_ALIASES: Partial<Record<SettingsPageId, readonly stri
   'weq-storage': ['存储', 'storage', '数据清理', '缓存清理'],
   'chat-messages': ['消息', '阅读与未读', '聊天消息', '未读设置'],
   'message-display': ['消息阅读', '消息区域', '阅读设置'],
-  'message-content': ['内容显示', '个性装扮', '群消息发送者', '消息元数据'],
+  'message-content': [
+    '内容显示',
+    '个性装扮',
+    '群消息发送者',
+    '消息元数据',
+    '消息信息',
+    '发送者与装扮',
+    '排版与折叠',
+    '灰条与动态',
+  ],
   'chat-interaction': ['消息输入与回复', '互动与防撤回'],
   'call-recording': ['通话录音'],
   account: ['QQ 能力档位', 'QQ 在线能力', '在线能力与授权', '在线授权', '账号在线能力'],

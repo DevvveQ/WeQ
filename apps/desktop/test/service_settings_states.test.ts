@@ -228,9 +228,9 @@ it('MCP 分段选择在一次请求中为当前数据源设置指定权限', asy
   api.setAccountGrant.mockResolvedValue(undefined);
   render('mcp');
 
-  const livePermissions = host.querySelector('[aria-label="测试客户端 · 测试账号（10001）权限"]')!;
+  const livePermissions = host.querySelector('[aria-label="测试客户端：测试账号（10001）权限"]')!;
   const backupPermissions = host.querySelector(
-    '[aria-label="测试客户端 · 测试账号（10001 · 静态备份）权限"]',
+    '[aria-label="测试客户端：测试账号（10001，静态备份）权限"]',
   )!;
   expect(backupPermissions.querySelector('[aria-checked="true"]')?.textContent).toBe('只读');
   expect(buttonWithin(backupPermissions, '读取和操作')).toBeUndefined();

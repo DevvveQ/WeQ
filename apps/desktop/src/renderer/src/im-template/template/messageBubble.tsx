@@ -1,12 +1,18 @@
 import { ChatAvatarMenuContext, ProfileChatShortcutContext } from '../../lib/chatNavigation';
 import { activateProfile, type ProfileShortcut } from '../../lib/profileClick';
-import { useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { IS_WEB } from '../../lib/target.shared';
-import { preferenceValue, useClientPreferences } from '../../lib/clientPreferences';
+import {
+  preferenceValue,
+  useClientPreferences,
+  usePreferenceValue,
+} from '../../lib/clientPreferences';
 import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from 'react';
 import {
   Bot,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
   LoaderCircle,
   Monitor,
@@ -59,6 +65,11 @@ import '../../styles/message-repeat.css';
 import '../../styles/composer-reedit.css';
 import '../../styles/unsent-message.css';
 
+import {
+  COLLAPSE_LONG_MESSAGE_HEIGHT_PX,
+  COLLAPSE_LONG_MESSAGE_THRESHOLD_PX,
+} from './messageBubble.shared';
+
 const swipeReplySlop = 10;
 const swipeReplyDistance = 59;
 const swipeReplyMaxOffset = 89;
@@ -96,6 +107,120 @@ function OutgoingSendProgress({
     </span>
   );
 }
+
+export const MessageStickyAvatar = memo(function MessageStickyAvatar({
+  message,
+  conversation,
+  sender,
+  mine,
+  senderName,
+  senderAvatarUrl,
+  senderSeed,
+  avatarBadge,
+  onAvatarClick,
+  getAvatarChatShortcut,
+  onAvatarContextMenu,
+}: {
+  message: Message;
+  conversation: Conversation;
+  sender: User & Partial<GroupMember>;
+  mine: boolean;
+  senderName: string;
+  senderAvatarUrl: string | null;
+  senderSeed: string;
+  avatarBadge?: import('react').ReactNode;
+  onAvatarClick?: (sender: User, anchor: { x: number; y: number }) => void;
+  getAvatarChatShortcut?: (sender: User) => ProfileShortcut | undefined;
+  onAvatarContextMenu?: (event: ReactMouseEvent, sender: User) => void;
+}) {
+  const pendantUrl = useSelfPendant();
+  const avatarRef = useRef<HTMLElement | null>(null);
+  const outgoingMetadata = Boolean(message.optimistic || message.outgoingId);
+  const widgetId = message.decoration?.widgetId ?? 0;
+  const decoration = useMemo(
+    () => (widgetId ? { bubbleId: 0, fontId: 0, widgetId } : undefined),
+    [widgetId],
+  );
+  const dress = useMessageRowDress(decoration, avatarRef, {
+    mine,
+    pending: outgoingMetadata,
+    fallbackPendant: pendantUrl,
+  });
+  const chatShortcut = useContext(ProfileChatShortcutContext);
+  function handleAvatarClick(event: ReactMouseEvent<HTMLButtonElement>) {
+    const rect = event.currentTarget.getBoundingClientRect();
+    const anchor =
+      event.detail === 0
+        ? { x: rect.left, y: rect.bottom, trigger: event.currentTarget }
+        : { x: event.clientX, y: event.clientY, trigger: event.currentTarget };
+    activateProfile(
+      event,
+      () => onAvatarClick?.(sender, anchor),
+      getAvatarChatShortcut
+        ? getAvatarChatShortcut(sender)
+        : !conversation.generated
+          ? chatShortcut?.({
+              kind: 'direct',
+              user: sender,
+              ...(conversation.type === 'group'
+                ? {
+                    pokeGroupCode: conversation.group.identityValue,
+                    tempSourceGroupCode: conversation.group.identityValue,
+                    tempSourceGroupName: conversation.group.name,
+                  }
+                : {}),
+            })
+          : undefined,
+    );
+  }
+  const avatarContent = (
+    <>
+      {!mine && conversation.generated?.kind === 'assistant' ? (
+        <span className="avatar weq-asst-avatar" aria-hidden>
+          <FEATURE_ICONS.assistant />
+        </span>
+      ) : (
+        <SenderAvatar
+          name={senderName}
+          uin={sender.identityValue}
+          avatarUrl={senderAvatarUrl}
+          seed={senderSeed}
+          widget={dress.widget}
+          fallbackUrl={dress.fallbackPendant}
+        />
+      )}
+      {!mine ? avatarBadge : null}
+    </>
+  );
+  const AvatarContainer = onAvatarClick ? 'button' : 'span';
+  return (
+    <AvatarContainer
+      ref={(node: HTMLElement | null) => {
+        avatarRef.current = node;
+      }}
+      className={cn(
+        'weq-sticky-avatar-host',
+        onAvatarClick ? 'message-avatar-button' : 'message-avatar-wrap',
+        mine && 'is-self mine',
+      )}
+      data-record-widget={dress.attributes['data-record-widget']}
+      data-widget={dress.attributes['data-widget']}
+      {...(onAvatarClick
+        ? {
+            type: 'button',
+            'data-weq-force-click': 'profile',
+            'aria-label': `查看 ${senderName} 的资料`,
+            onClick: handleAvatarClick,
+          }
+        : {})}
+      onContextMenu={
+        onAvatarContextMenu ? (event) => onAvatarContextMenu(event, sender) : undefined
+      }
+    >
+      {avatarContent}
+    </AvatarContainer>
+  );
+});
 
 export function MessageBubble(props: Parameters<typeof MessageBubbleBody>[0]) {
   const inherited = useContext(NotificationSourceContext);
@@ -282,10 +407,54 @@ function MessageBubbleBody({
     x: number;
     y: number;
     moving: boolean;
+    timeline?: HTMLElement | null;
     unlockScroll?: () => void;
   } | null>(null);
   const lineRef = useRef<HTMLDivElement | null>(null);
   const bubbleRef = useRef<HTMLDivElement | null>(null);
+  const collapsibleContentRef = useRef<HTMLDivElement | null>(null);
+  const effectiveSurface: MessageDisplaySurface =
+    surface ?? (alwaysShowTime || alwaysShowDate ? 'independent' : 'timeline');
+  const collapseLongMessages = usePreferenceValue('collapseLongMessages', false);
+  const collapseEligible =
+    collapseLongMessages &&
+    variant !== 'plain' &&
+    (effectiveSurface === 'timeline' || effectiveSurface === 'forward');
+  const [longMessageOverflow, setLongMessageOverflow] = useState(false);
+  const [longMessageExpanded, setLongMessageExpanded] = useState(false);
+  useLayoutEffect(() => {
+    setLongMessageExpanded(false);
+  }, [message.id, collapseEligible]);
+  useLayoutEffect(() => {
+    if (!collapseEligible) {
+      setLongMessageOverflow(false);
+      return;
+    }
+    const el = collapsibleContentRef.current;
+    if (!el) return;
+    let observedChild: Element | null = null;
+    let ro: ResizeObserver | null = null;
+    const syncChildObserver = () => {
+      if (!ro) return;
+      const nextChild = el.firstElementChild;
+      if (nextChild === observedChild) return;
+      if (observedChild) ro.unobserve(observedChild);
+      observedChild = nextChild;
+      if (observedChild) ro.observe(observedChild);
+    };
+    const measure = () => {
+      syncChildObserver();
+      const next = el.scrollHeight > COLLAPSE_LONG_MESSAGE_THRESHOLD_PX;
+      setLongMessageOverflow((prev) => (prev === next ? prev : next));
+    };
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(measure);
+      ro.observe(el);
+    }
+    measure();
+    return () => ro?.disconnect();
+  }, [collapseEligible, message.id, message.body, message.qqElements]);
+  const isLongMessageCollapsed = collapseEligible && longMessageOverflow && !longMessageExpanded;
   const [pendingActionId, setPendingActionId] = useState<string | null>(null);
   const [restoring, setRestoring] = useState(false);
   const [reeditArmed, setReeditArmed] = useState(false);
@@ -461,6 +630,9 @@ function MessageBubbleBody({
         }
         // 用未移动的外层定位箭头，快速连续滑动时也不会受上一轮回弹影响。
         const viewport = line.closest('.message-scroll');
+        const timelineEl = line.closest<HTMLElement>('.weq-virtual-timeline');
+        swipe.timeline = timelineEl;
+        timelineEl?.setAttribute('data-swipe-dragging', '');
         const row = line.parentElement;
         const edge =
           viewport && row
@@ -495,6 +667,7 @@ function MessageBubbleBody({
   function resetSwipeReply() {
     swipeReply.current?.unlockScroll?.();
     if (swipeReply.current?.moving) {
+      swipeReply.current.timeline?.removeAttribute('data-swipe-dragging');
       const line = lineRef.current;
       line?.removeAttribute('data-swipe-dragging');
       line?.removeAttribute('data-swipe-ready');
@@ -555,6 +728,7 @@ function MessageBubbleBody({
   useEffect(
     () => () => {
       swipeReply.current?.unlockScroll?.();
+      swipeReply.current?.timeline?.removeAttribute('data-swipe-dragging');
       swipeReply.current = null;
       if (longPressTimerRef.current !== null) {
         window.clearTimeout(longPressTimerRef.current);
@@ -688,7 +862,6 @@ function MessageBubbleBody({
             type="button"
             className="weq-message-name-profile"
             data-weq-force-click="profile"
-            title="查看资料"
             aria-label={`查看 ${senderName} 的名片`}
             onClick={(event) => {
               event.stopPropagation();
@@ -712,8 +885,6 @@ function MessageBubbleBody({
   const renderer = (renderers ?? defaultMessageRenderers).find((item) => item.match(renderContext));
   const content =
     renderer?.render(renderContext) ?? renderDefaultMessageContent(message, dress.fontSize);
-  const effectiveSurface: MessageDisplaySurface =
-    surface ?? (alwaysShowTime || alwaysShowDate ? 'independent' : 'timeline');
   const metaPlacement =
     variant === 'plain' ? 'heading' : MESSAGE_META_SURFACE_POLICY[effectiveSurface].placement;
   const provenancePrecision =
@@ -725,7 +896,11 @@ function MessageBubbleBody({
     analyzable: intentAnalyzable ?? messageHasIntentText(message),
     inlineChip: true,
   });
-  const hasReactions = Boolean(message.setEmojiList?.length || reactionInteraction?.pending?.isSet);
+  const hasReactions = Boolean(
+    message.setEmojiList?.length ||
+      reactionInteraction?.pending?.isSet ||
+      reactionInteraction?.pending?.snapshot?.length,
+  );
   const hasAttributeRow = Boolean(isEssence || todoState || intentSense.showChips || hasReactions);
   const showRecallTag = Boolean(recallText && !hideRecallTag);
   const showDeletedTag = Boolean(isDeleted && !hideDeletedBadge);
@@ -826,6 +1001,7 @@ function MessageBubbleBody({
             optimisticText,
           ],
           ['.message-actions', message.actions],
+          ['.weq-collapsible-body', isLongMessageCollapsed],
           [
             '.message-content, .weq-message-heading',
             dress.bubbleId,
@@ -874,7 +1050,64 @@ function MessageBubbleBody({
           </div>
         )}
         <div className="weq-repeat-content">
-          {content}
+          {collapseEligible ? (
+            <div
+              className={cn(
+                'weq-collapsible-wrap',
+                isLongMessageCollapsed && 'is-collapsed',
+                longMessageOverflow && !isLongMessageCollapsed && 'is-expanded',
+              )}
+            >
+              <div
+                ref={collapsibleContentRef}
+                className={cn('weq-collapsible-body', isLongMessageCollapsed && 'is-collapsed')}
+                style={
+                  isLongMessageCollapsed
+                    ? { maxHeight: `${COLLAPSE_LONG_MESSAGE_HEIGHT_PX}px` }
+                    : undefined
+                }
+              >
+                {content}
+              </div>
+              {longMessageOverflow ? (
+                isLongMessageCollapsed ? (
+                  <button
+                    type="button"
+                    className="weq-message-fold-fade"
+                    aria-expanded={false}
+                    aria-label="展开超长消息"
+                    onPointerDown={(event) => event.stopPropagation()}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      setLongMessageExpanded(true);
+                    }}
+                  >
+                    <span className="weq-message-fold-cue">
+                      <span>展开</span>
+                      <ChevronDown size={14} strokeWidth={2.1} aria-hidden />
+                    </span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="weq-message-fold-collapse"
+                    aria-expanded={true}
+                    aria-label="收起超长消息"
+                    onPointerDown={(event) => event.stopPropagation()}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      setLongMessageExpanded(false);
+                    }}
+                  >
+                    <span>收起</span>
+                    <ChevronUp size={13} strokeWidth={2.1} aria-hidden />
+                  </button>
+                )
+              ) : null}
+            </div>
+          ) : (
+            content
+          )}
           {hasSideMetadata ? (
             <MessageSideSlot
               action={sideAction}

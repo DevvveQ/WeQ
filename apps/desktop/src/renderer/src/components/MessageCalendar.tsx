@@ -307,7 +307,7 @@ export const MessageCalendar = memo(function MessageCalendar({
           <NumericText>
             {loading
               ? '正在读取消息数量…'
-              : `北京时间 · ${days.filter((day) => day.count > 0).length} 个有记录日期`}
+              : `北京时间，${days.filter((day) => day.count > 0).length} 个有记录日期`}
           </NumericText>
         )}
       </div>

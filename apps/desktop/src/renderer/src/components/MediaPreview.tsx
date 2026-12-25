@@ -286,7 +286,7 @@ export function MediaPreviewContent(
         onClose={close}
         title={item.title || options.label || (item.kind === 'image' ? '图片预览' : '视频预览')}
         label={options.label}
-        count={`${currentIndex + 1} / ${items.length}${item.isLivePhoto ? ' · 实况' : ''}`}
+        count={`${currentIndex + 1} / ${items.length}${item.isLivePhoto ? '（实况）' : ''}`}
         onMove={multi ? (direction) => void move(direction) : undefined}
         canOlder={!pending && (currentIndex > 0 || (!options.prefetchAdjacent && older))}
         canNewer={
@@ -497,9 +497,26 @@ function MediaPreviewItemBody({
       live = false;
     };
   }, [item.key, item.load, item.kind, item.src, attempt]);
+  const recordImageSize = useCallback((key: string, element: HTMLImageElement) => {
+    const { naturalWidth: width, naturalHeight: height } = element;
+    if (width && height) setIntrinsic({ key, width, height });
+  }, []);
   useLayoutEffect(() => {
+    const element = image.current;
+    if (
+      !originalReady &&
+      current.kind === 'image' &&
+      previewSrc &&
+      element?.complete &&
+      element.naturalWidth > 0 &&
+      element.getAttribute('src') === mediaRetryUrl(previewSrc, attempt)
+    ) {
+      recordImageSize(eventKey, element);
+      setStatus('ready');
+      return;
+    }
     setStatus('loading');
-  }, [eventKey]);
+  }, [eventKey, originalReady, current.kind, previewSrc, attempt, recordImageSize]);
   useLayoutEffect(() => {
     setStaticPhotoKey(undefined);
   }, [media.key]);
@@ -536,10 +553,6 @@ function MediaPreviewItemBody({
     setSize((previous) =>
       previous.width === width && previous.height === height ? previous : { width, height },
     );
-  }, []);
-  const recordImageSize = useCallback((key: string, element: HTMLImageElement) => {
-    const { naturalWidth: width, naturalHeight: height } = element;
-    if (width && height) setIntrinsic({ key, width, height });
   }, []);
   const startOriginal = useCallback(
     (

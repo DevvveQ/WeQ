@@ -7,6 +7,7 @@ import {
 } from '@weq/service/qzone-public-settings';
 import { trpc } from '../../trpc/client';
 import { Card } from './controls';
+import { DurationInput } from '../DurationInput';
 import '../../styles/settings-qzone.css';
 
 export function QzonePublicRefreshSettings() {
@@ -46,19 +47,20 @@ export function QzonePublicRefreshSettings() {
           aria-label="空友爱看自动刷新"
         >
           <label htmlFor="qzone-public-refresh-minutes">自动刷新冷却期</label>
-          <input
+          <DurationInput
             id="qzone-public-refresh-minutes"
-            type="number"
-            className="weq-set-input"
-            min={0}
+            ariaLabel="自动刷新冷却期"
+            value={minutes.trim() ? Number(minutes) : saved}
+            storageUnit="m"
+            allowedUnits={['m', 'h']}
+            min={1}
             max={MAX_QZONE_PUBLIC_REFRESH_COOLDOWN_MINUTES}
-            step={1}
-            required
-            value={minutes}
+            offValue={0}
+            offLabel="不冷却"
+            presets={[5, 15, 30, 60]}
             disabled={saved === undefined}
-            onChange={(event) => setMinutes(event.target.value)}
+            onChange={(next) => setMinutes(String(next))}
           />
-          <span>分钟</span>
         </div>
       </AutoSave>
     </Card>

@@ -76,13 +76,28 @@ export function ContactActions({
     else run();
   }
   const primary = !groupOnly && (onOpenChat || openChat);
-  const secondary: Array<{ key: string; label: string; icon: React.ReactNode; run: () => void }> =
-    [];
-  if (!groupOnly && (exists || person.clone) && onPreviewChat)
+  const secondary: Array<{
+    key: string;
+    label: string;
+    icon: React.ReactNode;
+    disabled?: boolean;
+    title?: string;
+    run: () => void;
+  }> = [];
+  if (!groupOnly && onPreviewChat)
     secondary.push({
       key: 'chat-preview',
       label: '预览消息',
       icon: <Eye size={14} />,
+      disabled: !person.clone && !exists,
+      title:
+        !person.clone && !exists
+          ? boundary.isFetching
+            ? '正在检查本地会话…'
+            : boundary.isError
+              ? '本地会话检查失败'
+              : '暂无历史会话可预览'
+          : undefined,
       run: () => navigate(onPreviewChat, false),
     });
   if (group)
@@ -171,7 +186,14 @@ export function ContactActions({
           </button>
         ) : null}
         {secondary.map((item) => (
-          <button key={item.key} type="button" className="weq-contact-secondary" onClick={item.run}>
+          <button
+            key={item.key}
+            type="button"
+            className="weq-contact-secondary"
+            disabled={item.disabled}
+            title={item.title}
+            onClick={item.run}
+          >
             {item.icon}
             {item.label}
           </button>

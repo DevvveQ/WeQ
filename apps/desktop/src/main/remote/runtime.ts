@@ -8,9 +8,15 @@ import { RemotePairing } from './pairing';
 import { createRemoteServer } from './http';
 import type { RemoteWebGateway } from './web_gateway';
 import {
+  DEFAULT_REMOTE_LAN_PORT,
+  normalizeTailscaleProxyUrl,
+  parseChromiumProxyResult,
   remoteInviteInput,
+  remoteLanPortSchema,
   remoteDirectAddresses,
+  tailscaleDerpRegion,
   type RemoteConnectionMode,
+  type RemoteTailscaleOptionsInput,
 } from '../../shared/remote_bootstrap';
 import { RemoteStore } from './store';
 import { join } from 'node:path';
@@ -25,6 +31,11 @@ const networkEvent = z.object({
     .string()
     .regex(/^[a-f0-9]{64}$/)
     .optional(),
+  relay: z.string().max(32).optional(),
+  proxyMode: z.enum(['env', 'system', 'custom', 'off', 'direct', 'bypass']).optional(),
+  proxyTarget: z.string().max(260).optional(),
+  preferredDerp: z.number().int().min(0).max(65535).optional(),
+  derpRegions: z.array(tailscaleDerpRegion).max(128).optional(),
 });
 
 export class RemoteRuntime {
@@ -35,6 +46,7 @@ export class RemoteRuntime {
     stateDir: string;
     web?: () => RemoteWebGateway;
     readThemeAccent?: () => string;
+    resolveSystemProxy?: (url: string) => Promise<string | undefined>;
     lanPort?: number;
   } | null = null;
   private server: Server | null = null;
@@ -43,22 +55,26 @@ export class RemoteRuntime {
   private state: z.infer<typeof networkEvent> = { state: 'offline' };
   private starting = false;
   private revision = 0;
+  private lanRevision = 0;
   private store: RemoteStore | null = null;
   private mode: RemoteConnectionMode = 'lan';
   private closing: Promise<void> = Promise.resolve();
   private tailscaleChild: ChildProcessWithoutNullStreams | null = null;
   private tailscaleState: z.infer<typeof networkEvent> = { state: 'offline' };
   private tailscaleClosing: Promise<void> = Promise.resolve();
+  private tailscaleRevision = 0;
+  private tailscaleStarting = false;
 
   configure(config: {
     helper: string;
     stateDir: string;
     web?: () => RemoteWebGateway;
     readThemeAccent?: () => string;
+    resolveSystemProxy?: (url: string) => Promise<string | undefined>;
     onRequest?: () => void;
     lanPort?: number;
   }): void {
-    this.config = config;
+    this.config = { ...config };
     this.pairing.onRequest = config.onRequest;
     try {
       this.store = new RemoteStore(config.stateDir);
@@ -89,10 +105,17 @@ export class RemoteRuntime {
       store.save({
         enabled: false,
         mode: 'lan',
+        lanPort: DEFAULT_REMOTE_LAN_PORT,
         tailscaleEnabled: false,
+        tailscaleProxyMode: 'system',
+        tailscaleProxyUrl: undefined,
+        tailscalePreferredDerp: 0,
         defaultAccountConfigId: null,
         claims: [],
       });
+      if (this.config && this.config.lanPort !== undefined) {
+        this.config.lanPort = DEFAULT_REMOTE_LAN_PORT;
+      }
       this.mode = 'lan';
       this.pairing.restore([], (claims) => store.save({ claims }));
       await this.shutdown();
@@ -115,6 +138,146 @@ export class RemoteRuntime {
     };
   }
 
+  private effectiveLanPort(): number {
+    return this.config?.lanPort ?? this.store?.read().lanPort ?? DEFAULT_REMOTE_LAN_PORT;
+  }
+
+  async setLanPort(port: number): Promise<void> {
+    const nextPort = remoteLanPortSchema.parse(port);
+    if (!this.store) throw new Error('远程连接配置不可用');
+    const previousPort = this.effectiveLanPort();
+    this.store.save({ lanPort: nextPort });
+    if (this.config && this.config.lanPort !== undefined) this.config.lanPort = nextPort;
+    if (nextPort === previousPort || !this.server) return;
+    // 旧邀请携带旧局域网端口，变更后立即作废避免扫出失效二维码。
+    this.pairing.cancelInvitation();
+    await this.restartLan(previousPort);
+  }
+
+  private launchLanHelper(server: Server, backendPort: number, rollbackPort?: number): void {
+    if (!this.config) throw new Error('远程连接配置不可用。');
+    const child = this.launch(
+      this.config.helper,
+      [
+        '--backend',
+        `http://127.0.0.1:${backendPort}`,
+        '--state',
+        this.store?.read().networkIdentity
+          ? join(this.config.stateDir, this.store.read().networkIdentity!)
+          : this.config.stateDir,
+        '--mode',
+        'lan',
+        '--lan-state',
+        this.config.stateDir,
+        '--lan-port',
+        String(this.effectiveLanPort()),
+      ],
+      { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true },
+    );
+    this.child = child;
+    // 不将含授权链接或网络身份的辅助进程输出写进应用日志。
+    child.stderr.resume();
+    const lines = createInterface({ input: child.stdout });
+    const failureRevision = this.revision;
+    let lastError: string | undefined;
+    let becameOnline = false;
+    let exited = false;
+    const rollbackIfUnbound = () => {
+      if (becameOnline || rollbackPort === undefined || !this.store) return;
+      this.store.save({ lanPort: rollbackPort });
+      if (this.config && this.config.lanPort !== undefined) this.config.lanPort = rollbackPort;
+    };
+    lines.on('line', (line) => {
+      if (line.length > 8192) return;
+      try {
+        const event = networkEvent.parse(JSON.parse(line));
+        if (this.child !== child) {
+          // 端口绑定失败等错误可能在 exit 事件后才从管道冲刷出来，仅补齐同次失败的文案。
+          if (
+            exited &&
+            event.state === 'error' &&
+            event.error &&
+            this.revision === failureRevision + 1 &&
+            this.state.state === 'error'
+          ) {
+            this.state = { state: 'error', error: event.error };
+          }
+          return;
+        }
+        if (event.authUrl && new URL(event.authUrl).protocol !== 'https:') return;
+        if (
+          event.state === 'online' &&
+          (!event.fingerprint ||
+            !(event.addresses ?? []).every((value) =>
+              /^https:\/\/(?:\d{1,3}\.){3}\d{1,3}:\d+$/.test(value),
+            ))
+        )
+          return;
+        if (event.state === 'online') becameOnline = true;
+        if (event.state === 'error' && event.error) lastError = event.error;
+        this.state = event;
+        if (event.state === 'online' && this.store?.read().tailscaleEnabled)
+          void this.startTailscale();
+      } catch {
+        /* 只接受辅助程序的结构化事件。 */
+      }
+    });
+    child.stdout.once('close', () => lines.close());
+    child.once('error', () => {
+      if (this.child !== child || this.server !== server) return;
+      exited = true;
+      rollbackIfUnbound();
+      const previousError =
+        lastError ?? (this.state.state === 'error' ? this.state.error : undefined);
+      this.stop();
+      this.state = { state: 'error', error: previousError ?? '网络辅助程序启动失败。' };
+    });
+    child.once('exit', () => {
+      if (this.child !== child || this.server !== server) return;
+      exited = true;
+      rollbackIfUnbound();
+      const previousError =
+        lastError ?? (this.state.state === 'error' ? this.state.error : undefined);
+      this.stop();
+      this.state = { state: 'error', error: previousError ?? '网络辅助程序已退出。' };
+    });
+  }
+
+  private async restartLan(rollbackPort?: number): Promise<void> {
+    const server = this.server;
+    const bound = server?.address();
+    if (!server || !this.config || !bound || typeof bound === 'string') return;
+    const lanRevision = ++this.lanRevision;
+    const previousChild = this.child;
+    this.child = null;
+    // 保留指纹避免专用 Tailscale 在局域网重启期间被误报离线。
+    this.state = { state: 'starting', fingerprint: this.state.fingerprint };
+    if (previousChild && previousChild.exitCode === null) {
+      this.closing = new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, 3000);
+        previousChild.once('exit', () => {
+          clearTimeout(timer);
+          resolve();
+        });
+      });
+    }
+    previousChild?.stdin.end();
+    previousChild?.kill();
+    await this.closing;
+    if (lanRevision !== this.lanRevision || this.server !== server || this.child) return;
+    try {
+      this.launchLanHelper(server, bound.port, rollbackPort);
+    } catch (error) {
+      if (rollbackPort !== undefined && this.store) {
+        this.store.save({ lanPort: rollbackPort });
+        if (this.config && this.config.lanPort !== undefined) this.config.lanPort = rollbackPort;
+      }
+      this.stop();
+      this.state = { state: 'error', error: '网络辅助程序启动失败。' };
+      throw error;
+    }
+  }
+
   async setMode(mode: RemoteConnectionMode): Promise<void> {
     this.mode = mode;
     this.store?.save({ mode });
@@ -135,7 +298,37 @@ export class RemoteRuntime {
       throw new Error(this.tailscaleState.error ?? 'Tailscale 服务未能启动，请稍后重试。');
   }
 
+  async setTailscaleOptions(input: RemoteTailscaleOptionsInput): Promise<void> {
+    if (!this.store) throw new Error('远程连接配置不可用');
+    const current = this.store.read();
+    const proxyMode = input.proxyMode ?? current.tailscaleProxyMode;
+    const preferredDerp = input.preferredDerp ?? current.tailscalePreferredDerp;
+    let proxyUrl = current.tailscaleProxyUrl;
+    if (input.proxyUrl !== undefined) {
+      proxyUrl = input.proxyUrl ? normalizeTailscaleProxyUrl(input.proxyUrl) : undefined;
+    }
+    if (proxyMode === 'custom' && !proxyUrl) {
+      throw new Error('请填写自定义代理地址（例如 http://127.0.0.1:7890）。');
+    }
+    const changed =
+      proxyMode !== current.tailscaleProxyMode ||
+      proxyUrl !== current.tailscaleProxyUrl ||
+      preferredDerp !== current.tailscalePreferredDerp;
+    this.store.save({
+      tailscaleProxyMode: proxyMode,
+      tailscaleProxyUrl: proxyUrl,
+      tailscalePreferredDerp: preferredDerp,
+    });
+    if (!changed || (!this.tailscaleChild && !this.tailscaleStarting)) return;
+    this.stopTailscale();
+    await this.startTailscale();
+    if (!this.tailscaleChild)
+      throw new Error(this.tailscaleState.error ?? 'Tailscale 服务未能重启，请稍后重试。');
+  }
+
   private stopTailscale(): void {
+    this.tailscaleRevision++;
+    this.tailscaleStarting = false;
     const child = this.tailscaleChild;
     this.tailscaleChild = null;
     this.tailscaleState = { state: 'offline' };
@@ -155,84 +348,128 @@ export class RemoteRuntime {
   }
 
   private async startTailscale(): Promise<void> {
-    await this.tailscaleClosing;
-    if (this.tailscaleChild) return;
-    // 守卫失败不能静默返回，否则界面只会停在「已停止」且没有任何提示。
-    if (!this.server || !this.config || !this.state.fingerprint) {
-      this.tailscaleState = {
-        state: 'error',
-        error: !this.config
-          ? '远程连接配置不可用，无法启动 Tailscale 服务。'
-          : !this.server
-            ? '远程服务未启动，无法启动 Tailscale 服务。'
-            : '网络辅助程序尚未就绪，无法启动 Tailscale 服务，请稍后重试。',
-      };
-      return;
-    }
-    // 调用方刚关闭开关的竞态属于正常取消，不算错误。
-    if (!this.store?.read().tailscaleEnabled) return;
-    const bound = this.server.address();
-    if (!bound || typeof bound === 'string') {
-      this.tailscaleState = {
-        state: 'error',
-        error: '远程服务未监听本地端口，无法启动 Tailscale 服务。',
-      };
-      return;
-    }
-    this.tailscaleState = { state: 'starting' };
-    let child: ChildProcessWithoutNullStreams;
+    if (this.tailscaleChild || this.tailscaleStarting) return;
+    const revision = this.tailscaleRevision;
+    const server = this.server;
+    this.tailscaleStarting = true;
     try {
-      child = this.launch(
-        this.config.helper,
-        [
-          '--backend',
-          `http://127.0.0.1:${bound.port}`,
-          '--state',
-          this.store.read().networkIdentity
-            ? join(this.config.stateDir, this.store.read().networkIdentity!)
-            : this.config.stateDir,
-          '--lan-state',
-          this.config.stateDir,
-          '--mode',
-          'tailscale',
-        ],
-        { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true },
-      );
-    } catch {
-      this.tailscaleState = { state: 'error', error: 'WeQ 专用 Tailscale 服务启动失败。' };
-      return;
-    }
-    this.tailscaleChild = child;
-    child.stderr.resume();
-    const lines = createInterface({ input: child.stdout });
-    lines.on('line', (line) => {
-      if (this.tailscaleChild !== child || line.length > 8192) return;
-      try {
-        const event = networkEvent.parse(JSON.parse(line));
-        if (event.authUrl && new URL(event.authUrl).protocol !== 'https:') return;
-        if (
-          event.state === 'online' &&
-          (!/^http:\/\/100\.(?:\d{1,3}\.){2}\d{1,3}:7691$/.test(event.address ?? '') ||
-            remoteDirectAddresses([(event.address ?? '').replace('http:', 'https:')], 'existing')
-              .length !== 1)
-        )
-          return;
-        this.tailscaleState = event;
-      } catch {
-        /* 只接受专用辅助进程的结构化状态。 */
+      await this.tailscaleClosing;
+      if (revision !== this.tailscaleRevision || this.server !== server || this.tailscaleChild)
+        return;
+      // 守卫失败不能静默返回，否则界面只会停在「已停止」且没有任何提示。
+      if (!server || !this.config || !this.state.fingerprint) {
+        this.tailscaleState = {
+          state: 'error',
+          error: !this.config
+            ? '远程连接配置不可用，无法启动 Tailscale 服务。'
+            : !server
+              ? '远程服务未启动，无法启动 Tailscale 服务。'
+              : '网络辅助程序尚未就绪，无法启动 Tailscale 服务，请稍后重试。',
+        };
+        return;
       }
-    });
-    const failed = () => {
-      lines.close();
-      if (this.tailscaleChild !== child) return;
-      this.stopTailscale();
-      this.tailscaleState = {
-        state: 'error',
-        error: 'WeQ 专用 Tailscale 服务已停止，可重新启动。',
+      // 调用方刚关闭开关的竞态属于正常取消，不算错误。
+      if (!this.store?.read().tailscaleEnabled) return;
+      const bound = server.address();
+      if (!bound || typeof bound === 'string') {
+        this.tailscaleState = {
+          state: 'error',
+          error: '远程服务未监听本地端口，无法启动 Tailscale 服务。',
+        };
+        return;
+      }
+      this.tailscaleState = { state: 'starting' };
+      const saved = this.store.read();
+      const args = [
+        '--backend',
+        `http://127.0.0.1:${bound.port}`,
+        '--state',
+        saved.networkIdentity
+          ? join(this.config.stateDir, saved.networkIdentity)
+          : this.config.stateDir,
+        '--lan-state',
+        this.config.stateDir,
+        '--mode',
+        'tailscale',
+        '--proxy-mode',
+        saved.tailscaleProxyMode,
+      ];
+      if (saved.tailscaleProxyMode === 'custom' && saved.tailscaleProxyUrl) {
+        args.push('--proxy-url', saved.tailscaleProxyUrl);
+      } else if (saved.tailscaleProxyMode === 'system' && this.config.resolveSystemProxy) {
+        const resolve = this.config.resolveSystemProxy;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          const resolved = await Promise.race([
+            resolve('https://controlplane.tailscale.com'),
+            new Promise<undefined>((done) => {
+              timer = setTimeout(() => done(undefined), 3_000);
+            }),
+          ]);
+          const parsed = resolved ? parseChromiumProxyResult(resolved) : undefined;
+          if (parsed) args.push('--system-proxy', parsed);
+        } catch {
+          /* 读取系统代理失败或超时时退回环境变量与直连，不阻断节点启动。 */
+        } finally {
+          if (timer) clearTimeout(timer);
+        }
+      }
+      if (saved.tailscalePreferredDerp > 0) {
+        args.push('--prefer-derp', String(saved.tailscalePreferredDerp));
+      }
+      if (
+        revision !== this.tailscaleRevision ||
+        this.server !== server ||
+        !this.store?.read().tailscaleEnabled ||
+        this.tailscaleChild
+      )
+        return;
+      let child: ChildProcessWithoutNullStreams;
+      try {
+        child = this.launch(this.config.helper, args, {
+          stdio: ['pipe', 'pipe', 'pipe'],
+          windowsHide: true,
+        });
+      } catch {
+        this.tailscaleState = { state: 'error', error: 'WeQ 专用 Tailscale 服务启动失败。' };
+        return;
+      }
+      this.tailscaleChild = child;
+      child.stderr.resume();
+      const lines = createInterface({ input: child.stdout });
+      lines.on('line', (line) => {
+        if (this.tailscaleChild !== child || line.length > 32768) return;
+        try {
+          const event = networkEvent.parse(JSON.parse(line));
+          if (event.authUrl && new URL(event.authUrl).protocol !== 'https:') return;
+          if (
+            event.state === 'online' &&
+            (!/^http:\/\/100\.(?:\d{1,3}\.){2}\d{1,3}:7691$/.test(event.address ?? '') ||
+              remoteDirectAddresses([(event.address ?? '').replace('http:', 'https:')], 'existing')
+                .length !== 1)
+          )
+            return;
+          this.tailscaleState = event;
+        } catch {
+          /* 只接受专用辅助进程的结构化状态。 */
+        }
+      });
+      child.stdout.once('close', () => lines.close());
+      const failed = () => {
+        if (this.tailscaleChild !== child) return;
+        const previousError =
+          this.tailscaleState.state === 'error' ? this.tailscaleState.error : undefined;
+        this.stopTailscale();
+        this.tailscaleState = {
+          state: 'error',
+          error: previousError ?? 'WeQ 专用 Tailscale 服务已停止，可重新启动。',
+        };
       };
-    };
-    child.once('error', failed);
-    child.once('exit', failed);
+      child.once('error', failed);
+      child.once('close', failed);
+    } finally {
+      if (this.tailscaleRevision === revision) this.tailscaleStarting = false;
+    }
   }
 
   async refreshNetwork(): Promise<void> {
@@ -288,13 +525,18 @@ export class RemoteRuntime {
 
   status() {
     const { enabled: configuredEnabled, tailscaleEnabled } = this.preferences();
+    const saved = this.store?.read();
     return {
       available: this.config !== null,
       helperInstalled: !!this.config && existsSync(this.config.helper),
       enabled: this.server !== null,
       configuredEnabled,
       mode: this.mode,
+      lanPort: this.effectiveLanPort(),
       tailscaleEnabled,
+      tailscaleProxyMode: saved?.tailscaleProxyMode ?? 'system',
+      tailscaleProxyUrl: saved?.tailscaleProxyUrl ?? '',
+      tailscalePreferredDerp: saved?.tailscalePreferredDerp ?? 0,
       network: this.networkStatus(tailscaleEnabled),
       ...this.pairing.snapshot(),
     };
@@ -341,58 +583,7 @@ export class RemoteRuntime {
       if (this.server !== server) return;
       const bound = server.address();
       if (!bound || typeof bound === 'string') throw new Error('无法分配本地端口。');
-      const child = this.launch(
-        this.config.helper,
-        [
-          '--backend',
-          `http://127.0.0.1:${bound.port}`,
-          '--state',
-          this.store?.read().networkIdentity
-            ? join(this.config.stateDir, this.store.read().networkIdentity!)
-            : this.config.stateDir,
-          '--mode',
-          'lan',
-          '--lan-state',
-          this.config.stateDir,
-          ...(this.config.lanPort === undefined ? [] : ['--lan-port', String(this.config.lanPort)]),
-        ],
-        { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true },
-      );
-      this.child = child;
-      // 不将含授权链接或网络身份的辅助进程输出写进应用日志。
-      child.stderr.resume();
-      const lines = createInterface({ input: child.stdout });
-      lines.on('line', (line) => {
-        if (this.child !== child || line.length > 8192) return;
-        try {
-          const event = networkEvent.parse(JSON.parse(line));
-          if (event.authUrl && new URL(event.authUrl).protocol !== 'https:') return;
-          if (
-            event.state === 'online' &&
-            (!event.fingerprint ||
-              !(event.addresses ?? []).every((value) =>
-                /^https:\/\/(?:\d{1,3}\.){3}\d{1,3}:\d+$/.test(value),
-              ))
-          )
-            return;
-          this.state = event;
-          if (event.state === 'online' && this.store?.read().tailscaleEnabled)
-            void this.startTailscale();
-        } catch {
-          /* 只接受辅助程序的结构化事件。 */
-        }
-      });
-      child.once('error', () => {
-        if (this.child !== child) return;
-        this.stop();
-        this.state = { state: 'error', error: '网络辅助程序启动失败。' };
-      });
-      child.once('exit', () => {
-        lines.close();
-        if (this.child !== child) return;
-        this.stop();
-        this.state = { state: 'error', error: '网络辅助程序已退出。' };
-      });
+      this.launchLanHelper(server, bound.port);
       this.store?.save({
         enabled: true,
         ...(defaultAccountConfigId !== undefined ? { defaultAccountConfigId } : {}),
@@ -409,6 +600,7 @@ export class RemoteRuntime {
 
   stop(disable = false): void {
     this.revision++;
+    this.lanRevision++;
     this.web?.close();
     this.web = null;
     this.stopTailscale();

@@ -6,7 +6,9 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { bundledQqClientBuildCatalog } from '@weq/codec/qq-client-builds';
 import {
   ClientBuildOverrideStore,
+  mergeDeviceSourceWire,
   MessageDeviceSourceStore,
+  PendingWeqSendTracker,
   summarizeLiveDevicesForReport,
   toDeviceSourceWire,
 } from '../src/main/message_device_sources';
@@ -53,7 +55,7 @@ afterEach(() => {
 });
 
 describe('MessageDeviceSourceStore 与共享 ClientBuildOverrideStore', () => {
-  it('按需建库：未写入时不创建 SQLite 文件', () => {
+  it('按需建库：未写入时不创建 SQLite 文件', async () => {
     const dir = makeTempDir();
     const sourcePath = join(dir, 'message-device-sources.sqlite');
     const overridePath = join(dir, 'client-build-overrides.sqlite');
@@ -65,12 +67,13 @@ describe('MessageDeviceSourceStore 与共享 ClientBuildOverrideStore', () => {
     expect(store.lookupBatch('group', '10001', ['1', '2']).size).toBe(0);
     expect(store.getForMessage('group', '10001', '1')).toBeNull();
     expect(store.summarizeByWindow(0, 0)).toEqual([]);
+    expect(await store.summarizeByWindowAsync(0, 0)).toEqual([]);
     expect(overrides.listOverrides()).toEqual({});
     expect(existsSync(sourcePath)).toBe(false);
     expect(existsSync(overridePath)).toBe(false);
   });
 
-  it('实时来源按时间窗汇总并供年度报告消费，手动标注跨账号共享且可覆盖已核验记录', () => {
+  it('实时来源按时间窗汇总并供年度报告消费，手动标注跨账号共享且可覆盖已核验记录', async () => {
     const dir = makeTempDir();
     const sourceStore = new MessageDeviceSourceStore(join(dir, 'account-a.sqlite'));
     const overrideStore = new ClientBuildOverrideStore(join(dir, 'shared-overrides.sqlite'));
@@ -138,7 +141,7 @@ describe('MessageDeviceSourceStore 与共享 ClientBuildOverrideStore', () => {
         otherAccountReader.dispose();
       }
 
-      const report = summarizeLiveDevicesForReport(
+      const report = await summarizeLiveDevicesForReport(
         sourceStore,
         bundledQqClientBuildCatalog,
         overrideStore.listOverrides(),
@@ -307,7 +310,7 @@ describe('resolveDeviceSourcePresentation', () => {
       versionLabel: null,
     });
 
-    // 桌面模板推断（无营销版本号）使用 `Windows · 构建 60000` 简洁写法
+    // 桌面模板推断（无营销版本号）使用 `Windows 构建 60000` 简洁写法
     const inferredDesktopCatalog = {
       schemaVersion: 1 as const,
       updatedAt: null,
@@ -333,7 +336,7 @@ describe('resolveDeviceSourcePresentation', () => {
     );
     expect(inferredWin).toMatchObject({
       iconKind: 'windows',
-      menuLabel: 'Windows · 构建 60000',
+      menuLabel: 'Windows 构建 60000',
       originLabel: '按同批次规则推断',
       matchKind: 'inferred',
     });
@@ -342,36 +345,36 @@ describe('resolveDeviceSourcePresentation', () => {
     expect(
       resolveDeviceSourcePresentation({ fromAppId: 1001, fromInstId: 537413091 }),
     ).toMatchObject({
-      iconLabel: 'Android QQ 9.5.0.44475 · 荣耀',
-      menuLabel: 'Android QQ 9.5.0.44475 · 荣耀',
+      iconLabel: 'Android QQ 9.5.0.44475（荣耀）',
+      menuLabel: 'Android QQ 9.5.0.44475（荣耀）',
       matchKind: 'verified',
     });
     expect(
       resolveDeviceSourcePresentation({ fromAppId: 1001, fromInstId: 537397777 }),
     ).toMatchObject({
-      iconLabel: 'Android QQ 9.3.75.42350 · 三星 / 应用宝 / 应用汇',
-      menuLabel: 'Android QQ 9.3.75.42350 · 三星 / 应用宝 / 应用汇',
+      iconLabel: 'Android QQ 9.3.75.42350（三星 / 应用宝 / 应用汇）',
+      menuLabel: 'Android QQ 9.3.75.42350（三星 / 应用宝 / 应用汇）',
       matchKind: 'verified',
     });
     expect(
       resolveDeviceSourcePresentation({ fromAppId: 1001, fromInstId: 537403722 }),
     ).toMatchObject({
-      iconLabel: 'Windows QQ 9.9.37-54395 · 官方',
-      menuLabel: 'Windows QQ 9.9.37-54395 · 官方',
+      iconLabel: 'Windows QQ 9.9.37-54395（官方）',
+      menuLabel: 'Windows QQ 9.9.37-54395（官方）',
       matchKind: 'verified',
     });
     expect(
       resolveDeviceSourcePresentation({ fromAppId: 1001, fromInstId: 537401671 }),
     ).toMatchObject({
-      iconLabel: 'iOS QQ 9.3.86.617 · App Store',
-      menuLabel: 'iOS QQ 9.3.86.617 · App Store',
+      iconLabel: 'iOS QQ 9.3.86.617（App Store）',
+      menuLabel: 'iOS QQ 9.3.86.617（App Store）',
       matchKind: 'verified',
     });
     expect(
       resolveDeviceSourcePresentation({ fromAppId: 1001, fromInstId: 537399652 }),
     ).toMatchObject({
-      iconLabel: 'Android QQ 9.3.80.42670 · GrayOne / 官方',
-      menuLabel: 'Android QQ 9.3.80.42670 · GrayOne / 官方',
+      iconLabel: 'Android QQ 9.3.80.42670（GrayOne / 官方）',
+      menuLabel: 'Android QQ 9.3.80.42670（GrayOne / 官方）',
       matchKind: 'verified',
     });
 
@@ -402,8 +405,8 @@ describe('resolveDeviceSourcePresentation', () => {
     );
     expect(inferredChannel).toMatchObject({
       iconKind: 'android',
-      iconLabel: 'Android QQ 9.3.85.43200 · 小米',
-      menuLabel: 'Android QQ 9.3.85.43200 · 小米',
+      iconLabel: 'Android QQ 9.3.85.43200（小米）',
+      menuLabel: 'Android QQ 9.3.85.43200（小米）',
       originLabel: '按同批次规则推断',
       matchKind: 'inferred',
     });
@@ -510,12 +513,20 @@ describe('resolveDeviceSourcePresentation', () => {
       inference: null,
     });
     expect(
+      resolveDeviceSourcePresentation({ fromAppId: 1001, fromInstId: 537410833 }),
+    ).toMatchObject({
+      iconKind: 'macos',
+      menuLabel: 'macOS QQ 7.0.6-55723（App Store）',
+      versionLabel: '7.0.6-55723',
+      matchKind: 'verified',
+    });
+    expect(
       resolveDeviceSourcePresentation({ fromAppId: 1001, fromInstId: 537404831 }),
     ).toMatchObject({
       iconKind: 'macos',
-      menuLabel: 'macOS',
-      versionLabel: null,
-      matchKind: 'verified',
+      menuLabel: 'macOS QQ 7.0.5-55173（App Store）',
+      versionLabel: '7.0.5-55173',
+      matchKind: 'inferred',
     });
     expect(
       resolveDeviceSourcePresentation({ fromAppId: 1001, fromInstId: 537390542 }),
@@ -649,6 +660,29 @@ describe('resolveDeviceSourcePresentation', () => {
       originLabel: '根据本地发送来源记录',
       matchKind: 'local-client',
     });
+    // 静态备份或手机备份中的裸 40013=1 不得误判为当前桌面端「本机 QQ」
+    expect(
+      resolveDeviceSourcePresentation(null, undefined, undefined, null, {
+        sendType: '1',
+        allowLocalSendType: false,
+      }),
+    ).toBeNull();
+    expect(
+      resolveDeviceSourcePresentation({ fromAppId: 1001 }, undefined, undefined, null, {
+        sendType: '1',
+        allowLocalSendType: false,
+      }),
+    ).toBeNull();
+    // 备份里带有真实离线特征或构建号时不受 allowLocalSendType 影响
+    expect(
+      resolveDeviceSourcePresentation(null, undefined, undefined, 'ios-ipad', {
+        sendType: '1',
+        allowLocalSendType: false,
+      }),
+    ).toMatchObject({
+      iconKind: 'ios',
+      matchKind: 'offline-40801',
+    });
     // 已有离线端簇或实时构建号时，不覆盖已有结果
     expect(
       resolveDeviceSourcePresentation(null, undefined, undefined, 'desktop', { sendType: '1' }),
@@ -696,7 +730,7 @@ describe('resolveDeviceSourcePresentation', () => {
       ),
     ).toMatchObject({
       iconKind: 'android',
-      menuLabel: 'Android · 537900123',
+      menuLabel: 'Android（537900123）',
       originLabel: '根据实时消息特征推断',
       matchKind: 'live-flags',
       fromInstId: '537900123',
@@ -706,7 +740,7 @@ describe('resolveDeviceSourcePresentation', () => {
     expect(resolveDeviceSourcePresentation(source, undefined, undefined, 'ios-ipad')).toMatchObject(
       {
         iconKind: 'ios',
-        menuLabel: 'iOS / iPad · 537900123',
+        menuLabel: 'iOS / iPad（537900123）',
         originLabel: '根据本地消息特征推断',
         matchKind: 'offline-40801',
         fromInstId: '537900123',
@@ -725,7 +759,7 @@ describe('resolveDeviceSourcePresentation', () => {
     ).toMatchObject({ iconKind: 'unknown', matchKind: 'unknown', fromInstId: '537900123' });
   });
 
-  it('旧版 message-device-sources.sqlite 自动补列并兼容 liveCluster / elemTags / clientSeq 读写与汇总', () => {
+  it('旧版 message-device-sources.sqlite 自动补列并兼容 liveCluster / elemTags / clientSeq 读写与汇总', async () => {
     const dir = makeTempDir();
     const dbPath = join(dir, 'legacy-device-sources.sqlite');
     const req = createRequire(import.meta.url);
@@ -841,7 +875,7 @@ describe('resolveDeviceSourcePresentation', () => {
         clientSeq: 33018,
         capturedAt: 1766330001_000,
       });
-      const summary = summarizeLiveDevicesForReport(
+      const summary = await summarizeLiveDevicesForReport(
         store,
         bundledQqClientBuildCatalog,
         {},
@@ -885,7 +919,7 @@ describe('resolveDeviceSourcePresentation', () => {
           capturedAt: 1766330012_000,
         },
       ]);
-      const padSummary = summarizeLiveDevicesForReport(
+      const padSummary = await summarizeLiveDevicesForReport(
         store,
         bundledQqClientBuildCatalog,
         {},
@@ -1076,7 +1110,7 @@ it('忽略旧 Android 推断但保留构建号，新双字段判断可跨重启�
   }
 });
 
-it('sendOrigin 支持旧库补列、双向合并与 wire 透传，且不拆年度报告桶', () => {
+it('sendOrigin 支持旧库补列、双向合并与 wire 透传，且不拆年度报告桶', async () => {
   const dir = makeTempDir();
   const dbPath = join(dir, 'send-origin.sqlite');
   const req = createRequire(import.meta.url);
@@ -1211,7 +1245,7 @@ it('sendOrigin 支持旧库补列、双向合并与 wire 透传，且不拆年�
       sendOrigin: 'remote',
     });
 
-    const summary = summarizeLiveDevicesForReport(
+    const summary = await summarizeLiveDevicesForReport(
       store,
       bundledQqClientBuildCatalog,
       {},
@@ -1277,4 +1311,110 @@ it('getCaptureCoverage 按捕获时间索引准确返回前后边界与空库状
   } finally {
     store.dispose();
   }
+});
+
+it('mergeDeviceSourceWire 仅补齐缺失字段并在无新增时返回 null', () => {
+  const existing = { fromAppId: 1001, liveCluster: 'desktop' as const, elemTags: [1, 9, 37] };
+  const merged = mergeDeviceSourceWire(existing, {
+    fromAppId: 1001,
+    liveCluster: 'desktop',
+    sentFromWeq: true,
+    hostPlatform: 'macos',
+    sendOrigin: 'desktop',
+  });
+  expect(merged).toEqual({
+    fromAppId: 1001,
+    liveCluster: 'desktop',
+    elemTags: [1, 9, 37],
+    sentFromWeq: true,
+    hostPlatform: 'macos',
+    sendOrigin: 'desktop',
+  });
+  expect(resolveDeviceSourcePresentation(merged)).toMatchObject({
+    iconKind: 'macos',
+    iconLabel: 'macOS',
+    matchKind: 'host-platform',
+  });
+  expect(mergeDeviceSourceWire(merged!, { fromAppId: 1001, hostPlatform: 'windows' })).toBeNull();
+});
+
+it('PendingWeqSendTracker 按会话与随机数精确补全在途与刚确认发送，支持续期、防误删与过期清理', () => {
+  const tracker = new PendingWeqSendTracker();
+  const attempt = tracker.begin(
+    'c2c',
+    'u_peer',
+    123456,
+    { hostPlatform: 'macos', sendOrigin: 'desktop' },
+    1000,
+  );
+  const sources = [
+    {
+      kind: 'c2c' as const,
+      conv: 'u_peer',
+      msgSeq: '10',
+      msgRandom: '123456',
+      fromAppId: 1001,
+      liveCluster: 'desktop' as const,
+      isSelf: true,
+      capturedAt: 1000,
+    },
+    {
+      kind: 'c2c' as const,
+      conv: 'u_peer',
+      msgSeq: '11',
+      msgRandom: '123456',
+      fromAppId: 1001,
+      liveCluster: 'desktop' as const,
+      isSelf: false,
+      capturedAt: 1000,
+    },
+    {
+      kind: 'c2c' as const,
+      conv: 'u_other',
+      msgSeq: '12',
+      msgRandom: '123456',
+      fromAppId: 1001,
+      liveCluster: 'desktop' as const,
+      isSelf: true,
+      capturedAt: 1000,
+    },
+  ];
+  const enriched = tracker.enrich(sources, 1050);
+  expect(enriched[0]).toMatchObject({
+    sentFromWeq: true,
+    hostPlatform: 'macos',
+    sendOrigin: 'desktop',
+  });
+  expect(enriched[1]).toBe(sources[1]);
+  expect(enriched[2]).toBe(sources[2]);
+
+  // 大媒体上传耗时 >60s 时，refresh 应续期保证仍可匹配
+  attempt.refresh(50_000);
+  expect(tracker.match('c2c', 'u_peer', '123456', 80_000)).toEqual({
+    sentFromWeq: true,
+    hostPlatform: 'macos',
+    sendOrigin: 'desktop',
+  });
+
+  // 确认时切换到新 random 后应清除旧 initialKey，仅保留 confirmedRandom 窗口
+  attempt.finish(654321, 80_100);
+  expect(tracker.match('c2c', 'u_peer', '123456', 80_200)).toBeNull();
+  expect(tracker.match('c2c', 'u_peer', '654321', 80_500)).toEqual({
+    sentFromWeq: true,
+    hostPlatform: 'macos',
+    sendOrigin: 'desktop',
+  });
+  // 过期后不再匹配
+  expect(tracker.match('c2c', 'u_peer', '654321', 120_000)).toBeNull();
+
+  // 失败/拒绝时仅删除自身条目，不误删同 key 的并发新尝试
+  const first = tracker.begin('group', '10001', 999, { hostPlatform: 'windows' }, 2000);
+  const second = tracker.begin('group', '10001', 999, { hostPlatform: 'linux' }, 2050);
+  first.finish(undefined, 2100);
+  expect(tracker.match('group', '10001', '999', 2200)).toEqual({
+    sentFromWeq: true,
+    hostPlatform: 'linux',
+  });
+  second.finish(undefined, 2300);
+  expect(tracker.match('group', '10001', '999', 2400)).toBeNull();
 });

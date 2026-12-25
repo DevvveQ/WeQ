@@ -301,7 +301,7 @@ function GroupNoticeActionsBody({
               title="新建公告"
               aria-label="新建公告"
               aria-expanded={editor}
-              disabled={a.disabled || editor}
+              disabled={a.disabled || editor || !permissions.confirmed}
               onClick={() => setEditor(true)}
             >
               <Plus size={17} />

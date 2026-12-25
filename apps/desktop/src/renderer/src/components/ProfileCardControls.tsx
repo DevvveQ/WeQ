@@ -5,7 +5,9 @@ import '../styles/contact-card.css';
 export function ProfileCardControls({
   onRefresh,
   refreshing = false,
+  refreshDisabled = false,
   refreshLabel = '刷新资料',
+  refreshTitle,
   onExpand,
   onClose,
   expandLabel = '打开完整资料页',
@@ -13,7 +15,9 @@ export function ProfileCardControls({
 }: {
   onRefresh?: () => void;
   refreshing?: boolean;
+  refreshDisabled?: boolean;
   refreshLabel?: string;
+  refreshTitle?: string;
   onExpand?: () => void;
   onClose: () => void;
   expandLabel?: string;
@@ -24,9 +28,9 @@ export function ProfileCardControls({
       {onRefresh ? (
         <button
           type="button"
-          title={refreshLabel}
+          title={refreshTitle ?? refreshLabel}
           aria-label={refreshLabel}
-          disabled={refreshing}
+          disabled={refreshing || refreshDisabled}
           aria-busy={refreshing || undefined}
           onClick={onRefresh}
         >

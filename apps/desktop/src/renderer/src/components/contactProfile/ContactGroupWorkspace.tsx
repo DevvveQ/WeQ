@@ -15,7 +15,8 @@ import { DraftCloseContext, useDraftClose } from '../../lib/draftClose';
 import { ContactGroupContent } from './ContactContent';
 import { PersonHistory } from './PersonHistory';
 import { ContactActions } from './ContactActions';
-import { ContactEmptyState, ContactInlineError } from './ContactRow';
+import { ContactEmptyState } from './ContactRow';
+import { AsyncFieldStatusIcon } from '../AsyncFieldStatusIcon';
 import { GroupProfileSurface } from '../groupProfile/GroupProfileSurface';
 import { sharedGroupConversation } from '../ark/groupShareCard';
 import { avatarFromGroupCode } from '../../lib/avatarResolver';
@@ -86,13 +87,16 @@ function GroupWorkspace({
     ...PROFILE_QUERY_OPTIONS,
   });
   const name = (value: string) => {
-    if (value === code && detail.data?.groupName) return detail.data.groupName;
-    if (value === contact.profileContext?.groupCode)
-      return contact.profileContext.groupName || value;
     const conversation = directory?.real?.find(
       (item) => item.type === 'group' && item.id === value,
     );
-    return conversation?.type === 'group' ? conversation.group.name : value;
+    if (value === code && detail.data)
+      return detail.data.remark?.trim() || detail.data.groupName?.trim() || value;
+    if (conversation?.type === 'group')
+      return conversation.group.remark?.trim() || conversation.group.name || value;
+    if (value === contact.profileContext?.groupCode)
+      return contact.profileContext.groupName || value;
+    return value;
   };
   const row = code ? rows.get(code) : undefined;
   const source =
@@ -160,45 +164,67 @@ function GroupWorkspace({
                   ))
                 )}
               </FormSelect>
-              {code ? (
-                <button
-                  type="button"
-                  className="weq-profile-group-link"
-                  data-weq-force-click="profile"
-                  title="查看群名片"
-                  aria-label="查看群名片"
-                  onClick={(event) => {
-                    const known = directory?.real?.find(
-                      (item) => item.type === 'group' && item.id === code,
-                    );
-                    const conversation =
-                      known?.type === 'group'
-                        ? known
-                        : sharedGroupConversation({
-                            code,
-                            name: name(code),
-                            avatar: avatarFromGroupCode(code) ?? '',
-                          });
-                    const anchor = event.currentTarget;
-                    const openChat = chatShortcut?.({ kind: 'group', conversation })?.landscape;
-                    activateProfile(
-                      event,
-                      () => setGroupCard({ conversation, anchor, known: known?.type === 'group' }),
-                      {
-                        landscape:
-                          openChat &&
-                          (() => {
-                            setGroupCard(null);
-                            openChat();
-                          }),
-                      },
-                    );
-                  }}
-                >
-                  <ExternalLink size={14} />
-                  群名片
-                </button>
-              ) : null}
+              <button
+                type="button"
+                className="weq-profile-group-link"
+                data-weq-force-click="profile"
+                title={code ? '查看群名片' : groups.isFetching ? '正在读取群聊…' : '暂无可选群聊'}
+                aria-label="查看群名片"
+                disabled={!code}
+                onClick={(event) => {
+                  if (!code) return;
+                  const known = directory?.real?.find(
+                    (item) => item.type === 'group' && item.id === code,
+                  );
+                  const conversation =
+                    known?.type === 'group'
+                      ? known
+                      : sharedGroupConversation({
+                          code,
+                          name: name(code),
+                          avatar: avatarFromGroupCode(code) ?? '',
+                        });
+                  const anchor = event.currentTarget;
+                  const openChat = chatShortcut?.({ kind: 'group', conversation })?.landscape;
+                  activateProfile(
+                    event,
+                    () => setGroupCard({ conversation, anchor, known: known?.type === 'group' }),
+                    {
+                      landscape:
+                        openChat &&
+                        (() => {
+                          setGroupCard(null);
+                          openChat();
+                        }),
+                    },
+                  );
+                }}
+              >
+                <ExternalLink size={14} />
+                群名片
+              </button>
+              <AsyncFieldStatusIcon
+                status={
+                  groups.error || detail.error
+                    ? 'error'
+                    : groups.isFetching || detail.isFetching
+                      ? 'loading'
+                      : 'idle'
+                }
+                label={groups.error ? '所在群' : '群资料'}
+                error={
+                  groups.error
+                    ? '所在群读取失败，已有资料保留'
+                    : detail.error
+                      ? '群资料读取失败'
+                      : undefined
+                }
+                retrying={groups.isFetching || detail.isFetching}
+                onRetry={() => {
+                  if (groups.error) void groups.refetch();
+                  if (detail.error) void detail.refetch();
+                }}
+              />
             </div>
             {code ? (
               <div className="weq-profile-group-actions">
@@ -206,22 +232,8 @@ function GroupWorkspace({
               </div>
             ) : null}
           </div>
-          {groups.error ? (
-            <ContactInlineError
-              message="所在群读取失败，已有资料保留。"
-              onRetry={() => void groups.refetch()}
-              retrying={groups.isFetching}
-            />
-          ) : null}
           {code ? (
             <div key={code}>
-              {detail.error ? (
-                <ContactInlineError
-                  message="群资料读取失败"
-                  onRetry={() => void detail.refetch()}
-                  retrying={detail.isFetching}
-                />
-              ) : null}
               <div className="weq-profile-data weq-contact-sections">
                 {row || source ? (
                   <div className="weq-profile-section-block">

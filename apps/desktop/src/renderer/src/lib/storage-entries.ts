@@ -55,7 +55,7 @@ export function mergeStorageEntries(items: readonly StorageUsageItem[]) {
     const name = item.path.split(/[\\/]/).at(-1)?.toLowerCase() ?? '';
     if (SYSTEM_FILES.has(name) || (item.bytes === 0 && !item.incomplete)) continue;
     const label = item.backup
-      ? `数据库备份 · ${item.backup.account} · ${item.backup.database}`
+      ? `数据库备份：${item.backup.account} / ${item.backup.database}`
       : item.category === 'unknown'
         ? '用途待确认的文件'
         : item.label.replace(/（默认目录）$/, '');

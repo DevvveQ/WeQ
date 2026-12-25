@@ -96,6 +96,7 @@ export interface QQWriteServices {
     'getProfile' | 'getBuddy' | 'getSelfProfile' | 'invalidateSelfProfile' | 'profilesByUids'
   > & {
     recordConfirmedRemark?: AccountServices['profile']['recordConfirmedRemark'];
+    recordConfirmedField?: AccountServices['profile']['recordConfirmedField'];
   };
   groupInfo: Pick<
     AccountServices['groupInfo'],
@@ -107,7 +108,10 @@ export interface QQWriteServices {
     | 'getMessagePolicy'
     | 'essenceOperationPermission'
     | 'operationContext'
-  >;
+  > & {
+    recordConfirmedGroupField?: AccountServices['groupInfo']['recordConfirmedGroupField'];
+    getGroupRemarkOnline?: AccountServices['groupInfo']['getGroupRemarkOnline'];
+  };
   recentContacts: Pick<AccountServices['recentContacts'], 'getTopContacts' | 'getByTargetUids'>;
   onlineStatus: Pick<
     AccountServices['onlineStatus'],
@@ -147,6 +151,10 @@ export function createQQWriteRouter(
   resolve: (input: QQWriteBinding) => QQWriteServices,
   read: (input: QQWriteBinding) => QQWriteServices,
   assertWritable?: (input: QQWriteBinding) => void,
+  events?: {
+    groupChanged?: (groupCode: string) => void;
+    profileChanged?: (uids: string[]) => void;
+  },
 ) {
   const procedure = baseProcedure.use(({ type, rawInput, next }) => {
     if (type === 'mutation') {
@@ -203,8 +211,47 @@ export function createQQWriteRouter(
       const result = await services.accountWrite.getFriendRemark(input.uid, { force: true });
       if (resolve(input) !== services) throw new Error('账号已切换，请重新读取备注');
       if (result.uid !== input.uid) throw new Error('返回好友与读取目标不一致');
-      await services.profile.recordConfirmedRemark?.(input.uid, result.remark ?? '');
+      const changed = await services.profile.recordConfirmedRemark?.(
+        input.uid,
+        result.remark ?? '',
+        undefined,
+        'cloud',
+      );
+      if (changed) events?.profileChanged?.([input.uid]);
       return { ...result, source: 'qq-server' as const };
+    }),
+    groupNameState: procedure.input(binding.extend({ groupId })).query(async ({ input }) => {
+      const services = resolve(input);
+      const result = await services.accountWrite.exactProfile('group', String(input.groupId));
+      if (resolve(input) !== services) throw new Error('账号已切换，请重新读取群名称');
+      if (result.id !== String(input.groupId)) throw new Error('返回群与读取目标不一致');
+      const code = String(input.groupId);
+      if (result.name) {
+        const changed = await services.groupInfo.recordConfirmedGroupField?.(
+          code,
+          'name',
+          result.name,
+          { source: 'cloud', requireCurrent: true },
+        );
+        if (changed) events?.groupChanged?.(code);
+      }
+      return { groupId: input.groupId, name: result.name, source: 'qq-server' as const };
+    }),
+    groupRemarkState: procedure.input(binding.extend({ groupId })).query(async ({ input }) => {
+      const services = resolve(input);
+      if (!services.groupInfo.getGroupRemarkOnline)
+        throw new Error('当前环境暂不支持在线读取群备注');
+      const next = await services.groupInfo.getGroupRemarkOnline(input.groupId);
+      if (resolve(input) !== services) throw new Error('账号已切换，请重新读取群备注');
+      const code = String(input.groupId);
+      if (next !== null) {
+        const changed = await services.groupInfo.recordConfirmedGroupField?.(code, 'remark', next, {
+          source: 'cloud',
+          requireCurrent: true,
+        });
+        if (changed) events?.groupChanged?.(code);
+      }
+      return { groupId: input.groupId, remark: next, source: 'qq-server' as const };
     }),
     profileRegions: procedure.query(() => ({ regions: QQ_REGIONS, professions: QQ_PROFESSIONS })),
     editableSelfProfile: procedure.input(binding).query(async ({ input }) => {
@@ -524,15 +571,29 @@ export function createQQWriteRouter(
                 groupId: input.groupId,
               })
             : await services.accountWrite.friendRemark(input.uid, input.remark);
-        if (outcome.state === 'confirmed' || outcome.state === 'accepted')
-          await services.profile.recordConfirmedRemark?.(input.uid, input.remark);
+        if (outcome.state === 'confirmed' || outcome.state === 'accepted') {
+          const changed = await services.profile.recordConfirmedRemark?.(input.uid, input.remark);
+          if (changed && resolve(input) === services) events?.profileChanged?.([input.uid]);
+        }
         return outcome;
       }),
     groupRemark: procedure
       .input(binding.extend({ groupId, remark }))
-      .mutation(({ input }) =>
-        resolve(input).accountWrite.groupRemark(input.groupId, input.remark),
-      ),
+      .mutation(async ({ input }) => {
+        const services = resolve(input);
+        const outcome = await services.accountWrite.groupRemark(input.groupId, input.remark);
+        if (outcome.state === 'confirmed' || outcome.state === 'accepted') {
+          const code = String(input.groupId);
+          const changed = await services.groupInfo.recordConfirmedGroupField?.(
+            code,
+            'remark',
+            input.remark,
+            { source: 'write' },
+          );
+          if (changed && resolve(input) === services) events?.groupChanged?.(code);
+        }
+        return outcome;
+      }),
     pin: procedure
       .input(
         binding.extend({
@@ -577,6 +638,37 @@ export function createQQWriteRouter(
       .mutation(async ({ input }) => {
         const services = resolve(input);
         const result = await services.accountWrite.selfProfile(input.patch);
+        const selfUid = services.accountWrite.selfIdentity().uid;
+        if (selfUid && (result.state === 'confirmed' || result.state === 'accepted')) {
+          if (input.patch.nickname !== undefined) {
+            await services.profile.recordConfirmedField?.(
+              selfUid,
+              'nick',
+              input.patch.nickname,
+              undefined,
+              'write',
+            );
+          }
+          if (input.patch.signature !== undefined) {
+            await services.profile.recordConfirmedField?.(
+              selfUid,
+              'signature',
+              input.patch.signature,
+              undefined,
+              'write',
+            );
+          }
+          if (input.patch.gender !== undefined) {
+            await services.profile.recordConfirmedField?.(
+              selfUid,
+              'gender',
+              String(input.patch.gender),
+              undefined,
+              'write',
+            );
+          }
+          if (resolve(input) === services) events?.profileChanged?.([selfUid]);
+        }
         services.profile.invalidateSelfProfile();
         return result;
       }),
@@ -632,7 +724,16 @@ export function createQQWriteRouter(
     groupName: procedure
       .input(binding.extend({ groupId, name: z.string().min(1).max(256) }))
       .mutation(async ({ input }) => {
-        await resolve(input).groupModeration.setName(input);
+        const services = resolve(input);
+        await services.groupModeration.setName(input);
+        const code = String(input.groupId);
+        const changed = await services.groupInfo.recordConfirmedGroupField?.(
+          code,
+          'name',
+          input.name,
+          { source: 'write' },
+        );
+        if (changed && resolve(input) === services) events?.groupChanged?.(code);
         return { state: 'accepted' as const };
       }),
     groupMemberCard: procedure

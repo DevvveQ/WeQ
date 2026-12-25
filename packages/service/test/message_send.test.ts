@@ -2026,7 +2026,7 @@ describe('MessageSendService.sendText（离线集成）', () => {
     },
   );
 
-  it('元素接口仅引用补空格，不修改入参；引用加表情不补空格', async () => {
+  it('元素接口仅引用默认补空格且允许裸引用直发，群聊纯引用不附带个性字体', async () => {
     const native = fakeNative();
     const svc = new MessageSendService(native as never, fakeSession(), () => 1);
     const elements = [{ kind: 'reply' as const, origMsgSeq: 7 }];
@@ -2035,6 +2035,26 @@ describe('MessageSendService.sendText（离线集成）', () => {
     expect(
       decode(SEND_MESSAGE_REQUEST, native.calls.at(-1)!.body).messageBody.richText.elems,
     ).toMatchObject([{ replyElement: { origMsgSeq: [7] } }, { text: { str: ' ' } }]);
+
+    await svc.sendElements({
+      peerType: 'group',
+      targetId: '2863253201',
+      elements,
+      allowBareReply: true,
+      preparedChatFont: { fontId: 54981, fontId2Raw: 0x0000c5d6, fontSizeRaw: 2000 },
+    });
+    const bareElems = decode(SEND_MESSAGE_REQUEST, native.calls.at(-1)!.body).messageBody.richText
+      .elems as Record<string, unknown>[];
+    expect(bareElems.some((el) => 'replyElement' in el)).toBe(true);
+    expect(bareElems.some((el) => 'text' in el)).toBe(false);
+    const bareFont = (
+      bareElems.find((el) => 'generalFlags' in el)?.generalFlags as
+        | { font?: { fontId2?: number; flag34?: number } }
+        | undefined
+    )?.font;
+    expect(bareFont?.fontId2 ?? 0).not.toBe(0x0000c5d6);
+    expect(bareFont?.flag34 ?? 0).not.toBe(2000);
+
     await svc.sendElements({
       peerType: 'c2c',
       targetId: '20002',
@@ -3042,6 +3062,24 @@ describe('MessageSendService.sendContactCard（离线集成）', () => {
     return { oidb, sso, native: native as never };
   }
 
+  it('getContactCardArk：仅取卡不发消息，空卡直接抛错', async () => {
+    const ark = JSON.stringify({ app: 'com.tencent.contact.lua', view: 'contact' });
+    const { oidb, sso, native } = contactNative(ark);
+    const svc = new MessageSendService(native, fakeSession(), () => 9);
+
+    const res = await svc.getContactCardArk({ kind: 'qq', contactId: 123456, phoneNumber: '138' });
+    expect(res).toEqual({ arkJson: ark });
+    expect(oidb).toHaveLength(1);
+    expect(oidb[0]!.command).toBe(0x12b6);
+    expect(sso).toHaveLength(0);
+
+    const empty = contactNative('   ');
+    const emptySvc = new MessageSendService(empty.native, fakeSession(), () => 9);
+    await expect(emptySvc.getContactCardArk({ kind: 'group', contactId: 654321 })).rejects.toThrow(
+      /ark JSON 为空/,
+    );
+  });
+
   it('推荐群：先 0x8b7_5 取卡（uin-form），再把卡当 lightApp 元素发出去', async () => {
     const ark = JSON.stringify({ app: 'com.tencent.troopsharecard', view: 'group' });
     const { oidb, sso, native } = contactNative(ark);
@@ -3608,5 +3646,33 @@ describe('视频封面兜底提取', () => {
     expect(extractVideoCover).toHaveBeenCalledTimes(2);
     expect(coverInfoFromReq(oidbBodies[2]!)?.fileName?.endsWith('.png')).toBe(true);
     expect(coverInfoFromReq(oidbBodies[3]!)?.fileName?.endsWith('.png')).toBe(true);
+  });
+});
+
+describe('MessageSendService sendAttemptObserver', () => {
+  it('未显式传入 random 时在发送前预生成并同步给 observer 与协议请求', async () => {
+    const native = fakeNative();
+    const svc = new MessageSendService(native as never, fakeSession(), () => 1);
+    const seen: Array<{ kind: 'c2c' | 'group'; conv: string; random: number }> = [];
+    const completed: Array<{ seq: number; random: number; timestamp: number } | undefined> = [];
+    svc.setSendAttemptObserver((attempt) => {
+      seen.push(attempt);
+      return {
+        refresh: () => undefined,
+        complete: (confirmed) => {
+          completed.push(confirmed);
+        },
+      };
+    });
+
+    const outcome = await svc.sendText({ peerType: 'c2c', targetId: '20002', text: 'hi' });
+    expect(outcome.ok).toBe(true);
+    expect(seen).toHaveLength(1);
+    expect(seen[0]!.kind).toBe('c2c');
+    expect(seen[0]!.conv).toBe('u_friend');
+    expect(Number.isSafeInteger(seen[0]!.random) && seen[0]!.random > 0).toBe(true);
+    expect(outcome.random).toBe(seen[0]!.random);
+    expect(completed).toHaveLength(1);
+    expect(completed[0]?.random).toBe(seen[0]!.random);
   });
 });

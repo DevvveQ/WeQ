@@ -97,6 +97,7 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
     useUtils: () => ({
       account: {
         getSelfProfile: { invalidate: state.invalidate },
+        listProfiles: { invalidate: vi.fn(async () => undefined) },
         profileExtras: {
           avatarHistory: { invalidate: state.invalidate },
           signatureHistory: { invalidate: state.invalidate },

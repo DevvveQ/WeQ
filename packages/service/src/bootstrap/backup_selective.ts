@@ -22,7 +22,6 @@ const APPEARANCE_PREFERENCES = [
   'background',
   'componentStyle',
   'density',
-  'specialNumberFont',
 ] as const;
 const DEVICE_FIELDS = [
   'windowsStyleControls',

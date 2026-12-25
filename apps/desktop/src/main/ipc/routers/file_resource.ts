@@ -113,6 +113,10 @@ export const fileResourceRouter = router({
 
     /** Reveal a downloaded file by its db-recorded localPath. */
     reveal: procedure.input(z.object({ path: z.string().min(1) })).mutation(async ({ input }) => {
+      const host = getHost();
+      if (!host.canReveal || host.remoteClient) {
+        return { ok: false, error: '当前环境不支持在文件夹中显示' };
+      }
       if (!existsSync(input.path)) return { ok: false, error: '文件已不存在' };
       await revealInFolder(input.path);
       return { ok: true };

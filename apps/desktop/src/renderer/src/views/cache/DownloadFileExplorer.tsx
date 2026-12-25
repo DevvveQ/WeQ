@@ -148,8 +148,8 @@ function DownloadRow({ entry }: { entry: DownloadFileEntry }): ReactElement {
           {msg ? (
             msg
           ) : (
-            <NumericText>{`${fmtBytes(entry.fileSize)} · ${fmtDate(entry.timestamp)}${
-              entry.localPath ? ` · ${entry.localPath}` : ''
+            <NumericText>{`${fmtBytes(entry.fileSize)}，${fmtDate(entry.timestamp)}${
+              entry.localPath ? `，${entry.localPath}` : ''
             }`}</NumericText>
           )}
         </div>

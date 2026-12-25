@@ -4,6 +4,10 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, afterEach, vi } from 'vitest';
+import {
+  bundledQqClientBuildCatalog,
+  type QqClientBuildCatalog,
+} from '@weq/codec/qq-client-builds';
 import { PersonHistoryStore, type Observation } from '../src/main/person_history_store';
 import type { HistoryTarget } from '../src/shared/person_history';
 import {
@@ -17,6 +21,7 @@ import type { AccountServices } from '../src/main/context/app_context';
 
 const fixture = vi.hoisted(() => ({
   root: '',
+  catalog: undefined as QqClientBuildCatalog | undefined,
   overrides: {} as Record<string, unknown>,
   account: {
     selfUid: 'u_me',
@@ -31,7 +36,9 @@ vi.mock('../src/main/context/app_context', () => ({
   requirePlatform: () => ({ appDataRoot: () => fixture.root }),
   accountRuntimeCacheRoot: () => fixture.root,
 }));
-vi.mock('../src/main/qq_client_builds', () => ({ getQqClientBuildCatalogCached: () => undefined }));
+vi.mock('../src/main/qq_client_builds', () => ({
+  getQqClientBuildCatalogCached: () => fixture.catalog,
+}));
 vi.mock('../src/main/message_device_sources', () => ({
   getClientBuildOverrideStore: () => ({ listOverrides: () => fixture.overrides }),
 }));
@@ -39,6 +46,7 @@ const target: HistoryTarget = { uid: 'u_me', name: '本人', tab: 'names', scope
 const db = new PersonHistoryStore(':memory:');
 afterEach(async () => {
   db.close();
+  fixture.catalog = undefined;
   fixture.overrides = {};
   emitAccountClosing(fixture.account as unknown as AccountSession);
   if (fixture.root) await rm(fixture.root, { recursive: true, force: true });
@@ -430,10 +438,10 @@ it('单群索引游标不继承全群 rowid 游标，并支持跳过已完成来
   expect(await store.call('cursor', current, 'group')).toEqual({ after: '88' });
 });
 
-it('名片仅看已确认时保留鸿蒙手机和平板及未确认版本的 Mac，排除推断', async () => {
+it('名片仅看已确认时保留鸿蒙手机和平板及已核验的 Mac App Store，排除推断', async () => {
   fixture.root = await mkdtemp(join(tmpdir(), 'weq-history-harmony-'));
   fixture.account.msgDbPath = fixture.root;
-  const ids = [537405211, 537405222, 537405563, 537405574, 537390542, 537404831];
+  const ids = [537405211, 537405222, 537405563, 537405574, 537390542, 537404831, 537410833];
   const rows = ids.map((_, i) =>
     row(i + 1, { time: 1797948142 + i, isSelf: false, card: undefined }),
   );
@@ -451,10 +459,16 @@ it('名片仅看已确认时保留鸿蒙手机和平板及未确认版本的 Mac
     count: 5,
     inferred: 2,
   });
+  expect(summary.rows.find((r) => r.value === 'macOS')).toMatchObject({
+    count: 2,
+    inferred: 1,
+  });
   const confirmed = await historySummary(fixture.services, req, false, true);
   const mac = confirmed.rows.find((r) => r.value === 'macOS');
   expect(mac).toMatchObject({ count: 1, inferred: 0 });
-  expect(mac?.children?.[0]?.children).toBeUndefined();
+  expect(mac?.children?.flatMap((device) => device.children?.map((v) => v.value) ?? [])).toEqual([
+    '7.0.6-55723',
+  ]);
   const harmony = confirmed.rows.find((r) => r.value === 'HarmonyOS');
   expect(harmony).toMatchObject({ count: 3, inferred: 0 });
   expect(
@@ -465,6 +479,13 @@ it('名片仅看已确认时保留鸿蒙手机和平板及未确认版本的 Mac
 it('保留手机/平板形态与分发渠道，24 小时内回跳的 L1/L2 小米手机版本输出两台并存线索', async () => {
   fixture.root = await mkdtemp(join(tmpdir(), 'weq-history-xiaomi-'));
   fixture.account.msgDbPath = fixture.root;
+  // 构建表已收录 537413092（L1 小米），此处剔除以固定验证 L1/L2 并存线索。
+  fixture.catalog = {
+    ...bundledQqClientBuildCatalog,
+    entries: Object.fromEntries(
+      Object.entries(bundledQqClientBuildCatalog.entries).filter(([k]) => k !== '537413092'),
+    ),
+  };
   const rows = [
     row(1, { time: 1797948142, isSelf: false, card: undefined }),
     row(2, { time: 1797949393, isSelf: false, card: undefined }),
@@ -766,7 +787,7 @@ it('桌面官方渠道与仅知平台的记录合并，未知版本仍可单独�
       kind: 'group',
       rows: [
         row(1, { platform: 'macOS QQ', icon: 'macos', version: '版本未知' }),
-        row(2, { platform: 'macOS QQ · 官方', icon: 'macos', channel: '官方', version: '7.0.6' }),
+        row(2, { platform: 'macOS QQ（官方）', icon: 'macos', channel: '官方', version: '7.0.6' }),
       ],
     },
   ]);
@@ -951,7 +972,7 @@ it('桌面端跨官方标签的版本交替仍拆分，未知版本不分给任�
       kind: 'group',
       rows: ['A', 'B', 'A', '版本未知'].map((version, i) =>
         row(i + 1, {
-          platform: i === 1 ? 'Windows QQ · 官方' : 'Windows QQ',
+          platform: i === 1 ? 'Windows QQ（官方）' : 'Windows QQ',
           channel: i === 1 ? '官方' : undefined,
           icon: 'windows',
           version,

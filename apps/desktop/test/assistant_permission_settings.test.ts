@@ -88,7 +88,7 @@ it('requires the real warning confirmation before persisting unrestricted permis
       formOptions(document.querySelector<HTMLButtonElement>('[aria-label="默认思考强度"]')!).map(
         (option) => option.value,
       ),
-    ).toEqual(['medium', 'high']);
+    ).toEqual(['', 'medium', 'high']);
     const mode = document.querySelector<HTMLElement>('[aria-label="运行模式"]')!;
     expect(mode.querySelector('[aria-checked="true"]')?.textContent).toBe('沙箱模式');
     capture('sandbox-settings');
@@ -158,10 +158,12 @@ it('选择保存失败仍保留当前选择，重试成功后才清除失败状�
       chooseFormOption(effort, 'medium');
     });
     await act(async () => {
-      const sending = document.querySelector<HTMLButtonElement>(
-        '[aria-label="运行中默认发送方式"]',
+      const sending = document.querySelector<HTMLElement>(
+        '[role="radiogroup"][aria-label="运行中默认发送方式"]',
       )!;
-      chooseFormOption(sending, 'queue');
+      [...sending.querySelectorAll<HTMLButtonElement>('[role="radio"]')]
+        .find((button) => button.textContent === '排队发送')!
+        .click();
     });
     expect(f.save).toHaveBeenLastCalledWith(
       expect.objectContaining({ reasoningEffort: 'medium', sendMode: 'queue' }),

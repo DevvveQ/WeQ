@@ -1,3 +1,8 @@
+import {
+  GROUP_EVENTS_TUNING,
+  GROUP_EVENTS_TUNING_KEYS,
+  type GroupEventsTuningKey,
+} from '../group_events_tuning';
 import { INTENT_TUNING, INTENT_TUNING_KEYS, type IntentTuningKey } from '../intent_context';
 
 type AiPage =
@@ -15,6 +20,10 @@ interface AiSetting {
 
 export function intentTuningSettingId(key: IntentTuningKey): string {
   return `intent-tuning-${key}`;
+}
+
+export function groupEventsTuningSettingId(key: GroupEventsTuningKey): string {
+  return `group-events-tuning-${key}`;
 }
 
 /** 名称、稳定定位与业务参数使用同一份公开目录，不包含配置值或账号数据。 */
@@ -65,6 +74,13 @@ export const AI_SETTING_ITEMS: readonly AiSetting[] = [
     label: '自动分析时显示胶囊动画',
     aliases: ['显示分析等待动画', '批量分析时显示胶囊动画'],
   },
+  { id: 'group-events-enabled', section: 'group-events', label: '启用群聊事件' },
+  {
+    id: 'group-events-mode',
+    section: 'group-events',
+    label: '群聊事件模式',
+    aliases: ['自动', '手动', '默认开启自动整理', '默认自动整理'],
+  },
   {
     id: 'group-events-text-model',
     section: 'group-events',
@@ -72,10 +88,28 @@ export const AI_SETTING_ITEMS: readonly AiSetting[] = [
     aliases: ['群聊事件', '文本模型'],
   },
   {
+    id: 'group-events-text-effort',
+    section: 'group-events',
+    label: '群聊事件思考强度',
+    aliases: ['思考强度', 'reasoning_effort'],
+  },
+  {
     id: 'group-events-image-model',
     section: 'group-events',
     label: '群聊事件生图模型',
     aliases: ['生图模型', '漫画模型'],
+  },
+  {
+    id: 'group-events-default-collect-quotes',
+    section: 'group-events',
+    label: '新群默认提炼经典发言',
+    aliases: ['默认提炼经典发言', '经典发言'],
+  },
+  {
+    id: 'group-events-default-auto-comic',
+    section: 'group-events',
+    label: '新群默认自动生成漫画',
+    aliases: ['默认自动生成漫画'],
   },
   {
     id: 'group-events-style',
@@ -88,6 +122,20 @@ export const AI_SETTING_ITEMS: readonly AiSetting[] = [
     section: 'group-events',
     label: '自定义漫画风格描述',
   },
+  {
+    id: 'group-events-comic-size',
+    section: 'group-events',
+    label: '默认漫画尺寸',
+    aliases: ['漫画尺寸', '画幅'],
+  },
+  ...GROUP_EVENTS_TUNING_KEYS.map(
+    (key): AiSetting => ({
+      id: groupEventsTuningSettingId(key),
+      section: 'group-events',
+      label: GROUP_EVENTS_TUNING[key].label,
+      ...(key === 'autoCheckIntervalHours' ? { aliases: ['自动整理间隔', '整理频率'] } : {}),
+    }),
+  ),
   { id: 'suggestions-enabled', section: 'reply-suggestions', label: '启用推荐回复' },
   {
     id: 'suggestions-mode',

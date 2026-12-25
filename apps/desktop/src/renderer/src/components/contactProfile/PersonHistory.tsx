@@ -3,6 +3,7 @@ import { ChevronRight } from 'lucide-react';
 import type { ContactCardSettings } from '@weq/service/contact-card';
 import type { ProfilePerson } from '../../hooks/useContactCard';
 import type { HistoryTarget } from '../../../../shared/person_history';
+import { DeferredSurfaceLoading } from '../DeferredSurfaceLoading';
 import { ContactSection } from './ContactRow';
 
 const HistoryDialog = lazy(() => import('./PersonHistoryDialog'));
@@ -31,7 +32,7 @@ export function PersonHistory({
   );
   if (!entries.length) return null;
   return (
-    <ContactSection title="聊天记录">
+    <ContactSection title="历史记录">
       <div className="weq-profile-entry-list">
         {entries.map((key) => (
           <button
@@ -58,7 +59,18 @@ export function PersonHistory({
         ))}
       </div>
       {target ? (
-        <Suspense fallback={null}>
+        <Suspense
+          fallback={
+            <DeferredSurfaceLoading
+              title={target.tab === 'names' ? '历史称呼' : '使用过的客户端'}
+              width="min(920px, calc(100vw - 24px))"
+              height="min(680px, calc(100dvh - 32px))"
+              centered
+              className="weq-person-history-modal"
+              onClose={() => setTarget(undefined)}
+            />
+          }
+        >
           <HistoryDialog
             initial={target}
             onClose={() => setTarget(undefined)}
@@ -79,7 +91,18 @@ export function HistoryTaskResult() {
     return () => window.removeEventListener('weq:open-person-history', open);
   }, []);
   return target ? (
-    <Suspense fallback={null}>
+    <Suspense
+      fallback={
+        <DeferredSurfaceLoading
+          title={target.tab === 'names' || target.namesOnly ? '历史称呼' : '使用过的客户端'}
+          width="min(920px, calc(100vw - 24px))"
+          height="min(680px, calc(100dvh - 32px))"
+          centered
+          className="weq-person-history-modal"
+          onClose={() => setTarget(undefined)}
+        />
+      }
+    >
       <HistoryDialog
         key={JSON.stringify(target)}
         initial={target.namesOnly ? { ...target, tab: 'names' } : target}

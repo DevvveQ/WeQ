@@ -296,13 +296,8 @@ describe('设置预设', () => {
     expect(await api.presetMatch()).toBeNull();
     const { items, revision } = await api.previewPreset('geek');
     expect(items).toHaveLength(96);
-    expect(items).toContainEqual(
-      expect.objectContaining({
-        id: 'message-content:animateInlineFaces',
-        current: true,
-        defaultValue: false,
-      }),
-    );
+    expect(items.some((item) => item.id === 'message-content:animateInlineFaces')).toBe(false);
+    expect(items.some((item) => item.id === 'message-content:showEmptyMessages')).toBe(false);
     expect(items.every((item) => item.current !== item.defaultValue)).toBe(true);
     expect(config.getSetting('startupPage')).toBe('messages');
     await api.applyPreset({ preset: 'geek', revision });
@@ -312,14 +307,19 @@ describe('设置预设', () => {
       componentStyle: 'yunli',
       showInteractionBadge: true,
       showTypingBadge: true,
+      stickyMessageAvatar: true,
       collapseConsecutiveGrayTips: true,
-      showEmptyMessages: true,
       showReactionEvents: true,
-      showInputStatusEvents: 'all',
-      animateInlineFaces: false,
+      showInputStatusEvents: 'unsent',
+      multiImageLayout: 'grid',
+      collapseLongMessages: true,
+      sendBareReply: true,
       stickerClickModeWide: 'smart',
       stickerClickModeNarrow: 'smart',
     });
+    expect(result.sharedPreferences.client?.showEmptyMessages).toBeUndefined();
+    expect(result.sharedPreferences.client?.animateInlineFaces).toBeUndefined();
+    expect(result.ocr.autoMode).toBe('cached');
     expect(result.qqCapabilityMode).toBe('complete');
     expect(result).toMatchObject({
       showMessageDate: 'off',
@@ -357,11 +357,18 @@ describe('设置预设', () => {
     });
     expect(result.sharedPreferences.client).toMatchObject({
       density: 'compact',
-      mergeChatJumpButtons: false,
+      readingPositionJumpMode: 'entry',
+      autoFetchMissingContext: true,
     });
     expect(result.sharedPreferences.intent).toMatchObject({
       suggestionCount: 5,
-      analysisMode: 'manual',
+      persistentDisplay: true,
+      enabled: true,
+      suggestionsEnabled: true,
+      profileEnabled: true,
+    });
+    expect(result.sharedPreferences.groupEvents).toMatchObject({
+      enabled: true,
     });
     config.patchSharedPreference('client', { accent: '#8B5CF6' });
     expect(await api.presetMatch()).toBe('geek');
@@ -385,8 +392,11 @@ describe('设置预设', () => {
     });
     expect(config.getSettings().sharedPreferences.client).toMatchObject({
       collapseConsecutiveGrayTips: false,
+      stickyMessageAvatar: false,
       showReactionEvents: false,
       showInputStatusEvents: 'off',
+      multiImageLayout: 'sequence',
+      collapseLongMessages: false,
       stickerClickModeWide: 'insert',
       stickerClickModeNarrow: 'send',
     });
@@ -410,7 +420,10 @@ describe('设置预设', () => {
     // 共同项改成非默认值：仍是亲切，应用亲切也没有待改项。
     otherWindow.patchSharedPreference('client', {
       firstUnreadJumpMode: 'off',
-      autoFetchMissingContext: true,
+      mergeChatJumpButtons: false,
+      autoFetchMissingMessages: true,
+      showEmptyMessages: true,
+      animateInlineFaces: false,
       preference: 'dark',
     });
     config.reload();
@@ -425,7 +438,10 @@ describe('设置预设', () => {
     expect(config.getSharedPreference('client')).toMatchObject({
       firstUnreadJumpMode: 'off',
       importantJumpMode: 'off',
-      autoFetchMissingContext: true,
+      mergeChatJumpButtons: false,
+      autoFetchMissingMessages: true,
+      showEmptyMessages: true,
+      animateInlineFaces: false,
       preference: 'dark',
     });
 
@@ -451,6 +467,85 @@ describe('设置预设', () => {
       preference: 'dark',
       privacyMode: true,
     });
+  });
+
+  it('极客预设开启 AI 入口时将旧的自动模式、高思考与 API 画像钉回安全默认值', async () => {
+    const api = rawCaller();
+    config.setSettings({
+      sharedPreferences: {
+        intent: {
+          enabled: false,
+          suggestionsEnabled: false,
+          profileEnabled: false,
+          analysisMode: 'auto',
+          suggestionMode: 'auto',
+          profileMode: 'auto',
+          profileEngine: 'api',
+          loadingAnimation: true,
+          analysisReasoningEffort: 'high',
+          suggestionReasoningEffort: 'high',
+          profileReasoningEffort: 'high',
+        },
+        groupEvents: {
+          enabled: false,
+          analysisMode: 'auto',
+          textReasoningEffort: 'high',
+        },
+      },
+    });
+    // 亲切预设下 AI 入口均为关闭，旧模式值不影响亲切匹配。
+    expect(await api.presetMatch()).toBe('friendly');
+    expect((await api.previewPreset('friendly')).items).toEqual([]);
+
+    const preview = await api.previewPreset('geek');
+    const guards = [
+      ['intent-basic:analysisMode', 'auto', 'manual'],
+      ['suggestion-basic:suggestionMode', 'auto', 'manual'],
+      ['profile-basic:profileMode', 'auto', 'manual'],
+      ['profile-basic:profileEngine', 'api', 'heuristic'],
+      ['intent-display:loadingAnimation', true, false],
+      ['intent-basic:analysisReasoningEffort', 'high', 'prefer_off'],
+      ['suggestion-basic:suggestionReasoningEffort', 'high', 'lowest'],
+      ['profile-basic:profileReasoningEffort', 'high', 'lowest'],
+      ['group-events-model:analysisMode', 'auto', 'manual'],
+      ['group-events-model:textReasoningEffort', 'high', 'lowest'],
+    ] as const;
+    for (const [id, current, defaultValue] of guards) {
+      expect(preview.items).toContainEqual(expect.objectContaining({ id, current, defaultValue }));
+    }
+
+    await api.applyPreset({ preset: 'geek', revision: preview.revision });
+    expect(await api.presetMatch()).toBe('geek');
+    expect(config.getSharedPreference('intent')).toMatchObject({
+      enabled: true,
+      suggestionsEnabled: true,
+      profileEnabled: true,
+      persistentDisplay: true,
+      analysisMode: 'manual',
+      suggestionMode: 'manual',
+      profileMode: 'manual',
+      profileEngine: 'heuristic',
+      loadingAnimation: false,
+      analysisReasoningEffort: 'prefer_off',
+      suggestionReasoningEffort: 'lowest',
+      profileReasoningEffort: 'lowest',
+    });
+    expect(config.getSharedPreference('groupEvents')).toMatchObject({
+      enabled: true,
+      analysisMode: 'manual',
+      textReasoningEffort: 'lowest',
+    });
+
+    // 应用极客后用户仍可手动切回自动，此时不再匹配极客预设，重新应用会再次提示钉回手动。
+    config.patchSharedPreference('intent', { analysisMode: 'auto' });
+    expect(await api.presetMatch()).toBeNull();
+    expect((await api.previewPreset('geek')).items).toEqual([
+      expect.objectContaining({
+        id: 'intent-basic:analysisMode',
+        current: 'auto',
+        defaultValue: 'manual',
+      }),
+    ]);
   });
 
   it('恢复全局默认设置后匹配「亲切」预设，无需再勾选本机启动与保存设置', async () => {
@@ -791,6 +886,7 @@ describe('分级恢复默认', () => {
       slashEmojiAutoReplace: false,
       allConversationsIncludeHidden: true,
       allConversationsIncludeDeleted: true,
+      showDeletedInRegularView: true,
     };
     state.settings.ocr.prefilterEnabled = true;
     state.settings.ocr.autoDownloadOriginal = false;
@@ -815,6 +911,7 @@ describe('分级恢复默认', () => {
       'slashEmojiAutoReplace',
       'allConversationsIncludeHidden',
       'allConversationsIncludeDeleted',
+      'showDeletedInRegularView',
     ] as const)
       expect(state.calls).toContainEqual(['clientPreferences', { [key]: preferenceDefaults[key] }]);
     expect(state.calls).toContainEqual([
@@ -932,7 +1029,7 @@ describe('分级恢复默认', () => {
     const visionPreview = await caller().preview({ page: 'recognition', card: 'vision-analysis' });
     expect(visionPreview.items.map((item) => item.label)).toEqual(['图片解读思考强度']);
     await caller().restore({ page: 'recognition', card: 'vision-analysis', source: null });
-    expect(state.calls).toEqual([['setDefaultVisionReasoningEffort', { effort: 'off' }]]);
+    expect(state.calls).toEqual([['setDefaultVisionReasoningEffort', { effort: 'prefer_off' }]]);
   });
   it('历史消息补全的恢复预览包含条件隐藏的配置，打开会话的恢复不包含它们', async () => {
     state.settings.sharedPreferences.client = {

@@ -70,7 +70,10 @@
   ) > .message-bubble
   :is(
     .message-bubble > .weq-message-followup:last-child,
-    .weq-repeat-content:last-child > .qq-voice-only .qq-voice-wrap > .weq-message-expansion
+    .weq-repeat-content:last-child
+      > :is(.qq-voice-only, .weq-collapsible-wrap > .weq-collapsible-body > .qq-voice-only)
+      .qq-voice-wrap
+      > .weq-message-expansion
   ) {
   margin-block-end: 4px;
 }

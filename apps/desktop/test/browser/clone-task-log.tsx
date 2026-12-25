@@ -193,7 +193,7 @@ createRoot(document.getElementById('root')!).render(
         kind: '好友克隆',
         status: 'running',
         progress: 28,
-        note: '整理语料 12/100 · 正在请求视觉模型返回',
+        note: '整理语料 12/100（正在请求视觉模型返回）',
         icon: null,
         detail: null,
       }}

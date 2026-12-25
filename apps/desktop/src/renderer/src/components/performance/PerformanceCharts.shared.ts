@@ -2,7 +2,7 @@ import { preciseTimeFormatter as eventTimeFormatter } from '@weq/time';
 import type { MonitorMetric } from '@weq/service/performance';
 export const labels = { off: '关闭', light: '轻量记录', full: '完整记录' } as const;
 export const metricLabels: Record<MonitorMetric, string> = {
-  cpuPercent: 'CPU · 整机容量',
+  cpuPercent: 'CPU（整机容量）',
   residentBytes: '进程驻留内存',
   heapBytes: 'JS 堆',
   externalBytes: 'JS 外部内存',

@@ -110,8 +110,8 @@ export function DonutChart({
               <span className="ba-donut-dot" style={{ background: s.color }} />
               <span className="ba-donut-lbl">{s.label}</span>
               <span className="ba-donut-val">
-                <span className="weq-number weq-number-inherit">{formatNumber(s.value)}</span> ·{' '}
-                <span className="weq-number weq-number-inherit">{pct}</span>%
+                <span className="weq-number weq-number-inherit">{formatNumber(s.value)}</span>（
+                <span className="weq-number weq-number-inherit">{pct}</span>%）
               </span>
             </div>
           );
@@ -267,7 +267,7 @@ export function ContributionHeatmap({ data }: { data: DailyActivityItem[] }) {
           <strong>
             <span className="weq-number weq-number-inherit">{formatNumber(model.total)}</span>
           </strong>{' '}
-          条消息 · 活跃{' '}
+          条消息，活跃{' '}
           <strong>
             <span className="weq-number weq-number-inherit">{model.activeDays}</span>
           </strong>{' '}
@@ -458,7 +458,7 @@ export function WordCloud({ words, height = 300 }: { words: WordCloudItem[]; hei
             color: p.color,
             fontWeight: p.weight,
           }}
-          title={`${p.word} · ${p.count} 次`}
+          title={`${p.word}（${p.count} 次）`}
         >
           {p.word}
         </span>

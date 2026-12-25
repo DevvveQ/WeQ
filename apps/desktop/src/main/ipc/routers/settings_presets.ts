@@ -1,7 +1,12 @@
 import { createHash } from 'node:crypto';
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod/v3';
-import type { AppSettings, AppSettingsPatch, IntentSenseConfig } from '@weq/service';
+import type {
+  AppSettings,
+  AppSettingsPatch,
+  GroupEventsConfig,
+  IntentSenseConfig,
+} from '@weq/service';
 import { SETTINGS_FIELDS } from '@weq/service/settings-catalog';
 import {
   preferenceDefaults,
@@ -15,7 +20,10 @@ import {
   PRESET_NOTIFICATION_EVENTS,
   type NotificationEventOverrides,
 } from '@weq/service/notification-settings';
-import { normalizeSharedIntentPreferences } from '@weq/service/shared-preferences';
+import {
+  normalizeSharedGroupEventsPreferences,
+  normalizeSharedIntentPreferences,
+} from '@weq/service/shared-preferences';
 import { SETTINGS_PRESETS, type SettingsPresetId } from '../../../shared/settings_presets';
 import type { SettingsResetItem } from '../../../shared/settings_reset';
 import { normalizeHex } from '../../../shared/theme_colors';
@@ -41,31 +49,30 @@ const clientValues = {
   accent: ['', '#8b5cf6'],
   background: ['plain', 'dots'],
   componentStyle: ['qqnt', 'yunli'],
-  specialNumberFont: [false, true],
   showInteractionBadge: [false, true],
   showTypingBadge: [false, true],
   groupConsecutiveMessages: [false, true],
+  stickyMessageAvatar: [false, true],
   collapseConsecutiveGrayTips: [false, true],
-  showEmptyMessages: [false, true],
   showReactionEvents: [false, true],
-  showInputStatusEvents: ['off', 'all'],
-  animateInlineFaces: [true, false],
+  showInputStatusEvents: ['off', 'unsent'],
+  multiImageLayout: ['sequence', 'grid'],
+  collapseLongMessages: [false, true],
   showUnreadDivider: [false, true],
-  mergeChatJumpButtons: [true, false],
-  readingPositionJumpMode: ['off', 'keep'],
+  readingPositionJumpMode: ['off', 'entry'],
   keepConversationPositionOnHover: [false, true],
   closeConversationOutsideView: [true, false],
-  autoFetchMissingMessages: [false, true],
+  autoFetchMissingContext: [false, true],
   autoMentionOnQuote: [true, false],
+  sendBareReply: [false, true],
   slashEmojiAutoReplace: [true, false],
   stickerClickModeWide: ['insert', 'smart'],
   stickerClickModeNarrow: ['send', 'smart'],
 } as const satisfies PresetValues<PreferenceValues>;
 const intentValues = {
   enabled: [false, true],
-  analysisMode: ['auto', 'manual'],
+  persistentDisplay: [false, true],
   profileEnabled: [false, true],
-  profileMode: ['auto', 'manual'],
   suggestionsEnabled: [false, true],
 } as const satisfies PresetValues<IntentSenseConfig>;
 const contactFields = [
@@ -160,13 +167,56 @@ function planSettingsPreset(current: AppSettings, preset: SettingsPresetId) {
     current.modelResources.intent,
   );
   const intent = fields<IntentSenseConfig>('intent', effectiveIntent, intentValues);
+  if (geek) {
+    // 极客预设开启 AI 入口时一并钉回安全默认值，避免旧配置保留自动模式、动画或 API 画像在切换后立即消耗额度。
+    const applyIntentGuard = <K extends keyof IntentSenseConfig>(
+      key: K,
+      next: IntentSenseConfig[K],
+    ) => {
+      const field = SETTINGS_FIELDS.find((entry) => entry.source === 'intent' && entry.key === key);
+      if (!field) throw new Error(`预设设置未登记：${key}`);
+      if (change(field.id, field.label, effectiveIntent[key], next)) intent[key] = next;
+    };
+    applyIntentGuard('analysisMode', 'manual');
+    applyIntentGuard('suggestionMode', 'manual');
+    applyIntentGuard('profileMode', 'manual');
+    applyIntentGuard('profileEngine', 'heuristic');
+    applyIntentGuard('loadingAnimation', false);
+    applyIntentGuard('analysisReasoningEffort', 'prefer_off');
+    applyIntentGuard('suggestionReasoningEffort', 'lowest');
+    applyIntentGuard('profileReasoningEffort', 'lowest');
+  }
   if (Object.keys(client).length) patch.sharedPreferences = { client };
   if (Object.keys(intent).length) {
-    const { conversationOverrides: _rules, ...legacy } = effectiveIntent;
+    const {
+      conversationOverrides: _rules,
+      suggestionOverrides: _suggestionRules,
+      profileOverrides: _profileRules,
+      ...legacy
+    } = effectiveIntent;
     patch.sharedPreferences = {
       ...patch.sharedPreferences,
       intent: { ...(shared.intent?.featureSettingsVersion === 2 ? {} : legacy), ...intent },
     };
+  }
+  const effectiveGroupEvents = normalizeSharedGroupEventsPreferences(shared.groupEvents);
+  const groupEvents: Partial<GroupEventsConfig> = {};
+  const setGroupEvent = <K extends 'enabled' | 'analysisMode' | 'textReasoningEffort'>(
+    id: string,
+    key: K,
+    next: GroupEventsConfig[K],
+  ) => {
+    const field = SETTINGS_FIELDS.find((entry) => entry.id === id);
+    if (!field) throw new Error(`预设设置未登记：${id}`);
+    if (change(field.id, field.label, effectiveGroupEvents[key], next)) groupEvents[key] = next;
+  };
+  setGroupEvent('group-events-model:enabled', 'enabled', geek);
+  if (geek) {
+    setGroupEvent('group-events-model:analysisMode', 'analysisMode', 'manual');
+    setGroupEvent('group-events-model:textReasoningEffort', 'textReasoningEffort', 'lowest');
+  }
+  if (Object.keys(groupEvents).length) {
+    patch.sharedPreferences = { ...patch.sharedPreferences, groupEvents };
   }
   if (
     change(
@@ -177,15 +227,16 @@ function planSettingsPreset(current: AppSettings, preset: SettingsPresetId) {
     )
   )
     patch.voiceTranscribe = { autoTranscribe: geek };
-  const priority = geek ? 'local' : 'qq';
-  if (change('ocr-online:priority', '图片文字识别优先使用', current.ocr.priority, priority))
-    patch.ocr = { priority };
+
+  const targetAutoOcrMode = geek ? 'cached' : 'off';
+  if (change('ocr-online:autoMode', '图片消息自动 OCR', current.ocr.autoMode, targetAutoOcrMode))
+    patch.ocr = { autoMode: targetAutoOcrMode };
 
   const visible = Object.fromEntries(
     contactFields.flatMap((key) =>
       change(
         `contact-card:${key}`,
-        `名片 · ${contactLabels.get(key)}`,
+        `名片：${contactLabels.get(key)}`,
         current.contactCard.visible[key],
         geek,
       )
@@ -202,7 +253,7 @@ function planSettingsPreset(current: AppSettings, preset: SettingsPresetId) {
       // 两边同为开启的渠道是共同项，不属于预设。
       if (targets[0] === targets[1]) continue;
       const target = targets[column];
-      const label = `${NOTIFICATION_LABELS[event]} · ${channel === 'banner' ? '应用内横幅' : '系统通知'}`;
+      const label = `${NOTIFICATION_LABELS[event]}（${channel === 'banner' ? '应用内横幅' : '系统通知'}）`;
       if (
         change(
           `notification-events:${event}:${channel}`,

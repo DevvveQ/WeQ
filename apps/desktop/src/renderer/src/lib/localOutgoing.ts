@@ -1,5 +1,5 @@
 import type { Message } from '../im-template/template/types';
-import { forwardResIdOf } from '../components/mergeForward/model';
+import { cleanNtPath, forwardResIdOf } from '../components/mergeForward/model';
 
 export interface LocalOutgoingRecord {
   id: string;
@@ -79,21 +79,26 @@ export function matchForwardMessages(
 /**
  * 本机占位是否可以直接扔掉。
  *
- * - 失败占位：服务端明确拒绝或传输层异常，没有 random / seq，也没有别的确认信号；
- * - 未送达占位（`allowRejected`）：回执 seq=0 的静默丢弃。它带着 random（对账主键），
- *   所以不能走失败那套「无 cid」判定 —— 但它同样是一条**没有可信序号**的前端记录，
- *   用户看不到对方是否收到，需要一个「移除」出口。
+ * - 失败占位：服务端明确拒绝、传输异常或上传核验失败，没有可信序号和 random；
+ *   即便在失败前已分配 `fileSync.fileId`，也必须允许用户移除；
+ * - 未落库文件占位：文件回执已标 `sent` 但没有可信序号且尚未对账入库（如上传核验
+ *   静默失败导致永远不回流数据库），同样需要移除出口；
+ * - 未送达占位（`allowRejected`）：回执 seq=0 的静默丢弃（含文件与普通消息）。
  *
- * 两者都不碰确认过的发送、漫游和原库记录。
+ * 绝不碰确认过序号的发送、已落库原库记录、`localSent` 持久化记录或漫游记录。
  */
 function canDiscardRecord(item: LocalOutgoingRecord, allowRejected = false): boolean {
-  if (!item.id.startsWith('optimistic-') || item.fileSync?.fileId) return false;
+  if (!item.id.startsWith('optimistic-')) return false;
   const unpositioned = !item.seq || item.seq === '0';
   if (item.state === 'failed') return unpositioned && !item.cid && !item.seqRejected;
-  return allowRejected && item.state === 'sent' && unpositioned && Boolean(item.seqRejected);
+  if (item.state === 'sent' && unpositioned) {
+    if (allowRejected) return Boolean(item.seqRejected);
+    return Boolean(item.fileSync?.fileId);
+  }
+  return false;
 }
 
-/** 只移除本机失败占位；确认过的发送、漫游和原库记录不走这条路径。 */
+/** 只移除本机失败占位或未落库的文件占位；确认过的发送、漫游和原库记录不走这条路径。 */
 export function canDiscardFailedMessage(message: Message): boolean {
   return (
     !message.localSent &&
@@ -105,6 +110,7 @@ export function canDiscardFailedMessage(message: Message): boolean {
       seq: message.msgSeq ?? undefined,
       cid: message.msgRandom,
       seqRejected: message.optimisticRejected,
+      fileSync: message.optimisticFileId ? { fileId: message.optimisticFileId } : undefined,
     })
   );
 }
@@ -124,10 +130,27 @@ export function canDiscardRejectedMessage(message: Message): boolean {
         seq: message.msgSeq ?? undefined,
         cid: message.msgRandom,
         seqRejected: message.optimisticRejected,
+        fileSync: message.optimisticFileId ? { fileId: message.optimisticFileId } : undefined,
       },
       true,
     )
   );
+}
+
+/** 提取本机待发送/发送失败文件消息携带的原始本地路径，供桌面端右键「在文件夹中显示」。 */
+export function localOutgoingFilePath(message: Message): string | null {
+  if (!message.id.startsWith('optimistic-') && !message.optimistic) return null;
+  for (const raw of message.qqElements ?? []) {
+    if (!raw || typeof raw !== 'object') continue;
+    const element = raw as { type?: string; data?: Record<string, unknown> };
+    if (element.type !== 'file') continue;
+    const rawPath = element.data?.localPath;
+    if (typeof rawPath === 'string') {
+      const cleaned = cleanNtPath(rawPath).trim();
+      if (cleaned) return cleaned;
+    }
+  }
+  return null;
 }
 
 export type OutgoingRemoval = <T extends LocalOutgoingRecord>(current: T[]) => T[];
@@ -158,7 +181,7 @@ export function captureOutgoingAfterSeq(
     for (const item of rows) {
       if (item.convId !== convId) continue;
       if (item.seq && /^[1-9]\d*$/.test(item.seq) && !item.seqRejected) accept(item.seq);
-      else if (!canDiscardRecord(item)) return undefined;
+      else if (item.state !== 'failed' || !canDiscardRecord(item)) return undefined;
     }
   return last.toString();
 }

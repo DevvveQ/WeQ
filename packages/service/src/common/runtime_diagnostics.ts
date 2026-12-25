@@ -95,11 +95,11 @@ export function runtimeDiagnosticsMarkdown(): string {
   const lines = [
     '## 运行环境（自动记录）',
     '',
-    `- WeQ：${version} · ${host} · ${mode}`,
-    `- 系统：${platform} ${osVersion}（内核 ${osRelease}）· ${arch}`,
-    `- 运行时：Node.js ${node}${electron ? ` · Electron ${electron}` : ''}`,
+    `- WeQ：${version}（${host}，${mode}）`,
+    `- 系统：${platform} ${osVersion}（内核 ${osRelease}，${arch}）`,
+    `- 运行时：Node.js ${node}${electron ? `，Electron ${electron}` : ''}`,
   ];
-  if (build) lines.push(`- 构建：${build.commit ?? '提交未知'} · ${build.builtAt}`);
+  if (build) lines.push(`- 构建：${build.commit ?? '提交未知'}（${build.builtAt}）`);
   if (ntHelper) {
     const nativeTime = new Date((ntHelper.build?.buildTime ?? Number.NaN) * 1000);
     const buildLabel = Number.isFinite(nativeTime.getTime())
@@ -108,7 +108,7 @@ export function runtimeDiagnosticsMarkdown(): string {
         ? '本地开发构建'
         : '构建时间未知';
     const state = { ready: '已加载', expired: '已过期', damaged: '加载失败' }[ntHelper.state];
-    lines.push(`- nt_helper：${state} · ${buildLabel}`);
+    lines.push(`- nt_helper：${state}（${buildLabel}）`);
   }
   if (qqVersion !== undefined) lines.push(`- QQ：${qqVersion ?? '未检测到版本'}`);
   if (qqProxy) {

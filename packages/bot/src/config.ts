@@ -53,7 +53,7 @@ export interface BotFeatures {
   /**
    * 群聊回复意愿决策方式（默认 'llm'，与桌面模拟群聊一致）：
    * 'llm'=克隆体带上下文/关系/记忆自己判断要不要开口（更自然，每条消息多一次 LLM 调用）；
-   * 'heuristic'=纯启发式打分（快·省 token）。
+   * 'heuristic'=纯启发式打分（快、省 token）。
    */
   groupReplyMode?: 'llm' | 'heuristic';
 }

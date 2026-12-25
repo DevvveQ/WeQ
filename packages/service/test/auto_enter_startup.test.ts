@@ -88,6 +88,18 @@ it('同次启动保持最初选择，修改偏好在下次启动生效', () => {
   expect(restart().getStartupPage()).toBe('messages');
 });
 
+it('隐藏主页时启动页为主页自动回退到消息，重开主页后恢复原偏好', () => {
+  const restart = setup();
+  const config = restart();
+  config.setSettings({ startupPage: 'home', home: { showHome: false } });
+  expect(restart().getStartupPage()).toBe('messages');
+  expect(restart().getSettings().startupPage).toBe('home');
+  config.setSettings({ startupPage: 'last', home: { showHome: false } });
+  expect(restart().getStartupPage()).toBe('last');
+  config.setSettings({ startupPage: 'home', home: { showHome: true } });
+  expect(restart().getStartupPage()).toBe('home');
+});
+
 it('启动偏好可备份，拒绝无效值', () => {
   const restart = setup();
   const config = restart();

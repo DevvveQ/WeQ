@@ -82,7 +82,7 @@ afterEach(() => {
 
 it('只放行登记的漫画预览系统窗口，保留主进程现有权限配置', () => {
   expect(applicationToolPopupOptions('about:blank', 'weq-comic-preview')).toMatchObject({
-    title: 'WeQ · 漫画预览',
+    title: 'WeQ - 漫画预览',
     width: 1120,
     height: 860,
     minWidth: 760,

@@ -107,6 +107,10 @@ html[data-theme='dark'] .weq-redpack-wall-media {
 
 /* ── 骨架 / 空态 ──────────────────────────────────────────────────────── */
 
+.weq-redpack-wall-skeleton {
+  animation: weq-loading-delay 120ms step-end both;
+}
+
 .weq-redpack-wall-skel {
   aspect-ratio: 2 / 3;
   border: 1px solid var(--weq-border-subtle);

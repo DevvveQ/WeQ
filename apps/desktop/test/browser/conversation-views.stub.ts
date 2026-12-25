@@ -27,7 +27,7 @@ const proxy = (path: string[] = []): unknown =>
               ? [
                   {
                     id: 'assistant-one',
-                    title: '合成会议整理 · 待办与文档检索',
+                    title: '合成会议整理：待办与文档检索',
                     createdAt: 1900000000000,
                     updatedAt: 1900000000000,
                     running: false,

@@ -67,6 +67,27 @@
   font-weight: 600;
   color: inherit;
 }
+.weq-collection-title-row > button:not(.weq-col-detail-back) {
+  display: inline-flex;
+  box-sizing: border-box;
+  height: 28px;
+  min-height: 28px;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--weq-accent-effective);
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.weq-collection-title-row > button:not(.weq-col-detail-back):hover {
+  background: color-mix(in srgb, var(--weq-accent-effective) 10%, transparent);
+}
 .weq-collection-total {
   margin-left: 2px;
   padding: 1px 9px;
@@ -221,14 +242,6 @@
   transition:
     border-color 0.15s,
     box-shadow 0.15s;
-  /* 收藏按页拉取，新到的一页整批淡入。 */
-  animation: weq-list-item-in var(--weq-motion-enter) var(--weq-motion-ease);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .weq-col-card {
-    animation: none;
-  }
 }
 .weq-col-card:hover {
   border-color: color-mix(in srgb, var(--weq-accent-effective) 35%, transparent);
@@ -349,7 +362,7 @@
   align-items: center;
   gap: 8px;
   margin-bottom: 22px;
-  color: var(--weq-fg-muted, #888);
+  color: var(--weq-fg-time, #888);
   font-size: 12px;
 }
 .weq-col-detail-meta time {
@@ -380,15 +393,28 @@
   max-width: 100%;
   padding: 0;
   border: 0;
+  border-radius: 6px;
   background: transparent;
   cursor: pointer;
+}
+.weq-col-detail-image:has(img.is-loading) {
+  background: color-mix(in srgb, var(--weq-fg-primary, #161616) 6%, transparent);
+}
+.weq-col-detail-image:has(img.is-loading:not([width][height])) {
+  width: 100%;
+  min-height: 220px;
 }
 .weq-col-detail-image img {
   display: block;
   max-width: 100%;
+  height: auto;
   max-height: 500px;
   object-fit: contain;
   border-radius: 6px;
+}
+.weq-col-detail-image img.is-loading:not([width][height]) {
+  width: 100%;
+  min-height: 220px;
 }
 .weq-col-detail-unavailable {
   margin: 16px 0;
@@ -768,4 +794,7 @@ html[data-theme='dark'] .weq-collection-page-info {
 }
 html[data-theme='dark'] .weq-collection-state {
   color: #7b8794;
+}
+html[data-theme='dark'] .weq-col-detail-image:has(img.is-loading) {
+  background: rgba(255, 255, 255, 0.06);
 }

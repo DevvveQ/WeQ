@@ -1,10 +1,11 @@
 import { useEffect, useState, type CSSProperties, type ReactElement, type ReactNode } from 'react';
 import type { PokePageData } from '@weq/service';
 import { REPORT_POKE_FIGURE_ID } from '@weq/service/report-assets';
-import { isAllTimeYear, reportEraLabel } from '@weq/service/report-time';
+import { reportEraLabel, reportNarrativeEra, reportTimePhrase } from '@weq/service/report-time';
 import { resourceUrl } from '@renderer/lib/resourceUrl';
 import { PageFrame, type ReportPageProps } from '../pageFrame';
 import { Odometer } from '../Odometer';
+import { usePrefersReducedMotion } from '../Odometer.shared';
 
 function fmt(n: number): string {
   return new Intl.NumberFormat('zh-CN').format(n);
@@ -22,18 +23,24 @@ function fmt(n: number): string {
  * 这个形状与 @ 页的弧线、复读页的层叠字完全不同。
  */
 export function PokePage({ page, data, active }: ReportPageProps<PokePageData>): ReactElement {
-  const allTime = isAllTimeYear(data.year);
-  const era = allTime ? '有记录以来' : `${data.year} 年`;
+  const era = reportNarrativeEra(data.year);
+  const timePhrase = reportTimePhrase(data.year);
+  const reduce = usePrefersReducedMotion();
   const [drawn, setDrawn] = useState(false);
+  const isDrawn = drawn || (active && reduce);
 
   useEffect(() => {
     if (!active) {
       setDrawn(false);
       return undefined;
     }
+    if (reduce) {
+      setDrawn(true);
+      return undefined;
+    }
     const timer = window.setTimeout(() => setDrawn(true), 520);
     return () => window.clearTimeout(timer);
-  }, [active]);
+  }, [active, reduce]);
 
   const hero = data.pokeTotal >= data.pokeMeTotal ? ('out' as const) : ('in' as const);
   const mood =
@@ -59,7 +66,7 @@ export function PokePage({ page, data, active }: ReportPageProps<PokePageData>):
     <PageFrame page={page} active={active} ghost="戳" tone="#a8503c">
       <div className="weq-poke">
         <header className="weq-poke-kicker weq-report-line" style={{ '--i': 1 } as CSSProperties}>
-          <span>{reportEraLabel(data.year)} · 戳一戳</span>
+          <span>{reportEraLabel(data.year)} / 戳一戳</span>
           <span className="weq-poke-kicker-meta">
             我戳出去 <b className="weq-number">{fmt(data.pokeTotal)}</b> 次<i aria-hidden>/</i>
             被戳 <b className="weq-number">{fmt(data.pokeMeTotal)}</b> 次
@@ -82,12 +89,11 @@ export function PokePage({ page, data, active }: ReportPageProps<PokePageData>):
               <span className="weq-poke-side-sub">
                 {data.pokeTop ? (
                   <>
-                    最常戳 <em data-privacy-sensitive>{data.pokeTop.name}</em>
-                    <i aria-hidden> · </i>
-                    <b className="weq-number">{fmt(data.pokeTop.count)}</b> 次
+                    最常戳 <em data-privacy-sensitive>{data.pokeTop.name}</em>（
+                    <b className="weq-number">{fmt(data.pokeTop.count)}</b> 次）
                   </>
                 ) : (
-                  <>这一年，你的手指还没养成戳人的习惯</>
+                  <>{timePhrase}，你的手指还没养成戳人的习惯</>
                 )}
               </span>
             </div>
@@ -109,9 +115,8 @@ export function PokePage({ page, data, active }: ReportPageProps<PokePageData>):
               <span className="weq-poke-side-sub">
                 {data.pokeMeTop ? (
                   <>
-                    最常戳我 <em data-privacy-sensitive>{data.pokeMeTop.name}</em>
-                    <i aria-hidden> · </i>
-                    <b className="weq-number">{fmt(data.pokeMeTop.count)}</b> 次
+                    最常戳我 <em data-privacy-sensitive>{data.pokeMeTop.name}</em>（
+                    <b className="weq-number">{fmt(data.pokeMeTop.count)}</b> 次）
                   </>
                 ) : (
                   <>还没有人隔着屏幕先碰你一下</>
@@ -121,7 +126,7 @@ export function PokePage({ page, data, active }: ReportPageProps<PokePageData>):
           </div>
         </section>
 
-        <PokeLanes mine={data.pokeTotal} theirs={data.pokeMeTotal} drawn={drawn} />
+        <PokeLanes mine={data.pokeTotal} theirs={data.pokeMeTotal} drawn={isDrawn} />
 
         <p className="weq-poke-mood weq-report-line" style={{ '--i': 6 } as CSSProperties}>
           {mood}

@@ -304,7 +304,7 @@ it('最近推荐期限在缓存与历史内独立编辑保存，-1 表示永不�
   f.render('suggestions');
   const label = '最近推荐过期时间（分钟）';
   const input = f.input(label);
-  expect(input.value).toBe(String(DEFAULT_INTENT_TUNING.suggestionExpiryMinutes));
+  expect(input.value).toBe(`${DEFAULT_INTENT_TUNING.suggestionExpiryMinutes} 分钟`);
   expect(input.closest('.weq-set-card')?.textContent).toContain('缓存与历史');
   expect(input.closest('.weq-set-card')?.textContent).toContain('-1 表示永不过期');
   for (const value of ['-2', '1.5', '']) {
@@ -312,12 +312,17 @@ it('最近推荐期限在缓存与历史内独立编辑保存，-1 表示永不�
     await f.commit(label);
     expect(fixture.save).not.toHaveBeenCalled();
   }
+  const expectedLabels = new Map<number, string>([
+    [5, '5 分钟'],
+    [0, '0 分钟'],
+    [-1, '永不过期'],
+  ]);
   for (const value of [5, 0, -1]) {
     f.edit(label, String(value));
     await f.commit(label);
     expect(fixture.save).toHaveBeenLastCalledWith({ suggestionExpiryMinutes: value });
     f.render('suggestions');
-    expect(f.input(label).value).toBe(String(value));
+    expect(f.input(label).value).toBe(expectedLabels.get(value));
   }
 });
 

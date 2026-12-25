@@ -198,7 +198,7 @@ function ContactNoticeDialogBody({
                             <dd title={sourceText}>
                               {sourceGroup ? (
                                 <>
-                                  {source ? `${source} · ` : null}
+                                  {source ? `${source}：` : null}
                                   <NoticeGroupName
                                     code={sourceGroup.id}
                                     name={sourceGroup.name || sourceGroup.id}
@@ -426,12 +426,13 @@ function GroupNoticeDialogBody({
                         由 {displayUserName(request.operator)} 处理
                         {request.respondedAt ? (
                           <>
-                            {' · '}
+                            （
                             <time dateTime={request.respondedAt}>
                               <span className="weq-number weq-number-inherit">
                                 {formatNoticeTimestamp(request.respondedAt)}
                               </span>
                             </time>
+                            ）
                           </>
                         ) : null}
                       </span>

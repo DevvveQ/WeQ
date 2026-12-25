@@ -30,7 +30,7 @@ export function EmptyMessageTip({
             message={message}
             user={user}
           />
-          <span>{` · ${label}`}</span>
+          <span>{`：${label}`}</span>
         </>
       ) : (
         <span>{label}</span>

@@ -1,5 +1,5 @@
 import type { PageAvailability, ReportPageDefinition, ReportQzonePost } from '../../types';
-import { isAllTimeYear, reportYearUnixRange } from '../../time';
+import { reportTimePhrase, reportYearUnixRange } from '../../time';
 import type { QzoneMemoriesPageData, QzoneMemoryHighlight, QzoneMemoryMetric } from './types';
 
 /**
@@ -53,12 +53,7 @@ export const qzonePage: ReportPageDefinition<QzoneMemoriesPageData> = {
     const posts = await q.qzone.posts(startSec, endSec);
     return {
       available: posts.length > 0,
-      reason:
-        posts.length > 0
-          ? undefined
-          : isAllTimeYear(year)
-            ? '这段时间你没有在 QQ 空间发表过说说'
-            : '这一年你没有在 QQ 空间发表过说说',
+      reason: posts.length > 0 ? undefined : `${reportTimePhrase(year)}你没有在 QQ 空间发表过说说`,
     };
   },
   compute: async ({ year, q }): Promise<QzoneMemoriesPageData> => {

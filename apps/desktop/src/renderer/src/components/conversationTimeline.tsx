@@ -87,7 +87,7 @@ export function GitHubTimeline({
               className="ca-github-bar"
               data-level={level}
               style={{ height: week.count === 0 ? 3 : `${18 + (week.count / max) * 82}%` }}
-              title={`${week.weekStart} 起的一周 · ${formatNumber(week.count)} 条`}
+              title={`${week.weekStart} 起的一周：${formatNumber(week.count)} 条`}
             />
           );
         })}
@@ -287,7 +287,7 @@ export function RangeTimeline({
             )}
           </strong>
         </div>
-        <span className="ca-range-hint">拖动把手或空白处选择区间 · 松手后重算</span>
+        <span className="ca-range-hint">拖动把手或空白处选择区间，松手后重算</span>
       </div>
       <svg
         ref={svgRef}

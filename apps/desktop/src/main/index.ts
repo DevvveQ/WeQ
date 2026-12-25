@@ -36,6 +36,7 @@ import {
   dialog,
   Menu,
   nativeImage,
+  nativeTheme,
   net,
   powerMonitor,
   protocol,
@@ -429,7 +430,7 @@ async function openAccountWindow(target?: AccountInstanceTarget): Promise<boolea
     if (target) {
       const record = prepareInstanceAccount(defaultDataRoot, target);
       entry.instances.claim(target.uin);
-      entry.title = `WeQ · ${record.displayName || record.uin}`;
+      entry.title = `WeQ - ${record.displayName || record.uin}`;
     }
     fs.mkdirSync(userData, { recursive: true, mode: 0o700 });
     accountWindows.set(runtime, entry);
@@ -574,7 +575,7 @@ function registerWindowLayoutIpc(): void {
       attach: (win) => {
         mainIpcHandler?.attachWindow(win);
         registerApplicationToolWindows(win, runtime);
-        labelPerformanceWindow(win, 'WeQ · 设置');
+        labelPerformanceWindow(win, 'WeQ - 设置');
       },
       load: (win) => loadApplicationRenderer(win, { 'bootstrap-settings': '1' }),
       quitting: () => isQuitting,
@@ -615,7 +616,9 @@ function registerWindowLayoutIpc(): void {
   accountIpc.on('window-maximize', (event) => {
     const win = BrowserWindow.fromWebContents(event.sender);
     if (!win) return;
-    if (win.isMaximized()) {
+    if (win.isFullScreen()) {
+      win.setFullScreen(false);
+    } else if (win.isMaximized()) {
       win.unmaximize();
     } else {
       win.maximize();
@@ -624,6 +627,17 @@ function registerWindowLayoutIpc(): void {
 
   accountIpc.on('window-close', (event) => {
     BrowserWindow.fromWebContents(event.sender)?.close();
+  });
+
+  const windowThemeColors = new WeakMap<BrowserWindow, string>();
+  accountIpc.on('window:set-theme-mode', (event, mode: unknown) => {
+    if (mode !== 'light' && mode !== 'dark') return;
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (!win || win.isDestroyed()) return;
+    const color = mode === 'dark' ? '#14161a' : '#f0f0f0';
+    if (windowThemeColors.get(win) === color) return;
+    windowThemeColors.set(win, color);
+    win.setBackgroundColor(color);
   });
 
   // Reply from the renderer's 关闭确认框 (only sent when behavior === 'ask').
@@ -913,7 +927,7 @@ function createWindow(
     show: false,
     title: entry.title ?? 'WeQ Desktop',
     autoHideMenuBar: true,
-    backgroundColor: '#f0f0f0',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#14161a' : '#f0f0f0',
     titleBarStyle: process.platform === 'linux' && controls === 'native' ? 'default' : 'hidden',
     ...floatingWindowTypeOption(),
     ...(icon ? { icon } : {}),
@@ -1129,10 +1143,22 @@ function registerApplicationToolWindows(win: BrowserWindow, runtime: AccountRunt
           },
         });
       if (composition) compositionWindows.set(owner, child);
-      const reportState = () => {
-        if (!win.isDestroyed() && !child.isDestroyed())
-          win.webContents.send('composition:state', { maximized: child.isMaximized() });
+      const reportToolState = () => {
+        if (win.isDestroyed() || child.isDestroyed()) return;
+        const maximized = child.isMaximized();
+        const fullscreen = child.isFullScreen();
+        win.webContents.send('tool-window:state', {
+          name: details.frameName,
+          maximized,
+          fullscreen,
+        });
+        if (composition) win.webContents.send('composition:state', { maximized, fullscreen });
       };
+      child.on('maximize', reportToolState);
+      child.on('unmaximize', reportToolState);
+      child.on('enter-full-screen', reportToolState);
+      child.on('leave-full-screen', reportToolState);
+      reportToolState();
       if (composition) {
         const nativeControls = details.options.frame !== false;
         child.webContents.on('dom-ready', () => {
@@ -1142,9 +1168,6 @@ function registerApplicationToolWindows(win: BrowserWindow, runtime: AccountRunt
             )
             .catch(() => undefined);
         });
-        child.on('maximize', reportState);
-        child.on('unmaximize', reportState);
-        reportState();
       }
       child.on('closed', () => {
         if (composition && compositionWindows.get(owner) === child)
@@ -1310,7 +1333,7 @@ async function startDesktop(): Promise<void> {
     try {
       const record = prepareInstanceAccount(defaultDataRoot, accountTarget);
       primaryWindow.instances.claim(accountTarget.uin);
-      primaryWindow.title = `WeQ · ${record.displayName || record.uin}`;
+      primaryWindow.title = `WeQ - ${record.displayName || record.uin}`;
     } catch (error) {
       dialog.showErrorBox('无法打开账号窗口', String(error));
       app.quit();
@@ -1451,6 +1474,7 @@ async function startDesktop(): Promise<void> {
       developmentUrl,
       remoteDirectory: join(defaultElectronDataRoot, 'remote-network'),
       remoteHelper,
+      resolveSystemProxy: (url) => session.defaultSession.resolveProxy(url),
     });
     void registerDesktopAccount(primaryWindow).catch((error: unknown) =>
       logger.warn('桌面账号服务初始化失败', { error: String(error) }),

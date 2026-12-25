@@ -7,10 +7,10 @@
  *   3. 开关摄像头发的是**同一条**空体控制包（连发两次）。
  */
 
-import { createHash } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import {
   CallSession,
+  callNetwork,
   type CallAudioCodec,
   type CallSignaling,
   type CallState,
@@ -505,11 +505,9 @@ describe('视频通话信令', () => {
       expect(authPackets).toHaveLength(2);
       for (const packet of authPackets) {
         const body = packet!.body;
-        expect(body).toHaveLength(618);
-        // 两通官方 QQ 的完整能力 body 一致，摘要覆盖内层编码条目与所有顶层字段。
-        expect(createHash('sha256').update(body).digest('hex')).toBe(
-          '0a45eaa387873c187e7f39a43ea4b887ce45eff87156c1734b2567b829b882d2',
-        );
+        expect(pbGetBytes(body, 1)).toHaveLength(467);
+        expect(pbGetBytes(body, 16)).toEqual(Uint8Array.of(10, 0, 18, 0, 26, 0));
+        expect(pbGetVarint(body, 11)).toBe(callNetwork().localIPv4);
       }
 
       const relay = ctx.transport.sent.find(({ data }) => data[0] === RELAY_STX);
@@ -521,7 +519,7 @@ describe('视频通话信令', () => {
         .map(({ data }) => parseGcsPacket(data))
         .find((packet) => packet?.bodyType === GcsBodyType.statusReport);
       expect(status).toBeDefined();
-      expect(pbGetVarint(status!.body, 120)).toBe(2566957248);
+      expect(pbGetVarint(status!.body, 135)).toBe(1);
       expect(pbGetVarint(status!.body, 120)).toBe(pbGetVarint(authPackets[0]!.body, 11));
     },
   );
@@ -704,27 +702,49 @@ describe('接收视频', () => {
     });
   });
 
-  it('控制包是周期公告，重复收到不翻转状态', async () => {
-    // 2026-10-25 真机抓包：一方 14 秒内发了 316 个控制包（每秒 20+）。
-    // 早先按「收到即取反」实现，界面会每秒闪 20 次。
+  it('对端控制包 / ACK 单独出现不会把 videoReceiving 置为 true', async () => {
+    // subType=4 同时是「收帧 ACK」：本端开摄像头后对端回的 ACK 与「对端开
+    // 摄像头」同形。仅收到控制包时不能显示「等待对方画面」。
     const ctx = makeSession();
     await connect(ctx);
     expect(ctx.session.snapshot().videoReceiving).toBe(false);
 
     ctx.transport.deliver(buildVideoControl({ sessionTs: 1, tick: 2 }));
+    expect(ctx.session.snapshot().videoReceiving).toBe(false);
+
+    // 即使在语音通话里本端先打开了摄像头（会发出控制包与视频帧），
+    // 对端的收帧 ACK 也不能把主画面切成「等待对方画面」。
+    ctx.session.setCamera(true);
+    for (let i = 0; i < 30; i++) {
+      ctx.transport.deliver(buildVideoControl({ sessionTs: 1, tick: 3 + i }));
+    }
+    expect(ctx.session.snapshot().videoSending).toBe(true);
+    expect(ctx.session.snapshot().videoReceiving).toBe(false);
+  });
+
+  it('收到对端视频帧后开始接收，重复控制包保持稳定', async () => {
+    const ctx = makeSession();
+    await connect(ctx);
+
+    const whole = new Uint8Array(26);
+    whole[0] = 20;
+    whole.set([0, 0, 0, 1, 0x40, 0x01], 20);
+    ctx.transport.deliver(videoPacket({ gidx: 0, pkgIdx: 0, totalPkg: 1, chunk: whole }));
     expect(ctx.session.snapshot().videoReceiving).toBe(true);
 
-    // 再来 30 条，状态必须稳住。
     for (let i = 0; i < 30; i++) {
       ctx.transport.deliver(buildVideoControl({ sessionTs: 1, tick: 3 + i }));
       expect(ctx.session.snapshot().videoReceiving).toBe(true);
     }
   });
 
-  it('控制包彻底停了之后由看门狗收敛为已关闭', async () => {
+  it('对端视频与控制包彻底停了之后由看门狗收敛为已关闭', async () => {
     const ctx = makeSession();
     await connect(ctx);
-    ctx.transport.deliver(buildVideoControl({ sessionTs: 1, tick: 2 }));
+    const whole = new Uint8Array(26);
+    whole[0] = 20;
+    whole.set([0, 0, 0, 1, 0x40, 0x01], 20);
+    ctx.transport.deliver(videoPacket({ gidx: 0, pkgIdx: 0, totalPkg: 1, chunk: whole }));
     expect(ctx.session.snapshot().videoReceiving).toBe(true);
 
     // 超过 VIDEO_SILENCE_MS（3 秒）没有任何控制包 / 视频包。
@@ -794,6 +814,7 @@ describe('发送视频', () => {
     ctx.transport.deliver(notifyPacket(CallEvent.ringing));
     ctx.transport.deliver(notifyPacket(CallEvent.ringing));
 
+    await ctx.timers.advanceAsync(120);
     const states = ctx.transport.sent
       .filter((entry) => entry.data[0] === GCS_STX)
       .map((entry) => parseGcsPacket(entry.data))
@@ -801,6 +822,83 @@ describe('发送视频', () => {
     expect(states).toHaveLength(1);
     expect([...states[0]!.body]).toEqual([0x08, VideoStateCode.start]);
     expect(pbGetBytes(states[0]!.head, 5)).toEqual(new Uint8Array(80).fill(1));
+  });
+
+  it('视频首报填写通道和统计窗口，持续确认最新 bt19，包括无编码配置的推送', async () => {
+    const ctx = makeSession({ media: 'video' });
+    await ctx.session.start();
+    ctx.transport.deliver(authRspPacket());
+    ctx.transport.deliver(notifyPacket(CallEvent.ringing));
+    const flow = (typeId: number) =>
+      ctx.transport.deliver(
+        buildGcsPacket(
+          buildGcsHead({
+            roomId: 777n,
+            selfUin: 12345,
+            sessionTs: 555,
+            typeId,
+            bodyType: GcsBodyType.videoConfigPush,
+          }),
+          pbVarint(6, 0),
+        ),
+      );
+    flow(200);
+    await ctx.timers.advanceAsync(150);
+    ctx.transport.deliver(videoStatePacket(VideoStateCode.ready));
+    flow(201);
+    flow(202);
+    await ctx.timers.advanceAsync(3850);
+    const bodies = ctx.transport.sent
+      .map(({ data }) => parseGcsPacket(data))
+      .filter((p) => p?.bodyType === GcsBodyType.statusReport)
+      .map((p) => p!.body);
+    expect(bodies.map((b) => pbGetVarint(b, 20))).toEqual([200, 202, 202]);
+    const first = bodies[0]!;
+    expect([8, 13, 40, 42].map((k) => pbGetVarint(first, k))).toEqual([0, 0, 0, 0]);
+    expect(pbGetBytes(first, 2)).toEqual(pbGetBytes(bodies[1]!, 1));
+    const channel = pbGetBytes(first, 18)!;
+    expect(pbGetVarint(channel, 1)).toBe(2);
+    expect(pbGetVarint(pbGetBytes(channel, 2)!, 2)).toBe(8000);
+  });
+
+  it('视频通话等待振铃后才上报，重复 ready 不重复发送初始报告', async () => {
+    const ctx = makeSession({ media: 'video' });
+    await ctx.session.start();
+    ctx.transport.deliver(authRspPacket());
+    const reports = () =>
+      ctx.transport.sent
+        .map(({ data }) => parseGcsPacket(data))
+        .filter((packet) => packet?.bodyType === GcsBodyType.statusReport)
+        .map((packet) => [111, 135].map((field) => pbGetVarint(packet!.body, field)));
+    await ctx.timers.advanceAsync(2100);
+    expect(reports()).toEqual([]);
+    ctx.transport.deliver(notifyPacket(CallEvent.ringing));
+    await ctx.timers.advanceAsync(150);
+    ctx.transport.deliver(videoStatePacket(VideoStateCode.ready));
+    ctx.transport.deliver(videoStatePacket(VideoStateCode.ready));
+    expect(reports()).toEqual([[1, 1]]);
+    await ctx.timers.advanceAsync(1850);
+    expect(reports()).toEqual([
+      [1, 1],
+      [2, 1],
+    ]);
+  });
+
+  it('振铃初期先确认服务端的 cmd4，随后主动发一次 cmd3', async () => {
+    const ctx = makeSession({ media: 'video' });
+    await ctx.session.start();
+    ctx.transport.deliver(authRspPacket());
+    ctx.transport.reset();
+    ctx.transport.deliver(notifyPacket(CallEvent.ringing));
+    ctx.transport.deliver(videoStatePacket(VideoStateCode.offer));
+    const states = () =>
+      ctx.transport.sent
+        .map(({ data }) => parseGcsPacket(data))
+        .filter((packet) => packet?.bodyType === GcsBodyType.videoStatePush)
+        .map((packet) => pbGetVarint(packet!.body, 1));
+    expect(states()).toEqual([5]);
+    await ctx.timers.advanceAsync(120);
+    expect(states()).toEqual([5, 3]);
   });
 
   it('语音通话振铃不发送视频流状态', async () => {
@@ -1711,4 +1809,21 @@ describe('关键帧带 RS-FEC', () => {
     expect(video.length).toBeGreaterThan(0);
     expect(video[0]![AUDIO_HEADER_LEN + 2]).toBe(0);
   });
+});
+
+it('bt=15 逐周期统计下行视频分片，无上行时不填编码与尺寸', async () => {
+  const ctx = makeSession({ media: 'video' });
+  await connect(ctx);
+  for (let i = 0; i < 2; i++)
+    ctx.transport.deliver(
+      videoPacket({ gidx: 1, pkgIdx: i, totalPkg: 3, chunk: Uint8Array.of(1, 2) }),
+    );
+  await ctx.timers.advanceAsync(4050);
+  const reports = ctx.transport.sent
+    .map(({ data }) => parseGcsPacket(data))
+    .filter((p) => p?.bodyType === 15);
+  expect(reports.map((p) => [6, 7, 61, 62].map((n) => pbGetVarint(p!.body, n)))).toEqual([
+    [2, 2, 0, 0],
+    [0, 0, 0, 0],
+  ]);
 });

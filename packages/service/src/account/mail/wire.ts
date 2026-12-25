@@ -12,6 +12,8 @@ export const MAIL_PAGE_SIZE = 30;
 export const MAIL_PART_SIZE = 5 * 1024 * 1024;
 export const DEFAULT_MAIL_POLL_INTERVAL_MINUTES = 1;
 export const MAX_MAIL_POLL_INTERVAL_MINUTES = 60;
+export type MailImageDisplayMode = 'manual' | 'inline' | 'all';
+export const DEFAULT_MAIL_IMAGE_DISPLAY_MODE: MailImageDisplayMode = 'inline';
 
 export function mailPollIntervalMinutes(value: unknown): number {
   return typeof value === 'number' &&
@@ -20,6 +22,12 @@ export function mailPollIntervalMinutes(value: unknown): number {
     value <= MAX_MAIL_POLL_INTERVAL_MINUTES
     ? value
     : DEFAULT_MAIL_POLL_INTERVAL_MINUTES;
+}
+
+export function normalizeMailImageDisplayMode(value: unknown): MailImageDisplayMode {
+  return value === 'manual' || value === 'inline' || value === 'all'
+    ? value
+    : DEFAULT_MAIL_IMAGE_DISPLAY_MODE;
 }
 
 export function isMailThreadId(id: string): boolean {

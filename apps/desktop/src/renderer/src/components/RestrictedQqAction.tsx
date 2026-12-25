@@ -63,13 +63,14 @@ export function RestrictedQqAction({
   const signedInToCopy = currentAccountPid != null && data?.runningPids.includes(currentAccountPid);
   const signedInToOriginal =
     currentAccountPid != null && data?.sourceRunningPids.includes(currentAccountPid);
+  const switchableSourcePids =
+    data?.switchableSourcePids ??
+    (data?.sourceRunningPids.length === 1 ? data.sourceRunningPids : []);
+  const canSwitchOriginal =
+    currentAccountPid != null && switchableSourcePids.includes(currentAccountPid);
   const needsLogin = needsQq && !signedInToCopy;
   const canSwitch =
-    allowSwitch &&
-    (needsLogin || Boolean(onRetryCredentials)) &&
-    !running &&
-    signedInToOriginal &&
-    data?.sourceRunningPids.length === 1;
+    allowSwitch && (needsLogin || Boolean(onRetryCredentials)) && !running && canSwitchOriginal;
   const opensQq = canSwitch || needsLogin;
   const copyWorking = Boolean(pending || (data && data.phase !== 'idle'));
   const working = copyWorking || (!opensQq && busy);

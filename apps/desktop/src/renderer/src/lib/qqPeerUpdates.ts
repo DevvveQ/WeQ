@@ -5,6 +5,7 @@ export type QQPeerUpdate = {
   binding: QQWriteBinding;
   target:
     | { kind: 'profile'; uid: string; confirmedRemark?: string }
+    | { kind: 'group'; groupCode: string; field?: 'name' | 'remark'; value?: string }
     | { kind: 'member'; groupCode: string; uid: string };
 };
 const listeners = new Set<(update: QQPeerUpdate) => Promise<void>>();
@@ -17,6 +18,32 @@ export function replaceLoadedMembers<T extends { uid: string }>(
   return loaded.map((member) => byUid.get(member.uid) ?? member);
 }
 
+/** 群名/群备注读回确认后，立即同步群资料缓存并触发后台校准。 */
+export function syncGroupQueryCaches(
+  cache: QueryClient,
+  binding: QQWriteBinding | null,
+  groupCode: string,
+  patch: { groupName?: string; remark?: string },
+): void {
+  if (binding) {
+    cache.setQueryData<Record<string, unknown> | null | undefined>(
+      ['group-profile', binding, groupCode],
+      (previous) => (previous ? { ...previous, ...patch } : previous),
+    );
+    if (patch.groupName !== undefined) {
+      cache.setQueryData<Record<string, unknown> | null | undefined>(
+        ['group-profile-name', binding, groupCode],
+        (previous) => (previous ? { ...previous, name: patch.groupName } : previous),
+      );
+    }
+  }
+  void cache.invalidateQueries({
+    queryKey: ['contact-cloud-name', binding, 'group', groupCode],
+  });
+  void cache.invalidateQueries({ queryKey: ['group-profile'] });
+  void cache.invalidateQueries({ queryKey: ['group-profile-name'] });
+}
+
 /** 备注读回确认后，立即把新值同步到已挂载的名片/资料查询缓存并触发后台校准。 */
 export function syncRemarkQueryCaches(
   cache: QueryClient,
@@ -25,17 +52,7 @@ export function syncRemarkQueryCaches(
   remark: string,
 ): void {
   if (target.kind === 'group') {
-    if (binding) {
-      cache.setQueryData<Record<string, unknown> | null | undefined>(
-        ['group-profile', binding, target.groupCode],
-        (previous) => (previous ? { ...previous, remark } : previous),
-      );
-    }
-    void cache.invalidateQueries({
-      queryKey: ['contact-cloud-name', binding, 'group', target.groupCode],
-    });
-    void cache.invalidateQueries({ queryKey: ['group-profile'] });
-    void cache.invalidateQueries({ queryKey: ['group-profile-name'] });
+    syncGroupQueryCaches(cache, binding, target.groupCode, { remark });
     return;
   }
 

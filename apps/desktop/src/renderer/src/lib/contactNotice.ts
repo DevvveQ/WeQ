@@ -20,7 +20,7 @@ export function friendNoticeSourceText(
 ): string {
   const source = notice.source?.trim() ?? '';
   const groupName = notice.sourceGroup?.id ? notice.sourceGroup.name || notice.sourceGroup.id : '';
-  return [source, groupName].filter(Boolean).join(' · ');
+  return source && groupName ? `${source}（${groupName}）` : source || groupName;
 }
 
 export function friendNoticeCopy(notice: ContactRequest) {
@@ -69,7 +69,7 @@ export function groupNoticeCopy(notice: GroupJoinRequest) {
       notificationInlineText(notice.message || notice.systemRemark || '', 100),
     ]
       .filter(Boolean)
-      .join(' · '),
+      .join('，'),
   };
 }
 

@@ -19,6 +19,7 @@ import {
   X,
   ExternalLink,
   Loader2,
+  Minimize2,
   Minus,
   Square,
   Copy as RestoreWindow,
@@ -32,6 +33,7 @@ import { useAppLock } from '../../state/lock';
 import { copyTextToClipboard } from '../../im-template/template/clipboard';
 import type { Message } from '../../im-template/template/types';
 import { MergeForwardComposer } from './MergeForwardComposer';
+import type { ArkSegEditorContext } from '../ark/ArkSegEditor';
 import { runMergeForwardTask, type SendMergeForward } from './mergeForwardTask';
 import { MergeForwardTargets } from './MergeForwardTargets';
 import { SequentialForwardDialog } from '../SequentialForwardDialog';
@@ -105,6 +107,7 @@ function CompositionWorkspaceBody({
   self,
   targets,
   sendAvailable,
+  arkContext,
   incoming,
   onRequestsHandled,
   onForward,
@@ -119,6 +122,7 @@ function CompositionWorkspaceBody({
   self: MfPerson;
   targets: MfTarget[];
   sendAvailable: boolean;
+  arkContext?: ArkSegEditorContext;
   incoming?: readonly CompositionRequest[];
   onRequestsHandled?: (ids: string[]) => void;
   onForward: SendMergeForward;
@@ -190,16 +194,15 @@ function CompositionWorkspaceBody({
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
   const [maximized, setMaximized] = useState(false);
+  const [fullscreen, setFullscreen] = useState(false);
   useEffect(() => {
     if (!IS_ELECTRON || !window.electron) return;
     return window.electron.ipcRenderer.on('composition:state', (_event, value: unknown) => {
-      if (
-        value &&
-        typeof value === 'object' &&
-        'maximized' in value &&
-        typeof value.maximized === 'boolean'
-      )
+      if (!value || typeof value !== 'object') return;
+      if ('maximized' in value && typeof value.maximized === 'boolean')
         setMaximized(value.maximized);
+      if ('fullscreen' in value && typeof value.fullscreen === 'boolean')
+        setFullscreen(value.fullscreen);
     });
   }, []);
   const [dirty, setDirty] = useState(false);
@@ -590,13 +593,19 @@ function CompositionWorkspaceBody({
               <CompositionButton
                 className="weq-composition-window-control"
                 type="button"
-                title={maximized ? '还原合成窗口' : '最大化合成窗口'}
-                aria-label={maximized ? '还原合成窗口' : '最大化合成窗口'}
+                title={fullscreen ? '退出全屏' : maximized ? '还原合成窗口' : '最大化合成窗口'}
+                aria-label={fullscreen ? '退出全屏' : maximized ? '还原合成窗口' : '最大化合成窗口'}
                 onClick={() =>
                   window.electron?.ipcRenderer.send('composition:control', 'toggle-maximize')
                 }
               >
-                {maximized ? <RestoreWindow size={15} /> : <Square size={15} />}
+                {fullscreen ? (
+                  <Minimize2 size={15} />
+                ) : maximized ? (
+                  <RestoreWindow size={15} />
+                ) : (
+                  <Square size={15} />
+                )}
               </CompositionButton>
             </>
           ) : null}
@@ -742,7 +751,7 @@ function CompositionWorkspaceBody({
                                 {entry.nodes.length}
                               </span>
                             }{' '}
-                            条 ·{' '}
+                            条，
                             {
                               <span className="weq-number weq-number-inherit">
                                 {eventTimeFormatter.format(new Date(entry.updatedAt * 1000))}
@@ -988,13 +997,15 @@ function CompositionWorkspaceBody({
                   onProgress={onProgress}
                   self={self}
                   senderMode="global"
+                  arkContext={arkContext}
                   dropAt={dropAt}
                 />
               </div>
               <footer className="weq-composition-actions">
                 <span>
-                  {<span className="weq-number weq-number-inherit">{working.nodes.length}</span>} 条
-                  · {dirty ? '未保存' : persisted ? '已保存' : '新记录'}
+                  {<span className="weq-number weq-number-inherit">{working.nodes.length}</span>}{' '}
+                  条，
+                  {dirty ? '未保存' : persisted ? '已保存' : '新记录'}
                 </span>
                 <CompositionButton
                   type="button"

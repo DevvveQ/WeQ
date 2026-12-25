@@ -61,7 +61,7 @@ const labels = {
   running: '运行中',
   pausing: '暂停收尾中',
   paused: '已暂停',
-  partial: '已完成 · 仍有缺口',
+  partial: '已完成，仍有缺口',
   completed: '候选缺口已覆盖',
   cancelled: '已取消',
   failed: '遇到错误',
@@ -348,7 +348,7 @@ export function RoamingBackfillPanel({
               : state.data
                 ? state.data.online
                   ? 'QQ 在线'
-                  : '离线 · 仅本地缓存'
+                  : '离线（仅本地缓存）'
                 : '读取状态中'}
           </span>
           {surface === 'tasks' && jobs.length ? (
@@ -508,10 +508,10 @@ export function RoamingBackfillPanel({
                             <span className="weq-roaming-target-text">
                               <strong title={target.name}>{target.name}</strong>
                               <small>
-                                {target.kind === 'group' ? '群聊' : '私聊'} ·{' '}
+                                {target.kind === 'group' ? '群聊' : '私聊'}{' '}
                                 <span data-privacy-sensitive>{target.conv}</span>
                                 {info?.messageCount ? (
-                                  <NumericText>{` · ${format(info.messageCount)} 条`}</NumericText>
+                                  <NumericText>{`（${format(info.messageCount)} 条）`}</NumericText>
                                 ) : (
                                   ''
                                 )}
@@ -539,7 +539,7 @@ export function RoamingBackfillPanel({
                 </span>
                 <span className="weq-roaming-card-text">
                   <strong>拉取范围</strong>
-                  <small>北京时间 · 留空表示不限</small>
+                  <small>北京时间，留空表示不限</small>
                 </span>
                 {fixed ? (
                   <button
@@ -571,7 +571,7 @@ export function RoamingBackfillPanel({
                       <strong>{singleTarget.name}</strong>
                       <small>
                         {singleTarget.kind === 'group' ? <Users size={12} /> : <Radio size={12} />}
-                        {singleTarget.kind === 'group' ? '群聊' : '私聊'} · {singleTarget.conv}
+                        {singleTarget.kind === 'group' ? '群聊' : '私聊'} {singleTarget.conv}
                       </small>
                     </span>
                   </div>
@@ -599,7 +599,7 @@ export function RoamingBackfillPanel({
                           <span>
                             <strong>{target.name}</strong>
                             <small>
-                              {target.kind === 'group' ? '群聊' : '私聊'} · {target.conv}
+                              {target.kind === 'group' ? '群聊' : '私聊'} {target.conv}
                             </small>
                           </span>
                         </div>
@@ -724,7 +724,7 @@ export function RoamingBackfillPanel({
                   <strong>补全任务</strong>
                   <small>
                     {jobs.length ? (
-                      <NumericText>{`${jobs.length} 个任务 · 最新在前`}</NumericText>
+                      <NumericText>{`${jobs.length} 个任务，最新在前`}</NumericText>
                     ) : (
                       '尚无批量补全任务'
                     )}
@@ -907,7 +907,7 @@ export function RoamingBackfillPanel({
                             ? 'SDK 通道已移除（历史任务）'
                             : job.options.transport === 'sso500'
                               ? '聚合通道已移除（历史任务）'
-                              : `SSO · ${job.options.intervalMs} ms`}
+                              : `SSO（${job.options.intervalMs} ms）`}
                         </NumericText>
                       </span>
                       <span className="weq-roaming-chip is-quiet">
@@ -941,8 +941,8 @@ export function RoamingBackfillPanel({
                           {targetNames.get(job.inFlight.target) ??
                             job.targets.find((target) => targetKey(target) === job.inFlight?.target)
                               ?.name ??
-                            job.inFlight.target}{' '}
-                          · seq{' '}
+                            job.inFlight.target}
+                          ，seq{' '}
                           <span className="weq-number weq-number-inherit">
                             {job.inFlight.start}–{job.inFlight.end}
                           </span>{' '}
@@ -1003,11 +1003,11 @@ export function RoamingBackfillPanel({
                                   error: '失败，缺口保留',
                                 }[attempt.outcome]
                               }
-                              {' · '}
+                              （
                               <span className="weq-number weq-number-inherit">
                                 {attempt.observed}
                               </span>{' '}
-                              条
+                              条）
                             </span>
                             {attempt.detail ? <small>{attempt.detail}</small> : null}
                           </div>

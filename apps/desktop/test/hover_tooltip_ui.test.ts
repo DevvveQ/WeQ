@@ -40,7 +40,7 @@ it.each(['pointer', 'escape'])(
             : new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' }),
         );
         avatar.focus();
-        vi.advanceTimersByTime(300);
+        vi.advanceTimersByTime(500);
       });
       expect(document.activeElement).toBe(avatar);
       expect(document.querySelector('[role="tooltip"]')).toBeNull();
@@ -49,7 +49,7 @@ it.each(['pointer', 'escape'])(
 
       await act(async () => {
         avatar.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
-        vi.advanceTimersByTime(300);
+        vi.advanceTimersByTime(500);
       });
       expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('查看资料');
 
@@ -58,7 +58,7 @@ it.each(['pointer', 'escape'])(
         close.focus();
         close.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Tab' }));
         avatar.focus();
-        vi.advanceTimersByTime(300);
+        vi.advanceTimersByTime(500);
       });
       expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('查看资料');
     } finally {
@@ -84,7 +84,7 @@ it('临时截图覆盖也隐藏已打开的敏感悬浮提示，释放后按永�
     act(() => root.render(createElement(HoverTooltip)));
     await act(async () => {
       button.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
-      vi.advanceTimersByTime(300);
+      vi.advanceTimersByTime(500);
     });
     expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('合成敏感资料');
     act(() => {
@@ -122,7 +122,7 @@ it.each(['Shift', 'Control', 'Alt', 'Meta', 'AltGraph'])(
       act(() => root.render(createElement(HoverTooltip)));
       act(() => button.dispatchEvent(new PointerEvent('pointerover', { bubbles: true })));
       press(key);
-      await act(async () => vi.advanceTimersByTime(300));
+      await act(async () => vi.advanceTimersByTime(500));
       const tooltip = document.querySelector('[role="tooltip"]');
       expect(tooltip?.textContent).toBe('保存备注');
       press(key);
@@ -158,7 +158,7 @@ it('新增及动态更新的按钮始终只用应用提示，移除标题后不�
     expect(button.getAttribute('aria-label')).toBe('保存文件');
     await act(async () => {
       button.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
-      vi.advanceTimersByTime(300);
+      vi.advanceTimersByTime(500);
     });
     expect(bubble()?.textContent).toBe('保存文件');
     await act(async () => {
@@ -201,7 +201,7 @@ it('受限 QQ 控件显示操作限制，不改写可用操作与其它禁用控
         button.dispatchEvent(
           new PointerEvent('pointerover', { bubbles: true, clientX: 20, clientY: 30 }),
         );
-        vi.advanceTimersByTime(300);
+        vi.advanceTimersByTime(500);
       });
       expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(expected);
       act(() => button.dispatchEvent(new PointerEvent('pointerout', { bubbles: true })));
@@ -243,7 +243,7 @@ it('独立合成文档中禁用按钮显示具体原因，提示不落在主窗�
           clientY: 30,
         }) as unknown as Event,
       );
-      vi.advanceTimersByTime(300);
+      vi.advanceTimersByTime(500);
     });
     expect(owner.querySelector('[role="tooltip"]')?.textContent).toBe('合并转发：QQ 未在线');
     expect(document.querySelector('[role="tooltip"]')).toBeNull();
@@ -325,7 +325,7 @@ it('靠近右下角时按完整提示尺寸向左、向上避让', async () => {
           clientY: window.innerHeight - 20,
         }),
       );
-      vi.advanceTimersByTime(300);
+      vi.advanceTimersByTime(500);
     });
     const bubble = document.querySelector<HTMLElement>('[role="tooltip"]')!;
     expect(bubble.textContent).toBe(button.getAttribute('aria-label'));

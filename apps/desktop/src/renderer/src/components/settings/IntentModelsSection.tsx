@@ -54,13 +54,13 @@ export function IntentModelsSection() {
           >
             {!engine.data?.models.some((model) => model.id === selected) ? (
               <option value={selected}>
-                {selected === 'auto' ? '自动选择' : selected} · 当前不可用
+                {selected === 'auto' ? '自动选择' : selected}（当前不可用）
               </option>
             ) : null}
             {(engine.data?.models ?? []).map((model) => (
               <option key={model.id} value={model.id}>
                 {model.name}
-                {model.downloaded ? ' · 已下载' : ''}
+                {model.downloaded ? '（已下载）' : ''}
               </option>
             ))}
           </FormSelect>

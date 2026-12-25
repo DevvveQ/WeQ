@@ -1,6 +1,9 @@
 import { getHost, isCompleteSessionMaterial, type AntiRecallStatus } from '@weq/service';
 import { qqCapabilityAllowsOnline } from '@weq/service/qq-capability-mode';
-import { normalizeSharedIntentPreferences } from '@weq/service/shared-preferences';
+import {
+  normalizeSharedGroupEventsPreferences,
+  normalizeSharedIntentPreferences,
+} from '@weq/service/shared-preferences';
 import { botRuntime } from '../../bot_runtime';
 import {
   getActiveIntentSenseLocalEngine,
@@ -90,6 +93,9 @@ function aiStatus(boot: Bootstrap) {
     boot.userConfig.getSharedPreference('intent'),
     boot.userConfig.getLocalModelId('intent'),
   );
+  const groupEvents = normalizeSharedGroupEventsPreferences(
+    boot.userConfig.getSharedPreference('groupEvents'),
+  );
   const hasEndpoint = (ref: typeof config.providerRef): boolean => {
     if (!ref) return false;
     try {
@@ -99,7 +105,12 @@ function aiStatus(boot: Bootstrap) {
     }
   };
   const engine = getActiveIntentSenseLocalEngine();
-  let missing: 'reply-suggestions' | 'intent-sense' | 'interaction-profile' | null = null;
+  let missing:
+    | 'reply-suggestions'
+    | 'intent-sense'
+    | 'group-events'
+    | 'interaction-profile'
+    | null = null;
   let missingSettingId: string | null = null;
   if (config.suggestionsEnabled && !hasEndpoint(config.suggestionProviderRef)) {
     missing = 'reply-suggestions';
@@ -110,6 +121,9 @@ function aiStatus(boot: Bootstrap) {
   ) {
     missing = 'intent-sense';
     missingSettingId = config.engine === 'api' ? 'intent-api-model' : 'intent-model-resources';
+  } else if (groupEvents.enabled && !hasEndpoint(groupEvents.textProviderRef)) {
+    missing = 'group-events';
+    missingSettingId = 'group-events-text-model';
   } else if (
     config.profileEnabled &&
     config.profileEngine !== 'heuristic' &&
@@ -126,6 +140,7 @@ function aiStatus(boot: Bootstrap) {
     enabled: {
       replySuggestions: config.suggestionsEnabled,
       intentSense: config.enabled,
+      groupEvents: groupEvents.enabled,
       interactionProfile: config.profileEnabled,
     },
     missing,

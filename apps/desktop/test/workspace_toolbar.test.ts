@@ -555,9 +555,7 @@ describe('工作菜单与内容工具范围', () => {
       ];
       expect(buttons.map((button) => button.getAttribute('aria-label'))).toEqual([
         '分析',
-        '分析报告',
         '导出',
-        '导出查看器',
         '合成聊天记录',
       ]);
       openTool('分析');
@@ -565,8 +563,11 @@ describe('工作菜单与内容工具范围', () => {
       expect(document.querySelector('#weq-tools-title')?.textContent).toBe('分析');
       expect(document.querySelector('[aria-label="报告类型"]')).not.toBeNull();
       expect(activeMenu()).toBeUndefined();
-      act(() => document.querySelector<HTMLButtonElement>('[aria-label="关闭工具"]')!.click());
-      openTool('分析报告');
+      const reportsTab = [
+        ...document.querySelectorAll<HTMLButtonElement>('[aria-label="分析视图"] button'),
+      ].find((btn) => btn.textContent === '已保存报告');
+      expect(reportsTab).toBeDefined();
+      act(() => reportsTab!.click());
       expect(document.querySelector('[aria-label="搜索分析报告"]')).not.toBeNull();
       expect(document.querySelector('[aria-label="报告类型"]')).toBeNull();
       act(() => document.querySelector<HTMLButtonElement>('[aria-label="关闭工具"]')!.click());

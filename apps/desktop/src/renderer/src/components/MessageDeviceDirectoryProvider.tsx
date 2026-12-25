@@ -26,13 +26,25 @@ export function MessageDeviceDirectoryProvider({
   const deviceMode = useContext(ShowMessageDeviceContext);
   const [requested, setRequested] = useState(false);
   const ensureLoaded = useCallback(() => setRequested(true), []);
+  const accountConfig = trpc.account.getAccountConfig.useQuery(undefined, {
+    enabled: accountOpen,
+    staleTime: 60_000,
+    refetchOnWindowFocus: false,
+    retry: false,
+  });
+  const allowLocalSendType = !(accountConfig.data?.static || accountConfig.data?.mobile);
   const query = useDeviceBuildDirectoryQuery(accountOpen && (deviceMode !== 'off' || requested));
   const value = useMemo(
     () =>
       query.data
-        ? { catalog: query.data.catalog, overrides: query.data.overrides, ensureLoaded }
-        : { ...defaultMessageDeviceDirectory, ensureLoaded },
-    [query.data, ensureLoaded],
+        ? {
+            catalog: query.data.catalog,
+            overrides: query.data.overrides,
+            allowLocalSendType,
+            ensureLoaded,
+          }
+        : { ...defaultMessageDeviceDirectory, allowLocalSendType, ensureLoaded },
+    [query.data, allowLocalSendType, ensureLoaded],
   );
   return (
     <MessageDeviceDirectoryContext.Provider value={value}>

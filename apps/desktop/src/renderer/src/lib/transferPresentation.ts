@@ -65,6 +65,6 @@ export function exportTransferReadout(progress: TransferProgress) {
   return {
     label: transferLabel(progress),
     percent,
-    detail: [itemDetail, byteDetail].filter(Boolean).join(' · '),
+    detail: [itemDetail, byteDetail].filter(Boolean).join('，'),
   };
 }

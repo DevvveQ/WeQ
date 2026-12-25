@@ -17,6 +17,12 @@ import {
   type SignatureTarget,
   type TrpcNative,
   type OidbNative,
+  type YundongActivityPage,
+  type YundongActivityParams,
+  type YundongComposeIndex,
+  type YundongComposeIndexParams,
+  type YundongDayStepRecord,
+  type YundongStepRecordParams,
 } from '@weqbot/protocol';
 import { createHash } from 'node:crypto';
 import type { ContactMetricsService } from './contact_metrics';
@@ -29,6 +35,12 @@ const readers = {
   getAnonymousQuestions,
   getEducationHistory,
 };
+
+export interface YundongWebQueries {
+  getYundongActivityPage: (params: YundongActivityParams) => Promise<YundongActivityPage>;
+  getYundongComposeIndex: (params: YundongComposeIndexParams) => Promise<YundongComposeIndex>;
+  getYundongStepRecord: (params: YundongStepRecordParams) => Promise<YundongDayStepRecord[]>;
+}
 
 /** 资料扩展独立按页读取，不修改 QQ 原库或把列表塞进指标快照。 */
 export class ProfileExtrasService {
@@ -49,6 +61,7 @@ export class ProfileExtrasService {
       getAnonymousQuestionDetail?: typeof getAnonymousQuestionDetail;
       getAnonymousComments?: typeof getAnonymousComments;
     } = readers,
+    private readonly yundong?: YundongWebQueries,
   ) {}
 
   private reportingSteps = false;
@@ -56,6 +69,37 @@ export class ProfileExtrasService {
     return this.query(`sports:${uin}`, async (pid) => ({
       ...(await (this.read.getUserStep ?? GetUserStep.invoke)(this.nt, pid, { uin })),
       targetUin: uin,
+    }));
+  }
+  private requireYundong(): YundongWebQueries {
+    if (!this.yundong) throw new Error('QQ 运动查询不可用');
+    return this.yundong;
+  }
+  yundongActivity(uin: string, date?: string) {
+    return this.query(`yundong-activity:${uin}:${date ?? ''}`, async () => ({
+      ...(await this.requireYundong().getYundongActivityPage({
+        targetUin: uin,
+        ...(date ? { date } : {}),
+      })),
+      targetUin: uin,
+    }));
+  }
+  yundongRecords(uin: string, beginDate: string, endDate: string) {
+    return this.query(`yundong-records:${uin}:${beginDate}:${endDate}`, async () => ({
+      targetUin: uin,
+      records: await this.requireYundong().getYundongStepRecord({
+        targetUin: uin,
+        beginDate,
+        endDate,
+      }),
+    }));
+  }
+  yundongIndex(params: YundongComposeIndexParams = {}) {
+    const key =
+      params.date ?? (params.timestamp !== undefined ? String(params.timestamp) : 'today');
+    return this.query(`yundong-index:${key}`, async () => ({
+      ...(await this.requireYundong().getYundongComposeIndex(params)),
+      targetUin: this.selfUin,
     }));
   }
   async reportSteps(steps: number) {

@@ -172,9 +172,9 @@ export function BlobHexModal({
       >
         <header className="weq-blob-head" data-window-drag-handle>
           <div className="weq-blob-title">
-            <h3>二进制数据{columnName ? ` · ${columnName}` : ''}</h3>
+            <h3>二进制数据{columnName ? `（${columnName}）` : ''}</h3>
             <code>
-              {data.length} 字节{canEdit ? '' : ' · 只读'}
+              {data.length} 字节{canEdit ? '' : '（只读）'}
             </code>
           </div>
           <div className="weq-blob-tabs">

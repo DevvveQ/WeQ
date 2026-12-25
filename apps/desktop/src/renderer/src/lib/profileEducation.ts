@@ -22,7 +22,7 @@ export function educationYears(record: ProfileEducationRecord): string | null {
       record.graduationYear ? `${record.graduationYear} 年毕业` : '',
     ]
       .filter(Boolean)
-      .join(' · ') || null
+      .join('，') || null
   );
 }
 export function educationRows(records: ProfileEducationRecord[], self: boolean) {

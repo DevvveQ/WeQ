@@ -80,7 +80,7 @@ describe('message_selection', () => {
         currentUser,
       );
       expect(text).toContain(
-        `${demo.user.displayName} (${demo.user.identityValue}) · 2026-10-17 01:02:03\n第一行\n第二行`,
+        `${demo.user.displayName} (${demo.user.identityValue})  2026-10-17 01:02:03\n第一行\n第二行`,
       );
       expect(text.endsWith('另一条')).toBe(true);
       expect(text).not.toContain('"createdAt"');
@@ -93,7 +93,7 @@ describe('message_selection', () => {
         qqElements: [{ type: 'pic', data: {} }],
       };
       expect(selectedMessagesText([media], conversation, currentUser)).toContain(
-        ' · 时间未知\n[图片]',
+        '  时间未知\n[图片]',
       );
     });
     it('频道数字身份不冒充 QQ 号', () => {
@@ -103,7 +103,7 @@ describe('message_selection', () => {
           conversation,
           currentUser,
         ),
-      ).toContain(`${currentUser.displayName} · 2026-10-17 01:02:03`);
+      ).toContain(`${currentUser.displayName}  2026-10-17 01:02:03`);
     });
     it('未入库消息可打开只读菜单，协议动作区分发送中、失败与成功', () => {
       expect(isLocalOutgoingMessage({ ...message, id: 'optimistic-1' })).toBe(true);

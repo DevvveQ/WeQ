@@ -84,6 +84,7 @@ export function useQQWriteSession(scope: string, passive = false) {
       refreshCaches?: boolean;
       backgroundRefresh?: boolean;
       groupCode?: string;
+      confirmedGroup?: { field: 'name' | 'remark'; value: string };
       profileUid?: string;
       confirmedRemark?: string;
       memberUid?: string;
@@ -205,6 +206,16 @@ export function useQQWriteSession(scope: string, passive = false) {
             await publishQQPeerUpdate({
               binding,
               target: { kind: 'member', groupCode, uid: memberUid },
+            });
+          else if (groupCode && options?.confirmedGroup)
+            await publishQQPeerUpdate({
+              binding,
+              target: {
+                kind: 'group',
+                groupCode,
+                field: options.confirmedGroup.field,
+                value: options.confirmedGroup.value,
+              },
             });
           await Promise.all([
             options?.readback ? refresh?.() : undefined,

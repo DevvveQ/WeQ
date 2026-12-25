@@ -179,6 +179,11 @@
 
 .weq-channel-button {
   flex: none;
+  box-sizing: border-box;
+  height: 34px;
+  min-height: 34px;
+  padding: 0 10px;
+  line-height: 1;
   border-color: var(--weq-border-strong);
   white-space: nowrap;
 }
@@ -187,8 +192,8 @@
   display: inline-grid;
   flex: none;
   place-items: center;
-  width: 30px;
-  height: 30px;
+  width: 34px;
+  height: 34px;
   padding: 0;
   border-color: var(--weq-border-subtle);
   color: var(--weq-fg-secondary);
@@ -261,7 +266,6 @@
   margin: 1px 0 4px 13px;
   padding-left: 7px;
   border-left: 1px solid var(--weq-border-subtle);
-  animation: weq-channel-reveal var(--weq-motion-enter) var(--weq-motion-ease) both;
 }
 
 .weq-channel-subchannel-group {
@@ -312,6 +316,8 @@
 /* ---- 顶部全局搜索 ---- */
 .weq-channel-search {
   display: flex;
+  box-sizing: border-box;
+  height: 34px;
   flex: 0 1 320px;
   align-items: center;
   gap: 6px;
@@ -332,9 +338,9 @@
 .weq-channel-search input {
   flex: 1;
   min-width: 0;
-  height: 34px;
+  height: 100%;
   border: 0;
-  padding: 6px 0;
+  padding: 0;
   background: transparent;
   color: var(--weq-fg-primary);
   font: inherit;
@@ -378,7 +384,6 @@
   border-radius: 10px;
   background: var(--weq-bg-surface);
   overflow-wrap: anywhere;
-  animation: weq-channel-reveal var(--weq-motion-enter) var(--weq-motion-ease) both;
 }
 
 .weq-channel-search-hit > img {
@@ -439,7 +444,7 @@
   justify-content: center;
   gap: 8px;
   margin-block: 14px 6px;
-  color: var(--weq-fg-secondary);
+  color: var(--weq-fg-time);
   overflow-anchor: none;
 }
 
@@ -495,8 +500,11 @@
 
 .weq-channel-tabs {
   display: flex;
+  box-sizing: border-box;
+  height: 34px;
+  align-items: stretch;
   gap: 2px;
-  padding: 3px;
+  padding: 2px;
   border: 1px solid var(--weq-border-subtle);
   border-radius: 8px;
   background: var(--weq-bg-surface);
@@ -504,8 +512,10 @@
 
 .weq-channel-tabs button {
   min-width: 0;
+  height: 100%;
   justify-content: center;
-  padding: 5px 11px;
+  padding: 0 11px;
+  line-height: 1;
   color: var(--weq-fg-secondary);
 }
 
@@ -520,7 +530,6 @@
   border-radius: 10px;
   background: var(--weq-bg-surface);
   overflow-wrap: anywhere;
-  animation: weq-channel-reveal var(--weq-motion-enter) var(--weq-motion-ease) both;
 }
 
 .weq-channel-post header {
@@ -547,7 +556,7 @@
 .weq-channel-post time {
   margin-left: auto;
   font-size: 11px;
-  color: var(--weq-fg-muted);
+  color: var(--weq-fg-time);
   white-space: nowrap;
 }
 
@@ -670,6 +679,8 @@
 /* 点赞、评论靠左，分享与原帖入口靠右。 */
 .weq-channel-post-footer > .weq-channel-text-button {
   margin-inline-start: auto;
+  border: 0;
+  padding: 2px 5px;
 }
 
 .weq-channel-post-action {
@@ -699,25 +710,6 @@
 
 .weq-channel-post-action:disabled {
   cursor: default;
-}
-
-@keyframes weq-channel-reveal {
-  from {
-    opacity: 0;
-    transform: translateY(3px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .weq-channel-post,
-  .weq-channel-search-hit,
-  .weq-channel-subchannels {
-    animation: none;
-  }
 }
 
 @media (max-width: 620px) {

@@ -11,6 +11,7 @@ export function AppSearchResults({
   expanded = false,
   onExpand,
   entries: providedEntries,
+  showHome = true,
   aiCreateBlockedReason,
 }: {
   keyword: string;
@@ -18,12 +19,13 @@ export function AppSearchResults({
   expanded?: boolean;
   onExpand: () => void;
   entries?: AppSearchEntry[];
+  showHome?: boolean;
   aiCreateBlockedReason?: string;
 }) {
   const developmentDressTools = useDevelopmentDressTools();
-  const entries = (providedEntries ?? searchAppEntries(keyword, developmentDressTools)).filter(
-    (entry) => entry.target.kind !== 'dressup' || developmentDressTools,
-  );
+  const entries = (providedEntries ?? searchAppEntries(keyword, developmentDressTools, showHome))
+    .filter((entry) => entry.target.kind !== 'dressup' || developmentDressTools)
+    .filter((entry) => showHome || !(entry.target.kind === 'view' && entry.target.view === 'home'));
   const names = createSearchHighlighter(keyword, true);
   const paths = createSearchHighlighter(keyword);
   return (

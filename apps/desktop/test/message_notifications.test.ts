@@ -130,14 +130,14 @@ describe('普通消息通知与应用角标', () => {
           { type: 'text', data: { textContent: '我会参加' } },
         ],
       }),
-    ).toMatchObject({ title: '回复你 · 摄影群', body: '林林：我会参加' });
+    ).toMatchObject({ title: '回复你：摄影群', body: '林林：我会参加' });
     expect(
       incomingMessageCopy({
         ...options,
         event: 'redPacket',
         elements: [{ type: 'wallet', data: { walletDetail: { redbagTitle: '开工大吉' } } }],
       }),
-    ).toMatchObject({ title: '红包 · 摄影群', body: '林林：开工大吉' });
+    ).toMatchObject({ title: '红包：摄影群', body: '林林：开工大吉' });
   });
   it('原生数字图标尺寸固定，零值透明，数字与 99+ 均有真实像素', () => {
     const red = Uint8Array.of(220, 38, 38, 255),
@@ -166,7 +166,7 @@ describe('普通消息通知与应用角标', () => {
     };
     expect(incomingMessageDigestCopy(base)).toEqual(incomingMessageCopy(base));
     expect(incomingMessageDigestCopy({ ...base, count: 2 })).toMatchObject({
-      title: '摄影群 · 共 2 条新消息',
+      title: '摄影群（共 2 条新消息）',
       body: '林林：第一条',
     });
     expect(
@@ -182,7 +182,7 @@ describe('普通消息通知与应用角标', () => {
         },
       }),
     ).toMatchObject({
-      title: '@你 · 摄影群 · 共 3 条新消息',
+      title: '@你：摄影群（共 3 条新消息）',
       body: '林林：请确认报名\n最新：周周：收到',
     });
   });

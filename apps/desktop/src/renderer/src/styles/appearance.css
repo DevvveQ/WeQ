@@ -219,15 +219,12 @@ html[data-theme] .contact-row.active .row-main .contact-card-nickname > span {
 
 html[data-theme]
   :is(.conversation-row, .contact-row)
-  :is(
-    .row-preview-line,
-    .row-meta,
-    .row-muted,
-    .row-hidden,
-    .contact-card-status,
-    .contact-card-signature
-  ) {
+  :is(.row-preview-line, .contact-card-status, .contact-card-signature) {
   color: var(--weq-fg-secondary);
+}
+
+html[data-theme] :is(.conversation-row, .contact-row) :is(.row-meta, .row-muted, .row-hidden) {
+  color: var(--weq-fg-time);
 }
 
 html[data-theme] :is(.conversation-row, .contact-row) .row-main strong,

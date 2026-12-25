@@ -406,6 +406,7 @@ export function importWeqAnchors(previous = {}) {
     [537382843, 'macos', '7.0.1-52892'],
     [537404076, 'macos', '7.0.4-54985'],
     [537410832, 'macos', '7.0.6-55723', 'universal', 'official'],
+    [537410833, 'macos', '7.0.6-55723', 'universal', 'AppStore'],
     [537391628, 'windows', '9.9.36-53644', 'x64'],
     [537403723, 'windows', '9.9.37-54395', 'x64', 'official'],
     [537410808, 'windows', '9.9.38-55723', 'x64', 'official'],

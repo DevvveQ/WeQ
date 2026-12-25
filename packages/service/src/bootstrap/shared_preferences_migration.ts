@@ -14,7 +14,8 @@ import { validateSharedPreferences, validateWeqApiSettings } from './backup_sett
 const pick = (raw: Record<string, unknown>, keys: readonly string[]) =>
   Object.fromEntries(Object.entries(raw).filter(([key]) => keys.includes(key)));
 const intentKeys = Object.keys(DEFAULT_INTENT_SENSE_CONFIG).filter(
-  (key) => key !== 'conversationOverrides',
+  (key) =>
+    key !== 'conversationOverrides' && key !== 'suggestionOverrides' && key !== 'profileOverrides',
 );
 const mailKeys = ['mailNotifications', 'mailShowUnread', 'mailPollIntervalMinutes'];
 const dressKeys = [

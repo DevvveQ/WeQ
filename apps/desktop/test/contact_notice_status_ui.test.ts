@@ -183,14 +183,14 @@ it('自己发起的占位留言被隐藏，并展示来源与可点击来源群'
       row.querySelector('dt')?.textContent,
       row.querySelector('dd')?.textContent,
     ]);
-    expect(rows).toEqual([['来源', 'QQ群 · 示例群']]);
+    expect(rows).toEqual([['来源', 'QQ群：示例群']]);
     const groupBtn = card?.querySelector('button.notice-group-name') as HTMLButtonElement | null;
     expect(groupBtn?.textContent).toBe('示例群');
     act(() => {
       groupBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
     expect(onOpenGroupProfile).toHaveBeenCalledWith({ code: '123456', name: '示例群' }, groupBtn);
-    expect(friendNoticeCopy(rendered.full).summary).toBe('QQ群 · 示例群');
+    expect(friendNoticeCopy(rendered.full).summary).toBe('QQ群（示例群）');
   } finally {
     rendered.cleanup();
   }

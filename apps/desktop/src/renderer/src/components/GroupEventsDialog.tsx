@@ -50,6 +50,12 @@ import {
   Zap,
 } from 'lucide-react';
 import {
+  COMIC_IMAGE_SIZE_LABELS,
+  DEFAULT_COMIC_IMAGE_SIZE,
+  DEFAULT_GROUP_EVENTS_TUNING,
+  effectiveMaxComicEvents,
+} from '@weq/service/group-events-tuning';
+import {
   COMIC_STYLES,
   COMIC_STYLE_IDS,
   GROUP_EVENTS_MAX_COMIC_EVENTS,
@@ -339,6 +345,15 @@ export function GroupEventsDialog({
         localJob?.status === 'running' || data?.job?.status === 'running' ? 1500 : false,
     },
   );
+  const status = statusQuery.data;
+  const maxComicEvents = effectiveMaxComicEvents(
+    status?.maxComicEvents ?? GROUP_EVENTS_MAX_COMIC_EVENTS,
+    status?.maxComicPanels ?? DEFAULT_GROUP_EVENTS_TUNING.maxComicPanels,
+  );
+  const comicImageSize = status?.comicImageSize ?? DEFAULT_COMIC_IMAGE_SIZE;
+  const comicOrientationLabel = COMIC_IMAGE_SIZE_LABELS[comicImageSize].short;
+  const firstWindowHours = status?.firstWindowHours ?? DEFAULT_GROUP_EVENTS_TUNING.firstWindowHours;
+  const analysisMode = status?.analysisMode;
   const state = stateQuery.data;
   const job = localJob ?? state?.job ?? null;
   const running = job?.status === 'running';
@@ -352,9 +367,11 @@ export function GroupEventsDialog({
     }
   }, [statusQuery.data, styleInitialized]);
 
-  const invalidateState = useCallback(() => {
-    void utils.account.groupEvents.getGroupState.invalidate({ groupId });
-    void utils.account.groupEvents.getGroupSettings?.invalidate?.({ groupId });
+  const invalidateState = useCallback(async (): Promise<void> => {
+    await Promise.all([
+      utils.account.groupEvents.getGroupState.invalidate({ groupId }),
+      utils.account.groupEvents.getGroupSettings?.invalidate?.({ groupId }),
+    ]);
   }, [utils, groupId]);
 
   trpc.account.groupEvents.onJob.useSubscription(
@@ -481,13 +498,13 @@ export function GroupEventsDialog({
       if (!selectionTouched) {
         const main = [...rangeEvents]
           .sort((a, b) => eventWeight(b) - eventWeight(a))
-          .slice(0, GROUP_EVENTS_MAX_COMIC_EVENTS)
+          .slice(0, maxComicEvents)
           .map((event) => event.id);
         for (const id of main) next.add(id);
       }
       return prev.size === next.size && [...prev].every((id) => next.has(id)) ? prev : next;
     });
-  }, [rangeEvents, selectionTouched]);
+  }, [rangeEvents, selectionTouched, maxComicEvents]);
 
   const selectedEvents = useMemo(
     () => rangeEvents.filter((event) => selectedIds.has(event.id)),
@@ -503,7 +520,7 @@ export function GroupEventsDialog({
     setCharacterDescriptions({});
   }, [comicRange?.from, comicRange?.to, anonymous, selectionKey]);
 
-  const tooManySelected = selectedEvents.length > GROUP_EVENTS_MAX_COMIC_EVENTS;
+  const tooManySelected = selectedEvents.length > maxComicEvents;
 
   const pickFilter = (next: FilterPreset) => {
     const now = Date.now();
@@ -518,21 +535,18 @@ export function GroupEventsDialog({
     setFilter(next);
   };
 
-  async function enableAutoAnalyze(): Promise<void> {
+  async function updateGroupAutoSetting(
+    patch: { enabled?: boolean; autoAnalyze?: boolean | null },
+    errorTitle: string,
+  ): Promise<void> {
     if (!setGroupSettings || enablingAuto) return;
     setEnablingAuto(true);
     try {
-      await setGroupSettings.mutateAsync({
-        groupId,
-        patch: { enabled: true, autoAnalyze: true },
-      });
-      await Promise.all([
-        utils.account.groupEvents.getGroupSettings?.invalidate?.({ groupId }),
-        invalidateState(),
-      ]);
+      await setGroupSettings.mutateAsync({ groupId, patch });
+      await invalidateState();
     } catch (error) {
-      showError('开启自动整理失败', error instanceof Error ? error.message : String(error));
-      invalidateState();
+      showError(errorTitle, error instanceof Error ? error.message : String(error));
+      void invalidateState();
     } finally {
       setEnablingAuto(false);
     }
@@ -791,11 +805,11 @@ export function GroupEventsDialog({
         <Loader2 size={14} className="is-spin" aria-hidden />
         <span>
           {jobPhaseLabel(job)}
-          {job.to > job.from ? ` · ${formatSecRange(job.from, job.to, clockMs)}` : ''}
+          {job.to > job.from ? `，${formatSecRange(job.from, job.to, clockMs)}` : ''}
           {!job.queued && job.totalBatches > 0
-            ? ` · 批次 ${job.completedBatches}/${job.totalBatches}`
+            ? `，批次 ${job.completedBatches}/${job.totalBatches}`
             : ''}
-          {job.partial ? ' · 部分预览' : ''}
+          {job.partial ? '（部分预览）' : ''}
         </span>
         <button type="button" className="weq-set-btn" onClick={() => void runCancel()}>
           <X size={14} />
@@ -880,7 +894,7 @@ export function GroupEventsDialog({
         )}
         <span>
           {job.status === 'completed'
-            ? formatCompletedJobSummary(job, clockMs)
+            ? formatCompletedJobSummary(job, clockMs, maxComicEvents)
             : `已取消整理${job.to > job.from ? `（${formatSecRange(job.from, job.to, clockMs)}）` : ''}，未完成范围未记为完成，已有记录已保留。`}
         </span>
         <button
@@ -902,6 +916,7 @@ export function GroupEventsDialog({
           enabled: state.settings.enabled,
           autoAnalyze: state.settings.autoAnalyze,
           textConfigured,
+          analysisMode,
           nextAutoCheckAt: state.nextAutoCheckAt,
           lastSuccessfulCheckAt: state.lastSuccessfulCheckAt,
         },
@@ -920,7 +935,7 @@ export function GroupEventsDialog({
           : selectedEvents.length === 0
             ? '请至少选择一个事件'
             : tooManySelected
-              ? `一次最多选择 ${GROUP_EVENTS_MAX_COMIC_EVENTS} 个事件`
+              ? `一次最多选择 ${maxComicEvents} 个事件`
               : null;
 
   const comicHeaderMeta = [
@@ -929,7 +944,7 @@ export function GroupEventsDialog({
     pendingComicCount > 0 ? `${pendingComicCount} 张未完成` : null,
   ]
     .filter(Boolean)
-    .join(' · ');
+    .join('，');
 
   const organizeOptions = useMemo(
     () =>
@@ -942,26 +957,97 @@ export function GroupEventsDialog({
     [pendingGap],
   );
 
+  const autoToggleTitle = !state
+    ? undefined
+    : !textConfigured
+      ? '请先配置文本模型'
+      : !status
+        ? '正在读取全局设置…'
+        : enablingAuto
+          ? '正在保存…'
+          : state.settings.autoAnalyze
+            ? analysisMode === 'manual'
+              ? '仅本群已开启自动整理（全局默认手动）；关闭后恢复手动'
+              : '跟随全局自动整理；关闭后仅本群改为手动'
+            : analysisMode === 'manual'
+              ? state.lastSuccessfulCheckAt == null
+                ? `仅开启本群自动整理并立即整理最近 ${firstWindowHours} 小时（全局默认手动，不影响其他群，会调用已配置的文本模型）`
+                : '仅开启本群自动整理（全局默认手动，不影响其他群，会调用已配置的文本模型）'
+              : state.lastSuccessfulCheckAt == null
+                ? `已在本群关闭自动整理；开启后恢复跟随全局并整理最近 ${firstWindowHours} 小时（会调用已配置的文本模型）`
+                : '已在本群关闭自动整理；开启后恢复跟随全局自动整理';
+
+  const autoScheduleHint =
+    !state || !autoStatus || !state.settings.enabled
+      ? null
+      : !textConfigured
+        ? '已暂停'
+        : state.settings.autoAnalyze && state.nextAutoCheckAt != null
+          ? state.nextAutoCheckAt <= clockMs
+            ? '已到期'
+            : autoStatus.text.replace(/^下次自动整理 /, '下次 ')
+          : null;
+
+  const autoEnableTitle =
+    status && state && !state.settings.enabled
+      ? state.settings.autoAnalyze
+        ? state.lastSuccessfulCheckAt == null
+          ? analysisMode === 'manual'
+            ? `开启本群事件分析并立即整理最近 ${firstWindowHours} 小时（仅本群自动整理，会调用已配置的文本模型）`
+            : `开启本群事件分析并自动整理最近 ${firstWindowHours} 小时（会调用已配置的文本模型）`
+          : analysisMode === 'manual'
+            ? '开启本群事件分析（仅本群保持自动整理，到期后调用已配置的文本模型）'
+            : '开启本群事件分析（跟随全局自动整理，到期后调用已配置的文本模型）'
+        : '开启本群事件分析（当前为手动整理；开启后可按需开启本群自动整理）'
+      : undefined;
+
   const autoStatusControl =
-    !running && autoStatus ? (
+    !running && autoStatus && state ? (
       <span className="weq-ge-auto-status" title={autoStatus.title}>
-        <span>{autoStatus.text}</span>
-        {state && !state.settings.enabled && textConfigured && setGroupSettings ? (
+        {!state.settings.enabled ? (
           <>
-            <span className="weq-ge-auto-sep" aria-hidden>
-              ·
-            </span>
+            <span>{autoStatus.text}</span>
+            {status && textConfigured && setGroupSettings ? (
+              <button
+                type="button"
+                className="weq-ge-inline-link"
+                title={autoEnableTitle}
+                disabled={enablingAuto}
+                onClick={() => void updateGroupAutoSetting({ enabled: true }, '开启群聊事件失败')}
+              >
+                {enablingAuto ? '开启中…' : '开启'}
+              </button>
+            ) : null}
+          </>
+        ) : (
+          <>
             <button
               type="button"
-              className="weq-ge-inline-link"
-              title="开启本群事件分析并自动整理最近 24 小时（会调用已配置的文本模型）"
-              disabled={enablingAuto}
-              onClick={() => void enableAutoAnalyze()}
+              role="switch"
+              aria-checked={state.settings.autoAnalyze}
+              aria-label="本群自动整理"
+              title={autoToggleTitle}
+              disabled={enablingAuto || !textConfigured || !status || !setGroupSettings}
+              className={cn('weq-ge-quote-toggle', state.settings.autoAnalyze && 'is-on')}
+              onClick={() => {
+                const patch = state.settings.autoAnalyze
+                  ? { autoAnalyze: analysisMode === 'manual' ? null : false }
+                  : { autoAnalyze: analysisMode === 'manual' ? true : null };
+                void updateGroupAutoSetting(
+                  patch,
+                  state.settings.autoAnalyze ? '关闭自动整理失败' : '开启自动整理失败',
+                );
+              }}
             >
-              {enablingAuto ? '开启中…' : '开启'}
+              <Clock size={13} aria-hidden />
+              <span>本群自动整理</span>
+              <span className="weq-ge-switch" aria-hidden>
+                <span />
+              </span>
             </button>
+            {autoScheduleHint ? <span>{autoScheduleHint}</span> : null}
           </>
-        ) : null}
+        )}
       </span>
     ) : null;
 
@@ -1286,7 +1372,7 @@ export function GroupEventsDialog({
                               {rangeEvents.length} 个
                               {events.length > rangeEvents.length ? (
                                 <>
-                                  {' · 共 '}
+                                  ，共{' '}
                                   <button
                                     type="button"
                                     className="weq-ge-inline-link"
@@ -1298,7 +1384,7 @@ export function GroupEventsDialog({
                               ) : null}
                             </>
                           )}
-                          {showQuotes ? ` · ${rangeQuotes.length} 条经典发言` : ''}
+                          {showQuotes ? `，${rangeQuotes.length} 条经典发言` : ''}
                         </span>
                       ) : null}
                     </div>
@@ -1717,7 +1803,7 @@ export function GroupEventsDialog({
                           选择事件
                         </h3>
                         <span className="weq-group-events-muted">
-                          已选 {selectedEvents.length} / {GROUP_EVENTS_MAX_COMIC_EVENTS}
+                          已选 {selectedEvents.length} / {maxComicEvents}
                         </span>
                       </div>
                       {filterRange.kind === 'invalid' ? (
@@ -1798,7 +1884,6 @@ export function GroupEventsDialog({
                                         <Clock size={11} aria-hidden />
                                         {formatEventTimePill(event, clockMs)}
                                       </span>
-                                      <span aria-hidden>·</span>
                                       <span className="weq-ge-pick-meta-item">
                                         <Users size={11} aria-hidden />
                                         {event.participants.length} 人
@@ -1832,8 +1917,8 @@ export function GroupEventsDialog({
                         <div className="weq-group-events-banner is-warn" role="status">
                           <AlertTriangle size={15} aria-hidden />
                           <span>
-                            一次最多选择 {GROUP_EVENTS_MAX_COMIC_EVENTS} 个事件，当前已选{' '}
-                            {selectedEvents.length} 个，请减少后生成。
+                            一次最多选择 {maxComicEvents} 个事件，当前已选 {selectedEvents.length}{' '}
+                            个，请减少后生成。
                           </span>
                         </div>
                       ) : null}
@@ -1847,7 +1932,9 @@ export function GroupEventsDialog({
                           <WandSparkles size={15} aria-hidden />
                           生成群友漫画
                         </h3>
-                        <span className="weq-group-events-muted">将生成 1 张竖版漫画</span>
+                        <span className="weq-group-events-muted">
+                          将生成 1 张{comicOrientationLabel}漫画
+                        </span>
                       </div>
                       <div className="weq-group-events-comic-form">
                         <div className="weq-group-events-field is-wide">
@@ -1946,7 +2033,7 @@ export function GroupEventsDialog({
                               <li key={c.code}>
                                 <label>
                                   <span>
-                                    {c.code} · {c.name}
+                                    {c.code}：{c.name}
                                   </span>
                                   <textarea
                                     className="weq-set-input"
@@ -2056,12 +2143,12 @@ export function GroupEventsDialog({
                               <div className="weq-group-events-comic-info">
                                 <strong className="weq-ge-comic-title">
                                   <BookImage size={14} aria-hidden />
-                                  {comic.styleLabel} · {comic.anonymous ? '匿名' : '群昵称'}
-                                  {comic.auto ? ' · 自动' : ''}
+                                  {comic.styleLabel}（{comic.anonymous ? '匿名' : '群昵称'}
+                                  {comic.auto ? '，自动' : ''}）
                                 </strong>
                                 <span className="weq-group-events-muted">
-                                  {formatMsFull(comic.createdAt)} · {comic.sourceEventIds.length}{' '}
-                                  个事件 · {comic.panels.length} 格
+                                  {formatMsFull(comic.createdAt)}，{comic.sourceEventIds.length}{' '}
+                                  个事件，{comic.panels.length} 格
                                 </span>
                                 {comic.to > comic.from ? (
                                   <span className="weq-group-events-muted">

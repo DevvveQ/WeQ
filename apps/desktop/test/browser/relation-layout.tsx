@@ -110,7 +110,7 @@ function Fixture() {
             ) : null}
           </div>
           <span className="weq-graph-overlay-stat">
-            {graph.nodes.length} 节点 · {graph.edges.length} 连线
+            {graph.nodes.length} 节点，{graph.edges.length} 连线
           </span>
         </div>
         {mounted ? (

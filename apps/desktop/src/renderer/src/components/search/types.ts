@@ -102,7 +102,7 @@ export function isContentSearchCategory(
 export function contentCoverageText(coverage: ContentSearchCoverage): string {
   if (coverage.available === false)
     return coverage.scope === 'offline-catalog' ? '离线目录尚不可用' : '本地来源尚不可用';
-  return `${coverage.scope === 'observed-cache' ? '已缓存内容' : coverage.scope === 'offline-catalog' ? '离线目录' : '本地数据库'} · ${coverage.records} 条${coverage.limited ? ' · 缓存有回收或截断' : ''}${coverage.persistenceFailed ? ' · 缓存尚未保存' : ''}`;
+  return `${coverage.scope === 'observed-cache' ? '已缓存内容' : coverage.scope === 'offline-catalog' ? '离线目录' : '本地数据库'}：${coverage.records} 条${coverage.limited ? '，缓存有回收或截断' : ''}${coverage.persistenceFailed ? '，缓存尚未保存' : ''}`;
 }
 
 export function isGeneratedSearchHit(hit: SearchHit): hit is GeneratedSearchHit {

@@ -1,4 +1,11 @@
 import { CompositionButton } from './CompositionButton';
+import {
+  allowedKinds,
+  buildReplyContactEntries,
+  parseReplyUin,
+} from './MergeForwardComposer.shared';
+import { ArkSegEditor, type ArkSegEditorContext } from '../ark/ArkSegEditor';
+import { ContactSearch } from '../ark/contactArkFields';
 import { useSurfaceRemovalFade } from '../../hooks/useSurfaceRemovalFade';
 import type { MessageFontSizeEffect } from '@weq/codec';
 /**
@@ -60,6 +67,7 @@ import {
   Sticker,
   Trash2,
   Type,
+  User as UserIcon,
   UserCog,
   UserPlus,
   X,
@@ -134,24 +142,6 @@ function segMeta(seg: MfSeg): { label: string; icon: ReactElement } {
   return SEG_META[seg.t];
 }
 
-const SEG_ORDER: MfSegKind[] = [
-  'text',
-  'at',
-  'reply',
-  'face',
-  'image',
-  'record',
-  'video',
-  'file',
-  'mface',
-  'ark',
-  'xml',
-  'markdown',
-  'emojiBounce',
-  'card',
-  'node',
-];
-
 const NODE_DRAG_TYPE = 'application/x-weq-composition-node';
 const SORT_SLOT_SELECTOR = ':scope > [data-composition-slot]';
 
@@ -159,32 +149,8 @@ function visibleSortSlots(preview: HTMLElement) {
   return visibleLayoutRows(preview, SORT_SLOT_SELECTOR, (slot) => slot.dataset.compositionSlot);
 }
 
-/**
- * 一条消息里能**叠加**的段：真实 QQ 消息能共存的就这几类。
- *
- * 其余（语音 / 视频 / 文件 / 商城表情 / 各类卡片 / 聊天记录）都是一次性的重磅元素，
- * 只能作为这条消息的**第一段**出现，不能再往已有内容上补。
- */
-const STACKABLE_KINDS: MfSegKind[] = ['text', 'at', 'reply', 'face', 'image'];
-
 function personToSender(p: MfPerson): MfSender {
   return { uid: p.uid, uin: p.uin, name: p.name };
-}
-
-/**
- * 一个内容区当前允许加入哪些分段：
- *   - 空内容：任选一种起头（`allowRecord` 时含「插入聊天记录」）；
- *   - 已有内容：只能补 text / at / 引用 / 表情 / 图片，且**引用至多一处**；
- *   - 内容是一份聊天记录：记录独占一条消息，什么都不能再加（调用方会藏起添加按钮）。
- */
-function allowedKinds(segs: MfSeg[], allowRecord: boolean): MfSegKind[] {
-  const usable = segs.filter(segHasContent);
-  if (usable.length === 0) {
-    return allowRecord ? SEG_ORDER : SEG_ORDER.filter((kind) => kind !== 'node');
-  }
-  if (usable.some((seg) => seg.t === 'node')) return [];
-  const hasReply = usable.some((seg) => seg.t === 'reply');
-  return STACKABLE_KINDS.filter((kind) => kind !== 'reply' || !hasReply);
 }
 
 interface EditorState {
@@ -202,6 +168,7 @@ export function MergeForwardComposer({
   self,
   members,
   senderMode,
+  arkContext,
   onProgress,
   dropAt,
   readOnly = false,
@@ -213,6 +180,7 @@ export function MergeForwardComposer({
   /** 会话模式下的候选人（会话成员）。 */
   members?: MfPerson[];
   senderMode: 'conversation' | 'global';
+  arkContext?: ArkSegEditorContext;
   onProgress?: (draft: MfDraft | null) => void;
   dropAt?: number | null;
   readOnly?: boolean;
@@ -533,6 +501,7 @@ export function MergeForwardComposer({
                 self={self}
                 members={members}
                 senderMode={senderMode}
+                arkContext={arkContext}
                 depth={0}
               />
             ) : null}
@@ -552,6 +521,7 @@ export function MergeForwardComposer({
                 self={self}
                 members={members}
                 senderMode={senderMode}
+                arkContext={arkContext}
                 depth={0}
               />
             ) : (
@@ -632,6 +602,7 @@ export function MergeForwardComposer({
             self={self}
             members={members}
             senderMode={senderMode}
+            arkContext={arkContext}
             depth={0}
           />
         ) : null}
@@ -982,7 +953,7 @@ function NestedCard({ segs, action }: { segs: MfSeg[]; action?: ReactElement }):
   const lines = nodes.slice(0, 4).map((n) => ({
     key: n.id,
     name: n.nickname || n.userUin || 'QQ用户',
-    text: n.segs.map(segLabel).join('').trim(),
+    text: n.segs.map(segLabel).join(''),
   }));
   return (
     <div className="weq-mf-nested-card">
@@ -1028,6 +999,7 @@ function NodeEditor({
   self,
   members,
   senderMode,
+  arkContext,
   depth,
   embedded = false,
   recordAllowed = true,
@@ -1043,6 +1015,7 @@ function NodeEditor({
   members?: MfPerson[];
   /** 嵌套记录里「修改发送人」复用同一个选择器（会话成员 / 全局搜索）。 */
   senderMode: 'conversation' | 'global';
+  arkContext?: ArkSegEditorContext;
   depth: number;
   /** 嵌在「聊天记录」卡片里时，底部不再重复放「保存 / 取消」，退出由卡片头部负责。 */
   embedded?: boolean;
@@ -1075,6 +1048,7 @@ function NodeEditor({
           self={self}
           members={members}
           senderMode={senderMode}
+          arkContext={arkContext}
           depth={depth}
           nestedAllowed={recordAllowed && depth < 4}
         />
@@ -1134,6 +1108,7 @@ function NodeEditor({
         self={self}
         members={members}
         senderMode={senderMode}
+        arkContext={arkContext}
         depth={depth}
         tools={
           embedded ? null : (
@@ -1164,10 +1139,12 @@ export function MessageSegmentsEditor({
   self,
   members,
   senderMode,
+  arkContext,
   depth = 0,
   tools,
   renderOpaque,
   addBeforeSegments = false,
+  replyMode = 'compose',
 }: {
   segs: MfSeg[];
   kinds: MfSegKind[];
@@ -1177,10 +1154,12 @@ export function MessageSegmentsEditor({
   self: MfPerson;
   members?: MfPerson[];
   senderMode: 'conversation' | 'global';
+  arkContext?: ArkSegEditorContext;
   depth?: number;
   tools: ReactNode;
   renderOpaque?: (seg: MfOpaqueSeg) => ReactElement;
   addBeforeSegments?: boolean;
+  replyMode?: 'compose' | 'local' | 'send';
 }): ReactElement {
   const [addOpen, setAddOpen] = useState(false);
   const addBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -1259,8 +1238,10 @@ export function MessageSegmentsEditor({
             self={self}
             members={members}
             senderMode={senderMode}
+            arkContext={arkContext}
             depth={depth}
             renderOpaque={renderOpaque}
+            replyMode={replyMode}
           />
         ))}
       </div>
@@ -1284,8 +1265,10 @@ function SegRow({
   self,
   members,
   senderMode,
+  arkContext,
   depth,
   renderOpaque,
+  replyMode,
 }: {
   seg: MfSeg;
   index: number;
@@ -1296,8 +1279,10 @@ function SegRow({
   self: MfPerson;
   members?: MfPerson[];
   senderMode: 'conversation' | 'global';
+  arkContext?: ArkSegEditorContext;
   depth: number;
   renderOpaque?: (seg: MfOpaqueSeg) => ReactElement;
+  replyMode: 'compose' | 'local' | 'send';
 }): ReactElement {
   return (
     <div className="weq-mf-seg">
@@ -1345,7 +1330,9 @@ function SegRow({
           self={self}
           members={members}
           senderMode={senderMode}
+          arkContext={arkContext}
           depth={depth}
+          replyMode={replyMode}
         />
       )}
     </div>
@@ -1492,25 +1479,31 @@ function usePickFile(): {
  * 所以「添加消息」是往记录里补一个节点，而不是补一段内容；一条消息的内容里
  * 还能再放一份聊天记录（递归，最多 4 层）。
  */
-function RecordContent({
+export function RecordContent({
   segs,
   onChange,
   self,
   members,
   senderMode,
+  arkContext,
   depth,
   nestedAllowed,
+  initialEditing = false,
+  onClear,
 }: {
   segs: MfSeg[];
   onChange: (segs: MfSeg[]) => void;
   self: MfPerson;
   members?: MfPerson[];
   senderMode: 'conversation' | 'global';
+  arkContext?: ArkSegEditorContext;
   depth: number;
   /** 还能不能在消息内容里再套一层聊天记录（最多 4 层）。 */
   nestedAllowed: boolean;
+  initialEditing?: boolean;
+  onClear?: () => void;
 }): ReactElement {
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState(initialEditing);
   const messages = recordNodes(segs);
   const count = messages.filter(segHasContent).length;
 
@@ -1520,13 +1513,25 @@ function RecordContent({
         <NestedCard
           segs={segs}
           action={
-            <CompositionButton
-              type="button"
-              className="weq-mf-record-edit"
-              onClick={() => setEditing(true)}
-            >
-              <Pencil size={12} /> {count > 0 ? '编辑' : '填写内容'}
-            </CompositionButton>
+            <>
+              <CompositionButton
+                type="button"
+                className="weq-mf-record-edit"
+                onClick={() => setEditing(true)}
+              >
+                <Pencil size={12} /> {count > 0 ? '编辑' : '填写内容'}
+              </CompositionButton>
+              {onClear ? (
+                <CompositionButton
+                  data-danger="outline"
+                  type="button"
+                  className="weq-mf-record-edit danger"
+                  onClick={onClear}
+                >
+                  <Trash2 size={12} /> 移除
+                </CompositionButton>
+              ) : null}
+            </>
           }
         />
       </div>
@@ -1541,6 +1546,16 @@ function RecordContent({
         <span className="weq-mf-nested-bar-count">
           <span className="weq-number weq-number-inherit">{count}</span> 条消息
         </span>
+        {onClear ? (
+          <CompositionButton
+            data-danger="outline"
+            type="button"
+            className="weq-mf-soft danger"
+            onClick={onClear}
+          >
+            <Trash2 size={12} /> 移除记录
+          </CompositionButton>
+        ) : null}
         <CompositionButton
           type="button"
           className="weq-mf-nested-done"
@@ -1555,6 +1570,7 @@ function RecordContent({
         self={self}
         members={members}
         senderMode={senderMode}
+        arkContext={arkContext}
         depth={depth}
         nestedAllowed={nestedAllowed}
       />
@@ -1572,6 +1588,7 @@ function RecordMessages({
   self,
   members,
   senderMode,
+  arkContext,
   depth,
   nestedAllowed,
 }: {
@@ -1580,6 +1597,7 @@ function RecordMessages({
   self: MfPerson;
   members?: MfPerson[];
   senderMode: 'conversation' | 'global';
+  arkContext?: ArkSegEditorContext;
   depth: number;
   nestedAllowed: boolean;
 }): ReactElement {
@@ -1692,6 +1710,7 @@ function RecordMessages({
                 self={self}
                 members={members}
                 senderMode={senderMode}
+                arkContext={arkContext}
                 depth={depth + 1}
                 embedded
                 recordAllowed={nestedAllowed}
@@ -1821,14 +1840,18 @@ function SegEditor({
   self,
   members,
   senderMode,
+  arkContext,
   depth,
+  replyMode = 'compose',
 }: {
   seg: MfSeg;
   onChange: (seg: MfSeg) => void;
   self: MfPerson;
   members?: MfPerson[];
   senderMode: 'conversation' | 'global';
+  arkContext?: ArkSegEditorContext;
   depth: number;
+  replyMode?: 'compose' | 'local' | 'send';
 }): ReactElement {
   const { pick } = usePickFile();
   const pushToast = useToast((s) => s.push);
@@ -1875,15 +1898,29 @@ function SegEditor({
         />
       );
     case 'reply':
-      return <ReplyEditor seg={seg} onChange={onChange} />;
+      return (
+        <ReplyEditor
+          seg={seg}
+          onChange={onChange}
+          mode={replyMode}
+          self={self}
+          members={members}
+          arkContext={arkContext}
+        />
+      );
     case 'face':
       return <FaceEditor seg={seg} onChange={onChange} />;
-    case 'image':
+    case 'image': {
+      const previewUrl =
+        typeof seg.preview?.data?.localPreviewUrl === 'string'
+          ? seg.preview.data.localPreviewUrl
+          : undefined;
       return (
         <MediaField
-          label={seg.path ? undefined : '选择一张图片'}
+          label={seg.path || seg.fileName ? undefined : '选择一张图片'}
           value={seg.path}
           fileName={seg.fileName}
+          previewUrl={previewUrl}
           kind="image"
           busy={busy}
           onPick={() =>
@@ -1891,9 +1928,10 @@ function SegEditor({
               onChange({ ...seg, path: p.path, fileName: p.fileName, size: p.size }),
             )
           }
-          onClear={() => onChange({ ...seg, path: '', fileName: undefined })}
+          onClear={() => onChange({ ...seg, path: '', fileName: undefined, preview: undefined })}
         />
       );
+    }
     case 'record':
       return (
         <div className="weq-mf-media">
@@ -1993,11 +2031,10 @@ function SegEditor({
       );
     case 'ark':
       return (
-        <textarea
-          className="weq-mf-textarea mono"
-          placeholder='JSON 卡片原文 {"app":…}'
+        <ArkSegEditor
           value={seg.arkData}
-          onChange={(e) => onChange({ ...seg, arkData: e.target.value })}
+          onChange={(arkData) => onChange({ ...seg, arkData })}
+          context={arkContext}
         />
       );
     case 'xml':
@@ -2087,10 +2124,26 @@ function SegEditor({
 function ReplyEditor({
   seg,
   onChange,
+  mode = 'compose',
+  self,
+  members,
+  arkContext,
 }: {
   seg: Extract<MfSeg, { t: 'reply' }>;
   onChange: (seg: MfSeg) => void;
+  mode?: 'compose' | 'local' | 'send';
+  self: MfPerson;
+  members?: MfPerson[];
+  arkContext?: ArkSegEditorContext;
 }): ReactElement {
+  const isLocal = mode === 'local';
+  const requireSeq = mode === 'local' || mode === 'send';
+  const friends = arkContext?.contacts?.friends;
+  const candidates = useMemo(
+    () => buildReplyContactEntries({ self, members, friends }),
+    [self, members, friends],
+  );
+  const uinValue = seg.origSenderUin !== undefined ? String(seg.origSenderUin) : '';
   return (
     <div className="weq-mf-reply">
       <div className="weq-mf-grid2">
@@ -2099,7 +2152,12 @@ function ReplyEditor({
           <input
             className="weq-mf-input"
             inputMode="numeric"
-            placeholder="如 12345"
+            placeholder={requireSeq ? '如 12345' : '留空自动生成'}
+            title={
+              requireSeq
+                ? '填写当前会话的真实消息序号（正整数）'
+                : '留空时发送会自动生成与上下文衔接的序号'
+            }
             value={seg.origMsgSeq || ''}
             onChange={(e) => {
               const origMsgSeq = Number(e.target.value.replace(/\D/g, '')) || 0;
@@ -2110,23 +2168,57 @@ function ReplyEditor({
         </label>
         <label className="weq-mf-field">
           <span>被引用者 QQ</span>
-          <input
-            className="weq-mf-input"
-            inputMode="numeric"
-            placeholder="可留空"
-            value={seg.origSenderUin ?? ''}
-            onChange={(e) => {
-              const digits = e.target.value.replace(/\D/g, '');
+          <ContactSearch
+            entries={candidates}
+            icon={UserIcon}
+            value={uinValue}
+            placeholder="搜联系人或填 QQ 号"
+            title={
+              isLocal
+                ? '可留空；可搜索联系人或直接填 QQ 号'
+                : '会写入协议报文；留空时 QQ 端可能无法显示引用作者'
+            }
+            showPicked={false}
+            pickedQuery="id"
+            minListWidth={240}
+            onChange={(next) => {
+              const digits = next.replace(/\D/g, '');
               onChange({ ...seg, origSenderUin: digits ? Number(digits) : undefined });
+            }}
+            onPick={(entry) => {
+              const uin = parseReplyUin(entry.id);
+              if (uin === undefined) return;
+              onChange({
+                ...seg,
+                origSenderUin: uin,
+                ...(seg.senderName?.trim() ? {} : { senderName: entry.name }),
+              });
             }}
           />
         </label>
-        <input
-          className="weq-mf-input"
-          placeholder="显示名（预览用，可留空）"
-          value={seg.senderName ?? ''}
-          onChange={(e) => onChange({ ...seg, senderName: e.target.value || undefined })}
-        />
+        <label className="weq-mf-field">
+          <span>显示名</span>
+          <ContactSearch
+            entries={candidates}
+            icon={Type}
+            value={seg.senderName ?? ''}
+            selectedId={uinValue}
+            placeholder={isLocal ? '显示名（可留空）' : '仅预览，可留空'}
+            title={isLocal ? '写入本地记录的引用发送者显示名' : '仅用于本地预览，不会写入协议报文'}
+            freeText
+            showPicked={false}
+            minListWidth={240}
+            onChange={(next) => onChange({ ...seg, senderName: next || undefined })}
+            onPick={(entry) => {
+              const uin = parseReplyUin(entry.id);
+              onChange({
+                ...seg,
+                senderName: entry.name,
+                ...(!seg.origSenderUin && uin !== undefined ? { origSenderUin: uin } : {}),
+              });
+            }}
+          />
+        </label>
       </div>
       <label className="weq-mf-field weq-mf-reply-body">
         <span>引用正文</span>
@@ -2536,6 +2628,7 @@ function PortaledPopover({
 function MediaField({
   value,
   fileName,
+  previewUrl,
   busy,
   label,
   kind,
@@ -2544,6 +2637,7 @@ function MediaField({
 }: {
   value: string;
   fileName?: string;
+  previewUrl?: string;
   busy: boolean;
   label?: string;
   /** 选中的是图片时顺便出个小缩略图（走 weq-media://localfile 读本机文件）。 */
@@ -2551,15 +2645,16 @@ function MediaField({
   onPick: () => void;
   onClear: () => void;
 }): ReactElement {
-  if (value) {
+  if (value || fileName) {
+    const thumb = kind === 'image' ? (value ? localFileUrl(value) : previewUrl) : undefined;
     return (
       <div className="weq-mf-file-chip">
-        {kind === 'image' ? (
-          <img className="weq-mf-file-thumb" src={localFileUrl(value)} alt={fileName || ''} />
+        {thumb ? (
+          <img className="weq-mf-file-thumb" src={thumb} alt={fileName || ''} />
         ) : (
           <FileText size={14} />
         )}
-        <span className="weq-mf-file-name" title={value}>
+        <span className="weq-mf-file-name" title={value || fileName}>
           {fileName || value}
         </span>
         <CompositionButton type="button" className="weq-mf-icon-btn" onClick={onClear} title="移除">

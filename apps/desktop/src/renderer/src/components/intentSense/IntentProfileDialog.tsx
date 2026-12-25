@@ -480,7 +480,7 @@ export function IntentProfileDialog({
               <strong>
                 {data ? '已取消更新' : '已取消生成'}
                 {cancelledHere.filledSamples > 0
-                  ? ` · 已缓存 ${cancelledHere.filledSamples} 条情绪`
+                  ? `，已缓存 ${cancelledHere.filledSamples} 条情绪`
                   : ''}
                 {data ? '，保留上次结果' : ''}
               </strong>

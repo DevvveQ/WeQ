@@ -757,9 +757,9 @@ export function LogViewerPanel(): ReactElement {
                   ) : null}
                   <span className="weq-log-lv">{line.level.toUpperCase()}</span>
                   <span className="weq-log-msg">
-                    {line.scope ? <span className="weq-log-scope">{line.scope} · </span> : null}
+                    {line.scope ? <span className="weq-log-scope">{line.scope}: </span> : null}
                     {line.message}
-                    {line.context ? <span className="weq-log-ctx"> · {line.context}</span> : null}
+                    {line.context ? <span className="weq-log-ctx"> {line.context}</span> : null}
                   </span>
                 </div>
               );

@@ -743,7 +743,7 @@ const PublicFeedCard = memo(function PublicFeedCard({
           <QzoneInlineText content={view.text} />
         </p>
       ) : null}
-      <QzoneMediaGrid images={grid.images} videos={grid.videos} />
+      <QzoneMediaGrid images={grid.images} imageSizes={grid.imageSizes} videos={grid.videos} />
       <QzoneActionsRow>
         <QzoneLikesPopover
           trigger={
@@ -845,7 +845,7 @@ const PublicFeedCard = memo(function PublicFeedCard({
           <p className="weq-qzn-content">
             <QzoneInlineText content={view.text} />
           </p>
-          <QzoneMediaGrid images={grid.images} videos={grid.videos} />
+          <QzoneMediaGrid images={grid.images} imageSizes={grid.imageSizes} videos={grid.videos} />
         </QzoneForwardDialog>
       ) : null}
     </article>

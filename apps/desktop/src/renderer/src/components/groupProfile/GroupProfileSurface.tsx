@@ -11,15 +11,15 @@ import { ChatNavigationContext, GroupMessagePreviewContext } from '../../lib/cha
 import { OverlayLayer } from '../OverlayLayer';
 import { MemberProfileCard } from '../MemberProfileCard';
 import { useGroupProfile } from '../../hooks/useGroupProfile';
+import { displayGroupName } from '@weq/service/display-name';
 import { GroupWorkspace } from './GroupWorkspace';
 import { GroupProfileFeatures } from './GroupProfileFeatures';
-import { GroupCardContent, GroupCardIdentity } from './GroupCardContent';
+import { GroupCardContent, GroupCardIdentity, GroupCardIdentityBody } from './GroupCardContent';
 import type { GroupWorkspaceTab } from '../../lib/profileNavigation';
 import {
   ContactWorkspaceNavigationContext,
   ProfileNavigationGuardContext,
 } from '../../lib/profileNavigation';
-import { ContactInlineError } from '../contactProfile/ContactRow';
 import { ProfilePageHeader } from '../contactProfile/ProfilePageHeader';
 import { ContactFieldHistoryProvider } from '../contactProfile/ContactFieldHistory';
 import '../../styles/contact-card.css';
@@ -167,7 +167,7 @@ function GroupProfileBody({
                     ? {
                         kind: 'group',
                         conv: conversation.id,
-                        title: conversation.group.name,
+                        title: displayGroupName(conversation.group, conversation.id),
                         groupConversation: conversation,
                       }
                     : undefined
@@ -180,6 +180,12 @@ function GroupProfileBody({
                     conversation={conversation}
                     metrics={data.metrics}
                     extended={data.extended}
+                    profileStatus={
+                      data.profileError ? 'error' : data.profileRefreshing ? 'loading' : 'idle'
+                    }
+                    profileError={data.profileError}
+                    profileRetrying={data.profileRefreshing}
+                    onRetryProfile={() => void data.retryProfile()}
                   />
                 }
                 actions={pageActions}
@@ -192,20 +198,23 @@ function GroupProfileBody({
                   expandLabel="打开完整群资料"
                   closeLabel="关闭群资料"
                 />
-                {/* 快速名片同样只让正文滚动，操作条做 footer。 */}
-                <ProfileCardBody key={`${data.scope}:${conversation.id}`}>
+                {/* 快速名片：固定身份页头 + 独立滚动正文 + 固定底部操作条。 */}
+                <div className="weq-contact-card-header">
                   <GroupCardIdentity
                     conversation={conversation}
                     metrics={data.metrics}
                     extended={data.extended}
+                    omitBody
+                    profileStatus={
+                      data.profileError ? 'error' : data.profileRefreshing ? 'loading' : 'idle'
+                    }
+                    profileError={data.profileError}
+                    profileRetrying={data.profileRefreshing}
+                    onRetryProfile={() => void data.retryProfile()}
                   />
-                  {data.profileError ? (
-                    <ContactInlineError
-                      message={data.profileError}
-                      retrying={data.profileRefreshing}
-                      onRetry={() => void data.retryProfile()}
-                    />
-                  ) : null}
+                </div>
+                <ProfileCardBody key={`${data.scope}:${conversation.id}`}>
+                  <GroupCardIdentityBody conversation={conversation} />
                   <GroupCardContent
                     key={`${data.scope}:${conversation.id}`}
                     conversation={conversation}
@@ -218,13 +227,6 @@ function GroupProfileBody({
                 </ProfileCardBody>
               </>
             )}
-            {embedded && data.profileError && !previewContent ? (
-              <ContactInlineError
-                message={data.profileError}
-                retrying={data.profileRefreshing}
-                onRetry={() => void data.retryProfile()}
-              />
-            ) : null}
             {embedded && !conversation.generated ? (
               <GroupProfileFeatures conversation={conversation} scope={data.scope} {...location} />
             ) : null}
@@ -258,7 +260,7 @@ function GroupProfileBody({
           member={member.value}
           anchor={member.anchor}
           groupCode={conversation.generated ? undefined : conversation.id}
-          groupName={conversation.group.name}
+          groupName={displayGroupName(conversation.group, conversation.id)}
           onClose={() => setMember(null)}
         />
       ) : null}

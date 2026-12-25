@@ -156,7 +156,7 @@ export function AnnualReportEntry({
         )}
       </button>
 
-      <p className="weq-entry-foot">私聊 + 群聊 · 不含数据线与服务号 · 全部在本机计算</p>
+      <p className="weq-entry-foot">私聊 + 群聊，不含数据线与服务号，全部在本机计算</p>
     </div>
   );
 }

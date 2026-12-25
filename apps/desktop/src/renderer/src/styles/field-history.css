@@ -9,7 +9,7 @@
 .weq-field-record-time small,
 .weq-field-first,
 .weq-field-previous {
-  color: var(--weq-fg-secondary);
+  color: var(--weq-fg-time);
   font-size: 12px;
 }
 .weq-field-record-value {

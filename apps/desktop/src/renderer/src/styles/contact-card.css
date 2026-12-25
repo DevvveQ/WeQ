@@ -1,3 +1,5 @@
+@import './profile-avatar.css';
+
 /*
  * 联系人名片与资料页外壳的私有样式。
  *
@@ -29,12 +31,25 @@ html[data-theme='dark'] .weq-contact-card {
   box-sizing: border-box;
   width: min(390px, calc(100vw - 24px));
   max-width: calc(100vw - 24px);
-  max-height: min(calc(100dvh - 24px), 720px);
-  padding: 22px 16px 14px;
+  max-height: min(calc(100dvh - 24px), 540px);
+  padding: 20px 16px 14px;
   border: 1px solid var(--weq-border-subtle);
   border-radius: 14px;
   background: var(--weq-bg-surface);
   box-shadow: var(--weq-shadow-card);
+}
+
+/* 个人与群快速名片浮层采用固定宽高（按视口安全钳位），异步字段加载不触发卡片尺寸/位置跳动。 */
+.weq-nonmodal-layer[tabindex]
+> .weq-member-pop.weq-contact-card:not(.weq-group-page):not(.is-previewing-chat),
+.weq-member-pop.weq-contact-card:not(.weq-group-page):not(.is-previewing-chat) {
+  display: flex;
+  flex-direction: column;
+  width: min(390px, calc(100vw - 24px));
+  height: min(540px, calc(100dvh - 24px));
+  max-height: min(540px, calc(100dvh - 24px));
+  overflow: hidden;
+  padding: 18px 18px 0;
 }
 
 .weq-nonmodal-layer > .weq-contact-card {
@@ -97,7 +112,7 @@ html[data-theme='dark'] .weq-contact-card {
   border-radius: 10px;
 }
 
-.weq-profile-card-controls > button:hover {
+.weq-profile-card-controls > button:hover:not(:disabled) {
   background: color-mix(in srgb, var(--weq-fg-primary) 6%, transparent);
   color: var(--weq-fg-primary);
 }
@@ -119,22 +134,87 @@ html[data-theme='dark'] .weq-contact-card {
   display: flex;
   flex-direction: row;
   align-items: center;
-  gap: 14px;
+  gap: var(--weq-profile-row-gap);
   min-width: 0;
   text-align: start;
 }
 
 .weq-profile-hero.weq-contact-identity .weq-profile-avatar,
-.weq-contact-identity .weq-profile-avatar {
+.weq-contact-identity .weq-profile-avatar,
+.weq-group-card .weq-profile-avatar {
   position: relative;
-  flex: 0 0 64px;
-  width: 64px;
-  height: 64px;
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 var(--weq-profile-avatar-stage);
+  width: var(--weq-profile-avatar-stage);
+  height: var(--weq-profile-avatar-stage);
   padding: 0;
+  margin: 0;
   border: 0;
-  border-radius: 14px;
+  border-radius: var(--weq-profile-avatar-plain-radius);
   background: transparent;
+  overflow: visible;
+  box-sizing: border-box;
   cursor: pointer;
+}
+
+.weq-profile-hero.weq-contact-identity .weq-profile-avatar .avatar,
+.weq-contact-identity .weq-profile-avatar .avatar,
+.weq-group-card .weq-profile-avatar .avatar {
+  width: var(--weq-profile-avatar-plain-size);
+  height: var(--weq-profile-avatar-plain-size);
+  border-radius: var(--weq-profile-avatar-plain-radius);
+}
+
+.weq-profile-hero.weq-contact-identity .weq-profile-avatar .avatar img,
+.weq-contact-identity .weq-profile-avatar .avatar img,
+.weq-group-card .weq-profile-avatar .avatar img {
+  border-radius: calc(var(--weq-profile-avatar-plain-radius) - 1px);
+}
+
+/* 挂件就绪后切回圆形并严格保持 0.6 比例；外层槽位恒定，挂件向四周留白等比外扩，加载/卸载 0px 位移。 */
+.weq-profile-hero.weq-contact-identity .weq-profile-avatar.has-pendant,
+.weq-contact-identity .weq-profile-avatar.has-pendant {
+  padding: 0;
+  border-radius: 50%;
+}
+
+.weq-profile-hero.weq-contact-identity .weq-profile-avatar.has-pendant .avatar,
+.weq-contact-identity .weq-profile-avatar.has-pendant .avatar {
+  width: var(--weq-profile-avatar-size);
+  height: var(--weq-profile-avatar-size);
+  border-radius: 50%;
+}
+
+.weq-profile-hero.weq-contact-identity .weq-profile-avatar.has-pendant .avatar img,
+.weq-contact-identity .weq-profile-avatar.has-pendant .avatar img {
+  border-radius: 50%;
+}
+
+.weq-contact-identity .weq-group-avatar-tools {
+  flex: 0 0 var(--weq-profile-avatar-stage);
+  width: var(--weq-profile-avatar-stage);
+  height: var(--weq-profile-avatar-stage);
+}
+
+.weq-contact-identity .weq-group-avatar-tools > .weq-group-avatar-edit {
+  inset-block-end: -4px;
+  inset-inline-end: -4px;
+}
+
+.weq-contact-identity .weq-group-avatar-tools > .weq-profile-field-history {
+  inset-block-end: -4px;
+  inset-inline-start: -4px;
+}
+
+.weq-profile-avatar > .weq-virtual-avatar-badge {
+  right: -2px;
+  bottom: -2px;
+}
+
+.weq-profile-avatar.has-pendant > .weq-virtual-avatar-badge {
+  right: var(--weq-profile-avatar-inset);
+  bottom: var(--weq-profile-avatar-inset);
 }
 
 .weq-contact-identity .weq-profile-avatar:focus-visible {
@@ -299,12 +379,13 @@ html[data-theme='dark'] .weq-contact-card {
   cursor: default;
 }
 
+/* 挂件绝对叠加在固定头像槽上，与头像同心且严格保持 0.6 比例；加载/卸载 0px 位移。 */
 .weq-contact-pendant {
   position: absolute;
   top: 50%;
   left: 50%;
-  width: 152%;
-  height: 152%;
+  width: var(--weq-profile-pendant-size);
+  height: var(--weq-profile-pendant-size);
   max-width: none;
   max-height: none;
   transform: translate(-50%, -50%);
@@ -312,25 +393,8 @@ html[data-theme='dark'] .weq-contact-card {
   pointer-events: none;
 }
 
-/* 挂件预览与 QQ 装扮页一致：头像直径为挂件图片的 60%，两者同心。
- * 挂件占按钮的 152%，头像也按这个尺寸换算，不能套用主页的特殊缩放。 */
-.weq-contact-identity .weq-profile-avatar.has-pendant {
-  display: inline-grid;
-  place-items: center;
-  overflow: visible;
-  /* 在身份区内为挂件四周留出空间，避免滚动容器裁切。 */
-  margin: calc(64px * 0.26);
-  border-radius: 50%;
-}
-
-.weq-contact-identity .weq-profile-avatar.has-pendant .avatar {
-  width: calc(152% * 0.6);
-  height: calc(152% * 0.6);
-  border-radius: 50%;
-}
-
-.weq-contact-identity .weq-profile-avatar.has-pendant .avatar img {
-  border-radius: 50%;
+.weq-contact-pendant.is-loading {
+  opacity: 0;
 }
 
 /* 名片里分区之间用一条 hairline 分隔；资料页正文不画行线，只靠间距。 */
@@ -431,11 +495,14 @@ html[data-theme='dark'] .weq-contact-card {
   padding: 0;
   border: 0;
   border-radius: 8px;
+  overflow: hidden;
   background: transparent;
   cursor: pointer;
 }
 
 .weq-contact-qqshow img {
+  display: block;
+  margin: 0 auto;
   max-width: 100%;
   height: 100%;
   object-fit: contain;
@@ -507,6 +574,17 @@ html[data-theme='dark'] .weq-contact-card {
   outline-offset: 2px;
 }
 
+.weq-contact-signature-value.is-empty {
+  color: var(--weq-fg-time);
+}
+
+.weq-contact-signature > .weq-contact-signature-text:hover .weq-contact-signature-value.is-empty,
+.weq-contact-signature
+  > .weq-contact-signature-text:focus-visible
+  .weq-contact-signature-value.is-empty {
+  color: inherit;
+}
+
 .weq-contact-signature > button svg {
   transition: transform 120ms ease;
 }
@@ -516,7 +594,7 @@ html[data-theme='dark'] .weq-contact-card {
 }
 
 .weq-contact-signature-time {
-  color: var(--weq-fg-secondary);
+  color: var(--weq-fg-time);
   font-size: 12px;
 }
 
@@ -560,39 +638,49 @@ html[data-theme='dark'] .weq-contact-card {
   z-index: 1;
   /* 操作条上方留 6px 余量：滚到底时最后一行不会贴着分隔线。 */
   margin-top: 18px;
-  margin-inline: -16px;
+  margin-inline: -18px;
   margin-bottom: -14px;
-  padding: 10px 16px;
+  padding: 10px 18px;
   border-top: 1px solid var(--weq-border-subtle);
   background: var(--weq-bg-surface);
   border-radius: 0 0 14px 14px;
 }
 
 /*
- * 快速名片（联系人 / 群）改为「正文滚动 + 操作条 footer」：
- * 卡片本身不再滚动，操作条不浮在正文上，正文在它上方结束，滚到哪都不会露出半截字段行。
+ * 快速名片（联系人 / 群）：固定身份页头 + 独立滚动正文 + 固定操作条 footer。
+ * 卡片本身不再滚动或因异步内容重算高度，正文在页头与操作条之间平滑滚动。
  */
-.weq-member-pop.weq-contact-card:not(.weq-group-page) {
-  overflow: hidden;
-  padding-bottom: 0;
+.weq-member-pop.weq-contact-card:not(.weq-group-page) > .weq-contact-card-header,
+.weq-member-pop.weq-contact-card:not(.weq-group-page)
+  > .weq-group-page-content
+  > .weq-contact-card-header {
+  flex: 0 0 auto;
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--weq-border-subtle);
 }
 
 .weq-member-pop.weq-contact-card:not(.weq-group-page) > .weq-contact-card-body,
 .weq-member-pop.weq-contact-card:not(.weq-group-page)
   > .weq-group-page-content
   > .weq-contact-card-body {
-  flex: 1 1 auto;
+  flex: 1 1 0;
   min-height: 0;
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
   /* 滚动条向卡片右内距借位，留槽之外再隔开正文，避免遮住标签和照片。 */
   margin-inline-end: -8px;
-  padding: 0 8px 10px 0;
+  padding: 10px 8px 10px 0;
   scrollbar-gutter: stable;
   scrollbar-width: auto;
   /* 覆盖全局原生细滚动条，使用下方有明确槽宽的 Chromium 样式。 */
   scrollbar-color: auto !important;
+}
+
+.weq-member-pop.weq-contact-card:not(.weq-group-page)
+  .weq-contact-card-body
+  .weq-contact-identity-body {
+  margin-top: 0;
 }
 
 .weq-contact-card-content {
@@ -623,11 +711,109 @@ html[data-theme='dark'] .weq-contact-card {
   > .weq-profile-card-actions {
   position: static;
   flex: 0 0 auto;
-  margin: 0 -16px;
-  padding: 10px 16px;
+  min-height: 52px;
+  margin: 0 -18px;
+  padding: 10px 18px;
   border-top: 1px solid var(--weq-border-subtle);
   border-radius: 0 0 14px 14px;
   background: var(--weq-bg-surface);
+}
+
+/* ---------- 固定 18×18 异步字段状态槽位 ---------- */
+
+.weq-async-field-status {
+  position: relative;
+  display: inline-flex;
+  flex: 0 0 18px;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--weq-fg-muted);
+  vertical-align: middle;
+  line-height: 1;
+}
+
+.weq-async-field-status.is-error {
+  color: color-mix(in srgb, var(--weq-warning, #d97706) 76%, var(--weq-fg-secondary));
+}
+
+.weq-async-field-status.is-retryable {
+  cursor: pointer;
+}
+
+.weq-async-field-icon-alert,
+.weq-async-field-icon-retry {
+  position: absolute;
+  inset: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: opacity 120ms ease;
+}
+
+.weq-async-field-icon-alert {
+  opacity: 1;
+}
+
+.weq-async-field-icon-retry {
+  opacity: 0;
+}
+
+.weq-async-field-status.is-retryable:is(:hover, :focus-visible) {
+  background: color-mix(in srgb, var(--weq-accent-effective) 10%, transparent);
+  color: var(--weq-accent-effective);
+}
+
+.weq-async-field-status.is-retryable:is(:hover, :focus-visible) .weq-async-field-icon-alert {
+  opacity: 0;
+}
+
+.weq-async-field-status.is-retryable:is(:hover, :focus-visible) .weq-async-field-icon-retry {
+  opacity: 1;
+}
+
+.weq-async-field-status.is-retryable:focus-visible {
+  outline: 2px solid var(--weq-accent-effective);
+  outline-offset: 1px;
+}
+
+.weq-profile-data-value-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.weq-profile-data-value-main {
+  min-width: 0;
+}
+
+.weq-group-preview-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.weq-group-preview-row > .weq-group-preview-avatars {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.weq-group-page .weq-profile-section-block:has(.weq-async-field-status[data-status='error']) {
+  display: grid;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .weq-async-field-icon-alert,
+  .weq-async-field-icon-retry {
+    transition: none;
+  }
 }
 
 .weq-contact-actions button {
@@ -656,9 +842,14 @@ html[data-theme='dark'] .weq-contact-card {
   color: var(--weq-fg-secondary);
 }
 
-.weq-contact-actions .weq-contact-secondary:not(.weq-set-btn-primary):hover {
+.weq-contact-actions .weq-contact-secondary:not(.weq-set-btn-primary):hover:not(:disabled) {
   border-color: color-mix(in srgb, var(--weq-accent-effective) 40%, transparent);
   color: var(--weq-accent-effective);
+}
+
+.weq-contact-actions .weq-contact-secondary:disabled {
+  cursor: default;
+  opacity: 0.5;
 }
 
 .weq-contact-actions button:focus-visible {
@@ -768,9 +959,9 @@ html[data-theme='dark'] .weq-profile-dialog.weq-contact-profile-v2 {
   cursor: pointer;
 }
 
-.weq-profile-page-close:hover,
-.weq-profile-page-refresh:hover,
-.weq-profile-page-toolbar .weq-profile-page-settings:hover {
+.weq-profile-page-close:hover:not(:disabled),
+.weq-profile-page-refresh:hover:not(:disabled),
+.weq-profile-page-toolbar .weq-profile-page-settings:hover:not(:disabled) {
   background: color-mix(in srgb, var(--weq-fg-primary) 6%, transparent);
   color: var(--weq-fg-primary);
 }
@@ -803,7 +994,7 @@ html[data-theme='dark'] .weq-profile-dialog.weq-contact-profile-v2 {
 }
 
 .weq-contact-speech time {
-  color: var(--weq-fg-muted);
+  color: var(--weq-fg-time);
   font-size: 12px;
 }
 
@@ -821,6 +1012,15 @@ html[data-theme='dark'] .weq-profile-dialog.weq-contact-profile-v2 {
   .weq-contact-card {
     width: min(390px, calc(100vw - 20px));
     max-width: calc(100vw - 20px);
+  }
+}
+
+@media (max-width: 420px), (pointer: coarse) {
+  .weq-member-pop.weq-contact-card:not(.weq-group-page)
+    .weq-contact-card-header
+    > .weq-profile-hero {
+    margin-top: 24px;
+    padding-inline-end: 0;
   }
 }
 

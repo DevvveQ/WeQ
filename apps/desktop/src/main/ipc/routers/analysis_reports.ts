@@ -146,7 +146,7 @@ export function createAnalysisReportsRouter(
               id: taskId,
               kind: 'analysis',
               reportId: id,
-              name: `${report.request.name} · 分析`,
+              name: `${report.request.name}（分析）`,
               display: {
                 action: {
                   buddy: '生成好友分析',
@@ -156,7 +156,7 @@ export function createAnalysisReportsRouter(
                 subject: report.request.name,
                 context: [report.request.groupName, report.request.period]
                   .filter(Boolean)
-                  .join(' · '),
+                  .join('，'),
               },
               scope: { uin: input.expectedAccountUin, configId: input.expectedAccountConfigId },
               status: report.status,

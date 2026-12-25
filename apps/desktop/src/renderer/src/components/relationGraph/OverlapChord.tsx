@@ -1,5 +1,5 @@
 /**
- * 群成员重合 · 和弦图。
+ * 群成员重合 - 和弦图。
  *
  * 外圈每个弧段是一个群，弧段之间连线的粗细 / 浓淡 = 两个群的共同成员数。数据来自
  * {@link buildOverlapModel}（与力图的群模式同一份 `groupCodes`，不重复扫库）。
@@ -275,7 +275,13 @@ export function OverlapChord({
                   }
                 >
                   <title>
-                    {`${byCode.get(link.pair.a)?.group.name} ↔ ${byCode.get(link.pair.b)?.group.name}\n共同成员 ${link.pair.weight} 人`}
+                    {`${(() => {
+                      const a = byCode.get(link.pair.a)?.group;
+                      return a?.remark?.trim() || a?.name || '';
+                    })()} ↔ ${(() => {
+                      const b = byCode.get(link.pair.b)?.group;
+                      return b?.remark?.trim() || b?.name || '';
+                    })()}\n共同成员 ${link.pair.weight} 人`}
                   </title>
                 </path>
               );
@@ -298,7 +304,7 @@ export function OverlapChord({
                   <path
                     className={`weq-ov-chord-arc${picked === arc.group.code ? ' is-picked' : ''}`}
                     d={arcPath(cx, cy, rOuter, rInner * 0.82, arc.a0, arc.a1)}
-                    aria-label={`${arc.group.name}，成员 ${arc.group.memberCount} 人，交集总量 ${arc.group.overlapSum}`}
+                    aria-label={`${arc.group.remark?.trim() || arc.group.name}，成员 ${arc.group.memberCount} 人，交集总量 ${arc.group.overlapSum}`}
                     onMouseEnter={(event) => {
                       setHovered(arc.group.code);
                       const rect = wrapRef.current?.getBoundingClientRect();
@@ -364,9 +370,10 @@ export function OverlapChord({
                       transform={`rotate(${(arc.mid * 180) / Math.PI + (flip ? 180 : 0)} ${labelX} ${labelY + 4})`}
                       opacity={dim ? 0.35 : 1}
                     >
-                      {arc.group.name.length > 12
-                        ? `${arc.group.name.slice(0, 12)}…`
-                        : arc.group.name}
+                      {(() => {
+                        const label = arc.group.remark?.trim() || arc.group.name;
+                        return label.length > 12 ? `${label.slice(0, 12)}…` : label;
+                      })()}
                     </text>
                   ) : null}
                 </g>
@@ -400,9 +407,9 @@ export function OverlapChord({
                 </text>
                 <text className="weq-ov-chord-center-tip" x={cx} y={cy + 54} textAnchor="middle">
                   {direction === 'small' ? (
-                    <NumericText as="tspan">{`${partners.length} 个群可比较 · 双击看最不重合的`}</NumericText>
+                    <NumericText as="tspan">{`${partners.length} 个群可比较，双击看最不重合的`}</NumericText>
                   ) : (
-                    <NumericText as="tspan">{`${partners.length} 个群有交集 · 双击看最重合的`}</NumericText>
+                    <NumericText as="tspan">{`${partners.length} 个群有交集，双击看最重合的`}</NumericText>
                   )}
                 </text>
               </>
@@ -412,7 +419,7 @@ export function OverlapChord({
                   {<tspan className="weq-number weq-number-inherit">{model.groups.length}</tspan>}
                 </text>
                 <text className="weq-ov-chord-center-sub" x={cx} y={cy + 20} textAnchor="middle">
-                  个群 ·{' '}
+                  个群，
                   <tspan className="weq-number weq-number-inherit">
                     {model.totalPeople.toLocaleString('zh-CN')}
                   </tspan>{' '}
@@ -436,7 +443,7 @@ export function OverlapChord({
               <span className="weq-number weq-number-inherit">
                 {focusGroup.memberCount.toLocaleString('zh-CN')}
               </span>{' '}
-              人 ·{' '}
+              人，
               {direction === 'small' ? (
                 <NumericText>{`${partners.length} 个群可比较`}</NumericText>
               ) : (
@@ -460,8 +467,8 @@ export function OverlapChord({
                 }
               >
                 <AvatarPicture className="weq-ov-chord-pair-avatar" src={group.avatarUrl} group />
-                <span className="weq-ov-chord-pair-name" title={group.name}>
-                  {group.name}
+                <span className="weq-ov-chord-pair-name" title={group.remark?.trim() || group.name}>
+                  {group.remark?.trim() || group.name}
                 </span>
                 <span className={`weq-ov-chord-pair-weight${weight === 0 ? ' is-zero' : ''}`}>
                   <NumericText>{weight === 0 ? '无' : `${weight}`}</NumericText>
@@ -469,7 +476,7 @@ export function OverlapChord({
               </button>
             ))}
           </div>
-          <p className="weq-ov-chord-panel-foot">数字 = 两个群的共同成员数 · 点一行看成员</p>
+          <p className="weq-ov-chord-panel-foot">数字 = 两个群的共同成员数，点一行看成员</p>
         </aside>
       ) : null}
 
@@ -483,7 +490,7 @@ export function OverlapChord({
             </span>
           )}
           <span>
-            <span className="weq-number weq-number-inherit">{tipGroup.poolSize}</span> 位群友 ·{' '}
+            <span className="weq-number weq-number-inherit">{tipGroup.poolSize}</span> 位群友，
             <span className="weq-number weq-number-inherit">{tipGroup.overlapSum}</span> 次交集
           </span>
         </div>

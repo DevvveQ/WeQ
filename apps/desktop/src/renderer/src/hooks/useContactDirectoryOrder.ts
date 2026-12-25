@@ -60,6 +60,7 @@ export function useContactDirectoryOrder(
         void utils.account.listBuddies.invalidate();
         void utils.account.listCategories.invalidate();
         void utils.account.listAllGroups.invalidate();
+        void utils.account.listRecentContacts.invalidate();
       }
     },
   });

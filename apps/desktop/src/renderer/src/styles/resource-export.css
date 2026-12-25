@@ -6,6 +6,7 @@
 
 .weq-resource-export-dialog {
   width: min(620px, 100%);
+  height: min(540px, 88vh);
   border-radius: 8px;
   background: var(--weq-bg-surface);
   color: var(--weq-fg-primary);

@@ -12,6 +12,7 @@ export const qa = {
   calls: [] as Array<{ path: string; input: Record<string, unknown> }>,
   settings: normalizeContactCard({
     visible: {
+      pendant: new URLSearchParams(location.search).has('pendant'),
       qid: true,
       company: true,
       description: true,
@@ -36,6 +37,8 @@ export const qa = {
   failWrite: false,
   preferencesReady: !new URLSearchParams(location.search).has('preferences-loading'),
   failLabels: false,
+  failYundong: false,
+  loadingYundong: false,
   profileEnabled: false,
   noConversation: false,
   pendingProfiles: 0,
@@ -73,6 +76,43 @@ const result = (data?: unknown) => ({
   error: null,
   refetch: async () => ({ data }),
 });
+function yundongImage(color: string) {
+  return `data:image/svg+xml,${encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><circle cx="24" cy="24" r="22" fill="${color}"/><circle cx="24" cy="24" r="10" fill="rgba(255,255,255,.72)"/></svg>`,
+  )}`;
+}
+function yundongRecordFixtures(todaySteps: number) {
+  const now = new Date(Date.now() + 8 * 60 * 60 * 1000);
+  const base = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  return Array.from({ length: 30 }, (_, index) => ({
+    dateTimestamp: (base - (29 - index) * 86400000) / 1000 - 8 * 3600,
+    daySteps: index === 29 ? todaySteps : index % 7 === 0 ? 0 : 4800 + ((index * 2711) % 15000),
+    praiseCount: 0,
+    praised: false,
+    smartDeviceSummaries: [],
+  }));
+}
+function yundongRankFixtures() {
+  return [
+    { uin: qa.account, nick: '合成名片昵称', steps: 12927 },
+    { uin: '10002', nick: '林同学', steps: 11200 },
+    { uin: '10003', nick: '示例好友甲', steps: 9800 },
+    { uin: '10004', nick: '示例好友乙', steps: 8640 },
+    { uin: '10005', nick: '示例好友丙', steps: 7200 },
+  ].map((member, index) => ({
+    ...member,
+    icon: yundongImage(index === 0 ? '#2f9cff' : '#8fb7d9'),
+    rank: index,
+    phoneModel: '',
+    praiseCount: 0,
+    praised: false,
+    state: 0,
+    praiseTime: 0,
+    gapSteps: 0,
+    honorImage: '',
+    deviceInfo: null,
+  }));
+}
 function value(path: string, input: Record<string, unknown>) {
   if (path === 'account.qqWrite.memberDetails') {
     // 成员详情必须按群返回：否则切换群聊后在线读回会用上一个群的昵称/头衔覆盖当前群。
@@ -455,6 +495,52 @@ function value(path: string, input: Record<string, unknown>) {
   if (path === 'account.qqActions.onlinePerson')
     return { uin, nickname: '合成资料', level: 64, sex: 'unknown', age: 0 };
   if (path === 'account.profileExtras.energy') return { targetUin: uin, score: 831, level: 987 };
+  if (path === 'account.profileExtras.yundongActivity')
+    return {
+      targetUin: uin,
+      profile: { uin, icon: '', nick: uin === qa.account ? '合成名片昵称' : '林同学' },
+      step: {
+        icon: yundongImage('#2f9cff'),
+        name: '步行',
+        steps: 12927,
+        updateTimestamp: 1798216514,
+        praiseCount: 2,
+        praised: false,
+        calorie: { calories: 646, prompt: '1.6个 薯条', icon: yundongImage('#ff9b42') },
+        stepTitle: {
+          title: '日行万里',
+          emoji: yundongImage('#f3b23c'),
+          nextTitle: '暴走模式',
+          nextStep: 20001,
+        },
+        stepsChart: null,
+        heartChart: null,
+        device: null,
+      },
+      smartDeviceSummaries: [],
+      activityRecordModules: [],
+      smartDeviceBindRemind: false,
+      aiAuthAuthorized: false,
+    };
+  if (path === 'account.profileExtras.yundongRecords')
+    return { targetUin: uin, records: yundongRecordFixtures(12927) };
+  if (path === 'account.profileExtras.yundongIndex')
+    return {
+      targetUin: uin,
+      timestamp: Date.now(),
+      newCalendarStart: 0,
+      pageData: {
+        honorRecords: [],
+        isFollowed: false,
+        stepModule: null,
+        markModule: null,
+        rankModule: { rankList: yundongRankFixtures(), focusedList: [] },
+        news: '',
+        isWelfareDay: false,
+      },
+      composeConfig: {},
+      calendarData: null,
+    };
   if (path === 'account.profileExtras.details')
     return {
       targetUin: uin,
@@ -595,10 +681,36 @@ function rpc(path: string[] = []): unknown {
         return (input: Record<string, unknown> = {}, options: { enabled?: boolean } = {}) => {
           useFixture();
           if (options.enabled !== false) record(name, input, true);
+          if (options.enabled !== false && name.startsWith('account.profileExtras.yundong')) {
+            if (qa.loadingYundong)
+              return {
+                ...result(),
+                data: undefined,
+                isLoading: true,
+                isInitialLoading: true,
+                isFetching: true,
+                error: null,
+                refetch: async () => ({ data: value(name, input) }),
+              };
+            if (qa.failYundong)
+              return {
+                ...result(),
+                data: undefined,
+                isLoading: false,
+                isInitialLoading: false,
+                isFetching: false,
+                error: new Error('合成运动读取失败'),
+                refetch: async () => ({ data: value(name, input), isError: false }),
+              };
+          }
           const data = options.enabled === false ? undefined : value(name, input);
           return name.endsWith('personalityLabels') && qa.failLabels
             ? { ...result(), error: new Error('合成标签失败') }
-            : { ...result(data), refetch: async () => ({ data: value(name, input) }) };
+            : {
+                ...result(data),
+                isInitialLoading: false,
+                refetch: async () => ({ data: value(name, input) }),
+              };
         };
       if (key === 'useInfiniteQuery')
         return (input: Record<string, unknown> = {}, options: { enabled?: boolean } = {}) => {

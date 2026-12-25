@@ -117,7 +117,7 @@ try {
             // 无常驻元数据：+1 与发送圈垂直居中于正文，互换零抖动
             for (const control of ['sending', 'repeat']) {
               for (const side of ['theirs', 'mine']) {
-                for (const heading of ['', 'Lv17 · 白银 发送者']) {
+                for (const heading of ['', 'Lv17 白银 发送者']) {
                   for (const text of ['过早', '第一行\n第二行\n第三行', '媒体']) {
                     addCase({
                       id: `bare-${control}-${side}-${heading ? 'h' : 'n'}-${text.length}`,

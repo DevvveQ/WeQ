@@ -818,17 +818,11 @@ button.weq-dbm-db:hover,
 .weq-dbm-db-foot {
   display: flex;
   flex-wrap: wrap;
-  gap: 3px 0;
+  gap: 3px 10px;
   margin-top: auto;
   color: var(--weq-fg-muted);
   font-size: 10.5px;
   font-variant-numeric: tabular-nums;
-}
-
-.weq-dbm-db-foot > span + span::before {
-  margin: 0 6px;
-  color: var(--weq-border-strong);
-  content: '·';
 }
 
 .weq-dbm-db-foot .is-warn {
@@ -1144,8 +1138,8 @@ button.weq-dbm-db:hover,
 }
 
 .weq-dbm-history-actions .weq-set-iconbtn {
-  width: 30px;
-  height: 30px;
+  width: 28px;
+  height: 28px;
 }
 
 .weq-dbm-settings > .weq-dialog-head {

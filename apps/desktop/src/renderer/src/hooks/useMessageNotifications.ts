@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { NEW_CONV_FRESH_SEC } from '@weq/service/live-message';
+import { displayGroupName } from '@weq/service/display-name';
 import type { PlainElement } from '@weq/service/message-plain-text';
 import { client } from '../trpc/client';
 import {
@@ -187,7 +188,7 @@ export function useMessageNotifications(options: {
                 groupAssistant,
                 name:
                   conversation.type === 'group'
-                    ? conversation.group.name
+                    ? displayGroupName(conversation.group, conversation.id)
                     : conversation.otherUser.displayName,
                 highlights: conversation.highlights,
               },
@@ -1097,7 +1098,10 @@ export function useMessageNotifications(options: {
     if (!conversationNotificationIncluded(scopes, 'reaction', groupPolicy)) return;
     const currentGeneration = generation.current;
     const emojiText = formatReactionEmojiText(event.emojiCode);
-    const groupName = notificationInlineText(group?.name.trim() || `群聊 ${event.groupCode}`, 28);
+    const groupName = notificationInlineText(
+      group ? displayGroupName(group, `群聊 ${event.groupCode}`) : `群聊 ${event.groupCode}`,
+      28,
+    );
     const resolveActor = async (): Promise<string> => {
       if (latest.current.privacy || !event.operatorUid) return '';
       const resolver = latest.current.resolveGroupSenderName;
@@ -1133,7 +1137,7 @@ export function useMessageNotifications(options: {
       const hidden = latest.current.privacy;
       const actor = notificationInlineText(actorName || '群成员', 24);
       const rawBody = `${actor} 用 ${emojiText} 回应了你的消息`;
-      const title = hidden ? PRIVATE_REACTION_NOTICE.title : `表情回应 · ${groupName}`;
+      const title = hidden ? PRIVATE_REACTION_NOTICE.title : `表情回应：${groupName}`;
       const body = hidden ? PRIVATE_REACTION_NOTICE.body : notificationInlineText(rawBody, 200);
       const detail = hidden ? undefined : rawBody.slice(0, 2048);
       const identity = `reaction:${event.id}`;

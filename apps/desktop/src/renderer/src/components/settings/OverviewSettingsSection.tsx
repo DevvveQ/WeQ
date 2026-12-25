@@ -340,7 +340,7 @@ function cardStatuses(
     protection.restartSuggested && antiRecallRestartLabel,
   ]
     .filter(Boolean)
-    .join(' · ');
+    .join('，');
   if (protection.method === 'off') recall.state = 'idle';
   else if (protection.state === 'installed' || protection.state === 'weq') recall.state = 'active';
   if (protection.state === 'error') recall.tone = 'error';
@@ -357,6 +357,7 @@ function cardStatuses(
   ai.dots = [
     { label: '推荐回复', filled: data.ai.enabled.replySuggestions },
     { label: '意图感知', filled: data.ai.enabled.intentSense },
+    { label: '群聊事件', filled: data.ai.enabled.groupEvents },
     { label: '互动画像', filled: data.ai.enabled.interactionProfile },
   ];
   const enabled = ai.dots.filter((dot) => dot.filled).map((dot) => dot.label);
@@ -369,6 +370,7 @@ function cardStatuses(
     ai.detail = {
       'reply-suggestions': '推荐回复待选模型',
       'intent-sense': '意图感知待选模型',
+      'group-events': '群聊事件待选文本模型',
       'interaction-profile': '互动画像待选模型',
     }[ai.target];
     ai.tone = 'attention';
@@ -459,11 +461,11 @@ function cardStatuses(
   version.detail =
     app.state === 'available' && app.latest ? (
       <>
-        {channel} · 发现{' '}
+        {channel}，发现{' '}
         <span className="weq-number weq-number-inherit">v{app.latest.replace(/^v/, '')}</span>
       </>
     ) : (
-      [channel, update].filter(Boolean).join(' · ')
+      [channel, update].filter(Boolean).join('，')
     );
   if (app.state === 'error') version.tone = 'error';
   if (['available', 'paused', 'downloaded'].includes(app.state)) version.tone = 'attention';
@@ -602,7 +604,7 @@ export function OverviewSettingsSection({
                 : undefined,
             ]
               .filter(Boolean)
-              .join(' · ') || undefined
+              .join('，') || undefined
           }
         />
         <Metric

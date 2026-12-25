@@ -203,7 +203,7 @@ export class BackgroundTaskRegistry {
     if (!input.logs) {
       this.autoLogs.add(task.id);
       task.logs = [];
-      this.appendLog(task, `开始：${task.name}${task.note ? ` · ${task.note}` : ''}`);
+      this.appendLog(task, `开始：${task.name}${task.note ? `，${task.note}` : ''}`);
     }
     this.tasks = [...this.tasks, task];
     this.emit();
@@ -370,7 +370,7 @@ export class BackgroundTaskRegistry {
       next.note,
     ]
       .filter(Boolean)
-      .join(' · ');
+      .join('，');
     if (text) this.appendLog(next, text);
     return next;
   }

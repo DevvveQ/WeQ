@@ -344,9 +344,10 @@ function renderReference(
         const path = relative(dirname(REFERENCE), join(DOCS, file!)).replaceAll('\\', '/');
         return `[${index === 0 ? '说明' : `说明 ${index + 1}`}](${path.startsWith('.') ? path : `./${path}`}${anchor ? `#${anchor}` : ''})`;
       });
-      const description = [cell(feature.label), feature.summary && cell(feature.summary), ...links]
+      const head = [cell(feature.label), feature.summary && cell(feature.summary)]
         .filter(Boolean)
-        .join(' · ');
+        .join('：');
+      const description = links.length ? `${head}（${links.join('、')}）` : head;
       const tools = (feature.tools ?? []).map((name) => `\`${name}\``).join('、') || '—';
       lines.push(`| ${description} | \`${feature.id}\` | ${clients} | ${cell(entry)} | ${tools} |`);
     }

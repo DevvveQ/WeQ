@@ -74,12 +74,17 @@ export function GiftArkContent({ gift }: { gift: GiftArk }) {
             </div>
           ) : null}
         </div>
-        <div className="weq-ark-gift-art" aria-hidden>
-          <div className="weq-ark-gift-poster" data-playing={playback === 'playing'}>
+        <div className="weq-ark-gift-art">
+          <div className="weq-ark-gift-poster" data-playing={playback === 'playing'} aria-hidden>
             <GiftArt image={image} background={art.background} />
           </div>
           {direct && preview && active ? (
             <GiftArkAnimation key={play} urls={gift.animationUrls} onState={setPlayback} />
+          ) : null}
+          {direct && (playback === 'failed' || playback === 'loading') ? (
+            <span className="weq-ark-gift-status" role="status">
+              {playback === 'failed' ? '动效暂无法播放' : '正在加载动效…'}
+            </span>
           ) : null}
         </div>
       </div>
@@ -110,11 +115,6 @@ export function GiftArkContent({ gift }: { gift: GiftArk }) {
             >
               {playback === 'failed' ? '重试动效' : '重播动效'}
             </button>
-          ) : null}
-          {playback === 'failed' || playback === 'loading' ? (
-            <span className="weq-ark-desc" role="status">
-              {playback === 'failed' ? '动效暂无法播放' : '正在加载动效…'}
-            </span>
           ) : null}
         </div>
       ) : null}

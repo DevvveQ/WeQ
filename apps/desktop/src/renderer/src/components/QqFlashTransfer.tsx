@@ -49,7 +49,7 @@ function buildDesc(info: Record<string, unknown> | undefined): string {
   const size = formatBytes(Number(info?.fileBytes));
   if (size) parts.push(size);
   parts.push(expiryText(Number(info?.createTime)));
-  return parts.join(' · ');
+  return parts.join('，');
 }
 
 /** 从 flashTransferInfo / mqqrouter schema 里兜底拿 filesetId。 */
@@ -221,7 +221,7 @@ export function QqFlashTransferLink({ code }: { code: string }): ReactElement {
   return (
     <FlashCardView
       title="闪传文件"
-      desc="QQ闪传分享 · 点击复制链接"
+      desc="QQ闪传分享，点击复制链接"
       cover=""
       fallbackCover={[]}
       tailIcon=""

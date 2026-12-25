@@ -57,7 +57,8 @@ describe('贴表情请求反馈', () => {
     expect(pending?.getAttribute('aria-label')).toBe(`${label} ${code}`);
     expect(pending?.querySelector('.msg-reaction-count [role="status"]')).not.toBeNull();
     expect(doc.querySelectorAll('.msg-reaction-count [role="status"]')).toHaveLength(1);
-    expect(doc.querySelectorAll('button:disabled')).toHaveLength(2);
+    expect(doc.querySelectorAll('button:disabled')).toHaveLength(1);
+    expect(pending?.hasAttribute('disabled')).toBe(true);
     expect(doc.querySelector('.msg-reaction-count-value')?.textContent).toBe('12');
   });
 
