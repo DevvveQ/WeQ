@@ -2363,24 +2363,18 @@ export class CallSession {
   // ── 视频 ──
 
   /**
-   * 收到对端的摄像头控制包（`subType=4`，空体）。
+   * 收到对端的视频控制包（`subType=4`，空体）。
    *
-   * **不是「开启一次」的信号，而是周期性的状态公告。** 2026-10-25 真机抓包里，
-   * 一方在 14 秒内发了 **316 个**（每秒 20+），成对出现，`tick` 每对递增。
-   * 也就是说它更像「我还在发视频」的心跳，而不是「开 / 关」的边沿。
+   * **不能把它当成「对端打开了摄像头」的判据。** 同一条空包既是对端摄像头的
+   * 周期公告，也是「收到一帧」的 ACK（见 {@link sendVideoAck}）——本端在语音
+   * 通话里开摄像头后，对端回的 ACK 也会长这样，于是界面就会误显示「等待对方
+   * 画面…」。真正的开启信号只认收到对端视频包（{@link handleVideoPacket}）。
    *
-   * 早先实现按「收到即取反」处理 —— 在真机这种高频流下会每秒翻转 20 次，
-   * 界面表现为在「等待画面」和「画面」之间频闪，Linux 侧则一直转圈。
-   *
-   * 现在改成**幂等**：收到就置为「在接收」，关闭交给两条兜底 ——
-   * {@link startVideoWatchdog}（视频静默超时）和会话挂断。
+   * 这里只记录时间戳，让 {@link startVideoWatchdog} 在已确认接收后能靠控制包
+   * 续命；尚未到过对端视频时什么都不改。
    */
   private handleVideoControl(): void {
     this.lastVideoControlAt = this.timers.now();
-    if (this.videoReceiving) return;
-    this.videoReceiving = true;
-    this.log?.info('对端控制包：对端在发视频');
-    this.emit();
   }
 
   private handleVideoPacket(data: Uint8Array): void {
@@ -2391,11 +2385,11 @@ export class CallSession {
     const frame = this.videoAssembler.push(packet, this.timers.now());
     if (!frame) return;
 
-    // 控制包是权威信号（对端开 / 关），视频包只做兜底：万一控制包丢了，
-    // 收到真画面也该把状态点亮。
+    // 只有真正收到对端画面才确认「对端在发视频」；控制包与收帧 ACK 同形，
+    // 不能作为开启判据。
     if (!this.videoReceiving) {
       this.videoReceiving = true;
-      this.log?.info('开始接收对端视频（由视频包触发）', { subType: packet.subType });
+      this.log?.info('开始接收对端视频', { subType: packet.subType });
       this.emit();
     }
     this.receivedVideoFrames++;

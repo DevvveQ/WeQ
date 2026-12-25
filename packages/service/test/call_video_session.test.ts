@@ -702,27 +702,49 @@ describe('接收视频', () => {
     });
   });
 
-  it('控制包是周期公告，重复收到不翻转状态', async () => {
-    // 2026-10-25 真机抓包：一方 14 秒内发了 316 个控制包（每秒 20+）。
-    // 早先按「收到即取反」实现，界面会每秒闪 20 次。
+  it('对端控制包 / ACK 单独出现不会把 videoReceiving 置为 true', async () => {
+    // subType=4 同时是「收帧 ACK」：本端开摄像头后对端回的 ACK 与「对端开
+    // 摄像头」同形。仅收到控制包时不能显示「等待对方画面」。
     const ctx = makeSession();
     await connect(ctx);
     expect(ctx.session.snapshot().videoReceiving).toBe(false);
 
     ctx.transport.deliver(buildVideoControl({ sessionTs: 1, tick: 2 }));
+    expect(ctx.session.snapshot().videoReceiving).toBe(false);
+
+    // 即使在语音通话里本端先打开了摄像头（会发出控制包与视频帧），
+    // 对端的收帧 ACK 也不能把主画面切成「等待对方画面」。
+    ctx.session.setCamera(true);
+    for (let i = 0; i < 30; i++) {
+      ctx.transport.deliver(buildVideoControl({ sessionTs: 1, tick: 3 + i }));
+    }
+    expect(ctx.session.snapshot().videoSending).toBe(true);
+    expect(ctx.session.snapshot().videoReceiving).toBe(false);
+  });
+
+  it('收到对端视频帧后开始接收，重复控制包保持稳定', async () => {
+    const ctx = makeSession();
+    await connect(ctx);
+
+    const whole = new Uint8Array(26);
+    whole[0] = 20;
+    whole.set([0, 0, 0, 1, 0x40, 0x01], 20);
+    ctx.transport.deliver(videoPacket({ gidx: 0, pkgIdx: 0, totalPkg: 1, chunk: whole }));
     expect(ctx.session.snapshot().videoReceiving).toBe(true);
 
-    // 再来 30 条，状态必须稳住。
     for (let i = 0; i < 30; i++) {
       ctx.transport.deliver(buildVideoControl({ sessionTs: 1, tick: 3 + i }));
       expect(ctx.session.snapshot().videoReceiving).toBe(true);
     }
   });
 
-  it('控制包彻底停了之后由看门狗收敛为已关闭', async () => {
+  it('对端视频与控制包彻底停了之后由看门狗收敛为已关闭', async () => {
     const ctx = makeSession();
     await connect(ctx);
-    ctx.transport.deliver(buildVideoControl({ sessionTs: 1, tick: 2 }));
+    const whole = new Uint8Array(26);
+    whole[0] = 20;
+    whole.set([0, 0, 0, 1, 0x40, 0x01], 20);
+    ctx.transport.deliver(videoPacket({ gidx: 0, pkgIdx: 0, totalPkg: 1, chunk: whole }));
     expect(ctx.session.snapshot().videoReceiving).toBe(true);
 
     // 超过 VIDEO_SILENCE_MS（3 秒）没有任何控制包 / 视频包。
