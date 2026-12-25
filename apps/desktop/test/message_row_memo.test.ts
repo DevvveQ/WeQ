@@ -18,6 +18,8 @@ import {
   messageGroups,
   messageGroupSpans,
   selectedMessageLayout,
+  stickyAvatarTrackBounds,
+  visibleMessageGroupSpans,
 } from '../src/renderer/src/im-template/template/chatTimelineModel';
 import { estimateTimelineRowHeight } from '../src/renderer/src/lib/timelinePreload';
 import type { Message } from '../src/renderer/src/im-template/template/types';
@@ -437,4 +439,54 @@ it('messageGroupSpans 提取跨行连续发言组范围，多图估算按模式�
   const gridHeight = estimateTimelineRowHeight(pics, { multiImageLayout: 'grid' });
   const sequenceHeight = estimateTimelineRowHeight(pics, { multiImageLayout: 'sequence' });
   expect(sequenceHeight).toBeGreaterThan(gridHeight);
+});
+
+it('吸顶头像轨道范围按 scrollMargin/holdOffset 换算到容器局部坐标并按连续区间只挂载相交分组', () => {
+  const spans = messageGroupSpans([
+    undefined,
+    'first',
+    'middle',
+    'last',
+    undefined,
+    'first',
+    'last',
+    undefined,
+    'first',
+    'middle',
+    'middle',
+    'last',
+  ]);
+  expect(visibleMessageGroupSpans(spans, [2, 3, 4, 5, 6])).toEqual([
+    { firstRowIndex: 1, lastRowIndex: 3, firstMessageIndex: 1 },
+    { firstRowIndex: 5, lastRowIndex: 6, firstMessageIndex: 5 },
+  ]);
+  // 单个离屏保活行（如播放中的语音在 1，当前视口在 9..10）不会把中间未挂载的分组（5..6）一并挂载。
+  expect(visibleMessageGroupSpans(spans, [1, 9, 10])).toEqual([
+    { firstRowIndex: 1, lastRowIndex: 3, firstMessageIndex: 1 },
+    { firstRowIndex: 8, lastRowIndex: 11, firstMessageIndex: 8 },
+  ]);
+  expect(visibleMessageGroupSpans(spans, [4])).toEqual([]);
+
+  // measurementsCache 坐标含 scrollMargin（如桌面端 paddingTop=26），换算后轨道底边必须严格止于最后一条消息底边。
+  const bounds = stickyAvatarTrackBounds({
+    firstRowStart: 126,
+    lastRowEnd: 244,
+    scrollMargin: 26,
+    holdOffset: 10,
+    firstLineOffset: 24,
+    lastRowSpacing: 18,
+  });
+  expect(bounds).toEqual({ top: 114, height: 76 });
+  expect(bounds.top + bounds.height).toBe(244 - 26 - 10 - 18);
+
+  // 异常估高导致高度非正时收敛为 0，不把轨道撑出最后一条消息之下。
+  expect(
+    stickyAvatarTrackBounds({
+      firstRowStart: 200,
+      lastRowEnd: 210,
+      scrollMargin: 26,
+      firstLineOffset: 12,
+      lastRowSpacing: 18,
+    }),
+  ).toEqual({ top: 186, height: 0 });
 });

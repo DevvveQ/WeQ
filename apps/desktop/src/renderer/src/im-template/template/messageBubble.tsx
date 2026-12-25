@@ -1,6 +1,6 @@
 import { ChatAvatarMenuContext, ProfileChatShortcutContext } from '../../lib/chatNavigation';
 import { activateProfile, type ProfileShortcut } from '../../lib/profileClick';
-import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { IS_WEB } from '../../lib/target.shared';
 import {
   preferenceValue,
@@ -135,7 +135,7 @@ function OutgoingSendProgress({
   );
 }
 
-export function MessageStickyAvatar({
+export const MessageStickyAvatar = memo(function MessageStickyAvatar({
   message,
   conversation,
   sender,
@@ -161,12 +161,13 @@ export function MessageStickyAvatar({
   onAvatarContextMenu?: (event: ReactMouseEvent, sender: User) => void;
 }) {
   const pendantUrl = useSelfPendant();
-  const selfBubbleId = useSelfBubble();
   const avatarRef = useRef<HTMLElement | null>(null);
   const outgoingMetadata = Boolean(message.optimistic || message.outgoingId);
-  const decoration =
-    message.decoration ??
-    (mine && message.optimistic ? { bubbleId: selfBubbleId, fontId: 0, widgetId: 0 } : undefined);
+  const widgetId = message.decoration?.widgetId ?? 0;
+  const decoration = useMemo(
+    () => (widgetId ? { bubbleId: 0, fontId: 0, widgetId } : undefined),
+    [widgetId],
+  );
   const dress = useMessageRowDress(decoration, avatarRef, {
     mine,
     pending: outgoingMetadata,
@@ -225,9 +226,12 @@ export function MessageStickyAvatar({
         avatarRef.current = node;
       }}
       className={cn(
+        'weq-sticky-avatar-host',
         onAvatarClick ? 'message-avatar-button' : 'message-avatar-wrap',
-        mine && 'is-self',
+        mine && 'is-self mine',
       )}
+      data-record-widget={dress.attributes['data-record-widget']}
+      data-widget={dress.attributes['data-widget']}
       {...(onAvatarClick
         ? {
             type: 'button',
@@ -243,7 +247,7 @@ export function MessageStickyAvatar({
       {avatarContent}
     </AvatarContainer>
   );
-}
+});
 
 export function MessageBubble(props: Parameters<typeof MessageBubbleBody>[0]) {
   const inherited = useContext(NotificationSourceContext);
@@ -430,6 +434,7 @@ function MessageBubbleBody({
     x: number;
     y: number;
     moving: boolean;
+    timeline?: HTMLElement | null;
     unlockScroll?: () => void;
   } | null>(null);
   const lineRef = useRef<HTMLDivElement | null>(null);
@@ -637,6 +642,9 @@ function MessageBubbleBody({
         }
         // 用未移动的外层定位箭头，快速连续滑动时也不会受上一轮回弹影响。
         const viewport = line.closest('.message-scroll');
+        const timelineEl = line.closest<HTMLElement>('.weq-virtual-timeline');
+        swipe.timeline = timelineEl;
+        timelineEl?.setAttribute('data-swipe-dragging', '');
         const row = line.parentElement;
         const edge =
           viewport && row
@@ -671,6 +679,7 @@ function MessageBubbleBody({
   function resetSwipeReply() {
     swipeReply.current?.unlockScroll?.();
     if (swipeReply.current?.moving) {
+      swipeReply.current.timeline?.removeAttribute('data-swipe-dragging');
       const line = lineRef.current;
       line?.removeAttribute('data-swipe-dragging');
       line?.removeAttribute('data-swipe-ready');
@@ -731,6 +740,7 @@ function MessageBubbleBody({
   useEffect(
     () => () => {
       swipeReply.current?.unlockScroll?.();
+      swipeReply.current?.timeline?.removeAttribute('data-swipe-dragging');
       swipeReply.current = null;
       if (longPressTimerRef.current !== null) {
         window.clearTimeout(longPressTimerRef.current);

@@ -67,6 +67,77 @@ export type MessageGroupSpan = {
 };
 
 /**
+ * 筛选与当前挂载行下标列表（已升序）相交的连续发言组范围。
+ * 按连续区间分别与 `spans` 求交，避免单个离屏保活行（如播放中的语音/视频）把中间
+ * 数百个不可见分组一并拉进吸顶轨道。
+ */
+export function visibleMessageGroupSpans(
+  spans: readonly MessageGroupSpan[],
+  mountedRowIndexes: readonly number[],
+): MessageGroupSpan[] {
+  if (!spans.length || !mountedRowIndexes.length) return [];
+  const result: MessageGroupSpan[] = [];
+  let cursor = 0;
+  let lastAddedIndex = -1;
+  let i = 0;
+  while (i < mountedRowIndexes.length && cursor < spans.length) {
+    const start = mountedRowIndexes[i]!;
+    let end = start;
+    while (i + 1 < mountedRowIndexes.length && mountedRowIndexes[i + 1]! <= end + 1) {
+      i++;
+      end = mountedRowIndexes[i]!;
+    }
+    i++;
+    let lo = cursor;
+    let hi = spans.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (spans[mid]!.lastRowIndex < start) lo = mid + 1;
+      else hi = mid;
+    }
+    cursor = lo;
+    while (cursor < spans.length && spans[cursor]!.firstRowIndex <= end) {
+      if (cursor !== lastAddedIndex) {
+        result.push(spans[cursor]!);
+        lastAddedIndex = cursor;
+      }
+      if (spans[cursor]!.lastRowIndex > end) break;
+      cursor++;
+    }
+  }
+  return result;
+}
+
+/**
+ * 将虚拟列表的滚动容器坐标换算为 `.weq-virtual-timeline` 局部坐标，得到连续发言组的
+ * 吸顶轨道范围。必须与 `@tanstack/react-virtual` 行定位一致扣除 `scrollMargin` 与
+ * `holdOffset`，否则整条轨道会纵向偏移并把吸顶头像顶到最后一条消息之下。
+ */
+export function stickyAvatarTrackBounds({
+  firstRowStart,
+  lastRowEnd,
+  scrollMargin,
+  holdOffset = 0,
+  firstLineOffset = 0,
+  lastRowSpacing = 0,
+}: {
+  firstRowStart: number;
+  lastRowEnd: number;
+  scrollMargin: number;
+  holdOffset?: number;
+  firstLineOffset?: number;
+  lastRowSpacing?: number;
+}): { top: number; height: number } {
+  const originOffset = scrollMargin + holdOffset;
+  const top = firstRowStart - originOffset + firstLineOffset;
+  const bottom = lastRowEnd - originOffset - lastRowSpacing;
+  return {
+    top,
+    height: Math.max(0, bottom - top),
+  };
+}
+
+/**
  * 提取所有跨行连续发言组在渲染行坐标上的起止范围 `[firstRowIndex, lastRowIndex]`，
  * 供虚拟滚动时间线中的随视口吸顶头像按组夹紧计算使用。
  */

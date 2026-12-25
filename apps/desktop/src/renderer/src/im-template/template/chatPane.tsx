@@ -2482,6 +2482,37 @@ function ChatPaneContent({
   const rowReaction = useStableCallback(changeMessageReaction);
   const rowAvatar = useStableCallback(effectiveOpenGroupMember);
   const rowAvatarMenu = useStableCallback(openAvatarMenu);
+  const selfIdentities = useMemo(() => new Set(selfIdentityValues(user)), [user]);
+  const renderStickyAvatar = useStableCallback((message: Message) => {
+    if (!conversation) return null;
+    const author = resolveMessageSender(message, conversation, user);
+    const mine = isSelfIdentity(selfIdentities, message.senderId);
+    const senderName = message.historicalSenderName || author.displayName || author.username || '';
+    return {
+      mine,
+      node: (
+        <MessageStickyAvatar
+          message={message}
+          conversation={conversation}
+          sender={author}
+          mine={mine}
+          senderName={senderName}
+          senderAvatarUrl={author.avatarUrl}
+          senderSeed={author.identityValue}
+          avatarBadge={author.clone ? <VirtualConversationBadge /> : undefined}
+          onAvatarClick={
+            !selectionMode &&
+            (conversation.type === 'group' || conversation.type === 'direct') &&
+            effectiveOpenGroupMember
+              ? rowAvatar
+              : undefined
+          }
+          getAvatarChatShortcut={getAvatarShortcut}
+          onAvatarContextMenu={!selectionMode ? rowAvatarMenu : undefined}
+        />
+      ),
+    };
+  });
   useLayoutEffect(() => {
     if (!avatarMenuHost) return;
     avatarMenuHost.current = selectionMode ? null : rowAvatarMenu;
@@ -8086,40 +8117,7 @@ function ChatPaneContent({
           prewarmBudgetMiB={mediaSettings.data?.chatMessagePrewarmMiB}
           ownSenderId={user.id}
           selectionMode={selectionMode}
-          renderStickyAvatar={
-            groupConsecutiveMessages
-              ? (message) => {
-                  const author = resolveMessageSender(message, conversation, user);
-                  const mine = isSelfIdentity(new Set(selfIdentityValues(user)), message.senderId);
-                  const senderName =
-                    message.historicalSenderName || author.displayName || author.username || '';
-                  return {
-                    mine,
-                    node: (
-                      <MessageStickyAvatar
-                        message={message}
-                        conversation={conversation}
-                        sender={author}
-                        mine={mine}
-                        senderName={senderName}
-                        senderAvatarUrl={author.avatarUrl}
-                        senderSeed={author.identityValue}
-                        avatarBadge={author.clone ? <VirtualConversationBadge /> : undefined}
-                        onAvatarClick={
-                          !selectionMode &&
-                          (conversation.type === 'group' || conversation.type === 'direct') &&
-                          effectiveOpenGroupMember
-                            ? rowAvatar
-                            : undefined
-                        }
-                        getAvatarChatShortcut={getAvatarShortcut}
-                        onAvatarContextMenu={!selectionMode ? rowAvatarMenu : undefined}
-                      />
-                    ),
-                  };
-                }
-              : undefined
-          }
+          renderStickyAvatar={groupConsecutiveMessages ? renderStickyAvatar : undefined}
           observeMessageVisibility={observeMessageVisibility}
         >
           {(timeline, captureTimelineContent, rowSpacing, preview, rowCache, stickyAvatar) => (
@@ -8456,6 +8454,7 @@ function ChatPaneContent({
                     <div
                       ref={captureTimelineContent}
                       className={cn('weq-virtual-timeline', timeline.enabled && 'is-windowed')}
+                      data-sticky-avatars={stickyAvatar ? '' : undefined}
                       role="list"
                       aria-label="聊天消息"
                       data-total-items={

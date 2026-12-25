@@ -754,13 +754,6 @@ html[data-component-style='yunli']:not(
   inset-inline-start: 0;
 }
 
-.message-line[data-sticky-avatar-active]
-  > .message-avatar-slot
-  > :is(.message-avatar-wrap, .message-avatar-button) {
-  visibility: hidden;
-  pointer-events: none;
-}
-
 .weq-collapsible-wrap {
   display: flex;
   flex-direction: column;

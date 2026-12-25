@@ -798,7 +798,8 @@ html[data-component-style='starrail'][data-theme]
   box-shadow: -1px 2px 0 var(--weq-sr-bubble-shadow);
 }
 
-html[data-component-style='starrail'][data-theme] body .message-line .avatar {
+html[data-component-style='starrail'][data-theme] body .message-line .avatar,
+html[data-component-style='starrail'][data-theme] body .weq-sticky-avatar-item .avatar {
   box-shadow:
     0 0 0 1px var(--weq-sr-line),
     0 2px 0 var(--weq-sr-line-soft);

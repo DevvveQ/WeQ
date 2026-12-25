@@ -133,12 +133,12 @@ export interface FontSkinCss {
 // 组合出作者集合，保持单个选择器，便于气泡九宫格规则为它追加伪元素。
 const OWN_AUTHOR_LINE = '.message-line:not(:not(.mine):not([data-weq-dress-mine]))';
 
-/** 生效的挂件在消息头像上的叠加层选择器。 */
+/** 生效的挂件在消息头像与吸顶头像上的叠加层选择器。 */
 function pendantSelector(scope: DressScope): string {
   const filter = scopeFilter(scope, 'widget');
   return scope !== 'mine'
-    ? `.message-line${filter} .weq-avatar-pendant-img`
-    : `${OWN_AUTHOR_LINE} .weq-avatar-pendant-img`;
+    ? `:is(.message-line, .weq-sticky-avatar-host)${filter} .weq-avatar-pendant-img`
+    : `:is(${OWN_AUTHOR_LINE}, .weq-sticky-avatar-host.mine) .weq-avatar-pendant-img`;
 }
 
 export type { DressScope } from '@weq/service';
