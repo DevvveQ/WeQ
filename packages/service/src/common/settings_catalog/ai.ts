@@ -78,7 +78,7 @@ export const AI_SETTING_ITEMS: readonly AiSetting[] = [
     id: 'group-events-mode',
     section: 'group-events',
     label: '群聊事件模式',
-    aliases: ['群聊事件', '自动', '手动'],
+    aliases: ['自动', '手动'],
   },
   {
     id: 'group-events-text-model',
