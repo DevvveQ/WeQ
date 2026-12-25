@@ -14,7 +14,7 @@ import { previewMemberView, useGroupReadScope } from '../../hooks/useGroupProfil
 import { client } from '../../trpc/client';
 import { Modal } from '../Dialog';
 import { NumericText } from '../NumericText';
-import { ContactInlineError } from '../contactProfile/ContactRow';
+import { AsyncFieldStatusIcon } from '../AsyncFieldStatusIcon';
 import type { GroupMemberRelationshipFilter } from '../../../../shared/group_member_order';
 import { GroupRosterPanel } from './GroupRosterPanel';
 
@@ -253,6 +253,13 @@ function ScopedMemberList({
     >
       <header className="weq-group-member-list-header">
         <h3 id={titleId}>{title}</h3>
+        <AsyncFieldStatusIcon
+          status={query.error ? 'error' : loading ? 'loading' : 'idle'}
+          label={title}
+          error={query.error ? `读取${title}失败，保留已显示的成员` : undefined}
+          retrying={query.isFetching}
+          onRetry={() => void query.refetch()}
+        />
         <button
           type="button"
           className="weq-group-member-list-close"
@@ -336,14 +343,6 @@ function ScopedMemberList({
           </li>
         ))}
       </ul>
-      {loading ? <p role="status">正在读取{title}…</p> : null}
-      {query.error ? (
-        <ContactInlineError
-          message={`读取${title}失败，保留已显示的成员。`}
-          retrying={query.isFetching}
-          onRetry={() => void query.refetch()}
-        />
-      ) : null}
       {!loading &&
       !query.error &&
       friendsReady &&

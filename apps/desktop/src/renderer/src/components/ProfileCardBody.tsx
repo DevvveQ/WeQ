@@ -8,7 +8,7 @@ export function ProfileCardBody({ children }: { children: ReactNode }) {
   useLayoutEffect(() => {
     const body = bodyRef.current;
     const content = contentRef.current;
-    if (body && content) return stabilizeProfile(body, content, true);
+    if (body && content) return stabilizeProfile(body, content);
   }, []);
 
   return (

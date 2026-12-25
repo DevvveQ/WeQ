@@ -1177,36 +1177,30 @@ describe('群成员资料卡浮层', () => {
     });
     expect(closed).toBe(1);
   });
-  it('异步编辑区变高时上移并限制卡片高度，卸载时释放尺寸观察', async () => {
-    let height = 80;
-    const observers = new Map<Element, { resize: () => void; disconnect: () => void }>();
-    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(288);
-    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(() => height);
+  it('名片采用固定高度且不挂卡片级 ResizeObserver，异步内容到达时不漂移，仅随视口缩放重新钳位', async () => {
+    const observed: Element[] = [];
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(390);
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(540);
     vi.stubGlobal(
       'ResizeObserver',
       class {
-        constructor(private readonly resize: () => void) {}
         observe(element: Element) {
-          observers.set(element, { resize: this.resize, disconnect: this.disconnect });
+          observed.push(element);
         }
         disconnect = vi.fn();
       },
     );
-    await mountCard(() => {});
+    await mountCard(() => {}, { x: 120, y: 120 });
     const card = layer().querySelector<HTMLElement>('.weq-member-pop')!;
-    const observer = observers.get(card)!;
-    expect(observer).toBeDefined();
-    const top = Number.parseFloat(card.style.top);
-    height = window.innerHeight;
-    act(() => observer.resize());
-    const expandedTop = Number.parseFloat(card.style.top);
-    const maxHeight = Number.parseFloat(card.style.maxHeight);
-    expect(expandedTop).toBeLessThan(top);
-    expect(expandedTop).toBeGreaterThanOrEqual(10);
-    expect(maxHeight).toBeLessThan(height);
-    expect(expandedTop + maxHeight).toBeLessThanOrEqual(window.innerHeight - 10);
-    act(() => roots.pop()!.unmount());
-    expect(observer.disconnect).toHaveBeenCalledOnce();
+    // 卡片外壳不再监听自身高度变化并反复重定位；内部滚动区保留独立的稳定行观察。
+    expect(observed).not.toContain(card);
+    expect(card.querySelector('.weq-contact-card-header')).not.toBeNull();
+    expect(card.querySelector('.weq-contact-card-body')).not.toBeNull();
+    expect(card.querySelector('.weq-profile-card-actions')).not.toBeNull();
+    const initialTop = Number.parseFloat(card.style.top);
+    const initialMaxHeight = Number.parseFloat(card.style.maxHeight);
+    expect(initialMaxHeight).toBeLessThanOrEqual(540);
+    expect(initialTop + initialMaxHeight).toBeLessThanOrEqual(window.innerHeight - 10);
   });
   it('窗口缩小后旧锚点超出视口时，也会横向夹回窗口内', async () => {
     vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(288);

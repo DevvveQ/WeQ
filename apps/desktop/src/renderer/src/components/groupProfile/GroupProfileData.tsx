@@ -1,6 +1,7 @@
 import type { useGroupProfile } from '../../hooks/useGroupProfile';
 import type { GroupMemberRelationshipFilter } from '../../../../shared/group_member_order';
-import { ContactInlineError, ContactRow, ContactSection } from '../contactProfile/ContactRow';
+import { ContactRow, ContactSection } from '../contactProfile/ContactRow';
+import { AsyncFieldStatusIcon } from '../AsyncFieldStatusIcon';
 import { GroupCardContent } from './GroupCardContent';
 import type { GroupMember } from '../../im-template/template/types';
 import { NumericText } from '../NumericText';
@@ -34,7 +35,18 @@ export function GroupProfileData({
         onOpenMember={onOpenMember}
       />
       {!data.conversation.generated ? (
-        <ContactSection title="群状态">
+        <ContactSection
+          title="群状态"
+          action={
+            <AsyncFieldStatusIcon
+              status={data.extendedError ? 'error' : data.extendedRefreshing ? 'loading' : 'idle'}
+              label="群状态"
+              error={data.extendedError}
+              retrying={data.extendedRefreshing}
+              onRetry={data.refreshExtended}
+            />
+          }
+        >
           <ContactRow
             label="群等级"
             historyField="grade"
@@ -54,18 +66,6 @@ export function GroupProfileData({
               ) : null
             }
           />
-          {data.extendedError ? (
-            <ContactInlineError
-              message={data.extendedError}
-              retrying={data.extendedRefreshing}
-              onRetry={data.refreshExtended}
-            />
-          ) : null}
-          {data.extendedRefreshing && !profile ? (
-            <p className="weq-profile-empty" role="status">
-              正在读取群状态…
-            </p>
-          ) : null}
         </ContactSection>
       ) : null}
     </div>

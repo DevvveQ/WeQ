@@ -3,7 +3,7 @@ import { activateProfile } from '../../lib/profileClick';
 import { NumericText } from '../NumericText';
 import { preciseTimeFormatter as eventTimeFormatter } from '@weq/time';
 import { useContext, useState } from 'react';
-import { CalendarDays, RefreshCw, Users } from 'lucide-react';
+import { CalendarDays, Users } from 'lucide-react';
 import type { GroupConversation, GroupMember } from '../../im-template/template/types';
 import { Avatar } from '../../im-template/template/primitives';
 import { GroupRelationshipStatus } from '../RelationshipStatus';
@@ -13,6 +13,7 @@ import { displayUserName } from '../../im-template/template/user';
 import { VirtualConversationBadge } from '../VirtualConversationAvatar';
 import type { useGroupProfile } from '../../hooks/useGroupProfile';
 import { ContactRow } from '../contactProfile/ContactRow';
+import { AsyncFieldStatusIcon } from '../AsyncFieldStatusIcon';
 import { mergeGroupPreviewMembers } from '../../lib/groupPreviewMembers';
 import { QQProfileField } from '../QQProfileField';
 import { groupJoinedDate } from '../../lib/groupProfileRows';
@@ -249,46 +250,41 @@ export function GroupMemberPreview({
   if (!visible.length && !loading && !error) return null;
   return (
     <section className="weq-group-preview" aria-label="成员预览">
-      <div className="weq-group-preview-avatars">
-        {visible.map((member) => (
-          <button
-            key={member.id}
-            type="button"
-            title={displayUserName(member)}
-            aria-label={`查看 ${displayUserName(member)} 的资料`}
-            data-weq-force-click="profile"
-            onClick={(event) => {
-              const rect = event.currentTarget.getBoundingClientRect();
-              const anchor = { x: rect.right, y: rect.bottom, trigger: event.currentTarget };
-              activateProfile(
-                event,
-                () => onOpen(member, anchor),
-                chatShortcut?.({ kind: 'direct', user: member }),
-              );
-            }}
-          >
-            <Avatar
-              name={displayUserName(member)}
-              avatarUrl={member.avatarUrl}
-              seed={member.identityValue}
-            />
-          </button>
-        ))}
+      <div className="weq-group-preview-row">
+        <div className="weq-group-preview-avatars">
+          {visible.map((member) => (
+            <button
+              key={member.id}
+              type="button"
+              title={displayUserName(member)}
+              aria-label={`查看 ${displayUserName(member)} 的资料`}
+              data-weq-force-click="profile"
+              onClick={(event) => {
+                const rect = event.currentTarget.getBoundingClientRect();
+                const anchor = { x: rect.right, y: rect.bottom, trigger: event.currentTarget };
+                activateProfile(
+                  event,
+                  () => onOpen(member, anchor),
+                  chatShortcut?.({ kind: 'direct', user: member }),
+                );
+              }}
+            >
+              <Avatar
+                name={displayUserName(member)}
+                avatarUrl={member.avatarUrl}
+                seed={member.identityValue}
+              />
+            </button>
+          ))}
+        </div>
+        <AsyncFieldStatusIcon
+          status={error ? 'error' : loading ? 'loading' : 'idle'}
+          label="成员预览"
+          error={error}
+          retrying={Boolean(loading)}
+          onRetry={onRetry}
+        />
       </div>
-      {loading && !visible.length ? (
-        <p className="weq-group-preview-state" role="status">
-          正在读取成员…
-        </p>
-      ) : null}
-      {error ? (
-        <p className="weq-group-preview-state" role="alert">
-          <span>{error}</span>
-          <button type="button" onClick={onRetry}>
-            <RefreshCw size={12} />
-            重试
-          </button>
-        </p>
-      ) : null}
     </section>
   );
 }

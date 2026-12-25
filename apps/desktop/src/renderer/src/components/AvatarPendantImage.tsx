@@ -1,4 +1,5 @@
 import { DressImage } from './DressImage';
+import '../styles/profile-avatar.css';
 
 export function AvatarPendantImage({
   widget,

@@ -4,7 +4,12 @@ import { visibleViewport } from '../lib/visibleViewport';
 import { OverlayLayer } from './OverlayLayer';
 import '../styles/contact-card.css';
 
-/** 加载中和正式名片按同一套尺寸与点击坐标定位。 */
+const CARD_WIDTH = 390;
+const CARD_HEIGHT = 540;
+const PREVIEW_WIDTH = 520;
+const PREVIEW_HEIGHT = 600;
+
+/** 加载中和正式名片按同一套固定尺寸与点击坐标定位，仅随视口变化钳位。 */
 export function MemberProfileCardFrame({
   anchor,
   onClose,
@@ -23,7 +28,7 @@ export function MemberProfileCardFrame({
     left: 10,
     top: 10,
     maxWidth: 'calc(100vw - 24px)',
-    maxHeight: 'min(calc(100dvh - 24px), 720px)',
+    maxHeight: `min(calc(100dvh - 24px), ${previewing ? PREVIEW_HEIGHT : CARD_HEIGHT}px)`,
   });
   useLayoutEffect(() => {
     const element = card.current;
@@ -32,10 +37,12 @@ export function MemberProfileCardFrame({
     const place = () => {
       const viewport = visibleViewport(view);
       const maxWidth = Math.max(1, viewport.width - 24);
-      const maxHeight = Math.max(1, Math.min(720, viewport.height - 24));
+      const targetWidth = previewing ? PREVIEW_WIDTH : CARD_WIDTH;
+      const targetHeight = previewing ? PREVIEW_HEIGHT : CARD_HEIGHT;
+      const maxHeight = Math.max(1, Math.min(targetHeight, viewport.height - 24));
       const bottom = viewport.top + viewport.height - 12;
-      const width = element.offsetWidth;
-      const height = Math.min(element.offsetHeight, maxHeight);
+      const width = Math.min(element.offsetWidth || targetWidth, maxWidth);
+      const height = Math.min(element.offsetHeight || maxHeight, maxHeight);
       const left = Math.max(
         viewport.left + 10,
         Math.min(
@@ -45,7 +52,6 @@ export function MemberProfileCardFrame({
           viewport.left + viewport.width - width - 10,
         ),
       );
-      // 名片随内容长高，接近窗口底边时按实际高度上移。
       const top = Math.max(viewport.top + 10, Math.min(anchor.y + 8, bottom - height));
       const next = { left, top, maxWidth: `${maxWidth}px`, maxHeight: `${maxHeight}px` };
       setPosition((previous) =>
@@ -58,18 +64,15 @@ export function MemberProfileCardFrame({
       );
     };
     place();
-    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(place);
-    observer?.observe(element);
     view?.addEventListener('resize', place);
     view?.visualViewport?.addEventListener('resize', place);
     view?.visualViewport?.addEventListener('scroll', place);
     return () => {
-      observer?.disconnect();
       view?.removeEventListener('resize', place);
       view?.visualViewport?.removeEventListener('resize', place);
       view?.visualViewport?.removeEventListener('scroll', place);
     };
-  }, [anchor.x, anchor.y]);
+  }, [anchor.x, anchor.y, previewing]);
   return (
     <OverlayLayer
       profileCard={!loading}

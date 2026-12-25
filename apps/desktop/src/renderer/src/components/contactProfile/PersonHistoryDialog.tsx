@@ -28,6 +28,7 @@ import { MessageDeviceIcon } from '../MessageDeviceIcon';
 import { SegmentedControl } from '../SegmentedControl';
 import { useTabActive } from '../RetainedTabs.shared';
 import { ContactEmptyState, ContactInlineError, ContactSection } from './ContactRow';
+import { AsyncFieldStatusIcon } from '../AsyncFieldStatusIcon';
 import { CalendarDayPreview } from '../CalendarDayPreview';
 import '../../styles/conversation-overview-calendar.css';
 import '../../styles/contact-workspace.css';
@@ -480,7 +481,17 @@ function Results({
         </div>
       ) : null}
       {query.isError ? (
-        <ContactInlineError message="历史记录读取失败" onRetry={() => void query.refetch()} />
+        data ? (
+          <AsyncFieldStatusIcon
+            status="error"
+            label="历史记录"
+            error="历史记录读取失败"
+            retrying={query.isFetching}
+            onRetry={() => void query.refetch()}
+          />
+        ) : (
+          <ContactInlineError message="历史记录读取失败" onRetry={() => void query.refetch()} />
+        )
       ) : null}
       <div className={`weq-history-body${filter ? ' has-preview' : ''}`}>
         <div className="weq-history-stats">
@@ -969,7 +980,17 @@ function Periods({
         onLoad={() => void query.fetchNextPage()}
       />
       {query.isError ? (
-        <ContactInlineError message="读取时段失败" onRetry={() => void query.refetch()} />
+        query.data?.pages.some((p) => p.rows.length > 0) ? (
+          <AsyncFieldStatusIcon
+            status="error"
+            label="历史时段"
+            error="读取时段失败"
+            retrying={query.isFetching}
+            onRetry={() => void query.refetch()}
+          />
+        ) : (
+          <ContactInlineError message="读取时段失败" onRetry={() => void query.refetch()} />
+        )
       ) : null}
     </div>
   );
@@ -1025,7 +1046,17 @@ function Messages({
       ) : null}
       {query.isInitialLoading ? <LoadingIndicator /> : null}
       {query.isError ? (
-        <ContactInlineError message="读取消息失败" onRetry={() => void query.refetch()} />
+        current ? (
+          <AsyncFieldStatusIcon
+            status="error"
+            label="历史消息"
+            error="读取消息失败"
+            retrying={query.isFetching}
+            onRetry={() => void query.refetch()}
+          />
+        ) : (
+          <ContactInlineError message="读取消息失败" onRetry={() => void query.refetch()} />
+        )
       ) : null}
       {query.isSuccess && !current ? <ContactEmptyState>未找到匹配消息</ContactEmptyState> : null}
       {current && active && context ? (

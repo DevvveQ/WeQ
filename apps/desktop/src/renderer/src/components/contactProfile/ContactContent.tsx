@@ -67,11 +67,11 @@ import { ProfileExtraDialog, ProfileLabelAlbum, type ProfileExtraView } from '..
 import { SportsProfileRow } from '../QQSportsDialog';
 import {
   ContactEmptyState,
-  ContactInlineError,
   ContactRow,
   ContactSection,
   ContactTechnicalDetails,
 } from './ContactRow';
+import { AsyncFieldStatusIcon } from '../AsyncFieldStatusIcon';
 import '../../styles/contact-card.css';
 import { ContactFieldHistoryButton } from './ContactFieldHistory';
 import { useContactFieldHistoryAvailable } from './ContactFieldHistory.shared';
@@ -379,8 +379,7 @@ export function ContactIdentity({
     localOnly,
     fields: omitBody ? [] : undefined,
   });
-  const [hasPendant, setHasPendant] = useState(false);
-  const avatarClass = `weq-profile-avatar${person.clone ? ' weq-clone-profile-avatar' : ''}${hasPendant ? ' has-pendant' : ''}`;
+  const avatarClass = `weq-profile-avatar${person.clone ? ' weq-clone-profile-avatar' : ''}`;
   const personQq =
     !person.clone && ['QQ', 'UIN'].includes(person.identityLabel) ? person.identityValue : '';
   useEffect(() => {
@@ -391,7 +390,7 @@ export function ContactIdentity({
       <Avatar name={title} avatarUrl={person.avatarUrl} seed={person.identityValue} />
       {person.clone ? <VirtualConversationBadge /> : null}
       {pendant && !person.clone && ['QQ', 'UIN'].includes(person.identityLabel) ? (
-        <ContactPendant person={person} onVisibleChange={setHasPendant} />
+        <ContactPendant person={person} />
       ) : null}
     </>
   );
@@ -498,7 +497,7 @@ export function ContactIdentity({
               </span>
             ) : null}
           </div>
-          {!cardBody || omitBody ? (
+          {!cardBody ? (
             <div className="weq-contact-meta">
               {showNumber ? <IdentityNumber label={identityLabel} value={identity} /> : null}
               {!omitBody && showQid && person.qid ? (
@@ -538,30 +537,21 @@ function IdentityNumber({ label, value }: { label: string; value: string }) {
   );
 }
 
-function ContactPendant({
-  person,
-  onVisibleChange,
-}: {
-  person: ProfilePerson;
-  onVisibleChange: (visible: boolean) => void;
-}) {
+function ContactPendant({ person }: { person: ProfilePerson }) {
   const result = useContactDress(person.identityValue, person.kind !== 'bot');
   const url = result.data?.widgetUrl;
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
-  const visible = Boolean(url && failedUrl !== url);
-  useEffect(() => {
-    onVisibleChange(visible);
-    return () => onVisibleChange(false);
-  }, [visible, onVisibleChange]);
-  return visible && url ? (
+  if (!url || failedUrl === url) return null;
+  return (
     <img
       className="weq-contact-pendant"
+      data-pendant-format="preview"
       src={dressUrl(url)}
       alt="头像挂件"
       draggable={false}
       onError={() => setFailedUrl(url)}
     />
-  ) : null;
+  );
 }
 
 function QqShowRow({ person }: { person: ProfilePerson }) {
@@ -712,35 +702,39 @@ function LabelsRow({ person, preview }: { person: ProfilePerson; preview: boolea
   if (!(data ? data.labels.length : fallback.length))
     return <ContactRow label="标签" value={self ? '未设置' : null} />;
   return (
-    <>
-      <ContactRow label="标签">
-        <div className="weq-profile-tags">
-          {data
-            ? data.labels.map((label) => (
-                <ProfileLabelAlbum
-                  key={`${input.expectedAccountUin}:${input.expectedAccountConfigId}:${input.uin}:${label.id}`}
-                  input={input}
-                  online={session.available}
-                  label={label}
-                  refresh={query.refetch}
-                  disabled={preview}
-                />
-              ))
-            : fallback.map((text) => (
-                <span key={text} className="weq-profile-interest">
-                  {text}
-                </span>
-              ))}
-        </div>
-      </ContactRow>
-      {query.error ? (
-        <ContactInlineError
-          message="标签加载失败，当前显示本地标签。"
-          onRetry={() => void query.refetch()}
-          retrying={query.isFetching}
-        />
-      ) : null}
-    </>
+    <ContactRow
+      label="标签"
+      status={
+        query.error ? (
+          <AsyncFieldStatusIcon
+            status="error"
+            label="标签"
+            error="标签加载失败，当前显示本地标签"
+            retrying={query.isFetching}
+            onRetry={() => void query.refetch()}
+          />
+        ) : null
+      }
+    >
+      <div className="weq-profile-tags">
+        {data
+          ? data.labels.map((label) => (
+              <ProfileLabelAlbum
+                key={`${input.expectedAccountUin}:${input.expectedAccountConfigId}:${input.uin}:${label.id}`}
+                input={input}
+                online={session.available}
+                label={label}
+                refresh={query.refetch}
+                disabled={preview}
+              />
+            ))
+          : fallback.map((text) => (
+              <span key={text} className="weq-profile-interest">
+                {text}
+              </span>
+            ))}
+      </div>
+    </ContactRow>
   );
 }
 
@@ -1080,12 +1074,27 @@ function MemberJoinMethod({
     refetchOnMount: true,
   });
   const method = member?.joinMethod ?? query.data;
-  let value = '未知（暂无入群记录）';
-  if (method === 'invite') value = '受邀入群';
-  else if (method === 'approve') value = '申请获批';
-  else if (memberLoading || query.isInitialLoading) value = '正在查询…';
-  else if (query.error) value = '查询失败';
-  return <ContactRow label="进群方式" value={value} />;
+  if (method === 'invite') return <ContactRow label="进群方式" value="受邀入群" />;
+  if (method === 'approve') return <ContactRow label="进群方式" value="申请获批" />;
+  if (memberLoading || query.isInitialLoading)
+    return (
+      <ContactRow label="进群方式">
+        <AsyncFieldStatusIcon status="loading" label="进群方式" />
+      </ContactRow>
+    );
+  if (query.error)
+    return (
+      <ContactRow label="进群方式">
+        <AsyncFieldStatusIcon
+          status="error"
+          label="进群方式"
+          error="进群方式查询失败"
+          retrying={query.isFetching}
+          onRetry={() => void query.refetch()}
+        />
+      </ContactRow>
+    );
+  return <ContactRow label="进群方式" value="未知（暂无入群记录）" />;
 }
 
 function MemberMuteUntil({ action }: { action: ReturnType<typeof useGroupMemberUnmute> }) {
@@ -1517,11 +1526,12 @@ export function ContactContent({
     bot: ordered.filter((key) => fieldGroup(key) === 'bot'),
     tech: full ? ordered.filter((key) => fieldGroup(key) === 'tech') : [],
   };
+  // 按加载速度分层：同步/本地（群内资料 → 个人资料 → 本地历史）→ 快速 OIDB（QQ 账号 → 与我的关系）→ 慢速媒体/HTTP（个性展示 → 机器人）。
   const blocks: Array<{ key: keyof typeof buckets; title: string; rows: ReactNode[] }> = [
     { key: 'basic', title: '个人资料', rows: [] },
+    { key: 'account', title: 'QQ 账号', rows: [] },
     { key: 'social', title: '与我的关系', rows: [] },
     { key: 'display', title: '个性展示', rows: [] },
-    { key: 'account', title: 'QQ 账号', rows: [] },
     { key: 'bot', title: '机器人信息', rows: [] },
     { key: 'tech', title: '技术详情', rows: [] },
   ];
@@ -1548,28 +1558,31 @@ export function ContactContent({
   const techBlock = visibleBlocks.find((block) => block.key === 'tech');
   const titled = visibleBlocks.filter((block) => block.key !== 'tech');
   const sectioned = titled.length > 1;
+  const basicBlock = titled.find((block) => block.key === 'basic');
+  const asyncBlocks = titled.filter((block) => block.key !== 'basic');
+  const renderBlock = (block: (typeof titled)[number]) =>
+    sectioned ? (
+      <ContactSection key={block.key} title={block.title} fields>
+        {block.rows}
+      </ContactSection>
+    ) : (
+      <ContactSection key={block.key} title={block.title} hideTitle fields>
+        {block.rows}
+      </ContactSection>
+    );
   return (
     <>
       {titled.length || leading || trailing ? (
         <div className="weq-profile-data weq-contact-sections">
           {leading}
-          {titled.map((block) =>
-            sectioned ? (
-              <ContactSection key={block.key} title={block.title} fields>
-                {block.rows}
-              </ContactSection>
-            ) : (
-              <ContactSection key={block.key} title={block.title} hideTitle fields>
-                {block.rows}
-              </ContactSection>
-            ),
-          )}
+          {basicBlock ? renderBlock(basicBlock) : null}
+          {trailing}
+          {asyncBlocks.map(renderBlock)}
           {techRows.length ? (
             <ContactTechnicalDetails>{techRows}</ContactTechnicalDetails>
           ) : techBlock ? (
             <ContactTechnicalDetails>{techBlock.rows}</ContactTechnicalDetails>
           ) : null}
-          {trailing}
         </div>
       ) : null}
       {!visibleBlocks.length ? (

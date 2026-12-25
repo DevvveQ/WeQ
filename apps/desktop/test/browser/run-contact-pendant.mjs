@@ -171,12 +171,12 @@ try {
               });
           }
           assert.equal(layout.overflow, false, `${label}: 横向溢出`);
-          assert.equal(layout.button.width, 64, `${label}: 按钮占位变化`);
+          assert.equal(layout.button.width, 90, `${label}: 固定画布占位变化`);
+          assert.equal(layout.avatar.width, 54, `${label}: 头像本体尺寸变化`);
+          assert.equal(layout.radius, '50%', `${label}: 头像不是圆形`);
+          if (layout.imageRadius) assert.equal(layout.imageRadius, '50%', `${label}: 图片不是圆形`);
           if (variant === 'pendant') {
             assert.ok(layout.art, `${label}: 缺少挂件`);
-            assert.equal(layout.radius, '50%', `${label}: 头像不是圆形`);
-            if (layout.imageRadius)
-              assert.equal(layout.imageRadius, '50%', `${label}: 图片不是圆形`);
             assert.ok(
               Math.abs(layout.avatar.width / layout.art.width - 0.6) < 0.01,
               `${label}: 挂件与头像比例不匹配`,
@@ -199,8 +199,6 @@ try {
             );
           } else {
             assert.equal(layout.art, null, `${label}: 普通头像残留挂件`);
-            assert.equal(layout.avatar.width, 64, `${label}: 普通头像尺寸变化`);
-            assert.equal(layout.radius, '14px', `${label}: 普通头像形状变化`);
           }
           cases++;
         }

@@ -17,6 +17,7 @@ import {
   ContactContent,
   ContactGroupContent,
   ContactIdentity,
+  ContactIdentityBody,
 } from './contactProfile/ContactContent';
 import { ContactActions } from './contactProfile/ContactActions';
 import '../styles/profile-workspace.css';
@@ -100,16 +101,24 @@ export function MemberProfileCard({
           />
           {previewContent || (
             <>
-              {/* 只有正文滚动，底部操作条是卡片 footer：正文在操作条上方干净裁切，
-                    任何滚动位置都不会出现「半截字段行压在按钮上」的观感。 */}
-              <ProfileCardBody key={identityKey}>
+              {/* 固定身份页头 + 独立滚动正文 + 固定底部操作条：卡片尺寸恒定，异步加载不引发整体跳动。 */}
+              <div className="weq-contact-card-header">
                 <ContactIdentity
                   key={`identity:${identityKey}`}
                   person={person}
                   settings={settings}
                   cardBody
+                  omitBody
                   localOnly={!settings.ready}
                   pendant={settings.ready && settings.visible.pendant}
+                />
+              </div>
+              <ProfileCardBody key={identityKey}>
+                <ContactIdentityBody
+                  key={`identity-body:${identityKey}`}
+                  person={person}
+                  settings={settings}
+                  localOnly={!settings.ready}
                 />
                 {!localClone ? (
                   <ContactContent

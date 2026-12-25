@@ -7,7 +7,8 @@ import { educationDegree, educationRows } from '../../lib/profileEducation';
 import { useTabActive } from '../RetainedTabs.shared';
 import { ProfileDisplayEntry } from '../ProfileDisplaySettings';
 import { useSelfProfileFields } from '../SelfProfileFields.shared';
-import { ContactInlineError, ContactRow } from './ContactRow';
+import { AsyncFieldStatusIcon } from '../AsyncFieldStatusIcon';
+import { ContactRow } from './ContactRow';
 
 function useTarget(uin: string) {
   const session = useQQWriteSession(`contact-details:${uin}`, true);
@@ -62,14 +63,36 @@ function ReadState({
         value={fallbackValue}
         onActivate={onActivate}
         activateTitle={activateTitle}
+        status={
+          enabled && error ? (
+            <AsyncFieldStatusIcon
+              status="error"
+              label={label}
+              error={`${label}刷新失败`}
+              retrying={fetching}
+              onRetry={() => void retry()}
+            />
+          ) : null
+        }
       />
     );
   if (!enabled) return null;
-  if (fetching) return <ContactRow label={label} value="读取中…" />;
+  if (fetching)
+    return (
+      <ContactRow label={label}>
+        <AsyncFieldStatusIcon status="loading" label={label} />
+      </ContactRow>
+    );
   if (error)
     return (
       <ContactRow label={label}>
-        <ContactInlineError message="读取失败" onRetry={() => void retry()} retrying={fetching} />
+        <AsyncFieldStatusIcon
+          status="error"
+          label={label}
+          error={`${label}读取失败`}
+          retrying={fetching}
+          onRetry={() => void retry()}
+        />
       </ContactRow>
     );
   return null;
@@ -202,10 +225,13 @@ export function ContactOnlineSchool({
       uin={uin}
       value={
         !details.enabled ? null : fetching ? (
-          '读取中…'
+          <AsyncFieldStatusIcon status="loading" label="学校" />
         ) : failure ? (
-          <ContactInlineError
-            message="读取失败"
+          <AsyncFieldStatusIcon
+            status="error"
+            label="学校"
+            error="学校读取失败"
+            retrying={fetching}
             onRetry={() => void Promise.all([details.refetch(), education.refetch()])}
           />
         ) : null

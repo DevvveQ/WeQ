@@ -27,6 +27,7 @@ export function ContactRow({
   icon,
   value,
   children,
+  status,
   empty,
   mono,
   number,
@@ -43,11 +44,13 @@ export function ContactRow({
   value?: ReactNode;
   /** 结构化内容（标签、按钮、图片……）放在值列里，保持 label 对齐。 */
   children?: ReactNode;
+  /** 行内异步状态指示（如 18×18 的 AsyncFieldStatusIcon），不新增行高。 */
+  status?: ReactNode;
   /** 显式声明这一行没有内容；默认按 value/children 判断。 */
   empty?: boolean;
   /** 等宽展示（编号、UUID 一类），仍然可选中复制。 */
   mono?: boolean;
-  /** 编号、邮箱等完整值跟随特殊数字字体设置。 */
+  /** 编号、邮箱等完整值使用等宽数字对齐（tabular-nums）。 */
   number?: boolean;
   /** 点值进入编辑/详情；拖动选择文本时不触发。 */
   onActivate?: (anchor: HTMLButtonElement) => void;
@@ -64,6 +67,31 @@ export function ContactRow({
   const text = !blank && copyValue?.trim() ? copyValue : undefined;
   if (blank && !hasHistory) return null;
   const className = `weq-profile-data-row${valueClassName ? ` ${valueClassName}` : ''}`;
+  const renderedValue = onActivate ? (
+    <button
+      type="button"
+      className="weq-profile-data-action"
+      title={activateTitle}
+      onClick={(event) => {
+        const selection = window.getSelection();
+        if (!selection?.toString() || !event.currentTarget.contains(selection.anchorNode))
+          onActivate(event.currentTarget);
+      }}
+    >
+      {content}
+    </button>
+  ) : text !== undefined && !blank ? (
+    <CopyButton
+      text={text}
+      className="weq-profile-data-action"
+      title={(copyValue !== undefined ? activateTitle : undefined) ?? `复制 ${label}`}
+      aria-label={`复制 ${label}`}
+    >
+      {content}
+    </CopyButton>
+  ) : (
+    content
+  );
   return (
     <div className={className}>
       <span className="weq-profile-data-label">
@@ -79,30 +107,13 @@ export function ContactRow({
         className={`weq-profile-data-value${mono ? ' is-mono' : ''}${number && !blank ? ' weq-number' : ''}`}
         data-privacy-sensitive
       >
-        {onActivate ? (
-          <button
-            type="button"
-            className="weq-profile-data-action"
-            title={activateTitle}
-            onClick={(event) => {
-              const selection = window.getSelection();
-              if (!selection?.toString() || !event.currentTarget.contains(selection.anchorNode))
-                onActivate(event.currentTarget);
-            }}
-          >
-            {content}
-          </button>
-        ) : text !== undefined && !blank ? (
-          <CopyButton
-            text={text}
-            className="weq-profile-data-action"
-            title={(copyValue !== undefined ? activateTitle : undefined) ?? `复制 ${label}`}
-            aria-label={`复制 ${label}`}
-          >
-            {content}
-          </CopyButton>
+        {status ? (
+          <span className="weq-profile-data-value-inline">
+            <span className="weq-profile-data-value-main">{renderedValue}</span>
+            {status}
+          </span>
         ) : (
-          content
+          renderedValue
         )}
       </div>
     </div>

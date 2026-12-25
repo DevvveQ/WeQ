@@ -38,7 +38,12 @@ describe('联系人名片偏好', () => {
     expect(contactCard.visible.senderNameHistory).toBe(true);
     expect(contactCard.visible.clientHistory).toBe(false);
     expect(contactCard.groupOrder).not.toContain('senderNameHistory');
-    expect(contactCard.order.slice(-2)).toEqual(['senderNameHistory', 'clientHistory']);
+    expect(contactCard.order.indexOf('senderNameHistory')).toBeLessThan(
+      contactCard.order.indexOf('qzoneName'),
+    );
+    expect(contactCard.order.indexOf('clientHistory')).toBe(
+      contactCard.order.indexOf('senderNameHistory') + 1,
+    );
     const snapshot = snapshotWeqSettings({ ...DEFAULT_APP_SETTINGS, contactCard });
     expect(() => validateWeqAppSettings(snapshot)).not.toThrow();
     expect(snapshot.contactCard).toEqual(contactCard);
@@ -89,22 +94,32 @@ describe('联系人名片偏好', () => {
       expect(value.visible[key]).toBe(false);
     expect(value.order.filter(isContactIdentityBodyField)).toEqual([
       'qqNumber',
-      'qid',
-      'uid',
       'remark',
       'signature',
+      'qid',
+      'uid',
     ]);
+    // 按加载速度分层：本地缓存字段在前，快速 OIDB 在中，慢速空间/媒体在后。
     expect(
-      value.order.slice(value.order.indexOf('birthday'), value.order.indexOf('occupation')),
+      value.order.slice(value.order.indexOf('birthday'), value.order.indexOf('company')),
     ).toEqual([
       'birthday',
       'constellation',
       'zodiac',
       'bloodType',
-      'relationshipStatus',
       'region',
       'school',
+      'occupation',
     ]);
+    expect(value.order.indexOf('occupation')).toBeLessThan(value.order.indexOf('company'));
+    expect(value.order.indexOf('description')).toBeLessThan(
+      value.order.indexOf('relationshipStatus'),
+    );
+    expect(value.order.indexOf('senderNameHistory')).toBeLessThan(value.order.indexOf('level'));
+    expect(value.order.indexOf('energy')).toBeLessThan(value.order.indexOf('sports'));
+    expect(value.order.indexOf('sports')).toBeLessThan(value.order.indexOf('qzoneName'));
+    expect(value.order.indexOf('intimacyScore')).toBeLessThan(value.order.indexOf('common'));
+    expect(value.order.indexOf('common')).toBeLessThan(value.order.indexOf('photos'));
     expect(value.groupOrder.slice(0, 4)).toEqual([
       'leftGroup',
       'groupNickname',
