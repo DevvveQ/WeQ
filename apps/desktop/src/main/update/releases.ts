@@ -2,6 +2,11 @@ import { networkFetch } from '@weq/network';
 import { REPOS } from '@weq/network/repositories';
 import semver from 'semver';
 import { z } from 'zod/v3';
+import {
+  formatGithubReleaseHttpError,
+  formatGithubReleaseNetworkError,
+  formatGithubReleaseParseError,
+} from './github_api_error';
 import { getReleaseFeed } from './release_feed';
 
 const releasesSchema = z.array(
@@ -55,14 +60,30 @@ export async function resolveUpdateRelease(
       includePrerelease,
       manifest,
     );
-  const response = await networkFetch(
-    `https://api.github.com/repos/${REPOS.weq}/releases?per_page=100`,
-    {
-      signal: AbortSignal.timeout(8000),
-      redirect: 'error',
-      headers: { Accept: 'application/vnd.github+json' },
-    },
-  );
-  if (!response.ok) throw new Error(`无法读取发布版本（HTTP ${response.status}），请稍后重试`);
-  return selectUpdateRelease(await response.json(), includePrerelease, manifest);
+  let response: Response;
+  try {
+    response = await networkFetch(
+      `https://api.github.com/repos/${REPOS.weq}/releases?per_page=100`,
+      {
+        signal: AbortSignal.timeout(8000),
+        redirect: 'error',
+        headers: { Accept: 'application/vnd.github+json' },
+      },
+    );
+  } catch (error) {
+    throw formatGithubReleaseNetworkError('读取发布版本', error);
+  }
+  if (!response.ok) throw formatGithubReleaseHttpError('读取发布版本', response.status);
+  let data: unknown;
+  try {
+    data = await response.json();
+  } catch (error) {
+    throw formatGithubReleaseParseError('读取发布版本', error);
+  }
+  try {
+    return selectUpdateRelease(data, includePrerelease, manifest);
+  } catch (error) {
+    if (error instanceof z.ZodError) throw formatGithubReleaseParseError('读取发布版本', error);
+    throw error;
+  }
 }

@@ -11,7 +11,9 @@
 import { z } from 'zod/v3';
 import { spawnSync } from 'node:child_process';
 import {
+  accessSync,
   closeSync,
+  constants as fsConstants,
   copyFileSync,
   existsSync,
   mkdirSync,
@@ -22,8 +24,8 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
+import { homedir, tmpdir } from 'node:os';
+import { basename, dirname, join, posix, resolve, win32 } from 'node:path';
 import {
   flushFileLogger,
   getActiveLogPath,
@@ -465,10 +467,110 @@ export async function bundleFeedbackFiles(input: { title: string; body: string }
   return { ok: true, folder, files, errors };
 }
 
-/** 同步跑 gh，返回 stdout/stderr 与是否成功。 */
-function runGh(args: string[]): { ok: boolean; stdout?: string; error?: string } {
+function findPathEnvKey(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string {
+  if (platform === 'win32') {
+    return Object.keys(env).find((key) => key.toLowerCase() === 'path') ?? 'Path';
+  }
+  return 'PATH';
+}
+
+function extraGhDirs(platform: NodeJS.Platform, env: NodeJS.ProcessEnv, home: string): string[] {
+  if (platform === 'darwin') {
+    return [
+      '/opt/homebrew/bin',
+      '/usr/local/bin',
+      '/opt/local/bin',
+      ...(home ? [posix.join(home, '.local', 'bin')] : []),
+    ];
+  }
+  if (platform === 'win32') {
+    const dirs: string[] = [];
+    if (env.ProgramFiles) dirs.push(win32.join(env.ProgramFiles, 'GitHub CLI'));
+    if (env['ProgramFiles(x86)']) dirs.push(win32.join(env['ProgramFiles(x86)'], 'GitHub CLI'));
+    if (env.LocalAppData) dirs.push(win32.join(env.LocalAppData, 'Programs', 'GitHub CLI'));
+    return dirs;
+  }
+  return ['/usr/local/bin', ...(home ? [posix.join(home, '.local', 'bin')] : [])];
+}
+
+function defaultExecutableCheck(filePath: string, platform: NodeJS.Platform): boolean {
   try {
-    const res = spawnSync('gh', args, { encoding: 'utf8', timeout: 30_000 });
+    if (!existsSync(filePath) || !statSync(filePath).isFile()) return false;
+    if (platform !== 'win32') accessSync(filePath, fsConstants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** 桌面 GUI 启动常缺少 Homebrew 等用户 PATH，补齐常见路径但不覆盖已有顺序。 */
+export function buildGhEnvironment(options?: {
+  env?: NodeJS.ProcessEnv;
+  platform?: NodeJS.Platform;
+  home?: string;
+}): { env: NodeJS.ProcessEnv; dirs: string[] } {
+  const platform = options?.platform ?? process.platform;
+  const baseEnv = options?.env ?? process.env;
+  const home = options?.home ?? homedir();
+  const sep = platform === 'win32' ? ';' : ':';
+  const pathKey = findPathEnvKey(baseEnv, platform);
+  const current = (baseEnv[pathKey] ?? '')
+    .split(sep)
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+  const seen = new Set(platform === 'win32' ? current.map((d) => d.toLowerCase()) : current);
+  const dirs = [...current];
+  for (const dir of extraGhDirs(platform, baseEnv, home)) {
+    const key = platform === 'win32' ? dir.toLowerCase() : dir;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    dirs.push(dir);
+  }
+  const env: NodeJS.ProcessEnv = { ...baseEnv, [pathKey]: dirs.join(sep) };
+  return { env, dirs };
+}
+
+/** 解析 gh 可执行文件路径（macOS posix_spawnp 不按子进程 env.PATH 寻址，需给出绝对路径）。 */
+export function resolveGhCommand(options?: {
+  env?: NodeJS.ProcessEnv;
+  platform?: NodeJS.Platform;
+  home?: string;
+  isExecutable?: (filePath: string) => boolean;
+}): { command: string; env: NodeJS.ProcessEnv } {
+  const platform = options?.platform ?? process.platform;
+  const { env, dirs } = buildGhEnvironment(options);
+  const check = options?.isExecutable ?? ((p) => defaultExecutableCheck(p, platform));
+  const joinPath = platform === 'win32' ? win32.join : posix.join;
+  const names = platform === 'win32' ? ['gh.exe', 'gh.cmd', 'gh.bat'] : ['gh'];
+  for (const dir of dirs) {
+    for (const name of names) {
+      const candidate = joinPath(dir, name);
+      if (check(candidate)) return { command: candidate, env };
+    }
+  }
+  return { command: 'gh', env };
+}
+
+/** 同步跑 gh，返回 stdout/stderr 与是否成功。 */
+export function runGh(
+  args: string[],
+  deps?: {
+    env?: NodeJS.ProcessEnv;
+    platform?: NodeJS.Platform;
+    home?: string;
+    isExecutable?: (filePath: string) => boolean;
+    spawn?: typeof spawnSync;
+  },
+): { ok: boolean; stdout?: string; error?: string } {
+  try {
+    const { command, env } = resolveGhCommand(deps);
+    const run = deps?.spawn ?? spawnSync;
+    const res = run(command, args, {
+      encoding: 'utf8',
+      timeout: 30_000,
+      env,
+      windowsHide: true,
+    });
     if (res.error) {
       const code = (res.error as NodeJS.ErrnoException).code;
       if (code === 'ENOENT')

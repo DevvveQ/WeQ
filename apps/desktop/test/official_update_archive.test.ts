@@ -67,3 +67,43 @@ it('信任信息只从固定官方 HTTPS Release API 获取，不接受重定向
     expect.objectContaining({ redirect: 'error', signal: expect.any(AbortSignal) }),
   );
 });
+
+it('回退直连官方 Release API 网络失败、超时或响应异常时抛出中文错误并提示手动下载', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: string | URL) => {
+      if (String(input).includes('api.github.com')) throw new TypeError('fetch failed');
+      return new Response('Not Found', { status: 404 });
+    }),
+  );
+  await expect(fetchOfficialArchive('1.1.0', name)).rejects.toThrow(
+    /无法连接 GitHub 核验官方 Release，未安装.*手动下载/,
+  );
+
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: string | URL) => {
+      if (String(input).includes('api.github.com')) {
+        const error = new Error('timeout');
+        error.name = 'TimeoutError';
+        throw error;
+      }
+      return new Response('Not Found', { status: 404 });
+    }),
+  );
+  await expect(fetchOfficialArchive('1.1.0', name)).rejects.toThrow(
+    /连接 GitHub 核验官方 Release超时，未安装.*手动下载/,
+  );
+
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: string | URL) => {
+      if (String(input).includes('api.github.com'))
+        return new Response('rate limit', { status: 429 });
+      return new Response('Not Found', { status: 404 });
+    }),
+  );
+  await expect(fetchOfficialArchive('1.1.0', name)).rejects.toThrow(
+    /GitHub API 请求受限（HTTP 429），无法核验官方 Release，未安装.*手动下载/,
+  );
+});
