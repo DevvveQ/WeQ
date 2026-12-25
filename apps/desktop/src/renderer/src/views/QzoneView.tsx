@@ -4438,7 +4438,7 @@ const FeedCard = memo(function FeedCard({
         </p>
       ) : null}
       {loading ? <LoadingStatus /> : null}
-      <QzoneMediaGrid images={body.images} videos={body.videos} />
+      <QzoneMediaGrid images={body.images} imageSizes={body.imageSizes} videos={body.videos} />
       {body.repost ? <Repost selfUin={selfUin} original={body.repost} onSpace={onSpace} /> : null}
       <QzoneFeedLinks
         links={body.links}

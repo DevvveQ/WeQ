@@ -1386,10 +1386,8 @@ html[data-component-style='yunli'] .qq-reply-quote {
   max-height: 56px;
 }
 
-/* 未加载与失败状态也保持缩略图尺寸，不撑开引用框。 */
+/* 未加载与失败状态沿用缩略图等比盒尺寸，不撑开引用框也不在失败时横向跳宽。 */
 .qq-reply-preview-image .qq-media-missing {
-  width: 96px !important;
-  height: 56px !important;
   min-width: 0;
   min-height: 0;
   max-width: 96px;
@@ -3950,6 +3948,10 @@ html[data-theme='dark'] .chat-empty-logo {
   display: flex;
   align-items: center;
   gap: 14px;
+  padding: 14px 16px;
+  border: 1px solid var(--weq-border-subtle);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--weq-bg-surface) 92%, var(--weq-bg-elevated));
 }
 
 .ga-sk-avatar {
@@ -3962,8 +3964,26 @@ html[data-theme='dark'] .chat-empty-logo {
 .ga-sk-hero-lines {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
   flex: 1;
+  min-width: 0;
+}
+
+.ga-sk-hero-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.ga-sk-chip {
+  width: 68px;
+  height: 22px;
+  border-radius: 999px;
+}
+
+.ga-sk-chip.is-wide {
+  width: 92px;
 }
 
 .ga-sk-grid {

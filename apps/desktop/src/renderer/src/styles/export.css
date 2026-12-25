@@ -2928,6 +2928,18 @@ html[data-theme='dark'] .weq-emb-sentinel {
   color: #6d7a8c;
 }
 
+.weq-exp-skel-slot {
+  display: contents;
+}
+
+.weq-exp-skel-slot.is-pending > * {
+  visibility: hidden;
+}
+
+.weq-exp-skel-slot.is-pending .weq-exp-skel {
+  animation: none;
+}
+
 /* ---- skeleton / shimmer 占位（导出中心各列表加载态） ---- */
 .weq-exp-skel {
   display: block;
@@ -3022,10 +3034,13 @@ html[data-theme='dark'] .weq-exp-skel {
 .weq-exp-skel-sched-card {
   display: flex;
   flex-direction: column;
-  gap: 13px;
-  padding: 14px;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 88px;
+  box-sizing: border-box;
+  padding: 12px 13px;
   border: 1px solid rgba(0, 0, 0, 0.06);
-  border-radius: 12px;
+  border-radius: 11px;
   background: rgba(255, 255, 255, 0.5);
 }
 
@@ -3071,6 +3086,25 @@ html[data-theme='dark'] .weq-exp-skel-sched-card {
 .weq-exp-skel-sched-meta-item.is-short {
   width: 96px;
   opacity: 0.75;
+}
+
+.weq-exp-skel-sched-history {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.weq-exp-skel-sched-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+
+.weq-exp-skel-sched-history-line {
+  width: 140px;
+  height: 11px;
+  border-radius: 999px;
+  opacity: 0.8;
 }
 
 .weq-exp-skel-grid {

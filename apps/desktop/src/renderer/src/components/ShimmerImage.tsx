@@ -326,8 +326,14 @@ export function ShimmerImage({
           (messageImage && Boolean(src) && !loaded && !failed) || undefined
         }
         style={{ ...rest.style, opacity: enabled && loaded ? rest.style?.opacity : 0 }}
-        width={rest.width ?? (suspendOffscreen ? (dimensions?.width ?? 120) : undefined)}
-        height={rest.height ?? (suspendOffscreen ? (dimensions?.height ?? 96) : undefined)}
+        // 仅在离屏移除 src 时回填已记录/兜底固有尺寸以防时间线塌陷；
+        // 在屏加载时不写死 120×96，避免 height:auto 容器在 onLoad 切到真实比例时重排。
+        width={
+          rest.width ?? (suspendOffscreen && !enabled ? (dimensions?.width ?? 120) : undefined)
+        }
+        height={
+          rest.height ?? (suspendOffscreen && !enabled ? (dimensions?.height ?? 96) : undefined)
+        }
         src={enabled ? displayedSrc : undefined}
         srcSet={enabled ? rest.srcSet : undefined}
       />

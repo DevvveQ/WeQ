@@ -86,7 +86,12 @@ import { transferLabel } from '../lib/transferPresentation';
 import { useVideoBuffering } from '../hooks/useVideoBuffering';
 import { useMediaLoadAction } from '../hooks/useMediaLoadAction';
 import { notifyMediaCached, watchMediaCache } from '../lib/mediaCacheArrival';
-import { intrinsicMediaSize, messageMediaSize, type MediaSize } from '../lib/chatMediaSize';
+import {
+  fitMediaSize,
+  intrinsicMediaSize,
+  messageMediaSize,
+  type MediaSize,
+} from '../lib/chatMediaSize';
 import '../styles/media-preview.css';
 
 type Data = Record<string, unknown>;
@@ -143,12 +148,25 @@ function QqFlashCover({
 
 const decodedPreviewSizes = new Map<string, MediaSize>();
 
-function useMediaPreviewSize(kind: 'pic' | 'video' | 'file', data: Data, key: string) {
+/**
+ * 首次挂载即锁定占位尺寸，作为聊天时间线的滚动锚点护栏：
+ * 未知宽高媒体在解码完成后仅写入缓存，下次重新挂载（如虚拟列表复用或重进会话）才采用真实比例，
+ * 避免用户在阅读过程中因上方图片解码完成而突然撑开跳动。
+ */
+function useMediaPreviewSize(
+  kind: 'pic' | 'video' | 'file',
+  data: Data,
+  key: string,
+  maxSize?: MediaSize,
+) {
   const cacheKey = `${kind}:${key}`;
-  const measure = () => ({
-    key: cacheKey,
-    size: messageMediaSize(kind, data, decodedPreviewSizes.get(cacheKey)),
-  });
+  const measure = () => {
+    const raw = messageMediaSize(kind, data, decodedPreviewSizes.get(cacheKey));
+    return {
+      key: cacheKey,
+      size: maxSize ? fitMediaSize(raw, maxSize, 36) : raw,
+    };
+  };
   const [preview, setPreview] = useState(measure);
   let current = preview;
   if (preview.key !== cacheKey) {
@@ -220,6 +238,7 @@ export function QqImage({
   interactive = true,
   gridTile = false,
   preferLocal = false,
+  maxSize,
 }: {
   data: Data;
   sendTimeMs: number;
@@ -229,6 +248,7 @@ export function QqImage({
   interactive?: boolean;
   gridTile?: boolean;
   preferLocal?: boolean;
+  maxSize?: MediaSize;
 }) {
   const messageSource = useTaskMessageSource();
   const limited = useDataSaver((state) => state.enabled);
@@ -290,6 +310,7 @@ export function QqImage({
     'pic',
     data,
     localPreviewUrl || localPath || originalProxySrc,
+    maxSize,
   );
   const style: CSSProperties = previewSize.size;
   // 自己刚发出的闪照有本地预览。收到的闪照点击封面后再取 0 档原图。
@@ -782,6 +803,8 @@ export function QqVideo({
             className="qq-media-video-poster"
             src={coverSrc}
             style={!w || !h ? { objectFit: 'contain' } : undefined}
+            width={previewSize.size.width}
+            height={previewSize.size.height}
             alt={name || '[视频]'}
             draggable={false}
             onLoad={(event) => {
@@ -900,6 +923,7 @@ export function QqFileImage({
   conv = '',
   fwd,
   gridTile = false,
+  maxSize,
   fallback,
 }: {
   data: Data;
@@ -908,6 +932,7 @@ export function QqFileImage({
   conv?: string;
   fwd?: ForwardRef;
   gridTile?: boolean;
+  maxSize?: MediaSize;
   fallback?: ReactNode;
 }) {
   const path = chatImageFileLocalPath({ type: 'file', data });
@@ -949,7 +974,7 @@ export function QqFileImage({
       : '';
   const local = path ? localFileUrl(path) : '';
   const src = local && fallbackIdentity !== identity ? local : auto;
-  const previewSize = useMediaPreviewSize('file', data, src || identity);
+  const previewSize = useMediaPreviewSize('file', data, src || identity, maxSize);
   if (!isChatImageFileCandidate({ type: 'file', data }) || !src || failedIdentity === identity)
     return (
       fallback ?? <QqFile data={data} sendTimeMs={sendTimeMs} msgId={msgId} conv={conv} fwd={fwd} />
@@ -959,6 +984,7 @@ export function QqFileImage({
   return (
     <span
       className="qq-media-image-preview-wrap"
+      data-file-image-preview=""
       data-file-image-ready={readySource === src || undefined}
     >
       <button
@@ -1687,6 +1713,8 @@ export function QqMarketFace({ data, interactive = true }: { data: Data; interac
           reuseRemoteCache
           mediaLoading={media.loading}
           className="qq-media-mface"
+          width={style.width}
+          height={style.height}
           src={media.src}
           alt="[商城表情]"
           draggable={false}

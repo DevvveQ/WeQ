@@ -12,6 +12,23 @@
   }
 }
 
+.weq-skel-db-shell {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+
+.weq-skel-db-source {
+  display: flex;
+  flex: none;
+  align-items: center;
+  min-height: 34px;
+  box-sizing: border-box;
+  padding: 8px 12px;
+}
+
 .weq-skel-db {
   display: flex;
   flex: 1;
@@ -24,7 +41,8 @@
   flex: none;
   gap: 12px;
   align-content: start;
-  width: 210px;
+  width: 216px;
+  box-sizing: border-box;
   padding: 14px 12px;
   border-right: 1px solid var(--weq-border-subtle);
   background: color-mix(in srgb, var(--background) 94%, var(--foreground));

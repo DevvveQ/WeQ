@@ -25,12 +25,16 @@ export function AnalyticsSkeleton({
     <div className="ga-skeleton" role="status" aria-live="polite" aria-label={LABELS[variant]}>
       <span className="ga-skeleton-sr">{LABELS[variant]}</span>
 
-      {/* hero：头像 + 名字/区间 */}
+      {/* hero：头像 + 名字/区间 + 口径标签，几何对齐 .ga-ov-hero */}
       <div className="ga-sk-hero">
         <span className="weq-skeleton ga-sk-avatar" />
         <div className="ga-sk-hero-lines">
-          <span className="weq-skeleton" style={{ width: '38%', height: 15 }} />
-          <span className="weq-skeleton" style={{ width: '58%', height: 11 }} />
+          <span className="weq-skeleton" style={{ width: '38%', height: 20 }} />
+          <span className="weq-skeleton" style={{ width: '58%', height: 14 }} />
+          <div className="ga-sk-hero-chips">
+            <span className="weq-skeleton ga-sk-chip is-wide" />
+            <span className="weq-skeleton ga-sk-chip" />
+          </div>
         </div>
       </div>
 

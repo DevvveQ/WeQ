@@ -8337,6 +8337,7 @@ html[data-theme='dark'] .weq-ark-contact-sub {
 .weq-ark-activity-cover {
   display: block;
   width: 100%;
+  aspect-ratio: 16 / 9;
   margin-bottom: 10px;
   border-radius: 8px;
   object-fit: cover;
@@ -8454,6 +8455,21 @@ html[data-theme='dark'] .message-line.mine .message-content .qq-at-element {
 }
 .weq-link-footer-icon {
   flex-shrink: 0;
+}
+.weq-link-cover-loading {
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--weq-fg-primary) 6%, transparent) 25%,
+    color-mix(in srgb, var(--weq-fg-primary) 11%, transparent) 50%,
+    color-mix(in srgb, var(--weq-fg-primary) 6%, transparent) 75%
+  );
+  background-size: 200% 100%;
+  animation: weq-shimmer 1.2s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .weq-link-cover-loading {
+    animation: none;
+  }
 }
 
 /* 卡片挂在气泡下方（同语音转录）：原文的蓝链接始终看得见，卡片只是附加信息。

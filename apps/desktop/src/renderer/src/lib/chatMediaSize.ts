@@ -45,6 +45,15 @@ export function intrinsicMediaSize(width: number, height: number): MediaSize | u
     return { width, height };
 }
 
+/** 将媒体盒等比缩放到给定上限内（用于引用缩略图，避免正常态与失败占位宽窄不一）。 */
+export function fitMediaSize(size: MediaSize, bounds: MediaSize, minWidth = 1): MediaSize {
+  const scale = Math.min(bounds.width / size.width, bounds.height / size.height, 1);
+  return {
+    width: Math.max(minWidth, Math.min(bounds.width, Math.round(size.width * scale))),
+    height: Math.max(1, Math.min(bounds.height, Math.round(size.height * scale))),
+  };
+}
+
 export function messageMediaSize(kind: MediaKind, data: MediaData, decoded?: MediaSize): MediaSize {
   const image = kind === 'pic' || kind === 'file';
   const marketFace = kind === 'mface';
