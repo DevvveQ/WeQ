@@ -957,71 +957,102 @@ export function GroupEventsDialog({
     [pendingGap],
   );
 
-  const autoAction =
-    status && state && textConfigured && setGroupSettings
-      ? !state.settings.enabled
-        ? {
-            label: enablingAuto ? '开启中…' : '开启',
-            title: state.settings.autoAnalyze
+  const autoToggleTitle = !state
+    ? undefined
+    : !textConfigured
+      ? '请先配置文本模型'
+      : !status
+        ? '正在读取全局设置…'
+        : enablingAuto
+          ? '正在保存…'
+          : state.settings.autoAnalyze
+            ? analysisMode === 'manual'
+              ? '仅本群已开启自动整理（全局默认手动）；关闭后恢复手动'
+              : '跟随全局自动整理；关闭后仅本群改为手动'
+            : analysisMode === 'manual'
               ? state.lastSuccessfulCheckAt == null
-                ? analysisMode === 'manual'
-                  ? `开启本群事件分析并立即整理最近 ${firstWindowHours} 小时（仅本群自动整理，会调用已配置的文本模型）`
-                  : `开启本群事件分析并自动整理最近 ${firstWindowHours} 小时（会调用已配置的文本模型）`
-                : analysisMode === 'manual'
-                  ? '开启本群事件分析（仅本群保持自动整理，到期后调用已配置的文本模型）'
-                  : '开启本群事件分析（跟随全局自动整理，到期后调用已配置的文本模型）'
-              : '开启本群事件分析（当前为手动整理；开启后也可仅开启本群自动整理）',
-            patch: { enabled: true },
-            errorTitle: '开启群聊事件失败',
-          }
-        : !state.settings.autoAnalyze
-          ? {
-              label: enablingAuto
-                ? '开启中…'
-                : analysisMode === 'manual'
-                  ? '开启本群自动整理'
-                  : '恢复自动整理',
-              title:
-                analysisMode === 'manual'
-                  ? state.lastSuccessfulCheckAt == null
-                    ? `仅开启本群自动整理并整理最近 ${firstWindowHours} 小时（不影响其他群与全局设置，会调用已配置的文本模型）`
-                    : '仅开启本群自动整理（不影响其他群与全局设置，会调用已配置的文本模型）'
-                  : state.lastSuccessfulCheckAt == null
-                    ? `恢复跟随全局自动整理，并整理最近 ${firstWindowHours} 小时（会调用已配置的文本模型）`
-                    : '恢复跟随全局自动整理',
-              patch: { autoAnalyze: analysisMode === 'manual' ? true : null },
-              errorTitle: '开启自动整理失败',
-            }
+                ? `仅开启本群自动整理并立即整理最近 ${firstWindowHours} 小时（全局默认手动，不影响其他群，会调用已配置的文本模型）`
+                : '仅开启本群自动整理（全局默认手动，不影响其他群，会调用已配置的文本模型）'
+              : state.lastSuccessfulCheckAt == null
+                ? `已在本群关闭自动整理；开启后恢复跟随全局并整理最近 ${firstWindowHours} 小时（会调用已配置的文本模型）`
+                : '已在本群关闭自动整理；开启后恢复跟随全局自动整理';
+
+  const autoScheduleHint =
+    !state || !autoStatus || !state.settings.enabled
+      ? null
+      : !textConfigured
+        ? '已暂停'
+        : state.settings.autoAnalyze && state.nextAutoCheckAt != null
+          ? state.nextAutoCheckAt <= clockMs
+            ? '已到期'
+            : autoStatus.text.replace(/^下次自动整理 /, '下次 ')
+          : null;
+
+  const autoEnableTitle =
+    status && state && !state.settings.enabled
+      ? state.settings.autoAnalyze
+        ? state.lastSuccessfulCheckAt == null
+          ? analysisMode === 'manual'
+            ? `开启本群事件分析并立即整理最近 ${firstWindowHours} 小时（仅本群自动整理，会调用已配置的文本模型）`
+            : `开启本群事件分析并自动整理最近 ${firstWindowHours} 小时（会调用已配置的文本模型）`
           : analysisMode === 'manual'
-            ? {
-                label: enablingAuto ? '切换中…' : '切回手动',
-                title: '关闭本群单独开启的自动整理，恢复跟随全局手动模式',
-                patch: { autoAnalyze: null },
-                errorTitle: '切回手动整理失败',
-              }
-            : null
-      : null;
+            ? '开启本群事件分析（仅本群保持自动整理，到期后调用已配置的文本模型）'
+            : '开启本群事件分析（跟随全局自动整理，到期后调用已配置的文本模型）'
+        : '开启本群事件分析（当前为手动整理；开启后可按需开启本群自动整理）'
+      : undefined;
 
   const autoStatusControl =
-    !running && autoStatus ? (
+    !running && autoStatus && state ? (
       <span className="weq-ge-auto-status" title={autoStatus.title}>
-        <span>{autoStatus.text}</span>
-        {autoAction ? (
+        {!state.settings.enabled ? (
           <>
-            <span className="weq-ge-auto-sep" aria-hidden>
-              ·
-            </span>
+            <span>{autoStatus.text}</span>
+            {status && textConfigured && setGroupSettings ? (
+              <>
+                <span className="weq-ge-auto-sep" aria-hidden>
+                  ·
+                </span>
+                <button
+                  type="button"
+                  className="weq-ge-inline-link"
+                  title={autoEnableTitle}
+                  disabled={enablingAuto}
+                  onClick={() => void updateGroupAutoSetting({ enabled: true }, '开启群聊事件失败')}
+                >
+                  {enablingAuto ? '开启中…' : '开启'}
+                </button>
+              </>
+            ) : null}
+          </>
+        ) : (
+          <>
             <button
               type="button"
-              className="weq-ge-inline-link"
-              title={autoAction.title}
-              disabled={enablingAuto}
-              onClick={() => void updateGroupAutoSetting(autoAction.patch, autoAction.errorTitle)}
+              role="switch"
+              aria-checked={state.settings.autoAnalyze}
+              aria-label="本群自动整理"
+              title={autoToggleTitle}
+              disabled={enablingAuto || !textConfigured || !status || !setGroupSettings}
+              className={cn('weq-ge-quote-toggle', state.settings.autoAnalyze && 'is-on')}
+              onClick={() => {
+                const patch = state.settings.autoAnalyze
+                  ? { autoAnalyze: analysisMode === 'manual' ? null : false }
+                  : { autoAnalyze: analysisMode === 'manual' ? true : null };
+                void updateGroupAutoSetting(
+                  patch,
+                  state.settings.autoAnalyze ? '关闭自动整理失败' : '开启自动整理失败',
+                );
+              }}
             >
-              {autoAction.label}
+              <Clock size={13} aria-hidden />
+              <span>本群自动整理</span>
+              <span className="weq-ge-switch" aria-hidden>
+                <span />
+              </span>
             </button>
+            {autoScheduleHint ? <span>{autoScheduleHint}</span> : null}
           </>
-        ) : null}
+        )}
       </span>
     ) : null;
 

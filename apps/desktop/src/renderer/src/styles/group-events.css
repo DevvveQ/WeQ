@@ -218,7 +218,7 @@ html[data-theme='dark'] .weq-ge-inline-note.is-warn {
 .weq-ge-list-head-right {
   display: inline-flex;
   flex-wrap: wrap;
-  align-items: baseline;
+  align-items: center;
   gap: 8px;
 }
 
@@ -604,7 +604,7 @@ html[data-theme='dark'] .weq-ge-pending-note {
   padding: 2px 7px;
   border-radius: 999px;
   font-size: 11px;
-  color: var(--weq-fg-muted);
+  color: var(--weq-fg-time);
   background: var(--weq-bg, rgba(127, 127, 127, 0.08));
   border: 1px solid var(--weq-border, rgba(127, 127, 127, 0.14));
 }
@@ -1043,9 +1043,14 @@ html[data-theme='dark'] .weq-ge-pending-note {
     color 0.18s ease;
 }
 
-.weq-ge-quote-toggle:hover {
+.weq-ge-quote-toggle:hover:not(:disabled) {
   color: var(--weq-fg-primary);
   border-color: color-mix(in srgb, var(--weq-accent-effective) 40%, transparent);
+}
+
+.weq-ge-quote-toggle:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 .weq-ge-quote-toggle:focus-visible {
@@ -1172,7 +1177,7 @@ html[data-theme='dark'] .weq-ge-pending-note {
   align-items: center;
   gap: 4px;
   font-size: 11px;
-  color: var(--weq-fg-muted);
+  color: var(--weq-fg-time);
   white-space: nowrap;
 }
 
