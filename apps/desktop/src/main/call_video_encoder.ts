@@ -63,24 +63,61 @@ export class WebVideoEncoder implements CallVideoEncoder {
   private closed = false;
   private changed?: () => void;
 
-  constructor(private readonly createNative?: () => NativeVideoEncoder) {}
+  constructor(private readonly createNative?: (profile: VideoProfile) => NativeVideoEncoder) {}
 
   get externalFrames(): boolean {
     return !this.native;
   }
 
-  selectCodec(codec: 'hevc' | 'h264', changed: () => void): void {
+  selectCodec(
+    codec: 'hevc' | 'h264',
+    changed: () => void,
+    config?: { width?: number; height?: number; fps?: number; bitrateKbps?: number },
+  ): void {
+    const previous = this.currentProfile;
+    if (this.source === 'camera') {
+      const { width, height, fps, bitrateKbps } = config ?? {};
+      const validSize =
+        width &&
+        height &&
+        width >= 16 &&
+        height >= 16 &&
+        !(width % 2 || height % 2) &&
+        width <= (codec === 'hevc' ? 640 : 1920) &&
+        height <= (codec === 'hevc' ? 480 : 1200);
+      this.currentProfile = {
+        ...H264_CAMERA_PROFILE,
+        ...(validSize ? { width, height, captureWidth: width, captureHeight: height } : {}),
+        ...(fps && fps <= 15 ? { fps } : {}),
+        ...(bitrateKbps && bitrateKbps <= 5120 ? { bitrateKbps } : {}),
+      };
+    }
+    const profile = this.currentProfile;
+    const reconfigure =
+      profile.width !== previous.width ||
+      profile.height !== previous.height ||
+      profile.fps !== previous.fps ||
+      profile.bitrateKbps !== previous.bitrateKbps;
     this.changed = changed;
     this.wantsHevc = codec === 'hevc' && this.source === 'camera';
     if (!this.wantsHevc) {
-      if (this.native) {
-        this.releaseNative();
-        changed();
-      }
+      const notify = this.native || reconfigure;
+      if (this.native) this.releaseNative();
+      if (notify) changed();
       return;
     }
+    if (reconfigure && this.native) this.releaseNative();
+    if (!this.createNative || (WebVideoEncoder.owner && WebVideoEncoder.owner !== this)) {
+      if (reconfigure) changed();
+      return;
+    }
+    this.openNative();
+  }
+
+  private openNative(): void {
     if (this.closed || WebVideoEncoder.owner || !this.createNative) return;
-    const candidate = this.createNative();
+    const profile = this.currentProfile;
+    const candidate = this.createNative(profile);
     WebVideoEncoder.owner = this;
     void candidate.open().then(
       () => {
@@ -89,10 +126,16 @@ export class WebVideoEncoder implements CallVideoEncoder {
           this.releaseNative();
           return;
         }
-        changed();
+        if (profile !== this.currentProfile) {
+          this.releaseNative();
+          this.openNative();
+          return;
+        }
+        this.changed?.();
       },
       (error: unknown) => {
         this.releaseNative();
+        if (!this.closed && this.wantsHevc) this.changed?.();
         logger.warn('T265 初始化失败，继续使用 H.264', { error });
       },
     );

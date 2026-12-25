@@ -7,10 +7,10 @@
  *   3. 开关摄像头发的是**同一条**空体控制包（连发两次）。
  */
 
-import { createHash } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import {
   CallSession,
+  callNetwork,
   type CallAudioCodec,
   type CallSignaling,
   type CallState,
@@ -505,11 +505,9 @@ describe('视频通话信令', () => {
       expect(authPackets).toHaveLength(2);
       for (const packet of authPackets) {
         const body = packet!.body;
-        expect(body).toHaveLength(618);
-        // 两通官方 QQ 的完整能力 body 一致，摘要覆盖内层编码条目与所有顶层字段。
-        expect(createHash('sha256').update(body).digest('hex')).toBe(
-          '0a45eaa387873c187e7f39a43ea4b887ce45eff87156c1734b2567b829b882d2',
-        );
+        expect(pbGetBytes(body, 1)).toHaveLength(467);
+        expect(pbGetBytes(body, 16)).toEqual(Uint8Array.of(10, 0, 18, 0, 26, 0));
+        expect(pbGetVarint(body, 11)).toBe(callNetwork().localIPv4);
       }
 
       const relay = ctx.transport.sent.find(({ data }) => data[0] === RELAY_STX);
@@ -521,7 +519,7 @@ describe('视频通话信令', () => {
         .map(({ data }) => parseGcsPacket(data))
         .find((packet) => packet?.bodyType === GcsBodyType.statusReport);
       expect(status).toBeDefined();
-      expect(pbGetVarint(status!.body, 120)).toBe(2566957248);
+      expect(pbGetVarint(status!.body, 135)).toBe(1);
       expect(pbGetVarint(status!.body, 120)).toBe(pbGetVarint(authPackets[0]!.body, 11));
     },
   );
@@ -794,6 +792,7 @@ describe('发送视频', () => {
     ctx.transport.deliver(notifyPacket(CallEvent.ringing));
     ctx.transport.deliver(notifyPacket(CallEvent.ringing));
 
+    await ctx.timers.advanceAsync(120);
     const states = ctx.transport.sent
       .filter((entry) => entry.data[0] === GCS_STX)
       .map((entry) => parseGcsPacket(entry.data))
@@ -801,6 +800,46 @@ describe('发送视频', () => {
     expect(states).toHaveLength(1);
     expect([...states[0]!.body]).toEqual([0x08, VideoStateCode.start]);
     expect(pbGetBytes(states[0]!.head, 5)).toEqual(new Uint8Array(80).fill(1));
+  });
+
+  it('视频通话等待振铃后才上报，重复 ready 不重复发送初始报告', async () => {
+    const ctx = makeSession({ media: 'video' });
+    await ctx.session.start();
+    ctx.transport.deliver(authRspPacket());
+    const reports = () =>
+      ctx.transport.sent
+        .map(({ data }) => parseGcsPacket(data))
+        .filter((packet) => packet?.bodyType === GcsBodyType.statusReport)
+        .map((packet) => [111, 135].map((field) => pbGetVarint(packet!.body, field)));
+    await ctx.timers.advanceAsync(2100);
+    expect(reports()).toEqual([]);
+    ctx.transport.deliver(notifyPacket(CallEvent.ringing));
+    await ctx.timers.advanceAsync(150);
+    ctx.transport.deliver(videoStatePacket(VideoStateCode.ready));
+    ctx.transport.deliver(videoStatePacket(VideoStateCode.ready));
+    expect(reports()).toEqual([[1, 1]]);
+    await ctx.timers.advanceAsync(1850);
+    expect(reports()).toEqual([
+      [1, 1],
+      [2, 1],
+    ]);
+  });
+
+  it('振铃初期先确认服务端的 cmd4，随后主动发一次 cmd3', async () => {
+    const ctx = makeSession({ media: 'video' });
+    await ctx.session.start();
+    ctx.transport.deliver(authRspPacket());
+    ctx.transport.reset();
+    ctx.transport.deliver(notifyPacket(CallEvent.ringing));
+    ctx.transport.deliver(videoStatePacket(VideoStateCode.offer));
+    const states = () =>
+      ctx.transport.sent
+        .map(({ data }) => parseGcsPacket(data))
+        .filter((packet) => packet?.bodyType === GcsBodyType.videoStatePush)
+        .map((packet) => pbGetVarint(packet!.body, 1));
+    expect(states()).toEqual([5]);
+    await ctx.timers.advanceAsync(120);
+    expect(states()).toEqual([5, 3]);
   });
 
   it('语音通话振铃不发送视频流状态', async () => {

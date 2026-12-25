@@ -327,7 +327,7 @@ export function useVideoCapture(options: CaptureOptions): CaptureState {
         // 编码尺寸按**源**宽高比推导，而不是直接用 profile 的宽高：
         // 共享一块 21:9 的屏幕时硬塞进 16:9 会把人拉扁。
         const size =
-          !hevc && video.videoWidth
+          !nativeCamera && video.videoWidth
             ? fitWithin(video.videoWidth, video.videoHeight, profile.width, profile.height)
             : { width: profile.width, height: profile.height };
         sizeRef.current = size;
@@ -405,7 +405,23 @@ export function useVideoCapture(options: CaptureOptions): CaptureState {
       const { width, height } = sizeRef.current;
       if (width <= 0 || height <= 0) return;
 
-      ctx.drawImage(video, 0, 0, width, height);
+      if (nativeCamera && video.videoWidth && video.videoHeight) {
+        // 摄像头按协商尺寸居中裁剪，避免把宽屏输入压扁成 4:3。
+        const scale = Math.min(video.videoWidth / width, video.videoHeight / height);
+        const w = width * scale;
+        const h = height * scale;
+        ctx.drawImage(
+          video,
+          (video.videoWidth - w) / 2,
+          (video.videoHeight - h) / 2,
+          w,
+          h,
+          0,
+          0,
+          width,
+          height,
+        );
+      } else ctx.drawImage(video, 0, 0, width, height);
       encodeCanvas(canvas);
       pushCount.current++;
     }

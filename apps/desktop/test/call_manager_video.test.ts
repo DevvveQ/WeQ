@@ -325,7 +325,16 @@ function mockElectron() {
 function videoConfig(id: number) {
   return pbBytes(
     2,
-    pbBytes(1, new Uint8Array([...pbVarint(1, id), ...pbVarint(2, 240), ...pbVarint(3, 320)])),
+    pbBytes(
+      1,
+      new Uint8Array([
+        ...pbVarint(1, id),
+        ...pbVarint(2, 240),
+        ...pbVarint(3, 320),
+        ...pbVarint(4, id === 6 ? 8 : 10),
+        ...pbVarint(5, 130),
+      ]),
+    ),
   );
 }
 
@@ -338,7 +347,11 @@ it('按 bt=19 切换 T265 和 H.264，按周期报告实际发送的格式', asy
   control.deliver(19, videoConfig(6));
   await vi.advanceTimersByTimeAsync(1);
   expect(nt.openVideoEncoder).toHaveBeenCalledTimes(1);
-  expect(manager.current()?.videoProfile?.codec).toBe('hevc');
+  expect(manager.current()?.videoProfile).toMatchObject({
+    codec: 'hevc',
+    fps: 8,
+    bitrateKbps: 130,
+  });
   expect(pushFrame(keyframe, true, old)).toBe(false);
   const id = manager.current()!.videoCaptureId;
   expect(
@@ -354,7 +367,11 @@ it('按 bt=19 切换 T265 和 H.264，按周期报告实际发送的格式', asy
   expect(manager.current()?.videoCaptureId).toBe(id);
   control.deliver(19, videoConfig(5));
   expect(nt.closeVideoEncoder).toHaveBeenCalledTimes(1);
-  expect(manager.current()?.videoProfile?.codec).toBe('h264');
+  expect(manager.current()?.videoProfile).toMatchObject({
+    codec: 'h264',
+    fps: 10,
+    bitrateKbps: 130,
+  });
   expect(pushFrame(followingFrame, false)).toBe(false);
   expect(pushFrame(keyframe, true, id)).toBe(false);
   expect(pushFrame(keyframe, true)).toBe(true);
@@ -395,9 +412,16 @@ it('T265 打开期间改回 H.264，迟到的打开结果立即释放', async ()
   const captureId = manager.current()?.videoCaptureId;
   control.deliver(19, videoConfig(6));
   control.deliver(19, videoConfig(5));
+  const adjusted = manager.current()?.videoCaptureId;
+  expect(adjusted).not.toBe(captureId);
+  expect(manager.current()?.videoProfile).toMatchObject({
+    codec: 'h264',
+    fps: 10,
+    bitrateKbps: 130,
+  });
   pending.resolve();
   await vi.advanceTimersByTimeAsync(1);
   expect(nt.closeVideoEncoder).toHaveBeenCalledTimes(1);
-  expect(manager.current()?.videoCaptureId).toBe(captureId);
+  expect(manager.current()?.videoCaptureId).toBe(adjusted);
   expect(pushFrame(keyframe, true)).toBe(true);
 });

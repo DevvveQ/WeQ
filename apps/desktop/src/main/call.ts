@@ -34,7 +34,7 @@ import {
   type VideoFramePayload,
 } from '@weq/service';
 import { CallRecorder, type RecordingSnapshot } from './call_recorder';
-import { WebVideoEncoder, NativeVideoEncoder, H264_CAMERA_PROFILE } from './call_video_encoder';
+import { WebVideoEncoder, NativeVideoEncoder } from './call_video_encoder';
 import {
   CallRecordingStore,
   recordingsRootFor,
@@ -600,7 +600,7 @@ export class CallManager extends EventEmitter {
   private createVideoEncoder(modulesDir: string | null | undefined): WebVideoEncoder {
     return new WebVideoEncoder(
       modulesDir && process.versions.electron
-        ? () => new NativeVideoEncoder(this.nt, modulesDir, H264_CAMERA_PROFILE)
+        ? (profile) => new NativeVideoEncoder(this.nt, modulesDir, profile)
         : undefined,
     );
   }

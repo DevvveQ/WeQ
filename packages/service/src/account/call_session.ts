@@ -19,6 +19,7 @@
  * push，所以没有「被动接听」这条路径。
  */
 
+import { networkInterfaces } from 'node:os';
 import {
   AUDIO_STX,
   AudioSubType,
@@ -27,7 +28,6 @@ import {
   type CallRoom,
   CallEvent,
   type CallServer,
-  DEFAULT_CAPABILITIES,
   FRAME_SAMPLES,
   GCS_STX,
   GCS_TYPE_ID_BASE,
@@ -248,7 +248,11 @@ export interface CallAudioCodec {
 export interface CallVideoEncoder {
   /** 编码帧由外部主动推送，无需轮询 next。 */
   readonly externalFrames?: boolean;
-  selectCodec?(codec: 'hevc' | 'h264', changed: () => void): void;
+  selectCodec?(
+    codec: 'hevc' | 'h264',
+    changed: () => void,
+    config?: NonNullable<ReturnType<typeof parseVideoConfig>>,
+  ): void;
   /**
    * 取下一帧 Annex B 裸流；没有新画面时返回 null（不发包）。
    *
@@ -266,9 +270,26 @@ export interface CallVideoEncoder {
   close(): void;
 }
 
+// 使用非回环接口估计本地协议栈。链路本地地址不能作为公网通话候选。
+export function callNetwork(interfaces = networkInterfaces()) {
+  let localIPv4 = 0;
+  let ipv6 = false;
+  for (const entries of Object.values(interfaces)) {
+    for (const { family, address, internal } of entries ?? []) {
+      if (internal) continue;
+      if (family === 'IPv4' && !localIPv4 && !address.startsWith('169.254.')) {
+        localIPv4 = Buffer.from(address.split('.').map(Number)).readUInt32LE();
+      }
+      if (family === 'IPv6' && /^[23][0-9a-f]{3}:/i.test(address)) ipv6 = true;
+    }
+  }
+  return { localIPv4, ipStack: localIPv4 ? (ipv6 ? 1 : 3) : ipv6 ? 0 : 2 };
+}
+
 /** 借凭据发信令的最小表面（`@weqbot/protocol` 的实现直接满足）。 */
 export interface CallSignaling {
   start(params: {
+    ipStack?: number;
     selfUid: string;
     peerUid: string;
     media?: 'audio' | 'video';
@@ -635,6 +656,12 @@ export class CallSession {
   private connectedAt: number | null = null;
   private endReason: CallEndReason | null = null;
   private lastError: string | null = null;
+  private network = { localIPv4: 0, ipStack: 2 };
+  private periodSent = 0;
+  private periodReceived = 0;
+  private periodAudioBytes = 0;
+  private periodTxBytes = 0;
+  private periodRxBytes = 0;
   private sentFrames = 0;
   private receivedFrames = 0;
 
@@ -719,6 +746,7 @@ export class CallSession {
   private readonly seenMediaSubTypes = new Set<number>();
   /** 是否已发过视频流状态协商首包（`bt=31/f1=3`）。 */
   private videoStateStarted = false;
+  private videoStartTimer: unknown = null;
   /**
    * 进入 `probing` 的时刻，用于「探测期满仍无回程」的强制回落。
    *
@@ -731,7 +759,7 @@ export class CallSession {
   private mediaWatchdogTimer: unknown = null;
   /** 已发出的视频帧数。 */
   private sentVideoFrames = 0;
-  private requestedCodec: 'hevc' | 'h264' = 'h264';
+  private requestedVideo: ReturnType<typeof parseVideoConfig> = null;
   private videoPacketsInPeriod = 0;
   private lastVideoSent?: { codec: 'hevc' | 'h264'; width: number; height: number };
 
@@ -739,12 +767,16 @@ export class CallSession {
     const encoder = this.videoEncoder;
     if (!encoder?.selectCodec) return;
     const active = this.videoSending && this.videoSource === 'camera';
-    encoder.selectCodec(active ? this.requestedCodec : 'h264', () => {
-      if (encoder !== this.videoEncoder || this.teardownPromise) return;
-      this.stopVideoLoop();
-      this.setVideoEncoding();
-      if (this.videoSending) this.startVideoLoop();
-    });
+    encoder.selectCodec(
+      active ? (this.requestedVideo?.codec ?? 'h264') : 'h264',
+      () => {
+        if (encoder !== this.videoEncoder || this.teardownPromise) return;
+        this.stopVideoLoop();
+        this.setVideoEncoding();
+        if (this.videoSending) this.startVideoLoop();
+      },
+      active ? (this.requestedVideo ?? undefined) : undefined,
+    );
   }
   /** 连续取不到帧的轮数（用于只报一次警）。 */
   private videoStarvedTicks = 0;
@@ -963,8 +995,10 @@ export class CallSession {
     this.startedAt = this.timers.now();
 
     try {
+      this.network = callNetwork();
       // 1. 信令
       const { room, authToken } = await this.opts.signaling.start({
+        ipStack: this.network.ipStack,
         selfUid: this.opts.selfUid,
         peerUid: this.opts.peerUid,
         media: this.opts.media ?? 'audio',
@@ -991,7 +1025,7 @@ export class CallSession {
       // 4. 握手
       this.sendAuth();
       this.startHeartbeat();
-      this.startStatusReport();
+      if (this.opts.media !== 'video') this.startStatusReport();
       this.sendCodecInit();
 
       this.state = 'calling';
@@ -1202,6 +1236,7 @@ export class CallSession {
    * 直连静默超时后由 {@link startMediaWatchdog} 打回 `server`。
    */
   private sendMedia(data: Uint8Array): void {
+    this.periodTxBytes += data.length;
     for (const target of this.mediaTargets()) {
       this.opts.transport.send(data, target.port, target.address);
     }
@@ -1226,7 +1261,7 @@ export class CallSession {
       selfUin: Number(this.opts.selfUin),
       typeId: GCS_TYPE_ID_BASE,
       authKey: this.room.authKey,
-      capabilities: DEFAULT_CAPABILITIES,
+      localIPv4: this.network.localIPv4,
     });
     this.authAcked = false;
     // 真实客户端连发两次；服务端对重复认证是幂等的。
@@ -1328,6 +1363,8 @@ export class CallSession {
     });
     this.sendMedia(packet);
     this.sentFrames++;
+    this.periodSent++;
+    this.periodAudioBytes += OPUS_SILENCE.length;
   }
 
   // ── 定时器 ──
@@ -1350,28 +1387,43 @@ export class CallSession {
   }
 
   private startStatusReport(): void {
-    this.statusTimer = this.timers.setInterval(() => {
-      if (!this.room) return;
-      this.statusReportSeq++;
-      const videoCall = this.opts.media === 'video' || this.videoSending;
-      this.send(
-        buildStatusReport({
-          roomId: this.room.roomId,
-          selfUin: Number(this.opts.selfUin),
-          sessionTs: this.sessionTs,
-          typeId: this.nextTypeId(),
-          sendPackets: this.sentFrames,
-          recvPackets: this.receivedFrames,
-          sendBytes: this.sentFrames * 80,
-          seq: this.statusReportSeq,
-          media: videoCall ? 'video' : 'audio',
-          video: this.lastVideoSent,
-          receivedVideoPackets: this.videoPacketsInPeriod,
-        }),
-      );
-      this.lastVideoSent = undefined;
-      this.videoPacketsInPeriod = 0;
-    }, STATUS_REPORT_MS);
+    if (this.statusTimer !== null) return;
+    this.statusTimer = this.timers.setInterval(() => this.sendStatusReport(), STATUS_REPORT_MS);
+  }
+
+  private sendStatusReport(): void {
+    if (!this.room) return;
+    this.statusReportSeq++;
+    const videoCall = this.opts.media === 'video' || this.videoSending;
+    this.send(
+      buildStatusReport({
+        roomId: this.room.roomId,
+        selfUin: Number(this.opts.selfUin),
+        sessionTs: this.sessionTs,
+        typeId: this.nextTypeId(),
+        localIPv4: this.network.localIPv4,
+        sendPackets: this.periodSent,
+        recvPackets: this.periodReceived,
+        sendBytes: this.periodAudioBytes,
+        channel: {
+          sentBytes: this.periodTxBytes,
+          receivedBytes: this.periodRxBytes,
+          sentPackets: this.sentFrames,
+          receivedPackets: this.receivedFrames,
+        },
+        seq: this.statusReportSeq,
+        media: videoCall ? 'video' : 'audio',
+        video: this.lastVideoSent,
+        receivedVideoPackets: this.videoPacketsInPeriod,
+      }),
+    );
+    this.lastVideoSent = undefined;
+    this.videoPacketsInPeriod = 0;
+    this.periodSent = 0;
+    this.periodReceived = 0;
+    this.periodAudioBytes = 0;
+    this.periodTxBytes = 0;
+    this.periodRxBytes = 0;
   }
 
   private startQfb(): void {
@@ -1494,6 +1546,8 @@ export class CallSession {
     });
     this.sendMedia(packet);
     this.sentFrames++;
+    this.periodSent++;
+    this.periodAudioBytes += opus.length;
 
     // 先把第 4 帧入组，校验才能保护完整四帧，而不是只算前三帧。
     this.audioGroup.push(rsfec);
@@ -1572,9 +1626,17 @@ export class CallSession {
       case GcsBodyType.videoConfigPush: {
         this.ackPush(packet.typeId, packet.bodyType, packet.body);
         const config = parseVideoConfig(packet.body);
-        if (config && config.codec !== this.requestedCodec) {
+        const previous = this.requestedVideo;
+        if (
+          config &&
+          (config.codec !== previous?.codec ||
+            config.width !== previous.width ||
+            config.height !== previous.height ||
+            config.fps !== previous.fps ||
+            config.bitrateKbps !== previous.bitrateKbps)
+        ) {
           this.log?.info('服务端更新视频编码', config);
-          this.requestedCodec = config.codec;
+          this.requestedVideo = config;
           this.applyVideoCodec();
         }
         break;
@@ -2035,7 +2097,18 @@ export class CallSession {
 
     switch (event.event) {
       case CallEvent.ringing:
-        this.startVideoState();
+        this.startStatusReport();
+        // 给服务端的初始 cmd4 留出应答窗口；未收到也不能无限等待。
+        if (
+          this.opts.media === 'video' &&
+          !this.videoStateStarted &&
+          this.videoStartTimer === null
+        ) {
+          this.videoStartTimer = this.timers.setTimeout(() => {
+            this.videoStartTimer = null;
+            this.startVideoState();
+          }, 120);
+        }
         if (this.state === 'calling') {
           this.state = 'ringing';
           this.emit();
@@ -2099,6 +2172,14 @@ export class CallSession {
     this.ackPush(packet.typeId, packet.bodyType, packet.body);
     const state = pbGetVarint(packet.body, 1);
     this.log?.info('视频流状态推送', { state });
+    // 首次进入视频态先报一次，重复 ready 不重置两秒计时器。
+    if (
+      state === VideoStateCode.ready &&
+      this.opts.media === 'video' &&
+      this.statusReportSeq === 0
+    ) {
+      this.sendStatusReport();
+    }
     if ((this.opts.media === 'video' || this.videoSending) && state === VideoStateCode.offer) {
       this.sendVideoState(VideoStateCode.accept);
     }
@@ -2126,6 +2207,9 @@ export class CallSession {
     this.clearTimer('connectTimer');
     this.state = 'connected';
     this.connectedAt = this.timers.now();
+    // 有些通话直接进入 dataChange，没有振铃事件。
+    this.startStatusReport();
+    if (this.videoStartTimer === null) this.startVideoState();
     // 样本计数器与 ssrc 基线在同一时刻定下来，二者必须同源。
     this.sampleBase = (this.tick() * 16) >>> 0;
     // sub-header [12:16] 的会话基准 tick，整通不变。
@@ -2168,6 +2252,7 @@ export class CallSession {
   private handleAudio(data: Uint8Array): void {
     const header = parseAudioHeader(data);
     if (!header) return;
+    this.periodRxBytes += data.length;
     this.lastPeerTick = header.tick;
     // 每个子类型**首次**出现时记一笔就够了：排查「对端到底发没发」时这是唯一
     // 线索，但逐包记录会刷屏（一通视频通话上千条，实测 1014 条/通）。
@@ -2228,6 +2313,7 @@ export class CallSession {
     }
 
     this.receivedFrames++;
+    this.periodReceived++;
     void this.deliverAudio(frame);
   }
 
@@ -2512,8 +2598,8 @@ export class CallSession {
       } else if (this.sentVideoFrames === 0) {
         // 一直取不到帧：多半是渲染层没推 I420 进来。
         this.videoStarvedTicks++;
-        if (this.videoStarvedTicks === 30) {
-          this.log?.warn('视频发送一直取不到帧（渲染层可能没推 I420）');
+        if (this.videoStarvedTicks === 200) {
+          this.log?.warn('视频编码器等待首帧超过 2 秒');
         }
       }
     } catch (error) {
@@ -2814,6 +2900,7 @@ export class CallSession {
     const pairs: Array<[unknown, 'clearInterval' | 'clearTimeout']> = [
       [this.heartbeatTimer, 'clearInterval'],
       [this.statusTimer, 'clearInterval'],
+      [this.videoStartTimer, 'clearTimeout'],
       [this.qfbTimer, 'clearInterval'],
       [this.relayTimer, 'clearInterval'],
       [this.audioTimer, 'clearTimeout'],
@@ -2831,6 +2918,7 @@ export class CallSession {
     this.stopPeerProbeLoop();
     this.heartbeatTimer = null;
     this.statusTimer = null;
+    this.videoStartTimer = null;
     this.qfbTimer = null;
     this.relayTimer = null;
     this.audioTimer = null;
