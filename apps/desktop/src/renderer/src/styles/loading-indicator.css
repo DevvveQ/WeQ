@@ -32,19 +32,27 @@
   font-size: 13px;
 }
 .weq-composer-panel-loading > .weq-panel-loading {
-  min-height: 64px;
-  padding: 12px;
+  min-height: 0;
+  padding: 16px;
 }
-.weq-overlay-layer.is-popover[tabindex] > .weq-profile-loading {
-  display: grid;
-  place-items: center;
-  width: min(224px, calc(100vw - 24px));
-  min-height: 72px;
-  padding: 14px 22px;
-  border: 1px solid var(--weq-border-subtle);
-  border-radius: 8px;
-  background: var(--background);
-  color: var(--foreground);
+
+.ark-panel.weq-composer-panel-loading,
+.redpacket-panel.weq-composer-panel-loading {
+  height: min(
+    420px,
+    max(
+      236px,
+      calc(100dvh - var(--chat-header-height, 40px) - var(--composer-height, 190px) - 56px)
+    )
+  );
+}
+
+.lbs-panel.weq-composer-panel-loading {
+  height: min(360px, calc(100dvh - 180px));
+}
+
+.weq-profile-loading-card {
+  justify-content: center;
 }
 
 @keyframes weq-loading-indicator-spin {

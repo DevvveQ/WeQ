@@ -59,7 +59,16 @@ function CreateCloneDialog({
     (Boolean(expectedAccountUin) && peers.isLoading && !peers.data && !peers.error) ||
     (!peers.data && buddies.isLoading);
   if (loading)
-    return <DeferredSurfaceLoading title="新建克隆体" centered width={520} onClose={onClose} />;
+    return (
+      <DeferredSurfaceLoading
+        title="新建克隆体"
+        centered
+        width={520}
+        height="min(540px, 78dvh)"
+        className="weq-clone-dialog"
+        onClose={onClose}
+      />
+    );
   return (
     <NewCloneModal
       buddies={options}
@@ -89,7 +98,16 @@ function CreateCloneGroupDialog({
     if (personas.data) resolveProfiles(personas.data.flatMap((p) => (p ? [p.sourceId] : [])));
   }, [personas.data, resolveProfiles]);
   if (personas.isLoading)
-    return <DeferredSurfaceLoading title="新建克隆体群聊" centered width={520} onClose={onClose} />;
+    return (
+      <DeferredSurfaceLoading
+        title="新建克隆体群聊"
+        centered
+        width={520}
+        height="min(540px, 78dvh)"
+        className="weq-clone-dialog"
+        onClose={onClose}
+      />
+    );
   return (
     <NewGroupModal
       personas={(personas.data ?? []).flatMap((p) =>

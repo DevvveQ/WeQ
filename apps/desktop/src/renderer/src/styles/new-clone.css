@@ -1,6 +1,7 @@
 .weq-modal.weq-clone-dialog {
   display: flex;
   flex-direction: column;
+  height: min(540px, 78dvh, var(--weq-dialog-max-height, calc(100dvh - 24px)));
   min-height: 0;
   max-height: min(78dvh, var(--weq-dialog-max-height, calc(100dvh - 24px)));
 }

@@ -613,6 +613,7 @@ import type { SettingsSearchTarget } from '../components/settings/searchTarget';
 import { WorkspaceContent, WorkspacePages } from '../components/WorkspacePages';
 import { WorkspaceStartupLoading } from '../components/WorkspaceStartupLoading';
 import { PanelLoading } from '../components/LoadingIndicator';
+import { DeferredSurfaceLoading } from '../components/DeferredSurfaceLoading';
 import { surfaceLoading } from '../components/DeferredSurfaceLoading.shared';
 import { lazyPanel } from '../lib/lazyPanel';
 import { displayGroupMemberName } from '../im-template/template/user';
@@ -739,7 +740,11 @@ const AnalysisReportPage = lazyPanel<
     import('./analysis/AnalysisReportPage').then((module) => ({
       default: module.AnalysisReportPage,
     })),
-  surfaceLoading('分析报告', { width: 1000 }),
+  surfaceLoading('分析报告', {
+    width: 1000,
+    height: 'min(780px, calc(100dvh - 48px))',
+    className: 'weq-tools-modal',
+  }),
 );
 const SearchGroupContentResult = lazy(() =>
   import('../components/search/SearchGroupContentResult').then((module) => ({
@@ -15084,7 +15089,16 @@ function MainWorkspace(): ReactElement {
             />
           ) : null}
           {taskFlashShare?.scope === messageScope && !interactionViewportLocked ? (
-            <Suspense fallback={null}>
+            <Suspense
+              fallback={
+                <DeferredSurfaceLoading
+                  title={taskFlashShare.name || '闪传文件'}
+                  presentation="floating"
+                  width={520}
+                  onClose={() => setTaskFlashShare(null)}
+                />
+              }
+            >
               <SearchFlashTransferViewer
                 key={taskFlashShare.filesetId}
                 filesetId={taskFlashShare.filesetId}

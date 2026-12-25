@@ -1,13 +1,14 @@
 import { lazy, Suspense, useEffect, useState, type ComponentProps } from 'react';
 import { createPortal } from 'react-dom';
-import { Clapperboard, Images, X } from 'lucide-react';
+import { ChevronRight, Clapperboard, Images, X } from 'lucide-react';
+import { isDatalineUid } from '@weq/codec';
 import { lazyPanel } from '../lib/lazyPanel';
 import type { OverlayAnchor } from '../lib/overlayAnchor.shared';
 import { useMobileWebLayout } from '../hooks/useMobileWebViewport';
 import { Modal } from './Dialog';
 import { DeferredSurfaceLoading } from './DeferredSurfaceLoading';
 import { surfaceLoading } from './DeferredSurfaceLoading.shared';
-import { LoadingIndicator, PanelLoading } from './LoadingIndicator';
+import { PanelLoading } from './LoadingIndicator';
 import { MediaPreviewShell } from './MediaPreviewShell';
 import { canDetachMediaPreview } from './mediaPreviewStore.shared';
 import { MemberProfileCardFrame } from './MemberProfileCardFrame';
@@ -164,15 +165,40 @@ export const FriendLuckyWordDialog = lazyPanel<
 function ProfileLoading({
   onClose,
   anchor,
+  className,
+  label = '用户资料',
 }: {
   onClose: () => void;
   anchor?: HTMLElement | OverlayAnchor | null;
+  className?: string;
+  label?: string;
 }) {
   return (
-    <OverlayLayer presentation="popover" fade={false} anchor={anchor} onClose={onClose}>
-      <div className="weq-profile-loading" role="status">
-        <LoadingIndicator>正在加载名片…</LoadingIndicator>
-      </div>
+    <OverlayLayer
+      presentation="popover"
+      fade={false}
+      anchor={anchor}
+      className={className}
+      onClose={onClose}
+    >
+      <section
+        className="weq-member-pop weq-contact-card weq-profile-loading-card"
+        role="dialog"
+        aria-label={label}
+        aria-busy="true"
+      >
+        <PanelLoading>正在加载名片…</PanelLoading>
+      </section>
+    </OverlayLayer>
+  );
+}
+
+function DeviceProfileLoading({ onClose }: { onClose: () => void }) {
+  return (
+    <OverlayLayer presentation="modal" fade={false} className="weq-profile-layer" onClose={onClose}>
+      <section className="weq-profile-dialog" role="dialog" aria-label="设备信息" aria-busy="true">
+        <PanelLoading>正在加载名片…</PanelLoading>
+      </section>
     </OverlayLayer>
   );
 }
@@ -188,6 +214,50 @@ function MemberProfileLoading({
   );
 }
 
+function GroupMemberDialogLoading({
+  title,
+  subtitle,
+  presentation,
+  onClose,
+}: {
+  title: string;
+  subtitle?: string;
+  presentation?: 'modal' | 'popover';
+  onClose: () => void;
+}) {
+  return (
+    <OverlayLayer
+      fade={false}
+      presentation={presentation}
+      title={title}
+      className="modal-scrim group-member-scrim"
+      onClose={onClose}
+    >
+      <section
+        className="group-member-dialog"
+        role="dialog"
+        aria-label={title}
+        aria-modal={presentation !== 'popover' ? true : undefined}
+        aria-busy="true"
+        onMouseDown={(event) => event.stopPropagation()}
+      >
+        <header className="group-member-header">
+          <div>
+            <strong>{title}</strong>
+            {subtitle ? <span>{subtitle}</span> : null}
+          </div>
+          <button className="icon-button" type="button" title="关闭" onClick={onClose}>
+            <X size={18} />
+          </button>
+        </header>
+        <div className="group-member-body">
+          <PanelLoading startup={false} />
+        </div>
+      </section>
+    </OverlayLayer>
+  );
+}
+
 export const ContactProfileDialog = lazyPanel<
   ComponentProps<typeof import('../im-template/template/profilePanes').ContactProfileDialog>
 >(
@@ -195,15 +265,39 @@ export const ContactProfileDialog = lazyPanel<
     import('../im-template/template/profilePanes').then((m) => ({
       default: m.ContactProfileDialog,
     })),
-  ({ embedded, onClose }) => (embedded ? <PanelLoading /> : <ProfileLoading onClose={onClose} />),
+  ({ contact, embedded, onClose }) => {
+    if (embedded) return <PanelLoading />;
+    if (!contact) return null;
+    if (contact.identityLabel === '设备' || isDatalineUid(contact.id)) {
+      return <DeviceProfileLoading onClose={onClose} />;
+    }
+    return (
+      <MemberProfileLoading
+        anchor={{
+          x: Math.max(10, window.innerWidth / 2 - 180),
+          y: Math.max(10, window.innerHeight / 2 - 220),
+        }}
+        onClose={onClose}
+      />
+    );
+  },
 );
 export const GroupProfileDialog = lazyPanel<
   ComponentProps<typeof import('./groupProfile/GroupProfileSurface').GroupProfileSurface>
 >(
   () =>
     import('./groupProfile/GroupProfileSurface').then((m) => ({ default: m.GroupProfileSurface })),
-  ({ embedded, anchor, onClose }) =>
-    embedded ? <PanelLoading /> : <ProfileLoading anchor={anchor} onClose={onClose} />,
+  ({ conversation, embedded, anchor, onClose }) =>
+    embedded ? (
+      <PanelLoading />
+    ) : conversation ? (
+      <ProfileLoading
+        anchor={anchor}
+        className="weq-profile-layer weq-group-profile-layer"
+        label="群资料"
+        onClose={onClose}
+      />
+    ) : null,
 );
 export const MemberProfileCard = lazyPanel<
   ComponentProps<typeof import('./MemberProfileCard').MemberProfileCard>
@@ -215,14 +309,21 @@ export const ConversationIdentityCard = lazyPanel<
   ComponentProps<typeof import('./ConversationIdentityCard').ConversationIdentityCard>
 >(
   () => import('./ConversationIdentityCard').then((m) => ({ default: m.ConversationIdentityCard })),
-  ({ anchor, onClose }) => <ProfileLoading anchor={anchor} onClose={onClose} />,
+  ({ anchor, onClose }) => (
+    <ProfileLoading
+      anchor={anchor}
+      className="weq-member-pop-scrim"
+      label="会话资料"
+      onClose={onClose}
+    />
+  ),
 );
 export const SpecialConversationPreview = lazyPanel<
   ComponentProps<typeof import('./SpecialConversationPreview').SpecialConversationPreview>
 >(
   () =>
     import('./SpecialConversationPreview').then((m) => ({ default: m.SpecialConversationPreview })),
-  surfaceLoading('会话预览', { presentation: 'floating', width: GAP_MESSAGES_WIDTH }),
+  surfaceLoading('预览会话', { presentation: 'floating', width: GAP_MESSAGES_WIDTH }),
 );
 export const CloneMemberProfileCard = lazyPanel<
   ComponentProps<typeof import('../views/agentlab/CloneMemberProfileCard').CloneMemberProfileCard>
@@ -240,14 +341,21 @@ export function GroupTodos(props: ComponentProps<typeof GroupTodosContent>) {
   return (
     <Suspense
       fallback={
-        <section className="weq-group-summary weq-group-todos" aria-label="群待办" aria-busy="true">
-          <button type="button" disabled>
-            <strong>待办</strong>
-            <span className="weq-todo-summary" role="status">
-              读取中…
-            </span>
-          </button>
-        </section>
+        props.showSummary === false ? null : (
+          <section
+            className="weq-group-summary weq-group-todos"
+            aria-label="群待办"
+            aria-busy="true"
+          >
+            <button type="button" disabled>
+              <strong>待办</strong>
+              <span className="weq-todo-summary" role="status">
+                读取中…
+              </span>
+              <ChevronRight size={14} aria-hidden />
+            </button>
+          </section>
+        )
       }
     >
       <GroupTodosContent {...props} />
@@ -439,7 +547,11 @@ export const MergeForwardDialog = lazyPanel<
 >(
   () =>
     import('./mergeForward/MergeForwardDialog').then((m) => ({ default: m.MergeForwardDialog })),
-  surfaceLoading('合并转发'),
+  surfaceLoading('合并转发', {
+    width: 880,
+    height: 'min(86vh, 720px)',
+    className: 'weq-mf-modal',
+  }),
 );
 export const ForwardedConversationsDialog = lazyPanel<
   ComponentProps<typeof import('./mergeForward/MergeForwardTargets').ForwardedConversationsDialog>
@@ -448,7 +560,11 @@ export const ForwardedConversationsDialog = lazyPanel<
     import('./mergeForward/MergeForwardTargets').then((m) => ({
       default: m.ForwardedConversationsDialog,
     })),
-  surfaceLoading('转发至会话'),
+  surfaceLoading('转发至会话', {
+    width: 400,
+    minHeight: 320,
+    className: 'weq-mf-forwarded-picker',
+  }),
 );
 export const DeletedMessagesModal = lazyPanel<
   ComponentProps<typeof import('./compose/DeletedMessagesModal').DeletedMessagesModal>
@@ -485,8 +601,10 @@ export const GapMessagesModal = lazyPanel<
       presentation={anchor ? 'popover' : 'floating'}
       anchor={anchor}
       anchorPlacement="side"
+      fitAnchorHeight={Boolean(anchor)}
       className={anchor ? 'weq-profile-speech-popover' : undefined}
       width={anchor ? GROUP_SPEECH_PREVIEW_WIDTH : GAP_MESSAGES_WIDTH}
+      height={anchor ? 'min(360px, 60dvh)' : undefined}
       onClose={onClose}
     />
   ),
@@ -499,6 +617,7 @@ export const ChatRecordsModal = lazyPanel<
     <Modal
       presentation="floating"
       centered
+      resizeEdges
       width={960}
       labelledBy="weq-chatrecords-title"
       onClose={onClose}
@@ -519,7 +638,7 @@ export const SequentialForwardDialog = lazyPanel<
   ComponentProps<typeof import('./SequentialForwardDialog').SequentialForwardDialog>
 >(
   () => import('./SequentialForwardDialog').then((m) => ({ default: m.SequentialForwardDialog })),
-  surfaceLoading('逐条转发'),
+  surfaceLoading('逐条转发', { width: 520, minHeight: 'min(420px, calc(100dvh - 48px))' }),
 );
 export const MessageDetails = lazyPanel<
   ComponentProps<typeof import('./MessageDetails').MessageDetails>
@@ -543,7 +662,15 @@ export const GroupCallInvite = lazyPanel<
   ComponentProps<typeof import('./call/GroupCallWindow').GroupCallInvite>
 >(
   () => import('./call/GroupCallWindow').then((m) => ({ default: m.GroupCallInvite })),
-  ({ title, onClose }) => <DeferredSurfaceLoading title={title} onClose={onClose} width={460} />,
+  ({ title, onClose }) => (
+    <DeferredSurfaceLoading
+      title={title}
+      centered
+      width={460}
+      height="min(460px, calc(100dvh - 48px))"
+      onClose={onClose}
+    />
+  ),
 );
 
 type OfficialConversationProps = ComponentProps<
@@ -639,22 +766,39 @@ export const QQRemarkDialog = lazyPanel<
   ComponentProps<typeof import('./QQRemarkDialog').QQRemarkDialog>
 >(
   () => import('./QQRemarkDialog').then((m) => ({ default: m.QQRemarkDialog })),
-  surfaceLoading('修改备注', { presentation: 'popover' }),
+  surfaceLoading('修改备注', {
+    presentation: 'popover',
+    width: 440,
+    minHeight: 164,
+    className: 'weq-qq-remark-dialog',
+  }),
 );
 export const GroupMemberKickDialog = lazyPanel<
   ComponentProps<typeof import('./GroupMemberModerationDialogs').GroupMemberKickDialog>
 >(
   () =>
     import('./GroupMemberModerationDialogs').then((m) => ({ default: m.GroupMemberKickDialog })),
-  ({ onCancel }) => <DeferredSurfaceLoading title="踢出群聊" onClose={onCancel} />,
+  ({ memberName, onCancel }) => (
+    <GroupMemberDialogLoading
+      title="踢出群聊"
+      subtitle={memberName}
+      presentation="modal"
+      onClose={onCancel}
+    />
+  ),
 );
 export const GroupMemberRenameDialog = lazyPanel<
   ComponentProps<typeof import('./GroupMemberModerationDialogs').GroupMemberRenameDialog>
 >(
   () =>
     import('./GroupMemberModerationDialogs').then((m) => ({ default: m.GroupMemberRenameDialog })),
-  ({ onCancel }) => (
-    <DeferredSurfaceLoading title="修改群昵称" presentation="popover" onClose={onCancel} />
+  ({ memberName, onCancel }) => (
+    <GroupMemberDialogLoading
+      title="修改群昵称"
+      subtitle={memberName}
+      presentation="popover"
+      onClose={onCancel}
+    />
   ),
 );
 export const GroupMemberTitleDialog = lazyPanel<
@@ -662,7 +806,14 @@ export const GroupMemberTitleDialog = lazyPanel<
 >(
   () =>
     import('./GroupMemberModerationDialogs').then((m) => ({ default: m.GroupMemberTitleDialog })),
-  surfaceLoading('编辑专属头衔', { presentation: 'popover' }),
+  ({ memberName, onClose }) => (
+    <GroupMemberDialogLoading
+      title="编辑专属头衔"
+      subtitle={memberName}
+      presentation="popover"
+      onClose={onClose}
+    />
+  ),
 );
 export const ConversationOverviewCalendar = lazyPanel<
   ComponentProps<typeof import('./ConversationOverviewCalendar').ConversationOverviewCalendar>
@@ -671,5 +822,9 @@ export const ConversationOverviewCalendar = lazyPanel<
     import('./ConversationOverviewCalendar').then((m) => ({
       default: m.ConversationOverviewCalendar,
     })),
-  surfaceLoading('会话总日历', { width: 980 }),
+  surfaceLoading('会话总日历', {
+    width: 820,
+    height: 'min(760px, calc(100dvh - 32px))',
+    className: 'weq-overview-calendar-modal',
+  }),
 );

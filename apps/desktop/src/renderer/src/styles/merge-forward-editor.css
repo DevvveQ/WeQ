@@ -7,13 +7,19 @@
 
 .weq-mf-modal,
 .weq-mf-lib-modal {
+  display: flex;
+  flex-direction: column;
+  height: min(86vh, 720px);
   overflow: hidden;
 }
 
 .weq-mf,
 .weq-mf-lib {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
+  height: 100%;
+  min-height: 0;
   max-height: min(86vh, 760px);
   color: var(--weq-fg-primary);
   background: var(--weq-bg-surface);

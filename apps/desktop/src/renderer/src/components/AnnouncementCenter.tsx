@@ -24,6 +24,8 @@ import {
   publishNotificationSystem,
   useNotificationPolicy,
 } from '../lib/notificationPolicy';
+import { useMobileWebLayout } from '../hooks/useMobileWebViewport';
+import { DeferredSurfaceLoading } from './DeferredSurfaceLoading';
 import { ReminderDot } from './ReminderBadge';
 import { useToast } from './Toast.shared';
 import '../styles/announcements.css';
@@ -42,6 +44,7 @@ export function AnnouncementCenter({
   children: ReactNode;
 }) {
   const [selection, setSelection] = useState<{ id?: string } | null>(null);
+  const mobile = useMobileWebLayout();
   const locked = useAppLock((state) => state.locked);
   const locallyDismissed = useRef<string | null>(null);
   const bannerAllowed = useNotificationPolicy(
@@ -142,7 +145,19 @@ export function AnnouncementCenter({
         </AnnouncementPreviewTitle.Provider>
       </AnnouncementUnread.Provider>
       {selection && !locked && (
-        <Suspense fallback={null}>
+        <Suspense
+          fallback={
+            <DeferredSurfaceLoading
+              title={APP_NAVIGATION.announcements.label}
+              presentation={mobile ? 'page' : 'modal'}
+              width={640}
+              height={mobile ? undefined : 'min(680px, calc(100dvh - 32px))'}
+              centered
+              className="weq-announcements-panel"
+              onClose={close}
+            />
+          }
+        >
           <AnnouncementPanel
             selected={selection.id ?? null}
             onSelect={(id) => setSelection({ id: id ?? undefined })}

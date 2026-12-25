@@ -145,13 +145,19 @@ const LazyExportLightbox = lazyPanel<
   ComponentProps<typeof import('./export/ExportLightbox').ExportLightbox>
 >(
   () => import('./export/ExportLightbox').then((m) => ({ default: m.ExportLightbox })),
-  surfaceLoading('导出选项', { width: 620 }),
+  surfaceLoading('导出选项', {
+    width: 'min(920px, calc(100vw - 48px))',
+    height: 'min(680px, 88vh)',
+  }),
 );
 const LazyAlbumExportLightbox = lazyPanel<
   ComponentProps<typeof import('./export/AlbumExportLightbox').AlbumExportLightbox>
 >(
   () => import('./export/AlbumExportLightbox').then((m) => ({ default: m.AlbumExportLightbox })),
-  surfaceLoading('导出群相册', { width: 680 }),
+  surfaceLoading('导出群相册', {
+    width: 'min(620px, calc(100vw - 48px))',
+    height: 'min(540px, 88vh)',
+  }),
 );
 const LazyGroupFileExportLightbox = lazyPanel<
   ComponentProps<typeof import('./export/GroupFileExportLightbox').GroupFileExportLightbox>
@@ -160,13 +166,16 @@ const LazyGroupFileExportLightbox = lazyPanel<
     import('./export/GroupFileExportLightbox').then((m) => ({
       default: m.GroupFileExportLightbox,
     })),
-  surfaceLoading('导出群文件', { width: 680 }),
+  surfaceLoading('导出群文件', {
+    width: 'min(620px, calc(100vw - 48px))',
+    height: 'min(540px, 88vh)',
+  }),
 );
 const LazyFailureLightbox = lazyPanel<
   ComponentProps<typeof import('./export/FailureLightbox').FailureLightbox>
 >(
   () => import('./export/FailureLightbox').then((m) => ({ default: m.FailureLightbox })),
-  surfaceLoading('失败详情', { width: 560 }),
+  surfaceLoading('失败详情', { width: 560, minHeight: 'min(360px, 88vh)' }),
 );
 
 interface ModeDef {

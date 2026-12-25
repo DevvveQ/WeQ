@@ -853,12 +853,16 @@
 /* ── 邀请 / 移出弹窗 ── */
 
 .weq-group-call-invite {
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: 12px;
+  height: min(460px, calc(100dvh - 48px));
   padding: 18px;
+  box-sizing: border-box;
 }
 
 .weq-group-call-invite h2 {
+  flex-shrink: 0;
   margin: 0;
   font-size: 17px;
   font-weight: 650;
@@ -866,6 +870,7 @@
 
 .weq-group-call-search {
   display: flex;
+  flex-shrink: 0;
   gap: 8px;
   align-items: center;
   padding: 7px 10px;
@@ -886,7 +891,8 @@
 }
 
 .weq-group-call-choices {
-  max-height: min(310px, 43vh);
+  flex: 1 1 auto;
+  min-height: 0;
   overflow: auto;
 }
 

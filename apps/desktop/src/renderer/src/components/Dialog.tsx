@@ -48,6 +48,8 @@ export function Modal({
   children,
   labelledBy,
   width,
+  height,
+  minHeight,
   className,
   layerClassName,
   open = true,
@@ -70,6 +72,8 @@ export function Modal({
   children: ReactNode;
   labelledBy?: string;
   width?: number | string;
+  height?: number | string;
+  minHeight?: number | string;
   /** Extra class for the `.weq-modal` card itself (e.g. lock-screen theming). */
   className?: string;
   /** Extra class for the full-screen overlay layer. */
@@ -224,6 +228,10 @@ export function Modal({
         {...(labelledBy ? { 'aria-labelledby': labelledBy } : {})}
         style={{
           width,
+          height,
+          minHeight,
+          display: height !== undefined || minHeight !== undefined ? 'flex' : undefined,
+          flexDirection: height !== undefined || minHeight !== undefined ? 'column' : undefined,
           maxHeight:
             fitAnchorHeight && placement.position ? 'var(--weq-popover-max-height)' : undefined,
         }}

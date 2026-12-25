@@ -64,6 +64,7 @@
 .weq-announcements-panel.weq-modal {
   display: flex;
   flex-direction: column;
+  height: min(680px, calc(100dvh - 32px));
   min-height: 0;
   max-height: min(680px, calc(100dvh - 32px));
   margin: 0;
