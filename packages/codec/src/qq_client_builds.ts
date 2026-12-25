@@ -109,6 +109,7 @@ const DESKTOP_BUILD_SLOTS: Readonly<
     {
       platform: 'windows' | 'macos' | 'linux';
       architectures: readonly string[];
+      acceptedArchitectures?: readonly string[];
       channels?: readonly string[];
     }
   >
@@ -120,7 +121,16 @@ const DESKTOP_BUILD_SLOTS: Readonly<
   26: { platform: 'macos', architectures: ['universal'], channels: ['AppStore'] },
   37: { platform: 'linux', architectures: ['x64'] },
   38: { platform: 'linux', architectures: ['arm64'] },
-  39: { platform: 'linux', architectures: ['loongarch64'] },
+  39: {
+    platform: 'linux',
+    architectures: ['loongarch64'],
+    acceptedArchitectures: ['loongarch64', 'loongarch'],
+  },
+  40: {
+    platform: 'linux',
+    architectures: ['mips64el'],
+    acceptedArchitectures: ['mips64el', 'mips'],
+  },
 };
 
 const DESKTOP_SLOT_BY_PLATFORM_ARCH: Readonly<Record<string, number>> = {
@@ -131,6 +141,9 @@ const DESKTOP_SLOT_BY_PLATFORM_ARCH: Readonly<Record<string, number>> = {
   'linux:x64': 37,
   'linux:arm64': 38,
   'linux:loongarch64': 39,
+  'linux:loongarch': 39,
+  'linux:mips64el': 40,
+  'linux:mips': 40,
 };
 
 const DEFAULT_MAX_MIRROR_CANDIDATES = 9;
@@ -290,7 +303,7 @@ function inferHarmonyBuild(key: string): QqClientBuildInference | null {
  * 1. Android 正式版 39 槽渠道块（Pad = Phone + 39，Phone [base, base+38]、Pad [base+39, base+77]）
  * 2. Android 灰度/Beta 固定步长（正式 base - 灰度 base = 462，Pad - Phone = +11）
  * 3. iOS 候选（Android 正式版前 `[base-1100, base-550]` 且按 11 槽对齐，全表零非 iOS 冲突；-968/-957 标 high，其余标 medium）
- * 4. 桌面端 NTQQ 同 build 号 40 槽模板（+0 Win x86, +1 Win x64, +13 Win arm64, +25 macOS 官方, +26 macOS App Store, +37..+39 Linux）
+ * 4. 桌面端 NTQQ 同 build 号模板（+0 Win x86, +1 Win x64, +13 Win arm64, +25 macOS 官方, +26 macOS App Store, +37..+40 Linux 含旧版 MIPS）
  */
 export function inferQqClientBuild(
   id: string | number | bigint | null | undefined,
@@ -486,8 +499,8 @@ export function inferQqClientBuild(
       const slot = DESKTOP_BUILD_SLOTS[offset];
       if (!slot || slot.platform !== row.entry.platform) return false;
       const arches = row.entry.architectures;
-      if (arches?.length && !arches.every((arch) => slot.architectures.includes(arch)))
-        return false;
+      const accepted = slot.acceptedArchitectures ?? slot.architectures;
+      if (arches?.length && !arches.every((arch) => accepted.includes(arch))) return false;
       if (row.entry.platform === 'macos' && row.entry.channels?.length) {
         const hasAppStore = row.entry.channels.includes('AppStore');
         const hasOfficial = row.entry.channels.includes('official');
@@ -503,7 +516,7 @@ export function inferQqClientBuild(
     const foreign = allEntries.some(
       (row) =>
         row.id >= base! &&
-        row.id <= base! + 39 &&
+        row.id <= base! + 40 &&
         !row.entry.versions.some((v) => v.endsWith(`-${buildNumber}`)),
     );
     if (foreign) continue;

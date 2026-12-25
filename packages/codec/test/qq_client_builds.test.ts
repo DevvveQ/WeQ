@@ -542,6 +542,26 @@ describe('QQ 发送端构建表', () => {
       channels: ['AppStore'],
       inference: { rule: 'desktop-build-40-slot', anchorId: '537408290', offset: 26 },
     });
+    // 兼容旧版 Linux 简写 loongarch 与停发的 +40 mips/mips64el（build >= 45000）
+    for (const [id, anchorId, version, buildNumber] of [
+      [537382844, '537382843', '7.0.1-52892', '52892'],
+      [537391653, '537391652', '7.0.2-53644', '53644'],
+      [537358764, '537358763', '6.9.97-50828', '50828'],
+      [537346897, '537346896', '6.9.93-47354', '47354'],
+      [537345880, '537345879', '6.9.90-46494', '46494'],
+    ] as const) {
+      expect(inferQqClientBuild(id)).toMatchObject({
+        platform: 'macos',
+        versions: [version],
+        buildNumber,
+        architectures: ['universal'],
+        channels: ['AppStore'],
+        inference: { rule: 'desktop-build-40-slot', anchorId, offset: 26 },
+      });
+    }
+    // 52194/52230 拆号批次及 build < 45000 维持保守放弃
+    expect(inferQqClientBuild(537379436)).toBeNull();
+    expect(inferQqClientBuild(537313931)).toBeNull();
     // 同时包含 official 与 AppStore 的 macOS 记录（55723）不互相冲突，仍可推断 Linux 等同批缺失槽
     const withMissingLinux = {
       ...bundledQqClientBuildCatalog,
