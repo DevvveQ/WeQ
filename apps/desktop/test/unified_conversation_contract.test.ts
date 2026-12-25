@@ -15,7 +15,6 @@ import { conversationBatchTargets } from '../src/shared/content_selection';
 import { feedConversationRow } from '../src/renderer/src/lib/conversationDirectoryRows';
 import { ConversationDirectoryContext } from '../src/renderer/src/lib/conversationDirectory';
 import { createTemplateDemoData } from './support/templateDemoData';
-import { chooseFormOption } from './support/form-controls';
 import { acceptAccountState, bindAccountState } from '../src/renderer/src/lib/clientPreferences';
 
 vi.mock('../src/renderer/src/trpc/client', () => import('./browser/unified-conversation.stub'));
@@ -157,10 +156,16 @@ it('助手控制器复用会话页，默认模型设置及会话覆盖独立保�
     expect(document.querySelector('.weq-cvs-nav-item[aria-current="true"]')?.textContent).toBe(
       '模型设置',
     );
-    const sending = document.querySelector<HTMLButtonElement>('[aria-label="运行中默认发送方式"]')!;
-    expect(sending.dataset.value).toBe('boundary');
+    const sending = document.querySelector<HTMLElement>(
+      '[role="radiogroup"][aria-label="运行中默认发送方式"]',
+    )!;
+    expect(sending.querySelector('[role="radio"][aria-checked="true"]')?.textContent).toBe(
+      '下一步补充',
+    );
     await act(async () => {
-      chooseFormOption(sending, 'queue');
+      [...sending.querySelectorAll<HTMLButtonElement>('[role="radio"]')]
+        .find((button) => button.textContent === '排队发送')!
+        .click();
     });
     expect(
       requests.some(
