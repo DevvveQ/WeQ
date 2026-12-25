@@ -307,11 +307,14 @@
 }
 
 .weq-field-history-dialog {
+  display: flex;
+  flex-direction: column;
   padding: 0;
   overflow: hidden;
 }
 
 .weq-field-history-header {
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -328,10 +331,27 @@
 }
 
 .weq-field-history-body {
-  max-height: min(420px, 60dvh);
+  display: flex;
+  flex-direction: column;
+  height: min(380px, 60dvh);
+  min-height: 0;
   padding: 0 14px 12px;
   overflow: auto;
+  overscroll-behavior: contain;
   font-size: 13px;
+}
+
+.weq-field-history-body > p:is([role='status'], [role='alert']):only-child,
+.weq-field-history-body > .weq-empty-state,
+.weq-field-history-body > .weq-panel-loading {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--weq-fg-secondary);
 }
 
 .weq-field-history-body ol {

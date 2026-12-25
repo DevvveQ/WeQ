@@ -76,7 +76,12 @@ export default function SelfOnlineStatusEditor({
     session.binding?.expectedAccountUin === binding.expectedAccountUin &&
     session.binding?.expectedAccountConfigId === binding.expectedAccountConfigId;
   const query = trpc.account.qqWrite.selfState.useQuery(binding, useQQAutoRefresh(sameSource));
-  if (!query.data && !query.error) return <p role="status">正在读取在线状态…</p>;
+  if (!query.data && !query.error)
+    return (
+      <p className="weq-self-status-loading" role="status">
+        正在读取在线状态…
+      </p>
+    );
   return (
     <>
       {query.error || query.data?.statusError ? (

@@ -67,12 +67,15 @@
   background: color-mix(in srgb, var(--weq-accent-effective) 10%, transparent);
 }
 .weq-extras-dialog {
+  height: min(640px, 88dvh);
   max-height: min(820px, 88dvh);
   display: flex;
   flex-direction: column;
+  overflow: hidden;
 }
 .weq-dialog-layer.is-anchored-popover[tabindex] > .weq-signature-history-dialog {
-  max-height: min(640px, calc(100dvh - 16px));
+  height: min(560px, calc(100dvh - 16px));
+  max-height: min(560px, calc(100dvh - 16px));
 }
 .weq-extras-header {
   display: flex;
@@ -90,11 +93,19 @@
   margin: 0;
 }
 .weq-extras-content {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
   overflow: auto;
-  min-height: 100px;
+  min-height: 0;
   padding: 12px 18px 18px;
   color: var(--weq-fg-primary);
+  overscroll-behavior: contain;
   scrollbar-color: var(--weq-border-strong) transparent;
+}
+.weq-extras-list:empty,
+.weq-extras-photos:empty {
+  display: none;
 }
 .weq-extras-list article {
   padding: 15px 0;
@@ -133,6 +144,7 @@
   border-top: 1px solid var(--weq-border-subtle);
 }
 .weq-extras-status {
+  flex: 1 1 auto;
   min-height: 96px;
   display: flex;
   align-items: center;
@@ -168,9 +180,11 @@
 .weq-overlay-layer.weq-nonmodal-layer[tabindex] > .weq-label-album {
   width: min(360px, calc(100vw - 16px));
   max-width: calc(100vw - 16px);
+  height: min(460px, calc(100dvh - 16px));
   max-height: min(460px, calc(100dvh - 16px));
   display: flex;
   flex-direction: column;
+  overflow: hidden;
 }
 .weq-label-album .weq-extras-header {
   padding: 8px 10px 8px 12px;
@@ -184,9 +198,13 @@
   flex-shrink: 0;
 }
 .weq-label-album-content {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
   overflow: auto;
   min-height: 0;
   padding: 8px 12px 12px;
+  overscroll-behavior: contain;
   scrollbar-color: var(--weq-border-strong) transparent;
 }
 .weq-extras-photos {

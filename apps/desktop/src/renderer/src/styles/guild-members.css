@@ -1,7 +1,9 @@
 .weq-guild-members-modal {
   display: flex;
   flex-direction: column;
+  height: min(560px, 86dvh);
   max-height: min(560px, 86dvh);
+  overflow: hidden;
   font-size: 14px;
 }
 
@@ -73,7 +75,7 @@
 }
 
 .weq-guild-members-body > :is(.weq-panel-loading, .weq-empty-state) {
-  min-height: min(140px, 32dvh);
+  min-height: 100%;
 }
 
 .weq-guild-member {

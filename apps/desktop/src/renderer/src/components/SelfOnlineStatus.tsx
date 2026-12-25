@@ -98,7 +98,13 @@ export function SelfOnlineStatus({
                 <X size={14} aria-hidden="true" />
               </button>
             </header>
-            <Suspense fallback={<p role="status">正在读取在线状态…</p>}>
+            <Suspense
+              fallback={
+                <p className="weq-self-status-loading" role="status">
+                  正在读取在线状态…
+                </p>
+              }
+            >
               <NotificationSourceProvider
                 source={notificationSource(
                   {

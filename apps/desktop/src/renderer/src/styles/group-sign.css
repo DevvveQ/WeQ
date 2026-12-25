@@ -51,6 +51,7 @@ html[data-theme='dark'] .weq-group-sign-page {
 
 .weq-group-feature-layer.weq-group-sign-layer.weq-nonmodal-layer[tabindex] > .weq-group-sign-page {
   width: min(320px, calc(100vw - 16px));
+  height: min(400px, calc(100dvh - 16px));
   max-height: min(400px, calc(100dvh - 16px));
 }
 .weq-group-sign-layer .weq-group-sign-page > header {
@@ -106,12 +107,20 @@ html[data-theme='dark'] .weq-group-sign-page {
 .weq-group-sign-layer .weq-group-sign-records > .weq-qq-action-list {
   flex: 1 1 auto;
   min-height: 0;
-  max-height: 240px;
+  max-height: none;
   overflow: auto;
   overscroll-behavior: contain;
   margin: 0;
   padding: 0;
   scrollbar-color: var(--weq-border-strong) transparent;
+}
+.weq-group-sign-layer .weq-group-sign-records > .weq-group-sign-list:empty {
+  display: none;
+}
+.weq-group-sign-layer
+  .weq-group-sign-records
+  > .weq-group-sign-load-state:has(+ .weq-group-sign-list:empty) {
+  flex: 1 1 auto;
 }
 .weq-group-sign-layer .weq-qq-action-list > li {
   min-height: 28px;

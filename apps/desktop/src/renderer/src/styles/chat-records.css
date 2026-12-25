@@ -162,10 +162,15 @@
 }
 .weq-record-sender-options {
   display: grid;
+  align-content: start;
   gap: 4px;
+  height: min(320px, 45vh);
   max-height: min(45vh, 360px);
   overflow: auto;
   overscroll-behavior: contain;
+}
+.weq-record-sender-options:has(> .weq-record-sender-feedback:only-child) {
+  place-content: center;
 }
 .weq-record-sender-name {
   min-width: 0;
