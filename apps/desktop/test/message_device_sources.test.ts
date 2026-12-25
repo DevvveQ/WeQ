@@ -659,6 +659,29 @@ describe('resolveDeviceSourcePresentation', () => {
       originLabel: '根据本地发送来源记录',
       matchKind: 'local-client',
     });
+    // 静态备份或手机备份中的裸 40013=1 不得误判为当前桌面端「本机 QQ」
+    expect(
+      resolveDeviceSourcePresentation(null, undefined, undefined, null, {
+        sendType: '1',
+        allowLocalSendType: false,
+      }),
+    ).toBeNull();
+    expect(
+      resolveDeviceSourcePresentation({ fromAppId: 1001 }, undefined, undefined, null, {
+        sendType: '1',
+        allowLocalSendType: false,
+      }),
+    ).toBeNull();
+    // 备份里带有真实离线特征或构建号时不受 allowLocalSendType 影响
+    expect(
+      resolveDeviceSourcePresentation(null, undefined, undefined, 'ios-ipad', {
+        sendType: '1',
+        allowLocalSendType: false,
+      }),
+    ).toMatchObject({
+      iconKind: 'ios',
+      matchKind: 'offline-40801',
+    });
     // 已有离线端簇或实时构建号时，不覆盖已有结果
     expect(
       resolveDeviceSourcePresentation(null, undefined, undefined, 'desktop', { sendType: '1' }),

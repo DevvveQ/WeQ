@@ -3,13 +3,18 @@ import { EventEmitter } from 'node:events';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { accountRouter } from '../src/main/ipc/routers/account';
 
-const rpc = vi.hoisted(() => ({ source: vi.fn(), coverage: vi.fn(), local: vi.fn() }));
+const rpc = vi.hoisted(() => ({
+  source: vi.fn(),
+  coverage: vi.fn(),
+  local: vi.fn(),
+  record: { configId: 'test-a' } as { configId: string; static?: boolean; mobile?: boolean },
+}));
 vi.mock('../src/main/context/app_context', () => ({
   accountEventBus: new EventEmitter(),
   getAppContext: () => ({
     account: { context: { uin: '10001' } },
     services: {
-      accountConfig: { getRecord: () => ({ configId: 'test-a' }) },
+      accountConfig: { getRecord: () => rpc.record },
       deviceSources: { getForMessage: rpc.source, getCaptureCoverage: rpc.coverage },
       msgs: { messageRecordDetails: rpc.local },
     },
@@ -27,6 +32,7 @@ const read = accountRouter.createCaller({}).deviceSourceDetails;
 
 beforeEach(() => {
   vi.clearAllMocks();
+  rpc.record = { configId: 'test-a' };
   rpc.source.mockReturnValue(null);
   rpc.local.mockResolvedValue({
     table: 'group_msg_table',
@@ -91,4 +97,35 @@ it('跨账号拒绝详情查询，不访问任一来源', async () => {
   await expect(read({ ...input, expectedAccountConfigId: 'test-b' })).rejects.toThrow();
   expect(rpc.local).not.toHaveBeenCalled();
   expect(rpc.source).not.toHaveBeenCalled();
+});
+
+it('透传 40013 字段并区分本机库与静态/手机备份的 allowLocalSendType', async () => {
+  rpc.local.mockResolvedValueOnce({
+    table: 'group_msg_table',
+    columns: { 40050: 1798039002n, 40011: 2, 40012: 1, 40013: 1 },
+  });
+  expect(await read(input)).toMatchObject({
+    allowLocalSendType: true,
+    sendType: '1',
+  });
+
+  rpc.record = { configId: 'test-a', static: true };
+  rpc.local.mockResolvedValueOnce({
+    table: 'group_msg_table',
+    columns: { 40050: 1798039002n, 40011: 2, 40012: 1, 40013: 1 },
+  });
+  expect(await read(input)).toMatchObject({
+    allowLocalSendType: false,
+    sendType: '1',
+  });
+
+  rpc.record = { configId: 'test-a', mobile: true };
+  rpc.local.mockResolvedValueOnce({
+    table: 'group_msg_table',
+    columns: { 40050: 1798039002n, 40011: 2, 40012: 1, 40013: 1 },
+  });
+  expect(await read(input)).toMatchObject({
+    allowLocalSendType: false,
+    sendType: '1',
+  });
 });

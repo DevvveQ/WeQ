@@ -118,6 +118,11 @@ export interface ResolveDeviceSourceOptions {
   isSelf?: boolean;
   /** QQ 本地数据库 `40013` 发送来源（`1` 表示写入当前数据库的本机 QQ 客户端）。 */
   sendType?: number | string;
+  /**
+   * 是否允许将裸 `40013 = 1`（`SendType.LOCAL`）解释为当前桌面端「本机 QQ 发送」。
+   * 默认 true；静态备份与手机备份必须传 false，避免将备份源端的本地发送记录误判为本机桌面 QQ。
+   */
+  allowLocalSendType?: boolean;
 }
 
 export interface DeviceSourcePresentation {
@@ -491,6 +496,7 @@ function resolveDirectSource(
   const knownWeq = Boolean(options?.isSentFromWeq || source?.sentFromWeq);
   const suppressAndroidCluster = Boolean(knownWeq || options?.isSelf);
   const sendType = normalizeSendType(options?.sendType);
+  const allowLocalSendType = options?.allowLocalSendType !== false;
   const usableLiveCluster =
     source?.liveCluster && !(suppressAndroidCluster && source.liveCluster === 'android-main')
       ? source.liveCluster
@@ -505,7 +511,8 @@ function resolveDirectSource(
     if (knownWeq) return resolveLocalClientFallback(null);
     if (usableOfflineCluster)
       return resolveClusterFallback(usableOfflineCluster, null, 'offline-40801');
-    if (sendType === 1 && !suppressAndroidCluster) return resolveLocalClientFallback(null);
+    if (sendType === 1 && allowLocalSendType && !suppressAndroidCluster)
+      return resolveLocalClientFallback(null);
     return null;
   }
 
@@ -646,7 +653,7 @@ function resolveDirectSource(
   if (usableOfflineCluster) {
     return resolveClusterFallback(usableOfflineCluster, fromAppId, 'offline-40801', fromInstId);
   }
-  if (!fromInstId && sendType === 1 && !suppressAndroidCluster) {
+  if (!fromInstId && sendType === 1 && allowLocalSendType && !suppressAndroidCluster) {
     return resolveLocalClientFallback(fromAppId);
   }
 

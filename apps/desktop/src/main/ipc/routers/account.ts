@@ -6570,6 +6570,7 @@ export const accountRouter = router({
       let offline: OfflineClientClusterAnalysis | null = null;
       let localStatus: 'unavailable' | 'found' | 'missing' | 'error' = 'unavailable';
       let msgTimeMs: number | null = null;
+      let sendType: string | null = null;
       if (input.msgId && input.msgId !== '0' && /^-?\d{1,20}$/.test(input.msgId)) {
         try {
           const details = await services.msgs.messageRecordDetails({
@@ -6578,6 +6579,14 @@ export const accountRouter = router({
             msgId: input.msgId,
           });
           if (details) {
+            const rawSendType = details.columns['40013'];
+            if (typeof rawSendType === 'number' && Number.isInteger(rawSendType)) {
+              sendType = String(rawSendType);
+            } else if (typeof rawSendType === 'bigint') {
+              sendType = rawSendType.toString();
+            } else if (typeof rawSendType === 'string' && /^\d{1,3}$/.test(rawSendType)) {
+              sendType = rawSendType;
+            }
             const rawSendTime = details.columns['40050'];
             const sendTimeSec =
               typeof rawSendTime === 'number'
@@ -6611,7 +6620,9 @@ export const accountRouter = router({
           // 辅助时间范围不可用时仍返回本条消息的查询结果。
         }
       }
-      return { live, sourceStatus, localStatus, offline, coverage };
+      const record = services.accountConfig?.getRecord?.();
+      const allowLocalSendType = !(record?.static || record?.mobile);
+      return { live, sourceStatus, localStatus, offline, coverage, allowLocalSendType, sendType };
     }),
 
   setDeviceBuildOverride: procedure

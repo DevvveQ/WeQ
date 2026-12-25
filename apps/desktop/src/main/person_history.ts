@@ -301,6 +301,8 @@ function observations(services: AccountServices, rows: PersonHistoryRow[]) {
     if (!list.length) conversations.set(row.conv, list);
     list.push(row);
   }
+  const record = services.accountConfig?.getRecord?.();
+  const allowLocalSendType = !(record?.static || record?.mobile);
   const output: Observation[] = [];
   const matches = new Map<string, ReturnType<typeof resolveDeviceSourcePresentation>>();
   for (const [conv, list] of conversations) {
@@ -340,13 +342,17 @@ function observations(services: AccountServices, rows: PersonHistoryRow[]) {
         source?.sequenceHint?.platform,
         r.cluster,
         r.sendType,
+        allowLocalSendType,
       ].join('/');
       if (!matches.has(key)) {
         matches.set(
           key,
           resolveDeviceSourcePresentation(source, catalog, overrides, r.cluster, {
-            isSelf: r.isSelf && (r.sendType !== 1 || !!r.cluster || !!source?.liveCluster),
+            isSelf:
+              r.isSelf &&
+              (!allowLocalSendType || r.sendType !== 1 || !!r.cluster || !!source?.liveCluster),
             sendType: r.sendType,
+            allowLocalSendType,
           }),
         );
       }

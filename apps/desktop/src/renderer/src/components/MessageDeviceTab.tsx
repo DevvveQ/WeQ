@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useContext, useState, type ReactNode } from 'react';
 import { CircleAlert, LoaderCircle } from 'lucide-react';
 import {
   deviceHeadline,
@@ -7,6 +7,7 @@ import {
   sourceTimeRange,
   deviceFieldList,
 } from './MessageDeviceTab.shared';
+import { MessageDeviceDirectoryContext } from './MessageProvenance.shared';
 import { useQueryClient } from '@tanstack/react-query';
 import { formatDateTime } from '@weq/time';
 import {
@@ -110,16 +111,22 @@ export function MessageDeviceTab({
   const clearMutation = trpc.account.deleteDeviceBuildOverride.useMutation();
 
   const data = hasTarget ? query.data : undefined;
+  const deviceDirectory = useContext(MessageDeviceDirectoryContext);
   const source = message.deviceSource;
   const live = data?.live ? { ...source, ...data.live } : (source ?? null);
   const hint = source?.sequenceHint;
   const catalog = dirQuery.data?.catalog ?? bundledQqClientBuildCatalog;
   const isSentFromWeq = Boolean(message.sentFromWeq || message.localSent || live?.sentFromWeq);
+  const allowLocalSendType =
+    data?.allowLocalSendType !== undefined
+      ? data.allowLocalSendType
+      : deviceDirectory.allowLocalSendType !== false;
+  const effectiveSendType = message.sendType ?? data?.sendType ?? undefined;
   const offline = data?.offline?.hint ?? offlineClusterHint;
   const localKind = data?.offline
     ? (data.offline.hint?.kind ?? null)
     : (offline?.kind ?? message.offlineDeviceCluster ?? null);
-  const options = { isSentFromWeq, sendType: message.sendType };
+  const options = { isSentFromWeq, sendType: effectiveSendType, allowLocalSendType };
   const resolved = resolveDeviceSourcePresentation(
     live,
     catalog,
@@ -249,7 +256,13 @@ export function MessageDeviceTab({
             live: next.live,
             coverage: next.coverage,
           };
-        return { ...old, localStatus: next.localStatus, offline: next.offline };
+        return {
+          ...old,
+          localStatus: next.localStatus,
+          offline: next.offline,
+          sendType: next.sendType,
+          allowLocalSendType: next.allowLocalSendType,
+        };
       });
     } catch (error) {
       toast.push({
@@ -288,7 +301,14 @@ export function MessageDeviceTab({
   const method = directoryMissing && match === 'unknown' ? '内置表未收录' : headline.method;
   const canEditOverride =
     hasTarget && subAppId && !serviceSource && !dirQuery.isInitialLoading && !directoryError;
-  const record = sourceRecordText(live, data?.sourceStatus, snapshot, isSentFromWeq);
+  const localSendTypeHit = !isSentFromWeq && match === 'local-client';
+  const record = sourceRecordText(
+    live,
+    data?.sourceStatus,
+    snapshot,
+    isSentFromWeq,
+    localSendTypeHit,
+  );
   const features = deviceFeatureText(
     localKind,
     resolved,
@@ -298,6 +318,7 @@ export function MessageDeviceTab({
     isSentFromWeq,
     snapshot,
     watchOverlap,
+    localSendTypeHit,
   );
   const context = snapshot
     ? '转发快照'
@@ -375,7 +396,13 @@ export function MessageDeviceTab({
           <dl className="weq-device-facts">
             <div>
               <dt>来源记录</dt>
-              <dd>{loading && !live ? '读取中…' : sourceFailed && !live ? '读取失败' : record}</dd>
+              <dd>
+                {loading && !live && !localSendTypeHit
+                  ? '读取中…'
+                  : sourceFailed && !live && !localSendTypeHit
+                    ? '读取失败'
+                    : record}
+              </dd>
               {context ? <dd className="weq-device-context">{context}</dd> : null}
             </div>
             <div>
@@ -392,6 +419,8 @@ export function MessageDeviceTab({
                   </>
                 ) : isBot ? (
                   '不适用'
+                ) : localSendTypeHit ? (
+                  '本地发送无构建号'
                 ) : loading ? (
                   '读取中…'
                 ) : sourceFailed ? (
@@ -430,9 +459,9 @@ export function MessageDeviceTab({
             <div>
               <dt>本地特征</dt>
               <dd>
-                {loading && !localKind
+                {loading && !localKind && !localSendTypeHit
                   ? '读取中…'
-                  : localFailed && !localKind
+                  : localFailed && !localKind && !localSendTypeHit
                     ? '读取失败'
                     : features}
               </dd>
@@ -589,6 +618,13 @@ export function MessageDeviceTab({
                           ? '部分信息未能读取。'
                           : '现有记录不足以判断发送客户端。'))}
                   </EvidenceRow>
+                  {effectiveSendType === '1' ? (
+                    <EvidenceRow label="本地发送字段">
+                      {allowLocalSendType
+                        ? '40013 = 1（本机 QQ 客户端写入）'
+                        : '40013 = 1（静态/手机备份来源，不推定为本机桌面 QQ）'}
+                    </EvidenceRow>
+                  ) : null}
                   {override ? (
                     <>
                       <EvidenceRow label="标注平台">{resolved?.platformLabel}</EvidenceRow>
