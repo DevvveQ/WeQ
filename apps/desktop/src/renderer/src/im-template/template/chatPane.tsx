@@ -389,7 +389,10 @@ import { MessageContextMenu } from './messageContextMenu';
 import { AvatarContextMenu, type AvatarContextMenuState } from './avatarContextMenu';
 import { useGroupMemberUnmute } from '../../hooks/useGroupMemberUnmute';
 import { useReactionFeedback } from '../../hooks/useReactionFeedback';
-import { animateReactionConfirmation } from '../../components/SetEmojiReactions.shared';
+import {
+  animateReactionConfirmation,
+  inferReactionEmojiType,
+} from '../../components/SetEmojiReactions.shared';
 import type { MessageContextMenuState, MessageDetailsSelection } from './messageContextMenu';
 import { messageCardElements } from './messageContextMenu.shared';
 import { isForceClick, runForceClick } from '../../lib/forceClick';
@@ -3786,10 +3789,11 @@ function ChatPaneContent({
     );
   }
 
-  function messageReactionBlockedReason(message: Message): string | null {
+  function messageReactionBlockedReason(message: Message, includeBusy = false): string | null {
     if (grayTipOf(message)) return '系统消息不支持贴表情';
     if (conversation?.type !== 'group') return '只有群消息支持贴表情';
-    if (reactionRequestPending.current || reactionFeedback.pending) return '正在处理表情回应';
+    if (includeBusy && (reactionRequestPending.current || reactionFeedback.pending))
+      return '正在处理表情回应';
     return (
       outgoingActionBlockReason(message) ??
       reactionBlockedReason ??
@@ -3802,7 +3806,7 @@ function ChatPaneContent({
   function changeMessageReaction(message: Message, code: string, isSet: boolean) {
     const current = resolveLiveMessage(visibleMessages, message, false);
     if (!current || !conversation || conversation.type !== 'group') return;
-    const reason = messageReactionBlockedReason(current);
+    const reason = messageReactionBlockedReason(current, true);
     if (reason) {
       pushToast({ tone: 'warning', message: reason });
       return;
@@ -3811,6 +3815,8 @@ function ChatPaneContent({
       return;
     reactionRequestPending.current = true;
     const scope = actionScope;
+    const existingItem = current.setEmojiList?.find((item) => item.emojiId === code);
+    const emojiType = existingItem?.emojiType ?? inferReactionEmojiType(code);
     const feedback = reactionFeedback.begin(
       current.id,
       code,
@@ -3819,6 +3825,7 @@ function ChatPaneContent({
       (item) => {
         animateReactionConfirmation(renderedMessage(current.id), code, isSet, Boolean(item));
       },
+      emojiType,
     );
     setMessageReaction.mutate(
       {
@@ -7948,9 +7955,7 @@ function ChatPaneContent({
                           onToggleSelect={rowToggle}
                           onReactionChange={rowReaction}
                           reactionBlockedReason={messageReactionBlockedReason(message)}
-                          reactionBusy={
-                            setMessageReaction.isLoading || Boolean(reactionFeedback.pending)
-                          }
+                          reactionBusy={reactionFeedback.pending?.messageId === message.id}
                           reactionPending={
                             reactionFeedback.pending?.messageId === message.id
                               ? reactionFeedback.pending
@@ -9563,7 +9568,7 @@ function ChatPaneContent({
           onMultiSelect={activeContextMenu.message.generatedPending ? undefined : enterSelection}
           reactionCatalog={reactionMenuOpen ? reactionChoices : undefined}
           // 贴表情仅群聊且需在线已注入的 QQ —— 不满足就置灰并说明原因。
-          reactBlockedReason={messageReactionBlockedReason(activeContextMenu.message)}
+          reactBlockedReason={messageReactionBlockedReason(activeContextMenu.message, true)}
           // 撤回：不是自己的消息且无群管理权限时整项不出现；否则受 2 分钟 / 越级规则。
           onRecall={
             !restrictedSource && contextRecallInfo?.show

@@ -17,6 +17,7 @@ import type { SetEmojiItem } from '@weq/codec';
 import { Loader2 } from 'lucide-react';
 import { FaceEmoji } from './FaceEmoji';
 import { ReactionLikersPanel } from './ReactionLikersPanel';
+import { resolveDisplayReactions } from './SetEmojiReactions.shared';
 import { cn } from '@renderer/lib/utils';
 import '../styles/reaction-feedback.css';
 import type { PendingReactionFeedback } from '../hooks/useReactionFeedback';
@@ -74,6 +75,8 @@ export function SetEmojiReactions({
   interaction?: ReactionInteraction;
 }) {
   const [open, setOpen] = useState<OpenState | null>(null);
+  const openRef = useRef<OpenState | null>(null);
+  openRef.current = open;
   const reactionsRef = useRef<HTMLDivElement | null>(null);
   const openTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -89,10 +92,21 @@ export function SetEmojiReactions({
 
   useEffect(() => clearTimers, [clearTimers]);
 
-  /** 悬停一枚 chip：延时后在鼠标位置弹出。 */
+  const cancelClose = useCallback(() => {
+    if (closeTimer.current) {
+      clearTimeout(closeTimer.current);
+      closeTimer.current = null;
+    }
+  }, []);
+
+  /** 悬停一枚 chip：延时后在鼠标位置弹出；已在同一枚上打开时仅保活不重定位跳闪。 */
   const scheduleOpen = useCallback(
     (item: SetEmojiItem, event: { clientX: number; clientY: number }) => {
       if (!canQuery || !groupId) return;
+      if (openRef.current?.emojiId === item.emojiId) {
+        cancelClose();
+        return;
+      }
       clearTimers();
       const x = event.clientX;
       const y = event.clientY;
@@ -100,7 +114,7 @@ export function SetEmojiReactions({
         setOpen({ emojiId: item.emojiId, emojiType: item.emojiType, setNum: item.setNum, x, y });
       }, OPEN_DELAY_MS);
     },
-    [canQuery, clearTimers, groupId],
+    [canQuery, cancelClose, clearTimers, groupId],
   );
 
   /** 离开 chip：延时关闭（期间指针移进面板就取消）。 */
@@ -113,27 +127,16 @@ export function SetEmojiReactions({
     closeTimer.current = setTimeout(() => setOpen(null), CLOSE_DELAY_MS);
   }, []);
 
-  const cancelClose = useCallback(() => {
-    if (closeTimer.current) {
-      clearTimeout(closeTimer.current);
-      closeTimer.current = null;
-    }
-  }, []);
-
   const pending = interaction?.pending;
-  const currentItems = list ?? [];
-  const snapshot = pending?.snapshot ?? [];
-  const items = pending
-    ? [
-        ...snapshot.map((item) => currentItems.find((row) => row.emojiId === item.emojiId) ?? item),
-        ...currentItems.filter((item) => !snapshot.some((row) => row.emojiId === item.emojiId)),
-      ]
-    : currentItems;
-  // 首次贴的新表情也要有请求反馈，但不提前计入回应人数或标记为成功。
-  const displayItems =
-    pending?.isSet && !items.some((item) => item.emojiId === pending.code)
-      ? [...items, { emojiId: pending.code, setNum: 0, isSelfSet: false }]
-      : items;
+  const displayItems = resolveDisplayReactions(list ?? [], pending);
+  const activeOpenItem = open
+    ? displayItems.find((item) => item.emojiId === open.emojiId)
+    : undefined;
+
+  useEffect(() => {
+    if (open && !activeOpenItem) setOpen(null);
+  }, [open, activeOpenItem]);
+
   if (displayItems.length === 0) return null;
 
   return (
@@ -151,11 +154,13 @@ export function SetEmojiReactions({
       >
         {displayItems.map((item) => {
           const loading = pending?.code === item.emojiId;
+          const itemBusy = pending ? loading : Boolean(interaction?.busy);
           const loadingLabel = `${pending?.isSet ? '正在贴表情' : '正在撤回表情回应'} ${item.emojiId}`;
-          const active = open?.emojiId === item.emojiId;
+          const active = activeOpenItem?.emojiId === item.emojiId;
           const canChange = Boolean(
-            interaction && !interaction.blockedReason && !interaction.busy && canQuery,
+            interaction && !interaction.blockedReason && !itemBusy && canQuery,
           );
+          const canInspect = canQuery && !(loading && item.setNum === 0);
           const actionLabel = item.isSelfSet
             ? `撤回贴表情 ${item.emojiId}`
             : `跟贴表情 ${item.emojiId}`;
@@ -173,7 +178,7 @@ export function SetEmojiReactions({
                     : interaction?.blockedReason ||
                       (canQuery ? `${item.emojiId} · 悬停查看谁贴了` : item.emojiId)
               }
-              disabled={!canQuery || Boolean(interaction?.busy)}
+              disabled={!canQuery || itemBusy}
               aria-busy={loading || undefined}
               aria-pressed={interaction ? item.isSelfSet : undefined}
               // 只有能查名单时才是「可交互」的：给键盘用户同一份能力。
@@ -188,13 +193,15 @@ export function SetEmojiReactions({
                         : `查看 ${item.emojiId} 的回应人`,
                   }
                 : {})}
-              onPointerEnter={(event) => scheduleOpen(item, event)}
+              onPointerEnter={(event) => {
+                if (canInspect) scheduleOpen(item, event);
+              }}
               onClick={(event) => {
                 if (canChange && interaction) {
                   clearTimers();
                   setOpen(null);
                   interaction.onChange(item.emojiId, !item.isSelfSet);
-                } else {
+                } else if (canInspect) {
                   const rect = event.currentTarget.getBoundingClientRect();
                   scheduleOpen(
                     item,
@@ -203,12 +210,19 @@ export function SetEmojiReactions({
                 }
               }}
               onPointerLeave={scheduleClose}
-              onFocus={(event) =>
+              onFocus={(event) => {
+                if (!canInspect) return;
+                // 避免鼠标点击瞬间的 focus 误把悬停面板重定位或重新弹起。
+                try {
+                  if (!event.currentTarget.matches(':focus-visible')) return;
+                } catch {
+                  /* jsdom 等不支持 :focus-visible 时按键盘焦点放行 */
+                }
                 scheduleOpen(item, {
                   clientX: event.currentTarget.getBoundingClientRect().left,
                   clientY: event.currentTarget.getBoundingClientRect().bottom,
-                })
-              }
+                });
+              }}
               onBlur={scheduleClose}
               onKeyDown={(event) => {
                 if (event.key === 'Escape') setOpen(null);
@@ -235,18 +249,23 @@ export function SetEmojiReactions({
           );
         })}
       </div>
-      {open && canQuery && groupId ? (
+      {open && activeOpenItem && canQuery && groupId ? (
         <ReactionLikersPanel
+          key={`${groupId}:${sequence}:${activeOpenItem.emojiId}`}
           anchor={{ x: open.x, y: open.y }}
           anchorElement={reactionsRef.current}
           groupId={String(groupId)}
           sequence={Number(sequence)}
-          emojiId={open.emojiId}
-          emojiType={open.emojiType}
-          setNum={open.setNum}
-          emojiLabel={open.emojiId}
+          emojiId={activeOpenItem.emojiId}
+          emojiType={activeOpenItem.emojiType ?? open.emojiType}
+          setNum={activeOpenItem.setNum}
+          emojiLabel={activeOpenItem.emojiId}
           icon={
-            <ReactionEmoji emojiId={open.emojiId} emojiType={open.emojiType} label={open.emojiId} />
+            <ReactionEmoji
+              emojiId={activeOpenItem.emojiId}
+              emojiType={activeOpenItem.emojiType ?? open.emojiType}
+              label={activeOpenItem.emojiId}
+            />
           }
           onPointerEnter={cancelClose}
           onPointerLeave={scheduleClose}

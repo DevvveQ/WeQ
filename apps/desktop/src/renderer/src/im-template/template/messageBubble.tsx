@@ -725,7 +725,11 @@ function MessageBubbleBody({
     analyzable: intentAnalyzable ?? messageHasIntentText(message),
     inlineChip: true,
   });
-  const hasReactions = Boolean(message.setEmojiList?.length || reactionInteraction?.pending?.isSet);
+  const hasReactions = Boolean(
+    message.setEmojiList?.length ||
+      reactionInteraction?.pending?.isSet ||
+      reactionInteraction?.pending?.snapshot?.length,
+  );
   const hasAttributeRow = Boolean(isEssence || todoState || intentSense.showChips || hasReactions);
   const showRecallTag = Boolean(recallText && !hideRecallTag);
   const showDeletedTag = Boolean(isDeleted && !hideDeletedBadge);

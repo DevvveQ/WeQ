@@ -6,6 +6,7 @@ export const REACTION_SYNC_TIMEOUT_MS = 15_000;
 
 export interface PendingReactionFeedback {
   code: string;
+  emojiType?: number;
   isSet: boolean;
   snapshot?: SetEmojiItem[];
 }
@@ -17,6 +18,19 @@ interface ReactionTask extends PendingReactionFeedback {
   onConfirmed?: (remaining: SetEmojiItem | undefined) => void;
 }
 
+function evaluateReactionConfirmation(
+  task: ReactionTask,
+  list: readonly SetEmojiItem[] | undefined,
+): { confirmed: boolean; item: SetEmojiItem | undefined } {
+  const item = list?.find((row) => row.emojiId === task.code);
+  const previous = task.snapshot.find((row) => row.emojiId === task.code);
+  // 多人贴过的表情突然整枚缺失，不能直接当作“已撤回自己”的读回结果。
+  const confirmed = task.isSet
+    ? Boolean(item?.isSelfSet)
+    : !item?.isSelfSet && (Boolean(item) || (previous?.setNum ?? 0) <= 1);
+  return { confirmed, item };
+}
+
 /** 写入回执不等于本地消息已刷新；加载反馈覆盖两者之间的同步空档。 */
 export function useReactionFeedback(
   scope: string,
@@ -25,18 +39,22 @@ export function useReactionFeedback(
   const notificationToast = useToastApi();
   const [state, setState] = useState<{ task: ReactionTask; acknowledged: boolean } | null>(null);
   const active = useRef<ReactionTask | null>(null);
+  const latestObserved = useRef<{ task: ReactionTask; items: SetEmojiItem[] } | null>(null);
   const currentScope = useRef(scope);
   currentScope.current = scope;
   const clear = useCallback((task: ReactionTask) => {
     if (active.current !== task) return;
     active.current = null;
+    if (latestObserved.current?.task === task) latestObserved.current = null;
     setState(null);
   }, []);
   useEffect(() => {
     active.current = null;
+    latestObserved.current = null;
     setState(null);
     return () => {
       active.current = null;
+      latestObserved.current = null;
     };
   }, [scope]);
 
@@ -47,16 +65,19 @@ export function useReactionFeedback(
       isSet: boolean,
       snapshot: SetEmojiItem[] = [],
       onConfirmed?: ReactionTask['onConfirmed'],
+      emojiType?: number,
     ) => {
       const task: ReactionTask = {
         scope: currentScope.current,
         messageId,
         code,
+        ...(emojiType !== undefined ? { emojiType } : {}),
         isSet,
         snapshot: snapshot.map((item) => ({ ...item })),
         onConfirmed,
       };
       active.current = task;
+      latestObserved.current = null;
       setState({ task, acknowledged: false });
       return {
         acknowledge: () => {
@@ -69,29 +90,48 @@ export function useReactionFeedback(
     [clear],
   );
 
-  const pending = state?.task.scope === scope ? state.task : null;
+  const activeTask = state?.task.scope === scope ? state.task : null;
+  const targetMessage = activeTask
+    ? messages.find((row) => row.id === activeTask.messageId)
+    : undefined;
+  const evaluation =
+    activeTask && targetMessage
+      ? evaluateReactionConfirmation(activeTask, targetMessage.setEmojiList)
+      : null;
+
+  // 若读回已推进到非空新列表但回执尚未返回，记录最新观察列表，防止后续短暂空表闪回旧计数。
+  if (activeTask && targetMessage?.setEmojiList?.length) {
+    latestObserved.current = {
+      task: activeTask,
+      items: targetMessage.setEmojiList.map((item) => ({ ...item })),
+    };
+  }
+
+  // 目标表情仍在列表中且已确认时，当帧直接结束 pending，避免确认瞬间仍叠加 spinner 或旧快照。
+  // 仅在撤回最后一枚（item === undefined）时保留一帧，让 useLayoutEffect 先截走退场快照。
+  const settledInPlace = Boolean(
+    activeTask && state?.acknowledged && evaluation?.confirmed && evaluation.item !== undefined,
+  );
+  const pending: ReactionTask | null =
+    activeTask && !settledInPlace
+      ? latestObserved.current?.task === activeTask
+        ? { ...activeTask, snapshot: latestObserved.current.items }
+        : activeTask
+      : null;
+
   useLayoutEffect(() => {
-    if (!pending || !state?.acknowledged || active.current !== pending) return;
-    const message = messages.find((row) => row.id === pending.messageId);
-    if (!message) return;
-    const item = message.setEmojiList?.find((row) => row.emojiId === pending.code);
-    const previous = pending.snapshot.find((row) => row.emojiId === pending.code);
-    // 多人贴过的表情突然整枚缺失，不能直接当作“已撤回自己”的读回结果。
-    const confirmed = pending.isSet
-      ? Boolean(item?.isSelfSet)
-      : !item?.isSelfSet && (Boolean(item) || (previous?.setNum ?? 0) <= 1);
-    if (confirmed) {
-      // 待同步的表情节点仍在，先取走动效所需的画面，再清除加载状态。
-      clear(pending);
-      pending.onConfirmed?.(item);
-    }
-  }, [pending, state?.acknowledged, messages, clear]);
+    if (!activeTask || !state?.acknowledged || active.current !== activeTask) return;
+    if (!evaluation?.confirmed) return;
+    // 待同步的表情节点仍在，先取走动效所需的画面，再清除加载状态。
+    clear(activeTask);
+    activeTask.onConfirmed?.(evaluation.item);
+  }, [activeTask, state?.acknowledged, evaluation?.confirmed, evaluation?.item, clear]);
 
   useEffect(() => {
-    if (!pending || !state?.acknowledged) return;
+    if (!activeTask || !state?.acknowledged) return;
     const timer = setTimeout(() => {
-      if (active.current !== pending || currentScope.current !== pending.scope) return;
-      clear(pending);
+      if (active.current !== activeTask || currentScope.current !== activeTask.scope) return;
+      clear(activeTask);
       notificationToast.push({
         tone: 'warning',
         title: '表情回应同步较慢',
@@ -99,7 +139,7 @@ export function useReactionFeedback(
       });
     }, REACTION_SYNC_TIMEOUT_MS);
     return () => clearTimeout(timer);
-  }, [pending, state?.acknowledged, clear, notificationToast]);
+  }, [activeTask, state?.acknowledged, clear, notificationToast]);
 
   return { pending, begin };
 }
