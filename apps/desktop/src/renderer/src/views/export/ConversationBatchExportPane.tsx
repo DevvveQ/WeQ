@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useId, useMemo, useRef, useState } from 'react';
 import { Check, Download, MessagesSquare } from 'lucide-react';
 import {
   conversationBatchTargets,
@@ -73,6 +73,17 @@ export function ConversationBatchExportPane({
   const generatedOnly = parsed.targets.every(isGeneratedConversationTarget);
   const hasQq = pending.some((target) => !isGeneratedConversationTarget(target));
   const canRoam = pending.some((target) => target.kind === 'c2c' || target.kind === 'group');
+  const validationId = useId();
+  const lightboxDisabledReason = picking
+    ? '正在选择保存位置，请稍候'
+    : !binding
+      ? '账号资料尚未就绪，请稍候'
+      : !pending.length
+        ? '所选会话均已创建导出任务'
+        : null;
+  const generatedDisabledReason = busy
+    ? '正在创建导出任务，请稍候'
+    : (lightboxDisabledReason ?? (!formats.length ? '请至少选择一种导出格式' : null));
 
   async function submit(result: LightboxResult) {
     if (submitting.current || !binding || !pending.length || parsed.error) return;
@@ -193,13 +204,24 @@ export function ConversationBatchExportPane({
             disabled={busy}
           />
           <footer className="weq-conversation-batch-foot">
-            <span>
-              {<span className="weq-number weq-number-inherit">{pending.length}</span>} 个待导出会话
+            <span
+              className="weq-exp-dialog-foot-note"
+              id={validationId}
+              role={generatedDisabledReason ? 'status' : undefined}
+            >
+              {generatedDisabledReason ?? (
+                <>
+                  {<span className="weq-number weq-number-inherit">{pending.length}</span>}{' '}
+                  个待导出会话
+                </>
+              )}
             </span>
             <button
               type="button"
               className="weq-exp-primary"
               disabled={busy || picking || !binding || !pending.length || !formats.length}
+              title={generatedDisabledReason ?? undefined}
+              aria-describedby={generatedDisabledReason ? validationId : undefined}
               onClick={() => void submit({ formats, options })}
             >
               <Download size={15} />
@@ -220,6 +242,7 @@ export function ConversationBatchExportPane({
           allowContinuation={false}
           submitting={busy}
           disabled={picking || !binding || !pending.length}
+          disabledReason={lightboxDisabledReason}
           onClose={() => onClose?.()}
           onConfirm={submit}
           onAuthorizationChange={onAuthorizationChange}

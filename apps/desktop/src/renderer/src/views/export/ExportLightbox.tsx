@@ -259,6 +259,7 @@ export function ExportLightbox({
   initialSchedule = DEFAULT_SCHEDULE,
   submitting = false,
   disabled = false,
+  disabledReason,
   onPickPath,
   onClose,
   onConfirm,
@@ -288,6 +289,8 @@ export function ExportLightbox({
   initialSchedule?: Schedule;
   submitting?: boolean;
   disabled?: boolean;
+  /** 外部置灰确认按钮时展示给用户的具体原因。 */
+  disabledReason?: string | null;
   /** Optional async directory picker; returns the chosen path or null. */
   onPickPath?: () => Promise<string | null>;
   /**
@@ -426,6 +429,18 @@ export function ExportLightbox({
             formats.some((value) => value === 'chatlab.json' || value === 'chatlab.jsonl')
           ? 'ChatLab 需要导出消息正文，请选择消息正文或移除 ChatLab 格式'
           : null;
+
+  const disabledBlockReason =
+    selectionError ??
+    (disabled
+      ? disabledReason?.trim() || '当前暂不可开始导出'
+      : submitting
+        ? '正在创建导出任务，请稍候'
+        : confirming
+          ? '正在检查导出条件，请稍候'
+          : requestingFormat
+            ? '请先确认导出格式提示'
+            : null);
 
   function patch(next: Partial<ExportOptions>): void {
     setOpts((o) => ({ ...o, ...next }));
@@ -1016,10 +1031,10 @@ export function ExportLightbox({
           <span
             className="weq-exp-dialog-foot-note"
             id={validationId}
-            role={selectionError ? 'status' : undefined}
+            role={disabledBlockReason ? 'status' : undefined}
           >
-            {selectionError ? (
-              selectionError
+            {disabledBlockReason ? (
+              disabledBlockReason
             ) : isMessageFlow ? (
               <NumericText>{`${formats.length ? `${formats.length} 种格式` : '仅资源'}${opts.exportMedia ? ' · 含媒体' : ''}${opts.exportAvatar ? ' · 头像' : ''}${
                 opts.dress.bubble || opts.dress.font || opts.dress.widget ? ' · 装扮' : ''
@@ -1041,8 +1056,8 @@ export function ExportLightbox({
             disabled={
               submitting || disabled || confirming || requestingFormat || Boolean(selectionError)
             }
-            title={selectionError ?? undefined}
-            aria-describedby={selectionError ? validationId : undefined}
+            title={disabledBlockReason ?? undefined}
+            aria-describedby={disabledBlockReason ? validationId : undefined}
           >
             {submitting ? <Loader2 size={15} className="weq-exp-spin" /> : null}
             {isScheduled ? '创建定时任务' : '开始导出'}

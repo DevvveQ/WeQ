@@ -8,6 +8,7 @@
 import {
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -128,6 +129,7 @@ export function PhoneBackupManager({
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState('');
   const exportSave = useExportSavePolicy();
+  const exportValidationId = useId();
   const subscriptionRef = useRef<{ unsubscribe(): void } | null>(null);
   const addingRef = useRef(false);
   const dragDepthRef = useRef(0);
@@ -151,6 +153,19 @@ export function PhoneBackupManager({
     [records],
   );
   const busy = addingDirPath !== null || openingId !== null;
+  const exportDisabledReason = exporting
+    ? '正在创建导出任务，请稍候'
+    : exportSave.picking
+      ? '正在选择保存位置，请稍候'
+      : busy
+        ? addingDirPath !== null
+          ? '正在添加或更新手机备份，请稍候'
+          : '正在打开手机备份，请稍候'
+        : !exportSave.binding
+          ? '账号资料尚未就绪，请稍候'
+          : exportFormats.length === 0
+            ? '请至少选择一种导出格式'
+            : null;
 
   const showErrorToast = useCallback(
     (message: string, title = '添加手机备份失败') => {
@@ -975,6 +990,14 @@ export function PhoneBackupManager({
               </p>
             ) : null}
             <footer className="weq-phone-backup-export-actions">
+              <span
+                id={exportValidationId}
+                className="weq-phone-backup-export-note"
+                role={exportDisabledReason ? 'status' : undefined}
+              >
+                {exportDisabledReason ??
+                  `${exportFormats.length} 种格式${exportMedia ? ' · 含备份内媒体' : ''}`}
+              </span>
               <button
                 type="button"
                 className="weq-set-btn"
@@ -993,6 +1016,8 @@ export function PhoneBackupManager({
                   busy ||
                   exportSave.picking
                 }
+                title={exportDisabledReason ?? undefined}
+                aria-describedby={exportDisabledReason ? exportValidationId : undefined}
                 onClick={() => void runExport()}
               >
                 {exporting || exportSave.picking ? (

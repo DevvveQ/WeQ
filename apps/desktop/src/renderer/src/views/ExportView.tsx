@@ -2997,6 +2997,15 @@ function ExportToolBody({
             (!convItems.some((item) => convSelection.has(item.id)) ||
               Object.values(messageSelections).some((ids) => ids?.length === 0))
           }
+          disabledReason={
+            fixedMessages
+              ? !convItems.some((item) => convSelection.has(item.id))
+                ? '请至少选择一个待导出的会话'
+                : Object.values(messageSelections).some((ids) => ids?.length === 0)
+                  ? '部分已选会话未选中任何消息，请点击「编辑列表」调整'
+                  : undefined
+              : undefined
+          }
           onPickPath={async () => {
             dialog.info('选择目录', '目录选择接口待接入，开始导出时将使用系统对话框。');
             return null;

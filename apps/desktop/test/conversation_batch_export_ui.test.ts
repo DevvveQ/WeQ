@@ -17,6 +17,12 @@ const fixture = vi.hoisted(() => ({
   start: vi.fn(),
   invalidate: vi.fn(),
   nextResult: null as LightboxResult | null,
+  binding: { expectedAccountUin: '10001', expectedAccountConfigId: 'synthetic' } as {
+    expectedAccountUin: string;
+    expectedAccountConfigId: string;
+  } | null,
+  picking: false,
+  lastDisabledReason: undefined as string | null | undefined,
 }));
 vi.mock('../src/renderer/src/trpc/client', () => ({
   trpc: {
@@ -27,12 +33,12 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
 }));
 vi.mock('../src/renderer/src/hooks/useExportSavePolicy', () => ({
   useExportSavePolicy: () => ({
-    binding: { expectedAccountUin: '10001', expectedAccountConfigId: 'synthetic' },
+    binding: fixture.binding,
     prepareSave: fixture.prepare,
     isCurrent: () => true,
     serverLocation: null,
     chooseServerLocation: vi.fn(),
-    picking: false,
+    picking: fixture.picking,
   }),
 }));
 vi.mock('../src/renderer/src/lib/dialogUtils', () => ({
@@ -46,16 +52,25 @@ vi.mock('../src/renderer/src/views/export/ExportLightbox', () => ({
     summary,
     onConfirm,
     disabled,
+    disabledReason,
   }: {
     summary: string;
     onConfirm: (result: LightboxResult) => void;
     disabled: boolean;
-  }) =>
-    h(
+    disabledReason?: string | null;
+  }) => {
+    fixture.lastDisabledReason = disabledReason;
+    return h(
       'button',
-      { type: 'button', disabled, onClick: () => onConfirm(fixture.nextResult!) },
+      {
+        type: 'button',
+        disabled,
+        title: disabledReason ?? undefined,
+        onClick: () => onConfirm(fixture.nextResult!),
+      },
       summary,
-    ),
+    );
+  },
 }));
 vi.mock('../src/renderer/src/views/export/TimeRangePicker', () => ({
   TimeRangePicker: () => null,
@@ -87,6 +102,9 @@ beforeEach(() => {
   fixture.error.mockReset();
   fixture.prepare.mockReset().mockResolvedValue({ mode: 'before', directory: '/synthetic/export' });
   fixture.invalidate.mockReset().mockResolvedValue(undefined);
+  fixture.binding = { expectedAccountUin: '10001', expectedAccountConfigId: 'synthetic' };
+  fixture.picking = false;
+  fixture.lastDisabledReason = undefined;
   fixture.nextResult = { formats: ['json'], options: structuredClone(DEFAULT_OPTIONS) };
   fixture.start
     .mockReset()
@@ -199,6 +217,63 @@ describe('混合批量导出界面', () => {
       expect(f.close).toHaveBeenCalledOnce();
     } finally {
       f.dispose();
+    }
+  });
+
+  it('批量导出置灰时向内嵌灯箱与生成会话页脚透出清晰原因', async () => {
+    fixture.binding = null;
+    const mixed = mount();
+    try {
+      const btn = mixed.host.querySelector<HTMLButtonElement>('button')!;
+      expect(btn.disabled).toBe(true);
+      expect(fixture.lastDisabledReason).toBe('账号资料尚未就绪，请稍候');
+    } finally {
+      mixed.dispose();
+    }
+
+    fixture.binding = { expectedAccountUin: '10001', expectedAccountConfigId: 'synthetic' };
+    fixture.picking = true;
+    const pickingMixed = mount();
+    try {
+      expect(fixture.lastDisabledReason).toBe('正在选择保存位置，请稍候');
+    } finally {
+      pickingMixed.dispose();
+    }
+
+    fixture.picking = false;
+    const host = document.createElement('div');
+    const root = createRoot(host);
+    const generatedTargets = targets.filter((t) => t.kind === 'persona' || t.kind === 'assistant');
+    try {
+      act(() =>
+        root.render(
+          h(ConversationBatchExportPane, {
+            initialSelection: conversationBatchSelection(generatedTargets),
+          }),
+        ),
+      );
+      const startBtn = () =>
+        [...host.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
+          b.textContent?.includes('开始导出'),
+        )!;
+      expect(startBtn().disabled).toBe(false);
+      // 取消勾选默认 JSON 格式
+      const jsonPill =
+        host.querySelector<HTMLInputElement>(
+          '.weq-conversation-batch-formats input[type="checkbox"]:checked',
+        ) ??
+        host.querySelector<HTMLButtonElement>(
+          '.weq-conversation-batch-formats button[aria-pressed="true"], .weq-conversation-batch-formats button[aria-checked="true"]',
+        )!;
+      act(() => jsonPill.click());
+      expect(startBtn().disabled).toBe(true);
+      expect(startBtn().title).toBe('请至少选择一种导出格式');
+      expect(host.querySelector('[role="status"]')?.textContent).toBe('请至少选择一种导出格式');
+      expect(startBtn().getAttribute('aria-describedby')).toBe(
+        host.querySelector('[role="status"]')?.id,
+      );
+    } finally {
+      act(() => root.unmount());
     }
   });
 });
