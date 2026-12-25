@@ -5,16 +5,16 @@ import { configFixture } from './support/user_config';
 describe('识别与转写设置', () => {
   it('旧配置补入两个独立的优先级，备份保留选择', () => {
     const f = configFixture({ settings: { voiceTranscribe: { modelId: 'legacy-model' } } });
-    expect(f.open().getSettings().voiceTranscribe.priority).toBe('qq');
-    expect(f.open().getSettings().ocr.priority).toBe('qq');
-    f.service.setSettings({ voiceTranscribe: { priority: 'local' }, ocr: { priority: 'local' } });
+    expect(f.open().getSettings().voiceTranscribe.priority).toBe('local');
+    expect(f.open().getSettings().ocr.priority).toBe('local');
+    f.service.setSettings({ voiceTranscribe: { priority: 'qq' }, ocr: { priority: 'qq' } });
     const backup = snapshotWeqSettings(f.open().getSettings());
-    expect(backup.voiceTranscribe.priority).toBe('local');
-    expect(backup.ocr.priority).toBe('local');
+    expect(backup.voiceTranscribe.priority).toBe('qq');
+    expect(backup.ocr.priority).toBe('qq');
     const restored = configFixture();
     restored.service.setSettings(backup);
-    expect(restored.open().getSettings().voiceTranscribe.priority).toBe('local');
-    expect(restored.open().getSettings().ocr.priority).toBe('local');
+    expect(restored.open().getSettings().voiceTranscribe.priority).toBe('qq');
+    expect(restored.open().getSettings().ocr.priority).toBe('qq');
     expect(() => validateWeqAppSettings({ ocr: { priority: 'other' } })).toThrow();
   });
 

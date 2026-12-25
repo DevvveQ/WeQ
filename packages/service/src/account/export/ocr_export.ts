@@ -731,7 +731,7 @@ export async function ocrFoundImages(
     });
   };
 
-  if (deps.priority === 'local') {
+  if (deps.priority === 'local' && localFn) {
     await filterTask;
     await recognizeLocal();
   }

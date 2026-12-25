@@ -81,11 +81,12 @@ export function shouldRunAutoOcrForCache(
   incomingTier: AutoOcrQualityTier,
   canUseOnline: boolean,
   priority: OcrModelsConfig['priority'],
+  hasLocalModel = true,
 ): boolean {
   if (!hit) return true;
   if (hit.source === 'oidb') return false;
   if (incomingTier === 'thumb') {
-    return canUseOnline && priority === 'qq';
+    return canUseOnline && (priority === 'qq' || !hasLocalModel);
   }
   if (!isOriginalOcrVariant(hit.frame.variant)) return true;
   return false;
@@ -570,7 +571,7 @@ export class AutoOcrController {
       const canOnline =
         !transferRestricted() &&
         Boolean(job.online && canRunOnlineOcr(this.services, job.online.expiresAt));
-      const preferOnline = ocr.priority !== 'local' && canOnline;
+      const preferOnline = (ocr.priority !== 'local' || !resolveLocalOcrModel()) && canOnline;
       if (preferOnline) {
         if (this.activeOnline >= maxOnline) continue;
         this.pending.delete(key);
@@ -612,8 +613,18 @@ export class AutoOcrController {
     const canOnline =
       !restricted && Boolean(job.online && canRunOnlineOcr(services, job.online.expiresAt));
     const incomingTier = this.incomingTierOf(job);
+    const localModel = resolveLocalOcrModel();
     const existing = await cache.getText(job.key).catch(() => null);
-    if (!shouldRunAutoOcrForCache(existing, incomingTier, canOnline, ocr.priority)) return;
+    if (
+      !shouldRunAutoOcrForCache(
+        existing,
+        incomingTier,
+        canOnline,
+        ocr.priority,
+        Boolean(localModel),
+      )
+    )
+      return;
 
     let localFile = await this.resolveLocalFile(job, services);
     if (!this.isCurrentSession() || signal.aborted) return;
@@ -637,7 +648,6 @@ export class AutoOcrController {
       if (skipped) return;
     }
 
-    const localModel = resolveLocalOcrModel();
     const order =
       ocr.priority === 'local' ? (['local', 'qq'] as const) : (['qq', 'local'] as const);
     for (const source of order) {

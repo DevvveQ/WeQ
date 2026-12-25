@@ -32,6 +32,7 @@ import { BaselinePicker } from './BaselinePicker';
 import { useRemoteClient } from '../../lib/remoteClient';
 import { ExportReportControl } from './ExportReportControl';
 import { BusinessExportDetails, ExportFormatHint } from './StructuredExportControls';
+import { DEFAULT_RECOGNITION_PRIORITIES } from '@weq/service/recognition-priority';
 import { structuredExportOptions } from './StructuredExportControls.shared';
 import { ExportContentSelector } from './ExportContentSelector';
 import {
@@ -351,8 +352,8 @@ export function ExportLightbox({
   const authorizationOptions: ExportOptions = {
     ...opts,
     // 在确认导出前也能预览是否需要授权。实际优先级在确认时读取。
-    voicePriority: isScheduled ? undefined : 'local',
-    ocrPriority: isScheduled ? undefined : 'qq',
+    voicePriority: isScheduled ? undefined : DEFAULT_RECOGNITION_PRIORITIES.voice,
+    ocrPriority: isScheduled ? undefined : DEFAULT_RECOGNITION_PRIORITIES.ocr,
     completeMessages: !noMessageBackfill && opts.completeMessages,
   };
   /** 在线功能在确认导出时授权；选择开关本身不启动抓包。 */
@@ -522,8 +523,10 @@ export function ExportLightbox({
                 ...opts,
                 voicePriority: isScheduled
                   ? undefined
-                  : (settings?.voiceTranscribe?.priority ?? 'local'),
-                ocrPriority: isScheduled ? undefined : (settings?.ocr?.priority ?? 'qq'),
+                  : (settings?.voiceTranscribe?.priority ?? DEFAULT_RECOGNITION_PRIORITIES.voice),
+                ocrPriority: isScheduled
+                  ? undefined
+                  : (settings?.ocr?.priority ?? DEFAULT_RECOGNITION_PRIORITIES.ocr),
                 ocrConcurrency: settings?.ocr?.onlineConcurrency ?? opts.ocrConcurrency,
                 onlineConcurrency:
                   settings?.voiceTranscribe?.onlineConcurrency ?? opts.onlineConcurrency,

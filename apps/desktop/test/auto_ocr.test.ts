@@ -157,6 +157,8 @@ describe('auto_ocr 纯逻辑', () => {
     expect(shouldRunAutoOcrForCache(origHit, 'thumb', false, 'local')).toBe(false);
     expect(shouldRunAutoOcrForCache(thumbHit, 'thumb', false, 'local')).toBe(false);
     expect(shouldRunAutoOcrForCache(thumbHit, 'thumb', true, 'qq')).toBe(true);
+    expect(shouldRunAutoOcrForCache(thumbHit, 'thumb', true, 'local', false)).toBe(true);
+    expect(shouldRunAutoOcrForCache(thumbHit, 'thumb', true, 'local', true)).toBe(false);
     expect(shouldRunAutoOcrForCache(thumbHit, 'original', false, 'local')).toBe(true);
   });
 });
