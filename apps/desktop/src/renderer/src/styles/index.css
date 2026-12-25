@@ -4495,6 +4495,10 @@ html[data-theme='dark'] .app-shell .rail-footer .weq-rail-privacy-btn {
 }
 
 .weq-rail-account-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 108px;
   padding: 18px 10px;
   color: #8a8a8a;
   font-size: 13px;
@@ -12576,6 +12580,7 @@ html[data-theme='dark'] .weq-provider-modal {
   display: flex;
   flex-direction: column;
   width: min(560px, calc(100vw - 40px));
+  height: min(600px, calc(100vh - 72px));
   max-height: min(640px, calc(100vh - 72px));
   overflow: hidden;
   padding: 24px 20px 18px;
@@ -12583,6 +12588,11 @@ html[data-theme='dark'] .weq-provider-modal {
   border-radius: 16px;
   background: var(--weq-bg-surface);
   box-shadow: 0 30px 70px -26px rgba(7, 31, 61, 0.5);
+}
+
+.weq-mutual-dialog.weq-contact-marks {
+  height: auto;
+  max-height: none;
 }
 
 .weq-mutual-head {
@@ -12609,6 +12619,8 @@ html[data-theme='dark'] .weq-provider-modal {
 }
 
 .weq-mutual-body {
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
   margin-top: 10px;
   padding: 0 2px 2px;
@@ -12732,6 +12744,7 @@ html[data-theme='dark'] .weq-provider-modal {
 }
 
 .weq-mutual-status {
+  flex: 1 1 auto;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -14533,7 +14546,8 @@ html[data-theme='dark'] .essence-unknown {
 .group-announcements-dialog {
   display: grid;
   width: min(680px, calc(100vw - 48px));
-  max-height: min(600px, calc(100vh - 64px));
+  height: min(600px, calc(100dvh - 64px));
+  max-height: min(600px, calc(100dvh - 64px));
   grid-template-rows: auto minmax(0, 1fr);
   overflow: hidden;
   border: 1px solid var(--weq-border-subtle);

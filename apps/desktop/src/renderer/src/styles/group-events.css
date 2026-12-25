@@ -76,7 +76,9 @@
 }
 
 .weq-group-events-body {
+  flex: 1 1 auto;
   display: grid;
+  align-content: start;
   gap: 12px;
   padding: 14px 18px 18px;
   overflow: auto;

@@ -8,12 +8,14 @@
 
 .weq-guild-comments-modal {
   width: min(620px, calc(100vw - 24px));
+  height: min(640px, 78dvh);
   max-height: min(78dvh, 720px);
 }
 
 .weq-guild-comments {
   display: flex;
   flex-direction: column;
+  height: 100%;
   min-height: 0;
   max-height: inherit;
   padding: 0;
@@ -112,10 +114,14 @@
 
 .weq-guild-comments-body {
   flex: 1;
-  min-height: 160px;
+  min-height: 0;
   overflow: auto;
   padding: 4px 18px 16px;
   overscroll-behavior: contain;
+}
+
+.weq-guild-comments-body > .weq-panel-loading {
+  min-height: 100%;
 }
 
 .weq-guild-comment-list {
@@ -326,7 +332,7 @@
   align-items: center;
   justify-content: center;
   gap: 10px;
-  min-height: 160px;
+  min-height: 100%;
   color: var(--weq-fg-secondary);
   font-size: 13px;
   text-align: center;

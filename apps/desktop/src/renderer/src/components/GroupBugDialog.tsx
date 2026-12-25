@@ -194,6 +194,10 @@ export function GroupBugDialog({
     () => issues?.find((it) => it.number === selectedNumber) ?? null,
     [issues, selectedNumber],
   );
+  const loadingInitialIssues =
+    !manualMode && issues === null && !issuesError && (issuesLoading || activity.enabled);
+  const showManualInputs =
+    manualMode || (!loadingInitialIssues && (issues === null || issues.length === 0));
 
   const submitIssueArk = async (): Promise<void> => {
     const manual = manualMode || issues === null || issues.length === 0;
@@ -418,6 +422,13 @@ export function GroupBugDialog({
                 </div>
               ) : null}
 
+              {loadingInitialIssues ? (
+                <div className="weq-group-bug-issues-loading" role="status">
+                  <Loader2 size={14} className="weq-group-bug-spin" aria-hidden />
+                  <span>正在读取 GitHub Issue / PR…</span>
+                </div>
+              ) : null}
+
               {!manualMode && issues !== null && issues.length > 0 ? (
                 <IconPicker
                   width="min(440px, 100%)"
@@ -434,7 +445,7 @@ export function GroupBugDialog({
                 />
               ) : null}
 
-              {manualMode || issues === null || issues.length === 0 ? (
+              {showManualInputs ? (
                 <div className="weq-group-bug-manual">
                   <div className="weq-group-bug-manual-kind">
                     <button

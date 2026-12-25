@@ -1613,8 +1613,9 @@ html[data-theme='dark'] .weq-mf-preview {
   gap: 0.6rem;
   width: min(460px, 100%);
   min-width: 0;
-  max-height: min(76dvh, 560px, var(--weq-dialog-max-height, calc(100dvh - 48px)));
-  overflow: auto;
+  height: min(76dvh, 560px, var(--weq-dialog-max-height, calc(100dvh - 24px)));
+  max-height: min(76dvh, 560px, var(--weq-dialog-max-height, calc(100dvh - 24px)));
+  overflow: hidden;
   padding: 0.9rem 1rem 1rem;
   border: 1px solid var(--weq-border-subtle);
   border-radius: 16px;
@@ -1653,10 +1654,12 @@ html[data-theme='dark'] .weq-mf-preview {
 .weq-mf-mall-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  align-content: start;
   gap: 8px;
   flex: 1;
-  min-height: 72px;
+  min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 2px;
 }
 

@@ -1,10 +1,14 @@
 .weq-qq-remark-dialog {
+  display: flex;
+  flex-direction: column;
+  min-height: 164px;
   padding: 0;
   color: var(--weq-fg-primary);
   background: var(--weq-bg-surface);
   border-color: var(--weq-border-strong);
 }
 .weq-qq-remark-head {
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -26,6 +30,10 @@
   overflow-wrap: anywhere;
 }
 .weq-qq-remark-body {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  justify-content: safe center;
   padding: 12px 16px 16px;
   max-height: 75dvh;
   overflow-y: auto;

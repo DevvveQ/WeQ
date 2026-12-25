@@ -217,7 +217,16 @@ export function QQGroupMemberEditor({
           </button>
         </p>
       );
-    return field === 'title' && matched ? (
+    if (!matched) {
+      return field === 'title' ? (
+        <p role="status" className="weq-qq-write-result">
+          正在读取成员信息…
+        </p>
+      ) : (
+        <QQWriteResult result={session.result} />
+      );
+    }
+    return field === 'title' ? (
       <p role="status" className="weq-qq-write-result">
         当前角色不能修改该成员头衔
       </p>

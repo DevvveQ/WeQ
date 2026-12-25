@@ -37,7 +37,8 @@
   gap: 10px;
 }
 .group-member-dialog .group-member-body {
-  min-height: 0;
+  min-height: 84px;
+  align-content: center;
   padding: 12px 16px;
   overflow-y: auto;
 }
