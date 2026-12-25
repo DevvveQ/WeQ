@@ -459,6 +459,7 @@ export function GroupInfoPanel({
     queryError: Boolean(groupEventsSettingsQuery?.error),
     textConfigured: groupEventsQueryData?.textConfigured ?? true,
     imageConfigured: groupEventsQueryData?.imageConfigured ?? true,
+    analysisMode: groupEventsQueryData?.analysisMode,
     enabled: Boolean(groupEventsSettings?.enabled),
     autoAnalyze: Boolean(groupEventsSettings?.autoAnalyze),
     autoComic: Boolean(groupEventsSettings?.autoComic),

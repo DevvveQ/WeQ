@@ -1,4 +1,6 @@
 import { isQqCapabilityMode, QQ_CAPABILITY_MODE_LABELS } from '@weq/service/qq-capability-mode';
+import { COMIC_IMAGE_SIZE_LABELS, isComicImageSize } from '@weq/service/group-events-tuning';
+import { comicStyleLabel, isComicStyleId } from '@weq/service/group-event-styles';
 import { DEFAULT_AI_PRIVACY_SETTINGS, normalizeAiPrivacySettings } from '@weq/service/ai-privacy';
 import {
   CONTACT_CARD_FIELDS,
@@ -93,8 +95,8 @@ function isReasoningEffortField(id: string): boolean {
 }
 
 function formatReasoningEffort(value: string): string {
+  if (!value || value === 'off') return '跟随模型';
   if (value === 'lowest') return '最低（自动）';
-  if (value === 'off') return '跟随模型';
   return value;
 }
 
@@ -212,6 +214,10 @@ export function formatResetValue(value: unknown, id = ''): string {
     return value.length ? `已选择 ${value.length} 个会话` : '未选择会话';
   if (isReasoningEffortField(id) && typeof value === 'string') return formatReasoningEffort(value);
   if (value === undefined) return '当前状态未知';
+  if (id === 'group-events-comic:comicStyle' && isComicStyleId(value))
+    return comicStyleLabel(value);
+  if (id === 'group-events-comic:comicImageSize' && isComicImageSize(value))
+    return COMIC_IMAGE_SIZE_LABELS[value].label;
   if (id === 'damage-reminder:suppressDbDamageReminder' && typeof value === 'boolean')
     return value ? '不再提醒' : '显示提醒';
   if (value === true) return '开启';
@@ -293,6 +299,7 @@ export function formatResetValue(value: unknown, id = ''): string {
       return `${value} 秒`;
     if (/Minutes$/.test(key) || id === 'update:interval' || id === 'mail:poll-interval')
       return `${value} 分钟`;
+    if (/Hours$/.test(key)) return `${value} 小时`;
     if (/Days$/.test(key)) return `${value} 天`;
     if (/MiB$/.test(key)) return `${value} MiB`;
   }

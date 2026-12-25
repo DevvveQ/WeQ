@@ -178,6 +178,24 @@ describe('设置统一注册表', () => {
     expect(() =>
       validateSharedPreferences({ groupEvents: { comicStyle: 'unknown-style' } }),
     ).toThrow();
+    expect(() =>
+      validateSharedPreferences({
+        groupEvents: {
+          analysisMode: 'manual',
+          textReasoningEffort: '',
+          defaultAutoAnalyze: false,
+          comicImageSize: '1536x1024',
+          autoCheckIntervalHours: 12,
+          maxQuotesPerBatch: 0,
+        },
+      }),
+    ).not.toThrow();
+    expect(() =>
+      validateSharedPreferences({ groupEvents: { autoCheckIntervalHours: 0 } }),
+    ).toThrow();
+    expect(() =>
+      validateSharedPreferences({ groupEvents: { comicImageSize: '800x600' } }),
+    ).toThrow();
     expect(() => validateSharedPreferences({ groupEvents: { groupOverrides: {} } })).toThrow();
 
     // 3. 前端设置卡片不得跨组件重复挂载同一个 resetId。

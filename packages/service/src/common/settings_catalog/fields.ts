@@ -1,5 +1,10 @@
 import type { AppSettings } from '../../bootstrap/user_config';
 import type { IntentSenseConfig } from '../../account/intent_sense';
+import {
+  GROUP_EVENTS_TUNING,
+  GROUP_EVENTS_TUNING_KEYS,
+  groupEventsTuningCardId,
+} from '../group_events_tuning';
 import { INTENT_TUNING, type IntentTuningKey } from '../intent_context';
 import {
   AGGREGATE_BADGE_SETTINGS,
@@ -416,6 +421,7 @@ export const RUNTIME_SETTING_FIELDS: readonly SettingField[] = [
   field('api-default', 'image-model', 'llm-default-image-model', '默认生图模型', 'runtime'),
   field('api-default', 'context-window', 'llm-default-context-window', '默认上下文窗口', 'runtime'),
   field('api-default', 'max-output', 'llm-default-max-output', '默认最大输出', 'runtime'),
+  field('group-events-model', 'analysisMode', 'group-events-mode', '群聊事件模式', 'runtime'),
   field(
     'group-events-model',
     'textProviderRef',
@@ -425,19 +431,64 @@ export const RUNTIME_SETTING_FIELDS: readonly SettingField[] = [
   ),
   field(
     'group-events-model',
+    'textReasoningEffort',
+    'group-events-text-effort',
+    '群聊事件思考强度',
+    'runtime',
+  ),
+  field(
+    'group-events-model',
     'imageProviderRef',
     'group-events-image-model',
     '群聊事件生图模型',
     'runtime',
   ),
-  field('group-events-model', 'comicStyle', 'group-events-style', '默认漫画风格', 'runtime'),
   field(
     'group-events-model',
+    'defaultAutoAnalyze',
+    'group-events-default-auto-analyze',
+    '新群默认自动整理',
+    'runtime',
+  ),
+  field(
+    'group-events-model',
+    'defaultCollectQuotes',
+    'group-events-default-collect-quotes',
+    '新群默认提炼经典发言',
+    'runtime',
+  ),
+  field(
+    'group-events-model',
+    'defaultAutoComic',
+    'group-events-default-auto-comic',
+    '新群默认自动生成漫画',
+    'runtime',
+  ),
+  field('group-events-comic', 'comicStyle', 'group-events-style', '默认漫画风格', 'runtime'),
+  field(
+    'group-events-comic',
     'customStylePrompt',
     'group-events-custom-style',
     '自定义漫画风格描述',
     'runtime',
   ),
+  field(
+    'group-events-comic',
+    'comicImageSize',
+    'group-events-comic-size',
+    '默认漫画尺寸',
+    'runtime',
+  ),
+  ...GROUP_EVENTS_TUNING_KEYS.map((key) => {
+    const rule = GROUP_EVENTS_TUNING[key];
+    return field(
+      groupEventsTuningCardId(rule.group),
+      key,
+      `group-events-tuning-${key}`,
+      rule.label,
+      'runtime',
+    );
+  }),
   field('assistant-config', 'config', 'weq-assistant-default-model', '助手生成与执行', 'runtime'),
   field('assistant-images', 'mode', 'ai-images-assistant', '图片处理偏好', 'runtime'),
   field('intent-basic', 'imageMode', 'ai-images-intent', '图片处理偏好', 'runtime'),

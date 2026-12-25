@@ -440,7 +440,11 @@ export function ConversationSettingsDialog({
               <>
                 <Row
                   label="自动整理"
-                  desc="首次开启立即整理最近 24 小时；之后进入本群且距上次成功检查满 24 小时才整理。"
+                  desc={
+                    groupEventsData.analysisMode === 'manual'
+                      ? '全局当前设为手动整理，此开关在切回自动模式后生效。'
+                      : `首次开启立即整理最近 ${groupEventsData.firstWindowHours ?? 24} 小时；之后进入本群且距上次成功检查满 ${groupEventsData.autoCheckIntervalHours ?? 24} 小时才整理。`
+                  }
                   control={
                     <Toggle
                       label="自动整理群聊事件"
@@ -501,7 +505,8 @@ export function ConversationSettingsDialog({
                       return '已启用：正在整理事件…';
                     }
                     const notes: string[] = [];
-                    if (!groupEventsData.settings.autoAnalyze) notes.push('仅手动整理');
+                    if (groupEventsData.analysisMode === 'manual') notes.push('全局设为手动整理');
+                    else if (!groupEventsData.settings.autoAnalyze) notes.push('仅手动整理');
                     if (summary?.failed) {
                       notes.push(
                         summary.failedKind === 'manual' ? '上次手动整理失败' : '上次整理失败',

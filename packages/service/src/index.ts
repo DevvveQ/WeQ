@@ -544,15 +544,25 @@ export type {
 export { notifyKey } from './account/anti_recall';
 export {
   GroupEventsService,
+  COMIC_IMAGE_SIZES,
+  COMIC_IMAGE_SIZE_LABELS,
   COMIC_STYLES,
   COMIC_STYLE_IDS,
+  DEFAULT_COMIC_IMAGE_SIZE,
   DEFAULT_GROUP_EVENTS_CONFIG,
+  DEFAULT_GROUP_EVENTS_TUNING,
   DEFAULT_GROUP_SETTINGS,
+  GROUP_EVENTS_ANALYSIS_MODES,
   GROUP_EVENTS_MAX_COMIC_EVENTS,
+  GROUP_EVENTS_TUNING,
+  GROUP_EVENTS_TUNING_KEYS,
   normalizeGroupEventsConfig,
 } from './account/group_events';
 export type {
+  ComicImageSize,
   ComicStyleId,
+  GroupEventsAnalysisMode,
+  GroupEventsTuning,
   GroupSettings,
   GroupEventsConfig,
   GroupEventsGlobalConfig,

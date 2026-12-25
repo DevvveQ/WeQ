@@ -50,6 +50,12 @@ import {
   Zap,
 } from 'lucide-react';
 import {
+  COMIC_IMAGE_SIZE_LABELS,
+  DEFAULT_COMIC_IMAGE_SIZE,
+  DEFAULT_GROUP_EVENTS_TUNING,
+  effectiveMaxComicEvents,
+} from '@weq/service/group-events-tuning';
+import {
   COMIC_STYLES,
   COMIC_STYLE_IDS,
   GROUP_EVENTS_MAX_COMIC_EVENTS,
@@ -339,6 +345,15 @@ export function GroupEventsDialog({
         localJob?.status === 'running' || data?.job?.status === 'running' ? 1500 : false,
     },
   );
+  const status = statusQuery.data;
+  const maxComicEvents = effectiveMaxComicEvents(
+    status?.maxComicEvents ?? GROUP_EVENTS_MAX_COMIC_EVENTS,
+    status?.maxComicPanels ?? DEFAULT_GROUP_EVENTS_TUNING.maxComicPanels,
+  );
+  const comicImageSize = status?.comicImageSize ?? DEFAULT_COMIC_IMAGE_SIZE;
+  const comicOrientationLabel = COMIC_IMAGE_SIZE_LABELS[comicImageSize].short;
+  const firstWindowHours = status?.firstWindowHours ?? DEFAULT_GROUP_EVENTS_TUNING.firstWindowHours;
+  const analysisMode = status?.analysisMode ?? 'auto';
   const state = stateQuery.data;
   const job = localJob ?? state?.job ?? null;
   const running = job?.status === 'running';
@@ -481,13 +496,13 @@ export function GroupEventsDialog({
       if (!selectionTouched) {
         const main = [...rangeEvents]
           .sort((a, b) => eventWeight(b) - eventWeight(a))
-          .slice(0, GROUP_EVENTS_MAX_COMIC_EVENTS)
+          .slice(0, maxComicEvents)
           .map((event) => event.id);
         for (const id of main) next.add(id);
       }
       return prev.size === next.size && [...prev].every((id) => next.has(id)) ? prev : next;
     });
-  }, [rangeEvents, selectionTouched]);
+  }, [rangeEvents, selectionTouched, maxComicEvents]);
 
   const selectedEvents = useMemo(
     () => rangeEvents.filter((event) => selectedIds.has(event.id)),
@@ -503,7 +518,7 @@ export function GroupEventsDialog({
     setCharacterDescriptions({});
   }, [comicRange?.from, comicRange?.to, anonymous, selectionKey]);
 
-  const tooManySelected = selectedEvents.length > GROUP_EVENTS_MAX_COMIC_EVENTS;
+  const tooManySelected = selectedEvents.length > maxComicEvents;
 
   const pickFilter = (next: FilterPreset) => {
     const now = Date.now();
@@ -880,7 +895,7 @@ export function GroupEventsDialog({
         )}
         <span>
           {job.status === 'completed'
-            ? formatCompletedJobSummary(job, clockMs)
+            ? formatCompletedJobSummary(job, clockMs, maxComicEvents)
             : `已取消整理${job.to > job.from ? `（${formatSecRange(job.from, job.to, clockMs)}）` : ''}，未完成范围未记为完成，已有记录已保留。`}
         </span>
         <button
@@ -902,6 +917,7 @@ export function GroupEventsDialog({
           enabled: state.settings.enabled,
           autoAnalyze: state.settings.autoAnalyze,
           textConfigured,
+          analysisMode,
           nextAutoCheckAt: state.nextAutoCheckAt,
           lastSuccessfulCheckAt: state.lastSuccessfulCheckAt,
         },
@@ -920,7 +936,7 @@ export function GroupEventsDialog({
           : selectedEvents.length === 0
             ? '请至少选择一个事件'
             : tooManySelected
-              ? `一次最多选择 ${GROUP_EVENTS_MAX_COMIC_EVENTS} 个事件`
+              ? `一次最多选择 ${maxComicEvents} 个事件`
               : null;
 
   const comicHeaderMeta = [
@@ -954,7 +970,11 @@ export function GroupEventsDialog({
             <button
               type="button"
               className="weq-ge-inline-link"
-              title="开启本群事件分析并自动整理最近 24 小时（会调用已配置的文本模型）"
+              title={
+                analysisMode === 'manual'
+                  ? '开启本群事件分析（全局当前为手动模式，需在窗口内手动整理）'
+                  : `开启本群事件分析并自动整理最近 ${firstWindowHours} 小时（会调用已配置的文本模型）`
+              }
               disabled={enablingAuto}
               onClick={() => void enableAutoAnalyze()}
             >
@@ -1717,7 +1737,7 @@ export function GroupEventsDialog({
                           选择事件
                         </h3>
                         <span className="weq-group-events-muted">
-                          已选 {selectedEvents.length} / {GROUP_EVENTS_MAX_COMIC_EVENTS}
+                          已选 {selectedEvents.length} / {maxComicEvents}
                         </span>
                       </div>
                       {filterRange.kind === 'invalid' ? (
@@ -1832,8 +1852,8 @@ export function GroupEventsDialog({
                         <div className="weq-group-events-banner is-warn" role="status">
                           <AlertTriangle size={15} aria-hidden />
                           <span>
-                            一次最多选择 {GROUP_EVENTS_MAX_COMIC_EVENTS} 个事件，当前已选{' '}
-                            {selectedEvents.length} 个，请减少后生成。
+                            一次最多选择 {maxComicEvents} 个事件，当前已选 {selectedEvents.length}{' '}
+                            个，请减少后生成。
                           </span>
                         </div>
                       ) : null}
@@ -1847,7 +1867,9 @@ export function GroupEventsDialog({
                           <WandSparkles size={15} aria-hidden />
                           生成群友漫画
                         </h3>
-                        <span className="weq-group-events-muted">将生成 1 张竖版漫画</span>
+                        <span className="weq-group-events-muted">
+                          将生成 1 张{comicOrientationLabel}漫画
+                        </span>
                       </div>
                       <div className="weq-group-events-comic-form">
                         <div className="weq-group-events-field is-wide">

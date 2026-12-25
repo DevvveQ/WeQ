@@ -1618,3 +1618,337 @@ describe('AI 隐私策略接入群聊事件与漫画', () => {
     }
   });
 });
+
+describe('统一可调参数与运行模式', () => {
+  it('归一化会校验新参数边界，并在非法输入时回退默认值', () => {
+    const normalized = normalizeGroupEventsConfig({
+      analysisMode: 'invalid',
+      comicImageSize: '9999x9999',
+      autoCheckIntervalHours: 0,
+      firstWindowHours: 200,
+      autoBackfillDays: 30,
+      maxReadMessages: 1200,
+      recentMergeWindowHours: 12,
+      maxEventsPerBatch: 15,
+      maxQuotesPerBatch: 0,
+      analysisTemperature: 0.4,
+      storyboardTemperature: 3,
+      maxBatchMessages: 40,
+      maxBatchChars: 3000,
+      maxComicEvents: 4,
+      maxComicPanels: 6,
+      analysisTimeoutSeconds: 45,
+      storyboardTimeoutSeconds: 90,
+      maxConcurrentJobs: 1,
+      defaultAutoAnalyze: false,
+      defaultCollectQuotes: false,
+      defaultAutoComic: true,
+      textReasoningEffort: '  high  ',
+    });
+    expect(normalized.analysisMode).toBe('auto');
+    expect(normalized.comicImageSize).toBe('1024x1536');
+    expect(normalized.autoCheckIntervalHours).toBe(24);
+    expect(normalized.firstWindowHours).toBe(24);
+    expect(normalized.autoBackfillDays).toBe(30);
+    expect(normalized.maxReadMessages).toBe(1200);
+    expect(normalized.recentMergeWindowHours).toBe(12);
+    expect(normalized.maxEventsPerBatch).toBe(15);
+    expect(normalized.maxQuotesPerBatch).toBe(0);
+    expect(normalized.analysisTemperature).toBe(0.4);
+    expect(normalized.storyboardTemperature).toBe(0.7);
+    expect(normalized.maxBatchMessages).toBe(40);
+    expect(normalized.maxBatchChars).toBe(3000);
+    expect(normalized.maxComicEvents).toBe(4);
+    expect(normalized.maxComicPanels).toBe(6);
+    expect(normalized.analysisTimeoutSeconds).toBe(45);
+    expect(normalized.storyboardTimeoutSeconds).toBe(90);
+    expect(normalized.maxConcurrentJobs).toBe(1);
+    expect(normalized.defaultAutoAnalyze).toBe(false);
+    expect(normalized.defaultCollectQuotes).toBe(false);
+    expect(normalized.defaultAutoComic).toBe(true);
+    expect(normalized.textReasoningEffort).toBe('high');
+  });
+
+  it('新群默认开关仅影响未单独配置的群；手动模式阻止自动整理但不影响手动整理', async () => {
+    const nowSec = Math.floor(nowMs / 1000);
+    const harness = makeHarness({
+      messages: [msg(GROUP_A, 1, 'u_alice', '准备发版啦', nowSec - 120)],
+    });
+    const service = makeService(harness);
+    await configureModels(service);
+    await service.setConfig({
+      analysisMode: 'manual',
+      defaultAutoAnalyze: false,
+      defaultCollectQuotes: false,
+      defaultAutoComic: true,
+    });
+    expect(service.getGroupSettings(GROUP_B)).toEqual({
+      enabled: false,
+      autoAnalyze: false,
+      autoComic: true,
+      collectQuotes: false,
+    });
+    await service.setGroupSettings(GROUP_A, { enabled: true, autoAnalyze: true });
+    expect(service.onEnterGroup(GROUP_A)).toEqual({ started: false });
+    expect(service.getGroupState(GROUP_A).nextAutoCheckAt).toBeNull();
+    expect(harness.calls).toHaveLength(0);
+
+    const job = await service.reanalyze(GROUP_A, { from: nowSec - 600, to: nowSec });
+    expect(job.status).toBe('completed');
+    expect(harness.calls.length).toBeGreaterThan(0);
+  });
+
+  it('自定义检查间隔、首次窗口、温度、金句上限 0 与漫画尺寸实际生效', async () => {
+    const nowSec = Math.floor(nowMs / 1000);
+    const harness = makeHarness({
+      messages: [
+        msg(GROUP_A, 1, 'u_alice', '两小时前的话题', nowSec - 2 * 3600),
+        msg(GROUP_A, 2, 'u_bob', '刚刚的话题', nowSec - 300),
+      ],
+    });
+    const service = makeService(harness);
+    await configureModels(service);
+    await service.setConfig({
+      autoCheckIntervalHours: 2,
+      firstWindowHours: 1,
+      maxQuotesPerBatch: 0,
+      analysisTemperature: 0.5,
+      storyboardTemperature: 0.9,
+      comicImageSize: '1536x1024',
+    });
+    await service.setGroupSettings(GROUP_A, {
+      enabled: true,
+      autoAnalyze: true,
+      collectQuotes: true,
+    });
+    await service.whenIdle(GROUP_A);
+    const firstCall = harness.calls[0];
+    expect(firstCall?.body.temperature).toBe(0.5);
+    const messagesPayload = firstCall?.body.messages as Array<{ content: string }> | undefined;
+    const userPayload = JSON.parse(String(messagesPayload?.[1]?.content)) as {
+      collectQuotes: boolean;
+      messages: Array<{ text: string }>;
+    };
+    expect(userPayload.collectQuotes).toBe(false);
+    expect(userPayload.messages.map((m) => m.text)).toEqual(['刚刚的话题']);
+
+    const stateAfterFirst = service.getGroupState(GROUP_A);
+    expect(stateAfterFirst.nextAutoCheckAt).toBe(
+      (stateAfterFirst.lastSuccessfulCheckAt ?? 0) + 2 * 3_600_000,
+    );
+    nowMs += 90 * 60 * 1000;
+    expect(service.onEnterGroup(GROUP_A)).toEqual({ started: false });
+    nowMs += 40 * 60 * 1000;
+    expect(service.onEnterGroup(GROUP_A)).toEqual({ started: true });
+    await service.whenIdle(GROUP_A);
+
+    const comicEvent = service.getGroupState(GROUP_A).events[0];
+    expect(comicEvent).toBeDefined();
+    await service.generateComic(GROUP_A, {
+      from: nowSec - 3600,
+      to: nowSec,
+      eventIds: [comicEvent!.id],
+      style: 'custom',
+      customStyle: '简洁线条',
+    });
+    const storyboardCall = harness.calls.find(
+      (call) =>
+        call.url.endsWith('/chat/completions') &&
+        JSON.stringify(call.body.messages).includes('设计一页横版多格漫画的分镜'),
+    );
+    expect(storyboardCall?.body.temperature).toBe(0.9);
+    const imageCall = harness.calls.find((call) => call.url.endsWith('/images/generations'));
+    expect(imageCall?.body.size).toBe('1536x1024');
+  });
+
+  it('maxQuotesPerBatch 为 0 时手动重整保留区间内已有经典发言', async () => {
+    const nowSec = Math.floor(nowMs / 1000);
+    const harness = makeHarness({
+      messages: [msg(GROUP_A, 1, 'u_alice', '这句必须进典藏', nowSec - 120)],
+    });
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
+      harness.calls.push({ url, body });
+      const userJson = JSON.parse(
+        String((body.messages as Array<{ content: string }>)[1]?.content),
+      ) as { collectQuotes: boolean };
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  events: [
+                    {
+                      existingEventId: null,
+                      title: '典藏发言',
+                      progress: '小艾说了一句名言',
+                      conclusion: '',
+                      messageCodes: ['m1'],
+                      participantCodes: ['u1'],
+                    },
+                  ],
+                  quotes: userJson.collectQuotes
+                    ? [
+                        {
+                          content: '这句必须进典藏',
+                          reason: '够经典',
+                          messageCode: 'm1',
+                        },
+                      ]
+                    : [],
+                }),
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    }) as typeof fetch;
+    try {
+      const service = makeService(harness);
+      await configureModels(service);
+      await service.setGroupSettings(GROUP_A, {
+        enabled: true,
+        autoAnalyze: false,
+        collectQuotes: true,
+      });
+      await service.reanalyze(GROUP_A, { from: nowSec - 600, to: nowSec });
+      expect(service.getGroupState(GROUP_A).quotes).toHaveLength(1);
+
+      await service.setConfig({ maxQuotesPerBatch: 0 });
+      await service.reanalyze(GROUP_A, { from: nowSec - 600, to: nowSec });
+      expect(service.getGroupState(GROUP_A).quotes).toHaveLength(1);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  it('回退绘图提示词随画幅变化、retryComic 沿用原尺寸，且事件上限受分镜格数约束', async () => {
+    const nowSec = Math.floor(nowMs / 1000);
+    const harness = makeHarness({
+      messages: [
+        msg(GROUP_A, 1, 'u_alice', '事件一', nowSec - 300),
+        msg(GROUP_A, 2, 'u_bob', '事件二', nowSec - 120),
+      ],
+    });
+    const origFetch = globalThis.fetch;
+    let imageAttempts = 0;
+    globalThis.fetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
+      harness.calls.push({ url, body });
+      if (url.endsWith('/images/generations')) {
+        imageAttempts += 1;
+        if (imageAttempts === 1) {
+          return new Response(JSON.stringify({ error: { message: 'boom' } }), { status: 500 });
+        }
+        return new Response(JSON.stringify({ data: [{ b64_json: PNG_BASE64 }] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      const sys = String((body.messages as Array<{ content: string }>)[0]?.content);
+      if (sys.includes('characters、panels、scene')) {
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    characters: [{ code: 'A', description: 'short hair' }],
+                    panels: [
+                      {
+                        eventCode: 'E1',
+                        characters: ['A'],
+                        scene: 'room',
+                        action: 'wave',
+                        expression: 'smile',
+                        caption: '开场',
+                        dialogue: '来啦',
+                      },
+                    ],
+                    scene: '',
+                  }),
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  events: [
+                    {
+                      existingEventId: null,
+                      title: '事件一',
+                      progress: '小艾发言',
+                      conclusion: '',
+                      messageCodes: ['m1'],
+                      participantCodes: ['u1'],
+                    },
+                    {
+                      existingEventId: null,
+                      title: '事件二',
+                      progress: '阿博发言',
+                      conclusion: '',
+                      messageCodes: ['m2'],
+                      participantCodes: ['u2'],
+                    },
+                  ],
+                  quotes: [],
+                }),
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    }) as typeof fetch;
+    try {
+      const service = makeService(harness);
+      await configureModels(service);
+      await service.setConfig({
+        comicImageSize: '1024x1024',
+        maxComicEvents: 6,
+        maxComicPanels: 1,
+      });
+      await service.reanalyze(GROUP_A, { from: nowSec - 600, to: nowSec });
+      const events = service.getGroupState(GROUP_A).events;
+      expect(events.length).toBeGreaterThanOrEqual(2);
+      await expect(
+        service.generateComic(GROUP_A, {
+          from: nowSec - 600,
+          to: nowSec,
+          eventIds: events.slice(0, 2).map((e) => e.id),
+        }),
+      ).rejects.toThrow('一次最多生成 1 个事件的漫画');
+
+      await expect(
+        service.generateComic(GROUP_A, {
+          from: nowSec - 600,
+          to: nowSec,
+          eventIds: [events[0]!.id],
+        }),
+      ).rejects.toThrow('生成漫画失败');
+      const failedComic = service.getGroupState(GROUP_A).comics[0]!;
+      expect(failedComic.imageSize).toBe('1024x1024');
+      expect(failedComic.drawingPrompt).toContain('square comic page');
+
+      await service.setConfig({ comicImageSize: '1536x1024' });
+      const retried = await service.retryComic(GROUP_A, failedComic.id);
+      expect(retried.status).toBe('ready');
+      const imageCalls = harness.calls.filter((call) => call.url.endsWith('/images/generations'));
+      expect(imageCalls.map((call) => call.body.size)).toEqual(['1024x1024', '1024x1024']);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+});

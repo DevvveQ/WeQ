@@ -1,16 +1,177 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { z } from 'zod/v3';
 import { isDefaultModelSelection } from '@weq/agentlab/model-selection';
-import { BookImage, Image as ImageIcon, Palette, Settings2 } from 'lucide-react';
+import {
+  Activity,
+  BookImage,
+  CalendarRange,
+  Image as ImageIcon,
+  ListFilter,
+  Palette,
+  Settings2,
+  SlidersHorizontal,
+} from 'lucide-react';
+import type { GroupEventsStatus } from '@weq/service';
 import { COMIC_STYLES, COMIC_STYLE_IDS, type ComicStyleId } from '@weq/service/group-event-styles';
+import {
+  COMIC_IMAGE_SIZES,
+  COMIC_IMAGE_SIZE_LABELS,
+  GROUP_EVENTS_TUNING,
+  GROUP_EVENTS_TUNING_HELP,
+  GROUP_EVENTS_TUNING_KEYS,
+  isGroupEventsTuningValue,
+  type ComicImageSize,
+  type GroupEventsTuningGroup,
+  type GroupEventsTuningKey,
+} from '@weq/service/group-events-tuning';
 import { trpc } from '../../trpc/client';
 import { useDialog } from '../Dialog.shared';
+import { usePageDraftConfirmation, usePageState } from '../PageSnapshots.shared';
 import { useTabActive } from '../RetainedTabs.shared';
 import { FormSelect } from '../FormSelect';
-import { ApiModelSelect } from './ApiModelSelect';
-import { Card, QueryError, Row, SectionHeader } from './controls';
+import { SegmentedControl } from '../SegmentedControl';
+import { ApiModelSelect, ApiReasoningEffortRow } from './ApiModelSelect';
+import { AutoSave } from './AutoSave';
+import { Card, QueryError, Row, SectionHeader, Toggle } from './controls';
 import { AiPrivacySettingsLink } from './AiPrivacySettingsLink';
+import { groupEventsTuningSettingId } from './aiSettingsCatalog';
 
-/** 设置 → AI 功能 → 群聊事件：默认文本模型、生图模型与默认漫画风格。 */
+type GroupEventsPatch = Parameters<
+  ReturnType<typeof trpc.settings.groupEvents.setConfig.useMutation>['mutateAsync']
+>[0];
+
+const TUNING_CARDS: ReadonlyArray<{
+  group: Exclude<GroupEventsTuningGroup, 'comic'>;
+  title: string;
+  resetId:
+    | 'group-events-range'
+    | 'group-events-content'
+    | 'group-events-params'
+    | 'group-events-request';
+  icon: typeof Settings2;
+}> = [
+  { group: 'range', title: '分析范围', resetId: 'group-events-range', icon: CalendarRange },
+  { group: 'content', title: '整理内容', resetId: 'group-events-content', icon: ListFilter },
+  { group: 'model', title: '模型参数', resetId: 'group-events-params', icon: SlidersHorizontal },
+  { group: 'request', title: '请求与并发', resetId: 'group-events-request', icon: Activity },
+];
+
+const TUNING_KEYS_BY_GROUP: Record<GroupEventsTuningGroup, readonly GroupEventsTuningKey[]> = {
+  range: GROUP_EVENTS_TUNING_KEYS.filter((key) => GROUP_EVENTS_TUNING[key].group === 'range'),
+  content: GROUP_EVENTS_TUNING_KEYS.filter((key) => GROUP_EVENTS_TUNING[key].group === 'content'),
+  model: GROUP_EVENTS_TUNING_KEYS.filter((key) => GROUP_EVENTS_TUNING[key].group === 'model'),
+  comic: GROUP_EVENTS_TUNING_KEYS.filter((key) => GROUP_EVENTS_TUNING[key].group === 'comic'),
+  request: GROUP_EVENTS_TUNING_KEYS.filter((key) => GROUP_EVENTS_TUNING[key].group === 'request'),
+};
+
+function GroupEventsTuningRows({
+  scope,
+  keys,
+  data,
+  disabled,
+  loading,
+  patch,
+}: {
+  scope: string;
+  keys: readonly GroupEventsTuningKey[];
+  data: GroupEventsStatus | undefined;
+  disabled: boolean;
+  loading: boolean;
+  patch: (input: GroupEventsPatch, quiet?: boolean) => Promise<void>;
+}) {
+  const baseline = useRef<Record<string, string>>({});
+  const [draft, setDraft] = usePageState<Record<string, string>>(
+    `group-events-tuning:${scope}`,
+    {},
+    z.record(z.string()),
+    true,
+  );
+  useEffect(() => {
+    if (!data) return;
+    const before = baseline.current;
+    const next = Object.fromEntries(keys.map((key) => [key, String(data[key])]));
+    setDraft((current) => {
+      const updated = Object.fromEntries(
+        keys.map((key) => [
+          key,
+          current[key] === undefined || current[key] === before[key] ? next[key]! : current[key]!,
+        ]),
+      );
+      return keys.every((key) => current[key] === updated[key]) ? current : updated;
+    });
+    baseline.current = next;
+  }, [keys, data, setDraft]);
+  usePageDraftConfirmation(
+    `group-events-tuning:${scope}`,
+    data
+      ? Object.fromEntries(
+          keys.map((key) => [
+            key,
+            draft[key]?.trim() && Number(draft[key]) === data[key] ? draft[key] : String(data[key]),
+          ]),
+        )
+      : undefined,
+  );
+  const ready = Boolean(data) && keys.every((key) => isGroupEventsTuningValue(key, data?.[key]));
+  const comicEventsCapped = Boolean(data && data.maxComicPanels < data.maxComicEvents);
+
+  return (
+    <div className="weq-intent-tuning-form">
+      {keys.map((key) => {
+        const rule = GROUP_EVENTS_TUNING[key];
+        const valid =
+          Boolean(draft[key]?.trim()) && isGroupEventsTuningValue(key, Number(draft[key]));
+        const extraHint =
+          key === 'maxComicEvents' && comicEventsCapped && data
+            ? ` 当前分镜最大格数较小，实际一次最多可选 ${data.maxComicPanels} 个事件。`
+            : '';
+        return (
+          <AutoSave
+            resetKeys={[key]}
+            key={key}
+            value={draft[key]?.trim() ? Number(draft[key]) : ''}
+            saved={data?.[key] ?? ''}
+            ready={ready && !disabled}
+            valid={valid}
+            reset={() =>
+              setDraft((current) => ({
+                ...current,
+                [key]: String(data?.[key] ?? ''),
+              }))
+            }
+            save={(value) => patch({ [key]: Number(value) }, true)}
+          >
+            <Row
+              settingId={groupEventsTuningSettingId(key)}
+              label={rule.label}
+              desc={`${GROUP_EVENTS_TUNING_HELP[key]} 默认 ${rule.default}；范围 ${rule.min}–${rule.max}。${extraHint}`}
+              control={
+                <input
+                  className="weq-set-input"
+                  type="number"
+                  aria-label={rule.label}
+                  min={rule.min}
+                  max={rule.max}
+                  step={'step' in rule ? rule.step : 1}
+                  required
+                  value={draft[key] ?? ''}
+                  disabled={disabled || !ready}
+                  onChange={(event) =>
+                    setDraft((current) => ({ ...current, [key]: event.target.value }))
+                  }
+                  style={{ width: 110 }}
+                />
+              }
+            />
+          </AutoSave>
+        );
+      })}
+      {!ready ? <p>{loading ? '读取中…' : '当前主进程尚未提供参数'}</p> : null}
+    </div>
+  );
+}
+
+/** 设置 → AI 功能 → 群聊事件：按其他 AI 功能统一尺度提供模型、模式、范围、参数与漫画设置。 */
 export function GroupEventsSection() {
   const active = useTabActive();
   const status = trpc.settings.groupEvents.getStatus.useQuery(undefined, {
@@ -23,25 +184,68 @@ export function GroupEventsSection() {
   const utils = trpc.useUtils();
   const showError = useDialog((s) => s.showError);
   const [saving, setSaving] = useState(false);
+  const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const readyRef = useRef(false);
+  const customStyleBaseline = useRef<string | undefined>(undefined);
+  const [customStyleDraft, setCustomStyleDraft] = usePageState(
+    'group-events-custom-style',
+    '',
+    z.string(),
+    true,
+  );
   const s = status.data;
-  const disabled = !active || !s || Boolean(status.error) || status.isLoading || saving;
+  const ready = Boolean(active && s && !status.error && !status.isLoading);
+  readyRef.current = ready;
+  const disabled = !ready || saving;
+  const tuningDisabled = !ready;
 
-  async function patch(input: Parameters<typeof save.mutateAsync>[0]): Promise<void> {
-    if (disabled) return;
-    setSaving(true);
-    try {
-      const next = await save.mutateAsync(input);
-      utils.settings.groupEvents.getStatus.setData(undefined, next);
-      void utils.account.groupEvents.getStatus.invalidate();
-      void utils.account.groupEvents.getGroupState.invalidate();
-      void utils.account.groupEvents.getGroupSettings.invalidate();
-    } catch (error) {
-      showError('群聊事件设置失败', error instanceof Error ? error.message : String(error));
-      void status.refetch();
-    } finally {
-      setSaving(false);
-    }
-  }
+  const savedCustomStyle = s?.customStylePrompt;
+  useEffect(() => {
+    if (savedCustomStyle === undefined) return;
+    const before = customStyleBaseline.current;
+    setCustomStyleDraft((current) =>
+      before === undefined || current === before ? savedCustomStyle : current,
+    );
+    customStyleBaseline.current = savedCustomStyle;
+  }, [savedCustomStyle, setCustomStyleDraft]);
+  usePageDraftConfirmation(
+    'group-events-custom-style',
+    savedCustomStyle === undefined
+      ? undefined
+      : customStyleDraft.trim() === savedCustomStyle
+        ? customStyleDraft
+        : savedCustomStyle,
+  );
+
+  const mutateAsync = save.mutateAsync;
+  const refetchStatus = status.refetch;
+  const patch = useCallback(
+    async (input: GroupEventsPatch, quiet = false): Promise<void> => {
+      if (!readyRef.current) {
+        if (quiet) throw new Error('设置尚未就绪，暂不能保存');
+        return;
+      }
+      const run = saveQueueRef.current.then(async () => {
+        if (!quiet) setSaving(true);
+        try {
+          const next = await mutateAsync(input);
+          utils.settings.groupEvents.getStatus.setData(undefined, next);
+          void utils.account.groupEvents.getStatus.invalidate();
+          void utils.account.groupEvents.getGroupState.invalidate();
+          void utils.account.groupEvents.getGroupSettings.invalidate();
+        } catch (error) {
+          if (quiet) throw error;
+          showError('群聊事件设置失败', error instanceof Error ? error.message : String(error));
+          void refetchStatus();
+        } finally {
+          if (!quiet) setSaving(false);
+        }
+      });
+      saveQueueRef.current = run.catch(() => undefined);
+      return run;
+    },
+    [mutateAsync, refetchStatus, utils, showError],
+  );
 
   return (
     <div className="weq-set">
@@ -55,10 +259,27 @@ export function GroupEventsSection() {
         />
       ) : null}
       <Card
-        title="模型与风格"
+        title="功能与模型"
         resetId="group-events-model"
         icon={<Settings2 size={15} strokeWidth={1.8} />}
       >
+        <Row
+          settingId="group-events-mode"
+          label="模式"
+          desc="设为「手动」时暂停全部群的自动整理，仍可在群聊事件窗口手动整理。"
+          control={
+            <SegmentedControl
+              label="群聊事件模式"
+              value={s ? s.analysisMode : null}
+              disabled={disabled}
+              onChange={(analysisMode) => void patch({ analysisMode })}
+              options={[
+                { value: 'auto', label: '自动' },
+                { value: 'manual', label: '手动' },
+              ]}
+            />
+          }
+        />
         <Row
           settingId="group-events-text-model"
           label="文本模型"
@@ -77,6 +298,15 @@ export function GroupEventsSection() {
               onChange={(textProviderRef) => void patch({ textProviderRef })}
             />
           }
+        />
+        <ApiReasoningEffortRow
+          settingId="group-events-text-effort"
+          indent
+          ariaLabel="群聊事件思考强度"
+          model={s?.textProviderRef ?? null}
+          effort={s?.textReasoningEffort ?? ''}
+          disabled={disabled}
+          onChange={(textReasoningEffort) => void patch({ textReasoningEffort })}
         />
         <Row
           settingId="group-events-image-model"
@@ -99,6 +329,71 @@ export function GroupEventsSection() {
             />
           }
         />
+        <Row
+          settingId="group-events-default-auto-analyze"
+          label="新群默认自动整理"
+          desc="未单独配置的群开启功能后默认启用自动整理；不会自动开启新群。"
+          control={
+            <Toggle
+              label="新群默认自动整理"
+              checked={s?.defaultAutoAnalyze ?? true}
+              indeterminate={!s}
+              disabled={disabled}
+              onChange={(defaultAutoAnalyze) => void patch({ defaultAutoAnalyze })}
+            />
+          }
+        />
+        <Row
+          settingId="group-events-default-collect-quotes"
+          label="新群默认提炼经典发言"
+          desc="未单独配置的群默认在整理事件时顺带提炼经典、逆天原话。"
+          control={
+            <Toggle
+              label="新群默认提炼经典发言"
+              checked={s?.defaultCollectQuotes ?? true}
+              indeterminate={!s}
+              disabled={disabled}
+              onChange={(defaultCollectQuotes) => void patch({ defaultCollectQuotes })}
+            />
+          }
+        />
+        <Row
+          settingId="group-events-default-auto-comic"
+          label="新群默认自动生成漫画"
+          desc="未单独配置的群默认在自动整理出现新事件后生成一张本地漫画。"
+          control={
+            <Toggle
+              label="新群默认自动生成漫画"
+              checked={s?.defaultAutoComic ?? false}
+              indeterminate={!s}
+              disabled={disabled}
+              onChange={(defaultAutoComic) => void patch({ defaultAutoComic })}
+            />
+          }
+        />
+      </Card>
+      {TUNING_CARDS.slice(0, 3).map(({ group, title, resetId, icon: Icon }) => (
+        <Card
+          key={group}
+          title={title}
+          resetId={resetId}
+          icon={<Icon size={15} strokeWidth={1.8} />}
+        >
+          <GroupEventsTuningRows
+            scope={group}
+            keys={TUNING_KEYS_BY_GROUP[group]}
+            data={s}
+            disabled={tuningDisabled}
+            loading={status.isLoading}
+            patch={patch}
+          />
+        </Card>
+      ))}
+      <Card
+        title="漫画生成"
+        resetId="group-events-comic"
+        icon={<Palette size={15} strokeWidth={1.8} />}
+      >
         <Row
           settingId="group-events-style"
           label="默认漫画风格"
@@ -124,27 +419,81 @@ export function GroupEventsSection() {
           }
         />
         {s?.comicStyle === 'custom' ? (
-          <Row
-            settingId="group-events-custom-style"
-            label="自定义风格描述"
-            desc="描述画风、线条与配色，最多 300 字。"
-            control={
-              <textarea
-                className="weq-set-input"
-                aria-label="自定义漫画风格描述"
-                rows={2}
-                maxLength={300}
-                defaultValue={s.customStylePrompt}
-                disabled={disabled}
-                onBlur={(event) => {
-                  const value = event.target.value.trim();
-                  if (value !== s.customStylePrompt) void patch({ customStylePrompt: value });
-                }}
-              />
-            }
-          />
+          <AutoSave
+            resetKeys={['customStylePrompt']}
+            value={customStyleDraft.trim()}
+            saved={s.customStylePrompt}
+            ready={ready}
+            valid={customStyleDraft.trim().length <= 300}
+            reset={() => setCustomStyleDraft(s.customStylePrompt)}
+            save={(value) => patch({ customStylePrompt: value }, true)}
+          >
+            <Row
+              settingId="group-events-custom-style"
+              label="自定义风格描述"
+              desc="描述画风、线条与配色，最多 300 字。"
+              control={
+                <textarea
+                  className="weq-set-input"
+                  aria-label="自定义漫画风格描述"
+                  rows={2}
+                  maxLength={300}
+                  value={customStyleDraft}
+                  disabled={tuningDisabled}
+                  onChange={(event) => setCustomStyleDraft(event.target.value)}
+                />
+              }
+            />
+          </AutoSave>
         ) : null}
+        <Row
+          settingId="group-events-comic-size"
+          label="默认漫画尺寸"
+          desc="传给生图模型的画幅尺寸；不同服务商支持的尺寸可能存在差异。"
+          control={
+            <FormSelect
+              className="weq-set-input"
+              aria-label="默认漫画尺寸"
+              value={s?.comicImageSize ?? '1024x1536'}
+              disabled={disabled}
+              onChange={(event) =>
+                void patch({ comicImageSize: event.target.value as ComicImageSize })
+              }
+            >
+              {COMIC_IMAGE_SIZES.map((size) => (
+                <option key={size} value={size}>
+                  {COMIC_IMAGE_SIZE_LABELS[size].label}
+                </option>
+              ))}
+            </FormSelect>
+          }
+        />
+        <GroupEventsTuningRows
+          scope="comic"
+          keys={TUNING_KEYS_BY_GROUP.comic}
+          data={s}
+          disabled={tuningDisabled}
+          loading={status.isLoading}
+          patch={patch}
+        />
       </Card>
+      {TUNING_CARDS.slice(3).map(({ group, title, resetId, icon: Icon }) => (
+        <Card
+          key={group}
+          title={title}
+          resetId={resetId}
+          icon={<Icon size={15} strokeWidth={1.8} />}
+        >
+          <GroupEventsTuningRows
+            scope={group}
+            keys={TUNING_KEYS_BY_GROUP[group]}
+            data={s}
+            disabled={tuningDisabled}
+            loading={status.isLoading}
+            patch={patch}
+          />
+        </Card>
+      ))}
       <Card title="使用说明" icon={<BookImage size={15} strokeWidth={1.8} />}>
         <p className="weq-set-note">
           群聊事件按群在「会话设置 → 群聊事件」中单独开启，默认关闭。自动整理与自动生成漫画可能产生

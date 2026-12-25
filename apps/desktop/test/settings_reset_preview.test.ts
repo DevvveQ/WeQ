@@ -54,6 +54,15 @@ describe('恢复默认设置的可读预览', () => {
     expect(formatResetValue({ useDefault: true }, 'group-events-model:textProviderRef')).toBe(
       '使用默认聊天模型',
     );
+    expect(formatResetValue('', 'group-events-model:textReasoningEffort')).toBe('跟随模型');
+    expect(formatResetValue('classic', 'group-events-comic:comicStyle')).toBe('原版漫画');
+    expect(formatResetValue('scp_dossier', 'group-events-comic:comicStyle')).toBe(
+      'SCP 异常调查档案风',
+    );
+    expect(formatResetValue('1536x1024', 'group-events-comic:comicImageSize')).toBe(
+      '横版（1536×1024）',
+    );
+    expect(formatResetValue(24, 'group-events-range:autoCheckIntervalHours')).toBe('24 小时');
   });
   it('预览自动获取原图大小上限将 0 展示为不限大小', () => {
     expect(formatResetValue(0, 'chat-image-preview:autoDownloadPreviewOriginalMaxMiB')).toBe(

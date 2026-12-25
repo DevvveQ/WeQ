@@ -12,6 +12,7 @@ import {
   formatRelativeTime,
   parseDateTimeInput,
 } from '@weq/time';
+import { GROUP_EVENTS_MAX_COMIC_EVENTS } from '@weq/service/group-event-styles';
 import type {
   GroupEvent,
   GroupEventsJobSnapshot,
@@ -330,6 +331,7 @@ export function jobPhaseLabel(job: Pick<GroupEventsJobSnapshot, 'phase' | 'queue
 export function formatCompletedJobSummary(
   job: GroupEventsJobSnapshot,
   nowMs: number = Date.now(),
+  maxComicEvents: number = GROUP_EVENTS_MAX_COMIC_EVENTS,
 ): string {
   const range = job.to > job.from ? `（${formatSecRange(job.from, job.to, nowMs)}）` : '';
   let text = `整理完成${range}`;
@@ -347,7 +349,7 @@ export function formatCompletedJobSummary(
   if (job.comicId) return `${text}，已自动生成漫画`;
   const skipNotes: Record<NonNullable<GroupEventsJobSnapshot['comicSkippedReason']>, string> = {
     unconfigured: '（未配置生图模型，已跳过自动生图）',
-    'too-many-events': '（新事件超过 8 个，已跳过自动生图，可到漫画页分批选择）',
+    'too-many-events': `（新事件超过 ${maxComicEvents} 个，已跳过自动生图，可到漫画页分批选择）`,
     failed: '（自动生图失败，可到漫画页重试）',
   };
   return job.comicSkippedReason ? `${text}${skipNotes[job.comicSkippedReason]}` : text;
@@ -383,6 +385,7 @@ export function formatAutoStatusLine(
     enabled: boolean;
     autoAnalyze: boolean;
     textConfigured: boolean;
+    analysisMode?: 'auto' | 'manual';
     nextAutoCheckAt: number | null;
     lastSuccessfulCheckAt: number | null;
   },
@@ -394,6 +397,7 @@ export function formatAutoStatusLine(
       : undefined;
   if (!input.enabled) return { text: '未开启自动整理', title: lastTitle };
   if (!input.textConfigured) return { text: '自动整理已暂停', title: lastTitle };
+  if (input.analysisMode === 'manual') return { text: '全局设为手动整理', title: lastTitle };
   if (!input.autoAnalyze) return { text: '仅手动整理', title: lastTitle };
   if (input.nextAutoCheckAt == null) return { text: '自动整理已开启', title: lastTitle };
   if (input.nextAutoCheckAt <= nowMs) {
@@ -431,6 +435,7 @@ export function resolveSidebarGroupEventsDisplay(input: {
   queryError: boolean;
   textConfigured: boolean;
   imageConfigured: boolean;
+  analysisMode?: 'auto' | 'manual';
   enabled: boolean;
   autoAnalyze: boolean;
   autoComic: boolean;
@@ -510,7 +515,14 @@ export function resolveSidebarGroupEventsDisplay(input: {
     return { text, tone: failed ? 'warn' : 'default', title: title.join(' · ') };
   }
 
-  title.push(input.autoAnalyze ? '自动整理已开启' : '已开启（手动整理）');
+  const manualGlobally = input.analysisMode === 'manual';
+  title.push(
+    manualGlobally
+      ? '全局设为手动整理'
+      : input.autoAnalyze
+        ? '自动整理已开启'
+        : '已开启（手动整理）',
+  );
   if (input.autoComic && !input.imageConfigured) title.push('未配置生图模型，暂不能自动生图');
   if (!s) return { text: '已开启', tone: 'default', title: title.join(' · ') };
 
@@ -542,7 +554,7 @@ export function resolveSidebarGroupEventsDisplay(input: {
   if (s.lastSuccessfulCheckAt != null)
     return { text: '暂无事件', tone: 'default', title: title.join(' · ') };
   return {
-    text: input.autoAnalyze ? '待整理' : '手动整理',
+    text: manualGlobally || !input.autoAnalyze ? '手动整理' : '待整理',
     tone: 'default',
     title: title.join(' · '),
   };
