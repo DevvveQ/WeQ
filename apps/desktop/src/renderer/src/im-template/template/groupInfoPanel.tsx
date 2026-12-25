@@ -431,7 +431,7 @@ export function GroupInfoPanel({
     },
   );
   const groupEventsQueryData = groupEventsSettingsQuery?.data;
-  const groupEventsEnabled = groupEventsQueryData?.settings.enabled === true;
+  const groupEventsEnabled = groupEventsQueryData?.settings?.enabled === true;
   useEffect(() => {
     if (!groupEventsEnabled) {
       setLiveGroupEventJob((prev) => (prev?.groupId === conversation.id ? null : prev));
