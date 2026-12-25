@@ -342,7 +342,7 @@
 }
 .weq-overview-calendar-time {
   font-size: 11px;
-  color: var(--weq-fg-muted);
+  color: var(--weq-fg-time);
   white-space: nowrap;
   cursor: inherit;
 }

@@ -152,10 +152,13 @@
 }
 
 .weq-announcements-list button > svg,
-.weq-announcement-meta,
-.weq-announcement-status,
-.weq-announcement-empty {
+.weq-announcement-status {
   color: var(--weq-fg-secondary);
+}
+
+.weq-announcement-meta,
+.weq-announcement-empty {
+  color: var(--weq-fg-time);
 }
 
 .weq-announcement-meta {
@@ -249,7 +252,7 @@
   justify-content: center;
   gap: 4px;
   padding: 24px 16px;
-  color: var(--weq-fg-secondary);
+  color: var(--weq-fg-time);
   font-size: 13px;
 }
 

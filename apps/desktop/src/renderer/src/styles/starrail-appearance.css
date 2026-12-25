@@ -413,8 +413,16 @@ html[data-component-style='starrail'][data-theme]
   body
   .app-shell
   :is(.conversation-row, .contact-row)
-  :is(.row-preview-line, .row-meta, .contact-card-signature) {
+  :is(.row-preview-line, .contact-card-signature) {
   color: var(--weq-fg-secondary);
+}
+
+html[data-component-style='starrail'][data-theme]
+  body
+  .app-shell
+  :is(.conversation-row, .contact-row)
+  .row-meta {
+  color: var(--weq-fg-time);
 }
 
 html[data-component-style='starrail'][data-theme]
@@ -565,8 +573,8 @@ html[data-component-style='starrail'][data-theme] body .message-line .message-na
 
 html[data-component-style='starrail'][data-theme] body .message-line .message-time-divider {
   background: transparent;
-  color: var(--weq-fg-secondary);
-  font-weight: 600;
+  color: var(--weq-fg-time);
+  font-weight: 400;
   letter-spacing: 0.03em;
 }
 

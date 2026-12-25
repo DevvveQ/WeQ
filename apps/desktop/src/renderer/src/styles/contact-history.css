@@ -118,9 +118,13 @@
   font-size: 13px;
   overflow-wrap: anywhere;
 }
-.contact-history-entry span,
-.contact-history-entry time {
+.contact-history-entry span {
   color: var(--weq-fg-secondary);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.contact-history-entry time {
+  color: var(--weq-fg-time);
   font-size: 12px;
   overflow-wrap: anywhere;
 }

@@ -1,5 +1,5 @@
 .weq-qzn-time {
-  color: var(--muted-foreground);
+  color: var(--weq-fg-time);
   font-size: 11px;
   line-height: 1.5;
 }

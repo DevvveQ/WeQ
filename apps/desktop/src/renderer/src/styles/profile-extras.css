@@ -129,10 +129,13 @@
 .weq-extras-list h3 {
   font-weight: 600;
 }
-.weq-extras-list time,
 .weq-extras-list small,
 .weq-extras-counts {
   color: var(--weq-fg-secondary);
+  font-size: 12px;
+}
+.weq-extras-list time {
+  color: var(--weq-fg-time);
   font-size: 12px;
 }
 .weq-extras-counts {

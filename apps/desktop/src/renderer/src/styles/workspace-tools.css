@@ -617,7 +617,7 @@ html[data-theme='dark'] .weq-tools-modal {
   font-weight: 550;
 }
 .weq-export-tool .weq-exp-row-meta small {
-  color: var(--weq-fg-muted);
+  color: var(--weq-fg-time);
 }
 .weq-export-tool .weq-exp-row-check {
   border-color: var(--weq-border-strong);

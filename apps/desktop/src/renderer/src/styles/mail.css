@@ -331,7 +331,7 @@ html[data-theme='dark'] .weq-mail-workspace {
   white-space: nowrap;
 }
 .weq-mail-row-main time {
-  color: var(--weq-fg-muted);
+  color: var(--weq-fg-time);
   font-size: 10px;
   white-space: nowrap;
   flex: none;
@@ -420,7 +420,7 @@ html[data-theme='dark'] .weq-mail-workspace {
   text-align: center;
   font-variant-numeric: tabular-nums;
   font-size: 12px;
-  color: var(--weq-fg-secondary);
+  color: var(--weq-fg-time);
 }
 .weq-mail-reader-shell {
   min-height: 0;
@@ -495,7 +495,7 @@ html[data-theme='dark'] .weq-mail-workspace {
 }
 .weq-mail-message-heading > time {
   display: block;
-  color: var(--weq-fg-muted);
+  color: var(--weq-fg-time);
   font-size: 11px;
   margin-top: 6px;
 }
@@ -532,7 +532,7 @@ html[data-theme='dark'] .weq-mail-workspace {
 }
 .weq-mail-thread time {
   font-size: 11px;
-  color: var(--weq-fg-muted);
+  color: var(--weq-fg-time);
 }
 .weq-mail-body {
   display: flex;

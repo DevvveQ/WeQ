@@ -444,7 +444,7 @@
   justify-content: center;
   gap: 8px;
   margin-block: 14px 6px;
-  color: var(--weq-fg-secondary);
+  color: var(--weq-fg-time);
   overflow-anchor: none;
 }
 
@@ -556,7 +556,7 @@
 .weq-channel-post time {
   margin-left: auto;
   font-size: 11px;
-  color: var(--weq-fg-muted);
+  color: var(--weq-fg-time);
   white-space: nowrap;
 }
 

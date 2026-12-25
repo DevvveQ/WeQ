@@ -430,7 +430,7 @@
 
 .row-muted {
   flex: none;
-  color: var(--weq-fg-muted, #9a9a9a);
+  color: var(--weq-fg-time, #9a9a9a);
 }
 
 .conversation-row.active .row-muted {
@@ -543,7 +543,7 @@
   align-self: stretch;
   align-items: center;
   gap: 6px;
-  color: var(--weq-fg-secondary);
+  color: var(--weq-fg-time);
   font-size: 12px;
   font-weight: 400;
 }
@@ -561,7 +561,7 @@
 
 .row-hidden {
   flex: 0 0 auto;
-  color: var(--weq-fg-secondary);
+  color: var(--weq-fg-time);
 }
 
 .conversation-row.active .row-hidden {

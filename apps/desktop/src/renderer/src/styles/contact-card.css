@@ -575,7 +575,7 @@ html[data-theme='dark'] .weq-contact-card {
 }
 
 .weq-contact-signature-value.is-empty {
-  color: var(--weq-fg-secondary);
+  color: var(--weq-fg-time);
 }
 
 .weq-contact-signature > .weq-contact-signature-text:hover .weq-contact-signature-value.is-empty,
@@ -594,7 +594,7 @@ html[data-theme='dark'] .weq-contact-card {
 }
 
 .weq-contact-signature-time {
-  color: var(--weq-fg-secondary);
+  color: var(--weq-fg-time);
   font-size: 12px;
 }
 
@@ -994,7 +994,7 @@ html[data-theme='dark'] .weq-profile-dialog.weq-contact-profile-v2 {
 }
 
 .weq-contact-speech time {
-  color: var(--weq-fg-muted);
+  color: var(--weq-fg-time);
   font-size: 12px;
 }
 

@@ -13,7 +13,7 @@
   --weq-msg-meta-side-gap: 8px;
   --weq-msg-meta-max-width: min(168px, max(64px, 18vw));
   --weq-msg-meta-font-size: 11px;
-  --weq-msg-meta-color: var(--weq-fg-secondary);
+  --weq-msg-meta-color: var(--weq-fg-time);
   --weq-msg-device-icon-size: 16px;
   --weq-msg-chip-bg: color-mix(in srgb, var(--weq-fg-muted) 9%, transparent);
   --weq-msg-chip-border: color-mix(in srgb, var(--weq-fg-muted) 18%, transparent);

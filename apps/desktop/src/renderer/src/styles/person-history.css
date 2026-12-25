@@ -653,7 +653,7 @@ html[data-theme='dark'] .weq-person-history-toolbar > .weq-segmented > button[ar
   padding: 1px 5px;
   border: 0;
   background: transparent;
-  color: var(--weq-fg-muted);
+  color: var(--weq-fg-time);
   cursor: pointer;
   font: inherit;
   font-size: 11px;
@@ -873,7 +873,7 @@ html[data-theme='dark'] .weq-person-history-toolbar > .weq-segmented > button[ar
   border: 0;
   border-radius: 3px;
   background: transparent;
-  color: var(--weq-fg-secondary);
+  color: var(--weq-fg-time);
   font: inherit;
   font-size: 12px;
   font-variant-numeric: tabular-nums;

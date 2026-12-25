@@ -334,7 +334,7 @@
 
 .weq-exp-row-meta small {
   font-size: 12px;
-  color: #97a2b0;
+  color: var(--weq-fg-time);
 }
 
 .weq-exp-row-check {
@@ -2232,7 +2232,6 @@ html[data-theme='dark'] .weq-exp-mode-text small,
 html[data-theme='dark'] .weq-exp-pane-title span,
 html[data-theme='dark'] .weq-exp-foot-label,
 html[data-theme='dark'] .weq-exp-foot-hint,
-html[data-theme='dark'] .weq-exp-row-meta small,
 html[data-theme='dark'] .weq-exp-list-state,
 html[data-theme='dark'] .weq-exp-empty-desc,
 html[data-theme='dark'] .weq-exp-detail-meta,

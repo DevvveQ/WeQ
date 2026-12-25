@@ -82,7 +82,7 @@
 
 .weq-message-detail-sender time {
   display: block;
-  color: var(--weq-fg-secondary);
+  color: var(--weq-fg-time);
   font-size: 12px;
   font-weight: 400;
 }
@@ -138,7 +138,7 @@
 
 .weq-message-detail-field-id {
   display: block;
-  color: var(--weq-fg-secondary);
+  color: var(--weq-fg-time);
 }
 
 .weq-message-detail-content
@@ -308,11 +308,14 @@
 }
 .weq-device-facts dt,
 .weq-device-context,
-.weq-device-facts small,
-.weq-device-inline,
-.weq-device-evidence summary {
+.weq-device-inline {
   font-size: 12px;
   color: var(--weq-fg-secondary);
+}
+.weq-device-facts small,
+.weq-device-evidence summary {
+  font-size: 12px;
+  color: var(--weq-fg-time);
 }
 .weq-device-inline {
   justify-content: space-between;

@@ -231,12 +231,16 @@
   flex-wrap: wrap;
   gap: 6px 16px;
 }
-.weq-remote-device-times,
 .weq-remote-activity,
 .weq-remote-device-details {
   font-size: 12px;
   line-height: 1.65;
   color: var(--weq-fg-secondary);
+}
+.weq-remote-device-times {
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--weq-fg-time);
 }
 .weq-remote-activity[data-active='true'] {
   color: var(--weq-accent-effective);

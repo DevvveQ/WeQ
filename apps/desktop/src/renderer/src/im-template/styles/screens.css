@@ -239,19 +239,15 @@ html[data-theme='dark'] .composer-editor {
 
 html[data-theme='dark'] .row-preview-line,
 html[data-theme='dark'] .contact-row .row-main span,
-html[data-theme='dark'] .row-meta,
-html[data-theme='dark'] .row-muted,
 html[data-theme='dark'] .search-box,
 html[data-theme='dark'] .contact-tab-switch button,
 html[data-theme='dark'] .contact-profile-head span,
 html[data-theme='dark'] .contact-profile-row strong,
 html[data-theme='dark'] .group-info-section p,
 html[data-theme='dark'] .group-info-member-row,
-html[data-theme='dark'] .notice-copy time,
 html[data-theme='dark'] .notice-copy strong,
 html[data-theme='dark'] .notice-action,
 html[data-theme='dark'] .message-name,
-html[data-theme='dark'] .message-time-divider,
 html[data-theme='dark'] .details-toggle-row,
 html[data-theme='dark'] .group-member-row span,
 html[data-theme='dark'] .modal-actions > span,
@@ -445,7 +441,7 @@ html[data-theme='dark']
 
 html[data-theme='dark'] .message-time-divider {
   background: rgba(0, 0, 0, 0.34);
-  color: #85878b;
+  color: var(--weq-fg-time);
 }
 
 html[data-theme='dark'] .message-markdown-code {

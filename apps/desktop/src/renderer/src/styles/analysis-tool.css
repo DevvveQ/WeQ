@@ -290,7 +290,7 @@
 }
 .weq-analysis-choice-time {
   flex: none;
-  color: var(--weq-fg-muted);
+  color: var(--weq-fg-time);
   font-size: 11.5px;
   font-variant-numeric: tabular-nums;
 }

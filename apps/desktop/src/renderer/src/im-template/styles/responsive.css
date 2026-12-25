@@ -646,7 +646,7 @@
 }
 
 :where(html[data-weq-layout='single']) .row-meta {
-  color: #c5c8cf;
+  color: var(--weq-fg-time);
   font-size: 13px;
 }
 
@@ -659,7 +659,7 @@
 }
 
 :where(html[data-weq-layout='single']) .row-muted {
-  color: #c6c9d0;
+  color: var(--weq-fg-time);
 }
 
 :where(html[data-weq-layout='single']) .contact-tools {
@@ -1817,8 +1817,6 @@ html:where([data-weq-layout='single'])[data-theme='dark'] .mobile-detail-switch-
 html:where([data-weq-layout='single'])[data-theme='dark'] .mobile-sidebar-title span,
 html:where([data-weq-layout='single'])[data-theme='dark'] .row-preview-line,
 html:where([data-weq-layout='single'])[data-theme='dark'] .contact-row .row-main span,
-html:where([data-weq-layout='single'])[data-theme='dark'] .row-meta,
-html:where([data-weq-layout='single'])[data-theme='dark'] .row-muted,
 html:where([data-weq-layout='single'])[data-theme='dark'] .mobile-group-copy span,
 html:where([data-weq-layout='single'])[data-theme='dark'] .mobile-member-name,
 html:where([data-weq-layout='single'])[data-theme='dark'] .mobile-detail-row-value {

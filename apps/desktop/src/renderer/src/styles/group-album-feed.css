@@ -110,7 +110,7 @@
 .group-feed-comment-meta time,
 .group-feed-comment small,
 .group-feed-muted {
-  color: var(--weq-fg-muted);
+  color: var(--weq-fg-time);
   font-size: 12px;
 }
 .group-feed-replies {

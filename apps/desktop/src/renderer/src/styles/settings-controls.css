@@ -383,7 +383,7 @@ html[data-theme] .weq-set-chk:disabled .weq-set-chk-box::after {
 .weq-set-unit {
   flex: none;
   font-size: 12px;
-  color: var(--weq-fg-secondary);
+  color: var(--weq-fg-time);
   white-space: nowrap;
 }
 

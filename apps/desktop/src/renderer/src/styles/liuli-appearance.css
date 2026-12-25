@@ -338,7 +338,7 @@ html[data-theme][data-component-style='liuli']
 }
 
 html[data-theme][data-component-style='liuli'] body :is(.conversation-row, .contact-row) .row-meta {
-  color: var(--weq-liuli-on-glass-3);
+  color: var(--weq-fg-time);
   font-variant-numeric: tabular-nums;
 }
 
@@ -530,7 +530,7 @@ html[data-theme][data-component-style='liuli'] body .message-time-divider {
   padding: 3px 10px;
   border: 1px solid var(--weq-liuli-hairline);
   background: color-mix(in srgb, var(--weq-liuli-surface-high) 82%, transparent);
-  color: var(--weq-liuli-on-glass-2);
+  color: var(--weq-fg-time);
   font-variant-numeric: tabular-nums;
 }
 

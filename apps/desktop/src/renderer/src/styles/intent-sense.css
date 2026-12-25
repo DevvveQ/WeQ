@@ -1123,7 +1123,7 @@ html[data-theme='dark'] .weq-affinity-pill.tier-unrated {
   padding: 0;
   border: 0;
   background: transparent;
-  color: var(--weq-fg-secondary);
+  color: var(--weq-fg-time);
   font-size: 10px;
   font-variant-numeric: tabular-nums;
   line-height: 1.2;

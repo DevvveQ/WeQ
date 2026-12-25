@@ -159,7 +159,7 @@
   flex-wrap: wrap;
   justify-content: center;
   gap: 4px 16px;
-  color: var(--weq-fg-secondary);
+  color: var(--weq-fg-time);
   font-size: 13px;
   text-align: center;
   overflow-wrap: anywhere;

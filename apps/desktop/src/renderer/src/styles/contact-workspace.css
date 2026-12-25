@@ -369,7 +369,7 @@
 }
 
 .weq-field-history-body time {
-  color: var(--weq-fg-muted);
+  color: var(--weq-fg-time);
   font-size: 12px;
 }
 
@@ -436,7 +436,7 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 2px 10px;
-  color: var(--weq-fg-secondary);
+  color: var(--weq-fg-time);
   font-size: 12px;
 }
 

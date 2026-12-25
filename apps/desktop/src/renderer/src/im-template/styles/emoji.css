@@ -977,7 +977,7 @@ html[data-theme='dark'] .msg-reaction.is-self .msg-reaction-count {
 }
 
 .reaction-likers-time {
-  color: var(--weq-fg-muted, #858585);
+  color: var(--weq-fg-time, #858585);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;

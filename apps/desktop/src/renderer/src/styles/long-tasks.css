@@ -422,9 +422,12 @@ html[data-theme='dark'] .weq-long-task-detail > .weq-exp-detail {
 
 .weq-task-progress-details > header > span,
 .weq-task-progress-metric > span,
-.weq-task-activity > header > span,
-.weq-task-progress-times {
+.weq-task-activity > header > span {
   color: var(--weq-fg-secondary);
+}
+
+.weq-task-progress-times {
+  color: var(--weq-fg-time);
 }
 
 .weq-task-progress-metric {

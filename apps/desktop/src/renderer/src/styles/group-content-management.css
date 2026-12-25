@@ -112,7 +112,7 @@
   min-width: 0;
   font-size: 11px;
   line-height: 1.5;
-  color: var(--muted-foreground);
+  color: var(--weq-fg-time);
   white-space: normal;
   overflow-wrap: anywhere;
 }
@@ -138,7 +138,7 @@
   gap: 4px 12px;
   white-space: normal;
   overflow-wrap: anywhere;
-  color: var(--weq-fg-muted);
+  color: var(--weq-fg-time);
 }
 .weq-notice-management .group-bulletin-publisher-name {
   overflow-wrap: anywhere;

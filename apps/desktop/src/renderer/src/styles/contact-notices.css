@@ -341,7 +341,7 @@ html[data-theme='dark'] .weq-notice-dialog .notice-fields {
 }
 
 .weq-notice-dialog .notice-meta time {
-  color: var(--weq-fg-muted);
+  color: var(--weq-fg-time);
 }
 
 .weq-notice-dialog .notice-meta {

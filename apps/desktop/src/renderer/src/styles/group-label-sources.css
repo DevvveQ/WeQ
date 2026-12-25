@@ -69,13 +69,13 @@
 }
 .weq-group-label-caption {
   flex: none;
-  color: var(--weq-fg-secondary);
+  color: var(--weq-fg-time);
 }
 .weq-group-label-setter-row .weq-group-label-setter {
   flex: 1;
 }
 .weq-group-label-time {
-  color: var(--weq-fg-secondary);
+  color: var(--weq-fg-time);
   font-size: 12px;
   overflow-wrap: anywhere;
 }

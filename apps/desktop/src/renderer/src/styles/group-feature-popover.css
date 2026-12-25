@@ -131,7 +131,7 @@
 }
 .weq-group-sign-records time {
   flex-shrink: 0;
-  color: var(--weq-fg-secondary);
+  color: var(--weq-fg-time);
   font-variant-numeric: tabular-nums;
 }
 .weq-group-feature-layer :is(button, input, .weq-select-trigger, textarea):focus-visible {

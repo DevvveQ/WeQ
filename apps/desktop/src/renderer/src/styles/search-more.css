@@ -56,7 +56,7 @@
 
 .weq-search-more-results .weq-search-more-total,
 .weq-search-more-results .weq-search-more-end {
-  color: var(--weq-fg-secondary);
+  color: var(--weq-fg-time);
 }
 
 .weq-search-detail-body {
@@ -114,7 +114,7 @@ html[data-theme='dark'] .weq-search-detail .weq-chatrecords {
 }
 
 .weq-search-detail .weq-chatrecords-msg-meta {
-  color: var(--weq-fg-secondary);
+  color: var(--weq-fg-time);
 }
 
 .weq-search-detail .weq-chatrecords-msg {
@@ -241,7 +241,7 @@ html[data-theme='dark'] .weq-search-detail .weq-chatrecords {
   flex: none;
   margin-left: auto;
   font-size: 11px;
-  color: var(--weq-fg-secondary);
+  color: var(--weq-fg-time);
 }
 
 .weq-regex-more {
