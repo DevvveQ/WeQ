@@ -98,6 +98,22 @@ export const ContactCardPanel = lazyPanel<
     />
   ),
 );
+export const TuwenArkPanel = lazyPanel<
+  ComponentProps<typeof import('./tuwenArkPanel').TuwenArkPanel>
+>(
+  () =>
+    import('./tuwenArkPanel').then((module) => ({
+      default: module.TuwenArkPanel,
+    })),
+  ({ panelRef, onClose }) => (
+    <ComposerPanelLoading
+      title="图文卡片"
+      className="ark-panel tuwen-ark-panel"
+      panelRef={panelRef}
+      onClose={onClose}
+    />
+  ),
+);
 export const ComposerElementPanel = lazyPanel<
   ComponentProps<typeof import('./composerElementPanel').ComposerElementPanel>
 >(

@@ -56,7 +56,7 @@ import {
   type NoticeOperationWire,
 } from '../../../shared/contact_notices';
 import { sameGroupTags } from '../../../shared/group_tags';
-import { qqActionUnavailable } from '../../../shared/qq_action_availability';
+import { qqActionUnavailableOn } from '../../../shared/qq_action_availability';
 import { albumMediaDeleteAllowed, qqResourceOwnedBy } from '@weq/service/qq-permissions';
 
 const binding = z.object({
@@ -1179,7 +1179,7 @@ export function createQQActionsRouter(
         }),
       )
       .mutation(({ input: i }) => {
-        const unavailable = qqActionUnavailable.setGroupAdminPermissions;
+        const unavailable = qqActionUnavailableOn('setGroupAdminPermissions', process.platform);
         if (unavailable) throw new OperationError(unavailable, 'expected');
         return write(i, async (s, current) => {
           const userId = await adminTarget(s, i.groupId, i.targetUid);

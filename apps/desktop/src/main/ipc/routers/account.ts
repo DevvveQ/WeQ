@@ -13,11 +13,16 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { databaseRequestSignal } from '@weq/db';
 import { serialize } from 'node:v8';
-import { CONVERSATION_RECORD_TYPES, MESSAGE_CATEGORIES, OperationError } from '@weq/service';
+import {
+  CONVERSATION_RECORD_TYPES,
+  MESSAGE_CATEGORIES,
+  OperationError,
+  fetchQqUrlInfo,
+} from '@weq/service';
 import { MESSAGE_REGEX_MAX_LENGTH } from '@weq/service/regex-search-pattern';
 import { chatFileThumbnailCacheKey } from '@weq/service/file-image';
 import { chatImageFileLocalPath } from '@weq/service/message-filter';
-import { qqActionUnavailable } from '../../../shared/qq_action_availability';
+import { qqActionUnavailableOn } from '../../../shared/qq_action_availability';
 import { MsgType } from '@weq/codec/proto/msg/40900';
 
 import { z } from 'zod/v3';
@@ -8792,6 +8797,14 @@ export const accountRouter = router({
     }),
 
   /**
+   * 图文卡片面板的网页预览：调 QQ 的 `get_urlinfoForQQV2` 取标题 / 简介 / 预览图。
+   * 由主进程代取（渲染层 CSP 是 `connect-src 'self'`），首次请求可能较慢。
+   */
+  tuwenUrlInfo: procedure
+    .input(z.object({ url: z.string().trim().min(1).max(512) }))
+    .mutation(({ input }) => fetchQqUrlInfo(input.url)),
+
+  /**
    * 发一张**图文 Ark 卡片**（OIDB 0xdc2_34）：服务端按标题 / 描述 / 跳转链接 /
    * 预览图生成卡片直接下发 —— 与群反馈的 GitHub issue/PR 卡片（`submitIssueArk`）
    * 是**同一条路**。
@@ -8814,7 +8827,7 @@ export const accountRouter = router({
       }),
     )
     .mutation(async ({ input }) => {
-      const unavailable = qqActionUnavailable.sendTuwenArk;
+      const unavailable = qqActionUnavailableOn('sendTuwenArk', process.platform);
       if (unavailable) throw new OperationError(unavailable, 'expected');
       requireQqOnlineForAlbum();
       const targetId = Number(input.targetId);
@@ -8898,7 +8911,7 @@ export const accountRouter = router({
       }),
     )
     .mutation(async ({ input }) => {
-      const unavailable = qqActionUnavailable.sendGroupSignup;
+      const unavailable = qqActionUnavailableOn('sendGroupSignup', process.platform);
       if (unavailable) throw new OperationError(unavailable, 'expected');
       requireQqOnlineForAlbum();
       const services = requireServices();

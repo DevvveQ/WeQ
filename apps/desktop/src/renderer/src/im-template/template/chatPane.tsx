@@ -44,6 +44,7 @@ import {
   GiftMallPanel,
   GroupGiftPanel,
   ContactCardPanel,
+  TuwenArkPanel,
   ComposerElementPanel,
   RedPacketPanel,
   LocationCardPanel,
@@ -81,6 +82,7 @@ import { revealTimelineMessage, timelineViewport } from '../../lib/timelineViewp
 import { adjacentMessageId } from '../../lib/messageKeyboardNav';
 import { setInputModality } from '../../lib/inputModality';
 import { IS_WEB } from '../../lib/target.shared';
+import { isQqActionSupportedOn } from '../../../../shared/qq_action_availability';
 import '../../styles/message-selection-toolbar.css';
 import '../../styles/conversation-title.css';
 import '../../styles/unified-conversation.css';
@@ -143,6 +145,7 @@ import {
   MessageSquare,
   MessageSquareText,
   Mic,
+  Newspaper,
   PhoneCall,
   Radio,
   Video,
@@ -1114,6 +1117,10 @@ function ChatPaneContent({
   const exportSelection = conversationExportSelection(conversation);
   const qqUnavailable = restrictedSource ? `${sourceLabel}暂不支持此 QQ 功能` : undefined;
   const selectionUnavailable = restrictedSource ? `${sourceLabel}暂不支持此功能` : undefined;
+  const tuwenArkSupported = isQqActionSupportedOn(
+    'sendTuwenArk',
+    typeof window !== 'undefined' ? window.electron?.process.platform : undefined,
+  );
   // 空态占位图按深浅色切换(im_1.png / im_2.jpg),订阅主题以即时跟随。
   const theme = useThemeStore((s) => s.resolved);
   const mediaSave = useMediaSave();
@@ -1366,6 +1373,8 @@ function ChatPaneContent({
   );
   // 「推荐好友或群」名片直达面板。
   const [arkOpen, setArkOpen] = useState(false);
+  // 「图文卡片」直达面板（仅 Windows 版 QQ 支持 OIDB 0xdc2_34 下发）。
+  const [tuwenOpen, setTuwenOpen] = useState(false);
   // 「元素编辑模式」：替换普通文本编辑区，自由拼装多段元素 / Ark / 聊天记录。
   const savedElementEntry = conversationId
     ? getElementEntry(composerModes, modeScopeKey, conversationId)
@@ -1959,6 +1968,8 @@ function ChatPaneContent({
   const toolsButtonRef = useRef<HTMLButtonElement | null>(null);
   const arkPanelRef = useRef<HTMLDivElement | null>(null);
   const arkButtonRef = useRef<HTMLButtonElement | null>(null);
+  const tuwenPanelRef = useRef<HTMLDivElement | null>(null);
+  const tuwenButtonRef = useRef<HTMLButtonElement | null>(null);
   const redPacketPanelRef = useRef<HTMLDivElement | null>(null);
   const redPacketButtonRef = useRef<HTMLButtonElement | null>(null);
   const flashFilesRef = useRef<HTMLInputElement | null>(null);
@@ -3122,6 +3133,7 @@ function ChatPaneContent({
     setEmojiOpen(false);
     setToolsOpen(false);
     setArkOpen(false);
+    setTuwenOpen(false);
     setRedPacketOpen(false);
     setFontOpen(false);
     // 切会话就关掉位置菜单与两个位置面板 —— 位置共享面板卸载会停心跳，
@@ -3458,6 +3470,7 @@ function ChatPaneContent({
         return;
       }
       setArkOpen(false);
+      setTuwenOpen(false);
     }
 
     function closeLinkOnEscape(event: globalThis.KeyboardEvent) {
@@ -3473,6 +3486,32 @@ function ChatPaneContent({
       document.removeEventListener('keydown', closeLinkOnEscape);
     };
   }, [tabActive, arkOpen]);
+
+  useLayoutEffect(() => {
+    if (!tabActive || !tuwenOpen) {
+      return;
+    }
+
+    function closeTuwenFromOutside(event: globalThis.PointerEvent) {
+      const target = event.target;
+      if (!(target instanceof Node)) return;
+      if (tuwenPanelRef.current?.contains(target) || tuwenButtonRef.current?.contains(target)) {
+        return;
+      }
+      setTuwenOpen(false);
+    }
+
+    function closeTuwenOnEscape(event: globalThis.KeyboardEvent) {
+      if (event.key === 'Escape') setTuwenOpen(false);
+    }
+
+    document.addEventListener('pointerdown', closeTuwenFromOutside, true);
+    document.addEventListener('keydown', closeTuwenOnEscape);
+    return () => {
+      document.removeEventListener('pointerdown', closeTuwenFromOutside, true);
+      document.removeEventListener('keydown', closeTuwenOnEscape);
+    };
+  }, [tabActive, tuwenOpen]);
 
   useLayoutEffect(() => {
     if (!tabActive || !redPacketOpen) {
@@ -4825,6 +4864,7 @@ function ChatPaneContent({
     setLocationMenu(null);
     setLocationCardOpen(false);
     setArkOpen(false);
+    setTuwenOpen(false);
     setMentionMenu(null);
     setSlashMenu(null);
   }
@@ -4897,6 +4937,7 @@ function ChatPaneContent({
       setLocationMenu(null);
       setLocationCardOpen(false);
       setArkOpen(false);
+      setTuwenOpen(false);
       if (voiceOpen) closeVoicePanel();
       setFlashSelection(null);
     });
@@ -5279,6 +5320,7 @@ function ChatPaneContent({
     await onSendArk(conversation, payload);
     await jumpAfterSuccessfulSend(conversation);
     setArkOpen(false);
+    setTuwenOpen(false);
   }
 
   function applyNormalSnapshot(normal: ReturnType<typeof segmentsToNormalDraft>['normal']): void {
@@ -5316,6 +5358,7 @@ function ChatPaneContent({
     setFontOpen(false);
     setToolsOpen(false);
     setArkOpen(false);
+    setTuwenOpen(false);
     setRedPacketOpen(false);
     setFlashSelection(null);
     setMentionMenu(null);
@@ -6393,6 +6436,7 @@ function ChatPaneContent({
     setLocationMenu(null);
     setLocationCardOpen(false);
     setArkOpen(false);
+    setTuwenOpen(false);
     if (media.length && mobileComposerExpanded) closeMobileComposerExpanded();
     if (fromPicker && images.length > 0 && media.length === 0 && voiceOpen) closeVoicePanel();
     updateMediaAttachments([...mediaAttachmentRef.current, ...media]);
@@ -7079,6 +7123,7 @@ function ChatPaneContent({
     setLocationMenu(null);
     setLocationCardOpen(false);
     setArkOpen(false);
+    setTuwenOpen(false);
     setMobileComposerExpanded(true);
   }
 
@@ -7091,6 +7136,7 @@ function ChatPaneContent({
     setLocationShareOpen(false);
     setToolsOpen(false);
     setArkOpen(false);
+    setTuwenOpen(false);
     setRedPacketOpen(false);
     setEmojiOpen(false);
     setFontOpen((open) => !open);
@@ -7106,6 +7152,7 @@ function ChatPaneContent({
     setLocationShareOpen(false);
     setToolsOpen(false);
     setArkOpen(false);
+    setTuwenOpen(false);
     setEmojiOpen((open) => (toolsOpen ? true : !open));
   }
 
@@ -7118,6 +7165,7 @@ function ChatPaneContent({
     setLocationShareOpen(false);
     setEmojiOpen(false);
     setArkOpen(false);
+    setTuwenOpen(false);
     setToolsOpen((open) => (emojiOpen ? true : !open));
   }
 
@@ -7148,6 +7196,7 @@ function ChatPaneContent({
     setEmojiOpen(false);
     setToolsOpen(false);
     setArkOpen(false);
+    setTuwenOpen(false);
     setFlashSelection(null);
     setMentionMenu(null);
     setSlashMenu(null);
@@ -7182,7 +7231,22 @@ function ChatPaneContent({
     setEmojiOpen(false);
     setToolsOpen(false);
     setFlashSelection(null);
+    setTuwenOpen(false);
     setArkOpen((open) => !open);
+  }
+
+  function toggleTuwenPanel() {
+    setContextMenu(null);
+    setLocationMenu(null);
+    setLocationCardOpen(false);
+    setLocationShareOpen(false);
+    setEmojiOpen(false);
+    setToolsOpen(false);
+    setFlashSelection(null);
+    setArkOpen(false);
+    setRedPacketOpen(false);
+    setGiftOpen(false);
+    setTuwenOpen((open) => !open);
   }
 
   function handleFlashSelection(event: ReactChangeEvent<HTMLInputElement>) {
@@ -7211,6 +7275,7 @@ function ChatPaneContent({
     setEmojiOpen(false);
     setToolsOpen(false);
     setArkOpen(false);
+    setTuwenOpen(false);
     setComposerMenu(null);
     setRedPacketOpen(false);
     setGiftOpen(false);
@@ -7233,6 +7298,7 @@ function ChatPaneContent({
     setEmojiOpen(false);
     setToolsOpen(false);
     setArkOpen(false);
+    setTuwenOpen(false);
     setRedPacketOpen((open) => !open);
   }
 
@@ -7247,6 +7313,7 @@ function ChatPaneContent({
     setEmojiOpen(false);
     setToolsOpen(false);
     setArkOpen(false);
+    setTuwenOpen(false);
     setGiftOpen(true);
   }
 
@@ -7265,6 +7332,7 @@ function ChatPaneContent({
     setEmojiOpen(false);
     setToolsOpen(false);
     setArkOpen(false);
+    setTuwenOpen(false);
     setRedPacketOpen(false);
     setComposerMenu(null);
     setLocationCardOpen(false);
@@ -7280,6 +7348,7 @@ function ChatPaneContent({
     setEmojiOpen(false);
     setToolsOpen(false);
     setArkOpen(false);
+    setTuwenOpen(false);
     setRedPacketOpen(false);
     setFlashSelection(null);
     setLocationShareOpen(false);
@@ -7298,6 +7367,7 @@ function ChatPaneContent({
     setEmojiOpen(false);
     setToolsOpen(false);
     setArkOpen(false);
+    setTuwenOpen(false);
     setRedPacketOpen(false);
     setFlashSelection(null);
     setLocationCardOpen(false);
@@ -7640,6 +7710,7 @@ function ChatPaneContent({
       setEmojiOpen(false);
       setToolsOpen(false);
       setArkOpen(false);
+      setTuwenOpen(false);
       setRedPacketOpen(false);
       setLocationMenu(null);
       setLocationCardOpen(false);
@@ -9478,6 +9549,25 @@ function ChatPaneContent({
                 <UserPlus size={21} strokeWidth={1.5} />
               </button>
             ) : null}
+            {tuwenArkSupported && !restrictedSource ? (
+              <button
+                ref={tuwenButtonRef}
+                type="button"
+                className={cn('composer-tool', 'composer-desktop-tool', tuwenOpen && 'active')}
+                title={qqUnavailable || (hasSingleSend ? singleSendHint : '图文卡片')}
+                aria-label="图文卡片"
+                disabled={
+                  readOnly ||
+                  restrictedSource ||
+                  currentPreference.blocked ||
+                  sending ||
+                  hasSingleSend
+                }
+                onClick={toggleTuwenPanel}
+              >
+                <Newspaper size={21} strokeWidth={1.5} />
+              </button>
+            ) : null}
             {/* 位置：点开两项 —— 发送位置（静态卡片）/ 共享位置（实时、房间靠上报续命）。 */}
             {!restrictedSource ? (
               <button
@@ -9690,6 +9780,16 @@ function ChatPaneContent({
               contacts={arkContacts}
               onSend={sendArkCard}
               onClose={() => setArkOpen(false)}
+            />
+          ) : null}
+          {tuwenOpen && !mobileComposerExpanded ? (
+            <TuwenArkPanel
+              panelRef={tuwenPanelRef}
+              disabled={mediaSendDisabled}
+              disabledHint={sendTitle}
+              onFetchUrlInfo={(input) => client.account.tuwenUrlInfo.mutate(input)}
+              onSend={sendArkCard}
+              onClose={() => setTuwenOpen(false)}
             />
           ) : null}
           {elementModeActive ? (

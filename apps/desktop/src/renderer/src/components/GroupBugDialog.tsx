@@ -9,7 +9,7 @@
  */
 
 import { NumericText } from './NumericText';
-import { qqActionUnavailable } from '../../../shared/qq_action_availability';
+import { qqActionUnavailableOn } from '../../../shared/qq_action_availability';
 import { useEffect, useMemo, useState, type ReactElement } from 'react';
 import {
   Bug,
@@ -85,6 +85,10 @@ export function GroupBugDialog({
   const pushToast = useToast((s) => s.push);
   const showError = useDialog((s) => s.showError);
   const resolvedTheme = useThemeStore((s) => s.resolved);
+  const tuwenArkUnavailable = qqActionUnavailableOn(
+    'sendTuwenArk',
+    typeof window !== 'undefined' ? window.electron?.process.platform : undefined,
+  );
 
   /** 路径选择：新 bug / 已有 issue/PR。 */
   const [mode, setMode] = useState<'new' | 'existing'>('new');
@@ -514,13 +518,12 @@ export function GroupBugDialog({
             <div className="weq-group-bug-send-row">
               <p className="weq-group-bug-hint">
                 <Github size={12} aria-hidden />
-                {qqActionUnavailable.sendTuwenArk ??
-                  '以图文卡片形式发到群里，点击即可打开对应页面。'}
+                {tuwenArkUnavailable ?? '以图文卡片形式发到群里，点击即可打开对应页面。'}
               </p>
               <button
                 type="button"
                 className="weq-group-bug-btn weq-group-bug-btn-primary"
-                disabled={submittingArk || Boolean(qqActionUnavailable.sendTuwenArk)}
+                disabled={submittingArk || Boolean(tuwenArkUnavailable)}
                 onClick={() => void submitIssueArk()}
               >
                 {submittingArk ? (

@@ -24,11 +24,32 @@ const CONTACT_LIST_PAGE_SIZE = 50;
 /**
  * 卡片预览 —— 直接调渲染器本体（`QqArk`）画，整块禁用指针事件避免误触跳转。
  */
-export function ArkPreview({ arkData, compact }: { arkData: string | null; compact?: boolean }) {
+export function ArkPreview({
+  arkData,
+  compact,
+  loading,
+}: {
+  arkData: string | null;
+  compact?: boolean;
+  loading?: boolean;
+}) {
   const preview = previewableArk(arkData);
   return (
-    <div className={cn('ark-preview', compact && 'is-compact')} aria-live="polite">
-      {preview ? (
+    <div
+      className={cn('ark-preview', compact && 'is-compact')}
+      aria-live="polite"
+      aria-busy={loading || undefined}
+    >
+      {loading ? (
+        <div className={cn('ark-preview-skeleton')} role="status" aria-label="正在获取网页预览">
+          <div className={cn('ark-preview-skeleton-main')}>
+            <span className={cn('skel-block', 'ark-preview-skeleton-title')} />
+            <span className={cn('skel-block', 'ark-preview-skeleton-line')} />
+            <span className={cn('skel-block', 'ark-preview-skeleton-line', 'is-short')} />
+          </div>
+          <span className={cn('skel-block', 'ark-preview-skeleton-thumb')} />
+        </div>
+      ) : preview ? (
         <div className={cn('ark-preview-stage')}>
           <QqArk arkData={preview} />
         </div>

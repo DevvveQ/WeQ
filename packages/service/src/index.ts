@@ -67,6 +67,11 @@ export {
   isDeletedGroupObservationRaw,
 } from './common/empty_message';
 export type { EmptyMessageKind } from './common/empty_message';
+export { fetchQqUrlInfo } from './common/qq_url_info';
+export type {
+  FetchQqUrlInfoOptions,
+  QqUrlInfo,
+} from './common/qq_url_info';
 
 export {
   UserConfigService,

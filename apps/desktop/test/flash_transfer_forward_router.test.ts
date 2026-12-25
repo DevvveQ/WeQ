@@ -48,20 +48,46 @@ beforeEach(() => {
   state.sendOidbPacket.mockClear();
 });
 
-it('已停用的图文 Ark 和群报名拒绝旧客户端请求，不发 QQ 请求', async () => {
-  const caller = accountRouter.createCaller({});
-  await expect(
-    caller.sendTuwenArk({
-      peerType: 'group',
-      targetId: '123',
+it('非 Windows 拒绝图文 Ark，群报名继续停用，不发 QQ 请求', async () => {
+  const original = Object.getOwnPropertyDescriptor(process, 'platform');
+  Object.defineProperty(process, 'platform', { value: 'linux', configurable: true });
+  try {
+    const caller = accountRouter.createCaller({});
+    await expect(
+      caller.sendTuwenArk({
+        peerType: 'group',
+        targetId: '123',
+        title: '合成卡片',
+        jumpUrl: 'https://example.invalid/',
+      }),
+    ).rejects.toThrow('图文 Ark 卡片仅支持 Windows 版 QQ');
+    await expect(
+      caller.sendGroupSignup({ groupCode: '123', title: '合成报名', detail: '测试内容' }),
+    ).rejects.toThrow('QQ 暂不支持从 WeQ 发送群报名卡片');
+    expect(state.sendOidbPacket).not.toHaveBeenCalled();
+  } finally {
+    if (original) Object.defineProperty(process, 'platform', original);
+  }
+});
+
+it('Windows 图文 Ark 进入 0xdc2_34 下发路径', async () => {
+  const original = Object.getOwnPropertyDescriptor(process, 'platform');
+  Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
+  try {
+    const outcome = await accountRouter.createCaller({}).sendTuwenArk({
+      peerType: 'c2c',
+      targetId: '20002',
       title: '合成卡片',
+      desc: '描述',
       jumpUrl: 'https://example.invalid/',
-    }),
-  ).rejects.toThrow('QQ 暂不支持从 WeQ 发送图文 Ark 卡片');
-  await expect(
-    caller.sendGroupSignup({ groupCode: '123', title: '合成报名', detail: '测试内容' }),
-  ).rejects.toThrow('QQ 暂不支持从 WeQ 发送群报名卡片');
-  expect(state.sendOidbPacket).not.toHaveBeenCalled();
+      previewUrl: 'https://qq.ugcimg.cn/v1/preview',
+    });
+    expect(outcome.ok).toBe(true);
+    expect(state.sendOidbPacket).toHaveBeenCalledTimes(1);
+    expect(state.sendOidbPacket.mock.calls[0]?.slice(0, 3)).toEqual([4321, 0xdc2, 34]);
+  } finally {
+    if (original) Object.defineProperty(process, 'platform', original);
+  }
 });
 
 describe('闪传转发计划到 IPC 与实际协议', () => {
