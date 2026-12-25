@@ -193,6 +193,37 @@ it('QZone full-cookie operation uses the QZone jar and replaces only its domain 
   expect(nt.ptFetchWebSkey).toHaveBeenCalledOnce();
 });
 
+it('online yundong.qq.com uses direct pt_login without trying OIDB', async () => {
+  const nt = native();
+  const provider = new WebCredentialProvider(nt, '10001', () => 42);
+  const credential = await provider.forDomain('yundong.qq.com');
+  expect(credential).toEqual({
+    uin: '10001',
+    skey: 'pt-domain-s',
+    pskey: 'pt-p',
+    cookie: 'uin=o10001; p_uin=o10001; RK=pt-rk; skey=pt-domain-s; p_skey=pt-p',
+  });
+  expect(nt.probePtLoginPort).toHaveBeenCalledWith(42);
+  expect(nt.ptFetchPskey).toHaveBeenCalledWith(4301, '10001', 'yundong.qq.com');
+  expect(nt.ptFetchOidbPskey).not.toHaveBeenCalled();
+  expect(nt.ptFetchWebSkey).not.toHaveBeenCalled();
+});
+
+it('online yundong.qq.com pt_login failure does not fall back to OIDB', async () => {
+  const nt = native({
+    ptFetchPskey: vi.fn(async () => ({
+      success: false,
+      msg: 'pt_login failed',
+      skey: '',
+      pskey: '',
+      cookie: '',
+    })),
+  });
+  const provider = new WebCredentialProvider(nt, '10001', () => 42);
+  await expect(provider.forDomain('yundong.qq.com')).rejects.toThrow('pt_login failed');
+  expect(nt.ptFetchOidbPskey).not.toHaveBeenCalled();
+});
+
 it('online ti.qq.com uses direct pt_login without trying OIDB', async () => {
   const nt = native();
   const provider = new WebCredentialProvider(nt, '10001', () => 42);
@@ -281,6 +312,7 @@ it('low capability mode with the option disabled does not probe pt_login', async
   });
   await expect(provider.forDomain('pd.qq.com')).rejects.toThrow('未开启');
   await expect(provider.forDomain('ti.qq.com')).rejects.toThrow('未开启');
+  await expect(provider.forDomain('yundong.qq.com')).rejects.toThrow('未开启');
   expect(nt.probePtLoginPort).not.toHaveBeenCalled();
   expect(nt.ptFetchOidbPskey).not.toHaveBeenCalled();
 });

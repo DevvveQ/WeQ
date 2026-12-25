@@ -62,6 +62,22 @@ describe('account Web credential concurrency and invalidation', () => {
     ]);
   });
 
+  it('shares one in-flight pt_login read for online yundong.qq.com', async () => {
+    const pending = deferred<ReturnType<typeof result>>();
+    const nt = native({ ptFetchPskey: vi.fn(() => pending.promise) });
+    const first = new WebCredentialProvider(nt, '10001', () => 42);
+    const second = new WebCredentialProvider(nt, '10001', () => 42);
+    const requests = [first.forDomain('yundong.qq.com'), second.forDomain('yundong.qq.com')];
+    expect(nt.probePtLoginPort).toHaveBeenCalledOnce();
+    expect(nt.ptFetchPskey).toHaveBeenCalledOnce();
+    expect(nt.ptFetchOidbPskey).not.toHaveBeenCalled();
+    pending.resolve({ ...result('yundong-p'), skey: 'yundong-s' });
+    await expect(Promise.all(requests)).resolves.toMatchObject([
+      { pskey: 'yundong-p' },
+      { pskey: 'yundong-p' },
+    ]);
+  });
+
   it('separates account, pid, domain, and native, then retries a failed OIDB read', async () => {
     const nt = native();
     const other = native();

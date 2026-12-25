@@ -176,6 +176,22 @@ import {
   drawFriendLuckyWord,
 } from '@weqbot/protocol';
 import { getFriendMutualMark, type FriendMutualMark } from './friend_mutualmark';
+import {
+  getYundongActivityPage,
+  getYundongCalendarStep,
+  getYundongComposeIndex,
+  getYundongSportCalendarPage,
+  getYundongStepRecord,
+  type YundongActivityPage,
+  type YundongActivityParams,
+  type YundongCalendarParams,
+  type YundongCalendarStepData,
+  type YundongComposeIndex,
+  type YundongComposeIndexParams,
+  type YundongDayStepRecord,
+  type YundongSportCalendarPage,
+  type YundongStepRecordParams,
+} from '@weqbot/protocol';
 import { getDressRank, searchDress, type DressAppId, type DressMallItem } from './dress_mall';
 import {
   fetchGiftMallGiftList,
@@ -208,6 +224,7 @@ const QUN_DOMAIN = 'qun.qq.com';
 const QZONE_DOMAIN = 'qzone.qq.com';
 const VIP_DOMAIN = 'vip.qq.com';
 const TI_DOMAIN = 'ti.qq.com';
+const YUNDONG_DOMAIN = 'yundong.qq.com';
 
 export class WebQueryService {
   private readonly creds: WebCredentialProvider;
@@ -489,6 +506,37 @@ export class WebQueryService {
     const cred = await this.creds.forDomain(TI_DOMAIN);
     beforeSend();
     return drawFriendLuckyWord(cred, friendUin);
+  }
+
+  /** QQ 运动：某人某天的运动状态（按 `yundong.qq.com` 域取 p_skey / CookieJar）。 */
+  async getYundongActivityPage(params: YundongActivityParams): Promise<YundongActivityPage> {
+    return withRetry(this.creds, YUNDONG_DOMAIN, (c) => getYundongActivityPage(c, params));
+  }
+
+  /** QQ 运动：某天的排行榜与首页聚合（可传 `date` / `timestamp` 选任意一天）。 */
+  async getYundongComposeIndex(
+    params: YundongComposeIndexParams = {},
+  ): Promise<YundongComposeIndex> {
+    return withRetry(this.creds, YUNDONG_DOMAIN, (c) => getYundongComposeIndex(c, params));
+  }
+
+  /** QQ 运动：某人某天或某段日期的步数记录。 */
+  async getYundongStepRecord(params: YundongStepRecordParams): Promise<YundongDayStepRecord[]> {
+    return withRetry(this.creds, YUNDONG_DOMAIN, (c) => getYundongStepRecord(c, params));
+  }
+
+  /** QQ 运动：本人某月的每日步数日历。 */
+  async getYundongCalendarStep(
+    params: YundongCalendarParams = {},
+  ): Promise<YundongCalendarStepData> {
+    return withRetry(this.creds, YUNDONG_DOMAIN, (c) => getYundongCalendarStep(c, params));
+  }
+
+  /** QQ 运动：本人某月的运动日历（称号、连续达标等）。 */
+  async getYundongSportCalendarPage(
+    params: YundongCalendarParams = {},
+  ): Promise<YundongSportCalendarPage> {
+    return withRetry(this.creds, YUNDONG_DOMAIN, (c) => getYundongSportCalendarPage(c, params));
   }
 
   /** 装扮商城排行榜。 */
@@ -1454,6 +1502,41 @@ export type {
   FriendMark,
   FriendMarkLevel,
 } from './friend_mutualmark';
+export {
+  getYundongActivityPage,
+  getYundongCalendarStep,
+  getYundongComposeIndex,
+  getYundongSportCalendarPage,
+  getYundongStepRecord,
+} from '@weqbot/protocol';
+export type {
+  YundongActivityPage,
+  YundongActivityParams,
+  YundongActivityStepModule,
+  YundongCalorie,
+  YundongCalendarParams,
+  YundongCalendarStepData,
+  YundongCalendarSummary,
+  YundongComposeIndex,
+  YundongComposeIndexParams,
+  YundongDayStepRecord,
+  YundongDeviceInfo,
+  YundongHonor,
+  YundongIndexPageData,
+  YundongIndexStepModule,
+  YundongMarkGuide,
+  YundongMarkModule,
+  YundongProfile,
+  YundongRankMember,
+  YundongRankModule,
+  YundongSportCalendarPage,
+  YundongStepAttach,
+  YundongStepDay,
+  YundongStepRecordParams,
+  YundongStepTitle,
+  YundongWeeklyRecord,
+  YundongWeeklyReport,
+} from '@weqbot/protocol';
 export type { SelfDress, SelfDressItem } from './self_dress';
 export { dressKind } from './dress_kind';
 export {

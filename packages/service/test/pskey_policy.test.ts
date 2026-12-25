@@ -2,9 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { PT_LOGIN_PSKEY_DOMAINS, resolvePskeySource } from '../src/account/web/pskey_policy';
 
 describe('resolvePskeySource', () => {
-  it('uses direct pt_login for ti.qq.com in online modes regardless of the low-mode switch', () => {
+  it('uses direct pt_login for ti.qq.com and yundong.qq.com in online modes regardless of the low-mode switch', () => {
     for (const mode of ['online', 'complete'] as const) {
-      expect(resolvePskeySource('ti.qq.com', { mode, ptLoginEnabled: false })).toBe('pt-login');
+      for (const domain of ['ti.qq.com', 'yundong.qq.com']) {
+        expect(resolvePskeySource(domain, { mode, ptLoginEnabled: false })).toBe('pt-login');
+      }
     }
   });
 
@@ -20,8 +22,10 @@ describe('resolvePskeySource', () => {
     for (const mode of ['read-only', 'local'] as const) {
       expect(resolvePskeySource('vip.qq.com', { mode, ptLoginEnabled: false })).toBeNull();
       expect(resolvePskeySource('vip.qq.com', { mode, ptLoginEnabled: true })).toBe('pt-login');
-      expect(resolvePskeySource('ti.qq.com', { mode, ptLoginEnabled: false })).toBeNull();
-      expect(resolvePskeySource('ti.qq.com', { mode, ptLoginEnabled: true })).toBe('pt-login');
+      for (const domain of ['ti.qq.com', 'yundong.qq.com']) {
+        expect(resolvePskeySource(domain, { mode, ptLoginEnabled: false })).toBeNull();
+        expect(resolvePskeySource(domain, { mode, ptLoginEnabled: true })).toBe('pt-login');
+      }
     }
   });
 
@@ -32,6 +36,7 @@ describe('resolvePskeySource', () => {
       'pd.qq.com',
       'vip.qq.com',
       'ti.qq.com',
+      'yundong.qq.com',
     ]);
   });
 });

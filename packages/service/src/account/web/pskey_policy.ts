@@ -19,11 +19,13 @@ export const PT_LOGIN_PSKEY_DOMAINS: ReadonlySet<string> = new Set([
   'pd.qq.com',
   'vip.qq.com',
   'ti.qq.com',
+  'yundong.qq.com',
 ]);
 
 /** 在线 / 完整模式下需要偏离默认 OIDB 来源的域。 */
 const ONLINE_PSKEY_SOURCE_BY_DOMAIN: Readonly<Record<string, PskeySource>> = {
   'ti.qq.com': 'pt-login',
+  'yundong.qq.com': 'pt-login',
 };
 
 export function resolvePskeySource(
