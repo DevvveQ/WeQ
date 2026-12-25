@@ -19,6 +19,7 @@ describe('联系人资料章节', () => {
       '与我的关系',
       '群内资料',
       '个性展示',
+      'QQ 运动',
     ]);
   });
   it.each([
@@ -30,6 +31,7 @@ describe('联系人资料章节', () => {
     ['portrait', 'marks'],
     ['questions', 'personality'],
     ['group', 'group'],
+    ['yundong', 'yundong'],
   ] as const)('旧入口 %s 进入 %s', (input, expected) =>
     expect(contactWorkspaceSection(input)).toBe(expected),
   );
@@ -38,6 +40,7 @@ describe('联系人资料章节', () => {
       '个人资料',
       '群内资料',
       '个性展示',
+      'QQ 运动',
       '礼物墙',
     ]);
   });

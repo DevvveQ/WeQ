@@ -201,7 +201,7 @@ it('撤下勋章墙后原有章节保持不变', () => {
   const host = render();
   expect(
     [...host.querySelectorAll('.weq-profile-directory button')].map((node) => node.textContent),
-  ).toEqual(['个人资料', '与我的关系', '群内资料', '个性展示']);
+  ).toEqual(['个人资料', '与我的关系', '群内资料', '个性展示', 'QQ 运动']);
   expect(host.textContent).not.toContain('勋章墙');
   expect(host.textContent).not.toContain('画像内容');
   expect(host.textContent).not.toContain('历史-profile');
@@ -216,6 +216,7 @@ it('本人资料移除关系页，礼物墙位于最后且点击前不挂载', (
     '个人资料',
     '群内资料',
     '个性展示',
+    'QQ 运动',
     '礼物墙',
   ]);
   expect(host.textContent).not.toContain('礼物墙内容');

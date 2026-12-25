@@ -51,7 +51,15 @@ export function SportsProfileRow({ uin }: { uin: string }) {
   );
 }
 
-export function QQSportsDialog({ uin, onClose }: { uin: string; onClose: () => void }) {
+export function QQSportsDialog({
+  uin,
+  onClose,
+  onUpdated,
+}: {
+  uin: string;
+  onClose: () => void;
+  onUpdated?: () => void;
+}) {
   const { session, query, input, data } = useSports(uin);
   const [value, setValue] = useState('');
   const [feedback, setFeedback] = useState<{
@@ -111,6 +119,7 @@ export function QQSportsDialog({ uin, onClose }: { uin: string; onClose: () => v
             tone: confirmed ? 'confirmed' : 'accepted',
           });
         }
+        onUpdated?.();
         return { state: 'accepted' };
       },
       undefined,

@@ -101,6 +101,7 @@ try {
     '与我的关系',
     '群内资料',
     '个性展示',
+    'QQ 运动',
   ]);
   assert.equal(await page.locator('.weq-contact-section-title').count(), 0);
   assert.equal(await page.getByRole('button', { name: '教育经历', exact: true }).count(), 0);
@@ -232,7 +233,7 @@ try {
           theme === 'light' ? '#b53049' : '#72cdb5',
         );
       }, theme);
-      for (const title of ['个人资料', '与我的关系', '群内资料', '个性展示']) {
+      for (const title of ['个人资料', '与我的关系', '群内资料', '个性展示', 'QQ 运动']) {
         await select(title);
         assert.equal(await page.locator('.weq-contact-section-title').count(), 0);
         const overflow = await page.evaluate(

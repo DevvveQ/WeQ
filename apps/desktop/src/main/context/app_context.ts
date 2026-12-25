@@ -3380,6 +3380,8 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             if (this.account !== session) throw new Error('账号已切换，请重新读取资料');
             return resolveOnlinePid();
           },
+          undefined,
+          webQuery,
         ),
         qqShow: new ChatQqShowService({
           storePath: join(
@@ -4538,6 +4540,8 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             if (this.account !== session) throw new Error('账号已切换，请重新读取资料');
             return livePid();
           },
+          undefined,
+          webQuery,
         ),
         qqShow: new ChatQqShowService({
           storePath: join(

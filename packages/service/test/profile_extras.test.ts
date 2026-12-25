@@ -312,3 +312,97 @@ it('详细资料返回前切换账号或 QQ 进程会丢弃结果', async () => 
   });
   await expect(service.details('10002')).rejects.toThrow('切换');
 });
+
+it('QQ 运动读取通过 web 查询服务，按目标去重并在进程切换后拒绝旧结果', async () => {
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let pid = 5;
+  const yundong = {
+    getYundongActivityPage: vi.fn(async () => {
+      await pending;
+      return {
+        profile: null,
+        step: null,
+        smartDeviceSummaries: [],
+        activityRecordModules: [],
+        smartDeviceBindRemind: false,
+        aiAuthAuthorized: false,
+      };
+    }),
+    getYundongStepRecord: vi.fn(async () => [
+      {
+        dateTimestamp: 1798214400,
+        daySteps: 0,
+        praiseCount: 0,
+        praised: false,
+        smartDeviceSummaries: [],
+      },
+    ]),
+    getYundongComposeIndex: vi.fn(async () => ({
+      timestamp: 1,
+      newCalendarStart: 0,
+      pageData: {
+        honorRecords: [],
+        isFollowed: false,
+        stepModule: null,
+        markModule: null,
+        rankModule: { rankList: [], focusedList: [] },
+        news: '',
+        isWelfareDay: false,
+      },
+      composeConfig: {},
+      calendarData: null,
+    })),
+  };
+  const service = new ProfileExtrasService(nt, '10001', () => pid, readers, yundong);
+  const activity = Promise.all([
+    service.yundongActivity('10002', '20261226'),
+    service.yundongActivity('10002', '20261226'),
+  ]);
+  expect(yundong.getYundongActivityPage).toHaveBeenCalledOnce();
+  expect(yundong.getYundongActivityPage).toHaveBeenCalledWith({
+    targetUin: '10002',
+    date: '20261226',
+  });
+  const records = await service.yundongRecords('10002', '20261127', '20261226');
+  expect(records).toMatchObject({ targetUin: '10002', records: [{ daySteps: 0 }] });
+  expect(yundong.getYundongStepRecord).toHaveBeenCalledWith({
+    targetUin: '10002',
+    beginDate: '20261127',
+    endDate: '20261226',
+  });
+  const index = await service.yundongIndex();
+  expect(index.targetUin).toBe('10001');
+  expect(yundong.getYundongComposeIndex).toHaveBeenCalledWith({});
+  release();
+  expect((await activity).every((item) => item.targetUin === '10002')).toBe(true);
+
+  let releaseLate!: () => void;
+  const latePending = new Promise<void>((resolve) => {
+    releaseLate = resolve;
+  });
+  yundong.getYundongActivityPage.mockImplementationOnce(async () => {
+    await latePending;
+    return {
+      profile: null,
+      step: null,
+      smartDeviceSummaries: [],
+      activityRecordModules: [],
+      smartDeviceBindRemind: false,
+      aiAuthAuthorized: false,
+    };
+  });
+  const late = service.yundongActivity('10002', '20261227');
+  pid = 6;
+  releaseLate();
+  await expect(late).rejects.toThrow('切换');
+});
+
+it('未接入 web 查询服务时 QQ 运动读取直接失败', async () => {
+  const service = new ProfileExtrasService(nt, '10001', () => 5, readers);
+  await expect(service.yundongRecords('10002', '20261201', '20261202')).rejects.toThrow(
+    'QQ 运动查询不可用',
+  );
+});

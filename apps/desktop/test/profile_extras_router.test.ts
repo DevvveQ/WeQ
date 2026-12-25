@@ -25,6 +25,40 @@ function fixture() {
     display: null,
     trend: null,
   }));
+  const yundong = {
+    getYundongActivityPage: vi.fn(async ({ targetUin }: { targetUin: number | string }) => ({
+      profile: { uin: String(targetUin), icon: '', nick: '合成' },
+      step: null,
+      smartDeviceSummaries: [],
+      activityRecordModules: [],
+      smartDeviceBindRemind: false,
+      aiAuthAuthorized: false,
+    })),
+    getYundongStepRecord: vi.fn(async () => [
+      {
+        dateTimestamp: 1798214400,
+        daySteps: 0,
+        praiseCount: 0,
+        praised: false,
+        smartDeviceSummaries: [],
+      },
+    ]),
+    getYundongComposeIndex: vi.fn(async () => ({
+      timestamp: 1,
+      newCalendarStart: 0,
+      pageData: {
+        honorRecords: [],
+        isFollowed: false,
+        stepModule: null,
+        markModule: null,
+        rankModule: { rankList: [], focusedList: [] },
+        news: '',
+        isWelfareDay: false,
+      },
+      composeConfig: {},
+      calendarData: null,
+    })),
+  };
   const service = new ProfileExtrasService(
     { sendPacket: vi.fn(), sendOidbPacket: vi.fn() },
     '10001',
@@ -53,6 +87,7 @@ function fixture() {
       }),
       getProfileSimilarity: async (_nt, _pid, _self, targetUin) => ({ targetUin, items: [] }),
     },
+    yundong,
   );
   let active = { profileExtras: service };
   const routes = createProfileExtrasRouter((input) => {
@@ -68,6 +103,7 @@ function fixture() {
     procedures: routes._def.procedures,
     energy,
     details,
+    yundong,
     switchSource: () => {
       active = { profileExtras: service };
     },
@@ -171,4 +207,28 @@ it('详细资料读取过程中更换数据源，迟到数据不进入新页面'
     return { targetUin: '10002', company: '', personalDescription: null, email: null, errors: {} };
   });
   await expect(caller.details(binding)).rejects.toThrow('变化');
+});
+it('QQ 运动只读路由绑定目标与账号，保留零步并校验日期区间', async () => {
+  const { caller, yundong } = fixture();
+  expect(await caller.yundongActivity({ ...binding, date: '20261226' })).toMatchObject({
+    targetUin: '10002',
+    profile: { nick: '合成' },
+  });
+  expect(yundong.getYundongActivityPage).toHaveBeenCalledWith({
+    targetUin: '10002',
+    date: '20261226',
+  });
+  expect(
+    await caller.yundongRecords({ ...binding, beginDate: '20261127', endDate: '20261226' }),
+  ).toMatchObject({ targetUin: '10002', records: [{ daySteps: 0 }] });
+  await expect(
+    caller.yundongRecords({ ...binding, beginDate: '20261227', endDate: '20261226' }),
+  ).rejects.toThrow('开始日期');
+  await expect(caller.yundongActivity({ ...binding, date: '2026-12-26' })).rejects.toThrow();
+  await expect(caller.yundongIndex(binding)).rejects.toThrow('本人');
+  const self = { ...binding, uin: binding.expectedAccountUin };
+  expect(await caller.yundongIndex(self)).toMatchObject({ targetUin: '10001', timestamp: 1 });
+  await expect(
+    caller.yundongActivity({ ...binding, expectedAccountConfigId: 'other' }),
+  ).rejects.toThrow('账号');
 });

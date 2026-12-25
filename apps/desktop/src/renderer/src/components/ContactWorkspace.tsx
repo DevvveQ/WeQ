@@ -26,6 +26,7 @@ import { ProfileWorkspace } from './ProfileWorkspace';
 import { ContactDressRow } from './contactProfile/ContactDressRow';
 import { GiftWall } from './gift/GiftWall';
 import { ProfileCommonPoints } from './ProfileSummary';
+import { YundongSection } from './YundongSection';
 import '../styles/contact-card.css';
 import '../styles/contact-workspace.css';
 
@@ -116,7 +117,6 @@ export function ContactWorkspace({
               'likes',
               'privileges',
               'energy',
-              'sports',
               'qzoneName',
               'qzoneDescription',
               'botDescription',
@@ -148,6 +148,8 @@ export function ContactWorkspace({
         </>
       );
     if (key === 'group') return <ContactGroupWorkspace contact={contact} />;
+    if (key === 'yundong')
+      return <YundongSection uin={contact.identityValue} self={isSelf} hasQQ={hasQQ} />;
     return (
       <>
         {content(['qqShow', 'labels', 'photos'])}

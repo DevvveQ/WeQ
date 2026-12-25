@@ -56,6 +56,7 @@ export const contactWorkspaceTabSchema = z.enum([
   'marks',
   'group',
   'personality',
+  'yundong',
   'portrait',
   'history',
   'edit',
