@@ -4,6 +4,10 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, afterEach, vi } from 'vitest';
+import {
+  bundledQqClientBuildCatalog,
+  type QqClientBuildCatalog,
+} from '@weq/codec/qq-client-builds';
 import { PersonHistoryStore, type Observation } from '../src/main/person_history_store';
 import type { HistoryTarget } from '../src/shared/person_history';
 import {
@@ -17,6 +21,7 @@ import type { AccountServices } from '../src/main/context/app_context';
 
 const fixture = vi.hoisted(() => ({
   root: '',
+  catalog: undefined as QqClientBuildCatalog | undefined,
   overrides: {} as Record<string, unknown>,
   account: {
     selfUid: 'u_me',
@@ -31,7 +36,9 @@ vi.mock('../src/main/context/app_context', () => ({
   requirePlatform: () => ({ appDataRoot: () => fixture.root }),
   accountRuntimeCacheRoot: () => fixture.root,
 }));
-vi.mock('../src/main/qq_client_builds', () => ({ getQqClientBuildCatalogCached: () => undefined }));
+vi.mock('../src/main/qq_client_builds', () => ({
+  getQqClientBuildCatalogCached: () => fixture.catalog,
+}));
 vi.mock('../src/main/message_device_sources', () => ({
   getClientBuildOverrideStore: () => ({ listOverrides: () => fixture.overrides }),
 }));
@@ -39,6 +46,7 @@ const target: HistoryTarget = { uid: 'u_me', name: '本人', tab: 'names', scope
 const db = new PersonHistoryStore(':memory:');
 afterEach(async () => {
   db.close();
+  fixture.catalog = undefined;
   fixture.overrides = {};
   emitAccountClosing(fixture.account as unknown as AccountSession);
   if (fixture.root) await rm(fixture.root, { recursive: true, force: true });
@@ -471,6 +479,13 @@ it('名片仅看已确认时保留鸿蒙手机和平板及已核验的 Mac App S
 it('保留手机/平板形态与分发渠道，24 小时内回跳的 L1/L2 小米手机版本输出两台并存线索', async () => {
   fixture.root = await mkdtemp(join(tmpdir(), 'weq-history-xiaomi-'));
   fixture.account.msgDbPath = fixture.root;
+  // 构建表已收录 537413092（L1 小米），此处剔除以固定验证 L1/L2 并存线索。
+  fixture.catalog = {
+    ...bundledQqClientBuildCatalog,
+    entries: Object.fromEntries(
+      Object.entries(bundledQqClientBuildCatalog.entries).filter(([k]) => k !== '537413092'),
+    ),
+  };
   const rows = [
     row(1, { time: 1797948142, isSelf: false, card: undefined }),
     row(2, { time: 1797949393, isSelf: false, card: undefined }),

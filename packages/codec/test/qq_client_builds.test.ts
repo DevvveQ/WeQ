@@ -357,7 +357,14 @@ describe('QQ 发送端构建表', () => {
       inference: { rule: 'android-release-39-slot', offset: 7, channelSlot: 7 },
     });
     // 同版本家族仅有非 official 渠道（如 vivo 3 段版本号）时，不能充当槽 0 锚点干扰正式版推断
-    expect(inferQqClientBuild(537413092)).toMatchObject({
+    // 构建表已收录 537413092（L1 小米），此处剔除以固定验证同家族缺失槽的 L2 推断
+    const without537413092 = {
+      ...bundledQqClientBuildCatalog,
+      entries: Object.fromEntries(
+        Object.entries(bundledQqClientBuildCatalog.entries).filter(([k]) => k !== '537413092'),
+      ),
+    };
+    expect(inferQqClientBuild(537413092, without537413092)).toMatchObject({
       platform: 'android',
       versions: ['9.5.0.44475'],
       forms: ['phone'],
