@@ -46,16 +46,41 @@ it('桌面原生快照复用同一计算器，偏好切换清理旧占位，卸�
     },
   });
   const stop = observeRemoteWindowLayout(document);
-  expect(document.documentElement.hasAttribute('data-weq-inline-native-controls')).toBe(true);
-  expect(header.style.getPropertyValue('--weq-window-chrome-left')).toBe('108px');
-  changed({
-    controls: 'windows',
-    inline: false,
-    layout: { ...layout, topLeft: { width: 0, height: 0 } },
-  });
-  expect(document.documentElement.hasAttribute('data-weq-inline-native-controls')).toBe(false);
-  expect(header.hasAttribute('data-weq-window-chrome')).toBe(false);
-  stop();
+  try {
+    expect(document.documentElement.hasAttribute('data-weq-inline-native-controls')).toBe(true);
+    expect(header.style.getPropertyValue('--weq-window-chrome-left')).toBe('108px');
+    // 桌面缩放期间视口先于主进程 layout.width 变宽时，角部避让保持固定 DIP 而不被等比拉大。
+    vi.spyOn(document.documentElement, 'clientWidth', 'get').mockReturnValue(1512);
+    let pendingFrame: FrameRequestCallback | undefined;
+    const raf = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+      pendingFrame = callback;
+      return 42;
+    });
+    window.dispatchEvent(new Event('resize'));
+    pendingFrame?.(0);
+    expect(header.style.getPropertyValue('--weq-window-chrome-left')).toBe('108px');
+    raf.mockClear();
+    changed({
+      controls: 'native',
+      inline: true,
+      maximized: false,
+      fullscreen: false,
+      layout: { ...layout, width: 1512, height: 982 },
+    });
+    expect(raf).toHaveBeenCalledOnce();
+    raf.mockRestore();
+    changed({
+      controls: 'windows',
+      inline: false,
+      maximized: false,
+      fullscreen: false,
+      layout: { ...layout, topLeft: { width: 0, height: 0 } },
+    });
+    expect(document.documentElement.hasAttribute('data-weq-inline-native-controls')).toBe(false);
+    expect(header.hasAttribute('data-weq-window-chrome')).toBe(false);
+  } finally {
+    stop();
+  }
   expect(unsubscribe).toHaveBeenCalledOnce();
 });
 

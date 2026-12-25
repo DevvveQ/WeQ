@@ -36,6 +36,7 @@ import {
   dialog,
   Menu,
   nativeImage,
+  nativeTheme,
   net,
   powerMonitor,
   protocol,
@@ -628,6 +629,17 @@ function registerWindowLayoutIpc(): void {
     BrowserWindow.fromWebContents(event.sender)?.close();
   });
 
+  const windowThemeColors = new WeakMap<BrowserWindow, string>();
+  accountIpc.on('window:set-theme-mode', (event, mode: unknown) => {
+    if (mode !== 'light' && mode !== 'dark') return;
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (!win || win.isDestroyed()) return;
+    const color = mode === 'dark' ? '#14161a' : '#f0f0f0';
+    if (windowThemeColors.get(win) === color) return;
+    windowThemeColors.set(win, color);
+    win.setBackgroundColor(color);
+  });
+
   // Reply from the renderer's 关闭确认框 (only sent when behavior === 'ask').
   //   'tray' → hide to tray; 'quit' → real quit; 'cancel' → do nothing.
   accountIpc.on('window:respond-close', (_event, action: 'tray' | 'quit' | 'cancel') => {
@@ -915,7 +927,7 @@ function createWindow(
     show: false,
     title: entry.title ?? 'WeQ Desktop',
     autoHideMenuBar: true,
-    backgroundColor: '#f0f0f0',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#14161a' : '#f0f0f0',
     titleBarStyle: process.platform === 'linux' && controls === 'native' ? 'default' : 'hidden',
     ...floatingWindowTypeOption(),
     ...(icon ? { icon } : {}),

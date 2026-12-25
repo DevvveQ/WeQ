@@ -194,6 +194,7 @@ function applyTheme({
   // Safe when no such window is open; the bridge may be absent in non-electron
   // contexts (tests), hence the optional chaining.
   try {
+    window.weq?.setWindowTheme?.(resolved);
     window.weq?.channel?.setTheme?.(preference);
     window.weq?.qzone?.setTheme?.(preference);
     // The 每日推文 ARK 封面 / 跳转页 render in the main process (no localStorage),

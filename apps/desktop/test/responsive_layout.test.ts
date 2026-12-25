@@ -74,7 +74,8 @@ it('Remote方向变化统一更新样式和订阅，键盘缩短窗口不改变�
     expect(getMobileNavigationSnapshot()).toBe(true);
     expect(document.documentElement.dataset.weqLayout).toBe('wide');
     expect(document.documentElement.dataset.weqInput).toBe('touch');
-    expect(notify).toHaveBeenCalledTimes(2);
+    // 键盘缩短窗口未改变布局快照，不应向订阅者广播多余通知；真正切为横屏宽栏时才通知一次。
+    expect(notify).toHaveBeenCalledTimes(1);
   } finally {
     stop();
   }

@@ -4313,10 +4313,14 @@ html[data-theme='dark'] .app-shell .rail-footer .weq-rail-privacy-btn {
   top: 0;
   border-radius: 999px;
   background: rgba(188, 188, 188, 0.86);
-  pointer-events: auto;
+  pointer-events: none;
   cursor: default;
   transition: background-color 120ms ease-out;
   will-change: transform, height;
+}
+
+.weq-custom-scrollbar.is-visible .weq-custom-scrollbar-thumb {
+  pointer-events: auto;
 }
 
 .weq-custom-scrollbar-thumb:hover,

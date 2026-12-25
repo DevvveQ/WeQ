@@ -112,6 +112,7 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
       // 保留到 React 提交后的绘制帧，不能先露出尚未切换的旧页。
       frame = requestAnimationFrame(() => {
         frame = requestAnimationFrame(() => {
+          frame = 0;
           if (rootTransition !== current) return;
           removeRootTransition();
           completing = false;
@@ -154,6 +155,7 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
         cancelAnimationFrame(frame);
         frame = requestAnimationFrame(() => {
           frame = requestAnimationFrame(() => {
+            frame = 0;
             completing = false;
             clearSwipe();
           });
@@ -162,6 +164,7 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
       }
       cancelAnimation();
       cancelAnimationFrame(frame);
+      frame = 0;
       completing = false;
       clearSwipe();
       const { direction, source } = (event as CustomEvent<MobileNavigationChange>).detail;
@@ -171,6 +174,7 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
       if (!canAnimate()) return;
       setMobileNavigationBusy(true);
       frame = requestAnimationFrame(() => {
+        frame = 0;
         if (!canAnimate()) {
           setMobileNavigationBusy(false);
           return;
@@ -405,11 +409,14 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
     }
     const cancel = () => finish(true);
     const resize = () => {
-      completing = false;
-      cancelAnimationFrame(frame);
-      removeRootTransition();
-      cancelAnimation();
-      clearSwipe();
+      if (completing || frame || rootTransition || swipe || animation) {
+        completing = false;
+        cancelAnimationFrame(frame);
+        frame = 0;
+        removeRootTransition();
+        cancelAnimation();
+        clearSwipe();
+      }
       if (isMobileNavigation() && !detach) detach = attachMobileHistory();
       else if (!isMobileNavigation() && detach) {
         detach();

@@ -77,7 +77,11 @@ export function OverlayScrollbar({
     const viewportHeight = target.clientHeight;
     const maxScrollTop = scrollHeight - viewportHeight;
     if (maxScrollTop <= 1 || !viewportHeight) {
-      setState((current) => ({ ...current, visible: false, canScroll: false }));
+      setState((current) =>
+        !current.visible && !current.canScroll
+          ? current
+          : { ...current, visible: false, canScroll: false },
+      );
       return;
     }
 
@@ -85,7 +89,11 @@ export function OverlayScrollbar({
     if (!track) {
       const rect = target.getBoundingClientRect();
       if (!rect.height || !rect.width) {
-        setState((current) => ({ ...current, visible: false, canScroll: false }));
+        setState((current) =>
+          !current.visible && !current.canScroll
+            ? current
+            : { ...current, visible: false, canScroll: false },
+        );
         return;
       }
       const parent = scrollbarRef.current?.offsetParent as HTMLElement | null;
@@ -111,13 +119,24 @@ export function OverlayScrollbar({
     const maxThumbTop = Math.max(0, trackHeight - thumbHeight);
     const thumbTop = OVERLAY_SCROLLBAR_INSET + (target.scrollTop / maxScrollTop) * maxThumbTop;
 
-    setState({
-      ...track,
-      thumbTop,
-      thumbHeight,
-      visible: hoverRef.current || draggingRef.current,
-      canScroll: true,
-    });
+    const visible = hoverRef.current || draggingRef.current;
+    setState((current) =>
+      current.top === track.top &&
+      current.left === track.left &&
+      current.height === track.height &&
+      current.thumbTop === thumbTop &&
+      current.thumbHeight === thumbHeight &&
+      current.visible === visible &&
+      current.canScroll
+        ? current
+        : {
+            ...track,
+            thumbTop,
+            thumbHeight,
+            visible,
+            canScroll: true,
+          },
+    );
   }, []);
   useLayoutEffect(() => {
     if (state.canScroll && tabActive) updateScrollbar();
@@ -131,6 +150,11 @@ export function OverlayScrollbar({
   const scheduleTrackUpdate = useCallback(() => {
     trackRef.current = undefined;
     scheduleUpdate();
+  }, [scheduleUpdate]);
+
+  const invalidateTrack = useCallback(() => {
+    trackRef.current = undefined;
+    if (hoverRef.current || draggingRef.current) scheduleUpdate();
   }, [scheduleUpdate]);
 
   useEffect(() => {
@@ -168,9 +192,9 @@ export function OverlayScrollbar({
     target.addEventListener('scroll', updateVisibleScrollbar, { passive: true });
     target.addEventListener('mouseenter', showScrollbar);
     target.addEventListener('mouseleave', hideScrollbar);
-    window.addEventListener('resize', scheduleTrackUpdate);
+    window.addEventListener('resize', invalidateTrack);
 
-    const resizeObserver = new ResizeObserver(scheduleTrackUpdate);
+    const resizeObserver = new ResizeObserver(invalidateTrack);
     resizeObserver.observe(target);
     if (target.parentElement && target.classList.contains('message-scroll'))
       resizeObserver.observe(target.parentElement);
@@ -195,7 +219,7 @@ export function OverlayScrollbar({
       target.removeEventListener('scroll', updateVisibleScrollbar);
       target.removeEventListener('mouseenter', showScrollbar);
       target.removeEventListener('mouseleave', hideScrollbar);
-      window.removeEventListener('resize', scheduleTrackUpdate);
+      window.removeEventListener('resize', invalidateTrack);
       resizeObserver.disconnect();
       mutationObserver.disconnect();
       if (frameRef.current !== null) {
@@ -203,7 +227,15 @@ export function OverlayScrollbar({
         frameRef.current = null;
       }
     };
-  }, [tabActive, refreshKey, scheduleTrackUpdate, scheduleUpdate, targetSelector, scrollRef]);
+  }, [
+    tabActive,
+    refreshKey,
+    invalidateTrack,
+    scheduleTrackUpdate,
+    scheduleUpdate,
+    targetSelector,
+    scrollRef,
+  ]);
 
   function handlePointerDown(event: ReactPointerEvent<HTMLDivElement>): void {
     dragCleanup.current?.();

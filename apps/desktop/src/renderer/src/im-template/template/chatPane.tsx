@@ -2171,7 +2171,12 @@ function ChatPaneContent({
     }
     const pane = element.closest<HTMLElement>('.chat-pane');
     const toolbar = element.parentElement?.querySelector<HTMLElement>(':scope > .composer-tools');
+    let measureFrame: number | null = null;
     const measure = () => {
+      if (measureFrame !== null) {
+        window.cancelAnimationFrame(measureFrame);
+        measureFrame = null;
+      }
       // 网格会按旧高度压缩本行，读取内容高度才能打破零高度的反馈循环。
       const maximum =
         pane && pane.clientHeight > 0
@@ -2180,10 +2185,19 @@ function ChatPaneContent({
       const height = Math.min(element.scrollHeight, Number.isFinite(maximum) ? maximum : Infinity);
       const toolbarExtra =
         hasComposerParameters && toolbar ? Math.max(0, toolbar.scrollHeight - 42) : 0;
-      setComposerExtensionsHeight(Math.ceil(height + toolbarExtra));
-      if (pane && pane.clientHeight > 0) setComposerPaneHeight(pane.clientHeight);
+      const nextExtensionsHeight = Math.ceil(height + toolbarExtra);
+      setComposerExtensionsHeight((prev) =>
+        prev === nextExtensionsHeight ? prev : nextExtensionsHeight,
+      );
+      if (pane && pane.clientHeight > 0) {
+        const nextPaneHeight = pane.clientHeight;
+        setComposerPaneHeight((prev) => (prev === nextPaneHeight ? prev : nextPaneHeight));
+      }
     };
-    const observer = new ResizeObserver(measure);
+    const scheduleMeasure = () => {
+      if (measureFrame === null) measureFrame = window.requestAnimationFrame(measure);
+    };
+    const observer = new ResizeObserver(scheduleMeasure);
     const observeContents = () => {
       observer.disconnect();
       observer.observe(element);
@@ -2198,6 +2212,7 @@ function ChatPaneContent({
     return () => {
       observer.disconnect();
       mutation.disconnect();
+      if (measureFrame !== null) window.cancelAnimationFrame(measureFrame);
     };
   }, [
     hasComposerExtensions,

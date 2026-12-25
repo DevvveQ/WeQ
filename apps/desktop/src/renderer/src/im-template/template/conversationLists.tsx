@@ -98,6 +98,7 @@ import { useConversationClickTarget } from '../../hooks/useConversationClickTarg
 import { useConversationHoverOrder } from '../../hooks/useConversationHoverOrder';
 import { useMobileBack } from '../../hooks/useMobileNavigation';
 import { useMobileWebLayout } from '../../hooks/useMobileWebViewport';
+import { subscribeResponsiveLayout } from '../../lib/responsiveLayout';
 import { usePreferenceValue } from '../../lib/clientPreferences';
 import { useViewState } from '../../state/view';
 import {
@@ -610,23 +611,52 @@ export function ConversationList({
     setKeyword('');
   }, [locateId, locateRevision, setKeyword]);
   useLayoutEffect(() => {
-    const measure = () => {
-      if (!viewportRef.current) return;
-      const listHeight = viewportRef.current.clientHeight;
+    const viewport = viewportRef.current;
+    if (!viewport) return;
+    // 行高仅在密度、外观或响应式断点切换时变化，不在逐像素缩放回调里反复 getComputedStyle。
+    const readRowHeight = () => {
+      const current = viewportRef.current;
+      if (!current) return 62;
       const configured = Number.parseFloat(
-        getComputedStyle(viewportRef.current).getPropertyValue('--weq-conversation-row-height'),
+        getComputedStyle(current).getPropertyValue('--weq-conversation-row-height'),
       );
-      const rowHeight = Number.isFinite(configured) && configured > 0 ? configured : 62;
+      return Number.isFinite(configured) && configured > 0 ? configured : 62;
+    };
+    let rowHeight = readRowHeight();
+    let resizeFrame: number | null = null;
+    const measure = () => {
+      if (resizeFrame !== null) {
+        window.cancelAnimationFrame(resizeFrame);
+        resizeFrame = null;
+      }
+      const current = viewportRef.current;
+      if (!current) return;
+      const listHeight = current.clientHeight;
       setListSize((previous) =>
         previous?.listHeight === listHeight && previous.rowHeight === rowHeight
           ? previous
           : { listHeight, rowHeight },
       );
     };
+    const scheduleMeasure = () => {
+      if (resizeFrame === null) resizeFrame = window.requestAnimationFrame(measure);
+    };
+    const refreshRowHeight = () => {
+      rowHeight = readRowHeight();
+      scheduleMeasure();
+    };
     measure();
-    const observer = new ResizeObserver(measure);
-    if (viewportRef.current) observer.observe(viewportRef.current);
-    return () => observer.disconnect();
+    const observer = new ResizeObserver(scheduleMeasure);
+    observer.observe(viewport);
+    const unsubscribeLayout = subscribeResponsiveLayout(refreshRowHeight);
+    const compactMedia = window.matchMedia?.('(max-width: 720px)');
+    compactMedia?.addEventListener('change', refreshRowHeight);
+    return () => {
+      observer.disconnect();
+      unsubscribeLayout();
+      compactMedia?.removeEventListener('change', refreshRowHeight);
+      if (resizeFrame !== null) window.cancelAnimationFrame(resizeFrame);
+    };
   }, [density, componentStyle]);
   useEffect(() => {
     if (keyword && hasMore && !loadingMore) onLoadMore?.();

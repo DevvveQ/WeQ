@@ -458,10 +458,20 @@ export function useVirtualTimeline({
   useLayoutEffect(() => {
     const scroll = scrollRef.current;
     if (!scroll) return;
-    const measurePadding = () =>
+    let paddingFrame: number | null = null;
+    let lastScrollWidth = scroll.clientWidth;
+    const measurePadding = () => {
+      paddingFrame = null;
       setMargin(Number.parseFloat(getComputedStyle(scroll).paddingTop) || 0);
+    };
+    const schedulePaddingMeasure = () => {
+      const nextWidth = scroll.clientWidth;
+      if (nextWidth === lastScrollWidth) return;
+      lastScrollWidth = nextWidth;
+      if (paddingFrame === null) paddingFrame = requestAnimationFrame(measurePadding);
+    };
     measurePadding();
-    const resize = new ResizeObserver(measurePadding);
+    const resize = new ResizeObserver(schedulePaddingMeasure);
     resize.observe(scroll);
     let lastInputAt = -Infinity;
     const cancel = () => {
@@ -740,6 +750,7 @@ export function useVirtualTimeline({
       cancel();
       release();
       resize.disconnect();
+      if (paddingFrame !== null) cancelAnimationFrame(paddingFrame);
       touching.current = false;
       touchMomentum.current = false;
       scroll.removeEventListener('wheel', interrupt);

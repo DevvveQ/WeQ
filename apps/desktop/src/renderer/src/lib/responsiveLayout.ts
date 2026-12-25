@@ -117,20 +117,33 @@ export function getMobileNavigationSnapshot() {
   return mobileNavigationSnapshot;
 }
 
+let initializedSnapshot = false;
+
 function update() {
   const html = document.documentElement;
   const singleColumn = isSingleColumnLayout();
   const mobileClient = isMobileClient();
-  // React 挂载消息行时会反复读取快照，只有视口或客户端变化才重新读取布局。
-  singleColumnSnapshot = singleColumn;
-  mobileNavigationSnapshot = singleColumn || mobileClient;
+  const mobileNavigation = singleColumn || mobileClient;
   const layout = singleColumn ? 'single' : 'wide';
   const input = isTouchClient() ? 'touch' : 'pointer';
   const mobile = String(mobileClient);
+  const changed =
+    !initializedSnapshot ||
+    singleColumnSnapshot !== singleColumn ||
+    mobileNavigationSnapshot !== mobileNavigation ||
+    html.dataset.weqLayout !== layout ||
+    html.dataset.weqInput !== input ||
+    html.dataset.weqMobileClient !== mobile;
+  // React 挂载消息行时会反复读取快照，只有视口或客户端变化才重新读取布局。
+  initializedSnapshot = true;
+  singleColumnSnapshot = singleColumn;
+  mobileNavigationSnapshot = mobileNavigation;
   if (html.dataset.weqLayout !== layout) html.dataset.weqLayout = layout;
   if (html.dataset.weqInput !== input) html.dataset.weqInput = input;
   if (html.dataset.weqMobileClient !== mobile) html.dataset.weqMobileClient = mobile;
-  for (const notify of listeners) notify();
+  if (changed) {
+    for (const notify of listeners) notify();
+  }
 }
 
 export function subscribeResponsiveLayout(notify: () => void): () => void {
