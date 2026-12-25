@@ -275,14 +275,9 @@ export function MessageDisplayOptions() {
         ))}
       </Card>
       <Card title="发送者与装扮" icon={<UsersRound size={15} />}>
-        {renderGroup(groups[1])}
         <QqShowSettings />
+        {renderGroup(groups[1])}
         {renderGroup(groups[0])}
-        <Row
-          settingId="animate-inline-faces"
-          desc="在聊天消息中播放系统小表情的动画。关闭后优先显示静态图。"
-          control={<SharedDisplayToggle name="animateInlineFaces" label="播放小表情动画" />}
-        />
       </Card>
       <Card title="排版与折叠" icon={<LayoutList size={15} />} settingId="custom-message-display">
         <Row

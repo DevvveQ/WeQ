@@ -845,6 +845,11 @@ function AppearanceSection({
             <>
               <MessageDisplayOptions />
               <Card title="正文与预览" icon={<FileText size={15} />}>
+                <Row
+                  settingId="animate-inline-faces"
+                  desc="在聊天消息中播放系统小表情的动画。关闭后优先显示静态图。"
+                  control={<SharedDisplayToggle name="animateInlineFaces" label="播放小表情动画" />}
+                />
                 <VoiceAutoTranscribeSetting />
                 <Row
                   settingId="text-markdown"
