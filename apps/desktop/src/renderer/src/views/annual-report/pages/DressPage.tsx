@@ -147,6 +147,7 @@ function DressWindow({
   era: string;
 }): ReactElement {
   const [shown, setShown] = useState(false);
+  const isShown = shown || (active && reduce);
   const fontReady = outfit.fontId > 0 && assets.fonts.has(outfit.fontId);
   const skin = outfit.bubbleId > 0 ? (assets.bubbles.get(outfit.bubbleId) ?? null) : null;
   const widget = outfit.widgetId > 0 ? (assets.widgets.get(outfit.widgetId) ?? null) : null;
@@ -168,12 +169,16 @@ function DressWindow({
       setShown(false);
       return undefined;
     }
-    const timer = window.setTimeout(() => setShown(true), reduce ? 0 : 260);
+    if (reduce) {
+      setShown(true);
+      return undefined;
+    }
+    const timer = window.setTimeout(() => setShown(true), 260);
     return () => window.clearTimeout(timer);
   }, [active, reduce]);
 
   return (
-    <section className="weq-dress-hero" data-shown={shown ? 'yes' : 'no'}>
+    <section className="weq-dress-hero" data-shown={isShown ? 'yes' : 'no'}>
       <p className="weq-dress-kicker">
         {era}，我最爱这身装扮
         <span className="weq-dress-kicker-rule" aria-hidden />

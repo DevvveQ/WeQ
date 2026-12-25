@@ -5,6 +5,7 @@ import { reportEraLabel, reportNarrativeEra, reportTimePhrase } from '@weq/servi
 import { resourceUrl } from '@renderer/lib/resourceUrl';
 import { PageFrame, type ReportPageProps } from '../pageFrame';
 import { Odometer } from '../Odometer';
+import { usePrefersReducedMotion } from '../Odometer.shared';
 
 function fmt(n: number): string {
   return new Intl.NumberFormat('zh-CN').format(n);
@@ -24,16 +25,22 @@ function fmt(n: number): string {
 export function PokePage({ page, data, active }: ReportPageProps<PokePageData>): ReactElement {
   const era = reportNarrativeEra(data.year);
   const timePhrase = reportTimePhrase(data.year);
+  const reduce = usePrefersReducedMotion();
   const [drawn, setDrawn] = useState(false);
+  const isDrawn = drawn || (active && reduce);
 
   useEffect(() => {
     if (!active) {
       setDrawn(false);
       return undefined;
     }
+    if (reduce) {
+      setDrawn(true);
+      return undefined;
+    }
     const timer = window.setTimeout(() => setDrawn(true), 520);
     return () => window.clearTimeout(timer);
-  }, [active]);
+  }, [active, reduce]);
 
   const hero = data.pokeTotal >= data.pokeMeTotal ? ('out' as const) : ('in' as const);
   const mood =
@@ -121,7 +128,7 @@ export function PokePage({ page, data, active }: ReportPageProps<PokePageData>):
           </div>
         </section>
 
-        <PokeLanes mine={data.pokeTotal} theirs={data.pokeMeTotal} drawn={drawn} />
+        <PokeLanes mine={data.pokeTotal} theirs={data.pokeMeTotal} drawn={isDrawn} />
 
         <p className="weq-poke-mood weq-report-line" style={{ '--i': 6 } as CSSProperties}>
           {mood}

@@ -29,15 +29,20 @@ export function EchoPage({ page, data, active }: ReportPageProps<EchoPageData>):
   const timePhrase = reportTimePhrase(data.year);
   const [drawn, setDrawn] = useState(false);
   const reduce = usePrefersReducedMotion();
+  const isDrawn = drawn || (active && reduce);
 
   useEffect(() => {
     if (!active) {
       setDrawn(false);
       return undefined;
     }
+    if (reduce) {
+      setDrawn(true);
+      return undefined;
+    }
     const timer = window.setTimeout(() => setDrawn(true), 460);
     return () => window.clearTimeout(timer);
-  }, [active]);
+  }, [active, reduce]);
 
   // 主体优先「我参与过的最长一轮」——个人的那一句才值得顶到版心。
   const featured = data.mineLongest ?? data.longest;
@@ -83,7 +88,8 @@ export function EchoPage({ page, data, active }: ReportPageProps<EchoPageData>):
               count={featured.count}
               groupName={featured.groupName}
               mine={mineFeatured}
-              drawn={drawn}
+              active={active}
+              drawn={isDrawn}
               reduce={reduce}
             />
           ) : (
@@ -135,6 +141,7 @@ function EchoStack({
   count,
   groupName,
   mine,
+  active,
   drawn,
   reduce,
 }: {
@@ -142,6 +149,7 @@ function EchoStack({
   count: number;
   groupName: string;
   mine: boolean;
+  active: boolean;
   drawn: boolean;
   reduce: boolean;
 }): ReactElement {
@@ -171,7 +179,13 @@ function EchoStack({
       </div>
       <p className="weq-echo-stack-count">
         <span>这句话连着响了</span>
-        <Odometer value={count} active={drawn} className="weq-echo-num" durationMs={1500} />
+        <Odometer
+          value={count}
+          active={active}
+          delayMs={460}
+          className="weq-echo-num"
+          durationMs={1500}
+        />
         <span>次</span>
       </p>
       {count > lines ? (

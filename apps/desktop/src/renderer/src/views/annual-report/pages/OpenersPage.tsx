@@ -3,6 +3,7 @@ import type { OpenerEntry, OpenersPageData } from '@weq/service';
 import { reportEraLabel, reportTimePhrase } from '@weq/service/report-time';
 import { PageFrame, type ReportPageProps } from '../pageFrame';
 import { Odometer } from '../Odometer';
+import { usePrefersReducedMotion } from '../Odometer.shared';
 import { avatarFromUin } from '../../../lib/avatarResolver';
 import { AvatarPicture } from '../../../components/AvatarPicture';
 
@@ -24,16 +25,22 @@ export function OpenersPage({
   active,
 }: ReportPageProps<OpenersPageData>): ReactElement {
   const selfPct = Math.round(data.selfRatio * 100);
+  const reduce = usePrefersReducedMotion();
   const [open, setOpen] = useState(false);
+  const isOpen = open || (active && reduce);
 
   useEffect(() => {
     if (!active) {
       setOpen(false);
       return undefined;
     }
+    if (reduce) {
+      setOpen(true);
+      return undefined;
+    }
     const timer = window.setTimeout(() => setOpen(true), 560);
     return () => window.clearTimeout(timer);
-  }, [active]);
+  }, [active, reduce]);
 
   const mood =
     selfPct >= 60
@@ -120,7 +127,7 @@ export function OpenersPage({
 
         <section
           className="weq-op-beam weq-report-line"
-          data-open={open ? 'yes' : 'no'}
+          data-open={isOpen ? 'yes' : 'no'}
           style={{ '--i': 3 } as CSSProperties}
         >
           <span className="weq-op-beam-side is-peer">

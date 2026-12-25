@@ -266,18 +266,13 @@ export function HomePage({ page, data, active }: ReportPageProps<HomePageData>):
                       </strong>
 
                       <p className={`weq-home-wheel-count ${countSizeClass(card.sentCount)}`}>
-                        {isActive ? (
-                          <Odometer
-                            value={card.sentCount}
-                            active={active && isActive}
-                            className="weq-home-wheel-number weq-number"
-                            durationMs={1300}
-                          />
-                        ) : (
-                          <span className="weq-home-wheel-number weq-number">
-                            {fmt(card.sentCount)}
-                          </span>
-                        )}
+                        <Odometer
+                          value={card.sentCount}
+                          active={active && isActive}
+                          instant={!isActive}
+                          className="weq-home-wheel-number weq-number"
+                          durationMs={1300}
+                        />
                         <span className="weq-home-wheel-unit">
                           <b>条</b>
                           <i>发言</i>

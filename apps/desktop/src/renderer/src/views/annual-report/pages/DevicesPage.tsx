@@ -38,13 +38,18 @@ export function DevicesPage({
 }: ReportPageProps<DevicesPageData>): ReactElement {
   const reduce = usePrefersReducedMotion();
   const [drawn, setDrawn] = useState(false);
+  const isDrawn = drawn || (active && reduce);
 
   useEffect(() => {
     if (!active) {
       setDrawn(false);
       return undefined;
     }
-    const timer = window.setTimeout(() => setDrawn(true), reduce ? 0 : 280);
+    if (reduce) {
+      setDrawn(true);
+      return undefined;
+    }
+    const timer = window.setTimeout(() => setDrawn(true), 280);
     return () => window.clearTimeout(timer);
   }, [active, reduce]);
 
@@ -61,7 +66,7 @@ export function DevicesPage({
 
   return (
     <PageFrame page={page} active={active} ghost="OS" ghostPlacement="bottom-right">
-      <div className="weq-dev" data-drawn={drawn ? 'yes' : 'no'}>
+      <div className="weq-dev" data-drawn={isDrawn ? 'yes' : 'no'}>
         <header className="weq-dev-kicker weq-report-line" style={{ '--i': 1 } as CSSProperties}>
           <span>{reportEraLabel(data.year)} · 常用设备分布</span>
           <span className="weq-dev-kicker-meta">

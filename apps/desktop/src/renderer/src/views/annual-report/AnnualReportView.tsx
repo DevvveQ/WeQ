@@ -447,19 +447,24 @@ function ReportDeckView({
    * 当前页注册的翻页守卫，供「我的主场」先处理轮盘转动。
    * 存在 ref 里而不是 state：注册/注销发生在页面的 effect 里，用 state 会让
    * context value 变化再触发页面重渲，绕回来又重新注册。
+   * 绑定注册时的 slide ID：退场页冻结视觉渲染态时不触发卸载前的重渲，
+   * 守卫则按 currentSlideRef 立即失效，避免在退场动画期间截走新页的翻页手势。
    */
-  const guardRef = useRef<PageTurnGuard | null>(null);
+  const guardRef = useRef<{ slide: string | undefined; fn: PageTurnGuard } | null>(null);
+  const currentSlideRef = useRef<string | undefined>(undefined);
   const registerPageGuard = useCallback((guard: PageTurnGuard) => {
-    guardRef.current = guard;
+    const entry = { slide: currentSlideRef.current, fn: guard };
+    guardRef.current = entry;
     return () => {
       // 只清掉自己那个 —— 翻页时新页可能已经先注册上来了。
-      if (guardRef.current === guard) guardRef.current = null;
+      if (guardRef.current === entry) guardRef.current = null;
     };
   }, []);
-  const runPageGuard = useCallback(
-    (direction: 1 | -1) => guardRef.current?.(direction) ?? false,
-    [],
-  );
+  const runPageGuard = useCallback((direction: 1 | -1) => {
+    const entry = guardRef.current;
+    if (!entry || entry.slide !== currentSlideRef.current) return false;
+    return entry.fn(direction);
+  }, []);
 
   const setReportFontId = useCallback((itemId: number | null) => {
     // applyReportFont 会先把 ttf 加载好再落 CSS；失败时静默还原（返回 false），
@@ -668,6 +673,7 @@ function ReportDeckView({
   const onEntry = entry && index === 0;
   const currentPage = pages[index - pageOffset];
   const currentSlide = onEntry ? ENTRY_SLIDE : currentPage?.id;
+  currentSlideRef.current = currentSlide;
   const [navigation, setNavigation] = useState({
     current: currentSlide,
     index,
@@ -939,17 +945,20 @@ function ReportDeckView({
           const pageIndex = pages.indexOf(page);
           const state = states[page.id] ?? IDLE_PAGE;
           const current = page.id === currentSlide;
-          const active = current && tabActive;
+          const interactive = current && tabActive;
+          // 退场页在 rp-slide-out 期间冻结离开前的渲染态（不立刻翻 active=false），
+          // 避免销毁里程表滚轮或触发 data-enter="out" 反向过渡与退场动画打架。
+          const pageActive = (current || page.id === leaving) && tabActive;
           return (
             <div
               className={`weq-report-slide${current ? ' is-active' : ''}`}
               key={page.id}
               data-slide-direction={navigation.direction}
-              aria-hidden={!active}
-              inert={!active}
-              tabIndex={active ? 0 : -1}
+              aria-hidden={!interactive}
+              inert={!interactive}
+              tabIndex={interactive ? 0 : -1}
               onScroll={
-                active && state.status === 'ok'
+                interactive && state.status === 'ok'
                   ? (event) => pageScroll.current.set(page.id, event.currentTarget.scrollTop)
                   : undefined
               }
@@ -981,7 +990,7 @@ function ReportDeckView({
               ) : null}
               {state.status === 'ok' ? (
                 <ReportViewContext.Provider value={page.id === 'end' ? endContext : contextValue}>
-                  <ReportPageContent page={page} data={state.data} active={active} />
+                  <ReportPageContent page={page} data={state.data} active={pageActive} />
                 </ReportViewContext.Provider>
               ) : null}
             </div>

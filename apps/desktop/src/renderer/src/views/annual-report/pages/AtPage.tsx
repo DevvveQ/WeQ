@@ -32,16 +32,21 @@ export function AtPage({ page, data, active }: ReportPageProps<AtPageData>): Rea
   const timePhrase = reportTimePhrase(data.year);
   const [drawn, setDrawn] = useState(false);
   const reduce = usePrefersReducedMotion();
+  const isDrawn = drawn || (active && reduce);
 
   useEffect(() => {
     if (!active) {
       setDrawn(false);
       return undefined;
     }
+    if (reduce) {
+      setDrawn(true);
+      return undefined;
+    }
     // 与其它页一致：先让巨字自己站定，再让图表动起来（避免同时抢注意力）。
     const timer = window.setTimeout(() => setDrawn(true), 520);
     return () => window.clearTimeout(timer);
-  }, [active]);
+  }, [active, reduce]);
 
   const mineFirst = data.atTotal >= data.atMeTotal;
   const heroCount = mineFirst ? data.atTotal : data.atMeTotal;
@@ -105,7 +110,7 @@ export function AtPage({ page, data, active }: ReportPageProps<AtPageData>): Rea
           theirs={data.atMeTotal}
           theirsPeople={data.atMePeople}
           mineName={data.atTop?.name ?? null}
-          drawn={drawn}
+          drawn={isDrawn}
           reduce={reduce}
         />
 

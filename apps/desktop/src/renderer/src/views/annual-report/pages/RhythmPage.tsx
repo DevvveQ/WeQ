@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type CSSProperties, type ReactElement } f
 import type { RhythmPageData, RhythmWindow, RhythmWindowKind } from '@weq/service';
 import { reportEraLabel, reportNarrativeEra } from '@weq/service/report-time';
 import { PageFrame, type ReportPageProps } from '../pageFrame';
+import { usePrefersReducedMotion } from '../Odometer.shared';
 
 function fmt(n: number): string {
   return new Intl.NumberFormat('zh-CN').format(n);
@@ -30,16 +31,22 @@ const WEEKDAY_NAMES: Record<number, string> = {
  * 两件图共享一天这条坐标，读起来是一件事，不是两张仪表盘。
  */
 export function RhythmPage({ page, data, active }: ReportPageProps<RhythmPageData>): ReactElement {
+  const reduce = usePrefersReducedMotion();
   const [drawn, setDrawn] = useState(false);
+  const isDrawn = drawn || (active && reduce);
 
   useEffect(() => {
     if (!active) {
       setDrawn(false);
       return undefined;
     }
+    if (reduce) {
+      setDrawn(true);
+      return undefined;
+    }
     const timer = window.setTimeout(() => setDrawn(true), 480);
     return () => window.clearTimeout(timer);
-  }, [active]);
+  }, [active, reduce]);
 
   const main = useMemo(
     () => data.windows.find((window) => window.kind === data.label.kind) ?? null,
@@ -82,9 +89,9 @@ export function RhythmPage({ page, data, active }: ReportPageProps<RhythmPageDat
               peakHour={data.peakHour}
               peakCount={data.peakCount}
               activeHours={data.activeHours}
-              drawn={drawn}
+              drawn={isDrawn}
             />
-            <WeekWall matrix={data.weekdayHourly} mainKind={data.label.kind} drawn={drawn} />
+            <WeekWall matrix={data.weekdayHourly} mainKind={data.label.kind} drawn={isDrawn} />
           </div>
         </section>
       </div>
