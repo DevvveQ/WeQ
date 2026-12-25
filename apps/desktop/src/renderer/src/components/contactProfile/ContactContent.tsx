@@ -380,7 +380,9 @@ export function ContactIdentity({
     localOnly,
     fields: omitBody ? [] : undefined,
   });
-  const avatarClass = `weq-profile-avatar${person.clone ? ' weq-clone-profile-avatar' : ''}`;
+  const [pendantVisible, setPendantVisible] = useState(false);
+  const showPendant = pendant && !person.clone && ['QQ', 'UIN'].includes(person.identityLabel);
+  const avatarClass = `weq-profile-avatar${person.clone ? ' weq-clone-profile-avatar' : ''}${showPendant && pendantVisible ? ' has-pendant' : ''}`;
   const personQq =
     !person.clone && ['QQ', 'UIN'].includes(person.identityLabel) ? person.identityValue : '';
   useEffect(() => {
@@ -390,9 +392,7 @@ export function ContactIdentity({
     <>
       <Avatar name={title} avatarUrl={person.avatarUrl} seed={person.identityValue} />
       {person.clone ? <VirtualConversationBadge /> : null}
-      {pendant && !person.clone && ['QQ', 'UIN'].includes(person.identityLabel) ? (
-        <ContactPendant person={person} />
-      ) : null}
+      {showPendant ? <ContactPendant person={person} onVisibleChange={setPendantVisible} /> : null}
     </>
   );
   return (
@@ -538,18 +538,37 @@ function IdentityNumber({ label, value }: { label: string; value: string }) {
   );
 }
 
-function ContactPendant({ person }: { person: ProfilePerson }) {
+function ContactPendant({
+  person,
+  onVisibleChange,
+}: {
+  person: ProfilePerson;
+  onVisibleChange: (visible: boolean) => void;
+}) {
   const result = useContactDress(person.identityValue, person.kind !== 'bot');
   const url = result.data?.widgetUrl;
+  const [loadedUrl, setLoadedUrl] = useState<string | null>(null);
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const imageRef = useRef<HTMLImageElement>(null);
+  const visible = Boolean(url && loadedUrl === url && failedUrl !== url);
+  useLayoutEffect(() => {
+    const image = imageRef.current;
+    if (url && image?.complete && image.naturalWidth > 0) setLoadedUrl(url);
+  }, [url]);
+  useEffect(() => {
+    onVisibleChange(visible);
+  }, [onVisibleChange, visible]);
+  useEffect(() => () => onVisibleChange(false), [onVisibleChange]);
   if (!url || failedUrl === url) return null;
   return (
     <img
-      className="weq-contact-pendant"
+      ref={imageRef}
+      className={`weq-contact-pendant${visible ? '' : ' is-loading'}`}
       data-pendant-format="preview"
       src={dressUrl(url)}
       alt="头像挂件"
       draggable={false}
+      onLoad={() => setLoadedUrl(url)}
       onError={() => setFailedUrl(url)}
     />
   );

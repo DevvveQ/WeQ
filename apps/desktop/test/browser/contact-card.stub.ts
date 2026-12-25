@@ -12,6 +12,7 @@ export const qa = {
   calls: [] as Array<{ path: string; input: Record<string, unknown> }>,
   settings: normalizeContactCard({
     visible: {
+      pendant: new URLSearchParams(location.search).has('pendant'),
       qid: true,
       company: true,
       description: true,

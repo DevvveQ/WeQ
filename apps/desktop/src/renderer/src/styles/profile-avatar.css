@@ -4,6 +4,9 @@
  * ────────────────────────────────────────────────────────────────────── */
 
 :root {
+  /* 资料卡标签列与头像槽共用宽度和间距，确保昵称等行与正文值严格左对齐。 */
+  --weq-profile-label-width: 96px;
+  --weq-profile-row-gap: 12px;
   /* 正方形预览图（newPreview1/2）与 QQ 装扮页 aioDressPage scale(.6) 同源：头像占画布 60%。 */
   --weq-pendant-avatar-ratio: 0.6;
   --weq-pendant-preview-scale: calc(1 / var(--weq-pendant-avatar-ratio));
@@ -12,16 +15,26 @@
   --weq-pendant-aio-left: -12.5%;
   --weq-pendant-aio-width: 125%;
   --weq-pendant-aio-height: 147.5%;
-  /* 资料卡固定头像画布：始终预留完整挂件画布与四周安全边距，加载/卸载挂件 0px 位移。 */
-  --weq-profile-avatar-size: 54px;
-  --weq-profile-avatar-stage: calc(
-    var(--weq-profile-avatar-size) *
-    var(--weq-pendant-preview-scale)
+  /* 资料卡固定头像画布：与标签列同宽（96px）；无挂件时铺满为圆角正方形，有挂件时按 0.6 比例切圆同心，加载/卸载 0px 位移。 */
+  --weq-profile-avatar-stage: var(--weq-profile-label-width);
+  --weq-profile-avatar-plain-size: var(--weq-profile-avatar-stage);
+  --weq-profile-avatar-plain-radius: 16px;
+  --weq-profile-avatar-size: calc(
+    var(--weq-profile-avatar-stage) *
+    var(--weq-pendant-avatar-ratio)
   );
   --weq-profile-avatar-inset: calc(
     (var(--weq-profile-avatar-stage) - var(--weq-profile-avatar-size)) /
     2
   );
+}
+
+@media (max-width: 720px) {
+  :root {
+    --weq-profile-label-width: 84px;
+    --weq-profile-row-gap: 10px;
+    --weq-profile-avatar-plain-radius: 14px;
+  }
 }
 
 /* 个性主页头像球与挂件同源比例：无挂件与有挂件保持同一头像占比，避免挂件到达后跳变。 */

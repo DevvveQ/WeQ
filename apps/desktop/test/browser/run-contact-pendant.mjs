@@ -140,6 +140,11 @@ try {
           const layout = await button.evaluate((button) => {
             const avatar = button.querySelector('.avatar');
             const art = button.querySelector('.weq-contact-pendant');
+            const identity = button.closest('.weq-contact-identity');
+            const heading = identity?.querySelector('.weq-profile-heading');
+            const firstValue = document.querySelector(
+              '.weq-contact-identity-body .weq-profile-data-value, .weq-profile-data-value',
+            );
             const rect = (element) => {
               const { x, y, width, height } = element.getBoundingClientRect();
               return { x, y, width, height };
@@ -148,11 +153,13 @@ try {
               button: rect(button),
               avatar: rect(avatar),
               art: art ? rect(art) : null,
+              hasPendant: button.classList.contains('has-pendant'),
               radius: getComputedStyle(avatar).borderRadius,
               imageRadius: avatar.querySelector('img')
                 ? getComputedStyle(avatar.querySelector('img')).borderRadius
                 : null,
-              heading: rect(button.nextElementSibling),
+              heading: rect(heading),
+              firstValueLeft: firstValue ? firstValue.getBoundingClientRect().x : null,
               overflow: document.documentElement.scrollWidth > innerWidth,
             };
           });
@@ -170,13 +177,32 @@ try {
                 },
               });
           }
+          const expectedStage = width <= 720 ? 84 : 96;
+          const expectedGap = width <= 720 ? 10 : 12;
+          const expectedPlainRadius = width <= 720 ? '14px' : '16px';
+          const expectedPlainImageRadius = width <= 720 ? '13px' : '15px';
           assert.equal(layout.overflow, false, `${label}: 横向溢出`);
-          assert.equal(layout.button.width, 90, `${label}: 固定画布占位变化`);
-          assert.equal(layout.avatar.width, 54, `${label}: 头像本体尺寸变化`);
-          assert.equal(layout.radius, '50%', `${label}: 头像不是圆形`);
-          if (layout.imageRadius) assert.equal(layout.imageRadius, '50%', `${label}: 图片不是圆形`);
+          assert.equal(layout.button.width, expectedStage, `${label}: 固定画布占位变化`);
+          assert.ok(
+            Math.abs(layout.heading.x - (layout.button.x + expectedStage + expectedGap)) < 0.5,
+            `${label}: 标题未与正文值列左对齐`,
+          );
+          if (layout.firstValueLeft !== null && (surface === 'card' || width <= 720)) {
+            assert.ok(
+              Math.abs(layout.heading.x - layout.firstValueLeft) < 0.5,
+              `${label}: 标题 (${layout.heading.x}) 与名片主体文字 (${layout.firstValueLeft}) 未左对齐`,
+            );
+          }
           if (variant === 'pendant') {
+            assert.equal(layout.hasPendant, true, `${label}: 挂件就绪后缺少 has-pendant`);
             assert.ok(layout.art, `${label}: 缺少挂件`);
+            assert.ok(
+              Math.abs(layout.avatar.width - expectedStage * 0.6) < 0.1,
+              `${label}: 有挂件头像本体尺寸变化 (${layout.avatar.width})`,
+            );
+            assert.equal(layout.radius, '50%', `${label}: 有挂件头像不是圆形`);
+            if (layout.imageRadius)
+              assert.equal(layout.imageRadius, '50%', `${label}: 有挂件图片不是圆形`);
             assert.ok(
               Math.abs(layout.avatar.width / layout.art.width - 0.6) < 0.01,
               `${label}: 挂件与头像比例不匹配`,
@@ -198,7 +224,16 @@ try {
               `${label}: 挂件与标题重叠`,
             );
           } else {
+            assert.equal(layout.hasPendant, false, `${label}: 无挂件仍保留 has-pendant`);
             assert.equal(layout.art, null, `${label}: 普通头像残留挂件`);
+            assert.equal(layout.avatar.width, expectedStage, `${label}: 无挂件头像未铺满固定槽`);
+            assert.equal(layout.radius, expectedPlainRadius, `${label}: 无挂件头像不是圆角正方形`);
+            if (layout.imageRadius)
+              assert.equal(
+                layout.imageRadius,
+                expectedPlainImageRadius,
+                `${label}: 无挂件图片圆角不匹配`,
+              );
           }
           cases++;
         }

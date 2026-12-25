@@ -44,7 +44,7 @@ export function ConversationIdentityCard({
           <div className="weq-profile-hero weq-contact-identity" data-privacy-sensitive>
             <div className="weq-profile-avatar">
               {virtual ? (
-                <VirtualConversationAvatar item={virtual} size={64} />
+                <VirtualConversationAvatar item={virtual} />
               ) : generated?.kind === 'assistant' ? (
                 <span className="avatar has-default merged-avatar" aria-hidden>
                   <Sparkles size={26} />

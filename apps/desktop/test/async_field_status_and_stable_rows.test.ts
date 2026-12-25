@@ -171,7 +171,7 @@ describe('AsyncFieldStatusIcon 与异步稳定布局', () => {
     expect(refetch).toHaveBeenCalledOnce();
   });
 
-  it('ContactIdentity 加载挂件时不切换 has-pendant，以固定绝对叠加层渲染', async () => {
+  it('ContactIdentity 在挂件加载前保持圆角方头像无 has-pendant，加载完成后切圆并保持固定画布，失败时恢复', async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const person: ProfilePerson = {
       id: 'u_pendant',
@@ -205,10 +205,23 @@ describe('AsyncFieldStatusIcon 与异步稳定布局', () => {
       await new Promise((resolve) => setTimeout(resolve, 10));
     });
     const avatar = host.querySelector('.weq-profile-avatar')!;
-    expect(avatar.classList.contains('has-pendant')).toBe(false);
-    const pendant = avatar.querySelector<HTMLImageElement>('.weq-contact-pendant');
+    const pendant = avatar.querySelector<HTMLImageElement>('.weq-contact-pendant')!;
     expect(pendant).not.toBeNull();
-    expect(pendant?.getAttribute('data-pendant-format')).toBe('preview');
+    expect(pendant.getAttribute('data-pendant-format')).toBe('preview');
+    expect(avatar.classList.contains('has-pendant')).toBe(false);
+    expect(pendant.classList.contains('is-loading')).toBe(true);
+
+    await act(async () => {
+      pendant.dispatchEvent(new Event('load'));
+    });
+    expect(avatar.classList.contains('has-pendant')).toBe(true);
+    expect(pendant.classList.contains('is-loading')).toBe(false);
+
+    await act(async () => {
+      pendant.dispatchEvent(new Event('error'));
+    });
+    expect(avatar.classList.contains('has-pendant')).toBe(false);
+    expect(avatar.querySelector('.weq-contact-pendant')).toBeNull();
   });
 
   it('stabilizeRows 不再改写容器 maxHeight，保持固定容器高度语义', () => {

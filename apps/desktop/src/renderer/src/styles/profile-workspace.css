@@ -416,8 +416,8 @@ html[data-theme='dark'] .weq-profile-directory-tab[aria-selected='true'] {
 
 .weq-profile-data-row {
   display: grid;
-  grid-template-columns: 96px minmax(0, 1fr);
-  gap: 12px;
+  grid-template-columns: var(--weq-profile-label-width, 96px) minmax(0, 1fr);
+  gap: var(--weq-profile-row-gap, 12px);
   align-items: start;
   min-height: 32px;
   padding-block: 5px;
@@ -720,11 +720,6 @@ html[data-theme='dark'] .weq-profile-directory-tab[aria-selected='true'] {
 
   .weq-profile-workspace-body > [role='region'] > * {
     max-width: none;
-  }
-
-  .weq-profile-data-row {
-    grid-template-columns: 84px minmax(0, 1fr);
-    gap: 10px;
   }
 }
 

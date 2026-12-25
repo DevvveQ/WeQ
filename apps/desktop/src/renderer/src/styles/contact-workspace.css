@@ -72,7 +72,7 @@
 :is(.weq-contact-profile-v2, .weq-group-page) .weq-profile-page-header .weq-contact-identity {
   flex-wrap: nowrap;
   align-items: center;
-  gap: 14px;
+  gap: var(--weq-profile-row-gap);
   padding: 0;
   border: 0;
 }
