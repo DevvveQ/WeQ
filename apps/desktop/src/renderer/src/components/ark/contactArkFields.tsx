@@ -82,36 +82,57 @@ export function ContactSearch({
   entries,
   icon: Icon,
   placeholder,
+  title,
   value,
+  selectedId,
   onChange,
+  onPick,
   disabled,
+  freeText = false,
+  showPicked = true,
+  pickedQuery = 'name',
+  minListWidth,
 }: {
   entries: readonly ArkContactEntry[];
   icon: typeof UserPlus;
   placeholder: string;
+  title?: string;
   value: string;
+  selectedId?: string;
   onChange: (next: string) => void;
+  onPick?: (entry: ArkContactEntry) => void;
   disabled?: boolean;
+  freeText?: boolean;
+  showPicked?: boolean;
+  pickedQuery?: 'name' | 'id';
+  minListWidth?: number;
 }) {
   const tabActive = useTabActive();
   const ownerDocument = useRenderDocument();
   const viewport = ownerDocument.defaultView ?? window;
   const [query, setQuery] = useState(value);
   const [prevValue, setPrevValue] = useState(value);
-  if (prevValue !== value) {
+  const [expectedValue, setExpectedValue] = useState<string | null>(null);
+  if (!freeText && prevValue !== value) {
     setPrevValue(value);
-    if (!value) setQuery('');
+    if (value !== expectedValue) setQuery(value);
+    setExpectedValue(null);
   }
-  const deferredQuery = useDeferredValue(query);
+  const inputText = freeText ? value : query;
+  const deferredQuery = useDeferredValue(inputText);
   const [open, setOpen] = useState(false);
   const [visibleCount, setVisibleCount] = useState(CONTACT_LIST_PAGE_SIZE);
   const [prevListKey, setPrevListKey] = useState<{
     entries: readonly ArkContactEntry[];
     query: string;
     open: boolean;
-  }>({ entries, query, open });
-  if (prevListKey.entries !== entries || prevListKey.query !== query || prevListKey.open !== open) {
-    setPrevListKey({ entries, query, open });
+  }>({ entries, query: inputText, open });
+  if (
+    prevListKey.entries !== entries ||
+    prevListKey.query !== inputText ||
+    prevListKey.open !== open
+  ) {
+    setPrevListKey({ entries, query: inputText, open });
     if (visibleCount !== CONTACT_LIST_PAGE_SIZE) setVisibleCount(CONTACT_LIST_PAGE_SIZE);
   }
   const inputRef = useRef<HTMLSpanElement | null>(null);
@@ -124,22 +145,23 @@ export function ContactSearch({
     flip: boolean;
   } | null>(null);
 
+  const activeId = selectedId ?? value;
   const picked = useMemo(
-    () => entries.find((entry) => entry.id === value) ?? null,
-    [entries, value],
+    () => (showPicked ? (entries.find((entry) => entry.id === activeId) ?? null) : null),
+    [showPicked, entries, activeId],
   );
 
   const allResults = useMemo(() => {
     if (!tabActive || !open) return [];
     return filterByName(
       entries as ArkContactEntry[],
-      query,
+      inputText,
       (entry) => [entry.name, entry.originalName],
       (entry, needle) =>
         entry.id.includes(needle) || Boolean(entry.sub?.toLowerCase().includes(needle)),
-      query === deferredQuery,
+      inputText === deferredQuery,
     );
-  }, [entries, tabActive, open, query, deferredQuery]);
+  }, [entries, tabActive, open, inputText, deferredQuery]);
 
   const results = useMemo(() => allResults.slice(0, visibleCount), [allResults, visibleCount]);
 
@@ -161,10 +183,16 @@ export function ContactSearch({
       const rect = node.getBoundingClientRect();
       const spaceBelow = viewport.innerHeight - rect.bottom;
       const flip = spaceBelow < 232 && rect.top > spaceBelow;
+      const width = minListWidth
+        ? Math.min(Math.max(rect.width, minListWidth), Math.max(0, viewport.innerWidth - 16))
+        : rect.width;
+      const left = minListWidth
+        ? Math.max(8, Math.min(rect.left, viewport.innerWidth - width - 8))
+        : rect.left;
       setAnchor({
         top: flip ? rect.top - 4 : rect.bottom + 4,
-        left: rect.left,
-        width: rect.width,
+        left,
+        width,
         flip,
       });
     };
@@ -175,18 +203,27 @@ export function ContactSearch({
       viewport.removeEventListener('resize', place);
       viewport.removeEventListener('scroll', place, true);
     };
-  }, [tabActive, open, viewport]);
+  }, [tabActive, open, viewport, minListWidth]);
 
   const listVisible = Boolean(tabActive && open && anchor && results.length > 0);
   useSurfaceRemovalFade(listRef, { enabled: listVisible });
 
   function handleType(text: string): void {
-    setQuery(text);
     setOpen(true);
     if (listRef.current) listRef.current.scrollTop = 0;
+    if (freeText) {
+      onChange(text);
+      return;
+    }
+    setQuery(text);
     const trimmed = text.trim();
-    if (/^\d+$/.test(trimmed)) onChange(trimmed);
-    else if (value) onChange('');
+    if (/^\d+$/.test(trimmed)) {
+      setExpectedValue(trimmed !== value ? trimmed : null);
+      onChange(trimmed);
+    } else if (value) {
+      setExpectedValue('');
+      onChange('');
+    }
   }
 
   function handleListScroll(): void {
@@ -197,14 +234,21 @@ export function ContactSearch({
   }
 
   function pick(entry: ArkContactEntry): void {
-    onChange(entry.id);
-    setQuery(entry.name);
+    if (!freeText) {
+      setQuery(pickedQuery === 'id' ? entry.id : entry.name);
+      setExpectedValue(entry.id !== value ? entry.id : null);
+    }
+    if (onPick) onPick(entry);
+    else onChange(entry.id);
     setOpen(false);
   }
 
   function clear(): void {
+    if (!freeText) {
+      setQuery('');
+      setExpectedValue(null);
+    }
     onChange('');
-    setQuery('');
     if (listRef.current) listRef.current.scrollTop = 0;
     setOpen(false);
   }
@@ -215,8 +259,9 @@ export function ContactSearch({
         <Icon size={14} strokeWidth={1.9} />
         <input
           type="text"
-          value={query}
+          value={inputText}
           placeholder={placeholder}
+          title={title}
           spellCheck={false}
           disabled={disabled}
           onChange={(event) => handleType(event.target.value)}
@@ -224,7 +269,7 @@ export function ContactSearch({
           onBlur={() => setOpen(false)}
         />
         {entries.length > 0 ? <Search size={13} strokeWidth={2} aria-hidden /> : null}
-        {value || query ? (
+        {value || inputText ? (
           <button
             type="button"
             className={cn('ark-contact-clear')}
@@ -273,8 +318,8 @@ export function ContactSearch({
                   <button
                     type="button"
                     role="option"
-                    aria-selected={entry.id === value}
-                    className={cn('ark-contact-row', entry.id === value && 'active')}
+                    aria-selected={entry.id === activeId}
+                    className={cn('ark-contact-row', entry.id === activeId && 'active')}
                     onMouseDown={(event) => event.preventDefault()}
                     onClick={() => pick(entry)}
                   >

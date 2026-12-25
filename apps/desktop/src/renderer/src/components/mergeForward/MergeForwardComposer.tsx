@@ -1,6 +1,11 @@
 import { CompositionButton } from './CompositionButton';
-import { allowedKinds } from './MergeForwardComposer.shared';
+import {
+  allowedKinds,
+  buildReplyContactEntries,
+  parseReplyUin,
+} from './MergeForwardComposer.shared';
 import { ArkSegEditor, type ArkSegEditorContext } from '../ark/ArkSegEditor';
+import { ContactSearch } from '../ark/contactArkFields';
 import { useSurfaceRemovalFade } from '../../hooks/useSurfaceRemovalFade';
 import type { MessageFontSizeEffect } from '@weq/codec';
 /**
@@ -62,6 +67,7 @@ import {
   Sticker,
   Trash2,
   Type,
+  User as UserIcon,
   UserCog,
   UserPlus,
   X,
@@ -1892,7 +1898,16 @@ function SegEditor({
         />
       );
     case 'reply':
-      return <ReplyEditor seg={seg} onChange={onChange} mode={replyMode} />;
+      return (
+        <ReplyEditor
+          seg={seg}
+          onChange={onChange}
+          mode={replyMode}
+          self={self}
+          members={members}
+          arkContext={arkContext}
+        />
+      );
     case 'face':
       return <FaceEditor seg={seg} onChange={onChange} />;
     case 'image': {
@@ -2110,13 +2125,25 @@ function ReplyEditor({
   seg,
   onChange,
   mode = 'compose',
+  self,
+  members,
+  arkContext,
 }: {
   seg: Extract<MfSeg, { t: 'reply' }>;
   onChange: (seg: MfSeg) => void;
   mode?: 'compose' | 'local' | 'send';
+  self: MfPerson;
+  members?: MfPerson[];
+  arkContext?: ArkSegEditorContext;
 }): ReactElement {
   const isLocal = mode === 'local';
   const requireSeq = mode === 'local' || mode === 'send';
+  const friends = arkContext?.contacts?.friends;
+  const candidates = useMemo(
+    () => buildReplyContactEntries({ self, members, friends }),
+    [self, members, friends],
+  );
+  const uinValue = seg.origSenderUin !== undefined ? String(seg.origSenderUin) : '';
   return (
     <div className="weq-mf-reply">
       <div className="weq-mf-grid2">
@@ -2141,30 +2168,55 @@ function ReplyEditor({
         </label>
         <label className="weq-mf-field">
           <span>被引用者 QQ</span>
-          <input
-            className="weq-mf-input"
-            inputMode="numeric"
-            placeholder="可留空"
+          <ContactSearch
+            entries={candidates}
+            icon={UserIcon}
+            value={uinValue}
+            placeholder="搜联系人或填 QQ 号"
             title={
               isLocal
-                ? '可留空'
-                : '显示名仅用于本地预览，不会写入协议报文；留空时 QQ 端可能无法显示引用作者'
+                ? '可留空；可搜索联系人或直接填 QQ 号'
+                : '会写入协议报文；留空时 QQ 端可能无法显示引用作者'
             }
-            value={seg.origSenderUin ?? ''}
-            onChange={(e) => {
-              const digits = e.target.value.replace(/\D/g, '');
+            showPicked={false}
+            pickedQuery="id"
+            minListWidth={240}
+            onChange={(next) => {
+              const digits = next.replace(/\D/g, '');
               onChange({ ...seg, origSenderUin: digits ? Number(digits) : undefined });
+            }}
+            onPick={(entry) => {
+              const uin = parseReplyUin(entry.id);
+              if (uin === undefined) return;
+              onChange({
+                ...seg,
+                origSenderUin: uin,
+                ...(seg.senderName?.trim() ? {} : { senderName: entry.name }),
+              });
             }}
           />
         </label>
         <label className="weq-mf-field">
           <span>显示名</span>
-          <input
-            className="weq-mf-input"
+          <ContactSearch
+            entries={candidates}
+            icon={Type}
+            value={seg.senderName ?? ''}
+            selectedId={uinValue}
             placeholder={isLocal ? '显示名（可留空）' : '仅预览，可留空'}
             title={isLocal ? '写入本地记录的引用发送者显示名' : '仅用于本地预览，不会写入协议报文'}
-            value={seg.senderName ?? ''}
-            onChange={(e) => onChange({ ...seg, senderName: e.target.value || undefined })}
+            freeText
+            showPicked={false}
+            minListWidth={240}
+            onChange={(next) => onChange({ ...seg, senderName: next || undefined })}
+            onPick={(entry) => {
+              const uin = parseReplyUin(entry.id);
+              onChange({
+                ...seg,
+                senderName: entry.name,
+                ...(!seg.origSenderUin && uin !== undefined ? { origSenderUin: uin } : {}),
+              });
+            }}
           />
         </label>
       </div>

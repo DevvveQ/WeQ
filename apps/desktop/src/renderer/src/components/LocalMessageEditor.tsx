@@ -197,7 +197,12 @@ export default function LocalMessageEditor({
   const [error, setError] = useState<string>();
   const self = useMemo(() => person(user), [user]);
   const members = useMemo(
-    () => (conversation?.type === 'group' ? conversation.members.map(person) : undefined),
+    () =>
+      conversation?.type === 'group'
+        ? conversation.members.map(person)
+        : conversation?.type === 'direct'
+          ? [person(conversation.otherUser)]
+          : undefined,
     [conversation],
   );
   const fields = useRef<HTMLFieldSetElement>(null);
