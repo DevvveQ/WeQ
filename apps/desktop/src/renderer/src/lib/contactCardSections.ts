@@ -12,7 +12,7 @@ export const CONTACT_CARD_SECTIONS = [
   { key: 'display', title: '个性展示' },
   { key: 'account', title: 'QQ 账号' },
   { key: 'bot', title: '机器人信息' },
-  { key: 'history', title: '聊天记录' },
+  { key: 'history', title: '历史记录' },
 ] as const;
 export type ContactCardGroup = (typeof CONTACT_CARD_SECTIONS)[number]['key'] | 'tech';
 

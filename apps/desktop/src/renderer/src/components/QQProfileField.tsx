@@ -95,7 +95,7 @@ function QQProfileFieldBody(props: Props) {
     <button
       ref={triggerRef}
       type="button"
-      className="weq-contact-value"
+      className={`weq-contact-value${value ? '' : ' is-empty'}`}
       aria-label={`编辑${label}`}
       title={`编辑${label}`}
       onClick={(event) => {

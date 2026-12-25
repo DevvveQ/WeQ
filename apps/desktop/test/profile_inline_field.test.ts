@@ -493,3 +493,41 @@ it.each([false, true])('备注编辑及读取失败状态（%s）按 Esc 取消�
     document.removeEventListener('keydown', close);
   }
 });
+
+it('QQProfileField 与 ProfileInlineField 空态占位按钮带 is-empty 样式类，有值时不带', () => {
+  render('friendRemark', '');
+  expect(button('编辑备注').textContent).toBe('添加备注');
+  expect(button('编辑备注').classList.contains('is-empty')).toBe(true);
+
+  render('friendRemark', '已有备注');
+  expect(button('编辑备注').textContent).toBe('已有备注');
+  expect(button('编辑备注').classList.contains('is-empty')).toBe(false);
+
+  act(() =>
+    root.render(
+      h(ProfileInlineField, {
+        label: '群昵称',
+        initial: '',
+        editable: true,
+        disabled: false,
+        onSave: async () => true,
+      }),
+    ),
+  );
+  expect(button('编辑群昵称').textContent).toBe('设置群昵称');
+  expect(button('编辑群昵称').classList.contains('is-empty')).toBe(true);
+
+  act(() =>
+    root.render(
+      h(ProfileInlineField, {
+        label: '群昵称',
+        initial: '合成群昵称',
+        editable: true,
+        disabled: false,
+        onSave: async () => true,
+      }),
+    ),
+  );
+  expect(button('编辑群昵称').textContent).toBe('合成群昵称');
+  expect(button('编辑群昵称').classList.contains('is-empty')).toBe(false);
+});

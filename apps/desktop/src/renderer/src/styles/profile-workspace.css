@@ -576,6 +576,21 @@ html[data-theme='dark'] .weq-profile-directory-tab[aria-selected='true'] {
   cursor: pointer;
 }
 
+.weq-contact-card .weq-contact-value.is-empty,
+.weq-contact-card-preview .weq-contact-value.is-empty,
+.weq-profile-workspace-body .weq-contact-value.is-empty,
+.weq-contact-value.is-empty {
+  color: var(--weq-field-placeholder, var(--weq-fg-muted));
+  font-weight: 400;
+}
+
+.weq-contact-card .weq-contact-value.is-empty:hover:not(:disabled),
+.weq-contact-card-preview .weq-contact-value.is-empty:hover:not(:disabled),
+.weq-profile-workspace-body .weq-contact-value.is-empty:hover:not(:disabled),
+.weq-contact-value.is-empty:hover:not(:disabled) {
+  color: var(--weq-fg-secondary);
+}
+
 .weq-contact-card .weq-profile-tags,
 .weq-contact-card-preview .weq-profile-tags,
 .weq-profile-workspace-body .weq-profile-tags,

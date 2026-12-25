@@ -90,6 +90,9 @@ it.each([
     expect(
       [...host.querySelectorAll('.weq-profile-data-label')].map((node) => node.textContent),
     ).toEqual(labels);
+    const buttons = [...host.querySelectorAll<HTMLButtonElement>('.weq-contact-value')];
+    expect(buttons).toHaveLength(labels.length);
+    for (const btn of buttons) expect(btn.classList.contains('is-empty')).toBe(true);
   } finally {
     act(() => root.unmount());
   }

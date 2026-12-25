@@ -39,7 +39,7 @@
   width: 100%;
   min-width: 0;
   padding: 7px 9px;
-  border: 1px solid var(--weq-border-strong);
+  border: 1px solid var(--weq-border-subtle);
   border-radius: 6px;
   color: var(--weq-fg-primary);
   background: var(--weq-bg-surface);
@@ -73,7 +73,7 @@ textarea.weq-qq-write-input {
   width: 48px;
   height: 34px;
   padding: 4px;
-  border: 1px solid var(--weq-border-strong);
+  border: 1px solid var(--weq-border-subtle);
   border-radius: 6px;
   color: var(--weq-fg-primary);
   background: var(--weq-bg-surface);

@@ -1067,7 +1067,7 @@ try {
           '个性展示',
           'QQ 账号',
           '机器人信息',
-          '聊天记录',
+          '历史记录',
         ]);
         assert.deepEqual(
           await settings

@@ -85,7 +85,8 @@ export default function PersonHistoryDialog({
       <div className="weq-person-history">
         <header className="weq-person-history-head">
           <h3 id={id}>
-            <span data-privacy-sensitive>{target.name}</span> · 聊天记录
+            <span data-privacy-sensitive>{target.name}</span> ·{' '}
+            {effectiveNamesOnly ? '历史称呼' : '历史记录'}
           </h3>
           <button type="button" className="weq-compose-x" aria-label="关闭" onClick={onClose}>
             <X size={16} />
@@ -147,7 +148,7 @@ export default function PersonHistoryDialog({
             onClose={onClose}
           />
         ) : (
-          <ContactEmptyState>暂时无法读取聊天记录</ContactEmptyState>
+          <ContactEmptyState>暂时无法读取历史记录</ContactEmptyState>
         )}
       </div>
     </Modal>
@@ -479,7 +480,7 @@ function Results({
         </div>
       ) : null}
       {query.isError ? (
-        <ContactInlineError message="聊天记录读取失败" onRetry={() => void query.refetch()} />
+        <ContactInlineError message="历史记录读取失败" onRetry={() => void query.refetch()} />
       ) : null}
       <div className={`weq-history-body${filter ? ' has-preview' : ''}`}>
         <div className="weq-history-stats">

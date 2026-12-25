@@ -57,7 +57,7 @@ export function QQGroupMemberControls({
                 ) : (
                   <button
                     type="button"
-                    className="weq-contact-value"
+                    className={`weq-contact-value${value?.trim() ? '' : ' is-empty'}`}
                     aria-label={`查看${label}`}
                     disabled={!session.available}
                     onClick={() => setEditing(label)}

@@ -31,7 +31,7 @@ export function PersonHistory({
   );
   if (!entries.length) return null;
   return (
-    <ContactSection title="聊天记录">
+    <ContactSection title="历史记录">
       <div className="weq-profile-entry-list">
         {entries.map((key) => (
           <button
