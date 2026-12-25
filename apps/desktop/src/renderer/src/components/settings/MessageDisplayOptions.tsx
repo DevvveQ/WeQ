@@ -298,7 +298,7 @@ export function MessageDisplayOptions() {
         />
         <Row
           settingId="collapse-long-messages"
-          desc="单条文字消息过长时默认折叠预览并显示「展开全文」，可随时展开或收起。"
+          desc="单条消息渲染高度过高时自动折叠，底部半透明渐隐区域点击展开，可随时收起。"
           control={<SharedDisplayToggle name="collapseLongMessages" label="自动折叠超长消息" />}
         />
       </Card>
