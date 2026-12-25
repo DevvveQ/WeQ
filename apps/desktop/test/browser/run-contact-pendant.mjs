@@ -177,10 +177,11 @@ try {
                 },
               });
           }
-          const expectedStage = width <= 720 ? 84 : 96;
-          const expectedGap = width <= 720 ? 10 : 12;
-          const expectedPlainRadius = width <= 720 ? '14px' : '16px';
-          const expectedPlainImageRadius = width <= 720 ? '13px' : '15px';
+          const expectedStage = 64;
+          const expectedGap = width <= 720 ? 16 : 18;
+          const expectedPendant = width <= 720 ? 90 : 96;
+          const expectedPlainRadius = '14px';
+          const expectedPlainImageRadius = '13px';
           assert.equal(layout.overflow, false, `${label}: 横向溢出`);
           assert.equal(layout.button.width, expectedStage, `${label}: 固定画布占位变化`);
           assert.ok(
@@ -197,7 +198,11 @@ try {
             assert.equal(layout.hasPendant, true, `${label}: 挂件就绪后缺少 has-pendant`);
             assert.ok(layout.art, `${label}: 缺少挂件`);
             assert.ok(
-              Math.abs(layout.avatar.width - expectedStage * 0.6) < 0.1,
+              Math.abs(layout.art.width - expectedPendant) < 0.1,
+              `${label}: 挂件尺寸变化 (${layout.art.width})`,
+            );
+            assert.ok(
+              Math.abs(layout.avatar.width - expectedPendant * 0.6) < 0.1,
               `${label}: 有挂件头像本体尺寸变化 (${layout.avatar.width})`,
             );
             assert.equal(layout.radius, '50%', `${label}: 有挂件头像不是圆形`);

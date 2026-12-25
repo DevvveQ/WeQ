@@ -6,7 +6,7 @@
 }
 
 :is(.weq-contact-profile-v2, .weq-group-page) .weq-profile-page-header {
-  padding-block: 12px;
+  padding-block: 18px;
   padding-inline: var(--weq-profile-page-inset);
 }
 
