@@ -14,8 +14,10 @@ import {
   mergeAssistantConfig,
 } from '@weq/service';
 import {
+  DEFAULT_MAIL_IMAGE_DISPLAY_MODE,
   DEFAULT_MAIL_POLL_INTERVAL_MINUTES,
   mailPollIntervalMinutes,
+  normalizeMailImageDisplayMode,
 } from '@weq/service/mail-wire';
 import {
   APP_SETTING_FIELDS,
@@ -651,6 +653,14 @@ async function entries(ctx: RpcContext, selected: Set<SettingsResetCardId>): Pro
       DEFAULT_MAIL_POLL_INTERVAL_MINUTES,
       async () => {
         await shared.mail.patch({ pollIntervalMinutes: DEFAULT_MAIL_POLL_INTERVAL_MINUTES });
+      },
+    );
+    bind(
+      'mail:image-display',
+      normalizeMailImageDisplayMode(mail.imageDisplayMode),
+      DEFAULT_MAIL_IMAGE_DISPLAY_MODE,
+      async () => {
+        await shared.mail.patch({ imageDisplayMode: DEFAULT_MAIL_IMAGE_DISPLAY_MODE });
       },
     );
     if (selected.has('recall-scope')) {

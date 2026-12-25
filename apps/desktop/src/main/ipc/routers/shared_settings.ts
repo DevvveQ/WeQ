@@ -60,9 +60,11 @@ export const assistantSettingsProcedures = {
     }),
 };
 import {
+  DEFAULT_MAIL_IMAGE_DISPLAY_MODE,
   DEFAULT_MAIL_POLL_INTERVAL_MINUTES,
   MAX_MAIL_POLL_INTERVAL_MINUTES,
   mailPollIntervalMinutes,
+  normalizeMailImageDisplayMode,
 } from '@weq/service/mail-wire';
 
 export function sharedMailPreferences() {
@@ -74,6 +76,9 @@ export function sharedMailPreferences() {
     notifications: channels.banner || channels.system,
     pollIntervalMinutes: mailPollIntervalMinutes(
       value.mailPollIntervalMinutes ?? DEFAULT_MAIL_POLL_INTERVAL_MINUTES,
+    ),
+    imageDisplayMode: normalizeMailImageDisplayMode(
+      value.mailImageDisplayMode ?? DEFAULT_MAIL_IMAGE_DISPLAY_MODE,
     ),
     lastSync: getAppContext().services?.mail.status().lastSync ?? null,
   };
@@ -238,6 +243,7 @@ export const sharedSettingsRouter = router({
             .min(1)
             .max(MAX_MAIL_POLL_INTERVAL_MINUTES)
             .optional(),
+          imageDisplayMode: z.enum(['manual', 'inline', 'all']).optional(),
         }),
       )
       .mutation(({ input }) => {
@@ -258,6 +264,9 @@ export const sharedSettingsRouter = router({
           ...(input.pollIntervalMinutes === undefined
             ? {}
             : { mailPollIntervalMinutes: input.pollIntervalMinutes }),
+          ...(input.imageDisplayMode === undefined
+            ? {}
+            : { mailImageDisplayMode: input.imageDisplayMode }),
         });
         const mail = getAppContext().services?.mail;
         if (input.showUnread !== undefined) mail?.setShowUnread(input.showUnread);

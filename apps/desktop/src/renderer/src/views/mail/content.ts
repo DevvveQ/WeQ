@@ -207,7 +207,29 @@ export function mailExternalLink(value: string): string | null {
   }
 }
 
-export function mailBodyFragment(html: string, images: boolean): DocumentFragment {
+export type MailImagePolicy = 'none' | 'inline' | 'all';
+
+export interface MailBodyImages {
+  ids: string[];
+  inlineIds: string[];
+  externalIds: string[];
+  hasData: boolean;
+  hasInline: boolean;
+  hasExternal: boolean;
+  hasImages: boolean;
+}
+
+const mailInlineUuid = /^[0-9a-f-]{36}$/i;
+
+function isInlineMailImage(image: Element): boolean {
+  return image.getAttribute('data-mail-image-source') === 'inline';
+}
+
+export function mailBodyFragment(
+  html: string,
+  images: boolean | MailImagePolicy,
+): DocumentFragment {
+  const policy: MailImagePolicy = typeof images === 'boolean' ? (images ? 'all' : 'none') : images;
   const fragment = DOMPurify.sanitize(html, {
     RETURN_DOM_FRAGMENT: true,
     USE_PROFILES: { html: true },
@@ -230,9 +252,10 @@ export function mailBodyFragment(html: string, images: boolean): DocumentFragmen
       'audio',
       'source',
     ],
-    FORBID_ATTR: images
-      ? ['srcset', 'ping', 'target', 'download', 'autofocus', 'contenteditable']
-      : ['src', 'srcset', 'ping', 'target', 'download', 'autofocus', 'contenteditable'],
+    FORBID_ATTR:
+      policy === 'none'
+        ? ['src', 'srcset', 'ping', 'target', 'download', 'autofocus', 'contenteditable']
+        : ['srcset', 'ping', 'target', 'download', 'autofocus', 'contenteditable'],
   });
   for (const link of fragment.querySelectorAll('a')) {
     const value = link.getAttribute('href') ?? '';
@@ -246,31 +269,55 @@ export function mailBodyFragment(html: string, images: boolean): DocumentFragmen
   return fragment;
 }
 
-export function mailBodyImages(html: string): { ids: string[]; hasImages: boolean } {
-  const fragment = mailBodyFragment(html, true);
+export function mailBodyImages(html: string): MailBodyImages {
+  const fragment = mailBodyFragment(html, 'all');
   const visible = [...fragment.querySelectorAll('img')].filter(
     (image) => !isHiddenMailImage(image),
   );
-  const ids = [
-    ...new Set(
-      visible
-        .map((image) => image.getAttribute('data-mail-inline') ?? '')
-        .filter((id) => /^[0-9a-f-]{36}$/i.test(id)),
-    ),
-  ];
-  return { ids, hasImages: ids.length > 0 || visible.some((image) => image.hasAttribute('src')) };
+  const inlineIds: string[] = [];
+  const externalIds: string[] = [];
+  const seenInline = new Set<string>();
+  const seenExternal = new Set<string>();
+  for (const image of visible) {
+    const id = image.getAttribute('data-mail-inline') ?? '';
+    if (!mailInlineUuid.test(id)) continue;
+    // 未带来源标记的旧缓存令牌保守归为外链，避免「仅内嵌」误发外部请求。
+    if (isInlineMailImage(image)) {
+      if (!seenInline.has(id)) {
+        seenInline.add(id);
+        inlineIds.push(id);
+      }
+    } else if (!seenExternal.has(id)) {
+      seenExternal.add(id);
+      externalIds.push(id);
+    }
+  }
+  const hasData = visible.some((image) => image.hasAttribute('src'));
+  const hasInline = inlineIds.length > 0 || hasData;
+  const hasExternal = externalIds.length > 0;
+  return {
+    ids: [...new Set([...inlineIds, ...externalIds])],
+    inlineIds,
+    externalIds,
+    hasData,
+    hasInline,
+    hasExternal,
+    hasImages: hasInline || hasExternal,
+  };
 }
 
 export function mailDocument(
   html: string,
-  images: boolean,
+  images: boolean | MailImagePolicy,
   sources: Record<string, string>,
   scheme: 'light' | 'dark' = 'light',
 ): string {
-  const fragment = mailBodyFragment(html, images);
+  const policy: MailImagePolicy = typeof images === 'boolean' ? (images ? 'all' : 'none') : images;
+  const fragment = mailBodyFragment(html, policy);
   if (scheme === 'dark') adaptMailFragmentDarkTheme(fragment);
-  if (images)
+  if (policy !== 'none')
     for (const image of fragment.querySelectorAll('img[data-mail-inline]')) {
+      if (policy === 'inline' && !isInlineMailImage(image)) continue;
       const value = sources[image.getAttribute('data-mail-inline') ?? ''];
       if (value && mailImageData.test(value)) image.setAttribute('src', value);
     }

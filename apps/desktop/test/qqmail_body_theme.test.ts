@@ -47,3 +47,48 @@ it('iframe 文档还没有根元素时布局不抛错，加载后再写入主题
     vi.unstubAllGlobals();
   }
 });
+
+it('三档自动显示图片策略按来源加载且不重复请求已加载内嵌图', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const inlineId = '44444444-4444-4444-8444-444444444444';
+  const externalId = '55555555-5555-4555-8555-555555555555';
+  const sample = `<p>正文<img data-mail-inline="${inlineId}" data-mail-image-source="inline"><img data-mail-inline="${externalId}" data-mail-image-source="external"></p>`;
+  const image = vi.fn(async () => ({ mime: 'image/png', base64: 'AAAA' }));
+  const mailApi = { image } as unknown as MailApi;
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () =>
+      root.render(
+        createElement(MailBody, { html: sample, api: mailApi, imageDisplayMode: 'inline' }),
+      ),
+    );
+    expect(image).toHaveBeenCalledTimes(1);
+    expect(image).toHaveBeenCalledWith(inlineId, expect.any(AbortSignal));
+    const btn = host.querySelector('button')!;
+    expect(btn.textContent).toBe('显示外链图片');
+    await act(async () => btn.click());
+    expect(image).toHaveBeenCalledTimes(2);
+    expect(image).toHaveBeenLastCalledWith(externalId, expect.any(AbortSignal));
+    expect(btn.textContent).toBe('隐藏外链图片');
+
+    image.mockClear();
+    await act(async () =>
+      root.render(
+        createElement(MailBody, { html: sample, api: mailApi, imageDisplayMode: 'manual' }),
+      ),
+    );
+    expect(image).not.toHaveBeenCalled();
+    expect(host.querySelector('button')?.textContent).toBe('显示图片');
+
+    await act(async () =>
+      root.render(createElement(MailBody, { html: sample, api: mailApi, imageDisplayMode: 'all' })),
+    );
+    expect(host.querySelector('button')).toBeNull();
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});

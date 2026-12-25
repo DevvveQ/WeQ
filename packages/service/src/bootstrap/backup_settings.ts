@@ -327,7 +327,7 @@ export function validateSharedPreferences(value: unknown): asserts value is Shar
       groups.mail,
       'sharedPreferences.mail',
       [],
-      ['mailNotifications', 'mailShowUnread', 'mailPollIntervalMinutes'],
+      ['mailNotifications', 'mailShowUnread', 'mailPollIntervalMinutes', 'mailImageDisplayMode'],
     );
     for (const key of ['mailNotifications', 'mailShowUnread'])
       if (mail[key] !== undefined && typeof mail[key] !== 'boolean')
@@ -337,6 +337,13 @@ export function validateSharedPreferences(value: unknown): asserts value is Shar
       mailPollIntervalMinutes(mail.mailPollIntervalMinutes) !== mail.mailPollIntervalMinutes
     )
       fail('sharedPreferences.mail.mailPollIntervalMinutes');
+    if (
+      mail.mailImageDisplayMode !== undefined &&
+      mail.mailImageDisplayMode !== 'manual' &&
+      mail.mailImageDisplayMode !== 'inline' &&
+      mail.mailImageDisplayMode !== 'all'
+    )
+      fail('sharedPreferences.mail.mailImageDisplayMode');
   }
   if (groups.annualReport !== undefined) {
     const report = fields(

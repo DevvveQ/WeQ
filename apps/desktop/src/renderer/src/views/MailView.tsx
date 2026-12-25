@@ -7,6 +7,8 @@ import { MailSettingsSection } from '../components/settings/MailSettingsSection'
 import { useTabActive } from '../components/RetainedTabs.shared';
 import { PageSnapshotScope } from '../components/PageSnapshots';
 import type { MailOpenTarget } from '../lib/mailNavigation';
+import { trpc } from '../trpc/client';
+import { DEFAULT_MAIL_IMAGE_DISPLAY_MODE } from '@weq/service/mail-wire';
 
 export const MailWorkspace = memo(function MailWorkspace({
   active,
@@ -19,6 +21,7 @@ export const MailWorkspace = memo(function MailWorkspace({
 }) {
   const parentActive = useTabActive();
   const foreground = active && parentActive;
+  const preferences = trpc.settings.mail.get.useQuery(undefined, { enabled: foreground });
   const [settingsAnchor, setSettingsAnchor] = useState<HTMLButtonElement | null>(null);
   const closeSettings = () => setSettingsAnchor(null);
   const api = useMemo(() => createMailApi(selfUin), [selfUin]);
@@ -32,6 +35,7 @@ export const MailWorkspace = memo(function MailWorkspace({
           active={foreground}
           searchTarget={searchTarget}
           settingsOpen={Boolean(settingsAnchor)}
+          imageDisplayMode={preferences?.data?.imageDisplayMode ?? DEFAULT_MAIL_IMAGE_DISPLAY_MODE}
           onToggleSettings={(trigger) => setSettingsAnchor((current) => (current ? null : trigger))}
         />
         {settingsAnchor && foreground ? (

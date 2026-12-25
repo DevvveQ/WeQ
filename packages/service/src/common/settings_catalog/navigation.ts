@@ -958,6 +958,13 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
     from: ['mail'],
   },
   {
+    id: 'mail-image-display',
+    section: 'mail',
+    label: '自动显示图片',
+    aliases: ['邮件图片', '显示外链图片', '默认显示图片', '阻止外链图片'],
+    from: ['mail'],
+  },
+  {
     id: 'mail-unread-badge',
     section: 'main-navigation',
     label: '邮箱导航未读角标',

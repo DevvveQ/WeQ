@@ -231,6 +231,7 @@ describe('统一设置来源', () => {
       mailNotifications: true,
       mailShowUnread: true,
       mailPollIntervalMinutes: 1,
+      mailImageDisplayMode: 'inline',
     });
     expect(api.sharedAssistant).toMatchObject({
       customPrompt: '合成提示词',

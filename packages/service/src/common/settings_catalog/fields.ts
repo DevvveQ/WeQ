@@ -559,6 +559,7 @@ export const RUNTIME_SETTING_FIELDS: readonly SettingField[] = [
   field('update', 'prerelease', 'update-prerelease', '检查测试版', 'runtime'),
   field('navigation-badges', 'unread', 'mail-unread-badge', '邮箱导航未读角标', 'runtime'),
   field('mail', 'poll-interval', 'mail-poll-interval', '邮件查询间隔', 'runtime'),
+  field('mail', 'image-display', 'mail-image-display', '自动显示图片', 'runtime'),
   ...SCOPED_NOTIFICATION_EVENTS.map((event) =>
     field(
       'notification-scopes',

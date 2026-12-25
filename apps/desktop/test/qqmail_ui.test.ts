@@ -91,11 +91,54 @@ describe('原生邮箱界面逻辑', () => {
     expect(fragment.querySelector('script,form,input')).toBeNull();
     expect(fragment.querySelector('a')?.hasAttribute('target')).toBe(false);
     expect(fragment.querySelector('a')?.hasAttribute('ping')).toBe(false);
-    expect(mailBodyImages(input)).toEqual({ ids: [id], hasImages: true });
+    expect(mailBodyImages(input)).toEqual({
+      ids: [id],
+      inlineIds: [],
+      externalIds: [id],
+      hasData: false,
+      hasInline: false,
+      hasExternal: true,
+      hasImages: true,
+    });
     const html = mailDocument(input, false, {});
     expect(html).toContain("script-src 'none'");
     expect(html).toContain('no-referrer');
     expect(html).not.toContain('src="https://tracker.invalid');
+  });
+  it('正文区分本地、QQ 内嵌与第三方外链图片并按策略渲染', () => {
+    const inlineId = '44444444-4444-4444-8444-444444444444';
+    const externalId = '55555555-5555-4555-8555-555555555555';
+    const legacyId = '66666666-6666-4666-8666-666666666666';
+    const sample = `<img src="data:image/png;base64,AAAA"><img data-mail-inline="${inlineId}" data-mail-image-source="inline"><img data-mail-inline="${externalId}" data-mail-image-source="external"><img data-mail-inline="${legacyId}">`;
+    expect(mailBodyImages(sample)).toEqual({
+      ids: [inlineId, externalId, legacyId],
+      inlineIds: [inlineId],
+      externalIds: [externalId, legacyId],
+      hasData: true,
+      hasInline: true,
+      hasExternal: true,
+      hasImages: true,
+    });
+    const sources = {
+      [inlineId]: 'data:image/png;base64,BBBB',
+      [externalId]: 'data:image/png;base64,CCCC',
+      [legacyId]: 'data:image/png;base64,DDDD',
+    };
+    const noneDoc = mailDocument(sample, 'none', sources);
+    expect(noneDoc).not.toContain('base64,AAAA');
+    expect(noneDoc).not.toContain('base64,BBBB');
+    expect(noneDoc).not.toContain('base64,CCCC');
+    expect(noneDoc).not.toContain('base64,DDDD');
+    const inlineDoc = mailDocument(sample, 'inline', sources);
+    expect(inlineDoc).toContain('base64,AAAA');
+    expect(inlineDoc).toContain('base64,BBBB');
+    expect(inlineDoc).not.toContain('base64,CCCC');
+    expect(inlineDoc).not.toContain('base64,DDDD');
+    const allDoc = mailDocument(sample, 'all', sources);
+    expect(allDoc).toContain('base64,AAAA');
+    expect(allDoc).toContain('base64,BBBB');
+    expect(allDoc).toContain('base64,CCCC');
+    expect(allDoc).toContain('base64,DDDD');
   });
   it('正文只将实际可加载且可见的图片列为可显示', () => {
     const beaconId = '22222222-2222-4222-8222-222222222222';
@@ -108,7 +151,7 @@ describe('原生邮箱界面逻辑', () => {
     expect(mailBodyImages('<img src="data:image/png;base64,AAAA">').hasImages).toBe(true);
     expect(
       mailBodyImages(`<p>正文</p><img width="1" height="1" alt="" data-mail-inline="${beaconId}">`),
-    ).toEqual({ ids: [], hasImages: false });
+    ).toMatchObject({ ids: [], hasImages: false });
     expect(
       mailBodyImages(
         `<img style="width:1px !important;height:1px !important" data-mail-inline="${beaconId}">`,
@@ -130,15 +173,14 @@ describe('原生邮箱界面逻辑', () => {
     ).toBe(false);
     expect(mailBodyImages(`<img src="${spacerGif}">`).hasImages).toBe(false);
     expect(mailBodyImages(`<img src="${spacerPng}">`).hasImages).toBe(false);
-    expect(mailBodyImages(`<img width="600" height="1" data-mail-inline="${iconId}">`)).toEqual({
-      ids: [iconId],
-      hasImages: true,
-    });
+    expect(
+      mailBodyImages(`<img width="600" height="1" data-mail-inline="${iconId}">`),
+    ).toMatchObject({ ids: [iconId], externalIds: [iconId], hasImages: true });
     expect(
       mailBodyImages(
         `<img width="1" height="1" data-mail-inline="${beaconId}"><img width="16" height="16" data-mail-inline="${iconId}">`,
       ),
-    ).toEqual({ ids: [iconId], hasImages: true });
+    ).toMatchObject({ ids: [iconId], externalIds: [iconId], hasImages: true });
   });
   it('深色模式正文声明 color-scheme 并适配浅色背景、深色文字与边框，保留彩色按钮与浅色模式', () => {
     const githubSample = `<div style="background-color:#ffffff"><h1 style="color:#1f2328">CI workflow run</h1><div style="background-color:#f6f8fa;border:1px solid #d0d7de"><p style="color:#57606a">Some jobs failed</p><a href="https://github.com/org/repo" style="background-color:#1f883d;color:#ffffff">View workflow run</a><a href="https://github.com/org/repo" style="color:#0969da">Details</a></div><table><tr><td bgcolor="#ffebe9" style="color:#cf222e">Failed</td><td style="background-color:#facc15;color:#24292f">Warn</td></tr></table><font color="#333333">Legacy</font></div>`;

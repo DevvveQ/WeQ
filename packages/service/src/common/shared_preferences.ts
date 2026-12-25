@@ -19,7 +19,12 @@ import { normalizeContactOrder } from './contact_directory_preferences';
 import { normalizeIntentSenseConfig, DEFAULT_INTENT_SENSE_CONFIG } from '../account/intent_sense';
 import { normalizeDressConfig } from '../account/dress_config';
 import { mergeAssistantConfig } from '../account/assistant';
-import { mailPollIntervalMinutes } from '../account/mail/wire';
+import {
+  DEFAULT_MAIL_IMAGE_DISPLAY_MODE,
+  mailPollIntervalMinutes,
+  normalizeMailImageDisplayMode,
+  type MailImageDisplayMode,
+} from '../account/mail/wire';
 import { DEFAULT_ANTI_RECALL_CONFIG } from '../account/anti_recall';
 import { DEFAULT_ANNUAL_REPORT_PREFERENCES } from '../account/annual_report/types';
 import { readFileSync } from 'node:fs';
@@ -39,7 +44,12 @@ export interface SharedPreferenceGroups {
   >;
   assistant: AssistantConfig;
   dress: Partial<DressConfig>;
-  mail: { mailNotifications?: boolean; mailShowUnread?: boolean; mailPollIntervalMinutes?: number };
+  mail: {
+    mailNotifications?: boolean;
+    mailShowUnread?: boolean;
+    mailPollIntervalMinutes?: number;
+    mailImageDisplayMode?: MailImageDisplayMode;
+  };
   annualReport: Partial<AnnualReportPreferences>;
   order: Record<string, unknown>;
 }
@@ -122,6 +132,10 @@ export function normalizedSharedPreferences(
       mailNotifications: raw.mail?.mailNotifications ?? DEFAULT_NOTIFICATION_EVENTS.mail.system,
       mailShowUnread: raw.mail?.mailShowUnread !== false,
       mailPollIntervalMinutes: mailPollIntervalMinutes(raw.mail?.mailPollIntervalMinutes),
+      mailImageDisplayMode:
+        raw.mail?.mailImageDisplayMode === undefined
+          ? DEFAULT_MAIL_IMAGE_DISPLAY_MODE
+          : normalizeMailImageDisplayMode(raw.mail.mailImageDisplayMode),
     },
     annualReport: { ...structuredClone(DEFAULT_ANNUAL_REPORT_PREFERENCES), ...raw.annualReport },
     order: normalizeContactOrder(raw.order),
