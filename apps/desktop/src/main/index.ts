@@ -1451,6 +1451,7 @@ async function startDesktop(): Promise<void> {
       developmentUrl,
       remoteDirectory: join(defaultElectronDataRoot, 'remote-network'),
       remoteHelper,
+      resolveSystemProxy: (url) => session.defaultSession.resolveProxy(url),
     });
     void registerDesktopAccount(primaryWindow).catch((error: unknown) =>
       logger.warn('桌面账号服务初始化失败', { error: String(error) }),

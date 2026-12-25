@@ -9,6 +9,7 @@ import {
   remoteInviteInput,
   remoteConnectionMode,
   remotePairingDecisionInput,
+  remoteTailscaleOptionsInput,
 } from '../../../shared/remote_bootstrap';
 import {
   desktopServiceCommand,
@@ -79,6 +80,12 @@ export const remoteRouter = router({
   setTailscaleEnabled: procedure.input(z.object({ enabled: z.boolean() })).mutation(({ input }) =>
     desktopServiceCommand('remote.tailscale', input.enabled, async () => {
       await remoteRuntime.setTailscaleEnabled(input.enabled);
+      return remoteRuntime.status();
+    }),
+  ),
+  setTailscaleOptions: procedure.input(remoteTailscaleOptionsInput).mutation(({ input }) =>
+    desktopServiceCommand('remote.tailscaleOptions', input, async () => {
+      await remoteRuntime.setTailscaleOptions(input);
       return remoteRuntime.status();
     }),
   ),

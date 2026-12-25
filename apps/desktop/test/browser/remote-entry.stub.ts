@@ -63,6 +63,7 @@ export const trpc = {
     setWebAutoStart: toggle('autoStart'),
     openLogin: noop,
     setTailscaleEnabled: noop,
+    setTailscaleOptions: noop,
     changeNetwork: noop,
     decide: noop,
     revoke: noop,

@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { join } from 'node:path';
 import { z } from 'zod/v3';
 import type { Claim } from './pairing';
-import { remoteConnectionMode } from '../../shared/remote_bootstrap';
+import { remoteConnectionMode, tailscaleProxyMode } from '../../shared/remote_bootstrap';
 import { remoteDeviceInfoSchema, remoteConnectionInfoSchema } from '../../shared/remote_device';
 
 const savedSchema = z
@@ -15,6 +15,9 @@ const savedSchema = z
       .optional(),
     mode: remoteConnectionMode,
     tailscaleEnabled: z.boolean().optional(),
+    tailscaleProxyMode: tailscaleProxyMode.optional(),
+    tailscaleProxyUrl: z.string().max(512).optional(),
+    tailscalePreferredDerp: z.number().int().min(0).max(65535).optional(),
     networkIdentity: z
       .string()
       .regex(/^network-[0-9]+$/)
@@ -41,6 +44,8 @@ const savedSchema = z
   .transform((saved) => ({
     ...saved,
     tailscaleEnabled: saved.tailscaleEnabled ?? saved.mode !== 'lan',
+    tailscaleProxyMode: saved.tailscaleProxyMode ?? 'system',
+    tailscalePreferredDerp: saved.tailscalePreferredDerp ?? 0,
   }));
 
 export class RemoteStore {
@@ -50,7 +55,14 @@ export class RemoteStore {
     this.path = join(directory, 'devices.json');
     this.data = existsSync(this.path)
       ? savedSchema.parse(JSON.parse(readFileSync(this.path, 'utf8')))
-      : { enabled: false, mode: 'lan', tailscaleEnabled: false, claims: [] };
+      : {
+          enabled: false,
+          mode: 'lan',
+          tailscaleEnabled: false,
+          tailscaleProxyMode: 'system',
+          tailscalePreferredDerp: 0,
+          claims: [],
+        };
   }
   read() {
     return this.data;

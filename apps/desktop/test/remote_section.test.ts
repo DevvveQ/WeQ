@@ -60,6 +60,7 @@ vi.mock('../src/renderer/src/trpc/client', () => {
         openLogin: mutation(),
         setMode: mutation(),
         setTailscaleEnabled: mutation(),
+        setTailscaleOptions: mutation(),
         changeNetwork: mutation(),
         refreshNetwork: mutation(),
         decide: mutation(),

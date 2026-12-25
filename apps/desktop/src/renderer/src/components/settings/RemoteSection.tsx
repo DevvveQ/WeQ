@@ -290,6 +290,7 @@ function RemoteConnectionSection() {
   const toggle = trpc.remote.setEnabled.useMutation();
   const login = trpc.remote.openLogin.useMutation();
   const tailscale = trpc.remote.setTailscaleEnabled.useMutation();
+  const tailscaleOptions = trpc.remote.setTailscaleOptions.useMutation();
   const changeNetwork = trpc.remote.changeNetwork.useMutation();
   const revoke = trpc.remote.revoke.useMutation();
   const accounts = trpc.remote.accounts.useQuery(undefined, { enabled: active });
@@ -297,6 +298,7 @@ function RemoteConnectionSection() {
   const busy =
     toggle.isLoading ||
     tailscale.isLoading ||
+    tailscaleOptions.isLoading ||
     changeNetwork.isLoading ||
     login.isLoading ||
     revoke.isLoading ||
@@ -329,6 +331,9 @@ function RemoteConnectionSection() {
       onToggle={(enabled) => void act(() => toggle.mutateAsync({ enabled }))}
       onLogin={() => void act(() => login.mutateAsync())}
       onTailscale={(enabled) => void act(() => tailscale.mutateAsync({ enabled }))}
+      onTailscaleOptions={async (options) =>
+        (await act(() => tailscaleOptions.mutateAsync(options))) !== undefined
+      }
       onChangeNetwork={() => void act(() => changeNetwork.mutateAsync())}
       // 不把入网密钥和二维码留在 React Query mutation cache 中。
       onInvite={(input) => act(() => client.remote.invite.mutate(input))}

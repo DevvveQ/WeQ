@@ -15,6 +15,7 @@ const lockoutAndRepairProcedures = new Set([
   'remote.setEnabled',
   'remote.setMode',
   'remote.setTailscaleEnabled',
+  'remote.setTailscaleOptions',
   'remote.changeNetwork',
   'remote.refreshNetwork',
   'remote.openLogin',

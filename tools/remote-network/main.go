@@ -14,27 +14,46 @@ import (
 	"os"
 	"os/signal"
 	"slices"
+	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
 
 	"golang.org/x/net/http/httpproxy"
+	"tailscale.com/client/local"
+	"tailscale.com/tailcfg"
 	"tailscale.com/tsnet"
 )
 
+type derpRegion struct {
+	ID   int    `json:"id"`
+	Code string `json:"code"`
+	Name string `json:"name"`
+}
+
 type event struct {
-	State       string   `json:"state"`
-	AuthURL     string   `json:"authUrl,omitempty"`
-	Address     string   `json:"address,omitempty"`
-	Error       string   `json:"error,omitempty"`
-	Addresses   []string `json:"addresses,omitempty"`
-	Fingerprint string   `json:"fingerprint,omitempty"`
+	State         string       `json:"state"`
+	AuthURL       string       `json:"authUrl,omitempty"`
+	Address       string       `json:"address,omitempty"`
+	Error         string       `json:"error,omitempty"`
+	Addresses     []string     `json:"addresses,omitempty"`
+	Fingerprint   string       `json:"fingerprint,omitempty"`
+	Relay         string       `json:"relay,omitempty"`
+	ProxyMode     string       `json:"proxyMode,omitempty"`
+	ProxyTarget   string       `json:"proxyTarget,omitempty"`
+	PreferredDerp int          `json:"preferredDerp,omitempty"`
+	DerpRegions   []derpRegion `json:"derpRegions,omitempty"`
 }
 
 func main() {
 	if err := run(); err != nil {
-		_ = json.NewEncoder(os.Stdout).Encode(event{State: "error", Error: "网络节点启动失败，请检查网络和控制面配置。"})
+		msg := "网络节点启动失败，请检查网络和控制面配置。"
+		if strings.HasPrefix(err.Error(), "proxy:") {
+			msg = strings.TrimPrefix(err.Error(), "proxy:")
+		}
+		_ = json.NewEncoder(os.Stdout).Encode(event{State: "error", Error: msg})
 		os.Exit(1)
 	}
 }
@@ -46,7 +65,14 @@ func run() error {
 	lanPort := flag.Int("lan-port", 7691, "局域网端口；0 用于隔离测试")
 	control := flag.String("control", "", "可选的自托管控制面地址")
 	mode := flag.String("mode", "tailscale", "lan、tailscale 或 both")
+	proxyMode := flag.String("proxy-mode", "system", "system、off 或 custom")
+	proxyURL := flag.String("proxy-url", "", "自定义 HTTP/HTTPS 代理地址")
+	systemProxy := flag.String("system-proxy", "", "主进程读取的系统 HTTP/HTTPS 代理地址")
+	preferDerp := flag.Int("prefer-derp", 0, "优先使用的 DERP 区域 ID；0 表示自动")
 	flag.Parse()
+	if *preferDerp < 0 || *preferDerp > 65535 {
+		return fmt.Errorf("proxy:无效的中继区域 ID。")
+	}
 	target, err := url.Parse(*backend)
 	if err != nil || target.Scheme != "http" || target.Hostname() != "127.0.0.1" || target.Port() == "" || target.Path != "" || target.User != nil || target.RawQuery != "" || target.Fragment != "" {
 		return fmt.Errorf("backend must be a loopback HTTP origin")
@@ -88,7 +114,11 @@ func run() error {
 			value.AuthURL = lastAuthURL
 		}
 		if value.State == previous.State && value.AuthURL == previous.AuthURL && value.Address == previous.Address &&
-			value.Error == previous.Error && value.Fingerprint == previous.Fingerprint && slices.Equal(value.Addresses, previous.Addresses) {
+			value.Error == previous.Error && value.Fingerprint == previous.Fingerprint &&
+			value.Relay == previous.Relay && value.ProxyMode == previous.ProxyMode &&
+			value.ProxyTarget == previous.ProxyTarget && value.PreferredDerp == previous.PreferredDerp &&
+			slices.Equal(value.Addresses, previous.Addresses) &&
+			slices.Equal(value.DerpRegions, previous.DerpRegions) {
 			return
 		}
 		_ = encoder.Encode(value)
@@ -142,12 +172,15 @@ func run() error {
 			}
 		}()
 	}
-	setupControlDial(ctx, *control)
+	activeProxyMode, activeProxyTarget, err := configureTailscaleProxy(ctx, *control, *proxyMode, *proxyURL, *systemProxy)
+	if err != nil {
+		return err
+	}
 
 	srv := &tsnet.Server{Dir: *state, Hostname: "weq-remote", ControlURL: *control, Logf: func(string, ...any) {}, UserLogf: func(format string, args ...any) {
 		// tsnet 的登录链接只出现在用户日志里；丢弃它会让界面永远停在「已停止」且无法登录。
 		if loginURL := loginURLFromMessage(fmt.Sprintf(format, args...)); loginURL != "" {
-			emit(event{State: "login", AuthURL: loginURL})
+			emit(event{State: "login", AuthURL: loginURL, ProxyMode: activeProxyMode, ProxyTarget: activeProxyTarget})
 		}
 	}}
 	defer srv.Close()
@@ -165,6 +198,11 @@ func run() error {
 			_ = secureServer.Close()
 		}
 	}()
+	var derpRegions []derpRegion
+	var lastDerpFetch time.Time
+	derpApplied := *preferDerp == 0
+	var derpDeadline time.Time
+	appliedDerpID := 0
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	for {
@@ -212,6 +250,21 @@ func run() error {
 						}()
 					}
 				}
+				if derpDeadline.IsZero() {
+					derpDeadline = time.Now().Add(30 * time.Second)
+				}
+				if !derpApplied && time.Now().Before(derpDeadline) {
+					if applyPreferredDERP(ctx, lc, *preferDerp) {
+						derpApplied = true
+						appliedDerpID = *preferDerp
+					}
+				}
+				if lastDerpFetch.IsZero() || time.Since(lastDerpFetch) >= time.Minute {
+					lastDerpFetch = time.Now()
+					if regions := fetchDERPRegions(ctx, lc); len(regions) > 0 {
+						derpRegions = regions
+					}
+				}
 				for _, ip := range status.TailscaleIPs {
 					if ip.Is4() {
 						next = event{State: "online", Address: fmt.Sprintf("http://%s:7691", ip)}
@@ -219,7 +272,14 @@ func run() error {
 					}
 				}
 			}
+			if status.Self != nil {
+				next.Relay = status.Self.Relay
+			}
 		}
+		next.ProxyMode = activeProxyMode
+		next.ProxyTarget = activeProxyTarget
+		next.PreferredDerp = appliedDerpID
+		next.DerpRegions = derpRegions
 		next.Addresses = append([]string(nil), lan.Addresses...)
 		next.Fingerprint = lan.Fingerprint
 		if *mode == "both" && next.State == "online" {
@@ -254,34 +314,242 @@ func loginURLFromMessage(message string) string {
 	return message[index : index+length]
 }
 
-// 只有 Tailscale 会访问控制面。代理环境变量生效且代理自身不可达时，才判断是否可绕过代理。
-func setupControlDial(ctx context.Context, control string) {
-	if control == "" {
-		control = os.Getenv("TS_CONTROL_URL")
+func normalizeHTTPProxy(raw string) (*url.URL, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || len(trimmed) > 512 || strings.ContainsAny(trimmed, " \t\r\n") {
+		return nil, fmt.Errorf("proxy:代理地址无效，请填写 http://主机:端口 或 https://主机:端口。")
 	}
-	if control == "" {
-		control = "https://controlplane.tailscale.com"
+	parsed, err := url.Parse(trimmed)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") ||
+		parsed.Hostname() == "" || parsed.User != nil ||
+		(parsed.Path != "" && parsed.Path != "/") || parsed.RawQuery != "" || parsed.Fragment != "" {
+		return nil, fmt.Errorf("proxy:代理地址无效，请填写 http://主机:端口 或 https://主机:端口。")
 	}
-	probe, err := url.JoinPath(control, "key")
+	if portText := parsed.Port(); portText != "" {
+		port, convErr := strconv.Atoi(portText)
+		if convErr != nil || port < 1 || port > 65535 {
+			return nil, fmt.Errorf("proxy:代理端口必须在 1 到 65535 之间。")
+		}
+	}
+	parsed.Path = ""
+	return parsed, nil
+}
+
+func mergeLoopbackNoProxy(existing string) string {
+	parts := []string{"localhost", "127.0.0.1", "::1"}
+	seen := map[string]bool{"localhost": true, "127.0.0.1": true, "::1": true}
+	for _, item := range strings.Split(existing, ",") {
+		trimmed := strings.TrimSpace(item)
+		if trimmed != "" && !seen[trimmed] {
+			seen[trimmed] = true
+			parts = append(parts, trimmed)
+		}
+	}
+	return strings.Join(parts, ",")
+}
+
+func envNoProxy() string {
+	if value := os.Getenv("NO_PROXY"); strings.TrimSpace(value) != "" {
+		return value
+	}
+	return os.Getenv("no_proxy")
+}
+
+func resolveEffectiveControlURL(control string) string {
+	if control != "" {
+		return control
+	}
+	if envControl := os.Getenv("TS_CONTROL_URL"); envControl != "" {
+		return envControl
+	}
+	return "https://controlplane.tailscale.com"
+}
+
+func controlProxyTarget(control string) string {
+	probe, err := url.JoinPath(resolveEffectiveControlURL(control), "key")
 	if err != nil {
-		return
+		return ""
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, probe, nil)
+	parsed, err := url.Parse(probe)
+	if err != nil || parsed.Hostname() == "" {
+		return ""
+	}
+	proxy, err := httpproxy.FromEnvironment().ProxyFunc()(parsed)
+	if err != nil || proxy == nil {
+		return ""
+	}
+	return proxy.Host
+}
+
+func clearProxyEnv() {
+	for _, key := range []string{"HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"} {
+		_ = os.Unsetenv(key)
+	}
+}
+
+func setHTTPAndHTTPSProxy(proxyURL string, noProxy string) {
+	_ = os.Setenv("HTTPS_PROXY", proxyURL)
+	_ = os.Setenv("https_proxy", proxyURL)
+	_ = os.Setenv("HTTP_PROXY", proxyURL)
+	_ = os.Setenv("http_proxy", proxyURL)
+	_ = os.Setenv("NO_PROXY", noProxy)
+	_ = os.Setenv("no_proxy", noProxy)
+}
+
+func configureTailscaleProxy(ctx context.Context, control, proxyMode, customURL, systemProxy string) (string, string, error) {
+	return configureTailscaleProxyWithProbe(ctx, control, proxyMode, customURL, systemProxy, probeControlKey)
+}
+
+func configureTailscaleProxyWithProbe(
+	ctx context.Context,
+	control, proxyMode, customURL, systemProxy string,
+	probe func(context.Context, *http.Request, *url.URL) bool,
+) (string, string, error) {
+	switch proxyMode {
+	case "off":
+		// 仅清空环境变量；Windows 上 tsnet 仍可能受系统 WinHTTP/WPAD 自动代理影响。
+		clearProxyEnv()
+		return "off", "", nil
+	case "custom":
+		parsed, err := normalizeHTTPProxy(customURL)
+		if err != nil {
+			return "", "", err
+		}
+		clearProxyEnv()
+		// 显式自定义代理不应被宿主遗留的 controlplane/tailscale.com NO_PROXY 跳过。
+		setHTTPAndHTTPSProxy(parsed.String(), "localhost,127.0.0.1,::1")
+		bypassed, target := setupControlDialWithProbe(ctx, control, probe)
+		if bypassed {
+			return "bypass", target, nil
+		}
+		if target == "" {
+			return "direct", "", nil
+		}
+		return "custom", target, nil
+	case "", "system":
+		if envTarget := controlProxyTarget(control); envTarget != "" {
+			bypassed, target := setupControlDialWithProbe(ctx, control, probe)
+			if bypassed {
+				return "bypass", target, nil
+			}
+			if target == "" {
+				return "direct", "", nil
+			}
+			return "env", target, nil
+		}
+		if strings.TrimSpace(systemProxy) != "" {
+			parsed, err := normalizeHTTPProxy(systemProxy)
+			if err != nil {
+				return "direct", "", nil
+			}
+			noProxy := mergeLoopbackNoProxy(envNoProxy())
+			// 先用临时配置核对是否命中控制面，避免 NO_PROXY 排除控制面时仍污染环境变量导致 DERP 误走代理。
+			probeURL, parseErr := url.Parse(resolveEffectiveControlURL(control))
+			if parseErr != nil {
+				return "direct", "", nil
+			}
+			candidate := &httpproxy.Config{
+				HTTPProxy:  parsed.String(),
+				HTTPSProxy: parsed.String(),
+				NoProxy:    noProxy,
+			}
+			if matched, matchErr := candidate.ProxyFunc()(probeURL); matchErr != nil || matched == nil {
+				return "direct", "", nil
+			}
+			setHTTPAndHTTPSProxy(parsed.String(), noProxy)
+			bypassed, target := setupControlDialWithProbe(ctx, control, probe)
+			if bypassed {
+				return "bypass", target, nil
+			}
+			if target == "" {
+				clearProxyEnv()
+				return "direct", "", nil
+			}
+			return "system", target, nil
+		}
+		return "direct", "", nil
+	default:
+		return "", "", fmt.Errorf("proxy:未知的 Tailscale 代理模式。")
+	}
+}
+
+// 只有 Tailscale 会访问控制面。代理环境变量生效且代理自身不可达时，才判断是否可绕过代理。
+func setupControlDialWithProbe(
+	ctx context.Context,
+	control string,
+	probe func(context.Context, *http.Request, *url.URL) bool,
+) (bool, string) {
+	reqProbe, err := url.JoinPath(resolveEffectiveControlURL(control), "key")
+	if err != nil {
+		return false, ""
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqProbe, nil)
 	if err != nil || req.URL.Hostname() == "" {
-		return
+		return false, ""
 	}
 	req.URL.RawQuery = "v=148"
 	config := httpproxy.FromEnvironment()
 	proxy, err := config.ProxyFunc()(req.URL)
 	if err != nil || proxy == nil {
-		return
+		return false, ""
 	}
-	bypass, ok := resolveControlProxyBypass(ctx, req, proxy, config.NoProxy, probeControlKey)
+	bypass, ok := resolveControlProxyBypass(ctx, req, proxy, config.NoProxy, probe)
 	if !ok {
-		return
+		return false, proxy.Host
 	}
-	os.Setenv("NO_PROXY", bypass)
-	os.Setenv("no_proxy", bypass)
+	_ = os.Setenv("NO_PROXY", bypass)
+	_ = os.Setenv("no_proxy", bypass)
+	return true, proxy.Host
+}
+
+func truncateRunes(value string, limit int) string {
+	runes := []rune(value)
+	if len(runes) <= limit {
+		return value
+	}
+	return string(runes[:limit])
+}
+
+func derpRegionsFromMap(dm *tailcfg.DERPMap) []derpRegion {
+	if dm == nil || len(dm.Regions) == 0 {
+		return nil
+	}
+	regions := make([]derpRegion, 0, len(dm.Regions))
+	for _, region := range dm.Regions {
+		if region == nil || len(region.Nodes) == 0 || region.RegionID <= 0 {
+			continue
+		}
+		regions = append(regions, derpRegion{
+			ID:   int(region.RegionID),
+			Code: truncateRunes(region.RegionCode, 32),
+			Name: truncateRunes(region.RegionName, 128),
+		})
+	}
+	sort.Slice(regions, func(i, j int) bool { return regions[i].ID < regions[j].ID })
+	if len(regions) > 128 {
+		regions = regions[:128]
+	}
+	return regions
+}
+
+func fetchDERPRegions(ctx context.Context, lc *local.Client) []derpRegion {
+	probeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	dm, err := lc.CurrentDERPMap(probeCtx)
+	if err != nil {
+		return nil
+	}
+	return derpRegionsFromMap(dm)
+}
+
+// force-prefer-derp 为 Tailscale 调试接口；失败时静默保持自动选路，不阻塞节点运行。
+func applyPreferredDERP(ctx context.Context, lc *local.Client, regionID int) bool {
+	if regionID <= 0 {
+		return true
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	return lc.DebugActionBody(probeCtx, "force-prefer-derp", strings.NewReader(strconv.Itoa(regionID))) == nil
 }
 
 func resolveControlProxyBypass(
