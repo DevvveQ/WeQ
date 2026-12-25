@@ -20,7 +20,7 @@
 .composer.has-extensions > .composer-quote-slot {
   grid-row: 3;
 }
-.composer.has-extensions > :is(.composer-editor, .voice-panel) {
+.composer.has-extensions > :is(.composer-editor, .voice-panel, .composer-element-panel) {
   grid-row: 4;
 }
 
@@ -49,6 +49,31 @@ html[data-weq-layout='single'] .composer.has-extensions > .mobile-composer-expan
 }
 html[data-weq-layout='single'] .composer.has-extensions > .composer-tools {
   grid-row: 4;
+}
+html[data-weq-layout='single'] .chat-pane.has-composer-extensions.has-composer-element-mode {
+  --composer-height: calc(
+    var(--mobile-element-mode-height) +
+    62px +
+    var(--mobile-composer-safe-bottom, 0px) +
+    var(--composer-extensions-height, 0px)
+  ) !important;
+}
+html[data-weq-layout='single']
+  .chat-pane.has-composer-extensions.has-composer-element-mode
+  .composer.has-extensions {
+  grid-template-rows: auto var(--mobile-element-mode-height) 48px;
+}
+html[data-weq-layout='single']
+  .chat-pane.has-composer-extensions.has-composer-element-mode
+  .composer.has-extensions
+  > .composer-element-panel {
+  grid-row: 2;
+}
+html[data-weq-layout='single']
+  .chat-pane.has-composer-extensions.has-composer-element-mode
+  .composer.has-extensions
+  > .composer-tools {
+  grid-row: 3;
 }
 html[data-weq-layout='single']
   .chat-pane.has-composer-extensions:is(.has-composer-emoji-panel, .has-composer-plus-panel) {

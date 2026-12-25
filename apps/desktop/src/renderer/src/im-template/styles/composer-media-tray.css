@@ -2,7 +2,7 @@
   grid-template-rows: 42px 76px minmax(0, 1fr);
 }
 
-.composer.has-media-attachments > .composer-editor {
+.composer.has-media-attachments > :is(.composer-editor, .composer-element-panel) {
   grid-row: 3;
 }
 

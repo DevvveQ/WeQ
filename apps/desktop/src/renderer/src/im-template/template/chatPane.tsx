@@ -7265,8 +7265,9 @@ function ChatPaneContent({
     !mobileComposerExpanded &&
     !hasSingleSend &&
     !flashOpen;
+  const elementModeActive = elementModeOpen && !restrictedSource && !mobileComposerExpanded;
   const hasMobileSendButton =
-    !selectionMode && !voicePanelActive && !flashOpen && hasSendableContent;
+    !selectionMode && !voicePanelActive && !flashOpen && !elementModeActive && hasSendableContent;
   // 红包面板：群聊 / 私聊都能发，浮层形态（不占正文那一行）。
   const redPacketPanelActive = redPacketOpen && !mobileComposerExpanded;
   // 位置共享面板：私聊 / 群聊都能发起，浮层形态。
@@ -7334,7 +7335,6 @@ function ChatPaneContent({
       setLocationCardOpen(false);
     },
   };
-  const elementModeActive = elementModeOpen && !restrictedSource && !mobileComposerExpanded;
   // 引用和附件至少留下同样的一行正文，替换正文的面板则有独立的最小高度。
   const composerPanelReplacesEditor =
     pendingSuperEmoji !== null || voicePanelActive || elementModeActive;
@@ -7654,11 +7654,18 @@ function ChatPaneContent({
           voicePanelActive &&
           voiceRecordBodyVisible &&
           'has-composer-voice-record',
-        (composerVisible || selectionMode) && hasQuote && 'has-composer-quote',
         (composerVisible || selectionMode) &&
+          !elementModeActive &&
+          hasQuote &&
+          'has-composer-quote',
+        (composerVisible || selectionMode) &&
+          !elementModeActive &&
           pendingSuperEmoji !== null &&
           'has-composer-single-send',
-        (composerVisible || selectionMode) && mediaAttachments.length > 0 && 'has-composer-media',
+        (composerVisible || selectionMode) &&
+          !elementModeActive &&
+          mediaAttachments.length > 0 &&
+          'has-composer-media',
         (composerVisible || selectionMode) &&
           composerPanelReplacesEditor &&
           'has-composer-panel-replaces-editor',
@@ -8778,10 +8785,10 @@ function ChatPaneContent({
               desktopComposerHeight === composerContentMinHeight &&
               'single-line-editor',
             hasComposerExtensions && !selectionMode && 'has-extensions',
-            pendingSuperEmoji && 'has-single-send',
+            !elementModeActive && pendingSuperEmoji && 'has-single-send',
             hasMobileSendButton && 'has-mobile-send',
-            mediaAttachments.length > 0 && 'has-media-attachments',
-            hasQuote && 'has-quote',
+            !elementModeActive && mediaAttachments.length > 0 && 'has-media-attachments',
+            !elementModeActive && hasQuote && 'has-quote',
             voicePanelActive && 'voice-open',
             dropActive && 'is-dropping',
             selectionMode && 'selection-mode',

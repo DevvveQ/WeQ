@@ -1275,7 +1275,7 @@ html[data-theme='dark'] .link-card-preview-card {
     grid-row: 2;
   }
 
-  > :is(.composer-editor, .voice-panel) {
+  > :is(.composer-editor, .voice-panel, .composer-element-panel) {
     grid-row: 3;
   }
 }
