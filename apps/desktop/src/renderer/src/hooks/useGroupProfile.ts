@@ -161,6 +161,8 @@ export function useGroupProfile(
     local?.entranceQ || conversation.group.entranceQ,
   );
   const knownName = local?.groupName?.trim() || conversation.group.name?.trim();
+  const isCurrentMember =
+    !conversation.group.membershipKnown || conversation.group.listed !== false;
   const cloudName = useQuery({
     queryKey: ['group-profile-name', binding, conversation.id],
     queryFn: () =>
@@ -169,13 +171,18 @@ export function useGroupProfile(
         target: conversation.id,
         ...binding!,
       }),
-    enabled: enabled && !detail.isFetching && (!knownName?.trim() || knownName === conversation.id),
+    enabled:
+      enabled &&
+      !detail.isFetching &&
+      (isCurrentMember || !knownName?.trim() || knownName === conversation.id),
     ...PROFILE_QUERY_OPTIONS,
   });
   const displayName =
-    knownName && knownName !== conversation.id
-      ? knownName
-      : cloudName.data?.name || knownName || conversation.id;
+    isCurrentMember && cloudName.data?.name
+      ? cloudName.data.name
+      : knownName && knownName !== conversation.id
+        ? knownName
+        : cloudName.data?.name || knownName || conversation.id;
   const localGroup = local
     ? {
         ...conversation.group,

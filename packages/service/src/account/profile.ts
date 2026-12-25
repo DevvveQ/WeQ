@@ -2,10 +2,14 @@
  * ProfileService — fetch user-related metadata (buddy list, categories, etc.).
  */
 
-import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
 import type { AccountSession } from '@weq/account';
 import type { NtHelperBinding } from '@weq/native';
+import {
+  ConfirmedFieldOverlay,
+  profileOverlayKey,
+  type OverlaySource,
+  type ProfileOverlayField,
+} from './confirmed_overlay';
 import type {
   Buddy,
   Category,
@@ -35,71 +39,33 @@ export interface ProfileOnlineDeps {
 }
 
 export interface ProfileServiceOptions {
-  /** 可选持久化路径：记录经云端确认但本机 profile_info.db 尚未同步的备注覆盖。 */
+  /** 可选持久化路径：记录经云端确认但本机 profile_info.db 尚未同步的备注覆盖（旧参数，兼容传入）。 */
   remarkOverridesPath?: string;
-}
-
-interface RemarkOverrideEntry {
-  baseLocalRemark: string;
-  remark: string;
+  /** 可选统一覆盖层实例（与 GroupInfoService 共享同一个按 configId 隔离的持久化文件）。 */
+  confirmedOverlay?: ConfirmedFieldOverlay;
 }
 
 const SELF_PROFILE_CACHE_MS = 1_000;
 
 export class ProfileService {
   private cachedSelfProfile?: { result: Promise<UserProfile | null>; expiresAt: number };
-  private readonly remarkOverrides = new Map<string, RemarkOverrideEntry>();
-  private readonly remarkOverridesPath?: string;
-  private remarkOverridesLoaded = false;
+  private readonly overlay: ConfirmedFieldOverlay;
 
   constructor(
     private readonly session: AccountSession,
     private readonly online?: ProfileOnlineDeps,
     options?: ProfileServiceOptions,
   ) {
-    this.remarkOverridesPath = options?.remarkOverridesPath;
-  }
-
-  private ensureRemarkOverridesLoaded(): void {
-    if (this.remarkOverridesLoaded) return;
-    this.remarkOverridesLoaded = true;
-    if (!this.remarkOverridesPath) return;
-    try {
-      const raw = JSON.parse(readFileSync(this.remarkOverridesPath, 'utf-8')) as unknown;
-      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return;
-      for (const [uid, entry] of Object.entries(raw as Record<string, unknown>)) {
-        if (
-          !uid ||
-          !entry ||
-          typeof entry !== 'object' ||
-          typeof (entry as RemarkOverrideEntry).baseLocalRemark !== 'string' ||
-          typeof (entry as RemarkOverrideEntry).remark !== 'string'
-        )
-          continue;
-        this.remarkOverrides.set(uid, {
-          baseLocalRemark: (entry as RemarkOverrideEntry).baseLocalRemark,
-          remark: (entry as RemarkOverrideEntry).remark,
-        });
-      }
-    } catch {
-      // 文件不存在或损坏时退回纯内存态，不影响正常读取。
-    }
-  }
-
-  private persistRemarkOverrides(): void {
-    if (!this.remarkOverridesPath) return;
-    try {
-      if (this.remarkOverrides.size === 0) {
-        unlinkSync(this.remarkOverridesPath);
-        return;
-      }
-      mkdirSync(dirname(this.remarkOverridesPath), { recursive: true });
-      const tmp = `${this.remarkOverridesPath}.tmp`;
-      writeFileSync(tmp, JSON.stringify(Object.fromEntries(this.remarkOverrides)), 'utf-8');
-      renameSync(tmp, this.remarkOverridesPath);
-    } catch {
-      // 缓存落盘失败不影响内存覆盖与正常读取。
-    }
+    this.overlay =
+      options?.confirmedOverlay ??
+      new ConfirmedFieldOverlay(
+        options?.remarkOverridesPath
+          ? {
+              filePath: options.remarkOverridesPath,
+              legacyRemarkPath: options.remarkOverridesPath,
+            }
+          : {},
+      );
   }
 
   /**
@@ -111,38 +77,57 @@ export class ProfileService {
     uid: string,
     remark: string,
     baseLocalRemark?: string,
-  ): Promise<void> {
-    if (!uid) return;
-    this.ensureRemarkOverridesLoaded();
-    const localRemark =
-      baseLocalRemark ?? (await this.session.profileInfo.getProfile(uid))?.remark ?? '';
-    if (localRemark === remark) {
-      if (this.remarkOverrides.delete(uid)) this.persistRemarkOverrides();
-      return;
-    }
-    const existing = this.remarkOverrides.get(uid);
-    if (existing && existing.baseLocalRemark === localRemark && existing.remark === remark) return;
-    this.remarkOverrides.set(uid, { baseLocalRemark: localRemark, remark });
-    this.persistRemarkOverrides();
+    source: OverlaySource = 'write',
+  ): Promise<boolean> {
+    return this.recordConfirmedField(uid, 'remark', remark, baseLocalRemark, source);
   }
 
-  private applyRemarkOverride<T extends { uid: string; remark: string }>(row: T): T {
-    this.ensureRemarkOverridesLoaded();
-    if (this.remarkOverrides.size === 0) return row;
-    const entry = this.remarkOverrides.get(row.uid);
-    if (!entry) return row;
-    if (row.remark === entry.baseLocalRemark) {
-      return row.remark === entry.remark ? row : { ...row, remark: entry.remark };
+  async recordConfirmedField(
+    uid: string,
+    field: ProfileOverlayField,
+    value: string,
+    baseLocal?: string,
+    source: OverlaySource = 'write',
+  ): Promise<boolean> {
+    if (!uid) return false;
+    let base = baseLocal;
+    if (base === undefined) {
+      const local = await this.session.profileInfo.getProfile(uid);
+      base =
+        field === 'remark'
+          ? (local?.remark ?? '')
+          : field === 'nick'
+            ? (local?.nick ?? '')
+            : field === 'signature'
+              ? (local?.signature ?? '')
+              : String(local?.gender ?? 0);
     }
-    this.remarkOverrides.delete(row.uid);
-    this.persistRemarkOverrides();
-    return row;
+    const changed = this.overlay.record(profileOverlayKey(uid, field), value, base, source);
+    if (changed && uid === this.session.selfUid) this.invalidateSelfProfile();
+    return changed;
   }
 
-  private applyRemarkOverrides<T extends { uid: string; remark: string }>(rows: T[]): T[] {
-    this.ensureRemarkOverridesLoaded();
-    if (this.remarkOverrides.size === 0 || rows.length === 0) return rows;
-    return rows.map((row) => this.applyRemarkOverride(row));
+  private applyProfileOverlay(row: UserProfile): UserProfile {
+    const remark = this.overlay.apply(profileOverlayKey(row.uid, 'remark'), row.remark);
+    const nick = this.overlay.apply(profileOverlayKey(row.uid, 'nick'), row.nick);
+    const signature = this.overlay.apply(profileOverlayKey(row.uid, 'signature'), row.signature);
+    const localGender = String(row.gender ?? 0);
+    const genderText = this.overlay.apply(profileOverlayKey(row.uid, 'gender'), localGender);
+    const gender = genderText === localGender ? row.gender : Number(genderText);
+    if (
+      remark === row.remark &&
+      nick === row.nick &&
+      signature === row.signature &&
+      gender === row.gender
+    ) {
+      return row;
+    }
+    return { ...row, remark, nick, signature, gender };
+  }
+
+  private applyProfileOverlays(rows: UserProfile[]): UserProfile[] {
+    if (rows.length === 0) return rows;
+    return rows.map((row) => this.applyProfileOverlay(row));
   }
 
   private requireOnline(): ProfileOnlineDeps {
@@ -166,9 +151,12 @@ export class ProfileService {
     keyword: string,
     includePinyinCandidates = false,
   ): Promise<CachedContactSearchHit[]> {
-    return this.applyRemarkOverrides(
-      await this.session.profileInfo.searchContacts(keyword, includePinyinCandidates),
-    );
+    const rows = await this.session.profileInfo.searchContacts(keyword, includePinyinCandidates);
+    return rows.map((row) => {
+      const remark = this.overlay.apply(profileOverlayKey(row.uid, 'remark'), row.remark);
+      const nick = this.overlay.apply(profileOverlayKey(row.uid, 'nick'), row.nick);
+      return remark === row.remark && nick === row.nick ? row : { ...row, remark, nick };
+    });
   }
 
   /** 导出选择器读取完整好友目录，不截断为密友值榜前若干名。 */
@@ -208,7 +196,7 @@ export class ProfileService {
    */
   async getProfile(uid: string): Promise<UserProfile | null> {
     const profile = await this.session.profileInfo.getProfile(uid);
-    return profile ? this.applyRemarkOverride(profile) : null;
+    return profile ? this.applyProfileOverlay(profile) : null;
   }
 
   /** 来源人物先读本地群成员与资料，缺昵称或头像身份时才在线补全。 */
@@ -268,14 +256,20 @@ export class ProfileService {
    */
   async getProfileByUin(uin: bigint): Promise<UserProfile | null> {
     const profile = await this.session.profileInfo.getProfileByUin(uin);
-    return profile ? this.applyRemarkOverride(profile) : null;
+    return profile ? this.applyProfileOverlay(profile) : null;
   }
 
   /**
    * Batch-resolve nicknames by uid (uid→nick map for the ones we have cached).
    */
   async nicksByUids(uids: string[]): Promise<Record<string, string>> {
-    return this.session.profileInfo.nicksByUids(uids);
+    const map = await this.session.profileInfo.nicksByUids(uids);
+    for (const uid of uids) {
+      if (!Object.hasOwn(map, uid)) continue;
+      const next = this.overlay.apply(profileOverlayKey(uid, 'nick'), map[uid] ?? '');
+      if (next && next !== map[uid]) map[uid] = next;
+    }
+    return map;
   }
 
   async nicksByUins(uins: readonly bigint[]): Promise<Record<string, string>> {
@@ -283,14 +277,19 @@ export class ProfileService {
   }
 
   async memberNamesByUids(uids: readonly string[]) {
-    return this.applyRemarkOverrides(await this.session.profileInfo.memberNamesByUids(uids));
+    const rows = await this.session.profileInfo.memberNamesByUids(uids);
+    return rows.map((row) => {
+      const remark = this.overlay.apply(profileOverlayKey(row.uid, 'remark'), row.remark);
+      const nick = this.overlay.apply(profileOverlayKey(row.uid, 'nick'), row.nick);
+      return remark === row.remark && nick === row.nick ? row : { ...row, remark, nick };
+    });
   }
 
   /**
    * Batch-resolve full profiles by uid (cached profiles only).
    */
   async profilesByUids(uids: string[]): Promise<UserProfile[]> {
-    return this.applyRemarkOverrides(await this.session.profileInfo.profilesByUids(uids));
+    return this.applyProfileOverlays(await this.session.profileInfo.profilesByUids(uids));
   }
 
   /**
@@ -326,7 +325,7 @@ export class ProfileService {
    * List all cached profiles with pagination.
    */
   async listProfiles(limit = 100, offset = 0): Promise<UserProfile[]> {
-    return this.applyRemarkOverrides(await this.session.profileInfo.listProfiles(limit, offset));
+    return this.applyProfileOverlays(await this.session.profileInfo.listProfiles(limit, offset));
   }
 
   /**
@@ -337,9 +336,12 @@ export class ProfileService {
     limit = 100,
     offset = 0,
   ): Promise<Array<{ uid: string; uin: string; nick: string; remark: string; intimacy: number }>> {
-    return this.applyRemarkOverrides(
-      await this.session.profileInfo.listFriendsByIntimacy(limit, offset),
-    );
+    const rows = await this.session.profileInfo.listFriendsByIntimacy(limit, offset);
+    return rows.map((row) => {
+      const remark = this.overlay.apply(profileOverlayKey(row.uid, 'remark'), row.remark);
+      const nick = this.overlay.apply(profileOverlayKey(row.uid, 'nick'), row.nick);
+      return remark === row.remark && nick === row.nick ? row : { ...row, remark, nick };
+    });
   }
 
   /**

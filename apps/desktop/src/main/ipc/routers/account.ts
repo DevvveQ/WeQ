@@ -141,6 +141,7 @@ import {
   getAppContext,
   requireBootstrap,
   dbEventBus,
+  setWatchedProfileUids,
   matchLiveGroupKeyword,
   type LiveMessageNoticeBatch,
   accountEventBus,
@@ -319,6 +320,7 @@ import {
   type MessagePageOptions,
 } from '@weq/service';
 import type { GroupInfoChange } from '../../group_info_watch';
+import type { ProfileInfoChange } from '../../profile_info_watch';
 import type { QqLiveBusinessBatch, QqLivePeer } from '../../../shared/qq_live_business';
 import type { GroupReactionStates } from '../../qq_sync/group_reaction_watch';
 import {
@@ -1914,6 +1916,12 @@ export const accountRouter = router({
     },
     (input) => requireExpectedAccount(input.expectedAccountUin, input.expectedAccountConfigId),
     assertCurrentAccountWritable,
+    {
+      groupChanged: (groupCode) =>
+        dbEventBus.emit('group-info-changed', { at: Date.now(), groupCode, directory: false }),
+      profileChanged: (uids) =>
+        uids.length && dbEventBus.emit('profile-info-changed', { at: Date.now(), uids }),
+    },
   ),
   analysisReports: createAnalysisReportsRouter((input) =>
     requireExpectedAccount(input.expectedAccountUin, input.expectedAccountConfigId),
@@ -5241,6 +5249,44 @@ export const accountRouter = router({
         requireExpectedAccount(input.expectedAccountUin, input.expectedAccountConfigId) !== services
       )
         throw new Error('账号已切换，请重新读取资料');
+      if (input.kind === 'group' && names?.nick) {
+        const changed = await services.groupInfo.recordConfirmedGroupField(
+          input.target,
+          'name',
+          names.nick,
+          { source: 'cloud', requireCurrent: true },
+        );
+        if (changed) {
+          dbEventBus.emit('group-info-changed', {
+            at: Date.now(),
+            groupCode: input.target,
+            directory: false,
+          });
+        }
+      } else if (input.kind === 'user' && local?.uid && local.isFriend && names) {
+        const nickChanged = names.nick
+          ? await services.profile.recordConfirmedField(
+              local.uid,
+              'nick',
+              names.nick,
+              undefined,
+              'cloud',
+            )
+          : false;
+        const remarkChanged =
+          'remark' in names && names.remark !== undefined
+            ? await services.profile.recordConfirmedField(
+                local.uid,
+                'remark',
+                names.remark,
+                undefined,
+                'cloud',
+              )
+            : false;
+        if (nickChanged || remarkChanged) {
+          dbEventBus.emit('profile-info-changed', { at: Date.now(), uids: [local.uid] });
+        }
+      }
       return {
         name: names?.nick ?? '',
         remark: names && 'remark' in names ? names.remark : undefined,
@@ -7605,6 +7651,34 @@ export const accountRouter = router({
       };
       dbEventBus.on('group-info-changed', handler);
       return () => dbEventBus.off('group-info-changed', handler);
+    });
+  }),
+
+  /** 登记当前可见/已打开的非好友 UID，供资料库监听精准对比而不扫全表。 */
+  setWatchedProfileUids: procedure
+    .input(
+      exportAccountBindingInput.extend({
+        uids: z.array(z.string().max(128)).max(512),
+      }),
+    )
+    .mutation(({ input }) => {
+      requireExpectedAccount(input.expectedAccountUin, input.expectedAccountConfigId);
+      setWatchedProfileUids(input.uids);
+      return { ok: true as const };
+    }),
+
+  /** 好友或已登记可见联系人的昵称、备注、签名发生变化。 */
+  onProfileInfoChanged: procedure.input(exportAccountBindingInput).subscription(({ input }) => {
+    const services = requireExpectedAccount(
+      input.expectedAccountUin,
+      input.expectedAccountConfigId,
+    );
+    return observable<ProfileInfoChange>((emit) => {
+      const handler = (change: ProfileInfoChange): void => {
+        if (getAppContext().services === services) emit.next(change);
+      };
+      dbEventBus.on('profile-info-changed', handler);
+      return () => dbEventBus.off('profile-info-changed', handler);
     });
   }),
 

@@ -6,7 +6,7 @@ import { ProfileInlineField } from './ProfileInlineField';
 import { ContactInlineError, ContactRow } from './contactProfile/ContactRow';
 import { QQWriteResult } from './QQWriteControls';
 import { useProfileFieldEscape } from '../hooks/useProfileFieldEscape';
-import { syncRemarkQueryCaches } from '../lib/qqPeerUpdates';
+import { syncGroupQueryCaches, syncRemarkQueryCaches } from '../lib/qqPeerUpdates';
 import { groupPermission } from '@weq/service/qq-permissions';
 
 type Field = 'friendRemark' | 'groupRemark' | 'groupName' | 'friendCategory';
@@ -171,6 +171,14 @@ function QQProfileFieldEditor({
     { ...input, uid: target },
     { ...options, enabled: session.available && field === 'friendRemark' },
   );
+  const remoteGroupName = trpc.account.qqWrite.groupNameState.useQuery(
+    { ...input, groupId: Number(target) },
+    { ...options, enabled: session.available && field === 'groupName' },
+  );
+  const remoteGroupRemark = trpc.account.qqWrite.groupRemarkState.useQuery(
+    { ...input, groupId: Number(target) },
+    { ...options, enabled: session.available && field === 'groupRemark' },
+  );
   const roster = trpc.account.qqWrite.friendRoster.useQuery(input, {
     ...options,
     enabled: session.available && field === 'friendCategory',
@@ -208,10 +216,13 @@ function QQProfileFieldEditor({
     field === 'friendRemark'
       ? ((remark.data ? remark.data.remark : peer.data?.remark) ?? '')
       : field === 'groupName'
-        ? (peer.data?.groupName ?? '')
+        ? ((remoteGroupName.data ? remoteGroupName.data.name : peer.data?.groupName) ?? '')
         : field === 'friendCategory'
           ? String(categoryId ?? '')
-          : (peer.data?.remark ?? '');
+          : ((remoteGroupRemark.data?.remark !== undefined &&
+            remoteGroupRemark.data?.remark !== null
+              ? remoteGroupRemark.data.remark
+              : peer.data?.remark) ?? '');
   const retry = async () => {
     await Promise.all([
       peer.refetch(),
@@ -288,11 +299,27 @@ function QQProfileFieldEditor({
                 profileUid: group ? undefined : target,
                 confirmedRemark: field === 'friendRemark' ? value : undefined,
                 groupCode: group ? target : undefined,
+                confirmedGroup:
+                  field === 'groupName'
+                    ? { field: 'name', value }
+                    : field === 'groupRemark'
+                      ? { field: 'remark', value }
+                      : undefined,
                 requireReadback: true,
                 readbackSuccessText: value ? `${label}已保存` : `${label}已清空`,
                 readback: async () => {
                   if (field === 'friendRemark') {
                     const updated = await remark.refetch();
+                    if (updated.error) throw updated.error;
+                    return updated.data != null && (updated.data.remark ?? '') === value;
+                  }
+                  if (field === 'groupName') {
+                    const updated = await remoteGroupName.refetch();
+                    if (updated.error) throw updated.error;
+                    return updated.data != null && updated.data.name === value;
+                  }
+                  if (field === 'groupRemark') {
+                    const updated = await remoteGroupRemark.refetch();
                     if (updated.error) throw updated.error;
                     return updated.data != null && (updated.data.remark ?? '') === value;
                   }
@@ -307,12 +334,7 @@ function QQProfileFieldEditor({
                   }
                   const updated = await peer.refetch();
                   if (updated.error) throw updated.error;
-                  return (
-                    updated.data != null &&
-                    (field === 'groupName'
-                      ? updated.data.groupName
-                      : (updated.data.remark ?? '')) === value
-                  );
+                  return updated.data != null && (updated.data.remark ?? '') === value;
                 },
               },
             );
@@ -341,6 +363,8 @@ function QQProfileFieldEditor({
                   { kind: 'group', groupCode: target },
                   value,
                 );
+              } else if (field === 'groupName') {
+                syncGroupQueryCaches(cache, session.binding, target, { groupName: value });
               } else {
                 void cache.invalidateQueries({
                   queryKey: [
@@ -350,10 +374,6 @@ function QQProfileFieldEditor({
                     nameTarget ?? target,
                   ],
                 });
-                if (group) {
-                  void cache.invalidateQueries({ queryKey: ['group-profile'] });
-                  void cache.invalidateQueries({ queryKey: ['group-profile-name'] });
-                }
               }
               if (field === 'friendCategory') void utils.account.listCategories.invalidate();
             }

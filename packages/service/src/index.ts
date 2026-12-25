@@ -405,6 +405,17 @@ export {
 } from './account/buddy_analytics';
 export { GroupNotifyService } from './account/group_notify';
 export type { GroupNotifyOnlineDeps } from './account/group_notify';
+export { displayGroupName, type GroupDisplayNameInput } from './common/display_name';
+export {
+  ConfirmedFieldOverlay,
+  groupOverlayKey,
+  profileOverlayKey,
+  type ConfirmedFieldOverlayOptions,
+  type ConfirmedOverlayEntry,
+  type GroupOverlayField,
+  type OverlaySource,
+  type ProfileOverlayField,
+} from './account/confirmed_overlay';
 export { ProfileService } from './account/profile';
 export type { ProfileOnlineDeps } from './account/profile';
 export {

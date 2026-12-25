@@ -1,4 +1,5 @@
 import type { AccountSession } from '@weq/account';
+import { displayGroupName } from '../../common/display_name';
 import {
   databaseRequestPriority,
   databaseRequestSignal,
@@ -382,7 +383,7 @@ export function createReportQueries(
               const bucket = byCode.get(code);
               return {
                 groupCode: code,
-                groupName: group.groupName || code,
+                groupName: displayGroupName(group, code),
                 memberCount: group.memberCount,
                 sentCount: bucket?.sent ?? 0,
                 totalCount: bucket?.total ?? 0,
@@ -488,7 +489,7 @@ export function createReportQueries(
         );
         return details.map((group) => ({
           groupCode: String(group.groupCode),
-          groupName: group.groupName || String(group.groupCode),
+          groupName: displayGroupName(group, String(group.groupCode)),
         }));
       },
       /** 一个群里按 uid/uin 批量解析群名片。两个都传时按 uid 去重。 */

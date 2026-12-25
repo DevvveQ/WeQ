@@ -275,7 +275,13 @@ export function OverlapChord({
                   }
                 >
                   <title>
-                    {`${byCode.get(link.pair.a)?.group.name} ↔ ${byCode.get(link.pair.b)?.group.name}\n共同成员 ${link.pair.weight} 人`}
+                    {`${(() => {
+                      const a = byCode.get(link.pair.a)?.group;
+                      return a?.remark?.trim() || a?.name || '';
+                    })()} ↔ ${(() => {
+                      const b = byCode.get(link.pair.b)?.group;
+                      return b?.remark?.trim() || b?.name || '';
+                    })()}\n共同成员 ${link.pair.weight} 人`}
                   </title>
                 </path>
               );
@@ -298,7 +304,7 @@ export function OverlapChord({
                   <path
                     className={`weq-ov-chord-arc${picked === arc.group.code ? ' is-picked' : ''}`}
                     d={arcPath(cx, cy, rOuter, rInner * 0.82, arc.a0, arc.a1)}
-                    aria-label={`${arc.group.name}，成员 ${arc.group.memberCount} 人，交集总量 ${arc.group.overlapSum}`}
+                    aria-label={`${arc.group.remark?.trim() || arc.group.name}，成员 ${arc.group.memberCount} 人，交集总量 ${arc.group.overlapSum}`}
                     onMouseEnter={(event) => {
                       setHovered(arc.group.code);
                       const rect = wrapRef.current?.getBoundingClientRect();
@@ -364,9 +370,10 @@ export function OverlapChord({
                       transform={`rotate(${(arc.mid * 180) / Math.PI + (flip ? 180 : 0)} ${labelX} ${labelY + 4})`}
                       opacity={dim ? 0.35 : 1}
                     >
-                      {arc.group.name.length > 12
-                        ? `${arc.group.name.slice(0, 12)}…`
-                        : arc.group.name}
+                      {(() => {
+                        const label = arc.group.remark?.trim() || arc.group.name;
+                        return label.length > 12 ? `${label.slice(0, 12)}…` : label;
+                      })()}
                     </text>
                   ) : null}
                 </g>
@@ -460,8 +467,8 @@ export function OverlapChord({
                 }
               >
                 <AvatarPicture className="weq-ov-chord-pair-avatar" src={group.avatarUrl} group />
-                <span className="weq-ov-chord-pair-name" title={group.name}>
-                  {group.name}
+                <span className="weq-ov-chord-pair-name" title={group.remark?.trim() || group.name}>
+                  {group.remark?.trim() || group.name}
                 </span>
                 <span className={`weq-ov-chord-pair-weight${weight === 0 ? ' is-zero' : ''}`}>
                   <NumericText>{weight === 0 ? '无' : `${weight}`}</NumericText>

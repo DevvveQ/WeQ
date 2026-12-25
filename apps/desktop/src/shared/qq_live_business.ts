@@ -6,7 +6,7 @@ export const QQ_INPUT_STATUS = { typing: 1, stopped: 2, speaking: 3 } as const;
 
 export type QqLiveBusinessEvent =
   | { kind: 'friend-request'; uid: string }
-  | { kind: 'friend-add'; uid: string }
+  | { kind: 'friend-add'; uid: string; nickname?: string }
   | { kind: 'group-request'; groupCode: string }
   | {
       kind: 'input-status';

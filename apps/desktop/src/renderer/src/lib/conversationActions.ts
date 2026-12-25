@@ -4,6 +4,7 @@ import type { Conversation } from '../im-template/template/types';
 import type { AnalysisTarget } from '../views/analysis/model';
 import { generatedContentContainer } from '../../../shared/content_selection';
 import { classifyChatType } from '@weq/codec';
+import { displayGroupName } from '@weq/service/display-name';
 
 export function conversationSourceLabel(conversation?: Conversation): string | undefined {
   if (!conversation) return undefined;
@@ -131,7 +132,7 @@ export function conversationRoamingTarget(
     return {
       kind: 'group',
       conv: conversation.group.id,
-      name: conversation.group.name || conversation.group.id,
+      name: displayGroupName(conversation.group, conversation.group.id),
     };
   if (conversation.type === 'direct' && /^u_[A-Za-z0-9_-]{1,125}$/.test(conversation.otherUser.id))
     return {

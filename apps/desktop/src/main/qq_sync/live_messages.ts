@@ -61,7 +61,11 @@ function businessEvent(
         uidPattern.test(event.uid) &&
         (!event.toUid || event.toUid === selfUid)
       )
-        return { kind: event.kind, uid: event.uid };
+        return {
+          kind: event.kind,
+          uid: event.uid,
+          ...(event.nickname ? { nickname: event.nickname } : {}),
+        };
       return;
     case 'input-status': {
       if (event.toUid !== selfUid || event.fromUid === selfUid || !uidPattern.test(event.fromUid))

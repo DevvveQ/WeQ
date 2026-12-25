@@ -34,8 +34,8 @@ export function contactTitle(
   const remark = kind === 'direct' ? contact.senderRemark || contact.targetGroupNick : '';
   return (
     remark ||
-    contact.targetDisplayName ||
     contact.targetRemark ||
+    contact.targetDisplayName ||
     contact.senderDisplayName ||
     contact.senderNick ||
     datalineName(contact.targetUid) ||

@@ -118,6 +118,7 @@ interface ConvWire {
   targetUid: string;
   targetUin: string;
   targetDisplayName: string;
+  targetRemark?: string;
 }
 
 /**
@@ -279,7 +280,10 @@ export function AntiRecallDialog({
         const kind = kindOf(c.chatType, c.targetUid);
         const dataline = isDataline(c.chatType);
         const name =
-          c.targetDisplayName || (dataline ? datalineName(c.targetUid) : null) || c.targetUid;
+          c.targetRemark ||
+          c.targetDisplayName ||
+          (dataline ? datalineName(c.targetUid) : null) ||
+          c.targetUid;
         const label = kind === 'group' ? '群聊' : kind === 'dataline' ? '数据线' : '私聊';
         return {
           id: c.targetUid,

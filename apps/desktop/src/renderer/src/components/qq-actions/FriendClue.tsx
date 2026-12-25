@@ -45,7 +45,10 @@ export function SourceGroup({
   );
   const info = !query.error && query.data?.groupId === groupId ? query.data : null;
   const known = directory?.real?.find((item) => item.type === 'group' && item.id === code);
-  const name = info?.name || (known?.type === 'group' ? known.group.name : null);
+  const name =
+    known?.type === 'group'
+      ? known.group.remark?.trim() || info?.name || known.group.name
+      : info?.name || null;
   const label = directoryLink ? name || code : source || '未知';
   const conversation =
     known?.type === 'group'

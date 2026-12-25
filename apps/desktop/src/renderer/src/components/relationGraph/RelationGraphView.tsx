@@ -960,7 +960,9 @@ function GroupPickerModal({ groups, mode, value, onClose, onConfirm }) {
                 >
                   <AvatarPicture className="weq-grouppick-avatar" src={avatar} group />
                   <span className="weq-grouppick-meta">
-                    <strong title={group.name}>{group.name || group.code}</strong>
+                    <strong title={group.remark?.trim() || group.name}>
+                      {group.remark?.trim() || group.name || group.code}
+                    </strong>
                     <small>
                       命中{' '}
                       <span className="weq-number weq-number-inherit">{group.sharedCount}</span> 位

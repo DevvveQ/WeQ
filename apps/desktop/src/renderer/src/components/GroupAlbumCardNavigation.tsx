@@ -1,4 +1,5 @@
 import { useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { displayGroupName } from '@weq/service/display-name';
 import {
   GroupAlbumCardNavigationContext,
   type GroupAlbumCardTarget,
@@ -80,7 +81,10 @@ export function GroupAlbumCardNavigationProvider({
       );
       setRequest({
         target: { ...target },
-        groupName: known?.type === 'group' ? known.group.name : `群 ${target.groupCode}`,
+        groupName:
+          known?.type === 'group'
+            ? displayGroupName(known.group, target.groupCode)
+            : `群 ${target.groupCode}`,
         expectedAccountUin: uin,
         expectedAccountConfigId: configId,
         revision: crypto.randomUUID(),

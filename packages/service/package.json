@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     "./analysis-report": "./src/common/analysis_report.ts",
+    "./display-name": "./src/common/display_name.ts",
     "./task-display": "./src/common/task_display.ts",
     "./notification-settings": "./src/common/notification_settings.ts",
     "./qq-capability-mode": "./src/common/qq_capability_mode.ts",

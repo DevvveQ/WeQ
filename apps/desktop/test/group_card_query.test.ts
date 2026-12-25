@@ -142,7 +142,7 @@ it('名片和资料页按需读取本人时间且复用查询；inactive 不启�
     await new Promise((resolve) => setTimeout(resolve, 20));
   });
   expect(mock.detail).toHaveBeenCalledTimes(1);
-  expect(mock.names).not.toHaveBeenCalled();
+  expect(mock.names).toHaveBeenCalledTimes(1);
   expect(mock.preview).toHaveBeenCalledTimes(1);
   expect(mock.extended).toHaveBeenCalledOnce();
   expect(mock.extended).toHaveBeenCalledWith({

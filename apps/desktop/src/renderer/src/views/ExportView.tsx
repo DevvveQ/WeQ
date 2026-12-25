@@ -263,6 +263,7 @@ interface ConvWire {
   targetUid: string;
   targetUin: string;
   targetDisplayName: string;
+  targetRemark?: string;
   messageCount?: number;
 }
 
@@ -277,6 +278,7 @@ interface SelfProfileWire {
 interface GroupWire {
   groupCode: string;
   groupName: string;
+  remark?: string;
   memberCount: number;
 }
 
@@ -898,6 +900,20 @@ function ExportToolBody({
     return () => sub.unsubscribe();
   }, [utils, pushToast]);
 
+  const groupItems = useMemo<PickItem[]>(() => {
+    return ((groups.data ?? []) as GroupWire[]).map((g) => ({
+      id: g.groupCode,
+      name: g.remark?.trim() || g.groupName || g.groupCode,
+      avatarUrl: groupAvatarUrl(g.groupCode),
+      kind: 'group',
+      meta: `${fmtCount(g.memberCount || 0)} 人`,
+    }));
+  }, [groups.data]);
+  const groupDisplayNameByCode = useMemo(
+    () => new Map(groupItems.map((g) => [g.id, g.name])),
+    [groupItems],
+  );
+
   const convItems = useMemo<PickItem[]>(() => {
     const counts = conversationCounts.data;
     return ((conversations.data ?? []) as ConvWire[]).map((c) => {
@@ -906,7 +922,11 @@ function ExportToolBody({
       const count = rawCount !== undefined ? Number(rawCount) : undefined;
       const dataline = isDataline(c.chatType);
       const name =
-        c.targetDisplayName || (dataline ? datalineName(c.targetUid) : null) || c.targetUid;
+        (kind === 'group'
+          ? groupDisplayNameByCode.get(c.targetUid) || c.targetRemark || c.targetDisplayName
+          : c.targetRemark || c.targetDisplayName) ||
+        (dataline ? datalineName(c.targetUid) : null) ||
+        c.targetUid;
       const kindLabel = kind === 'group' ? '群聊' : '私聊';
       return {
         id: c.targetUid,
@@ -921,7 +941,7 @@ function ExportToolBody({
         meta: count !== undefined ? `${fmtCount(count)} 条 · ${kindLabel}` : kindLabel,
       };
     });
-  }, [conversations.data, conversationCounts.data]);
+  }, [conversations.data, conversationCounts.data, groupDisplayNameByCode]);
 
   // 频道私聊选择列表：id = nodeId，总数取会话本地消息计数。
   const guildItems = useMemo<PickItem[]>(() => {
@@ -980,7 +1000,7 @@ function ExportToolBody({
       })
       .map((c) => ({
         id: c.targetUin,
-        name: c.targetDisplayName || c.targetUid,
+        name: c.targetRemark || c.targetDisplayName || c.targetUid,
         avatarUrl: convAvatarUrl('c2c', c.targetUid, c.targetUin),
         kind: 'c2c' as const,
         uin: c.targetUin,
@@ -1027,16 +1047,6 @@ function ExportToolBody({
     qzoneInitial.targets,
     extraQzoneTargets,
   ]);
-
-  const groupItems = useMemo<PickItem[]>(() => {
-    return ((groups.data ?? []) as GroupWire[]).map((g) => ({
-      id: g.groupCode,
-      name: g.groupName || g.groupCode,
-      avatarUrl: groupAvatarUrl(g.groupCode),
-      kind: 'group',
-      meta: `${fmtCount(g.memberCount || 0)} 人`,
-    }));
-  }, [groups.data]);
 
   // 好友分组 chips（导出联系人 · 好友）。
   const catItems = useMemo<Array<{ id: number; name: string; count: number }>>(() => {

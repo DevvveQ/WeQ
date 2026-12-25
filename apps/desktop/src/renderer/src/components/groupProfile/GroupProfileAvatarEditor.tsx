@@ -10,6 +10,7 @@ export function GroupProfileAvatarEditor({ groupCode }: { groupCode: string }) {
   const action = useQQAction(`group-avatar:${groupCode}`);
   const mutation = trpc.account.qqWrite.groupAvatar.useMutation();
   const cache = useQueryClient();
+  const utils = trpc.useUtils();
   const showError = useDialog((state) => state.showError);
   const error = action.error || (action.result?.error ? action.result.text : '');
   useEffect(() => {
@@ -33,7 +34,11 @@ export function GroupProfileAvatarEditor({ groupCode }: { groupCode: string }) {
               )
             ) {
               refreshGroupAvatar(groupCode);
-              void cache.invalidateQueries({ queryKey: ['group-profile'] });
+              void Promise.all([
+                cache.invalidateQueries({ queryKey: ['group-profile'] }),
+                utils.account.listAllGroups.invalidate(),
+                utils.account.listRecentContacts.invalidate(),
+              ]);
             }
           })();
         }}

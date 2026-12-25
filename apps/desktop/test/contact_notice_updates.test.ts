@@ -16,6 +16,8 @@ const f = vi.hoisted(() => ({
       listBuddyRequests: { invalidate: vi.fn() },
       listGroupNotifies: { invalidate: vi.fn() },
       listBuddies: { invalidate: vi.fn() },
+      listProfiles: { invalidate: vi.fn() },
+      listRecentContacts: { invalidate: vi.fn() },
       getProfile: { invalidate: vi.fn() },
       getProfilesByUids: { invalidate: vi.fn() },
       qqActions: { requestInbox: { invalidate: vi.fn(), setData: vi.fn() } },
@@ -87,6 +89,8 @@ function fixture(panel: 'friend' | 'group' | null = null) {
   f.utils.account.listBuddies.invalidate.mockImplementation(() =>
     queryClient.invalidateQueries(['local', 'buddy']),
   );
+  f.utils.account.listProfiles.invalidate.mockImplementation(() => Promise.resolve());
+  f.utils.account.listRecentContacts.invalidate.mockImplementation(() => Promise.resolve());
   f.utils.account.getProfile.invalidate.mockImplementation(() => Promise.resolve());
   f.utils.account.getProfilesByUids.invalidate.mockImplementation(() => Promise.resolve());
   f.utils.account.qqActions.requestInbox.invalidate.mockImplementation(({ kind }) =>
@@ -158,6 +162,8 @@ it('未打开联系人或通知面板也刷新对应本地列表，不读取在�
   await tick(1);
   expect(reads.buddy).toHaveBeenCalledTimes(2);
   expect(reads.contactProfile).toHaveBeenCalledTimes(2);
+  expect(f.utils.account.listProfiles.invalidate).toHaveBeenCalledTimes(1);
+  expect(f.utils.account.listRecentContacts.invalidate).toHaveBeenCalledTimes(1);
   expect(f.utils.account.getProfile.invalidate).toHaveBeenCalledTimes(1);
   expect(f.utils.account.getProfilesByUids.invalidate).toHaveBeenCalledTimes(1);
   expect(reads.online).not.toHaveBeenCalled();

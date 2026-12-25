@@ -113,6 +113,7 @@ export function NotificationScopeEditor({
             {
               id: `dataline:${row.targetUid}`,
               name:
+                row.targetRemark ||
                 row.targetDisplayName ||
                 (dataline ? datalineName(row.targetUid) : null) ||
                 row.targetUid,
@@ -128,7 +129,7 @@ export function NotificationScopeEditor({
         return [
           {
             id: `${kind}:${row.targetUid}`,
-            name: row.targetDisplayName || row.targetUid,
+            name: row.targetRemark || row.targetDisplayName || row.targetUid,
             kind,
             uin: row.targetUin,
             avatarUrl: convAvatarUrl(kind, row.targetUid, row.targetUin),

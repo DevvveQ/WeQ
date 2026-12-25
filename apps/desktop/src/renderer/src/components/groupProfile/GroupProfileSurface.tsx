@@ -11,6 +11,7 @@ import { ChatNavigationContext, GroupMessagePreviewContext } from '../../lib/cha
 import { OverlayLayer } from '../OverlayLayer';
 import { MemberProfileCard } from '../MemberProfileCard';
 import { useGroupProfile } from '../../hooks/useGroupProfile';
+import { displayGroupName } from '@weq/service/display-name';
 import { GroupWorkspace } from './GroupWorkspace';
 import { GroupProfileFeatures } from './GroupProfileFeatures';
 import { GroupCardContent, GroupCardIdentity } from './GroupCardContent';
@@ -167,7 +168,7 @@ function GroupProfileBody({
                     ? {
                         kind: 'group',
                         conv: conversation.id,
-                        title: conversation.group.name,
+                        title: displayGroupName(conversation.group, conversation.id),
                         groupConversation: conversation,
                       }
                     : undefined
@@ -258,7 +259,7 @@ function GroupProfileBody({
           member={member.value}
           anchor={member.anchor}
           groupCode={conversation.generated ? undefined : conversation.id}
-          groupName={conversation.group.name}
+          groupName={displayGroupName(conversation.group, conversation.id)}
           onClose={() => setMember(null)}
         />
       ) : null}

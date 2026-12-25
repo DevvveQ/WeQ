@@ -10,6 +10,7 @@
  */
 
 import { classifyChatType } from '@weq/codec';
+import { displayGroupName } from '@weq/service/display-name';
 import type { Contact, Conversation, GroupConversation } from '../im-template/template/types';
 import type { ContentSelection } from '../../../shared/content_selection';
 import {
@@ -131,7 +132,7 @@ export function exportEntryForWorkspace(ctx: WorkspaceContext): ExportEntry {
       label: ctx.contact
         ? `导出联系人（选中 ${ctx.contact.displayName || ctx.contact.identityValue}）`
         : ctx.groupConversation
-          ? `导出联系人（群「${ctx.groupConversation.group.name || ctx.groupConversation.group.id}」）`
+          ? `导出联系人（群「${displayGroupName(ctx.groupConversation.group, ctx.groupConversation.group.id)}」）`
           : '导出联系人',
       selection: { owner: { kind: 'contacts', container: 'friends' }, scope: { type: 'all' } },
     };
@@ -190,7 +191,7 @@ export function exportEntryForConversation(conversation: Conversation): ExportEn
   if (conversation.type === 'group')
     return {
       mode: 'full',
-      label: `导出「${conversation.group.name || conversation.group.id}」`,
+      label: `导出「${displayGroupName(conversation.group, conversation.group.id)}」`,
       selection: {
         owner: { kind: 'messages', container: `group:${conversation.group.id}` },
         scope: { type: 'all' },
@@ -214,7 +215,8 @@ export function exportEntryForConversation(conversation: Conversation): ExportEn
 }
 
 export function conversationTitle(conversation: Conversation): string {
-  if (conversation.type === 'group') return conversation.group.name || conversation.group.id;
+  if (conversation.type === 'group')
+    return displayGroupName(conversation.group, conversation.group.id);
   if (conversation.type === 'direct')
     return conversation.otherUser.displayName || conversation.otherUser.identityValue;
   return conversation.title;

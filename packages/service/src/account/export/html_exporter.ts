@@ -1,4 +1,5 @@
 import { systemFaceLabel } from '../../common/system_face_text';
+import { displayGroupName } from '../../common/display_name';
 /**
  * HTML exporter — render a conversation as a self-contained web page of chat
  * bubbles (QQ / WeChat style), streamed to disk one message at a time.
@@ -811,7 +812,7 @@ export async function exportToHtml(
   let convName = opts.name;
   if (opts.kind === 'group') {
     const meta = deps.groupMeta ? await deps.groupMeta(opts.conv).catch(() => null) : null;
-    if (meta?.name) convName = opts.name || meta.name;
+    if (meta) convName = opts.name || displayGroupName(meta, opts.conv);
     opts.onProgress?.({ current: 0, message: '解析成员…' });
     senders = await resolveGroupSenders(
       msgs,

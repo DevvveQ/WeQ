@@ -17,6 +17,7 @@ export function useQqLiveBusiness(
   onReactionEvent?: (event: ReactionEventWire) => void,
   onInputStatusRecord?: (event: InputStatusEventWire) => void,
   latestPeerMessage?: { uid: string; id: string; atMs: number },
+  onProfilesChanged?: (uids: readonly string[]) => void,
 ) {
   const utils = trpc.useUtils();
   const queryClient = useQueryClient();
@@ -38,6 +39,7 @@ export function useQqLiveBusiness(
   const onRecord = useStableCallback(recordInput);
   const onReaction = useStableCallback(onReactionEvent);
   const onInputRecord = useStableCallback(onInputStatusRecord);
+  const onProfiles = useStableCallback(onProfilesChanged);
   const queryUtils = useStableCallback(() => utils);
 
   useEffect(() => {
@@ -118,8 +120,11 @@ export function useQqLiveBusiness(
               queueRefresh('friend-directory', () => {
                 void utils.account.listBuddies.invalidate();
                 void utils.account.listBuddyRequests.invalidate();
+                void utils.account.listProfiles.invalidate();
+                void utils.account.listRecentContacts.invalidate();
               });
               queueRefresh(`friend:${event.uid}`, () => {
+                onProfiles?.([event.uid]);
                 void utils.account.getProfile.invalidate({ uid: event.uid });
                 void queryClient.invalidateQueries({
                   queryKey: ['contact-profile', uin, configId, event.uid],
@@ -226,6 +231,7 @@ export function useQqLiveBusiness(
     onRecord,
     onReaction,
     onInputRecord,
+    onProfiles,
   ]);
 
   useEffect(() => {

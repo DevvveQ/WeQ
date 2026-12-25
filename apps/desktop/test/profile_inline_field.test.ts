@@ -65,6 +65,8 @@ vi.mock('../src/renderer/src/trpc/client', () => {
         groupName: mock.groupName,
       };
     if (name === 'friendRemarkState') return { remark: mock.remark };
+    if (name === 'groupNameState') return { name: mock.groupName };
+    if (name === 'groupRemarkState') return { remark: mock.remark };
     return {
       categories: mock.categories,
       friends: [{ uid: 'u_peer', categoryId: mock.categoryId }],
@@ -104,6 +106,8 @@ vi.mock('../src/renderer/src/trpc/client', () => {
         qqWrite: {
           peerState: query('peerState'),
           friendRemarkState: query('friendRemarkState'),
+          groupNameState: query('groupNameState'),
+          groupRemarkState: query('groupRemarkState'),
           friendRoster: query('friendRoster'),
           friendRemark: mutation('friendRemark'),
           groupRemark: mutation('groupRemark'),

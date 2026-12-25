@@ -86,13 +86,16 @@ function GroupWorkspace({
     ...PROFILE_QUERY_OPTIONS,
   });
   const name = (value: string) => {
-    if (value === code && detail.data?.groupName) return detail.data.groupName;
-    if (value === contact.profileContext?.groupCode)
-      return contact.profileContext.groupName || value;
     const conversation = directory?.real?.find(
       (item) => item.type === 'group' && item.id === value,
     );
-    return conversation?.type === 'group' ? conversation.group.name : value;
+    if (value === code && detail.data)
+      return detail.data.remark?.trim() || detail.data.groupName?.trim() || value;
+    if (conversation?.type === 'group')
+      return conversation.group.remark?.trim() || conversation.group.name || value;
+    if (value === contact.profileContext?.groupCode)
+      return contact.profileContext.groupName || value;
+    return value;
   };
   const row = code ? rows.get(code) : undefined;
   const source =

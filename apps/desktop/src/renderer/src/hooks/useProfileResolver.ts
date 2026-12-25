@@ -36,8 +36,15 @@ export function useProfileResolver<T extends { uid: string }>(
   primed: readonly T[] | undefined,
   fallback?: readonly T[],
 ): ProfileResolver<T> {
-  // listProfiles 没覆盖到、按需补全回来的 profile。
-  const [resolved, setResolved] = useState<Record<string, T>>({});
+  // listProfiles 没覆盖到、按需补全回来的 profile，附带当时预热快照代次，防止旧值永久盖住新预热。
+  const [resolved, setResolved] = useState<Record<string, { profile: T; primedSeq: number }>>({});
+  const primedRef = useRef(primed);
+  const primedSeqRef = useRef(0);
+  if (primedRef.current !== primed) {
+    primedRef.current = primed;
+    primedSeqRef.current += 1;
+  }
+  const primedSeq = primedSeqRef.current;
   // 已发起过请求的 uid（含查无结果的），用于去重。用 ref 以便在同一轮
   // resolveProfiles 内即时生效，不必等 state 提交。
   const inFlightRef = useRef<Set<string>>(new Set());
@@ -64,10 +71,14 @@ export function useProfileResolver<T extends { uid: string }>(
     // 持久快照只负责先显示；不阻止缺失项按需读回，也不覆盖新的本地资料。
     const map = new Map((fallback ?? []).map((profile) => [profile.uid, profile]));
     for (const [uid, profile] of primedMap) map.set(uid, profile);
-    // 补全结果覆盖预热值（与旧 missingNotifyProfiles 合并顺序保持一致）。
-    for (const profile of Object.values(resolved)) map.set(profile.uid, profile);
+    // 仅当补全/显式刷新不早于当前预热代次时覆盖预热值，否则让位给更晚刷新的 listProfiles。
+    for (const entry of Object.values(resolved)) {
+      if (entry.primedSeq >= primedSeq || !primedMap.has(entry.profile.uid)) {
+        map.set(entry.profile.uid, entry.profile);
+      }
+    }
     return map;
-  }, [primedMap, resolved, fallback]);
+  }, [primedMap, primedSeq, resolved, fallback]);
 
   const resolveProfiles = useCallback(
     (uids: Iterable<string>): void => {
@@ -91,17 +102,33 @@ export function useProfileResolver<T extends { uid: string }>(
           }
           if (!captured.size) continue;
           const chunk = [...captured.keys()];
+          const stampedSeq = primedSeqRef.current;
           try {
             const list = await client.account.getProfilesByUids.query({ uids: chunk });
             if (list.length > 0) {
-              setResolved((prev) =>
-                reconcileResolvedRows(
-                  prev,
+              setResolved((prev) => {
+                const rawPrev = Object.fromEntries(
+                  Object.entries(prev).map(([uid, entry]) => [uid, entry.profile]),
+                ) as Record<string, T>;
+                const reconciled = reconcileResolvedRows(
+                  rawPrev,
                   list as unknown as T[],
                   (profile) =>
                     captured.get(profile.uid) === (versions.current.get(profile.uid) ?? 0),
-                ),
-              );
+                );
+                const next = { ...prev };
+                let changed = false;
+                for (const item of list as unknown as T[]) {
+                  if (captured.get(item.uid) !== (versions.current.get(item.uid) ?? 0)) continue;
+                  const profile = reconciled[item.uid] ?? item;
+                  const existing = prev[item.uid];
+                  if (existing?.profile !== profile || existing.primedSeq < stampedSeq) {
+                    next[item.uid] = { profile, primedSeq: stampedSeq };
+                    changed = true;
+                  }
+                }
+                return changed ? next : prev;
+              });
             }
           } catch (err) {
             console.error('[profiles] getProfilesByUids failed', err);
@@ -131,19 +158,39 @@ export function useProfileResolver<T extends { uid: string }>(
       for (let i = 0; i < uids.length; i += CHUNK) {
         if (current && !current()) return;
         const chunk = uids.slice(i, i + CHUNK);
+        const stampedSeq = primedSeqRef.current;
         const list = read
           ? await read(chunk)
           : await client.account.getProfilesByUids.query({ uids: chunk });
         if (current && !current()) return;
         setResolved((previous) => {
           if (current && !current()) return previous;
-          return reconcileResolvedRows(
-            previous,
+          const rawPrev = Object.fromEntries(
+            Object.entries(previous).map(([uid, entry]) => [uid, entry.profile]),
+          ) as Record<string, T>;
+          const reconciled = reconcileResolvedRows(
+            rawPrev,
             list as unknown as T[],
             (profile) =>
               captured.has(profile.uid) &&
               captured.get(profile.uid) === versions.current.get(profile.uid),
           );
+          const next = { ...previous };
+          let changed = false;
+          for (const item of list as unknown as T[]) {
+            if (
+              !captured.has(item.uid) ||
+              captured.get(item.uid) !== versions.current.get(item.uid)
+            )
+              continue;
+            const profile = reconciled[item.uid] ?? item;
+            const existing = previous[item.uid];
+            if (existing?.profile !== profile || existing.primedSeq < stampedSeq) {
+              next[item.uid] = { profile, primedSeq: stampedSeq };
+              changed = true;
+            }
+          }
+          return changed ? next : previous;
         });
       }
     },

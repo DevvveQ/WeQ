@@ -16,6 +16,7 @@ import type { ForwardCacheKind } from '@weq/db';
  */
 
 import { withMessageRegex } from './regex_search';
+import { displayGroupName } from '../common/display_name';
 import { createHash } from 'node:crypto';
 import type { AccountSession } from '@weq/account';
 import {
@@ -346,7 +347,10 @@ export class MsgService {
       ? await this.session.groupDetail.detailsByGroupCodes(Array.from(codes, BigInt))
       : [];
     const names = new Map(
-      groups.map((group) => [String(group.groupCode), group.groupName || group.remark]),
+      groups.map((group) => {
+        const code = String(group.groupCode);
+        return [code, displayGroupName(group, code)];
+      }),
     );
     const withNames = rows.map((row) => ({
       ...row,

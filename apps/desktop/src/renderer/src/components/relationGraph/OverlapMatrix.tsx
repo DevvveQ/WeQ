@@ -153,13 +153,15 @@ export function OverlapMatrix({
                   showAvatars ? ' has-avatar' : ''
                 }`}
                 style={{ left: geom.labelW + col * geom.cell, width: geom.cell }}
-                title={group.name}
+                title={group.remark?.trim() || group.name}
                 onClick={() => setHover(null)}
               >
                 {showAvatars ? (
                   <AvatarPicture className="weq-ov-matrix-avatar" src={group.avatarUrl} group />
                 ) : (
-                  <span className="weq-ov-matrix-head-name">{group.name.slice(0, 4)}</span>
+                  <span className="weq-ov-matrix-head-name">
+                    {(group.remark?.trim() || group.name).slice(0, 4)}
+                  </span>
                 )}
               </button>
             ))}
@@ -176,12 +178,12 @@ export function OverlapMatrix({
                   showAvatars ? ' has-avatar' : ''
                 }`}
                 style={{ top: row * geom.cell, width: geom.labelW, height: geom.cell }}
-                title={group.name}
+                title={group.remark?.trim() || group.name}
               >
                 {showAvatars ? (
                   <AvatarPicture className="weq-ov-matrix-avatar" src={group.avatarUrl} group />
                 ) : null}
-                <span className="weq-ov-matrix-rowname">{group.name}</span>
+                <span className="weq-ov-matrix-rowname">{group.remark?.trim() || group.name}</span>
               </div>
             ))}
           </div>

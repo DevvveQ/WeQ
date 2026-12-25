@@ -1,4 +1,5 @@
 import { useContext, useEffect, useRef, useState } from 'react';
+import { displayGroupName } from '@weq/service/display-name';
 import type { GroupConversation } from '../../im-template/template/types';
 import type { GroupWorkspaceTab } from '../../lib/profileNavigation';
 import {
@@ -51,7 +52,7 @@ export function GroupProfileFeatures({
       (resources ?? fallback.open)({
         kind,
         groupCode: target.id,
-        groupName: target.group.name,
+        groupName: displayGroupName(target.group, target.id),
         initialAlbumId: albumId,
         initialFolderId: folderId,
         initialFileId: fileId,
@@ -60,7 +61,7 @@ export function GroupProfileFeatures({
       settings({
         kind: 'group',
         conv: target.id,
-        title: target.group.name,
+        title: displayGroupName(target.group, target.id),
         groupConversation: target,
         anchor: anchor ?? undefined,
         initialSection: 'group-management',
@@ -96,7 +97,7 @@ export function GroupProfileFeatures({
   const close = () => setFeature(null);
   const props = {
     groupCode: conversation.id,
-    groupName: conversation.group.name,
+    groupName: displayGroupName(conversation.group, conversation.id),
     presentation: 'popover' as const,
     anchor: feature?.anchor,
     onClose: close,
@@ -116,7 +117,7 @@ export function GroupProfileFeatures({
       {feature?.kind === 'todos' ? (
         <GroupTodos
           groupId={Number(conversation.id)}
-          groupName={conversation.group.name}
+          groupName={displayGroupName(conversation.group, conversation.id)}
           embedded
           showSummary={false}
           popoverOpen

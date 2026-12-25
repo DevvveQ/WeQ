@@ -82,7 +82,7 @@ export async function recallNotificationIncluded(
 
 async function groupName(directory: LocalDirectory, group: string) {
   const detail = await directory.groupInfo.getGroupDetail(BigInt(group)).catch(() => undefined);
-  return detail?.groupName.trim() || `群聊 ${group}`;
+  return detail?.remark?.trim() || detail?.groupName.trim() || `群聊 ${group}`;
 }
 
 async function memberName(directory: LocalDirectory, group: string, uid: string) {

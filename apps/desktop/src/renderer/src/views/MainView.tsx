@@ -581,7 +581,7 @@ import {
   phoneBackupConversationRow,
 } from '../lib/conversationDirectoryRows';
 import { conversationBatchSelection } from '../../../shared/content_selection';
-import { displayUserName } from '../im-template/template/user';
+import { displayGroupName, displayUserName } from '../im-template/template/user';
 import { encodeSelectedDressFont, isDatalineUid } from '@weq/codec';
 import type { CalendarTarget as OverviewCalendarTarget } from '@weq/service/conversation-calendar';
 import {
@@ -916,7 +916,13 @@ function MainWorkspace(): ReactElement {
   const confirmReadState = useDialog((s) => s.confirm);
   const pinSession = useQQWriteSession('conversation-pin');
   const configId = pinSession.binding?.expectedAccountConfigId;
-  useContactNoticeUpdates(pinSession.binding);
+  const refreshProfileCacheRef = useRef<((uids?: Iterable<string>) => Promise<void>) | undefined>(
+    undefined,
+  );
+  const selfUidRef = useRef<string | undefined>(undefined);
+  useContactNoticeUpdates(pinSession.binding, (uids) => {
+    void refreshProfileCacheRef.current?.(uids);
+  });
   const messageScope = pinSession.binding
     ? JSON.stringify([
         pinSession.binding.expectedAccountUin,
@@ -1396,6 +1402,7 @@ function MainWorkspace(): ReactElement {
     () => currentUser(openedUin, selfProfile.data),
     [openedUin, selfProfile.data],
   );
+  selfUidRef.current = user?.uid;
   const specialCareUnavailable = specialCareBlocker(sendAccess.data);
   const specialCare = trpc.account.specialCare.useQuery(
     { selfUin: openedUin ?? '' },
@@ -2073,7 +2080,7 @@ function MainWorkspace(): ReactElement {
           : {
               kind,
               groupCode: conversation.id,
-              groupName: conversation.group.name,
+              groupName: displayGroupName(conversation.group, conversation.id),
               conversationId: conversation.id,
               anchor,
               ownerKey: messageScope,
@@ -2495,7 +2502,10 @@ function MainWorkspace(): ReactElement {
 
   const handleOpenGroupAlbums = useCallback(
     (conversation: Extract<Conversation, { type: 'group' }>) => {
-      const group = { code: conversation.id, name: conversation.group.name };
+      const group = {
+        code: conversation.id,
+        name: displayGroupName(conversation.group, conversation.id),
+      };
       if (
         resolveWorkspaceFeature(
           { id: 'groups.albums', group },
@@ -2541,7 +2551,7 @@ function MainWorkspace(): ReactElement {
       openGroupResourceWindow({
         kind: 'lucky-word',
         groupCode: conversation.id,
-        groupName: conversation.group.name,
+        groupName: displayGroupName(conversation.group, conversation.id),
         ...(initialWordId ? { initialWordId } : {}),
       });
     },
@@ -2636,7 +2646,7 @@ function MainWorkspace(): ReactElement {
       const { kind, conv } = convFetchKey(conversation);
       const title =
         conversation.type === 'group'
-          ? conversation.group.name
+          ? displayGroupName(conversation.group, conversation.id)
           : conversation.otherUser.displayName;
       // 数据线（我的手机/我的电脑）在消息库里是独立的 dataline_msg_table，触发器
       // 也要按 'dataline' 装，否则它和私聊会用错表。
@@ -2660,7 +2670,7 @@ function MainWorkspace(): ReactElement {
     (conversation: Extract<Conversation, { type: 'group' }>) => {
       setGroupEventsDialog({
         groupId: conversation.id,
-        groupName: conversation.group.name,
+        groupName: displayGroupName(conversation.group, conversation.id),
       });
     },
     [],
@@ -2670,7 +2680,7 @@ function MainWorkspace(): ReactElement {
     (conversation: Extract<Conversation, { type: 'group' }>) => {
       setGroupLeftMembersDialog({
         groupCode: conversation.group.identityValue,
-        groupName: conversation.group.name,
+        groupName: displayGroupName(conversation.group, conversation.group.identityValue),
       });
     },
     [],
@@ -2680,7 +2690,7 @@ function MainWorkspace(): ReactElement {
     (conversation: Extract<Conversation, { type: 'group' }>) => {
       setGroupBugDialog({
         groupCode: conversation.id,
-        groupName: conversation.group.name,
+        groupName: displayGroupName(conversation.group, conversation.id),
       });
     },
     [],
@@ -3131,6 +3141,7 @@ function MainWorkspace(): ReactElement {
     resolveProfiles,
     refreshProfiles: refreshProfileCache,
   } = useProfileResolver<UserProfileWire>(profiles.data, restoredProfiles);
+  refreshProfileCacheRef.current = (uids) => refreshProfileCache(uids);
   useEffect(() => {
     if (IS_WEB && profileByUid.size)
       queryClient.setQueryData(resolvedProfilesKey, [...profileByUid.values()]);
@@ -3666,7 +3677,7 @@ function MainWorkspace(): ReactElement {
       if (!messagesTabActive || !selectedUid || !messageScope) return;
       const groupName =
         selectedConversation?.type === 'group' && selectedConversation.id === groupCode
-          ? selectedConversation.group.name
+          ? displayGroupName(selectedConversation.group, groupCode)
           : groupNameByCode.get(groupCode) || groupCode;
       setGroupSidebarPopover({
         kind: 'announcements',
@@ -5211,8 +5222,19 @@ function MainWorkspace(): ReactElement {
     if (!messageScope || !binding) return;
     const queries = groupInfoQueries(queryClient, messageScope, binding);
     const changedGroups = new Set<string>();
+    const detailChangedGroups = new Set<string>();
     let fileChanged = false;
     let directoryChanged = false;
+    const detailRefresh = createUnreadRefresh(async () => {
+      if (messageScopeRef.current !== messageScope) return true;
+      const codes = [...detailChangedGroups];
+      detailChangedGroups.clear();
+      await Promise.all([
+        utils.account.listAllGroups.invalidate(),
+        codes.length ? refreshRecentTargets(codes) : undefined,
+      ]);
+      return true;
+    }, 500);
     const reconcile = createUnreadRefresh(async () => {
       if (messageScopeRef.current !== messageScope) return true;
       if (directoryChanged) {
@@ -5265,10 +5287,13 @@ function MainWorkspace(): ReactElement {
         if (messageScopeRef.current !== messageScope) return;
         if (change.groupCode) {
           changedGroups.add(change.groupCode);
+          detailChangedGroups.add(change.groupCode);
+          attemptedGroupNames.current.delete(change.groupCode);
+          detailRefresh.request();
         } else {
           // QQ 文件事件缺少群号，优先校准打开的群，目录与未打开群留到低频对账。
           fileChanged = true;
-          directoryChanged = true;
+          if (change.directory !== false) directoryChanged = true;
         }
         refresh.request();
         if (change.directory !== false) reconcile.request();
@@ -5277,10 +5302,36 @@ function MainWorkspace(): ReactElement {
         console.error('[group-members] 群资料变更订阅失败', error);
       },
     });
+    const profileSub = client.account.onProfileInfoChanged.subscribe(binding, {
+      onData(change) {
+        if (messageScopeRef.current !== messageScope || !change.uids.length) return;
+        void refreshProfileCacheRef.current?.(change.uids);
+        refreshRecentTargets(change.uids);
+        void utils.account.listProfiles.invalidate();
+        if (selfUidRef.current && change.uids.includes(selfUidRef.current)) {
+          void utils.account.getSelfProfile.invalidate();
+        }
+        for (const id of change.uids) {
+          void queryClient.invalidateQueries({
+            queryKey: [
+              'contact-profile',
+              binding.expectedAccountUin,
+              binding.expectedAccountConfigId,
+              id,
+            ],
+          });
+        }
+      },
+      onError(error) {
+        console.error('[profile] 资料变更订阅失败', error);
+      },
+    });
     return () => {
+      detailRefresh.dispose();
       refresh.dispose();
       reconcile.dispose();
       sub.unsubscribe();
+      profileSub.unsubscribe();
     };
   }, [
     messageScope,
@@ -5292,6 +5343,8 @@ function MainWorkspace(): ReactElement {
     groupRefreshTargets,
     messageBindingRef,
     messageScopeRef,
+    attemptedGroupNames,
+    refreshRecentTargets,
   ]);
 
   const peerUpdateSource = useRef(noticeAccountKey);
@@ -5312,6 +5365,43 @@ function MainWorkspace(): ReactElement {
               row.uid === target.uid ? { ...row, remark: confirmedRemark } : row,
             );
           });
+          return;
+        }
+        if (target.kind === 'group') {
+          if (target.field && target.value !== undefined) {
+            const fieldKey = target.field === 'name' ? 'groupName' : 'remark';
+            utils.account.listAllGroups.setData({ limit: 2000 }, (previous) =>
+              previous?.map((row) =>
+                row.groupCode === target.groupCode ? { ...row, [fieldKey]: target.value! } : row,
+              ),
+            );
+            setVisibleGroupNames((previous) => {
+              const cached = utils.account.listAllGroups
+                .getData({ limit: 2000 })
+                ?.find((row) => row.groupCode === target.groupCode);
+              if (!cached) {
+                if (!(target.groupCode in previous)) return previous;
+                const next = { ...previous };
+                delete next[target.groupCode];
+                return next;
+              }
+              const nextLabel = displayGroupName({
+                groupName: target.field === 'name' ? target.value : cached.groupName,
+                remark: target.field === 'remark' ? target.value : cached.remark,
+              });
+              if (!nextLabel) {
+                if (!(target.groupCode in previous)) return previous;
+                const next = { ...previous };
+                delete next[target.groupCode];
+                return next;
+              }
+              if (previous[target.groupCode] === nextLabel) return previous;
+              return { ...previous, [target.groupCode]: nextLabel };
+            });
+          }
+          attemptedGroupNames.current.delete(target.groupCode);
+          refreshRecentTargets([target.groupCode]);
+          void utils.account.listAllGroups.invalidate();
           return;
         }
         const key = `${source}:${target.groupCode}:${target.uid}`;
@@ -5348,8 +5438,37 @@ function MainWorkspace(): ReactElement {
         });
         if (needsRefetch) void queryClient.invalidateQueries(filters, { cancelRefetch: false });
       }),
-    [queryClient, refreshProfileCache, updateCachedMembers, updatePreviewMembers],
+    [
+      queryClient,
+      refreshProfileCache,
+      updateCachedMembers,
+      updatePreviewMembers,
+      utils,
+      setVisibleGroupNames,
+      attemptedGroupNames,
+      refreshRecentTargets,
+    ],
   );
+
+  const watchedProfileUidsKey = useMemo(() => {
+    const uids = new Set<string>();
+    if (selectedUid && /^u_[A-Za-z0-9_-]+$/.test(selectedUid)) uids.add(selectedUid);
+    for (const id of visibleConversationIds) {
+      if (/^u_[A-Za-z0-9_-]+$/.test(id)) uids.add(id);
+      if (uids.size >= 512) break;
+    }
+    return [...uids].sort().join(',');
+  }, [selectedUid, visibleConversationIds]);
+  useEffect(() => {
+    const binding = messageBindingRef.current;
+    if (!binding || !messageScope) return;
+    const uids = watchedProfileUidsKey ? watchedProfileUidsKey.split(',') : [];
+    const timer = setTimeout(() => {
+      if (messageScopeRef.current !== messageScope) return;
+      void client.account.setWatchedProfileUids.mutate({ ...binding, uids }).catch(() => {});
+    }, 500);
+    return () => clearTimeout(timer);
+  }, [watchedProfileUidsKey, messageScope, messageBindingRef, messageScopeRef]);
 
   const {
     fetchNextPage: fetchMoreGroupMembers,
@@ -5674,8 +5793,8 @@ function MainWorkspace(): ReactElement {
               { staleTime: 60_000 },
             );
             if (messageScopeRef.current !== source) return;
-            if (detail?.groupName)
-              setVisibleGroupNames((previous) => ({ ...previous, [code]: detail.groupName }));
+            const label = detail ? displayGroupName(detail) : '';
+            if (label) setVisibleGroupNames((previous) => ({ ...previous, [code]: label }));
           } catch {
             attemptedGroupNames.current.delete(code);
           }
@@ -8134,7 +8253,10 @@ function MainWorkspace(): ReactElement {
 
   const handleOpenGroupFiles = useCallback(
     (conversation: Extract<Conversation, { type: 'group' }>) => {
-      const group = { code: conversation.id, name: conversation.group.name };
+      const group = {
+        code: conversation.id,
+        name: displayGroupName(conversation.group, conversation.id),
+      };
       if (
         resolveWorkspaceFeature(
           { id: 'groups.files', group },
@@ -10181,7 +10303,7 @@ function MainWorkspace(): ReactElement {
       setGroupCallDraft({
         accountUin: user.identityValue,
         groupId: conversation.group.identityValue || conversation.id,
-        groupName: conversation.group.name || conversation.id,
+        groupName: displayGroupName(conversation.group, conversation.id),
         media,
       });
       return;
@@ -11532,6 +11654,9 @@ function MainWorkspace(): ReactElement {
     handleLiveReaction,
     handleInputStatusRecord,
     latestPeerMessage,
+    (uids) => {
+      void refreshProfileCacheRef.current?.(uids);
+    },
   );
   const notificationSettingsState = (() => {
     if (!convSettings || convSettings.ownerKey !== messageScope || convSettings.kind === 'dataline')
@@ -11871,7 +11996,7 @@ function MainWorkspace(): ReactElement {
           targets.push({
             kind: 'group',
             conv: group.groupCode,
-            name: group.name || groupNameByCode.get(group.groupCode) || group.groupCode,
+            name: displayGroupName(group, group.groupCode),
             avatar: avatarFromGroupCode(group.groupCode) ?? null,
             ancestors: [],
           });
@@ -14411,7 +14536,7 @@ function MainWorkspace(): ReactElement {
             <GroupAlbumDialog
               key={`${albumDialog.groupCode}:${albumDialog.initialAlbumId ?? ''}:${albumDialog.searchRevision ?? ''}`}
               groupCode={albumDialog.groupCode}
-              groupName={albumDialog.groupName}
+              groupName={groupNameByCode.get(albumDialog.groupCode) || albumDialog.groupName}
               initialAlbumId={albumDialog.initialAlbumId}
               onClose={() => setAlbumDialog(null)}
             />
@@ -14420,7 +14545,9 @@ function MainWorkspace(): ReactElement {
             <GroupFileDialog
               key={`${groupFileDialog.groupCode}:${groupFileDialog.initialFolderId ?? ''}:${groupFileDialog.initialFileId ?? ''}:${groupFileDialog.searchRevision ?? ''}`}
               groupCode={groupFileDialog.groupCode}
-              groupName={groupFileDialog.groupName}
+              groupName={
+                groupNameByCode.get(groupFileDialog.groupCode) || groupFileDialog.groupName
+              }
               initialFolderId={groupFileDialog.initialFolderId}
               initialFileId={groupFileDialog.initialFileId}
               onJumpToMessage={(sequence, messageId) =>
@@ -14441,7 +14568,9 @@ function MainWorkspace(): ReactElement {
               presentation="popover"
               anchor={groupSignDialog.anchor}
               groupCode={groupSignDialog.groupCode}
-              groupName={groupSignDialog.groupName}
+              groupName={
+                groupNameByCode.get(groupSignDialog.groupCode) || groupSignDialog.groupName
+              }
               avatarMenuContext={openChatAvatarMenuFromHost}
               onClose={() => setGroupSidebarPopover(null)}
             />
@@ -14452,7 +14581,9 @@ function MainWorkspace(): ReactElement {
               anchor={announcementsDialog.anchor}
               groupCode={announcementsDialog.groupCode}
               avatarMenuContext={announcementsInCurrentGroup ? openChatAvatarMenuFromHost : null}
-              groupName={announcementsDialog.groupName}
+              groupName={
+                groupNameByCode.get(announcementsDialog.groupCode) || announcementsDialog.groupName
+              }
               initialNoticeId={announcementsDialog.noticeId}
               onLocate={(seq, msgId) =>
                 jumpToConvSeq('group', announcementsDialog.groupCode, seq, true, undefined, msgId)
@@ -14487,7 +14618,11 @@ function MainWorkspace(): ReactElement {
               initialDressSlot={convSettings.initialDressSlot}
               kind={convSettings.kind}
               conv={convSettings.conv}
-              title={convSettings.title}
+              title={
+                convSettings.kind === 'group'
+                  ? groupNameByCode.get(convSettings.conv) || convSettings.title
+                  : convSettings.title
+              }
               anchor={convSettings.anchor}
               notificationState={notificationSettingsState}
               members={(convSettings.groupConversation?.members ?? []).map((m) => ({
@@ -14519,7 +14654,7 @@ function MainWorkspace(): ReactElement {
           {groupBugDialog ? (
             <GroupBugDialog
               groupId={groupBugDialog.groupCode}
-              groupName={groupBugDialog.groupName}
+              groupName={groupNameByCode.get(groupBugDialog.groupCode) || groupBugDialog.groupName}
               onClose={() => setGroupBugDialog(null)}
             />
           ) : null}
@@ -14527,7 +14662,9 @@ function MainWorkspace(): ReactElement {
             <GroupEventsDialog
               key={groupEventsDialog.groupId}
               groupId={groupEventsDialog.groupId}
-              groupName={groupEventsDialog.groupName}
+              groupName={
+                groupNameByCode.get(groupEventsDialog.groupId) || groupEventsDialog.groupName
+              }
               profiles={profileByUid}
               lookupMembers={groupMemberLookup.load}
               onClose={() => setGroupEventsDialog(null)}
@@ -14539,7 +14676,10 @@ function MainWorkspace(): ReactElement {
           {groupLeftMembersDialog ? (
             <GroupLeftMembersDialog
               groupCode={groupLeftMembersDialog.groupCode}
-              groupName={groupLeftMembersDialog.groupName}
+              groupName={
+                groupNameByCode.get(groupLeftMembersDialog.groupCode) ||
+                groupLeftMembersDialog.groupName
+              }
               members={groupLeftMemberRows}
               loading={groupLeftMembers.isFetching}
               error={groupLeftMembers.error ? (groupLeftMembers.error.message ?? '查询失败') : null}
@@ -14577,7 +14717,7 @@ function MainWorkspace(): ReactElement {
               presentation="popover"
               anchor={essenceDialog.anchor}
               groupCode={essenceDialog.groupCode}
-              groupName={essenceDialog.groupName}
+              groupName={groupNameByCode.get(essenceDialog.groupCode) || essenceDialog.groupName}
               essenceMessages={(() => {
                 const essence = (
                   selectedUid === essenceDialog.groupCode ? (groupEssence.data ?? []) : []
@@ -14645,7 +14785,7 @@ function MainWorkspace(): ReactElement {
                       (!memberCard.fromSpace &&
                       selectedConversation?.type === 'group' &&
                       !selectedConversation.generated
-                        ? selectedConversation.group.name
+                        ? displayGroupName(selectedConversation.group, selectedConversation.id)
                         : undefined));
                 return (
                   <MemberProfileCard

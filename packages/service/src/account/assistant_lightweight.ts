@@ -1,4 +1,5 @@
 import type { AgentLabEndpoint } from '@weq/agentlab';
+import { displayGroupName } from '../common/display_name';
 
 export type LightweightPlan =
   | { kind: 'plain' }
@@ -79,7 +80,18 @@ export function exactLightweightGroups(result: unknown, query: string) {
     return typeof groupCode === 'string' &&
       /^[1-9]\d{0,9}$/.test(groupCode) &&
       (groupCode === query || [groupName, remark].some((name) => clean(name) === clean(query)))
-      ? [{ code: groupCode, name: typeof groupName === 'string' ? groupName : groupCode }]
+      ? [
+          {
+            code: groupCode,
+            name: displayGroupName(
+              {
+                name: typeof groupName === 'string' ? groupName : undefined,
+                remark: typeof remark === 'string' ? remark : undefined,
+              },
+              groupCode,
+            ),
+          },
+        ]
       : [];
   });
 }

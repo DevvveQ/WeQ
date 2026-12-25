@@ -89,6 +89,7 @@ export function buildGraph(
 export interface OverlapGroup {
   code: string;
   name: string;
+  remark?: string;
   /** 群总人数（来自 groupDetail；缺数据时为 0）。 */
   memberCount: number;
   /** 参与本次计算的成员数（= 所有选中群里出现过的人数，用于算重合率）。 */
@@ -176,6 +177,7 @@ export function buildOverlapModel(
     return {
       code,
       name: meta?.name || code,
+      remark: meta?.remark,
       memberCount: meta?.memberCount ?? 0,
       poolSize: poolByGroup.get(code) ?? 0,
       overlapSum: overlapSum.get(code) ?? 0,

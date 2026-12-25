@@ -11,6 +11,7 @@ import { BirthdayEditor, RegionEditor } from './EditableSelfProfileEditors';
 
 export function useEditableSelfProfileFields() {
   const a = useQQWriteSession('editable-self-profile');
+  const utils = trpc.useUtils();
   const profile = trpc.account.qqWrite.editableSelfProfile.useQuery(a.binding!, {
     enabled: a.available,
     retry: false,
@@ -48,7 +49,11 @@ export function useEditableSelfProfileFields() {
         const result = await profile.refetch();
         if (result.error) throw result.error;
         const ok = matches(result.data);
-        if (ok) confirmed.current = result.data;
+        if (ok) {
+          confirmed.current = result.data;
+          void utils.account.getSelfProfile.invalidate();
+          void utils.account.listProfiles.invalidate();
+        }
         return ok;
       },
     });

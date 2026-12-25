@@ -27,6 +27,7 @@ interface ConvWire {
   targetUid: string;
   targetUin: string;
   targetDisplayName: string;
+  targetRemark?: string;
 }
 
 function targetKey(kind: 'c2c' | 'group', id: string): string {
@@ -132,7 +133,7 @@ export function OcrAutoSetting() {
       seen.add(id);
       list.push({
         id,
-        name: c.targetDisplayName || c.targetUid,
+        name: c.targetRemark || c.targetDisplayName || c.targetUid,
         avatarUrl: convAvatarUrl(kind, c.targetUid, c.targetUin),
         kind,
         uin: c.targetUin,

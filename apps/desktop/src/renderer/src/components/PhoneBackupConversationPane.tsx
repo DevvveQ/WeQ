@@ -324,7 +324,7 @@ export function PhoneBackupConversationPane({
               groupCode,
               groupName:
                 conversation.type === 'group'
-                  ? conversation.group.name || effectiveTitle
+                  ? conversation.group.remark?.trim() || conversation.group.name || effectiveTitle
                   : effectiveTitle,
             }
           : {}),

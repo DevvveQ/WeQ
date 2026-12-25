@@ -1,4 +1,5 @@
 import { convertNativeFont } from '@weq/native';
+import { displayGroupName } from '@weq/service/display-name';
 import * as timeFormat from '@weq/time';
 /**
  * Transport-agnostic tool registry.
@@ -3231,7 +3232,12 @@ export const AI_TOOLS: AiTool[] = [
       }
       // 群名不在成员记录里，全量取群列表建 code→名 映射，避免超 500 群时丢失群名。
       const allGroups = await listAllGroupsUnbounded(svc);
-      const nameByCode = new Map(allGroups.map((g) => [g.groupCode.toString(), g.groupName]));
+      const nameByCode = new Map(
+        allGroups.map((g) => {
+          const code = g.groupCode.toString();
+          return [code, displayGroupName(g, code)];
+        }),
+      );
       return {
         uid,
         count: memberships.length,
@@ -3835,7 +3841,10 @@ export const AI_TOOLS: AiTool[] = [
               ),
             ]);
             const groupNameByCode = new Map(
-              allGroups.map((g) => [g.groupCode.toString(), g.groupName]),
+              allGroups.map((g) => {
+                const code = g.groupCode.toString();
+                return [code, displayGroupName(g, code)];
+              }),
             );
             const friendByUid = new Map(friendProfiles.map((p) => [p.uid, p]));
 
@@ -3946,7 +3955,12 @@ export const AI_TOOLS: AiTool[] = [
       const allGroups = capped.some((t) => t.kind === 'group')
         ? await listAllGroupsUnbounded(svc)
         : [];
-      const groupNameByCode = new Map(allGroups.map((g) => [g.groupCode.toString(), g.groupName]));
+      const groupNameByCode = new Map(
+        allGroups.map((g) => {
+          const code = g.groupCode.toString();
+          return [code, displayGroupName(g, code)];
+        }),
+      );
 
       // 2) 分批在后台 bulk 优先级与时间预算下读取，避免高并发淹没交互查询队列。
       const READ_GROUP = 2_000;

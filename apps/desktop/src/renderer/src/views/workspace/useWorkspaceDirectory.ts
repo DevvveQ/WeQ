@@ -8,6 +8,7 @@ import { aiAssistantAvatarDataUri } from '../../lib/aiAssistantAvatar';
 import { applyOutgoingConversationPreview } from '../../lib/outgoingConversationPreview';
 import { classifyChatType, toChatTypeNumber } from '@weq/codec';
 import { contactTitle } from '../../lib/contactTitle';
+import { displayGroupName } from '@weq/service/display-name';
 import { conversationSortTime } from '@weq/service/conversation-order';
 import {
   reconcileConversationRows,
@@ -204,7 +205,10 @@ export function useWorkspaceDirectory({
   const groupNameByCode = useMemo(() => {
     const groups = (allGroups.data ?? []) as GroupDetailWire[];
     const names = new Map(Object.entries(visibleGroupNames));
-    for (const group of groups) if (group.groupName) names.set(group.groupCode, group.groupName);
+    for (const group of groups) {
+      const label = displayGroupName(group);
+      if (label) names.set(group.groupCode, label);
+    }
     return names;
   }, [allGroups.data, visibleGroupNames]);
   // 隐藏会话 uid 集合：hidden_session_storage_table_v1 里有记录的 targetUid/群号。
@@ -598,7 +602,7 @@ export function useWorkspaceDirectory({
         lastMessage: latest?.lastMessage
           ? {
               ...latest.lastMessage,
-              body: `${latest.type === 'group' ? latest.group.name : ''}：${latest.lastMessage.body ?? ''}`,
+              body: `${latest.type === 'group' ? displayGroupName(latest.group) : ''}：${latest.lastMessage.body ?? ''}`,
               previewNodes: null,
             }
           : {
