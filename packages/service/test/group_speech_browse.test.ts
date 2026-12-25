@@ -2,7 +2,13 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { ProtoMsg, encodeElement, GrayTipSubType, type Element } from '@weq/codec';
+import {
+  ProtoMsg,
+  encodeElement,
+  GrayTipSubType,
+  TipGroupElementType,
+  type Element,
+} from '@weq/codec';
 import { MsgBody } from '@weq/codec/proto/msg/40800';
 import { GroupMsgDb } from '@weq/db';
 import { closeAllFixtureDbs, createSqliteStub, fixtureDb } from '@weq/testkit';
@@ -240,6 +246,80 @@ describe('本群发言按发送者浏览灰条归因', () => {
             {
               type: 'grayTipGroup',
               data: { muteInfo: { operator: { uid: 'u_alice' } } },
+            },
+          ],
+        },
+        { sender: 'u_alice' },
+      ),
+    ).toBe(true);
+    // 群成员入群、改群名与非戳一戳 XML/JSON 灰条按主操作者归因，不误归到被动目标
+    expect(
+      matchesMessageFilter(
+        {
+          senderUid: '',
+          senderUin: 0n,
+          elements: [
+            {
+              type: 'grayTipGroup',
+              data: { groupTipType: TipGroupElementType.KMEMBERADD, user1Uid: 'u_alice' },
+            },
+          ],
+        },
+        { sender: 'u_alice' },
+      ),
+    ).toBe(true);
+    expect(
+      matchesMessageFilter(
+        {
+          senderUid: '',
+          senderUin: 0n,
+          elements: [
+            {
+              type: 'grayTipXml',
+              data: {
+                grayTipXmlContent:
+                  '<gtip><qq uin="10001" nm="Alice"/><nor txt="将"/><qq uin="10002" nm="Bob"/><nor txt="的消息设为精华"/></gtip>',
+              },
+            },
+          ],
+        },
+        { sender: 'u_alice', senderUin: '10001' },
+      ),
+    ).toBe(true);
+    expect(
+      matchesMessageFilter(
+        {
+          senderUid: '',
+          senderUin: 0n,
+          elements: [
+            {
+              type: 'grayTipXml',
+              data: {
+                grayTipXmlContent:
+                  '<gtip><qq uin="10002" nm="Bob"/><nor txt="回应了"/><qq uin="10001" nm="Alice"/><nor txt="的消息"/></gtip>',
+              },
+            },
+          ],
+        },
+        { sender: 'u_alice', senderUin: '10001' },
+      ),
+    ).toBe(false);
+    expect(
+      matchesMessageFilter(
+        {
+          senderUid: '',
+          senderUin: 0n,
+          elements: [
+            {
+              type: 'grayTipXml',
+              data: {
+                tipJson: JSON.stringify({
+                  items: [
+                    { type: 'qq', uid: 'u_alice', nm: 'Alice' },
+                    { type: 'nor', txt: '设置了群精华' },
+                  ],
+                }),
+              },
             },
           ],
         },

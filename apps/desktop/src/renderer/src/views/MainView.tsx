@@ -9958,7 +9958,7 @@ function MainWorkspace(): ReactElement {
       return random;
     };
 
-    let plan: ComposerSendPlan;
+    let plan: ComposerSendPlan | undefined;
     let transferId: string | undefined;
     const reportToHost = (received: number, total: number) => {
       if (transferId && isCurrent())
@@ -10141,7 +10141,12 @@ function MainWorkspace(): ReactElement {
       }
       const reason = composerSendError(error);
       patchOptimistic({ state: 'failed', error: reason });
-      if (!mediaSend) pushToast({ tone: 'error', message: '发送失败', detail: reason });
+      if (!mediaSend || (plan?.kind === 'file' && isCurrent()))
+        pushToast({
+          tone: 'error',
+          message: plan?.kind === 'file' ? '文件发送失败' : '发送失败',
+          detail: reason,
+        });
       throw error;
     } finally {
       if (transferId) transferActivity?.setLocal(transferId);
@@ -10152,7 +10157,12 @@ function MainWorkspace(): ReactElement {
     if (!outcome.ok) {
       const reason = outcome.errMsg || outcome.hint || '服务端拒绝了这条消息';
       patchOptimistic({ state: 'failed', error: reason });
-      if (!mediaSend) pushToast({ tone: 'error', message: '发送失败', detail: reason });
+      if (!mediaSend || (plan?.kind === 'file' && isCurrent()))
+        pushToast({
+          tone: 'error',
+          message: plan?.kind === 'file' ? '文件发送失败' : '发送失败',
+          detail: reason,
+        });
       throw new Error(reason);
     }
 

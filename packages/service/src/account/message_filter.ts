@@ -1,4 +1,4 @@
-import { parsePokeParties } from '@weq/codec';
+import { parsePokeParties, TipGroupElementType } from '@weq/codec';
 import type { RenderElement } from './msg_view';
 import { elementsToText } from './export/element_text';
 import { parseArkData } from '../common/arkCards';
@@ -208,6 +208,44 @@ function hasNoPersonalSender(message: Pick<FilterableMessage, 'senderUid' | 'sen
   return (!uid || /^\d+$/.test(uid)) && (!uin || uin === '0');
 }
 
+function firstXmlGrayTipActorIds(xml: unknown): string[] {
+  if (typeof xml !== 'string' || !xml) return [];
+  const match = xml.match(/<qq(?=\s|\/?>)[^>]*>/i);
+  if (!match) return [];
+  const ids: string[] = [];
+  for (const attr of match[0].matchAll(/\b(uid|uin|jp)\s*=\s*(["'])(.*?)\2/gi)) {
+    const value = attr[3]?.trim();
+    if (value && value !== '0') ids.push(value);
+  }
+  return ids;
+}
+
+function firstJsonGrayTipActorIds(tipJson: unknown): string[] {
+  if (typeof tipJson !== 'string' || !tipJson.trim()) return [];
+  try {
+    const parsed: unknown = JSON.parse(tipJson);
+    if (!parsed || typeof parsed !== 'object' || !('items' in parsed)) return [];
+    const items = (parsed as { items?: unknown }).items;
+    if (!Array.isArray(items)) return [];
+    for (const item of items) {
+      if (!item || typeof item !== 'object') continue;
+      const row = item as Record<string, unknown>;
+      if (row.type !== 'qq' && row.type !== 'url') continue;
+      const param =
+        Array.isArray(row.param) && typeof row.param[0] === 'string' ? row.param[0].trim() : '';
+      const ids = [
+        typeof row.uid === 'string' ? row.uid.trim() : '',
+        typeof row.uin === 'string' || typeof row.uin === 'number' ? String(row.uin).trim() : '',
+        param.startsWith('u_') || (row.type === 'qq' && /^\d+$/.test(param)) ? param : '',
+      ].filter((value) => value && value !== '0');
+      if (ids.length > 0) return ids;
+    }
+  } catch {
+    return [];
+  }
+  return [];
+}
+
 function matchesUnattributedGrayTipActor(
   elements: readonly RenderElement[],
   targets: ReadonlySet<string>,
@@ -221,17 +259,40 @@ function matchesUnattributedGrayTipActor(
         return true;
       }
     } else if (element.type === 'grayTipPoke' || element.type === 'grayTipXml') {
-      const parties = parsePokeParties(element.data as Parameters<typeof parsePokeParties>[0]);
+      const isPokeTip =
+        element.type === 'grayTipPoke' ||
+        /拍了拍|戳了戳/.test(
+          `${typeof element.data.grayTipXmlContent === 'string' ? element.data.grayTipXmlContent : ''}${typeof element.data.tipJson === 'string' ? element.data.tipJson : ''}`,
+        );
+      if (isPokeTip) {
+        const parties = parsePokeParties(element.data as Parameters<typeof parsePokeParties>[0]);
+        if (
+          isMatchedIdentity(parties.initiatorUid, targets) ||
+          isMatchedIdentity(parties.initiatorUin, targets)
+        ) {
+          return true;
+        }
+        continue;
+      }
+      if (isMatchedIdentity(element.data.actionInitiator?.uid, targets)) {
+        return true;
+      }
       if (
-        parties &&
-        (isMatchedIdentity(parties.initiatorUid, targets) ||
-          isMatchedIdentity(parties.initiatorUin, targets))
+        firstXmlGrayTipActorIds(element.data.grayTipXmlContent).some((id) =>
+          isMatchedIdentity(id, targets),
+        ) ||
+        firstJsonGrayTipActorIds(element.data.tipJson).some((id) => isMatchedIdentity(id, targets))
       ) {
         return true;
       }
     } else if (element.type === 'grayTipGroup') {
       const operator = element.data.muteInfo?.operator;
-      if (isMatchedIdentity(operator?.uid, targets)) {
+      if (
+        isMatchedIdentity(operator?.uid, targets) ||
+        isMatchedIdentity(element.data.user1Uid, targets) ||
+        (Number(element.data.groupTipType) === TipGroupElementType.KMEMBERADD &&
+          isMatchedIdentity(element.data.user2Uid, targets))
+      ) {
         return true;
       }
     }

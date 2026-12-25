@@ -61,7 +61,7 @@ export function browseConditions(
     params.push(BigInt(filter.end));
   }
   const unattributedGrayTipSql =
-    '("40011"=5 AND (COALESCE("40020",\'\')=\'\' OR "40020"=CAST("40027" AS TEXT)) AND COALESCE("40033",0)=0)';
+    '("40011"=5 AND (COALESCE("40020",\'\') IN (\'\',\'0\') OR "40020"=CAST("40027" AS TEXT)) AND COALESCE("40033",0)=0)';
   const bindUin = (value: string): SqlValue => (/^[1-9]\d*$/.test(value) ? BigInt(value) : value);
   const wrapSenderClause = (sql: string) =>
     filter.includeUnattributedGrayTips ? `(${sql} OR ${unattributedGrayTipSql})` : sql;
