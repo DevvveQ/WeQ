@@ -72,7 +72,11 @@ export function ApiReasoningEffortRow({
     refetchOnWindowFocus: false,
   });
   const defaultModel = useDefaultApiModel(capability, true);
-  const ref = !model || isDefaultModelSelection(model) ? defaultModel.data?.ref : model;
+  const usesDefault = !model || isDefaultModelSelection(model);
+  const ref = usesDefault ? defaultModel.data?.ref : model;
+  const loading =
+    models.isLoading || (usesDefault && defaultModel.isFetching && !defaultModel.data);
+  const loadError = Boolean(models.error || (usesDefault && defaultModel.error));
   const selectedModel =
     ref &&
     models.data?.find(
@@ -85,6 +89,15 @@ export function ApiReasoningEffortRow({
   const storedEffort =
     Boolean(selectedModel) && options.length > 0 && Boolean(effort) && !options.includes(effort);
   const value = storedEffort ? effort : options.length ? effort || options[0]! : '';
+  const emptyOptionLabel = loading
+    ? '读取中…'
+    : loadError
+      ? '读取失败'
+      : !selectedModel
+        ? usesDefault
+          ? '未设置默认模型'
+          : '未选择模型'
+        : '未配置思考档位';
   const desc = storedEffort
     ? `当前保存的「${effortOptionLabel(effort)}」不被此模型支持，实际不会发送思考参数；请重新选择。`
     : !selectedModel && emptyModelDesc
@@ -104,9 +117,14 @@ export function ApiReasoningEffortRow({
           className="weq-set-input"
           aria-label={ariaLabel ?? label}
           value={value}
-          disabled={disabled || models.isLoading || options.length === 0}
+          disabled={disabled || loading || options.length === 0}
           onChange={(event) => onChange(event.target.value)}
         >
+          {options.length === 0 && !storedEffort ? (
+            <option value="" data-placeholder disabled>
+              {emptyOptionLabel}
+            </option>
+          ) : null}
           {options.map((item) => (
             <option value={item} key={item}>
               {effortOptionLabel(item)}

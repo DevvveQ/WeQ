@@ -938,5 +938,27 @@ describe('生图能力并入与思考强度回退提示', () => {
     });
     expect(host.textContent).toContain('此模型未配置思考档位。');
     expect(host.textContent).not.toContain('当前不适用');
+    const plainSelect = host.querySelector('select')!;
+    expect(plainSelect.disabled).toBe(true);
+    expect(plainSelect.options).toHaveLength(1);
+    expect(plainSelect.options[0]?.textContent).toBe('未配置思考档位');
+
+    // 未设置默认模型时也提供清晰的禁用占位项，不渲染 0 选项空白下拉框
+    act(() => {
+      root.render(
+        createElement(ApiReasoningEffortRow, {
+          label: '图片解读思考强度',
+          capability: 'vision',
+          model: null,
+          effort: '',
+          emptyModelDesc: '尚未设置默认视觉模型，请先在「AI 配置 → API 服务」页选择。',
+          onChange: vi.fn(),
+        }),
+      );
+    });
+    const emptySelect = host.querySelector('select')!;
+    expect(emptySelect.disabled).toBe(true);
+    expect(emptySelect.options).toHaveLength(1);
+    expect(emptySelect.options[0]?.textContent).toBe('未设置默认模型');
   });
 });

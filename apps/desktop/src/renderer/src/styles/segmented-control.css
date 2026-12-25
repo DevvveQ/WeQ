@@ -63,17 +63,17 @@
   .weq-set-row-ctrl > .weq-segmented {
     display: flex;
     min-height: 32px;
-    padding-block: 1px;
+    padding: 2px;
   }
 
   .weq-set-row-ctrl > .weq-segmented > button {
-    min-height: 28px;
-    padding-block: 1px;
+    min-height: 26px;
+    padding-block: 2px;
   }
 
-  /* 立体风格的双像素边框占用外框上下留白。 */
+  /* 立体风格内凹边框略厚，保持四边一致的 1px 留白避免纵横失衡。 */
   html[data-component-style='retro'] .weq-set-row-ctrl > .weq-segmented {
-    padding-block: 0;
+    padding: 1px;
   }
 
   html[data-density='compact'] .weq-set-row-ctrl > .weq-segmented {
@@ -81,7 +81,7 @@
   }
 
   html[data-density='compact'] .weq-set-row-ctrl > .weq-segmented > button {
-    min-height: 24px;
+    min-height: 22px;
   }
 }
 

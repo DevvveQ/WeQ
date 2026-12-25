@@ -1,6 +1,14 @@
 .weq-autosave {
   min-width: 0;
 }
+.weq-set-card > .weq-autosave {
+  display: grid;
+  gap: inherit;
+}
+.weq-set-card > .weq-autosave:empty,
+.weq-set-card > .weq-autosave:has(> .weq-autosave-status:only-child:empty) {
+  display: none;
+}
 .weq-autosave-status {
   display: flex;
   align-items: center;
@@ -11,7 +19,7 @@
   overflow-wrap: anywhere;
 }
 .weq-autosave-status:empty {
-  visibility: hidden;
+  display: none;
 }
 .weq-autosave-status[role='alert'] {
   color: var(--destructive);

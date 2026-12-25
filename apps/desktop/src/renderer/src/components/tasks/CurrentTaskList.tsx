@@ -1506,7 +1506,11 @@ export function CurrentTaskList({
             </span>
             {toolbarAction}
           </div>
-          {!archived && !showArchiveAction ? (
+          {!archived &&
+          !showArchiveAction &&
+          !loading &&
+          cleanupBinding &&
+          archivable.length > 0 ? (
             <div className="weq-current-tasks-actions" data-toolbar-group="">
               <button
                 type="button"

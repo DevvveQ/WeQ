@@ -82,14 +82,16 @@ button.weq-set-status-badge:focus-visible {
   outline-offset: 3px;
 }
 
-.weq-settings-dialog :where(.weq-set-card) > .weq-set-row:has(> .weq-set-row-ctrl) {
+.weq-settings-dialog
+  :where(.weq-set-card, .weq-set-card > .weq-autosave)
+  > .weq-set-row:has(> .weq-set-row-ctrl) {
   min-height: 36px;
   padding-block: 2px;
 }
 
 html[data-density='compact']
   .weq-settings-dialog
-  :where(.weq-set-card)
+  :where(.weq-set-card, .weq-set-card > .weq-autosave)
   > .weq-set-row:has(> .weq-set-row-ctrl) {
   min-height: 32px;
   padding-block: 2px;

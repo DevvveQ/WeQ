@@ -746,3 +746,43 @@ it('浏览器分片上传完成后自动校验并显示确认，不创建任务'
   expect(f.api.stage).not.toHaveBeenCalled();
   expect(localBackgroundTasks.snapshot()).toEqual([]);
 });
+
+it('首次读取快速完成时不闪现正在读取提示，慢读取超过阈值后正常展示', async () => {
+  vi.useFakeTimers();
+  try {
+    const f = fixture();
+    let resolveInventory!: (value: Awaited<ReturnType<typeof backupApi.inventory>>) => void;
+    const pendingInventory = new Promise<Awaited<ReturnType<typeof backupApi.inventory>>>(
+      (resolve) => {
+        resolveInventory = resolve;
+      },
+    );
+    const api: typeof backupApi = {
+      ...f.api,
+      inventory: vi.fn(() => pendingInventory),
+    };
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    cleanups.push(() => {
+      act(() => root.unmount());
+      host.remove();
+    });
+
+    act(() => root.render(createElement(BackupSection, { api })));
+    // 首帧不立刻渲染「正在读取」造成顶栏状态闪现
+    expect(host.querySelector('[role="status"]')).toBeNull();
+    // 超过 250ms 仍未完成时展示读取提示
+    act(() => {
+      vi.advanceTimersByTime(260);
+    });
+    expect(host.querySelector('[role="status"]')?.textContent).toBe('正在读取');
+    await act(async () => {
+      resolveInventory(await f.api.inventory());
+      await Promise.resolve();
+    });
+    expect(host.querySelector('[role="status"]')).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});

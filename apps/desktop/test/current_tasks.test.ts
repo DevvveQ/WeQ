@@ -1303,9 +1303,7 @@ describe('统一当前任务', () => {
       );
       expect(host.textContent).toContain('合成逐条转发');
       expect(host.textContent).not.toContain('旧闪传目录');
-      expect(
-        host.querySelector('[aria-label="归档已结束任务"]')?.classList.contains('weq-set-btn-soft'),
-      ).toBe(true);
+      expect(host.querySelector('[aria-label="归档已结束任务"]')).toBeNull();
       expect(host.textContent).not.toContain('其他账号转发');
       act(() =>
         [...host.querySelectorAll<HTMLButtonElement>('.weq-long-task')]
@@ -1319,6 +1317,9 @@ describe('统一当前任务', () => {
       );
       expect(stop).toHaveBeenCalledOnce();
       act(() => localBackgroundTasks.finish(id, 'completed'));
+      expect(
+        host.querySelector('[aria-label="归档已结束任务"]')?.classList.contains('weq-set-btn-soft'),
+      ).toBe(true);
       await act(async () =>
         host.querySelector<HTMLButtonElement>('[aria-label="归档已结束任务"]')!.click(),
       );
