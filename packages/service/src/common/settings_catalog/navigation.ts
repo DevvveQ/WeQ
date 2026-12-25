@@ -913,7 +913,17 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
         '允许远程连接',
         '远程访问',
       ],
-      ['remote-lan', 'remote', '网络详情', '局域网 IP', '局域网地址'],
+      [
+        'remote-lan',
+        'remote',
+        '网络详情',
+        '局域网 IP',
+        '局域网地址',
+        '当前中继',
+        '代理状态',
+        '中继区域',
+        'Tailscale 代理',
+      ],
       [
         'remote-tailscale',
         'remote',
