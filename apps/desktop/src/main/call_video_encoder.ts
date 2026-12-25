@@ -1,23 +1,9 @@
 /**
  * 视频通话的**本端编码**（主进程半边）。
  *
- * 链路：
- *
- * ```text
- * 渲染层 getUserMedia / getDisplayMedia → 缩放 → 转 I420 → IPC pushVideoFrame
- *   → 这里排进队列 → CallSession.pumpVideo 每 10ms 取一帧
- *   → native 的 t265（QQ 自带的魔改 x265）编成 Annex B
- *   → 0x5b subType=2 发给对端
- * ```
- *
- * 为什么采集在渲染层、编码在主进程：摄像头与屏幕只能用 WebRTC 拿（主进程没有
- * `getUserMedia`），而编码必须用 QQ 自带的那一版 x265（系统 libx265 编出来的
- * 码流对端不一定能解）。两头分工，中间用 IPC 传 I420。
- *
- * **摄像头与屏幕共享共用这一个编码器**，切换时按 {@link CAMERA_PROFILE} /
- * {@link SCREEN_PROFILE} 重开（t265 是进程级单例，打开后改不了参数）。
- *
- * 队列只留 2 帧：视频是实时流，落后就丢旧的 —— 与音频那边同一个口径。
+ * 摄像头默认由渲染层的 WebCodecs 输出 H.264。协商到 H.265 后，
+ * 渲染层改送 I420，主进程用 QQ 的 T265 编码。屏幕共享沿用 WebCodecs。
+ * 原生队列只留最近两帧，避免采集速度超过编码速度时累积延迟。
  */
 
 import { appendFileSync, writeFileSync } from 'node:fs';
@@ -52,7 +38,7 @@ const DUMP_FRAMES = Number.parseInt(process.env.WEQ_CALL_VIDEO_DUMP_FRAMES ?? '5
 /** 队列上限：2 帧（约 160 ms @ 12 fps 摄像头档 / 约 130 ms @ 15 fps 共享档）。 */
 const MAX_QUEUED = 2;
 
-const H264_CAMERA_PROFILE: VideoProfile = {
+export const H264_CAMERA_PROFILE: VideoProfile = {
   width: 320,
   height: 240,
   fps: 10,
@@ -63,23 +49,122 @@ const H264_CAMERA_PROFILE: VideoProfile = {
   captureHeight: 240,
 };
 
-/** 渲染层负责 H.264 编码，主进程只维护采集规格。 */
+/** H.264 由渲染层编码，摄像头协商到 HEVC 时启用进程内的 T265。 */
 export class WebVideoEncoder implements CallVideoEncoder {
-  readonly externalFrames = true;
+  private native?: NativeVideoEncoder;
+  // T265 是进程单例，上一通挂断时异步 open 可能仍未返回。
+  private static owner?: WebVideoEncoder;
+  private releaseNative(): void {
+    this.native?.close();
+    this.native = undefined;
+    if (WebVideoEncoder.owner === this) WebVideoEncoder.owner = undefined;
+  }
+  private wantsHevc = false;
+  private closed = false;
+  private changed?: () => void;
+
+  constructor(private readonly createNative?: (profile: VideoProfile) => NativeVideoEncoder) {}
+
+  get externalFrames(): boolean {
+    return !this.native;
+  }
+
+  selectCodec(
+    codec: 'hevc' | 'h264',
+    changed: () => void,
+    config?: { width?: number; height?: number; fps?: number; bitrateKbps?: number },
+  ): void {
+    const previous = this.currentProfile;
+    if (this.source === 'camera') {
+      const { width, height, fps, bitrateKbps } = config ?? {};
+      const validSize =
+        width &&
+        height &&
+        width >= 16 &&
+        height >= 16 &&
+        !(width % 2 || height % 2) &&
+        width <= (codec === 'hevc' ? 640 : 1920) &&
+        height <= (codec === 'hevc' ? 480 : 1200);
+      this.currentProfile = {
+        ...H264_CAMERA_PROFILE,
+        ...(validSize ? { width, height, captureWidth: width, captureHeight: height } : {}),
+        ...(fps && fps <= 15 ? { fps } : {}),
+        ...(bitrateKbps && bitrateKbps <= 5120 ? { bitrateKbps } : {}),
+      };
+    }
+    const profile = this.currentProfile;
+    const reconfigure =
+      profile.width !== previous.width ||
+      profile.height !== previous.height ||
+      profile.fps !== previous.fps ||
+      profile.bitrateKbps !== previous.bitrateKbps;
+    this.changed = changed;
+    this.wantsHevc = codec === 'hevc' && this.source === 'camera';
+    if (!this.wantsHevc) {
+      const notify = this.native || reconfigure;
+      if (this.native) this.releaseNative();
+      if (notify) changed();
+      return;
+    }
+    if (reconfigure && this.native) this.releaseNative();
+    if (!this.createNative || (WebVideoEncoder.owner && WebVideoEncoder.owner !== this)) {
+      if (reconfigure) changed();
+      return;
+    }
+    this.openNative();
+  }
+
+  private openNative(): void {
+    if (this.closed || WebVideoEncoder.owner || !this.createNative) return;
+    const profile = this.currentProfile;
+    const candidate = this.createNative(profile);
+    WebVideoEncoder.owner = this;
+    void candidate.open().then(
+      () => {
+        this.native = candidate;
+        if (this.closed || !this.wantsHevc) {
+          this.releaseNative();
+          return;
+        }
+        if (profile !== this.currentProfile) {
+          this.releaseNative();
+          this.openNative();
+          return;
+        }
+        this.changed?.();
+      },
+      (error: unknown) => {
+        this.releaseNative();
+        if (!this.closed && this.wantsHevc) this.changed?.();
+        logger.warn('T265 初始化失败，继续使用 H.264', { error });
+      },
+    );
+  }
   private source: VideoSource = 'camera';
   private currentProfile = H264_CAMERA_PROFILE;
 
   async open(): Promise<void> {}
 
-  async next(): Promise<null> {
-    return null;
+  async next(): Promise<Uint8Array | null> {
+    if (!this.native) return null;
+    try {
+      return await this.native.next();
+    } catch (error) {
+      logger.warn('T265 编码失败，回退到 H.264', { error });
+      this.releaseNative();
+      this.changed?.();
+      return null;
+    }
   }
 
-  pushFrame(_frame: I420Frame): boolean {
-    return false;
+  pushFrame(frame: I420Frame): boolean {
+    if (!this.native) return false;
+    this.native.pushFrame(frame);
+    return true;
   }
 
   info(): VideoStreamInfo {
+    if (this.native) return this.native.info();
     const { width, height, fps, bitrateKbps, keyint, allIntra } = this.currentProfile;
     return { width, height, fps, bitrateKbps, keyint, allIntra, profile: 100, codec: 'h264' };
   }
@@ -102,9 +187,15 @@ export class WebVideoEncoder implements CallVideoEncoder {
     if (w > 0 && h > 0) this.currentProfile = { ...this.currentProfile, width: w, height: h };
   }
 
-  clearFrames(): void {}
+  clearFrames(): void {
+    this.native?.clearFrames();
+  }
 
-  close(): void {}
+  close(): void {
+    this.closed = true;
+    if (this.native) this.releaseNative();
+    this.changed = undefined;
+  }
 }
 
 interface I420Frame {

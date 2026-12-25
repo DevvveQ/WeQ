@@ -1,5 +1,5 @@
 /**
- * 通话视频采集管线（渲染层）：`MediaStream → canvas → WebCodecs H.264 → 主进程`。
+ * 通话视频采集管线（渲染层）：`MediaStream → canvas → H.264 或 I420 → 主进程`。
  *
  * 摄像头（`useCallCamera`）与屏幕共享（`useCallScreen`）只有「怎么拿到 `MediaStream`」
  * 不一样，拿到之后的一切完全相同 —— 所以这一段抽在这里，两个 hook 共用，避免
@@ -7,7 +7,7 @@
  *
  * ```text
  * MediaStream → <video> → 按目标尺寸 drawImage 到 canvas
- *   → VideoFrame → H.264 Annex B → 推给主进程封包
+ *   → WebCodecs 编码 H.264 后推给主进程，或发送 I420 供 T265 编码
  * ```
  *
  * ## 为什么用递归 setTimeout 而不是 requestVideoFrameCallback
@@ -25,7 +25,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { trpc } from '../trpc/client';
+import { client, trpc } from '../trpc/client';
 import type { VideoProfile } from '../../../shared/call_video_profile';
 import { fitWithin } from '../../../shared/call_video_profile';
 import { h264EncoderConfig } from '../lib/callVideo';
@@ -65,6 +65,7 @@ export interface CaptureOptions {
    */
   onEnded?: () => void;
   nativeCamera?: boolean;
+  hevc?: boolean;
 }
 
 /**
@@ -82,6 +83,7 @@ export function useVideoCapture(options: CaptureOptions): CaptureState {
     unsupportedMessage,
     onEnded,
     nativeCamera = false,
+    hevc = false,
   } = options;
   const [state, setState] = useState<CaptureState>({
     active: false,
@@ -164,6 +166,7 @@ export function useVideoCapture(options: CaptureOptions): CaptureState {
     };
 
     const startEncoder = async (width: number, height: number) => {
+      if (hevc) return;
       if (typeof VideoEncoder === 'undefined') throw new Error('当前设备不支持 H.264 编码');
       const config = h264EncoderConfig(width, height, profile.fps, profile.bitrateKbps * 1000);
       if (!(await VideoEncoder.isConfigSupported(config)).supported)
@@ -175,7 +178,7 @@ export function useVideoCapture(options: CaptureOptions): CaptureState {
           if (cancelled()) return;
           const data = new Uint8Array(chunk.byteLength);
           chunk.copyTo(data);
-          const frame = { data, keyframe: chunk.type === 'key', captureId };
+          const frame = { data, keyframe: chunk.type === 'key', captureId, width, height };
           sending = true;
           const bridge = window.weq?.callVideo;
           const result = bridge?.pushEncodedFrame
@@ -202,6 +205,26 @@ export function useVideoCapture(options: CaptureOptions): CaptureState {
     };
 
     const encodeCanvas = (canvas: HTMLCanvasElement) => {
+      if (hevc) {
+        if (sending) return;
+        const { width, height } = canvas;
+        const pixels = canvas.getContext('2d')?.getImageData(0, 0, width, height);
+        if (!pixels) return;
+        const frame = { ...rgbaToI420(pixels.data, width, height), captureId };
+        const bridge = window.weq?.callVideo;
+        if (bridge) bridge.pushFrame(frame);
+        else {
+          // 远程界面连接到桌面会话时没有 preload。限制为一帧在途。
+          sending = true;
+          void client.call.pushVideoFrame
+            .mutate(frame)
+            .catch(fail)
+            .finally(() => {
+              sending = false;
+            });
+        }
+        return;
+      }
       if (encoder?.state !== 'configured' || sending || encoding || encoder.encodeQueueSize) return;
       const frame = new VideoFrame(canvas, { timestamp: Math.round(performance.now() * 1000) });
       try {
@@ -303,9 +326,10 @@ export function useVideoCapture(options: CaptureOptions): CaptureState {
 
         // 编码尺寸按**源**宽高比推导，而不是直接用 profile 的宽高：
         // 共享一块 21:9 的屏幕时硬塞进 16:9 会把人拉扁。
-        const size = video.videoWidth
-          ? fitWithin(video.videoWidth, video.videoHeight, profile.width, profile.height)
-          : { width: profile.width, height: profile.height };
+        const size =
+          !nativeCamera && video.videoWidth
+            ? fitWithin(video.videoWidth, video.videoHeight, profile.width, profile.height)
+            : { width: profile.width, height: profile.height };
         sizeRef.current = size;
 
         const canvas = document.createElement('canvas');
@@ -370,7 +394,7 @@ export function useVideoCapture(options: CaptureOptions): CaptureState {
       }, delay);
     }
 
-    /** 抓一帧并交给 WebCodecs 编码。 */
+    /** 抓一帧交给当前编码器。 */
     function captureOnce(): void {
       const video = videoRef.current;
       const canvas = canvasRef.current;
@@ -381,7 +405,23 @@ export function useVideoCapture(options: CaptureOptions): CaptureState {
       const { width, height } = sizeRef.current;
       if (width <= 0 || height <= 0) return;
 
-      ctx.drawImage(video, 0, 0, width, height);
+      if (nativeCamera && video.videoWidth && video.videoHeight) {
+        // 摄像头按协商尺寸居中裁剪，避免把宽屏输入压扁成 4:3。
+        const scale = Math.min(video.videoWidth / width, video.videoHeight / height);
+        const w = width * scale;
+        const h = height * scale;
+        ctx.drawImage(
+          video,
+          (video.videoWidth - w) / 2,
+          (video.videoHeight - h) / 2,
+          w,
+          h,
+          0,
+          0,
+          width,
+          height,
+        );
+      } else ctx.drawImage(video, 0, 0, width, height);
       encodeCanvas(canvas);
       pushCount.current++;
     }
@@ -417,6 +457,7 @@ export function useVideoCapture(options: CaptureOptions): CaptureState {
     stop,
     unsupportedMessage,
     nativeCamera,
+    hevc,
   ]);
 
   return state;
