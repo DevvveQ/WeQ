@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type CSSProperties, type ReactElement } from 'react';
 import type { EchoPageData } from '@weq/service';
-import { isAllTimeYear, reportEraLabel } from '@weq/service/report-time';
+import { reportEraLabel, reportNarrativeEra, reportTimePhrase } from '@weq/service/report-time';
 import { PageFrame, type ReportPageProps } from '../pageFrame';
 import { Odometer } from '../Odometer';
 import { usePrefersReducedMotion } from '../Odometer.shared';
@@ -25,8 +25,8 @@ const ECHO_CLIP = 18;
  * 进场时几行字从上往下依次落下，像群里一个人接一个人地跟上。
  */
 export function EchoPage({ page, data, active }: ReportPageProps<EchoPageData>): ReactElement {
-  const allTime = isAllTimeYear(data.year);
-  const era = allTime ? '有记录以来' : `${data.year} 年`;
+  const era = reportNarrativeEra(data.year);
+  const timePhrase = reportTimePhrase(data.year);
   const [drawn, setDrawn] = useState(false);
   const reduce = usePrefersReducedMotion();
 
@@ -61,7 +61,7 @@ export function EchoPage({ page, data, active }: ReportPageProps<EchoPageData>):
     ? mineFeatured
       ? `一句话被那么多人接住，就不再只是一个人的了——那一次的齐声里，有你。`
       : `你没有跟上那一次，但群里那么多人在同一秒说了同一句话——热闹是会传染的。`
-    : '这一年没有足够长的齐声——下一条被大家跟上的话，可能就由你开头。';
+    : `${timePhrase}没有足够长的齐声——下一条被大家跟上的话，可能就由你开头。`;
 
   return (
     <PageFrame page={page} active={active} ghost="齐" tone="#2f7a7a">
@@ -87,7 +87,7 @@ export function EchoPage({ page, data, active }: ReportPageProps<EchoPageData>):
               reduce={reduce}
             />
           ) : (
-            <p className="weq-echo-empty">这一年，群里还没唱到同一句。</p>
+            <p className="weq-echo-empty">{timePhrase}，群里还没唱到同一句。</p>
           )}
         </section>
 
@@ -96,7 +96,7 @@ export function EchoPage({ page, data, active }: ReportPageProps<EchoPageData>):
             label="我跟上过"
             value={fmt(data.participated)}
             unit="场"
-            note={data.participated > 0 ? '至少一次，我在人群里' : '这一年你没接上去'}
+            note={data.participated > 0 ? '至少一次，我在人群里' : `${timePhrase}你没接上去`}
           />
           <BandCell
             label="全群齐声"

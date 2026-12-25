@@ -1,6 +1,6 @@
 import { useEffect, useState, type CSSProperties, type ReactElement } from 'react';
 import type { DevicesClusterItem, DevicesLiveBuildItem, DevicesPageData } from '@weq/service';
-import { isAllTimeYear, reportEraLabel } from '@weq/service/report-time';
+import { reportEraLabel, reportNarrativeEra } from '@weq/service/report-time';
 import { PageFrame, type ReportPageProps } from '../pageFrame';
 import { usePrefersReducedMotion } from '../Odometer.shared';
 
@@ -36,7 +36,6 @@ export function DevicesPage({
   data,
   active,
 }: ReportPageProps<DevicesPageData>): ReactElement {
-  const allTime = isAllTimeYear(data.year);
   const reduce = usePrefersReducedMotion();
   const [drawn, setDrawn] = useState(false);
 
@@ -82,9 +81,7 @@ export function DevicesPage({
 
         <section className="weq-dev-stage">
           <div className="weq-dev-hero weq-report-line" style={{ '--i': 2 } as CSSProperties}>
-            <p className="weq-dev-lede">
-              {allTime ? '有记录以来' : `${data.year} 年`}，对面最常拿起的设备是——
-            </p>
+            <p className="weq-dev-lede">{reportNarrativeEra(data.year)}，对面最常拿起的设备是——</p>
             <h2 className={`weq-dev-word${heroLabel.length >= 6 ? ' is-long' : ''}`}>
               {heroLabel}
             </h2>

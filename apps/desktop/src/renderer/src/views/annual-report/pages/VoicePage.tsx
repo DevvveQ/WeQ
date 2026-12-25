@@ -1,7 +1,7 @@
 import { useMemo, useState, type CSSProperties, type ReactElement } from 'react';
 import { ImageOff } from 'lucide-react';
 import type { VoicePageData, VoicePicFavorite, VoiceWord } from '@weq/service';
-import { isAllTimeYear, reportEraLabel } from '@weq/service/report-time';
+import { isAllTimeYear, reportEraLabel, reportTimePhrase } from '@weq/service/report-time';
 import { PageFrame, type ReportPageProps } from '../pageFrame';
 import { FaceEmoji } from '../../../components/FaceEmoji';
 import { mediaUrl } from '../../../lib/resourceUrl';
@@ -79,7 +79,7 @@ export function VoicePage({ page, data, active }: ReportPageProps<VoicePageData>
             </>
           ) : (
             <p className="weq-vc-lede weq-report-line" style={{ '--i': 2 } as CSSProperties}>
-              这一年，你的每一句话都是现场发挥的。
+              {reportTimePhrase(data.year)}，你的每一句话都是现场发挥的。
             </p>
           )}
         </section>

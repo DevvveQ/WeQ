@@ -1,5 +1,5 @@
 import type { PageAvailability, PageComputeCtx, ReportPageDefinition } from '../../types';
-import { reportYearUnixRange } from '../../time';
+import { reportTimePhrase, reportYearUnixRange } from '../../time';
 import { groupTop, loadGroupNames, personWithName } from '../interaction-shared';
 import type { AtPageData } from './types';
 
@@ -30,7 +30,7 @@ export const atPage: ReportPageDefinition<AtPageData> = {
     const has = tally.at.total > 0 || tally.atMe.total > 0;
     return {
       available: has,
-      reason: has ? undefined : '这一年没有可统计的 @ 与被 @',
+      reason: has ? undefined : `${reportTimePhrase(year)}没有可统计的 @ 与被 @`,
     };
   },
   compute: async ({ year, q }: PageComputeCtx): Promise<AtPageData> => {

@@ -11,7 +11,7 @@ import {
 } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import type { SparkPageData, SparkWallDay } from '@weq/service';
-import { isAllTimeYear } from '@weq/service/report-time';
+import { isAllTimeYear, reportEraLabel } from '@weq/service/report-time';
 import { PageFrame, type ReportPageProps } from '../pageFrame';
 import { Odometer } from '../Odometer';
 import { usePrefersReducedMotion } from '../Odometer.shared';
@@ -59,7 +59,7 @@ export function SparkPage({ page, data, active }: ReportPageProps<SparkPageData>
     <PageFrame page={page} active={active} ghost={allTime ? 'ALL' : data.year} tone="#2f8a5b">
       <div className="weq-sp">
         <header className="weq-sp-kicker weq-report-line" style={{ '--i': 1 } as CSSProperties}>
-          <span>{allTime ? '历史以来' : `${data.year} 年`} · 全部私聊里，最滚烫的一天</span>
+          <span>{reportEraLabel(data.year)} · 全部私聊里，最滚烫的一天</span>
           {top ? <span className="weq-sp-kicker-date">{formatPartialDate(top)}</span> : null}
         </header>
 

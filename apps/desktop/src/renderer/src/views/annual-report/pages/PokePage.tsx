@@ -1,7 +1,7 @@
 import { useEffect, useState, type CSSProperties, type ReactElement, type ReactNode } from 'react';
 import type { PokePageData } from '@weq/service';
 import { REPORT_POKE_FIGURE_ID } from '@weq/service/report-assets';
-import { isAllTimeYear, reportEraLabel } from '@weq/service/report-time';
+import { reportEraLabel, reportNarrativeEra, reportTimePhrase } from '@weq/service/report-time';
 import { resourceUrl } from '@renderer/lib/resourceUrl';
 import { PageFrame, type ReportPageProps } from '../pageFrame';
 import { Odometer } from '../Odometer';
@@ -22,8 +22,8 @@ function fmt(n: number): string {
  * 这个形状与 @ 页的弧线、复读页的层叠字完全不同。
  */
 export function PokePage({ page, data, active }: ReportPageProps<PokePageData>): ReactElement {
-  const allTime = isAllTimeYear(data.year);
-  const era = allTime ? '有记录以来' : `${data.year} 年`;
+  const era = reportNarrativeEra(data.year);
+  const timePhrase = reportTimePhrase(data.year);
   const [drawn, setDrawn] = useState(false);
 
   useEffect(() => {
@@ -87,7 +87,7 @@ export function PokePage({ page, data, active }: ReportPageProps<PokePageData>):
                     <b className="weq-number">{fmt(data.pokeTop.count)}</b> 次
                   </>
                 ) : (
-                  <>这一年，你的手指还没养成戳人的习惯</>
+                  <>{timePhrase}，你的手指还没养成戳人的习惯</>
                 )}
               </span>
             </div>

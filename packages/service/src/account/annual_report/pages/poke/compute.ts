@@ -1,5 +1,5 @@
 import type { PageAvailability, PageComputeCtx, ReportPageDefinition } from '../../types';
-import { reportYearUnixRange } from '../../time';
+import { reportTimePhrase, reportYearUnixRange } from '../../time';
 import { loadGroupNames, personWithName } from '../interaction-shared';
 import type { PokePageData } from './types';
 
@@ -26,7 +26,7 @@ export const pokePage: ReportPageDefinition<PokePageData> = {
     const has = tally.poke.total > 0 || tally.pokeMe.total > 0;
     return {
       available: has,
-      reason: has ? undefined : '这一年没有可统计的戳一戳',
+      reason: has ? undefined : `${reportTimePhrase(year)}没有可统计的戳一戳`,
     };
   },
   compute: async ({ year, q }: PageComputeCtx): Promise<PokePageData> => {

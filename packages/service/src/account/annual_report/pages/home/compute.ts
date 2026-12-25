@@ -1,6 +1,6 @@
 import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
 import type { PageAvailability, ReportPageDefinition } from '../../types';
-import { isAllTimeYear, reportYearUnixRange } from '../../time';
+import { reportTimePhrase, reportYearUnixRange } from '../../time';
 import { segmentWords } from '../../../text_segment';
 import { weekStartKey } from '../../../analytics_weeks';
 import type { HomeGroupCard, HomeGroupTop, HomePageData, HomeTopicWord } from './types';
@@ -33,17 +33,16 @@ export const homePage: ReportPageDefinition<HomePageData> = {
     category: '群聊',
     enabledByDefault: true,
   },
+  resolveManifest: (year) => ({
+    description: `${reportTimePhrase(year)}，你把哪个群聊成了自己的主场。`,
+  }),
   availability: async ({ year, q }): Promise<PageAvailability> => {
     const { startSec, endSec } = reportYearUnixRange(year);
     const counts = await q.overview.countByDirection(startSec, endSec);
     const hasGroupSent = counts.groupSent > 0;
     return {
       available: hasGroupSent,
-      reason: hasGroupSent
-        ? undefined
-        : isAllTimeYear(year)
-          ? '这段时间你没有发出过群聊消息'
-          : '这一年你没有发出过群聊消息',
+      reason: hasGroupSent ? undefined : `${reportTimePhrase(year)}你没有发出过群聊消息`,
     };
   },
   compute: async ({ year, q, signal }): Promise<HomePageData> => {

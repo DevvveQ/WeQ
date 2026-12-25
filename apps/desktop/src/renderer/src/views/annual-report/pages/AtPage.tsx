@@ -7,7 +7,7 @@ import {
   type ReactNode,
 } from 'react';
 import type { AtPageData } from '@weq/service';
-import { isAllTimeYear, reportEraLabel } from '@weq/service/report-time';
+import { reportEraLabel, reportNarrativeEra, reportTimePhrase } from '@weq/service/report-time';
 import { PageFrame, type ReportPageProps } from '../pageFrame';
 import { Odometer } from '../Odometer';
 import { usePrefersReducedMotion } from '../Odometer.shared';
@@ -28,8 +28,8 @@ function fmt(n: number): string {
  * 弧在进场时从一端画到另一端，刻度点随后逐枚亮起；翻走再翻回会重播。
  */
 export function AtPage({ page, data, active }: ReportPageProps<AtPageData>): ReactElement {
-  const allTime = isAllTimeYear(data.year);
-  const era = allTime ? '有记录以来' : `${data.year} 年`;
+  const era = reportNarrativeEra(data.year);
+  const timePhrase = reportTimePhrase(data.year);
   const [drawn, setDrawn] = useState(false);
   const reduce = usePrefersReducedMotion();
 
@@ -126,7 +126,7 @@ export function AtPage({ page, data, active }: ReportPageProps<AtPageData>): Rea
                   <b className="weq-number">{fmt(data.atTop.count)}</b> 次
                 </>
               ) : (
-                <>这一年，你还没把谁的名字单独拎出来过。</>
+                <>{timePhrase}，你还没把谁的名字单独拎出来过。</>
               )
             }
           />

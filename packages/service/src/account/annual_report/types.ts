@@ -460,6 +460,8 @@ export type PageAvailabilityCtx = {
 
 export type ReportPageDefinition<D = unknown> = {
   manifest: ReportPageManifest;
+  /** 按报告口径（自然年 / 历史以来）解析展示标题与描述；缺省则沿用静态 manifest。 */
+  resolveManifest?: (year: number) => Partial<Pick<ReportPageManifest, 'title' | 'description'>>;
   /** Cheap eligibility probe run at manifest time. Absent = always available. */
   availability?: (ctx: PageAvailabilityCtx) => Promise<PageAvailability>;
   compute: (ctx: PageComputeCtx) => Promise<D>;

@@ -1,4 +1,4 @@
-import type { ReportPageDefinition } from '../types';
+import type { ReportPageDefinition, ReportPageManifest } from '../types';
 import { overviewPage } from './overview/compute';
 import { dressPage } from './dress/compute';
 import { sparkPage } from './spark/compute';
@@ -38,6 +38,15 @@ export const reportPages: ReadonlyArray<ReportPageDefinition> = [
 
 export function findReportPage(pageId: string): ReportPageDefinition | undefined {
   return reportPages.find((page) => page.manifest.id === pageId);
+}
+
+/** 按口径（自然年 / 历史以来）解析单页 manifest，未声明覆盖的字段沿用静态定义。 */
+export function resolveReportPageManifest(
+  page: ReportPageDefinition,
+  year: number,
+): ReportPageManifest {
+  const override = page.resolveManifest?.(year);
+  return override ? { ...page.manifest, ...override } : page.manifest;
 }
 
 export {

@@ -20,6 +20,13 @@ export const endPage: ReportPageDefinition<EndPageData> = {
     category: '结尾',
     enabledByDefault: true,
   },
+  resolveManifest: (year) =>
+    isAllTimeYear(year)
+      ? {
+          title: '这一路，辛苦了',
+          description: '说过的每句话，都被认真收好了。这份全部记录，到此落幕。',
+        }
+      : {},
   availability: async ({ year, q }): Promise<PageAvailability> => {
     const { startSec, endSec } = reportYearUnixRange(year);
     const counts = await q.overview.countByDirection(startSec, endSec);

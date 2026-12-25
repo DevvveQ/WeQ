@@ -1,5 +1,5 @@
 import type { PageAvailability, ReportPageDefinition } from '../../types';
-import { reportYearUnixRange } from '../../time';
+import { reportTimePhrase, reportYearUnixRange } from '../../time';
 import type { C2cInitiationTally } from '@weq/db';
 import type { OpenerEntry, OpenersPageData } from './types';
 
@@ -52,17 +52,16 @@ export const openersPage: ReportPageDefinition<OpenersPageData> = {
     category: '私聊',
     enabledByDefault: true,
   },
+  resolveManifest: (year) => ({
+    description: `每场聊天都有一个先开口的人。${reportTimePhrase(year)}，是谁总先想起谁。`,
+  }),
   availability: async ({ year, q }): Promise<PageAvailability> => {
     const { startSec, endSec } = reportYearUnixRange(year);
     const counts = await q.overview.countByDirection(startSec, endSec);
     const hasC2cSent = counts.c2cSent > 0;
     return {
       available: hasC2cSent,
-      reason: hasC2cSent
-        ? undefined
-        : year === 0
-          ? '这段时间你没有发出过私聊消息'
-          : '这一年你没有发出过私聊消息',
+      reason: hasC2cSent ? undefined : `${reportTimePhrase(year)}你没有发出过私聊消息`,
     };
   },
   compute: async ({ year, q }) => {

@@ -1,6 +1,6 @@
 import type { ClientClusterCounts, PeerClusterTally } from '@weq/db';
 import type { PageAvailability, ReportPageDefinition } from '../../types';
-import { reportYearUnixRange } from '../../time';
+import { reportTimePhrase, reportYearUnixRange } from '../../time';
 import type { DeviceClusterKey, DevicesClusterItem, DevicesPageData } from './types';
 
 const CLUSTER_META: ReadonlyArray<{ key: DeviceClusterKey; label: string }> = [
@@ -63,6 +63,9 @@ export const devicesPage: ReportPageDefinition<DevicesPageData> = {
     category: '设备',
     enabledByDefault: true,
   },
+  resolveManifest: (year) => ({
+    description: `${reportTimePhrase(year)}，聊天那头的人都在用什么设备回你。`,
+  }),
   // 实时捕获索引与手动标注会独立于 msg.db 变化，避免磁盘旧缓存盖住最新统计。
   cacheable: false,
   availability: async ({ year, q }): Promise<PageAvailability> => {

@@ -19,7 +19,14 @@ import {
 } from 'lucide-react';
 import type { ReportManifest } from '@weq/service';
 import { z } from 'zod/v3';
-import { ALL_TIME_YEAR, reportEraLabel, reportPeriodLabel } from '@weq/service/report-time';
+import {
+  ALL_TIME_YEAR,
+  isAllTimeYear,
+  reportEraLabel,
+  reportKindLabel,
+  reportPeriodLabel,
+  reportTimePhrase,
+} from '@weq/service/report-time';
 import { client, trpc } from '../../trpc/client';
 import { EmptyState } from '../../components/EmptyState';
 import { AnnualReportStage } from './AnnualReportStage';
@@ -99,12 +106,13 @@ const ReportPageContent = memo(function ReportPageContent({
  * 各自要扫自己的那几列 / 解自己的正文 —— 这里把它翻译成人话，告诉用户主进程
  * 此刻卡在哪一步，而不是只转一个圈。
  */
-function computationDescription(pageId: string): string {
+function computationDescription(pageId: string, year: number): string {
+  const timePhrase = reportTimePhrase(year);
   switch (pageId) {
     case 'overview':
-      return '正在扫描私聊与群聊消息，统计这一年发出 / 收到多少条';
+      return `正在扫描私聊与群聊消息，统计${timePhrase}发出 / 收到多少条`;
     case 'dress':
-      return '正在扫描这一年发出的消息，统计用过的气泡、字体与挂件';
+      return `正在扫描${timePhrase}发出的消息，统计用过的气泡、字体与挂件`;
     case 'spark':
       return '正在按「会话 × 日期」扫私聊记录，找最忙的一天与最长火花';
     case 'friends':
@@ -132,7 +140,7 @@ function computationDescription(pageId: string): string {
     case 'end':
       return '正在收尾这一份报告';
     default:
-      return '正在本地统计这一年';
+      return isAllTimeYear(year) ? '正在本地统计全部记录' : '正在本地统计这一年';
   }
 }
 
@@ -143,6 +151,7 @@ function computationDescription(pageId: string): string {
  */
 function ReportPageLoading({
   page,
+  year,
   order,
   readyCount,
   total,
@@ -153,6 +162,7 @@ function ReportPageLoading({
   onRetry,
 }: {
   page: ReportManifest['pages'][number];
+  year: number;
   order: number;
   readyCount: number;
   total: number;
@@ -220,7 +230,7 @@ function ReportPageLoading({
             {queued ? '排队等待统计' : '正在整理'}第 {order} 页 · {page.title}
           </p>
           {!queued && (
-            <p className="weq-report-page-status-desc">{computationDescription(page.id)}</p>
+            <p className="weq-report-page-status-desc">{computationDescription(page.id, year)}</p>
           )}
           {!queued && cancellable && delayElapsed ? (
             <button type="button" className="weq-report-page-cancel" onClick={onCancel}>
@@ -836,7 +846,7 @@ function ReportDeckView({
         <EmptyState
           icon={<Sparkles />}
           title={`${reportEraLabel(year)}还没有可讲的卡片`}
-          body="至少需要发出过一条私聊或群聊消息，年度报告才会出现。"
+          body="至少需要发出过一条私聊或群聊消息，这份报告才会出现。"
         />
         <button type="button" onClick={entry ? backToEntry : onRetry}>
           {entry ? '换个年份' : '重新读取'}
@@ -878,9 +888,7 @@ function ReportDeckView({
           >
             {reportPeriodLabel(year)}
           </span>
-          <span className="weq-report-brand-name">
-            {year === ALL_TIME_YEAR ? '全部记录' : '年度报告'}
-          </span>
+          <span className="weq-report-brand-name">{reportKindLabel(year)}</span>
           {scopeLabel ? <span className="weq-report-brand-scope">{scopeLabel}</span> : null}
         </div>
         <div className="weq-report-progress">
@@ -951,6 +959,7 @@ function ReportDeckView({
               state.status === 'cancelled' ? (
                 <ReportPageLoading
                   page={page}
+                  year={year}
                   order={pageIndex + 1}
                   readyCount={readyCount}
                   total={pages.length}

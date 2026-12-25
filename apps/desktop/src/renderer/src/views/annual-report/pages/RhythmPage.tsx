@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type CSSProperties, type ReactElement } from 'react';
 import type { RhythmPageData, RhythmWindow, RhythmWindowKind } from '@weq/service';
-import { isAllTimeYear, reportEraLabel } from '@weq/service/report-time';
+import { reportEraLabel, reportNarrativeEra } from '@weq/service/report-time';
 import { PageFrame, type ReportPageProps } from '../pageFrame';
 
 function fmt(n: number): string {
@@ -30,7 +30,6 @@ const WEEKDAY_NAMES: Record<number, string> = {
  * 两件图共享一天这条坐标，读起来是一件事，不是两张仪表盘。
  */
 export function RhythmPage({ page, data, active }: ReportPageProps<RhythmPageData>): ReactElement {
-  const allTime = isAllTimeYear(data.year);
   const [drawn, setDrawn] = useState(false);
 
   useEffect(() => {
@@ -64,9 +63,7 @@ export function RhythmPage({ page, data, active }: ReportPageProps<RhythmPageDat
         <section className="weq-rh-stage">
           {/* 左：人设巨字，整页唯一的视觉主角 */}
           <div className="weq-rh-hero weq-report-line" style={{ '--i': 2 } as CSSProperties}>
-            <p className="weq-rh-lede">
-              {allTime ? '有记录以来' : `${data.year} 年`}，你的话有它自己的时区——
-            </p>
+            <p className="weq-rh-lede">{reportNarrativeEra(data.year)}，你的话有它自己的时区——</p>
             <h2 className={`weq-rh-word${data.label.word.length >= 4 ? ' is-long' : ''}`}>
               {data.label.word}
             </h2>

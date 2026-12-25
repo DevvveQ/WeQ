@@ -1,6 +1,6 @@
 import { useEffect, useState, type CSSProperties, type ReactElement } from 'react';
 import type { OpenerEntry, OpenersPageData } from '@weq/service';
-import { isAllTimeYear, reportEraLabel } from '@weq/service/report-time';
+import { reportEraLabel, reportTimePhrase } from '@weq/service/report-time';
 import { PageFrame, type ReportPageProps } from '../pageFrame';
 import { Odometer } from '../Odometer';
 import { avatarFromUin } from '../../../lib/avatarResolver';
@@ -23,7 +23,6 @@ export function OpenersPage({
   data,
   active,
 }: ReportPageProps<OpenersPageData>): ReactElement {
-  const allTime = isAllTimeYear(data.year);
   const selfPct = Math.round(data.selfRatio * 100);
   const [open, setOpen] = useState(false);
 
@@ -108,7 +107,7 @@ export function OpenersPage({
 
         <section className="weq-op-hero weq-report-line" style={{ '--i': 2 } as CSSProperties}>
           <p className="weq-op-lede">
-            {allTime ? '有记录以来' : '这一年'}，你鼓起勇气发起了
+            {reportTimePhrase(data.year)}，你鼓起勇气发起了
             <b className="weq-number">{fmt(data.selfStarts)}</b> 场聊天，其中
           </p>
           <div className="weq-op-punch">

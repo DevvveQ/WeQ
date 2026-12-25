@@ -1,5 +1,5 @@
 import type { PageAvailability, PageComputeCtx, ReportPageDefinition } from '../../types';
-import { reportYearUnixRange } from '../../time';
+import { reportTimePhrase, reportYearUnixRange } from '../../time';
 import { echoWithGroup, loadGroupNames } from '../interaction-shared';
 import type { EchoPageData } from './types';
 
@@ -29,7 +29,7 @@ export const echoPage: ReportPageDefinition<EchoPageData> = {
     const has = tally.echo.runs > 0 || tally.echo.participatedRuns > 0;
     return {
       available: has,
-      reason: has ? undefined : '这一年没有可统计的复读回合',
+      reason: has ? undefined : `${reportTimePhrase(year)}没有可统计的复读回合`,
     };
   },
   compute: async ({ year, q }: PageComputeCtx): Promise<EchoPageData> => {

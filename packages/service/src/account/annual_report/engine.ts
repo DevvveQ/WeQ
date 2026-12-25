@@ -4,7 +4,7 @@ import { AnnualReportCache, ReportPageFiles, reportDatabaseRevision, scopeKey } 
 import { createReportQueries } from './queries';
 import { AnnualReportWorkerClient } from './worker_client';
 import { ALL_TIME_YEAR, currentReportYear, normalizeReportYear } from './time';
-import { findReportPage, reportPages } from './pages';
+import { findReportPage, reportPages, resolveReportPageManifest } from './pages';
 import type { DevicesLiveSummary } from './pages/devices/types';
 import {
   DEFAULT_REPORT_SCOPE,
@@ -176,11 +176,11 @@ export class AnnualReportService {
       year: normalizedYear,
       availableYears,
       scope: this.scope,
-      pages: candidates.map((page) => page.manifest),
+      pages: candidates.map((page) => resolveReportPageManifest(page, normalizedYear)),
       availablePages: reportPages
         .slice()
         .sort((a, b) => a.manifest.order - b.manifest.order)
-        .map((page) => page.manifest),
+        .map((page) => resolveReportPageManifest(page, normalizedYear)),
       preferences: this.preferences,
     };
   }

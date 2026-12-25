@@ -6,6 +6,7 @@ export * from './engine';
 export {
   reportPages,
   findReportPage,
+  resolveReportPageManifest,
   overviewPage,
   dressPage,
   sparkPage,

@@ -1,6 +1,6 @@
 import type { CSSProperties, ReactElement } from 'react';
 import type { MonthsPageData, MonthFriendEntry } from '@weq/service';
-import { reportEraLabel } from '@weq/service/report-time';
+import { isAllTimeYear, reportEraLabel, reportTimePhrase } from '@weq/service/report-time';
 import { PageFrame, type ReportPageProps } from '../pageFrame';
 import { Odometer } from '../Odometer';
 import { avatarFromUin } from '../../../lib/avatarResolver';
@@ -47,7 +47,12 @@ export function MonthsPage({ page, data, active }: ReportPageProps<MonthsPageDat
   const nearTwelve = carryover.length > 0;
 
   return (
-    <PageFrame page={page} active={active} ghost={data.year} tone="#b04864">
+    <PageFrame
+      page={page}
+      active={active}
+      ghost={isAllTimeYear(data.year) ? 'ALL' : data.year}
+      tone="#b04864"
+    >
       <div className="weq-mo" data-has-champion={champion ? 'yes' : 'no'}>
         <header className="weq-mo-kicker weq-report-line" style={{ '--i': 1 } as CSSProperties}>
           <span>{reportEraLabel(data.year)} · 陪你走过 12 个月</span>
@@ -131,7 +136,7 @@ export function MonthsPage({ page, data, active }: ReportPageProps<MonthsPageDat
           </>
         ) : (
           <section className="weq-mo-empty">
-            <p>这一年还没有足够多的有来有往，讲不出「谁陪你走过」的故事。</p>
+            <p>{reportTimePhrase(data.year)}还没有足够多的有来有往，讲不出「谁陪你走过」的故事。</p>
             <p className="weq-mo-empty-sub">故事的第一句，可以从你这里写起。</p>
           </section>
         )}

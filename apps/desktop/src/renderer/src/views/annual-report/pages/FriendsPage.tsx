@@ -1,6 +1,6 @@
 import { useEffect, useState, type CSSProperties, type ReactElement } from 'react';
 import type { FriendRankEntry, FriendsPageData } from '@weq/service';
-import { isAllTimeYear } from '@weq/service/report-time';
+import { isAllTimeYear, reportEraLabel } from '@weq/service/report-time';
 import { PageFrame, type ReportPageProps } from '../pageFrame';
 import { Odometer } from '../Odometer';
 import { avatarFromUin } from '../../../lib/avatarResolver';
@@ -55,7 +55,7 @@ export function FriendsPage({
     <PageFrame page={page} active={active} ghost={allTime ? 'ALL' : data.year} tone="#c2703d">
       <div className="weq-fr">
         <header className="weq-fr-kicker weq-report-line" style={{ '--i': 1 } as CSSProperties}>
-          <span>{allTime ? '历史以来' : `${data.year} 年`} · 和你来往最深的人</span>
+          <span>{reportEraLabel(data.year)} · 和你来往最深的人</span>
           <span className="weq-fr-kicker-meta">
             <b className="weq-number">{fmt(data.friendCount)}</b> 位好友
             <i aria-hidden>/</i>

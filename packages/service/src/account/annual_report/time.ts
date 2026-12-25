@@ -98,6 +98,43 @@ export function reportEraLabel(year: number): string {
 }
 
 /**
+ * 叙述句里的时间状语 —— 「有记录以来，…」/「2025 年，…」。
+ * 用于正文引句，与页眉里的 {@link reportEraLabel} 区分语气。
+ */
+export function reportNarrativeEra(year: number): string {
+  return isAllTimeYear(year) ? '有记录以来' : `${year} 年`;
+}
+
+/**
+ * 不重复具体年份时的时间指代 —— 「有记录以来」/「这一年」。
+ * 用于空态文案、卡片描述、加载说明、availability 原因等，避免在「历史以来」口径下误写「这一年」。
+ */
+export function reportTimePhrase(year: number): string {
+  return isAllTimeYear(year) ? '有记录以来' : '这一年';
+}
+
+/**
+ * 覆盖整个统计口径的汇总前缀 —— 「累计」/「全年」。
+ */
+export function reportWholeSpanLabel(year: number): string {
+  return isAllTimeYear(year) ? '累计' : '全年';
+}
+
+/**
+ * 报告类型短名 —— 「全部记录」/「年度报告」，用于顶栏与导出页眉。
+ */
+export function reportKindLabel(year: number): string {
+  return isAllTimeYear(year) ? '全部记录' : '年度报告';
+}
+
+/**
+ * 文档标题 —— 「历史以来聊天报告」/「2025 年度报告」，避免拼出「历史以来 年度报告」。
+ */
+export function reportDocumentTitle(year: number): string {
+  return isAllTimeYear(year) ? '历史以来聊天报告' : `${year} 年度报告`;
+}
+
+/**
  * 「历史以来」口径下的起点说明，例如「自 2017 年 7 月起」。没有最早时间
  * （空库）或自然年口径时返回空串，调用方直接拼接即可。
  */
