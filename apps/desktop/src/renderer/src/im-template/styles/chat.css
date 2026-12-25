@@ -1460,6 +1460,35 @@ html[data-component-style='yunli'] .qq-reply-quote {
   word-break: break-word;
 }
 
+/* 混排消息中的独立卡片块保持自身配色与正文排版，避免继承我方气泡白字或装扮字体。 */
+.message-content .qq-card-block {
+  display: block;
+  max-width: 100%;
+  color: var(--weq-fg-primary, #1f2329);
+  font-family: var(--im-font-body, Inter, ui-sans-serif, system-ui, sans-serif);
+  font-size: 14px;
+  font-weight: 400;
+  font-synthesis: weight style;
+  line-height: 1.4;
+  letter-spacing: normal;
+  white-space: normal;
+  text-align: start;
+}
+
+.message-content .qq-card-block:not(:first-child) {
+  margin-top: 5px;
+}
+
+.message-content .qq-card-block:not(:last-child) {
+  margin-bottom: 5px;
+}
+
+.message-content .qq-card-fallback {
+  display: inline-block;
+  color: var(--weq-fg-secondary, #5f6672);
+  font-size: 13px;
+}
+
 /* A coalesced run of text-like elements (text / at / face) rendered as one
  * cohesive inline chunk so faces ride the text baseline and `pre-wrap`
  * applies uniformly. Stays inline so it flows alongside any sibling media. */

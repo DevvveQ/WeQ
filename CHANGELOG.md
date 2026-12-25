@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **混排消息全元素渲染修复**：移除 `QqMessageContent` 中卡片类元素的整气泡早退接管，统一先渲染全部引用（`reply`），再按元素原序逐段渲染卡片、媒体、Markdown、内联键盘与正文；混排卡片块（`.qq-card-block`）隔离我方气泡白字与装扮字体继承，单独卡片继续保留无底 `qq-card-only` 外观，并为畸形或空 `meta` 的 `ark` 提供降级占位；`flashLink` 与 Markdown/链接预览互斥，机器人 `markdown` 与单一 `mface` 仅收敛去重明确的旧版等效副本。
+
 - **全量根治内容加载完毕后闪烁**：
   - **图片与头像就绪即显**：移除 `.avatar img`、`.weq-avatar-img` 与 `.weq-meme-suggest-item img` 在撤掉占位后的 `opacity` 淡入延迟；`ShimmerImage` 仅在直链/托管回退通道切换时重建 `<img>`（首次取得 blob 复用原节点且不重启 `IntersectionObserver`）；为 `CardPreviewImage`、主页 QQ 秀及 `MediaPreview` 灯箱补齐 `useLayoutEffect` 同步 `complete` 检查，命中浏览器缓存时首帧直显不闪空。
   - **消除加载后透明淡入与双层转场叠加**：移除分析面板、QQ 空间动态、QQ 频道列表/帖子/搜索、邮件行、收藏卡片、公告正文、空态、主页及设置/工作区整页在内容到位后从低透明度淡入的动画；`ConversationEntryTransition` 仅在存在旧会话快照时交叉溶解（无旧快照不从 `opacity: 0` 闪入，有旧快照时抬高新层起跳透明度消除中点漏底）；移除主区 `<RetainedTabs>` 与 `ChatShell` 叠加的双层淡入；侧栏滑入改为绑定宿主容器从关闭到打开，浮层占位关闭入场动效避免懒加载完成后二次弹入；`useTabPanelMotion` 与 `ChannelView` 仅在真实页签切换时过渡，`GiftMallPanel` / `MemeSuggestBar` 不再随输入筛选闪烁。
