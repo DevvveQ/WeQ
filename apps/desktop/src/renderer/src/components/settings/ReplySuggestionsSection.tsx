@@ -47,7 +47,7 @@ export function ReplySuggestionsSection() {
             control={
               <SegmentedControl
                 label="推荐回复模式"
-                value={s ? (s.suggestionMode ?? 'auto') : null}
+                value={s ? (s.suggestionMode ?? 'manual') : null}
                 disabled={disabled}
                 onChange={(suggestionMode) => void patch({ suggestionMode })}
                 options={[
@@ -73,7 +73,7 @@ export function ReplySuggestionsSection() {
             settingId="suggestions-effort"
             ariaLabel="推荐回复思考强度"
             model={s?.suggestionProviderRef ?? null}
-            effort={s?.suggestionReasoningEffort ?? ''}
+            effort={s?.suggestionReasoningEffort ?? 'off'}
             disabled={disabled}
             onChange={(suggestionReasoningEffort) => void patch({ suggestionReasoningEffort })}
           />

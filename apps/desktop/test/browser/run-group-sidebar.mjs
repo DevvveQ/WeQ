@@ -481,12 +481,10 @@ try {
     rail.style.width = '248px';
   });
   await page.evaluate(() => window.groupSidebarQa.setMode('ready'));
-  await page.locator('.weq-group-weq-card').getByText('未开启').waitFor();
-  assert.equal(await page.locator('.weq-group-weq-card [role="switch"]').count(), 0);
   assert.equal(
-    (await page.locator('.weq-group-weq-card').textContent())?.includes('WeQ'),
-    false,
-    'group events card should not repeat WeQ badge',
+    await page.locator('.weq-group-weq-card').count(),
+    0,
+    'group events card should stay hidden when disabled',
   );
   await page
     .locator('.group-info-panel')

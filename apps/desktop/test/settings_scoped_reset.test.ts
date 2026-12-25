@@ -295,7 +295,7 @@ describe('设置预设', () => {
     });
     expect(await api.presetMatch()).toBeNull();
     const { items, revision } = await api.previewPreset('geek');
-    expect(items).toHaveLength(96);
+    expect(items).toHaveLength(94);
     expect(items).toContainEqual(
       expect.objectContaining({
         id: 'message-content:animateInlineFaces',
@@ -357,11 +357,18 @@ describe('设置预设', () => {
     });
     expect(result.sharedPreferences.client).toMatchObject({
       density: 'compact',
-      mergeChatJumpButtons: false,
+      readingPositionJumpMode: 'entry',
+      autoFetchMissingContext: true,
     });
     expect(result.sharedPreferences.intent).toMatchObject({
       suggestionCount: 5,
-      analysisMode: 'manual',
+      persistentDisplay: true,
+      enabled: true,
+      suggestionsEnabled: true,
+      profileEnabled: true,
+    });
+    expect(result.sharedPreferences.groupEvents).toMatchObject({
+      enabled: true,
     });
     config.patchSharedPreference('client', { accent: '#8B5CF6' });
     expect(await api.presetMatch()).toBe('geek');
@@ -410,7 +417,8 @@ describe('设置预设', () => {
     // 共同项改成非默认值：仍是亲切，应用亲切也没有待改项。
     otherWindow.patchSharedPreference('client', {
       firstUnreadJumpMode: 'off',
-      autoFetchMissingContext: true,
+      mergeChatJumpButtons: false,
+      autoFetchMissingMessages: true,
       preference: 'dark',
     });
     config.reload();
@@ -425,7 +433,8 @@ describe('设置预设', () => {
     expect(config.getSharedPreference('client')).toMatchObject({
       firstUnreadJumpMode: 'off',
       importantJumpMode: 'off',
-      autoFetchMissingContext: true,
+      mergeChatJumpButtons: false,
+      autoFetchMissingMessages: true,
       preference: 'dark',
     });
 

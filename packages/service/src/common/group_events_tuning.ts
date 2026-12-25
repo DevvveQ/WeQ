@@ -63,7 +63,7 @@ export function isGroupEventsAnalysisMode(value: unknown): value is GroupEventsA
 }
 
 export function normalizeGroupEventsAnalysisMode(value: unknown): GroupEventsAnalysisMode {
-  return isGroupEventsAnalysisMode(value) ? value : 'auto';
+  return isGroupEventsAnalysisMode(value) ? value : 'manual';
 }
 
 export function isComicImageSize(value: unknown): value is ComicImageSize {

@@ -1,6 +1,6 @@
 export const DEFAULT_ANALYSIS_CONTEXT_MESSAGES = 4;
-// 推荐窗口不含当前消息；默认保留 30 条上文，共 31 条消息。
-export const DEFAULT_SUGGESTION_CONTEXT_MESSAGES = 30;
+// 推荐窗口不含当前消息；默认保留 20 条上文，共 21 条消息。
+export const DEFAULT_SUGGESTION_CONTEXT_MESSAGES = 20;
 export const MAX_INTENT_CONTEXT_MESSAGES = 100;
 export const DEFAULT_SUGGESTION_HISTORY_LIMIT = 500;
 export const MAX_SUGGESTION_HISTORY_LIMIT = 10000;

@@ -224,6 +224,8 @@ function makeService(
 
 async function configureModels(service: GroupEventsService) {
   await service.setConfig({
+    analysisMode: 'auto',
+    defaultAutoAnalyze: true,
     textProviderRef: { useDefault: true },
     imageProviderRef: { providerId: 'p1', model: 'image-model' },
     comicStyle: 'classic',
@@ -231,17 +233,19 @@ async function configureModels(service: GroupEventsService) {
 }
 
 describe('配置与群隔离', () => {
-  it('默认风格为原版漫画、生图模型跟随全局默认、群设置默认关闭且自动整理开、自动生图关、提炼发言开', async () => {
+  it('默认风格为原版漫画、生图模型跟随全局默认、群设置默认关闭且自动整理关、自动生图关、提炼发言开', async () => {
     const harness = makeHarness();
     const service = makeService(harness);
     const status = service.getStatus();
     expect(status.comicStyle).toBe('classic');
+    expect(status.analysisMode).toBe('manual');
+    expect(status.textReasoningEffort).toBe('off');
     expect(status.imageProviderRef).toEqual({ useDefault: true });
     expect(status.textConfigured).toBe(true);
     expect(status.imageConfigured).toBe(false);
     expect(service.getGroupSettings(GROUP_A)).toEqual({
       enabled: false,
-      autoAnalyze: true,
+      autoAnalyze: false,
       autoComic: false,
       collectQuotes: true,
     });
@@ -1440,6 +1444,7 @@ it('本地读取失败不会被记为空群，重启后可重试', async () => {
   const harness = makeHarness();
   vi.mocked(harness.session.groupMsgs.listBatch).mockRejectedValueOnce(new Error('unavailable'));
   const service = makeService(harness);
+  await configureModels(service);
   await service.setGroupSettings(GROUP_A, { enabled: true });
   await service.whenIdle(GROUP_A);
   const restored = makeService(harness);
@@ -1466,6 +1471,43 @@ it('跨秒进入复用自动任务，关闭时取消，不会在重启后自动�
   expect(service.getGroupState(GROUP_A).job?.status).toBe('cancelled');
   expect(makeService(harness).onEnterGroup(GROUP_A).started).toBe(false);
   expect(harness.calls).toHaveLength(1);
+});
+
+it('refreshSharedConfig 将全局 enabled 置 false 时取消在途 auto 任务', async () => {
+  const to = Math.floor(nowMs / 1000);
+  const harness = makeHarness({ messages: [msg(GROUP_A, 1, 'u_alice', '测试', to - 3)] });
+  let shared: Record<string, unknown> = {
+    enabled: true,
+    analysisMode: 'auto',
+    defaultAutoAnalyze: true,
+  };
+  const service = new GroupEventsService(harness.session, dir, {
+    now: () => nowMs,
+    preferences: {
+      read: () => shared,
+      write: (next) => {
+        shared = { ...shared, ...next };
+      },
+    },
+    resolveEndpoint: () => ({
+      baseUrl: 'https://text.invalid/v1',
+      apiKey: 'synthetic',
+      model: 'text-model',
+      feature: 'group-events-analysis',
+    }),
+  });
+  harness.setAnalysisDelay(
+    (signal) =>
+      new Promise((_resolve, reject) =>
+        signal.addEventListener('abort', () => reject(new Error('cancelled'))),
+      ),
+  );
+  expect(service.onEnterGroup(GROUP_A).started).toBe(true);
+  await vi.waitFor(() => expect(harness.calls).toHaveLength(1));
+  shared = { ...shared, enabled: false };
+  service.refreshSharedConfig();
+  await service.whenIdle(GROUP_A);
+  expect(service.getGroupState(GROUP_A).job?.status).toBe('cancelled');
 });
 
 it('漫游缓存独立按时间读取，包含原库以外的消息并去重', async () => {
@@ -1676,7 +1718,7 @@ describe('统一可调参数与运行模式', () => {
       defaultAutoComic: true,
       textReasoningEffort: '  high  ',
     });
-    expect(normalized.analysisMode).toBe('auto');
+    expect(normalized.analysisMode).toBe('manual');
     expect(normalized.comicImageSize).toBe('1024x1536');
     expect(normalized.autoCheckIntervalHours).toBe(24);
     expect(normalized.firstWindowHours).toBe(24);

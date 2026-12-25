@@ -106,6 +106,9 @@ describe('IntentSenseService', () => {
       },
     );
     await svc.setConfig({
+      analysisMode: 'auto',
+      suggestionMode: 'auto',
+      profileMode: 'auto',
       enabled: true,
       suggestionsEnabled: true,
       engine: 'api',
@@ -238,6 +241,7 @@ describe('IntentSenseService', () => {
       })),
     });
     await svc.setConfig({
+      analysisMode: 'auto',
       enabled: true,
       engine: 'local',
       analysisContextMessages: 0,
@@ -287,7 +291,7 @@ describe('IntentSenseService', () => {
     expect(svc.getStatus().suggestionExpiryMinutes).toBe(-1);
   });
 
-  it('三项模式缺省为自动，独立保存且重启保留；手动分析只接受明确菜单请求', async () => {
+  it('三项模式缺省为手动，独立保存且重启保留；手动分析只接受明确菜单请求', async () => {
     const analyze = vi.fn(
       async () =>
         ({
@@ -304,9 +308,9 @@ describe('IntentSenseService', () => {
     ]);
     const svc = new IntentSenseService(session, dir, { localEngine: makeLocalPort(analyze) });
     expect(svc.getStatus()).toMatchObject({
-      analysisMode: 'auto',
-      profileMode: 'auto',
-      suggestionMode: 'auto',
+      analysisMode: 'manual',
+      profileMode: 'manual',
+      suggestionMode: 'manual',
     });
     await svc.setConfig({
       enabled: true,
@@ -365,6 +369,7 @@ describe('IntentSenseService', () => {
   it('统一回退列表按数量随机无重复抽取，开关和空列表禁用回退，配置重启保留', async () => {
     const svc = new IntentSenseService(makeSession([textMsg(1n, 'u_peer', '你好', 100)]), dir);
     await svc.setConfig({
+      suggestionMode: 'auto',
       suggestionsEnabled: true,
       suggestionFallbackTexts: ['  A  ', 'B', 'C', 'D'],
       suggestionCount: 3,
@@ -395,6 +400,7 @@ describe('IntentSenseService', () => {
     const session = makeSession([textMsg(1n, 'u_peer', '你好', 100)]);
     const svc = new IntentSenseService(session, dir);
     await svc.setConfig({
+      suggestionMode: 'auto',
       suggestionsEnabled: true,
       suggestionFallbackEnabled: true,
       suggestionHistoryLimit: 3,
@@ -448,6 +454,7 @@ describe('IntentSenseService', () => {
       }),
     });
     await svc.setConfig({
+      suggestionMode: 'auto',
       suggestionsEnabled: true,
       suggestionProviderRef: { providerId: 'p', model: 'requested-model' },
     });
@@ -498,6 +505,7 @@ describe('IntentSenseService', () => {
       resolveEndpoint: () => ({ baseUrl: 'http://fixture', apiKey: 'secret', model: 'fixture' }),
     });
     await svc.setConfig({
+      suggestionMode: 'auto',
       suggestionsEnabled: true,
       suggestionProviderRef: { providerId: 'p', model: 'fixture' },
     });
@@ -567,6 +575,7 @@ describe('IntentSenseService', () => {
         }),
       });
       await svc.setConfig({
+        suggestionMode: 'auto',
         suggestionsEnabled: true,
         suggestionFallbackEnabled: false,
         suggestionProviderRef: { providerId: 'p', model: 'requested' },
@@ -656,7 +665,11 @@ describe('IntentSenseService', () => {
   it('本地候选不冒充模型概括，旧历史缺少详情仍可读取', async () => {
     const session = makeSession([textMsg(1n, 'u_peer', '你好', 1000)]);
     const svc = new IntentSenseService(session, dir);
-    await svc.setConfig({ suggestionsEnabled: true, suggestionFallbackEnabled: true });
+    await svc.setConfig({
+      suggestionMode: 'auto',
+      suggestionsEnabled: true,
+      suggestionFallbackEnabled: true,
+    });
     const round = await svc.getSuggestionRound('c2c', 'u_peer');
     expect(round?.summary).toBeUndefined();
     expect(round?.generation?.source).toBe('local');
@@ -698,6 +711,7 @@ describe('IntentSenseService', () => {
         resolveEndpoint: () => ({ baseUrl: 'http://fixture', apiKey: 'fixture', model: 'fixture' }),
       });
       await svc.setConfig({
+        suggestionMode: 'auto',
         suggestionsEnabled: true,
         suggestionFallbackEnabled: false,
         suggestionProviderRef: { providerId: 'p', model: 'fixture' },
@@ -738,6 +752,7 @@ describe('IntentSenseService', () => {
       resolveEndpoint: () => ({ baseUrl: 'http://fixture', apiKey: 'fixture', model: 'm' }),
     });
     await svc.setConfig({
+      suggestionMode: 'auto',
       suggestionsEnabled: true,
       suggestionProviderRef: { providerId: 'p', model: 'm' },
     });
@@ -790,6 +805,7 @@ describe('IntentSenseService', () => {
         }),
       });
       await svc.setConfig({
+        suggestionMode: 'auto',
         suggestionsEnabled: true,
         suggestionFallbackEnabled: true,
         suggestionProviderRef: { providerId: 'p', model: 'attempted-model' },
@@ -818,6 +834,7 @@ describe('IntentSenseService', () => {
       resolveEndpoint: () => ({ baseUrl: 'http://fixture', apiKey: 'fixture', model: 'fixture' }),
     });
     await svc.setConfig({
+      suggestionMode: 'auto',
       suggestionsEnabled: true,
       suggestionProviderRef: { providerId: 'p', model: 'fixture' },
       suggestionFallbackEnabled: enabled,
@@ -861,7 +878,11 @@ describe('IntentSenseService', () => {
     const svc = new IntentSenseService(makeSession([textMsg(1n, 'u_peer', '你好', 1000)]), dir, {
       resolveEndpoint: () => ({ baseUrl: 'http://fixture', apiKey: 'fixture', model: 'fixture' }),
     });
-    await svc.setConfig({ suggestionsEnabled: true, suggestionHistoryLimit: 0 });
+    await svc.setConfig({
+      suggestionMode: 'auto',
+      suggestionsEnabled: true,
+      suggestionHistoryLimit: 0,
+    });
     const stale = svc.getSuggestionRound('c2c', 'u_peer');
     await entered;
     await svc.setConfig({ suggestionFallbackTexts: ['新的内容'] });
@@ -919,7 +940,7 @@ describe('IntentSenseService', () => {
       dir,
       { localEngine: makeLocalPort(analyze) },
     );
-    await svc.setConfig({ enabled: true, engine: 'local' });
+    await svc.setConfig({ analysisMode: 'auto', enabled: true, engine: 'local' });
     const events: IntentAnalysisProgress[] = [];
     const off = svc.onAnalysisProgress((event) => events.push(event));
     const task = svc.ensureAnalysis('c2c', 'u_peer');
@@ -983,6 +1004,7 @@ describe('IntentSenseService', () => {
         },
       );
       await svc.setConfig({
+        analysisMode: 'auto',
         enabled: true,
         engine,
         providerRef: { providerId: 'synthetic', model: 'synthetic' },
@@ -1049,7 +1071,7 @@ describe('IntentSenseService', () => {
         textMsg(2n, 'u_peer', '合成正文二', 1001),
       ]);
       const svc = new IntentSenseService(session, dir, { localEngine: makeLocalPort(analyze) });
-      await svc.setConfig({ enabled: true, engine: 'local' });
+      await svc.setConfig({ analysisMode: 'auto', enabled: true, engine: 'local' });
       const publish = vi.fn();
       svc.onAnalyzed(publish);
       const task = svc.ensureAnalysis('c2c', 'u_peer');
@@ -1080,6 +1102,7 @@ describe('IntentSenseService', () => {
     const session = makeSession(messages);
     const svc = new IntentSenseService(session, dir);
     await svc.setConfig({
+      suggestionMode: 'auto',
       suggestionsEnabled: true,
       suggestionFallbackEnabled: true,
       suggestionProviderRef: null,
@@ -1145,7 +1168,11 @@ describe('IntentSenseService', () => {
           model: 'chat',
         }),
       });
-      await svc.setConfig({ suggestionsEnabled: true, suggestAfterSelf: false });
+      await svc.setConfig({
+        suggestionMode: 'auto',
+        suggestionsEnabled: true,
+        suggestAfterSelf: false,
+      });
       const first = await svc.getSuggestionRound(kind, conv, { unsentMessages: [[1005, true]] });
       expect(first?.suggestions).toEqual([{ text: '有空' }]);
       expect(db.messageSendStatuses).toHaveBeenCalledWith([5n, 4n]);
@@ -1228,7 +1255,7 @@ describe('IntentSenseService', () => {
     };
     const session = makeSession([textMsg(1n, 'u_peer', '合成消息', 1000)]);
     const svc = new IntentSenseService(session, dir, options);
-    await svc.setConfig({ enabled: true, providerRef: { useDefault: true } });
+    await svc.setConfig({ analysisMode: 'auto', enabled: true, providerRef: { useDefault: true } });
     expect(await svc.analyzeMessage('c2c', 'u_peer', '1')).not.toBeNull();
     await svc.analyzeMessage('c2c', 'u_peer', '1');
     expect(fetch).toHaveBeenCalledTimes(1);
@@ -1281,7 +1308,7 @@ describe('IntentSenseService', () => {
         }),
       },
     );
-    await svc.setConfig({ enabled: true, providerRef: { useDefault: true } });
+    await svc.setConfig({ analysisMode: 'auto', enabled: true, providerRef: { useDefault: true } });
     const publish = vi.fn();
     const dispose = svc.onAnalyzed(publish);
     const running = svc.analyzeMessage('c2c', 'u_peer', '1');
@@ -1318,6 +1345,8 @@ describe('IntentSenseService', () => {
       },
     );
     await svc.setConfig({
+      analysisMode: 'auto',
+      profileMode: 'auto',
       enabled: true,
       engine: 'local',
       profileEnabled: true,
@@ -1385,6 +1414,8 @@ describe('IntentSenseService', () => {
         },
       );
       await svc.setConfig({
+        analysisMode: 'auto',
+        profileMode: 'auto',
         enabled: true,
         engine: 'api',
         profileEnabled: true,
@@ -1425,6 +1456,8 @@ describe('IntentSenseService', () => {
       localEngine: { ...makeLocalPort(analyze), inferMbti },
     });
     await svc.setConfig({
+      analysisMode: 'auto',
+      profileMode: 'auto',
       enabled: true,
       engine: 'local',
       profileEnabled: true,
@@ -1466,6 +1499,8 @@ describe('IntentSenseService', () => {
         localEngine: makeLocalPort(analyze),
       });
       await svc.setConfig({
+        analysisMode: 'auto',
+        profileMode: 'auto',
         enabled: true,
         engine: 'local',
         profileEnabled: true,
@@ -1493,6 +1528,8 @@ describe('IntentSenseService', () => {
     }));
     const svc = new IntentSenseService(session, dir, { localEngine: port });
     await svc.setConfig({
+      analysisMode: 'auto',
+      profileMode: 'auto',
       enabled: true,
       engine: 'local',
       profileEnabled: true,
@@ -1531,6 +1568,8 @@ describe('IntentSenseService', () => {
       localEngine: makeLocalPort(analyze),
     });
     await svc.setConfig({
+      analysisMode: 'auto',
+      profileMode: 'auto',
       enabled: true,
       engine: 'local',
       profileEnabled: true,
@@ -1605,6 +1644,7 @@ describe('IntentSenseService', () => {
       { resolveEndpoint },
     );
     await svc.setConfig({
+      profileMode: 'auto',
       enabled: false,
       providerRef: { providerId: 'analysis', model: 'analysis-model' },
       profileEnabled: true,
@@ -1665,6 +1705,8 @@ describe('IntentSenseService', () => {
         }),
       });
       await svc.setConfig({
+        analysisMode: 'auto',
+        profileMode: 'auto',
         enabled: true,
         engine: 'api',
         providerRef: { providerId: 'analysis', model: 'analysis-model' },
@@ -1714,6 +1756,7 @@ describe('IntentSenseService', () => {
       { localEngine: makeLocalPort(analyze) },
     );
     await svc.setConfig({
+      profileMode: 'auto',
       enabled: true,
       engine: 'local',
       analysisMode: 'manual',
@@ -1746,6 +1789,7 @@ describe('IntentSenseService', () => {
     const svc = new IntentSenseService(session, dir, options);
     expect(svc.getStatus().profileApiTimeoutSeconds).toBe(timeoutSeconds);
     await svc.setConfig({
+      profileMode: 'auto',
       profileEnabled: true,
       profileEngine: 'api',
       profileProviderRef: { providerId: 'profile', model: 'profile-model' },
@@ -1787,6 +1831,7 @@ describe('IntentSenseService', () => {
       { localEngine: { ...analysisPort, forModel } },
     );
     await svc.setConfig({
+      profileMode: 'auto',
       profileEnabled: true,
       profileEngine: 'local',
       profileLocalModelId: 'laya-multilingual',
@@ -1829,7 +1874,12 @@ describe('IntentSenseService', () => {
       dir,
       { localEngine: makeLocalPort(analyze) },
     );
-    await svc.setConfig({ profileEnabled: true, profileEngine: 'local', profileMinSamples: 1 });
+    await svc.setConfig({
+      profileMode: 'auto',
+      profileEnabled: true,
+      profileEngine: 'local',
+      profileMinSamples: 1,
+    });
     const [a, b] = await Promise.all([svc.getProfile('u_peer'), svc.getProfile('u_peer')]);
     expect(a).toEqual(b);
     expect(analyze).toHaveBeenCalledOnce();
@@ -1845,7 +1895,7 @@ describe('IntentSenseService', () => {
     });
     const cachedTimeline = vi.fn(async () => []);
     const svc = new IntentSenseService(session, dir, { gapHistory: { cachedTimeline } });
-    await svc.setConfig({ profileEnabled: true, profileEngine: 'heuristic' });
+    await svc.setConfig({ profileMode: 'auto', profileEnabled: true, profileEngine: 'heuristic' });
     const events: IntentProfileProgress[] = [];
     svc.onProfileProgress((event) => events.push(event));
     const running = svc.getProfile('u_peer');
@@ -1886,7 +1936,7 @@ describe('IntentSenseService', () => {
       );
     };
     const svc = new IntentSenseService(makeSession(rows), dir, { images: { prepare } });
-    await svc.setConfig({ profileEnabled: true, profileEngine: 'heuristic' });
+    await svc.setConfig({ profileMode: 'auto', profileEnabled: true, profileEngine: 'heuristic' });
     const previous = await svc.getProfile('u_peer');
     expect(previous).not.toBeNull();
     rows[0]!.elements.push({ kind: 'pic' });
@@ -1912,6 +1962,8 @@ describe('IntentSenseService', () => {
       { localEngine: makeLocalPort(analyze) },
     );
     await svc.setConfig({
+      analysisMode: 'auto',
+      profileMode: 'auto',
       enabled: true,
       engine: 'local',
       profileEnabled: true,
@@ -1963,6 +2015,8 @@ describe('IntentSenseService', () => {
       { localEngine: makeLocalPort(analyze) },
     );
     await svc.setConfig({
+      analysisMode: 'auto',
+      profileMode: 'auto',
       enabled: true,
       engine: 'local',
       profileEnabled: true,
@@ -2031,6 +2085,8 @@ describe('IntentSenseService', () => {
       },
     );
     await svc.setConfig({
+      analysisMode: 'auto',
+      profileMode: 'auto',
       enabled: true,
       engine: 'local',
       profileEnabled: true,
@@ -2060,6 +2116,8 @@ describe('IntentSenseService', () => {
       { localEngine: makeLocalPort(vi.fn(async () => null)) },
     );
     await svc.setConfig({
+      analysisMode: 'auto',
+      profileMode: 'auto',
       enabled: true,
       profileEnabled: true,
       profileEngine: 'heuristic',
@@ -2108,10 +2166,10 @@ describe('IntentSenseService', () => {
 
   it('意图设置和清缓存不废弃在途画像，画像设置变化会废弃旧结果', async () => {
     const svc = new IntentSenseService(makeSession([textMsg(1n, 'u_peer', '合成样本', 1000)]), dir);
-    await svc.setConfig({ profileEnabled: true, profileEngine: 'heuristic' });
+    await svc.setConfig({ profileMode: 'auto', profileEnabled: true, profileEngine: 'heuristic' });
     const revision = svc.getStatus().profileRevision;
     const pending = svc.getProfile('u_peer');
-    await svc.setConfig({ enabled: true, analysisTemperature: 0.8 });
+    await svc.setConfig({ analysisMode: 'auto', enabled: true, analysisTemperature: 0.8 });
     svc.clearCache();
     expect(svc.getStatus().profileRevision).toBe(revision);
     expect(await pending).not.toBeNull();
@@ -2137,6 +2195,7 @@ describe('IntentSenseService', () => {
       },
     );
     await svc.setConfig({
+      profileMode: 'auto',
       profileEnabled: true,
       profileEngine: 'api',
       profileProviderRef: { providerId: 'synthetic', model: 'profile' },
@@ -2170,6 +2229,8 @@ describe('IntentSenseService', () => {
     });
     for (const profileEngine of ['heuristic', 'local', 'api'] as const) {
       await svc.setConfig({
+        analysisMode: 'auto',
+        profileMode: 'auto',
         enabled: true,
         engine: 'api',
         providerRef: { providerId: 'synthetic', model: 'synthetic' },
@@ -2196,6 +2257,8 @@ describe('IntentSenseService', () => {
       })),
     });
     await svc.setConfig({
+      analysisMode: 'auto',
+      profileMode: 'auto',
       enabled: true,
       engine: 'local',
       profileEnabled: true,
@@ -2219,7 +2282,7 @@ describe('IntentSenseService', () => {
     const session = makeSession([]);
     vi.mocked(session.c2cMsgs.listLatest).mockRejectedValue(new Error('合成数据库读取失败'));
     const svc = new IntentSenseService(session, dir);
-    await svc.setConfig({ profileEnabled: true, profileEngine: 'heuristic' });
+    await svc.setConfig({ profileMode: 'auto', profileEnabled: true, profileEngine: 'heuristic' });
     await expect(svc.getProfile('u_peer')).rejects.toThrow('合成数据库读取失败');
   });
 
@@ -2279,6 +2342,9 @@ describe('IntentSenseService', () => {
       );
       const ref = { providerId: 'synthetic-provider', model: 'synthetic-model' };
       await svc.setConfig({
+        analysisMode: 'auto',
+        suggestionMode: 'auto',
+        profileMode: 'auto',
         enabled: feature !== 'profile',
         engine: 'api',
         providerRef: ref,
@@ -2373,6 +2439,7 @@ describe('IntentSenseService', () => {
         })),
       });
       await svc.setConfig({
+        analysisMode: 'auto',
         enabled: true,
         engine,
         providerRef: { providerId: 'fixture', model: 'fixture' },
@@ -2404,6 +2471,7 @@ describe('IntentSenseService', () => {
     const opts = { localEngine: makeLocalPort(analyze) };
     const svc = new IntentSenseService(makeSession(msgs), dir, opts);
     await svc.setConfig({
+      analysisMode: 'auto',
       enabled: true,
       engine: 'local',
       analysisContextMessages: 2,
@@ -2448,6 +2516,8 @@ describe('IntentSenseService', () => {
       }),
     });
     await svc.setConfig({
+      analysisMode: 'auto',
+      suggestionMode: 'auto',
       enabled: true,
       providerRef: { providerId: 'fixture', model: 'fixture' },
       suggestionsEnabled: true,
@@ -2535,6 +2605,7 @@ describe('IntentSenseService', () => {
           : {}),
       });
       await svc.setConfig({
+        suggestionMode: 'auto',
         suggestionsEnabled: true,
         suggestionProviderRef: { providerId: 'fixture', model: 'fixture' },
         suggestionContextMessages: 5,
@@ -2601,6 +2672,7 @@ describe('IntentSenseService', () => {
       }),
     });
     await svc.setConfig({
+      suggestionMode: 'auto',
       suggestionsEnabled: true,
       suggestionProviderRef: { providerId: 'fixture', model: 'fixture' },
       suggestAfterSelf: false,
@@ -2648,6 +2720,7 @@ describe('IntentSenseService', () => {
         }),
       });
       await svc.setConfig({
+        suggestionMode: 'auto',
         suggestionsEnabled: true,
         suggestionProviderRef: { providerId: 'fixture', model: 'fixture' },
         suggestAfterSelf: false,
@@ -2676,7 +2749,13 @@ describe('IntentSenseService', () => {
     const svc = new IntentSenseService(makeSession(msgs), dir, {
       localEngine: makeLocalPort(analyze),
     });
-    await svc.setConfig({ enabled: true, engine: 'local', suggestionsEnabled: true });
+    await svc.setConfig({
+      analysisMode: 'auto',
+      suggestionMode: 'auto',
+      enabled: true,
+      engine: 'local',
+      suggestionsEnabled: true,
+    });
     expect(svc.getStatus()).toMatchObject({ analyzeAfterSelf: true, suggestAfterSelf: true });
     await svc.setConfig({
       analyzeAfterSelf: false,
@@ -2710,6 +2789,8 @@ describe('IntentSenseService', () => {
       }),
     });
     await svc.setConfig({
+      analysisMode: 'auto',
+      suggestionMode: 'auto',
       enabled: true,
       providerRef: { providerId: 'fixture', model: 'fixture' },
       suggestionsEnabled: true,
@@ -2748,6 +2829,8 @@ describe('IntentSenseService', () => {
         }),
       });
       await svc.setConfig({
+        analysisMode: 'auto',
+        suggestionMode: 'auto',
         enabled: true,
         providerRef: { providerId: 'fixture', model: 'fixture' },
         suggestionsEnabled: true,
@@ -2789,6 +2872,7 @@ describe('IntentSenseService', () => {
         }),
       });
       await svc.setConfig({
+        suggestionMode: 'auto',
         suggestionsEnabled: true,
         suggestionProviderRef: { providerId: 'fixture', model: 'fixture' },
       });
@@ -2836,7 +2920,7 @@ describe('IntentSenseService', () => {
       dir,
       { localEngine: makeLocalPort(analyze) },
     );
-    await svc.setConfig({ enabled: true, engine: 'local' });
+    await svc.setConfig({ analysisMode: 'auto', enabled: true, engine: 'local' });
     const stats = await svc.ensureAnalysis('c2c', 'u_peer');
     expect(stats.analyzed).toBe(1);
     expect(stats.peerAnalyzed).toBe(0);
@@ -2846,7 +2930,7 @@ describe('IntentSenseService', () => {
   it.each([undefined, {}])('新账号及缺项旧配置采用推荐默认值：%j', (config) => {
     if (config) writeFileSync(join(dir, 'config.json'), JSON.stringify(config));
     const status = new IntentSenseService(makeSession([]), dir).getStatus();
-    expect(DEFAULT_SUGGESTION_CONTEXT_MESSAGES).toBe(30);
+    expect(DEFAULT_SUGGESTION_CONTEXT_MESSAGES).toBe(20);
     expect(status).toMatchObject({
       suggestAfterSelf: true,
       suggestionFallbackEnabled: false,
@@ -2897,7 +2981,7 @@ describe('IntentSenseService', () => {
     const session = makeSession([textMsg(1n, 'u_peer', '合成正文', 1000)]),
       opts = { localEngine: makeLocalPort(analyze) };
     const svc = new IntentSenseService(session, dir, opts);
-    await svc.setConfig({ enabled: true, engine: 'local' });
+    await svc.setConfig({ analysisMode: 'auto', enabled: true, engine: 'local' });
     await svc.analyzeMessage('c2c', 'u_peer', '1');
     const file = join(dir, 'analysis/c2c_u_peer.json'),
       raw = JSON.parse(readFileSync(file, 'utf8'));
@@ -2923,7 +3007,12 @@ describe('IntentSenseService', () => {
     const svc = new IntentSenseService(makeSession(msgs), dir, {
       localEngine: makeLocalPort(analyze),
     });
-    await svc.setConfig({ enabled: true, engine: 'local', analysisContextMessages: 2 });
+    await svc.setConfig({
+      analysisMode: 'auto',
+      enabled: true,
+      engine: 'local',
+      analysisContextMessages: 2,
+    });
     expect((await svc.ensureAnalysis('c2c', 'u_peer', 1)).analyzed).toBe(1);
     expect(analyze).toHaveBeenCalledTimes(1);
     expect(analyze.mock.calls[0]?.[1]?.context?.map((row) => row.text)).toEqual(['消息2', '消息3']);
@@ -2976,6 +3065,7 @@ describe('IntentSenseService', () => {
       }),
     });
     await svc.setConfig({
+      analysisMode: 'auto',
       enabled: true,
       engine: 'api',
       providerRef: { providerId: 'fixture', model: 'fixture' },
@@ -3041,7 +3131,7 @@ describe('IntentSenseService', () => {
       }),
     });
     try {
-      await svc.setConfig({ enabled: true, engine: 'api' });
+      await svc.setConfig({ analysisMode: 'auto', enabled: true, engine: 'api' });
       expect((await svc.ensureAnalysis('c2c', 'u_peer', 24)).analyzed).toBeGreaterThan(0);
       expect(requests).toHaveLength(2);
       expect(requests.map((request) => request.messages.length)).toEqual([20, 4]);
@@ -3081,7 +3171,7 @@ describe('IntentSenseService', () => {
           confidence: 0.8,
         })),
       });
-      await local.setConfig({ enabled: true, engine: 'local' });
+      await local.setConfig({ analysisMode: 'auto', enabled: true, engine: 'local' });
       expect((await local.ensureAnalysis('c2c', 'u_peer', 24)).analyzed).toBe(24);
     } finally {
       timeout.mockRestore();
@@ -3114,7 +3204,12 @@ describe('IntentSenseService', () => {
       );
       const event = vi.fn();
       svc.onAnalyzed(event);
-      await svc.setConfig({ enabled: true, engine: 'local', analysisContextMessages: 1 });
+      await svc.setConfig({
+        analysisMode: 'auto',
+        enabled: true,
+        engine: 'local',
+        analysisContextMessages: 1,
+      });
       const old = svc.ensureAnalysis('c2c', 'u_peer');
       await vi.waitFor(() => expect(analyze).toHaveBeenCalledTimes(1));
       if (change === 'count') await svc.setConfig({ analysisContextMessages: 0 });
@@ -3160,7 +3255,12 @@ describe('IntentSenseService', () => {
         }),
       },
     );
-    await svc.setConfig({ enabled: true, engine: 'local', analysisContextMessages: 1 });
+    await svc.setConfig({
+      analysisMode: 'auto',
+      enabled: true,
+      engine: 'local',
+      analysisContextMessages: 1,
+    });
     const oldAnalysis = svc.analyzeMessage('c2c', 'u_peer', '1');
     await vi.waitFor(() => expect(analyze).toHaveBeenCalledTimes(1));
     await svc.setConfig({ analysisContextMessages: 0 });
@@ -3189,6 +3289,7 @@ describe('IntentSenseService', () => {
       .mockImplementation(async () => response('新建议'));
     vi.stubGlobal('fetch', fetchMock);
     await svc.setConfig({
+      suggestionMode: 'auto',
       engine: 'api',
       providerRef: { providerId: 'fixture', model: 'fixture' },
       suggestionsEnabled: true,
@@ -3291,7 +3392,7 @@ describe('IntentSenseService', () => {
     expect(svc.getStatus().enabled).toBe(false);
     expect(svc.effectiveFor('c2c', 'u_peer')).toBe(false);
 
-    await svc.setConfig({ enabled: true, engine: 'local' });
+    await svc.setConfig({ analysisMode: 'auto', enabled: true, engine: 'local' });
     expect(svc.effectiveFor('c2c', 'u_peer')).toBe(true);
 
     await svc.setConversationOverride('c2c', 'u_peer', false);
@@ -3308,7 +3409,7 @@ describe('IntentSenseService', () => {
         return { baseUrl: 'http://x', apiKey: 'k', model: ref.model };
       },
     });
-    await svc.setConfig({ enabled: true, engine: 'api' });
+    await svc.setConfig({ analysisMode: 'auto', enabled: true, engine: 'api' });
     expect(svc.effectiveFor('c2c', 'u_peer')).toBe(false);
     await svc.setConfig({ providerRef: { providerId: 'p', model: 'm' } });
     expect(svc.effectiveFor('c2c', 'u_peer')).toBe(true);
@@ -3330,7 +3431,7 @@ describe('IntentSenseService', () => {
     const svc = new IntentSenseService(makeSession(msgs), dir, {
       localEngine: makeLocalPort(analyze),
     });
-    await svc.setConfig({ enabled: true, engine: 'local' });
+    await svc.setConfig({ analysisMode: 'auto', enabled: true, engine: 'local' });
 
     const first = await svc.ensureAnalysis('c2c', 'u_peer');
     expect(first.analyzed).toBe(3);
@@ -3357,7 +3458,7 @@ describe('IntentSenseService', () => {
     const svc = new IntentSenseService(session, dir, {
       localEngine: makeLocalPort(analyze),
     });
-    await svc.setConfig({ enabled: true, engine: 'local' });
+    await svc.setConfig({ analysisMode: 'auto', enabled: true, engine: 'local' });
     await svc.ensureAnalysis('c2c', 'u_peer');
 
     // 来了一条新消息：换桩返回两条。
@@ -3380,6 +3481,7 @@ describe('IntentSenseService', () => {
       resolveEndpoint: (ref) => ({ baseUrl: 'http://x', apiKey: 'k', model: ref.model }),
     });
     await svc.setConfig({
+      analysisMode: 'auto',
       enabled: true,
       engine: 'api',
       providerRef: { providerId: 'p', model: 'm' },
@@ -3495,6 +3597,7 @@ describe('IntentSenseService', () => {
       resolveEndpoint: () => ({ baseUrl: 'http://fixture', apiKey: 'fixture', model: 'm' }),
     });
     await svc.setConfig({
+      analysisMode: 'auto',
       enabled: true,
       engine: 'api',
       providerRef: { providerId: 'p', model: 'm' },
@@ -3537,7 +3640,7 @@ describe('IntentSenseService', () => {
     const svc = new IntentSenseService(makeSession([textMsg(7n, 'u_peer', '几点了', 5000)]), dir, {
       localEngine: makeLocalPort(analyze),
     });
-    await svc.setConfig({ enabled: true, engine: 'local' });
+    await svc.setConfig({ analysisMode: 'auto', enabled: true, engine: 'local' });
 
     const r1 = await svc.analyzeMessage('c2c', 'u_peer', '7');
     expect(r1?.intent).toBe('question');
@@ -3581,7 +3684,7 @@ describe('IntentSenseService', () => {
     const svc = new IntentSenseService(makeSession(msgs), dir, {
       localEngine: makeLocalPort(literalBlindAnalyze),
     });
-    await svc.setConfig({ enabled: true, engine: 'local' });
+    await svc.setConfig({ analysisMode: 'auto', enabled: true, engine: 'local' });
 
     await svc.ensureAnalysis('c2c', 'u_peer');
     const got = svc.getMessageAnalyses('c2c', 'u_peer', ['2', '3', '4']);
@@ -3609,7 +3712,7 @@ describe('IntentSenseService', () => {
     const svc = new IntentSenseService(makeSession(msgs), dir, {
       localEngine: makeLocalPort(analyze),
     });
-    await svc.setConfig({ enabled: true, engine: 'local' });
+    await svc.setConfig({ analysisMode: 'auto', enabled: true, engine: 'local' });
 
     await svc.ensureAnalysis('c2c', 'u_peer');
     const [res] = svc.getMessageAnalyses('c2c', 'u_peer', ['2']);
@@ -3647,7 +3750,7 @@ describe('IntentSenseService', () => {
     const svc = new IntentSenseService(makeSession(msgs), dir, {
       localEngine: makeLocalPort(naiveAnalyze),
     });
-    await svc.setConfig({ enabled: true, engine: 'local' });
+    await svc.setConfig({ analysisMode: 'auto', enabled: true, engine: 'local' });
 
     await svc.ensureAnalysis('c2c', 'u_peer');
     const byId = new Map(
@@ -3683,6 +3786,7 @@ describe('IntentSenseService', () => {
       resolveEndpoint: (ref) => ({ baseUrl: 'http://x', apiKey: 'k', model: ref.model }),
     });
     await svc.setConfig({
+      analysisMode: 'auto',
       enabled: true,
       engine: 'api',
       providerRef: { providerId: 'p', model: 'm' },
@@ -3793,6 +3897,7 @@ describe('IntentSenseService', () => {
       }),
     });
     await svcNoLocal.setConfig({
+      analysisMode: 'auto',
       enabled: true,
       engine: 'api',
       providerRef: { providerId: 'p', model: 'm' },
@@ -3828,6 +3933,7 @@ describe('IntentSenseService', () => {
       localEngine: makeLocalPort(localAnalyze),
     });
     await svcWithLocal.setConfig({
+      analysisMode: 'auto',
       enabled: true,
       engine: 'api',
       providerRef: { providerId: 'p', model: 'm' },
@@ -3850,6 +3956,8 @@ describe('IntentSenseService', () => {
       })),
     });
     await svc.setConfig({
+      analysisMode: 'auto',
+      suggestionMode: 'auto',
       enabled: true,
       engine: 'local',
       suggestionsEnabled: true,
@@ -3877,7 +3985,7 @@ describe('IntentSenseService', () => {
     });
 
     // 先用 local 跑一遍，落入缓存（engine: 'local'）
-    await svc.setConfig({ enabled: true, engine: 'local' });
+    await svc.setConfig({ analysisMode: 'auto', enabled: true, engine: 'local' });
     await svc.ensureAnalysis('c2c', 'u_peer');
     expect(svc.getMessageAnalyses('c2c', 'u_peer', ['1'])[0]?.engine).toBe('local');
 
@@ -3897,6 +4005,7 @@ describe('IntentSenseService', () => {
     }));
     vi.stubGlobal('fetch', fetchMock);
     await svc.setConfig({
+      analysisMode: 'auto',
       enabled: true,
       engine: 'api',
       providerRef: { providerId: 'p', model: 'm' },
@@ -3928,6 +4037,8 @@ describe('IntentSenseService', () => {
       resolveEndpoint: (ref) => ({ baseUrl: 'http://api', apiKey: 'k', model: ref.model }),
     });
     await svc.setConfig({
+      analysisMode: 'auto',
+      suggestionMode: 'auto',
       enabled: true,
       suggestionsEnabled: true,
       suggestionProviderRef: { providerId: 'p', model: 'm' },
@@ -3956,6 +4067,7 @@ describe('IntentSenseService', () => {
       resolveEndpoint: (ref) => ({ baseUrl: 'http://api', apiKey: 'k', model: ref.model }),
     });
     await svc.setConfig({
+      analysisMode: 'auto',
       enabled: true,
       engine: 'api',
       providerRef: { providerId: 'p', model: 'm' },
@@ -4029,6 +4141,7 @@ describe('IntentSenseService', () => {
       }),
     });
     await svc.setConfig({
+      suggestionMode: 'auto',
       suggestionsEnabled: true,
       suggestionProviderRef: { providerId: 'p', model: 'm' },
       suggestionContextMessages: 3,
@@ -4122,6 +4235,7 @@ describe('IntentSenseService', () => {
       getAiPrivacy: () => policy,
     });
     await svc.setConfig({
+      suggestionMode: 'auto',
       suggestionsEnabled: true,
       suggestionContextMessages: 0,
     });
@@ -4183,6 +4297,7 @@ describe('IntentSenseService', () => {
       resolveEndpoint: (ref) => ({ baseUrl: 'http://api', apiKey: 'k', model: ref.model }),
     });
     await svc.setConfig({
+      suggestionMode: 'auto',
       suggestionsEnabled: true,
       suggestionProviderRef: { providerId: 'p', model: 'm' },
     });
@@ -4209,7 +4324,7 @@ describe('IntentSenseService', () => {
     expect(thirdRound?.target.msgId).toBe('3');
   });
 
-  it('意图感知与推荐回复默认采用最低思考档位，切回跟随模型后不传 reasoning_effort', async () => {
+  it('意图感知与推荐回复默认跟随模型（off），切换至最低档位后透传 reasoning_effort', async () => {
     const msgs = [textMsg(1n, 'u_peer', '今晚一起吃饭吗', 1000)];
     const sentBodies: Array<Record<string, unknown>> = [];
     vi.stubGlobal(
@@ -4268,15 +4383,21 @@ describe('IntentSenseService', () => {
         thinking: { mode: 'reasoning_effort' as const, levels: ['minimal', 'low', 'high'] },
       }),
     });
-    expect(svc.getStatus().analysisReasoningEffort).toBe('lowest');
-    expect(svc.getStatus().suggestionReasoningEffort).toBe('lowest');
+    expect(svc.getStatus().analysisReasoningEffort).toBe('off');
+    expect(svc.getStatus().suggestionReasoningEffort).toBe('off');
     expect(svc.getStatus().profileReasoningEffort).toBe('off');
 
     await svc.setConfig({
       enabled: true,
       suggestionsEnabled: true,
+      analysisMode: 'auto',
+      suggestionMode: 'auto',
       providerRef: { providerId: 'p', model: 'm' },
       suggestionProviderRef: { providerId: 'p', model: 'm' },
+    });
+    await svc.setConfig({
+      analysisReasoningEffort: 'lowest',
+      suggestionReasoningEffort: 'lowest',
     });
     await svc.analyzeMessage('c2c', 'u_peer', '1');
     await svc.getSuggestionRound('c2c', 'u_peer', { targetId: '1' });
@@ -4327,6 +4448,7 @@ describe('IntentSenseService', () => {
       resolveEndpoint: (ref) => ({ baseUrl: 'http://api', apiKey: 'k', model: ref.model }),
     });
     await svc.setConfig({
+      suggestionMode: 'auto',
       suggestionsEnabled: true,
       suggestionProviderRef: { providerId: 'p', model: 'm' },
       apiCooldownSeconds: 0,
@@ -4406,6 +4528,7 @@ describe('IntentSenseService', () => {
       resolveEndpoint: (ref) => ({ baseUrl: 'http://api', apiKey: 'k', model: ref.model }),
     });
     await svc.setConfig({
+      analysisMode: 'auto',
       enabled: true,
       engine: 'api',
       providerRef: { providerId: 'p', model: 'm' },
@@ -4485,6 +4608,7 @@ describe('IntentSenseService', () => {
       resolveEndpoint: (ref) => ({ baseUrl: 'http://api', apiKey: 'k', model: ref.model }),
     });
     await svc.setConfig({
+      analysisMode: 'auto',
       enabled: true,
       engine: 'api',
       providerRef: { providerId: 'p', model: 'm' },

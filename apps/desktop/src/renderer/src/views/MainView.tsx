@@ -539,11 +539,7 @@ import {
   readonlyConversationKind,
 } from '../lib/conversationActions';
 import { fetchMissingContext } from '../lib/missingMessageFetch';
-import {
-  conversationDisplayKey,
-  generatedMuteKey,
-  preferenceDefaults,
-} from '@weq/service/client-preferences';
+import { conversationDisplayKey, generatedMuteKey } from '@weq/service/client-preferences';
 import { createMediaId } from '../im-template/template/composerMedia';
 import type {
   ChatRecordSearchHit,
@@ -7794,9 +7790,7 @@ function MainWorkspace(): ReactElement {
           try {
             const rows = await fetchMissingContext(
               targetSeq,
-              preferenceValue('autoFetchMissingMessages')
-                ? preferenceDefaults.missingMessageContextCount
-                : preferenceValue('missingMessageContextCount'),
+              preferenceValue('missingMessageContextCount'),
               (range) =>
                 client.account.fetchGapMessages.query({ ...binding, kind, conv, ...range }),
               () => current() && autoContext(),
@@ -14635,6 +14629,17 @@ function MainWorkspace(): ReactElement {
               }))}
               onClose={() => setConvSettings(null)}
               onReopen={reopenConversationSettings}
+              onOpenGroupEvents={
+                convSettings.kind === 'group'
+                  ? () => {
+                      const groupId = convSettings.conv;
+                      const groupName =
+                        groupNameByCode.get(convSettings.conv) || convSettings.title;
+                      setConvSettings(null);
+                      setGroupEventsDialog({ groupId, groupName });
+                    }
+                  : undefined
+              }
             />
           ) : null}
           {remarkTarget && (

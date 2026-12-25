@@ -119,6 +119,7 @@ export function ConversationSettingsDialog({
   members = [],
   onClose,
   onReopen,
+  onOpenGroupEvents,
   anchor,
   notificationState,
   initialSection,
@@ -134,6 +135,7 @@ export function ConversationSettingsDialog({
   members?: KeywordMember[];
   onClose: () => void;
   onReopen?: (section: ConversationSettingsSection) => void;
+  onOpenGroupEvents?: () => void;
   anchor?: HTMLElement;
   notificationState?: { muted: boolean; groupAssistant: boolean };
   initialSection?: ConversationSettingsRequest['initialSection'];
@@ -630,9 +632,31 @@ export function ConversationSettingsDialog({
                     if (!groupEventsData.settings.enabled) {
                       const prefix =
                         groupEventsOverrides?.enabled === false ? '已在此群关闭' : '全局已关闭';
-                      return eventCount > 0
-                        ? `${prefix}（已保留 ${eventCount} 条历史事件）`
-                        : prefix;
+                      const hasHistory =
+                        eventCount > 0 ||
+                        (summary?.comicCount ?? 0) > 0 ||
+                        (summary?.failedComicCount ?? 0) > 0 ||
+                        (summary?.pendingComicCount ?? 0) > 0 ||
+                        Boolean(summary?.lastSuccessfulCheckAt);
+                      const statusText =
+                        eventCount > 0
+                          ? `${prefix}（已保留 ${eventCount} 条历史事件）`
+                          : hasHistory
+                            ? `${prefix}（已保留历史记录）`
+                            : prefix;
+                      if (!hasHistory || !onOpenGroupEvents) return statusText;
+                      return (
+                        <>
+                          <span>{statusText}</span>{' '}
+                          <button
+                            type="button"
+                            className="weq-set-btn weq-set-btn-soft weq-set-btn-sm"
+                            onClick={() => onOpenGroupEvents()}
+                          >
+                            查看历史
+                          </button>
+                        </>
+                      );
                     }
                     if (!groupEventsData.textConfigured) {
                       return '已启用：未配置文本模型，暂不能整理';

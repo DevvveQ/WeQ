@@ -455,10 +455,10 @@ export function IntentSenseProvider({
   const value = useMemo<IntentSenseContextValue>(
     () => ({
       active: effective,
-      automatic: !analysisPaused && statusData?.analysisMode !== 'manual',
-      persistentDisplay: statusData?.persistentDisplay !== false,
+      automatic: !analysisPaused && statusData?.analysisMode === 'auto',
+      persistentDisplay: statusData?.persistentDisplay === true,
       hoverDisplay: statusData?.hoverDisplay !== false,
-      loadingAnimation: statusData?.loadingAnimation !== false,
+      loadingAnimation: statusData?.loadingAnimation === true,
       cacheState,
       version,
       getAnalysis,

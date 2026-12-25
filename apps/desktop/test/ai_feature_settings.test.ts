@@ -136,9 +136,9 @@ it.each([
   const control = f.host.querySelector(`[aria-label="${title}模式"]`)!;
   const options = [...control.querySelectorAll<HTMLButtonElement>('button')];
   expect(options.map((button) => button.textContent)).toEqual(['自动', '手动']);
-  expect(options[0]!.getAttribute('aria-checked')).toBe('true');
-  await act(async () => options[1]!.click());
-  expect(state.save).toHaveBeenLastCalledWith({ [field]: 'manual' });
+  expect(options[1]!.getAttribute('aria-checked')).toBe('true');
+  await act(async () => options[0]!.click());
+  expect(state.save).toHaveBeenLastCalledWith({ [field]: 'auto' });
 });
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -308,7 +308,7 @@ it('等待动画独立保存；本地统计隐藏推断参数及所有模型占�
   await act(async () =>
     intent.host.querySelector<HTMLButtonElement>('[aria-label="自动分析时显示胶囊动画"]')!.click(),
   );
-  expect(state.save).toHaveBeenLastCalledWith({ loadingAnimation: false });
+  expect(state.save).toHaveBeenLastCalledWith({ loadingAnimation: true });
   Object.assign(state.data['settings.intent.getStatus'] as object, {
     profileEngine: 'heuristic',
   });

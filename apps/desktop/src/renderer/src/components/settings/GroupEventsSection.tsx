@@ -313,7 +313,7 @@ export function GroupEventsSection() {
             indent
             ariaLabel="群聊事件思考强度"
             model={s?.textProviderRef ?? null}
-            effort={s?.textReasoningEffort ?? ''}
+            effort={s?.textReasoningEffort ?? 'off'}
             disabled={disabled}
             onChange={(textReasoningEffort) => void patch({ textReasoningEffort })}
           />
@@ -349,7 +349,7 @@ export function GroupEventsSection() {
           control={
             <Toggle
               label="新群默认自动整理"
-              checked={s?.defaultAutoAnalyze ?? true}
+              checked={s?.defaultAutoAnalyze ?? false}
               indeterminate={!s}
               disabled={disabled}
               onChange={(defaultAutoAnalyze) => void patch({ defaultAutoAnalyze })}
@@ -514,7 +514,8 @@ export function GroupEventsSection() {
         </p>
         <p className="weq-set-note">
           <Palette size={13} aria-hidden />{' '}
-          事件与漫画按账号和群分别保存；关闭开关后保留历史，可重新开启查看。
+          事件与漫画按账号和群分别保存；关闭开关后保留历史，可在「会话设置 →
+          群聊事件」重新开启或查看历史。
         </p>
         <Row
           label="称呼与匿名规则"

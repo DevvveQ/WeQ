@@ -244,25 +244,25 @@ export interface IntentSenseStatus extends IntentSenseConfig {
 const DEFAULT_CONFIG: IntentSenseConfig = {
   ...DEFAULT_INTENT_TUNING,
   featureSettingsVersion: 2,
-  analysisMode: 'auto',
-  profileMode: 'auto',
-  suggestionMode: 'auto',
+  analysisMode: 'manual',
+  profileMode: 'manual',
+  suggestionMode: 'manual',
   profileEnabled: false,
   enabled: false,
   engine: 'api',
   providerRef: { useDefault: true },
-  analysisReasoningEffort: 'lowest',
+  analysisReasoningEffort: 'off',
   suggestionProviderRef: { useDefault: true },
-  suggestionReasoningEffort: 'lowest',
-  profileEngine: 'api',
+  suggestionReasoningEffort: 'off',
+  profileEngine: 'heuristic',
   profileProviderRef: { useDefault: true },
   profileReasoningEffort: 'off',
   profileLocalModelId: 'auto',
   suggestionsEnabled: false,
   analyzeAfterSelf: true,
-  persistentDisplay: true,
+  persistentDisplay: false,
   hoverDisplay: true,
-  loadingAnimation: true,
+  loadingAnimation: false,
   suggestionFallbackEnabled: false,
   suggestionFallbackTexts: [...DEFAULT_SUGGESTION_FALLBACK_TEXTS],
   suggestAfterSelf: true,
@@ -811,9 +811,9 @@ export function normalizeIntentSenseConfig(
       profileApiCooldownSeconds: p.profileApiCooldownSeconds ?? p.apiCooldownSeconds,
     }),
     featureSettingsVersion: 2,
-    analysisMode: p.analysisMode === 'manual' ? 'manual' : 'auto',
-    profileMode: p.profileMode === 'manual' ? 'manual' : 'auto',
-    suggestionMode: p.suggestionMode === 'manual' ? 'manual' : 'auto',
+    analysisMode: p.analysisMode === 'auto' ? 'auto' : 'manual',
+    profileMode: p.profileMode === 'auto' ? 'auto' : 'manual',
+    suggestionMode: p.suggestionMode === 'auto' ? 'auto' : 'manual',
     profileEnabled: migrateFeatures ? p.enabled === true : p.profileEnabled === true,
     enabled: p.enabled === true,
     engine: p.engine === 'local' ? 'local' : 'api',
@@ -834,7 +834,9 @@ export function normalizeIntentSenseConfig(
         ? p.profileEngine
         : p.engine === 'local'
           ? 'local'
-          : 'api',
+          : migrateProfile && follows && p.engine === 'api'
+            ? 'api'
+            : DEFAULT_CONFIG.profileEngine,
     profileProviderRef:
       (migrateProfile && follows ? ref : p.profileProviderRef) == null
         ? { useDefault: true }
@@ -853,9 +855,15 @@ export function normalizeIntentSenseConfig(
           ? legacyLocalModelId
           : 'auto',
     analyzeAfterSelf: p.analyzeAfterSelf !== false,
-    persistentDisplay: p.persistentDisplay !== false,
+    persistentDisplay:
+      typeof p.persistentDisplay === 'boolean'
+        ? p.persistentDisplay
+        : DEFAULT_CONFIG.persistentDisplay,
     hoverDisplay: p.hoverDisplay !== false,
-    loadingAnimation: p.loadingAnimation !== false,
+    loadingAnimation:
+      typeof p.loadingAnimation === 'boolean'
+        ? p.loadingAnimation
+        : DEFAULT_CONFIG.loadingAnimation,
     suggestionFallbackEnabled: p.suggestionFallbackEnabled === true,
     suggestionFallbackTexts: (() => {
       try {

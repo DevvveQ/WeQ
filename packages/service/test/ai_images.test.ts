@@ -327,7 +327,12 @@ it.each(['pic', 'mface'])('%s 消息进入意图分析；更换图片策略后�
     images: { prepare: prepared, revision: () => revision },
     localEngine: { ready: true, analyze, inferMbti: async () => null },
   });
-  await service.setConfig({ enabled: true, engine: 'local', analysisContextMessages: 0 });
+  await service.setConfig({
+    analysisMode: 'auto',
+    enabled: true,
+    engine: 'local',
+    analysisContextMessages: 0,
+  });
   expect((await service.ensureAnalysis('c2c', 'peer', 1)).analyzed).toBe(1);
   expect(prepared).toHaveBeenCalledWith(
     expect.objectContaining({
@@ -385,7 +390,11 @@ it.each([false, true])(
   async (rejectImages) => {
     const service = visionIntentFixture();
     const ref = { providerId: 'fixture', model: endpoint.model };
-    await service.setConfig({ suggestionsEnabled: true, suggestionProviderRef: ref });
+    await service.setConfig({
+      suggestionMode: 'auto',
+      suggestionsEnabled: true,
+      suggestionProviderRef: ref,
+    });
     const requests: Array<{
       messages: Array<{ content: string | Array<{ type: string; text?: string }> }>;
     }> = [];
@@ -424,6 +433,7 @@ it.each([false, true])(
 it.each([false, true])('意图感知批次共用上文图（接口拒绝图片：%s）', async (rejectImages) => {
   const service = visionIntentFixture();
   await service.setConfig({
+    analysisMode: 'auto',
     enabled: true,
     engine: 'api',
     providerRef: { providerId: 'fixture', model: endpoint.model },
@@ -568,6 +578,7 @@ it.each([
     resolveEndpoint: () => endpoint,
   });
   await service.setConfig({
+    suggestionMode: 'auto',
     suggestionsEnabled: true,
     suggestionProviderRef: { providerId: 'fixture', model: endpoint.model },
     suggestionFallbackEnabled: true,
@@ -635,7 +646,11 @@ it.each([
     );
     const root = directory();
     const service = new IntentSenseService(session, root, { images: processor });
-    await service.setConfig({ suggestionsEnabled: true, suggestionFallbackEnabled: true });
+    await service.setConfig({
+      suggestionMode: 'auto',
+      suggestionsEnabled: true,
+      suggestionFallbackEnabled: true,
+    });
     const pending = service.getSuggestions('c2c', 'peer');
     try {
       await vi.waitFor(() => {
@@ -690,7 +705,7 @@ it('停止图片 OCR 后，迟到结果不再推进字符进度或覆盖已停�
     },
   ]);
   const service = new IntentSenseService(session, directory(), { images: processor });
-  await service.setConfig({ suggestionsEnabled: true });
+  await service.setConfig({ suggestionMode: 'auto', suggestionsEnabled: true });
   const pending = service.getSuggestions('c2c', 'peer');
   try {
     await vi.waitFor(() => expect(ocr).toHaveBeenCalledOnce());

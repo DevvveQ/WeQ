@@ -71,7 +71,7 @@ export function IntentSenseSection() {
             control={
               <SegmentedControl
                 label="意图感知模式"
-                value={s ? (s.analysisMode ?? 'auto') : null}
+                value={s ? (s.analysisMode ?? 'manual') : null}
                 disabled={disabled}
                 onChange={(analysisMode) => void patch({ analysisMode })}
                 options={[
@@ -124,7 +124,7 @@ export function IntentSenseSection() {
                 indent
                 ariaLabel="意图感知思考强度"
                 model={s.providerRef}
-                effort={s.analysisReasoningEffort ?? ''}
+                effort={s.analysisReasoningEffort ?? 'off'}
                 disabled={disabled}
                 onChange={(analysisReasoningEffort) => void patch({ analysisReasoningEffort })}
               />
@@ -149,7 +149,7 @@ export function IntentSenseSection() {
                 control={
                   <Toggle
                     label="自动分析时显示胶囊动画"
-                    checked={s?.loadingAnimation !== false}
+                    checked={s?.loadingAnimation === true}
                     indeterminate={!s}
                     disabled={disabled || inactive}
                     onChange={(loadingAnimation) => void patch({ loadingAnimation })}
@@ -162,7 +162,7 @@ export function IntentSenseSection() {
               control={
                 <Toggle
                   label="常驻显示"
-                  checked={s?.persistentDisplay !== false}
+                  checked={s?.persistentDisplay === true}
                   indeterminate={!s}
                   disabled={disabled || inactive}
                   onChange={(persistentDisplay) => void patch({ persistentDisplay })}

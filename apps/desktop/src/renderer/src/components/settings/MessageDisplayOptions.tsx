@@ -285,7 +285,7 @@ export function MessageDisplayOptions() {
             settingId="collapse-gray-tips-threshold"
             indent
             label="折叠阈值"
-            desc="连续可折叠灰条至少达到此条数时才会合并（2–50，默认 5）。"
+            desc="连续可折叠灰条至少达到此条数时才会合并（2–50，默认 3）。"
             control={<CollapseGrayTipsThresholdControl />}
           />
         ) : null}

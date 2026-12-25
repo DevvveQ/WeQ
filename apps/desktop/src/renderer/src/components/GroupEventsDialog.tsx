@@ -353,7 +353,7 @@ export function GroupEventsDialog({
   const comicImageSize = status?.comicImageSize ?? DEFAULT_COMIC_IMAGE_SIZE;
   const comicOrientationLabel = COMIC_IMAGE_SIZE_LABELS[comicImageSize].short;
   const firstWindowHours = status?.firstWindowHours ?? DEFAULT_GROUP_EVENTS_TUNING.firstWindowHours;
-  const analysisMode = status?.analysisMode ?? 'auto';
+  const analysisMode = status?.analysisMode ?? 'manual';
   const state = stateQuery.data;
   const job = localJob ?? state?.job ?? null;
   const running = job?.status === 'running';

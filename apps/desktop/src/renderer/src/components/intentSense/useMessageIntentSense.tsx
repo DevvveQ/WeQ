@@ -62,7 +62,7 @@ export function useMessageIntentSense({
   const version = ctx?.version ?? 0;
   const active = Boolean(enabled && ctx?.active && tabActive);
   const hoverActive = active && ctx?.hoverDisplay !== false;
-  const persistentDisplay = enabled && ctx?.persistentDisplay !== false;
+  const persistentDisplay = enabled && ctx?.persistentDisplay === true;
   const getAnalysis = ctx?.getAnalysis;
   const isUnavailable = ctx?.isUnavailable;
   const requestAnalysis = ctx?.requestAnalysis;
@@ -263,7 +263,7 @@ export function useMessageIntentSense({
   const showWaitingChips =
     analyzable !== false &&
     (manualPending ||
-      (ctx?.loadingAnimation !== false && (ctx?.automatic !== false || pending || !!failure)));
+      (ctx?.loadingAnimation === true && (ctx?.automatic === true || pending || !!failure)));
   const showChips =
     active && (manualSingle || (persistentDisplay && (!!result || showWaitingChips)));
   const layout = (

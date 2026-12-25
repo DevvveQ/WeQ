@@ -144,11 +144,7 @@ export function ContactWorkspace({
               />
             </ContactSection>
           ) : null}
-          {hasUid ? (
-            <ContactSection title="互动画像" prominent anchor="portrait">
-              <Portrait contact={contact} />
-            </ContactSection>
-          ) : null}
+          {hasUid ? <PortraitSection contact={contact} /> : null}
         </>
       );
     if (key === 'group') return <ContactGroupWorkspace contact={contact} />;
@@ -186,27 +182,27 @@ export function ContactWorkspace({
   );
 }
 
-function Portrait({ contact }: { contact: Contact }) {
+function PortraitSection({ contact }: { contact: Contact }) {
   const status = useIntentSenseStatus();
   const peerUid = contact.uid || contact.id;
-  return resolveIntentFeatureEnabled(
+  const enabled = resolveIntentFeatureEnabled(
     status.data?.profileEnabled,
     status.data?.profileOverrides,
     `c2c:${peerUid}`,
-  ) ? (
-    <IntentProfileDialog
-      embedded
-      peerUid={peerUid}
-      peerName={contact.displayName}
-      onClose={() => {}}
-    />
-  ) : (
-    <p role="status">
-      {status.isLoading
-        ? '正在读取互动画像状态…'
-        : status.error
-          ? `互动画像状态读取失败：${status.error.message}`
-          : '互动画像未启用'}
-    </p>
+  );
+  if (!enabled && !status.error) return null;
+  return (
+    <ContactSection title="互动画像" prominent anchor="portrait">
+      {enabled ? (
+        <IntentProfileDialog
+          embedded
+          peerUid={peerUid}
+          peerName={contact.displayName}
+          onClose={() => {}}
+        />
+      ) : (
+        <p role="status">{`互动画像状态读取失败：${status.error?.message}`}</p>
+      )}
+    </ContactSection>
   );
 }

@@ -118,7 +118,7 @@ export interface GroupSettings {
 
 export const DEFAULT_GROUP_SETTINGS: GroupSettings = {
   enabled: false,
-  autoAnalyze: true,
+  autoAnalyze: false,
   autoComic: false,
   collectQuotes: true,
 };
@@ -161,11 +161,11 @@ export interface GroupEventsConfig extends GroupEventsGlobalConfig {
 
 export const DEFAULT_GROUP_EVENTS_CONFIG: GroupEventsConfig = {
   enabled: false,
-  analysisMode: 'auto',
+  analysisMode: 'manual',
   textProviderRef: { useDefault: true },
-  textReasoningEffort: '',
+  textReasoningEffort: 'off',
   imageProviderRef: { useDefault: true },
-  defaultAutoAnalyze: true,
+  defaultAutoAnalyze: false,
   defaultCollectQuotes: true,
   defaultAutoComic: false,
   comicStyle: 'classic',
@@ -514,9 +514,11 @@ export function normalizeGroupEventsConfig(raw: unknown): GroupEventsConfig {
     analysisMode: normalizeGroupEventsAnalysisMode(p.analysisMode),
     textProviderRef: textRef,
     textReasoningEffort:
-      typeof p.textReasoningEffort === 'string' ? p.textReasoningEffort.trim().slice(0, 64) : '',
+      typeof p.textReasoningEffort === 'string' && p.textReasoningEffort.trim()
+        ? p.textReasoningEffort.trim().slice(0, 64)
+        : 'off',
     imageProviderRef,
-    defaultAutoAnalyze: p.defaultAutoAnalyze !== false,
+    defaultAutoAnalyze: p.defaultAutoAnalyze === true,
     defaultCollectQuotes: p.defaultCollectQuotes !== false,
     defaultAutoComic: p.defaultAutoComic === true,
     comicStyle: normalizeComicStyleId(p.comicStyle),
@@ -962,9 +964,42 @@ export class GroupEventsService {
     };
   }
 
+  private reconcileActiveJobs(
+    previous: Pick<
+      GroupEventsConfig,
+      'enabled' | 'analysisMode' | 'defaultAutoAnalyze' | 'maxConcurrentJobs'
+    >,
+    next: GroupEventsConfig,
+  ): void {
+    if (
+      (previous.enabled && !next.enabled) ||
+      (previous.analysisMode === 'auto' && next.analysisMode !== 'auto') ||
+      (previous.defaultAutoAnalyze && !next.defaultAutoAnalyze)
+    ) {
+      for (const [groupId, active] of this.activeJobs.entries()) {
+        if (active.snapshot.kind !== 'auto') continue;
+        const effective = this.getGroupSettings(groupId);
+        if (next.analysisMode !== 'auto' || !effective.enabled || !effective.autoAnalyze) {
+          this.cancel(groupId);
+        }
+      }
+    }
+    if (next.maxConcurrentJobs > previous.maxConcurrentJobs) {
+      this.drainSlotWaiters();
+    }
+  }
+
   refreshSharedConfig(): void {
-    if (this.opts.preferences)
-      this.configStore.data = normalizeGroupEventsConfig(this.opts.preferences.read());
+    if (!this.opts.preferences) return;
+    const previous = {
+      enabled: this.config.enabled,
+      analysisMode: this.config.analysisMode,
+      defaultAutoAnalyze: this.config.defaultAutoAnalyze,
+      maxConcurrentJobs: this.config.maxConcurrentJobs,
+    };
+    const next = normalizeGroupEventsConfig(this.opts.preferences.read());
+    this.configStore.data = next;
+    this.reconcileActiveJobs(previous, next);
   }
 
   async setConfig(
@@ -988,9 +1023,9 @@ export class GroupEventsService {
     }
     if (patch.textReasoningEffort !== undefined) {
       next.textReasoningEffort =
-        typeof patch.textReasoningEffort === 'string'
+        typeof patch.textReasoningEffort === 'string' && patch.textReasoningEffort.trim()
           ? patch.textReasoningEffort.trim().slice(0, 64)
-          : '';
+          : 'off';
     }
     if (patch.imageProviderRef !== undefined) {
       next.imageProviderRef =
@@ -1022,24 +1057,14 @@ export class GroupEventsService {
         next[key] = value;
       }
     }
-    const previousMaxConcurrentJobs = this.config.maxConcurrentJobs;
+    const previous = {
+      enabled: previousEnabled,
+      analysisMode: previousAnalysisMode,
+      defaultAutoAnalyze: previousDefaultAutoAnalyze,
+      maxConcurrentJobs: this.config.maxConcurrentJobs,
+    };
     this.configStore.replace(next);
-    if (
-      (previousEnabled && !next.enabled) ||
-      (previousAnalysisMode === 'auto' && next.analysisMode !== 'auto') ||
-      (previousDefaultAutoAnalyze && !next.defaultAutoAnalyze)
-    ) {
-      for (const [groupId, active] of this.activeJobs.entries()) {
-        if (active.snapshot.kind !== 'auto') continue;
-        const effective = this.getGroupSettings(groupId);
-        if (next.analysisMode !== 'auto' || !effective.enabled || !effective.autoAnalyze) {
-          this.cancel(groupId);
-        }
-      }
-    }
-    if (next.maxConcurrentJobs > previousMaxConcurrentJobs) {
-      this.drainSlotWaiters();
-    }
+    this.reconcileActiveJobs(previous, next);
     return this.getStatus();
   }
 

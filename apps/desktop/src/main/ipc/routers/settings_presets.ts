@@ -15,7 +15,10 @@ import {
   PRESET_NOTIFICATION_EVENTS,
   type NotificationEventOverrides,
 } from '@weq/service/notification-settings';
-import { normalizeSharedIntentPreferences } from '@weq/service/shared-preferences';
+import {
+  normalizeSharedGroupEventsPreferences,
+  normalizeSharedIntentPreferences,
+} from '@weq/service/shared-preferences';
 import { SETTINGS_PRESETS, type SettingsPresetId } from '../../../shared/settings_presets';
 import type { SettingsResetItem } from '../../../shared/settings_reset';
 import { normalizeHex } from '../../../shared/theme_colors';
@@ -51,11 +54,10 @@ const clientValues = {
   showInputStatusEvents: ['off', 'all'],
   animateInlineFaces: [true, false],
   showUnreadDivider: [false, true],
-  mergeChatJumpButtons: [true, false],
-  readingPositionJumpMode: ['off', 'keep'],
+  readingPositionJumpMode: ['off', 'entry'],
   keepConversationPositionOnHover: [false, true],
   closeConversationOutsideView: [true, false],
-  autoFetchMissingMessages: [false, true],
+  autoFetchMissingContext: [false, true],
   autoMentionOnQuote: [true, false],
   slashEmojiAutoReplace: [true, false],
   stickerClickModeWide: ['insert', 'smart'],
@@ -63,9 +65,8 @@ const clientValues = {
 } as const satisfies PresetValues<PreferenceValues>;
 const intentValues = {
   enabled: [false, true],
-  analysisMode: ['auto', 'manual'],
+  persistentDisplay: [false, true],
   profileEnabled: [false, true],
-  profileMode: ['auto', 'manual'],
   suggestionsEnabled: [false, true],
 } as const satisfies PresetValues<IntentSenseConfig>;
 const contactFields = [
@@ -173,6 +174,13 @@ function planSettingsPreset(current: AppSettings, preset: SettingsPresetId) {
       intent: { ...(shared.intent?.featureSettingsVersion === 2 ? {} : legacy), ...intent },
     };
   }
+  const effectiveGroupEvents = normalizeSharedGroupEventsPreferences(shared.groupEvents);
+  if (change('group-events-model:enabled', '启用群聊事件', effectiveGroupEvents.enabled, geek)) {
+    patch.sharedPreferences = {
+      ...patch.sharedPreferences,
+      groupEvents: { enabled: geek },
+    };
+  }
   if (
     change(
       'message-content:autoTranscribe',
@@ -182,9 +190,6 @@ function planSettingsPreset(current: AppSettings, preset: SettingsPresetId) {
     )
   )
     patch.voiceTranscribe = { autoTranscribe: geek };
-  const priority = geek ? 'local' : 'qq';
-  if (change('ocr-online:priority', '图片文字识别优先使用', current.ocr.priority, priority))
-    patch.ocr = { priority };
 
   const visible = Object.fromEntries(
     contactFields.flatMap((key) =>

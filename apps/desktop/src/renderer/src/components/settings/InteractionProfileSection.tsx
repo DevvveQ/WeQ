@@ -46,7 +46,7 @@ export function InteractionProfileSection() {
             control={
               <SegmentedControl
                 label="互动画像模式"
-                value={status.data ? (status.data.profileMode ?? 'auto') : null}
+                value={status.data ? (status.data.profileMode ?? 'manual') : null}
                 disabled={disabled}
                 onChange={(profileMode) => void patch({ profileMode })}
                 options={[
@@ -107,7 +107,7 @@ export function InteractionProfileSection() {
                 indent
                 ariaLabel="互动画像思考强度"
                 model={status.data.profileProviderRef}
-                effort={status.data.profileReasoningEffort ?? ''}
+                effort={status.data.profileReasoningEffort ?? 'off'}
                 disabled={disabled}
                 onChange={(profileReasoningEffort) => void patch({ profileReasoningEffort })}
               />
