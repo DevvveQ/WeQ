@@ -11,9 +11,11 @@
   grid-area: 1 / 1;
 }
 
-/* 文件图片成功显示前保留文件卡样式，缩略图可用时与普通图片共用无气泡布局。 */
+/* 文件图片预览从首帧（加载中与就绪态）就与普通图片共用无气泡布局；失败回退文件卡后不再带此标记，自动保留普通气泡样式。 */
 html[data-theme]
-.message-content.qq-plain-bubble:has(.qq-media-image-preview-wrap[data-file-image-ready]) {
+.message-content.qq-plain-bubble:has(
+  .qq-media-image-preview-wrap:is([data-file-image-preview], [data-file-image-ready])
+) {
   padding: 0 !important;
   background: transparent !important;
   border: 0 !important;

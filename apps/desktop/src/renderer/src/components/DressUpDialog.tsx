@@ -304,6 +304,7 @@ function DressListSkeleton(): ReactElement {
           </div>
           <div className="weq-dress-card-actions">
             <span className="weq-dress-skel-block weq-dress-skel-btn" />
+            <span className="weq-dress-skel-block weq-dress-skel-btn" />
           </div>
         </div>
       ))}

@@ -23,38 +23,43 @@ function Bar({
   return <span className={className ? `weq-skel ${className}` : 'weq-skel'} style={style} />;
 }
 
-/** 数据库浏览：左侧对象树 + 右侧工具条和表格行。 */
+/** 数据库浏览：顶部来源栏 + 左侧对象树 + 右侧工具条和表格行。 */
 export function DatabaseBrowserSkeleton(): ReactElement {
   return (
-    <div className="weq-skel-db" aria-hidden>
-      <div className="weq-skel-db-tree">
-        <Bar width={42} height={8} />
-        <Bar width="86%" height={24} radius={6} />
-        <Bar width="72%" height={8} />
-        <Bar width="64%" height={8} />
-        <Bar width="80%" height={8} />
-        <Bar width={42} height={8} />
-        <Bar width="78%" height={8} />
+    <div className="weq-skel-db-shell" aria-hidden>
+      <div className="weq-database-browser-source weq-skel-db-source">
+        <Bar width={148} height={14} radius={4} />
       </div>
-      <div className="weq-skel-db-main">
-        <div className="weq-skel-db-toolbar">
-          <Bar width={210} height={26} radius={7} />
-          <Bar width={64} height={26} radius={7} />
+      <div className="weq-skel-db">
+        <div className="weq-skel-db-tree">
+          <Bar width={42} height={8} />
+          <Bar width="86%" height={24} radius={6} />
+          <Bar width="72%" height={8} />
+          <Bar width="64%" height={8} />
+          <Bar width="80%" height={8} />
+          <Bar width={42} height={8} />
+          <Bar width="78%" height={8} />
         </div>
-        <div className="weq-skel-db-head">
-          {[70, 150, 110, 90].map((width) => (
-            <Bar key={width} width={width} height={9} />
+        <div className="weq-skel-db-main">
+          <div className="weq-skel-db-toolbar">
+            <Bar width={210} height={26} radius={7} />
+            <Bar width={64} height={26} radius={7} />
+          </div>
+          <div className="weq-skel-db-head">
+            {[70, 150, 110, 90].map((width) => (
+              <Bar key={width} width={width} height={9} />
+            ))}
+          </div>
+          {Array.from({ length: 8 }, (_, row) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: 静态占位列表
+            <div className="weq-skel-db-row" key={row}>
+              <Bar width={46} />
+              <Bar width={`${74 + ((row * 13) % 20)}%`} />
+              <Bar width={`${48 + ((row * 7) % 18)}%`} />
+              <Bar width={62} />
+            </div>
           ))}
         </div>
-        {Array.from({ length: 8 }, (_, row) => (
-          // biome-ignore lint/suspicious/noArrayIndexKey: 静态占位列表
-          <div className="weq-skel-db-row" key={row}>
-            <Bar width={46} />
-            <Bar width={`${74 + ((row * 13) % 20)}%`} />
-            <Bar width={`${48 + ((row * 7) % 18)}%`} />
-            <Bar width={62} />
-          </div>
-        ))}
       </div>
     </div>
   );

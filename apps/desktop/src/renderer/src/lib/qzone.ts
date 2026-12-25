@@ -158,6 +158,7 @@ export function projectQzoneFeed(
   contentTruncated: boolean;
   sourceName: string | null;
   images: string[];
+  imageSizes: Record<string, { width: number; height: number }>;
   videos: QzoneFeedVideo[];
   links: QzoneFeedLink[];
   tid: string | null;
@@ -450,6 +451,7 @@ export function projectQzoneFeed(
     anchor.remove();
   }
   const images = new Set<string>();
+  const imageSizes: Record<string, { width: number; height: number }> = {};
   // 在替换图片节点前记录 DOM 顺序，视频封面只占自身视频的一格。
   const mediaNodes = [
     ...body.querySelectorAll(
@@ -487,8 +489,25 @@ export function projectQzoneFeed(
       !cardImages.has(source) &&
       !/qlogo|\/qzone\/em\/|\/qzone\/space\//.test(source) &&
       !source.startsWith('https://user.qzone.qq.com/')
-    )
+    ) {
       images.add(source);
+      if (!imageSizes[source]) {
+        const container = image.closest('a.img-item, [data-width][data-height]');
+        const rawW = Number(
+          container?.getAttribute('data-width') ||
+            image.getAttribute('data-width') ||
+            image.getAttribute('width'),
+        );
+        const rawH = Number(
+          container?.getAttribute('data-height') ||
+            image.getAttribute('data-height') ||
+            image.getAttribute('height'),
+        );
+        if (Number.isFinite(rawW) && rawW > 1 && Number.isFinite(rawH) && rawH > 1) {
+          imageSizes[source] = { width: Math.round(rawW), height: Math.round(rawH) };
+        }
+      }
+    }
     if (image.getAttribute('alt')) image.replaceWith(image.getAttribute('alt')!);
   }
   const links = cards;
@@ -531,6 +550,7 @@ export function projectQzoneFeed(
       .replace(/\n{3,}/g, '\n\n')
       .trim(),
     images: [...images].filter((source) => !repost?.images.includes(source)),
+    imageSizes,
     videos,
     links: [...links.values()],
     tid,

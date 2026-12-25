@@ -580,6 +580,8 @@ function QqShowRow({ person }: { person: ProfilePerson }) {
   const anchor = useRef<HTMLButtonElement>(null);
   const query = useContactQqShow(person.identityValue);
   const url = query.data?.hasShow ? query.data.url : null;
+  // 在明确确认对方开启 QQ 秀前不预占 132px 空白位，避免无 QQ 秀联系人留下空洞；
+  // 确认 hasShow 后固定高度容器 + ShimmerImage 平滑加载，不触发布局重排。
   if (!url) return hasHistory ? <ContactRow label="QQ 秀" value={null} /> : null;
   return (
     <>

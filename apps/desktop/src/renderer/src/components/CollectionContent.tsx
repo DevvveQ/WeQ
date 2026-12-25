@@ -81,6 +81,10 @@ function contentNode(node: Node, key: string, depth = 0): ReactNode {
   if (tag === 'img') {
     const src = imageUrl(element.getAttribute('src'));
     const alt = element.getAttribute('alt') || '收藏图片';
+    const rawW = Number(element.getAttribute('width') || element.getAttribute('data-width'));
+    const rawH = Number(element.getAttribute('height') || element.getAttribute('data-height'));
+    const width = Number.isFinite(rawW) && rawW > 0 ? Math.round(rawW) : undefined;
+    const height = Number.isFinite(rawH) && rawH > 0 ? Math.round(rawH) : undefined;
     return src ? (
       <button
         key={key}
@@ -99,7 +103,7 @@ function contentNode(node: Node, key: string, depth = 0): ReactNode {
           })
         }
       >
-        <CollectionImage originalSrc={src} alt={alt} />
+        <CollectionImage originalSrc={src} alt={alt} width={width} height={height} />
       </button>
     ) : (
       <span key={key} className="weq-col-detail-unavailable">

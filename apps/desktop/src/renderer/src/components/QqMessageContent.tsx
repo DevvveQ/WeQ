@@ -790,7 +790,12 @@ function ReplyPreviewNode({
   if (element.type === 'pic') {
     return (
       <span className="qq-reply-preview-media qq-reply-preview-image">
-        <QqImage data={element.data ?? {}} sendTimeMs={sendTimeMs} conv={conv} />
+        <QqImage
+          data={element.data ?? {}}
+          sendTimeMs={sendTimeMs}
+          conv={conv}
+          maxSize={{ width: 96, height: 56 }}
+        />
       </span>
     );
   }
@@ -807,6 +812,7 @@ function ReplyPreviewNode({
           sendTimeMs={sendTimeMs}
           msgId={originalMsgId ?? ''}
           conv={conv}
+          maxSize={{ width: 96, height: 56 }}
           fallback={<span>{name ? `[文件] ${name}` : '[文件]'}</span>}
         />
       </span>

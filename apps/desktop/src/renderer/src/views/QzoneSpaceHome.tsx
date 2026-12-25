@@ -67,6 +67,7 @@ function FeedContent({ feed, share }: { feed: PublicFeedView; share?: QzoneShare
       ) : null}
       <QzoneMediaGrid
         images={cover ? images.slice(1) : images}
+        imageSizes={grid.imageSizes}
         videos={videos}
         album={qzoneHomeAlbumMedia(feed)}
       />
