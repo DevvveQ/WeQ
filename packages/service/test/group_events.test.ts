@@ -225,7 +225,6 @@ function makeService(
 async function configureModels(service: GroupEventsService) {
   await service.setConfig({
     analysisMode: 'auto',
-    defaultAutoAnalyze: true,
     textProviderRef: { useDefault: true },
     imageProviderRef: { providerId: 'p1', model: 'image-model' },
     comicStyle: 'classic',
@@ -296,14 +295,14 @@ describe('配置与群隔离', () => {
     expect(service.getStatus().enabled).toBe(false);
     expect(service.getGroupSettings(GROUP_A).enabled).toBe(false);
 
-    // 仅修改 GROUP_A 的 enabled，不应把 defaultAutoAnalyze 等未改项写死进覆盖表。
+    // 仅修改 GROUP_A 的 enabled，不应把 autoAnalyze 等未改项写死进覆盖表。
     await service.setGroupSettings(GROUP_A, { enabled: true });
     expect(service.getGroupSettingOverrides(GROUP_A)).toEqual({ enabled: true });
     expect(service.getGroupSettings(GROUP_A).enabled).toBe(true);
     expect(service.getGroupSettings(GROUP_B).enabled).toBe(false);
 
-    // 修改全局默认自动整理后，未覆盖 autoAnalyze 的 GROUP_A 会跟随变化。
-    await service.setConfig({ defaultAutoAnalyze: false });
+    // 切换全局模式后，未覆盖 autoAnalyze 的 GROUP_A 会跟随变化。
+    await service.setConfig({ analysisMode: 'manual' });
     expect(service.getGroupSettings(GROUP_A).autoAnalyze).toBe(false);
 
     // 全局开启后，未覆盖 GROUP_B 跟随开启；显式关闭 GROUP_B 后保持关闭。
@@ -1483,7 +1482,6 @@ it('refreshSharedConfig 将全局 enabled 置 false 时取消在途 auto 任务'
   let shared: Record<string, unknown> = {
     enabled: true,
     analysisMode: 'auto',
-    defaultAutoAnalyze: true,
   };
   const service = new GroupEventsService(harness.session, dir, {
     now: () => nowMs,
@@ -1717,12 +1715,12 @@ describe('统一可调参数与运行模式', () => {
       analysisTimeoutSeconds: 45,
       storyboardTimeoutSeconds: 90,
       maxConcurrentJobs: 1,
-      defaultAutoAnalyze: false,
       defaultCollectQuotes: false,
       defaultAutoComic: true,
       textReasoningEffort: '  high  ',
     });
     expect(normalized.analysisMode).toBe('manual');
+    expect('defaultAutoAnalyze' in normalized).toBe(false);
     expect(normalized.comicImageSize).toBe('1024x1536');
     expect(normalized.autoCheckIntervalHours).toBe(24);
     expect(normalized.firstWindowHours).toBe(24);
@@ -1740,22 +1738,38 @@ describe('统一可调参数与运行模式', () => {
     expect(normalized.analysisTimeoutSeconds).toBe(45);
     expect(normalized.storyboardTimeoutSeconds).toBe(90);
     expect(normalized.maxConcurrentJobs).toBe(1);
-    expect(normalized.defaultAutoAnalyze).toBe(false);
     expect(normalized.defaultCollectQuotes).toBe(false);
     expect(normalized.defaultAutoComic).toBe(true);
     expect(normalized.textReasoningEffort).toBe('high');
+
+    // 旧配置 defaultAutoAnalyze 折算进 analysisMode，且不保留冗余键。
+    expect(
+      normalizeGroupEventsConfig({ analysisMode: 'auto', defaultAutoAnalyze: false } as never)
+        .analysisMode,
+    ).toBe('manual');
+    expect(
+      normalizeGroupEventsConfig({ analysisMode: 'auto', defaultAutoAnalyze: true } as never)
+        .analysisMode,
+    ).toBe('auto');
+    expect(
+      normalizeGroupEventsConfig({ analysisMode: 'manual', defaultAutoAnalyze: true } as never)
+        .analysisMode,
+    ).toBe('manual');
+    expect(normalizeGroupEventsConfig({ analysisMode: 'auto' }).analysisMode).toBe('auto');
   });
 
-  it('新群默认开关仅影响未单独配置的群；手动模式阻止自动整理但不影响手动整理', async () => {
+  it('全局手动模式仅作默认值：未覆盖群保持手动，单群显式开启可单独自动整理且切回手动立即生效', async () => {
     const nowSec = Math.floor(nowMs / 1000);
     const harness = makeHarness({
-      messages: [msg(GROUP_A, 1, 'u_alice', '准备发版啦', nowSec - 120)],
+      messages: [
+        msg(GROUP_A, 1, 'u_alice', '准备发版啦', nowSec - 120),
+        msg(GROUP_B, 1, 'u_bob', '日常闲聊', nowSec - 120),
+      ],
     });
     const service = makeService(harness);
     await configureModels(service);
     await service.setConfig({
       analysisMode: 'manual',
-      defaultAutoAnalyze: false,
       defaultCollectQuotes: false,
       defaultAutoComic: true,
     });
@@ -1765,14 +1779,59 @@ describe('统一可调参数与运行模式', () => {
       autoComic: true,
       collectQuotes: false,
     });
-    await service.setGroupSettings(GROUP_A, { enabled: true, autoAnalyze: true });
-    expect(service.onEnterGroup(GROUP_A)).toEqual({ started: false });
-    expect(service.getGroupState(GROUP_A).nextAutoCheckAt).toBeNull();
+
+    // 未显式开启自动整理的 GROUP_B 仅手动整理。
+    await service.setGroupSettings(GROUP_B, { enabled: true });
+    expect(service.onEnterGroup(GROUP_B)).toEqual({ started: false });
+    expect(service.getGroupState(GROUP_B).nextAutoCheckAt).toBeNull();
     expect(harness.calls).toHaveLength(0);
 
-    const job = await service.reanalyze(GROUP_A, { from: nowSec - 600, to: nowSec });
-    expect(job.status).toBe('completed');
+    // 显式开启 GROUP_A 自动整理后，仅影响 GROUP_A。
+    await service.setGroupSettings(GROUP_A, { enabled: true, autoAnalyze: true });
+    await service.whenIdle(GROUP_A);
     expect(harness.calls.length).toBeGreaterThan(0);
+    expect(service.getGroupState(GROUP_A).nextAutoCheckAt).not.toBeNull();
+    expect(service.getGroupSettings(GROUP_B).autoAnalyze).toBe(false);
+    expect(service.onEnterGroup(GROUP_B)).toEqual({ started: false });
+
+    // 清除 GROUP_A 覆盖后恢复跟随全局手动模式。
+    await service.setGroupSettings(GROUP_A, { autoAnalyze: null });
+    expect(service.getGroupSettings(GROUP_A).autoAnalyze).toBe(false);
+    expect(service.getGroupState(GROUP_A).nextAutoCheckAt).toBeNull();
+
+    // 手动整理在全局手动模式下不受限制。
+    const job = await service.reanalyze(GROUP_B, { from: nowSec - 600, to: nowSec });
+    expect(job.status).toBe('completed');
+  });
+
+  it('全局模式从自动切回手动时，仅取消未覆盖群的在途自动任务，保留显式开启群的任务', async () => {
+    const to = Math.floor(nowMs / 1000);
+    const harness = makeHarness({
+      messages: [
+        msg(GROUP_A, 1, 'u_alice', 'A 群消息', to - 30),
+        msg(GROUP_B, 1, 'u_bob', 'B 群消息', to - 30),
+      ],
+    });
+    const service = makeService(harness);
+    await configureModels(service);
+    harness.setAnalysisDelay(
+      (signal) =>
+        new Promise((_resolve, reject) =>
+          signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true }),
+        ),
+    );
+    await service.setGroupSettings(GROUP_A, { enabled: true, autoAnalyze: true });
+    await service.setGroupSettings(GROUP_B, { enabled: true });
+    await Promise.resolve();
+    expect(service.getGroupState(GROUP_A).job?.status).toBe('running');
+    expect(service.getGroupState(GROUP_B).job?.status).toBe('running');
+
+    await service.setConfig({ analysisMode: 'manual' });
+    await service.whenIdle(GROUP_B);
+    expect(service.getGroupState(GROUP_A).job?.status).toBe('running');
+    expect(service.getGroupState(GROUP_B).job?.status).toBe('cancelled');
+    service.cancel(GROUP_A);
+    await service.whenIdle(GROUP_A);
   });
 
   it('自定义检查间隔、首次窗口、温度、金句上限 0 与漫画尺寸实际生效', async () => {

@@ -384,7 +384,6 @@ async function entries(ctx: RpcContext, selected: Set<SettingsResetCardId>): Pro
     bindGroupEvents('group-events-model', 'textProviderRef');
     bindGroupEvents('group-events-model', 'textReasoningEffort');
     bindGroupEvents('group-events-model', 'imageProviderRef');
-    bindGroupEvents('group-events-defaults', 'defaultAutoAnalyze');
     bindGroupEvents('group-events-defaults', 'defaultCollectQuotes');
     bindGroupEvents('group-events-defaults', 'defaultAutoComic');
     bindGroupEvents('group-events-comic', 'comicStyle');

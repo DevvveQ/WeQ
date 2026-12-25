@@ -200,6 +200,19 @@ describe('时间线分组与状态文案', () => {
       formatAutoStatusLine(
         {
           enabled: true,
+          autoAnalyze: false,
+          textConfigured: true,
+          analysisMode: 'manual',
+          nextAutoCheckAt: null,
+          lastSuccessfulCheckAt: null,
+        },
+        NOW_MS,
+      ),
+    ).toEqual({ text: '仅手动整理', title: '全局默认手动，可仅开启本群自动整理' });
+    expect(
+      formatAutoStatusLine(
+        {
+          enabled: true,
           autoAnalyze: true,
           textConfigured: true,
           analysisMode: 'manual',
@@ -207,8 +220,8 @@ describe('时间线分组与状态文案', () => {
           lastSuccessfulCheckAt: null,
         },
         NOW_MS,
-      ).text,
-    ).toBe('全局设为手动整理');
+      ),
+    ).toEqual({ text: '自动整理已开启', title: '仅本群自动整理（全局默认手动）' });
     expect(
       formatAutoStatusLine(
         {
@@ -296,9 +309,17 @@ describe('时间线分组与状态文案', () => {
         summary: { ...base.summary, eventCount: 5, hasPendingGap: true },
       }).text,
     ).toBe('5 条 · 待补');
-    expect(resolveSidebarGroupEventsDisplay({ ...base, analysisMode: 'manual' })).toMatchObject({
+    expect(
+      resolveSidebarGroupEventsDisplay({ ...base, analysisMode: 'manual', autoAnalyze: false }),
+    ).toMatchObject({
       text: '手动整理',
-      title: expect.stringContaining('全局设为手动整理'),
+      title: expect.stringContaining('全局默认手动'),
+    });
+    expect(
+      resolveSidebarGroupEventsDisplay({ ...base, analysisMode: 'manual', autoAnalyze: true }),
+    ).toMatchObject({
+      text: '待整理',
+      title: expect.stringContaining('自动整理已开启（仅本群，全局默认手动）'),
     });
     expect(
       formatCompletedJobSummary(

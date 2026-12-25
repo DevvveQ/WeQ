@@ -79,7 +79,7 @@ export const AI_SETTING_ITEMS: readonly AiSetting[] = [
     id: 'group-events-mode',
     section: 'group-events',
     label: '群聊事件模式',
-    aliases: ['自动', '手动'],
+    aliases: ['自动', '手动', '默认开启自动整理', '默认自动整理'],
   },
   {
     id: 'group-events-text-model',
@@ -98,12 +98,6 @@ export const AI_SETTING_ITEMS: readonly AiSetting[] = [
     section: 'group-events',
     label: '群聊事件生图模型',
     aliases: ['生图模型', '漫画模型'],
-  },
-  {
-    id: 'group-events-default-auto-analyze',
-    section: 'group-events',
-    label: '新群默认自动整理',
-    aliases: ['默认开启自动整理', '群聊事件默认值'],
   },
   {
     id: 'group-events-default-collect-quotes',

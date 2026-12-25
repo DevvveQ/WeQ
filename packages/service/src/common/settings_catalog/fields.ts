@@ -455,13 +455,6 @@ export const RUNTIME_SETTING_FIELDS: readonly SettingField[] = [
   ),
   field(
     'group-events-defaults',
-    'defaultAutoAnalyze',
-    'group-events-default-auto-analyze',
-    '新群默认自动整理',
-    'runtime',
-  ),
-  field(
-    'group-events-defaults',
     'defaultCollectQuotes',
     'group-events-default-collect-quotes',
     '新群默认提炼经典发言',

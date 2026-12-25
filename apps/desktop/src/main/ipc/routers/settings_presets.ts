@@ -201,9 +201,7 @@ function planSettingsPreset(current: AppSettings, preset: SettingsPresetId) {
   }
   const effectiveGroupEvents = normalizeSharedGroupEventsPreferences(shared.groupEvents);
   const groupEvents: Partial<GroupEventsConfig> = {};
-  const setGroupEvent = <
-    K extends 'enabled' | 'analysisMode' | 'defaultAutoAnalyze' | 'textReasoningEffort',
-  >(
+  const setGroupEvent = <K extends 'enabled' | 'analysisMode' | 'textReasoningEffort'>(
     id: string,
     key: K,
     next: GroupEventsConfig[K],
@@ -215,7 +213,6 @@ function planSettingsPreset(current: AppSettings, preset: SettingsPresetId) {
   setGroupEvent('group-events-model:enabled', 'enabled', geek);
   if (geek) {
     setGroupEvent('group-events-model:analysisMode', 'analysisMode', 'manual');
-    setGroupEvent('group-events-defaults:defaultAutoAnalyze', 'defaultAutoAnalyze', false);
     setGroupEvent('group-events-model:textReasoningEffort', 'textReasoningEffort', 'lowest');
   }
   if (Object.keys(groupEvents).length) {

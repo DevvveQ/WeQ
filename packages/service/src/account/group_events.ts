@@ -136,15 +136,13 @@ export type GroupSettingsPatch = Partial<Record<keyof GroupSettings, boolean | n
 export interface GroupEventsGlobalConfig extends GroupEventsTuning {
   /** 全局默认启用开关；未单独配置的群跟随此项，单群仍可显式开启或关闭。 */
   enabled: boolean;
-  /** 全局运行模式：manual 时暂停全部群的自动整理，保留手动入口。 */
+  /** 全局默认整理模式：manual 时未单独配置的群仅手动整理；单群仍可显式开启自动整理。 */
   analysisMode: GroupEventsAnalysisMode;
   textProviderRef: AgentLabModelSelection;
   /** 文本模型思考强度（空字符串表示跟随默认）。 */
   textReasoningEffort: string;
   /** 选中的生图模型引用（来自 AgentLab 服务商模型，capability 含 image；支持跟随默认生图模型）。 */
   imageProviderRef: AgentLabModelSelection;
-  /** 未单独配置的群默认的「自动整理」开关。 */
-  defaultAutoAnalyze: boolean;
   /** 未单独配置的群默认的「提炼经典/逆天发言」开关。 */
   defaultCollectQuotes: boolean;
   /** 未单独配置的群默认的「自动生成漫画」开关。 */
@@ -165,7 +163,6 @@ export const DEFAULT_GROUP_EVENTS_CONFIG: GroupEventsConfig = {
   textProviderRef: { useDefault: true },
   textReasoningEffort: 'lowest',
   imageProviderRef: { useDefault: true },
-  defaultAutoAnalyze: false,
   defaultCollectQuotes: true,
   defaultAutoComic: false,
   comicStyle: 'classic',
@@ -509,16 +506,20 @@ export function normalizeGroupEventsConfig(raw: unknown): GroupEventsConfig {
     p.imageProviderRef == null
       ? { useDefault: true }
       : (normalizeModelSelection(p.imageProviderRef) ?? { useDefault: true });
+  const legacyDefaultAutoAnalyze = (raw as { defaultAutoAnalyze?: unknown } | null | undefined)
+    ?.defaultAutoAnalyze;
+  const rawMode = normalizeGroupEventsAnalysisMode(p.analysisMode);
+  const analysisMode: GroupEventsAnalysisMode =
+    rawMode === 'auto' && legacyDefaultAutoAnalyze !== false ? 'auto' : 'manual';
   return {
     enabled: p.enabled === true,
-    analysisMode: normalizeGroupEventsAnalysisMode(p.analysisMode),
+    analysisMode,
     textProviderRef: textRef,
     textReasoningEffort:
       typeof p.textReasoningEffort === 'string' && p.textReasoningEffort.trim()
         ? p.textReasoningEffort.trim().slice(0, 64)
         : 'lowest',
     imageProviderRef,
-    defaultAutoAnalyze: p.defaultAutoAnalyze === true,
     defaultCollectQuotes: p.defaultCollectQuotes !== false,
     defaultAutoComic: p.defaultAutoComic === true,
     comicStyle: normalizeComicStyleId(p.comicStyle),
@@ -965,21 +966,17 @@ export class GroupEventsService {
   }
 
   private reconcileActiveJobs(
-    previous: Pick<
-      GroupEventsConfig,
-      'enabled' | 'analysisMode' | 'defaultAutoAnalyze' | 'maxConcurrentJobs'
-    >,
+    previous: Pick<GroupEventsConfig, 'enabled' | 'analysisMode' | 'maxConcurrentJobs'>,
     next: GroupEventsConfig,
   ): void {
     if (
       (previous.enabled && !next.enabled) ||
-      (previous.analysisMode === 'auto' && next.analysisMode !== 'auto') ||
-      (previous.defaultAutoAnalyze && !next.defaultAutoAnalyze)
+      (previous.analysisMode === 'auto' && next.analysisMode !== 'auto')
     ) {
       for (const [groupId, active] of this.activeJobs.entries()) {
         if (active.snapshot.kind !== 'auto') continue;
         const effective = this.getGroupSettings(groupId);
-        if (next.analysisMode !== 'auto' || !effective.enabled || !effective.autoAnalyze) {
+        if (!effective.enabled || !effective.autoAnalyze) {
           this.cancel(groupId);
         }
       }
@@ -994,7 +991,6 @@ export class GroupEventsService {
     const previous = {
       enabled: this.config.enabled,
       analysisMode: this.config.analysisMode,
-      defaultAutoAnalyze: this.config.defaultAutoAnalyze,
       maxConcurrentJobs: this.config.maxConcurrentJobs,
     };
     const next = normalizeGroupEventsConfig(this.opts.preferences.read());
@@ -1008,7 +1004,6 @@ export class GroupEventsService {
     const next: GroupEventsConfig = { ...this.config };
     const previousEnabled = this.config.enabled;
     const previousAnalysisMode = this.config.analysisMode;
-    const previousDefaultAutoAnalyze = this.config.defaultAutoAnalyze;
     if (typeof patch.enabled === 'boolean') {
       next.enabled = patch.enabled;
     }
@@ -1032,9 +1027,6 @@ export class GroupEventsService {
         patch.imageProviderRef == null
           ? { useDefault: true }
           : (normalizeModelSelection(patch.imageProviderRef) ?? { useDefault: true as const });
-    }
-    if (typeof patch.defaultAutoAnalyze === 'boolean') {
-      next.defaultAutoAnalyze = patch.defaultAutoAnalyze;
     }
     if (typeof patch.defaultCollectQuotes === 'boolean') {
       next.defaultCollectQuotes = patch.defaultCollectQuotes;
@@ -1060,7 +1052,6 @@ export class GroupEventsService {
     const previous = {
       enabled: previousEnabled,
       analysisMode: previousAnalysisMode,
-      defaultAutoAnalyze: previousDefaultAutoAnalyze,
       maxConcurrentJobs: this.config.maxConcurrentJobs,
     };
     this.configStore.replace(next);
@@ -1076,7 +1067,7 @@ export class GroupEventsService {
     const override = this.config.groupOverrides[groupId];
     return {
       enabled: override?.enabled ?? this.config.enabled,
-      autoAnalyze: override?.autoAnalyze ?? this.config.defaultAutoAnalyze,
+      autoAnalyze: override?.autoAnalyze ?? this.config.analysisMode === 'auto',
       autoComic: override?.autoComic ?? this.config.defaultAutoComic,
       collectQuotes: override?.collectQuotes ?? this.config.defaultCollectQuotes,
     };
@@ -1103,7 +1094,7 @@ export class GroupEventsService {
     )
       this.cancel(groupId);
     if (next.enabled && next.autoAnalyze && (!previous.enabled || !previous.autoAnalyze)) {
-      // 首次开启（尚无成功检查）立即整理全局设置的首次窗口；否则只在到期且为自动模式时检查。
+      // 首次开启（尚无成功检查）立即整理全局设置的首次窗口；否则只在到期且有效自动整理开启时检查。
       this.startAuto(groupId);
     }
     return next;
@@ -1189,7 +1180,6 @@ export class GroupEventsService {
       coverageEnd: state.coverageEnd,
       pendingGap: state.pendingGap,
       nextAutoCheckAt:
-        this.config.analysisMode === 'auto' &&
         settings.enabled &&
         settings.autoAnalyze &&
         textConfigured &&
@@ -1324,16 +1314,14 @@ export class GroupEventsService {
 
   // ── 自动检查 ──────────────────────────────────────────────────────────
 
-  /** 进入已启用群时调用：仅在全局自动模式、该群与自动整理均开启且距上次成功检查满设定间隔时触发。 */
+  /** 进入已启用群时调用：仅在该群启用且有效自动整理开启（全局自动或本群显式覆盖）且到期时触发。 */
   onEnterGroup(groupId: string): { started: boolean } {
-    if (this.config.analysisMode !== 'auto') return { started: false };
     const settings = this.getGroupSettings(groupId);
     if (!settings.enabled || !settings.autoAnalyze) return { started: false };
     return { started: this.startAuto(groupId) !== null };
   }
 
   private startAuto(groupId: string): Promise<GroupEventsJobSnapshot> | null {
-    if (this.config.analysisMode !== 'auto') return null;
     const settings = this.getGroupSettings(groupId);
     if (!settings.enabled || !settings.autoAnalyze) return null;
     if (automaticAiRestricted()) return null;
@@ -1532,7 +1520,7 @@ export class GroupEventsService {
       return await this.withSlot(signal.signal, () => {
         if (spec.kind === 'auto') {
           const effective = this.getGroupSettings(groupId);
-          if (this.config.analysisMode !== 'auto' || !effective.enabled || !effective.autoAnalyze) {
+          if (!effective.enabled || !effective.autoAnalyze) {
             this.updateSnapshot(snapshot, {
               queued: false,
               status: 'cancelled',

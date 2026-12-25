@@ -353,7 +353,7 @@ export function GroupEventsDialog({
   const comicImageSize = status?.comicImageSize ?? DEFAULT_COMIC_IMAGE_SIZE;
   const comicOrientationLabel = COMIC_IMAGE_SIZE_LABELS[comicImageSize].short;
   const firstWindowHours = status?.firstWindowHours ?? DEFAULT_GROUP_EVENTS_TUNING.firstWindowHours;
-  const analysisMode = status?.analysisMode ?? 'manual';
+  const analysisMode = status?.analysisMode;
   const state = stateQuery.data;
   const job = localJob ?? state?.job ?? null;
   const running = job?.status === 'running';
@@ -367,9 +367,11 @@ export function GroupEventsDialog({
     }
   }, [statusQuery.data, styleInitialized]);
 
-  const invalidateState = useCallback(() => {
-    void utils.account.groupEvents.getGroupState.invalidate({ groupId });
-    void utils.account.groupEvents.getGroupSettings?.invalidate?.({ groupId });
+  const invalidateState = useCallback(async (): Promise<void> => {
+    await Promise.all([
+      utils.account.groupEvents.getGroupState.invalidate({ groupId }),
+      utils.account.groupEvents.getGroupSettings?.invalidate?.({ groupId }),
+    ]);
   }, [utils, groupId]);
 
   trpc.account.groupEvents.onJob.useSubscription(
@@ -533,21 +535,18 @@ export function GroupEventsDialog({
     setFilter(next);
   };
 
-  async function enableAutoAnalyze(): Promise<void> {
+  async function updateGroupAutoSetting(
+    patch: { enabled?: boolean; autoAnalyze?: boolean | null },
+    errorTitle: string,
+  ): Promise<void> {
     if (!setGroupSettings || enablingAuto) return;
     setEnablingAuto(true);
     try {
-      await setGroupSettings.mutateAsync({
-        groupId,
-        patch: { enabled: true, autoAnalyze: true },
-      });
-      await Promise.all([
-        utils.account.groupEvents.getGroupSettings?.invalidate?.({ groupId }),
-        invalidateState(),
-      ]);
+      await setGroupSettings.mutateAsync({ groupId, patch });
+      await invalidateState();
     } catch (error) {
-      showError('开启自动整理失败', error instanceof Error ? error.message : String(error));
-      invalidateState();
+      showError(errorTitle, error instanceof Error ? error.message : String(error));
+      void invalidateState();
     } finally {
       setEnablingAuto(false);
     }
@@ -958,11 +957,56 @@ export function GroupEventsDialog({
     [pendingGap],
   );
 
+  const autoAction =
+    status && state && textConfigured && setGroupSettings
+      ? !state.settings.enabled
+        ? {
+            label: enablingAuto ? '开启中…' : '开启',
+            title: state.settings.autoAnalyze
+              ? state.lastSuccessfulCheckAt == null
+                ? analysisMode === 'manual'
+                  ? `开启本群事件分析并立即整理最近 ${firstWindowHours} 小时（仅本群自动整理，会调用已配置的文本模型）`
+                  : `开启本群事件分析并自动整理最近 ${firstWindowHours} 小时（会调用已配置的文本模型）`
+                : analysisMode === 'manual'
+                  ? '开启本群事件分析（仅本群保持自动整理，到期后调用已配置的文本模型）'
+                  : '开启本群事件分析（跟随全局自动整理，到期后调用已配置的文本模型）'
+              : '开启本群事件分析（当前为手动整理；开启后也可仅开启本群自动整理）',
+            patch: { enabled: true },
+            errorTitle: '开启群聊事件失败',
+          }
+        : !state.settings.autoAnalyze
+          ? {
+              label: enablingAuto
+                ? '开启中…'
+                : analysisMode === 'manual'
+                  ? '仅本群自动整理'
+                  : '开启自动整理',
+              title:
+                analysisMode === 'manual'
+                  ? state.lastSuccessfulCheckAt == null
+                    ? `仅开启本群自动整理并整理最近 ${firstWindowHours} 小时（不影响其他群与全局设置，会调用已配置的文本模型）`
+                    : '仅开启本群自动整理（不影响其他群与全局设置，会调用已配置的文本模型）'
+                  : state.lastSuccessfulCheckAt == null
+                    ? `恢复跟随全局自动整理，并整理最近 ${firstWindowHours} 小时（会调用已配置的文本模型）`
+                    : '恢复跟随全局自动整理',
+              patch: { autoAnalyze: analysisMode === 'manual' ? true : null },
+              errorTitle: '开启自动整理失败',
+            }
+          : analysisMode === 'manual'
+            ? {
+                label: enablingAuto ? '切换中…' : '切回手动',
+                title: '关闭本群单独开启的自动整理，恢复跟随全局手动模式',
+                patch: { autoAnalyze: null },
+                errorTitle: '切回手动整理失败',
+              }
+            : null
+      : null;
+
   const autoStatusControl =
     !running && autoStatus ? (
       <span className="weq-ge-auto-status" title={autoStatus.title}>
         <span>{autoStatus.text}</span>
-        {state && !state.settings.enabled && textConfigured && setGroupSettings ? (
+        {autoAction ? (
           <>
             <span className="weq-ge-auto-sep" aria-hidden>
               ·
@@ -970,15 +1014,11 @@ export function GroupEventsDialog({
             <button
               type="button"
               className="weq-ge-inline-link"
-              title={
-                analysisMode === 'manual'
-                  ? '开启本群事件分析（全局当前为手动模式，需在窗口内手动整理）'
-                  : `开启本群事件分析并自动整理最近 ${firstWindowHours} 小时（会调用已配置的文本模型）`
-              }
+              title={autoAction.title}
               disabled={enablingAuto}
-              onClick={() => void enableAutoAnalyze()}
+              onClick={() => void updateGroupAutoSetting(autoAction.patch, autoAction.errorTitle)}
             >
-              {enablingAuto ? '开启中…' : '开启'}
+              {autoAction.label}
             </button>
           </>
         ) : null}

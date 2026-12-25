@@ -185,7 +185,7 @@ export function sharedPreferencePersistence<
       const next = Object.fromEntries(
         entries.filter(([name]) => !ruleKeys.includes(name)),
       ) as SharedPreferenceGroups[K];
-      if (key === 'assistant') owner.replaceSharedPreference(key, next);
+      if (key === 'assistant' || key === 'groupEvents') owner.replaceSharedPreference(key, next);
       else owner.patchSharedPreference(key, next);
       if (rulesPath) {
         const next = Object.fromEntries(entries.filter(([name]) => ruleKeys.includes(name)));

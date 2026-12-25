@@ -299,6 +299,7 @@ export function validateSharedPreferences(value: unknown): asserts value is Shar
         fail('sharedPreferences.groupEvents.textReasoningEffort');
     }
     for (const key of ['defaultAutoAnalyze', 'defaultCollectQuotes', 'defaultAutoComic'] as const) {
+      // defaultAutoAnalyze 仅保留作旧备份校验兼容，导入与读取时折算进 analysisMode。
       if (groupEvents[key] !== undefined && typeof groupEvents[key] !== 'boolean')
         fail(`sharedPreferences.groupEvents.${key}`);
     }

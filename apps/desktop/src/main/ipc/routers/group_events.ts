@@ -51,7 +51,6 @@ const configPatchSchema = z.object({
   textProviderRef: agentLabModelSelectionSchema.nullable().optional(),
   textReasoningEffort: z.string().max(64).optional(),
   imageProviderRef: agentLabModelSelectionSchema.nullable().optional(),
-  defaultAutoAnalyze: z.boolean().optional(),
   defaultCollectQuotes: z.boolean().optional(),
   defaultAutoComic: z.boolean().optional(),
   comicStyle: z.enum(COMIC_STYLE_IDS).optional(),
@@ -135,7 +134,7 @@ export const groupEventsFeatureProcedures = {
       ...patch,
     });
     const { groupOverrides: _rules, ...shared } = next;
-    owner.patchSharedPreference('groupEvents', shared);
+    owner.replaceSharedPreference('groupEvents', shared);
     return sharedGroupEventsStatus();
   }),
 
@@ -148,7 +147,7 @@ export const groupEventsFeatureProcedures = {
       overrides: service.getGroupSettingOverrides(input.groupId),
       globalDefaults: {
         enabled: status.enabled,
-        autoAnalyze: status.defaultAutoAnalyze,
+        autoAnalyze: status.analysisMode === 'auto',
         autoComic: status.defaultAutoComic,
         collectQuotes: status.defaultCollectQuotes,
       },

@@ -583,11 +583,7 @@ export function ConversationSettingsDialog({
               <>
                 <Row
                   label="自动整理"
-                  desc={
-                    groupEventsData.analysisMode === 'manual'
-                      ? '全局当前设为手动整理，此项在切回自动模式后生效。'
-                      : `${overrideStatusText(groupEventsOverrides?.autoAnalyze, groupEventsDefaults?.autoAnalyze)}；首次开启整理最近 ${groupEventsData.firstWindowHours ?? 24} 小时，之后满 ${groupEventsData.autoCheckIntervalHours ?? 24} 小时检查。`
-                  }
+                  desc={`${overrideStatusText(groupEventsOverrides?.autoAnalyze, groupEventsDefaults?.autoAnalyze)}；首次开启整理最近 ${groupEventsData.firstWindowHours ?? 24} 小时，之后满 ${groupEventsData.autoCheckIntervalHours ?? 24} 小时检查。`}
                   control={
                     <TriStateOverrideControl
                       label="本群自动整理"
@@ -675,8 +671,13 @@ export function ConversationSettingsDialog({
                       return '已启用：正在整理事件…';
                     }
                     const notes: string[] = [];
-                    if (groupEventsData.analysisMode === 'manual') notes.push('全局设为手动整理');
-                    else if (!groupEventsData.settings.autoAnalyze) notes.push('仅手动整理');
+                    if (!groupEventsData.settings.autoAnalyze) {
+                      notes.push(
+                        groupEventsData.analysisMode === 'manual' ? '全局默认手动' : '仅手动整理',
+                      );
+                    } else if (groupEventsData.analysisMode === 'manual') {
+                      notes.push('仅本群自动整理');
+                    }
                     if (summary?.failed) {
                       notes.push(
                         summary.failedKind === 'manual' ? '上次手动整理失败' : '上次整理失败',

@@ -305,7 +305,7 @@ export function GroupEventsSection() {
           <Row
             settingId="group-events-mode"
             label="模式"
-            desc="设为「手动」时暂停全部群的自动整理，仍可在群聊事件窗口手动整理。"
+            desc="设为「手动」时未单独配置的群仅手动整理；单个群可在群聊事件窗口或会话设置中单独开启自动整理。"
             control={
               <SegmentedControl
                 label="群聊事件模式"
@@ -372,20 +372,6 @@ export function GroupEventsSection() {
         resetId="group-events-defaults"
         icon={<Sparkles size={15} strokeWidth={1.8} />}
       >
-        <Row
-          settingId="group-events-default-auto-analyze"
-          label="新群默认自动整理"
-          desc="未单独配置的群跟随此默认项；单个群可在会话设置中覆盖为开启或关闭。"
-          control={
-            <Toggle
-              label="新群默认自动整理"
-              checked={s?.defaultAutoAnalyze ?? false}
-              indeterminate={!s}
-              disabled={disabled}
-              onChange={(defaultAutoAnalyze) => void patch({ defaultAutoAnalyze })}
-            />
-          }
-        />
         <Row
           settingId="group-events-default-collect-quotes"
           label="新群默认提炼经典发言"

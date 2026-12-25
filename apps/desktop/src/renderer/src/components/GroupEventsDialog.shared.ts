@@ -395,19 +395,36 @@ export function formatAutoStatusLine(
     input.lastSuccessfulCheckAt != null
       ? `上次自动整理：${formatDateTime(input.lastSuccessfulCheckAt, 'minute')}`
       : undefined;
-  if (!input.enabled) return { text: '未开启自动整理', title: lastTitle };
+  if (!input.enabled) return { text: '未开启', title: lastTitle };
   if (!input.textConfigured) return { text: '自动整理已暂停', title: lastTitle };
-  if (input.analysisMode === 'manual') return { text: '全局设为手动整理', title: lastTitle };
-  if (!input.autoAnalyze) return { text: '仅手动整理', title: lastTitle };
-  if (input.nextAutoCheckAt == null) return { text: '自动整理已开启', title: lastTitle };
+  if (!input.autoAnalyze) {
+    return {
+      text: '仅手动整理',
+      title:
+        [input.analysisMode === 'manual' ? '全局默认手动，可仅开启本群自动整理' : null, lastTitle]
+          .filter(Boolean)
+          .join(' · ') || undefined,
+    };
+  }
+  const scopeNote = input.analysisMode === 'manual' ? '仅本群自动整理（全局默认手动）' : undefined;
+  const joinTitle = (...parts: Array<string | undefined>) =>
+    parts.filter(Boolean).join(' · ') || undefined;
+  if (input.nextAutoCheckAt == null) {
+    return { text: '自动整理已开启', title: joinTitle(scopeNote, lastTitle) };
+  }
   if (input.nextAutoCheckAt <= nowMs) {
-    return { text: '自动整理已到期', title: lastTitle ?? '下次进入本群时自动整理' };
+    return {
+      text: '自动整理已到期',
+      title: joinTitle(scopeNote, lastTitle ?? '下次进入本群时自动整理'),
+    };
   }
   return {
     text: `下次自动整理 ${formatFriendlyDayClock(input.nextAutoCheckAt, nowMs)}`,
-    title: [`下次：${formatDateTime(input.nextAutoCheckAt, 'minute')}`, lastTitle]
-      .filter(Boolean)
-      .join(' · '),
+    title: joinTitle(
+      scopeNote,
+      `下次：${formatDateTime(input.nextAutoCheckAt, 'minute')}`,
+      lastTitle,
+    ),
   };
 }
 
@@ -503,7 +520,7 @@ export function resolveSidebarGroupEventsDisplay(input: {
   }
 
   if (!input.enabled) {
-    title.push('未开启自动整理');
+    title.push('未开启');
     appendDetails();
     const text = failed
       ? '未开启 · 失败'
@@ -517,10 +534,12 @@ export function resolveSidebarGroupEventsDisplay(input: {
 
   const manualGlobally = input.analysisMode === 'manual';
   title.push(
-    manualGlobally
-      ? '全局设为手动整理'
-      : input.autoAnalyze
-        ? '自动整理已开启'
+    input.autoAnalyze
+      ? manualGlobally
+        ? '自动整理已开启（仅本群，全局默认手动）'
+        : '自动整理已开启'
+      : manualGlobally
+        ? '已开启（全局默认手动）'
         : '已开启（手动整理）',
   );
   if (input.autoComic && !input.imageConfigured) title.push('未配置生图模型，暂不能自动生图');
@@ -554,7 +573,7 @@ export function resolveSidebarGroupEventsDisplay(input: {
   if (s.lastSuccessfulCheckAt != null)
     return { text: '暂无事件', tone: 'default', title: title.join(' · ') };
   return {
-    text: manualGlobally || !input.autoAnalyze ? '手动整理' : '待整理',
+    text: !input.autoAnalyze ? '手动整理' : '待整理',
     tone: 'default',
     title: title.join(' · '),
   };

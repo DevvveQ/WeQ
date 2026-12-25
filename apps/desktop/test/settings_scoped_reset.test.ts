@@ -486,7 +486,6 @@ describe('设置预设', () => {
         groupEvents: {
           enabled: false,
           analysisMode: 'auto',
-          defaultAutoAnalyze: true,
           textReasoningEffort: 'high',
         },
       },
@@ -506,7 +505,6 @@ describe('设置预设', () => {
       ['suggestion-basic:suggestionReasoningEffort', 'high', 'lowest'],
       ['profile-basic:profileReasoningEffort', 'high', 'lowest'],
       ['group-events-model:analysisMode', 'auto', 'manual'],
-      ['group-events-defaults:defaultAutoAnalyze', true, false],
       ['group-events-model:textReasoningEffort', 'high', 'lowest'],
     ] as const;
     for (const [id, current, defaultValue] of guards) {
@@ -532,7 +530,6 @@ describe('设置预设', () => {
     expect(config.getSharedPreference('groupEvents')).toMatchObject({
       enabled: true,
       analysisMode: 'manual',
-      defaultAutoAnalyze: false,
       textReasoningEffort: 'lowest',
     });
 

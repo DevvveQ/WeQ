@@ -33,7 +33,7 @@ const groupEvents = vi.hoisted(() => ({
     globalDefaults: { enabled: false, autoAnalyze: true, autoComic: false, collectQuotes: true },
     textConfigured: true,
     imageConfigured: true,
-    analysisMode: 'auto' as const,
+    analysisMode: 'auto' as 'auto' | 'manual',
     autoCheckIntervalHours: 24,
     firstWindowHours: 24,
     summary: { eventCount: 0, comicCount: 0 },
@@ -587,6 +587,27 @@ it('群聊会话隐藏互动画像并提供群聊事件三态分段控制', asyn
     groupId: '10001',
     patch: { enabled: null },
   });
+
+  // 全局手动模式下，单群显式开启自动整理直接生效并如实展示「仅本群自动整理」。
+  groupEvents.data = {
+    ...groupEvents.data,
+    analysisMode: 'manual',
+    settings: { ...groupEvents.data.settings, enabled: true, autoAnalyze: true },
+    overrides: { enabled: true, autoAnalyze: true },
+    globalDefaults: { ...groupEvents.data.globalDefaults, autoAnalyze: false },
+  };
+  act(() =>
+    root.render(
+      h(ConversationSettingsDialog, {
+        kind: 'group',
+        conv: '10001',
+        title: '测试群',
+        onClose: vi.fn(),
+      }),
+    ),
+  );
+  expect(host.textContent).toContain('仅本群自动整理');
+  expect(host.textContent).not.toContain('此项在切回自动模式后生效');
 });
 
 describe('会话设置默认页面', () => {
