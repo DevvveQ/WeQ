@@ -127,7 +127,7 @@ export function withDatabaseReadBudget<T>(
 export function databaseReadBudget() {
   return readBudget.getStore();
 }
-const promotedSignals = new WeakSet<AbortSignal>();
+const signalPriorityOverrides = new WeakMap<AbortSignal, DatabasePriority>();
 export function databaseRequestSignal(): AbortSignal | undefined {
   return priority.getStore()?.signal;
 }
@@ -139,11 +139,17 @@ export function withDatabasePriority<T>(
   run: () => T,
   signal?: AbortSignal,
 ): T {
+  const inheritedWorkload = priority.getStore()?.workload;
   return priority.run(
     {
-      workload: priority.getStore()?.workload ?? (value === 'background' ? 'bulk' : 'latency'),
+      get workload() {
+        const override = signal ? signalPriorityOverrides.get(signal) : undefined;
+        if (override === 'interactive') return 'latency';
+        if (override === 'background') return 'bulk';
+        return inheritedWorkload ?? (value === 'background' ? 'bulk' : 'latency');
+      },
       get priority() {
-        return signal && promotedSignals.has(signal) ? 'interactive' : value;
+        return (signal ? signalPriorityOverrides.get(signal) : undefined) ?? value;
       },
       signal,
     },
@@ -157,9 +163,14 @@ export function withDatabaseSignal<T>(signal: AbortSignal, run: () => T): T {
   const parentSignal = inherited?.signal;
   return priority.run(
     {
-      workload: inherited?.workload,
+      get workload() {
+        const override = signalPriorityOverrides.get(signal);
+        if (override === 'interactive') return 'latency';
+        if (override === 'background') return 'bulk';
+        return inherited?.workload;
+      },
       get priority() {
-        return inherited?.priority ?? 'interactive';
+        return signalPriorityOverrides.get(signal) ?? inherited?.priority ?? 'interactive';
       },
       signal:
         parentSignal && parentSignal !== signal ? AbortSignal.any([parentSignal, signal]) : signal,
@@ -230,7 +241,7 @@ const queues = new Map<string, Queue>();
 /** 复用已开始的预取；只提升未执行 SQL，不抢占 native 当前工作。 */
 export function promoteDatabaseSignal(signal: AbortSignal): void {
   if (signal.aborted) return;
-  promotedSignals.add(signal);
+  signalPriorityOverrides.set(signal, 'interactive');
   for (const queue of queues.values()) {
     for (const job of queue.active) {
       if (job.signal !== signal) continue;
@@ -245,6 +256,28 @@ export function promoteDatabaseSignal(signal: AbortSignal): void {
       job.workload = 'latency';
       if (job.trace) job.trace.priority = 'interactive';
       queue.interactive.push(job);
+    }
+    queue.pump?.();
+  }
+}
+
+/** 将尚未执行的交互 SQL 降回后台批量队列，不中止已在 native 运行的工作。 */
+export function demoteDatabaseSignal(signal: AbortSignal): void {
+  if (signal.aborted) return;
+  signalPriorityOverrides.set(signal, 'background');
+  for (const queue of queues.values()) {
+    for (const job of queue.active) {
+      if (job.signal !== signal) continue;
+      job.priority = 'background';
+      if (job.trace) job.trace.priority = 'background';
+    }
+    const jobs = queue.interactive.filter((job) => job.signal === signal);
+    queue.interactive = queue.interactive.filter((job) => job.signal !== signal);
+    for (const job of jobs) {
+      job.priority = 'background';
+      job.workload = 'bulk';
+      if (job.trace) job.trace.priority = 'background';
+      queue.background.push(job);
     }
     queue.pump?.();
   }
@@ -364,8 +397,9 @@ export function scheduleDatabase<T>(
   const path = resolve(dbPath),
     key = `${bindingId(binding)}:${path}`,
     context = priority.getStore();
-  const kind = context?.priority ?? 'interactive',
-    signal = context?.signal;
+  const signal = context?.signal;
+  const signalOverride = signal ? signalPriorityOverrides.get(signal) : undefined;
+  const kind = signalOverride ?? context?.priority ?? 'interactive';
   if (signal?.aborted) return Promise.reject(new DOMException('数据库读取已取消', 'AbortError'));
   let queue = queues.get(key);
   if (!queue) {
@@ -435,11 +469,13 @@ export function scheduleDatabase<T>(
       buildingIndex: options.buildingIndex === true,
       budgeted: options.budgeted === true,
       workload:
-        signal && promotedSignals.has(signal)
+        signalOverride === 'interactive'
           ? 'latency'
-          : options.bulk === true
+          : signalOverride === 'background'
             ? 'bulk'
-            : (context?.workload ?? 'latency'),
+            : options.bulk === true
+              ? 'bulk'
+              : (context?.workload ?? 'latency'),
       source,
       trace: beginQueryTrace(path, kind, source, state.current?.trace),
       at: performance.now(),

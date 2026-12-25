@@ -11,6 +11,9 @@ import type {
   SentWeekdayHourlyGrid,
 } from '@weq/db';
 import type { DevicesLiveSummary } from './pages/devices/types';
+import type { MateOverlapInput } from './pages/mate/aggregate';
+import type { MatePageData } from './pages/mate/types';
+import type { SparkTallyInput, SparkTallySummary } from './pages/spark/aggregate';
 
 /** 三类个性装扮。与 `account.dressup.*` 的 kind 取值一致。 */
 export type DressKind = 'bubble' | 'font' | 'widget';
@@ -283,6 +286,16 @@ export type ReportQueries = {
       startTime: number,
       endTime: number,
     ): AsyncIterable<SentSpeechRow[]>;
+    /** 可选 Worker 聚合通道：把冠军群 40800 正文解码与分词下沉到独立线程。 */
+    summarizeTopics?(
+      groupCode: string,
+      startTime: number,
+      endTime: number,
+      limit: number,
+      signal?: AbortSignal,
+    ): Promise<Array<{ word: string; count: number }>>;
+    /** 可选 Worker 聚合通道：在独立线程执行跨群成员重合度图计算。 */
+    computeMateOverlap?(input: MateOverlapInput, signal?: AbortSignal): Promise<MatePageData>;
     /**
      * 多个群在时间窗内的**每周**消息数（`week` 以窗口起始日期为 0，本地时区）。
      * 只读群号 + 发送时间，给「我的主场」的群聊卡片 sparkline 用。
@@ -397,6 +410,19 @@ export type ReportQueries = {
      * 那一天」解码正文做热词，因此窗口是单个 peer-day，而不是整份报告。
      */
     peerMessagesInWindow(peerUid: string, startTime: number, endTime: number): Promise<C2cMsg[]>;
+    /** 可选 Worker 聚合通道：在独立线程完成火花日桶与最长连续天数聚合。 */
+    summarizeSparkTallies?(
+      input: SparkTallyInput,
+      signal?: AbortSignal,
+    ): Promise<SparkTallySummary>;
+    /** 可选 Worker 聚合通道：在独立线程完成单日私聊正文解码与分词热词提取。 */
+    topWordsInWindow?(
+      peerUid: string,
+      startTime: number,
+      endTime: number,
+      limit: number,
+      signal?: AbortSignal,
+    ): Promise<string[]>;
     /**
      * Batch peer display info (nick / remark / uin) by uid. Rows missing from
      * the local profile cache are simply absent; the page falls back to a

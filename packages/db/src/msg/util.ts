@@ -346,25 +346,61 @@ export async function tallyDressFromTable(
     .sort(([ka, a], [kb, b]) => b.count - a.count || ka.localeCompare(kb))
     .slice(0, SAMPLE_OUTFIT_LIMIT);
 
+  // 单次有界扫描收集目标候选 40801 的样本，消除按 blob 逐条查询的 N+1 循环。
+  const MAX_TARGET_BLOBS = 128;
+  const outfitByBlobKey = new Map<string, (typeof topOutfits)[number][1]>();
+  const targetBlobs: Uint8Array[] = [];
   for (const [outfitKey, outfit] of topOutfits) {
     if (outfit.samples.length >= SAMPLES_PER_OUTFIT) continue;
     const candidates = (blobsByOutfit.get(outfitKey) ?? []).sort((a, b) => b.count - a.count);
-    for (const { blob } of candidates) {
-      if (outfit.samples.length >= SAMPLES_PER_OUTFIT) break;
-      const sampleRows = await db.query(
-        `SELECT "40800"
+    let covered = 0;
+    let picked = 0;
+    for (const { blob, count } of candidates) {
+      if (targetBlobs.length >= MAX_TARGET_BLOBS) break;
+      const key = Buffer.from(blob.buffer, blob.byteOffset, blob.byteLength).toString('latin1');
+      if (outfitByBlobKey.has(key)) continue;
+      outfitByBlobKey.set(key, outfit);
+      targetBlobs.push(blob);
+      covered += count;
+      picked += 1;
+      if (covered >= SAMPLE_QUERY_LIMIT || picked >= 8) break;
+    }
+    if (targetBlobs.length >= MAX_TARGET_BLOBS) break;
+  }
+
+  if (targetBlobs.length > 0) {
+    const placeholders = targetBlobs.map(() => '?').join(',');
+    const sampleRows = await db.query(
+      `WITH ranked AS (
+         SELECT rowid AS rid, "40801",
+                ROW_NUMBER() OVER (PARTITION BY "40801" ORDER BY rowid) AS rn
          FROM ${table}
-         WHERE ${filter} AND "40801" = ? AND length("40800") > 0
-         LIMIT ?`,
-        [...params, blob, SAMPLE_QUERY_LIMIT],
-      );
-      for (const sampleRow of sampleRows) {
-        if (outfit.samples.length >= SAMPLES_PER_OUTFIT) break;
-        const body = sampleRow[0];
-        if (!(body instanceof Uint8Array) || body.byteLength === 0) continue;
-        const text = sampleTextOf(decodeBody(body));
-        if (text && !outfit.samples.includes(text)) outfit.samples.push(text);
+         WHERE ${filter} AND length("40800") > 0 AND "40801" IN (${placeholders})
+       )
+       SELECT t."40801", t."40800"
+       FROM ranked r
+       JOIN ${table} t ON t.rowid = r.rid
+       WHERE r.rn <= ?
+       ORDER BY r.rid`,
+      [...params, ...targetBlobs, SAMPLE_QUERY_LIMIT],
+    );
+    const signal = databaseRequestSignal();
+    let processed = 0;
+    let deadline = performance.now() + 8;
+    for (const sampleRow of sampleRows) {
+      if ((++processed & 63) === 0 && performance.now() >= deadline) {
+        await yieldToEventLoop(undefined, { signal });
+        deadline = performance.now() + 8;
       }
+      const blob = sampleRow[0];
+      const body = sampleRow[1];
+      if (!(blob instanceof Uint8Array) || blob.byteLength === 0) continue;
+      if (!(body instanceof Uint8Array) || body.byteLength === 0) continue;
+      const key = Buffer.from(blob.buffer, blob.byteOffset, blob.byteLength).toString('latin1');
+      const outfit = outfitByBlobKey.get(key);
+      if (!outfit || outfit.samples.length >= SAMPLES_PER_OUTFIT) continue;
+      const text = sampleTextOf(decodeBody(body));
+      if (text && !outfit.samples.includes(text)) outfit.samples.push(text);
     }
   }
   return into;

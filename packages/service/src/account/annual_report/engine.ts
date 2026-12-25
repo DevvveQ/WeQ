@@ -1,7 +1,18 @@
 import type { AccountSession } from '@weq/account';
-import { promoteDatabaseSignal, withDatabasePriority, withDatabaseSignal } from '@weq/db';
-import { AnnualReportCache, ReportPageFiles, reportDatabaseRevision, scopeKey } from './cache';
-import { createReportQueries } from './queries';
+import {
+  demoteDatabaseSignal,
+  promoteDatabaseSignal,
+  withDatabasePriority,
+  withDatabaseSignal,
+} from '@weq/db';
+import {
+  AnnualReportCache,
+  ReportPageFiles,
+  reportDatabaseRevision,
+  scopeKey,
+  type InFlightPageEntry,
+} from './cache';
+import { createReportQueries, type SharedSignalBinding } from './queries';
 import { AnnualReportWorkerClient } from './worker_client';
 import { ALL_TIME_YEAR, currentReportYear, normalizeReportYear } from './time';
 import { findReportPage, reportPages, resolveReportPageManifest } from './pages';
@@ -78,9 +89,12 @@ export class AnnualReportService {
   private preferences: AnnualReportPreferences;
   /** Memoized selectable periods; keyed by dataRevision. */
   private availableYearsCache: { key: string; years: number[] } | null = null;
-  /** Map caller AbortSignal to composite requestSignal and linked sub-signals for promotion. */
-  private readonly pageSignals = new Map<AbortSignal, AbortSignal>();
-  private readonly subSignals = new Map<AbortSignal, Set<AbortSignal>>();
+  /** Map caller AbortSignal to waiter promote/demote handles and linked shared-query bindings. */
+  private readonly pageWaiters = new Map<
+    AbortSignal,
+    { promote: () => boolean; demote: () => boolean }
+  >();
+  private readonly subSignals = new Map<AbortSignal, Set<SharedSignalBinding>>();
 
   constructor(
     private readonly session: AccountSession,
@@ -102,13 +116,19 @@ export class AnnualReportService {
       summarizeLiveDevices: options.summarizeLiveDevices,
       worker: this.worker,
       signal: this.lifetime.signal,
-      onLinkSignal: (parent, child) => {
+      onLinkSignal: (parent, binding) => {
         let children = this.subSignals.get(parent);
         if (!children) {
           children = new Set();
           this.subSignals.set(parent, children);
         }
-        children.add(child);
+        children.add(binding);
+        return () => {
+          children.delete(binding);
+          if (children.size === 0 && this.subSignals.get(parent) === children) {
+            this.subSignals.delete(parent);
+          }
+        };
       },
     });
     this.preferences = { ...DEFAULT_PREFERENCES, ...options.preferences };
@@ -204,16 +224,32 @@ export class AnnualReportService {
     this.cache.clear();
   }
 
+  private promoteEntry(entry: InFlightPageEntry): void {
+    promoteDatabaseSignal(entry.signal);
+    const children = this.subSignals.get(entry.signal);
+    if (children) {
+      for (const child of children) child.promote();
+    }
+  }
+
+  private demoteEntry(entry: InFlightPageEntry): void {
+    demoteDatabaseSignal(entry.signal);
+    const children = this.subSignals.get(entry.signal);
+    if (children) {
+      for (const child of children) child.demote();
+    }
+  }
+
   /** 把正在进行的后台预取页提权到前台（仅影响尚未执行的 SQL，不抢占 native）。 */
   promotePageData(signal: AbortSignal): boolean {
-    const requestSignal = this.pageSignals.get(signal);
-    if (!requestSignal || requestSignal.aborted) return false;
-    promoteDatabaseSignal(requestSignal);
-    const children = this.subSignals.get(requestSignal);
-    if (children) {
-      for (const child of children) promoteDatabaseSignal(child);
-    }
-    return true;
+    if (signal.aborted) return false;
+    return this.pageWaiters.get(signal)?.promote() ?? false;
+  }
+
+  /** 把用户已滑离的前台加载页降回后台（仅影响尚未执行的 SQL，不中止正在运行的计算）。 */
+  demotePageData(signal: AbortSignal): boolean {
+    if (signal.aborted) return false;
+    return this.pageWaiters.get(signal)?.demote() ?? false;
   }
 
   async getPageData(
@@ -221,10 +257,8 @@ export class AnnualReportService {
     pageId: string,
     options: { signal?: AbortSignal; priority?: 'foreground' | 'background' } = {},
   ): Promise<ReportPageResult> {
-    const requestSignal = options.signal
-      ? AbortSignal.any([this.lifetime.signal, options.signal])
-      : this.lifetime.signal;
-    requestSignal.throwIfAborted();
+    this.lifetime.signal.throwIfAborted();
+    options.signal?.throwIfAborted();
     const normalizedYear = normalizeReportYear(year);
     const page = findReportPage(pageId);
     if (!page) {
@@ -246,74 +280,154 @@ export class AnnualReportService {
     ].join('|');
     const cached = this.cache.getPage(key);
     if (cached) return cached;
-    // 未传请求信号的旧调用仍可合并同页任务；显式请求信号或前台优先级必须独立，
-    // 取消一笔请求不能连带另一笔（例如翻页后重新打开、或正在预取的同一页）。
-    if (!options.signal && !options.priority) {
-      const running = this.cache.getInFlight(key);
-      if (running) return running;
+
+    const initialForeground = options.priority === 'foreground';
+    let entry = this.cache.getInFlight(key);
+    const existed = entry !== undefined && !entry.settled;
+    if (!existed) {
+      const controller = new AbortController();
+      const entrySignal = AbortSignal.any([this.lifetime.signal, controller.signal]);
+      const dbPriority = initialForeground ? 'interactive' : 'background';
+      const created: InFlightPageEntry = {
+        key,
+        controller,
+        signal: entrySignal,
+        promise: Promise.resolve() as unknown as Promise<ReportPageResult>,
+        waiters: 0,
+        foregroundWaiters: 0,
+        settled: false,
+      };
+      const request = withDatabaseSignal(entrySignal, () =>
+        withDatabasePriority(
+          dbPriority,
+          async () => {
+            const disk =
+              this.disk &&
+              page.cacheable !== false &&
+              this.diskRevision === reportDatabaseRevision(this.session.msgDbPath)
+                ? this.disk
+                : undefined;
+            const diskKey = JSON.stringify([key, this.diskRevision]);
+            const saved = disk
+              ? await raceWithSignal(disk.read(diskKey, pageId, page.manifest.version), entrySignal)
+              : undefined;
+            entrySignal.throwIfAborted();
+            if (saved) {
+              if (!entrySignal.aborted) this.cache.setPage(key, saved);
+              return saved;
+            }
+            const result = await this.computePage(
+              normalizedYear,
+              pageId,
+              page.manifest.version,
+              key,
+              page.cacheable !== false,
+              entrySignal,
+            );
+            if (
+              disk &&
+              result.status !== 'error' &&
+              !entrySignal.aborted &&
+              this.diskRevision === reportDatabaseRevision(this.session.msgDbPath)
+            )
+              await raceWithSignal(
+                disk.save(diskKey, result).catch(() => undefined),
+                entrySignal,
+              ).catch(() => undefined);
+            return result;
+          },
+          entrySignal,
+        ),
+      );
+      const finalizeEntry = () => {
+        created.settled = true;
+        if (this.cache.getInFlight(key) === created) this.cache.deleteInFlight(key);
+        this.subSignals.delete(entrySignal);
+      };
+      created.promise = request.then(
+        (value) => {
+          finalizeEntry();
+          return value;
+        },
+        (error: unknown) => {
+          finalizeEntry();
+          throw error;
+        },
+      );
+      void created.promise.catch(() => undefined);
+      this.cache.setInFlight(key, created);
+      entry = created;
     }
 
+    const activeEntry = entry!;
     const callerSignal = options.signal;
-    if (callerSignal) this.pageSignals.set(callerSignal, requestSignal);
-    const dbPriority = options.priority === 'foreground' ? 'interactive' : 'background';
-    const request = withDatabaseSignal(requestSignal, () =>
-      withDatabasePriority(
-        dbPriority,
-        async () => {
-          const disk =
-            this.disk &&
-            page.cacheable !== false &&
-            this.diskRevision === reportDatabaseRevision(this.session.msgDbPath)
-              ? this.disk
-              : undefined;
-          const diskKey = JSON.stringify([key, this.diskRevision]);
-          const saved = disk
-            ? await raceWithSignal(disk.read(diskKey, pageId, page.manifest.version), requestSignal)
-            : undefined;
-          requestSignal.throwIfAborted();
-          if (saved) {
-            if (!requestSignal.aborted) this.cache.setPage(key, saved);
-            return saved;
-          }
-          const result = await this.computePage(
-            normalizedYear,
-            pageId,
-            page.manifest.version,
-            key,
-            page.cacheable !== false,
-            requestSignal,
-          );
-          if (
-            disk &&
-            result.status !== 'error' &&
-            !requestSignal.aborted &&
-            this.diskRevision === reportDatabaseRevision(this.session.msgDbPath)
-          )
-            await raceWithSignal(
-              disk.save(diskKey, result).catch(() => undefined),
-              requestSignal,
-            ).catch(() => undefined);
-          return result;
-        },
-        requestSignal,
-      ),
-    );
-    if (callerSignal) {
-      const cleanup = () => {
-        if (this.pageSignals.get(callerSignal) === requestSignal) {
-          this.pageSignals.delete(callerSignal);
-        }
-        this.subSignals.delete(requestSignal);
-      };
-      void request.then(cleanup, cleanup);
-    } else if (!options.priority) {
-      this.cache.setInFlight(key, request);
-      void request.then(
-        () => this.cache.deleteInFlight(key),
-        () => this.cache.deleteInFlight(key),
-      );
+    let waiterForeground = initialForeground;
+    let detached = false;
+    activeEntry.waiters += 1;
+    if (waiterForeground) {
+      activeEntry.foregroundWaiters += 1;
+      if (existed && !activeEntry.settled) this.promoteEntry(activeEntry);
     }
-    return request;
+
+    const handle = {
+      promote: () => {
+        if (detached || activeEntry.settled || activeEntry.signal.aborted) return false;
+        if (!waiterForeground) {
+          waiterForeground = true;
+          activeEntry.foregroundWaiters += 1;
+        }
+        this.promoteEntry(activeEntry);
+        return true;
+      },
+      demote: () => {
+        if (detached || activeEntry.settled || activeEntry.signal.aborted) return false;
+        if (!waiterForeground) return true;
+        waiterForeground = false;
+        activeEntry.foregroundWaiters = Math.max(0, activeEntry.foregroundWaiters - 1);
+        if (activeEntry.foregroundWaiters === 0) {
+          this.demoteEntry(activeEntry);
+        }
+        return true;
+      },
+    };
+    if (callerSignal) this.pageWaiters.set(callerSignal, handle);
+
+    const detach = (fromAbort: boolean) => {
+      if (detached) return;
+      detached = true;
+      if (callerSignal) {
+        callerSignal.removeEventListener('abort', onAbort);
+        if (this.pageWaiters.get(callerSignal) === handle) {
+          this.pageWaiters.delete(callerSignal);
+        }
+      }
+      activeEntry.waiters = Math.max(0, activeEntry.waiters - 1);
+      if (waiterForeground) {
+        waiterForeground = false;
+        activeEntry.foregroundWaiters = Math.max(0, activeEntry.foregroundWaiters - 1);
+        if (
+          !activeEntry.settled &&
+          activeEntry.waiters > 0 &&
+          activeEntry.foregroundWaiters === 0
+        ) {
+          this.demoteEntry(activeEntry);
+        }
+      }
+      if (fromAbort && !activeEntry.settled && activeEntry.waiters === 0) {
+        if (this.cache.getInFlight(key) === activeEntry) this.cache.deleteInFlight(key);
+        activeEntry.controller.abort(callerSignal?.reason);
+      }
+    };
+    const onAbort = () => detach(true);
+    if (callerSignal) callerSignal.addEventListener('abort', onAbort, { once: true });
+
+    try {
+      return callerSignal
+        ? await raceWithSignal(activeEntry.promise, callerSignal)
+        : await activeEntry.promise;
+    } finally {
+      if (!detached) detach(false);
+    }
   }
 
   private async computePage(

@@ -55,7 +55,7 @@ afterEach(() => {
 });
 
 describe('MessageDeviceSourceStore 与共享 ClientBuildOverrideStore', () => {
-  it('按需建库：未写入时不创建 SQLite 文件', () => {
+  it('按需建库：未写入时不创建 SQLite 文件', async () => {
     const dir = makeTempDir();
     const sourcePath = join(dir, 'message-device-sources.sqlite');
     const overridePath = join(dir, 'client-build-overrides.sqlite');
@@ -67,12 +67,13 @@ describe('MessageDeviceSourceStore 与共享 ClientBuildOverrideStore', () => {
     expect(store.lookupBatch('group', '10001', ['1', '2']).size).toBe(0);
     expect(store.getForMessage('group', '10001', '1')).toBeNull();
     expect(store.summarizeByWindow(0, 0)).toEqual([]);
+    expect(await store.summarizeByWindowAsync(0, 0)).toEqual([]);
     expect(overrides.listOverrides()).toEqual({});
     expect(existsSync(sourcePath)).toBe(false);
     expect(existsSync(overridePath)).toBe(false);
   });
 
-  it('实时来源按时间窗汇总并供年度报告消费，手动标注跨账号共享且可覆盖已核验记录', () => {
+  it('实时来源按时间窗汇总并供年度报告消费，手动标注跨账号共享且可覆盖已核验记录', async () => {
     const dir = makeTempDir();
     const sourceStore = new MessageDeviceSourceStore(join(dir, 'account-a.sqlite'));
     const overrideStore = new ClientBuildOverrideStore(join(dir, 'shared-overrides.sqlite'));
@@ -140,7 +141,7 @@ describe('MessageDeviceSourceStore 与共享 ClientBuildOverrideStore', () => {
         otherAccountReader.dispose();
       }
 
-      const report = summarizeLiveDevicesForReport(
+      const report = await summarizeLiveDevicesForReport(
         sourceStore,
         bundledQqClientBuildCatalog,
         overrideStore.listOverrides(),
@@ -758,7 +759,7 @@ describe('resolveDeviceSourcePresentation', () => {
     ).toMatchObject({ iconKind: 'unknown', matchKind: 'unknown', fromInstId: '537900123' });
   });
 
-  it('旧版 message-device-sources.sqlite 自动补列并兼容 liveCluster / elemTags / clientSeq 读写与汇总', () => {
+  it('旧版 message-device-sources.sqlite 自动补列并兼容 liveCluster / elemTags / clientSeq 读写与汇总', async () => {
     const dir = makeTempDir();
     const dbPath = join(dir, 'legacy-device-sources.sqlite');
     const req = createRequire(import.meta.url);
@@ -874,7 +875,7 @@ describe('resolveDeviceSourcePresentation', () => {
         clientSeq: 33018,
         capturedAt: 1766330001_000,
       });
-      const summary = summarizeLiveDevicesForReport(
+      const summary = await summarizeLiveDevicesForReport(
         store,
         bundledQqClientBuildCatalog,
         {},
@@ -918,7 +919,7 @@ describe('resolveDeviceSourcePresentation', () => {
           capturedAt: 1766330012_000,
         },
       ]);
-      const padSummary = summarizeLiveDevicesForReport(
+      const padSummary = await summarizeLiveDevicesForReport(
         store,
         bundledQqClientBuildCatalog,
         {},
@@ -1109,7 +1110,7 @@ it('忽略旧 Android 推断但保留构建号，新双字段判断可跨重启�
   }
 });
 
-it('sendOrigin 支持旧库补列、双向合并与 wire 透传，且不拆年度报告桶', () => {
+it('sendOrigin 支持旧库补列、双向合并与 wire 透传，且不拆年度报告桶', async () => {
   const dir = makeTempDir();
   const dbPath = join(dir, 'send-origin.sqlite');
   const req = createRequire(import.meta.url);
@@ -1244,7 +1245,7 @@ it('sendOrigin 支持旧库补列、双向合并与 wire 透传，且不拆年�
       sendOrigin: 'remote',
     });
 
-    const summary = summarizeLiveDevicesForReport(
+    const summary = await summarizeLiveDevicesForReport(
       store,
       bundledQqClientBuildCatalog,
       {},

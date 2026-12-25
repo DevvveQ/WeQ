@@ -86,10 +86,11 @@ describe('tallyDress 两阶段 SQL 聚合与定点抽样', () => {
       samples: ['今天天气真好', '晚上一起吃饭'],
     });
     expect(c2cTally.outfits['104:205:0']?.samples).toEqual(['换了新气泡']);
-    // 确认首轮聚合 SQL 不再读取 40800 正文列
+    // 确认首轮聚合 SQL 不再读取 40800 正文列，且第二阶段仅用单次有界扫描收集所有候选装扮样本
     const firstSql = String(querySpy.mock.calls[0]?.[1] ?? '');
     expect(firstSql).toContain('GROUP BY "40801"');
     expect(firstSql).not.toContain('"40800"');
+    expect(querySpy).toHaveBeenCalledTimes(2);
 
     const groupTally = await group.tallyDress({
       startTime: 500,

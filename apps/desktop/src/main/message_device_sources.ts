@@ -2,6 +2,7 @@ import { existsSync, mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
+import { Worker } from 'node:worker_threads';
 import type { DevicesLiveSummary } from '@weq/service';
 import type {
   QqClientBuildCatalog,
@@ -355,6 +356,76 @@ type DeviceSourceDicts = {
   host: SqliteDict;
   origin: SqliteDict;
 };
+
+const SUMMARIZE_BY_WINDOW_WORKER_CODE = `
+const { parentPort, workerData } = require('node:worker_threads');
+const { DatabaseSync } = require('node:sqlite');
+const { path, startSec, endSec } = workerData;
+let db;
+try {
+  db = new DatabaseSync(path, { readOnly: true });
+  db.exec('PRAGMA busy_timeout=3000; PRAGMA query_only=ON;');
+  const hasV2 = Boolean(
+    db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='message_device_sources_v2'").get(),
+  );
+  if (!hasV2) {
+    parentPort.postMessage({ legacy: true });
+  } else {
+    const conditions = [];
+    const params = [];
+    if (startSec > 0) {
+      conditions.push('captured_at >= ?');
+      params.push(startSec * 1000);
+    }
+    if (endSec > 0) {
+      conditions.push('captured_at < ?');
+      params.push(endSec * 1000);
+    }
+    const where = conditions.length ? 'WHERE ' + conditions.join(' AND ') : '';
+    const clusters = new Map(
+      db.prepare('SELECT id, val FROM dict_cluster').all().map((r) => [Number(r.id), r.val]),
+    );
+    const hosts = new Map(
+      db.prepare('SELECT id, val FROM dict_host').all().map((r) => [Number(r.id), r.val]),
+    );
+    const rows = db
+      .prepare(
+        'SELECT from_app_id, from_inst_id, cluster_id, host_id, flags, COUNT(*) AS count ' +
+          'FROM message_device_sources_v2 ' +
+          where +
+          ' GROUP BY from_app_id, from_inst_id, cluster_id, host_id, flags',
+      )
+      .all(...params);
+    parentPort.postMessage({
+      rows: rows.map((row) => ({
+        fromAppId: row.from_app_id,
+        fromInstId: row.from_inst_id,
+        clusterVal: row.cluster_id == null ? null : (clusters.get(Number(row.cluster_id)) ?? null),
+        hostVal: row.host_id == null ? null : (hosts.get(Number(row.host_id)) ?? null),
+        flags: Number(row.flags ?? 0),
+        count: Number(row.count ?? 0),
+      })),
+    });
+  }
+} catch (error) {
+  parentPort.postMessage({ error: error instanceof Error ? error.message : String(error) });
+} finally {
+  try {
+    if (db) db.close();
+  } catch {}
+}
+`;
+
+type RawWindowWorkerRow = {
+  fromAppId: number | null;
+  fromInstId: number | null;
+  clusterVal: string | null;
+  hostVal: string | null;
+  flags: number;
+  count: number;
+};
+
+type WindowWorkerReply = { legacy: true } | { error: string } | { rows: RawWindowWorkerRow[] };
 
 /**
  * 完整模式代理实时捕获的消息发送端来源索引（按账号隔离，暂不设行数上限）。
@@ -851,6 +922,50 @@ export class MessageDeviceSourceStore {
     };
   }
 
+  /** 按捕获时间窗（unix 秒，0 表示不限）在只读 Worker 线程异步汇总实时来源分布，避免阻塞主线程。 */
+  async summarizeByWindowAsync(
+    startSec: number,
+    endSec: number,
+  ): Promise<LiveDeviceSourceCountRow[]> {
+    if (!this.hasStore()) return [];
+    const reply = await new Promise<WindowWorkerReply>((resolve) => {
+      let settled = false;
+      const done = (value: WindowWorkerReply) => {
+        if (settled) return;
+        settled = true;
+        resolve(value);
+      };
+      let worker: Worker;
+      try {
+        worker = new Worker(SUMMARIZE_BY_WINDOW_WORKER_CODE, {
+          eval: true,
+          execArgv: [],
+          workerData: { path: this.path, startSec, endSec },
+        });
+      } catch (error) {
+        done({ error: error instanceof Error ? error.message : String(error) });
+        return;
+      }
+      worker.on('message', (msg: WindowWorkerReply) => done(msg));
+      worker.on('error', (error) => done({ error: error.message }));
+      worker.on('exit', (code) => {
+        if (!settled) done({ error: `device-source worker exited with code ${code}` });
+      });
+    });
+    if ('legacy' in reply || 'error' in reply) {
+      return this.summarizeByWindow(startSec, endSec);
+    }
+    return reply.rows.map((row) => ({
+      fromAppId: row.fromAppId && row.fromAppId > 0 ? row.fromAppId : null,
+      fromInstId: row.fromInstId && row.fromInstId > 0 ? row.fromInstId : null,
+      liveCluster: readLiveCluster(row.clusterVal) ?? null,
+      hostPlatform: normalizeHostPlatform(row.hostVal) ?? null,
+      isSelf: (row.flags & FLAG_IS_SELF) !== 0,
+      sentFromWeq: (row.flags & FLAG_SENT_FROM_WEQ) !== 0,
+      count: Number(row.count ?? 0),
+    }));
+  }
+
   /** 按捕获时间窗（unix 秒，0 表示不限）分组统计实时来源分布，供年度报告复用。 */
   summarizeByWindow(startSec: number, endSec: number): LiveDeviceSourceCountRow[] {
     if (!this.hasStore()) return [];
@@ -1042,15 +1157,18 @@ export function getClientBuildOverrideStore(appDataRoot: string): ClientBuildOve
   return store;
 }
 
-/** 将账号实时来源计数与本机共享标注汇总为年度报告「实时记录的发送端」结构。 */
-export function summarizeLiveDevicesForReport(
-  store: Pick<MessageDeviceSourceStore, 'summarizeByWindow'>,
+/** 将账号实时来源计数与本机共享标注汇总为年度报告「实时记录的发送端」结构（非阻塞异步路径）。 */
+export async function summarizeLiveDevicesForReport(
+  store: Pick<MessageDeviceSourceStore, 'summarizeByWindow'> &
+    Partial<Pick<MessageDeviceSourceStore, 'summarizeByWindowAsync'>>,
   catalog: QqClientBuildCatalog,
   overrides: Readonly<Record<string, MessageDeviceOverride>>,
   startSec: number,
   endSec: number,
-): DevicesLiveSummary | null {
-  const rows = store.summarizeByWindow(startSec, endSec);
+): Promise<DevicesLiveSummary | null> {
+  const rows = store.summarizeByWindowAsync
+    ? await store.summarizeByWindowAsync(startSec, endSec)
+    : store.summarizeByWindow(startSec, endSec);
   if (!rows.length) return null;
 
   let total = 0;

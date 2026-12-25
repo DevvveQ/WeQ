@@ -28,11 +28,13 @@
  * 陌生人。判定好友必须查 `buddy_list`，`20072` 非空并不等价于好友。
  */
 
+import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
 import { ProtoMsg } from '@weq/codec';
 import { GroupRelationBody } from '@weq/codec/proto/profile/20072';
 import { CustomStatusBody } from '@weq/codec/proto/profile/20057';
 import { ProfileExtBody } from '@weq/codec/proto/profile/21000';
 import type { DatabaseAlgorithms, NtHelperBinding, SqlRow, SqlValue } from '@weq/native';
+import { databaseRequestSignal } from '../query_schedule';
 import { QqDb } from '../qq_db';
 import type { ProfileTableSchema } from './profile_table';
 
@@ -548,18 +550,29 @@ export class ProfileInfoDb {
    * contact / conversation lists.
    */
   async botUids(): Promise<Set<string>> {
-    const rows = await this.qq.query(
-      `SELECT "1000","1002",${this.column('21000')} FROM ${this.table}
-       WHERE instr(${this.column('21000')}, x'E29A0E') > 0 OR ${BOT_UIN_RANGE_SQL}`,
-    );
+    const hasExtCol = !this.columns || this.columns.has('21000');
+    const extCol = this.column('21000');
+    const sql = hasExtCol
+      ? `SELECT "1000", "1002", CASE WHEN ${BOT_UIN_RANGE_SQL} THEN NULL ELSE ${extCol} END
+         FROM ${this.table}
+         WHERE ${BOT_UIN_RANGE_SQL} OR (${extCol} IS NOT NULL AND instr(${extCol}, x'E29A0E') > 0)`
+      : `SELECT "1000", "1002", NULL FROM ${this.table} WHERE ${BOT_UIN_RANGE_SQL}`;
+    const rows = await this.qq.query(sql);
     const out = new Set<string>();
+    const signal = databaseRequestSignal();
+    let processed = 0;
+    let deadline = performance.now() + 8;
     for (const row of rows) {
+      if ((++processed & 31) === 0 && performance.now() >= deadline) {
+        await yieldToEventLoop(undefined, { signal });
+        deadline = performance.now() + 8;
+      }
       const uid = String(row[0] ?? '');
       if (!uid) continue;
       // A uin in a bot range is conclusive on its own; otherwise instr can
       // match the same bytes inside an unrelated field, so confirm by actually
       // decoding — the marker must survive the real parse.
-      if (isBotUin(toBigint(row[1])) || parseExtInfo(row[2])?.botType !== undefined) {
+      if (isBotUin(toBigint(row[1])) || hasBotMark(row[2])) {
         out.add(uid);
       }
     }
@@ -676,6 +689,16 @@ function rowToProfile(row: SqlRow): UserProfile {
     // back to the bot uin ranges — same superset rule as `botUids()`.
     isBot: extInfo?.botType !== undefined || isBotUin(toBigint(row[2])),
   };
+}
+
+/** 仅校验 21000 扩展信息是否包含真实 botMark，避免在 botUids 扫描里分配完整资料对象。 */
+function hasBotMark(blob: SqlValue | undefined): boolean {
+  if (!(blob instanceof Uint8Array) || blob.byteLength === 0) return false;
+  try {
+    return extCodec.decode(blob).ext?.miscFlags?.botMark !== undefined;
+  } catch {
+    return false;
+  }
 }
 
 /** 解析 21000 列 → 结构化扩展信息(全空则返回 undefined)。 */

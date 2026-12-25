@@ -496,6 +496,15 @@ export const annualReportRouter = router({
       return { promoted: entry.report.promotePageData(entry.controller.signal) };
     }),
 
+  /** 将用户已滑离的前台加载请求降回后台队列，保留在途计算与缓存回填。 */
+  demotePageData: procedure
+    .input(z.object({ requestId: z.string().min(1).max(128) }))
+    .mutation(({ input }) => {
+      const entry = pageDataTasks.get(input.requestId);
+      if (!entry || entry.controller.signal.aborted) return { demoted: false };
+      return { demoted: entry.report.demotePageData(entry.controller.signal) };
+    }),
+
   /** 取消一个正在计算的单页请求；已结束或未知的 requestId 幂等返回 false。 */
   cancelPageData: procedure
     .input(z.object({ requestId: z.string().min(1).max(128) }))

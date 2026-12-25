@@ -111,8 +111,11 @@ it('跨年瞬间的火花正文窗口、滚动补足和月份使用同一北京�
   };
   const data = await sparkPage.compute(ctx);
   const start = Date.parse('2026-01-01T00:00:00+08:00') / 1000;
+  const end = Date.parse('2027-01-01T00:00:00+08:00') / 1000;
   expect(messages).toHaveBeenCalledWith('u_peer', start, start + 86400);
-  expect(tallies).toHaveBeenNthCalledWith(2, Date.parse('2025-02-01T00:00:00+08:00') / 1000, start);
+  // 滚动补足合并为单次连续窗口查询，避免对 c2c_msg_table 重复扫描两遍。
+  expect(tallies).toHaveBeenCalledTimes(1);
+  expect(tallies).toHaveBeenCalledWith(Date.parse('2025-02-01T00:00:00+08:00') / 1000, end);
   expect(data.wallWindow).toEqual({ fromYear: 2025, fromMonth: 2, toYear: 2026, toMonth: 1 });
   expect((await monthsPage.compute(ctx)).monthCount).toBe(1);
 });

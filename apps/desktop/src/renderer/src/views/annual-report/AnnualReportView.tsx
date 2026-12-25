@@ -403,8 +403,19 @@ function ReportDeckView({
   const generationRef = useRef(0);
   const fontRequest = useRef(0);
   const inFlight = useRef(
-    new Map<string, { requestId: string; promise: Promise<void>; foreground: boolean }>(),
+    new Map<
+      string,
+      { requestId: string; promise: Promise<void>; foreground: boolean; demoted: boolean }
+    >(),
   );
+  const cancelAllInFlight = useCallback(() => {
+    for (const pending of inFlight.current.values()) {
+      void client.account.annualReport.cancelPageData
+        .mutate({ requestId: pending.requestId })
+        .catch(() => undefined);
+    }
+    inFlight.current.clear();
+  }, []);
   const reduceMotion = usePrefersReducedMotion();
   /** 全屏播放的宿主：元素级全屏请求打在报告根节点上，应用自己的标题栏与图标栏留在外面。 */
   const rootRef = useRef<HTMLDivElement>(null);
@@ -478,17 +489,17 @@ function ReportDeckView({
   useLayoutEffect(() => {
     if (appliedDeckKeyRef.current === deckKey) return;
     appliedDeckKeyRef.current = deckKey;
+    cancelAllInFlight();
     const restored = restoreSnapshot();
     setDeck(restored.deck);
     setStates(restored.states);
-    inFlight.current.clear();
     pageScroll.current.clear();
     homeCardIndex.current = 0;
     generationRef.current += 1;
     setReportFontIdState(0);
     fontRequest.current++;
     clearReportFont([rootRef.current, overlayHostRef.current]);
-  }, [deckKey, restoreSnapshot]);
+  }, [deckKey, restoreSnapshot, cancelAllInFlight]);
 
   /**
    * 全屏播放：把整个报告根节点交给 Fullscreen API。
@@ -525,16 +536,16 @@ function ReportDeckView({
     return () => document.removeEventListener('fullscreenchange', onFullscreenChange);
   }, []);
 
-  // 离开报告时把注入的换字样式收干净，别影响应用其余部分。
+  // 离开报告时取消仍在途的页面计算，并把注入的换字样式收干净，别影响应用其余部分。
   useEffect(() => {
     const fontTargets = [rootRef.current, overlayHostRef.current];
     return () => {
       generationRef.current++;
-      inFlight.current.clear();
+      cancelAllInFlight();
       fontRequest.current++;
       clearReportFont(fontTargets);
     };
-  }, []);
+  }, [cancelAllInFlight]);
 
   // 报告是全视口的固定舞台：进来时把页面滚回顶部，上一屏可能已经滚到别处。
   useEffect(() => {
@@ -596,15 +607,21 @@ function ReportDeckView({
       const pending = inFlight.current.get(pageId);
       if (pending) {
         if (!foreground || pending.foreground) return pending.promise;
-        // 后台预取同页时用户来到了这一页：沿用同一次计算，交出取消权并通知主进程提权。
+        // 后台预取或先前降权页再次成为当前页：沿用同一次计算并通知主进程提权。
         pending.foreground = true;
+        pending.demoted = false;
         void client.account.annualReport.promotePageData
           .mutate({ requestId: pending.requestId })
           .catch(() => undefined);
         return pending.promise;
       }
       const requestId = crypto.randomUUID();
-      const entry = { requestId, promise: undefined as unknown as Promise<void>, foreground };
+      const entry = {
+        requestId,
+        promise: undefined as unknown as Promise<void>,
+        foreground,
+        demoted: false,
+      };
       const clearInFlight = () => {
         if (inFlight.current.get(pageId) === entry) inFlight.current.delete(pageId);
       };
@@ -702,31 +719,36 @@ function ReportDeckView({
   }, [leaving, navigation]);
 
   const currentStatus = currentPage ? states[currentPage.id]?.status : undefined;
-  const cancelPage = useCallback((pageId: string, resetToIdle = false) => {
+  const cancelPage = useCallback((pageId: string) => {
     const pending = inFlight.current.get(pageId);
     if (!pending) return;
     inFlight.current.delete(pageId);
-    setStates((current) => {
-      if (!resetToIdle) return { ...current, [pageId]: { status: 'cancelled' } };
-      if (current[pageId]?.status !== 'loading') return current;
-      const next = { ...current };
-      delete next[pageId];
-      return next;
-    });
+    setStates((current) => ({ ...current, [pageId]: { status: 'cancelled' } }));
     void client.account.annualReport.cancelPageData
       .mutate({ requestId: pending.requestId })
       .catch(() => undefined);
   }, []);
 
-  // 离开前台加载页时取消它；被抢占的后台预取由调度 effect 以 resetToIdle 静默取消。
+  const demotePage = useCallback((pageId: string) => {
+    const pending = inFlight.current.get(pageId);
+    if (!pending) return;
+    if (!pending.foreground && pending.demoted) return;
+    pending.foreground = false;
+    pending.demoted = true;
+    void client.account.annualReport.demotePageData
+      .mutate({ requestId: pending.requestId })
+      .catch(() => undefined);
+  }, []);
+
+  // 滑离加载中的前台页时降权到后台继续算完并回填缓存，不再中止在途计算。
   const previousVisiblePage = useRef<string | undefined>(currentSlide);
   useEffect(() => {
     const previous = previousVisiblePage.current;
     previousVisiblePage.current = currentSlide;
     if (!tabActive || !previous || previous === currentSlide || previous === ENTRY_SLIDE) return;
     const pending = inFlight.current.get(previous);
-    if (pending?.foreground) cancelPage(previous);
-  }, [cancelPage, currentSlide, tabActive]);
+    if (pending?.foreground) demotePage(previous);
+  }, [demotePage, currentSlide, tabActive]);
 
   useLayoutEffect(() => {
     if (!tabActive || !currentSlide || (currentStatus !== 'ok' && !onEntry)) return;
@@ -736,7 +758,7 @@ function ReportDeckView({
     if (slide) slide.scrollTop = pageScroll.current.get(currentSlide) ?? 0;
   }, [tabActive, currentSlide, currentStatus, onEntry]);
 
-  // 本地统计只维持一个请求，当前页优先并可抢占后台预取；后台预取从当前页向两侧扩散。
+  // 本地统计优先服务当前页：被抢占的后台预取改为降权保留，不再取消丢进度；后台预取从当前页向两侧扩散。
   // QQ 空间走独立网络，慢请求不挡住本地卡片，也不因连续翻页重复启动。
   useEffect(() => {
     if (!tabActive || onEntry || !manifestCurrent) return;
@@ -748,21 +770,18 @@ function ReportDeckView({
     if (currentPage) {
       const pendingCurrent = inFlight.current.get(currentPage.id);
       if (pendingCurrent && !pendingCurrent.foreground) {
-        // 后台预取正好算到当前页：直接转正并提权，不丢掉已有进度。
+        // 后台预取或降权在途页正好算到当前页：直接转正并提权，不丢掉已有进度。
         void loadPage(currentPage.id, true);
         return;
       }
       if (isIdle(currentPage.id)) {
         if (currentPage.id !== 'qzone' && localBusy) {
           for (const [pageId, entry] of activeLocal) {
-            if (!entry.foreground) cancelPage(pageId, true);
+            if (!entry.demoted) demotePage(pageId);
           }
         }
-        const stillLocalBusy = [...inFlight.current.keys()].some((pageId) => pageId !== 'qzone');
-        if (currentPage.id === 'qzone' || !stillLocalBusy) {
-          void loadPage(currentPage.id, true);
-          return;
-        }
+        void loadPage(currentPage.id, true);
+        return;
       }
     }
 
@@ -778,7 +797,7 @@ function ReportDeckView({
       return scheduleBackgroundLoad(() => {
         if (isIdle(next.id)) return loadPage(next.id);
       }, SLIDE_EXIT_MS);
-  }, [tabActive, onEntry, manifestCurrent, currentPage, pages, states, loadPage, cancelPage]);
+  }, [tabActive, onEntry, manifestCurrent, currentPage, pages, states, loadPage, demotePage]);
 
   const retryPage = (pageId: string) => {
     setStates((current) => {

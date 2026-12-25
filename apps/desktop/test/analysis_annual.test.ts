@@ -10,6 +10,7 @@ const fixture = vi.hoisted(() => ({
   query: vi.fn(),
   cancel: vi.fn(),
   promote: vi.fn(),
+  demote: vi.fn(),
   manifest: {
     year: 2025,
     availableYears: [2025, 0],
@@ -29,6 +30,7 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
         getPageData: { query: fixture.query },
         cancelPageData: { mutate: fixture.cancel },
         promotePageData: { mutate: fixture.promote },
+        demotePageData: { mutate: fixture.demote },
       },
     },
   },
@@ -334,11 +336,12 @@ it('年度报告仅在取得页面结果后更新完成页数', async () => {
   }
 });
 
-it('跳页优先读取当前卡片，空间请求和本地请求同时失效时保留同一张卡片', async () => {
+it('跳页降权离开中的前台卡片并优先读取当前卡片，空间请求和本地请求同时失效时保留同一张卡片', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const local = Promise.withResolvers<{ status: 'unavailable' }>();
   const qzone = Promise.withResolvers<{ status: 'unavailable' }>();
   fixture.cancel.mockResolvedValue({ cancelled: true });
+  fixture.demote.mockResolvedValue({ demoted: true });
   const original = fixture.manifest.pages;
   fixture.manifest.pages = [
     { id: 'overview', title: '总览' },
@@ -367,7 +370,8 @@ it('跳页优先读取当前卡片，空间请求和本地请求同时失效时�
     expect(overview.requestId).toEqual(expect.any(String));
     expect(space.requestId).toEqual(expect.any(String));
     expect(space.requestId).not.toBe(overview.requestId);
-    expect(fixture.cancel.mock.calls).toEqual([
+    expect(fixture.cancel).not.toHaveBeenCalled();
+    expect(fixture.demote.mock.calls).toEqual([
       [{ requestId: overview.requestId }],
       [{ requestId: space.requestId }],
     ]);
@@ -395,12 +399,13 @@ it('跳页优先读取当前卡片，空间请求和本地请求同时失效时�
   }
 });
 
-it('跳页抢占后台预取并从当前页向两侧扩散，被抢占页稍后重新加载且不被标为取消', async () => {
+it('跳页抢占后台预取时降权保留计算并回填缓存，不取消且不重复发起同一页', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('requestIdleCallback', undefined);
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
   fixture.cancel.mockResolvedValue({ cancelled: true });
   fixture.promote.mockResolvedValue({ promoted: true });
+  fixture.demote.mockResolvedValue({ demoted: true });
   const original = fixture.manifest.pages;
   fixture.manifest.pages = [
     { id: 'overview', title: '总览' },
@@ -433,30 +438,29 @@ it('跳页抢占后台预取并从当前页向两侧扩散，被抢占页稍后�
     expect(prefetchCall).toBeDefined();
     expect(prefetchCall.priority).toBeUndefined();
 
-    // 跳到尚未加载的 friends：应静默取消 rhythm 预取并立刻以前台优先级发起 friends。
+    // 跳到尚未加载的 friends：应降权 rhythm 预取而非取消，并立刻以前台优先级发起 friends。
     await act(async () =>
       host.querySelector<HTMLButtonElement>('[aria-label="第 4 页：好友"]')!.click(),
     );
-    expect(fixture.cancel).toHaveBeenCalledWith({ requestId: prefetchCall.requestId });
+    expect(fixture.cancel).not.toHaveBeenCalled();
+    expect(fixture.demote).toHaveBeenCalledWith({ requestId: prefetchCall.requestId });
     const friendsCall = fixture.query.mock.calls.find(([arg]) => arg.pageId === 'friends')?.[0];
     expect(friendsCall).toMatchObject({ pageId: 'friends', priority: 'foreground' });
 
-    // 旧预取稍后以 AbortError 结束，不能把 rhythm 标成 cancelled。
+    // rhythm 在后台完成后自动回填状态，无需再次发起查询。
     await act(async () => {
-      pendingByPage.get('rhythm')!.reject(new DOMException('aborted', 'AbortError'));
       pendingByPage.get('friends')!.resolve({ status: 'ok', data: {} });
+      pendingByPage.get('rhythm')!.resolve({ status: 'ok', data: {} });
     });
 
-    // friends 完成后按「当前页向两侧扩散」依次预取 dress → spark → rhythm。
+    // 之后按「当前页向两侧扩散」依次预取 dress → spark（rhythm 已完成不再重复发起）。
     await flush(400);
     expect(fixture.query.mock.calls.at(-1)?.[0].pageId).toBe('dress');
     await act(async () => pendingByPage.get('dress')!.resolve({ status: 'ok', data: {} }));
     await flush(400);
     expect(fixture.query.mock.calls.at(-1)?.[0].pageId).toBe('spark');
     await act(async () => pendingByPage.get('spark')!.resolve({ status: 'ok', data: {} }));
-    await flush(400);
-    expect(fixture.query.mock.calls.at(-1)?.[0].pageId).toBe('rhythm');
-    await act(async () => pendingByPage.get('rhythm')!.resolve({ status: 'ok', data: {} }));
+    expect(fixture.query.mock.calls.filter(([arg]) => arg.pageId === 'rhythm')).toHaveLength(1);
     expect(host.querySelector('[aria-label="第 2 页：作息"]')).not.toBeNull();
   } finally {
     vi.useRealTimers();
@@ -467,12 +471,13 @@ it('跳页抢占后台预取并从当前页向两侧扩散，被抢占页稍后�
   }
 });
 
-it('跳到正在后台预取的页面时复用并提权请求，离开时仍会取消', async () => {
+it('跳到正在后台预取的页面时复用并提权请求，滑离时降权、显式取消按钮与卸载才触发 cancelPageData', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('requestIdleCallback', undefined);
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
   fixture.cancel.mockResolvedValue({ cancelled: true });
   fixture.promote.mockResolvedValue({ promoted: true });
+  fixture.demote.mockResolvedValue({ demoted: true });
   const original = fixture.manifest.pages;
   fixture.manifest.pages = [
     { id: 'overview', title: '总览' },
@@ -501,10 +506,27 @@ it('跳到正在后台预取的页面时复用并提权请求，离开时仍会�
     expect(fixture.query.mock.calls.filter(([arg]) => arg.pageId === 'rhythm')).toHaveLength(1);
     expect(fixture.promote).toHaveBeenCalledWith({ requestId });
 
-    // 转正后离开该页，取消权已归当前页。
+    // 滑离该页时降权而非取消。
     await act(async () =>
       host.querySelector<HTMLButtonElement>('[aria-label="第 3 页：结尾"]')!.click(),
     );
+    expect(fixture.demote).toHaveBeenCalledWith({ requestId });
+    expect(fixture.cancel).not.toHaveBeenCalled();
+
+    // 再滑回 rhythm 时再次提权复用同一请求。
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('[aria-label="第 2 页：作息"]')!.click(),
+    );
+    expect(fixture.query.mock.calls.filter(([arg]) => arg.pageId === 'rhythm')).toHaveLength(1);
+    expect(fixture.promote).toHaveBeenCalledTimes(2);
+
+    // 1.5s 后出现显式「取消计算」按钮，点击才调用 cancelPageData。
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1600);
+    });
+    const cancelBtn = host.querySelector<HTMLButtonElement>('.weq-report-page-cancel');
+    expect(cancelBtn?.textContent).toContain('取消计算');
+    await act(async () => cancelBtn!.click());
     expect(fixture.cancel).toHaveBeenCalledWith({ requestId });
   } finally {
     vi.useRealTimers();

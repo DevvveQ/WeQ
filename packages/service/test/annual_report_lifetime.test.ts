@@ -272,3 +272,126 @@ it('interactionTally Worker 回退按等待者引用计数取消，共享页面�
   await expect(taskB).resolves.toEqual(empty);
   lifetime.abort();
 });
+
+it('demotePageData 按共享等待者计数降回后台，并支持同页 inFlight 复用与独立取消', async () => {
+  const { withDatabaseWorkload } = await import('@weq/db');
+  let releaseBulk!: () => void;
+  const started: string[] = [];
+  const executeDatabaseRead = vi.fn((req: { sql: string; bulk: boolean }) => {
+    started.push(req.sql);
+    const timing = {
+      nativeQueueMs: 0,
+      connectionWaitMs: 0,
+      connectionOpenMs: 0,
+      executionMs: 0,
+    };
+    if (req.sql === 'bulk-hold') {
+      return new Promise<{ rows: SqlRow[]; timing: typeof timing }>((resolve) => {
+        releaseBulk = () => resolve({ rows: [[1, 2]], timing });
+      });
+    }
+    return Promise.resolve({ rows: [[3, 4]], timing });
+  });
+  const nt = { executeDatabaseRead, closeDb() {} } as unknown as NtHelperBinding;
+  const db = new QqDb(nt, { dbPath: '/synthetic/report-demote.db' });
+  const counts = async (label: string) => {
+    const rows = await db.query(label);
+    return { sent: Number(rows[0]?.[0] ?? 0), received: Number(rows[0]?.[1] ?? 0) };
+  };
+  const session = {
+    context: { uin: '10001' },
+    selfUid: 'u_self',
+    msgDbPath: '/synthetic/report-demote.db',
+    c2cMsgs: { countByDirection: () => counts('overview-c2c') },
+    groupMsgs: { countByDirection: () => counts('overview-group') },
+  } as unknown as AccountSession;
+  const report = new AnnualReportService(session);
+
+  // 占满 bulk 槽位。
+  const holding = withDatabaseWorkload('bulk', () => db.query('bulk-hold'));
+
+  // 两个请求共用同一页 overview：前者后台、后者前台，复用同一次 inFlight 且不重复执行 SQL。
+  const ctrlBg = new AbortController();
+  const ctrlFg = new AbortController();
+  const reqBg = report.getPageData(2025, 'overview', {
+    signal: ctrlBg.signal,
+    priority: 'background',
+  });
+  expect(started).toEqual(['bulk-hold']);
+  const reqFg = report.getPageData(2025, 'overview', {
+    signal: ctrlFg.signal,
+    priority: 'foreground',
+  });
+  const [resBg, resFg] = await Promise.all([reqBg, reqFg]);
+  expect(resBg.status).toBe('ok');
+  expect(resFg).toEqual(resBg);
+  expect(started.filter((sql) => sql === 'overview-c2c')).toHaveLength(1);
+  expect(started.filter((sql) => sql === 'overview-group')).toHaveLength(1);
+
+  // 2024 年：两个不同页共享同一个 countByDirection 窗口；仅当最后一个前台页降权后才降回后台。
+  const ctrlA = new AbortController();
+  const ctrlB = new AbortController();
+  const pageA = report.getPageData(2024, 'overview', {
+    signal: ctrlA.signal,
+    priority: 'background',
+  });
+  const pageB = report.getPageData(2024, 'rhythm', {
+    signal: ctrlB.signal,
+    priority: 'background',
+  });
+  expect(report.promotePageData(ctrlA.signal)).toBe(true);
+  expect(report.demotePageData(ctrlA.signal)).toBe(true);
+  expect(report.demotePageData(new AbortController().signal)).toBe(false);
+
+  releaseBulk();
+  await holding;
+  await Promise.all([pageA, pageB]);
+  report.dispose();
+});
+
+it('mate 聚合跳过单群陌生人且产出准确生态位得分，spark 聚合与词频函数在无 Worker 时准确回退', async () => {
+  const { computeMateOverlap } = await import('../src/account/annual_report/pages/mate/aggregate');
+  const { summarizeSparkTallies } = await import(
+    '../src/account/annual_report/pages/spark/aggregate'
+  );
+  const mate = computeMateOverlap({
+    year: 2025,
+    groups: [
+      { groupCode: 'g1', groupName: '一号群', memberCount: 3 },
+      { groupCode: 'g2', groupName: '二号群', memberCount: 3 },
+    ],
+    memberRows: [
+      { groupCode: 'g1', uid: 'u_self', uin: '100', nick: '我', card: '' },
+      { groupCode: 'g1', uid: 'u_mate', uin: '200', nick: '同路人', card: '' },
+      { groupCode: 'g1', uid: 'u_once', uin: '300', nick: '路人甲', card: '' },
+      { groupCode: 'g1', uid: 'u_bot', uin: '400', nick: '机器人', card: '' },
+      { groupCode: 'g2', uid: 'u_self', uin: '100', nick: '我', card: '' },
+      { groupCode: 'g2', uid: 'u_mate', uin: '200', nick: '同路人', card: '' },
+      { groupCode: 'g2', uid: 'u_bot', uin: '400', nick: '机器人', card: '' },
+      { groupCode: 'g2', uid: 'u_friend', uin: '500', nick: '老友', card: '' },
+    ],
+    buddies: [{ uid: 'u_friend', uin: '500' }],
+    self: { uid: 'u_self', uin: '100' },
+    botUids: ['u_bot'],
+  });
+  expect(mate.groupCount).toBe(2);
+  expect(mate.personCount).toBe(2); // u_mate + u_once（排除自己、好友、机器人）
+  expect(mate.top?.uid).toBe('u_mate');
+  expect(mate.top?.sharedCount).toBe(2);
+  expect(mate.more).toEqual([]);
+
+  const spark = summarizeSparkTallies({
+    year: 2025,
+    rolling: null,
+    tallies: [
+      { peerUid: 'u_a', date: '2025-05-01', total: 4, mine: 2 },
+      { peerUid: 'u_a', date: '2025-05-02', total: 6, mine: 3 },
+      { peerUid: 'u_a', date: '2025-05-03', total: 2, mine: 2 }, // 单向不断自连但断双向火花
+    ],
+  });
+  expect(spark.sentTotal).toBe(7);
+  expect(spark.activeDays).toBe(3);
+  expect(spark.longestSelfRun).toBe(3);
+  expect(spark.spark).toEqual({ days: 2, peerUid: 'u_a' });
+  expect(spark.bestRow?.date).toBe('2025-05-02');
+});

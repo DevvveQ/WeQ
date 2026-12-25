@@ -41,20 +41,30 @@ function addCluster(
   else counts.bot += delta;
 }
 
+export type RawC2cClientClusterRow = {
+  peerUid: string;
+  blob: Uint8Array;
+  count: number;
+  isFirst: boolean;
+  promptBody?: Uint8Array;
+};
+
+export type RawGroupClientClusterRow = {
+  blob: Uint8Array;
+  count: number;
+  msgType: number;
+  subType: number;
+};
+
 /**
- * 基于 `GROUP BY` 折叠后的 `40801` BLOB 统计离线参考端簇。
- *
- * - 仅统计收到的消息（`40013=0`），避免混入本机或 WeqBot 发包骨架；
- * - 私聊限 `40011/40012 = 2/1` 并按对端 `40021` 分组，可兼顾好友常用设备画像；
- * - 群聊限 `2/1` 与 `9/33`，不读取超大 `"40800"` 正文列；
- * - 缺 `40013` 列的精简夹具或旧库直接返回空结果，避免把本人消息误计为收到。
+ * 仅执行 `GROUP BY` SQL 读取原始 `40801` 分组，供 Worker 线程异步做离线端簇推断。
  */
-export async function tallyClientClustersFromTable(
+export async function readRawClientClusterGroups(
   db: QqDb,
   table: 'c2c_msg_table' | 'group_msg_table',
   scope: OfflineClientClusterScope,
   opts: { startTime?: number; endTime?: number } = {},
-): Promise<ClientClusterTally> {
+): Promise<RawC2cClientClusterRow[] | RawGroupClientClusterRow[]> {
   const columns = await db.tableColumns(table);
   if (
     !columns.has('40013') ||
@@ -62,7 +72,7 @@ export async function tallyClientClustersFromTable(
     !columns.has('40012') ||
     !columns.has('40801')
   ) {
-    return emptyClientClusterTally();
+    return [];
   }
 
   const conditions = [
@@ -83,58 +93,32 @@ export async function tallyClientClustersFromTable(
   }
 
   const filter = conditions.join(' AND ');
-  const cache = new Map<string, 'android-main' | 'ios-ipad' | 'desktop' | 'bot' | null>();
-  const totals = emptyClientClusterCounts();
-  const byPeer = new Map<string, PeerClusterTally>();
-
-  const classifyBlob = (blob: Uint8Array) => {
-    const key = Buffer.from(blob.buffer, blob.byteOffset, blob.byteLength).toString('latin1');
-    let hit = cache.get(key);
-    if (hit === undefined) {
-      const msgType = 2;
-      const subType = 1;
-      const inferred = inferOfflineClientClusterFromBlob(scope, blob, msgType, subType, 0);
-      hit = inferred?.kind ?? null;
-      cache.set(key, hit);
-    }
-    return hit;
-  };
-
   if (scope === 'c2c') {
     const hasPeer = columns.has('40021');
     const first = columns.has('40003') && columns.has('40005') ? '("40003"=1 AND "40005"=1)' : '0';
     const sql = `SELECT ${hasPeer ? '"40021"' : "''"}, "40801", COUNT(*), ${first},
       ${columns.has('40800') ? promptBody : 'NULL'} FROM ${table} WHERE ${filter} GROUP BY 1,2,4,5`;
     const rows = await db.query(sql, params);
+    const out: RawC2cClientClusterRow[] = [];
     for (const row of rows) {
       const blob = row[1];
       const count = Number(row[2] ?? 0);
       if (!(blob instanceof Uint8Array) || blob.byteLength === 0 || count <= 0) continue;
-      const kind =
-        Number(row[3]) || row[4] instanceof Uint8Array
-          ? inferOfflineClientClusterFromBlob(
-              'c2c',
-              blob,
-              2,
-              1,
-              0,
-              row[4] instanceof Uint8Array ? row[4] : undefined,
-              Number(row[3]) ? { seq: 1, clientSeq: 1 } : undefined,
-            )?.kind
-          : classifyBlob(blob);
-      if (!kind) continue;
-      addCluster(totals, kind, count);
-      if (!hasPeer) continue;
-      const peerUid = typeof row[0] === 'string' ? row[0] : row[0] == null ? '' : String(row[0]);
-      if (!peerUid) continue;
-      let bucket = byPeer.get(peerUid);
-      if (!bucket) {
-        bucket = { peerUid, ...emptyClientClusterCounts() };
-        byPeer.set(peerUid, bucket);
-      }
-      addCluster(bucket, kind, count);
+      out.push({
+        peerUid: hasPeer
+          ? typeof row[0] === 'string'
+            ? row[0]
+            : row[0] == null
+              ? ''
+              : String(row[0])
+          : '',
+        blob,
+        count,
+        isFirst: Boolean(Number(row[3])),
+        ...(row[4] instanceof Uint8Array ? { promptBody: row[4] } : {}),
+      });
     }
-    return { totals, peers: [...byPeer.values()] };
+    return out;
   }
 
   const rows = await db.query(
@@ -142,22 +126,121 @@ export async function tallyClientClustersFromTable(
      GROUP BY "40801", "40011", "40012"`,
     params,
   );
+  const out: RawGroupClientClusterRow[] = [];
   for (const row of rows) {
     const blob = row[0];
     const count = Number(row[1] ?? 0);
     if (!(blob instanceof Uint8Array) || blob.byteLength === 0 || count <= 0) continue;
+    out.push({
+      blob,
+      count,
+      msgType: Number(row[2]),
+      subType: Number(row[3]),
+    });
+  }
+  return out;
+}
+
+/** 纯内存对 `readRawClientClusterGroups` 输出做 `40801` 离线端簇推断与聚合（可运行在 Worker 中）。 */
+export function classifyRawClientClusterGroups(
+  scope: 'c2c',
+  rows: readonly RawC2cClientClusterRow[],
+): ClientClusterTally;
+export function classifyRawClientClusterGroups(
+  scope: 'group',
+  rows: readonly RawGroupClientClusterRow[],
+): ClientClusterTally;
+export function classifyRawClientClusterGroups(
+  scope: OfflineClientClusterScope,
+  rows: readonly RawC2cClientClusterRow[] | readonly RawGroupClientClusterRow[],
+): ClientClusterTally {
+  const totals = emptyClientClusterCounts();
+  if (scope === 'c2c') {
+    const cache = new Map<string, 'android-main' | 'ios-ipad' | 'desktop' | 'bot' | null>();
+    const byPeer = new Map<string, PeerClusterTally>();
+    const classifyBlob = (blob: Uint8Array) => {
+      const key = Buffer.from(blob.buffer, blob.byteOffset, blob.byteLength).toString('latin1');
+      let hit = cache.get(key);
+      if (hit === undefined) {
+        const inferred = inferOfflineClientClusterFromBlob('c2c', blob, 2, 1, 0);
+        hit = inferred?.kind ?? null;
+        cache.set(key, hit);
+      }
+      return hit;
+    };
+    for (const row of rows as readonly RawC2cClientClusterRow[]) {
+      if (row.count <= 0) continue;
+      const kind =
+        row.isFirst || row.promptBody
+          ? inferOfflineClientClusterFromBlob(
+              'c2c',
+              row.blob,
+              2,
+              1,
+              0,
+              row.promptBody,
+              row.isFirst ? { seq: 1, clientSeq: 1 } : undefined,
+            )?.kind
+          : classifyBlob(row.blob);
+      if (!kind) continue;
+      addCluster(totals, kind, row.count);
+      if (!row.peerUid) continue;
+      let bucket = byPeer.get(row.peerUid);
+      if (!bucket) {
+        bucket = { peerUid: row.peerUid, ...emptyClientClusterCounts() };
+        byPeer.set(row.peerUid, bucket);
+      }
+      addCluster(bucket, kind, row.count);
+    }
+    return { totals, peers: [...byPeer.values()] };
+  }
+
+  for (const row of rows as readonly RawGroupClientClusterRow[]) {
+    if (row.count <= 0) continue;
     // 引用和纯文本可能有相同装扮，只有后者能推断苹果或桌面。
     const kind = inferOfflineClientClusterFromBlob(
-      scope,
-      blob,
-      Number(row[2]),
-      Number(row[3]),
+      'group',
+      row.blob,
+      row.msgType,
+      row.subType,
       0,
     )?.kind;
     if (!kind) continue;
-    addCluster(totals, kind, count);
+    addCluster(totals, kind, row.count);
   }
   return { totals, peers: [] };
+}
+
+/**
+ * 基于 `GROUP BY` 折叠后的 `40801` BLOB 统计离线参考端簇。
+ *
+ * - 仅统计收到的消息（`40013=0`），避免混入本机或 WeqBot 发包骨架；
+ * - 私聊限 `40011/40012 = 2/1` 并按对端 `40021` 分组，可兼顾好友常用设备画像；
+ * - 群聊限 `2/1` 与 `9/33`，不读取超大 `"40800"` 正文列；
+ * - 缺 `40013` 列的精简夹具或旧库直接返回空结果，避免把本人消息误计为收到。
+ */
+export async function tallyClientClustersFromTable(
+  db: QqDb,
+  table: 'c2c_msg_table' | 'group_msg_table',
+  scope: OfflineClientClusterScope,
+  opts: { startTime?: number; endTime?: number } = {},
+): Promise<ClientClusterTally> {
+  if (scope === 'c2c') {
+    const rows = (await readRawClientClusterGroups(
+      db,
+      table,
+      'c2c',
+      opts,
+    )) as RawC2cClientClusterRow[];
+    return classifyRawClientClusterGroups('c2c', rows);
+  }
+  const rows = (await readRawClientClusterGroups(
+    db,
+    table,
+    'group',
+    opts,
+  )) as RawGroupClientClusterRow[];
+  return classifyRawClientClusterGroups('group', rows);
 }
 
 /** 按会话索引限定窗口。群里先截取最近消息，再筛发言人，避免为不活跃成员遍历大群。 */

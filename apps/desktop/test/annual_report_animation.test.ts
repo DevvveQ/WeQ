@@ -89,6 +89,7 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
       annualReport: {
         getPageData: { query: deckMock.query },
         promotePageData: { mutate: vi.fn(async () => undefined) },
+        demotePageData: { mutate: vi.fn(async () => undefined) },
         cancelPageData: { mutate: vi.fn(async () => undefined) },
       },
     },

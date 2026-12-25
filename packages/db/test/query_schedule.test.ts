@@ -12,6 +12,7 @@ import {
   withDatabasePriority,
   withDatabaseWorkload,
   promoteDatabaseSignal,
+  demoteDatabaseSignal,
   measureMessageWork,
   observeSlowDatabaseOperations,
 } from '../src/query_schedule';
@@ -306,6 +307,85 @@ it('点击提升同一预取的排队与后续 SQL，提升后仍可正确取消
   finish();
   await Promise.all([running, failed]);
   expect(read).not.toHaveBeenCalled();
+});
+
+it('demoteDatabaseSignal 可将排队交互查询降回后台批量队列，支持可逆再提权且不中止在途 SQL', async () => {
+  const path = '/synthetic/demoted.db';
+  const order: string[] = [];
+  let release!: () => void;
+  const blocker = scheduleDatabase(
+    path,
+    () =>
+      new Promise<void>((done) => {
+        release = done;
+      }),
+  );
+  const controller = new AbortController();
+  const demotedJob = withDatabasePriority(
+    'interactive',
+    () =>
+      scheduleDatabase(
+        path,
+        async () => {
+          order.push('demoted');
+        },
+        undefined,
+        undefined,
+        { read: true },
+      ),
+    controller.signal,
+  );
+  // 降权后新到达的交互查询优先于它执行。
+  demoteDatabaseSignal(controller.signal);
+  const urgent = scheduleDatabase(
+    path,
+    async () => {
+      order.push('urgent');
+    },
+    undefined,
+    undefined,
+    { read: true },
+  );
+  release();
+  await Promise.all([blocker, demotedJob, urgent]);
+  expect(order).toEqual(['urgent', 'demoted']);
+
+  // 降权后恢复 bulk 语义（受批量并发限制），再提权后立即越过已占满的 bulk 槽位。
+  let releaseBulk!: () => void;
+  const bulkHold = new Promise<void>((done) => {
+    releaseBulk = done;
+  });
+  const bgHolders = Array.from({ length: DEFAULT_DATABASE_READ_CONCURRENCY - 1 }, (_, index) =>
+    withDatabaseWorkload('bulk', () =>
+      scheduleDatabase(
+        `/synthetic/demote-bulk-${index}.db`,
+        async () => {
+          await bulkHold;
+        },
+        undefined,
+        undefined,
+        { read: true },
+      ),
+    ),
+  );
+  const revCtrl = new AbortController();
+  const revRun = vi.fn(async () => 'done');
+  demoteDatabaseSignal(revCtrl.signal);
+  const revPending = withDatabasePriority(
+    'interactive',
+    () =>
+      scheduleDatabase('/synthetic/demote-bulk-target.db', revRun, undefined, undefined, {
+        read: true,
+      }),
+    revCtrl.signal,
+  );
+  await Promise.resolve();
+  expect(revRun).not.toHaveBeenCalled();
+  promoteDatabaseSignal(revCtrl.signal);
+  await expect(revPending).resolves.toBe('done');
+  expect(revRun).toHaveBeenCalledOnce();
+  releaseBulk();
+  await Promise.all(bgHolders);
 });
 
 it('同一绑定的多层代理共享调度，独立绑定可模拟 QQ 并发，不与它互相等待', async () => {

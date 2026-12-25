@@ -86,9 +86,12 @@ export {
 } from './group_interactions_agg';
 export { decodeBody, decodeDress, emptyDressTally, mergeDressTally, tallyDressBlobs } from './util';
 export {
+  classifyRawClientClusterGroups,
   emptyClientClusterCounts,
   emptyClientClusterTally,
   mergeClientClusterCounts,
+  type RawC2cClientClusterRow,
+  type RawGroupClientClusterRow,
 } from './device_tally';
 export type {
   C2cMsg,

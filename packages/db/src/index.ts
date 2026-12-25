@@ -31,6 +31,7 @@ export {
   observeSlowDatabaseOperations,
   SLOW_DATABASE_OPERATION_MS,
   promoteDatabaseSignal,
+  demoteDatabaseSignal,
   withDatabasePriority,
   withDatabaseSignal,
   withDatabaseReadBudget,
