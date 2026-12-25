@@ -380,3 +380,27 @@ html[data-theme][data-component-style='yunli']:not(
     content: none;
   }
 }
+
+html[data-theme][data-component-style='yunli']:not(
+    [data-weq-layout='single'],
+    [data-weq-mobile-client='true']
+  )
+  .chat-pane.with-group-info.is-group-info-overlay:not(.with-message-history)
+  > .group-info-panel.weq-group-sections:not([hidden]) {
+  width: min(
+    calc(var(--group-info-panel-width) - var(--weq-pane-gap, 8px)),
+    calc(100% - var(--weq-pane-gap, 8px))
+  );
+  border: 1px solid var(--weq-border-subtle);
+  background: var(--weq-bg-surface);
+  box-shadow: var(--weq-shadow-card);
+}
+
+html[data-theme][data-component-style='yunli']:not(
+    [data-weq-layout='single'],
+    [data-weq-mobile-client='true']
+  )
+  .chat-pane.with-group-info.is-group-info-overlay:not(.with-message-history)
+  > .group-info-panel.weq-group-sections[inert] {
+  translate: calc(100% + var(--weq-pane-gap, 8px)) 0;
+}

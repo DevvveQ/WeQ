@@ -74,6 +74,7 @@ import {
   isMobileClient,
   isSingleColumnLayout,
   isTouchClient,
+  resolveNarrowGroupInfoOverlay,
   subscribeResponsiveLayout,
 } from '../../lib/responsiveLayout';
 import { revealTimelineMessage, timelineViewport } from '../../lib/timelineViewport';
@@ -1179,11 +1180,31 @@ function ChatPaneContent({
   const [groupInfoCollapsed, setGroupInfoCollapsed] = useState(loadGroupInfoCollapsed);
   const [groupInfoMotionId, setGroupInfoMotionId] = useState<string>();
   const [mobileGroupInfoOpen, setMobileGroupInfoOpen] = useState(false);
-  const groupInfoOverlay = useSyncExternalStore(
+  const viewportGroupInfoOverlay = useSyncExternalStore(
     subscribeResponsiveLayout,
     isGroupInfoOverlayLayout,
     () => false,
   );
+  const [chatPaneElement, setChatPaneElement] = useState<HTMLElement | null>(null);
+  const [narrowPane, setNarrowPane] = useState(false);
+  // 测量 .chat-pane 自身宽度（不受右侧群资料栏开合影响），避开宽窗拖宽左栏或窄窗下挤压工具栏。
+  useLayoutEffect(() => {
+    if (!chatPaneElement) return;
+    const syncWidth = (width: number) => {
+      setNarrowPane((current) => resolveNarrowGroupInfoOverlay(width, current));
+    };
+    syncWidth(chatPaneElement.getBoundingClientRect().width);
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      if (entry) syncWidth(entry.contentRect.width);
+    });
+    observer.observe(chatPaneElement);
+    return () => observer.disconnect();
+  }, [chatPaneElement, tabActive]);
+  const narrowGroupInfoOverlay =
+    conversation?.type === 'group' && !viewportGroupInfoOverlay && narrowPane;
+  const groupInfoOverlay = viewportGroupInfoOverlay || narrowGroupInfoOverlay;
   const mobileGroupInfoVisible = groupInfoOverlay && mobileGroupInfoOpen;
   const groupInfoVisible = groupInfoOverlay ? mobileGroupInfoVisible : !groupInfoCollapsed;
   const groupInfoPresent = useClosingContent(
@@ -2893,6 +2914,13 @@ function ChatPaneContent({
     anchorRef: selectionAnchor,
     beforeSelect: handleBeforeSelect,
   });
+  const setChatPaneNode = useCallback(
+    (node: HTMLElement | null) => {
+      multi.rootProps.ref(node);
+      setChatPaneElement(node);
+    },
+    [multi.rootProps.ref],
+  );
   useLayoutEffect(() => {
     if (multi.focusRequest && messageScrollRef.current)
       timelineViewport(messageScrollRef.current)?.scrollTo(multi.focusRequest.id, {
@@ -7785,6 +7813,7 @@ function ChatPaneContent({
   const pane = (
     <section
       {...multi.rootProps}
+      ref={setChatPaneNode}
       className={cn(
         'chat-pane',
         messageHistoryActive && 'with-message-history',
@@ -7808,6 +7837,7 @@ function ChatPaneContent({
           !messageHistoryActive
           ? 'group-info-collapsed'
           : '',
+        narrowGroupInfoOverlay && 'is-group-info-overlay',
         mobileGroupInfoVisible && 'is-mobile-group-info-open',
         groupInfoOverlay && groupInfoPresent && 'is-mobile-group-info-present',
         composerCollapsed && !selectionMode ? 'composer-collapsed' : '',
@@ -8750,12 +8780,20 @@ function ChatPaneContent({
             <button
               className={cn('group-info-toggle')}
               type="button"
-              title={groupInfoCollapsed ? '展开群聊侧栏' : '收起群聊侧栏'}
-              aria-label={groupInfoCollapsed ? '展开群聊侧栏' : '收起群聊侧栏'}
-              aria-expanded={!groupInfoCollapsed}
-              onClick={toggleGroupInfoCollapsed}
+              title={groupInfoVisible ? '收起群聊侧栏' : '展开群聊侧栏'}
+              aria-label={groupInfoVisible ? '收起群聊侧栏' : '展开群聊侧栏'}
+              aria-expanded={groupInfoVisible}
+              onClick={(event) => {
+                if (groupInfoOverlay) {
+                  groupInfoTriggerRef.current = event.currentTarget;
+                  setGroupInfoMotionId(conversation?.id);
+                  setMobileGroupInfoOpen((previous) => !previous);
+                  return;
+                }
+                toggleGroupInfoCollapsed();
+              }}
             >
-              {groupInfoCollapsed ? <ChevronLeft size={18} /> : <ChevronRight size={18} />}
+              {groupInfoVisible ? <ChevronRight size={18} /> : <ChevronLeft size={18} />}
             </button>
           ) : null}
           {mobileGroupInfoVisible ? (
@@ -9361,12 +9399,11 @@ function ChatPaneContent({
                 onClick={runComposerAction}
               />
             ))}
-            <span />
             {hasPlusActions ? (
               <button
                 ref={toolsButtonRef}
                 type="button"
-                className={cn('composer-tool', toolsOpen && 'active')}
+                className={cn('composer-tool', 'composer-tools-end', toolsOpen && 'active')}
                 title="更多功能"
                 disabled={currentPreference.blocked}
                 onClick={toggleToolsPanel}
@@ -9387,6 +9424,7 @@ function ChatPaneContent({
                 className={cn(
                   'composer-tool',
                   'composer-desktop-tool',
+                  !hasPlusActions && 'composer-tools-end',
                   elementModeActive && 'active',
                 )}
                 title={elementModeActive ? '返回普通输入' : '元素编辑模式'}

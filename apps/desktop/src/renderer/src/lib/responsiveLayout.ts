@@ -4,6 +4,15 @@ import { isRemoteClient } from './remoteClient';
 export { isRemoteClient } from './remoteClient';
 export type ResponsiveLayout = 'single' | 'wide';
 const SINGLE_COLUMN_MAX_WIDTH = 760;
+export const GROUP_INFO_OVERLAY_ENTER_WIDTH = 640;
+export const GROUP_INFO_OVERLAY_EXIT_WIDTH = 680;
+
+export function resolveNarrowGroupInfoOverlay(width: number, currentlyNarrow: boolean): boolean {
+  if (width <= 0) return currentlyNarrow;
+  return currentlyNarrow
+    ? width < GROUP_INFO_OVERLAY_EXIT_WIDTH
+    : width < GROUP_INFO_OVERLAY_ENTER_WIDTH;
+}
 
 export function resolveResponsiveLayout({
   width,

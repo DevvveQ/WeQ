@@ -1311,6 +1311,10 @@ html:where([data-weq-layout='single'])[data-theme='dark']
   display: none;
 }
 
+:where(html[data-weq-layout='single']) .composer-tools .composer-tools-end {
+  margin-inline-start: 0;
+}
+
 :where(html[data-weq-layout='single']) .composer-tools button {
   /* 沿用桌面端按钮列表；窄屏保留触控尺寸，扩展按钮较多时横向滚动。 */
   flex: 1 1 0;

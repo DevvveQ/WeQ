@@ -36,6 +36,30 @@
   --weq-group-sidebar-space: var(--group-info-panel-width);
 }
 
+:where(html:not([data-weq-layout='single']))
+  .chat-pane.with-group-info.is-group-info-overlay:not(.with-message-history) {
+  --weq-group-sidebar-space: 0px;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+:where(html:not([data-weq-layout='single']))
+  .chat-pane.with-group-info.is-group-info-overlay:not(.with-message-history)
+  > .group-info-panel.weq-group-sections:not([hidden]) {
+  position: absolute;
+  grid-area: auto;
+  z-index: var(--weq-chat-side-panel-layer);
+  top: var(--chat-header-height);
+  right: 0;
+  bottom: 0;
+  display: flex;
+  width: min(var(--group-info-panel-width), 100%);
+  min-width: 0;
+  overflow: auto;
+  border-left-color: var(--weq-border-subtle);
+  background: var(--weq-bg-surface);
+  box-shadow: var(--weq-shadow-card);
+}
+
 :where(html:not([data-weq-layout='single'])) .chat-pane > .group-info-panel.weq-group-sections {
   width: var(--group-info-panel-width);
   justify-self: end;
@@ -2754,7 +2778,7 @@ html[data-theme='dark'] .member-role-badge.admin {
   grid-column: 1 / -1;
   align-items: center;
   gap: 6px;
-  padding-right: 22px;
+  padding-right: var(--composer-side-inset);
 }
 
 .composer-tools button {
@@ -2869,6 +2893,14 @@ html[data-theme='dark'] .composer-send:disabled {
 
 .composer-tools span {
   flex: 1;
+}
+
+.composer-tools .composer-tools-end {
+  margin-inline-start: auto;
+}
+
+.composer-tools .composer-tools-end ~ .weq-assistant-parameters {
+  margin-inline-start: 0;
 }
 
 .composer-tools .composer-mobile-tool,

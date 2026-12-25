@@ -3,6 +3,7 @@ import {
   getMobileNavigationSnapshot,
   getSingleColumnLayoutSnapshot,
   isSingleColumnLayout,
+  resolveNarrowGroupInfoOverlay,
   resolveResponsiveLayout,
   subscribeResponsiveLayout,
 } from '../src/renderer/src/lib/responsiveLayout';
@@ -20,6 +21,18 @@ it('未提供 matchMedia 的宿主也可导入布局模块并按实际宽度回�
   vi.resetModules();
   const layout = await import('../src/renderer/src/lib/responsiveLayout');
   expect(typeof layout.isSingleColumnLayout()).toBe('boolean');
+});
+
+it.each([
+  [639, false, true],
+  [640, false, false],
+  [679, false, false],
+  [679, true, true],
+  [680, true, false],
+  [0, false, false],
+  [0, true, true],
+] as const)('群资料浮层迟滞阈值：%s / 当前%s -> %s', (width, current, expected) => {
+  expect(resolveNarrowGroupInfoOverlay(width, current)).toBe(expected);
 });
 
 it.each([
