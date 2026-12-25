@@ -10110,20 +10110,30 @@ function MainWorkspace(): ReactElement {
         void utils.account.mediaResource.messageLocations.invalidate();
         void utils.account.mediaResource.groupFileLocations.invalidate();
       }
+      const fileReceipt = {
+        peerType: target.peerType,
+        targetId: target.targetId,
+        ok: fileOutcome.ok,
+        ...(fileOutcome.result !== undefined ? { result: fileOutcome.result } : {}),
+        ...(fileOutcome.privateSequence !== undefined
+          ? { privateSequence: fileOutcome.privateSequence }
+          : {}),
+        ...(fileOutcome.random !== undefined ? { random: fileOutcome.random } : {}),
+      };
+      const fileRejected = target.peerType === 'c2c' && isSeqRejected(fileReceipt);
       patchOptimistic({
         fileSync: { fileId: fileOutcome.fileId, existingMsgIds: fileExistingMsgIds },
-        ...expectedKeysOf({
-          peerType: target.peerType,
-          targetId: target.targetId,
-          ok: fileOutcome.ok,
-          ...(fileOutcome.result !== undefined ? { result: fileOutcome.result } : {}),
-          ...(fileOutcome.privateSequence !== undefined
-            ? { privateSequence: fileOutcome.privateSequence }
-            : {}),
-          ...(fileOutcome.random !== undefined ? { random: fileOutcome.random } : {}),
-        }),
+        ...expectedKeysOf(fileReceipt),
+        ...(fileRejected ? { seqRejected: true } : {}),
         state: 'sent',
       });
+      if (fileRejected) {
+        pushToast({
+          tone: 'warning',
+          message: '文件可能未被服务端接收',
+          detail: '服务端未分配有效消息序号，文件可能未成功送达；可右键移除此占位后重试。',
+        });
+      }
       return outcome;
     }
     if (plan.kind === 'aiVoice' || plan.kind === 'flashTransfer') {

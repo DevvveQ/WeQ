@@ -160,7 +160,11 @@ import { dressUrl, resourceUrl } from '../../lib/resourceUrl';
 import { isSelfIdentity, selfIdentityValues } from '../../lib/selfIdentity';
 import { groupMemberEditing } from '../../lib/groupMemberEditing';
 import { groupPermission, recallPermission } from '@weq/service/qq-permissions';
-import { canDiscardFailedMessage, isUnpositionedFailure } from '../../lib/localOutgoing';
+import {
+  canDiscardFailedMessage,
+  isUnpositionedFailure,
+  localOutgoingFilePath,
+} from '../../lib/localOutgoing';
 import {
   messageBatchBlockReason,
   messageBatchLabels,
@@ -9445,9 +9449,14 @@ function ChatPaneContent({
           revealAction={
             !IS_WEB && activeContextMenu.mediaTarget ? (
               <MessageMediaRevealAction
-                key={JSON.stringify([recallBinding, activeContextMenu.mediaTarget])}
+                key={JSON.stringify([
+                  recallBinding,
+                  activeContextMenu.mediaTarget,
+                  localOutgoingFilePath(activeContextMenu.message),
+                ])}
                 target={activeContextMenu.mediaTarget}
                 binding={recallBinding}
+                localFilePath={localOutgoingFilePath(activeContextMenu.message)}
                 onClose={() => setContextMenu(null)}
               />
             ) : null
@@ -9538,7 +9547,11 @@ function ChatPaneContent({
               : undefined
           }
           deleteLabel={
-            canDiscardFailedMessage(activeContextMenu.message) ? '移除失败消息' : '本地删除'
+            canDiscardFailedMessage(activeContextMenu.message)
+              ? activeContextMenu.message.optimistic === 'failed'
+                ? '移除失败消息'
+                : '移除未落库文件'
+              : '本地删除'
           }
           onViewDetails={openMessageDetails}
           onReply={restrictedSource ? undefined : startQuote}

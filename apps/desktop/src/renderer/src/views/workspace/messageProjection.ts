@@ -171,6 +171,7 @@ export function optimisticMessageToTemplate(
     transferId: item.transferId,
     optimisticAfterSeq: item.afterSeq,
     optimisticError: item.error,
+    ...(item.fileSync?.fileId ? { optimisticFileId: item.fileSync.fileId } : {}),
     composerDraft: item.composerDraft,
     decoration: item.decoration,
     msgRandom: item.cid,
