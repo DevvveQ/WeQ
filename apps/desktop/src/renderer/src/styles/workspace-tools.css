@@ -19,6 +19,8 @@
 
 .weq-titlebar-search.is-expanded {
   width: 280px;
+  gap: 2px;
+  padding-right: 3px;
   border-color: var(--weq-border-subtle);
   background: var(--weq-bg-surface);
 }

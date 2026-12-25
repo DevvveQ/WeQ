@@ -1263,7 +1263,7 @@ export function ConversationList({
                         title="有新互动"
                       />
                     ) : !unreadCount && muted ? (
-                      <BellOff className="row-muted" size={15} />
+                      <BellOff className="row-muted" size={12} strokeWidth={1.65} />
                     ) : null
                   }
                 />
@@ -1366,9 +1366,9 @@ export function ConversationList({
                         ? '取消免打扰'
                         : '消息免打扰',
                       icon: actionMenu.conversation.preference?.muted ? (
-                        <Bell size={16} />
+                        <Bell size={15} strokeWidth={1.75} />
                       ) : (
-                        <BellOff size={16} />
+                        <BellOff size={15} strokeWidth={1.75} />
                       ),
                       action: () =>
                         directory.onMuteGenerated?.(

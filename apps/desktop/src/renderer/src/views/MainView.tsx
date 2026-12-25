@@ -13881,9 +13881,13 @@ function MainWorkspace(): ReactElement {
                       />
                       {view === sidebarView && (
                         <OverlayScrollbar
-                          targetSelector='.app-shell .sidebar-body [data-mobile-sidebar-active="true"] [data-retained-panel]:not([hidden])'
+                          targetSelector={
+                            view === 'messages' || view === 'contacts'
+                              ? '.app-shell .sidebar-body [data-mobile-sidebar-active="true"] [data-retained-panel]:not([hidden]) :is(.weq-conversation-window, .weq-contact-directory-scroll)'
+                              : '.app-shell .sidebar-body [data-mobile-sidebar-active="true"] [data-retained-panel]:not([hidden])'
+                          }
                           className="weq-sidebar-scrollbar"
-                          refreshKey={`sidebar:${shell.view}:${shell.query}`}
+                          refreshKey={`sidebar:${shell.view}:${shell.contactTab}:${shell.query}`}
                         />
                       )}
                     </>

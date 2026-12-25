@@ -14,11 +14,13 @@ export function SelfOnlineStatus({
   uin,
   className,
   title,
+  anchorPlacement = 'below',
 }: {
   children: ReactNode;
   uin: string;
   className?: string;
   title?: string;
+  anchorPlacement?: 'above' | 'below' | 'side';
 }) {
   const session = useQQWriteSession('self-online-status-trigger', true);
   const [open, setOpen] = useState(false);
@@ -68,7 +70,7 @@ export function SelfOnlineStatus({
           fade
           presentation="popover"
           anchor={trigger.current}
-          anchorPlacement="side"
+          anchorPlacement={anchorPlacement}
           className="weq-self-status-layer"
           onClose={close}
         >

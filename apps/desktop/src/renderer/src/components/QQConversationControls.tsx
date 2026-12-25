@@ -282,7 +282,7 @@ export function QQConversationControls({
                   {/* 云端查询与本机资料分离；读取失败不回落到过期缓存。 */}
                   <QQWriteToggleRow
                     label="消息免打扰"
-                    icon={<BellOff size={14} strokeWidth={1.8} />}
+                    icon={<BellOff size={14} strokeWidth={1.7} />}
                     initial={disturbSnapshot.error ? null : (disturbSnapshot.data?.enabled ?? null)}
                     disabled={
                       friendDisabled ||
@@ -318,7 +318,7 @@ export function QQConversationControls({
               ) : (
                 <QQWriteSelectRow
                   label="消息接收"
-                  icon={<BellOff size={14} strokeWidth={1.8} />}
+                  icon={<BellOff size={14} strokeWidth={1.7} />}
                   autoSave
                   initial={policySnapshot.data?.rawPolicy ?? null}
                   options={GROUP_MESSAGE_POLICY_OPTIONS}

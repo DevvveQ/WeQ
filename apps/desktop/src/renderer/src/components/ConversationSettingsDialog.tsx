@@ -388,7 +388,7 @@ export function ConversationSettingsDialog({
         ...(kind !== 'dataline'
           ? [{ id: 'qq' as const, label: '会话偏好', icon: <Settings2 size={16} /> }]
           : [{ id: 'antirecall' as const, label: '防撤回', icon: <ShieldCheck size={16} /> }]),
-        { id: 'notifications', label: '消息提醒', icon: <Bell size={16} /> },
+        { id: 'notifications', label: '消息提醒', icon: <Bell size={15} strokeWidth={1.75} /> },
         ...(kind === 'group'
           ? [{ id: 'group-management' as const, label: '群管理', icon: <UsersRound size={16} /> }]
           : []),
@@ -411,7 +411,13 @@ export function ConversationSettingsDialog({
             ]
           : []),
         ...(groupKeywords
-          ? [{ id: 'keyword' as const, label: '群关键词', icon: <BellRing size={16} /> }]
+          ? [
+              {
+                id: 'keyword' as const,
+                label: '群关键词',
+                icon: <BellRing size={15} strokeWidth={1.75} />,
+              },
+            ]
           : []),
       ]}
     >

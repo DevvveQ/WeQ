@@ -3885,14 +3885,14 @@ html[data-theme='dark']:where(:not([data-component-style='yunli'])) .app-title-b
 .app-title-bar-signature {
   font-size: 12.5px;
   font-weight: 400;
-  font-style: italic;
-  font-family: Georgia, 'Nimbus Roman No9 L', 'Songti SC', 'KaiTi', '楷体', serif;
+  font-style: normal;
+  font-family: var(--font-sans, inherit);
   color: #5c7c99;
   max-width: 280px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  letter-spacing: 0.03em;
+  letter-spacing: 0;
   opacity: 0.85;
 }
 
@@ -4264,18 +4264,25 @@ html[data-theme='dark'] .app-shell .rail-footer .weq-rail-privacy-btn {
   height: 16px;
 }
 
-.app-shell .sidebar-body {
+.app-shell .sidebar-body,
+.app-shell .sidebar-body :is(.weq-conversation-window, .weq-contact-directory-scroll) {
   padding-right: 0;
   scrollbar-color: transparent transparent !important;
   scrollbar-width: none !important;
 }
 
-.app-shell .sidebar-body::-webkit-scrollbar {
+.app-shell .sidebar-body::-webkit-scrollbar,
+.app-shell
+  .sidebar-body
+  :is(.weq-conversation-window, .weq-contact-directory-scroll)::-webkit-scrollbar {
   width: 0 !important;
   height: 0 !important;
 }
 
-.app-shell .sidebar-body::-webkit-scrollbar-thumb {
+.app-shell .sidebar-body::-webkit-scrollbar-thumb,
+.app-shell
+  .sidebar-body
+  :is(.weq-conversation-window, .weq-contact-directory-scroll)::-webkit-scrollbar-thumb {
   background: transparent !important;
   box-shadow: none !important;
 }

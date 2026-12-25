@@ -175,7 +175,9 @@ export function OverlayScrollbar({
     if (target.parentElement && target.classList.contains('message-scroll'))
       resizeObserver.observe(target.parentElement);
     const content = target.firstElementChild;
-    const windowed = content?.matches('.weq-virtual-timeline.is-windowed');
+    const windowed =
+      content?.matches('.weq-virtual-timeline.is-windowed') ||
+      target.matches('[data-weq-windowed-list]');
     if (content && !windowed) resizeObserver.observe(content);
 
     const mutationObserver = new MutationObserver(updateVisibleScrollbar);
