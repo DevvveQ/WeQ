@@ -615,7 +615,9 @@ function registerWindowLayoutIpc(): void {
   accountIpc.on('window-maximize', (event) => {
     const win = BrowserWindow.fromWebContents(event.sender);
     if (!win) return;
-    if (win.isMaximized()) {
+    if (win.isFullScreen()) {
+      win.setFullScreen(false);
+    } else if (win.isMaximized()) {
       win.unmaximize();
     } else {
       win.maximize();
@@ -1129,10 +1131,22 @@ function registerApplicationToolWindows(win: BrowserWindow, runtime: AccountRunt
           },
         });
       if (composition) compositionWindows.set(owner, child);
-      const reportState = () => {
-        if (!win.isDestroyed() && !child.isDestroyed())
-          win.webContents.send('composition:state', { maximized: child.isMaximized() });
+      const reportToolState = () => {
+        if (win.isDestroyed() || child.isDestroyed()) return;
+        const maximized = child.isMaximized();
+        const fullscreen = child.isFullScreen();
+        win.webContents.send('tool-window:state', {
+          name: details.frameName,
+          maximized,
+          fullscreen,
+        });
+        if (composition) win.webContents.send('composition:state', { maximized, fullscreen });
       };
+      child.on('maximize', reportToolState);
+      child.on('unmaximize', reportToolState);
+      child.on('enter-full-screen', reportToolState);
+      child.on('leave-full-screen', reportToolState);
+      reportToolState();
       if (composition) {
         const nativeControls = details.options.frame !== false;
         child.webContents.on('dom-ready', () => {
@@ -1142,9 +1156,6 @@ function registerApplicationToolWindows(win: BrowserWindow, runtime: AccountRunt
             )
             .catch(() => undefined);
         });
-        child.on('maximize', reportState);
-        child.on('unmaximize', reportState);
-        reportState();
       }
       child.on('closed', () => {
         if (composition && compositionWindows.get(owner) === child)

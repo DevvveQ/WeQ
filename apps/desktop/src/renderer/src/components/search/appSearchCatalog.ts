@@ -24,7 +24,15 @@ import { IS_WEB } from '../../lib/target.shared';
 import { settingFeatureAllowed, type SettingsClient } from '../../../../shared/feature_access';
 import { canLinkToFeature } from '../../../../shared/feature_links';
 import { APP_NAVIGATION, navigationEntries, type NavigationTool } from '../../lib/appNavigation';
-import { CalendarDays, ContactRound, Folder, Gift, UsersRound } from 'lucide-react';
+import {
+  CalendarDays,
+  ContactRound,
+  FileText,
+  Folder,
+  FolderOpen,
+  Gift,
+  UsersRound,
+} from 'lucide-react';
 import { DRESS_KIND_ICONS, EXPORT_MODE_ICONS, FEATURE_ICONS } from '../../lib/featureIcons.shared';
 import type { FeatureIcon } from '../../lib/featureIcons';
 import { SETTINGS_PAGE_ICONS } from '../settings/pageIcons.shared';
@@ -32,10 +40,14 @@ import { resolveSettingsTarget, type SectionId } from '../settings/navigation';
 export { SETTINGS_PAGE_LABELS } from '../settings/navigation';
 
 export type SearchableTool = NavigationTool;
+export type AnalysisWorkspaceTab = 'create' | 'reports';
+export type ExportWorkspaceTab = 'export' | 'viewer';
 export interface ToolSearchRequest {
   scope: string;
   tool: SearchableTool;
   exportMode?: ExportMode;
+  exportTab?: ExportWorkspaceTab;
+  analysisTab?: AnalysisWorkspaceTab;
   taskTab?: TaskPanelTab;
   revision: number;
 }
@@ -51,7 +63,13 @@ export type AppSearchTarget =
   | { kind: 'qzone-section'; section: QzoneFeatureSection }
   | { kind: 'self-qzone-albums' }
   | { kind: 'task-tab'; tab: TaskPanelTab }
-  | { kind: 'tool'; tool: SearchableTool; exportMode?: ExportMode }
+  | {
+      kind: 'tool';
+      tool: SearchableTool;
+      exportMode?: ExportMode;
+      exportTab?: ExportWorkspaceTab;
+      analysisTab?: AnalysisWorkspaceTab;
+    }
   | { kind: 'setting'; section: SectionId; item?: string; settingId?: string }
   | { kind: 'composition'; tab?: 'material' }
   | { kind: 'announcements' }
@@ -103,6 +121,8 @@ export function appSearchIcon(target: AppSearchTarget): FeatureIcon {
     case 'setting':
       return SETTINGS_PAGE_ICONS[resolveSettingsTarget(target).section];
     case 'tool':
+      if (target.tool === 'export' && target.exportTab === 'viewer') return FolderOpen;
+      if (target.tool === 'analysis' && target.analysisTab === 'reports') return FileText;
       return target.tool === 'export' && target.exportMode
         ? EXPORT_MODE_ICONS[target.exportMode]
         : APP_NAVIGATION[target.tool].icon;
@@ -166,6 +186,16 @@ const appSearchEntries: readonly AppSearchEntry[] = [
   ),
   ...EXPORT_FEATURES.map((entry) =>
     feature(entry, { kind: 'tool', tool: 'export', exportMode: entry.mode }),
+  ),
+  feature(
+    WORKSPACE_FEATURES.savedAnalysisReports,
+    { kind: 'tool', tool: 'analysis', analysisTab: 'reports' },
+    [APP_NAVIGATION.analysis.label, WORKSPACE_FEATURES.savedAnalysisReports.label].join(' / '),
+  ),
+  feature(
+    WORKSPACE_FEATURES.exportViewer,
+    { kind: 'tool', tool: 'export', exportTab: 'viewer' },
+    [APP_NAVIGATION.export.label, WORKSPACE_FEATURES.exportViewer.label].join(' / '),
   ),
   feature(WORKSPACE_FEATURES.selfProfile, { kind: 'self-profile' }),
   feature(WORKSPACE_FEATURES.selfProfileEdit, { kind: 'self-profile', tab: 'edit' }),

@@ -72,23 +72,8 @@ export const NAVIGATION_FEATURES = {
     navigation: 'search',
     docs: ['guide/analytics.md'],
   }),
-  'analysis-reports': defineFeature(
-    'analysis.saved-reports',
-    'analysis',
-    '分析报告',
-    ['历史报告', '已保存报告', '查看分析结果'],
-    {
-      context: ['account'],
-      navigation: 'search',
-      docs: ['guide/saved-reports-and-content-export.md#feature-analysis.saved-reports'],
-    },
-  ),
   export: defineFeature('export.workspace', 'export', '导出', ['导出聊天记录', '备份聊天'], {
     context: ['account'],
-    navigation: 'search',
-    docs: ['guide/export.md'],
-  }),
-  viewer: defineFeature('export.viewer', 'export', '导出查看器', ['打开导出', 'JSON', 'JSONL'], {
     navigation: 'search',
     docs: ['guide/export.md'],
   }),

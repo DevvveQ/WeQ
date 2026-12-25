@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Minus, RefreshCw, Square, X } from 'lucide-react';
+import { Copy, Minimize2, Minus, RefreshCw, Square, X } from 'lucide-react';
 import { IMAGE_PREVIEW_WINDOW } from '../../../shared/image_preview_window';
 import { useToolWindow } from '../hooks/useCompositionWindow';
 import { RenderDocumentContext } from '../lib/renderDocument';
@@ -164,6 +164,25 @@ function ImagePreviewWindowHeader({
   title: string;
   count?: string;
 }) {
+  const [frameState, setFrameState] = useState({ maximized: false, fullscreen: false });
+  useEffect(() => {
+    const ipc = window.electron?.ipcRenderer;
+    if (!ipc) return;
+    return ipc.on('tool-window:state', (_event, payload: unknown) => {
+      if (!payload || typeof payload !== 'object') return;
+      const state = payload as { name?: string; maximized?: boolean; fullscreen?: boolean };
+      if (state.name !== IMAGE_PREVIEW_WINDOW.name) return;
+      setFrameState({
+        maximized: Boolean(state.maximized),
+        fullscreen: Boolean(state.fullscreen),
+      });
+    });
+  }, []);
+  const maximizeLabel = frameState.fullscreen
+    ? '退出全屏'
+    : frameState.maximized
+      ? '向下还原'
+      : '最大化';
   const control = (action: 'minimize' | 'toggle-maximize' | 'close') => {
     const ipc = window.electron?.ipcRenderer;
     if (ipc) ipc.send('tool-window:control', IMAGE_PREVIEW_WINDOW.name, action);
@@ -195,11 +214,17 @@ function ImagePreviewWindowHeader({
         </button>
         <button
           type="button"
-          title="最大化/还原"
-          aria-label="最大化/还原"
+          title={maximizeLabel}
+          aria-label={maximizeLabel}
           onClick={() => control('toggle-maximize')}
         >
-          <Square size={12} />
+          {frameState.fullscreen ? (
+            <Minimize2 size={13} />
+          ) : frameState.maximized ? (
+            <Copy size={12} />
+          ) : (
+            <Square size={12} />
+          )}
         </button>
         <button
           type="button"

@@ -661,9 +661,8 @@ export function GlobalSettingsSection({
           <div className="weq-set-actions weq-storage-toolbar">
             <span className="weq-set-cache-total">
               本页占用 <strong className="weq-number">{formatBytes(totalCacheBytes)}</strong>
-              {' · '}可清理{' '}
-              <strong className="weq-number">{formatBytes(availableCleanupBytes)}</strong>
-              {' · '}可重新生成的缓存{' '}
+              ，可清理 <strong className="weq-number">{formatBytes(availableCleanupBytes)}</strong>
+              ，可重新生成的缓存{' '}
               <strong className="weq-number">{formatBytes(clearableBytes)}</strong>
               {cacheItems.some((item) => item.incomplete) ? '（统计不完整）' : ''}
             </span>

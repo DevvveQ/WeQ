@@ -47,6 +47,8 @@ type ToolWindow = Pick<
   isMaximized?: () => boolean;
   maximize?: () => void;
   unmaximize?: () => void;
+  isFullScreen?: () => boolean;
+  setFullScreen?: (flag: boolean) => void;
   close?: () => void;
   webContents?: Pick<WebContents, 'isDestroyed' | 'focus'>;
   once(event: 'closed', listener: () => void): unknown;
@@ -89,7 +91,8 @@ export function createToolWindowRegistry() {
         return true;
       }
       if (action === 'toggle-maximize') {
-        if (window.isMaximized?.()) window.unmaximize?.();
+        if (window.isFullScreen?.()) window.setFullScreen?.(false);
+        else if (window.isMaximized?.()) window.unmaximize?.();
         else window.maximize?.();
         return true;
       }

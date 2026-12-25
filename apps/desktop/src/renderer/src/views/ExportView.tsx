@@ -59,6 +59,7 @@ import { fixProfileAvatarUrl } from '../lib/avatarResolver';
 import { classifyChatType, datalineName, toChatTypeNumber } from '@weq/codec';
 import type { ExportPresets } from '@weq/service';
 import { SegmentedControl } from '../components/SegmentedControl';
+import { ExportViewer } from './ExportViewer';
 import { CheckPill } from '../components/settings/controls';
 import { ChipsSkeleton, PickerListSkeleton, ScheduleListSkeleton } from './export/ExportSkeleton';
 import { ConversationPicker } from './export/ConversationPicker';
@@ -445,8 +446,12 @@ function ExportToolBody({
   surface = 'export',
   initialSelection,
   initialMode,
+  activeTab,
+  initialTab = 'export',
+  onTabChange,
   initialBaselineDirectory,
   onClose,
+  onIncrementFromViewer,
   fixedScope = false,
   lockMode = false,
   contentListRevision,
@@ -472,8 +477,15 @@ function ExportToolBody({
   initialSelection?: ContentSelection;
   databaseTarget?: DatabaseExportTarget;
   initialMode?: ExportMode;
+  activeTab?: 'export' | 'viewer';
+  initialTab?: 'export' | 'viewer';
+  onTabChange?: (tab: 'export' | 'viewer') => void;
   initialBaselineDirectory?: string;
   onClose?: () => void;
+  onIncrementFromViewer?: (source: {
+    conversation?: { kind: 'c2c' | 'group'; conv: string };
+    baselineDirectory?: string;
+  }) => void;
   fixedScope?: boolean;
   /** 由入口（如维护工具）锁死导出类型：不渲染「内容种类」切换器，模式不可更改。 */
   lockMode?: boolean;
@@ -488,6 +500,14 @@ function ExportToolBody({
   const accountUin = useViewState((state) => state.openedUin);
   const active = useTabActive();
   const modeLocked = lockMode || Boolean(databaseTarget);
+  const [localExportTab, setLocalExportTab] = useState<'export' | 'viewer'>(
+    initialTab === 'viewer' && !modeLocked ? 'viewer' : 'export',
+  );
+  const exportTab = !modeLocked ? (activeTab ?? localExportTab) : 'export';
+  const selectExportTab = (next: 'export' | 'viewer') => {
+    setLocalExportTab(next);
+    onTabChange?.(next);
+  };
   const dialog = useAppDialog();
   const report = useExportReportDialog();
   const pushToast = useToast((s) => s.push);
@@ -2183,7 +2203,28 @@ function ExportToolBody({
       ) : (
         saveLocation
       )}
-      {surface === 'export' && ((!lightbox && !fixedMessages) || editingList) ? (
+      {surface === 'export' &&
+      exportTab === 'viewer' &&
+      !modeLocked &&
+      !fixedMessages &&
+      !lightbox ? (
+        <div className="weq-exp-viewer-embed">
+          <ExportViewer
+            onNavigate={onClose ?? (() => {})}
+            onIncrement={(source) => {
+              if (!source.conversation || !source.baselineDirectory) return;
+              selectExportTab('export');
+              onIncrementFromViewer?.({
+                conversation: source.conversation,
+                baselineDirectory: source.baselineDirectory,
+              });
+            }}
+          />
+        </div>
+      ) : null}
+      {surface === 'export' &&
+      (exportTab !== 'viewer' || modeLocked || fixedMessages || lightbox) &&
+      ((!lightbox && !fixedMessages) || editingList) ? (
         <div className="weq-exp-top">
           {fixedMessages && initialSelection ? (
             <div className="weq-exp-source" role="status">

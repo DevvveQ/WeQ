@@ -542,14 +542,6 @@ html[data-theme='dark'] .weq-notice-dialog .notice-fields {
   flex: none;
 }
 
-html[data-density='compact'] .notice-request-actions input,
-html[data-density='compact'] .notice-request-category,
-html[data-density='compact'] .notice-request-perm-toggle,
-html[data-density='compact'] .notice-request-buttons button {
-  min-height: 28px;
-  height: 28px;
-}
-
 .notice-request-actions input:focus-visible {
   outline: 2px solid var(--weq-accent-effective);
   outline-offset: 2px;

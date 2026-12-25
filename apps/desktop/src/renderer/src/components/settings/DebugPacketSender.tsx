@@ -17,6 +17,7 @@ import {
   type DebugPacketVmMode,
 } from '@weq/service/debug-packet';
 import { ArrowDownToLine, Check, Copy, Eraser, RefreshCw, Send } from 'lucide-react';
+import { DurationInput } from '../DurationInput';
 import { trpc } from '../../trpc/client';
 import '../../styles/reverse-tool.css';
 import '../../styles/debug-packet.css';
@@ -339,16 +340,18 @@ export function DebugPacketSender({
           ) : null}
 
           <label className="weq-dp-option-group" htmlFor="weq-dp-timeout">
-            <span>超时 (ms)</span>
-            <input
+            <span>超时</span>
+            <DurationInput
               id="weq-dp-timeout"
-              type="number"
+              ariaLabel="请求超时"
               className="weq-dp-timeout"
+              value={timeoutMs}
+              storageUnit="ms"
+              allowedUnits={['ms', 's', 'm']}
               min={1000}
               max={MAX_DEBUG_PACKET_TIMEOUT_MS}
-              step={1000}
-              value={timeoutMs}
-              onChange={(e) => setTimeoutMs(Number(e.target.value))}
+              presets={[5000, 15000, 30000, 60000]}
+              onChange={(next) => setTimeoutMs(next)}
             />
           </label>
         </div>

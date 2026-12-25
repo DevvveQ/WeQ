@@ -33,13 +33,17 @@ export function controlCompositionWindow(
   window: Pick<
     BrowserWindow,
     'isDestroyed' | 'minimize' | 'isMaximized' | 'maximize' | 'unmaximize'
-  >,
+  > & {
+    isFullScreen?: () => boolean;
+    setFullScreen?: (flag: boolean) => void;
+  },
   action: unknown,
 ): void {
   if (window.isDestroyed()) return;
   if (action === 'minimize') window.minimize();
   else if (action === 'toggle-maximize') {
-    if (window.isMaximized()) window.unmaximize();
+    if (window.isFullScreen?.()) window.setFullScreen?.(false);
+    else if (window.isMaximized()) window.unmaximize();
     else window.maximize();
   }
 }

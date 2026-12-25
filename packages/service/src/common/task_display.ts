@@ -5,7 +5,7 @@ import type { ExportTask } from '../account/export/task_manager';
 export interface TaskDisplay {
   action: string;
   subject?: string;
-  /** 仅程序生成的读数使用数字字体，名称按普通文本显示。 */
+  /** 仅程序生成的读数使用等宽数字对齐，名称按普通文本显示。 */
   numericSubject?: boolean;
   context?: string;
   category?: string;

@@ -209,15 +209,19 @@ html[data-component-style='yunli'] {
 .weq-workspace-actions,
 .weq-workspace-controls {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 6px;
   flex: none;
   padding-inline: 8px;
 }
 
 .weq-workspace-actions {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   padding: 8px;
   border-block: 1px solid var(--weq-border-subtle);
+}
+
+.weq-workspace-controls {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
 }
 
 .weq-workspace-actions > button {

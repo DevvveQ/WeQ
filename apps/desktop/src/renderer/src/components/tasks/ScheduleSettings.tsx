@@ -3,6 +3,7 @@ import { Save } from 'lucide-react';
 import { trpc } from '../../trpc/client';
 import { useAppDialog } from '../../lib/dialogUtils';
 import { SegmentedControl } from '../SegmentedControl';
+import { DurationInput } from '../DurationInput';
 import { CheckPillGroup } from '../settings/controls';
 import {
   FULL_FORMATS,
@@ -94,17 +95,16 @@ export function ScheduleSettings({ schedule }: { schedule: ScheduledTask }) {
         </label>
       ) : (
         <label>
-          间隔小时
-          <input
-            type="number"
+          执行间隔
+          <DurationInput
+            ariaLabel="执行间隔"
+            value={cadence.intervalHours}
+            storageUnit="h"
+            allowedUnits={['h', 'd']}
             min={1}
             max={168}
-            step={1}
-            required
-            value={cadence.intervalHours}
-            onChange={(event) =>
-              setCadence({ ...cadence, intervalHours: Number(event.target.value) })
-            }
+            presets={[1, 6, 12, 24, 72, 168]}
+            onChange={(intervalHours) => setCadence({ ...cadence, intervalHours })}
           />
         </label>
       )}

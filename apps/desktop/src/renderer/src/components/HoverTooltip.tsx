@@ -8,8 +8,9 @@ import { shouldDismissHoverHint } from '../lib/hoverHint';
 import { usePrivacyStore } from '../state/privacy';
 import { useExitMotion } from '../hooks/useExitMotion';
 
-// Half Chromium's 500 ms default; native title timing itself is not configurable.
-const HOVER_DELAY_MS = 250;
+// Match native 500 ms hover delay so casual cursor sweeps do not pop noisy tooltips;
+// explicit immediate metadata chips opt in via [data-hover-delay="0"].
+const HOVER_DELAY_MS = 500;
 const TOOLTIP_ID = 'weq-hover-tooltip';
 const NATIVE_HINT = '[title]:not([title=""], iframe)';
 const HINT_OWNER =
@@ -72,7 +73,21 @@ export function HoverTooltip() {
         return restrictedActionTitle(title || (editing ? `修改${label}` : label));
       }
       const inherited = element.closest('fieldset:disabled')?.getAttribute('data-disabled-reason');
-      return inherited && title ? `${title}：${inherited}` : title;
+      if (inherited && title) return `${title}：${inherited}`;
+      // 当 title 与节点自身未截断的可见文本完全一致时，不再重复弹出多余悬浮提示。
+      const trimmedTitle = title.trim();
+      if (trimmedTitle && !element.hasAttribute('data-hover-delay')) {
+        const visibleText = element.textContent?.trim() ?? '';
+        if (
+          visibleText &&
+          visibleText === trimmedTitle &&
+          element instanceof window.HTMLElement &&
+          element.scrollWidth <= element.clientWidth + 1 &&
+          element.scrollHeight <= element.clientHeight + 1
+        )
+          return '';
+      }
+      return title;
     };
 
     const removeDescription = (element: Element): void => {

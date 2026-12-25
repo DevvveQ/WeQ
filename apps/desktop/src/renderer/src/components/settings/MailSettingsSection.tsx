@@ -3,6 +3,7 @@ import { TimeLabel } from '../TimeLabel';
 import { BellRing } from 'lucide-react';
 import { trpc } from '../../trpc/client';
 import { Card, Row, SectionHeader } from './controls';
+import { DurationInput } from '../DurationInput';
 import { MailNotificationSettings } from './MailNotificationSettings';
 import { NotificationMethodSelect } from './NotificationMethodSelect';
 import { useTabActive } from '../RetainedTabs.shared';
@@ -77,21 +78,17 @@ export function MailSettingsSection() {
               </>
             }
             control={
-              <span className="weq-set-unit-field">
-                <input
-                  type="number"
-                  className="weq-set-input"
-                  aria-label="邮件查询间隔（分钟）"
-                  min={1}
-                  max={MAX_MAIL_POLL_INTERVAL_MINUTES}
-                  step={1}
-                  required
-                  value={minutes}
-                  disabled={savedInterval === undefined}
-                  onChange={(event) => setMinutes(event.target.value)}
-                />
-                <span className="weq-set-unit">分钟</span>
-              </span>
+              <DurationInput
+                ariaLabel="邮件查询间隔"
+                value={minutes.trim() ? Number(minutes) : savedInterval}
+                storageUnit="m"
+                allowedUnits={['m', 'h']}
+                min={1}
+                max={MAX_MAIL_POLL_INTERVAL_MINUTES}
+                presets={[1, 5, 10, 30, 60]}
+                disabled={savedInterval === undefined}
+                onChange={(next) => setMinutes(String(next))}
+              />
             }
           />
         </AutoSave>

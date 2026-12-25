@@ -17,6 +17,13 @@
   border-bottom: 1px solid var(--weq-border-subtle);
   overflow-x: auto;
 }
+.weq-analysis-reports-embed {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
 .weq-analysis-locked {
   min-width: 0;
   overflow: hidden;

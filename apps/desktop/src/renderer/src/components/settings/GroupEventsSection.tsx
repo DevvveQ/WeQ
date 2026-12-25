@@ -34,6 +34,17 @@ import { SegmentedControl } from '../SegmentedControl';
 import { ApiModelRow, ApiReasoningEffortRow } from './ApiModelSelect';
 import { AutoSave } from './AutoSave';
 import { Card, Row, Toggle } from './controls';
+import { DurationInput } from '../DurationInput';
+import type { DurationUnit } from '../../lib/durationInput';
+
+function durationUnitForGroupEventsKey(key: string): DurationUnit | null {
+  if (key.endsWith('Ms')) return 'ms';
+  if (key.endsWith('Seconds')) return 's';
+  if (key.endsWith('Minutes')) return 'm';
+  if (key.endsWith('Hours')) return 'h';
+  if (key.endsWith('Days')) return 'd';
+  return null;
+}
 import { AiFeatureSettingsLayout } from './AiFeatureSettingsLayout';
 import { AiPrivacySettingsLink } from './AiPrivacySettingsLink';
 import { groupEventsTuningSettingId } from './aiSettingsCatalog';
@@ -147,23 +158,42 @@ function GroupEventsTuningRows({
               settingId={groupEventsTuningSettingId(key)}
               label={rule.label}
               desc={`${GROUP_EVENTS_TUNING_HELP[key]} 默认 ${rule.default}；范围 ${rule.min}–${rule.max}。${extraHint}`}
-              control={
-                <input
-                  className="weq-set-input"
-                  type="number"
-                  aria-label={rule.label}
-                  min={rule.min}
-                  max={rule.max}
-                  step={'step' in rule ? rule.step : 1}
-                  required
-                  value={draft[key] ?? ''}
-                  disabled={disabled || !ready}
-                  onChange={(event) =>
-                    setDraft((current) => ({ ...current, [key]: event.target.value }))
-                  }
-                  style={{ width: 110 }}
-                />
-              }
+              control={(() => {
+                const unit = durationUnitForGroupEventsKey(key);
+                if (unit) {
+                  return (
+                    <DurationInput
+                      ariaLabel={rule.label}
+                      value={draft[key]?.trim() ? Number(draft[key]) : data?.[key]}
+                      storageUnit={unit}
+                      min={rule.min}
+                      max={rule.max}
+                      step={'step' in rule ? rule.step : 1}
+                      disabled={disabled || !ready}
+                      onChange={(next) =>
+                        setDraft((current) => ({ ...current, [key]: String(next) }))
+                      }
+                    />
+                  );
+                }
+                return (
+                  <input
+                    className="weq-set-input"
+                    type="number"
+                    aria-label={rule.label}
+                    min={rule.min}
+                    max={rule.max}
+                    step={'step' in rule ? rule.step : 1}
+                    required
+                    value={draft[key] ?? ''}
+                    disabled={disabled || !ready}
+                    onChange={(event) =>
+                      setDraft((current) => ({ ...current, [key]: event.target.value }))
+                    }
+                    style={{ width: 110 }}
+                  />
+                );
+              })()}
             />
           </AutoSave>
         );

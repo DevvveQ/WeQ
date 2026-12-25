@@ -5,6 +5,14 @@
   overflow: hidden;
 }
 
+.weq-exp-viewer-embed {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
 .weq-export-tool .weq-exp-pane-head,
 .weq-export-tool .weq-exp-pane-foot {
   flex: none;

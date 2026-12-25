@@ -14,6 +14,7 @@ export function readWindowChrome(win: BrowserWindow, controls: WindowControlsSty
   return nativeWindowChrome({
     platform: process.platform,
     controls,
+    maximized: win.isMaximized(),
     fullscreen: win.isFullScreen(),
     width,
     height,
@@ -26,9 +27,10 @@ export function publishWindowChrome(win: BrowserWindow, controls: WindowControls
 }
 
 export function installWindowChrome(win: BrowserWindow, controls: () => WindowControlsStyle) {
-  if (process.platform !== 'darwin') return;
   const update = () => publishWindowChrome(win, controls());
   win.on('resize', update);
+  win.on('maximize', update);
+  win.on('unmaximize', update);
   win.on('enter-full-screen', update);
   win.on('leave-full-screen', update);
   win.webContents.on('did-finish-load', update);

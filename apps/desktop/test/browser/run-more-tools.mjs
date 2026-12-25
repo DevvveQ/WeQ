@@ -88,7 +88,7 @@ try {
 async function checkMoreTools(page, { chrome, swipeBack, output, url }) {
   await page.goto(url);
   await page.waitForSelector('.weq-mobile-more');
-  const names = ['任务', '分析', '分析报告', '导出', '导出查看器', '合成聊天记录'];
+  const names = ['任务', '分析', '导出', '合成聊天记录'];
   for (const width of [320, 390]) {
     await page.setViewportSize({ width, height: 844 });
     for (const theme of ['light', 'dark']) {
@@ -149,22 +149,18 @@ async function checkMoreTools(page, { chrome, swipeBack, output, url }) {
       }
       for (const name of names) {
         await page.locator('.weq-mobile-more').getByRole('button', { name, exact: true }).click();
-        const modal = name === '分析报告';
-        const tool = modal
-          ? page.getByRole('dialog', { name, exact: true })
-          : page
-              .locator('.weq-workspace-page')
-              .and(page.getByRole('region', { name, exact: true }));
+        const tool = page
+          .locator('.weq-workspace-page')
+          .and(page.getByRole('region', { name, exact: true }));
         await tool.waitFor();
         await tool.getByText('正在加载…', { exact: true }).waitFor({ state: 'hidden' });
-        if (!modal) await chrome();
-        assert.equal(await page.locator('.weq-dialog-layer:not([hidden])').count(), Number(modal));
+        await chrome();
+        assert.equal(await page.locator('.weq-dialog-layer:not([hidden])').count(), 0);
         if (output)
           await page.screenshot({
             path: resolve(output, `more-${names.indexOf(name)}-${width}-${theme}.png`),
           });
-        if (modal) await page.evaluate(() => window.weqMobileNavigation.back());
-        else await swipeBack('.weq-workspace-page:not([hidden])');
+        await swipeBack('.weq-workspace-page:not([hidden])');
         await page.waitForSelector('.weq-mobile-more');
         await tool.waitFor({ state: 'hidden' });
       }

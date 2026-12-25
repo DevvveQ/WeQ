@@ -19,6 +19,7 @@ import {
   X,
   ExternalLink,
   Loader2,
+  Minimize2,
   Minus,
   Square,
   Copy as RestoreWindow,
@@ -190,16 +191,15 @@ function CompositionWorkspaceBody({
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
   const [maximized, setMaximized] = useState(false);
+  const [fullscreen, setFullscreen] = useState(false);
   useEffect(() => {
     if (!IS_ELECTRON || !window.electron) return;
     return window.electron.ipcRenderer.on('composition:state', (_event, value: unknown) => {
-      if (
-        value &&
-        typeof value === 'object' &&
-        'maximized' in value &&
-        typeof value.maximized === 'boolean'
-      )
+      if (!value || typeof value !== 'object') return;
+      if ('maximized' in value && typeof value.maximized === 'boolean')
         setMaximized(value.maximized);
+      if ('fullscreen' in value && typeof value.fullscreen === 'boolean')
+        setFullscreen(value.fullscreen);
     });
   }, []);
   const [dirty, setDirty] = useState(false);
@@ -590,13 +590,19 @@ function CompositionWorkspaceBody({
               <CompositionButton
                 className="weq-composition-window-control"
                 type="button"
-                title={maximized ? '还原合成窗口' : '最大化合成窗口'}
-                aria-label={maximized ? '还原合成窗口' : '最大化合成窗口'}
+                title={fullscreen ? '退出全屏' : maximized ? '还原合成窗口' : '最大化合成窗口'}
+                aria-label={fullscreen ? '退出全屏' : maximized ? '还原合成窗口' : '最大化合成窗口'}
                 onClick={() =>
                   window.electron?.ipcRenderer.send('composition:control', 'toggle-maximize')
                 }
               >
-                {maximized ? <RestoreWindow size={15} /> : <Square size={15} />}
+                {fullscreen ? (
+                  <Minimize2 size={15} />
+                ) : maximized ? (
+                  <RestoreWindow size={15} />
+                ) : (
+                  <Square size={15} />
+                )}
               </CompositionButton>
             </>
           ) : null}

@@ -10,6 +10,7 @@ import { WindowedList } from '../../components/WindowedList';
 import { QqAvatar } from '../../components/QqAvatar';
 import { useViewState } from '../../state/view';
 import { SegmentedControl } from '../../components/SegmentedControl';
+import { AnalysisReportsTool } from './AnalysisReportsTool';
 import { createMediaId } from '../../im-template/template/composerMedia';
 import { MessageCalendar } from '../../components/MessageCalendar';
 import { beijingDay } from '../../lib/messageCalendar';
@@ -185,16 +186,47 @@ const KIND_OPTIONS = ANALYSIS_TOOL_KINDS.map((value) => ({ value, label: ANALYSI
 
 export function AnalysisTool({
   onGenerate,
+  onOpenReport,
   initialTarget,
   messageIds,
   fixedTarget = true,
+  activeTab,
+  initialTab = 'create',
+  onTabChange,
 }: {
   onGenerate: (request: AnalysisReportRequest) => void;
+  onOpenReport?: (request: AnalysisReportRequest) => void;
   initialTarget?: AnalysisTarget;
   messageIds?: string[];
   fixedTarget?: boolean;
+  activeTab?: 'create' | 'reports';
+  initialTab?: 'create' | 'reports';
+  onTabChange?: (tab: 'create' | 'reports') => void;
 }) {
   const account = useViewState((state) => state.openedUin);
+  const allowReports = Boolean(onOpenReport) && !messageIds;
+  const [localTab, setLocalTab] = useState<'create' | 'reports'>(
+    allowReports && initialTab === 'reports' ? 'reports' : 'create',
+  );
+  const currentTab = allowReports ? (activeTab ?? localTab) : 'create';
+  const selectTab = (next: 'create' | 'reports') => {
+    setLocalTab(next);
+    onTabChange?.(next);
+  };
+
+  if (onOpenReport && !messageIds && currentTab === 'reports') {
+    return (
+      <div className="weq-analysis-tool">
+        <div className="weq-analysis-reports-embed">
+          <AnalysisReportsTool
+            onOpenReport={onOpenReport}
+            onStartAnalysis={() => selectTab('create')}
+          />
+        </div>
+      </div>
+    );
+  }
+
   return (
     <AnalysisToolForm
       key={JSON.stringify([account, initialTarget, fixedTarget])}

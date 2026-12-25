@@ -89,14 +89,6 @@ button.weq-set-status-badge:focus-visible {
   padding-block: 2px;
 }
 
-html[data-density='compact']
-  .weq-settings-dialog
-  :where(.weq-set-card, .weq-set-card > .weq-autosave)
-  > .weq-set-row:has(> .weq-set-row-ctrl) {
-  min-height: 32px;
-  padding-block: 2px;
-}
-
 /* 续读和未读入口的附属选项紧跟所属设置。 */
 .weq-set-card:has(
     > .weq-set-row:is(
@@ -119,7 +111,7 @@ html[data-theme='dark'] .weq-settings-dialog :is(.weq-set-card, .weq-settings-ap
 }
 
 .weq-settings-dialog .weq-set-card-title {
-  font-size: 14px;
+  font-size: 14.5px;
 }
 
 .weq-settings-dialog .weq-set-card-icon > svg.lucide {
@@ -133,13 +125,12 @@ html[data-theme] .weq-settings-dialog .weq-settings-appearance-head {
 
 html[data-theme]
   .weq-settings-dialog
-  :is(
-    .weq-set-title,
-    .weq-set-card-title,
-    .weq-set-row-label,
-    .weq-settings-appearance-head strong
-  ) {
+  :is(.weq-set-title, .weq-set-card-title, .weq-settings-appearance-head strong) {
   color: var(--weq-fg-primary);
+}
+
+html[data-theme] .weq-settings-dialog .weq-set-row-label {
+  color: color-mix(in srgb, var(--weq-fg-primary) 92%, var(--weq-fg-secondary));
 }
 
 html[data-theme] .weq-settings-dialog .weq-settings-appearance-head span {

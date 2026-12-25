@@ -2,8 +2,6 @@ import { NAVIGATION_FEATURES } from '@weq/service/feature-catalog/navigation';
 import {
   BarChart3,
   FileStack,
-  FileText,
-  FolderOpen,
   Grid2X2,
   Hash,
   House,
@@ -17,14 +15,7 @@ import { FEATURE_ICONS } from './featureIcons.shared';
 import type { FeatureIcon } from './featureIcons';
 import type { MainView } from '../im-template/template/types';
 
-export type NavigationTool =
-  | 'export'
-  | 'viewer'
-  | 'analysis'
-  | 'analysis-reports'
-  | 'tasks'
-  | 'assistant'
-  | 'backfill';
+export type NavigationTool = 'export' | 'analysis' | 'tasks' | 'assistant' | 'backfill';
 export type AppNavigationTarget =
   | { kind: 'view'; view: MainView }
   | { kind: 'tool'; tool: NavigationTool }
@@ -144,46 +135,32 @@ export const APP_NAVIGATION = {
     workspace: 'analysis',
     placements: { 'mobile-more': 9, workspace: 0, search: 12 },
   },
-  'analysis-reports': {
-    ...navigationMetadata('analysis-reports'),
-    icon: FileText,
-    target: { kind: 'tool', tool: 'analysis-reports' },
-    workspace: 'analysis-reports',
-    placements: { 'mobile-more': 10, workspace: 1, search: 13 },
-  },
   export: {
     ...navigationMetadata('export'),
     icon: FEATURE_ICONS.export,
     target: { kind: 'tool', tool: 'export' },
     workspace: 'export',
-    placements: { 'mobile-more': 11, workspace: 2, search: 14 },
-  },
-  viewer: {
-    ...navigationMetadata('viewer'),
-    icon: FolderOpen,
-    target: { kind: 'tool', tool: 'viewer' },
-    workspace: 'viewer',
-    placements: { 'mobile-more': 12, workspace: 3, search: 15 },
+    placements: { 'mobile-more': 10, workspace: 1, search: 13 },
   },
   composition: {
     ...navigationMetadata('composition'),
     icon: FileStack,
     target: { kind: 'composition' },
-    placements: { 'mobile-more': 13, workspace: 4, search: 16 },
+    placements: { 'mobile-more': 11, workspace: 2, search: 14 },
   },
   backfill: {
     ...navigationMetadata('backfill'),
     icon: FEATURE_ICONS.backfill,
     target: { kind: 'tool', tool: 'backfill' },
     workspace: 'backfill',
-    placements: { search: 17 },
+    placements: { search: 15 },
   },
   settings: {
     ...navigationMetadata('settings'),
     icon: Settings,
     target: { kind: 'setting', section: 'startup' },
     workspace: 'settings',
-    placements: { rail: 8, 'mobile-more': 14 },
+    placements: { rail: 8, 'mobile-more': 12 },
   },
   tools: {
     ...navigationMetadata('tools'),

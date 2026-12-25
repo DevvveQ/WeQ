@@ -14,6 +14,8 @@ it('macOS 原生按钮沿用现有占位约定，单栏由共用布局器消费'
   expect(nativeWindowChrome(options)).toEqual({
     controls: 'native',
     inline: true,
+    maximized: false,
+    fullscreen: false,
     layout: {
       width: 600,
       height: 900,
@@ -26,6 +28,7 @@ it('macOS 原生按钮沿用现有占位约定，单栏由共用布局器消费'
 it('全屏保留单栏合并模式但清空占位，退出全屏后恢复', () => {
   const fullscreen = nativeWindowChrome({ ...options, fullscreen: true });
   expect(fullscreen.inline).toBe(true);
+  expect(fullscreen.fullscreen).toBe(true);
   expect(fullscreen.layout.topLeft).toEqual({ width: 0, height: 0 });
   expect(nativeWindowChrome(options).layout.topLeft).toEqual(MACOS_WINDOW_CORNER);
 });

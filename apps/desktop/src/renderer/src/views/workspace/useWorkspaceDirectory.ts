@@ -510,7 +510,7 @@ export function useWorkspaceDirectory({
       byId.set('merged:hidden', merged);
     }
 
-    // 删除会话合并入口：受「在常规视图显示已删除会话」开关控制，默认关闭；
+    // 删除会话合并入口：受「在常规视图显示已删除会话入口」开关控制，默认关闭；
     // 开启时按正常时间排序展示（不强制置顶），并展示最新一条已删除会话的预览。
     const validDeletedList = deletedList.filter((d) => d.resolvable);
 

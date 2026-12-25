@@ -57,11 +57,27 @@ export function installWindowControls(
     if (!win.isDestroyed() && win.isFocused() && !win.webContents.isDestroyed())
       win.webContents.focus();
   };
+  const syncState = () => {
+    if (win.isDestroyed() || header.webContents.isDestroyed()) return;
+    const state = { maximized: win.isMaximized(), fullscreen: win.isFullScreen() };
+    void header.webContents
+      .executeJavaScript(
+        `window.dispatchEvent(new CustomEvent('weq-window-state', { detail: ${JSON.stringify(state)} }))`,
+      )
+      .catch(() => undefined);
+  };
   win.on('resize', resize);
+  win.on('maximize', syncState);
+  win.on('unmaximize', syncState);
+  win.on('enter-full-screen', syncState);
+  win.on('leave-full-screen', syncState);
   win.on('focus', focusContent);
   win.once('show', focusContent);
   header.webContents.on('focus', focusContent);
-  header.webContents.on('did-finish-load', focusContent);
+  header.webContents.on('did-finish-load', () => {
+    focusContent();
+    syncState();
+  });
   focusContent();
   win.once('closed', () => {
     header.webContents.close();
@@ -72,7 +88,8 @@ export function installWindowControls(
     if (url === 'weq-window-control:close') win.close();
     else if (url === 'weq-window-control:minimize') win.minimize();
     else if (url === 'weq-window-control:maximize') {
-      if (win.isMaximized()) win.unmaximize();
+      if (win.isFullScreen()) win.setFullScreen(false);
+      else if (win.isMaximized()) win.unmaximize();
       else win.maximize();
     }
   });

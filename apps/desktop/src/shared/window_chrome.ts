@@ -9,6 +9,8 @@ export type WindowCornerLayout = {
 export type NativeWindowChrome = {
   controls: WindowControlsStyle;
   inline: boolean;
+  maximized: boolean;
+  fullscreen: boolean;
   layout: WindowCornerLayout;
 };
 export type WindowChromeBridge = {
@@ -23,12 +25,14 @@ export const MACOS_WINDOW_CORNER = { width: 76, height: 40 } as const;
 export function nativeWindowChrome({
   platform,
   controls,
+  maximized = false,
   fullscreen,
   width,
   height,
 }: {
   platform: string;
   controls: WindowControlsStyle;
+  maximized?: boolean;
   fullscreen: boolean;
   width: number;
   height: number;
@@ -37,6 +41,8 @@ export function nativeWindowChrome({
   return {
     controls,
     inline,
+    maximized,
+    fullscreen,
     layout: {
       width,
       height,

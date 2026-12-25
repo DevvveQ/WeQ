@@ -56,22 +56,10 @@ export const GroupBugDialog = lazyPanel<
 export const ExportTool = lazyPanel<
   ComponentProps<typeof import('../views/ExportView').ExportTool>
 >(() => import('../views/ExportView').then((m) => ({ default: m.ExportTool })), 'inline');
-export const ExportViewer = lazyPanel<
-  ComponentProps<typeof import('../views/ExportViewer').ExportViewer>
->(() => import('../views/ExportViewer').then((m) => ({ default: m.ExportViewer })), 'inline');
 export const AnalysisTool = lazyPanel<
   ComponentProps<typeof import('../views/analysis/AnalysisTool').AnalysisTool>
 >(
   () => import('../views/analysis/AnalysisTool').then((m) => ({ default: m.AnalysisTool })),
-  'inline',
-);
-export const AnalysisReportsTool = lazyPanel<
-  ComponentProps<typeof import('../views/analysis/AnalysisReportsTool').AnalysisReportsTool>
->(
-  () =>
-    import('../views/analysis/AnalysisReportsTool').then((m) => ({
-      default: m.AnalysisReportsTool,
-    })),
   'inline',
 );
 export const RoamingBackfillPanel = lazyPanel<

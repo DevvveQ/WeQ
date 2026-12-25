@@ -27,6 +27,7 @@ import { useReadUpdateBanner } from '../../hooks/useReadUpdateBanner';
 import { useTabActive } from '../RetainedTabs.shared';
 import { IS_WEB } from '../../lib/target.shared';
 import { Card, Row, Toggle } from './controls';
+import { DurationInput } from '../DurationInput';
 import { TaskProgressBar } from '../tasks/TaskProgressBar';
 import '../../styles/update-settings.css';
 
@@ -101,7 +102,7 @@ export function UpdateCard(): ReactElement {
     >
       <Row
         settingId="update-check-interval"
-        desc="单位：分钟；-1 表示永不"
+        desc="可点选预设或直接输入如 30m、6h、1d。"
         control={
           <AutoSave
             resetKeys={['interval']}
@@ -115,16 +116,17 @@ export function UpdateCard(): ReactElement {
             reset={() => setIntervalDraft(String(intervalMinutes))}
           >
             <div className="weq-update-interval-control">
-              <input
-                type="number"
-                className="weq-set-input"
-                aria-label="自动检查更新频率（分钟）"
-                min={-1}
-                step="any"
-                value={intervalValue}
+              <DurationInput
+                ariaLabel="自动检查更新频率"
+                value={Number.isFinite(minutes) ? minutes : intervalMinutes}
+                storageUnit="m"
+                allowedUnits={['m', 'h', 'd']}
+                min={1}
+                offValue={-1}
+                offLabel="永不"
+                presets={[30, 60, 360, 1440]}
                 disabled={!intervalReady}
-                aria-invalid={!isUpdateCheckInterval(minutes)}
-                onChange={(event) => setIntervalDraft(event.target.value)}
+                onChange={(next) => setIntervalDraft(String(next))}
               />
             </div>
           </AutoSave>

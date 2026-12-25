@@ -4,6 +4,7 @@ import { AutoSave } from './AutoSave';
 import { trpc } from '../../trpc/client';
 import { useTabActive } from '../RetainedTabs.shared';
 import { Card } from './controls';
+import { DurationInput } from '../DurationInput';
 import '../../styles/settings-qzone.css';
 
 export function QzonePaginationSettings() {
@@ -61,19 +62,18 @@ export function QzonePaginationSettings() {
       >
         <div className="weq-qzone-pagination-form" aria-label="在线翻页限速">
           <span>每</span>
-          <input
-            type="number"
-            className="weq-set-input"
-            aria-label="翻页时间窗口（秒）"
+          <DurationInput
+            ariaLabel="翻页时间窗口"
+            value={seconds.trim() ? Number(seconds) : saved?.windowSeconds}
+            storageUnit="s"
+            allowedUnits={['s', 'm']}
             min={1}
             max={3600}
-            step={1}
-            required
-            value={seconds}
+            presets={[5, 10, 30, 60]}
             disabled={!saved}
-            onChange={(event) => setSeconds(event.target.value)}
+            onChange={(next) => setSeconds(String(next))}
           />
-          <span>秒最多</span>
+          <span>最多</span>
           <input
             type="number"
             className="weq-set-input"

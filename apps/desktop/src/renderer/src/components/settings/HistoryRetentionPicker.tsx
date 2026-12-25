@@ -1,12 +1,10 @@
 import { useState, type ReactNode } from 'react';
-import { Clock3, Database } from 'lucide-react';
+import { Database } from 'lucide-react';
 import { HISTORY_CAPACITY_OPTIONS, MAX_HISTORY_CAPACITY_MIB } from '@weq/service/settings-catalog';
 import { IconPicker } from '../ui/iconPicker';
+import { DurationInput } from '../DurationInput';
 
-const dayOptions = [1, 3, 7, 14, 30, 90].map((days) => ({
-  value: String(days),
-  label: `${days} 天`,
-}));
+const DAY_PRESETS = [1, 3, 7, 14, 30, 90] as const;
 
 interface PickerProps {
   label: string;
@@ -15,15 +13,21 @@ interface PickerProps {
   onChange: (value: number) => void;
 }
 
-export function RetentionDaysPicker(props: PickerProps) {
+export function RetentionDaysPicker({ label, value, disabled, onChange }: PickerProps) {
   return (
-    <RetentionPicker
-      {...props}
-      icon={<Clock3 size={14} />}
-      presets={dayOptions}
-      unlimitedLabel="不限时长"
-      unit="天"
+    <DurationInput
+      ariaLabel={label}
+      value={value}
+      storageUnit="d"
+      allowedUnits={['d']}
+      min={1}
       max={365}
+      offValue={0}
+      offLabel="不限时长"
+      presets={DAY_PRESETS}
+      placeholder="正在读取…"
+      disabled={disabled}
+      onChange={onChange}
     />
   );
 }
