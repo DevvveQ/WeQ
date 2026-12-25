@@ -332,6 +332,7 @@ import { chatHeaderTitle, isBotConversation, resolveMessageSender } from './conv
 import { createEmojiToken, parseMessageParts, systemFaceItem } from './emojiPacks';
 import type { EmojiItem } from './emojiPacks';
 import {
+  ELEMENT_TOKEN_PREFIX,
   elementToToken,
   elementsToComposerText,
   tokenToElement,
@@ -932,20 +933,40 @@ const EMPTY_ELEMENT_DRAFT: ElementDraftState = {
   stash: createEmptyElementStash(),
 };
 
-function rehydrateElementUrls(draft: ElementDraftState): ElementDraftState {
+function releaseElementDraftUrls(draft: ElementDraftState, keepUrls?: ReadonlySet<string>): void {
+  for (const item of draft.stash.attachments.values()) {
+    const url = item.attachment.url;
+    if (url?.startsWith('blob:') && !keepUrls?.has(url)) releaseObjectUrl(url);
+  }
+}
+
+function rehydrateElementUrls(
+  draft: ElementDraftState,
+  keepUrls?: ReadonlySet<string>,
+): ElementDraftState {
   const hydrated = rehydrateElementDraft(draft);
   if (hydrated === draft) return draft;
   for (const [segId, prev] of draft.stash.attachments) {
     const next = hydrated.stash.attachments.get(segId);
-    if (
-      prev.attachment.url &&
-      prev.attachment.url !== next?.attachment.url &&
-      prev.attachment.url.startsWith('blob:')
-    ) {
-      releaseObjectUrl(prev.attachment.url);
+    const url = prev.attachment.url;
+    if (url && url !== next?.attachment.url && url.startsWith('blob:') && !keepUrls?.has(url)) {
+      releaseObjectUrl(url);
     }
   }
   return hydrated;
+}
+
+function normalizeDraftBodyForCompare(body: string): string {
+  if (!body.includes(ELEMENT_TOKEN_PREFIX)) return body;
+  return body.replace(/\[\[chat:elem:[A-Za-z0-9_-]+\]\]/g, (token) => {
+    const parsed = tokenToElement(token);
+    if (!parsed || typeof parsed !== 'object') return token;
+    const record = parsed as Record<string, unknown>;
+    if (typeof record.localPreviewUrl !== 'string' || !record.localPreviewUrl.startsWith('blob:')) {
+      return token;
+    }
+    return elementToToken({ ...record, localPreviewUrl: 'blob:' });
+  });
 }
 
 function ChatPaneContent({
@@ -1288,6 +1309,7 @@ function ChatPaneContent({
   const [, setComposerModeVersion] = useState(0);
   const bumpComposerModes = useCallback(() => setComposerModeVersion((value) => value + 1), []);
   const [voiceTextState, setVoiceTextState] = useState<{
+    modeScope: string;
     conversationId: string;
     text: string;
   } | null>(null);
@@ -1308,7 +1330,11 @@ function ChatPaneContent({
     (id: string) => {
       const { modeScope } = activeElementScopeRef.current;
       setVoiceOpenFor(composerModes, modeScope, id, true);
-      setVoiceTextState({ conversationId: id, text: composerSpeechText(bodyRef.current) });
+      setVoiceTextState({
+        modeScope,
+        conversationId: id,
+        text: composerSpeechText(bodyRef.current),
+      });
       bumpComposerModes();
     },
     [bumpComposerModes, composerModes],
@@ -1325,9 +1351,11 @@ function ChatPaneContent({
       if (convId && isVoiceOpenFor(composerModes, modeScope, convId)) {
         const text = composerSpeechText(value);
         setVoiceTextState((current) =>
-          current?.conversationId === convId && current.text === text
+          current?.modeScope === modeScope &&
+          current.conversationId === convId &&
+          current.text === text
             ? current
-            : { conversationId: convId, text },
+            : { modeScope, conversationId: convId, text },
         );
       } else {
         setVoiceTextState((current) => (current === null ? current : null));
@@ -1359,6 +1387,16 @@ function ChatPaneContent({
   });
   const onDraftChangeRef = useRef(onDraftChange);
   onDraftChangeRef.current = onDraftChange;
+  const liveNormalUrls = useCallback((): Set<string> => {
+    const urls = new Set<string>(retainedSendUrlsRef.current);
+    for (const item of inlineImagesRef.current) {
+      if (item.url?.startsWith('blob:')) urls.add(item.url);
+    }
+    for (const item of mediaAttachmentRef.current) {
+      if (item.url?.startsWith('blob:')) urls.add(item.url);
+    }
+    return urls;
+  }, []);
   const syncLeavingElementEntry = useCallback(
     (convId: string | undefined, modeScope: string, syncNormalDraft: boolean) => {
       if (!convId) return;
@@ -1366,16 +1404,21 @@ function ChatPaneContent({
       if (!entry) return;
       if (entry.draft.stash.attachments.size > 0) {
         entry.needsRehydrate = true;
+        releaseElementDraftUrls(entry.draft, liveNormalUrls());
       }
       if (syncNormalDraft && entry.open) {
         const converted = segmentsToNormalDraft(entry.draft.segs, entry.draft.stash);
-        if (converted.ok && converted.normal.body !== entry.normalBaseline) {
+        if (
+          converted.ok &&
+          normalizeDraftBodyForCompare(converted.normal.body) !==
+            normalizeDraftBodyForCompare(entry.normalBaseline)
+        ) {
           entry.normalBaseline = converted.normal.body;
           onDraftChangeRef.current(convId, converted.normal.body);
         }
       }
     },
-    [composerModes],
+    [composerModes, liveNormalUrls],
   );
   function updateCurrentElementDraft(
     updater: (current: ElementDraftState) => ElementDraftState,
@@ -3098,14 +3141,21 @@ function ChatPaneContent({
     if (!conversationId) return;
     const entry = getElementEntry(composerModes, modeScopeKey, conversationId);
     if (!entry?.open || !entry.needsRehydrate) return;
-    const hydrated = rehydrateElementUrls(entry.draft);
+    const hydrated = rehydrateElementUrls(entry.draft, liveNormalUrls());
     setElementEntry(composerModes, modeScopeKey, conversationId, {
       ...entry,
       draft: hydrated,
       needsRehydrate: false,
     });
     bumpComposerModes();
-  }, [bumpComposerModes, composerModes, conversationId, modeScopeKey, elementModeOpen]);
+  }, [
+    bumpComposerModes,
+    composerModes,
+    conversationId,
+    modeScopeKey,
+    elementModeOpen,
+    liveNormalUrls,
+  ]);
 
   useEffect(() => {
     const editor = composerEditorRef.current;
@@ -3370,8 +3420,12 @@ function ChatPaneContent({
   }, [tabActive, compactHeader, voiceOpen]);
 
   useLayoutEffect(() => {
-    setVoiceTextState((current) => (current?.conversationId === conversationId ? current : null));
-  }, [conversationId]);
+    setVoiceTextState((current) =>
+      current?.modeScope === modeScopeKey && current.conversationId === conversationId
+        ? current
+        : null,
+    );
+  }, [conversationId, modeScopeKey]);
 
   useLayoutEffect(() => {
     if (!tabActive || !returnId || conversationId !== returnId) return;
@@ -4975,6 +5029,7 @@ function ChatPaneContent({
       : undefined;
     const restoreSendFocus = () => {
       if (!isCurrentComposer() || !composerTabActive.current) return;
+      if (voicePanelActiveRef.current || elementModeActiveRef.current) return;
       const focused = document.activeElement;
       if (focused === composerEditorRef.current) return;
       if (
@@ -5232,10 +5287,12 @@ function ChatPaneContent({
       ...normal.mediaAttachments.map((item) => item.id),
     ]);
     for (const item of inlineImagesRef.current) {
-      if (!keepIds.has(item.id)) releaseAttachment(item);
+      if (!keepIds.has(item.id) && !retainedSendUrlsRef.current.has(item.url ?? ''))
+        releaseAttachment(item);
     }
     for (const item of mediaAttachmentRef.current) {
-      if (!keepIds.has(item.id)) releaseAttachment(item);
+      if (!keepIds.has(item.id) && !retainedSendUrlsRef.current.has(item.url ?? ''))
+        releaseAttachment(item);
     }
     inlineImagesRef.current = [...normal.inlineImages];
     mediaAttachmentRef.current = [...normal.mediaAttachments];
@@ -5268,16 +5325,40 @@ function ChatPaneContent({
     const editor = currentComposerEditor();
     const currentBody = editor ? serializeComposer(editor) : bodyRef.current;
     const savedEntry = getElementEntry(composerModes, modeScopeKey, conversationId);
-    const hasExtraNormalAttachments =
-      pendingQuoteRef.current !== null ||
-      inlineImagesRef.current.length > 0 ||
-      mediaAttachmentRef.current.length > 0 ||
-      pendingSuperEmoji !== null;
-
     let nextDraft: ElementDraftState;
     if (savedEntry) {
-      const hydrated = rehydrateElementUrls(savedEntry.draft);
-      const normalChanged = currentBody !== savedEntry.normalBaseline || hasExtraNormalAttachments;
+      const hydrated = savedEntry.needsRehydrate
+        ? rehydrateElementUrls(savedEntry.draft, liveNormalUrls())
+        : savedEntry.draft;
+      const stashedAttachmentIds = new Set(
+        [...hydrated.stash.attachments.values()].map((item) => item.attachment.id),
+      );
+      const stashedQuoteKeys = new Set(
+        [...hydrated.stash.quotes.values()].map((quote) =>
+          JSON.stringify([quote.msgSeq, quote.clientSeq ?? 0, quote.senderUin ?? '']),
+        ),
+      );
+      const quote = pendingQuoteRef.current;
+      const hasNewQuote =
+        quote !== null &&
+        !stashedQuoteKeys.has(
+          JSON.stringify([quote.msgSeq, quote.clientSeq ?? 0, quote.senderUin ?? '']),
+        );
+      const hasNewInline = inlineImagesRef.current.some(
+        (item) => !stashedAttachmentIds.has(item.id),
+      );
+      const hasNewTray = mediaAttachmentRef.current.some(
+        (item) => !stashedAttachmentIds.has(item.id),
+      );
+      const hasNewSuperEmoji =
+        pendingSuperEmoji !== null && hydrated.stash.superEmoji?.item.id !== pendingSuperEmoji.id;
+      const normalChanged =
+        normalizeDraftBodyForCompare(currentBody) !==
+          normalizeDraftBodyForCompare(savedEntry.normalBaseline) ||
+        hasNewQuote ||
+        hasNewInline ||
+        hasNewTray ||
+        hasNewSuperEmoji;
       if (!normalChanged || isNestedContent(hydrated.segs)) {
         nextDraft = hydrated;
       } else {
@@ -5329,14 +5410,27 @@ function ChatPaneContent({
       setElementExitWarning(converted.incompatible);
       return;
     }
+    const exitConvId = conversationId;
+    const exitModeScope = modeScopeKey;
     applyNormalSnapshot(converted.normal);
-    if (conversationId) deleteElementEntry(composerModes, modeScopeKey, conversationId);
+    releaseElementDraftUrls(elementDraft, liveNormalUrls());
+    if (exitConvId) deleteElementEntry(composerModes, exitModeScope, exitConvId);
     elementModeOpenRef.current = false;
     elementDraftRef.current = EMPTY_ELEMENT_DRAFT;
     setElementModeError(null);
     setElementExitWarning(null);
     bumpComposerModes();
-    window.requestAnimationFrame(() => focusComposerEnd(composerEditorRef.current));
+    window.requestAnimationFrame(() => {
+      if (
+        !composerTabActive.current ||
+        activeElementScopeRef.current.convId !== exitConvId ||
+        activeElementScopeRef.current.modeScope !== exitModeScope ||
+        voicePanelActiveRef.current ||
+        elementModeActiveRef.current
+      )
+        return;
+      focusComposerEnd(composerEditorRef.current);
+    });
   }
 
   function toggleElementMode(): void {
@@ -5349,6 +5443,7 @@ function ChatPaneContent({
     setElementExitWarning(null);
     if (!conversationId) return;
     const entry = getElementEntry(composerModes, modeScopeKey, conversationId);
+    if (entry) releaseElementDraftUrls(entry.draft, liveNormalUrls());
     if (entry?.open) {
       elementDraftRef.current = EMPTY_ELEMENT_DRAFT;
       setElementEntry(composerModes, modeScopeKey, conversationId, {
@@ -5386,9 +5481,10 @@ function ChatPaneContent({
       setElementModeError(problem);
       return;
     }
+    const sentDraft = elementDraft;
     const plan = buildComposerElementSendPlan(
-      elementDraft.segs,
-      elementDraft.stash,
+      sentDraft.segs,
+      sentDraft.stash,
       conversation.type === 'group' ? 'group' : 'c2c',
     );
     const sendConvId = conversation.id;
@@ -5441,27 +5537,45 @@ function ChatPaneContent({
         if (!sent) return;
         if (isStillSameContext()) await jumpAfterSuccessfulSend(conversation);
       }
-      onDraftClear(sendConvId);
-      if (isStillSameContext()) {
-        clearElementDraft();
-        applyNormalSnapshot({
-          body: '',
-          pendingQuote: null,
-          inlineImages: [],
-          mediaAttachments: [],
-          pendingSuperEmoji: null,
-        });
-      } else {
-        const entry = getElementEntry(composerModes, sendModeScope, sendConvId);
-        if (entry?.open) {
-          setElementEntry(composerModes, sendModeScope, sendConvId, {
-            open: true,
-            draft: EMPTY_ELEMENT_DRAFT,
-            normalBaseline: '',
-            needsRehydrate: false,
+      if (plan.kind === 'normal') {
+        for (const att of plan.inlineImages) {
+          if (att.url?.startsWith('blob:')) retainedSendUrlsRef.current.add(att.url);
+        }
+        for (const att of plan.mediaAttachments) {
+          if (!att.special && att.url?.startsWith('blob:'))
+            retainedSendUrlsRef.current.add(att.url);
+        }
+      } else if (plan.kind === 'elements') {
+        for (const item of plan.fileAttachments) {
+          if (item.attachment.url?.startsWith('blob:'))
+            retainedSendUrlsRef.current.add(item.attachment.url);
+        }
+      }
+      const currentEntry = getElementEntry(composerModes, sendModeScope, sendConvId);
+      const draftUnchanged = !currentEntry || currentEntry.draft === sentDraft;
+      if (draftUnchanged) {
+        onDraftClear(sendConvId);
+        if (isStillSameContext()) {
+          clearElementDraft();
+          applyNormalSnapshot({
+            body: '',
+            pendingQuote: null,
+            inlineImages: [],
+            mediaAttachments: [],
+            pendingSuperEmoji: null,
           });
-        } else {
-          deleteElementEntry(composerModes, sendModeScope, sendConvId);
+        } else if (currentEntry) {
+          releaseElementDraftUrls(currentEntry.draft, retainedSendUrlsRef.current);
+          if (currentEntry.open) {
+            setElementEntry(composerModes, sendModeScope, sendConvId, {
+              open: true,
+              draft: EMPTY_ELEMENT_DRAFT,
+              normalBaseline: '',
+              needsRehydrate: false,
+            });
+          } else {
+            deleteElementEntry(composerModes, sendModeScope, sendConvId);
+          }
         }
       }
     } catch (err) {
@@ -7017,7 +7131,11 @@ function ChatPaneContent({
   function closeVoicePanel() {
     applyTranscriptToEmptyDraft();
     if (conversationId) setVoiceOpenFor(composerModes, modeScopeKey, conversationId, false);
-    setVoiceTextState((current) => (current?.conversationId === conversationId ? null : current));
+    setVoiceTextState((current) =>
+      current?.modeScope === modeScopeKey && current.conversationId === conversationId
+        ? null
+        : current,
+    );
     bumpComposerModes();
   }
 
@@ -7037,13 +7155,14 @@ function ChatPaneContent({
       const converted = segmentsToNormalDraft(elementDraft.segs, elementDraft.stash);
       if (converted.ok) {
         applyNormalSnapshot(converted.normal);
+        releaseElementDraftUrls(elementDraft, liveNormalUrls());
         if (conversationId) deleteElementEntry(composerModes, modeScopeKey, conversationId);
       } else if (conversationId) {
         setElementEntry(composerModes, modeScopeKey, conversationId, {
           open: false,
           draft: elementDraft,
           normalBaseline: bodyRef.current,
-          needsRehydrate: elementDraft.stash.attachments.size > 0,
+          needsRehydrate: false,
         });
       }
       elementModeOpenRef.current = false;
@@ -9526,12 +9645,13 @@ function ChatPaneContent({
           ) : null}
           {voicePanelActive ? (
             <VoicePanel
-              key={conversation.id}
+              key={`${modeScopeKey}:${conversation.id}`}
               conversationId={conversation.id}
               conversationLabel={chatHeaderTitle(conversation)}
               typingUid={typingUid}
               text={
-                voiceTextState?.conversationId === conversationId
+                voiceTextState?.modeScope === modeScopeKey &&
+                voiceTextState.conversationId === conversationId
                   ? voiceTextState.text
                   : composerSpeechText(draft)
               }

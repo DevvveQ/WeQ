@@ -463,6 +463,12 @@ export function segmentHasAnyContent(seg: MfSeg, stash: ComposerElementStash): b
  * 恢复跨会话暂存的元素模式草稿：旧会话切走时可能已释放原 `blob:` 预览地址，
  * 这里从仍存活的 `File` 对象重新生成预览地址并同步更新 `rawToken` 与 `preview`。
  */
+function rewriteTokenPreviewUrl(rawToken: string, freshUrl: string): string | null {
+  const parsed = tokenToElement(rawToken);
+  if (!parsed || typeof parsed !== 'object') return null;
+  return elementToToken({ ...(parsed as Record<string, unknown>), localPreviewUrl: freshUrl });
+}
+
 export function rehydrateElementDraft(draft: ElementDraftState): ElementDraftState {
   if (draft.stash.attachments.size === 0) return draft;
   const nextAttachments = new Map<string, StashedAttachment>();
@@ -481,7 +487,10 @@ export function rehydrateElementDraft(draft: ElementDraftState): ElementDraftSta
     nextAttachments.set(segId, {
       ...entry,
       attachment,
-      rawToken: entry.inline ? attachmentToken(attachment) : entry.rawToken,
+      rawToken: entry.inline
+        ? (freshUrl && entry.rawToken && rewriteTokenPreviewUrl(entry.rawToken, freshUrl)) ||
+          attachmentToken(attachment)
+        : entry.rawToken,
     });
   }
   const nextSegs = draft.segs.map((seg) => {

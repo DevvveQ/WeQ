@@ -3496,7 +3496,8 @@ function MainWorkspace(): ReactElement {
     });
   useEffect(() => {
     setContactsPageOpen(shell.view === 'contacts');
-  }, [shell.view]);
+    if (shell.view === 'messages') syncDraftsFromPending();
+  }, [shell.view, syncDraftsFromPending]);
   const detailContact = shell.view === 'contacts' ? shell.selectedContact : undefined;
   const { uid: detailContactUid, uin: detailContactUin } = contactProfileIdentity(detailContact);
   const cachedContactProfile =

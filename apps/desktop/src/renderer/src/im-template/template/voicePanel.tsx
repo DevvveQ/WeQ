@@ -45,6 +45,7 @@ import {
 } from './voicePanel.shared';
 import { VoiceTypingStatus } from '../../components/qq-actions/VoiceTypingStatus';
 import { fadeInSurface } from '../../lib/surfaceMotion';
+import { releaseObjectUrl } from '../../lib/objectUrl';
 import { pcm16Samples, startRemoteMedia, needsNativeRemoteMedia } from '../../lib/remoteMedia';
 import {
   decodeAudio,
@@ -1032,6 +1033,19 @@ export function VoiceWorkspace({
   const composerModesRef = useRef<ComposerModeStore | null>(null);
   if (!composerModesRef.current) composerModesRef.current = createComposerModeStore();
   const composerModes = composerModesRef.current;
+  useEffect(() => {
+    return () => {
+      for (const entries of composerModes.elementModes.values()) {
+        for (const entry of entries.values()) {
+          if (entry.draft.stash.attachments.size === 0) continue;
+          entry.needsRehydrate = true;
+          for (const item of entry.draft.stash.attachments.values()) {
+            if (item.attachment.url?.startsWith('blob:')) releaseObjectUrl(item.attachment.url);
+          }
+        }
+      }
+    };
+  }, [composerModes]);
   const mode = useMemo(
     () => ({
       returnId,

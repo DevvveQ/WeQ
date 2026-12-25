@@ -317,7 +317,7 @@ it('元素编辑模式与语音模式按会话和视图挂载保留，且按账�
     expect(voiceButton().getAttribute('aria-expanded')).toBe('true');
     expect(elementButton().getAttribute('aria-pressed')).toBe('false');
 
-    // 切换 draftScope 时隔离不同账号/数据源的会话状态。
+    // 切换 draftScope 时隔离不同账号/数据源的会话状态，同会话 ID 也不串写语音草稿。
     await render(
       createElement(ChatPane, {
         ...baseProps,
@@ -328,9 +328,92 @@ it('元素编辑模式与语音模式按会话和视图挂载保留，且按账�
     );
     expect(elementButton().getAttribute('aria-pressed')).toBe('false');
     expect(voiceButton().getAttribute('aria-expanded')).toBe('false');
+    act(() => voiceButton().click());
+    expect(voiceButton().getAttribute('aria-expanded')).toBe('true');
+
+    await render(createElement(ChatPane, { ...baseProps, conversation: convB, draft: 'B 草稿' }));
+    expect(voiceButton().getAttribute('aria-expanded')).toBe('true');
+    const ttsBtn = () =>
+      [...host.querySelectorAll<HTMLButtonElement>('.voice-panel button')].find(
+        (item) => item.textContent?.trim() === 'TTS',
+      )!;
+    act(() => ttsBtn().click());
+    const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
+    const textarea = () => host.querySelector<HTMLTextAreaElement>('.voice-panel textarea')!;
+    act(() => {
+      setValue.call(textarea(), 'B 改稿');
+      textarea().dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(textarea().value).toBe('B 改稿');
+
+    await render(
+      createElement(ChatPane, {
+        ...baseProps,
+        conversation: convB,
+        draft: '账号二 B 草稿',
+        draftScope: 'scope-2',
+      }),
+    );
+    act(() => voiceButton().click());
+    expect(textarea().value).toBe('账号二 B 草稿');
   } finally {
     await act(async () => root.unmount());
     host.remove();
+  }
+});
+
+it('元素模式含内联图片切到语音再切回不误撤或重复附件，切走切回仅按需重建预览地址', async () => {
+  const f = await fixture();
+  const createdUrls: string[] = [];
+  const revokedUrls: string[] = [];
+  const origCreate = URL.createObjectURL;
+  const origRevoke = URL.revokeObjectURL;
+  URL.createObjectURL = vi.fn(() => {
+    const url = `blob:rehydrated-${createdUrls.length + 1}`;
+    createdUrls.push(url);
+    return url;
+  });
+  URL.revokeObjectURL = vi.fn((url: string) => {
+    revokedUrls.push(url);
+  });
+  try {
+    await f.finish();
+    const elementBtn = () =>
+      f.host.querySelector<HTMLButtonElement>('button[aria-label="元素编辑模式"]')!;
+    const voiceBtn = () => f.host.querySelector<HTMLButtonElement>('button[aria-label="语音"]')!;
+
+    act(() => elementBtn().click());
+    expect(elementBtn().getAttribute('aria-pressed')).toBe('true');
+
+    // 在元素模式切到语音再切回（不离开会话）：不能提前撤销仍在使用的 blob:restored。
+    act(() => voiceBtn().click());
+    expect(voiceBtn().getAttribute('aria-expanded')).toBe('true');
+    act(() => elementBtn().click());
+    expect(elementBtn().getAttribute('aria-pressed')).toBe('true');
+    expect(revokedUrls).not.toContain('blob:restored');
+    expect(createdUrls).toHaveLength(0);
+
+    // 离开会话 A 到 B 再切回 A：重建新预览地址，但不把临时 blob URL 变更写回草稿。
+    f.props.onDraftChange.mockClear();
+    await f.render({
+      conversation: { ...f.props.conversation, id: 'other-chat' },
+      draft: '另一会话',
+    });
+    expect(elementBtn().getAttribute('aria-pressed')).toBe('false');
+    await f.render();
+    expect(elementBtn().getAttribute('aria-pressed')).toBe('true');
+    expect(createdUrls).toEqual(['blob:rehydrated-1']);
+
+    await f.render({
+      conversation: { ...f.props.conversation, id: 'other-chat' },
+      draft: '另一会话',
+    });
+    expect(revokedUrls).toContain('blob:rehydrated-1');
+    expect(f.props.onDraftChange).not.toHaveBeenCalled();
+  } finally {
+    URL.createObjectURL = origCreate;
+    URL.revokeObjectURL = origRevoke;
+    await f.dispose();
   }
 });
 
