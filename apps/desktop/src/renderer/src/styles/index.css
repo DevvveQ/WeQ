@@ -4814,152 +4814,6 @@ html[data-theme='dark'] .app-shell .rail-footer .weq-rail-privacy-btn {
   color: #7f8b99;
 }
 
-.weq-settings-preset-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
-  gap: 12px;
-}
-
-.weq-settings-preset-card {
-  display: grid;
-  gap: 8px;
-  padding: 12px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--card);
-  text-align: left;
-  cursor: pointer;
-  transition:
-    border-color 0.12s ease,
-    background 0.12s ease;
-}
-
-.weq-settings-preset-card:hover {
-  border-color: color-mix(in srgb, var(--weq-accent-effective) 28%, transparent);
-}
-
-.weq-settings-preset-card.is-active {
-  border-color: var(--weq-border-strong);
-  background: color-mix(in srgb, var(--weq-accent-effective) 8%, transparent);
-}
-
-/* Disabled placeholder card (e.g. 组件风格 → 敬请期待). */
-.weq-settings-preset-card.is-locked {
-  cursor: default;
-  opacity: 0.6;
-}
-
-.weq-settings-preset-card.is-locked:hover {
-  border-color: rgba(0, 0, 0, 0.08);
-}
-
-.weq-settings-preset-card strong {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--weq-fg-primary);
-}
-
-.weq-settings-preset-card small {
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--weq-fg-secondary);
-}
-
-.weq-settings-preset-preview {
-  display: block;
-  width: 100%;
-  height: 52px;
-  border-radius: 8px;
-  border: 1px solid rgba(255, 255, 255, 0.38);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25);
-}
-
-.weq-settings-preset-preview.is-bg-plain {
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--weq-accent-effective) 3.5%, white),
-    color-mix(in srgb, var(--weq-accent-effective) 1.6%, white)
-  );
-}
-
-.weq-settings-preset-preview.is-bg-paper {
-  background:
-    radial-gradient(
-      120% 100% at 50% -30%,
-      color-mix(in srgb, var(--weq-accent-effective) 4%, transparent) 0,
-      transparent 64%
-    ),
-    repeating-linear-gradient(
-      135deg,
-      rgba(255, 255, 255, 0) 0 8px,
-      rgba(0, 0, 0, 0.015) 8px 9px,
-      rgba(255, 255, 255, 0) 9px 18px
-    ),
-    linear-gradient(180deg, #fdfdfc, #f7f8f5);
-}
-
-.weq-settings-preset-preview.is-bg-grid {
-  background:
-    linear-gradient(0deg, rgba(0, 0, 0, 0.032) 1px, transparent 1px) 0 0 / 16px 16px,
-    linear-gradient(90deg, rgba(0, 0, 0, 0.032) 1px, transparent 1px) 0 0 / 16px 16px,
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--weq-accent-effective) 2.8%, white),
-      color-mix(in srgb, var(--weq-accent-effective) 1.2%, white)
-    );
-}
-
-.weq-settings-preset-preview.is-bg-dots {
-  background:
-    radial-gradient(circle at 1px 1px, rgba(0, 0, 0, 0.08) 0 0.75px, transparent 0.95px) 0 0 / 14px
-    14px,
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--weq-accent-effective) 2.8%, white),
-      color-mix(in srgb, var(--weq-accent-effective) 1.2%, white)
-    );
-}
-
-.weq-settings-preset-preview.is-bg-wash {
-  background:
-    linear-gradient(
-      145deg,
-      color-mix(in srgb, var(--weq-accent-effective) 5.5%, white) 0%,
-      #fbfcff 34%,
-      #fffdf7 68%,
-      #fafdfb 100%
-    ),
-    linear-gradient(180deg, #ffffff, #fafafa);
-}
-
-.weq-settings-preset-preview.is-bg-telegram {
-  background:
-    url('../../../../../../resources/img/chat-doodle-tile.svg') 0 0 / 244px 202px repeat,
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--weq-accent-effective) 2.2%, white),
-      color-mix(in srgb, var(--weq-accent-effective) 1.2%, white)
-    );
-}
-
-/* 组件风格预览块。 */
-.weq-settings-preset-preview.is-style-classic {
-  background:
-    linear-gradient(135deg, color-mix(in srgb, var(--weq-accent-effective) 22%, white), #ffffff),
-    #ffffff;
-}
-
-.weq-settings-preset-preview.is-style-soon {
-  display: grid;
-  place-items: center;
-  color: #9aa6b4;
-  background: repeating-linear-gradient(
-    45deg,
-    rgba(0, 0, 0, 0.04) 0 6px,
-    rgba(0, 0, 0, 0.02) 6px 12px
-  );
-}
-
 /* ──────────────────────────────────────────────────────────────────────
  * 主题色调色器（色相条 + 明度条 + Hex + 预设快捷色）。
  * ──────────────────────────────────────────────────────────────────── */
@@ -6456,8 +6310,7 @@ html[data-theme='dark'] .weq-set-keyfield {
 html[data-theme='dark'] .weq-settings-appearance-head strong,
 html[data-theme='dark'] .weq-set-path,
 html[data-theme='dark'] .weq-set-keyval,
-html[data-theme='dark'] .weq-set-account-name,
-html[data-theme='dark'] .weq-settings-preset-card strong {
+html[data-theme='dark'] .weq-set-account-name {
   color: #edf2f7;
 }
 
@@ -6478,29 +6331,6 @@ html[data-theme='dark'] .weq-set-account-item:hover {
   background: rgba(255, 255, 255, 0.05);
 }
 
-html[data-theme='dark'] .weq-settings-preset-card {
-  border-color: rgba(255, 255, 255, 0.1);
-  background: #141920;
-  color: #d5dde6;
-}
-
-html[data-theme='dark'] .weq-settings-preset-card:hover {
-  border-color: rgba(86, 168, 247, 0.26);
-}
-
-html[data-theme='dark'] .weq-settings-preset-card.is-locked:hover {
-  border-color: rgba(255, 255, 255, 0.1);
-}
-
-html[data-theme='dark'] .weq-settings-preset-card.is-active {
-  background: color-mix(in srgb, var(--weq-accent-effective) 14%, transparent);
-  color: var(--weq-accent-effective);
-}
-
-html[data-theme='dark'] .weq-settings-preset-card small {
-  color: #99a7b8;
-}
-
 html[data-theme='dark'] .weq-set-chk-box {
   border-color: rgba(255, 255, 255, 0.22);
   background: #141920;
@@ -6516,21 +6346,6 @@ html[data-theme='dark'] .weq-cp-swatch {
 
 html[data-theme='dark'] .weq-cp-preview-hex {
   color: #99a7b8;
-}
-
-html[data-theme='dark'] .weq-settings-preset-preview.is-style-classic {
-  background:
-    linear-gradient(135deg, color-mix(in srgb, var(--weq-accent-effective) 30%, #1b2129), #1b2129),
-    #1b2129;
-}
-
-html[data-theme='dark'] .weq-settings-preset-preview.is-style-soon {
-  color: #6b7785;
-  background: repeating-linear-gradient(
-    45deg,
-    rgba(255, 255, 255, 0.05) 0 6px,
-    rgba(255, 255, 255, 0.02) 6px 12px
-  );
 }
 
 .weq-set-badge-ok {

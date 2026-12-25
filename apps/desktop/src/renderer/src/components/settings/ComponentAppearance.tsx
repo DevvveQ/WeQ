@@ -1,7 +1,21 @@
 import type { KeyboardEvent, ReactNode } from 'react';
-import { Check, Palette, Search, X } from 'lucide-react';
-import { componentStyles, useThemeStore, type ThemeComponentStyle } from '../../state/theme';
+import { Check, ImageIcon, Palette, Search, X } from 'lucide-react';
+import {
+  componentStyles,
+  useThemeStore,
+  type ThemeBackground,
+  type ThemeComponentStyle,
+} from '../../state/theme';
 import { Card } from './controls';
+
+const themeBackgrounds: ReadonlyArray<{ value: ThemeBackground; label: string }> = [
+  { value: 'plain', label: '纯净' },
+  { value: 'paper', label: '纸感' },
+  { value: 'grid', label: '细网格' },
+  { value: 'dots', label: '微点阵' },
+  { value: 'wash', label: '淡洗染' },
+  { value: 'telegram', label: '电报墙' },
+];
 
 function navigateOptions(event: KeyboardEvent<HTMLDivElement>) {
   const keys = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'];
@@ -94,6 +108,51 @@ function ComponentStylePreview({ style }: { style: ThemeComponentStyle }) {
         </span>
       </span>
     </span>
+  );
+}
+
+function BackgroundPreview({ background }: { background: ThemeBackground }) {
+  return (
+    <span
+      className="weq-style-preview weq-background-preview"
+      data-background-preview={background}
+      aria-hidden="true"
+    >
+      <span className="weq-style-preview-chat">
+        <span className="weq-style-preview-bubble" />
+        <span className="weq-style-preview-bubble is-mine" />
+      </span>
+    </span>
+  );
+}
+
+export function BackgroundAppearance() {
+  const background = useThemeStore((state) => state.background);
+  const setBackground = useThemeStore((state) => state.setBackground);
+  return (
+    <Card
+      title="界面背景"
+      icon={<ImageIcon size={15} strokeWidth={1.8} />}
+      resetId="theme-background"
+    >
+      <div
+        className="weq-style-options weq-background-options"
+        role="radiogroup"
+        aria-label="界面背景风格"
+        onKeyDown={navigateOptions}
+      >
+        {themeBackgrounds.map((option) => (
+          <AppearanceOption
+            key={option.value}
+            label={option.label}
+            selected={background === option.value}
+            onSelect={() => setBackground(option.value)}
+          >
+            <BackgroundPreview background={option.value} />
+          </AppearanceOption>
+        ))}
+      </div>
+    </Card>
   );
 }
 

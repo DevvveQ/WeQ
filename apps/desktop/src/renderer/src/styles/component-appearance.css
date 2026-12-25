@@ -565,6 +565,13 @@ html:where([data-weq-layout='single'])[data-density='compact']
 .weq-style-options:has(> .weq-style-option:nth-child(4)) {
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
+.weq-style-options.weq-background-options:has(> .weq-style-option:nth-child(4)) {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+.weq-style-options.weq-background-options:has(> .weq-style-option:nth-child(4))
+  > .weq-style-option {
+  grid-column: span 2;
+}
 @container (max-width: 535px) {
   .weq-style-options:has(> .weq-style-option:nth-child(4)) > .weq-style-option {
     grid-column: span 2;
@@ -572,6 +579,10 @@ html:where([data-weq-layout='single'])[data-density='compact']
   .weq-style-options:has(> .weq-style-option:nth-child(4))
     > .weq-style-option:last-child:nth-child(odd) {
     grid-column: 1 / -1;
+  }
+  .weq-style-options.weq-background-options:has(> .weq-style-option:nth-child(4))
+    > .weq-style-option {
+    grid-column: span 3;
   }
 }
 .weq-style-option {
@@ -819,6 +830,149 @@ html[data-theme='dark'] .weq-style-preview-bubble.is-mine,
   color: var(--weq-skin-primary-fg);
   border-color: var(--weq-skin-primary-border);
   border-width: var(--weq-skin-primary-border-width);
+}
+.weq-background-preview {
+  align-content: center;
+  min-height: 76px;
+}
+.weq-background-preview .weq-style-preview-chat {
+  gap: 6px;
+  padding: 0;
+  border-block-start: 0;
+}
+.weq-background-preview .weq-style-preview-bubble:not(.is-mine) {
+  border-color: color-mix(in srgb, var(--weq-fg-primary) 9%, transparent);
+}
+.weq-background-preview .weq-style-preview-bubble.is-mine {
+  color: var(--weq-chat-mine-ink, var(--weq-accent-solid-foreground));
+}
+html:is([data-component-style='qqnt'], [data-component-style='yunli']) .weq-background-preview {
+  --weq-preview-bubble-radius: 12px;
+}
+html[data-component-style='retro'] .weq-background-preview {
+  --weq-preview-bubble-radius: 0px;
+}
+.weq-background-preview[data-background-preview='plain'] {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--weq-accent-effective) 3.5%, white),
+    color-mix(in srgb, var(--weq-accent-effective) 1.6%, white)
+  );
+}
+.weq-background-preview[data-background-preview='paper'] {
+  background:
+    radial-gradient(
+      120% 100% at 50% -30%,
+      color-mix(in srgb, var(--weq-accent-effective) 4%, transparent) 0,
+      transparent 64%
+    ),
+    repeating-linear-gradient(
+      135deg,
+      rgba(255, 255, 255, 0) 0 8px,
+      rgba(0, 0, 0, 0.015) 8px 9px,
+      rgba(255, 255, 255, 0) 9px 18px
+    ),
+    linear-gradient(180deg, #fdfdfc, #f7f8f5);
+}
+.weq-background-preview[data-background-preview='grid'] {
+  background:
+    linear-gradient(0deg, rgba(0, 0, 0, 0.032) 1px, transparent 1px) 0 0 / 16px 16px,
+    linear-gradient(90deg, rgba(0, 0, 0, 0.032) 1px, transparent 1px) 0 0 / 16px 16px,
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--weq-accent-effective) 2.8%, white),
+      color-mix(in srgb, var(--weq-accent-effective) 1.2%, white)
+    );
+}
+.weq-background-preview[data-background-preview='dots'] {
+  background:
+    radial-gradient(circle at 1px 1px, rgba(0, 0, 0, 0.08) 0 0.75px, transparent 0.95px) 0 0 / 14px
+    14px,
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--weq-accent-effective) 2.8%, white),
+      color-mix(in srgb, var(--weq-accent-effective) 1.2%, white)
+    );
+}
+.weq-background-preview[data-background-preview='wash'] {
+  background:
+    linear-gradient(
+      145deg,
+      color-mix(in srgb, var(--weq-accent-effective) 5.5%, white) 0%,
+      #fbfcff 34%,
+      #fffdf7 68%,
+      #fafdfb 100%
+    ),
+    linear-gradient(180deg, #ffffff, #fafafa);
+}
+.weq-background-preview[data-background-preview='telegram'] {
+  background:
+    url('../../../../../../resources/img/chat-doodle-tile.svg') 0 0 / 244px 202px repeat,
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--weq-accent-effective) 2.2%, white),
+      color-mix(in srgb, var(--weq-accent-effective) 1.2%, white)
+    );
+}
+html[data-theme='dark'] .weq-background-preview[data-background-preview='plain'] {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--weq-accent-effective) 9%, #16181c),
+    color-mix(in srgb, var(--weq-accent-effective) 4.5%, #131419)
+  );
+}
+html[data-theme='dark'] .weq-background-preview[data-background-preview='paper'] {
+  background:
+    radial-gradient(
+      130% 96% at 50% -28%,
+      color-mix(in srgb, var(--weq-accent-effective) 10%, transparent) 0,
+      transparent 62%
+    ),
+    repeating-linear-gradient(
+      135deg,
+      rgba(255, 255, 255, 0) 0 10px,
+      rgba(255, 255, 255, 0.02) 10px 11px,
+      rgba(255, 255, 255, 0) 11px 22px
+    ),
+    linear-gradient(180deg, #1c211d 0%, #181c19 56%, #151815 100%);
+}
+html[data-theme='dark'] .weq-background-preview[data-background-preview='grid'] {
+  background:
+    linear-gradient(0deg, rgba(255, 255, 255, 0.05) 1px, transparent 1px) 0 0 / 20px 20px,
+    linear-gradient(90deg, rgba(255, 255, 255, 0.05) 1px, transparent 1px) 0 0 / 20px 20px,
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--weq-accent-effective) 10%, #161a18),
+      color-mix(in srgb, var(--weq-accent-effective) 4.5%, #121513)
+    );
+}
+html[data-theme='dark'] .weq-background-preview[data-background-preview='dots'] {
+  background:
+    radial-gradient(circle at 1px 1px, rgba(255, 255, 255, 0.1) 0 0.8px, transparent 1px) 0 0 / 16px
+    16px,
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--weq-accent-effective) 9%, #171b19),
+      color-mix(in srgb, var(--weq-accent-effective) 4%, #121513)
+    );
+}
+html[data-theme='dark'] .weq-background-preview[data-background-preview='wash'] {
+  background: linear-gradient(
+    145deg,
+    color-mix(in srgb, var(--weq-accent-effective) 12%, #1a2027) 0%,
+    #181d24 34%,
+    #1d1b20 68%,
+    #161b19 100%
+  );
+}
+html[data-theme='dark'] .weq-background-preview[data-background-preview='telegram'] {
+  background:
+    url('../../../../../../resources/img/chat-doodle-tile.svg') 0 0 / 244px 202px repeat,
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--weq-accent-effective) 7%, #181c21),
+      color-mix(in srgb, var(--weq-accent-effective) 3.4%, #14171b)
+    );
 }
 @container (max-width: 360px) {
   .weq-style-option,

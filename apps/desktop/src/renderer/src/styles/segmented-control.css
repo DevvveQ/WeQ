@@ -60,19 +60,19 @@
 }
 
 @media (pointer: fine) {
-  .weq-set-row-ctrl > .weq-segmented {
+  :is(.weq-set-row-ctrl, .weq-set-card-action) > .weq-segmented {
     display: flex;
     min-height: 32px;
     padding: 2px;
   }
 
-  .weq-set-row-ctrl > .weq-segmented > button {
+  :is(.weq-set-row-ctrl, .weq-set-card-action) > .weq-segmented > button {
     min-height: 26px;
     padding-block: 2px;
   }
 
   /* 立体风格内凹边框略厚，保持四边一致的 1px 留白避免纵横失衡。 */
-  html[data-component-style='retro'] .weq-set-row-ctrl > .weq-segmented {
+  html[data-component-style='retro'] :is(.weq-set-row-ctrl, .weq-set-card-action) > .weq-segmented {
     padding: 1px;
   }
 }

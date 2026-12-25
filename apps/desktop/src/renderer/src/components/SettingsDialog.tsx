@@ -21,7 +21,6 @@ import {
   CloudDownload,
   Code2,
   FileText,
-  ImageIcon,
   Monitor,
   MessagesSquare,
   Moon,
@@ -34,7 +33,7 @@ import {
   UserRound,
 } from 'lucide-react';
 import { TypingStatusSettingsCard } from './settings/TypingStatusSettingsCard';
-import { ComponentAppearance } from './settings/ComponentAppearance';
+import { BackgroundAppearance, ComponentAppearance } from './settings/ComponentAppearance';
 import { WindowAppearanceCard } from './settings/WindowAppearanceCard';
 import { DesktopOnly } from '../lib/target';
 import { SegmentedControl } from './SegmentedControl';
@@ -66,7 +65,7 @@ import {
   settingsScopeFor,
   type SettingsPageId,
 } from './settings/navigation';
-import { useThemeStore, type ThemeBackground, type ThemePreference } from '../state/theme';
+import { useThemeStore, type ThemePreference } from '../state/theme';
 import { SharedDisplayToggle } from './settings/SharedDisplayToggle';
 import {
   BadgeSettingRow,
@@ -470,10 +469,8 @@ function AppearanceSection({
   const preference = useThemeStore((state) => state.preference);
   const accent = useThemeStore((state) => state.accent);
   const nativeAccentSettings = useThemeStore((state) => state.nativeAccentSettings);
-  const background = useThemeStore((state) => state.background);
   const setPreference = useThemeStore((state) => state.setPreference);
   const setAccent = useThemeStore((state) => state.setAccent);
-  const setBackground = useThemeStore((state) => state.setBackground);
 
   // 业务开关复用电脑 AppSettings，主题等界面偏好走共享 clientState；本机仅保留启动快照。
   const settings = trpc.bootstrap.getSettings.useQuery(undefined, {
@@ -590,12 +587,10 @@ function AppearanceSection({
           </DesktopOnly>
 
           <Card
-            desc="控制浅色、深色与跟随系统"
             icon={<Sun size={15} strokeWidth={1.8} />}
             resetId="theme-mode"
-          >
-            <ThemeModeSwitcher value={preference} onChange={setPreference} />
-          </Card>
+            action={<ThemeModeSwitcher value={preference} onChange={setPreference} />}
+          />
 
           <Card
             title="主题色"
@@ -620,14 +615,7 @@ function AppearanceSection({
             )}
           </Card>
 
-          <Card
-            title="界面背景"
-            desc="给聊天、联系人与导出页切换不同画布质感"
-            icon={<ImageIcon size={15} strokeWidth={1.8} />}
-            resetId="theme-background"
-          >
-            <ThemeBackgroundRow value={background} onChange={setBackground} />
-          </Card>
+          <BackgroundAppearance />
 
           <ComponentAppearance />
         </>
@@ -1181,48 +1169,6 @@ function ColorPicker({
           })}
         </div>
       </div>
-    </div>
-  );
-}
-
-function ThemeBackgroundRow({
-  value,
-  onChange,
-}: {
-  value: ThemeBackground;
-  onChange: (next: ThemeBackground) => void;
-}) {
-  const options: Array<{ value: ThemeBackground; label: string; desc: string }> = [
-    { value: 'plain', label: '纯净', desc: '近纯色，最克制' },
-    { value: 'paper', label: '纸感', desc: '轻微纤维感，更柔和' },
-    { value: 'grid', label: '细网格', desc: '很淡的秩序线条' },
-    { value: 'dots', label: '微点阵', desc: '比网格更轻的颗粒感' },
-    { value: 'wash', label: '淡洗染', desc: '极浅的色块过渡' },
-    { value: 'telegram', label: '电报墙', desc: 'Telegram 风格简笔画平铺' },
-  ];
-
-  return (
-    <div className="weq-settings-preset-grid" role="radiogroup" aria-label="界面背景风格">
-      {options.map((option) => {
-        const active = value === option.value;
-        return (
-          <button
-            key={option.value}
-            type="button"
-            className={`weq-settings-preset-card${active ? ' is-active' : ''}`}
-            role="radio"
-            aria-checked={active}
-            onClick={() => onChange(option.value)}
-          >
-            <span
-              className={`weq-settings-preset-preview is-bg-${option.value}`}
-              aria-hidden="true"
-            />
-            <strong>{option.label}</strong>
-            <small>{option.desc}</small>
-          </button>
-        );
-      })}
     </div>
   );
 }
