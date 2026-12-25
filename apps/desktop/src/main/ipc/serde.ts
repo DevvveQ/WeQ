@@ -1415,7 +1415,8 @@ export function collectionItemToWire(it: CollectionItem): CollectionItemWire {
     type: it.type,
     createTime: it.createTime,
     collectTime: it.collectTime,
-    authorName: author?.strId ?? '',
+    authorName:
+      author?.name?.trim() || author?.strId?.trim() || (numId > 0n ? numId.toString() : ''),
     authorUin: numId > 0n ? numId.toString() : '',
     groupName: author?.groupName ?? '',
     text: s.textSummary?.text ?? '',

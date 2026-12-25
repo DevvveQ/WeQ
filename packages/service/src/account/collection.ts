@@ -186,7 +186,7 @@ export class CollectionService {
     }
     for (const item of this.history?.localItems() ?? []) merge(item);
     for (const item of this.listedItems.values()) merge(item);
-    const rows = [...items.values()];
+    const rows = await this.hydrateAuthors([...items.values()]);
     for (let offset = 0; offset < rows.length; offset += 200) {
       const batch = rows.slice(offset, offset + 200);
       const cached = await this.cached(batch.map((item) => item.cid));
@@ -219,7 +219,10 @@ export class CollectionService {
       .sort((a, b) => b.modifyTime - a.modifyTime)[0];
     if (!item) return null;
     const content = await this.readCachedContent(cid);
-    return { ...item, ...(content ? { cachedContent: content } : {}) };
+    const [hydrated] = await this.hydrateAuthors([
+      { ...item, ...(content ? { cachedContent: content } : {}) },
+    ]);
+    return hydrated ?? null;
   }
 
   /** Fresh local detail lookup; never sends a request to QQ. */
@@ -228,7 +231,8 @@ export class CollectionService {
     if (!item) return null;
     const stored = this.details?.get(cid);
     if (stored) item.cachedContent = stored;
-    return item;
+    const [hydrated] = await this.hydrateAuthors([item]);
+    return hydrated ?? item;
   }
 
   /** Cached content is independent of whether QQ has a local list row for it. */
@@ -524,7 +528,7 @@ export class CollectionService {
       });
       return null;
     }
-    const window = page.items.slice(offset, offset + limit);
+    const window = await this.hydrateAuthors(page.items.slice(offset, offset + limit));
     for (const item of window) this.listedItems.set(item.cid, item);
     // Cloud summaries do not carry full content. Preserve independently loaded
     // local details when the network stage replaces the initial database page.
@@ -548,7 +552,7 @@ export class CollectionService {
   private async fromDb(limit: number, offset: number): Promise<CollectionPage> {
     const rows = await this.session.collection.listAll(limit + 1, offset);
     const hasMore = rows.length > limit;
-    const items = hasMore ? rows.slice(0, limit) : rows;
+    const items = await this.hydrateAuthors(hasMore ? rows.slice(0, limit) : rows);
     const stored = this.details?.getMany(items.map((item) => item.cid));
     if (stored) {
       for (const item of items) {
@@ -563,6 +567,162 @@ export class CollectionService {
       hasMore,
       source: 'db',
     };
+  }
+
+  /**
+   * 批量补全收藏作者展示名（remark || nick || groupCard || strId || numId）。
+   * 查询异常不阻塞主链路，单源覆盖列表、详情、本地搜索、导出与 MCP。
+   */
+  private async hydrateAuthors(items: readonly CollectionItem[]): Promise<CollectionItem[]> {
+    if (items.length === 0) return [];
+    const uids = new Set<string>();
+    const uins = new Set<bigint>();
+    for (const item of items) {
+      const author = item.author;
+      if (!author) continue;
+      const uid = author.uid?.trim();
+      if (uid) uids.add(uid);
+      if (author.numId && author.numId > 0n) uins.add(author.numId);
+    }
+
+    const byUid = new Map<string, { nick: string; remark: string }>();
+    const byUin = new Map<string, { uid: string; nick: string; remark: string }>();
+    const profileInfo = this.session.profileInfo;
+
+    if (profileInfo?.memberNamesByUids && uids.size > 0) {
+      try {
+        const rows = await profileInfo.memberNamesByUids([...uids]);
+        for (const row of rows) {
+          const uid = row.uid.trim();
+          if (!uid) continue;
+          byUid.set(uid, { nick: row.nick.trim(), remark: row.remark.trim() });
+        }
+      } catch (error) {
+        this.logger.warn('collection author uid lookup failed', {
+          event: 'collection-author-uid-lookup-failed',
+          ...logErrorContext(error),
+        });
+      }
+    }
+
+    if (profileInfo?.namesByUins && uins.size > 0) {
+      try {
+        const map = await profileInfo.namesByUins([...uins]);
+        for (const [uinKey, entry] of Object.entries(map)) {
+          byUin.set(uinKey, {
+            uid: entry.uid.trim(),
+            nick: entry.nick.trim(),
+            remark: entry.remark.trim(),
+          });
+        }
+      } catch (error) {
+        this.logger.warn('collection author uin lookup failed', {
+          event: 'collection-author-uin-lookup-failed',
+          ...logErrorContext(error),
+        });
+      }
+    }
+
+    // 仅对资料库未命中的群来源收藏回退查本地群成员表（群名片 / 群昵称）。
+    const missingByGroup = new Map<bigint, { uids: Set<string>; uins: Set<bigint> }>();
+    const groupMembers = this.session.groupMembers;
+    if (groupMembers) {
+      for (const item of items) {
+        const author = item.author;
+        if (!author?.groupId || author.groupId <= 0n) continue;
+        const uid = author.uid?.trim() ?? '';
+        const uinKey = author.numId && author.numId > 0n ? author.numId.toString() : '';
+        const profile =
+          (uid ? byUid.get(uid) : undefined) ?? (uinKey ? byUin.get(uinKey) : undefined);
+        if (profile?.remark || profile?.nick) continue;
+        if (!uid && !(author.numId && author.numId > 0n)) continue;
+        let bucket = missingByGroup.get(author.groupId);
+        if (!bucket) {
+          bucket = { uids: new Set<string>(), uins: new Set<bigint>() };
+          missingByGroup.set(author.groupId, bucket);
+        }
+        if (uid) bucket.uids.add(uid);
+        if (author.numId && author.numId > 0n) bucket.uins.add(author.numId);
+      }
+    }
+
+    const groupCardByUid = new Map<string, string>();
+    const groupCardByUin = new Map<string, string>();
+    if (groupMembers && missingByGroup.size > 0) {
+      const chunkSize = 400;
+      for (const [groupId, bucket] of missingByGroup) {
+        const uidList = [...bucket.uids];
+        for (let i = 0; i < uidList.length; i += chunkSize) {
+          try {
+            const members = await groupMembers.getMembersByUids(
+              groupId,
+              uidList.slice(i, i + chunkSize),
+            );
+            for (const member of members) {
+              const display = member.card.trim() || member.nick.trim();
+              if (!display) continue;
+              if (member.uid) groupCardByUid.set(`${groupId}:${member.uid}`, display);
+              if (member.uin > 0n) groupCardByUin.set(`${groupId}:${member.uin}`, display);
+            }
+          } catch (error) {
+            this.logger.warn('collection group member uid lookup failed', {
+              event: 'collection-group-member-uid-failed',
+              ...logErrorContext(error),
+            });
+          }
+        }
+        const unresolvedUins = [...bucket.uins].filter(
+          (uin) => !groupCardByUin.has(`${groupId}:${uin}`),
+        );
+        for (let i = 0; i < unresolvedUins.length; i += chunkSize) {
+          try {
+            const members = await groupMembers.getMembersByUins(
+              groupId,
+              unresolvedUins.slice(i, i + chunkSize),
+            );
+            for (const member of members) {
+              const display = member.card.trim() || member.nick.trim();
+              if (!display) continue;
+              if (member.uid) groupCardByUid.set(`${groupId}:${member.uid}`, display);
+              if (member.uin > 0n) groupCardByUin.set(`${groupId}:${member.uin}`, display);
+            }
+          } catch (error) {
+            this.logger.warn('collection group member uin lookup failed', {
+              event: 'collection-group-member-uin-failed',
+              ...logErrorContext(error),
+            });
+          }
+        }
+      }
+    }
+
+    return items.map((item) => {
+      const author = item.author;
+      if (!author) return item;
+      const uid = author.uid?.trim() ?? '';
+      const numId = author.numId && author.numId > 0n ? author.numId : 0n;
+      const uinKey = numId > 0n ? numId.toString() : '';
+      const fromUid = uid ? byUid.get(uid) : undefined;
+      const fromUin = uinKey ? byUin.get(uinKey) : undefined;
+      const remark = fromUid?.remark || fromUin?.remark || '';
+      const nick = fromUid?.nick || fromUin?.nick || '';
+      const groupCard =
+        author.groupId && author.groupId > 0n
+          ? (uid ? groupCardByUid.get(`${author.groupId}:${uid}`) : undefined) ||
+            (uinKey ? groupCardByUin.get(`${author.groupId}:${uinKey}`) : undefined) ||
+            ''
+          : '';
+      const strId = author.strId?.trim() ?? '';
+      const resolved = remark || nick || groupCard || strId || uinKey || author.name?.trim() || '';
+      if (!resolved || resolved === author.name) return item;
+      return {
+        ...item,
+        author: {
+          ...author,
+          name: resolved,
+        },
+      };
+    });
   }
 
   /** Merge official QQ detail rows with WeQ's durable network detail cache. */

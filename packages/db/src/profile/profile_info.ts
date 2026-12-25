@@ -328,19 +328,65 @@ export class ProfileInfoDb {
     return out;
   }
 
+  /** 按 uin 批量读取 uid、昵称和备注（去重分批，避免触发 SQLite 参数上限）。 */
+  async namesByUins(
+    uins: readonly bigint[],
+  ): Promise<Record<string, { uid: string; nick: string; remark: string }>> {
+    const unique = [...new Set(uins.filter((uin) => uin > 0n && BigInt.asIntN(64, uin) === uin))];
+    if (!unique.length) return {};
+    const selected = ['1002', '1000', '20002', '20009'].map((id) => this.column(id)).join(',');
+    const out: Record<string, { uid: string; nick: string; remark: string }> = {};
+    const chunkSize = 400;
+    for (let i = 0; i < unique.length; i += chunkSize) {
+      const chunk = unique.slice(i, i + chunkSize);
+      const placeholders = chunk.map(() => '?').join(',');
+      const rows = await this.qq.query(
+        `SELECT ${selected} FROM ${this.table} WHERE "1002" IN (${placeholders})`,
+        chunk,
+      );
+      for (const [uin, uid, nick, remark] of rows) {
+        if (uin == null) continue;
+        const key = String(uin);
+        const next = {
+          uid: String(uid ?? '').trim(),
+          nick: String(nick ?? '').trim(),
+          remark: String(remark ?? '').trim(),
+        };
+        const prev = out[key];
+        out[key] = prev
+          ? {
+              uid: prev.uid || next.uid,
+              nick: prev.nick || next.nick,
+              remark: prev.remark || next.remark,
+            }
+          : next;
+      }
+    }
+    return out;
+  }
+
   /** 群成员排序热路径只读取昵称和备注。 */
   async memberNamesByUids(uids: readonly string[]) {
-    if (!uids.length) return [];
+    const unique = [...new Set(uids.filter((uid) => uid))];
+    if (!unique.length) return [];
     const selected = ['1000', '20002', '20009'].map((id) => this.column(id)).join(',');
-    const rows = await this.qq.query(
-      `SELECT ${selected} FROM ${this.table} WHERE "1000" IN (${uids.map(() => '?').join(',')})`,
-      [...uids],
-    );
-    return rows.map(([uid, nick, remark]) => ({
-      uid: String(uid ?? ''),
-      nick: String(nick ?? ''),
-      remark: String(remark ?? ''),
-    }));
+    const out: Array<{ uid: string; nick: string; remark: string }> = [];
+    const chunkSize = 400;
+    for (let i = 0; i < unique.length; i += chunkSize) {
+      const chunk = unique.slice(i, i + chunkSize);
+      const rows = await this.qq.query(
+        `SELECT ${selected} FROM ${this.table} WHERE "1000" IN (${chunk.map(() => '?').join(',')})`,
+        chunk,
+      );
+      for (const [uid, nick, remark] of rows) {
+        out.push({
+          uid: String(uid ?? ''),
+          nick: String(nick ?? ''),
+          remark: String(remark ?? ''),
+        });
+      }
+    }
+    return out;
   }
 
   /**
