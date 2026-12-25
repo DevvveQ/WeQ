@@ -3,7 +3,7 @@ import { useContext } from 'react';
 import { MessageMenuButton } from './MessageMenuButton';
 import type { Message } from '../im-template/template/types';
 import {
-  autoTextMarkdownBody,
+  looksLikeMarkdown,
   TextMarkdownContext,
   textMarkdownBody,
   textMarkdownKey,
@@ -21,8 +21,11 @@ export function TextMarkdownMenuAction({
   const key = textMarkdownKey(message);
   const override = useTextMarkdownStore((state) => state.modes.get(key));
   const elements = message.qqElements ?? [];
-  if (textMarkdownBody(elements) === null) return null;
-  const rendered = override ?? (enabled && autoTextMarkdownBody(elements) !== null);
+  const body = textMarkdownBody(elements);
+  if (body === null) return null;
+  const markdownLike = looksLikeMarkdown(body);
+  const rendered = override ?? (enabled && markdownLike);
+  if (!rendered && !markdownLike) return null;
   const label = rendered ? '显示原文' : '显示 Markdown';
   return (
     <MessageMenuButton

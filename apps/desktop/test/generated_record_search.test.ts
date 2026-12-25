@@ -796,7 +796,13 @@ it('会话搜索的消息菜单显示原消息元数据，引用和多选转发�
     elements: [{ type: 'text', data: { textContent: `合成结果 ${id}` } }],
   });
   const items = [
-    { ...makeHit('920', '35'), source: 'roaming', sourceFormat: 'native' },
+    {
+      ...makeHit('920', '35'),
+      content: '**合成结果 920**',
+      elements: [{ type: 'text', data: { textContent: '**合成结果 920**' } }],
+      source: 'roaming',
+      sourceFormat: 'native',
+    },
     makeHit('918', '32'),
     makeHit('910', '14'),
   ];

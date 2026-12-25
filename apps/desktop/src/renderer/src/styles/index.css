@@ -10339,8 +10339,8 @@ html[data-theme='dark'] .weq-forward-row-name:where(:not(.message-name)) {
 
 /* Markdown 终答 */
 .weq-asst-md {
-  font-size: 13.5px;
-  line-height: 1.65;
+  font-size: inherit;
+  line-height: inherit;
   word-break: break-word;
   /* 气泡外层是 white-space: pre-wrap（QQ 纯文本消息要保留换行），而 streamdown 在
      blockquote / ul / li 之间会吐出真实的 `\n` 文本节点——继承 pre-wrap 时每个都被
@@ -10579,16 +10579,16 @@ html[data-theme='dark'] .weq-forward-row-name:where(:not(.message-name)) {
   line-height: 1.3;
 }
 .weq-asst-md h1 {
-  font-size: 17px;
+  font-size: 1.25em;
 }
 .weq-asst-md h2 {
-  font-size: 16px;
+  font-size: 1.18em;
 }
 .weq-asst-md h3 {
-  font-size: 15px;
+  font-size: 1.1em;
 }
 .weq-asst-md h4 {
-  font-size: 14px;
+  font-size: 1.04em;
 }
 .weq-asst-md ul,
 .weq-asst-md ol {
@@ -10624,7 +10624,7 @@ html[data-theme='dark'] .weq-forward-row-name:where(:not(.message-name)) {
   border-radius: 8px;
   background: var(--weq-bg-elevated, rgba(127, 127, 127, 0.12));
   font-family: var(--font-mono, ui-monospace, monospace);
-  font-size: 12px;
+  font-size: 0.88em;
   line-height: 1.5;
 }
 .weq-asst-md pre code {
@@ -10647,7 +10647,7 @@ html[data-theme='dark'] .weq-forward-row-name:where(:not(.message-name)) {
 .weq-asst-md table {
   margin: 8px 0;
   border-collapse: collapse;
-  font-size: 12.5px;
+  font-size: 0.92em;
   width: auto;
   max-width: 100%;
   display: block;
