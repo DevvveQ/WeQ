@@ -416,11 +416,14 @@ export function ChannelView({
     }
   }, [active]);
   const contentRef = useRef<HTMLDivElement>(null);
-  const channelViewKey = `${guild ?? ''}:${channelId ?? ''}:${tab}:${searchKeyword}`;
+  const channelViewKey = guild && channelId ? `${guild}:${channelId}:${tab}` : '';
   const previousChannelViewKey = useRef(channelViewKey);
   useLayoutEffect(() => {
-    if (previousChannelViewKey.current === channelViewKey) return;
+    const prev = previousChannelViewKey.current;
+    if (prev === channelViewKey) return;
     previousChannelViewKey.current = channelViewKey;
+    // 初始加载自动选中首个频道/子频道时不播切换淡入，避免加载完成后再闪一下。
+    if (!prev || !channelViewKey) return;
     const motion = fadeInSurface(contentRef.current);
     return () => motion?.cancel();
   }, [channelViewKey]);

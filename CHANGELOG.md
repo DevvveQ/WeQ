@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **全量根治内容加载完毕后闪烁**：
+  - **图片与头像就绪即显**：移除 `.avatar img`、`.weq-avatar-img` 与 `.weq-meme-suggest-item img` 在撤掉占位后的 `opacity` 淡入延迟；`ShimmerImage` 仅在直链/托管回退通道切换时重建 `<img>`（首次取得 blob 复用原节点且不重启 `IntersectionObserver`）；为 `CardPreviewImage`、主页 QQ 秀及 `MediaPreview` 灯箱补齐 `useLayoutEffect` 同步 `complete` 检查，命中浏览器缓存时首帧直显不闪空。
+  - **消除加载后透明淡入与双层转场叠加**：移除分析面板、QQ 空间动态、QQ 频道列表/帖子/搜索、邮件行、收藏卡片、公告正文、空态、主页及设置/工作区整页在内容到位后从低透明度淡入的动画；`ConversationEntryTransition` 仅在存在旧会话快照时交叉溶解（无旧快照不从 `opacity: 0` 闪入，有旧快照时抬高新层起跳透明度消除中点漏底）；移除主区 `<RetainedTabs>` 与 `ChatShell` 叠加的双层淡入；侧栏滑入改为绑定宿主容器从关闭到打开，浮层占位关闭入场动效避免懒加载完成后二次弹入；`useTabPanelMotion` 与 `ChannelView` 仅在真实页签切换时过渡，`GiftMallPanel` / `MemeSuggestBar` 不再随输入筛选闪烁。
+  - **快加载占位防抖与缓存保留**：通过共享 `weq-loading-delay`（120ms 离散延迟，在 `prefers-reduced-motion: reduce` 下同样保留防抖仅停运动动画）及 `QqAvatar` 120ms 防抖覆盖面板加载态、图片占位与分析/装扮/礼物/红包墙/搜索/回应人等业务骨架，快速加载不先闪占位；主页一言 `refetchOnMount` 刷新期间不闪现旧缓存句子；群文件目录与克隆群拉人弹窗在已有缓存后台刷新时保留原列表。
 - **消除在线态与异步权限引发的界面动态插拔**：将好友/群备注、好友分组、群昵称/专属头衔、本人可见范围摘要及本人在线状态的存在性与在线态解耦（离线或检测中保留稳定槽位与只读文本，不因在线态就绪突然插入整行）；名片/资料页刷新按钮、预览消息、群名片入口及年度报告「分享到空间」改为常驻并按状态禁用；`useQQGroupPermissions` 统一回落本地通讯录角色并区分 `confirmed` 确认态，消除群管理/公告/文件/相册入口晚插及未确认误点；会话设置首帧挂载已知卡片并固定「特别关心」为开关形态；移除职业/所在地/学校、共同关系与获赞在无本地值时的瞬态「读取中」空行闪现。
 - **输入框元素编辑模式与 Ark 卡片下沉**：将「发送 Ark 卡片」的自定义 JSON（含校验、格式化与实时 `QqArk` 预览）、推荐好友/群取卡（`qqActions.contactArk`）与 B 站/微博小程序卡生成收口到共享 `ArkSegEditor`，供合成聊天记录与输入框共用；原工具栏槽位改为直达的「推荐好友或群」名片入口，工具栏最右侧新增可自动双向转换草稿、支持直接拼发嵌套聊天记录（`sendForward`）的「元素编辑模式」。
 - **全屏与缩放动画流畅度优化**：收口桌面主进程 `window:chrome-changed` 的高频缩放 IPC（按状态去重并对 macOS 内联红绿灯缩放做尾抖合帧，仿 Windows 按钮模式不再在缩放期间广播），渲染层对纯尺寸更新改走 `requestAnimationFrame` 合帧；同步主窗口深/浅底色消除深色模式缩放闪边；消除缩放期间隐藏滚动条、`responsiveLayout`、`MobileNavigationRuntime`、会话列表、时间线内边距及输入框扩展区的多余同步回流与逐像素重渲染。

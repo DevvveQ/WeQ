@@ -1,3 +1,5 @@
+@import './loading-delay.css';
+
 .weq-loading-indicator {
   display: inline-flex;
   align-items: center;
@@ -30,6 +32,9 @@
   padding: 24px;
   color: var(--weq-fg-secondary);
   font-size: 13px;
+}
+.weq-panel-loading:not([data-weq-startup-pending]) {
+  animation: weq-loading-delay 120ms step-end both;
 }
 .weq-composer-panel-loading > .weq-panel-loading {
   min-height: 64px;

@@ -14217,7 +14217,7 @@ function MainWorkspace(): ReactElement {
                   />
                 ) : null}
                 {settingsOpen || dressUpOpen ? null : (
-                  <RetainedTabs snapshotKey="main" activeKey={shell.view} animateSwitch>
+                  <RetainedTabs snapshotKey="main" activeKey={shell.view}>
                     <TabActivity
                       active={
                         shell.view === 'contacts' ||

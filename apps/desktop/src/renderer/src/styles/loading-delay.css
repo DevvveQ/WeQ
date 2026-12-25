@@ -1,0 +1,9 @@
+/* 快速加载在 120ms 内完成时不露出占位，超过阈值后一步显现，避免闪屏。 */
+@keyframes weq-loading-delay {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}

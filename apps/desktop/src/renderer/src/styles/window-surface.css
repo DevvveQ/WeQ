@@ -30,6 +30,10 @@
   -webkit-app-region: no-drag;
 }
 
+.weq-window-layer > .weq-window-surface[data-no-enter-motion] {
+  animation: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .weq-window-layer > .weq-window-surface {
     animation: none;

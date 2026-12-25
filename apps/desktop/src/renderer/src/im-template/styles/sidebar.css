@@ -1,3 +1,5 @@
+@import '../../styles/loading-delay.css';
+
 .sidebar {
   grid-column: 2;
   grid-row: 1;
@@ -655,11 +657,18 @@
 
 .avatar img {
   position: relative;
-  transition: opacity 0.25s ease;
 }
 
 .avatar.is-loading img {
   opacity: 0;
+}
+
+.avatar-shimmer-layer {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  animation: weq-loading-delay 120ms step-end both;
 }
 
 .avatar-shimmer {

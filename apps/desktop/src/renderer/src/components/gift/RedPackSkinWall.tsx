@@ -106,7 +106,7 @@ export function RedPackSkinWall(): ReactElement {
 
       <PageScrollSnapshot key={listScope} snapshotKey={listScope} className="weq-dress-body">
         {query.isInitialLoading ? (
-          <div className="weq-redpack-wall-grid" aria-hidden>
+          <div className="weq-redpack-wall-grid weq-redpack-wall-skeleton" aria-hidden>
             {SKELETON_KEYS.map((key) => (
               <div className="weq-redpack-wall-skel" key={key} />
             ))}

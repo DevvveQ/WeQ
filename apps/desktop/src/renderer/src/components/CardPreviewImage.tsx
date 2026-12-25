@@ -1,4 +1,4 @@
-import { useContext, useEffect, useState, type ImgHTMLAttributes } from 'react';
+import { useContext, useEffect, useLayoutEffect, useState, type ImgHTMLAttributes } from 'react';
 import { useDataSaver } from '../lib/dataSaver';
 import { inlineImageUrl, interactiveMediaUrl } from '../lib/resourceUrl';
 import { CardImagePreviewContext } from './CardPreviewImage.shared';
@@ -7,10 +7,24 @@ import { useTabActive } from './RetainedTabs.shared';
 import { ShimmerImage } from './ShimmerImage';
 
 function CardImage(props: ImgHTMLAttributes<HTMLImageElement>) {
+  const [image, setImage] = useState<HTMLImageElement | null>(null);
   const [ready, setReady] = useState(false);
+  useLayoutEffect(() => {
+    if (
+      props.src &&
+      image?.complete &&
+      image.naturalWidth > 0 &&
+      image.getAttribute('src') === props.src
+    ) {
+      setReady(true);
+      return;
+    }
+    setReady(false);
+  }, [image, props.src]);
   return (
     <img
       {...props}
+      ref={setImage}
       style={ready ? props.style : { ...props.style, visibility: 'hidden' }}
       onLoad={(event) => {
         setReady(true);

@@ -32,7 +32,7 @@ import { ShimmerImage } from '../ShimmerImage';
 import { useClosingContent } from '../../hooks/useClosingContent';
 import { trpc } from '../../trpc/client';
 import { resourceUrl } from '../../lib/resourceUrl';
-import { fadeInSurface, prefersReducedMotion, surfaceMotionTiming } from '../../lib/surfaceMotion';
+import { prefersReducedMotion, surfaceMotionTiming } from '../../lib/surfaceMotion';
 import type { MemeSendItem } from './types';
 import '../../styles/meme-suggest.css';
 
@@ -206,7 +206,6 @@ export function MemeSuggestBar({
   }, [hasDisplayedItems, onVisibleChange]);
 
   const scrollRef = useRef<HTMLDivElement>(null);
-  const previousKeyword = useRef('');
   const [overflow, setOverflow] = useState({ back: false, forward: false });
   const updateOverflow = useEffectEvent(() => {
     const track = scrollRef.current;
@@ -218,14 +217,7 @@ export function MemeSuggestBar({
     );
   });
   useLayoutEffect(() => {
-    const track = scrollRef.current;
-    track?.scrollTo({ left: 0 });
-    const prev = previousKeyword.current;
-    previousKeyword.current = displayedKeyword;
-    if (prev && displayedKeyword && prev !== displayedKeyword) {
-      const motion = fadeInSurface(track, { from: 0.35, duration: surfaceMotionTiming.enter });
-      return () => motion?.cancel();
-    }
+    scrollRef.current?.scrollTo({ left: 0 });
   }, [displayedKeyword]);
   useLayoutEffect(() => {
     const track = scrollRef.current;

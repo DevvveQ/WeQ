@@ -68,6 +68,7 @@ export function DeferredSurfaceLoading({
       className={className}
       width={width}
       centered={centered}
+      enterMotion={false}
       exitFade={false}
       onClose={onClose}
     >

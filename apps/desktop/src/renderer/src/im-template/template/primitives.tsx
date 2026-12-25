@@ -30,11 +30,13 @@ export function Avatar({
       {hasImage ? (
         <>
           {showShimmer ? (
-            <span
-              ref={observePlaceholderAnimation}
-              className={cn('skel-block', 'avatar-shimmer')}
-              aria-hidden
-            />
+            <span className={cn('avatar-shimmer-layer')} aria-hidden>
+              <span
+                ref={observePlaceholderAnimation}
+                className={cn('skel-block', 'avatar-shimmer')}
+                aria-hidden
+              />
+            </span>
           ) : null}
           <img
             key={image.retryKey}

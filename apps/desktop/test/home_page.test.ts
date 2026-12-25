@@ -30,6 +30,11 @@ const fixture = vi.hoisted(() => ({
   save: vi.fn(),
   invalidate: vi.fn(),
   sampleEnabled: false,
+  hitokoto: {
+    data: [{ text: '今天也要开心', from: '日常' }],
+    isFetching: false,
+    isFetchedAfterMount: true,
+  },
 }));
 vi.mock('../src/renderer/src/hooks/useContactCard', () => ({
   useContactQqShow: (_: string, enabled: boolean) => {
@@ -81,7 +86,7 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
       sampleHitokoto: {
         useQuery: (_: unknown, options: { enabled: boolean }) => {
           fixture.sampleEnabled = options.enabled;
-          return { data: [{ text: '今天也要开心', from: '日常' }] };
+          return fixture.hitokoto;
         },
       },
     },
@@ -92,6 +97,11 @@ beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   fixture.home = { ...DEFAULT_HOME_SETTINGS, blockedWords: [] };
   fixture.qqShow = { ...fixture.qqShow, hasShow: false, url: '', displayStatus: 0 };
+  fixture.hitokoto = {
+    data: [{ text: '今天也要开心', from: '日常' }],
+    isFetching: false,
+    isFetchedAfterMount: true,
+  };
   fixture.save.mockReset().mockImplementation(async (patch) => {
     fixture.home = { ...fixture.home, ...patch };
     return fixture.home;
@@ -440,6 +450,28 @@ describe('主页显示与偏好', () => {
       expect(
         input.closest('[role="dialog"]')?.querySelector('[aria-label="重试保存"]'),
       ).not.toBeNull();
+    } finally {
+      view.close();
+    }
+  });
+  it('重进主页刷新一言期间不先闪出旧缓存句子，且主页容器不叠加淡入类', () => {
+    fixture.hitokoto = {
+      data: [{ text: '上次访问的旧句子', from: '旧来源' }],
+      isFetching: true,
+      isFetchedAfterMount: false,
+    };
+    const view = mount(ChatHome);
+    try {
+      const section = view.host.querySelector('.weq-chathome')!;
+      expect(section.classList.contains('weq-anim-fade')).toBe(false);
+      expect(view.host.textContent).not.toContain('上次访问的旧句子');
+      fixture.hitokoto = {
+        data: [{ text: '本次新抽样句子', from: '新来源' }],
+        isFetching: false,
+        isFetchedAfterMount: true,
+      };
+      view.render();
+      expect(view.host.textContent).toContain('本次新抽样句子');
     } finally {
       view.close();
     }

@@ -236,6 +236,7 @@ html[data-theme='dark'] .weq-gift-wall-media {
 .weq-gift-wall-skeleton {
   columns: 4 200px;
   column-gap: 14px;
+  animation: weq-loading-delay 120ms step-end both;
 }
 
 .weq-gift-wall-skel {

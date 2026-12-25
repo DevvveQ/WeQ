@@ -62,6 +62,7 @@ export function Modal({
   focusContainerOnOpen = false,
   portalTarget,
   mobileChrome = false,
+  enterMotion = true,
   exitFade = true,
   parentScope,
   parentScopeChain,
@@ -91,6 +92,8 @@ export function Modal({
   focusContainerOnOpen?: boolean;
   portalTarget?: Element | null;
   mobileChrome?: boolean;
+  /** 挂载时播入场动效；加载占位可关闭以避免被正文替换后二次弹入。 */
+  enterMotion?: boolean;
   /** 条件卸载关闭时淡出画面；默认开启，加载占位或密码确认可关闭。 */
   exitFade?: boolean;
   /** 根部宿主按触发时记录的所属层挂入父窗分支。 */
@@ -173,6 +176,7 @@ export function Modal({
         className={className}
         onClose={onClose}
         dismissOnOutside={dismissOnOutside}
+        enterMotion={enterMotion}
         exitFade={exitFade}
         parentScope={parentScope}
         parentScopeChain={parentScopeChain}
@@ -203,7 +207,15 @@ export function Modal({
       tabIndex={-1}
       className={`weq-dialog-layer${IS_WEB ? ' weq-web-dialog-layer' : ''}${layerClassName ? ` ${layerClassName}` : ''}${presentation !== 'modal' ? ' weq-nonmodal-layer' : ''}${presentation === 'panel' ? ' weq-centered-panel' : ''}${presentation === 'popover' ? ' is-popover' : ''}${placement.anchored ? ' is-anchored-popover' : ''}`}
       data-weq-surface-motion={
-        tabActive ? (presentation === 'popover' ? 'enter' : 'fade') : undefined
+        tabActive
+          ? enterMotion
+            ? presentation === 'popover'
+              ? 'enter'
+              : 'fade'
+            : exitFade
+              ? 'exit'
+              : undefined
+          : undefined
       }
       hidden={!active}
       inert={!active}
@@ -218,7 +230,7 @@ export function Modal({
       onMouseDown={(event) => event.stopPropagation()}
     >
       <div
-        className={`weq-modal weq-anim-pop${className ? ` ${className}` : ''}`}
+        className={`weq-modal${enterMotion ? ' weq-anim-pop' : ''}${className ? ` ${className}` : ''}`}
         role="dialog"
         aria-modal={presentation === 'modal' ? true : undefined}
         {...(labelledBy ? { 'aria-labelledby': labelledBy } : {})}

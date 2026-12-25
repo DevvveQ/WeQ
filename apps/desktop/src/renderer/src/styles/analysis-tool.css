@@ -581,6 +581,7 @@ html[data-theme='dark'] .weq-analysis-picker {
   flex-direction: column;
   min-height: 0;
   overflow: hidden;
+  animation: weq-loading-delay 120ms step-end both;
 }
 .weq-analysis-skeleton-row {
   display: flex;

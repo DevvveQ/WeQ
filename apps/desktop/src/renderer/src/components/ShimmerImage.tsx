@@ -151,6 +151,9 @@ export function ShimmerImage({
       displayedSrc !== transportSrc &&
       (displayedSrc.startsWith('blob:') || displayedSrc.startsWith('data:')),
   );
+  // 仅在是否走直链/回退通道发生变化（非托管 ↔ 托管、或 blob 失败回退 transportSrc）时重建 <img>
+  // 隔离旧请求事件；托管首次等待 → 取得 blob 期间保持同一节点，避免重挂与重启 IntersectionObserver。
+  const usingTransport = Boolean(!managed || (result && !blob && result.source !== 'error'));
   const reportThumbnailError = useEffectEvent((state: 'deferred' | 'failed') => {
     setFailed(true);
     onThumbnailError?.(state);
@@ -267,11 +270,18 @@ export function ShimmerImage({
 
   // src 变化（首次挂载 / 失败回退换源）时重置；已缓存完成的直接显示，避免闪一下。
   useLayoutEffect(() => {
+    if (
+      displayedSrc &&
+      image?.complete &&
+      image.naturalWidth > 0 &&
+      image.getAttribute('src') === displayedSrc
+    ) {
+      setLoaded(true);
+      setFailed(false);
+      return;
+    }
     setLoaded(false);
     setFailed(false);
-    if (image?.complete && image.naturalWidth > 0) {
-      setLoaded(true);
-    }
   }, [displayedSrc, image, rest.srcSet]);
 
   return (
@@ -279,6 +289,7 @@ export function ShimmerImage({
       {!enabled || !loaded ? (
         <span
           className="weq-image-placeholder"
+          data-pending={enabled && src && !failed ? '' : undefined}
           role={showRing ? undefined : 'img'}
           aria-label={failed ? `${alt || '图片'}未加载` : alt || '图片'}
         >
@@ -292,7 +303,7 @@ export function ShimmerImage({
       ) : null}
       <img
         // 暂停和换源使用独立节点，旧请求（含移除 src）的迟到事件不能触发当前回退。
-        key={JSON.stringify(enabled ? [src, rest.srcSet, request.policyKey, showingBlob] : null)}
+        key={JSON.stringify(enabled ? [src, rest.srcSet, request.policyKey, usingTransport] : null)}
         ref={setImage}
         className={className}
         alt={alt}

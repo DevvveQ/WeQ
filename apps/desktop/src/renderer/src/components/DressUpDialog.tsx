@@ -292,7 +292,7 @@ function DressCardPreview({
  */
 function DressListSkeleton(): ReactElement {
   return (
-    <div className="weq-dress-grid" aria-hidden>
+    <div className="weq-dress-grid weq-dress-skeleton" aria-hidden>
       {SKELETON_CARD_KEYS.map((k) => (
         <div className="weq-dress-card" key={k}>
           <div className="weq-dress-card-preview">
