@@ -979,8 +979,8 @@ export function GroupEventsDialog({
               label: enablingAuto
                 ? '开启中…'
                 : analysisMode === 'manual'
-                  ? '仅本群自动整理'
-                  : '开启自动整理',
+                  ? '开启本群自动整理'
+                  : '恢复自动整理',
               title:
                 analysisMode === 'manual'
                   ? state.lastSuccessfulCheckAt == null
