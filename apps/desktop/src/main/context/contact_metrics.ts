@@ -617,13 +617,59 @@ export class ContactDirectoryRuntime {
     if (this.taskId) backgroundTasks.update(this.taskId, { details: this.taskDetails() });
   }
 
-  private async friends() {
+  private async friends(options?: { allowOnlineFallback?: boolean }) {
     this.assertCurrent();
-    const rows = await this.services.profile.listBuddies();
-    this.assertCurrent();
-    return rows.filter(
-      (row) => validContactUid(row.uid) && row.uin > 0n && String(row.uin) !== this.scope.uin,
-    );
+    const fallbackFromOnline = async (): Promise<RefreshContact[] | null> => {
+      if (!this.online() || typeof this.services.accountWrite.friendRoster !== 'function')
+        return null;
+      const roster = await this.services.accountWrite.friendRoster(false, false, true);
+      this.assertCurrent();
+      return roster.friends
+        .map((row) => ({
+          uid: row.uid,
+          uin: /^[1-9]\d*$/.test(row.uin) ? BigInt(row.uin) : 0n,
+        }))
+        .filter(
+          (row) => validContactUid(row.uid) && row.uin > 0n && String(row.uin) !== this.scope.uin,
+        );
+    };
+    let rows: Awaited<ReturnType<AccountServices['profile']['listBuddies']>>;
+    try {
+      rows = await this.services.profile.listBuddies();
+      this.assertCurrent();
+    } catch (error) {
+      this.assertCurrent();
+      if (this.rosterReady) {
+        return [...this.roster.entries()].map(([uid, uin]) => ({ uid, uin: BigInt(uin) }));
+      }
+      const online = await fallbackFromOnline().catch(() => null);
+      if (online) return online;
+      throw error;
+    }
+    const missingUinUids = rows
+      .filter((row) => validContactUid(row.uid) && row.uin <= 0n)
+      .map((row) => row.uid);
+    let uinByUid: Map<string, bigint> | undefined;
+    if (missingUinUids.length > 0) {
+      const profiles = await this.services.profile
+        .profilesByUids(missingUinUids)
+        .catch(() => [] as Awaited<ReturnType<AccountServices['profile']['profilesByUids']>>);
+      this.assertCurrent();
+      uinByUid = new Map(profiles.filter((p) => p.uin > 0n).map((p) => [p.uid, p.uin]));
+    }
+    const normalized: RefreshContact[] = [];
+    for (const row of rows) {
+      if (!validContactUid(row.uid)) continue;
+      const uin = row.uin > 0n ? row.uin : (uinByUid?.get(row.uid) ?? 0n);
+      if (uin > 0n && String(uin) !== this.scope.uin) {
+        normalized.push({ uid: row.uid, uin });
+      }
+    }
+    if (normalized.length === 0 && options?.allowOnlineFallback) {
+      const online = await fallbackFromOnline().catch(() => null);
+      if (online && online.length > 0) return online;
+    }
+    return normalized;
   }
 
   private async conversationTargets() {
@@ -901,7 +947,7 @@ export class ContactDirectoryRuntime {
   async groupFriendSources(code: string) {
     this.assertCurrent();
     const [buddies, groups, members] = await Promise.all([
-      this.friends(),
+      this.friends({ allowOnlineFallback: true }),
       this.services.groupInfo.listGroupDirectory(),
       this.services.groupInfo.listExportMembers(BigInt(code)),
     ]);

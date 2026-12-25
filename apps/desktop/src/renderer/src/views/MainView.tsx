@@ -69,6 +69,7 @@ import type {
 } from './workspace/types';
 import { useWorkspaceDrafts } from './workspace/useWorkspaceDrafts';
 import { useWorkspaceDirectory } from './workspace/useWorkspaceDirectory';
+import { resolveEffectiveBuddies } from './workspace/effectiveBuddies';
 import { useLiveRecentContacts } from './workspace/useLiveRecentContacts';
 import {
   mergeUnsequencedInteractionRows,
@@ -1394,6 +1395,58 @@ function MainWorkspace(): ReactElement {
     noticeOptions,
   );
   const openedUin = useViewState((s) => s.openedUin);
+  const buddyAccountConfig = trpc.account.getAccountConfig.useQuery(undefined, {
+    enabled: Boolean(openedUin),
+    refetchOnMount: false,
+  });
+  const onlineBuddyFallbackAllowed = Boolean(
+    pinSession.available &&
+      pinSession.binding &&
+      buddyAccountConfig.data?.uin === pinSession.binding.expectedAccountUin &&
+      buddyAccountConfig.data?.configId === pinSession.binding.expectedAccountConfigId &&
+      !buddyAccountConfig.data?.static,
+  );
+  const needsOnlineBuddyFallback =
+    onlineBuddyFallbackAllowed &&
+    (buddies.isError || (buddies.isFetched && (buddies.data?.length ?? 0) === 0));
+  const onlineFriendRoster = trpc.account.qqWrite.friendRoster.useQuery(pinSession.binding!, {
+    enabled: needsOnlineBuddyFallback,
+    staleTime: 10_000,
+    refetchOnWindowFocus: false,
+    retry: false,
+  });
+  const effectiveBuddies = useMemo(
+    () =>
+      resolveEffectiveBuddies({
+        localBuddies: buddies.data as BuddyWire[] | undefined,
+        localError: buddies.error,
+        localFetched: buddies.isFetched,
+        onlineRosterFriends: onlineFriendRoster.data?.friends,
+        onlineRosterPartial: onlineFriendRoster.data?.partial === true,
+        onlineFallbackAllowed: needsOnlineBuddyFallback,
+      }),
+    [
+      buddies.data,
+      buddies.error,
+      buddies.isFetched,
+      onlineFriendRoster.data?.friends,
+      onlineFriendRoster.data?.partial,
+      needsOnlineBuddyFallback,
+    ],
+  );
+  const effectiveBuddiesQuery = useMemo(
+    () => ({ data: effectiveBuddies.buddies, complete: effectiveBuddies.friendsComplete }),
+    [effectiveBuddies.buddies, effectiveBuddies.friendsComplete],
+  );
+  const buddiesError = buddies.isError
+    ? buddies.error instanceof Error
+      ? buddies.error.message
+      : String(buddies.error ?? '读取好友列表失败')
+    : null;
+  const retryBuddies = useCallback(() => {
+    void buddies.refetch();
+    if (needsOnlineBuddyFallback) void onlineFriendRoster.refetch();
+  }, [buddies, needsOnlineBuddyFallback, onlineFriendRoster]);
   const user = useMemo(
     () => currentUser(openedUin, selfProfile.data),
     [openedUin, selfProfile.data],
@@ -2997,7 +3050,10 @@ function MainWorkspace(): ReactElement {
       }));
   }, []);
 
-  const { statuses: onlineStatusByUid } = useContactOnlineStatuses(buddies.data, contactsPageOpen);
+  const { statuses: onlineStatusByUid } = useContactOnlineStatuses(
+    effectiveBuddies.buddies,
+    contactsPageOpen,
+  );
   const unreadUpdateGuardRef = useRef(createUnreadUpdateGuard());
   const unreadRefreshStateRef = useRef(createUnreadRefreshState());
   const manualReadPendingRef = useRef(new Set<string>());
@@ -3184,7 +3240,7 @@ function MainWorkspace(): ReactElement {
     recentContactsData,
     categories,
     botUidList,
-    buddies,
+    buddies: effectiveBuddiesQuery,
     allGroups,
     topContacts,
     hiddenSessions,
@@ -5816,7 +5872,7 @@ function MainWorkspace(): ReactElement {
   useEffect(() => {
     if (!profiles.isFetched) return;
     const uids: string[] = [];
-    for (const buddy of (buddies.data ?? []) as BuddyWire[]) uids.push(buddy.uid);
+    for (const buddy of effectiveBuddies.buddies ?? []) uids.push(buddy.uid);
     for (const request of (buddyRequests.data ?? []) as BuddyRequestWire[])
       uids.push(request.peerUid);
     for (const notify of (groupNotifies.data ?? []) as GroupNotifyWire[]) {
@@ -5835,7 +5891,7 @@ function MainWorkspace(): ReactElement {
     }
     resolveProfiles(uids);
   }, [
-    buddies.data,
+    effectiveBuddies.buddies,
     buddyRequests.data,
     groupNotifies.data,
     hiddenSessions.data,
@@ -10381,7 +10437,7 @@ function MainWorkspace(): ReactElement {
         avatarUrl: cachedAvatarUrl(avatarFromUin(normalizedId, 100) ?? undefined) ?? undefined,
       });
     };
-    for (const buddy of buddies.data ?? []) {
+    for (const buddy of effectiveBuddies.buddies ?? []) {
       const profile = profileByUid.get(buddy.uid);
       // 发给服务端的是 QQ 号（纯数字）；uid 只有当好友列表里没号时才退化使用。
       const id = buddy.uin || profile?.uin || '';
@@ -10415,7 +10471,7 @@ function MainWorkspace(): ReactElement {
         cachedAvatarUrl(avatarFromGroupCode(group.groupCode, 100) ?? undefined) ?? undefined,
     }));
     return { friends, groups };
-  }, [buddies.data, conversations, profiles.data, allGroups.data]);
+  }, [effectiveBuddies.buddies, conversations, profiles.data, allGroups.data]);
 
   /**
    * 闪传文件框「发送」—— 面板给一组本地文件 + 封面，这里补上目标会话走 IPC。
@@ -13880,6 +13936,9 @@ function MainWorkspace(): ReactElement {
                         conversationPrefs={currentViewPreferences}
                         drafts={drafts}
                         contacts={buddyContacts}
+                        contactsError={buddiesError}
+                        contactsUsingFallback={effectiveBuddies.usedOnlineFallback}
+                        onRetryContacts={retryBuddies}
                         categoryDefinitions={(categories.data ?? []) as CategoryWire[]}
                         specialContactSections={specialContactSections}
                         historicalContactSections={historicalContactSections}

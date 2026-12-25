@@ -7,7 +7,7 @@ import { useQQWriteSession } from './useQQWriteSession';
 export function useGroupFriendSources(groupCode: string) {
   const active = useTabActive();
   const { binding, available } = useQQWriteSession(`group-friend-sources:${groupCode}`, true);
-  const enabled = active && Boolean(binding) && /^[1-9]\d{0,9}$/.test(groupCode);
+  const enabled = active && Boolean(binding) && /^[1-9]\d{0,14}$/.test(groupCode);
   const scope = enabled ? JSON.stringify([binding, groupCode]) : '';
   const [collecting, setCollecting] = useState(false);
   const collectRun = useRef<AbortController | null>(null);
@@ -53,15 +53,19 @@ export function useGroupFriendSources(groupCode: string) {
     }
   }
 
+  const fetching = enabled && Boolean(summary.isFetching);
   const count = data ? `${data.addedUids.length}${incomplete || data.unknown ? '+' : ''}` : '';
   const text = collecting
     ? '统计中…'
     : data
       ? `${count}${incomplete ? '（点击统计）' : ''}`
-      : summary.isError
-        ? '读取失败，点击重试'
-        : '读取中…';
-  const disabled = !enabled || collecting || (data ? incomplete && !available : !summary.isError);
+      : fetching
+        ? '读取中…'
+        : summary.isError
+          ? '读取失败，点击重试'
+          : '读取中…';
+  const disabled =
+    !enabled || collecting || (data ? incomplete && !available : fetching || !summary.isError);
 
   return {
     data,

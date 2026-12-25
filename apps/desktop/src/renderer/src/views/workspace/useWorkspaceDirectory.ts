@@ -61,7 +61,7 @@ type DirectoryInput = {
   recentContactsData: RecentContactWire[];
   categories: QueryData<CategoryWire[]>;
   botUidList: QueryData<string[]>;
-  buddies: QueryData<BuddyWire[]>;
+  buddies: QueryData<BuddyWire[]> & { complete?: boolean };
   allGroups: QueryData<GroupDetailWire[]>;
   topContacts: QueryData<RecentContactTopWire[]>;
   hiddenSessions: QueryData<HiddenSessionWire[]>;
@@ -172,11 +172,14 @@ export function useWorkspaceDirectory({
       selfUid: user.uid,
       selfUin: user.identityValue,
       friends,
-      // 当前查询有 2000 条上限；满页不能用缺席证明非好友。
-      friendsComplete: buddies.data !== undefined && buddies.data.length < 2000,
+      // 当前查询有 2000 条上限；满页或在线名册不完整时不能用缺席证明非好友。
+      friendsComplete:
+        buddies.complete !== undefined
+          ? buddies.complete
+          : buddies.data !== undefined && buddies.data.length < 2000,
       groups,
     };
-  }, [buddyContacts, buddies.data, allGroups.data, user.uid, user.identityValue]);
+  }, [buddyContacts, buddies.data, buddies.complete, allGroups.data, user.uid, user.identityValue]);
   // 置顶会话（recent_contact_top_table）：会话 id → 置顶时间（41103，秒）。
   const topTimeByConv = useMemo(() => {
     const map: Record<string, number> = {};

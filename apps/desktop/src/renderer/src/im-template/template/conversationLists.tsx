@@ -2237,6 +2237,9 @@ const offlineContactStatuses = new Set(['离线', '隐身']);
 const ContactListContent = memo(function ContactListContent({
   active = true,
   contacts,
+  contactsError,
+  contactsUsingFallback = false,
+  onRetryContacts,
   categoryDefinitions = EMPTY_CONTACT_OPTIONS,
   specialSections = EMPTY_CONTACT_OPTIONS,
   trailingSections = EMPTY_CONTACT_OPTIONS,
@@ -2246,6 +2249,9 @@ const ContactListContent = memo(function ContactListContent({
 }: {
   active?: boolean;
   contacts: Contact[];
+  contactsError?: string | null;
+  contactsUsingFallback?: boolean;
+  onRetryContacts?: () => void;
   categoryDefinitions?: readonly {
     id: number;
     name: string;
@@ -2672,12 +2678,31 @@ const ContactListContent = memo(function ContactListContent({
             正在读取在线状态…
           </small>
         )}
-        {!categories.length && !presenceLoading && !friendDirectory?.error && (
+        {!categories.length && !presenceLoading && !friendDirectory?.error && !contactsError && (
           <EmptyState
             title={hasFilters ? '没有符合条件的联系人' : '暂无联系人'}
             body={hasFilters ? '可调整筛选条件。' : '通过 ID 搜索或邀请链接添加联系人。'}
             icon={<UserRound />}
           />
+        )}
+        {contactsError && (
+          <div className="contact-cat-description" role="alert">
+            <small>
+              {contactsUsingFallback
+                ? `本地好友列表读取失败，已临时展示在线名册：${contactsError}`
+                : `好友列表读取失败：${contactsError}`}
+            </small>
+            {onRetryContacts && (
+              <button
+                type="button"
+                title="重新读取好友列表"
+                aria-label="重新读取好友列表"
+                onClick={onRetryContacts}
+              >
+                <RefreshCw size={14} />
+              </button>
+            )}
+          </div>
         )}
         {friendDirectory?.error && (
           <div className="contact-cat-description" role="alert">
