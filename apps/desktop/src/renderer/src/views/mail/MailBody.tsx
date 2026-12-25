@@ -48,7 +48,10 @@ export function MailBody({ html, api }: { html: string; api: MailApi }) {
   const resolved = useThemeStore((state) => state.resolved);
   const accent = useThemeStore((state) => state.accent);
   const { ids, hasImages } = useMemo(() => mailBodyImages(html), [html]);
-  const documentHtml = useMemo(() => mailDocument(html, images, sources), [html, images, sources]);
+  const documentHtml = useMemo(
+    () => mailDocument(html, images, sources, resolved),
+    [html, images, sources, resolved],
+  );
 
   useEffect(() => {
     setImages(false);
@@ -142,6 +145,7 @@ export function MailBody({ html, api }: { html: string; api: MailApi }) {
         title="邮件正文"
         sandbox="allow-same-origin"
         referrerPolicy="no-referrer"
+        style={{ colorScheme: resolved }}
         srcDoc={documentHtml}
         onLoad={({ currentTarget }) => {
           cleanup.current?.();
