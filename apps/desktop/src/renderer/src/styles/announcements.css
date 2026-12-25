@@ -229,6 +229,10 @@
   height: 44px;
 }
 
+:where(html[data-weq-layout='single']) .weq-announcements-head .weq-set-btn {
+  min-height: 44px;
+}
+
 @media (max-width: 520px) {
   .weq-announcement-entry.is-startup .weq-announcement-entry-label {
     display: none;

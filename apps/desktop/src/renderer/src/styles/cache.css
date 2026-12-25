@@ -325,6 +325,11 @@
   border-bottom: 1px solid var(--weq-border-subtle);
 }
 
+.weq-cache-dbpick > .weq-cache-collapse-btn {
+  width: 32px;
+  height: 32px;
+}
+
 .weq-cache-dbpick .weq-cache-dbpick-btn {
   flex: 1 1 auto;
   min-width: 0;
@@ -332,10 +337,14 @@
 
 .weq-cache-dbpick-btn {
   display: flex;
+  box-sizing: border-box;
+  height: 32px;
+  min-height: 32px;
   align-items: center;
   gap: 8px;
   width: 100%;
-  padding: 8px 10px;
+  padding: 0 10px;
+  line-height: 1;
   border: 1px solid rgba(0, 0, 0, 0.1);
   border-radius: 9px;
   background: rgba(255, 255, 255, 0.7);
@@ -531,6 +540,21 @@
   border-bottom: 1px solid var(--weq-border-subtle);
 }
 
+.weq-cache-panel-head :is(.weq-cache-btn, .weq-set-chk) {
+  box-sizing: border-box;
+  height: 32px;
+  min-height: 32px;
+  padding-block: 0;
+  line-height: 1;
+}
+
+@media (pointer: coarse) {
+  .weq-cache-panel-head :is(.weq-cache-btn, .weq-set-chk) {
+    height: 38px;
+    min-height: 38px;
+  }
+}
+
 .weq-cache-subtabs {
   display: inline-flex;
   padding: 2px;
@@ -631,14 +655,21 @@
 
 .weq-cache-tool {
   display: inline-flex;
+  box-sizing: border-box;
+  height: 30px;
+  min-width: 30px;
+  min-height: 30px;
   align-items: center;
+  justify-content: center;
   gap: 5px;
-  padding: 5px 10px;
+  padding: 0 10px;
+  line-height: 1;
   border: 1px solid rgba(0, 0, 0, 0.1);
   border-radius: 8px;
   background: rgba(255, 255, 255, 0.6);
   color: #4a5462;
   font-size: 12px;
+  white-space: nowrap;
   cursor: pointer;
   transition:
     border-color 130ms ease,
@@ -659,9 +690,11 @@
 /* ── 数据栏搜索框 ── */
 .weq-cache-search {
   display: inline-flex;
+  box-sizing: border-box;
+  height: 30px;
   align-items: center;
   gap: 5px;
-  padding: 4px 8px;
+  padding: 0 8px;
   border: 1px solid rgba(0, 0, 0, 0.1);
   border-radius: 8px;
   background: rgba(255, 255, 255, 0.6);
@@ -1151,9 +1184,14 @@
 
 .weq-cache-avatar-tab {
   display: inline-flex;
+  box-sizing: border-box;
+  height: 30px;
+  min-height: 30px;
   align-items: center;
   gap: 6px;
-  padding: 6px 12px;
+  padding: 0 12px;
+  line-height: 1;
+  white-space: nowrap;
   border: 1px solid rgba(0, 0, 0, 0.1);
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.6);
@@ -1208,9 +1246,14 @@
 .weq-cache-avatar-tool {
   margin-left: auto;
   display: inline-flex;
+  box-sizing: border-box;
+  height: 30px;
+  min-height: 30px;
   align-items: center;
   gap: 5px;
-  padding: 4px 10px;
+  padding: 0 10px;
+  line-height: 1;
+  white-space: nowrap;
   border: 1px solid color-mix(in srgb, var(--weq-accent-effective) 30%, transparent);
   border-radius: 999px;
   background: color-mix(in srgb, var(--weq-accent-effective) 8%, transparent);
@@ -3578,6 +3621,9 @@ html[data-theme='dark'] .weq-mpack-emoji {
 
 .weq-filebrowser-sort {
   display: inline-flex;
+  align-self: stretch;
+  box-sizing: border-box;
+  min-height: 30px;
   align-items: center;
   gap: 2px;
   padding: 2px;
@@ -3587,12 +3633,20 @@ html[data-theme='dark'] .weq-mpack-emoji {
 }
 
 .weq-filebrowser-sortkey {
-  padding: 4px 10px;
+  display: inline-flex;
+  align-self: stretch;
+  box-sizing: border-box;
+  min-height: 24px;
+  align-items: center;
+  justify-content: center;
+  padding: 0 10px;
   border: none;
   border-radius: 6px;
   background: transparent;
   color: #4a5462;
   font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
   cursor: pointer;
 }
 
@@ -3615,6 +3669,16 @@ html[data-theme='dark'] .weq-mpack-emoji {
   background: rgba(255, 255, 255, 0.6);
   color: #4a5462;
   cursor: pointer;
+}
+
+.weq-filebrowser-sort > .weq-filebrowser-order {
+  align-self: stretch;
+  width: 24px;
+  min-height: 24px;
+  height: auto;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
 }
 
 .weq-filebrowser-order:hover,
@@ -4209,9 +4273,14 @@ html[data-theme='dark'] .weq-filerow-name {
 
 .weq-ra-rescan {
   display: inline-flex;
+  box-sizing: border-box;
+  height: 30px;
+  min-height: 30px;
   align-items: center;
   gap: 6px;
-  padding: 6px 11px;
+  padding: 0 11px;
+  line-height: 1;
+  white-space: nowrap;
   border: 1px solid var(--weq-border-subtle);
   border-radius: 8px;
   background: transparent;

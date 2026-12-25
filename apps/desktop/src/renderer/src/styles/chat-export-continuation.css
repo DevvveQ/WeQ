@@ -73,10 +73,15 @@ html[data-theme='dark']
 
 .weq-tools-header button.weq-export-needs-elevation {
   display: inline-flex;
+  box-sizing: border-box;
+  height: 32px;
+  min-height: 32px;
   align-items: center;
   gap: 5px;
   width: auto;
-  padding: 6px 9px;
+  padding: 0 9px;
+  font-size: 12px;
+  line-height: 1;
   color: var(--weq-accent-effective);
   border: 1px solid var(--weq-accent-effective);
   border-radius: 4px;

@@ -6,7 +6,7 @@
   -webkit-app-region: no-drag;
 }
 .weq-data-saver-entry:has(.weq-data-saver-indicator:not([hidden])) {
-  margin-left: 6px;
+  margin-left: 4px;
 }
 .weq-data-saver-indicator {
   display: inline-flex;

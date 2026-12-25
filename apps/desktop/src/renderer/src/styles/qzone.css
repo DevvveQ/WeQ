@@ -79,16 +79,21 @@
   border-bottom: 1px solid var(--weq-border-subtle);
 }
 .weq-qzn-navigation nav {
+  align-items: stretch;
   gap: 4px;
+}
+.weq-qzn-navigation nav > button {
+  min-height: 34px;
+  padding-block: 0;
 }
 .weq-qzn-navigation button[aria-current='page'] {
   color: var(--primary);
   background: var(--muted);
 }
 .weq-qzn-navigation .weq-qzn-visit-trigger {
-  flex: 0 0 36px;
-  width: 36px;
-  height: 36px;
+  flex: 0 0 34px;
+  width: 34px;
+  height: 34px;
   padding: 0;
 }
 .weq-overlay-layer[tabindex] > .weq-qzn-visit-popover {
@@ -766,11 +771,17 @@ button.weq-qzn-home-stat .weq-qzn-home-stat-label {
 }
 .weq-qzn-space-tab {
   display: inline-flex;
-  align-items: center;
+  align-items: stretch;
   gap: 0;
 }
+.weq-qzn-space-tab > button {
+  align-self: stretch;
+  height: auto;
+  min-height: 34px;
+  padding-block: 0;
+}
 .weq-qzn-space-tab > button:last-child {
-  padding: 6px 4px;
+  padding: 0 4px;
   color: var(--muted-foreground);
 }
 .weq-qzn button.weq-qzn-mention {

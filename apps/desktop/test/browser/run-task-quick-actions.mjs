@@ -78,7 +78,9 @@ try {
         const { width, height } = button.getBoundingClientRect();
         const label = button.getAttribute('aria-label');
         const text = button.textContent.trim();
-        return width !== 30 || height !== 32 || !button.title || !label || text
+        const labeled = button.classList.contains('weq-task-quick-labeled');
+        const badSize = labeled ? height !== 32 : width !== 32 || height !== 32 || Boolean(text);
+        return badSize || !button.title || !label
           ? [{ width, height, label, title: button.title, text }]
           : [];
       }),

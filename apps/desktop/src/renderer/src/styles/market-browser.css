@@ -134,15 +134,23 @@
   padding: 0;
   border-bottom: 0;
 }
-.weq-market-browser .weq-mpd-fee-chip {
-  min-height: 30px;
-  padding: 5px 10px;
+.weq-market-browser .weq-emb-fee-row .weq-mpd-fee-chip,
+html[data-theme]
+  :is(.weq-workspace-content, .weq-workspace-page-fallback)
+  .weq-market-browser
+  .weq-emb-fee-row
+  .weq-mpd-fee-chip {
+  box-sizing: border-box;
+  height: 32px;
+  min-height: 32px;
+  padding: 0 10px;
   border: 1px solid transparent;
   border-radius: 6px;
   background: transparent;
   color: var(--weq-fg-secondary);
   font-size: 12px;
-  line-height: 18px;
+  line-height: 1;
+  white-space: nowrap;
   cursor: pointer;
 }
 .weq-market-browser .weq-mpd-fee-chip:hover {

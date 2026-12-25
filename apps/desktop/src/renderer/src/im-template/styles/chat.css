@@ -456,7 +456,7 @@ html[data-component-style='yunli']:not(
   min-width: var(--weq-group-sidebar-space, 0px);
 }
 
-.group-header-info-action {
+.icon-button.group-header-info-action {
   width: 28px;
   height: 28px;
   color: #444444;
@@ -2034,10 +2034,14 @@ html[data-theme='dark'] .avatar-context-submenu {
   gap: 4px;
   flex: none;
 }
+.group-info-heading > .weq-group-add-member,
 .group-info-member-actions .icon-button {
   width: 28px;
   height: 28px;
   padding: 0;
+}
+.weq-group-add-member + .group-info-member-actions {
+  margin-left: 0;
 }
 
 /* 已退群列表：贴在群资料灯箱的同一套外壳里，列表自己滚动。 */

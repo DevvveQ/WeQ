@@ -50,7 +50,8 @@
   right: 0;
   display: grid;
   width: 26px;
-  height: 22px;
+  height: 26px;
+  min-height: 26px;
   flex: 0 0 auto;
   margin-left: auto;
   place-items: center;
@@ -78,7 +79,7 @@
 }
 
 /* 不带 tab 的面板（位置卡片，见 locationCardPanel.tsx）用一行标题代替 tab 条：
- * 高度与 .ark-tabs 对齐（22px 内容 + 上下 6px），切换过去时面板不会跳。 */
+ * 高度与 .ark-tabs 对齐（26px 内容 + 上下 6px），切换过去时面板不会跳。 */
 
 .ark-head {
   display: flex;
@@ -124,15 +125,21 @@
 .ark-tab {
   display: inline-flex;
   flex: 0 0 auto;
+  box-sizing: border-box;
+  height: 26px;
+  min-height: 26px;
   align-items: center;
+  justify-content: center;
   gap: 4px;
-  padding: 4px 9px;
+  padding: 0 9px;
   border: 0;
   border-radius: 999px;
   background: color-mix(in srgb, var(--weq-fg-muted, #858585) 8%, transparent);
   color: var(--weq-fg-secondary, #666666);
   font-family: inherit;
   font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
   cursor: pointer;
   transition:
     background 130ms ease,
@@ -863,7 +870,10 @@ html[data-theme='dark'] .ark-map {
 }
 
 .ark-panel .link-card-btn {
-  padding: 5px 10px;
+  height: 28px;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0 10px;
 }
 
 /* ── 深色下压一档 ────────────────────────────────────────────────────────── */
