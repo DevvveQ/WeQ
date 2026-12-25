@@ -133,8 +133,10 @@ it('助手控制器复用会话页，默认模型设置及会话覆盖独立保�
       slider.dispatchEvent(new Event('input', { bubbles: true }));
     };
     act(() => move('0'));
-    expect(slider.getAttribute('aria-valuetext')).toBe('minimal');
+    expect(slider.getAttribute('aria-valuetext')).toBe('跟随模型');
     act(() => move('1'));
+    expect(slider.getAttribute('aria-valuetext')).toBe('minimal');
+    act(() => move('2'));
     expect(saves()).toHaveLength(before);
     await act(async () => {
       slider.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
@@ -150,6 +152,25 @@ it('助手控制器复用会话页，默认模型设置及会话覆盖独立保�
     });
     expect(requests.some((call) => call.name === 'setAssistantConfig')).toBe(false);
     expect(slider.getAttribute('aria-valuetext')).toBe('high');
+    // 拖回首格「跟随模型」时清空单会话覆盖
+    act(() => {
+      slider.dispatchEvent(
+        new PointerEvent('pointerdown', { bubbles: true, isPrimary: true, button: 0 }),
+      );
+      move('0');
+    });
+    await act(async () => {
+      slider.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+    });
+    expect(
+      requests.findLast((call) => call.name === 'setAssistantSessionGeneration')?.input,
+    ).toEqual({
+      expectedAccountUin: '10000',
+      expectedAccountConfigId: 'synthetic',
+      sessionId: 'session',
+      generation: { reasoningEffort: null },
+    });
+    expect(slider.getAttribute('aria-valuetext')).toBe('跟随模型');
     await act(async () =>
       host.querySelector<HTMLButtonElement>('[aria-label="助手设置"]')!.click(),
     );

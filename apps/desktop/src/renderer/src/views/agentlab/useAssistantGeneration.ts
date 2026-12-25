@@ -22,10 +22,11 @@ export function useAssistantGeneration({
   const defaultLabel = defaultModel?.label || defaultModel?.id;
   const model = selection.model ?? defaults?.model;
   const activeModel = findModel(model);
-  const levels = reasoningEffortOptions(activeModel);
-  const defaultLevel = defaults?.reasoningEffort;
-  const inheritedLevel = defaultLevel && levels.includes(defaultLevel) ? defaultLevel : levels[0];
-  const effort = selection.reasoningEffort ?? '';
+  const modelLevels = reasoningEffortOptions(activeModel);
+  const levels = modelLevels.length > 0 ? ['', ...modelLevels] : [];
+  const defaultLevel = defaults?.reasoningEffort?.trim() ?? '';
+  const inheritedLevel = defaultLevel && modelLevels.includes(defaultLevel) ? defaultLevel : '';
+  const effort = selection.reasoningEffort?.trim() ?? '';
   const chosenKey = modelSelectionKey(selection.model);
   const labels = providerDisplayLabels(providers.data ?? []);
   const availableModels = (modelList.data ?? []).filter((item) =>
@@ -69,9 +70,9 @@ export function useAssistantGeneration({
   const effortSlider = {
     resetKey: chosenKey,
     levels,
-    value: levels.includes(effort) ? effort : (inheritedLevel ?? levels[0] ?? ''),
+    value: effort && modelLevels.includes(effort) ? effort : inheritedLevel,
     disabled: disabled || providers.isLoading || modelList.isLoading,
-    onChange: (value: string) => onChange({ reasoningEffort: value }),
+    onChange: (value: string) => onChange({ reasoningEffort: value || null }),
   };
 
   return { modelChoice, effortSlider };
