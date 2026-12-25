@@ -3062,6 +3062,24 @@ describe('MessageSendService.sendContactCard（离线集成）', () => {
     return { oidb, sso, native: native as never };
   }
 
+  it('getContactCardArk：仅取卡不发消息，空卡直接抛错', async () => {
+    const ark = JSON.stringify({ app: 'com.tencent.contact.lua', view: 'contact' });
+    const { oidb, sso, native } = contactNative(ark);
+    const svc = new MessageSendService(native, fakeSession(), () => 9);
+
+    const res = await svc.getContactCardArk({ kind: 'qq', contactId: 123456, phoneNumber: '138' });
+    expect(res).toEqual({ arkJson: ark });
+    expect(oidb).toHaveLength(1);
+    expect(oidb[0]!.command).toBe(0x12b6);
+    expect(sso).toHaveLength(0);
+
+    const empty = contactNative('   ');
+    const emptySvc = new MessageSendService(empty.native, fakeSession(), () => 9);
+    await expect(emptySvc.getContactCardArk({ kind: 'group', contactId: 654321 })).rejects.toThrow(
+      /ark JSON 为空/,
+    );
+  });
+
   it('推荐群：先 0x8b7_5 取卡（uin-form），再把卡当 lightApp 元素发出去', async () => {
     const ark = JSON.stringify({ app: 'com.tencent.troopsharecard', view: 'group' });
     const { oidb, sso, native } = contactNative(ark);

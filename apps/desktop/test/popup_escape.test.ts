@@ -6,7 +6,7 @@ import { DbExplorer } from '../src/renderer/src/views/cache/DbExplorer';
 import { QzoneShareLightbox } from '../src/renderer/src/views/annual-report/QzoneShareLightbox';
 import { OcrTextPanel } from '../src/renderer/src/components/OcrTextPanel';
 import { MediaPreviewShell } from '../src/renderer/src/components/MediaPreviewShell';
-import { ArkPanel } from '../src/renderer/src/im-template/template/arkPanel';
+import { ContactCardPanel } from '../src/renderer/src/im-template/template/contactCardPanel';
 import { Modal } from '../src/renderer/src/components/Dialog';
 import { ConfirmDialog } from '../src/renderer/src/im-template/template/chatPane';
 import { topSurface, useSurfaceEscapeDismissal } from '../src/renderer/src/lib/surfaceEscape';
@@ -302,10 +302,10 @@ it('仅注册 Esc 的子菜单不会阻断父窗原有的点遮罩关闭', () =>
 it.each([
   ['好友', 'xmdx', '合成好友'],
   ['群', 'xm', '合成群'],
-])('Ark %s 支持按原名拼音查找，Esc 收起候选且不发送', (tab, query, label) => {
+])('推荐好友或群 %s 支持按原名拼音查找，Esc 收起候选且不发送', (tab, query, label) => {
   const send = vi.fn(async () => {});
   const f = mount((close) =>
-    h(ArkPanel, {
+    h(ContactCardPanel, {
       disabled: false,
       disabledHint: '',
       onSend: send,
@@ -317,8 +317,7 @@ it.each([
     }),
   );
   const tabs = [...f.host.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
-  expect(tabs.map((button) => button.textContent)).not.toContain('报名');
-  expect(tabs.map((button) => button.textContent)).not.toContain('图文');
+  expect(tabs.map((button) => button.textContent)).toEqual(['好友', '群']);
   act(() =>
     [...f.host.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
       .find((button) => button.textContent === tab)!

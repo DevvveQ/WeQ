@@ -604,6 +604,34 @@ export function isNestedContent(segs: MfSeg[]): boolean {
   return segs.length > 0 && segs.every((seg) => seg.t === 'node');
 }
 
+/** 聊天记录内容（全是 `node` 分段）→ 可直接交给 `sendForward` 的草稿。 */
+export function recordSegsToDraft(
+  segs: readonly MfSeg[],
+  title = '',
+  sourceKind?: 'c2c' | 'group',
+): MfDraft {
+  const now = nowSeconds();
+  const nodes: MfNode[] = segs
+    .filter((seg): seg is MfNodeSeg => seg.t === 'node' && segHasContent(seg))
+    .map((seg) => ({
+      id: seg.id,
+      sender: { uid: '', uin: seg.userUin, name: seg.nickname },
+      segs: seg.segs,
+      time: seg.time,
+      ...(seg.msgSeq !== undefined ? { msgSeq: seg.msgSeq } : {}),
+      ...(seg.clientSeq !== undefined ? { clientSeq: seg.clientSeq } : {}),
+      ...(seg.decoration ? { decoration: seg.decoration } : {}),
+      ...(seg.sourceCompositionId ? { sourceCompositionId: seg.sourceCompositionId } : {}),
+    }));
+  return {
+    id: mfId('draft'),
+    title: title.trim() || draftTitle(nodes, sourceKind),
+    createdAt: now,
+    updatedAt: now,
+    nodes,
+  };
+}
+
 // ──────────────────── 外层卡片预览（乐观渲染用） ────────────────────
 
 /** 外层「聊天记录」卡片的预览（标题 / 摘要 / 前 4 行）。 */
@@ -1693,14 +1721,22 @@ export function codecElementToSeg(
   switch (kind) {
     case 'text':
       return { t: 'text', id: mfId('seg'), text: str(element, 'textContent') };
-    case 'at':
+    case 'at': {
+      const rawUin = element.atTargetUin;
+      const uin =
+        typeof rawUin === 'number' && Number.isSafeInteger(rawUin) && rawUin > 0
+          ? String(rawUin)
+          : typeof rawUin === 'string' && /^\d+$/.test(rawUin.trim())
+            ? rawUin.trim()
+            : '';
       return {
         t: 'at',
         id: mfId('seg'),
         uid: str(element, 'atTargetUid'),
-        uin: '',
+        uin,
         name: str(element, 'textContent').replace(/^@/, '').trim(),
       };
+    }
     case 'reply':
       return replySegment(element, renderElement?.data);
     case 'face':

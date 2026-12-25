@@ -391,6 +391,17 @@ export interface SendArkCardParams {
   arkData: string;
 }
 
+/** 仅取推荐好友 / 推荐群卡片 JSON 的参数（不发消息）。 */
+export interface GetContactCardArkParams {
+  beforeSend?: (command?: string) => void;
+  /** 卡片推荐什么：`'qq'` = 好友，`'group'` = 群。 */
+  kind: ContactArkKind;
+  /** 被推荐的好友 QQ 号 / 群号。 */
+  contactId: number;
+  /** 推荐好友时的手机号；缺省由协议层写占位 `'-'`。 */
+  phoneNumber?: string;
+}
+
 /** 推荐好友 / 推荐群的发送参数。 */
 export interface SendContactCardParams {
   beforeSend?: (command?: string) => void;
@@ -2531,6 +2542,28 @@ export class MessageSendService {
   }
 
   /**
+   * 仅从服务端取「推荐好友 / 推荐群」卡片 JSON（0x12b6_0 / 0x8b7_5），不直接发消息。
+   * 供分段编辑器生成卡片预览与再编辑，也供群临时会话发送路径复用。
+   */
+  async getContactCardArk(params: GetContactCardArkParams): Promise<{ arkJson: string }> {
+    const pid = this.resolvePid();
+    const phoneNumber = params.phoneNumber?.trim();
+    const arkJson = await getContactArk(guardedNative(this.nt, params.beforeSend), pid, {
+      kind: params.kind,
+      contactId: params.contactId,
+      ...(phoneNumber ? { phoneNumber } : {}),
+    });
+    if (this.resolvePid() !== pid) throw new Error('QQ 会话已切换，请重新生成卡片。');
+    if (!arkJson.trim()) {
+      throw new Error(
+        `服务端没有生成推荐卡片（kind=${params.kind} contactId=${params.contactId}）：` +
+          'ark JSON 为空，不发空白卡。请确认该好友 / 群存在且当前账号可见。',
+      );
+    }
+    return { arkJson };
+  }
+
+  /**
    * 发「推荐好友 / 推荐群」卡片（两步：0x12b6_0 / 0x8b7_5 取卡 → 发元素）。
    *
    * `targetId` 是**发到哪**（当前会话），`contactId` 是**推荐谁**，别填反。
@@ -2544,18 +2577,12 @@ export class MessageSendService {
       if (params.peerType === 'c2c' && datalineDevice(String(params.targetId).trim()))
         throw new Error('设备会话不能使用群临时会话路由');
       this.resolveGroupTempTarget(params.targetId, params.tempGroupCode);
-      const pid = this.resolvePid();
-      const arkJson = await getContactArk(guardedNative(this.nt, params.beforeSend), pid, {
+      const { arkJson } = await this.getContactCardArk({
+        beforeSend: params.beforeSend,
         kind: params.kind,
         contactId: params.contactId,
         ...(phoneNumber ? { phoneNumber } : {}),
       });
-      if (!arkJson.trim()) {
-        throw new Error(
-          `服务端没有生成推荐卡片（kind=${params.kind} contactId=${params.contactId}）：` +
-            'ark JSON 为空，不发空白卡。请确认该好友 / 群存在且当前账号可见。',
-        );
-      }
       const outcome = await this.sendElements({
         beforeSend: params.beforeSend,
         peerType: params.peerType,

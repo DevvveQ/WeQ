@@ -23,6 +23,7 @@ import { isSingleColumnLayout } from '../../lib/responsiveLayout';
 import { runMergeForwardTask, type SendMergeForward } from './mergeForwardTask';
 import { accountBinding } from '../../lib/clientPreferences';
 import { MergeForwardComposer } from './MergeForwardComposer';
+import type { ArkSegEditorContext } from '../ark/ArkSegEditor';
 import { MergeForwardTargets } from './MergeForwardTargets';
 import type { MfPerson } from './SenderPicker';
 import { draftTitle, senderAvatarUrl, type MfDraft, type MfTarget } from './model';
@@ -33,6 +34,7 @@ export function MergeForwardDialog({
   self,
   members,
   senderMode,
+  arkContext,
   targets,
   binding,
   sendAvailable,
@@ -45,6 +47,7 @@ export function MergeForwardDialog({
   /** 会话模式下的发送人候选人（会话成员）。 */
   members?: MfPerson[];
   senderMode: 'conversation' | 'global';
+  arkContext?: ArkSegEditorContext;
   /** 可转发到的全部会话。 */
   targets: MfTarget[];
   binding: CompositionBinding | null;
@@ -181,6 +184,7 @@ export function MergeForwardDialog({
               self={self}
               members={members}
               senderMode={senderMode}
+              arkContext={arkContext}
               readOnly={!editing}
             />
           ) : (

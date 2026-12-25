@@ -121,7 +121,15 @@ it('克隆直接使用普通 ChatPane 的编辑器、时间线、菜单与多选
 it('AI 工具栏不展示不适用的 QQ 能力，旧记录使用同一只读编辑器', () => {
   const f = mount(true);
   try {
-    for (const label of ['发红包', '通话', '语音', '发送图片或文件', '发送 Ark 卡片', '位置']) {
+    for (const label of [
+      '发红包',
+      '通话',
+      '语音',
+      '发送图片或文件',
+      '推荐好友或群',
+      '位置',
+      '元素编辑模式',
+    ]) {
       expect(f.host.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)).toBeNull();
     }
     expect(f.host.querySelector('.composer-editor')?.getAttribute('contenteditable')).toBe('false');

@@ -78,7 +78,15 @@ try {
       await page.locator('.chat-pane .composer-editor').waitFor();
       await page.evaluate((theme) => window.unifiedTheme(theme), theme);
       await page.waitForTimeout(100);
-      for (const name of ['发红包', '通话', '语音', '发送图片或文件', '发送 Ark 卡片', '位置'])
+      for (const name of [
+        '发红包',
+        '通话',
+        '语音',
+        '发送图片或文件',
+        '推荐好友或群',
+        '位置',
+        '元素编辑模式',
+      ])
         assert.equal(await page.getByRole('button', { name, exact: true }).count(), 0, name);
       await assertFits(`助手 ${width}/${theme}`);
       assert.ok(await page.getByText('模型', { exact: true }).isVisible());

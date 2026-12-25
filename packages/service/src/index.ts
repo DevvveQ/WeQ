@@ -1192,6 +1192,7 @@ export {
   toOutcome,
 } from './account/message_send';
 export type {
+  GetContactCardArkParams,
   MediaSource,
   PttWaveformSource,
   ResolvedSendTarget,

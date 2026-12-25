@@ -219,7 +219,7 @@ try {
       );
       if (output) await page.screenshot({ path: resolve(output, `${theme}-${width}-voice.png`) });
       await page.keyboard.press('Escape');
-      await page.locator('.composer-tools button[title="发送 Ark 卡片"]').click();
+      await page.locator('.composer-tools button[title="推荐好友或群"]').click();
       const ark = page.locator('.composer > .ark-panel');
       await ark.waitFor();
       if (output) await page.screenshot({ path: resolve(output, `${theme}-${width}-ark.png`) });

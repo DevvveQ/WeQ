@@ -33,6 +33,7 @@ import { useAppLock } from '../../state/lock';
 import { copyTextToClipboard } from '../../im-template/template/clipboard';
 import type { Message } from '../../im-template/template/types';
 import { MergeForwardComposer } from './MergeForwardComposer';
+import type { ArkSegEditorContext } from '../ark/ArkSegEditor';
 import { runMergeForwardTask, type SendMergeForward } from './mergeForwardTask';
 import { MergeForwardTargets } from './MergeForwardTargets';
 import { SequentialForwardDialog } from '../SequentialForwardDialog';
@@ -106,6 +107,7 @@ function CompositionWorkspaceBody({
   self,
   targets,
   sendAvailable,
+  arkContext,
   incoming,
   onRequestsHandled,
   onForward,
@@ -120,6 +122,7 @@ function CompositionWorkspaceBody({
   self: MfPerson;
   targets: MfTarget[];
   sendAvailable: boolean;
+  arkContext?: ArkSegEditorContext;
   incoming?: readonly CompositionRequest[];
   onRequestsHandled?: (ids: string[]) => void;
   onForward: SendMergeForward;
@@ -994,6 +997,7 @@ function CompositionWorkspaceBody({
                   onProgress={onProgress}
                   self={self}
                   senderMode="global"
+                  arkContext={arkContext}
                   dropAt={dropAt}
                 />
               </div>

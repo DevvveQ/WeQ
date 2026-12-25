@@ -43,7 +43,8 @@ import { ConversationActionsMenu } from '../../components/ConversationActionsMen
 import {
   GiftMallPanel,
   GroupGiftPanel,
-  ArkPanel,
+  ContactCardPanel,
+  ComposerElementPanel,
   RedPacketPanel,
   LocationCardPanel,
   LocationSharePanel,
@@ -118,6 +119,7 @@ import '../../styles/at-all-mention.css';
 import {
   BarChart3,
   BrainCircuit,
+  Blocks,
   Bot,
   ChevronDown,
   ChevronLeft,
@@ -133,8 +135,8 @@ import {
   FileText,
   FolderOpen,
   UsersRound,
+  UserPlus,
   Image as ImageIcon,
-  Link2,
   MapPin,
   ClipboardCopy,
   MessageSquare,
@@ -287,6 +289,20 @@ import {
 } from './composerQuote.shared';
 import type { LocationCardPayload } from './locationCardPanel';
 import type { ArkContactSource, ArkLocationProvider, ArkPayload } from './arkCards';
+import type { ArkSegEditorContext } from '../../components/ark/ArkSegEditor';
+import {
+  buildComposerElementSendPlan,
+  createEmptyElementStash,
+  normalDraftToSegments,
+  rehydrateElementDraft,
+  segmentsToNormalDraft,
+  validateComposerSegments,
+  type ComposerElementSendPlan,
+  type ElementDraftState,
+  type IncompatibleSegment,
+} from './composerElementConvert';
+import type { MfPerson } from '../../components/mergeForward/SenderPicker';
+import { isNestedContent, mfId, type MfSeg } from '../../components/mergeForward/model';
 import { GroupAdminPermissionsPopover } from '../../components/qq-actions/GroupAdminPermissionsPopover';
 import { aiVoiceToken, type AiVoiceDraft } from './aiVoicePanel.shared';
 import { bounceEmojiToken } from './bounceEmojiPanel.shared';
@@ -721,8 +737,13 @@ export type ChatPaneProps = {
   arkLocation?: ArkLocationProvider;
   /** 推荐好友 / 群 的候选列表（应用层注入；不传就只能手填号码）。 */
   arkContacts?: ArkContactSource;
-  /** 「报名」那栏的默认目标群号（在群聊里打开时预填当前群号）。 */
-  defaultSignupGroupCode?: string;
+  /** Ark 分段编辑器上下文（元素编辑模式内生成推荐卡 / 小程序卡）。 */
+  arkContext?: ArkSegEditorContext;
+  /** 元素编辑模式发送（常规元素数组或聊天记录合并转发）；返回 false 表示用户取消。 */
+  onSendElementMode?: (
+    conversation: Conversation,
+    plan: Exclude<ComposerElementSendPlan, { kind: 'normal' }>,
+  ) => Promise<boolean>;
   onMessageAction?: (message: Message, action: MessageAction) => Promise<void>;
   draft: string;
   draftScope?: string;
@@ -945,7 +966,8 @@ function ChatPaneContent({
   onSendRedPacket,
   arkLocation,
   arkContacts,
-  defaultSignupGroupCode,
+  arkContext,
+  onSendElementMode,
   onMessageAction,
   draft,
   draftScope,
@@ -1233,8 +1255,37 @@ function ChatPaneContent({
     });
     return assetIds.size > 0;
   }, []);
-  // 「链接卡片」面板：填标题 / 描述 / 图标 / 跳转链接，summary 固定 [分享]。
+  // 「推荐好友或群」名片直达面板。
   const [arkOpen, setArkOpen] = useState(false);
+  // 「元素编辑模式」：替换普通文本编辑区，自由拼装多段元素 / Ark / 聊天记录。
+  const [elementModeOpen, setElementModeOpen] = useState(false);
+  const [elementDraft, setElementDraft] = useState<ElementDraftState>(() => ({
+    segs: [],
+    stash: createEmptyElementStash(),
+  }));
+  const [elementModeError, setElementModeError] = useState<string | null>(null);
+  const [elementExitWarning, setElementExitWarning] = useState<IncompatibleSegment[] | null>(null);
+  const [elementSending, setElementSending] = useState(false);
+  const elementModeOpenRef = useRef(elementModeOpen);
+  elementModeOpenRef.current = elementModeOpen;
+  const elementDraftRef = useRef(elementDraft);
+  elementDraftRef.current = elementDraft;
+  const savedElementDraftsRef = useRef<
+    Map<string, { draft: ElementDraftState; normalBaseline: string }>
+  >(new Map());
+  const prevElementConvIdRef = useRef<string | undefined>(conversation?.id);
+  const onDraftChangeRef = useRef(onDraftChange);
+  onDraftChangeRef.current = onDraftChange;
+  const activeElementScopeRef = useRef({
+    convId: conversation?.id,
+    scope: draftScope ?? user.identityValue,
+    userId: user.id,
+  });
+  activeElementScopeRef.current = {
+    convId: conversation?.id,
+    scope: draftScope ?? user.identityValue,
+    userId: user.id,
+  };
   // 只在系统选择器确认后建立闪传草稿，取消选择不动原输入框。
   const [flashSelection, setFlashSelection] = useState<{
     conversationId: string;
@@ -1412,6 +1463,7 @@ function ChatPaneContent({
         selectionMode ||
         Boolean(contextMenu) ||
         arkOpen ||
+        elementModeOpen ||
         (tabActive && slashEmojiEnabled)) &&
       !restrictedSource,
     staleTime: 0,
@@ -2859,6 +2911,35 @@ function ChatPaneContent({
   const draftMediaScope = draftScope ?? user.identityValue;
 
   useEffect(() => {
+    savedElementDraftsRef.current.clear();
+    prevElementConvIdRef.current = activeElementScopeRef.current.convId;
+    setElementModeOpen(false);
+    setElementDraft({ segs: [], stash: createEmptyElementStash() });
+    setElementModeError(null);
+    setElementExitWarning(null);
+  }, [draftMediaScope, user.id]);
+
+  useEffect(() => {
+    const prevId = prevElementConvIdRef.current;
+    prevElementConvIdRef.current = conversation?.id;
+    if (prevId && prevId !== conversation?.id && elementModeOpenRef.current) {
+      const converted = segmentsToNormalDraft(
+        elementDraftRef.current.segs,
+        elementDraftRef.current.stash,
+      );
+      if (converted.ok) {
+        onDraftChangeRef.current(prevId, converted.normal.body);
+        savedElementDraftsRef.current.delete(prevId);
+      } else {
+        savedElementDraftsRef.current.set(prevId, {
+          draft: elementDraftRef.current,
+          normalBaseline: bodyRef.current,
+        });
+      }
+    }
+    setElementModeOpen(false);
+    setElementModeError(null);
+    setElementExitWarning(null);
     setEmojiOpen(false);
     setToolsOpen(false);
     setArkOpen(false);
@@ -3668,6 +3749,31 @@ function ChatPaneContent({
       sending ||
       (member.id === 'all' && !atAllMention.selectable)
     ) {
+      return;
+    }
+
+    if (elementModeOpenRef.current) {
+      setElementDraft((current) => {
+        if (isNestedContent(current.segs)) return current;
+        const uin = /^\d+$/.test(member.identityValue) ? member.identityValue : '';
+        return {
+          ...current,
+          segs: [
+            ...current.segs,
+            {
+              t: 'at',
+              id: mfId('seg'),
+              uid: member.id,
+              uin,
+              name: member.displayName || member.username || member.identityValue,
+              all: member.id === 'all',
+            },
+          ],
+        };
+      });
+      setMentionMenu(null);
+      setElementModeError(null);
+      setElementExitWarning(null);
       return;
     }
 
@@ -4547,6 +4653,32 @@ function ChatPaneContent({
     }
     const replacing = Boolean(pendingQuoteRef.current);
 
+    if (elementModeOpenRef.current) {
+      setElementDraft((current) => {
+        if (isNestedContent(current.segs)) return current;
+        const converted = normalDraftToSegments({
+          body: '',
+          pendingQuote: quote,
+          inlineImages: [],
+          mediaAttachments: [],
+          pendingSuperEmoji: null,
+        });
+        const nextReply = converted.segs[0];
+        if (nextReply?.t !== 'reply') return current;
+        const nextQuotes = new Map(current.stash.quotes);
+        nextQuotes.set(nextReply.id, quote);
+        const withoutReply = current.segs.filter((seg) => seg.t !== 'reply');
+        return {
+          segs: [nextReply, ...withoutReply],
+          stash: { ...current.stash, quotes: nextQuotes },
+        };
+      });
+      setElementModeError(null);
+      setElementExitWarning(null);
+      setComposerCollapsed(false);
+      return;
+    }
+
     // 在点击或松手事件内露出正文并聚焦，下一帧聚焦可能无法唤起软键盘。
     flushSync(() => {
       setContextMenu(null);
@@ -4935,13 +5067,227 @@ function ChatPaneContent({
 
   async function sendArkCard(payload: ArkPayload) {
     if (!conversation || conversation.type === 'merged' || !onSendArk) {
-      throw new Error('这个会话不支持发送 Ark 卡片。');
+      throw new Error('这个会话不支持发送名片。');
     }
     // 卡片只能单独发：它顶掉挂着的引用（跟视频 / 文件同一套互斥）。
     setPendingQuote(null);
     await onSendArk(conversation, payload);
     await jumpAfterSuccessfulSend(conversation);
     setArkOpen(false);
+  }
+
+  function applyNormalSnapshot(normal: ReturnType<typeof segmentsToNormalDraft>['normal']): void {
+    const keepIds = new Set([
+      ...normal.inlineImages.map((item) => item.id),
+      ...normal.mediaAttachments.map((item) => item.id),
+    ]);
+    for (const item of inlineImagesRef.current) {
+      if (!keepIds.has(item.id)) releaseAttachment(item);
+    }
+    for (const item of mediaAttachmentRef.current) {
+      if (!keepIds.has(item.id)) releaseAttachment(item);
+    }
+    inlineImagesRef.current = [...normal.inlineImages];
+    mediaAttachmentRef.current = [...normal.mediaAttachments];
+    setMediaAttachments([...normal.mediaAttachments]);
+    setPendingQuote(normal.pendingQuote);
+    setPendingSuperEmoji(normal.pendingSuperEmoji);
+    setComposerBody(normal.body);
+    if (composerEditorRef.current) {
+      restoreComposer(composerEditorRef.current, normal.body);
+    }
+  }
+
+  function openElementMode(): void {
+    if (!conversationId || restrictedSource || readOnly || currentPreference.blocked) return;
+    setComposerMenu(null);
+    setContextMenu(null);
+    setLocationMenu(null);
+    setLocationCardOpen(false);
+    setLocationShareOpen(false);
+    setEmojiOpen(false);
+    setFontOpen(false);
+    setToolsOpen(false);
+    setArkOpen(false);
+    setRedPacketOpen(false);
+    setFlashSelection(null);
+    setMentionMenu(null);
+    setSlashMenu(null);
+    if (voiceOpen) closeVoicePanel();
+
+    const editor = currentComposerEditor();
+    const currentBody = editor ? serializeComposer(editor) : bodyRef.current;
+    const savedEntry = savedElementDraftsRef.current.get(conversationId);
+    savedElementDraftsRef.current.delete(conversationId);
+    const hasExtraNormalAttachments =
+      pendingQuoteRef.current !== null ||
+      inlineImagesRef.current.length > 0 ||
+      mediaAttachmentRef.current.length > 0 ||
+      pendingSuperEmoji !== null;
+
+    if (savedEntry) {
+      const hydrated = rehydrateElementDraft(savedEntry.draft);
+      const normalChanged = currentBody !== savedEntry.normalBaseline || hasExtraNormalAttachments;
+      if (!normalChanged || isNestedContent(hydrated.segs)) {
+        setElementDraft(hydrated);
+      } else {
+        const converted = normalDraftToSegments({
+          body: currentBody,
+          pendingQuote: pendingQuoteRef.current,
+          inlineImages: inlineImagesRef.current,
+          mediaAttachments: mediaAttachmentRef.current,
+          pendingSuperEmoji,
+          pathForFile: window.weq?.pathForFile,
+        });
+        setElementDraft({
+          segs: [...converted.segs, ...hydrated.segs],
+          stash: {
+            quotes: new Map([...converted.stash.quotes, ...hydrated.stash.quotes]),
+            attachments: new Map([...converted.stash.attachments, ...hydrated.stash.attachments]),
+            tokens: new Map([...converted.stash.tokens, ...hydrated.stash.tokens]),
+            superEmoji: converted.stash.superEmoji ?? hydrated.stash.superEmoji,
+          },
+        });
+      }
+    } else {
+      const converted = normalDraftToSegments({
+        body: currentBody,
+        pendingQuote: pendingQuoteRef.current,
+        inlineImages: inlineImagesRef.current,
+        mediaAttachments: mediaAttachmentRef.current,
+        pendingSuperEmoji,
+        pathForFile: window.weq?.pathForFile,
+      });
+      setElementDraft(converted);
+    }
+    setElementModeError(null);
+    setElementExitWarning(null);
+    setComposerCollapsed(false);
+    setElementModeOpen(true);
+  }
+
+  function requestExitElementMode(force = false): void {
+    const converted = segmentsToNormalDraft(elementDraft.segs, elementDraft.stash);
+    if (!converted.ok && !force) {
+      setElementExitWarning(converted.incompatible);
+      return;
+    }
+    applyNormalSnapshot(converted.normal);
+    if (conversationId) savedElementDraftsRef.current.delete(conversationId);
+    setElementModeOpen(false);
+    setElementModeError(null);
+    setElementExitWarning(null);
+    window.requestAnimationFrame(() => focusComposerEnd(composerEditorRef.current));
+  }
+
+  function toggleElementMode(): void {
+    if (elementModeOpen) requestExitElementMode(false);
+    else openElementMode();
+  }
+
+  function clearElementDraft(): void {
+    setElementDraft({ segs: [], stash: createEmptyElementStash() });
+    setElementModeError(null);
+    setElementExitWarning(null);
+    if (conversationId) savedElementDraftsRef.current.delete(conversationId);
+  }
+
+  function updateElementSegs(next: MfSeg[]): void {
+    setElementDraft((current) => ({ ...current, segs: next }));
+    setElementModeError(null);
+    setElementExitWarning(null);
+  }
+
+  async function sendElementMode(): Promise<void> {
+    if (
+      !conversation ||
+      conversation.type === 'merged' ||
+      elementSending ||
+      mediaSendDisabled ||
+      groupSpeechBlocked ||
+      readOnly ||
+      currentPreference.blocked
+    ) {
+      return;
+    }
+    const problem = validateComposerSegments(elementDraft.segs, elementDraft.stash);
+    if (problem) {
+      setElementModeError(problem);
+      return;
+    }
+    const plan = buildComposerElementSendPlan(
+      elementDraft.segs,
+      elementDraft.stash,
+      conversation.type === 'group' ? 'group' : 'c2c',
+    );
+    const sendConvId = conversation.id;
+    const sendScope = draftMediaScope;
+    const sendUserId = user.id;
+    const isStillSameContext = () =>
+      activeElementScopeRef.current.convId === sendConvId &&
+      activeElementScopeRef.current.scope === sendScope &&
+      activeElementScopeRef.current.userId === sendUserId;
+
+    setElementModeError(null);
+    setElementExitWarning(null);
+    setElementSending(true);
+    try {
+      if (plan.kind === 'normal') {
+        const special = plan.mediaAttachments.find((item) => item.special);
+        if (special?.special === 'flashPhoto') {
+          await sendFlashPhoto(special.file);
+        } else if (special?.special === 'bubbleVideo') {
+          await sendBubbleVideo(special.file);
+        } else {
+          const quoteToken = plan.pendingQuote ? composerQuoteToken(plan.pendingQuote) : '';
+          const superToken = plan.pendingSuperEmoji ? createEmojiToken(plan.pendingSuperEmoji) : '';
+          const payloadBody = `${quoteToken}${superToken || plan.body}`;
+          const toLocal = (att: ComposerAttachment): LocalMediaRef => {
+            const key = att.kind === 'file' ? att.id : (att.url ?? att.id);
+            const path = window.weq?.pathForFile?.(att.file) ?? '';
+            return {
+              key,
+              ...(path ? { path } : { file: att.file }),
+              name: att.name,
+              ...(att.url ? { previewUrl: att.url } : {}),
+              ...(att.coverDataUrl ? { coverDataUrl: att.coverDataUrl } : {}),
+            };
+          };
+          if (payloadBody) {
+            const inlineLocals = plan.inlineImages.map(toLocal);
+            await onSend(payloadBody, inlineLocals.length ? inlineLocals : undefined);
+          }
+          for (const att of plan.mediaAttachments) {
+            if (att.special) continue;
+            await onSend(attachmentToken(att), [toLocal(att)]);
+          }
+          if (isStillSameContext()) await jumpAfterSuccessfulSend(conversation);
+        }
+      } else {
+        if (!onSendElementMode) throw new Error('当前会话不支持元素模式发送。');
+        const sent = await onSendElementMode(conversation, plan);
+        if (!sent) return;
+        if (isStillSameContext()) await jumpAfterSuccessfulSend(conversation);
+      }
+      savedElementDraftsRef.current.delete(sendConvId);
+      onDraftClear(sendConvId);
+      if (isStillSameContext()) {
+        clearElementDraft();
+        applyNormalSnapshot({
+          body: '',
+          pendingQuote: null,
+          inlineImages: [],
+          mediaAttachments: [],
+          pendingSuperEmoji: null,
+        });
+      }
+    } catch (err) {
+      if (isStillSameContext()) {
+        setElementModeError(err instanceof Error ? err.message : String(err));
+      }
+    } finally {
+      setElementSending(false);
+    }
   }
 
   /**
@@ -5865,7 +6211,7 @@ function ChatPaneContent({
     }
     // 闪传文件框开着时落点归它（同上）。这里只吃掉这次事件 —— 不 preventDefault
     // 的话浏览器会直接打开这个文件，那是更糟的结果。
-    if (flashOpen) {
+    if (flashOpen || elementModeOpenRef.current) {
       event.preventDefault();
       setDropActive(false);
       return;
@@ -6502,6 +6848,20 @@ function ChatPaneContent({
     setFlashSelection(null);
     setMentionMenu(null);
     setSlashMenu(null);
+    if (elementModeOpen) {
+      const converted = segmentsToNormalDraft(elementDraft.segs, elementDraft.stash);
+      if (converted.ok) {
+        applyNormalSnapshot(converted.normal);
+      } else if (conversationId) {
+        savedElementDraftsRef.current.set(conversationId, {
+          draft: elementDraft,
+          normalBaseline: bodyRef.current,
+        });
+      }
+      setElementModeOpen(false);
+      setElementExitWarning(null);
+      setElementModeError(null);
+    }
     if (voiceOpen) closeVoicePanel();
     else if (conversationId !== null) openVoiceComposer(conversationId);
   }
@@ -6974,14 +7334,21 @@ function ChatPaneContent({
       setLocationCardOpen(false);
     },
   };
+  const elementModeActive = elementModeOpen && !restrictedSource && !mobileComposerExpanded;
   // 引用和附件至少留下同样的一行正文，替换正文的面板则有独立的最小高度。
-  const composerPanelReplacesEditor = pendingSuperEmoji !== null || voicePanelActive;
-  const composerContentMinHeight = composerPanelReplacesEditor
-    ? composerPanelHeightMin
-    : composerHeightMin + (mediaAttachments.length > 0 ? 76 : hasQuote ? 38 : 0);
+  const composerPanelReplacesEditor =
+    pendingSuperEmoji !== null || voicePanelActive || elementModeActive;
+  const composerContentMinHeight = elementModeActive
+    ? Math.min(360, composerPaneHeight ? Math.max(260, composerPaneHeight * 0.5) : 340)
+    : composerPanelReplacesEditor
+      ? composerPanelHeightMin
+      : composerHeightMin + (mediaAttachments.length > 0 ? 76 : hasQuote ? 38 : 0);
   const desktopComposerHeight = Math.max(
     composerContentMinHeight,
-    Math.min(composerHeight, composerPaneHeight ? composerPaneHeight * 0.35 : composerHeight),
+    Math.min(
+      composerHeight,
+      composerPaneHeight ? composerPaneHeight * (elementModeActive ? 0.55 : 0.35) : composerHeight,
+    ),
   );
   // 收起时只清空网格占位，保留输入区原高用于退出过渡。把手和新消息提示随占位移动。
   // 多选时输入区让位给操作条 —— 只留一条矮栏（即使输入区本来是收起的也要露出来）。
@@ -7282,6 +7649,7 @@ function ChatPaneContent({
         groupInfoOverlay && groupInfoPresent && 'is-mobile-group-info-present',
         composerCollapsed && !selectionMode ? 'composer-collapsed' : '',
         (composerVisible || selectionMode) && voicePanelActive && 'has-composer-voice',
+        (composerVisible || selectionMode) && elementModeActive && 'has-composer-element-mode',
         (composerVisible || selectionMode) &&
           voicePanelActive &&
           voiceRecordBodyVisible &&
@@ -8693,9 +9061,11 @@ function ChatPaneContent({
               ref={emojiButtonRef}
               type="button"
               className={cn('composer-tool', emojiOpen && 'active')}
-              title={hasSingleSend ? singleSendHint : '表情'}
+              title={
+                elementModeActive ? '请先返回普通输入' : hasSingleSend ? singleSendHint : '表情'
+              }
               aria-expanded={emojiOpen}
-              disabled={readOnly || currentPreference.blocked || hasSingleSend}
+              disabled={readOnly || currentPreference.blocked || hasSingleSend || elementModeActive}
               onClick={toggleEmojiPanel}
             >
               <Smile size={21} strokeWidth={1.5} />
@@ -8705,10 +9075,12 @@ function ChatPaneContent({
                 ref={fontButtonRef}
                 type="button"
                 className={cn('composer-tool', fontOpen && 'active')}
-                title="个性字体"
+                title={elementModeActive ? '请先返回普通输入' : '个性字体'}
                 aria-label="个性字体"
                 aria-expanded={fontOpen}
-                disabled={readOnly || currentPreference.blocked || voicePanelActive}
+                disabled={
+                  readOnly || currentPreference.blocked || voicePanelActive || elementModeActive
+                }
                 onClick={toggleFontPanel}
               >
                 <Type size={21} strokeWidth={1.5} />
@@ -8776,11 +9148,17 @@ function ChatPaneContent({
                   'composer-desktop-tool',
                   (flashOpen || composerMenu?.kind === 'file') && 'active',
                 )}
-                title={qqUnavailable || '发送图片或文件'}
+                title={elementModeActive ? '请先返回普通输入' : qqUnavailable || '发送图片或文件'}
                 aria-label="发送图片或文件"
                 aria-haspopup="menu"
                 aria-expanded={composerMenu?.kind === 'file'}
-                disabled={readOnly || restrictedSource || currentPreference.blocked || sending}
+                disabled={
+                  readOnly ||
+                  restrictedSource ||
+                  currentPreference.blocked ||
+                  sending ||
+                  elementModeActive
+                }
                 onClick={(event) => openComposerMenu('file', event)}
               >
                 <FolderOpen size={21} strokeWidth={1.5} />
@@ -8791,8 +9169,8 @@ function ChatPaneContent({
                 ref={arkButtonRef}
                 type="button"
                 className={cn('composer-tool', 'composer-desktop-tool', arkOpen && 'active')}
-                title={qqUnavailable || (hasSingleSend ? singleSendHint : '发送 Ark 卡片')}
-                aria-label="发送 Ark 卡片"
+                title={qqUnavailable || (hasSingleSend ? singleSendHint : '推荐好友或群')}
+                aria-label="推荐好友或群"
                 disabled={
                   readOnly ||
                   restrictedSource ||
@@ -8802,7 +9180,7 @@ function ChatPaneContent({
                 }
                 onClick={toggleArkPanel}
               >
-                <Link2 size={21} strokeWidth={1.5} />
+                <UserPlus size={21} strokeWidth={1.5} />
               </button>
             ) : null}
             {/* 位置：点开两项 —— 发送位置（静态卡片）/ 共享位置（实时、房间靠上报续命）。 */}
@@ -8865,6 +9243,23 @@ function ChatPaneContent({
                 editors={[composerEditorRef, expandedComposerEditorRef]}
               />
             )}
+            {!restrictedSource ? (
+              <button
+                type="button"
+                className={cn(
+                  'composer-tool',
+                  'composer-desktop-tool',
+                  elementModeActive && 'active',
+                )}
+                title={elementModeActive ? '返回普通输入' : '元素编辑模式'}
+                aria-label="元素编辑模式"
+                aria-pressed={elementModeActive}
+                disabled={readOnly || restrictedSource || currentPreference.blocked || sending}
+                onClick={toggleElementMode}
+              >
+                <Blocks size={20} strokeWidth={1.5} />
+              </button>
+            ) : null}
             {composerParameters ? (
               <div className="weq-assistant-parameters">{composerParameters}</div>
             ) : null}
@@ -8916,16 +9311,16 @@ function ChatPaneContent({
               ]}
             />
           ) : null}
-          {mediaAttachments.length > 0 ? (
+          {!elementModeActive && mediaAttachments.length > 0 ? (
             <ComposerMediaStage attachments={mediaAttachments} onRemove={removeMediaAttachment} />
-          ) : pendingSuperEmoji && !mobileComposerExpanded ? (
+          ) : !elementModeActive && pendingSuperEmoji && !mobileComposerExpanded ? (
             <ComposerSuperEmojiStage
               item={pendingSuperEmoji}
               onRemove={removePendingSuperEmoji}
               onSend={requestComposerSend}
             />
           ) : null}
-          {pendingQuote ? (
+          {!elementModeActive && pendingQuote ? (
             <div className="composer-quote-slot">
               <ComposerQuoteBar
                 quote={pendingQuote}
@@ -8988,21 +9383,82 @@ function ChatPaneContent({
             />
           ) : null}
           {arkOpen && !mobileComposerExpanded ? (
-            <ArkPanel
-              miniAppScope={translationScope}
+            <ContactCardPanel
               panelRef={arkPanelRef}
               disabled={mediaSendDisabled}
               disabledHint={sendTitle}
               contacts={arkContacts}
-              defaultSignupGroupCode={defaultSignupGroupCode}
-              onPrepareMiniApp={
-                recallBinding && !restrictedSource
-                  ? (input) =>
-                      client.account.qqActions.miniAppCard.mutate({ ...recallBinding, ...input })
-                  : undefined
-              }
               onSend={sendArkCard}
               onClose={() => setArkOpen(false)}
+            />
+          ) : null}
+          {elementModeActive ? (
+            <ComposerElementPanel
+              segs={elementDraft.segs}
+              stash={elementDraft.stash}
+              onChange={updateElementSegs}
+              self={
+                {
+                  uid: user.uid ?? (user.id.startsWith('self:') ? '' : user.id),
+                  uin: user.identityValue,
+                  name: user.displayName || user.username,
+                } satisfies MfPerson
+              }
+              members={
+                conversation?.type === 'group'
+                  ? conversation.members.map(
+                      (member): MfPerson => ({
+                        uid: member.uid ?? member.id,
+                        uin: member.identityValue,
+                        name: member.displayName || member.username,
+                      }),
+                    )
+                  : conversation?.type === 'direct'
+                    ? [
+                        {
+                          uid: conversation.otherUser.uid ?? conversation.otherUser.id,
+                          uin: conversation.otherUser.identityValue,
+                          name:
+                            conversation.otherUser.displayName || conversation.otherUser.username,
+                        },
+                      ]
+                    : undefined
+              }
+              senderMode={conversation?.type === 'group' ? 'conversation' : 'global'}
+              arkContext={
+                arkContext ??
+                (recallBinding
+                  ? {
+                      contacts: arkContacts,
+                      disabled: mediaSendDisabled,
+                      disabledHint: sendTitle,
+                      onFetchContactArk: async (input) => {
+                        const res = await client.account.qqActions.contactArk.mutate({
+                          ...recallBinding,
+                          ...input,
+                        });
+                        return res.arkJson;
+                      },
+                      onPrepareMiniApp: (input) =>
+                        client.account.qqActions.miniAppCard.mutate({
+                          ...recallBinding,
+                          ...input,
+                        }),
+                    }
+                  : { contacts: arkContacts, disabled: mediaSendDisabled, disabledHint: sendTitle })
+              }
+              disabled={mediaSendDisabled || groupSpeechBlocked}
+              disabledHint={
+                groupSpeechBlocked ? (composerSendBlockedReason ?? sendTitle) : sendTitle
+              }
+              sending={elementSending}
+              error={elementModeError}
+              exitWarning={elementExitWarning}
+              onDismissExitWarning={() => setElementExitWarning(null)}
+              onForceExit={() => requestExitElementMode(true)}
+              onRequestExit={() => requestExitElementMode(false)}
+              onClear={clearElementDraft}
+              onSend={() => void sendElementMode()}
             />
           ) : null}
           {giftOpen && conversation?.type === 'direct' ? (
@@ -9196,23 +9652,25 @@ function ChatPaneContent({
             onCopy={handleComposerCopy}
             onCut={handleComposerCopy}
           />
-          <div className="composer-send-controls">
-            <ComposerSendButton
-              variant="desktop"
-              title={composerSendBlockedReason ?? '发送'}
-              disabled={composerSendBlockedReason !== null}
-              restriction={groupSpeechRestriction}
-              active={tabActive && !mobileComposerExpanded}
-              onSend={requestComposerSend}
-              hasMenu={canSendDraftInBubble}
-              onContextMenu={handleSendButtonContextMenu}
-              onKeyDown={handleSendButtonKeyDown}
-            />
-            <ComposerSendNotice
-              text={mobileComposerExpanded ? null : visibleComposerSendNotice}
-              scope={conversation.id}
-            />
-          </div>
+          {!elementModeActive ? (
+            <div className="composer-send-controls">
+              <ComposerSendButton
+                variant="desktop"
+                title={composerSendBlockedReason ?? '发送'}
+                disabled={composerSendBlockedReason !== null}
+                restriction={groupSpeechRestriction}
+                active={tabActive && !mobileComposerExpanded}
+                onSend={requestComposerSend}
+                hasMenu={canSendDraftInBubble}
+                onContextMenu={handleSendButtonContextMenu}
+                onKeyDown={handleSendButtonKeyDown}
+              />
+              <ComposerSendNotice
+                text={mobileComposerExpanded ? null : visibleComposerSendNotice}
+                scope={conversation.id}
+              />
+            </div>
+          ) : null}
           {attachmentError ? (
             <span className={cn('composer-attachment-error')} role="status">
               {attachmentError}

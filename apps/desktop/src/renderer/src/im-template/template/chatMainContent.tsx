@@ -88,7 +88,8 @@ export function ChatMainContent({
   onSendArk,
   arkLocation,
   arkContacts,
-  defaultSignupGroupCode,
+  arkContext,
+  onSendElementMode,
   onSendFlash,
   onSendFlashPhoto,
   onSendBubbleVideo,
@@ -196,7 +197,8 @@ export function ChatMainContent({
   | 'onSendArk'
   | 'arkLocation'
   | 'arkContacts'
-  | 'defaultSignupGroupCode'
+  | 'arkContext'
+  | 'onSendElementMode'
   | 'onSendFlash'
   | 'onSendFlashPhoto'
   | 'onSendBubbleVideo'
@@ -420,7 +422,8 @@ export function ChatMainContent({
       onSendArk={onSendArk}
       arkLocation={arkLocation}
       arkContacts={arkContacts}
-      defaultSignupGroupCode={defaultSignupGroupCode}
+      arkContext={arkContext}
+      onSendElementMode={onSendElementMode}
       onSendFlash={onSendFlash}
       onSendFlashPhoto={onSendFlashPhoto}
       onSendBubbleVideo={onSendBubbleVideo}

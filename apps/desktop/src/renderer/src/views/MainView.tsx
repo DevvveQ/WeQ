@@ -3,6 +3,9 @@
  * 消息窗口、草稿、目录及 DTO 投影分别由 workspace/ 下的模块维护。
  */
 import { videoCoverBytes } from '../lib/videoCover';
+import { sortArkContacts } from '../components/ark/contactArkFields';
+import type { ArkSegEditorContext } from '../components/ark/ArkSegEditor';
+import type { ComposerElementSendPlan } from '../im-template/template/composerElementConvert';
 import type { ProfilePoint } from '../lib/profileCardMotion';
 import { withWindowDevices } from './workspace/deviceWindow';
 import { usePendingTransfers } from './workspace/usePendingTransfers';
@@ -10427,7 +10430,8 @@ function MainWorkspace(): ReactElement {
 
   /**
    * Ark 面板「推荐好友 / 推荐群」的可选项：把好友、私聊会话对象及已缓存的个人资料
-   * 与全部群（`allGroups`）拍平成面板能直接过滤的列表（好友优先，按 QQ 号去重）。
+   * 与全部群（`allGroups`）拍平成面板能直接过滤的列表（好友优先，按 QQ 号去重），
+   * 并按最近会话顺序优先、其余按名称排序。
    *
    * 面板自己不碰 trpc（与 `arkLocation` 同一约定），所以这里只交数据、不做增量拉取：
    * 复用主界面已加载的好友、会话与资料缓存，放宽到非好友私聊与已知联系人。
@@ -10436,6 +10440,21 @@ function MainWorkspace(): ReactElement {
     const profileByUid = new Map(
       (profiles.data ?? []).map((profile) => [profile.uid, profile] as const),
     );
+    const recentFriendOrder = new Map<string, number>();
+    const recentGroupOrder = new Map<string, number>();
+    for (const [i, conv] of conversations.entries()) {
+      if (conv.type === 'direct') {
+        const uin = conv.otherUser.identityValue?.trim() ?? '';
+        if (/^[1-9]\d*$/.test(uin) && !recentFriendOrder.has(uin)) {
+          recentFriendOrder.set(uin, i);
+        }
+      } else if (conv.type === 'group') {
+        const code = conv.group.identityValue?.trim() ?? '';
+        if (/^[1-9]\d*$/.test(code) && !recentGroupOrder.has(code)) {
+          recentGroupOrder.set(code, i);
+        }
+      }
+    }
     const seenPersonIds = new Set<string>();
     const friends: ArkContactSource['friends'] = [];
     const pushPerson = (
@@ -10488,7 +10507,10 @@ function MainWorkspace(): ReactElement {
       avatarUrl:
         cachedAvatarUrl(avatarFromGroupCode(group.groupCode, 100) ?? undefined) ?? undefined,
     }));
-    return { friends, groups };
+    return {
+      friends: sortArkContacts(friends, recentFriendOrder),
+      groups: sortArkContacts(groups, recentGroupOrder),
+    };
   }, [effectiveBuddies.buddies, conversations, profiles.data, allGroups.data]);
 
   /**
@@ -11070,6 +11092,105 @@ function MainWorkspace(): ReactElement {
       pushToast({ tone: 'error', title: '红包发送失败', detail: message });
       throw e;
     }
+  }
+
+  const arkContext = useMemo<ArkSegEditorContext>(() => {
+    const binding = pinSession.binding;
+    const online = Boolean(sendAccess.data?.qqOnline && sendAccess.data?.attachEnabled);
+    return {
+      contacts: arkContacts,
+      disabled: !online,
+      disabledHint: online ? undefined : '需要在线 QQ 实例才能由服务端生成卡片',
+      ...(binding
+        ? {
+            onFetchContactArk: async (input) => {
+              const res = await client.account.qqActions.contactArk.mutate({
+                ...binding,
+                ...input,
+              });
+              return res.arkJson;
+            },
+            onPrepareMiniApp: (input) =>
+              client.account.qqActions.miniAppCard.mutate({ ...binding, ...input }),
+          }
+        : {}),
+    };
+  }, [arkContacts, pinSession.binding, sendAccess.data?.attachEnabled, sendAccess.data?.qqOnline]);
+
+  async function sendElementMode(
+    conversation: Conversation,
+    plan: Exclude<ComposerElementSendPlan, { kind: 'normal' }>,
+  ): Promise<boolean> {
+    if (plan.kind === 'forward') {
+      const target = sendTargetOf(conversation);
+      if (!target) throw new Error('这个会话不支持发送聊天记录。');
+      const forwardTarget: MfTarget = {
+        id: conversation.id,
+        kind: target.peerType,
+        conv: target.targetId,
+        ...(target.tempGroupCode ? { tempGroupCode: target.tempGroupCode } : {}),
+        name: conversationRowName(conversation),
+        avatarUrl:
+          conversation.type === 'group'
+            ? conversation.group.avatarUrl
+            : conversation.type === 'direct'
+              ? conversation.otherUser.avatarUrl
+              : null,
+      };
+      const outcome = await forwardMergeDraft(
+        plan.draft,
+        forwardTarget,
+        pinSession.binding ?? undefined,
+      );
+      return outcome !== false;
+    }
+
+    const renderElements = plan.renderElements as RepeatElement[];
+    const body = messageBody(renderElements);
+    const buildPlan = async (): Promise<ComposerSendPlan> => {
+      if (plan.isSingleFile) {
+        const first = plan.elements[0] as { kind: 'file'; source?: unknown; fileName?: string };
+        const stashed = plan.fileAttachments.find((item) => item.index === 0)?.attachment;
+        const fileName = first.fileName || stashed?.name || '文件';
+        if (stashed) {
+          const path = window.weq?.pathForFile?.(stashed.file) ?? '';
+          return path
+            ? { kind: 'file', fileName, path }
+            : { kind: 'file', fileName, file: stashed.file };
+        }
+        if (typeof first.source === 'string' && first.source.trim()) {
+          return { kind: 'file', fileName, path: first.source.trim() };
+        }
+      }
+
+      const elements = plan.elements.map((item) => ({
+        ...(item as unknown as Record<string, unknown>),
+      }));
+      for (const { index, attachment } of plan.fileAttachments) {
+        const entry = elements[index];
+        if (!entry) continue;
+        const path = window.weq?.pathForFile?.(attachment.file) ?? '';
+        entry.source = path
+          ? path
+          : IS_WEB
+            ? attachment.file
+            : new Uint8Array(await attachment.file.arrayBuffer());
+      }
+      return { kind: 'elements', elements };
+    };
+
+    const scope = messageScopeRef.current;
+    await sendMessage(
+      body,
+      undefined,
+      { plan: buildPlan, elements: renderElements },
+      conversation,
+      () =>
+        scope === messageScopeRef.current &&
+        user.identityValue === useViewState.getState().openedUin,
+      pinSession.binding?.expectedAccountConfigId,
+    );
+    return true;
   }
 
   /**
@@ -14418,11 +14539,8 @@ function MainWorkspace(): ReactElement {
                               onSendArk={sendArkCard}
                               arkLocation={arkLocation}
                               arkContacts={arkContacts}
-                              defaultSignupGroupCode={
-                                selectedConversation?.type === 'group'
-                                  ? selectedConversation.group.identityValue
-                                  : undefined
-                              }
+                              arkContext={arkContext}
+                              onSendElementMode={sendElementMode}
                               onSendFlash={sendFlashTransfer}
                               onSendFlashPhoto={sendFlashPhoto}
                               onSendBubbleVideo={sendBubbleVideo}
@@ -14956,6 +15074,7 @@ function MainWorkspace(): ReactElement {
               self={mergeForwardSelf}
               senderMode={mergeForwardDraft.senderMode}
               members={mergeForwardDraft.members}
+              arkContext={arkContext}
               targets={mergeForwardTargets}
               binding={pinSession.binding}
               sendAvailable={mergeForwardSendAvailable}
@@ -14992,6 +15111,7 @@ function MainWorkspace(): ReactElement {
             self={mergeForwardSelf}
             targets={mergeForwardTargets}
             sendAvailable={mergeForwardSendAvailable}
+            arkContext={arkContext}
             onClose={compositionWindow.close}
             onForward={forwardMergeDraft}
             onOpenTarget={openForwardTarget}

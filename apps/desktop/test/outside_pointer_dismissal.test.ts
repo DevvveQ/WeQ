@@ -110,7 +110,7 @@ function mountChat(props: Partial<ComponentProps<typeof ChatPane>> = {}) {
 
 it.each([
   ['表情', '.emoji-panel'],
-  ['发送 Ark 卡片', '.ark-panel'],
+  ['推荐好友或群', '.ark-panel'],
 ])('点击框选空白区关闭%s面板，内部和触发按钮不误关', async (title, selector) => {
   const { host, scroll } = mountChat();
   await clickTitle(host, title);
@@ -192,7 +192,7 @@ it.each([
   expect(host.querySelector(selector)).toBeNull();
 });
 
-it.each([['发送 Ark 卡片', undefined, '.ark-panel', 'ark-contact-list']])(
+it.each([['推荐好友或群', undefined, '.ark-panel', 'ark-contact-list']])(
   '点击%s的 Portal 子面板不误关父面板',
   async (title, action, selector, className) => {
     const { host, scroll } = mountChat();

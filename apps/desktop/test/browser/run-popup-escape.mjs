@@ -54,7 +54,7 @@ import {QzoneShareLightbox} from '/src/renderer/src/views/annual-report/QzoneSha
 import {ReportViewContext} from '/src/renderer/src/views/annual-report/reportContext';
 import {OcrTextPanel} from '/src/renderer/src/components/OcrTextPanel';
 import {MediaPreviewShell} from '/src/renderer/src/components/MediaPreviewShell';
-import {ArkPanel} from '/src/renderer/src/im-template/template/arkPanel';
+import {ContactCardPanel} from '/src/renderer/src/im-template/template/contactCardPanel';
 import {ConfirmDialog} from '/src/renderer/src/im-template/template/chatPane';
 import {Modal} from '/src/renderer/src/components/Dialog';
 import {ForwardWindowHost} from '/src/renderer/src/components/ForwardWindow';
@@ -125,7 +125,7 @@ function Fixture() {
     </MediaPreviewShell>}
     {kind === 'database' && <DbExplorer />}
     {kind === 'ark' && <div style={{position: 'fixed', left: 12, bottom: 20, zIndex: 1200}}>
-      <ArkPanel disabled={false} disabledHint="" contacts={{friends: [{id: '123', name: '合成好友'}], groups: [{id: '456', name: '合成群'}]}}
+      <ContactCardPanel disabled={false} disabledHint="" contacts={{friends: [{id: '123', name: '合成好友'}], groups: [{id: '456', name: '合成群'}]}}
         onSend={async () => unexpected()} onClose={close} />
     </div>}
   </main>;

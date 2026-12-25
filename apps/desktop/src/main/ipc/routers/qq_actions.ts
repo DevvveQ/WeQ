@@ -839,6 +839,23 @@ export function createQQActionsRouter(
         }),
       )
       .mutation(({ input: i }) => read(i, (s) => s.interaction.miniAppCard(i))),
+    contactArk: procedure
+      .input(
+        binding.extend({
+          kind: z.enum(['qq', 'group']),
+          contactId: z.number().int().positive(),
+          phoneNumber: z.string().trim().max(32).optional(),
+        }),
+      )
+      .mutation(({ input: i }) =>
+        read(i, (s) =>
+          s.messageSend.getContactCardArk({
+            kind: i.kind,
+            contactId: i.contactId,
+            ...(i.phoneNumber ? { phoneNumber: i.phoneNumber } : {}),
+          }),
+        ),
+      ),
     aiVoiceCatalog: procedure.input(group).query(({ input: i }) =>
       read(i, async (s) => {
         const groups = await s.groupInfo.listGroupDirectory();
