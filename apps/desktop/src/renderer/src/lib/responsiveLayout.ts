@@ -43,9 +43,12 @@ let layoutWidth = 0;
 let layoutHeight = 0;
 export function deviceLandscape(): boolean {
   const editing = document.activeElement?.matches('input, textarea, [contenteditable="true"]');
-  if (layoutWidth !== window.innerWidth || !editing) {
+  if (layoutWidth !== window.innerWidth) {
     layoutWidth = window.innerWidth;
     layoutHeight = window.innerHeight;
+  } else if (!editing) {
+    // 同宽下若因断连横幅或系统栏引起短时视口缩水，保留已记录的最大高度，防止误判成横屏。
+    layoutHeight = Math.max(layoutHeight, window.innerHeight);
   }
   const viewportLandscape = window.innerWidth > (layoutHeight || window.innerHeight);
   const screen = window.screen;

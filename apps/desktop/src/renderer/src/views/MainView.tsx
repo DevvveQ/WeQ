@@ -10128,6 +10128,7 @@ function MainWorkspace(): ReactElement {
               targetId: target.targetId,
               ...(target.tempGroupCode ? { tempGroupCode: target.tempGroupCode } : {}),
               elements: toIpcElements(elements),
+              ...(preferenceValue('sendBareReply') ? { allowBareReply: true } : {}),
               preparedChatFont,
               transferId,
             });
@@ -13035,6 +13036,8 @@ function MainWorkspace(): ReactElement {
         scope: messageScope,
         tool: target.tool,
         exportMode: target.exportMode,
+        exportTab: target.exportTab,
+        analysisTab: target.analysisTab,
         revision: (previous?.revision ?? 0) + 1,
       }));
     } else if (target.kind === 'clone-create') {
@@ -15379,18 +15382,31 @@ function MainWorkspace(): ReactElement {
           ? null
           : card,
       );
+      const pendingToastId = pushToast({
+        key: `poke:${groupCode ?? targetId}`,
+        tone: 'info',
+        durationKind: 'success',
+        title: '正在戳一戳…',
+        source: notificationOrigin,
+      });
       void client.account.sendPoke
         .mutate(
           groupCode
             ? { ...binding, peerType: 'group', targetId: groupCode, targetUin: targetId }
             : { ...binding, peerType: 'c2c', targetId },
         )
+        .then(() => {
+          useToast.getState().update(pendingToastId, {
+            tone: 'success',
+            title: '已戳一戳',
+            ttl: 1800,
+          });
+        })
         .catch((error: unknown) =>
-          pushToast({
+          useToast.getState().update(pendingToastId, {
             tone: 'error',
             title: '戳一戳失败',
             detail: error instanceof Error ? error.message : String(error),
-            source: notificationOrigin,
           }),
         );
     },

@@ -341,6 +341,8 @@ export interface SendElementsParams {
   dress?: SendDress;
   /** 群聊的发送快照；null 表示本次按普通字体发送。私聊不发送个性字体。 */
   preparedChatFont?: PreparedChatFont | null;
+  /** 允许仅包含 reply 元素时直接发送裸引用，不再自动补一个空格。 */
+  allowBareReply?: boolean;
 }
 
 export interface PreparedChatFont {
@@ -2268,10 +2270,12 @@ export class MessageSendService {
     const pid = this.resolvePid();
     const previewBubbleId = device ? 0 : this.readCurrentBubbleId();
     // 商城表情：把空 encryptKey 用包密钥补上（同包只查一次）。
-    // 引用本身不算消息正文；只引用时补一个普通空格，其余内容原样保留。
-    const content: SendElement[] = params.elements.every((element) => element.kind === 'reply')
-      ? [...params.elements, { kind: 'text', textContent: ' ' }]
-      : params.elements;
+    // 引用本身不算消息正文；默认补一个普通空格兼容全端，允许裸引用时原样发出。
+    const replyOnly = params.elements.every((element) => element.kind === 'reply');
+    const content: SendElement[] =
+      replyOnly && !params.allowBareReply
+        ? [...params.elements, { kind: 'text', textContent: ' ' }]
+        : params.elements;
     let elements = device ? content : await this.fillMarketFaceKeys(content);
     if (!device && elements.some(needsFaceText)) {
       elements = await this.fillSystemFaceText(elements);
@@ -2286,7 +2290,8 @@ export class MessageSendService {
       (prepared !== undefined
         ? prepared !== null
         : groupFont && (this.sendWithQqFont() || dressFontControlsFont));
-    const hasText = elements.some((element) => element.kind === 'text' || element.kind === 'at');
+    const hasText =
+      !replyOnly && elements.some((element) => element.kind === 'text' || element.kind === 'at');
     const size =
       groupFont && prepared === undefined && hasText ? this.composerFontSize() : undefined;
     const font =

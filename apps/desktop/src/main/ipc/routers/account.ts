@@ -138,6 +138,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, extname, join } from 'node:path';
 import { requireChatApi } from './ai_api_status';
 import {
+  boostLiveDbWatch,
   getAppContext,
   requireBootstrap,
   dbEventBus,
@@ -7262,6 +7263,7 @@ export const accountRouter = router({
         targetId: input.targetId,
         ...(input.targetUin ? { targetUin: input.targetUin } : {}),
       });
+      boostLiveDbWatch(3000);
       return { ok: true };
     }),
 
@@ -8251,6 +8253,7 @@ export const accountRouter = router({
         random: z.number().int().positive().max(0x7fff_ffff).optional(),
         tempGroupCode: tempGroupCodeInput,
         elements: z.array(z.any()).min(1),
+        allowBareReply: z.boolean().optional(),
         dress: z.any().optional(),
         preparedChatFont: z
           .object({
@@ -8307,6 +8310,7 @@ export const accountRouter = router({
           ...(input.preparedChatFont !== undefined
             ? { preparedChatFont: input.preparedChatFont }
             : {}),
+          ...(input.allowBareReply ? { allowBareReply: true } : {}),
           ...(input.dress ? { dress: input.dress as never } : {}),
           beforeSend: checkCurrent,
           ...(input.transferId

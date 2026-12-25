@@ -1,8 +1,12 @@
 import { ChatAvatarMenuContext, ProfileChatShortcutContext } from '../../lib/chatNavigation';
 import { activateProfile, type ProfileShortcut } from '../../lib/profileClick';
-import { useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { IS_WEB } from '../../lib/target.shared';
-import { preferenceValue, useClientPreferences } from '../../lib/clientPreferences';
+import {
+  preferenceValue,
+  useClientPreferences,
+  usePreferenceValue,
+} from '../../lib/clientPreferences';
 import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from 'react';
 import {
   Bot,
@@ -62,6 +66,40 @@ import '../../styles/unsent-message.css';
 const swipeReplySlop = 10;
 const swipeReplyDistance = 59;
 const swipeReplyMaxOffset = 89;
+const COLLAPSE_LONG_MESSAGE_HEIGHT_PX = 440;
+const COLLAPSE_LONG_MESSAGE_THRESHOLD_PX = 520;
+const NON_COLLAPSIBLE_ELEMENT_TYPES = new Set([
+  'ark',
+  'multiMsg',
+  'structLongMsg',
+  'wallet',
+  'shareLocation',
+  'qqDynamic',
+  'file',
+  'onlineFile',
+  'onlineFolder',
+  'ptt',
+  'video',
+  'bubbleVideo',
+]);
+
+function mayHaveCollapsibleLongText(message: Message): boolean {
+  const elements = message.qqElements;
+  if (elements?.length) {
+    if (elements.some((el) => el.type && NON_COLLAPSIBLE_ELEMENT_TYPES.has(el.type))) return false;
+    const hasTextOrMarkdown = elements.some(
+      (el) => el.type === 'text' || el.type === 'markdown' || el.type === 'at',
+    );
+    if (!hasTextOrMarkdown) return false;
+  }
+  const body = message.body ?? '';
+  if (body.length >= 220) return true;
+  let breaks = 0;
+  for (let i = 0; i < body.length; i++) {
+    if (body.charCodeAt(i) === 10 && ++breaks >= 8) return true;
+  }
+  return false;
+}
 
 function OutgoingSendProgress({
   transferId,
@@ -94,6 +132,116 @@ function OutgoingSendProgress({
         </>
       )}
     </span>
+  );
+}
+
+export function MessageStickyAvatar({
+  message,
+  conversation,
+  sender,
+  mine,
+  senderName,
+  senderAvatarUrl,
+  senderSeed,
+  avatarBadge,
+  onAvatarClick,
+  getAvatarChatShortcut,
+  onAvatarContextMenu,
+}: {
+  message: Message;
+  conversation: Conversation;
+  sender: User & Partial<GroupMember>;
+  mine: boolean;
+  senderName: string;
+  senderAvatarUrl: string | null;
+  senderSeed: string;
+  avatarBadge?: import('react').ReactNode;
+  onAvatarClick?: (sender: User, anchor: { x: number; y: number }) => void;
+  getAvatarChatShortcut?: (sender: User) => ProfileShortcut | undefined;
+  onAvatarContextMenu?: (event: ReactMouseEvent, sender: User) => void;
+}) {
+  const pendantUrl = useSelfPendant();
+  const selfBubbleId = useSelfBubble();
+  const avatarRef = useRef<HTMLElement | null>(null);
+  const outgoingMetadata = Boolean(message.optimistic || message.outgoingId);
+  const decoration =
+    message.decoration ??
+    (mine && message.optimistic ? { bubbleId: selfBubbleId, fontId: 0, widgetId: 0 } : undefined);
+  const dress = useMessageRowDress(decoration, avatarRef, {
+    mine,
+    pending: outgoingMetadata,
+    fallbackPendant: pendantUrl,
+  });
+  const chatShortcut = useContext(ProfileChatShortcutContext);
+  function handleAvatarClick(event: ReactMouseEvent<HTMLButtonElement>) {
+    const rect = event.currentTarget.getBoundingClientRect();
+    const anchor =
+      event.detail === 0
+        ? { x: rect.left, y: rect.bottom, trigger: event.currentTarget }
+        : { x: event.clientX, y: event.clientY, trigger: event.currentTarget };
+    activateProfile(
+      event,
+      () => onAvatarClick?.(sender, anchor),
+      getAvatarChatShortcut
+        ? getAvatarChatShortcut(sender)
+        : !conversation.generated
+          ? chatShortcut?.({
+              kind: 'direct',
+              user: sender,
+              ...(conversation.type === 'group'
+                ? {
+                    pokeGroupCode: conversation.group.identityValue,
+                    tempSourceGroupCode: conversation.group.identityValue,
+                    tempSourceGroupName: conversation.group.name,
+                  }
+                : {}),
+            })
+          : undefined,
+    );
+  }
+  const avatarContent = (
+    <>
+      {!mine && conversation.generated?.kind === 'assistant' ? (
+        <span className="avatar weq-asst-avatar" aria-hidden>
+          <FEATURE_ICONS.assistant />
+        </span>
+      ) : (
+        <SenderAvatar
+          name={senderName}
+          uin={sender.identityValue}
+          avatarUrl={senderAvatarUrl}
+          seed={senderSeed}
+          widget={dress.widget}
+          fallbackUrl={dress.fallbackPendant}
+        />
+      )}
+      {!mine ? avatarBadge : null}
+    </>
+  );
+  const AvatarContainer = onAvatarClick ? 'button' : 'span';
+  return (
+    <AvatarContainer
+      ref={(node: HTMLElement | null) => {
+        avatarRef.current = node;
+      }}
+      className={cn(
+        onAvatarClick ? 'message-avatar-button' : 'message-avatar-wrap',
+        mine && 'is-self',
+      )}
+      {...(onAvatarClick
+        ? {
+            type: 'button',
+            'data-weq-force-click': 'profile',
+            'aria-label': `查看 ${senderName} 的资料`,
+            onClick: handleAvatarClick,
+          }
+        : {})}
+      onContextMenu={
+        onAvatarContextMenu ? (event) => onAvatarContextMenu(event, sender) : undefined
+      }
+    >
+      {avatarContent}
+    </AvatarContainer>
   );
 }
 
@@ -286,6 +434,34 @@ function MessageBubbleBody({
   } | null>(null);
   const lineRef = useRef<HTMLDivElement | null>(null);
   const bubbleRef = useRef<HTMLDivElement | null>(null);
+  const collapsibleContentRef = useRef<HTMLDivElement | null>(null);
+  const collapseLongMessages = usePreferenceValue('collapseLongMessages', false);
+  const collapseEligible =
+    collapseLongMessages && variant === 'timeline' && mayHaveCollapsibleLongText(message);
+  const [longTextOverflow, setLongTextOverflow] = useState(false);
+  const [longTextExpanded, setLongTextExpanded] = useState(false);
+  useEffect(() => {
+    setLongTextExpanded(false);
+    setLongTextOverflow(false);
+  }, [message.id, collapseEligible]);
+  useLayoutEffect(() => {
+    if (!collapseEligible) {
+      setLongTextOverflow(false);
+      return;
+    }
+    const el = collapsibleContentRef.current;
+    if (!el) return;
+    const measure = () => {
+      const next = el.scrollHeight > COLLAPSE_LONG_MESSAGE_THRESHOLD_PX;
+      setLongTextOverflow((prev) => (prev === next ? prev : next));
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [collapseEligible, message.body, message.qqElements]);
+  const isLongTextCollapsed = collapseEligible && longTextOverflow && !longTextExpanded;
   const [pendingActionId, setPendingActionId] = useState<string | null>(null);
   const [restoring, setRestoring] = useState(false);
   const [reeditArmed, setReeditArmed] = useState(false);
@@ -688,7 +864,6 @@ function MessageBubbleBody({
             type="button"
             className="weq-message-name-profile"
             data-weq-force-click="profile"
-            title="查看资料"
             aria-label={`查看 ${senderName} 的名片`}
             onClick={(event) => {
               event.stopPropagation();
@@ -830,6 +1005,7 @@ function MessageBubbleBody({
             optimisticText,
           ],
           ['.message-actions', message.actions],
+          ['.weq-collapsible-body', isLongTextCollapsed],
           [
             '.message-content, .weq-message-heading',
             dress.bubbleId,
@@ -878,7 +1054,37 @@ function MessageBubbleBody({
           </div>
         )}
         <div className="weq-repeat-content">
-          {content}
+          {collapseEligible ? (
+            <div className="weq-collapsible-wrap">
+              <div
+                ref={collapsibleContentRef}
+                className={cn('weq-collapsible-body', isLongTextCollapsed && 'is-collapsed')}
+                style={
+                  isLongTextCollapsed
+                    ? { maxHeight: `${COLLAPSE_LONG_MESSAGE_HEIGHT_PX}px` }
+                    : undefined
+                }
+              >
+                {content}
+              </div>
+              {longTextOverflow ? (
+                <button
+                  type="button"
+                  className="weq-message-fold-toggle"
+                  aria-expanded={longTextExpanded}
+                  onPointerDown={(event) => event.stopPropagation()}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    setLongTextExpanded((prev) => !prev);
+                  }}
+                >
+                  {longTextExpanded ? '收起' : '展开全文'}
+                </button>
+              ) : null}
+            </div>
+          ) : (
+            content
+          )}
           {hasSideMetadata ? (
             <MessageSideSlot
               action={sideAction}

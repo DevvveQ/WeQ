@@ -66,3 +66,77 @@
 .weq-timeline-scroll-preview-row[data-self] {
   inset-inline: auto 40px;
 }
+
+.weq-sticky-avatar-layer {
+  position: absolute;
+  top: 0;
+  inset-inline: 0;
+  z-index: 3;
+  pointer-events: none;
+}
+
+.weq-sticky-avatar-item {
+  position: absolute;
+  top: 0;
+  inset-inline-start: 0;
+  width: 36px;
+  height: 36px;
+  pointer-events: auto;
+  will-change: transform;
+}
+
+.weq-sticky-avatar-item.is-mine {
+  inset-inline-start: auto;
+  inset-inline-end: 0;
+}
+
+.weq-sticky-avatar-item.is-selection-mode:not(.is-mine) {
+  inset-inline-start: var(--weq-message-selection-lane, 30px);
+}
+
+:where(html[data-weq-layout='single']) .weq-sticky-avatar-item {
+  width: 42px;
+  height: 42px;
+}
+
+.weq-sticky-avatar-item .avatar {
+  width: 100%;
+  height: 100%;
+  font-size: 13px;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.weq-sticky-avatar-item .avatar img,
+.weq-sticky-avatar-item .avatar svg {
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-drag: none;
+  -webkit-user-select: none;
+}
+
+html[data-theme] .weq-sticky-avatar-item .message-avatar-button:focus-visible {
+  outline: none;
+}
+
+:where(:root:not([data-weq-input-modality='pointer']))
+  .weq-sticky-avatar-item
+  .message-avatar-button:focus-visible
+  :is(.avatar, .weq-qqshow-avatar:not([hidden])) {
+  outline: 2px solid var(--weq-accent-ink, var(--weq-fg-primary));
+  outline-offset: 0;
+}
+
+/* 横滑单条消息触发引用时隐藏悬浮头像，保持「横滑只带动当前行」且不重影。 */
+.weq-virtual-timeline:has(.message-line[data-swipe-dragging]) > .weq-sticky-avatar-layer {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.weq-virtual-timeline:has(.message-line[data-swipe-dragging])
+  .message-line[data-sticky-avatar-active]
+  > .message-avatar-slot
+  > :is(.message-avatar-wrap, .message-avatar-button) {
+  visibility: visible;
+  pointer-events: auto;
+}

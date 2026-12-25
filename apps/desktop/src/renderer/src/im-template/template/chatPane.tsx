@@ -361,6 +361,8 @@ import { useComposerFont } from './composerFontPanel.shared';
 import { useTabActive } from '../../components/RetainedTabs.shared';
 import { loadHiddenMessageIds, saveHiddenMessageIds } from './hiddenMessages';
 import { MessageRow } from './messageRow';
+import { MessageStickyAvatar } from './messageBubble';
+import { VirtualConversationBadge } from '../../components/VirtualConversationAvatar';
 import { grayTipOf, isAntiRecallInterceptTip, messageElements } from './messageRow.shared';
 import {
   buildGrayTipFoldProjection,
@@ -4638,7 +4640,7 @@ function ChatPaneContent({
       quoteToken: quote ? composerQuoteToken(quote) : null,
       options: sendsSpecialMedia
         ? { ...options, text: '', keepBody: true, omitQuote: true }
-        : options,
+        : { ...options, allowBareReply: preferenceValue('sendBareReply') },
     });
     if (
       !conversation ||
@@ -7376,7 +7378,7 @@ function ChatPaneContent({
               <button
                 className={cn('chat-title-text', 'weq-conversation-title-profile')}
                 type="button"
-                title={`${headerTitle} · ${conversation.type === 'group' ? '查看群名片' : '查看好友名片'}`}
+                aria-label={`${headerTitle}，${conversation.type === 'group' ? '查看群名片' : '查看好友名片'}`}
                 onClick={(event) => {
                   const trigger = event.currentTarget;
                   activateProfile(event, () => {
@@ -7409,7 +7411,7 @@ function ChatPaneContent({
                 )}
               </button>
             ) : (
-              <span className="chat-title-text" title={headerTitle}>
+              <span className="chat-title-text">
                 <span data-privacy-sensitive>{headerTitle}</span>
               </span>
             )}
@@ -7693,9 +7695,44 @@ function ChatPaneContent({
           unreadBoundaryClosing={Boolean(displayedUnreadBoundaryId && unreadDividerDismissed)}
           prewarmBudgetMiB={mediaSettings.data?.chatMessagePrewarmMiB}
           ownSenderId={user.id}
+          selectionMode={selectionMode}
+          renderStickyAvatar={
+            groupConsecutiveMessages
+              ? (message) => {
+                  const author = resolveMessageSender(message, conversation, user);
+                  const mine = isSelfIdentity(new Set(selfIdentityValues(user)), message.senderId);
+                  const senderName =
+                    message.historicalSenderName || author.displayName || author.username || '';
+                  return {
+                    mine,
+                    node: (
+                      <MessageStickyAvatar
+                        message={message}
+                        conversation={conversation}
+                        sender={author}
+                        mine={mine}
+                        senderName={senderName}
+                        senderAvatarUrl={author.avatarUrl}
+                        senderSeed={author.identityValue}
+                        avatarBadge={author.clone ? <VirtualConversationBadge /> : undefined}
+                        onAvatarClick={
+                          !selectionMode &&
+                          (conversation.type === 'group' || conversation.type === 'direct') &&
+                          effectiveOpenGroupMember
+                            ? rowAvatar
+                            : undefined
+                        }
+                        getAvatarChatShortcut={getAvatarShortcut}
+                        onAvatarContextMenu={!selectionMode ? rowAvatarMenu : undefined}
+                      />
+                    ),
+                  };
+                }
+              : undefined
+          }
           observeMessageVisibility={observeMessageVisibility}
         >
-          {(timeline, captureTimelineContent, rowSpacing, preview, rowCache) => (
+          {(timeline, captureTimelineContent, rowSpacing, preview, rowCache, stickyAvatar) => (
             <div
               className={cn(
                 'message-scroll',
@@ -8038,6 +8075,7 @@ function ChatPaneContent({
                     >
                       {preview}
                       {out}
+                      {stickyAvatar}
                     </div>
                   );
                 })()

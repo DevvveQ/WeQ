@@ -178,8 +178,6 @@ export function formatResetValue(value: unknown, id = ''): string {
     if (value === 'cached') return '缓存时';
     if (value === 'received') return '收到时';
   }
-  if (id === 'theme-font:specialNumberFont' && typeof value === 'boolean')
-    return value ? '特殊数字字体' : '跟随界面字体';
   if (id === 'attach:qqCapabilityMode' && isQqCapabilityMode(value))
     return QQ_CAPABILITY_MODE_LABELS[value];
   if (id === 'startup-system:autostart' && value === 'requiresApproval') return '等待系统批准';
@@ -221,6 +219,7 @@ export function formatResetValue(value: unknown, id = ''): string {
     return comicStyleLabel(value);
   if (id === 'group-events-comic:comicImageSize' && isComicImageSize(value))
     return COMIC_IMAGE_SIZE_LABELS[value].label;
+  if (id === 'conversation-order:density') return value === 'compact' ? '开启' : '关闭';
   if (id === 'damage-reminder:suppressDbDamageReminder' && typeof value === 'boolean')
     return value ? '不再提醒' : '显示提醒';
   if (value === true) return '开启';
@@ -306,6 +305,8 @@ export function formatResetValue(value: unknown, id = ''): string {
     if (/Days$/.test(key)) return `${value} 天`;
     if (/MiB$/.test(key)) return `${value} MiB`;
   }
+  if (typeof value === 'string' && id === 'message-content:multiImageLayout')
+    return value === 'sequence' ? '逐张顺序' : '九宫格';
   if (typeof value === 'string' && (id === 'rkey:enabled' || id === 'sse-targets:enabled'))
     return '已启用一个目标';
   return typeof value === 'string' ? (labels[value] ?? value) : String(value);

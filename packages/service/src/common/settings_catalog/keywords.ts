@@ -43,7 +43,7 @@ export const SETTINGS_KEYWORDS: Readonly<Record<string, readonly string[]>> = {
     '崩坏：星穹铁道',
     '毛玻璃',
   ],
-  'interface-density': ['舒适', '紧凑'],
+  'interface-density': ['界面密度', '舒适', '紧凑', '列表密度', '会话行高'],
   'read-first-unread': ['续读', '第一条未读', '从第一条新消息开始阅读'],
   'show-reading-position-button': ['手动续读'],
   'merge-chat-jump-buttons': ['聊天跳转按钮', '合并显示'],

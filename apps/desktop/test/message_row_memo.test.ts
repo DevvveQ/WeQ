@@ -16,8 +16,10 @@ import { useStableCallback } from '../src/renderer/src/hooks/useStableCallback';
 import { mergeRefreshedWindow } from '../src/renderer/src/lib/conversationRefresh';
 import {
   messageGroups,
+  messageGroupSpans,
   selectedMessageLayout,
 } from '../src/renderer/src/im-template/template/chatTimelineModel';
+import { estimateTimelineRowHeight } from '../src/renderer/src/lib/timelinePreload';
 import type { Message } from '../src/renderer/src/im-template/template/types';
 
 vi.mock('../src/renderer/src/trpc/client', () => {
@@ -411,4 +413,28 @@ it('行级回调引用稳定，但事件执行的是最新已提交的实现', (
     act(() => root.unmount());
     host.remove();
   }
+});
+
+it('messageGroupSpans 提取跨行连续发言组范围，多图估算按模式切换', () => {
+  expect(
+    messageGroupSpans([undefined, 'first', 'middle', 'last', undefined, 'first', 'last']),
+  ).toEqual([
+    { firstRowIndex: 1, lastRowIndex: 3, firstMessageIndex: 1 },
+    { firstRowIndex: 5, lastRowIndex: 6, firstMessageIndex: 5 },
+  ]);
+  const pics: Message = {
+    id: 'm-pics',
+    conversationId: 'c1',
+    senderId: 'u1',
+    body: '',
+    createdAt: '2026-12-25T12:00:00+08:00',
+    qqElements: [
+      { type: 'pic', data: { width: 800, height: 800 } },
+      { type: 'pic', data: { width: 800, height: 800 } },
+      { type: 'pic', data: { width: 800, height: 800 } },
+    ],
+  };
+  const gridHeight = estimateTimelineRowHeight(pics, { multiImageLayout: 'grid' });
+  const sequenceHeight = estimateTimelineRowHeight(pics, { multiImageLayout: 'sequence' });
+  expect(sequenceHeight).toBeGreaterThan(gridHeight);
 });

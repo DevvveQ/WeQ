@@ -115,7 +115,7 @@ describe('恢复默认设置的可读预览', () => {
       { label: '将隐藏', text: '学校' },
       {
         label: '个人资料顺序',
-        text: '性别 → 年龄 → 生日 → 星座 → 生肖 → 血型 → 感情状况 → 所在地 → 学校 → 职业 → 公司 → 公司所在地 → 公司详细地址 → 邮箱 → 个人说明',
+        text: '性别 → 年龄 → 生日 → 星座 → 生肖 → 血型 → 所在地 → 学校 → 职业 → 公司 → 邮箱 → 个人说明 → 感情状况 → 公司所在地 → 公司详细地址',
       },
     ]);
   });
@@ -127,7 +127,12 @@ describe('恢复默认设置的可读预览', () => {
     ).toEqual([{ label: '已是默认', text: '字段显示与排列顺序均为默认设置' }]);
     const current = structuredClone(DEFAULT_CONTACT_CARD);
     current.groupOrder.reverse();
-    current.order.splice(-2, 2, 'clientHistory', 'senderNameHistory');
+    const names = current.order.indexOf('senderNameHistory');
+    const clients = current.order.indexOf('clientHistory');
+    [current.order[names], current.order[clients]] = [
+      current.order[clients]!,
+      current.order[names]!,
+    ];
     expect(
       describeSettingsReset(item('contact-card:contactCard', current, DEFAULT_CONTACT_CARD)),
     ).toEqual([

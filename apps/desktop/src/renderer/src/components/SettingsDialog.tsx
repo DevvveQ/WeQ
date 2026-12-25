@@ -279,6 +279,18 @@ const ACCENT_PRESETS = [
   '#8b5cf6',
 ];
 
+function CompactListToggle() {
+  const density = useThemeStore((state) => state.density);
+  const setDensity = useThemeStore((state) => state.setDensity);
+  return (
+    <Toggle
+      label="紧凑列表"
+      checked={density === 'compact'}
+      onChange={(checked) => setDensity(checked ? 'compact' : 'comfortable')}
+    />
+  );
+}
+
 export function SettingsDialog(props: SettingsWorkspaceProps): ReactElement {
   return <SettingsWorkspace {...props} PageContent={SettingsPageContent} />;
 }
@@ -674,30 +686,17 @@ function AppearanceSection({
                 control={
                   <SharedDisplayToggle
                     name="showDeletedInRegularView"
-                    label="在常规视图显示已删除会话"
+                    label="在常规视图显示已删除会话入口"
                     fallback={false}
                   />
                 }
               />
-            </Card>
-          )}
-          {page === 'chat-messages' && (
-            <Card title="常规视图未读角标" icon={<Bell size={15} />} resetId="conversation-markers">
-              <ConversationListBadgeRows />
-            </Card>
-          )}
-          {page === 'chat-messages' && (
-            <Card
-              title="全部会话视图"
-              icon={<MessagesSquare size={15} />}
-              resetId="conversation-scope"
-            >
               <Row
                 settingId="all-conversations-include-hidden"
                 control={
                   <SharedDisplayToggle
                     name="allConversationsIncludeHidden"
-                    label="包含已隐藏会话"
+                    label="在全部会话视图包含已隐藏会话"
                     fallback={false}
                   />
                 }
@@ -707,11 +706,21 @@ function AppearanceSection({
                 control={
                   <SharedDisplayToggle
                     name="allConversationsIncludeDeleted"
-                    label="包含已删除会话"
+                    label="在全部会话视图包含已删除会话"
                     fallback={false}
                   />
                 }
               />
+              <Row
+                settingId="interface-density"
+                desc="缩小桌面端会话与联系人列表的行高和头像尺寸，一屏显示更多条目；窄屏与触屏保留适合点击的高度。"
+                control={<CompactListToggle />}
+              />
+            </Card>
+          )}
+          {page === 'chat-messages' && (
+            <Card title="常规视图未读角标" icon={<Bell size={15} />} resetId="conversation-markers">
+              <ConversationListBadgeRows />
             </Card>
           )}
           {page === 'message-display' && (
@@ -836,6 +845,11 @@ function AppearanceSection({
                     fallback={true}
                   />
                 }
+              />
+              <Row
+                settingId="quote-bare-reply"
+                desc="引用消息且未输入正文时不自动补空格，直接发送裸引用；部分客户端（如 iOS QQ）无法渲染裸引用消息。"
+                control={<SharedDisplayToggle name="sendBareReply" label="允许发送裸引用" />}
               />
             </Card>
           )}

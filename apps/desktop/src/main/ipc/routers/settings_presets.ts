@@ -49,7 +49,6 @@ const clientValues = {
   accent: ['', '#8b5cf6'],
   background: ['plain', 'dots'],
   componentStyle: ['qqnt', 'yunli'],
-  specialNumberFont: [false, true],
   showInteractionBadge: [false, true],
   showTypingBadge: [false, true],
   groupConsecutiveMessages: [false, true],
@@ -64,6 +63,7 @@ const clientValues = {
   closeConversationOutsideView: [true, false],
   autoFetchMissingContext: [false, true],
   autoMentionOnQuote: [true, false],
+  sendBareReply: [false, true],
   slashEmojiAutoReplace: [true, false],
   stickerClickModeWide: ['insert', 'smart'],
   stickerClickModeNarrow: ['send', 'smart'],
@@ -229,6 +229,10 @@ function planSettingsPreset(current: AppSettings, preset: SettingsPresetId) {
     )
   )
     patch.voiceTranscribe = { autoTranscribe: geek };
+
+  const targetAutoOcrMode = geek ? 'cached' : 'off';
+  if (change('ocr-online:autoMode', '图片消息自动 OCR', current.ocr.autoMode, targetAutoOcrMode))
+    patch.ocr = { autoMode: targetAutoOcrMode };
 
   const visible = Object.fromEntries(
     contactFields.flatMap((key) =>

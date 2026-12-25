@@ -490,7 +490,6 @@ function MentionNode({
       className={cn('qq-at-element', clickable && 'cursor-pointer hover:underline')}
       data-weq-at-uid={uid || undefined}
       data-weq-at-uin={uin || undefined}
-      title={`UID: ${uid || 'unknown'}`}
       role={clickable ? 'button' : undefined}
       data-weq-force-click={clickable ? 'profile' : undefined}
       tabIndex={clickable ? 0 : undefined}
@@ -1122,7 +1121,8 @@ function QqMessageContentBody({
   const textMarkdownOn = useContext(TextMarkdownContext);
   const { enabled: linkPreviewOn } = useContext(LinkPreviewContext);
   const openGallery = useChatMediaOpen();
-  const groupImages = !preserveOrder && Boolean(openGallery);
+  const multiImageLayout = usePreferenceValue('multiImageLayout', 'grid');
+  const groupImages = !preserveOrder && Boolean(openGallery) && multiImageLayout !== 'sequence';
   /**
    * 通话气泡查录音要用的会话身份。`conversation` 没传时（转发窗口 / 导出预览）
    * 退回 `ConvContext`（那里只有群号），再拿不到就干脆不查 —— 宁可没有播放按钮，

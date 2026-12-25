@@ -37,6 +37,8 @@ export type StickerClickMode = (typeof STICKER_CLICK_MODES)[number];
 export const STICKER_CLICK_MODE_KEYS = ['stickerClickModeWide', 'stickerClickModeNarrow'] as const;
 export const INPUT_STATUS_DISPLAY_MODES = ['off', 'unsent', 'all'] as const;
 export type InputStatusDisplayMode = (typeof INPUT_STATUS_DISPLAY_MODES)[number];
+export const MULTI_IMAGE_LAYOUTS = ['grid', 'sequence'] as const;
+export type MultiImageLayout = (typeof MULTI_IMAGE_LAYOUTS)[number];
 export const MESSAGE_META_DISPLAY_MODES = ['off', 'hover', 'always'] as const;
 export type MessageMetaDisplayMode = (typeof MESSAGE_META_DISPLAY_MODES)[number];
 export const MESSAGE_META_DISPLAY_KEYS = [
@@ -98,7 +100,6 @@ export const preferenceDefaults = {
   background: 'plain',
   componentStyle: 'qqnt',
   density: 'comfortable',
-  specialNumberFont: false,
   mailListWidth: 360,
   showMessageBubble: true,
   showMessageFont: false,
@@ -113,6 +114,8 @@ export const preferenceDefaults = {
   showReactionEvents: false,
   showInputStatusEvents: 'off' as InputStatusDisplayMode,
   animateInlineFaces: true,
+  multiImageLayout: 'grid' as MultiImageLayout,
+  collapseLongMessages: false,
   groupConsecutiveMessages: false,
   collapseConsecutiveGrayTips: false,
   collapseGrayTipsThreshold: 3,
@@ -129,6 +132,7 @@ export const preferenceDefaults = {
   showGroupMemberTitle: true,
   autoMentionOnQuote: true,
   backspaceRemovesQuote: true,
+  sendBareReply: false,
   slashEmojiEnabled: true,
   slashEmojiAutoReplace: true,
   memeSuggestEnabled: true,
@@ -193,10 +197,11 @@ export const SETTINGS_BADGE_SETTINGS = [
   ['showUpdateBadge', 'update-badge', '增强包更新'],
   ['showSoftwareUpdateBadge', 'software-update-badge', '软件更新'],
 ] as const satisfies readonly (readonly [PreferenceKey, string, string])[];
-const retiredUnreadPreferences = new Set([
+const retiredBooleanPreferences = new Set([
   'showConversationUnreadBadge',
   'showAssistantUnreadBadge',
   'showMailItemUnreadBadge',
+  'specialNumberFont',
 ]);
 export const displayPreferenceKeys: readonly PreferenceKey[] = [
   'showMessageUnreadBadge',
@@ -303,6 +308,7 @@ export function validatePreferencePatch(value: unknown): asserts value is Prefer
       valid = STICKER_CLICK_MODES.some((mode) => mode === entry);
     else if (key === 'showInputStatusEvents')
       valid = INPUT_STATUS_DISPLAY_MODES.some((mode) => mode === entry);
+    else if (key === 'multiImageLayout') valid = MULTI_IMAGE_LAYOUTS.some((mode) => mode === entry);
     else if (MESSAGE_META_DISPLAY_KEYS.some((modeKey) => modeKey === key)) {
       if (typeof entry === 'boolean') {
         if (!Object.isFrozen(value)) value[key] = entry ? 'always' : 'off';
@@ -316,7 +322,7 @@ export function validatePreferencePatch(value: unknown): asserts value is Prefer
         if (!Object.isFrozen(value)) value[key] = entry === 'all';
         valid = true;
       }
-    } else if (Object.hasOwn(preferenceDefaults, key) || retiredUnreadPreferences.has(key))
+    } else if (Object.hasOwn(preferenceDefaults, key) || retiredBooleanPreferences.has(key))
       valid = typeof entry === 'boolean';
     if (!valid) throw new Error(`无效的共享偏好：${key}`);
   }

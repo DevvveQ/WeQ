@@ -755,3 +755,32 @@ it('私聊语音 msgType=208 也采集实时设备来源', () => {
     },
   ]);
 });
+
+it('coalesceLiveDbWatch 支持主动动作即时放行与 flushNow 冲刷', () => {
+  vi.useFakeTimers();
+  try {
+    const flushed: string[] = [];
+    let boosted = false;
+    const watch = coalesceLiveDbWatch(
+      {
+        dbPath: '/tmp/nt_msg.db',
+        onDbFileChangeHook(file) {
+          flushed.push(file.path);
+        },
+      },
+      () => true,
+      () => boosted,
+    );
+    watch.onDbFileChangeHook({ path: '/tmp/nt_msg.db', name: 'nt_msg.db', mtimeMs: 1 });
+    expect(flushed).toEqual([]);
+    watch.flushNow();
+    expect(flushed).toEqual(['/tmp/nt_msg.db']);
+
+    boosted = true;
+    watch.onDbFileChangeHook({ path: '/tmp/nt_msg.db', name: 'nt_msg.db', mtimeMs: 2 });
+    expect(flushed).toEqual(['/tmp/nt_msg.db', '/tmp/nt_msg.db']);
+    watch.dispose();
+  } finally {
+    vi.useRealTimers();
+  }
+});

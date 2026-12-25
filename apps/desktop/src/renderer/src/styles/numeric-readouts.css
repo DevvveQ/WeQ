@@ -1,10 +1,4 @@
-:root {
-  --weq-font-number:
-    'Segoe UI Variable Display', 'SF Pro Display', 'DIN Alternate', 'Bahnschrift', var(--font-sans);
-  --weq-number-cap-height: 0.75;
-}
-
-/* 计时和列表始终使用等宽数字，字体由外观设置切换。 */
+/* 计时和列表始终使用等宽数字（跟随界面字体，保持中英数字字重一致）。 */
 :where(
   .weq-number:not(:where(input)),
   .weq-time-label,
@@ -215,11 +209,6 @@
   .weq-perf-chart-tooltip > strong
 ):not(:where(.weq-report-root *)) {
   font-variant-numeric: tabular-nums;
-
-  :root:not([data-special-number-font='off']) & {
-    font-family: var(--weq-font-number);
-    font-size-adjust: cap-height var(--weq-number-cap-height);
-  }
 }
 
 /* 含说明文字的读数行，只让数字等宽。 */

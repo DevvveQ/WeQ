@@ -37,6 +37,12 @@
  * 路径指向 pnpm 在 apps/desktop/node_modules 下建的 streamdown 软链，改目录结构时要跟着改。 */
 @source '../../../../node_modules/streamdown/dist/*.js';
 
+/* 禁用移动 WebView 自动字体放大（Font Boosting），避免断连或 DOM 重排引发字号跳变。 */
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
 /* ──────────────────────────────────────────────────────────────────────
  * Design tokens. shadcn/ui-compatible variable names mapped to Tailwind v4's
  * theme via `@theme inline` so utilities like `bg-background` work directly.
@@ -5190,7 +5196,7 @@ html[data-theme='dark'] .app-shell .rail-footer .weq-rail-privacy-btn {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  font-size: 13px;
+  font-size: 14.5px;
   font-weight: 600;
   color: var(--weq-fg-primary);
 }
@@ -5288,9 +5294,9 @@ html[data-theme='dark'] .app-shell .rail-footer .weq-rail-privacy-btn {
 }
 
 .weq-set-row-label {
-  font-size: 14px;
-  font-weight: 500;
-  color: var(--weq-fg-primary);
+  font-size: 13.5px;
+  font-weight: 450;
+  color: color-mix(in srgb, var(--weq-fg-primary) 92%, var(--weq-fg-secondary));
 }
 
 .weq-set-row-icon {
@@ -6402,14 +6408,17 @@ html[data-theme='dark'] .weq-settings-nav {
 html[data-theme='dark'] .weq-settings-nav-title,
 html[data-theme='dark'] .weq-settings-section,
 html[data-theme='dark'] .weq-set,
-html[data-theme='dark'] .weq-set-row-label,
 html[data-theme='dark'] .weq-set-hero-name,
 html[data-theme='dark'] .weq-set-card-title {
-  color: #edf2f7;
+  color: var(--weq-fg-primary);
+}
+
+html[data-theme='dark'] .weq-set-row-label {
+  color: color-mix(in srgb, var(--weq-fg-primary) 92%, var(--weq-fg-secondary));
 }
 
 html[data-theme='dark'] .weq-settings-nav-item {
-  color: #d5dde6;
+  color: color-mix(in srgb, var(--weq-fg-primary) 86%, var(--weq-fg-secondary));
 }
 
 html[data-theme='dark'] .weq-settings-nav-item:hover {
@@ -6432,7 +6441,7 @@ html[data-theme='dark'] .weq-set-account-dir,
 html[data-theme='dark'] .weq-set-account-uin,
 html[data-theme='dark'] .weq-settings-appearance-head span,
 html[data-theme='dark'] .weq-cp-preview-label {
-  color: #99a7b8;
+  color: var(--weq-fg-secondary);
 }
 
 html[data-theme='dark'] .weq-settings-appearance-card,

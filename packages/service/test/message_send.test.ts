@@ -2026,7 +2026,7 @@ describe('MessageSendService.sendText（离线集成）', () => {
     },
   );
 
-  it('元素接口仅引用补空格，不修改入参；引用加表情不补空格', async () => {
+  it('元素接口仅引用默认补空格且允许裸引用直发，群聊纯引用不附带个性字体', async () => {
     const native = fakeNative();
     const svc = new MessageSendService(native as never, fakeSession(), () => 1);
     const elements = [{ kind: 'reply' as const, origMsgSeq: 7 }];
@@ -2035,6 +2035,26 @@ describe('MessageSendService.sendText（离线集成）', () => {
     expect(
       decode(SEND_MESSAGE_REQUEST, native.calls.at(-1)!.body).messageBody.richText.elems,
     ).toMatchObject([{ replyElement: { origMsgSeq: [7] } }, { text: { str: ' ' } }]);
+
+    await svc.sendElements({
+      peerType: 'group',
+      targetId: '2863253201',
+      elements,
+      allowBareReply: true,
+      preparedChatFont: { fontId: 54981, fontId2Raw: 0x0000c5d6, fontSizeRaw: 2000 },
+    });
+    const bareElems = decode(SEND_MESSAGE_REQUEST, native.calls.at(-1)!.body).messageBody.richText
+      .elems as Record<string, unknown>[];
+    expect(bareElems.some((el) => 'replyElement' in el)).toBe(true);
+    expect(bareElems.some((el) => 'text' in el)).toBe(false);
+    const bareFont = (
+      bareElems.find((el) => 'generalFlags' in el)?.generalFlags as
+        | { font?: { fontId2?: number; flag34?: number } }
+        | undefined
+    )?.font;
+    expect(bareFont?.fontId2 ?? 0).not.toBe(0x0000c5d6);
+    expect(bareFont?.flag34 ?? 0).not.toBe(2000);
+
     await svc.sendElements({
       peerType: 'c2c',
       targetId: '20002',

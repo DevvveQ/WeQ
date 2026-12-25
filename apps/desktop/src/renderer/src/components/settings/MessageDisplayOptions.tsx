@@ -5,6 +5,7 @@ import {
   type InputStatusDisplayMode,
   type MessageMetaDisplayKey,
   type MessageMetaDisplayMode,
+  type MultiImageLayout,
 } from '@weq/service/client-preferences';
 import {
   changePreference,
@@ -30,6 +31,11 @@ const inputStatusOptions = [
   { value: 'unsent', label: '仅未发送' },
   { value: 'all', label: '全部' },
 ] as const;
+
+const multiImageLayoutOptions = [
+  { value: 'grid', label: '九宫格' },
+  { value: 'sequence', label: '逐张顺序' },
+] as const satisfies readonly { value: MultiImageLayout; label: string }[];
 
 const messageMetaModeOptions = [
   { value: 'off', label: '关闭' },
@@ -101,6 +107,19 @@ function InputStatusDisplayControl() {
       options={inputStatusOptions}
       value={value}
       onChange={(next) => void changePreference('showInputStatusEvents', next)}
+    />
+  );
+}
+
+function MultiImageLayoutControl() {
+  useClientPreferences((state) => state.tick);
+  const value = preferenceValue('multiImageLayout', 'grid');
+  return (
+    <ModeSelectControl<MultiImageLayout>
+      label="多图排版"
+      options={multiImageLayoutOptions}
+      value={value}
+      onChange={(next) => void changePreference('multiImageLayout', next)}
     />
   );
 }
@@ -265,8 +284,19 @@ export function MessageDisplayOptions() {
           control={<SharedDisplayToggle name="animateInlineFaces" label="播放小表情动画" />}
         />
         <Row
+          settingId="multi-image-layout"
+          label="多图排版"
+          desc="单条消息含多张图片时，按紧凑九宫格合并展示，或保持原始图文顺序逐张排列。"
+          control={<MultiImageLayoutControl />}
+        />
+        <Row
+          settingId="collapse-long-messages"
+          desc="单条文字消息过长时默认折叠预览并显示「展开全文」，可随时展开或收起。"
+          control={<SharedDisplayToggle name="collapseLongMessages" label="自动折叠超长消息" />}
+        />
+        <Row
           settingId="group-consecutive-messages"
-          desc="同一人的连续发言只在组首显示头像和发送者信息。"
+          desc="同一人的连续发言只在组首显示头像和发送者信息，长串发言滚动时头像随视口贴边跟随。"
           control={<SharedDisplayToggle name="groupConsecutiveMessages" label="合并连续发言" />}
         />
         <Row

@@ -100,7 +100,7 @@ export function WebConnectionStatus() {
   }, [nativeState, nativeRecovery, notificationToast]);
 
   useEffect(() => {
-    if (shellReady && nativeState && status !== 'connected')
+    if (shellReady && nativeState && status === 'reconnecting')
       window.weqRemoteShell?.connectionFailed?.();
   }, [nativeState, shellReady, status]);
 

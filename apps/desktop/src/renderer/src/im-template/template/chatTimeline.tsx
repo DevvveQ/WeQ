@@ -1,22 +1,29 @@
 import {
   Component,
   useCallback,
+  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
+  useState,
   type Key,
   type ReactNode,
   type RefObject,
 } from 'react';
 import { normalizeChatMessagePrewarmMiB } from '@weq/service/chat-message-prewarm';
 import { useVirtualTimeline } from '../../hooks/useVirtualTimeline';
+import { usePreferenceValue } from '../../lib/clientPreferences';
 import { estimateTimelineRowHeight } from '../../lib/timelinePreload';
 import { estimateTimelinePrewarmBytes } from '../../lib/timelinePrewarm';
 import { IS_ELECTRON } from '../../lib/target.shared';
 import { deletionIdentity } from '../../lib/messageDeletion';
 import type { Message } from './types';
 import type { TimelineDisplayRow } from './grayTipFold';
-import { messageTimelineSpacing, type MessageGroupPosition } from './chatTimelineModel';
+import {
+  messageGroupSpans,
+  messageTimelineSpacing,
+  type MessageGroupPosition,
+} from './chatTimelineModel';
 import {
   messageElement,
   timelineViewport,
@@ -65,6 +72,8 @@ type ChatTimelineProps = {
   unreadBoundaryClosing?: boolean;
   prewarmBudgetMiB?: number;
   ownSenderId: string;
+  selectionMode?: boolean;
+  renderStickyAvatar?: (message: Message) => { mine: boolean; node: ReactNode } | null;
   observeMessageVisibility: () => TimelineVisibility | undefined;
   children: (
     timeline: Pick<
@@ -75,6 +84,7 @@ type ChatTimelineProps = {
     rowSpacing: (index: number) => number,
     preview: ReactNode,
     rowCache: TimelineRowCache,
+    stickyAvatar: ReactNode,
   ) => ReactNode;
 };
 
@@ -696,9 +706,12 @@ function ChatTimelineContent({
   prewarmBudgetMiB,
   deleted,
   ownSenderId,
+  selectionMode,
+  renderStickyAvatar,
   observeMessageVisibility,
   children,
 }: ChatTimelineProps) {
+  const multiImageLayout = usePreferenceValue('multiImageLayout', 'grid');
   const ids = useMemo(
     () => (displayRows ? displayRows.map((row) => row.id) : messages.map(({ id }) => id)),
     [displayRows, messages],
@@ -739,11 +752,15 @@ function ChatTimelineContent({
                   ? row.message.emptyKind === 'syncPlaceholder'
                     ? 26
                     : 30
-                  : estimateTimelineRowHeight(row.message)) + rowSpacing(index)
+                  : estimateTimelineRowHeight(row.message, { multiImageLayout })) +
+                rowSpacing(index)
               : (row.kind === 'fold-collapsed' ? 36 : 28) + rowSpacing(index),
           )
-        : messages.map((message, index) => estimateTimelineRowHeight(message) + rowSpacing(index)),
-    [displayRows, messages, rowSpacing],
+        : messages.map(
+            (message, index) =>
+              estimateTimelineRowHeight(message, { multiImageLayout }) + rowSpacing(index),
+          ),
+    [displayRows, messages, multiImageLayout, rowSpacing],
   );
   const estimateSize = useCallback(
     (index: number) => estimatedHeights[index] ?? 96,
@@ -817,6 +834,206 @@ function ChatTimelineContent({
       cancelled = true;
     };
   }, [observeMessageVisibility, renderedItems]);
+  const groupSpans = useMemo(
+    () =>
+      groupPositions && renderStickyAvatar
+        ? messageGroupSpans(
+            groupPositions,
+            displayRows
+              ? (rowIndex) => {
+                  const row = displayRows[rowIndex];
+                  return row?.kind === 'message' ? row.messageIndex : undefined;
+                }
+              : undefined,
+            displayRows ? displayRows.length : messages.length,
+          )
+        : [],
+    [displayRows, groupPositions, messages.length, renderStickyAvatar],
+  );
+  const [stickyGroup, setStickyGroup] = useState<{
+    firstRowIndex: number;
+    messageId: string;
+    message: Message;
+  } | null>(null);
+  const stickyItemRef = useRef<HTMLDivElement | null>(null);
+  const stickyYRef = useRef(0);
+  const hiddenAvatarLineRef = useRef<HTMLElement | null>(null);
+  const clearHiddenAvatarLine = useCallback(() => {
+    if (hiddenAvatarLineRef.current) {
+      hiddenAvatarLineRef.current.removeAttribute('data-sticky-avatar-active');
+      hiddenAvatarLineRef.current = null;
+    }
+  }, []);
+  const syncStickyAvatar = useCallback(() => {
+    const scrollEl = scrollRef.current;
+    const contentEl = contentRef.current;
+    if (!active || !groupSpans.length || !renderStickyAvatar || !scrollEl || !contentEl) {
+      clearHiddenAvatarLine();
+      setStickyGroup((prev) => (prev === null ? prev : null));
+      return;
+    }
+    const visibleTop = scrollEl.scrollTop - contentEl.offsetTop;
+    const viewportTop = visibleTop + 8;
+    const avatarSize = document.documentElement.dataset.weqLayout === 'single' ? 42 : 36;
+    const cache = timeline.enabled ? timeline.virtualizer.measurementsCache : null;
+    const getSpanStart = (rowIndex: number): number | null => {
+      if (cache) {
+        const m = cache[rowIndex];
+        return m ? m.start : null;
+      }
+      const el = contentEl.querySelector<HTMLElement>(
+        `:scope > .weq-virtual-timeline-row[data-index="${rowIndex}"]`,
+      );
+      return el ? el.offsetTop : null;
+    };
+    let lo = 0;
+    let hi = groupSpans.length - 1;
+    let candidate = -1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const start = getSpanStart(groupSpans[mid]!.firstRowIndex);
+      if (start !== null && start < viewportTop) {
+        candidate = mid;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    if (candidate < 0) {
+      clearHiddenAvatarLine();
+      setStickyGroup((prev) => (prev === null ? prev : null));
+      return;
+    }
+    const span = groupSpans[candidate]!;
+    const firstRowEl = contentEl.querySelector<HTMLElement>(
+      `:scope > .weq-virtual-timeline-row[data-index="${span.firstRowIndex}"]`,
+    );
+    const firstLineEl = firstRowEl?.querySelector<HTMLElement>('.message-line') ?? null;
+    let groupTop: number;
+    let groupBottom: number;
+    if (cache) {
+      const firstM = cache[span.firstRowIndex];
+      const lastM = cache[span.lastRowIndex];
+      if (!firstM || !lastM) {
+        clearHiddenAvatarLine();
+        setStickyGroup((prev) => (prev === null ? prev : null));
+        return;
+      }
+      groupTop = firstM.start + (firstLineEl ? firstLineEl.offsetTop : 0);
+      groupBottom = lastM.end - rowSpacing(span.lastRowIndex);
+    } else {
+      const lastRowEl = contentEl.querySelector<HTMLElement>(
+        `:scope > .weq-virtual-timeline-row[data-index="${span.lastRowIndex}"]`,
+      );
+      if (!firstRowEl || !lastRowEl) {
+        clearHiddenAvatarLine();
+        setStickyGroup((prev) => (prev === null ? prev : null));
+        return;
+      }
+      groupTop = firstRowEl.offsetTop + (firstLineEl ? firstLineEl.offsetTop : 0);
+      groupBottom = lastRowEl.offsetTop + lastRowEl.offsetHeight - rowSpacing(span.lastRowIndex);
+    }
+    if (
+      viewportTop <= groupTop ||
+      groupBottom <= visibleTop ||
+      groupBottom - groupTop <= avatarSize
+    ) {
+      clearHiddenAvatarLine();
+      setStickyGroup((prev) => (prev === null ? prev : null));
+      return;
+    }
+    const clampedY = Math.max(groupTop, Math.min(viewportTop, groupBottom - avatarSize));
+    if (clampedY + avatarSize <= visibleTop) {
+      clearHiddenAvatarLine();
+      setStickyGroup((prev) => (prev === null ? prev : null));
+      return;
+    }
+    const message = messages[span.firstMessageIndex];
+    if (!message) {
+      clearHiddenAvatarLine();
+      setStickyGroup((prev) => (prev === null ? prev : null));
+      return;
+    }
+    if (hiddenAvatarLineRef.current !== firstLineEl) {
+      clearHiddenAvatarLine();
+      if (firstLineEl) {
+        firstLineEl.setAttribute('data-sticky-avatar-active', '');
+        hiddenAvatarLineRef.current = firstLineEl;
+      }
+    }
+    stickyYRef.current = clampedY;
+    if (stickyItemRef.current) {
+      stickyItemRef.current.style.transform = `translate3d(0, ${Math.round(clampedY)}px, 0)`;
+    }
+    setStickyGroup((prev) =>
+      prev && prev.firstRowIndex === span.firstRowIndex && prev.messageId === message.id
+        ? prev
+        : { firstRowIndex: span.firstRowIndex, messageId: message.id, message },
+    );
+  }, [
+    active,
+    clearHiddenAvatarLine,
+    contentRef,
+    groupSpans,
+    messages,
+    renderStickyAvatar,
+    rowSpacing,
+    scrollRef,
+    timeline.enabled,
+    timeline.virtualizer,
+  ]);
+  useEffect(() => {
+    const scrollEl = scrollRef.current;
+    if (!active || !groupSpans.length || !renderStickyAvatar || !scrollEl) {
+      clearHiddenAvatarLine();
+      setStickyGroup((prev) => (prev === null ? prev : null));
+      return;
+    }
+    let frame = 0;
+    const schedule = () => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        syncStickyAvatar();
+      });
+    };
+    scrollEl.addEventListener('scroll', schedule, { passive: true });
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(schedule) : null;
+    ro?.observe(scrollEl);
+    if (contentRef.current) ro?.observe(contentRef.current);
+    return () => {
+      scrollEl.removeEventListener('scroll', schedule);
+      ro?.disconnect();
+      if (frame) cancelAnimationFrame(frame);
+      clearHiddenAvatarLine();
+    };
+  }, [
+    active,
+    clearHiddenAvatarLine,
+    contentRef,
+    groupSpans,
+    renderStickyAvatar,
+    scrollRef,
+    syncStickyAvatar,
+  ]);
+  useLayoutEffect(() => {
+    syncStickyAvatar();
+  }, [syncStickyAvatar, renderedItems, scope, selectionMode]);
+
+  const stickyAvatarContent =
+    stickyGroup && renderStickyAvatar ? renderStickyAvatar(stickyGroup.message) : null;
+  const stickyAvatar = stickyAvatarContent ? (
+    <div className="weq-sticky-avatar-layer">
+      <div
+        ref={stickyItemRef}
+        className={`weq-sticky-avatar-item${stickyAvatarContent.mine ? ' is-mine' : ''}${selectionMode ? ' is-selection-mode' : ''}`}
+        style={{ transform: `translate3d(0, ${Math.round(stickyYRef.current)}px, 0)` }}
+      >
+        {stickyAvatarContent.node}
+      </div>
+    </div>
+  ) : null;
+
   // 完整行尚未挂载的位置用简化正文兜底。预览层只在滚动期间挂载：静止时可见行都已挂载，
   // 常驻数百行模糊文本只会白占光栅层；virtualizer.isScrolling 变化会触发重渲染
   // （见 virtual-core maybeNotify 的依赖），滚动一开始预览就就位，Chromium 依旧能提前
@@ -825,5 +1042,5 @@ function ChatTimelineContent({
     IS_ELECTRON && active && timeline.enabled && timeline.virtualizer.isScrolling
       ? renderScrollPreview(timeline, messages, displayRows, deleted, ownSenderId)
       : null;
-  return children(timeline, captureContent, rowSpacing, preview, rowCache);
+  return children(timeline, captureContent, rowSpacing, preview, rowCache, stickyAvatar);
 }

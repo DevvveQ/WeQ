@@ -414,6 +414,8 @@ const runtimeState = accountRuntimeState(() => {
     dbWatch,
     liveMessageObservers: createLiveMessageObservers(dbWatch),
     dbWatchHandle: null as DbWatchHandle | null,
+    liveDbBoostUntil: 0,
+    flushLiveDbWatch: undefined as (() => void) | undefined,
     releaseUnreadWatch: undefined as (() => void) | undefined,
     groupInfoWatchHandle: null as DbWatchHandle | null,
     profileInfoWatchHandle: null as
@@ -909,6 +911,7 @@ function mountDbWatch(session: AccountSession): void {
   const hasRecentPush = () =>
     getAppContext().account === session &&
     getAppContext().services?.qqClientSync?.hasRecentLiveMessages() === true;
+  const isDbWatchBoosted = () => Date.now() < state.liveDbBoostUntil;
   const usesSharedRead = () => hasRecentPush() && state.liveMessageObservers.hasConsumer(session);
   const deferredChanges = new WeakSet<DbChange>();
   const reconcile = coalesceLiveDbWatch(
@@ -923,6 +926,7 @@ function mountDbWatch(session: AccountSession): void {
       },
     },
     usesSharedRead,
+    isDbWatchBoosted,
   );
   const messageWatch = createNtMsgDbHook(session, {
     onDbChanged: (file) => {
@@ -1073,21 +1077,26 @@ function mountDbWatch(session: AccountSession): void {
       ]);
     },
   });
-  state.dbWatchHandle = state.dbWatch.mount(
-    coalesceLiveDbWatch(
-      {
-        ...messageWatch,
-        dispose() {
-          reconcile.dispose?.();
-          messageWatch.dispose?.();
-        },
+  const coalescedMessageWatch = coalesceLiveDbWatch(
+    {
+      ...messageWatch,
+      dispose() {
+        state.flushLiveDbWatch = undefined;
+        reconcile.dispose?.();
+        messageWatch.dispose?.();
       },
-      () =>
-        hasRecentPush() &&
-        !state.liveMessageObservers.hasConsumer(session) &&
-        !autoOcrController.needsNewMessages(),
-    ),
+    },
+    () =>
+      hasRecentPush() &&
+      !state.liveMessageObservers.hasConsumer(session) &&
+      !autoOcrController.needsNewMessages(),
+    isDbWatchBoosted,
   );
+  state.flushLiveDbWatch = () => {
+    coalescedMessageWatch.flushNow();
+    reconcile.flushNow();
+  };
+  state.dbWatchHandle = state.dbWatch.mount(coalescedMessageWatch);
   state.releaseUnreadWatch = getAppContext().services?.unreadInfo.attachMessageFileWatch();
 }
 
@@ -1574,6 +1583,15 @@ function startDbHealthCheck(
     .finally(() => {
       check.finishedAt = Date.now();
     });
+}
+
+/**
+ * 主动动作（如戳一戳）后短时间绕过 live_db_watch 1200ms 延迟，立即刷新主库变更通知。
+ */
+export function boostLiveDbWatch(durationMs = 3000): void {
+  const state = runtimeState();
+  state.liveDbBoostUntil = Math.max(state.liveDbBoostUntil, Date.now() + durationMs);
+  state.flushLiveDbWatch?.();
 }
 
 export interface BootstrapServices {

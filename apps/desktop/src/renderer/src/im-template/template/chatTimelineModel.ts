@@ -60,6 +60,48 @@ export function unreadTimelineBoundary(
 
 export type MessageGroupPosition = 'first' | 'middle' | 'last';
 
+export type MessageGroupSpan = {
+  firstRowIndex: number;
+  lastRowIndex: number;
+  firstMessageIndex: number;
+};
+
+/**
+ * 提取所有跨行连续发言组在渲染行坐标上的起止范围 `[firstRowIndex, lastRowIndex]`，
+ * 供虚拟滚动时间线中的随视口吸顶头像按组夹紧计算使用。
+ */
+export function messageGroupSpans(
+  groupPositions: readonly (MessageGroupPosition | undefined)[] | undefined,
+  rowMessageIndex?: (rowIndex: number) => number | undefined,
+  rowCount?: number,
+): MessageGroupSpan[] {
+  if (!groupPositions?.length) return [];
+  const total = rowCount ?? groupPositions.length;
+  const spans: MessageGroupSpan[] = [];
+  let activeFirstRow = -1;
+  let activeFirstMessage = -1;
+  for (let rowIndex = 0; rowIndex < total; rowIndex++) {
+    const msgIndex = rowMessageIndex ? rowMessageIndex(rowIndex) : rowIndex;
+    const pos = msgIndex !== undefined ? groupPositions[msgIndex] : undefined;
+    if (pos === 'first') {
+      activeFirstRow = rowIndex;
+      activeFirstMessage = msgIndex!;
+    } else if (pos === 'last' && activeFirstRow >= 0 && rowIndex > activeFirstRow) {
+      spans.push({
+        firstRowIndex: activeFirstRow,
+        lastRowIndex: rowIndex,
+        firstMessageIndex: activeFirstMessage,
+      });
+      activeFirstRow = -1;
+      activeFirstMessage = -1;
+    } else if (pos !== 'middle') {
+      activeFirstRow = -1;
+      activeFirstMessage = -1;
+    }
+  }
+  return spans;
+}
+
 export function messageTimelineSpacing(position: MessageGroupPosition | undefined, last: boolean) {
   if (last) return 0;
   return position === 'first' || position === 'middle' ? 4 : 18;

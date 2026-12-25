@@ -8,6 +8,8 @@ import { FaceEmoji } from './FaceEmoji';
 import { RelationshipDirectoryContext } from '../lib/contactRelationship';
 import { SelfOnlineStatus } from './SelfOnlineStatus';
 import { cn } from '../lib/utils';
+import { IS_WEB } from '../lib/target.shared';
+import { useWebConnection } from '../state/webConnection';
 import '../styles/online-status.css';
 
 const TYPE_ICONS: Record<number, () => React.ReactNode> = {
@@ -58,9 +60,11 @@ export function OnlineStatus({
 }) {
   const directory = useContext(RelationshipDirectoryContext);
   const ownUin = selfUin || (directory?.selfUid === uid ? directory.selfUin : undefined);
+  const webStatus = useWebConnection((state) => state.status);
+  const activePollInterval = IS_WEB && webStatus !== 'connected' ? false : refetchInterval;
   const { data: status } = trpc.account.getOnlineStatus.useQuery(
     { uid },
-    { refetchInterval, refetchOnMount: 'always' },
+    { refetchInterval: activePollInterval, refetchOnMount: 'always' },
   );
   const statusClassName = cn('weq-online-status', !ownUin && className);
 
