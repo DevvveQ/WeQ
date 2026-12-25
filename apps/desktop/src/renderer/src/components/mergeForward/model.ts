@@ -30,6 +30,13 @@ import {
   chatFileForwardInput,
   type ChatFileForwardSource,
 } from '../../../../shared/chat_file_forward';
+import {
+  assignNodeSequences,
+  createSeededRng,
+  resolveAutoReply,
+  type AssignedNodeSeq,
+  type AutoReplyResult,
+} from './seqGenerator';
 
 /** 渲染视图元素（`{type, data}`）—— 与 ForwardWindow / QqMessageContent 同形。 */
 export type MfElement = { type?: string; data?: Record<string, unknown> };
@@ -511,11 +518,13 @@ export function segLabel(seg: MfSeg): string {
 export function segHasContent(seg: MfSeg): boolean {
   switch (seg.t) {
     case 'text':
-      return seg.text.trim().length > 0;
+      // 与 QQ 协议、普通聊天及渲染层一致：仅空串视为空，空格/换行均属于正文。
+      return seg.text.length > 0;
     case 'at':
       return Boolean(seg.uid || seg.uin);
     case 'reply':
-      return seg.origMsgSeq > 0;
+      // 纯引用块允许无正文保存；未填序号时在发送阶段自动补齐自洽序号。
+      return true;
     case 'face':
       return seg.faceId > 0 || seg.faceText.length > 0;
     case 'mface':
@@ -549,7 +558,7 @@ export function segHasContent(seg: MfSeg): boolean {
 /** 一条预览消息的纯文本摘要（列表 / 卡片预览用）。 */
 export function summarizeNode(node: MfNode): string {
   for (const seg of node.segs) {
-    if (seg.t === 'text' && seg.text.trim()) return truncate(seg.text.trim(), 40);
+    if (seg.t === 'text' && seg.text.length > 0) return truncate(seg.text, 40);
     if (seg.t === 'at') return segLabel(seg);
     if (seg.t !== 'text') {
       const label = segLabel(seg);
@@ -620,7 +629,7 @@ function previewTextOfSegs(segs: MfSeg[]): string {
   for (const seg of segs) {
     switch (seg.t) {
       case 'text':
-        if (seg.text.trim()) return seg.text.slice(0, 30);
+        if (seg.text.length > 0) return seg.text.slice(0, 30);
         break;
       case 'image':
         return '[图片]';
@@ -927,7 +936,11 @@ export function segsToRenderElements(segs: MfSeg[]): MfElement[] {
  * 把一个普通分段转成协议发送元素（媒体给本机绝对路径 `source`，发送时真实上传）。
  * 嵌套节点 / 空分段不应该走到这里。
  */
-export function segToSendElement(seg: MfSeg, kind?: 'c2c' | 'group'): SendElement {
+export function segToSendElement(
+  seg: MfSeg,
+  kind?: 'c2c' | 'group',
+  autoReply?: AutoReplyResult,
+): SendElement {
   switch (seg.t) {
     case 'text':
       return { kind: 'text', textContent: seg.text };
@@ -1022,17 +1035,21 @@ export function segToSendElement(seg: MfSeg, kind?: 'c2c' | 'group'): SendElemen
         ...(seg.count !== undefined ? { count: seg.count } : {}),
         ...(seg.name ? { name: seg.name } : {}),
       };
-    case 'reply':
+    case 'reply': {
+      const explicitSeq =
+        kind === 'group' ? (forwardSequence(seg.origMsgIndex) ?? seg.origMsgSeq) : seg.origMsgSeq;
+      const origMsgSeq = explicitSeq > 0 ? explicitSeq : (autoReply?.origMsgSeq ?? explicitSeq);
+      const origMsgTime = seg.origMsgTime ?? autoReply?.origMsgTime;
       return {
         kind: 'reply',
-        origMsgSeq:
-          kind === 'group' ? (forwardSequence(seg.origMsgIndex) ?? seg.origMsgSeq) : seg.origMsgSeq,
+        origMsgSeq,
         ...(seg.origSenderUin !== undefined ? { origSenderUin: seg.origSenderUin } : {}),
-        ...(seg.origMsgTime !== undefined ? { origMsgTime: seg.origMsgTime } : {}),
-        ...(seg.summary?.trim()
+        ...(origMsgTime !== undefined ? { origMsgTime } : {}),
+        ...(seg.summary && seg.summary.length > 0
           ? { origElements: [{ kind: 'text', textContent: seg.summary }] }
           : {}),
       };
+    }
     case 'card':
       // uniseq + 原卡片预览一并带过去：协议层把它当 `forwardUuid`（收端按它匹配
       // 随包 piggyback 的内层），预览字段让再转发出去的卡片仍有封面预览行。
@@ -1073,13 +1090,17 @@ export function segsHaveSendableContent(segs: MfSeg[]): boolean {
 }
 
 /** 分段数组 → 发送元素数组（要求全部是非 node 段；不可发送的 opaque 段被跳过）。 */
-export function segsToSendElements(segs: MfSeg[], kind?: 'c2c' | 'group'): SendElement[] {
+export function segsToSendElements(
+  segs: MfSeg[],
+  kind?: 'c2c' | 'group',
+  replyOverrides?: ReadonlyMap<string, AutoReplyResult>,
+): SendElement[] {
   const usable = segs.filter(segIsSendable);
   if (usable.length === 0) throw new Error('转发节点内容为空');
   if (usable.some((seg) => seg.t === 'node')) {
     throw new Error('一个节点里不能把嵌套转发和普通内容混在一起');
   }
-  return usable.map((seg) => segToSendElement(seg, kind));
+  return usable.map((seg) => segToSendElement(seg, kind, replyOverrides?.get(seg.id)));
 }
 
 /**
@@ -1111,18 +1132,93 @@ function decorationToDress(
   return Object.keys(dress).length > 0 ? dress : undefined;
 }
 
+function replyMatchTextOfSegs(segs: readonly MfSeg[]): string {
+  return segs
+    .map((seg) => {
+      if (seg.t === 'reply') return '';
+      if (seg.t === 'text') return seg.text;
+      if (seg.t === 'at') return segLabel(seg);
+      if (seg.t === 'face') return seg.faceText || '[表情]';
+      if (seg.t === 'image') return '[图片]';
+      if (seg.t === 'video') return '[视频]';
+      if (seg.t === 'record') return '[语音]';
+      if (seg.t === 'file') return '[文件]';
+      if (seg.t === 'mface') return '[商城表情]';
+      if (seg.t === 'ark') return '[卡片]';
+      if (seg.t === 'card' || seg.t === 'node') return '[聊天记录]';
+      if (seg.t === 'markdown') return '[Markdown]';
+      if (seg.t === 'emojiBounce') return '[表情弹射]';
+      if (seg.t === 'opaque') return MEDIA_LABEL[seg.element?.type ?? ''] ?? '';
+      return '';
+    })
+    .join('');
+}
+
+function senderKeyOf(
+  uin: string | undefined,
+  uid: string | undefined,
+  name: string | undefined,
+): string {
+  const cleanUin = uin && uin !== '0' ? uin : '';
+  return cleanUin || uid || name || '';
+}
+
+function buildReplyOverrides(
+  entries: readonly { time: number; senderUin?: string; segs: readonly MfSeg[] }[],
+  assigned: readonly AssignedNodeSeq[],
+  scene: 'c2c' | 'group',
+  seed: string,
+): Map<string, AutoReplyResult>[] {
+  const rng = createSeededRng(`${seed}:reply`);
+  const matchNodes = entries.map((entry) => ({
+    time: entry.time,
+    senderUin: entry.senderUin,
+    plainText: replyMatchTextOfSegs(entry.segs),
+  }));
+  return entries.map((entry, index) => {
+    const map = new Map<string, AutoReplyResult>();
+    for (const seg of entry.segs) {
+      if (seg.t !== 'reply') continue;
+      const explicitSeq =
+        scene === 'group' ? (forwardSequence(seg.origMsgIndex) ?? seg.origMsgSeq) : seg.origMsgSeq;
+      if (explicitSeq > 0) continue;
+      map.set(seg.id, resolveAutoReply(index, seg, matchNodes, assigned, scene, rng));
+    }
+    return map;
+  });
+}
+
+function seqOverrideFields(
+  seq: AssignedNodeSeq | undefined,
+  fallback: { msgSeq?: number; clientSeq?: number },
+) {
+  if (!seq) return forwardSequences(fallback);
+  return {
+    msgSeq: seq.msgSeq,
+    ...(seq.clientSeq !== undefined ? { clientSeq: seq.clientSeq } : {}),
+  };
+}
+
 /** 一个普通预览消息 → 协议节点（内容为元素）。 */
-export function nodeToSendNode(node: MfNode, kind?: 'c2c' | 'group'): SendForwardNodeInput {
+export function nodeToSendNode(
+  node: MfNode,
+  kind?: 'c2c' | 'group',
+  seqOverride?: AssignedNodeSeq,
+  replyOverrides?: ReadonlyMap<string, AutoReplyResult>,
+  seedPrefix?: string,
+): SendForwardNodeInput {
   const uin = Number(node.sender?.uin) || 0;
-  const inner = isNestedContent(node.segs) ? nestedSegsToSendNodes(node.segs, kind) : undefined;
+  const inner = isNestedContent(node.segs)
+    ? nestedSegsToSendNodes(node.segs, kind, seedPrefix ? `${seedPrefix}/${node.id}` : undefined)
+    : undefined;
   const dress = decorationToDress(node.decoration);
   return {
     ...(uin > 0 ? { userUin: uin } : {}),
     ...(node.sender?.name ? { nickname: node.sender.name } : {}),
     ...(node.time ? { time: node.time } : {}),
-    ...forwardSequences(node),
+    ...seqOverrideFields(seqOverride, node),
     ...(dress ? { dress } : {}),
-    elements: inner ? [] : segsToSendElements(node.segs, kind),
+    elements: inner ? [] : segsToSendElements(node.segs, kind, replyOverrides),
     ...(inner ? { innerForward: inner } : {}),
   };
 }
@@ -1131,37 +1227,100 @@ export function nodeToSendNode(node: MfNode, kind?: 'c2c' | 'group'): SendForwar
 export function nestedSegsToSendNodes(
   segs: MfSeg[],
   kind?: 'c2c' | 'group',
+  seedPrefix?: string,
 ): SendForwardNodeInput[] {
-  const nodes: SendForwardNodeInput[] = [];
+  const sendable: MfNodeSeg[] = [];
   for (const seg of segs) {
     if (seg.t !== 'node') continue;
-    // 记录里还没写内容的消息不占位置（用户随手加了一条空消息也能发）。
-    if (!seg.segs.some(segHasContent)) continue;
+    // 记录里还没写内容或仅有不可发送元素（灰条等）的消息不占位置。
+    if (!segsHaveSendableContent(seg.segs)) continue;
+    sendable.push(seg);
+  }
+  if (sendable.length === 0) throw new Error('嵌套转发内容为空');
+
+  const scene = kind === 'group' || kind === 'c2c' ? kind : undefined;
+  const levelSeed = scene ? `${seedPrefix ?? 'nested'}:${scene}` : undefined;
+  const assigned = scene
+    ? assignNodeSequences(
+        sendable.map((seg) => ({
+          time: seg.time,
+          msgSeq: forwardSequence(seg.msgSeq),
+          clientSeq: forwardSequence(seg.clientSeq),
+          senderKey: senderKeyOf(seg.userUin, undefined, seg.nickname),
+        })),
+        scene,
+        levelSeed!,
+      )
+    : undefined;
+  const replyMaps =
+    scene && assigned
+      ? buildReplyOverrides(
+          sendable.map((seg) => ({
+            time: seg.time,
+            senderUin: seg.userUin || undefined,
+            segs: seg.segs,
+          })),
+          assigned,
+          scene,
+          levelSeed!,
+        )
+      : undefined;
+
+  return sendable.map((seg, index) => {
     const uin = Number(seg.userUin) || 0;
-    const inner = isNestedContent(seg.segs) ? nestedSegsToSendNodes(seg.segs, kind) : undefined;
+    const inner = isNestedContent(seg.segs)
+      ? nestedSegsToSendNodes(seg.segs, kind, levelSeed ? `${levelSeed}/${seg.id}` : undefined)
+      : undefined;
     const dress = decorationToDress(seg.decoration);
-    nodes.push({
+    return {
       ...(uin > 0 ? { userUin: uin } : {}),
       ...(seg.nickname ? { nickname: seg.nickname } : {}),
       ...(seg.time ? { time: seg.time } : {}),
-      ...forwardSequences(seg),
+      ...seqOverrideFields(assigned?.[index], seg),
       ...(dress ? { dress } : {}),
-      elements: inner ? [] : segsToSendElements(seg.segs, kind),
+      elements: inner ? [] : segsToSendElements(seg.segs, kind, replyMaps?.[index]),
       ...(inner ? { innerForward: inner } : {}),
-    });
-  }
-  if (nodes.length === 0) throw new Error('嵌套转发内容为空');
-  return nodes;
+    };
+  });
 }
 
-/** 草稿 → 协议节点数组。发送前会先做 {@link validateDraft} 校验。 */
+/** 草稿 → 协议节点数组。指定 `kind` 时按目标场景自动补齐缺失的拟真序号与未填引用序号。 */
 export function draftToSendNodes(draft: MfDraft, kind?: 'c2c' | 'group'): SendForwardNodeInput[] {
   if (draft.nodes.length === 0) throw new Error('合并转发至少需要一条预览消息');
   // 只发**发得出去**的消息：一条消息如果全是纯展示元素（灰条…），它在服务端会变成
   // 一个空节点，不如整条跳过 —— 这与改造前「这些元素根本进不来」的收端结果一致。
   const sendable = draft.nodes.filter((node) => segsHaveSendableContent(node.segs));
   if (sendable.length === 0) throw new Error('这些内容发不出去');
-  return sendable.map((node) => nodeToSendNode(node, kind));
+  const scene = kind === 'group' || kind === 'c2c' ? kind : undefined;
+  const seed = scene ? `${draft.id}:${scene}` : undefined;
+  const assigned = scene
+    ? assignNodeSequences(
+        sendable.map((node) => ({
+          time: node.time,
+          msgSeq: forwardSequence(node.msgSeq),
+          clientSeq: forwardSequence(node.clientSeq),
+          senderKey: senderKeyOf(node.sender?.uin, node.sender?.uid, node.sender?.name),
+        })),
+        scene,
+        seed!,
+      )
+    : undefined;
+  const replyMaps =
+    scene && assigned
+      ? buildReplyOverrides(
+          sendable.map((node) => ({
+            time: node.time,
+            senderUin: node.sender?.uin || undefined,
+            segs: node.segs,
+          })),
+          assigned,
+          scene,
+          seed!,
+        )
+      : undefined;
+  return sendable.map((node, index) =>
+    nodeToSendNode(node, kind, assigned?.[index], replyMaps?.[index], seed),
+  );
 }
 
 // ─────────────────────── 本库原始 wire 元素 → 分段 ───────────────────────
@@ -1428,7 +1587,7 @@ function replySummary(element: Record<string, unknown>): string | undefined {
       return MEDIA_LABEL[kind] ?? '';
     })
     .join('');
-  return text.trim()
+  return text.length > 0
     ? text
     : str(element, 'replyTextSummary') || str(element, 'origText') || undefined;
 }
@@ -1916,7 +2075,7 @@ function validateSeg(seg: MfSeg): string | null {
       if (!seg.all && !seg.uid && !seg.uin) return '@ 段没有选择对象';
       return null;
     case 'reply':
-      if (!(seg.origMsgSeq > 0)) return '引用段还没有填被引用消息的序号';
+      // 序号留空时在发送阶段自动生成自洽序号（LocalMessageEditor 仍自行校验必填）。
       return null;
     case 'image':
     case 'record':

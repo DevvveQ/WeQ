@@ -252,6 +252,7 @@ export default function LocalMessageEditor({
           members={members}
           senderMode="conversation"
           addBeforeSegments
+          replyMode="local"
           renderOpaque={() => <p className="weq-mf-note">保留原始内容</p>}
           tools={
             <>

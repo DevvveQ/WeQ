@@ -982,7 +982,7 @@ function NestedCard({ segs, action }: { segs: MfSeg[]; action?: ReactElement }):
   const lines = nodes.slice(0, 4).map((n) => ({
     key: n.id,
     name: n.nickname || n.userUin || 'QQ用户',
-    text: n.segs.map(segLabel).join('').trim(),
+    text: n.segs.map(segLabel).join(''),
   }));
   return (
     <div className="weq-mf-nested-card">
@@ -1168,6 +1168,7 @@ export function MessageSegmentsEditor({
   tools,
   renderOpaque,
   addBeforeSegments = false,
+  replyMode = 'compose',
 }: {
   segs: MfSeg[];
   kinds: MfSegKind[];
@@ -1181,6 +1182,7 @@ export function MessageSegmentsEditor({
   tools: ReactNode;
   renderOpaque?: (seg: MfOpaqueSeg) => ReactElement;
   addBeforeSegments?: boolean;
+  replyMode?: 'compose' | 'local';
 }): ReactElement {
   const [addOpen, setAddOpen] = useState(false);
   const addBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -1261,6 +1263,7 @@ export function MessageSegmentsEditor({
             senderMode={senderMode}
             depth={depth}
             renderOpaque={renderOpaque}
+            replyMode={replyMode}
           />
         ))}
       </div>
@@ -1286,6 +1289,7 @@ function SegRow({
   senderMode,
   depth,
   renderOpaque,
+  replyMode,
 }: {
   seg: MfSeg;
   index: number;
@@ -1298,6 +1302,7 @@ function SegRow({
   senderMode: 'conversation' | 'global';
   depth: number;
   renderOpaque?: (seg: MfOpaqueSeg) => ReactElement;
+  replyMode: 'compose' | 'local';
 }): ReactElement {
   return (
     <div className="weq-mf-seg">
@@ -1346,6 +1351,7 @@ function SegRow({
           members={members}
           senderMode={senderMode}
           depth={depth}
+          replyMode={replyMode}
         />
       )}
     </div>
@@ -1822,6 +1828,7 @@ function SegEditor({
   members,
   senderMode,
   depth,
+  replyMode = 'compose',
 }: {
   seg: MfSeg;
   onChange: (seg: MfSeg) => void;
@@ -1829,6 +1836,7 @@ function SegEditor({
   members?: MfPerson[];
   senderMode: 'conversation' | 'global';
   depth: number;
+  replyMode?: 'compose' | 'local';
 }): ReactElement {
   const { pick } = usePickFile();
   const pushToast = useToast((s) => s.push);
@@ -1875,7 +1883,7 @@ function SegEditor({
         />
       );
     case 'reply':
-      return <ReplyEditor seg={seg} onChange={onChange} />;
+      return <ReplyEditor seg={seg} onChange={onChange} mode={replyMode} />;
     case 'face':
       return <FaceEditor seg={seg} onChange={onChange} />;
     case 'image':
@@ -2087,10 +2095,13 @@ function SegEditor({
 function ReplyEditor({
   seg,
   onChange,
+  mode = 'compose',
 }: {
   seg: Extract<MfSeg, { t: 'reply' }>;
   onChange: (seg: MfSeg) => void;
+  mode?: 'compose' | 'local';
 }): ReactElement {
+  const isLocal = mode === 'local';
   return (
     <div className="weq-mf-reply">
       <div className="weq-mf-grid2">
@@ -2099,7 +2110,8 @@ function ReplyEditor({
           <input
             className="weq-mf-input"
             inputMode="numeric"
-            placeholder="如 12345"
+            placeholder={isLocal ? '如 12345' : '留空自动生成'}
+            title={isLocal ? '填写正整数' : '留空时发送会自动生成与上下文衔接的序号'}
             value={seg.origMsgSeq || ''}
             onChange={(e) => {
               const origMsgSeq = Number(e.target.value.replace(/\D/g, '')) || 0;
@@ -2114,6 +2126,11 @@ function ReplyEditor({
             className="weq-mf-input"
             inputMode="numeric"
             placeholder="可留空"
+            title={
+              isLocal
+                ? '可留空'
+                : '显示名仅用于本地预览，不会写入协议报文；留空时 QQ 端可能无法显示引用作者'
+            }
             value={seg.origSenderUin ?? ''}
             onChange={(e) => {
               const digits = e.target.value.replace(/\D/g, '');
@@ -2121,12 +2138,16 @@ function ReplyEditor({
             }}
           />
         </label>
-        <input
-          className="weq-mf-input"
-          placeholder="显示名（预览用，可留空）"
-          value={seg.senderName ?? ''}
-          onChange={(e) => onChange({ ...seg, senderName: e.target.value || undefined })}
-        />
+        <label className="weq-mf-field">
+          <span>显示名</span>
+          <input
+            className="weq-mf-input"
+            placeholder={isLocal ? '显示名（可留空）' : '仅预览，可留空'}
+            title={isLocal ? '写入本地记录的引用发送者显示名' : '仅用于本地预览，不会写入协议报文'}
+            value={seg.senderName ?? ''}
+            onChange={(e) => onChange({ ...seg, senderName: e.target.value || undefined })}
+          />
+        </label>
       </div>
       <label className="weq-mf-field weq-mf-reply-body">
         <span>引用正文</span>

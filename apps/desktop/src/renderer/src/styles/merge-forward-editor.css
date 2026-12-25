@@ -1277,6 +1277,23 @@ html[data-theme='dark'] .weq-mf-preview {
   gap: 6px;
 }
 
+.weq-mf-reply .weq-mf-grid2 {
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+}
+
+.weq-mf-reply .weq-mf-field {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+}
+
+.weq-mf-reply .weq-mf-field input {
+  flex: none;
+  width: 100%;
+  height: 30px;
+  padding: 0 9px;
+}
+
 .weq-mf-reply-body {
   flex-direction: column;
   align-items: stretch;
