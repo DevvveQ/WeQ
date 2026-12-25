@@ -761,7 +761,8 @@ html[data-theme='dark'] .weq-mf-preview {
     border-color 0.14s ease;
 }
 
-.weq-mf-row:hover .weq-mf-row-edit {
+:is(.weq-mf-row, .weq-mf-record-msg):is(:hover, :focus-within) .weq-mf-row-edit,
+.weq-mf-row-edit:focus-visible {
   opacity: 1;
 }
 
@@ -1265,6 +1266,15 @@ html[data-theme='dark'] .weq-mf-preview {
   background: color-mix(in srgb, var(--weq-accent-effective) 6%, transparent);
 }
 
+.weq-mf-record-msg .weq-message-heading > .weq-mf-seg-actions {
+  opacity: 0;
+  transition: opacity 0.14s ease;
+}
+
+.weq-mf-record-msg:is(:hover, :focus-within) .weq-message-heading > .weq-mf-seg-actions {
+  opacity: 1;
+}
+
 .weq-mf-record-editor {
   display: flex;
   flex-direction: column;
@@ -1391,7 +1401,8 @@ html[data-theme='dark'] .weq-mf-preview {
     border-color 0.14s ease;
 }
 
-.weq-mf-row:hover .weq-mf-row-dress {
+.weq-mf-row:is(:hover, :focus-within) .weq-mf-row-dress,
+.weq-mf-row-dress:focus-visible {
   opacity: 1;
 }
 
