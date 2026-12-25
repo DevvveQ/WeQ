@@ -132,7 +132,7 @@ describe('恢复默认设置的可读预览', () => {
       describeSettingsReset(item('contact-card:contactCard', current, DEFAULT_CONTACT_CARD)),
     ).toEqual([
       {
-        label: '聊天记录顺序',
+        label: '历史记录顺序',
         text: '历史称呼 → 使用过的客户端',
       },
       {
