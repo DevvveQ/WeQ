@@ -18,6 +18,7 @@ import { activateProfile } from '../lib/profileClick';
 import {
   useContext,
   useMemo,
+  type ContextType,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
@@ -536,7 +537,7 @@ type CardRenderEnv = {
   sendTimeMs: number;
   msgId: string;
   msgSeq?: string;
-  forwardKind: ReturnType<typeof useContext<typeof ForwardKindContext>>;
+  forwardKind: ContextType<typeof ForwardKindContext>;
   groupCode: string;
   conversation?: {
     type?: string;
