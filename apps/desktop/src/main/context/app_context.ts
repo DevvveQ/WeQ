@@ -327,8 +327,11 @@ import { InputStatusStore } from '../input_status';
 import { ReactionEventStore } from '../reaction_events';
 import {
   getClientBuildOverrideStore,
+  mergeDeviceSourceWire,
   MessageDeviceSourceStore,
+  PendingWeqSendTracker,
   summarizeLiveDevicesForReport,
+  toDeviceSourceWire,
 } from '../message_device_sources';
 import { nodeHostPlatform } from '../../shared/message_device_source';
 import { currentSendOrigin } from '../send_origin';
@@ -2536,6 +2539,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         (group, seqs) => session.groupMsgs.listReactionStates(group, seqs),
         () => this.account === session,
       );
+      const pendingWeqSends = new PendingWeqSendTracker();
       const qqClientSync = new AccountQqSync({
         antiRecall,
         root: qqSyncRoot,
@@ -2556,10 +2560,30 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         allowLiveMessage: (row) => !deletedMsgs.isHiddenCached(row),
         onLiveDeviceSources: (sources) => {
           if (this.account !== session) return;
-          this.services?.deviceSources.recordBatch(sources);
+          this.services?.deviceSources.recordBatch(pendingWeqSends.enrich(sources));
         },
         onLiveMessages: (messages) => {
           if (this.account !== session) return;
+          const nowMs = Date.now();
+          const deviceStore = this.services?.deviceSources;
+          for (const row of messages) {
+            if (row.senderUid !== session.selfUid) continue;
+            const pendingMeta = pendingWeqSends.match(row.kind, row.conv, row.msgRandom, nowMs);
+            if (pendingMeta) {
+              const merged = mergeDeviceSourceWire(row.deviceSource, pendingMeta);
+              if (merged) row.deviceSource = merged;
+              row.sentFromWeq = true;
+              continue;
+            }
+            if (!row.sentFromWeq && deviceStore && row.msgSeq && row.msgSeq !== '0') {
+              const stored = deviceStore.getForMessage(row.kind, row.conv, row.msgSeq);
+              if (stored) {
+                const merged = mergeDeviceSourceWire(row.deviceSource, toDeviceSourceWire(stored));
+                if (merged) row.deviceSource = merged;
+                if (stored.sentFromWeq) row.sentFromWeq = true;
+              }
+            }
+          }
           const incoming = messages.filter((row) => row.senderUid !== session.selfUid);
           const statistics = overviewStatistics();
           if (statistics) {
@@ -3393,6 +3417,35 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         flashTransferFiles: new FlashTransferFilesService(userConfig.cacheDir('flash')),
         lbs: new LbsService(),
       };
+      this.services.messageSend.setSendAttemptObserver(({ kind, conv, random }) => {
+        const hostPlatform = nodeHostPlatform();
+        const sendOrigin = currentSendOrigin();
+        const attempt = pendingWeqSends.begin(kind, conv, random, { hostPlatform, sendOrigin });
+        return {
+          refresh: () => attempt.refresh(),
+          complete: (confirmed) => {
+            attempt.finish(confirmed?.random);
+            if (!confirmed || this.account !== session) return;
+            try {
+              this.services?.deviceSources.recordBatch([
+                {
+                  kind,
+                  conv,
+                  msgSeq: String(confirmed.seq),
+                  msgRandom: String(confirmed.random),
+                  isSelf: true,
+                  sentFromWeq: true,
+                  ...(hostPlatform ? { hostPlatform } : {}),
+                  ...(sendOrigin ? { sendOrigin } : {}),
+                  capturedAt: confirmed.timestamp > 0 ? confirmed.timestamp * 1000 : Date.now(),
+                },
+              ]);
+            } catch {
+              // 来源索引为辅助元数据，写入失败不影响发消息主流程。
+            }
+          },
+        };
+      });
       this.services.contactDirectory = new ContactDirectoryRuntime(
         this.services,
         session,

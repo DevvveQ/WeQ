@@ -1,5 +1,6 @@
 import { OperationError } from '../common/operation_error';
 import { assertDatabaseWritable } from '@weq/db';
+import { randomInt } from 'node:crypto';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
@@ -603,6 +604,18 @@ export class MessageSendService {
   private fontWirePending?: { fontId: number; promise: Promise<number | undefined> };
   private readonly c2cClientSeqWatermarks = new Map<string, number>();
   private readonly c2cClientSeqPending = new Map<string, Promise<number>>();
+  private sendAttemptObserver?: (attempt: {
+    kind: 'c2c' | 'group';
+    conv: string;
+    random: number;
+  }) => {
+    refresh: () => void;
+    complete: (confirmed?: { seq: number; random: number; timestamp: number }) => void;
+  };
+
+  setSendAttemptObserver(observer?: typeof this.sendAttemptObserver): void {
+    this.sendAttemptObserver = observer;
+  }
   private assertWritable(): void {
     if (this.session.msgDbPath) assertDatabaseWritable(this.session.msgDbPath);
   }
@@ -2151,62 +2164,80 @@ export class MessageSendService {
       await discardStaging();
       throw error;
     }
-    const receipt = await sendMessage(guardedNative(this.nt, params.beforeSend), pid, {
-      ...(clientSequence !== undefined ? { clientSequence } : {}),
-      ...(device
-        ? {
-            dataline: {
-              selfUin: target.uin,
-              selfUid: this.session.selfUid ?? '',
-              deviceUid,
-              terminalType: device === 'pc' ? 1 : device === 'phone' ? 2 : 3,
-            },
-          }
-        : groupTemp
-          ? { groupTemp: { groupUin: groupTemp.groupUin, toUid: groupTemp.toUid } }
-          : target.scene === 'group'
-            ? { groupId: target.uin }
-            : { userUin: target.uin }),
-      // 纯文本私聊允许没有 uid（陌生人第一句）；有就带上（新版客户端以 uid 为准）。
-      // 临时会话不算这条路（toUid 已经由 groupTemp 带走），所以显式排掉。
-      ...(!device && !groupTemp && target.scene === 'c2c' && target.uid
-        ? { userUid: target.uid }
-        : {}),
-      elements: outgoing,
-      random: params.random,
-      // 显式携带当前字体原值；服务器历史回填字体不代表实时推送也带字体。
-      ...(dress ? { dress } : {}),
-      ...(needUpload
-        ? {
-            media: {
-              nt: guardedNative(this.nt, params.beforeSend),
-              pid,
-              uin: this.selfUin(),
-              // 闪照的老式上传（`LongConn.OffPicUp`）要带自己的 uid，其它媒体用不到。
-              ...(this.session.selfUid ? { selfUid: this.session.selfUid } : {}),
-              // 上传链路（会话节点 / 每块 highway 回帧）写进账号日志：真机排查
-              // 「上传成功但收端说过期」时，这是唯一能看到服务端态度的地方。
-              log: (message: string) => logger.info(message, { event: 'media-upload' }),
-              onUploadProgress: params.beforeSend
-                ? (progress) => {
-                    params.beforeSend?.();
-                    params.onUploadProgress?.(progress);
-                  }
-                : params.onUploadProgress,
-              onUploaded: params.beforeSend
-                ? () => {
-                    params.beforeSend?.();
-                    params.onUploaded?.();
-                  }
-                : params.onUploaded,
-            },
-          }
-        : {}),
-    }).catch(async (error: unknown) => {
+    const random = params.random ?? randomInt(1, 0x7fff_ffff);
+    const attempt = !device
+      ? this.sendAttemptObserver?.({
+          kind: target.peerType,
+          conv: target.peerType === 'group' ? String(target.uin) : target.uid || target.targetId,
+          random,
+        })
+      : undefined;
+    let receipt: SendMessageReceipt;
+    try {
+      receipt = await sendMessage(guardedNative(this.nt, params.beforeSend), pid, {
+        ...(clientSequence !== undefined ? { clientSequence } : {}),
+        ...(device
+          ? {
+              dataline: {
+                selfUin: target.uin,
+                selfUid: this.session.selfUid ?? '',
+                deviceUid,
+                terminalType: device === 'pc' ? 1 : device === 'phone' ? 2 : 3,
+              },
+            }
+          : groupTemp
+            ? { groupTemp: { groupUin: groupTemp.groupUin, toUid: groupTemp.toUid } }
+            : target.scene === 'group'
+              ? { groupId: target.uin }
+              : { userUin: target.uin }),
+        // 纯文本私聊允许没有 uid（陌生人第一句）；有就带上（新版客户端以 uid 为准）。
+        // 临时会话不算这条路（toUid 已经由 groupTemp 带走），所以显式排掉。
+        ...(!device && !groupTemp && target.scene === 'c2c' && target.uid
+          ? { userUid: target.uid }
+          : {}),
+        elements: outgoing,
+        random,
+        // 显式携带当前字体原值；服务器历史回填字体不代表实时推送也带字体。
+        ...(dress ? { dress } : {}),
+        ...(needUpload
+          ? {
+              media: {
+                nt: guardedNative(this.nt, params.beforeSend),
+                pid,
+                uin: this.selfUin(),
+                // 闪照的老式上传（`LongConn.OffPicUp`）要带自己的 uid，其它媒体用不到。
+                ...(this.session.selfUid ? { selfUid: this.session.selfUid } : {}),
+                // 上传链路（会话节点 / 每块 highway 回帧）写进账号日志：真机排查
+                // 「上传成功但收端说过期」时，这是唯一能看到服务端态度的地方。
+                log: (message: string) => logger.info(message, { event: 'media-upload' }),
+                onUploadProgress: params.beforeSend
+                  ? (progress) => {
+                      params.beforeSend?.();
+                      params.onUploadProgress?.(progress);
+                    }
+                  : params.onUploadProgress,
+                onUploaded: () => {
+                  params.beforeSend?.();
+                  attempt?.refresh();
+                  params.onUploaded?.();
+                },
+              },
+            }
+          : {}),
+      });
+    } catch (error) {
+      attempt?.complete();
       await discardStaging();
       throw error;
-    });
+    }
 
+    const receiptSequence =
+      target.peerType === 'group' ? receipt.groupSequence : receipt.privateSequence;
+    attempt?.complete(
+      receipt.ok && receiptSequence > 0
+        ? { seq: receiptSequence, random: receipt.random, timestamp: receipt.timestamp }
+        : undefined,
+    );
     if (receipt.ok) this.recordConfirmed(receipt.scene, target.uid || String(target.uin), receipt);
     const uploads = receipt.uploads;
     for (const report of uploads) {

@@ -3610,3 +3610,31 @@ describe('视频封面兜底提取', () => {
     expect(coverInfoFromReq(oidbBodies[3]!)?.fileName?.endsWith('.png')).toBe(true);
   });
 });
+
+describe('MessageSendService sendAttemptObserver', () => {
+  it('未显式传入 random 时在发送前预生成并同步给 observer 与协议请求', async () => {
+    const native = fakeNative();
+    const svc = new MessageSendService(native as never, fakeSession(), () => 1);
+    const seen: Array<{ kind: 'c2c' | 'group'; conv: string; random: number }> = [];
+    const completed: Array<{ seq: number; random: number; timestamp: number } | undefined> = [];
+    svc.setSendAttemptObserver((attempt) => {
+      seen.push(attempt);
+      return {
+        refresh: () => undefined,
+        complete: (confirmed) => {
+          completed.push(confirmed);
+        },
+      };
+    });
+
+    const outcome = await svc.sendText({ peerType: 'c2c', targetId: '20002', text: 'hi' });
+    expect(outcome.ok).toBe(true);
+    expect(seen).toHaveLength(1);
+    expect(seen[0]!.kind).toBe('c2c');
+    expect(seen[0]!.conv).toBe('u_friend');
+    expect(Number.isSafeInteger(seen[0]!.random) && seen[0]!.random > 0).toBe(true);
+    expect(outcome.random).toBe(seen[0]!.random);
+    expect(completed).toHaveLength(1);
+    expect(completed[0]?.random).toBe(seen[0]!.random);
+  });
+});

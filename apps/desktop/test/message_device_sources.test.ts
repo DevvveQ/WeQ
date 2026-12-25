@@ -6,7 +6,9 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { bundledQqClientBuildCatalog } from '@weq/codec/qq-client-builds';
 import {
   ClientBuildOverrideStore,
+  mergeDeviceSourceWire,
   MessageDeviceSourceStore,
+  PendingWeqSendTracker,
   summarizeLiveDevicesForReport,
   toDeviceSourceWire,
 } from '../src/main/message_device_sources';
@@ -1285,4 +1287,110 @@ it('getCaptureCoverage 按捕获时间索引准确返回前后边界与空库状
   } finally {
     store.dispose();
   }
+});
+
+it('mergeDeviceSourceWire 仅补齐缺失字段并在无新增时返回 null', () => {
+  const existing = { fromAppId: 1001, liveCluster: 'desktop' as const, elemTags: [1, 9, 37] };
+  const merged = mergeDeviceSourceWire(existing, {
+    fromAppId: 1001,
+    liveCluster: 'desktop',
+    sentFromWeq: true,
+    hostPlatform: 'macos',
+    sendOrigin: 'desktop',
+  });
+  expect(merged).toEqual({
+    fromAppId: 1001,
+    liveCluster: 'desktop',
+    elemTags: [1, 9, 37],
+    sentFromWeq: true,
+    hostPlatform: 'macos',
+    sendOrigin: 'desktop',
+  });
+  expect(resolveDeviceSourcePresentation(merged)).toMatchObject({
+    iconKind: 'macos',
+    iconLabel: 'macOS',
+    matchKind: 'host-platform',
+  });
+  expect(mergeDeviceSourceWire(merged!, { fromAppId: 1001, hostPlatform: 'windows' })).toBeNull();
+});
+
+it('PendingWeqSendTracker 按会话与随机数精确补全在途与刚确认发送，支持续期、防误删与过期清理', () => {
+  const tracker = new PendingWeqSendTracker();
+  const attempt = tracker.begin(
+    'c2c',
+    'u_peer',
+    123456,
+    { hostPlatform: 'macos', sendOrigin: 'desktop' },
+    1000,
+  );
+  const sources = [
+    {
+      kind: 'c2c' as const,
+      conv: 'u_peer',
+      msgSeq: '10',
+      msgRandom: '123456',
+      fromAppId: 1001,
+      liveCluster: 'desktop' as const,
+      isSelf: true,
+      capturedAt: 1000,
+    },
+    {
+      kind: 'c2c' as const,
+      conv: 'u_peer',
+      msgSeq: '11',
+      msgRandom: '123456',
+      fromAppId: 1001,
+      liveCluster: 'desktop' as const,
+      isSelf: false,
+      capturedAt: 1000,
+    },
+    {
+      kind: 'c2c' as const,
+      conv: 'u_other',
+      msgSeq: '12',
+      msgRandom: '123456',
+      fromAppId: 1001,
+      liveCluster: 'desktop' as const,
+      isSelf: true,
+      capturedAt: 1000,
+    },
+  ];
+  const enriched = tracker.enrich(sources, 1050);
+  expect(enriched[0]).toMatchObject({
+    sentFromWeq: true,
+    hostPlatform: 'macos',
+    sendOrigin: 'desktop',
+  });
+  expect(enriched[1]).toBe(sources[1]);
+  expect(enriched[2]).toBe(sources[2]);
+
+  // 大媒体上传耗时 >60s 时，refresh 应续期保证仍可匹配
+  attempt.refresh(50_000);
+  expect(tracker.match('c2c', 'u_peer', '123456', 80_000)).toEqual({
+    sentFromWeq: true,
+    hostPlatform: 'macos',
+    sendOrigin: 'desktop',
+  });
+
+  // 确认时切换到新 random 后应清除旧 initialKey，仅保留 confirmedRandom 窗口
+  attempt.finish(654321, 80_100);
+  expect(tracker.match('c2c', 'u_peer', '123456', 80_200)).toBeNull();
+  expect(tracker.match('c2c', 'u_peer', '654321', 80_500)).toEqual({
+    sentFromWeq: true,
+    hostPlatform: 'macos',
+    sendOrigin: 'desktop',
+  });
+  // 过期后不再匹配
+  expect(tracker.match('c2c', 'u_peer', '654321', 120_000)).toBeNull();
+
+  // 失败/拒绝时仅删除自身条目，不误删同 key 的并发新尝试
+  const first = tracker.begin('group', '10001', 999, { hostPlatform: 'windows' }, 2000);
+  const second = tracker.begin('group', '10001', 999, { hostPlatform: 'linux' }, 2050);
+  first.finish(undefined, 2100);
+  expect(tracker.match('group', '10001', '999', 2200)).toEqual({
+    sentFromWeq: true,
+    hostPlatform: 'linux',
+  });
+  second.finish(undefined, 2300);
+  expect(tracker.match('group', '10001', '999', 2400)).toBeNull();
 });

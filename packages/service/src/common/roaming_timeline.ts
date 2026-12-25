@@ -7,6 +7,7 @@ export interface TimelineRow {
   localSent?: boolean;
   sentFromWeq?: true;
   livePush?: true;
+  deviceSource?: object;
   senderUid?: string;
   elements?: readonly unknown[];
   msgId: string;
@@ -152,6 +153,22 @@ function matchUniqueBody<T extends TimelineRow>(
     return match;
 }
 
+function mergeTimelineDeviceSource<D extends object>(
+  existing: D | undefined,
+  extra: D | undefined,
+): D | undefined {
+  if (!extra) return existing;
+  if (!existing) return extra;
+  const current = existing as Record<string, unknown>;
+  let merged: Record<string, unknown> | null = null;
+  for (const [key, value] of Object.entries(extra)) {
+    if (value === undefined || current[key] !== undefined) continue;
+    if (!merged) merged = { ...current };
+    merged[key] = value;
+  }
+  return (merged as D | null) ?? existing;
+}
+
 /** 同身份撤回副本优先显示原文，普通缓存补齐缺口，并保留同序号的其他灰条。 */
 export function mergeRoamingTimeline<T extends TimelineRow>(
   kind: 'c2c' | 'group',
@@ -250,36 +267,83 @@ export function mergeRoamingTimeline<T extends TimelineRow>(
   const sentIdentities = new Set<string>();
   const sentVoiceIdentities = new Set<string>();
   const sentFileIdentities = new Set<string>();
+  const sentDeviceSources = new Map<string, object>();
+  const sentVoiceDeviceSources = new Map<string, object>();
+  const sentFileDeviceSources = new Map<string, object>();
+  const rememberDeviceSource = (
+    map: Map<string, object>,
+    mapKey: string | null,
+    deviceSource: object | undefined,
+  ) => {
+    if (!mapKey || !deviceSource) return;
+    const next = mergeTimelineDeviceSource(map.get(mapKey), deviceSource);
+    if (next) map.set(mapKey, next);
+  };
   const syncedIdentities = new Set<string>();
   const historyIdentities = new Set<string>();
   for (const row of candidates) {
     const isVerified = kind === 'group' || row.ntSeqVerified === true;
     const key = verifiedTimelineIdentity(kind, row);
-    if (key && (row.localSent || row.sentFromWeq)) sentIdentities.add(key);
-    if (isVerified && (row.localSent || row.sentFromWeq)) {
+    const isSent = Boolean(row.localSent || row.sentFromWeq);
+    if (key && isSent) {
+      sentIdentities.add(key);
+      rememberDeviceSource(sentDeviceSources, key, row.deviceSource);
+    }
+    if (isVerified && isSent) {
       const voiceKey = sentVoiceIdentity(row);
-      if (voiceKey) sentVoiceIdentities.add(voiceKey);
+      if (voiceKey) {
+        sentVoiceIdentities.add(voiceKey);
+        rememberDeviceSource(sentVoiceDeviceSources, voiceKey, row.deviceSource);
+      }
       const token = singleFileToken(row);
-      if (token && row.senderUid && timelineSeq(row.msgSeq) !== null)
-        sentFileIdentities.add(`${row.msgSeq}:${token}:${row.senderUid}`);
+      if (token && row.senderUid && timelineSeq(row.msgSeq) !== null) {
+        const fileKey = `${row.msgSeq}:${token}:${row.senderUid}`;
+        sentFileIdentities.add(fileKey);
+        rememberDeviceSource(sentFileDeviceSources, fileKey, row.deviceSource);
+      }
     }
     if (!key) continue;
     if (row.localSent || !row.sourceFormat) continue;
     syncedIdentities.add(key);
     if (!row.livePush) historyIdentities.add(key);
   }
+  const hasSentDeviceSources =
+    sentDeviceSources.size > 0 || sentVoiceDeviceSources.size > 0 || sentFileDeviceSources.size > 0;
+  const mergeSentDeviceSource = (
+    row: T,
+    rowKey: string | null,
+    voiceKey: string | null,
+    fileKey: string | null,
+  ) => {
+    if (!hasSentDeviceSources) return row.deviceSource;
+    let next = row.deviceSource;
+    if (rowKey !== null) next = mergeTimelineDeviceSource(next, sentDeviceSources.get(rowKey));
+    if (voiceKey !== null)
+      next = mergeTimelineDeviceSource(next, sentVoiceDeviceSources.get(voiceKey));
+    if (fileKey !== null)
+      next = mergeTimelineDeviceSource(next, sentFileDeviceSources.get(fileKey));
+    return next;
+  };
   if (sentIdentities.size || sentVoiceIdentities.size || sentFileIdentities.size) {
     result = result.map((row) => {
-      if (row.localSent || row.sentFromWeq || timelineSeq(row.msgSeq) === null) return row;
+      if (row.localSent || timelineSeq(row.msgSeq) === null) return row;
       const rowKey = timelineMessageIdentity(row);
       const voiceKey = sentVoiceIdentity(row);
-      const token = singleFileToken(row);
+      const token =
+        sentFileIdentities.size > 0 || sentFileDeviceSources.size > 0 ? singleFileToken(row) : null;
       const fileKey = token && row.senderUid ? `${row.msgSeq}:${token}:${row.senderUid}` : null;
-      return (rowKey !== null && sentIdentities.has(rowKey)) ||
-        (voiceKey !== null && sentVoiceIdentities.has(voiceKey)) ||
-        (fileKey !== null && sentFileIdentities.has(fileKey))
-        ? { ...row, sentFromWeq: true }
-        : row;
+      const addSentFlag =
+        !row.sentFromWeq &&
+        ((rowKey !== null && sentIdentities.has(rowKey)) ||
+          (voiceKey !== null && sentVoiceIdentities.has(voiceKey)) ||
+          (fileKey !== null && sentFileIdentities.has(fileKey)));
+      const nextDeviceSource = mergeSentDeviceSource(row, rowKey, voiceKey, fileKey);
+      if (!addSentFlag && nextDeviceSource === row.deviceSource) return row;
+      return {
+        ...row,
+        ...(addSentFlag ? { sentFromWeq: true } : {}),
+        ...(nextDeviceSource !== row.deviceSource ? { deviceSource: nextDeviceSource } : {}),
+      };
     });
   }
   for (const row of candidates) {
@@ -310,14 +374,33 @@ export function mergeRoamingTimeline<T extends TimelineRow>(
     )
       continue;
     added.add(addedKey);
+    const voiceKey =
+      sentVoiceDeviceSources.size > 0 || sentVoiceIdentities.size > 0
+        ? sentVoiceIdentity(row)
+        : null;
+    const fileKey =
+      sentFileDeviceSources.size > 0 || sentFileIdentities.size > 0
+        ? (() => {
+            const token = fileToken ?? singleFileToken(row);
+            return token && row.senderUid ? `${row.msgSeq}:${token}:${row.senderUid}` : null;
+          })()
+        : null;
+    const nextDeviceSource =
+      !row.localSent && hasSentDeviceSources
+        ? mergeSentDeviceSource(row, key, voiceKey, fileKey)
+        : row.deviceSource;
+    const addSentFlag =
+      !row.localSent &&
+      !row.sentFromWeq &&
+      (retainedFromWeq.has(recordKey(row)) ||
+        (key !== null && sentIdentities.has(key)) ||
+        (voiceKey !== null && sentVoiceIdentities.has(voiceKey)) ||
+        (fileKey !== null && sentFileIdentities.has(fileKey)));
     result.push({
       ...row,
       source: 'roaming',
-      ...(!row.localSent &&
-      !row.sentFromWeq &&
-      (retainedFromWeq.has(recordKey(row)) || (key !== null && sentIdentities.has(key)))
-        ? { sentFromWeq: true }
-        : {}),
+      ...(addSentFlag ? { sentFromWeq: true } : {}),
+      ...(nextDeviceSource !== row.deviceSource ? { deviceSource: nextDeviceSource } : {}),
     });
   }
   result.sort((a, b) => {

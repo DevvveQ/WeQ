@@ -65,13 +65,16 @@ export interface GapFetchedMessage {
   sentFromWeq?: true;
   /** 当前正文来自 QQ 代理实时推送。 */
   livePush?: true;
-  /** 实时推送捕获的发送端标识（含 `generalFlags` 粗略端簇、`elemTags` 与私聊 `clientSeq`）。 */
+  /** 实时推送捕获的发送端标识（含 `generalFlags` 粗略端簇、`elemTags`、私聊 `clientSeq` 与本机发送来源）。 */
   deviceSource?: {
     fromAppId?: number;
     fromInstId?: number;
     liveCluster?: import('@weq/codec').OfflineClientClusterKind;
     elemTags?: number[];
     clientSeq?: number;
+    sentFromWeq?: true;
+    hostPlatform?: 'windows' | 'macos' | 'linux';
+    sendOrigin?: 'desktop' | 'web' | 'remote' | 'mcp';
   };
   recall?: RecallInfo;
   /** True only when this row was indexed using a server NT conversation sequence. */

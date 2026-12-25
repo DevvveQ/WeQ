@@ -71,6 +71,157 @@ export function toDeviceSourceWire(
 const requireHere = createRequire(import.meta.url);
 const LOOKUP_CHUNK_SIZE = 400;
 
+export function mergeDeviceSourceWire(
+  existing: MessageDeviceSourceWire | undefined,
+  extra: MessageDeviceSourceWire,
+): MessageDeviceSourceWire | null {
+  if (!existing) return extra;
+  let merged: MessageDeviceSourceWire | null = null;
+  for (const [key, value] of Object.entries(extra) as Array<
+    [keyof MessageDeviceSourceWire, unknown]
+  >) {
+    if (value === undefined || existing[key] !== undefined) continue;
+    if (!merged) merged = { ...existing };
+    (merged as Record<string, unknown>)[key] = value;
+  }
+  return merged;
+}
+
+const PENDING_WEQ_SEND_LIMIT = 512;
+const PENDING_WEQ_SEND_ACTIVE_TTL_MS = 60_000;
+const PENDING_WEQ_SEND_CONFIRMED_TTL_MS = 30_000;
+
+interface PendingWeqSendMeta {
+  hostPlatform?: DeviceHostPlatform;
+  sendOrigin?: MessageSendOrigin;
+  expiresAt: number;
+}
+
+/**
+ * 追踪本机 WeQ 正在发出的消息（按 `kind:conv:msgRandom` 精确匹配），
+ * 防止服务端回推 `MsgPush` 先于 `retainSent` 落库时短暂缺少宿主系统与发送来源。
+ */
+export class PendingWeqSendTracker {
+  private readonly entries = new Map<string, PendingWeqSendMeta>();
+
+  private key(
+    kind: 'group' | 'c2c',
+    conv: string,
+    msgRandom: string | number | undefined,
+  ): string | null {
+    if (!conv) return null;
+    const text =
+      typeof msgRandom === 'number'
+        ? Number.isSafeInteger(msgRandom) && msgRandom > 0
+          ? String(msgRandom)
+          : ''
+        : (msgRandom?.trim() ?? '');
+    if (!text || text === '0' || !/^\d{1,20}$/.test(text)) return null;
+    return `${kind}:${conv}:${text}`;
+  }
+
+  private prune(now: number): void {
+    for (const [k, entry] of this.entries) {
+      if (entry.expiresAt <= now) this.entries.delete(k);
+    }
+    while (this.entries.size >= PENDING_WEQ_SEND_LIMIT) {
+      const oldest = this.entries.keys().next().value;
+      if (oldest === undefined) break;
+      this.entries.delete(oldest);
+    }
+  }
+
+  begin(
+    kind: 'group' | 'c2c',
+    conv: string,
+    random: number | undefined,
+    meta: { hostPlatform?: DeviceHostPlatform; sendOrigin?: MessageSendOrigin },
+    now = Date.now(),
+  ): {
+    refresh: (at?: number) => void;
+    finish: (confirmedRandom?: number, doneAt?: number) => void;
+  } {
+    const initialKey = this.key(kind, conv, random);
+    let activeEntry: PendingWeqSendMeta | undefined;
+    if (initialKey) {
+      this.prune(now);
+      activeEntry = { ...meta, expiresAt: now + PENDING_WEQ_SEND_ACTIVE_TTL_MS };
+      this.entries.delete(initialKey);
+      this.entries.set(initialKey, activeEntry);
+    }
+    return {
+      refresh: (at = Date.now()) => {
+        if (!initialKey || !activeEntry) return;
+        if (this.entries.get(initialKey) !== activeEntry) return;
+        activeEntry.expiresAt = at + PENDING_WEQ_SEND_ACTIVE_TTL_MS;
+        this.entries.delete(initialKey);
+        this.entries.set(initialKey, activeEntry);
+      },
+      finish: (confirmedRandom, doneAt = Date.now()) => {
+        const confirmedKey = this.key(kind, conv, confirmedRandom);
+        if (!confirmedKey) {
+          if (initialKey && activeEntry && this.entries.get(initialKey) === activeEntry) {
+            this.entries.delete(initialKey);
+          }
+          return;
+        }
+        if (initialKey && activeEntry && this.entries.get(initialKey) === activeEntry) {
+          this.entries.delete(initialKey);
+        }
+        this.prune(doneAt);
+        const confirmedEntry: PendingWeqSendMeta = {
+          ...meta,
+          expiresAt: doneAt + PENDING_WEQ_SEND_CONFIRMED_TTL_MS,
+        };
+        this.entries.delete(confirmedKey);
+        this.entries.set(confirmedKey, confirmedEntry);
+      },
+    };
+  }
+
+  match(
+    kind: 'group' | 'c2c',
+    conv: string,
+    msgRandom: string | number | undefined,
+    now = Date.now(),
+  ): Pick<MessageDeviceSourceWire, 'sentFromWeq' | 'hostPlatform' | 'sendOrigin'> | null {
+    if (!this.entries.size) return null;
+    const key = this.key(kind, conv, msgRandom);
+    if (!key) return null;
+    const entry = this.entries.get(key);
+    if (!entry) return null;
+    if (entry.expiresAt <= now) {
+      this.entries.delete(key);
+      return null;
+    }
+    return {
+      sentFromWeq: true,
+      ...(entry.hostPlatform ? { hostPlatform: entry.hostPlatform } : {}),
+      ...(entry.sendOrigin ? { sendOrigin: entry.sendOrigin } : {}),
+    };
+  }
+
+  enrich(sources: readonly LiveDeviceSourceInput[], now = Date.now()): LiveDeviceSourceInput[] {
+    if (!this.entries.size || !sources.length) return sources as LiveDeviceSourceInput[];
+    let changed = false;
+    const result = sources.map((source) => {
+      if (!source.isSelf || source.sentFromWeq) return source;
+      const matched = this.match(source.kind, source.conv, source.msgRandom, now);
+      if (!matched) return source;
+      changed = true;
+      return {
+        ...source,
+        sentFromWeq: true,
+        ...(matched.hostPlatform && !source.hostPlatform
+          ? { hostPlatform: matched.hostPlatform }
+          : {}),
+        ...(matched.sendOrigin && !source.sendOrigin ? { sendOrigin: matched.sendOrigin } : {}),
+      };
+    });
+    return changed ? result : (sources as LiveDeviceSourceInput[]);
+  }
+}
+
 export interface LiveDeviceSourceInput {
   senderUid?: string;
   kind: 'group' | 'c2c';
