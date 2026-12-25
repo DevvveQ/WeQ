@@ -17,7 +17,7 @@
 - **会话浏览、AI 功能与识别默认预设统一**：收口「亲切（默认）」与「极客」预设差异，避免切到极客后意外自动调用 API 或漫游补全：
   - **识别优先级**：图片文字识别（OCR）与语音转写统一默认优先「本地模型」（移出预设差异）；未安装对应增强包时自动回落至 QQ 在线并保持正常在线并发（修复 `auto_ocr` 未装包时误落入串行队列及 `thumb` 缓存未升级、导出弹窗兜底值不一致的问题）。
   - **AI 功能默认值统一**：意图感知、推荐回复、互动画像与群聊事件的运行模式统一默认「手动」，`groupEvents.defaultAutoAnalyze` 默认关闭（`defaultCollectQuotes` 维持开启、`defaultAutoComic` 维持关闭），`analyzeAfterSelf` 与 `suggestAfterSelf` 维持开启；四项思考强度默认统一归一化为 `'off'`；推荐回复默认上文 `30` 条调整为 `20` 条；互动画像默认运行方式调整为「本地统计（`heuristic`）」（保留旧版 `follow`+`api` 迁移兼容）；意图感知默认关闭「常驻显示」与「自动分析时显示胶囊动画」。
-  - **预设差异收敛**：会话浏览保留 `showUnreadDivider`（关/开）、`readingPositionJumpMode`（不显示/仅首次提示）和 `autoFetchMissingContext`（关/开），不再默认拆分跳转按钮或自动拉取缺口；`firstUnreadJumpMode` 与 `importantJumpMode` 默认值统一为「仅首次提示」；AI 功能在极客预设下统一开启四项功能入口开关（含群聊事件）与意图胶囊「常驻显示」。
+  - **预设差异收敛**：会话浏览保留 `showUnreadDivider`（关/开）、`readingPositionJumpMode`（不显示/仅首次提示）和 `autoFetchMissingContext`（关/开），不再默认拆分跳转按钮或自动拉取缺口；`firstUnreadJumpMode` 与 `importantJumpMode` 默认值统一为「仅首次提示」；AI 功能在极客预设下统一开启四项功能入口开关（含群聊事件）与意图胶囊「常驻显示」，同时将四项运行模式钉回「手动」、互动画像运行方式钉回「本地统计」并关闭自动分析动画与新群默认自动整理，避免旧配置在切预设后立即消耗额度。
   - **常驻入口按有效开关隐藏**：联系人详情页「互动画像」分区与群右侧栏「群聊事件」卡片（含 `onJob` 订阅）改为按 `override ?? global` 有效开关显隐；群聊事件关闭后，如该群已有历史记录，可在「会话设置 → 群聊事件」点击「查看历史」打开。
   - **顺手修复**：`autoFetchMissingMessages` 开启时不再硬编码忽略自定义 `missingMessageContextCount`；「连续灰条折叠阈值」文案修正为「默认 3」。
 

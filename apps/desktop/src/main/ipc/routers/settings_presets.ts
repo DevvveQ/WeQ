@@ -1,7 +1,12 @@
 import { createHash } from 'node:crypto';
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod/v3';
-import type { AppSettings, AppSettingsPatch, IntentSenseConfig } from '@weq/service';
+import type {
+  AppSettings,
+  AppSettingsPatch,
+  GroupEventsConfig,
+  IntentSenseConfig,
+} from '@weq/service';
 import { SETTINGS_FIELDS } from '@weq/service/settings-catalog';
 import {
   preferenceDefaults,
@@ -161,6 +166,22 @@ function planSettingsPreset(current: AppSettings, preset: SettingsPresetId) {
     current.modelResources.intent,
   );
   const intent = fields<IntentSenseConfig>('intent', effectiveIntent, intentValues);
+  if (geek) {
+    // 极客预设开启 AI 入口时一并钉回安全默认值，避免旧配置保留自动模式、动画或 API 画像在切换后立即消耗额度。
+    const applyIntentGuard = <K extends keyof IntentSenseConfig>(
+      key: K,
+      next: IntentSenseConfig[K],
+    ) => {
+      const field = SETTINGS_FIELDS.find((entry) => entry.source === 'intent' && entry.key === key);
+      if (!field) throw new Error(`预设设置未登记：${key}`);
+      if (change(field.id, field.label, effectiveIntent[key], next)) intent[key] = next;
+    };
+    applyIntentGuard('analysisMode', 'manual');
+    applyIntentGuard('suggestionMode', 'manual');
+    applyIntentGuard('profileMode', 'manual');
+    applyIntentGuard('profileEngine', 'heuristic');
+    applyIntentGuard('loadingAnimation', false);
+  }
   if (Object.keys(client).length) patch.sharedPreferences = { client };
   if (Object.keys(intent).length) {
     const {
@@ -175,11 +196,23 @@ function planSettingsPreset(current: AppSettings, preset: SettingsPresetId) {
     };
   }
   const effectiveGroupEvents = normalizeSharedGroupEventsPreferences(shared.groupEvents);
-  if (change('group-events-model:enabled', '启用群聊事件', effectiveGroupEvents.enabled, geek)) {
-    patch.sharedPreferences = {
-      ...patch.sharedPreferences,
-      groupEvents: { enabled: geek },
-    };
+  const groupEvents: Partial<GroupEventsConfig> = {};
+  const setGroupEvent = <K extends 'enabled' | 'analysisMode' | 'defaultAutoAnalyze'>(
+    id: string,
+    key: K,
+    next: GroupEventsConfig[K],
+  ) => {
+    const field = SETTINGS_FIELDS.find((entry) => entry.id === id);
+    if (!field) throw new Error(`预设设置未登记：${id}`);
+    if (change(field.id, field.label, effectiveGroupEvents[key], next)) groupEvents[key] = next;
+  };
+  setGroupEvent('group-events-model:enabled', 'enabled', geek);
+  if (geek) {
+    setGroupEvent('group-events-model:analysisMode', 'analysisMode', 'manual');
+    setGroupEvent('group-events-defaults:defaultAutoAnalyze', 'defaultAutoAnalyze', false);
+  }
+  if (Object.keys(groupEvents).length) {
+    patch.sharedPreferences = { ...patch.sharedPreferences, groupEvents };
   }
   if (
     change(

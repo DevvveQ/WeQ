@@ -462,6 +462,76 @@ describe('设置预设', () => {
     });
   });
 
+  it('极客预设开启 AI 入口时将旧的自动模式与 API 画像钉回安全默认值', async () => {
+    const api = rawCaller();
+    config.setSettings({
+      sharedPreferences: {
+        intent: {
+          enabled: false,
+          suggestionsEnabled: false,
+          profileEnabled: false,
+          analysisMode: 'auto',
+          suggestionMode: 'auto',
+          profileMode: 'auto',
+          profileEngine: 'api',
+          loadingAnimation: true,
+        },
+        groupEvents: {
+          enabled: false,
+          analysisMode: 'auto',
+          defaultAutoAnalyze: true,
+        },
+      },
+    });
+    // 亲切预设下 AI 入口均为关闭，旧模式值不影响亲切匹配。
+    expect(await api.presetMatch()).toBe('friendly');
+    expect((await api.previewPreset('friendly')).items).toEqual([]);
+
+    const preview = await api.previewPreset('geek');
+    const guards = [
+      ['intent-basic:analysisMode', 'auto', 'manual'],
+      ['suggestion-basic:suggestionMode', 'auto', 'manual'],
+      ['profile-basic:profileMode', 'auto', 'manual'],
+      ['profile-basic:profileEngine', 'api', 'heuristic'],
+      ['intent-display:loadingAnimation', true, false],
+      ['group-events-model:analysisMode', 'auto', 'manual'],
+      ['group-events-defaults:defaultAutoAnalyze', true, false],
+    ] as const;
+    for (const [id, current, defaultValue] of guards) {
+      expect(preview.items).toContainEqual(expect.objectContaining({ id, current, defaultValue }));
+    }
+
+    await api.applyPreset({ preset: 'geek', revision: preview.revision });
+    expect(await api.presetMatch()).toBe('geek');
+    expect(config.getSharedPreference('intent')).toMatchObject({
+      enabled: true,
+      suggestionsEnabled: true,
+      profileEnabled: true,
+      persistentDisplay: true,
+      analysisMode: 'manual',
+      suggestionMode: 'manual',
+      profileMode: 'manual',
+      profileEngine: 'heuristic',
+      loadingAnimation: false,
+    });
+    expect(config.getSharedPreference('groupEvents')).toMatchObject({
+      enabled: true,
+      analysisMode: 'manual',
+      defaultAutoAnalyze: false,
+    });
+
+    // 应用极客后用户仍可手动切回自动，此时不再匹配极客预设，重新应用会再次提示钉回手动。
+    config.patchSharedPreference('intent', { analysisMode: 'auto' });
+    expect(await api.presetMatch()).toBeNull();
+    expect((await api.previewPreset('geek')).items).toEqual([
+      expect.objectContaining({
+        id: 'intent-basic:analysisMode',
+        current: 'auto',
+        defaultValue: 'manual',
+      }),
+    ]);
+  });
+
   it('恢复全局默认设置后匹配「亲切」预设，无需再勾选本机启动与保存设置', async () => {
     const api = rawCaller();
     const preview = await api.previewPreset('geek');
