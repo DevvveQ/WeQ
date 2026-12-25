@@ -14,6 +14,11 @@ export interface BrowseFilter {
   senders?: string[];
   /** 已确认的同一人的 QQ 号，兼容缺 UID 的旧消息；与 sender 取并集。 */
   senderUin?: string;
+  /**
+   * 群聊按发送者浏览时一并召回缺少个人发送者列（40020 为空或群号且 40033=0）的
+   * 灰条候选行（40011=5），交由上层按解码元素归因发送者。默认关闭以免污染纯 DB 扫描。
+   */
+  includeUnattributedGrayTips?: boolean;
 }
 export type BrowseDirection = 'older' | 'newer';
 const BROWSE_TIME = 'COALESCE("40050",0)';
@@ -55,21 +60,29 @@ export function browseConditions(
     where.push('"40050"<=?');
     params.push(BigInt(filter.end));
   }
+  const unattributedGrayTipSql =
+    '("40011"=5 AND (COALESCE("40020",\'\')=\'\' OR "40020"=CAST("40027" AS TEXT)) AND COALESCE("40033",0)=0)';
+  const bindUin = (value: string): SqlValue => (/^[1-9]\d*$/.test(value) ? BigInt(value) : value);
+  const wrapSenderClause = (sql: string) =>
+    filter.includeUnattributedGrayTips ? `(${sql} OR ${unattributedGrayTipSql})` : sql;
   if (filter.senderUin) {
-    if (filter.sender) {
-      where.push('("40020"=? OR "40033"=?)');
-      params.push(filter.sender, filter.senderUin);
+    const uinParam = bindUin(filter.senderUin);
+    if (filter.sender && filter.sender !== filter.senderUin) {
+      where.push(wrapSenderClause('("40020"=? OR "40020"=? OR "40033"=?)'));
+      params.push(filter.sender, filter.senderUin, uinParam);
     } else {
-      where.push('"40033"=?');
-      params.push(filter.senderUin);
+      where.push(wrapSenderClause('("40020"=? OR "40033"=?)'));
+      params.push(filter.senderUin, uinParam);
     }
   } else if (filter.sender) {
-    where.push('("40020"=? OR "40033"=?)');
-    params.push(filter.sender, filter.sender);
+    where.push(wrapSenderClause('("40020"=? OR "40033"=?)'));
+    params.push(filter.sender, bindUin(filter.sender));
   }
   if (filter.senders?.length) {
     where.push(
-      `("40020" IN (SELECT value FROM json_each(?)) OR "40033" IN (SELECT CAST(value AS INTEGER) FROM json_each(?) WHERE value NOT GLOB '*[^0-9]*'))`,
+      wrapSenderClause(
+        `("40020" IN (SELECT value FROM json_each(?)) OR "40033" IN (SELECT CAST(value AS INTEGER) FROM json_each(?) WHERE value NOT GLOB '*[^0-9]*'))`,
+      ),
     );
     const senders = JSON.stringify(filter.senders);
     params.push(senders, senders);

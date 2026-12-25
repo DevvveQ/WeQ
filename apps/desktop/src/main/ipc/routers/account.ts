@@ -4320,6 +4320,10 @@ export const accountRouter = router({
           start: z.number().int().nonnegative().optional(),
           end: z.number().int().nonnegative().optional(),
           sender: z.string().max(128).optional(),
+          senderUin: z
+            .string()
+            .regex(/^[1-9]\d{0,19}$/)
+            .optional(),
           senders: z.array(z.string().max(128)).optional(),
           recordType: z.enum(CONVERSATION_RECORD_TYPES).optional(),
           keyword: z.string().max(512).optional(),

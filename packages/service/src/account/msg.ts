@@ -475,6 +475,63 @@ export class MsgService {
     });
   }
 
+  private async resolveBrowseFilter<
+    T extends MessageFilter & { start?: number; end?: number; regex?: boolean },
+  >(
+    kind: 'group' | 'c2c',
+    conv: string,
+    filter: T,
+  ): Promise<T & { includeUnattributedGrayTips?: boolean }> {
+    let sender = filter.sender?.trim() || undefined;
+    let senderUin = filter.senderUin?.trim() || undefined;
+    if (sender && !senderUin) {
+      if (/^[1-9]\d*$/.test(sender)) {
+        senderUin = sender;
+        const uin = BigInt(sender);
+        const mappedUid =
+          this.session.uidMap?.uidByUin(uin) ??
+          (await this.session.profileInfo?.getProfileByUin(uin).catch(() => null))?.uid ??
+          (kind === 'group' && /^\d+$/.test(conv)
+            ? (
+                await this.session.groupMembers
+                  ?.getMembersByUins(BigInt(conv), [uin])
+                  .catch(() => [])
+              )?.[0]?.uid
+            : undefined);
+        if (mappedUid) sender = mappedUid;
+      } else {
+        const mappedUin =
+          this.session.uidMap?.uinByUid(sender) ??
+          (kind === 'group' && /^\d+$/.test(conv)
+            ? (
+                await this.session.groupMembers
+                  ?.getMembersByUids(BigInt(conv), [sender])
+                  .catch(() => [])
+              )?.[0]?.uin
+            : undefined) ??
+          (await this.session.profileInfo?.getProfile(sender).catch(() => null))?.uin;
+        if (mappedUin && mappedUin > 0n) senderUin = mappedUin.toString();
+      }
+    } else if (senderUin && !sender && /^[1-9]\d*$/.test(senderUin)) {
+      const uin = BigInt(senderUin);
+      const mappedUid =
+        this.session.uidMap?.uidByUin(uin) ??
+        (await this.session.profileInfo?.getProfileByUin(uin).catch(() => null))?.uid;
+      if (mappedUid) sender = mappedUid;
+    }
+    const wantsGrayTips =
+      kind === 'group' &&
+      Boolean(sender || senderUin || filter.senders?.length) &&
+      (!filter.category || filter.category === 'system') &&
+      (!filter.recordType || filter.recordType === 'other');
+    return {
+      ...filter,
+      ...(sender ? { sender } : {}),
+      ...(senderUin ? { senderUin } : {}),
+      ...(wantsGrayTips ? { includeUnattributedGrayTips: true } : {}),
+    };
+  }
+
   async browse(
     kind: 'group' | 'c2c',
     conv: string,
@@ -484,12 +541,13 @@ export class MsgService {
     firstPage = false,
     signal?: AbortSignal,
   ) {
-    if (filter.regex && filter.keyword) {
-      const plain = { ...filter, keyword: undefined, regex: false };
+    const resolvedFilter = await this.resolveBrowseFilter(kind, conv, filter);
+    if (resolvedFilter.regex && resolvedFilter.keyword) {
+      const plain = { ...resolvedFilter, keyword: undefined, regex: false };
       const recalls = await this.recallMapFor(kind, conv);
       const matches = compileMessageFilter(plain);
       return withMessageRegex(
-        filter.keyword,
+        resolvedFilter.keyword,
         async (match) => {
           const items: Array<RenderGroupMsg | RenderC2cMsg> = [];
           let scanned = 0;
@@ -601,7 +659,7 @@ export class MsgService {
         signal,
       );
     }
-    return this.browsePlain(kind, conv, filter, cursor, limit, firstPage);
+    return this.browsePlain(kind, conv, resolvedFilter, cursor, limit, firstPage);
   }
 
   private async hydrateBrowsedItems(items: Array<RenderGroupMsg | RenderC2cMsg>) {
@@ -620,7 +678,7 @@ export class MsgService {
   private async browsePlain(
     kind: 'group' | 'c2c',
     conv: string,
-    filter: MessageFilter & { start?: number; end?: number },
+    filter: MessageFilter & { start?: number; end?: number; includeUnattributedGrayTips?: boolean },
     cursor: { time: number; rowId: string } | undefined,
     limit: number,
     firstPage: boolean,

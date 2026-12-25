@@ -12220,6 +12220,7 @@ function MainWorkspace(): ReactElement {
     contactScope: string | null;
     conversation: Conversation;
     sender?: string;
+    senderUin?: string;
     cursor?: ProfilePreviewCursor;
     rows: MessageWire[];
     deletedIds?: ReadonlySet<string>;
@@ -12341,6 +12342,7 @@ function MainWorkspace(): ReactElement {
     source: PreviewSource,
     sender?: string,
     anchor?: HTMLElement,
+    senderUin?: string,
   ) {
     // 小Q 不在 c2c_msg_table 里，预览读不到消息；不弹空预览。
     if (conversation.type === 'direct' && conversation.directoryKind === 'aiAssistant') {
@@ -12367,6 +12369,7 @@ function MainWorkspace(): ReactElement {
       contactScope,
       conversation,
       sender,
+      senderUin,
       rows: [],
       loading: true,
       loadingMore: false,
@@ -12403,7 +12406,7 @@ function MainWorkspace(): ReactElement {
       if (!isCurrent()) return;
       const target = convFetchKey(conversation);
       const [page, deleted, hidden] = await Promise.all([
-        readProfilePreviewPage({ ...target, binding, sender }),
+        readProfilePreviewPage({ ...target, binding, sender, senderUin }),
         client.account.deletedMsgIds.query(target),
         client.account.hiddenDeletedMsgIds.query(target),
       ]);
@@ -12416,6 +12419,7 @@ function MainWorkspace(): ReactElement {
         contactScope,
         conversation,
         sender,
+        senderUin,
         cursor: page.cursor,
         rows: page.rows.map(toMessageWire),
         deletedIds: new Set(deleted.map(deletionIdentity)),
@@ -12454,6 +12458,7 @@ function MainWorkspace(): ReactElement {
         ...target,
         beforeSeq: first?.msgSeq,
         sender: snapshot.sender,
+        senderUin: snapshot.senderUin,
         cursor: snapshot.cursor,
       });
       if (
@@ -12747,6 +12752,7 @@ function MainWorkspace(): ReactElement {
             privatePreview.source,
             privatePreview.sender,
             privatePreview.anchor,
+            privatePreview.senderUin,
           )
         }
         onClose={closePrivatePreview}
@@ -15698,6 +15704,12 @@ function MainWorkspace(): ReactElement {
                                                 source === 'contact' ? 'contact' : 'speech',
                                                 person.uid || person.id,
                                                 anchor,
+                                                /^[1-9]\d*$/.test(person.uin || '')
+                                                  ? person.uin
+                                                  : ['QQ', 'UIN'].includes(person.identityLabel) &&
+                                                      /^[1-9]\d*$/.test(person.identityValue || '')
+                                                    ? person.identityValue
+                                                    : undefined,
                                               );
                                             },
                                             close: (anchor) => {

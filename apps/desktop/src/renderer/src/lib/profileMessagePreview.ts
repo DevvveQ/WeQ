@@ -8,17 +8,18 @@ export async function readProfilePreviewPage(input: {
   kind: 'c2c' | 'group';
   conv: string;
   sender?: string;
+  senderUin?: string;
   cursor?: ProfilePreviewCursor;
   beforeSeq?: string;
   binding?: QQWriteBinding;
 }) {
-  const { kind, conv, sender, cursor, beforeSeq, binding } = input;
+  const { kind, conv, sender, senderUin, cursor, beforeSeq, binding } = input;
   if (sender) {
     const page = await client.account.browseConversation.query({
       ...binding,
       kind,
       conv,
-      filter: { sender },
+      filter: { sender, ...(senderUin ? { senderUin } : {}) },
       cursor,
       limit: 50,
     });

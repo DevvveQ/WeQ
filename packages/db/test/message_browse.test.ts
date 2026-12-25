@@ -389,3 +389,33 @@ it('扫描到取页之间源库发生变化时，按完整条件重查，不返�
   expect((await indexed.browse('444', {}, undefined, 1))[0]!.message.msgId).toBe(8200n);
   expect(changed).toBe(true);
 });
+
+it('按发送者浏览支持 UID 与 UIN 并集，且仅在显式开启时召回缺发送者列的灰条候选', async () => {
+  const { group, sql } = fixture();
+  const base = Date.parse('2026-10-16T00:00:00+08:00') / 1000;
+  sql.exec(`
+    INSERT INTO group_msg_table ("40001","40003","40011","40012","40020","40027","40033","40050") VALUES
+      (301, 20, 2, 1, '', '777', 123, ${base}),
+      (302, 21, 5, 4, '', '777', 0, ${base + 1}),
+      (303, 22, 5, 1, '777', '777', 0, ${base + 2}),
+      (304, 23, 5, 1, 'u_bob', '777', 456, ${base + 3});
+  `);
+  // 默认不召回无发送者列灰条，但同时匹配 UID 与 UIN（含 40020 为空仅含 40033 的旧消息）
+  const plain = await group.browse('777', {
+    sender: 'u_alice',
+    senderUin: '123',
+    start: base,
+    end: base + 10,
+  });
+  expect(plain.map((row) => String(row.message.msgId))).toEqual(['301']);
+
+  // 显式开启 includeUnattributedGrayTips 时召回 40011=5 且 40020 为空/群号的候选，但不混入他人灰条
+  const withGrayTips = await group.browse('777', {
+    sender: 'u_alice',
+    senderUin: '123',
+    start: base,
+    end: base + 10,
+    includeUnattributedGrayTips: true,
+  });
+  expect(withGrayTips.map((row) => String(row.message.msgId))).toEqual(['303', '302', '301']);
+});
