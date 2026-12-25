@@ -295,14 +295,9 @@ describe('设置预设', () => {
     });
     expect(await api.presetMatch()).toBeNull();
     const { items, revision } = await api.previewPreset('geek');
-    expect(items).toHaveLength(96);
-    expect(items).toContainEqual(
-      expect.objectContaining({
-        id: 'message-content:animateInlineFaces',
-        current: true,
-        defaultValue: false,
-      }),
-    );
+    expect(items).toHaveLength(94);
+    expect(items.some((item) => item.id === 'message-content:animateInlineFaces')).toBe(false);
+    expect(items.some((item) => item.id === 'message-content:showEmptyMessages')).toBe(false);
     expect(items.every((item) => item.current !== item.defaultValue)).toBe(true);
     expect(config.getSetting('startupPage')).toBe('messages');
     await api.applyPreset({ preset: 'geek', revision });
@@ -314,14 +309,14 @@ describe('设置预设', () => {
       showTypingBadge: true,
       stickyMessageAvatar: true,
       collapseConsecutiveGrayTips: true,
-      showEmptyMessages: true,
       showReactionEvents: true,
-      showInputStatusEvents: 'all',
-      animateInlineFaces: false,
+      showInputStatusEvents: 'unsent',
       sendBareReply: true,
       stickerClickModeWide: 'smart',
       stickerClickModeNarrow: 'smart',
     });
+    expect(result.sharedPreferences.client?.showEmptyMessages).toBeUndefined();
+    expect(result.sharedPreferences.client?.animateInlineFaces).toBeUndefined();
     expect(result.ocr.autoMode).toBe('cached');
     expect(result.qqCapabilityMode).toBe('complete');
     expect(result).toMatchObject({
@@ -423,6 +418,8 @@ describe('设置预设', () => {
       firstUnreadJumpMode: 'off',
       mergeChatJumpButtons: false,
       autoFetchMissingMessages: true,
+      showEmptyMessages: true,
+      animateInlineFaces: false,
       preference: 'dark',
     });
     config.reload();
@@ -439,6 +436,8 @@ describe('设置预设', () => {
       importantJumpMode: 'off',
       mergeChatJumpButtons: false,
       autoFetchMissingMessages: true,
+      showEmptyMessages: true,
+      animateInlineFaces: false,
       preference: 'dark',
     });
 

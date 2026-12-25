@@ -1,4 +1,4 @@
-import { Monitor, UsersRound } from 'lucide-react';
+import { Info, LayoutList, MessageSquareDashed, UsersRound } from 'lucide-react';
 import {
   MESSAGE_META_DISPLAY_MODES,
   normalizeMessageMetaDisplayMode,
@@ -256,9 +256,7 @@ export function MessageDisplayOptions() {
   );
   return (
     <>
-      <Card title="发送者与消息信息" icon={<UsersRound size={15} />}>
-        <QqShowSettings />
-        {renderGroup(groups[1])}
+      <Card title="消息信息" icon={<Info size={15} />}>
         {messageMetaRows.map(([key, settingId, label, desc]) => (
           <Row
             key={key}
@@ -276,12 +274,26 @@ export function MessageDisplayOptions() {
           />
         ))}
       </Card>
-      <Card title="消息外观" icon={<Monitor size={15} />} settingId="custom-message-display">
+      <Card title="发送者与装扮" icon={<UsersRound size={15} />}>
+        {renderGroup(groups[1])}
+        <QqShowSettings />
         {renderGroup(groups[0])}
         <Row
           settingId="animate-inline-faces"
           desc="在聊天消息中播放系统小表情的动画。关闭后优先显示静态图。"
           control={<SharedDisplayToggle name="animateInlineFaces" label="播放小表情动画" />}
+        />
+      </Card>
+      <Card title="排版与折叠" icon={<LayoutList size={15} />} settingId="custom-message-display">
+        <Row
+          settingId="group-consecutive-messages"
+          desc="同一人的连续发言只在组首显示头像和发送者信息。"
+          control={<SharedDisplayToggle name="groupConsecutiveMessages" label="合并连续发言" />}
+        />
+        <Row
+          settingId="sticky-message-avatar"
+          desc="滚动消息时，发送者头像随视口贴边跟随，覆盖单条消息与连续发言组。"
+          control={<SharedDisplayToggle name="stickyMessageAvatar" label="头像随滚动贴边跟随" />}
         />
         <Row
           settingId="multi-image-layout"
@@ -294,15 +306,27 @@ export function MessageDisplayOptions() {
           desc="单条文字消息过长时默认折叠预览并显示「展开全文」，可随时展开或收起。"
           control={<SharedDisplayToggle name="collapseLongMessages" label="自动折叠超长消息" />}
         />
+      </Card>
+      <Card title="灰条与动态" icon={<MessageSquareDashed size={15} />}>
         <Row
-          settingId="group-consecutive-messages"
-          desc="同一人的连续发言只在组首显示头像和发送者信息。"
-          control={<SharedDisplayToggle name="groupConsecutiveMessages" label="合并连续发言" />}
+          settingId="show-empty-messages"
+          desc="以居中灰条显示无正文占位、同步水位占位、漫游已撤回或删除空槽及暂未解析的消息。"
+          control={<SharedDisplayToggle name="showEmptyMessages" label="显示无正文消息" />}
         />
         <Row
-          settingId="sticky-message-avatar"
-          desc="滚动消息时，发送者头像随视口贴边跟随，覆盖单条消息与连续发言组。"
-          control={<SharedDisplayToggle name="stickyMessageAvatar" label="头像随滚动贴边跟随" />}
+          settingId="show-reaction-events"
+          desc="除 QQ 原生自带的回应自己提示外，在群聊时间线中额外展示完整模式实时记录的全部贴表情与取消回应动态。"
+          control={<SharedDisplayToggle name="showReactionEvents" label="显示他人表情回应动态" />}
+        />
+        <Row
+          settingId="show-input-status-events"
+          label="显示私聊输入状态动态"
+          desc={
+            showTypingBadge
+              ? '完整模式默认在本地记录对方私聊输入时间（不含内容），控制私聊聊天流中灰条的显示；关闭后「正在输入红点」仅提示实时输入，不再保留「曾输入」静止圆点。'
+              : '完整模式默认在本地记录对方私聊输入时间（不含内容），此项仅控制私聊聊天流中灰条的显示方式。'
+          }
+          control={<InputStatusDisplayControl />}
         />
         <Row
           settingId="collapse-consecutive-gray-tips"
@@ -324,26 +348,6 @@ export function MessageDisplayOptions() {
             control={<CollapseGrayTipsThresholdControl />}
           />
         ) : null}
-        <Row
-          settingId="show-empty-messages"
-          desc="以居中灰条显示无正文占位、同步水位占位、漫游已撤回或删除空槽及暂未解析的消息。"
-          control={<SharedDisplayToggle name="showEmptyMessages" label="显示无正文消息" />}
-        />
-        <Row
-          settingId="show-reaction-events"
-          desc="除 QQ 原生自带的回应自己提示外，在群聊时间线中额外展示完整模式实时记录的全部贴表情与取消回应动态。"
-          control={<SharedDisplayToggle name="showReactionEvents" label="显示他人表情回应动态" />}
-        />
-        <Row
-          settingId="show-input-status-events"
-          label="显示私聊输入状态动态"
-          desc={
-            showTypingBadge
-              ? '完整模式默认在本地记录对方私聊输入时间（不含内容），控制私聊聊天流中灰条的显示；关闭后「正在输入红点」仅提示实时输入，不再保留「曾输入」静止圆点。'
-              : '完整模式默认在本地记录对方私聊输入时间（不含内容），此项仅控制私聊聊天流中灰条的显示方式。'
-          }
-          control={<InputStatusDisplayControl />}
-        />
       </Card>
     </>
   );
