@@ -295,7 +295,7 @@ describe('设置预设', () => {
     });
     expect(await api.presetMatch()).toBeNull();
     const { items, revision } = await api.previewPreset('geek');
-    expect(items).toHaveLength(94);
+    expect(items).toHaveLength(96);
     expect(items.some((item) => item.id === 'message-content:animateInlineFaces')).toBe(false);
     expect(items.some((item) => item.id === 'message-content:showEmptyMessages')).toBe(false);
     expect(items.every((item) => item.current !== item.defaultValue)).toBe(true);
@@ -311,6 +311,8 @@ describe('设置预设', () => {
       collapseConsecutiveGrayTips: true,
       showReactionEvents: true,
       showInputStatusEvents: 'unsent',
+      multiImageLayout: 'grid',
+      collapseLongMessages: true,
       sendBareReply: true,
       stickerClickModeWide: 'smart',
       stickerClickModeNarrow: 'smart',
@@ -393,6 +395,8 @@ describe('设置预设', () => {
       stickyMessageAvatar: false,
       showReactionEvents: false,
       showInputStatusEvents: 'off',
+      multiImageLayout: 'sequence',
+      collapseLongMessages: false,
       stickerClickModeWide: 'insert',
       stickerClickModeNarrow: 'send',
     });

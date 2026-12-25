@@ -40,9 +40,17 @@ const delayedEntry = params.has('delayed');
 const delayMedia = params.has('delay-media');
 const gapRecovery = params.has('gap-recovery');
 const motionUnreadSeq = params.get('motion-unread');
-if (motionUnreadSeq)
+if (motionUnreadSeq || params.has('image-grid'))
   acceptPreferences(
-    { epoch: 'timeline', revision: 1, values: { showUnreadDivider: true }, records: {} },
+    {
+      epoch: 'timeline',
+      revision: 1,
+      values: {
+        ...(motionUnreadSeq ? { showUnreadDivider: true } : {}),
+        ...(params.has('image-grid') ? { multiImageLayout: 'grid' } : {}),
+      },
+      records: {},
+    },
     false,
   );
 const unreadFrom = Number(params.get('unread-from'));

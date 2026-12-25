@@ -6,6 +6,7 @@ import type { RenderElement } from '../src/renderer/src/components/QqMessageCont
 import { GalleryContext } from '../src/renderer/src/components/ChatMediaGallery.shared';
 import { TextMarkdownContext } from '../src/renderer/src/state/textMarkdown';
 import { LinkPreviewContext } from '../src/renderer/src/state/messageAppearance';
+import { acceptPreferences } from '../src/renderer/src/lib/clientPreferences';
 
 vi.mock('../src/renderer/src/trpc/client', () => {
   const proxy = (): unknown =>
@@ -349,23 +350,29 @@ describe('QqMessageContent 多元素混排渲染', () => {
     expect(html).not.toContain('第一行\n');
     expect(html).not.toContain('\n第二行');
 
-    const picArkPic = renderToStaticMarkup(
-      h(
-        GalleryContext.Provider,
-        { value: vi.fn() },
-        h(QqMessageContent, {
-          elements: [
-            { type: 'pic', data: { fileName: '图1' } },
-            { type: 'pic', data: { fileName: '图2' } },
-            CONTACT_ARK,
-            { type: 'pic', data: { fileName: '图3' } },
-            { type: 'pic', data: { fileName: '图4' } },
-          ],
-          sendTimeMs: 1798220849000,
-          msgId: '103',
-        }),
-      ),
-    );
+    acceptPreferences({ revision: 1, values: { multiImageLayout: 'grid' }, records: {} }, false);
+    let picArkPic = '';
+    try {
+      picArkPic = renderToStaticMarkup(
+        h(
+          GalleryContext.Provider,
+          { value: vi.fn() },
+          h(QqMessageContent, {
+            elements: [
+              { type: 'pic', data: { fileName: '图1' } },
+              { type: 'pic', data: { fileName: '图2' } },
+              CONTACT_ARK,
+              { type: 'pic', data: { fileName: '图3' } },
+              { type: 'pic', data: { fileName: '图4' } },
+            ],
+            sendTimeMs: 1798220849000,
+            msgId: '103',
+          }),
+        ),
+      );
+    } finally {
+      acceptPreferences({ revision: 2, values: {}, records: {} }, false);
+    }
     expect(picArkPic.match(/qq-image-grid"/g)).toHaveLength(2);
     expect(picArkPic.indexOf('图2')).toBeLessThan(picArkPic.indexOf('示例群'));
     expect(picArkPic.indexOf('示例群')).toBeLessThan(picArkPic.indexOf('图3'));

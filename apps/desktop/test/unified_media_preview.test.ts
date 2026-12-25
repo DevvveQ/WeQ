@@ -876,39 +876,48 @@ it('文件图片与普通图片共用网格和画廊顺序，保存仍取原文�
       fileThumbLocalPath: '/synthetic/nt_data/File/Thumb/sample_750.jpg',
     },
   });
-  await act(async () =>
-    root.render(
-      h(
-        ChatMediaGallery,
-        {
-          messages: [{ msgId: '4', sendTime: 1, elements: [pic, file, pic] }],
-          conv: '42',
-          kind: 'group',
-        },
+  act(() =>
+    acceptPreferences({ revision: 7, values: { multiImageLayout: 'grid' }, records: {} }, false),
+  );
+  try {
+    await act(async () =>
+      root.render(
         h(
-          MessageImageContext.Provider,
-          { value: true },
-          h(QqMessageContent, { elements: [pic, file, pic], msgId: '4', sendTimeMs: 1000 }),
+          ChatMediaGallery,
+          {
+            messages: [{ msgId: '4', sendTime: 1, elements: [pic, file, pic] }],
+            conv: '42',
+            kind: 'group',
+          },
+          h(
+            MessageImageContext.Provider,
+            { value: true },
+            h(QqMessageContent, { elements: [pic, file, pic], msgId: '4', sendTimeMs: 1000 }),
+          ),
         ),
       ),
-    ),
-  );
-  expect(host.querySelectorAll('.qq-image-grid-tile')).toHaveLength(3);
-  expect(
-    host.querySelector('[aria-label="查看图片：sample.png"] img')?.getAttribute('src'),
-  ).toContain('sample_750.jpg');
-  expect(host.querySelectorAll('.qq-media-image')).toHaveLength(3);
-  const fileButton = host.querySelector<HTMLButtonElement>('[aria-label="查看图片：sample.png"]')!;
-  act(() => fileButton.querySelector('img')!.dispatchEvent(new Event('load')));
-  act(() => fileButton.click());
-  const preview = usePreviews.getState().sessions.get(document);
-  expect(preview?.initialKey).toBe('4:1');
-  expect(preview?.items).toHaveLength(3);
-  expect(preview?.items[1]?.saveSource).toMatchObject({
-    kind: 'chat-file',
-    msgId: '4',
-    token: 'file-token',
-  });
+    );
+    expect(host.querySelectorAll('.qq-image-grid-tile')).toHaveLength(3);
+    expect(
+      host.querySelector('[aria-label="查看图片：sample.png"] img')?.getAttribute('src'),
+    ).toContain('sample_750.jpg');
+    expect(host.querySelectorAll('.qq-media-image')).toHaveLength(3);
+    const fileButton = host.querySelector<HTMLButtonElement>(
+      '[aria-label="查看图片：sample.png"]',
+    )!;
+    act(() => fileButton.querySelector('img')!.dispatchEvent(new Event('load')));
+    act(() => fileButton.click());
+    const preview = usePreviews.getState().sessions.get(document);
+    expect(preview?.initialKey).toBe('4:1');
+    expect(preview?.items).toHaveLength(3);
+    expect(preview?.items[1]?.saveSource).toMatchObject({
+      kind: 'chat-file',
+      msgId: '4',
+      token: 'file-token',
+    });
+  } finally {
+    act(() => acceptPreferences({ revision: 8, values: {}, records: {} }, false));
+  }
   act(() => closeMediaPreview(document));
 });
 it('MOV 附件沿用行内视频和同一组预览，保存仍使用原始聊天文件', async () => {
@@ -1133,32 +1142,43 @@ it('同一消息的连续图片组成网格，按原媒体位置打开并继续�
     picture('after-text'),
   ];
   const message = { msgId: '4', sendTime: 1, elements };
-  await act(async () =>
-    root.render(
-      h(
-        'div',
-        null,
-        h(
-          ChatMediaGallery,
-          { messages: [message] },
-          h(QqMessageContent, { elements, msgId: '4', sendTimeMs: 1000 }),
-        ),
-        h(MediaPreviewHost),
-      ),
-    ),
+  act(() =>
+    acceptPreferences({ revision: 9, values: { multiImageLayout: 'grid' }, records: {} }, false),
   );
-  markImagesLoaded('.qq-image-grid img');
-  const tiles = document.querySelectorAll<HTMLButtonElement>('.qq-image-grid button.qq-media-wrap');
-  expect([...tiles].map((tile) => tile.getAttribute('aria-label'))).toEqual([
-    '查看图片：next.png',
-    '查看图片：last.png',
-  ]);
-  expect(document.querySelector('.qq-message-body')?.textContent).toContain('原有正文');
-  await act(async () => tiles[0]!.click());
-  expect(document.querySelector('.weq-preview-count')?.textContent).toBe('3 / 5');
-  await act(async () => button('下一项媒体').click());
-  expect(document.querySelector('.weq-preview-count')?.textContent).toBe('4 / 5');
-  expect(document.querySelector('.weq-unified-preview img')?.getAttribute('alt')).toBe('last.png');
+  try {
+    await act(async () =>
+      root.render(
+        h(
+          'div',
+          null,
+          h(
+            ChatMediaGallery,
+            { messages: [message] },
+            h(QqMessageContent, { elements, msgId: '4', sendTimeMs: 1000 }),
+          ),
+          h(MediaPreviewHost),
+        ),
+      ),
+    );
+    markImagesLoaded('.qq-image-grid img');
+    const tiles = document.querySelectorAll<HTMLButtonElement>(
+      '.qq-image-grid button.qq-media-wrap',
+    );
+    expect([...tiles].map((tile) => tile.getAttribute('aria-label'))).toEqual([
+      '查看图片：next.png',
+      '查看图片：last.png',
+    ]);
+    expect(document.querySelector('.qq-message-body')?.textContent).toContain('原有正文');
+    await act(async () => tiles[0]!.click());
+    expect(document.querySelector('.weq-preview-count')?.textContent).toBe('3 / 5');
+    await act(async () => button('下一项媒体').click());
+    expect(document.querySelector('.weq-preview-count')?.textContent).toBe('4 / 5');
+    expect(document.querySelector('.weq-unified-preview img')?.getAttribute('alt')).toBe(
+      'last.png',
+    );
+  } finally {
+    act(() => acceptPreferences({ revision: 10, values: {}, records: {} }, false));
+  }
 });
 
 it('独立图片窗口的文件名栏不依赖 React 上下文，其他文档仍保留内联顶栏', () => {

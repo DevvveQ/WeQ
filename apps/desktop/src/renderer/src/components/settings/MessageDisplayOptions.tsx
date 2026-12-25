@@ -113,7 +113,7 @@ function InputStatusDisplayControl() {
 
 function MultiImageLayoutControl() {
   useClientPreferences((state) => state.tick);
-  const value = preferenceValue('multiImageLayout', 'grid');
+  const value = preferenceValue('multiImageLayout', 'sequence');
   return (
     <ModeSelectControl<MultiImageLayout>
       label="多图排版"
