@@ -1768,29 +1768,3 @@ html[data-theme='dark'] .weq-mf-dress-card,
 html[data-theme='dark'] .weq-mf-mall-card {
   border-color: color-mix(in srgb, #fff 12%, transparent);
 }
-
-.weq-mf-quick-kinds {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 6px;
-}
-
-.weq-mf-quick-kind {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 5px 10px;
-  border: 1px solid color-mix(in srgb, var(--im-color-line, #dedede) 85%, transparent);
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--weq-fg-muted, #858585) 6%, transparent);
-  color: var(--weq-fg-primary, #111111);
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.weq-mf-quick-kind:hover:not(:disabled) {
-  border-color: color-mix(in srgb, var(--weq-accent-effective, #0099ff) 55%, transparent);
-  background: color-mix(in srgb, var(--weq-accent-effective, #0099ff) 10%, transparent);
-  color: var(--weq-accent-effective, #0099ff);
-}

@@ -936,7 +936,7 @@ html[data-theme='dark'] .ark-contact-list {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  padding: 4px var(--composer-side-inset, 14px) 8px;
+  padding: 4px var(--composer-side-inset, 22px) 4px 0;
   gap: 6px;
   overflow: hidden;
 }
@@ -973,45 +973,6 @@ html[data-theme='dark'] .ark-contact-list {
   padding: 6px 8px;
 }
 
-.composer-element-head {
-  display: flex;
-  flex: 0 0 auto;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-width: 0;
-}
-
-.composer-element-title {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  color: var(--weq-fg-secondary, #666666);
-  font-size: 12px;
-}
-
-.composer-element-title > svg {
-  flex: 0 0 auto;
-  color: var(--weq-accent-effective, #0099ff);
-}
-
-.composer-element-title > strong {
-  color: var(--weq-fg-primary, #111111);
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.composer-element-title > em {
-  overflow: hidden;
-  color: var(--weq-fg-muted, #858585);
-  font-style: normal;
-  font-size: 11px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.composer-element-head-actions,
 .composer-element-warn-actions {
   display: inline-flex;
   flex: 0 0 auto;
@@ -1106,14 +1067,33 @@ html[data-theme='dark'] .ark-contact-list {
   color: var(--weq-fg-primary, #111111);
 }
 
-.composer-element-btn.primary {
-  background: var(--weq-accent-solid, var(--weq-accent-effective, #0099ff));
-  color: var(--weq-accent-solid-foreground, #ffffff);
-  font-weight: 500;
+.composer-element-clear {
+  display: inline-grid;
+  width: 32px;
+  height: 32px;
+  flex: 0 0 auto;
+  place-items: center;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--im-color-line, #dedede) 80%, transparent);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--weq-fg-muted, #858585) 6%, transparent);
+  color: var(--weq-fg-secondary, #555555);
+  cursor: pointer;
+  transition:
+    background 130ms ease,
+    color 130ms ease,
+    border-color 130ms ease;
 }
 
-.composer-element-btn.primary:hover:not(:disabled) {
-  filter: brightness(1.04);
+.composer-element-clear:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--media-danger, #f0483e) 45%, transparent);
+  background: color-mix(in srgb, var(--media-danger, #f0483e) 10%, transparent);
+  color: var(--media-danger, #f0483e);
+}
+
+.composer-element-clear:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .composer-element-btn.danger {

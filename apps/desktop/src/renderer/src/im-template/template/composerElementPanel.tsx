@@ -3,8 +3,8 @@
  * 替换普通文本编辑区，支持自由拼装多段元素、内置 Ark 生成器与直接拼发聊天记录。
  */
 
-import { useMemo, useState } from 'react';
-import { AlertTriangle, Blocks, Loader2, RotateCcw, SendHorizontal, Undo2 } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, Trash2 } from 'lucide-react';
 import {
   MessageSegmentsEditor,
   RecordContent,
@@ -19,12 +19,13 @@ import {
 } from '../../components/mergeForward/model';
 import type { MfPerson } from '../../components/mergeForward/SenderPicker';
 import type { ArkSegEditorContext } from '../../components/ark/ArkSegEditor';
+import { useDialog } from '../../components/Dialog.shared';
 import {
-  COMPOSER_ELEMENT_QUICK_KINDS,
   segmentHasAnyContent,
   type ComposerElementStash,
   type IncompatibleSegment,
 } from './composerElementConvert';
+import { ComposerSendButton, type ComposerSpeechRestriction } from './composerSendButton';
 import { cn } from './classNames';
 
 export function ComposerElementPanel({
@@ -37,12 +38,13 @@ export function ComposerElementPanel({
   arkContext,
   disabled,
   disabledHint,
+  speechRestriction = null,
+  active = true,
   sending,
   error,
   exitWarning,
   onDismissExitWarning,
   onForceExit,
-  onRequestExit,
   onClear,
   onSend,
 }: {
@@ -55,17 +57,30 @@ export function ComposerElementPanel({
   arkContext?: ArkSegEditorContext;
   disabled: boolean;
   disabledHint: string;
+  speechRestriction?: ComposerSpeechRestriction | null;
+  active?: boolean;
   sending: boolean;
   error: string | null;
   exitWarning: IncompatibleSegment[] | null;
   onDismissExitWarning: () => void;
   onForceExit: () => void;
-  onRequestExit: () => void;
   onClear: () => void;
   onSend: () => void;
 }) {
   const [recordJustCreated, setRecordJustCreated] = useState(false);
+  const [clearing, setClearing] = useState(false);
+  const mountedRef = useRef(true);
+  const segsRef = useRef(segs);
+  segsRef.current = segs;
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   const nested = isNestedContent(segs);
+  const canSend = !disabled && !sending && segs.length > 0;
   const kinds = useMemo(() => {
     const usable = segs.filter((seg) => segmentHasAnyContent(seg, stash));
     if (usable.length === 0) return allowedKinds([], true);
@@ -82,6 +97,14 @@ export function ComposerElementPanel({
     return `当前包含普通输入框无法承载的内容（${labels.join('、')}），切回将会丢弃这些段。`;
   }, [exitWarning]);
 
+  const sendTitle = disabled
+    ? disabledHint
+    : segs.length === 0
+      ? '请先添加消息内容'
+      : nested
+        ? '作为合并转发发送（Ctrl/⌘ + 回车）'
+        : '发送（Ctrl/⌘ + 回车）';
+
   function handleAdd(kind: MfSegKind): void {
     if (kind === 'node') {
       setRecordJustCreated(true);
@@ -90,6 +113,26 @@ export function ComposerElementPanel({
     }
     setRecordJustCreated(false);
     onChange([...segs, blankSeg(kind)]);
+  }
+
+  async function handleRequestClear(ownerDocument?: Document): Promise<void> {
+    if (clearing || sending || segs.length === 0) return;
+    const capturedSegs = segs;
+    setClearing(true);
+    try {
+      const confirmed = await useDialog
+        .getState()
+        .confirm('清空内容', '确定清空当前编辑的全部内容？此操作无法撤销。', {
+          okLabel: '清空',
+          danger: 'outline',
+          ownerDocument,
+        });
+      if (!mountedRef.current || segsRef.current !== capturedSegs || !confirmed) return;
+      setRecordJustCreated(false);
+      onClear();
+    } finally {
+      if (mountedRef.current) setClearing(false);
+    }
   }
 
   return (
@@ -104,42 +147,10 @@ export function ComposerElementPanel({
           (event.ctrlKey || event.metaKey)
         ) {
           event.preventDefault();
-          if (!disabled && !sending) onSend();
+          if (canSend) onSend();
         }
       }}
     >
-      <header className="composer-element-head">
-        <span className="composer-element-title">
-          <Blocks size={13} strokeWidth={2.1} />
-          <strong>元素编辑模式</strong>
-          <em>{nested ? '聊天记录将直接以合并转发发出' : 'Ctrl/⌘ + 回车发送'}</em>
-        </span>
-        <div className="composer-element-head-actions">
-          {segs.length > 0 ? (
-            <button
-              type="button"
-              className="composer-element-btn ghost"
-              disabled={sending}
-              title="清空全部段"
-              onClick={onClear}
-            >
-              <RotateCcw size={12} strokeWidth={2.1} />
-              清空
-            </button>
-          ) : null}
-          <button
-            type="button"
-            className="composer-element-btn ghost"
-            disabled={sending}
-            title="返回普通输入框"
-            onClick={onRequestExit}
-          >
-            <Undo2 size={12} strokeWidth={2.1} />
-            普通输入
-          </button>
-        </div>
-      </header>
-
       {warningSummary ? (
         <div className="composer-element-warn" role="alert">
           <AlertTriangle size={14} strokeWidth={2.1} />
@@ -184,14 +195,13 @@ export function ComposerElementPanel({
             onChange={onChange}
             onAdd={handleAdd}
             onSave={() => {
-              if (!disabled && !sending) onSend();
+              if (canSend) onSend();
             }}
             self={self}
             members={members}
             senderMode={senderMode}
             arkContext={arkContext}
             replyMode="send"
-            emptyQuickKinds={COMPOSER_ELEMENT_QUICK_KINDS}
             renderOpaque={(seg) => {
               const stashedToken = stash.tokens.get(seg.id);
               const stashedAtt = stash.attachments.get(seg.id);
@@ -214,20 +224,28 @@ export function ComposerElementPanel({
         <span className={cn('composer-element-hint', error && 'is-error')}>
           {disabled ? disabledHint : error}
         </span>
-        <button
-          type="button"
-          className="composer-element-btn primary"
-          disabled={disabled || sending}
-          title={disabled ? disabledHint : nested ? '作为合并转发发送' : '发送消息'}
-          onClick={onSend}
-        >
-          {sending ? (
-            <Loader2 size={13} strokeWidth={2.4} className="ark-spin" />
-          ) : (
-            <SendHorizontal size={13} strokeWidth={2.2} />
-          )}
-          {nested ? '发送聊天记录' : '发送'}
-        </button>
+        {segs.length > 0 ? (
+          <button
+            type="button"
+            className="composer-element-clear"
+            disabled={sending || clearing}
+            title="清空全部内容"
+            aria-label="清空全部内容"
+            onClick={(event) => void handleRequestClear(event.currentTarget.ownerDocument)}
+          >
+            <Trash2 size={15} strokeWidth={1.9} aria-hidden="true" />
+          </button>
+        ) : null}
+        <ComposerSendButton
+          variant="desktop"
+          label={nested ? '发送聊天记录' : '发送'}
+          sending={sending}
+          disabled={disabled || segs.length === 0}
+          title={sendTitle}
+          restriction={speechRestriction}
+          active={active}
+          onSend={onSend}
+        />
       </footer>
     </div>
   );

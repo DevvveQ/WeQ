@@ -950,18 +950,6 @@ function buildComposerRenderElements(
   return out;
 }
 
-/** 供空元素模式初始化默认快捷添加段列表。 */
-export const COMPOSER_ELEMENT_QUICK_KINDS = [
-  'text',
-  'at',
-  'face',
-  'image',
-  'ark',
-  'markdown',
-  'xml',
-  'node',
-] as const;
-
 export function createBlankComposerSeg(kind: Parameters<typeof blankSeg>[0]): MfSeg {
   return blankSeg(kind);
 }

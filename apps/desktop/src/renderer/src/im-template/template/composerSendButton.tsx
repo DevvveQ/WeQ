@@ -4,7 +4,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
 } from 'react';
-import { MessageSquareOff, SendHorizontal } from 'lucide-react';
+import { Loader2, MessageSquareOff, SendHorizontal } from 'lucide-react';
 import { useClosingContent } from '../../hooks/useClosingContent';
 import { cn } from './classNames';
 import '../../styles/composer-send-status.css';
@@ -31,6 +31,8 @@ export function ComposerSendButton({
   hasMenu = false,
   onContextMenu,
   onKeyDown,
+  label: customLabel,
+  sending = false,
 }: {
   variant: 'desktop' | 'expanded';
   disabled: boolean;
@@ -41,6 +43,8 @@ export function ComposerSendButton({
   hasMenu?: boolean;
   onContextMenu?: (event: ReactMouseEvent<HTMLButtonElement>) => void;
   onKeyDown?: (event: ReactKeyboardEvent<HTMLButtonElement>) => void;
+  label?: string;
+  sending?: boolean;
 }) {
   const [, tick] = useReducer((value: number) => value + 1, 0);
   const until = restriction?.kind === 'personal' ? restriction.until : null;
@@ -55,8 +59,13 @@ export function ComposerSendButton({
   }, [active, until]);
 
   const muted = restriction !== null;
-  const label = muted ? (until === null ? '全员禁言' : `禁言 ${muteCountdownText(until)}`) : '发送';
+  const label = muted
+    ? until === null
+      ? '全员禁言'
+      : `禁言 ${muteCountdownText(until)}`
+    : (customLabel ?? '发送');
   const hint = muted ? `${label}，暂时无法发送消息` : title;
+  const iconSize = variant === 'desktop' ? 17 : 28;
   return (
     <button
       type="button"
@@ -67,7 +76,7 @@ export function ComposerSendButton({
       title={hint}
       aria-label={hint}
       aria-haspopup={hasMenu ? 'menu' : undefined}
-      disabled={disabled || muted}
+      disabled={disabled || muted || sending}
       onMouseDown={(event) => event.preventDefault()}
       onClick={onSend}
       onContextMenu={onContextMenu}
@@ -75,8 +84,10 @@ export function ComposerSendButton({
     >
       {muted ? (
         <MessageSquareOff size={17} aria-hidden="true" />
+      ) : sending ? (
+        <Loader2 size={iconSize} className="composer-send-spin" aria-hidden="true" />
       ) : (
-        <SendHorizontal size={variant === 'desktop' ? 17 : 28} aria-hidden="true" />
+        <SendHorizontal size={iconSize} aria-hidden="true" />
       )}
       {variant === 'desktop' || muted ? <strong>{label}</strong> : null}
     </button>

@@ -1139,7 +1139,6 @@ export function MessageSegmentsEditor({
   renderOpaque,
   addBeforeSegments = false,
   replyMode = 'compose',
-  emptyQuickKinds,
 }: {
   segs: MfSeg[];
   kinds: MfSegKind[];
@@ -1155,7 +1154,6 @@ export function MessageSegmentsEditor({
   renderOpaque?: (seg: MfOpaqueSeg) => ReactElement;
   addBeforeSegments?: boolean;
   replyMode?: 'compose' | 'local' | 'send';
-  emptyQuickKinds?: readonly MfSegKind[];
 }): ReactElement {
   const [addOpen, setAddOpen] = useState(false);
   const addBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -1220,27 +1218,7 @@ export function MessageSegmentsEditor({
         }}
       >
         {segs.length === 0 ? (
-          <div className="weq-mf-seg-empty">
-            {emptyQuickKinds && emptyQuickKinds.length > 0 ? (
-              <div className="weq-mf-quick-kinds">
-                {emptyQuickKinds
-                  .filter((kind) => kinds.includes(kind))
-                  .map((kind) => (
-                    <CompositionButton
-                      key={kind}
-                      type="button"
-                      className="weq-mf-quick-kind"
-                      onClick={() => onAdd(kind)}
-                    >
-                      {SEG_META[kind].icon}
-                      <span>{SEG_META[kind].label}</span>
-                    </CompositionButton>
-                  ))}
-              </div>
-            ) : (
-              '空消息，点「添加段」开始编辑'
-            )}
-          </div>
+          <div className="weq-mf-seg-empty">空消息，点「添加段」开始编辑</div>
         ) : null}
         {segs.map((seg, index) => (
           <SegRow

@@ -9457,12 +9457,13 @@ function ChatPaneContent({
               disabledHint={
                 groupSpeechBlocked ? (composerSendBlockedReason ?? sendTitle) : sendTitle
               }
+              speechRestriction={groupSpeechRestriction}
+              active={tabActive && !mobileComposerExpanded}
               sending={elementSending}
               error={elementModeError}
               exitWarning={elementExitWarning}
               onDismissExitWarning={() => setElementExitWarning(null)}
               onForceExit={() => requestExitElementMode(true)}
-              onRequestExit={() => requestExitElementMode(false)}
               onClear={clearElementDraft}
               onSend={() => void sendElementMode()}
             />
