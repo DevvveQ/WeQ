@@ -915,6 +915,49 @@ describe('生图能力并入与思考强度回退提示', () => {
     expect(host.textContent).toContain('关闭（当前不适用）');
     expect(host.textContent).toContain('实际不会发送思考参数');
 
+    // 策略值应显示解析后的真实档位，而非误报为“当前不适用”
+    act(() => {
+      root.render(
+        createElement(ApiReasoningEffortRow, {
+          label: '图片解读思考强度',
+          capability: 'vision',
+          model: { providerId: 'synthetic-provider', model: 'vision-no-off' },
+          effort: 'prefer_off',
+          onChange: vi.fn(),
+        }),
+      );
+    });
+    expect(select.value).toBe('prefer_off');
+    expect(host.textContent).toContain('自动关闭（当前：low）');
+    expect(host.textContent).toContain('低思考（当前：low）');
+    expect(host.textContent).not.toContain('当前不适用');
+
+    // 模型仅含 off / none 时，lowest 策略应提示无匹配档位而不误报为具体旧值不适用
+    state.models = [
+      {
+        providerId: 'synthetic-provider',
+        id: 'vision-off-only',
+        capabilities: ['chat', 'vision'],
+        thinking: { mode: 'reasoning_effort', levels: ['off', 'none'] },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ];
+    act(() => {
+      root.render(
+        createElement(ApiReasoningEffortRow, {
+          label: '图片解读思考强度',
+          capability: 'vision',
+          model: { providerId: 'synthetic-provider', model: 'vision-off-only' },
+          effort: 'lowest',
+          onChange: vi.fn(),
+        }),
+      );
+    });
+    expect(select.value).toBe('lowest');
+    expect(host.textContent).toContain('当前模型没有匹配此策略的思考档位');
+    expect(host.textContent).not.toContain('当前不适用');
+
     // 未配置思考档位的模型不应把默认 off 误报为“当前不适用”
     state.models = [
       {

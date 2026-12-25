@@ -239,7 +239,7 @@ describe('配置与群隔离', () => {
     const status = service.getStatus();
     expect(status.comicStyle).toBe('classic');
     expect(status.analysisMode).toBe('manual');
-    expect(status.textReasoningEffort).toBe('off');
+    expect(status.textReasoningEffort).toBe('lowest');
     expect(status.imageProviderRef).toEqual({ useDefault: true });
     expect(status.textConfigured).toBe(true);
     expect(status.imageConfigured).toBe(false);

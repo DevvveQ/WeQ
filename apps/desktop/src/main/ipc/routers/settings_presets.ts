@@ -181,6 +181,9 @@ function planSettingsPreset(current: AppSettings, preset: SettingsPresetId) {
     applyIntentGuard('profileMode', 'manual');
     applyIntentGuard('profileEngine', 'heuristic');
     applyIntentGuard('loadingAnimation', false);
+    applyIntentGuard('analysisReasoningEffort', 'prefer_off');
+    applyIntentGuard('suggestionReasoningEffort', 'lowest');
+    applyIntentGuard('profileReasoningEffort', 'lowest');
   }
   if (Object.keys(client).length) patch.sharedPreferences = { client };
   if (Object.keys(intent).length) {
@@ -197,7 +200,9 @@ function planSettingsPreset(current: AppSettings, preset: SettingsPresetId) {
   }
   const effectiveGroupEvents = normalizeSharedGroupEventsPreferences(shared.groupEvents);
   const groupEvents: Partial<GroupEventsConfig> = {};
-  const setGroupEvent = <K extends 'enabled' | 'analysisMode' | 'defaultAutoAnalyze'>(
+  const setGroupEvent = <
+    K extends 'enabled' | 'analysisMode' | 'defaultAutoAnalyze' | 'textReasoningEffort',
+  >(
     id: string,
     key: K,
     next: GroupEventsConfig[K],
@@ -210,6 +215,7 @@ function planSettingsPreset(current: AppSettings, preset: SettingsPresetId) {
   if (geek) {
     setGroupEvent('group-events-model:analysisMode', 'analysisMode', 'manual');
     setGroupEvent('group-events-defaults:defaultAutoAnalyze', 'defaultAutoAnalyze', false);
+    setGroupEvent('group-events-model:textReasoningEffort', 'textReasoningEffort', 'lowest');
   }
   if (Object.keys(groupEvents).length) {
     patch.sharedPreferences = { ...patch.sharedPreferences, groupEvents };

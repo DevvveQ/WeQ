@@ -4383,9 +4383,9 @@ describe('IntentSenseService', () => {
         thinking: { mode: 'reasoning_effort' as const, levels: ['minimal', 'low', 'high'] },
       }),
     });
-    expect(svc.getStatus().analysisReasoningEffort).toBe('off');
-    expect(svc.getStatus().suggestionReasoningEffort).toBe('off');
-    expect(svc.getStatus().profileReasoningEffort).toBe('off');
+    expect(svc.getStatus().analysisReasoningEffort).toBe('prefer_off');
+    expect(svc.getStatus().suggestionReasoningEffort).toBe('lowest');
+    expect(svc.getStatus().profileReasoningEffort).toBe('lowest');
 
     await svc.setConfig({
       enabled: true,

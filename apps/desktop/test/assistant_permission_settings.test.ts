@@ -88,7 +88,7 @@ it('requires the real warning confirmation before persisting unrestricted permis
       formOptions(document.querySelector<HTMLButtonElement>('[aria-label="默认思考强度"]')!).map(
         (option) => option.value,
       ),
-    ).toEqual(['medium', 'high']);
+    ).toEqual(['', 'medium', 'high']);
     const mode = document.querySelector<HTMLElement>('[aria-label="运行模式"]')!;
     expect(mode.querySelector('[aria-checked="true"]')?.textContent).toBe('沙箱模式');
     capture('sandbox-settings');

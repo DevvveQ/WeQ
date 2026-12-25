@@ -125,7 +125,7 @@ it('解析缓存读、缓存写与思考 token，兼容 OpenAI/Gemini/DeepSeek/A
   });
 });
 
-it('公共请求层自动注入 reasoning_effort、支持 lowest 最低档并在 400 不支持时去参重试并记忆', async () => {
+it('公共请求层自动注入 reasoning_effort、支持 prefer_off 与 lowest 策略并在 400 不支持时去参重试并记忆', async () => {
   const { endpoint } = fixture();
   const sent: Array<Record<string, unknown>> = [];
   const calls = vi.fn(async (_url: unknown, init?: RequestInit) => {
@@ -151,7 +151,7 @@ it('公共请求层自动注入 reasoning_effort、支持 lowest 最低档并在
     {
       ...endpoint,
       reasoningEffort: 'lowest',
-      thinking: { mode: 'reasoning_effort', levels: ['low', 'medium', 'high'] },
+      thinking: { mode: 'reasoning_effort', levels: ['high', 'low', 'medium'] },
     },
     '/chat/completions',
     { method: 'POST', body: JSON.stringify({ model: endpoint.model, messages: [] }) },
@@ -160,6 +160,15 @@ it('公共请求层自动注入 reasoning_effort、支持 lowest 最低档并在
     {
       ...endpoint,
       reasoningEffort: 'lowest',
+      thinking: { mode: 'reasoning_effort', levels: ['none', 'low', 'medium'] },
+    },
+    '/chat/completions',
+    { method: 'POST', body: JSON.stringify({ model: endpoint.model, messages: [] }) },
+  );
+  await requestApiJson(
+    {
+      ...endpoint,
+      reasoningEffort: 'prefer_off',
       thinking: { mode: 'reasoning_effort', levels: ['none', 'low', 'medium'] },
     },
     '/chat/completions',
@@ -177,6 +186,7 @@ it('公共请求层自动注入 reasoning_effort、支持 lowest 最低档并在
   );
 
   expect(sent.map((item) => item.reasoning_effort)).toEqual([
+    'low',
     'low',
     'none',
     'low',

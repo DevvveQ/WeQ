@@ -128,6 +128,8 @@ describe('宿主全局设置接口', () => {
       customPrompt: '合成提示词',
       reasoningEffort: 'high',
     });
+    await caller.assistant.setConfig({ reasoningEffort: '   ' });
+    expect((await caller.assistant.getConfig()).reasoningEffort).toBe('');
     await caller.intent.setConfig({
       engine: 'local',
       providerRef: { providerId: 'fixture', model: 'analysis' },

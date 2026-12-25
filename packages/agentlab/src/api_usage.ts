@@ -17,6 +17,8 @@ import {
 import { record } from './model_metadata';
 import {
   applyThinkingParameters,
+  isThinkingStrategy,
+  resolveThinkingLevel,
   stripThinkingParameters,
   THINKING_PARAMETER_KEYS,
 } from './thinking';
@@ -56,16 +58,9 @@ export function resolveReasoningEffort(endpoint: AgentLabEndpoint): string | nul
   if (unsupportedReasoningModels.has(endpointModelKey(endpoint))) return null;
   const raw = typeof endpoint.reasoningEffort === 'string' ? endpoint.reasoningEffort.trim() : '';
   if (!raw) return null;
-  const declared = endpoint.thinking?.levels;
-  if (raw === 'lowest') {
-    if (!declared?.length) return null;
-    return declared.find((level) => level !== 'off') ?? null;
-  }
-  if (raw === 'off') {
-    if (!endpoint.thinking) return null;
-    return declared?.length && !declared.includes('off') ? null : 'off';
-  }
-  if (declared && !declared.includes(raw)) return null;
+  if (endpoint.thinking) return resolveThinkingLevel(endpoint.thinking, raw);
+  // 未配置 thinking 时，显式 off 与策略值均不发送思考参数，避免猜测参数名触发 400。
+  if (raw === 'off' || isThinkingStrategy(raw)) return null;
   return raw;
 }
 

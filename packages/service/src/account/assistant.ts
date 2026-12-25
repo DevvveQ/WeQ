@@ -57,7 +57,9 @@ import {
   deriveEndpointBudgets,
   estimateContextTokens,
   applyThinkingParameters,
+  isThinkingStrategy,
   THINKING_PARAMETER_KEYS,
+  THINKING_PREFER_OFF,
   resolveThinkingLevel,
   type AgentLabEndpoint,
   type AgentLabModelSelection,
@@ -134,7 +136,7 @@ export interface AssistantTools {
   sampleHitokoto?: (n: number) => Array<{ text: string; from: string }>;
 }
 
-/** 思考等级（reasoning effort）。映射为 OpenAI 兼容请求的 `reasoning_effort` 参数（`off` = 不带）。 */
+/** 思考等级（reasoning effort）。映射为 OpenAI 兼容请求的思考参数（空串 = 跟随模型默认，`off` = 显式关闭）。 */
 export type AssistantReasoningEffort = string;
 
 export interface AssistantConfig {
@@ -143,7 +145,7 @@ export interface AssistantConfig {
   permissionMode?: 'sandbox' | 'unrestricted';
   model?: AgentLabModelSelection;
   customPrompt?: string;
-  /** 思考等级（见 {@link AssistantReasoningEffort}）：非 `off` 时以 `reasoning_effort` 传给模型。 */
+  /** 思考等级（见 {@link AssistantReasoningEffort}）：空串跟随模型，策略值或真实档位按模型配置映射。 */
   reasoningEffort?: AssistantReasoningEffort;
   localLightweight?: boolean;
   /** 外部 MCP 服务器配置（Claude Desktop JSON 或每行 `名字=url`）。 */
@@ -157,7 +159,7 @@ export const DEFAULT_ASSISTANT_CONFIG: AssistantConfig = {
   permissionMode: 'sandbox',
   customPrompt: '',
   mcpServers: '',
-  reasoningEffort: 'off',
+  reasoningEffort: '',
   localLightweight: false,
 };
 
@@ -189,7 +191,10 @@ export function mergeAssistantConfig(
         ? (current.model ?? { useDefault: true })
         : (normalizeModelSelection(patch.model) ?? undefined),
     customPrompt: patch.customPrompt ?? current.customPrompt,
-    reasoningEffort: patch.reasoningEffort ?? current.reasoningEffort,
+    reasoningEffort:
+      patch.reasoningEffort !== undefined
+        ? patch.reasoningEffort.trim()
+        : (current.reasoningEffort ?? '').trim(),
     localLightweight: (patch.localLightweight ?? current.localLightweight) === true,
     mcpServers: patch.mcpServers ?? current.mcpServers,
   };
@@ -1546,7 +1551,7 @@ export class AssistantService {
       ...this.resolveTaskEndpoint(),
       kind: 'chat',
       feature: 'assistant-title',
-      reasoningEffort: 'lowest',
+      reasoningEffort: THINKING_PREFER_OFF,
       onUsage: (u) =>
         this.usage.record({ ...u, ts: u.startedAt ?? Date.now(), scope: 'assistant' }),
     };
@@ -2663,7 +2668,7 @@ export class AssistantService {
    * 结束后返回累积的 { content, reasoning, toolCalls }。runLoop 用它替代 callApi。
    *
    * - 取消：把 `signal` 透传给 fetch —— 用户点停止时在途请求立即中断（抛 AbortError）。
-   * - reasoning：`reasoningEffort` 非 off 时带 `reasoning_effort`；若 provider 不认（400），
+   * - reasoning：按 `endpoint.thinking` 与当前策略/档位写入思考参数；若 provider 不认（400），
    *   去掉该参数重试一次，并回填 `this.reasoningUnsupported` 让本进程后续不再带（防基础聊天回归）。
    * - tool_calls：流式下每片是 `delta.tool_calls[]`，需按 `index` 分槽把 name/arguments 碎片拼全。
    */
@@ -2689,15 +2694,16 @@ export class AssistantService {
     emit: (step: AssistantStep) => void,
     signal: AbortSignal,
   ): Promise<{ content: string; reasoning: string; toolCalls: ApiMessage['tool_calls'] }> {
-    const requested = this.config.reasoningEffort;
+    const requested = (this.config.reasoningEffort ?? '').trim();
     const levels = endpoint.thinking?.levels ?? [];
     let effort: string | null;
     if (!endpoint.thinking || levels.length === 0) {
-      // 未配置思考格式的模型按旧语义处理：非 off 值直接作为 reasoning_effort。
-      effort = requested && requested !== 'off' ? requested : null;
+      // 未配置思考格式的模型按旧语义处理：仅非策略、非 off 值直接作为 reasoning_effort。
+      effort =
+        requested && requested !== 'off' && !isThinkingStrategy(requested) ? requested : null;
     } else {
       effort = resolveThinkingLevel(endpoint.thinking, requested);
-      if (requested && requested !== 'off' && effort === null) {
+      if (requested && requested !== 'off' && !isThinkingStrategy(requested) && effort === null) {
         if (this.taskEndpoint.getStore()?.inheritedEffort) effort = null;
         else throw new Error(`当前模型未声明思考档位 ${requested}，请重新选择思考强度`);
       }

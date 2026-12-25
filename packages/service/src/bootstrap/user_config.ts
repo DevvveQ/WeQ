@@ -905,9 +905,9 @@ export interface AgentLabSettings {
 }
 
 function normalizeReasoningEffortValue(value: unknown): string {
-  if (typeof value !== 'string') return 'off';
+  if (typeof value !== 'string') return 'prefer_off';
   const trimmed = value.trim();
-  return trimmed && trimmed.length <= 64 ? trimmed : 'off';
+  return trimmed && trimmed.length <= 64 ? trimmed : 'prefer_off';
 }
 
 function modelTokenCount(value: unknown): number | undefined {
@@ -1473,7 +1473,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
     models: [],
     defaultModel: null,
     defaultVisionModel: null,
-    defaultVisionReasoningEffort: 'off',
+    defaultVisionReasoningEffort: 'prefer_off',
     defaultEmbeddingModel: null,
     defaultImageModel: null,
     defaultContextWindowTokens: DEFAULT_MODEL_CONTEXT_WINDOW_TOKENS,

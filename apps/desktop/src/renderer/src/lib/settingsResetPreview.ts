@@ -90,13 +90,16 @@ const stickerClickLabels: Record<string, string> = {
 };
 
 function isReasoningEffortField(id: string): boolean {
+  if (id === 'vision-analysis:vision-effort') return true;
   const key = id.split(':').at(-1) ?? '';
   return key === 'reasoningEffort' || key.endsWith('ReasoningEffort');
 }
 
 function formatReasoningEffort(value: string): string {
-  if (!value || value === 'off') return '跟随模型';
-  if (value === 'lowest') return '最低（自动）';
+  if (!value) return '跟随模型';
+  if (value === 'off') return '关闭';
+  if (value === 'prefer_off') return '自动关闭';
+  if (value === 'lowest') return '低思考';
   return value;
 }
 

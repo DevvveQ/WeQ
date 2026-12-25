@@ -54,15 +54,45 @@ it('剥离思考字段时保留 reasoning 里的其它字段', () => {
   expect(body).toEqual({ reasoning: { summary: 'auto' } });
 });
 
-it('档位解析只接受模型声明的档位，off 需模型支持关闭', () => {
-  const thinking = { mode: 'reasoning_effort' as const, levels: ['low', 'high'] };
+it('档位解析按固定成本序处理策略值与显式 off', () => {
+  const thinking = { mode: 'reasoning_effort' as const, levels: ['high', 'low'] };
   expect(resolveThinkingLevel(thinking, 'low')).toBe('low');
   expect(resolveThinkingLevel(thinking, 'high')).toBe('high');
   expect(resolveThinkingLevel(thinking, 'medium')).toBeNull();
   expect(resolveThinkingLevel(thinking, 'off')).toBeNull();
   expect(resolveThinkingLevel(thinking, 'lowest')).toBe('low');
+  expect(resolveThinkingLevel(thinking, 'prefer_off')).toBe('low');
   expect(resolveThinkingLevel({ ...thinking, levels: ['off', 'high'] }, 'lowest')).toBe('high');
+  expect(resolveThinkingLevel({ ...thinking, levels: ['off', 'high'] }, 'prefer_off')).toBe('off');
+  expect(resolveThinkingLevel({ ...thinking, levels: ['none', 'high', 'low'] }, 'lowest')).toBe(
+    'low',
+  );
+  expect(resolveThinkingLevel({ ...thinking, levels: ['none', 'high', 'low'] }, 'prefer_off')).toBe(
+    'none',
+  );
+  expect(resolveThinkingLevel({ ...thinking, levels: ['off', 'none'] }, 'lowest')).toBeNull();
+  expect(resolveThinkingLevel({ mode: 'thinking_type', levels: ['off', 'on'] }, 'lowest')).toBe(
+    'on',
+  );
+  expect(resolveThinkingLevel({ mode: 'thinking_type', levels: ['off', 'on'] }, 'prefer_off')).toBe(
+    'off',
+  );
+  expect(resolveThinkingLevel({ mode: 'thinking_type', levels: ['on'] }, 'prefer_off')).toBe('on');
+  expect(resolveThinkingLevel({ mode: 'thinking_type', levels: ['off'] }, 'lowest')).toBeNull();
+  expect(
+    resolveThinkingLevel({ mode: 'reasoning_effort', levels: ['custom', 'low'] }, 'lowest'),
+  ).toBe('low');
   expect(resolveThinkingLevel({ ...thinking, levels: ['off', 'high'] }, 'off')).toBe('off');
+  const nested: Record<string, unknown> = {};
+  const nestedThinking = { mode: 'reasoning_effort_nested' as const, levels: ['off', 'high'] };
+  expect(
+    applyThinkingParameters(
+      nested,
+      nestedThinking,
+      resolveThinkingLevel(nestedThinking, 'prefer_off'),
+    ),
+  ).toBe(true);
+  expect(nested).toEqual({ reasoning: { effort: 'none' } });
   expect(resolveThinkingLevel(undefined, 'high')).toBeNull();
 });
 
@@ -111,9 +141,11 @@ it('规范化思考配置拒绝非法格式与空档位', () => {
   ).toEqual({ mode: 'reasoning_effort', levels: ['high'] });
 });
 
-it('未配置 thinking 或不包含 off 时 resolveReasoningEffort 对 off 返回 null', () => {
+it('未配置 thinking 或不包含 off 时 resolveReasoningEffort 对 off 和策略值返回 null', () => {
   const base = { baseUrl: 'https://example.invalid/v1', apiKey: 'k', model: 'm' };
   expect(resolveReasoningEffort({ ...base, reasoningEffort: 'off' })).toBeNull();
+  expect(resolveReasoningEffort({ ...base, reasoningEffort: 'prefer_off' })).toBeNull();
+  expect(resolveReasoningEffort({ ...base, reasoningEffort: 'lowest' })).toBeNull();
   expect(
     resolveReasoningEffort({
       ...base,

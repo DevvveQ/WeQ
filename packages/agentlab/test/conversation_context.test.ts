@@ -84,3 +84,34 @@ it('长历史分批压缩、保留完整近轮，并且只复用未变的同会�
   const larger = { ...endpoint, requestProperties: { contextWindowTokens: 128_000 } };
   expect(await compactor.compact(larger, history, options)).toEqual({ folded: 0, summary: '' });
 });
+
+it('默认 prefer_off 解析为 off 或 none 时不额外放大摘要 max_tokens', async () => {
+  const fetch = vi.fn(
+    async (_url: unknown, _init: RequestInit) =>
+      new Response(JSON.stringify({ choices: [{ message: { content: '合成摘要' } }] })),
+  );
+  vi.stubGlobal('fetch', fetch);
+  const history = Array.from({ length: 30 }, (_, index) => ({
+    role: index % 2 === 0 ? 'user' : 'assistant',
+    text: `记录-${index}: ${'甲'.repeat(800)}`,
+  }));
+  for (const levels of [['off', 'low', 'high'], ['none']]) {
+    fetch.mockClear();
+    await new ConversationContextCompactor().compact(
+      {
+        baseUrl: 'https://synthetic.invalid',
+        apiKey: '',
+        model: 'synthetic',
+        thinking: { mode: 'reasoning_effort', levels },
+        requestProperties: { contextWindowTokens: 2_000 },
+      },
+      history,
+      { fixedTokens: 0, feature: 'clone-summary' },
+    );
+    const bodies = fetch.mock.calls.map((call) => JSON.parse(String(call[1].body)));
+    expect(bodies.length).toBeGreaterThan(0);
+    for (const body of bodies) {
+      expect(body.max_tokens).toBe(200);
+    }
+  }
+});

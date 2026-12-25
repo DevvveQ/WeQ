@@ -251,12 +251,12 @@ const DEFAULT_CONFIG: IntentSenseConfig = {
   enabled: false,
   engine: 'api',
   providerRef: { useDefault: true },
-  analysisReasoningEffort: 'off',
+  analysisReasoningEffort: 'prefer_off',
   suggestionProviderRef: { useDefault: true },
-  suggestionReasoningEffort: 'off',
+  suggestionReasoningEffort: 'lowest',
   profileEngine: 'heuristic',
   profileProviderRef: { useDefault: true },
-  profileReasoningEffort: 'off',
+  profileReasoningEffort: 'lowest',
   profileLocalModelId: 'auto',
   suggestionsEnabled: false,
   analyzeAfterSelf: true,
@@ -782,7 +782,7 @@ export interface EnsureStats {
 const SUGGESTION_ANCHOR_TTL_MS = 10 * 60_000;
 const SUGGESTION_ANCHOR_MAX_CONVS = 128;
 
-function normalizeReasoningEffort(value: unknown, fallback = 'off'): string {
+function normalizeReasoningEffort(value: unknown, fallback: string): string {
   if (typeof value !== 'string') return fallback;
   const trimmed = value.trim();
   return trimmed && trimmed.length <= 64 ? trimmed : fallback;

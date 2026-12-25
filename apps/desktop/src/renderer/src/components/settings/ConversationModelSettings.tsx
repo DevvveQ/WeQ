@@ -29,8 +29,16 @@ export function ConversationModelSettings({
   const { findModel } = useConversationModels();
   const selectedModel = findModel(model);
   const options = reasoningEffortOptions(selectedModel);
-  const storedEffort = Boolean(effort) && !options.includes(effort);
+  const storedEffort =
+    Boolean(selectedModel) && options.length > 0 && Boolean(effort) && !options.includes(effort);
   const label = assistant ? '默认思考强度' : '思考强度';
+  const effortDesc = storedEffort
+    ? `当前保存的「${effortOptionLabel(effort)}」不被此模型支持，实际不会发送思考参数；请重新选择。`
+    : selectedModel && options.length === 0
+      ? '此模型未配置思考档位。'
+      : undefined;
+  const effortValue =
+    options.length === 0 ? '' : !effort || options.includes(effort) || storedEffort ? effort : '';
 
   return (
     <div className="weq-conversation-model-settings">
@@ -52,15 +60,16 @@ export function ConversationModelSettings({
       <Row
         settingId={assistant ? 'weq-assistant-default-effort' : undefined}
         label={label}
-        desc={selectedModel && options.length === 0 ? '此模型未配置思考档位。' : undefined}
+        desc={effortDesc}
         control={
           <FormSelect
             className="weq-set-input"
             aria-label={label}
-            value={options.includes(effort) ? effort : (options[0] ?? '')}
+            value={effortValue}
             onChange={(event) => onEffortChange(event.target.value)}
             disabled={disabled || options.length === 0}
           >
+            {options.length > 0 ? <option value="">跟随模型</option> : null}
             {options.map((value) => (
               <option value={value} key={value}>
                 {effortOptionLabel(value)}

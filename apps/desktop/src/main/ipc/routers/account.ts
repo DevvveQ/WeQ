@@ -2790,7 +2790,7 @@ export const accountRouter = router({
           .object({
             useTrainingSamples: z.boolean().optional(),
             useLongTermMemory: z.boolean().optional(),
-            reasoningEffort: z.string().trim().min(1).max(64).optional(),
+            reasoningEffort: z.string().trim().max(64).optional(),
           })
           .optional(),
         name: z.string().optional(),

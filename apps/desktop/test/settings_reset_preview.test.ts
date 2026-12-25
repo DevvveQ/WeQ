@@ -270,8 +270,12 @@ describe('恢复默认设置的可读预览', () => {
     expect(formatResetValue(true, 'damage-reminder:suppressDbDamageReminder')).toBe('不再提醒');
     expect(formatResetValue(['home', 'off'])).toBe('home、off');
     expect(formatResetValue(undefined)).toBe('当前状态未知');
-    expect(formatResetValue('lowest', 'intent-basic:analysisReasoningEffort')).toBe('最低（自动）');
-    expect(formatResetValue('off', 'suggestion-basic:suggestionReasoningEffort')).toBe('跟随模型');
+    expect(formatResetValue('lowest', 'intent-basic:analysisReasoningEffort')).toBe('低思考');
+    expect(formatResetValue('prefer_off', 'intent-basic:analysisReasoningEffort')).toBe('自动关闭');
+    expect(formatResetValue('off', 'suggestion-basic:suggestionReasoningEffort')).toBe('关闭');
+    expect(formatResetValue('prefer_off', 'vision-analysis:vision-effort')).toBe('自动关闭');
+    expect(formatResetValue('lowest', 'vision-analysis:vision-effort')).toBe('低思考');
+    expect(formatResetValue('off', 'vision-analysis:vision-effort')).toBe('关闭');
     expect(formatResetValue('minimal', 'suggestion-basic:suggestionReasoningEffort')).toBe(
       'minimal',
     );

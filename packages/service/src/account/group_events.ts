@@ -163,7 +163,7 @@ export const DEFAULT_GROUP_EVENTS_CONFIG: GroupEventsConfig = {
   enabled: false,
   analysisMode: 'manual',
   textProviderRef: { useDefault: true },
-  textReasoningEffort: 'off',
+  textReasoningEffort: 'lowest',
   imageProviderRef: { useDefault: true },
   defaultAutoAnalyze: false,
   defaultCollectQuotes: true,
@@ -516,7 +516,7 @@ export function normalizeGroupEventsConfig(raw: unknown): GroupEventsConfig {
     textReasoningEffort:
       typeof p.textReasoningEffort === 'string' && p.textReasoningEffort.trim()
         ? p.textReasoningEffort.trim().slice(0, 64)
-        : 'off',
+        : 'lowest',
     imageProviderRef,
     defaultAutoAnalyze: p.defaultAutoAnalyze === true,
     defaultCollectQuotes: p.defaultCollectQuotes !== false,
@@ -1025,7 +1025,7 @@ export class GroupEventsService {
       next.textReasoningEffort =
         typeof patch.textReasoningEffort === 'string' && patch.textReasoningEffort.trim()
           ? patch.textReasoningEffort.trim().slice(0, 64)
-          : 'off';
+          : 'lowest';
     }
     if (patch.imageProviderRef !== undefined) {
       next.imageProviderRef =

@@ -12,6 +12,7 @@ export {
   deriveThinkingFromMetadata,
   endpointThinkingLevel,
   hasThinkingLevels,
+  isThinkingStrategy,
   isToggleOnlyMode,
   metadataReasoningControls,
   metadataThinkingLevels,
@@ -19,13 +20,17 @@ export {
   PRESET_THINKING_LEVELS,
   resolveThinkingLevel,
   stripThinkingParameters,
+  THINKING_COST_ORDER,
+  THINKING_LOWEST,
   THINKING_MODE_LABELS,
   THINKING_MODES,
   THINKING_OFF,
   THINKING_ON,
   THINKING_PARAMETER_KEYS,
+  THINKING_PREFER_OFF,
   thinkingLevelLabel,
   thinkingParameterKeys,
+  type ThinkingStrategy,
 } from './thinking';
 export { modelEndpointIdentity } from './model_identity';
 export {

@@ -1,5 +1,11 @@
 import { FormSelect } from '../FormSelect';
-import { effortOptionLabel, reasoningEffortOptions } from '../../lib/reasoningEffortOptions';
+import { isThinkingStrategy, resolveThinkingLevel } from '@weq/agentlab/thinking';
+import {
+  effortOptionLabel,
+  effortStrategyLabel,
+  REASONING_EFFORT_STRATEGIES,
+  reasoningEffortOptions,
+} from '../../lib/reasoningEffortOptions';
 import type { AgentLabModelSelection } from '@weq/agentlab/model-selection';
 import { isDefaultModelSelection, modelSelectionKey } from '@weq/agentlab/model-selection';
 import { trpc } from '../../trpc/client';
@@ -86,9 +92,21 @@ export function ApiReasoningEffortRow({
         item.capabilities?.includes(capability) !== false,
     );
   const options = reasoningEffortOptions(selectedModel);
+  const strategyEffort = isThinkingStrategy(effort);
+  const strategyResolved =
+    selectedModel && options.length > 0 && strategyEffort
+      ? resolveThinkingLevel(selectedModel.thinking, effort)
+      : null;
+  const strategyUnresolved =
+    Boolean(selectedModel) && options.length > 0 && strategyEffort && !strategyResolved;
   const storedEffort =
-    Boolean(selectedModel) && options.length > 0 && Boolean(effort) && !options.includes(effort);
-  const value = storedEffort ? effort : options.length ? effort || options[0]! : '';
+    Boolean(selectedModel) &&
+    options.length > 0 &&
+    Boolean(effort) &&
+    !strategyEffort &&
+    !options.includes(effort);
+  const value =
+    storedEffort || strategyEffort ? effort : options.length ? effort || options[0]! : '';
   const emptyOptionLabel = loading
     ? '读取中…'
     : loadError
@@ -100,11 +118,13 @@ export function ApiReasoningEffortRow({
         : '未配置思考档位';
   const desc = storedEffort
     ? `当前保存的「${effortOptionLabel(effort)}」不被此模型支持，实际不会发送思考参数；请重新选择。`
-    : !selectedModel && emptyModelDesc
-      ? emptyModelDesc
-      : selectedModel && !options.length
-        ? '此模型未配置思考档位。'
-        : description;
+    : strategyUnresolved
+      ? '当前模型没有匹配此策略的思考档位，实际不会发送思考参数。'
+      : !selectedModel && emptyModelDesc
+        ? emptyModelDesc
+        : selectedModel && !options.length
+          ? '此模型未配置思考档位。'
+          : description;
 
   return (
     <Row
@@ -116,15 +136,21 @@ export function ApiReasoningEffortRow({
         <FormSelect
           className="weq-set-input"
           aria-label={ariaLabel ?? label}
-          value={value}
+          value={options.length > 0 ? value : ''}
           disabled={disabled || loading || options.length === 0}
           onChange={(event) => onChange(event.target.value)}
         >
-          {options.length === 0 && !storedEffort ? (
+          {options.length === 0 ? (
             <option value="" data-placeholder disabled>
               {emptyOptionLabel}
             </option>
-          ) : null}
+          ) : (
+            REASONING_EFFORT_STRATEGIES.map((item) => (
+              <option value={item} key={item}>
+                {effortStrategyLabel(item, selectedModel?.thinking)}
+              </option>
+            ))
+          )}
           {options.map((item) => (
             <option value={item} key={item}>
               {effortOptionLabel(item)}

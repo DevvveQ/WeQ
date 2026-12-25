@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { requestApiJson } from './api_usage';
+import { isThinkingStrategy, resolveThinkingLevel, THINKING_PREFER_OFF } from './thinking';
 import {
   DEFAULT_MODEL_CONTEXT_WINDOW_TOKENS,
   DEFAULT_MODEL_MAX_OUTPUT_TOKENS,
@@ -116,9 +117,15 @@ export class ConversationContextCompactor {
     );
     const maxOutputCap =
       endpoint.requestProperties?.maxOutputTokens ?? DEFAULT_MODEL_MAX_OUTPUT_TOKENS;
+    const requestedEffort = endpoint.reasoningEffort?.trim() || THINKING_PREFER_OFF;
+    const resolvedEffort = endpoint.thinking
+      ? resolveThinkingLevel(endpoint.thinking, requestedEffort)
+      : requestedEffort;
     const reasoningEnabled =
-      Boolean(endpoint.reasoningEffort && endpoint.reasoningEffort !== 'off') ||
-      Boolean(endpoint.thinking?.levels.some((level) => level !== 'off'));
+      resolvedEffort !== null &&
+      resolvedEffort !== 'off' &&
+      resolvedEffort !== 'none' &&
+      !isThinkingStrategy(resolvedEffort);
     const maxOutput = reasoningEnabled
       ? Math.max(
           summaryTokens,
@@ -159,7 +166,7 @@ export class ConversationContextCompactor {
             {
               ...endpoint,
               feature: options.feature,
-              reasoningEffort: endpoint.reasoningEffort ?? 'lowest',
+              reasoningEffort: requestedEffort,
               timeoutMs: endpoint.timeoutMs ?? 90_000,
             },
             '/chat/completions',

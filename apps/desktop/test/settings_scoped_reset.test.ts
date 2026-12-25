@@ -462,7 +462,7 @@ describe('设置预设', () => {
     });
   });
 
-  it('极客预设开启 AI 入口时将旧的自动模式与 API 画像钉回安全默认值', async () => {
+  it('极客预设开启 AI 入口时将旧的自动模式、高思考与 API 画像钉回安全默认值', async () => {
     const api = rawCaller();
     config.setSettings({
       sharedPreferences: {
@@ -475,11 +475,15 @@ describe('设置预设', () => {
           profileMode: 'auto',
           profileEngine: 'api',
           loadingAnimation: true,
+          analysisReasoningEffort: 'high',
+          suggestionReasoningEffort: 'high',
+          profileReasoningEffort: 'high',
         },
         groupEvents: {
           enabled: false,
           analysisMode: 'auto',
           defaultAutoAnalyze: true,
+          textReasoningEffort: 'high',
         },
       },
     });
@@ -494,8 +498,12 @@ describe('设置预设', () => {
       ['profile-basic:profileMode', 'auto', 'manual'],
       ['profile-basic:profileEngine', 'api', 'heuristic'],
       ['intent-display:loadingAnimation', true, false],
+      ['intent-basic:analysisReasoningEffort', 'high', 'prefer_off'],
+      ['suggestion-basic:suggestionReasoningEffort', 'high', 'lowest'],
+      ['profile-basic:profileReasoningEffort', 'high', 'lowest'],
       ['group-events-model:analysisMode', 'auto', 'manual'],
       ['group-events-defaults:defaultAutoAnalyze', true, false],
+      ['group-events-model:textReasoningEffort', 'high', 'lowest'],
     ] as const;
     for (const [id, current, defaultValue] of guards) {
       expect(preview.items).toContainEqual(expect.objectContaining({ id, current, defaultValue }));
@@ -513,11 +521,15 @@ describe('设置预设', () => {
       profileMode: 'manual',
       profileEngine: 'heuristic',
       loadingAnimation: false,
+      analysisReasoningEffort: 'prefer_off',
+      suggestionReasoningEffort: 'lowest',
+      profileReasoningEffort: 'lowest',
     });
     expect(config.getSharedPreference('groupEvents')).toMatchObject({
       enabled: true,
       analysisMode: 'manual',
       defaultAutoAnalyze: false,
+      textReasoningEffort: 'lowest',
     });
 
     // 应用极客后用户仍可手动切回自动，此时不再匹配极客预设，重新应用会再次提示钉回手动。
@@ -1013,7 +1025,7 @@ describe('分级恢复默认', () => {
     const visionPreview = await caller().preview({ page: 'recognition', card: 'vision-analysis' });
     expect(visionPreview.items.map((item) => item.label)).toEqual(['图片解读思考强度']);
     await caller().restore({ page: 'recognition', card: 'vision-analysis', source: null });
-    expect(state.calls).toEqual([['setDefaultVisionReasoningEffort', { effort: 'off' }]]);
+    expect(state.calls).toEqual([['setDefaultVisionReasoningEffort', { effort: 'prefer_off' }]]);
   });
   it('历史消息补全的恢复预览包含条件隐藏的配置，打开会话的恢复不包含它们', async () => {
     state.settings.sharedPreferences.client = {

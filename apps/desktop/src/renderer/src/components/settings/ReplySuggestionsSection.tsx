@@ -73,7 +73,7 @@ export function ReplySuggestionsSection() {
             settingId="suggestions-effort"
             ariaLabel="推荐回复思考强度"
             model={s?.suggestionProviderRef ?? null}
-            effort={s?.suggestionReasoningEffort ?? 'off'}
+            effort={s?.suggestionReasoningEffort ?? 'lowest'}
             disabled={disabled}
             onChange={(suggestionReasoningEffort) => void patch({ suggestionReasoningEffort })}
           />

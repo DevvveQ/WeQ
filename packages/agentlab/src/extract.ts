@@ -17,6 +17,7 @@ import { pickMessageText } from './http';
 import { requestApiJson, resolveStructuredResponseFormat } from './api_usage';
 import { extractStream } from './extract_stream';
 import { deriveEndpointBudgets } from './model_metadata';
+import { THINKING_PREFER_OFF } from './thinking';
 
 /** 所有基于聊天语料/图片提炼任务的公共系统防注入边界。 */
 const UNTRUSTED_CHAT_DATA_GUARD =
@@ -99,7 +100,7 @@ async function chatCompletion(
   };
   if (endpoint.onOutput) {
     return extractStream(
-      { ...endpoint, feature, reasoningEffort: endpoint.reasoningEffort ?? 'lowest' },
+      { ...endpoint, feature, reasoningEffort: endpoint.reasoningEffort ?? THINKING_PREFER_OFF },
       {
         method: 'POST',
         headers: { 'content-type': 'application/json', authorization: `Bearer ${endpoint.apiKey}` },
@@ -114,7 +115,7 @@ async function chatCompletion(
   const data = await requestApiJson<{
     choices?: Array<{ message?: { content?: string; reasoning_content?: string } }>;
   }>(
-    { ...endpoint, feature, reasoningEffort: endpoint.reasoningEffort ?? 'lowest' },
+    { ...endpoint, feature, reasoningEffort: endpoint.reasoningEffort ?? THINKING_PREFER_OFF },
     '/chat/completions',
     {
       method: 'POST',
@@ -165,7 +166,7 @@ async function visionCompletion(
   const target = {
     ...endpoint,
     feature: 'sticker-description',
-    reasoningEffort: endpoint.reasoningEffort ?? 'lowest',
+    reasoningEffort: endpoint.reasoningEffort ?? THINKING_PREFER_OFF,
   };
   if (endpoint.onOutput) return extractStream(target, request);
   const data = await requestApiJson<{
