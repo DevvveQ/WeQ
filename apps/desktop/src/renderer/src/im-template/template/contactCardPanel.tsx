@@ -9,11 +9,8 @@ import { useEffect, useMemo, useRef, useState, type FormEvent, type RefObject } 
 import { Loader2, RotateCcw, SendHorizontal, UserPlus, Users, X } from 'lucide-react';
 import { useSurfaceRemovalFade } from '../../hooks/useSurfaceRemovalFade';
 import { useTabPanelMotion } from '../../hooks/useTabPanelMotion';
-import {
-  ArkPreview,
-  ContactArkFields,
-  parsePositiveInt,
-} from '../../components/ark/contactArkFields';
+import { ArkPreview, ContactArkFields } from '../../components/ark/contactArkFields';
+import { parsePositiveInt } from '../../components/ark/contactArkFields.shared';
 import { cn } from './classNames';
 import { buildContactPlaceholderArk, type ArkContactSource, type ArkPayload } from './arkCards';
 

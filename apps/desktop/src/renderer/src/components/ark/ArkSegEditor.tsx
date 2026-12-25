@@ -22,7 +22,8 @@ import {
   type ArkContactSource,
   type LinkCardDraft,
 } from '../../im-template/template/arkCards';
-import { ArkField, ArkPreview, ContactArkFields, parsePositiveInt } from './contactArkFields';
+import { ArkField, ArkPreview, ContactArkFields } from './contactArkFields';
+import { parsePositiveInt } from './contactArkFields.shared';
 
 export interface ArkSegEditorContext {
   contacts?: ArkContactSource;

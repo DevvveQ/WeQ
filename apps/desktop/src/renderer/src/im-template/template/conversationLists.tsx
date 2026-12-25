@@ -622,7 +622,6 @@ export function ConversationList({
       );
       return Number.isFinite(configured) && configured > 0 ? configured : 62;
     };
-    let rowHeight = readRowHeight();
     let resizeFrame: number | null = null;
     const measure = () => {
       if (resizeFrame !== null) {
@@ -632,6 +631,7 @@ export function ConversationList({
       const current = viewportRef.current;
       if (!current) return;
       const listHeight = current.clientHeight;
+      const rowHeight = readRowHeight();
       setListSize((previous) =>
         previous?.listHeight === listHeight && previous.rowHeight === rowHeight
           ? previous
@@ -641,20 +641,16 @@ export function ConversationList({
     const scheduleMeasure = () => {
       if (resizeFrame === null) resizeFrame = window.requestAnimationFrame(measure);
     };
-    const refreshRowHeight = () => {
-      rowHeight = readRowHeight();
-      scheduleMeasure();
-    };
     measure();
     const observer = new ResizeObserver(scheduleMeasure);
     observer.observe(viewport);
-    const unsubscribeLayout = subscribeResponsiveLayout(refreshRowHeight);
+    const unsubscribeLayout = subscribeResponsiveLayout(scheduleMeasure);
     const compactMedia = window.matchMedia?.('(max-width: 720px)');
-    compactMedia?.addEventListener('change', refreshRowHeight);
+    compactMedia?.addEventListener('change', scheduleMeasure);
     return () => {
       observer.disconnect();
       unsubscribeLayout();
-      compactMedia?.removeEventListener('change', refreshRowHeight);
+      compactMedia?.removeEventListener('change', scheduleMeasure);
       if (resizeFrame !== null) window.cancelAnimationFrame(resizeFrame);
     };
   }, [density, componentStyle]);

@@ -6,10 +6,10 @@
 import { useMemo, useState } from 'react';
 import { AlertTriangle, Blocks, Loader2, RotateCcw, SendHorizontal, Undo2 } from 'lucide-react';
 import {
-  allowedKinds,
   MessageSegmentsEditor,
   RecordContent,
 } from '../../components/mergeForward/MergeForwardComposer';
+import { allowedKinds } from '../../components/mergeForward/MergeForwardComposer.shared';
 import {
   blankNestedRecordSeg,
   blankSeg,

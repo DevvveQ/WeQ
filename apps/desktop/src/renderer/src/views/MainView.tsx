@@ -3,7 +3,7 @@
  * 消息窗口、草稿、目录及 DTO 投影分别由 workspace/ 下的模块维护。
  */
 import { videoCoverBytes } from '../lib/videoCover';
-import { sortArkContacts } from '../components/ark/contactArkFields';
+import { sortArkContacts } from '../components/ark/contactArkFields.shared';
 import type { ArkSegEditorContext } from '../components/ark/ArkSegEditor';
 import type { ComposerElementSendPlan } from '../im-template/template/composerElementConvert';
 import type { ProfilePoint } from '../lib/profileCardMotion';

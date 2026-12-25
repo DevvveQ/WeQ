@@ -2,10 +2,8 @@ import { act, createElement as h } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { UserPlus } from 'lucide-react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import {
-  ContactSearch,
-  sortArkContacts,
-} from '../src/renderer/src/components/ark/contactArkFields';
+import { ContactSearch } from '../src/renderer/src/components/ark/contactArkFields';
+import { sortArkContacts } from '../src/renderer/src/components/ark/contactArkFields.shared';
 import type { ArkContactEntry } from '../src/renderer/src/im-template/template/arkCards';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
