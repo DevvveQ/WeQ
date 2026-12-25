@@ -81,18 +81,20 @@ it('纯统计问题不再强制读取原文，未知范围不要求穷尽全库'
   expect(prompt).toContain('不穷尽全库');
 });
 
-it('红包、导出和数据库的指引跟随工具清单，区分下单与付款', async () => {
+it('红包和导出的指引跟随工具清单，区分下单与付款，且不保留重复候选数或旧工具名化石', async () => {
   const prompt = await requestPrompt([
     'pack_red_bag',
     'get_red_bag_detail',
     'grab_red_bag',
     'export_conversation',
+    'inspect_timeline',
     'get_db_columns',
   ]);
   expect(prompt).toContain('下单出码不等于付款');
   expect(prompt).toContain('selfClaim');
   expect(prompt).toContain('纯文字导出');
-  expect(prompt).toContain('get_db_columns');
+  expect(prompt).not.toContain('不存在的旧名称');
+  expect(prompt).not.toContain('至少对 2-3 个不同候选');
 });
 
 it('系统提示顶部包含不可信数据防注入隔离，且追问动态块后置以保留静态前缀缓存', async () => {

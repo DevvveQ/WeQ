@@ -454,8 +454,64 @@ describe('WeQ Prompt 审计根治回归验证', () => {
       targetChars: 40,
     });
     expect(prompt.system).toContain('不代表我方客户端打不开或消息损坏');
+    expect(prompt.system).not.toContain('严禁替我说');
     const keep = suggestionMediaReplyFilter(rows);
     expect(keep({ text: '这个转发我这边打不开，能截图发我看看吗' })).toBe(false);
     expect(keep({ text: '好嘞，我这就点开看看' })).toBe(true);
+  });
+
+  it('证据追问仅在证据不足或未展示原话时提示补查，不否定已查实原话', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'weq-assistant-followup-'));
+    dirs.push(dir);
+    const bodies: Array<{ messages: Array<{ role: string; content: string }> }> = [];
+    let callIdx = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: unknown, init?: RequestInit) => {
+        bodies.push(JSON.parse(String(init?.body)));
+        callIdx += 1;
+        if (callIdx === 1)
+          return new Response(
+            'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"t1","type":"function","function":{"name":"search_messages","arguments":"{}"}}]}}]}\n\ndata: [DONE]\n\n',
+          );
+        return new Response('data: {"choices":[{"delta":{"content":"好的"}}]}\n\ndata: [DONE]\n\n');
+      }),
+    );
+    const service = new AssistantService(
+      dir,
+      () => ({ baseUrl: 'https://fixture.invalid', apiKey: 'fixture', model: 'fixture' }),
+      new TokenUsageStore(join(dir, 'usage.json')),
+      new ConversationStore(join(dir, 'conversations.json')),
+      {
+        specs: async () => [
+          {
+            type: 'function',
+            function: { name: 'search_messages', description: '检索消息', parameters: {} },
+          },
+        ],
+        run: async () => '[{"sender":"甲","text":"周五聚餐"}]',
+      },
+    );
+    service.setConfig({ model: { providerId: 'fixture', model: 'fixture' } });
+    const session = service.createSession();
+    service.renameSession(session.id, '追问会话');
+    await service.chat(session.id, '查一下周五聚餐是谁说的');
+    await service.chat(session.id, '真的假的，原话呢？');
+    const followUpSys = bodies.at(-1)!.messages[0]!.content;
+    expect(followUpSys).toContain('【本轮特别要求：这是对上一条结论的证据追问】');
+    expect(followUpSys).toContain('若已有充分真实原话');
+    expect(followUpSys).not.toContain('已展示的原话不算本轮新证据');
+    expect(followUpSys).not.toContain('本轮必须先重新调用');
+  });
+
+  it('内置漫画模板已剥离冲突输出约定，与 WeQ 结构化输出契约保持单源一致', async () => {
+    const { COMIC_STYLES } = await import('../src/common/group_event_styles');
+    for (const [id, preset] of Object.entries(COMIC_STYLES)) {
+      if (id === 'custom') continue;
+      expect(preset.prompt, id).not.toMatch(/【输出要求】|【输出格式与正反例规范/);
+      expect(preset.prompt, id).not.toMatch(
+        /只包含(?:一个)?字符串字段 scene|不要把分格(?:写在|放进)独立的 panels/,
+      );
+    }
   });
 });

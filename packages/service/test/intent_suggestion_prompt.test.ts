@@ -84,10 +84,11 @@ describe('推荐回复的结构化上下文', () => {
     ).toBeUndefined();
   });
 
-  it('同一次请求要求先概括再给候选，仍根据完整对话而非仅依据摘要生成', () => {
+  it('同一次请求要求先概括再结合完整对话生成候选', () => {
     const prompt = build([message()]);
     expect(prompt.system).toContain('一至三句话');
-    expect(prompt.system).toContain('不要只根据概括生成回复');
+    expect(prompt.system).toContain('结合完整对话生成候选');
+    expect(prompt.system).not.toContain('不要只根据概括生成回复');
     expect(prompt.system.indexOf('"summary"')).toBeLessThan(prompt.system.indexOf('"replies"'));
   });
   it('按前一条消息日期延续时间格式，跨日写出完整日期，且不受 generatedAt 跨零点影响', () => {
