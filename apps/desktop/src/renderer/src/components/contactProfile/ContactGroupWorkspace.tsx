@@ -164,45 +164,45 @@ function GroupWorkspace({
                   ))
                 )}
               </FormSelect>
-              {code ? (
-                <button
-                  type="button"
-                  className="weq-profile-group-link"
-                  data-weq-force-click="profile"
-                  title="查看群名片"
-                  aria-label="查看群名片"
-                  onClick={(event) => {
-                    const known = directory?.real?.find(
-                      (item) => item.type === 'group' && item.id === code,
-                    );
-                    const conversation =
-                      known?.type === 'group'
-                        ? known
-                        : sharedGroupConversation({
-                            code,
-                            name: name(code),
-                            avatar: avatarFromGroupCode(code) ?? '',
-                          });
-                    const anchor = event.currentTarget;
-                    const openChat = chatShortcut?.({ kind: 'group', conversation })?.landscape;
-                    activateProfile(
-                      event,
-                      () => setGroupCard({ conversation, anchor, known: known?.type === 'group' }),
-                      {
-                        landscape:
-                          openChat &&
-                          (() => {
-                            setGroupCard(null);
-                            openChat();
-                          }),
-                      },
-                    );
-                  }}
-                >
-                  <ExternalLink size={14} />
-                  群名片
-                </button>
-              ) : null}
+              <button
+                type="button"
+                className="weq-profile-group-link"
+                data-weq-force-click="profile"
+                title={code ? '查看群名片' : groups.isFetching ? '正在读取群聊…' : '暂无可选群聊'}
+                aria-label="查看群名片"
+                disabled={!code}
+                onClick={(event) => {
+                  if (!code) return;
+                  const known = directory?.real?.find(
+                    (item) => item.type === 'group' && item.id === code,
+                  );
+                  const conversation =
+                    known?.type === 'group'
+                      ? known
+                      : sharedGroupConversation({
+                          code,
+                          name: name(code),
+                          avatar: avatarFromGroupCode(code) ?? '',
+                        });
+                  const anchor = event.currentTarget;
+                  const openChat = chatShortcut?.({ kind: 'group', conversation })?.landscape;
+                  activateProfile(
+                    event,
+                    () => setGroupCard({ conversation, anchor, known: known?.type === 'group' }),
+                    {
+                      landscape:
+                        openChat &&
+                        (() => {
+                          setGroupCard(null);
+                          openChat();
+                        }),
+                    },
+                  );
+                }}
+              >
+                <ExternalLink size={14} />
+                群名片
+              </button>
               <AsyncFieldStatusIcon
                 status={
                   groups.error || detail.error

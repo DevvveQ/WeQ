@@ -5,6 +5,7 @@ import { QQGroupMemberControls } from '../src/renderer/src/components/QQGroupMem
 import { RelationshipDirectoryContext } from '../src/renderer/src/lib/contactRelationship';
 
 const rpc = vi.hoisted(() => ({
+  online: true,
   role: 'owner',
   targetRole: 'member',
   isSelf: false,
@@ -19,7 +20,7 @@ const rpc = vi.hoisted(() => ({
 }));
 vi.mock('../src/renderer/src/hooks/useQQWriteSession', () => ({
   useQQWriteSession: () => ({
-    available: true,
+    available: rpc.online,
     busy: false,
     binding: { expectedAccountUin: '10001', expectedAccountConfigId: 'source-a' },
     result: null,
@@ -52,6 +53,7 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.clearAllMocks();
+  rpc.online = true;
   rpc.role = 'owner';
   rpc.targetRole = 'member';
   rpc.isSelf = false;
@@ -222,3 +224,41 @@ it.each(['群昵称', '专属头衔'])(
     }
   },
 );
+
+it('离线且有编辑权限时，空的群昵称与专属头衔保留整行显示未设置文本', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  rpc.online = false;
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  try {
+    act(() =>
+      root.render(
+        h(
+          RelationshipDirectoryContext.Provider,
+          {
+            value: {
+              selfUid: 'u_self',
+              friends: new Map(),
+              friendsComplete: true,
+              groups: new Map([['123', { listed: true, role: 'owner' }]]),
+            },
+          },
+          h(QQGroupMemberControls, {
+            groupCode: '123',
+            uid: 'u_peer',
+            profile: { card: '', title: '', role: 'member' },
+          }),
+        ),
+      ),
+    );
+    expect(
+      [...host.querySelectorAll('.weq-profile-data-label')].map((node) => node.textContent),
+    ).toEqual(['群昵称', '专属头衔']);
+    expect(
+      [...host.querySelectorAll('span.weq-contact-value.is-empty')].map((node) => node.textContent),
+    ).toEqual(['未设置', '未设置']);
+    expect(host.querySelector('button')).toBeNull();
+  } finally {
+    act(() => root.unmount());
+  }
+});

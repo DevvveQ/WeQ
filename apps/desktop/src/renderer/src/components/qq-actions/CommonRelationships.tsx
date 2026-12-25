@@ -78,7 +78,6 @@ function CommonRelationshipsBody({ uin, onNavigate }: { uin: string; onNavigate?
         label="共同好友"
         empty={
           displayedCount == null &&
-          !query.isFetching &&
           !query.error &&
           !query.data?.friendError &&
           !query.data?.groupError
@@ -94,11 +93,7 @@ function CommonRelationshipsBody({ uin, onNavigate }: { uin: string; onNavigate?
               <NumericText>{friendCount}</NumericText>
             </span>
           </>
-        ) : displayedCount == null ? (
-          query.isFetching ? (
-            '读取中…'
-          ) : null
-        ) : (
+        ) : displayedCount == null ? null : (
           <NumericText>{displayedCount}</NumericText>
         )}
         {query.error || query.data?.friendError || query.data?.groupError ? (
@@ -114,7 +109,7 @@ function CommonRelationshipsBody({ uin, onNavigate }: { uin: string; onNavigate?
           </button>
         ) : undefined}
       </ContactRow>
-      <ContactRow label="共同群" empty={!query.data?.groups && !query.isFetching}>
+      <ContactRow label="共同群" empty={!query.data?.groups}>
         <button
           ref={anchor}
           type="button"
@@ -126,7 +121,7 @@ function CommonRelationshipsBody({ uin, onNavigate }: { uin: string; onNavigate?
           title="查看共同群列表"
           aria-label="查看共同群列表"
         >
-          <NumericText>{query.data?.groups?.length ?? '读取中…'}</NumericText>
+          <NumericText>{query.data?.groups?.length ?? 0}</NumericText>
         </button>
       </ContactRow>
       {open && (

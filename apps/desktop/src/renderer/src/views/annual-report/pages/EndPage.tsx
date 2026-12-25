@@ -96,13 +96,11 @@ export function EndPage({ page, data, active }: ReportPageProps<EndPageData>): R
   const allTime = isAllTimeYear(year);
 
   /**
-   * 分享按钮只在能真拿到 qzone p_skey 时出现。进入结尾页时现查一次，QQ 中途
-   * 上线/下线要等下次回到这页再刷新。
+   * 分享按钮固定常驻，避免异步探测在线态时挤动右侧导出按钮；仅 QQ 在线时可点击。
    */
   useEffect(() => {
     if (!active || standalone) return;
     let cancelled = false;
-    setQqOnline(false);
     void client.account.getGroupAlbumAccessState
       .query()
       .then((state) => {
@@ -114,7 +112,7 @@ export function EndPage({ page, data, active }: ReportPageProps<EndPageData>): R
     return () => {
       cancelled = true;
     };
-  }, [active, standalone]);
+  }, [active, standalone, identity]);
 
   // 仅在保存位置确认或提交分享后读取图片和拼文档。
   async function buildHtmlWithAssets(
@@ -194,16 +192,19 @@ export function EndPage({ page, data, active }: ReportPageProps<EndPageData>): R
         <div className="weq-end-take weq-report-line" style={{ '--i': 4 } as React.CSSProperties}>
           <span className="weq-end-take-label">把这份 {reportPeriodLabel(data.year)} 带走</span>
           <div className="weq-end-take-row">
-            {!standalone && qqOnline ? (
+            {!standalone ? (
               <button
                 type="button"
                 className="weq-end-take-btn"
-                disabled={busy != null}
+                disabled={busy != null || !scopeMatches || !qqOnline}
+                title={!qqOnline ? '需要 QQ 在线后才能分享到空间' : undefined}
                 onClick={() => setShareSlides(slides)}
               >
                 <Share2 size={17} aria-hidden />
                 <span className="weq-end-take-name">分享到空间</span>
-                <span className="weq-end-take-hint">一页一图发说说</span>
+                <span className="weq-end-take-hint">
+                  {qqOnline ? '一页一图发说说' : 'QQ 在线后可分享'}
+                </span>
               </button>
             ) : null}
             {exportOptions.map((option) => {

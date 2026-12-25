@@ -11,12 +11,11 @@ export function ProfileLikesRow({ uid, uin, name }: { uid: string; uin: string; 
   if (!valid) return null;
   const count = stats.data?.likeCount;
   if (count === null) return null;
+  if (count === undefined && stats.isLoading) return null;
   const value =
     typeof count === 'number' && Number.isSafeInteger(count) && count >= 0
       ? count.toLocaleString('zh-CN')
-      : stats.isLoading
-        ? '读取中…'
-        : '暂不可用';
+      : '暂不可用';
   return (
     <ContactRow label="获赞" icon={<ThumbsUp size={13} />} valueClassName="weq-profile-likes-row">
       <strong className="weq-number" title="资料卡累计获赞">

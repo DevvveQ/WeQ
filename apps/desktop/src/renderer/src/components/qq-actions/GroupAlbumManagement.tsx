@@ -3,7 +3,12 @@ import { Plus, Pencil, Trash2, Save, Loader2 } from 'lucide-react';
 import { client } from '../../trpc/client';
 import { Modal } from '../Dialog';
 import { ActionIcon } from './shared';
-import { useQQAction, useQQAlbumPermissions, withQQAccountScope } from './shared.shared';
+import {
+  useQQAction,
+  useQQAlbumPermissions,
+  useQQGroupPermissions,
+  withQQAccountScope,
+} from './shared.shared';
 import type { GroupAlbumWire } from '../GroupAlbumDialog';
 import '../../styles/friend-directory.css';
 
@@ -19,9 +24,14 @@ function GroupAlbumManagementBody({
   const titleId = useId();
   const a = useQQAction(`album-management:${groupCode}:${album?.id ?? ''}`);
   const permissions = useQQAlbumPermissions(Number(groupCode), album?.id, a);
+  const groupPermissions = useQQGroupPermissions(Number(groupCode), a);
+  const localCanManage =
+    !permissions.data && !permissions.error && groupPermissions.data?.canManage === true;
   const canEdit =
     !permissions.error && (album ? permissions.data?.modify : permissions.data?.create) === true;
   const canDelete = !permissions.error && permissions.data?.deleteAlbum === true;
+  const showEdit = !album || canEdit || localCanManage;
+  const showDelete = Boolean(album) && (canDelete || localCanManage);
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
@@ -79,11 +89,11 @@ function GroupAlbumManagementBody({
     );
     if (ok && live.current) setEditing(false);
   }
-  if (album && !canEdit && !canDelete) return null;
+  if (album && !showEdit && !showDelete) return null;
   return (
     <div className="weq-qq-action-bar">
       {/* 带文字的入口：资料页里一个孤零零的「+」看不出是新建相册。 */}
-      {(!album || canEdit) && (
+      {showEdit && (
         <button
           type="button"
           className="weq-set-btn"
@@ -100,11 +110,11 @@ function GroupAlbumManagementBody({
           {album ? '编辑相册' : '新建相册'}
         </button>
       )}
-      {album && canDelete && (
+      {showDelete && (
         <ActionIcon
           danger="solid"
           label="删除相册"
-          disabled={a.disabled}
+          disabled={a.disabled || !canDelete}
           onClick={() => {
             void submit('delete');
           }}

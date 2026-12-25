@@ -178,26 +178,32 @@ function useContactIdentityExtras({
     Number.isSafeInteger(Number(remarkGroupCode))
       ? Number(remarkGroupCode)
       : undefined;
-  const editableRemark =
+  const uid = person.uid || person.id;
+  const hasUid = /^u_/.test(uid);
+  const remarkEligible =
     relationship !== 'self' &&
     !person.clone &&
     person.kind !== 'bot' &&
-    /^u_/.test(person.uid || person.id) &&
     (relationship === 'friend' || Boolean(remarkGroupId) || Boolean(remark));
+  const editableRemark = remarkEligible && hasUid;
   const remarks =
-    showRemark && (remark || editableRemark) ? (
+    showRemark && (remark || remarkEligible) ? (
       <div className="weq-contact-remarks">
         {editableRemark ? (
           <QQProfileField
             field="friendRemark"
-            target={person.uid || person.id}
+            target={uid}
             nameTarget={person.identityValue}
             groupId={relationship === 'friend' ? undefined : remarkGroupId}
             initial={remark || ''}
             valueClassName="weq-profile-identity-remark"
           />
         ) : (
-          <ContactRow label="备注" value={remark} valueClassName="weq-profile-identity-remark" />
+          <ContactRow
+            label="备注"
+            value={remark || <span className="weq-contact-value is-empty">未设置</span>}
+            valueClassName="weq-profile-identity-remark"
+          />
         )}
       </div>
     ) : null;

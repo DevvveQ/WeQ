@@ -27,6 +27,7 @@ import { AppRail } from '../src/renderer/src/im-template/template/rail';
 import { FavoriteActions } from '../src/renderer/src/components/qq-actions/FavoriteActions';
 import { TabActivity } from '../src/renderer/src/components/RetainedTabs';
 import { GroupActions, GroupTodos } from '../src/renderer/src/components/qq-actions/GroupActions';
+import { RelationshipDirectoryContext } from '../src/renderer/src/lib/contactRelationship';
 import { ProfileLikeAction } from '../src/renderer/src/components/qq-actions/ProfileLikeAction';
 import { PROFILE_LIKE_MAX_PER_REQUEST } from '@weqbot/protocol';
 import { GroupAnnouncementsDialog } from '../src/renderer/src/components/GroupAnnouncementsDialog';
@@ -2158,6 +2159,28 @@ describe('QQ 主动操作的实际界面', () => {
     await act(async () => f.button('取消添加表情').click());
     expect(f.host.textContent).toContain('image.png');
     expect(state.mutate).not.toHaveBeenCalled();
+  });
+  it('在线群权限尚未返回时回落本地通讯录角色，首帧直接挂载解散群聊与管理分区', () => {
+    state.data.groupPermissions = undefined;
+    const f = fixture(() =>
+      h(
+        RelationshipDirectoryContext.Provider,
+        {
+          value: {
+            selfUid: 'u_self',
+            selfUin: '10001',
+            friends: new Map(),
+            friendsComplete: true,
+            groups: new Map([['123', { listed: true, role: 'owner' }]]),
+          },
+        },
+        h(GroupActions, { groupId: 123 }),
+      ),
+    );
+    expect(f.host.textContent).toContain('其他操作');
+    expect(f.button('解散群聊')).not.toBeNull();
+    expect(f.host.textContent).toContain('成员权限');
+    expect(f.host.textContent).toContain('群机器人');
   });
   it('群分类直接展示，普通成员的退群操作独立可见', async () => {
     state.data.groupPermissions = { canManage: false, role: 'member' };

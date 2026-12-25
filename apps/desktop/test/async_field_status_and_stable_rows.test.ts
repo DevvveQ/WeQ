@@ -145,7 +145,7 @@ describe('AsyncFieldStatusIcon 与异步稳定布局', () => {
     expect(onRetry).toHaveBeenCalledOnce();
   });
 
-  it('ContactOnlineOccupation 加载与失败态使用 AsyncFieldStatusIcon，不插入内联错误段落', async () => {
+  it('ContactOnlineOccupation 无本地值加载时不先插空转圈行，失败态与重试态原地复用 AsyncFieldStatusIcon', async () => {
     const refetch = vi.fn();
     mock.details.mockReturnValue({
       data: undefined,
@@ -154,7 +154,7 @@ describe('AsyncFieldStatusIcon 与异步稳定布局', () => {
       refetch,
     });
     await act(async () => root.render(h(ContactOnlineOccupation, { uin: '10002' })));
-    expect(host.querySelector('.weq-async-field-status[data-status="loading"]')).not.toBeNull();
+    expect(host.querySelector('.weq-profile-data-row')).toBeNull();
     expect(host.querySelector('.weq-profile-inline-error')).toBeNull();
 
     mock.details.mockReturnValue({
@@ -169,6 +169,15 @@ describe('AsyncFieldStatusIcon 与异步稳定布局', () => {
     expect(retry).not.toBeNull();
     await act(async () => retry.click());
     expect(refetch).toHaveBeenCalledOnce();
+
+    mock.details.mockReturnValue({
+      data: undefined,
+      isFetching: true,
+      error: new Error('合成失败'),
+      refetch,
+    });
+    await act(async () => root.render(h(ContactOnlineOccupation, { uin: '10002' })));
+    expect(host.querySelector('.weq-async-field-status[data-status="loading"]')).not.toBeNull();
   });
 
   it('ContactIdentity 在挂件加载前保持圆角方头像无 has-pendant，加载完成后切圆并保持固定画布，失败时恢复', async () => {

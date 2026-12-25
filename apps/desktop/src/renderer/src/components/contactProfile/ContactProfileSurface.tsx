@@ -84,7 +84,7 @@ function ContactProfilePage({
     20,
   );
   const person: Contact = { createdAt: '', ...profile };
-  const { canRefresh, refreshing, refresh } = useContactProfileRefresh(person);
+  const { supportsRefresh, canRefresh, refreshing, refresh } = useContactProfileRefresh(person);
   return (
     <ProfilePreviewSourceContext.Provider value="contact">
       <DraftCloseContext.Provider value={closing.drafts}>
@@ -102,8 +102,10 @@ function ContactProfilePage({
             {!previewContent ? (
               <ProfilePageHeader
                 title={title}
-                onRefresh={canRefresh ? () => void refresh() : undefined}
+                onRefresh={supportsRefresh ? () => void refresh() : undefined}
                 refreshing={refreshing}
+                refreshDisabled={!canRefresh}
+                refreshTitle={!canRefresh ? 'QQ 在线能力未就绪，暂不可刷新' : undefined}
                 conversationSettings={
                   !person.clone && /^u_/.test(person.uid || person.id)
                     ? {

@@ -72,7 +72,10 @@ export function GroupManagementRules({
         key={key}
         label={label}
         control={
-          value == null && direct ? (
+          value == null &&
+          direct &&
+          !query.isFetching &&
+          (query.data !== undefined || query.isError) ? (
             <FormSelect
               className="weq-set-input"
               aria-label={label}
@@ -81,20 +84,26 @@ export function GroupManagementRules({
               onChange={(event) => update({ key, value: event.target.value === 'on' })}
             >
               <option value="" disabled>
-                {query.isFetching ? '读取中…' : '状态未知'}
+                状态未知
               </option>
               <option value="on">开启</option>
               <option value="off">关闭</option>
             </FormSelect>
-          ) : value == null ? (
-            <span className="weq-set-row-status">{query.isFetching ? '读取中…' : '状态未知'}</span>
           ) : (
-            <Toggle
-              label={label}
-              checked={value}
-              disabled={direct ? action.disabled || query.isFetching : disabled}
-              onChange={(value) => update({ key, value })}
-            />
+            <span
+              title={value == null ? (query.isFetching ? '读取中…' : '状态未知') : undefined}
+              data-qq-action
+            >
+              <Toggle
+                label={label}
+                checked={value ?? false}
+                indeterminate={value == null}
+                disabled={
+                  value == null || (direct ? action.disabled || query.isFetching : disabled)
+                }
+                onChange={(next) => update({ key, value: next })}
+              />
+            </span>
           )
         }
       />

@@ -28,7 +28,9 @@ export function ProfilePageHeader({
   actions,
   onRefresh,
   refreshing = false,
+  refreshDisabled = false,
   refreshLabel = '刷新资料',
+  refreshTitle,
   onClose,
   closeLabel = '关闭资料',
   layout = 'stacked',
@@ -39,7 +41,9 @@ export function ProfilePageHeader({
   actions?: ReactNode;
   onRefresh?: () => void;
   refreshing?: boolean;
+  refreshDisabled?: boolean;
   refreshLabel?: string;
+  refreshTitle?: string;
   onClose: () => void;
   closeLabel?: string;
   layout?: 'stacked' | 'split';
@@ -56,8 +60,8 @@ export function ProfilePageHeader({
             type="button"
             className="weq-profile-page-refresh"
             aria-label={refreshLabel}
-            title={refreshLabel}
-            disabled={refreshing}
+            title={refreshTitle ?? refreshLabel}
+            disabled={refreshing || refreshDisabled}
             aria-busy={refreshing || undefined}
             onClick={onRefresh}
           >

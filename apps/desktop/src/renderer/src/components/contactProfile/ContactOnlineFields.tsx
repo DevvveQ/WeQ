@@ -77,12 +77,6 @@ function ReadState({
       />
     );
   if (!enabled) return null;
-  if (fetching)
-    return (
-      <ContactRow label={label}>
-        <AsyncFieldStatusIcon status="loading" label={label} />
-      </ContactRow>
-    );
   if (error)
     return (
       <ContactRow label={label}>
@@ -224,9 +218,7 @@ export function ContactOnlineSchool({
     <ContactSchoolRow
       uin={uin}
       value={
-        !details.enabled ? null : fetching ? (
-          <AsyncFieldStatusIcon status="loading" label="学校" />
-        ) : failure ? (
+        !details.enabled ? null : failure ? (
           <AsyncFieldStatusIcon
             status="error"
             label="学校"

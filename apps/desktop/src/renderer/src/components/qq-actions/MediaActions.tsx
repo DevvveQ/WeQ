@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { albumMediaDeleteAllowed, qqResourceOwnedBy } from '@weq/service/qq-permissions';
 import { Loader2, Send, ThumbsUp, Trash2 } from 'lucide-react';
 import type { QQWriteBinding, QQWriteOutcome } from '../../hooks/useQQWriteSession';
-import { client, trpc } from '../../trpc/client';
+import { client } from '../../trpc/client';
 import { localFileUrl } from '../../lib/resourceUrl';
 import { useDraftProtection } from '../../lib/draftClose';
 import { newOutgoingRequestId } from '../../hooks/useOutgoingReceipts';
@@ -13,7 +13,12 @@ import { qzoneReplyPresentation } from '../../lib/qzoneReplyPresentation';
 import type { QzoneInteraction } from '../../views/qzone_types';
 import { QzoneInlineText } from '../QzoneEmoji';
 import { ActionFeedback, ActionIcon, ImageAction, SaveAction } from './shared';
-import { useQQAction, useQQAlbumPermissions, withQQAccountScope } from './shared.shared';
+import {
+  useQQAction,
+  useQQAlbumPermissions,
+  useQQGroupPermissions,
+  withQQAccountScope,
+} from './shared.shared';
 
 export interface QzoneLikeChange {
   previous: boolean | null;
@@ -231,21 +236,24 @@ function GroupAlbumMediaActionsBody({
   const likeReady =
     /^\d+$/.test(uploaderUin) && Number.isSafeInteger(uploadTime) && uploadTime >= 0;
   const deletionId = deleteMediaId === undefined ? mediaId : deleteMediaId;
-  const permissions = trpc.account.qqActions.groupPermissions.useQuery(
-    { ...a.binding!, groupId },
-    { enabled: a.available, staleTime: 30_000, retry: false },
-  );
+  const permissions = useQQGroupPermissions(groupId, a);
   const albumRights = useQQAlbumPermissions(groupId, albumId, a);
+  const isOwn = qqResourceOwnedBy(uploaderUin, {
+    uid: permissions.data?.selfUid,
+    uin: permissions.data?.selfUin,
+  });
   const canDelete = Boolean(
-    permissions.data &&
+    permissions.confirmed &&
+      permissions.data &&
       !permissions.error &&
-      albumMediaDeleteAllowed(
-        albumRights.error ? null : albumRights.data,
-        qqResourceOwnedBy(uploaderUin, {
-          uid: permissions.data.selfUid,
-          uin: permissions.data.selfUin,
-        }),
-      ),
+      albumMediaDeleteAllowed(albumRights.error ? null : albumRights.data, isOwn),
+  );
+  const showDelete = Boolean(
+    canDelete ||
+      (!albumRights.data &&
+        !albumRights.error &&
+        !permissions.error &&
+        (permissions.data?.canManage || isOwn)),
   );
   return (
     <div className="weq-qq-media-actions">
@@ -270,11 +278,11 @@ function GroupAlbumMediaActionsBody({
             })
           }
         />
-        {canDelete && (
+        {showDelete && (
           <ActionIcon
             danger="outline"
             label="删除相册媒体"
-            disabled={a.disabled || !deletionId}
+            disabled={a.disabled || !deletionId || !canDelete}
             onClick={() =>
               void a.perform(
                 (b) =>
