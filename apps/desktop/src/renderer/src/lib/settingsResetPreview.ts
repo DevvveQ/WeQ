@@ -331,6 +331,7 @@ export function describeSettingsReset(
     const current = item.current as Record<string, unknown>;
     const defaults = item.defaultValue as Record<string, unknown>;
     const fields = {
+      showHome: '显示主页',
       preferQqShow: '优先展示 QQ 秀',
       showTags: '个性标签',
       showGreeting: '问候语',

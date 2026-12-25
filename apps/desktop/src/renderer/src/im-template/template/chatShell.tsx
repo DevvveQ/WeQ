@@ -76,6 +76,7 @@ export function ChatShell({
   onRefreshContacts,
   refreshingContacts,
   onSidebarWidthChange,
+  showHome = true,
   onGoHome,
 }: {
   user: User;
@@ -127,6 +128,7 @@ export function ChatShell({
   onRefreshContacts?: () => void;
   refreshingContacts?: boolean;
   onSidebarWidthChange: (width: number) => void;
+  showHome?: boolean;
   onGoHome?: () => void;
 }) {
   const pageOpen = useWorkspacePageOpen();
@@ -232,6 +234,7 @@ export function ChatShell({
         user={user}
         group={selfProfileGroup}
         windowOnly={!IS_WEB && singleColumn}
+        showHome={showHome}
         homeActive={view === 'home'}
         onGoHome={onGoHome}
         statusIndicators={!singleColumn ? statusIndicators : undefined}
@@ -257,6 +260,7 @@ export function ChatShell({
           user={user}
           selfProfileGroup={selfProfileGroup}
           view={view}
+          showHome={showHome}
           hidden={mobileDetail}
           query={query}
           onQueryChange={onQueryChange}

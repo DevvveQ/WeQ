@@ -783,6 +783,7 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
   },
   ...(
     [
+      ['home-show', '显示主页'],
       ['home-tags', '个性标签'],
       ['home-prefer-qqshow', '优先展示 QQ 秀'],
       ['home-greeting', '问候语'],

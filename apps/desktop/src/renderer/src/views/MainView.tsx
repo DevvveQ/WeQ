@@ -3363,14 +3363,16 @@ function MainWorkspace(): ReactElement {
       }
     };
   });
-  const defaultMainView = IS_WEB && isMobileShell() ? 'messages' : 'home';
+  const showHome = displaySettings.data?.home?.showHome ?? true;
+  const defaultMainView = !showHome || (IS_WEB && isMobileShell()) ? 'messages' : 'home';
+  const effectiveStartupView = !showHome && startupView === 'home' ? 'messages' : startupView;
   const shell = useChatShellController({
     conversations: contactDirectoryConversations,
     contacts: profileContacts,
     initialActiveConversationId: null,
-    // 手机直接落在消息列表；桌面保留主页，会话均由用户显式点选。
+    // 手机或隐藏主页时直接落在消息列表；桌面保留主页，会话均由用户显式点选。
     initialView: defaultMainView,
-    startupView,
+    startupView: effectiveStartupView,
     sidebarWidthStorageKey: 'weq.desktop.sidebarWidth.v2',
     history: shellHistory,
     captureMobileReturn,
@@ -3382,6 +3384,9 @@ function MainWorkspace(): ReactElement {
   useEffect(() => {
     if (!developmentDressTools && shell.view === 'dressup') shell.switchView(defaultMainView);
   }, [developmentDressTools, shell, defaultMainView]);
+  useEffect(() => {
+    if (!showHome && shell.view === 'home') shell.switchView('messages');
+  }, [showHome, shell]);
   useEffect(() => {
     if (!settingsOpen) setSettingsSearchTarget(null);
   }, [settingsOpen]);
@@ -13045,6 +13050,10 @@ function MainWorkspace(): ReactElement {
       shell.openPage('dressup');
     } else {
       if (shell.view === 'messages' && target.view !== 'messages') flushAllDirtyDrafts();
+      if (target.view === 'home' && !showHome) {
+        shell.switchView('messages', 'open');
+        return;
+      }
       if (target.view === 'guild-direct') {
         setMobileConversationList(true);
         changeConversationView('guild');
@@ -13131,7 +13140,7 @@ function MainWorkspace(): ReactElement {
   const openFeatureLink = useStableCallback((event: Event) => {
     const id: unknown = (event as CustomEvent<unknown>).detail;
     if (typeof id !== 'string' || useAppLock.getState().locked) return;
-    const entry = findLinkedAppEntry(id);
+    const entry = findLinkedAppEntry(id, showHome);
     if (entry) openAppSearchEntry(entry);
   });
   useEffect(() => {
@@ -13640,6 +13649,10 @@ function MainWorkspace(): ReactElement {
             groupNoticeCount={unreadMarkers.requests ? groupNoticeCount : 0}
             onViewChange={(view, navigation) =>
               settingsNavigation.navigate(() => {
+                if (view === 'home' && !showHome) {
+                  shell.switchView('messages', navigation);
+                  return;
+                }
                 if (view === 'guild-direct' || view === 'agentlab') {
                   setMobileConversationList(true);
                   changeConversationView(view === 'guild-direct' ? 'guild' : 'clone');
@@ -13654,8 +13667,10 @@ function MainWorkspace(): ReactElement {
                 shell.switchView(view, navigation);
               })
             }
+            showHome={showHome}
             onGoHome={() =>
               settingsNavigation.navigate(() => {
+                if (!showHome) return;
                 setSurfaceNavigation((value) => value + 1);
                 if (shell.view === 'messages') {
                   flushAllDirtyDrafts();
@@ -13756,6 +13771,7 @@ function MainWorkspace(): ReactElement {
               ) : searchPanelOpen && !groupResourceSearchPanel ? (
                 <SearchResultsPanel
                   key={searchAccountKey}
+                  showHome={showHome}
                   navigation={searchReturn}
                   renderers={messageRenderers}
                   user={user}
@@ -14126,7 +14142,7 @@ function MainWorkspace(): ReactElement {
                             else setArkFeedState(null);
                           }}
                         />
-                      ) : shell.view === 'home' ? (
+                      ) : shell.view === 'home' && showHome ? (
                         <ChatHome nickname={user.displayName} avatarUrl={user.avatarUrl} />
                       ) : shell.view === 'agentlab' ? (
                         <Suspense fallback={workspaceLoading}>

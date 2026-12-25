@@ -37,10 +37,19 @@ describe('恢复默认设置的可读预览', () => {
       { label: '恢复后', text: '全部适用会话' },
     ]);
   });
-  it('主页预览包含优先展示 QQ 秀', () => {
+  it('主页预览包含显示主页与优先展示 QQ 秀', () => {
     expect(
-      describeSettingsReset(item('home:home', { preferQqShow: false }, { preferQqShow: true })),
-    ).toEqual([{ label: '优先展示 QQ 秀', text: '关闭 → 开启' }]);
+      describeSettingsReset(
+        item(
+          'home:home',
+          { showHome: false, preferQqShow: false },
+          { showHome: true, preferQqShow: true },
+        ),
+      ),
+    ).toEqual([
+      { label: '显示主页', text: '关闭 → 开启' },
+      { label: '优先展示 QQ 秀', text: '关闭 → 开启' },
+    ]);
   });
   it('四类默认模型清空与群聊默认回退显示对应能力，不混用聊天文案', () => {
     expect(formatResetValue(null, 'api-default:model')).toBe('未设置默认聊天模型');

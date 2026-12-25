@@ -221,11 +221,13 @@ export type AppNavigationId = keyof typeof APP_NAVIGATION;
 export function navigationEntries(
   surface: NavigationSurface,
   developmentDressTools = false,
+  showHome = true,
 ): AppNavigationEntry[] {
   return Object.entries(APP_NAVIGATION)
     .map(([id, entry]): AppNavigationEntry => ({ id, ...entry }))
     .filter((entry) => entry.placements[surface] !== undefined)
     .filter((entry) => entry.target.kind !== 'dressup' || developmentDressTools)
+    .filter((entry) => showHome || !(entry.target.kind === 'view' && entry.target.view === 'home'))
     .sort((a, b) => a.placements[surface]! - b.placements[surface]!);
 }
 

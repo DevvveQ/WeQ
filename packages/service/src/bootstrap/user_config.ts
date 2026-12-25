@@ -85,6 +85,7 @@ import { normalizeDressConfig } from '../account/dress_config';
 import {
   DEFAULT_HOME_SETTINGS,
   normalizeHomeSettings,
+  resolveEffectiveStartupPage,
   type HomeSettings,
 } from '../common/home_settings';
 import type { ExportFormat } from '../account/export/types';
@@ -2216,7 +2217,11 @@ export class UserConfigService {
 
   getStartupPage(): AppSettings['startupPage'] {
     if (this.startupPageThisStartup === undefined) {
-      this.startupPageThisStartup = this.getSettings().startupPage;
+      const settings = this.getSettings();
+      this.startupPageThisStartup = resolveEffectiveStartupPage(
+        settings.startupPage,
+        settings.home,
+      );
     }
     return this.startupPageThisStartup;
   }

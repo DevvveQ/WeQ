@@ -2,6 +2,7 @@ import type { SettingsPageId } from './navigation';
 
 // 补充检索词按稳定 ID 登记，不再独立声明设置成员或定位目标。
 export const SETTINGS_KEYWORDS: Readonly<Record<string, readonly string[]>> = {
+  'home-show': ['隐藏主页', '关闭主页', '主页图标', '主页入口'],
   'home-tags': ['主页标签'],
   'home-greeting': ['主页问候'],
   'home-hitokoto': ['hitokoto'],

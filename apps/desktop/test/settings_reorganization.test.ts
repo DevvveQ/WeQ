@@ -972,6 +972,7 @@ describe('设置归位后的实际页面', () => {
         f.body().querySelector('[data-search-highlight]')?.getAttribute('data-setting-id'),
       ).toBe('home-settings');
       for (const [item, id] of [
+        ['显示主页', 'home-show'],
         ['优先展示 QQ 秀', 'home-prefer-qqshow'],
         ['个性标签', 'home-tags'],
         ['问候语', 'home-greeting'],

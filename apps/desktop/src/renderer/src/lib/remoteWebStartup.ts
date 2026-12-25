@@ -1,5 +1,6 @@
 import { createContext, useContext } from 'react';
 import { getQueryKey } from '@trpc/react-query';
+import { resolveEffectiveStartupPage } from '@weq/service/home-settings';
 import type { QueryClient } from '@tanstack/react-query';
 import type { inferRouterOutputs } from '@trpc/server';
 import type { AppRouter } from '../../../shared/router';
@@ -138,7 +139,7 @@ export function saveRemoteWorkspace(
       return;
     }
     const { uin, configId, static: staticMode, mobile } = config;
-    const page = settings.startupPage;
+    const page = resolveEffectiveStartupPage(settings.startupPage, settings.home);
     const value: CachedWorkspace = {
       uin,
       configId,

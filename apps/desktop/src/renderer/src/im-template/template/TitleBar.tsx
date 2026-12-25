@@ -20,6 +20,7 @@ import { APP_NAVIGATION } from '../../lib/appNavigation';
 export function TitleBar({
   user,
   group,
+  showHome = true,
   homeActive = false,
   onGoHome,
   search,
@@ -29,6 +30,7 @@ export function TitleBar({
 }: {
   user: User;
   group?: ProfileGroup;
+  showHome?: boolean;
   homeActive?: boolean;
   onGoHome?: () => void;
   search?: ReactNode;
@@ -51,15 +53,17 @@ export function TitleBar({
 
   return (
     <div className={cn('app-title-bar', controls === 'native' && 'has-native-controls')}>
-      <button
-        type="button"
-        className={`app-title-bar-logo-wrap${homeActive ? ' is-active' : ''}`}
-        aria-current={homeActive ? 'page' : undefined}
-        title={APP_NAVIGATION.home.label}
-        onClick={onGoHome}
-      >
-        <img src={logoUrl} className="app-title-bar-logo" alt={APP_NAVIGATION.home.label} />
-      </button>
+      {showHome && (
+        <button
+          type="button"
+          className={`app-title-bar-logo-wrap${homeActive ? ' is-active' : ''}`}
+          aria-current={homeActive ? 'page' : undefined}
+          title={APP_NAVIGATION.home.label}
+          onClick={onGoHome}
+        >
+          <img src={logoUrl} className="app-title-bar-logo" alt={APP_NAVIGATION.home.label} />
+        </button>
+      )}
       {!windowOnly && (
         <div className="app-title-bar-user">
           <SelfProfileAvatar key={`${user.id}:${user.identityValue}`} user={user} group={group}>

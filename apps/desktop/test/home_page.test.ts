@@ -5,7 +5,12 @@ import { DEFAULT_HOME_SETTINGS } from '@weq/service/home-settings';
 import { ChatHome } from '../src/renderer/src/views/ChatHome';
 import { HomeSettingsSection } from '../src/renderer/src/components/settings/HomeSettingsSection';
 import { SETTINGS_GROUPS } from '../src/renderer/src/components/settings/navigation';
-import { searchAppEntries } from '../src/renderer/src/components/search/appSearchCatalog';
+import {
+  findLinkedAppEntry,
+  searchAppEntries,
+} from '../src/renderer/src/components/search/appSearchCatalog';
+import { navigationEntries } from '../src/renderer/src/lib/appNavigation';
+import { TitleBar } from '../src/renderer/src/im-template/template/TitleBar';
 import {
   findSettingElement,
   revealSetting,
@@ -13,6 +18,7 @@ import {
 
 const fixture = vi.hoisted(() => ({
   home: {
+    showHome: true,
     preferQqShow: true,
     showTags: true,
     showGreeting: true,
@@ -37,6 +43,21 @@ vi.mock('../src/renderer/src/components/dressPieces', () => ({
   CardBackdrop: () => null,
   ScreenRain: () => null,
   TagRing: ({ tags }: { tags: unknown[] }) => createElement('div', { 'data-tags': tags.length }),
+}));
+vi.mock('../src/renderer/src/components/SelfProfileAvatar', () => ({
+  SelfProfileAvatar: ({ children }: { children?: unknown }) => createElement('div', null, children),
+}));
+vi.mock('../src/renderer/src/components/OnlineStatus', () => ({
+  OnlineStatus: () => null,
+}));
+vi.mock('../src/renderer/src/components/VipBadge', () => ({
+  VipBadge: () => null,
+}));
+vi.mock('../src/renderer/src/components/RestrictedMode', () => ({
+  RestrictedModeIndicator: () => null,
+}));
+vi.mock('../src/renderer/src/components/DataSaverMenu', () => ({
+  DataSaverMenu: () => null,
 }));
 vi.mock('../src/renderer/src/trpc/client', () => ({
   trpc: {
@@ -184,6 +205,79 @@ describe('主页显示与偏好', () => {
       section: 'home',
       settingId: 'home-prefer-qqshow',
     });
+    expect(searchAppEntries('隐藏主页')[0]?.target).toMatchObject({
+      section: 'home',
+      settingId: 'home-show',
+    });
+  });
+  it('关闭显示主页禁用子开关并收起屏蔽词浮层，同时联动搜索、移动更多与顶栏图标', async () => {
+    const view = mount(HomeSettingsSection);
+    try {
+      openWords(view.host);
+      await act(async () =>
+        view.host
+          .querySelector<HTMLButtonElement>('[role="switch"][aria-label="显示主页"]')!
+          .click(),
+      );
+      expect(fixture.save).toHaveBeenLastCalledWith({ showHome: false });
+      view.render();
+      const showSwitch = view.host.querySelector<HTMLButtonElement>(
+        '[role="switch"][aria-label="显示主页"]',
+      )!;
+      expect(showSwitch.disabled).toBe(false);
+      expect(showSwitch.getAttribute('aria-checked')).toBe('false');
+      for (const label of ['优先展示 QQ 秀', '个性标签', '问候语', '一言']) {
+        expect(
+          view.host.querySelector<HTMLButtonElement>(`[role="switch"][aria-label="${label}"]`)
+            ?.disabled,
+        ).toBe(true);
+      }
+      expect(wordsEditor()).toBeNull();
+      expect(view.host.querySelector('[aria-label="一言屏蔽词"]')).toBeNull();
+      expect(
+        findSettingElement(view.host, { settingId: 'home-blocked-words' })?.dataset.settingId,
+      ).toBe('home-hitokoto');
+    } finally {
+      view.close();
+    }
+
+    // 导航与全局搜索：隐藏主页跳转项，但保留设置页入口
+    expect(navigationEntries('mobile-more', false, true).some((e) => e.id === 'home')).toBe(true);
+    expect(navigationEntries('mobile-more', false, false).some((e) => e.id === 'home')).toBe(false);
+    expect(searchAppEntries('主页', false, true).some((e) => e.id === 'general.home')).toBe(true);
+    expect(searchAppEntries('主页', false, false).some((e) => e.id === 'general.home')).toBe(false);
+    expect(
+      searchAppEntries('主页', false, false).some(
+        (e) => e.target.kind === 'setting' && e.target.section === 'home',
+      ),
+    ).toBe(true);
+    expect(findLinkedAppEntry('general.home', true)).toBeDefined();
+    expect(findLinkedAppEntry('general.home', false)).toBeUndefined();
+
+    // 顶栏 Logo 按钮：关闭显示主页时完全移除，保留用户信息与拖拽区
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    const user = {
+      id: 'self:10001',
+      identityLabel: 'UIN',
+      identityValue: '10001',
+      username: 'uin-10001',
+      displayName: '测试用户',
+      avatarUrl: null,
+    };
+    try {
+      act(() => root.render(createElement(TitleBar, { user, showHome: true })));
+      expect(host.querySelector('.app-title-bar-logo-wrap')).not.toBeNull();
+      expect(host.querySelector('.app-title-bar-drag')).not.toBeNull();
+      act(() => root.render(createElement(TitleBar, { user, showHome: false })));
+      expect(host.querySelector('.app-title-bar-logo-wrap')).toBeNull();
+      expect(host.querySelector('.app-title-bar-user')).not.toBeNull();
+      expect(host.querySelector('.app-title-bar-drag')).not.toBeNull();
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+    }
   });
   it.each([0, 2, null, undefined])('QQ 秀展示状态为 %s 时只显示头像与挂件', (displayStatus) => {
     fixture.qqShow = {

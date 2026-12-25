@@ -1,6 +1,7 @@
 import { Minimize2, PlayCircle, Power } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { WindowCloseBehavior } from '@weq/service';
+import { resolveEffectiveStartupPage } from '@weq/service/home-settings';
 import { trpc } from '../../trpc/client';
 import { useQQAutoRefresh } from '../../hooks/useQQAutoRefresh';
 import { useDialog } from '../Dialog.shared';
@@ -35,6 +36,12 @@ export function StartupSection() {
   const showError = useDialog((state) => state.showError);
   const pushToast = useToast((state) => state.push);
   const data = status.data;
+  const configuredStartupPage = settings.data?.startupPage ?? 'messages';
+  const homeHidden = settings.data?.home?.showHome === false;
+  const effectiveStartupPage = resolveEffectiveStartupPage(
+    configuredStartupPage,
+    settings.data?.home,
+  );
   useEffect(() => {
     const behavior = settings.data?.windowCloseBehavior;
     if (behavior) setCloseBehavior(behavior);
@@ -173,19 +180,32 @@ export function StartupSection() {
         <Row
           settingId="startup-page"
           label="启动后打开"
+          desc={
+            homeHidden
+              ? configuredStartupPage === 'home'
+                ? '主页已隐藏，启动时将自动打开「消息」；可在「外观 → 主页」重新开启。'
+                : '主页已隐藏，可在「外观 → 主页」重新开启。'
+              : undefined
+          }
           control={
             <SegmentedControl
               label="启动时进入"
-              value={settings.data?.startupPage ?? 'messages'}
+              value={effectiveStartupPage}
               disabled={settings.isLoading || !!settings.error || pageUpdate.isLoading}
               options={
                 [
-                  { value: 'home', label: '主页' },
+                  {
+                    value: 'home',
+                    label: '主页',
+                    disabled: homeHidden,
+                    title: homeHidden ? '主页已隐藏，请先在「外观 → 主页」重新开启' : undefined,
+                  },
                   { value: 'messages', label: '消息' },
                   { value: 'last', label: '上次退出时所在页面' },
                 ] as const
               }
               onChange={(page) => {
+                if (page === 'home' && homeHidden) return;
                 void pageUpdate.mutateAsync({ page }).then(
                   () => settings.refetch(),
                   (error: unknown) => {

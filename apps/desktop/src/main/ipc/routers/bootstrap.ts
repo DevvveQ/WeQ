@@ -1038,6 +1038,7 @@ export const bootstrapRouter = router({
   setHomeSettings: procedure
     .input(
       z.object({
+        showHome: z.boolean().optional(),
         preferQqShow: z.boolean().optional(),
         showTags: z.boolean().optional(),
         showGreeting: z.boolean().optional(),

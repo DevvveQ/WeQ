@@ -190,13 +190,14 @@ function searchEntryAllowed(entry: AppSearchEntry, surface: SettingsClient): boo
   );
 }
 
-export function rankAppEntries(keyword: string, developmentDressTools = false) {
+export function rankAppEntries(keyword: string, developmentDressTools = false, showHome = true) {
   const query = keyword.trim();
   if (!query) return { entries: [], bestRank: 0 };
   const pinyin = createPinyinMatcher(query);
   const surface = clientSurface();
   const ranked = appSearchEntries
     .filter((entry) => entry.target.kind !== 'dressup' || developmentDressTools)
+    .filter((entry) => showHome || !(entry.target.kind === 'view' && entry.target.view === 'home'))
     .filter((entry) => searchEntryAllowed(entry, surface))
     .map((entry, index) => ({
       entry,
@@ -213,15 +214,21 @@ export function rankAppEntries(keyword: string, developmentDressTools = false) {
   return { entries: ranked.map(({ entry }) => entry), bestRank: ranked[0]?.rank ?? 0 };
 }
 
-export function searchAppEntries(keyword: string, developmentDressTools = false): AppSearchEntry[] {
-  return rankAppEntries(keyword, developmentDressTools).entries;
+export function searchAppEntries(
+  keyword: string,
+  developmentDressTools = false,
+  showHome = true,
+): AppSearchEntry[] {
+  return rankAppEntries(keyword, developmentDressTools, showHome).entries;
 }
 
-export function findLinkedAppEntry(featureId: string): AppSearchEntry | undefined {
+export function findLinkedAppEntry(featureId: string, showHome = true): AppSearchEntry | undefined {
   const feature = findFeature(featureId);
   if (!feature || !canLinkToFeature(feature)) return undefined;
   const entry = appSearchEntries.find((candidate) => candidate.id === featureId);
-  return entry && searchEntryAllowed(entry, clientSurface()) ? entry : undefined;
+  if (!entry) return undefined;
+  if (!showHome && entry.target.kind === 'view' && entry.target.view === 'home') return undefined;
+  return searchEntryAllowed(entry, clientSurface()) ? entry : undefined;
 }
 
 export { appSearchEntries as APP_SEARCH_ENTRIES };

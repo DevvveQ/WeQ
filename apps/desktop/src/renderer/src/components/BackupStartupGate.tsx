@@ -9,6 +9,7 @@ import {
 } from 'react';
 import { FolderOpen, RefreshCw, ShieldAlert } from 'lucide-react';
 import { TRPCClientError } from '@trpc/client';
+import { resolveEffectiveStartupPage } from '@weq/service/home-settings';
 import { client } from '../trpc/client';
 import {
   restoreBackupClient,
@@ -155,7 +156,9 @@ export function BackupStartupGate({ children }: { children: ReactNode }) {
             purgeAccountQueries(queryCache);
             useViewState.setState({ openedUin: null, view: 'bootstrap', homeStage: 'booting' });
           } else if (!cachedShown.current) {
-            const page = snapshot?.settings.startupPage;
+            const page = snapshot
+              ? resolveEffectiveStartupPage(snapshot.settings.startupPage, snapshot.settings.home)
+              : undefined;
             openRemoteWorkspace(queryCache, {
               ...cachedWorkspace,
               page: page === 'home' || page === 'messages' ? page : null,

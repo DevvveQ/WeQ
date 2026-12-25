@@ -48,7 +48,9 @@ export function HomeSettingsSection() {
   );
   const valid = blockedWords.length <= 1000 && blockedWords.every((word) => word.length <= 200);
   const disabled = !home;
-  const showHitokoto = home?.showHitokoto ?? false;
+  const showHome = (home ?? DEFAULT_HOME_SETTINGS).showHome;
+  const contentDisabled = disabled || !showHome;
+  const showHitokoto = showHome && (home?.showHitokoto ?? false);
   const [wordsOpen, setWordsOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
@@ -92,11 +94,24 @@ export function HomeSettingsSection() {
       <SectionHeader title="主页" page="home" />
       {settings.isError && <p role="alert">{settings.error.message}</p>}
       <Card
-        title="主页内容"
+        title="主页显示"
         icon={<House size={16} strokeWidth={1.8} />}
         resetId="home"
         settingId="home-settings"
       >
+        <Row
+          settingId="home-show"
+          label="显示主页"
+          desc="关闭后隐藏顶栏主页图标和导航入口，启动或默认打开将自动进入消息。"
+          control={
+            <Toggle
+              label="显示主页"
+              checked={showHome}
+              disabled={disabled}
+              onChange={(enabled) => void update({ showHome: enabled })}
+            />
+          }
+        />
         {(
           [
             ['preferQqShow', '优先展示 QQ 秀', 'home-prefer-qqshow'],
@@ -108,11 +123,12 @@ export function HomeSettingsSection() {
             key={key}
             settingId={id}
             label={label}
+            indent
             control={
               <Toggle
                 label={label}
                 checked={(home ?? DEFAULT_HOME_SETTINGS)[key]}
-                disabled={disabled}
+                disabled={contentDisabled}
                 onChange={(enabled) => void update({ [key]: enabled })}
               />
             }
@@ -120,6 +136,7 @@ export function HomeSettingsSection() {
         ))}
         <Row
           settingId="home-hitokoto"
+          indent
           label={
             <span className="weq-home-hitokoto-label">
               一言
@@ -156,7 +173,7 @@ export function HomeSettingsSection() {
               <Toggle
                 label="一言"
                 checked={(home ?? DEFAULT_HOME_SETTINGS).showHitokoto}
-                disabled={disabled}
+                disabled={contentDisabled}
                 onChange={(enabled) => void update({ showHitokoto: enabled })}
               />
             </div>
