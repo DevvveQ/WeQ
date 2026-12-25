@@ -440,7 +440,7 @@ describe('无证据的互动画像', () => {
         }),
       ),
     );
-    expect(document.body.textContent).toContain('已取消生成 · 已缓存 12 条情绪');
+    expect(document.body.textContent).toContain('已取消生成，已缓存 12 条情绪');
     expect(document.body.textContent).toContain('重新生成');
     expect(document.body.textContent).not.toContain('暂无可分析的对方消息');
     expect(document.querySelector('[role="alert"]')).toBeNull();
@@ -474,7 +474,7 @@ describe('无证据的互动画像', () => {
       }),
     );
     expect(document.querySelector('.weq-int-affinity-num')?.textContent).toBe('76');
-    expect(document.body.textContent).toContain('已取消更新 · 已缓存 5 条情绪，保留上次结果');
+    expect(document.body.textContent).toContain('已取消更新，已缓存 5 条情绪，保留上次结果');
     expect(document.body.textContent).toContain('重新计算');
     const dismiss = document.querySelector<HTMLButtonElement>('.weq-int-profile-dismiss');
     expect(dismiss).not.toBeNull();

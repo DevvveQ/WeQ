@@ -18,8 +18,8 @@ export async function inspectRecallReset(allOpen = false) {
     if (!services || !record || !dbPath || pending.has(dbPath)) return;
     const { uin, configId, dataDir } = record;
     const label = ctx.accountIsStatic
-      ? `${uin} · ${basename(dataDir ?? '') || '离线备份'}`
-      : `${uin} · 本机 QQ`;
+      ? `${uin}（${basename(dataDir ?? '') || '离线备份'}）`
+      : `${uin}（本机 QQ）`;
     const service = services.antiRecall;
     const runtime = currentAccountRuntime();
     pending.set(

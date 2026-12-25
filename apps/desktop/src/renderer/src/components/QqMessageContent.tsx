@@ -7,8 +7,8 @@ import { activateProfile } from '../lib/profileClick';
  * Sizing rules:
  *   - Face mixed with other elements → text-sized, inline with the text.
  *   - A lone face:
- *       · classic small yellow face (source 小黄脸表情) → text-sized, in bubble.
- *       · anything else (super emoji, dice, …) → larger square sticker box,
+ *       - classic small yellow face (source 小黄脸表情) → text-sized, in bubble.
+ *       - anything else (super emoji, dice, …) → larger square sticker box,
  *         no bubble background/border.
  *
  * The raw render-view elements are stashed on the template message under

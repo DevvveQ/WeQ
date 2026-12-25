@@ -628,12 +628,12 @@ it.each([0, 60_000, 60_001])(
 );
 
 it.each([
-  { minutes: 1, age: 120_000, text: '上次推荐已过期 · 2 分钟前' },
+  { minutes: 1, age: 120_000, text: '上次推荐已过期（2 分钟前）' },
   { minutes: 5, age: 300_000, text: '最近推荐' },
-  { minutes: 5, age: 300_001, text: '上次推荐已过期 · 5 分钟前' },
+  { minutes: 5, age: 300_001, text: '上次推荐已过期（5 分钟前）' },
   { minutes: -1, age: 40_000_000_000, text: '最近推荐' },
-  { minutes: 0, age: 59_999, text: '上次推荐已过期 · 59 秒前' },
-  { minutes: 0, age: 0, text: '上次推荐已过期 · 0 秒前' },
+  { minutes: 0, age: 59_999, text: '上次推荐已过期（59 秒前）' },
+  { minutes: 0, age: 0, text: '上次推荐已过期（0 秒前）' },
 ])('手动模式按设置恢复最近推荐或说明过期原因：$minutes 分钟／$age ms', ({ minutes, age, text }) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const clock = vi.spyOn(Date, 'now').mockReturnValue(50_000_000_000);

@@ -290,13 +290,13 @@ describe('时间线分组与状态文案', () => {
         enabled: false,
         summary: { ...base.summary, eventCount: 5 },
       }).text,
-    ).toBe('未开启 · 5 条');
+    ).toBe('未开启（5 条）');
     expect(
       resolveSidebarGroupEventsDisplay({
         ...base,
         summary: { ...base.summary, eventCount: 3, failed: true, failedKind: 'auto' },
       }),
-    ).toMatchObject({ text: '3 条 · 失败', tone: 'danger' });
+    ).toMatchObject({ text: '3 条（失败）', tone: 'danger' });
     expect(
       resolveSidebarGroupEventsDisplay({
         ...base,
@@ -308,7 +308,7 @@ describe('时间线分组与状态文案', () => {
         ...base,
         summary: { ...base.summary, eventCount: 5, hasPendingGap: true },
       }).text,
-    ).toBe('5 条 · 待补');
+    ).toBe('5 条（待补）');
     expect(
       resolveSidebarGroupEventsDisplay({ ...base, analysisMode: 'manual', autoAnalyze: false }),
     ).toMatchObject({

@@ -51,7 +51,7 @@ const ReplySuggestionHistoryRow = memo(function ReplySuggestionHistoryRow({
       <button
         type="button"
         className="weq-int-suggest-refresh weq-int-suggest-locate"
-        title={`定位到本次推荐的最后一条输入消息 · ${timestamp.format(entry.target.sendTime * 1000)}`}
+        title={`定位到本次推荐的最后一条输入消息（${timestamp.format(entry.target.sendTime * 1000)}）`}
         aria-label="定位到本次推荐的最后一条输入消息"
         disabled={!onLocate}
         onClick={() => void onLocate?.(entry.target)}

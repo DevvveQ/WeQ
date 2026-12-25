@@ -34,10 +34,10 @@ import '../styles/data-saver-menu.css';
 
 function temporaryLabel(value: DataSaverTemporary) {
   const mode = value.enabled ? '临时开启' : '临时关闭';
-  if (value.duration === 'tasks') return `${mode} · 直到全部任务完成`;
-  if (value.duration === 'exit') return `${mode} · 直到 WeQ 退出`;
+  if (value.duration === 'tasks') return `${mode}，直到全部任务完成`;
+  if (value.duration === 'exit') return `${mode}，直到 WeQ 退出`;
   const minutes = Math.max(0, Math.ceil(((value.expiresAt ?? Date.now()) - Date.now()) / 60000));
-  return `${mode} · 剩余 ${minutes} 分钟`;
+  return `${mode}，剩余 ${minutes} 分钟`;
 }
 
 export function DataSaverMenu() {
@@ -209,7 +209,7 @@ export function DataSaverMenu() {
                   <p role="status">
                     {enabled ? '正在节省流量' : '正常加载'}
                     <NumericText>
-                      {status?.temporary ? ` · ${temporaryLabel(status.temporary)}` : ''}
+                      {status?.temporary ? `（${temporaryLabel(status.temporary)}）` : ''}
                     </NumericText>
                   </p>
                   <div className="weq-data-saver-menu-field">

@@ -540,7 +540,7 @@ export function IntentSenseProvider({
               )
             ) : visibleBatch.stopped ? (
               visibleBatch.total ? (
-                <NumericText>{`已停止 · ${visibleBatch.completed ?? 0}/${visibleBatch.total}`}</NumericText>
+                <NumericText>{`已停止（${visibleBatch.completed ?? 0}/${visibleBatch.total}）`}</NumericText>
               ) : (
                 '已停止分析'
               )

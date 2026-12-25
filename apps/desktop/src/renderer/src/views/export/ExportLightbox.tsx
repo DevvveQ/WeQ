@@ -1036,13 +1036,13 @@ export function ExportLightbox({
             {disabledBlockReason ? (
               disabledBlockReason
             ) : isMessageFlow ? (
-              <NumericText>{`${formats.length ? `${formats.length} 种格式` : '仅资源'}${opts.exportMedia ? ' · 含媒体' : ''}${opts.exportAvatar ? ' · 头像' : ''}${
-                opts.dress.bubble || opts.dress.font || opts.dress.widget ? ' · 装扮' : ''
+              <NumericText>{`${formats.length ? `${formats.length} 种格式` : '仅资源'}${opts.exportMedia ? '，含媒体' : ''}${opts.exportAvatar ? '，含头像' : ''}${
+                opts.dress.bubble || opts.dress.font || opts.dress.widget ? '，含装扮' : ''
               }`}</NumericText>
             ) : isQzone ? (
-              <NumericText>{`${wantQzonePosts ? '空间' : ''}${wantQzonePosts && wantQzoneAlbums ? ' + ' : ''}${wantQzoneAlbums ? '相册' : ''} · ${formats.length} 种格式${opts.exportMedia ? ' · 含媒体' : ''}${wantQzonePosts && opts.qzoneInteractions ? ' · 含评论/赞' : ''}`}</NumericText>
+              <NumericText>{`${wantQzonePosts ? '空间' : ''}${wantQzonePosts && wantQzoneAlbums ? ' + ' : ''}${wantQzoneAlbums ? '相册' : ''}，${formats.length} 种格式${opts.exportMedia ? '，含媒体' : ''}${wantQzonePosts && opts.qzoneInteractions ? '，含评论/赞' : ''}`}</NumericText>
             ) : isContacts ? (
-              <NumericText>{`${formats.length} 种格式${opts.exportAvatar ? ' · 含头像' : ''}`}</NumericText>
+              <NumericText>{`${formats.length} 种格式${opts.exportAvatar ? '，含头像' : ''}`}</NumericText>
             ) : null}
           </span>
           <button type="button" className="weq-exp-btn" onClick={onClose}>

@@ -59,7 +59,7 @@ export function AccountSelector({
                 aria-haspopup={canRemove ? 'menu' : undefined}
                 aria-expanded={canRemove ? menu?.acc.key === acc.key : undefined}
                 data-weq-touch-context={canRemove ? '' : undefined}
-                title={`${acc.name} · ${acc.uin}${acc.sourceDir ? `\n${acc.sourceDir}` : ''}`}
+                title={`${acc.name}（${acc.uin}）${acc.sourceDir ? `\n${acc.sourceDir}` : ''}`}
                 onClick={() => onSelect(acc)}
                 onContextMenu={
                   canRemove && !disabled

@@ -19,7 +19,7 @@ export const LOGIN_PAGE = `<!doctype html>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <meta name="color-scheme" content="light dark" />
-<title>WeQ · 登录</title>
+<title>WeQ - 登录</title>
 <style>
   :root {
     --accent: #0099ff;
@@ -318,7 +318,7 @@ export const LOGIN_PAGE = `<!doctype html>
 
   <button id="b" type="submit">进入</button>
   <div class="err" id="e" role="alert"></div>
-  <p class="foot">数据全程留在本机 · 不上传任何服务器</p>
+  <p class="foot">数据全程留在本机，不上传任何服务器</p>
 </form>
 
 <script>

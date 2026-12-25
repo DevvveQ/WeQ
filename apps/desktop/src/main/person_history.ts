@@ -73,7 +73,7 @@ function formatDevicePlatformLabel(
   fallback: string,
 ): string {
   const formWord = form === 'pad' ? '平板' : form === 'phone' ? '手机' : '';
-  const withChannel = (base: string) => (channel ? `${base} · ${channel}` : base);
+  const withChannel = (base: string) => (channel ? `${base}（${channel}）` : base);
   if (product === 'watch') return withChannel('QQ 手表');
   if (product === 'tim') {
     if (platform === 'android' || platform === 'ios' || platform === 'harmonyos') {

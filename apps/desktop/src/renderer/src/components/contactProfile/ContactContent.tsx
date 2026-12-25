@@ -382,7 +382,7 @@ export function ContactIdentity({
   const customStatus = person.customStatus?.trim();
   const fallbackStatus =
     (onlineStatus && customStatus && !onlineStatus.includes(customStatus)
-      ? `${onlineStatus} · ${customStatus}`
+      ? `${onlineStatus}（${customStatus}）`
       : onlineStatus || customStatus) || (relationship === 'self' ? '尚未读取' : undefined);
   const showUid = !person.clone && settings?.visible.uid && /^u_/.test(person.uid || person.id);
   const extras = useContactIdentityExtras({
@@ -767,7 +767,7 @@ function LabelsRow({
   if (self && !data?.labels.length)
     return (
       <ProfileDisplayEntry field="personalityLabels">
-        {fallback.join(' · ') || '未设置'}
+        {fallback.join('、') || '未设置'}
       </ProfileDisplayEntry>
     );
   if (!(data ? data.labels.length : fallback.length)) {
@@ -1096,7 +1096,7 @@ export function ContactGroupContent({
   const groupLevel = member.memberLevel ? (
     <>
       <span className="weq-number weq-number-inherit">{`Lv.${member.memberLevel}`}</span>
-      {member.levelName ? ` · ${member.levelName}` : null}
+      {member.levelName ? ` ${member.levelName}` : null}
     </>
   ) : (
     member.levelName
@@ -1156,7 +1156,7 @@ export function ContactGroupContent({
   return (
     <ContactSection
       fields
-      title={context.groupName ? `群内资料 · ${context.groupName}` : '群内资料'}
+      title={context.groupName ? `群内资料（${context.groupName}）` : '群内资料'}
     >
       {visibleOrder.map((key) => (
         <div className="weq-profile-row-slot" key={key}>
@@ -1285,7 +1285,7 @@ export function ContactContent({
     ...new Set(
       [ext?.country, ext?.province, ext?.city].map((part) => part?.trim()).filter(Boolean),
     ),
-  ].join(' · ');
+  ].join(' ');
   const hasBirthday = Boolean(contactBirthdayText(birth) || birth.ranges.length);
   const bloodType = bloodTypeText(ext?.bloodType);
   const spaceSession = useQQWriteSession(`contact-space:${person.identityValue}`, true);
@@ -1336,7 +1336,7 @@ export function ContactContent({
     if (onNavigateToSpace) onNavigateToSpace(action);
     else action();
   }
-  const school = [ext?.school?.trim(), ext?.degree?.trim()].filter(Boolean).join(' · ');
+  const school = [ext?.school?.trim(), ext?.degree?.trim()].filter(Boolean).join(' ');
   const relationIds = [
     ...new Set([person.extRelation?.displayId, ...(person.extRelation?.preselectedIds ?? [])]),
   ].filter((id): id is number => id !== undefined);
@@ -1575,7 +1575,7 @@ export function ContactContent({
                 className="weq-profile-privilege"
                 src={collectionImageUrl(item.iconUrl!)}
                 alt={`特权 ${item.bizId ?? ''}`}
-                title={`特权 ${item.bizId ?? ''}${item.level ? ` · ${item.level} 级` : ''}`}
+                title={`特权 ${item.bizId ?? ''}${item.level ? `（${item.level} 级）` : ''}`}
                 loading="lazy"
               />
             </span>

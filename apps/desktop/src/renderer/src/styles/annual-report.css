@@ -6444,8 +6444,8 @@ html[data-theme='dark'] .weq-report-root {
 }
 
 .weq-mo-month.is-carried .weq-mo-month-label::after {
-  content: '·去年';
-  margin-left: 3px;
+  content: '去年';
+  margin-left: 4px;
   color: var(--rp-ink-faint);
   font-size: 8px;
   letter-spacing: 0.1em;

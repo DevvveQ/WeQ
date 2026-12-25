@@ -185,20 +185,20 @@ describe('会话摘要的系统通知身份与手动关闭', () => {
         account: accountA,
         containsPrivateContent: true,
       };
-      center.show({ title: '测试群 · 共 2 条新消息', body: '正文' }, vi.fn(), meta);
+      center.show({ title: '测试群（共 2 条新消息）', body: '正文' }, vi.fn(), meta);
       expect(created[0]!.options.id).toMatch(/^weq-[0-9a-f]{40}$/);
       expect(created[0]!.options.id?.length).toBeLessThanOrEqual(64);
       for (const listener of created[0]!.listeners.get('close') ?? [])
         listener({ reason: 'timedOut' });
       expect(dismissed).not.toHaveBeenCalled();
 
-      center.show({ title: '测试群 · 共 2 条新消息', body: '正文' }, vi.fn(), meta);
+      center.show({ title: '测试群（共 2 条新消息）', body: '正文' }, vi.fn(), meta);
       expect(created[1]!.options.id).toBe(created[0]!.options.id);
       for (const listener of created[1]!.listeners.get('close') ?? [])
         listener({ reason: 'userCanceled' });
       expect(dismissed).toHaveBeenCalledWith({ key: meta.key, account: accountA });
 
-      center.show({ title: '测试群 · 共 2 条新消息', body: '正文' }, vi.fn(), meta);
+      center.show({ title: '测试群（共 2 条新消息）', body: '正文' }, vi.fn(), meta);
       center.dismissByKey(meta.key);
       expect(dismissed).toHaveBeenCalledTimes(1);
     } finally {

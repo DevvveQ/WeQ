@@ -108,7 +108,7 @@ export function AppRail({
       }}
       title={
         settingsBadge
-          ? `${APP_NAVIGATION.settings.label} · ${settingsBadge.description}`
+          ? `${APP_NAVIGATION.settings.label}（${settingsBadge.description}）`
           : APP_NAVIGATION.settings.label
       }
       type="button"

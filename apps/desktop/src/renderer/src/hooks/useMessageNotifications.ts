@@ -1137,7 +1137,7 @@ export function useMessageNotifications(options: {
       const hidden = latest.current.privacy;
       const actor = notificationInlineText(actorName || '群成员', 24);
       const rawBody = `${actor} 用 ${emojiText} 回应了你的消息`;
-      const title = hidden ? PRIVATE_REACTION_NOTICE.title : `表情回应 · ${groupName}`;
+      const title = hidden ? PRIVATE_REACTION_NOTICE.title : `表情回应：${groupName}`;
       const body = hidden ? PRIVATE_REACTION_NOTICE.body : notificationInlineText(rawBody, 200);
       const detail = hidden ? undefined : rawBody.slice(0, 2048);
       const identity = `reaction:${event.id}`;

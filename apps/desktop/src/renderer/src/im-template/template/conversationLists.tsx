@@ -1219,7 +1219,7 @@ export function ConversationList({
                         {showGroupKeyword ? (
                           <span className={cn('row-mention-alert')}>
                             {groupKeywordWords.length > 0
-                              ? `[群提醒词·${groupKeywordWords.join('、')}]`
+                              ? `[群提醒词：${groupKeywordWords.join('、')}]`
                               : '[群提醒词]'}
                           </span>
                         ) : null}

@@ -143,9 +143,10 @@ function ResourceManagementBody({
           </p>
         ) : progress && currentView !== 'overview' ? (
           <p className="weq-resource-status" role="status">
-            正在扫描<span className="weq-number weq-number-inherit">{progress}</span> ·{' '}
+            正在扫描<span className="weq-number weq-number-inherit">{progress}</span>（
             <span className="weq-number weq-number-inherit">{scan.stats.length}</span> /{' '}
             <span className="weq-number weq-number-inherit">{RESOURCE_CATEGORIES.length + 1}</span>
+            ）
           </p>
         ) : null}
       </Card>

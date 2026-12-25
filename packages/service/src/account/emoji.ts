@@ -705,7 +705,7 @@ export class EmojiService {
   }
 
   /**
-   * 「导出表情包 · 我自己的表情」用：读 fav_emoji_info_storage_table 的原始行
+   * 「导出表情包 / 我自己的表情」用：读 fav_emoji_info_storage_table 的原始行
    * （hash / 本地 ori + thumb 绝对路径 / 在线 CDN 地址）。与面板收藏不同，这里
    * **不过滤**本地文件是否还在 —— 本地缺失的条目仍带出在线地址，交给导出流水线
    * 下载补全。失败/缺库返回空表。

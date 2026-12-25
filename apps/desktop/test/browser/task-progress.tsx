@@ -29,7 +29,7 @@ const tasks = kinds.map(
   (kind): BackgroundTask => ({
     id: kind,
     kind,
-    name: `${BACKGROUND_TASK_LABELS[kind]} · 合成任务`,
+    name: `${BACKGROUND_TASK_LABELS[kind]}：合成任务`,
     status:
       kind === 'database'
         ? 'failed'
@@ -52,7 +52,7 @@ const tasks = kinds.map(
       ts: Date.now() - 30_000 + seq * 1000,
       stage: 'task',
       level: seq === 8 ? 'warn' : 'info',
-      text: `${BACKGROUND_TASK_LABELS[kind]}：合成日志 ${seq + 1} · 已处理 ${seq * 8} 个条目`,
+      text: `${BACKGROUND_TASK_LABELS[kind]}：合成日志 ${seq + 1}，已处理 ${seq * 8} 个条目`,
     })),
   }),
 );

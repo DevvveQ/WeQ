@@ -459,7 +459,7 @@ export function ImportantMessagesList({
                   disabled={locating !== null || locatePending}
                   aria-busy={locating === row.msgSeq}
                   aria-label={`${kinds.map(reasonLabel).join('、')}，${sender}，${time}，${preview}`}
-                  title={`${time} · 定位到原消息`}
+                  title={`${time}，定位到原消息`}
                   onClick={() => void locate(target)}
                   onContextMenu={(event) => locateMenu.openMenu(event, target)}
                 >

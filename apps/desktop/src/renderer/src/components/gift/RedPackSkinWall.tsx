@@ -67,7 +67,7 @@ export function RedPackSkinWall(): ReactElement {
           key: src,
           kind: 'image',
           src,
-          title: `${skin.name} · 红包封面`,
+          title: `${skin.name} 红包封面`,
         },
       ],
     });
@@ -91,7 +91,7 @@ export function RedPackSkinWall(): ReactElement {
           ) : (
             <NumericText>{`共 ${total} 只`}</NumericText>
           )}
-          {updated ? <em> · 目录更新于 {updated}</em> : null}
+          {updated ? <em>，目录更新于 {updated}</em> : null}
         </span>
         <div className="weq-dress-toolbar-controls">
           <DressSearchForm
@@ -145,7 +145,7 @@ export function RedPackSkinWall(): ReactElement {
                     src ? (event) => open(skin, src, event.currentTarget.ownerDocument) : undefined
                   }
                   disabled={!src}
-                  title={src ? `${skin.name} · 查看封面` : skin.name}
+                  title={src ? `${skin.name}，查看封面` : skin.name}
                 >
                   <span className="weq-redpack-wall-media weq-media-frame">
                     {src ? (

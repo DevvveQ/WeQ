@@ -195,7 +195,7 @@ export function HomePage({ page, data, active }: ReportPageProps<HomePageData>):
     <PageFrame page={page} active={active} ghost="群" tone="#a97b2e">
       <div className="weq-home is-wheel" data-has-top={top ? 'yes' : 'no'} onWheel={onWheel}>
         <header className="weq-home-kicker weq-report-line" style={{ '--i': 1 } as CSSProperties}>
-          <span>{reportEraLabel(data.year)} · 我的主场</span>
+          <span>{reportEraLabel(data.year)} / 我的主场</span>
           <span className="weq-home-kicker-meta">
             <b className="weq-number">{fmt(data.activeGroupCount)}</b> 个群说过话
             <i aria-hidden>/</i>
@@ -327,7 +327,7 @@ export function HomePage({ page, data, active }: ReportPageProps<HomePageData>):
               <span>
                 {String(activeIndex + 1).padStart(2, '0')} / {String(cards.length).padStart(2, '0')}
               </span>
-              <span className="weq-home-wheel-hint">滚动转动轮盘 · 到底继续向下翻页</span>
+              <span className="weq-home-wheel-hint">滚动转动轮盘，到底继续向下翻页</span>
             </div>
           </>
         ) : (

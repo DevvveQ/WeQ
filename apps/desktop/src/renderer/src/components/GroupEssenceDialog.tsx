@@ -177,7 +177,7 @@ export function GroupEssenceDialog({
                           <span className="weq-number weq-number-inherit">
                             {formatShortDate(item.createdAt)}
                           </span>
-                          {item.operatorName ? ` · ${item.operatorName}` : ''}
+                          {item.operatorName ? `（${item.operatorName}）` : ''}
                         </span>
                       </header>
 

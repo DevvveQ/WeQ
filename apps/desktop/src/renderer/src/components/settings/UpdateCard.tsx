@@ -288,7 +288,7 @@ export function UpdateCard(): ReactElement {
               <span>
                 {fmtBytes(progress.transferred)} / {fmtBytes(progress.total)}
                 {phase === 'downloading' && progress.bytesPerSecond > 0
-                  ? ` · ${fmtSpeed(progress.bytesPerSecond)}`
+                  ? `（${fmtSpeed(progress.bytesPerSecond)}）`
                   : ''}
               </span>
             ) : null}

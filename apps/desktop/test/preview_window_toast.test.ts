@@ -33,7 +33,7 @@ beforeEach(() => {
   useToast.setState({ toasts: [], leaving: [] });
   host = document.createElement('div');
   document.body.append(host);
-  childDocument = document.implementation.createHTMLDocument('WeQ · 图片浏览');
+  childDocument = document.implementation.createHTMLDocument('WeQ - 图片浏览');
   root = createRoot(host);
 });
 

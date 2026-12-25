@@ -217,7 +217,7 @@ export function AppLockSection({ heading = true }: { heading?: boolean }): React
               </span>
               <span className="weq-applock-method-main">
                 <strong>WeQ 验证器</strong>
-                <small>RFC 6238 动态验证码 · 默认方式，无需系统能力</small>
+                <small>RFC 6238 动态验证码（默认方式，无需系统能力）</small>
               </span>
             </button>
             <button

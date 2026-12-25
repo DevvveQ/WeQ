@@ -18,7 +18,7 @@ export function TaskName({ display }: { display: TaskDisplay }) {
   }
   return display.numericSubject && subject ? (
     <>
-      {display.action} · <NumericText>{subject}</NumericText>
+      {display.action}：<NumericText>{subject}</NumericText>
     </>
   ) : (
     taskDisplayTitle(display)

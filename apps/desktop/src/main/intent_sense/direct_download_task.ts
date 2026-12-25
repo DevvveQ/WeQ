@@ -45,7 +45,7 @@ function presentation({ modelId }: DownloadInput) {
   return {
     kind: 'model' as const,
     destination: 'intent-model-resources' as const,
-    name: `本地意图模型 · ${modelId ?? 'auto'}`,
+    name: `本地意图模型：${modelId ?? 'auto'}`,
     display: { action: '下载意图模型', subject: modelId === 'auto' ? undefined : modelId },
   };
 }
@@ -169,7 +169,7 @@ export async function startDirectIntentDownload(input: DownloadInput, existingId
         progress.currentFile,
       ]
         .filter(Boolean)
-        .join(' · '),
+        .join('，'),
     });
     for (const listener of intentDownloadListeners) {
       try {

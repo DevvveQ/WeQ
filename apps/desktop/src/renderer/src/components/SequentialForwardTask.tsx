@@ -211,11 +211,11 @@ export function startSequentialForward({
         configuredWaitMs + (completed ? (sendSpentMs / completed) * messages.length : 0);
       const time = formatForwardDuration(Math.floor(elapsed / 1000) * 1000);
       const estimate = expected ? formatForwardDuration(Math.ceil(expected / 1000) * 1000) : '待估';
-      const counts = `已处理 ${completed} / ${messages.length} 条 · 成功 ${sent} · 失败 ${failed}`;
+      const counts = `已处理 ${completed} / ${messages.length} 条，成功 ${sent}，失败 ${failed}`;
       localBackgroundTasks.update(taskId, {
         progress: expected > 0 ? (elapsed / (elapsed + expected)) * 100 : undefined,
         statusLabel: label,
-        note: `${counts} · 已进行 ${time}${finished ? '' : ` / 预计用时 ${estimate}`}`,
+        note: `${counts}；已进行 ${time}${finished ? '' : ` / 预计用时 ${estimate}`}`,
         details: receiptDetails(),
       });
       return counts;
@@ -301,7 +301,7 @@ export function startSequentialForward({
             }
             label =
               state === 'sending'
-                ? `正在发送${attempt > 1 ? ` · 第 ${attempt} 次尝试` : ''}`
+                ? `正在发送${attempt > 1 ? `（第 ${attempt} 次尝试）` : ''}`
                 : state === 'sent'
                   ? '等待继续'
                   : '发送失败';

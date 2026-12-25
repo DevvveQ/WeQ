@@ -42,7 +42,7 @@ export function RelationshipStatus({
     >
       <Icon size={compact ? 12 : 14} aria-hidden="true" />
       <span>{label}</span>
-      {detail ? <span className="weq-relationship-detail">· {detail}</span> : null}
+      {detail ? <span className="weq-relationship-detail">{detail}</span> : null}
     </span>
   );
 }
@@ -78,12 +78,7 @@ export function PersonRelationshipStatus({
   if (showCategory && editableCategory && !compact && status === 'friend' && /^u_/.test(uid))
     return (
       <div className="weq-relationship-with-category">
-        {showRelationship ? (
-          <>
-            <RelationshipStatus status={status} />
-            <span aria-hidden="true">·</span>
-          </>
-        ) : null}
+        {showRelationship ? <RelationshipStatus status={status} /> : null}
         <QQProfileField field="friendCategory" target={uid} initial={category || ''} inline />
       </div>
     );

@@ -45,7 +45,7 @@ export function VoicePage({ page, data, active }: ReportPageProps<VoicePageData>
         {data.cloud.length > 0 ? <WordCloud words={data.cloud} active={active} /> : null}
 
         <header className="weq-vc-kicker weq-report-line" style={{ '--i': 1 } as CSSProperties}>
-          <span>{reportEraLabel(data.year)} · 我的话</span>
+          <span>{reportEraLabel(data.year)} / 我的话</span>
           <span className="weq-vc-kicker-meta">
             <b className="weq-number">{fmt(data.sentTotal)}</b> 条发言
             <i aria-hidden>/</i>

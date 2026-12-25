@@ -2200,7 +2200,7 @@ const Post = memo(function Post({
       if (!issues.post.length && !issues.repost.length)
         cardData?.put(completionKey, completedRef.current);
       setCompleted(completedRef.current);
-      setCompletionError({ post: issues.post.join(' · '), repost: issues.repost.join(' · ') });
+      setCompletionError({ post: issues.post.join('；'), repost: issues.repost.join('；') });
       setCompleting(idlePostCompletion);
     })();
     return () => {
@@ -3242,7 +3242,7 @@ function Interaction({
         <div ref={focusRef} className="weq-qzn-comment is-notification-target">
           <div>
             <p className="weq-qzn-status">
-              {focusComment.source === 'search' ? '搜索中的评论' : '通知中的评论'} ·
+              {focusComment.source === 'search' ? '搜索中的评论' : '通知中的评论'}，
               未在本次评论列表中找到
             </p>
             <QzoneText content={focusComment.content} onSpace={onSpace} />
@@ -3266,7 +3266,7 @@ function Interaction({
         ) : (
           '暂未读取到评论'
         )}
-        {result!.fieldCoverage?.replies !== 'complete' ? ' · 部分回复尚未读取' : ''}
+        {result!.fieldCoverage?.replies !== 'complete' ? '，部分回复尚未读取' : ''}
       </p>
     </div>
   );

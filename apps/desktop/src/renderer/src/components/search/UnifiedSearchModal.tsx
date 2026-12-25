@@ -341,11 +341,11 @@ export function SearchMoreResults({
           <>
             <div className="weq-search-more-total">
               {data.changed ? (
-                <NumericText>{`已载入 ${data.items.length} 条 · 结果可能已更新${data.limited && !unavailableMessageSearch ? ' · 候选池有上限' : ''}`}</NumericText>
+                <NumericText>{`已载入 ${data.items.length} 条，结果可能已更新${data.limited && !unavailableMessageSearch ? '，候选池有上限' : ''}`}</NumericText>
               ) : data.limited && isQQMessageSearch && !unavailableMessageSearch ? (
-                <NumericText>{`本轮候选 · ${data.total} 个会话`}</NumericText>
+                <NumericText>{`本轮候选：${data.total} 个会话`}</NumericText>
               ) : data.limited && !unavailableMessageSearch ? (
-                <NumericText>{`当前候选 ${data.total} 条 · 超出本轮检索上限`}</NumericText>
+                <NumericText>{`当前候选 ${data.total} 条，超出本轮检索上限`}</NumericText>
               ) : (
                 <NumericText>{`共 ${data.total} 条结果`}</NumericText>
               )}

@@ -176,7 +176,7 @@ export function SetEmojiReactions({
                   : canChange
                     ? actionLabel
                     : interaction?.blockedReason ||
-                      (canQuery ? `${item.emojiId} · 悬停查看谁贴了` : item.emojiId)
+                      (canQuery ? `${item.emojiId}，悬停查看谁贴了` : item.emojiId)
               }
               disabled={!canQuery || itemBusy}
               aria-busy={loading || undefined}

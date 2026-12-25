@@ -58,8 +58,8 @@ export function DevicesPage({
   const heroLabel = liveTop?.label ?? clusterTop?.label ?? '暂无记录';
   const heroShare = liveTop ? liveTop.share : (clusterTop?.share ?? 0);
   const heroSub = liveTop
-    ? `完整模式实时记录 · ${fmt(data.live?.total ?? 0)} 条人类消息`
-    : `私聊特征参考 · ${fmt(data.clusterTotal)} 条消息`;
+    ? `完整模式实时记录（${fmt(data.live?.total ?? 0)} 条人类消息）`
+    : `私聊特征参考（${fmt(data.clusterTotal)} 条消息）`;
   const hasCluster = data.clusterTotal > 0;
   const visibleClusters = data.clusters.filter((item) => item.count > 0);
   const topBuilds = data.live?.topBuilds.slice(0, 6) ?? [];
@@ -68,7 +68,7 @@ export function DevicesPage({
     <PageFrame page={page} active={active} ghost="OS" ghostPlacement="bottom-right">
       <div className="weq-dev" data-drawn={isDrawn ? 'yes' : 'no'}>
         <header className="weq-dev-kicker weq-report-line" style={{ '--i': 1 } as CSSProperties}>
-          <span>{reportEraLabel(data.year)} · 常用设备分布</span>
+          <span>{reportEraLabel(data.year)} / 常用设备分布</span>
           <span className="weq-dev-kicker-meta">
             {data.live ? (
               <>
@@ -108,9 +108,15 @@ export function DevicesPage({
                   <b>实时记录的发送端</b>
                   <span>
                     {fmt(data.live.total)} 条
-                    {data.live.botCount > 0 ? ` · 另含 ${fmt(data.live.botCount)} 条机器人` : ''}
-                    {data.live.officialCount > 0
-                      ? ` · ${fmt(data.live.officialCount)} 条公众号`
+                    {data.live.botCount > 0 || data.live.officialCount > 0
+                      ? `，另含 ${[
+                          data.live.botCount > 0 ? `${fmt(data.live.botCount)} 条机器人` : '',
+                          data.live.officialCount > 0
+                            ? `${fmt(data.live.officialCount)} 条公众号`
+                            : '',
+                        ]
+                          .filter(Boolean)
+                          .join('、')}`
                       : ''}
                   </span>
                 </div>

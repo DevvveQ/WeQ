@@ -836,7 +836,7 @@ it('个人会话日历固定按仅 TA 群发言统计月历，不在会话筛选
       ),
     );
     await tick();
-    expect(host.querySelector('h3')?.textContent).toBe('会话日历（林同学 · 私聊与共同群）');
+    expect(host.querySelector('h3')?.textContent).toBe('会话日历（林同学，私聊与共同群）');
     expect(fixture.start).toHaveBeenCalledTimes(1);
     expect(fixture.start.mock.lastCall?.[0]).toMatchObject({
       senderFilter: { uid: 'u_peer', uin: '10002' },

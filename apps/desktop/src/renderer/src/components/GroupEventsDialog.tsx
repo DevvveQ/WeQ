@@ -805,11 +805,11 @@ export function GroupEventsDialog({
         <Loader2 size={14} className="is-spin" aria-hidden />
         <span>
           {jobPhaseLabel(job)}
-          {job.to > job.from ? ` · ${formatSecRange(job.from, job.to, clockMs)}` : ''}
+          {job.to > job.from ? `，${formatSecRange(job.from, job.to, clockMs)}` : ''}
           {!job.queued && job.totalBatches > 0
-            ? ` · 批次 ${job.completedBatches}/${job.totalBatches}`
+            ? `，批次 ${job.completedBatches}/${job.totalBatches}`
             : ''}
-          {job.partial ? ' · 部分预览' : ''}
+          {job.partial ? '（部分预览）' : ''}
         </span>
         <button type="button" className="weq-set-btn" onClick={() => void runCancel()}>
           <X size={14} />
@@ -944,7 +944,7 @@ export function GroupEventsDialog({
     pendingComicCount > 0 ? `${pendingComicCount} 张未完成` : null,
   ]
     .filter(Boolean)
-    .join(' · ');
+    .join('，');
 
   const organizeOptions = useMemo(
     () =>
@@ -1008,20 +1008,15 @@ export function GroupEventsDialog({
           <>
             <span>{autoStatus.text}</span>
             {status && textConfigured && setGroupSettings ? (
-              <>
-                <span className="weq-ge-auto-sep" aria-hidden>
-                  ·
-                </span>
-                <button
-                  type="button"
-                  className="weq-ge-inline-link"
-                  title={autoEnableTitle}
-                  disabled={enablingAuto}
-                  onClick={() => void updateGroupAutoSetting({ enabled: true }, '开启群聊事件失败')}
-                >
-                  {enablingAuto ? '开启中…' : '开启'}
-                </button>
-              </>
+              <button
+                type="button"
+                className="weq-ge-inline-link"
+                title={autoEnableTitle}
+                disabled={enablingAuto}
+                onClick={() => void updateGroupAutoSetting({ enabled: true }, '开启群聊事件失败')}
+              >
+                {enablingAuto ? '开启中…' : '开启'}
+              </button>
             ) : null}
           </>
         ) : (
@@ -1377,7 +1372,7 @@ export function GroupEventsDialog({
                               {rangeEvents.length} 个
                               {events.length > rangeEvents.length ? (
                                 <>
-                                  {' · 共 '}
+                                  ，共{' '}
                                   <button
                                     type="button"
                                     className="weq-ge-inline-link"
@@ -1389,7 +1384,7 @@ export function GroupEventsDialog({
                               ) : null}
                             </>
                           )}
-                          {showQuotes ? ` · ${rangeQuotes.length} 条经典发言` : ''}
+                          {showQuotes ? `，${rangeQuotes.length} 条经典发言` : ''}
                         </span>
                       ) : null}
                     </div>
@@ -1889,7 +1884,6 @@ export function GroupEventsDialog({
                                         <Clock size={11} aria-hidden />
                                         {formatEventTimePill(event, clockMs)}
                                       </span>
-                                      <span aria-hidden>·</span>
                                       <span className="weq-ge-pick-meta-item">
                                         <Users size={11} aria-hidden />
                                         {event.participants.length} 人
@@ -2039,7 +2033,7 @@ export function GroupEventsDialog({
                               <li key={c.code}>
                                 <label>
                                   <span>
-                                    {c.code} · {c.name}
+                                    {c.code}：{c.name}
                                   </span>
                                   <textarea
                                     className="weq-set-input"
@@ -2149,12 +2143,12 @@ export function GroupEventsDialog({
                               <div className="weq-group-events-comic-info">
                                 <strong className="weq-ge-comic-title">
                                   <BookImage size={14} aria-hidden />
-                                  {comic.styleLabel} · {comic.anonymous ? '匿名' : '群昵称'}
-                                  {comic.auto ? ' · 自动' : ''}
+                                  {comic.styleLabel}（{comic.anonymous ? '匿名' : '群昵称'}
+                                  {comic.auto ? '，自动' : ''}）
                                 </strong>
                                 <span className="weq-group-events-muted">
-                                  {formatMsFull(comic.createdAt)} · {comic.sourceEventIds.length}{' '}
-                                  个事件 · {comic.panels.length} 格
+                                  {formatMsFull(comic.createdAt)}，{comic.sourceEventIds.length}{' '}
+                                  个事件，{comic.panels.length} 格
                                 </span>
                                 {comic.to > comic.from ? (
                                   <span className="weq-group-events-muted">

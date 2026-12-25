@@ -360,7 +360,7 @@ function suggestionAttachments(
         nonempty(d2.subDesc),
       ]
         .filter(Boolean)
-        .join(' · ');
+        .join(' / ');
       return [{ kind, title: title ? truncate(title, MAX_ATTACHMENT_TITLE_CHARS) : undefined }];
     }
     if (element.kind === 'wallet') {

@@ -35,7 +35,7 @@ export function atAllMentionState(input: {
     quota.remainCountForGroup < 0
   )
     return unavailable('额度未知');
-  const summary = `个人 ${quota.remainCountForUin} · 群 ${quota.remainCountForGroup}`;
+  const summary = `个人 ${quota.remainCountForUin}，群 ${quota.remainCountForGroup}`;
   const selectable = quota.canAtAll && quota.remainCountForUin > 0 && quota.remainCountForGroup > 0;
   return {
     selectable,

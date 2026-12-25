@@ -430,7 +430,7 @@ async function openAccountWindow(target?: AccountInstanceTarget): Promise<boolea
     if (target) {
       const record = prepareInstanceAccount(defaultDataRoot, target);
       entry.instances.claim(target.uin);
-      entry.title = `WeQ · ${record.displayName || record.uin}`;
+      entry.title = `WeQ - ${record.displayName || record.uin}`;
     }
     fs.mkdirSync(userData, { recursive: true, mode: 0o700 });
     accountWindows.set(runtime, entry);
@@ -575,7 +575,7 @@ function registerWindowLayoutIpc(): void {
       attach: (win) => {
         mainIpcHandler?.attachWindow(win);
         registerApplicationToolWindows(win, runtime);
-        labelPerformanceWindow(win, 'WeQ · 设置');
+        labelPerformanceWindow(win, 'WeQ - 设置');
       },
       load: (win) => loadApplicationRenderer(win, { 'bootstrap-settings': '1' }),
       quitting: () => isQuitting,
@@ -1333,7 +1333,7 @@ async function startDesktop(): Promise<void> {
     try {
       const record = prepareInstanceAccount(defaultDataRoot, accountTarget);
       primaryWindow.instances.claim(accountTarget.uin);
-      primaryWindow.title = `WeQ · ${record.displayName || record.uin}`;
+      primaryWindow.title = `WeQ - ${record.displayName || record.uin}`;
     } catch (error) {
       dialog.showErrorBox('无法打开账号窗口', String(error));
       app.quit();

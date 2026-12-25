@@ -111,7 +111,7 @@ async function backupItems(
         status: !recognized ? 'unrecognized' : link ? 'linked' : 'orphan',
         ...link,
       };
-      item.label = `${item.backup.account} · ${item.backup.database}`;
+      item.label = `${item.backup.account}（${item.backup.database}）`;
       item.clearable = recognized && !item.incomplete && canRemove(base, backupDir);
       item.requiresExit = item.clearable;
       item.action = item.clearable ? 'db-backup' : 'none';
@@ -154,7 +154,7 @@ async function splitRepair(
       child.category = database ? 'db-backups' : 'repair-history';
       child.management = database ? 'cleanup' : 'repair';
       if (database) {
-        child.label = `历史数据库文件（待确认） · ${entry.name}`;
+        child.label = `历史数据库文件（待确认）：${entry.name}`;
         child.reason = '缺少可确认归属的备份元数据，仅统计和定位，不参与清理';
         child.backup = {
           account: '未识别账号',
@@ -204,7 +204,7 @@ async function splitProgramBackups(base: StorageUsageItem): Promise<StorageUsage
       at && /(?:Z|[+-]\d{2}:\d{2})$/.test(at) && Number.isFinite(Date.parse(at))
         ? `${eventTimeFormatter.format(new Date(at))}（北京时间）`
         : at;
-    if (time) item.label = `旧版程序备份 · ${time}`;
+    if (time) item.label = `旧版程序备份（${time}）`;
     item.reason = time ? `备份时间：${time}` : '未识别的程序备份，仅统计占用';
     item.confirmation =
       '将删除这组旧程序文件备份，不能再用它恢复当时的安装状态；不删除数据库备份、聊天数据或当前程序。';

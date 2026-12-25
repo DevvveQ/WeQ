@@ -321,11 +321,11 @@ function compactMenuText(
   channels?: readonly string[] | null,
 ): string {
   const channelText = formatDeviceChannels(channels);
-  const withChannel = (base: string) => (channelText ? `${base} · ${channelText}` : base);
+  const withChannel = (base: string) => (channelText ? `${base}（${channelText}）` : base);
   if (isBuildOnlyInference && version) {
     const shortName =
       product === 'watch' ? 'QQ 手表' : product === 'tim' ? 'TIM' : PLATFORM_LABELS[platform];
-    return withChannel(`${shortName} · ${version}`);
+    return withChannel(`${shortName} ${version}`);
   }
   if (!version && !product && (!forms || forms.length === 0)) {
     return withChannel(PLATFORM_LABELS[platform]);
@@ -342,7 +342,7 @@ function resolveClusterFallback(
 ): DeviceSourcePresentation {
   const originLabel = sourceKind === 'live-flags' ? '根据实时消息特征推断' : '根据本地消息特征推断';
   const offlineCluster = sourceKind === 'offline-40801' ? cluster : null;
-  const menuLabel = (label: string) => (fromInstId ? `${label} · ${fromInstId}` : label);
+  const menuLabel = (label: string) => (fromInstId ? `${label}（${fromInstId}）` : label);
   switch (cluster) {
     case 'bot':
       return {
@@ -478,7 +478,7 @@ export function resolveDeviceSourcePresentation(
     !['live-flags', 'offline-40801', 'verified'].includes(direct.matchKind)
   )
     return direct;
-  const suffix = ` · 本段第 ${hint.group} 组`;
+  const suffix = `，本段第 ${hint.group} 组`;
   return { ...direct, menuLabel: direct.menuLabel + suffix, iconLabel: direct.iconLabel + suffix };
 }
 

@@ -537,7 +537,7 @@ export async function ocrFoundImages(
   onLog?.(
     `图片文字识别：候选 ${localCandidates.length} 张本地图片` +
       (onlineOnlyRefs.length > 0
-        ? ` · 另有 ${onlineOnlyRefs.length} 张本机没有本体，直接送在线`
+        ? `，另有 ${onlineOnlyRefs.length} 张本机没有本体，直接送在线`
         : ''),
   );
 
@@ -712,7 +712,7 @@ export async function ocrFoundImages(
             ...(r.blocks ? { blocks: r.blocks } : {}),
           };
           quiet.log(
-            `已识别 ${ref.fileName}（本地·${text.length} 字）` +
+            `已识别 ${ref.fileName}（本地，${text.length} 字）` +
               (r.elapsedMs !== undefined ? `，${Math.round(r.elapsedMs)}ms` : ''),
           );
           // 结果按模型分格存：换了识别模型不会命中旧结果（宁可重跑，也别拿差一档的旧文字）。
@@ -765,9 +765,9 @@ export async function ocrFoundImages(
       lastBeatDone = progressDone;
       onLog?.(
         `在线识别进行中：已定 ${progressDone}/${progressTotal}` +
-          `（成功 ${onlineCount} · 失败 ${onlineFailures.length}` +
-          (timeoutCount > 0 ? ` · 超时 ${timeoutCount}` : '') +
-          ` · 在飞 ${inFlight}）`,
+          `（成功 ${onlineCount}，失败 ${onlineFailures.length}` +
+          (timeoutCount > 0 ? `，超时 ${timeoutCount}` : '') +
+          `，在飞 ${inFlight}）`,
       );
     }, OCR_HEARTBEAT_MS);
     let batch: BatchRunResult<MediaRef, OnlineAttempt>;
@@ -843,7 +843,7 @@ export async function ocrFoundImages(
     onLog?.(
       `在线识别完成：成功 ${onlineCount} / 失败 ${onlineFailures.length}` +
         (timeoutCount > 0 ? `（其中超时 ${timeoutCount} 张）` : '') +
-        (batch.abandoned.length > 0 ? ` · 放弃 ${batch.abandoned.length}` : ''),
+        (batch.abandoned.length > 0 ? `，放弃 ${batch.abandoned.length}` : ''),
     );
     if (timeoutCount > 0) {
       onLog?.(
@@ -906,10 +906,10 @@ export async function ocrFoundImages(
   });
   onLog?.(
     `图片文字识别完成：${summary.stage.ok}/${summary.stage.total} 张出文字` +
-      `（在线 ${summary.online} · 本地 ${summary.local}）` +
-      (summary.timeouts > 0 ? ` · 超时 ${summary.timeouts}` : '') +
-      (summary.cached > 0 ? ` · 缓存命中 ${summary.cached}` : '') +
-      (summary.stage.failed ? ` · 失败 ${summary.stage.failed}` : ''),
+      `（在线 ${summary.online}，本地 ${summary.local}）` +
+      (summary.timeouts > 0 ? `，超时 ${summary.timeouts}` : '') +
+      (summary.cached > 0 ? `，缓存命中 ${summary.cached}` : '') +
+      (summary.stage.failed ? `，失败 ${summary.stage.failed}` : ''),
   );
   if (quiet.hidden > 0) onLog?.(`（另有 ${quiet.hidden} 条同类日志被省略）`, 'warn');
   return summary;

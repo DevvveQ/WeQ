@@ -81,9 +81,9 @@ export function useNewNoticeNotification(
       const copy = hide ? undefined : describe?.(newest);
       const batch = additions.length > 1;
       const bannerKey = `contact-notice:${scope}:${title}:${newest}:${additions.length}`;
-      const noticeTitle = copy && !batch ? copy.title : `${title} · ${additions.length} 条新通知`;
+      const noticeTitle = copy && !batch ? copy.title : `${title}（${additions.length} 条新通知）`;
       const summary = copy
-        ? [batch ? copy.title : '', copy.summary].filter(Boolean).join(' · ')
+        ? [batch ? copy.title : '', copy.summary].filter(Boolean).join('，')
         : undefined;
       const source = notificationSource({ kind: 'local', open: onOpen }, '查看通知');
       if (notificationEnabled('contact', 'banner'))

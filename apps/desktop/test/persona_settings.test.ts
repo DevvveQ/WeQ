@@ -134,7 +134,7 @@ it('实际克隆会话在样本数后显示画像时间，设置包含更新、�
         }),
       ),
     );
-    expect(host.textContent).toContain('样本 123 条 · 更新于 10-27 09:02');
+    expect(host.textContent).toContain('样本 123 条，更新于 10-27 09:02');
     const button = (label: string) =>
       [
         ...host.querySelectorAll<HTMLButtonElement>('button'),

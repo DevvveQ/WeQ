@@ -36,7 +36,7 @@ export function useAssistantGeneration({
     labels.get(providerId) ?? providers.data?.find((p) => p.id === providerId)?.name ?? providerId;
   const models = availableModels.map((item) => ({
     ref: { providerId: item.providerId, model: item.id },
-    label: `${item.label || item.id} · ${providerName(item.providerId)}`,
+    label: `${item.label || item.id}（${providerName(item.providerId)}）`,
     summary: item.label || item.id,
   }));
   const chosen = models.find((item) => modelSelectionKey(item.ref) === chosenKey);

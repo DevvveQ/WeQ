@@ -36,12 +36,12 @@ export function CalendarStatistics({
           snapshot?.emptyReason ??
           (snapshot?.dayProgress ? (
             <>
-              <NumericText>{`${snapshot.totalRows}${snapshot.complete ? '' : '+'} 个会话`}</NumericText>{' '}
-              · 已计{' '}
+              <NumericText>{`${snapshot.totalRows}${snapshot.complete ? '' : '+'} 个会话`}</NumericText>
+              ，已计{' '}
               <span className="weq-number weq-number-inherit">
                 {snapshot.dayProgress.count.toLocaleString('zh-CN')}
               </span>{' '}
-              条{snapshot.dayProgress.paused ? ' · 该日已暂停' : ''}
+              条{snapshot.dayProgress.paused ? '，该日已暂停' : ''}
             </>
           ) : snapshot?.complete ? (
             <NumericText>{`${snapshot.totalRows} 个会话`}</NumericText>

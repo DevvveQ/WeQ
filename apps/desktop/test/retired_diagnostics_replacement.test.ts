@@ -250,7 +250,7 @@ describe('旧诊断退役后的正式采样契约', () => {
     const sample = await f.collector.collect(false);
     expect(sample.processes.map(({ pid, label }) => ({ pid, label }))).toEqual([
       { pid: 101, label: 'QQ 空间 / 报告预览' },
-      { pid: 102, label: 'Utility · NetworkService' },
+      { pid: 102, label: 'Utility (NetworkService)' },
       { pid: 103, label: 'Utility' },
     ]);
   });

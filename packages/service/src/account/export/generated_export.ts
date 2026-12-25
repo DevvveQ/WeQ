@@ -39,7 +39,11 @@ export async function writeGeneratedContent(
           ? 'true'
           : 'false',
     },
-    { key: 'title', header: '对话名称', get: () => `${snapshot.title} · ${snapshot.sessionTitle}` },
+    {
+      key: 'title',
+      header: '对话名称',
+      get: () => `${snapshot.title}（${snapshot.sessionTitle}）`,
+    },
     { key: 'id', header: '消息身份', get: (row) => row.id },
     { key: 'sourceMessageId', header: '原消息身份', get: (row) => row.sourceMessageId ?? '' },
     { key: 'sourceSessionId', header: '原会话身份', get: (row) => row.sourceSessionId ?? '' },

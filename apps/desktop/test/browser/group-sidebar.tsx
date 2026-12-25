@@ -69,7 +69,7 @@ const conversation = {
     labels: '同学',
     customLabels: ['音乐', '拼车'],
     entranceQ: '入群请说明来意',
-    addressName: '福建 · 厦门',
+    addressName: '福建 厦门',
     bulletins: [
       {
         fid: 'notice-1',

@@ -45,12 +45,12 @@ export function incomingMessageCopy(options: {
   const count =
     options.count > 1
       ? event === 'poke'
-        ? ` · ${options.count} 次`
-        : ` · 共 ${options.count} 条新消息`
+        ? `（${options.count} 次）`
+        : `（共 ${options.count} 条新消息）`
       : '';
   const name = notificationInlineText(options.name, 28);
   const sender = notificationInlineText(options.sender, 24);
-  const title = `${label ? `${label} · ` : ''}${name}${count}`;
+  const title = `${label ? `${label}：` : ''}${name}${count}`;
   if (event === 'poke') {
     const body = `${sender || name}戳了戳你`;
     return { title, body: notificationInlineText(body, 200), detail: body.slice(0, 2048) };

@@ -324,7 +324,7 @@ export function PhoneBackupManager({
         pushToast({
           tone: 'success',
           title: updating ? '手机备份已更新' : '手机备份已添加',
-          summary: `${record.conversationCount} 个会话 · ${record.totalMessages} 条消息`,
+          summary: `${record.conversationCount} 个会话，${record.totalMessages} 条消息`,
           detail: `备份文件夹：${record.dirPath}（解密缓存仅保存在 WeQ）`,
         });
       } catch (error) {
@@ -451,7 +451,7 @@ export function PhoneBackupManager({
       pushToast({
         tone: 'success',
         title: '已创建手机备份导出任务',
-        summary: `${result.taskIds.length} 个会话 · ${formats.join(' / ')}`,
+        summary: `${result.taskIds.length} 个会话（${formats.join(' / ')}）`,
         detail: '可在导出中心查看进度或另存；只导出备份内已有附件，不补全本机或云端媒体。',
       });
       setExportRecord(null);
@@ -488,7 +488,7 @@ export function PhoneBackupManager({
           </h2>
           <p>
             {data?.account.uin
-              ? `当前账号 ${data.account.uin} · 解密缓存只保存在 WeQ，不改动 QQ 原始备份`
+              ? `当前账号 ${data.account.uin}；解密缓存只保存在 WeQ，不改动 QQ 原始备份`
               : '解密缓存只保存在 WeQ，不改动 QQ 原始备份'}
           </p>
         </div>
@@ -722,8 +722,8 @@ export function PhoneBackupManager({
               {/* <p>
                 自动检查账号目录下的 <code>nt_data/msgbackup</code> 与 <code>MsgBackup</code>
                 {data?.current.rootPaths.length
-                  ? ` · ${data.current.rootPaths.join(' · ')}`
-                  : ' · 未找到账号备份目录'}
+                  ? `：${data.current.rootPaths.join('、')}`
+                  : '（未找到账号备份目录）'}
               </p> */}
             </div>
             <span className="weq-phone-backup-count">{candidates.length} 份</span>
@@ -850,7 +850,7 @@ export function PhoneBackupManager({
                           </span>
                           <span>
                             <MessageSquareText size={13} aria-hidden />
-                            {record.conversationCount} 个会话 · {record.totalMessages} 条消息
+                            {record.conversationCount} 个会话，{record.totalMessages} 条消息
                           </span>
                           <span>
                             <Database size={13} aria-hidden />
@@ -996,7 +996,7 @@ export function PhoneBackupManager({
                 role={exportDisabledReason ? 'status' : undefined}
               >
                 {exportDisabledReason ??
-                  `${exportFormats.length} 种格式${exportMedia ? ' · 含备份内媒体' : ''}`}
+                  `${exportFormats.length} 种格式${exportMedia ? '，含备份内媒体' : ''}`}
               </span>
               <button
                 type="button"

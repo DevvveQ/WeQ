@@ -866,7 +866,7 @@ function GroupFileManagerBody({
       )}
       <div className="weq-file-manager-status">
         <span>
-          <NumericText>{`${folders.length} 个文件夹 · ${files.length} 个文件`}</NumericText>
+          <NumericText>{`${folders.length} 个文件夹、${files.length} 个文件`}</NumericText>
         </span>
         {summary.data && Number.isFinite(summary.data.fileCount) && (
           <span>
@@ -878,7 +878,7 @@ function GroupFileManagerBody({
             )}{' '}
             个文件
             {summary.data.usedSpace != null ? (
-              <NumericText>{` · ${formatSize(summary.data.usedSpace)}${
+              <NumericText>{`，${formatSize(summary.data.usedSpace)}${
                 summary.data.totalSpace != null ? ` / ${formatSize(summary.data.totalSpace)}` : ''
               }`}</NumericText>
             ) : (
@@ -1219,13 +1219,13 @@ function GroupFileManagerBody({
                               <span className="weq-number weq-number-inherit">
                                 {formatSize(row.file.fileSize)}
                               </span>
-                            )}{' '}
-                            ·{' '}
+                            )}
+                            ，
                           </span>
                           <span data-privacy-sensitive>
                             {row.kind === 'folder' ? row.folder.creatorName : row.file.uploaderName}
                           </span>
-                          {' · '}
+                          ，
                           <span className="weq-number weq-number-inherit">
                             {formatFileTime(
                               row.kind === 'folder'

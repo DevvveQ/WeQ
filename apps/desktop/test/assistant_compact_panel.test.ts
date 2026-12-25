@@ -225,7 +225,7 @@ it('紧凑与完整助手共用聊天工具和草稿，切换不重建编辑器'
         key: 'synthetic::model-a',
         providerId: 'synthetic',
         model: 'model-a',
-        label: '合成提供方 · 合成模型',
+        label: '合成提供方 / 合成模型',
       },
     ],
     draftAccount: 'synthetic/config',

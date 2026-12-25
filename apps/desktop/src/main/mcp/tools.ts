@@ -5872,7 +5872,7 @@ export const AI_TOOLS: AiTool[] = [
             ok: true,
             found: true,
             source: hit.source === 'oidb' ? 'online' : 'local',
-            engine: `${hit.source === 'oidb' ? '在线接口（QQ 图片文字识别 OIDB 0xe07_0）' : `本地离线模型（${hit.modelId ?? '未知模型'}，本机推理，未联网）`}·本机缓存`,
+            engine: `${hit.source === 'oidb' ? '在线接口（QQ 图片文字识别 OIDB 0xe07_0）' : `本地离线模型（${hit.modelId ?? '未知模型'}，本机推理，未联网）`}，本机缓存`,
             offline: hit.source === 'local',
             cached: true,
             cachedAt: new Date(hit.at).toISOString(),
@@ -7964,7 +7964,7 @@ export const AI_TOOLS: AiTool[] = [
           target: { kind: 'groupFile' as const, groupCode, folderId, fileId: file.fileId },
           title: file.fileName,
           content: file.uploaderName,
-          sourceName: `群 ${groupCode} · ${folderId === '/' ? '根目录' : folderId}`,
+          sourceName: `群 ${groupCode}（${folderId === '/' ? '根目录' : folderId}）`,
           time: file.uploadedTime,
         })),
       );

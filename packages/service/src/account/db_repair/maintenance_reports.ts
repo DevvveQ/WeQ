@@ -220,7 +220,7 @@ export function renderDatabaseMaintenanceReport(
       );
     for (const object of row.scan?.affected ?? []) {
       lines.push(
-        `坏页归属 ${object.name}（${object.badPageCount} 页）${object.samplePages.length ? ` · 第 ${object.samplePages.map((page) => page.toLocaleString('zh-CN')).join('、')} 页` : ''}`,
+        `坏页归属 ${object.name}（${object.badPageCount} 页）${object.samplePages.length ? `，第 ${object.samplePages.map((page) => page.toLocaleString('zh-CN')).join('、')} 页` : ''}`,
       );
     }
     if (row.integrity)

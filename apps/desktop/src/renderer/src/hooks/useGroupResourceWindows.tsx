@@ -20,7 +20,7 @@ import type { Entry } from './useGroupResourceWindows.shared';
 
 export function GroupResourceWindow({ entry, onClose }: { entry: Entry; onClose: () => void }) {
   const { request } = entry;
-  const title = `${request.groupName || request.groupCode} · ${
+  const title = `${request.groupName || request.groupCode} - ${
     request.kind === 'albums'
       ? '群相册'
       : request.kind === 'files'

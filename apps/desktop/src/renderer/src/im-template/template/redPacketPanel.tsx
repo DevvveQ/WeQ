@@ -175,12 +175,12 @@ export function RedPacketPanel({
 
   // 摘要：把「合计 / 每个 / 规则」摊开来，参数少的时候左栏也不会空荡。
   const summaryNote = passwordOn
-    ? `${totalNum} 个 · 凭口令领取 · 每人随机`
+    ? `${totalNum} 个，凭口令领取，每人随机`
     : lucky
-      ? `${totalNum} 个 · 每人随机 · 至少 1 分`
+      ? `${totalNum} 个，每人随机，至少 1 分`
       : group
         ? `单个 ¥${formatFen(amountFen)} × ${totalNum} 个`
-        : '1 个 · 金额固定';
+        : '1 个，金额固定';
 
   function stepCount(delta: number): void {
     const current = Number.isInteger(Number(count)) ? Number(count) : 1;

@@ -162,7 +162,7 @@ it.each([false, true])(
       expect(task).toMatchObject({
         total: 2,
         processed: 0,
-        current: 'pic · thumb',
+        current: 'pic / thumb',
       });
       expect(task?.foreground).toBe(true);
       if (leavesEarly) {

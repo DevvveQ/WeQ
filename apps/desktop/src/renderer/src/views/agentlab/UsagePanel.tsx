@@ -141,7 +141,7 @@ export function HourLine({
                 className={`weq-usage-line-dot${activeIndex === i ? ' is-active' : ''}`}
                 tabIndex={0}
                 role="img"
-                aria-label={`${data[i]!.hour} · ${fmt(data[i]!.tokens)} 已知 token · ${data[i]!.calls} 次请求 · 用量未知 ${data[i]!.unknownCalls ?? 0} 次`}
+                aria-label={`${data[i]!.hour}，${fmt(data[i]!.tokens)} 已知 token，${data[i]!.calls} 次请求，用量未知 ${data[i]!.unknownCalls ?? 0} 次`}
                 onMouseEnter={() => setActiveIndex(i)}
                 onMouseLeave={() => setActiveIndex((curr) => (curr === i ? null : curr))}
                 onFocus={() => setActiveIndex(i)}
@@ -530,7 +530,7 @@ export function UsageReport({ data: d }: { data: UsageStats }): ReactElement {
                     <th scope="row">
                       <span>{row.model}</span>
                       <small title={row.providerId ?? '旧记录或未标识请求'}>
-                        {metaParts.join(' · ')}
+                        {metaParts.join(' / ')}
                       </small>
                     </th>
                     <UsageCells row={row} />
@@ -563,7 +563,7 @@ export function UsageReport({ data: d }: { data: UsageStats }): ReactElement {
                           : ''}
                       </>
                     ) : null}
-                    {d.cachedTokens > 0 && d.cacheWriteTokens > 0 ? ' · ' : null}
+                    {d.cachedTokens > 0 && d.cacheWriteTokens > 0 ? '，' : null}
                     {d.cacheWriteTokens > 0 ? (
                       <>
                         缓存写{' '}

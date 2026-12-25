@@ -99,10 +99,8 @@ function MarkCell({
         )}
       </button>
       <span className="weq-mutual-name">{mark.name}</span>
-      {days.length ? <span className="weq-mutual-days">{days.join(' · ')}</span> : null}
-      <span className={cn('weq-mutual-state', mark.isLightup && 'is-lit')}>
-        {chips.join(' · ')}
-      </span>
+      {days.length ? <span className="weq-mutual-days">{days.join('，')}</span> : null}
+      <span className={cn('weq-mutual-state', mark.isLightup && 'is-lit')}>{chips.join('，')}</span>
     </div>
   );
 }
@@ -213,8 +211,8 @@ export function MutualMarkDialog({
           ) : null}
           {data.totalNum > 0 ? (
             <p className="weq-mutual-summary">
-              共 <span className="weq-number weq-number-inherit">{data.totalNum}</span> 个标识 ·
-              已点亮 <span className="weq-number weq-number-inherit">{data.lightUpNum}</span> · 稀有{' '}
+              共 <span className="weq-number weq-number-inherit">{data.totalNum}</span> 个标识，
+              已点亮 <span className="weq-number weq-number-inherit">{data.lightUpNum}</span>，稀有{' '}
               <span className="weq-number weq-number-inherit">{data.rarityNum}</span>
             </p>
           ) : null}

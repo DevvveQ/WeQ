@@ -427,7 +427,7 @@ export function SettingsResetProvider({ page, children }: { page: string; childr
                 {preset ? (
                   <p className="weq-settings-reset-desc">
                     {preset.description}
-                    {changed.length ? ` · 将更改 ${changed.length} 项` : ''}
+                    {changed.length ? `（将更改 ${changed.length} 项）` : ''}
                   </p>
                 ) : null}
               </div>

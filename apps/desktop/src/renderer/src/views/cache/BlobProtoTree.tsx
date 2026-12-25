@@ -152,7 +152,7 @@ function Row({
         </span>
 
         <span className="weq-pb-meta">
-          {node.origin ? `@${node.origin.start} · ${node.origin.size}B` : '新增'}
+          {node.origin ? `@${node.origin.start}（${node.origin.size}B）` : '新增'}
         </span>
 
         <span className="weq-pb-actions">

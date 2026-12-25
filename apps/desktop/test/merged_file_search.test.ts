@@ -24,7 +24,7 @@ const directory: ContentSearchHit = {
   target: { kind: 'groupFile', groupCode: '10001', folderId: '/nested', fileId: 'target' },
   title: '报告',
   content: '合成上传者',
-  sourceName: '合成群 · 目录',
+  sourceName: '合成群（目录）',
   time: 10,
   observedAt: 10,
 };

@@ -59,7 +59,7 @@ export function VipBadge({ className }: { className?: string }) {
     expireText(data.expireAt) ? `到期 ${expireText(data.expireAt)}` : null,
   ]
     .filter(Boolean)
-    .join(' · ');
+    .join('，');
 
   return (
     <span

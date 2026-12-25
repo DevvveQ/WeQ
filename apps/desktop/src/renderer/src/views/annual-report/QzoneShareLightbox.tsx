@@ -184,7 +184,7 @@ export function QzoneShareLightbox({
           <header className="weq-qzshare-head">
             <div className="weq-qzshare-title">
               <span className="weq-qzshare-title-main">分享到 QQ 空间</span>
-              <span className="weq-qzshare-title-sub">一页一张图 · 最多 9 张</span>
+              <span className="weq-qzshare-title-sub">一页一张图，最多 9 张</span>
             </div>
           </header>
 

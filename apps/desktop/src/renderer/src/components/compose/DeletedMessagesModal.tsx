@@ -269,7 +269,7 @@ export function DeletedMessagesModal({
             <MessageHistoryRow
               key={row.message.id}
               label={row.senderLabel}
-              detail={`${row.restorable ? 'WeQ 删除' : 'QQ 删除'} · ${row.senderLabel}`}
+              detail={`${row.senderLabel}（${row.restorable ? 'WeQ 删除' : 'QQ 删除'}）`}
               time={row.when}
               message={row.message}
               onLocate={onLocate}

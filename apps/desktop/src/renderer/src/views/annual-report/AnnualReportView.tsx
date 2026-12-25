@@ -227,7 +227,7 @@ function ReportPageLoading({
             </span>
           </div>
           <p className="weq-report-page-status-title">
-            {queued ? '排队等待统计' : '正在整理'}第 {order} 页 · {page.title}
+            {queued ? '排队等待统计' : '正在整理'}第 {order} 页：{page.title}
           </p>
           {!queued && (
             <p className="weq-report-page-status-desc">{computationDescription(page.id, year)}</p>

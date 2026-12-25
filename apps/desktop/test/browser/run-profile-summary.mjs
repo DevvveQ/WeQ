@@ -67,7 +67,7 @@ try {
     .innerText();
   assert.ok(otherHometown.includes('福建'));
   await page.getByText('计算机／互联网／通信', { exact: true }).waitFor();
-  await page.getByText('中国 · 四川 · 成都', { exact: true }).waitFor();
+  await page.getByText('中国 四川 成都', { exact: true }).waitFor();
   await page.getByRole('button', { name: '合成大学', exact: true }).click();
   await page
     .getByRole('dialog', { name: '教育经历', exact: true })
@@ -89,7 +89,7 @@ try {
     window.profileApprovedQa.legacySchoolEmpty = true;
     window.contactCardQa.notify();
   });
-  await page.getByRole('button', { name: '合成大学 · 本科', exact: true }).waitFor();
+  await page.getByRole('button', { name: '合成大学 本科', exact: true }).waitFor();
   checks.push({
     view: 'hometown-and-education',
     unrestrictedHidden: true,

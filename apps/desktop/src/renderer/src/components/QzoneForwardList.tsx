@@ -138,7 +138,7 @@ export function QzoneForwardList({
           {page.reportedTotal === null ? (
             ''
           ) : (
-            <NumericText>{` · 共 ${page.reportedTotal} 次转发`}</NumericText>
+            <NumericText>{`，共 ${page.reportedTotal} 次转发`}</NumericText>
           )}
         </p>
       ) : null}

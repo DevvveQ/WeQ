@@ -226,7 +226,7 @@ it.each([true, false])('复用工具窗口保留文档，原生桥接可用=%s',
   function Host() {
     tool = useToolWindow({
       name: 'weq-compose',
-      title: 'WeQ · 合成聊天记录',
+      title: 'WeQ - 合成聊天记录',
       width: 1000,
       height: 680,
       bodyClass: 'weq-composition-window-body',

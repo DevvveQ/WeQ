@@ -42,7 +42,7 @@ function modelSubtitle(item: AgentLabModelConfig): string {
   if (item.capabilities.length) {
     parts.push(item.capabilities.map((cap) => CAPABILITY_LABELS[cap]).join(' / '));
   }
-  return parts.join(' · ');
+  return parts.join('，');
 }
 
 function ProviderModelCard({
@@ -86,7 +86,7 @@ function ProviderModelCard({
     const capability = testModel.capabilities.includes('chat')
       ? undefined
       : testModel.capabilities[0];
-    const taskLabel = `${provider.name.trim() || 'API'} · ${provider.id.slice(-8)} · ${testModel.id}`;
+    const taskLabel = `${provider.name.trim() || 'API'}（${provider.id.slice(-8)}）/ ${testModel.id}`;
     void runConnectionTest(testKey, taskLabel, async () => {
       const res = await client.bootstrap.testAgentLabProvider.mutate({
         baseUrl: provider.baseUrl.trim(),
@@ -111,10 +111,10 @@ function ProviderModelCard({
         ? '请先拉取或新建模型，再测试连通性'
         : `使用「${testModel.id}」测试连通性`;
 
-  const metaParts = [provider.baseUrl];
-  if (provider.timeoutMs !== undefined) {
-    metaParts.push(`时限 ${formatTimeoutSeconds(provider.timeoutMs)}`);
-  }
+  const metaText =
+    provider.timeoutMs !== undefined
+      ? `${provider.baseUrl}（时限 ${formatTimeoutSeconds(provider.timeoutMs)}）`
+      : provider.baseUrl;
 
   return (
     <div className="weq-api-provider-card" data-notification-record={`llm:${provider.id}`}>
@@ -125,7 +125,7 @@ function ProviderModelCard({
             <strong>{label}</strong>
           </div>
           <small className="weq-api-provider-meta" title={provider.baseUrl}>
-            {metaParts.join(' · ')}
+            {metaText}
           </small>
         </div>
         <div className="weq-api-provider-actions">

@@ -69,7 +69,7 @@ export function AiPrivacySection() {
         />
         {policy ? (
           <p className="weq-set-note">
-            示例：群名片「{sample.card}」· 备注「{sample.remark}」· 昵称「{sample.nick}」→{' '}
+            示例：群名片「{sample.card}」、备注「{sample.remark}」、昵称「{sample.nick}」→{' '}
             {sampleSuggestions === sampleGroupEvents
               ? `发给模型：${sampleSuggestions}`
               : `推荐回复：${sampleSuggestions}；群聊事件与漫画：${sampleGroupEvents}`}

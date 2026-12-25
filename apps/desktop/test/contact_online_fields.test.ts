@@ -51,7 +51,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   state.online = true;
   state.details.mockReturnValue(query(details));
-  state.region.mockReturnValue(query({ targetUin: '10002', regionText: '中国 · 四川 · 成都' }));
+  state.region.mockReturnValue(query({ targetUin: '10002', regionText: '中国 四川 成都' }));
   state.education.mockReturnValue(query({ targetUin: '10002', items: [] }));
   host = document.createElement('div');
   document.body.append(host);
@@ -76,7 +76,7 @@ it('本地缺值的三个字段可以用真实读取模型补齐，学校仍从�
     ),
   );
   expect(host.textContent).toContain('计算机／互联网／通信');
-  expect(host.textContent).toContain('中国 · 四川 · 成都');
+  expect(host.textContent).toContain('中国 四川 成都');
   expect(host.textContent).toContain('合成大学');
   expect(state.education.mock.calls.at(-1)?.[1].enabled).toBe(false);
   await act(async () => host.querySelector<HTMLButtonElement>('.weq-profile-data-action')!.click());
@@ -95,7 +95,7 @@ it('不能假设旧学校文本总存在；缺文本时用结构化经历并跳�
   );
   await act(async () => root.render(h(ContactOnlineSchool, { uin: '10002', onOpen: vi.fn() })));
   expect(state.education.mock.calls.at(-1)?.[1].enabled).toBe(true);
-  expect(host.textContent).toContain('公开学校 · 本科');
+  expect(host.textContent).toContain('公开学校 本科');
   expect(host.textContent).not.toContain('不可显示学校');
 });
 it('旧资料失败仍可独立读教育经历，已有学历不等待网络才显示', async () => {
@@ -109,7 +109,7 @@ it('旧资料失败仍可独立读教育经历，已有学历不等待网络才�
   await act(async () =>
     root.render(h(ContactOnlineSchool, { uin: '10002', cachedDegree: '本科', onOpen: vi.fn() })),
   );
-  expect(host.textContent).toContain('公开学校 · 本科');
+  expect(host.textContent).toContain('公开学校 本科');
   state.details.mockReturnValue({ ...query(), isFetching: true });
   state.education.mockReturnValue(query());
   await act(async () =>

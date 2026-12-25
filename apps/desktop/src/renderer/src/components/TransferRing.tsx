@@ -19,7 +19,7 @@ export function TransferRing({
   const percent = transferPercent(progress);
   const detail = transferDetail(progress);
   return (
-    <span className="weq-transfer-ring" title={detail ? `${label} · ${detail}` : label}>
+    <span className="weq-transfer-ring" title={detail ? `${label}：${detail}` : label}>
       <svg
         role="progressbar"
         aria-label={label}

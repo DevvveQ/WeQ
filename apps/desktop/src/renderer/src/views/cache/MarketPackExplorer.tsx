@@ -99,7 +99,7 @@ function DevelopmentMarketPackExplorer(): ReactElement {
       <div className="weq-mpack-bar">
         <span className="weq-cache-data-name">商城表情包</span>
         <span className="weq-cache-data-meta">
-          <span className="weq-number weq-number-inherit">{list.length}</span> 个 ·
+          <span className="weq-number weq-number-inherit">{list.length}</span> 个，
           点击表情包在线获取表情列表并解密查看
         </span>
         <button
@@ -277,7 +277,7 @@ function PackDetail({
                   <>
                     <code className="weq-mpack-key">{keyInfo.data.key}</code>
                     <em className="weq-mpack-key-src">
-                      {keySourceLabel(keyInfo.data.source)} · 时间戳{' '}
+                      {keySourceLabel(keyInfo.data.source)}，时间戳{' '}
                       <span className="weq-number weq-number-inherit">
                         {keyInfo.data.timestamp}
                       </span>

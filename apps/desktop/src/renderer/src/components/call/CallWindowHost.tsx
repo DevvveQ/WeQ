@@ -64,7 +64,7 @@ export function CallWindowHost({
   });
   const tool = useToolWindow({
     name: 'weq-call',
-    title: 'WeQ · 语音通话',
+    title: 'WeQ - 语音通话',
     width: 400,
     height: 620,
     bodyClass: 'weq-call-window-body',

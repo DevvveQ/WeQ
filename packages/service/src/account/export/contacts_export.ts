@@ -137,7 +137,7 @@ const GROUP_COLS: Array<Col<GroupDirectoryRow>> = [
             label.content || '标签内容未记录',
             `设置者：${label.setterUid || '未记录'}`,
             `设置时间：${label.setTimestamp ? profileTimeText(Number(label.setTimestamp)) || label.setTimestamp : '未记录'}`,
-          ].join(' · '),
+          ].join('，'),
         )
         .join('\n'),
   },
@@ -298,7 +298,7 @@ interface FriendRow {
   country: string;
   province: string;
   city: string;
-  /** 教育经历（学校 · 学历）。 */
+  /** 教育经历（学校 学历）。 */
   education: string;
   /** 个性标签。 */
   interests: string;
@@ -452,7 +452,7 @@ export async function collectFriends(
       country: ext?.country?.trim() ?? '',
       province: ext?.province?.trim() ?? '',
       city: ext?.city?.trim() ?? '',
-      education: [ext?.school?.trim(), ext?.degree?.trim()].filter(Boolean).join(' · '),
+      education: [ext?.school?.trim(), ext?.degree?.trim()].filter(Boolean).join(' '),
       interests: (ext?.interests ?? []).filter((t) => t.trim()).join(' / '),
       albumCount: album.length,
       // 640 档够看且体积可控，缺这档时退回任意一档。

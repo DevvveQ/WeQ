@@ -173,11 +173,11 @@ export function GroupReadTools({
         )}
         {!signing && firstPage && (
           <p>
-            @全体成员：{firstPage.atAll.canAtAll ? '可用' : '不可用'} · 本账号剩余{' '}
+            @全体成员：{firstPage.atAll.canAtAll ? '可用' : '不可用'}，本账号剩余{' '}
             <span className="weq-number weq-number-inherit">
               {firstPage.atAll.remainCountForUin}
             </span>{' '}
-            次 · 群剩余{' '}
+            次，群剩余{' '}
             <span className="weq-number weq-number-inherit">
               {firstPage.atAll.remainCountForGroup}
             </span>{' '}

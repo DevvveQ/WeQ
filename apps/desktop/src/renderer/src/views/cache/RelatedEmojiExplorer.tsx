@@ -50,8 +50,8 @@ export function RelatedEmojiExplorer(): ReactElement {
       <div className="weq-cache-marketemoji-bar">
         <span className="weq-cache-data-name">关联表情</span>
         <span className="weq-cache-data-meta">
-          <span className="weq-number weq-number-inherit">{total ?? entries.length}</span> 个关键词
-          · 点击查看该关键词的全部表情
+          <span className="weq-number weq-number-inherit">{total ?? entries.length}</span>{' '}
+          个关键词，点击查看该关键词的全部表情
         </span>
       </div>
 

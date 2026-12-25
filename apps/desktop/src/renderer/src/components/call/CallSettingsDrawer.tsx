@@ -79,7 +79,7 @@ export function CallSettingsDrawer({
                   <dd>
                     <NumericText>{videoReceiving ? `${receivedVideoFrames} 帧` : '—'}</NumericText>
                     {videoSize ? (
-                      <NumericText>{` · ${videoSize.width}×${videoSize.height}`}</NumericText>
+                      <NumericText>{`（${videoSize.width}×${videoSize.height}）`}</NumericText>
                     ) : (
                       ''
                     )}
@@ -90,9 +90,7 @@ export function CallSettingsDrawer({
                 <div>
                   <dt>摄像头</dt>
                   <dd>
-                    {videoSending ? '本端开' : '本端关'}
-                    {' · '}
-                    {videoReceiving ? '对方开' : '对方关'}
+                    {videoSending ? '本端开' : '本端关'}，{videoReceiving ? '对方开' : '对方关'}
                   </dd>
                 </div>
               )}

@@ -136,7 +136,7 @@ try {
   }
   const page = await browser.newPage({ reducedMotion: 'reduce' });
   await page.goto(
-    `${origin}/src/renderer/window-controls.html?title=${encodeURIComponent('WeQ · 独立工具窗口与报告预览')}`,
+    `${origin}/src/renderer/window-controls.html?title=${encodeURIComponent('WeQ - 独立工具窗口与报告预览')}`,
   );
   await page.getByRole('button', { name: '最小化' }).waitFor();
   for (const theme of ['light', 'dark']) {

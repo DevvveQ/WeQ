@@ -116,8 +116,8 @@ export function DatabasePicker({
             <X size={15} />
           </button>
           <span className="weq-db-cards-count">
-            已选 <span className="weq-number weq-number-inherit">{selected.size}</span> ·{' '}
-            <span className="weq-number weq-number-inherit">{fmtBytes(selectedBytes)}</span>
+            已选 <span className="weq-number weq-number-inherit">{selected.size}</span>（
+            <span className="weq-number weq-number-inherit">{fmtBytes(selectedBytes)}</span>）
           </span>
         </div>
       </div>

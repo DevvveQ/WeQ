@@ -2,7 +2,7 @@
  * AddMessageModal — author and insert a brand-new message into a conversation.
  *
  * Flow (single modal, sub-views instead of stacked popups):
- *   main → pick sender · toggle+pick reply · compose text/at/face/pic → 添加
+ *   main → pick sender, toggle+pick reply, compose text/at/face/pic → 添加
  * At least one of text/at/face/pic is required; reply (if on) becomes the
  * leading element and flips msgType to 9 on the backend.
  *

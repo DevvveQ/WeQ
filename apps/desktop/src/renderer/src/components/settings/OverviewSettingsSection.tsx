@@ -340,7 +340,7 @@ function cardStatuses(
     protection.restartSuggested && antiRecallRestartLabel,
   ]
     .filter(Boolean)
-    .join(' · ');
+    .join('，');
   if (protection.method === 'off') recall.state = 'idle';
   else if (protection.state === 'installed' || protection.state === 'weq') recall.state = 'active';
   if (protection.state === 'error') recall.tone = 'error';
@@ -461,11 +461,11 @@ function cardStatuses(
   version.detail =
     app.state === 'available' && app.latest ? (
       <>
-        {channel} · 发现{' '}
+        {channel}，发现{' '}
         <span className="weq-number weq-number-inherit">v{app.latest.replace(/^v/, '')}</span>
       </>
     ) : (
-      [channel, update].filter(Boolean).join(' · ')
+      [channel, update].filter(Boolean).join('，')
     );
   if (app.state === 'error') version.tone = 'error';
   if (['available', 'paused', 'downloaded'].includes(app.state)) version.tone = 'attention';
@@ -604,7 +604,7 @@ export function OverviewSettingsSection({
                 : undefined,
             ]
               .filter(Boolean)
-              .join(' · ') || undefined
+              .join('，') || undefined
           }
         />
         <Metric

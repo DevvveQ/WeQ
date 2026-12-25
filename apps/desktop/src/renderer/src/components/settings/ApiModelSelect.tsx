@@ -260,7 +260,7 @@ export function ApiModelSelect({
         {missing && value ? (
           <option value={key(value)}>
             {providers.isLoading || providers.error ? '已保存' : '已保存但不可用'}：
-            {value.providerId} · {value.model}
+            {value.providerId} / {value.model}
           </option>
         ) : null}
         {groups.map((provider) => (
@@ -268,7 +268,7 @@ export function ApiModelSelect({
             {provider.models.map((model) => (
               <option key={model.id} value={key({ providerId: provider.id, model: model.id })}>
                 {model.label || model.id}
-                {groups.length > 1 ? ` · ${groupLabels.get(provider.id)}` : ''}
+                {groups.length > 1 ? `（${groupLabels.get(provider.id)}）` : ''}
               </option>
             ))}
           </optgroup>

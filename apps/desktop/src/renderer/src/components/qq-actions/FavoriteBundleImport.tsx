@@ -320,7 +320,7 @@ export function FavoriteBundleImport({
             <div className="weq-favorite-import-toolbar">
               <span>
                 {stage ? (
-                  <NumericText>{`${stage.items.length} 项 · 已选 ${selected.size} 项`}</NumericText>
+                  <NumericText>{`${stage.items.length} 项，已选 ${selected.size} 项`}</NumericText>
                 ) : onImportImage ? (
                   '导入来源'
                 ) : (
@@ -396,9 +396,9 @@ export function FavoriteBundleImport({
                     ? stage.cancelling
                       ? '正在停止，等待在途请求返回'
                       : '正在导入'
-                    : '本批导入已结束'}{' '}
-                  · <span className="weq-number weq-number-inherit">{done}</span>/
-                  <span className="weq-number weq-number-inherit">{total}</span>
+                    : '本批导入已结束'}
+                  （<span className="weq-number weq-number-inherit">{done}</span>/
+                  <span className="weq-number weq-number-inherit">{total}</span>）
                 </span>
                 <TaskProgressBar
                   label="收藏表情导入进度"
@@ -410,7 +410,7 @@ export function FavoriteBundleImport({
                     <span className="weq-number weq-number-inherit">
                       {stage.result?.items.filter((item) => item.state === 'confirmed').length ?? 0}
                     </span>{' '}
-                    项 · 失败或待核对{' '}
+                    项，失败或待核对{' '}
                     <span className="weq-number weq-number-inherit">
                       {stage.result?.items.filter((item) =>
                         ['failed', 'unconfirmed', 'metadata-failed', 'accepted'].includes(
@@ -515,7 +515,7 @@ export function FavoriteBundleImport({
                                 ? '未选择'
                                 : planLabels[item.disposition]}
                             {item.byteLength ? (
-                              <NumericText>{` · ${Math.ceil(item.byteLength / 1024)} KiB`}</NumericText>
+                              <NumericText>{`（${Math.ceil(item.byteLength / 1024)} KiB）`}</NumericText>
                             ) : (
                               ''
                             )}

@@ -336,7 +336,11 @@ function ScopedMemberList({
                 <strong>{member.displayName}</strong>
                 <small>
                   <NumericText>{member.identityValue}</NumericText>
-                  {member.role === 'owner' ? ' · 群主' : member.role === 'admin' ? ' · 管理员' : ''}
+                  {member.role === 'owner'
+                    ? '（群主）'
+                    : member.role === 'admin'
+                      ? '（管理员）'
+                      : ''}
                 </small>
               </span>
             </button>

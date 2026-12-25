@@ -137,14 +137,14 @@ export function InteractionProfileSection() {
                     <option value={status.data.profileLocalModelId ?? 'auto'}>
                       {status.data.profileLocalModelId && status.data.profileLocalModelId !== 'auto'
                         ? status.data.profileLocalModelId
-                        : '自动选择'}{' '}
-                      · 当前不可用
+                        : '自动选择'}
+                      （当前不可用）
                     </option>
                   ) : null}
                   {(local.data?.models ?? []).map((model) => (
                     <option key={model.id} value={model.id}>
                       {model.name}
-                      {model.downloaded ? ' · 已下载' : ' · 未下载'}
+                      {model.downloaded ? '（已下载）' : '（未下载）'}
                     </option>
                   ))}
                 </FormSelect>

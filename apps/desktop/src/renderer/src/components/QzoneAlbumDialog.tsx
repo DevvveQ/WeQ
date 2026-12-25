@@ -1271,7 +1271,7 @@ export function AlbumGridView({
                   个媒体
                   {album.desc ? (
                     <>
-                      {' · '}
+                      {'，'}
                       <span data-privacy-sensitive>{album.desc}</span>
                     </>
                   ) : null}
@@ -1438,7 +1438,7 @@ export function MediaView({
     ? `${imgs} 张`
     : !imgs
       ? `${videos} 个视频`
-      : `${imgs} 张 · ${videos} 个视频`;
+      : `${imgs} 张，${videos} 个视频`;
 
   /** 触发翻页：先清失败态，await 完才放开锁（同步防抖，挡同一帧重复触发）。 */
   const triggerLoadMore = useCallback(async (): Promise<void> => {
@@ -1567,9 +1567,9 @@ export function MediaView({
           </button>
         )}
         <span className="weq-qzal-count">
-          {onJumpToAlbum ? null : `${albumName || (embedded ? '未命名相册' : '')} · `}
+          {!onJumpToAlbum && (albumName || embedded) ? `${albumName || '未命名相册'}：` : null}
           <NumericText>{countText}</NumericText>
-          {total > photos.length ? <NumericText>{` · 共 ${total} 项`}</NumericText> : ''}
+          {total > photos.length ? <NumericText>{`，共 ${total} 项`}</NumericText> : ''}
         </span>
         {onJumpToAlbum ? null : <QzoneBatchProgress owner={hostUin} />}
         {embedded && (photos.length > 0 || sharedSelection.selectionMode) ? toolbar : null}

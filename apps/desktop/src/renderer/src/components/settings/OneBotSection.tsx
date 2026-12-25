@@ -417,7 +417,7 @@ export function OneBotSection(): ReactElement {
               {data?.daemonCheck
                 ? '服务未就绪'
                 : (data?.listeners.length ?? 0) > 0
-                  ? `${data?.listeners.filter((listener) => listener.state === 'listening' || listener.state === 'connected').length ?? 0} 个运行中 · ${data?.listeners.reduce((sum, listener) => sum + (listener.clients ?? 0), 0) ?? 0} 个连接`
+                  ? `${data?.listeners.filter((listener) => listener.state === 'listening' || listener.state === 'connected').length ?? 0} 个运行中，${data?.listeners.reduce((sum, listener) => sum + (listener.clients ?? 0), 0) ?? 0} 个连接`
                   : data?.enabled
                     ? '尚未监听'
                     : '未配置'}
@@ -465,7 +465,7 @@ export function OneBotSection(): ReactElement {
                     ? '未启用'
                     : live
                       ? meta.mode === 'listen'
-                        ? `运行中 · ${listener?.clients ?? 0} 个连接`
+                        ? `运行中，${listener?.clients ?? 0} 个连接`
                         : '已连接'
                       : listener?.state === 'error'
                         ? '启动失败'

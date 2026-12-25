@@ -253,7 +253,7 @@ export function TtsProvidersCard(): ReactElement {
       return;
     }
     const input = toPayload(form.id);
-    const label = `${form.name.trim() || 'TTS'} · ${form.id.slice(-8)}`;
+    const label = `${form.name.trim() || 'TTS'}（${form.id.slice(-8)}）`;
     void runConnectionTest(testKey, label, async () => {
       const res = await client.bootstrap.testTtsProvider.mutate(input);
       if (!res.ok) throw new Error(res.error ?? '未知错误');

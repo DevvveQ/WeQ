@@ -133,7 +133,7 @@ export function useEditableSelfProfileFields() {
           (cached?.extInfo
             ? [cached.extInfo.country, cached.extInfo.province, cached.extInfo.city]
                 .filter(Boolean)
-                .join(' · ') || null
+                .join(' ') || null
             : null) ??
           (errors.region || profile.error ? '读取失败' : profile.data ? '未设置' : null)
         }

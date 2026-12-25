@@ -259,7 +259,7 @@ function renderReadme(
   input: BotExportInput,
   webui: { port: number; key: string; id: string; url: string },
 ): string {
-  return `# ${name} · 克隆体 Bot
+  return `# ${name} - 克隆体 Bot
 
 由 WeQ 导出。这是一个自包含的 OneBot bot，连接 **${input.adapter.type}** 后即可让克隆体作为 QQ bot 上线。
 
@@ -293,8 +293,10 @@ npm start        # 或 pnpm start / node index.mjs
 - \`features.voice\`：是否允许发语音（当前：${input.features.voice ? '开' : '关'}）。
 - \`features.groupChat\`：是否参与群聊（当前：${input.features.groupChat ? '开' : '关'}）。
 - \`features.groupReplyMode\`：群聊回复意愿决策（当前：${
-    (input.features.groupReplyMode ?? 'llm') === 'llm' ? 'llm·拟人判断' : 'heuristic·启发式打分'
-  }）。\`llm\`=克隆体带上下文自己判断要不要开口（更自然，每条群消息多一次 LLM 调用）；\`heuristic\`=纯启发式打分（快·省 token）。
+    (input.features.groupReplyMode ?? 'llm') === 'llm'
+      ? 'llm（拟人判断）'
+      : 'heuristic（启发式打分）'
+  }）。\`llm\`=克隆体带上下文自己判断要不要开口（更自然，每条群消息多一次 LLM 调用）；\`heuristic\`=纯启发式打分（快、省 token）。
 - \`webui.port\`：控制台端口（当前：\`${webui.port}\`）；\`webui.enabled\` 设为 false 可关闭。
 
 ## ⚠️ 安全提示

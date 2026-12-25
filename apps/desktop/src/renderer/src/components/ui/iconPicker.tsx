@@ -27,7 +27,7 @@ export interface IconPickerOption {
   label: string;
   /** 次要信息（文件大小等），靠右显示。 */
   detail?: string;
-  /** 每项图标（日志/数据库/issue·pr 各自提供）。 */
+  /** 每项图标（日志/数据库/issue/pr 各自提供）。 */
   icon?: ReactNode;
   /** 分组标题；不传则平铺。 */
   group?: string;

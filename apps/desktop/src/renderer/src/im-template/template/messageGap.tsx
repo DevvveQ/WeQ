@@ -78,7 +78,7 @@ export function MessageGapDivider({
         ) : selectionMode ? (
           <NumericText>{`此处有 ${count} 条消息缺失`}</NumericText>
         ) : onOpen ? (
-          <NumericText>{`此处有 ${count} 条消息缺失 · 点击拉取`}</NumericText>
+          <NumericText>{`此处有 ${count} 条消息缺失，点击拉取`}</NumericText>
         ) : (
           <NumericText>{`此处有 ${count} 条消息需要打开 QQ 本体同步`}</NumericText>
         )}

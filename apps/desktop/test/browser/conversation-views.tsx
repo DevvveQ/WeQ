@@ -55,7 +55,7 @@ const clones = [
     id: 'virtual:persona:p1',
     kind: 'persona' as const,
     ownerId: 'p1',
-    name: '合成克隆 · 很长的联系人名称用于检查省略与布局',
+    name: '合成克隆：很长的联系人名称用于检查省略与布局',
     updatedAt: 1900000000000,
   },
   {
@@ -68,7 +68,7 @@ const clones = [
 ];
 const assistant = assistantConversationRow({
   id: 'assistant-one',
-  title: '合成会议整理 · 待办与文档检索',
+  title: '合成会议整理：待办与文档检索',
   updatedAt: 1900000000000,
 });
 const helper: Conversation = {

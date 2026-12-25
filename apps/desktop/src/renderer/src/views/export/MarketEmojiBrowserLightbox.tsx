@@ -335,7 +335,7 @@ function EmojiCell({
     <button
       type="button"
       className="weq-mface-lb-cell is-button"
-      title={`${name || hash} · ${insert ? '点击插入输入框' : '点击查看大图'}`}
+      title={`${name || hash}（${insert ? '点击插入输入框' : '点击查看大图'}）`}
       onClick={onOpen}
     >
       <span className="weq-mface-lb-stage">
@@ -734,7 +734,7 @@ function MarketEmojiBrowser({
     loading && entries.length === 0 ? (
       '搜索中…'
     ) : (
-      <NumericText>{`共 ${total.toLocaleString('en-US')} 套${query || feeSel.size || latest ? ' · 已过滤' : ''}`}</NumericText>
+      <NumericText>{`共 ${total.toLocaleString('en-US')} 套${query || feeSel.size || latest ? '（已过滤）' : ''}`}</NumericText>
     );
   const selectionTools = !composerAdd && (
     <DirectoryToolbar

@@ -78,7 +78,7 @@ export const client = {
             category: 'contact',
             uid: `person-${offset + index}`,
             uin: '',
-            nick: `${keyword} · 项目资料与讨论记录 ${offset + index + 1}`,
+            nick: `${keyword}：项目资料与讨论记录 ${offset + index + 1}`,
             remark: '',
             avatarUrl: null,
             isFriend: true,

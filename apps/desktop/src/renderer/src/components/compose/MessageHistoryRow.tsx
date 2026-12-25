@@ -37,7 +37,7 @@ export function MessageHistoryRow({
       <Row
         className="weq-history-summary"
         type={locate ? 'button' : undefined}
-        title={[!privacy && detail, time, hint].filter(Boolean).join(' · ')}
+        title={[!privacy && detail, time, hint].filter(Boolean).join('，')}
         aria-label={
           locate
             ? [!privacy && detail, time, !privacy && summary, hint].filter(Boolean).join('，')

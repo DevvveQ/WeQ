@@ -412,8 +412,8 @@ it('恢复全局账号偏好时默认保留触发器，可确认移除已列出�
   f.api.defaultsInfo.mockResolvedValue({
     ...info,
     recallTriggers: [
-      { source: 'source-1', label: '10001 · 本机 QQ', confirmation: 'token' },
-      { source: 'source-2', label: '20002 · 只读来源', confirmation: null },
+      { source: 'source-1', label: '10001（本机 QQ）', confirmation: 'token' },
+      { source: 'source-2', label: '20002（只读来源）', confirmation: null },
     ],
   });
   const ui = await mount(f.api);
@@ -423,8 +423,8 @@ it('恢复全局账号偏好时默认保留触发器，可确认移除已列出�
     document.querySelector<HTMLButtonElement>('[aria-label="恢复账号与会话偏好"]')!.click(),
   );
   const modal = document.querySelector('[role="dialog"]')!;
-  expect(modal.textContent).toContain('10001 · 本机 QQ');
-  expect(modal.textContent).toContain('当前不能移除：20002 · 只读来源');
+  expect(modal.textContent).toContain('10001（本机 QQ）');
+  expect(modal.textContent).toContain('当前不能移除：20002（只读来源）');
   expect(ui.button('保留').getAttribute('aria-checked')).toBe('true');
   await ui.click('一起移除');
   await ui.click('重置并移除触发器');

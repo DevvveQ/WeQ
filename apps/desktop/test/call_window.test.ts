@@ -177,7 +177,7 @@ function mount(strict = false, Call = CallWindow) {
 it('仅为登记的空白通话窗口提供系统边框，不向子窗暴露特权', () => {
   expect(applicationToolPopupOptions('https://example.invalid', 'weq-call')).toBeNull();
   expect(applicationToolPopupOptions('about:blank', 'weq-call')).toMatchObject({
-    title: 'WeQ · 语音通话',
+    title: 'WeQ - 语音通话',
     frame: true,
     minWidth: 340,
     minHeight: 540,
@@ -200,7 +200,7 @@ it('界面仅挂在子窗口，主题同步，通话控件可用，结束后自�
     expect(open).toHaveBeenCalledWith('about:blank', 'weq-call', 'popup,width=400,height=620');
     expect(app.host.querySelector('[aria-label="语音通话"]')).toBeNull();
     expect(popup.document.querySelector('[aria-label="语音通话"]')).not.toBeNull();
-    expect(popup.document.title).toBe('WeQ · 语音通话');
+    expect(popup.document.title).toBe('WeQ - 语音通话');
     act(() => useAppLock.getState().lock());
     expect(popup.document.querySelector('[aria-label="语音通话"]')?.hasAttribute('hidden')).toBe(
       true,

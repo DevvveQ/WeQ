@@ -143,7 +143,7 @@ export function QrResultPanel({
         <QrCode size={14} aria-hidden />
         <span className="weq-ocr-panel-title">二维码结果</span>
         <span className="weq-ocr-panel-meta">
-          <span className="weq-number weq-number-inherit">{codes.length}</span> 个 · 可拖动
+          <span className="weq-number weq-number-inherit">{codes.length}</span> 个，可拖动
         </span>
         <button
           className="weq-ocr-panel-close"

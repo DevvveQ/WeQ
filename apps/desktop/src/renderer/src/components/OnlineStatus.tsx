@@ -103,15 +103,10 @@ export function OnlineStatus({
   return wrap(
     <span className={statusClassName} title={title}>
       {hasDetail && (
-        <>
-          <span className="weq-online-status-base">
-            <OnlineStatusIcon type={status.type} />
-            <span>{status.typeName}</span>
-          </span>
-          <span className="weq-online-status-separator" aria-hidden>
-            ·
-          </span>
-        </>
+        <span className="weq-online-status-base">
+          <OnlineStatusIcon type={status.type} />
+          <span>{status.typeName}</span>
+        </span>
       )}
       <span className="weq-online-status-icon">
         {status.type === 10 && status.subType === 2000 && status.customStatus?.faceType === 1 ? (

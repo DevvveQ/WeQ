@@ -85,10 +85,10 @@ export function QqCall({
   };
   const icon = SUBTYPE_ICON[sub] ?? kind.icon;
 
-  // Summary lines are pre-localized by QQ — join them with " · " so multi-line
-  // summaries (e.g. "通话时长 00:12 · 已结束") read as one line in the bubble.
+  // Summary lines are pre-localized by QQ — join them with "，" so multi-line
+  // summaries (e.g. "通话时长 00:12，已结束") read as one line in the bubble.
   const summary = Array.isArray(callSummary)
-    ? (callSummary as unknown[]).filter((s) => typeof s === 'string' && s.length > 0).join(' · ')
+    ? (callSummary as unknown[]).filter((s) => typeof s === 'string' && s.length > 0).join('，')
     : '';
   const text = summary || kind.label;
 

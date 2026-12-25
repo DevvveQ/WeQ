@@ -233,7 +233,7 @@ export default function LogPerformanceSettings() {
           label="存储占用"
           desc={
             status.data
-              ? `${historySize(status.data.bytes)} · ${status.data.records} 条记录`
+              ? `${historySize(status.data.bytes)}（${status.data.records} 条记录）`
               : status.error
                 ? '读取占用失败'
                 : '正在读取…'

@@ -12,7 +12,7 @@ import { browserTimeSource } from '@weq/time';
  */
 
 export function renderAppHtml(botName: string): string {
-  const title = `${escapeHtml(botName)} · 控制台`;
+  const title = `${escapeHtml(botName)} - 控制台`;
   return `<!doctype html>
 <html lang="zh-CN" data-theme="light">
 <head>
@@ -39,7 +39,7 @@ function escapeHtml(s: string): string {
   );
 }
 
-/* ── 样式：复刻 WeQ 视觉语言（极光 + 几何线 + 玻璃拟态）· 浅/深双模式 ────────── */
+/* ── 样式：复刻 WeQ 视觉语言（极光 + 几何线 + 玻璃拟态）/ 浅/深双模式 ────────── */
 const CSS = `
 :root {
   --accent: #0099ff;
@@ -512,7 +512,7 @@ const JS = `
       '<div class="login-wrap"><div class="login-card">' +
         '<div class="login-logo">' + ic('bot', 30) + '</div>' +
         '<h1>' + esc(BOT_NAME) + '</h1>' +
-        '<div class="sub">克隆体 Bot · 控制台</div>' +
+        '<div class="sub">克隆体 Bot 控制台</div>' +
         '<div class="field"><label>' + ic('key', 13) + ' 访问密钥</label>' +
           '<input id="pw" class="mono" type="password" placeholder="粘贴导出时生成的 hex 密钥" autocomplete="off" /></div>' +
         '<button id="go" class="btn-primary">进入控制台</button>' +
@@ -563,7 +563,7 @@ const JS = `
         '<div class="topbar">' +
           '<div class="brand"><div class="brand-badge">' + ic('bot', 22) + '</div>' +
             '<div><div class="brand-name">' + esc(BOT_NAME) + '</div>' +
-            '<div class="brand-sub"><span class="dot"></span>在线 · 克隆体控制台</div></div></div>' +
+            '<div class="brand-sub"><span class="dot"></span>在线 克隆体控制台</div></div></div>' +
           '<div class="topbar-spacer"></div>' +
           '<button id="reloadBtn" class="icon-btn" title="重载配置（用新 config.json 完全重载）">' + ic('refresh', 17) + '</button>' +
           '<button id="themeBtn" class="icon-btn" title="切换主题">' + ic(themeIcon(), 17) + '</button>' +
@@ -640,7 +640,7 @@ const JS = `
         html += '<div class="card"><div class="rows">';
         s.byModel.forEach(function (m) {
           html += '<div class="row"><span class="label">' + ic('cpu', 14) + '<span class="mono">' + esc(m.model) + '</span></span>' +
-            '<span class="val">' + (m.calls > (m.unknownCalls || 0) ? fmtInt(m.totalTokens) + ' 已知 tok' : '用量未知') + ' · ' + m.calls + ' 次</span></div>';
+            '<span class="val">' + (m.calls > (m.unknownCalls || 0) ? fmtInt(m.totalTokens) + ' 已知 tok' : '用量未知') + '（' + m.calls + ' 次）</span></div>';
         });
         html += '</div></div>';
       }
@@ -798,7 +798,7 @@ const JS = `
     html += '<div class="section-h">' + ic('gauge', 15) + ' 行为开关</div><div class="card">' +
       swRow('cfg-ft-voice', '允许发语音', '克隆体可发语音消息（需要 TTS 服务商可用）', c.features.voice) +
       swRow('cfg-ft-group', '参与群聊', '开启后克隆体会按意愿闸决定是否在群里开口', c.features.groupChat) +
-      '<div class="switch-row"><div class="sw-label"><b>群聊回复决策</b><span>llm = 带上下文自己判断（更自然，每条群消息多一次 LLM 调用）；heuristic = 纯打分（快·省 token）</span></div>' +
+      '<div class="switch-row"><div class="sw-label"><b>群聊回复决策</b><span>llm = 带上下文自己判断（更自然，每条群消息多一次 LLM 调用）；heuristic = 纯打分（快、省 token）</span></div>' +
         '<div class="seg" id="cfg-ft-mode"><button data-v="llm" class="' + (c.features.groupReplyMode === 'llm' ? 'active' : '') + '">LLM 拟人</button>' +
         '<button data-v="heuristic" class="' + (c.features.groupReplyMode === 'heuristic' ? 'active' : '') + '">启发式</button></div></div>' +
       '</div>';
@@ -822,7 +822,7 @@ const JS = `
     if (c.ttsProviders.length > 0) {
       html += '<div class="section-h">' + ic('mic', 15) + ' TTS 服务商</div><div class="card"><div class="form-grid">';
       c.ttsProviders.forEach(function (p, i) {
-        html += provCard('tts', i, p.id, p.baseUrl, p.apiKey, p.name + ' · ' + p.vendor);
+        html += provCard('tts', i, p.id, p.baseUrl, p.apiKey, p.name + '（' + p.vendor + '）');
       });
       html += '</div></div>';
     }
@@ -913,7 +913,7 @@ const JS = `
       if (!box) return;
       api('/api/image-models').then(function(r) {
         box.innerHTML = (r.models || []).map(function(m) {
-          return '<div class="switch-row"><div class="sw-label"><b>' + esc(m.name) + '</b><span>' + (m.kind === 'filter' ? '筛图模型' : '识别模型') + ' · ' + esc(m.sizeLabel) + '</span></div><button class="sh-btn image-model-action" data-model="' + esc(m.id) + '" data-action="' + (m.downloaded ? 'delete' : 'download') + '">' + ic(m.downloaded ? 'trash' : 'download', 13) + (m.downloaded ? ' 删除' : ' 下载') + '</button></div>';
+          return '<div class="switch-row"><div class="sw-label"><b>' + esc(m.name) + '</b><span>' + (m.kind === 'filter' ? '筛图模型' : '识别模型') + '（' + esc(m.sizeLabel) + '）</span></div><button class="sh-btn image-model-action" data-model="' + esc(m.id) + '" data-action="' + (m.downloaded ? 'delete' : 'download') + '">' + ic(m.downloaded ? 'trash' : 'download', 13) + (m.downloaded ? ' 删除' : ' 下载') + '</button></div>';
         }).join('');
         box.querySelectorAll('.image-model-action').forEach(function(button) {
           button.onclick = function() {
@@ -1023,7 +1023,7 @@ const JS = `
           var badge = s.described
             ? '<span class="stk-badge on">已解析</span>'
             : '<span class="stk-badge rand">随机发</span>';
-          var desc = s.described ? esc(s.description || s.scenario) : '未解析 · 无文字说明';
+          var desc = s.described ? esc(s.description || s.scenario) : '未解析，无文字说明';
           return '<div class="stk" data-md5="' + esc(s.md5) + '">' +
             '<button class="stk-del" title="删除">' + ic('trash', 13) + '</button>' +
             '<img class="stk-img" src="' + src + '" alt="表情" loading="lazy" />' +

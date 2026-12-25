@@ -127,7 +127,7 @@ it.each(['group', 'c2c'] as const)(
     })) as Message[];
     const copied = selectedMessagesText(messages, conversation, self);
     expect(readFileSync(outputPath, 'utf8')).toBe(copied);
-    expect(copied).toContain('小明 (123456789) · 2026-11-06 13:20:00');
+    expect(copied).toContain('小明 (123456789)  2026-11-06 13:20:00');
     expect(copied).toContain('> 小明 (123456789)\n> 长引用');
     expect(copied).toContain('标题：校园活动\n描述：本周安排\n链接：https://example.com/events');
     expect(copied).toContain('[聊天记录]\n  小王 (112233445)');

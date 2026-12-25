@@ -203,7 +203,7 @@ export function generatedAggregateRow(
         ? {
             id: `merged:${kind}:preview`,
             senderId: null,
-            body: `${latestPreview.otherUser.displayName} · ${latestPreview.lastMessage?.body}`,
+            body: `${latestPreview.otherUser.displayName}：${latestPreview.lastMessage?.body}`,
             createdAt: latestPreview.updatedAt,
           }
         : null,

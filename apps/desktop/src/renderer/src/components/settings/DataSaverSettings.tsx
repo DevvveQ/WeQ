@@ -131,7 +131,7 @@ export function DataSaverSettings() {
       >
         <Row
           label="启用方式"
-          desc={`${enabled ? '正在节省流量' : '正常加载'} · 本端：${describe(local)}${IS_WEB ? ` · 宿主：${describe(host)}` : ''}`}
+          desc={`${enabled ? '正在节省流量' : '正常加载'}，本端：${describe(local)}${IS_WEB ? `，宿主：${describe(host)}` : ''}`}
           control={
             <SegmentedControl<DataSaverMode>
               label="省流量模式"

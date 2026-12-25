@@ -91,9 +91,9 @@ export type ToolId = 'key-scan' | 'other-device-key' | 'capture' | 'reverse' | '
 const TOOLS: { id: ToolId; label: string; desc: string }[] = [
   { id: 'key-scan', label: '密钥扫描', desc: '只读内存扫描主密钥' },
   { id: 'other-device-key', label: '其它设备密钥', desc: '获取账号其它设备的密钥' },
-  { id: 'capture', label: 'QQNT 抓包', desc: '网卡收发包 · 解密展开' },
+  { id: 'capture', label: 'QQNT 抓包', desc: '网卡收发包、解密展开' },
   { id: 'reverse', label: 'Protobuf/JCE 逆向', desc: 'hex/base64 → 简洁 JSON' },
-  { id: 'login-accounts', label: 'QQ 登录账号管理', desc: '快速登录 · 删除账号 · 更换设备标识' },
+  { id: 'login-accounts', label: 'QQ 登录账号管理', desc: '快速登录、删除账号、更换设备标识' },
 ];
 
 const TOOL_ICONS = MAINTENANCE_TOOL_ICONS;
@@ -247,7 +247,7 @@ function KeyContextDump({
       }
       legend={
         <>
-          前 256B + 后 256B · <b>高亮</b> = 密钥
+          前 256B + 后 256B，<b>高亮</b> = 密钥
         </>
       }
       hex={contextHex}
@@ -277,7 +277,7 @@ function SaltHeaderDump({
       }
       legend={
         <>
-          偏移 0x{saltStart.toString(16)}–0x{(saltEnd - 1).toString(16)} · <b>高亮</b> =
+          偏移 0x{saltStart.toString(16)}–0x{(saltEnd - 1).toString(16)}，<b>高亮</b> =
           key_meta（发包内容）
         </>
       }
@@ -722,8 +722,8 @@ export function WonderfulToolsDialog({
                                 disabled={busy}
                                 title={
                                   online
-                                    ? `在线 · PID ${acc.pid} · 上次登录 ${humanTime(acc.lastLoginAt)}，点击扫描密钥`
-                                    : `离线账号 · 上次登录 ${humanTime(acc.lastLoginAt)}，点击尝试扫描`
+                                    ? `在线（PID ${acc.pid}），上次登录 ${humanTime(acc.lastLoginAt)}，点击扫描密钥`
+                                    : `离线账号，上次登录 ${humanTime(acc.lastLoginAt)}，点击尝试扫描`
                                 }
                               >
                                 <span className="weq-wtools-card-avatar">

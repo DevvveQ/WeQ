@@ -141,8 +141,8 @@ it('成员仅对选定名单分批补缓存，缺资料不丢身份，完整来�
       customLabels: labels,
     };
     await writeGroupDirectory([group], 'txt', join(root, 'groups.txt'));
-    expect(await readFile(join(root, 'groups.txt'), 'utf8')).toContain('同名 · 设置者：u_one');
-    expect(await readFile(join(root, 'groups.txt'), 'utf8')).toContain('同名 · 设置者：u_two');
+    expect(await readFile(join(root, 'groups.txt'), 'utf8')).toContain('同名，设置者：u_one');
+    expect(await readFile(join(root, 'groups.txt'), 'utf8')).toContain('同名，设置者：u_two');
     await writeGroupDirectory([group], 'json', join(root, 'groups.json'), { profile: 'full' });
     expect(await readFile(join(root, 'groups.json'), 'utf8')).toContain('9007199254740993123');
   } finally {

@@ -55,7 +55,7 @@ function Part({
         <summary>
           合并转发
           <NumericText>
-            {part.messages?.length ? ` · ${part.messages.length} 条` : ' · 未展开'}
+            {part.messages?.length ? `（${part.messages.length} 条）` : '（未展开）'}
           </NumericText>
         </summary>
         {part.messages?.map((message) => (
@@ -66,7 +66,7 @@ function Part({
   if (part.type === 'text') return <span data-privacy-sensitive>{part.text}</span>;
   const unavailable = (
     <span className="weq-ev-unavailable">
-      <span data-privacy-sensitive>{part.text}</span> · 媒体不可用
+      <span data-privacy-sensitive>{part.text}</span>（媒体不可用）
     </span>
   );
   const path = part.path;
@@ -532,8 +532,8 @@ export function ExportViewer({
                     '条数待统计'
                   ) : (
                     <NumericText>{`约 ${item.messageCount} 条`}</NumericText>
-                  )}{' '}
-                  · {item.format.toUpperCase()} ·{' '}
+                  )}
+                  ，{item.format.toUpperCase()}，
                   <span className="weq-number weq-number-inherit">
                     {(item.bytes / 1048576).toFixed(1)}
                   </span>{' '}

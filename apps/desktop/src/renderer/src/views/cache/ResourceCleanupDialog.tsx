@@ -426,11 +426,23 @@ export function ResourceCleanupDialog({
     }
   };
   const describeTarget = (description: string) => {
-    const [id, variant, ...rest] = description.split(' · ');
+    const match = /^([^/]+?)\s*\/\s*([^：]+?)(?:：(.*))?$/.exec(description);
+    let id: string;
+    let variant: string | undefined;
+    let rest: string;
+    if (match) {
+      id = match[1]!.trim();
+      variant = match[2]!.trim();
+      rest = match[3]?.trim() ?? '';
+    } else {
+      const [legacyId, legacyVariant, ...legacyRest] = description.split(' \u00b7 ');
+      id = legacyId ?? description;
+      variant = legacyVariant;
+      rest = legacyRest.join('，');
+    }
+    const label = targets.find((item) => item.id === id)?.label ?? id;
     const scope = variant === 'ori' ? '原文件' : variant === 'thumb' ? '缩略图' : '';
-    return [targets.find((item) => item.id === id)?.label ?? id, scope, ...rest]
-      .filter(Boolean)
-      .join(' · ');
+    return `${label}${scope ? `（${scope}）` : ''}${rest ? `：${rest}` : ''}`;
   };
 
   const setCustomVariant = (id: string, variant: CleanupVariant): void => {
@@ -499,8 +511,8 @@ export function ResourceCleanupDialog({
             {operation?.status === 'running' ? (
               <>
                 <span>
-                  {operation.current ? `${describeTarget(operation.current)} · ` : ''}
-                  <NumericText>{`已处理 ${operation.processed} / ${operation.total} 类 · 失败 ${operation.failed} 个文件`}</NumericText>
+                  {operation.current ? `${describeTarget(operation.current)}，` : ''}
+                  <NumericText>{`已处理 ${operation.processed} / ${operation.total} 类，失败 ${operation.failed} 个文件`}</NumericText>
                 </span>
                 <TaskProgressBar
                   label="资源清理进度"
@@ -697,7 +709,7 @@ function PickStage({
             <strong>
               <span className="weq-number weq-number-inherit">{customInstructions.length}</span>
             </strong>{' '}
-            项 · 预计清理{' '}
+            项，预计清理{' '}
             <strong>
               <span className="weq-number weq-number-inherit">{fmtBytes(selBytes)}</span>
             </strong>
@@ -923,7 +935,7 @@ function DoneStage({
             </span>
             <em className="weq-clean-review-variant">{VARIANT_LABEL[item.variant]}</em>
             <span className="weq-clean-review-size">
-              <span className="weq-number weq-number-inherit">{fmtBytes(item.freedBytes)}</span> ·
+              <span className="weq-number weq-number-inherit">{fmtBytes(item.freedBytes)}</span>，
               失败 <span className="weq-number weq-number-inherit">{item.failed}</span>
             </span>
           </div>

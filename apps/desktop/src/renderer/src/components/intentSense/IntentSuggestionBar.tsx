@@ -633,8 +633,7 @@ export function IntentSuggestionBar({
               <span className="weq-int-suggest-empty weq-int-suggest-expired" title={emptyText}>
                 <span className="weq-int-suggest-expired-label">上次推荐已过期</span>
                 <span className="weq-int-suggest-expired-age">
-                  {' '}
-                  · <NumericText>{expiredAge}</NumericText>前
+                  （<NumericText>{expiredAge}</NumericText>前）
                 </span>
               </span>
             ) : list.length === 0 ? (

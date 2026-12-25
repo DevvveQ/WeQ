@@ -440,7 +440,7 @@ export function GroupLuckyWordDialog({
                               <small>{entry.word.desc || '暂无含义'}</small>
                               <small className="weq-lucky-word-row-meta">
                                 {isEquipped
-                                  ? `默认 · 点亮 ${lit}/${entry.word.charCount}`
+                                  ? `默认，点亮 ${lit}/${entry.word.charCount}`
                                   : `${entry.word.charCount} 个字符`}
                               </small>
                             </span>
@@ -473,7 +473,7 @@ export function GroupLuckyWordDialog({
                         `字符数 ${catalogWord.charCount}`,
                         ...(equipped?.word.wordId === String(catalogWord.id)
                           ? [
-                              `群默认 · 已点亮 ${equipped.lightUp.litCharCount}/${catalogWord.charCount}`,
+                              `群默认，已点亮 ${equipped.lightUp.litCharCount}/${catalogWord.charCount}`,
                             ]
                           : []),
                       ]

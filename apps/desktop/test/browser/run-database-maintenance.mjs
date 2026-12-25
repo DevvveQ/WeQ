@@ -151,7 +151,7 @@ try {
   const queuedDeep = scanDatabases.getByRole('listitem').filter({ hasText: 'nt_msg.db' });
   assert.equal(await queuedDeep.count(), 1);
   await queuedDeep.getByText('等待深度体检', { exact: true }).waitFor();
-  await queuedDeep.getByText('快速体检完成 · 发现 1 个坏页，尚未定位').waitFor();
+  await queuedDeep.getByText('快速体检完成，发现 1 个坏页，尚未定位').waitFor();
   await assertScanLayout();
   await button('开始补充检查').click();
   await button('暂停体检').waitFor();
@@ -190,7 +190,7 @@ try {
   await page.evaluate(() => window.maintenanceQa.complete());
   await button('进入修复').waitFor();
   assert.equal(await tab('体检进度与结果').getAttribute('aria-selected'), 'true');
-  await page.getByText('空闲叶页 · 页 4,663,083', { exact: true }).waitFor();
+  await page.getByText('空闲叶页：页 4,663,083', { exact: true }).waitFor();
   await summary.getByRole('button', { name: '追加体检' }).click();
   await page.getByRole('radio', { checked: true, name: '深度体检' }).waitFor();
   await tab('体检进度与结果').click();

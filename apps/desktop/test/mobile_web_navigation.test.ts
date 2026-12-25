@@ -449,7 +449,7 @@ it.each([
     subType: 1028,
     subTypeName: '听歌中',
     displayStatus: '在线 - 听歌中',
-    expected: '在线·听歌中',
+    expected: '在线听歌中',
   },
   {
     type: 10,
@@ -458,7 +458,7 @@ it.each([
     subTypeName: '',
     displayStatus: 'awa',
     customStatus: { faceId: 66, faceType: 1, text: 'awa' },
-    expected: '在线·awa',
+    expected: '在线awa',
   },
 ])('顶栏显示实际状态：$expected', async ({ expected, ...status }) => {
   onlineStatusQuery.mockReturnValue({ data: { ...status, uid: 'u_fixture' } });
@@ -506,7 +506,7 @@ it.each(['awa', '在线 - awa'])('所有入口均并列展示传统与自定义�
     },
   });
   await act(async () => root.render(createElement(OnlineStatus, { uid: 'u_fixture' })));
-  expect(host.textContent).toBe('在线·awa');
+  expect(host.textContent).toBe('在线awa');
   expect(host.firstElementChild?.getAttribute('title')).toBe('在线 - awa');
   expect(host.querySelector('img')?.getAttribute('alt')).toBe('合成状态表情');
 });
@@ -535,8 +535,8 @@ it('会话标题在手机与桌面均并列展示传统与自定义状态', asyn
     ),
   );
   expect(host.querySelector('.chat-title strong')?.textContent).toBe('合成昵称 (00.3.12)');
-  expect(host.querySelector('.chat-status-desktop')?.textContent).toBe('在线·今天是晴天');
-  expect(host.querySelector('.chat-status-mobile')?.textContent).toBe('在线·今天是晴天');
+  expect(host.querySelector('.chat-status-desktop')?.textContent).toBe('在线今天是晴天');
+  expect(host.querySelector('.chat-status-mobile')?.textContent).toBe('在线今天是晴天');
   expect(host.querySelector('.chat-status-mobile img')?.getAttribute('alt')).toBe('合成状态表情');
 });
 

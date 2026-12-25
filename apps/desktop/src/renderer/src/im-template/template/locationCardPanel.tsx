@@ -32,7 +32,7 @@ export type LocationCardPayload = Extract<ArkPayload, { type: 'location' }>;
  * 位置那一栏的紧凑预览 —— 不重复画一张静态地图卡片。
  *
  * 上方已经有一张**可交互**的选点地图 + 四个字段，再叠一张静态地图卡预览纯属重复，
- * 还把面板顶得很高、严重挤压输入区。这里只留一行摘要（地址 · 省市区），高度约
+ * 还把面板顶得很高、严重挤压输入区。这里只留一行摘要（地址、省市区），高度约
  * 40px；真要确认整卡效果，气泡里收到的卡就是最终样子。
  */
 function LocationPreviewCompact({ draft }: { draft: ArkLocationDraft }) {
@@ -51,7 +51,7 @@ function LocationPreviewCompact({ draft }: { draft: ArkLocationDraft }) {
               <em>{region}</em>
             </>
           ) : (
-            <span className={cn('ark-loc-preview-hint')}>地点名称 · 省市区 · 地图落点</span>
+            <span className={cn('ark-loc-preview-hint')}>地点名称、省市区、地图落点</span>
           )}
         </span>
       </div>

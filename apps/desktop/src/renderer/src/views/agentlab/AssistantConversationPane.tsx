@@ -148,7 +148,7 @@ function AssistantConversationWorkspace({
         key: `${model.providerId}::${model.id}`,
         providerId: model.providerId,
         model: model.id,
-        label: `${names.get(model.providerId) ?? model.providerId} · ${model.label ?? model.id}`,
+        label: `${names.get(model.providerId) ?? model.providerId} / ${model.label ?? model.id}`,
       }));
   }, [providers.data, modelConfigs.data]);
 

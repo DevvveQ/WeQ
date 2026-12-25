@@ -88,9 +88,9 @@ it('消息详情显示发送者头像，二进制字段打开只读 Hex 和 Prot
     expect(document.querySelector('.weq-message-detail-sender time')).toBeTruthy();
     act(() => button('元数据').click());
     expect(document.querySelector('.weq-blob-dialog')).toBeNull();
-    act(() => button('2 字节 · 查看 Hex').click());
+    act(() => button('2 字节（查看 Hex）').click());
     const viewer = document.querySelector('.weq-blob-dialog')!;
-    expect(viewer.textContent).toContain('二进制数据 · 消息正文');
+    expect(viewer.textContent).toContain('二进制数据（消息正文）');
     expect(viewer.textContent).toContain('只读');
     expect(
       [...viewer.querySelectorAll('.weq-blob-byte:not(.is-pad)')].map((byte) => byte.textContent),
@@ -100,7 +100,7 @@ it('消息详情显示发送者头像，二进制字段打开只读 Hex 和 Prot
     expect(viewer.classList.contains('is-proto')).toBe(true);
     act(() => viewer.querySelector<HTMLButtonElement>('button[aria-label="关闭"]')!.click());
     expect(document.querySelector('.weq-blob-dialog')).toBeNull();
-    expect(button('2 字节 · 查看 Hex')).toBeTruthy();
+    expect(button('2 字节（查看 Hex）')).toBeTruthy();
   } finally {
     act(() => root.unmount());
     host.remove();

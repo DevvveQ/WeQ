@@ -186,7 +186,7 @@ export function NotificationScopeEditor({
       )}
       {open && (
         <ToolSurface
-          title={`${NOTIFICATION_LABELS[event]} · 默认提醒范围`}
+          title={`${NOTIFICATION_LABELS[event]}：默认提醒范围`}
           presentation="modal"
           draft={
             mode !== savedMode ||
@@ -200,7 +200,7 @@ export function NotificationScopeEditor({
           {(requestClose) => (
             <div className="weq-notification-scope-editor">
               <PageShell
-                title={`${NOTIFICATION_LABELS[event]} · 默认提醒范围`}
+                title={`${NOTIFICATION_LABELS[event]}：默认提醒范围`}
                 onClose={requestClose}
                 actions={
                   <button

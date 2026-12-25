@@ -855,7 +855,7 @@ function statsToHtml(e: EmotionWithInteraction): string {
   if (cmtTotal > 0) parts.push(`<span class="cmt-count">💬 ${cmtTotal} 条评论</span>`);
   if (e.forwardNum !== undefined) parts.push(`<span>转发 ${e.forwardNum}</span>`);
   if (parts.length === 0) return '';
-  return `<div class="stats">${parts.join('<span class="sep">·</span>')}</div>`;
+  return `<div class="stats">${parts.join('')}</div>`;
 }
 
 function interactionCoverageText(e: EmotionWithInteraction): string {
@@ -872,7 +872,7 @@ function interactionCoverageText(e: EmotionWithInteraction): string {
     label('评论', e.interactionCoverage.comments),
     label('回复', e.interactionCoverage.replies),
     label('点赞名单', e.interactionCoverage.likes),
-  ].join(' · ');
+  ].join('，');
 }
 
 /** 视频卡片：下载了走本地 `media/`（poster 封面 + 本体 mp4），否则引用远端本体。 */
@@ -951,7 +951,7 @@ function emotionToHtml(
     avatarElement(author.uin, author.name) +
     '<div class="who">' +
     `<strong>${escapeHtml(author.name || 'QQ 用户')}</strong>` +
-    `<small>${when}${privateBadge ? ` · ${privateBadge}` : ''}</small>` +
+    `<small>${when}${privateBadge ? ` ${privateBadge}` : ''}</small>` +
     '</div></header>';
   const content = e.content ? `<div class="content">${qzoneTextToHtml(e.content)}</div>` : '';
   const pictures =
@@ -987,15 +987,15 @@ function buildHtmlDoc(name: string, uin: string, count: number, postsHtml: strin
     avatarElement(uin, name) +
     '<div class="profile-main">' +
     `<h1>${title} 的 QQ 空间</h1>` +
-    `<p>${uin ? `QQ ${escapeHtml(uin)} · ` : ''}说说导出 · 共 ${count} 条 · 导出于 ${exportedAt}</p>` +
+    `<p>${uin ? `QQ ${escapeHtml(uin)}，` : ''}说说导出，共 ${count} 条，导出于 ${exportedAt}</p>` +
     '</div></header>';
   return (
     '<!DOCTYPE html>\n<html lang="zh-CN">\n<head>\n<meta charset="utf-8">\n' +
     '<meta name="viewport" content="width=device-width,initial-scale=1">\n' +
-    `<title>${title} · QQ 空间说说</title>\n<style>${QZONE_HTML_STYLE}</style>\n</head>\n<body>\n` +
+    `<title>${title} - QQ 空间说说</title>\n<style>${QZONE_HTML_STYLE}</style>\n</head>\n<body>\n` +
     `<div class="wrap">\n${profile}\n` +
     `<main class="post-list">\n${postsHtml}\n</main>\n` +
-    `<footer class="foot">共 ${count} 条说说 · 导出于 ${exportedAt}</footer>\n</div>\n` +
+    `<footer class="foot">共 ${count} 条说说，导出于 ${exportedAt}</footer>\n</div>\n` +
     `${QZONE_HTML_SCRIPT}\n</body>\n</html>\n`
   );
 }

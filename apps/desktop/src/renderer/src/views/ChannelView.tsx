@@ -829,7 +829,7 @@ export function ChannelView({
                   onClick={() => void memberships.refetch()}
                   title={memberships.error.message}
                 >
-                  频道加载失败 · 重试
+                  频道加载失败，重试
                 </button>
               )}
               {memberships.data?.length === 0 && <small>还没有加入频道</small>}
@@ -932,7 +932,7 @@ export function ChannelView({
               <section className="weq-channel-search-results" aria-label="频道搜索结果">
                 <div className="weq-channel-feed-tools">
                   <span className="weq-channel-subchannel-kind">
-                    频道全局搜索{searchHits.length > 0 ? ` · ${searchHits.length} 条` : ''}
+                    频道全局搜索{searchHits.length > 0 ? `（${searchHits.length} 条）` : ''}
                   </span>
                   <button
                     type="button"
@@ -1068,7 +1068,7 @@ export function ChannelView({
             ) : subchannelKind === 'text' ? (
               <>
                 <div className="weq-channel-feed-tools">
-                  <span className="weq-channel-subchannel-kind">文字子频道 · 只读</span>
+                  <span className="weq-channel-subchannel-kind">文字子频道（只读）</span>
                   <button
                     type="button"
                     className="weq-channel-icon-button"

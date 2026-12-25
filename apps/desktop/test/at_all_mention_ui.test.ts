@@ -50,7 +50,7 @@ describe('全体候选真实菜单与输入区', () => {
               onSelect: select,
               atAll: {
                 selectable,
-                summary: '个人 2 · 群 4',
+                summary: '个人 2，群 4',
                 detail: '本账号剩余 2 次，群剩余 4 次',
               },
             }),
@@ -60,7 +60,7 @@ describe('全体候选真实菜单与输入区', () => {
       const button = host.querySelector<HTMLButtonElement>('button')!;
       expect(button.disabled).toBe(true);
       expect(button.getAttribute('aria-selected')).toBe('false');
-      expect(button.querySelector('.mention-all-quota')?.textContent).toBe('个人 2 · 群 4');
+      expect(button.querySelector('.mention-all-quota')?.textContent).toBe('个人 2，群 4');
       act(() => button.click());
       expect(select).not.toHaveBeenCalled();
       await render(true);

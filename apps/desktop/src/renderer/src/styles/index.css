@@ -8071,7 +8071,7 @@ html[data-theme='dark'] .weq-ark-container.weq-ark-vote:hover {
   background: #f0f0f0;
   display: block;
 }
-/* 位置卡：真·QQ 位置服务静态图 (.weq-ark-map-img) 铺在最底，图钉/地名叠在上层。
+/* 位置卡：真实 QQ 位置服务静态图 (.weq-ark-map-img) 铺在最底，图钉/地名叠在上层。
    下面这层 CSS 仿地图底纹保留为兜底——静态图加载失败 (onError 隐藏 img) 时透出。 */
 .weq-ark-map-view {
   position: relative;
@@ -8096,7 +8096,7 @@ html[data-theme='dark'] .weq-ark-container.weq-ark-vote:hover {
     linear-gradient(90deg, rgba(0, 0, 0, 0.035) 1px, transparent 1px) 0 0 / 24px 100%,
     linear-gradient(160deg, #edf0ea, #e2e6df);
 }
-/* 真·静态地图图层：铺满整卡，压在假底纹之上、图钉/地名之下。 */
+/* 真实静态地图图层：铺满整卡，压在假底纹之上、图钉/地名之下。 */
 .weq-ark-map-img {
   position: absolute;
   inset: 0;
@@ -11572,7 +11572,7 @@ html[data-theme='dark'] .weq-persona-modal {
     #171d25;
 }
 
-/* ── 服务商配置灯箱（AgentLab / TTS 新建·编辑共用）────────────────────────────
+/* ── 服务商配置灯箱（AgentLab / TTS 新建、编辑共用）────────────────────────────
  * 新建 provider 不再在设置面板里就地展开，而是新开一个灯箱卡片完成，
  * 与「新建克隆」等弹窗保持一致的直觉。 */
 .weq-provider-modal {
@@ -13325,9 +13325,9 @@ html[data-theme='dark'] .weq-provider-modal {
    RecalledMessagesModal）
    两个面板是同一套骨架：顶部工具栏（下拉筛选 + 消息正文搜索）+ 每条消息一张卡片，
    卡片之间以一条细分割线隔开。卡片头承载一行元信息，卡片体是原消息气泡 ——
-     · 撤回面板：谁撤回了谁的消息 + 撤回时间 + 跳转；气泡自带的 .weq-msg-recall-tag
+     - 撤回面板：谁撤回了谁的消息 + 撤回时间 + 跳转；气泡自带的 .weq-msg-recall-tag
        被抑制（hideRecallTag），两处撤回标识不再互相重叠；
-     · 删除面板：删除来源（WeQ / QQ 删除）+ 谁的的消息 + 发送时间 + 恢复；气泡自带的
+     - 删除面板：删除来源（WeQ / QQ 删除）+ 谁的的消息 + 发送时间 + 恢复；气泡自带的
        「已删除 / QQ删除」徽标被抑制（hideDeletedBadge）。
    ───────────────────────────────────────────────────────────────────────── */
 .weq-msglist-toolbar {

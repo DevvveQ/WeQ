@@ -57,7 +57,7 @@ it('持久保存真实结果及阅读位置，重开不重新计算', async () =
   });
   expect((await reopened.version(request.id, 1))?.request.scope.startTime).toBeUndefined();
   expect((await reopened.version(request.id, 2))?.request.scope.startTime).toBe(10);
-  expect((await reopened.list())[0]?.request.period).toBe('1970-01-01 至 1970-01-01 · 北京时间');
+  expect((await reopened.list())[0]?.request.period).toBe('1970-01-01 至 1970-01-01（北京时间）');
 });
 it('失败保留已完成阶段，继续只重算未完成部分', async () => {
   let fail = true;
@@ -167,7 +167,7 @@ it('刷新失败保留上次成功结果，切号退出使未完成任务待继�
   await vi.waitFor(async () => expect((await service.get(request.id)).status).toBe('failed'));
   expect((await service.get(request.id)).results.report).toEqual({ count: 7 });
   const summary = (await service.list())[0]!;
-  expect(summary.request.period).toBe('2026-11-01 至 2026-11-01 · 北京时间');
+  expect(summary.request.period).toBe('2026-11-01 至 2026-11-01（北京时间）');
   expect(summary.resultRequest?.scope).toEqual(request.scope);
   expect(summary.resultRequest?.period).toBe('全部本地历史');
   const unfinished = new AnalysisReportsService(
@@ -210,7 +210,7 @@ it('旧报告从成功版本恢复真实范围，修正过期 period，不把新
   const reopened = new AnalysisReportsService(root, async () => null, worker);
   cleanups.push(() => reopened.dispose());
   for (const report of [await reopened.get(request.id), ...(await reopened.list())]) {
-    expect(report.request.period).toBe('2026-11-01 至 2026-11-01 · 北京时间');
+    expect(report.request.period).toBe('2026-11-01 至 2026-11-01（北京时间）');
     expect(report.resultRequest?.scope).toEqual(request.scope);
     expect(report.resultRequest?.period).toBe('全部本地历史');
   }

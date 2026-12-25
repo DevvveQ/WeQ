@@ -189,7 +189,7 @@ export function buildUnreadDock(input: {
     const seq = highlight.msgSeq;
     if (!seq) continue;
     // 同一 seq 命中多个类别时保留先到的那个（跳一次就够）。若其中有群提醒词，
-    // 把命中的关键词挂上，让跳转坞显示「群提醒词·喵喵喵1」。
+    // 把命中的关键词挂上，让跳转坞显示「群提醒词：喵喵喵1」。
     const existing = bySeq.get(seq);
     const senderUid =
       highlight.senderUid && highlight.senderUid !== '0' ? highlight.senderUid : undefined;

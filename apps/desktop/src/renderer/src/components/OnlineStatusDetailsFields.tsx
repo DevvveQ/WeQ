@@ -163,7 +163,7 @@ export function WeatherStatusFields({
 
   const Icon = weatherIcon(draft.condition);
   const temperature = weatherTemperature(draft.temperature);
-  const location = [city?.name, district?.name].filter(Boolean).join(' · ');
+  const location = [city?.name, district?.name].filter(Boolean).join(' ');
   return (
     <section className="weq-status-details" aria-label="天气设置">
       <div className="weq-status-details-preview">

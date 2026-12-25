@@ -74,7 +74,7 @@ export function AtPage({ page, data, active }: ReportPageProps<AtPageData>): Rea
     <PageFrame page={page} active={active} ghost="@" tone="#3d5a99">
       <div className="weq-call">
         <header className="weq-call-kicker weq-report-line" style={{ '--i': 1 } as CSSProperties}>
-          <span>{reportEraLabel(data.year)} · @ 与被 @</span>
+          <span>{reportEraLabel(data.year)} / @ 与被 @</span>
           <span className="weq-call-kicker-meta">
             <b className="weq-number">{fmt(data.atPeople)}</b> 个名字喊出去
             <i aria-hidden>/</i>
@@ -126,9 +126,8 @@ export function AtPage({ page, data, active }: ReportPageProps<AtPageData>): Rea
             sub={
               data.atTop ? (
                 <>
-                  最常被点到：<em data-privacy-sensitive>{data.atTop.name}</em>
-                  <i aria-hidden> · </i>
-                  <b className="weq-number">{fmt(data.atTop.count)}</b> 次
+                  最常被点到：<em data-privacy-sensitive>{data.atTop.name}</em>（
+                  <b className="weq-number">{fmt(data.atTop.count)}</b> 次）
                 </>
               ) : (
                 <>{timePhrase}，你还没把谁的名字单独拎出来过。</>
@@ -146,9 +145,8 @@ export function AtPage({ page, data, active }: ReportPageProps<AtPageData>): Rea
             sub={
               data.atMeTop ? (
                 <>
-                  最多的一声在 <em data-privacy-sensitive>{data.atMeTop.groupName}</em>
-                  <i aria-hidden> · </i>
-                  <b className="weq-number">{fmt(data.atMeTop.count)}</b> 次
+                  最多的一声在 <em data-privacy-sensitive>{data.atMeTop.groupName}</em>（
+                  <b className="weq-number">{fmt(data.atMeTop.count)}</b> 次）
                 </>
               ) : (
                 <>还没有哪个群反复喊你的名字。</>
@@ -334,7 +332,7 @@ function CallArcs({
           {mineHidden > 0 ? `，另有 ${fmt(mineHidden)} 个` : ''}
           {mineName ? (
             <>
-              <i aria-hidden> · </i>最常喊 <em data-privacy-sensitive>{mineName}</em>
+              ，最常喊 <em data-privacy-sensitive>{mineName}</em>
             </>
           ) : null}
         </span>

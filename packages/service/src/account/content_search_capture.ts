@@ -75,7 +75,7 @@ export function contentReadingRecords(
               target: { kind: 'groupBulletin' as const, groupCode: owner, bulletinId: id },
               title: content.slice(0, 100),
               content,
-              sourceName: `群 ${owner} · 公告`,
+              sourceName: `群 ${owner}（公告）`,
               time: Number(row.msgTime ?? row.publishTime ?? 0),
             },
           ]
@@ -91,9 +91,9 @@ export function contentReadingRecords(
         ? [
             {
               target: { kind: 'groupEssence' as const, groupCode: owner, msgSeq: seq },
-              title: `群精华 · ${text(row.senderNick) || seq}`,
+              title: `群精华：${text(row.senderNick) || seq}`,
               content,
-              sourceName: `群 ${owner} · 精华`,
+              sourceName: `群 ${owner}（精华）`,
               time: Number(row.senderTime ?? row.operatorTime ?? 0),
             },
           ]
@@ -136,7 +136,7 @@ export function contentReadingRecords(
                 ...(row.parentCommentId ? { parentCommentId: text(row.parentCommentId) } : {}),
                 ...(row.replyId ? { replyId: text(row.replyId) } : {}),
               },
-              title: `${text(row.nickname) || text(row.uin)} · ${row.isReply ? '回复' : '评论'}`,
+              title: `${text(row.nickname) || text(row.uin)}（${row.isReply ? '回复' : '评论'}）`,
               content,
               sourceName: `空间 ${owner}`,
               time: Number(row.time ?? 0),

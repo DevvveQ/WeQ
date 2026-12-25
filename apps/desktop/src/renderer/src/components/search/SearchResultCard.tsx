@@ -87,20 +87,17 @@ export function SearchResultCard({
             />
           )}
           {!hit.target && !sourceLabel && !hit.isFriend
-            ? ` · ${hit.temporary ? '临时会话' : hit.hasConversation ? '本地会话' : '本地资料'}`
-            : null}
-          {' · '}
+            ? `（${hit.temporary ? '临时会话' : hit.hasConversation ? '本地会话' : '本地资料'}）`
+            : null}{' '}
           <span data-privacy-sensitive>{literal.render(hit.uin || hit.uid)}</span>
           {hit.nick && hit.nick !== title ? (
             <>
-              {' '}
-              · <span data-privacy-sensitive>{names.render(hit.nick)}</span>
+              ，<span data-privacy-sensitive>{names.render(hit.nick)}</span>
             </>
           ) : null}
           {matchedAlias ? (
             <>
-              {' '}
-              · <span data-privacy-sensitive>{names.render(matchedAlias)}</span>
+              ，<span data-privacy-sensitive>{names.render(matchedAlias)}</span>
             </>
           ) : null}
         </span>
@@ -126,20 +123,17 @@ export function SearchResultCard({
             />
           )}
           {!hit.target && !hit.inDirectory
-            ? ` · ${hit.hasConversation ? '本地群会话' : '本地群资料'}`
-            : null}
-          {' · '}
+            ? `（${hit.hasConversation ? '本地群会话' : '本地群资料'}）`
+            : null}{' '}
           <span data-privacy-sensitive>{literal.render(hit.groupCode)}</span>
           {hit.name && hit.name !== title ? (
             <>
-              {' '}
-              · <span data-privacy-sensitive>{names.render(hit.name)}</span>
+              ，<span data-privacy-sensitive>{names.render(hit.name)}</span>
             </>
           ) : null}
           {matchedAlias ? (
             <>
-              {' '}
-              · <span data-privacy-sensitive>{names.render(matchedAlias)}</span>
+              ，<span data-privacy-sensitive>{names.render(matchedAlias)}</span>
             </>
           ) : null}
         </span>
@@ -173,7 +167,7 @@ export function SearchResultCard({
           <span data-privacy-sensitive={hit.category !== 'marketEmoji' || undefined}>
             {hit.sourceName}
           </span>
-          {' · '}
+          {'：'}
           <span data-privacy-sensitive={hit.category !== 'marketEmoji' || undefined}>
             {literal.render(hit.content)}
           </span>
@@ -193,10 +187,10 @@ export function SearchResultCard({
           {hit.sourceName ? (
             <>
               <span data-privacy-sensitive>{names.render(hit.sourceName)}</span>
-              {' · '}
+              {'：'}
             </>
           ) : (
-            '本地收藏 · '
+            '本地收藏：'
           )}
           <span data-privacy-sensitive>{literal.render(hit.content)}</span>
         </span>
@@ -214,8 +208,8 @@ export function SearchResultCard({
       title = hit.kind === 'assistant' ? hit.sessionTitle : hit.title;
       subtitle = (
         <span className="weq-search-muted">
-          {hit.category === 'cloneMessage' ? '克隆' : 'WeQ 助手'} ·{' '}
-          {hit.matchType === 'title' ? '标题命中' : '正文命中'} ·{' '}
+          {hit.category === 'cloneMessage' ? '克隆' : 'WeQ 助手'}（
+          {hit.matchType === 'title' ? '标题命中' : '正文命中'}）：
           <span data-privacy-sensitive>{literal.render(hit.content)}</span>
         </span>
       );
@@ -278,7 +272,7 @@ export function SearchResultCard({
           ) : null}
           {hit.matchedBulletins ? (
             <>
-              {hit.count > 0 ? ' · ' : ''}匹配
+              {hit.count > 0 ? '，' : ''}匹配
               <strong className="weq-search-strong">
                 <span className="weq-number weq-number-inherit">{hit.matchedBulletins}</span>
               </strong>

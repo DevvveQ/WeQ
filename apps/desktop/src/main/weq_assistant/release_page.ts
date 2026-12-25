@@ -47,7 +47,7 @@ export function renderReleasePageHtml(input: ReleasePageInput): string {
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>WeQ 助手 · ${safe(input.title)}</title>
+<title>WeQ 助手 - ${safe(input.title)}</title>
 <style>
   :root {
     --accent: ${p.accent};
@@ -119,11 +119,11 @@ export function renderReleasePageHtml(input: ReleasePageInput): string {
     </div>
     <div class="card">
       <h1>${safe(input.title)}</h1>
-      <div class="ver"><span class="dot"></span>v${safe(input.version)} · 新版本已发布</div>
+      <div class="ver"><span class="dot"></span>v${safe(input.version)} 新版本已发布</div>
       <p>${safe(input.summary)}</p>
       <a class="cta" href="${safe(input.releaseUrl)}">${icon('package', 16)} 查看完整发布说明</a>
     </div>
-    <div class="foot">${icon('lock', 13)} Served locally by WeQ · localhost.weixin.qq.com</div>
+    <div class="foot">${icon('lock', 13)} Served locally by WeQ (localhost.weixin.qq.com)</div>
   </div>
 </body>
 </html>`;

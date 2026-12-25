@@ -600,14 +600,14 @@ it('personTargets 合并本地成员、漫游缓存与在线共同群，且带 s
     month: '2026-10',
     day: date,
     targets,
-    scopeLabel: '林同学 · 私聊与共同群',
+    scopeLabel: '林同学，私聊与共同群',
     senderFilter: { uid: 'u_peer', uin: '10002' },
   });
   expect(filtered.id).not.toBe(unfiltered.id);
   const { taskId } = await caller.background({ ...binding, id: filtered.id });
   await vi.runAllTimersAsync();
   expect(await caller.openTask({ ...binding, taskId: taskId! })).toMatchObject({
-    scopeLabel: '林同学 · 私聊与共同群',
+    scopeLabel: '林同学，私聊与共同群',
     senderFilter: { uid: 'u_peer', uin: '10002' },
   });
   expect((await caller.poll({ ...binding, id: filtered.id, day: date })).rows).toEqual([]);

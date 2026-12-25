@@ -29,7 +29,7 @@ Object.assign(window, { profileApprovedQa: summaryQa });
 function value(path: string, input: { uin?: string }) {
   const targetUin = input?.uin ?? base.qa.account;
   if (path === 'account.profileExtras.region')
-    return { targetUin, region: ['1', '51', '1'], regionText: '中国 · 四川 · 成都' };
+    return { targetUin, region: ['1', '51', '1'], regionText: '中国 四川 成都' };
   if (
     path === 'account.profileExtras.educationHistory' &&
     new URLSearchParams(location.search).has('empty-basics')

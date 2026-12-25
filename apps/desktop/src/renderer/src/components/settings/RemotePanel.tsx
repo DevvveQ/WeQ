@@ -526,7 +526,7 @@ export function RemotePanel({
                 <span>
                   {request.scope === 'web:access'
                     ? '核对校验码并选择要授权的账号'
-                    : '核对手机上的校验码 · 仅在线状态'}
+                    : '核对手机上的校验码（仅在线状态）'}
                 </span>
                 <code className="weq-remote-code">{request.code}</code>
               </div>
@@ -607,7 +607,7 @@ export function RemotePanel({
                               </span>
                               <span className="weq-remote-account-number">
                                 <NumericText>{account.uin}</NumericText>
-                                {account.static ? ' · 静态备份' : null}
+                                {account.static ? '（静态备份）' : null}
                               </span>
                             </span>
                           }

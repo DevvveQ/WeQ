@@ -49,7 +49,7 @@ function fixture() {
       getProfileRegion: async (_nt, _pid, targetUin) => ({
         targetUin,
         region: ['1', '51', '1'],
-        regionText: '中国 · 四川 · 成都',
+        regionText: '中国 四川 成都',
       }),
       getProfileSimilarity: async (_nt, _pid, _self, targetUin) => ({ targetUin, items: [] }),
     },
@@ -101,7 +101,7 @@ it('所在地补全也绑定账号与数据源，不把家乡作为所在地返�
   const { caller } = fixture();
   expect(await caller.region(binding)).toMatchObject({
     targetUin: binding.uin,
-    regionText: '中国 · 四川 · 成都',
+    regionText: '中国 四川 成都',
   });
   await expect(caller.region({ ...binding, expectedAccountConfigId: 'other' })).rejects.toThrow(
     '账号',

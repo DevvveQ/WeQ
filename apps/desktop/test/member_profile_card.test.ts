@@ -503,7 +503,7 @@ describe('群成员资料卡浮层', () => {
     const heading = [...layer().querySelectorAll('h3')].find((el) =>
       el.textContent?.startsWith('群内资料'),
     )!;
-    expect(heading.textContent).toBe('群内资料 · 合成群');
+    expect(heading.textContent).toBe('群内资料（合成群）');
     expect(heading.parentElement?.querySelector('.weq-profile-section-note')).toBeNull();
     const container = heading.closest('section')?.parentElement;
     expect(container?.classList.contains('weq-contact-sections')).toBe(true);
@@ -512,7 +512,7 @@ describe('群成员资料卡浮层', () => {
     const titles = [...(container?.querySelectorAll('.weq-profile-subtitle') ?? [])].map(
       (node) => node.textContent,
     );
-    expect(titles[0]).toBe('群内资料 · 合成群');
+    expect(titles[0]).toBe('群内资料（合成群）');
     expect(titles.indexOf('个人资料')).toBeGreaterThan(0);
   });
   it('身份正文默认按 QQ、备注和签名分行，状态位于昵称旁', async () => {
@@ -701,7 +701,7 @@ describe('群成员资料卡浮层', () => {
         customStatus: '正在听音乐',
       });
       expect(layer().querySelector('.weq-contact-title-line')?.textContent).toContain(
-        '忙碌 · 正在听音乐',
+        '忙碌（正在听音乐）',
       );
     },
   );

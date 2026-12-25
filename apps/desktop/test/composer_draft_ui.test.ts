@@ -2,6 +2,7 @@ import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Storage } from 'happy-dom';
 import { afterEach, expect, it, vi } from 'vitest';
+import { VoiceWorkspace } from '../src/renderer/src/im-template/template/voicePanel';
 import { ChatPane } from '../src/renderer/src/im-template/template/chatPane';
 import { createTemplateDemoData } from './support/templateDemoData';
 import { elementToToken } from '../src/renderer/src/im-template/template/draftElements';
@@ -230,7 +231,7 @@ it('TTS 和 AI 声聊同步文字草稿，切回正文保留内联图片', async
   }
 });
 
-it('点外面保留语音区，切换会话默认收起并保留各自的合成草稿', async () => {
+it('点外面保留语音区，切换会话各自保留打开状态与合成草稿', async () => {
   const f = await fixture();
   try {
     const voice = () => f.host.querySelector<HTMLButtonElement>('button[aria-label="语音"]')!;
@@ -252,9 +253,84 @@ it('点外面保留语音区，切换会话默认收起并保留各自的合成�
       '另一会话的正文',
     );
     await f.render();
+    expect(voice().getAttribute('aria-expanded')).toBe('true');
+    expect(f.host.querySelector('.voice-panel')).not.toBeNull();
+    expect(f.host.querySelector<HTMLTextAreaElement>('.voice-panel textarea')?.value).toBe('原稿');
+    act(() => voice().click());
     expect(voice().getAttribute('aria-expanded')).toBe('false');
+    await f.render({
+      conversation: { ...f.props.conversation, id: 'other-chat' },
+      draft: '另一会话的正文',
+    });
+    expect(voice().getAttribute('aria-expanded')).toBe('true');
+    expect(f.host.querySelector<HTMLTextAreaElement>('.voice-panel textarea')?.value).toBe(
+      '另一会话的正文',
+    );
   } finally {
     await f.dispose();
+  }
+});
+
+it('元素编辑模式与语音模式按会话和视图挂载保留，且按账号隔离', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('localStorage', new Storage());
+  const demo = createTemplateDemoData();
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const convA = demo.conversations[0]!;
+  const convB = { ...convA, id: 'chat-b' };
+  const baseProps = {
+    user: demo.user,
+    messages: [],
+    loading: false,
+    onSend: vi.fn(async () => {}),
+    onDraftChange: vi.fn(),
+    onDraftClear: vi.fn(),
+    onBack: vi.fn(),
+  };
+  const render = async (node: ReturnType<typeof createElement>) =>
+    act(async () => root.render(createElement(VoiceWorkspace, null, node)));
+  const elementButton = () =>
+    host.querySelector<HTMLButtonElement>('button[aria-label="元素编辑模式"]')!;
+  const voiceButton = () => host.querySelector<HTMLButtonElement>('button[aria-label="语音"]')!;
+
+  try {
+    await render(createElement(ChatPane, { ...baseProps, conversation: convA, draft: 'A 草稿' }));
+    act(() => elementButton().click());
+    expect(elementButton().getAttribute('aria-pressed')).toBe('true');
+
+    // 切到会话 B：应保持普通模式，并在 B 上单独开启语音模式。
+    await render(createElement(ChatPane, { ...baseProps, conversation: convB, draft: 'B 草稿' }));
+    expect(elementButton().getAttribute('aria-pressed')).toBe('false');
+    expect(voiceButton().getAttribute('aria-expanded')).toBe('false');
+    act(() => voiceButton().click());
+    expect(voiceButton().getAttribute('aria-expanded')).toBe('true');
+
+    // 模拟切走主视图导致 ChatPane 卸载，再切回：两个会话各自保留对应模式。
+    await render(null);
+    await render(createElement(ChatPane, { ...baseProps, conversation: convA, draft: 'A 草稿' }));
+    expect(elementButton().getAttribute('aria-pressed')).toBe('true');
+    expect(voiceButton().getAttribute('aria-expanded')).toBe('false');
+
+    await render(createElement(ChatPane, { ...baseProps, conversation: convB, draft: 'B 草稿' }));
+    expect(voiceButton().getAttribute('aria-expanded')).toBe('true');
+    expect(elementButton().getAttribute('aria-pressed')).toBe('false');
+
+    // 切换 draftScope 时隔离不同账号/数据源的会话状态。
+    await render(
+      createElement(ChatPane, {
+        ...baseProps,
+        conversation: convA,
+        draft: '另一账号草稿',
+        draftScope: 'scope-2',
+      }),
+    );
+    expect(elementButton().getAttribute('aria-pressed')).toBe('false');
+    expect(voiceButton().getAttribute('aria-expanded')).toBe('false');
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
   }
 });
 

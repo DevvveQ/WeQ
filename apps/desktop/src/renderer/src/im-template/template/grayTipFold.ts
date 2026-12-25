@@ -102,7 +102,7 @@ export interface ClassifiedGrayTip {
 export interface GrayTipFoldSummary {
   /** 视觉渲染用声明式片段（受展示上限约束，不含 JSX/闭包） */
   parts: FoldSummaryPart[];
-  /** 按独立语义段切分的视觉渲染片段；界面每段占一行，不用 `·` 横拼完整句子 */
+  /** 按独立语义段切分的视觉渲染片段；界面每段占一行，不用中点横拼完整句子 */
   segments?: FoldSummaryPart[][];
   /** 完整语义纯文本（含所有类别、表情计数、省略数量与时间跨度，供 aria-label、滚动预览、复制） */
   text: string;

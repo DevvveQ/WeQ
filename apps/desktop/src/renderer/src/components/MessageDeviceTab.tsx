@@ -324,7 +324,7 @@ export function MessageDeviceTab({
     ? '转发快照'
     : [scope === 'group' ? '群聊' : scope === 'c2c' ? '私聊' : '', data?.offline?.messageType]
         .filter(Boolean)
-        .join(' · ');
+        .join('，');
   const evidence = deviceBuildEvidence(autoInfo, catalog);
   const channels =
     autoInfo && 'channels' in autoInfo ? formatDeviceChannels(autoInfo.channels, '、') : null;
@@ -336,7 +336,7 @@ export function MessageDeviceTab({
       : null;
   const buildInfo =
     !override && autoInfo
-      ? [architectures, channels === '官方' ? '官方渠道' : channels].filter(Boolean).join(' · ')
+      ? [architectures, channels === '官方' ? '官方渠道' : channels].filter(Boolean).join('，')
       : null;
   const unlisted = !!subAppId && !autoInfo && (match === 'live-flags' || match === 'offline-40801');
   const coverage = sourceTimeRange(data?.coverage);
@@ -357,7 +357,7 @@ export function MessageDeviceTab({
     override && automatic
       ? [automatic.platformLabel, automatic.versionLabel, automatic.originLabel]
           .filter(Boolean)
-          .join(' · ')
+          .join('，')
       : null;
   const icon =
     match === 'host-platform' || (match === 'local-client' && isSentFromWeq)

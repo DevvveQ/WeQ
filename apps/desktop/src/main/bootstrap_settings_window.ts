@@ -27,7 +27,7 @@ export async function openBootstrapSettingsWindow(
   const area = screen.getDisplayMatching(owner.getBounds()).workArea;
   const win = new BrowserWindow({
     parent: owner,
-    title: 'WeQ · 设置',
+    title: 'WeQ - 设置',
     ...WINDOW_LAYOUTS.chat,
     width: Math.min(WINDOW_LAYOUTS.chat.width, area.width),
     height: Math.min(WINDOW_LAYOUTS.chat.height, area.height),

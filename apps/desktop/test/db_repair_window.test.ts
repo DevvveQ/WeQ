@@ -69,7 +69,7 @@ it('原生修复窗有系统边框，严格限制为自有空白页，不获得 
   expect(applicationToolPopupOptions('about:blank', 'other')).toBeNull();
   expect(applicationToolPopupOptions('about:blank', 'weq-db-repair')).toMatchObject({
     frame: true,
-    title: 'WeQ · 数据库修复',
+    title: 'WeQ - 数据库修复',
     minWidth: 640,
     minHeight: 480,
     webPreferences: {
@@ -107,7 +107,7 @@ it('完整修复 UI 挂在系统子文档，重复请求聚焦并保留原账号
     expect(panel.getAttribute('data-uin')).toBe('10001');
     expect(panel.getAttribute('data-own-document')).toBe('true');
     expect(host.querySelector('[aria-label="完整数据库修复"]')).toBeNull();
-    expect(popup.document.title).toBe('WeQ · 数据库修复');
+    expect(popup.document.title).toBe('WeQ - 数据库修复');
     act(() =>
       useDbRepairWindow.getState().open({ uin: '10002', name: '另一个账号', avatarUrl: '' }),
     );

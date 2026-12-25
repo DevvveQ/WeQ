@@ -85,7 +85,7 @@ it('按游标追加并去重，遇重复末页停止而不伪造已取得总数'
   await io.triggerAll();
   expect(query.mock.calls[1]![0].cursor).toEqual(cursor);
   expect(document.querySelectorAll('.weq-qzn-forward-row')).toHaveLength(1);
-  expect(document.body.textContent).toContain('已读取 1 人 · 共 1288 次转发');
+  expect(document.body.textContent).toContain('已读取 1 人，共 1288 次转发');
   expect(document.body.textContent).toContain('已到可读取末页');
   expect(document.body.textContent).not.toContain('加载更多');
   expect(query).toHaveBeenCalledTimes(2);

@@ -78,7 +78,7 @@ export function arkClipboardText(raw: unknown, summary?: unknown): string {
     ? '群名片'
     : location
       ? '位置卡片'
-      : (APP_TYPES.get(app) ?? META_TYPES.get(key) ?? `ARK 卡片${app ? ` · ${app}` : ''}`);
+      : (APP_TYPES.get(app) ?? META_TYPES.get(key) ?? `ARK 卡片${app ? `（${app}）` : ''}`);
   if (app === 'com.tencent.mannounce') {
     const decode = (value: unknown) =>
       block.encode === 1 || block.encode === '1' ? decodeBase64Utf8(text(value)) : text(value);

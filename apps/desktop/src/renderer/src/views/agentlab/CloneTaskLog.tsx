@@ -51,14 +51,14 @@ export function CloneTaskLog({ task }: { task: CloneTask }) {
               options={logs.map((item, index) => ({
                 value: item.requestId,
                 label: `${index + 1}. ${item.feature}`,
-                title: `${item.model} · ${statuses[item.status]}`,
+                title: `${item.model}（${statuses[item.status]}）`,
               }))}
               onChange={setSelected}
             />
           ) : null}
           <div className="weq-clone-task-log-meta">
             <span>
-              {log.feature} · {log.model}
+              {log.feature}（{log.model}）
             </span>
             <span>{statuses[log.status]}</span>
           </div>

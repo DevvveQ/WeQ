@@ -62,7 +62,7 @@ export function FriendsPage({
     <PageFrame page={page} active={active} ghost={allTime ? 'ALL' : data.year} tone="#c2703d">
       <div className="weq-fr">
         <header className="weq-fr-kicker weq-report-line" style={{ '--i': 1 } as CSSProperties}>
-          <span>{reportEraLabel(data.year)} · 和你来往最深的人</span>
+          <span>{reportEraLabel(data.year)} / 和你来往最深的人</span>
           <span className="weq-fr-kicker-meta">
             <b className="weq-number">{fmt(data.friendCount)}</b> 位好友
             <i aria-hidden>/</i>

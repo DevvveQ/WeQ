@@ -1147,7 +1147,7 @@ export class ContactDirectoryRuntime {
         jobs.push({
           key: profileKey,
           units: profile.map((field) => `${profileKey}:${field}`),
-          label: `${label} · 群扩展资料`,
+          label: `${label}：群扩展资料`,
           online: readOnline,
           run: async () => {
             if (joinedAt !== undefined) {
@@ -1173,7 +1173,7 @@ export class ContactDirectoryRuntime {
         jobs.push({
           key,
           units: local.map((field) => `${key}:${field}`),
-          label: `${label} · 群聊指标`,
+          label: `${label}：群聊指标`,
           online: false,
           run: async () => {
             try {

@@ -86,7 +86,7 @@ export default function PersonHistoryDialog({
       <div className="weq-person-history">
         <header className="weq-person-history-head">
           <h3 id={id}>
-            <span data-privacy-sensitive>{target.name}</span> ·{' '}
+            <span data-privacy-sensitive>{target.name}</span> 的
             {effectiveNamesOnly ? '历史称呼' : '历史记录'}
           </h3>
           <button type="button" className="weq-compose-x" aria-label="关闭" onClick={onClose}>
@@ -168,7 +168,7 @@ function formatScanPosition(scanned: HistoryScanProgress[] | undefined, scope: S
     else if (item.scanned > 0)
       parts.push(`${prefix}已扫 ${item.scanned.toLocaleString('zh-CN')} 条`);
   }
-  return parts.join(' · ');
+  return parts.join('，');
 }
 
 function Results({
@@ -419,13 +419,13 @@ function Results({
         `${count.toLocaleString()} 条消息`,
       ]
         .filter(Boolean)
-        .join(' · ')
+        .join('，')
     : '';
   return (
     <>
       <div className="weq-history-status">
         <span role="status" data-privacy-sensitive>
-          {target.scope === 'current' ? `${target.groupName || target.groupCode} · ` : null}
+          {target.scope === 'current' ? `${target.groupName || target.groupCode}：` : null}
           {statusText}
         </span>
         {data?.complete && !running && task?.status !== 'paused' && task?.status !== 'failed' ? (

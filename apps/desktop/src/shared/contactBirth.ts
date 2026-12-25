@@ -201,7 +201,7 @@ export function contactBirthdayText(birth: ContactBirth) {
     birth.constellation.name,
   ]
     .filter(Boolean)
-    .join(' · ');
+    .join(' ');
 }
 
 export function contactAgeText(profile: BirthProfile) {

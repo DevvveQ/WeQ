@@ -97,7 +97,7 @@ function progress(job: Job) {
     }
   }
   if (job.count !== undefined) parts.push(`找到 ${job.count.toLocaleString('zh-CN')} 条消息`);
-  if (parts.length) return parts.join(' · ');
+  if (parts.length) return parts.join('，');
   return job.status === 'paused' ? '继续时将从上次进度开始' : '正在读取本地消息';
 }
 

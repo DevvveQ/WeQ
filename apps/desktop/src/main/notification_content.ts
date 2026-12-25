@@ -112,7 +112,7 @@ export async function recallContent(directory: LocalDirectory, event: RecallNoti
     const name = notificationInlineText(profile?.remark || profile?.nick || '', 32) || '私聊';
     const who = event.senderUid === self ? '你' : '对方';
     return {
-      title: `${name} · 消息撤回`,
+      title: `${name}（消息撤回）`,
       body: event.revokeUid ? `${who}撤回了一条消息` : '一条消息已被撤回',
     };
   }
@@ -120,7 +120,7 @@ export async function recallContent(directory: LocalDirectory, event: RecallNoti
 
   if (!event.revokeUid) {
     const group = await groupName(directory, event.conv);
-    return { title: `${notificationInlineText(group, 32)} · 消息撤回`, body: '一条消息已被撤回' };
+    return { title: `${notificationInlineText(group, 32)}（消息撤回）`, body: '一条消息已被撤回' };
   }
   const bySender = event.revokeUid === event.senderUid;
   const [group, senderName, operatorName] = await Promise.all([
@@ -133,5 +133,5 @@ export async function recallContent(directory: LocalDirectory, event: RecallNoti
   const body = bySender
     ? `${sender || '一位群成员'}撤回了一条消息`
     : `${operator || '管理员'}撤回了${sender ? `${sender}的` : ''}一条消息`;
-  return { title: `${notificationInlineText(group, 32)} · 消息撤回`, body };
+  return { title: `${notificationInlineText(group, 32)}（消息撤回）`, body };
 }

@@ -1118,10 +1118,10 @@ jobs:
           | 平台 | 桌面版 | 独立 Web 版 |
           | --- | --- | --- |
           | Windows x64 | [EXE 安装包](${ASSET_BASE}/weQ-${VERSION}-setup.exe) | [Web 压缩包](${ASSET_BASE}/weq-web-${VERSION}-win32-x64.tar.gz) |
-          | macOS · Apple 芯片 | [DMG 安装包](${ASSET_BASE}/weQ-${VERSION}-mac-arm64.dmg) | [Web 压缩包](${ASSET_BASE}/weq-web-${VERSION}-darwin-arm64.tar.gz) |
-          | macOS · Intel | [DMG 安装包](${ASSET_BASE}/weQ-${VERSION}-mac-x64.dmg) | [Web 压缩包](${ASSET_BASE}/weq-web-${VERSION}-darwin-x64.tar.gz) |
-          | Linux x64 | [AppImage](${ASSET_BASE}/weQ-${VERSION}-linux-x86_64.AppImage) · [桌面压缩包](${ASSET_BASE}/weQ-${VERSION}-linux-x64.tar.gz) | [Web 压缩包](${ASSET_BASE}/weq-web-${VERSION}-linux-x64.tar.gz) |
-          | Linux ARM64 | [AppImage](${ASSET_BASE}/weQ-${VERSION}-linux-arm64.AppImage) · [桌面压缩包](${ASSET_BASE}/weQ-${VERSION}-linux-arm64.tar.gz) | [Web 压缩包](${ASSET_BASE}/weq-web-${VERSION}-linux-arm64.tar.gz) |
+          | macOS（Apple 芯片） | [DMG 安装包](${ASSET_BASE}/weQ-${VERSION}-mac-arm64.dmg) | [Web 压缩包](${ASSET_BASE}/weq-web-${VERSION}-darwin-arm64.tar.gz) |
+          | macOS（Intel） | [DMG 安装包](${ASSET_BASE}/weQ-${VERSION}-mac-x64.dmg) | [Web 压缩包](${ASSET_BASE}/weq-web-${VERSION}-darwin-x64.tar.gz) |
+          | Linux x64 | [AppImage](${ASSET_BASE}/weQ-${VERSION}-linux-x86_64.AppImage) / [桌面压缩包](${ASSET_BASE}/weQ-${VERSION}-linux-x64.tar.gz) | [Web 压缩包](${ASSET_BASE}/weq-web-${VERSION}-linux-x64.tar.gz) |
+          | Linux ARM64 | [AppImage](${ASSET_BASE}/weQ-${VERSION}-linux-arm64.AppImage) / [桌面压缩包](${ASSET_BASE}/weQ-${VERSION}-linux-arm64.tar.gz) | [Web 压缩包](${ASSET_BASE}/weq-web-${VERSION}-linux-arm64.tar.gz) |
 
           - **macOS**：安装包用固定自签证书签名，未公证。打开 DMG，把 WeQ 拖入「应用程序」。若首次提示无法验证开发者，确认来源后按 [macOS 安装与首次打开](https://github.com/${{ github.repository_owner }}/WeqDocs/blob/${DOCS_COMMIT}/guide/macos-install.md) 中的步骤选择「仍要打开」。
           - **Linux**：AppImage 执行 \`chmod +x 文件名.AppImage\` 后打开；若遇到 FUSE 错误，改用桌面压缩包。Arch Linux 可用 \`paru -S weq-bin\` 或 \`yay -S weq-bin\` 安装正式版。

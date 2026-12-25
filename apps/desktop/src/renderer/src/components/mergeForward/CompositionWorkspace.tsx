@@ -751,7 +751,7 @@ function CompositionWorkspaceBody({
                                 {entry.nodes.length}
                               </span>
                             }{' '}
-                            条 ·{' '}
+                            条，
                             {
                               <span className="weq-number weq-number-inherit">
                                 {eventTimeFormatter.format(new Date(entry.updatedAt * 1000))}
@@ -1003,8 +1003,9 @@ function CompositionWorkspaceBody({
               </div>
               <footer className="weq-composition-actions">
                 <span>
-                  {<span className="weq-number weq-number-inherit">{working.nodes.length}</span>} 条
-                  · {dirty ? '未保存' : persisted ? '已保存' : '新记录'}
+                  {<span className="weq-number weq-number-inherit">{working.nodes.length}</span>}{' '}
+                  条，
+                  {dirty ? '未保存' : persisted ? '已保存' : '新记录'}
                 </span>
                 <CompositionButton
                   type="button"

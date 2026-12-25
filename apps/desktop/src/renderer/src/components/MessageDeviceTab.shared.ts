@@ -89,7 +89,7 @@ export function sourceRecordText(
   if (weq) {
     const entry = source?.sendOrigin ? `${SEND_ORIGIN_LABELS[source.sendOrigin]} 发起` : '本机 WeQ';
     return source?.hostPlatform
-      ? `${entry} · 电脑为 ${PLATFORM_LABELS[source.hostPlatform]}`
+      ? `${entry}，电脑为 ${PLATFORM_LABELS[source.hostPlatform]}`
       : entry;
   }
   if (status === 'found') return source?.fromInstId ? '已找到' : '已找到，未含构建号';

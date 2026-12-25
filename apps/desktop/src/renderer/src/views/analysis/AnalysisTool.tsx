@@ -423,7 +423,7 @@ function AnalysisToolForm({
         ? `已选 ${messageIds.length} 条消息`
         : timeMode === 'all'
           ? '全部本地历史'
-          : `${start} 至 ${end} · 北京时间`;
+          : `${start} 至 ${end}（北京时间）`;
     const run = generation.current;
     pending.current = true;
     setBusy(true);
@@ -489,7 +489,7 @@ function AnalysisToolForm({
           <span className="weq-analysis-locked">
             <strong>{ANALYSIS_LABELS[lockedTarget.kind]}</strong>
             {(pickedFriend?.name ?? pickedGroup?.groupName)
-              ? ` · ${pickedFriend?.name ?? pickedGroup?.groupName}`
+              ? `：${pickedFriend?.name ?? pickedGroup?.groupName}`
               : ''}
           </span>
         </header>

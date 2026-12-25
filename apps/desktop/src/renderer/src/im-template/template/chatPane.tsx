@@ -242,7 +242,14 @@ import {
 } from './composerMediaStage';
 import { collectFiles } from './composerMediaStage.shared';
 import { VoicePanel, VoiceWorkspace, type TtsSpeechResult } from './voicePanel';
-import { useVoiceMode } from './voicePanel.shared';
+import {
+  deleteElementEntry,
+  getElementEntry,
+  isVoiceOpenFor,
+  setElementEntry,
+  setVoiceOpenFor,
+  useVoiceMode,
+} from './voicePanel.shared';
 import { FLASH_TRANSFER_MAX_FILES } from '../../../../shared/flash_transfer';
 import { FlashComposer, type FlashSendPayload } from './flashComposer';
 
@@ -919,6 +926,27 @@ export function ChatPane(props: ChatPaneProps) {
   );
 }
 
+const EMPTY_ELEMENT_DRAFT: ElementDraftState = {
+  segs: [],
+  stash: createEmptyElementStash(),
+};
+
+function rehydrateElementUrls(draft: ElementDraftState): ElementDraftState {
+  const hydrated = rehydrateElementDraft(draft);
+  if (hydrated === draft) return draft;
+  for (const [segId, prev] of draft.stash.attachments) {
+    const next = hydrated.stash.attachments.get(segId);
+    if (
+      prev.attachment.url &&
+      prev.attachment.url !== next?.attachment.url &&
+      prev.attachment.url.startsWith('blob:')
+    ) {
+      releaseObjectUrl(prev.attachment.url);
+    }
+  }
+  return hydrated;
+}
+
 function ChatPaneContent({
   user,
   conversation,
@@ -1233,38 +1261,68 @@ function ChatPaneContent({
   const [sendButtonMenu, setSendButtonMenu] = useState<{ x: number; y: number } | null>(null);
   const [singleMediaBubbleable, setSingleMediaBubbleable] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
-  const { returnId, setReturnId, takeTranscriptDraft } = useVoiceMode()!;
+  const { returnId, setReturnId, takeTranscriptDraft, composerModes } = useVoiceMode()!;
   const conversationId = conversation?.id ?? null;
-  const [voiceComposer, setVoiceComposer] = useState<{
+  const modeScopeKey = JSON.stringify([draftScope ?? user.identityValue, user.id]);
+  const [, setComposerModeVersion] = useState(0);
+  const bumpComposerModes = useCallback(() => setComposerModeVersion((value) => value + 1), []);
+  const [voiceTextState, setVoiceTextState] = useState<{
     conversationId: string;
     text: string;
   } | null>(null);
-  const voiceOpen = voiceComposer !== null && voiceComposer.conversationId === conversationId;
-  const openVoiceComposer = useCallback((id: string) => {
-    setVoiceComposer({ conversationId: id, text: composerSpeechText(bodyRef.current) });
-  }, []);
-  const updateComposerSnapshot = useCallback((value: string) => {
-    bodyRef.current = value;
-    for (const listener of composerTextListeners.current) listener(value);
-    const assetIds = composerAssetIds(value);
-    setHasComposerBody(value.length > 0);
-    setSingleMediaBubbleable(canSendSingleMediaInBubble({ body: value }));
-    setDraftMediaFingerprint(JSON.stringify([...assetIds].sort()));
-    setVoiceComposer((current) => {
-      if (!current) return current;
-      const text = composerSpeechText(value);
-      return text === current.text ? current : { ...current, text };
-    });
-    return assetIds.size > 0;
-  }, []);
+  const activeElementScopeRef = useRef({
+    convId: conversation?.id,
+    scope: draftScope ?? user.identityValue,
+    userId: user.id,
+    modeScope: modeScopeKey,
+  });
+  activeElementScopeRef.current = {
+    convId: conversation?.id,
+    scope: draftScope ?? user.identityValue,
+    userId: user.id,
+    modeScope: modeScopeKey,
+  };
+  const voiceOpen = isVoiceOpenFor(composerModes, modeScopeKey, conversationId);
+  const openVoiceComposer = useCallback(
+    (id: string) => {
+      const { modeScope } = activeElementScopeRef.current;
+      setVoiceOpenFor(composerModes, modeScope, id, true);
+      setVoiceTextState({ conversationId: id, text: composerSpeechText(bodyRef.current) });
+      bumpComposerModes();
+    },
+    [bumpComposerModes, composerModes],
+  );
+  const updateComposerSnapshot = useCallback(
+    (value: string) => {
+      bodyRef.current = value;
+      for (const listener of composerTextListeners.current) listener(value);
+      const assetIds = composerAssetIds(value);
+      setHasComposerBody(value.length > 0);
+      setSingleMediaBubbleable(canSendSingleMediaInBubble({ body: value }));
+      setDraftMediaFingerprint(JSON.stringify([...assetIds].sort()));
+      const { convId, modeScope } = activeElementScopeRef.current;
+      if (convId && isVoiceOpenFor(composerModes, modeScope, convId)) {
+        const text = composerSpeechText(value);
+        setVoiceTextState((current) =>
+          current?.conversationId === convId && current.text === text
+            ? current
+            : { conversationId: convId, text },
+        );
+      } else {
+        setVoiceTextState((current) => (current === null ? current : null));
+      }
+      return assetIds.size > 0;
+    },
+    [composerModes],
+  );
   // 「推荐好友或群」名片直达面板。
   const [arkOpen, setArkOpen] = useState(false);
   // 「元素编辑模式」：替换普通文本编辑区，自由拼装多段元素 / Ark / 聊天记录。
-  const [elementModeOpen, setElementModeOpen] = useState(false);
-  const [elementDraft, setElementDraft] = useState<ElementDraftState>(() => ({
-    segs: [],
-    stash: createEmptyElementStash(),
-  }));
+  const savedElementEntry = conversationId
+    ? getElementEntry(composerModes, modeScopeKey, conversationId)
+    : undefined;
+  const elementModeOpen = Boolean(savedElementEntry?.open);
+  const elementDraft = savedElementEntry?.open ? savedElementEntry.draft : EMPTY_ELEMENT_DRAFT;
   const [elementModeError, setElementModeError] = useState<string | null>(null);
   const [elementExitWarning, setElementExitWarning] = useState<IncompatibleSegment[] | null>(null);
   const [elementSending, setElementSending] = useState(false);
@@ -1272,22 +1330,47 @@ function ChatPaneContent({
   elementModeOpenRef.current = elementModeOpen;
   const elementDraftRef = useRef(elementDraft);
   elementDraftRef.current = elementDraft;
-  const savedElementDraftsRef = useRef<
-    Map<string, { draft: ElementDraftState; normalBaseline: string }>
-  >(new Map());
-  const prevElementConvIdRef = useRef<string | undefined>(conversation?.id);
+  const voicePanelActiveRef = useRef(false);
+  const elementModeActiveRef = useRef(false);
+  const prevElementCtxRef = useRef<{ convId?: string; modeScope: string }>({
+    convId: conversation?.id,
+    modeScope: modeScopeKey,
+  });
   const onDraftChangeRef = useRef(onDraftChange);
   onDraftChangeRef.current = onDraftChange;
-  const activeElementScopeRef = useRef({
-    convId: conversation?.id,
-    scope: draftScope ?? user.identityValue,
-    userId: user.id,
-  });
-  activeElementScopeRef.current = {
-    convId: conversation?.id,
-    scope: draftScope ?? user.identityValue,
-    userId: user.id,
-  };
+  const syncLeavingElementEntry = useCallback(
+    (convId: string | undefined, modeScope: string, syncNormalDraft: boolean) => {
+      if (!convId) return;
+      const entry = getElementEntry(composerModes, modeScope, convId);
+      if (!entry) return;
+      if (entry.draft.stash.attachments.size > 0) {
+        entry.needsRehydrate = true;
+      }
+      if (syncNormalDraft && entry.open) {
+        const converted = segmentsToNormalDraft(entry.draft.segs, entry.draft.stash);
+        if (converted.ok && converted.normal.body !== entry.normalBaseline) {
+          entry.normalBaseline = converted.normal.body;
+          onDraftChangeRef.current(convId, converted.normal.body);
+        }
+      }
+    },
+    [composerModes],
+  );
+  function updateCurrentElementDraft(
+    updater: (current: ElementDraftState) => ElementDraftState,
+  ): void {
+    if (!conversationId) return;
+    const entry = getElementEntry(composerModes, modeScopeKey, conversationId);
+    if (!entry?.open) return;
+    const next = updater(entry.draft);
+    if (next === entry.draft) return;
+    elementDraftRef.current = next;
+    setElementEntry(composerModes, modeScopeKey, conversationId, {
+      ...entry,
+      draft: next,
+    });
+    bumpComposerModes();
+  }
   // 只在系统选择器确认后建立闪传草稿，取消选择不动原输入框。
   const [flashSelection, setFlashSelection] = useState<{
     conversationId: string;
@@ -2945,33 +3028,24 @@ function ChatPaneContent({
   const draftMediaScope = draftScope ?? user.identityValue;
 
   useEffect(() => {
-    savedElementDraftsRef.current.clear();
-    prevElementConvIdRef.current = activeElementScopeRef.current.convId;
-    setElementModeOpen(false);
-    setElementDraft({ segs: [], stash: createEmptyElementStash() });
     setElementModeError(null);
     setElementExitWarning(null);
-  }, [draftMediaScope, user.id]);
+    setVoiceTextState(null);
+  }, [modeScopeKey]);
 
   useEffect(() => {
-    const prevId = prevElementConvIdRef.current;
-    prevElementConvIdRef.current = conversation?.id;
-    if (prevId && prevId !== conversation?.id && elementModeOpenRef.current) {
-      const converted = segmentsToNormalDraft(
-        elementDraftRef.current.segs,
-        elementDraftRef.current.stash,
-      );
-      if (converted.ok) {
-        onDraftChangeRef.current(prevId, converted.normal.body);
-        savedElementDraftsRef.current.delete(prevId);
-      } else {
-        savedElementDraftsRef.current.set(prevId, {
-          draft: elementDraftRef.current,
-          normalBaseline: bodyRef.current,
-        });
-      }
+    return () => {
+      const { convId, modeScope } = activeElementScopeRef.current;
+      syncLeavingElementEntry(convId, modeScope, true);
+    };
+  }, [syncLeavingElementEntry]);
+
+  useEffect(() => {
+    const prev = prevElementCtxRef.current;
+    prevElementCtxRef.current = { convId: conversation?.id, modeScope: modeScopeKey };
+    if (prev.convId && (prev.convId !== conversation?.id || prev.modeScope !== modeScopeKey)) {
+      syncLeavingElementEntry(prev.convId, prev.modeScope, prev.modeScope === modeScopeKey);
     }
-    setElementModeOpen(false);
     setElementModeError(null);
     setElementExitWarning(null);
     setEmojiOpen(false);
@@ -2990,7 +3064,20 @@ function ChatPaneContent({
     setClearMessagesConfirmOpen(false);
     setMobileComposerExpanded(false);
     setHiddenMessageIds(loadHiddenMessageIds(conversation?.id));
-  }, [conversation?.id]);
+  }, [conversation?.id, modeScopeKey, syncLeavingElementEntry]);
+
+  useLayoutEffect(() => {
+    if (!conversationId) return;
+    const entry = getElementEntry(composerModes, modeScopeKey, conversationId);
+    if (!entry?.open || !entry.needsRehydrate) return;
+    const hydrated = rehydrateElementUrls(entry.draft);
+    setElementEntry(composerModes, modeScopeKey, conversationId, {
+      ...entry,
+      draft: hydrated,
+      needsRehydrate: false,
+    });
+    bumpComposerModes();
+  }, [bumpComposerModes, composerModes, conversationId, modeScopeKey, elementModeOpen]);
 
   useEffect(() => {
     const editor = composerEditorRef.current;
@@ -3023,6 +3110,7 @@ function ChatPaneContent({
 
   useEffect(() => {
     if (!tabActive || isMobileClient()) return;
+    if (voicePanelActiveRef.current || elementModeActiveRef.current) return;
     const editor = composerEditorRef.current;
     if (editor?.contentEditable !== 'true') return;
     focusComposerEnd(editor);
@@ -3254,7 +3342,7 @@ function ChatPaneContent({
   }, [tabActive, compactHeader, voiceOpen]);
 
   useLayoutEffect(() => {
-    setVoiceComposer((current) => (current?.conversationId === conversationId ? current : null));
+    setVoiceTextState((current) => (current?.conversationId === conversationId ? current : null));
   }, [conversationId]);
 
   useLayoutEffect(() => {
@@ -3787,7 +3875,7 @@ function ChatPaneContent({
     }
 
     if (elementModeOpenRef.current) {
-      setElementDraft((current) => {
+      updateCurrentElementDraft((current) => {
         if (isNestedContent(current.segs)) return current;
         const uin = /^\d+$/.test(member.identityValue) ? member.identityValue : '';
         return {
@@ -4688,7 +4776,7 @@ function ChatPaneContent({
     const replacing = Boolean(pendingQuoteRef.current);
 
     if (elementModeOpenRef.current) {
-      setElementDraft((current) => {
+      updateCurrentElementDraft((current) => {
         if (isNestedContent(current.segs)) return current;
         const converted = normalDraftToSegments({
           body: '',
@@ -5151,19 +5239,19 @@ function ChatPaneContent({
 
     const editor = currentComposerEditor();
     const currentBody = editor ? serializeComposer(editor) : bodyRef.current;
-    const savedEntry = savedElementDraftsRef.current.get(conversationId);
-    savedElementDraftsRef.current.delete(conversationId);
+    const savedEntry = getElementEntry(composerModes, modeScopeKey, conversationId);
     const hasExtraNormalAttachments =
       pendingQuoteRef.current !== null ||
       inlineImagesRef.current.length > 0 ||
       mediaAttachmentRef.current.length > 0 ||
       pendingSuperEmoji !== null;
 
+    let nextDraft: ElementDraftState;
     if (savedEntry) {
-      const hydrated = rehydrateElementDraft(savedEntry.draft);
+      const hydrated = rehydrateElementUrls(savedEntry.draft);
       const normalChanged = currentBody !== savedEntry.normalBaseline || hasExtraNormalAttachments;
       if (!normalChanged || isNestedContent(hydrated.segs)) {
-        setElementDraft(hydrated);
+        nextDraft = hydrated;
       } else {
         const converted = normalDraftToSegments({
           body: currentBody,
@@ -5173,7 +5261,7 @@ function ChatPaneContent({
           pendingSuperEmoji,
           pathForFile: window.weq?.pathForFile,
         });
-        setElementDraft({
+        nextDraft = {
           segs: [...converted.segs, ...hydrated.segs],
           stash: {
             quotes: new Map([...converted.stash.quotes, ...hydrated.stash.quotes]),
@@ -5181,10 +5269,10 @@ function ChatPaneContent({
             tokens: new Map([...converted.stash.tokens, ...hydrated.stash.tokens]),
             superEmoji: converted.stash.superEmoji ?? hydrated.stash.superEmoji,
           },
-        });
+        };
       }
     } else {
-      const converted = normalDraftToSegments({
+      nextDraft = normalDraftToSegments({
         body: currentBody,
         pendingQuote: pendingQuoteRef.current,
         inlineImages: inlineImagesRef.current,
@@ -5192,12 +5280,19 @@ function ChatPaneContent({
         pendingSuperEmoji,
         pathForFile: window.weq?.pathForFile,
       });
-      setElementDraft(converted);
     }
+    elementModeOpenRef.current = true;
+    elementDraftRef.current = nextDraft;
+    setElementEntry(composerModes, modeScopeKey, conversationId, {
+      open: true,
+      draft: nextDraft,
+      normalBaseline: currentBody,
+      needsRehydrate: false,
+    });
     setElementModeError(null);
     setElementExitWarning(null);
     setComposerCollapsed(false);
-    setElementModeOpen(true);
+    bumpComposerModes();
   }
 
   function requestExitElementMode(force = false): void {
@@ -5207,10 +5302,12 @@ function ChatPaneContent({
       return;
     }
     applyNormalSnapshot(converted.normal);
-    if (conversationId) savedElementDraftsRef.current.delete(conversationId);
-    setElementModeOpen(false);
+    if (conversationId) deleteElementEntry(composerModes, modeScopeKey, conversationId);
+    elementModeOpenRef.current = false;
+    elementDraftRef.current = EMPTY_ELEMENT_DRAFT;
     setElementModeError(null);
     setElementExitWarning(null);
+    bumpComposerModes();
     window.requestAnimationFrame(() => focusComposerEnd(composerEditorRef.current));
   }
 
@@ -5220,14 +5317,26 @@ function ChatPaneContent({
   }
 
   function clearElementDraft(): void {
-    setElementDraft({ segs: [], stash: createEmptyElementStash() });
     setElementModeError(null);
     setElementExitWarning(null);
-    if (conversationId) savedElementDraftsRef.current.delete(conversationId);
+    if (!conversationId) return;
+    const entry = getElementEntry(composerModes, modeScopeKey, conversationId);
+    if (entry?.open) {
+      elementDraftRef.current = EMPTY_ELEMENT_DRAFT;
+      setElementEntry(composerModes, modeScopeKey, conversationId, {
+        open: true,
+        draft: EMPTY_ELEMENT_DRAFT,
+        normalBaseline: '',
+        needsRehydrate: false,
+      });
+      bumpComposerModes();
+    } else {
+      deleteElementEntry(composerModes, modeScopeKey, conversationId);
+    }
   }
 
   function updateElementSegs(next: MfSeg[]): void {
-    setElementDraft((current) => ({ ...current, segs: next }));
+    updateCurrentElementDraft((current) => ({ ...current, segs: next }));
     setElementModeError(null);
     setElementExitWarning(null);
   }
@@ -5257,6 +5366,7 @@ function ChatPaneContent({
     const sendConvId = conversation.id;
     const sendScope = draftMediaScope;
     const sendUserId = user.id;
+    const sendModeScope = modeScopeKey;
     const isStillSameContext = () =>
       activeElementScopeRef.current.convId === sendConvId &&
       activeElementScopeRef.current.scope === sendScope &&
@@ -5303,7 +5413,6 @@ function ChatPaneContent({
         if (!sent) return;
         if (isStillSameContext()) await jumpAfterSuccessfulSend(conversation);
       }
-      savedElementDraftsRef.current.delete(sendConvId);
       onDraftClear(sendConvId);
       if (isStillSameContext()) {
         clearElementDraft();
@@ -5314,6 +5423,18 @@ function ChatPaneContent({
           mediaAttachments: [],
           pendingSuperEmoji: null,
         });
+      } else {
+        const entry = getElementEntry(composerModes, sendModeScope, sendConvId);
+        if (entry?.open) {
+          setElementEntry(composerModes, sendModeScope, sendConvId, {
+            open: true,
+            draft: EMPTY_ELEMENT_DRAFT,
+            normalBaseline: '',
+            needsRehydrate: false,
+          });
+        } else {
+          deleteElementEntry(composerModes, sendModeScope, sendConvId);
+        }
       }
     } catch (err) {
       if (isStillSameContext()) {
@@ -6867,7 +6988,9 @@ function ChatPaneContent({
 
   function closeVoicePanel() {
     applyTranscriptToEmptyDraft();
-    setVoiceComposer(null);
+    if (conversationId) setVoiceOpenFor(composerModes, modeScopeKey, conversationId, false);
+    setVoiceTextState((current) => (current?.conversationId === conversationId ? null : current));
+    bumpComposerModes();
   }
 
   function toggleVoicePanel() {
@@ -6886,15 +7009,19 @@ function ChatPaneContent({
       const converted = segmentsToNormalDraft(elementDraft.segs, elementDraft.stash);
       if (converted.ok) {
         applyNormalSnapshot(converted.normal);
+        if (conversationId) deleteElementEntry(composerModes, modeScopeKey, conversationId);
       } else if (conversationId) {
-        savedElementDraftsRef.current.set(conversationId, {
+        setElementEntry(composerModes, modeScopeKey, conversationId, {
+          open: false,
           draft: elementDraft,
           normalBaseline: bodyRef.current,
+          needsRehydrate: elementDraft.stash.attachments.size > 0,
         });
       }
-      setElementModeOpen(false);
+      elementModeOpenRef.current = false;
       setElementExitWarning(null);
       setElementModeError(null);
+      bumpComposerModes();
     }
     if (voiceOpen) closeVoicePanel();
     else if (conversationId !== null) openVoiceComposer(conversationId);
@@ -7300,6 +7427,8 @@ function ChatPaneContent({
     !hasSingleSend &&
     !flashOpen;
   const elementModeActive = elementModeOpen && !restrictedSource && !mobileComposerExpanded;
+  voicePanelActiveRef.current = voicePanelActive;
+  elementModeActiveRef.current = elementModeActive;
   const hasMobileSendButton =
     !selectionMode && !voicePanelActive && !flashOpen && !elementModeActive && hasSendableContent;
   // 红包面板：群聊 / 私聊都能发，浮层形态（不占正文那一行）。
@@ -7859,7 +7988,7 @@ function ChatPaneContent({
               <button
                 type="button"
                 className="lucky-char-badge-button"
-                title={`幸运词 · 已点亮 ${conversation.group.luckyChar.litCount} 个字符，点击查看`}
+                title={`幸运词：已点亮 ${conversation.group.luckyChar.litCount} 个字符，点击查看`}
                 aria-label="查看群幸运词"
                 onClick={(event) => {
                   event.stopPropagation();
@@ -9363,7 +9492,11 @@ function ChatPaneContent({
               conversationId={conversation.id}
               conversationLabel={chatHeaderTitle(conversation)}
               typingUid={typingUid}
-              text={voiceComposer?.text ?? ''}
+              text={
+                voiceTextState?.conversationId === conversationId
+                  ? voiceTextState.text
+                  : composerSpeechText(draft)
+              }
               onTextChange={setSpeechDraftText}
               onUseTranscriptDraft={applyTranscriptToEmptyDraft}
               onExitVoiceMode={closeVoicePanel}

@@ -246,7 +246,7 @@ it('图标提示与菜单共用私聊交替分组，组号不写回原始消息'
       undefined,
       'android-main',
     ),
-  ).toMatchObject({ iconLabel: 'Android · 本段第 1 组', menuLabel: 'Android · 本段第 1 组' });
+  ).toMatchObject({ iconLabel: 'Android，本段第 1 组', menuLabel: 'Android，本段第 1 组' });
   expect(rows[0]?.deviceSource).toBeUndefined();
 });
 

@@ -19,33 +19,33 @@ export function fixedScopeSummary(selection: ContentSelection): string {
   switch (owner.kind) {
     case 'messages': {
       if (owner.forwardTarget?.records)
-        return `聊天记录 · 精确选中 ${owner.forwardTarget.records.length} 条消息`;
-      if (owner.forwardTarget) return '聊天记录 · 卡片内完整消息（含嵌套记录）';
+        return `聊天记录：精确选中 ${owner.forwardTarget.records.length} 条消息`;
+      if (owner.forwardTarget) return '聊天记录：卡片内完整消息（含嵌套记录）';
       const conv = owner.container.slice(owner.container.indexOf(':') + 1);
-      return count === null ? `会话 ${conv} · 全部消息` : `会话 ${conv} · 精确选中 ${count} 条消息`;
+      return count === null ? `会话 ${conv}：全部消息` : `会话 ${conv}：精确选中 ${count} 条消息`;
     }
     case 'conversations': {
       const visible = owner.container === 'recent' || owner.container === 'main-list';
       return count === null
-        ? `${visible ? '当前列表' : owner.container} · 全部会话`
+        ? `${visible ? '当前列表' : owner.container}：全部会话`
         : `已选 ${count} 个会话`;
     }
     case 'conversation-batch':
-      return count === null ? '会话批量导出' : `已选 ${count} 个会话 · 按各自来源导出`;
+      return count === null ? '会话批量导出' : `已选 ${count} 个会话，按各自来源导出`;
     case 'guild-direct':
-      return count === null ? '频道私聊 · 会话全部消息' : `频道私聊 · 精确选中 ${count} 条消息`;
+      return count === null ? '频道私聊：会话全部消息' : `频道私聊：精确选中 ${count} 条消息`;
     case 'guild-conversations':
-      return count === null ? '频道私聊 · 全部会话' : `频道私聊 · 已选 ${count} 个会话`;
+      return count === null ? '频道私聊：全部会话' : `频道私聊：已选 ${count} 个会话`;
     case 'contacts':
-      return count === null ? '联系人 · 全部' : `联系人 · 精确选中 ${count} 项`;
+      return count === null ? '联系人：全部' : `联系人：精确选中 ${count} 项`;
     case 'collections':
-      return count === null ? '收藏 · 全部' : `收藏 · 精确选中 ${count} 条`;
+      return count === null ? '收藏：全部' : `收藏：精确选中 ${count} 条`;
     case 'mail-messages':
-      return count === null ? '邮箱 · 所有邮件' : `邮箱 · 已选 ${count} 封邮件`;
+      return count === null ? '邮箱：所有邮件' : `邮箱：已选 ${count} 封邮件`;
     case 'qzone-posts':
       return count === null
-        ? `空间 ${owner.container} · 全部说说`
-        : `空间 ${owner.container} · ${count} 条说说`;
+        ? `空间 ${owner.container}：全部说说`
+        : `空间 ${owner.container}：${count} 条说说`;
     case 'qzone-albums':
       return '空间相册';
     case 'group-albums':
@@ -57,7 +57,7 @@ export function fixedScopeSummary(selection: ContentSelection): string {
       return '表情包';
     case 'clone-messages':
     case 'assistant-messages':
-      return count === null ? '克隆与助手对话' : `克隆与助手对话 · ${count} 条`;
+      return count === null ? '克隆与助手对话' : `克隆与助手对话（${count} 条）`;
   }
 }
 

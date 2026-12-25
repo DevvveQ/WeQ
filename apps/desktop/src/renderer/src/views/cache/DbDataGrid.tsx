@@ -325,8 +325,8 @@ export function DbDataGrid({
         </span>
         <span className="weq-cache-data-meta">
           <span className="weq-number weq-number-inherit">{page.rows.length}</span> 行
-          {page.hasRowid ? '' : ' · 无 rowid（只读）'}
-          {search ? ' · 已筛选' : ''}
+          {page.hasRowid ? '' : '，无 rowid（只读）'}
+          {search ? '，已筛选' : ''}
         </span>
         <span className="weq-cache-spacer" />
         <div className="weq-cache-search">
@@ -387,7 +387,7 @@ export function DbDataGrid({
                   <th
                     key={c.cid}
                     className={`weq-cache-grid-th is-sortable${active ? ' is-sorted' : ''}`}
-                    title={`${c.type || '—'}${c.pk ? ' · PK' : ''} · 点击排序`}
+                    title={`${c.type || '—'}${c.pk ? '（PK）' : ''}，点击排序`}
                     onClick={() => toggleSort(c.name)}
                   >
                     <span className="weq-cache-th-inner">

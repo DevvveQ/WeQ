@@ -414,7 +414,7 @@ export function attachmentKindText(kind: ComposerAttachmentKind): string {
   return '文件';
 }
 
-/** 卡片副标题：类型 · 尺寸 / 时长 · 大小（图片只给大小前的几项）。 */
+/** 卡片副标题：类型、时长、尺寸、大小（图片只给大小前的几项）。 */
 export function attachmentMetaText(attachment: ComposerAttachment): string {
   const parts = [
     attachment.special === 'flashPhoto'
@@ -430,7 +430,7 @@ export function attachmentMetaText(attachment: ComposerAttachment): string {
     parts.push(`${attachment.width} × ${attachment.height}`);
   }
   parts.push(formatFileSize(attachment.size));
-  return parts.join(' · ');
+  return parts.join('，');
 }
 
 /**

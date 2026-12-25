@@ -38,7 +38,7 @@ export async function openBotWebUiWindow(
     height: 800,
     minWidth: 520,
     minHeight: 420,
-    title: botName ? `${botName} · 控制台` : '克隆体 · 控制台',
+    title: botName ? `${botName} - 控制台` : '克隆体 - 控制台',
     autoHideMenuBar: true,
     ...windowDecorationOptions(),
     ...floatingWindowTypeOption(),

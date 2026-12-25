@@ -54,7 +54,7 @@ export function MarketEmojiExplorer(): ReactElement {
       <div className="weq-cache-marketemoji-bar">
         <span className="weq-cache-data-name">商城表情</span>
         <span className="weq-cache-data-meta">
-          <span className="weq-number weq-number-inherit">{total ?? entries.length}</span> 个 ·
+          <span className="weq-number weq-number-inherit">{total ?? entries.length}</span> 个，
           优先展示动图(GIF)，点击查看全部格式
         </span>
       </div>
@@ -150,7 +150,7 @@ function MarketEmojiLightbox({
     <BlobDialog
       dialogClass="weq-marketemoji-dialog"
       bodyClass="weq-marketemoji-panels"
-      title={`商城表情 · ${entry.hash.slice(0, 12)}`}
+      title={`商城表情：${entry.hash.slice(0, 12)}`}
       meta={`${panels.length} 种格式`}
       onClose={onClose}
     >

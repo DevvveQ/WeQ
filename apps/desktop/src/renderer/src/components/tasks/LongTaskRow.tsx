@@ -61,7 +61,7 @@ export function LongTaskRow({
               !pageLink && task.createdAt ? taskCreatedLabel(task.createdAt) : undefined,
             ]
               .filter(Boolean)
-              .join(' · ')}
+              .join('，')}
           </NumericText>
         </span>
         {showProgress ? (

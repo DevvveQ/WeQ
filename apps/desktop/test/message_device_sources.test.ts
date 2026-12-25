@@ -310,7 +310,7 @@ describe('resolveDeviceSourcePresentation', () => {
       versionLabel: null,
     });
 
-    // 桌面模板推断（无营销版本号）使用 `Windows · 构建 60000` 简洁写法
+    // 桌面模板推断（无营销版本号）使用 `Windows 构建 60000` 简洁写法
     const inferredDesktopCatalog = {
       schemaVersion: 1 as const,
       updatedAt: null,
@@ -336,7 +336,7 @@ describe('resolveDeviceSourcePresentation', () => {
     );
     expect(inferredWin).toMatchObject({
       iconKind: 'windows',
-      menuLabel: 'Windows · 构建 60000',
+      menuLabel: 'Windows 构建 60000',
       originLabel: '按同批次规则推断',
       matchKind: 'inferred',
     });
@@ -345,36 +345,36 @@ describe('resolveDeviceSourcePresentation', () => {
     expect(
       resolveDeviceSourcePresentation({ fromAppId: 1001, fromInstId: 537413091 }),
     ).toMatchObject({
-      iconLabel: 'Android QQ 9.5.0.44475 · 荣耀',
-      menuLabel: 'Android QQ 9.5.0.44475 · 荣耀',
+      iconLabel: 'Android QQ 9.5.0.44475（荣耀）',
+      menuLabel: 'Android QQ 9.5.0.44475（荣耀）',
       matchKind: 'verified',
     });
     expect(
       resolveDeviceSourcePresentation({ fromAppId: 1001, fromInstId: 537397777 }),
     ).toMatchObject({
-      iconLabel: 'Android QQ 9.3.75.42350 · 三星 / 应用宝 / 应用汇',
-      menuLabel: 'Android QQ 9.3.75.42350 · 三星 / 应用宝 / 应用汇',
+      iconLabel: 'Android QQ 9.3.75.42350（三星 / 应用宝 / 应用汇）',
+      menuLabel: 'Android QQ 9.3.75.42350（三星 / 应用宝 / 应用汇）',
       matchKind: 'verified',
     });
     expect(
       resolveDeviceSourcePresentation({ fromAppId: 1001, fromInstId: 537403722 }),
     ).toMatchObject({
-      iconLabel: 'Windows QQ 9.9.37-54395 · 官方',
-      menuLabel: 'Windows QQ 9.9.37-54395 · 官方',
+      iconLabel: 'Windows QQ 9.9.37-54395（官方）',
+      menuLabel: 'Windows QQ 9.9.37-54395（官方）',
       matchKind: 'verified',
     });
     expect(
       resolveDeviceSourcePresentation({ fromAppId: 1001, fromInstId: 537401671 }),
     ).toMatchObject({
-      iconLabel: 'iOS QQ 9.3.86.617 · App Store',
-      menuLabel: 'iOS QQ 9.3.86.617 · App Store',
+      iconLabel: 'iOS QQ 9.3.86.617（App Store）',
+      menuLabel: 'iOS QQ 9.3.86.617（App Store）',
       matchKind: 'verified',
     });
     expect(
       resolveDeviceSourcePresentation({ fromAppId: 1001, fromInstId: 537399652 }),
     ).toMatchObject({
-      iconLabel: 'Android QQ 9.3.80.42670 · GrayOne / 官方',
-      menuLabel: 'Android QQ 9.3.80.42670 · GrayOne / 官方',
+      iconLabel: 'Android QQ 9.3.80.42670（GrayOne / 官方）',
+      menuLabel: 'Android QQ 9.3.80.42670（GrayOne / 官方）',
       matchKind: 'verified',
     });
 
@@ -405,8 +405,8 @@ describe('resolveDeviceSourcePresentation', () => {
     );
     expect(inferredChannel).toMatchObject({
       iconKind: 'android',
-      iconLabel: 'Android QQ 9.3.85.43200 · 小米',
-      menuLabel: 'Android QQ 9.3.85.43200 · 小米',
+      iconLabel: 'Android QQ 9.3.85.43200（小米）',
+      menuLabel: 'Android QQ 9.3.85.43200（小米）',
       originLabel: '按同批次规则推断',
       matchKind: 'inferred',
     });
@@ -516,7 +516,7 @@ describe('resolveDeviceSourcePresentation', () => {
       resolveDeviceSourcePresentation({ fromAppId: 1001, fromInstId: 537410833 }),
     ).toMatchObject({
       iconKind: 'macos',
-      menuLabel: 'macOS QQ 7.0.6-55723 · App Store',
+      menuLabel: 'macOS QQ 7.0.6-55723（App Store）',
       versionLabel: '7.0.6-55723',
       matchKind: 'verified',
     });
@@ -524,7 +524,7 @@ describe('resolveDeviceSourcePresentation', () => {
       resolveDeviceSourcePresentation({ fromAppId: 1001, fromInstId: 537404831 }),
     ).toMatchObject({
       iconKind: 'macos',
-      menuLabel: 'macOS QQ 7.0.5-55173 · App Store',
+      menuLabel: 'macOS QQ 7.0.5-55173（App Store）',
       versionLabel: '7.0.5-55173',
       matchKind: 'inferred',
     });
@@ -730,7 +730,7 @@ describe('resolveDeviceSourcePresentation', () => {
       ),
     ).toMatchObject({
       iconKind: 'android',
-      menuLabel: 'Android · 537900123',
+      menuLabel: 'Android（537900123）',
       originLabel: '根据实时消息特征推断',
       matchKind: 'live-flags',
       fromInstId: '537900123',
@@ -740,7 +740,7 @@ describe('resolveDeviceSourcePresentation', () => {
     expect(resolveDeviceSourcePresentation(source, undefined, undefined, 'ios-ipad')).toMatchObject(
       {
         iconKind: 'ios',
-        menuLabel: 'iOS / iPad · 537900123',
+        menuLabel: 'iOS / iPad（537900123）',
         originLabel: '根据本地消息特征推断',
         matchKind: 'offline-40801',
         fromInstId: '537900123',

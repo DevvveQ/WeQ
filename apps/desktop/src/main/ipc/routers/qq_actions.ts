@@ -694,7 +694,7 @@ export function createQQActionsRouter(
         display: {
           action: '上传群相册视频',
           subject: input.fileName,
-          context: `群 ${input.groupId} · 相册 ${input.albumId}`,
+          context: `群 ${input.groupId}，相册 ${input.albumId}`,
           fileName: true,
         },
         statusLabel: '正在准备上传',

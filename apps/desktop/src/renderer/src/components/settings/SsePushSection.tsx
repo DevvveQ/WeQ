@@ -192,7 +192,7 @@ export function SsePushSection(): ReactElement {
     }
     const accessToken = form?.accessToken.trim() ?? '';
     const input = { pushUrl, accessToken };
-    const label = `${form?.name.trim() || 'SSE'} · ${(form?.id || draftId).slice(-8)}`;
+    const label = `${form?.name.trim() || 'SSE'}（${(form?.id || draftId).slice(-8)}）`;
     void runConnectionTest(testKey, label, async () => {
       const result = await client.bootstrap.testSsePushServer.mutate(input);
       return { detail: `已发送 ping 事件，耗时 ${result.latencyMs} ms` };
@@ -260,8 +260,8 @@ export function SsePushSection(): ReactElement {
                       {isEnabled ? <span className="weq-set-server-badge">推送中</span> : null}
                     </div>
                     <div className="weq-set-server-sub" title={server.pushUrl}>
-                      {server.pushUrl} ·{' '}
-                      {server.accessToken ? 'access_token 已设置' : 'access_token 未设置'}
+                      {server.pushUrl}（
+                      {server.accessToken ? 'access_token 已设置' : 'access_token 未设置'}）
                     </div>
                   </div>
                   <div className="weq-set-server-actions">

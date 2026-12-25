@@ -10,7 +10,7 @@ export function compositionPopupOptions(
 ): BrowserWindowConstructorOptions | null {
   if (url !== 'about:blank' || frameName !== 'weq-compose') return null;
   return {
-    title: 'WeQ · 合成聊天记录',
+    title: 'WeQ - 合成聊天记录',
     width: 1000,
     height: 680,
     frame:

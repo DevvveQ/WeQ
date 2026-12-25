@@ -34,8 +34,9 @@ export function buildDeviceTree(
     desktop: '桌面端',
   };
   const desktop = (platform: string) => ['Windows', 'macOS', 'Linux'].includes(platform);
+  const stripChannel = (text: string) => text.split('（')[0]!.replace(/\s+\u00b7.*$/, '');
   function productOf(source: string) {
-    const base = source.split(' · ')[0]!;
+    const base = stripChannel(source);
     return base.endsWith('TIM') ? 'TIM' : base.endsWith('QQ HD') ? 'QQ HD' : '';
   }
   // 展示与版本交替共用分组，预览仍按原始来源和版本查找。
@@ -53,7 +54,7 @@ export function buildDeviceTree(
     else if (icon === 'desktop') label = unknown;
     else if (source.startsWith('经典 Windows')) label = '经典端（PCQQ / TIM）';
     else if (system) {
-      const base = source.replace(/^\S+ /, '').split(' · ')[0]!;
+      const base = stripChannel(source.replace(/^\S+ /, ''));
       const product = productOf(source);
       if (platform === 'iOS' && form && !product) label = form === 'pad' ? 'iPad' : 'iPhone';
       else if (desktop(platform))
@@ -65,7 +66,7 @@ export function buildDeviceTree(
         label !== unknown &&
         !label.startsWith(channel)
       )
-        label += ` · ${channel}`;
+        label += `（${channel}）`;
       if (label !== unknown) evidenceGroups.set(source, JSON.stringify([platform, label]));
     }
     const devices = platforms.get(platform) ?? new Map<string, Aggregate[]>();
@@ -144,7 +145,9 @@ export function buildDeviceTree(
         node.form = rows.find((r) => r.form)?.form;
       }
       node.detail = [
-        node.channel && !label.includes(' · ') && '品牌来自安装包渠道，无法确认硬件品牌',
+        node.channel &&
+          !label.includes(`（${node.channel}）`) &&
+          '品牌来自安装包渠道，无法确认硬件品牌',
         split && '24 小时内版本来回切换，按并存客户端分组，可能包含应用分身',
         label === unknown && '无法判断这些消息来自哪台设备',
       ]

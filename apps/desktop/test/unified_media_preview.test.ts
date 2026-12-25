@@ -1182,7 +1182,7 @@ it('独立图片窗口的文件名栏不依赖 React 上下文，其他文档仍
       ),
     );
     expect(popup.document.querySelector('.weq-preview-header')).toBeNull();
-    expect(popup.document.title).toBe('独立图片 · 2 / 3');
+    expect(popup.document.title).toBe('独立图片 - 2 / 3');
     expect(updated).toHaveBeenLastCalledWith({ title: '独立图片', count: '2 / 3' });
     act(() =>
       root.render(
@@ -1198,7 +1198,7 @@ it('独立图片窗口的文件名栏不依赖 React 上下文，其他文档仍
         ),
       ),
     );
-    expect(popup.document.title).toBe('下一张 · 3 / 3');
+    expect(popup.document.title).toBe('下一张 - 3 / 3');
     expect(updated).toHaveBeenLastCalledWith({ title: '下一张', count: '3 / 3' });
     act(() =>
       root.render(
@@ -1248,7 +1248,7 @@ it('桌面各入口的直接预览统一到独立窗，视频可单独打开且�
     expect(open).toHaveBeenCalledTimes(1);
     expect(document.querySelector('[data-weq-media-preview]')).toBeNull();
     expect(popup.document.querySelector('.weq-preview-header')).toBeNull();
-    expect(popup.document.title).toBe('视频B · 1 / 1');
+    expect(popup.document.title).toBe('视频B - 1 / 1');
     expect(popup.document.body.textContent).toContain('业务详情');
     expect(selected).toHaveBeenCalledWith('b');
     await act(async () => root.render(scene(true, '更新后的业务详情')));
@@ -1297,14 +1297,14 @@ it('直接入口在业务页面隐藏时关闭独立窗，再打开保留当前�
     await act(async () =>
       popup.document.querySelector<HTMLButtonElement>('[aria-label="下一项媒体"]')!.click(),
     );
-    expect(popup.document.title).toBe('视频B · 2 / 3');
+    expect(popup.document.title).toBe('视频B - 2 / 3');
     await act(async () => root.render(scene(false)));
     expect(nativeClose).toHaveBeenCalled();
     expect(close).not.toHaveBeenCalled();
     const next = new HappyWindow();
     open.mockReturnValue(next as unknown as Window);
     await act(async () => root.render(scene(true)));
-    await vi.waitFor(() => expect(next.document.title).toBe('视频B · 2 / 3'));
+    await vi.waitFor(() => expect(next.document.title).toBe('视频B - 2 / 3'));
     expect(next.document.querySelector('.weq-preview-header')).toBeNull();
     await act(async () => root.render(scene(false)));
     open.mockReturnValue(null);
@@ -1340,7 +1340,7 @@ it('独立预览窗去掉内部重复标题栏并将图片名称与数量同步�
     expect(popup.document.activeElement).toBe(shell);
     expect(popup.document.documentElement.getAttribute('data-weq-input-modality')).toBe('pointer');
     expect(popup.document.querySelector('.weq-preview-header')).toBeNull();
-    expect(popup.document.title).toBe('图片A · 1 / 3');
+    expect(popup.document.title).toBe('图片A - 1 / 3');
     expect(popup.document.querySelector('.weq-image-preview-window-title')?.textContent).toBe(
       '图片A',
     );
@@ -1350,7 +1350,7 @@ it('独立预览窗去掉内部重复标题栏并将图片名称与数量同步�
 
     const next = popup.document.querySelector<HTMLButtonElement>('[aria-label="下一项媒体"]')!;
     await act(async () => next.click());
-    expect(popup.document.title).toBe('视频B · 2 / 3');
+    expect(popup.document.title).toBe('视频B - 2 / 3');
     expect(popup.document.querySelector('.weq-image-preview-window-title')?.textContent).toBe(
       '视频B',
     );
@@ -1359,7 +1359,7 @@ it('独立预览窗去掉内部重复标题栏并将图片名称与数量同步�
     );
 
     await act(async () => handle.update([...items]));
-    expect(popup.document.title).toBe('视频B · 2 / 3');
+    expect(popup.document.title).toBe('视频B - 2 / 3');
     expect(popup.document.querySelector('.weq-image-preview-window-title')?.textContent).toBe(
       '视频B',
     );
@@ -1371,7 +1371,7 @@ it('独立预览窗去掉内部重复标题栏并将图片名称与数量同步�
       await Promise.resolve();
     });
     style.remove();
-    expect(popup.document.title).toBe('视频B · 2 / 3');
+    expect(popup.document.title).toBe('视频B - 2 / 3');
   } finally {
     act(() => closeMediaPreview(document));
     await Promise.resolve();

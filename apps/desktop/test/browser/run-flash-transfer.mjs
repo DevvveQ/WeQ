@@ -196,7 +196,7 @@ try {
     );
   await checkWidths([20, 10, 10]);
   assert.deepEqual(requests, ['0', '0', '0']);
-  assert.equal(await page.locator('.weq-flash-desc').first().innerText(), '4.8 MB · 14 天后过期');
+  assert.equal(await page.locator('.weq-flash-desc').first().innerText(), '4.8 MB，14 天后过期');
   await page.clock.fastForward(11000);
   await checkWidths([20, 30, 10]);
   assert.deepEqual(reads, { local: 1, late: 2, missing: 2 });

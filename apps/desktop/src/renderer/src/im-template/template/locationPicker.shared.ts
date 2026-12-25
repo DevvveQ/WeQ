@@ -18,7 +18,7 @@ export const TILE_SIZE = 256;
  * `[0, 2^z)` 之外，一个瓦片都画不出来）—— 所以中心点必须夹住，拖到极地就停在边上。
  */
 export const MAX_LAT = 85.05112878;
-/** 默认中心：北京 · 天安门（用户还没落点、也没搜索时的起点）。 */
+/** 默认中心：北京天安门（用户还没落点、也没搜索时的起点）。 */
 export const DEFAULT_CENTER = { lng: 116.397428, lat: 39.90923 };
 /** 新开地图时的初始缩放级别。 */
 export const DEFAULT_ZOOM = 15;

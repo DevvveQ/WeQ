@@ -32,7 +32,7 @@ function replyCopy(reply: GeneratedReply, privacy: boolean) {
   const name = notificationInlineText(reply.title, 38);
   const fallback =
     reply.kind === 'assistant' ? 'WeQ 助手' : reply.kind === 'group' ? '克隆群聊' : '克隆体';
-  const title = privacy ? 'WeQ' : `${name || fallback} · 新回复`;
+  const title = privacy ? 'WeQ' : `${name || fallback}（新回复）`;
   const preview = reply.preview?.trim() || '';
   const detail = privacy
     ? ''

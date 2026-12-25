@@ -201,11 +201,11 @@ export function ContactOnlineSchool({
   )?.record;
   const degree = cachedDegree?.trim();
   const value = legacySchool
-    ? [legacySchool, degree].filter(Boolean).join(' · ')
+    ? [legacySchool, degree].filter(Boolean).join(' ')
     : record
       ? [record.schoolName?.trim(), degree || educationDegree(record.degree)]
           .filter(Boolean)
-          .join(' · ')
+          .join(' ')
       : fallbackValue || degree;
   if (value) return <ContactSchoolRow uin={uin} value={value} onOpen={onOpen} />;
   const fetching = details.isFetching || education.isFetching;

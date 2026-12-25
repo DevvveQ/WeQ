@@ -58,7 +58,7 @@ export function useGroupFriendSources(groupCode: string) {
   const text = collecting
     ? '统计中…'
     : data
-      ? `${count}${incomplete ? '（点击统计）' : ''}`
+      ? `${count}${incomplete ? '，点击统计' : ''}`
       : fetching
         ? '读取中…'
         : summary.isError

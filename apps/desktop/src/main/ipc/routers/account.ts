@@ -1965,7 +1965,7 @@ export const accountRouter = router({
   memeSuggest: memeSuggestRouter,
   // ---- 消息输入框表情面板（系统/字符/最近/收藏/商城/GIF）----
   emojiPanel: emojiPanelRouter,
-  // ---- 导出中心 · 导出表情包（自己的 / 收到的）----
+  // ---- 导出中心 / 导出表情包（自己的 / 收到的）----
   emojiPack: emojiPackRouter,
   // ---- File 目录 (nt_data/File/Ori) + 下载文件 (file_assistant.db) browser ----
   fileResource: fileResourceRouter,
@@ -9706,7 +9706,7 @@ export const accountRouter = router({
     return page;
   }),
 
-  // ---- 个人空间相册（QQ 空间 · 空间相册查看器）----
+  // ---- 个人空间相册（QQ 空间 / 空间相册查看器）----
 
   /**
    * 某个 QQ 空间（自己或好友）的相册列表。走 qzone web cgi，需要在线 QQ ——
@@ -10166,7 +10166,7 @@ export const accountRouter = router({
         },
         title: file.fileName,
         content: file.uploaderName,
-        sourceName: `群 ${input.groupCode} · ${listing.targetDirectory === '/' ? '根目录' : listing.targetDirectory}`,
+        sourceName: `群 ${input.groupCode}（${listing.targetDirectory === '/' ? '根目录' : listing.targetDirectory}）`,
         time: file.uploadedTime,
       })),
     );

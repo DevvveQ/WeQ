@@ -279,7 +279,7 @@ export function MailExportPane({
         onChange={(value) => setStructured((current) => ({ ...current, ...value }))}
       />
       <footer className="weq-exp-pane-foot">
-        <span className="weq-exp-foot-hint">HTML 正文 · JSON 元数据 · 附件</span>
+        <span className="weq-exp-foot-hint">HTML 正文、JSON 元数据、附件</span>
         <div className="weq-save-action-group">
           <button
             type="button"

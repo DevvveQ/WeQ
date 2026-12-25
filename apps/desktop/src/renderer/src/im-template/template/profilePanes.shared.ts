@@ -47,7 +47,7 @@ function regionText(ext?: ProfileExtInfo | null) {
       parts.push(value);
     }
   }
-  return parts.length ? parts.join(' · ') : null;
+  return parts.length ? parts.join(' ') : null;
 }
 
 /**

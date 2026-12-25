@@ -50,7 +50,7 @@ export function AnalysisReportPage({
           <span className="weq-analysis-result-title">
             <strong id={titleId}>{analysisTitle(request)}</strong>
             {request.kind === 'annual' ? (
-              <small>{request.period} · 年度报告</small>
+              <small>{request.period} 年度报告</small>
             ) : request.kind === 'member' ? (
               <small>
                 {request.groupName}（<NumericText>{request.groupCode}</NumericText>）

@@ -243,7 +243,7 @@ export function LoginAccountPanel(): ReactElement {
           <span className="weq-login-acc-count">
             共 <span className="weq-number weq-number-inherit">{accounts.length}</span> 个账号
             {quickLoginCount > 0 ? (
-              <NumericText>{` · ${quickLoginCount} 个可快速登录`}</NumericText>
+              <NumericText>{`，${quickLoginCount} 个可快速登录`}</NumericText>
             ) : (
               ''
             )}

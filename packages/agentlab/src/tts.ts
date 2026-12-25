@@ -158,7 +158,7 @@ export const TTS_VENDOR_CATALOG: TtsVendorCatalogEntry[] = [
     capabilities: { fixedVoice: true, clone: false },
     fields: ['apiKey', 'model', 'voice', 'format', 'speed'],
     defaultModel: 'tts-v4',
-    presetVoices: [{ id: '原神-中文-派蒙_ZH', label: '原神·派蒙' }],
+    presetVoices: [{ id: '原神-中文-派蒙_ZH', label: '派蒙（原神）' }],
   },
   {
     vendor: 'minimax',

@@ -366,12 +366,13 @@ function HistoryQuery({
                 <strong>{categoryName(row.category)}</strong>
                 <TimeLabel value={row.first_at} precision="millisecond" />
                 <span>
-                  {sourceLabel[row.source] ?? row.source} ·{' '}
+                  {sourceLabel[row.source] ?? row.source}（
                   {row.completeness === 'complete'
                     ? '完整列表'
                     : row.completeness === 'page'
                       ? '分页资料'
                       : '已取得字段'}
+                  ）
                 </span>
                 {row.last_at > row.first_at ? (
                   <span>

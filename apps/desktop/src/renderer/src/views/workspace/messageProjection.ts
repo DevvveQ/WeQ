@@ -604,7 +604,7 @@ export function findTimelineMessageById(
  *
  * 跳转目标可能落在一条 QQ 从未同步过来的「空消息」上（被撤回 / 删除 / 未同步），
  * 这时窗口里没有对应行。退而定位到最近的邻居：相邻两行之间的 seq 缺口会自动渲染
- * 出可点击的「此处有 N 条消息缺失 · 点击拉取」占位条，用户据此就能把消息拉下来，
+ * 出可点击的「此处有 N 条消息缺失，点击拉取」占位条，用户据此就能把消息拉下来，
  * 比直接被丢回最新一页有用得多。
  */
 export function nearestBySeq(messages: MessageWire[], targetSeq: string): MessageWire | null {

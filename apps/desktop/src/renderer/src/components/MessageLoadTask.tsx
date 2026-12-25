@@ -20,7 +20,7 @@ export async function runMessageLoadTask<T>(
   const content = () => (
     <span className="weq-message-load-task">
       <span>
-        {label} · 已加载 <span className="weq-number weq-number-inherit">{count}</span> 条消息
+        {label}，已加载 <span className="weq-number weq-number-inherit">{count}</span> 条消息
       </span>
       <span className="weq-message-load-actions">
         <TaskProgressBar label="消息加载进度" />
@@ -57,7 +57,7 @@ export async function runMessageLoadTask<T>(
     toast.update(id, {
       event: 'taskComplete',
       tone: 'success',
-      title: `${label}完成 · 已加载 ${count} 条消息`,
+      title: `${label}完成，已加载 ${count} 条消息`,
       ttl: 0,
       dismissible: true,
     });
@@ -67,7 +67,7 @@ export async function runMessageLoadTask<T>(
       event: controller.signal.aborted ? 'success' : 'taskFailure',
       tone: 'warning',
       durationKind: controller.signal.aborted ? 'success' : 'failure',
-      title: `${controller.signal.aborted ? '已停止' : `${label}失败`} · 已加载 ${count} 条消息`,
+      title: `${controller.signal.aborted ? '已停止' : `${label}失败`}，已加载 ${count} 条消息`,
       detail: controller.signal.aborted
         ? null
         : error instanceof Error

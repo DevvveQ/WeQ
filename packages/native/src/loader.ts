@@ -4,7 +4,7 @@
  * Repo layout (win32 + linux + darwin implemented):
  *
  *   native/
- *     win32/x64/  ·  linux/x64/  ·  linux/arm64/  ·  darwin/x64/  ·  darwin/arm64/
+ *     win32/x64/  |  linux/x64/  |  linux/arm64/  |  darwin/x64/  |  darwin/arm64/
  *       nt_helper.node                (renamed from index.<platform>-<arch>-*.node)
  *
  * Resolution order:

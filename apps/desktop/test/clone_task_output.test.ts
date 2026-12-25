@@ -27,7 +27,7 @@ it('语料准备尚无模型请求时显示准备状态，不只留下空输出'
       h(CloneTaskLog, {
         task: {
           status: 'running',
-          phase: '整理语料 1/100 · 正在读取图片',
+          phase: '整理语料 1/100（正在读取图片）',
         } as CloneTask,
       }),
     ),

@@ -149,7 +149,7 @@ export async function runMergeForwardTask({
         if (entry) entry.state = explicit ? 'pending' : 'unconfirmed';
         (explicit ? rejected : unconfirmed).push(target);
         reports.push(
-          `${target.name}：${explicit ? '未发送' : '结果待核对'} · ${error instanceof Error ? error.message : String(error)}`,
+          `${target.name}：${explicit ? '未发送' : '结果待核对'}，${error instanceof Error ? error.message : String(error)}`,
         );
       }
       localBackgroundTasks.update(id, {
@@ -203,7 +203,7 @@ export async function runMergeForwardTask({
   localBackgroundTasks.finish(id, status, {
     statusLabel: label,
     needsConfirmation: unconfirmed.length > 0,
-    note: `成功 ${sent.length} · 未发送 ${rejected.length + stopped} · 待核对 ${unconfirmed.length}`,
+    note: `成功 ${sent.length}，未发送 ${rejected.length + stopped}，待核对 ${unconfirmed.length}`,
     forwardTargets: [...sent, ...unconfirmed],
     details: reports,
   });

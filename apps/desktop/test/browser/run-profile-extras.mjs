@@ -309,7 +309,7 @@ async function run() {
                 assert.equal(await page.locator('.weq-education-record').count(), 2);
                 assert.ok(
                   (await page.locator('.weq-extras-content').textContent()).includes(
-                    '2019 年入学 · 2023 年毕业',
+                    '2019 年入学，2023 年毕业',
                   ),
                 );
               }

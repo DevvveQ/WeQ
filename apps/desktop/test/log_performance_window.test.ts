@@ -45,7 +45,7 @@ afterEach(() => {
 
 it('两个工具窗使用各自较小尺寸，不接受任意页面', () => {
   expect(applicationToolPopupOptions('about:blank', 'weq-performance-monitor')).toMatchObject({
-    title: 'WeQ · 性能监视',
+    title: 'WeQ - 性能监视',
     width: 1060,
     height: 740,
     minWidth: 720,
@@ -59,7 +59,7 @@ it('两个工具窗使用各自较小尺寸，不接受任意页面', () => {
     },
   });
   expect(applicationToolPopupOptions('about:blank', 'weq-log-viewer')).toMatchObject({
-    title: 'WeQ · 日志查看',
+    title: 'WeQ - 日志查看',
     width: 960,
     height: 680,
     minWidth: 640,

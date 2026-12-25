@@ -169,8 +169,8 @@ export function DebugPacketSender({
             <span>正在检查当前账号 SSO 会话…</span>
           ) : ready ? (
             <span>
-              就绪 · 账号 <span className="weq-number weq-number-inherit">{statusData?.uin}</span> ·
-              PID <span className="weq-number weq-number-inherit">{statusData?.pid}</span> · SSO
+              就绪，账号 <span className="weq-number weq-number-inherit">{statusData?.uin}</span>
+              ，PID <span className="weq-number weq-number-inherit">{statusData?.pid}</span>，SSO
               已登记
             </span>
           ) : (
@@ -392,12 +392,12 @@ export function DebugPacketSender({
             </span>
             <span className="weq-dp-mono">{result.wireCommand}</span>
             <span className="weq-dp-badge is-neutral">
-              {result.sign.needSign ? `签名 mode ${result.sign.mode}` : '不签名'} ·{' '}
+              {result.sign.needSign ? `签名 mode ${result.sign.mode}` : '不签名'}，
               {RULE_SOURCE_LABELS[result.sign.ruleSource]}
               {result.sign.overridden ? '（覆写）' : ''}
             </span>
             <span className="weq-number weq-number-inherit">
-              请求 {result.requestBodyBytes} B → 回包 {result.replyBytes} B · {result.elapsedMs} ms
+              请求 {result.requestBodyBytes} B → 回包 {result.replyBytes} B，{result.elapsedMs} ms
             </span>
           </div>
 
@@ -533,7 +533,7 @@ export function DebugPacketSender({
                     </span>
                     <span className="weq-dp-history-meta">
                       <span>
-                        {entry.result.replyBytes} B · {entry.result.elapsedMs} ms
+                        {entry.result.replyBytes} B，{entry.result.elapsedMs} ms
                       </span>
                       <span>{formatClock(entry.at)}</span>
                     </span>

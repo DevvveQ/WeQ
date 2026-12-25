@@ -99,11 +99,6 @@
   font-size: 12px;
 }
 
-.weq-group-abnormal::before {
-  content: '·';
-  margin-inline-end: 6px;
-}
-
 /* ---------- 名片内容：简介 / 标签 / 事实行 / 成员预览 ---------- */
 
 .weq-group-card-body {

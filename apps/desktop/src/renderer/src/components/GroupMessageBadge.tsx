@@ -55,7 +55,7 @@ export function GroupMessageBadge({
     });
   const customTitleVisible =
     showTitle && Boolean(title) && title === (member.customTitle?.trim() ?? '');
-  const text = level && title && level !== title ? `${level} · ${title}` : title || level;
+  const text = level && title && level !== title ? `${level} ${title}` : title || level;
   return (
     <small
       className={`member-badge ${tone}`}
@@ -65,7 +65,7 @@ export function GroupMessageBadge({
       {level ? <span className="weq-number weq-number-inherit">{level}</span> : null}
       {title && title !== level ? (
         <>
-          {level ? ' · ' : null}
+          {level ? ' ' : null}
           <span data-privacy-sensitive={(showTitle && customTitleVisible) || undefined}>
             {title}
           </span>

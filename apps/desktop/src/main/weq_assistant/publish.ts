@@ -92,7 +92,7 @@ function dailyPageHtml(): string {
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>WeQ 助手 · 欢迎使用</title>
+<title>WeQ 助手 - 欢迎使用</title>
 <style>
   :root {
     --accent: ${p.accent};
@@ -178,7 +178,7 @@ function dailyPageHtml(): string {
     </div>
     <div class="card">
       <h1>欢迎使用 WeQ！</h1>
-      <div class="date"><span class="dot"></span>${date} · 本机运行</div>
+      <div class="date"><span class="dot"></span>${date} 本机运行</div>
       <p><b>WeQ</b> 是一个 NTQQ 自主的<b>本地消息数据库</b>解密、解析与导出工具。所有解密、解析与展示都在你本机完成，消息、封面与本页都来自你自己的 WeQ 服务。</p>
       <div class="feats">
         <div class="feat"><div class="ic">${lucide('smartphone', 18)}</div><div class="ft"><b>高仿 QQ 界面</b> —— 聊天列表、联系人等核心界面高度还原，全消息类型适配。</div></div>
@@ -187,7 +187,7 @@ function dailyPageHtml(): string {
         <div class="feat"><div class="ic">${lucide('shield-check', 18)}</div><div class="ft"><b>完全离线</b> —— 不经过任何外部服务器，仅用于个人数据的本地备份与分析。</div></div>
       </div>
     </div>
-    <div class="foot">${lucide('lock', 13)} Served locally by WeQ · localhost.weixin.qq.com</div>
+    <div class="foot">${lucide('lock', 13)} Served locally by WeQ (localhost.weixin.qq.com)</div>
   </div>
 </body>
 </html>`;

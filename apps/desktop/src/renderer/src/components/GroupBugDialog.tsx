@@ -86,7 +86,7 @@ export function GroupBugDialog({
   const showError = useDialog((s) => s.showError);
   const resolvedTheme = useThemeStore((s) => s.resolved);
 
-  /** 路径选择：新 bug / 已有 issue·PR。 */
+  /** 路径选择：新 bug / 已有 issue/PR。 */
   const [mode, setMode] = useState<'new' | 'existing'>('new');
   const { panel: tabPanel } = useTabPanelMotion(mode);
 
@@ -268,7 +268,7 @@ export function GroupBugDialog({
               反馈 Bug
             </strong>
             <span>
-              发送到 <b>{groupName}</b> · 帮助 WeQ 变得更好
+              发送到 <b>{groupName}</b>，帮助 WeQ 变得更好
             </span>
           </div>
         </div>
@@ -439,7 +439,7 @@ export function GroupBugDialog({
                   onChange={(v) => setSelectedNumber(Number(v))}
                   options={issues.map((it) => ({
                     value: String(it.number),
-                    label: `#${it.number} · ${it.title}`,
+                    label: `#${it.number} ${it.title}`,
                     icon: kindIcon(it.kind),
                   }))}
                 />

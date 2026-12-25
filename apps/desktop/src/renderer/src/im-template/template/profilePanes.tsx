@@ -23,7 +23,7 @@ function _educationText(ext?: ProfileExtInfo | null) {
     return null;
   }
   const parts = [ext.school?.trim(), ext.degree?.trim()].filter(Boolean);
-  return parts.length ? parts.join(' · ') : null;
+  return parts.length ? parts.join(' ') : null;
 }
 
 export { ContactProfilePane, GroupProfilePane } from '../../components/ProfileEmptyPanes';

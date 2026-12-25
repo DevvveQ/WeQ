@@ -130,7 +130,7 @@ try {
           sample.className = 'sample';
           sample.dataset.state = state;
           sample.dataset.wrapped = String(entry.wrapped);
-          sample.innerHTML = `<span>${entry.name} · ${state}</span><div>${entry.html}</div>`;
+          sample.innerHTML = `<span>${entry.name} (${state})</span><div>${entry.html}</div>`;
           const field = sample.querySelector('input,textarea,select');
           field.placeholder = '请输入内容';
           if (field.type === 'datetime-local') field.value = '2026-11-13T14:00';

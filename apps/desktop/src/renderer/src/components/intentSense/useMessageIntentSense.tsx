@@ -426,7 +426,7 @@ export function useMessageIntentSense({
                       <span className="weq-number weq-number-inherit">
                         {Math.round(result.confidence * 100)}
                       </span>
-                      % · {result.engine === 'local' ? '本地模型' : 'API'}
+                      %（{result.engine === 'local' ? '本地模型' : 'API'}）
                     </span>
                   </div>
                 </>

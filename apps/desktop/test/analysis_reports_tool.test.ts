@@ -172,7 +172,7 @@ it('按类型、群归属和执行状态查找，失败记录仍显示可读旧�
     expect(host.textContent).toContain('课程群（20001）');
     expect(host.textContent).toContain('结果范围：全部本地历史');
     expect(host.textContent).toContain('本次范围：2026-11-01 至 2026-11-01');
-    expect(host.textContent).toContain('已保存 · 版本 1 · 分析失败');
+    expect(host.textContent).toContain('已保存（版本 1），分析失败');
     const status = host.querySelector<HTMLButtonElement>('[aria-label="筛选报告状态"]')!;
     await act(async () => {
       chooseFormOption(status, 'completed');

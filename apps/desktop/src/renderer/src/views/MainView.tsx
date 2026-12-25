@@ -7645,7 +7645,7 @@ function MainWorkspace(): ReactElement {
   // The target seq does NOT have to exist as a row: when QQ never synced it
   // (recalled / deleted / unsynced hole) we STILL swap in the window centred on
   // that seq. Landing there makes the neighbouring rows' seq gap render the
-  // clickable 「此处有 N 条消息缺失 · 点击拉取」 divider, and Toast explains the
+  // clickable 「此处有 N 条消息缺失，点击拉取」 divider, and Toast explains the
   // miss — i.e. the user can pull the missing messages instead of being dumped
   // back at the latest page. 普通未读跳转只要求找到区间内第一条真实消息。
   // 等会话选中后，按实际读取窗口的身份拒收迟到结果。
@@ -7980,10 +7980,10 @@ function MainWorkspace(): ReactElement {
   // Fast vs. slow is decided from the loaded window's seq range — there is no
   // paging probe. The window is a contiguous seq range (holes are recalled /
   // deleted rows, which no fetch can bring back), so:
-  //   · target in the window                 → scroll + flash (fast path)
-  //   · inside [minSeq, maxSeq] but absent   → a hole: toast, then scroll to the
-  //     nearest neighbour so the clickable 「消息缺失 · 点击拉取」 divider shows
-  //   · outside the range                    → rebuild a centred window (slow
+  //   - target in the window                 → scroll + flash (fast path)
+  //   - inside [minSeq, maxSeq] but absent   → a hole: toast, then scroll to the
+  //     nearest neighbour so the clickable 「消息缺失，点击拉取」 divider shows
+  //   - outside the range                    → rebuild a centred window (slow
   //     path, constant-cost 2 queries). If the target turns out to be a hole
   //     there too, we still land beside it and toast.
   const jumpToSeq = useCallback(
@@ -11567,7 +11567,7 @@ function MainWorkspace(): ReactElement {
     const record = active.record;
     const dt = new Date(record.backupTime);
     const date = `${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
-    const sourceTag = `${record.dirName.slice(0, 6)} · ${date}`;
+    const sourceTag = `${record.dirName.slice(0, 6)}（${date}）`;
     const detailByCode = new Map(
       ((allGroups.data ?? []) as GroupDetailWire[]).map((detail) => [detail.groupCode, detail]),
     );

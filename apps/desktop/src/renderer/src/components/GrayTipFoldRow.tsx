@@ -333,7 +333,7 @@ export function GrayTipFoldRow({
             <span className="weq-graytip-fold-divider-label">
               已展开 {effectiveCount} 条提示
               {isMixedPlaceholder ? (
-                <span className="weq-graytip-fold-meta">· 含 {syncPlaceholderCount} 条占位</span>
+                <span className="weq-graytip-fold-meta">（含 {syncPlaceholderCount} 条占位）</span>
               ) : null}
             </span>
           ) : null}

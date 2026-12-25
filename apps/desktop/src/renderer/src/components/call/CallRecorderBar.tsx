@@ -36,7 +36,7 @@ export function CallRecorderBar({ recording }: { recording: RecordingState }) {
       </span>
       <span className="weq-call-recording-mode">
         {MODE_LABEL[recording.mode]}
-        {recording.systemAudio ? ' · 含电脑声音' : ''}
+        {recording.systemAudio ? '（含电脑声音）' : ''}
       </span>
     </div>
   );
@@ -120,7 +120,7 @@ export function CallRecordingCard({
         <span className="weq-call-recording-meta">
           {failed
             ? '录音文件已丢失'
-            : `${MODE_LABEL[recording.mode]}${recording.systemAudio ? ' · 含电脑声音' : ''}`}
+            : `${MODE_LABEL[recording.mode]}${recording.systemAudio ? '（含电脑声音）' : ''}`}
         </span>
         <button
           type="button"

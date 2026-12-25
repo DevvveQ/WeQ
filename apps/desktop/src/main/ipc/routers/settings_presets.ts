@@ -234,7 +234,7 @@ function planSettingsPreset(current: AppSettings, preset: SettingsPresetId) {
     contactFields.flatMap((key) =>
       change(
         `contact-card:${key}`,
-        `名片 · ${contactLabels.get(key)}`,
+        `名片：${contactLabels.get(key)}`,
         current.contactCard.visible[key],
         geek,
       )
@@ -251,7 +251,7 @@ function planSettingsPreset(current: AppSettings, preset: SettingsPresetId) {
       // 两边同为开启的渠道是共同项，不属于预设。
       if (targets[0] === targets[1]) continue;
       const target = targets[column];
-      const label = `${NOTIFICATION_LABELS[event]} · ${channel === 'banner' ? '应用内横幅' : '系统通知'}`;
+      const label = `${NOTIFICATION_LABELS[event]}（${channel === 'banner' ? '应用内横幅' : '系统通知'}）`;
       if (
         change(
           `notification-events:${event}:${channel}`,

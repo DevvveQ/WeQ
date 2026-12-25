@@ -159,7 +159,7 @@ export function MergeForwardDialog({
             )}
             <span className="weq-mf-head-sub">
               {step === 'draft' ? (
-                <NumericText>{`${draft.nodes.length} 条预览消息${editing ? ' · 右键可修改' : ''}`}</NumericText>
+                <NumericText>{`${draft.nodes.length} 条预览消息${editing ? '，右键可修改' : ''}`}</NumericText>
               ) : (
                 '可多选，确认后一起转发'
               )}

@@ -831,7 +831,7 @@ function MarketPackDetail({
         <h3>{detail.data?.name || `表情包 ${packId}`}</h3>
         {detail.data ? (
           <span className={cn('emoji-count')}>
-            {detail.data.source === 'local' ? '本地' : '在线'} ·{' '}
+            {detail.data.source === 'local' ? '本地' : '在线'}，
             <span className="weq-number weq-number-inherit">{detail.data.count}</span> 张
           </span>
         ) : null}

@@ -173,7 +173,7 @@ try {
         theme,
       );
       await page
-        .getByText('等待自动重试 · github-proxy.memory-echoes.cn', { exact: true })
+        .getByText('等待自动重试（github-proxy.memory-echoes.cn）', { exact: true })
         .waitFor();
       assert.equal(
         await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),

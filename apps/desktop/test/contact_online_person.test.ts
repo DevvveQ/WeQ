@@ -432,7 +432,7 @@ describe('名片在线基础资料补全、冷却与强刷', () => {
     expect(toolbarButtons).toEqual(['刷新资料', '会话设置', '关闭资料']);
 
     detailsData = { targetUin: '10002', profession: 1, school: '新云端大学', errors: {} };
-    regionData = { targetUin: '10002', regionText: '中国 · 四川 · 成都' };
+    regionData = { targetUin: '10002', regionText: '中国 四川 成都' };
 
     await act(async () => {
       host
@@ -457,7 +457,7 @@ describe('名片在线基础资料补全、冷却与强刷', () => {
     expect(host.textContent).toContain('女');
     expect(host.textContent).toContain('25 岁');
     expect(host.textContent).toContain('计算机／互联网／通信');
-    expect(host.textContent).toContain('中国 · 四川 · 成都');
+    expect(host.textContent).toContain('中国 四川 成都');
     expect(host.textContent).toContain('新云端大学');
   });
 });

@@ -201,7 +201,7 @@ it('同步创建窗口，同群复用不清空现场，不同群和功能并存�
     expect(open).toHaveBeenCalledTimes(3);
     await act(async () => vi.dynamicImportSettled());
     expect(popups[1]!.document.querySelector('[data-group="456"]')).not.toBeNull();
-    expect(first.document.title).toBe('合成甲群 · 群相册');
+    expect(first.document.title).toBe('合成甲群 - 群相册');
     act(() => document.documentElement.setAttribute('data-theme', 'dark'));
     await act(async () => Promise.resolve());
     expect(first.document.documentElement.getAttribute('data-theme')).toBe('dark');

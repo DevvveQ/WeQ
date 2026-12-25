@@ -82,6 +82,6 @@ export function analysisDateRange(start: string, end: string) {
 
 export function analysisTitle(request: AnalysisReportRequest): string {
   return request.kind === 'annual'
-    ? `${request.period} · 年度报告`
-    : `${request.name} · ${ANALYSIS_LABELS[request.kind]}`;
+    ? `${request.period} 年度报告`
+    : `${request.name}（${ANALYSIS_LABELS[request.kind]}）`;
 }

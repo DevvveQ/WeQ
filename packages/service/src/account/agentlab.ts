@@ -1873,7 +1873,7 @@ export class AgentLabService extends EventEmitter {
       if (personaId)
         this.emitProgress(
           personaId,
-          `整理语料 ${index}/${rawMsgs.length}${detail ? ` · ${detail}` : ''}`,
+          `整理语料 ${index}/${rawMsgs.length}${detail ? `（${detail}）` : ''}`,
           28 + (index / Math.max(1, rawMsgs.length)) * 13,
         );
     };

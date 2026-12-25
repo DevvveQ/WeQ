@@ -93,7 +93,7 @@ export function ContactDressRow({ person }: { person: ProfilePerson }) {
 
   const shownExtras = extras.slice(0, EXTRA_VISIBLE_LIMIT);
   const hiddenExtras = extras.slice(EXTRA_VISIBLE_LIMIT);
-  const hiddenHint = hiddenExtras.map((item) => `${item.kind} · ${item.name}`).join('\n');
+  const hiddenHint = hiddenExtras.map((item) => `${item.kind}：${item.name}`).join('\n');
 
   return (
     <ContactRow label="个性装扮">
@@ -103,7 +103,7 @@ export function ContactDressRow({ person }: { person: ProfilePerson }) {
             key={`${item.kind}:${item.url}`}
             kind={item.kind}
             name={item.name || '默认装扮'}
-            label={`${item.kind}·${item.name || '默认装扮'}`}
+            label={`${item.kind}：${item.name || '默认装扮'}`}
             url={item.url}
           />
         ))}
@@ -112,7 +112,7 @@ export function ContactDressRow({ person }: { person: ProfilePerson }) {
             key={`${item.kind}:${item.url}`}
             kind={item.kind}
             name={item.name}
-            label={`${item.kind}·${item.name}`}
+            label={`${item.kind}：${item.name}`}
             url={item.url}
           />
         ))}

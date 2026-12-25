@@ -795,9 +795,9 @@ export function GroupInfoPanel({
               className="icon-button group-info-filter-button"
               title={
                 relationship === 'friend'
-                  ? '筛选 · 仅好友'
+                  ? '筛选：仅好友'
                   : relationship === 'nonfriend'
-                    ? '筛选 · 仅非好友'
+                    ? '筛选：仅非好友'
                     : '筛选'
               }
               triggerIcon={<ListFilter size={16} aria-hidden />}

@@ -119,7 +119,7 @@ function wornAs(outfit: DressOutfit): string {
     outfit.widgetName && `挂件「${outfit.widgetName}」`,
   ]
     .filter(Boolean)
-    .join(' · ');
+    .join('、');
 }
 
 /**
@@ -206,14 +206,14 @@ function DressWindow({
 
           <p className="weq-dress-punch">
             <Odometer value={outfit.count} active={active} className={heroNumClass} />
-            <span className="weq-dress-hero-unit">条消息 · 穿这身</span>
+            <span className="weq-dress-hero-unit">条消息穿这身</span>
           </p>
           <p className="weq-dress-hero-mini">
             {reportWholeSpanLabel(data.year)} <b className="weq-number">{coverageText}%</b>{' '}
             的发言带着装扮
             {data.outfitCount > 0 ? (
               <>
-                <i aria-hidden>·</i>换过 <b className="weq-number">{fmt(data.outfitCount)}</b> 身
+                ，换过 <b className="weq-number">{fmt(data.outfitCount)}</b> 身
               </>
             ) : null}
           </p>
@@ -451,7 +451,7 @@ function FontAdoption({
         onClick={() => onAdopt(adopted ? null : fontId)}
       >
         {adopted ? <Check size={15} aria-hidden /> : null}
-        {adopted ? '已换上 · 点此还原' : '好，换上'}
+        {adopted ? '已换上（点此还原）' : '好，换上'}
       </button>
     </div>
   );

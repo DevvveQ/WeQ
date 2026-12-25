@@ -37,7 +37,7 @@ describe('群消息头衔固定展示', () => {
     const member = { role: 'owner', customTitle: '组长', memberLevel: 42, levelName: '活跃成员' };
     expect(render(member, { showLevel: false })?.textContent).toBe('组长');
     const level = render(member, { showTitle: false });
-    expect(level?.textContent).toBe('Lv42 · 活跃成员');
+    expect(level?.textContent).toBe('Lv42 活跃成员');
     expect(level?.classList.contains('neutral')).toBe(true);
     expect(level?.getAttribute('data-privacy-title')).toBeNull();
     expect(render(member, { showLevel: false, showTitle: false })).toBeNull();
@@ -109,10 +109,10 @@ describe('群消息头衔固定展示', () => {
   it('64022 身份段覆盖展示文字：300/301 忽略专属，315 仅显示等级文字但配色仍按身份 > 专属头衔', () => {
     const titled = { role: 'member', customTitle: '专属头衔', memberLevel: 7, levelName: 'Lv7' };
     const forcedOwner = render({ ...titled, role: 'owner', titleDisplay: 300 });
-    expect(forcedOwner?.textContent).toBe('Lv7 · 群主');
+    expect(forcedOwner?.textContent).toBe('Lv7 群主');
     expect(forcedOwner?.classList.contains('owner')).toBe(true);
     const forcedAdmin = render({ ...titled, titleDisplay: 301 });
-    expect(forcedAdmin?.textContent).toBe('Lv7 · 管理员');
+    expect(forcedAdmin?.textContent).toBe('Lv7 管理员');
     expect(forcedAdmin?.classList.contains('admin')).toBe(true);
     const levelOnlyWithCustom = render({ ...titled, titleDisplay: 315 });
     expect(levelOnlyWithCustom?.textContent).toBe('Lv7');
@@ -129,7 +129,7 @@ describe('群消息头衔固定展示', () => {
       memberLevel: 5,
       titleDisplay: 333,
     });
-    expect(adminIdentity?.textContent).toBe('Lv5 · 老师');
+    expect(adminIdentity?.textContent).toBe('Lv5 老师');
     expect(adminIdentity?.classList.contains('admin')).toBe(true);
   });
 
@@ -160,14 +160,14 @@ describe('群消息头衔固定展示', () => {
       [335, '学生'],
     ] as const) {
       const badge = render({ ...member, titleDisplay: value });
-      expect(badge?.textContent).toBe(`Lv3 · ${label}`);
+      expect(badge?.textContent).toBe(`Lv3 ${label}`);
       expect(badge?.classList.contains('identity')).toBe(true);
     }
   });
 
   it('没有 64022（在线成员 / 旧库）时回落到自动优先级', () => {
     const badge = render({ role: 'admin', customTitle: '专属头衔', memberLevel: 9 });
-    expect(badge?.textContent).toBe('Lv9 · 专属头衔');
+    expect(badge?.textContent).toBe('Lv9 专属头衔');
     expect(badge?.classList.contains('admin')).toBe(true);
     expect(render({ customTitle: '专属头衔', titleDisplay: null })?.textContent).toBe('专属头衔');
   });
@@ -179,7 +179,7 @@ describe('群消息头衔固定展示', () => {
       levelName: '活跃',
       memberLevel: 42,
     });
-    expect(badge?.textContent).toBe('Lv42 · 合成专属');
+    expect(badge?.textContent).toBe('Lv42 合成专属');
     expect(badge?.classList.contains('owner')).toBe(true);
     expect(badge?.className).not.toMatch(/level-\d/);
   });
@@ -198,7 +198,7 @@ describe('群消息头衔固定展示', () => {
     );
     const read = vi.spyOn(Storage.prototype, 'getItem'),
       write = vi.spyOn(Storage.prototype, 'setItem');
-    expect(render({ customTitle: '仍然显示', memberLevel: 8 })?.textContent).toBe('Lv8 · 仍然显示');
+    expect(render({ customTitle: '仍然显示', memberLevel: 8 })?.textContent).toBe('Lv8 仍然显示');
     expect(read).not.toHaveBeenCalled();
     expect(write).not.toHaveBeenCalled();
     read.mockRestore();

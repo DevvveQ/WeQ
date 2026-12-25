@@ -403,12 +403,12 @@ export function formatAutoStatusLine(
       title:
         [input.analysisMode === 'manual' ? '全局默认手动，可仅开启本群自动整理' : null, lastTitle]
           .filter(Boolean)
-          .join(' · ') || undefined,
+          .join('；') || undefined,
     };
   }
   const scopeNote = input.analysisMode === 'manual' ? '仅本群自动整理（全局默认手动）' : undefined;
   const joinTitle = (...parts: Array<string | undefined>) =>
-    parts.filter(Boolean).join(' · ') || undefined;
+    parts.filter(Boolean).join('；') || undefined;
   if (input.nextAutoCheckAt == null) {
     return { text: '自动整理已开启', title: joinTitle(scopeNote, lastTitle) };
   }
@@ -437,7 +437,7 @@ export function formatFailureLabel(
     failed.at ? formatDateTime(failed.at, 'minute') : null,
     failed.to > failed.from ? formatSecRange(failed.from, failed.to, nowMs) : null,
   ].filter(Boolean);
-  return `${kind}整理失败${meta.length ? `（${meta.join(' · ')}）` : ''}：${failed.error}`;
+  return `${kind}整理失败${meta.length ? `（${meta.join('，')}）` : ''}：${failed.error}`;
 }
 
 export interface SidebarGroupEventsDisplay {
@@ -470,6 +470,8 @@ export function resolveSidebarGroupEventsDisplay(input: {
   const failed = Boolean(s?.failed);
   const hasPendingGap = Boolean(s?.hasPendingGap);
   const title = ['群聊事件'];
+  const formatTitle = () =>
+    title.length > 1 ? `${title[0]}：${title.slice(1).join('；')}` : title[0]!;
 
   const appendDetails = () => {
     if (eventCount > 0 || comicCount > 0)
@@ -493,7 +495,7 @@ export function resolveSidebarGroupEventsDisplay(input: {
   };
 
   if (input.queryError) {
-    return { text: '读取失败', tone: 'danger', title: '群聊事件 · 状态读取失败，点开可重试' };
+    return { text: '读取失败', tone: 'danger', title: '群聊事件：状态读取失败，点开可重试' };
   }
 
   const runningPhase = input.livePhase ?? s?.runningPhase ?? null;
@@ -506,30 +508,30 @@ export function resolveSidebarGroupEventsDisplay(input: {
     title.push(text.replace(/…$/, ''));
     if (eventCount > 0 || comicCount > 0)
       title.push(`已有 ${eventCount} 条事件、${comicCount} 张漫画`);
-    return { text, tone: 'accent', title: title.join(' · ') };
+    return { text, tone: 'accent', title: formatTitle() };
   }
 
-  if (!input.loaded) return { text: '', tone: 'default', title: '群聊事件 · 时间线与群友漫画' };
+  if (!input.loaded) return { text: '', tone: 'default', title: '群聊事件：时间线与群友漫画' };
 
   if (!input.textConfigured) {
     title.push('未配置文本模型');
     if (input.enabled) title.push('自动整理已暂停');
     if (eventCount > 0 || comicCount > 0)
       title.push(`已有 ${eventCount} 条历史事件、${comicCount} 张漫画`);
-    return { text: '未配置', tone: 'warn', title: title.join(' · ') };
+    return { text: '未配置', tone: 'warn', title: formatTitle() };
   }
 
   if (!input.enabled) {
     title.push('未开启');
     appendDetails();
     const text = failed
-      ? '未开启 · 失败'
+      ? '未开启（失败）'
       : eventCount > 0
-        ? `未开启 · ${eventCount} 条`
+        ? `未开启（${eventCount} 条）`
         : comicCount > 0
-          ? `未开启 · ${comicCount} 漫`
+          ? `未开启（${comicCount} 漫）`
           : '未开启';
-    return { text, tone: failed ? 'warn' : 'default', title: title.join(' · ') };
+    return { text, tone: failed ? 'warn' : 'default', title: formatTitle() };
   }
 
   const manualGlobally = input.analysisMode === 'manual';
@@ -543,38 +545,38 @@ export function resolveSidebarGroupEventsDisplay(input: {
         : '已开启（手动整理）',
   );
   if (input.autoComic && !input.imageConfigured) title.push('未配置生图模型，暂不能自动生图');
-  if (!s) return { text: '已开启', tone: 'default', title: title.join(' · ') };
+  if (!s) return { text: '已开启', tone: 'default', title: formatTitle() };
 
   appendDetails();
   if (failed) {
     return {
-      text: eventCount > 0 ? `${eventCount} 条 · 失败` : '整理失败',
+      text: eventCount > 0 ? `${eventCount} 条（失败）` : '整理失败',
       tone: 'danger',
-      title: title.join(' · '),
+      title: formatTitle(),
     };
   }
   if (eventCount > 0 && comicCount > 0)
     return {
-      text: `${eventCount} 条 · ${comicCount} 漫画`,
+      text: `${eventCount} 条、${comicCount} 漫画`,
       tone: 'default',
-      title: title.join(' · '),
+      title: formatTitle(),
     };
   if (eventCount > 0)
     return {
-      text: hasPendingGap ? `${eventCount} 条 · 待补` : `${eventCount} 条事件`,
+      text: hasPendingGap ? `${eventCount} 条（待补）` : `${eventCount} 条事件`,
       tone: 'default',
-      title: title.join(' · '),
+      title: formatTitle(),
     };
   if (comicCount > 0)
-    return { text: `${comicCount} 张漫画`, tone: 'default', title: title.join(' · ') };
-  if (failedComicCount > 0) return { text: '漫画失败', tone: 'warn', title: title.join(' · ') };
-  if (pendingComicCount > 0) return { text: '漫画未完成', tone: 'warn', title: title.join(' · ') };
-  if (hasPendingGap) return { text: '待补整理', tone: 'warn', title: title.join(' · ') };
+    return { text: `${comicCount} 张漫画`, tone: 'default', title: formatTitle() };
+  if (failedComicCount > 0) return { text: '漫画失败', tone: 'warn', title: formatTitle() };
+  if (pendingComicCount > 0) return { text: '漫画未完成', tone: 'warn', title: formatTitle() };
+  if (hasPendingGap) return { text: '待补整理', tone: 'warn', title: formatTitle() };
   if (s.lastSuccessfulCheckAt != null)
-    return { text: '暂无事件', tone: 'default', title: title.join(' · ') };
+    return { text: '暂无事件', tone: 'default', title: formatTitle() };
   return {
     text: !input.autoAnalyze ? '手动整理' : '待整理',
     tone: 'default',
-    title: title.join(' · '),
+    title: formatTitle(),
   };
 }

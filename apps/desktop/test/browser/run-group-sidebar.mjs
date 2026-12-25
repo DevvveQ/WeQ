@@ -208,15 +208,15 @@ try {
   assert.ok(!initialCalls.includes('account.listGroupFiles'), 'sidebar preloaded files');
   assert.ok(!initialCalls.includes('account.qqActions.groupReadTools'), 'sidebar preloaded sign');
   await page.getByRole('button', { name: '更多成员操作', exact: true }).click();
-  await page.getByRole('menuitem', { name: /群内好友 · 2/ }).waitFor();
-  await page.getByRole('menuitem', { name: /非好友成员 · 1/ }).waitFor();
-  const collect = page.getByRole('menuitem', { name: /在本群添加的好友 · 1\+（点击统计）/ });
+  await page.getByRole('menuitem', { name: /群内好友（2）/ }).waitFor();
+  await page.getByRole('menuitem', { name: /非好友成员（1）/ }).waitFor();
+  const collect = page.getByRole('menuitem', { name: /在本群添加的好友（1\+，点击统计）/ });
   await collect.waitFor();
   assert.ok(
     !(await page.evaluate(() => window.groupAuditCalls)).includes('account.qqWrite.friendClue'),
   );
   await collect.click();
-  await page.getByRole('menuitem', { name: '在本群添加的好友 · 1+', exact: true }).waitFor();
+  await page.getByRole('menuitem', { name: '在本群添加的好友（1+）', exact: true }).waitFor();
   assert.equal(
     (await page.evaluate(() => window.groupAuditCalls)).filter(
       (path) => path === 'account.qqWrite.friendClue',
@@ -468,7 +468,7 @@ try {
       ),
       JSON.stringify(slots),
     );
-    await page.locator('.weq-group-weq-card').getByText('5 条 · 2 漫画').waitFor();
+    await page.locator('.weq-group-weq-card').getByText('5 条、2 漫画').waitFor();
     await page
       .locator('.group-info-panel')
       .screenshot({ path: resolve(output, 'yunli-tools-' + theme + '.png') });

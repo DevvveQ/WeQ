@@ -1,5 +1,5 @@
 /**
- * 群成员重合 · 和弦图。
+ * 群成员重合 - 和弦图。
  *
  * 外圈每个弧段是一个群，弧段之间连线的粗细 / 浓淡 = 两个群的共同成员数。数据来自
  * {@link buildOverlapModel}（与力图的群模式同一份 `groupCodes`，不重复扫库）。
@@ -407,9 +407,9 @@ export function OverlapChord({
                 </text>
                 <text className="weq-ov-chord-center-tip" x={cx} y={cy + 54} textAnchor="middle">
                   {direction === 'small' ? (
-                    <NumericText as="tspan">{`${partners.length} 个群可比较 · 双击看最不重合的`}</NumericText>
+                    <NumericText as="tspan">{`${partners.length} 个群可比较，双击看最不重合的`}</NumericText>
                   ) : (
-                    <NumericText as="tspan">{`${partners.length} 个群有交集 · 双击看最重合的`}</NumericText>
+                    <NumericText as="tspan">{`${partners.length} 个群有交集，双击看最重合的`}</NumericText>
                   )}
                 </text>
               </>
@@ -419,7 +419,7 @@ export function OverlapChord({
                   {<tspan className="weq-number weq-number-inherit">{model.groups.length}</tspan>}
                 </text>
                 <text className="weq-ov-chord-center-sub" x={cx} y={cy + 20} textAnchor="middle">
-                  个群 ·{' '}
+                  个群，
                   <tspan className="weq-number weq-number-inherit">
                     {model.totalPeople.toLocaleString('zh-CN')}
                   </tspan>{' '}
@@ -443,7 +443,7 @@ export function OverlapChord({
               <span className="weq-number weq-number-inherit">
                 {focusGroup.memberCount.toLocaleString('zh-CN')}
               </span>{' '}
-              人 ·{' '}
+              人，
               {direction === 'small' ? (
                 <NumericText>{`${partners.length} 个群可比较`}</NumericText>
               ) : (
@@ -476,7 +476,7 @@ export function OverlapChord({
               </button>
             ))}
           </div>
-          <p className="weq-ov-chord-panel-foot">数字 = 两个群的共同成员数 · 点一行看成员</p>
+          <p className="weq-ov-chord-panel-foot">数字 = 两个群的共同成员数，点一行看成员</p>
         </aside>
       ) : null}
 
@@ -490,7 +490,7 @@ export function OverlapChord({
             </span>
           )}
           <span>
-            <span className="weq-number weq-number-inherit">{tipGroup.poolSize}</span> 位群友 ·{' '}
+            <span className="weq-number weq-number-inherit">{tipGroup.poolSize}</span> 位群友，
             <span className="weq-number weq-number-inherit">{tipGroup.overlapSum}</span> 次交集
           </span>
         </div>

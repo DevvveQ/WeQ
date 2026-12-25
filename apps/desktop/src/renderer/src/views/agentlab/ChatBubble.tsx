@@ -115,7 +115,7 @@ export function AgentMessageContent({
       className="message-content"
       title={
         sourceSession?.title
-          ? `来源会话：${sourceSession.title}${sourceSession.messageId ? ` · 原消息：${sourceSession.messageId}` : ''}`
+          ? `来源会话：${sourceSession.title}${sourceSession.messageId ? `，原消息：${sourceSession.messageId}` : ''}`
           : undefined
       }
       data-source-session-id={sourceSession?.id ?? undefined}

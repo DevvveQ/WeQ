@@ -158,7 +158,7 @@ function buildShareOverlay(nick: string, avatar?: Buffer): string {
     }
   </style>
   <div class="weq-shot-share">${face}${name}</div>
-  <div class="weq-shot-sign">来自 WEQ · github.com/DevvveQ/WeQ</div>`;
+  <div class="weq-shot-sign">来自 WEQ - github.com/DevvveQ/WeQ</div>`;
 }
 
 const reportExportInput = z.object({
@@ -346,7 +346,7 @@ async function executeQzoneShare(id: string, services: AccountServices, initial:
       input.ugcRight,
     );
     backgroundTasks.finish(id, 'completed', {
-      note: `说说已发表 · ${input.richvals.length} 张图`,
+      note: `说说已发表，共 ${input.richvals.length} 张图`,
       qzonePost: published.tid ? { uin: scope.uin, tid: published.tid } : undefined,
     });
     save({ phase: 'finished' });

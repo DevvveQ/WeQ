@@ -329,7 +329,7 @@ export function SearchDropdown({
       >
         <Settings2 size={14} />
         <span>
-          来源 <span className="weq-number weq-number-inherit">{activeSources.length}</span> · 类型{' '}
+          来源 <span className="weq-number weq-number-inherit">{activeSources.length}</span>，类型{' '}
           <span className="weq-number weq-number-inherit">
             {visibleCategories.filter((category) => categories.includes(category)).length}
           </span>

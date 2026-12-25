@@ -72,7 +72,7 @@ export function EchoPage({ page, data, active }: ReportPageProps<EchoPageData>):
     <PageFrame page={page} active={active} ghost="齐" tone="#2f7a7a">
       <div className="weq-echo">
         <header className="weq-echo-kicker weq-report-line" style={{ '--i': 1 } as CSSProperties}>
-          <span>{reportEraLabel(data.year)} · 复读</span>
+          <span>{reportEraLabel(data.year)} / 复读</span>
           <span className="weq-echo-kicker-meta">
             <b className="weq-number">{fmt(data.runs)}</b> 场齐声
             <i aria-hidden>/</i>

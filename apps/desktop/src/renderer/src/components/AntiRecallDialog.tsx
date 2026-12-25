@@ -671,8 +671,8 @@ export function AntiRecallDialog({
               <span className="weq-ar-record-meta">
                 <strong title={name}>{name}</strong>
                 <small>
-                  <span className="weq-number weq-number-inherit">{fmtCount(row.count)}</span> 条 ·{' '}
-                  {formatWhen(row.lastTs) || (isGroup ? '群聊' : '私聊')}
+                  <span className="weq-number weq-number-inherit">{fmtCount(row.count)}</span> 条（
+                  {formatWhen(row.lastTs) || (isGroup ? '群聊' : '私聊')}）
                 </small>
               </span>
               <ChevronRight size={16} />

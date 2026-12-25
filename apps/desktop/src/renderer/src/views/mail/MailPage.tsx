@@ -1417,7 +1417,7 @@ export function MailPage({
                             <span className="weq-number weq-number-inherit">
                               {formatMailSize(item.size)}
                             </span>
-                            {item.big ? ' · 超大附件' : ''}
+                            {item.big ? '（超大附件）' : ''}
                           </small>
                           <button
                             type="button"

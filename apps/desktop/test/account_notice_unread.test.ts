@@ -190,7 +190,7 @@ describe('各端通知已读同步接线', () => {
       expect(input).toEqual(
         expect.objectContaining({
           event: 'contact',
-          title: '好友通知 · 1 条新通知',
+          title: '好友通知（1 条新通知）',
           dismissKey: expect.stringContaining(id),
           clickId: expect.any(String),
         }),

@@ -111,7 +111,7 @@ export function SequentialForwardDialog({
             {messages.length === 1 ? (
               '转发消息'
             ) : (
-              <NumericText>{`逐条转发 · ${messages.length} 条`}</NumericText>
+              <NumericText>{`逐条转发（${messages.length} 条）`}</NumericText>
             )}
           </strong>
           <button type="button" title="关闭" aria-label="关闭" onClick={onClose}>

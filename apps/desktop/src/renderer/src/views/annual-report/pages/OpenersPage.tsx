@@ -104,7 +104,7 @@ export function OpenersPage({
     <PageFrame page={page} active={active} ghost="先" ghostPlacement="center" tone="#6b4f8f">
       <div className="weq-op">
         <header className="weq-op-kicker weq-report-line" style={{ '--i': 1 } as CSSProperties}>
-          <span>{reportEraLabel(data.year)} · 谁先开口</span>
+          <span>{reportEraLabel(data.year)} / 谁先开口</span>
           <span className="weq-op-kicker-meta">
             <b className="weq-number">{fmt(data.peerCount)}</b> 位朋友
             <i aria-hidden>/</i>

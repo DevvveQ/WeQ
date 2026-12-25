@@ -59,7 +59,7 @@ export function SparkPage({ page, data, active }: ReportPageProps<SparkPageData>
     <PageFrame page={page} active={active} ghost={allTime ? 'ALL' : data.year} tone="#2f8a5b">
       <div className="weq-sp">
         <header className="weq-sp-kicker weq-report-line" style={{ '--i': 1 } as CSSProperties}>
-          <span>{reportEraLabel(data.year)} · 全部私聊里，最滚烫的一天</span>
+          <span>{reportEraLabel(data.year)} / 全部私聊里，最滚烫的一天</span>
           {top ? <span className="weq-sp-kicker-date">{formatPartialDate(top)}</span> : null}
         </header>
 
@@ -95,7 +95,7 @@ export function SparkPage({ page, data, active }: ReportPageProps<SparkPageData>
           yearLabel={
             allTime
               ? activeYear > 0
-                ? `历史以来 · ${activeYear} 年`
+                ? `历史以来（${activeYear} 年）`
                 : '历史以来'
               : rollingActive
                 ? `${formatPartialDate({ year: wallWindow!.fromYear, month: wallWindow!.fromMonth })} — ${formatPartialDate({ year: wallWindow!.toYear, month: wallWindow!.toMonth })}`
@@ -273,7 +273,7 @@ function GitWall({
                     key={dayIndex}
                     className={`weq-sp-wall-cell is-${level}`}
                     data-tooltip={
-                      cell.count > 0 ? `${cell.date} · ${cell.count} 条` : (cell.date ?? '')
+                      cell.count > 0 ? `${cell.date}：${cell.count} 条` : (cell.date ?? '')
                     }
                   />
                 );

@@ -100,8 +100,8 @@ function Summary({ value }: { value: WeqBackupSummary }) {
         ) : (
           value.parts.map((part) => (
             <span key={part.part}>
-              {LABELS[part.part]} ·{' '}
-              <span className="weq-number weq-number-inherit">{part.files}</span> 个文件 ·{' '}
+              {LABELS[part.part]}：
+              <span className="weq-number weq-number-inherit">{part.files}</span> 个文件，
               <span className="weq-number weq-number-inherit">
                 {(part.bytes / 1024).toFixed(1)}
               </span>{' '}
@@ -735,9 +735,9 @@ export function BackupSection({ api = backupApi }: { api?: BackupApi }) {
                             <option value="">沿用备份中的来源</option>
                             {targets.map((account, targetIndex) => (
                               <option key={account.configId} value={account.configId}>
-                                {privacy ? `来源 ${targetIndex + 1}` : account.displayName}
-                                {account.static ? ' · 静态备份' : ' · QQ 账号'}
-                                {account.dataDir && !privacy ? ` · ${account.dataDir}` : ''}
+                                {privacy ? `来源 ${targetIndex + 1}` : account.displayName}（
+                                {account.static ? '静态备份' : 'QQ 账号'}
+                                {account.dataDir && !privacy ? `，${account.dataDir}` : ''}）
                               </option>
                             ))}
                           </FormSelect>

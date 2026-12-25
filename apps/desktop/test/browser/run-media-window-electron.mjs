@@ -100,7 +100,7 @@ try {
   );
   assert.equal(await page.locator('[data-weq-media-preview]').count(), 0);
   assert.equal(await child.locator('.weq-preview-header').count(), 0);
-  assert.equal(await child.title(), '合成图片 · 1 / 1');
+  assert.equal(await child.title(), '合成图片 - 1 / 1');
   const focused = await application.evaluate(({ BrowserWindow }) => {
     const win = BrowserWindow.getFocusedWindow();
     return {
@@ -108,7 +108,7 @@ try {
       contentFocused: win?.webContents.isFocused() ?? false,
     };
   });
-  assert.deepEqual(focused, { title: '合成图片 · 1 / 1', contentFocused: true });
+  assert.deepEqual(focused, { title: '合成图片 - 1 / 1', contentFocused: true });
   const initialFocus = await child.evaluate(() => {
     const active = document.activeElement;
     const shell = document.querySelector('[data-weq-media-preview]');
@@ -192,7 +192,7 @@ try {
   );
   await page.evaluate(() => window.mediaTheme.getState().setComponentStyle('yunli'));
   await child.waitForFunction(() => document.documentElement.dataset.componentStyle === 'yunli');
-  assert.equal(await child.title(), '合成图片 · 1 / 1');
+  assert.equal(await child.title(), '合成图片 - 1 / 1');
   await Promise.all([child.waitForEvent('close'), child.keyboard.down('Escape')]);
   const [next] = await Promise.all([application.waitForEvent('window'), button.click()]);
   await next.locator('[data-weq-media-preview]').waitFor();
@@ -205,11 +205,11 @@ try {
   await direct.locator('[data-weq-media-preview]').waitFor();
   assert.equal(await page.locator('[data-weq-media-preview]').count(), 0);
   assert.equal(await direct.locator('.weq-preview-header').count(), 0);
-  assert.equal(await direct.title(), '混排图片 · 1 / 2');
+  assert.equal(await direct.title(), '混排图片 - 1 / 2');
   await direct.getByRole('button', { name: '下一项媒体', exact: true }).click();
-  await direct.waitForFunction(() => document.title === '混排视频 · 2 / 2');
+  await direct.waitForFunction(() => document.title === '混排视频 - 2 / 2');
   await direct.getByRole('button', { name: '追加合成媒体', exact: true }).click();
-  await direct.waitForFunction(() => document.title === '混排视频 · 2 / 3');
+  await direct.waitForFunction(() => document.title === '混排视频 - 2 / 3');
   assert.equal(await direct.getByRole('textbox', { name: '媒体评论' }).count(), 1);
   await Promise.all([direct.waitForEvent('close'), direct.keyboard.down('Escape')]);
   await page.evaluate(() => {

@@ -12,10 +12,10 @@ import * as timeFormat from '@weq/time';
  * d2key 做 TEA 解密。版式参考 reqable 的桌面端：
  *
  *   ┌ 工具条（单行，底边一道 hairline）────────────────────────────┐
- *   │ ● iface:port · 帧数 · 丢包 · d2key 状态 │ 账号 [▾] ▶ 开始 ⏹ 停止 🗑 │
+ *   │ ● iface:port / 帧数 / 丢包 / d2key 状态 │ 账号 [▾] ▶ 开始 ⏹ 停止 🗑 │
  *   ├ 左：会话表 ──────────────────┬ 右：请求 / 响应详情 ────────────┤
  *   │ [全部│发包│收包] [过滤…]      │ 发包 | 收包   ← 方向（下划线 Tab）│
- *   │ 命令字 方向 seq 大小 #   │ 总览 · 解密数据 · 原始数据       │
+ *   │ 命令字 方向 seq 大小 #   │ 总览 / 解密数据 / 原始数据       │
  *   │ pttTrans.… ↕ 36 … 36 …  # │ 键值表 / 解析树 / hexdump        │
  *   │ 共 30 项（选择 1 项）         │                                  │
  *   └──────────────────────────────┴──────────────────────────────────┘
@@ -428,7 +428,7 @@ function GroupDetail({
         </span>
         <span className="weq-cap-hint">
           seq <span className="weq-number weq-number-inherit">{group.seq}</span>
-          {active ? <NumericText>{` · ${fmtClock(active.ts)}`}</NumericText> : ''}
+          {active ? <NumericText>{`（${fmtClock(active.ts)}）`}</NumericText> : ''}
         </span>
         {active ? (
           <button
@@ -1473,7 +1473,7 @@ export function CapturePanel({
         <span className={`weq-cap-led${running ? ' is-live' : ''}`} aria-hidden />
         <span
           className="weq-cap-env"
-          title={session ? `${session.iface} · 端口 ${session.port}` : '未开始'}
+          title={session ? `${session.iface}（端口 ${session.port}）` : '未开始'}
         >
           {session ? <NumericText>{`${session.iface}:${session.port}`}</NumericText> : '未连接'}
         </span>

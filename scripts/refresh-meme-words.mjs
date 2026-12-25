@@ -377,7 +377,7 @@ async function main() {
 
   if (hit) {
     console.log(
-      `✓ ${hit.date} ${hit.res.contentLength ?? hit.res.buffer.length}B${hit.res.lastModified ? ` · ${hit.res.lastModified}` : ''}`,
+      `✓ ${hit.date} ${hit.res.contentLength ?? hit.res.buffer.length}B${hit.res.lastModified ? ` (${hit.res.lastModified})` : ''}`,
     );
   }
 

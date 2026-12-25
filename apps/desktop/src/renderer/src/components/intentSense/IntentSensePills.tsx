@@ -177,7 +177,7 @@ export function IntentChips({ result }: { result: IntentAnalysis }) {
 export function IntentPopoverSummary({ result }: { result: IntentAnalysis }) {
   return (
     <div className="weq-intent-popover-row">
-      {intentMeta(result.intent).label} · {emotionLabel(result.emotion)}
+      {intentMeta(result.intent).label}、{emotionLabel(result.emotion)}
     </div>
   );
 }

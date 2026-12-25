@@ -59,7 +59,7 @@ export function RhythmPage({ page, data, active }: ReportPageProps<RhythmPageDat
     <PageFrame page={page} active={active} ghost="24h" ghostPlacement="bottom-right">
       <div className="weq-rh" data-kind={data.label.kind}>
         <header className="weq-rh-kicker weq-report-line" style={{ '--i': 1 } as CSSProperties}>
-          <span>{reportEraLabel(data.year)} · 我的作息</span>
+          <span>{reportEraLabel(data.year)} / 我的作息</span>
           <span className="weq-rh-kicker-meta">
             <b className="weq-number">{fmt(data.sentTotal)}</b> 条发言
             <i aria-hidden>/</i>
@@ -158,8 +158,8 @@ function Pulse({
       <div className="weq-rh-evidence-head">
         <p className="weq-rh-evidence-name">一天的心率</p>
         <p className="weq-rh-evidence-note">
-          <b className="weq-number">{String(peakHour).padStart(2, '0')}:00</b> · {fmt(peakCount)}{' '}
-          条，{activeHours}/24 小时有人说话
+          <b className="weq-number">{String(peakHour).padStart(2, '0')}:00</b>（{fmt(peakCount)}{' '}
+          条），{activeHours}/24 小时有人说话
         </p>
       </div>
       <svg
@@ -227,7 +227,7 @@ function WeekWall({
   );
   return (
     <div className="weq-rh-week" data-drawn={drawn ? 'yes' : 'no'}>
-      <p className="weq-rh-evidence-name is-week">一周 · 7×24</p>
+      <p className="weq-rh-evidence-name is-week">一周 7×24</p>
       <div className="weq-rh-week-body" aria-hidden>
         {WEEKDAY_ROWS.map((dow) => (
           <div className="weq-rh-week-row" key={dow}>
@@ -242,7 +242,7 @@ function WeekWall({
                     // biome-ignore lint/suspicious/noArrayIndexKey: 24 个固定小时位即稳定键，不会重排。
                     key={hour}
                     className={`weq-rh-cell is-${level}${active ? ' is-rhythm' : ''}`}
-                    data-tooltip={`${WEEKDAY_NAMES[dow]} ${HOUR_LABEL(hour)} · ${count} 条`}
+                    data-tooltip={`${WEEKDAY_NAMES[dow]} ${HOUR_LABEL(hour)}：${count} 条`}
                   />
                 );
               })}

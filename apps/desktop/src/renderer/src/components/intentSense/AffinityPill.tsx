@@ -85,7 +85,7 @@ export function AffinityPill({
       title={
         tier === null
           ? '互动画像'
-          : `好感度 ${profile.data?.affinity} · ${meta.label}（仅供娱乐参考）`
+          : `好感度 ${profile.data?.affinity}，${meta.label}（仅供娱乐参考）`
       }
       aria-label={tier === null ? '对方互动画像' : `对方互动画像：好感度 ${profile.data?.affinity}`}
       aria-busy={profile.isLoading}

@@ -72,7 +72,7 @@ export function CloneChatPanel({
   selfUin?: string;
   clonedUin?: string;
   faces?: FaceContext;
-  /** 头部副标题（provider · 模型 · 样本 N 条）。 */
+  /** 头部副标题（provider / 模型，样本 N 条）。 */
   modelLabel: string;
   onBack: () => void;
   /** 草稿会话首条消息落库后回调（父组件据此把选中态指向新会话，不换 key）。 */

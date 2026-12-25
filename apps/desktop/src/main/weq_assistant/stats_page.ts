@@ -104,7 +104,7 @@ function renderDonut(report: WeqStatsReport, p: WeqPalette): string {
       const pct = total > 0 ? Math.round((s.value / total) * 100) : 0;
       return `<div class="st-lg-item"><span class="st-lg-dot" style="background:${s.color}"></span>
         <span class="st-lg-lbl">${esc(s.label)}</span>
-        <span class="st-lg-val">${fmtNum(s.value)} · ${pct}%</span></div>`;
+        <span class="st-lg-val">${fmtNum(s.value)}（${pct}%）</span></div>`;
     })
     .join('');
 
@@ -286,7 +286,7 @@ function renderWordCloud(report: WeqStatsReport, p: WeqPalette): string {
     const weight = fs > 30 ? 800 : fs > 22 ? 700 : fs > 16 ? 600 : 500;
     return `<span class="st-wc-word" style="font-size:${fs}px;font-weight:${weight};color:${colors[rank % colors.length]}" title="${esc(
       w.word,
-    )} · ${w.count} 次">${esc(w.word)}</span>`;
+    )}（${w.count} 次）">${esc(w.word)}</span>`;
   });
   // 中心向外排布：把最大的词（rank 0）放进序列正中，其余按频次交替塞到它两侧，
   // 配合 .st-wordcloud 的居中换行，视觉上最大的词落在正中间而不是左上角。
@@ -306,7 +306,7 @@ function pageShell(p: WeqPalette, bodyHtml: string): string {
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>WeQ 助手 · 群数据周报</title>
+<title>WeQ 助手 - 群数据周报</title>
 <style>
   :root {
     --accent: ${p.accent};
@@ -456,7 +456,7 @@ export function renderStatsPageHtml(report: WeqStatsReport): string {
   const hero = `<div class="hero">
     <h1>${esc(report.group.name)}</h1>
     <div class="subline">
-      <span class="pill"><span class="dot"></span>${genLabel} · 本机生成</span>
+      <span class="pill"><span class="dot"></span>${genLabel} 本机生成</span>
       <span class="pill">我的等级 LV${report.group.myLevel}</span>
       <span class="pill">${fmtNum(report.group.memberCount)} 名成员</span>
     </div>
@@ -479,7 +479,7 @@ export function renderStatsPageHtml(report: WeqStatsReport): string {
   const heatmap = `<div class="card"><h2>每日消息热力图</h2>${renderHeatmap(report, p)}</div>`;
   const wordcloud = `<div class="card"><h2>群词云</h2>${renderWordCloud(report, p)}</div>`;
 
-  const foot = `<div class="foot"><span class="lock">🔒</span> 数据全部来自你本机的 WeQ 服务 · localhost.weixin.qq.com</div>`;
+  const foot = `<div class="foot"><span class="lock">🔒</span> 数据全部来自你本机的 WeQ 服务（localhost.weixin.qq.com）</div>`;
 
   return pageShell(
     p,
@@ -492,7 +492,7 @@ export function statsPendingHtml(): string {
   const p = buildPalette(getWeqTheme());
   const body = `${brandRow()}
     <div class="hero"><h1>群数据周报生成中…</h1>
-      <div class="subline"><span class="pill"><span class="dot"></span>${todayLabel()} · 本机生成</span></div>
+      <div class="subline"><span class="pill"><span class="dot"></span>${todayLabel()} 本机生成</span></div>
     </div>
     <div class="card">
       <p style="margin:0;line-height:1.9;font-size:15px;color:var(--body)">
@@ -501,7 +501,7 @@ export function statsPendingHtml(): string {
         数据算好后会<b style="color:var(--title)">存下来</b>，稍等片刻，回到会话重新点开本推文即可查看～
       </p>
     </div>
-    <div class="foot"><span class="lock">🔒</span> 数据全部来自你本机的 WeQ 服务 · localhost.weixin.qq.com</div>`;
+    <div class="foot"><span class="lock">🔒</span> 数据全部来自你本机的 WeQ 服务（localhost.weixin.qq.com）</div>`;
   return pageShell(p, body);
 }
 
@@ -520,8 +520,8 @@ export function statsCardSpec(report: WeqStatsReport | null): CardSpec {
   const t = report.stats.totals;
   return {
     title: report.group.name,
-    subtitle: `共 ${fmtNum(t.totalMessages)} 条消息 · 活跃 ${t.activeDays} 天 · ${fmtNum(t.speakerCount)} 人发言`,
-    footer: `我的等级 LV${report.group.myLevel} · ${todayLabel()}`,
+    subtitle: `共 ${fmtNum(t.totalMessages)} 条消息，活跃 ${t.activeDays} 天，${fmtNum(t.speakerCount)} 人发言`,
+    footer: `我的等级 LV${report.group.myLevel}，${todayLabel()}`,
     tag: '群数据周报',
   };
 }

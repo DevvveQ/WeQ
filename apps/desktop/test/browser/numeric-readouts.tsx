@@ -178,7 +178,7 @@ function Fixture() {
               kind: '闪传下载',
               status: 'running',
               progress: 42,
-              note: '2 个文件 · 128.5 MB / 256 MB',
+              note: '2 个文件，128.5 MB / 256 MB',
               icon: null,
               detail: null,
             }}

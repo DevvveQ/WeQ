@@ -1,6 +1,6 @@
 import { usePreferenceState } from '../../lib/clientPreferences';
 /**
- * 导出表情包面板（导出中心 · emojipack 模式）。
+ * 导出表情包面板（导出中心 / emojipack 模式）。
  *
  * 两条来源：
  *   - 我的表情   emoji.db 收藏 + 本地 personal_emoji；缺原图用 CDN 补，补不到退缩略图；
@@ -194,11 +194,11 @@ export function EmojiPackExportPane({
         </label>
         <span className="weq-epk-actions-count">
           {favoriteBackup ? (
-            '收藏原图 · 备注 · 顺序'
+            '收藏原图、备注、顺序'
           ) : selected.size === 0 ? (
             '请至少选择一种来源'
           ) : (
-            <NumericText>{`已选 ${selected.size} 种来源 · 约 ${selectedTotal.toLocaleString('en-US')} 张`}</NumericText>
+            <NumericText>{`已选 ${selected.size} 种来源，约 ${selectedTotal.toLocaleString('en-US')} 张`}</NumericText>
           )}
         </span>
         <div className="weq-save-action-group">

@@ -59,7 +59,7 @@ export function collectionSearchDocument(
   const sources = [authorName, item.author?.groupName].filter((value): value is string =>
     Boolean(value),
   );
-  const sourceName = sources.join(' · ');
+  const sourceName = sources.join(' / ');
   return {
     cid: item.cid,
     kind: item.kind,

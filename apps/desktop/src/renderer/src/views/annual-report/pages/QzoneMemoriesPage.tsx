@@ -98,7 +98,7 @@ export function QzoneMemoriesPage({
     <PageFrame page={page} active={active} ghost="忆" tone="#3a77b6">
       <div className="weq-qz">
         <header className="weq-qz-kicker weq-report-line" style={{ '--i': 1 } as CSSProperties}>
-          <span>{reportEraLabel(data.year)} · QQ 空间回忆</span>
+          <span>{reportEraLabel(data.year)} / QQ 空间回忆</span>
           <span className="weq-qz-kicker-meta">
             {allTime && firstYear ? (
               <>
@@ -142,7 +142,6 @@ export function QzoneMemoriesPage({
               <p className="weq-qz-gem-quote">“{quoteOf(heroPost)}”</p>
               <p className="weq-qz-gem-meta">
                 {fmtMonthDay(heroPost.time, allTime)}
-                <span aria-hidden>·</span>
                 <b className="weq-number">{fmt(highlight.count)}</b>{' '}
                 {metricName === '赞' ? '次赞' : '条评论'}
               </p>
@@ -365,7 +364,7 @@ function QzoneReel({
 
   const focusItem = reel[Math.max(0, Math.min(total - 1, focusIndex))];
   const liveLabel = focusItem
-    ? `${fmtMonthDay(focusItem.post.time, allTime)} · ${postKindLabel(focusItem.post)}`
+    ? `${fmtMonthDay(focusItem.post.time, allTime)}（${postKindLabel(focusItem.post)}）`
     : allTime
       ? '往回翻，每一帧都是你'
       : '这一年，你留在空间里的画面';
@@ -395,7 +394,7 @@ function QzoneReel({
           {liveLabel}
         </span>
         <span className="weq-qz-reel-hint" aria-hidden>
-          悬停暂停 · 拖动回看
+          悬停暂停，拖动回看
         </span>
       </p>
       <div className="weq-qz-reel-mask" ref={maskRef}>

@@ -91,7 +91,7 @@ describe('CollectionService 作者昵称批量补全', () => {
 
     const byGroupCard = await service.searchLocal('群名片称呼', 10, 0);
     expect(byGroupCard.items.map((hit) => hit.cid)).toEqual(['c-group']);
-    expect(byGroupCard.items[0]?.sourceName).toBe('群名片称呼 · 测试群');
+    expect(byGroupCard.items[0]?.sourceName).toBe('群名片称呼 / 测试群');
   });
 
   it('资料库或群成员表查询报错时不阻塞收藏主链路，平稳回退到 strId 或 numId', async () => {

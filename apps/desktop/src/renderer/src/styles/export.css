@@ -626,7 +626,7 @@ html[data-weq-input='touch'] .weq-exp-dialog-close {
   cursor: not-allowed;
 }
 
-/* ===== 灯箱 · 大按钮主开关 ===== */
+/* ===== 灯箱 - 大按钮主开关 ===== */
 .weq-exp-master {
   display: flex;
   align-items: center;
@@ -696,7 +696,7 @@ html[data-weq-input='touch'] .weq-exp-dialog-close {
   line-height: 1.4;
 }
 
-/* ===== 灯箱 · 小多选 chips（媒体子类 / 装扮子类 / 补全） ===== */
+/* ===== 灯箱 - 小多选 chips（媒体子类 / 装扮子类 / 补全） ===== */
 .weq-exp-kinds-wrap {
   display: flex;
   padding: 7px 0 7px 10px;
@@ -756,7 +756,7 @@ html[data-weq-input='touch'] .weq-exp-dialog-close {
   opacity: 0.5;
 }
 
-/* ===== 灯箱 · 导出格式多选 ===== */
+/* ===== 灯箱 - 导出格式多选 ===== */
 .weq-exp-format-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -834,7 +834,7 @@ html[data-weq-input='touch'] .weq-exp-dialog-close {
   flex: 1 1 14rem;
 }
 
-/* ===== 灯箱 · 补全选项（4.1 / 4.2 / 4.3 统一样式） ===== */
+/* ===== 灯箱 - 补全选项（4.1 / 4.2 / 4.3 统一样式） ===== */
 .weq-exp-step-row {
   display: flex;
   flex-direction: column;
@@ -1744,7 +1744,7 @@ html[data-theme='dark'] .weq-exp-card-skeleton {
   font-size: 12px;
 }
 
-/* 媒体补全结果摘要（成功 xx · 失败 xx）。 */
+/* 媒体补全结果摘要（成功 xx，失败 xx）。 */
 .weq-exp-detail-complete {
   display: inline-flex;
   align-items: center;
@@ -2472,7 +2472,7 @@ html[data-theme='dark'] .weq-exp-sched-empty {
   color: #8a98ad;
 }
 
-/* 好友预览列表（导出联系人 · 好友）：跟随分组 chips，填满余下空间。 */
+/* 好友预览列表（导出联系人 - 好友）：跟随分组 chips，填满余下空间。 */
 .weq-exp-friends {
   flex: 1 1 auto;
   min-height: 0;
@@ -2508,7 +2508,7 @@ html[data-theme='dark'] .weq-exp-sched-empty {
   background: transparent;
 }
 
-/* ---- 导出收藏 · 预览行 ---- */
+/* ---- 导出收藏 - 预览行 ---- */
 
 /* 行首 kind 图标块（对齐好友预览的头像位）。 */
 .weq-exp-col-icon {

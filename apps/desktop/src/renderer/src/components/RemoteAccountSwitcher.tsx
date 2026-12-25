@@ -62,7 +62,7 @@ export function RemoteAccountSwitcher({
           .getState()
           .confirm(
             '申请账号访问权限',
-            `要向电脑申请访问 ${account.displayName}（${account.uin}${account.static ? ' · 静态备份' : ''}）吗？`,
+            `要向电脑申请访问 ${account.displayName}（${account.uin}${account.static ? '，静态备份' : ''}）吗？`,
             { tone: 'info', okLabel: '发送申请' },
           );
         if (!confirmed || controller.signal.aborted) return;
@@ -192,7 +192,7 @@ export function RemoteAccountSwitcher({
                 <strong>{account.displayName}</strong>
                 <small>
                   <NumericText>{account.uin}</NumericText>
-                  {account.static ? ' · 静态备份' : ''}
+                  {account.static ? '（静态备份）' : ''}
                 </small>
               </span>
               <small

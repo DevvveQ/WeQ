@@ -21,7 +21,7 @@ export function cellText(cell: DbCell): string {
   // BLOB — never show raw bytes; a short hex preview + length.
   const head = cell.hex.slice(0, BLOB_HEX_PREVIEW);
   const more = cell.hex.length > BLOB_HEX_PREVIEW ? '…' : '';
-  return `<BLOB ${cell.bytes}B · ${head}${more}>`;
+  return `<BLOB ${cell.bytes}B: ${head}${more}>`;
 }
 
 /** A visual tag for the cell's SQLite storage class (drives subtle styling). */

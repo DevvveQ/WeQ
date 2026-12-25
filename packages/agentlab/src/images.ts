@@ -313,10 +313,10 @@ const errorText = (error: unknown) => (error instanceof Error ? error.message : 
 
 export function imageOutcomeAnnotation(outcome: AiImageOutcome): string {
   if (outcome.status === 'failed')
-    return `[图片 ${outcome.id} · 未能读取：${outcome.notes.at(-1) ?? '图片不可用'}]`;
+    return `[图片 ${outcome.id}（未能读取：${outcome.notes.at(-1) ?? '图片不可用'}）]`;
   if (outcome.mode === 'placeholder') return '[图片]';
-  if (outcome.mode === 'vision') return `[图片 ${outcome.id} · 视觉解读]\n${outcome.text}`;
-  return `[图片 ${outcome.id} · ${outcome.status === 'skipped' ? '筛图未检测到文字' : 'OCR'}]\n${outcome.text || '未识别到文字；不代表图片没有其他内容。'}`;
+  if (outcome.mode === 'vision') return `[图片 ${outcome.id}（视觉解读）]\n${outcome.text}`;
+  return `[图片 ${outcome.id}（${outcome.status === 'skipped' ? '筛图未检测到文字' : 'OCR'}）]\n${outcome.text || '未识别到文字；不代表图片没有其他内容。'}`;
 }
 
 export class AiImageProcessor implements AiImagePort {

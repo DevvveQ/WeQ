@@ -65,7 +65,7 @@ afterEach(() => {
 
 it('只放行自有空白抓包窗口，保留系统边框且不获得 Node 或 preload', () => {
   expect(applicationToolPopupOptions('about:blank', 'weq-capture')).toMatchObject({
-    title: 'WeQ · QQNT 抓包',
+    title: 'WeQ - QQNT 抓包',
     frame: true,
     minWidth: 640,
     webPreferences: {

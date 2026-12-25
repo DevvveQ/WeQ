@@ -43,7 +43,7 @@ function RemoteReadOnlySummary() {
     : {
         unavailable: '当前宿主不可用',
         off: '已关闭',
-        ready: phone.pairedCount ? `运行中 · 已配对 ${phone.pairedCount} 台` : '运行中 · 等待配对',
+        ready: phone.pairedCount ? `运行中，已配对 ${phone.pairedCount} 台` : '运行中，等待配对',
         starting: '正在启动',
         error: '连接失败',
       }[phone.state];
@@ -86,7 +86,7 @@ function LocalBrowserReadOnlySummary() {
       : '暂无法读取状态'
     : data.enabled
       ? data.url
-        ? `运行中 · ${data.url}`
+        ? `运行中（${data.url}）`
         : '运行中'
       : '已停止';
   return (

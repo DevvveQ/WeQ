@@ -637,7 +637,7 @@ export function GroupConversationGraph({
                 <span className="weq-number weq-number-inherit">
                   {formatNumber(hoverNode.messageCount)}
                 </span>{' '}
-                条发言 · 参与{' '}
+                条发言，参与{' '}
                 <span className="weq-number weq-number-inherit">{hoverNode.conversationCount}</span>{' '}
                 段对话
               </span>
@@ -652,15 +652,15 @@ export function GroupConversationGraph({
         </div>
         <div className="cg-legend">
           <span className="cg-legend-stat">
-            <span className="weq-number weq-number-inherit">{model.nodes.length}</span> 人 ·{' '}
-            <span className="weq-number weq-number-inherit">{model.edges.length}</span> 条拉力线 ·{' '}
+            <span className="weq-number weq-number-inherit">{model.nodes.length}</span> 人、
+            <span className="weq-number weq-number-inherit">{model.edges.length}</span> 条拉力线、
             <span className="weq-number weq-number-inherit">
               {Math.max(...model.nodes.map((n) => n.community)) + 1}
             </span>{' '}
             个小圈子
           </span>
           <span className="cg-legend-hint">
-            拖节点 / 滚轮缩放 · 会话边界{' '}
+            拖节点 / 滚轮缩放，会话边界{' '}
             <span className="weq-number weq-number-inherit">{windowMinutes}</span> 分钟
           </span>
         </div>

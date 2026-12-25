@@ -57,7 +57,7 @@ export function AssistantNotesPanel({
         {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
         <NotebookPen size={12} />
         <span>
-          工作笔记 · <span className="weq-number weq-number-inherit">{notes.length}</span> 条
+          工作笔记（<span className="weq-number weq-number-inherit">{notes.length}</span> 条）
         </span>
       </button>
       {open ? (

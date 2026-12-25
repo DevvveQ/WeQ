@@ -524,8 +524,8 @@ describe('生成内容搜索定位', () => {
         ),
       );
       const row = f.host.querySelector<HTMLButtonElement>('[role="option"]')!;
-      // 生成来源改成简短的「克隆 · 命中类型 · 命中内容」副标题。
-      expect(row.textContent).toContain('克隆 · 正文命中');
+      // 生成来源改成简短的「克隆（命中类型）：命中内容」副标题。
+      expect(row.textContent).toContain('克隆（正文命中）');
       act(() => row.click());
       expect(select).toHaveBeenCalledWith(hit);
     } finally {

@@ -787,7 +787,7 @@ it('桌面官方渠道与仅知平台的记录合并，未知版本仍可单独�
       kind: 'group',
       rows: [
         row(1, { platform: 'macOS QQ', icon: 'macos', version: '版本未知' }),
-        row(2, { platform: 'macOS QQ · 官方', icon: 'macos', channel: '官方', version: '7.0.6' }),
+        row(2, { platform: 'macOS QQ（官方）', icon: 'macos', channel: '官方', version: '7.0.6' }),
       ],
     },
   ]);
@@ -972,7 +972,7 @@ it('桌面端跨官方标签的版本交替仍拆分，未知版本不分给任�
       kind: 'group',
       rows: ['A', 'B', 'A', '版本未知'].map((version, i) =>
         row(i + 1, {
-          platform: i === 1 ? 'Windows QQ · 官方' : 'Windows QQ',
+          platform: i === 1 ? 'Windows QQ（官方）' : 'Windows QQ',
           channel: i === 1 ? '官方' : undefined,
           icon: 'windows',
           version,

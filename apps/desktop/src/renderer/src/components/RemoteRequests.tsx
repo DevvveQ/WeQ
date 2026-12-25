@@ -156,7 +156,7 @@ function RemoteAccountAccessDialog({
           <p>
             是否允许 <strong>{device.name}</strong> 访问 <strong>{account.displayName}</strong>（
             <NumericText>{account.uin}</NumericText>
-            {account.static ? ' · 静态备份' : null}）？
+            {account.static ? '，静态备份' : null}）？
           </p>
           <RemoteDeviceDetails device={device} />
           {error && (
@@ -260,7 +260,7 @@ function RemotePairingDialog({
         </div>
         <div className="weq-dialog-body">
           <p>
-            {request.name} · 校验码 <NumericText>{request.code}</NumericText>
+            {request.name}，校验码 <NumericText>{request.code}</NumericText>
           </p>
           {needsAccounts ? (
             <fieldset className="weq-remote-pairing-accounts" disabled={busy}>
@@ -302,8 +302,13 @@ function RemotePairingDialog({
                         </span>
                         <span className="weq-remote-account-number">
                           <NumericText>{uin}</NumericText>
-                          {isStatic ? ' · 静态备份' : null}
-                          {configId === currentConfigId ? ' · 当前账号' : null}
+                          {isStatic && configId === currentConfigId
+                            ? '（静态备份，当前账号）'
+                            : isStatic
+                              ? '（静态备份）'
+                              : configId === currentConfigId
+                                ? '（当前账号）'
+                                : null}
                         </span>
                       </span>
                     </label>
