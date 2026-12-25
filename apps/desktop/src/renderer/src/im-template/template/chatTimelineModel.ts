@@ -1,6 +1,6 @@
 import { calendarParts, timeDate } from '@weq/time';
 import type { Message, UnreadDock } from './types';
-import { grayTipOf } from './messageRow.shared';
+import { grayTipOf, isAntiRecallInterceptTip } from './messageRow.shared';
 import { shouldShowMessageTime } from './messageTime.shared';
 
 export function countAppendedMessages(lastId: string | null, messages: Message[], selfId: string) {
@@ -135,6 +135,84 @@ export function stickyAvatarTrackBounds({
     top,
     height: Math.max(0, bottom - top),
   };
+}
+
+/**
+ * 判断消息是否渲染普通气泡头像（与 `MessageRow` 分支一致）。
+ */
+export function isStickyAvatarMessage(message: Message): boolean {
+  return !isAntiRecallInterceptTip(message) && !grayTipOf(message);
+}
+
+/**
+ * 提取吸顶头像轨道覆盖的渲染行区间：既包含跨行连续发言组 `[firstRowIndex, lastRowIndex]`，
+ * 也包含未分组的单条普通消息（单行区间）；孤立的 `first` 退化为单行，孤立续行与灰条跳过。
+ */
+export function stickyAvatarSpans({
+  messages,
+  groupPositions,
+  rowMessageIndex,
+  rowCount,
+}: {
+  messages: readonly Message[];
+  groupPositions?: readonly (MessageGroupPosition | undefined)[];
+  rowMessageIndex?: (rowIndex: number) => number | undefined;
+  rowCount?: number;
+}): MessageGroupSpan[] {
+  const total = rowCount ?? messages.length;
+  const spans: MessageGroupSpan[] = [];
+  let activeFirstRow = -1;
+  let activeFirstMessage = -1;
+  const flushPendingFirst = () => {
+    if (activeFirstRow >= 0) {
+      spans.push({
+        firstRowIndex: activeFirstRow,
+        lastRowIndex: activeFirstRow,
+        firstMessageIndex: activeFirstMessage,
+      });
+      activeFirstRow = -1;
+      activeFirstMessage = -1;
+    }
+  };
+  for (let rowIndex = 0; rowIndex < total; rowIndex++) {
+    const msgIndex = rowMessageIndex ? rowMessageIndex(rowIndex) : rowIndex;
+    if (msgIndex === undefined) {
+      flushPendingFirst();
+      continue;
+    }
+    const message = messages[msgIndex];
+    const pos = groupPositions?.[msgIndex];
+    if (pos === 'first') {
+      flushPendingFirst();
+      if (message && isStickyAvatarMessage(message)) {
+        activeFirstRow = rowIndex;
+        activeFirstMessage = msgIndex;
+      }
+    } else if (pos === 'last') {
+      if (activeFirstRow >= 0 && rowIndex > activeFirstRow) {
+        spans.push({
+          firstRowIndex: activeFirstRow,
+          lastRowIndex: rowIndex,
+          firstMessageIndex: activeFirstMessage,
+        });
+        activeFirstRow = -1;
+        activeFirstMessage = -1;
+      }
+    } else if (pos === 'middle') {
+      // 续行没有独立头像，继续保留当前 activeFirstRow。
+    } else {
+      flushPendingFirst();
+      if (message && isStickyAvatarMessage(message)) {
+        spans.push({
+          firstRowIndex: rowIndex,
+          lastRowIndex: rowIndex,
+          firstMessageIndex: msgIndex,
+        });
+      }
+    }
+  }
+  flushPendingFirst();
+  return spans;
 }
 
 /**

@@ -20,8 +20,8 @@ import { deletionIdentity } from '../../lib/messageDeletion';
 import type { Message } from './types';
 import type { TimelineDisplayRow } from './grayTipFold';
 import {
-  messageGroupSpans,
   messageTimelineSpacing,
+  stickyAvatarSpans,
   stickyAvatarTrackBounds,
   visibleMessageGroupSpans,
   type MessageGroupPosition,
@@ -76,7 +76,9 @@ type ChatTimelineProps = {
   prewarmBudgetMiB?: number;
   ownSenderId: string;
   selectionMode?: boolean;
-  renderStickyAvatar?: (message: Message) => { mine: boolean; node: ReactNode } | null;
+  renderStickyAvatar?: (
+    message: Message,
+  ) => { mine: boolean; deleted?: boolean; node: ReactNode } | null;
   observeMessageVisibility: () => TimelineVisibility | undefined;
   children: (
     timeline: Pick<
@@ -858,19 +860,20 @@ function ChatTimelineContent({
   const stickyAvatarEnabled = Boolean(renderStickyAvatar);
   const groupSpans = useMemo(
     () =>
-      groupPositions && stickyAvatarEnabled
-        ? messageGroupSpans(
+      stickyAvatarEnabled
+        ? stickyAvatarSpans({
+            messages,
             groupPositions,
-            displayRows
+            rowMessageIndex: displayRows
               ? (rowIndex) => {
                   const row = displayRows[rowIndex];
                   return row?.kind === 'message' ? row.messageIndex : undefined;
                 }
               : undefined,
-            displayRows ? displayRows.length : messages.length,
-          )
+            rowCount: displayRows ? displayRows.length : messages.length,
+          })
         : EMPTY_GROUP_SPANS,
-    [displayRows, groupPositions, messages.length, stickyAvatarEnabled],
+    [displayRows, groupPositions, messages, stickyAvatarEnabled],
   );
   const visibleSpans = useMemo(() => {
     if (!active || !groupSpans.length || !timeline.items.length) return EMPTY_GROUP_SPANS;
@@ -1024,7 +1027,7 @@ function ChatTimelineContent({
               }}
             >
               <div
-                className={`weq-sticky-avatar-item${content.mine ? ' is-mine' : ''}${selectionMode ? ' is-selection-mode' : ''}`}
+                className={`weq-sticky-avatar-item${content.mine ? ' is-mine' : ''}${content.deleted ? ' is-deleted' : ''}${selectionMode ? ' is-selection-mode' : ''}`}
               >
                 {content.node}
               </div>

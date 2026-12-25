@@ -295,7 +295,7 @@ describe('设置预设', () => {
     });
     expect(await api.presetMatch()).toBeNull();
     const { items, revision } = await api.previewPreset('geek');
-    expect(items).toHaveLength(95);
+    expect(items).toHaveLength(96);
     expect(items).toContainEqual(
       expect.objectContaining({
         id: 'message-content:animateInlineFaces',
@@ -312,6 +312,7 @@ describe('设置预设', () => {
       componentStyle: 'yunli',
       showInteractionBadge: true,
       showTypingBadge: true,
+      stickyMessageAvatar: true,
       collapseConsecutiveGrayTips: true,
       showEmptyMessages: true,
       showReactionEvents: true,
@@ -394,6 +395,7 @@ describe('设置预设', () => {
     });
     expect(config.getSettings().sharedPreferences.client).toMatchObject({
       collapseConsecutiveGrayTips: false,
+      stickyMessageAvatar: false,
       showReactionEvents: false,
       showInputStatusEvents: 'off',
       stickerClickModeWide: 'insert',

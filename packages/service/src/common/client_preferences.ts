@@ -117,6 +117,7 @@ export const preferenceDefaults = {
   multiImageLayout: 'grid' as MultiImageLayout,
   collapseLongMessages: false,
   groupConsecutiveMessages: false,
+  stickyMessageAvatar: false,
   collapseConsecutiveGrayTips: false,
   collapseGrayTipsThreshold: 3,
   showUnreadDivider: false,

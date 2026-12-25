@@ -93,6 +93,15 @@
   margin-inline-start: auto;
 }
 
+.weq-sticky-avatar-item.is-deleted > :is(.message-avatar-wrap, .message-avatar-button) {
+  opacity: 0.6;
+  transition: opacity 0.16s ease;
+}
+
+.weq-sticky-avatar-item.is-deleted:hover > :is(.message-avatar-wrap, .message-avatar-button) {
+  opacity: 0.85;
+}
+
 .weq-sticky-avatar-item.is-selection-mode {
   pointer-events: none;
 }
@@ -139,12 +148,15 @@ html[data-theme] .weq-sticky-avatar-item .message-avatar-button:focus-visible {
   outline-offset: 0;
 }
 
-/* 连续发言组首行头像由原生 sticky 轨道统一承接；横滑单行引用时临时交回原行跟随横移。 */
+/* 吸顶头像覆盖连续发言组首行与单条独立消息；横滑单行引用时临时交回原行跟随横移。 */
 .weq-virtual-timeline[data-sticky-avatars]:not([data-swipe-dragging]) .message-line:is(
     [data-message-group='first'],
     [data-grouped-dress-bubble='first']
   )
   > .message-avatar-slot
+  > :is(.message-avatar-wrap, .message-avatar-button),
+.weq-virtual-timeline[data-sticky-avatars]:not([data-swipe-dragging])
+  .message-line:not([data-message-group]):not([data-grouped-dress-bubble])
   > :is(.message-avatar-wrap, .message-avatar-button) {
   visibility: hidden;
   pointer-events: none;

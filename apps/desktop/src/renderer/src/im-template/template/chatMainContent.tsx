@@ -296,6 +296,7 @@ export function ChatMainContent({
   onSelectTool?: (item: ToolPaneItem) => void;
 }) {
   const groupMessages = useClientPreferences(() => preferenceValue('groupConsecutiveMessages'));
+  const stickyMessageAvatar = useClientPreferences(() => preferenceValue('stickyMessageAvatar'));
   if (view === 'contacts') {
     return (
       <>
@@ -380,6 +381,7 @@ export function ChatMainContent({
         groupMessages &&
         (activeConversation?.type === 'direct' || activeConversation?.type === 'group')
       }
+      stickyMessageAvatar={stickyMessageAvatar}
       composerActions={composerActions}
       messageRenderers={messageRenderers}
       loading={loadingMessages}

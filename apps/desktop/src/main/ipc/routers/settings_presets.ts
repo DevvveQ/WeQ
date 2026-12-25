@@ -52,6 +52,7 @@ const clientValues = {
   showInteractionBadge: [false, true],
   showTypingBadge: [false, true],
   groupConsecutiveMessages: [false, true],
+  stickyMessageAvatar: [false, true],
   collapseConsecutiveGrayTips: [false, true],
   showEmptyMessages: [false, true],
   showReactionEvents: [false, true],

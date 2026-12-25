@@ -290,5 +290,17 @@ describe('feature_search', () => {
         item,
       });
     });
+
+    it.each(['头像随滚动贴边跟随', '仿 TG 头像', '吸顶头像'])(
+      '%s 定位到消息显示独立开关',
+      (keyword) => {
+        expect(searchAppEntries(keyword)[0]?.target).toEqual({
+          kind: 'setting',
+          section: 'message-content',
+          item: '头像随滚动贴边跟随',
+          settingId: 'sticky-message-avatar',
+        });
+      },
+    );
   });
 });

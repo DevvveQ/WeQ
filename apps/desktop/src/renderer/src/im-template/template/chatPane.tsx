@@ -640,6 +640,7 @@ export type ChatPaneProps = {
   conversation: Conversation | undefined;
   messages: Message[];
   groupConsecutiveMessages?: boolean;
+  stickyMessageAvatar?: boolean;
   composerActions?: Partial<ComposerActionRegistry>;
   messageRenderers?: MessageRenderer[];
   loading: boolean;
@@ -923,6 +924,7 @@ function ChatPaneContent({
   conversation,
   messages,
   groupConsecutiveMessages = false,
+  stickyMessageAvatar = false,
   composerActions,
   messageRenderers,
   loading,
@@ -2490,6 +2492,7 @@ function ChatPaneContent({
     const senderName = message.historicalSenderName || author.displayName || author.username || '';
     return {
       mine,
+      deleted: Boolean(message.deletedKind || deletedKeys.has(deletionIdentity(message.id))),
       node: (
         <MessageStickyAvatar
           message={message}
@@ -8117,7 +8120,7 @@ function ChatPaneContent({
           prewarmBudgetMiB={mediaSettings.data?.chatMessagePrewarmMiB}
           ownSenderId={user.id}
           selectionMode={selectionMode}
-          renderStickyAvatar={groupConsecutiveMessages ? renderStickyAvatar : undefined}
+          renderStickyAvatar={stickyMessageAvatar ? renderStickyAvatar : undefined}
           observeMessageVisibility={observeMessageVisibility}
         >
           {(timeline, captureTimelineContent, rowSpacing, preview, rowCache, stickyAvatar) => (

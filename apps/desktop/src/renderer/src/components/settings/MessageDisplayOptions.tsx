@@ -296,8 +296,13 @@ export function MessageDisplayOptions() {
         />
         <Row
           settingId="group-consecutive-messages"
-          desc="同一人的连续发言只在组首显示头像和发送者信息，长串发言滚动时头像随视口贴边跟随。"
+          desc="同一人的连续发言只在组首显示头像和发送者信息。"
           control={<SharedDisplayToggle name="groupConsecutiveMessages" label="合并连续发言" />}
+        />
+        <Row
+          settingId="sticky-message-avatar"
+          desc="滚动消息时，发送者头像随视口贴边跟随，覆盖单条消息与连续发言组。"
+          control={<SharedDisplayToggle name="stickyMessageAvatar" label="头像随滚动贴边跟随" />}
         />
         <Row
           settingId="collapse-consecutive-gray-tips"

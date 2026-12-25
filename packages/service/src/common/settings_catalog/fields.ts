@@ -203,6 +203,7 @@ export const CLIENT_SETTING_FIELDS = (
     ['unread-jumps', 'combinedChatJumpMode', 'combined-chat-jump-mode', '合并入口'],
     ['quote-replies', 'swipeToQuote', 'swipe-to-quote', '左滑引用消息'],
     ['message-content', 'groupConsecutiveMessages', 'group-consecutive-messages', '合并连续发言'],
+    ['message-content', 'stickyMessageAvatar', 'sticky-message-avatar', '头像随滚动贴边跟随'],
     [
       'message-content',
       'collapseConsecutiveGrayTips',
