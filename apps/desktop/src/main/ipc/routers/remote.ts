@@ -7,6 +7,7 @@ import { procedure, router } from '../trpc';
 import {
   remoteAccountAccessDecisionInput,
   remoteInviteInput,
+  remoteLanPortSchema,
   remoteConnectionMode,
   remotePairingDecisionInput,
   remoteTailscaleOptionsInput,
@@ -77,6 +78,12 @@ export const remoteRouter = router({
     .mutation(({ input }) =>
       desktopServiceCommand('remote.mode', input.mode, () => remoteRuntime.setMode(input.mode)),
     ),
+  setLanPort: procedure.input(z.object({ port: remoteLanPortSchema })).mutation(({ input }) =>
+    desktopServiceCommand('remote.lanPort', input.port, async () => {
+      await remoteRuntime.setLanPort(input.port);
+      return remoteRuntime.status();
+    }),
+  ),
   setTailscaleEnabled: procedure.input(z.object({ enabled: z.boolean() })).mutation(({ input }) =>
     desktopServiceCommand('remote.tailscale', input.enabled, async () => {
       await remoteRuntime.setTailscaleEnabled(input.enabled);

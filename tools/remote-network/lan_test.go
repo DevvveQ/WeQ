@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -125,5 +126,18 @@ func TestLANIdentitySurvivesRestart(t *testing.T) {
 	}
 	if _, err := lanCertificate(dir); err == nil {
 		t.Fatal("corrupt identity must not be silently replaced")
+	}
+}
+
+func TestLANReportsOccupiedPortError(t *testing.T) {
+	occupied, err := net.Listen("tcp4", "0.0.0.0:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer occupied.Close()
+	port := occupied.Addr().(*net.TCPAddr).Port
+	err = runLAN(context.Background(), t.TempDir(), port, http.NotFoundHandler(), func(event) {})
+	if err == nil || !strings.HasPrefix(err.Error(), "lan:端口 ") {
+		t.Fatalf("expected user-facing lan port error, got %v", err)
 	}
 }

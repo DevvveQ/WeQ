@@ -52,6 +52,8 @@ func main() {
 		msg := "网络节点启动失败，请检查网络和控制面配置。"
 		if strings.HasPrefix(err.Error(), "proxy:") {
 			msg = strings.TrimPrefix(err.Error(), "proxy:")
+		} else if strings.HasPrefix(err.Error(), "lan:") {
+			msg = strings.TrimPrefix(err.Error(), "lan:")
 		}
 		_ = json.NewEncoder(os.Stdout).Encode(event{State: "error", Error: msg})
 		os.Exit(1)
@@ -72,6 +74,9 @@ func run() error {
 	flag.Parse()
 	if *preferDerp < 0 || *preferDerp > 65535 {
 		return fmt.Errorf("proxy:无效的中继区域 ID。")
+	}
+	if *lanPort < 0 || *lanPort > 65535 {
+		return fmt.Errorf("lan:局域网端口必须在 1 到 65535 之间。")
 	}
 	target, err := url.Parse(*backend)
 	if err != nil || target.Scheme != "http" || target.Hostname() != "127.0.0.1" || target.Port() == "" || target.Path != "" || target.User != nil || target.RawQuery != "" || target.Fragment != "" {

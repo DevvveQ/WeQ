@@ -13,6 +13,7 @@ import {
   Network,
   Play,
   QrCode,
+  Save,
   Square,
   Smartphone,
   Trash2,
@@ -22,6 +23,7 @@ import { RemotePairingDialog, type RemotePairingActions } from './RemotePairingD
 import { useDialog } from '../Dialog.shared';
 import '../../styles/remote.css';
 import {
+  DEFAULT_REMOTE_LAN_PORT,
   normalizeTailscaleProxyUrl,
   remoteDirectAddresses,
   type RemoteConnectionMode,
@@ -108,6 +110,7 @@ export interface RemoteStatus {
   available: boolean;
   helperInstalled: boolean;
   enabled: boolean;
+  lanPort?: number;
   tailscaleEnabled?: boolean;
   tailscaleProxyMode?: TailscaleProxyMode;
   tailscaleProxyUrl?: string;
@@ -142,11 +145,17 @@ export interface RemoteStatus {
 
 const remoteEnabledLabel = settingDefinition('remote-enabled').label;
 
+function formatRemoteAddress(address: string): string {
+  const url = new URL(address);
+  return `${url.hostname}:${url.port || (url.protocol === 'https:' ? '443' : '80')}`;
+}
+
 export function RemotePanel({
   data,
   busy,
   error,
   onToggle,
+  onLanPort,
   onLogin,
   onTailscale,
   onTailscaleOptions,
@@ -163,6 +172,7 @@ export function RemotePanel({
   busy: boolean;
   error: string | null;
   onToggle: (enabled: boolean) => void;
+  onLanPort?: (port: number) => Promise<boolean>;
   onLogin: () => void;
   onTailscale?: (enabled: boolean) => void;
   onTailscaleOptions?: (options: RemoteTailscaleOptionsInput) => Promise<boolean>;
@@ -176,14 +186,21 @@ export function RemotePanel({
   const active = useTabActive();
   const [now, setNow] = useState(Date.now);
   const [pairingOpen, setPairingOpen] = useState(false);
+  const savedLanPort = data?.lanPort ?? DEFAULT_REMOTE_LAN_PORT;
   const savedProxyMode = data?.tailscaleProxyMode ?? 'system';
   const savedProxyUrl = data?.tailscaleProxyUrl ?? '';
   const savedPreferredDerp = data?.tailscalePreferredDerp ?? 0;
+  const [lanPortDraft, setLanPortDraft] = useState(String(savedLanPort));
+  const [lanPortError, setLanPortError] = useState<string | null>(null);
   const [proxyModeDraft, setProxyModeDraft] = useState<TailscaleProxyMode>(savedProxyMode);
   const [proxyUrlDraft, setProxyUrlDraft] = useState(savedProxyUrl);
   const [proxyUrlError, setProxyUrlError] = useState<string | null>(null);
   const pairButton = useRef<HTMLButtonElement>(null);
   const restorePairFocus = useRef(false);
+  useEffect(() => {
+    setLanPortDraft(String(savedLanPort));
+    setLanPortError(null);
+  }, [savedLanPort]);
   useEffect(() => {
     setProxyModeDraft(savedProxyMode);
     setProxyUrlDraft(savedProxyUrl);
@@ -215,6 +232,31 @@ export function RemotePanel({
   const tailscaleRunning = ['starting', 'login', 'online'].includes(networkState);
   const addresses = remoteDirectAddresses(data?.network.addresses ?? [], 'lan');
   const tailscaleAddress = networkState === 'online' ? data?.network.address : undefined;
+  const tailscaleAddresses = (() => {
+    if (!tailscaleAddress) return [];
+    const list: string[] = [];
+    try {
+      const embeddedHost = new URL(tailscaleAddress).hostname;
+      list.push(tailscaleAddress);
+      for (const candidate of data?.network.addresses ?? []) {
+        try {
+          const parsed = new URL(candidate);
+          if (
+            parsed.protocol === 'https:' &&
+            parsed.hostname === embeddedHost &&
+            !list.includes(candidate)
+          ) {
+            list.push(candidate);
+          }
+        } catch {
+          /* 忽略无效地址 */
+        }
+      }
+    } catch {
+      /* 忽略无效地址 */
+    }
+    return list;
+  })();
   const loginReady = !!data?.network.authUrl;
   useEffect(() => {
     if (!active || !enabled) setPairingOpen(false);
@@ -269,6 +311,59 @@ export function RemotePanel({
             </button>
           }
         />
+        <Row
+          settingId="remote-port"
+          label="局域网端口"
+          desc="默认 7691；修改后会重启局域网入口（若正在运行），跨网络节点仍使用内置 7691 / 7692。"
+          control={
+            <form
+              className="weq-set-btn-group"
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (!onLanPort || busy || !data?.helperInstalled) return;
+                const nextPort = Number(lanPortDraft);
+                if (
+                  !lanPortDraft ||
+                  !Number.isInteger(nextPort) ||
+                  nextPort < 1 ||
+                  nextPort > 65535
+                ) {
+                  setLanPortError('请输入 1–65535 之间的端口号。');
+                  return;
+                }
+                setLanPortError(null);
+                setLanPortDraft(String(nextPort));
+                void onLanPort(nextPort);
+              }}
+            >
+              <input
+                className="weq-set-input weq-set-input-sm weq-number"
+                value={lanPortDraft}
+                inputMode="numeric"
+                spellCheck={false}
+                disabled={busy || !data?.helperInstalled || !onLanPort}
+                onChange={(event) => {
+                  setLanPortDraft(event.target.value.replace(/[^0-9]/g, ''));
+                  setLanPortError(null);
+                }}
+                aria-label="局域网端口"
+              />
+              <button
+                type="submit"
+                className="weq-set-btn weq-set-btn-primary weq-set-btn-sm"
+                disabled={busy || !data?.helperInstalled || !onLanPort}
+              >
+                <Save size={13} aria-hidden="true" />
+                保存
+              </button>
+            </form>
+          }
+        />
+        {lanPortError ? (
+          <p className="weq-remote-error" role="alert">
+            {lanPortError}
+          </p>
+        ) : null}
         {data && (!data.available || !data.helperInstalled) ? (
           <p className="weq-remote-muted">
             {!data.available ? '仅桌面端可用' : '网络辅助程序未安装'}
@@ -322,7 +417,9 @@ export function RemotePanel({
             control={
               <div className="weq-remote-addresses">
                 {addresses.length ? (
-                  addresses.map((address) => <code key={address}>{new URL(address).hostname}</code>)
+                  addresses.map((address) => (
+                    <code key={address}>{formatRemoteAddress(address)}</code>
+                  ))
                 ) : (
                   <span className="weq-remote-muted">
                     {enabled ? '暂无可用地址' : '服务未开启'}
@@ -333,7 +430,17 @@ export function RemotePanel({
           />
           <Row
             label="Tailscale 地址"
-            control={tailscaleAddress ? <code>{new URL(tailscaleAddress).hostname}</code> : '—'}
+            control={
+              tailscaleAddresses.length ? (
+                <div className="weq-remote-addresses">
+                  {tailscaleAddresses.map((address) => (
+                    <code key={address}>{formatRemoteAddress(address)}</code>
+                  ))}
+                </div>
+              ) : (
+                '—'
+              )
+            }
           />
           {tailscale ? (
             <>

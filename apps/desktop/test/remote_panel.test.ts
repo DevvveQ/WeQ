@@ -304,15 +304,20 @@ describe('电脑端远程连接面板', () => {
         network: {
           state: 'online',
           address: 'http://100.64.0.10:7691',
-          addresses: ['https://192.168.1.8:7691', 'https://100.64.0.99:7691'],
+          addresses: [
+            'https://192.168.1.8:8691',
+            'https://100.64.0.10:7692',
+            'https://100.64.0.99:8691',
+          ],
         },
       },
       { onTailscale },
     );
     expect(container.querySelector('#weq-remote-auth-key')).toBeNull();
     await act(async () => container.querySelector('summary')!.click());
-    expect(container.textContent).toContain('100.64.0.10');
-    expect(container.textContent).toContain('192.168.1.8');
+    expect(container.textContent).toContain('100.64.0.10:7691');
+    expect(container.textContent).toContain('100.64.0.10:7692');
+    expect(container.textContent).toContain('192.168.1.8:8691');
     expect(container.textContent).not.toContain('100.64.0.99');
     await act(async () =>
       [...container.querySelectorAll('button')]
@@ -350,5 +355,31 @@ describe('电脑端远程连接面板', () => {
       network: { state: 'offline' },
     });
     expect(button('更换 Tailscale 网络')).toBeUndefined();
+  });
+
+  it('校验并保存局域网端口，默认端口回显在输入框中', async () => {
+    const onLanPort = vi.fn(async () => true);
+    await render({ ...base, lanPort: 8691 }, { onLanPort });
+    const input = container.querySelector<HTMLInputElement>('[aria-label="局域网端口"]')!;
+    expect(input.value).toBe('8691');
+    const setValue = (value: string) =>
+      act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+          input,
+          value,
+        );
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    await setValue('0');
+    await act(async () => button('保存').click());
+    expect(onLanPort).not.toHaveBeenCalled();
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('1–65535');
+    await setValue('123456');
+    await act(async () => button('保存').click());
+    expect(onLanPort).not.toHaveBeenCalled();
+    await setValue('09691');
+    await act(async () => button('保存').click());
+    expect(onLanPort).toHaveBeenCalledWith(9691);
+    expect(input.value).toBe('9691');
   });
 });

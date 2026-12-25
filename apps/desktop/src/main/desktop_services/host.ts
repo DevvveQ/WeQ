@@ -22,6 +22,7 @@ import {
   remoteAccountAccessDecisionInput,
   remoteConnectionMode,
   remoteInviteInput,
+  remoteLanPortSchema,
   remotePairingDecisionInput,
   remoteTailscaleOptionsInput,
 } from '../../shared/remote_bootstrap';
@@ -121,6 +122,9 @@ async function runDesktopServices(
       }
       case 'remote.mode':
         return remote.setMode(remoteConnectionMode.parse(input));
+      case 'remote.lanPort':
+        await remote.setLanPort(remoteLanPortSchema.parse(input));
+        return remote.status();
       case 'remote.tailscale':
         await remote.setTailscaleEnabled(z.boolean().parse(input));
         return remote.status();

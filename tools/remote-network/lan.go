@@ -11,6 +11,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/hex"
 	"encoding/pem"
+	"fmt"
 	"math/big"
 	"net"
 	"net/http"
@@ -71,7 +72,7 @@ func runLAN(ctx context.Context, dir string, port int, handler http.Handler, rea
 	}
 	listener, err := net.Listen("tcp4", net.JoinHostPort("0.0.0.0", strconv.Itoa(port)))
 	if err != nil {
-		return err
+		return fmt.Errorf("lan:端口 %d 无法监听，可能已被占用或没有权限。", port)
 	}
 	restricted := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		host, _, err := net.SplitHostPort(r.RemoteAddr)

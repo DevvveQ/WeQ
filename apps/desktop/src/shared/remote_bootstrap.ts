@@ -3,6 +3,9 @@ import { z } from 'zod/v3';
 export const remoteConnectionMode = z.enum(['lan', 'existing', 'tailscale']);
 export type RemoteConnectionMode = z.infer<typeof remoteConnectionMode>;
 
+export const DEFAULT_REMOTE_LAN_PORT = 7691;
+export const remoteLanPortSchema = z.number().int().min(1).max(65535);
+
 export const tailscaleProxyMode = z.enum(['system', 'off', 'custom']);
 export type TailscaleProxyMode = z.infer<typeof tailscaleProxyMode>;
 

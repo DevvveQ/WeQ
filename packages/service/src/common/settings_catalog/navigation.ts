@@ -916,6 +916,7 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
         '允许远程连接',
         '远程访问',
       ],
+      ['remote-port', 'remote', '局域网端口', '手机连接端口', 'Remote 端口', '远程端口'],
       [
         'remote-lan',
         'remote',

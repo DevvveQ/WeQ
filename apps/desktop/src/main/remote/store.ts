@@ -2,7 +2,12 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { join } from 'node:path';
 import { z } from 'zod/v3';
 import type { Claim } from './pairing';
-import { remoteConnectionMode, tailscaleProxyMode } from '../../shared/remote_bootstrap';
+import {
+  DEFAULT_REMOTE_LAN_PORT,
+  remoteConnectionMode,
+  remoteLanPortSchema,
+  tailscaleProxyMode,
+} from '../../shared/remote_bootstrap';
 import { remoteDeviceInfoSchema, remoteConnectionInfoSchema } from '../../shared/remote_device';
 
 const savedSchema = z
@@ -14,6 +19,7 @@ const savedSchema = z
       .nullable()
       .optional(),
     mode: remoteConnectionMode,
+    lanPort: remoteLanPortSchema.optional(),
     tailscaleEnabled: z.boolean().optional(),
     tailscaleProxyMode: tailscaleProxyMode.optional(),
     tailscaleProxyUrl: z.string().max(512).optional(),
@@ -43,6 +49,7 @@ const savedSchema = z
   })
   .transform((saved) => ({
     ...saved,
+    lanPort: saved.lanPort ?? DEFAULT_REMOTE_LAN_PORT,
     tailscaleEnabled: saved.tailscaleEnabled ?? saved.mode !== 'lan',
     tailscaleProxyMode: saved.tailscaleProxyMode ?? 'system',
     tailscalePreferredDerp: saved.tailscalePreferredDerp ?? 0,
@@ -58,6 +65,7 @@ export class RemoteStore {
       : {
           enabled: false,
           mode: 'lan',
+          lanPort: DEFAULT_REMOTE_LAN_PORT,
           tailscaleEnabled: false,
           tailscaleProxyMode: 'system',
           tailscalePreferredDerp: 0,

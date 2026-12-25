@@ -9,6 +9,7 @@ import { IS_WEB } from '../../lib/target.shared';
 import { copyTextToClipboard } from '../../im-template/template/clipboard';
 import { useRemotePairingReview } from '../RemoteRequests.shared';
 import { SETTINGS_PAGE_LABELS } from './navigation';
+import { DEFAULT_REMOTE_LAN_PORT } from '../../../../shared/remote_bootstrap';
 
 export function RemoteSection() {
   return (
@@ -288,6 +289,7 @@ function RemoteConnectionSection() {
   const { acting, error, act } = useEntryActions(active, status.refetch, 'WeQ Remote');
   const secret = useSecretCopy(active, '配对链接已复制');
   const toggle = trpc.remote.setEnabled.useMutation();
+  const lanPort = trpc.remote.setLanPort.useMutation();
   const login = trpc.remote.openLogin.useMutation();
   const tailscale = trpc.remote.setTailscaleEnabled.useMutation();
   const tailscaleOptions = trpc.remote.setTailscaleOptions.useMutation();
@@ -297,6 +299,7 @@ function RemoteConnectionSection() {
   const grant = trpc.remote.setAccountConfigIds.useMutation();
   const busy =
     toggle.isLoading ||
+    lanPort.isLoading ||
     tailscale.isLoading ||
     tailscaleOptions.isLoading ||
     changeNetwork.isLoading ||
@@ -329,6 +332,20 @@ function RemoteConnectionSection() {
       busy={busy || status.isLoading}
       error={error || secret.error || status.error?.message || null}
       onToggle={(enabled) => void act(() => toggle.mutateAsync({ enabled }))}
+      onLanPort={async (port) => {
+        const previousPort = status.data?.lanPort ?? DEFAULT_REMOTE_LAN_PORT;
+        const result = await act(() => lanPort.mutateAsync({ port }));
+        if (result) {
+          pushToast({
+            tone: 'success',
+            title:
+              result.enabled && previousPort !== port
+                ? `局域网端口已更新为 ${port}，正在重启局域网入口`
+                : `局域网端口已保存为 ${port}`,
+          });
+        }
+        return result !== undefined;
+      }}
       onLogin={() => void act(() => login.mutateAsync())}
       onTailscale={(enabled) => void act(() => tailscale.mutateAsync({ enabled }))}
       onTailscaleOptions={async (options) =>

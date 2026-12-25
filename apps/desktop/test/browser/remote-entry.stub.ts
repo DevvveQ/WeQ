@@ -59,6 +59,7 @@ export const trpc = {
     status: query(remoteStatus),
     webStatus: query(webStatus),
     setEnabled: toggle('remote'),
+    setLanPort: noop,
     setWebEnabled: toggle('web'),
     setWebAutoStart: toggle('autoStart'),
     openLogin: noop,

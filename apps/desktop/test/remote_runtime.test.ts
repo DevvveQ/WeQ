@@ -568,4 +568,76 @@ describe('远程服务的故障关闭', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('修改局域网端口持久化并仅重启局域网辅助进程，同时保留退出前的具体报错', async () => {
+    const children: ChildProcessWithoutNullStreams[] = [];
+    const launch = vi.fn(() => {
+      const child = Object.assign(new EventEmitter(), {
+        stdout: new PassThrough(),
+        stderr: new PassThrough(),
+        stdin: new PassThrough(),
+        exitCode: null,
+        kill: vi.fn(function (this: EventEmitter) {
+          this.emit('exit', 0);
+          return true;
+        }),
+      }) as unknown as ChildProcessWithoutNullStreams;
+      children.push(child);
+      return child;
+    });
+    const runtime = new RemoteRuntime(launch as typeof spawn);
+    const dir = mkdtempSync(join(tmpdir(), 'weq-lan-port-'));
+    runtime.configure({ helper: process.execPath, stateDir: dir });
+    const send = async (child: ChildProcessWithoutNullStreams, event: object) => {
+      child.stdout.emit('data', Buffer.from(`${JSON.stringify(event)}\n`));
+      await setImmediate();
+    };
+    try {
+      expect(runtime.status().lanPort).toBe(7691);
+      await runtime.setLanPort(8691);
+      expect(runtime.status().lanPort).toBe(8691);
+      expect(JSON.parse(readFileSync(join(dir, 'devices.json'), 'utf8'))).toMatchObject({
+        lanPort: 8691,
+      });
+      await runtime.start();
+      expect(launch.mock.calls[0]?.[1]).toEqual(expect.arrayContaining(['--lan-port', '8691']));
+      await send(children[0], {
+        state: 'online',
+        addresses: ['https://192.168.1.8:8691'],
+        fingerprint: 'f'.repeat(64),
+      });
+      await runtime.setTailscaleEnabled(true);
+      expect(launch).toHaveBeenCalledTimes(2);
+      const oldInvite = await runtime.invite({ mode: 'lan' });
+      expect(runtime.status().invitationExpiresAt).toBe(oldInvite.expiresAt);
+      await runtime.setLanPort(9691);
+      expect(runtime.status().invitationExpiresAt).toBeNull();
+      expect(launch).toHaveBeenCalledTimes(3);
+      expect(children[0].kill).toHaveBeenCalledOnce();
+      expect(children[1].kill).not.toHaveBeenCalled();
+      expect(launch.mock.calls[2]?.[1]).toEqual(expect.arrayContaining(['--lan-port', '9691']));
+      children[2].emit('exit', 1);
+      await send(children[2], {
+        state: 'error',
+        error: '端口 9691 无法监听，可能已被占用或没有权限。',
+      });
+      expect(runtime.status().enabled).toBe(false);
+      expect(runtime.status().lanPort).toBe(8691);
+      expect(JSON.parse(readFileSync(join(dir, 'devices.json'), 'utf8'))).toMatchObject({
+        lanPort: 8691,
+      });
+      expect(runtime.status().network).toMatchObject({
+        state: 'error',
+        error: '端口 9691 无法监听，可能已被占用或没有权限。',
+      });
+    } finally {
+      runtime.stop();
+      for (const child of children) {
+        child.stdout.destroy();
+        child.stderr.destroy();
+        child.stdin.destroy();
+      }
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
