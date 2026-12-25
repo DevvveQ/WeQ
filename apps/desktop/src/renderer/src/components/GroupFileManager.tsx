@@ -751,7 +751,7 @@ function GroupFileManagerBody({
         {manager && (
           <ActionIcon
             label="新建文件夹"
-            disabled={locked}
+            disabled={locked || !permissions.confirmed}
             onClick={() => void openEditor('createFolder', [])}
           >
             <FolderPlus size={17} />
@@ -1320,7 +1320,7 @@ function GroupFileManagerBody({
                         {
                           label: '新建文件夹',
                           icon: <FolderPlus size={16} />,
-                          disabled: locked,
+                          disabled: locked || !permissions.confirmed,
                           action: () => void openEditor('createFolder', []),
                         },
                       ]

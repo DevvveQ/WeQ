@@ -50,7 +50,7 @@ vi.mock('../src/renderer/src/hooks/useQQAutoRefresh', () => ({
 }));
 vi.mock('../src/renderer/src/components/qq-actions/shared', () => ({
   withQQAccountScope: (Component: (props: object) => ReactNode) => Component,
-  useQQGroupPermissions: () => ({ data: { canManage: true } }),
+  useQQGroupPermissions: () => ({ confirmed: true, data: { canManage: true } }),
   useQQAction: () => {
     const mounted = useRef(true);
     useEffect(() => {
@@ -83,7 +83,7 @@ vi.mock('../src/renderer/src/components/qq-actions/shared', () => ({
 }));
 vi.mock('../src/renderer/src/components/qq-actions/shared.shared', () => ({
   withQQAccountScope: (Component: (props: object) => ReactNode) => Component,
-  useQQGroupPermissions: () => ({ data: { canManage: true } }),
+  useQQGroupPermissions: () => ({ confirmed: true, data: { canManage: true } }),
   useQQAction: () => {
     const mounted = useRef(true);
     useEffect(() => {

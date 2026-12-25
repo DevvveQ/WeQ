@@ -221,14 +221,6 @@
   transition:
     border-color 0.15s,
     box-shadow 0.15s;
-  /* 收藏按页拉取，新到的一页整批淡入。 */
-  animation: weq-list-item-in var(--weq-motion-enter) var(--weq-motion-ease);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .weq-col-card {
-    animation: none;
-  }
 }
 .weq-col-card:hover {
   border-color: color-mix(in srgb, var(--weq-accent-effective) 35%, transparent);

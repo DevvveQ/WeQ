@@ -231,12 +231,24 @@ it('独立 Web 保留 HTML 保存，不显示需离屏渲染的导出和分享',
   await exportClick(view.host, 'HTML');
   expect(state.html).toHaveBeenCalledOnce();
 });
-it('桌面内置 Web 保留 PDF 导出和在线时的空间分享', async () => {
+it('桌面内置 Web 保留 PDF 导出和在线时的空间分享，离线时按钮常驻但禁用', async () => {
   state.web = true;
   state.accountGateway = true;
+  state.albumAccess.mockResolvedValue({ qqOnline: false });
+  const offlineView = await mount();
+  const offlineShare = [
+    ...offlineView.host.querySelectorAll<HTMLButtonElement>('.weq-end-take-btn'),
+  ].find((node) => node.querySelector('.weq-end-take-name')?.textContent === '分享到空间');
+  expect(offlineShare).toBeDefined();
+  expect(offlineShare?.disabled).toBe(true);
+
   state.albumAccess.mockResolvedValue({ qqOnline: true });
   const view = await mount();
-  expect(view.host.textContent).toContain('分享到空间');
+  const onlineShare = [...view.host.querySelectorAll<HTMLButtonElement>('.weq-end-take-btn')].find(
+    (node) => node.querySelector('.weq-end-take-name')?.textContent === '分享到空间',
+  );
+  expect(onlineShare).toBeDefined();
+  expect(onlineShare?.disabled).toBe(false);
   await exportClick(view.host, 'PDF');
   expect(state.prepare.mock.calls[0]![0]).toBeUndefined();
   expect(state.pdf).toHaveBeenCalledOnce();

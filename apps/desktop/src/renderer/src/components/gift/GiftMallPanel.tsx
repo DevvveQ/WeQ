@@ -167,7 +167,7 @@ export function GiftMallPanel({
   const subtabs = SUBTABS[tab];
   const gridKey = keyword ? `search:${keyword}` : `${tab}:${subTab}`;
 
-  const { panel: giftBodyRef } = useTabPanelMotion(`${tab}:${subTab}:${keyword}`);
+  const { panel: giftBodyRef } = useTabPanelMotion(`${tab}:${subTab}`);
 
   return (
     <OverlayLayer presentation="modal" className="weq-gift-layer" onClose={onClose}>

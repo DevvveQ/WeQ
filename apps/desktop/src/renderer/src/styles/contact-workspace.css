@@ -535,9 +535,14 @@
   cursor: pointer;
 }
 
-.weq-profile-group-link:hover {
+.weq-profile-group-link:hover:not(:disabled) {
   color: var(--weq-accent-effective);
   border-color: var(--weq-accent-effective);
+}
+
+.weq-profile-group-link:disabled {
+  cursor: default;
+  opacity: 0.5;
 }
 
 .weq-profile-group-picker .weq-select-trigger {

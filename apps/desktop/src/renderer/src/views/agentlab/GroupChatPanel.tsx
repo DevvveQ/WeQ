@@ -572,7 +572,7 @@ export function GroupChatPanel({
           groupName={groupName}
           personas={memberOptions}
           memberIds={personaMembers.map((member) => member.memberId)}
-          loading={detail.isLoading || detail.isFetching}
+          loading={detail.isInitialLoading || (!memberOptions.length && detail.isFetching)}
           loadError={detail.isError ? '成员列表加载失败，请重新进入群聊后重试。' : undefined}
           blocked={busy}
           onAdd={onAddMembers}

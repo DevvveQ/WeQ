@@ -75,7 +75,7 @@ export function MemberProfileCard({
           open({ kind: 'person', contact: { createdAt: '', ...person } });
         }
       : undefined;
-  const { canRefresh, refreshing, refresh } = useContactProfileRefresh(person);
+  const { supportsRefresh, canRefresh, refreshing, refresh } = useContactProfileRefresh(person);
   // 关闭后把焦点还给打开名片的那个元素，键盘用户不会「丢了位置」。
   useEffect(() => {
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -93,9 +93,11 @@ export function MemberProfileCard({
         >
           <ProfileCardControls
             onRefresh={
-              !previewContent && !localClone && canRefresh ? () => void refresh() : undefined
+              !previewContent && !localClone && supportsRefresh ? () => void refresh() : undefined
             }
             refreshing={refreshing}
+            refreshDisabled={!canRefresh}
+            refreshTitle={!canRefresh ? 'QQ 在线能力未就绪，暂不可刷新' : undefined}
             onExpand={openProfile}
             onClose={onClose}
           />

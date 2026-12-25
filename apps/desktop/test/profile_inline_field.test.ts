@@ -531,3 +531,20 @@ it('QQProfileField 与 ProfileInlineField 空态占位按钮带 is-empty 样式�
   expect(button('编辑群昵称').textContent).toBe('合成群昵称');
   expect(button('编辑群昵称').classList.contains('is-empty')).toBe(false);
 });
+
+it.each(['friendRemark', 'groupRemark'] as const)(
+  '%s 在离线且为空时保留整行显示未设置文本，恢复在线原地切为添加备注按钮',
+  (field) => {
+    mock.online = false;
+    render(field, '');
+    const row = host.querySelector('.weq-profile-data-row');
+    expect(row).not.toBeNull();
+    expect(row?.querySelector('.weq-profile-data-label')?.textContent).toBe('备注');
+    expect(row?.querySelector('span.weq-contact-value.is-empty')?.textContent).toBe('未设置');
+    expect(host.querySelector('button')).toBeNull();
+
+    mock.online = true;
+    render(field, '');
+    expect(button('编辑备注').textContent).toBe('添加备注');
+  },
+);

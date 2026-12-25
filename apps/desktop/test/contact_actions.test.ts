@@ -234,3 +234,30 @@ it('本人名片与资料卡操作区不再显示「QQ 运动」按钮', async (
     act(() => root.unmount());
   }
 });
+
+it('传入预览回调但尚未存在历史会话时，「预览消息」按钮仍常驻并保持禁用', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  const root = createQueryRoot(host);
+  const preview = vi.fn();
+  try {
+    await act(async () =>
+      root.render(
+        h(ContactActions, {
+          person: { ...person, profileContext: undefined },
+          onOpenChat: vi.fn(),
+          onPreviewChat: preview,
+        }),
+      ),
+    );
+    const previewBtn = [...host.querySelectorAll<HTMLButtonElement>('button')].find(
+      (button) => button.textContent === '预览消息',
+    );
+    expect(previewBtn).toBeDefined();
+    expect(previewBtn?.disabled).toBe(true);
+    act(() => previewBtn?.click());
+    expect(preview).not.toHaveBeenCalled();
+  } finally {
+    act(() => root.unmount());
+  }
+});

@@ -1,3 +1,5 @@
+@import './loading-delay.css';
+
 .weq-media-frame {
   position: relative;
 }
@@ -35,6 +37,10 @@
   background: color-mix(in srgb, var(--weq-bg-surface) 88%, transparent);
   color: var(--weq-fg-muted);
   pointer-events: none;
+}
+
+.weq-image-placeholder[data-pending] {
+  animation: weq-loading-delay 120ms step-end both;
 }
 
 .weq-image-placeholder > svg {

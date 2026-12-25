@@ -310,6 +310,7 @@ html[data-theme='dark'] .weq-report-root {
 
 .weq-entry-strip.is-loading {
   mask-image: none;
+  animation: weq-loading-delay 120ms step-end both;
 }
 
 .weq-entry-strip-skeleton {

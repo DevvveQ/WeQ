@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useContext, useState } from 'react';
 import {
   BellOff,
   MoreHorizontal,
@@ -15,6 +15,7 @@ import { useQQAutoRefresh } from '../hooks/useQQAutoRefresh';
 import { useQQWriteSession } from '../hooks/useQQWriteSession';
 import { useFriendSpecialCare } from '../hooks/useFriendSpecialCare';
 import { FEATURE_ICONS } from '../lib/featureIcons.shared';
+import { RelationshipDirectoryContext } from '../lib/contactRelationship';
 import { Card, Row } from './settings/controls';
 import { useDialog } from './Dialog.shared';
 import { GroupActions } from './qq-actions/GroupActions';
@@ -89,11 +90,21 @@ export function QQConversationControls({
   const card = trpc.account.qqWrite.groupMemberCard.useMutation();
   const title = trpc.account.qqWrite.groupSpecialTitle.useMutation();
   const confirm = useDialog((state) => state.confirm);
+  const directory = useContext(RelationshipDirectoryContext);
   const state = snapshot.data;
-  const specialCare = useFriendSpecialCare(kind === 'c2c' && state?.friend ? conv : undefined);
-  const selfUid = state?.selfUid;
+  const localFriend = kind === 'c2c' ? directory?.friends.get(conv) : undefined;
+  const isFriend = state ? state.friend : Boolean(localFriend);
+  const friendUin =
+    state?.friendUin ??
+    (localFriend?.identityLabel && ['QQ', 'UIN'].includes(localFriend.identityLabel)
+      ? localFriend.identityValue
+      : undefined);
+  const specialCare = useFriendSpecialCare(kind === 'c2c' && isFriend ? conv : undefined);
+  const selfUid = state?.selfUid ?? directory?.selfUid;
+  const localGroupEntry = kind === 'group' ? directory?.groups.get(conv) : undefined;
+  const groupRole = state?.role ?? (localGroupEntry?.listed ? localGroupEntry.role : undefined);
   const disabled = session.busy || !session.available || !state;
-  const friendDisabled = disabled || !state?.friend;
+  const friendDisabled = disabled || !isFriend;
   async function refresh(includePolicy = false) {
     const result = await snapshot.refetch();
     if (result.error) throw result.error;
@@ -104,6 +115,10 @@ export function QQConversationControls({
     if (includePolicy && kind === 'c2c' && result.data?.friend && session.available) {
       const disturbResult = await disturbSnapshot.refetch();
       if (disturbResult.error) throw disturbResult.error;
+      if (specialCare.refetch) {
+        const careResult = await specialCare.refetch();
+        if (careResult?.error) throw careResult.error;
+      }
     }
   }
   function changePeerToggle(field: 'pinned' | 'friendDisturb', enabled: boolean) {
@@ -206,7 +221,7 @@ export function QQConversationControls({
         </span>
         {(snapshot.error ||
           (kind === 'group' && policySnapshot.error) ||
-          (kind === 'c2c' && disturbSnapshot.error)) && (
+          (kind === 'c2c' && (disturbSnapshot.error || specialCare.error))) && (
           <button
             type="button"
             className="weq-set-iconbtn"
@@ -215,7 +230,7 @@ export function QQConversationControls({
             disabled={
               session.busy ||
               snapshot.isFetching ||
-              (kind === 'c2c' && disturbSnapshot.isFetching) ||
+              (kind === 'c2c' && (disturbSnapshot.isFetching || specialCare.isFetching)) ||
               (kind === 'group' && policySnapshot.isFetching)
             }
             onClick={() => {
@@ -230,6 +245,9 @@ export function QQConversationControls({
       {kind === 'c2c' && disturbSnapshot.error && (
         <p role="alert">免打扰状态读取失败：{disturbSnapshot.error.message}</p>
       )}
+      {kind === 'c2c' && specialCare.error && (
+        <p role="alert">特别关心状态读取失败：{specialCare.reason}</p>
+      )}
       {kind === 'group' && !management && policySnapshot.error && (
         <p role="alert">消息策略读取失败：{policySnapshot.error.message}</p>
       )}
@@ -241,106 +259,89 @@ export function QQConversationControls({
           <p role="status">服务端与本机消息策略尚未同步</p>
         )}
       <QQWriteResult result={session.result} />
-      {(state || groupPreferences) && (
-        <div>
-          {groupPreferences && (
-            <Card title="我的群身份" icon={<UserRoundCog size={15} strokeWidth={1.9} />}>
-              <QQWriteTextRow
-                label="我在本群的昵称"
-                initial={state?.selfCard ?? null}
-                placeholder={state?.selfCard === '' ? '未设置' : '尚未读取'}
-                maxLength={256}
-                readOnly={!selfUid}
-                disabled={disabled || !selfUid}
-                onSave={(value) => saveGroupIdentity('selfCard', value)}
-              />
-              <QQWriteTextRow
-                label="我的专属头衔"
-                initial={state?.selfTitle ?? null}
-                placeholder={state?.selfTitle === '' ? '未设置' : '尚未读取'}
-                maxLength={256}
-                readOnly={state?.role !== 'owner' || !selfUid}
-                disabled={disabled || !selfUid}
-                onSave={(value) => saveGroupIdentity('selfTitle', value)}
-              />
-            </Card>
-          )}
-          {state && !management && (
-            <Card
-              title={kind === 'group' ? '群会话' : '好友会话'}
-              icon={<MessageSquareText size={15} strokeWidth={1.9} />}
-            >
-              <QQWriteToggleRow
-                label="置顶会话"
-                icon={<Pin size={14} strokeWidth={1.8} />}
-                initial={state.pinned}
-                disabled={kind === 'c2c' ? friendDisabled : disabled}
-                onSave={(enabled) => changePeerToggle('pinned', enabled)}
-              />
-              {kind === 'c2c' ? (
-                <>
-                  {/* 云端查询与本机资料分离；读取失败不回落到过期缓存。 */}
-                  <QQWriteToggleRow
-                    label="消息免打扰"
-                    icon={<BellOff size={14} strokeWidth={1.7} />}
-                    initial={disturbSnapshot.error ? null : (disturbSnapshot.data?.enabled ?? null)}
-                    disabled={
-                      friendDisabled ||
-                      disturbSnapshot.isFetching ||
-                      !disturbSnapshot.data ||
-                      Boolean(disturbSnapshot.error)
-                    }
-                    onSave={(enabled) => changePeerToggle('friendDisturb', enabled)}
-                  />
-                  {specialCare.enabled === null ? (
-                    <QQWriteSelectRow
-                      label="特别关心"
-                      icon={<FEATURE_ICONS.specialCare size={14} strokeWidth={1.8} aria-hidden />}
-                      initial={null}
-                      autoSave
-                      disabled={friendDisabled || specialCare.disabled}
-                      options={[
-                        { value: 1, label: '开启' },
-                        { value: 0, label: '关闭' },
-                      ]}
-                      onSave={(value) => specialCare.change(value === 1)}
-                    />
-                  ) : (
-                    <QQWriteToggleRow
-                      label="特别关心"
-                      icon={<FEATURE_ICONS.specialCare size={14} strokeWidth={1.8} aria-hidden />}
-                      initial={specialCare.enabled}
-                      disabled={friendDisabled || specialCare.disabled}
-                      onSave={specialCare.change}
-                    />
-                  )}
-                </>
-              ) : (
-                <QQWriteSelectRow
-                  label="消息接收"
+      <div>
+        {groupPreferences && (
+          <Card title="我的群身份" icon={<UserRoundCog size={15} strokeWidth={1.9} />}>
+            <QQWriteTextRow
+              label="我在本群的昵称"
+              initial={state?.selfCard ?? null}
+              placeholder={state?.selfCard === '' ? '未设置' : '尚未读取'}
+              maxLength={256}
+              readOnly={!selfUid}
+              disabled={disabled || !selfUid}
+              onSave={(value) => saveGroupIdentity('selfCard', value)}
+            />
+            <QQWriteTextRow
+              label="我的专属头衔"
+              initial={state?.selfTitle ?? null}
+              placeholder={state?.selfTitle === '' ? '未设置' : '尚未读取'}
+              maxLength={256}
+              readOnly={groupRole !== 'owner' || !selfUid}
+              disabled={disabled || !selfUid}
+              onSave={(value) => saveGroupIdentity('selfTitle', value)}
+            />
+          </Card>
+        )}
+        {!management && (
+          <Card
+            title={kind === 'group' ? '群会话' : '好友会话'}
+            icon={<MessageSquareText size={15} strokeWidth={1.9} />}
+          >
+            <QQWriteToggleRow
+              label="置顶会话"
+              icon={<Pin size={14} strokeWidth={1.8} />}
+              initial={state?.pinned ?? null}
+              disabled={kind === 'c2c' ? friendDisabled : disabled}
+              onSave={(enabled) => changePeerToggle('pinned', enabled)}
+            />
+            {kind === 'c2c' ? (
+              <>
+                {/* 云端查询与本机资料分离；读取失败不回落到过期缓存。 */}
+                <QQWriteToggleRow
+                  label="消息免打扰"
                   icon={<BellOff size={14} strokeWidth={1.7} />}
-                  autoSave
-                  initial={policySnapshot.data?.rawPolicy ?? null}
-                  options={GROUP_MESSAGE_POLICY_OPTIONS}
-                  disabled={disabled || policySnapshot.isFetching || !policySnapshot.data}
-                  onSave={changePolicy}
+                  initial={disturbSnapshot.error ? null : (disturbSnapshot.data?.enabled ?? null)}
+                  disabled={
+                    friendDisabled ||
+                    disturbSnapshot.isFetching ||
+                    !disturbSnapshot.data ||
+                    Boolean(disturbSnapshot.error)
+                  }
+                  onSave={(enabled) => changePeerToggle('friendDisturb', enabled)}
                 />
-              )}
-            </Card>
-          )}
-          {kind === 'c2c' && state?.friend && state.friendUin && (
-            <Card title="QQ 空间" icon={<FEATURE_ICONS.qzone size={15} aria-hidden />}>
-              <QzoneFriendPermissions targetUin={state.friendUin} />
-            </Card>
-          )}
-          {kind === 'c2c' && state?.friend && !snapshot.error && (
-            <DeleteFriendSettings key={conv} uid={conv} name={conversationName} />
-          )}
-          {management && state && (
-            <GroupActions key={conv} groupId={Number(conv)} groupName={conversationName} />
-          )}
-        </div>
-      )}
+                <QQWriteToggleRow
+                  label="特别关心"
+                  icon={<FEATURE_ICONS.specialCare size={14} strokeWidth={1.8} aria-hidden />}
+                  initial={specialCare.enabled}
+                  disabled={friendDisabled || specialCare.disabled || specialCare.enabled === null}
+                  onSave={specialCare.change}
+                />
+              </>
+            ) : (
+              <QQWriteSelectRow
+                label="消息接收"
+                icon={<BellOff size={14} strokeWidth={1.7} />}
+                autoSave
+                initial={policySnapshot.data?.rawPolicy ?? null}
+                options={GROUP_MESSAGE_POLICY_OPTIONS}
+                disabled={disabled || policySnapshot.isFetching || !policySnapshot.data}
+                onSave={changePolicy}
+              />
+            )}
+          </Card>
+        )}
+        {kind === 'c2c' && isFriend && friendUin && (
+          <Card title="QQ 空间" icon={<FEATURE_ICONS.qzone size={15} aria-hidden />}>
+            <QzoneFriendPermissions targetUin={friendUin} />
+          </Card>
+        )}
+        {kind === 'c2c' && isFriend && !snapshot.error && (
+          <DeleteFriendSettings key={conv} uid={conv} name={conversationName} />
+        )}
+        {management && (
+          <GroupActions key={conv} groupId={Number(conv)} groupName={conversationName} />
+        )}
+      </div>
     </div>
   );
 }

@@ -278,6 +278,7 @@ function matchesContactQuery(
 }
 
 export function useContactProfileRefresh(person: ProfilePerson): {
+  supportsRefresh: boolean;
   canRefresh: boolean;
   refreshing: boolean;
   refresh: () => Promise<void>;
@@ -365,5 +366,5 @@ export function useContactProfileRefresh(person: ProfilePerson): {
     uin,
   ]);
 
-  return { canRefresh, refreshing, refresh };
+  return { supportsRefresh: hasQQ, canRefresh, refreshing, refresh };
 }

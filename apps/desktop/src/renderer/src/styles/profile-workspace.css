@@ -584,11 +584,18 @@ html[data-theme='dark'] .weq-profile-directory-tab[aria-selected='true'] {
   font-weight: 400;
 }
 
-.weq-contact-card .weq-contact-value.is-empty:hover:not(:disabled),
-.weq-contact-card-preview .weq-contact-value.is-empty:hover:not(:disabled),
-.weq-profile-workspace-body .weq-contact-value.is-empty:hover:not(:disabled),
-.weq-contact-value.is-empty:hover:not(:disabled) {
+.weq-contact-card button.weq-contact-value.is-empty:hover:not(:disabled),
+.weq-contact-card-preview button.weq-contact-value.is-empty:hover:not(:disabled),
+.weq-profile-workspace-body button.weq-contact-value.is-empty:hover:not(:disabled),
+button.weq-contact-value.is-empty:hover:not(:disabled) {
   color: var(--weq-fg-secondary);
+}
+
+.weq-contact-card span.weq-contact-value,
+.weq-contact-card-preview span.weq-contact-value,
+.weq-profile-workspace-body span.weq-contact-value,
+span.weq-contact-value {
+  cursor: default;
 }
 
 .weq-contact-card .weq-profile-tags,

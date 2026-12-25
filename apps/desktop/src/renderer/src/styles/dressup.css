@@ -692,6 +692,10 @@ html[data-theme='dark'] .weq-dress-save {
 
 /* ===== 列表加载骨架(shimmer) =====
  * 与 .weq-dress-card 同构:预览格 + 两行文字 + 按钮,避免首屏在「转圈 / 卡片」间跳版。 */
+.weq-dress-skeleton {
+  animation: weq-loading-delay 120ms step-end both;
+}
+
 .weq-dress-skel-block {
   display: block;
   border-radius: 6px;

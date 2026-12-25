@@ -61,7 +61,10 @@ export function SelfOnlineStatus({
           {children}
         </button>
       ) : (
-        <span className={className} title={title}>
+        <span
+          className={`weq-self-online-status is-readonly${className ? ` ${className}` : ''}`}
+          title={title}
+        >
           {children}
         </span>
       )}

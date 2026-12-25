@@ -1044,6 +1044,10 @@ html[data-theme='dark'] .msg-reaction.is-self .msg-reaction-count {
   pointer-events: none;
 }
 
+.reaction-likers-row.is-skeleton {
+  animation: weq-loading-delay 120ms step-end both;
+}
+
 .reaction-likers-skel {
   display: block;
   border-radius: 999px;

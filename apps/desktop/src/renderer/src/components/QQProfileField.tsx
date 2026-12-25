@@ -1,7 +1,8 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useContext, useLayoutEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { trpc } from '../trpc/client';
 import { useQQWriteSession } from '../hooks/useQQWriteSession';
+import { RelationshipDirectoryContext } from '../lib/contactRelationship';
 import { ProfileInlineField } from './ProfileInlineField';
 import { ContactInlineError, ContactRow } from './contactProfile/ContactRow';
 import { QQWriteResult } from './QQWriteControls';
@@ -33,6 +34,7 @@ export function QQProfileField(props: Props) {
 
 function QQGroupNameField(props: Props) {
   const session = useQQWriteSession(`profile-name-permission:${props.target}`, true);
+  const directory = useContext(RelationshipDirectoryContext);
   const permissions = trpc.account.qqActions.groupPermissions.useQuery(
     { ...session.binding!, groupId: Number(props.target) },
     {
@@ -41,10 +43,9 @@ function QQGroupNameField(props: Props) {
       retry: false,
     },
   );
-  const role =
-    props.groupRole === 'owner' || props.groupRole === 'admin' || props.groupRole === 'member'
-      ? props.groupRole
-      : null;
+  const entry = directory?.groups.get(props.target);
+  const rawRole = props.groupRole ?? (entry?.listed ? entry.role : null);
+  const role = rawRole === 'owner' || rawRole === 'admin' || rawRole === 'member' ? rawRole : null;
   const allowed = groupPermission('name', {
     ...permissions.data,
     role: permissions.data ? permissions.data.role : role,
@@ -90,7 +91,7 @@ function QQProfileFieldBody(props: Props) {
       />
     ) : null;
   const trigger = !session.available ? (
-    value || null
+    value || <span className="weq-contact-value is-empty">未设置</span>
   ) : (
     <button
       ref={triggerRef}

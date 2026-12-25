@@ -497,9 +497,26 @@ function MediaPreviewItemBody({
       live = false;
     };
   }, [item.key, item.load, item.kind, item.src, attempt]);
+  const recordImageSize = useCallback((key: string, element: HTMLImageElement) => {
+    const { naturalWidth: width, naturalHeight: height } = element;
+    if (width && height) setIntrinsic({ key, width, height });
+  }, []);
   useLayoutEffect(() => {
+    const element = image.current;
+    if (
+      !originalReady &&
+      current.kind === 'image' &&
+      previewSrc &&
+      element?.complete &&
+      element.naturalWidth > 0 &&
+      element.getAttribute('src') === mediaRetryUrl(previewSrc, attempt)
+    ) {
+      recordImageSize(eventKey, element);
+      setStatus('ready');
+      return;
+    }
     setStatus('loading');
-  }, [eventKey]);
+  }, [eventKey, originalReady, current.kind, previewSrc, attempt, recordImageSize]);
   useLayoutEffect(() => {
     setStaticPhotoKey(undefined);
   }, [media.key]);
@@ -536,10 +553,6 @@ function MediaPreviewItemBody({
     setSize((previous) =>
       previous.width === width && previous.height === height ? previous : { width, height },
     );
-  }, []);
-  const recordImageSize = useCallback((key: string, element: HTMLImageElement) => {
-    const { naturalWidth: width, naturalHeight: height } = element;
-    if (width && height) setIntrinsic({ key, width, height });
   }, []);
   const startOriginal = useCallback(
     (

@@ -12,6 +12,9 @@
   user-select: text;
   overflow-wrap: anywhere;
 }
+.weq-self-online-status.is-readonly {
+  cursor: default;
+}
 .weq-self-online-status > span {
   min-width: 0;
 }

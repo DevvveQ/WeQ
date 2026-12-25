@@ -112,7 +112,7 @@ html[data-theme='dark'] .weq-contact-card {
   border-radius: 10px;
 }
 
-.weq-profile-card-controls > button:hover {
+.weq-profile-card-controls > button:hover:not(:disabled) {
   background: color-mix(in srgb, var(--weq-fg-primary) 6%, transparent);
   color: var(--weq-fg-primary);
 }
@@ -842,9 +842,14 @@ html[data-theme='dark'] .weq-contact-card {
   color: var(--weq-fg-secondary);
 }
 
-.weq-contact-actions .weq-contact-secondary:not(.weq-set-btn-primary):hover {
+.weq-contact-actions .weq-contact-secondary:not(.weq-set-btn-primary):hover:not(:disabled) {
   border-color: color-mix(in srgb, var(--weq-accent-effective) 40%, transparent);
   color: var(--weq-accent-effective);
+}
+
+.weq-contact-actions .weq-contact-secondary:disabled {
+  cursor: default;
+  opacity: 0.5;
 }
 
 .weq-contact-actions button:focus-visible {
@@ -954,9 +959,9 @@ html[data-theme='dark'] .weq-profile-dialog.weq-contact-profile-v2 {
   cursor: pointer;
 }
 
-.weq-profile-page-close:hover,
-.weq-profile-page-refresh:hover,
-.weq-profile-page-toolbar .weq-profile-page-settings:hover {
+.weq-profile-page-close:hover:not(:disabled),
+.weq-profile-page-refresh:hover:not(:disabled),
+.weq-profile-page-toolbar .weq-profile-page-settings:hover:not(:disabled) {
   background: color-mix(in srgb, var(--weq-fg-primary) 6%, transparent);
   color: var(--weq-fg-primary);
 }

@@ -13,7 +13,15 @@ import { calendarParts } from '@weq/time';
  * 有背景时整页文字改用亮色 + 阴影（名片多是深色照片），故 `.is-onphoto` 一档。
  */
 
-import { type CSSProperties, useEffect, useId, useMemo, useState } from 'react';
+import {
+  type CSSProperties,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { DEFAULT_HOME_SETTINGS } from '@weq/service/home-settings';
 import { AvatarOrb, CardBackdrop, ScreenRain, TagRing } from '../components/dressPieces';
 import { useTagDrag } from '../components/dressPieces.shared';
@@ -250,6 +258,19 @@ export function ChatHome({
       : '';
   const [loadedShow, setLoadedShow] = useState('');
   const [failedShow, setFailedShow] = useState('');
+  const qqShowImgRef = useRef<HTMLImageElement>(null);
+  // 命中浏览器缓存的 QQ 秀在首帧同步就绪，避免先闪出一帧圆形头像再切回全身秀。
+  useLayoutEffect(() => {
+    const img = qqShowImgRef.current;
+    if (
+      showSource &&
+      img?.complete &&
+      img.naturalWidth > 0 &&
+      img.getAttribute('src') === showSource
+    ) {
+      setLoadedShow(showSource);
+    }
+  }, [showSource]);
   const showReady = Boolean(showSource && loadedShow === showSource && failedShow !== showSource);
   const dressQuery = trpc.account.getHomeDress.useQuery(undefined, {
     refetchOnWindowFocus: false,
@@ -282,8 +303,10 @@ export function ChatHome({
     { enabled: wantHitokoto, refetchOnMount: 'always', refetchOnWindowFocus: false },
   );
 
+  // 每次进入主页都会重新抽样一言；刷新期间先不展示上次访问的缓存句子，避免加载完毕后闪换。
   // 配置刚变更而新抽样尚未返回时，也不能短暂展示已屏蔽的缓存句子。
-  const verses = hitokoto.data ?? EMPTY_VERSES;
+  const refreshingHitokoto = Boolean(hitokoto.isFetching && !hitokoto.isFetchedAfterMount);
+  const verses = refreshingHitokoto ? EMPTY_VERSES : (hitokoto.data ?? EMPTY_VERSES);
   const visibleVerses = useMemo(() => {
     const blocked = home.blockedWords.map((word) => word.toLowerCase());
     return verses.filter(
@@ -301,7 +324,7 @@ export function ChatHome({
 
   return (
     <section
-      className={`weq-chathome weq-anim-fade${hasBackdrop ? ' is-onphoto' : ''}${!yunli && tags.length ? ' has-tag-ring' : ''}`}
+      className={`weq-chathome${hasBackdrop ? ' is-onphoto' : ''}${!yunli && tags.length ? ' has-tag-ring' : ''}`}
     >
       <CardBackdrop imageUrl={cardUrl} videoUrl={cardVideoUrl} />
       {screenUrl && <ScreenRain src={screenUrl} />}
@@ -323,6 +346,7 @@ export function ChatHome({
                 {showSource && failedShow !== showSource && (
                   <img
                     key={showSource}
+                    ref={qqShowImgRef}
                     className="weq-chathome-qqshow"
                     src={showSource}
                     alt={name ? `${name}的 QQ 秀` : 'QQ 秀'}

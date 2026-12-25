@@ -10,7 +10,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { useSurfaceEscape } from '../lib/surfaceEscape';
-import { fadeInSurface } from '../lib/surfaceMotion';
+import { fadeInSurface, prefersReducedMotion, surfaceMotionTiming } from '../lib/surfaceMotion';
 import { TabActivity } from './RetainedTabs';
 import { PageSnapshotScope } from './PageSnapshots';
 import { PageScrollSnapshot } from './PageScrollSnapshot';
@@ -104,13 +104,33 @@ export function WorkspaceContent({ children }: { children: ReactNode }) {
   const sidecars =
     context?.pages.filter((page) => !page.suspended && page.placement === 'sidecar') ?? [];
   const mainOpen = mainPages.some((page) => page.id === context?.active);
+  const sidecarOpen = sidecars.length > 0 && !mainOpen;
   const base = useRef<HTMLDivElement>(null);
+  const sidecar = useRef<HTMLElement>(null);
   const previousMainOpen = useRef(mainOpen);
+  const previousSidecarOpen = useRef(sidecarOpen);
   // 主页面关闭时淡入重新露出的底层；侧栏关闭则直接恢复主区宽度。
   useLayoutEffect(() => {
     if (previousMainOpen.current && !mainOpen) fadeInSurface(base.current, { from: 0.9 });
     previousMainOpen.current = mainOpen;
   }, [mainOpen]);
+  // 侧栏滑入只绑定宿主从关闭到打开，懒加载占位替换为正文或栏内切页时不重复滑入。
+  useLayoutEffect(() => {
+    const opened = !previousSidecarOpen.current && sidecarOpen;
+    previousSidecarOpen.current = sidecarOpen;
+    const node = sidecar.current;
+    if (!opened || !node || typeof node.animate !== 'function' || prefersReducedMotion(node))
+      return;
+    const animation = node.animate(
+      [
+        { opacity: 0, translate: '6px 0' },
+        { opacity: 1, translate: 'none' },
+      ],
+      { duration: surfaceMotionTiming.enter, easing: surfaceMotionTiming.easing },
+    );
+    void animation.finished.catch(() => {});
+    return () => animation.cancel();
+  }, [sidecarOpen]);
   return (
     <div className="weq-workspace-content">
       <div className="weq-workspace-split">
@@ -121,8 +141,9 @@ export function WorkspaceContent({ children }: { children: ReactNode }) {
           </div>
         </div>
         <aside
+          ref={sidecar}
           className="weq-workspace-sidecar"
-          hidden={!sidecars.length || mainOpen}
+          hidden={!sidecarOpen}
           aria-label="会话附属内容"
         >
           <div className="weq-workspace-sidecar-host" ref={context?.setSidecarHost} />

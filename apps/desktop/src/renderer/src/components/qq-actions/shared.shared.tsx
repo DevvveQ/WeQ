@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState, type ComponentType } from 'react';
+import { useContext, useEffect, useRef, useState, type ComponentType } from 'react';
 import { trpc } from '../../trpc/client';
 import { pickAccountFile } from '../../lib/accountFilePicker';
+import { RelationshipDirectoryContext } from '../../lib/contactRelationship';
 import { useTabActive } from '../RetainedTabs.shared';
 import {
   useQQWriteSession,
@@ -124,16 +125,39 @@ export function useQQGroupPermissions(
   groupId: number,
   action: Pick<ReturnType<typeof useQQAction>, 'available' | 'binding'>,
 ) {
+  const directory = useContext(RelationshipDirectoryContext);
   const autoRefresh = useQQAutoRefresh(
     action.available && Number.isSafeInteger(groupId) && groupId > 0,
   );
-  return trpc.account.qqActions.groupPermissions.useQuery(
+  const query = trpc.account.qqActions.groupPermissions.useQuery(
     { ...action.binding!, groupId },
     {
       ...autoRefresh,
       staleTime: 15_000,
     },
   );
+  const entry = directory?.groups.get(String(groupId));
+  const rawRole = entry?.listed ? entry.role : null;
+  const localRole =
+    rawRole === 'owner' || rawRole === 'admin' || rawRole === 'member' ? rawRole : null;
+  type GroupPermissionsData = NonNullable<typeof query.data>;
+  const fallback: GroupPermissionsData | undefined =
+    localRole && !query.data && !query.error
+      ? {
+          joined: true,
+          role: localRole,
+          canManage: localRole === 'owner' || localRole === 'admin',
+          selfUid: directory?.selfUid ?? '',
+          selfUin: directory?.selfUin ?? '',
+          isSelf: false,
+          targetRole: null,
+        }
+      : undefined;
+  return {
+    ...query,
+    confirmed: Boolean(query.data),
+    data: query.data ?? fallback,
+  };
 }
 
 export function useQQAlbumPermissions(
