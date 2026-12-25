@@ -3,7 +3,6 @@ package main
 
 import (
 	"context"
-	"crypto/tls"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -204,9 +203,10 @@ func run() error {
 						if err != nil {
 							return err
 						}
-						secureServer = &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 8192}
+						secureServer = newHTTPSServer(handler, cert)
 						go func() {
-							if err := secureServer.Serve(tls.NewListener(secure, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12})); err != http.ErrServerClosed {
+							// ServeTLS 配置 ALPN 与 HTTP/2；手动 tls.NewListener + Serve 不会完成这一步。
+							if err := secureServer.ServeTLS(secure, "", ""); err != http.ErrServerClosed {
 								cancel()
 							}
 						}()

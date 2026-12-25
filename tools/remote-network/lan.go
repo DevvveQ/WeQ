@@ -54,6 +54,16 @@ func lanCertificate(dir string) (tls.Certificate, error) {
 	return tls.X509KeyPair(data, data)
 }
 
+func newHTTPSServer(handler http.Handler, cert tls.Certificate) *http.Server {
+	return &http.Server{
+		Handler:           handler,
+		TLSConfig:         &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12},
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       30 * time.Second,
+		MaxHeaderBytes:    8192,
+	}
+}
+
 func runLAN(ctx context.Context, dir string, port int, handler http.Handler, ready func(event)) error {
 	cert, err := lanCertificate(dir)
 	if err != nil {
@@ -72,7 +82,7 @@ func runLAN(ctx context.Context, dir string, port int, handler http.Handler, rea
 		}
 		handler.ServeHTTP(w, r)
 	})
-	server := &http.Server{Handler: restricted, TLSConfig: &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 8192}
+	server := newHTTPSServer(restricted, cert)
 	defer server.Close()
 	boundPort := strconv.Itoa(listener.Addr().(*net.TCPAddr).Port)
 	addresses, err := lanAddresses(boundPort)

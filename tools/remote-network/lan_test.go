@@ -53,11 +53,50 @@ func TestLANActuallyNegotiatesHTTP2(t *testing.T) {
 	if response.ProtoMajor != 2 {
 		t.Fatalf("got %s, expected HTTP/2", response.Proto)
 	}
+	if response.TLS == nil || response.TLS.NegotiatedProtocol != "h2" || response.TLS.Version != tls.VersionTLS13 {
+		t.Fatalf("unexpected TLS state: %+v", response.TLS)
+	}
 	cancel()
 	select {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("listener did not stop")
+	}
+}
+
+func TestHTTPSServerNegotiatesHTTP2AndTLS13(t *testing.T) {
+	cert, err := lanCertificate(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := newHTTPSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, r.Proto) }), cert)
+	done := make(chan error, 1)
+	go func() { done <- server.ServeTLS(listener, "", "") }()
+	defer func() {
+		_ = server.Close()
+		<-done
+	}()
+	digest := sha256.Sum256(cert.Certificate[0])
+	pin := hex.EncodeToString(digest[:])
+	transport := &http.Transport{ForceAttemptHTTP2: true, TLSClientConfig: &tls.Config{InsecureSkipVerify: true, VerifyConnection: func(state tls.ConnectionState) error {
+		got := sha256.Sum256(state.PeerCertificates[0].Raw)
+		if hex.EncodeToString(got[:]) != pin {
+			return fmt.Errorf("fingerprint mismatch")
+		}
+		return nil
+	}}}
+	defer transport.CloseIdleConnections()
+	response, err := (&http.Client{Transport: transport, Timeout: 5 * time.Second}).Get("https://" + listener.Addr().String() + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = response.Body.Close()
+	if response.ProtoMajor != 2 || response.TLS == nil || response.TLS.NegotiatedProtocol != "h2" || response.TLS.Version != tls.VersionTLS13 {
+		t.Fatalf("got proto=%s tls=%+v, expected HTTP/2 over TLS 1.3", response.Proto, response.TLS)
 	}
 }
 
