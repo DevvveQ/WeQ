@@ -411,6 +411,9 @@ export async function attachAndRegisterSsoSession(
   identity: { uid?: string | null; guid?: string | null },
 ): Promise<{ material: SessionMaterial; registered: boolean }> {
   const material = await attachHook.ensure(pid, { uin, uid: identity.uid ?? null });
+  if (material.wrapperPath && isCompleteSessionMaterial(material)) {
+    platform.rememberQqRuntimeWrapper?.(pid, material.wrapperPath);
+  }
   const uid = identity.uid ?? null;
   const guid = identity.guid ?? null;
   if (!uid || !guid) {

@@ -168,6 +168,12 @@ export interface Platform {
   /** 异步准备目标 QQ 的同一组运行中模块；后续同步路径访问复用这份短期快照。 */
   prepareQqRuntimeModules?(pid: number): Promise<void>;
 
+  /** 记录由内存扫描实证的活跃 `wrapper.node` 路径，供同进程多映射消歧。 */
+  rememberQqRuntimeWrapper?(pid: number, wrapperPath: string): void;
+
+  /** 清除已退出或重置 QQ PID 的活跃 `wrapper.node` 记忆。 */
+  forgetQqRuntimeWrapper?(pid: number): void;
+
   /**
    * QQ `major.node`, used for appid/QUA/version. A running macOS pid selects
    * its mapped image, paired with the signer from that same process.

@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AccountSession } from '@weq/account';
-import { QqRuntimeModulesMissingError, type Platform, type QqSigningMode } from '@weq/platform';
+import {
+  QqMultiInstanceConflictError,
+  QqRuntimeModulesMissingError,
+  type Platform,
+  type QqSigningMode,
+} from '@weq/platform';
 import type { AccountConfig, AccountConfigService } from '../src/account/user_config';
 import { createCachedAttachHook, type AttachHook } from '../src/bootstrap/attach';
 import { AccountMonitorService } from '../src/account/monitor';
@@ -1141,6 +1146,39 @@ describe('account monitor closed-session isolation', () => {
       expect(prepare).toHaveBeenCalledWith(99);
       expect(f.monitor.credentialIssue).toBeNull();
       expect(f.nt.setSsoSession).toHaveBeenCalled();
+    } finally {
+      f.monitor.stop();
+    }
+  });
+
+  it('多个 QQ 实例同时打开同一账号数据库时暴露多开冲突并在解除后恢复', async () => {
+    const f = fixture(true);
+    let conflict = true;
+    f.platform.resolveQqPidAsync = vi.fn(async () => {
+      if (conflict) throw new QqMultiInstanceConflictError([101, 202]);
+      return 101;
+    });
+    const remember = vi.fn();
+    f.platform.rememberQqRuntimeWrapper = remember;
+    f.hook.ensure.mockResolvedValueOnce({
+      ...material,
+      wrapperPath: '/Applications/QQ.app/Contents/Resources/app/wrapper.node',
+    });
+    f.monitor.start();
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(f.monitor.credentialIssue).toMatchObject({
+        kind: 'qq-multi-instance-conflict',
+        title: '检测到多个 QQ 同时登录当前账号',
+      });
+
+      conflict = false;
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(f.monitor.credentialIssue).toBeNull();
+      expect(remember).toHaveBeenCalledWith(
+        101,
+        '/Applications/QQ.app/Contents/Resources/app/wrapper.node',
+      );
     } finally {
       f.monitor.stop();
     }

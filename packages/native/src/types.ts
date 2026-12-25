@@ -148,6 +148,8 @@ export interface SessionMaterial {
   secTokenExpire?: number;
   /** token 来源，诊断用：`session-map` / `token-field` / `uin` / `proto-identity` / `vote`。 */
   secTokenSource?: string;
+  /** 本次命中的 `SessionForNt` 实例对应的 `wrapper.node` 磁盘路径（供多映射消歧）。 */
+  wrapperPath?: string;
 }
 
 /** `signPacket` 的返回：三个字段都是大写十六进制（对齐 Lagrange 的 SsoSecureInfo）。 */
@@ -1148,6 +1150,10 @@ export interface NtHelperBinding {
   hasSsoSession(pid: number): Promise<boolean>;
   /** macOS libproc metadata; no administrator permission or memory attachment. */
   resolveQqRuntimeModules(pid: number): QqRuntimeModules | null;
+  /** 同步跨进程扫描确认的活跃 `wrapper.node` 路径到原生缓存。 */
+  rememberQqRuntimeWrapper?(pid: number, wrapperPath: string): void;
+  /** 清除已退出或重置 QQ PID 的原生活跃模块记忆。 */
+  forgetQqRuntimeWrapper?(pid: number): void;
   /**
    * 组一个原生 SSO 线上帧（协议 12/13），返回**自带 4 字节大端长度前缀**的整帧。
    *

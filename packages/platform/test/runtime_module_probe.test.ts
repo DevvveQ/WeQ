@@ -118,3 +118,64 @@ it('合并同 PID 在途探测，完成或失败后可重新查询', async () =>
   release(row(42, first));
   await next;
 });
+
+it('两套完整映射字节级一致时自动折叠，并优先归属当前进程自身副本目录', () => {
+  const root = mkdtempSync(join(tmpdir(), 'weq-dup-modules-'));
+  try {
+    const copyApp = join(root, 'QQ-WeQ.app');
+    const origApp = join(root, 'QQ.app');
+    const copyRes = join(copyApp, 'Contents', 'Resources', 'app');
+    const origRes = join(origApp, 'Contents', 'Resources', 'app');
+    mkdirSync(copyRes, { recursive: true });
+    mkdirSync(origRes, { recursive: true });
+    for (const dir of [copyRes, origRes]) {
+      writeFileSync(join(dir, 'wrapper.node'), 'same-wrapper-bytes');
+      writeFileSync(join(dir, 'major.node'), 'same-major-bytes');
+    }
+    const output = row(42, [
+      join(copyApp, 'Contents', 'MacOS', 'QQ'),
+      join(origRes, 'wrapper.node'),
+      join(origRes, 'major.node'),
+      join(copyRes, 'wrapper.node'),
+      join(copyRes, 'major.node'),
+    ]);
+    expect(parseQqRuntimeModules(output, 42, (path) => path)).toEqual({
+      wrapperPath: join(copyRes, 'wrapper.node'),
+      majorPath: join(copyRes, 'major.node'),
+    });
+
+    // 若两套模块内容确有差异，无活跃锚点时拒绝猜测，带上活跃 wrapperPath 后精准锚定。
+    writeFileSync(join(origRes, 'wrapper.node'), 'different-wrapper-bytes');
+    expect(() => parseQqRuntimeModules(output, 42, (path) => path)).toThrow('检测到多份不同版本');
+    expect(
+      parseQqRuntimeModules(output, 42, (path) => path, undefined, {
+        preferredWrapperPath: join(origRes, 'wrapper.node'),
+      }),
+    ).toEqual({
+      wrapperPath: join(origRes, 'wrapper.node'),
+      majorPath: join(origRes, 'major.node'),
+    });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it('rememberActiveWrapper 记住扫描实证的活跃模块后，探测可自动消歧不同版本双映射', async () => {
+  const dualOutput = row(42, [
+    '/fixture/v1/wrapper.node',
+    '/fixture/v1/major.node',
+    '/fixture/v2/wrapper.node',
+    '/fixture/v2/major.node',
+  ]);
+  const probe = createQqRuntimeModuleProbe(
+    async () => dualOutput,
+    (path) => path,
+    (path) => (path.includes('/v1/') ? '1:aaa' : '2:bbb'),
+  );
+  await expect(probe(42)).rejects.toThrow('检测到多份不同版本');
+  probe.rememberActiveWrapper(42, '/fixture/v2/wrapper.node');
+  await expect(probe(42)).resolves.toEqual({
+    wrapperPath: '/fixture/v2/wrapper.node',
+    majorPath: '/fixture/v2/major.node',
+  });
+});

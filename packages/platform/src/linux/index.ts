@@ -200,6 +200,22 @@ export function createLinuxPlatform(
     launcherCount: () => readLauncherCount(pickQqRoot(home, override())),
     resolveQqPid,
     resolveQqPidAsync: async (uin) => probeQqPid(uin),
+    rememberQqRuntimeWrapper: (pid, wrapperPath) => {
+      runtimeModules.delete(pid);
+      try {
+        native.ntHelper.rememberQqRuntimeWrapper?.(pid, wrapperPath);
+      } catch {
+        /* ignore optional native sync failure */
+      }
+    },
+    forgetQqRuntimeWrapper: (pid) => {
+      runtimeModules.delete(pid);
+      try {
+        native.ntHelper.forgetQqRuntimeWrapper?.(pid);
+      } catch {
+        /* ignore optional native sync failure */
+      }
+    },
     // SIP 是 macOS 的东西；Linux 上读内存的门槛是 yama ptrace_scope（可用，只是要
     // 关掉或提权），没有「根本读不了」这一档，所以恒为 null。
     sipEnabled: () => null,

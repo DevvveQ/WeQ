@@ -160,6 +160,20 @@ export function createWin32Platform(
     },
     resolveQqPid,
     resolveQqPidAsync: async (uin) => probeQqPid(uin),
+    rememberQqRuntimeWrapper: (pid, wrapperPath) => {
+      try {
+        native.ntHelper.rememberQqRuntimeWrapper?.(pid, wrapperPath);
+      } catch {
+        /* ignore optional native sync failure */
+      }
+    },
+    forgetQqRuntimeWrapper: (pid) => {
+      try {
+        native.ntHelper.forgetQqRuntimeWrapper?.(pid);
+      } catch {
+        /* ignore optional native sync failure */
+      }
+    },
     // SIP 是 macOS 的东西；Windows 上读内存只要管理员权限。
     sipEnabled: () => null,
   };

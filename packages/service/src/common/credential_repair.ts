@@ -24,7 +24,7 @@ export class DebugReadUnavailableError extends Error {
 
 /** 监视器向界面暴露的“凭据暂不可用且需要用户处理”的原因。 */
 export interface OnlineCredentialIssue {
-  kind?: 'authorization-repair' | 'qq-restart-required';
+  kind?: 'authorization-repair' | 'qq-restart-required' | 'qq-multi-instance-conflict';
   title: string;
   message: string;
 }

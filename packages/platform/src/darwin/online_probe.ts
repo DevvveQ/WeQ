@@ -6,8 +6,22 @@ const TIMEOUT_MS = 2000;
 const MAX_OUTPUT = 256 * 1024;
 const MAX_ACTIVE_PROBES = 8;
 
-/** lsof 的 NUL 字段格式；只有进程名与账号数据库路径同时匹配才确认在线。 */
-export function parseQqDbHolders(output: string, dbPath: string): number | null {
+/** 同一账号的 `nt_msg.db` 同时被多个 QQ 进程打开（例如官网版与 App Store 版双开同一账号）。 */
+export class QqMultiInstanceConflictError extends Error {
+  readonly code = 'QQ_MULTI_INSTANCE_CONFLICT';
+  readonly pids: number[];
+
+  constructor(pids: readonly number[]) {
+    super(
+      `检测到多个 QQ 实例同时打开当前账号的数据（PID: ${pids.join(', ')}），请关闭多余的 QQ 实例后重试。`,
+    );
+    this.name = 'QqMultiInstanceConflictError';
+    this.pids = [...pids];
+  }
+}
+
+/** 提取持有目标账号数据库文件的全部 QQ 主进程 PID（升序去重）。 */
+export function parseQqDbHolderPids(output: string, dbPath: string): number[] {
   let pid: number | null = null;
   let name = '';
   const holders = new Set<number>();
@@ -26,7 +40,13 @@ export function parseQqDbHolders(output: string, dbPath: string): number | null 
     )
       holders.add(pid);
   }
-  return holders.size === 1 ? [...holders][0]! : null;
+  return [...holders].sort((a, b) => a - b);
+}
+
+/** lsof 的 NUL 字段格式；只有进程名与账号数据库路径同时匹配且唯一才确认在线。 */
+export function parseQqDbHolders(output: string, dbPath: string): number | null {
+  const holders = parseQqDbHolderPids(output, dbPath);
+  return holders.length === 1 ? holders[0]! : null;
 }
 
 type Spawn = (command: string, args: string[]) => ChildProcess;
@@ -158,7 +178,16 @@ export function createQqOnlineProbe(
         ['-nP', '-a', '-p', pids.join(','), '-F0pcn', '--', target],
         (output) => {
           clearTimeout(timer);
-          settle(parseQqDbHolders(output, target));
+          const holders = parseQqDbHolderPids(output, target);
+          if (holders.length > 1) {
+            if (!settled) {
+              settled = true;
+              job.settled = true;
+              reject(new QqMultiInstanceConflictError(holders));
+            }
+          } else {
+            settle(holders.length === 1 ? holders[0]! : null);
+          }
           clear();
         },
       );

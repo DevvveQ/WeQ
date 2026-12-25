@@ -24,7 +24,11 @@
 import { createHash } from 'node:crypto';
 import type { AccountSession } from '@weq/account';
 import type { SessionMaterial } from '@weq/native';
-import { QqRuntimeModulesMissingError, type Platform } from '@weq/platform';
+import {
+  QqMultiInstanceConflictError,
+  QqRuntimeModulesMissingError,
+  type Platform,
+} from '@weq/platform';
 import { getGroupJoinEffects } from '@weqbot/protocol';
 import type { AccountConfig, AccountConfigService, ClientKey, DownloadRkey } from './user_config';
 import { rkeyExpiryMs } from './user_config';
@@ -386,9 +390,25 @@ export class AccountMonitorService {
    */
   private async resolvePid(): Promise<number | null | undefined> {
     try {
-      if (this.platform.resolveQqPidAsync) return await this.platform.resolveQqPidAsync(this.uin);
-      return this.platform.resolveQqPid(this.uin);
+      const pid = this.platform.resolveQqPidAsync
+        ? await this.platform.resolveQqPidAsync(this.uin)
+        : this.platform.resolveQqPid(this.uin);
+      if (this.credentialIssueState?.kind === 'qq-multi-instance-conflict') {
+        this.credentialIssueState = null;
+      }
+      return pid;
     } catch (error) {
+      if (
+        error instanceof QqMultiInstanceConflictError ||
+        (error instanceof Error &&
+          (error as { code?: string }).code === 'QQ_MULTI_INSTANCE_CONFLICT')
+      ) {
+        this.credentialIssueState = {
+          kind: 'qq-multi-instance-conflict',
+          title: '检测到多个 QQ 同时登录当前账号',
+          message: error.message,
+        };
+      }
       this.logger.warn('QQ online probe unavailable; not a confirmed process exit', {
         event: 'online-probe-failed',
         ...logErrorContext(error),
@@ -430,6 +450,7 @@ export class AccountMonitorService {
       this.readAbort.abort();
       this.readAbort = new AbortController();
       this.attachHook.reset(attached);
+      this.platform.forgetQqRuntimeWrapper?.(attached);
       this.forgetSsoSession(attached);
       this.logger.info('account online probe no longer confirms QQ; marking offline', {
         event: 'account-offline',
@@ -438,7 +459,9 @@ export class AccountMonitorService {
       });
       this.attachedPid = null;
       this.harvestRetry = null;
-      this.credentialIssueState = null;
+      if (this.credentialIssueState?.kind !== 'qq-multi-instance-conflict') {
+        this.credentialIssueState = null;
+      }
       this.unconfirmedSince = null;
       this.missingPidPolls = 0;
       this.markOffline();
@@ -458,6 +481,7 @@ export class AccountMonitorService {
       // move the session material onto the new pid (the old pid's credentials
       // died with the old QQ process).
       this.attachHook.reset(attached);
+      this.platform.forgetQqRuntimeWrapper?.(attached);
       this.forgetSsoSession(attached);
       this.attachedPid = pid;
       this.harvestRetry = null;
@@ -651,6 +675,7 @@ export class AccountMonitorService {
     });
     if (!isCompleteSessionMaterial(material))
       throw new Error('SSO 会话凭据不完整（缺少有效的 a2 / d2 / d2key），稍后将自动重试。');
+    if (material.wrapperPath) this.platform.rememberQqRuntimeWrapper?.(pid, material.wrapperPath);
     await this.storeSsoSession(pid, material, generation);
   }
 

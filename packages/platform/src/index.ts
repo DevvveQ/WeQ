@@ -61,4 +61,13 @@ export {
   findLoginDbs as darwinFindLoginDbs,
   defaultQqDataRoot as darwinDefaultQqDataRoot,
   findQqMajorNode as darwinFindQqMajorNode,
+  discoverQqInstalls as darwinDiscoverQqInstalls,
+  rankQqInstalls as darwinRankQqInstalls,
+  inspectDarwinQqBundle,
+  isOfficialQqEntryMain,
+  compareQqVersionStrings,
+  qqBundleFromExe as darwinQqBundleFromExe,
+  type DarwinQqInstall,
+  type DiscoverQqInstallsOptions,
 } from './darwin/paths';
+export { QqMultiInstanceConflictError } from './darwin/online_probe';
