@@ -218,11 +218,13 @@ function GroupMemberDialogLoading({
   title,
   subtitle,
   presentation,
+  hasFooter = false,
   onClose,
 }: {
   title: string;
   subtitle?: string;
   presentation?: 'modal' | 'popover';
+  hasFooter?: boolean;
   onClose: () => void;
 }) {
   return (
@@ -253,6 +255,13 @@ function GroupMemberDialogLoading({
         <div className="group-member-body">
           <PanelLoading startup={false} />
         </div>
+        {hasFooter ? (
+          <footer className="group-member-actions" aria-hidden="true">
+            <button type="button" disabled tabIndex={-1}>
+              取消
+            </button>
+          </footer>
+        ) : null}
       </section>
     </OverlayLayer>
   );
@@ -783,6 +792,7 @@ export const GroupMemberKickDialog = lazyPanel<
       title="踢出群聊"
       subtitle={memberName}
       presentation="modal"
+      hasFooter
       onClose={onCancel}
     />
   ),
@@ -797,6 +807,7 @@ export const GroupMemberRenameDialog = lazyPanel<
       title="修改群昵称"
       subtitle={memberName}
       presentation="popover"
+      hasFooter
       onClose={onCancel}
     />
   ),

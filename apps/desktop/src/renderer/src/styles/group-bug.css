@@ -2,7 +2,7 @@
  * 弹窗土台 .weq-modal 是写死的白色渐变，容器根层铺底盖住（与克隆设置等同法）。 */
 .weq-group-bug {
   display: grid;
-  grid-template-rows: auto 1fr;
+  grid-template-rows: auto auto 1fr;
   min-width: 0;
   min-height: min(580px, calc(100dvh - 48px));
   padding: 14px;
@@ -116,6 +116,7 @@ html[data-theme='dark'] .weq-group-bug {
 /* ── 正文区 ── */
 .weq-group-bug-body {
   display: grid;
+  align-content: start;
   gap: 12px;
   padding-top: 12px;
 }

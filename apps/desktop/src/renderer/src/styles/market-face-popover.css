@@ -1,4 +1,4 @@
-.weq-mface-popover-layer.weq-nonmodal-layer[tabindex] > .weq-mface-popover {
+.weq-mface-popover-layer.weq-nonmodal-layer.is-popover[tabindex] > .weq-mface-popover {
   display: flex;
   flex-direction: column;
   width: min(360px, calc(100vw - 16px));

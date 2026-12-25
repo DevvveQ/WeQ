@@ -507,6 +507,7 @@
   flex-direction: column;
   width: 100%;
   max-width: none;
+  height: 100%;
   min-height: 0;
   max-height: none;
   margin: 0;

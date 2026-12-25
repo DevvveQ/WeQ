@@ -218,12 +218,16 @@ export function QQGroupMemberEditor({
         </p>
       );
     if (!matched) {
-      return field === 'title' ? (
+      if (field !== 'title') return <QQWriteResult result={session.result} />;
+      const pending = Boolean(session.binding) && (state.isLoading || state.isFetching);
+      return (
         <p role="status" className="weq-qq-write-result">
-          正在读取成员信息…
+          {pending
+            ? '正在读取成员信息…'
+            : !session.binding
+              ? 'QQ 在线能力未就绪'
+              : '暂未读取到该成员信息'}
         </p>
-      ) : (
-        <QQWriteResult result={session.result} />
       );
     }
     return field === 'title' ? (

@@ -66,6 +66,7 @@
 .weq-extras-more button:not(:where(.weq-set-btn)):hover {
   background: color-mix(in srgb, var(--weq-accent-effective) 10%, transparent);
 }
+.weq-dialog-layer.weq-nonmodal-layer.is-popover[tabindex] > .weq-modal.weq-extras-dialog,
 .weq-extras-dialog {
   height: min(640px, 88dvh);
   max-height: min(820px, 88dvh);
@@ -73,7 +74,8 @@
   flex-direction: column;
   overflow: hidden;
 }
-.weq-dialog-layer.is-anchored-popover[tabindex] > .weq-signature-history-dialog {
+.weq-dialog-layer.weq-nonmodal-layer.is-popover[tabindex]
+  > .weq-modal.weq-signature-history-dialog {
   height: min(560px, calc(100dvh - 16px));
   max-height: min(560px, calc(100dvh - 16px));
 }
@@ -177,7 +179,7 @@
   color: var(--weq-fg-secondary);
   font-size: 12px;
 }
-.weq-overlay-layer.weq-nonmodal-layer[tabindex] > .weq-label-album {
+.weq-overlay-layer.weq-nonmodal-layer.is-popover[tabindex] > .weq-label-album {
   width: min(360px, calc(100vw - 16px));
   max-width: calc(100vw - 16px);
   height: min(460px, calc(100dvh - 16px));

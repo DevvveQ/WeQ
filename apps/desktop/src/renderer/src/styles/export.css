@@ -445,6 +445,9 @@ html[data-weq-input='touch'] .weq-exp-dialog-close {
 /* 重构后的分板块宽灯箱 */
 .weq-exp-dialog.is-wide {
   width: min(920px, calc(100vw - 48px));
+}
+
+.weq-exp-modal-scrim > .weq-exp-dialog.is-wide {
   height: min(680px, 88vh);
 }
 

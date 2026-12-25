@@ -26,6 +26,7 @@
   opacity: 0.5;
   cursor: default;
 }
+.weq-dialog-layer.weq-nonmodal-layer.is-popover[tabindex] > .weq-modal.weq-avatar-history-dialog,
 .weq-avatar-history-dialog {
   display: flex;
   flex-direction: column;

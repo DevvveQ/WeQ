@@ -21,7 +21,7 @@
   > .group-announcements-dialog {
   height: min(660px, calc(100dvh - 16px));
 }
-.weq-group-feature-layer.weq-nonmodal-layer[tabindex] > .group-essence-dialog {
+.weq-group-feature-layer.group-essence-scrim.weq-nonmodal-layer[tabindex] > .group-essence-dialog {
   height: min(620px, calc(100dvh - 16px));
   max-height: min(620px, calc(100dvh - 16px));
 }

@@ -1,3 +1,4 @@
+.weq-dialog-layer.weq-nonmodal-layer.is-popover[tabindex] > .weq-modal.weq-int-round-details,
 .weq-int-round-details {
   display: flex;
   flex-direction: column;
