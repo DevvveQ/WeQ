@@ -238,7 +238,7 @@ describe('系统消息共用行', () => {
       const line = host.querySelector<HTMLElement>('.weq-system-message-content')!;
       await act(async () => {
         line.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
-        vi.advanceTimersByTime(300);
+        vi.advanceTimersByTime(500);
       });
       expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(
         '2026-10-17 07:35:11（北京时间）',
@@ -253,7 +253,7 @@ describe('系统消息共用行', () => {
         line.dispatchEvent(new PointerEvent('pointerout', { bubbles: true }));
         document.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Tab' }));
         line.focus();
-        vi.advanceTimersByTime(300);
+        vi.advanceTimersByTime(500);
       });
       expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(
         '2026-10-17 07:35:11（北京时间）',

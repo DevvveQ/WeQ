@@ -23,6 +23,14 @@ export const OPEN_ACCOUNT_SETTINGS_HINT = '打开账号后可用。';
 export const SaveStatusSlotContext = createContext<{ take: () => HTMLElement | null } | null>(null);
 
 /**
+ * 供 `DurationInput` 等带内部草稿校验的子控件把非法草稿态同步给外层 `AutoSave`，
+ * 使失焦前的非法输入也能复用统一状态槽位提示并阻止误提交。
+ */
+export const AutoSaveValidationContext = createContext<
+  ((fieldId: string, invalid: boolean) => void) | null
+>(null);
+
+/**
  * 在设置页之间跳转。由 `SettingsDialog` 提供，页面里的「去管理」这类入口消费。
  * 不提供时（例如单测直接渲染某个 section）为 `null`，调用方应自行降级。
  */

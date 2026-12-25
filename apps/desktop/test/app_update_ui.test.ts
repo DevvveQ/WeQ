@@ -186,9 +186,9 @@ describe('重启并安装反馈', () => {
   });
   it('频率默认 60，无上限，-1 可保存且零值不能提交', async () => {
     await act(async () => root.render(createElement(UpdateCard)));
-    const input = document.querySelector<HTMLInputElement>('input[type="number"]')!;
+    const input = document.querySelector<HTMLInputElement>('input[aria-label="自动检查更新频率"]')!;
     expect(document.querySelector('[aria-label="保存自动检查更新频率"]')).toBeNull();
-    expect(input.value).toBe('60');
+    expect(input.value).toBe('1 小时');
     expect(input.hasAttribute('max')).toBe(false);
     for (const value of ['-1', '100000', '0']) {
       await act(async () => {

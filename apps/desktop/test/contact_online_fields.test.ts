@@ -121,8 +121,10 @@ it('错目标数据不进入当前行；读取失败有重试，不伪装成未�
   state.region.mockReturnValue(query({ targetUin: '10003', regionText: '错误地区' }));
   await act(async () => root.render(h(ContactOnlineRegion, { uin: '10002' })));
   expect(host.textContent).not.toContain('错误地区');
-  expect(host.textContent).toContain('读取失败');
-  await act(async () => host.querySelector<HTMLButtonElement>('button')!.click());
+  const retryButton = host.querySelector<HTMLButtonElement>('button')!;
+  expect(retryButton.getAttribute('aria-label')).toContain('读取失败');
+  expect(retryButton.title).toContain('读取失败');
+  await act(async () => retryButton.click());
   expect(state.retry).toHaveBeenCalledOnce();
 });
 it('关闭章节或离线不启动补全，成功无值不画空行', async () => {

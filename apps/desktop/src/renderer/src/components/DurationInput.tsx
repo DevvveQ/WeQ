@@ -1,6 +1,7 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { formatDurationValue, parseDurationText, type DurationUnit } from '../lib/durationInput';
+import { AutoSaveValidationContext } from './settings/controls.shared';
 import '../styles/duration-input.css';
 
 export interface DurationInputProps {
@@ -63,11 +64,15 @@ export function DurationInput({
   const listboxId = useId();
   const rootRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const editingRef = useRef(false);
+  const setAutoSaveInvalid = useContext(AutoSaveValidationContext);
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
   const [invalid, setInvalid] = useState(false);
+
+  useEffect(() => () => setAutoSaveInvalid?.(listboxId, false), [setAutoSaveInvalid, listboxId]);
 
   const formattedValue = useMemo(() => {
     if (value === undefined) return '';
@@ -126,12 +131,15 @@ export function DurationInput({
       if (resetOnInvalid) {
         setDraft(formattedValue);
         setInvalid(false);
+        setAutoSaveInvalid?.(listboxId, false);
       } else {
         setInvalid(true);
+        setAutoSaveInvalid?.(listboxId, true);
       }
       return false;
     }
     setInvalid(false);
+    setAutoSaveInvalid?.(listboxId, false);
     if (parsed.kind === 'off' && parsed.value !== null) {
       setDraft(offLabel ?? String(parsed.value));
       if (parsed.value !== value) onChange(parsed.value);
@@ -146,9 +154,11 @@ export function DurationInput({
   };
 
   const chooseOption = (next: number) => {
+    editingRef.current = false;
     setOpen(false);
     setEditing(false);
     setInvalid(false);
+    setAutoSaveInvalid?.(listboxId, false);
     const label =
       offValue !== undefined && next === offValue && offLabel
         ? offLabel
@@ -180,12 +190,16 @@ export function DurationInput({
         value={displayText}
         disabled={disabled}
         onFocus={(event) => {
-          setEditing(true);
-          setDraft(formattedValue);
+          if (!editingRef.current) {
+            editingRef.current = true;
+            setEditing(true);
+            setDraft(formattedValue);
+          }
           event.currentTarget.select();
         }}
         onChange={(event) => {
           const next = event.target.value;
+          editingRef.current = true;
           setEditing(true);
           setDraft(next);
           setOpen(false);
@@ -200,9 +214,18 @@ export function DurationInput({
             step,
             allowDecimal,
           });
-          setInvalid(next.trim().length > 0 && parsed.kind === 'invalid');
+          const bad = parsed.kind === 'invalid';
+          setInvalid(next.trim().length > 0 && bad);
+          setAutoSaveInvalid?.(listboxId, bad);
+          if (parsed.kind === 'off' && parsed.value !== null && parsed.value !== value) {
+            onChange(parsed.value);
+          } else if (parsed.kind === 'value' && parsed.value !== value) {
+            onChange(parsed.value);
+          }
         }}
         onBlur={() => {
+          if (!editingRef.current) return;
+          editingRef.current = false;
           setEditing(false);
           commitDraft(draft, true);
         }}
@@ -224,9 +247,11 @@ export function DurationInput({
               event.preventDefault();
               setOpen(false);
             } else {
+              editingRef.current = false;
               setEditing(false);
               setDraft(formattedValue);
               setInvalid(false);
+              setAutoSaveInvalid?.(listboxId, false);
               inputRef.current?.blur();
             }
             return;
@@ -237,6 +262,7 @@ export function DurationInput({
               chooseOption(options[activeIndex].value);
             } else {
               if (commitDraft(draft, false)) {
+                editingRef.current = false;
                 setEditing(false);
                 inputRef.current?.blur();
               }

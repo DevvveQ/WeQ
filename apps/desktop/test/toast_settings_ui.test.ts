@@ -98,8 +98,8 @@ describe('通知停留时长设置', () => {
   });
   it('默认成功三秒、失败负一，分别保存、重新打开保留，立即同步横幅偏好', async () => {
     const f = fixture();
-    expect(f.input('成功').value).toBe('3');
-    expect(f.input('失败').value).toBe('-1');
+    expect(f.input('成功').value).toBe('3 秒');
+    expect(f.input('失败').value).toBe('不自动关闭');
     type(f.input('成功'), '5');
     await f.commit('成功');
     expect(state.save).toHaveBeenCalledWith({ kind: 'success', seconds: 5 });
@@ -111,8 +111,8 @@ describe('通知停留时长设置', () => {
     expect(state.save).toHaveBeenLastCalledWith({ kind: 'failure', seconds: 8 });
     expect(state.invalidate).toHaveBeenCalledTimes(2);
     const reopened = fixture();
-    expect(reopened.input('成功').value).toBe('5');
-    expect(reopened.input('失败').value).toBe('8');
+    expect(reopened.input('成功').value).toBe('5 秒');
+    expect(reopened.input('失败').value).toBe('8 秒');
     expect(useToast.getState().durations).toMatchObject({ successSeconds: 5, failureSeconds: 8 });
     expect(useToast.getState().toasts).toHaveLength(0);
   });
@@ -139,7 +139,7 @@ describe('通知停留时长设置', () => {
     await f.commit('失败');
     expect(useToast.getState().durations).toEqual(DEFAULT_TOAST_DURATIONS);
     expect(f.host.textContent).toContain('磁盘写入失败');
-    expect(f.input('失败').value).toBe('6');
+    expect(f.input('失败').value).toBe('6 秒');
     expect(f.host.querySelector('[aria-label="重试保存"]')).not.toBeNull();
     expect(state.invalidate).not.toHaveBeenCalled();
   });

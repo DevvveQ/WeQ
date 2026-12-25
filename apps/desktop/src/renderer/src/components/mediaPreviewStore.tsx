@@ -167,7 +167,7 @@ function ImagePreviewWindowHeader({
   const [frameState, setFrameState] = useState({ maximized: false, fullscreen: false });
   useEffect(() => {
     const ipc = window.electron?.ipcRenderer;
-    if (!ipc) return;
+    if (!ipc || typeof ipc.on !== 'function') return;
     return ipc.on('tool-window:state', (_event, payload: unknown) => {
       if (!payload || typeof payload !== 'object') return;
       const state = payload as { name?: string; maximized?: boolean; fullscreen?: boolean };

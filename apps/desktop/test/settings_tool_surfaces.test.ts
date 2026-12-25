@@ -156,7 +156,7 @@ describe('设置来源工具不替换设置页面', () => {
       expect(f.host.querySelector('.weq-settings-dialog')).toBe(settings);
       f.open(null);
       expect(settings.querySelector('input')).toBe(input);
-      expect(input.value).toBe('23');
+      expect(input.value).toBe('23 秒');
       expect(body.scrollTop).toBe(137);
       expect(document.activeElement).toBe(input);
     } finally {

@@ -42,8 +42,8 @@ it('冷却分钟数无需保存按钮，非法输入不提交，0 分钟可自�
       act(async () =>
         input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })),
       );
-    expect(host.querySelector('button')).toBeNull();
-    expect(input.value).toBe(String(state.saved));
+    expect(host.querySelector('button:not(.weq-duration-toggle)')).toBeNull();
+    expect(input.value).toBe('1 小时');
     const change = (value: string) =>
       act(() => {
         Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(

@@ -110,7 +110,7 @@ describe('QQ 邮箱设置', () => {
   it('查询间隔回显并自动保存到全局，无效输入不提交', async () => {
     vi.useFakeTimers();
     const view = mount();
-    const input = view.host.querySelector<HTMLInputElement>('[type="number"]')!;
+    const input = view.host.querySelector<HTMLInputElement>('input[aria-label="邮件查询间隔"]')!;
     const change = async (value: string) => {
       await act(async () => {
         Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
@@ -122,7 +122,7 @@ describe('QQ 邮箱设置', () => {
       await act(async () => vi.advanceTimersByTimeAsync(2000));
     };
     try {
-      expect(input.value).toBe('1');
+      expect(input.value).toBe('1 分钟');
       await change('5');
       expect(mocks.pollInterval).toHaveBeenCalledWith({ pollIntervalMinutes: 5 });
       mocks.pollInterval.mockClear();

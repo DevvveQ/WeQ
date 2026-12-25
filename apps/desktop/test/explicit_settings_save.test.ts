@@ -120,11 +120,12 @@ describe('显式保存设置不以未变化禁用', () => {
     const form = f.host.querySelector<HTMLElement>('[aria-label="在线翻页限速"]')!;
     expect([...form.children].map((node) => node.tagName)).toEqual([
       'SPAN',
-      'INPUT',
+      'DIV',
       'SPAN',
       'INPUT',
       'SPAN',
     ]);
+    expect(form.children[1]!.classList.contains('weq-duration-input')).toBe(true);
     const inputs = [...form.querySelectorAll('input')];
     const edit = (index: number, value: string) =>
       act(() => {
