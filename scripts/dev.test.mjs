@@ -10,6 +10,7 @@ import {
   readFile,
   realpath,
   rm,
+  utimes,
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -19,6 +20,7 @@ import { commandOutput, pnpmCommand, runCommand } from './dev-process.mjs';
 import {
   dependencyState,
   acquireProcessLock,
+  ProcessLockBusy,
   exists,
   loadConfig,
   prepareDependencies,
@@ -659,6 +661,54 @@ test('进程存活检查区分退出与无权限信号，Windows 复用 PID 的�
   assert.equal(processIsAlive(1, 'win32', fail('EPERM')), false);
   assert.equal(processIsAlive(1, 'linux', fail('EPERM')), true);
   assert.throws(() => processIsAlive(1, 'win32', fail('EINVAL')), /kill EINVAL/);
+});
+
+test('开发锁在复用 PID 的存活进程上按过期心跳回收，旧记录按文件时间回收', async (t) => {
+  const root = await fixture(t);
+  const lock = join(root, '.weq-dev/running');
+  const ownerPath = join(lock, 'owner.json');
+  await mkdir(lock, { recursive: true });
+  await writeJson(ownerPath, {
+    pid: process.pid,
+    windowSession: '00000000-0000-0000-0000-000000000000',
+    heartbeatAt: Date.now() - 60_000,
+  });
+  const release = await acquireProcessLock(lock, { windowSession: 'current' });
+  try {
+    const owner = await readJson(ownerPath);
+    assert.equal(owner.pid, process.pid);
+    assert.equal(owner.windowSession, 'current');
+    assert.ok(Date.now() - owner.heartbeatAt < 5_000);
+  } finally {
+    await release();
+  }
+  assert.equal(await exists(lock), false);
+
+  await mkdir(lock, { recursive: true });
+  await writeJson(ownerPath, { pid: process.pid, windowSession: 'legacy' });
+  const old = new Date(Date.now() - 60_000);
+  await utimes(ownerPath, old, old);
+  const releaseLegacy = await acquireProcessLock(lock);
+  await releaseLegacy();
+  assert.equal(await exists(lock), false);
+});
+
+test('运行中的开发锁持续刷新心跳，不会被后续启动视为陈旧', async (t) => {
+  const root = await fixture(t);
+  const lock = join(root, '.weq-dev/running');
+  const ownerPath = join(lock, 'owner.json');
+  const options = { heartbeatMs: 20, staleMs: 100 };
+  const release = await acquireProcessLock(lock, {}, options);
+  try {
+    const first = (await readJson(ownerPath)).heartbeatAt;
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    const latest = (await readJson(ownerPath)).heartbeatAt;
+    assert.ok(latest > first);
+    await assert.rejects(acquireProcessLock(lock, {}, options), ProcessLockBusy);
+  } finally {
+    await release();
+  }
+  assert.equal(await exists(lock), false);
 });
 
 test('启动日志与应用共用行头，分块中文、CR 进度和长行均有界输出', () => {
