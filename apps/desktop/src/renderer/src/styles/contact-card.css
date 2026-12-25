@@ -543,6 +543,17 @@ html[data-theme='dark'] .weq-contact-card {
   outline-offset: 2px;
 }
 
+.weq-contact-signature-value.is-empty {
+  color: var(--weq-fg-secondary);
+}
+
+.weq-contact-signature > .weq-contact-signature-text:hover .weq-contact-signature-value.is-empty,
+.weq-contact-signature
+  > .weq-contact-signature-text:focus-visible
+  .weq-contact-signature-value.is-empty {
+  color: inherit;
+}
+
 .weq-contact-signature > button svg {
   transition: transform 120ms ease;
 }

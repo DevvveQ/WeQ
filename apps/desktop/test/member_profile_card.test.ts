@@ -336,6 +336,56 @@ describe('群成员资料卡浮层', () => {
     expect(close).not.toHaveBeenCalled();
     expect(historyTrigger.getAttribute('aria-expanded')).toBe('false');
   });
+  it.each([
+    ['空签名', ''],
+    ['纯空白签名', '   \n\t '],
+  ])('%s仍保留个性签名入口，点击后按需打开历史签名弹层', async (_label, signature) => {
+    const close = vi.fn();
+    await mountCard(close, undefined, { ...MEMBER, signature });
+    const trigger = layer().querySelector<HTMLButtonElement>('.weq-contact-signature-text');
+    expect(trigger?.textContent).toBe('未设置');
+    expect(trigger?.querySelector('.is-empty')?.textContent).toBe('未设置');
+    expect(document.querySelector('.weq-extras-dialog')).toBeNull();
+    expect(trpc.account.profileExtras.signatureHistory.useInfiniteQuery).not.toHaveBeenCalled();
+    await act(async () => trigger!.click());
+    expect(close).not.toHaveBeenCalled();
+    expect(document.querySelector('.weq-extras-dialog')).not.toBeNull();
+    expect(trpc.account.profileExtras.signatureHistory.useInfiniteQuery).toHaveBeenLastCalledWith(
+      expect.objectContaining({ uin: MEMBER.identityValue }),
+      expect.objectContaining({ enabled: true }),
+    );
+  });
+  it('关闭当前签名但开启签名更新时间时，不显示历史签名按钮', async () => {
+    preferences.visible = { signature: false, signatureUpdated: true };
+    await mountCard(() => {}, undefined, {
+      ...MEMBER,
+      signature: '',
+      sigUpdateTime: 1794390000,
+    });
+    const sig = layer().querySelector('.weq-contact-signature')!;
+    expect(sig.querySelector('.weq-contact-signature-time')?.textContent).toContain('更新于');
+    expect(sig.querySelector('button')).toBeNull();
+  });
+  it.each([
+    ['机器人', { kind: 'bot' as const }],
+    [
+      '企业账号',
+      {
+        extInfo: {
+          isEnterprise: true,
+          occupation: 0,
+          interests: [],
+          privileges: [],
+          interactMarks: [],
+          album: [],
+        },
+      },
+    ],
+    ['本地克隆', { clone: true }],
+  ])('%s签名为空时不展示个性签名历史入口', async (_label, patch) => {
+    await mountCard(() => {}, undefined, { ...MEMBER, signature: '', ...patch });
+    expect(layer().querySelector('.weq-contact-signature')).toBeNull();
+  });
   it('没有备注时添加备注仍位于备注行，不再查询或展示扩展备注资料', async () => {
     await mountCard(() => {}, undefined, { ...MEMBER, isFriend: true });
     const remarks = layer().querySelector('.weq-contact-remarks')!;
@@ -615,6 +665,31 @@ describe('群成员资料卡浮层', () => {
       'is-anchored-popover',
     );
     expect(section).not.toHaveBeenCalled();
+  });
+  it('完整资料正文单独请求 signature 字段且签名为空时仍显示未设置历史入口', async () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    roots.push(root);
+    hosts.push(host);
+    await act(async () =>
+      root.render(
+        createElement(
+          QueryClientProvider,
+          { client: new QueryClient({ defaultOptions: { queries: { retry: false } } }) },
+          createElement(ContactContent, {
+            person: { ...MEMBER, signature: '' },
+            settings: DEFAULT_CONTACT_CARD,
+            full: true,
+            fields: ['signature'],
+          }),
+        ),
+      ),
+    );
+    const trigger = host.querySelector<HTMLButtonElement>('.weq-contact-signature-text');
+    expect(trigger?.textContent).toBe('未设置');
+    await act(async () => trigger!.click());
+    expect(document.querySelector('.weq-extras-dialog')).not.toBeNull();
   });
   it.each(['u_fixture', 'phone:10002'])(
     '名片状态回退仍并列展示传统与自定义状态：%s',

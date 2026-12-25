@@ -215,6 +215,14 @@ function useContactIdentityExtras({
       ? CONTACT_IDENTITY_BODY_FIELDS
       : settings.order.filter(isContactIdentityBodyField)
   ).filter(allowed);
+  const signatureHistoryUin =
+    settings?.visible.signature !== false &&
+    person.kind !== 'bot' &&
+    !person.extInfo?.isEnterprise &&
+    ['QQ', 'UIN'].includes(person.identityLabel) &&
+    /^[1-9]\d{4,19}$/.test(person.identityValue)
+      ? person.identityValue
+      : undefined;
   const identityRows: Record<(typeof CONTACT_IDENTITY_BODY_FIELDS)[number], ReactNode> = {
     remark: remarks,
     qqNumber: showNumber ? (
@@ -253,7 +261,7 @@ function useContactIdentityExtras({
             <SignatureRow
               unframed
               text={typeof value === 'string' ? value : '尚未读取'}
-              historyUin={person.identityValue}
+              historyUin={settings?.visible.signature !== false ? person.identityValue : undefined}
               updated={signatureTime}
             />
           )}
@@ -263,14 +271,7 @@ function useContactIdentityExtras({
           key={person.identityValue}
           text={signatureText}
           updated={signatureTime}
-          historyUin={
-            person.kind !== 'bot' &&
-            !person.extInfo?.isEnterprise &&
-            ['QQ', 'UIN'].includes(person.identityLabel) &&
-            /^[1-9]\d{4,19}$/.test(person.identityValue)
-              ? person.identityValue
-              : undefined
-          }
+          historyUin={signatureHistoryUin}
         />
       )
     ) : null,
@@ -895,21 +896,29 @@ function SignatureRow({
     observer?.observe(element);
     return () => observer?.disconnect();
   }, [text]);
-  if (!text && !updated) return hasHistory ? <ContactRow label="个性签名" value={null} /> : null;
+  const empty = !text.trim();
+  if (empty && !updated && !historyUin)
+    return hasHistory ? <ContactRow label="个性签名" value={null} /> : null;
   const body = (
     <>
       <div className={`weq-contact-signature${open ? ' is-open' : ''}`}>
-        {!text ? null : historyUin ? (
-          <SignatureHistory uin={historyUin}>
+        {!empty ? (
+          historyUin ? (
+            <SignatureHistory uin={historyUin}>
+              <span className="weq-contact-signature-value" ref={content}>
+                {text}
+              </span>
+            </SignatureHistory>
+          ) : (
             <span className="weq-contact-signature-value" ref={content}>
               {text}
             </span>
+          )
+        ) : historyUin ? (
+          <SignatureHistory uin={historyUin}>
+            <span className="weq-contact-signature-value is-empty">未设置</span>
           </SignatureHistory>
-        ) : (
-          <span className="weq-contact-signature-value" ref={content}>
-            {text}
-          </span>
-        )}
+        ) : null}
         {updated ? <span className="weq-contact-signature-time">更新于 {updated}</span> : null}
         {overflow ? (
           <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
@@ -1237,13 +1246,14 @@ export function ContactContent({
   }
   const rows: Partial<Record<ContactCardContent, ReactNode>> = {
     qqShow: hasQQ && !person.clone && person.kind !== 'bot' ? <QqShowRow person={person} /> : null,
-    signature: signatureText ? (
-      <SignatureRow
-        key={person.identityValue}
-        text={signatureText}
-        historyUin={personal && !preview ? person.identityValue : undefined}
-      />
-    ) : null,
+    signature:
+      signatureText || (personal && !preview) ? (
+        <SignatureRow
+          key={person.identityValue}
+          text={signatureText}
+          historyUin={personal && !preview ? person.identityValue : undefined}
+        />
+      ) : null,
     signatureUpdated: (
       <ContactRow
         label="签名更新"
