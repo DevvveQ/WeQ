@@ -1,11 +1,11 @@
 import { act, createElement as h } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { MessageBubble } from '../src/renderer/src/im-template/template/messageBubble';
 import {
   COLLAPSE_LONG_MESSAGE_HEIGHT_PX,
   COLLAPSE_LONG_MESSAGE_THRESHOLD_PX,
-  MessageBubble,
-} from '../src/renderer/src/im-template/template/messageBubble';
+} from '../src/renderer/src/im-template/template/messageBubble.shared';
 import { acceptPreferences } from '../src/renderer/src/lib/clientPreferences';
 import type { MessageDisplaySurface } from '../src/renderer/src/components/MessageProvenance.shared';
 import type { Message } from '../src/renderer/src/im-template/template/types';

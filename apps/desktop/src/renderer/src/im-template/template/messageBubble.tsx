@@ -65,11 +65,14 @@ import '../../styles/message-repeat.css';
 import '../../styles/composer-reedit.css';
 import '../../styles/unsent-message.css';
 
+import {
+  COLLAPSE_LONG_MESSAGE_HEIGHT_PX,
+  COLLAPSE_LONG_MESSAGE_THRESHOLD_PX,
+} from './messageBubble.shared';
+
 const swipeReplySlop = 10;
 const swipeReplyDistance = 59;
 const swipeReplyMaxOffset = 89;
-export const COLLAPSE_LONG_MESSAGE_HEIGHT_PX = 440;
-export const COLLAPSE_LONG_MESSAGE_THRESHOLD_PX = 520;
 
 function OutgoingSendProgress({
   transferId,
