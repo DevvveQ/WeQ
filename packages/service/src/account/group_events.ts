@@ -2831,11 +2831,11 @@ export class GroupEventsService {
     const maxPanels = this.config.maxComicPanels;
     const orientation = COMIC_IMAGE_SIZE_LABELS[this.config.comicImageSize].orientationPrompt;
     const structuredContract = [
-      '【WeQ 结构化输出契约（优先于上文任何“只输出 scene”或“JSON 只包含 scene 字段”的输出约定）】',
-      '你必须只输出一个合法 JSON 对象，包含 characters、panels、scene 三个字段，不要输出 Markdown 代码围栏或额外解释。',
+      '【WeQ 结构化输出契约】',
+      '只输出一个合法 JSON 对象，包含 characters、panels、scene 三个字段，不要输出 Markdown 代码围栏或额外解释。',
       '- characters：角色表，[{"code":"A","description":"固定角色设定"}]；code 只使用输入中的角色代号，description 固定轮廓、配色、标志物与服饰，优先采用用户指定形象。',
       `- panels：覆盖全部 ${eventCount} 个选中事件，每个事件至少一格、最多两格（内置主题风格优先每个事件恰好一格，与上文 Panel 1 至 Panel ${eventCount} 对应），总格数不超过 ${maxPanels} 格，按事件时间顺序。`,
-      `- 目标画幅：${orientation}（${this.config.comicImageSize}）；若与上文默认画幅描述不一致，以本目标画幅为准。`,
+      `- 目标画幅：${orientation}（${this.config.comicImageSize}）。`,
       '  每格字段：eventCode（输入的事件代号，如 E1）、characters（出场角色代号数组，只能来自该事件参与者）、scene（简短英文画面描述）、action（简短英文动作）、expression（简短英文表情）、caption（分格底部短标题，不超过 10 个汉字；对应风格模板里的标题签/字幕条文字，不带编号前缀）、dialogue（一句口语对白，不超过 16 个汉字，贴合当前人格或事件亮点）。',
       '- scene：完整生图提示词，必须严格遵循上文所选风格的画风、版式、文字样式与质量约束，完整内联整页风格、主角一致性、分格布局、每一格画面、需要渲染的精确中文文字、各格 Background Context 以及最终质量约束。中文文字保留原文，不要翻译成英文；不要把分格只写在 panels 里而省略 scene，也不要只写一句概括。',
       'caption 与 dialogue 必须短、具体、贴合事件亮点，不要照抄事件摘要或长句；允许简短改编，但保持发言归属与事实，不强加固定主持人。',

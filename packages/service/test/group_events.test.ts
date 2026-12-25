@@ -1291,6 +1291,10 @@ describe('群友漫画：选角、匿名、两阶段与重试', () => {
     expect(system).toContain('Panel 1 至 Panel 1');
     expect(system).not.toContain('$' + '{chat_content}');
     expect(system).toContain('WeQ 结构化输出契约');
+    expect(system).not.toContain('优先于上文');
+    expect(system).not.toMatch(
+      /只包含(?:一个)?字符串字段 scene|不要把分格(?:写在|放进)独立的 panels/,
+    );
     const imageCall = harness.calls.find((c) => c.url.endsWith('/images/generations'))!;
     expect(imageCall.body.prompt).toBe(scenePrompt);
     expect(comic.drawingPrompt).toBe(scenePrompt);
