@@ -439,6 +439,7 @@ it('messageGroupSpans 提取跨行连续发言组范围，多图估算按模式�
   };
   const gridHeight = estimateTimelineRowHeight(pics, { multiImageLayout: 'grid' });
   const sequenceHeight = estimateTimelineRowHeight(pics, { multiImageLayout: 'sequence' });
+  expect(estimateTimelineRowHeight(pics)).toBe(sequenceHeight);
   expect(sequenceHeight).toBeGreaterThan(gridHeight);
 });
 

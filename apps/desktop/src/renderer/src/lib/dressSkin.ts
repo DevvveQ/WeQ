@@ -219,7 +219,7 @@ function leftDressLineSelector(scope: DressScope, kind: 'bubble' | 'font'): stri
 
 export function bubbleMenuHighlightCss(line: string, textColor: string): string {
   const active = '.message-bubble.context-active';
-  return `${line} :is(${active}, ${active} > .weq-repeat-content) > ${BUBBLE_CONTENT} {
+  return `${line} :is(${active}, ${active} > .weq-repeat-content, ${active} > .weq-repeat-content > .weq-collapsible-wrap > .weq-collapsible-body) > ${BUBBLE_CONTENT} {
   background: transparent;
   color: ${textColor};
   box-shadow: none;

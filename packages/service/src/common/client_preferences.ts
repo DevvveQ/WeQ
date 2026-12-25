@@ -114,7 +114,7 @@ export const preferenceDefaults = {
   showReactionEvents: false,
   showInputStatusEvents: 'off' as InputStatusDisplayMode,
   animateInlineFaces: true,
-  multiImageLayout: 'grid' as MultiImageLayout,
+  multiImageLayout: 'sequence' as MultiImageLayout,
   collapseLongMessages: false,
   groupConsecutiveMessages: false,
   stickyMessageAvatar: false,

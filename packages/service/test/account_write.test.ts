@@ -153,6 +153,22 @@ describe('账号写操作编排', () => {
     expect(calls).toEqual([SetOnlineStatus.cmd]);
   });
 
+  it('状态切换返回空回包时直接报错且不继续发送详情', async () => {
+    const calls: string[] = [];
+    const { service } = fixture(async (_pid, cmd) => {
+      calls.push(cmd);
+      return Buffer.alloc(0);
+    });
+    await expect(
+      service.onlineStatus({
+        status: 10,
+        extStatus: 1000,
+        details: { kind: 'battery', value: { percent: 42, charging: true } },
+      }),
+    ).rejects.toThrow(/空回执/);
+    expect(calls).toEqual([SetOnlineStatus.cmd]);
+  });
+
   it('可编辑状态沿用读取侧的枚举，不把离线混成状态设置', () => {
     const options = OnlineStatusService.prototype.editableStatuses();
     expect(options).not.toContainEqual({

@@ -151,7 +151,9 @@ function measureAndApplySideMetaLayout(side: HTMLDivElement) {
     return;
   }
   const row = side.parentElement;
-  const content = row?.querySelector<HTMLElement>(':scope > .message-content');
+  const content = row?.querySelector<HTMLElement>(
+    ':scope > .weq-collapsible-wrap, :scope > .message-content',
+  );
   const alwaysGroup = side.querySelector<HTMLElement>(
     ':scope > .weq-message-provenance.is-side > .weq-meta-always-group',
   );
@@ -288,7 +290,9 @@ export function MessageSideSlot({
     };
     update();
     const unsubscribe = subscribeResponsiveLayout(update);
-    const content = row?.querySelector<HTMLElement>(':scope > .message-content');
+    const content = row?.querySelector<HTMLElement>(
+      ':scope > .weq-collapsible-wrap, :scope > .message-content',
+    );
     const observer =
       singleLayout && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(update) : null;
     if (observer && row) {

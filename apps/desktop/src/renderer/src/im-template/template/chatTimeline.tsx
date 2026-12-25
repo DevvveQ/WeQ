@@ -728,7 +728,7 @@ function ChatTimelineContent({
   observeMessageVisibility,
   children,
 }: ChatTimelineProps) {
-  const multiImageLayout = usePreferenceValue('multiImageLayout', 'grid');
+  const multiImageLayout = usePreferenceValue('multiImageLayout', 'sequence');
   const ids = useMemo(
     () => (displayRows ? displayRows.map((row) => row.id) : messages.map(({ id }) => id)),
     [displayRows, messages],

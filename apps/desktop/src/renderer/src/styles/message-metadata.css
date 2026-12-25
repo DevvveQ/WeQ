@@ -194,11 +194,11 @@ html:not([data-weq-layout='single'])
   z-index: 1;
 }
 
-.weq-repeat-content > .message-content {
+.weq-repeat-content > :is(.message-content, .weq-collapsible-wrap) {
   justify-self: start;
 }
 
-.message-line.mine .weq-repeat-content > .message-content {
+.message-line.mine .weq-repeat-content > :is(.message-content, .weq-collapsible-wrap) {
   justify-self: end;
 }
 
@@ -229,7 +229,9 @@ html[data-weq-layout='single'] .message-line.mine .weq-repeat-content[data-has-a
   flex-direction: row-reverse;
 }
 
-html[data-weq-layout='single'] .weq-repeat-content[data-has-always-meta] > .message-content {
+html[data-weq-layout='single']
+  .weq-repeat-content[data-has-always-meta]
+  > :is(.message-content, .weq-collapsible-wrap) {
   flex: 0 1 auto;
   min-width: 0;
   max-width: 88%;
@@ -237,19 +239,25 @@ html[data-weq-layout='single'] .weq-repeat-content[data-has-always-meta] > .mess
 
 html[data-weq-layout='single']
   .weq-repeat-content[data-has-always-meta]
-  > .message-content:has(.qq-md pre) {
+  > :is(.message-content, .weq-collapsible-wrap):has(.qq-md pre) {
   max-width: min(88%, 680px);
 }
 
 html[data-weq-layout='single']
   .weq-repeat-content[data-has-always-meta]
-  > .message-content.markdown-image-only {
+  > :is(
+    .message-content.markdown-image-only,
+    .weq-collapsible-wrap:has(> .weq-collapsible-body > .message-content.markdown-image-only)
+  ) {
   max-width: min(90%, 760px);
 }
 
 html[data-weq-layout='single']
   .weq-repeat-content[data-has-always-meta]
-  > .message-content.qq-bot-card {
+  > :is(
+    .message-content.qq-bot-card,
+    .weq-collapsible-wrap:has(> .weq-collapsible-body > .message-content.qq-bot-card)
+  ) {
   max-width: min(88%, 384px);
 }
 

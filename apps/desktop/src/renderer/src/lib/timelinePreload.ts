@@ -18,7 +18,7 @@ export function estimateTimelineRowHeight(
   if (!message) return 96;
   let elementsHeight = 0;
   const elements = message.qqElements ?? [];
-  const useGrid = options?.multiImageLayout !== 'sequence';
+  const useGrid = options?.multiImageLayout === 'grid';
   for (let index = 0; index < elements.length; index++) {
     const grid = useGrid ? chatImageGridAt(elements, index) : null;
     if (grid) {

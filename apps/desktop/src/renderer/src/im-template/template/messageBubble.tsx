@@ -11,6 +11,8 @@ import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent }
 import {
   Bot,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
   LoaderCircle,
   Monitor,
@@ -63,43 +65,14 @@ import '../../styles/message-repeat.css';
 import '../../styles/composer-reedit.css';
 import '../../styles/unsent-message.css';
 
+import {
+  COLLAPSE_LONG_MESSAGE_HEIGHT_PX,
+  COLLAPSE_LONG_MESSAGE_THRESHOLD_PX,
+} from './messageBubble.shared';
+
 const swipeReplySlop = 10;
 const swipeReplyDistance = 59;
 const swipeReplyMaxOffset = 89;
-const COLLAPSE_LONG_MESSAGE_HEIGHT_PX = 440;
-const COLLAPSE_LONG_MESSAGE_THRESHOLD_PX = 520;
-const NON_COLLAPSIBLE_ELEMENT_TYPES = new Set([
-  'ark',
-  'multiMsg',
-  'structLongMsg',
-  'wallet',
-  'shareLocation',
-  'qqDynamic',
-  'file',
-  'onlineFile',
-  'onlineFolder',
-  'ptt',
-  'video',
-  'bubbleVideo',
-]);
-
-function mayHaveCollapsibleLongText(message: Message): boolean {
-  const elements = message.qqElements;
-  if (elements?.length) {
-    if (elements.some((el) => el.type && NON_COLLAPSIBLE_ELEMENT_TYPES.has(el.type))) return false;
-    const hasTextOrMarkdown = elements.some(
-      (el) => el.type === 'text' || el.type === 'markdown' || el.type === 'at',
-    );
-    if (!hasTextOrMarkdown) return false;
-  }
-  const body = message.body ?? '';
-  if (body.length >= 220) return true;
-  let breaks = 0;
-  for (let i = 0; i < body.length; i++) {
-    if (body.charCodeAt(i) === 10 && ++breaks >= 8) return true;
-  }
-  return false;
-}
 
 function OutgoingSendProgress({
   transferId,
@@ -440,33 +413,48 @@ function MessageBubbleBody({
   const lineRef = useRef<HTMLDivElement | null>(null);
   const bubbleRef = useRef<HTMLDivElement | null>(null);
   const collapsibleContentRef = useRef<HTMLDivElement | null>(null);
+  const effectiveSurface: MessageDisplaySurface =
+    surface ?? (alwaysShowTime || alwaysShowDate ? 'independent' : 'timeline');
   const collapseLongMessages = usePreferenceValue('collapseLongMessages', false);
   const collapseEligible =
-    collapseLongMessages && variant === 'timeline' && mayHaveCollapsibleLongText(message);
-  const [longTextOverflow, setLongTextOverflow] = useState(false);
-  const [longTextExpanded, setLongTextExpanded] = useState(false);
-  useEffect(() => {
-    setLongTextExpanded(false);
-    setLongTextOverflow(false);
+    collapseLongMessages &&
+    variant !== 'plain' &&
+    (effectiveSurface === 'timeline' || effectiveSurface === 'forward');
+  const [longMessageOverflow, setLongMessageOverflow] = useState(false);
+  const [longMessageExpanded, setLongMessageExpanded] = useState(false);
+  useLayoutEffect(() => {
+    setLongMessageExpanded(false);
   }, [message.id, collapseEligible]);
   useLayoutEffect(() => {
     if (!collapseEligible) {
-      setLongTextOverflow(false);
+      setLongMessageOverflow(false);
       return;
     }
     const el = collapsibleContentRef.current;
     if (!el) return;
-    const measure = () => {
-      const next = el.scrollHeight > COLLAPSE_LONG_MESSAGE_THRESHOLD_PX;
-      setLongTextOverflow((prev) => (prev === next ? prev : next));
+    let observedChild: Element | null = null;
+    let ro: ResizeObserver | null = null;
+    const syncChildObserver = () => {
+      if (!ro) return;
+      const nextChild = el.firstElementChild;
+      if (nextChild === observedChild) return;
+      if (observedChild) ro.unobserve(observedChild);
+      observedChild = nextChild;
+      if (observedChild) ro.observe(observedChild);
     };
+    const measure = () => {
+      syncChildObserver();
+      const next = el.scrollHeight > COLLAPSE_LONG_MESSAGE_THRESHOLD_PX;
+      setLongMessageOverflow((prev) => (prev === next ? prev : next));
+    };
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(measure);
+      ro.observe(el);
+    }
     measure();
-    if (typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(measure);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [collapseEligible, message.body, message.qqElements]);
-  const isLongTextCollapsed = collapseEligible && longTextOverflow && !longTextExpanded;
+    return () => ro?.disconnect();
+  }, [collapseEligible, message.id, message.body, message.qqElements]);
+  const isLongMessageCollapsed = collapseEligible && longMessageOverflow && !longMessageExpanded;
   const [pendingActionId, setPendingActionId] = useState<string | null>(null);
   const [restoring, setRestoring] = useState(false);
   const [reeditArmed, setReeditArmed] = useState(false);
@@ -897,8 +885,6 @@ function MessageBubbleBody({
   const renderer = (renderers ?? defaultMessageRenderers).find((item) => item.match(renderContext));
   const content =
     renderer?.render(renderContext) ?? renderDefaultMessageContent(message, dress.fontSize);
-  const effectiveSurface: MessageDisplaySurface =
-    surface ?? (alwaysShowTime || alwaysShowDate ? 'independent' : 'timeline');
   const metaPlacement =
     variant === 'plain' ? 'heading' : MESSAGE_META_SURFACE_POLICY[effectiveSurface].placement;
   const provenancePrecision =
@@ -1015,7 +1001,7 @@ function MessageBubbleBody({
             optimisticText,
           ],
           ['.message-actions', message.actions],
-          ['.weq-collapsible-body', isLongTextCollapsed],
+          ['.weq-collapsible-body', isLongMessageCollapsed],
           [
             '.message-content, .weq-message-heading',
             dress.bubbleId,
@@ -1065,31 +1051,58 @@ function MessageBubbleBody({
         )}
         <div className="weq-repeat-content">
           {collapseEligible ? (
-            <div className="weq-collapsible-wrap">
+            <div
+              className={cn(
+                'weq-collapsible-wrap',
+                isLongMessageCollapsed && 'is-collapsed',
+                longMessageOverflow && !isLongMessageCollapsed && 'is-expanded',
+              )}
+            >
               <div
                 ref={collapsibleContentRef}
-                className={cn('weq-collapsible-body', isLongTextCollapsed && 'is-collapsed')}
+                className={cn('weq-collapsible-body', isLongMessageCollapsed && 'is-collapsed')}
                 style={
-                  isLongTextCollapsed
+                  isLongMessageCollapsed
                     ? { maxHeight: `${COLLAPSE_LONG_MESSAGE_HEIGHT_PX}px` }
                     : undefined
                 }
               >
                 {content}
               </div>
-              {longTextOverflow ? (
-                <button
-                  type="button"
-                  className="weq-message-fold-toggle"
-                  aria-expanded={longTextExpanded}
-                  onPointerDown={(event) => event.stopPropagation()}
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    setLongTextExpanded((prev) => !prev);
-                  }}
-                >
-                  {longTextExpanded ? '收起' : '展开全文'}
-                </button>
+              {longMessageOverflow ? (
+                isLongMessageCollapsed ? (
+                  <button
+                    type="button"
+                    className="weq-message-fold-fade"
+                    aria-expanded={false}
+                    aria-label="展开超长消息"
+                    onPointerDown={(event) => event.stopPropagation()}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      setLongMessageExpanded(true);
+                    }}
+                  >
+                    <span className="weq-message-fold-cue">
+                      <span>展开</span>
+                      <ChevronDown size={14} strokeWidth={2.1} aria-hidden />
+                    </span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="weq-message-fold-collapse"
+                    aria-expanded={true}
+                    aria-label="收起超长消息"
+                    onPointerDown={(event) => event.stopPropagation()}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      setLongMessageExpanded(false);
+                    }}
+                  >
+                    <span>收起</span>
+                    <ChevronUp size={13} strokeWidth={2.1} aria-hidden />
+                  </button>
+                )
               ) : null}
             </div>
           ) : (
