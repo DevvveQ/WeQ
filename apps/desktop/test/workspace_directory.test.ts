@@ -200,31 +200,78 @@ it('通知目录变化不重算聊天目录，真实群资料变化仍更新', a
   });
 });
 
-it('隐藏和已删除会话保留独立可解析目录，主列表只保留聚合入口', async () => {
+it('隐藏和已删除会话保留独立可解析目录，常规视图默认隐藏已删除入口，开启后不置顶且带预览', async () => {
   const c = await fixture();
+  const profileByUid = new Map([
+    [
+      'u_deleted',
+      {
+        uid: 'u_deleted',
+        uin: '10086',
+        nick: '旧好友',
+        remark: '好友备注',
+        qid: '',
+        avatarUrl: '',
+      },
+    ],
+  ]);
   await c.render({
+    profileByUid,
+    recentContactsData: [
+      { ...recent('10001'), sendTime: '1700000100' },
+      { ...recent('10002'), sendTime: '1700000300' },
+      { ...recent('10003'), sendTime: '1700000050' },
+    ],
+    allGroups: { data: [group('10001'), group('10002'), group('10003'), group('20001')] },
     hiddenSessions: { data: [{ ...recent('10001'), storageKey: 'hidden', resolvable: true }] },
     deletedSessions: {
       data: [
         {
-          sessionKey: 'deleted',
+          sessionKey: 'deleted-direct',
           targetUid: 'u_deleted',
           chatType: 1,
           resolvable: true,
-          sendTime: '1700000000',
+          sendTime: '1700000200',
           senderUid: 'u_deleted',
-          preview: null,
-          deleteTime: '1700000001',
+          preview: { kind: 'text', textContent: '最后一条私聊消息' },
+          deleteTime: '1700000201',
+        },
+        {
+          sessionKey: 'deleted-group',
+          targetUid: '20001',
+          chatType: 2,
+          resolvable: true,
+          sendTime: '1700000150',
+          senderUid: 'u_member',
+          preview: { kind: 'pic' },
+          deleteTime: '1700000151',
         },
       ],
     },
   });
   expect(c.current.conversations.some((row) => row.id === '10001')).toBe(false);
-  expect(c.current.conversations.map((row) => row.id)).toEqual(
-    expect.arrayContaining(['merged:hidden', 'merged:deleted']),
-  );
+  expect(c.current.conversations.some((row) => row.id === 'merged:hidden')).toBe(true);
+  expect(c.current.conversations.some((row) => row.id === 'merged:deleted')).toBe(false);
   expect(c.current.hiddenConversationsById.get('10001')?.hidden).toBe(true);
-  expect(c.current.deletedConversationsById.get('u_deleted')?.deleted).toBe(true);
+
+  const deletedDirect = c.current.deletedConversationsById.get('u_deleted');
+  expect(deletedDirect?.deleted).toBe(true);
+  expect(deletedDirect?.lastMessage?.body).toBe('最后一条私聊消息');
+  const deletedGroup = c.current.deletedConversationsById.get('20001');
+  expect(deletedGroup?.deleted).toBe(true);
+  expect(deletedGroup?.type === 'group' && deletedGroup.group.name).toBe('群20001');
+  expect(deletedGroup?.lastMessage?.body).toBe('[图片]');
+
+  await c.render({ showDeletedInRegularView: true });
+  const mergedDeleted = c.current.conversations.find((row) => row.id === 'merged:deleted');
+  expect(mergedDeleted).toBeDefined();
+  expect(mergedDeleted?.preference?.pinned).toBe(false);
+  expect(mergedDeleted?.lastMessage?.body).toBe('好友备注：最后一条私聊消息');
+  const ids = c.current.conversations.map((row) => row.id);
+  // merged:hidden 仍置顶在最前；merged:deleted 按时间排在 10002(300) 与 10003(50) 之间，不强行置顶。
+  expect(ids.indexOf('merged:hidden')).toBe(0);
+  expect(ids.indexOf('10002')).toBeLessThan(ids.indexOf('merged:deleted'));
+  expect(ids.indexOf('merged:deleted')).toBeLessThan(ids.indexOf('10003'));
 });
 
 it('群通知保留撤管记录、处理人和未识别类型，待审批记录不把邀请人当处理人', async () => {

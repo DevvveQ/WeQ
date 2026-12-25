@@ -2014,6 +2014,7 @@ function MainWorkspace(): ReactElement {
   const interactionViewportLocked = useAppLock((state) => state.locked);
   const includeHiddenConversations = usePreferenceValue('allConversationsIncludeHidden');
   const includeDeletedConversations = usePreferenceValue('allConversationsIncludeDeleted');
+  const showDeletedInRegularView = usePreferenceValue('showDeletedInRegularView');
   const allConversationOptions = useMemo(
     () => ({
       includeHidden: includeHiddenConversations,
@@ -3261,6 +3262,7 @@ function MainWorkspace(): ReactElement {
     unreadByConv,
     highlightsByConv,
     draftTimesByConv,
+    showDeletedInRegularView,
   });
   /**
    * 关系图谱（群友圈子 / 重合图 / 排行榜）里点某个人：复用聊天里的资料卡。

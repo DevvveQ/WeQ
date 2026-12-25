@@ -136,6 +136,7 @@ export const preferenceDefaults = {
   stickerClickModeNarrow: 'send' as StickerClickMode,
   keepConversationPositionOnHover: false,
   closeConversationOutsideView: true,
+  showDeletedInRegularView: false,
   autoFetchMissingMessages: false,
   autoFetchMissingContext: false,
   missingMessageContextCount: 30,

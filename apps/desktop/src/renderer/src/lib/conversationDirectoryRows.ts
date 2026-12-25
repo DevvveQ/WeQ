@@ -29,9 +29,19 @@ export function archivedConversationRow(
   state: 'hidden' | 'deleted',
   profile?: ProfileLike,
   groupName?: string,
+  previewOptions?: {
+    selfIdentities?: ReadonlySet<string>;
+    displayNames?: Pick<ReadonlyMap<string, string>, 'get'>;
+  },
 ): Conversation {
   const group = classifyChatType(item.chatType) === 'group';
   const updatedAt = isoTime(item.sendTime);
+  const nodes = previewNodes(
+    item.preview ?? null,
+    previewOptions?.selfIdentities,
+    previewOptions?.displayNames,
+  );
+  const body = previewNodesToText(nodes) || null;
   const base = {
     id: item.targetUid,
     directoryKind: 'qq' as const,
@@ -43,7 +53,8 @@ export function archivedConversationRow(
     lastMessage: {
       id: `${state}:${item.targetUid}:${item.sendTime}`,
       senderId: item.senderUid,
-      body: previewNodesToText(previewNodes(item.preview ?? null)),
+      body,
+      previewNodes: nodes.length ? nodes : null,
       createdAt: updatedAt,
     },
   };

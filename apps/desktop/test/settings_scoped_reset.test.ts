@@ -800,6 +800,7 @@ describe('分级恢复默认', () => {
       slashEmojiAutoReplace: false,
       allConversationsIncludeHidden: true,
       allConversationsIncludeDeleted: true,
+      showDeletedInRegularView: true,
     };
     state.settings.ocr.prefilterEnabled = true;
     state.settings.ocr.autoDownloadOriginal = false;
@@ -824,6 +825,7 @@ describe('分级恢复默认', () => {
       'slashEmojiAutoReplace',
       'allConversationsIncludeHidden',
       'allConversationsIncludeDeleted',
+      'showDeletedInRegularView',
     ] as const)
       expect(state.calls).toContainEqual(['clientPreferences', { [key]: preferenceDefaults[key] }]);
     expect(state.calls).toContainEqual([

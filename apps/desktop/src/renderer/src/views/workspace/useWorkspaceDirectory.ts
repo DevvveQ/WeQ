@@ -41,7 +41,6 @@ import type {
 } from './types';
 import {
   fallbackPreference,
-  groupAvatarSrc,
   senderAvatarSrc,
   toIsoTime,
   buddyToContact,
@@ -88,6 +87,7 @@ type DirectoryInput = {
   unreadByConv: Record<string, number>;
   highlightsByConv: Record<string, ConversationHighlight[]>;
   draftTimesByConv: Record<string, number>;
+  showDeletedInRegularView?: boolean;
 };
 
 /** 目录投影只依赖目录输入，不订阅消息窗口、草稿输入或工具浮层。 */
@@ -120,6 +120,7 @@ export function useWorkspaceDirectory({
   unreadByConv,
   highlightsByConv,
   draftTimesByConv,
+  showDeletedInRegularView = false,
 }: DirectoryInput) {
   const withGroupNotifyLevel = useCallback(
     (row: Conversation): Conversation => {
@@ -236,6 +237,13 @@ export function useWorkspaceDirectory({
     return set;
   }, [deletedSessions.data]);
 
+  const selfIdentities = useMemo(() => {
+    const ids = new Set<string>();
+    if (user.uid) ids.add(user.uid);
+    if (user.identityValue) ids.add(user.identityValue);
+    return ids;
+  }, [user.uid, user.identityValue]);
+
   // 隐藏会话不出现在主 conversations 列表里（见下方 useMemo），所以 shell 的
   // activeConversation 查找会失效——单独建一份供 selectedConversation 兜底解析，
   // 不然从隐藏会话选择器点进去后消息页面直接打不开。
@@ -273,6 +281,7 @@ export function useWorkspaceDirectory({
           'hidden',
           profileByUid.get(hidden.targetUid),
           groupNameByCode.get(hidden.targetUid),
+          { selfIdentities, displayNames: previewDisplayNames },
         ),
       );
     }
@@ -285,6 +294,7 @@ export function useWorkspaceDirectory({
     allGroups.data,
     groupNameByCode,
     user,
+    selfIdentities,
     botUids,
     previewDisplayNames,
     previewGroupNames,
@@ -294,78 +304,32 @@ export function useWorkspaceDirectory({
   ]);
 
   // 删除会话同样不在主列表（已从 recent_contact 消失），需要单独解析供点击后打开。
-  // 和隐藏会话不同，删除会话已经不在 recent_contact 里，所以只能用 deletedSessions 数据。
+  // 和隐藏会话不同，删除会话已经不在 recent_contact 里，所以用 deletedSessions 补齐预览与时间。
   const deletedConversationsById = useMemo(() => {
     const map = new Map<string, Conversation>();
     if (deletedUidSet.size === 0) return map;
+    const groupDetailsByCode = new Map(
+      ((allGroups.data ?? []) as GroupDetailWire[]).map((detail) => [detail.groupCode, detail]),
+    );
 
     for (const deleted of (deletedSessions.data ?? []) as DeletedSessionWire[]) {
       if (!deleted.resolvable || !deleted.targetUid) continue;
-
-      const isGroup = deleted.chatType === 2;
-
-      if (isGroup) {
-        // 群聊：尝试从 allGroups 获取详细信息
-        const groupDetail = (allGroups.data ?? []).find(
-          (g: GroupDetailWire) => g.groupCode === deleted.targetUid,
-        );
-        if (groupDetail) {
-          map.set(deleted.targetUid, groupDetailToConversation(groupDetail, undefined, user));
-        } else {
-          // 群详情不存在，构建最小会话对象
-          const groupName = groupNameByCode.get(deleted.targetUid) || deleted.targetUid;
-          map.set(deleted.targetUid, {
-            id: deleted.targetUid,
-            type: 'group',
-            updatedAt: toIsoTime(deleted.sendTime),
-            otherUser: null,
-            group: {
-              id: deleted.targetUid,
-              name: groupName,
-              identityLabel: 'Group',
-              identityValue: deleted.targetUid,
-              avatarUrl: groupAvatarSrc(deleted.targetUid),
-              announcement: null,
-              memberCount: 0,
-              role: 'member',
-            },
-            members: [],
-            preference: { pinned: false, muted: false, blocked: false },
-            unreadCount: 0,
-            lastMessage: null,
-          });
-        }
-      } else {
-        // 私聊：从 profiles 或 buddies 获取用户信息
-        const profile = profileByUid.get(deleted.targetUid);
-        const displayName = profile?.remark || profile?.nick || profile?.qid || deleted.targetUid;
-        const avatarUrl = senderAvatarSrc(profile?.uin || '') || profile?.avatarUrl || null;
-        const uin = profile?.uin && profile.uin !== '0' ? profile.uin : '';
-
-        map.set(deleted.targetUid, {
-          id: deleted.targetUid,
-          type: 'direct',
-          chatType: deleted.chatType,
-          updatedAt: toIsoTime(deleted.sendTime),
-          otherUser: {
-            id: deleted.targetUid,
-            identityLabel: uin ? 'QQ' : 'UID',
-            identityValue: uin || deleted.targetUid,
-            username: deleted.targetUid,
-            displayName,
-            kind: 'human',
-            avatarUrl,
-          },
-          group: null,
-          members: [],
-          preference: { pinned: false, muted: false, blocked: false },
-          unreadCount: 0,
-          lastMessage: null,
-        });
-      }
+      const base = archivedConversationRow(
+        deleted,
+        'deleted',
+        profileByUid.get(deleted.targetUid),
+        groupNameByCode.get(deleted.targetUid),
+        { selfIdentities, displayNames: previewDisplayNames },
+      );
+      const groupDetail = base.type === 'group' ? groupDetailsByCode.get(deleted.targetUid) : null;
+      map.set(
+        deleted.targetUid,
+        groupDetail ? groupDetailToConversation(groupDetail, base, user) : base,
+      );
     }
 
-    for (const [id, row] of map) map.set(id, { ...withGroupNotifyLevel(row), deleted: true });
+    for (const [id, row] of map)
+      map.set(id, { ...withGroupNotifyLevel(row), directoryKind: 'qq', deleted: true });
     return map;
   }, [
     deletedUidSet,
@@ -373,8 +337,9 @@ export function useWorkspaceDirectory({
     allGroups.data,
     groupNameByCode,
     profileByUid,
+    selfIdentities,
+    previewDisplayNames,
     user,
-    botUids,
     withGroupNotifyLevel,
   ]);
   const baseConversationRowsRef = useRef<Conversation[]>([]);
@@ -545,31 +510,53 @@ export function useWorkspaceDirectory({
       byId.set('merged:hidden', merged);
     }
 
-    // 删除会话合并入口：至少有一个删除会话时，置顶显示（不展示内部预览）。
-    // 删除会话已经从 recent_contact_v3_table 消失，后端已过滤掉"复活"的会话。
+    // 删除会话合并入口：受「在常规视图显示已删除会话」开关控制，默认关闭；
+    // 开启时按正常时间排序展示（不强制置顶），并展示最新一条已删除会话的预览。
     const validDeletedList = deletedList.filter((d) => d.resolvable);
 
-    if (validDeletedList.length > 0) {
+    if (showDeletedInRegularView && validDeletedList.length > 0) {
       const latest = validDeletedList.reduce((a, b) =>
         Number(b.sendTime) > Number(a.sendTime) ? b : a,
       );
       const updatedAt = toIsoTime(latest.sendTime);
+      const latestRow = deletedConversationsById.get(latest.targetUid);
+      const previewRow = latestRow?.lastMessage?.body
+        ? latestRow
+        : [...deletedConversationsById.values()].reduce<Conversation | null>((best, row) => {
+            if (!row.lastMessage?.body) return best;
+            return !best ||
+              conversationSortTime(row.updatedAt, undefined) >
+                conversationSortTime(best.updatedAt, undefined)
+              ? row
+              : best;
+          }, null);
+      const previewName =
+        previewRow?.type === 'group'
+          ? displayGroupName(previewRow.group) || previewRow.group.name
+          : previewRow?.type === 'direct'
+            ? previewRow.otherUser.displayName
+            : '';
+      const previewBody = previewRow?.lastMessage?.body
+        ? previewName
+          ? `${previewName}：${previewRow.lastMessage.body}`
+          : previewRow.lastMessage.body
+        : null;
       const merged: import('../../im-template/template').MergedConversation = {
         id: 'merged:deleted',
         type: 'merged',
         mergedKind: 'deleted',
-        title: '最近删除',
+        title: '已删除会话',
         avatarUrl: null,
         otherUser: null,
         group: null,
         members: [],
         updatedAt,
-        preference: { ...fallbackPreference, pinned: true },
+        preference: fallbackPreference,
         unreadCount: 0,
         lastMessage: {
           id: `merged:deleted:${latest.sendTime}`,
           senderId: null,
-          body: null,
+          body: previewBody,
           createdAt: updatedAt,
         },
       };
@@ -690,6 +677,8 @@ export function useWorkspaceDirectory({
     guildDirectSessions.data,
     hiddenSessions.data,
     deletedSessions.data,
+    deletedConversationsById,
+    showDeletedInRegularView,
     hiddenUidSet,
     groupNameByCode,
     profileByUid,

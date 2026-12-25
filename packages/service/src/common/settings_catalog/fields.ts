@@ -173,6 +173,12 @@ export const CLIENT_SETTING_FIELDS = (
       'close-conversation-outside-view',
       '切换视图时关闭不在新视图中的会话',
     ],
+    [
+      'conversation-order',
+      'showDeletedInRegularView',
+      'show-deleted-in-regular-view',
+      '在常规视图显示已删除会话',
+    ],
     ['unread-jumps', 'showUnreadDivider', 'unread-divider', '显示未读分界线'],
     [
       'unread-jumps',

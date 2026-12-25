@@ -1208,6 +1208,13 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
         '切换会话视图',
         '保留当前会话',
       ],
+      [
+        'show-deleted-in-regular-view',
+        '在常规视图显示已删除会话',
+        '常规视图显示最近删除',
+        '常规会话列表显示最近删除',
+        '最近删除',
+      ],
       ['auto-follow-latest-messages', '在底部时跟随新消息', '自动跟随最新消息'],
       ['jump-latest-after-send', '发送后回到最新消息', '发送消息后定位到最新消息'],
       [

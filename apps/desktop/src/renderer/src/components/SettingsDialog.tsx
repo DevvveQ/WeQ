@@ -668,6 +668,17 @@ function AppearanceSection({
                   />
                 }
               />
+              <Row
+                settingId="show-deleted-in-regular-view"
+                desc="开启后，在常规视图中按最后消息时间显示「已删除会话」入口；关闭后仍可在视图切换器或全部会话视图中查看。"
+                control={
+                  <SharedDisplayToggle
+                    name="showDeletedInRegularView"
+                    label="在常规视图显示已删除会话"
+                    fallback={false}
+                  />
+                }
+              />
             </Card>
           )}
           {page === 'chat-messages' && (
