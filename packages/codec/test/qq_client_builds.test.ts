@@ -92,13 +92,32 @@ describe('QQ 发送端构建表', () => {
     expect(inferQqClientBuild(id)).toBeNull();
   });
 
-  it('只核实平台的 macOS 编号不继承相邻版本，后续完整记录优先', () => {
-    expect(resolveQqClientBuild('537404831')).toEqual({
-      matchKind: 'verified',
-      build: { platform: 'macos', versions: [], sources: ['weq-platform'] },
+  it('537410833 已作为 macOS App Store 核验锚点入表，537404831 改由桌面 +26 槽推断', () => {
+    expect(lookupQqClientBuild(537410833)).toEqual({
+      platform: 'macos',
+      versions: ['7.0.6-55723'],
+      architectures: ['universal'],
+      channels: ['AppStore'],
+      sources: ['weq'],
     });
-    expect(inferQqClientBuild(537404831)).toBeNull();
-    expect(lookupQqClientBuild(537410833)).toBeNull();
+    expect(lookupQqClientBuild(537404831)).toBeNull();
+    expect(resolveQqClientBuild('537404831')).toEqual({
+      matchKind: 'inferred',
+      build: {
+        platform: 'macos',
+        versions: ['7.0.5-55173'],
+        buildNumber: '55173',
+        architectures: ['universal'],
+        channels: ['AppStore'],
+        inference: {
+          rule: 'desktop-build-40-slot',
+          anchorId: '537404830',
+          anchorVersion: '7.0.5-55173',
+          offset: 26,
+          label: '按同构建号桌面模板推断',
+        },
+      },
+    });
     const full = { platform: 'macos' as const, versions: ['7.0.0-50000'], sources: ['test'] };
     const catalog = { ...bundledQqClientBuildCatalog, entries: { '537404831': full } };
     expect(lookupQqClientBuild(537404831n, catalog)).toEqual(full);
@@ -474,6 +493,90 @@ describe('QQ 发送端构建表', () => {
       inference: { rule: 'desktop-build-40-slot', offset: 25 },
     });
     expect(inferQqClientBuild(537600025, desktopPartial)?.versions).toBeUndefined();
+    expect(inferQqClientBuild(537600026, desktopPartial)).toMatchObject({
+      platform: 'macos',
+      buildNumber: '60000',
+      architectures: ['universal'],
+      channels: ['AppStore'],
+      inference: { rule: 'desktop-build-40-slot', offset: 26 },
+    });
+    // 仅有 AppStore macOS 与 Windows 锚点时，仍能按 +26 正确反推基址并补全 +25 / +37
+    const appStoreAnchored = {
+      schemaVersion: 1 as const,
+      updatedAt: null,
+      sources: {},
+      entries: {
+        '537600001': {
+          platform: 'windows' as const,
+          versions: ['9.9.40-60000'],
+          architectures: ['x64'],
+          sources: ['test'],
+        },
+        '537600026': {
+          platform: 'macos' as const,
+          versions: ['7.0.7-60000'],
+          architectures: ['universal'],
+          channels: ['AppStore'],
+          sources: ['test'],
+        },
+      },
+    };
+    expect(inferQqClientBuild(537600025, appStoreAnchored)).toMatchObject({
+      platform: 'macos',
+      versions: ['7.0.7-60000'],
+      buildNumber: '60000',
+      architectures: ['universal'],
+      inference: { rule: 'desktop-build-40-slot', offset: 25 },
+    });
+    expect(inferQqClientBuild(537600037, appStoreAnchored)).toMatchObject({
+      platform: 'linux',
+      buildNumber: '60000',
+      architectures: ['x64'],
+      inference: { rule: 'desktop-build-40-slot', offset: 37 },
+    });
+    expect(inferQqClientBuild(537408291)).toMatchObject({
+      platform: 'macos',
+      versions: ['7.0.6-55539'],
+      buildNumber: '55539',
+      architectures: ['universal'],
+      channels: ['AppStore'],
+      inference: { rule: 'desktop-build-40-slot', anchorId: '537408290', offset: 26 },
+    });
+    // 同时包含 official 与 AppStore 的 macOS 记录（55723）不互相冲突，仍可推断 Linux 等同批缺失槽
+    const withMissingLinux = {
+      ...bundledQqClientBuildCatalog,
+      entries: Object.fromEntries(
+        Object.entries(bundledQqClientBuildCatalog.entries).filter(([k]) => k !== '537410845'),
+      ),
+    };
+    expect(inferQqClientBuild(537410845, withMissingLinux)).toMatchObject({
+      platform: 'linux',
+      buildNumber: '55723',
+      architectures: ['arm64'],
+      inference: { rule: 'desktop-build-40-slot', offset: 38 },
+    });
+    // 若 AppStore 锚点被错标为 official，则不继续外推
+    const badChannelCatalog = {
+      schemaVersion: 1 as const,
+      updatedAt: null,
+      sources: {},
+      entries: {
+        '537600001': {
+          platform: 'windows' as const,
+          versions: ['9.9.40-60000'],
+          architectures: ['x64'],
+          sources: ['test'],
+        },
+        '537600025': {
+          platform: 'macos' as const,
+          versions: ['7.0.7-60000'],
+          architectures: ['universal'],
+          channels: ['AppStore'],
+          sources: ['test'],
+        },
+      },
+    };
+    expect(inferQqClientBuild(537600037, badChannelCatalog)).toBeNull();
   });
 
   it('来源 app ID 和客户端 SubID 分开，机器人与公众号不会被误认系统', () => {

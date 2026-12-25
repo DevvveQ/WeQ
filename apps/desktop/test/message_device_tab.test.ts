@@ -189,10 +189,16 @@ describe('设备来源的结果和依据', () => {
     expect(harmony.summary).toContain('9.2.90.7735');
     expect(harmony.details).toContain('已知版本');
     expect(render({ deviceSource: { fromInstId: 537405563 } }).summary).toContain('多项证据推测');
+    const macVerified = render({ deviceSource: { fromInstId: 537410833 } });
+    expect(macVerified.summary).toContain('macOS');
+    expect(macVerified.summary).toContain('7.0.6-55723');
+    expect(macVerified.details).toContain('App Store');
+    expect(macVerified.details).toContain('WeQ 核验锚点');
     const mac = render({ deviceSource: { fromInstId: 537404831 } });
+    expect(mac.summary).toContain('同批次推测');
     expect(mac.summary).toContain('macOS');
-    expect(mac.details).toContain('WeQ 已核实平台');
-    expect(mac.details).not.toMatch(/已知版本|App Store|55173/);
+    expect(mac.details).toContain('App Store');
+    expect(mac.details).toContain('7.0.5-55173');
     expect(render({ deviceSource: { fromInstId: 537401671 } }).details).toContain('App Store');
     expect(render({ deviceSource: build }).summary).toContain('官方渠道');
   });

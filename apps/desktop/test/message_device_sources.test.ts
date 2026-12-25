@@ -510,12 +510,20 @@ describe('resolveDeviceSourcePresentation', () => {
       inference: null,
     });
     expect(
+      resolveDeviceSourcePresentation({ fromAppId: 1001, fromInstId: 537410833 }),
+    ).toMatchObject({
+      iconKind: 'macos',
+      menuLabel: 'macOS QQ 7.0.6-55723 · App Store',
+      versionLabel: '7.0.6-55723',
+      matchKind: 'verified',
+    });
+    expect(
       resolveDeviceSourcePresentation({ fromAppId: 1001, fromInstId: 537404831 }),
     ).toMatchObject({
       iconKind: 'macos',
-      menuLabel: 'macOS',
-      versionLabel: null,
-      matchKind: 'verified',
+      menuLabel: 'macOS QQ 7.0.5-55173 · App Store',
+      versionLabel: '7.0.5-55173',
+      matchKind: 'inferred',
     });
     expect(
       resolveDeviceSourcePresentation({ fromAppId: 1001, fromInstId: 537390542 }),

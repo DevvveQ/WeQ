@@ -104,12 +104,20 @@ const ANDROID_RELEASE_CHANNEL_SLOTS: Readonly<Record<number, readonly string[]>>
 };
 
 const DESKTOP_BUILD_SLOTS: Readonly<
-  Record<number, { platform: 'windows' | 'macos' | 'linux'; architectures: readonly string[] }>
+  Record<
+    number,
+    {
+      platform: 'windows' | 'macos' | 'linux';
+      architectures: readonly string[];
+      channels?: readonly string[];
+    }
+  >
 > = {
   0: { platform: 'windows', architectures: ['x86'] },
   1: { platform: 'windows', architectures: ['x64'] },
   13: { platform: 'windows', architectures: ['arm64'] },
   25: { platform: 'macos', architectures: ['universal'] },
+  26: { platform: 'macos', architectures: ['universal'], channels: ['AppStore'] },
   37: { platform: 'linux', architectures: ['x64'] },
   38: { platform: 'linux', architectures: ['arm64'] },
   39: { platform: 'linux', architectures: ['loongarch64'] },
@@ -185,11 +193,6 @@ export function parseQqClientBuildCatalog(value: unknown): QqClientBuildCatalog 
 
 export const bundledQqClientBuildCatalog = parseQqClientBuildCatalog(bundled);
 
-// v1 目录要求每项至少有一个版本。只核实平台的编号先在本地精确匹配，完整记录优先。
-const platformOnlyBuilds = new Map<string, QqClientBuild>([
-  ['537404831', { platform: 'macos', versions: [], sources: ['weq-platform'] }],
-]);
-
 /** 严格 L1 查表：仅返回已核验的精确条目，不做任何推断。 */
 export function lookupQqClientBuild(
   id: string | number | bigint | null | undefined,
@@ -197,12 +200,8 @@ export function lookupQqClientBuild(
 ): QqClientBuild | null {
   if (typeof id !== 'string' && typeof id !== 'number' && typeof id !== 'bigint') return null;
   const key = normalizeQqClientId(id);
-  return key ? verifiedBuild(key, catalog) : null;
-}
-
-function verifiedBuild(key: string, catalog: QqClientBuildCatalog): QqClientBuild | null {
-  if (Object.hasOwn(catalog.entries, key)) return catalog.entries[key] ?? null;
-  return platformOnlyBuilds.get(key) ?? null;
+  if (!key) return null;
+  return Object.hasOwn(catalog.entries, key) ? (catalog.entries[key] ?? null) : null;
 }
 
 function getProduct(entry: { product?: QqClientProduct }): QqClientProduct {
@@ -291,7 +290,7 @@ function inferHarmonyBuild(key: string): QqClientBuildInference | null {
  * 1. Android 正式版 39 槽渠道块（Pad = Phone + 39，Phone [base, base+38]、Pad [base+39, base+77]）
  * 2. Android 灰度/Beta 固定步长（正式 base - 灰度 base = 462，Pad - Phone = +11）
  * 3. iOS 候选（Android 正式版前 `[base-1100, base-550]` 且按 11 槽对齐，全表零非 iOS 冲突；-968/-957 标 high，其余标 medium）
- * 4. 桌面端 NTQQ 同 build 号 40 槽模板（+0 Win x86, +1 Win x64, +13 Win arm64, +25 macOS, +37..+39 Linux）
+ * 4. 桌面端 NTQQ 同 build 号 40 槽模板（+0 Win x86, +1 Win x64, +13 Win arm64, +25 macOS 官方, +26 macOS App Store, +37..+39 Linux）
  */
 export function inferQqClientBuild(
   id: string | number | bigint | null | undefined,
@@ -299,7 +298,7 @@ export function inferQqClientBuild(
 ): QqClientBuildInference | null {
   if (typeof id !== 'string' && typeof id !== 'number' && typeof id !== 'bigint') return null;
   const key = normalizeQqClientId(id);
-  if (!key || verifiedBuild(key, catalog)) return null;
+  if (!key || Object.hasOwn(catalog.entries, key)) return null;
   const target = Number(key);
   const allEntries = Object.entries(catalog.entries).map(([k, entry]) => ({
     id: Number(k),
@@ -467,7 +466,10 @@ export function inferQqClientBuild(
         row.entry.platform === 'macos' &&
         (!arches?.length || (arches.length === 1 && arches[0] === 'universal'))
       ) {
-        base = row.id - 25;
+        const hasAppStore = row.entry.channels?.includes('AppStore') ?? false;
+        const hasOfficial = row.entry.channels?.includes('official') ?? false;
+        if (hasAppStore && hasOfficial) continue;
+        base = row.id - (hasAppStore ? 26 : 25);
         break;
       }
       if (
@@ -484,8 +486,15 @@ export function inferQqClientBuild(
       const slot = DESKTOP_BUILD_SLOTS[offset];
       if (!slot || slot.platform !== row.entry.platform) return false;
       const arches = row.entry.architectures;
-      if (!arches?.length) return true;
-      return arches.every((arch) => slot.architectures.includes(arch));
+      if (arches?.length && !arches.every((arch) => slot.architectures.includes(arch)))
+        return false;
+      if (row.entry.platform === 'macos' && row.entry.channels?.length) {
+        const hasAppStore = row.entry.channels.includes('AppStore');
+        const hasOfficial = row.entry.channels.includes('official');
+        if (hasAppStore && !hasOfficial && offset !== 26) return false;
+        if (hasOfficial && !hasAppStore && offset !== 25) return false;
+      }
+      return true;
     });
     if (!valid) continue;
     const offset = target - base;
@@ -506,6 +515,7 @@ export function inferQqClientBuild(
       ...(samePlatformVersion ? { versions: [samePlatformVersion] } : {}),
       buildNumber,
       architectures: slot.architectures,
+      ...(slot.channels ? { channels: slot.channels } : {}),
       inference: {
         rule: 'desktop-build-40-slot',
         anchorId: anchor.key,

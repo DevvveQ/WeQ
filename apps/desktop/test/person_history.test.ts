@@ -430,10 +430,10 @@ it('单群索引游标不继承全群 rowid 游标，并支持跳过已完成来
   expect(await store.call('cursor', current, 'group')).toEqual({ after: '88' });
 });
 
-it('名片仅看已确认时保留鸿蒙手机和平板及未确认版本的 Mac，排除推断', async () => {
+it('名片仅看已确认时保留鸿蒙手机和平板及已核验的 Mac App Store，排除推断', async () => {
   fixture.root = await mkdtemp(join(tmpdir(), 'weq-history-harmony-'));
   fixture.account.msgDbPath = fixture.root;
-  const ids = [537405211, 537405222, 537405563, 537405574, 537390542, 537404831];
+  const ids = [537405211, 537405222, 537405563, 537405574, 537390542, 537404831, 537410833];
   const rows = ids.map((_, i) =>
     row(i + 1, { time: 1797948142 + i, isSelf: false, card: undefined }),
   );
@@ -451,10 +451,16 @@ it('名片仅看已确认时保留鸿蒙手机和平板及未确认版本的 Mac
     count: 5,
     inferred: 2,
   });
+  expect(summary.rows.find((r) => r.value === 'macOS')).toMatchObject({
+    count: 2,
+    inferred: 1,
+  });
   const confirmed = await historySummary(fixture.services, req, false, true);
   const mac = confirmed.rows.find((r) => r.value === 'macOS');
   expect(mac).toMatchObject({ count: 1, inferred: 0 });
-  expect(mac?.children?.[0]?.children).toBeUndefined();
+  expect(mac?.children?.flatMap((device) => device.children?.map((v) => v.value) ?? [])).toEqual([
+    '7.0.6-55723',
+  ]);
   const harmony = confirmed.rows.find((r) => r.value === 'HarmonyOS');
   expect(harmony).toMatchObject({ count: 3, inferred: 0 });
   expect(
