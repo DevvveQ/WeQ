@@ -152,9 +152,10 @@ export function validateWeqAccountPreference(name: WeqAccountSettingFile, value:
         (typeof input[key] !== 'string' || !input[key].trim() || input[key].trim().length > 64)
       )
         fail(`${name}.${key}`);
-    if (input.conversationOverrides !== undefined)
-      for (const enabled of Object.values(record(input.conversationOverrides, name)))
-        if (typeof enabled !== 'boolean') fail(name);
+    for (const key of ['conversationOverrides', 'suggestionOverrides', 'profileOverrides'])
+      if (input[key] !== undefined)
+        for (const enabled of Object.values(record(input[key], name)))
+          if (typeof enabled !== 'boolean') fail(name);
   } else {
     for (const key of ['installedBubbles', 'installedFonts', 'installedWidgets'])
       if (
@@ -235,7 +236,9 @@ export function snapshotWeqAccountPreferences(
         : {};
     const input = record(value, name);
     if (name === 'intent.json')
-      for (const key of Object.keys(input)) if (key !== 'conversationOverrides') delete input[key];
+      for (const key of Object.keys(input))
+        if (!['conversationOverrides', 'suggestionOverrides', 'profileOverrides'].includes(key))
+          delete input[key];
     if (name === 'anti-recall.json')
       for (const key of Object.keys(input))
         if (!['enabled', 'method', 'mode', 'targets', 'notifyTargets'].includes(key))

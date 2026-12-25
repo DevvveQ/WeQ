@@ -18,6 +18,7 @@ export function InteractionProfileSection() {
   return (
     <AiFeatureSettingsLayout
       page="interaction-profile"
+      resetId="profile-basic"
       imageFeature="profile"
       settings={settings}
       title="互动画像"

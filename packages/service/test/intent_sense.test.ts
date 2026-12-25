@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   IntentSenseService,
   MAX_SUGGESTION_HISTORY,
+  normalizeIntentSenseConfig,
   type IntentLocalEnginePort,
   type IntentAnalysisProgress,
   type IntentProfileProgress,
@@ -2616,9 +2617,9 @@ describe('IntentSenseService', () => {
     ]);
     expect(svc.getStatus().suggestAfterSelf).toBe(false);
     expect(await svc.getSuggestions('c2c', 'u_peer')).toEqual([]);
-    await svc.setConversationOverride('c2c', 'u_peer', false);
+    await svc.setConversationOverride('c2c', 'u_peer', false, 'suggestions');
     expect(await svc.getSuggestions('c2c', 'u_peer', { refresh: true })).toEqual([]);
-    await svc.setConversationOverride('c2c', 'u_peer', null);
+    await svc.setConversationOverride('c2c', 'u_peer', null, 'suggestions');
     await svc.setConfig({ suggestionsEnabled: false });
     expect(await svc.getSuggestions('c2c', 'u_peer', { refresh: true })).toEqual([]);
     expect(fetchMock).toHaveBeenCalledTimes(3);
@@ -2654,7 +2655,8 @@ describe('IntentSenseService', () => {
       const pending = svc.getSuggestions('c2c', 'u_peer', { refresh: true });
       await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
       if (change === 'message') msgs.push(textMsg(2n, 'u_self', '合成后续消息', 1020));
-      else if (change === 'conversation') await svc.setConversationOverride('c2c', 'u_peer', false);
+      else if (change === 'conversation')
+        await svc.setConversationOverride('c2c', 'u_peer', false, 'suggestions');
       else await svc.setConfig({ suggestionsEnabled: false });
       finish(response);
       expect(await pending).toEqual(change === 'message' ? [{ text: '迟到候选' }] : []);
@@ -3219,13 +3221,58 @@ describe('IntentSenseService', () => {
         localEngine: makeLocalPort(analyze),
       });
       expect(svc.getStatus()).toMatchObject({ enabled: false, suggestionsEnabled: false });
-      await svc.setConversationOverride('c2c', 'u_peer', true);
       expect(svc.effectiveFor('c2c', 'u_peer')).toBe(false);
+      await svc.setConfig({ engine: 'local' });
+      expect(svc.effectiveFor('c2c', 'u_peer')).toBe(false);
+      await svc.setConversationOverride('c2c', 'u_peer', true, 'intent');
+      expect(svc.effectiveFor('c2c', 'u_peer')).toBe(true);
       expect(await svc.getSuggestions('c2c', 'u_peer')).toEqual([]);
       expect(session.c2cMsgs.listLatest).not.toHaveBeenCalled();
       expect(analyze).not.toHaveBeenCalled();
     },
   );
+
+  it('意图感知、推荐回复与互动画像单会话覆盖彼此独立，且支持全局关闭时强制开启', async () => {
+    const session = makeSession([textMsg(1n, 'u_peer', '你好呀', 1000)]);
+    const svc = new IntentSenseService(session, dir, {
+      localEngine: makeLocalPort(async () => null),
+    });
+    await svc.setConfig({
+      enabled: false,
+      suggestionsEnabled: false,
+      profileEnabled: false,
+      engine: 'local',
+      profileEngine: 'heuristic',
+    });
+    await svc.setConversationOverride('c2c', 'u_peer', true, 'intent');
+    expect(svc.effectiveFor('c2c', 'u_peer')).toBe(true);
+    expect(svc.getStatus().suggestionOverrides).toEqual({});
+    expect(svc.getStatus().profileOverrides).toEqual({});
+    expect(await svc.getProfile('u_peer')).toBeNull();
+
+    await svc.setConversationOverride('c2c', 'u_peer', true, 'profile');
+    expect(svc.getStatus().profileOverrides).toEqual({ 'c2c:u_peer': true });
+    expect(await svc.getProfile('u_peer')).not.toBeNull();
+
+    await svc.setConversationOverride('c2c', 'u_peer', false, 'profile');
+    expect(await svc.getProfile('u_peer')).toBeNull();
+
+    await svc.setConversationOverride('c2c', 'u_peer', true, 'suggestions');
+    expect(svc.getStatus().suggestionOverrides).toEqual({ 'c2c:u_peer': true });
+
+    await svc.setConversationOverride('c2c', 'u_peer', null, 'suggestions');
+    expect(svc.getStatus().suggestionOverrides).toEqual({});
+  });
+
+  it('旧配置仅有 conversationOverrides 时将 false 项迁移到 suggestionOverrides 且不误写 profileOverrides', () => {
+    const migrated = normalizeIntentSenseConfig({
+      featureSettingsVersion: 2,
+      conversationOverrides: { 'c2c:u_off': false, 'c2c:u_on': true },
+    });
+    expect(migrated.conversationOverrides).toEqual({ 'c2c:u_off': false, 'c2c:u_on': true });
+    expect(migrated.suggestionOverrides).toEqual({ 'c2c:u_off': false });
+    expect(migrated.profileOverrides).toEqual({});
+  });
 
   it.each([
     { enabled: true, suggestionsEnabled: false },

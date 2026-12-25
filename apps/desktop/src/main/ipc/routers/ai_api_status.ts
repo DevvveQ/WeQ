@@ -4,7 +4,10 @@ import {
   type AgentLabProviderConfig,
 } from '@weq/agentlab';
 import type { AppSettings } from '@weq/service';
-import { normalizeSharedIntentPreferences } from '@weq/service/shared-preferences';
+import {
+  normalizeSharedGroupEventsPreferences,
+  normalizeSharedIntentPreferences,
+} from '@weq/service/shared-preferences';
 import { requireBootstrap } from '../../context/app_context';
 
 const missingChatApi = '尚未配置 API，请在「设置 → AI 配置 → API 服务」添加服务商与聊天模型';
@@ -35,9 +38,10 @@ export function aiApiStatus(settings: AppSettings) {
   const { enabled, suggestionsEnabled, profileEnabled } = normalizeSharedIntentPreferences(
     settings.sharedPreferences.intent,
   );
+  const groupEvents = normalizeSharedGroupEventsPreferences(settings.sharedPreferences.groupEvents);
   return {
     blockedReason,
-    pending: enabled || suggestionsEnabled || profileEnabled,
+    pending: enabled || suggestionsEnabled || profileEnabled || groupEvents.enabled,
   };
 }
 

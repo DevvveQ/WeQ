@@ -42,6 +42,7 @@ export function IntentSenseSection() {
   return (
     <AiFeatureSettingsLayout
       page="intent-sense"
+      resetId="intent-basic"
       imageFeature="intent"
       settings={settings}
       title="意图感知"
@@ -137,6 +138,7 @@ export function IntentSenseSection() {
         <>
           <Card
             title="显示方式"
+            resetId="intent-display"
             settingId="intent-advanced"
             icon={<Eye size={15} strokeWidth={1.8} />}
           >
@@ -181,7 +183,11 @@ export function IntentSenseSection() {
             />
           </Card>
           {s?.analysisMode !== 'manual' ? (
-            <Card title="触发方式" icon={<MousePointerClick size={15} strokeWidth={1.8} />}>
+            <Card
+              title="触发方式"
+              resetId="intent-trigger"
+              icon={<MousePointerClick size={15} strokeWidth={1.8} />}
+            >
               <Row
                 settingId="intent-after-self"
                 control={

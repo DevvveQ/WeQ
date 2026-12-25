@@ -96,6 +96,8 @@ import {
   DEFAULT_SUGGESTION_HISTORY_LIMIT,
   validateSuggestionFallbackTexts,
   sampleSuggestionFallback,
+  resolveIntentFeatureEnabled,
+  type IntentFeatureKey,
   type IntentTuning,
 } from '../common/intent_context';
 
@@ -213,8 +215,12 @@ export interface IntentSenseConfig extends IntentTuning {
   suggestionContextMessages: number;
   /** local 引擎下载模型时走 hf-mirror.com（国内镜像）。 */
   hfMirror: boolean;
-  /** 按会话覆盖：true 强制开 / false 强制关；缺省跟随全局。key `${kind}:${id}`。 */
+  /** 按会话覆盖意图感知：true 强制开 / false 强制关；缺省跟随全局。key `${kind}:${id}`。 */
   conversationOverrides: Record<string, boolean>;
+  /** 按会话覆盖推荐回复：true 强制开 / false 强制关；缺省跟随全局。key `${kind}:${id}`。 */
+  suggestionOverrides: Record<string, boolean>;
+  /** 按会话覆盖互动画像：true 强制开 / false 强制关；缺省跟随全局。key `c2c:${peerUid}`。 */
+  profileOverrides: Record<string, boolean>;
 }
 
 export interface IntentSenseStatus extends IntentSenseConfig {
@@ -264,6 +270,8 @@ const DEFAULT_CONFIG: IntentSenseConfig = {
   suggestionContextMessages: DEFAULT_SUGGESTION_CONTEXT_MESSAGES,
   hfMirror: true,
   conversationOverrides: {},
+  suggestionOverrides: {},
+  profileOverrides: {},
 };
 export { DEFAULT_CONFIG as DEFAULT_INTENT_SENSE_CONFIG };
 
@@ -869,15 +877,23 @@ export function normalizeIntentSenseConfig(
       ? p.suggestionContextMessages
       : DEFAULT_SUGGESTION_CONTEXT_MESSAGES,
     hfMirror: p.hfMirror !== false,
-    conversationOverrides:
-      p.conversationOverrides && typeof p.conversationOverrides === 'object'
-        ? Object.fromEntries(
-            Object.entries(p.conversationOverrides).filter(
-              ([k, v]) => typeof k === 'string' && typeof v === 'boolean',
-            ),
-          )
-        : {},
+    conversationOverrides: normalizeBooleanOverrides(p.conversationOverrides),
+    suggestionOverrides: Object.hasOwn(p, 'suggestionOverrides')
+      ? normalizeBooleanOverrides(p.suggestionOverrides)
+      : Object.fromEntries(
+          Object.entries(normalizeBooleanOverrides(p.conversationOverrides)).filter(
+            ([, enabled]) => enabled === false,
+          ),
+        ),
+    profileOverrides: normalizeBooleanOverrides(p.profileOverrides),
   };
+}
+
+function normalizeBooleanOverrides(raw: unknown): Record<string, boolean> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  return Object.fromEntries(
+    Object.entries(raw).filter(([k, v]) => typeof k === 'string' && typeof v === 'boolean'),
+  );
 }
 
 export class IntentSenseService {
@@ -1103,7 +1119,9 @@ export class IntentSenseService {
   }
 
   async setConfig(
-    patch: Partial<Omit<IntentSenseConfig, 'conversationOverrides'>>,
+    patch: Partial<
+      Omit<IntentSenseConfig, 'conversationOverrides' | 'suggestionOverrides' | 'profileOverrides'>
+    >,
     options: { preserveAnalysisResults?: boolean } = {},
   ): Promise<IntentSenseStatus> {
     const next: IntentSenseConfig = { ...this.config };
@@ -1320,26 +1338,48 @@ export class IntentSenseService {
     return { clearedFiles };
   }
 
-  /** 单会话开关（null = 清除覆盖、跟随全局）。 */
+  /** 单会话开关（null = 清除覆盖、跟随全局）；feature 默认为意图感知以兼容旧调用。 */
   async setConversationOverride(
     kind: IntentConversationKind,
     id: string,
     enabled: boolean | null,
+    feature: IntentFeatureKey = 'intent',
   ): Promise<IntentSenseStatus> {
-    const overrides = { ...this.config.conversationOverrides };
+    const field =
+      feature === 'suggestions'
+        ? 'suggestionOverrides'
+        : feature === 'profile'
+          ? 'profileOverrides'
+          : 'conversationOverrides';
+    const overrides = { ...this.config[field] };
     const key = conversationKey(kind, id);
     if (enabled === null) delete overrides[key];
     else overrides[key] = enabled;
-    this.configStore.replace({ ...this.config, conversationOverrides: overrides });
+    this.configStore.replace({ ...this.config, [field]: overrides });
+    if (feature === 'intent') {
+      if (!this.effectiveFor(kind, id)) this.stopAnalysis(kind, id);
+      this.analysisRevision++;
+    } else if (feature === 'suggestions') {
+      this.stopSuggestions(kind, id);
+      this.suggestionCache.delete(key);
+      this.suggestionRevision++;
+    } else {
+      this.profileService.invalidatePeer(id);
+    }
     return this.getStatus();
   }
 
-  /** 该会话当前是否生效（总开关 && 覆盖未关 && 引擎可用）。 */
+  /** 该会话当前是否生效（覆盖优先于全局开关 && 引擎可用）。 */
   effectiveFor(kind: IntentConversationKind, id: string): boolean {
     this.syncDefaultModels();
-    if (!this.config.enabled) return false;
-    const override = this.config.conversationOverrides[conversationKey(kind, id)];
-    if (override === false) return false;
+    if (
+      !resolveIntentFeatureEnabled(
+        this.config.enabled,
+        this.config.conversationOverrides,
+        conversationKey(kind, id),
+      )
+    )
+      return false;
     if (this.config.engine === 'local') return !!this.opts.localEngine?.ready;
     return this.apiRefAvailable(this.config.providerRef);
   }
@@ -2635,8 +2675,11 @@ export class IntentSenseService {
   ): Promise<ReplySuggestion[]> {
     this.syncDefaultModels();
     if (
-      this.config.conversationOverrides[conversationKey(kind, conv)] === false ||
-      !this.config.suggestionsEnabled ||
+      !resolveIntentFeatureEnabled(
+        this.config.suggestionsEnabled,
+        this.config.suggestionOverrides,
+        conversationKey(kind, conv),
+      ) ||
       (options.refresh !== true &&
         (this.config.suggestionMode === 'manual' || automaticAiRestricted()))
     )
@@ -2761,8 +2804,11 @@ export class IntentSenseService {
         return (
           revision === this.suggestionRevision &&
           !controller.signal.aborted &&
-          this.config.suggestionsEnabled &&
-          this.config.conversationOverrides[key] !== false
+          resolveIntentFeatureEnabled(
+            this.config.suggestionsEnabled,
+            this.config.suggestionOverrides,
+            key,
+          )
         );
       };
       let inputRows = await this.loadAnchoredSuggestionRows(kind, conv, key, contextMessages);

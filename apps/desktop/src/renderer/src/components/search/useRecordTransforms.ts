@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
 import type { QQWriteBinding } from '../../hooks/useQQWriteSession';
+import { resolveIntentFeatureEnabled } from '@weq/service/intent-context';
 import type { Conversation, Message } from '../../im-template/template/types';
 import { ordinaryQqConversation } from '../../lib/conversationActions';
 import { client } from '../../trpc/client';
@@ -29,8 +30,11 @@ export function useRecordTransforms({
   const intentAvailable = Boolean(
     active &&
       account &&
-      status?.enabled &&
-      status.conversationOverrides?.[`${kind}:${conv}`] !== false,
+      resolveIntentFeatureEnabled(
+        status?.enabled,
+        status?.conversationOverrides,
+        `${kind}:${conv}`,
+      ),
   );
   const [results, setResults] = useState<ReadonlyMap<string, IntentAnalysis>>(() => new Map());
   const [pendingIntent, setPendingIntent] = useState<string>();

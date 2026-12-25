@@ -2,8 +2,8 @@
  * GroupEventsService — 群聊事件整理与群友出演漫画。
  *
  * 范围：只处理群聊。按账号（缓存目录随账号隔离）和群（配置与状态分开保存）隔离。
- *  - 配置：全局默认文本模型、生图模型与漫画风格走宿主共享偏好；每个群的开关、自动整理与
- *    自动生图选择随账号保存（groupOverrides），缺失时为关闭 / 自动整理开 / 自动生图关。
+ *  - 配置：全局启用开关、默认模型与漫画风格走宿主共享偏好；每个群的覆盖选择随账号保存
+ *    （groupOverrides），仅记录偏离全局默认值的项，缺失时跟随全局。
  *  - 状态：每群一个本地 JSON，保存成功检查时间、已覆盖消息位置（秒级半开区间上界）、
  *    截断待补区间、事件与漫画。事件与漫画长期保留，可浏览、删除。
  *  - 分析：首次开启/到期待整理时检查一次；读取本地消息表与已有漫游缓存（去重）后，
@@ -123,7 +123,19 @@ export const DEFAULT_GROUP_SETTINGS: GroupSettings = {
   collectQuotes: true,
 };
 
+/** 单群显式覆盖项；缺失键跟随全局默认值。 */
+export interface GroupSettingsOverride {
+  enabled?: boolean;
+  autoAnalyze?: boolean;
+  autoComic?: boolean;
+  collectQuotes?: boolean;
+}
+
+export type GroupSettingsPatch = Partial<Record<keyof GroupSettings, boolean | null>>;
+
 export interface GroupEventsGlobalConfig extends GroupEventsTuning {
+  /** 全局默认启用开关；未单独配置的群跟随此项，单群仍可显式开启或关闭。 */
+  enabled: boolean;
   /** 全局运行模式：manual 时暂停全部群的自动整理，保留手动入口。 */
   analysisMode: GroupEventsAnalysisMode;
   textProviderRef: AgentLabModelSelection;
@@ -143,11 +155,12 @@ export interface GroupEventsGlobalConfig extends GroupEventsTuning {
 }
 
 export interface GroupEventsConfig extends GroupEventsGlobalConfig {
-  /** 按账号保存的每群设置（存储在规则的独立文件里）。 */
-  groupOverrides: Record<string, GroupSettings>;
+  /** 按账号保存的每群显式覆盖（存储在规则的独立文件里）。 */
+  groupOverrides: Record<string, GroupSettingsOverride>;
 }
 
 export const DEFAULT_GROUP_EVENTS_CONFIG: GroupEventsConfig = {
+  enabled: false,
   analysisMode: 'auto',
   textProviderRef: { useDefault: true },
   textReasoningEffort: '',
@@ -163,7 +176,7 @@ export const DEFAULT_GROUP_EVENTS_CONFIG: GroupEventsConfig = {
 };
 
 export interface GroupEventsStatus extends GroupEventsGlobalConfig {
-  groupOverrides: Record<string, GroupSettings>;
+  groupOverrides: Record<string, GroupSettingsOverride>;
   textConfigured: boolean;
   imageConfigured: boolean;
   comicDefaultAnonymous?: boolean;
@@ -465,19 +478,18 @@ interface StoryboardPanel {
 
 // ── 配置规范化 ──────────────────────────────────────────────────────────────
 
-function normalizeGroupSettings(raw: unknown): GroupSettings {
-  const p = (raw ?? {}) as Partial<GroupSettings>;
-  return {
-    enabled: p.enabled === true,
-    autoAnalyze: p.autoAnalyze !== false,
-    autoComic: p.autoComic === true,
-    collectQuotes: p.collectQuotes !== false,
-  };
+function normalizeGroupSettingsOverride(raw: unknown): GroupSettingsOverride {
+  const p = (raw ?? {}) as Partial<Record<keyof GroupSettings, unknown>>;
+  const override: GroupSettingsOverride = {};
+  for (const key of ['enabled', 'autoAnalyze', 'autoComic', 'collectQuotes'] as const) {
+    if (typeof p[key] === 'boolean') override[key] = p[key];
+  }
+  return override;
 }
 
 export function normalizeGroupEventsConfig(raw: unknown): GroupEventsConfig {
   const p = (raw ?? {}) as Partial<GroupEventsConfig>;
-  const overrides: Record<string, GroupSettings> = {};
+  const overrides: Record<string, GroupSettingsOverride> = {};
   if (
     p.groupOverrides &&
     typeof p.groupOverrides === 'object' &&
@@ -485,7 +497,8 @@ export function normalizeGroupEventsConfig(raw: unknown): GroupEventsConfig {
   ) {
     for (const [groupId, value] of Object.entries(p.groupOverrides)) {
       if (!/^\d{1,20}$/.test(groupId)) continue;
-      overrides[groupId] = normalizeGroupSettings(value);
+      const normalized = normalizeGroupSettingsOverride(value);
+      if (Object.keys(normalized).length > 0) overrides[groupId] = normalized;
     }
   }
   const textRef: AgentLabModelSelection =
@@ -497,6 +510,7 @@ export function normalizeGroupEventsConfig(raw: unknown): GroupEventsConfig {
       ? { useDefault: true }
       : (normalizeModelSelection(p.imageProviderRef) ?? { useDefault: true });
   return {
+    enabled: p.enabled === true,
     analysisMode: normalizeGroupEventsAnalysisMode(p.analysisMode),
     textProviderRef: textRef,
     textReasoningEffort:
@@ -957,6 +971,12 @@ export class GroupEventsService {
     patch: Partial<Omit<GroupEventsConfig, 'groupOverrides'>>,
   ): Promise<GroupEventsStatus> {
     const next: GroupEventsConfig = { ...this.config };
+    const previousEnabled = this.config.enabled;
+    const previousAnalysisMode = this.config.analysisMode;
+    const previousDefaultAutoAnalyze = this.config.defaultAutoAnalyze;
+    if (typeof patch.enabled === 'boolean') {
+      next.enabled = patch.enabled;
+    }
     if (patch.analysisMode !== undefined) {
       next.analysisMode = normalizeGroupEventsAnalysisMode(patch.analysisMode);
     }
@@ -1004,37 +1024,52 @@ export class GroupEventsService {
     }
     const previousMaxConcurrentJobs = this.config.maxConcurrentJobs;
     this.configStore.replace(next);
+    if (
+      (previousEnabled && !next.enabled) ||
+      (previousAnalysisMode === 'auto' && next.analysisMode !== 'auto') ||
+      (previousDefaultAutoAnalyze && !next.defaultAutoAnalyze)
+    ) {
+      for (const [groupId, active] of this.activeJobs.entries()) {
+        if (active.snapshot.kind !== 'auto') continue;
+        const effective = this.getGroupSettings(groupId);
+        if (next.analysisMode !== 'auto' || !effective.enabled || !effective.autoAnalyze) {
+          this.cancel(groupId);
+        }
+      }
+    }
     if (next.maxConcurrentJobs > previousMaxConcurrentJobs) {
       this.drainSlotWaiters();
     }
     return this.getStatus();
   }
 
-  getGroupSettings(groupId: string): GroupSettings {
-    return (
-      this.config.groupOverrides[groupId] ?? {
-        enabled: false,
-        autoAnalyze: this.config.defaultAutoAnalyze,
-        autoComic: this.config.defaultAutoComic,
-        collectQuotes: this.config.defaultCollectQuotes,
-      }
-    );
+  getGroupSettingOverrides(groupId: string): GroupSettingsOverride {
+    return { ...this.config.groupOverrides[groupId] };
   }
 
-  async setGroupSettings(groupId: string, patch: Partial<GroupSettings>): Promise<GroupSettings> {
-    const previous = this.getGroupSettings(groupId);
-    const next: GroupSettings = {
-      enabled: typeof patch.enabled === 'boolean' ? patch.enabled : previous.enabled,
-      autoAnalyze:
-        typeof patch.autoAnalyze === 'boolean' ? patch.autoAnalyze : previous.autoAnalyze,
-      autoComic: typeof patch.autoComic === 'boolean' ? patch.autoComic : previous.autoComic,
-      collectQuotes:
-        typeof patch.collectQuotes === 'boolean' ? patch.collectQuotes : previous.collectQuotes,
+  getGroupSettings(groupId: string): GroupSettings {
+    const override = this.config.groupOverrides[groupId];
+    return {
+      enabled: override?.enabled ?? this.config.enabled,
+      autoAnalyze: override?.autoAnalyze ?? this.config.defaultAutoAnalyze,
+      autoComic: override?.autoComic ?? this.config.defaultAutoComic,
+      collectQuotes: override?.collectQuotes ?? this.config.defaultCollectQuotes,
     };
-    this.configStore.replace({
-      ...this.config,
-      groupOverrides: { ...this.config.groupOverrides, [groupId]: next },
-    });
+  }
+
+  async setGroupSettings(groupId: string, patch: GroupSettingsPatch): Promise<GroupSettings> {
+    const previous = this.getGroupSettings(groupId);
+    const nextOverride: GroupSettingsOverride = { ...this.config.groupOverrides[groupId] };
+    for (const key of ['enabled', 'autoAnalyze', 'autoComic', 'collectQuotes'] as const) {
+      const value = patch[key];
+      if (value === null) delete nextOverride[key];
+      else if (typeof value === 'boolean') nextOverride[key] = value;
+    }
+    const groupOverrides = { ...this.config.groupOverrides };
+    if (Object.keys(nextOverride).length > 0) groupOverrides[groupId] = nextOverride;
+    else delete groupOverrides[groupId];
+    this.configStore.replace({ ...this.config, groupOverrides });
+    const next = this.getGroupSettings(groupId);
     if (
       !next.enabled ||
       (previous.autoAnalyze &&
@@ -1470,6 +1505,18 @@ export class GroupEventsService {
     this.emit({ ...snapshot });
     try {
       return await this.withSlot(signal.signal, () => {
+        if (spec.kind === 'auto') {
+          const effective = this.getGroupSettings(groupId);
+          if (this.config.analysisMode !== 'auto' || !effective.enabled || !effective.autoAnalyze) {
+            this.updateSnapshot(snapshot, {
+              queued: false,
+              status: 'cancelled',
+              error: '已取消',
+              partial: false,
+            });
+            return Promise.resolve({ ...snapshot });
+          }
+        }
         if (snapshot.queued) {
           this.updateSnapshot(snapshot, { queued: false, phase: 'reading' });
         }

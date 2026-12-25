@@ -15,6 +15,7 @@ export function ReplySuggestionsSection() {
   return (
     <AiFeatureSettingsLayout
       page="reply-suggestions"
+      resetId="suggestion-basic"
       imageFeature="suggestions"
       settings={settings}
       title="推荐回复"
@@ -84,6 +85,7 @@ export function ReplySuggestionsSection() {
           {s?.suggestionMode !== 'manual' ? (
             <Card
               title="触发方式"
+              resetId="suggestion-trigger"
               settingId="suggestions-advanced"
               icon={<MousePointerClick size={15} strokeWidth={1.8} />}
             >

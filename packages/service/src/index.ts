@@ -575,6 +575,8 @@ export type {
   GroupEventsAnalysisMode,
   GroupEventsTuning,
   GroupSettings,
+  GroupSettingsOverride,
+  GroupSettingsPatch,
   GroupEventsConfig,
   GroupEventsGlobalConfig,
   GroupEventsStatus,

@@ -1,5 +1,6 @@
 import { PersonHistory } from './contactProfile/PersonHistory';
 import { useState, type ReactNode } from 'react';
+import { resolveIntentFeatureEnabled } from '@weq/service/intent-context';
 import { DEFAULT_CONTACT_CARD, type ContactCardContent } from '@weq/service/contact-card';
 import type { Contact } from '../im-template/template/types';
 import type { ContactWorkspaceTab } from '../lib/profileNavigation';
@@ -187,10 +188,15 @@ export function ContactWorkspace({
 
 function Portrait({ contact }: { contact: Contact }) {
   const status = useIntentSenseStatus();
-  return status.data?.profileEnabled ? (
+  const peerUid = contact.uid || contact.id;
+  return resolveIntentFeatureEnabled(
+    status.data?.profileEnabled,
+    status.data?.profileOverrides,
+    `c2c:${peerUid}`,
+  ) ? (
     <IntentProfileDialog
       embedded
-      peerUid={contact.uid || contact.id}
+      peerUid={peerUid}
       peerName={contact.displayName}
       onClose={() => {}}
     />

@@ -421,6 +421,7 @@ export const RUNTIME_SETTING_FIELDS: readonly SettingField[] = [
   field('api-default', 'image-model', 'llm-default-image-model', '默认生图模型', 'runtime'),
   field('api-default', 'context-window', 'llm-default-context-window', '默认上下文窗口', 'runtime'),
   field('api-default', 'max-output', 'llm-default-max-output', '默认最大输出', 'runtime'),
+  field('group-events-model', 'enabled', 'group-events-enabled', '启用群聊事件', 'runtime'),
   field('group-events-model', 'analysisMode', 'group-events-mode', '群聊事件模式', 'runtime'),
   field(
     'group-events-model',
@@ -444,21 +445,21 @@ export const RUNTIME_SETTING_FIELDS: readonly SettingField[] = [
     'runtime',
   ),
   field(
-    'group-events-model',
+    'group-events-defaults',
     'defaultAutoAnalyze',
     'group-events-default-auto-analyze',
     '新群默认自动整理',
     'runtime',
   ),
   field(
-    'group-events-model',
+    'group-events-defaults',
     'defaultCollectQuotes',
     'group-events-default-collect-quotes',
     '新群默认提炼经典发言',
     'runtime',
   ),
   field(
-    'group-events-model',
+    'group-events-defaults',
     'defaultAutoComic',
     'group-events-default-auto-comic',
     '新群默认自动生成漫画',

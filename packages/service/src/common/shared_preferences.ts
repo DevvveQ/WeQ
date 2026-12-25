@@ -27,7 +27,9 @@ import { writeFileAtomicSync } from './atomic_write';
 
 export interface SharedPreferenceGroups {
   client: PreferencePatch;
-  intent: Partial<Omit<IntentSenseConfig, 'conversationOverrides'>>;
+  intent: Partial<
+    Omit<IntentSenseConfig, 'conversationOverrides' | 'suggestionOverrides' | 'profileOverrides'>
+  >;
   groupEvents: Partial<Omit<GroupEventsConfig, 'groupOverrides'>>;
   antiRecall: Partial<
     Pick<
@@ -45,7 +47,10 @@ export type SharedPreferences = Partial<SharedPreferenceGroups>;
 
 export const SHARED_PREFERENCE_DEFINITIONS = {
   client: { backup: 'settings', ruleKeys: [] },
-  intent: { backup: 'settings', ruleKeys: ['conversationOverrides'] },
+  intent: {
+    backup: 'settings',
+    ruleKeys: ['conversationOverrides', 'suggestionOverrides', 'profileOverrides'],
+  },
   groupEvents: { backup: 'settings', ruleKeys: ['groupOverrides'] },
   antiRecall: { backup: 'settings', ruleKeys: ['targets', 'notifyTargets'] },
   assistant: { backup: 'api', ruleKeys: [] },
@@ -77,10 +82,12 @@ export function normalizedSharedPreferences(
   raw: SharedPreferences,
   legacyLocalModelId?: string,
 ): SharedPreferenceGroups {
-  const { conversationOverrides: _rules, ...intent } = normalizeSharedIntentPreferences(
-    raw.intent,
-    legacyLocalModelId,
-  );
+  const {
+    conversationOverrides: _rules,
+    suggestionOverrides: _suggestionRules,
+    profileOverrides: _profileRules,
+    ...intent
+  } = normalizeSharedIntentPreferences(raw.intent, legacyLocalModelId);
   const { groupOverrides: _groupRules, ...groupEvents } = normalizeSharedGroupEventsPreferences(
     raw.groupEvents,
   );

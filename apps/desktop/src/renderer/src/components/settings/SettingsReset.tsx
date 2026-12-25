@@ -274,6 +274,13 @@ export function SettingsResetProvider({ page, children }: { page: string; childr
           utils.account.intentSense.getSuggestions.invalidate(),
           utils.account.intentSense.getProfile.invalidate(),
         );
+      if ([...cards].some((card) => card.startsWith('group-events-')))
+        refresh.push(
+          utils.settings.groupEvents.getStatus.invalidate(),
+          utils.account.groupEvents.getStatus.invalidate(),
+          utils.account.groupEvents.getGroupSettings.invalidate(),
+          utils.account.groupEvents.getGroupState.invalidate(),
+        );
       if (cards.has('recall-scope'))
         refresh.push(
           utils.account.antiRecall.getStatus.invalidate(),

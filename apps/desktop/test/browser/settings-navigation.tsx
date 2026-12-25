@@ -55,7 +55,12 @@ seedMobileSurfaceData({
     },
     antiRecall: { method: 'database', scope: 'selected', selectedCount: 8, state: 'installed' },
     ai: {
-      enabled: { replySuggestions: true, intentSense: false, interactionProfile: true },
+      enabled: {
+        replySuggestions: true,
+        intentSense: false,
+        groupEvents: false,
+        interactionProfile: true,
+      },
       missing: null,
     },
     remote: { state: 'ready', pairedCount: 2, pendingCount: 0, lastSeenAt: Date.now() - 180000 },

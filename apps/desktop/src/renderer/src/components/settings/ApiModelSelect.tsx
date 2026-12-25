@@ -13,6 +13,7 @@ export function ApiModelRow({
   settingId,
   lastError,
   indent,
+  rowLabel = '服务商与模型',
   description = '使用所选服务商与模型处理消息文本。',
   ...props
 }: {
@@ -21,6 +22,9 @@ export function ApiModelRow({
   value: AgentLabModelSelection | null;
   onChange: (value: AgentLabModelSelection | null) => void;
   label: string;
+  rowLabel?: string;
+  capability?: 'chat' | 'embedding' | 'vision' | 'image';
+  allowDefault?: boolean;
   disabled?: boolean;
   indent?: boolean;
   description?: string;
@@ -29,9 +33,9 @@ export function ApiModelRow({
     <Row
       settingId={settingId}
       indent={indent}
-      label="服务商与模型"
+      label={rowLabel}
       desc={`${description}${lastError ? ` 最近调用失败：${lastError}` : ''}`}
-      control={<ApiModelSelect {...props} allowDefault />}
+      control={<ApiModelSelect {...props} allowDefault={props.allowDefault ?? true} />}
     />
   );
 }

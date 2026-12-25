@@ -243,9 +243,13 @@ export function validateSharedPreferences(value: unknown): asserts value is Shar
     if (groups[key] === undefined) continue;
     const group = record(groups[key], `sharedPreferences.${key}`);
     if (
-      ['conversationOverrides', 'targets', 'notifyTargets'].some((field) =>
-        Object.hasOwn(group, field),
-      )
+      [
+        'conversationOverrides',
+        'suggestionOverrides',
+        'profileOverrides',
+        'targets',
+        'notifyTargets',
+      ].some((field) => Object.hasOwn(group, field))
     )
       fail(`sharedPreferences.${key}`);
     validateWeqAccountPreference(file, group);
@@ -256,6 +260,7 @@ export function validateSharedPreferences(value: unknown): asserts value is Shar
       'sharedPreferences.groupEvents',
       [],
       [
+        'enabled',
         'analysisMode',
         'textProviderRef',
         'textReasoningEffort',
@@ -270,6 +275,8 @@ export function validateSharedPreferences(value: unknown): asserts value is Shar
         ...GROUP_EVENTS_TUNING_KEYS,
       ],
     );
+    if (groupEvents.enabled !== undefined && typeof groupEvents.enabled !== 'boolean')
+      fail('sharedPreferences.groupEvents.enabled');
     if (
       groupEvents.analysisMode !== undefined &&
       !isGroupEventsAnalysisMode(groupEvents.analysisMode)

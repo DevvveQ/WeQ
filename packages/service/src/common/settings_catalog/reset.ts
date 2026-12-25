@@ -60,6 +60,7 @@ export const SETTINGS_RESET_CARDS = [
   ['intent-sense', 'intent-model', '模型参数'],
   ['intent-sense', 'intent-cache', '请求与缓存'],
   ['group-events', 'group-events-model', '功能与模型'],
+  ['group-events', 'group-events-defaults', '默认行为'],
   ['group-events', 'group-events-range', '分析范围'],
   ['group-events', 'group-events-content', '整理内容'],
   ['group-events', 'group-events-params', '模型参数'],

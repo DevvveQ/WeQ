@@ -243,13 +243,14 @@ export const intentSenseFeatureProcedures = {
     return status;
   }),
 
-  /** 单会话开关；enabled=null 清除覆盖、恢复跟随全局。 */
+  /** 单会话开关；enabled=null 清除覆盖、恢复跟随全局；feature 默认意图感知。 */
   setConversationOverride: procedure
     .input(
       z.object({
         kind: kindSchema,
         id: z.string().min(1),
         enabled: z.boolean().nullable(),
+        feature: z.enum(['intent', 'suggestions', 'profile']).optional(),
         ...optionalAccountBinding,
       }),
     )
@@ -259,6 +260,7 @@ export const intentSenseFeatureProcedures = {
         input.kind,
         input.id,
         input.enabled,
+        input.feature,
       );
     }),
 

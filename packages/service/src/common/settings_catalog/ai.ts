@@ -74,6 +74,7 @@ export const AI_SETTING_ITEMS: readonly AiSetting[] = [
     label: '自动分析时显示胶囊动画',
     aliases: ['显示分析等待动画', '批量分析时显示胶囊动画'],
   },
+  { id: 'group-events-enabled', section: 'group-events', label: '启用群聊事件' },
   {
     id: 'group-events-mode',
     section: 'group-events',

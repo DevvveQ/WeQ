@@ -1445,7 +1445,7 @@ function prepare(
       if (setting === 'intent.json' || setting === 'anti-recall.json') {
         const keys =
           setting === 'intent.json'
-            ? ['conversationOverrides']
+            ? ['conversationOverrides', 'suggestionOverrides', 'profileOverrides']
             : ['enabled', 'method', 'mode', 'targets', 'notifyTargets'];
         data = Buffer.from(
           JSON.stringify(

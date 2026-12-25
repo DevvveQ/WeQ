@@ -359,6 +359,7 @@ async function entries(ctx: RpcContext, selected: Set<SettingsResetCardId>): Pro
   );
   const groupEventsCards = [
     'group-events-model',
+    'group-events-defaults',
     'group-events-range',
     'group-events-content',
     'group-events-params',
@@ -378,13 +379,14 @@ async function entries(ctx: RpcContext, selected: Set<SettingsResetCardId>): Pro
       bind(`${card}:${key}`, groupEvents[key], DEFAULT_GROUP_EVENTS_CONFIG[key], () =>
         shared.groupEvents.setConfig({ [key]: DEFAULT_GROUP_EVENTS_CONFIG[key] }),
       );
+    bindGroupEvents('group-events-model', 'enabled');
     bindGroupEvents('group-events-model', 'analysisMode');
     bindGroupEvents('group-events-model', 'textProviderRef');
     bindGroupEvents('group-events-model', 'textReasoningEffort');
     bindGroupEvents('group-events-model', 'imageProviderRef');
-    bindGroupEvents('group-events-model', 'defaultAutoAnalyze');
-    bindGroupEvents('group-events-model', 'defaultCollectQuotes');
-    bindGroupEvents('group-events-model', 'defaultAutoComic');
+    bindGroupEvents('group-events-defaults', 'defaultAutoAnalyze');
+    bindGroupEvents('group-events-defaults', 'defaultCollectQuotes');
+    bindGroupEvents('group-events-defaults', 'defaultAutoComic');
     bindGroupEvents('group-events-comic', 'comicStyle');
     bindGroupEvents('group-events-comic', 'customStylePrompt');
     bindGroupEvents('group-events-comic', 'comicImageSize');

@@ -162,7 +162,12 @@ function planSettingsPreset(current: AppSettings, preset: SettingsPresetId) {
   const intent = fields<IntentSenseConfig>('intent', effectiveIntent, intentValues);
   if (Object.keys(client).length) patch.sharedPreferences = { client };
   if (Object.keys(intent).length) {
-    const { conversationOverrides: _rules, ...legacy } = effectiveIntent;
+    const {
+      conversationOverrides: _rules,
+      suggestionOverrides: _suggestionRules,
+      profileOverrides: _profileRules,
+      ...legacy
+    } = effectiveIntent;
     patch.sharedPreferences = {
       ...patch.sharedPreferences,
       intent: { ...(shared.intent?.featureSettingsVersion === 2 ? {} : legacy), ...intent },

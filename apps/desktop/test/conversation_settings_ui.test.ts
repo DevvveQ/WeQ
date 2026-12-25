@@ -14,11 +14,32 @@ import type { AntiRecallStatus } from '@weq/service';
 const intent = vi.hoisted(() => ({
   data: {
     enabled: false,
+    suggestionsEnabled: false,
+    profileEnabled: false,
     engine: 'api',
     apiConfigured: true,
+    suggestionApiConfigured: true,
+    profileAvailable: true,
     conversationOverrides: {} as Record<string, boolean>,
+    suggestionOverrides: {} as Record<string, boolean>,
+    profileOverrides: {} as Record<string, boolean>,
   },
   mutate: vi.fn(async () => intent.data),
+}));
+const groupEvents = vi.hoisted(() => ({
+  data: {
+    settings: { enabled: false, autoAnalyze: true, autoComic: false, collectQuotes: true },
+    overrides: {} as Record<string, boolean>,
+    globalDefaults: { enabled: false, autoAnalyze: true, autoComic: false, collectQuotes: true },
+    textConfigured: true,
+    imageConfigured: true,
+    analysisMode: 'auto' as const,
+    autoCheckIntervalHours: 24,
+    firstWindowHours: 24,
+    summary: { eventCount: 0, comicCount: 0 },
+  },
+  mutate: vi.fn(async () => groupEvents.data.settings),
+  refetch: vi.fn(async () => ({ data: groupEvents.data })),
 }));
 const anti = vi.hoisted(() => ({
   data: {
@@ -105,14 +126,44 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
         getStatus: { useQuery: () => ({ data: intent.data }) },
         setConversationOverride: { useMutation: () => ({ mutateAsync: intent.mutate }) },
       },
+      groupEvents: {
+        getGroupSettings: {
+          useQuery: () => ({ data: groupEvents.data, refetch: groupEvents.refetch }),
+        },
+        setGroupSettings: { useMutation: () => ({ mutateAsync: groupEvents.mutate }) },
+      },
     },
   },
 }));
 const cleanups: Array<() => void> = [];
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-  intent.data = { enabled: false, engine: 'api', apiConfigured: true, conversationOverrides: {} };
+  intent.data = {
+    enabled: false,
+    suggestionsEnabled: false,
+    profileEnabled: false,
+    engine: 'api',
+    apiConfigured: true,
+    suggestionApiConfigured: true,
+    profileAvailable: true,
+    conversationOverrides: {},
+    suggestionOverrides: {},
+    profileOverrides: {},
+  };
   intent.mutate.mockClear();
+  groupEvents.data = {
+    settings: { enabled: false, autoAnalyze: true, autoComic: false, collectQuotes: true },
+    overrides: {},
+    globalDefaults: { enabled: false, autoAnalyze: true, autoComic: false, collectQuotes: true },
+    textConfigured: true,
+    imageConfigured: true,
+    analysisMode: 'auto',
+    autoCheckIntervalHours: 24,
+    firstWindowHours: 24,
+    summary: { eventCount: 0, comicCount: 0 },
+  };
+  groupEvents.mutate.mockClear();
+  groupEvents.refetch.mockClear();
   anti.data = {
     enabled: false,
     mode: 'selected',
@@ -393,14 +444,104 @@ it('在第二个分区单独保存当前群的提醒，即使全局渠道已关�
 });
 
 it.each([
-  { enabled: false, ready: true, override: undefined, checked: 'true', text: '应用意图感知已关闭' },
-  { enabled: true, ready: false, override: undefined, checked: 'true', text: '引擎未就绪' },
-  { enabled: true, ready: true, override: false, checked: 'false', text: '已在此会话关闭' },
-  { enabled: true, ready: true, override: undefined, checked: 'true', text: '已在此会话生效' },
-])('意图感知区分会话选择与生效状态 $text', async ({ enabled, ready, override, checked, text }) => {
-  intent.data.enabled = enabled;
-  intent.data.apiConfigured = ready;
-  if (override === false) intent.data.conversationOverrides['c2c:u_friend'] = false;
+  {
+    enabled: false,
+    ready: true,
+    override: undefined,
+    selected: '跟随全局',
+    text: '意图感知：全局已关闭',
+    click: '开启',
+    expected: true,
+  },
+  {
+    enabled: false,
+    ready: true,
+    override: true,
+    selected: '开启',
+    text: '意图感知：已生效',
+    click: '跟随全局',
+    expected: null,
+  },
+  {
+    enabled: true,
+    ready: false,
+    override: undefined,
+    selected: '跟随全局',
+    text: '意图感知：引擎未就绪',
+    click: '关闭',
+    expected: false,
+  },
+  {
+    enabled: true,
+    ready: true,
+    override: false,
+    selected: '关闭',
+    text: '意图感知：已在此会话关闭',
+    click: '跟随全局',
+    expected: null,
+  },
+  {
+    enabled: true,
+    ready: true,
+    override: undefined,
+    selected: '跟随全局',
+    text: '意图感知：已生效',
+    click: '关闭',
+    expected: false,
+  },
+])(
+  '意图感知三态分段区分会话覆盖与生效状态 $text',
+  async ({ enabled, ready, override, selected, text, click, expected }) => {
+    intent.data.enabled = enabled;
+    intent.data.apiConfigured = ready;
+    if (override !== undefined) intent.data.conversationOverrides['c2c:u_friend'] = override;
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    cleanups.push(() => {
+      act(() => root.unmount());
+      host.remove();
+    });
+    act(() =>
+      root.render(
+        h(ConversationSettingsDialog, {
+          kind: 'c2c',
+          conv: 'u_friend',
+          title: '联系人',
+          onClose: vi.fn(),
+        }),
+      ),
+    );
+    act(() =>
+      [...host.querySelectorAll<HTMLButtonElement>('.weq-cvs-nav-item')]
+        .find((button) => button.textContent === '意图感知')!
+        .click(),
+    );
+    const intentGroup = host.querySelector<HTMLElement>(
+      '[role="radiogroup"][aria-label="本会话意图感知"]',
+    )!;
+    expect(intentGroup.querySelector('[aria-checked="true"]')?.textContent).toBe(selected);
+    expect(host.querySelector('[role="radiogroup"][aria-label="本会话推荐回复"]')).not.toBeNull();
+    expect(host.querySelector('[role="radiogroup"][aria-label="本会话互动画像"]')).not.toBeNull();
+    expect(host.textContent).toContain(text);
+    const targetButton = [...intentGroup.querySelectorAll<HTMLButtonElement>('button')].find(
+      (button) => button.textContent === click,
+    )!;
+    await act(async () => targetButton.click());
+    expect(intent.mutate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: 'c2c',
+        id: 'u_friend',
+        feature: 'intent',
+        enabled: expected,
+      }),
+    );
+  },
+);
+
+it('群聊会话隐藏互动画像并提供群聊事件三态分段控制', async () => {
+  groupEvents.data.settings.enabled = true;
+  groupEvents.data.overrides = { enabled: true };
   const host = document.createElement('div');
   document.body.append(host);
   const root = createRoot(host);
@@ -411,9 +552,9 @@ it.each([
   act(() =>
     root.render(
       h(ConversationSettingsDialog, {
-        kind: 'c2c',
-        conv: 'u_friend',
-        title: '联系人',
+        kind: 'group',
+        conv: '10001',
+        title: '测试群',
         onClose: vi.fn(),
       }),
     ),
@@ -423,19 +564,29 @@ it.each([
       .find((button) => button.textContent === '意图感知')!
       .click(),
   );
-  const toggle = host.querySelector<HTMLButtonElement>(
-    '[aria-label="本会话意图感知跟随应用设置"]',
-  )!;
-  expect(toggle.getAttribute('aria-checked')).toBe(checked);
-  expect(host.textContent).toContain(text);
-  await act(async () => toggle.click());
-  expect(intent.mutate).toHaveBeenCalledWith(
-    expect.objectContaining({
-      kind: 'c2c',
-      id: 'u_friend',
-      enabled: checked === 'true' ? false : null,
-    }),
+  expect(host.querySelector('[role="radiogroup"][aria-label="本会话推荐回复"]')).not.toBeNull();
+  expect(host.querySelector('[role="radiogroup"][aria-label="本会话互动画像"]')).toBeNull();
+
+  act(() =>
+    [...host.querySelectorAll<HTMLButtonElement>('.weq-cvs-nav-item')]
+      .find((button) => button.textContent === '群聊事件')!
+      .click(),
   );
+  const enableGroup = host.querySelector<HTMLElement>(
+    '[role="radiogroup"][aria-label="本群群聊事件"]',
+  )!;
+  expect(enableGroup.querySelector('[aria-checked="true"]')?.textContent).toBe('开启');
+  expect(host.querySelector('[role="radiogroup"][aria-label="本群自动整理"]')).not.toBeNull();
+  expect(host.querySelector('[role="radiogroup"][aria-label="本群提炼经典发言"]')).not.toBeNull();
+  expect(host.querySelector('[role="radiogroup"][aria-label="本群自动生成漫画"]')).not.toBeNull();
+  const followBtn = [...enableGroup.querySelectorAll<HTMLButtonElement>('button')].find(
+    (button) => button.textContent === '跟随全局',
+  )!;
+  await act(async () => followBtn.click());
+  expect(groupEvents.mutate).toHaveBeenCalledWith({
+    groupId: '10001',
+    patch: { enabled: null },
+  });
 });
 
 describe('会话设置默认页面', () => {

@@ -88,6 +88,7 @@ import {
   MessageDetails,
 } from '../../components/lazyMainPanels';
 import { activateProfile } from '../../lib/profileClick';
+import { resolveIntentFeatureEnabled } from '@weq/service/intent-context';
 import { ConversationMessageActions } from '../../components/ConversationMessageActions';
 import { QQMessageEssenceAction } from '../../components/QQMessageEssenceAction';
 import { MessageTodoAction, TypingStatus } from '../../components/qq-actions/ChatActions';
@@ -2034,8 +2035,11 @@ function ChatPaneContent({
   const intentStatus = useIntentSenseStatus();
   const intentActionAvailable =
     intentSupported &&
-    !!intentStatus.data?.enabled &&
-    intentStatus.data.conversationOverrides?.[`${intentKind}:${intentConv}`] !== false;
+    resolveIntentFeatureEnabled(
+      intentStatus.data?.enabled,
+      intentStatus.data?.conversationOverrides,
+      `${intentKind}:${intentConv}`,
+    );
   const intentRun = useRef<object | null>(null);
   const [intentBusy, setIntentBusy] = useState(false);
   const [manualIntentPending, setManualIntentPending] = useState<{
@@ -7538,7 +7542,14 @@ function ChatPaneContent({
                     : undefined
                 }
                 compact={compactHeader}
-                showPortrait={Boolean(portraitPeer && intentStatus.data?.profileEnabled)}
+                showPortrait={Boolean(
+                  portraitPeer &&
+                    resolveIntentFeatureEnabled(
+                      intentStatus.data?.profileEnabled,
+                      intentStatus.data?.profileOverrides,
+                      `c2c:${portraitPeer.id}`,
+                    ),
+                )}
                 onSearch={
                   onSearchChatRecords
                     ? () =>

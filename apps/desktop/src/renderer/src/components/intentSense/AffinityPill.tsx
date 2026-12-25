@@ -10,6 +10,7 @@ import { NumericText } from '../NumericText';
 import { useContext, useEffect, useRef, useState } from 'react';
 import { Heart, Sparkles, Star, Zap, Flame } from 'lucide-react';
 import { trpc } from '../../trpc/client';
+import { resolveIntentFeatureEnabled } from '@weq/service/intent-context';
 import { useIntentSenseStatus } from './context.shared';
 import { useAutomaticAiRestricted } from '../../lib/dataSaver';
 import {
@@ -38,7 +39,11 @@ export function AffinityPill({
   const status = useIntentSenseStatus();
   const statusData = status.data;
   const restricted = useAutomaticAiRestricted();
-  const active = !!statusData?.profileEnabled;
+  const active = resolveIntentFeatureEnabled(
+    statusData?.profileEnabled,
+    statusData?.profileOverrides,
+    `c2c:${peerUid}`,
+  );
   const profile = trpc.account.intentSense.getProfile.useQuery(
     {
       peerUid,

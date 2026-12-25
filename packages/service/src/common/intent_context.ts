@@ -338,6 +338,18 @@ export function validateSuggestionFallbackTexts(value: unknown): string[] {
   return texts;
 }
 
+export type IntentFeatureKey = 'intent' | 'suggestions' | 'profile';
+
+/** 三态单会话开关求值：覆盖值优先，未设置时跟随全局开关。 */
+export function resolveIntentFeatureEnabled(
+  globalEnabled: boolean | undefined,
+  overrides: Readonly<Record<string, boolean>> | undefined,
+  key: string,
+): boolean {
+  const override = overrides?.[key];
+  return override === undefined ? Boolean(globalEnabled) : override;
+}
+
 export function sampleSuggestionFallback(texts: readonly string[], count: number): string[] {
   const pool = [...texts];
   for (let i = 0; i < Math.min(count, pool.length); i++) {

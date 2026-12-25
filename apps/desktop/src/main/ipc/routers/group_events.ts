@@ -46,6 +46,7 @@ const tuningPatchShape = Object.fromEntries(
 };
 
 const configPatchSchema = z.object({
+  enabled: z.boolean().optional(),
   analysisMode: z.enum(GROUP_EVENTS_ANALYSIS_MODES).optional(),
   textProviderRef: agentLabModelSelectionSchema.nullable().optional(),
   textReasoningEffort: z.string().max(64).optional(),
@@ -60,10 +61,10 @@ const configPatchSchema = z.object({
 });
 
 const groupSettingsSchema = z.object({
-  enabled: z.boolean().optional(),
-  autoAnalyze: z.boolean().optional(),
-  autoComic: z.boolean().optional(),
-  collectQuotes: z.boolean().optional(),
+  enabled: z.boolean().nullable().optional(),
+  autoAnalyze: z.boolean().nullable().optional(),
+  autoComic: z.boolean().nullable().optional(),
+  collectQuotes: z.boolean().nullable().optional(),
 });
 
 const comicRequestSchema = z.object({
@@ -144,6 +145,13 @@ export const groupEventsFeatureProcedures = {
     const status = service.getStatus();
     return {
       settings: service.getGroupSettings(input.groupId),
+      overrides: service.getGroupSettingOverrides(input.groupId),
+      globalDefaults: {
+        enabled: status.enabled,
+        autoAnalyze: status.defaultAutoAnalyze,
+        autoComic: status.defaultAutoComic,
+        collectQuotes: status.defaultCollectQuotes,
+      },
       textConfigured: status.textConfigured,
       imageConfigured: status.imageConfigured,
       analysisMode: status.analysisMode,

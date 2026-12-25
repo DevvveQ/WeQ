@@ -357,6 +357,7 @@ function cardStatuses(
   ai.dots = [
     { label: '推荐回复', filled: data.ai.enabled.replySuggestions },
     { label: '意图感知', filled: data.ai.enabled.intentSense },
+    { label: '群聊事件', filled: data.ai.enabled.groupEvents },
     { label: '互动画像', filled: data.ai.enabled.interactionProfile },
   ];
   const enabled = ai.dots.filter((dot) => dot.filled).map((dot) => dot.label);
@@ -369,6 +370,7 @@ function cardStatuses(
     ai.detail = {
       'reply-suggestions': '推荐回复待选模型',
       'intent-sense': '意图感知待选模型',
+      'group-events': '群聊事件待选文本模型',
       'interaction-profile': '互动画像待选模型',
     }[ai.target];
     ai.tone = 'attention';

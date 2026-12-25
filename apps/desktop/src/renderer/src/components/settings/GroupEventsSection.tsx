@@ -8,8 +8,9 @@ import {
   Image as ImageIcon,
   ListFilter,
   Palette,
-  Settings2,
+  type Settings2,
   SlidersHorizontal,
+  Sparkles,
 } from 'lucide-react';
 import type { GroupEventsStatus } from '@weq/service';
 import { COMIC_STYLES, COMIC_STYLE_IDS, type ComicStyleId } from '@weq/service/group-event-styles';
@@ -30,9 +31,10 @@ import { usePageDraftConfirmation, usePageState } from '../PageSnapshots.shared'
 import { useTabActive } from '../RetainedTabs.shared';
 import { FormSelect } from '../FormSelect';
 import { SegmentedControl } from '../SegmentedControl';
-import { ApiModelSelect, ApiReasoningEffortRow } from './ApiModelSelect';
+import { ApiModelRow, ApiReasoningEffortRow } from './ApiModelSelect';
 import { AutoSave } from './AutoSave';
-import { Card, QueryError, Row, SectionHeader, Toggle } from './controls';
+import { Card, Row, Toggle } from './controls';
+import { AiFeatureSettingsLayout } from './AiFeatureSettingsLayout';
 import { AiPrivacySettingsLink } from './AiPrivacySettingsLink';
 import { groupEventsTuningSettingId } from './aiSettingsCatalog';
 
@@ -248,91 +250,102 @@ export function GroupEventsSection() {
   );
 
   return (
-    <div className="weq-set">
-      <SectionHeader title="群聊事件" page="group-events" pageReset />
-      {status.error ? (
-        <QueryError
-          message={status.error.message}
-          retryLabel="重新读取群聊事件设置"
-          retrying={status.isFetching}
-          onRetry={() => void status.refetch()}
-        />
-      ) : null}
+    <AiFeatureSettingsLayout
+      title="群聊事件"
+      page="group-events"
+      resetId="group-events-model"
+      error={status.error}
+      retrying={status.isFetching}
+      onRetry={() => void status.refetch()}
+      basic={
+        <>
+          <Row
+            settingId="group-events-enabled"
+            desc="开启后，未单独配置的群会按「默认行为」运行；单个群也可在会话设置中单独开启或关闭。"
+            control={
+              <Toggle
+                label="启用群聊事件"
+                checked={s?.enabled ?? false}
+                indeterminate={!s}
+                disabled={disabled}
+                onChange={(enabled) => void patch({ enabled })}
+              />
+            }
+          />
+          <Row
+            settingId="group-events-mode"
+            label="模式"
+            desc="设为「手动」时暂停全部群的自动整理，仍可在群聊事件窗口手动整理。"
+            control={
+              <SegmentedControl
+                label="群聊事件模式"
+                value={s ? s.analysisMode : null}
+                disabled={disabled}
+                onChange={(analysisMode) => void patch({ analysisMode })}
+                options={[
+                  { value: 'auto', label: '自动' },
+                  { value: 'manual', label: '手动' },
+                ]}
+              />
+            }
+          />
+        </>
+      }
+      model={
+        <>
+          <ApiModelRow
+            settingId="group-events-text-model"
+            rowLabel="文本模型"
+            label="群聊事件文本模型"
+            value={s?.textProviderRef ?? null}
+            disabled={disabled}
+            capability="chat"
+            allowDefault
+            description={
+              s && !s.textConfigured
+                ? '尚未选择可用的文本模型。缺少文本模型时无法整理事件，选择后即可整理群聊事件。'
+                : '整理群聊事件与生成漫画分镜。只发送必要的消息片段与角色设定。'
+            }
+            onChange={(textProviderRef) => void patch({ textProviderRef })}
+          />
+          <ApiReasoningEffortRow
+            settingId="group-events-text-effort"
+            indent
+            ariaLabel="群聊事件思考强度"
+            model={s?.textProviderRef ?? null}
+            effort={s?.textReasoningEffort ?? ''}
+            disabled={disabled}
+            onChange={(textReasoningEffort) => void patch({ textReasoningEffort })}
+          />
+          <ApiModelRow
+            settingId="group-events-image-model"
+            rowLabel="生图模型"
+            label="群聊事件生图模型"
+            value={s?.imageProviderRef ?? null}
+            disabled={disabled}
+            capability="image"
+            allowDefault
+            description={
+              s && !s.imageConfigured
+                ? !isDefaultModelSelection(s.imageProviderRef)
+                  ? '当前所选生图模型配置不完整或不可用，请在「API 服务」页检查并确认已勾选「生图」能力；仅限制生成漫画，事件整理仍可使用。'
+                  : '尚未选择可用的生图模型。请先在「API 服务」页添加模型并勾选「生图」能力，并设为默认生图模型或在此处单独选择；缺少生图模型时只限制生成漫画，事件整理仍可使用。'
+                : '仅支持 OpenAI 兼容的图片生成接口（/images/generations）。只发送角色设定、画风和分镜。'
+            }
+            onChange={(imageProviderRef) => void patch({ imageProviderRef })}
+          />
+        </>
+      }
+    >
       <Card
-        title="功能与模型"
-        resetId="group-events-model"
-        icon={<Settings2 size={15} strokeWidth={1.8} />}
+        title="默认行为"
+        resetId="group-events-defaults"
+        icon={<Sparkles size={15} strokeWidth={1.8} />}
       >
-        <Row
-          settingId="group-events-mode"
-          label="模式"
-          desc="设为「手动」时暂停全部群的自动整理，仍可在群聊事件窗口手动整理。"
-          control={
-            <SegmentedControl
-              label="群聊事件模式"
-              value={s ? s.analysisMode : null}
-              disabled={disabled}
-              onChange={(analysisMode) => void patch({ analysisMode })}
-              options={[
-                { value: 'auto', label: '自动' },
-                { value: 'manual', label: '手动' },
-              ]}
-            />
-          }
-        />
-        <Row
-          settingId="group-events-text-model"
-          label="文本模型"
-          desc={
-            s && !s.textConfigured
-              ? '尚未选择可用的文本模型。缺少文本模型时无法整理事件，选择后可在群会话设置中开启。'
-              : '整理群聊事件与生成漫画分镜。只发送必要的消息片段与角色设定。'
-          }
-          control={
-            <ApiModelSelect
-              label="群聊事件文本模型"
-              value={s?.textProviderRef ?? null}
-              disabled={disabled}
-              capability="chat"
-              allowDefault
-              onChange={(textProviderRef) => void patch({ textProviderRef })}
-            />
-          }
-        />
-        <ApiReasoningEffortRow
-          settingId="group-events-text-effort"
-          indent
-          ariaLabel="群聊事件思考强度"
-          model={s?.textProviderRef ?? null}
-          effort={s?.textReasoningEffort ?? ''}
-          disabled={disabled}
-          onChange={(textReasoningEffort) => void patch({ textReasoningEffort })}
-        />
-        <Row
-          settingId="group-events-image-model"
-          label="生图模型"
-          desc={
-            s && !s.imageConfigured
-              ? !isDefaultModelSelection(s.imageProviderRef)
-                ? '当前所选生图模型配置不完整或不可用，请在「API 服务」页检查并确认已勾选「生图」能力；仅限制生成漫画，事件整理仍可使用。'
-                : '尚未选择可用的生图模型。请先在「API 服务」页添加模型并勾选「生图」能力，并设为默认生图模型或在此处单独选择；缺少生图模型时只限制生成漫画，事件整理仍可使用。'
-              : '仅支持 OpenAI 兼容的图片生成接口（/images/generations）。只发送角色设定、画风和分镜。'
-          }
-          control={
-            <ApiModelSelect
-              label="群聊事件生图模型"
-              value={s?.imageProviderRef ?? null}
-              disabled={disabled}
-              capability="image"
-              allowDefault
-              onChange={(imageProviderRef) => void patch({ imageProviderRef })}
-            />
-          }
-        />
         <Row
           settingId="group-events-default-auto-analyze"
           label="新群默认自动整理"
-          desc="未单独配置的群开启功能后默认启用自动整理；不会自动开启新群。"
+          desc="未单独配置的群跟随此默认项；单个群可在会话设置中覆盖为开启或关闭。"
           control={
             <Toggle
               label="新群默认自动整理"
@@ -451,21 +464,17 @@ export function GroupEventsSection() {
           label="默认漫画尺寸"
           desc="传给生图模型的画幅尺寸；不同服务商支持的尺寸可能存在差异。"
           control={
-            <FormSelect
-              className="weq-set-input"
-              aria-label="默认漫画尺寸"
-              value={s?.comicImageSize ?? '1024x1536'}
+            <SegmentedControl<ComicImageSize>
+              label="默认漫画尺寸"
+              value={s ? s.comicImageSize : null}
               disabled={disabled}
-              onChange={(event) =>
-                void patch({ comicImageSize: event.target.value as ComicImageSize })
-              }
-            >
-              {COMIC_IMAGE_SIZES.map((size) => (
-                <option key={size} value={size}>
-                  {COMIC_IMAGE_SIZE_LABELS[size].label}
-                </option>
-              ))}
-            </FormSelect>
+              onChange={(comicImageSize) => void patch({ comicImageSize })}
+              options={COMIC_IMAGE_SIZES.map((size) => ({
+                value: size,
+                label: COMIC_IMAGE_SIZE_LABELS[size].short,
+                title: COMIC_IMAGE_SIZE_LABELS[size].label,
+              }))}
+            />
           }
         />
         <GroupEventsTuningRows
@@ -496,8 +505,8 @@ export function GroupEventsSection() {
       ))}
       <Card title="使用说明" icon={<BookImage size={15} strokeWidth={1.8} />}>
         <p className="weq-set-note">
-          群聊事件按群在「会话设置 → 群聊事件」中单独开启，默认关闭。自动整理与自动生成漫画可能产生
-          API 费用。
+          未单独配置的群跟随上方「启用群聊事件」与「默认行为」；也可在「会话设置 →
+          群聊事件」为单个群选择跟随全局、开启或关闭。自动整理与自动生成漫画可能产生 API 费用。
         </p>
         <p className="weq-set-note">
           <ImageIcon size={13} aria-hidden />{' '}
@@ -513,6 +522,6 @@ export function GroupEventsSection() {
           control={<AiPrivacySettingsLink />}
         />
       </Card>
-    </div>
+    </AiFeatureSettingsLayout>
   );
 }

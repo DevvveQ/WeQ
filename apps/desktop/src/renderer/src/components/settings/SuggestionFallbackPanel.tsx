@@ -12,7 +12,11 @@ export function SuggestionFallbackPanel({
   const { status, disabled, patch } = settings;
   const [open, setOpen] = useState(false);
   return (
-    <Card title="回退内容" icon={<List size={15} strokeWidth={1.8} />}>
+    <Card
+      title="回退内容"
+      resetId="suggestion-fallback"
+      icon={<List size={15} strokeWidth={1.8} />}
+    >
       <Row
         settingId="suggestions-fallback-enabled"
         control={

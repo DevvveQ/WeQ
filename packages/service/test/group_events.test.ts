@@ -280,12 +280,43 @@ describe('配置与群隔离', () => {
       'scrapbook_diary',
     );
     expect(normalizeGroupEventsConfig({ comicStyle: 'removed-style' }).comicStyle).toBe('classic');
-    // 旧配置没有 collectQuotes 字段时默认开启。
-    expect(
-      normalizeGroupEventsConfig({ groupOverrides: { 10001: { enabled: true } } }).groupOverrides[
-        '10001'
-      ],
-    ).toEqual({ enabled: true, autoAnalyze: true, autoComic: false, collectQuotes: true });
+    // 仅保存显式覆盖键，缺失键跟随全局默认值（避免升级或局部修改冻结其它项）。
+    const migrated = normalizeGroupEventsConfig({ groupOverrides: { 10001: { enabled: true } } });
+    expect(migrated.enabled).toBe(false);
+    expect(migrated.groupOverrides['10001']).toEqual({ enabled: true });
+  });
+
+  it('全局开关与单群三态覆盖独立：迁移不误开未配置群，null 恢复跟随全局且不冻结未改项', async () => {
+    const harness = makeHarness();
+    const service = makeService(harness);
+    expect(service.getStatus().enabled).toBe(false);
+    expect(service.getGroupSettings(GROUP_A).enabled).toBe(false);
+
+    // 仅修改 GROUP_A 的 enabled，不应把 defaultAutoAnalyze 等未改项写死进覆盖表。
+    await service.setGroupSettings(GROUP_A, { enabled: true });
+    expect(service.getGroupSettingOverrides(GROUP_A)).toEqual({ enabled: true });
+    expect(service.getGroupSettings(GROUP_A).enabled).toBe(true);
+    expect(service.getGroupSettings(GROUP_B).enabled).toBe(false);
+
+    // 修改全局默认自动整理后，未覆盖 autoAnalyze 的 GROUP_A 会跟随变化。
+    await service.setConfig({ defaultAutoAnalyze: false });
+    expect(service.getGroupSettings(GROUP_A).autoAnalyze).toBe(false);
+
+    // 全局开启后，未覆盖 GROUP_B 跟随开启；显式关闭 GROUP_B 后保持关闭。
+    await service.setConfig({ enabled: true });
+    expect(service.getGroupSettings(GROUP_B).enabled).toBe(true);
+    await service.setGroupSettings(GROUP_B, { enabled: false });
+    expect(service.getGroupSettings(GROUP_B).enabled).toBe(false);
+
+    // 传 null 清除覆盖，恢复跟随全局并清理空覆盖记录。
+    await service.setGroupSettings(GROUP_B, { enabled: null });
+    expect(service.getGroupSettingOverrides(GROUP_B)).toEqual({});
+    expect(service.getGroupSettings(GROUP_B).enabled).toBe(true);
+
+    // 全局关闭后，未覆盖 GROUP_B 跟随关闭，而显式开启的 GROUP_A 保持开启。
+    await service.setConfig({ enabled: false });
+    expect(service.getGroupSettings(GROUP_B).enabled).toBe(false);
+    expect(service.getGroupSettings(GROUP_A).enabled).toBe(true);
   });
 });
 
