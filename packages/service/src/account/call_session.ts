@@ -19,6 +19,7 @@
  * push，所以没有「被动接听」这条路径。
  */
 
+import { isIP } from 'node:net';
 import { networkInterfaces } from 'node:os';
 import {
   AUDIO_STX,
@@ -32,6 +33,7 @@ import {
   GCS_STX,
   GCS_TYPE_ID_BASE,
   GcsBodyType,
+  type GcsReportPath,
   OPUS_SILENCE,
   RELAY_CHANNEL,
   RELAY_HEADER_LEN,
@@ -470,6 +472,21 @@ function normalizeHost(address: string): string {
   return mapped;
 }
 
+function channelAddress(address: string): Uint8Array | null {
+  const ip = normalizeHost(address);
+  if (isIP(ip) === 4) return Uint8Array.from(ip.split('.').map(Number));
+  if (isIP(ip) !== 6 || ip.includes('.')) return null;
+  const [left, right] = ip.split('%')[0]!.split('::');
+  const groups = left ? left.split(':') : [];
+  const tail = right ? right.split(':') : [];
+  const bytes = Buffer.alloc(16);
+  for (const [i, part] of groups.entries()) bytes.writeUInt16BE(Number.parseInt(part, 16), i * 2);
+  for (const [i, part] of tail.entries()) {
+    bytes.writeUInt16BE(Number.parseInt(part, 16), (8 - tail.length + i) * 2);
+  }
+  return bytes;
+}
+
 function endpointKey(address: string, port: number): string {
   return `[${normalizeHost(address)}]:${port}`;
 }
@@ -824,6 +841,8 @@ export class CallSession {
   private frameCounter = 0;
   private sampleBase = 0;
   private statusReportSeq = 0;
+  private lastFlowTypeId = 0;
+  private reportStart = 0;
   private qfbSeq = 0;
   /** 上一组音频的 RS 校验行 + 帧长 + 锚帧 tick。 */
   private fecParity: Uint8Array[] | null = null;
@@ -1388,12 +1407,21 @@ export class CallSession {
 
   private startStatusReport(): void {
     if (this.statusTimer !== null) return;
+    this.reportStart = this.timers.now();
     this.statusTimer = this.timers.setInterval(() => this.sendStatusReport(), STATUS_REPORT_MS);
   }
 
   private sendStatusReport(): void {
     if (!this.room) return;
     this.statusReportSeq++;
+    const end = this.timers.now();
+    const paths: GcsReportPath[] = [];
+    const server = this.gcs && channelAddress(this.gcs.ip);
+    if (server && this.gcs) paths.push({ kind: 2, ip: server, port: this.gcs.port });
+    if (!this.opts.disableP2P && this.peerDirect && this.mediaPath !== 'server') {
+      const ip = channelAddress(this.peerDirect.address);
+      if (ip && this.peerDirect.port > 0) paths.push({ kind: 1, ip, port: this.peerDirect.port });
+    }
     const videoCall = this.opts.media === 'video' || this.videoSending;
     this.send(
       buildStatusReport({
@@ -1402,6 +1430,9 @@ export class CallSession {
         sessionTs: this.sessionTs,
         typeId: this.nextTypeId(),
         localIPv4: this.network.localIPv4,
+        paths,
+        period: { start: this.reportStart, end },
+        flowTypeId: this.lastFlowTypeId,
         sendPackets: this.periodSent,
         recvPackets: this.periodReceived,
         sendBytes: this.periodAudioBytes,
@@ -1417,6 +1448,7 @@ export class CallSession {
         receivedVideoPackets: this.videoPacketsInPeriod,
       }),
     );
+    this.reportStart = end;
     this.lastVideoSent = undefined;
     this.videoPacketsInPeriod = 0;
     this.periodSent = 0;
@@ -1625,6 +1657,8 @@ export class CallSession {
         break;
       case GcsBodyType.videoConfigPush: {
         this.ackPush(packet.typeId, packet.bodyType, packet.body);
+        // 流控确认独立于编码切换，无视频档位的 bt19 也要在下一报回填。
+        this.lastFlowTypeId = packet.typeId;
         const config = parseVideoConfig(packet.body);
         const previous = this.requestedVideo;
         if (

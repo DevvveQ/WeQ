@@ -802,6 +802,43 @@ describe('发送视频', () => {
     expect(pbGetBytes(states[0]!.head, 5)).toEqual(new Uint8Array(80).fill(1));
   });
 
+  it('视频首报填写通道和统计窗口，持续确认最新 bt19，包括无编码配置的推送', async () => {
+    const ctx = makeSession({ media: 'video' });
+    await ctx.session.start();
+    ctx.transport.deliver(authRspPacket());
+    ctx.transport.deliver(notifyPacket(CallEvent.ringing));
+    const flow = (typeId: number) =>
+      ctx.transport.deliver(
+        buildGcsPacket(
+          buildGcsHead({
+            roomId: 777n,
+            selfUin: 12345,
+            sessionTs: 555,
+            typeId,
+            bodyType: GcsBodyType.videoConfigPush,
+          }),
+          pbVarint(6, 0),
+        ),
+      );
+    flow(200);
+    await ctx.timers.advanceAsync(150);
+    ctx.transport.deliver(videoStatePacket(VideoStateCode.ready));
+    flow(201);
+    flow(202);
+    await ctx.timers.advanceAsync(3850);
+    const bodies = ctx.transport.sent
+      .map(({ data }) => parseGcsPacket(data))
+      .filter((p) => p?.bodyType === GcsBodyType.statusReport)
+      .map((p) => p!.body);
+    expect(bodies.map((b) => pbGetVarint(b, 20))).toEqual([200, 202, 202]);
+    const first = bodies[0]!;
+    expect([8, 13, 40, 42].map((k) => pbGetVarint(first, k))).toEqual([0, 0, 0, 0]);
+    expect(pbGetBytes(first, 2)).toEqual(pbGetBytes(bodies[1]!, 1));
+    const channel = pbGetBytes(first, 18)!;
+    expect(pbGetVarint(channel, 1)).toBe(2);
+    expect(pbGetVarint(pbGetBytes(channel, 2)!, 2)).toBe(8000);
+  });
+
   it('视频通话等待振铃后才上报，重复 ready 不重复发送初始报告', async () => {
     const ctx = makeSession({ media: 'video' });
     await ctx.session.start();
