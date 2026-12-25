@@ -1,6 +1,8 @@
-import { useEffect, useState, type ImgHTMLAttributes } from 'react';
+import { useContext, useEffect, useState, type ImgHTMLAttributes } from 'react';
 import { useDataSaver } from '../lib/dataSaver';
 import { inlineImageUrl, interactiveMediaUrl } from '../lib/resourceUrl';
+import { CardImagePreviewContext } from './CardPreviewImage.shared';
+import { openMediaPreview } from './mediaPreviewStore.shared';
 import { useTabActive } from './RetainedTabs.shared';
 import { ShimmerImage } from './ShimmerImage';
 
@@ -9,8 +11,11 @@ function CardImage(props: ImgHTMLAttributes<HTMLImageElement>) {
   return (
     <img
       {...props}
-      style={ready ? undefined : { visibility: 'hidden' }}
-      onLoad={() => setReady(true)}
+      style={ready ? props.style : { ...props.style, visibility: 'hidden' }}
+      onLoad={(event) => {
+        setReady(true);
+        props.onLoad?.(event);
+      }}
     />
   );
 }
@@ -23,6 +28,7 @@ export function CardPreviewImage({
   retryPlaceholder,
   hideUnavailable,
   mediaLoading,
+  previewable,
 }: {
   src: string;
   className: string;
@@ -32,7 +38,11 @@ export function CardPreviewImage({
   retryPlaceholder?: string | undefined;
   hideUnavailable?: boolean;
   mediaLoading?: boolean;
+  /** 显式控制是否允许点击查看大图；缺省继承外层 CardImagePreviewContext。 */
+  previewable?: boolean;
 }) {
+  const inheritedPreviewable = useContext(CardImagePreviewContext);
+  const canPreview = previewable ?? inheritedPreviewable;
   const limited = useDataSaver((state) => state.enabled && !state.behavior.dataSaverLinkPreviews);
   const automatic = inlineImageUrl(src, 'link-preview');
   const [requested, setRequested] = useState('');
@@ -95,14 +105,41 @@ export function CardPreviewImage({
       </button>
     );
   }
-  const props = {
-    className,
+  const openPreview = (ownerDocument: Document) => {
+    openMediaPreview({
+      items: [{ key: url, kind: 'image', src: url }],
+      initialKey: url,
+      label: '图片预览',
+      ownerDocument,
+    });
+  };
+  const props: ImgHTMLAttributes<HTMLImageElement> = {
+    className: canPreview ? `${className} weq-card-preview-zoomable` : className,
     src: url,
     alt: '',
     loading: requested === automatic ? ('eager' as const) : ('lazy' as const),
     onError: () => {
       setFailure({ primary, failed: [...failed, url] });
     },
+    ...(canPreview
+      ? {
+          role: 'button',
+          tabIndex: 0,
+          title: '点击查看大图',
+          'aria-label': '查看大图',
+          onClick: (event) => {
+            event.stopPropagation();
+            openPreview(event.currentTarget.ownerDocument);
+          },
+          onKeyDown: (event) => {
+            if (event.key === 'Enter' || event.key === ' ') {
+              event.preventDefault();
+              event.stopPropagation();
+              openPreview(event.currentTarget.ownerDocument);
+            }
+          },
+        }
+      : {}),
   };
   return mediaLoading ? (
     <ShimmerImage key={url} {...props} mediaLoading />

@@ -54,6 +54,7 @@ import { GrayTipNamesContext } from '../../lib/grayTipProfile';
 import { selfIdentityValues } from '../../lib/selfIdentity';
 import { cachedAvatarUrl } from '../../lib/avatarCache';
 import { CardPreviewImage } from '../CardPreviewImage';
+import { CardImagePreviewContext } from '../CardPreviewImage.shared';
 import {
   resolveArkCard,
   resolveGiftArk,
@@ -140,6 +141,7 @@ function ArkShell({
           ? () => navigate(target)
           : openHandler(jump);
   const linkTitle = groupAlbumTarget && openGroupAlbum ? '查看群相册' : jump;
+  const allowImagePreview = !activation && !onOpen && !navigationBlocked;
   return (
     <div
       className={className ? `weq-ark-container ${className}` : 'weq-ark-container'}
@@ -170,7 +172,11 @@ function ArkShell({
         }
       }}
     >
-      <div className="weq-ark-content">{children}</div>
+      <div className="weq-ark-content">
+        <CardImagePreviewContext.Provider value={allowImagePreview}>
+          {children}
+        </CardImagePreviewContext.Provider>
+      </div>
       {footer}
     </div>
   );
@@ -1109,6 +1115,7 @@ function ArkLocation({
               src={mapSrc}
               label="加载地图"
               hideUnavailable
+              previewable={!onOpen}
             />
           ) : null}
           <MapPin className="weq-ark-map-pin" size={28} strokeWidth={2.2} />

@@ -209,7 +209,12 @@ export function QqDynamic({
         {content ? <div className="weq-dynamic-content">{content}</div> : null}
 
         {coverUrl ? (
-          <CardPreviewImage className="weq-dynamic-cover" src={coverUrl} hideUnavailable />
+          <CardPreviewImage
+            className="weq-dynamic-cover"
+            src={coverUrl}
+            hideUnavailable
+            previewable={!onOpen}
+          />
         ) : null}
 
         {highlights.length > 0 ? (

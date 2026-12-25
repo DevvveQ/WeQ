@@ -8300,6 +8300,9 @@ html[data-theme='dark'] .weq-ark-container.weq-ark-vote:hover {
   color: var(--weq-fg-secondary);
   cursor: pointer;
 }
+.weq-card-preview-zoomable {
+  cursor: zoom-in;
+}
 .weq-ark-map-img.weq-card-load-image {
   inset: auto 8px 8px auto;
   width: auto;
