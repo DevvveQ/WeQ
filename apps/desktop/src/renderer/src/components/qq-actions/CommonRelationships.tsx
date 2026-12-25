@@ -2,7 +2,7 @@ import { activateProfile } from '../../lib/profileClick';
 import { replaceEqualDeep } from '@tanstack/react-query';
 import { EmptyState } from '../EmptyState';
 import { useContext, useId, useRef, useState } from 'react';
-import { X, RefreshCw, UsersRound } from 'lucide-react';
+import { X, UsersRound } from 'lucide-react';
 import { trpc } from '../../trpc/client';
 import { useQQWriteSession } from '../../hooks/useQQWriteSession';
 import { Modal } from '../Dialog';
@@ -10,6 +10,7 @@ import { withQQAccountScope } from './shared.shared';
 import { GroupAvatar } from '../exportAvatars';
 import { GroupProfileDialog } from '../lazyMainPanels';
 import { ContactRow } from '../contactProfile/ContactRow';
+import { AsyncFieldStatusIcon } from '../AsyncFieldStatusIcon';
 import { NumericText } from '../NumericText';
 import { ConversationDirectoryContext } from '../../lib/conversationDirectory';
 import { avatarFromGroupCode } from '../../lib/avatarResolver';
@@ -71,17 +72,24 @@ function CommonRelationshipsBody({ uin, onNavigate }: { uin: string; onNavigate?
             avatar: avatarFromGroupCode(selected.groupCode) ?? '',
           })
         : undefined;
+  const hasError = Boolean(query.error || query.data?.friendError || query.data?.groupError);
+  const hasGroupError = Boolean(query.error || query.data?.groupError);
+  const errorIcon = hasError ? (
+    <AsyncFieldStatusIcon
+      status="error"
+      label="共同关系"
+      error="共同关系读取失败"
+      retrying={query.isFetching}
+      onRetry={() => void query.refetch()}
+    />
+  ) : null;
   if (uin === session.binding?.expectedAccountUin) return null;
   return (
     <>
       <ContactRow
         label="共同好友"
-        empty={
-          displayedCount == null &&
-          !query.error &&
-          !query.data?.friendError &&
-          !query.data?.groupError
-        }
+        empty={displayedCount == null && !query.isFetching && !hasError}
+        status={displayedCount != null ? errorIcon : null}
       >
         {countsDiffer ? (
           <>
@@ -93,36 +101,33 @@ function CommonRelationshipsBody({ uin, onNavigate }: { uin: string; onNavigate?
               <NumericText>{friendCount}</NumericText>
             </span>
           </>
-        ) : displayedCount == null ? null : (
+        ) : displayedCount != null ? (
           <NumericText>{displayedCount}</NumericText>
-        )}
-        {query.error || query.data?.friendError || query.data?.groupError ? (
-          <button
-            className="weq-profile-row-copy"
-            type="button"
-            title="重新读取共同关系"
-            aria-label="重新读取共同关系"
-            disabled={query.isFetching}
-            onClick={() => void query.refetch()}
-          >
-            <RefreshCw size={12} />
-          </button>
-        ) : undefined}
+        ) : hasError && !query.isFetching ? (
+          errorIcon
+        ) : query.isFetching ? (
+          <AsyncFieldStatusIcon status="loading" label="共同好友" />
+        ) : null}
       </ContactRow>
-      <ContactRow label="共同群" empty={!query.data?.groups}>
-        <button
-          ref={anchor}
-          type="button"
-          className="weq-contact-value"
-          disabled={!query.data?.groups}
-          onClick={() => setOpen((value) => !value)}
-          aria-expanded={open}
-          aria-haspopup="dialog"
-          title="查看共同群列表"
-          aria-label="查看共同群列表"
-        >
-          <NumericText>{query.data?.groups?.length ?? 0}</NumericText>
-        </button>
+      <ContactRow label="共同群" empty={!query.data?.groups && !query.isFetching && !hasGroupError}>
+        {query.data?.groups ? (
+          <button
+            ref={anchor}
+            type="button"
+            className="weq-contact-value"
+            onClick={() => setOpen((value) => !value)}
+            aria-expanded={open}
+            aria-haspopup="dialog"
+            title="查看共同群列表"
+            aria-label="查看共同群列表"
+          >
+            <NumericText>{query.data.groups.length}</NumericText>
+          </button>
+        ) : hasGroupError && !query.isFetching ? (
+          errorIcon
+        ) : query.isFetching ? (
+          <AsyncFieldStatusIcon status="loading" label="共同群" />
+        ) : null}
       </ContactRow>
       {open && (
         <Modal

@@ -284,13 +284,20 @@ it('离线、失败、读取中不展示旧结果，无刷新按钮，失败使�
     state.available = true;
     state.error = true;
     f.update();
-    expect(f.host.textContent).toContain('读取失败');
+    const errorStatus = f.host.querySelector('[data-status="error"]');
+    expect(errorStatus?.getAttribute('aria-label')).toContain('读取失败');
+    expect(f.host.querySelector('button')).toBeNull();
     expect(f.host.textContent).not.toContain('线索接口返回的群名');
     state.data = null;
     state.error = false;
     state.fetching = true;
     f.update();
-    expect(f.host.textContent).toContain('读取中');
+    const labels = [...f.host.querySelectorAll('.weq-profile-data-label')].map((el) =>
+      el.textContent?.trim(),
+    );
+    expect(labels).toEqual(['添加时间', '添加方向', '添加来源']);
+    expect(f.host.querySelectorAll('[data-status="loading"]')).toHaveLength(3);
+    expect(f.host.textContent).not.toContain('验证消息');
     expect(f.host.querySelector('button')).toBeNull();
   } finally {
     f.close();

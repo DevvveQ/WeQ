@@ -676,6 +676,22 @@ export class GroupInfoService {
     if (this.memberRosterCache) this.memberRosterCache.history = history;
   }
 
+  async getSelfJoinTime(groupCode: bigint): Promise<number | undefined> {
+    try {
+      const member = this.session.selfUid
+        ? await this.session.groupMembers.getMember(groupCode, this.session.selfUid)
+        : (
+            await this.session.groupMembers.getMembersByUins(groupCode, [
+              BigInt(this.session.context.uin),
+            ])
+          )[0];
+      if (member?.memberFlag === 0 && member.joinTime > 1) return member.joinTime;
+    } catch {
+      /* 在线资料仍可交付；本地本人记录缺失不触发全群查询。 */
+    }
+    return undefined;
+  }
+
   async getExtendedProfile(
     groupId: number,
     refresh = false,
@@ -685,21 +701,10 @@ export class GroupInfoService {
   ) {
     const result = await this.groupProfiles.read(groupId, refresh, force, priority);
     let joinedAt = result.profile?.joinedAt ?? null;
-    let localJoinedAt: number | undefined;
-    if (joinedAt === null && readLocalJoinTime) {
-      try {
-        const member = this.session.selfUid
-          ? await this.session.groupMembers.getMember(BigInt(groupId), this.session.selfUid)
-          : (
-              await this.session.groupMembers.getMembersByUins(BigInt(groupId), [
-                BigInt(this.session.context.uin),
-              ])
-            )[0];
-        if (member?.memberFlag === 0 && member.joinTime > 1) localJoinedAt = member.joinTime;
-      } catch {
-        /* 在线资料仍可交付；本地本人记录缺失不触发全群查询。 */
-      }
-    }
+    const localJoinedAt =
+      joinedAt === null && readLocalJoinTime
+        ? await this.getSelfJoinTime(BigInt(groupId))
+        : undefined;
     // 再检查账号读取生命周期，拒绝本地查询期间关闭后的迟到结果。
     this.groupProfiles.assertActive();
     if (result.profile && result.updatedAt)

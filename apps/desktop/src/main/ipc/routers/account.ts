@@ -5478,10 +5478,19 @@ export const accountRouter = router({
   getGroupDetail: directoryProcedure
     .input(exportAccountBindingInput.extend({ groupCode: z.string().min(1) }))
     .query(async ({ input }) => {
-      const detail = await scopedGroupRead(input, (services) =>
-        services.groupInfo.getGroupDetail(BigInt(input.groupCode)),
-      );
-      return detail ? groupDetailToWire(detail) : null;
+      return scopedGroupRead(input, async (services) => {
+        const groupCode = BigInt(input.groupCode);
+        const detail = await services.groupInfo.getGroupDetail(groupCode);
+        if (!detail) return null;
+        const selfJoinedAt =
+          detail.leaveFlag === 0 && typeof services.groupInfo.getSelfJoinTime === 'function'
+            ? await services.groupInfo.getSelfJoinTime(groupCode)
+            : undefined;
+        return {
+          ...groupDetailToWire(detail),
+          ...(typeof selfJoinedAt === 'number' && selfJoinedAt > 1 ? { selfJoinedAt } : {}),
+        };
+      });
     }),
 
   getGroupExtendedProfile: procedure

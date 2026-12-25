@@ -11,6 +11,7 @@ import { avatarFromGroupCode } from '../../lib/avatarResolver';
 import { GroupAvatar } from '../exportAvatars';
 import { sharedGroupConversation } from '../ark/groupShareCard';
 import { TimeLabel } from '../TimeLabel';
+import { AsyncFieldStatusIcon } from '../AsyncFieldStatusIcon';
 import { withQQAccountScope } from './shared.shared';
 import '../../styles/friend-clue.css';
 
@@ -107,20 +108,35 @@ function FriendClueBody({ uid }: { uid: string }) {
   );
   const data = query.data?.uid === uid ? query.data : null;
   const addedAt = unixDate(data?.addedAt);
-  const pending = query.isFetching;
-  const empty = !session.available
-    ? '暂不可读取'
-    : pending
-      ? '读取中'
-      : query.error
-        ? '读取失败'
-        : null;
+  const pending = session.available && !data && query.isFetching;
+  if (!session.available) {
+    return <ContactRow label="添加时间" value="暂不可读取" />;
+  }
+  if (!data && pending) {
+    return (
+      <>
+        <ContactRow label="添加时间">
+          <AsyncFieldStatusIcon status="loading" label="添加时间" />
+        </ContactRow>
+        <ContactRow label="添加方向">
+          <AsyncFieldStatusIcon status="loading" label="添加方向" />
+        </ContactRow>
+        <ContactRow label="添加来源">
+          <AsyncFieldStatusIcon status="loading" label="添加来源" />
+        </ContactRow>
+      </>
+    );
+  }
+  if (!data && query.error) {
+    return (
+      <ContactRow label="添加时间">
+        <AsyncFieldStatusIcon status="error" label="添加时间" error="添加时间读取失败" />
+      </ContactRow>
+    );
+  }
   return (
     <>
-      <ContactRow
-        label="添加时间"
-        value={data ? addedAt ? <TimeLabel value={addedAt} /> : null : empty}
-      />
+      <ContactRow label="添加时间" value={addedAt ? <TimeLabel value={addedAt} /> : null} />
       {data && (
         <>
           <ContactRow

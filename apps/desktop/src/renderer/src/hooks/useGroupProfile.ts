@@ -154,6 +154,10 @@ export function useGroupProfile(
     ? metrics.data?.rows[`group:${conversation.id}`]?.joinedAt?.value
     : null;
   const local = detail.data;
+  const localJoinedAt =
+    enabled && local?.groupCode === conversation.id && local.selfJoinedAt && local.selfJoinedAt > 1
+      ? local.selfJoinedAt
+      : null;
   const entranceQ = useGroupEntranceQuestion(
     conversation.id,
     binding,
@@ -225,7 +229,10 @@ export function useGroupProfile(
       forceExtended.current = true;
       void extended.refetch();
     },
-    joinedAt: joinedAt ?? (typeof cachedJoin === 'number' && cachedJoin > 1 ? cachedJoin : null),
+    joinedAt:
+      joinedAt ??
+      localJoinedAt ??
+      (typeof cachedJoin === 'number' && cachedJoin > 1 ? cachedJoin : null),
     binding,
     scope: key,
     members: mergeGroupPreviewMembers([

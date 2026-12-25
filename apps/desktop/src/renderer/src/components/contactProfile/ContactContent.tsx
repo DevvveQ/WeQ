@@ -114,8 +114,6 @@ const automaticFields: readonly ContactCardContent[] = [
   'description',
   'email',
   'friendClue',
-  'botDescription',
-  'botFeatures',
 ];
 
 /** 联系人资料页正文与名片身份区共享的备注 / 编号 / 签名渲染数据。 */
@@ -278,6 +276,14 @@ function useContactIdentityExtras({
           text={signatureText}
           updated={signatureTime}
           historyUin={signatureHistoryUin}
+          loading={
+            !localOnly &&
+            !self &&
+            !signatureText.trim() &&
+            !online.data &&
+            online.isFetching &&
+            settings?.visible.signature !== false
+          }
         />
       )
     ) : null,
@@ -632,7 +638,27 @@ function ContactStats({
   const query = useContactStats(person.identityValue, uid, field);
   const value = query.data?.[field];
   const label = field === 'level' ? 'QQ 等级' : '累计获赞';
-  if (typeof value !== 'number') return <ContactRow label={label} value={null} />;
+  if (typeof value !== 'number') {
+    if (!query.data && query.isFetching)
+      return (
+        <ContactRow label={label}>
+          <AsyncFieldStatusIcon status="loading" label={label} />
+        </ContactRow>
+      );
+    if (query.error)
+      return (
+        <ContactRow label={label}>
+          <AsyncFieldStatusIcon
+            status="error"
+            label={label}
+            error={`${label}读取失败`}
+            retrying={query.isFetching}
+            onRetry={() => void query.refetch()}
+          />
+        </ContactRow>
+      );
+    return <ContactRow label={label} value={null} />;
+  }
   if (field === 'level')
     return (
       <ContactRow label={label}>
@@ -673,13 +699,22 @@ function ExtraField({
     { ...PROFILE_QUERY_OPTIONS, enabled: active && session.available },
   );
   const data = query.data?.targetUin === person.identityValue ? query.data : null;
-  if (field === 'hometown')
-    return (
-      <ContactRow
-        label="家乡"
-        value={data?.hometownText || fallbackValue || data?.errors.hometown}
-      />
-    );
+  if (field === 'hometown') {
+    const hometown = data?.hometownText || fallbackValue;
+    if (!hometown && (data?.errors.hometown || query.error))
+      return (
+        <ContactRow label="家乡">
+          <AsyncFieldStatusIcon
+            status="error"
+            label="家乡"
+            error="家乡读取失败"
+            retrying={query.isFetching}
+            onRetry={() => void query.refetch()}
+          />
+        </ContactRow>
+      );
+    return <ContactRow label="家乡" value={hometown} />;
+  }
   if (field === 'company')
     return <ContactRow label="公司" value={data?.company || fallbackValue} />;
   if (field === 'description')
@@ -707,7 +742,15 @@ function EnergyRow({ person }: { person: ProfilePerson }) {
   );
 }
 
-function LabelsRow({ person, preview }: { person: ProfilePerson; preview: boolean }) {
+function LabelsRow({
+  person,
+  preview,
+  isFriend,
+}: {
+  person: ProfilePerson;
+  preview: boolean;
+  isFriend: boolean;
+}) {
   const self = useSelfProfileFields();
   const session = useQQWriteSession(`profile-extras:${person.identityValue}`, true);
   const input = {
@@ -727,8 +770,27 @@ function LabelsRow({ person, preview }: { person: ProfilePerson; preview: boolea
         {fallback.join(' · ') || '未设置'}
       </ProfileDisplayEntry>
     );
-  if (!(data ? data.labels.length : fallback.length))
+  if (!(data ? data.labels.length : fallback.length)) {
+    if (!self && isFriend && !data && query.isFetching)
+      return (
+        <ContactRow label="标签">
+          <AsyncFieldStatusIcon status="loading" label="标签" />
+        </ContactRow>
+      );
+    if (!self && isFriend && !data && query.error)
+      return (
+        <ContactRow label="标签">
+          <AsyncFieldStatusIcon
+            status="error"
+            label="标签"
+            error="标签读取失败"
+            retrying={query.isFetching}
+            onRetry={() => void query.refetch()}
+          />
+        </ContactRow>
+      );
     return <ContactRow label="标签" value={self ? '未设置' : null} />;
+  }
   return (
     <ContactRow
       label="标签"
@@ -898,11 +960,13 @@ function SignatureRow({
   historyUin,
   updated,
   unframed = false,
+  loading = false,
 }: {
   text: string;
   historyUin?: string;
   updated?: string | null;
   unframed?: boolean;
+  loading?: boolean;
 }) {
   const hasHistory = useContactFieldHistoryAvailable('个性签名');
   const [open, setOpen] = useState(false);
@@ -924,6 +988,15 @@ function SignatureRow({
     return () => observer?.disconnect();
   }, [text]);
   const empty = !text.trim();
+  if (empty && loading) {
+    return unframed ? (
+      <AsyncFieldStatusIcon status="loading" label="个性签名" />
+    ) : (
+      <ContactRow label="个性签名">
+        <AsyncFieldStatusIcon status="loading" label="个性签名" />
+      </ContactRow>
+    );
+  }
   if (empty && !updated && !historyUin)
     return hasHistory ? <ContactRow label="个性签名" value={null} /> : null;
   const body = (
@@ -1095,7 +1168,7 @@ export function ContactGroupContent({
 }
 
 function MemberJoinMethod({
-  action: { member, memberTarget, memberLoading },
+  action: { member, memberTarget },
 }: {
   action: ReturnType<typeof useGroupMemberUnmute>;
 }) {
@@ -1112,12 +1185,6 @@ function MemberJoinMethod({
   const method = member?.joinMethod ?? query.data;
   if (method === 'invite') return <ContactRow label="进群方式" value="受邀入群" />;
   if (method === 'approve') return <ContactRow label="进群方式" value="申请获批" />;
-  if (memberLoading || query.isInitialLoading)
-    return (
-      <ContactRow label="进群方式">
-        <AsyncFieldStatusIcon status="loading" label="进群方式" />
-      </ContactRow>
-    );
   if (query.error)
     return (
       <ContactRow label="进群方式">
@@ -1130,7 +1197,8 @@ function MemberJoinMethod({
         />
       </ContactRow>
     );
-  return <ContactRow label="进群方式" value="未知（暂无入群记录）" />;
+  // 进群方式仅查询本地灰条与入群通知，无耗时网络请求：加载中或暂无记录均不占位。
+  return null;
 }
 
 function MemberMuteUntil({ action }: { action: ReturnType<typeof useGroupMemberUnmute> }) {
@@ -1246,6 +1314,15 @@ export function ContactContent({
   );
   const space = onlineFallback ? spaceQuery.data : undefined;
   const spacePersonal = space?.personal;
+  const spaceFetching = Boolean(
+    onlineFallback &&
+      !self &&
+      needsSpace &&
+      spaceSession.available &&
+      !spaceQuery.data &&
+      spaceQuery.isFetching,
+  );
+  const onlineBasicFetching = Boolean(onlineFallback && !self && !online.data && online.isFetching);
   const displayedAge = ageValue ?? spacePersonal?.age;
   const spaceBloodType = spacePersonal?.bloodType;
   const spaceName = space?.name.trim();
@@ -1279,6 +1356,7 @@ export function ContactContent({
           key={person.identityValue}
           text={signatureText}
           historyUin={personal && !preview ? person.identityValue : undefined}
+          loading={!signatureText.trim() && !online.data && onlineBasicFetching}
         />
       ) : null,
     signatureUpdated: (
@@ -1290,28 +1368,55 @@ export function ContactContent({
     ),
     gender: (
       <SelfProfileSlot field="gender">
-        <ContactRow label="性别" value={genderValue || spacePersonal?.gender} />
+        {genderValue || spacePersonal?.gender ? (
+          <ContactRow label="性别" value={genderValue || spacePersonal?.gender} />
+        ) : (!localGender && onlineBasicFetching) || spaceFetching ? (
+          <ContactRow label="性别">
+            <AsyncFieldStatusIcon status="loading" label="性别" />
+          </ContactRow>
+        ) : (
+          <ContactRow label="性别" value={null} />
+        )}
       </SelfProfileSlot>
     ),
     age: (
       <SelfProfileSlot field="age">
-        <ContactRow
-          label="年龄"
-          value={displayedAge == null ? null : <NumericText>{`${displayedAge} 岁`}</NumericText>}
-        />
+        {displayedAge != null ? (
+          <ContactRow label="年龄" value={<NumericText>{`${displayedAge} 岁`}</NumericText>} />
+        ) : (birth.age === null && onlineBasicFetching) || spaceFetching ? (
+          <ContactRow label="年龄">
+            <AsyncFieldStatusIcon status="loading" label="年龄" />
+          </ContactRow>
+        ) : (
+          <ContactRow label="年龄" value={null} />
+        )}
       </SelfProfileSlot>
     ),
     birthday: (
       <SelfProfileSlot field="birthday">
-        <ContactBirthdayRow birth={birth} fallback={spacePersonal?.birthday} />
+        {!hasBirthday && !spacePersonal?.birthday && spaceFetching ? (
+          <ContactRow label="生日">
+            <AsyncFieldStatusIcon status="loading" label="生日" />
+          </ContactRow>
+        ) : (
+          <ContactBirthdayRow birth={birth} fallback={spacePersonal?.birthday} />
+        )}
       </SelfProfileSlot>
     ),
     constellation: (
       <SelfProfileSlot field="constellation">
-        <ContactRow
-          label="星座"
-          value={birth.constellation?.name ?? spacePersonal?.constellation}
-        />
+        {(birth.constellation?.name ?? spacePersonal?.constellation) ? (
+          <ContactRow
+            label="星座"
+            value={birth.constellation?.name ?? spacePersonal?.constellation}
+          />
+        ) : spaceFetching ? (
+          <ContactRow label="星座">
+            <AsyncFieldStatusIcon status="loading" label="星座" />
+          </ContactRow>
+        ) : (
+          <ContactRow label="星座" value={null} />
+        )}
       </SelfProfileSlot>
     ),
     zodiac: <ContactRow label="生肖" value={chineseZodiacText(ext?.zodiac)} />,
@@ -1375,7 +1480,7 @@ export function ContactContent({
       ),
     labels: personal ? (
       <ProfileDisplayEntry field="personalityLabels" unframed>
-        <LabelsRow person={person} preview={preview} />
+        <LabelsRow person={person} preview={preview} isFriend={relationship === 'friend'} />
       </ProfileDisplayEntry>
     ) : null,
     photos: ext?.album.length ? (

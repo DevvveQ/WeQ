@@ -135,6 +135,7 @@ export interface GroupDetailWire {
     latitude?: number;
     locationName?: string;
   };
+  selfJoinedAt?: number;
 }
 
 export interface GroupMemberWire {
