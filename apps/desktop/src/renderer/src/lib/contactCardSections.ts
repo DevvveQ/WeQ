@@ -8,11 +8,11 @@ import {
 export const CONTACT_CARD_SECTIONS = [
   { key: 'identity', title: '身份区' },
   { key: 'basic', title: '个人资料' },
-  { key: 'history', title: '历史记录' },
   { key: 'account', title: 'QQ 账号' },
   { key: 'social', title: '与我的关系' },
   { key: 'display', title: '个性展示' },
   { key: 'bot', title: '机器人信息' },
+  { key: 'history', title: '历史记录' },
 ] as const;
 export type ContactCardGroup = (typeof CONTACT_CARD_SECTIONS)[number]['key'] | 'tech';
 

@@ -139,9 +139,6 @@ export function ContactCardSettings() {
             <Card
               title={section.title}
               icon={sectionIcons[section.key]}
-              desc={
-                section.key === 'history' ? '只影响名片入口，完整资料页始终可查看。' : undefined
-              }
               settingId={`contact-card-${section.key}-fields`}
             >
               <ContactFieldSort

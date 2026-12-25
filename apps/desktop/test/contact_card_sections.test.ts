@@ -12,7 +12,7 @@ describe('名片设置分区', () => {
     const groups = new Set<string>(keys);
     for (const [field] of CONTACT_CARD_FIELDS)
       expect(groups.has(contactCardFieldGroup(field))).toBe(true);
-    expect(keys).toEqual(['identity', 'basic', 'history', 'account', 'social', 'display', 'bot']);
+    expect(keys).toEqual(['identity', 'basic', 'account', 'social', 'display', 'bot', 'history']);
   });
 
   it('按名片实际位置归类身份、展示及账号资料', () => {

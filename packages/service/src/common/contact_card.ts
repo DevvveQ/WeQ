@@ -116,10 +116,7 @@ export const DEFAULT_CONTACT_CARD: ContactCardSettings = {
       'relationshipStatus',
       'companyRegion',
       'companyAddress',
-      // 3. 本地历史记录
-      'senderNameHistory',
-      'clientHistory',
-      // 4. QQ 账号：本地特权 / 快速 OIDB → 慢速 HTTP / 空间
+      // 3. QQ 账号：本地特权 / 快速 OIDB → 慢速 HTTP / 空间
       'privileges',
       'level',
       'likes',
@@ -127,20 +124,23 @@ export const DEFAULT_CONTACT_CARD: ContactCardSettings = {
       'sports',
       'qzoneName',
       'qzoneDescription',
-      // 5. 与我的关系：本地关系 → 快速 OIDB 共同关系 / 标识
+      // 4. 与我的关系：本地关系 → 快速 OIDB 共同关系 / 标识
       'intimacy',
       'intimacyScore',
       'relations',
       'common',
       'marks',
       'friendClue',
-      // 6. 个性展示（慢速媒体 / HTTP）
+      // 5. 个性展示（慢速媒体 / HTTP）
       'labels',
       'qqShow',
       'photos',
-      // 7. 机器人信息
+      // 6. 机器人信息
       'botDescription',
       'botFeatures',
+      // 7. 历史记录（置于底部）
+      'senderNameHistory',
+      'clientHistory',
     ] satisfies ContactCardField[],
     CONTACT_CARD_FIELDS.map(([key]) => key),
   ),

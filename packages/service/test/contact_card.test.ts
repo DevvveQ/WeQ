@@ -38,8 +38,8 @@ describe('联系人名片偏好', () => {
     expect(contactCard.visible.senderNameHistory).toBe(true);
     expect(contactCard.visible.clientHistory).toBe(false);
     expect(contactCard.groupOrder).not.toContain('senderNameHistory');
-    expect(contactCard.order.indexOf('senderNameHistory')).toBeLessThan(
-      contactCard.order.indexOf('qzoneName'),
+    expect(contactCard.order.indexOf('senderNameHistory')).toBeGreaterThan(
+      contactCard.order.indexOf('botFeatures'),
     );
     expect(contactCard.order.indexOf('clientHistory')).toBe(
       contactCard.order.indexOf('senderNameHistory') + 1,
@@ -115,7 +115,7 @@ describe('联系人名片偏好', () => {
     expect(value.order.indexOf('description')).toBeLessThan(
       value.order.indexOf('relationshipStatus'),
     );
-    expect(value.order.indexOf('senderNameHistory')).toBeLessThan(value.order.indexOf('level'));
+    expect(value.order.slice(-2)).toEqual(['senderNameHistory', 'clientHistory']);
     expect(value.order.indexOf('energy')).toBeLessThan(value.order.indexOf('sports'));
     expect(value.order.indexOf('sports')).toBeLessThan(value.order.indexOf('qzoneName'));
     expect(value.order.indexOf('intimacyScore')).toBeLessThan(value.order.indexOf('common'));

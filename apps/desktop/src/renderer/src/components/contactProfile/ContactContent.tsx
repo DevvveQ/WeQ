@@ -1668,7 +1668,7 @@ export function ContactContent({
     bot: ordered.filter((key) => fieldGroup(key) === 'bot'),
     tech: full ? ordered.filter((key) => fieldGroup(key) === 'tech') : [],
   };
-  // 按加载速度分层：同步/本地（群内资料 → 个人资料 → 本地历史）→ 快速 OIDB（QQ 账号 → 与我的关系）→ 慢速媒体/HTTP（个性展示 → 机器人）。
+  // 按加载速度分层：同步/本地（群内资料 → 个人资料）→ 快速 OIDB（QQ 账号 → 与我的关系）→ 慢速媒体/HTTP（个性展示 → 机器人）；历史记录入口固定置于底部。
   const blocks: Array<{ key: keyof typeof buckets; title: string; rows: ReactNode[] }> = [
     { key: 'basic', title: '个人资料', rows: [] },
     { key: 'account', title: 'QQ 账号', rows: [] },
@@ -1718,13 +1718,13 @@ export function ContactContent({
         <div className="weq-profile-data weq-contact-sections">
           {leading}
           {basicBlock ? renderBlock(basicBlock) : null}
-          {trailing}
           {asyncBlocks.map(renderBlock)}
           {techRows.length ? (
             <ContactTechnicalDetails>{techRows}</ContactTechnicalDetails>
           ) : techBlock ? (
             <ContactTechnicalDetails>{techBlock.rows}</ContactTechnicalDetails>
           ) : null}
+          {trailing}
         </div>
       ) : null}
       {!visibleBlocks.length ? (
