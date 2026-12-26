@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-25T11:37:31Z",
+  "updatedAt": "2026-12-26T11:02:30Z",
   "sources": {
     "qqdecoder": "https://github.com/CattaFish/qqDecoder/blob/main/data/qq_subid_map.json",
     "weq": "https://github.com/DevvveQ/WeQ/blob/dev/scripts/refresh-qq-client-builds.mjs",
@@ -713,6 +713,7 @@
     "537404052": {"platform":"windows","versions":["9.9.38-54985"],"architectures":["x64"],"channels":["official"],"releaseDates":["2026-11-23"],"sources":["qqdecoder","qqnt-patcher"]},
     "537404064": {"platform":"windows","versions":["9.9.38-54985"],"architectures":["arm64"],"channels":["official"],"releaseDates":["2026-11-23"],"sources":["qqdecoder","qqnt-patcher"]},
     "537404076": {"platform":"macos","versions":["7.0.4-54985"],"architectures":["universal"],"channels":["official"],"releaseDates":["2026-11-23"],"sources":["qqdecoder","qqnt-patcher","weq"]},
+    "537404088": {"platform":"linux","versions":["3.2.36-55173"],"sources":["shirobot-presets"]},
     "537404659": {"platform":"linux","versions":["3.2.36-55123"],"architectures":["x64"],"sources":["weq"]},
     "537404830": {"platform":"macos","versions":["7.0.5-55173"],"architectures":["universal"],"sources":["shirobot-presets"]},
     "537404842": {"platform":"linux","versions":["3.2.36-55173"],"sources":["weq"]},
