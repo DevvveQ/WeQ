@@ -2576,6 +2576,25 @@ html[data-theme='dark'] .poke-combo-btn:not(:where(.is-active, :hover)) {
   background: #8f2f33;
 }
 
+/* 自定义封面花样多，压一层暗色渐变保证中间那行字仍然可读；默认封面不动。 */
+.redpacket-cover::before {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: transparent;
+  content: '';
+  pointer-events: none;
+}
+
+.redpacket-cover[data-cover='custom']::before {
+  background: linear-gradient(
+    180deg,
+    rgba(16, 8, 6, 0.2),
+    rgba(16, 8, 6, 0.32) 46%,
+    rgba(16, 8, 6, 0.5)
+  );
+}
+
 .redpacket-cover-img {
   position: absolute;
   inset: 0;
@@ -2590,6 +2609,7 @@ html[data-theme='dark'] .poke-combo-btn:not(:where(.is-active, :hover)) {
   position: absolute;
   top: 9px;
   left: 50%;
+  z-index: 2;
   transform: translateX(-50%);
   padding: 1px 8px;
   border-radius: 999px;
@@ -2610,6 +2630,7 @@ html[data-theme='dark'] .poke-combo-btn:not(:where(.is-active, :hover)) {
   position: absolute;
   top: 50%;
   left: 50%;
+  z-index: 2;
   width: 82%;
   transform: translate(-50%, -50%);
   padding: 2px 0;
@@ -2629,8 +2650,18 @@ html[data-theme='dark'] .poke-combo-btn:not(:where(.is-active, :hover)) {
   transition: border-color 130ms ease;
 }
 
+.redpacket-cover[data-cover='custom'] .redpacket-cover-input {
+  color: #fff7e4;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.72);
+  caret-color: #fff7e4;
+}
+
 .redpacket-cover-input::placeholder {
   color: rgba(251, 228, 181, 0.6);
+}
+
+.redpacket-cover[data-cover='custom'] .redpacket-cover-input::placeholder {
+  color: rgba(255, 247, 228, 0.72);
 }
 
 /* 压上去才把虚线露出来 —— 平时看着就是红包封面上印的那行字。 */
@@ -2702,6 +2733,388 @@ html[data-theme='dark'] .poke-combo-btn:not(:where(.is-active, :hover)) {
   box-shadow: none;
 }
 
+/* ── 封面选择：预览下方入口 + 面板内紧凑选择层 ─────────────────────────── */
+
+.redpacket-cover-change {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  width: 100%;
+  padding: 5px 8px;
+  border: 1px solid color-mix(in srgb, var(--weq-accent-effective, #0099ff) 34%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--weq-accent-effective, #0099ff) 8%, transparent);
+  color: var(--weq-accent-effective, #0099ff);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background 130ms ease,
+    border-color 130ms ease;
+}
+
+.redpacket-cover-change:hover {
+  border-color: color-mix(in srgb, var(--weq-accent-effective, #0099ff) 52%, transparent);
+  background: color-mix(in srgb, var(--weq-accent-effective, #0099ff) 14%, transparent);
+}
+
+.redpacket-cover-current {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: color-mix(in srgb, var(--weq-fg-muted, #858585) 88%, transparent);
+  font-size: 10.5px;
+  line-height: 1.35;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.redpacket-cover-current.is-broken {
+  color: var(--weq-danger-solid-background, #e5484d);
+}
+
+.redpacket-cover-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 8;
+  display: flex;
+  padding: 8px;
+  border-radius: inherit;
+  background: color-mix(in srgb, var(--popover, #ffffff) 66%, transparent);
+  backdrop-filter: blur(2px);
+}
+
+.redpacket-cover-sheet {
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid
+    var(--weq-border-subtle, color-mix(in srgb, var(--weq-fg-muted, #858585) 22%, transparent));
+  border-radius: 10px;
+  background: var(--weq-bg-elevated, var(--popover, #ffffff));
+  color: var(--weq-fg-primary, #111111);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.18);
+}
+
+.redpacket-cover-picker-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid
+    var(--weq-border-subtle, color-mix(in srgb, var(--weq-fg-muted, #858585) 18%, transparent));
+}
+
+.redpacket-cover-picker-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--weq-fg-primary, #111111);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.redpacket-cover-picker-title svg {
+  color: var(--weq-accent-effective, #0099ff);
+}
+
+.redpacket-cover-close {
+  display: grid;
+  width: 24px;
+  height: 24px;
+  margin-left: auto;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--weq-fg-muted, #858585);
+  cursor: pointer;
+  transition:
+    background 130ms ease,
+    color 130ms ease;
+}
+
+.redpacket-cover-close:hover {
+  background: color-mix(in srgb, var(--weq-fg-muted, #858585) 12%, transparent);
+  color: var(--weq-fg-primary, #111111);
+}
+
+.redpacket-cover-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 8px 10px 6px;
+  padding: 0 8px;
+  border: 1px solid color-mix(in srgb, var(--im-color-line, #dedede) 90%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--weq-fg-muted, #858585) 7%, transparent);
+  color: var(--weq-fg-muted, #858585);
+  transition: border-color 130ms ease;
+}
+
+.redpacket-cover-search:focus-within {
+  border-color: color-mix(in srgb, var(--weq-accent-effective, #0099ff) 62%, transparent);
+}
+
+.redpacket-cover-search-input {
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  padding: 7px 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--weq-fg-primary, #111111);
+  font-family: inherit;
+  font-size: 12px;
+}
+
+.redpacket-cover-search-input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.redpacket-cover-search-input::placeholder {
+  color: color-mix(in srgb, var(--weq-fg-muted, #858585) 82%, transparent);
+}
+
+.redpacket-cover-search-clear {
+  display: grid;
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--weq-fg-muted, #858585);
+  cursor: pointer;
+}
+
+.redpacket-cover-search-clear:hover {
+  background: color-mix(in srgb, var(--weq-fg-muted, #858585) 12%, transparent);
+  color: var(--weq-fg-primary, #111111);
+}
+
+.redpacket-cover-list {
+  min-height: 0;
+  padding: 4px 10px 8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.redpacket-cover-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(80px, 1fr));
+  gap: 8px;
+  align-content: start;
+}
+
+.redpacket-cover-card {
+  position: relative;
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--weq-fg-muted, #858585) 6%, transparent);
+  color: var(--weq-fg-muted, #858585);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color 130ms ease,
+    background 130ms ease;
+}
+
+.redpacket-cover-card:hover {
+  border-color: color-mix(in srgb, var(--weq-accent-effective, #0099ff) 32%, transparent);
+}
+
+.redpacket-cover-card.is-active {
+  border-color: var(--weq-accent-effective, #0099ff);
+  background: color-mix(in srgb, var(--weq-accent-effective, #0099ff) 10%, transparent);
+  color: var(--weq-fg-primary, #111111);
+}
+
+.redpacket-cover-card-media {
+  position: relative;
+  display: grid;
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  place-items: center;
+  overflow: hidden;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--weq-fg-muted, #858585) 12%, transparent);
+}
+
+.redpacket-cover-card-img {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.redpacket-cover-card-empty {
+  display: grid;
+  place-items: center;
+  color: color-mix(in srgb, var(--weq-fg-muted, #858585) 78%, transparent);
+}
+
+.redpacket-cover-card-name {
+  display: block;
+  overflow: hidden;
+  font-size: 10.5px;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.redpacket-cover-card.is-active .redpacket-cover-card-name {
+  color: var(--weq-fg-primary, #111111);
+  font-weight: 600;
+}
+
+.redpacket-cover-card-check {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  display: grid;
+  width: 18px;
+  height: 18px;
+  place-items: center;
+  border-radius: 999px;
+  background: var(--weq-accent-solid, #0099ff);
+  color: var(--weq-accent-solid-foreground, var(--primary-foreground, #ffffff));
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.28);
+}
+
+.redpacket-cover-skel {
+  aspect-ratio: 2 / 3;
+  border-radius: 8px;
+  background: linear-gradient(
+    100deg,
+    color-mix(in srgb, var(--weq-fg-muted, #858585) 9%, transparent) 30%,
+    color-mix(in srgb, var(--weq-fg-muted, #858585) 18%, transparent) 50%,
+    color-mix(in srgb, var(--weq-fg-muted, #858585) 9%, transparent) 70%
+  );
+  background-size: 220% 100%;
+  animation: redpacket-cover-shimmer 1.15s ease-in-out infinite;
+}
+
+@keyframes redpacket-cover-shimmer {
+  from {
+    background-position: 100% 0;
+  }
+
+  to {
+    background-position: -100% 0;
+  }
+}
+
+.redpacket-cover-state {
+  display: grid;
+  justify-items: center;
+  gap: 5px;
+  padding: 16px 10px;
+  color: var(--weq-fg-muted, #858585);
+  font-size: 11px;
+  text-align: center;
+}
+
+.redpacket-cover-state > svg {
+  color: color-mix(in srgb, var(--weq-fg-muted, #858585) 78%, transparent);
+}
+
+.redpacket-cover-state strong {
+  color: var(--weq-fg-primary, #111111);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.redpacket-cover-state span {
+  max-width: 100%;
+  line-height: 1.45;
+  word-break: break-word;
+}
+
+.redpacket-cover-state.is-empty {
+  padding-bottom: 8px;
+}
+
+.redpacket-cover-state-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 2px;
+  padding: 4px 10px;
+  border: 1px solid color-mix(in srgb, var(--weq-accent-effective, #0099ff) 42%, transparent);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--weq-accent-effective, #0099ff) 10%, transparent);
+  color: var(--weq-accent-effective, #0099ff);
+  font-family: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.redpacket-cover-state-btn:hover {
+  background: color-mix(in srgb, var(--weq-accent-effective, #0099ff) 16%, transparent);
+}
+
+.redpacket-cover-picker-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-top: 1px solid
+    var(--weq-border-subtle, color-mix(in srgb, var(--weq-fg-muted, #858585) 18%, transparent));
+  background: color-mix(in srgb, var(--weq-fg-muted, #858585) 4%, transparent);
+}
+
+.redpacket-cover-picker-current {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--weq-fg-muted, #858585);
+  font-size: 10.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.redpacket-cover-reset {
+  flex: 0 0 auto;
+  padding: 4px 9px;
+  border: 1px solid color-mix(in srgb, var(--weq-accent-effective, #0099ff) 40%, transparent);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--weq-accent-effective, #0099ff);
+  font-family: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  transition:
+    background 130ms ease,
+    opacity 130ms ease;
+}
+
+.redpacket-cover-reset:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--weq-accent-effective, #0099ff) 10%, transparent);
+}
+
+.redpacket-cover-reset:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
 /* ── 深色：阴影加一档，控件底压暗 ────────────────────────────────────────── */
 
 html[data-theme='dark'] .redpacket-panel {
@@ -2736,8 +3149,26 @@ html[data-theme='dark'] .redpacket-step {
     font-size: 11px;
   }
 
+  .redpacket-cover-change {
+    padding: 4px 6px;
+    font-size: 10px;
+  }
+
+  .redpacket-cover-current {
+    font-size: 9.5px;
+  }
+
   .redpacket-cover-hint {
     font-size: 9.5px;
+  }
+
+  .redpacket-cover-layer {
+    padding: 6px;
+  }
+
+  .redpacket-cover-grid {
+    grid-template-columns: repeat(auto-fill, minmax(74px, 1fr));
+    gap: 6px;
   }
 }
 
@@ -2749,7 +3180,10 @@ html[data-theme='dark'] .redpacket-step {
 
   .redpacket-preview {
     grid-template-columns: 84px minmax(0, 1fr);
-    grid-template-areas: 'cover hint';
+    grid-template-areas:
+      'cover change'
+      'cover current'
+      'cover hint';
     align-items: center;
     justify-items: start;
     column-gap: 12px;
@@ -2761,9 +3195,25 @@ html[data-theme='dark'] .redpacket-step {
     grid-area: cover;
   }
 
+  .redpacket-cover-change {
+    grid-area: change;
+    justify-self: start;
+    width: auto;
+    align-self: end;
+  }
+
+  .redpacket-cover-current {
+    grid-area: current;
+    text-align: left;
+  }
+
   .redpacket-cover-hint {
     grid-area: hint;
     text-align: left;
+  }
+
+  .redpacket-cover-grid {
+    grid-template-columns: repeat(auto-fill, minmax(68px, 1fr));
   }
 }
 

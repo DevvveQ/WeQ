@@ -28,17 +28,23 @@ import { NumericText } from '../../components/NumericText';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 import {
+  Check,
   Coins,
   Gift,
+  Image as ImageIcon,
+  ImageOff,
+  Images,
   KeyRound,
   Minus,
   Plus,
   RefreshCw,
+  Search,
   SendHorizontal,
   Shuffle,
   X,
 } from 'lucide-react';
-import { resourceUrl } from '../../lib/resourceUrl';
+import { resourceUrl, redPackSkinUrl } from '../../lib/resourceUrl';
+import { trpc } from '../../trpc/client';
 import { cn } from './classNames';
 
 /** 红包类型：等额普通 / 拼手气普通 / 口令（口令的等额或拼手气由会话类型决定）。 */
@@ -112,6 +118,93 @@ function autoGrow(el: HTMLTextAreaElement): void {
   el.style.height = `${el.scrollHeight}px`;
 }
 
+/** 红包封面目录的一张卡片（与 `account.redpack.catalog` 返回值一致）。 */
+type RedPackCoverSkin = {
+  id: number;
+  name: string;
+  variants: string[];
+  jumpText?: string;
+  jumpUrl?: string;
+};
+
+type CoverVariant = 'preview' | 'image' | 'popup' | 'background';
+
+/** 卡片优先用的图字段顺序：封面 → 原始竖版 → 弹层 → 背景。 */
+const COVER_VARIANT_ORDER: CoverVariant[] = ['preview', 'image', 'popup', 'background'];
+
+type SelectedCover = { id: number; name: string; variant: CoverVariant };
+
+/** 从封面目录卡片的可用字段里挑主图字段；全缺返回 null。 */
+export function pickCoverVariant(variants: readonly string[]): CoverVariant | null {
+  return COVER_VARIANT_ORDER.find((variant) => variants.includes(variant)) ?? null;
+}
+
+/** 目录卡片 → 封面图 URL；没有可用的图字段时返回空串。 */
+export function coverSkinSrc(
+  skin: Pick<RedPackCoverSkin, 'id' | 'variants'>,
+  variant?: CoverVariant | null,
+): string {
+  const picked = variant ?? pickCoverVariant(skin.variants);
+  return picked ? redPackSkinUrl(skin.id, picked) : '';
+}
+
+/** 选择界面里的一张 2:3 封面卡片，图挂了就退成占位图标，不裂图。 */
+function CoverCard({
+  name,
+  src,
+  active,
+  onSelect,
+}: {
+  name: string;
+  src: string;
+  active: boolean;
+  onSelect: () => void;
+}) {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
+
+  return (
+    <button
+      type="button"
+      className={cn('redpacket-cover-card', active && 'is-active')}
+      aria-pressed={active}
+      aria-label={name}
+      title={name}
+      onClick={onSelect}
+    >
+      <span className={cn('redpacket-cover-card-media')}>
+        {src && !failed ? (
+          <img
+            className={cn('redpacket-cover-card-img')}
+            src={src}
+            alt={`${name} 红包封面`}
+            loading="lazy"
+            decoding="async"
+            draggable={false}
+            onError={() => setFailed(true)}
+          />
+        ) : (
+          <span className={cn('redpacket-cover-card-empty')} aria-hidden>
+            {failed ? (
+              <ImageOff size={16} strokeWidth={1.8} />
+            ) : (
+              <ImageIcon size={16} strokeWidth={1.8} />
+            )}
+          </span>
+        )}
+      </span>
+      <span className={cn('redpacket-cover-card-name')}>{name}</span>
+      {active ? (
+        <span className={cn('redpacket-cover-card-check')} aria-hidden>
+          <Check size={11} strokeWidth={3} />
+        </span>
+      ) : null}
+    </button>
+  );
+}
+
 export function RedPacketPanel({
   panelRef,
   group,
@@ -145,6 +238,20 @@ export function RedPacketPanel({
   const [count, setCount] = useState('1');
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
+
+  // 封面选择：只影响发送面板的预览，不写入 `hb_pc_pre_pack`（协议暂无封面字段）。
+  const [selectedCover, setSelectedCover] = useState<SelectedCover | null>(null);
+  const [brokenCoverId, setBrokenCoverId] = useState<number | null>(null);
+  const [coverPickerOpen, setCoverPickerOpen] = useState(false);
+  const [coverKeyword, setCoverKeyword] = useState('');
+
+  const coverQuery = trpc.account.redpack.catalog.useQuery(
+    { keyword: coverKeyword.trim() },
+    { staleTime: 5 * 60_000, retry: false, enabled: coverPickerOpen },
+  );
+  const coverSkins = (coverQuery.data?.skins ?? []) as RedPackCoverSkin[];
+  const coverLoading = Boolean(coverQuery.isLoading || coverQuery.isInitialLoading);
+  const coverError = coverQuery.error;
 
   const kinds = group ? GROUP_KINDS : PRIVATE_KINDS;
   // 面板不重挂就切会话（私聊 → 群）时，把私聊里不存在的「拼手气」落回等额普通。
@@ -212,7 +319,13 @@ export function RedPacketPanel({
   // 封面图直接当输入位：字就写在封面正中，改字即改封面（所见即所发）。
   const coverText = passwordOn ? password : wishing;
   const coverPlaceholder = passwordOn ? '输入口令' : '恭喜发财';
-  const coverSrc = resourceUrl('img', passwordOn ? 'password_bag.png' : 'normal_bag.png');
+  const defaultCoverSrc = resourceUrl('img', passwordOn ? 'password_bag.png' : 'normal_bag.png');
+  // 自定义封面优先；图挂了就自动回退当前类型的默认封面，但仍然记住选过的名字。
+  const coverFailed = selectedCover !== null && brokenCoverId === selectedCover.id;
+  const usingCustomCover = selectedCover !== null && !coverFailed;
+  const coverSrc = usingCustomCover
+    ? redPackSkinUrl(selectedCover.id, selectedCover.variant)
+    : defaultCoverSrc;
 
   // 切换类型时封面上的字会换成另一个字段（祝福语 ↔ 口令），不经过 onChange，
   // 所以补一个跟着字走的 effect；输入时 onChange 里那次重算负责**立刻**反馈。
@@ -223,9 +336,54 @@ export function RedPacketPanel({
     if (coverRef.current) autoGrow(coverRef.current);
   }, [coverText, coverPlaceholder]);
 
+  // 换了一张封面就重新给自定义图一次加载机会；同张图加载失败后再选它也会重置。
+  const selectedCoverId = selectedCover?.id ?? null;
+  useEffect(() => {
+    setBrokenCoverId(null);
+  }, [selectedCoverId]);
+
+  // 选择界面开着时，Escape 只关选择界面：用 window 捕获阶段拦住，别让
+  // chatPane 的 document keydown 顺手把整个红包面板也关了。
+  useEffect(() => {
+    if (!coverPickerOpen) return;
+    function closePickerOnEscape(event: globalThis.KeyboardEvent) {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      setCoverPickerOpen(false);
+    }
+    window.addEventListener('keydown', closePickerOnEscape, true);
+    return () => window.removeEventListener('keydown', closePickerOnEscape, true);
+  }, [coverPickerOpen]);
+
+  function openCoverPicker(): void {
+    setCoverKeyword('');
+    setCoverPickerOpen(true);
+  }
+
+  function chooseCover(skin: RedPackCoverSkin | null): void {
+    if (!skin) {
+      setSelectedCover(null);
+      setBrokenCoverId(null);
+      setCoverPickerOpen(false);
+      return;
+    }
+    const variant = pickCoverVariant(skin.variants);
+    if (!variant) return;
+    setSelectedCover({ id: skin.id, name: skin.name, variant });
+    setBrokenCoverId(null);
+    setCoverPickerOpen(false);
+  }
+
+  const selectedCoverLabel = selectedCover
+    ? coverFailed
+      ? `${selectedCover.name} · 加载失败`
+      : selectedCover.name
+    : '默认封面';
+
   return (
     <div
-      className={cn('redpacket-panel')}
+      className={cn('redpacket-panel', coverPickerOpen && 'is-cover-open')}
       ref={(node) => {
         rootRef.current = node;
         if (panelRef) panelRef.current = node;
@@ -403,8 +561,20 @@ export function RedPacketPanel({
 
         {/* 右：封面即输入位 —— 祝福语 / 口令直接写在红包正中，改字即改封面。 */}
         <aside className={cn('redpacket-preview')} aria-label="红包预览">
-          <div className={cn('redpacket-cover', passwordOn && 'is-password')}>
-            <img className={cn('redpacket-cover-img')} src={coverSrc} alt="" draggable={false} />
+          <div
+            className={cn('redpacket-cover', passwordOn && 'is-password')}
+            data-cover={usingCustomCover ? 'custom' : 'default'}
+          >
+            <img
+              className={cn('redpacket-cover-img')}
+              src={coverSrc}
+              alt={usingCustomCover ? `${selectedCover.name} 红包封面` : ''}
+              draggable={false}
+              onError={() => {
+                if (selectedCover && brokenCoverId !== selectedCover.id)
+                  setBrokenCoverId(selectedCover.id);
+              }}
+            />
             <span className={cn('redpacket-cover-kind')}>{meta.label}</span>
             <textarea
               className={cn('redpacket-cover-input')}
@@ -428,6 +598,24 @@ export function RedPacketPanel({
               }}
             />
           </div>
+          <button
+            type="button"
+            className={cn('redpacket-cover-change')}
+            title="选择封面"
+            aria-label="选择封面"
+            aria-haspopup="dialog"
+            aria-expanded={coverPickerOpen}
+            onClick={openCoverPicker}
+          >
+            <Images size={13} strokeWidth={2.1} aria-hidden />
+            选择封面
+          </button>
+          <p
+            className={cn('redpacket-cover-current', coverFailed && 'is-broken')}
+            title={selectedCover?.name}
+          >
+            {selectedCoverLabel}
+          </p>
           <p className={cn('redpacket-cover-hint')}>
             {passwordOn ? '口令就写在封面这行字里' : '封面上的字可以直接点着改'}
           </p>
@@ -456,6 +644,151 @@ export function RedPacketPanel({
           发红包
         </button>
       </footer>
+
+      {/* 紧凑封面选择层：始终留在面板根节点内，外部点击（chatPane）仍按原逻辑收起。 */}
+      {coverPickerOpen ? (
+        <div
+          className={cn('redpacket-cover-layer')}
+          onPointerDown={(event) => {
+            if (event.target !== event.currentTarget) return;
+            event.stopPropagation();
+            setCoverPickerOpen(false);
+          }}
+        >
+          <div
+            className={cn('redpacket-cover-sheet')}
+            role="dialog"
+            aria-modal="true"
+            aria-label="选择封面"
+          >
+            <div className={cn('redpacket-cover-picker-head')}>
+              <span className={cn('redpacket-cover-picker-title')}>
+                <Images size={14} strokeWidth={2.1} aria-hidden />
+                选择封面
+              </span>
+              <button
+                type="button"
+                className={cn('redpacket-cover-close')}
+                title="关闭"
+                aria-label="关闭选择封面"
+                onClick={() => setCoverPickerOpen(false)}
+              >
+                <X size={14} strokeWidth={2.4} />
+              </button>
+            </div>
+
+            <label className={cn('redpacket-cover-search')}>
+              <Search size={13} strokeWidth={2.1} aria-hidden />
+              <input
+                className={cn('redpacket-cover-search-input')}
+                type="search"
+                value={coverKeyword}
+                placeholder="搜索封面名称"
+                aria-label="搜索封面"
+                maxLength={64}
+                onChange={(event) => setCoverKeyword(event.target.value)}
+              />
+              {coverKeyword ? (
+                <button
+                  type="button"
+                  className={cn('redpacket-cover-search-clear')}
+                  title="清空搜索"
+                  aria-label="清空搜索"
+                  onClick={() => setCoverKeyword('')}
+                >
+                  <X size={12} strokeWidth={2.4} />
+                </button>
+              ) : null}
+            </label>
+
+            <div className={cn('redpacket-cover-list')}>
+              {coverLoading ? (
+                <div className={cn('redpacket-cover-grid')} role="status" aria-label="正在加载封面">
+                  {[0, 1, 2, 3, 4, 5].map((index) => (
+                    <div className={cn('redpacket-cover-skel')} key={index} aria-hidden />
+                  ))}
+                </div>
+              ) : coverError ? (
+                <div className={cn('redpacket-cover-state')} role="alert">
+                  <ImageOff size={22} strokeWidth={1.7} aria-hidden />
+                  <strong>封面目录读不出来</strong>
+                  <span>
+                    {coverError instanceof Error ? coverError.message : String(coverError)}
+                  </span>
+                  <button
+                    type="button"
+                    className={cn('redpacket-cover-state-btn')}
+                    onClick={() => {
+                      void coverQuery.refetch?.();
+                    }}
+                  >
+                    <RefreshCw size={12} strokeWidth={2.2} aria-hidden />
+                    重试
+                  </button>
+                </div>
+              ) : (
+                <>
+                  {coverSkins.length === 0 ? (
+                    <div className={cn('redpacket-cover-state', 'is-empty')}>
+                      <ImageOff size={22} strokeWidth={1.7} aria-hidden />
+                      <strong>{coverKeyword.trim() ? '没有匹配的封面' : '封面目录是空的'}</strong>
+                      <span>
+                        {coverKeyword.trim()
+                          ? '换个关键词试试，或者清空搜索。'
+                          : '先用默认封面也可以。'}
+                      </span>
+                      {coverKeyword.trim() ? (
+                        <button
+                          type="button"
+                          className={cn('redpacket-cover-state-btn')}
+                          onClick={() => setCoverKeyword('')}
+                        >
+                          清空搜索
+                        </button>
+                      ) : null}
+                    </div>
+                  ) : null}
+                  <div className={cn('redpacket-cover-grid')}>
+                    <CoverCard
+                      name="默认封面"
+                      src={defaultCoverSrc}
+                      active={selectedCover === null}
+                      onSelect={() => chooseCover(null)}
+                    />
+                    {coverSkins.map((skin) => {
+                      const variant = pickCoverVariant(skin.variants);
+                      if (!variant) return null;
+                      return (
+                        <CoverCard
+                          key={skin.id}
+                          name={skin.name}
+                          src={redPackSkinUrl(skin.id, variant)}
+                          active={selectedCover?.id === skin.id}
+                          onSelect={() => chooseCover(skin)}
+                        />
+                      );
+                    })}
+                  </div>
+                </>
+              )}
+            </div>
+
+            <div className={cn('redpacket-cover-picker-foot')}>
+              <span className={cn('redpacket-cover-picker-current')} title={selectedCover?.name}>
+                当前：{selectedCover ? selectedCover.name : '默认封面'}
+              </span>
+              <button
+                type="button"
+                className={cn('redpacket-cover-reset')}
+                disabled={!selectedCover}
+                onClick={() => chooseCover(null)}
+              >
+                恢复默认
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }
