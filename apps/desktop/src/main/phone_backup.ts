@@ -197,6 +197,59 @@ interface PhoneBackupState {
   version: 1;
   activeId: string | null;
   records: PhoneBackupRecord[];
+  /** 已验证过的备份库密钥缓存；键按来源前缀隔离，值为小写十六进制密钥。 */
+  keys: Record<string, string>;
+}
+
+export type PhoneBackupKeySource = 'cde' | '12c';
+
+/**
+ * 生成备份库密钥缓存键，显式区分密钥来源：
+ * - 新版 NT 包装头 key_meta 经 `0xcde_2` 获取 → `cde:<key_meta 小写>`
+ * - 旧版 PCQQ TD 包装头 legacySeal 经 `sso_cryptsvr.0x12c` 获取 → `12c:<seal hex 小写>`
+ */
+export function phoneBackupKeyCacheKey(format: PhoneBackupDbFormat, headerId: string): string {
+  const source: PhoneBackupKeySource = format === 'nt' ? 'cde' : '12c';
+  return `${source}:${headerId.trim().toLowerCase()}`;
+}
+
+export function phoneBackupDbKeyCacheKey(
+  db: Pick<PhoneBackupDbInfo, 'format' | 'keyMeta' | 'legacySeal'>,
+): string {
+  return db.format === 'legacyTd'
+    ? phoneBackupKeyCacheKey('legacyTd', db.legacySeal)
+    : phoneBackupKeyCacheKey('nt', db.keyMeta);
+}
+
+export function normalizePhoneBackupKey(key: string): string {
+  return key.trim().toLowerCase();
+}
+
+function normalizeCachedKeyName(key: string): string {
+  const match = /^(cde|12c):(.*)$/i.exec(key.trim());
+  return match ? `${match[1]!.toLowerCase()}:${match[2]!.toLowerCase()}` : key;
+}
+
+function sanitizeKeyCache(raw: unknown): Record<string, string> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const keys: Record<string, string> = {};
+  for (const [name, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!name || typeof value !== 'string') continue;
+    const normalized = normalizePhoneBackupKey(value);
+    if (!normalized) continue;
+    keys[normalizeCachedKeyName(name)] = normalized;
+  }
+  return keys;
+}
+
+function getCachedPhoneBackupKey(
+  keys: Readonly<Record<string, string>>,
+  db: Pick<PhoneBackupDbInfo, 'format' | 'keyMeta' | 'legacySeal'>,
+): { cacheKey: string; key: string } | null {
+  const cacheKey = phoneBackupDbKeyCacheKey(db);
+  if (!Object.hasOwn(keys, cacheKey)) return null;
+  const key = normalizePhoneBackupKey(keys[cacheKey] ?? '');
+  return key ? { cacheKey, key } : null;
 }
 
 interface AccountContext {
@@ -522,9 +575,10 @@ function loadState(ctx: AccountContext): PhoneBackupState {
       version: 1,
       activeId: typeof raw.activeId === 'string' ? raw.activeId : null,
       records: Array.isArray(raw.records) ? (raw.records as PhoneBackupRecord[]) : [],
+      keys: sanitizeKeyCache(raw.keys),
     };
   } catch {
-    return { version: 1, activeId: null, records: [] };
+    return { version: 1, activeId: null, records: [], keys: {} };
   }
 }
 
@@ -1170,12 +1224,12 @@ export async function addPhoneBackup(
     });
   };
   try {
-    emit('prepare', 2, '检查备份文件夹与在线 QQ');
+    emit('prepare', 2, '检查备份文件夹与数据库密钥缓存');
     const info = await candidateFromPath(dirPath);
     const total = info.databases.length;
-    const pid = await ensureOnlineSso(ctx);
     const nt = ctx.nt;
-    if (typeof nt.decryptMsgBackupDatabase !== 'function') {
+    const decryptMsgBackupDatabase = nt.decryptMsgBackupDatabase;
+    if (typeof decryptMsgBackupDatabase !== 'function') {
       throw new Error('当前 nt_helper 构建过旧，不支持手机备份解密；请更新 native 模块后重试。');
     }
     const initialState = loadState(ctx);
@@ -1190,6 +1244,12 @@ export async function addPhoneBackup(
     await mkdir(mediaDir, { recursive: true });
 
     const dbFiles: PhoneBackupRecord['dbFiles'] = [];
+    const verifiedKeys: Record<string, string> = {};
+    let onlinePid: number | null = null;
+    const ensureOnlinePid = async (): Promise<number> => {
+      if (onlinePid === null) onlinePid = await ensureOnlineSso(ctx);
+      return onlinePid;
+    };
     let messageDbFile: string | null = null;
     let lastPercent = 5;
     for (let index = 0; index < info.databases.length; index += 1) {
@@ -1197,43 +1257,93 @@ export async function addPhoneBackup(
       const base = 5 + (90 * index) / total;
       const span = 90 / total;
       const dbLabel = `${db.name}`;
-      emit('key', base + span * 0.12, `获取密钥 ${index + 1}/${total}：${dbLabel}`, {
-        index,
-        total,
-        dbName: db.name,
-      });
-      let key: string;
-      try {
-        key =
-          db.format === 'legacyTd'
-            ? await requestDecryptKeyForLegacySeal(nt, pid, Buffer.from(db.legacySeal, 'hex'))
-            : await requestDecryptKeyForSalt(nt, pid, db.keyMeta);
-      } catch (error) {
-        const detail = error instanceof Error ? error.message : String(error);
-        throw new Error(`数据库 ${db.name} 取密钥失败：${detail}`);
-      }
-      emit('decrypt', base + span * 0.35, `解密数据库 ${index + 1}/${total}：${dbLabel}`, {
-        index,
-        total,
-        dbName: db.name,
-      });
+      const cacheKey = phoneBackupDbKeyCacheKey(db);
+      const cached = getCachedPhoneBackupKey(initialState.keys, db);
       const decryptedName = `${db.name}.sqlite`;
       const outPath = join(decryptedDir, decryptedName);
-      let report: Awaited<ReturnType<NonNullable<NtHelperBinding['decryptMsgBackupDatabase']>>>;
-      try {
-        report = await nt.decryptMsgBackupDatabase(db.path, outPath, key);
-      } catch (error) {
-        const detail = error instanceof Error ? error.message : String(error);
-        throw new Error(`数据库 ${db.name} 解密失败：${detail}`);
+      let key: string | null = null;
+      let report: Awaited<
+        ReturnType<NonNullable<NtHelperBinding['decryptMsgBackupDatabase']>>
+      > | null = null;
+      let cachedFailure: string | null = null;
+
+      const attemptDecrypt = async (
+        candidateKey: string,
+      ): Promise<
+        | {
+            report: Awaited<ReturnType<NonNullable<NtHelperBinding['decryptMsgBackupDatabase']>>>;
+          }
+        | { error: string }
+      > => {
+        try {
+          const result = await decryptMsgBackupDatabase(db.path, outPath, candidateKey);
+          if (result.quickCheck.toLowerCase() !== 'ok') {
+            return { error: `数据库 ${db.name} 解密后自检失败：${result.quickCheck}` };
+          }
+          return { report: result };
+        } catch (error) {
+          const detail = error instanceof Error ? error.message : String(error);
+          return { error: `数据库 ${db.name} 解密失败：${detail}` };
+        }
+      };
+
+      if (cached) {
+        emit(
+          'decrypt',
+          base + span * 0.35,
+          `使用缓存密钥解密数据库 ${index + 1}/${total}：${dbLabel}`,
+          { index, total, dbName: db.name },
+        );
+        const cachedAttempt = await attemptDecrypt(cached.key);
+        if ('report' in cachedAttempt) {
+          key = cached.key;
+          report = cachedAttempt.report;
+        } else {
+          cachedFailure = cachedAttempt.error;
+          await rm(outPath, { force: true }).catch(() => {});
+        }
       }
+
+      if (!key || !report) {
+        emit('key', base + span * 0.12, `获取密钥 ${index + 1}/${total}：${dbLabel}`, {
+          index,
+          total,
+          dbName: db.name,
+        });
+        let fetchedKey: string;
+        try {
+          const pid = await ensureOnlinePid();
+          const rawKey =
+            db.format === 'legacyTd'
+              ? await requestDecryptKeyForLegacySeal(nt, pid, Buffer.from(db.legacySeal, 'hex'))
+              : await requestDecryptKeyForSalt(nt, pid, db.keyMeta);
+          fetchedKey = normalizePhoneBackupKey(rawKey);
+          if (!fetchedKey) throw new Error('在线返回的数据库密钥为空');
+        } catch (error) {
+          const detail = error instanceof Error ? error.message : String(error);
+          if (cachedFailure) {
+            throw new Error(
+              `数据库 ${db.name} 缓存密钥不可用（${cachedFailure}），且重新获取在线密钥失败：${detail}`,
+            );
+          }
+          throw new Error(`数据库 ${db.name} 取密钥失败：${detail}`);
+        }
+        emit('decrypt', base + span * 0.35, `解密数据库 ${index + 1}/${total}：${dbLabel}`, {
+          index,
+          total,
+          dbName: db.name,
+        });
+        const fetchedAttempt = await attemptDecrypt(fetchedKey);
+        if (!('report' in fetchedAttempt)) throw new Error(fetchedAttempt.error);
+        key = fetchedKey;
+        report = fetchedAttempt.report;
+      }
+      if (!key || !report) throw new Error(`数据库 ${db.name} 解密未完成`);
       emit('verify', base + span * 0.8, `校验数据库 ${index + 1}/${total}：${dbLabel}`, {
         index,
         total,
         dbName: db.name,
       });
-      if (report.quickCheck.toLowerCase() !== 'ok') {
-        throw new Error(`数据库 ${db.name} 解密后自检失败：${report.quickCheck}`);
-      }
       let tables: string[] = [];
       try {
         tables = await listTables(nt, outPath);
@@ -1248,6 +1358,7 @@ export async function addPhoneBackup(
         plaintextBytes: report.plaintextBytes,
         hasResfile: tables.includes('resfile'),
       });
+      verifiedKeys[cacheKey] = key;
       lastPercent = base + span;
       emit('verify', lastPercent, `已完成 ${index + 1}/${total}：${dbLabel}`, {
         index: index + 1,
@@ -1381,6 +1492,7 @@ export async function addPhoneBackup(
       (item) => sameBackupFolder(item, info) && item.id !== id,
     );
     state.records = [record, ...state.records.filter((item) => !sameBackupFolder(item, info))];
+    state.keys = { ...initialState.keys, ...state.keys, ...verifiedKeys };
     if (state.activeId && superseded.some((item) => item.id === state.activeId)) {
       state.activeId = id;
     }
