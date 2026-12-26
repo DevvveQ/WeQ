@@ -31,10 +31,23 @@ export type User = {
   profileContext?: { groupCode: string; groupName: string; member?: Partial<GroupMember> };
 };
 
+/** 互动标识皮肤（31012 子块，幸运词等）。 */
+export type InteractMarkLuckyWord = {
+  name?: string;
+  iconUrl?: string;
+};
+
+export type ProfileInteractMark = {
+  type?: string;
+  markId?: number;
+  iconUrl?: string;
+  luckyWord?: InteractMarkLuckyWord;
+};
+
 /** profile_info_v6 21000 列解出的资料扩展信息（特权/互动标识/教育/所在地/兴趣/空间相册）。 */
 export type ProfileExtInfo = {
   isEnterprise?: boolean;
-  interactMarks: Array<{ type?: string; markId?: number; iconUrl?: string }>;
+  interactMarks: ProfileInteractMark[];
   privileges: Array<{
     bizId?: number;
     level?: number;

@@ -127,6 +127,80 @@ body {
   display: none;
 }
 
+.direct-relation-badge {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 3px;
+  max-width: 96px;
+  padding: 1px 7px 1px 5px;
+  border: 1px solid color-mix(in srgb, var(--weq-accent-effective, #4c8dff) 26%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--weq-accent-effective, #4c8dff) 10%, transparent);
+  color: var(--weq-fg-secondary, #666666);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.5;
+  white-space: nowrap;
+  user-select: none;
+}
+
+.direct-relation-badge svg {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  color: var(--weq-accent-effective, #4c8dff);
+}
+
+.direct-relation-badge > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.direct-lucky-word-badge {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.direct-lucky-word-badge:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--weq-accent-effective) 12%, transparent);
+}
+
+.direct-lucky-word-badge:focus-visible {
+  outline: 2px solid var(--weq-accent-effective);
+  outline-offset: 2px;
+}
+
+.direct-lucky-word-badge:disabled {
+  cursor: default;
+}
+
+.direct-lucky-word-image {
+  display: inline-block;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 5px;
+  object-fit: contain;
+  vertical-align: middle;
+  user-select: none;
+}
+
+.direct-lucky-word-image[hidden] {
+  display: none;
+}
+
 input,
 textarea,
 .composer-editor,

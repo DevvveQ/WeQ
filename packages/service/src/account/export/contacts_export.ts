@@ -54,7 +54,12 @@ export interface ContactsExportDeps {
         occupation?: number;
         bloodType?: number;
         zodiac?: number;
-        interactMarks?: Array<{ type?: string; markId?: number; iconUrl?: string }>;
+        interactMarks?: Array<{
+          type?: string;
+          markId?: number;
+          iconUrl?: string;
+          luckyWord?: { name?: string; iconUrl?: string };
+        }>;
         privileges: Array<{ bizId?: number; level?: number; opened: boolean }>;
         school?: string;
         degree?: string;

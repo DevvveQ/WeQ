@@ -112,6 +112,8 @@ export function ChatMainContent({
   onOpenGroupSign,
   onOpenGroupEssence,
   onOpenGroupLuckyWord,
+  peerProfiles,
+  onOpenFriendLuckyWord,
   onOpenGroupInfoDetail,
   onRenameGroupMember,
   onChangeGroupMemberTitle,
@@ -221,6 +223,7 @@ export function ChatMainContent({
   | 'onOpenGroupSign'
   | 'onOpenGroupEssence'
   | 'onOpenGroupLuckyWord'
+  | 'onOpenFriendLuckyWord'
   | 'onOpenGroupInfoDetail'
   | 'onRenameGroupMember'
   | 'onChangeGroupMemberTitle'
@@ -282,6 +285,8 @@ export function ChatMainContent({
   selectedGroupConversation?: GroupConversation;
   contactGroupDetails?: React.ReactNode;
   activeConversation?: Conversation;
+  /** uid → 资料（当前私聊顶栏徽标使用；与 UserProfileWire 结构兼容）。 */
+  peerProfiles?: ReadonlyMap<string, NonNullable<ChatPaneProps['peerProfile']>>;
   profileActions?: Partial<ProfileActionRegistry>;
   toolRegistry?: ToolPaneGroup[];
   selectedToolId?: string | null;
@@ -376,6 +381,12 @@ export function ChatMainContent({
       peerTypingAction={peerTypingAction}
       user={user}
       conversation={activeConversation}
+      peerProfile={
+        activeConversation?.type === 'direct'
+          ? peerProfiles?.get(activeConversation.otherUser.id)
+          : undefined
+      }
+      onOpenFriendLuckyWord={onOpenFriendLuckyWord}
       messages={messages}
       groupConsecutiveMessages={
         groupMessages &&

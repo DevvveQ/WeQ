@@ -22,6 +22,7 @@ export type {
   CustomStatus,
   ProfileExtInfo,
   InteractMark,
+  InteractMarkLuckyWord,
   Privilege,
   AlbumPhoto,
 } from './profile_info';

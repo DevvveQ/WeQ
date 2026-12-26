@@ -2616,6 +2616,20 @@ function MainWorkspace(): ReactElement {
     [openGroupResourceWindow],
   );
 
+  /** 私聊顶栏幸运词徽标：仅在对方是有效 QQ 号时打开独立窗口。 */
+  const handleOpenFriendLuckyWord = useCallback(
+    (conversation: Extract<Conversation, { type: 'direct' }>) => {
+      const peer = conversation.otherUser;
+      if (!/^[1-9]\d{4,11}$/.test(peer.identityValue)) return;
+      openGroupResourceWindow({
+        kind: 'friend-lucky-word',
+        groupCode: peer.identityValue,
+        groupName: displayUserName(peer),
+      });
+    },
+    [openGroupResourceWindow],
+  );
+
   // 群管理「修改群昵称」：从聊天页的头像菜单上报过来，弹窗 + 发包都在本层。
   const handleRenameGroupMember = useCallback(
     (conversation: Extract<Conversation, { type: 'group' }>, sender: User, targetUid: string) => {
@@ -14386,6 +14400,7 @@ function MainWorkspace(): ReactElement {
                                   ? undefined
                                   : activeConversation
                               }
+                              peerProfiles={profileByUid}
                               messages={templateMessages}
                               peerTyping={qqPeerTyping}
                               messageRenderers={messageRenderers}
@@ -14597,6 +14612,7 @@ function MainWorkspace(): ReactElement {
                               onOpenGroupSign={handleOpenGroupSign}
                               onOpenGroupEssence={handleOpenGroupEssence}
                               onOpenGroupLuckyWord={handleOpenGroupLuckyWord}
+                              onOpenFriendLuckyWord={handleOpenFriendLuckyWord}
                               onOpenGroupInfoDetail={handleOpenGroupInfoDetail}
                               onRenameGroupMember={handleRenameGroupMember}
                               onChangeGroupMemberTitle={handleChangeGroupMemberTitle}

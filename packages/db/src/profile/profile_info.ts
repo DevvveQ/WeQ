@@ -52,6 +52,14 @@ export interface CustomStatus {
   desc?: string;
 }
 
+/** 幸运词等互动标识皮肤信息（31012 子块）。 */
+export interface InteractMarkLuckyWord {
+  /** 款名（31012.20606，如 Mangata）。 */
+  name?: string;
+  /** 图标 URL（31012.20602/20607，缺省回退 31015 smallIcon）。 */
+  iconUrl?: string;
+}
+
 /** 好友互动标识(pat/spray/friend_tree…)。 */
 export interface InteractMark {
   /** 类型名(pat/spray/friend_tree/fire/…)。 */
@@ -60,6 +68,8 @@ export interface InteractMark {
   markId?: number;
   /** 小图标 URL。 */
   iconUrl?: string;
+  /** 幸运词皮肤（mysteriousCharacter 等带 31012 的标识）。 */
+  luckyWord?: InteractMarkLuckyWord;
 }
 
 /** 单项 VIP/特权。 */
@@ -712,11 +722,24 @@ function parseExtInfo(blob: SqlValue | undefined): ProfileExtInfo | undefined {
   }
   if (!ext) return undefined;
 
-  const interactMarks: InteractMark[] = (ext.interactMarks?.marks ?? []).map((m) => ({
-    type: m.type,
-    markId: m.markId,
-    iconUrl: m.smallIcon,
-  }));
+  const interactMarks: InteractMark[] = (ext.interactMarks?.marks ?? []).map((m) => {
+    const skin = m.skin;
+    const luckyWordName = skin?.name?.trim() || undefined;
+    const luckyWordIcon = skin?.imageUrl || skin?.iconUrl || undefined;
+    return {
+      type: m.type,
+      markId: m.markId,
+      iconUrl: m.smallIcon,
+      ...(luckyWordName || luckyWordIcon
+        ? {
+            luckyWord: {
+              ...(luckyWordName ? { name: luckyWordName } : {}),
+              ...(luckyWordIcon ? { iconUrl: luckyWordIcon } : {}),
+            },
+          }
+        : {}),
+    };
+  });
 
   const container = ext.privilege?.container;
   const privileges: Privilege[] = [

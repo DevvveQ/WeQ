@@ -81,7 +81,12 @@ export interface UserProfileWire {
   };
   /** 21000 列 —— VIP/特权、互动标识、教育、所在地、兴趣、相册(全透传)。 */
   extInfo?: {
-    interactMarks: Array<{ type?: string; markId?: number; iconUrl?: string }>;
+    interactMarks: Array<{
+      type?: string;
+      markId?: number;
+      iconUrl?: string;
+      luckyWord?: { name?: string; iconUrl?: string };
+    }>;
     privileges: Array<{
       bizId?: number;
       level?: number;

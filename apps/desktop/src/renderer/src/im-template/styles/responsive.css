@@ -803,6 +803,22 @@
   font-weight: 500;
 }
 
+:where(html[data-weq-layout='single']) .direct-relation-badge {
+  max-width: 76px;
+  padding-inline: 4px 6px;
+  font-size: 10px;
+}
+
+:where(html[data-weq-layout='single']) .direct-lucky-word-badge {
+  width: 26px;
+  height: 26px;
+}
+
+:where(html[data-weq-layout='single']) .direct-lucky-word-image {
+  width: 22px;
+  height: 22px;
+}
+
 :where(html[data-weq-layout='single']) .chat-actions {
   justify-content: end;
   gap: 4px;

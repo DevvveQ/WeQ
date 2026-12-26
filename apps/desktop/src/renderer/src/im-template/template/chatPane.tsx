@@ -162,7 +162,7 @@ import {
   X,
 } from 'lucide-react';
 import { AiOutlineRedEnvelope } from '../../lib/reactIcons';
-import { dressUrl, resourceUrl } from '../../lib/resourceUrl';
+import { dressUrl, collectionImageUrl, resourceUrl } from '../../lib/resourceUrl';
 import { isSelfIdentity, selfIdentityValues } from '../../lib/selfIdentity';
 import { groupMemberEditing } from '../../lib/groupMemberEditing';
 import { groupPermission, recallPermission } from '@weq/service/qq-permissions';
@@ -463,6 +463,7 @@ import { Avatar, EmptyState } from './primitives';
 import { GroupJoinEffect } from './groupJoinEffect';
 import { ConversationEntryTransition } from './conversationEntryTransition';
 import type {
+  Contact,
   Conversation,
   ConversationPreference,
   GroupMember,
@@ -471,6 +472,7 @@ import type {
   UnreadDock,
   User,
 } from './types';
+import { luckyWordOf, relationOf } from '../../lib/profileRelations';
 import { dockStopTone, unreadDockKind, type UnreadDockKind } from './unreadDock';
 import { ChatJumpStack, UnreadDockJumpButton, type ChatJumpStop } from './unreadDockButton';
 import { displayGroupName, displayUserName } from './user';
@@ -798,6 +800,10 @@ export type ChatPaneProps = {
     conversation: Extract<Conversation, { type: 'group' }>,
     initialWordId?: string,
   ) => void;
+  /** 当前私聊对象资料（关系/幸运词顶栏徽标）；群聊、生成会话等忽略。 */
+  peerProfile?: Pick<Contact, 'extRelation' | 'extInfo'> | null;
+  /** 私聊幸运词独立窗口；不传时徽标仍显示但不可点击。 */
+  onOpenFriendLuckyWord?: (conversation: Extract<Conversation, { type: 'direct' }>) => void;
   /** 群资料面板「群资料」入口：卡片本体在应用层（components/groupProfile/GroupProfileSurface）。 */
   onOpenGroupInfoDetail?: (
     conversation: Extract<Conversation, { type: 'group' }>,
@@ -1043,6 +1049,8 @@ function ChatPaneContent({
   onOpenGroupSign,
   onOpenGroupEssence,
   onOpenGroupLuckyWord,
+  peerProfile,
+  onOpenFriendLuckyWord,
   onOpenGroupInfoDetail,
   onRenameGroupMember,
   onChangeGroupMemberTitle,
@@ -7839,6 +7847,17 @@ function ChatPaneContent({
       ? conversation.otherUser
       : null;
   const headerTitle = chatHeaderTitle(conversation);
+  const directHeaderConversation =
+    conversation.type === 'direct' &&
+    !conversation.generated &&
+    !restrictedSource &&
+    !dataLine &&
+    !isBotConversation(conversation) &&
+    conversation.directoryKind !== 'aiAssistant'
+      ? conversation
+      : null;
+  const directRelation = directHeaderConversation ? relationOf(peerProfile) : null;
+  const directLuckyWord = directHeaderConversation ? luckyWordOf(peerProfile) : null;
   function timelineMessageAppearance(message: Message, groupPosition?: MessageGroupPosition) {
     const translationResult =
       translation?.scope === translationScope && translation.id === message.id
@@ -8201,6 +8220,41 @@ function ChatPaneContent({
               >
                 <Sparkles size={12} />
               </small>
+            ) : null}
+            {directHeaderConversation && directRelation ? (
+              <span
+                className="direct-relation-badge"
+                title={`${directRelation.intimate ? '亲密关系' : '关系'}：${directRelation.label}`}
+              >
+                <directRelation.Icon size={13} strokeWidth={2.2} aria-hidden />
+                <span>{directRelation.label}</span>
+              </span>
+            ) : null}
+            {directHeaderConversation && directLuckyWord ? (
+              <button
+                type="button"
+                className="direct-lucky-word-badge"
+                title={`幸运词${directLuckyWord.name ? `：${directLuckyWord.name}` : ''}`}
+                aria-label="查看私聊幸运词"
+                disabled={!onOpenFriendLuckyWord}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onOpenFriendLuckyWord?.(directHeaderConversation);
+                }}
+              >
+                <img
+                  className="direct-lucky-word-image"
+                  src={collectionImageUrl(directLuckyWord.iconUrl)}
+                  alt=""
+                  referrerPolicy="no-referrer"
+                  onError={(event) => {
+                    event.currentTarget.hidden = true;
+                  }}
+                  onLoad={(event) => {
+                    event.currentTarget.hidden = false;
+                  }}
+                />
+              </button>
             ) : null}
             {conversation.type === 'group' &&
             !conversation.generated &&
