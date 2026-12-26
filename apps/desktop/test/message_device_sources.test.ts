@@ -19,6 +19,12 @@ import {
 } from '../src/shared/message_device_source';
 
 const tempDirs: string[] = [];
+const catalogWithout537404088 = {
+  ...bundledQqClientBuildCatalog,
+  entries: Object.fromEntries(
+    Object.entries(bundledQqClientBuildCatalog.entries).filter(([id]) => id !== '537404088'),
+  ),
+};
 function makeTempDir() {
   const dir = mkdtempSync(join(tmpdir(), 'weq-device-src-'));
   tempDirs.push(dir);
@@ -521,7 +527,10 @@ describe('resolveDeviceSourcePresentation', () => {
       matchKind: 'verified',
     });
     expect(
-      resolveDeviceSourcePresentation({ fromAppId: 1001, fromInstId: 537404831 }),
+      resolveDeviceSourcePresentation(
+        { fromAppId: 1001, fromInstId: 537404831 },
+        catalogWithout537404088,
+      ),
     ).toMatchObject({
       iconKind: 'macos',
       menuLabel: 'macOS QQ 7.0.5-55173（App Store）',

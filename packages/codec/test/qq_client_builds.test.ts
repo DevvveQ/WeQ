@@ -101,7 +101,14 @@ describe('QQ 发送端构建表', () => {
       sources: ['weq'],
     });
     expect(lookupQqClientBuild(537404831)).toBeNull();
-    expect(resolveQqClientBuild('537404831')).toEqual({
+    // 构建表已收录 537404088（Linux 3.2.36-55173），此处剔除以固定验证同批 40 槽 macOS 推断。
+    const without537404088 = {
+      ...bundledQqClientBuildCatalog,
+      entries: Object.fromEntries(
+        Object.entries(bundledQqClientBuildCatalog.entries).filter(([id]) => id !== '537404088'),
+      ),
+    };
+    expect(resolveQqClientBuild('537404831', without537404088)).toEqual({
       matchKind: 'inferred',
       build: {
         platform: 'macos',

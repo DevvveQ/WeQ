@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { OfflineClientClusterHint } from '@weq/codec';
+import { bundledQqClientBuildCatalog } from '@weq/codec/qq-client-builds';
 import type { Message } from '../src/renderer/src/im-template/template/types';
 
 const trpcState = vi.hoisted(() => ({
@@ -184,6 +185,14 @@ describe('设备来源的结果和依据', () => {
     expect(render().buttons).not.toContain('手动标注');
   });
   it('单个构建号有多个版本时保留全部候选，新编号推测不冒称匹配', () => {
+    trpcState.dir.data = {
+      catalog: {
+        ...bundledQqClientBuildCatalog,
+        entries: Object.fromEntries(
+          Object.entries(bundledQqClientBuildCatalog.entries).filter(([id]) => id !== '537404088'),
+        ),
+      },
+    };
     const versions = render({ deviceSource: { fromInstId: 537337428 } });
     expect(versions.summary).toContain('版本未确定');
     expect(versions.summary).not.toContain('44563');

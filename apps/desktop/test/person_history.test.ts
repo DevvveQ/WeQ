@@ -441,6 +441,13 @@ it('单群索引游标不继承全群 rowid 游标，并支持跳过已完成来
 it('名片仅看已确认时保留鸿蒙手机和平板及已核验的 Mac App Store，排除推断', async () => {
   fixture.root = await mkdtemp(join(tmpdir(), 'weq-history-harmony-'));
   fixture.account.msgDbPath = fixture.root;
+  // 构建表已收录 537404088（Linux 3.2.36-55173），剔除以固定验证同批 macOS App Store 推断。
+  fixture.catalog = {
+    ...bundledQqClientBuildCatalog,
+    entries: Object.fromEntries(
+      Object.entries(bundledQqClientBuildCatalog.entries).filter(([id]) => id !== '537404088'),
+    ),
+  };
   const ids = [537405211, 537405222, 537405563, 537405574, 537390542, 537404831, 537410833];
   const rows = ids.map((_, i) =>
     row(i + 1, { time: 1797948142 + i, isSelf: false, card: undefined }),
