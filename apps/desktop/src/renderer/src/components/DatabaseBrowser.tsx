@@ -31,8 +31,9 @@ export default function DatabaseBrowser() {
     refetchOnWindowFocus: false,
     staleTime: 0,
   });
+  // 后台刷新或短暂失败时保留已有合法来源，避免卸载 DbExplorer 导致选库/选表状态重置。
   const source =
-    !switching && !config.isFetching && uin && config.data?.uin === uin && config.data.configId
+    !switching && uin && config.data?.uin === uin && config.data.configId
       ? { expectedAccountUin: uin, expectedAccountConfigId: config.data.configId }
       : null;
   const identity = source
@@ -46,7 +47,7 @@ export default function DatabaseBrowser() {
   }, [identity, active]);
   return (
     <div className="weq-database-browser-content">
-      {config.error ? (
+      {config.error && !source ? (
         <QueryError
           message={config.error.message}
           retryLabel="重新读取来源"
@@ -58,7 +59,7 @@ export default function DatabaseBrowser() {
           <NumericText>{`当前账号：${source.expectedAccountUin}`}</NumericText>
         </div>
       ) : null}
-      {source && !config.error ? (
+      {source ? (
         <DbExplorer
           key={identity}
           exportDisabled={config.isFetching}

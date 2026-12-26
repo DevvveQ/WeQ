@@ -9,6 +9,9 @@ import type { DatabaseExportTarget } from '../src/shared/database_export_target'
 
 const f = vi.hoisted(() => ({
   configId: 'synthetic-source',
+  configUin: '10001',
+  configFetching: false,
+  configError: null as Error | null,
   query: vi.fn(),
   run: vi.fn(),
   targets: [] as DatabaseExportTarget[],
@@ -24,7 +27,11 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
       getAccountConfig: {
         useQuery: (_input: unknown, options: unknown) => {
           f.query('config', options);
-          return { data: { uin: '10001', configId: f.configId }, isFetching: false };
+          return {
+            data: { uin: f.configUin, configId: f.configId },
+            isFetching: f.configFetching,
+            error: f.configError,
+          };
         },
       },
       dbExplorer: {
@@ -67,6 +74,9 @@ beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   useViewState.setState({ openedUin: '10001' });
   f.configId = 'synthetic-source';
+  f.configUin = '10001';
+  f.configFetching = false;
+  f.configError = null;
   f.query.mockClear();
   f.run
     .mockReset()
@@ -198,4 +208,73 @@ it('切号期间停用查询且不展示旧来源的表格，结束后按新配�
   f.configId = 'synthetic-new-source';
   act(() => useAccountSwitch.getState().end());
   expect(page.host.querySelector('[data-grid]')).not.toBeNull();
+});
+
+it('来源后台刷新或短暂失败时保留浏览现场，不卸载数据库浏览器', () => {
+  const page = mount();
+  act(() => page.host.querySelector<HTMLButtonElement>('.weq-cache-dbpick-btn')!.click());
+  act(() => page.host.querySelectorAll<HTMLButtonElement>('.weq-cache-dbpick-item')[1]!.click());
+  act(() => page.button('SQL').click());
+  const input = page.host.querySelector('textarea')!;
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(
+      input,
+      'SELECT 42;',
+    );
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  const browser = page.host.querySelector('.weq-cache-db');
+  const exportButton = () =>
+    page.host.querySelector<HTMLButtonElement>('[data-setting-id="database-export"]')!;
+  expect(exportButton().disabled).toBe(false);
+
+  f.configFetching = true;
+  page.render();
+  expect(page.host.querySelector('.weq-cache-db')).toBe(browser);
+  expect(page.host.querySelector('textarea')).toBe(input);
+  expect(input.value).toBe('SELECT 42;');
+  expect(page.host.querySelector('.weq-cache-dbpick-name')?.textContent).toBe('other.db');
+  expect(exportButton().disabled).toBe(true);
+
+  f.configFetching = false;
+  f.configError = new Error('合成短暂失败');
+  page.render();
+  expect(page.host.querySelector('.weq-cache-db')).toBe(browser);
+  expect(page.host.querySelector('textarea')).toBe(input);
+  expect(input.value).toBe('SELECT 42;');
+  expect(page.host.querySelector('.weq-cache-dbpick-name')?.textContent).toBe('other.db');
+  expect(exportButton().disabled).toBe(false);
+});
+
+it('来源 configId 改变时重挂载浏览器并清空旧导出目标', async () => {
+  const page = mount();
+  act(() => page.host.querySelector<HTMLButtonElement>('.weq-cache-dbpick-btn')!.click());
+  act(() => page.host.querySelectorAll<HTMLButtonElement>('.weq-cache-dbpick-item')[1]!.click());
+  const browser = page.host.querySelector('.weq-cache-db');
+  await page.exportCurrent();
+  expect(document.querySelector('.weq-tool-modal')).not.toBeNull();
+
+  f.configId = 'synthetic-next-source';
+  page.render();
+  expect(page.host.querySelector('.weq-cache-db')).not.toBe(browser);
+  expect(page.host.querySelector('.weq-cache-dbpick-name')?.textContent).toBe('msg.db');
+  expect(document.querySelector('.weq-tool-modal')).toBeNull();
+});
+
+it('切换到另一个 uin 后按新身份重挂载浏览器并清空旧导出目标', async () => {
+  const page = mount();
+  act(() => page.host.querySelector<HTMLButtonElement>('.weq-cache-dbpick-btn')!.click());
+  act(() => page.host.querySelectorAll<HTMLButtonElement>('.weq-cache-dbpick-item')[1]!.click());
+  const browser = page.host.querySelector('.weq-cache-db');
+  await page.exportCurrent();
+  expect(document.querySelector('.weq-tool-modal')).not.toBeNull();
+
+  act(() => {
+    f.configUin = '20002';
+    useViewState.setState({ openedUin: '20002' });
+  });
+  page.render();
+  expect(page.host.querySelector('.weq-cache-db')).not.toBe(browser);
+  expect(page.host.querySelector('.weq-cache-dbpick-name')?.textContent).toBe('msg.db');
+  expect(document.querySelector('.weq-tool-modal')).toBeNull();
 });
