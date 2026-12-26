@@ -62,24 +62,25 @@ afterEach(() => {
 });
 
 describe('顶栏会员徽标', () => {
-  it('三档各有自己的文案与修饰类', () => {
+  it('三档使用对应档位的官方素材', () => {
     const f = fixture();
-    // base.level = 4，所以文案本身就带等级（与 QQ 自己的 SVIP4 写法一致）。
-    const cases: Array<[VipWire['tier'], string]> = [
-      ['vip', 'VIP4'],
-      ['svip', 'SVIP4'],
-      ['bvip', '大会员4'],
+    // base.level = 4，徽标直接取 4 级素材（与 QQ 自己的 SVIP4 写法一致）。
+    const cases: Array<[VipWire['tier'], string, string]> = [
+      ['vip', 'QQ 会员 4 级', 'qqvip/vip/4.png'],
+      ['svip', '超级会员 4 级', 'qqvip/svip/4.png'],
+      ['bvip', '大会员 4 级', 'qqvip/bvip/4.png'],
     ];
-    for (const [tier, text] of cases) {
+    for (const [tier, alt, path] of cases) {
       state.vip = { ...base, tier };
       f.render();
-      const badge = f.host.querySelector('.app-title-bar-vip-badge')!;
-      expect(badge.textContent).toBe(text);
+      const badge = f.host.querySelector<HTMLImageElement>('.app-title-bar-vip-badge')!;
+      expect(badge.getAttribute('src')).toBe(`weq-asset://${path}`);
+      expect(badge.alt).toBe(alt);
       expect(badge.classList.contains(`is-${tier}`)).toBe(true);
     }
   });
 
-  it('年费加「年」前缀，等级进徽标，到期写进悬浮提示', () => {
+  it('年费用 y_ 目录素材，到期写进悬浮提示', () => {
     const f = fixture();
     state.vip = {
       ...base,
@@ -89,23 +90,34 @@ describe('顶栏会员徽标', () => {
       expireAt: Date.UTC(2026, 10, 18, 7, 52, 4) / 1000,
     };
     f.render();
-    const badge = f.host.querySelector('.app-title-bar-vip-badge')!;
-    expect(badge.textContent).toBe('年 大会员8');
+    const badge = f.host.querySelector<HTMLImageElement>('.app-title-bar-vip-badge')!;
+    expect(badge.getAttribute('src')).toBe('weq-asset://qqvip/y_bvip/8.png');
+    expect(badge.alt).toBe('年费大会员 8 级');
     const title = badge.getAttribute('title') ?? '';
     expect(title).toContain('大会员（年费）');
     expect(title).toContain('8 级');
     expect(title).toContain('到期');
   });
 
-  it('等级为 0 时不拼数字（本地清单也可能缺等级）', () => {
+  it('等级为 0 时取 0 级素材（本地清单也可能缺等级）', () => {
     const f = fixture();
     state.vip = { ...base, tier: 'svip', level: 0, source: 'local' };
     f.render();
-    const badge = f.host.querySelector('.app-title-bar-vip-badge')!;
+    const badge = f.host.querySelector<HTMLImageElement>('.app-title-bar-vip-badge')!;
+    expect(badge.getAttribute('src')).toBe('weq-asset://qqvip/svip/0.png');
+    expect(badge.alt).toBe('超级会员');
     expect(badge.getAttribute('title')).toContain('来自本地资料库');
     // 「超级会员」三字里也有「级」，这里要断言的是没有「<数字> 级」这种等级段。
     expect(badge.getAttribute('title')).not.toMatch(/\d+ 级/);
-    expect(badge.textContent).toBe('SVIP');
+  });
+
+  it('大会员没有 10 级素材，超出范围收敛到最高可用等级', () => {
+    const f = fixture();
+    state.vip = { ...base, tier: 'bvip', level: 10 };
+    f.render();
+    const badge = f.host.querySelector<HTMLImageElement>('.app-title-bar-vip-badge')!;
+    expect(badge.getAttribute('src')).toBe('weq-asset://qqvip/bvip/9.png');
+    expect(badge.alt).toBe('大会员 9 级');
   });
 
   it('不是会员时什么都不渲染', () => {
