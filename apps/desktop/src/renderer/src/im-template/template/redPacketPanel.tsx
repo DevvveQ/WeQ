@@ -135,17 +135,8 @@ const COVER_VARIANT_ORDER: CoverVariant[] = ['preview', 'image', 'popup', 'backg
 type SelectedCover = { id: number; name: string; variant: CoverVariant };
 
 /** 从封面目录卡片的可用字段里挑主图字段；全缺返回 null。 */
-export function pickCoverVariant(variants: readonly string[]): CoverVariant | null {
+function pickCoverVariant(variants: readonly string[]): CoverVariant | null {
   return COVER_VARIANT_ORDER.find((variant) => variants.includes(variant)) ?? null;
-}
-
-/** 目录卡片 → 封面图 URL；没有可用的图字段时返回空串。 */
-export function coverSkinSrc(
-  skin: Pick<RedPackCoverSkin, 'id' | 'variants'>,
-  variant?: CoverVariant | null,
-): string {
-  const picked = variant ?? pickCoverVariant(skin.variants);
-  return picked ? redPackSkinUrl(skin.id, picked) : '';
 }
 
 /** 选择界面里的一张 2:3 封面卡片，图挂了就退成占位图标，不裂图。 */
