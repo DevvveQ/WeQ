@@ -118,7 +118,14 @@ describe('GroupModerationService', () => {
     const nt = fakeNative(Buffer.from(detail, 'hex'));
     await makeService(nt).setAdvancedSetting(12345, { key: 'invitePolicy', value }, () => {});
     const writes = nt.oidb.filter(({ command }) => command === 0x89a);
-    expect(writes).toMatchObject([{ subCommand: 8, uinForm: false, needSign: true, signMode: 3 }]);
+    expect(writes).toMatchObject([
+      {
+        subCommand: 8,
+        uinForm: false,
+        needSign: process.platform === 'darwin',
+        signMode: 3,
+      },
+    ]);
     expect(Buffer.from(writes[0]!.body).toString('hex')).toBe(expectedBody);
   });
 

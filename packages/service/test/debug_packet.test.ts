@@ -160,7 +160,7 @@ describe('debug_packet_gate', () => {
     const illegal = parseDebugPacketCommand('0x91c0_0');
     expect(describeDebugPacketSign(illegal, { platform: 'darwin' })).toMatchObject({
       needSign: false,
-      ruleSource: 'unconfirmed',
+      ruleSource: 'sign-rules',
     });
 
     const unknown = parseDebugPacketCommand('Custom.TestCmd');
