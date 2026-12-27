@@ -4,6 +4,8 @@ import { trpc } from '../trpc/client';
 import { useQQWriteSession, type QQWriteBinding } from '../hooks/useQQWriteSession';
 import { LuckyWordCard } from './LuckyWordCard';
 import { ProfileDetailSurface } from './ProfileDetailSurface';
+import { useRenderDocument } from '../lib/renderDocument';
+import { IS_ELECTRON } from '../lib/target.shared';
 import '../styles/lucky-word.css';
 
 export interface Props {
@@ -17,6 +19,9 @@ export default function FriendLuckyWordDialog(props: Props) {
   const { binding, available, availabilityPending } = useQQWriteSession(
     `friend-lucky-word:${props.friendUin}`,
   );
+  const renderDocument = useRenderDocument();
+  // 独立子窗已有系统标题栏（含标题与关闭），不再重复画页头标题和关闭按钮。
+  const detached = IS_ELECTRON && renderDocument !== globalThis.document;
   return (
     <ProfileDetailSurface
       embedded={props.embedded}
@@ -25,9 +30,12 @@ export default function FriendLuckyWordDialog(props: Props) {
       className="modal-scrim weq-lucky-word-scrim"
       onClose={props.onClose}
     >
-      <section className="weq-lucky-word-page" aria-label={`${props.name}的私聊幸运词`}>
+      <section
+        className={`weq-lucky-word-page${detached ? ' is-detached' : ''}`}
+        aria-label={`${props.name}的私聊幸运词`}
+      >
         {binding && available ? (
-          <Library key={JSON.stringify(binding)} {...props} binding={binding} />
+          <Library key={JSON.stringify(binding)} {...props} detached={detached} binding={binding} />
         ) : (
           <div className="weq-lucky-word-status" role="status">
             {availabilityPending ? '正在读取账号状态…' : 'QQ 在线能力未就绪，请检查登录状态。'}
@@ -41,7 +49,13 @@ export default function FriendLuckyWordDialog(props: Props) {
   );
 }
 
-function Library({ friendUin, name, onClose, binding }: Props & { binding: QQWriteBinding }) {
+function Library({
+  friendUin,
+  name,
+  onClose,
+  detached,
+  binding,
+}: Props & { binding: QQWriteBinding; detached: boolean }) {
   const input = { ...binding, friendUin };
   const [catalog, setCatalog] = useState(false);
   const [rare, setRare] = useState(false);
@@ -82,50 +96,67 @@ function Library({ friendUin, name, onClose, binding }: Props & { binding: QQWri
         setNotice((old) => old || '暂未确认切换结果，请稍后刷新。');
     }
   }
+  const headerActions = (
+    <div className="weq-lucky-word-header-actions">
+      <button
+        type="button"
+        className="icon-button"
+        title="刷新"
+        disabled={busy || query.isFetching}
+        onClick={() => {
+          setNotice('');
+          void query.refetch();
+        }}
+      >
+        <RefreshCw size={16} />
+      </button>
+      {!catalog && (
+        <button
+          type="button"
+          className="weq-lucky-word-draw"
+          disabled={busy || !data || list.isError || data.remaining === 0}
+          onClick={() => void change()}
+        >
+          <Shuffle size={15} />
+          {draw.isLoading ? '抽取中…' : '抽取'}
+        </button>
+      )}
+      {!detached && (
+        <button type="button" className="icon-button" aria-label="关闭幸运词" onClick={onClose}>
+          <X size={18} />
+        </button>
+      )}
+    </div>
+  );
+  const tabs = (
+    <nav className="weq-lucky-word-tabs" aria-label="幸运词视图">
+      <button type="button" aria-pressed={!catalog} onClick={() => setCatalog(false)}>
+        共同字符库
+      </button>
+      <button type="button" aria-pressed={catalog} onClick={() => setCatalog(true)}>
+        活动图鉴
+      </button>
+    </nav>
+  );
   return (
     <>
-      <header className="weq-lucky-word-header">
-        <div>
-          <strong>私聊幸运词</strong>
-          <span>{name}</span>
-        </div>
-        <div className="weq-lucky-word-header-actions">
-          <button
-            type="button"
-            className="icon-button"
-            title="刷新"
-            disabled={busy || query.isFetching}
-            onClick={() => {
-              setNotice('');
-              void query.refetch();
-            }}
-          >
-            <RefreshCw size={16} />
-          </button>
-          {!catalog && (
-            <button
-              type="button"
-              className="weq-lucky-word-draw"
-              disabled={busy || !data || list.isError || data.remaining === 0}
-              onClick={() => void change()}
-            >
-              <Shuffle size={15} />
-              {draw.isLoading ? '抽取中…' : '抽取'}
-            </button>
-          )}
-          <button type="button" className="icon-button" aria-label="关闭幸运词" onClick={onClose}>
-            <X size={18} />
-          </button>
-        </div>
-      </header>
-      <nav className="weq-lucky-word-tabs" aria-label="幸运词视图">
-        <button type="button" aria-pressed={!catalog} onClick={() => setCatalog(false)}>
-          共同字符库
-        </button>
-        <button type="button" aria-pressed={catalog} onClick={() => setCatalog(true)}>
-          活动图鉴
-        </button>
-      </nav>
+      {detached ? (
+        <header className="weq-lucky-word-header weq-lucky-word-toolbar">
+          {tabs}
+          {headerActions}
+        </header>
+      ) : (
+        <>
+          <header className="weq-lucky-word-header">
+            <div>
+              <strong>私聊幸运词</strong>
+              <span>{name}</span>
+            </div>
+            {headerActions}
+          </header>
+          {tabs}
+        </>
+      )}
       <div className="weq-lucky-word-body" key={String(catalog)}>
         {query.isError ? (
           <div role="alert" className="weq-lucky-word-status">

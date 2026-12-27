@@ -3,6 +3,7 @@ import { act, createElement, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { GroupLuckyWordDialog } from '../src/renderer/src/components/GroupLuckyWordDialog';
+import { RenderDocumentContext } from '../src/renderer/src/lib/renderDocument';
 
 const state = vi.hoisted(() => {
   const toast = { push: vi.fn() };
@@ -146,6 +147,43 @@ it('首次读取失败只显示面板错误，已有快照的后台刷新失败�
         summary: '合成后台刷新失败',
       }),
     );
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('独立子窗复用系统标题栏，不再重复页头标题和关闭按钮', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  state.binding = null;
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const popupDocument = document.implementation.createHTMLDocument('独立群幸运词窗口');
+  try {
+    act(() =>
+      root.render(
+        createElement(
+          RenderDocumentContext.Provider,
+          { value: popupDocument },
+          createElement(GroupLuckyWordDialog, {
+            embedded: true,
+            groupCode: '12345',
+            groupName: '测试群',
+            onClose: vi.fn(),
+          }),
+        ),
+      ),
+    );
+    expect(host.querySelector('.weq-lucky-word-page')?.classList.contains('is-detached')).toBe(
+      true,
+    );
+    const toolbar = host.querySelector('.weq-lucky-word-toolbar');
+    expect(toolbar?.querySelector('nav.weq-lucky-word-tabs')?.textContent).toContain('群幸运词');
+    expect(toolbar?.querySelector('.weq-lucky-word-draw')?.textContent).toContain('抽取');
+    expect(host.querySelector('.weq-lucky-word-header strong')).toBeNull();
+    expect(host.querySelector('[aria-label="关闭群幸运词"]')).toBeNull();
   } finally {
     act(() => root.unmount());
     host.remove();

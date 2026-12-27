@@ -22,6 +22,10 @@
   -webkit-app-region: no-drag;
 }
 
+.weq-lucky-word-page.is-detached {
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
 .weq-lucky-word-header {
   display: flex;
   align-items: center;
@@ -29,6 +33,21 @@
   gap: 14px;
   padding: 14px 18px;
   border-bottom: 1px solid var(--weq-border-subtle);
+}
+
+/* 独立子窗的系统标题栏已有标题和关闭，页头收成「标签页 + 操作」的单行工具条。 */
+.weq-lucky-word-toolbar {
+  min-height: 52px;
+  gap: 12px;
+  padding: 8px 18px;
+}
+
+.weq-lucky-word-toolbar .weq-lucky-word-tabs {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0;
+  border-bottom: 0;
+  background: transparent;
 }
 
 .weq-lucky-word-header > div:first-child {

@@ -18,6 +18,8 @@ import { useToastApi } from './Toast.shared';
 import { ProfileDetailSurface } from './ProfileDetailSurface';
 import { LuckyWordCard } from './LuckyWordCard';
 import { luckyWordCatalog, luckyWordImageSrc } from '../lib/luckyWordCatalog';
+import { useRenderDocument } from '../lib/renderDocument';
+import { IS_ELECTRON } from '../lib/target.shared';
 import '../styles/lucky-word.css';
 
 type Tab = 'group' | 'catalog';
@@ -62,6 +64,9 @@ export function GroupLuckyWordDialog({
   const session = useQQWriteSession(`lucky-word:${groupCode}`);
   const toast = useToastApi();
   const utils = trpc.useUtils();
+  const renderDocument = useRenderDocument();
+  // 独立子窗已有系统标题栏（含标题与关闭），不再重复画页头标题和关闭按钮。
+  const detached = IS_ELECTRON && renderDocument !== globalThis.document;
   const binding = session.binding;
   const bindingKey = binding
     ? `${binding.expectedAccountUin}:${binding.expectedAccountConfigId}`
@@ -264,6 +269,29 @@ export function GroupLuckyWordDialog({
     }
   };
 
+  const drawButton = (
+    <button
+      type="button"
+      className="weq-lucky-word-draw"
+      title="抽取群幸运词"
+      disabled={!binding || !snapshot || snapshot.closed || busy !== null}
+      onClick={() => void runDraw()}
+    >
+      <Shuffle size={15} aria-hidden />
+      <span>{busy === 'draw' ? '抽取中…' : '抽取'}</span>
+    </button>
+  );
+  const tabs = (
+    <nav className="weq-lucky-word-tabs" aria-label="幸运词视图">
+      <button type="button" aria-pressed={tab === 'group'} onClick={() => setTab('group')}>
+        群幸运词
+      </button>
+      <button type="button" aria-pressed={tab === 'catalog'} onClick={() => setTab('catalog')}>
+        全部幸运词
+      </button>
+    </nav>
+  );
+
   return (
     <ProfileDetailSurface
       embedded={embedded}
@@ -272,43 +300,38 @@ export function GroupLuckyWordDialog({
       className="modal-scrim weq-lucky-word-scrim"
       onClose={onClose}
     >
-      <section className="weq-lucky-word-page" aria-label={`${groupName}的群幸运词`}>
-        <header className="weq-lucky-word-header">
-          <div>
-            <strong>群幸运词</strong>
-            <span>{groupName}</span>
-          </div>
-          <div className="weq-lucky-word-header-actions">
-            <button
-              type="button"
-              className="weq-lucky-word-draw"
-              title="抽取群幸运词"
-              disabled={!binding || !snapshot || snapshot.closed || busy !== null}
-              onClick={() => void runDraw()}
-            >
-              <Shuffle size={15} aria-hidden />
-              <span>{busy === 'draw' ? '抽取中…' : '抽取'}</span>
-            </button>
-            <button
-              className="icon-button"
-              type="button"
-              title="关闭群幸运词"
-              aria-label="关闭群幸运词"
-              onClick={onClose}
-            >
-              <X size={18} />
-            </button>
-          </div>
-        </header>
-
-        <nav className="weq-lucky-word-tabs" aria-label="幸运词视图">
-          <button type="button" aria-pressed={tab === 'group'} onClick={() => setTab('group')}>
-            群幸运词
-          </button>
-          <button type="button" aria-pressed={tab === 'catalog'} onClick={() => setTab('catalog')}>
-            全部幸运词
-          </button>
-        </nav>
+      <section
+        className={`weq-lucky-word-page${detached ? ' is-detached' : ''}`}
+        aria-label={`${groupName}的群幸运词`}
+      >
+        {detached ? (
+          <header className="weq-lucky-word-header weq-lucky-word-toolbar">
+            {tabs}
+            <div className="weq-lucky-word-header-actions">{drawButton}</div>
+          </header>
+        ) : (
+          <>
+            <header className="weq-lucky-word-header">
+              <div>
+                <strong>群幸运词</strong>
+                <span>{groupName}</span>
+              </div>
+              <div className="weq-lucky-word-header-actions">
+                {drawButton}
+                <button
+                  className="icon-button"
+                  type="button"
+                  title="关闭群幸运词"
+                  aria-label="关闭群幸运词"
+                  onClick={onClose}
+                >
+                  <X size={18} />
+                </button>
+              </div>
+            </header>
+            {tabs}
+          </>
+        )}
 
         <div className="weq-lucky-word-body" ref={bodyRef}>
           {tab === 'group' ? (
