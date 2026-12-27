@@ -7,7 +7,10 @@ import { TaskNotificationTracker } from '../src/renderer/src/lib/taskNotificatio
 import { taskNotificationKey } from '../src/renderer/src/lib/taskNotificationPresentation';
 import { rememberTaskCreated } from '../src/renderer/src/lib/taskNotifications';
 import { notificationSource } from '../src/renderer/src/lib/notificationNavigation.shared';
-import type { WorkspaceTaskIndicator } from '../src/renderer/src/lib/workspaceIndicators';
+import {
+  summarizeWorkspaceTasks,
+  type WorkspaceTaskIndicator,
+} from '../src/renderer/src/lib/workspaceIndicators';
 import { useWorkspaceMenu } from '../src/renderer/src/state/workspaceMenu';
 import { useToast } from '../src/renderer/src/components/Toast.shared';
 import { ToastHost } from '../src/renderer/src/components/Toast';
@@ -32,11 +35,12 @@ const task = (patch: Partial<WorkspaceTaskIndicator> = {}): WorkspaceTaskIndicat
   autoOpenTaskList: false,
   ...patch,
 });
+const refreshExports = vi.fn();
 let host: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
 let focused: ReturnType<typeof vi.spyOn>;
 function Harness({ items, open }: { items: WorkspaceTaskIndicator[]; open: boolean }) {
-  useTaskNotifications(scope, items, true, open);
+  useTaskNotifications(scope, items, true, open, false, refreshExports);
   return h(ToastHost);
 }
 function render(items: WorkspaceTaskIndicator[], open = false) {
@@ -46,6 +50,7 @@ beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   focused = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
   rpc.notify.mockClear();
+  refreshExports.mockClear();
   useToast.setState({ toasts: [], leaving: [], seq: 0 });
   useWorkspaceMenu.setState({ taskScope: scope, taskPanelScope: null, taskItems: [] });
   useNotificationPolicy
@@ -109,18 +114,100 @@ it('打开列表立即移除旧普通横幅，失败和等待处理不被吞掉�
   expect(useToast.getState().leaving).toContain(useToast.getState().toasts[0]?.id);
 });
 
-it('轻量保存受理与执行保持静默，只在任务结束时提醒', async () => {
+function attachment(status: 'running' | 'completed' | 'failed', id = 'save') {
+  return summarizeWorkspaceTasks({
+    exports: [
+      {
+        id,
+        status,
+        display: { action: '保存邮件附件', subject: 'README' },
+        resource: {
+          kind: 'mail-attachment',
+          output: { kind: 'file', name: 'README', extension: '' },
+        },
+        save: {
+          policy: { mode: 'preset', directory: '/fixture' },
+          status: status === 'completed' ? 'saved' : 'pending',
+        },
+      },
+    ],
+  }).items;
+}
+
+it('邮箱附件受理后能直达任务，真实保存成功在同一条提示更新，其他窗口的保存保持静默', async () => {
   render([]);
   act(() => rememberTaskCreated('save'));
-  render([task({ showProgressNotification: false })]);
-  expect(useToast.getState().toasts).toEqual([]);
-  await act(async () => render([task({ activity: 'finished' })]));
-  act(() => rememberTaskCreated('save'));
-  expect(useToast.getState().toasts[0]).toMatchObject({
-    event: 'taskComplete',
-    loading: false,
+  expect(refreshExports).toHaveBeenCalledOnce();
+  const first = useToast.getState().toasts[0];
+  expect(first).toMatchObject({
+    event: 'progress',
+    source: { target: { kind: 'task', id: 'export:save' } },
   });
+  render(attachment('running'));
+  expect(useToast.getState().toasts).toMatchObject([
+    { id: first!.id, event: 'progress', loading: true },
+  ]);
+  await act(async () => render([...attachment('completed'), ...attachment('completed', 'other')]));
+  expect(useToast.getState().toasts).toMatchObject([
+    { id: first!.id, event: 'taskComplete', loading: false },
+  ]);
   await vi.waitFor(() => expect(rpc.notify).toHaveBeenCalledOnce());
+});
+
+it('保存结果先于受理回执时，直接展示已保存，不重放进度或重复完成', async () => {
+  render(attachment('completed', 'fast'));
+  expect(useToast.getState().toasts).toEqual([]);
+  await act(async () => rememberTaskCreated('fast'));
+  expect(useToast.getState().toasts).toMatchObject([{ event: 'taskComplete' }]);
+  expect(refreshExports).not.toHaveBeenCalled();
+  act(() => rememberTaskCreated('fast'));
+  render(attachment('completed', 'fast'));
+  expect(useToast.getState().toasts[0]?.timerRevision).toBe(0);
+});
+
+it('前台任务列表接收下载，不补发进度，失败仍提醒', async () => {
+  render([], true);
+  act(() => rememberTaskCreated('panel'));
+  render(attachment('running', 'panel'), true);
+  render(attachment('running', 'panel'));
+  expect(useToast.getState().toasts).toEqual([]);
+  await act(async () => render(attachment('failed', 'panel')));
+  await vi.waitFor(() => expect(rpc.notify).toHaveBeenCalledOnce());
+  expect(useToast.getState().toasts).toMatchObject([{ event: 'taskFailure' }]);
+});
+
+it('只开启系统进度通知时，受理和运行只通知一次', async () => {
+  useNotificationPolicy
+    .getState()
+    .setEvents(normalizeNotificationEvents({ progress: { banner: false, system: true } }));
+  render([]);
+  await act(async () => rememberTaskCreated('system'));
+  await vi.waitFor(() => expect(rpc.notify).toHaveBeenCalledOnce());
+  await act(async () => render(attachment('running', 'system')));
+  expect(rpc.notify).toHaveBeenCalledOnce();
+  expect(rpc.notify).toHaveBeenCalledWith(
+    expect.objectContaining({
+      event: 'progress',
+      dismissKey: taskNotificationKey(scope, 'export:system'),
+    }),
+  );
+});
+
+it('本窗口的下载暂停后被移除，收起暂停提示且只清理一次', () => {
+  const tracker = new TaskNotificationTracker();
+  const paused = task({ activity: 'idle', paused: true, showProgressNotification: false });
+  expect(tracker.update(scope, [paused], true, { started: new Set([paused.id]) })[0]?.event).toBe(
+    'progress',
+  );
+  expect(tracker.update(scope, [], true)).toMatchObject([{ event: null }]);
+  expect(tracker.update(scope, [], true)).toEqual([]);
+});
+
+it('已在任务列表看过的保存结果收到迟到回执后也不补发', () => {
+  render(attachment('completed', 'seen'), true);
+  render(attachment('completed', 'seen'));
+  act(() => rememberTaskCreated('seen'));
+  expect(useToast.getState().toasts).toEqual([]);
 });
 
 it('受理早于首次任务快照时仍接上完成状态，不重放历史任务', () => {

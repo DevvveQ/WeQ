@@ -270,7 +270,7 @@ export function summarizeWorkspaceTasks({
     finished: items.filter((item) => item.activity === 'finished' && item.showResultBadge !== false)
       .length,
     failed: items.filter((item) => item.failed && item.showResultBadge !== false).length,
-    // 可从任务入口找回的进度统一留在任务中。
+    // 默认只在任务列表展示进度，本窗口发起的下载由通知跟踪器单独提示。
     items: items
       .filter((item) => !(archive?.[item.id]?.deleted && archive[item.id]?.result === item.result))
       .map((item) => ({

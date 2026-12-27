@@ -1,6 +1,16 @@
 import { useWorkspaceMenu } from '../state/workspaceMenu';
 import { accountBinding } from './clientPreferences';
 
+type StartListener = (scope: string, id: string) => void;
+const listeners = new Set<StartListener>();
+
+export function subscribeTaskStarts(listener: StartListener) {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
 const recentStarts = new Map<string, number>();
 const START_LIMIT = 128;
 const START_TTL = 60_000;
@@ -12,8 +22,10 @@ export function rememberTaskCreated(id: string) {
     ? JSON.stringify([binding.expectedAccountUin, binding.expectedAccountConfigId])
     : useWorkspaceMenu.getState().taskScope;
   if (!scope) return;
-  recentStarts.set(JSON.stringify([scope, `export:${id}`]), Date.now());
+  const taskId = `export:${id}`;
+  recentStarts.set(JSON.stringify([scope, taskId]), Date.now());
   if (recentStarts.size > START_LIMIT) recentStarts.delete(recentStarts.keys().next().value!);
+  for (const listener of listeners) listener(scope, taskId);
 }
 
 export function takeTaskStarts(scope: string, ids: readonly string[]) {

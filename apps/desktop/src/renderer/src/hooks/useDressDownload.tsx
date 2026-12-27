@@ -3,7 +3,7 @@ import { ServerSavePrompt } from '../components/ServerSavePrompt';
 import { useAppDialog } from '../lib/dialogUtils';
 import { IS_WEB } from '../lib/target.shared';
 import { rememberTaskCreated } from '../lib/taskNotifications';
-import { client, trpc } from '../trpc/client';
+import { client } from '../trpc/client';
 import { useExportSavePolicy } from './useExportSavePolicy';
 
 type DownloadInput = Parameters<typeof client.account.dressup.download.mutate>[0];
@@ -11,7 +11,6 @@ type DownloadInput = Parameters<typeof client.account.dressup.download.mutate>[0
 export function useDressDownload() {
   const save = useExportSavePolicy();
   const dialog = useAppDialog();
-  const utils = trpc.useUtils();
   const pending = useRef(false);
   const [savingKey, setSavingKey] = useState('');
 
@@ -32,7 +31,6 @@ export function useDressDownload() {
       });
       if (!taskId || !save.isCurrent()) return false;
       rememberTaskCreated(taskId);
-      void utils.account.listExportTasks.invalidate().catch(() => {});
       return true;
     } catch (error) {
       if (save.isCurrent())

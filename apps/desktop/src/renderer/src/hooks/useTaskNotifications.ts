@@ -1,11 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import { TaskNotificationTracker } from '../lib/taskNotificationState';
 import type { WorkspaceTaskIndicator } from '../lib/workspaceIndicators';
 import { useToast } from '../components/Toast.shared';
 import { dismissNotificationSystem } from '../lib/notificationPolicy';
 import { useWorkspaceMenu } from '../state/workspaceMenu';
 import { notificationSource } from '../lib/notificationNavigation.shared';
-import { takeTaskStarts } from '../lib/taskNotifications';
+import { subscribeTaskStarts, takeTaskStarts } from '../lib/taskNotifications';
 import {
   taskNotificationForeground,
   taskNotificationKey,
@@ -17,12 +17,36 @@ export function useTaskNotifications(
   ready: boolean,
   listOpen = false,
   hidden = false,
+  refreshExports?: () => void,
 ) {
   const tracker = useRef(new TaskNotificationTracker());
   const previousScope = useRef(scope);
   const dismissedKeys = useRef(new Set<string>());
   const [foreground, setForeground] = useState(taskNotificationForeground);
   const visible = listOpen && foreground && !hidden;
+  const [startRevision, setStartRevision] = useState(0);
+  const onStart = useEffectEvent((owner: string, id: string) => {
+    if (owner !== scope) return;
+    if (ready && items.some((item) => item.id === id)) {
+      // 任务快照可能比创建请求先返回，直接消费现有结果。
+      setStartRevision((value) => value + 1);
+      return;
+    }
+    if (!visible) {
+      useToast.getState().push({
+        key: taskNotificationKey(scope, id),
+        event: 'progress',
+        tone: 'info',
+        title: '已创建下载任务',
+        // 等首份快照接管同一条进度，读取失败时不让占位提示常驻。
+        loading: true,
+        ttl: 5000,
+        source: notificationSource({ kind: 'task', id }, '查看任务'),
+      });
+    }
+    refreshExports?.();
+  });
+  useEffect(() => subscribeTaskStarts(onStart), []);
   useLayoutEffect(() => {
     useWorkspaceMenu.getState().setTaskPanelScope(visible ? scope : null);
     return () => useWorkspaceMenu.getState().setTaskPanelScope(null);
@@ -139,5 +163,5 @@ export function useTaskNotifications(
       const readResults = state.readTaskResultsByScope[scope];
       if (readResults !== previous.readTaskResultsByScope[scope]) closeReadResults(readResults);
     });
-  }, [scope, items, ready, visible, foreground, hidden]);
+  }, [scope, items, ready, visible, foreground, hidden, startRevision]);
 }

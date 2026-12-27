@@ -312,7 +312,9 @@ export function WorkspaceTools({
     flash: flashTasks.data,
     background: background.tasks.map((entry) => ({ ...entry.task, id: backgroundTaskId(entry) })),
   });
-  useTaskNotifications(accountScope, taskItems, taskDataReady, taskListOpen, hidden);
+  useTaskNotifications(accountScope, taskItems, taskDataReady, taskListOpen, hidden, () => {
+    void taskUtils.account.listExportTasks.invalidate();
+  });
   useEffect(() => {
     if (accountScope && taskDataReady) syncTasks(accountScope, taskItems);
   }, [accountScope, taskItems, taskDataReady, syncTasks]);

@@ -3,7 +3,14 @@ import type { NotificationEvent } from '@weq/service/notification-settings';
 
 export class TaskNotificationTracker {
   private scope = '';
-  private previous = new Map<string, WorkspaceTaskIndicator>();
+  private previous = new Map<
+    string,
+    {
+      task: WorkspaceTaskIndicator;
+      startedHere: boolean;
+      presented: boolean;
+    }
+  >();
   update(
     scope: string,
     items: readonly WorkspaceTaskIndicator[],
@@ -16,22 +23,34 @@ export class TaskNotificationTracker {
       phase: string;
     }> = [];
     if (!scope || !ready) return result;
-    if (this.scope !== scope) {
+    const initial = this.scope !== scope;
+    if (initial) {
       this.scope = scope;
-      this.previous = new Map(
-        items.filter((task) => !presentation.started?.has(task.id)).map((task) => [task.id, task]),
-      );
+      this.previous.clear();
     }
     for (const task of items) {
-      const before = this.previous.get(task.id);
+      const previous = this.previous.get(task.id);
+      const started = Boolean(presentation.started?.has(task.id));
+      const startedHere = started || Boolean(previous?.startedHere);
+      // 快照先到时，受理回执只补发本窗口尚未展示的状态。
+      const catchUp = started && !previous?.startedHere && !previous?.presented;
+      const before = catchUp ? undefined : initial ? task : previous?.task;
+      const current = {
+        task,
+        startedHere,
+        presented: Boolean(
+          previous?.presented || presentation.visible || task.archived || task.notificationHandled,
+        ),
+      };
       this.previous.delete(task.id);
-      this.previous.set(task.id, task);
+      this.previous.set(task.id, current);
       if (task.archived) {
-        if (before && !before.archived) result.push({ task, event: null, phase: '' });
+        if (catchUp || (before && !before.archived)) result.push({ task, event: null, phase: '' });
         continue;
       }
       if (task.notificationHandled) {
-        if (before && !before.notificationHandled) result.push({ task, event: null, phase: '' });
+        if (catchUp || (before && !before.notificationHandled))
+          result.push({ task, event: null, phase: '' });
         continue;
       }
       // 展示过的状态仍记入基线，关闭列表后不补发；异常保留提醒。
@@ -41,14 +60,15 @@ export class TaskNotificationTracker {
       const notify = (event: NotificationEvent, phase: string) => {
         const silent =
           (presented && event !== 'taskFailure') ||
-          (event === 'progress' && task.showProgressNotification === false) ||
-          (event === 'taskComplete' && task.showCompletionNotification === false);
+          (!startedHere && event === 'progress' && task.showProgressNotification === false) ||
+          (!startedHere && event === 'taskComplete' && task.showCompletionNotification === false);
+        current.presented = Boolean(presented || !silent);
         result.push({ task, event: silent ? null : event, phase });
       };
       if (task.waiting && !before?.waiting) {
         notify('taskFailure', '等待处理');
       } else if (task.cancelled) {
-        if (before && !before.cancelled) notify('success', '已停止');
+        if ((before || startedHere) && !before?.cancelled) notify('success', '已停止');
       } else if (
         task.activity === 'finished' &&
         (before?.activity !== 'finished' || (!before.failed && task.failed))
@@ -67,10 +87,10 @@ export class TaskNotificationTracker {
       }
     }
     const present = new Set(items.map((task) => task.id));
-    for (const [id, task] of this.previous)
-      if (!present.has(id) && task.activity === 'running') {
-        result.push({ task, event: null, phase: '' });
-        this.previous.set(id, { ...task, activity: 'idle' });
+    for (const [id, previous] of this.previous)
+      if (!present.has(id) && (previous.task.activity === 'running' || previous.task.paused)) {
+        result.push({ task: previous.task, event: null, phase: '' });
+        previous.task = { ...previous.task, activity: 'idle', paused: false };
       }
     while (this.previous.size > 4096) this.previous.delete(this.previous.keys().next().value!);
     return result;
