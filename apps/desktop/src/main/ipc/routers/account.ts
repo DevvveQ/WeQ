@@ -5972,7 +5972,10 @@ export const accountRouter = router({
     .input(
       exportAccountBindingInput.extend({
         groupCode: z.string().min(1),
-        uins: z.array(z.string().min(1)).min(1).max(200),
+        uins: z
+          .array(z.string().regex(/^[1-9]\d*$/, '必须是数字 QQ 号'))
+          .min(1)
+          .max(200),
         historyFallback: z.boolean().optional(),
       }),
     )

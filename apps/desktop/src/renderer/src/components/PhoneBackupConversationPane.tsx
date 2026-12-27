@@ -19,7 +19,11 @@ import { qqMessageRenderer } from './QqMessageContent.shared';
 import { ConvContext } from '../state/messageContext';
 import { MemberProfileCard } from './MemberProfileCard';
 import { useGroupMemberResolver } from '../hooks/useGroupMemberResolver';
-import type { GroupMemberLookup } from '../lib/groupMemberRefresh';
+import {
+  createGroupMemberLookup,
+  isMemberUin,
+  type GroupMemberLookup,
+} from '../lib/groupMemberRefresh';
 import type { GroupMemberWire } from '../../../main/ipc/serde';
 import type {
   PhoneBackupConversationKind,
@@ -268,21 +272,20 @@ export function PhoneBackupConversationPane({
 
   const memberLookup = useMemo<GroupMemberLookup<GroupMemberWire>>(
     () =>
-      async ({ groupCode: targetGroup, identities }) => {
-        if (!identities.length) return [];
-        const byUin = /^\d+$/.test(identities[0] ?? '');
-        return byUin
-          ? await client.account.getGroupMembersByUins.query({
-              groupCode: targetGroup,
-              uins: identities,
-              historyFallback: true,
-            })
-          : await client.account.getGroupMembersByUids.query({
-              groupCode: targetGroup,
-              uids: identities,
-              historyFallback: true,
-            });
-      },
+      createGroupMemberLookup<GroupMemberWire>(
+        ({ groupCode: targetGroup, uids }) =>
+          client.account.getGroupMembersByUids.query({
+            groupCode: targetGroup,
+            uids,
+            historyFallback: true,
+          }),
+        ({ groupCode: targetGroup, uins }) =>
+          client.account.getGroupMembersByUins.query({
+            groupCode: targetGroup,
+            uins,
+            historyFallback: true,
+          }),
+      ).load,
     [],
   );
   const { missingMembers, resolveMembers } = useGroupMemberResolver<GroupMemberWire>(
@@ -294,7 +297,7 @@ export function PhoneBackupConversationPane({
     const identities = new Set<string>();
     for (const message of result.messages) {
       if (message.senderUid) identities.add(message.senderUid);
-      if (message.senderUin) identities.add(message.senderUin);
+      if (isMemberUin(message.senderUin)) identities.add(message.senderUin);
     }
     if (identities.size > 0) resolveMembers(groupCode, identities, new Set(), () => true);
   }, [isGroup, canQueryGroup, result, groupCode, resolveMembers]);

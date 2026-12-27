@@ -22,6 +22,7 @@ import { useGroupCallAudio } from '../../hooks/useCallAudio';
 import type { useToolWindow } from '../../hooks/useCompositionWindow';
 import { useGroupCamera, useGroupRemoteVideo } from '../../hooks/useGroupCallVideo';
 import { createGroupVideoTransport } from '../../lib/groupVideoTransport';
+import { isMemberUin } from '../../lib/groupMemberRefresh';
 import { RenderDocumentContext } from '../../lib/renderDocument';
 import { IS_WEB } from '../../lib/target.shared';
 import { useAppLock } from '../../state/lock';
@@ -339,7 +340,12 @@ export function GroupCallWindow({
       ...info.members.map((member) => member.uin),
       ...chatMessages.map((message) => message.senderUin),
     ]),
-  ].filter((uin) => uin !== info.selfUin && !directory.some((person) => person.uin === uin));
+  ].filter(
+    (uin) =>
+      uin !== info.selfUin &&
+      isMemberUin(String(uin)) &&
+      !directory.some((person) => person.uin === uin),
+  );
   const roomDirectory = trpc.account.getGroupMembersByUins.useQuery(
     {
       groupCode: groupId,

@@ -391,6 +391,7 @@ import {
   groupMemberPagesKey,
   groupMemberPagesOptions,
   groupInfoQueries,
+  isMemberUin,
 } from '../lib/groupMemberRefresh';
 import { GrayTipNamesContext } from '../lib/grayTipProfile';
 import { useDressSkin } from '../hooks/useDressSkin';
@@ -9241,7 +9242,7 @@ function MainWorkspace(): ReactElement {
               : !people.some((person) => person.uid === uid))
           )
             uids.add(uid);
-          else if (!uid && /^\d+$/.test(uin)) uins.add(uin);
+          else if (!uid && isMemberUin(uin)) uins.add(uin);
         }
         if (Array.isArray(data.origElements)) visit(data.origElements);
       }

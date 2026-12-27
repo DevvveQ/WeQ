@@ -275,3 +275,28 @@ it('失败后的在途记录会释放，独立账号实例不共享查询，空�
   await Promise.all([lookup.load(input), otherAccount.load(input)]);
   expect(read).toHaveBeenCalledTimes(3);
 });
+
+it('混合身份按 UID 与 QQ 号分别查询，不按首个身份把 UID 交给 QQ 号接口', async () => {
+  const readUids = vi.fn(async ({ uids }: { groupCode: string; uids: string[] }) =>
+    uids.map((uid) => ({ uid, card: uid })),
+  );
+  const readUins = vi.fn(async ({ uins }: { groupCode: string; uins: string[] }) =>
+    uins.map((uin) => ({ uid: `u_${uin}`, uin, card: uin })),
+  );
+  const lookup = createGroupMemberLookup(readUids, readUins);
+  const rows = await lookup.load({
+    groupCode: '123',
+    identities: ['0', 'u_peer', '30002', 'u_mGIBTBW7gF4Wocw8zapc6w'],
+  });
+  expect(readUids).toHaveBeenCalledWith({
+    groupCode: '123',
+    uids: ['0', 'u_peer', 'u_mGIBTBW7gF4Wocw8zapc6w'],
+  });
+  expect(readUins).toHaveBeenCalledWith({ groupCode: '123', uins: ['30002'] });
+  expect(rows.map((row) => row.uid)).toEqual([
+    '0',
+    'u_peer',
+    'u_30002',
+    'u_mGIBTBW7gF4Wocw8zapc6w',
+  ]);
+});

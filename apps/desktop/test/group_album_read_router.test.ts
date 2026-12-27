@@ -163,6 +163,22 @@ it('公告发布者按 UID 与 QQ 号批量读取群成员，使用捕获的账�
   expect(rpc.membersByUin).toHaveBeenCalledWith(123456n, [10002n]);
 });
 
+it('按 QQ 号批量读取拒绝 UID 和非 QQ 号，不触发 BigInt 转换异常', async () => {
+  const api = accountRouter.createCaller({});
+  rpc.membersByUin.mockClear();
+  await expect(
+    api.getGroupMembersByUins({
+      ...binding,
+      groupCode: '123456',
+      uins: ['u_mGIBTBW7gF4Wocw8zapc6w'],
+    }),
+  ).rejects.toThrow('数字 QQ 号');
+  await expect(
+    api.getGroupMembersByUins({ ...binding, groupCode: '123456', uins: ['0'] }),
+  ).rejects.toThrow('数字 QQ 号');
+  expect(rpc.membersByUin).not.toHaveBeenCalled();
+});
+
 it('历史名片仅用于主动请求的消息展示，换源时丢弃迟到结果', async () => {
   const api = accountRouter.createCaller({});
   const uinInput = { ...binding, groupCode: '123456', uins: ['10002'] };

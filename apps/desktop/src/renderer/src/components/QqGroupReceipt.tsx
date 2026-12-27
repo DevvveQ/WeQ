@@ -14,6 +14,7 @@ import { NumericText } from './NumericText';
 import { useEffect, useState, type ReactElement } from 'react';
 import { X } from 'lucide-react';
 import { client } from '../trpc/client';
+import { isMemberUin } from '../lib/groupMemberRefresh';
 import { QqAvatar } from './QqAvatar';
 import { ProfileAvatar } from './ProfileAvatar';
 import { Modal } from './Dialog';
@@ -56,7 +57,9 @@ function GroupReceiptDialog({
 
   // 批量获取群成员信息与本地备注（payer.uin 是数字 QQ 号）
   useEffect(() => {
-    const uins = [...new Set(payers.map((p) => p.uin).filter((u): u is string => Boolean(u)))];
+    const uins = [
+      ...new Set(payers.map((p) => p.uin).filter((u): u is string => isMemberUin(u ?? ''))),
+    ];
     if (uins.length === 0) return;
     let cancelled = false;
     void (async () => {
