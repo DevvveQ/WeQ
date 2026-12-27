@@ -337,6 +337,57 @@ describe('QqMessageContent 多元素混排渲染', () => {
     expect(mixedBotWithArk).toContain('标题');
     expect(mixedBotWithArk).toContain('点我');
     expect(mixedBotWithArk).toContain('示例群');
+    expect(mixedBotWithArk.indexOf('示例群')).toBeLessThan(mixedBotWithArk.indexOf('点我'));
+
+    const keyboardBeforeMarkdown = renderElements([
+      {
+        type: 'inlineKeyboard',
+        data: { rows: [[{ buttonId: '1', label: '立即下载', action: '', actionType: 0 }]] },
+      },
+      { type: 'markdown', data: { markdownContent: '## WeQ 发布\n\n下方按钮直接下载' } },
+      { type: 'text', data: { textContent: 'WeQ 发布\n下方按钮直接下载' } },
+    ]);
+    expect(keyboardBeforeMarkdown).toContain('qq-bot-card');
+    expect(keyboardBeforeMarkdown).toContain('下方按钮直接下载');
+    expect(keyboardBeforeMarkdown).toContain('立即下载');
+    expect(keyboardBeforeMarkdown.indexOf('下方按钮直接下载')).toBeLessThan(
+      keyboardBeforeMarkdown.indexOf('立即下载'),
+    );
+
+    const keyboardBeforeMarkdownWithReply = renderElements([
+      REPLY,
+      {
+        type: 'inlineKeyboard',
+        data: { rows: [[{ buttonId: '1', label: '立即下载', action: '', actionType: 0 }]] },
+      },
+      { type: 'markdown', data: { markdownContent: '**正文内容**' } },
+      { type: 'text', data: { textContent: '正文内容' } },
+    ]);
+    expect(keyboardBeforeMarkdownWithReply.indexOf('原话内容')).toBeLessThan(
+      keyboardBeforeMarkdownWithReply.indexOf('正文内容'),
+    );
+    expect(keyboardBeforeMarkdownWithReply.indexOf('正文内容')).toBeLessThan(
+      keyboardBeforeMarkdownWithReply.indexOf('立即下载'),
+    );
+
+    const preservedOrder = renderToStaticMarkup(
+      h(QqMessageContent, {
+        elements: [
+          {
+            type: 'inlineKeyboard',
+            data: { rows: [[{ buttonId: '1', label: '原始前置按钮', action: '', actionType: 0 }]] },
+          },
+          { type: 'markdown', data: { markdownContent: '**原始后置正文**' } },
+          { type: 'text', data: { textContent: '原始后置正文' } },
+        ],
+        sendTimeMs: 1798220849000,
+        msgId: '104',
+        preserveOrder: true,
+      }),
+    );
+    expect(preservedOrder.indexOf('原始前置按钮')).toBeLessThan(
+      preservedOrder.indexOf('原始后置正文'),
+    );
   });
 
   it('卡片两侧各剥离一个相邻换行，不把图片跨卡片合并', () => {

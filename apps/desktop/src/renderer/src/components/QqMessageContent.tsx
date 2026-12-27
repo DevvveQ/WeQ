@@ -1508,10 +1508,19 @@ function QqMessageContentBody({
     ({ element }) => element.type !== 'reply' && isMeaningful(element),
   );
   const {
-    filtered: bodyEntries,
+    filtered: filteredBodyEntries,
     botMarkdownCard,
     botKeyboardCard,
   } = filterLegacyFallbackElements(rawBodyEntries);
+  // QQ 服务端常把 inlineKeyboard (elementType=17) 写在 markdown 之前，但它语义上是
+  // 挂在气泡底部的按钮组；常规视图按稳定分区移到正文末尾，查看详情 preserveOrder 保留原序。
+  const bodyEntries =
+    botKeyboardCard && !preserveOrder
+      ? [
+          ...filteredBodyEntries.filter(({ element }) => element.type !== 'inlineKeyboard'),
+          ...filteredBodyEntries.filter(({ element }) => element.type === 'inlineKeyboard'),
+        ]
+      : filteredBodyEntries;
   const bodyElements = bodyEntries.map(({ element }) => element);
   const loneEntry = replyEntries.length === 0 && bodyEntries.length === 1 ? bodyEntries[0]! : null;
   const lone = loneEntry?.element ?? null;
