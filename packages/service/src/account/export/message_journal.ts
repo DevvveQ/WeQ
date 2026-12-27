@@ -6,9 +6,7 @@ import {
   writeSync,
   fsyncSync,
   truncateSync,
-  statSync,
 } from 'node:fs';
-import { createInterface } from 'node:readline';
 import { createHash } from 'node:crypto';
 import { sequenceCoverage } from './sequence_coverage';
 import type { RenderGroupMsg, RenderC2cMsg } from '../msg';
@@ -87,28 +85,61 @@ export class MessageJournal {
     private readonly exactSelection = false,
   ) {}
 
-  async *replay<T extends Message>(): AsyncGenerator<T> {
+  async *replay<T extends Message>(onCommitted?: (bytes: number) => void): AsyncGenerator<T> {
+    let bytes = 0;
+    onCommitted?.(0);
     if (!existsSync(this.path)) return;
     const stream = createReadStream(this.path);
-    const lines = createInterface({ input: stream, crlfDelay: Infinity });
-    let bytes = 0;
-    const length = statSync(this.path).size;
+    const pending: Buffer[] = [];
+    let pendingBytes = 0;
+    const parseLine = (raw: Buffer): T =>
+      JSON.parse(raw.toString('utf8'), (_key, value) =>
+        value && typeof value === 'object' && typeof value.$weqBigInt === 'string'
+          ? BigInt(value.$weqBigInt)
+          : value,
+      ) as T;
     try {
-      for await (const line of lines) {
+      for await (const rawChunk of stream) {
         this.signal?.throwIfAborted();
-        // 每条记录都有换行提交标记；断电留下的尾行不算已确认消息。
-        const size = Buffer.byteLength(line) + 1;
-        if (bytes + size > length) break;
-        const row = JSON.parse(line, (_key, value) =>
-          value && typeof value === 'object' && typeof value.$weqBigInt === 'string'
-            ? BigInt(value.$weqBigInt)
-            : value,
-        ) as T;
-        bytes += size;
-        yield row;
+        const chunk = Buffer.isBuffer(rawChunk) ? rawChunk : Buffer.from(rawChunk);
+        let start = 0;
+        let newline = chunk.indexOf(0x0a, start);
+        if (newline === -1) {
+          pending.push(chunk);
+          pendingBytes += chunk.length;
+          continue;
+        }
+        while (newline !== -1) {
+          this.signal?.throwIfAborted();
+          // 仅以 0x0a ('\n') 切分已提交记录：Node readline 会把 U+2028/U+2029 也当作换行，
+          // 从而把合法 JSON 字符串拦腰截断；断电留下的无换行尾段留在 pending 自动丢弃。
+          const slice = chunk.subarray(start, newline);
+          let rawLine: Buffer;
+          let lineBytes: number;
+          if (pending.length > 0) {
+            pending.push(slice);
+            rawLine = Buffer.concat(pending, pendingBytes + slice.length);
+            lineBytes = rawLine.length + 1;
+            pending.length = 0;
+            pendingBytes = 0;
+          } else {
+            rawLine = slice;
+            lineBytes = slice.length + 1;
+          }
+          const row = parseLine(rawLine);
+          bytes += lineBytes;
+          onCommitted?.(bytes);
+          start = newline + 1;
+          yield row;
+          newline = chunk.indexOf(0x0a, start);
+        }
+        if (start < chunk.length) {
+          const tail = Buffer.from(chunk.subarray(start));
+          pending.push(tail);
+          pendingBytes = tail.length;
+        }
       }
     } finally {
-      lines.close();
       stream.destroy();
     }
   }
@@ -122,11 +153,10 @@ export class MessageJournal {
     const collectSequences = !replayOnly || this.sequences.size === 0;
     let committed = 0;
     this.count = 0;
-    for await (const row of this.replay<T>()) {
-      if (!replayOnly) {
-        seen.set(this.identity(row), contentHash(row));
-        committed += Buffer.byteLength(this.serialize(row));
-      }
+    for await (const row of this.replay<T>((bytes) => {
+      committed = bytes;
+    })) {
+      if (!replayOnly) seen.set(this.identity(row), contentHash(row));
       if (collectSequences && row.msgSeq > 0n) this.sequences.add(row.msgSeq);
       this.count++;
       yield row;
@@ -173,7 +203,11 @@ export class MessageJournal {
   }
 
   private serialize(row: Message): string {
-    return `${JSON.stringify(row, (_key, value) => (typeof value === 'bigint' ? { $weqBigInt: String(value) } : value))}\n`;
+    return `${JSON.stringify(row, (_key, value) =>
+      typeof value === 'bigint' ? { $weqBigInt: String(value) } : value,
+    )
+      .replaceAll('\u2028', '\\u2028')
+      .replaceAll('\u2029', '\\u2029')}\n`;
   }
 
   private identity(row: Message): string {

@@ -92,3 +92,49 @@ it('合并时保留原内容，记录内容冲突与候选序号缺口', async (
     sequenceGaps: [{ start: '2', end: '2' }],
   });
 });
+
+it('含 U+2028/U+2029 的消息往返不截断，且兼容历史未转义断点文件', async () => {
+  const file = path();
+  const specialText = '第一段\u2028第二段\u2029第三段';
+  async function* withLineSep() {
+    yield {
+      ...row(1),
+      elements: [{ type: 'text' as const, data: { textContent: specialText } }],
+    };
+  }
+  await collect(new MessageJournal(file).capture(withLineSep()));
+  const raw = readFileSync(file, 'utf8');
+  expect(raw).not.toContain('\u2028');
+  expect(raw).not.toContain('\u2029');
+  const replayed = await collect(new MessageJournal(file).replay<RenderGroupMsg>());
+  expect(replayed).toHaveLength(1);
+  expect(replayed[0]?.elements).toEqual([{ type: 'text', data: { textContent: specialText } }]);
+
+  // 历史版本写入的未转义 U+2028/U+2029 断点 + 断电残行也能正常回放并精准截断续写。
+  const legacyFile = path();
+  const legacyLine = `${JSON.stringify(
+    {
+      ...row(1),
+      elements: [{ type: 'text' as const, data: { textContent: specialText } }],
+    },
+    (_k, v) => (typeof v === 'bigint' ? { $weqBigInt: String(v) } : v),
+  )}\n`;
+  expect(legacyLine).toContain('\u2028');
+  appendFileSync(legacyFile, `${legacyLine}{"msgId":`);
+  const merged = await collect(new MessageJournal(legacyFile).capture(source(1, 2)));
+  expect(merged.map((m) => m.msgId)).toEqual([1n, 2n]);
+  expect(merged[0]?.elements).toEqual([{ type: 'text', data: { textContent: specialText } }]);
+});
+
+it('跨越多个 64 KiB 读取块的大消息行也能完整回放且不丢失多字节字符', async () => {
+  const file = path();
+  const huge = `${'中'.repeat(40_000)}\u2028${'文'.repeat(40_000)}`;
+  async function* bigSource() {
+    yield { ...row(1), elements: [{ type: 'text' as const, data: { textContent: huge } }] };
+    yield row(2);
+  }
+  await collect(new MessageJournal(file).capture(bigSource()));
+  const replayed = await collect(new MessageJournal(file).replay<RenderGroupMsg>());
+  expect(replayed.map((m) => m.msgId)).toEqual([1n, 2n]);
+  expect(replayed[0]?.elements).toEqual([{ type: 'text', data: { textContent: huge } }]);
+});
