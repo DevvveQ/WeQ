@@ -707,7 +707,7 @@
     "537403735": {"platform":"windows","versions":["9.9.37-54395"],"architectures":["arm64"],"channels":["official"],"releaseDates":["2026-11-02"],"sources":["qqdecoder","qqnt-patcher"]},
     "537403747": {"platform":"macos","versions":["7.0.3-54395"],"architectures":["universal"],"channels":["official"],"releaseDates":["2026-11-02"],"sources":["qqdecoder","qqnt-patcher","shirobot-presets"]},
     "537403759": {"platform":"linux","versions":["3.2.35-54395"],"architectures":["x64"],"channels":["official"],"releaseDates":["2026-10-30"],"sources":["qqdecoder","qqnt-patcher","weq"]},
-    "537403760": {"platform":"linux","versions":["3.2.35-54395"],"architectures":["arm64","loongarch"],"channels":["official"],"releaseDates":["2026-10-30"],"sources":["qqdecoder","qqnt-patcher","weq"]},
+    "537403760": {"platform":"linux","versions":["3.2.35-54395"],"architectures":["arm64"],"channels":["official"],"releaseDates":["2026-10-30"],"sources":["qqdecoder","qqnt-patcher","weq"]},
     "537403761": {"platform":"linux","versions":["3.2.35-54395"],"architectures":["loongarch64"],"channels":["official"],"releaseDates":["2026-10-30"],"sources":["qqdecoder","qqnt-patcher"]},
     "537404051": {"platform":"windows","versions":["9.9.38-54985"],"architectures":["x86"],"channels":["official"],"releaseDates":["2026-11-23"],"sources":["qqdecoder","qqnt-patcher"]},
     "537404052": {"platform":"windows","versions":["9.9.38-54985"],"architectures":["x64"],"channels":["official"],"releaseDates":["2026-11-23"],"sources":["qqdecoder","qqnt-patcher"]},

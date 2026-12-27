@@ -250,14 +250,12 @@ export function mergeQqClientBuildCatalog(
       'packages',
       'releaseDates',
     ] as const) {
-      // 防止旧缓存或非 weq 来源向已核验锚点混入冲突架构/形态（如 537403760 残留 loongarch）。
+      // 防止旧缓存或非 weq 来源向已核验锚点混入冲突架构/形态（如 537403760 的 arm64/loongarch 混合）。
       if (
         (field === 'architectures' || field === 'forms') &&
         currentIsWeqVerified &&
         !incomingIsWeqVerified &&
-        current[field]?.length &&
-        incoming[field]?.length &&
-        !incoming[field].some((value) => current[field]!.includes(value))
+        current[field]?.length
       ) {
         continue;
       }

@@ -177,12 +177,14 @@ export function importQqDecoder(raw, previous = {}) {
     // readCatalog / add() 可能重复写入来源名，按去重后的来源集合判断是否仅由 qqdecoder 维护。
     const oldSources = old ? uniqueSorted(old.sources) : [];
     const wasQqDecoderOnly = oldSources.length === 1 && oldSources[0] === 'qqdecoder';
+    const keepWeqArch = Boolean(old?.sources?.includes('weq') && old.architectures?.length);
+    const keepWeqForm = Boolean(old?.sources?.includes('weq') && old.forms?.length);
     for (const v of row.versions)
       add(entries, key, row.platform, v, { product: row.product, source: 'qqdecoder' });
     const entry = entries[key];
     if (wasQqDecoderOnly && row.architectures?.length) entry.architectures = [...row.architectures];
-    else entry.architectures.push(...(row.architectures ?? []));
-    entry.forms.push(...(row.forms ?? []));
+    else if (!keepWeqArch) entry.architectures.push(...(row.architectures ?? []));
+    if (!keepWeqForm) entry.forms.push(...(row.forms ?? []));
     entry.channels.push(...(row.channels ?? []));
     entry.packages.push(...(row.packages ?? []));
     entry.releaseDates.push(...(row.releaseDates ?? []));
@@ -299,21 +301,14 @@ export function importQqntPatcher(raw, previous = {}) {
       !row.forms.some((form) => old.forms.includes(form))
     )
       continue; // 已有确证优先，单条冲突不影响其余来源。
+    const keepWeqArch = Boolean(old?.sources?.includes('weq') && old.architectures?.length);
+    const keepWeqForm = Boolean(old?.sources?.includes('weq') && old.forms?.length);
     for (const v of row.versions)
       add(entries, key, row.platform, v, { product: row.product, source: row.sources[0] });
     const entry = entries[key];
-    // 已有 weq 确证架构时，避免 qqnt-patcher 历史误标（如 537403760 的 LoongArch）混入。
-    if (
-      !(
-        old?.sources?.includes('weq') &&
-        old.architectures?.length &&
-        row.architectures?.length &&
-        !row.architectures.some((arch) => old.architectures.includes(arch))
-      )
-    ) {
-      entry.architectures.push(...(row.architectures ?? []));
-    }
-    entry.forms.push(...(row.forms ?? []));
+    // 已有 weq 确证架构/形态时，避免 qqnt-patcher 混合或历史误标（如 537403760 的 LoongArch / Arm）混入。
+    if (!keepWeqArch) entry.architectures.push(...(row.architectures ?? []));
+    if (!keepWeqForm) entry.forms.push(...(row.forms ?? []));
     entry.channels.push(...(row.channels ?? []));
     entry.packages.push(...(row.packages ?? []));
     entry.releaseDates.push(...(row.releaseDates ?? []));

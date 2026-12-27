@@ -663,13 +663,13 @@ describe('QQ 发送端构建表', () => {
         '537403760': {
           platform: 'linux',
           versions: ['3.2.35-54395'],
-          architectures: ['loongarch'],
+          architectures: ['arm64', 'loongarch'],
           sources: ['qqnt-patcher'],
         },
         '537408679': {
           platform: 'ios',
           versions: ['9.3.95.616'],
-          forms: ['phone'],
+          forms: ['pad', 'phone'],
           sources: ['qqdecoder'],
         },
       },
