@@ -60,6 +60,10 @@ const PROBE_FAILURE_GRACE_MS = 30_000;
 const RKEY_REFRESH_SKEW_MS = 5 * 60 * 1000;
 const HARVEST_RETRY_MS = 30_000;
 const HARVEST_MAX_RETRY_MS = 5 * 60 * 1000;
+/** QQ 刚启动时 db 锁已出现、SessionForNt 实例还没建好：短时间内快速补采。 */
+const HARVEST_STARTUP_RETRY_MS = 5_000;
+const HARVEST_STARTUP_RETRY_ATTEMPTS = 2;
+const SESSION_INSTANCE_NOT_READY_MESSAGE = '未在堆中找到目标会话实例';
 const GROUP_JOIN_EFFECTS_TTL_MS = 24 * 60 * 60 * 1000;
 const GROUP_JOIN_EFFECTS_RETRY_MS = 5 * 60 * 1000;
 /**
@@ -185,14 +189,18 @@ export class AccountMonitorService {
     return this.stopped ? null : this.credentialIssueState;
   }
 
+  private isSsoReady(pid: number): boolean {
+    const owner = this.ssoOwners.get(pid);
+    return owner !== undefined && this.ssoState(pid).owner === owner;
+  }
+
   /** 仅返回已由当前监视器登记原生 SSO 会话的在线进程。 */
   get credentialsReadyPid(): number | null {
     if (this.ssoOwners.size === 0) return null;
     const record = this.accountConfig.getRecord();
     const pid = record?.qqOnline ? record.qqPid : null;
     if (!pid) return null;
-    const owner = this.ssoOwners.get(pid);
-    return owner && this.ssoState(pid).owner === owner ? pid : null;
+    return this.isSsoReady(pid) ? pid : null;
   }
 
   /** 业务查询只等待会话登记，与后台采集合并，不附带 rkey / clientKey 网络请求。 */
@@ -563,7 +571,13 @@ export class AccountMonitorService {
     generation: number,
     clientKey = this.accountConfig.getRecord()?.clientKey,
   ): Promise<void> {
-    if (!this.onWebSkeyReady || !this.isCurrent(generation, pid) || !this.shouldAutoAttach())
+    // 预热依赖原生 SSO 会话发包；采集尚未登记成功时先跳过，等下一轮轮询或按需触发。
+    if (
+      !this.onWebSkeyReady ||
+      !this.isCurrent(generation, pid) ||
+      !this.shouldAutoAttach() ||
+      !this.isSsoReady(pid)
+    )
       return;
     const previous = this.webSkeyAttempt;
     if (previous?.pid === pid && (previous.complete || Date.now() < previous.retryAt)) return;
@@ -969,10 +983,17 @@ export class AccountMonitorService {
     }
     const cancelled =
       error instanceof Error && error.message === '已取消授权，未读取 QQ 进程内存。';
-    const delayMs = Math.min(
-      HARVEST_RETRY_MS * 2 ** Math.min(failures - 1, 4),
-      HARVEST_MAX_RETRY_MS,
-    );
+    // 启动初期 db 锁先于 SessionForNt 实例出现：仅对这种瞬时未就绪做少量快速重试，
+    // 之后仍按原指数退避，避免持续失败时高频扫描进程内存。
+    const instanceNotReady =
+      error instanceof Error && error.message.includes(SESSION_INSTANCE_NOT_READY_MESSAGE);
+    const fastRetry = instanceNotReady && failures <= HARVEST_STARTUP_RETRY_ATTEMPTS;
+    const normalFailures = instanceNotReady
+      ? Math.max(1, failures - HARVEST_STARTUP_RETRY_ATTEMPTS)
+      : failures;
+    const delayMs = fastRetry
+      ? HARVEST_STARTUP_RETRY_MS
+      : Math.min(HARVEST_RETRY_MS * 2 ** Math.min(normalFailures - 1, 4), HARVEST_MAX_RETRY_MS);
     this.harvestRetry = {
       pid,
       failures,

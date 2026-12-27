@@ -1194,6 +1194,8 @@ describe('account monitor closed-session isolation', () => {
     });
     const f = fixture(false, undefined, onWebSkeyReady);
     child.mockRestore();
+    // preloadWebSkey 需要已登记的原生 SSO 会话，先完成一次采集。
+    await f.monitor.harvestRkeysNow();
     const driver = f.monitor as unknown as {
       preloadWebSkey: (pid: number, generation: number) => Promise<void>;
       generation: number;
@@ -1216,6 +1218,61 @@ describe('account monitor closed-session isolation', () => {
       expect(preloadEvents()).toHaveLength(5);
       expect(warnEvents()).toHaveLength(1);
       expect(warn.mock.calls.at(-1)?.[1]).toMatchObject({ failures: 5 });
+    } finally {
+      f.monitor.stop();
+    }
+  });
+
+  it('未完成原生 SSO 登记时跳过 Web skey 预热，登记后自动补上', async () => {
+    const onWebSkeyReady = vi.fn(async () => {});
+    const f = fixture(false, undefined, onWebSkeyReady);
+    f.hook.ensure.mockRejectedValueOnce(new Error('scan temporarily unavailable'));
+    f.monitor.start();
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(f.hook.ensure).toHaveBeenCalledTimes(1);
+      expect(f.nt.setSsoSession).not.toHaveBeenCalled();
+
+      // 退避期间的 pidPoll 不应在 SSO 未登记时预热 skey。
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(f.hook.ensure).toHaveBeenCalledTimes(1);
+      expect(onWebSkeyReady).not.toHaveBeenCalled();
+
+      // 常规退避到期后采集成功并登记 SSO，之后才预热 skey。
+      await vi.advanceTimersByTimeAsync(25_000);
+      expect(f.hook.ensure).toHaveBeenCalledTimes(2);
+      expect(f.nt.setSsoSession).toHaveBeenCalledTimes(1);
+      expect(onWebSkeyReady).toHaveBeenCalledTimes(1);
+    } finally {
+      f.monitor.stop();
+    }
+  });
+
+  it('会话实例尚未就绪时快速重试两次，随后恢复常规退避', async () => {
+    const f = fixture();
+    f.hook.ensure.mockImplementation(async () => {
+      throw new Error('未在堆中找到目标会话实例');
+    });
+    f.monitor.start();
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(f.hook.ensure).toHaveBeenCalledTimes(1);
+
+      await vi.advanceTimersByTimeAsync(4999);
+      expect(f.hook.ensure).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(f.hook.ensure).toHaveBeenCalledTimes(2);
+
+      await vi.advanceTimersByTimeAsync(4999);
+      expect(f.hook.ensure).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(f.hook.ensure).toHaveBeenCalledTimes(3);
+
+      // 第三次失败起回到 30 秒常规退避。
+      await vi.advanceTimersByTimeAsync(29_999);
+      expect(f.hook.ensure).toHaveBeenCalledTimes(3);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(f.hook.ensure).toHaveBeenCalledTimes(4);
     } finally {
       f.monitor.stop();
     }
