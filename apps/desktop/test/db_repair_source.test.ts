@@ -72,3 +72,25 @@ it('修复入口按任务的数据源解析，同号备份不串库，显式来�
     join(state.root, 'backup'),
   );
 });
+
+it('Windows dataDir 指向账号目录（含 nt_qq/nt_db 子目录）时能定位到数据库目录', async () => {
+  state.root = await mkdtemp(join(tmpdir(), 'weq-repair-win-layout-'));
+  const accountRoot = join(state.root, '10001');
+  const winDbDir = join(accountRoot, 'nt_qq', 'nt_db');
+  await mkdir(winDbDir, { recursive: true });
+  await writeFile(join(winDbDir, 'nt_msg.db'), 'synthetic');
+  state.configs = [
+    {
+      uin: '10001',
+      configId: 'win-default',
+      dataDir: accountRoot,
+      dbKey: 'fixture',
+      algos: {},
+    },
+  ];
+  const caller = dbRepairRouter.createCaller({});
+  expect((await caller.status({ uin: '10001', configId: 'win-default' })).dbDir).toBe(winDbDir);
+  await rm(join(winDbDir, 'nt_msg.db'));
+  await writeFile(join(winDbDir, 'profile.db'), 'synthetic profile');
+  expect((await caller.status({ uin: '10001', configId: 'win-default' })).dbDir).toBe(winDbDir);
+});

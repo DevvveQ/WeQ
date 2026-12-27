@@ -159,6 +159,17 @@ describe('resolveAccountDbDir', () => {
     ).toBe(p('/qq/u_x/nt_db'));
   });
 
+  it('dataDir 是 Windows 账号根目录（库位于 nt_qq/nt_db）', () => {
+    expect(
+      resolveAccountDbDir(
+        platform('/qq/other/nt_db', null),
+        '1707889225',
+        '/qq/Tencent Files/1707889225',
+        existsIn(['/qq/Tencent Files/1707889225/nt_qq/nt_db/nt_msg.db']),
+      ),
+    ).toBe(p('/qq/Tencent Files/1707889225/nt_qq/nt_db'));
+  });
+
   it('dataDir 优先于 platform —— 否则会修到另一个账号的库上', () => {
     expect(
       resolveAccountDbDir(

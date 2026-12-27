@@ -76,7 +76,7 @@ const maintenanceLocks = new Map<string, Map<string, DatabaseMaintenanceLock>>()
 let closedAccountDuringRun = false;
 
 function configuredDbDir(dataDir: string): string | undefined {
-  const paths = [dataDir, join(dataDir, 'nt_db')];
+  const paths = [dataDir, join(dataDir, 'nt_db'), join(dataDir, 'nt_qq', 'nt_db')];
   const primary = paths.find((path) => {
     try {
       return statSync(join(path, 'nt_msg.db')).isFile();
@@ -88,7 +88,9 @@ function configuredDbDir(dataDir: string): string | undefined {
   return paths.reverse().find((path) => {
     try {
       return readdirSync(path).some(
-        (name) => name.endsWith('.db') && statSync(join(path, name)).isFile(),
+        (name) =>
+          name.endsWith('.db') &&
+          statSync(join(path, name), { throwIfNoEntry: false })?.isFile() === true,
       );
     } catch {
       return false;

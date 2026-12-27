@@ -84,8 +84,9 @@ function pad(value: number, length = 2): string {
  *
  * 1. **账号配置里的 `dataDir` 优先**。静态账号（导入的目录）、换过安装位置的账号，
  *    它的库都不在 QQ 的默认位置上；只认 platform 会解析到**另一个账号**的库 ——
- *    那是这个功能最坏的失败方式。两种布局都认：`dataDir` 直接是库目录，或者它的
- *    子目录 `nt_db`（在线账号的 `nt_qq_<hash>` 就是后者）。
+ *    那是这个功能最坏的失败方式。三种布局都认：`dataDir` 直接是库目录，它的
+ *    子目录 `nt_db`（macOS/Linux 的 `nt_qq_<hash>`），或 `nt_qq/nt_db`（Windows 的
+ *    `<Tencent Files>/<uin>`）。
  * 2. 再回退 `platform.ntDbDir(uin)`，最后用 `ntMsgDbPath(uin)` 的父目录兜底。
  *
  * `probe` 与 `exists` 都注入，所以这段逻辑能离线单测（它决定"修哪个库"，值得钉住）。
@@ -100,6 +101,8 @@ export function resolveAccountDbDir(
     if (exists(join(dataDir, 'nt_msg.db'))) return dataDir;
     const nested = join(dataDir, 'nt_db');
     if (exists(join(nested, 'nt_msg.db'))) return nested;
+    const winNested = join(dataDir, 'nt_qq', 'nt_db');
+    if (exists(join(winNested, 'nt_msg.db'))) return winNested;
   }
   const byPlatform = platform.ntDbDir(uin);
   if (byPlatform) return byPlatform;
