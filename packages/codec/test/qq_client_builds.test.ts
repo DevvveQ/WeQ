@@ -41,6 +41,11 @@ describe('QQ 发送端构建表', () => {
       architectures: ['arm64'],
       versions: ['3.2.35-54395'],
     });
+    expect(lookupQqClientBuild(537403761)).toMatchObject({
+      platform: 'linux',
+      architectures: ['loongarch64'],
+      versions: ['3.2.35-54395'],
+    });
     expect(lookupQqClientBuild(537403723)).toMatchObject({
       platform: 'windows',
       architectures: ['x64'],
@@ -676,6 +681,93 @@ describe('QQ 发送端构建表', () => {
     });
     expect(lookupQqClientBuild(537403760, merged)?.architectures).toEqual(['arm64']);
     expect(lookupQqClientBuild(537408679, merged)?.forms).toEqual(['pad']);
+  });
+
+  it('带 weq 标签的旧缓存和镜像不能把已纠正的架构与形态带回新表', async () => {
+    const old = {
+      schemaVersion: 1 as const,
+      updatedAt: '2026-12-27T11:13:57Z',
+      sources: {},
+      entries: {
+        '537403760': {
+          platform: 'linux' as const,
+          versions: ['3.2.35-54395'],
+          architectures: ['arm64', 'loongarch'],
+          sources: ['qqdecoder', 'qqnt-patcher', 'weq'],
+        },
+        '537408679': {
+          platform: 'ios' as const,
+          versions: ['9.3.95.616'],
+          forms: ['pad', 'phone'],
+          sources: ['weq'],
+        },
+      },
+    };
+    const clean = { ...bundledQqClientBuildCatalog, updatedAt: '2026-12-27T14:00:00Z' };
+    // 旧客户端拉到次日的新表后仍保留混合值，缓存日期已超过新版内置表。
+    const legacy = { ...old, updatedAt: '2026-12-28T11:13:00Z' };
+    let saved = JSON.stringify({ schemaVersion: 1, checkedAt: 0, catalog: legacy });
+    let time = 1;
+    const resolver = createQqClientBuildResolver({
+      initial: clean,
+      now: () => time,
+      ttlMs: 10,
+      storage: {
+        read: () => saved,
+        write: (value) => {
+          saved = value;
+        },
+      },
+      fetchOptions: { mirrors: [''] },
+      fetcher: async () => new Response(JSON.stringify(old)),
+    });
+    await resolver.refresh();
+    expect(resolver.catalog().entries['537403760']?.architectures).toEqual(['arm64']);
+    expect(resolver.catalog().entries['537408679']?.forms).toEqual(['pad']);
+    time = 10;
+    await resolver.refresh();
+    const persisted = JSON.parse(saved);
+    expect(persisted.schemaVersion).toBe(2);
+    expect(persisted.catalog.entries['537403760'].architectures).toEqual(['arm64']);
+    expect(persisted.catalog.updatedAt).toBe(clean.updatedAt);
+    for (const id of [537403748, 537403762]) {
+      expect(resolver.resolve(id)).toEqual(resolveQqClientBuild(id, clean));
+    }
+    expect(mergeQqClientBuildCatalog(old, clean).entries['537403760']?.architectures).toEqual([
+      'arm64',
+    ]);
+  });
+
+  it('已核验的新表可以修订架构，保留其他来源的多架构记录', () => {
+    const local = {
+      schemaVersion: 1 as const,
+      updatedAt: '2026-12-27T14:00:00Z',
+      sources: {},
+      entries: {
+        '537999900': {
+          platform: 'linux' as const,
+          versions: ['3.2.35-50000'],
+          architectures: ['x64'],
+          sources: ['weq'],
+        },
+        '537999901': {
+          platform: 'windows' as const,
+          versions: ['9.9.17-31245'],
+          architectures: ['x64'],
+          sources: ['qqdecoder'],
+        },
+      },
+    };
+    const merged = mergeQqClientBuildCatalog(local, {
+      ...local,
+      updatedAt: '2026-12-28T14:00:00Z',
+      entries: {
+        '537999900': { ...local.entries['537999900'], architectures: ['arm64'] },
+        '537999901': { ...local.entries['537999901'], architectures: ['arm64'] },
+      },
+    });
+    expect(merged.entries['537999900']?.architectures).toEqual(['arm64']);
+    expect(merged.entries['537999901']?.architectures).toEqual(['arm64', 'x64']);
   });
 
   it('镜像回退：直连失败或返回 HTTP 200 HTML 时切换至可用镜像', async () => {

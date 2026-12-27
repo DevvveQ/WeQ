@@ -147,7 +147,7 @@ const DESKTOP_SLOT_BY_PLATFORM_ARCH: Readonly<Record<string, number>> = {
 };
 
 const DEFAULT_MAX_MIRROR_CANDIDATES = 9;
-const CACHE_SCHEMA_VERSION = 1;
+const CACHE_SCHEMA_VERSION = 2;
 
 export function parseQqClientBuildCatalog(value: unknown): QqClientBuildCatalog {
   if (!value || typeof value !== 'object' || Array.isArray(value))
@@ -226,6 +226,8 @@ export function mergeQqClientBuildCatalog(
   remote: QqClientBuildCatalog,
 ): QqClientBuildCatalog {
   const entries = { ...local.entries };
+  const remoteIsNewer =
+    remote.updatedAt !== null && (!local.updatedAt || remote.updatedAt > local.updatedAt);
   for (const [key, incoming] of Object.entries(remote.entries)) {
     const current = entries[key];
     if (!current) {
@@ -250,14 +252,15 @@ export function mergeQqClientBuildCatalog(
       'packages',
       'releaseDates',
     ] as const) {
-      // 防止旧缓存或非 weq 来源向已核验锚点混入冲突架构/形态（如 537403760 的 arm64/loongarch 混合）。
-      if (
-        (field === 'architectures' || field === 'forms') &&
-        currentIsWeqVerified &&
-        !incomingIsWeqVerified &&
-        current[field]?.length
-      ) {
-        continue;
+      if (field === 'architectures' || field === 'forms') {
+        // 旧缓存也可能带 weq 标签。已核验字段按整组取值，避免把已撤销的值并回来。
+        const existing = currentIsWeqVerified && current[field]?.length;
+        const replacement = incomingIsWeqVerified && incoming[field]?.length;
+        if (replacement && (!existing || remoteIsNewer)) {
+          merged[field] = incoming[field];
+          continue;
+        }
+        if (existing) continue;
       }
       const values = uniqueSorted([...(current[field] ?? []), ...(incoming[field] ?? [])]);
       if (values.length) merged[field] = values;
@@ -267,10 +270,7 @@ export function mergeQqClientBuildCatalog(
   }
   return {
     schemaVersion: 1,
-    updatedAt:
-      local.updatedAt && (!remote.updatedAt || local.updatedAt > remote.updatedAt)
-        ? local.updatedAt
-        : remote.updatedAt,
+    updatedAt: remoteIsNewer ? remote.updatedAt : local.updatedAt,
     sources: { ...remote.sources, ...local.sources },
     entries,
   };
@@ -674,12 +674,15 @@ function parsePersistedCache(raw: string | null): {
   try {
     const parsed = JSON.parse(raw) as Record<string, unknown>;
     if (
-      parsed.schemaVersion !== CACHE_SCHEMA_VERSION ||
+      (parsed.schemaVersion !== 1 && parsed.schemaVersion !== CACHE_SCHEMA_VERSION) ||
       typeof parsed.checkedAt !== 'number' ||
       !Number.isFinite(parsed.checkedAt)
     )
       return null;
     const catalog = parseQqClientBuildCatalog(parsed.catalog);
+    // v1 对架构和形态取并集，即使已拉到纠正表仍会带着新日期保留旧值。
+    // 复用增量条目与检查时间，但不让该日期覆盖内置表的核验结果。
+    if (parsed.schemaVersion === 1) catalog.updatedAt = null;
     // 清理旧版持久化缓存残留的已下线私有仓库链接；条目的历史来源标签保留不变。
     delete catalog.sources['napcat-reference'];
     return {

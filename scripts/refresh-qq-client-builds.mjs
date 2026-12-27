@@ -72,17 +72,20 @@ const PRODUCTS = new Set(QQ_CLIENT_PRODUCTS);
 const rangeLimit = 4 * 1024 * 1024;
 const timeout = 30_000;
 
-function canonical(entry) {
+function canonical(entry, anchor) {
   const result = { platform: entry.platform };
   if (entry.product && entry.product !== 'qq') result.product = entry.product;
   result.versions = compactQqClientVersions(entry.versions);
-  if (entry.architectures?.length) {
-    const arches = uniqueSorted(entry.architectures);
+  // 来源标签属于整条记录。最终输出只用实测过的字段纠偏，旧表和各补充源仍可补齐其他字段。
+  const architectures = anchor?.architectures.length ? anchor.architectures : entry.architectures;
+  const forms = anchor?.forms.length ? anchor.forms : entry.forms;
+  if (architectures?.length) {
+    const arches = uniqueSorted(architectures);
     result.architectures = arches.includes('loongarch64')
       ? arches.filter((a) => a !== 'loongarch')
       : arches;
   }
-  if (entry.forms?.length) result.forms = uniqueSorted(entry.forms);
+  if (forms?.length) result.forms = uniqueSorted(forms);
   if (entry.channels?.length) result.channels = uniqueSorted(entry.channels);
   if (entry.beta) result.beta = true;
   if (entry.packages?.length) result.packages = uniqueSorted(entry.packages);
@@ -395,6 +398,7 @@ export function importWeqAnchors(previous = {}) {
   const anchors = [
     [537403759, 'linux', '3.2.35-54395', 'x64'],
     [537403760, 'linux', '3.2.35-54395', 'arm64', 'official'],
+    [537403761, 'linux', '3.2.35-54395', 'loongarch64', 'official'],
     [537404659, 'linux', '3.2.36-55123'],
     [537404842, 'linux', '3.2.36-55173'],
     [537410844, 'linux', '3.2.36-55723', 'x64', 'official'],
@@ -414,7 +418,8 @@ export function importWeqAnchors(previous = {}) {
   // 手机版本页提供完整版本，平板只核对到 9.2.90。
   add(entries, 537405211, 'harmonyos', '9.2.90.7735', { form: 'phone', source: 'weq' });
   add(entries, 537405222, 'harmonyos', '9.2.90', { form: 'pad', source: 'weq' });
-  // 2026-12-22 实测 iPad QQ 9.3.95.616 群消息 MsgPush from_instid=537408679（9.3.95 - 957）。
+  // iPhone 与 iPad QQ 9.3.95.616 均由群消息 MsgPush 的 from_instid 核对。
+  add(entries, 537408668, 'ios', '9.3.95.616', { form: 'phone', source: 'weq' });
   add(entries, 537408679, 'ios', '9.3.95.616', { form: 'pad', source: 'weq' });
   // 2026-12-22 实测 iPhone QQ 9.5.0.610 群消息 MsgPush from_instid=537412119（9.5.0 - 968）。
   add(entries, 537412119, 'ios', '9.5.0.610', { form: 'phone', source: 'weq' });
@@ -461,8 +466,14 @@ export function serializeCatalog(entries, previous = emptyCatalog(), now = new D
     sources: SOURCES,
     entries: {},
   };
-  for (const key of Object.keys(entries).sort((a, b) => Number(a) - Number(b)))
-    catalog.entries[key] = canonical(entries[key]);
+  const anchors = importWeqAnchors();
+  for (const key of Object.keys(entries).sort((a, b) => Number(a) - Number(b))) {
+    const entry = entries[key];
+    catalog.entries[key] = canonical(
+      entry,
+      entry.sources.includes('weq') ? anchors[key] : undefined,
+    );
+  }
   if (
     JSON.stringify(catalog.entries) !== JSON.stringify(previous.entries ?? {}) ||
     JSON.stringify(catalog.sources) !== JSON.stringify(previous.sources ?? {})

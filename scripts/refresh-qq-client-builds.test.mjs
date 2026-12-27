@@ -541,6 +541,27 @@ test('NapCat 只取 QUA 可核实的值，同一 ID 多版本保留而不推断�
   assert.deepEqual(mergedDecoder['537403760'].architectures, ['arm64']);
 });
 
+test('刷新旧表时按实测字段纠偏，保留补充来源的版本及未核定的架构', () => {
+  const previous = serializeCatalog(importWeqAnchors());
+  previous.entries['537403760'].architectures.push('loongarch');
+  previous.entries['537408679'].forms.push('phone');
+  const entries = importSupplementDesktop(
+    {
+      entries: [
+        { subid: 537403760, platform: 'linux', version: '3.2.35-54396', architecture: 'loongarch' },
+        { subid: 537404659, platform: 'linux', version: '3.2.36-55123', architecture: 'x64' },
+      ],
+    },
+    importWeqAnchors(readCatalog(previous)),
+  );
+  const corrected = serializeCatalog(entries, previous);
+  assert.deepEqual(corrected.entries['537403760'].architectures, ['arm64']);
+  assert.deepEqual(corrected.entries['537403760'].versions, ['3.2.35-54395', '3.2.35-54396']);
+  assert.deepEqual(corrected.entries['537408679'].forms, ['pad']);
+  assert.deepEqual(corrected.entries['537404659'].architectures, ['x64']);
+  assert.deepEqual(serializeCatalog(readCatalog(corrected), corrected), corrected);
+});
+
 test('序列化与旧数据保留，来源可读且不存签名链接', () => {
   const first = serializeCatalog(importQqDecoder(raw));
   const text = serialize(first);
