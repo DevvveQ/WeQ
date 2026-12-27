@@ -11,6 +11,7 @@ import {
 import {
   initialContactScope,
   initialConversationIds,
+  initialMessageConversationTarget,
   initialExportMode,
   initialGuildScope,
   initialQzoneScope,
@@ -258,6 +259,39 @@ describe('export_scope', () => {
           scope: { type: 'items', ids: ['1', '3'] },
         }),
       ).toEqual(['u_fixture']);
+      expect(
+        initialMessageConversationTarget({
+          owner: { kind: 'messages', container: 'group:999888' },
+          scope: { type: 'all' },
+        }),
+      ).toEqual({ kind: 'group', id: '999888' });
+      expect(
+        initialMessageConversationTarget({
+          owner: { kind: 'messages', container: 'direct:u_peer' },
+          scope: { type: 'all' },
+        }),
+      ).toEqual({ kind: 'c2c', id: 'u_peer' });
+      expect(
+        initialMessageConversationTarget({
+          owner: {
+            kind: 'messages',
+            container: 'direct:service:app1',
+            conversationTarget: {
+              id: 'service:app1',
+              name: '服务号',
+              kind: 'service',
+              ownerId: 'app1',
+            },
+          },
+          scope: { type: 'all' },
+        }),
+      ).toBeNull();
+      expect(
+        initialMessageConversationTarget({
+          owner: { kind: 'messages', container: 'direct:guild:n1' },
+          scope: { type: 'all' },
+        }),
+      ).toBeNull();
     });
   });
 });

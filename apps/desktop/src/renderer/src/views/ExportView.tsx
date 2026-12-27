@@ -118,6 +118,7 @@ import {
   fixedScopeSummary,
   initialContactScope,
   initialConversationIds,
+  initialMessageConversationTarget,
   initialExportMode,
   initialGuildScope,
   initialQzoneScope,
@@ -945,7 +946,7 @@ function ExportToolBody({
 
   const convItems = useMemo<PickItem[]>(() => {
     const counts = conversationCounts.data;
-    return ((conversations.data ?? []) as ConvWire[]).map((c) => {
+    const items: PickItem[] = ((conversations.data ?? []) as ConvWire[]).map((c) => {
       const kind = chatKind(c.chatType);
       const rawCount = counts?.[conversationCountKey(c.chatType, c.targetUid)] ?? c.messageCount;
       const count = rawCount !== undefined ? Number(rawCount) : undefined;
@@ -970,7 +971,33 @@ function ExportToolBody({
         meta: count !== undefined ? `${kindLabel}（${fmtCount(count)} 条）` : kindLabel,
       };
     });
-  }, [conversations.data, conversationCounts.data, groupDisplayNameByCode]);
+    const initialMessageTarget = conversations.isLoading
+      ? null
+      : initialMessageConversationTarget(initialSelection);
+    if (initialMessageTarget && !items.some((item) => item.id === initialMessageTarget.id)) {
+      const name =
+        (initialMessageTarget.kind === 'group'
+          ? groupDisplayNameByCode.get(initialMessageTarget.id)
+          : undefined) ||
+        initialMessageTarget.name ||
+        initialMessageTarget.id;
+      items.push({
+        id: initialMessageTarget.id,
+        name,
+        avatarUrl: convAvatarUrl(initialMessageTarget.kind, initialMessageTarget.id),
+        kind: initialMessageTarget.kind,
+        total: 0,
+        meta: initialMessageTarget.kind === 'group' ? '群聊' : '私聊',
+      });
+    }
+    return items;
+  }, [
+    conversations.data,
+    conversations.isLoading,
+    conversationCounts.data,
+    groupDisplayNameByCode,
+    initialSelection,
+  ]);
 
   // 频道私聊选择列表：id = nodeId，总数取会话本地消息计数。
   const guildItems = useMemo<PickItem[]>(() => {
@@ -3050,7 +3077,9 @@ function ExportToolBody({
           disabledReason={
             fixedMessages
               ? !convItems.some((item) => convSelection.has(item.id))
-                ? '请至少选择一个待导出的会话'
+                ? conversations.isLoading
+                  ? '正在加载会话列表，请稍候'
+                  : '请至少选择一个待导出的会话'
                 : Object.values(messageSelections).some((ids) => ids?.length === 0)
                   ? '部分已选会话未选中任何消息，请点击「编辑列表」调整'
                   : undefined

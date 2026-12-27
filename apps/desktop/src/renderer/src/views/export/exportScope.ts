@@ -156,3 +156,24 @@ export function initialConversationIds(selection?: ContentSelection): string[] {
   const separator = selection.owner.container.indexOf(':');
   return separator >= 0 ? [selection.owner.container.slice(separator + 1)] : [];
 }
+
+const NON_REGULAR_CONVERSATION_PREFIXES = ['virtual:', 'guild:', 'service:', 'merged:'] as const;
+
+/** 单会话消息导出入口解析出的普通群聊／私聊目标（不依赖该会话是否出现在最近会话列表中）。 */
+export function initialMessageConversationTarget(
+  selection?: ContentSelection,
+): { kind: 'group' | 'c2c'; id: string; name?: string } | null {
+  if (selection?.owner.kind !== 'messages') return null;
+  const target = selection.owner.conversationTarget;
+  if (target && target.kind !== 'group' && target.kind !== 'c2c') return null;
+  const separator = selection.owner.container.indexOf(':');
+  if (separator <= 0) return null;
+  const prefix = selection.owner.container.slice(0, separator);
+  const id = selection.owner.container.slice(separator + 1);
+  if (!id || NON_REGULAR_CONVERSATION_PREFIXES.some((marker) => id.startsWith(marker))) return null;
+  const kind =
+    prefix === 'group' ? 'group' : prefix === 'c2c' || prefix === 'direct' ? 'c2c' : null;
+  if (!kind) return null;
+  const name = target?.name?.trim() || undefined;
+  return { kind, id, ...(name ? { name } : {}) };
+}

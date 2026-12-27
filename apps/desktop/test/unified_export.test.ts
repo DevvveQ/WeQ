@@ -38,6 +38,7 @@ const fixture = vi.hoisted(() => ({
       categoryIds?: number[];
     }) => 'contact-task',
   ),
+  startChat: vi.fn(async (_input: unknown) => 'chat-task'),
   contactPreview: vi.fn(),
   nativeReads: vi.fn(),
   startGuild: vi.fn(async (_input: { nodeId: string; messageIds?: string[] }) => 'guild-task'),
@@ -162,6 +163,7 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
     },
     account: {
       onExportProgress: { subscribe: () => ({ unsubscribe: vi.fn() }) },
+      startExport: { mutate: fixture.startChat },
       startContactsExport: { mutate: fixture.startContacts },
       saveExportTaskOutput: { mutate: fixture.saveOutput },
       guildDirectStartExport: { mutate: fixture.startGuild },
@@ -247,6 +249,8 @@ vi.mock('../src/renderer/src/views/export/ExportLightbox', () => ({
     summary,
     onEditList,
     hidden,
+    disabled,
+    calendarTargets,
   }: {
     onConfirm: (result: LightboxResult) => void;
     onClose: () => void;
@@ -254,15 +258,26 @@ vi.mock('../src/renderer/src/views/export/ExportLightbox', () => ({
     summary?: string;
     onEditList?: () => void;
     hidden?: boolean;
+    disabled?: boolean;
+    calendarTargets?: Array<{ kind: string; conv: string }>;
   }) =>
     createElement(
       'div',
-      { hidden, 'data-config': '' },
+      {
+        hidden,
+        'data-config': '',
+        'data-calendar-targets': calendarTargets
+          ?.map((target) => `${target.kind}:${target.conv}`)
+          .join(','),
+      },
       createElement('span', { 'data-export-summary': '' }, scopeSummary || summary),
       onEditList && createElement('button', { onClick: onEditList }, '编辑列表'),
       createElement(
         'button',
-        { onClick: () => onConfirm({ formats: ['json'], options: DEFAULT_OPTIONS }) },
+        {
+          disabled,
+          onClick: () => onConfirm({ formats: ['json'], options: DEFAULT_OPTIONS }),
+        },
         '夹具确认导出',
       ),
       createElement('button', { onClick: onClose }, '夹具关闭配置'),
@@ -306,6 +321,7 @@ vi.mock('../src/renderer/src/views/export/QzoneScopePicker', () => ({
 }));
 vi.mock('../src/renderer/src/views/export/preflight', () => ({
   preflightQqOnline: vi.fn(async () => true),
+  preflightExportEstimate: vi.fn(async () => true),
   ocrReadiness: vi.fn(async () => ({ filterReady: true })),
 }));
 vi.mock('../src/renderer/src/views/export/chatExport', async (importOriginal) => ({
@@ -765,6 +781,40 @@ describe('统一导出实际界面', () => {
       expect(f.host.querySelector('[data-scope-seed]')).toBeNull();
       expect(f.host.querySelector('[data-export-summary]')?.textContent).toContain(
         '精确选中 2 条消息',
+      );
+      const confirm = Array.from(f.host.querySelectorAll('button')).find(
+        (button) => button.textContent === '夹具确认导出',
+      )!;
+      expect(confirm.disabled).toBe(false);
+    } finally {
+      f.close();
+    }
+  });
+  it('固定单会话不在最近会话列表中时，仍能查询日历并直接开始导出', async () => {
+    fixture.startChat.mockClear();
+    const f = mount({
+      fixedScope: true,
+      initialSelection: {
+        owner: { kind: 'messages', container: 'group:999888' },
+        scope: { type: 'all' },
+      },
+    });
+    try {
+      await act(async () => {
+        await vi.dynamicImportSettled();
+      });
+      const config = f.host.querySelector('[data-config]')!;
+      expect(config.getAttribute('data-calendar-targets')).toBe('group:999888');
+      const confirm = Array.from(f.host.querySelectorAll('button')).find(
+        (button) => button.textContent === '夹具确认导出',
+      )!;
+      expect(confirm.disabled).toBe(false);
+      await act(async () => {
+        confirm.click();
+        await vi.dynamicImportSettled();
+      });
+      expect(fixture.startChat).toHaveBeenCalledWith(
+        expect.objectContaining({ kind: 'group', conv: '999888' }),
       );
     } finally {
       f.close();
