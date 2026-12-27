@@ -98,9 +98,11 @@ export function GroupLuckyWordDialog({
         charCount: number;
       }
     | 'miss'
+    | 'limit'
     | null
   >(null);
   const [drawing, setDrawing] = useState(false);
+  const [drawLimit, setDrawLimit] = useState(false);
 
   const requestSeq = useRef(0);
   const bodyRef = useRef<HTMLDivElement | null>(null);
@@ -227,6 +229,15 @@ export function GroupLuckyWordDialog({
     setDrawing(true);
     try {
       const result = await client.account.qqActions.luckyWordDraw.mutate({ ...captured, groupId });
+      if (result.limitReached) {
+        setDrawLimit(true);
+        setDrawResult('limit');
+        return;
+      }
+      if (!result.word) {
+        setDrawResult('miss');
+        return;
+      }
       setDrawResult({
         wordId: result.word.wordId,
         wording: result.word.wording,
@@ -239,11 +250,7 @@ export function GroupLuckyWordDialog({
       });
       await loadGroup();
     } catch (cause) {
-      if (errorText(cause) === '抽取群幸运词的回包缺少词信息') {
-        setDrawResult('miss');
-      } else {
-        pushError('抽取群幸运词失败', cause);
-      }
+      pushError('抽取群幸运词失败', cause);
     } finally {
       setDrawing(false);
       setBusy(null);
@@ -273,8 +280,8 @@ export function GroupLuckyWordDialog({
     <button
       type="button"
       className="weq-lucky-word-draw"
-      title="抽取群幸运词"
-      disabled={!binding || !snapshot || snapshot.closed || busy !== null}
+      title={drawLimit ? '今日抽取次数已用完，请明天再试' : '抽取群幸运词'}
+      disabled={!binding || !snapshot || snapshot.closed || busy !== null || drawLimit}
       onClick={() => void runDraw()}
     >
       <Shuffle size={15} aria-hidden />
@@ -334,6 +341,12 @@ export function GroupLuckyWordDialog({
         )}
 
         <div className="weq-lucky-word-body" ref={bodyRef}>
+          {drawLimit ? (
+            <p className="weq-lucky-word-notice" role="status">
+              <CalendarClock size={14} aria-hidden />
+              今日抽取次数已用完，请明天再试。
+            </p>
+          ) : null}
           {tab === 'group' ? (
             !binding || !validGroup ? (
               <p className="weq-lucky-word-status" role="status">
@@ -567,6 +580,21 @@ export function GroupLuckyWordDialog({
             <div className="weq-lucky-word-draw-card">
               <Shuffle size={30} className="weq-lucky-word-spin" aria-hidden />
               <strong>正在抽取…</strong>
+            </div>
+          </div>
+        ) : drawResult === 'limit' ? (
+          <div className="weq-lucky-word-draw-overlay" role="dialog" aria-label="抽取结果">
+            <div className="weq-lucky-word-draw-card is-result">
+              <CalendarClock size={30} aria-hidden />
+              <strong>今日抽取次数已用完</strong>
+              <p>明天再来试试吧。</p>
+              <button
+                type="button"
+                className="weq-lucky-word-primary"
+                onClick={() => setDrawResult(null)}
+              >
+                知道了
+              </button>
             </div>
           </div>
         ) : drawResult === 'miss' ? (

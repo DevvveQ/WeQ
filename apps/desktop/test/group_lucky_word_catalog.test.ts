@@ -16,6 +16,7 @@ const state = vi.hoisted(() => {
     toast,
     utils,
     list: vi.fn(),
+    draw: vi.fn(),
     setting: vi.fn(),
   };
 });
@@ -31,6 +32,7 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
     account: {
       qqActions: {
         luckyWordList: { query: state.list },
+        luckyWordDraw: { mutate: state.draw },
         luckyWordSetting: { mutate: state.setting },
       },
     },
@@ -147,6 +149,78 @@ it('首次读取失败只显示面板错误，已有快照的后台刷新失败�
         summary: '合成后台刷新失败',
       }),
     );
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('今日抽取次数用完后给出明确提示并停用抽取，不弹错误 Toast', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  state.binding = { expectedAccountUin: '10001', expectedAccountConfigId: 'fixture' };
+  state.list.mockResolvedValue({
+    equipped: null,
+    words: [
+      {
+        word: {
+          wordId: '25',
+          charCount: 6,
+          wording: 'elixir',
+          desc: '意为灵丹妙药',
+          imagePrefix: 'https://tianquan.gtimg.cn/groupluckyword/item',
+          mtime: 0,
+          chargeType: 0,
+        },
+        lightUp: {
+          litCharCount: 0,
+          currentCharChatCount: 0,
+          totalChatCount: 0,
+          lastChatTime: 0,
+          firstChatTime: 0,
+          lightUpAllTime: 0,
+        },
+        lightUpConfigs: [],
+      },
+    ],
+    nextPos: 0,
+    closed: false,
+    memberPrivilege: 1,
+  });
+  state.draw.mockResolvedValue({
+    word: null,
+    chosenUin: '',
+    chosenNick: '',
+    chosenTime: 0,
+    limitReached: true,
+  });
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const flush = async () => {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  };
+  try {
+    await act(async () => {
+      root.render(
+        createElement(GroupLuckyWordDialog, {
+          groupCode: '12345',
+          groupName: '测试群',
+          onClose: vi.fn(),
+        }),
+      );
+    });
+    await flush();
+    const draw = host.querySelector<HTMLButtonElement>('.weq-lucky-word-draw')!;
+    await act(async () => draw.click());
+    await flush();
+    expect(state.draw).toHaveBeenCalledOnce();
+    expect(host.querySelector('[role="dialog"]')?.textContent).toContain('今日抽取次数已用完');
+    expect(host.querySelector('[role="status"]')?.textContent).toContain('今日抽取次数已用完');
+    expect(host.querySelector<HTMLButtonElement>('.weq-lucky-word-draw')?.disabled).toBe(true);
+    expect(state.toast.push).not.toHaveBeenCalledWith(expect.objectContaining({ tone: 'error' }));
   } finally {
     act(() => root.unmount());
     host.remove();

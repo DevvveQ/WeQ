@@ -180,6 +180,25 @@
   cursor: pointer;
 }
 
+.weq-lucky-word-notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--weq-border-subtle);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--weq-bg-elevated) 70%, transparent);
+  color: var(--weq-fg-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.weq-lucky-word-notice > svg {
+  flex: 0 0 auto;
+  color: var(--weq-accent-effective);
+}
+
 .weq-lucky-word-spin {
   animation: weq-lucky-word-spin 1.1s linear infinite;
 }

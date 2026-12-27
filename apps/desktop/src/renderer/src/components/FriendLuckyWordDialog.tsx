@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { RefreshCw, Shuffle, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { CalendarClock, RefreshCw, Shuffle, X } from 'lucide-react';
 import { trpc } from '../trpc/client';
 import { useQQWriteSession, type QQWriteBinding } from '../hooks/useQQWriteSession';
 import { LuckyWordCard } from './LuckyWordCard';
@@ -61,6 +61,7 @@ function Library({
   const [rare, setRare] = useState(false);
   const [selected, setSelected] = useState('');
   const [notice, setNotice] = useState('');
+  const [limitReached, setLimitReached] = useState(false);
   const api = trpc.account.qqActions;
   const options = { retry: false, refetchOnWindowFocus: false, refetchOnMount: 'always' as const };
   const list = api.friendLuckyWordList.useQuery(input, options);
@@ -75,6 +76,10 @@ function Library({
   const current = card && card.id === data?.currentId;
   const query = catalog ? modules : list;
   const busy = draw.isLoading || equip.isLoading || list.isFetching;
+  const exhausted = limitReached || data?.remaining === 0;
+  useEffect(() => {
+    if (data?.remaining != null && data.remaining > 0) setLimitReached(false);
+  }, [data?.remaining]);
   const series = modules.data
     ?.map((m) => ({ ...m, items: m.items.filter((item) => !rare || item.rare) }))
     .filter((m) => m.items.length);
@@ -86,6 +91,7 @@ function Library({
         await equip.mutateAsync({ ...input, wordId: id });
       } else {
         const result = await draw.mutateAsync(input);
+        if (result.limitReached) setLimitReached(true);
         setSelected(result.card?.id ?? '');
       }
     } catch (error) {
@@ -114,7 +120,8 @@ function Library({
         <button
           type="button"
           className="weq-lucky-word-draw"
-          disabled={busy || !data || list.isError || data.remaining === 0}
+          title={exhausted ? '今日抽取次数已用完，请明天再试' : undefined}
+          disabled={busy || !data || list.isError || exhausted}
           onClick={() => void change()}
         >
           <Shuffle size={15} />
@@ -202,7 +209,17 @@ function Library({
         ) : (
           data && (
             <>
-              {notice && <p role="alert">{notice}</p>}
+              {exhausted && (
+                <p className="weq-lucky-word-notice" role="status">
+                  <CalendarClock size={14} aria-hidden />
+                  今日抽取次数已用完，请明天再试。
+                </p>
+              )}
+              {notice && (
+                <p className="weq-lucky-word-notice" role="alert">
+                  {notice}
+                </p>
+              )}
               <LuckyWordCard
                 imageSrc={card?.image ?? ''}
                 title={card?.name ?? '还没有幸运词'}
@@ -258,7 +275,16 @@ function Library({
             {draw.data.card?.image && (
               <img src={draw.data.card.image} alt="" referrerPolicy="no-referrer" />
             )}
-            <strong>{draw.data.card ? `抽中了 ${draw.data.card.name}` : '这次没抽中'}</strong>
+            {!draw.data.card && draw.data.limitReached ? (
+              <CalendarClock size={30} aria-hidden />
+            ) : null}
+            <strong>
+              {draw.data.card
+                ? `抽中了 ${draw.data.card.name}`
+                : draw.data.limitReached
+                  ? '今日抽取次数已用完'
+                  : '这次没抽中'}
+            </strong>
             <p>{draw.data.description}</p>
             <button type="button" className="weq-lucky-word-primary" onClick={() => draw.reset()}>
               知道了
