@@ -19,6 +19,9 @@ const timing = {
 const MAX_SNAPSHOT_NODES = 1200;
 const MAX_SNAPSHOT_TEXT = 48 * 1024;
 const MAX_MEASURED_ROWS = 240;
+/** 旧会话静态快照最多停留 400ms，超时后退场让出新会话加载态，避免误导成旧内容残留。 */
+const CONVERSATION_SNAPSHOT_MAX_WAIT_MS = 400;
+const SNAPSHOT_FADE_FALLBACK_MS = surfaceMotionTiming.switch + 200;
 
 /** 大卡片直接让出过渡，避免在 React 提交前复制任意大小的旧正文。 */
 function fitsSnapshot(roots: readonly Element[]) {
@@ -41,6 +44,11 @@ export class ConversationEntryTransition extends Component<Props> {
   private previousFrame?: Snapshot;
   private entering?: Animation;
   private leaving?: Animation;
+  private waitTimer?: number;
+  private fadeFallbackTimer?: number;
+  private timerHost?: Pick<Window, 'setTimeout' | 'clearTimeout'>;
+  private waitDeadline?: number;
+  private expiring = false;
 
   override getSnapshotBeforeUpdate(previous: Props): Snapshot | null {
     const { active, scope, waiting, scrollRef, contentRef } = this.props;
@@ -123,15 +131,21 @@ export class ConversationEntryTransition extends Component<Props> {
     if (!active || !scroll) {
       this.stop();
     } else if (previous.active && scope !== previous.scope) {
-      // 在 B 还没显示时从 A → B → C，把 A 的画面带到重挂载后的消息区。
-      const frame = snapshot ?? (previous.waiting ? this.previousFrame : undefined);
+      // 在 B 还没显示时从 A → B → C，未开始超时退场的 A 画面继续沿用剩余等待时间。
+      const reused = !snapshot && previous.waiting && Boolean(this.previousFrame) && !this.expiring;
+      const remainingWait =
+        reused && this.waitDeadline !== undefined
+          ? Math.max(0, this.waitDeadline - Date.now())
+          : CONVERSATION_SNAPSHOT_MAX_WAIT_MS;
+      const frame = snapshot ?? (reused ? this.previousFrame : undefined);
       this.stop();
       if (frame) {
         this.previousFrame = frame;
         scroll.after(frame.layer);
         frame.frame.scrollTop = frame.scrollTop;
+        if (!waiting) this.reveal(scroll);
+        else this.scheduleExpiry(scroll, remainingWait);
       }
-      if (!waiting && frame) this.reveal(scroll);
     } else if (previous.active && previous.waiting && !waiting) {
       if (this.previousFrame) this.reveal(scroll);
     }
@@ -145,16 +159,62 @@ export class ConversationEntryTransition extends Component<Props> {
     return this.props.children;
   }
 
+  private scheduleExpiry(scroll: HTMLDivElement, delayMs: number) {
+    this.clearTimers();
+    const host = scroll.ownerDocument.defaultView;
+    if (!host) {
+      this.stop();
+      return;
+    }
+    this.timerHost = host;
+    this.waitDeadline = Date.now() + delayMs;
+    this.waitTimer = host.setTimeout(() => this.expireSnapshot(scroll), delayMs);
+  }
+
+  private expireSnapshot(scroll: HTMLDivElement) {
+    this.waitTimer = undefined;
+    this.waitDeadline = undefined;
+    const frame = this.previousFrame;
+    const host = scroll.ownerDocument.defaultView;
+    if (!frame || !host || !this.props.active || !this.props.waiting) {
+      this.stop();
+      return;
+    }
+    if (!allowsLayoutMotion(scroll) || typeof frame.layer.animate !== 'function') {
+      this.stop();
+      return;
+    }
+    this.expiring = true;
+    this.timerHost = host;
+    const leaving = frame.layer.animate([{ opacity: 1 }, { opacity: 0 }], timing);
+    this.leaving = leaving;
+    const finish = () => {
+      if (this.leaving === leaving) this.stop();
+    };
+    // 兜底移除快照，避免部分手机 WebView 未结算 finished 回调导致旧会话画面滞留。
+    this.fadeFallbackTimer = host.setTimeout(finish, SNAPSHOT_FADE_FALLBACK_MS);
+    void leaving.finished.then(finish, finish);
+  }
+
   private reveal(scroll: HTMLDivElement) {
+    // 超时退场已经启动时直接撤除旧快照，避免重新拉回不透明造成闪烁。
+    if (this.expiring) {
+      this.stop();
+      return;
+    }
+    this.clearTimers();
+    const host = scroll.ownerDocument.defaultView;
     // 仅在有旧会话画面垫底时交叉溶解；无快照时直接显示，避免刚就绪的消息区从 0 闪空。
     if (
       !this.previousFrame ||
+      !host ||
       !allowsLayoutMotion(scroll) ||
       typeof scroll.animate !== 'function'
     ) {
       this.stop();
       return;
     }
+    this.timerHost = host;
     const entering = scroll.animate([{ opacity: 0.72 }, { opacity: 1 }], timing);
     this.entering = entering;
     this.leaving = this.previousFrame.layer.animate([{ opacity: 1 }, { opacity: 0 }], timing);
@@ -162,15 +222,30 @@ export class ConversationEntryTransition extends Component<Props> {
     const finish = () => {
       if (this.entering === entering) this.stop();
     };
+    this.fadeFallbackTimer = host.setTimeout(finish, SNAPSHOT_FADE_FALLBACK_MS);
     void entering.finished.then(finish, finish);
   }
 
+  private clearTimers() {
+    const host = this.timerHost;
+    if (host) {
+      if (this.waitTimer !== undefined) host.clearTimeout(this.waitTimer);
+      if (this.fadeFallbackTimer !== undefined) host.clearTimeout(this.fadeFallbackTimer);
+    }
+    this.waitTimer = undefined;
+    this.fadeFallbackTimer = undefined;
+    this.waitDeadline = undefined;
+    this.timerHost = undefined;
+  }
+
   private stop() {
+    this.clearTimers();
     this.entering?.cancel();
     this.leaving?.cancel();
     this.previousFrame?.layer.remove();
     this.entering = undefined;
     this.leaving = undefined;
     this.previousFrame = undefined;
+    this.expiring = false;
   }
 }

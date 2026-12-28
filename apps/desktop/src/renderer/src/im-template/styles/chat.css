@@ -559,6 +559,10 @@ html[data-component-style='yunli']:not(
   overflow: hidden;
 }
 
+.weq-conversation-snapshot * {
+  animation-play-state: paused !important;
+}
+
 .message-scroll::-webkit-scrollbar {
   width: 8px;
 }

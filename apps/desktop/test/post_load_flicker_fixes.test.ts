@@ -73,6 +73,101 @@ describe('加载完毕后防闪烁回归验证', () => {
     }
   });
 
+  it('ConversationEntryTransition 等待超时后自动撤除旧快照，并在 finished 不结算及连切时兜底清理', () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.useFakeTimers();
+    const neverFinished = new Promise<Animation>(() => {});
+    const makeAnimation = (target: Element) => {
+      const animation = {
+        target,
+        finished: neverFinished,
+        cancel: vi.fn(),
+      };
+      return animation as unknown as Animation;
+    };
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    const scrollRef = createRef<HTMLDivElement>();
+    const contentRef = createRef<HTMLDivElement>();
+    const renderEntry = (scope: string, waiting: boolean) =>
+      act(() =>
+        root.render(
+          h(
+            ConversationEntryTransition,
+            { scope, active: true, waiting, scrollRef, contentRef },
+            h(
+              'div',
+              {
+                className: 'message-scroll',
+                ref: (node: HTMLDivElement | null) => {
+                  scrollRef.current = node;
+                  if (node) {
+                    Object.defineProperty(node, 'clientHeight', { value: 600, configurable: true });
+                    node.animate = vi.fn(() =>
+                      makeAnimation(node),
+                    ) as unknown as HTMLElement['animate'];
+                  }
+                },
+              },
+              h('div', { ref: contentRef }, `${scope} 正文`),
+            ),
+          ),
+        ),
+      );
+    const origAnimate = HTMLElement.prototype.animate;
+    HTMLElement.prototype.animate = vi.fn(function (this: HTMLElement) {
+      return makeAnimation(this);
+    }) as unknown as HTMLElement['animate'];
+    try {
+      // 1) A -> B 等待中 -> 250ms 后 B -> C 等待中，仍按 A 的原始 400ms 截止退场，不重置计时。
+      renderEntry('conv-a', false);
+      renderEntry('conv-b', true);
+      expect(host.querySelector('.weq-conversation-snapshot')).not.toBeNull();
+      act(() => {
+        vi.advanceTimersByTime(250);
+      });
+      renderEntry('conv-c', true);
+      expect(host.querySelector('.weq-conversation-snapshot')).not.toBeNull();
+      act(() => {
+        vi.advanceTimersByTime(149);
+      });
+      expect(host.querySelector('.weq-conversation-snapshot')).not.toBeNull();
+      act(() => {
+        vi.advanceTimersByTime(1);
+      });
+      // 已启动退场动画，finished 不结算也必须在兜底时长后移除快照。
+      act(() => {
+        vi.advanceTimersByTime(350);
+      });
+      expect(host.querySelector('.weq-conversation-snapshot')).toBeNull();
+
+      // 2) 超时退场进行中 waiting 恢复为 false 时直接撤除快照，不重新拉回不透明交叉淡入。
+      renderEntry('conv-d', false);
+      renderEntry('conv-e', true);
+      act(() => {
+        vi.advanceTimersByTime(400);
+      });
+      expect(host.querySelector('.weq-conversation-snapshot')).not.toBeNull();
+      renderEntry('conv-e', false);
+      expect(host.querySelector('.weq-conversation-snapshot')).toBeNull();
+
+      // 3) 正常切换时若 reveal 的 finished 永不结算，兜底定时器仍移除旧快照。
+      renderEntry('conv-f', false);
+      renderEntry('conv-g', true);
+      renderEntry('conv-g', false);
+      expect(host.querySelector('.weq-conversation-snapshot')).not.toBeNull();
+      act(() => {
+        vi.advanceTimersByTime(350);
+      });
+      expect(host.querySelector('.weq-conversation-snapshot')).toBeNull();
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+      HTMLElement.prototype.animate = origAnimate;
+    }
+  });
+
   it('ShimmerImage 托管缩图首次取得 blob 时复用同一 img 节点，且加载与失败态正确区分 data-pending', async () => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     const observed: Element[] = [];

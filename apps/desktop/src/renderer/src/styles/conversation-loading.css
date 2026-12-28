@@ -16,6 +16,11 @@
   inset-block: 0 auto;
 }
 
+.weq-conversation-loading.is-entry {
+  inset-block: 0;
+  animation: weq-message-locate-in 120ms ease-out 400ms both;
+}
+
 .weq-conversation-loading.is-locating {
   grid-column-end: 2;
   inset-block: 0 auto;
@@ -132,6 +137,7 @@ html[data-theme='dark'] .weq-conversation-loading.is-syncing {
 
 @media (prefers-reduced-motion: reduce) {
   .weq-conversation-loading.is-locating,
+  .weq-conversation-loading.is-entry,
   .weq-conversation-loading.is-syncing[data-state='visible'],
   .weq-conversation-loading.is-syncing[data-state='exiting'] {
     animation-duration: 0s;

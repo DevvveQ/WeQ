@@ -8944,6 +8944,11 @@ function ChatPaneContent({
       {locatingMessage ? (
         <div className="weq-conversation-loading is-locating" aria-hidden />
       ) : null}
+      {waitingForEntry ? (
+        <div className="weq-conversation-loading is-entry" aria-hidden>
+          <Loader2 size={18} />
+        </div>
+      ) : null}
       <EntrySyncHairline scope={conversationScope} active={syncingLatest} />
       {loadingNewer ? (
         <div className="weq-conversation-loading" role="status" aria-label="正在加载后续消息">

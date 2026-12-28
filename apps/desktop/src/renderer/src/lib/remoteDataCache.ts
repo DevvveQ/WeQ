@@ -7,6 +7,17 @@ import { useWebConnection } from '../state/webConnection';
 
 const endpoint = '/_weq-remote-local/cache';
 export const cacheMiB = 1024 * 1024;
+const REMOTE_CACHE_READ_TIMEOUT_MS = 2_000;
+
+async function fetchWithTimeout(input: string, init: RequestInit, timeoutMs: number) {
+  const controller = new AbortController();
+  const timer = globalThis.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(input, { ...init, signal: controller.signal });
+  } finally {
+    globalThis.clearTimeout(timer);
+  }
+}
 
 export interface RemoteDataCacheStatus {
   bytes: number;
@@ -40,20 +51,26 @@ export function remoteDataCacheOffline() {
   );
 }
 
-async function requestStatus(method: 'GET' | 'PUT' | 'DELETE', limit?: number) {
-  const response = await fetch(limit === undefined ? endpoint : `${endpoint}?limit=${limit}`, {
-    method,
-    cache: 'no-store',
-  });
+async function requestStatus(method: 'GET' | 'PUT' | 'DELETE', limit?: number, timeoutMs?: number) {
+  const url = limit === undefined ? endpoint : `${endpoint}?limit=${limit}`;
+  const init: RequestInit = { method, cache: 'no-store' };
+  const response =
+    timeoutMs === undefined ? await fetch(url, init) : await fetchWithTimeout(url, init, timeoutMs);
   if (!response.ok || response.headers.get('x-weq-data-cache') !== '1') return undefined;
   return (await response.json()) as RemoteDataCacheStatus;
 }
 
 export function remoteDataCacheStatus() {
   if (!isRemoteClient()) return Promise.resolve(undefined);
-  initialStatus ??= requestStatus('GET')
-    .then((status) => (latestStatus = status))
-    .catch(() => undefined);
+  if (!initialStatus) {
+    const pending = requestStatus('GET', undefined, REMOTE_CACHE_READ_TIMEOUT_MS)
+      .then((status) => (latestStatus = status))
+      .catch(() => {
+        if (initialStatus === pending) initialStatus = undefined;
+        return undefined;
+      });
+    initialStatus = pending;
+  }
   return initialStatus;
 }
 
@@ -145,11 +162,15 @@ export function putRemoteCacheQueries<T>(
 export async function getRemoteCacheRecord<T>(key: string): Promise<T | undefined> {
   if (clearing || !(await remoteDataCacheStatus())) return undefined;
   try {
-    const response = await fetch(await recordUrl(key), { cache: 'no-store' });
+    const response = await fetchWithTimeout(
+      await recordUrl(key),
+      { cache: 'no-store' },
+      REMOTE_CACHE_READ_TIMEOUT_MS,
+    );
     if (response.ok && response.headers.get('x-weq-data-cache') === '1')
       return superjson.parse<T>(await response.text());
   } catch {
-    // 缓存失败不妨碍继续请求电脑。
+    // 缓存失败或超时不妨碍继续请求电脑。
   }
   return undefined;
 }
