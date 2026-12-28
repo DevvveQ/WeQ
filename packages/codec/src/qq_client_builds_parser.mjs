@@ -125,6 +125,40 @@ export function isLegacyPatcherGuess(entry) {
   );
 }
 
+const DESKTOP_PLATFORMS = new Set(['windows', 'macos', 'linux']);
+const DESKTOP_BUILD_SPAN = 40;
+
+function extractDesktopBuildNumbers(entry) {
+  if ((entry?.product ?? 'qq') !== 'qq' || !DESKTOP_PLATFORMS.has(entry.platform)) return [];
+  const builds = [];
+  for (const version of entry.versions ?? []) {
+    const match = typeof version === 'string' ? version.match(/-(\d+)$/) : null;
+    if (match?.[1] && Number(match[1]) >= 45000) builds.push(match[1]);
+  }
+  return builds;
+}
+
+/**
+ * 过滤仅由 `shirobot-presets` 提供、且与已有非预设桌面端同构建号锚点相距超过 40 槽的错标条目
+ * （例如上游将 `54985` 批次的 `537404088` 错标为 `3.2.36-55173`，导致整批 `55173` L2 推断失效）。
+ */
+export function isConflictingShirobotDesktopPreset(id, entry, entries) {
+  if (!entry?.sources?.length || !entry.sources.every((source) => source === 'shirobot-presets'))
+    return false;
+  const numericId = Number(id);
+  if (!Number.isSafeInteger(numericId)) return false;
+  const candidateBuilds = extractDesktopBuildNumbers(entry);
+  if (!candidateBuilds.length) return false;
+  for (const [otherKey, other] of Object.entries(entries)) {
+    if (otherKey === id || !other?.sources?.length) continue;
+    if (other.sources.every((source) => source === 'shirobot-presets')) continue;
+    const otherBuilds = extractDesktopBuildNumbers(other);
+    if (!otherBuilds.some((build) => candidateBuilds.includes(build))) continue;
+    if (Math.abs(numericId - Number(otherKey)) > DESKTOP_BUILD_SPAN) return true;
+  }
+  return false;
+}
+
 export function parseQqntPatcherBuilds(value, options = {}) {
   if (!value || typeof value !== 'object' || Array.isArray(value))
     throw new Error('QQNT-Patcher subid.json 格式无效');

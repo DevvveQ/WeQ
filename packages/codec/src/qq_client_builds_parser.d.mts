@@ -58,6 +58,11 @@ export function parseQqDecoderBuilds(
 ): ParsedQqClientBuildCatalog;
 
 export function isLegacyPatcherGuess(entry: ParsedQqClientBuild): boolean;
+export function isConflictingShirobotDesktopPreset(
+  id: string,
+  entry: Pick<ParsedQqClientBuild, 'platform' | 'product' | 'versions' | 'sources'>,
+  entries: Readonly<Record<string, ParsedQqClientBuild>>,
+): boolean;
 export function parseQqntPatcherBuilds(
   value: unknown,
   options?: { sourceName?: string; minAccepted?: number },

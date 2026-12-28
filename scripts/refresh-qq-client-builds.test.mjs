@@ -413,6 +413,58 @@ test('裸 QQ 和 Pad 不生成系统，旧目录不能把猜测重新导入', ()
   assert.equal(readCatalog(serializeCatalog(confirmed))['537900123'].platform, 'android');
 });
 
+test('ShiroBot 桌面预设与已有同构建号锚点跨批次冲突时跳过，读旧表同步清理', () => {
+  const known = importWeqAnchors();
+  const imported = importShirobotPresets(
+    [
+      {
+        Os: 'Linux',
+        CurrentVersion: '3.2.36-55173',
+        Qua: 'V1_LNX_NQ_3.2.36_55173_GW_B',
+        SubAppId: 537404088,
+        _file: 'linux-3.2.36-55173.json',
+      },
+      {
+        Os: 'Mac',
+        CurrentVersion: '7.0.5-55173',
+        Qua: 'V1_MAC_NQ_7.0.5_55173_GW_B',
+        SubAppId: 537404830,
+        _file: 'mac-7.0.5-55173.json',
+      },
+    ],
+    known,
+  );
+  assert.equal(imported['537404088'], undefined);
+  assert.equal(imported['537404830']?.platform, 'macos');
+  assert.deepEqual(imported['537404830']?.versions, ['7.0.5-55173']);
+
+  const dirtyCatalog = {
+    schemaVersion: 1,
+    entries: {
+      537404088: {
+        platform: 'linux',
+        versions: ['3.2.36-55173'],
+        sources: ['shirobot-presets'],
+      },
+      537404830: {
+        platform: 'macos',
+        versions: ['7.0.5-55173'],
+        architectures: ['universal'],
+        sources: ['shirobot-presets'],
+      },
+      537404842: {
+        platform: 'linux',
+        versions: ['3.2.36-55173'],
+        sources: ['weq'],
+      },
+    },
+  };
+  const cleaned = readCatalog(dirtyCatalog);
+  assert.equal(cleaned['537404088'], undefined);
+  assert.equal(cleaned['537404830']?.platform, 'macos');
+  assert.equal(cleaned['537404842']?.platform, 'linux');
+});
+
 test('QQNT-Patcher 保留历史 Android、桌面、TIM、日期与安装包，跳过 iOS 标准槽与 HD 冲突', () => {
   const entries = importQqntPatcher({
     537164840: { version: 'QQ 8.9.63.11390' },

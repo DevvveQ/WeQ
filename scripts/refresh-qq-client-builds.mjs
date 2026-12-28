@@ -5,6 +5,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { inflateRawSync } from 'node:zlib';
 import {
   compactQqClientVersions,
+  isConflictingShirobotDesktopPreset,
   isLegacyPatcherGuess,
   compareQqClientVersions,
   inferQqClientArchitectureFromUrl,
@@ -168,6 +169,9 @@ export function readCatalog(data) {
     entry.releaseDates.push(...(row.releaseDates ?? []));
     entry.sources.push(...row.sources);
     if (row.beta) entry.beta = true;
+  }
+  for (const [key, entry] of Object.entries(entries)) {
+    if (isConflictingShirobotDesktopPreset(key, entry, entries)) delete entries[key];
   }
   return entries;
 }
@@ -352,6 +356,16 @@ export function importShirobotPresets(presets, previous = {}) {
     const version = quaMatch
       ? `${quaMatch[1]}-${quaMatch[2]}`
       : rawVer.replace(/\.([0-9a-f]{8})$/i, '');
+    const normalizedVersion = normalizeQqClientVersion(version, platform);
+    if (
+      normalizedVersion &&
+      isConflictingShirobotDesktopPreset(
+        key,
+        { platform, versions: [normalizedVersion], sources: ['shirobot-presets'] },
+        entries,
+      )
+    )
+      continue;
     // 不采用 preset 中的 QUA 渠道后缀（如 android-pad-9.3.80 借用 YYB_D 指向 official pad ID）。
     const architecture = platform === 'macos' ? 'universal' : undefined;
     add(entries, key, platform, version, { form, architecture, source: 'shirobot-presets' });

@@ -106,14 +106,7 @@ describe('QQ 发送端构建表', () => {
       sources: ['weq'],
     });
     expect(lookupQqClientBuild(537404831)).toBeNull();
-    // 构建表已收录 537404088（Linux 3.2.36-55173），此处剔除以固定验证同批 40 槽 macOS 推断。
-    const without537404088 = {
-      ...bundledQqClientBuildCatalog,
-      entries: Object.fromEntries(
-        Object.entries(bundledQqClientBuildCatalog.entries).filter(([id]) => id !== '537404088'),
-      ),
-    };
-    expect(resolveQqClientBuild('537404831', without537404088)).toEqual({
+    expect(resolveQqClientBuild('537404831')).toEqual({
       matchKind: 'inferred',
       build: {
         platform: 'macos',
@@ -130,6 +123,64 @@ describe('QQ 发送端构建表', () => {
         },
       },
     });
+    expect(resolveQqClientBuild('537404806')).toEqual({
+      matchKind: 'inferred',
+      build: {
+        platform: 'windows',
+        buildNumber: '55173',
+        architectures: ['x64'],
+        inference: {
+          rule: 'desktop-build-40-slot',
+          anchorId: '537404830',
+          anchorVersion: '7.0.5-55173',
+          offset: 1,
+          label: '按同构建号桌面模板推断',
+        },
+      },
+    });
+    expect(resolveQqClientBuild('537404088')).toEqual({
+      matchKind: 'inferred',
+      build: {
+        platform: 'linux',
+        buildNumber: '54985',
+        architectures: ['x64'],
+        inference: {
+          rule: 'desktop-build-40-slot',
+          anchorId: '537404051',
+          anchorVersion: '9.9.38-54985',
+          offset: 37,
+          label: '按同构建号桌面模板推断',
+        },
+      },
+    });
+    // 旧缓存残留 shirobot-presets 错标 537404088=3.2.36-55173 时，解析与合并都会自动清理，保留同批有效预设 537404830。
+    const pollutedCache = parseQqClientBuildCatalog({
+      ...bundledQqClientBuildCatalog,
+      entries: {
+        ...bundledQqClientBuildCatalog.entries,
+        537404088: {
+          platform: 'linux',
+          versions: ['3.2.36-55173'],
+          sources: ['shirobot-presets'],
+        },
+      },
+    });
+    expect(pollutedCache.entries['537404088']).toBeUndefined();
+    expect(pollutedCache.entries['537404830']).toBeDefined();
+    const mergedFromDirtyRemote = mergeQqClientBuildCatalog(bundledQqClientBuildCatalog, {
+      schemaVersion: 1,
+      updatedAt: null,
+      sources: {},
+      entries: {
+        537404088: {
+          platform: 'linux',
+          versions: ['3.2.36-55173'],
+          sources: ['shirobot-presets'],
+        },
+      },
+    });
+    expect(mergedFromDirtyRemote.entries['537404088']).toBeUndefined();
+    expect(resolveQqClientBuild('537404806', mergedFromDirtyRemote).matchKind).toBe('inferred');
     const full = { platform: 'macos' as const, versions: ['7.0.0-50000'], sources: ['test'] };
     const catalog = { ...bundledQqClientBuildCatalog, entries: { '537404831': full } };
     expect(lookupQqClientBuild(537404831n, catalog)).toEqual(full);

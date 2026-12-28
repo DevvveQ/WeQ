@@ -2,6 +2,7 @@ import { FILE_MIRRORS } from '@weq/network/mirrors';
 import bundled from './qq_client_builds.json';
 import {
   compactQqClientVersions,
+  isConflictingShirobotDesktopPreset,
   isLegacyPatcherGuess,
   normalizeQqClientId,
   QQ_CLIENT_PLATFORMS,
@@ -198,10 +199,15 @@ export function parseQqClientBuildCatalog(value: unknown): QqClientBuildCatalog 
   )
     throw new Error('QQ 构建目录来源无效');
   const catalog = value as QqClientBuildCatalog;
-  const entries = Object.entries(catalog.entries).filter(
-    ([, entry]) => !isLegacyPatcherGuess(entry),
+  const nonLegacy = Object.fromEntries(
+    Object.entries(catalog.entries).filter(([, entry]) => !isLegacyPatcherGuess(entry)),
   );
-  return { ...catalog, entries: Object.fromEntries(entries) };
+  const entries = Object.fromEntries(
+    Object.entries(nonLegacy).filter(
+      ([key, entry]) => !isConflictingShirobotDesktopPreset(key, entry, nonLegacy),
+    ),
+  );
+  return { ...catalog, entries };
 }
 
 export const bundledQqClientBuildCatalog = parseQqClientBuildCatalog(bundled);
@@ -267,6 +273,9 @@ export function mergeQqClientBuildCatalog(
     }
     if (current.beta || incoming.beta) merged.beta = true;
     entries[key] = merged;
+  }
+  for (const [key, entry] of Object.entries(entries)) {
+    if (isConflictingShirobotDesktopPreset(key, entry, entries)) delete entries[key];
   }
   return {
     schemaVersion: 1,
