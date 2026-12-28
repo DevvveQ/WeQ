@@ -129,7 +129,7 @@ import {
 } from '../lib/startupQueries';
 import { useContactOnlineStatuses } from '../hooks/useContactOnlineStatuses';
 import { useContactNoticeUpdates } from '../hooks/useContactNoticeUpdates';
-import { OnlineStatusOverviewPage } from '../components/OnlineStatusOverviewPage';
+import { OnlineStatusOverviewWindowHost } from '../components/OnlineStatusOverviewWindow';
 import { RegexResults, type RegexSearchSnapshot } from '../components/search/RegexResults';
 import { useInputBadges } from '../hooks/useInputBadges';
 import { useQqLiveBusiness } from '../hooks/useQqLiveBusiness';
@@ -479,6 +479,7 @@ import {
 import { useDbRepairWindow } from '../state/dbRepairWindow';
 import { useCaptureWindow } from '../state/captureWindow';
 import { useDatabaseBrowserWindow } from '../state/databaseBrowserWindow';
+import { useOnlineStatusWindow } from '../state/onlineStatusWindow';
 import { usePhoneBackupWindow } from '../state/phoneBackupWindow';
 import {
   essenceSequences,
@@ -2216,7 +2217,6 @@ function MainWorkspace(): ReactElement {
     groupId: string;
     groupName: string;
   } | null>(null);
-  const [onlineOverviewOpen, setOnlineOverviewOpen] = useState(false);
   const [memberCard, setMemberCard] = useState<{
     member: User;
     anchor: ProfilePoint;
@@ -14817,7 +14817,7 @@ function MainWorkspace(): ReactElement {
                               onOpenGroupEssence={handleOpenGroupEssence}
                               onOpenGroupLuckyWord={handleOpenGroupLuckyWord}
                               onOpenFriendLuckyWord={handleOpenFriendLuckyWord}
-                              onOpenOnlineOverview={() => setOnlineOverviewOpen(true)}
+                              onOpenOnlineOverview={() => useOnlineStatusWindow.getState().open()}
                               onOpenGroupInfoDetail={handleOpenGroupInfoDetail}
                               onRenameGroupMember={handleRenameGroupMember}
                               onChangeGroupMemberTitle={handleChangeGroupMemberTitle}
@@ -15573,9 +15573,6 @@ function MainWorkspace(): ReactElement {
               }
             />
           ) : null}
-          {onlineOverviewOpen ? (
-            <OnlineStatusOverviewPage onClose={() => setOnlineOverviewOpen(false)} />
-          ) : null}
         </ConvContext.Provider>
       </ForwardKindContext.Provider>
     </ReplyJumpContext.Provider>
@@ -16308,6 +16305,7 @@ function MainWorkspace(): ReactElement {
                 <CalendarPreviewContextProvider.Provider value={calendarPreviewContext}>
                   {workspace}
                   <PhoneBackupWindowHost onOpenRecord={openPhoneBackupRecord} />
+                  <OnlineStatusOverviewWindowHost />
                 </CalendarPreviewContextProvider.Provider>
               </GroupNoticeCardNavigationContext.Provider>
             </GroupHistoryNavigationContext.Provider>

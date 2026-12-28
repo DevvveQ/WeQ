@@ -178,6 +178,7 @@
   background: transparent;
   color: inherit;
   font: inherit;
+  font-size: 12px;
   cursor: pointer;
   transition:
     background-color 140ms ease,

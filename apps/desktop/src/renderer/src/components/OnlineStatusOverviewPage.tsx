@@ -12,7 +12,6 @@ import { client, trpc } from '../trpc/client';
 import { resolveAvatar } from '../lib/avatarResolver';
 import { AvatarPicture } from './AvatarPicture';
 import { EmptyState } from './EmptyState';
-import { OverlayLayer } from './OverlayLayer';
 import { PageShell } from './PageShell';
 import { useToast } from './Toast.shared';
 import '../styles/online-status-overview.css';
@@ -44,7 +43,7 @@ function formatSeconds(value: number | undefined): string {
   return value ? formatUnixTime(value) : '—';
 }
 
-export function OnlineStatusOverviewPage({ onClose }: { onClose: () => void }) {
+export function OnlineStatusOverviewPage({ onClose }: { onClose?: () => void }) {
   const pushToast = useToast((state) => state.push);
   const utils = trpc.useUtils();
   const [loaded, setLoaded] = useState(false);
@@ -211,153 +210,151 @@ export function OnlineStatusOverviewPage({ onClose }: { onClose: () => void }) {
   const loading = !loaded || (refreshing && !overview.data) || overview.isLoading;
 
   return (
-    <OverlayLayer presentation="page" title="好友在线状态" onClose={onClose}>
-      <div className="weq-os-page">
-        <PageShell
-          title="好友在线状态"
-          icon={<Users size={17} />}
-          meta={meta}
-          onClose={onClose}
-          actions={
+    <div className="weq-os-page">
+      <PageShell
+        title="好友在线状态"
+        icon={<Users size={17} />}
+        meta={meta}
+        onClose={onClose}
+        actions={
+          <button
+            type="button"
+            className="weq-os-refresh"
+            onClick={() => void runRefresh()}
+            disabled={refreshing}
+            title={refreshing ? '正在刷新' : '刷新'}
+            aria-label="刷新在线状态"
+          >
+            <RefreshCw size={15} className={refreshing ? 'weq-spin' : undefined} aria-hidden />
+            <span>刷新</span>
+          </button>
+        }
+      >
+        <div className="weq-os-toolbar">
+          <label className="weq-os-search">
+            <Search size={15} aria-hidden />
+            <input
+              value={keyword}
+              onChange={(event) => setKeyword(event.target.value)}
+              placeholder="搜索昵称或 QQ"
+              aria-label="搜索好友在线状态"
+            />
+          </label>
+          <div className="weq-os-sort">
+            <select
+              value={sortKey}
+              onChange={(event) => {
+                const next = event.target.value as SortKey;
+                setSortKey(next);
+                setSortDir(defaultSortDirection(next));
+              }}
+              aria-label="排序方式"
+            >
+              <option value="default">默认排序</option>
+              <option value="name">昵称</option>
+              <option value="status">在线状态</option>
+              <option value="statusUpdated">状态更新时间</option>
+              <option value="lastOnline">最后在线</option>
+            </select>
             <button
               type="button"
-              className="weq-os-refresh"
-              onClick={() => void runRefresh()}
-              disabled={refreshing}
-              title={refreshing ? '正在刷新' : '刷新'}
-              aria-label="刷新在线状态"
+              className="weq-os-sort-dir"
+              onClick={() => setSortDir((current) => (current === 'asc' ? 'desc' : 'asc'))}
+              disabled={sortKey === 'default'}
+              title={sortDir === 'asc' ? '升序' : '降序'}
+              aria-label={sortDir === 'asc' ? '升序' : '降序'}
             >
-              <RefreshCw size={15} className={refreshing ? 'weq-spin' : undefined} aria-hidden />
-              <span>刷新</span>
+              {sortDir === 'asc' ? (
+                <ArrowUpWideNarrow size={15} aria-hidden />
+              ) : (
+                <ArrowDownWideNarrow size={15} aria-hidden />
+              )}
             </button>
-          }
-        >
-          <div className="weq-os-toolbar">
-            <label className="weq-os-search">
-              <Search size={15} aria-hidden />
-              <input
-                value={keyword}
-                onChange={(event) => setKeyword(event.target.value)}
-                placeholder="搜索昵称或 QQ"
-                aria-label="搜索好友在线状态"
-              />
-            </label>
-            <div className="weq-os-sort">
-              <select
-                value={sortKey}
-                onChange={(event) => {
-                  const next = event.target.value as SortKey;
-                  setSortKey(next);
-                  setSortDir(defaultSortDirection(next));
-                }}
-                aria-label="排序方式"
-              >
-                <option value="default">默认排序</option>
-                <option value="name">昵称</option>
-                <option value="status">在线状态</option>
-                <option value="statusUpdated">状态更新时间</option>
-                <option value="lastOnline">最后在线</option>
-              </select>
-              <button
-                type="button"
-                className="weq-os-sort-dir"
-                onClick={() => setSortDir((current) => (current === 'asc' ? 'desc' : 'asc'))}
-                disabled={sortKey === 'default'}
-                title={sortDir === 'asc' ? '升序' : '降序'}
-                aria-label={sortDir === 'asc' ? '升序' : '降序'}
-              >
-                {sortDir === 'asc' ? (
-                  <ArrowUpWideNarrow size={15} aria-hidden />
-                ) : (
-                  <ArrowDownWideNarrow size={15} aria-hidden />
-                )}
-              </button>
-            </div>
           </div>
+        </div>
 
-          <div className="weq-os-body">
-            {loading ? (
-              <div className="weq-os-loading" role="status">
-                <RefreshCw size={18} className="weq-spin" aria-hidden />
-                <span>读取中…</span>
-              </div>
-            ) : overview.isError ? (
-              <EmptyState
-                icon={<Users />}
-                title="读取失败"
-                action={
-                  <button type="button" className="weq-os-retry" onClick={() => void runRefresh()}>
-                    重试
-                  </button>
-                }
-              />
-            ) : visibleRows.length === 0 ? (
-              <EmptyState
-                compact
-                icon={<Users />}
-                title={keyword.trim() ? '没有匹配结果' : '暂无记录'}
-              />
-            ) : (
-              <div className="weq-os-table-wrap">
-                <table className="weq-os-table">
-                  <thead>
-                    <tr>
-                      <th>好友</th>
-                      <th>在线状态</th>
-                      <th>状态更新时间</th>
-                      <th>最后在线</th>
-                      <th>同屏在线</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {visibleRows.map((row, index) => {
-                      const { entry } = row;
-                      const status = statusDisplay(entry);
-                      const tone = statusTone(entry.status, status);
-                      const sameScreen = entry.sameScreenOnline;
-                      return (
-                        <tr
-                          key={entry.uid}
-                          className={sameScreen ? 'is-same-screen' : undefined}
-                          style={{ animationDelay: `${Math.min(index, 12) * 18}ms` }}
-                        >
-                          <td>
-                            <span className="weq-os-friend">
-                              <AvatarPicture className="weq-os-avatar" src={row.avatarUrl} />
-                              <span className="weq-os-name" title={row.name}>
-                                {row.name}
-                              </span>
+        <div className="weq-os-body">
+          {loading ? (
+            <div className="weq-os-loading" role="status">
+              <RefreshCw size={18} className="weq-spin" aria-hidden />
+              <span>读取中…</span>
+            </div>
+          ) : overview.isError ? (
+            <EmptyState
+              icon={<Users />}
+              title="读取失败"
+              action={
+                <button type="button" className="weq-os-retry" onClick={() => void runRefresh()}>
+                  重试
+                </button>
+              }
+            />
+          ) : visibleRows.length === 0 ? (
+            <EmptyState
+              compact
+              icon={<Users />}
+              title={keyword.trim() ? '没有匹配结果' : '暂无记录'}
+            />
+          ) : (
+            <div className="weq-os-table-wrap">
+              <table className="weq-os-table">
+                <thead>
+                  <tr>
+                    <th>好友</th>
+                    <th>在线状态</th>
+                    <th>状态更新时间</th>
+                    <th>最后在线</th>
+                    <th>同屏在线</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {visibleRows.map((row, index) => {
+                    const { entry } = row;
+                    const status = statusDisplay(entry);
+                    const tone = statusTone(entry.status, status);
+                    const sameScreen = entry.sameScreenOnline;
+                    return (
+                      <tr
+                        key={entry.uid}
+                        className={sameScreen ? 'is-same-screen' : undefined}
+                        style={{ animationDelay: `${Math.min(index, 12) * 18}ms` }}
+                      >
+                        <td>
+                          <span className="weq-os-friend">
+                            <AvatarPicture className="weq-os-avatar" src={row.avatarUrl} />
+                            <span className="weq-os-name" title={row.name}>
+                              {row.name}
                             </span>
-                          </td>
-                          <td title={status}>
-                            <span className={`weq-os-status is-${tone}`}>
-                              <i aria-hidden />
-                              {status}
+                          </span>
+                        </td>
+                        <td title={status}>
+                          <span className={`weq-os-status is-${tone}`}>
+                            <i aria-hidden />
+                            {status}
+                          </span>
+                        </td>
+                        <td className="weq-number">{formatSeconds(entry.statusUpdatedAt)}</td>
+                        <td className="weq-number">{formatSeconds(entry.lastOnlineAt)}</td>
+                        <td>
+                          {sameScreen === undefined ? (
+                            '—'
+                          ) : sameScreen ? (
+                            <span className="weq-os-same">
+                              <Smartphone size={13} strokeWidth={2.2} aria-hidden />是
                             </span>
-                          </td>
-                          <td className="weq-number">{formatSeconds(entry.statusUpdatedAt)}</td>
-                          <td className="weq-number">{formatSeconds(entry.lastOnlineAt)}</td>
-                          <td>
-                            {sameScreen === undefined ? (
-                              '—'
-                            ) : sameScreen ? (
-                              <span className="weq-os-same">
-                                <Smartphone size={13} strokeWidth={2.2} aria-hidden />是
-                              </span>
-                            ) : (
-                              '否'
-                            )}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
-        </PageShell>
-      </div>
-    </OverlayLayer>
+                          ) : (
+                            '否'
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      </PageShell>
+    </div>
   );
 }
