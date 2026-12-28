@@ -38,6 +38,21 @@ it('无账号的两个客户端共用宿主配置，完整档默认一小时', a
   await second.configure({ mode: 'light', retentionDays: 7, capacityMiB: 128 });
   expect((await first.status()).settings.mode).toBe('light');
 });
+it('自定义完整记录按整分钟计时，省略沿用截止时间，null 改为持续记录', async () => {
+  const config = { mode: 'full', retentionDays: 7, capacityMiB: 128 } as const;
+  const before = Date.now();
+  await first.configure({ ...config, fullDurationMinutes: 37 });
+  const until = (await second.status()).settings.fullUntil;
+  expect(until).toBeGreaterThanOrEqual(before + 37 * 60_000);
+  await second.configure({ ...config, retentionDays: 14 });
+  expect((await first.status()).settings.fullUntil).toBe(until);
+  for (const fullDurationMinutes of [0, 1.5, 35792]) {
+    await expect(first.configure({ ...config, fullDurationMinutes })).rejects.toThrow();
+  }
+  await second.configure({ ...config, fullDurationMinutes: null });
+  expect((await first.status()).settings.fullUntil).toBeNull();
+  await first.configure({ ...config, mode: 'light' });
+});
 it('降低保存策略但没有实际删除时不要求确认，公开容量与时间范围校验有效', async () => {
   const preview = await first.previewPrune({ retentionDays: 1, capacityMiB: 64 });
   expect(preview.needsPrune).toBe(false);

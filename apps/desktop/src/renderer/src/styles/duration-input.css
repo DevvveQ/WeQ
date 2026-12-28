@@ -42,12 +42,11 @@
 }
 
 .weq-duration-menu {
-  position: absolute;
-  top: calc(100% + 4px);
-  inset-inline-end: 0;
+  position: fixed;
+  inset: auto;
+  color: var(--weq-fg-primary);
   z-index: 60;
-  min-width: 100%;
-  max-height: 220px;
+  box-sizing: border-box;
   margin: 0;
   padding: 4px;
   overflow-y: auto;

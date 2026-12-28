@@ -52,7 +52,8 @@ try {
   const output = process.env.WEQ_PERFORMANCE_ARTIFACTS;
   if (output) await mkdir(output, { recursive: true });
   const choose = async (target, label, value) => {
-    await target.getByRole('button', { name: label, exact: true }).click();
+    const name = label.endsWith('时长') ? `展开${label}预设` : label;
+    await target.getByRole('button', { name, exact: true }).click();
     await target.getByRole('option', { name: value, exact: true }).click();
   };
   const setCustomCapacity = async (label, amount) => {
@@ -111,18 +112,17 @@ try {
       });
     assert.equal(spacing.formGap, spacing.gap);
     assert.ok(spacing.spaces.every((gap) => gap >= spacing.gap - 1));
-    assert.equal(await page.getByLabel('应用日志保存时长').textContent(), '7 天');
-    assert.equal(
-      await page.getByLabel('应用日志保存时长').evaluate((el) => el.getBoundingClientRect().width),
-      160,
-    );
-    await choose(page, '应用日志保存时长', '自定义');
-    const customDays = page.getByRole('spinbutton', { name: '应用日志保存时长（天）' });
+    const customDays = page.getByRole('combobox', { name: '应用日志保存时长' });
+    assert.equal(await customDays.inputValue(), '7 天');
+    assert.equal(await customDays.evaluate((el) => el.getBoundingClientRect().width), 160);
+    await customDays.fill('3');
+    await customDays.press('0');
+    assert.equal(await customDays.inputValue(), '30');
     await customDays.fill('1');
     await customDays.press('Enter');
     await page.getByText('保存时长改为 1 天，将删除 2 份过期日志。').waitFor();
     await page.getByRole('button', { name: '取消', exact: true }).click();
-    assert.equal(await customDays.inputValue(), '7');
+    assert.equal(await customDays.inputValue(), '7 天');
     assert.equal(await page.evaluate(() => window.performanceQa.logChanges.length), 0);
     assert.equal(
       await page.getByLabel('应用日志容量上限', { exact: true }).textContent(),
@@ -162,7 +162,7 @@ try {
     await page.getByText('之前的 12 条记录', { exact: false }).waitFor();
     await page.getByRole('button', { name: '取消', exact: true }).click();
     assert.equal(await page.evaluate(() => window.performanceQa.changes.length), 4);
-    assert.equal(await page.getByLabel('性能记录保存时长', { exact: true }).textContent(), '7 天');
+    assert.equal(await page.getByLabel('性能记录保存时长', { exact: true }).inputValue(), '7 天');
     await choose(page, '性能记录保存时长', '3 天');
     await page.getByRole('button', { name: '保存并删除', exact: true }).click();
     await page.waitForFunction(() => window.performanceQa.changes.length === 5);
@@ -197,6 +197,16 @@ try {
     await page.waitForFunction(() => window.performanceQa.changes.at(-1)?.capacityMiB === 1536);
     await choose(page, '性能记录容量上限', '不限容量');
     await page.waitForFunction(() => window.performanceQa.changes.at(-1)?.capacityMiB === 0);
+    const duration = page.getByRole('combobox', { name: '完整记录时长' });
+    await duration.fill('37m');
+    await duration.press('Enter');
+    await page.waitForFunction(
+      () => window.performanceQa.changes.at(-1)?.fullDurationMinutes === 37,
+    );
+    await choose(page, '完整记录时长', '持续记录');
+    await page.waitForFunction(
+      () => window.performanceQa.changes.at(-1)?.fullDurationMinutes === null,
+    );
     if (output)
       await page.screenshot({ path: resolve(output, host + '-settings.png'), fullPage: true });
     for (const width of [390, 320]) {

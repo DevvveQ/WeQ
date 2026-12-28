@@ -24,8 +24,9 @@ export function RetentionDaysPicker({ label, value, disabled, onChange }: Picker
       max={365}
       offValue={0}
       offLabel="不限时长"
+      commitOnly
       presets={DAY_PRESETS}
-      placeholder="正在读取…"
+      placeholder={value === undefined ? '正在读取…' : undefined}
       disabled={disabled}
       onChange={onChange}
     />

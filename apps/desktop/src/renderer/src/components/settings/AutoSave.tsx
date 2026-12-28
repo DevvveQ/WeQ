@@ -36,6 +36,7 @@ function AutoSaveField<T>({
   const slotApi = useContext(SaveStatusSlotContext);
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   const invalidFieldsRef = useRef<Set<string>>(new Set());
+  const [resetVersion, setResetVersion] = useState(0);
   const [invalidFieldCount, setInvalidFieldCount] = useState(0);
   const setFieldInvalid = useCallback((fieldId: string, invalid: boolean) => {
     const set = invalidFieldsRef.current;
@@ -108,6 +109,11 @@ function AutoSaveField<T>({
       reset: () => {
         rebased = true;
         latest.current.reset?.();
+        if (invalidFieldsRef.current.size) {
+          invalidFieldsRef.current.clear();
+          setInvalidFieldCount(0);
+          setResetVersion((version) => version + 1);
+        }
         q.reset(latest.current.saved);
       },
       release: () => {
@@ -176,7 +182,7 @@ function AutoSaveField<T>({
         if (state.ready) q.edit(state.value, state.valid, state.save);
       }}
     >
-      <AutoSaveValidationContext.Provider value={setFieldInvalid}>
+      <AutoSaveValidationContext.Provider key={resetVersion} value={setFieldInvalid}>
         {children}
       </AutoSaveValidationContext.Provider>
       {slot ? createPortal(status, slot) : status}

@@ -1,5 +1,6 @@
+import { MAX_FULL_DURATION_MINUTES } from '../../../../shared/performanceDuration';
 import { useEffect, useRef, useState } from 'react';
-import { Activity, ArrowUpRight, Clock3, FolderOpen, Trash2 } from 'lucide-react';
+import { Activity, ArrowUpRight, FolderOpen, Trash2 } from 'lucide-react';
 import type { MonitorMode, MonitorSettings } from '@weq/service/performance';
 import { preciseTimeFormatter } from '@weq/time';
 import { trpc, client } from '../../trpc/client';
@@ -10,7 +11,7 @@ import { DEFAULT_HISTORY_CAPACITY_MIB } from '@weq/service/settings-catalog';
 import { historySize, performancePruneMessage } from '../../lib/performanceRetention';
 import { useDialog } from '../Dialog.shared';
 import { SegmentedControl } from '../SegmentedControl';
-import { IconPicker } from '../ui/iconPicker';
+import { DurationInput } from '../DurationInput';
 import { AutoSave } from './AutoSave';
 import { LogFileSettings } from './LogFileSettings';
 import { RetentionCapacityPicker, RetentionDaysPicker } from './HistoryRetentionPicker';
@@ -22,7 +23,7 @@ interface RecordingDraft {
   mode: MonitorMode;
   days: number;
   capacity: MonitorSettings['capacityMiB'];
-  duration: string;
+  duration: number | undefined;
 }
 
 export default function LogPerformanceSettings() {
@@ -39,7 +40,7 @@ export default function LogPerformanceSettings() {
   const utils = trpc.useUtils();
   const dialog = useDialog();
   const [draft, setDraft] = useState<RecordingDraft | null>(null);
-  const [savedDuration, setSavedDuration] = useState('keep');
+  const [savedDuration, setSavedDuration] = useState<number>();
   const [message, setMessage] = useState('');
   const [checking, setChecking] = useState(false);
   const checkingRef = useRef(false);
@@ -105,12 +106,10 @@ export default function LogPerformanceSettings() {
       retentionDays: next.days,
       capacityMiB: next.capacity,
       fullDurationMinutes:
-        next.mode === 'full' &&
-        next.duration !== 'keep' &&
-        (next.duration !== savedDuration || settings.mode !== 'full')
-          ? next.duration === 'continuous'
+        next.mode === 'full' && (next.duration !== savedDuration || settings.mode !== 'full')
+          ? next.duration === 0
             ? null
-            : (Number(next.duration) as 15 | 60 | 240)
+            : next.duration
           : undefined,
       confirmPrune: confirmedPolicy.current === JSON.stringify([next.days, next.capacity]),
     });
@@ -163,7 +162,7 @@ export default function LogPerformanceSettings() {
                 label="记录档位"
                 value={settings ? value.mode : null}
                 disabled={!settings || busy}
-                onChange={(mode) => void edit({ mode, duration: mode === 'full' ? '60' : 'keep' })}
+                onChange={(mode) => void edit({ mode, duration: mode === 'full' ? 60 : undefined })}
                 options={[
                   { value: 'off', label: '关闭' },
                   { value: 'light', label: '轻量记录' },
@@ -184,19 +183,19 @@ export default function LogPerformanceSettings() {
                   : undefined
               }
               control={
-                <IconPicker
+                <DurationInput
                   ariaLabel="完整记录时长"
-                  triggerIcon={<Clock3 size={14} />}
-                  value={value.duration}
+                  storageUnit="m"
+                  allowedUnits={['m', 'h', 'd']}
+                  presets={[15, 60, 240]}
+                  min={1}
+                  max={MAX_FULL_DURATION_MINUTES}
+                  offValue={0}
+                  offLabel="持续记录"
+                  value={value.duration ?? (settings?.fullUntil === null ? 0 : undefined)}
+                  placeholder={value.duration === undefined ? '当前计划' : undefined}
                   disabled={busy}
                   onChange={(duration) => void edit({ duration })}
-                  options={[
-                    ...(value.duration === 'keep' ? [{ value: 'keep', label: '当前计划' }] : []),
-                    { value: '15', label: '15 分钟' },
-                    { value: '60', label: '一小时' },
-                    { value: '240', label: '四小时' },
-                    { value: 'continuous', label: '持续' },
-                  ]}
                 />
               }
             />

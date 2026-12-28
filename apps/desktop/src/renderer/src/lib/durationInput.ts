@@ -100,7 +100,8 @@ export type ParsedDuration =
 
 export function parseDurationText(raw: string, options: ParseDurationOptions): ParsedDuration {
   const trimmed = raw.trim();
-  if (!trimmed) return { kind: 'invalid' };
+  if (!trimmed)
+    return options.offValue === null ? { kind: 'off', value: null } : { kind: 'invalid' };
 
   const {
     storageUnit,
@@ -150,6 +151,7 @@ export function parseDurationText(raw: string, options: ParseDurationOptions): P
   if (step !== undefined && step > 0) {
     const base = min ?? 0;
     const remainder = Math.abs((stored - base) / step - Math.round((stored - base) / step));
+    if (Number.isInteger(step) && !Number.isInteger(stored - base)) return { kind: 'invalid' };
     if (remainder > 1e-6) return { kind: 'invalid' };
   }
 

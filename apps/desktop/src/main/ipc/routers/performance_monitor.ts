@@ -4,6 +4,7 @@ import { getPerformanceMonitor } from '@weq/service/performance';
 import { isHistoryCapacityMiB, type HistoryCapacityMiB } from '@weq/service/settings-catalog';
 import { getHost } from '@weq/service';
 import { basename } from 'node:path';
+import { MAX_FULL_DURATION_MINUTES } from '../../../shared/performanceDuration';
 import { procedure, router } from '../trpc';
 
 const timestamp = z.number().finite().min(0).max(8.64e15);
@@ -21,7 +22,7 @@ const config = z.object({
   mode: z.enum(['off', 'light', 'full']),
   retentionDays: z.number().int().min(0).max(365),
   capacityMiB: z.custom<HistoryCapacityMiB>(isHistoryCapacityMiB),
-  fullDurationMinutes: z.union([z.literal(15), z.literal(60), z.literal(240), z.null()]).optional(),
+  fullDurationMinutes: z.number().int().min(1).max(MAX_FULL_DURATION_MINUTES).nullish(),
   confirmPrune: z.boolean().default(false),
 });
 export const performanceMonitorRouter = router({

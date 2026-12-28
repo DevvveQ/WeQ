@@ -14,7 +14,7 @@
   color: var(--weq-fg-secondary);
   margin: 6px 0;
 }
-.weq-log-performance-settings .weq-picker-trigger {
+.weq-log-performance-settings :is(.weq-picker-trigger, .weq-duration-input) {
   width: 160px;
   max-width: 100%;
   min-width: 0;
