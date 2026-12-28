@@ -54,8 +54,17 @@ describe('消息设备详情证据', () => {
     expect(html).toContain('渠道槽 7');
 
     // 跨平台桌面模板：相对锚点为真实差值（537404806 - 537404830 = -24），同时展示批次槽与夹逼版本
+    const without537404806 = {
+      ...bundledQqClientBuildCatalog,
+      entries: Object.fromEntries(
+        Object.entries(bundledQqClientBuildCatalog.entries).filter(([k]) => k !== '537404806'),
+      ),
+    };
     const win55173Html = markup(
-      deviceBuildEvidence(resolveQqClientBuild(537404806).build, bundledQqClientBuildCatalog),
+      deviceBuildEvidence(
+        resolveQqClientBuild(537404806, without537404806).build,
+        without537404806,
+      ),
     );
     expect(win55173Html).toContain('推测版本');
     expect(win55173Html).toContain('9.9.38');

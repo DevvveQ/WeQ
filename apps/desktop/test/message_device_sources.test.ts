@@ -533,6 +533,29 @@ describe('resolveDeviceSourcePresentation', () => {
       resolveDeviceSourcePresentation({ fromAppId: 1001, fromInstId: 537404806 }),
     ).toMatchObject({
       iconKind: 'windows',
+      menuLabel: 'Windows QQ 9.9.38-55173（官方）',
+      versionLabel: '9.9.38-55173',
+      matchKind: 'verified',
+    });
+    expect(
+      resolveDeviceSourcePresentation({ fromAppId: 1001, fromInstId: 537404923 }),
+    ).toMatchObject({
+      iconKind: 'windows',
+      menuLabel: 'Windows QQ 9.9.38-55398（官方）',
+      versionLabel: '9.9.38-55398',
+      matchKind: 'verified',
+    });
+    // 跨平台桌面模板在同平台前后 L1 夹死为同一营销号时展示三段营销号
+    const without537404806 = {
+      ...bundledQqClientBuildCatalog,
+      entries: Object.fromEntries(
+        Object.entries(bundledQqClientBuildCatalog.entries).filter(([k]) => k !== '537404806'),
+      ),
+    };
+    expect(
+      resolveDeviceSourcePresentation({ fromAppId: 1001, fromInstId: 537404806 }, without537404806),
+    ).toMatchObject({
+      iconKind: 'windows',
       menuLabel: 'Windows QQ 9.9.38',
       versionLabel: '9.9.38',
       matchKind: 'inferred',

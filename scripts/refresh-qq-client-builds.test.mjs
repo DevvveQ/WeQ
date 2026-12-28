@@ -387,7 +387,11 @@ test('补充源：GuZhi223、QQNT-Patcher、ShiroBot 与 desktop supported.json 
   assert.equal(entries['537390531'].platform, 'harmonyos');
   assert.deepEqual(entries['537400153'].channels, []);
   assert.equal(entries['537410808'].platform, 'windows');
-  assert.deepEqual(importWeqAnchors()['537404842']?.architectures, ['x64']);
+  const anchors = importWeqAnchors();
+  assert.deepEqual(anchors['537404806']?.versions, ['9.9.38-55173']);
+  assert.deepEqual(anchors['537404923']?.versions, ['9.9.38-55398']);
+  assert.deepEqual(anchors['537404830']?.versions, ['7.0.5-55173']);
+  assert.deepEqual(anchors['537404842']?.architectures, ['x64']);
 });
 
 test('merge-version-reports 与 importSupportedDesktop 保留同营销版热修换包的历史 desktopBuilds', () => {
@@ -492,7 +496,7 @@ test('ShiroBot 桌面预设与已有同构建号锚点跨批次冲突时跳过�
   );
   assert.equal(imported['537404088'], undefined);
   assert.equal(imported['537404830']?.platform, 'macos');
-  assert.deepEqual(imported['537404830']?.versions, ['7.0.5-55173']);
+  assert.deepEqual(serializeCatalog(imported).entries['537404830']?.versions, ['7.0.5-55173']);
 
   const dirtyCatalog = {
     schemaVersion: 1,

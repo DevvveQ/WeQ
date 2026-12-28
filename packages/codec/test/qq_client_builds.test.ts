@@ -125,6 +125,35 @@ describe('QQ 发送端构建表', () => {
       },
     });
     expect(resolveQqClientBuild('537404806')).toEqual({
+      matchKind: 'verified',
+      build: {
+        platform: 'windows',
+        versions: ['9.9.38-55173'],
+        architectures: ['x64'],
+        channels: ['official'],
+        releaseDates: ['2026-12-02'],
+        sources: ['weq'],
+      },
+    });
+    expect(resolveQqClientBuild('537404923')).toEqual({
+      matchKind: 'verified',
+      build: {
+        platform: 'windows',
+        versions: ['9.9.38-55398'],
+        architectures: ['x64'],
+        channels: ['official'],
+        releaseDates: ['2026-12-07'],
+        sources: ['weq'],
+      },
+    });
+    // 剔除 537404806 时仍可由同批 macOS/Linux 锚点推出 Windows x64 与夹逼营销号 9.9.38
+    const without537404806 = {
+      ...bundledQqClientBuildCatalog,
+      entries: Object.fromEntries(
+        Object.entries(bundledQqClientBuildCatalog.entries).filter(([k]) => k !== '537404806'),
+      ),
+    };
+    expect(resolveQqClientBuild('537404806', without537404806)).toEqual({
       matchKind: 'inferred',
       build: {
         platform: 'windows',
@@ -174,7 +203,7 @@ describe('QQ 发送端构建表', () => {
       },
     });
     // 单端热修补录（仅含 9.9.38-55398、不含 55173）不得反手炸掉同批 macOS App Store 推断
-    const withHotfixOnly = mergeQqClientBuildCatalog(bundledQqClientBuildCatalog, {
+    const withHotfixOnly = mergeQqClientBuildCatalog(without537404806, {
       schemaVersion: 1,
       updatedAt: null,
       sources: {},
@@ -198,7 +227,7 @@ describe('QQ 发送端构建表', () => {
       },
     });
     // 同批次同平台多个槽位构建号不一致（如 x86 为 55173、x64 含热修 55398）时，推 arm64 退回营销号范围而不盲信单个槽位构建号
-    const mixedHotfixWin = mergeQqClientBuildCatalog(bundledQqClientBuildCatalog, {
+    const mixedHotfixWin = mergeQqClientBuildCatalog(without537404806, {
       schemaVersion: 1,
       updatedAt: null,
       sources: {
@@ -268,7 +297,7 @@ describe('QQ 发送端构建表', () => {
       },
     });
     expect(mergedFromDirtyRemote.entries['537404088']).toBeUndefined();
-    expect(resolveQqClientBuild('537404806', mergedFromDirtyRemote).matchKind).toBe('inferred');
+    expect(resolveQqClientBuild('537404831', mergedFromDirtyRemote).matchKind).toBe('inferred');
     const full = { platform: 'macos' as const, versions: ['7.0.0-50000'], sources: ['test'] };
     const catalog = { ...bundledQqClientBuildCatalog, entries: { '537404831': full } };
     expect(lookupQqClientBuild(537404831n, catalog)).toEqual(full);

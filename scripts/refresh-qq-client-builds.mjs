@@ -416,7 +416,10 @@ export function importWeqAnchors(previous = {}) {
     [537403760, 'linux', '3.2.35-54395', 'arm64', 'official'],
     [537403761, 'linux', '3.2.35-54395', 'loongarch64', 'official'],
     [537404659, 'linux', '3.2.36-55123', 'x64'],
-    [537404842, 'linux', '3.2.36-55173', 'x64'],
+    [537404806, 'windows', '9.9.38-55173', 'x64', 'official', '2026-12-02'],
+    [537404830, 'macos', '7.0.5-55173', 'universal', 'official', '2026-12-02'],
+    [537404842, 'linux', '3.2.36-55173', 'x64', 'official', '2026-12-02'],
+    [537404923, 'windows', '9.9.38-55398', 'x64', 'official', '2026-12-07'],
     [537410844, 'linux', '3.2.36-55723', 'x64', 'official'],
     [537382843, 'macos', '7.0.1-52892'],
     [537404076, 'macos', '7.0.4-54985'],
@@ -426,8 +429,8 @@ export function importWeqAnchors(previous = {}) {
     [537403723, 'windows', '9.9.37-54395', 'x64', 'official'],
     [537410808, 'windows', '9.9.38-55723', 'x64', 'official'],
   ];
-  for (const [key, platform, v, arch, channel] of anchors)
-    add(entries, key, platform, v, { architecture: arch, channel, source: 'weq' });
+  for (const [key, platform, v, arch, channel, releaseDate] of anchors)
+    add(entries, key, platform, v, { architecture: arch, channel, releaseDate, source: 'weq' });
   // 公开配置分别列出手机和平板的编号，不能仅凭 +11 补齐其他版本。
   add(entries, 537390531, 'harmonyos', '9.2.71', { form: 'phone', source: 'harmony-profiles' });
   add(entries, 537390542, 'harmonyos', '9.2.71', { form: 'pad', source: 'harmony-profiles' });
