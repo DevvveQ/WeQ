@@ -129,6 +129,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   for (const close of cleanups.splice(0)) close();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -662,7 +663,8 @@ it.each([0, 2])('分析成功或已是最新时不显示状态（新增 %i 条�
   expect(document.querySelector('.weq-int-batch')).toBeNull();
 });
 
-it('分析请求异常时显示错误，重试在途时收起提示', async () => {
+it('分析请求异常时显示错误，手动重试在途时切换为运行态与停止入口', async () => {
+  vi.useFakeTimers();
   fixture.ensure.mockRejectedValueOnce(new Error('合成错误'));
   const f = renderFixture();
   await f.render('own');
@@ -671,7 +673,14 @@ it('分析请求异常时显示错误，重试在途时收起提示', async () =
   await act(async () =>
     document.querySelector<HTMLButtonElement>('[aria-label="重试分析"]')!.click(),
   );
-  expect(document.querySelector('.weq-int-batch')).toBeNull();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  const status = document.querySelector<HTMLElement>('.weq-int-batch');
+  expect(status?.textContent).toContain('正在分析…');
+  expect(status?.textContent).not.toContain('分析未完成');
+  expect(document.querySelector('[aria-label="停止本轮分析"]')).not.toBeNull();
+  expect(document.querySelector('[aria-label="重试分析"]')).toBeNull();
 });
 
 it('单条请求失败不冒充纯媒体，允许重试而不会无限转圈', async () => {
