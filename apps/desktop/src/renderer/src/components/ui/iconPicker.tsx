@@ -18,6 +18,7 @@ import { createPortal } from 'react-dom';
 import { ChevronDown } from 'lucide-react';
 import { useOverlayLayer } from '../../lib/overlayStack';
 import { useRenderDocument } from '../../lib/renderDocument';
+import { observeVisibleViewport, visibleViewport } from '../../lib/visibleViewport';
 import { useTabActive } from '../RetainedTabs.shared';
 import { useSurfaceRemovalFade } from '../../hooks/useSurfaceRemovalFade';
 import '../../styles/icon-picker.css';
@@ -63,12 +64,15 @@ export function IconPicker({
   const owner = document.defaultView ?? window;
   const active = useTabActive();
   const [open, setOpen] = useState(false);
-  const [pos, setPos] = useState<{ top: number; left: number; width: number } | null>(null);
+  const [pos, setPos] = useState<{
+    top: number;
+    left: number;
+    width: number;
+    maxHeight?: number;
+  } | null>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   useSurfaceRemovalFade(menuRef, { enabled: Boolean(open && pos) });
-  /** 本次打开是否已做过「向上弹」校正（防止重复 setPos 死循环）。 */
-  const adjustedRef = useRef(false);
   const layer = useOverlayLayer(open, 'menu');
 
   const selected = options.find((o) => o.value === value);
@@ -105,22 +109,78 @@ export function IconPicker({
     }
     const r = triggerRef.current?.getBoundingClientRect();
     if (!r) return;
-    adjustedRef.current = false;
-    setPos({ top: r.bottom + GAP, left: r.left, width: r.width });
+    const viewport = visibleViewport(owner);
+    const width = Math.min(r.width, Math.max(1, viewport.width - 16));
+    const left = Math.max(
+      viewport.left + 8,
+      Math.min(r.left, viewport.left + viewport.width - width - 8),
+    );
+    setPos({ top: r.bottom + GAP, left, width });
     setOpen(true);
   };
 
-  // 打开后若超出视口底部，向上弹（只校正一次）。
+  const hasMenu = Boolean(open && pos);
+  // 随内容高度、视口缩放和滚动实时钳位，放不下时优先向上翻转并约束 maxHeight。
   useLayoutEffect(() => {
-    if (!open || !pos || adjustedRef.current) return;
+    if (!hasMenu) return;
+    const place = () => {
+      const trigger = triggerRef.current;
+      const el = menuRef.current;
+      if (!trigger || !el) return;
+      const viewport = visibleViewport(owner);
+      const triggerRect = trigger.getBoundingClientRect();
+      const margin = 8;
+      const maxWidth = Math.max(1, viewport.width - margin * 2);
+      const desiredWidth = Math.min(triggerRect.width, maxWidth);
+      const left = Math.max(
+        viewport.left + margin,
+        Math.min(triggerRect.left, viewport.left + viewport.width - desiredWidth - margin),
+      );
+      const spaceBelow = Math.max(
+        0,
+        viewport.top + viewport.height - triggerRect.bottom - GAP - margin,
+      );
+      const spaceAbove = Math.max(0, triggerRect.top - viewport.top - GAP - margin);
+      const chrome = Math.max(0, el.offsetHeight - el.clientHeight);
+      const naturalHeight = Math.min(el.scrollHeight + chrome, maxHeight);
+      const flip = naturalHeight > spaceBelow && spaceAbove > spaceBelow;
+      const availableHeight = Math.max(1, Math.min(maxHeight, flip ? spaceAbove : spaceBelow));
+      const placedHeight = Math.min(el.scrollHeight + chrome || availableHeight, availableHeight);
+      const rawTop = flip ? triggerRect.top - placedHeight - GAP : triggerRect.bottom + GAP;
+      const top = Math.max(
+        viewport.top + margin,
+        Math.min(rawTop, viewport.top + viewport.height - placedHeight - margin),
+      );
+      el.style.left = `${left}px`;
+      el.style.top = `${top}px`;
+      el.style.width = `${desiredWidth}px`;
+      el.style.maxHeight = `${availableHeight}px`;
+      setPos((previous) =>
+        previous &&
+        previous.top === top &&
+        previous.left === left &&
+        previous.width === desiredWidth &&
+        previous.maxHeight === availableHeight
+          ? previous
+          : { top, left, width: desiredWidth, maxHeight: availableHeight },
+      );
+    };
+    place();
     const el = menuRef.current;
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
-    if (rect.bottom > owner.innerHeight) {
-      setPos((p) => (p ? { ...p, top: Math.max(8, owner.innerHeight - rect.height - 8) } : p));
-    }
-    adjustedRef.current = true;
-  }, [open, pos, owner]);
+    const observer =
+      typeof ResizeObserver === 'undefined' || !el ? null : new ResizeObserver(place);
+    if (el) observer?.observe(el);
+    const onScroll = (event: Event) => {
+      if (event.target !== el) place();
+    };
+    owner.addEventListener('scroll', onScroll, true);
+    const stopViewport = observeVisibleViewport(owner, place);
+    return () => {
+      observer?.disconnect();
+      owner.removeEventListener('scroll', onScroll, true);
+      stopViewport();
+    };
+  }, [hasMenu, owner, maxHeight, options.length]);
 
   // 按 group 分组（假定 options 已按分组排好序）。
   const groups: Array<{ label: string | null; items: IconPickerOption[] }> = [];
@@ -201,7 +261,7 @@ export function IconPicker({
                 top: pos.top,
                 left: pos.left,
                 width: pos.width,
-                maxHeight,
+                maxHeight: pos.maxHeight ?? maxHeight,
                 zIndex: layer,
               }}
             >

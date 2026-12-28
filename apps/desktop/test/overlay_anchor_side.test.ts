@@ -1,7 +1,10 @@
 import { act, createElement as h } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
-import { useOverlayAnchor } from '../src/renderer/src/lib/overlayAnchor.shared';
+import {
+  OverlayAnchorContext,
+  useOverlayAnchor,
+} from '../src/renderer/src/lib/overlayAnchor.shared';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -45,6 +48,86 @@ it.each([
     act(() => root.unmount());
     host.remove();
     anchor.remove();
+    layer.remove();
+  }
+});
+
+it('explicit 为 null 时禁用 OverlayAnchorContext 回退，undefined 仍保留兼容回退', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  const trigger = document.createElement('button');
+  const layer = document.createElement('div');
+  const card = document.createElement('div');
+  layer.append(card);
+  document.body.append(host, trigger, layer);
+  trigger.getBoundingClientRect = () => new DOMRect(40, 40, 80, 32);
+  card.getBoundingClientRect = () => new DOMRect(0, 0, 200, 120);
+  const contextRef = { current: { element: trigger, rect: trigger.getBoundingClientRect() } };
+  const ref = { current: layer };
+  function Fixture({
+    active = true,
+    explicit,
+  }: {
+    active?: boolean;
+    explicit?: HTMLElement | null;
+  }) {
+    const placement = useOverlayAnchor(ref, active, true, explicit);
+    return h('output', null, String(placement.anchored));
+  }
+  const root = createRoot(host);
+  try {
+    act(() =>
+      root.render(
+        h(OverlayAnchorContext.Provider, { value: contextRef }, h(Fixture, { explicit: null })),
+      ),
+    );
+    expect(host.textContent).toBe('false');
+    act(() =>
+      root.render(
+        h(
+          OverlayAnchorContext.Provider,
+          { value: contextRef },
+          h(Fixture, { explicit: undefined }),
+        ),
+      ),
+    );
+    expect(host.textContent).toBe('true');
+    act(() =>
+      root.render(
+        h(OverlayAnchorContext.Provider, { value: contextRef }, h(Fixture, { explicit: trigger })),
+      ),
+    );
+    expect(host.textContent).toBe('true');
+    act(() =>
+      root.render(
+        h(OverlayAnchorContext.Provider, { value: contextRef }, h(Fixture, { explicit: null })),
+      ),
+    );
+    expect(host.textContent).toBe('false');
+    act(() =>
+      root.render(
+        h(
+          OverlayAnchorContext.Provider,
+          { value: contextRef },
+          h(Fixture, { active: false, explicit: null }),
+        ),
+      ),
+    );
+    expect(host.textContent).toBe('false');
+    act(() =>
+      root.render(
+        h(
+          OverlayAnchorContext.Provider,
+          { value: contextRef },
+          h(Fixture, { active: true, explicit: undefined }),
+        ),
+      ),
+    );
+    expect(host.textContent).toBe('true');
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    trigger.remove();
     layer.remove();
   }
 });

@@ -51,20 +51,24 @@ html[data-theme='dark'] .weq-gap-history-top {
   color: var(--weq-fg-muted);
 }
 
-.weq-member-pop-scrim > .weq-member-pop.is-previewing-chat {
+.weq-nonmodal-layer[tabindex] > .weq-member-pop.weq-contact-card.is-previewing-chat,
+.weq-member-pop-scrim > .weq-member-pop.is-previewing-chat,
+.weq-group-profile-layer .weq-member-pop.weq-group-quick-card.is-previewing-chat {
   display: flex;
   flex-direction: column;
-  width: min(520px, calc(100vw - 20px));
-  max-width: calc(100vw - 20px);
-  height: min(600px, calc(100dvh - 72px));
+  width: min(520px, calc(100vw - 24px));
+  max-width: calc(100vw - 24px);
+  height: min(600px, calc(100dvh - 24px));
+  max-height: min(600px, calc(100dvh - 24px));
   overflow: hidden;
   padding: 0;
 }
 .weq-group-profile-layer .weq-profile-dialog.is-previewing-chat:not(.weq-contact-profile-content) {
   display: flex;
   flex-direction: column;
-  width: min(520px, calc(100vw - 20px));
+  width: min(520px, calc(100vw - 24px));
   height: min(600px, calc(100dvh - 72px));
+  max-height: min(600px, calc(100dvh - 72px));
   overflow: hidden;
 }
 .weq-group-profile-layer .is-previewing-chat > .weq-contact-chat-preview {

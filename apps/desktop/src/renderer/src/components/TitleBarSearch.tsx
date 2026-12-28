@@ -14,6 +14,7 @@ import { useSurfaceEscapeDismissal } from '../lib/surfaceEscape';
 import { useSurfaceOutside } from '../lib/surfaceOutside';
 import { useExitMotion } from '../hooks/useExitMotion';
 import { IS_WEB } from '../lib/target.shared';
+import { observeVisibleViewport, visibleViewport } from '../lib/visibleViewport';
 import { RESTORE_SEARCH_EVENT } from './search/searchPosition.shared';
 import { Regex, Search, X } from 'lucide-react';
 
@@ -141,37 +142,44 @@ export function TitleBarSearch({
 
   useLayoutEffect(() => {
     if (!panelOpen) return;
+    const margin = 8;
+    const gap = 6;
     const update = () => {
       const rect = root.current?.getBoundingClientRect();
       if (!rect) return;
-      const width = Math.min(720, Math.max(0, window.innerWidth - 16));
-      const zoomed = Boolean(
-        window.visualViewport && Math.abs(window.visualViewport.scale - 1) > 0.01,
+      const vp = visibleViewport(window);
+      const width = Math.min(720, Math.max(1, vp.width - margin * 2));
+      const maxAvailable = Math.max(0, vp.height - margin * 2);
+      const clampedBottom = Math.max(
+        vp.top + margin,
+        Math.min(rect.bottom, vp.top + vp.height - margin),
       );
-      const keyboard = !zoomed ? window.weqRemoteKeyboard : undefined;
-      const viewportBottom = keyboard
-        ? Math.max(0, window.innerHeight - Math.max(0, keyboard.target || 0))
-        : (window.visualViewport?.height ?? window.innerHeight) +
-          (window.visualViewport?.offsetTop ?? 0);
+      const clampedTop = Math.max(vp.top + margin, Math.min(rect.top, vp.top + vp.height - margin));
+      const spaceBelow = Math.max(0, vp.top + vp.height - clampedBottom - gap - margin);
+      const spaceAbove = Math.max(0, clampedTop - vp.top - gap - margin);
+      const flip = spaceBelow < 180 && spaceAbove > spaceBelow;
       setPosition({
-        left: Math.max(8, Math.min(rect.left, window.innerWidth - width - 8)),
-        top: rect.bottom + 6,
+        left: Math.max(vp.left + margin, Math.min(rect.left, vp.left + vp.width - width - margin)),
+        ...(flip
+          ? {
+              top: 'auto',
+              bottom: Math.max(
+                margin,
+                window.innerHeight - Math.min(vp.top + vp.height - margin, clampedTop - gap),
+              ),
+              maxHeight: Math.min(maxAvailable, spaceAbove),
+            }
+          : {
+              top: Math.max(vp.top + margin, clampedBottom + gap),
+              bottom: 'auto',
+              maxHeight: Math.min(maxAvailable, spaceBelow),
+            }),
         width,
-        maxHeight: Math.max(0, viewportBottom - rect.bottom - 14),
         overflowY: 'auto',
       });
     };
     update();
-    window.addEventListener('resize', update);
-    window.addEventListener('weq-remote-keyboard', update);
-    window.visualViewport?.addEventListener('resize', update);
-    window.visualViewport?.addEventListener('scroll', update);
-    return () => {
-      window.removeEventListener('resize', update);
-      window.removeEventListener('weq-remote-keyboard', update);
-      window.visualViewport?.removeEventListener('resize', update);
-      window.visualViewport?.removeEventListener('scroll', update);
-    };
+    return observeVisibleViewport(window, update);
   }, [panelOpen]);
 
   useEffect(() => {

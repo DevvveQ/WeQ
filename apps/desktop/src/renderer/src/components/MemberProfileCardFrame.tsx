@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { ProfilePoint } from '../lib/profileCardMotion';
-import { visibleViewport } from '../lib/visibleViewport';
+import { observeVisibleViewport, visibleViewport } from '../lib/visibleViewport';
 import { OverlayLayer } from './OverlayLayer';
 import '../styles/contact-card.css';
 
@@ -40,6 +40,9 @@ export function MemberProfileCardFrame({
       const targetWidth = previewing ? PREVIEW_WIDTH : CARD_WIDTH;
       const targetHeight = previewing ? PREVIEW_HEIGHT : CARD_HEIGHT;
       const maxHeight = Math.max(1, Math.min(targetHeight, viewport.height - 24));
+      // 先同步更新 DOM 约束，再测量尺寸，避免读到上一帧旧 inline maxWidth/maxHeight 钳住的宽高。
+      element.style.maxWidth = `${maxWidth}px`;
+      element.style.maxHeight = `${maxHeight}px`;
       const bottom = viewport.top + viewport.height - 12;
       const width = Math.min(element.offsetWidth || targetWidth, maxWidth);
       const height = Math.min(element.offsetHeight || maxHeight, maxHeight);
@@ -53,6 +56,8 @@ export function MemberProfileCardFrame({
         ),
       );
       const top = Math.max(viewport.top + 10, Math.min(anchor.y + 8, bottom - height));
+      element.style.left = `${left}px`;
+      element.style.top = `${top}px`;
       const next = { left, top, maxWidth: `${maxWidth}px`, maxHeight: `${maxHeight}px` };
       setPosition((previous) =>
         previous.left === left &&
@@ -64,14 +69,7 @@ export function MemberProfileCardFrame({
       );
     };
     place();
-    view?.addEventListener('resize', place);
-    view?.visualViewport?.addEventListener('resize', place);
-    view?.visualViewport?.addEventListener('scroll', place);
-    return () => {
-      view?.removeEventListener('resize', place);
-      view?.visualViewport?.removeEventListener('resize', place);
-      view?.visualViewport?.removeEventListener('scroll', place);
-    };
+    return observeVisibleViewport(view, place);
   }, [anchor.x, anchor.y, previewing]);
   return (
     <OverlayLayer
@@ -79,6 +77,7 @@ export function MemberProfileCardFrame({
       fade={!loading}
       deferredPlaceholder={loading}
       profileTrigger={anchor.trigger}
+      anchor={null}
       presentation="popover"
       className="weq-member-pop-scrim"
       onClose={onClose}

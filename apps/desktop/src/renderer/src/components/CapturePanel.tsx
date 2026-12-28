@@ -1,4 +1,5 @@
 import { accountGatewayPath } from '../lib/accountGateway';
+import { observeVisibleViewport, visibleViewport } from '../lib/visibleViewport';
 import { ToolbarLabel } from './CompactToolbar';
 import { observeCompactToolbar } from './CompactToolbar.shared';
 import { FormSelect } from './FormSelect';
@@ -38,6 +39,7 @@ import {
   useCallback,
   useDeferredValue,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -503,24 +505,64 @@ function ExportMenu({
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
   const layer = useOverlayLayer(active, 'menu');
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!active) return;
     const margin = 6;
     const gap = 4;
+    const place = () => {
+      const el = menuRef.current;
+      const viewport = visibleViewport(view);
+      const maxWidth = Math.max(1, viewport.width - margin * 2);
+      const rect = anchor?.getBoundingClientRect();
+      const spaceBelow = rect
+        ? Math.max(0, viewport.top + viewport.height - rect.bottom - gap - margin)
+        : Math.max(0, viewport.height - margin * 2);
+      const spaceAbove = rect ? Math.max(0, rect.top - viewport.top - gap - margin) : 0;
+      const naturalHeight = el?.offsetHeight || 110;
+      const flip = Boolean(rect && naturalHeight > spaceBelow && spaceAbove > spaceBelow);
+      const maxHeight = Math.max(
+        1,
+        Math.min(
+          viewport.height - margin * 2,
+          rect ? (flip ? spaceAbove : spaceBelow) : viewport.height - margin * 2,
+        ),
+      );
+      if (el) {
+        el.style.maxWidth = `${maxWidth}px`;
+        el.style.maxHeight = `${maxHeight}px`;
+        el.style.overflowY = 'auto';
+      }
+      const width = Math.min(el?.offsetWidth || 190, maxWidth);
+      const height = Math.min(el?.offsetHeight || 110, maxHeight);
+      let top = rect ? (flip ? rect.top - height - gap : rect.bottom + gap) : viewport.top + margin;
+      top = Math.max(
+        viewport.top + margin,
+        Math.min(top, viewport.top + viewport.height - height - margin),
+      );
+      const left = Math.max(
+        viewport.left + margin,
+        Math.min(
+          rect ? rect.right - width : viewport.left + margin,
+          viewport.left + viewport.width - width - margin,
+        ),
+      );
+      setPos((prev) => (prev && prev.left === left && prev.top === top ? prev : { left, top }));
+    };
+    place();
     const el = menuRef.current;
-    const rect = anchor?.getBoundingClientRect();
-    const width = el?.offsetWidth ?? 190;
-    const height = el?.offsetHeight ?? 110;
-    let top = rect ? rect.bottom + gap : margin;
-    if (top + height > view.innerHeight - margin) {
-      top = rect ? Math.max(margin, rect.top - height - gap) : margin;
-    }
-    let left = rect ? rect.right - width : margin;
-    if (left < margin) left = margin;
-    if (left + width > view.innerWidth - margin) {
-      left = Math.max(margin, view.innerWidth - width - margin);
-    }
-    setPos({ left, top });
+    const observer =
+      typeof ResizeObserver === 'undefined' || !el ? null : new ResizeObserver(place);
+    if (el) observer?.observe(el);
+    const onScroll = (event: Event) => {
+      if (event.target !== el) place();
+    };
+    view.addEventListener('scroll', onScroll, true);
+    const stopViewport = observeVisibleViewport(view, place);
+    return () => {
+      observer?.disconnect();
+      view.removeEventListener('scroll', onScroll, true);
+      stopViewport();
+    };
   }, [anchor, view, active]);
 
   useEffect(() => {
@@ -619,19 +661,43 @@ function CaptureContextMenu({
   const [exportOpen, setExportOpen] = useState(false);
   const layer = useOverlayLayer(active, 'menu');
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!active) return;
     const margin = 6;
+    const place = () => {
+      const el = menuRef.current;
+      const viewport = visibleViewport(view);
+      const maxWidth = Math.max(1, viewport.width - margin * 2);
+      const maxHeight = Math.max(1, viewport.height - margin * 2);
+      if (el) {
+        el.style.maxWidth = `${maxWidth}px`;
+        el.style.maxHeight = `${maxHeight}px`;
+        el.style.overflowY = 'auto';
+      }
+      const width = Math.min(el?.offsetWidth || 220, maxWidth);
+      const height = Math.min(el?.offsetHeight || 150, maxHeight);
+      let left = x;
+      if (left + width > viewport.left + viewport.width - margin) left = x - width;
+      left = Math.max(
+        viewport.left + margin,
+        Math.min(left, viewport.left + viewport.width - width - margin),
+      );
+      let top = y;
+      if (top + height > viewport.top + viewport.height - margin)
+        top = viewport.top + viewport.height - height - margin;
+      top = Math.max(viewport.top + margin, top);
+      setPos((prev) => (prev && prev.left === left && prev.top === top ? prev : { left, top }));
+    };
+    place();
     const el = menuRef.current;
-    const width = el?.offsetWidth ?? 220;
-    const height = el?.offsetHeight ?? 150;
-    let left = x;
-    let top = y;
-    if (left + width > view.innerWidth - margin) left = x - width;
-    left = Math.max(margin, Math.min(left, view.innerWidth - width - margin));
-    if (top + height > view.innerHeight - margin) top = view.innerHeight - height - margin;
-    top = Math.max(margin, top);
-    setPos({ left, top });
+    const observer =
+      typeof ResizeObserver === 'undefined' || !el ? null : new ResizeObserver(place);
+    if (el) observer?.observe(el);
+    const stopViewport = observeVisibleViewport(view, place);
+    return () => {
+      observer?.disconnect();
+      stopViewport();
+    };
   }, [active, view, x, y, exportOpen, multi, keys.length]);
 
   useEffect(() => {

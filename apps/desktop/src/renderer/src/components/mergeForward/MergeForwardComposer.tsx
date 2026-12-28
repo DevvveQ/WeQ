@@ -46,6 +46,7 @@ import { createPortal } from 'react-dom';
 import { allowsLayoutMotion, RowLayoutMotion, visibleLayoutRows } from '../../lib/layoutMotion';
 import { useRenderDocument } from '../../lib/renderDocument';
 import { useSurfaceOutside } from '../../lib/surfaceOutside';
+import { observeVisibleViewport, visibleViewport } from '../../lib/visibleViewport';
 import {
   Check,
   AtSign,
@@ -1388,19 +1389,53 @@ function AddSegMenu({
     if (!el) return;
     const margin = 8;
     const gap = 8;
-    const rect = anchor?.getBoundingClientRect();
-    const width = el.offsetWidth;
-    const height = el.offsetHeight;
-    let top = rect ? rect.top - height - gap : margin;
-    if (top < margin) top = rect ? rect.bottom + gap : margin;
-    if (top + height > viewport.innerHeight - margin) {
-      top = Math.max(margin, viewport.innerHeight - height - margin);
-    }
-    let left = rect ? rect.left : margin;
-    if (left + width > viewport.innerWidth - margin) {
-      left = Math.max(margin, viewport.innerWidth - width - margin);
-    }
-    setPos({ left, top });
+    const place = () => {
+      const vp = visibleViewport(viewport);
+      const maxWidth = Math.max(1, vp.width - margin * 2);
+      const cssMaxHeight = Math.min(460, Math.round(vp.height * 0.7), vp.height - margin * 2);
+      const rect = anchor?.getBoundingClientRect();
+      const spaceAbove = rect ? Math.max(0, rect.top - vp.top - gap - margin) : cssMaxHeight;
+      const spaceBelow = rect
+        ? Math.max(0, vp.top + vp.height - rect.bottom - gap - margin)
+        : cssMaxHeight;
+      const naturalHeight = Math.min(el.scrollHeight || cssMaxHeight, cssMaxHeight);
+      const preferAbove = !rect || naturalHeight <= spaceAbove || spaceAbove >= spaceBelow;
+      const maxHeight = Math.max(
+        1,
+        Math.min(cssMaxHeight, rect ? (preferAbove ? spaceAbove : spaceBelow) : cssMaxHeight),
+      );
+      el.style.maxWidth = `${maxWidth}px`;
+      el.style.maxHeight = `${maxHeight}px`;
+      const width = Math.min(el.offsetWidth, maxWidth);
+      const height = Math.min(el.offsetHeight, maxHeight);
+      let top = rect
+        ? preferAbove
+          ? rect.top - height - gap
+          : rect.bottom + gap
+        : vp.top + margin;
+      top = Math.max(vp.top + margin, Math.min(top, vp.top + vp.height - height - margin));
+      let left = rect ? rect.left : vp.left + margin;
+      if (left + width > vp.left + vp.width - margin) {
+        left = Math.max(vp.left + margin, vp.left + vp.width - width - margin);
+      }
+      left = Math.max(vp.left + margin, left);
+      el.style.left = `${left}px`;
+      el.style.top = `${top}px`;
+      setPos((prev) => (prev && prev.left === left && prev.top === top ? prev : { left, top }));
+    };
+    place();
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(place);
+    observer?.observe(el);
+    const onScroll = (event: Event) => {
+      if (event.target !== el) place();
+    };
+    viewport.addEventListener('scroll', onScroll, true);
+    const stopViewport = observeVisibleViewport(viewport, place);
+    return () => {
+      observer?.disconnect();
+      viewport.removeEventListener('scroll', onScroll, true);
+      stopViewport();
+    };
   }, [anchor, viewport]);
 
   return createPortal(

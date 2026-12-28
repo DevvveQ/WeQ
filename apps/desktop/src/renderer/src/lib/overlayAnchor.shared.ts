@@ -27,18 +27,27 @@ export function useOverlayAnchor(
   const parent = useContext(OverlayAnchorContext);
   const trigger = useRef<OverlayAnchor | null>(null);
   const source = useRef<OverlayAnchor | null | undefined>(undefined);
+  const explicitNull = useRef(false);
   const element = explicit && 'element' in explicit ? explicit.element : explicit;
-  if (!active) source.current = undefined;
-  else if (
+  if (!active) {
+    source.current = undefined;
+    explicitNull.current = false;
+  } else if (explicit === null) {
+    source.current = null;
+    explicitNull.current = true;
+  } else if (
     source.current === undefined ||
+    explicitNull.current ||
     (element && source.current?.element !== element) ||
     (explicit && !element && source.current !== explicit)
-  )
+  ) {
+    explicitNull.current = false;
     source.current = explicit
       ? 'element' in explicit
         ? explicit
         : { element: explicit, rect: explicit.getBoundingClientRect() }
       : (parent?.current ?? null);
+  }
   if (source.current?.element && source.current.element.ownerDocument !== document)
     source.current = null;
   const anchor = source.current;

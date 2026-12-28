@@ -29,6 +29,7 @@ import { requestOpenSettings } from '../lib/callSettingsBridge';
 import { OVERLAY_BASE_LAYER, OverlayLayerContext, useOverlayLayerScope } from '../lib/overlayStack';
 import { useSurfaceEscapeDismissal } from '../lib/surfaceEscape';
 import { useExitMotion } from '../hooks/useExitMotion';
+import { observeVisibleViewport, visibleViewport } from '../lib/visibleViewport';
 import { SegmentedControl } from './SegmentedControl';
 import { Toggle } from './settings/controls';
 import '../styles/data-saver-menu.css';
@@ -116,29 +117,63 @@ export function DataSaverMenu() {
   }, [open, close]);
   useLayoutEffect(() => {
     if (!open) return;
+    const margin = 8;
+    const gap = 6;
     const update = () => {
       const rect = trigger.current?.getBoundingClientRect();
       if (!rect) return;
-      const width = Math.min(360, window.innerWidth - 16);
-      const viewport = window.visualViewport;
-      setPosition({
+      const vp = visibleViewport(window);
+      const width = Math.min(360, Math.max(1, vp.width - margin * 2));
+      const maxAvailable = Math.max(0, vp.height - margin * 2);
+      const clampedBottom = Math.max(
+        vp.top + margin,
+        Math.min(rect.bottom, vp.top + vp.height - margin),
+      );
+      const clampedTop = Math.max(vp.top + margin, Math.min(rect.top, vp.top + vp.height - margin));
+      const spaceBelow = Math.max(0, vp.top + vp.height - clampedBottom - gap - margin);
+      const spaceAbove = Math.max(0, clampedTop - vp.top - gap - margin);
+      const panelHeight = panel.current?.scrollHeight ?? 260;
+      const flip = spaceBelow < Math.min(panelHeight, 260) && spaceAbove > spaceBelow;
+      const next: CSSProperties = {
         width,
-        left: Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8)),
-        top: rect.bottom + 6,
-        maxHeight: Math.max(
-          0,
-          (viewport?.height ?? innerHeight) + (viewport?.offsetTop ?? 0) - rect.bottom - 14,
+        left: Math.max(
+          vp.left + margin,
+          Math.min(rect.right - width, vp.left + vp.width - width - margin),
         ),
-      });
+        ...(flip
+          ? {
+              top: 'auto',
+              bottom: Math.max(
+                margin,
+                window.innerHeight - Math.min(vp.top + vp.height - margin, clampedTop - gap),
+              ),
+              maxHeight: Math.min(maxAvailable, spaceAbove),
+            }
+          : {
+              top: Math.max(vp.top + margin, clampedBottom + gap),
+              bottom: 'auto',
+              maxHeight: Math.min(maxAvailable, spaceBelow),
+            }),
+      };
+      setPosition((prev) =>
+        prev.width === next.width &&
+        prev.left === next.left &&
+        prev.top === next.top &&
+        prev.bottom === next.bottom &&
+        prev.maxHeight === next.maxHeight
+          ? prev
+          : next,
+      );
     };
     update();
-    window.addEventListener('resize', update);
-    window.visualViewport?.addEventListener('resize', update);
-    window.visualViewport?.addEventListener('scroll', update);
+    const el = panel.current;
+    const observer =
+      typeof ResizeObserver === 'undefined' || !el ? null : new ResizeObserver(update);
+    if (el) observer?.observe(el);
+    const stopViewport = observeVisibleViewport(window, update);
     return () => {
-      window.removeEventListener('resize', update);
-      window.visualViewport?.removeEventListener('resize', update);
-      window.visualViewport?.removeEventListener('scroll', update);
+      observer?.disconnect();
+      stopViewport();
     };
   }, [open]);
   const perform = async (work: () => Promise<unknown>) => {

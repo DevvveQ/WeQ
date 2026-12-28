@@ -2,14 +2,7 @@
  * 二维码与条码识别结果面板 —— 图片预览里识别完后浮出的可拖动窗口，样式与交互沿用 OCR 面板。
  */
 
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type ReactElement,
-} from 'react';
+import { useRef, useState, type ReactElement } from 'react';
 import {
   Check,
   Contact,
@@ -22,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { qrFormatLabel, type DecodedQrCode } from '../../../shared/qr_decode';
+import { useFloatingPanelPosition } from '../hooks/useFloatingPanelPosition';
 import { useSurfaceRemovalFade } from '../hooks/useSurfaceRemovalFade';
 import { openLink } from '../lib/linkify';
 import { OverlayLayerContext, useOverlayLayerScope } from '../lib/overlayStack';
@@ -66,57 +60,15 @@ export function QrResultPanel({
     parentChain: parentScopeChain,
     elementRef: panelRef,
   });
-  const stopDrag = useRef<(() => void) | null>(null);
-  useLayoutEffect(() => () => stopDrag.current?.(), []);
   useSurfaceRemovalFade(panelRef);
   useSurfaceEscapeDismissal(panelRef, onClose, true);
-  const [pos, setPos] = useState(() => ({
-    x: Math.max(EDGE, view.innerWidth - PANEL_WIDTH - 28),
-    y: 96,
-  }));
+  const { pos, onHeadDown } = useFloatingPanelPosition({
+    panelRef,
+    view,
+    width: PANEL_WIDTH,
+    edge: EDGE,
+  });
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
-
-  const onHeadDown = useCallback((event: React.MouseEvent) => {
-    if (event.button !== 0) return;
-    event.stopPropagation();
-    event.preventDefault();
-    stopDrag.current?.();
-    const panel = panelRef.current;
-    const hostView = panel?.ownerDocument.defaultView ?? window;
-    const startRect = panel?.getBoundingClientRect();
-    const startX = event.clientX;
-    const startY = event.clientY;
-    const origin = { x: startRect?.left ?? 0, y: startRect?.top ?? 0 };
-    const height = startRect?.height ?? 0;
-
-    const onMove = (ev: MouseEvent): void => {
-      const maxX = hostView.innerWidth - PANEL_WIDTH - EDGE;
-      const maxY = hostView.innerHeight - height - EDGE;
-      setPos({
-        x: Math.min(Math.max(EDGE, origin.x + ev.clientX - startX), Math.max(EDGE, maxX)),
-        y: Math.min(Math.max(EDGE, origin.y + ev.clientY - startY), Math.max(EDGE, maxY)),
-      });
-    };
-    const onUp = (): void => {
-      hostView.removeEventListener('mousemove', onMove);
-      hostView.removeEventListener('mouseup', onUp);
-      stopDrag.current = null;
-    };
-    stopDrag.current = onUp;
-    hostView.addEventListener('mousemove', onMove);
-    hostView.addEventListener('mouseup', onUp);
-  }, []);
-
-  useEffect(() => {
-    const onResize = (): void => {
-      setPos((prev) => ({
-        x: Math.min(prev.x, Math.max(EDGE, view.innerWidth - PANEL_WIDTH - EDGE)),
-        y: Math.min(prev.y, Math.max(EDGE, view.innerHeight - 120)),
-      }));
-    };
-    view.addEventListener('resize', onResize);
-    return () => view.removeEventListener('resize', onResize);
-  }, [view]);
 
   async function copyText(text: string, key: string): Promise<void> {
     try {
@@ -136,7 +88,12 @@ export function QrResultPanel({
       data-weq-surface-motion="enter"
       data-weq-escape-surface
       className="weq-ocr-panel weq-qr-panel"
-      style={{ left: pos.x, top: pos.y, ...(standalone ? { zIndex: layer } : {}) }}
+      style={{
+        left: pos.x,
+        top: pos.y,
+        maxHeight: pos.maxHeight,
+        ...(standalone ? { zIndex: layer } : {}),
+      }}
       onMouseDown={(event) => event.stopPropagation()}
     >
       <div className="weq-ocr-panel-head" onMouseDown={onHeadDown}>

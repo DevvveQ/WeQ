@@ -41,3 +41,18 @@ export function visibleViewport(view: Window | null = window) {
     ),
   };
 }
+
+/** 订阅影响可视视口的全部事件（窗口缩放、Remote 软键盘、visualViewport 缩放与滚动）。 */
+export function observeVisibleViewport(view: Window | null | undefined, listener: () => void) {
+  if (!view) return () => {};
+  view.addEventListener('resize', listener);
+  view.addEventListener('weq-remote-keyboard', listener);
+  view.visualViewport?.addEventListener('resize', listener);
+  view.visualViewport?.addEventListener('scroll', listener);
+  return () => {
+    view.removeEventListener('resize', listener);
+    view.removeEventListener('weq-remote-keyboard', listener);
+    view.visualViewport?.removeEventListener('resize', listener);
+    view.visualViewport?.removeEventListener('scroll', listener);
+  };
+}

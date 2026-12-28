@@ -11,17 +11,12 @@
 
 import { ToolbarLabel } from './CompactToolbar';
 import { observeCompactToolbar } from './CompactToolbar.shared';
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type ReactElement,
-} from 'react';
+import { useRef, useState, type ReactElement } from 'react';
 import { Check, Copy, X } from 'lucide-react';
 import type { OcrBlock } from '@weqbot/protocol';
+import { useFloatingPanelPosition } from '../hooks/useFloatingPanelPosition';
 import { useSurfaceRemovalFade } from '../hooks/useSurfaceRemovalFade';
+import { useRenderDocument } from '../lib/renderDocument';
 import { useSurfaceEscapeDismissal } from '../lib/surfaceEscape';
 
 /** 面板与视口边缘的最小间距（拖动时的夹取边界）。 */
@@ -40,61 +35,19 @@ export interface OcrTextPanelProps {
 }
 
 export function OcrTextPanel({ blocks, source, cached, onExit }: OcrTextPanelProps): ReactElement {
+  const ownerDocument = useRenderDocument();
+  const view = ownerDocument.defaultView ?? window;
   const panelRef = useRef<HTMLDivElement | null>(null);
-  const stopDrag = useRef<(() => void) | null>(null);
-  useLayoutEffect(() => () => stopDrag.current?.(), []);
   useSurfaceRemovalFade(panelRef);
   useSurfaceEscapeDismissal(panelRef, onExit, true);
-  const [pos, setPos] = useState(() => ({
-    x: Math.max(EDGE, window.innerWidth - PANEL_WIDTH - 28),
-    y: 96,
-  }));
+  const { pos, onHeadDown } = useFloatingPanelPosition({
+    panelRef,
+    view,
+    width: PANEL_WIDTH,
+    edge: EDGE,
+  });
   const [copiedAll, setCopiedAll] = useState(false);
   const [copiedRow, setCopiedRow] = useState<string | null>(null);
-
-  /** 拖动：按住标题栏移动，位置夹在同一块屏幕里（标题栏始终露着）。 */
-  const onHeadDown = useCallback((event: React.MouseEvent) => {
-    if (event.button !== 0) return;
-    event.stopPropagation();
-    event.preventDefault();
-    stopDrag.current?.();
-    const panel = panelRef.current;
-    const view = panel?.ownerDocument.defaultView ?? window;
-    const startRect = panel?.getBoundingClientRect();
-    const startX = event.clientX;
-    const startY = event.clientY;
-    const origin = { x: startRect?.left ?? 0, y: startRect?.top ?? 0 };
-    const height = startRect?.height ?? 0;
-
-    const onMove = (ev: MouseEvent): void => {
-      const maxX = view.innerWidth - PANEL_WIDTH - EDGE;
-      const maxY = view.innerHeight - height - EDGE;
-      setPos({
-        x: Math.min(Math.max(EDGE, origin.x + ev.clientX - startX), Math.max(EDGE, maxX)),
-        y: Math.min(Math.max(EDGE, origin.y + ev.clientY - startY), Math.max(EDGE, maxY)),
-      });
-    };
-    const onUp = (): void => {
-      view.removeEventListener('mousemove', onMove);
-      view.removeEventListener('mouseup', onUp);
-      stopDrag.current = null;
-    };
-    stopDrag.current = onUp;
-    view.addEventListener('mousemove', onMove);
-    view.addEventListener('mouseup', onUp);
-  }, []);
-
-  // 视口变小时把面板拉回可见范围，免得拖完再缩窗口就找不着了。
-  useEffect(() => {
-    const onResize = (): void => {
-      setPos((prev) => ({
-        x: Math.min(prev.x, Math.max(EDGE, window.innerWidth - PANEL_WIDTH - EDGE)),
-        y: Math.min(prev.y, Math.max(EDGE, window.innerHeight - 120)),
-      }));
-    };
-    window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
-  }, []);
 
   async function copy(text: string, mark: (v: boolean) => void): Promise<void> {
     try {
@@ -112,7 +65,7 @@ export function OcrTextPanel({ blocks, source, cached, onExit }: OcrTextPanelPro
       data-weq-surface-motion="enter"
       data-weq-escape-surface
       className="weq-ocr-panel"
-      style={{ left: pos.x, top: pos.y }}
+      style={{ left: pos.x, top: pos.y, maxHeight: pos.maxHeight }}
       onMouseDown={(event) => event.stopPropagation()}
     >
       <div className="weq-ocr-panel-head" onMouseDown={onHeadDown}>

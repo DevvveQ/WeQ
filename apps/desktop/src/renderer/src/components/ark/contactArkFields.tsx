@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useDeferredValue,
   useLayoutEffect,
   useMemo,
@@ -14,6 +15,7 @@ import { useOverlayLayer } from '../../lib/overlayStack';
 import { useSurfaceEscapeDismissal } from '../../lib/surfaceEscape';
 import { filterByName } from '../../lib/nameSearch';
 import { useRenderDocument } from '../../lib/renderDocument';
+import { observeVisibleViewport, visibleViewport } from '../../lib/visibleViewport';
 import { cn } from '../../im-template/template/classNames';
 import type { ArkContactEntry, ArkContactSource } from '../../im-template/template/arkCards';
 import { previewableArk } from './contactArkFields.shared';
@@ -163,6 +165,7 @@ export function ContactSearch({
     top: number;
     left: number;
     width: number;
+    maxHeight: number;
     flip: boolean;
   } | null>(null);
 
@@ -192,42 +195,76 @@ export function ContactSearch({
     tabActive && open && results.length > 0 && Boolean(anchor),
   );
 
+  const place = useCallback((): void => {
+    const node = inputRef.current;
+    if (!node) return;
+    const margin = 8;
+    const gap = 4;
+    const vp = visibleViewport(viewport);
+    const rect = node.getBoundingClientRect();
+    const clampedBottom = Math.max(
+      vp.top + margin,
+      Math.min(rect.bottom, vp.top + vp.height - margin),
+    );
+    const clampedTop = Math.max(vp.top + margin, Math.min(rect.top, vp.top + vp.height - margin));
+    const spaceBelow = Math.max(0, vp.top + vp.height - clampedBottom - gap - margin);
+    const spaceAbove = Math.max(0, clampedTop - vp.top - gap - margin);
+    const list = listRef.current;
+    const desiredHeight = Math.min(216, list?.scrollHeight || 216);
+    const flip = spaceBelow < desiredHeight && spaceAbove > spaceBelow;
+    const maxHeight = Math.max(
+      1,
+      Math.min(216, vp.height - margin * 2, flip ? spaceAbove : spaceBelow),
+    );
+    const width = minListWidth
+      ? Math.min(Math.max(rect.width, minListWidth), Math.max(1, vp.width - margin * 2))
+      : Math.min(rect.width, Math.max(1, vp.width - margin * 2));
+    const left = Math.max(
+      vp.left + margin,
+      Math.min(rect.left, vp.left + vp.width - width - margin),
+    );
+    const rawTop = flip ? clampedTop - gap : clampedBottom + gap;
+    const top = Math.max(vp.top + margin, Math.min(rawTop, vp.top + vp.height - margin));
+    setAnchor((prev) =>
+      prev &&
+      prev.top === top &&
+      prev.left === left &&
+      prev.width === width &&
+      prev.maxHeight === maxHeight &&
+      prev.flip === flip
+        ? prev
+        : { top, left, width, maxHeight, flip },
+    );
+  }, [viewport, minListWidth]);
+
   useLayoutEffect(() => {
     if (!tabActive) return;
     if (!open) {
       setAnchor(null);
       return;
     }
-    const place = (): void => {
-      const node = inputRef.current;
-      if (!node) return;
-      const rect = node.getBoundingClientRect();
-      const spaceBelow = viewport.innerHeight - rect.bottom;
-      const flip = spaceBelow < 232 && rect.top > spaceBelow;
-      const width = minListWidth
-        ? Math.min(Math.max(rect.width, minListWidth), Math.max(0, viewport.innerWidth - 16))
-        : rect.width;
-      const left = minListWidth
-        ? Math.max(8, Math.min(rect.left, viewport.innerWidth - width - 8))
-        : rect.left;
-      setAnchor({
-        top: flip ? rect.top - 4 : rect.bottom + 4,
-        left,
-        width,
-        flip,
-      });
-    };
     place();
-    viewport.addEventListener('resize', place);
-    viewport.addEventListener('scroll', place, true);
-    return () => {
-      viewport.removeEventListener('resize', place);
-      viewport.removeEventListener('scroll', place, true);
+    const onScroll = (event: Event): void => {
+      if (event.target !== listRef.current) place();
     };
-  }, [tabActive, open, viewport, minListWidth]);
+    viewport.addEventListener('scroll', onScroll, true);
+    const stopViewport = observeVisibleViewport(viewport, place);
+    return () => {
+      viewport.removeEventListener('scroll', onScroll, true);
+      stopViewport();
+    };
+  }, [tabActive, open, viewport, place]);
 
   const listVisible = Boolean(tabActive && open && anchor && results.length > 0);
   useSurfaceRemovalFade(listRef, { enabled: listVisible });
+
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    if (!listVisible || !list || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(place);
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, [listVisible, place]);
 
   function handleType(text: string): void {
     setOpen(true);
@@ -330,6 +367,7 @@ export function ContactSearch({
                 top: anchor.top,
                 left: anchor.left,
                 width: anchor.width,
+                maxHeight: anchor.maxHeight,
                 ...(layer === undefined ? {} : { zIndex: layer }),
                 ...(anchor.flip ? { transform: 'translateY(-100%)' } : {}),
               }}

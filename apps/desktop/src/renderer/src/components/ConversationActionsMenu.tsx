@@ -176,6 +176,7 @@ export function ConversationActionsMenu({
       fade
       presentation="popover"
       layerKind="menu"
+      anchor={null}
       onClose={onClose}
       className="weq-conversation-actions-layer"
       portalTarget={portalTarget}
