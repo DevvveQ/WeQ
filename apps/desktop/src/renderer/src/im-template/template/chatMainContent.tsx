@@ -44,6 +44,7 @@ export function ChatMainContent({
   pagingLoadError,
   loadingNewer,
   locatingMessage,
+  entryCalibrationRevision,
   initialReadingPosition,
   atLatest,
   latestMessageSeq,
@@ -161,6 +162,7 @@ export function ChatMainContent({
   | 'pagingLoadError'
   | 'loadingNewer'
   | 'locatingMessage'
+  | 'entryCalibrationRevision'
   | 'initialReadingPosition'
   | 'atLatest'
   | 'latestMessageSeq'
@@ -366,6 +368,7 @@ export function ChatMainContent({
       pagingLoadError={pagingLoadError}
       loadingNewer={loadingNewer}
       locatingMessage={locatingMessage}
+      entryCalibrationRevision={entryCalibrationRevision}
       initialReadingPosition={initialReadingPosition}
       atLatest={atLatest}
       latestMessageSeq={latestMessageSeq}

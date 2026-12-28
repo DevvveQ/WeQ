@@ -2,6 +2,8 @@
 
 ## Unreleased - 进行中
 
+- **会话进入贴底与滚动快照定位修复**：`PageScrollSnapshot` 在最新窗口已贴底时不再写入顶部消息锚点并清理同会话旧快照，同时从列表显式切入会取消待恢复的滚动快照，避免竖屏或切回会话时被旧锚点拉回顶部；为延迟 loading 的进入校准补充 `entryCalibrationRevision` 信号，关闭自动跟随最新消息时进入同步完成仍能贴底且不误弹新消息胶囊，用户已主动上翻或存在初始阅读锚点时保持原位置。
+
 - **Remote 已读消除延迟与漏消修复**：`markConversationRead` / `markViewportRead` 直接返回更新后的未读快照（复用 `onUnreadChanged` 的 reply views 序列化并复核账号与数据源），消除写后多余的二次回读与刷新；拆分「发起守卫」与「结果落地守卫」，允许快滑返回列表时仍落地服务端已确认的已读结果，同时按 `chatType:uid` 保护写入期间并发到达的更新且在单栏转场忙期延后 UI 提交；过期缓存尚未加载到目标水位时不提前抢跑自动已读。移动端 Remote 视口已读在 `visibilityState === 'visible'` 时不受 WebView 短暂 `hasFocus() === false` / `blur` 阻塞，遇 `skipped`、失败或取消后按 1 秒节流自动重试，且 `followPending` 仅补查目标行。服务层补齐缺行新会话与 `pushed.readThrough` 即时归零（含跳号防越界与过期时间按推进续期）及 QQ 离线暂存上报与恢复在线补报（单条异常隔离、取消与手动未读不重入队）。
 
 - **Web / Remote 会话读取异常提示**：修复网关或代理返回非 JSON 响应（如超时/断连时的 `502` 纯文本 `WeQ connection unavailable`、纯文本 `401` 或截断 JSON）时，`prepareRpcBatchResponse` 与 tRPC HTTP 链路直接调用 `response.json()` 导致 iOS WebKit 弹出 `The string did not match the expected pattern.` 并丢失 HTTP 状态（进而无法触发本机缓存回退）的问题；统一保留 `meta.response` 并转为可读中文提示，写操作提示结果待确认，`summarizeConversationDirectoryReads` 对传输层错误合并显示中文提示。

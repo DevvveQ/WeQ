@@ -664,6 +664,7 @@ export type ChatPaneProps = {
   loading: boolean;
   loadingNewer?: boolean;
   locatingMessage?: boolean;
+  entryCalibrationRevision?: number;
   initialReadingPosition?: ConversationReadingPosition;
   /** 是否为最新窗口；历史分页不触发新消息提示，分离窗口改由实时会话水位驱动。 */
   atLatest?: boolean;
@@ -993,6 +994,7 @@ function ChatPaneContent({
   loading,
   loadingNewer = false,
   locatingMessage,
+  entryCalibrationRevision,
   initialReadingPosition,
   atLatest = true,
   latestMessageSeq,
@@ -2500,6 +2502,7 @@ function ChatPaneContent({
   } = useChatTimelineNavigation({
     atLatest,
     conversation,
+    entryCalibrationRevision,
     initialReadingPosition,
     jumpRequest,
     latestMessageSeq,
@@ -7825,6 +7828,7 @@ function ChatPaneContent({
             ref={captureTimeline}
             data-snapshot-conversation={conversationScope}
             data-latest-message-id={visibleMessages.at(-1)?.id}
+            data-at-latest={atLatest ? 'true' : undefined}
             tabIndex={0}
             aria-label="聊天消息，方向键浏览消息，回车打开消息操作"
             onKeyDown={stableHandleTimelineKeyDown}

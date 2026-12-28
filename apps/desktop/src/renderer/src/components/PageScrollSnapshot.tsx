@@ -1,6 +1,11 @@
 import { useLayoutEffect, useRef, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { z } from 'zod/v3';
-import { captureReadingPosition, restoreReadingPosition } from '../lib/conversationReadingPosition';
+import {
+  atConversationBottom,
+  atConversationReadingEnd,
+  captureReadingPosition,
+  restoreReadingPosition,
+} from '../lib/conversationReadingPosition';
 import { pageSnapshots } from '../lib/pageSnapshots';
 import {
   messageElement,
@@ -40,6 +45,14 @@ function pathOf(root: HTMLElement, target: HTMLElement): number[] | null {
     node = parent;
   }
   return node === root ? path : null;
+}
+
+function isConversationAtReadingEnd(element: HTMLElement): boolean {
+  return (
+    element.dataset.atLatest === 'true' &&
+    element.clientHeight > 0 &&
+    (atConversationBottom(element, true) || atConversationReadingEnd(element, true))
+  );
 }
 
 /** 卸载时只留下坐标和消息锚点；异步内容就绪后恢复，不缓存节点。 */
@@ -115,38 +128,82 @@ export function PageScrollSnapshot({
         ) ?? byPath
       );
     };
+    const removeSnapshot = () => {
+      try {
+        pageSnapshots.remove(key);
+      } catch {
+        /* 坐标不影响正文草稿保存。 */
+      }
+    };
     const save = (resample = false) => {
       clearTimeout(saveTimer);
       saveTimer = undefined;
       const recent = new Map(positions.map((item) => [item.path.join('.'), item]));
+      let changed = false;
       for (const [target, item] of scrolled) {
         // 防止防抖期间切换会话后，把新会话的消息写到旧会话名下。
         if (item.conversation !== target.dataset.snapshotConversation) continue;
         const path = pathOf(container, target);
+        const atEnd = Boolean(item.conversation && isConversationAtReadingEnd(target));
+        if (recent.delete(item.path.join('.'))) changed = true;
+        if (path && recent.delete(path.join('.'))) changed = true;
+        if (atEnd) {
+          for (const [entryKey, entry] of recent) {
+            if (entry.conversation === item.conversation) {
+              recent.delete(entryKey);
+              changed = true;
+            }
+          }
+          continue;
+        }
         if (path && (target.clientHeight || target.scrollTop || target.scrollLeft)) {
           item.path = path;
           item.top = Math.max(0, target.scrollTop);
           item.left = Math.max(0, target.scrollLeft);
           if (item.conversation) item.reading = captureReadingPosition(target);
         }
-        const id = item.path.join('.');
-        recent.delete(id);
-        if (!item.conversation || item.reading?.anchorId) recent.set(id, item);
+        if (!item.conversation || item.reading?.anchorId) {
+          recent.set(item.path.join('.'), item);
+          changed = true;
+        }
       }
       scrolled.clear();
       positions = [...recent.values()].slice(-64);
-      if (!positions.length) return;
+      if (!positions.length) {
+        if (changed) removeSnapshot();
+        return;
+      }
       if (resample) {
+        const next: Position[] = [];
         for (const item of positions) {
-          if (pending.has(item)) continue;
-          const element = find(item);
-          if (!element?.clientHeight || item.conversation !== element.dataset.snapshotConversation)
+          if (pending.has(item)) {
+            next.push(item);
             continue;
+          }
+          const element = find(item);
+          if (
+            !element?.clientHeight ||
+            item.conversation !== element.dataset.snapshotConversation
+          ) {
+            next.push(item);
+            continue;
+          }
+          if (item.conversation && isConversationAtReadingEnd(element)) {
+            changed = true;
+            continue;
+          }
           item.top = Math.max(0, element.scrollTop);
           item.left = Math.max(0, element.scrollLeft);
           if (item.reading) item.reading = captureReadingPosition(element);
+          next.push(item);
+        }
+        positions = next;
+        if (!positions.length) {
+          if (changed) removeSnapshot();
+          return;
         }
       }
+      if (!changed && !resample) return;
       try {
         pageSnapshots.write(key, positions);
       } catch {

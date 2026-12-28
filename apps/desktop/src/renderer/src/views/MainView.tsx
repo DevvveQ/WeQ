@@ -990,6 +990,7 @@ function MainWorkspace(): ReactElement {
     setHasNewer,
     messagesLoading,
     setMessagesLoading,
+    entryCalibrationRevision,
     trackedConversationId,
     trackedMessageScope,
     loadedRef,
@@ -2037,6 +2038,7 @@ function MainWorkspace(): ReactElement {
     setSettingsSearchTarget(null);
   }, [messageScope]);
   const [surfaceNavigation, setSurfaceNavigation] = useState(0);
+  const mainPanelRef = useRef<HTMLDivElement>(null);
   /** 打开设置时要先落到哪一屏（损坏弹窗 → 数据库宽容）。 */
   const [settingsSection, setSettingsSection] = useState<SettingsDialogSectionId | undefined>(
     undefined,
@@ -4578,6 +4580,7 @@ function MainWorkspace(): ReactElement {
           return;
         }
         setMobileConversationList(false);
+        mainPanelRef.current?.dispatchEvent(new Event('weq-page-navigation'));
         if (row?.directoryKind === 'phoneBackup') {
           syncDraftsFromPending();
           setSpecialChat(null);
@@ -14427,7 +14430,7 @@ function MainWorkspace(): ReactElement {
                   />
                 ) : null}
                 {settingsOpen || dressUpOpen ? null : (
-                  <RetainedTabs snapshotKey="main" activeKey={shell.view}>
+                  <RetainedTabs snapshotKey="main" activeKey={shell.view} panelRef={mainPanelRef}>
                     <TabActivity
                       active={
                         shell.view === 'contacts' ||
@@ -14609,6 +14612,7 @@ function MainWorkspace(): ReactElement {
                               }
                               pagingLoadError={failedStage === 'entry' ? undefined : failedStage}
                               loadingNewer={loadingNewerMessages}
+                              entryCalibrationRevision={entryCalibrationRevision}
                               initialReadingPosition={initialReadingPosition}
                               atLatest={anchoredToLatest}
                               latestMessageSeq={

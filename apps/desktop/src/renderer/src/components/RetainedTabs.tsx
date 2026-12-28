@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from 'react';
+import { useId, useState, type ReactNode, type RefObject } from 'react';
 import { PageSnapshotScope } from './PageSnapshots';
 import { PageScrollSnapshot } from './PageScrollSnapshot';
 import { useTabActive, TabActivityContext } from './RetainedTabs.shared';
@@ -19,6 +19,7 @@ export function RetainedTabs({
   scrollable = false,
   snapshotKey,
   animateSwitch = false,
+  panelRef,
 }: {
   activeKey: string;
   children: ReactNode;
@@ -26,6 +27,7 @@ export function RetainedTabs({
   snapshotKey?: string;
   /** 仅供没有外层转场的同级标签页使用。 */
   animateSwitch?: boolean;
+  panelRef?: RefObject<HTMLDivElement | null>;
 }) {
   const id = useId();
   const active = useTabActive();
@@ -37,6 +39,7 @@ export function RetainedTabs({
     <PageSnapshotScope key={activeKey} name={`${snapshotKey ?? id}:${activeKey}`}>
       <PageScrollSnapshot
         panel
+        scrollRef={panelRef}
         className={animateSwitch && motion.switching ? 'weq-surface-switch' : undefined}
         style={{
           display: 'flex',

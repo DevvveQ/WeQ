@@ -2,6 +2,7 @@ import {
   act,
   createElement as h,
   useEffect,
+  useRef,
   startTransition,
   Suspense,
   useState,
@@ -537,5 +538,173 @@ it('切页和祖先失活时卸载旧页面及其资源，而不是继续隐藏�
     expect(release).toHaveBeenCalledWith('home');
   } finally {
     act(() => root.unmount());
+  }
+});
+
+it('已贴底的最新会话不写入顶部锚点，并清理同会话旧快照', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('localStorage', new Storage());
+  const snapshotKey = JSON.stringify([JSON.stringify(['account', 'main:messages']), 'scroll']);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  function Messages({ atBottom }: { atBottom: boolean }) {
+    return h(
+      'div',
+      {
+        className: 'message-scroll',
+        'data-snapshot-conversation': 'direct-a',
+        'data-latest-message-id': 'row-9',
+        'data-at-latest': 'true',
+        ref: (element: HTMLDivElement | null) => {
+          if (!element) return;
+          Object.defineProperty(element, 'clientHeight', { configurable: true, value: 200 });
+          Object.defineProperty(element, 'scrollHeight', { configurable: true, value: 1000 });
+          element.scrollTop = atBottom ? 800 : 120;
+          element.getBoundingClientRect = () => new DOMRect(0, 100, 400, 200);
+        },
+      },
+      h('div', {
+        className: 'message-line',
+        'data-message-id': 'row-1',
+        ref: (element: HTMLDivElement | null) => {
+          if (element)
+            element.getBoundingClientRect = () =>
+              new DOMRect(0, 100 - (element.parentElement?.scrollTop ?? 0) + 120, 400, 60);
+        },
+      }),
+      h('div', {
+        className: 'message-line',
+        'data-message-id': 'row-9',
+        ref: (element: HTMLDivElement | null) => {
+          if (element)
+            element.getBoundingClientRect = () =>
+              new DOMRect(0, 100 - (element.parentElement?.scrollTop ?? 0) + 940, 400, 60);
+        },
+      }),
+    );
+  }
+  const render = (activeKey: string, atBottom = true) =>
+    act(() =>
+      root.render(
+        h(
+          PageSnapshots,
+          { scope: 'account' },
+          h(
+            RetainedTabs,
+            { snapshotKey: 'main', activeKey },
+            activeKey === 'messages' ? h(Messages, { atBottom }) : h('div'),
+          ),
+        ),
+      ),
+    );
+  try {
+    // 1. 首次贴底停留并离开，不应保存顶部消息锚点。
+    render('messages', true);
+    let scroll = host.querySelector<HTMLElement>('.message-scroll')!;
+    act(() => {
+      scroll.dispatchEvent(new Event('scroll', { bubbles: true }));
+    });
+    render('home');
+    expect(pageSnapshots.read(snapshotKey, z.unknown())).toBeUndefined();
+
+    // 2. 已有旧快照时滚回底部再离开，应清理同会话旧快照。
+    pageSnapshots.write(snapshotKey, [
+      {
+        path: [0],
+        top: 120,
+        left: 0,
+        conversation: 'direct-a',
+        reading: { scrollTop: 120, anchorId: 'row-1', offset: 0 },
+      },
+    ]);
+    render('messages', true);
+    scroll = host.querySelector<HTMLElement>('.message-scroll')!;
+    act(() => {
+      scroll.scrollTop = 800;
+      scroll.dispatchEvent(new Event('scroll', { bubbles: true }));
+    });
+    render('home');
+    expect(pageSnapshots.read(snapshotKey, z.unknown())).toBeUndefined();
+
+    // 3. 中途阅读历史仍会保留锚点，切回后不会丢失位置。
+    render('messages', false);
+    const midScroll = host.querySelector<HTMLElement>('.message-scroll')!;
+    act(() => {
+      midScroll.dispatchEvent(new Event('scroll', { bubbles: true }));
+    });
+    render('home');
+    expect(pageSnapshots.read(snapshotKey, z.array(z.unknown()))).toHaveLength(1);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});
+
+it('显式导航事件会取消待恢复的会话滚动锚点', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('localStorage', new Storage());
+  const snapshotKey = JSON.stringify([JSON.stringify(['account', 'main:messages']), 'scroll']);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  let panelRef: { current: HTMLDivElement | null } = { current: null };
+  function Harness({ ready }: { ready: boolean }) {
+    const ref = useRef<HTMLDivElement>(null);
+    panelRef = ref;
+    return h(
+      PageSnapshots,
+      { scope: 'account' },
+      h(
+        RetainedTabs,
+        { snapshotKey: 'main', activeKey: 'messages', panelRef: ref },
+        ready
+          ? h(
+              'div',
+              {
+                className: 'message-scroll',
+                'data-snapshot-conversation': 'direct-a',
+                ref: (node: HTMLDivElement | null) => {
+                  if (node)
+                    Object.defineProperty(node, 'scrollHeight', {
+                      configurable: true,
+                      value: 1000,
+                    });
+                },
+              },
+              h('div', {
+                className: 'message-line',
+                'data-message-id': 'old',
+                ref: (node: HTMLDivElement | null) => {
+                  if (node)
+                    node.getBoundingClientRect = () =>
+                      new DOMRect(0, 120 - (node.parentElement?.scrollTop ?? 0));
+                },
+              }),
+            )
+          : h('div'),
+      ),
+    );
+  }
+  try {
+    pageSnapshots.write(snapshotKey, [
+      {
+        path: [0],
+        top: 120,
+        left: 0,
+        conversation: 'direct-a',
+        reading: { scrollTop: 120, anchorId: 'old' },
+      },
+    ]);
+    act(() => root.render(h(Harness, { ready: false })));
+    act(() => {
+      panelRef.current?.dispatchEvent(new Event('weq-page-navigation'));
+    });
+    act(() => root.render(h(Harness, { ready: true })));
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 30)));
+    expect(host.querySelector<HTMLElement>('.message-scroll')!.scrollTop).toBe(0);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
   }
 });

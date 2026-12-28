@@ -52,6 +52,7 @@ function createBottomJumpStore(): BottomJumpStore {
 export function useChatTimelineNavigation({
   atLatest,
   conversation,
+  entryCalibrationRevision = 0,
   initialReadingPosition,
   jumpRequest,
   latestMessageSeq,
@@ -78,6 +79,7 @@ export function useChatTimelineNavigation({
 }: {
   atLatest: NonNullable<ChatPaneProps['atLatest']>;
   conversation: ChatPaneProps['conversation'];
+  entryCalibrationRevision?: ChatPaneProps['entryCalibrationRevision'];
   initialReadingPosition: ChatPaneProps['initialReadingPosition'];
   jumpRequest: ChatPaneProps['jumpRequest'];
   latestMessageSeq: ChatPaneProps['latestMessageSeq'];
@@ -338,6 +340,7 @@ export function useChatTimelineNavigation({
   const scrollConversationRef = useRef<string | null>(null);
 
   const bottomAfterLoadingRef = useRef(false);
+  const lastEntryCalibrationRef = useRef(entryCalibrationRevision);
 
   const scrollAtLatestRef = useRef(atLatest);
 
@@ -396,12 +399,14 @@ export function useChatTimelineNavigation({
     const newestId = newest?.outgoingId ?? newest?.id ?? null;
     const wasAtLatest = scrollAtLatestRef.current;
     scrollAtLatestRef.current = atLatest;
+    const entryCalibrated = entryCalibrationRevision !== lastEntryCalibrationRef.current;
+    lastEntryCalibrationRef.current = entryCalibrationRevision;
     // 历史分页接到实时窗口只改变数据范围，不代表用户已滚到实际底部。
     if (!wasAtLatest && atLatest) {
       atBottomRef.current = false;
       holdingHistoryPosition.current = true;
     }
-    if (loading || (loadingNewer && wasAtLatest))
+    if (loading || (loadingNewer && wasAtLatest) || entryCalibrated)
       bottomAfterLoadingRef.current = !initialReadingPosition;
 
     // Conversation switched (or first paint): jump to bottom, reset trackers.
@@ -505,6 +510,7 @@ export function useChatTimelineNavigation({
     loading,
     loadingNewer,
     atLatest,
+    entryCalibrationRevision,
     initialReadingPosition,
     user.id,
     timelineSettings?.autoFollowLatestMessages,
