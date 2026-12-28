@@ -96,7 +96,7 @@ html[data-weq-mobile-client='true'][data-weq-layout='wide'] .app-shell {
     minmax(0, 1fr);
 }
 
-html[data-weq-mobile-client='true'][data-weq-layout='wide'] .app-shell:has(> .sidebar[hidden]) {
+html[data-weq-mobile-client='true'][data-weq-layout='wide'] .app-shell[data-sidebar-hidden] {
   grid-template-columns: var(--im-rail-width) 0 minmax(0, 1fr);
 }
 

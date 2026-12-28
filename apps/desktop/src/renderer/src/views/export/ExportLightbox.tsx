@@ -11,6 +11,7 @@ import {
 } from 'react';
 import { z } from 'zod/v3';
 import { usePageState } from '../../components/PageSnapshots.shared';
+import { useDocumentBodyFlag } from '../../lib/documentSurfaceFlags';
 import {
   CalendarClock,
   Check,
@@ -596,6 +597,8 @@ export function ExportLightbox({
       setConfirming(false);
     }
   }
+
+  useDocumentBodyFlag('data-weq-export-surface', !embedded && !hidden);
 
   const Surface = embedded ? 'div' : OverlayLayer;
   return (

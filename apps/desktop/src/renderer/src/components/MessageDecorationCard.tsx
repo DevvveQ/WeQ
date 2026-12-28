@@ -348,7 +348,12 @@ export function MessageDecorationCard({ decoration, onClose }: MessageDecoration
     </section>
   );
   return onClose ? (
-    <OverlayLayer presentation="popover" className="weq-profile-layer" onClose={onClose}>
+    <OverlayLayer
+      presentation="popover"
+      viewportAware={false}
+      className="weq-profile-layer"
+      onClose={onClose}
+    >
       {content}
       {save.prompt}
     </OverlayLayer>

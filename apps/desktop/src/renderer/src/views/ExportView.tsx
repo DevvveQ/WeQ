@@ -7,6 +7,7 @@ import { exportTaskResult } from '../../../shared/export_task_result';
 import { TASK_PANEL_FEATURES, type TaskPanelTab } from '@weq/service/feature-catalog';
 import { NumericText } from '../components/NumericText';
 import { useDbRepairWindow } from '../state/dbRepairWindow';
+import { useDocumentBodyFlag } from '../lib/documentSurfaceFlags';
 import * as timeFormat from '@weq/time';
 import { eventTimeFormatter } from '@weq/time';
 /** 统一导出工具：内容选择与执行配置；任务工具独立管理执行结果和计划。 */
@@ -510,6 +511,7 @@ function ExportToolBody({
   const utils = trpc.useUtils();
   const accountUin = useViewState((state) => state.openedUin);
   const active = useTabActive();
+  useDocumentBodyFlag('data-weq-export-surface', surface === 'export');
   const modeLocked = lockMode || Boolean(databaseTarget);
   const [localExportTab, setLocalExportTab] = useState<'export' | 'viewer'>(
     initialTab === 'viewer' && !modeLocked ? 'viewer' : 'export',

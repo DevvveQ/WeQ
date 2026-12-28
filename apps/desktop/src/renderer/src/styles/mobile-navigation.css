@@ -14,7 +14,7 @@
 }
 
 /* 消息和联系人叠在同一格，空闲时完成布局，第一次横移无需重新排版整列。 */
-:where(html[data-weq-layout='single']) .weq-web-shell > .app-shell:has(> [data-mobile-root-page]) {
+:where(html[data-weq-layout='single']) .weq-web-shell > .app-shell[data-mobile-root-stack] {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
@@ -44,9 +44,6 @@
   overscroll-behavior-x: contain;
   scroll-snap-type: x mandatory;
   scrollbar-width: none;
-}
-.weq-web-shell > .app-shell[data-mobile-pager][data-mobile-pager-locked] {
-  overflow-x: hidden;
 }
 .weq-web-shell > .app-shell[data-mobile-pager]::-webkit-scrollbar {
   display: none;

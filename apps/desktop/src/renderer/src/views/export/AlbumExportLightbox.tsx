@@ -6,6 +6,7 @@ import { Check, CheckCheck, FlipHorizontal2, Image, Loader2, Images } from 'luci
 import type { ExportSavePolicy } from '@weq/service';
 import '../../styles/resource-export.css';
 import { OverlayLayer } from '../../components/OverlayLayer';
+import { useDocumentBodyFlag } from '../../lib/documentSurfaceFlags';
 import { client } from '../../trpc/client';
 import { useMultiSelection } from '../../hooks/useMultiSelection';
 import type { GroupAlbumWire } from '../../components/GroupAlbumDialog';
@@ -81,6 +82,7 @@ export function AlbumExportLightbox({
     onChange: setSelection,
     disabled: submitting,
   });
+  useDocumentBodyFlag('data-weq-export-surface', true);
 
   return (
     <OverlayLayer

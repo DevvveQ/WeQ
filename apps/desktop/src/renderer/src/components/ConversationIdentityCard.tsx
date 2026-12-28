@@ -34,6 +34,7 @@ export function ConversationIdentityCard({
     <OverlayLayer
       profileCard
       presentation="popover"
+      viewportAware={false}
       anchor={anchor}
       className="weq-member-pop-scrim"
       onClose={onClose}

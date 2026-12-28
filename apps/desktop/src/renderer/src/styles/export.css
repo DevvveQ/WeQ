@@ -5,7 +5,7 @@
  * ────────────────────────────────────────────────────────────────────────── */
 
 /* 进入导出视图时隐藏侧栏搜索（侧栏本身在 MainView 已置空，这里兜底）。 */
-.app-shell:has(.weq-exp) .search-row {
+body[data-weq-export-surface] .app-shell .search-row {
   display: none;
 }
 

@@ -414,6 +414,7 @@ function ToastRow({
     <div
       className={`weq-toast-slot${leaving ? ' is-leaving' : shown ? '' : ' is-entering'}`}
       data-toast-id={toast.id}
+      data-toast-slot-key={toast.key}
     >
       <div
         ref={card}

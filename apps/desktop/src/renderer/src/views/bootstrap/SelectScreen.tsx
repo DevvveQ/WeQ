@@ -23,6 +23,7 @@ import { StatsPanel } from './StatsPanel';
 import { IS_MAC } from '../../lib/target.shared';
 import { useRemoteClient } from '../../lib/remoteClient';
 import { BootstrapWindowActions } from '../../components/BootstrapWindowActions';
+import { useDocumentBodyFlag } from '../../lib/documentSurfaceFlags';
 import type { UiAccount } from './types';
 import logoUrl from '@resources/brand/logo.png';
 import '../../styles/bootstrap-select.css';
@@ -36,6 +37,7 @@ export function SelectScreen({
 }): ReactElement {
   const remote = useRemoteClient();
   const mode = useViewState((s) => s.selectMode);
+  useDocumentBodyFlag('data-weq-account-tools', mode !== 'backup');
   const enterSelect = useViewState((s) => s.enterSelect);
   const goTo = useViewState((s) => s.goTo);
   const setOpenedUin = useViewState((s) => s.setOpenedUin);

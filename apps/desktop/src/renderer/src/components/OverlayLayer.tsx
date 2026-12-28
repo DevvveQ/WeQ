@@ -63,6 +63,7 @@ import {
   type ProfileTrigger,
 } from '../lib/profileCardMotion';
 import { useMobileWebViewport } from '../hooks/useMobileWebViewport';
+import { isSingleColumnLayout } from '../lib/responsiveLayout';
 import {
   surfaceHandoffBucketForPresentation,
   useDeferredSurfaceHandoff,
@@ -85,6 +86,8 @@ export type OverlayLayerProps = {
   open?: boolean;
   /** 业务子树随关闭立即卸载，短暂淡出浮层画面；默认开启，懒加载占位可显式传 false。 */
   fade?: boolean;
+  /** 是否跟踪移动端软键盘可视视口；纯菜单默认关闭，无输入的轻浮层可显式传 false。 */
+  viewportAware?: boolean;
   /** 作为懒加载/异步占位外壳渲染：关闭出入场动效并登记承接，避免替换正文后二次淡入。 */
   deferredPlaceholder?: boolean;
   /** 点遮罩空白处 / 按 Esc 时调用。不传则两种关闭都不响应。 */
@@ -166,6 +169,7 @@ function OpenOverlayLayer({
   profileTrigger,
   portalTarget,
   fade = true,
+  viewportAware,
   deferredPlaceholder = false,
 }: Omit<OverlayLayerProps, 'open'>): ReactElement {
   const document = useRenderDocument();
@@ -183,10 +187,13 @@ function OpenOverlayLayer({
   });
   useLayoutEffect(() => {
     if (!effectiveFade || profileCard) return;
+    // 单栏移动端菜单关闭不克隆整棵菜单子树，避免在 body 追加退场节点引发额外样式重算。
+    if (layerKind === 'menu' && isSingleColumnLayout()) return;
     const element = ref.current;
     return () => fadeRemovedSurface(element);
-  }, [effectiveFade, profileCard]);
-  useMobileWebViewport(ref, IS_WEB && layerKind !== 'menu');
+  }, [effectiveFade, profileCard, layerKind]);
+  const observeViewport = viewportAware ?? layerKind !== 'menu';
+  useMobileWebViewport(ref, IS_WEB && observeViewport);
   const placement = useOverlayAnchor(
     ref,
     true,

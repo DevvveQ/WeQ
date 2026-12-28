@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { mobileRootTabs, type MobileRootTab } from '../lib/mobileRootTransition';
-import { mobileBackEntry } from './useMobileNavigation';
+import { hasMobilePageBackEntry } from './useMobileNavigation';
 import { setMobileNavigationBusy } from '../lib/mobilePageLoading';
 
 /** WebView 直接滚动三个主页面，脚本只在吸附完成时切换业务视图。 */
@@ -57,7 +57,7 @@ export function useMobileRootPager(
     let touching = false;
     let scrolling = false;
     let positioning = false;
-    let locked = Boolean(mobileBackEntry());
+    let locked = hasMobilePageBackEntry();
     const stop = () => {
       window.clearTimeout(timer);
       timer = undefined;
@@ -71,15 +71,15 @@ export function useMobileRootPager(
       pager.scrollTo({ left, behavior: positioning ? 'smooth' : 'instant' });
     };
     const syncLock = () => {
-      const nextLocked = Boolean(mobileBackEntry());
-      pager.toggleAttribute('data-mobile-pager-locked', nextLocked);
+      // 仅在页面级返回栈变化时锁定底层分页器；菜单/弹窗由顶层遮罩拦截触控，不触碰根容器样式。
+      const nextLocked = hasMobilePageBackEntry();
       if (nextLocked === locked) return;
+      const wasActiveScroll = scrolling || positioning;
       locked = nextLocked;
       touching = false;
       positioning = false;
       stop();
-      // 进出子层或返回栈变化时将容器对齐到当前主标签，避免半途滚动滞留。
-      align(false);
+      if (wasActiveScroll) align(false);
     };
     const settle = () => {
       if (touching) return;
@@ -136,7 +136,6 @@ export function useMobileRootPager(
     const controller = new AbortController();
     const { signal } = controller;
     const options = { passive: true, capture: true, signal };
-    pager.toggleAttribute('data-mobile-pager-locked', locked);
     pager.addEventListener('scroll', scroll, { passive: true, signal });
     pager.addEventListener('scrollend', settle, { signal });
     pager.addEventListener('touchstart', start, options);

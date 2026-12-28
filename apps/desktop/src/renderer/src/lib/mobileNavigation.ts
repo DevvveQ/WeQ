@@ -4,11 +4,14 @@ export type MobileBackEntry = {
   back: () => void;
   target?: () => HTMLElement | null;
   retained?: boolean;
+  /** 区分页面级与浮层/菜单级返回项，避免轻菜单开合震动底层主标签分页器。 */
+  kind?: 'page' | 'overlay';
 };
 
 export type MobileNavigationChange = {
   direction: 'forward' | 'back' | 'root';
   source?: HTMLElement | null;
+  kind?: 'page' | 'overlay';
 };
 
 /** 页面只登记现有的返回操作；不保存业务数据，也不重建页面。 */
@@ -29,6 +32,10 @@ export class MobileBackStack {
 
   get size(): number {
     return this.entries.length;
+  }
+
+  get hasPageEntry(): boolean {
+    return this.entries.some((entry) => entry.kind !== 'overlay');
   }
 
   register(entry: MobileBackEntry) {

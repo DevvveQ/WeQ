@@ -14,6 +14,7 @@ import { NumericText } from '../../components/NumericText';
 import { EmptyState } from '../../components/EmptyState';
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { useMultiSelection } from '../../hooks/useMultiSelection';
+import { useDocumentBodyFlag } from '../../lib/documentSurfaceFlags';
 import {
   collectGroupFileSubtree,
   groupFileSelectedKeys,
@@ -250,6 +251,8 @@ export function GroupFileExportLightbox({
     }
     void applySelection(next);
   }
+
+  useDocumentBodyFlag('data-weq-export-surface', true);
 
   return (
     <OverlayLayer

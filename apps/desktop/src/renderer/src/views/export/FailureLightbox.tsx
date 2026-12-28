@@ -7,6 +7,7 @@ import { EmptyState } from '../../components/EmptyState';
 import { useMemo, useState, type ReactElement } from 'react';
 import { FileWarning, X, CircleCheck } from 'lucide-react';
 import { OverlayLayer } from '../../components/OverlayLayer';
+import { useDocumentBodyFlag } from '../../lib/documentSurfaceFlags';
 import type { UiFailure } from './TaskList';
 
 /** Stage key → 中文标签（用于分组标题与筛选）。 */
@@ -44,6 +45,7 @@ export function FailureLightbox({
     return seen;
   }, [failures]);
   const [filter, setFilter] = useState<string>('all');
+  useDocumentBodyFlag('data-weq-export-surface', true);
 
   const shown = filter === 'all' ? failures : failures.filter((f) => f.stage === filter);
 

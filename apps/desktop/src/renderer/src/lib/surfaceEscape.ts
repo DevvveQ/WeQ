@@ -131,7 +131,7 @@ export function useSurfaceEscapeDismissal(
   restoreFocus = true,
 ) {
   useSurfaceConfirm(ref, active);
-  useMobileBack(active, onClose, 100, () => ref.current);
+  useMobileBack(active, onClose, 100, () => ref.current, 'overlay');
   useLayoutEffect(() => {
     const element = ref.current;
     if (!active || !element || !restoreFocus) return;
@@ -178,6 +178,7 @@ export function useSurfaceEscape(
     () => onClose?.(),
     mobilePriority === false ? 100 : mobilePriority,
     () => ref.current,
+    'overlay',
   );
   // 在节点移除前归还焦点；被动清理时 activeElement 已可能变成 body。
   useLayoutEffect(() => {

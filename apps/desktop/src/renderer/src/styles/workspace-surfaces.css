@@ -170,8 +170,7 @@ html[data-theme='dark'] .weq-nonmodal-layer > :first-child {
   background: var(--weq-bg-surface);
   border-color: var(--weq-border-strong);
 }
-:where(html[data-weq-layout='single']) .chat-main:has(.weq-workspace-page-host:not([hidden])),
-:where(html[data-weq-layout='single']) .chat-main:has(.weq-workspace-sidecar:not([hidden])) {
+:where(html[data-weq-layout='single']) .chat-main[data-workspace-surface] {
   top: 40px;
   bottom: calc(64px + env(safe-area-inset-bottom, 0px));
   height: auto;

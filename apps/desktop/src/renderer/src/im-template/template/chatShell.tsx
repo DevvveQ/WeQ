@@ -229,6 +229,7 @@ export function ChatShell({
       aria-hidden={mobileDetail || undefined}
       className={cn(
         'sidebar',
+        page === 'contacts' && 'is-contacts-view',
         view === 'home' && 'is-home-view',
         view === 'agentlab' && 'is-agentlab-view',
         view === 'cache' && 'is-cache-view',
@@ -314,6 +315,8 @@ export function ChatShell({
       <div
         ref={shellRef}
         className={cn('app-shell', view === 'tools' && 'app-shell-tools')}
+        data-mobile-root-stack={Boolean(rootTab) || undefined}
+        data-sidebar-hidden={sidebarHidden || undefined}
         style={shellStyle}
       >
         <AppRail
@@ -353,7 +356,11 @@ export function ChatShell({
         {!sidebarHidden && (
           <SidebarResizeHandle width={sidebarWidth} onWidthChange={onSidebarWidthChange} />
         )}
-        <main ref={mainRef} className={cn('chat-main', (mainOpen || pageOpen) && 'chat-main-open')}>
+        <main
+          ref={mainRef}
+          className={cn('chat-main', (mainOpen || pageOpen) && 'chat-main-open')}
+          data-workspace-surface={mainPageOpen || sidecarOpen || undefined}
+        >
           {mainContent}
         </main>
       </div>

@@ -28,10 +28,14 @@ export function isMobileNavigation() {
   return typeof window !== 'undefined' && (isSingleColumnLayout() || isMobileClient());
 }
 
-function signal(direction: MobileNavigationChange['direction'], source?: HTMLElement | null) {
+function signal(
+  direction: MobileNavigationChange['direction'],
+  source?: HTMLElement | null,
+  kind?: MobileNavigationChange['kind'],
+) {
   window.dispatchEvent(
     new CustomEvent<MobileNavigationChange>('weq-mobile-navigate', {
-      detail: { direction, source },
+      detail: { direction, source, kind },
     }),
   );
 }
@@ -56,9 +60,10 @@ function syncHistory() {
 function consumeBack(expectedId?: string) {
   if (expectedId !== undefined && stack.top?.id !== expectedId) return false;
   blurMobileEditor();
-  const source = stack.top?.target?.();
+  const top = stack.top;
+  const source = top?.target?.();
   const consumed = stack.back();
-  if (consumed) signal('back', source);
+  if (consumed) signal('back', source, top?.kind);
   syncHistory();
   return consumed;
 }
@@ -84,18 +89,22 @@ export function mobileBackEntry() {
   return stack.top;
 }
 
+export function hasMobilePageBackEntry() {
+  return stack.hasPageEntry;
+}
+
 export function registerMobileBack(entry: MobileBackEntry) {
   if (!isMobileNavigation()) return () => {};
   // React 卸载时 ref 已可能清空，保留原节点以识别本次退出来自哪个页面或浮层。
   const source = entry.target?.();
   const remove = stack.register(entry);
-  signal('forward', source);
+  signal('forward', source, entry.kind);
   syncHistory();
   return () => {
     const top = stack.top?.id === entry.id;
     const departing = entry.target?.() ?? source;
     remove();
-    if (top) signal('back', departing);
+    if (top) signal('back', departing, entry.kind);
     syncHistory();
   };
 }
@@ -123,6 +132,7 @@ export function useMobileBack(
   back: () => void,
   priority = 20,
   target?: () => HTMLElement | null,
+  kind: 'page' | 'overlay' = 'page',
 ) {
   const renderDocument = useRenderDocument();
   const tabActive = useTabActive();
@@ -141,10 +151,11 @@ export function useMobileBack(
       id: id.current,
       priority,
       retained: true,
+      kind,
       back: () => latest.current.back(),
       target: () => latest.current.target?.() ?? null,
     });
-  }, [active, tabActive, priority, renderDocument, mobile]);
+  }, [active, tabActive, priority, renderDocument, mobile, kind]);
 }
 
 export function attachMobileHistory() {
