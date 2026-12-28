@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { prefersReducedMotion } from '../lib/surfaceMotion';
-
-export const ENTRY_SYNC_DELAY_MS = 160;
-export const ENTRY_SYNC_MIN_VISIBLE_MS = 260;
-export const ENTRY_SYNC_FADE_OUT_MS = 150;
+import {
+  ENTRY_SYNC_DELAY_MS,
+  ENTRY_SYNC_FADE_OUT_MS,
+  ENTRY_SYNC_MIN_VISIBLE_MS,
+} from './EntrySyncHairline.shared';
 
 type SyncPhase = 'idle' | 'visible' | 'exiting';
 

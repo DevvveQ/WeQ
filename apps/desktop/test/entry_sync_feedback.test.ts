@@ -3,12 +3,12 @@ import { createRoot } from 'react-dom/client';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { EntrySyncHairline } from '../src/renderer/src/components/EntrySyncHairline';
 import {
   ENTRY_SYNC_DELAY_MS,
   ENTRY_SYNC_FADE_OUT_MS,
   ENTRY_SYNC_MIN_VISIBLE_MS,
-  EntrySyncHairline,
-} from '../src/renderer/src/components/EntrySyncHairline';
+} from '../src/renderer/src/components/EntrySyncHairline.shared';
 import { ChatTimeline } from '../src/renderer/src/im-template/template/chatTimeline';
 import type { Message } from '../src/renderer/src/im-template/template/types';
 
