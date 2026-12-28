@@ -8,14 +8,34 @@
   display: grid;
   grid-auto-flow: column;
   grid-auto-columns: minmax(0, 1fr);
-  gap: 6px;
+  gap: var(--weq-contact-directory-control-gap, 6px);
+  font-size: 12px;
+  container: weq-directory-order-buttons / inline-size;
 }
 .weq-directory-order-buttons .weq-directory-menu-button {
   justify-content: space-between;
+  gap: 2px;
   min-width: 0;
   min-height: 32px;
-  padding: 4px 8px;
-  font-size: 12px;
+  padding: 4px 6px;
+  font-size: inherit;
+  white-space: nowrap;
+}
+.weq-directory-order-buttons .weq-directory-menu-button .weq-select-label {
+  gap: 2px;
+}
+.weq-directory-order-buttons .weq-directory-menu-button .weq-select-value {
+  overflow: visible;
+  text-overflow: clip;
+}
+@container weq-directory-order-buttons (width < calc(6ic + 114px)) {
+  .weq-directory-order-buttons .weq-directory-menu-button {
+    justify-content: center;
+    padding-inline: 2px;
+  }
+  .weq-directory-order-buttons .weq-directory-menu-button .weq-select-arrow {
+    display: none;
+  }
 }
 .weq-directory-menu-button[aria-expanded='true'],
 .weq-directory-menu-button[data-active] {

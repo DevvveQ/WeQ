@@ -338,6 +338,15 @@ if (serve) {
           const tabs = rect('.contact-tab-switch');
           const order = rect('.weq-directory-order');
           const buttons = rect('.weq-directory-order-buttons');
+          const noticeButtons = [...sidebar.querySelectorAll('.contact-notice-row > button')];
+          const orderButtons = [
+            ...sidebar.querySelectorAll('.weq-directory-order-buttons > button'),
+          ];
+          const noticeRects = noticeButtons.map((node) => node.getBoundingClientRect());
+          const orderRects = orderButtons.map((node) => node.getBoundingClientRect());
+          const visibleNoticeTexts = noticeButtons.filter(
+            (node) => getComputedStyle(node.querySelector('.notice-entry-text')).display !== 'none',
+          ).length;
           return {
             sameSurface: getComputedStyle(toolbar).backgroundColor === 'rgba(0, 0, 0, 0)',
             noOuterMargin: tools.marginLeft === '0px' && tools.marginRight === '0px',
@@ -348,6 +357,38 @@ if (serve) {
               Math.abs(tabs.left - buttons.left) <= 1 &&
               Math.abs(tabs.right - buttons.right) <= 1 &&
               Math.abs(buttons.left - box.left - 12) <= 1,
+            alignedNoticeColumns:
+              noticeRects.length === 3 &&
+              orderRects.length === 3 &&
+              Math.max(...noticeRects.map((item) => item.width)) -
+                Math.min(...noticeRects.map((item) => item.width)) <=
+                0.5 &&
+              noticeRects.every(
+                (item, index) =>
+                  Math.abs(item.left - orderRects[index].left) <= 0.5 &&
+                  Math.abs(item.right - orderRects[index].right) <= 0.5,
+              ),
+            syncedNoticeLabels:
+              visibleNoticeTexts === 0 || visibleNoticeTexts === noticeButtons.length,
+            singleLineOrderButtons: orderButtons.every((button) => {
+              const value = button.querySelector('.weq-select-value');
+              const walker = document.createTreeWalker(button, NodeFilter.SHOW_TEXT);
+              let textNode = null;
+              while (walker.nextNode()) {
+                if (walker.currentNode.textContent?.trim()) {
+                  textNode = walker.currentNode;
+                  break;
+                }
+              }
+              if (!textNode) return false;
+              const range = document.createRange();
+              range.selectNodeContents(textNode);
+              return (
+                range.getClientRects().length === 1 &&
+                button.scrollWidth <= button.clientWidth + 0.5 &&
+                (!value || value.scrollWidth <= value.clientWidth + 0.5)
+              );
+            }),
             consistentRhythm:
               Math.abs(notice.top - box.bottom - 8) <= 1 &&
               Math.abs(tabs.top - notice.bottom - 8) <= 1 &&

@@ -117,10 +117,9 @@ try {
                   const visible = getComputedStyle(text).display !== 'none';
                   text.style.setProperty('display', 'inline', 'important');
                   text.style.flexShrink = '0';
+                  const rect = node.getBoundingClientRect();
                   const available =
-                    node.getBoundingClientRect().width -
-                    parseFloat(styles.paddingLeft) -
-                    parseFloat(styles.paddingRight);
+                    rect.width - parseFloat(styles.paddingLeft) - parseFloat(styles.paddingRight);
                   const needed =
                     [...label.children].reduce(
                       (sum, child) => sum + child.getBoundingClientRect().width,
@@ -129,21 +128,38 @@ try {
                     (label.children.length - 1) * parseFloat(getComputedStyle(label).columnGap);
                   text.removeAttribute('style');
                   return {
+                    width: rect.width,
                     visible,
                     fits: label.scrollWidth <= label.clientWidth,
-                    fitsThreshold: visible ? available >= needed - 0.1 : available < needed + 1.5,
                     available,
                     needed,
                   };
                 },
               );
-              return { messages, contacts, notices };
+              const noticeWidths = notices.map((item) => item.width);
+              const noticeEqualWidth = Math.max(...noticeWidths) - Math.min(...noticeWidths) <= 0.5;
+              const noticeSynced =
+                notices.every((item) => item.visible) || notices.every((item) => !item.visible);
+              const widestNeeded = Math.max(...notices.map((item) => item.needed));
+              const noticeRowFits = notices.every((item) => item.visible)
+                ? notices.every((item) => item.fits && item.available >= item.needed - 0.1)
+                : notices[0].available < widestNeeded + 2.5;
+              return {
+                messages,
+                contacts,
+                notices,
+                noticeEqualWidth,
+                noticeSynced,
+                noticeRowFits,
+              };
             });
             const label = `${layout}/${theme}/${skin}/${width}/${unread}`;
             if (
               JSON.stringify(result.messages) !== JSON.stringify(result.contacts) ||
               result.contacts.line !== '1px' ||
-              result.notices.some((item) => !item.fitsThreshold || !item.fits)
+              !result.noticeEqualWidth ||
+              !result.noticeSynced ||
+              !result.noticeRowFits
             )
               failures.push({ label, ...result });
             if (output && width === 240 && skin === 'qqnt' && layout === 'split')
