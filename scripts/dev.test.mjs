@@ -697,13 +697,21 @@ test('运行中的开发锁持续刷新心跳，不会被后续启动视为陈�
   const root = await fixture(t);
   const lock = join(root, '.weq-dev/running');
   const ownerPath = join(lock, 'owner.json');
-  const options = { heartbeatMs: 20, staleMs: 100 };
+  let clock = 1_000;
+  const options = { heartbeatMs: 20, staleMs: 100, now: () => clock };
   const release = await acquireProcessLock(lock, {}, options);
   try {
     const first = (await readJson(ownerPath)).heartbeatAt;
-    await new Promise((resolve) => setTimeout(resolve, 150));
-    const latest = (await readJson(ownerPath)).heartbeatAt;
-    assert.ok(latest > first);
+    assert.equal(first, 1_000);
+    // 推进逻辑时钟超过 staleMs，等待心跳落盘新时间戳后再抢锁，避免 CI 调度抖动误判陈旧。
+    clock = 1_200;
+    const deadline = Date.now() + 2_000;
+    let latest = first;
+    while (latest !== clock && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      latest = (await readJson(ownerPath)).heartbeatAt;
+    }
+    assert.equal(latest, clock);
     await assert.rejects(acquireProcessLock(lock, {}, options), ProcessLockBusy);
   } finally {
     await release();
