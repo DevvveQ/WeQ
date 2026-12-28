@@ -105,7 +105,7 @@ import { assistantResourceServer } from './weq_assistant/server';
 import { disposeExternalMcp } from './mcp/external';
 import { disposeElevatedCaptures } from './ipc/routers/wonderful_tools';
 import { disposeUdpCaptures } from './ipc/routers/udp_capture';
-import { shutdownQqSyncIfIdle } from './qq_sync/runtime';
+import { clearQqSyncClosing, markQqSyncClosing, shutdownQqSyncIfIdle } from './qq_sync/runtime';
 import { registerAnalyticsExportIpc } from './analytics_export';
 import { registerChannelIpc } from './channel';
 import { registerQzoneIpc } from './qzone';
@@ -1606,6 +1606,7 @@ async function startDesktop(): Promise<void> {
         isQuitting = false;
         resetQuitPreparation();
         cancelApplicationRestart();
+        for (const root of collectQqSyncRoots()) clearQqSyncClosing(root);
       },
     });
   });
@@ -1820,7 +1821,8 @@ autoUpdater.on('before-quit-for-update', () => {
   cancelApplicationRestart();
   void botRuntime.shutdownAttached('app-update');
   for (const root of collectQqSyncRoots()) {
-    void shutdownQqSyncIfIdle(root).catch((error: unknown) =>
+    markQqSyncClosing(root);
+    void shutdownQqSyncIfIdle(root, 1500, { closing: true }).catch((error: unknown) =>
       logger.warn('更新退出前停止空闲 QQ 代理失败', { error: String(error) }),
     );
   }
@@ -1840,7 +1842,9 @@ if (hasSingleInstanceLock) {
       logger.info('app quit cleanup started', { event: 'app-quit-cleanup-start' });
       try {
         await waitForDatabaseRestore();
-        const accountCleanup = [...accountWindows.keys()].map((runtime) =>
+        const runtimes = [...accountWindows.keys()];
+        const qqSyncRoots = collectQqSyncRoots();
+        const accountCleanup = runtimes.map((runtime) =>
           runtime.run(async () => {
             const ctx = getAppContext();
             await Promise.all([
@@ -1850,18 +1854,28 @@ if (hasSingleInstanceLock) {
             ]);
           }),
         );
-        const qqSyncRoots = collectQqSyncRoots();
+        const qqSyncCleanup = (async () => {
+          for (const root of qqSyncRoots) markQqSyncClosing(root);
+          await Promise.allSettled(
+            runtimes.map((runtime) =>
+              runtime.run(() => getAppContext().services?.qqClientSync?.dispose()),
+            ),
+          );
+          await Promise.all(
+            qqSyncRoots.map((root) =>
+              shutdownQqSyncIfIdle(root, 1500, { closing: true }).catch((error: unknown) =>
+                logger.warn('退出时停止空闲 QQ 代理失败', { error: String(error) }),
+              ),
+            ),
+          );
+        })();
         await Promise.all([
           ...accountCleanup,
+          qqSyncCleanup,
           databaseCheckups.cancelAll(),
           databaseMaintenance.shutdown(),
           assistantResourceServer.shutdown(),
           botRuntime.shutdownAttached('app-quit'),
-          ...qqSyncRoots.map((root) =>
-            shutdownQqSyncIfIdle(root).catch((error: unknown) =>
-              logger.warn('退出时停止空闲 QQ 代理失败', { error: String(error) }),
-            ),
-          ),
           stopDesktopServices?.(),
         ]);
       } finally {

@@ -25,7 +25,7 @@ import {
 import type { RecallJournalEntry } from './recall_journal';
 import type { SyncProxyStatus } from './ipc';
 import { hashDatalineText } from './dataline_echo';
-import { qqSyncRequest, subscribeQqLive } from './runtime';
+import { qqSyncRequest, qqSyncRequestIfRunning, subscribeQqLive } from './runtime';
 import type { LiveDeviceSourceInput } from '../message_device_sources';
 import {
   decodeLivePush,
@@ -427,7 +427,7 @@ export class AccountQqSync {
     const current = this.options.current();
     if (current && this.options.antiRecall && this.options.proxyEnabled()) {
       const generation = createHash('sha256').update(`${current.pid}:${current.key}`).digest('hex');
-      await qqSyncRequest(this.options.root, {
+      await qqSyncRequestIfRunning(this.options.root, {
         op: 'recall-policy',
         uin: String(this.options.session.context.uin),
         generation,

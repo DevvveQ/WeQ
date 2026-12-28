@@ -38,7 +38,9 @@ import {
   encodeDatalineText,
 } from '../../../vendor/weqbot/packages/protocol/src/msg/dataline';
 import {
+  ensureQqSyncProxy,
   isQqSyncProxyEnabled,
+  qqSyncRequestIfRunning,
   resolveExpectedQqSyncBuildId,
   setQqSyncPort,
   setQqSyncProxyEnabled,
@@ -1063,3 +1065,51 @@ it('readQqSyncBuildId 兼容 sha256 与旧 UUID，忽略占位符，expectedBuil
     else globalThis.__WEQ_QQ_SYNC_BUILD_ID__ = previousGlobal;
   }
 });
+
+it('停用或应用退出关闭期间，并发 ensureQqSyncProxy 与 qqSyncRequestIfRunning 不会重新拉起孤儿代理', async () => {
+  const { server: placeholder, port } = await occupyPort();
+  await new Promise<void>((resolve) => placeholder.close(() => resolve()));
+  const { root, configPath, supervisorPath, request, status, stopWorker, startWorker } =
+    workerFixture(port, false, true);
+  try {
+    const firstSupervisor = await startWorker();
+    await request({ op: 'set-enabled', enabled: true });
+    expect(isQqSyncProxyEnabled(root)).toBe(true);
+
+    // 停用与并发 ensureQqSyncProxy 同时发生时，等待控制操作落盘并拒绝，不拉起新进程。
+    const disableExit = once(firstSupervisor, 'exit');
+    const disablePromise = setQqSyncProxyEnabled(root, false);
+    const ensureDuringDisable = ensureQqSyncProxy(root);
+    await disablePromise;
+    await expect(ensureDuringDisable).rejects.toThrow('QQ 代理已关闭');
+    expect((await disableExit)[0]).toBe(0);
+    expect(existsSync(supervisorPath)).toBe(false);
+    expect(JSON.parse(readFileSync(configPath, 'utf8'))).toMatchObject({ enabled: false, port });
+    await expect(status()).rejects.toThrow();
+
+    // 代理未运行时 qqSyncRequestIfRunning 直接返回 undefined，不拉起后台进程。
+    await expect(qqSyncRequestIfRunning(root, { op: 'status' })).resolves.toBeUndefined();
+    expect(existsSync(supervisorPath)).toBe(false);
+
+    // 模拟应用退出阶段 closing=true：关闭空闲代理后，即使 enabled 仍为 true 也不再自动拉起。
+    const closing = workerFixture(port, false, true);
+    try {
+      const secondSupervisor = await closing.startWorker();
+      await closing.request({ op: 'set-enabled', enabled: true });
+      expect(isQqSyncProxyEnabled(closing.root)).toBe(true);
+      const closingExit = once(secondSupervisor, 'exit');
+      await expect(shutdownQqSyncIfIdle(closing.root, 1500, { closing: true })).resolves.toEqual({
+        stopped: true,
+        tunnels: 0,
+      });
+      expect((await closingExit)[0]).toBe(0);
+      expect(existsSync(closing.supervisorPath)).toBe(false);
+      await expect(ensureQqSyncProxy(closing.root)).rejects.toThrow('QQ 同步代理正在退出');
+      expect(existsSync(closing.supervisorPath)).toBe(false);
+    } finally {
+      await closing.stopWorker();
+    }
+  } finally {
+    await stopWorker();
+  }
+}, 20000);

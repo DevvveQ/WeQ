@@ -3645,6 +3645,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           }
           accountEventBus.emit('onlineCredentialsReady', { at: Date.now() });
           mail.credentialsAvailable();
+          if (this.account === session) this.services?.unreadInfo.flushDeferredReports();
           startAccountOneBot(this, session);
         },
         () => accountEventBus.emit('groupJoinEffectsChanged'),

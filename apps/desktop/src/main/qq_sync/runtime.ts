@@ -26,6 +26,8 @@ declare global {
 
 const starting = new Map<string, Promise<{ config: SyncProxyConfig; status: SyncProxyStatus }>>();
 const controlOps = new Map<string, Promise<void>>();
+const closingRoots = new Set<string>();
+const disablingRoots = new Set<string>();
 const enabledByRoot = new Map<string, { enabled: boolean; expiresAt: number }>();
 const expectedBuildIds = new Map<string, string>();
 const moduleDir = dirname(fileURLToPath(import.meta.url));
@@ -43,7 +45,16 @@ export function resolveExpectedQqSyncBuildId(entry: string): string | undefined 
   return buildId;
 }
 
+export function markQqSyncClosing(root: string): void {
+  closingRoots.add(root);
+}
+
+export function clearQqSyncClosing(root: string): void {
+  closingRoots.delete(root);
+}
+
 export function isQqSyncProxyEnabled(root: string): boolean {
+  if (disablingRoots.has(root)) return false;
   const now = Date.now();
   const cached = enabledByRoot.get(root);
   if (cached && cached.expiresAt > now) return cached.enabled;
@@ -214,11 +225,28 @@ async function persistConfig(root: string, config: SyncProxyConfig): Promise<voi
   await writeFileAtomic(join(root, 'qq-client-sync', 'config.json'), JSON.stringify(config));
 }
 
-async function ensureQqSyncController(root: string, deferListen = false) {
+async function ensureQqSyncController(
+  root: string,
+  deferListen = false,
+  options?: { allowDisabled?: boolean },
+) {
+  const allowDisabled = options?.allowDisabled === true;
+  if (closingRoots.has(root)) throw new Error('QQ 同步代理正在退出');
   const prior = starting.get(root);
   if (prior) return prior;
   const promise = (async () => {
-    const config = await ensureConfig(root);
+    const readFreshConfig = async (): Promise<SyncProxyConfig> => {
+      if (closingRoots.has(root)) throw new Error('QQ 同步代理正在退出');
+      if (!allowDisabled && disablingRoots.has(root)) throw new Error('QQ 代理已关闭');
+      if (allowDisabled) return ensureConfig(root);
+      const current = await loadConfig(root);
+      if (!current || current.enabled === false) {
+        enabledByRoot.set(root, { enabled: false, expiresAt: Date.now() + 1000 });
+        throw new Error('QQ 代理已关闭');
+      }
+      return current;
+    };
+    let config = await readFreshConfig();
     const entry = resolveChildWorkerPath('qqSyncWorker.mjs', moduleDir);
     const expectedBuildId = resolveExpectedQqSyncBuildId(entry);
     const isCurrent = (candidate: SyncProxyStatus | undefined): boolean =>
@@ -227,9 +255,13 @@ async function ensureQqSyncController(root: string, deferListen = false) {
           (candidate.protocolVersion ?? 1) >= QQ_SYNC_CONTROL_VERSION &&
           (!expectedBuildId || candidate.buildId === expectedBuildId),
       );
-    const readStatus = () => requestProxy<SyncProxyStatus>(config, { op: 'status' }, 1000);
-    const status = await readStatus().catch(() => undefined);
-    if (status && isCurrent(status) && !status.stopping) return { config, status };
+    const readStatus = (target: SyncProxyConfig) =>
+      requestProxy<SyncProxyStatus>(target, { op: 'status' }, 1000);
+    const status = await readStatus(config).catch(() => undefined);
+    if (status && isCurrent(status) && !status.stopping) {
+      if (closingRoots.has(root)) throw new Error('QQ 同步代理正在退出');
+      return { config, status };
+    }
     if (status?.stopping) {
       await waitForControllerExit(root, status.pid);
     } else if (status) {
@@ -255,6 +287,8 @@ async function ensureQqSyncController(root: string, deferListen = false) {
       );
       await stopController(root, status.pid);
     }
+    // 等旧进程退出的窗口里可能已触发停用或应用退出，拉起新监护前复核最新状态。
+    config = await readFreshConfig();
     const child = spawn(
       process.execPath,
       [
@@ -278,7 +312,7 @@ async function ensureQqSyncController(root: string, deferListen = false) {
     await launched;
     for (let attempt = 0; attempt < 30; attempt++) {
       await new Promise((resolve) => setTimeout(resolve, 200));
-      const current = await readStatus().catch(() => undefined);
+      const current = await readStatus(config).catch(() => undefined);
       if (current && isCurrent(current)) return { config, status: current };
     }
     throw new Error(status ? 'QQ 同步代理升级后未就绪' : 'QQ 同步代理控制进程未就绪');
@@ -292,8 +326,14 @@ async function ensureQqSyncController(root: string, deferListen = false) {
 }
 
 export async function ensureQqSyncProxy(root: string): Promise<SyncProxyConfig> {
+  if (closingRoots.has(root)) throw new Error('QQ 同步代理正在退出');
   if (!isQqSyncProxyEnabled(root)) throw new Error('QQ 代理已关闭');
+  while (controlOps.has(root)) {
+    await controlOps.get(root);
+  }
+  if (closingRoots.has(root)) throw new Error('QQ 同步代理正在退出');
   const { config, status } = await ensureQqSyncController(root);
+  if (closingRoots.has(root)) throw new Error('QQ 同步代理正在退出');
   if (status.running) return { ...config, port: status.port ?? config.port };
   const { port } = await requestProxy<{ port: number }>(config, { op: 'listen' });
   return { ...config, port };
@@ -303,10 +343,14 @@ export async function setQqSyncProxyEnabled(root: string, enabled: boolean): Pro
   return withControlOp(root, async () => {
     try {
       if (enabled) {
-        const { config } = await ensureQqSyncController(root, true);
+        await starting.get(root)?.catch(() => undefined);
+        const { config } = await ensureQqSyncController(root, true, { allowDisabled: true });
         await requestProxy(config, { op: 'set-enabled', enabled: true });
         return;
       }
+      // 停用期间立即封锁启用判断与在途拉起，避免并发请求或 1s 缓存过期后重新拉起代理。
+      disablingRoots.add(root);
+      enabledByRoot.delete(root);
       await starting.get(root)?.catch(() => undefined);
       const config = await loadConfig(root);
       if (!config) return;
@@ -340,6 +384,7 @@ export async function setQqSyncProxyEnabled(root: string, enabled: boolean): Pro
         await waitForControllerExit(root, status.pid);
       }
     } finally {
+      disablingRoots.delete(root);
       enabledByRoot.delete(root);
       isQqSyncProxyEnabled(root);
     }
@@ -373,7 +418,9 @@ export async function setQqSyncPort(root: string, port: number): Promise<{ port:
 export async function shutdownQqSyncIfIdle(
   root: string,
   timeoutMs = 1500,
+  options?: { closing?: boolean },
 ): Promise<{ stopped: boolean; tunnels: number }> {
+  if (options?.closing) closingRoots.add(root);
   return withControlOp(root, async () => {
     await starting.get(root)?.catch(() => undefined);
     const config = await loadConfig(root);
@@ -415,6 +462,18 @@ export async function shutdownQqSyncIfIdle(
 
 export async function qqSyncRequest<T>(root: string, request: SyncProxyRequest): Promise<T> {
   return requestProxy<T>(await ensureQqSyncProxy(root), request);
+}
+
+/** 仅在代理仍在运行且未进入退出阶段时发送控制指令，不触发按需拉起。 */
+export async function qqSyncRequestIfRunning<T>(
+  root: string,
+  request: SyncProxyRequest,
+): Promise<T | undefined> {
+  const config = await loadConfig(root);
+  if (!config) return undefined;
+  const status = await readRunningStatus(config).catch(() => undefined);
+  if (!status || status.stopping) return undefined;
+  return requestProxy<T>(config, request);
 }
 /** Event-driven control socket. Returning closes it and lets the account loop reconnect. */
 export async function subscribeQqLive(
