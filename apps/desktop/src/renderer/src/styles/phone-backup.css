@@ -675,7 +675,7 @@ html[data-theme='dark'] .weq-phone-backup-online.is-online {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 13px 14px 12px;
+  padding: 12px 14px;
   border: 1px solid var(--weq-border-subtle);
   border-radius: 14px;
   background: color-mix(in srgb, var(--weq-bg-elevated) 32%, var(--weq-bg-surface));

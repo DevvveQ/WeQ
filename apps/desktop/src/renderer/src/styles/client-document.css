@@ -11,8 +11,11 @@
   flex: 0 0 auto;
   align-items: center;
   gap: 8px;
-  padding: 4px 8px 4px 16px;
+  padding: 4px 16px;
   border-bottom: 1px solid var(--weq-border-subtle);
+}
+.weq-client-document > header > :is(a, button):last-child {
+  margin-inline-end: calc(var(--weq-icon-btn-optical-inset, 4px) * -2);
 }
 .weq-client-document > header strong {
   flex: 1;

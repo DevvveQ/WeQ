@@ -8,7 +8,7 @@
   --weq-msg-chip-line-height: 1.3;
   --weq-msg-chip-padding-x: 8px;
   --weq-msg-chip-gap: 4px;
-  --weq-msg-chip-radius: 999px;
+  --weq-msg-chip-radius: var(--weq-radius-pill, 999px);
   --weq-msg-status-radius: 6px;
   --weq-msg-meta-side-gap: 8px;
   --weq-msg-meta-max-width: min(168px, max(64px, 18vw));

@@ -51,7 +51,7 @@
   grid-template-columns: 42px minmax(0, 1fr) 22px;
   align-items: center;
   gap: 12px;
-  padding: 7px 14px 7px 18px;
+  padding: 7px 16px;
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -805,7 +805,7 @@
 
 :where(html[data-weq-layout='single']) .direct-relation-badge {
   max-width: 76px;
-  padding-inline: 4px 6px;
+  padding-inline: 5px;
   font-size: 10px;
 }
 

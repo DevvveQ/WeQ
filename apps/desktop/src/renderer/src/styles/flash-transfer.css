@@ -97,8 +97,11 @@ html[data-theme='dark'] .weq-ft-history {
   align-items: center;
   gap: 6px;
   flex: 0 0 auto;
-  padding: 12px 12px 10px 16px;
+  padding: 10px 16px;
   border-bottom: 1px solid var(--weq-border-subtle);
+}
+.weq-ft-history-head > button:last-child {
+  margin-inline-end: calc(var(--weq-icon-btn-optical-inset, 4px) * -1);
 }
 .weq-ft-history-heading {
   display: flex;

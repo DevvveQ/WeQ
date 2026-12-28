@@ -20,7 +20,7 @@
 }
 .weq-deleted > .selection-bar {
   flex: none;
-  padding: 6px 26px 8px 18px;
+  padding: 8px 18px;
   border-top: 1px solid var(--weq-border-subtle);
 }
 .weq-preview-message-note {

@@ -195,7 +195,11 @@
 
 .weq-set-tokenfield {
   width: 260px;
-  padding: 4px 6px 4px 10px;
+  padding: 4px 10px;
+}
+
+.weq-set-tokenfield > button:last-child {
+  margin-inline-end: calc(var(--weq-icon-btn-optical-inset, 4px) * -1);
 }
 
 .weq-set-token-input {

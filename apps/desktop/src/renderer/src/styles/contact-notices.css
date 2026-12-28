@@ -150,18 +150,26 @@ html[data-theme] .weq-notice-dialog.weq-notice-panel {
   grid-row: 1;
   align-self: center;
   width: fit-content;
-  max-width: 100%;
+  max-width: calc(100% + var(--weq-pill-md-pad, 3px));
   height: auto;
   min-height: 36px;
-  gap: 10px;
-  padding-inline-end: 4px;
+  gap: 8px;
+  padding-block: var(--weq-pill-md-pad, 3px);
+  padding-inline: var(--weq-pill-md-pad, 3px) var(--weq-pill-md-end, 10px);
+  margin-block: calc(var(--weq-pill-md-pad, 3px) * -1);
+  margin-inline-start: calc(var(--weq-pill-md-pad, 3px) * -1);
   justify-content: flex-start;
-  border-radius: 8px;
+  border-radius: var(--weq-radius-pill, 999px);
   text-align: left;
   font: inherit;
   font-size: 14px;
   font-weight: 600;
   color: var(--weq-fg-primary);
+}
+
+.weq-notice-dialog .notice-avatar-button.notice-identity:hover {
+  opacity: 1;
+  background: var(--muted);
 }
 
 .weq-notice-dialog .notice-identity .avatar {

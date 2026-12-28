@@ -85,7 +85,7 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 8px 6px 11px;
+  padding: 6px 10px;
   border-bottom: 1px solid color-mix(in srgb, var(--im-color-line, #dedede) 60%, transparent);
   color: var(--weq-fg-secondary, #666666);
 }
@@ -972,7 +972,7 @@ html[data-theme='dark'] .ark-map {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 7px 8px 7px 11px;
+  padding: 7px 10px;
   border-top: 1px solid color-mix(in srgb, var(--im-color-line, #dedede) 74%, transparent);
 }
 

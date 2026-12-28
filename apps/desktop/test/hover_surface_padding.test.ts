@@ -1,4 +1,5 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 interface ParsedRule {
@@ -36,7 +37,7 @@ function parseCssRules(path: string): ParsedRule[] {
       const bodyStart = j + 1;
       const bodyEnd = k - 1;
       if (header.startsWith('@')) {
-        if (/^@(media|supports|layer|container)\b/.test(header)) {
+        if (/^@(media|supports|layer|container|scope)\b/.test(header)) {
           walk(bodyStart, bodyEnd, parentSel);
         }
       } else {
@@ -109,7 +110,74 @@ function splitCssTokens(value: string): string[] {
     cur += ch;
   }
   if (cur) out.push(cur);
-  return out;
+  return out.filter((token) => token !== '!important');
+}
+
+function normalizePaddingToken(token: string | null): string | null {
+  if (token === null) return null;
+  const s = token
+    .replace(/\s*!important\s*$/, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return /^0(?:px|rem|em|%)$/.test(s) ? '0' : s;
+}
+
+function extractPaddingSides(decls: Map<string, string>) {
+  let top: string | null = null;
+  let right: string | null = null;
+  let bottom: string | null = null;
+  let left: string | null = null;
+
+  const pad = decls.get('padding');
+  if (pad) {
+    const t = splitCssTokens(pad);
+    if (t.length === 1) {
+      top = right = bottom = left = normalizePaddingToken(t[0]!);
+    } else if (t.length === 2) {
+      top = bottom = normalizePaddingToken(t[0]!);
+      right = left = normalizePaddingToken(t[1]!);
+    } else if (t.length === 3) {
+      top = normalizePaddingToken(t[0]!);
+      right = left = normalizePaddingToken(t[1]!);
+      bottom = normalizePaddingToken(t[2]!);
+    } else if (t.length >= 4) {
+      top = normalizePaddingToken(t[0]!);
+      right = normalizePaddingToken(t[1]!);
+      bottom = normalizePaddingToken(t[2]!);
+      left = normalizePaddingToken(t[3]!);
+    }
+  }
+  const block = decls.get('padding-block');
+  if (block) {
+    const t = splitCssTokens(block);
+    if (t.length === 1) top = bottom = normalizePaddingToken(t[0]!);
+    else if (t.length >= 2) {
+      top = normalizePaddingToken(t[0]!);
+      bottom = normalizePaddingToken(t[1]!);
+    }
+  }
+  const inline = decls.get('padding-inline');
+  if (inline) {
+    const t = splitCssTokens(inline);
+    if (t.length === 1) left = right = normalizePaddingToken(t[0]!);
+    else if (t.length >= 2) {
+      left = normalizePaddingToken(t[0]!);
+      right = normalizePaddingToken(t[1]!);
+    }
+  }
+  if (decls.has('padding-top') || decls.has('padding-block-start')) {
+    top = normalizePaddingToken(decls.get('padding-top') ?? decls.get('padding-block-start')!);
+  }
+  if (decls.has('padding-right') || decls.has('padding-inline-end')) {
+    right = normalizePaddingToken(decls.get('padding-right') ?? decls.get('padding-inline-end')!);
+  }
+  if (decls.has('padding-bottom') || decls.has('padding-block-end')) {
+    bottom = normalizePaddingToken(decls.get('padding-bottom') ?? decls.get('padding-block-end')!);
+  }
+  if (decls.has('padding-left') || decls.has('padding-inline-start')) {
+    left = normalizePaddingToken(decls.get('padding-left') ?? decls.get('padding-inline-start')!);
+  }
+  return { top, right, bottom, left };
 }
 
 function parseLengthPx(token: string): number | 'var' | null {
@@ -120,44 +188,14 @@ function parseLengthPx(token: string): number | 'var' | null {
 }
 
 function inlinePaddingSides(decls: Map<string, string>): Array<number | 'var'> {
-  const sides: Array<number | 'var'> = [];
-  const pad = decls.get('padding');
-  if (pad) {
-    const tokens = splitCssTokens(pad);
-    const horizontal =
-      tokens.length === 1
-        ? [tokens[0]!, tokens[0]!]
-        : tokens.length === 2 || tokens.length === 3
-          ? [tokens[1]!, tokens[1]!]
-          : [tokens[1]!, tokens[3]!];
-    for (const token of horizontal) {
-      const parsed = parseLengthPx(token);
-      if (parsed !== null) sides.push(parsed);
-    }
+  const { left, right } = extractPaddingSides(decls);
+  const out: Array<number | 'var'> = [];
+  for (const val of [left, right]) {
+    if (val === null) continue;
+    const parsed = parseLengthPx(val);
+    if (parsed !== null) out.push(parsed);
   }
-  const inline = decls.get('padding-inline');
-  if (inline) {
-    sides.length = 0;
-    const tokens = splitCssTokens(inline);
-    const horizontal = tokens.length === 1 ? [tokens[0]!, tokens[0]!] : [tokens[0]!, tokens[1]!];
-    for (const token of horizontal) {
-      const parsed = parseLengthPx(token);
-      if (parsed !== null) sides.push(parsed);
-    }
-  }
-  for (const prop of [
-    'padding-left',
-    'padding-right',
-    'padding-inline-start',
-    'padding-inline-end',
-  ]) {
-    const val = decls.get(prop);
-    if (val) {
-      const parsed = parseLengthPx(val);
-      if (parsed !== null) sides.push(parsed);
-    }
-  }
-  return sides;
+  return out;
 }
 
 function expectInlinePaddingAtLeast(decls: Map<string, string>, minPx: number, label: string) {
@@ -170,36 +208,92 @@ function expectInlinePaddingAtLeast(decls: Map<string, string>, minPx: number, l
   }
 }
 
-describe('透明悬停面呼吸边距一致性', () => {
-  it('样式入口已引入共享悬停底色变量并声明全部边距 token', () => {
+function expectConcentricPill(decls: Map<string, string>, label: string, expectedToken?: string) {
+  const { top, right, bottom, left } = extractPaddingSides(decls);
+  expect(top, `${label} 缺少 top padding`).not.toBeNull();
+  expect(bottom, `${label} 缺少 bottom padding`).not.toBeNull();
+  expect(left, `${label} 缺少 left padding`).not.toBeNull();
+  expect(right, `${label} 缺少 right padding`).not.toBeNull();
+  expect(top, `${label} 上下边距必须一致`).toBe(bottom);
+  expect(left, `${label} 左侧头像边距必须与上下严格等距同心`).toBe(top);
+  if (expectedToken) {
+    expect(top, `${label} 应复用 ${expectedToken}`).toContain(expectedToken);
+  }
+  expect(decls.get('border-radius') ?? '', `${label} 应复用 --weq-radius-pill`).toContain(
+    '--weq-radius-pill',
+  );
+}
+
+function expectSymmetricPadding(decls: Map<string, string>, label: string) {
+  const { top, right, bottom, left } = extractPaddingSides(decls);
+  if (top !== null && bottom !== null) {
+    expect(top, `${label} 上下 padding 应对称`).toBe(bottom);
+  }
+  if (left !== null && right !== null) {
+    expect(left, `${label} 左右 padding 应对称`).toBe(right);
+  }
+}
+
+function listCssFiles(dir: string, out: string[] = []): string[] {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name.startsWith('.')) continue;
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) listCssFiles(full, out);
+    else if (entry.name.endsWith('.css')) out.push(full);
+  }
+  return out;
+}
+
+describe('透明悬停面与全站同心胶囊边距一致性', () => {
+  it('样式入口已引入共享悬停与胶囊变量并声明全部统一 token', () => {
     const indexCss = readFileSync('src/renderer/src/styles/index.css', 'utf8');
     expect(indexCss).toContain("@import './hover-surface.css';");
 
     const hoverCss = readFileSync('src/renderer/src/styles/hover-surface.css', 'utf8');
     for (const token of [
+      '--weq-radius-pill',
+      '--weq-pill-sm-pad',
+      '--weq-pill-sm-end',
+      '--weq-pill-md-pad',
+      '--weq-pill-md-end',
+      '--weq-pill-lg-pad',
+      '--weq-pill-lg-end',
       '--weq-ghost-pad-compact-y',
       '--weq-ghost-pad-compact-x',
-      '--weq-ghost-pad-identity-y',
-      '--weq-ghost-pad-identity-start',
-      '--weq-ghost-pad-identity-end',
+      '--weq-ghost-pad-pill-y',
+      '--weq-ghost-pad-pill-x',
       '--weq-ghost-pad-row-x',
       '--weq-ghost-pad-media',
+      '--weq-icon-btn-optical-inset',
     ]) {
       expect(hoverCss).toContain(token);
     }
+    expect(hoverCss).not.toContain('--weq-ghost-pad-identity-start');
+    expect(hoverCss).not.toContain('--weq-ghost-pad-identity-end');
   });
 
-  it('顶栏我的名片与图文身份链接在悬停态均有内边距，且跨文件特异性不被通用按钮覆写', () => {
+  it('顶栏我的名片、在线状态与全站图文身份链接统一采用同心胶囊与对称悬停留白', () => {
     const identityRules = parseCssRules('src/renderer/src/styles/identity-links.css');
 
     const titleSelf = identityRules.find(
       (rule) => rule.selector === '.weq-title-profile-avatar.weq-self-identity-link',
     );
     expect(titleSelf).toBeDefined();
-    expect(titleSelf!.decls.get('padding-block')).toContain('--weq-ghost-pad-identity-y');
-    expectInlinePaddingAtLeast(titleSelf!.decls, 4, '顶栏我的名片');
+    expectConcentricPill(titleSelf!.decls, '顶栏我的名片', '--weq-pill-lg-pad');
+    expect(titleSelf!.decls.get('height')).toBe('auto');
 
-    // 窄屏持久搜索与非持久展开搜索在隐藏昵称时均同步恢复纯头像 36×36 居中。
+    // 顶栏可点击在线状态具备对称胶囊悬停态。
+    const selfProfileRules = parseCssRules('src/renderer/src/styles/self-profile.css');
+    const titleStatus = selfProfileRules.find(
+      (rule) =>
+        rule.selector ===
+        '.app-title-bar-user > .weq-self-online-status.weq-title-online-status:not(.is-readonly)',
+    );
+    expect(titleStatus).toBeDefined();
+    expectSymmetricPadding(titleStatus!.decls, '顶栏在线状态胶囊');
+    expect(titleStatus!.decls.get('border-radius')).toContain('--weq-radius-pill');
+
+    // 窄屏持久搜索与非持久展开搜索在隐藏昵称时均同步恢复 36×36 同心纯头像。
     for (const [file, marker] of [
       ['src/renderer/src/styles/titlebar-search.css', 'is-persistent'],
       ['src/renderer/src/styles/workspace-tools.css', 'is-expanded:not(.is-persistent)'],
@@ -211,6 +305,8 @@ describe('透明悬停面呼吸边距一致性', () => {
       );
       expect(reset, `${file} 缺少窄屏纯头像重置`).toBeDefined();
       expect(reset!.decls.get('width')).toBe('36px');
+      expect(reset!.decls.get('height')).toBe('36px');
+      expect(reset!.decls.get('padding')).toContain('--weq-pill-lg-pad');
     }
 
     const qznIdentity = identityRules.find(
@@ -225,8 +321,14 @@ describe('透明悬停面呼吸边距一致性', () => {
     expect(qznIdentity!.selector).toContain(
       '.weq-profile-interactions button.weq-qzn-identity-link',
     );
-    expect(qznIdentity!.decls.get('padding-block')).toContain('--weq-ghost-pad-identity-y');
-    expectInlinePaddingAtLeast(qznIdentity!.decls, 4, '图文身份链接');
+    expectConcentricPill(qznIdentity!.decls, '图文身份链接', '--weq-pill-md-pad');
+
+    // 通知卡片身份区同样遵守同心胶囊规范，不再出现 0 / 4 / 0 / 0 贴边。
+    const noticeIdentity = parseCssRules('src/renderer/src/styles/contact-notices.css').find(
+      (rule) => rule.selector === '.weq-notice-dialog .notice-avatar-button.notice-identity',
+    );
+    expect(noticeIdentity).toBeDefined();
+    expectConcentricPill(noticeIdentity!.decls, '通知卡片身份区', '--weq-pill-md-pad');
 
     // 纯文本 .weq-qzn-person-link 才清零 padding，不得覆盖带头像的 .weq-qzn-identity-link。
     const zeroPersonRules = identityRules.filter(
@@ -274,13 +376,110 @@ describe('透明悬停面呼吸边距一致性', () => {
     expect(likePopoverButton!.decls.get('padding')).toBeUndefined();
   });
 
-  it('资料卡来源群、自己名片编辑字段、媒体徽章与群成员预览均保留悬停留白', () => {
-    const friendClue = parseCssRules('src/renderer/src/styles/friend-clue.css').find(
-      (rule) => rule.selector === '.weq-friend-source-group',
-    );
-    expect(friendClue).toBeDefined();
-    expectInlinePaddingAtLeast(friendClue!.decls, 4, '.weq-friend-source-group');
+  it('全站头像胶囊严格同心、返回按钮与轻徽章严格双轴对称', () => {
+    const concentricCases: Array<[string, string, string | undefined, string]> = [
+      [
+        'src/renderer/src/styles/friend-clue.css',
+        '.weq-friend-source-group',
+        '--weq-pill-md-pad',
+        '资料卡来源群',
+      ],
+      [
+        'src/renderer/src/styles/merge-forward-editor.css',
+        '.weq-mf-sender-chip',
+        '--weq-pill-md-pad',
+        '合并转发发送人胶囊',
+      ],
+      [
+        'src/renderer/src/styles/index.css',
+        '.group-keyword-member',
+        '--weq-pill-md-pad',
+        '群关键词成员胶囊',
+      ],
+      [
+        'src/renderer/src/styles/group-events.css',
+        '.weq-group-events-participant',
+        '--weq-pill-sm-pad',
+        '群活动参与者胶囊',
+      ],
+      [
+        'src/renderer/src/styles/guild-compose.css',
+        '.weq-guild-compose-mention',
+        '--weq-pill-sm-pad',
+        '频道 @ 提及胶囊',
+      ],
+      [
+        'src/renderer/src/im-template/styles/emoji.css',
+        '.msg-reaction',
+        '--weq-pill-sm-pad',
+        '消息贴表情胶囊',
+      ],
+      [
+        'src/renderer/src/im-template/styles/chat.css',
+        '.weq-group-join-effect',
+        undefined,
+        '进群特效胶囊',
+      ],
+    ];
 
+    for (const [file, selector, token, label] of concentricCases) {
+      const rule = parseCssRules(file).find((item) => item.selector === selector);
+      expect(rule, `${label} (${file}) 未命中`).toBeDefined();
+      expectConcentricPill(rule!.decls, label, token);
+    }
+
+    // 返回按钮与轻徽章统一采用 --weq-radius-pill + 双轴对称 padding。
+    const symmetricPillCases: Array<[string, string, string]> = [
+      ['src/renderer/src/styles/index.css', '.weq-mface-detail-back', '表情详情返回钮'],
+      ['src/renderer/src/styles/cache.css', '.weq-clean-back', '清理向导返回钮'],
+      ['src/renderer/src/styles/gift-mall.css', '.weq-gift-detail-back', '礼物详情返回钮'],
+      ['src/renderer/src/styles/db-repair-maintenance.css', '.weq-dbm-back', '数据库报告返回钮'],
+      ['src/renderer/src/im-template/styles/base.css', '.direct-relation-badge', '亲密关系徽章'],
+      ['src/renderer/src/styles/yundong.css', '.weq-yundong-title-badge', 'QQ 运动称号徽章'],
+      ['src/renderer/src/styles/gray-tip-message.css', '.weq-graytip-fold-action', '灰条折叠操作'],
+      ['src/renderer/src/styles/group-events.css', '.weq-ge-quote-toggle', '群事件引用开关'],
+    ];
+
+    for (const [file, selector, label] of symmetricPillCases) {
+      const rule = parseCssRules(file).find((item) => item.selector === selector);
+      expect(rule, `${label} (${file}) 未命中`).toBeDefined();
+      expectSymmetricPadding(rule!.decls, label);
+      expect(rule!.decls.get('border-radius') ?? '', `${label} 应复用 --weq-radius-pill`).toContain(
+        '--weq-radius-pill',
+      );
+    }
+
+    // 皮肤层与全局元数据变量不得静默遮蔽或覆写胶囊圆角。
+    const msgMetaRoot = parseCssRules('src/renderer/src/styles/message-metadata.css').find(
+      (rule) => rule.selector === ':root',
+    );
+    expect(msgMetaRoot?.decls.get('--weq-msg-chip-radius')).toContain('--weq-radius-pill');
+
+    const compAppearanceRules = parseCssRules('src/renderer/src/styles/component-appearance.css');
+    const compRadiusRule = compAppearanceRules.find(
+      (rule) =>
+        rule.selector.includes("[class*='-chip']") &&
+        rule.decls.get('border-radius')?.includes('--weq-control-radius'),
+    );
+    expect(compRadiusRule?.selector).toContain('.weq-mf-sender-chip');
+    expect(compRadiusRule?.selector).toContain('.weq-graytip-fold-action');
+
+    const compBorderRule = compAppearanceRules.find(
+      (rule) =>
+        rule.selector.includes("[class*='-chip']") && rule.decls.get('border-style') === 'solid',
+    );
+    expect(compBorderRule?.selector).toContain('.weq-mf-sender-chip');
+    expect(compBorderRule?.selector).toContain('.weq-graytip-fold-action');
+
+    const yunliRadiusRule = parseCssRules('src/renderer/src/styles/yunli-appearance.css').find(
+      (rule) =>
+        rule.selector.includes('.weq-qzn button') &&
+        rule.decls.get('border-radius')?.includes('--weq-radius-control'),
+    );
+    expect(yunliRadiusRule?.selector).toContain('.weq-qzn-identity-link');
+  });
+
+  it('资料卡自己名片编辑字段、媒体徽章与群成员预览均保留悬停留白', () => {
     const selfField = parseCssRules('src/renderer/src/styles/self-profile-card.css').find(
       (rule) => rule.selector === '.weq-self-field-display > button.weq-self-field-value',
     );
@@ -427,5 +626,113 @@ describe('透明悬停面呼吸边距一致性', () => {
       expect(rule, `${label} (${file}) 未命中`).toBeDefined();
       expectInlinePaddingAtLeast(rule!.decls, minPx, label);
     }
+  });
+
+  it('全仓样式不新增裸左右不等 padding，仅放行同心胶囊、安全区与结构性让位', () => {
+    // 已知结构性布局让位（绝对定位角标/关闭钮、树形/层级缩进、分栏边沟、左色条补偿、滚动条让位、双按钮联体胶囊）。
+    const structuralAllowlist = new Set([
+      'im-template/styles/chat.css::.message-scroll',
+      'im-template/styles/composer-media-tray.css::.composer-media-tray',
+      'im-template/styles/composer-media-tray.css::.composer-media-tray > .composer-single-card',
+      'im-template/styles/composer-media.css::.ai-voice-chip-pick',
+      "im-template/styles/responsive.css:::where(html[data-weq-layout='single']) .message-scroll",
+      "im-template/styles/responsive.css:::where(html[data-weq-layout='single']) .mobile-composer-expanded-editor",
+      "im-template/styles/responsive.css:::where(html[data-weq-layout='single']) .chat-pane.mobile-composer-long .mobile-composer-expanded-editor",
+      "im-template/styles/responsive.css:::where(html[data-weq-layout='single']) .mobile-sidebar-actions .sidebar-add-menu button",
+      'styles/annual-report.css::.weq-ov-band-cell',
+      'styles/annual-report.css::.weq-sp-band-cell',
+      'styles/annual-report.css::.weq-dev-band-cell',
+      'styles/annual-report.css::.weq-qzshare-pages',
+      'styles/annual-report.css::.weq-qzshare-page',
+      'styles/annual-report.css::.weq-qzshare-compose',
+      'styles/bootstrap-select.css::.weq-account-workspace .weq-account-section-head',
+      'styles/bootstrap-select.css::.weq-account-section-head',
+      'styles/bootstrap-select.css::.weq-account-detail',
+      'styles/cache.css::.weq-clean-variants',
+      'styles/cache.css::.weq-pb-row',
+      'styles/cache.css::.weq-pb-add',
+      'styles/channel.css::.weq-channel-sidebar-heading',
+      'styles/channel.css::.weq-channel-subchannels',
+      'styles/contact-card.css::.weq-member-pop.weq-contact-card:not(.weq-group-page) > .weq-contact-card-body, .weq-member-pop.weq-contact-card:not(.weq-group-page) > .weq-group-page-content > .weq-contact-card-body',
+      'styles/contact-notices.css::.app-shell .weq-notice-dialog .notice-card-request, .weq-notice-dialog .notice-card-request',
+      'styles/conversation-settings.css::.weq-conversation-settings-pane .weq-cvs-body-head',
+      'styles/conversation-settings.css::.weq-conversation-settings-pane .weq-cvs-nav',
+      'styles/database-maintenance-progress.css::.weq-db-progress-stage .weq-db-progress-entry',
+      'styles/database-maintenance-progress.css::.weq-db-progress-substeps .weq-db-progress-entry',
+      'styles/db-repair-maintenance.css::.weq-dbm-metrics > div',
+      'styles/db-repair-maintenance.css::.weq-dbm-report-metrics > div',
+      "styles/desktop-panes.css::html[data-theme][data-component-style='yunli']:not([data-weq-layout='single']) .app-shell-root > .app-shell",
+      'styles/export.css::.weq-exp-kinds-wrap',
+      'styles/external-rkey-servers.css::.weq-set-about-list',
+      'styles/favorite-emoji-import.css::.weq-favorite-import-body ul',
+      'styles/frozen-lists.css::.weq-cap-hexdump-body .weq-cap-hx-off',
+      'styles/group-call.css::.weq-group-call-stage-column',
+      'styles/index.css::.app-shell .notice-card-request',
+      'styles/index.css::.weq-asst-notes-body',
+      'styles/index.css::.weq-asst-compaction-body',
+      'styles/index.css::.weq-compose-reply-card',
+      'styles/index.css::.group-keyword-search input',
+      'styles/index.css::.weq-cvs-body-head',
+      "styles/liuli-appearance.css::html[data-theme][data-component-style='liuli']:not([data-weq-layout='single']) .app-shell-root > .app-shell",
+      'styles/market-face-popover.css::.weq-mface-popover .weq-mface-lb-head',
+      'styles/message-batch-action.css::.weq-message-batch-reply-excerpt',
+      "styles/message-metadata.css::html:not([data-weq-layout='single']) .message-line.mine .weq-message-side:has(> :is(.weq-message-repeat, .weq-message-sending)):not( :has(> .weq-message-provenance.is-side:not(.is-hover-only)) )",
+      'styles/page-chrome.css::html[data-theme] .weq-workspace-page .weq-wtools-brand',
+      'styles/person-history.css::.weq-history-scroll',
+      'styles/qzone.css::.weq-qzn-related-detail',
+      "styles/responsive-layout.css::html[data-weq-mobile-client='true'][data-weq-layout='wide'] :where( .app-shell-root[data-weq-compact-viewport] ) .chat-pane:not( .composer-collapsed, .selection-mode, .without-composer, .has-composer-media, .has-composer-extensions, .has-composer-panel-replaces-editor ) >> & > .composer:has(> .composer-send-controls) > .composer-editor",
+      'styles/search-scope.css::.weq-search-contact-groups',
+      'styles/self-online-status.css::.weq-contact-self-status-row',
+      'styles/settings-navigation.css::.weq-settings-nav-heading',
+      'styles/settings-services.css::.weq-rkey-settings .weq-set-about-list',
+      'styles/udp-capture.css::.weq-udp-kv th',
+    ]);
+
+    const violations: string[] = [];
+    const matchedAllowlist = new Set<string>();
+    const rootDir = 'src/renderer/src';
+    for (const file of listCssFiles(rootDir)) {
+      const rel = relative(rootDir, file).replace(/\\/g, '/');
+      for (const rule of parseCssRules(file)) {
+        const { top, right, bottom, left } = extractPaddingSides(rule.decls);
+        if (left === null || right === null || left === right) continue;
+        // 放行安全区、滚动条宽度与消息侧边元数据动态变量。
+        const combined = `${left} ${right}`;
+        if (
+          /safe-|window-chrome-|scrollbar-width|msg-meta-side-gap|composer-side-inset/.test(
+            combined,
+          )
+        ) {
+          continue;
+        }
+        // 放行同心胶囊：要求上下与左侧严格等距，且若使用 --weq-pill-* 则同档位配对并挂 --weq-radius-pill。
+        const padTier = left.match(/--weq-pill-(sm|md|lg)-pad/)?.[1];
+        const endTier = right.match(/--weq-pill-(sm|md|lg)-end/)?.[1];
+        const hasConcentricGeometry = top !== null && top === bottom && top === left;
+        const hasPillRadius = (rule.decls.get('border-radius') ?? '').includes('--weq-radius-pill');
+        const isConcentricToken =
+          padTier !== undefined &&
+          padTier === endTier &&
+          hasConcentricGeometry &&
+          (hasPillRadius || rule.selector.includes('.weq-qzn-identity-link'));
+        const isConcentricPill = hasPillRadius && hasConcentricGeometry;
+        if (isConcentricToken || isConcentricPill) continue;
+        // 放行已登记的结构性让位。
+        const key = `${rel}::${rule.selector}`;
+        if (structuralAllowlist.has(key)) {
+          matchedAllowlist.add(key);
+          continue;
+        }
+        violations.push(`${key} (T:${top} R:${right} B:${bottom} L:${left})`);
+      }
+    }
+
+    expect(
+      violations,
+      '发现未登记的左右不等 padding；请改为对称 padding: Y X（末端图标按钮用 --weq-icon-btn-optical-inset 补偿），或按同心胶囊规范使用 --weq-pill-* + --weq-radius-pill',
+    ).toEqual([]);
+
+    const staleAllowlist = [...structuralAllowlist].filter((key) => !matchedAllowlist.has(key));
+    expect(staleAllowlist, '发现未命中的过期 structuralAllowlist 条目，请及时清理').toEqual([]);
   });
 });

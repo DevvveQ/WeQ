@@ -141,9 +141,9 @@ body {
   align-items: center;
   gap: 3px;
   max-width: 96px;
-  padding: 1px 7px 1px 5px;
+  padding: 1px 6px;
   border: 1px solid color-mix(in srgb, var(--weq-accent-effective, #4c8dff) 26%, transparent);
-  border-radius: 999px;
+  border-radius: var(--weq-radius-pill, 999px);
   background: color-mix(in srgb, var(--weq-accent-effective, #4c8dff) 10%, transparent);
   color: var(--weq-fg-secondary, #666666);
   font-size: 11px;

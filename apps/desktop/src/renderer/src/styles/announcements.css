@@ -80,7 +80,7 @@
   align-items: center;
   gap: 6px;
   min-height: 52px;
-  padding: 6px 12px 6px 16px;
+  padding: 6px 16px;
   border-bottom: 1px solid var(--weq-border-subtle);
 }
 
@@ -93,6 +93,10 @@
 
 .weq-announcements-head button {
   flex: none;
+}
+
+.weq-announcements-head > .weq-workspace-control:last-child {
+  margin-inline-end: calc(var(--weq-icon-btn-optical-inset, 4px) * -1);
 }
 
 .weq-announcements-scroll {

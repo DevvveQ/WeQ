@@ -192,7 +192,10 @@
   overflow: hidden;
 }
 .weq-label-album .weq-extras-header {
-  padding: 8px 10px 8px 12px;
+  padding: 8px 12px;
+}
+.weq-label-album .weq-extras-header > button:last-child {
+  margin-inline-end: calc(var(--weq-icon-btn-optical-inset, 4px) * -1);
 }
 .weq-label-album .weq-extras-header h2 {
   min-width: 0;

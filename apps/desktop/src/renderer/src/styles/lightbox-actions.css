@@ -215,7 +215,7 @@ html[data-theme='dark'] .weq-ocr-cover {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 11px 12px 10px 14px;
+  padding: 10px 14px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.1);
   cursor: grab;
   user-select: none;
@@ -243,6 +243,7 @@ html[data-theme='dark'] .weq-ocr-cover {
   justify-content: center;
   width: 24px;
   height: 24px;
+  margin-inline-end: calc(var(--weq-icon-btn-optical-inset, 4px) * -1);
   border: 0;
   border-radius: 999px;
   background: transparent;

@@ -926,9 +926,13 @@ button.composer-single-thumb {
   align-items: center;
   gap: 8px;
   margin: 4px 22px 0 0;
-  padding: 5px 6px 5px 10px;
+  padding: 5px 10px;
   border-radius: 9px;
   background: rgba(133, 133, 133, 0.08);
+}
+
+.composer-quote > button:last-child {
+  margin-inline-end: calc(var(--weq-icon-btn-optical-inset, 4px) * -1);
 }
 
 @supports (color: color-mix(in srgb, red, red)) {
@@ -2179,8 +2183,12 @@ html[data-theme='dark'] .poke-combo-btn:not(:where(.is-active, :hover)) {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 9px 10px 9px 12px;
+  padding: 9px 12px;
   border-bottom: 1px solid var(--weq-border-subtle);
+}
+
+.redpacket-head > button:last-child {
+  margin-inline-end: calc(var(--weq-icon-btn-optical-inset, 4px) * -1);
 }
 
 .redpacket-head-title {

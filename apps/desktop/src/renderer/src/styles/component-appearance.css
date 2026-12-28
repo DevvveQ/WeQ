@@ -114,7 +114,9 @@ html[data-component-style][data-theme]:not([data-component-style='classic']) bod
       .weq-profile-section-action,
       .weq-group-text-action,
       .weq-msg-status-action,
-      .notice-avatar-button
+      .notice-avatar-button,
+      .weq-mf-sender-chip,
+      .weq-graytip-fold-action
     )
   ) {
   border-radius: var(--weq-control-radius, var(--weq-skin-radius));
@@ -153,7 +155,9 @@ html[data-component-style][data-theme]:not([data-component-style='classic']) bod
       .weq-profile-section-action,
       .weq-group-text-action,
       .weq-msg-status-action,
-      .notice-avatar-button
+      .notice-avatar-button,
+      .weq-mf-sender-chip,
+      .weq-graytip-fold-action
     )
   ) {
   border-style: solid;

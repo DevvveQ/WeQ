@@ -2082,7 +2082,7 @@ html[data-theme='dark'] .weq-report-root {
   min-width: 0;
   flex-direction: column;
   align-items: center;
-  padding: 7px 5px 6px;
+  padding: 6px;
   border: 1px solid color-mix(in srgb, var(--rp-hair) 88%, var(--rp-accent));
   border-radius: 8px;
   background: linear-gradient(
@@ -7020,7 +7020,7 @@ html[data-theme='dark'] .weq-report-root {
   margin: 8px auto 0;
   max-width: 72ch;
   box-sizing: border-box;
-  padding: 8px 13px 7px;
+  padding: 8px 13px;
   border: 1px solid color-mix(in srgb, var(--rp-mt) 22%, var(--rp-hair));
   border-radius: 4px;
   background: color-mix(in srgb, var(--rp-paper-deep) 82%, transparent);

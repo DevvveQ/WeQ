@@ -10,9 +10,9 @@
   flex: 0 0 36px;
   width: 36px;
   height: 36px;
-  padding: 0;
-  border: 1px solid transparent;
-  border-radius: 6px;
+  padding: var(--weq-pill-lg-pad, 3px);
+  border: 0;
+  border-radius: var(--weq-radius-pill, 999px);
   color: var(--weq-fg-primary);
   background: transparent;
   cursor: pointer;
@@ -32,6 +32,25 @@
   flex: 0 3 auto;
   min-inline-size: 0;
   max-inline-size: 160px;
+}
+
+.app-title-bar-user > .weq-self-online-status.weq-title-online-status:not(.is-readonly) {
+  min-height: 28px;
+  padding: var(--weq-ghost-pad-pill-y, 4px) var(--weq-ghost-pad-pill-x, 8px);
+  margin-inline: -1px;
+  border-radius: var(--weq-radius-pill, 999px);
+  transition: background-color 140ms ease;
+}
+
+.app-title-bar-user > .weq-self-online-status.weq-title-online-status:not(.is-readonly):hover {
+  background: color-mix(in srgb, var(--weq-accent-effective) 12%, transparent);
+}
+
+.app-title-bar-user
+  > .weq-self-online-status.weq-title-online-status:not(.is-readonly):focus-visible {
+  outline: 2px solid var(--weq-accent-effective);
+  outline-offset: 1px;
+  border-radius: var(--weq-radius-pill, 999px);
 }
 
 .weq-title-online-status > svg,
@@ -64,6 +83,9 @@
   -webkit-user-drag: none;
 }
 
-html[data-theme='dark'] .weq-title-profile-avatar:hover {
+html[data-theme='dark'] .weq-title-profile-avatar:hover,
+html[data-theme='dark']
+  .app-title-bar-user
+  > .weq-self-online-status.weq-title-online-status:not(.is-readonly):hover {
   background: color-mix(in srgb, var(--weq-accent-effective) 20%, transparent);
 }

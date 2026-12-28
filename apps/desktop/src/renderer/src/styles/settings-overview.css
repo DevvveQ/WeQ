@@ -354,7 +354,7 @@ button.weq-overview-tile:enabled:hover .weq-overview-chevron {
   grid-template-columns: max-content minmax(0, 1fr);
   align-items: center;
   gap: 10px 14px;
-  padding: 7px 7px 7px 16px;
+  padding: 8px 12px;
   border: 1px solid var(--weq-border-subtle);
   border-radius: 12px;
   background: color-mix(in srgb, var(--weq-fg-primary) 3%, var(--weq-bg-surface));

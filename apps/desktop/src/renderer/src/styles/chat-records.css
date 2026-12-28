@@ -40,7 +40,7 @@
 
 .weq-conversation-records > .selection-bar {
   flex: none;
-  padding: 6px 26px 8px 18px;
+  padding: 8px 18px;
   border-top: 1px solid var(--weq-border-subtle);
 }
 
@@ -59,10 +59,14 @@
   flex: 1;
   min-width: 0;
   min-height: 36px;
-  padding-inline: 10px 4px;
+  padding-inline: 10px;
   border-radius: 8px;
   background: var(--muted);
   color: var(--weq-fg-secondary);
+}
+
+.weq-record-search-input > button:last-child {
+  margin-inline-end: calc(var(--weq-icon-btn-optical-inset, 4px) * -1);
 }
 
 :root[data-weq-input-modality='keyboard'] .weq-record-search-input:has(input:focus-visible) {

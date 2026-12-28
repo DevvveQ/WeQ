@@ -420,7 +420,7 @@ html[data-component-style='yunli']:not(
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 14px;
-  padding: 0 22px 0 26px;
+  padding: 0 24px;
   border-bottom: 1px solid var(--weq-bar-border, #e0e0e0);
   /* Frosted glass over the single .chat-main gradient — NOT its own gradient.
 	 * This is what removes the old header/message "two gradients" seam. */
@@ -619,10 +619,11 @@ html[data-component-style='yunli']:not(
   gap: 9px;
   width: 240px;
   max-width: 100%;
-  height: 46px;
-  padding: 5px 10px 5px 6px;
+  min-height: 46px;
+  padding-block: 5px;
+  padding-inline: 5px 14px;
   border: 1px solid var(--weq-border-subtle);
-  border-radius: 14px;
+  border-radius: var(--weq-radius-pill, 999px);
   background: var(--weq-bg-surface);
   color: var(--weq-fg-primary);
   box-shadow: var(--weq-shadow-card);
@@ -1851,7 +1852,7 @@ html[data-theme='dark']
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 0 10px 0 12px;
+  padding: 0 12px;
   border-bottom: 1px solid var(--code-border);
   background: var(--code-header-bg);
   color: var(--code-muted);
@@ -3517,7 +3518,7 @@ html[data-theme='dark'] .chat-empty-logo {
 /* emoji chip (rendered FaceEmoji) */
 
 .ga-emoji-chip {
-  padding: 5px 10px 5px 7px;
+  padding: 5px 10px;
 }
 
 .ga-emoji-chip .face-emoji {

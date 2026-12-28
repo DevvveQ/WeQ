@@ -741,11 +741,12 @@ html[data-theme='dark'] .emoji-panel {
   display: inline-flex;
   align-items: center;
   box-sizing: border-box;
-  height: var(--weq-msg-chip-height, 22px);
+  min-height: var(--weq-msg-chip-height, 22px);
   gap: var(--weq-msg-chip-gap, 4px);
-  padding: 0 7px 0 4px;
+  padding-block: var(--weq-pill-sm-pad, 2px);
+  padding-inline: var(--weq-pill-sm-pad, 2px) var(--weq-pill-sm-end, 8px);
   border: 1px solid var(--weq-msg-chip-border, rgba(0, 0, 0, 0.08));
-  border-radius: var(--weq-msg-chip-radius, 999px);
+  border-radius: var(--weq-msg-chip-radius, var(--weq-radius-pill, 999px));
   background: var(--weq-msg-chip-bg, rgba(0, 0, 0, 0.05));
   font-size: var(--weq-msg-chip-font-size, 11px);
   font-weight: 500;
@@ -1382,7 +1383,7 @@ html[data-theme='dark'] .qq-flash-cover {
   box-sizing: border-box;
   min-width: 120px;
   max-width: 240px;
-  padding: 8px 13px 8px 9px;
+  padding: 8px 12px;
   border-radius: 14px;
   background: var(--weq-chat-bubble-other, #ffffff);
   border: 1px solid rgba(0, 0, 0, 0.06);

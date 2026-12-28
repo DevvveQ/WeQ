@@ -543,10 +543,14 @@ html[data-theme='dark'] .weq-long-task-detail {
 .weq-task-ended-head {
   display: flex;
   min-height: 44px;
-  padding: 0 12px 0 16px;
+  padding: 0 16px;
   align-items: center;
   justify-content: space-between;
   background: var(--weq-bg-canvas, var(--background));
+}
+
+.weq-task-ended-head > button:last-child {
+  margin-inline-end: calc(var(--weq-icon-btn-optical-inset, 4px) * -1);
 }
 
 .weq-task-ended-head h3 {

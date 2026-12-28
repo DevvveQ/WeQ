@@ -168,9 +168,9 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 5px 10px 5px 7px;
+  padding: 4px 10px;
   border: 1px solid color-mix(in srgb, var(--weq-accent-effective) 22%, var(--weq-border-subtle));
-  border-radius: 999px;
+  border-radius: var(--weq-radius-pill, 999px);
   background: color-mix(in srgb, var(--weq-bg-surface) 76%, var(--weq-accent-effective));
   color: var(--weq-fg-primary);
   font-size: 12px;

@@ -1,19 +1,37 @@
-/* 透明悬停面的统一呼吸边距 token。
+/* 透明悬停面与全站同心胶囊的统一形态、边距 token。
  *
- * 透明底控件（平时无背景/无边框，仅 :hover 出现底色）须保证底色与内容之间有足够留白：
- * - 工具栏独立按钮：直接使用正 padding（图文组合按左头像略紧、右文字略宽平衡视觉重心）。
+ * 形态语义分工：
+ * - --weq-radius-pill：一切「人 / 群 / 轻量实体与微状态」（头像胶囊、身份链接、返回/折叠微按钮、
+ *   在线状态、贴表情与小徽章），自动跟随当前皮肤的 --weq-skin-toggle-radius（常规 999px、复古 0px、
+ *   S4U 3px、星铁 2px），不破坏硬朗/像素皮肤。
+ * - --weq-radius-control / --weq-radius-row / --weq-radius-card：操作按钮、输入框、方形附件芯片与容器面板。
+ *
+ * 边距几何法则：
+ * - 圆形头像/圆标胶囊（--weq-pill-{sm,md,lg}-*）：左端圆形媒体强制 上 = 下 = 左 = pad（严格同心），
+ *   右端文字尾端统一为 end，且由内容 + padding 自然撑高，不写死 height 压扁纵向留白。
+ * - 纯文字/线框小图标控件、列表行与弹窗头：严格双轴对称（top = bottom, left = right）；
+ *   容器末端有透明图标按钮时，由按钮自身用 --weq-icon-btn-optical-inset 做负外边距光学补偿，不在容器上砍 padding-right。
  * - 嵌入式身份链接 / 行内文字动作：用 padding + 等值负 margin-block / margin-inline-start
- *   做光学补偿，保留静止态基线与左对齐，同时避免向右越出父容器引起横向溢出。
- * - 全宽可悬停列表行：行本身保留横向 padding 与圆角，需要与上方标题齐边且无 overflow: hidden
- *   裁切时由外层列表让出负外边距；禁止在局部把列表行 padding-inline 覆写为 0。
+ *   做光学补偿，保留静止态基线与左对齐，避免向右越出父容器引起横向溢出。
  */
 
-:root {
+:root,
+[data-component-preview] {
+  --weq-radius-pill: var(--weq-skin-toggle-radius, 999px);
+
+  --weq-pill-sm-pad: 2px;
+  --weq-pill-sm-end: 8px;
+  --weq-pill-md-pad: 3px;
+  --weq-pill-md-end: 10px;
+  --weq-pill-lg-pad: 3px;
+  --weq-pill-lg-end: 10px;
+
   --weq-ghost-pad-compact-y: 3px;
-  --weq-ghost-pad-compact-x: 7px;
-  --weq-ghost-pad-identity-y: 3px;
-  --weq-ghost-pad-identity-start: 4px;
-  --weq-ghost-pad-identity-end: 8px;
+  --weq-ghost-pad-compact-x: 8px;
+  --weq-ghost-pad-pill-y: 4px;
+  --weq-ghost-pad-pill-x: 8px;
   --weq-ghost-pad-row-x: 10px;
   --weq-ghost-pad-media: 3px;
+
+  --weq-icon-btn-optical-inset: 4px;
 }

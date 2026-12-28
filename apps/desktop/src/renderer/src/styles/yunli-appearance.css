@@ -73,6 +73,7 @@ html[data-theme][data-component-style='yunli'] body {
     ):not(
       :where(
         .weq-mail-row-main,
+        .weq-qzn-identity-link,
         .weq-qzn-pictures > button,
         .weq-qzn-video > button,
         [role='radio']

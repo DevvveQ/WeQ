@@ -593,7 +593,9 @@ html[data-theme='dark'] .weq-tools-modal {
   .app-title-bar:has(.weq-titlebar-search.is-expanded:not(.is-persistent))
     .weq-title-profile-avatar.weq-self-identity-link {
     width: 36px;
-    padding: 0;
+    height: 36px;
+    padding: var(--weq-pill-lg-pad, 3px);
+    margin-inline: 0;
     justify-content: center;
   }
 }

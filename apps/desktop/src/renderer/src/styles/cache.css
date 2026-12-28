@@ -4877,9 +4877,9 @@ html[data-theme='dark'] .weq-filerow-name {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 5px 10px 5px 6px;
+  padding: 4px 10px;
   border: none;
-  border-radius: 8px;
+  border-radius: var(--weq-radius-pill, 999px);
   background: transparent;
   color: var(--weq-fg-secondary);
   font-size: 12.5px;

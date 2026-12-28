@@ -34,12 +34,12 @@
   gap: 8px;
   min-width: 0;
   max-width: 100%;
-  padding-block: var(--weq-ghost-pad-identity-y, 3px);
-  padding-inline: var(--weq-ghost-pad-identity-start, 4px) var(--weq-ghost-pad-identity-end, 8px);
-  margin-block: calc(var(--weq-ghost-pad-identity-y, 3px) * -1);
-  margin-inline-start: calc(var(--weq-ghost-pad-identity-start, 4px) * -1);
+  padding-block: var(--weq-pill-md-pad, 3px);
+  padding-inline: var(--weq-pill-md-pad, 3px) var(--weq-pill-md-end, 10px);
+  margin-block: calc(var(--weq-pill-md-pad, 3px) * -1);
+  margin-inline-start: calc(var(--weq-pill-md-pad, 3px) * -1);
   border: 0;
-  border-radius: var(--weq-radius-control, 6px);
+  border-radius: var(--weq-radius-pill, 999px);
   background: transparent;
   color: inherit;
   font: inherit;
@@ -78,14 +78,14 @@
   max-width: 100%;
 }
 .weq-qzn-like-popover .weq-qzn-like-users > span > .weq-qzn-identity-link {
-  padding-block: var(--weq-ghost-pad-identity-y, 3px);
-  padding-inline: var(--weq-ghost-pad-identity-start, 4px) var(--weq-ghost-pad-identity-end, 8px);
+  padding-block: var(--weq-pill-md-pad, 3px);
+  padding-inline: var(--weq-pill-md-pad, 3px) var(--weq-pill-md-end, 10px);
 }
 .weq-qzn-comment-with-avatar {
   padding-left: 34px;
 }
 .weq-qzn-comment-with-avatar > .weq-qzn-identity-link {
-  margin-left: calc(-34px - var(--weq-ghost-pad-identity-start, 4px));
+  margin-left: calc(-34px - var(--weq-pill-md-pad, 3px));
 }
 .weq-qzn-comment-with-avatar > .weq-identity-link {
   margin-left: -34px;
@@ -171,12 +171,16 @@
   display: inline-flex;
   flex: 0 1 auto;
   width: auto;
+  height: auto;
+  min-height: 36px;
   max-width: 100%;
   gap: 8px;
-  padding-block: var(--weq-ghost-pad-identity-y, 3px);
-  padding-inline: var(--weq-ghost-pad-identity-start, 4px) 10px;
+  padding-block: var(--weq-pill-lg-pad, 3px);
+  padding-inline: var(--weq-pill-lg-pad, 3px) var(--weq-pill-lg-end, 10px);
+  margin-inline: calc(var(--weq-pill-lg-pad, 3px) * -1)
+    calc((var(--weq-pill-lg-end, 10px) - var(--weq-pill-lg-pad, 3px)) * -1);
   border: 0;
-  border-radius: var(--weq-radius-control, 8px);
+  border-radius: var(--weq-radius-pill, 999px);
   font: inherit;
 }
 .weq-self-identity-link .avatar {

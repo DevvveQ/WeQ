@@ -1551,9 +1551,9 @@ html[data-theme='dark'] .weq-splash-track {
   flex: none;
   align-items: center;
   gap: 2px;
-  padding: 3px 8px 3px 4px;
+  padding: 4px 10px;
   border: 1px solid var(--weq-border-subtle);
-  border-radius: 7px;
+  border-radius: var(--weq-radius-pill, 999px);
   background: transparent;
   color: var(--weq-fg-secondary);
   font-size: 12px;
@@ -6075,7 +6075,7 @@ html[data-theme='dark'] .weq-set-cache-item svg {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  padding: 5px 11px 5px 9px;
+  padding: 5px 10px;
   border: 1px solid rgba(0, 0, 0, 0.12);
   border-radius: 7px;
   background: #ffffff;
@@ -9229,13 +9229,17 @@ html[data-theme='dark'] .weq-call-msg-recording-play {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 8px 10px 8px 14px;
+  padding: 8px 14px;
   background: linear-gradient(180deg, #f5f5f5, #e7e7e7);
   border-bottom: 1px solid var(--weq-border-subtle);
   cursor: grab;
   user-select: none;
   -webkit-user-select: none;
   touch-action: none;
+}
+
+.weq-forward-header > button:last-child {
+  margin-inline-end: calc(var(--weq-icon-btn-optical-inset, 4px) * -1);
 }
 
 .weq-forward-header:active {
@@ -10791,7 +10795,7 @@ html[data-theme='dark'] .weq-forward-row-name:where(:not(.message-name)) {
   gap: 8px;
   flex: 1 1 auto;
   min-width: 0;
-  padding: 6px 6px 6px 10px;
+  padding: 6px 10px;
   border: none;
   background: transparent;
   color: var(--weq-fg-secondary);
@@ -13238,11 +13242,14 @@ html[data-theme='dark'] .weq-provider-modal {
   display: inline-flex;
   align-items: center;
   gap: 0.35rem;
-  padding: 0.28rem 0.3rem 0.28rem 0.5rem;
+  padding: 0.3rem 0.5rem;
   border: 1px solid var(--weq-border-subtle);
   border-radius: 8px;
   background: var(--weq-bg-elevated);
   align-self: flex-start;
+}
+.weq-compose-chip > .weq-compose-seg-x {
+  margin-inline-end: calc(var(--weq-icon-btn-optical-inset, 4px) * -1);
 }
 .weq-compose-chip-body {
   display: inline-flex;
@@ -16697,7 +16704,7 @@ html.weq-theme-ripple::view-transition-new(root) {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 12px 12px 12px 14px;
+  padding: 12px 14px;
   border: 1px solid var(--weq-border-subtle);
   border-radius: 12px;
   background: var(--weq-bg-elevated);
@@ -16869,9 +16876,10 @@ html.weq-theme-ripple::view-transition-new(root) {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  padding: 4px 8px 4px 4px;
+  padding-block: var(--weq-pill-md-pad, 3px);
+  padding-inline: var(--weq-pill-md-pad, 3px) var(--weq-pill-md-end, 10px);
   border: 1px solid var(--weq-border-subtle);
-  border-radius: 999px;
+  border-radius: var(--weq-radius-pill, 999px);
   background: var(--weq-bg-elevated);
   color: var(--weq-fg-primary);
   font-size: 12.5px;

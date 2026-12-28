@@ -20,8 +20,12 @@
 
 .weq-message-detail-header {
   min-height: 44px;
-  padding: 6px 12px 6px 16px;
+  padding: 6px 16px;
   border-bottom: 1px solid var(--weq-border-subtle);
+}
+
+.weq-message-detail-header > button:last-child {
+  margin-inline-end: calc(var(--weq-icon-btn-optical-inset, 4px) * -1);
 }
 
 .weq-message-detail-tabs {
