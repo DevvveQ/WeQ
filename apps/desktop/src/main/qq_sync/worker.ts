@@ -1,4 +1,4 @@
-import { createServer } from 'node:net';
+import { createServer, type Socket } from 'node:net';
 import { type Stats, unwatchFile, watchFile } from 'node:fs';
 import { readFile, open, unlink, writeFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
@@ -74,9 +74,17 @@ async function supervise() {
   process.on('SIGTERM', stop);
   process.on('SIGINT', stop);
   let failures = 0;
+  let restarted = false;
   let deferListen = process.argv.includes('--defer-listen');
   try {
     while (!stopped) {
+      if (restarted) {
+        const latest = await readFile(configPath, 'utf8')
+          .then((raw) => JSON.parse(raw) as SyncProxyConfig)
+          .catch(() => undefined);
+        // 退避重启前若已被停用，不再拉起空闲工作进程。
+        if (latest?.enabled === false) break;
+      }
       const started = Date.now();
       const code = await new Promise<number | null>((resolve) => {
         const launched = spawn(
@@ -99,6 +107,7 @@ async function supervise() {
         launched.once('exit', resolve);
       });
       if (code === 0 || stopped) break;
+      restarted = true;
       failures = Date.now() - started > 60000 ? 1 : failures + 1;
       await sleep(Math.min(30000, 500 * 2 ** Math.min(failures, 6)));
     }
@@ -116,6 +125,7 @@ const schema = z.discriminatedUnion('op', [
     port: z.number().int().min(1).max(65535).optional(),
   }),
   z.object({ op: z.literal('set-enabled'), token: z.string(), enabled: z.boolean() }),
+  z.object({ op: z.literal('shutdown'), token: z.string(), ifEmpty: z.boolean().optional() }),
   z.object({
     op: z.literal('credential'),
     token: z.string(),
@@ -183,8 +193,10 @@ async function serve() {
   let retryListen: ReturnType<typeof setInterval> | undefined;
   let pendingChange = Promise.resolve();
   let stopping = false;
+  let exiting = false;
   const status = () => ({
     ...proxy.status(),
+    ...(stopping ? { stopping: true } : {}),
     enabled: config.enabled !== false,
     pid: process.pid,
     port: config.port,
@@ -193,24 +205,34 @@ async function serve() {
     protocolVersion: QQ_SYNC_CONTROL_VERSION,
     ...(buildId ? { buildId } : {}),
   });
-  const recordStatus = () =>
+  const recordStatus = (state?: string) =>
     writeFileAtomic(
       join(directory, 'status.json'),
       JSON.stringify({
         pid: process.pid,
         port: config.port,
         startedAt,
-        state: config.enabled === false ? '已关闭' : proxy.status().running ? '正常' : '监听失败',
+        state:
+          state ??
+          (config.enabled === false ? '已关闭' : proxy.status().running ? '正常' : '监听失败'),
         error: listenError,
         protocolVersion: QQ_SYNC_CONTROL_VERSION,
         ...(buildId ? { buildId } : {}),
       }),
     ).catch(() => undefined);
+  function runSerialized<T>(task: () => Promise<T>): Promise<T> {
+    const operation = pendingChange.then(task);
+    pendingChange = operation.then(
+      () => undefined,
+      () => undefined,
+    );
+    return operation;
+  }
   function configure(
     change: Partial<Pick<SyncProxyConfig, 'enabled' | 'port'>>,
     requireEnabled = false,
   ) {
-    const operation = pendingChange.then(async () => {
+    return runSerialized(async () => {
       if (stopping) throw new Error('QQ 同步代理正在退出');
       let port = change.port ?? config.port;
       const enabled = change.enabled ?? config.enabled !== false;
@@ -222,7 +244,16 @@ async function serve() {
         port !== config.port ||
         enabled !== (config.enabled !== false) ||
         portSelection !== config.portSelection;
-      if (!changed && enabled === proxy.status().running) return { port };
+      if (!changed && enabled === proxy.status().running) {
+        if (change.enabled === false) {
+          listenError = '';
+          clearInterval(retryListen);
+          await recordStatus('已关闭');
+          stopping = true;
+          return { port, stopped: true };
+        }
+        return { port };
+      }
       const persist = (boundPort: number) =>
         writeFileAtomic(
           configPath,
@@ -263,14 +294,41 @@ async function serve() {
       listenError = '';
       clearInterval(retryListen);
       await recordStatus();
+      if (change.enabled === false) {
+        stopping = true;
+        return { port, stopped: true };
+      }
       return { port };
     });
-    pendingChange = operation.then(
-      () => undefined,
-      () => undefined,
-    );
-    return operation;
   }
+  const unlinkSocket = () =>
+    process.platform === 'win32' ? Promise.resolve() : unlink(config.socket).catch(() => undefined);
+  const finishStop = async () => {
+    if (exiting) return;
+    exiting = true;
+    stopping = true;
+    clearInterval(retryListen);
+    const forceExit = setTimeout(() => {
+      void unlinkSocket().finally(() => process.exit(0));
+    }, 500);
+    forceExit.unref();
+    await pendingChange;
+    await proxy.close();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    clearTimeout(forceExit);
+    await unlinkSocket();
+    process.exit(0);
+  };
+  const stopAfterReply = (socket: Socket, reply: string) => {
+    let scheduled = false;
+    const trigger = () => {
+      if (scheduled) return;
+      scheduled = true;
+      void finishStop();
+    };
+    socket.once('close', trigger);
+    socket.end(reply, trigger);
+  };
   const server = createServer((socket) => {
     let buffer = '';
     const timer = setTimeout(() => socket.destroy(), 10000);
@@ -292,11 +350,28 @@ async function serve() {
         if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected))
           throw Error('代理认证失败');
         let result: unknown;
+        let exitAfterReply = false;
         if (request.op === 'status') result = status();
         else if (request.op === 'listen')
           result = await configure({ port: request.port }, request.port === undefined);
-        else if (request.op === 'set-enabled')
-          result = await configure({ enabled: request.enabled });
+        else if (request.op === 'set-enabled') {
+          const configured = await configure({ enabled: request.enabled });
+          result = configured;
+          exitAfterReply = 'stopped' in configured && configured.stopped === true;
+        } else if (request.op === 'shutdown') {
+          const shutdownResult = await runSerialized(async () => {
+            const tunnels = proxy.status().tunnels;
+            if (stopping) return { stopped: true, tunnels };
+            if (request.ifEmpty && tunnels > 0) return { stopped: false, tunnels };
+            stopping = true;
+            clearInterval(retryListen);
+            await proxy.close();
+            await recordStatus('已停止');
+            return { stopped: true, tunnels: 0 };
+          });
+          result = shutdownResult;
+          exitAfterReply = shutdownResult.stopped;
+        } else if (stopping) throw new Error('QQ 同步代理正在退出');
         else if (config.enabled === false) throw new Error('QQ 代理已关闭');
         else if (request.op === 'live') {
           proxy.subscribeLive(request.uin, request.generation, socket);
@@ -330,7 +405,9 @@ async function serve() {
             request.identity,
             Buffer.from(request.body, 'base64'),
           );
-        socket.end(`${JSON.stringify({ ok: true, result })}\n`);
+        const reply = `${JSON.stringify({ ok: true, result })}\n`;
+        if (exitAfterReply) stopAfterReply(socket, reply);
+        else socket.end(reply);
       } catch (error) {
         socket.end(
           `${JSON.stringify({ ok: false, error: error instanceof z.ZodError ? '代理请求无效' : (error as Error).message })}\n`,
@@ -355,15 +432,11 @@ async function serve() {
   });
   if (process.platform !== 'win32')
     await import('node:fs/promises').then((fs) => fs.chmod(config.socket, 0o600));
-  const stop = async () => {
-    stopping = true;
-    clearInterval(retryListen);
-    await pendingChange;
-    await proxy.close();
-    server.close(() => process.exit(0));
+  const stop = () => {
+    void finishStop();
   };
-  process.once('SIGTERM', () => void stop());
-  process.once('SIGINT', () => void stop());
+  process.once('SIGTERM', stop);
+  process.once('SIGINT', stop);
 }
 if (process.argv.includes('--supervise')) await supervise();
 else

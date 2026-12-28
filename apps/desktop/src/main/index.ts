@@ -105,6 +105,7 @@ import { assistantResourceServer } from './weq_assistant/server';
 import { disposeExternalMcp } from './mcp/external';
 import { disposeElevatedCaptures } from './ipc/routers/wonderful_tools';
 import { disposeUdpCaptures } from './ipc/routers/udp_capture';
+import { shutdownQqSyncIfIdle } from './qq_sync/runtime';
 import { registerAnalyticsExportIpc } from './analytics_export';
 import { registerChannelIpc } from './channel';
 import { registerQzoneIpc } from './qzone';
@@ -1802,9 +1803,27 @@ guardDatabaseMaintenanceQuit(app, {
     });
   },
 });
+function collectQqSyncRoots(): string[] {
+  const roots = new Set<string>();
+  for (const runtime of accountWindows.keys()) {
+    try {
+      const root = runtime.run(() => getAppContext().bootstrap?.qqSyncRoot);
+      if (root) roots.add(root);
+    } catch {
+      /* 尚未初始化或已释放 */
+    }
+  }
+  return [...roots];
+}
+
 autoUpdater.on('before-quit-for-update', () => {
   cancelApplicationRestart();
   void botRuntime.shutdownAttached('app-update');
+  for (const root of collectQqSyncRoots()) {
+    void shutdownQqSyncIfIdle(root).catch((error: unknown) =>
+      logger.warn('更新退出前停止空闲 QQ 代理失败', { error: String(error) }),
+    );
+  }
 });
 // 只放行窗口关闭；未保存内容仍可能取消退出，暂不停止服务或销毁托盘。
 // 退出不再弹「确认 / 最小化到托盘」：用户选的就是退出，后台服务随 `will-quit`
@@ -1831,12 +1850,18 @@ if (hasSingleInstanceLock) {
             ]);
           }),
         );
+        const qqSyncRoots = collectQqSyncRoots();
         await Promise.all([
           ...accountCleanup,
           databaseCheckups.cancelAll(),
           databaseMaintenance.shutdown(),
           assistantResourceServer.shutdown(),
           botRuntime.shutdownAttached('app-quit'),
+          ...qqSyncRoots.map((root) =>
+            shutdownQqSyncIfIdle(root).catch((error: unknown) =>
+              logger.warn('退出时停止空闲 QQ 代理失败', { error: String(error) }),
+            ),
+          ),
           stopDesktopServices?.(),
         ]);
       } finally {

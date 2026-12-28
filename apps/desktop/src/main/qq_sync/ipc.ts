@@ -4,7 +4,7 @@ import { connect } from 'node:net';
 import type { SyncCredential, RecallPolicy } from './proxy';
 
 export const DEFAULT_QQ_SYNC_PORT = 19081;
-export const QQ_SYNC_CONTROL_VERSION = 7;
+export const QQ_SYNC_CONTROL_VERSION = 8;
 
 export function readQqSyncBuildId(entry: string): string | undefined {
   let content: Buffer;
@@ -29,6 +29,7 @@ export interface SyncProxyConfig {
 }
 export interface SyncProxyStatus {
   running: boolean;
+  stopping?: boolean;
   enabled?: boolean;
   tunnels: number;
   accounts: string[];
@@ -50,6 +51,7 @@ export type SyncProxyRequest =
   | { op: 'status' }
   | { op: 'listen'; port?: number }
   | { op: 'set-enabled'; enabled: boolean }
+  | { op: 'shutdown'; ifEmpty?: boolean }
   | { op: 'recall-policy'; uin: string; generation: string; value: RecallPolicy }
   | { op: 'recall-events'; uin: string; generation: string; ack: string[] }
   | {
