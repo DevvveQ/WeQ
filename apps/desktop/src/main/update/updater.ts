@@ -40,7 +40,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import semver from 'semver';
 import electronUpdater from 'electron-updater';
-import { FILE_MIRRORS, resolveBestMirror } from './mirrors';
+import { FILE_MIRRORS, rankMirrorsByBandwidth, resolveBestMirror } from './mirrors';
 import { announceUpdateAvailableSafe } from '../weq_assistant/update_tweet';
 import {
   finishMacUpdate,
@@ -67,6 +67,8 @@ let updateGate: TransferGate | undefined;
 let updateSizePolicy: ((bytes: number) => void) | undefined;
 
 let lastCheckedAt = 0;
+let probeFileName: string | undefined;
+let speedTestedKey: string | undefined;
 const CHECK_TTL_MS = 5 * 60_000;
 let preferences = { get: () => false, set: (_enabled: boolean): void => {} };
 let preferenceRevision = 0;
@@ -95,6 +97,8 @@ export function setCheckPrerelease(enabled: boolean): void {
   preferences.set(enabled);
   preferenceRevision++;
   setUpdateState(null);
+  probeFileName = undefined;
+  speedTestedKey = undefined;
   downloaded = false;
   macPlan = null;
   clearInstallTaskActions();
@@ -143,14 +147,12 @@ export async function checkForUpdate(force = false): Promise<UpdateState> {
     kind: 'checking',
     mirrors: Math.min(3, FILE_MIRRORS.length),
   } satisfies UpdateEvent);
-  const best = await resolveBestMirror(
-    undefined,
-    includePrerelease,
-    !(await hostDataSaver()),
-    force,
-  );
+  // 检查阶段只做清单探活与延迟排序，避免每次启动/周期检查都拉取 1 MiB 安装包分片。
+  const best = await resolveBestMirror(undefined, includePrerelease, false, force);
   if (revision !== preferenceRevision) throw new Error('更新检查选项已改变，请重新检查');
   const hasUpdate = isNewer(best.version, current);
+  probeFileName = hasUpdate ? best.fileName : undefined;
+  speedTestedKey = undefined;
   const state: UpdateState = {
     includePrerelease,
     channel: best.channel,
@@ -631,7 +633,7 @@ async function downloadUpdate(
     await checkForUpdate(true);
   }
   const state = getUpdateState();
-  const ranked = state?.ranked ?? [];
+  let ranked = state?.ranked ?? [];
   if (!state?.hasUpdate || !state.latest || ranked.length === 0) {
     throw new Error('当前已是最新版本或没有可用的更新源。');
   }
@@ -643,6 +645,20 @@ async function downloadUpdate(
   if (expectedChannel && channel !== expectedChannel)
     throw new Error('原任务的更新渠道已变更，请在版本与更新中明确发起新下载。');
   target(state.latest, channel);
+
+  const speedKey = probeFileName ? `${state.latest}:${probeFileName}` : undefined;
+  if (
+    speedKey &&
+    probeFileName &&
+    speedTestedKey !== speedKey &&
+    ranked.length > 1 &&
+    !updateGate?.paused &&
+    !(await hostDataSaver())
+  ) {
+    ranked = await rankMirrorsByBandwidth(ranked, probeFileName);
+    speedTestedKey = speedKey;
+    setUpdateState({ ...state, base: ranked[0] ?? state.base, ranked });
+  }
 
   macVerifiedArchive = usesMacVerifiedArchiveUpdater();
   archiveDownload = null;
