@@ -80,8 +80,8 @@ export interface OnlineStatusOverviewEntry {
   statusLabel: string;
   /** 设备/终端文案（如「手机在线」「电脑在线」）。 */
   deviceName?: string;
-  /** 本次上线时间（Unix 秒）。 */
-  onlineStartAt?: number;
+  /** 状态更新时间（Unix 秒）。 */
+  statusUpdatedAt?: number;
   /** 最后在线/活跃时间（Unix 秒）。 */
   lastOnlineAt?: number;
   /** 仅协议来源能判断；数据库回退省略。 */
@@ -98,7 +98,7 @@ export interface OnlineStatusOverview {
 
 export interface ContactOnlineStatusMeta {
   sameScreenOnline: boolean;
-  onlineStartAt?: number;
+  statusUpdatedAt?: number;
   lastOnlineAt?: number;
   /** 协议查询时间（毫秒时间戳）。 */
   queriedAt: number;
@@ -128,7 +128,7 @@ function overviewEntryFromProtocol(item: ContactOnlineStatusListItem): OnlineSta
     sameScreenOnline: item.sameScreenOnline,
   };
   if (item.statusText) entry.deviceName = item.statusText;
-  if (item.onlineStartAt) entry.onlineStartAt = item.onlineStartAt;
+  if (item.statusUpdatedAt) entry.statusUpdatedAt = item.statusUpdatedAt;
   if (item.lastOnlineAt) entry.lastOnlineAt = item.lastOnlineAt;
   if (item.customStatus) entry.customStatus = item.customStatus;
   return entry;
@@ -493,7 +493,7 @@ export class OnlineStatusService {
     return { source: 'database', entries };
   }
 
-  /** 单个好友的同屏在线 / 上线时间 / 查询时间；无有效协议记录时返回 null。 */
+  /** 单个好友的同屏在线 / 状态更新时间 / 查询时间；无有效协议记录时返回 null。 */
   async getContactOnlineStatusMeta(uid: string): Promise<ContactOnlineStatusMeta | null> {
     const pending = this.listRefresh;
     if (pending) {
@@ -509,7 +509,7 @@ export class OnlineStatusService {
     if (!item) return null;
     return {
       sameScreenOnline: item.sameScreenOnline === true,
-      ...(item.onlineStartAt ? { onlineStartAt: item.onlineStartAt } : {}),
+      ...(item.statusUpdatedAt ? { statusUpdatedAt: item.statusUpdatedAt } : {}),
       ...(item.lastOnlineAt ? { lastOnlineAt: item.lastOnlineAt } : {}),
       queriedAt: snapshot.queriedAt,
     };

@@ -17,14 +17,14 @@ import { PageShell } from './PageShell';
 import { useToast } from './Toast.shared';
 import '../styles/online-status-overview.css';
 
-type SortKey = 'default' | 'name' | 'status' | 'device' | 'onlineStart' | 'lastOnline';
+type SortKey = 'default' | 'name' | 'status' | 'device' | 'statusUpdated' | 'lastOnline';
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
 function defaultSortDirection(key: SortKey): 'asc' | 'desc' {
-  return key === 'onlineStart' || key === 'lastOnline' ? 'desc' : 'asc';
+  return key === 'statusUpdated' || key === 'lastOnline' ? 'desc' : 'asc';
 }
 
 function statusTone(status: number): 'online' | 'away' | 'offline' {
@@ -141,8 +141,8 @@ export function OnlineStatusOverviewPage({ onClose }: { onClose: () => void }) {
             numeric: true,
           });
           break;
-        case 'onlineStart':
-          diff = (a.entry.onlineStartAt ?? 0) - (b.entry.onlineStartAt ?? 0);
+        case 'statusUpdated':
+          diff = (a.entry.statusUpdatedAt ?? 0) - (b.entry.statusUpdatedAt ?? 0);
           break;
         case 'lastOnline':
           diff = (a.entry.lastOnlineAt ?? 0) - (b.entry.lastOnlineAt ?? 0);
@@ -214,7 +214,7 @@ export function OnlineStatusOverviewPage({ onClose }: { onClose: () => void }) {
                 <option value="name">昵称</option>
                 <option value="status">在线状态</option>
                 <option value="device">设备</option>
-                <option value="onlineStart">上线时间</option>
+                <option value="statusUpdated">状态更新时间</option>
                 <option value="lastOnline">最后在线</option>
               </select>
               <button
@@ -264,7 +264,7 @@ export function OnlineStatusOverviewPage({ onClose }: { onClose: () => void }) {
                       <th>好友</th>
                       <th>在线状态</th>
                       <th>设备</th>
-                      <th>上线时间</th>
+                      <th>状态更新时间</th>
                       <th>最后在线</th>
                       <th>同屏在线</th>
                     </tr>
@@ -295,7 +295,7 @@ export function OnlineStatusOverviewPage({ onClose }: { onClose: () => void }) {
                             </span>
                           </td>
                           <td title={entry.deviceName}>{entry.deviceName || '—'}</td>
-                          <td className="weq-number">{formatSeconds(entry.onlineStartAt)}</td>
+                          <td className="weq-number">{formatSeconds(entry.statusUpdatedAt)}</td>
                           <td className="weq-number">{formatSeconds(entry.lastOnlineAt)}</td>
                           <td>
                             {sameScreen === undefined ? (

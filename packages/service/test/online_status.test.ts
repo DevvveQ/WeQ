@@ -401,7 +401,7 @@ it('仅协议读回的今日步数补查步数，数据库缓存的今日步数�
   expect(local?.steps).toBeUndefined();
 });
 
-it('批量在线状态：上线查询一次，协议快照优先并透出同屏/时间元数据', async () => {
+it('批量在线状态：上线查询一次，协议快照优先并透出同屏/状态更新时间元数据', async () => {
   const reply = encode(GetContactOnlineStatusList.respSchema, {
     uid: 'u_self',
     field2: 30,
@@ -411,7 +411,7 @@ it('批量在线状态：上线查询一次，协议快照优先并透出同屏/
         uid: 'u_peer',
         status: 11,
         statusText: '手机在线',
-        onlineStart: { timestamp: 100 },
+        statusUpdate: { timestamp: 100 },
         sameScreenOnline: 1,
         lastOnlineAt: 200,
       },
@@ -454,7 +454,7 @@ it('批量在线状态：上线查询一次，协议快照优先并透出同屏/
         status: 10,
         statusLabel: '在线',
         deviceName: '手机在线',
-        onlineStartAt: 100,
+        statusUpdatedAt: 100,
         lastOnlineAt: 200,
         sameScreenOnline: true,
       },
@@ -463,7 +463,7 @@ it('批量在线状态：上线查询一次，协议快照优先并透出同屏/
   });
   await expect(service.getContactOnlineStatusMeta('u_peer')).resolves.toEqual({
     sameScreenOnline: true,
-    onlineStartAt: 100,
+    statusUpdatedAt: 100,
     lastOnlineAt: 200,
     queriedAt: overview.queriedAt,
   });

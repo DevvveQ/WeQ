@@ -55,7 +55,7 @@ function SameScreenBadge({ uid }: { uid: string }) {
   if (!meta?.sameScreenOnline) return null;
   const title = [
     '同屏在线',
-    `上线时间：${meta.onlineStartAt ? formatUnixTime(meta.onlineStartAt) : '—'}`,
+    `状态更新时间：${meta.statusUpdatedAt ? formatUnixTime(meta.statusUpdatedAt) : '—'}`,
     `查询时间：${formatUnixTime(Math.floor(meta.queriedAt / 1000))}`,
   ].join('\n');
   return (
