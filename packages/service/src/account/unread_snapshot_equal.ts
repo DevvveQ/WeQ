@@ -60,6 +60,13 @@ export function sameUnreadSequences(
   return sameItems(left, right, sameSequence);
 }
 
+export function sameUnreadHighlights(
+  left: readonly Highlight[] | undefined,
+  right: readonly Highlight[] | undefined,
+): boolean {
+  return sameItems(left, right, sameHighlight);
+}
+
 /** 对账按实际水位和提醒字段比较，不为每一行重复构造 JSON。 */
 export function sameUnreadSnapshot(
   left: UnreadInfoSnapshot | undefined,
@@ -71,6 +78,6 @@ export function sameUnreadSnapshot(
   return (
     sameUnreadSequences(left.decreasedSeqs, right.decreasedSeqs) &&
     sameUnreadSequences(left.recalledSeqs, right.recalledSeqs) &&
-    sameItems(left.highlights, right.highlights, sameHighlight)
+    sameUnreadHighlights(left.highlights, right.highlights)
   );
 }

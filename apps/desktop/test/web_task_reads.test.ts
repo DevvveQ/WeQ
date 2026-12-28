@@ -131,6 +131,7 @@ it('真实 HTTP link 在慢目录未结束时仍返回任务和常规会话列�
     const visibleReads = [
       ...firstPage,
       ...directory,
+      'account.getAllUnreadInfos',
       'account.listRecentContacts',
       'account.listAssistantSessions',
     ];
@@ -139,7 +140,8 @@ it('真实 HTTP link 在慢目录未结束时仍返回任务和常规会话列�
       visibleReads.map((path) => `/trpc/${path}`),
     );
     const startupRequests = requests.slice(before);
-    expect(startupRequests).toHaveLength(4);
+    expect(startupRequests).toHaveLength(5);
+    expect(startupRequests).toContain('/trpc/account.getAllUnreadInfos');
     expect(startupRequests).toContain(`/trpc/${firstPage.join(',')}`);
     expect(startupRequests).toContain(`/trpc/${directory.join(',')}`);
     expect(slowFinished).toBe(false);

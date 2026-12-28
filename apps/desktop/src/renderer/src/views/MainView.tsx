@@ -4807,13 +4807,26 @@ function MainWorkspace(): ReactElement {
       if (!isCurrent() || !binding || !openedUin || remoteWorkspaceCheckPending()) return true;
       const startedAt = guard.revision();
       const targets = unreadDirectoryTargetsRef.current;
-      knownTargets = new Set(targets.map(targetKey));
-      // 共享服务快照一次准备；所有批次返回后只提交一帧角标，不逐会话回填。
-      const { rows, failed } = await readDirectoryUnreadInfos({ ...binding, targets });
+      // 服务端直接返回全量快照，避免按 URL 长度拆成多批 HTTP/1.1 GET 并等齐后才提交。
+      const rows = await client.account.getAllUnreadInfos.query(binding);
       if (!isCurrent()) return true;
-      applyLive(rows, startedAt);
+      knownTargets = new Set([
+        ...targets.map(targetKey),
+        ...rows.flatMap((row) => {
+          const chatType = unreadChatType(row.chatType);
+          return chatType === null ? [] : [`${chatType}:${row.uid}`];
+        }),
+      ]);
+      const validRows: UnreadRows = [];
+      const failed: UnreadTarget[] = [];
+      for (const row of rows) {
+        const chatType = unreadChatType(row.chatType);
+        if (row.readError && chatType !== null) failed.push({ chatType, uid: row.uid });
+        if (!row.readError || row.viewedReplySeqs?.length) validRows.push(row);
+      }
+      applyLive(validRows, startedAt);
       if (!failed.length) return true;
-      if (!rows.length) return false;
+      if (!validRows.length) return false;
       liveRefresh.request(failed, false);
       return true;
     }
@@ -4885,12 +4898,23 @@ function MainWorkspace(): ReactElement {
             if (targets.some((target) => archivedUnreadRef.current.has(target.uid))) {
               refreshArchivedUnread();
             }
-            liveRefresh.request(
-              targets.flatMap((target) => {
-                const chatType = unreadChatType(target.chatType);
-                return chatType === null ? [] : [{ ...target, chatType }];
-              }),
-            );
+            const snapshots: UnreadRows = [];
+            const pending: UnreadTarget[] = [];
+            for (const target of targets) {
+              const chatType = unreadChatType(target.chatType);
+              if (chatType === null) continue;
+              if ('readError' in target) {
+                const row = { ...target, chatType } as UnreadRows[number];
+                if (!row.readError || row.viewedReplySeqs?.length) snapshots.push(row);
+                if (row.readError) pending.push({ chatType, uid: target.uid });
+              } else {
+                if (target.viewedReplySeqs?.length)
+                  snapshots.push({ ...target, chatType, readError: true } as UnreadRows[number]);
+                pending.push({ chatType, uid: target.uid });
+              }
+            }
+            if (snapshots.length) applyLive(snapshots, guard.revision());
+            if (pending.length) liveRefresh.request(pending);
           },
           onError(error) {
             console.error('[unread] 实时未读订阅失败', error);

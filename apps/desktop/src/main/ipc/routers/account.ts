@@ -3796,6 +3796,25 @@ export const accountRouter = router({
     .input(z.object({ limit: z.number().int().min(1).max(160).default(80) }).optional())
     .query(({ input }) => sampleHomeChatLines(requireServices(), input?.limit ?? 80)),
 
+  getAllUnreadInfos: procedure
+    .input(exportAccountBindingInput.required())
+    .query(async ({ input }) => {
+      const services = requireExpectedAccount(
+        input.expectedAccountUin,
+        input.expectedAccountConfigId,
+      );
+      const rows = await services.unreadInfo.getAllUnreadInfos(true);
+      if (
+        requireExpectedAccount(input.expectedAccountUin, input.expectedAccountConfigId) !== services
+      )
+        throw new Error('账号或数据源已切换');
+      return rows.map((row) => {
+        const viewedReplySeqs =
+          row.chatType === 2 ? services.unreadInfo.getViewedReplySeqs(row.uid) : undefined;
+        return { ...unreadInfoToWire(row), ...(viewedReplySeqs && { viewedReplySeqs }) };
+      });
+    }),
+
   getUnreadInfos: procedure
     .input(
       z.object({
@@ -7716,7 +7735,7 @@ export const accountRouter = router({
     });
   }),
 
-  /** 本地未读差分已落地后立即通知目标，避免红点依赖全会话扫描。 */
+  /** 本地未读差分已落地后直接推送目标及最新快照，减少客户端二次往返。 */
   onUnreadChanged: procedure.input(exportAccountBindingInput).subscription(({ input }) => {
     const services = requireExpectedAccount(
       input.expectedAccountUin,
@@ -7724,7 +7743,12 @@ export const accountRouter = router({
     );
     const uin = String(getAppContext().account?.context.uin ?? '');
     const configId = services.accountConfig.getRecord()?.configId;
-    return observable<Array<{ chatType: number; uid: string }>>((emit) => {
+    return observable<
+      Array<
+        | { chatType: number; uid: string; viewedReplySeqs?: string[] }
+        | (ReturnType<typeof unreadInfoToWire> & { viewedReplySeqs?: string[] })
+      >
+    >((emit) => {
       const publish = (targets: Array<{ chatType: number; uid: string }>): void => {
         const ctx = getAppContext();
         if (
@@ -7733,11 +7757,28 @@ export const accountRouter = router({
           services.accountConfig.getRecord()?.configId !== configId
         )
           return;
-        emit.next([
+        const unique = [
           ...new Map(
             targets.map((target) => [`${target.chatType}:${target.uid}`, target]),
           ).values(),
-        ]);
+        ];
+        const cached = new Map(
+          services.unreadInfo
+            .getCachedUnreadInfos(unique, true)
+            .map((row) => [`${row.chatType}:${row.uid}`, row]),
+        );
+        emit.next(
+          unique.map((target) => {
+            const viewedReplySeqs =
+              target.chatType === 2
+                ? services.unreadInfo.getViewedReplySeqs(target.uid)
+                : undefined;
+            const row = cached.get(`${target.chatType}:${target.uid}`);
+            return row
+              ? { ...unreadInfoToWire(row), ...(viewedReplySeqs && { viewedReplySeqs }) }
+              : { ...target, ...(viewedReplySeqs && { viewedReplySeqs }) };
+          }),
+        );
       };
       const stopCounts = services.unreadInfo.onCountsChanged(publish);
       return () => {

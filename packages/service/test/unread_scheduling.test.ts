@@ -793,3 +793,209 @@ it('撤销写库暂时失败自动重试原撤销，不用普通已读写入冒�
   expect(f.undoReadState).toHaveBeenCalledTimes(2);
   expect((await f.query())[0]?.unreadCount).toBe(10);
 });
+
+it('getAllUnreadInfos 首次失败抛出，成功后复用内存快照且包含实时未读', async () => {
+  const all = vi
+    .fn<() => Promise<UnreadInfoSnapshot[]>>()
+    .mockRejectedValueOnce(new Error('busy'))
+    .mockResolvedValue([row()]);
+  const session = {
+    context: { uin: '10001' },
+    selfUid: 'u_self',
+    msgDbPath: '/synthetic/small-unread.db',
+    unreadInfo: {
+      getAllUnreadInfos: all,
+      getUnreadInfos: vi.fn(async () => [row()]),
+      setReadState: vi.fn(),
+      undoReadState: vi.fn(),
+      markRead: vi.fn(),
+    },
+  } as unknown as AccountSession;
+  const service = new UnreadInfoService(session);
+  services.push(service);
+  await expect(service.getAllUnreadInfos(true)).rejects.toThrow('busy');
+  const first = await service.getAllUnreadInfos(true);
+  expect(first).toHaveLength(1);
+  expect(first[0]?.unreadCount).toBe(10);
+  all.mockClear();
+  service.onCountsChanged(() => {});
+  service.observeLiveUnread(target, ['101']);
+  const live = await service.getAllUnreadInfos(true);
+  expect(all).not.toHaveBeenCalled();
+  expect(live[0]?.unreadCount).toBe(11);
+});
+
+it('observeLiveUnread 支持缺行新会话即时叠加，并在首轮快照未完时暂存不发假基数', async () => {
+  const f = fixture();
+  const cold = { chatType: 2, uid: '79999' };
+  const changed = vi.fn();
+  const stop = f.service.onCountsChanged(changed);
+  try {
+    // 尚无小表基线：只暂存并触发快照，不提前推送无基线目标。
+    f.service.observeLiveUnread(cold, ['501']);
+    expect(changed).not.toHaveBeenCalled();
+    await f.query();
+    // 确认缺行（latestSeq: null）的新会话：推送后立即按 1 条未读计算。
+    const fresh = { chatType: 2, uid: '78888' };
+    f.update([row(), { ...fresh, peer: '2_78888', latestSeq: null }]);
+    await f.service.getUnreadInfos([fresh]);
+    changed.mockClear();
+    f.service.observeLiveUnread(fresh, ['50001']);
+    expect(changed).toHaveBeenCalledWith([fresh]);
+    expect(f.service.getCachedUnreadInfos([fresh], true)[0]?.unreadCount).toBe(1);
+    // 已有基线的 cold 收到落库后与暂存不重复计数。
+    f.update([row(), { ...cold, peer: '2_79999', msgSeq: 500, latestSeq: '500' }]);
+    await f.service.getUnreadInfos([cold]);
+    expect(f.service.getCachedUnreadInfos([cold], true)[0]?.unreadCount).toBe(1);
+    // 非法序号忽略。
+    changed.mockClear();
+    f.service.observeLiveUnread(fresh, ['0', 'bad']);
+    expect(changed).not.toHaveBeenCalled();
+    // 有 readSeq 但 latestSeq 为空时，不把已读序号塞进待叠加集合。
+    const readOnly = { chatType: 2, uid: '77777' };
+    f.update([row(), { ...readOnly, peer: '2_77777', msgSeq: 50000, latestSeq: null }]);
+    await f.service.getUnreadInfos([readOnly]);
+    changed.mockClear();
+    f.service.observeLiveUnread(readOnly, ['50000', '49999']);
+    expect(changed).not.toHaveBeenCalled();
+  } finally {
+    stop();
+  }
+});
+
+it('异步跨库补查串行合并，且不因无关会话写入丢弃修正', async () => {
+  vi.useFakeTimers({
+    toFake: ['Date', 'performance', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'],
+  });
+  const other = row({ uid: '70002', peer: '2_70002' });
+  const resolvers: Array<(value: Map<string, string[]>) => void> = [];
+  const readSent = vi.fn(
+    () =>
+      new Promise<Map<string, string[]>>((resolve) => {
+        resolvers.push(resolve);
+      }),
+  );
+  const f = fixture(false, readSent);
+  const initialPromise = f.query();
+  await vi.waitFor(() => expect(resolvers).toHaveLength(1));
+  resolvers.shift()!(new Map());
+  await initialPromise;
+
+  const changed = vi.fn();
+  const stop = f.service.onCountsChanged(changed);
+  try {
+    f.service.attachMessageFileWatch();
+    f.update([row(), other], false);
+    await vi.advanceTimersByTimeAsync(50);
+    await vi.waitFor(() => expect(resolvers).toHaveLength(1));
+    resolvers.shift()!(new Map());
+    await vi.advanceTimersByTimeAsync(800);
+    changed.mockClear();
+    readSent.mockClear();
+    resolvers.length = 0;
+
+    // 第一次后台更新启动跨库补查，尚未返回。
+    f.update([row({ latestSeq: '101' }), other], false);
+    f.service.invalidateMessageFile(fileChange());
+    await vi.advanceTimersByTimeAsync(800);
+    expect(readSent).toHaveBeenCalledOnce();
+    expect(f.service.getCachedUnreadInfos([target])[0]?.unreadCount).toBe(11);
+
+    // 补查期间标记无关会话 other 已读，抬高全局 manualRevision；不影响 target 的在途补查。
+    await f.service.setReadState([other], false);
+    await vi.advanceTimersByTimeAsync(50);
+    expect(readSent).toHaveBeenCalledOnce();
+    resolvers.shift()!(new Map([[row().peer, ['101']]]));
+    await vi.waitFor(() =>
+      expect(f.service.getCachedUnreadInfos([target])[0]?.unreadCount).toBe(10),
+    );
+
+    // 下一轮后台补查在途时连续到达 102 与 103，单飞行合并只补跑最新状态 103。
+    readSent.mockClear();
+    resolvers.length = 0;
+    f.update([row({ latestSeq: '102' }), { ...other, msgSeq: 100 }], false);
+    f.service.invalidateMessageFile(fileChange());
+    await vi.advanceTimersByTimeAsync(800);
+    expect(readSent).toHaveBeenCalledOnce();
+    f.update([row({ latestSeq: '103' }), { ...other, msgSeq: 100 }], false);
+    f.service.invalidateMessageFile(fileChange());
+    await vi.advanceTimersByTimeAsync(800);
+    f.update([row({ latestSeq: '104' }), { ...other, msgSeq: 100 }], false);
+    f.service.invalidateMessageFile(fileChange());
+    await vi.advanceTimersByTimeAsync(800);
+    expect(readSent).toHaveBeenCalledOnce();
+
+    resolvers.shift()!(new Map([[row().peer, ['101']]]));
+    await vi.waitFor(() => expect(readSent).toHaveBeenCalledTimes(2));
+    expect(readSent.mock.calls[1]?.[0]).toEqual([
+      expect.objectContaining({ peer: row().peer, through: 104n }),
+    ]);
+    resolvers.shift()!(new Map([[row().peer, ['101', '104']]]));
+    await vi.waitFor(() =>
+      expect(f.service.getCachedUnreadInfos([target])[0]?.unreadCount).toBe(12),
+    );
+  } finally {
+    stop();
+  }
+});
+
+it('已建立快照的会话刷新先发布小表未读，跨库减项异步修正且无变化不重复发布', async () => {
+  vi.useFakeTimers({
+    toFake: ['Date', 'performance', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'],
+  });
+  let releaseSent!: (value: Map<string, string[]>) => void;
+  const readSent = vi.fn(
+    () =>
+      new Promise<Map<string, string[]>>((resolve) => {
+        releaseSent = resolve;
+      }),
+  );
+  const f = fixture(false, readSent);
+  const initialPromise = f.query();
+  await vi.waitFor(() => expect(releaseSent).toBeTypeOf('function'));
+  releaseSent(new Map());
+  await initialPromise;
+
+  const changed = vi.fn();
+  const stop = f.service.onCountsChanged(changed);
+  try {
+    f.service.attachMessageFileWatch();
+    await vi.advanceTimersByTimeAsync(800);
+    changed.mockClear();
+    readSent.mockClear();
+    let releaseFollowUp!: (value: Map<string, string[]>) => void;
+    readSent.mockImplementationOnce(
+      () =>
+        new Promise<Map<string, string[]>>((resolve) => {
+          releaseFollowUp = resolve;
+        }),
+    );
+    f.update([row({ latestSeq: '101' })], false);
+    f.service.invalidateMessageFile(fileChange());
+    await vi.advanceTimersByTimeAsync(800);
+    // 跨库查询尚未返回，小表未读已经发布。
+    expect(changed).toHaveBeenCalledOnce();
+    expect(changed).toHaveBeenCalledWith([target]);
+    expect(f.service.getCachedUnreadInfos([target])[0]?.unreadCount).toBe(11);
+    expect(readSent).toHaveBeenCalledOnce();
+    // 异步补查发现 101 是自发消息，再发布一次修正。
+    changed.mockClear();
+    releaseFollowUp(new Map([[row().peer, ['101']]]));
+    await vi.waitFor(() => expect(changed).toHaveBeenCalledOnce());
+    expect(f.service.getCachedUnreadInfos([target])[0]?.unreadCount).toBe(10);
+
+    // 下一轮新消息无新增自发/撤回减项，异步补查结束后不重复发布。
+    changed.mockClear();
+    readSent.mockImplementationOnce(async () => new Map([[row().peer, ['101']]]));
+    f.update([row({ latestSeq: '102' })], false);
+    f.service.invalidateMessageFile(fileChange());
+    await vi.advanceTimersByTimeAsync(800);
+    expect(changed).toHaveBeenCalledOnce();
+    expect(f.service.getCachedUnreadInfos([target])[0]?.unreadCount).toBe(11);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(changed).toHaveBeenCalledOnce();
+  } finally {
+    stop();
+  }
+});

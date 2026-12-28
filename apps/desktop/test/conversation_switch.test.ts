@@ -37,7 +37,6 @@ import * as replyPreview from '../src/renderer/src/lib/replyPreview';
 import * as conversationOrder from '@weq/service/conversation-order';
 import * as conversationRows from '../src/renderer/src/lib/conversationListOrder';
 import { timelineViewport } from '../src/renderer/src/lib/timelineViewport';
-import { UNREAD_BATCH_SIZE } from '../src/renderer/src/lib/unreadRefresh';
 import type { QQWriteBinding } from '../src/renderer/src/hooks/useQQWriteSession';
 import { ReplyJumpContext } from '../src/renderer/src/state/messageContext';
 import type { ReplyJumpTarget } from '../src/renderer/src/components/QqMessageContent';
@@ -170,7 +169,9 @@ const f = vi.hoisted(() => ({
   conversationJumpReply: undefined as
     | (() => Promise<{ kind: 'c2c' | 'group'; conv: string } | null>)
     | undefined,
-  unreadChanged: undefined as ((targets: UnreadInput['targets']) => void) | undefined,
+  unreadChanged: undefined as
+    | ((targets: Array<{ chatType: number; uid: string; [key: string]: unknown }>) => void)
+    | undefined,
   refreshRows: undefined as TestMessage[] | undefined,
   recordedSenderNames: undefined as
     | ((ids: string[]) => Promise<TestRecordedSenderName[]>)
@@ -377,6 +378,38 @@ vi.mock('../src/renderer/src/trpc/client', () => {
               if (input?.conv) f.refreshReads.push(input.conv);
               return f.refreshRows;
             }
+            if (path.at(-1) === 'getAllUnreadInfos' && f.unreadMode && input) {
+              const targets = [
+                ...new Map(
+                  [
+                    ...f.recent.map((row) => ({
+                      chatType: (row.chatType === 1 ? 1 : 2) as 1 | 2,
+                      uid: row.targetUid,
+                    })),
+                    ...f.groups.map((row) => ({ chatType: 2 as const, uid: row.groupCode })),
+                  ].map((target) => [`${target.chatType}:${target.uid}`, target]),
+                ).values(),
+              ];
+              f.unreadReads.push({ ...input, targets });
+              if (f.unreadFailures > 0) {
+                f.unreadFailures--;
+                throw new Error('首次未读读取失败');
+              }
+              if (f.unreadReply) {
+                const reply = f.unreadReply;
+                f.unreadReply = undefined;
+                return reply();
+              }
+              return targets.map((target) => ({
+                ...target,
+                peer: `${target.chatType}_${target.uid}`,
+                msgSeq: '1',
+                latestSeq: '100',
+                readError: false,
+                groupNotifyLevel: f.unreadGroupNotifyLevels[target.uid],
+                unreadCount: f.unreadCounts[target.uid] ?? 0,
+              }));
+            }
             if (path.at(-1) === 'getUnreadInfos' && f.unreadMode && input) {
               f.unreadReads.push(input);
               if (f.unreadFailures > 0) {
@@ -400,6 +433,7 @@ vi.mock('../src/renderer/src/trpc/client', () => {
               }));
             }
             return [
+              'getAllUnreadInfos',
               'getUnreadInfos',
               'getGroupMembersByUids',
               'getGroupMembersByUins',
@@ -3593,6 +3627,26 @@ it('全目录一次获取共享结果，不在前端轮询精算，服务快照�
     await advance(10);
     expect(precise()).toHaveLength(3);
     expect(precise().at(-1)?.targets).toEqual([{ chatType: 2, uid: '10001' }]);
+    // 推送附带完整快照时直接落状态，不再补发 HTTP 查询。
+    f.unreadCounts['10001'] = 4;
+    await act(async () =>
+      f.unreadChanged?.([
+        {
+          chatType: 2,
+          uid: '10001',
+          latestSeq: '104',
+          readSeq: '100',
+          msgSeq: '100',
+          unreadCount: 4,
+          readError: false,
+        },
+      ]),
+    );
+    await advance(10);
+    expect(precise()).toHaveLength(3);
+    expect(JSON.parse(host.querySelector('[data-previews]')!.textContent!)).toContainEqual(
+      expect.objectContaining({ id: '10001', unreadCount: 4 }),
+    );
   } finally {
     act(() => root.unmount());
     client.clear();
@@ -3672,15 +3726,20 @@ it('群未读先于列表分页到达时不点亮红点，后台只切换接收�
   }
 });
 
-it('未读请求有失败批次时主列表和群助手仍显示成功结果，只补查失败目标', async () => {
+it('全量未读请求包含部分失败条目时仍显示成功结果，只补查失败目标', async () => {
   vi.useFakeTimers();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('localStorage', new Storage());
   localStorage.setItem('weq:group-assistant-pins:90001', '{"10001":true}');
   useViewState.getState().setOpenedUin('90001');
   f.unreadMode = true;
-  f.unreadFailures = 1;
   f.unreadCounts = { u_peer: 3, '10001': 5, '10002': 7, '30000': 9 };
+  f.unreadReply = async () => [
+    { chatType: 1, uid: 'u_peer', unreadCount: 3, readError: false },
+    { chatType: 2, uid: '10001', unreadCount: 5, readError: false },
+    { chatType: 2, uid: '10002', unreadCount: 7, readError: false },
+    { chatType: 2, uid: '30000', unreadCount: 0, readError: true },
+  ];
   f.groups = ['10001', '10002'].map((groupCode) => ({
     groupCode,
     groupName: groupCode,
@@ -3690,10 +3749,7 @@ it('未读请求有失败批次时主列表和群助手仍显示成功结果，�
     customLabels: [],
     directory: { memberCount: 1, role: 'member', notifyLevel: 2 },
   }));
-  const filler = Array.from({ length: UNREAD_BATCH_SIZE }, (_, index) => ({
-    ...f.recent[0]!,
-    targetUid: String(30000 + index),
-  }));
+  const filler = [{ ...f.recent[0]!, targetUid: '30000' }];
   f.recent.unshift(...filler);
   const host = document.createElement('div');
   document.body.append(host);
@@ -3710,7 +3766,7 @@ it('未读请求有失败批次时主列表和群助手仍显示成功结果，�
     );
     await click('[data-messages]');
     await act(async () => vi.advanceTimersByTimeAsync(100));
-    expect(f.unreadReads).toHaveLength(2);
+    expect(f.unreadReads).toHaveLength(1);
     expect(rows()).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ id: 'u_peer', unreadCount: 3 }),
@@ -3733,8 +3789,8 @@ it('未读请求有失败批次时主列表和群助手仍显示成功结果，�
       ]),
     );
     await act(async () => vi.advanceTimersByTimeAsync(10));
-    expect(f.unreadReads).toHaveLength(3);
-    expect(f.unreadReads[2]?.targets).toEqual(f.unreadReads[0]?.targets);
+    expect(f.unreadReads).toHaveLength(2);
+    expect(f.unreadReads[1]?.targets).toEqual([{ chatType: 2, uid: '30000' }]);
     await click('[data-locate-unread]');
     expect(rows()).toContainEqual(expect.objectContaining({ id: '30000', unreadCount: 9 }));
   } finally {

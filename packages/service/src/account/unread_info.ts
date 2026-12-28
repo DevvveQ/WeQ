@@ -38,7 +38,11 @@ import type { ManualReadChange } from './local_unread';
 import type { UnreadCountSource } from './unread_count_source';
 import { ImportantMessageStore } from './important_messages';
 import type { RecallArchive } from './recall_archive';
-import { sameUnreadSequences, sameUnreadSnapshot } from './unread_snapshot_equal';
+import {
+  sameUnreadHighlights,
+  sameUnreadSequences,
+  sameUnreadSnapshot,
+} from './unread_snapshot_equal';
 
 export interface UnreadSequenceRange {
   peer: string;
@@ -122,6 +126,18 @@ export class UnreadInfoService {
   private readonly confirmedSent = new Map<string, string[]>();
   private readonly archivedRecalls = new Map<string, string[]>();
   private readonly sequenceRefreshes = new Map<string, symbol>();
+  private readonly pendingRefinements = new Map<
+    string,
+    {
+      range: UnreadSequenceRange;
+      row: UnreadInfoSnapshot;
+      version: symbol | undefined;
+      targetVersion: number | undefined;
+      resetRevision: number;
+      priority: DatabasePriority;
+    }
+  >();
+  private refining?: Promise<void>;
   private loading?: Promise<void>;
   private updatedAt = 0;
   private lastReadStartedAt = Number.NEGATIVE_INFINITY;
@@ -270,7 +286,10 @@ export class UnreadInfoService {
     if (this.disposed) return;
     const peer = this.key(target);
     const base = this.results.get(peer);
-    if (!base?.latestSeq || base.readError || base.unreadCount === undefined) return;
+    if (base?.readError || (base && base.unreadCount === undefined)) return;
+    const baseLatest = base?.latestSeq ? BigInt(base.latestSeq) : 0n;
+    const baseRead = base?.readSeq ? BigInt(base.readSeq) : 0n;
+    const floor = baseLatest > baseRead ? baseLatest : baseRead;
     const current = this.pushedUnread.get(peer);
     const pending =
       current && current.expires > now
@@ -278,15 +297,22 @@ export class UnreadInfoService {
         : { target, sequences: new Set<string>(), expires: now + 30_000 };
     let changed = false;
     for (const sequence of sequences) {
-      if (BigInt(sequence) <= BigInt(base.latestSeq) || pending.sequences.has(sequence)) continue;
+      if (!/^[1-9]\d{0,19}$/.test(sequence)) continue;
+      if (BigInt(sequence) <= floor || pending.sequences.has(sequence)) continue;
       if (pending.sequences.size >= 256) break;
       pending.sequences.add(sequence);
       changed = true;
     }
     if (!changed) return;
-    if (!this.pushedUnread.has(peer) && this.pushedUnread.size >= 512) return;
+    if (!this.pushedUnread.has(peer) && this.pushedUnread.size >= 512) {
+      for (const [id, entry] of this.pushedUnread)
+        if (entry.expires <= now || !entry.sequences.size) this.pushedUnread.delete(id);
+      if (this.pushedUnread.size >= 512) return;
+    }
     this.pushedUnread.set(peer, pending);
-    this.publish([target]);
+    // 尚无小表基线时只暂存并触发快照，避免凭空发布假基数导致跳数。
+    if (base) this.publish([target]);
+    else this.invalidate();
   }
 
   observeProxyReads(targets: readonly (UnreadInfoTarget & { sequence: string })[]): void {
@@ -348,6 +374,8 @@ export class UnreadInfoService {
               previous.snapshot === this.snapshots.get(row.peer),
           );
         },
+        'interactive',
+        true,
       );
     } catch {
       // 已读小表仍由正常文件监听和低频校准接管。
@@ -396,8 +424,8 @@ export class UnreadInfoService {
       };
     }
     const pending = this.pushedUnread.get(row.peer);
-    if (!pending || pending.expires <= Date.now() || !row.latestSeq || row.readError) return row;
-    const latest = BigInt(row.latestSeq);
+    if (!pending || pending.expires <= Date.now() || row.readError) return row;
+    const latest = row.latestSeq ? BigInt(row.latestSeq) : 0n;
     const confirmedRead = BigInt(row.readSeq ?? '0');
     const read = BigInt(pending.readThrough ?? '0');
     // 只增加明确已收到的普通入站，保持数据库确认过的已读水位供写操作校验。
@@ -496,6 +524,7 @@ export class UnreadInfoService {
     this.countListeners.clear();
     this.viewedReplies.clear();
     this.pushedUnread.clear();
+    this.pendingRefinements.clear();
     this.clearProxyReads();
     this.reads.abort();
     this.cancelReports();
@@ -544,6 +573,7 @@ export class UnreadInfoService {
     this.local.clear();
     this.viewedReplies.clear();
     this.pushedUnread.clear();
+    this.pendingRefinements.clear();
     this.clearProxyReads();
     const targets = [...this.snapshots.values()];
     await this.project(targets);
@@ -653,6 +683,32 @@ export class UnreadInfoService {
     return snapshot;
   }
 
+  async getAllUnreadInfos(includeLive = false): Promise<ResolvedUnreadInfo[]> {
+    if (this.disposed) return [];
+    if (
+      this.updatedAt === 0 ||
+      (!this.countListeners.size && (this.dirty || Date.now() - this.updatedAt >= UNREAD_POLL_MS))
+    ) {
+      try {
+        await this.refreshSnapshots();
+      } catch (error) {
+        // 首次快照尚未成功时抛出以便客户端退避重试，已有快照则继续返回旧值。
+        if (this.updatedAt === 0) throw error;
+      }
+    }
+    if (this.disposed) return [];
+    return [...this.results.values()].map((row) => (includeLive ? this.liveUnread(row) : row));
+  }
+
+  getCachedUnreadInfos(targets: UnreadInfoTarget[], includeLive = false): ResolvedUnreadInfo[] {
+    if (this.disposed) return [];
+    return targets.flatMap((target) => {
+      const row = this.results.get(this.key(target));
+      if (!row) return [];
+      return [includeLive ? this.liveUnread(row) : row];
+    });
+  }
+
   async getUnreadInfos(
     targets: UnreadInfoTarget[],
     _watermarksOnly = false,
@@ -745,38 +801,146 @@ export class UnreadInfoService {
     return this.local.resolve(snapshot, this.confirmedSent.get(row.peer), deviceCount);
   }
 
+  private async querySequenceDeductions(
+    ranges: UnreadSequenceRange[],
+    priority: DatabasePriority,
+  ): Promise<[Map<string, string[]> | undefined, Map<string, string[]> | undefined]> {
+    const readSent = this.localOptions?.unreadSentSequences;
+    const archive = this.localOptions?.recallArchive;
+    const empty = new Map<string, string[]>();
+    if (!ranges.length || (!readSent && !archive)) return [empty, empty];
+    return withDatabasePriority(
+      priority,
+      () =>
+        Promise.all([
+          readSent ? readSent(ranges).catch(() => undefined) : empty,
+          archive ? archive.unreadRecalledSequences(ranges).catch(() => undefined) : empty,
+        ]),
+      this.reads.signal,
+    );
+  }
+
+  private storeSequenceDeductions(
+    peer: string,
+    sent: Map<string, string[]> | undefined,
+    recalled: Map<string, string[]> | undefined,
+    retry: boolean,
+  ): void {
+    if (retry) this.sequenceRefreshes.set(peer, Symbol());
+    else this.sequenceRefreshes.delete(peer);
+    if (sent || !retry) {
+      const sequences = sent?.get(peer);
+      if (sequences?.length) this.confirmedSent.set(peer, sequences);
+      else this.confirmedSent.delete(peer);
+    }
+    if (recalled || !retry) {
+      const sequences = recalled?.get(peer);
+      if (sequences?.length) this.archivedRecalls.set(peer, sequences);
+      else this.archivedRecalls.delete(peer);
+    }
+  }
+
+  private pumpRefinements(): void {
+    if (this.disposed || this.refining || !this.pendingRefinements.size) return;
+    const batch = [...this.pendingRefinements.values()];
+    this.pendingRefinements.clear();
+    const priority: DatabasePriority = batch.some((item) => item.priority === 'interactive')
+      ? 'interactive'
+      : 'background';
+    this.refining = (async () => {
+      let sent: Map<string, string[]> | undefined;
+      let recalled: Map<string, string[]> | undefined;
+      let failed = false;
+      try {
+        [sent, recalled] = await this.querySequenceDeductions(
+          batch.map((item) => item.range),
+          priority,
+        );
+      } catch {
+        failed = true;
+      }
+      if (this.disposed) return;
+      const retry = failed || !sent || !recalled;
+      const changed: UnreadInfoTarget[] = [];
+      for (const entry of batch) {
+        const peer = entry.range.peer;
+        if (this.snapshots.get(peer) !== entry.row) continue;
+        if (
+          entry.version !== this.sequenceRefreshes.get(peer) ||
+          entry.targetVersion !== this.targetVersions.get(peer) ||
+          entry.resetRevision !== this.localResetRevision
+        ) {
+          this.sequenceRefreshes.set(peer, Symbol());
+          continue;
+        }
+        this.storeSequenceDeductions(peer, sent, recalled, retry);
+        const previous = this.results.get(peer);
+        const result = this.resolve(entry.row);
+        if (
+          previous?.unreadCount === result.unreadCount &&
+          previous?.readSeq === result.readSeq &&
+          sameUnreadSequences(previous?.recalledSeqs, result.recalledSeqs) &&
+          sameUnreadHighlights(previous?.highlights, result.highlights)
+        )
+          continue;
+        this.results.set(peer, result);
+        changed.push(entry.row);
+      }
+      this.publish(changed);
+    })()
+      .catch(() => {})
+      .finally(() => {
+        this.refining = undefined;
+        if (!this.disposed && this.pendingRefinements.size) this.pumpRefinements();
+      });
+  }
+
   private async applySnapshots(
     rows: UnreadInfoSnapshot[],
     accepts: (row: UnreadInfoSnapshot) => boolean,
     priority: DatabasePriority = 'interactive',
+    waitForSequences = false,
   ): Promise<void> {
     const versions = new Map(rows.map(({ peer }) => [peer, this.sequenceRefreshes.get(peer)]));
-    const ranges: UnreadSequenceRange[] = [];
+    const targetVersions = new Map(rows.map(({ peer }) => [peer, this.targetVersions.get(peer)]));
+    const resetRevision = this.localResetRevision;
+    const syncRanges: UnreadSequenceRange[] = [];
+    const asyncRanges: UnreadSequenceRange[] = [];
+    const asyncRowsByPeer = new Map<string, UnreadInfoSnapshot>();
     const readSent = this.localOptions?.unreadSentSequences;
     const archive = this.localOptions?.recallArchive;
     if (readSent || archive) {
-      for (const { chatType, uid, peer, msgSeq, localReadSeq, latestSeq } of rows) {
+      for (const row of rows) {
+        const { chatType, uid, peer, msgSeq, localReadSeq, latestSeq } = row;
         if ((chatType !== 1 && chatType !== 2) || latestSeq === null) continue;
         const serverRead = BigInt(msgSeq ?? 0);
         const localRead = BigInt(localReadSeq ?? '0');
         const after = serverRead > localRead ? serverRead : localRead;
         const through = BigInt(latestSeq);
-        if (after > 0n && through > after)
-          ranges.push({ peer, kind: chatType === 1 ? 'c2c' : 'group', conv: uid, after, through });
+        if (after <= 0n || through <= after) continue;
+        const range = {
+          peer,
+          kind: chatType === 1 ? 'c2c' : 'group',
+          conv: uid,
+          after,
+          through,
+        } as const;
+        if (
+          waitForSequences ||
+          priority !== 'background' ||
+          this.updatedAt === 0 ||
+          this.sequenceRefreshes.has(peer) ||
+          !this.snapshots.has(peer)
+        ) {
+          this.pendingRefinements.delete(peer);
+          syncRanges.push(range);
+        } else {
+          asyncRanges.push(range);
+          asyncRowsByPeer.set(peer, row);
+        }
       }
     }
-    const empty = new Map<string, string[]>();
-    const [sent, recalled] = ranges.length
-      ? await withDatabasePriority(
-          priority,
-          () =>
-            Promise.all([
-              readSent ? readSent(ranges).catch(() => undefined) : empty,
-              archive ? archive.unreadRecalledSequences(ranges).catch(() => undefined) : empty,
-            ]),
-          this.reads.signal,
-        )
-      : [empty, empty];
+    const [sent, recalled] = await this.querySequenceDeductions(syncRanges, priority);
     const counts = await Promise.all(
       rows.map((row) =>
         this.isDeviceSnapshot(row)
@@ -785,25 +949,17 @@ export class UnreadInfoService {
       ),
     );
     if (this.disposed) return;
-    const pending = new Set(sent && recalled ? [] : ranges.map(({ peer }) => peer));
+    const pending = new Set(sent && recalled ? [] : syncRanges.map(({ peer }) => peer));
     const changed: UnreadInfoTarget[] = [];
+    const queuedRefinements: UnreadSequenceRange[] = [];
     for (const [index, row] of rows.entries()) {
       if (!accepts(row) || versions.get(row.peer) !== this.sequenceRefreshes.get(row.peer))
         continue;
       const count = counts[index];
       if (count === null) continue;
-      const retry = pending.has(row.peer);
-      if (retry) this.sequenceRefreshes.set(row.peer, Symbol());
-      else this.sequenceRefreshes.delete(row.peer);
-      if (sent || !retry) {
-        const sequences = sent?.get(row.peer);
-        if (sequences?.length) this.confirmedSent.set(row.peer, sequences);
-        else this.confirmedSent.delete(row.peer);
-      }
-      if (recalled || !retry) {
-        const sequences = recalled?.get(row.peer);
-        if (sequences?.length) this.archivedRecalls.set(row.peer, sequences);
-        else this.archivedRecalls.delete(row.peer);
+      const isAsync = asyncRowsByPeer.has(row.peer);
+      if (!isAsync) {
+        this.storeSequenceDeductions(row.peer, sent, recalled, pending.has(row.peer));
       }
       const previous = this.results.get(row.peer);
       const result = this.resolve(row, count);
@@ -818,8 +974,26 @@ export class UnreadInfoService {
       this.snapshots.set(row.peer, row);
       this.results.set(row.peer, result);
       changed.push(row);
+      if (isAsync) {
+        const range = asyncRanges.find((item) => item.peer === row.peer);
+        if (range) queuedRefinements.push(range);
+      }
     }
     this.publish(changed);
+    if (queuedRefinements.length) {
+      for (const range of queuedRefinements) {
+        const row = asyncRowsByPeer.get(range.peer)!;
+        this.pendingRefinements.set(range.peer, {
+          range,
+          row,
+          version: versions.get(range.peer),
+          targetVersion: targetVersions.get(range.peer),
+          resetRevision,
+          priority,
+        });
+      }
+      this.pumpRefinements();
+    }
   }
 
   private async refreshSnapshots(priority: DatabasePriority = 'interactive'): Promise<void> {
@@ -924,6 +1098,8 @@ export class UnreadInfoService {
             previous.snapshot === this.snapshots.get(row.peer)
           );
         },
+        'interactive',
+        true,
       );
     } catch {
       // 已确认的写入不重复执行；共享刷新会补上回读失败的结果。

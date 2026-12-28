@@ -13,6 +13,8 @@ const fixture = vi.hoisted(() => ({
   configId: 'source-a',
   root: '',
   reportOfficialRead: vi.fn(),
+  getAllUnreadInfos: vi.fn(),
+  getCachedUnreadInfos: vi.fn(),
   getUnreadInfos: vi.fn(),
   getViewedReplySeqs: vi.fn(),
   recordReplyViews: vi.fn(),
@@ -32,6 +34,8 @@ vi.mock('../src/main/context/app_context', async () => {
   const services = {
     accountConfig: { getRecord: () => ({ configId: fixture.configId }) },
     unreadInfo: {
+      getAllUnreadInfos: fixture.getAllUnreadInfos,
+      getCachedUnreadInfos: fixture.getCachedUnreadInfos,
       getUnreadInfos: fixture.getUnreadInfos,
       getViewedReplySeqs: fixture.getViewedReplySeqs,
       recordReplyViews: fixture.recordReplyViews,
@@ -69,6 +73,20 @@ beforeEach(() => {
   fixture.root = mkdtempSync(join(tmpdir(), 'weq-read-router-'));
   fixture.reportOfficialRead.mockResolvedValue({ state: 'acknowledged' });
   fixture.countsChanged = undefined;
+  fixture.getAllUnreadInfos.mockResolvedValue([
+    {
+      ...targets[0],
+      msgSeq: 10,
+      latestSeq: '11',
+      unreadCount: 1,
+      groupNotifyLevel: 4,
+      readSeq: '10',
+      highlights: [
+        { kind: 'atMe', rawKind: 1000, msgSeq: 11, senderUid: 'u_fixture', sendTime: 1, text: '' },
+      ],
+    },
+  ]);
+  fixture.getCachedUnreadInfos.mockReturnValue([]);
   fixture.getUnreadInfos.mockResolvedValue([
     {
       ...targets[0],
@@ -130,12 +148,62 @@ describe('未读 IPC', () => {
     await expect(api.clearLocalReadRecords(input)).rejects.toThrow('数据源已切换');
     expect(fixture.clearLocalReadRecords).toHaveBeenCalledOnce();
   });
-  it('共享小表快照变化只发目标，切号和退订后不回灌', async () => {
+  it('全量未读查询直出缓存快照并强制账号来源隔离', async () => {
+    const api = accountRouter.createCaller({});
+    const input = { expectedAccountUin: '10001', expectedAccountConfigId: 'source-a' };
+    fixture.getViewedReplySeqs.mockReturnValue(['11']);
+    await expect(api.getAllUnreadInfos(input)).resolves.toMatchObject([
+      {
+        uid: '777',
+        msgSeq: '10',
+        latestSeq: '11',
+        unreadCount: 1,
+        groupNotifyLevel: 4,
+        readSeq: '10',
+        readError: false,
+        viewedReplySeqs: ['11'],
+        highlights: [{ msgSeq: '11', sendTime: '1' }],
+      },
+    ]);
+    expect(fixture.getAllUnreadInfos).toHaveBeenCalledWith(true);
+    fixture.getAllUnreadInfos.mockImplementationOnce(async () => {
+      fixture.configId = 'source-b';
+      return [];
+    });
+    await expect(api.getAllUnreadInfos(input)).rejects.toThrow('数据源已切换');
+  });
+  it('共享小表快照变化附带已缓存快照，切号和退订后不回灌', async () => {
     const stream = await accountRouter.createCaller({}).onUnreadChanged({});
     const next = vi.fn();
     const subscription = stream.subscribe({ next });
+    fixture.getCachedUnreadInfos.mockReturnValueOnce([
+      {
+        ...targets[0],
+        msgSeq: 10,
+        latestSeq: '11',
+        unreadCount: 1,
+        groupNotifyLevel: 4,
+        readSeq: '10',
+      },
+    ]);
+    fixture.getViewedReplySeqs.mockReturnValueOnce(['11']);
     fixture.countsChanged?.(targets);
-    expect(next).toHaveBeenCalledWith(targets);
+    expect(fixture.getCachedUnreadInfos).toHaveBeenCalledWith(targets, true);
+    expect(next).toHaveBeenCalledWith([
+      {
+        uid: '777',
+        chatType: 2,
+        latestSeq: '11',
+        deviceLatest: undefined,
+        unreadCount: 1,
+        groupNotifyLevel: 4,
+        readSeq: '10',
+        readError: false,
+        msgSeq: '10',
+        highlights: undefined,
+        viewedReplySeqs: ['11'],
+      },
+    ]);
     fixture.configId = 'source-b';
     fixture.countsChanged?.(targets);
     expect(next).toHaveBeenCalledTimes(1);
