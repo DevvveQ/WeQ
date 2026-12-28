@@ -1,10 +1,10 @@
 import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { createTemplateDemoData } from '../support/templateDemoData';
 import { ChatShell } from '../../src/renderer/src/im-template/template/chatShell';
 import { ChatSidebarContent } from '../../src/renderer/src/im-template/template/chatSidebarContent';
 import type { MainView } from '../../src/renderer/src/im-template/template/types';
-import { MobileSidebarPages } from '../../src/renderer/src/components/MobileSidebarPages';
 import { QzoneWorkspace } from '../../src/renderer/src/views/QzoneView';
 import { useMobilePageSettled } from '../../src/renderer/src/hooks/useMobilePageSettled';
 import { resetMobileRoot } from '../../src/renderer/src/hooks/useMobileNavigation';
@@ -20,6 +20,12 @@ const user = {
   identityValue: '10001',
   avatarUrl: null,
 };
+const seed = createTemplateDemoData().conversations.find((row) => row.type === 'direct')!;
+const conversations = Array.from({ length: 200 }, (_, i) => ({
+  ...seed,
+  id: `fixture-chat-${i}`,
+  lastMessage: null,
+}));
 const contacts = Array.from({ length: 60 }, (_, i) => ({
   ...user,
   id: `u_fixture_${i}`,
@@ -64,29 +70,25 @@ function Fixture() {
       onOpenGroupNotices={noop}
       onContactTabChange={noop}
       onSidebarWidthChange={noop}
-      sidebarContent={
-        <MobileSidebarPages
-          activeKey={view}
-          renderPage={(page) => (
-            <ChatSidebarContent
-              view={page}
-              user={user}
-              contactTab="friends"
-              conversations={[]}
-              activeConversationId={null}
-              selectedGroupConversationId={null}
-              selectedContactId={null}
-              conversationPrefs={{}}
-              drafts={{}}
-              contacts={contacts}
-              query=""
-              onSelectConversation={noop}
-              onSelectContact={noop}
-              onSelectGroup={noop}
-            />
-          )}
+      sidebarContent={(page) => (
+        <ChatSidebarContent
+          view={page}
+          active={page === view}
+          user={user}
+          contactTab="friends"
+          conversations={conversations}
+          activeConversationId={null}
+          selectedGroupConversationId={null}
+          selectedContactId={null}
+          conversationPrefs={{}}
+          drafts={{}}
+          contacts={contacts}
+          query=""
+          onSelectConversation={noop}
+          onSelectContact={noop}
+          onSelectGroup={noop}
         />
-      }
+      )}
       mainContent={
         view === 'qzone' ? (
           <QzoneWorkspace active readEnabled={ready} selfUin="10001" nickname="合成账号" />

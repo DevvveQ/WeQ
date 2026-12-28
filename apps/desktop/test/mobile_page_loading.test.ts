@@ -216,6 +216,7 @@ it('手机预渲染消息和联系人，切页复用节点；其他页面不后�
         createElement(MobileSidebarPages, {
           activeKey,
           renderPage: (view) => createElement(List, { view }),
+          renderFrame: (_view, active, body) => createElement('aside', { inert: !active }, body),
         }),
       ),
     );
@@ -228,5 +229,5 @@ it('手机预渲染消息和联系人，切页复用节点；其他页面不后�
   expect(host.querySelector('input[aria-label="contacts"]')).toBe(contacts);
   expect(mounted).toHaveBeenCalledTimes(2);
   expect(host.querySelectorAll('[data-mobile-sidebar-active="true"]')).toHaveLength(1);
-  expect(host.querySelector('input[aria-label="messages"]')?.closest('[hidden]')).toBeTruthy();
+  expect(host.querySelector('input[aria-label="messages"]')?.closest('[inert]')).toBeTruthy();
 });

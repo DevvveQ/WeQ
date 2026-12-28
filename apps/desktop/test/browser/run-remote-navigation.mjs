@@ -259,7 +259,7 @@ try {
   ]) {
     for (const action of ['cancel', 'swipe', 'system', 'button']) {
       await page
-        .locator('[data-mobile-sidebar-page="contacts"]')
+        .locator('[data-mobile-root-page="contacts"]')
         .getByRole('button', { name: label, exact: true })
         .click();
       await page.getByRole('region', { name: title, exact: true }).waitFor();
@@ -369,7 +369,7 @@ try {
   await page.waitForSelector('.weq-settings-dialog', { state: 'detached' });
   assert.ok(await morePage.isVisible());
   for (const tab of ['contacts', 'messages']) {
-    const target = (await morePage.count())
+    const target = (await morePage.isVisible())
       ? '.weq-mobile-navigation > .weq-mobile-more'
       : '.sidebar';
     await swipe(160, 100, target);

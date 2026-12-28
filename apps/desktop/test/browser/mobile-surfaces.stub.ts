@@ -1,6 +1,7 @@
 const binding = { expectedAccountUin: '10001', expectedAccountConfigId: 'fixture' };
 const region = [{ code: '1', name: '合成地区名称', children: [] }];
 const data: Record<string, unknown> = {
+  'qrScan.scanImage': { codes: [], imageWidth: 40, imageHeight: 30 },
   'bootstrap.getOneBotStatus': {
     uin: '10001',
     accountOpen: true,
@@ -104,6 +105,7 @@ const data: Record<string, unknown> = {
     ],
     hasMore: false,
   },
+  'account.qqActions.qzoneHome': { pages: [], pageParams: [] },
   'account.qzone.feeds': {
     feeds: [
       {
@@ -156,7 +158,7 @@ function proxy(path = ''): unknown {
   return new Proxy(noop, {
     apply: () => proxy(path),
     get: (_target, key) => {
-      if (key === 'useQuery')
+      if (key === 'useQuery' || key === 'useInfiniteQuery')
         return () => {
           if (!results.has(path))
             results.set(path, {

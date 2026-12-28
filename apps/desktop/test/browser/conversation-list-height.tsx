@@ -34,6 +34,11 @@ const render = () =>
             <div className="sidebar-body">
               <MobileSidebarPages
                 activeKey="messages"
+                renderFrame={(_view, active, body) => (
+                  <div hidden={!active} style={{ height: '100%' }}>
+                    {body}
+                  </div>
+                )}
                 renderPage={(view) =>
                   view === 'messages' ? (
                     <ConversationList

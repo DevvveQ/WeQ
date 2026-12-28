@@ -18,7 +18,8 @@ import { TitleBar } from './TitleBar';
 import { IS_MAC, IS_WEB } from '../../lib/target.shared';
 import { MobileWebNavigation } from '../../components/MobileWebNavigation';
 import { MobileNavigationRuntime } from '../../components/MobileNavigationRuntime';
-import { MobileRootPreviews } from '../../components/MobileRootPreviews';
+import { mobileRootTab } from '../../lib/mobileRootTransition';
+import { MobileSidebarPages } from '../../components/MobileSidebarPages';
 import { RemoteShellMenuButton } from '../../components/RemoteShellMenus';
 import type { ContactNoticeView, ContactTab, MainView, SettingsTab, User } from './types';
 import type { ProfileGroup } from '../../lib/profileNavigation';
@@ -104,7 +105,7 @@ export function ChatShell({
   onRegexSearch?: (enabled: boolean) => void;
   onSearchFocus?: () => void;
   onSearchDismiss?: () => void;
-  sidebarContent: ReactNode;
+  sidebarContent: ReactNode | ((view: MainView) => ReactNode);
   mainContent: ReactNode;
   children?: ReactNode;
   onViewChange: (view: MainView, navigation?: ShellNavigation) => void;
@@ -216,6 +217,34 @@ export function ChatShell({
     />
   );
 
+  const rootTab = singleColumn && mobileRootTab(view);
+  const renderSidebar = (page: MainView, active: boolean, body: ReactNode) => (
+    <aside
+      hidden={sidebarHidden || (!active && !rootTab)}
+      data-mobile-root-page={
+        rootTab && (page === 'messages' || page === 'contacts') ? page : undefined
+      }
+      inert={!active}
+      className={cn(
+        'sidebar',
+        view === 'home' && 'is-home-view',
+        view === 'agentlab' && 'is-agentlab-view',
+        view === 'cache' && 'is-cache-view',
+        view === 'qzone' && 'is-qzone-view',
+        view === 'mail' && 'is-mail-view',
+        view === 'channel' && 'is-channel-view',
+      )}
+    >
+      {renderSidebarHeader(page, !active)}
+      <div
+        ref={active ? sidebarBodyRef : undefined}
+        className={cn('sidebar-body', view === 'agentlab' && 'is-agentlab-sidebar')}
+      >
+        {body}
+      </div>
+    </aside>
+  );
+
   return (
     <div
       ref={root}
@@ -304,26 +333,16 @@ export function ChatShell({
           footerContent={railFooterContent}
           hideAvatar={true}
         />
-        <aside
-          hidden={sidebarHidden}
-          className={cn(
-            'sidebar',
-            view === 'home' && 'is-home-view',
-            view === 'agentlab' && 'is-agentlab-view',
-            view === 'cache' && 'is-cache-view',
-            view === 'qzone' && 'is-qzone-view',
-            view === 'mail' && 'is-mail-view',
-            view === 'channel' && 'is-channel-view',
-          )}
-        >
-          {renderSidebarHeader(view)}
-          <div
-            ref={sidebarBodyRef}
-            className={cn('sidebar-body', view === 'agentlab' && 'is-agentlab-sidebar')}
-          >
-            {sidebarContent}
-          </div>
-        </aside>
+        {typeof sidebarContent === 'function' ? (
+          <MobileSidebarPages
+            key={user.identityValue}
+            activeKey={view}
+            renderPage={sidebarContent}
+            renderFrame={renderSidebar}
+          />
+        ) : (
+          renderSidebar(view, true, sidebarContent)
+        )}
         {!sidebarHidden && (
           <SidebarResizeHandle width={sidebarWidth} onWidthChange={onSidebarWidthChange} />
         )}
@@ -331,9 +350,6 @@ export function ChatShell({
           {mainContent}
         </main>
       </div>
-      {sharedShell && (
-        <MobileRootPreviews renderHeader={(page) => renderSidebarHeader(page, true)} />
-      )}
       {children}
     </div>
   );

@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useState, type ReactNode } from 'react';
 import type { MainView } from '../im-template/template/types';
 import { useMobileWebLayout } from '../hooks/useMobileWebViewport';
 import { preloadMobilePages } from '../lib/mobilePageLoading';
@@ -8,8 +8,10 @@ import { RetainedTabs } from './RetainedTabs';
 export function MobileSidebarPages({
   activeKey,
   renderPage,
+  renderFrame,
 }: {
   activeKey: MainView;
+  renderFrame: (view: MainView, active: boolean, body: ReactNode) => ReactNode;
   renderPage: (view: MainView) => ReactNode;
 }) {
   const mobile = useMobileWebLayout();
@@ -26,22 +28,19 @@ export function MobileSidebarPages({
     ? [...new Set<MainView>([...(warm ? (['messages', 'contacts'] as const) : []), activeKey])]
     : [activeKey];
   return keys.map((key) => (
-    <div
-      key={key}
-      hidden={key !== activeKey}
-      data-mobile-sidebar-active={key === activeKey}
-      data-mobile-sidebar-page={key}
-      style={{
-        display: key === activeKey ? 'flex' : 'none',
-        flex: 1,
-        height: '100%',
-        minHeight: 0,
-        minWidth: 0,
-      }}
-    >
-      <RetainedTabs snapshotKey="sidebar" activeKey={key} scrollable>
-        {renderPage(key)}
-      </RetainedTabs>
-    </div>
+    <Fragment key={key}>
+      {renderFrame(
+        key,
+        key === activeKey,
+        <div
+          data-mobile-sidebar-active={key === activeKey}
+          style={{ display: 'flex', height: '100%', minHeight: 0, minWidth: 0 }}
+        >
+          <RetainedTabs snapshotKey="sidebar" activeKey={key} scrollable>
+            {renderPage(key)}
+          </RetainedTabs>
+        </div>,
+      )}
+    </Fragment>
   ));
 }

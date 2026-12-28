@@ -368,8 +368,9 @@ export function ConversationList({
   const listKey = `${account}:${view}:${keyword}`;
   const reportVisibleConversations = directory?.onVisibleConversations;
   const onVisibleRows = useCallback(
-    (rows: readonly Conversation[]) => reportVisibleConversations?.(rows, !selectionMode),
-    [reportVisibleConversations, selectionMode],
+    (rows: readonly Conversation[]) =>
+      reportVisibleConversations?.(active ? rows : [], !selectionMode),
+    [active, reportVisibleConversations, selectionMode],
   );
   const avatarScope = useContext(WebAvatarScope);
   const virtualRows = directory?.virtual;

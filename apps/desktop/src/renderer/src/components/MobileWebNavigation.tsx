@@ -169,7 +169,12 @@ export function MobileWebNavigation({
     moreEntries.map(({ badge }) => badge),
   );
   const moreContent = (
-    <section className="weq-mobile-more" aria-label="更多功能">
+    <section
+      className="weq-mobile-more"
+      data-mobile-root-page="more"
+      inert={!moreOpen}
+      aria-label="更多功能"
+    >
       <div className="weq-mobile-more-account">
         <Avatar name={displayUserName(user)} avatarUrl={user.avatarUrl} seed={user.identityValue} />
         <div>
@@ -249,17 +254,12 @@ export function MobileWebNavigation({
         {statusIndicators}
         <RemoteShellMenuButton />
       </header>
-      {moreOpen ? moreContent : null}
+      {mobile || moreOpen ? moreContent : null}
       {switchingAccount && (
         <RemoteAccountSwitcher
           listPath={switchAccountPath}
           onClose={() => setSwitchingAccount(false)}
         />
-      )}
-      {mobile && (
-        <div hidden inert aria-hidden="true" data-mobile-root-preview="more">
-          {moreContent}
-        </div>
       )}
       <nav className="weq-mobile-tabs" aria-label="主导航">
         {tabs.map(({ id, label, icon: Icon, target }) => {

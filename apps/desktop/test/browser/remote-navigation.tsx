@@ -104,7 +104,7 @@ function Fixture() {
         <div className="app-shell">
           <aside className="sidebar">
             <div className="sidebar-body">
-              <div data-mobile-sidebar-page="messages" hidden={shell.view !== 'messages'}>
+              <div data-mobile-root-page="messages" inert={shell.view !== 'messages'}>
                 <button
                   className="fixture-conversation"
                   onClick={() => shell.selectConversation('fixture-chat')}
@@ -112,7 +112,7 @@ function Fixture() {
                   合成会话
                 </button>
               </div>
-              <div data-mobile-sidebar-page="contacts" hidden={shell.view !== 'contacts'}>
+              <div data-mobile-root-page="contacts" inert={shell.view !== 'contacts'}>
                 合成联系人
                 <SidebarHeader
                   user={user}
@@ -165,15 +165,6 @@ function Fixture() {
           />
         )}
       </WorkspacePages>
-      <div hidden inert aria-hidden="true">
-        {(['messages', 'contacts'] as const).map((view) => (
-          <div key={view} data-mobile-root-preview={view}>
-            <aside className="sidebar">
-              <div className="sidebar-body" />
-            </aside>
-          </div>
-        ))}
-      </div>
       <Modal
         open={dialog}
         onClose={() => setDialog(false)}

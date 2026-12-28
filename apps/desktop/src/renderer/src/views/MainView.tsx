@@ -172,7 +172,6 @@ import { useMailNavigation } from '../hooks/useMailNavigation';
 import { useMobilePageSettled } from '../hooks/useMobilePageSettled';
 import { useMobileWebLayout } from '../hooks/useMobileWebViewport';
 import { mobileBack, useMobileBack } from '../hooks/useMobileNavigation';
-import { MobileSidebarPages } from '../components/MobileSidebarPages';
 import { withBrowserFile } from '../lib/browserFileUpload';
 import { stageAccountFile, withStagedSendElements } from '../lib/accountFilePicker';
 import { WEB_NOTICE_OPEN } from '../lib/browserNotifications';
@@ -14082,66 +14081,60 @@ function MainWorkspace(): ReactElement {
             }}
             refreshingContacts={refreshingContacts}
             onSidebarWidthChange={shell.updateSidebarWidth}
-            sidebarContent={
-              <MobileSidebarPages
-                key={user.identityValue}
-                activeKey={sidebarView}
-                renderPage={(view) =>
-                  view === 'messages' || view === 'contacts' || !fullBleedView ? (
-                    <>
-                      <ChatSidebarContent
-                        active={view === sidebarView}
-                        user={user}
-                        view={view}
-                        contactTab={shell.contactTab}
-                        conversations={
-                          view === 'contacts'
-                            ? contactDirectoryConversations
-                            : view === 'messages'
-                              ? currentViewRows
-                              : conversations
-                        }
-                        activeConversationId={
-                          activeDirectoryConversation?.id ?? shell.activeConversationId
-                        }
-                        selectedGroupConversationId={shell.selectedGroupConversationId}
-                        selectedContactId={shell.selectedContactId}
-                        conversationPrefs={currentViewPreferences}
-                        drafts={drafts}
-                        contacts={buddyContacts}
-                        contactsError={buddiesError}
-                        contactsUsingFallback={effectiveBuddies.usedOnlineFallback}
-                        onRetryContacts={retryBuddies}
-                        categoryDefinitions={(categories.data ?? []) as CategoryWire[]}
-                        specialContactSections={specialContactSections}
-                        historicalContactSections={historicalContactSections}
-                        loading={view === 'messages' ? currentViewLoading : sidebarLoading}
-                        onLoadMoreConversations={
-                          view === sidebarView && currentViewPaged ? loadMoreContacts : undefined
-                        }
-                        conversationsHasMore={currentViewPaged && contactsHasMore}
-                        conversationsLoadingMore={contactsLoadingMore}
-                        query={shell.query}
-                        onSelectConversation={handleSelectConversation}
-                        onSelectContact={selectSidebarContact}
-                        onSelectGroup={selectSidebarGroup}
-                        activateToolsOnSelect={false}
-                      />
-                      {view === sidebarView && (
-                        <OverlayScrollbar
-                          targetSelector={
-                            view === 'messages' || view === 'contacts'
-                              ? '.app-shell .sidebar-body [data-mobile-sidebar-active="true"] [data-retained-panel]:not([hidden]) :is(.weq-conversation-window, .weq-contact-directory-scroll)'
-                              : '.app-shell .sidebar-body [data-mobile-sidebar-active="true"] [data-retained-panel]:not([hidden])'
-                          }
-                          className="weq-sidebar-scrollbar"
-                          refreshKey={`sidebar:${shell.view}:${shell.contactTab}:${shell.query}`}
-                        />
-                      )}
-                    </>
-                  ) : null
-                }
-              />
+            sidebarContent={(view) =>
+              view === 'messages' || view === 'contacts' || !fullBleedView ? (
+                <>
+                  <ChatSidebarContent
+                    active={view === sidebarView}
+                    user={user}
+                    view={view}
+                    contactTab={shell.contactTab}
+                    conversations={
+                      view === 'contacts'
+                        ? contactDirectoryConversations
+                        : view === 'messages'
+                          ? currentViewRows
+                          : conversations
+                    }
+                    activeConversationId={
+                      activeDirectoryConversation?.id ?? shell.activeConversationId
+                    }
+                    selectedGroupConversationId={shell.selectedGroupConversationId}
+                    selectedContactId={shell.selectedContactId}
+                    conversationPrefs={currentViewPreferences}
+                    drafts={drafts}
+                    contacts={buddyContacts}
+                    contactsError={buddiesError}
+                    contactsUsingFallback={effectiveBuddies.usedOnlineFallback}
+                    onRetryContacts={retryBuddies}
+                    categoryDefinitions={(categories.data ?? []) as CategoryWire[]}
+                    specialContactSections={specialContactSections}
+                    historicalContactSections={historicalContactSections}
+                    loading={view === 'messages' ? currentViewLoading : sidebarLoading}
+                    onLoadMoreConversations={
+                      view === sidebarView && currentViewPaged ? loadMoreContacts : undefined
+                    }
+                    conversationsHasMore={currentViewPaged && contactsHasMore}
+                    conversationsLoadingMore={contactsLoadingMore}
+                    query={shell.query}
+                    onSelectConversation={handleSelectConversation}
+                    onSelectContact={selectSidebarContact}
+                    onSelectGroup={selectSidebarGroup}
+                    activateToolsOnSelect={false}
+                  />
+                  {view === sidebarView && (
+                    <OverlayScrollbar
+                      targetSelector={
+                        view === 'messages' || view === 'contacts'
+                          ? '.app-shell .sidebar-body [data-mobile-sidebar-active="true"] [data-retained-panel]:not([hidden]) :is(.weq-conversation-window, .weq-contact-directory-scroll)'
+                          : '.app-shell .sidebar-body [data-mobile-sidebar-active="true"] [data-retained-panel]:not([hidden])'
+                      }
+                      className="weq-sidebar-scrollbar"
+                      refreshKey={`sidebar:${shell.view}:${shell.contactTab}:${shell.query}`}
+                    />
+                  )}
+                </>
+              ) : null
             }
             mainContent={
               <WorkspaceContent>

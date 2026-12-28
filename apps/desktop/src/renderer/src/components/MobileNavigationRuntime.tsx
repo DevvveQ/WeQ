@@ -42,11 +42,13 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
       rootTransition = undefined;
     };
     const contentTarget = () =>
-      element.querySelector<HTMLElement>('.weq-mobile-navigation > .weq-mobile-more') ??
+      element.querySelector<HTMLElement>(
+        '.weq-mobile-navigation > .weq-mobile-more:not([inert])',
+      ) ??
       (element.hasAttribute('data-mobile-workspace')
         ? element.querySelector<HTMLElement>('.app-shell > .chat-main')
         : element.querySelector<HTMLElement>(
-            '.app-shell > .sidebar .sidebar-body, .app-shell > .sidebar',
+            '.app-shell > .sidebar:not([inert]) .sidebar-body, .app-shell > .sidebar:not([inert])',
           ));
     const adjacentTab = (direction: number) => {
       const tabs = [...element.querySelectorAll<HTMLButtonElement>('.weq-mobile-tabs > button')];
@@ -84,7 +86,7 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
       stopTracking();
       removeBackPreview?.();
       removeBackPreview = undefined;
-      if (swipe?.layout) {
+      if (swipe?.kind === 'back' && swipe.layout) {
         Object.assign(swipe.target.style, swipe.layout.style);
       }
       swipe = undefined;
@@ -329,7 +331,7 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
         cancelAnimation();
         const { target } = swipe;
         swipe.layout = {
-          width: element.clientWidth,
+          width: rootTransition?.width ?? element.clientWidth,
           reduced: prefersReducedMotion,
           style: {
             transform: target.style.transform,
@@ -337,8 +339,10 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
             willChange: target.style.willChange,
           },
         };
-        if (swipe.kind === 'back') removeBackPreview = createMobileBackPreview(target);
-        target.style.willChange = prefersReducedMotion ? 'opacity' : 'transform';
+        if (swipe.kind === 'back') {
+          removeBackPreview = createMobileBackPreview(target);
+          target.style.willChange = prefersReducedMotion ? 'opacity' : 'transform';
+        }
         setMobileNavigationBusy(true);
         element.dataset.mobileSwiping = 'true';
       }

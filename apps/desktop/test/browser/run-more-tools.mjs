@@ -74,7 +74,7 @@ try {
     const bottom = await page.locator('.weq-mobile-tabs').boundingBox();
     assert.ok(Math.abs(bounds.y - top.y - top.height) < 1);
     assert.ok(Math.abs(bounds.y + bounds.height - bottom.y) < 1);
-    assert.equal(await page.locator('.weq-mobile-navigation > .weq-mobile-more').count(), 0);
+    assert.ok(await page.locator('.weq-mobile-navigation > .weq-mobile-more').isHidden());
   };
   const checks = { chrome, swipeBack, output, url };
   if (!process.argv.includes('--tasks')) await checkMoreTools(page, checks);

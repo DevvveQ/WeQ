@@ -7,7 +7,9 @@ import { mkdir } from 'node:fs/promises';
 import assert from 'node:assert/strict';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
-const { webkit } = await import(process.env.WEQ_PLAYWRIGHT_IMPORT ?? 'playwright');
+const { [process.env.WEQ_BROWSER_ENGINE ?? 'webkit']: engine } = await import(
+  process.env.WEQ_PLAYWRIGHT_IMPORT ?? 'playwright'
+);
 const server = await createServer({
   configFile: false,
   root,
@@ -29,7 +31,7 @@ const server = await createServer({
 let browser;
 try {
   await server.listen();
-  browser = await webkit.launch({
+  browser = await engine.launch({
     headless: true,
     ...(process.env.WEQ_BROWSER_EXECUTABLE
       ? { executablePath: process.env.WEQ_BROWSER_EXECUTABLE }
@@ -52,9 +54,14 @@ try {
   );
   const output = process.env.WEQ_MOBILE_ARTIFACTS;
   if (output) await mkdir(output, { recursive: true });
-  const settled = () => page.locator('.weq-mobile-transition').waitFor({ state: 'detached' });
+  const settled = () =>
+    page.locator('[data-mobile-transition-page]').first().waitFor({ state: 'detached' });
   await page.waitForSelector('[data-mobile-sidebar-active="false"]', { state: 'attached' });
   const contacts = await page.locator('[data-mobile-sidebar-active="false"]').elementHandle();
+  const list = await page.locator('.weq-conversation-window').elementHandle();
+  await list.evaluate((el) => {
+    el.scrollTop = 420;
+  });
   await page.locator('[data-mobile-tab="contacts"]').click();
   await settled();
   assert.equal(await contacts.evaluate((el) => el.dataset.mobileSidebarActive), 'true');
@@ -71,11 +78,14 @@ try {
   await page.locator('.app-shell').getByText('合成联系人 0', { exact: true }).waitFor();
   // 半程必须同时看见两页，而不是等手势结束才挂载目标画面。
   await page
-    .locator('.app-shell-root > .app-shell > .sidebar')
-    .dispatchEvent('touchstart', { touches: [{ clientX: 280, clientY: 400 }] });
+    .locator('.app-shell-root > .app-shell > .sidebar:not([inert])')
+    .dispatchEvent('touchstart', { touches: [{ identifier: 1, clientX: 280, clientY: 400 }] });
   await page
-    .locator('.app-shell-root > .app-shell > .sidebar')
-    .dispatchEvent('touchmove', { touches: [{ clientX: 85, clientY: 400 }], cancelable: true });
+    .locator('.app-shell-root > .app-shell > .sidebar:not([inert])')
+    .dispatchEvent('touchmove', {
+      touches: [{ identifier: 1, clientX: 85, clientY: 400 }],
+      cancelable: true,
+    });
   const half = await page.locator('[data-mobile-transition-page]').evaluateAll((pages) =>
     pages.map((el) => ({
       page: el.dataset.mobileTransitionPage,
@@ -84,7 +94,12 @@ try {
       text: el.textContent,
     })),
   );
+  half.sort((a, b) => a.left - b.left);
   assert.equal(half.length, 2);
+  assert.equal(
+    await contacts.evaluate((el) => !!el.closest('[data-mobile-transition-page]')),
+    true,
+  );
   assert.equal(half[0].page, 'contacts');
   assert.equal(half[1].page, 'more');
   assert.ok(Math.abs(half[0].right - half[1].left) < 1);
@@ -93,7 +108,7 @@ try {
   assert.ok(half[1].text.includes('QQ 邮箱'));
   if (output) await page.screenshot({ path: resolve(output, 'contacts-more-half.png') });
   await page
-    .locator('.app-shell-root > .app-shell > .sidebar')
+    .locator('.app-shell-root > .app-shell > .sidebar:not([inert])')
     .dispatchEvent('touchcancel', { touches: [] });
   await settled();
   assert.equal(
@@ -146,9 +161,11 @@ try {
   await album.waitFor({ timeout: 5000 });
   await page.getByRole('button', { name: '好友动态', exact: true }).click();
   const workspace = page.locator('.app-shell > .chat-main');
-  await workspace.dispatchEvent('touchstart', { touches: [{ clientX: 180, clientY: 400 }] });
+  await workspace.dispatchEvent('touchstart', {
+    touches: [{ identifier: 1, clientX: 180, clientY: 400 }],
+  });
   await workspace.dispatchEvent('touchmove', {
-    touches: [{ clientX: 120, clientY: 400 }],
+    touches: [{ identifier: 1, clientX: 120, clientY: 400 }],
     cancelable: true,
   });
   assert.equal(await page.locator('[data-mobile-transition-page]').count(), 0);
@@ -176,7 +193,7 @@ try {
     const source = page.locator(
       from === 'more'
         ? '.weq-mobile-navigation > .weq-mobile-more'
-        : '.app-shell-root > .app-shell > .sidebar',
+        : '.app-shell-root > .app-shell > .sidebar:not([inert])',
     );
     const tabs = ['messages', 'contacts', 'more'];
     const forward = tabs.indexOf(to) > tabs.indexOf(from);
@@ -189,12 +206,34 @@ try {
       touches: [endTouch],
       cancelable: true,
     });
-    assert.deepEqual(
-      await page
-        .locator('[data-mobile-transition-page]')
-        .evaluateAll((pages) => pages.map((p) => p.dataset.mobileTransitionPage)),
-      [from, to],
+    const pair = await page.locator('[data-mobile-transition-page]').evaluateAll((pages) =>
+      pages
+        .map((el) => {
+          const { left, right, top, bottom } = el.getBoundingClientRect();
+          return {
+            tab: el.dataset.mobileTransitionPage,
+            left,
+            right,
+            top,
+            bottom,
+            inert: el.inert,
+          };
+        })
+        .sort((a, b) => a.left - b.left),
     );
+    assert.deepEqual(
+      pair.map((p) => p.tab),
+      forward ? [from, to] : [to, from],
+    );
+    assert.equal(pair.find((p) => p.tab === to).inert, true);
+    assert.ok(Math.abs(pair[0].right - pair[1].left) < 1, JSON.stringify(pair));
+    assert.ok(
+      Math.abs(pair[0].top - pair[1].top) < 1 && Math.abs(pair[0].bottom - pair[1].bottom) < 1,
+      JSON.stringify(pair),
+    );
+    if (from === 'messages' || to === 'messages') {
+      assert.equal(await list.evaluate((el) => el.isConnected && el.scrollTop), 420);
+    }
     await source.dispatchEvent('touchend', { touches: [], changedTouches: [endTouch] });
     await settled();
     assert.equal(
@@ -204,10 +243,12 @@ try {
     gestureCases++;
   }
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  const source = page.locator('.app-shell-root > .app-shell > .sidebar');
-  await source.dispatchEvent('touchstart', { touches: [{ clientX: 280, clientY: 400 }] });
+  const source = page.locator('.app-shell-root > .app-shell > .sidebar:not([inert])');
+  await source.dispatchEvent('touchstart', {
+    touches: [{ identifier: 1, clientX: 280, clientY: 400 }],
+  });
   await source.dispatchEvent('touchmove', {
-    touches: [{ clientX: 85, clientY: 400 }],
+    touches: [{ identifier: 1, clientX: 85, clientY: 400 }],
     cancelable: true,
   });
   assert.equal(
@@ -225,8 +266,8 @@ try {
   // 第二根手指取消后，后续 touchend 不能再次提交切页。
   await source.dispatchEvent('touchmove', {
     touches: [
-      { clientX: 85, clientY: 400 },
-      { clientX: 90, clientY: 400 },
+      { identifier: 1, clientX: 85, clientY: 400 },
+      { identifier: 2, clientX: 90, clientY: 400 },
     ],
     cancelable: true,
   });
@@ -248,7 +289,7 @@ try {
       await page.waitForTimeout(250);
       assert.equal(
         await page
-          .locator('.app-shell > .sidebar .sidebar-body')
+          .locator('.app-shell > .sidebar:not([inert]) .sidebar-body')
           .evaluate((el) => el.clientWidth > 0 && el.clientHeight > 0),
         true,
       );
