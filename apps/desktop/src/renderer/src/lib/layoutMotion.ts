@@ -63,6 +63,9 @@ export class RowLayoutMotion {
     if (!element.animate) return;
     const animation = element.animate(frames, layoutMotionTiming);
     this.animations.add(animation);
-    animation.onfinish = () => this.animations.delete(animation);
+    const remove = () => this.animations.delete(animation);
+    animation.onfinish = remove;
+    animation.oncancel = remove;
+    void animation.finished?.catch(() => {});
   }
 }
