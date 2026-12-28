@@ -121,6 +121,28 @@
   outline-offset: -2px;
 }
 
+.weq-search-dropdown button[data-search-active='true'] {
+  background: color-mix(in srgb, var(--weq-accent-effective) 10%, transparent);
+}
+
+html[data-theme='dark'] .weq-search-dropdown button[data-search-active='true'] {
+  background: color-mix(in srgb, var(--weq-accent-effective) 16%, transparent);
+}
+
+.weq-search-history {
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--weq-border-subtle);
+}
+
+.weq-search-history-head {
+  display: flex;
+  align-items: center;
+  padding: 8px 14px 4px;
+  color: var(--weq-fg-secondary);
+  font-size: 12px;
+  font-weight: 500;
+}
+
 .weq-search-failure {
   display: flex;
   align-items: center;

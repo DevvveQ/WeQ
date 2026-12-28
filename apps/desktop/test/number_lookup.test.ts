@@ -136,6 +136,9 @@ describe('号码查询', () => {
       ['group', '群聊'],
     ] as const) {
       const avatar = host.querySelector<HTMLButtonElement>(`[aria-label="查看${label}名片"]`)!;
+      expect(avatar.getAttribute('role')).toBe('option');
+      expect(avatar.getAttribute('data-search-hit-key')).toBe(`number:${kind}:10002`);
+      expect(avatar.getAttribute('data-search-keep-open')).toBe('true');
       const name = avatar.querySelector<HTMLElement>('.weq-number-lookup-name')!;
       const image = avatar.querySelector('img')!;
       expect(image.getAttribute('src')).toContain(kind === 'user' ? 'uin=10002' : 'uid=10002');

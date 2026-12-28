@@ -1,6 +1,9 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { searchAppEntries } from '../src/renderer/src/components/search/appSearchCatalog';
+import {
+  matchedAppEntryHint,
+  searchAppEntries,
+} from '../src/renderer/src/components/search/appSearchCatalog';
 import {
   SETTINGS_GROUPS,
   SETTINGS_PAGE_LABELS,
@@ -199,5 +202,42 @@ describe('设置的两级导航', () => {
     ] as const) {
       expect(settingsGroupFor(id).sections).toContain(settingsSectionFor(id));
     }
+  });
+
+  it('路径前缀不污染「设置」检索，支持多词乱序、无前缀 settingId 与省流量子项直达', () => {
+    const settingHits = searchAppEntries('设置');
+    expect(settingHits.length).toBeGreaterThan(0);
+    for (const entry of settingHits) {
+      const strippedPath = entry.path.replace(/^设置 \/ /, '').replace(/ \/ 设置$/, '');
+      expect(
+        [entry.title, ...entry.keywords, strippedPath].some((text) => text.includes('设置')),
+        `${entry.id}: ${entry.title} (${entry.path})`,
+      ).toBe(true);
+    }
+    expect(
+      searchAppEntries('撤回 通知').some(
+        (entry) =>
+          entry.target.kind === 'setting' &&
+          entry.target.section === 'global' &&
+          entry.target.settingId === 'recall-notifications',
+      ),
+    ).toBe(true);
+    expect(
+      searchAppEntries('字体 群聊').some(
+        (entry) =>
+          entry.target.kind === 'setting' && entry.target.settingId === 'default-message-font',
+      ),
+    ).toBe(true);
+    expect(searchAppEntries('data-saver-large-mib')[0]).toMatchObject({
+      title: '大文件暂停阈值',
+      target: { kind: 'setting', section: 'data-saver', settingId: 'data-saver-large-mib' },
+    });
+    expect(searchAppEntries('暂停自动联网 AI')[0]).toMatchObject({
+      title: '暂停自动联网 AI',
+      target: { kind: 'setting', section: 'data-saver', settingId: 'data-saver-pause-ai' },
+    });
+    const darkEntry = searchAppEntries('暗色模式')[0]!;
+    expect(matchedAppEntryHint(darkEntry, '暗色模式', ['主题与布局'])).toBe('暗色模式');
+    expect(matchedAppEntryHint(darkEntry, '主题模式', ['主题与布局'])).toBeNull();
   });
 });

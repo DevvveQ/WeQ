@@ -129,7 +129,7 @@ import {
 } from '../lib/startupQueries';
 import { useContactOnlineStatuses } from '../hooks/useContactOnlineStatuses';
 import { useContactNoticeUpdates } from '../hooks/useContactNoticeUpdates';
-import { RegexResults } from '../components/search/RegexResults';
+import { RegexResults, type RegexSearchSnapshot } from '../components/search/RegexResults';
 import { useInputBadges } from '../hooks/useInputBadges';
 import { useQqLiveBusiness } from '../hooks/useQqLiveBusiness';
 import type { InputStatusEventWire } from '../../../shared/input_status';
@@ -529,8 +529,13 @@ import {
   type MfTarget,
 } from '../components/mergeForward/model';
 import type { MfPerson } from '../components/mergeForward/SenderPicker';
-import { isGeneratedSearchHit, isContentSearchHit } from '../components/search/types';
+import {
+  historyItemFillsQuery,
+  isGeneratedSearchHit,
+  isContentSearchHit,
+} from '../components/search/types';
 import { useGlobalSearch } from '../hooks/useGlobalSearch';
+import { useSearchHistory } from '../hooks/useSearchHistory';
 import { useSearchPreferences } from '../hooks/useSearchPreferences';
 import { useSearchReturn } from '../hooks/useSearchReturn';
 import type { AnalysisReportRequest, AnalysisToolRequest } from './analysis/model';
@@ -8176,10 +8181,12 @@ function MainWorkspace(): ReactElement {
   );
 
   const [regexSearch, setRegexSearch] = useState(false);
+  const regexSnapshotRef = useRef<RegexSearchSnapshot | null>(null);
   const searchQuery = shell.query.trim();
   const searchAccountKey = noticeAccountKey || openedUin;
   useEffect(() => {
     setRegexSearch(false);
+    regexSnapshotRef.current = null;
   }, [searchAccountKey]);
   const [searchResourceGroup, setSearchResourceGroup] = useState<{
     accountKey: string;
@@ -8197,6 +8204,10 @@ function MainWorkspace(): ReactElement {
     searchAccountKey,
     searchSources,
   );
+  const searchHistory = useSearchHistory(
+    searchAccountKey || null,
+    Boolean(searchFocused && !searchDismissed && !searchQuery && !regexSearch),
+  );
   const searchReturn = useSearchReturn(
     searchAccountKey,
     searchQuery,
@@ -8211,7 +8222,7 @@ function MainWorkspace(): ReactElement {
       event.keyCode === 229 ||
       !searchDismissed ||
       !returnFromSearchTarget.current ||
-      !searchReturn.target ||
+      (!searchReturn.target && !(regexSearch && regexSnapshotRef.current)) ||
       settingsOpen ||
       topSurface(document) ||
       useAppLock.getState().locked ||
@@ -13918,6 +13929,7 @@ function MainWorkspace(): ReactElement {
             onOpenInvite={noopAsync}
             onQueryChange={(query) => {
               searchReturn.clear();
+              regexSnapshotRef.current = null;
               returnFromSearchTarget.current = false;
               setSearchResourceGroup(null);
               shell.setQuery(query);
@@ -13925,6 +13937,7 @@ function MainWorkspace(): ReactElement {
             regexSearch={regexSearch}
             onRegexSearch={(enabled) => {
               searchReturn.clear();
+              regexSnapshotRef.current = null;
               setRegexSearch(enabled);
               setSearchResourceGroup(null);
               setSearchDismissed(false);
@@ -13941,6 +13954,10 @@ function MainWorkspace(): ReactElement {
                 <RegexResults
                   pattern={shell.query}
                   binding={pinSession.binding ?? undefined}
+                  initialSnapshot={regexSnapshotRef.current}
+                  onNavigate={(snapshot) => {
+                    regexSnapshotRef.current = snapshot;
+                  }}
                   label={(id, kind) => {
                     const row = recentContactsByUid.get(id);
                     if (row) return row.targetRemark || row.targetDisplayName || id;
@@ -13948,7 +13965,8 @@ function MainWorkspace(): ReactElement {
                     return id;
                   }}
                   open={(hit) => {
-                    dismissGlobalSearch();
+                    setSearchDismissed(true);
+                    setSearchFocused(false);
                     jumpToSearchConversation(hit.kind, hit.conv, hit.msgSeq, hit.msgId, true);
                   }}
                 />
@@ -14078,6 +14096,28 @@ function MainWorkspace(): ReactElement {
                   onSourcesChange={setSearchSources}
                   onRetry={globalSearch.retry}
                   onSelect={openSearchHit}
+                  history={searchHistory}
+                  onSelectHistory={(item) => {
+                    if (historyItemFillsQuery(item)) {
+                      searchReturn.clear();
+                      setSearchDismissed(false);
+                      setSearchFocused(true);
+                      shell.setQuery(item.kind === 'file' ? item.fileName || item.name : item.name);
+                      return;
+                    }
+                    if (item.kind === 'friend' && item.uid) {
+                      setSearchDismissed(true);
+                      setSearchFocused(false);
+                      jumpToSearchConversation('c2c', item.uid);
+                    } else if (
+                      (item.kind === 'group' || item.kind === 'groupMember') &&
+                      item.groupCode
+                    ) {
+                      setSearchDismissed(true);
+                      setSearchFocused(false);
+                      jumpToSearchConversation('group', item.groupCode);
+                    }
+                  }}
                   appSearchEnabled={appSearchEnabled}
                   aiCreateBlockedReason={aiApiBlockedReason}
                   numberLookupEnabled={numberLookupEnabled}

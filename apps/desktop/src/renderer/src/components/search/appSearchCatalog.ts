@@ -220,25 +220,106 @@ function searchEntryAllowed(entry: AppSearchEntry, surface: SettingsClient): boo
   );
 }
 
-export function rankAppEntries(keyword: string, developmentDressTools = false, showHome = true) {
+function searchableEntryPath(entry: AppSearchEntry): string {
+  if (entry.target.kind !== 'setting') return entry.path;
+  if (entry.path.startsWith('设置 / ')) return entry.path.slice('设置 / '.length);
+  if (entry.path.endsWith(' / 设置')) return entry.path.slice(0, -' / 设置'.length);
+  return entry.path === '设置' ? '' : entry.path;
+}
+
+function matchesMultiTokenQuery(
+  tokens: readonly string[],
+  title: string,
+  keywords: readonly string[],
+  path: string,
+): number {
+  const fields = [title, ...keywords, ...(path ? [path] : [])];
+  const lowerTitle = title.toLocaleLowerCase();
+  const lowerFields = fields.map((field) => field.toLocaleLowerCase());
+  let allInTitle = true;
+  for (const token of tokens) {
+    const lowerToken = token.toLocaleLowerCase();
+    const tokenPinyin = createPinyinMatcher(token);
+    const inTitle = lowerTitle.includes(lowerToken) || Boolean(tokenPinyin?.test(title));
+    if (inTitle) continue;
+    allInTitle = false;
+    const inAnyField =
+      lowerFields.some((field) => field.includes(lowerToken)) ||
+      Boolean(tokenPinyin?.test(...fields));
+    if (!inAnyField) return 0;
+  }
+  return allInTitle ? 1.8 : 0.4;
+}
+
+export function matchedAppEntryHint(
+  entry: AppSearchEntry,
+  keyword: string,
+  excludeTexts: readonly string[] = [],
+): string | null {
+  const query = keyword.trim();
+  if (!query) return null;
+  const pinyin = createPinyinMatcher(query);
+  const needle = query.toLocaleLowerCase();
+  const excluded = [entry.title, ...excludeTexts];
+  const directMatch = (text: string) =>
+    text.toLocaleLowerCase().includes(needle) || Boolean(pinyin?.test(text));
+  if (excluded.some(directMatch)) return null;
+  const matchedAlias = entry.keywords.find(directMatch);
+  if (matchedAlias) return matchedAlias;
+  const tokens = query.split(/\s+/).filter(Boolean);
+  if (tokens.length >= 2) {
+    const tokenAlias = entry.keywords.find((alias) =>
+      tokens.some((token) => {
+        const lowerToken = token.toLocaleLowerCase();
+        const tokenPinyin = createPinyinMatcher(token);
+        const matchesAlias =
+          alias.toLocaleLowerCase().includes(lowerToken) || Boolean(tokenPinyin?.test(alias));
+        if (!matchesAlias) return false;
+        return !excluded.some(
+          (text) =>
+            text.toLocaleLowerCase().includes(lowerToken) || Boolean(tokenPinyin?.test(text)),
+        );
+      }),
+    );
+    if (tokenAlias) return tokenAlias;
+  }
+  return null;
+}
+
+export function rankAppEntries(
+  keyword: string,
+  developmentDressTools = false,
+  showHome = true,
+  surface: SettingsClient = clientSurface(),
+) {
   const query = keyword.trim();
   if (!query) return { entries: [], bestRank: 0 };
+  const lowerQuery = query.toLowerCase();
   const pinyin = createPinyinMatcher(query);
-  const surface = clientSurface();
+  const tokens = query.split(/\s+/).filter(Boolean);
   const ranked = appSearchEntries
     .filter((entry) => entry.target.kind !== 'dressup' || developmentDressTools)
     .filter((entry) => showHome || !(entry.target.kind === 'view' && entry.target.view === 'home'))
     .filter((entry) => searchEntryAllowed(entry, surface))
-    .map((entry, index) => ({
-      entry,
-      index,
-      rank:
-        (query.toLowerCase() === entry.id ? 4 : 0) ||
-        searchNameRank(query, entry.title, ...entry.keywords) ||
-        searchNameRank(query, entry.path) ||
-        pinyin?.rank(entry.title) ||
-        (pinyin ? pinyin.rank(...entry.keywords) * 0.5 : 0),
-    }))
+    .map((entry, index) => {
+      const path = searchableEntryPath(entry);
+      const exactId =
+        lowerQuery === entry.id.toLowerCase() ||
+        (entry.target.kind === 'setting' && entry.target.settingId?.toLowerCase() === lowerQuery);
+      return {
+        entry,
+        index,
+        rank:
+          (exactId ? 4 : 0) ||
+          searchNameRank(query, entry.title, ...entry.keywords) ||
+          pinyin?.rank(entry.title) ||
+          (path ? searchNameRank(query, path) : 0) ||
+          (pinyin ? pinyin.rank(...entry.keywords) * 0.5 : 0) ||
+          (tokens.length >= 2
+            ? matchesMultiTokenQuery(tokens, entry.title, entry.keywords, path)
+            : 0),
+      };
+    })
     .filter(({ rank }) => rank > 0)
     .sort((a, b) => b.rank - a.rank || a.index - b.index);
   return { entries: ranked.map(({ entry }) => entry), bestRank: ranked[0]?.rank ?? 0 };
@@ -248,8 +329,9 @@ export function searchAppEntries(
   keyword: string,
   developmentDressTools = false,
   showHome = true,
+  surface: SettingsClient = clientSurface(),
 ): AppSearchEntry[] {
-  return rankAppEntries(keyword, developmentDressTools, showHome).entries;
+  return rankAppEntries(keyword, developmentDressTools, showHome, surface).entries;
 }
 
 export function findLinkedAppEntry(featureId: string, showHome = true): AppSearchEntry | undefined {

@@ -1,4 +1,8 @@
+import { act, createElement as h } from 'react';
+import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { BeforeLoginSettingsContext } from '../src/renderer/src/components/settings/controls.shared';
+import SettingsSearchResults from '../src/renderer/src/components/settings/SettingsSearchResults';
 import {
   findSettingElement,
   revealSetting,
@@ -90,5 +94,54 @@ describe('稳定设置项定位', () => {
     cleanup();
     expect(button.tabIndex).toBe(-1);
     expect(label.hasAttribute('tabindex')).toBe(false);
+  });
+});
+
+describe('设置搜索结果展示', () => {
+  it('高亮命中词、展示别名原因、区分同名项分组，并在登录前标出账号页提示', () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    const render = (keyword: string, beforeLogin = false) =>
+      act(() =>
+        root.render(
+          h(
+            BeforeLoginSettingsContext.Provider,
+            { value: beforeLogin },
+            h(SettingsSearchResults, {
+              keyword,
+              surface: 'desktop',
+              onSelect: vi.fn(),
+            }),
+          ),
+        ),
+      );
+    try {
+      render('暗色模式');
+      expect(host.querySelector('.weq-settings-result-match')?.textContent).toBe('匹配：暗色模式');
+      expect(host.querySelector('.weq-settings-result-match mark')?.textContent).toBe('暗色模式');
+
+      render('图片处理偏好');
+      const labels = [...host.querySelectorAll('.weq-settings-result-label small')].map(
+        (node) => node.textContent,
+      );
+      expect(labels.length).toBeGreaterThanOrEqual(4);
+      expect(labels.some((text) => text?.includes(' / '))).toBe(true);
+      expect(host.querySelector('.weq-settings-result-label mark')?.textContent).toBe(
+        '图片处理偏好',
+      );
+
+      render('凭据管理', true);
+      expect(host.textContent).toContain('需先打开 QQ 账号');
+
+      render('撤回 通知');
+      const marks = [...host.querySelectorAll('mark')].map((node) => node.textContent);
+      expect(marks).toContain('撤回');
+      expect(marks).toContain('通知');
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+    }
   });
 });

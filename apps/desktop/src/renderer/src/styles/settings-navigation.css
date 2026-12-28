@@ -29,6 +29,10 @@ html[data-theme] .weq-settings-dialog.weq-mobile-settings .weq-settings-nav {
   z-index: 1;
 }
 
+.weq-settings-nav-heading.is-searching {
+  padding-inline: 12px;
+}
+
 /* 固定文字和按钮，只在内容经过标题下方时逐渐虚化。遮罩不拦截列表操作。 */
 .weq-settings-nav-heading::before,
 .weq-mobile-settings-header::before {
@@ -86,14 +90,33 @@ html[data-theme] .weq-settings-dialog .weq-settings-nav .weq-settings-nav-title 
   flex: 1;
   min-width: 0;
   align-items: center;
-  gap: 6px;
-  padding-inline-start: 10px;
+  gap: 5px;
+  padding-inline: 8px 4px;
   font-size: 14px;
 }
 .weq-settings-search input {
   flex: 1;
   min-width: 0;
   outline: none;
+}
+
+.weq-settings-dialog .weq-settings-search button.weq-settings-search-clear {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  color: var(--weq-fg-secondary);
+  background: color-mix(in srgb, var(--weq-fg-primary) 10%, transparent);
+}
+
+.weq-settings-dialog .weq-settings-search button.weq-settings-search-clear:hover {
+  color: var(--weq-fg-primary);
+  background: color-mix(in srgb, var(--weq-fg-primary) 18%, transparent);
+}
+
+.weq-settings-dialog .weq-settings-search button.weq-settings-search-close {
+  flex: none;
+  width: 28px;
+  height: 28px;
 }
 
 .weq-settings-results p {
@@ -109,6 +132,15 @@ html[data-theme] .weq-settings-dialog .weq-settings-nav .weq-settings-nav-title 
   display: block;
   font-size: 12px;
   color: var(--weq-fg-secondary);
+}
+.weq-settings-result-label .weq-search-hl {
+  color: var(--weq-accent-effective);
+  background: transparent;
+  font-weight: 600;
+}
+.weq-settings-result-label .weq-settings-result-match {
+  color: var(--weq-fg-muted);
+  font-size: 11px;
 }
 
 .weq-settings-nav-groups {

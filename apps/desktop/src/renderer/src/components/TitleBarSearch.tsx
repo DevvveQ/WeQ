@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useEffectEvent,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -13,7 +14,7 @@ import { hasActiveModal, OverlayLayerContext, useOverlayLayerScope } from '../li
 import { useSurfaceEscapeDismissal } from '../lib/surfaceEscape';
 import { useSurfaceOutside } from '../lib/surfaceOutside';
 import { useExitMotion } from '../hooks/useExitMotion';
-import { IS_WEB } from '../lib/target.shared';
+import { IS_MAC } from '../lib/target.shared';
 import { observeVisibleViewport, visibleViewport } from '../lib/visibleViewport';
 import { RESTORE_SEARCH_EVENT } from './search/searchPosition.shared';
 import { Regex, Search, X } from 'lucide-react';
@@ -40,13 +41,17 @@ export function TitleBarSearch({
   const [pinned, setPinned] = useState(false);
   const [hovered, setHovered] = useState(false);
   const [suppressHover, setSuppressHover] = useState(false);
+  const [inputFocused, setInputFocused] = useState(false);
+  const [activeOptionId, setActiveOptionId] = useState<string | undefined>(undefined);
   const [position, setPosition] = useState<CSSProperties>({});
+  const panelId = useId();
   const root = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
   const forceInputFocus = useRef(false);
   const lastResults = useRef<ReactNode>(null);
+  const shortcutLabel = IS_MAC ? '⌘K' : 'Ctrl+K';
   const expanded = pinned || (!persistent && hovered && !suppressHover);
   const panelOpen = expanded && Boolean(results);
   const showPanel = useExitMotion(panel, panelOpen);
@@ -132,13 +137,58 @@ export function TitleBarSearch({
       event.preventDefault();
     };
     const onRestore = () => openKeyboardSearch(false);
-    if (!IS_WEB) window.addEventListener('keydown', onShortcut);
+    window.addEventListener('keydown', onShortcut);
     window.addEventListener(RESTORE_SEARCH_EVENT, onRestore);
     return () => {
-      if (!IS_WEB) window.removeEventListener('keydown', onShortcut);
+      window.removeEventListener('keydown', onShortcut);
       window.removeEventListener(RESTORE_SEARCH_EVENT, onRestore);
     };
   }, []);
+
+  // 在输入框聚焦时标出回车会触发的第一条结果，并同步 aria-activedescendant。
+  useLayoutEffect(() => {
+    const container = panel.current;
+    let marked: HTMLButtonElement | null = null;
+    const clearMarked = () => {
+      if (!marked) return;
+      marked.removeAttribute('data-search-active');
+      if (marked.id === 'weq-search-active-option') marked.removeAttribute('id');
+      marked = null;
+    };
+    const sync = () => {
+      const next =
+        panelOpen && inputFocused && container && query.trim()
+          ? container.querySelector<HTMLButtonElement>(
+              'button[role="option"][data-search-hit-key]:not(:disabled)',
+            )
+          : null;
+      if (next === marked) return;
+      clearMarked();
+      if (!next) {
+        setActiveOptionId(undefined);
+        return;
+      }
+      if (!next.id) next.id = 'weq-search-active-option';
+      next.setAttribute('data-search-active', 'true');
+      marked = next;
+      setActiveOptionId(next.id);
+    };
+    sync();
+    if (!container || !panelOpen || !inputFocused || !query.trim()) {
+      return () => clearMarked();
+    }
+    const observer = new MutationObserver(sync);
+    observer.observe(container, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['disabled'],
+    });
+    return () => {
+      observer.disconnect();
+      clearMarked();
+    };
+  }, [panelOpen, inputFocused, query, results]);
 
   useLayoutEffect(() => {
     if (!panelOpen) return;
@@ -245,12 +295,19 @@ export function TitleBarSearch({
           ) ?? []),
         ];
         if (!rows.length) return;
-        event.preventDefault();
-        event.stopPropagation();
         if (event.key === 'Enter') {
-          if (!event.repeat) rows[0]?.click();
+          if (!query.trim()) return;
+          const primary = panel.current?.querySelector<HTMLButtonElement>(
+            'button[role="option"][data-search-hit-key]:not(:disabled)',
+          );
+          if (!primary) return;
+          event.preventDefault();
+          event.stopPropagation();
+          if (!event.repeat) primary.click();
           return;
         }
+        event.preventDefault();
+        event.stopPropagation();
         const current = rows.indexOf(target as HTMLButtonElement);
         const next =
           event.key === 'ArrowDown' ? current + 1 : current === -1 ? rows.length - 1 : current - 1;
@@ -264,8 +321,9 @@ export function TitleBarSearch({
     >
       <button
         type="button"
-        title={pinned ? '收起全局搜索' : '全局搜索'}
+        title={pinned ? '收起全局搜索' : `全局搜索（${shortcutLabel}）`}
         aria-label="全局搜索"
+        aria-keyshortcuts={IS_MAC ? 'Meta+K' : 'Control+K'}
         aria-expanded={expanded}
         aria-pressed={pinned}
         onClick={() => {
@@ -284,15 +342,23 @@ export function TitleBarSearch({
       <input
         ref={input}
         type="search"
+        role="combobox"
+        aria-autocomplete="list"
+        aria-expanded={panelOpen}
+        aria-controls={panelOpen ? panelId : undefined}
         aria-label="搜索内容、功能与设置"
+        aria-keyshortcuts={IS_MAC ? 'Meta+K' : 'Control+K'}
+        aria-activedescendant={panelOpen && inputFocused ? activeOptionId : undefined}
         hidden={!persistent && !expanded}
         value={query}
         placeholder={regexSearch ? '正则搜索 QQ 聊天记录' : '搜索内容、功能与设置'}
         onChange={(event) => onQueryChange(event.target.value)}
         onFocus={() => {
+          setInputFocused(true);
           setPinned(true);
           onSearchFocus?.();
         }}
+        onBlur={() => setInputFocused(false)}
       />
       {(persistent || expanded) && onRegexSearch && (
         <button
@@ -327,6 +393,7 @@ export function TitleBarSearch({
         ? createPortal(
             <div
               ref={panel}
+              id={panelId}
               className="weq-titlebar-search-results"
               data-weq-surface
               data-weq-escape-surface

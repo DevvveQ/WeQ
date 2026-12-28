@@ -614,6 +614,24 @@ html[data-weq-layout='single'] .weq-mobile-settings-header .weq-settings-search 
   flex: 0 0 40px;
 }
 
+html[data-weq-layout='single']
+  .weq-mobile-settings-header
+  .weq-settings-search
+  button.weq-settings-search-clear {
+  width: 28px;
+  height: 28px;
+  flex: 0 0 28px;
+}
+
+html[data-weq-layout='single']
+  .weq-mobile-settings-header
+  .weq-settings-search
+  button.weq-settings-search-close {
+  width: 36px;
+  height: 36px;
+  flex: 0 0 36px;
+}
+
 html[data-weq-layout='single'] .weq-mobile-settings .weq-settings-nav-groups {
   padding: calc(var(--settings-header-height) + 6px) 16px 24px;
 }

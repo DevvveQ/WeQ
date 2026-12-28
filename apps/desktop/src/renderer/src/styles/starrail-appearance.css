@@ -1211,6 +1211,17 @@ html[data-component-style='starrail'][data-theme]
   color: var(--weq-fg-secondary);
 }
 
+html[data-component-style='starrail'][data-theme]
+  body
+  .weq-settings-dialog
+  :is(.weq-settings-nav, .weq-mobile-settings-header)
+  .weq-settings-search
+  button.weq-settings-search-clear {
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--weq-fg-primary) 12%, transparent);
+  color: var(--weq-fg-secondary);
+}
+
 @media (hover: hover) {
   html[data-component-style='starrail'][data-theme]
     body

@@ -21,17 +21,22 @@ import { useContext, useEffect, useState } from 'react';
 import { SettingsResetContext } from './resetContext';
 
 const mediaOptions = [
-  ['dataSaverAvatars', '自动加载未缓存的头像'],
-  ['dataSaverEmoji', '自动下载表情图片'],
-  ['dataSaverDress', '自动下载个性装扮'],
-  ['dataSaverVideoCovers', '自动加载视频封面'],
-  ['dataSaverPrefetch', '预加载屏幕外媒体'],
-  ['dataSaverLinkPreviews', '自动获取链接预览'],
+  ['dataSaverAvatars', '自动加载未缓存的头像', 'data-saver-avatars'],
+  ['dataSaverEmoji', '自动下载表情图片', 'data-saver-emoji'],
+  ['dataSaverDress', '自动下载个性装扮', 'data-saver-dress'],
+  ['dataSaverVideoCovers', '自动加载视频封面', 'data-saver-video-covers'],
+  ['dataSaverPrefetch', '预加载屏幕外媒体', 'data-saver-prefetch'],
+  ['dataSaverLinkPreviews', '自动获取链接预览', 'data-saver-link-previews'],
 ] as const;
 const taskOptions = [
-  ['dataSaverPauseAi', '暂停自动联网 AI', '手动生成和本地处理仍可用。'],
-  ['dataSaverPauseBatch', '暂停联网批量任务', '纯本地任务不受影响。'],
-  ['dataSaverPauseLarge', '暂停大文件下载', '达到下方阈值时暂停，可在任务中选择本次继续。'],
+  ['dataSaverPauseAi', '暂停自动联网 AI', 'data-saver-pause-ai', '手动生成和本地处理仍可用。'],
+  ['dataSaverPauseBatch', '暂停联网批量任务', 'data-saver-pause-batch', '纯本地任务不受影响。'],
+  [
+    'dataSaverPauseLarge',
+    '暂停大文件下载',
+    'data-saver-pause-large',
+    '达到下方阈值时暂停，可在任务中选择本次继续。',
+  ],
 ] as const;
 type DataSaverBooleanKey = Exclude<
   keyof DataSaverBehavior,
@@ -41,17 +46,20 @@ type DataSaverThresholdKey = 'dataSaverPreviewOriginalMaxMiB' | 'dataSaverLargeM
 
 function BooleanRow({
   name,
+  settingId,
   label,
   desc,
   indent,
 }: {
   name: DataSaverBooleanKey;
+  settingId?: string;
   label: string;
   desc?: string;
   indent?: boolean;
 }) {
   return (
     <Row
+      settingId={settingId}
       label={label}
       desc={desc}
       indent={indent}
@@ -67,6 +75,7 @@ function BooleanRow({
 }
 function MiBThresholdRow({
   name,
+  settingId,
   enabledKey,
   label,
   ariaLabel,
@@ -74,6 +83,7 @@ function MiBThresholdRow({
   min,
 }: {
   name: DataSaverThresholdKey;
+  settingId?: string;
   enabledKey: DataSaverBooleanKey;
   label: string;
   ariaLabel?: string;
@@ -87,6 +97,7 @@ function MiBThresholdRow({
   if (!enabled) return null;
   return (
     <Row
+      settingId={settingId}
       label={label}
       desc={desc}
       indent
@@ -193,7 +204,12 @@ export function DataSaverSettings() {
           }
         />
         {preferenceValue('dataSaverMode') === 'auto' ? (
-          <BooleanRow name="dataSaverOnMetered" label="使用流量时自动启用" indent />
+          <BooleanRow
+            name="dataSaverOnMetered"
+            settingId="data-saver-on-metered"
+            label="使用流量时自动启用"
+            indent
+          />
         ) : null}
       </Card>
       <Card
@@ -214,6 +230,7 @@ export function DataSaverSettings() {
         }
       >
         <Row
+          settingId="data-saver-image-loading"
           label="聊天图片自动加载"
           desc="仅控制聊天列表自动加载；选择「原图」时仍优先加载官方小图，缺失时回退原图。"
           control={
@@ -231,33 +248,37 @@ export function DataSaverSettings() {
         />
         <BooleanRow
           name="dataSaverPreviewOriginal"
+          settingId="data-saver-preview-original"
           label="预览时自动获取原图"
           desc={previewOriginalDesc}
         />
         <MiBThresholdRow
           name="dataSaverPreviewOriginalMaxMiB"
+          settingId="data-saver-preview-original-max-mib"
           enabledKey="dataSaverPreviewOriginal"
           label="自动获取原图大小上限"
           ariaLabel="省流量预览原图大小上限"
           desc="设为 0 时不限制大小。未标注大小的原图在设置了上限时不自动获取。"
           min={0}
         />
-        {mediaOptions.map(([name, label]) => (
-          <BooleanRow key={name} name={name} label={label} />
+        {mediaOptions.map(([name, label, settingId]) => (
+          <BooleanRow key={name} name={name} settingId={settingId} label={label} />
         ))}
       </Card>
       <Card title="下载与任务" icon={<Download size={15} strokeWidth={1.8} />}>
-        {taskOptions.map(([name, label, desc]) => (
-          <BooleanRow key={name} name={name} label={label} desc={desc} />
+        {taskOptions.map(([name, label, settingId, desc]) => (
+          <BooleanRow key={name} name={name} settingId={settingId} label={label} desc={desc} />
         ))}
         <MiBThresholdRow
           name="dataSaverLargeMiB"
+          settingId="data-saver-large-mib"
           enabledKey="dataSaverPauseLarge"
           label="大文件暂停阈值"
           min={1}
         />
         <BooleanRow
           name="dataSaverAutoResume"
+          settingId="data-saver-auto-resume"
           label="限制解除后自动继续任务"
           desc="仅恢复因省流量策略暂停的任务，手动暂停的任务保持暂停。"
         />

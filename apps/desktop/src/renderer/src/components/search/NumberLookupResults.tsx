@@ -47,10 +47,13 @@ export function NumberLookupResults({
               {result.data ? (
                 <button
                   type="button"
+                  role="option"
                   className="weq-number-lookup-identity"
                   title={`查看${label}名片`}
                   aria-label={`查看${label}名片`}
                   disabled={!onOpenProfile}
+                  data-search-hit-key={`number:${kind}:${result.data.id}`}
+                  data-search-keep-open="true"
                   data-weq-force-click="profile"
                   onClick={(event) => {
                     const profile = result.data;

@@ -492,6 +492,17 @@ html[data-component-style='s4u'][data-theme]
   color: var(--weq-s4u-ink-secondary);
 }
 
+html[data-component-style='s4u'][data-theme]
+  body
+  .weq-settings-dialog
+  :is(.weq-settings-nav, .weq-mobile-settings-header)
+  .weq-settings-search
+  button.weq-settings-search-clear {
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--weq-s4u-ink) 10%, transparent);
+  color: var(--weq-s4u-ink-secondary);
+}
+
 @media (hover: hover) {
   html[data-component-style='s4u'][data-theme]
     body

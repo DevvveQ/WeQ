@@ -5,11 +5,14 @@ import { observeCompactToolbar } from '../CompactToolbar.shared';
 import { EmptyState } from '../EmptyState';
 import { useCallback, useMemo, useRef, useState, type ReactElement } from 'react';
 import { Layers, RefreshCw, Settings2, SearchX } from 'lucide-react';
+import type { SearchHistoryHit } from '@weq/service';
 import { useMultiSelection } from '../../hooks/useMultiSelection';
 import { isLookupNumber } from '../../hooks/useNumberLookup';
+import { fileIconUrl } from '../../lib/resourceUrl';
 import { NumberLookupResults, type OpenNumberProfile } from './NumberLookupResults';
 import '../../styles/search-scope.css';
-import { SearchResultCard } from './SearchResultCard';
+import { SearchAvatar, SearchResultCard } from './SearchResultCard';
+import { c2cAvatarSrc, fileExtIcon, groupAvatarSrc } from './SearchResultCard.shared';
 import { SearchSectionSkeleton } from './SearchSkeleton';
 import {
   isQzoneSearchCategory,
@@ -30,6 +33,7 @@ import {
   CATEGORY_META,
   CONTENT_CATEGORY_ORDER,
   SEARCH_CATEGORY_ORDER,
+  historyItemFillsQuery,
   searchHitKey,
   searchHitNameRank,
   searchHitSource,
@@ -84,6 +88,8 @@ export function SearchDropdown({
   sources,
   onSourcesChange,
   onFilterQQMessages,
+  history,
+  onSelectHistory,
 }: {
   keyword: string;
   numberLookupKeyword?: string;
@@ -112,6 +118,8 @@ export function SearchDropdown({
   sources?: readonly SearchSource[];
   onSourcesChange?: (sources: SearchSource[]) => void;
   onFilterQQMessages?: () => void;
+  history?: readonly SearchHistoryHit[];
+  onSelectHistory?: (hit: SearchHistoryHit) => void;
 }): ReactElement {
   const hasKeyword = keyword.trim().length > 0;
   const developmentDressTools = useDevelopmentDressTools();
@@ -292,13 +300,15 @@ export function SearchDropdown({
     activeSources.length > 0 &&
     (visibleCategories.some((category) => categories.includes(category)) || appEnabled);
   const orderedCategories = useMemo(() => {
-    const bestRank = (category: SearchCategory | 'app') =>
-      category === 'app'
-        ? appRank
-        : Math.max(
-            0,
-            ...(sections.get(category)?.hits ?? []).map((hit) => searchHitNameRank(hit, keyword)),
-          );
+    const bestRank = (category: SearchCategory | 'app') => {
+      if (category === 'app') return appRank;
+      const hits = sections.get(category)?.hits ?? [];
+      if (!hits.length) return 0;
+      const nameRank = Math.max(0, ...hits.map((hit) => searchHitNameRank(hit, keyword)));
+      // 正文命中的聊天记录即使会话名不含关键词，也高于无名次噪声（仍低于标题/拼音匹配）。
+      if (category === 'chatRecord' && nameRank === 0) return 0.5;
+      return nameRank;
+    };
     const hasResults = (category: SearchCategory | 'app') =>
       category === 'app' ? appEntries.length > 0 : Boolean(sections.get(category)?.hits?.length);
     const categoryOrder: Array<SearchCategory | 'app'> = [
@@ -432,6 +442,72 @@ export function SearchDropdown({
           </div>
         ) : null}
       </div>
+      {!hasKeyword &&
+      activeSources.includes('qq') &&
+      history &&
+      history.length > 0 &&
+      onSelectHistory ? (
+        <div className="weq-search-history" role="listbox" aria-label="最近搜索">
+          <div className="weq-search-history-head">最近搜索</div>
+          {history.map((item) => {
+            const isGroup = item.kind === 'group' || item.kind === 'groupMember';
+            const title =
+              item.kind === 'file'
+                ? item.fileName || item.name
+                : item.kind === 'group'
+                  ? item.groupName || item.name || item.groupCode
+                  : item.name || item.nick || item.uin || item.uid;
+            const subtitle =
+              item.kind === 'friend'
+                ? item.categoryName || '好友'
+                : item.kind === 'group'
+                  ? '群聊'
+                  : item.kind === 'groupMember'
+                    ? item.groupName
+                      ? `群成员 · ${item.groupName}`
+                      : '群成员'
+                    : item.groupName
+                      ? `文件 · ${item.groupName}`
+                      : '文件';
+            return (
+              <button
+                key={item.histId}
+                type="button"
+                role="option"
+                className="weq-search-row"
+                data-search-hit-key={`history:${item.histId}`}
+                data-search-keep-open={historyItemFillsQuery(item) || undefined}
+                onClick={() => onSelectHistory(item)}
+              >
+                {item.kind === 'file' ? (
+                  <img
+                    className="weq-search-file-icon"
+                    src={fileIconUrl(fileExtIcon(item.fileName || item.name))}
+                    alt=""
+                  />
+                ) : (
+                  <SearchAvatar
+                    url={isGroup ? groupAvatarSrc(item.groupCode) : c2cAvatarSrc(item.uin)}
+                    group={isGroup}
+                  />
+                )}
+                <span className="weq-search-text">
+                  <span className="weq-search-row-top">
+                    <span className="weq-search-name" data-privacy-sensitive>
+                      {title}
+                    </span>
+                  </span>
+                  <span className="weq-search-snippet">
+                    <span className="weq-search-muted" data-privacy-sensitive>
+                      {subtitle}
+                    </span>
+                  </span>
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
       {hasKeyword ? (
         <>
           {indexBuilding ? (
@@ -532,7 +608,10 @@ export function SearchDropdown({
                           <ToolbarLabel>筛选 QQ 消息</ToolbarLabel>
                         </button>
                       ) : null}
-                      {hits && hits.length >= 3 ? (
+                      {((isSlowSearchCategory(category)
+                        ? slow?.hasMoreCategories?.[category]
+                        : quick?.hasMoreCategories?.[category]) ??
+                      Boolean(hits && hits.length >= 3)) ? (
                         <button
                           type="button"
                           className="weq-search-more"
