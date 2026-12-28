@@ -3640,6 +3640,12 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
               () => this.account === session && fullModeAllowed(this, session),
             );
           }
+          void this.services?.onlineStatus.primeOnlineStatusList().catch((error) => {
+            logger.warn('批量在线状态预查询失败', {
+              event: 'online-status-list-prime-failed',
+              ...logErrorContext(error),
+            });
+          });
           accountEventBus.emit('onlineCredentialsReady', { at: Date.now() });
           mail.credentialsAvailable();
           startAccountOneBot(this, session);
@@ -4755,6 +4761,12 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         bootstrap.attachHook,
         undefined,
         () => {
+          void this.services?.onlineStatus.primeOnlineStatusList().catch((error) => {
+            logger.warn('批量在线状态预查询失败', {
+              event: 'online-status-list-prime-failed',
+              ...logErrorContext(error),
+            });
+          });
           accountEventBus.emit('onlineCredentialsReady', { at: Date.now() });
           mail.credentialsAvailable();
         },

@@ -148,3 +148,39 @@ it('解析库内今日天气与我的电量负载，不把损坏负载当成详�
   });
   expect((await db.getUserOnlineStatus('u_bad_weather'))?.weather).toBeUndefined();
 });
+
+it('批量列出在线状态时跳过损坏行，并用行键补齐缺失的 uid', async () => {
+  dir = mkdtempSync(join(tmpdir(), 'weq-online-status-list-'));
+  const dbPath = join(dir, 'misc.db');
+  const sql = fixtureDb(dbPath);
+  sql.exec('CREATE TABLE online_status_kv_table ("48901" TEXT PRIMARY KEY, "48902" BLOB)');
+  const good = new ProtoMsg(OnlineStatusBody).encode({
+    status: { detail: { type: 10, subType: 0, statusName: '手机在线' } },
+  });
+  const insert = sql.prepare('INSERT INTO online_status_kv_table VALUES (?, ?)');
+  insert.run('u_fallback', Buffer.from(good));
+  insert.run('u_bad', Buffer.from(Uint8Array.of(255)));
+  insert.run('u_custom', Buffer.from(CUSTOM_STATUS_HEX, 'hex'));
+  db = new MiscDb(createSqliteStub(), { dbPath });
+
+  const rows = await db.listUserOnlineStatuses();
+  expect(rows).toHaveLength(2);
+  expect(rows[0]).toMatchObject({
+    uid: 'u_fallback',
+    type: 10,
+    subType: 0,
+    statusName: '手机在线',
+  });
+  expect(rows[1]).toMatchObject({
+    uid: 'u_fixture',
+    type: 10,
+    subType: 2000,
+    customStatus: { faceId: 421, text: '测试状态', faceType: 1 },
+  });
+});
+
+it('缺少 misc.db 时批量在线状态返回空列表', async () => {
+  dir = mkdtempSync(join(tmpdir(), 'weq-online-status-list-empty-'));
+  db = new MiscDb(createSqliteStub(), { dbPath: join(dir, 'misc.db') });
+  await expect(db.listUserOnlineStatuses()).resolves.toEqual([]);
+});

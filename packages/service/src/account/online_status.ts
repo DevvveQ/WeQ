@@ -9,11 +9,13 @@ import type { Platform } from '@weq/platform';
 import {
   BATTERY_STATUS,
   GetContactOnlineStatus,
+  GetContactOnlineStatusList,
   GetUserOnlineStatus,
   GetUserStep,
   SetDiyOnlineStatus,
   SetOnlineStatus,
   WEATHER_STATUS,
+  type ContactOnlineStatusListItem,
   type SetOnlineStatusParams,
   type UserOnlineStatus,
 } from '@weqbot/protocol';
@@ -68,10 +70,82 @@ export interface FormattedOnlineStatus {
   steps?: { count: number; wording: string };
 }
 
+export type OnlineStatusSource = 'database' | 'protocol';
+
+export interface OnlineStatusOverviewEntry {
+  uid: string;
+  /** 原始 QQ 账号，仅数据库回退记录会带上。 */
+  uin?: string;
+  status: number;
+  statusLabel: string;
+  /** 设备/终端文案（如「手机在线」「电脑在线」）。 */
+  deviceName?: string;
+  /** 本次上线时间（Unix 秒）。 */
+  onlineStartAt?: number;
+  /** 最后在线/活跃时间（Unix 秒）。 */
+  lastOnlineAt?: number;
+  /** 仅协议来源能判断；数据库回退省略。 */
+  sameScreenOnline?: boolean;
+  customStatus?: { faceId: number; text: string; faceType: number };
+}
+
+export interface OnlineStatusOverview {
+  source: OnlineStatusSource;
+  /** 协议查询时间（毫秒时间戳）；数据库回退省略。 */
+  queriedAt?: number;
+  entries: OnlineStatusOverviewEntry[];
+}
+
+export interface ContactOnlineStatusMeta {
+  sameScreenOnline: boolean;
+  onlineStartAt?: number;
+  lastOnlineAt?: number;
+  /** 协议查询时间（毫秒时间戳）。 */
+  queriedAt: number;
+}
+
+interface OnlineStatusListSnapshot {
+  uid: string;
+  pid: number;
+  queriedAt: number;
+  entries: OnlineStatusOverviewEntry[];
+}
+
 const STEPS_STATUS = 2017;
 
-type OnlineStatusSource = 'database' | 'protocol';
 type OnlineStatusRecord = OnlineStatusData & { source: OnlineStatusSource };
+
+function statusLabelFor(status: number): string {
+  if (status === 20 || status === OnlineType.OFFLINE) return ONLINE_TYPE_NAMES[OnlineType.OFFLINE]!;
+  return ONLINE_TYPE_NAMES[status] || '未知';
+}
+
+function overviewEntryFromProtocol(item: ContactOnlineStatusListItem): OnlineStatusOverviewEntry {
+  const entry: OnlineStatusOverviewEntry = {
+    uid: item.uid,
+    status: item.status,
+    statusLabel: statusLabelFor(item.status),
+    sameScreenOnline: item.sameScreenOnline,
+  };
+  if (item.statusText) entry.deviceName = item.statusText;
+  if (item.onlineStartAt) entry.onlineStartAt = item.onlineStartAt;
+  if (item.lastOnlineAt) entry.lastOnlineAt = item.lastOnlineAt;
+  if (item.customStatus) entry.customStatus = item.customStatus;
+  return entry;
+}
+
+function overviewEntryFromDatabase(row: OnlineStatusData): OnlineStatusOverviewEntry {
+  const status = row.type === 11 ? OnlineType.ONLINE : row.type;
+  const entry: OnlineStatusOverviewEntry = {
+    uid: row.uid,
+    status,
+    statusLabel: statusLabelFor(status),
+  };
+  if (row.uin) entry.uin = row.uin;
+  if (row.statusName) entry.deviceName = row.statusName;
+  if (row.customStatus) entry.customStatus = row.customStatus;
+  return entry;
+}
 
 function formatWeather(weather: NonNullable<OnlineStatusData['weather']>): string {
   const parts: string[] = [];
@@ -148,9 +222,19 @@ export class OnlineStatusService {
 
   private confirmedSelf?: { pid: number; status: OnlineStatusRecord; previousLocal: string };
   private readbackRevision = 0;
+  private listSnapshot?: OnlineStatusListSnapshot;
+  private listRefresh?: {
+    uid: string;
+    pid: number;
+    promise: Promise<OnlineStatusOverviewEntry[]>;
+  };
 
   constructor(
-    private readonly session: { misc: Pick<AccountSession['misc'], 'getUserOnlineStatus'> },
+    private readonly session: {
+      misc: Pick<AccountSession['misc'], 'getUserOnlineStatus'> & {
+        listUserOnlineStatuses?: () => Promise<OnlineStatusData[]>;
+      };
+    },
     private readonly online?: OnlineStatusOnlineDeps,
     private readonly selfPresence?: { uid: string; uin: string; isOnline: () => boolean },
     private readonly platform?: Pick<Platform, 'ntDataDir'>,
@@ -315,6 +399,119 @@ export class OnlineStatusService {
       ...(weather ? { weather } : {}),
       ...(battery ? { battery } : {}),
       ...(steps ? { steps } : {}),
+    };
+  }
+
+  private validListSnapshot(): OnlineStatusListSnapshot | undefined {
+    const snapshot = this.listSnapshot;
+    const self = this.selfPresence;
+    if (!snapshot || !self?.uid || !self.isOnline() || snapshot.uid !== self.uid) return undefined;
+    return this.onlinePid() === snapshot.pid ? snapshot : undefined;
+  }
+
+  private protocolOverview(): OnlineStatusOverview | null {
+    const snapshot = this.validListSnapshot();
+    if (!snapshot) return null;
+    return {
+      source: 'protocol',
+      queriedAt: snapshot.queriedAt,
+      entries: snapshot.entries,
+    };
+  }
+
+  /** 账号上线（凭据登记完成）时触发一次；不轮询。 */
+  async primeOnlineStatusList(): Promise<void> {
+    const self = this.selfPresence;
+    const pid = this.onlinePid();
+    if (!this.online || !self?.uid || !self.isOnline() || pid === undefined) return;
+    // 重新上线后旧快照可能属于同一 pid，先丢弃；查询失败时回退本地库。
+    this.listSnapshot = undefined;
+    await this.refreshOnlineStatusList();
+  }
+
+  /** 走 OIDB 0x116D_1 拉取一次批量在线状态列表并更新内存快照。 */
+  async refreshOnlineStatusList(): Promise<OnlineStatusOverview> {
+    const { nt } = this.requireOnline();
+    const self = this.selfPresence;
+    const pid = this.onlinePid();
+    if (!self?.uid || !self.isOnline() || pid === undefined) {
+      throw new Error('该账号当前不在线，无法查询好友在线状态。');
+    }
+    const existing = this.listRefresh;
+    if (existing && existing.uid === self.uid && existing.pid === pid) {
+      await existing.promise;
+      const overview = this.protocolOverview();
+      if (!overview) throw new Error('账号已下线，在线状态结果已失效。');
+      return overview;
+    }
+    let tracked: Promise<OnlineStatusOverviewEntry[]>;
+    tracked = GetContactOnlineStatusList.invoke(nt, pid, self.uid)
+      .then((items) => {
+        if (!self.isOnline() || this.selfPresence?.uid !== self.uid || this.onlinePid() !== pid) {
+          throw new Error('账号已下线，在线状态结果已丢弃。');
+        }
+        const entries = items.map(overviewEntryFromProtocol);
+        this.listSnapshot = { uid: self.uid, pid, queriedAt: Date.now(), entries };
+        return entries;
+      })
+      .finally(() => {
+        if (this.listRefresh?.promise === tracked) this.listRefresh = undefined;
+      });
+    this.listRefresh = { uid: self.uid, pid, promise: tracked };
+    await tracked;
+    const overview = this.protocolOverview();
+    if (!overview) throw new Error('账号已下线，在线状态结果已失效。');
+    return overview;
+  }
+
+  /**
+   * 好友在线状态总览：有有效协议快照用协议，否则整表回退 misc.db。
+   * 两个来源不合并；数据库回退时同屏/时间字段保持缺失。
+   */
+  async getOnlineStatusOverview(): Promise<OnlineStatusOverview> {
+    const pending = this.listRefresh;
+    if (pending) {
+      try {
+        await pending.promise;
+      } catch {
+        // 刷新失败时继续回退当前有效快照或本地库。
+      }
+    }
+    const protocol = this.protocolOverview();
+    if (protocol) return protocol;
+    const rows = this.session.misc.listUserOnlineStatuses
+      ? await this.session.misc.listUserOnlineStatuses()
+      : [];
+    const seen = new Set<string>();
+    const entries: OnlineStatusOverviewEntry[] = [];
+    for (const row of rows) {
+      const uid = row.uid;
+      if (!uid || seen.has(uid)) continue;
+      seen.add(uid);
+      entries.push(overviewEntryFromDatabase(row));
+    }
+    return { source: 'database', entries };
+  }
+
+  /** 单个好友的同屏在线 / 上线时间 / 查询时间；无有效协议记录时返回 null。 */
+  async getContactOnlineStatusMeta(uid: string): Promise<ContactOnlineStatusMeta | null> {
+    const pending = this.listRefresh;
+    if (pending) {
+      try {
+        await pending.promise;
+      } catch {
+        // 忽略在途刷新失败，按当前有效快照判断。
+      }
+    }
+    const snapshot = this.validListSnapshot();
+    if (!snapshot) return null;
+    const item = snapshot.entries.find((entry) => entry.uid === uid);
+    if (!item) return null;
+    return {
+      sameScreenOnline: item.sameScreenOnline === true,
+      ...(item.onlineStartAt ? { onlineStartAt: item.onlineStartAt } : {}),
+      ...(item.lastOnlineAt ? { lastOnlineAt: item.lastOnlineAt } : {}),
+      queriedAt: snapshot.queriedAt,
     };
   }
 

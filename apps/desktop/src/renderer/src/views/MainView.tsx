@@ -129,6 +129,7 @@ import {
 } from '../lib/startupQueries';
 import { useContactOnlineStatuses } from '../hooks/useContactOnlineStatuses';
 import { useContactNoticeUpdates } from '../hooks/useContactNoticeUpdates';
+import { OnlineStatusOverviewPage } from '../components/OnlineStatusOverviewPage';
 import { RegexResults } from '../components/search/RegexResults';
 import { useInputBadges } from '../hooks/useInputBadges';
 import { useQqLiveBusiness } from '../hooks/useQqLiveBusiness';
@@ -2212,6 +2213,7 @@ function MainWorkspace(): ReactElement {
     groupId: string;
     groupName: string;
   } | null>(null);
+  const [onlineOverviewOpen, setOnlineOverviewOpen] = useState(false);
   const [memberCard, setMemberCard] = useState<{
     member: User;
     anchor: ProfilePoint;
@@ -6538,7 +6540,10 @@ function MainWorkspace(): ReactElement {
   // 凭据登记事件可能早于能力轮询，立即刷新以恢复特殊消息补拉。
   useEffect(() => {
     const sub = client.account.onOnlineCredentialsReady.subscribe(undefined, {
-      onData: () => void utils.account.getGroupAlbumAccessState.invalidate(),
+      onData: () => {
+        void utils.account.getGroupAlbumAccessState.invalidate();
+        void utils.account.getContactOnlineStatusMeta.invalidate();
+      },
     });
     return () => sub.unsubscribe();
   }, [utils]);
@@ -14634,6 +14639,7 @@ function MainWorkspace(): ReactElement {
                               onOpenGroupEssence={handleOpenGroupEssence}
                               onOpenGroupLuckyWord={handleOpenGroupLuckyWord}
                               onOpenFriendLuckyWord={handleOpenFriendLuckyWord}
+                              onOpenOnlineOverview={() => setOnlineOverviewOpen(true)}
                               onOpenGroupInfoDetail={handleOpenGroupInfoDetail}
                               onRenameGroupMember={handleRenameGroupMember}
                               onChangeGroupMemberTitle={handleChangeGroupMemberTitle}
@@ -15388,6 +15394,9 @@ function MainWorkspace(): ReactElement {
                 )
               }
             />
+          ) : null}
+          {onlineOverviewOpen ? (
+            <OnlineStatusOverviewPage onClose={() => setOnlineOverviewOpen(false)} />
           ) : null}
         </ConvContext.Provider>
       </ForwardKindContext.Provider>

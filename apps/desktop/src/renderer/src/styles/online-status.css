@@ -165,3 +165,71 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.weq-online-status-button {
+  display: inline-flex;
+  align-items: center;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  padding: 2px 6px;
+  margin: -2px -6px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease;
+}
+
+.weq-online-status-button:hover {
+  background: color-mix(in srgb, var(--weq-accent-effective) 10%, transparent);
+  color: var(--weq-fg-primary);
+}
+
+.weq-online-status-button:focus-visible {
+  outline: 2px solid var(--weq-accent-effective);
+  outline-offset: 2px;
+}
+
+.chat-status-desktop > .weq-online-status-button {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.weq-online-status-same-screen {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  margin-inline-start: 4px;
+  color: color-mix(in srgb, var(--weq-accent-effective) 82%, var(--weq-fg-primary));
+  animation: weq-same-screen-in 180ms ease-out both;
+}
+
+.weq-online-status-same-screen > svg {
+  display: block;
+}
+
+@keyframes weq-same-screen-in {
+  from {
+    opacity: 0;
+    transform: translateY(1px) scale(0.9);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .weq-online-status-button {
+    transition: none;
+  }
+
+  .weq-online-status-same-screen {
+    animation: none;
+  }
+}

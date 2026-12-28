@@ -6272,6 +6272,23 @@ export const accountRouter = router({
       return status ? onlineStatusToWire(status) : null;
     }),
 
+  /** 好友在线状态总览：有效协议快照优先，否则整表回退 misc.db。 */
+  getOnlineStatusOverview: procedure.query(async () => {
+    return requireServices().onlineStatus.getOnlineStatusOverview();
+  }),
+
+  /** 页内刷新 / 手动刷新：发起一次 OIDB 0x116D_1 批量查询。 */
+  refreshOnlineStatusList: procedure.mutation(async () => {
+    return requireServices().onlineStatus.refreshOnlineStatusList();
+  }),
+
+  /** 私聊顶栏同屏在线徽标：读取协议快照里的单个好友元数据。 */
+  getContactOnlineStatusMeta: procedure
+    .input(z.object({ uid: z.string().min(1) }))
+    .query(async ({ input }) => {
+      return requireServices().onlineStatus.getContactOnlineStatusMeta(input.uid);
+    }),
+
   /** Unified sidebar search — fast categories (conversations / friends / group members). */
   searchQuick: procedure
     .input(

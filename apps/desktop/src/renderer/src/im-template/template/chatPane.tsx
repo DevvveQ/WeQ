@@ -807,6 +807,8 @@ export type ChatPaneProps = {
   peerProfile?: Pick<Contact, 'extRelation' | 'extInfo'> | null;
   /** 私聊幸运词独立窗口；不传时徽标仍显示但不可点击。 */
   onOpenFriendLuckyWord?: (conversation: Extract<Conversation, { type: 'direct' }>) => void;
+  /** 私聊顶栏在线状态入口：打开好友在线状态总览。 */
+  onOpenOnlineOverview?: () => void;
   /** 群资料面板「群资料」入口：卡片本体在应用层（components/groupProfile/GroupProfileSurface）。 */
   onOpenGroupInfoDetail?: (
     conversation: Extract<Conversation, { type: 'group' }>,
@@ -1054,6 +1056,7 @@ function ChatPaneContent({
   onOpenGroupLuckyWord,
   peerProfile,
   onOpenFriendLuckyWord,
+  onOpenOnlineOverview,
   onOpenGroupInfoDetail,
   onRenameGroupMember,
   onChangeGroupMemberTitle,
@@ -8948,6 +8951,8 @@ function ChatPaneContent({
                   ? user.identityValue
                   : undefined
               }
+              sameScreenBadge={Boolean(onOpenOnlineOverview)}
+              onClick={onOpenOnlineOverview}
             />
           ) : null
         }
@@ -8980,6 +8985,8 @@ function ChatPaneContent({
               }
               showBaseStatus
               refetchInterval={15_000}
+              sameScreenBadge={Boolean(onOpenOnlineOverview)}
+              onClick={onOpenOnlineOverview}
             />
           ) : null
         }

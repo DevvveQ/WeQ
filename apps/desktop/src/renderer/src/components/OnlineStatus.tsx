@@ -1,7 +1,8 @@
 import type React from 'react';
 import { useContext } from 'react';
+import { formatUnixTime } from '@weq/time';
 import { trpc } from '../trpc/client';
-import { Circle, Smile, Clock, Minus, Ban, MinusCircle } from 'lucide-react';
+import { Circle, Smile, Clock, Minus, Ban, MinusCircle, Smartphone } from 'lucide-react';
 import { SUB_ICONS } from '../lib/onlineStatusIcons';
 import { resourceUrl } from '../lib/resourceUrl';
 import { FaceEmoji } from './FaceEmoji';
@@ -43,6 +44,27 @@ export function OnlineStatusIcon({
   return TYPE_ICONS[type]?.() ?? fallback;
 }
 
+function SameScreenBadge({ uid }: { uid: string }) {
+  const { data: meta } = trpc.account.getContactOnlineStatusMeta.useQuery(
+    { uid },
+    {
+      staleTime: 30_000,
+      refetchOnWindowFocus: false,
+    },
+  );
+  if (!meta?.sameScreenOnline) return null;
+  const title = [
+    '同屏在线',
+    `上线时间：${meta.onlineStartAt ? formatUnixTime(meta.onlineStartAt) : '—'}`,
+    `查询时间：${formatUnixTime(Math.floor(meta.queriedAt / 1000))}`,
+  ].join('\n');
+  return (
+    <span className="weq-online-status-same-screen" title={title} aria-label={title}>
+      <Smartphone size={13} strokeWidth={2.2} aria-hidden />
+    </span>
+  );
+}
+
 export function OnlineStatus({
   uid,
   className,
@@ -50,6 +72,8 @@ export function OnlineStatus({
   showBaseStatus = false,
   fallbackText,
   selfUin,
+  sameScreenBadge = false,
+  onClick,
 }: {
   uid: string;
   className?: string;
@@ -57,6 +81,10 @@ export function OnlineStatus({
   showBaseStatus?: boolean;
   fallbackText?: string | null;
   selfUin?: string;
+  /** 私聊顶栏：同屏在线时在状态后追加手机图标。 */
+  sameScreenBadge?: boolean;
+  /** 点击状态时的入口（私聊顶栏打开总览）。 */
+  onClick?: () => void;
 }) {
   const directory = useContext(RelationshipDirectoryContext);
   const ownUin = selfUin || (directory?.selfUid === uid ? directory.selfUin : undefined);
@@ -66,7 +94,26 @@ export function OnlineStatus({
     { uid },
     { refetchInterval: activePollInterval, refetchOnMount: 'always' },
   );
+  const showSameScreen = Boolean(sameScreenBadge && !ownUin && uid);
+  const sameScreenNode = showSameScreen ? <SameScreenBadge uid={uid} /> : null;
   const statusClassName = cn('weq-online-status', !ownUin && className);
+  const clickable = Boolean(onClick && !ownUin);
+  const renderContent = (children: React.ReactNode, title?: string) =>
+    clickable ? (
+      <button
+        type="button"
+        className={cn(statusClassName, 'weq-online-status-button')}
+        title={title}
+        aria-label={title ? `查看好友在线状态：${title}` : '查看好友在线状态'}
+        onClick={onClick}
+      >
+        {children}
+      </button>
+    ) : (
+      <span className={statusClassName} title={title}>
+        {children}
+      </span>
+    );
 
   const wrap = (content: React.ReactNode, title?: string) =>
     ownUin ? (
@@ -81,14 +128,17 @@ export function OnlineStatus({
       /^在线[\s\u200b\ufeff\ufffc]*[-—·|]+[\s\u200b\ufeff\ufffc]*$/u,
       '在线',
     );
-    return fallback
-      ? wrap(
-          <span className={statusClassName} title={fallback}>
-            {fallback}
-          </span>,
-          fallback,
-        )
-      : null;
+    if (!fallback && !showSameScreen) return null;
+    return wrap(
+      renderContent(
+        <>
+          {fallback}
+          {sameScreenNode}
+        </>,
+        fallback ?? undefined,
+      ),
+      fallback ?? undefined,
+    );
   }
 
   const customText =
@@ -101,22 +151,30 @@ export function OnlineStatus({
 
   const title = hasDetail ? `${status.typeName} - ${detail}` : status.displayStatus;
   return wrap(
-    <span className={statusClassName} title={title}>
-      {hasDetail && (
-        <span className="weq-online-status-base">
-          <OnlineStatusIcon type={status.type} />
-          <span>{status.typeName}</span>
-        </span>
-      )}
-      <span className="weq-online-status-icon">
-        {status.type === 10 && status.subType === 2000 && status.customStatus?.faceType === 1 ? (
-          <FaceEmoji element={{ faceId: status.customStatus.faceId }} size={16} />
-        ) : (
-          <OnlineStatusIcon type={status.type} subType={status.subType} icon={status.subTypeIcon} />
+    renderContent(
+      <>
+        {hasDetail && (
+          <span className="weq-online-status-base">
+            <OnlineStatusIcon type={status.type} />
+            <span>{status.typeName}</span>
+          </span>
         )}
-      </span>
-      <span className="weq-online-status-text">{detail}</span>
-    </span>,
+        <span className="weq-online-status-icon">
+          {status.type === 10 && status.subType === 2000 && status.customStatus?.faceType === 1 ? (
+            <FaceEmoji element={{ faceId: status.customStatus.faceId }} size={16} />
+          ) : (
+            <OnlineStatusIcon
+              type={status.type}
+              subType={status.subType}
+              icon={status.subTypeIcon}
+            />
+          )}
+        </span>
+        <span className="weq-online-status-text">{detail}</span>
+        {sameScreenNode}
+      </>,
+      title,
+    ),
     title,
   );
 }

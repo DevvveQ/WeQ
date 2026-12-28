@@ -114,6 +114,7 @@ export function ChatMainContent({
   onOpenGroupLuckyWord,
   peerProfiles,
   onOpenFriendLuckyWord,
+  onOpenOnlineOverview,
   onOpenGroupInfoDetail,
   onRenameGroupMember,
   onChangeGroupMemberTitle,
@@ -224,6 +225,7 @@ export function ChatMainContent({
   | 'onOpenGroupEssence'
   | 'onOpenGroupLuckyWord'
   | 'onOpenFriendLuckyWord'
+  | 'onOpenOnlineOverview'
   | 'onOpenGroupInfoDetail'
   | 'onRenameGroupMember'
   | 'onChangeGroupMemberTitle'
@@ -387,6 +389,7 @@ export function ChatMainContent({
           : undefined
       }
       onOpenFriendLuckyWord={onOpenFriendLuckyWord}
+      onOpenOnlineOverview={onOpenOnlineOverview}
       messages={messages}
       groupConsecutiveMessages={
         groupMessages &&
