@@ -38,6 +38,8 @@ export const THINKING_ON = 'on';
 export const THINKING_PREFER_OFF = 'prefer_off';
 /** 跨模型策略：跳过关闭档（off / none），取模型支持的最低开启档。 */
 export const THINKING_LOWEST = 'lowest';
+/** 跨模型策略：跳过关闭档（off / none），优先取 medium，否则取开启档位的中位档（开关型取 on）。 */
+export const THINKING_BALANCED = 'balanced';
 /** 思考档位固定成本序（低 → 高）；用于策略解析，避免受界面勾选顺序影响。 */
 export const THINKING_COST_ORDER = [
   'off',
@@ -50,10 +52,13 @@ export const THINKING_COST_ORDER = [
   'max',
 ] as const;
 
-export type ThinkingStrategy = typeof THINKING_PREFER_OFF | typeof THINKING_LOWEST;
+export type ThinkingStrategy =
+  | typeof THINKING_PREFER_OFF
+  | typeof THINKING_LOWEST
+  | typeof THINKING_BALANCED;
 
 export function isThinkingStrategy(level: string | null | undefined): level is ThinkingStrategy {
-  return level === THINKING_PREFER_OFF || level === THINKING_LOWEST;
+  return level === THINKING_PREFER_OFF || level === THINKING_LOWEST || level === THINKING_BALANCED;
 }
 
 function rankThinkingLevel(level: string): number {
@@ -61,17 +66,19 @@ function rankThinkingLevel(level: string): number {
   return index >= 0 ? index : THINKING_COST_ORDER.length;
 }
 
+function sortByThinkingCost(levels: readonly string[]): string[] {
+  return [...new Set(levels)].sort((a, b) => rankThinkingLevel(a) - rankThinkingLevel(b));
+}
+
 function pickCheapestLevel(levels: readonly string[]): string | null {
-  let best: string | null = null;
-  let bestRank = Infinity;
-  for (const level of levels) {
-    const rank = rankThinkingLevel(level);
-    if (rank < bestRank) {
-      best = level;
-      bestRank = rank;
-    }
-  }
-  return best;
+  return sortByThinkingCost(levels)[0] ?? null;
+}
+
+function pickBalancedLevel(levels: readonly string[]): string | null {
+  const sorted = sortByThinkingCost(levels);
+  if (!sorted.length) return null;
+  if (sorted.includes('medium')) return 'medium';
+  return sorted[Math.floor((sorted.length - 1) / 2)] ?? null;
 }
 
 /** 所有可能出现在请求体里的思考字段名。 */
@@ -209,6 +216,7 @@ export function isToggleOnlyMode(mode: AgentLabThinkingMode): boolean {
  * - `off` 且模型支持关闭：返回 'off'（发送关闭参数）；
  * - `prefer_off`：按固定成本序优先取 `off` / `none`，否则取最低档；
  * - `lowest`：跳过 `off` / `none`，按固定成本序取最低开启档（开关型取 `on`）；
+ * - `balanced`：跳过 `off` / `none`，优先取 `medium`，否则取开启档位的中位档（开关型取 `on`）；
  * - 其它值必须在 levels 中，否则返回 null。
  */
 export function resolveThinkingLevel(
@@ -234,6 +242,15 @@ export function resolveThinkingLevel(
       thinking.levels.filter((level) => level !== THINKING_OFF && level !== 'none'),
     );
   }
+  if (raw === THINKING_BALANCED) {
+    if (isToggleOnlyMode(thinking.mode)) {
+      if (thinking.levels.includes(THINKING_ON)) return THINKING_ON;
+      return null;
+    }
+    return pickBalancedLevel(
+      thinking.levels.filter((level) => level !== THINKING_OFF && level !== 'none'),
+    );
+  }
   if (raw === THINKING_OFF) {
     return thinking.levels.includes(THINKING_OFF) ? THINKING_OFF : null;
   }
@@ -251,6 +268,7 @@ export function thinkingLevelLabel(level: string): string {
   if (level === THINKING_ON) return '开启';
   if (level === THINKING_PREFER_OFF) return '自动关闭';
   if (level === THINKING_LOWEST) return '低思考';
+  if (level === THINKING_BALANCED) return '中等思考';
   return level;
 }
 

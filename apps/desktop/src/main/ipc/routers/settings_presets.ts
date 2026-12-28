@@ -213,7 +213,7 @@ function planSettingsPreset(current: AppSettings, preset: SettingsPresetId) {
   setGroupEvent('group-events-model:enabled', 'enabled', geek);
   if (geek) {
     setGroupEvent('group-events-model:analysisMode', 'analysisMode', 'manual');
-    setGroupEvent('group-events-model:textReasoningEffort', 'textReasoningEffort', 'lowest');
+    setGroupEvent('group-events-model:textReasoningEffort', 'textReasoningEffort', 'balanced');
   }
   if (Object.keys(groupEvents).length) {
     patch.sharedPreferences = { ...patch.sharedPreferences, groupEvents };

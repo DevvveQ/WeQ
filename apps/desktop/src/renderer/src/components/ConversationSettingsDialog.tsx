@@ -12,6 +12,7 @@
  */
 
 import { conversationDisplayKey } from '@weq/service/client-preferences';
+import { DEFAULT_GROUP_EVENTS_TUNING } from '@weq/service/group-events-tuning';
 import { resolveIntentFeatureEnabled, type IntentFeatureKey } from '@weq/service/intent-context';
 import { useContext, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import {
@@ -583,7 +584,7 @@ export function ConversationSettingsDialog({
               <>
                 <Row
                   label="自动整理"
-                  desc={`${overrideStatusText(groupEventsOverrides?.autoAnalyze, groupEventsDefaults?.autoAnalyze)}；首次开启整理最近 ${groupEventsData.firstWindowHours ?? 24} 小时，之后满 ${groupEventsData.autoCheckIntervalHours ?? 24} 小时检查。`}
+                  desc={`${overrideStatusText(groupEventsOverrides?.autoAnalyze, groupEventsDefaults?.autoAnalyze)}；首次开启整理最近 ${groupEventsData.firstWindowHours ?? DEFAULT_GROUP_EVENTS_TUNING.firstWindowHours} 小时，之后满 ${groupEventsData.autoCheckIntervalHours ?? DEFAULT_GROUP_EVENTS_TUNING.autoCheckIntervalHours} 小时检查。`}
                   control={
                     <TriStateOverrideControl
                       label="本群自动整理"

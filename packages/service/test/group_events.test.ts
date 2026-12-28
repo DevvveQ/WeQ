@@ -238,7 +238,7 @@ describe('配置与群隔离', () => {
     const status = service.getStatus();
     expect(status.comicStyle).toBe('classic');
     expect(status.analysisMode).toBe('manual');
-    expect(status.textReasoningEffort).toBe('lowest');
+    expect(status.textReasoningEffort).toBe('balanced');
     expect(status.imageProviderRef).toEqual({ useDefault: true });
     expect(status.textConfigured).toBe(true);
     expect(status.imageConfigured).toBe(false);
@@ -363,7 +363,7 @@ describe('自动整理与检查间隔', () => {
     expect(state.coverageEnd).toBe(Math.floor(nowMs / 1000));
   });
 
-  it('未满 24 小时不自动触发；满 24 小时后只整理上次覆盖位置之后', async () => {
+  it('未满 6 小时不自动触发；满 6 小时后只整理上次覆盖位置之后', async () => {
     const nowSec = Math.floor(nowMs / 1000);
     const harness = makeHarness({
       messages: [msg(GROUP_A, 1, 'u_alice', '第一天的消息', nowSec - 3600)],
@@ -374,12 +374,12 @@ describe('自动整理与检查间隔', () => {
     await service.whenIdle(GROUP_A);
     const firstCalls = harness.calls.length;
 
-    nowMs += 12 * 3600 * 1000;
+    nowMs += 3 * 3600 * 1000;
     expect(service.onEnterGroup(GROUP_A)).toEqual({ started: false });
     await service.whenIdle(GROUP_A);
     expect(harness.calls.length).toBe(firstCalls);
 
-    nowMs += 13 * 3600 * 1000;
+    nowMs += 4 * 3600 * 1000;
     harness.setAnalysisHandler((payload) => ({
       events: [
         {
@@ -422,7 +422,7 @@ describe('自动整理与检查间隔', () => {
     expect(state.lastSuccessfulCheckAt).toBe(nowMs);
   });
 
-  it('自动整理最多回补 7 天并记录截断待补区间；手动补齐不改变自动检查时间', async () => {
+  it('自动整理最多回补 14 天并记录截断待补区间；手动补齐不改变自动检查时间', async () => {
     const nowSec = Math.floor(nowMs / 1000);
     const harness = makeHarness({
       messages: [msg(GROUP_A, 1, 'u_alice', '旧消息', nowSec - 3600)],
@@ -433,8 +433,8 @@ describe('自动整理与检查间隔', () => {
     await service.whenIdle(GROUP_A);
     const firstCheckAt = service.getGroupState(GROUP_A).lastSuccessfulCheckAt;
 
-    // 跳过 10 天，触发自动整理：只能回补 7 天，更早的 3 天记为待补。
-    nowMs += 10 * 24 * 3600 * 1000;
+    // 跳过 18 天，触发自动整理：只能回补 14 天，更早的 4 天记为待补。
+    nowMs += 18 * 24 * 3600 * 1000;
     const upper = Math.floor(nowMs / 1000);
     const previousCoverage = nowSec;
     expect(service.onEnterGroup(GROUP_A)).toEqual({ started: true });
@@ -442,7 +442,7 @@ describe('自动整理与检查间隔', () => {
     const afterAuto = service.getGroupState(GROUP_A);
     expect(afterAuto.pendingGap).toEqual({
       from: previousCoverage,
-      to: upper - 7 * 24 * 3600,
+      to: upper - 14 * 24 * 3600,
     });
     expect(afterAuto.lastSuccessfulCheckAt).toBe(nowMs);
     expect(afterAuto.coverageEnd).toBe(upper);
@@ -450,7 +450,7 @@ describe('自动整理与检查间隔', () => {
     // 手动补齐待补区间：不改变自动检查时间与覆盖位置，并清除待补区间。
     await service.reanalyze(GROUP_A, {
       from: previousCoverage,
-      to: upper - 7 * 24 * 3600,
+      to: upper - 14 * 24 * 3600,
     });
     const afterManual = service.getGroupState(GROUP_A);
     expect(afterManual.pendingGap).toBeNull();
@@ -580,6 +580,7 @@ describe('手动重新整理、失败与取消', () => {
     });
     const service = makeService(harness);
     await configureModels(service);
+    await service.setConfig({ maxConcurrentJobs: 2 });
     const release: Array<() => void> = [];
     let activeCalls = 0;
     let twoStarted: () => void = () => {};
@@ -641,7 +642,7 @@ describe('手动重新整理、失败与取消', () => {
     harness.setAnalysisHandler(() => ({ events: [] }));
     await service.setGroupSettings(GROUP_A, { enabled: true, autoAnalyze: true });
     await service.whenIdle(GROUP_A);
-    expect(service.getGroupState(GROUP_A).nextAutoCheckAt).toBe(nowMs + 24 * 3600 * 1000);
+    expect(service.getGroupState(GROUP_A).nextAutoCheckAt).toBe(nowMs + 6 * 3600 * 1000);
     await service.setGroupSettings(GROUP_A, { autoAnalyze: false });
     expect(service.getGroupState(GROUP_A).nextAutoCheckAt).toBeNull();
 
@@ -1441,7 +1442,7 @@ it('同秒 1201 条跨页、跨批次全部保留，部分预览不会提前写�
   expect(
     new Set(service.getGroupState(GROUP_A).events.flatMap((e) => e.evidence.map((m) => m.id))).size,
   ).toBe(1201);
-  expect(harness.calls).toHaveLength(21);
+  expect(harness.calls).toHaveLength(5);
 });
 it('本地读取失败不会被记为空群，重启后可重试', async () => {
   const harness = makeHarness();
@@ -1535,7 +1536,7 @@ it('漫游缓存独立按时间读取，包含原库以外的消息并去重', a
   await service.whenIdle(GROUP_A);
   expect(groupEventPage).toHaveBeenCalledWith(
     GROUP_A,
-    { start: to - 86400, end: to },
+    { start: to - 72 * 3600, end: to },
     400,
     undefined,
   );
@@ -1722,8 +1723,8 @@ describe('统一可调参数与运行模式', () => {
     expect(normalized.analysisMode).toBe('manual');
     expect('defaultAutoAnalyze' in normalized).toBe(false);
     expect(normalized.comicImageSize).toBe('1024x1536');
-    expect(normalized.autoCheckIntervalHours).toBe(24);
-    expect(normalized.firstWindowHours).toBe(24);
+    expect(normalized.autoCheckIntervalHours).toBe(6);
+    expect(normalized.firstWindowHours).toBe(72);
     expect(normalized.autoBackfillDays).toBe(30);
     expect(normalized.maxReadMessages).toBe(1200);
     expect(normalized.recentMergeWindowHours).toBe(12);

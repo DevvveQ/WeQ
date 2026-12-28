@@ -67,7 +67,8 @@ import {
 
 export const GROUP_EVENTS_DAY_MS = 24 * 60 * 60 * 1000;
 export const GROUP_EVENTS_AUTO_BACKFILL_DAYS = DEFAULT_GROUP_EVENTS_TUNING.autoBackfillDays;
-export const GROUP_EVENTS_FIRST_WINDOW_DAYS = 1;
+export const GROUP_EVENTS_FIRST_WINDOW_DAYS = DEFAULT_GROUP_EVENTS_TUNING.firstWindowHours / 24;
+const MAX_RECENT_EVENTS_CONTEXT = 30;
 import {
   COMIC_STYLE_IDS,
   COMIC_STYLES,
@@ -161,7 +162,7 @@ export const DEFAULT_GROUP_EVENTS_CONFIG: GroupEventsConfig = {
   enabled: false,
   analysisMode: 'manual',
   textProviderRef: { useDefault: true },
-  textReasoningEffort: 'lowest',
+  textReasoningEffort: 'balanced',
   imageProviderRef: { useDefault: true },
   defaultCollectQuotes: true,
   defaultAutoComic: false,
@@ -518,7 +519,7 @@ export function normalizeGroupEventsConfig(raw: unknown): GroupEventsConfig {
     textReasoningEffort:
       typeof p.textReasoningEffort === 'string' && p.textReasoningEffort.trim()
         ? p.textReasoningEffort.trim().slice(0, 64)
-        : 'lowest',
+        : 'balanced',
     imageProviderRef,
     defaultCollectQuotes: p.defaultCollectQuotes !== false,
     defaultAutoComic: p.defaultAutoComic === true,
@@ -1020,7 +1021,7 @@ export class GroupEventsService {
       next.textReasoningEffort =
         typeof patch.textReasoningEffort === 'string' && patch.textReasoningEffort.trim()
           ? patch.textReasoningEffort.trim().slice(0, 64)
-          : 'lowest';
+          : 'balanced';
     }
     if (patch.imageProviderRef !== undefined) {
       next.imageProviderRef =
@@ -2131,7 +2132,7 @@ export class GroupEventsService {
     const recentEvents = working
       .filter((event) => event.endTime >= recentWindowStart && event.endTime <= batch[0]!.time)
       .sort((a, b) => b.endTime - a.endTime)
-      .slice(0, 12);
+      .slice(0, MAX_RECENT_EVENTS_CONTEXT);
 
     let anonLabelByUid: Map<string, string> | null = null;
     let realNameByLabel: Map<string, string> | null = null;

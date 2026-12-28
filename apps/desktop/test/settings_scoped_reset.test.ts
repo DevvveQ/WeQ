@@ -508,7 +508,7 @@ describe('设置预设', () => {
       ['suggestion-basic:suggestionReasoningEffort', 'high', 'lowest'],
       ['profile-basic:profileReasoningEffort', 'high', 'lowest'],
       ['group-events-model:analysisMode', 'auto', 'manual'],
-      ['group-events-model:textReasoningEffort', 'high', 'lowest'],
+      ['group-events-model:textReasoningEffort', 'high', 'balanced'],
     ] as const;
     for (const [id, current, defaultValue] of guards) {
       expect(preview.items).toContainEqual(expect.objectContaining({ id, current, defaultValue }));
@@ -533,7 +533,7 @@ describe('设置预设', () => {
     expect(config.getSharedPreference('groupEvents')).toMatchObject({
       enabled: true,
       analysisMode: 'manual',
-      textReasoningEffort: 'lowest',
+      textReasoningEffort: 'balanced',
     });
 
     // 应用极客后用户仍可手动切回自动，此时不再匹配极客预设，重新应用会再次提示钉回手动。

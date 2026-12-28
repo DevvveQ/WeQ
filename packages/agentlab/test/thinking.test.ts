@@ -62,7 +62,15 @@ it('档位解析按固定成本序处理策略值与显式 off', () => {
   expect(resolveThinkingLevel(thinking, 'off')).toBeNull();
   expect(resolveThinkingLevel(thinking, 'lowest')).toBe('low');
   expect(resolveThinkingLevel(thinking, 'prefer_off')).toBe('low');
+  expect(resolveThinkingLevel(thinking, 'balanced')).toBe('low');
+  expect(resolveThinkingLevel({ ...thinking, levels: ['high', 'low', 'medium'] }, 'balanced')).toBe(
+    'medium',
+  );
+  expect(
+    resolveThinkingLevel({ ...thinking, levels: ['minimal', 'low', 'high', 'max'] }, 'balanced'),
+  ).toBe('low');
   expect(resolveThinkingLevel({ ...thinking, levels: ['off', 'high'] }, 'lowest')).toBe('high');
+  expect(resolveThinkingLevel({ ...thinking, levels: ['off', 'high'] }, 'balanced')).toBe('high');
   expect(resolveThinkingLevel({ ...thinking, levels: ['off', 'high'] }, 'prefer_off')).toBe('off');
   expect(resolveThinkingLevel({ ...thinking, levels: ['none', 'high', 'low'] }, 'lowest')).toBe(
     'low',
@@ -71,7 +79,11 @@ it('档位解析按固定成本序处理策略值与显式 off', () => {
     'none',
   );
   expect(resolveThinkingLevel({ ...thinking, levels: ['off', 'none'] }, 'lowest')).toBeNull();
+  expect(resolveThinkingLevel({ ...thinking, levels: ['off', 'none'] }, 'balanced')).toBeNull();
   expect(resolveThinkingLevel({ mode: 'thinking_type', levels: ['off', 'on'] }, 'lowest')).toBe(
+    'on',
+  );
+  expect(resolveThinkingLevel({ mode: 'thinking_type', levels: ['off', 'on'] }, 'balanced')).toBe(
     'on',
   );
   expect(resolveThinkingLevel({ mode: 'thinking_type', levels: ['off', 'on'] }, 'prefer_off')).toBe(
@@ -79,6 +91,7 @@ it('档位解析按固定成本序处理策略值与显式 off', () => {
   );
   expect(resolveThinkingLevel({ mode: 'thinking_type', levels: ['on'] }, 'prefer_off')).toBe('on');
   expect(resolveThinkingLevel({ mode: 'thinking_type', levels: ['off'] }, 'lowest')).toBeNull();
+  expect(resolveThinkingLevel({ mode: 'thinking_type', levels: ['off'] }, 'balanced')).toBeNull();
   expect(
     resolveThinkingLevel({ mode: 'reasoning_effort', levels: ['custom', 'low'] }, 'lowest'),
   ).toBe('low');
@@ -146,6 +159,7 @@ it('未配置 thinking 或不包含 off 时 resolveReasoningEffort 对 off 和�
   expect(resolveReasoningEffort({ ...base, reasoningEffort: 'off' })).toBeNull();
   expect(resolveReasoningEffort({ ...base, reasoningEffort: 'prefer_off' })).toBeNull();
   expect(resolveReasoningEffort({ ...base, reasoningEffort: 'lowest' })).toBeNull();
+  expect(resolveReasoningEffort({ ...base, reasoningEffort: 'balanced' })).toBeNull();
   expect(
     resolveReasoningEffort({
       ...base,

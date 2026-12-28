@@ -945,6 +945,7 @@ describe('生图能力并入与思考强度回退提示', () => {
     expect(select.value).toBe('prefer_off');
     expect(host.textContent).toContain('自动关闭（当前：low）');
     expect(host.textContent).toContain('低思考（当前：low）');
+    expect(host.textContent).toContain('中等思考（当前：low）');
     expect(host.textContent).not.toContain('当前不适用');
 
     // 模型仅含 off / none 时，lowest 策略应提示无匹配档位而不误报为具体旧值不适用

@@ -288,6 +288,7 @@ describe('恢复默认设置的可读预览', () => {
     expect(formatResetValue(['home', 'off'])).toBe('home、off');
     expect(formatResetValue(undefined)).toBe('当前状态未知');
     expect(formatResetValue('lowest', 'intent-basic:analysisReasoningEffort')).toBe('低思考');
+    expect(formatResetValue('balanced', 'group-events-model:textReasoningEffort')).toBe('中等思考');
     expect(formatResetValue('prefer_off', 'intent-basic:analysisReasoningEffort')).toBe('自动关闭');
     expect(formatResetValue('off', 'suggestion-basic:suggestionReasoningEffort')).toBe('关闭');
     expect(formatResetValue('prefer_off', 'vision-analysis:vision-effort')).toBe('自动关闭');

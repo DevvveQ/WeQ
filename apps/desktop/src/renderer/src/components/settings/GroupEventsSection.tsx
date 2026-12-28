@@ -331,7 +331,7 @@ export function GroupEventsSection() {
             indent
             ariaLabel="群聊事件思考强度"
             model={s?.textProviderRef ?? null}
-            effort={s?.textReasoningEffort ?? 'lowest'}
+            effort={s?.textReasoningEffort ?? 'balanced'}
             disabled={disabled}
             onChange={(textReasoningEffort) => void patch({ textReasoningEffort })}
           />

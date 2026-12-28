@@ -1,5 +1,6 @@
 import {
   resolveThinkingLevel,
+  THINKING_BALANCED,
   THINKING_LOWEST,
   THINKING_PREFER_OFF,
   thinkingLevelLabel,
@@ -10,6 +11,7 @@ import type { AgentLabThinkingConfig } from '@weq/agentlab';
 export const REASONING_EFFORT_STRATEGIES: readonly ThinkingStrategy[] = [
   THINKING_PREFER_OFF,
   THINKING_LOWEST,
+  THINKING_BALANCED,
 ];
 
 /** 模型真实支持的思考档位（来自模型配置的 thinking.levels）；无配置返回空数组。 */

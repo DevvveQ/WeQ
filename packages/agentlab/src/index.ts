@@ -20,6 +20,7 @@ export {
   PRESET_THINKING_LEVELS,
   resolveThinkingLevel,
   stripThinkingParameters,
+  THINKING_BALANCED,
   THINKING_COST_ORDER,
   THINKING_LOWEST,
   THINKING_MODE_LABELS,

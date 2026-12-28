@@ -100,6 +100,7 @@ function formatReasoningEffort(value: string): string {
   if (value === 'off') return '关闭';
   if (value === 'prefer_off') return '自动关闭';
   if (value === 'lowest') return '低思考';
+  if (value === 'balanced') return '中等思考';
   return value;
 }
 
