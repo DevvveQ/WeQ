@@ -3869,6 +3869,7 @@ function ChatPaneContent({
     const editor = event.currentTarget;
     const owner = editor.ownerDocument;
     const range = composerSelectionRef.current?.cloneRange();
+    const restoreFocus = !isMobileClient() || owner.activeElement === editor;
     const id = conversation?.id;
     openMediaPreview({
       items: [
@@ -3882,6 +3883,7 @@ function ChatPaneContent({
       ],
       ownerDocument: owner,
       onClose: () => {
+        if (!restoreFocus) return;
         owner.defaultView?.requestAnimationFrame(() => {
           if (!editor.isConnected || owner.defaultView?.closed || !isActiveConversation(id)) return;
           if (
@@ -4748,13 +4750,14 @@ function ChatPaneContent({
       recordRecentEmoji.mutate({ faceId: 0, unicode: true, extra: item.glyph });
     }
 
-    const mobileEmojiMode = isMobileComposerViewport();
+    const keepEmojiPanelOpen = isMobileComposerViewport();
+    const mobileEmojiMode = keepEmojiPanelOpen || isMobileClient();
     const focus = !(mobileEmojiMode && emojiOpen);
 
     // 字符 / 颜文字：直接插入字形文本。
     if (!item.src) {
       insertComposerText(item.glyph || item.name, focus);
-      if (!mobileEmojiMode) {
+      if (!keepEmojiPanelOpen) {
         setEmojiOpen(false);
       }
       return;
@@ -4784,7 +4787,7 @@ function ChatPaneContent({
     else range = insertComposerNode(editor, image, composerSelectionRef.current, focus);
     syncComposerBody();
     if (!focus && range) composerSelectionRef.current = range;
-    if (!mobileEmojiMode) {
+    if (!keepEmojiPanelOpen) {
       setEmojiOpen(false);
     }
   }
@@ -4805,7 +4808,8 @@ function ChatPaneContent({
       return;
     }
     setComposerSendNotice(null);
-    const mobileEmojiMode = isMobileComposerViewport();
+    const keepEmojiPanelOpen = isMobileComposerViewport();
+    const mobileEmojiMode = keepEmojiPanelOpen || isMobileClient();
     void submitMessage({
       text: '',
       extraTokens: [createEmojiToken(item)],
@@ -4814,7 +4818,7 @@ function ChatPaneContent({
       wrapInBubble: options.wrapInBubble,
       preserveFocus: mobileEmojiMode && emojiOpen,
     });
-    if (!mobileEmojiMode) {
+    if (!keepEmojiPanelOpen) {
       setEmojiOpen(false);
     }
   }
@@ -4886,7 +4890,8 @@ function ChatPaneContent({
 
   function removePendingSuperEmoji() {
     setPendingSuperEmoji(null);
-    window.requestAnimationFrame(() => focusComposerEnd(currentComposerEditor()));
+    if (!isMobileClient())
+      window.requestAnimationFrame(() => focusComposerEnd(currentComposerEditor()));
   }
 
   /**
@@ -4984,7 +4989,8 @@ function ChatPaneContent({
 
   function removeQuote() {
     setPendingQuote(null);
-    window.requestAnimationFrame(() => focusComposerEnd(composerEditorRef.current));
+    if (!isMobileClient())
+      window.requestAnimationFrame(() => focusComposerEnd(composerEditorRef.current));
   }
 
   /**
@@ -5069,6 +5075,10 @@ function ChatPaneContent({
     const sentImages = clearsBody ? [...inlineImagesRef.current] : [];
     const sentReeditUrls = clearsBody ? [...reeditObjectUrlsRef.current] : [];
     const initialFocus = document.activeElement;
+    const editorFocusedBeforeSend =
+      initialFocus === editor ||
+      initialFocus === composerEditorRef.current ||
+      initialFocus === expandedComposerEditorRef.current;
     const isCurrentComposer = () =>
       mentionConversation.current === request.conversationId &&
       composerEditorRef.current?.isConnected;
@@ -5086,6 +5096,7 @@ function ChatPaneContent({
     const restoreSendFocus = () => {
       if (!isCurrentComposer() || !composerTabActive.current) return;
       if (voicePanelActiveRef.current || elementModeActiveRef.current) return;
+      if (isMobileClient() && !editorFocusedBeforeSend) return;
       const focused = document.activeElement;
       if (focused === composerEditorRef.current) return;
       if (
@@ -5478,17 +5489,18 @@ function ChatPaneContent({
     setElementModeError(null);
     setElementExitWarning(null);
     bumpComposerModes();
-    window.requestAnimationFrame(() => {
-      if (
-        !composerTabActive.current ||
-        activeElementScopeRef.current.convId !== exitConvId ||
-        activeElementScopeRef.current.modeScope !== exitModeScope ||
-        voicePanelActiveRef.current ||
-        elementModeActiveRef.current
-      )
-        return;
-      focusComposerEnd(composerEditorRef.current);
-    });
+    if (!isMobileClient())
+      window.requestAnimationFrame(() => {
+        if (
+          !composerTabActive.current ||
+          activeElementScopeRef.current.convId !== exitConvId ||
+          activeElementScopeRef.current.modeScope !== exitModeScope ||
+          voicePanelActiveRef.current ||
+          elementModeActiveRef.current
+        )
+          return;
+        focusComposerEnd(composerEditorRef.current);
+      });
   }
 
   function toggleElementMode(): void {
@@ -6307,7 +6319,7 @@ function ChatPaneContent({
    * 图片像表情一样直接插进输入框：一个 `<img data-chat-token>`，token 里装着可无损
    * 还原的 pic 元素。发送时 `serializeComposer` 会把它取回，跟草稿里其它元素同一条通路。
    */
-  function insertInlineImage(attachment: ComposerAttachment) {
+  function insertInlineImage(attachment: ComposerAttachment, focus = true) {
     const editor = currentComposerEditor();
     if (!editor || !attachment.url) {
       return;
@@ -6321,8 +6333,9 @@ function ChatPaneContent({
     image.dataset.chatToken = attachmentToken(attachment);
     image.className = cn('composer-token-image composer-inline-attachment');
 
-    insertComposerNode(editor, image, composerSelectionRef.current);
+    const range = insertComposerNode(editor, image, composerSelectionRef.current, focus);
     syncComposerBody(editor);
+    if (!focus && range) composerSelectionRef.current = range;
   }
 
   function removeMediaAttachment(id: string) {
@@ -6331,7 +6344,8 @@ function ChatPaneContent({
     if (removed) releaseAttachment(removed);
     updateMediaAttachments(current.filter((item) => item.id !== id));
     setAttachmentError(null);
-    window.requestAnimationFrame(() => focusComposerEnd(composerEditorRef.current));
+    if (!isMobileClient())
+      window.requestAnimationFrame(() => focusComposerEnd(composerEditorRef.current));
   }
 
   function addFiles(files: File[], sendAs?: ComposerFileSendMode, fromPicker = false) {
@@ -6362,6 +6376,10 @@ function ChatPaneContent({
     fromPicker = false,
   ) {
     const previousFocus = fromPicker ? document.activeElement : null;
+    const editorFocusedBeforePick =
+      previousFocus === composerEditorRef.current ||
+      previousFocus === expandedComposerEditorRef.current;
+    const focusAfterPick = !isMobileClient() || !fromPicker || editorFocusedBeforePick;
     let sizeError: string | null = null;
     const usable: { file: File; sendAs?: ComposerFileSendMode }[] = [];
     for (const file of files) {
@@ -6461,7 +6479,7 @@ function ChatPaneContent({
       conversation: sourceConversation ?? '',
     };
     for (const item of images) {
-      insertInlineImage(item);
+      insertInlineImage(item, focusAfterPick);
     }
     setAttachmentError(
       sizeError ??
@@ -6477,7 +6495,7 @@ function ChatPaneContent({
         if (!editor?.isConnected) return;
         const focused = document.activeElement;
         if (focused !== editor && focused !== document.body && focused !== previousFocus) return;
-        if (focused !== editor) focusComposerEnd(editor);
+        if (focused !== editor && focusAfterPick) focusComposerEnd(editor);
         setMentionMenu(null);
         setSlashMenu(null);
       });
@@ -7143,7 +7161,7 @@ function ChatPaneContent({
   }
 
   function toggleFontPanel() {
-    if (isMobileWebComposer() && !fontOpen) currentComposerEditor()?.blur();
+    if ((isMobileWebComposer() || isMobileClient()) && !fontOpen) currentComposerEditor()?.blur();
     setComposerMenu(null);
     setContextMenu(null);
     setLocationMenu(null);
@@ -7159,7 +7177,8 @@ function ChatPaneContent({
 
   function toggleEmojiPanel() {
     setFontOpen(false);
-    if (isMobileWebComposer() && (!emojiOpen || toolsOpen)) currentComposerEditor()?.blur();
+    if ((isMobileWebComposer() || isMobileClient()) && (!emojiOpen || toolsOpen))
+      currentComposerEditor()?.blur();
     setComposerMenu(null);
     setContextMenu(null);
     setLocationMenu(null);
@@ -7173,7 +7192,8 @@ function ChatPaneContent({
 
   function toggleToolsPanel() {
     setFontOpen(false);
-    if (isMobileWebComposer() && (!toolsOpen || emojiOpen)) currentComposerEditor()?.blur();
+    if ((isMobileWebComposer() || isMobileClient()) && (!toolsOpen || emojiOpen))
+      currentComposerEditor()?.blur();
     setContextMenu(null);
     setLocationMenu(null);
     setLocationCardOpen(false);

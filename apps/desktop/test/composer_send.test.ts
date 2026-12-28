@@ -181,9 +181,26 @@ it('重发与重新编辑的表情图保留子类型和表情摘要，不变成�
 const readingSettings = vi.hoisted(() => ({
   jumpToLatestAfterSend: undefined as boolean | undefined,
 }));
+const remoteClientState = vi.hoisted(() => ({ remote: false }));
+vi.mock('../src/renderer/src/lib/remoteClient', () => ({
+  isRemoteClient: () => remoteClientState.remote,
+  useRemoteClient: () => remoteClientState.remote,
+}));
 vi.mock('../src/renderer/src/trpc/client', () => {
   const queryData = (name: string | undefined) => {
     if (name === 'getSettings') return readingSettings;
+    if (name === 'catalog')
+      return {
+        faces: [
+          {
+            key: 'sys',
+            label: '经典',
+            unicode: false,
+            items: [{ id: '14', desc: '微笑', unicode: false, glyph: '', sticker: true }],
+          },
+        ],
+        recent: [],
+      };
     if (name === 'favorites')
       return [
         {
@@ -223,6 +240,7 @@ const setClientPreferences = (values: Partial<Record<string, unknown>>) =>
 
 afterEach(() => {
   readingSettings.jumpToLatestAfterSend = undefined;
+  remoteClientState.remote = false;
   setClientPreferences({});
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -1699,6 +1717,167 @@ describe('输入区发送交接', () => {
       expect(serializeComposer(narrow.editor())).toBe(favToken);
     } finally {
       narrow.close();
+    }
+  });
+
+  it('Remote 客户端在输入框未聚焦时发送或移除表情、引用及选择器插图不拉起焦点，已聚焦发送仍保留焦点', async () => {
+    remoteClientState.remote = true;
+    stubNarrowViewport();
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:remote-pick');
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+    vi.stubGlobal(
+      'Image',
+      class {
+        naturalWidth = 1;
+        naturalHeight = 1;
+        onload: (() => void) | null = null;
+        set src(_value: string) {
+          queueMicrotask(() => this.onload?.());
+        }
+      },
+    );
+    const flushFrame = () =>
+      act(async () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+    const f = mount();
+    try {
+      f.render({
+        messages: [
+          {
+            id: 'remote-quoted',
+            conversationId: f.props.conversation.id,
+            senderId: f.props.user.id,
+            body: '可引用消息',
+            msgSeq: '301',
+            clientSeq: '10',
+            createdAt: '2026-10-18T12:00:00Z',
+          },
+        ],
+      });
+      // 已聚焦紧凑框点发送时仍保留焦点，不打断连续打字。
+      act(() => focusComposerEnd(f.editor()));
+      act(() => f.host.querySelector<HTMLButtonElement>('.composer-send')!.click());
+      await flushFrame();
+      expect(document.activeElement).toBe(f.editor());
+      await act(async () => f.finish());
+
+      // 打开表情面板时收起焦点；插表情再点发送不拉起焦点。
+      const openEmoji = () =>
+        act(() =>
+          f.host.querySelector<HTMLButtonElement>('.composer-tools button[title="表情"]')!.click(),
+        );
+      openEmoji();
+      expect(document.activeElement).not.toBe(f.editor());
+      act(() =>
+        f.host.querySelector<HTMLButtonElement>('.emoji-tabs button[aria-label="表情"]')!.click(),
+      );
+      act(() => f.host.querySelector<HTMLButtonElement>('.emoji-panel .emoji-cell')!.click());
+      expect(document.activeElement).not.toBe(f.editor());
+      act(() => f.host.querySelector<HTMLButtonElement>('.composer-send')!.click());
+      await flushFrame();
+      expect(f.onSend).toHaveBeenLastCalledWith('[[chat:face:14]]', undefined);
+      expect(document.activeElement).not.toBe(f.editor());
+      await act(async () => f.finish());
+
+      // 超级表情卡片发送与移除都不拉起输入框焦点。
+      openEmoji();
+      act(() =>
+        f.host
+          .querySelector<HTMLButtonElement>('.emoji-tabs button[aria-label="超级表情"]')!
+          .click(),
+      );
+      act(() => f.host.querySelector<HTMLButtonElement>('.emoji-panel .emoji-cell')!.click());
+      expect(f.host.querySelector('.composer-single-stage')).not.toBeNull();
+      act(() => f.host.querySelector<HTMLButtonElement>('.composer-send')!.click());
+      await flushFrame();
+      expect(f.onSend).toHaveBeenLastCalledWith('[[chat:face:14:big]]', undefined);
+      expect(document.activeElement).not.toBe(f.editor());
+      await act(async () => f.finish());
+
+      openEmoji();
+      act(() => f.host.querySelector<HTMLButtonElement>('.emoji-panel .emoji-cell')!.click());
+      act(() => f.host.querySelector<HTMLButtonElement>('.composer-single-remove')!.click());
+      await flushFrame();
+      expect(document.activeElement).not.toBe(f.editor());
+
+      // 移除引用条不主动拉起焦点。
+      act(() =>
+        f.host
+          .querySelector('[data-message-id="remote-quoted"] .message-bubble')!
+          .dispatchEvent(
+            new MouseEvent('contextmenu', { bubbles: true, clientX: 100, clientY: 100 }),
+          ),
+      );
+      act(() => document.querySelector<HTMLButtonElement>('[aria-label="引用"]')!.click());
+      act(() => f.editor().blur());
+      act(() => f.host.querySelector<HTMLButtonElement>('.composer-quote-remove')!.click());
+      await flushFrame();
+      expect(document.activeElement).not.toBe(f.editor());
+
+      // 从文件选择器插图时，未聚焦输入框不主动抢回焦点。
+      const input = f.host.querySelector<HTMLInputElement>('input[type="file"][accept="image/*"]')!;
+      await act(async () => {
+        Object.defineProperty(input, 'files', {
+          configurable: true,
+          value: [new File(['fixture'], 'remote.png', { type: 'image/png' })],
+        });
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      await flushFrame();
+      expect(composerTextToElements(serializeComposer(f.editor()))).toEqual([
+        expect.objectContaining({ kind: 'pic', localPreviewUrl: 'blob:remote-pick' }),
+      ]);
+      expect(document.activeElement).not.toBe(f.editor());
+    } finally {
+      f.close();
+    }
+  });
+
+  it('横屏或平板等宽屏 Remote 客户端打开表情面板会收起焦点，直发或插入收藏表情不拉起焦点', async () => {
+    remoteClientState.remote = true;
+    setClientPreferences({ stickerClickModeWide: 'send' });
+    const favToken = '[[chat:fav:personal::ori:aabbccddeeff.png]]';
+    const flushFrame = () =>
+      act(async () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+    const f = mount();
+    try {
+      type(f.editor(), '');
+      act(() => focusComposerEnd(f.editor()));
+      expect(document.activeElement).toBe(f.editor());
+      const openEmoji = () =>
+        act(() =>
+          f.host.querySelector<HTMLButtonElement>('.composer-tools button[title="表情"]')!.click(),
+        );
+      openEmoji();
+      expect(document.activeElement).not.toBe(f.editor());
+      act(() =>
+        f.host.querySelector<HTMLButtonElement>('.emoji-tabs button[aria-label="收藏"]')!.click(),
+      );
+      act(() => f.host.querySelector<HTMLButtonElement>('.emoji-panel .emoji-cell')!.click());
+      await flushFrame();
+      expect(f.onSend).toHaveBeenLastCalledWith(favToken, undefined);
+      expect(f.host.querySelector('.emoji-panel')).toBeNull();
+      expect(document.activeElement).not.toBe(f.editor());
+      await act(async () => f.finish());
+
+      openEmoji();
+      act(() => {
+        f.host
+          .querySelector<HTMLButtonElement>('.emoji-panel .emoji-cell')!
+          .dispatchEvent(
+            new MouseEvent('contextmenu', { bubbles: true, clientX: 16, clientY: 16 }),
+          );
+      });
+      const insertItem = [
+        ...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
+      ].find((item) => item.textContent === '插入输入框');
+      expect(insertItem).toBeDefined();
+      act(() => insertItem!.click());
+      await flushFrame();
+      expect(serializeComposer(f.editor())).toBe(favToken);
+      expect(f.host.querySelector('.emoji-panel')).toBeNull();
+      expect(document.activeElement).not.toBe(f.editor());
+    } finally {
+      f.close();
     }
   });
 });
