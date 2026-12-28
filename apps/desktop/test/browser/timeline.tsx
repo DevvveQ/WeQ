@@ -130,6 +130,64 @@ if (motionDetails) {
   }));
 }
 const reactions = params.has('reactions');
+const intentHistoryCount = Number(params.get('intent-history') ?? 0);
+if (intentHistoryCount > 0) {
+  const historyEntries = Array.from({ length: intentHistoryCount }, (_, index) => {
+    const num = intentHistoryCount - index;
+    return {
+      id: `hist-${num}`,
+      createdAt: 1794283200000 - index * 60_000,
+      target: {
+        msgId: `row-${1000 + Math.min(entryCount, num)}`,
+        msgSeq: String(1000 + Math.min(entryCount, num)),
+        senderUin: 'u_peer',
+        sendTime: 1794283200 - index * 60,
+      },
+      suggestions: [
+        { tone: '温和', text: `历史回复 ${num} A` },
+        { tone: '简短', text: `历史回复 ${num} B` },
+      ],
+    };
+  });
+  const latestRound = {
+    id: 'current-round',
+    createdAt: 1794283260000,
+    target: {
+      msgId: `row-${1000 + entryCount}`,
+      msgSeq: String(1000 + entryCount),
+      senderUin: 'u_peer',
+      sendTime: 1794283260,
+    },
+    suggestions: [
+      { tone: '温和', text: '好的，我待会看看' },
+      { tone: '直接', text: '收到' },
+    ],
+  };
+  rpcFixture.set('account.intentSense.getStatus.useQuery', () => ({
+    data: {
+      enabled: false,
+      suggestionsEnabled: true,
+      suggestionMode: 'auto',
+      suggestionRevision: 0,
+      suggestionHistoryLimit: 100,
+      suggestionExpiryMinutes: -1,
+      suggestionDebounceSeconds: 0,
+    },
+  }));
+  rpcFixture.set('account.intentSense.getSuggestionHistory.useQuery', () => ({
+    data: historyEntries,
+    isLoading: false,
+    isFetching: false,
+    error: null,
+    refetch: async () => ({ data: historyEntries }),
+  }));
+  rpcFixture.set('account.intentSense.getSuggestionRound.useQuery', () => ({
+    data: latestRound,
+    isLoading: false,
+    isFetching: false,
+    error: null,
+  }));
+}
 const reactionList = (self: boolean) => [
   { emojiId: '128512', emojiType: 2, setNum: self ? 3 : 2, isSelfSet: self },
   { emojiId: '128513', emojiType: 2, setNum: 1, isSelfSet: false },

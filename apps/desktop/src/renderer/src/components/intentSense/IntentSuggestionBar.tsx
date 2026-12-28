@@ -35,7 +35,6 @@ import {
 import type { Message } from '../../im-template/template/types';
 import { formatSuggestionAge } from '../../lib/suggestionExpiry';
 import { useAutomaticAiRestricted } from '../../lib/dataSaver';
-import { useClosingContent } from '../../hooks/useClosingContent';
 import { prefersReducedMotion, surfaceMotionTiming } from '../../lib/surfaceMotion';
 import '../../styles/intent-sense.css';
 
@@ -97,7 +96,7 @@ export function IntentSuggestionBar({
   messageScrollRef,
   onInsert,
   onLocate,
-  onLayoutStateChange,
+  onVisibleChange,
 }: {
   kind: 'c2c' | 'group';
   conv: string;
@@ -108,7 +107,7 @@ export function IntentSuggestionBar({
   messageScrollRef?: RefObject<HTMLDivElement | null>;
   onInsert: (text: string) => void;
   onLocate?: (target: ReplySuggestionHistoryEntry['target']) => void | Promise<void>;
-  onLayoutStateChange?: (state: { visible: boolean; historyOpen: boolean }) => void;
+  onVisibleChange?: (visible: boolean) => void;
 }): ReactElement | null {
   const notificationToast = useToastApi();
   const tabActive = useTabActive();
@@ -151,12 +150,34 @@ export function IntentSuggestionBar({
   const scope = JSON.stringify([kind, conv, status.data?.suggestionRevision ?? 0, active]);
   const historyOpen = tabActive && historyScope === scope;
   if (historyScope !== null && !historyOpen) setHistoryScope(null);
-  const historyPresent = useClosingContent(
-    historyOpen ? true : null,
+  const [retainedHistory, setRetainedHistory] = useState<{ scope: string; open: boolean }>({
     scope,
-    surfaceMotionTiming.exit,
-  );
-  const historyClosing = !historyOpen && Boolean(historyPresent);
+    open: historyOpen,
+  });
+  if (
+    retainedHistory.scope !== scope ||
+    (historyOpen && !retainedHistory.open) ||
+    (!tabActive && retainedHistory.open)
+  ) {
+    setRetainedHistory({ scope, open: historyOpen });
+  }
+  const historyClosing = !historyOpen && retainedHistory.scope === scope && retainedHistory.open;
+  const historyPresent = historyOpen || historyClosing;
+  const finishHistoryClose = useCallback(() => {
+    setRetainedHistory((current) =>
+      current.scope === scope && current.open ? { scope, open: false } : current,
+    );
+  }, [scope]);
+  useLayoutEffect(() => {
+    if (!historyClosing) return;
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      finishHistoryClose();
+      return;
+    }
+    // 正常由 weq-int-history-out 的 animationend 精准卸载，定时器仅作无动画环境兜底。
+    const timer = window.setTimeout(finishHistoryClose, surfaceMotionTiming.exit + 140);
+    return () => window.clearTimeout(timer);
+  }, [historyClosing, finishHistoryClose]);
   useEffect(() => {
     const messageScroll = messageScrollRef?.current;
     if (!historyOpen || !messageScroll) return;
@@ -476,15 +497,13 @@ export function IntentSuggestionBar({
     },
     [scope],
   );
-  const suggestHistoryOpen = Boolean(historyPresent);
-  useEffect(() => {
-    if (!onLayoutStateChange) return;
-    onLayoutStateChange({ visible, historyOpen: visible && suggestHistoryOpen });
-  }, [onLayoutStateChange, visible, suggestHistoryOpen]);
-  useEffect(() => {
-    if (!onLayoutStateChange) return;
-    return () => onLayoutStateChange({ visible: false, historyOpen: false });
-  }, [onLayoutStateChange]);
+  useLayoutEffect(() => {
+    onVisibleChange?.(visible);
+  }, [onVisibleChange, visible]);
+  useLayoutEffect(() => {
+    if (!onVisibleChange) return;
+    return () => onVisibleChange(false);
+  }, [onVisibleChange]);
   if (!visible) return null;
   const triggerManualRefresh = async (opts?: { skipImages?: boolean }) => {
     if (refreshPending.current || loading) return;
@@ -555,12 +574,22 @@ export function IntentSuggestionBar({
           className="weq-int-history-slot"
           inert={historyClosing || undefined}
           aria-hidden={historyClosing || undefined}
+          onAnimationEnd={(event) => {
+            if (
+              historyClosing &&
+              event.target === event.currentTarget &&
+              event.animationName === 'weq-int-history-out'
+            ) {
+              finishHistoryClose();
+            }
+          }}
         >
           <ReplySuggestionHistory
             key={`${kind}:${conv}`}
             history={history}
             currentRoundId={latestRound?.id === archivedRound?.id ? undefined : latestRound?.id}
             archivedWhileFetching={archivedWhileFetching}
+            closing={historyClosing}
             onDetails={handleHistoryDetails}
             onInsert={onInsert}
             onLocate={onLocate}

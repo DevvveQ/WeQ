@@ -32,14 +32,6 @@
     var(--composer-height, 190px);
 }
 
-/* 历史展开时回复建议条自己会长高；这里只需保证新条仍在输入框正上方。 */
-.chat-pane.has-meme-suggest.has-int-history-open {
-  --composer-top-offset: calc(
-    var(--weq-meme-suggest-bar-height) +
-    var(--weq-int-suggest-bar-height, 34px)
-  );
-}
-
 .chat-pane.has-meme-suggest > .group-info-panel {
   grid-row: 2 / -2;
 }

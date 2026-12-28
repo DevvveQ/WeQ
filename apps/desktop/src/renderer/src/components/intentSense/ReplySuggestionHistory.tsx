@@ -89,10 +89,31 @@ const ReplySuggestionHistoryRow = memo(function ReplySuggestionHistoryRow({
   );
 });
 
+function computeAvailableHistoryHeight(
+  pane: HTMLElement | null,
+  suggest: HTMLElement | null,
+): number {
+  if (!pane || pane.clientHeight <= 0) return DEFAULT_VIEWPORT_HEIGHT;
+  const header = pane.querySelector<HTMLElement>(':scope > .chat-header');
+  const composer = pane.querySelector<HTMLElement>(':scope > .composer');
+  const meme = pane.querySelector<HTMLElement>(':scope > .weq-meme-suggest');
+  const bar = suggest?.querySelector<HTMLElement>(':scope > .weq-int-suggest-bar');
+  const headerHeight = header ? header.getBoundingClientRect().height : 0;
+  const composerHeight = composer ? composer.getBoundingClientRect().height : 0;
+  const memeHeight = meme ? meme.getBoundingClientRect().height : 0;
+  const barRectHeight = bar ? bar.getBoundingClientRect().height : 0;
+  const barHeight = barRectHeight > 0 ? barRectHeight : HISTORY_ROW_HEIGHT;
+  return Math.max(
+    0,
+    (pane.clientHeight - headerHeight - composerHeight - memeHeight - barHeight) / 2,
+  );
+}
+
 export function ReplySuggestionHistory({
   history,
   currentRoundId,
   archivedWhileFetching,
+  closing = false,
   onDetails,
   onInsert,
   onLocate,
@@ -106,6 +127,7 @@ export function ReplySuggestionHistory({
   };
   currentRoundId?: string;
   archivedWhileFetching?: ReplySuggestionHistoryEntry;
+  closing?: boolean;
   onDetails: (id: string, anchor: HTMLButtonElement) => void;
   onInsert: (text: string) => void;
   onLocate?: (target: ReplySuggestionHistoryEntry['target']) => void | Promise<void>;
@@ -113,7 +135,10 @@ export function ReplySuggestionHistory({
   const scrollRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const lastContentHeightRef = useRef<string | null>(null);
+  const lastResolvedHeightRef = useRef<string | null>(null);
   const lastScrollbarWidthRef = useRef<string | null>(null);
+  const pinnedToBottomRef = useRef(true);
+  const programmaticScrollTopRef = useRef<number | null>(null);
 
   // 同样的文字可能属于不同轮次，只按正式栏持有的轮次 ID 去重。
   const entries = useMemo(() => {
@@ -134,17 +159,19 @@ export function ReplySuggestionHistory({
   const hasDynamicState = Boolean(history.error) || entries.length === 0;
 
   useLayoutEffect(() => {
+    if (closing) return;
     const scroll = scrollRef.current;
     const content = contentRef.current;
     if (!content || !scroll) return;
     const pane = scroll.closest<HTMLElement>('.chat-pane');
     const suggest = scroll.closest<HTMLElement>('.weq-int-suggest');
+    const host = suggest ?? pane;
 
-    const applyMetrics = (pinToBottom: boolean) => {
+    const applyMetrics = (forcePinToBottom: boolean) => {
+      const measuredHeight = hasDynamicState
+        ? content.getBoundingClientRect().height + 1
+        : entries.length * HISTORY_ROW_HEIGHT + 1;
       if (pane) {
-        const measuredHeight = hasDynamicState
-          ? content.getBoundingClientRect().height + 1
-          : entries.length * HISTORY_ROW_HEIGHT + 1;
         const nextHeight = `${measuredHeight}px`;
         if (lastContentHeightRef.current !== nextHeight) {
           lastContentHeightRef.current = nextHeight;
@@ -152,17 +179,30 @@ export function ReplySuggestionHistory({
         }
       }
 
-      const scrollbarHost = suggest ?? pane;
-      if (scrollbarHost) {
-        const nextScrollbar = `${scroll.offsetWidth - scroll.clientWidth}px`;
-        if (lastScrollbarWidthRef.current !== nextScrollbar) {
-          lastScrollbarWidthRef.current = nextScrollbar;
-          scrollbarHost.style.setProperty('--weq-int-history-scrollbar-width', nextScrollbar);
+      if (host) {
+        const resolvedHeight = Math.min(
+          measuredHeight,
+          DEFAULT_VIEWPORT_HEIGHT,
+          computeAvailableHistoryHeight(pane, suggest),
+        );
+        const nextResolved = `${resolvedHeight}px`;
+        if (lastResolvedHeightRef.current !== nextResolved) {
+          lastResolvedHeightRef.current = nextResolved;
+          host.style.setProperty('--weq-int-history-height', nextResolved);
         }
       }
 
-      if (pinToBottom) {
+      if (host) {
+        const nextScrollbar = `${scroll.offsetWidth - scroll.clientWidth}px`;
+        if (lastScrollbarWidthRef.current !== nextScrollbar) {
+          lastScrollbarWidthRef.current = nextScrollbar;
+          host.style.setProperty('--weq-int-history-scrollbar-width', nextScrollbar);
+        }
+      }
+
+      if (forcePinToBottom || pinnedToBottomRef.current) {
         scroll.scrollTop = scroll.scrollHeight;
+        programmaticScrollTopRef.current = scroll.scrollTop;
         if (scroll.clientHeight === 0) {
           const next = computeBottomWindow(entries.length, DEFAULT_VIEWPORT_HEIGHT);
           setWindowRange((prev) =>
@@ -174,37 +214,76 @@ export function ReplySuggestionHistory({
       syncWindow(entries.length, scroll.scrollTop, scroll.clientHeight);
     };
 
-    applyMetrics(true);
+    applyMetrics(pinnedToBottomRef.current);
 
     let frame = 0;
-    const observer = new ResizeObserver(() => {
+    const scheduleMetrics = () => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => applyMetrics(false));
-    });
+    };
+    const observer = new ResizeObserver(scheduleMetrics);
+    let observedMeme: HTMLElement | null = null;
+    const syncMemeObservation = () => {
+      const nextMeme = pane?.querySelector<HTMLElement>(':scope > .weq-meme-suggest') ?? null;
+      if (nextMeme === observedMeme) return;
+      if (observedMeme) observer.unobserve(observedMeme);
+      observedMeme = nextMeme;
+      if (observedMeme) observer.observe(observedMeme);
+    };
     observer.observe(scroll);
+    let paneMutation: MutationObserver | null = null;
+    if (pane) {
+      observer.observe(pane);
+      const composer = pane.querySelector<HTMLElement>(':scope > .composer');
+      if (composer) observer.observe(composer);
+      syncMemeObservation();
+      if (typeof MutationObserver !== 'undefined') {
+        paneMutation = new MutationObserver(() => {
+          syncMemeObservation();
+          scheduleMetrics();
+        });
+        paneMutation.observe(pane, { childList: true });
+      }
+    }
     if (hasDynamicState) observer.observe(content);
 
     return () => {
       observer.disconnect();
+      paneMutation?.disconnect();
       cancelAnimationFrame(frame);
     };
-  }, [entries.length, hasDynamicState, syncWindow]);
+  }, [closing, entries.length, hasDynamicState, syncWindow]);
 
   useLayoutEffect(() => {
     const scroll = scrollRef.current;
     const pane = scroll?.closest<HTMLElement>('.chat-pane');
     const suggest = scroll?.closest<HTMLElement>('.weq-int-suggest');
+    const host = suggest ?? pane;
     return () => {
       lastContentHeightRef.current = null;
+      lastResolvedHeightRef.current = null;
       lastScrollbarWidthRef.current = null;
       pane?.style.removeProperty('--weq-int-history-content-height');
-      (suggest ?? pane)?.style.removeProperty('--weq-int-history-scrollbar-width');
+      host?.style.removeProperty('--weq-int-history-height');
+      host?.style.removeProperty('--weq-int-history-scrollbar-width');
     };
   }, []);
 
   const handleScroll = useCallback(() => {
     const scroll = scrollRef.current;
     if (!scroll) return;
+    if (
+      programmaticScrollTopRef.current !== null &&
+      Math.abs(scroll.scrollTop - programmaticScrollTopRef.current) <= 1
+    ) {
+      programmaticScrollTopRef.current = null;
+    } else {
+      programmaticScrollTopRef.current = null;
+      if (scroll.clientHeight > 0 && scroll.scrollHeight > scroll.clientHeight + 1) {
+        pinnedToBottomRef.current =
+          scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop <= 2;
+      }
+    }
     syncWindow(entries.length, scroll.scrollTop, scroll.clientHeight);
   }, [entries.length, syncWindow]);
 

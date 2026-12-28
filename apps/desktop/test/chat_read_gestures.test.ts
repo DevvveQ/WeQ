@@ -331,6 +331,89 @@ describe('新消息按钮已读行为', () => {
     },
   );
 
+  it('底部态点击消息区未滚动后，底部面板缩小视口仍保持贴底；真实上滚离底后不再拉回', () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.stubGlobal('localStorage', new Storage());
+    vi.spyOn(window, 'requestAnimationFrame').mockReturnValue(1);
+    const observers: { targets: Set<Element>; fire: () => void }[] = [];
+    vi.stubGlobal(
+      'ResizeObserver',
+      class implements ResizeObserver {
+        targets = new Set<Element>();
+        constructor(callback: ResizeObserverCallback) {
+          observers.push({ targets: this.targets, fire: () => callback([], this) });
+        }
+        observe(target: Element) {
+          this.targets.add(target);
+        }
+        unobserve(target: Element) {
+          this.targets.delete(target);
+        }
+        disconnect() {
+          this.targets.clear();
+        }
+      },
+    );
+    const demo = createTemplateDemoData();
+    const conversation = demo.conversations.find((item) => item.type === 'direct')!;
+    const messages = Array.from({ length: 5 }, (_, index) => ({
+      ...demo.messages[0]!,
+      id: `m-${index + 1}`,
+      msgId: `m-${index + 1}`,
+      msgSeq: String(100 + index + 1),
+      conversationId: conversation.id,
+      senderId: 'peer',
+      qqElements: [],
+    }));
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      act(() =>
+        root.render(
+          createElement(ChatPane, {
+            user: demo.user,
+            conversation,
+            draft: '',
+            loading: false,
+            atLatest: true,
+            messages,
+          }),
+        ),
+      );
+      const scroll = host.querySelector<HTMLDivElement>('.message-scroll')!;
+      let clientHeight = 600;
+      Object.defineProperties(scroll, {
+        scrollHeight: { configurable: true, value: 2000 },
+        clientHeight: { configurable: true, get: () => clientHeight },
+      });
+      const fireScrollResize = () => {
+        for (const item of [...observers]) {
+          if (item.targets.has(scroll)) item.fire();
+        }
+      };
+      // 先完成贴底基准记录（1400 = 2000 - 600）。
+      scroll.scrollTop = 1400;
+      act(() => scroll.dispatchEvent(new Event('scroll', { bubbles: true })));
+      // 模拟在消息区点击（pointerdown 会递增 viewport scrollRevision，但 scrollTop 未动）。
+      act(() => scroll.dispatchEvent(new Event('pointerdown', { bubbles: true })));
+      // 模拟展开推荐回复历史使消息视口缩小 120px。
+      clientHeight = 480;
+      act(() => fireScrollResize());
+      expect(scroll.scrollTop).toBe(2000);
+
+      // 真实向上滚动离底后再缩小视口，不应强行拽回底部。
+      scroll.scrollTop = 900;
+      act(() => scroll.dispatchEvent(new Event('scroll', { bubbles: true })));
+      clientHeight = 400;
+      act(() => fireScrollResize());
+      expect(scroll.scrollTop).toBe(900);
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+    }
+  });
+
   it.each([
     [true, true],
     [false, true],

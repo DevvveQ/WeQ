@@ -1261,3 +1261,74 @@ it('展开长回复历史时仅虚拟化渲染可见窗口，滚动到顶部切�
     host.remove();
   }
 });
+
+it('展开长回复历史时同步约束高度并滚至底部，收起动画结束再卸载', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: false }));
+  const host = document.createElement('div');
+  host.className = 'chat-pane';
+  Object.defineProperty(host, 'clientHeight', { configurable: true, value: 420 });
+  const header = document.createElement('div');
+  header.className = 'chat-header';
+  vi.spyOn(header, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 40));
+  const composer = document.createElement('div');
+  composer.className = 'composer';
+  vi.spyOn(composer, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 190));
+  host.append(header, composer);
+  document.body.append(host);
+  const mount = document.createElement('div');
+  host.append(mount);
+  const root = createRoot(mount);
+  const entries: ReplySuggestionHistoryEntry[] = Array.from({ length: 40 }, (_, index) => ({
+    id: `hist-${40 - index}`,
+    createdAt: 1794283200000 - index * 1000,
+    target: {
+      msgId: `msg-${40 - index}`,
+      msgSeq: String(40 - index),
+      senderUin: '10000',
+      sendTime: 1794283200 - index,
+    },
+    suggestions: [{ text: `历史候选 ${40 - index}` }],
+  }));
+  fixture.historyQuery.mockReturnValue({
+    data: entries,
+    isLoading: false,
+    isFetching: false,
+    error: null,
+    refetch: fixture.historyRefetch,
+  });
+  try {
+    act(() =>
+      root.render(
+        createElement(IntentSuggestionBar, {
+          kind: 'c2c',
+          conv: 'fixture',
+          latestMessageId: 'latest',
+          onInsert: vi.fn(),
+        }),
+      ),
+    );
+    act(() => host.querySelector<HTMLButtonElement>('[aria-label="展开回复历史"]')!.click());
+    const suggest = host.querySelector<HTMLDivElement>('.weq-int-suggest')!;
+    // 可用空间 (420 - 40 - 190 - 34) / 2 = 78px，小于 3.5 行上限 120px，应同步写入受限高度。
+    expect(suggest.style.getPropertyValue('--weq-int-history-height')).toBe('78px');
+
+    act(() => host.querySelector<HTMLButtonElement>('[aria-label="收起回复历史"]')!.click());
+    const slot = host.querySelector<HTMLDivElement>('.weq-int-history-slot');
+    expect(slot).not.toBeNull();
+    expect(suggest.classList.contains('is-history-closing')).toBe(true);
+    // 退场期间保留高度变量供动画收拢，直到 animationend 才卸载。
+    expect(suggest.style.getPropertyValue('--weq-int-history-height')).toBe('78px');
+
+    const animationEnd = new Event('animationend', { bubbles: true });
+    Object.defineProperty(animationEnd, 'animationName', { value: 'weq-int-history-out' });
+    act(() => {
+      slot!.dispatchEvent(animationEnd);
+    });
+    expect(host.querySelector('.weq-int-history-slot')).toBeNull();
+    expect(suggest.style.getPropertyValue('--weq-int-history-height')).toBe('');
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});

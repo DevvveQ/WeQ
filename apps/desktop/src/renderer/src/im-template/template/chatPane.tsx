@@ -1287,18 +1287,7 @@ function ChatPaneContent({
   const sidecarOpen = useWorkspaceSidecarOpen();
   // 桌面沿用收纳偏好；手机输入区常驻，但进入会话不自动聚焦。
   const [composerCollapsed, setComposerCollapsed] = useState(loadComposerCollapsed);
-  const [intentSuggestLayout, setIntentSuggestLayout] = useState<{
-    visible: boolean;
-    historyOpen: boolean;
-  }>({ visible: false, historyOpen: false });
-  const handleIntentSuggestLayout = useCallback(
-    (next: { visible: boolean; historyOpen: boolean }) => {
-      setIntentSuggestLayout((prev) =>
-        prev.visible === next.visible && prev.historyOpen === next.historyOpen ? prev : next,
-      );
-    },
-    [],
-  );
+  const [intentSuggestVisible, setIntentSuggestVisible] = useState(false);
   const [memeSuggestVisible, setMemeSuggestVisible] = useState(false);
   const [voiceRecordBodyVisible, setVoiceRecordBodyVisible] = useState(false);
   const [groupSectionsHovered, setGroupSectionsHovered] = useState(false);
@@ -8092,15 +8081,8 @@ function ChatPaneContent({
           !composerCollapsed &&
           !selectionMode &&
           conversation?.type !== undefined &&
-          intentSuggestLayout.visible &&
+          intentSuggestVisible &&
           'has-int-suggest',
-        intentSupported &&
-          !composerCollapsed &&
-          !selectionMode &&
-          conversation?.type !== undefined &&
-          intentSuggestLayout.visible &&
-          intentSuggestLayout.historyOpen &&
-          'has-int-history-open',
         selectionMode ? 'selection-mode' : '',
         mobileComposerLong ? 'mobile-composer-long' : '',
         mobileComposerExpanded ? 'mobile-composer-expanded-open' : '',
@@ -9171,7 +9153,7 @@ function ChatPaneContent({
           latestMessageId={latestSuggestionId}
           messages={visibleMessages}
           messageScrollRef={messageScrollRef}
-          onLayoutStateChange={handleIntentSuggestLayout}
+          onVisibleChange={setIntentSuggestVisible}
           onLocate={async (target) => {
             await jumpToSeq({
               msgId: target.msgId,

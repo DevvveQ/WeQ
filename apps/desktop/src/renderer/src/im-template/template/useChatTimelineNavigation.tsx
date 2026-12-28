@@ -356,15 +356,16 @@ export function useChatTimelineNavigation({
   const keepLatestInView = useCallback(() => {
     const scroll = messageScrollRef.current;
     const current = readContextRef.current;
-    if (
-      !scroll ||
-      !atBottomRef.current ||
-      !current.tabActive ||
-      !current.atLatest ||
-      !bottomLayoutRef.current ||
-      bottomLayoutRef.current.revision !== timelineViewport(scroll)?.scrollRevision?.()
-    )
+    const layout = bottomLayoutRef.current;
+    if (!scroll || !atBottomRef.current || !current.tabActive || !current.atLatest || !layout)
       return;
+    const revision = timelineViewport(scroll)?.scrollRevision?.();
+    const layoutShiftedFromBottom =
+      layout.height > 0 &&
+      layout.viewportHeight > 0 &&
+      (layout.height !== scroll.scrollHeight || layout.viewportHeight !== scroll.clientHeight) &&
+      Math.abs(Math.max(0, layout.height - layout.viewportHeight) - scroll.scrollTop) <= 2;
+    if (layout.revision !== revision && !layoutShiftedFromBottom) return;
     if (scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop > 1)
       scrollMessagesToBottomRef.current();
   }, []);
@@ -666,14 +667,15 @@ export function useChatTimelineNavigation({
     const bottom = distanceFromBottom <= 2;
     const layout = bottomLayoutRef.current;
     const revision = timelineViewport(scroll)?.scrollRevision?.();
-    // 原生布局锚定也会派发 scroll；高度已变且没有新手势时，不当作用户离开底部。
+    // 原生布局锚定也会派发 scroll；高度已变且仍在旧底部位置时，不当作用户离开底部。
     const bottomResized =
       atBottomRef.current &&
       layout !== null &&
       layout.height > 0 &&
       layout.viewportHeight > 0 &&
-      layout.revision === revision &&
-      (layout.height !== height || layout.viewportHeight !== viewportHeight);
+      (layout.height !== height || layout.viewportHeight !== viewportHeight) &&
+      (layout.revision === revision ||
+        Math.abs(Math.max(0, layout.height - layout.viewportHeight) - top) <= 2);
     const delta = top - lastScrollTopRef.current;
     lastScrollTopRef.current = top;
     const readGestureActive = readGestureUntil.current > performance.now();
