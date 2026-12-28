@@ -91,6 +91,34 @@ describe('推荐回复的结构化上下文', () => {
     expect(prompt.system).not.toContain('不要只根据概括生成回复');
     expect(prompt.system.indexOf('"summary"')).toBeLessThan(prompt.system.indexOf('"replies"'));
   });
+
+  it('按候选上限生成均衡的数量引导，默认鼓励多角度候选并保留单条与空数组出口', () => {
+    const one = buildSuggestionPrompt({
+      kind: 'c2c',
+      rows: [message()],
+      self,
+      now: baseTime + 120,
+      count: 1,
+      targetChars: 40,
+    });
+    const two = buildSuggestionPrompt({
+      kind: 'c2c',
+      rows: [message()],
+      self,
+      now: baseTime + 120,
+      count: 2,
+      targetChars: 40,
+    });
+    const three = build([message()]);
+    expect(one.system).toContain('给出 1 条自然的候选回复');
+    expect(one.system).not.toContain('通常给出');
+    expect(two.system).toContain('通常给出 2 条在回应方向、推进方式或语气上有明显区分的选项供挑选');
+    expect(three.system).toContain(
+      '通常给出 2 至 3 条在回应方向、推进方式或语气上有明显区分的选项供挑选',
+    );
+    expect(three.system).toContain('仅在确实只有单一明确应答时给 1 条');
+    expect(three.system).toContain('信息不足或无需接话时返回 replies:[]');
+  });
   it('按前一条消息日期延续时间格式，跨日写出完整日期，且不受 generatedAt 跨零点影响', () => {
     const prompt = build([
       message(),

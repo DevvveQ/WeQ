@@ -697,10 +697,18 @@ export function buildSuggestionPrompt({
     ...tailFields.map((field, idx) => `${field}${idx < tailFields.length - 1 ? ',' : ''}`),
     '}',
   ].join('\n');
+  const targetGoalLines =
+    count <= 1
+      ? [
+          `根据聊天上下文，以「我」的口吻给出 1 条自然的候选回复，一般不超过 ${targetChars} 字；信息不足或无需接话时返回 replies:[]。`,
+        ]
+      : [
+          `根据聊天上下文，以「我」的口吻给出最多 ${count} 条自然的候选回复，一般不超过 ${targetChars} 字。`,
+          `通常给出 ${count === 2 ? '2' : `2 至 ${count}`} 条在回应方向、推进方式或语气上有明显区分的选项供挑选，不要同义换词凑数；仅在确实只有单一明确应答时给 1 条，信息不足或无需接话时返回 replies:[]。`,
+        ];
   const system = [
     '## 任务目标',
-    `根据聊天上下文，以「我」的口吻给出最多 ${count} 条自然的候选回复，一般不超过 ${targetChars} 字。`,
-    '只有存在实质不同的回应方式时才给多条，避免换词重复或硬凑固定套路；信息不足或无需接话时返回 replies:[]。',
+    ...targetGoalLines,
     '',
     '## 输入字段语义',
     '- conversationName 为群名或对方名称（若提供）；messages 按时间从旧到新排列，id 为本轮消息序号，targetMessageId 指向需回应的正常发言。时间为北京时间，首条及跨日消息带完整日期，仅有时分秒的 sentAt 沿用前一条消息的日期。',
