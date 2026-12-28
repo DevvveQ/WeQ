@@ -1,3 +1,5 @@
+import { ArrowLeft } from 'lucide-react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createRoot } from 'react-dom/client';
 import { ChatShell } from '../../src/renderer/src/im-template/template/chatShell';
 import { ChatMainContent } from '../../src/renderer/src/im-template/template/chatMainContent';
@@ -8,6 +10,7 @@ import {
 import { RelationGraphView } from '../../src/renderer/src/components/relationGraph/RelationGraphView';
 import { ContentSelectionProvider } from '../../src/renderer/src/state/contentSelection';
 import { ensureThemeInitialized, useThemeStore } from '../../src/renderer/src/state/theme';
+import { APP_NAVIGATION } from '../../src/renderer/src/lib/appNavigation';
 import { createTemplateDemoData } from '../support/templateDemoData';
 import '../../src/renderer/src/styles/index.css';
 
@@ -33,8 +36,7 @@ function Fixture() {
         query={shell.query}
         contactTab={shell.contactTab}
         activeNotice={shell.contactNotice}
-        contactOverviewActive={shell.contactOverviewOpen}
-        sidebarWidth={shell.sidebarWidth}
+        sidebarWidth={shell.view === 'group-intersection' ? 0 : shell.sidebarWidth}
         mainOpen={shell.mainOpen}
         messageBadgeCount={0}
         contactBadgeCount={2}
@@ -53,30 +55,44 @@ function Fixture() {
           </div>
         }
         mainContent={
-          <ChatMainContent
-            user={demo.user}
-            view={shell.view}
-            contactTab={shell.contactTab}
-            contactOverviewOpen={shell.contactOverviewOpen}
-            onBackContactOverview={shell.backContactOverview}
-            relationGraphSlot={<RelationGraphView />}
-            messages={[]}
-            loadingMessages={false}
-            conversationPrefs={{}}
-            drafts={{}}
-            onBackContact={shell.backContact}
-            onBackGroup={shell.backGroup}
-            onBackConversation={shell.backConversation}
-            onSend={async () => {}}
-            onDraftChange={noop}
-            onDraftClear={noop}
-          />
+          shell.view === 'group-intersection' ? (
+            <div className="weq-contact-overview">
+              <header className="weq-contact-overview-toolbar">
+                <button
+                  type="button"
+                  aria-label="返回"
+                  title="返回"
+                  onClick={shell.backContactOverview}
+                >
+                  <ArrowLeft size={20} aria-hidden />
+                </button>
+                <strong>{APP_NAVIGATION['group-intersection'].label}</strong>
+              </header>
+              <RelationGraphView />
+            </div>
+          ) : (
+            <ChatMainContent
+              user={demo.user}
+              view={shell.view}
+              contactTab={shell.contactTab}
+              messages={[]}
+              loadingMessages={false}
+              conversationPrefs={{}}
+              drafts={{}}
+              onBackContact={shell.backContact}
+              onBackGroup={shell.backGroup}
+              onBackConversation={shell.backConversation}
+              onSend={async () => {}}
+              onDraftChange={noop}
+              onDraftClear={noop}
+            />
+          )
         }
         onViewChange={shell.switchView}
         onQueryChange={shell.setQuery}
         onContactTabChange={shell.changeContactTab}
         onSidebarWidthChange={shell.updateSidebarWidth}
-        onOpenContactOverview={shell.openContactOverview}
+        onOpenNotices={() => shell.openContactNotice('all')}
         onOpenFriendNotices={() => shell.openContactNotice('friend')}
         onOpenGroupNotices={() => shell.openContactNotice('group')}
         onOpenSettings={noop}
@@ -93,4 +109,9 @@ function Fixture() {
     </ContentSelectionProvider>
   );
 }
-createRoot(document.getElementById('root')!).render(<Fixture />);
+const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+createRoot(document.getElementById('root')!).render(
+  <QueryClientProvider client={queryClient}>
+    <Fixture />
+  </QueryClientProvider>,
+);

@@ -34,6 +34,7 @@ html[data-theme][data-component-style='yunli'] body {
       .weq-settings-theme-option,
       .weq-workspace-control,
       .weq-directory-toolbar button,
+      .weq-directory-order-icon,
       .weq-conversation-selection-toolbar button,
       .weq-group-content-actions button,
       .weq-qq-inline-keyboard-button,
@@ -99,6 +100,7 @@ html[data-theme][data-component-style='yunli'] body {
       .weq-channel-tabs,
       .weq-segmented,
       .contact-tab-switch,
+      .weq-notice-tabs,
       .voice-mode-switch,
       .weq-graph-seg,
       .redpacket-seg

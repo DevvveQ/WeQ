@@ -20,7 +20,6 @@ import {
 import { QzoneNavigationContext } from '../src/renderer/src/lib/qzoneNavigation';
 import { ContactWorkspaceNavigationContext } from '../src/renderer/src/lib/profileNavigation';
 import { ChatMainContent } from '../src/renderer/src/im-template/template/chatMainContent';
-import { useTabActive } from '../src/renderer/src/components/RetainedTabs.shared';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { normalizeContactCard } from '@weq/service/contact-card';
@@ -753,30 +752,20 @@ it('联系人好友操作可在原位预览消息并返回资料，不触发聊�
   }
 });
 
-it('详情切换后的空标签不自动挂载群交集，关闭后卸载，主动重开才重新挂载', () => {
+it('联系人空状态仅展示对应资料占位，不挂载独立关系图谱', () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const host = document.createElement('div');
   document.body.append(host);
   const root = createRoot(host);
   const backContact = vi.fn();
   const backGroup = vi.fn();
-  function Graph() {
-    const active = useTabActive();
-    return h('input', {
-      'aria-label': '合成关系图状态',
-      'data-active': active,
-      defaultValue: '初始',
-    });
-  }
-  const render = (contactTab: 'friends' | 'groups', contactOverviewOpen = false) =>
+  const render = (contactTab: 'friends' | 'groups') =>
     act(() =>
       root.render(
         h(ChatMainContent, {
           user: contactFixture,
           view: 'contacts',
           contactTab,
-          contactOverviewOpen,
-          relationGraphSlot: h(Graph),
           messages: [],
           loadingMessages: false,
           conversationPrefs: {},
@@ -792,25 +781,11 @@ it('详情切换后的空标签不自动挂载群交集，关闭后卸载，主�
     );
   try {
     render('friends');
-    expect(host.querySelector('[aria-label="合成关系图状态"]')).toBeNull();
     expect(host.querySelector('.weq-contact-reserved button')).toBeNull();
     render('groups');
-    expect(host.querySelector('[aria-label="合成关系图状态"]')).toBeNull();
     expect(host.querySelector('.weq-contact-reserved button')).toBeNull();
     expect(backContact).not.toHaveBeenCalled();
     expect(backGroup).not.toHaveBeenCalled();
-    render('groups', true);
-    const graph = host.querySelector<HTMLInputElement>('[aria-label="合成关系图状态"]')!;
-    expect(graph.dataset.active).toBe('true');
-    graph.value = '保留手动布局';
-    render('friends');
-    expect(graph.isConnected).toBe(false);
-    expect(host.querySelector('[aria-label="合成关系图状态"]')).toBeNull();
-    render('friends', true);
-    const reopened = host.querySelector<HTMLInputElement>('[aria-label="合成关系图状态"]')!;
-    expect(reopened).not.toBe(graph);
-    expect(reopened.value).toBe('初始');
-    expect(reopened.dataset.active).toBe('true');
   } finally {
     act(() => root.unmount());
     host.remove();

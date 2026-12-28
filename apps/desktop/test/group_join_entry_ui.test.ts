@@ -67,7 +67,9 @@ it.each([
     }
     act(() =>
       host
-        .querySelector<HTMLButtonElement>('.weq-directory-toolbar [aria-label="添加联系人或分组"]')!
+        .querySelector<HTMLButtonElement>(
+          '.weq-directory-toolbar [aria-label="添加联系人、分组或导出名单"]',
+        )!
         .click(),
     );
     const menu = host.querySelector('.weq-directory-toolbar [role="menu"]')!;

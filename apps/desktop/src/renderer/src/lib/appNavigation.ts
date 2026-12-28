@@ -107,20 +107,20 @@ export const APP_NAVIGATION = {
     icon: FEATURE_ICONS.annual,
     target: { kind: 'view', view: 'annual' },
     workspace: 'annual',
-    placements: { rail: 6, 'mobile-more': 5, search: 8 },
+    placements: { rail: 7, 'mobile-more': 6, search: 8 },
   },
   dressup: {
     ...navigationMetadata('dressup'),
     icon: FEATURE_ICONS.dressup,
     target: { kind: 'dressup' },
     workspace: 'dressup',
-    placements: { rail: 7, 'mobile-more': 6, search: 9 },
+    placements: { rail: 8, 'mobile-more': 7, search: 9 },
   },
   tasks: {
     ...navigationMetadata('tasks'),
     icon: ListTodo,
     target: { kind: 'tool', tool: 'tasks' },
-    placements: { 'mobile-more': 7, search: 10 },
+    placements: { 'mobile-more': 8, search: 10 },
   },
   assistant: {
     ...navigationMetadata('assistant'),
@@ -133,20 +133,20 @@ export const APP_NAVIGATION = {
     icon: BarChart3,
     target: { kind: 'tool', tool: 'analysis' },
     workspace: 'analysis',
-    placements: { 'mobile-more': 9, workspace: 0, search: 12 },
+    placements: { 'mobile-more': 10, workspace: 0, search: 12 },
   },
   export: {
     ...navigationMetadata('export'),
     icon: FEATURE_ICONS.export,
     target: { kind: 'tool', tool: 'export' },
     workspace: 'export',
-    placements: { 'mobile-more': 10, workspace: 1, search: 13 },
+    placements: { 'mobile-more': 11, workspace: 1, search: 13 },
   },
   composition: {
     ...navigationMetadata('composition'),
     icon: FileStack,
     target: { kind: 'composition' },
-    placements: { 'mobile-more': 11, workspace: 2, search: 14 },
+    placements: { 'mobile-more': 12, workspace: 2, search: 14 },
   },
   backfill: {
     ...navigationMetadata('backfill'),
@@ -160,13 +160,13 @@ export const APP_NAVIGATION = {
     icon: Settings,
     target: { kind: 'setting', section: 'startup' },
     workspace: 'settings',
-    placements: { rail: 8, 'mobile-more': 12 },
+    placements: { rail: 9, 'mobile-more': 13 },
   },
   tools: {
     ...navigationMetadata('tools'),
     icon: LayoutGrid,
     target: { kind: 'view', view: 'tools' },
-    placements: { rail: 9 },
+    placements: { rail: 10 },
   },
   more: {
     ...navigationMetadata('more'),
@@ -189,8 +189,9 @@ export const APP_NAVIGATION = {
   'group-intersection': {
     ...navigationMetadata('group-intersection'),
     icon: Waypoints,
-    target: { kind: 'contact-overview' },
-    placements: { search: 21 },
+    target: { kind: 'view', view: 'group-intersection' },
+    workspace: 'group-intersection',
+    placements: { rail: 6, 'mobile-more': 5, search: 21 },
   },
 } satisfies Record<string, Omit<AppNavigationEntry, 'id'>>;
 
@@ -238,6 +239,8 @@ export function activateNavigation(target: AppNavigationTarget, actions: AppNavi
     case 'contact-notice':
       return actions.onOpenNotice(target.notice);
     case 'contact-overview':
-      return actions.onOpenContactOverview?.();
+      return actions.onOpenContactOverview
+        ? actions.onOpenContactOverview()
+        : actions.onViewChange('group-intersection');
   }
 }

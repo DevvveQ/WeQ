@@ -176,7 +176,13 @@ function Fixture() {
                   showSearch={false}
                   activeNotice={null}
                 />
-                <ContactList contacts={[peer]} activeContactId={peer.id} onSelect={noop} />
+                <ContactList
+                  contactTab="friends"
+                  onContactTabChange={noop}
+                  contacts={[peer]}
+                  activeContactId={peer.id}
+                  onSelect={noop}
+                />
               </>
             ) : (
               <ConversationDirectoryContext.Provider

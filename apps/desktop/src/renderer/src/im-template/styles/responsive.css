@@ -696,43 +696,6 @@
   border-top: 1px solid var(--weq-border-subtle);
 }
 
-:where(html[data-weq-layout='single']) .contact-tab-switch {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0;
-  margin: 0;
-  padding: 0 18px;
-  border-top: 6px solid #f1f2f4;
-  border-radius: 0;
-  background: #ffffff;
-}
-
-:where(html[data-weq-layout='single']) .contact-tab-switch button {
-  position: relative;
-  min-height: 42px;
-  border-radius: 0;
-  color: #15171c;
-  font-size: 15px;
-  font-weight: 500;
-}
-
-:where(html[data-weq-layout='single']) .contact-tab-switch button.active {
-  background: transparent;
-  color: #15171c;
-  font-weight: 600;
-}
-
-:where(html[data-weq-layout='single']) .contact-tab-switch button.active::after {
-  position: absolute;
-  right: 28%;
-  bottom: 0;
-  left: 28%;
-  height: 3px;
-  border-radius: 999px;
-  background: #469cf6;
-  content: '';
-}
-
 :where(html[data-weq-layout='single']) .chat-main {
   position: fixed;
   inset: 0;
@@ -1837,7 +1800,6 @@ html:where([data-weq-layout='single'])[data-theme='dark'] .mobile-sidebar-title 
 html:where([data-weq-layout='single'])[data-theme='dark'] .mobile-sidebar-actions .sidebar-add,
 html:where([data-weq-layout='single'])[data-theme='dark'] .row-main strong,
 html:where([data-weq-layout='single'])[data-theme='dark'] .contact-tools > button,
-html:where([data-weq-layout='single'])[data-theme='dark'] .contact-tab-switch button,
 html:where([data-weq-layout='single'])[data-theme='dark'] .chat-title strong,
 html:where([data-weq-layout='single'])[data-theme='dark'] .chat-actions .icon-button,
 html:where([data-weq-layout='single'])[data-theme='dark'] .chat-header .back-button,
@@ -1890,8 +1852,7 @@ html:where([data-weq-layout='single'])[data-theme='dark']
 }
 
 html:where([data-weq-layout='single'])[data-theme='dark'] .contact-tools,
-html:where([data-weq-layout='single'])[data-theme='dark'] .contact-tools > button,
-html:where([data-weq-layout='single'])[data-theme='dark'] .contact-tab-switch {
+html:where([data-weq-layout='single'])[data-theme='dark'] .contact-tools > button {
   background: #191d1e;
   color: #eef0f3;
 }
@@ -1911,15 +1872,6 @@ html:where([data-weq-layout='single'])[data-theme='dark'] .contact-tools > butto
 html:where([data-weq-layout='single'])[data-theme='dark'] .mobile-detail-row,
 html:where([data-weq-layout='single'])[data-theme='dark'] .mobile-detail-switch-row {
   border-color: #2b2d31;
-}
-
-html:where([data-weq-layout='single'])[data-theme='dark'] .contact-tab-switch {
-  border-top-color: #101112;
-}
-
-html:where([data-weq-layout='single'])[data-theme='dark'] .contact-tab-switch button.active {
-  background: transparent;
-  color: #eef0f3;
 }
 
 html:where([data-weq-layout='single'])[data-theme='dark'] .chat-main,

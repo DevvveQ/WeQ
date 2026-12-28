@@ -2,6 +2,7 @@ import { act, createElement as h, type ComponentType, type ReactNode } from 'rea
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  ContactNoticesPanel,
   ContactNoticeDialog,
   GroupNoticeDialog,
 } from '../src/renderer/src/components/ContactNoticeDialogs';
@@ -339,5 +340,45 @@ describe('通知头像名片入口', () => {
     vi.spyOn(button, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 120, 32, 32));
     act(() => button.click());
     expect(open).toHaveBeenCalledWith(user, { x: 132, y: 152, trigger: button }, undefined);
+  });
+  it('统一通知面板支持切换全部、好友通知与群通知，并仅在含群通知标签时上报已读', () => {
+    const onTabChange = vi.fn();
+    const onViewedGroup = vi.fn();
+    const emptyInbox = { operations: [], loading: false, error: null };
+    const friendHost = fixture(
+      h(ContactNoticesPanel, {
+        open: true,
+        tab: 'friend',
+        onTabChange,
+        friendRequests: [friend],
+        groupRequests: [{ ...group, sequence: '9981' }],
+        friendInbox: emptyInbox,
+        groupInbox: emptyInbox,
+        onViewedGroup,
+        onClose: vi.fn(),
+      }),
+    );
+    expect(onViewedGroup).not.toHaveBeenCalled();
+    const tabs = [
+      ...friendHost.querySelectorAll<HTMLButtonElement>('.weq-notice-tabs > [role="tab"]'),
+    ];
+    expect(tabs.map((item) => item.textContent?.trim())).toEqual(['全部', '好友通知', '群通知']);
+    act(() => tabs[0]!.click());
+    expect(onTabChange).toHaveBeenCalledWith('all');
+
+    fixture(
+      h(ContactNoticesPanel, {
+        open: true,
+        tab: 'all',
+        onTabChange,
+        friendRequests: [friend],
+        groupRequests: [{ ...group, sequence: '9981' }],
+        friendInbox: emptyInbox,
+        groupInbox: emptyInbox,
+        onViewedGroup,
+        onClose: vi.fn(),
+      }),
+    );
+    expect(onViewedGroup).toHaveBeenCalledWith('9981');
   });
 });

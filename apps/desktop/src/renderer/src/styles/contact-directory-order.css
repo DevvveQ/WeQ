@@ -1,44 +1,108 @@
 .weq-directory-order {
   flex: none;
-  padding: 8px;
+  padding: 8px 12px 6px;
   border-bottom: 1px solid var(--weq-border-subtle);
   color: var(--weq-fg-secondary);
 }
-.weq-directory-order-buttons {
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(0, 1fr);
-  gap: var(--weq-contact-directory-control-gap, 6px);
-  font-size: 12px;
-  container: weq-directory-order-buttons / inline-size;
-}
-.weq-directory-order-buttons .weq-directory-menu-button {
+.weq-directory-order-bar {
+  display: flex;
+  align-items: center;
   justify-content: space-between;
+  gap: 4px;
+  min-width: 0;
+}
+html[data-theme] .weq-directory-order-bar .contact-tab-switch {
+  flex: 0 1 auto;
+  display: inline-grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 2px;
   min-width: 0;
-  min-height: 32px;
-  padding: 4px 6px;
-  font-size: inherit;
+  margin: 0;
+  padding: 3px;
+  border: 0;
+  border-radius: var(--weq-radius-row, 8px);
+  background: color-mix(in srgb, var(--weq-fg-primary) 5.5%, transparent);
+}
+html[data-theme='dark'] .weq-directory-order-bar .contact-tab-switch {
+  background: color-mix(in srgb, var(--weq-fg-primary) 8%, transparent);
+}
+html[data-theme] .weq-directory-order-bar .contact-tab-switch > button {
+  min-height: 26px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--weq-radius-inset, 6px);
+  background: transparent;
+  color: var(--weq-fg-secondary);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1;
   white-space: nowrap;
 }
-.weq-directory-order-buttons .weq-directory-menu-button .weq-select-label {
+html[data-theme] .weq-directory-order-bar .contact-tab-switch > button:hover:not(.active) {
+  background: color-mix(in srgb, var(--weq-fg-primary) 6%, transparent);
+  color: var(--weq-fg-primary);
+}
+html[data-theme] .weq-directory-order-bar .contact-tab-switch > button.active {
+  background: color-mix(in srgb, var(--weq-accent-effective) 14%, transparent);
+  color: var(--weq-accent-ink, var(--weq-fg-primary));
+  font-weight: 600;
+}
+html[data-theme='dark'] .weq-directory-order-bar .contact-tab-switch > button.active {
+  background: color-mix(in srgb, var(--weq-accent-effective) 20%, transparent);
+}
+.weq-directory-order-buttons {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
   gap: 2px;
+  margin-inline-start: auto;
+  /* 与上方工具栏末端 `+`（右边距 8px、宽 34px，中心 25px）共享视觉中轴线。 */
+  margin-inline-end: -2px;
 }
-.weq-directory-order-buttons .weq-directory-menu-button .weq-select-value {
-  overflow: visible;
-  text-overflow: clip;
+.weq-directory-order-buttons .weq-directory-order-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--weq-radius-control, 8px);
+  background: transparent;
+  color: var(--weq-fg-secondary);
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease;
 }
-@container weq-directory-order-buttons (width < calc(6ic + 114px)) {
-  .weq-directory-order-buttons .weq-directory-menu-button {
-    justify-content: center;
-    padding-inline: 2px;
+.weq-directory-order-buttons .weq-directory-order-icon:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+@media (hover: hover) {
+  .weq-directory-order-buttons
+    .weq-directory-order-icon:not(:disabled, [aria-expanded='true'], [data-active]):hover {
+    background: color-mix(in srgb, var(--weq-fg-primary) 6%, transparent);
+    color: var(--weq-fg-primary);
   }
-  .weq-directory-order-buttons .weq-directory-menu-button .weq-select-arrow {
-    display: none;
+  html[data-theme='dark']
+    .weq-directory-order-buttons
+    .weq-directory-order-icon:not(:disabled, [aria-expanded='true'], [data-active]):hover {
+    background: color-mix(in srgb, var(--weq-fg-primary) 9%, transparent);
   }
 }
-.weq-directory-menu-button[aria-expanded='true'],
-.weq-directory-menu-button[data-active] {
+.weq-directory-order-buttons .weq-directory-order-icon:is([aria-expanded='true'], [data-active]) {
+  background: color-mix(in srgb, var(--weq-accent-effective) 14%, transparent);
+  color: var(--weq-accent-ink, var(--weq-accent-effective));
+}
+html[data-theme='dark']
+  .weq-directory-order-buttons
+  .weq-directory-order-icon:is([aria-expanded='true'], [data-active]) {
+  background: color-mix(in srgb, var(--weq-accent-effective) 20%, transparent);
+}
+.weq-directory-menu-button:not(.weq-directory-order-icon)[aria-expanded='true'],
+.weq-directory-menu-button:not(.weq-directory-order-icon)[data-active] {
   border-color: var(--weq-accent-effective);
   color: var(--weq-accent-ink, var(--weq-accent-effective));
 }
@@ -47,7 +111,24 @@
 }
 .weq-directory-menu-button:focus-visible {
   outline: 2px solid var(--weq-accent-ink, var(--weq-accent-effective));
-  outline-offset: 2px;
+  outline-offset: -2px;
+}
+html[data-theme][data-weq-layout='single'] .weq-directory-order-bar .contact-tab-switch > button {
+  min-height: 32px;
+  padding: 0 12px;
+  font-size: 13px;
+}
+html[data-theme][data-weq-layout='single'] .weq-directory-order-buttons {
+  margin-inline-end: -5px;
+}
+html[data-theme][data-weq-layout='single'] .weq-directory-order-buttons .weq-directory-order-icon {
+  width: 36px;
+  height: 36px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .weq-directory-order-buttons .weq-directory-order-icon {
+    transition: none;
+  }
 }
 .weq-directory-order > small {
   display: block;
@@ -118,8 +199,12 @@
   padding-inline: 4px;
 }
 @media (pointer: coarse) {
-  .weq-directory-order-buttons .weq-directory-menu-button {
-    min-height: 38px;
+  .weq-directory-order-buttons {
+    margin-inline-end: -5px;
+  }
+  .weq-directory-order-buttons .weq-directory-order-icon {
+    width: 36px;
+    height: 36px;
   }
 }
 .weq-contact-directory-scroll .contact-cat-header {

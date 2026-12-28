@@ -56,10 +56,8 @@ try {
     await page.goto(
       `http://127.0.0.1:${server.httpServer.address().port}/test/browser/contact-overview.html`,
     );
-    const sidebar = page.locator('.app-shell-root > .app-shell > .sidebar');
-    const row = sidebar.locator('.sidebar-header .contact-notice-row');
-    await row.waitFor();
-    for (const preset of ['classic', 'retro', 'qqnt'])
+    await page.waitForFunction(() => Boolean(window.contactOverviewQa));
+    for (const preset of ['classic', 'retro', 'qqnt', 'yunli'])
       for (const theme of ['light', 'dark']) {
         await page.evaluate(
           ({ theme, preset }) => {
@@ -71,86 +69,35 @@ try {
           },
           { theme, preset },
         );
-        assert.deepEqual(await row.locator(':scope > button').allTextContents(), [
-          '好友通知',
-          '群通知',
-          '群交集',
-        ]);
-        assert.equal(
-          await row.locator('.notice-entry-text:visible').count(),
-          3,
-          JSON.stringify({
-            width,
-            preset,
-            theme,
-            buttons: await row.locator(':scope > button').evaluateAll((buttons) =>
-              buttons.map((button) => ({
-                width: button.clientWidth,
-                font: getComputedStyle(button).font,
-                padding: getComputedStyle(button).padding,
-                text: button.textContent,
-                display: getComputedStyle(button.querySelector('.notice-entry-text')).display,
-              })),
-            ),
-          }),
-        );
-        assert.equal(
-          await row.evaluate((node) => {
-            const buttons = [...node.querySelectorAll('button')];
-            return buttons.every((button, index) => {
-              const box = button.getBoundingClientRect();
-              const text = button.querySelector('.notice-entry-text');
-              const textBox = text.getBoundingClientRect();
-              const next = buttons[index + 1]?.getBoundingClientRect();
-              return (
-                (!next || box.right <= next.left) &&
-                (getComputedStyle(text).display === 'none' ||
-                  (textBox.left >= box.left && textBox.right <= box.right + 1))
-              );
-            });
-          }),
-          true,
-          `${width}/${preset}/${theme}: entries fit`,
-        );
         if (width <= 760) {
-          await sidebar
-            .locator('.contact-tab-switch')
-            .getByRole('button', { name: '群聊', exact: true })
-            .click();
-          await sidebar.locator('[data-directory-scroll]').evaluate((node) => {
-            node.scrollTop = 500;
+          await page.locator('[data-mobile-tab="more"]').click();
+          const entry = page.locator('.weq-mobile-more').getByRole('button', {
+            name: '群交集',
+            exact: true,
           });
-        }
-        if (output && preset === 'classic')
-          await page.screenshot({ path: resolve(output, `${width}-${theme}-list.png`) });
-        await row.getByRole('button', { name: '群交集', exact: true }).click();
-        await page.locator('.chat-main .weq-relhome').waitFor({ state: 'visible' });
-        if (width <= 760) {
-          assert.equal(
-            await page.locator('.app-shell-root').getAttribute('data-mobile-detail'),
-            'true',
-          );
-          const back = page.getByRole('button', { name: '返回联系人列表', exact: true });
+          await entry.waitFor({ state: 'visible' });
+          await entry.click();
+          await page.locator('.chat-main .weq-relhome').waitFor({ state: 'visible' });
+          const back = page.getByRole('button', { name: '返回', exact: true });
           await back.waitFor({ state: 'visible' });
-          if (output && preset === 'classic')
+          if (output && preset === 'yunli')
             await page.screenshot({ path: resolve(output, `${width}-${theme}-overview.png`) });
           await back.click();
-          await page.waitForFunction(
-            () => !document.querySelector('.app-shell-root').hasAttribute('data-mobile-detail'),
-          );
-          assert.equal(
-            await sidebar.locator('[data-directory-scroll]').evaluate((node) => node.scrollTop),
-            500,
-          );
-          assert.match(
-            await sidebar.locator('.contact-tab-switch button.active').innerText(),
-            /群聊/,
-          );
-          await row.getByRole('button', { name: '群交集', exact: true }).click();
-          await page.evaluate(() => window.weqMobileNavigation.back());
-          await page.waitForFunction(
-            () => !document.querySelector('.app-shell-root').hasAttribute('data-mobile-detail'),
-          );
+          await page.locator('.weq-mobile-more').waitFor({ state: 'visible' });
+        } else {
+          const entry = page.locator('.app-rail').getByRole('button', {
+            name: '群交集',
+            exact: true,
+          });
+          await entry.waitFor({ state: 'visible' });
+          await entry.click();
+          await page.locator('.chat-main .weq-relhome').waitFor({ state: 'visible' });
+          if (output && preset === 'yunli')
+            await page.screenshot({ path: resolve(output, `${width}-${theme}-overview.png`) });
+          await page
+            .locator('.app-rail')
+            .getByRole('button', { name: '联系人', exact: true })
+            .click();
         }
         assert.equal(
           await page.evaluate(() => document.documentElement.scrollWidth > innerWidth),

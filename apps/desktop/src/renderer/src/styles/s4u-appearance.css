@@ -737,12 +737,12 @@ html[data-component-style='s4u'][data-theme] body
     .weq-profile-directory > button,
     .weq-mail-folders > button,
     .weq-qzn-navigation button,
-    .weq-contact-notice-entry,
     .weq-dress-chip,
     .weq-dress-scope-btn,
     .weq-search-scope > button[aria-pressed],
     .weq-segmented > button,
     .contact-tab-switch button,
+    .weq-notice-tabs button,
     .mode-button,
     .ai-voice-chip,
     .ark-seg-btn,
@@ -778,6 +778,7 @@ html[data-component-style='s4u'][data-theme]
     .weq-search-scope > button[aria-pressed],
     .weq-segmented > button,
     .contact-tab-switch button,
+    .weq-notice-tabs button,
     .mode-button,
     .weq-graph-seg > button,
     .weq-gift-wall-switch > button,
@@ -802,6 +803,7 @@ html[data-component-style='s4u'][data-theme]
   :is(
     .weq-segmented,
     .contact-tab-switch,
+    .weq-notice-tabs,
     .ark-seg,
     .redpacket-seg,
     .weq-avpath-seg,
@@ -1119,7 +1121,8 @@ html[data-component-style='s4u'][data-theme]
     .weq-style-option,
     .weq-settings-nav-item,
     .weq-segmented > button,
-    .contact-tab-switch button
+    .contact-tab-switch button,
+    .weq-notice-tabs button
   ):is([aria-checked='true'], [aria-pressed='true'], [aria-selected='true'], .is-active) {
   border-color: var(--weq-s4u-seam);
   background: var(--weq-s4u-selected);

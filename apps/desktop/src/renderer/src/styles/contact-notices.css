@@ -29,7 +29,80 @@ html[data-theme] .weq-notice-dialog.weq-notice-panel {
 }
 
 .weq-notice-panel > .weq-page-head {
+  flex-wrap: wrap;
+  row-gap: 6px;
   background: transparent;
+}
+
+.weq-notice-panel > .weq-page-head > .weq-page-actions {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.weq-notice-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--weq-radius-row, 8px);
+  background: color-mix(in srgb, var(--weq-fg-primary) 5.5%, transparent);
+}
+
+html[data-theme='dark'] .weq-notice-tabs {
+  background: color-mix(in srgb, var(--weq-fg-primary) 8%, transparent);
+}
+
+.weq-notice-tabs > button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--weq-radius-inset, 6px);
+  background: transparent;
+  color: var(--weq-fg-secondary);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease;
+}
+
+.weq-notice-tabs > button:hover:not(.active) {
+  background: color-mix(in srgb, var(--weq-fg-primary) 6%, transparent);
+  color: var(--weq-fg-primary);
+}
+
+.weq-notice-tabs > button.active {
+  background: color-mix(in srgb, var(--weq-accent-effective) 14%, transparent);
+  color: var(--weq-accent-ink, var(--weq-fg-primary));
+  font-weight: 600;
+}
+
+html[data-theme='dark'] .weq-notice-tabs > button.active {
+  background: color-mix(in srgb, var(--weq-accent-effective) 20%, transparent);
+}
+
+.weq-notice-tabs > button:focus-visible {
+  outline: 2px solid var(--weq-accent-effective);
+  outline-offset: -2px;
+}
+
+.weq-notice-tab-dot {
+  flex: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .weq-notice-tabs > button {
+    transition: none;
+  }
 }
 
 .app-shell .weq-notice-dialog .notice-card-request,
@@ -47,7 +120,7 @@ html[data-theme] .weq-notice-dialog.weq-notice-panel {
   padding: 14px 16px 14px 18px;
   border: 1px solid var(--weq-border-subtle);
   border-radius: var(--weq-radius-card, var(--radius, 10px));
-  background: var(--weq-bg-elevated);
+  background: var(--weq-bg-surface);
   color: var(--weq-fg-primary);
   overflow: hidden;
   transition:
@@ -58,7 +131,7 @@ html[data-theme] .weq-notice-dialog.weq-notice-panel {
 .app-shell .weq-notice-dialog .notice-card-request:hover,
 .weq-notice-dialog .notice-card-request:hover {
   border-color: color-mix(in srgb, var(--weq-accent-effective) 28%, var(--weq-border-subtle));
-  background: color-mix(in srgb, var(--weq-bg-elevated) 96%, var(--weq-accent-effective));
+  background: color-mix(in srgb, var(--weq-bg-surface) 97%, var(--weq-accent-effective));
 }
 
 .app-shell .weq-notice-dialog .notice-card-request.is-pending,

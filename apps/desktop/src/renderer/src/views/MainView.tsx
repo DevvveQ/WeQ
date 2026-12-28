@@ -250,7 +250,8 @@ import { useDialog } from '../components/Dialog.shared';
 import { generatedConversationDeletion } from '../lib/generatedConversationDeletion';
 import { ForwardWindowHost } from '../components/ForwardWindow';
 import { closeForwardWindows } from '../state/forwardWindow';
-import { Undo2 } from 'lucide-react';
+import { ArrowLeft, Undo2 } from 'lucide-react';
+import { APP_NAVIGATION } from '../lib/appNavigation';
 import { useReadStateUndo } from '../hooks/useReadStateUndo';
 import { useAccountNoticeUnread } from '../hooks/useAccountNoticeUnread';
 import {
@@ -420,6 +421,7 @@ import {
   CloneCreationDialog,
   AssistantConversationPane,
   GuildDirectDialog,
+  RelationGraphView,
   AnnualReportView,
 } from '../components/lazyWorkspaces';
 import type { CloneCreationRequest } from './agentlab/CloneCreationDialog';
@@ -451,8 +453,7 @@ import {
   GroupCallWindow,
   OfficialConversationPane,
   AiAssistantConversationPane,
-  ContactNoticeDialog,
-  GroupNoticeDialog,
+  ContactNoticesPanel,
   GroupAnnouncementsDialog,
   ConversationSettingsDialog,
   QQRemarkDialog,
@@ -758,11 +759,6 @@ const QzonePublicSearchResult = lazy(() =>
 const SearchFlashTransferViewer = lazy(() =>
   import('../components/FlashTransferViewer').then((module) => ({
     default: module.FlashTransferViewer,
-  })),
-);
-const RelationGraphView = lazy(() =>
-  import('../components/relationGraph/RelationGraphView').then((module) => ({
-    default: module.RelationGraphView,
   })),
 );
 const workspaceLoading = <PanelLoading />;
@@ -3574,13 +3570,18 @@ function MainWorkspace(): ReactElement {
     categoryById,
     botUids,
   ]);
+  const viewingFriendNotices =
+    shell.view === 'contacts' &&
+    (shell.contactNotice === 'all' || shell.contactNotice === 'friend');
+  const viewingGroupNotices =
+    shell.view === 'contacts' && (shell.contactNotice === 'all' || shell.contactNotice === 'group');
   const friendNoticeInbox = useOnlineNoticeInbox(
-    pinSession.available && (onlineReady || shell.contactNotice === 'friend'),
+    pinSession.available && (onlineReady || viewingFriendNotices),
     pinSession.binding,
-    shell.view === 'contacts' && shell.contactNotice === 'friend',
+    viewingFriendNotices,
   );
   const groupNoticeInbox = useGroupNoticeInbox(
-    pinSession.available && shell.view === 'contacts' && shell.contactNotice === 'group',
+    pinSession.available && viewingGroupNotices,
     pinSession.binding,
     groupNotifies.data ? groupRequests : undefined,
     user?.uid,
@@ -3677,7 +3678,7 @@ function MainWorkspace(): ReactElement {
     noticeAccountKey,
     'friend',
     friendNoticeIds,
-    viewingContactNotices && shell.contactNotice === 'friend',
+    viewingContactNotices && (shell.contactNotice === 'all' || shell.contactNotice === 'friend'),
     buddyRequests.isSuccess || friendNoticeInbox.ready,
     {
       title: '好友通知',
@@ -3690,7 +3691,7 @@ function MainWorkspace(): ReactElement {
     noticeAccountKey,
     'group',
     groupNoticeIds,
-    viewingContactNotices && shell.contactNotice === 'group',
+    viewingContactNotices && (shell.contactNotice === 'all' || shell.contactNotice === 'group'),
     groupNotifies.isSuccess || groupNoticeInbox.ready,
     {
       title: '群通知',
@@ -11512,6 +11513,7 @@ function MainWorkspace(): ReactElement {
     shell.view === 'qzone' ||
     shell.view === 'mail' ||
     shell.view === 'channel' ||
+    shell.view === 'group-intersection' ||
     shell.view === 'annual';
   const generatedDirectoryOptions = IS_WEB ? regularDirectoryOptions : onlineOptions;
   const directoryPersonas = trpc.account.listAgentLabPersonas.useQuery(
@@ -13087,6 +13089,7 @@ function MainWorkspace(): ReactElement {
         entry.target.kind === 'conversation-calendar' ||
         entry.target.kind === 'contact-notice' ||
         entry.target.kind === 'contact-overview' ||
+        (entry.target.kind === 'view' && entry.target.view === 'group-intersection') ||
         entry.target.kind === 'qzone-section' ||
         entry.target.kind === 'self-qzone-albums' ||
         entry.target.kind === 'task-tab') &&
@@ -14089,18 +14092,12 @@ function MainWorkspace(): ReactElement {
                 groupResourceSearchPanel
               )
             }
+            onOpenNotices={() => settingsNavigation.navigate(() => shell.openContactNotice('all'))}
             onOpenFriendNotices={() =>
               settingsNavigation.navigate(() => shell.openContactNotice('friend'))
             }
             onOpenGroupNotices={() =>
               settingsNavigation.navigate(() => shell.openContactNotice('group'))
-            }
-            onOpenContactOverview={() => settingsNavigation.navigate(shell.openContactOverview)}
-            contactOverviewActive={
-              shell.contactOverviewOpen &&
-              !shell.selectedContact &&
-              !shell.selectedGroupConversation &&
-              !shell.contactNotice
             }
             onContactTabChange={shell.changeContactTab}
             onRefreshContacts={() => {
@@ -14116,6 +14113,7 @@ function MainWorkspace(): ReactElement {
                     user={user}
                     view={view}
                     contactTab={shell.contactTab}
+                    onContactTabChange={shell.changeContactTab}
                     conversations={
                       view === 'contacts'
                         ? contactDirectoryConversations
@@ -14350,24 +14348,18 @@ function MainWorkspace(): ReactElement {
                         shell.view === 'mail' ||
                         shell.view === 'settings' ||
                         shell.view === 'dressup' ||
-                        channelActive ? null : shell.view === 'contacts' &&
-                        shell.contactNotice === 'friend' ? (
-                        <ContactNoticeDialog
+                        channelActive ? null : shell.view === 'contacts' && shell.contactNotice ? (
+                        <ContactNoticesPanel
                           open
-                          requests={contactRequests}
-                          onlineInbox={friendNoticeInbox}
-                          onClose={shell.backContactNotice}
-                          onOpenProfile={(member, anchor) =>
-                            setMemberCard({ member, anchor, groupContext: null })
-                          }
-                          onOpenGroupProfile={openNoticeGroupProfile}
-                        />
-                      ) : shell.view === 'contacts' && shell.contactNotice === 'group' ? (
-                        <GroupNoticeDialog
-                          open
-                          requests={groupRequests}
-                          onlineInbox={groupNoticeInbox}
-                          onViewed={
+                          tab={shell.contactNotice}
+                          onTabChange={shell.openContactNotice}
+                          friendRequests={contactRequests}
+                          groupRequests={groupRequests}
+                          friendInbox={friendNoticeInbox}
+                          groupInbox={groupNoticeInbox}
+                          friendUnreadCount={unreadMarkers.requests ? friendNoticeCount : 0}
+                          groupUnreadCount={unreadMarkers.requests ? groupNoticeCount : 0}
+                          onViewedGroup={
                             canReportRead && readSequence != null
                               ? reportViewedGroupNotices
                               : undefined
@@ -14378,6 +14370,23 @@ function MainWorkspace(): ReactElement {
                           }
                           onOpenGroupProfile={openNoticeGroupProfile}
                         />
+                      ) : shell.view === 'group-intersection' ? (
+                        <div className="weq-contact-overview">
+                          <header className="weq-contact-overview-toolbar">
+                            <button
+                              type="button"
+                              aria-label="返回"
+                              title="返回"
+                              onClick={shell.backContactOverview}
+                            >
+                              <ArrowLeft size={20} aria-hidden />
+                            </button>
+                            <strong>{APP_NAVIGATION['group-intersection'].label}</strong>
+                          </header>
+                          <Suspense fallback={workspaceLoading}>
+                            <RelationGraphView onOpenMember={handleOpenGraphMember} />
+                          </Suspense>
+                        </div>
                       ) : shell.view === 'annual' ? (
                         <Suspense fallback={workspaceLoading}>
                           <AnnualReportView />
@@ -14395,13 +14404,6 @@ function MainWorkspace(): ReactElement {
                               user={user}
                               view={shell.view}
                               contactTab={shell.contactTab}
-                              contactOverviewOpen={shell.contactOverviewOpen}
-                              onBackContactOverview={shell.backContactOverview}
-                              relationGraphSlot={
-                                <Suspense fallback={workspaceLoading}>
-                                  <RelationGraphView onOpenMember={handleOpenGraphMember} />
-                                </Suspense>
-                              }
                               selectedContact={selectedContactForDetail}
                               onPreviewContactChat={(contact) =>
                                 void previewPrivateChat(contact, 'contact')

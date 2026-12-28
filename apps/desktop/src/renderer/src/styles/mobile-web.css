@@ -506,10 +506,6 @@ html:where([data-weq-layout='single'])[data-theme='dark']
   font-size: 12px;
 }
 
-:where(html[data-weq-layout='single']) .weq-web-shell .contact-tab-switch button.active::after {
-  background: var(--weq-accent-effective);
-}
-
 :where(html[data-weq-layout='single'])
   .weq-web-shell
   :is(.weq-contact-join-entry, .contact-cat-header) {

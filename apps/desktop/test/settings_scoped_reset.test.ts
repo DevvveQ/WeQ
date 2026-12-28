@@ -17,6 +17,7 @@ import { sharedSettingsRouter } from '../src/main/ipc/routers/shared_settings';
 import { SETTINGS_FIELDS } from '@weq/service/settings-catalog';
 import { preferenceDefaults } from '@weq/service/client-preferences';
 import { DEFAULT_MONITOR_SETTINGS, type MonitorSettings } from '@weq/service/performance';
+import { describeSettingsReset } from '../src/renderer/src/lib/settingsResetPreview';
 
 const state = vi.hoisted(() => ({
   settings: {} as AppSettings,
@@ -299,6 +300,26 @@ describe('设置预设', () => {
     expect(items.some((item) => item.id === 'message-content:animateInlineFaces')).toBe(false);
     expect(items.some((item) => item.id === 'message-content:showEmptyMessages')).toBe(false);
     expect(items.every((item) => item.current !== item.defaultValue)).toBe(true);
+    for (const item of items) {
+      const lines = describeSettingsReset(item, '应用后');
+      expect(lines.length, item.id).toBeGreaterThan(0);
+      for (const line of lines) {
+        expect(line.text.trim().length, `${item.id}:${line.label}`).toBeGreaterThan(0);
+        if (typeof item.current === 'string' && !item.current.startsWith('#'))
+          expect(line.text, `${item.id} 当前值不应原样泄露`).not.toBe(item.current);
+        if (typeof item.defaultValue === 'string' && !item.defaultValue.startsWith('#'))
+          expect(line.text, `${item.id} 应用后值不应原样泄露`).not.toBe(item.defaultValue);
+      }
+    }
+    expect(
+      describeSettingsReset(
+        items.find((item) => item.id === 'message-content:showInputStatusEvents')!,
+        '应用后',
+      ),
+    ).toEqual([
+      { label: '当前', text: '不显示' },
+      { label: '应用后', text: '仅未发送' },
+    ]);
     expect(config.getSetting('startupPage')).toBe('messages');
     await api.applyPreset({ preset: 'geek', revision });
     expect(await api.presetMatch()).toBe('geek');
@@ -383,6 +404,25 @@ describe('设置预设', () => {
     ]);
 
     const friendly = await api.previewPreset('friendly');
+    for (const item of friendly.items) {
+      const lines = describeSettingsReset(item, '应用后');
+      expect(lines.length, item.id).toBeGreaterThan(0);
+      for (const line of lines) {
+        if (typeof item.current === 'string' && !item.current.startsWith('#'))
+          expect(line.text, `${item.id} 当前值不应原样泄露`).not.toBe(item.current);
+        if (typeof item.defaultValue === 'string' && !item.defaultValue.startsWith('#'))
+          expect(line.text, `${item.id} 应用后值不应原样泄露`).not.toBe(item.defaultValue);
+      }
+    }
+    expect(
+      describeSettingsReset(
+        friendly.items.find((item) => item.id === 'message-content:showInputStatusEvents')!,
+        '应用后',
+      ),
+    ).toEqual([
+      { label: '当前', text: '仅未发送' },
+      { label: '应用后', text: '不显示' },
+    ]);
     await api.applyPreset({ preset: 'friendly', revision: friendly.revision });
     expect(await api.presetMatch()).toBe('friendly');
     expect(config.getSettings().contactCard.visible).toMatchObject({

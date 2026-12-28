@@ -1,5 +1,5 @@
 /* 整列共用底色与对齐线，避免不同外观各自叠加边距。 */
-html[data-theme] body .sidebar.is-contacts-view {
+html[data-theme] body .sidebar:has(.sidebar-header-contacts) {
   --weq-contact-directory-gutter: 12px;
   --weq-contact-directory-control-gap: 6px;
   --weq-contact-directory-surface: var(--weq-bg-surface);
@@ -8,20 +8,21 @@ html[data-theme] body .sidebar.is-contacts-view {
 
 html:is([data-component-style='qqnt'], [data-component-style='yunli'])[data-theme]
   body
-  .sidebar.is-contacts-view {
+  .sidebar:has(.sidebar-header-contacts) {
   --weq-contact-directory-surface: var(--weq-qqnt-canvas);
 }
 
 html[data-theme] body .sidebar .sidebar-header-contacts {
   padding: 0;
+  border-bottom: 0;
   background: inherit;
 }
 
 html[data-theme] body .sidebar .sidebar-header-contacts .contact-tools {
-  gap: 8px;
+  gap: 0;
   min-width: 0;
   margin: 0;
-  padding: 0 0 8px;
+  padding: 0;
   background: transparent;
 }
 
@@ -34,18 +35,7 @@ html[data-theme] body .sidebar-header-contacts .weq-directory-toolbar {
   > .chat-main
   :is(.weq-notice-panel > .weq-page-head, .weq-profile-page-toolbar) {
   min-height: var(--weq-pane-toolbar-height);
-  padding-block: 0;
-}
-
-html[data-theme] body .sidebar-header-contacts :is(.contact-notice-row, .contact-list-controls) {
-  padding-inline: var(--weq-contact-directory-gutter);
-}
-
-html[data-theme] body .sidebar-header-contacts .contact-tab-switch {
-  margin: 0;
-  padding: 3px;
-  border: 0;
-  border-radius: 6px;
+  padding-block: 4px;
 }
 
 html[data-theme] body .sidebar .weq-contact-directory {
@@ -53,131 +43,16 @@ html[data-theme] body .sidebar .weq-contact-directory {
 }
 
 html[data-theme] body .sidebar .weq-directory-order {
-  padding: 0 var(--weq-contact-directory-gutter) 8px;
+  padding: 8px var(--weq-contact-directory-gutter) 6px;
+  border-bottom: 0;
   background: transparent;
 }
 
 html[data-theme] body .sidebar .weq-contact-directory-scroll {
-  padding-block: 8px;
+  padding-block: 4px 8px;
 }
 
 html[data-theme] body .sidebar .weq-contact-directory-scroll .contact-cat-header {
   padding-inline: var(--weq-contact-directory-gutter);
   background: var(--weq-contact-directory-surface);
-}
-
-/* 联系人通知与群交集共用一排等宽轻量入口，与下方筛选/分组/排序三列对齐并同步显隐文字。 */
-html[data-theme] .sidebar .contact-notice-row {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--weq-contact-directory-control-gap, 6px);
-  min-width: 0;
-  font-size: 12px;
-  font-weight: 500;
-  container: weq-contact-notice-row / inline-size;
-}
-
-html[data-theme] .sidebar .contact-notice-row > .weq-contact-notice-entry {
-  display: flex;
-  min-width: 0;
-  min-height: 32px;
-  align-items: center;
-  justify-content: center;
-  padding: 0 6px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--weq-fg-secondary);
-  font: inherit;
-  line-height: 18px;
-  white-space: nowrap;
-  transition:
-    background 140ms ease,
-    color 140ms ease;
-}
-
-html[data-theme] .sidebar .contact-notice-row > .weq-contact-notice-entry .notice-entry-label {
-  position: relative;
-  min-width: 0;
-  gap: 5px;
-}
-
-html[data-theme] .sidebar .contact-notice-row .notice-entry-dot {
-  position: absolute;
-  top: 0;
-  left: 10px;
-}
-
-html[data-theme]
-  .sidebar
-  .contact-notice-row
-  > .weq-contact-notice-entry
-  > .notice-entry-label
-  > svg {
-  flex: none;
-  width: 15px;
-  height: 15px;
-  color: var(--weq-fg-muted);
-}
-
-html[data-theme] .sidebar .contact-notice-row > .weq-contact-notice-entry:hover {
-  background: color-mix(in srgb, var(--weq-fg-primary) 6%, transparent);
-  color: var(--weq-fg-primary);
-}
-
-html[data-theme]
-  .sidebar
-  .contact-notice-row
-  > .weq-contact-notice-entry:hover
-  > .notice-entry-label
-  > svg {
-  color: inherit;
-}
-
-html[data-theme] .sidebar .contact-notice-row > .weq-contact-notice-entry.active {
-  background: color-mix(in srgb, var(--weq-accent-effective) 12%, transparent);
-  color: var(--weq-accent-ink, var(--weq-fg-primary));
-}
-
-html[data-theme]
-  .sidebar
-  .contact-notice-row
-  > .weq-contact-notice-entry.active
-  > .notice-entry-label
-  > svg {
-  color: inherit;
-}
-
-html[data-theme] .sidebar .contact-notice-row > .weq-contact-notice-entry:focus-visible {
-  outline: 2px solid var(--weq-accent-effective);
-  outline-offset: -2px;
-}
-
-html[data-theme='dark'] .sidebar .contact-notice-row > .weq-contact-notice-entry:hover {
-  background: color-mix(in srgb, var(--weq-fg-primary) 9%, transparent);
-}
-
-/* 按三等分后最长入口（好友通知 4 字）所需宽同步切换全排文字显隐，红点叠放在图标上不挤占文字。 */
-@container weq-contact-notice-row (width < calc(12ic + 114px)) {
-  html[data-theme] .sidebar .contact-notice-row .notice-entry-text {
-    display: none;
-  }
-}
-
-html:where([data-weq-layout='single'])[data-theme] .sidebar .contact-notice-row {
-  font-size: 13px;
-}
-
-html:where([data-weq-layout='single'])[data-theme]
-  .sidebar
-  .contact-notice-row
-  > .weq-contact-notice-entry {
-  min-height: 44px;
-  padding-inline: 6px;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  html[data-theme] .sidebar .contact-notice-row > .weq-contact-notice-entry {
-    transition: none;
-  }
 }

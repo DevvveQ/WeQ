@@ -4,11 +4,12 @@ import { UsersIcon } from '@phosphor-icons/react/dist/csr/Users';
 import { HashIcon } from '@phosphor-icons/react/dist/csr/Hash';
 import { EnvelopeSimpleIcon } from '@phosphor-icons/react/dist/csr/EnvelopeSimple';
 import { BookmarkSimpleIcon } from '@phosphor-icons/react/dist/csr/BookmarkSimple';
+import { GraphIcon } from '@phosphor-icons/react/dist/csr/Graph';
 import { BookOpenTextIcon } from '@phosphor-icons/react/dist/csr/BookOpenText';
 import { PaletteIcon } from '@phosphor-icons/react/dist/csr/Palette';
 import { SquaresFourIcon } from '@phosphor-icons/react/dist/csr/SquaresFour';
 import { GearSixIcon } from '@phosphor-icons/react/dist/csr/GearSix';
-import { Fragment, useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useThemeStore } from '../../state/theme';
 import { cn } from './classNames';
@@ -23,13 +24,78 @@ import { useWorkspaceSettingsBadge } from '../../hooks/useWorkspaceEntryBadges';
 import { useDevelopmentDressTools } from '../../hooks/useDevelopmentDressTools';
 import { APP_NAVIGATION, activateNavigation, navigationEntries } from '../../lib/appNavigation';
 
-// 主导航有独立的轮廓 / 实心状态。QQ 空间和后续新增入口沿用功能目录图标。
+const QZONE_STAR_PATH =
+  'M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z';
+const QZONE_Z_PATH = 'M8.7 10.6h6.4L9 15.1h6.5';
+
+function QzoneRailIcon({
+  size = 24,
+  weight = 'regular',
+  strokeWidth = 1.5,
+  ...rest
+}: {
+  size?: number;
+  weight?: 'regular' | 'fill';
+  strokeWidth?: number;
+  'data-rail-weight'?: string;
+  'aria-hidden'?: boolean;
+}) {
+  const maskId = useId();
+  if (weight === 'fill') {
+    return (
+      <svg width={size} height={size} viewBox="0 0 24 24" fill="none" focusable="false" {...rest}>
+        <defs>
+          <mask id={maskId}>
+            <rect width="24" height="24" fill="#fff" />
+            <path
+              d={QZONE_Z_PATH}
+              fill="none"
+              stroke="#000"
+              strokeWidth={2}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </mask>
+        </defs>
+        <path
+          d={QZONE_STAR_PATH}
+          fill="currentColor"
+          stroke="currentColor"
+          strokeWidth={0.8}
+          strokeLinejoin="round"
+          mask={`url(#${maskId})`}
+        />
+      </svg>
+    );
+  }
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={strokeWidth}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      focusable="false"
+      {...rest}
+    >
+      <path d={QZONE_STAR_PATH} />
+      <path d={QZONE_Z_PATH} />
+    </svg>
+  );
+}
+
+// 主导航有独立的轮廓 / 实心状态。
 const railGlyphs = {
   messages: ChatCircleDotsIcon,
   contacts: UsersIcon,
+  qzone: QzoneRailIcon,
   channel: HashIcon,
   mail: EnvelopeSimpleIcon,
   collections: BookmarkSimpleIcon,
+  'group-intersection': GraphIcon,
   annual: BookOpenTextIcon,
   dressup: PaletteIcon,
   tools: SquaresFourIcon,
@@ -253,6 +319,8 @@ export function AppRail({
                   <span className="rail-tab-icon">
                     {Glyph ? (
                       <Glyph size={24} weight={weight} data-rail-weight={weight} aria-hidden />
+                    ) : id === 'qzone' ? (
+                      <QzoneRailIcon size={22} weight="regular" strokeWidth={1.75} aria-hidden />
                     ) : (
                       <Icon size={yunli ? 24 : 22} strokeWidth={1.5} aria-hidden />
                     )}

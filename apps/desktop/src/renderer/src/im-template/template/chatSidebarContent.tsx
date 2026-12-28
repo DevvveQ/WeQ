@@ -26,6 +26,7 @@ export const ChatSidebarContent = memo(function ChatSidebarContent({
   user,
   view,
   contactTab,
+  onContactTabChange,
   conversations,
   categoryDefinitions = [],
   specialContactSections = [],
@@ -55,6 +56,7 @@ export const ChatSidebarContent = memo(function ChatSidebarContent({
   user?: User;
   view: MainView;
   contactTab: ContactTab;
+  onContactTabChange?: (tab: ContactTab) => void;
   conversations: Conversation[];
   categoryDefinitions?: { id: number; name: string; buddyCount: number; sortOrder?: number }[];
   specialContactSections?: ContactSection[];
@@ -114,6 +116,8 @@ export const ChatSidebarContent = memo(function ChatSidebarContent({
       return (
         <ContactList
           active={active}
+          contactTab={contactTab}
+          onContactTabChange={onContactTabChange}
           contacts={contacts}
           contactsError={contactsError}
           contactsUsingFallback={contactsUsingFallback}
@@ -131,6 +135,8 @@ export const ChatSidebarContent = memo(function ChatSidebarContent({
     return (
       <GroupList
         active={active}
+        contactTab={contactTab}
+        onContactTabChange={onContactTabChange}
         conversations={conversations}
         activeConversationId={selectedGroupConversationId}
         loading={loading}

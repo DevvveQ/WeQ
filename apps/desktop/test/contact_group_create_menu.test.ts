@@ -58,7 +58,7 @@ describe('联系人分组添加入口位置', () => {
           ),
         );
         const entry = host.querySelector<HTMLButtonElement>(
-          '.weq-directory-toolbar [aria-label="添加联系人或分组"]',
+          '.weq-directory-toolbar [aria-label="添加联系人、分组或导出名单"]',
         );
         expect(entry).not.toBeNull();
         expect(entry?.closest('.weq-directory-scope')).not.toBeNull();
@@ -72,6 +72,8 @@ describe('联系人分组添加入口位置', () => {
           'QQ 号搜索',
           '群号搜索',
           '新建分组',
+          '导出联系人名单',
+          '导出群聊名单',
         ]);
         const item = items.find((item) => item.textContent === '新建分组');
         expect(item?.textContent).toBe('新建分组');

@@ -579,11 +579,12 @@ export type MainView =
   | 'qzone'
   | 'mail'
   | 'channel'
+  | 'group-intersection'
   | 'annual'
   | 'settings'
   | 'dressup';
 export type ContactTab = 'friends' | 'groups';
-export type ContactNoticeView = 'friend' | 'group';
+export type ContactNoticeView = 'all' | 'friend' | 'group';
 export type SettingsTab = 'general' | 'notifications' | 'account';
 
 export type ConversationPreference = {

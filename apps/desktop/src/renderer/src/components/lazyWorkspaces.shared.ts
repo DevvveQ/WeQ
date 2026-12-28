@@ -10,6 +10,7 @@ import {
   AnalysisTool,
   RoamingBackfillPanel,
   AgentLabView,
+  RelationGraphView,
   AnnualReportView,
 } from './lazyWorkspaces';
 
@@ -25,6 +26,7 @@ const navigation = {
   analysis: AnalysisTool,
   backfill: RoamingBackfillPanel,
   agentlab: AgentLabView,
+  'group-intersection': RelationGraphView,
   annual: AnnualReportView,
 };
 // 打开更多后只预热常用子页；其余按导航意图加载。

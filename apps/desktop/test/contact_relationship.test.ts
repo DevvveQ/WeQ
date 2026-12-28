@@ -336,7 +336,7 @@ it('好友关系和在线状态可组合，历史联系人参与筛选，未知�
     [...host.querySelectorAll('.contact-row .row-title-text')].map((node) => node.textContent);
   act(() => {
     const button = [...host.querySelectorAll<HTMLButtonElement>('button')].find(
-      (node) => node.textContent === '筛选',
+      (node) => node.getAttribute('aria-label') === '筛选' || node.textContent === '筛选',
     );
     button!.click();
   });
@@ -436,7 +436,7 @@ it('群聊按入群状态筛选，未知群聊保留在全部，全选范围使�
     ),
   );
   const filter = [...host.querySelectorAll<HTMLButtonElement>('button')].find(
-    (button) => button.textContent === '筛选',
+    (button) => button.getAttribute('aria-label') === '筛选' || button.textContent === '筛选',
   )!;
   act(() => filter.click());
   const choose = (label: string) => {

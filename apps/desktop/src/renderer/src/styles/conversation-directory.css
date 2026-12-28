@@ -20,10 +20,18 @@
   padding-block: 0;
 
   & > button,
-  & :is(.weq-directory-mode, .weq-directory-scope) > button {
+  & > .weq-directory-scope,
+  & .weq-directory-mode > button {
     align-self: center;
     flex: 0 1 34px;
     width: 34px;
+    min-width: 0;
+    height: 34px;
+  }
+
+  & > .weq-directory-scope > button {
+    flex: 1 1 auto;
+    width: 100%;
     min-width: 0;
     height: 34px;
   }
@@ -34,6 +42,7 @@
   }
 }
 .weq-directory-toolbar button {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -42,6 +51,10 @@
   height: 30px;
   border-radius: 4px;
   color: var(--weq-fg-secondary);
+}
+.weq-directory-toolbar .weq-directory-notice-dot {
+  top: 4px;
+  right: 4px;
 }
 .weq-directory-toolbar button[aria-pressed='true'] {
   color: var(--weq-accent-effective);
@@ -181,6 +194,11 @@
   color: var(--weq-fg-muted);
   background: transparent;
   cursor: not-allowed;
+}
+.weq-directory-scope-divider {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--weq-border-subtle);
 }
 /* 选择器带上 `.list-stack`：根节点同时带两个类，而 `.list-stack { display: grid }`
  * 在 sidebar.css 里、加载顺序更靠后，同特异性的 `.weq-conversation-directory`
