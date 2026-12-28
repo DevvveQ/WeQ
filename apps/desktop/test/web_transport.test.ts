@@ -7,6 +7,7 @@ import { observable } from '@trpc/server/observable';
 import { HTTP_BATCH_MAX_URL_LENGTH } from '../src/renderer/src/lib/queryInputBatches';
 import { summarizeConversationDirectoryReads } from '../src/renderer/src/lib/conversationDirectory';
 import { setRemoteWorkspaceCheckPending } from '../src/renderer/src/lib/remoteWorkspaceCheck';
+import { isWebTransportError } from '../src/renderer/src/lib/webTransportError';
 import { useWebConnection } from '../src/renderer/src/state/webConnection';
 import { createTrpcHandler } from '../src/main/web/trpc_adapter';
 
@@ -383,5 +384,76 @@ it('Remote 会话目录等待核验时不报读取失败，真实失败仍提示
   expect(summarizeConversationDirectoryReads(failures)).toEqual({
     waitingForRemote: false,
     error: `${repeated}；${distinct}`,
+  });
+});
+
+it('网关返回非 JSON 错误或截断 JSON 时保留 HTTP 状态并提示可读错误', async () => {
+  const fetcher = vi.fn(async (input: RequestInfo | URL) => {
+    const url = new URL(String(input), location.origin);
+    if (url.pathname.includes('account.listAllGroups'))
+      return new Response('WeQ connection unavailable\n', {
+        status: 502,
+        headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+      });
+    if (url.pathname.includes('account.listRecentContacts'))
+      return new Response('{"result":{"data":', {
+        status: 200,
+        headers: { 'Content-Type': 'application/json; charset=utf-8' },
+      });
+    if (url.pathname.includes('account.writeDemo'))
+      return new Response('WeQ connection unavailable\n', {
+        status: 502,
+        headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+      });
+    if (url.pathname.includes('account.expiredBatch'))
+      return new Response('unauthorized', {
+        status: 401,
+        headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+      });
+    return new Response('WeQ connection unavailable\n', {
+      status: 502,
+      headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+    });
+  });
+  vi.stubGlobal('fetch', fetcher);
+  const { createLinks } = await import('../src/renderer/src/trpc/transport.web');
+  const client = createTRPCUntypedClient({ links: createLinks() });
+
+  const [groupErr, batchErr, truncatedErr, writeErr, expiredErr] = await Promise.all([
+    client.query('account.listAllGroups').catch((error: unknown) => error),
+    client.query('account.listHiddenSessions').catch((error: unknown) => error),
+    client.query('account.listRecentContacts').catch((error: unknown) => error),
+    client.mutation('account.writeDemo', {}).catch((error: unknown) => error),
+    client.query('account.expiredBatch').catch((error: unknown) => error),
+  ]);
+
+  for (const error of [groupErr, batchErr]) {
+    expect(error).toMatchObject({
+      message: '与电脑的连接暂时中断，请稍后重试。',
+      meta: { response: expect.objectContaining({ status: 502 }) },
+    });
+    expect(isWebTransportError(error, true)).toBe(true);
+  }
+  expect(truncatedErr).toMatchObject({
+    message: '服务返回了无法解析的响应，请稍后重试。',
+    meta: { response: expect.objectContaining({ status: 200 }) },
+  });
+  expect(writeErr).toMatchObject({
+    message: '与电脑的连接暂时中断，操作结果暂未确认，请刷新核对。',
+    meta: { response: expect.objectContaining({ status: 502 }) },
+  });
+  expect(expiredErr).toMatchObject({
+    message: '登录已失效，请重新连接。',
+    meta: { response: expect.objectContaining({ status: 401 }) },
+  });
+  expect(location.reload).toHaveBeenCalledOnce();
+  expect(
+    summarizeConversationDirectoryReads(
+      [{ error: groupErr as Error }, { error: new TypeError('Load failed') }],
+      true,
+    ),
+  ).toEqual({
+    waitingForRemote: false,
+    error: '与电脑的连接暂时中断，请稍后重试。',
   });
 });

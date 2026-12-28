@@ -21,7 +21,11 @@ import { useWebConnection } from '../state/webConnection';
 import { networkClientId } from '../lib/networkClientId';
 import { HTTP_BATCH_MAX_URL_LENGTH } from '../lib/queryInputBatches';
 import { fetchRpcWithDeadline } from './httpDeadline';
-import { prepareRpcBatchResponse } from './httpBatchStream';
+import {
+  ensureJsonRpcResponse,
+  prepareRpcBatchResponse,
+  rpcInvalidJsonError,
+} from './httpBatchStream';
 import {
   RemoteWorkspacePendingError,
   remoteWorkspaceCheckPending,
@@ -157,15 +161,18 @@ const directoryName = (operation: { path: string; input: unknown }): string => {
 };
 
 export function createLinks(): TRPCLink<AppRouter>[] {
+  const requestRpc = async (input: RequestInfo | URL, init?: RequestInit, mutation = false) => {
+    checkCachedWorkspace(input);
+    const res = await fetchRpcWithDeadline(input, init, mutation);
+    checkAccountSelection(res);
+    if (res.status === 401) sessionExpired();
+    return res;
+  };
   const httpOptions = {
     headers: () => ({ 'x-weq-client-id': networkClientId }),
     url: WEB_TRPC_PATH,
     async fetch(input: RequestInfo | URL, init?: RequestInit) {
-      checkCachedWorkspace(input);
-      const res = await fetchRpcWithDeadline(input, init);
-      checkAccountSelection(res);
-      if (res.status === 401) sessionExpired();
-      return res;
+      return ensureJsonRpcResponse(await requestRpc(input, init));
     },
   };
   const batchOptions = {
@@ -174,9 +181,30 @@ export function createLinks(): TRPCLink<AppRouter>[] {
     // 流内字符串可能包含 U+FEFF，分块解码时也要保留。
     textDecoder: new TextDecoder('utf-8', { ignoreBOM: true }),
     async fetch(input: RequestInfo | URL, init?: RequestInit) {
-      return prepareRpcBatchResponse(await httpOptions.fetch(input, init), input);
+      return prepareRpcBatchResponse(await requestRpc(input, init), input);
     },
   };
+  const normalizeRpcSyntaxErrorLink: TRPCLink<AppRouter> =
+    () =>
+    ({ op, next }) =>
+      observable((observer) =>
+        next(op).subscribe({
+          next: (value) => observer.next(value),
+          error: (error) => {
+            const response = error.meta?.response;
+            if (
+              !error.data?.code &&
+              error.cause instanceof SyntaxError &&
+              response instanceof Response
+            ) {
+              observer.error(rpcInvalidJsonError(response, error.cause, op.type === 'mutation'));
+              return;
+            }
+            observer.error(error);
+          },
+          complete: () => observer.complete(),
+        }),
+      );
   const expiredBatches = new WeakSet<Response>();
   const readBatch = (): TRPCLink<AppRouter> => (runtime) => {
     const request = unstable_httpBatchStreamLink<AppRouter>(batchOptions)(runtime);
@@ -221,6 +249,7 @@ export function createLinks(): TRPCLink<AppRouter>[] {
   });
   return [
     remoteCacheLink,
+    normalizeRpcSyntaxErrorLink,
     splitLink({
       condition: (op) => op.type === 'subscription',
       true: wsLink({ client: wsClient }),
@@ -229,11 +258,7 @@ export function createLinks(): TRPCLink<AppRouter>[] {
         true: httpLink({
           ...httpOptions,
           async fetch(input, init) {
-            checkCachedWorkspace(input);
-            const res = await fetchRpcWithDeadline(input, init, true);
-            checkAccountSelection(res);
-            if (res.status === 401) sessionExpired();
-            return res;
+            return ensureJsonRpcResponse(await requestRpc(input, init, true), true);
           },
         }),
         false: reads,
