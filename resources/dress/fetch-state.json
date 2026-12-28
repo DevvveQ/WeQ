@@ -1,29 +1,29 @@
 {
   "version": 1,
-  "lastRun": "2026-12-26T05:52:28+08:00",
+  "lastRun": "2026-12-28T18:42:36+08:00",
   "types": {
     "font": [
       {
         "lo": 1,
         "hi": 9007199254740991,
-        "maxId": 61927,
-        "scannedTo": 65474
+        "maxId": 61934,
+        "scannedTo": 65687
       }
     ],
     "bubble": [
       {
         "lo": 2000000,
         "hi": 9007199254740991,
-        "maxId": 2194835,
-        "scannedTo": 2195043
+        "maxId": 2195297,
+        "scannedTo": 2195515
       }
     ],
     "widget": [
       {
         "lo": 1,
         "hi": 9007199254740991,
-        "maxId": 210152,
-        "scannedTo": 210384
+        "maxId": 210495,
+        "scannedTo": 210712
       }
     ]
   }
