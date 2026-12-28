@@ -280,7 +280,7 @@ html[data-theme][data-component-style='liuli']:not([data-weq-layout='single'])
   .app-shell-root
   > .app-shell
   > .sidebar-resize {
-  margin-right: -9px;
+  margin-right: -7px;
 }
 
 html[data-theme][data-component-style='liuli']:not([data-weq-layout='single'])

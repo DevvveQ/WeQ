@@ -84,6 +84,24 @@ try {
     stale: '',
     dragging: false,
   });
+  // 各皮肤下分栏热区不得压入侧栏自定义滚动条区域（[bodyRight - 12, bodyRight - 2]）。
+  for (const skin of ['classic', 'qqnt', 'yunli', 'liuli', 'starrail', 's4u']) {
+    await page.evaluate((value) => window.shellQa.theme.getState().setComponentStyle(value), skin);
+    await page.waitForTimeout(20);
+    const clearance = await page.evaluate(() => {
+      const body = document.querySelector('.sidebar-body').getBoundingClientRect();
+      const handle = document.querySelector('.sidebar-resize').getBoundingClientRect();
+      return {
+        gap: +(handle.left - (body.right - 2)).toFixed(1),
+        width: Math.round(handle.width),
+      };
+    });
+    assert.ok(
+      clearance.gap >= 0 && clearance.width >= 6,
+      `${skin}: .sidebar-resize 与侧栏滚动条重叠或热区过窄 ${JSON.stringify(clearance)}`,
+    );
+  }
+  await page.evaluate(() => window.shellQa.theme.getState().setComponentStyle('yunli'));
   const report = [];
   for (const [width, height] of [
     [1280, 900],

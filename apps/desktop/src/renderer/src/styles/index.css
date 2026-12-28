@@ -4293,23 +4293,32 @@ html[data-theme='dark'] .app-shell .rail-footer .weq-rail-privacy-btn {
 
 .weq-custom-scrollbar-thumb {
   position: absolute;
-  left: 2px;
-  right: 2px;
+  left: 0;
+  right: 0;
   top: 0;
-  border-radius: 999px;
-  background: rgba(188, 188, 188, 0.86);
+  background: transparent;
   pointer-events: none;
   cursor: default;
-  transition: background-color 120ms ease-out;
+  touch-action: none;
   will-change: transform, height;
+}
+
+.weq-custom-scrollbar-thumb::before {
+  content: '';
+  position: absolute;
+  inset: 0 2px;
+  border-radius: 999px;
+  background: rgba(188, 188, 188, 0.86);
+  transition: background-color 120ms ease-out;
 }
 
 .weq-custom-scrollbar.is-visible .weq-custom-scrollbar-thumb {
   pointer-events: auto;
 }
 
-.weq-custom-scrollbar-thumb:hover,
-.weq-custom-scrollbar-thumb:active {
+.weq-custom-scrollbar-thumb:hover::before,
+.weq-custom-scrollbar-thumb:active::before,
+.weq-custom-scrollbar.is-dragging .weq-custom-scrollbar-thumb::before {
   background: rgba(158, 158, 158, 0.94);
 }
 
@@ -4317,8 +4326,11 @@ html[data-theme='dark'] .app-shell .rail-footer .weq-rail-privacy-btn {
   z-index: 46;
 }
 
+/* 轨道始终 pointer-events: none，仅可见滑块本身接管指针；z-index 8 高于右缘
+ * .group-info-toggle(7) 避免拖经中段被隐形把手拦截，同时低于 .composer-toggle(9)、
+ * 跳转坞(11)、浮层侧栏(20)及右键菜单(overlayStack)。 */
 .weq-message-scrollbar {
-  z-index: 6;
+  z-index: 8;
 }
 
 .weq-group-members-scrollbar {

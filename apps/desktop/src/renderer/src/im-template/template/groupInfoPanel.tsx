@@ -970,7 +970,7 @@ export function GroupInfoPanel({
       <OverlayScrollbar
         scrollRef={memberListRef}
         className="weq-group-members-scrollbar"
-        refreshKey={`members:${conversation.id}:${rows.length}`}
+        refreshKey={`members:${conversation.id}`}
       />
     </section>
   );

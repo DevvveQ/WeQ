@@ -174,7 +174,17 @@ try {
         await page.screenshot({ path: resolve(output, `scrollbar-${width}-${theme}.png`) });
       await page.keyboard.press('Escape');
       await scroll.hover();
+      await page.locator('.weq-message-scrollbar.is-visible').waitFor();
       await thumb.hover();
+      await page.waitForTimeout(120);
+      assert.deepEqual(
+        await page.locator('.weq-message-scrollbar').evaluate((node) => ({
+          visible: node.classList.contains('is-visible'),
+          marked: node.hasAttribute('data-windowed-scrollbar'),
+        })),
+        { visible: true, marked: true },
+        '悬停在同级滑块上停留后保持可见不闪退',
+      );
       await page.mouse.down();
       await page.mouse.move(point.x, point.y + 80);
       await page.mouse.up();

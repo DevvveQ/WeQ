@@ -20,10 +20,10 @@
   grid-row: 1;
   justify-self: end;
   z-index: 30;
-  width: 10px;
-  min-width: 10px;
+  width: 8px;
+  min-width: 8px;
   height: 100%;
-  margin-right: -5px;
+  margin-right: -6px;
   background: transparent;
   cursor: col-resize;
 }

@@ -4,11 +4,13 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  type MouseEvent as ReactMouseEvent,
   type ReactElement,
   type RefObject,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { useTabActive } from './RetainedTabs.shared';
+import { useRenderDocument } from '../lib/renderDocument';
 import { timelineViewport } from '../lib/timelineViewport';
 
 type OverlayScrollbarState = {
@@ -18,6 +20,7 @@ type OverlayScrollbarState = {
   thumbTop: number;
   thumbHeight: number;
   visible: boolean;
+  dragging: boolean;
   canScroll: boolean;
 };
 
@@ -28,6 +31,7 @@ const overlayScrollbarInitialState: OverlayScrollbarState = {
   thumbTop: 0,
   thumbHeight: 0,
   visible: false,
+  dragging: false,
   canScroll: false,
 };
 
@@ -39,6 +43,31 @@ const OVERLAY_SCROLLBAR_MIN_THUMB = 34;
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max);
+}
+
+function matchesHover(element: HTMLElement | null): boolean {
+  if (!element) return false;
+  try {
+    return element.matches(':hover');
+  } catch {
+    return false;
+  }
+}
+
+function containsEventTarget(container: HTMLElement | null, node: EventTarget | null): boolean {
+  return Boolean(
+    container &&
+      node &&
+      typeof (node as Node).nodeType === 'number' &&
+      container.contains(node as Node),
+  );
+}
+
+function parentScaleY(scrollbar: HTMLElement | null): number {
+  const parent = scrollbar?.offsetParent as HTMLElement | null;
+  if (!parent?.offsetHeight) return 1;
+  const parentRect = parent.getBoundingClientRect();
+  return parentRect.height / parent.offsetHeight || 1;
 }
 
 export function OverlayScrollbar({
@@ -54,12 +83,15 @@ export function OverlayScrollbar({
 }): ReactElement | null {
   const [state, setState] = useState<OverlayScrollbarState>(overlayScrollbarInitialState);
   const tabActive = useTabActive();
+  const ownerDocument = useRenderDocument();
   const targetRef = useRef<HTMLElement | null>(null);
   const scrollbarRef = useRef<HTMLDivElement | null>(null);
-  const hoverRef = useRef(false);
+  const viewRef = useRef<Window>(ownerDocument.defaultView ?? window);
+  const targetHoverRef = useRef(false);
+  const scrollbarHoverRef = useRef(false);
   const draggingRef = useRef(false);
   const frameRef = useRef<number | null>(null);
-  const dragCleanup = useRef<(() => void) | null>(null);
+  const dragCleanup = useRef<((schedule?: boolean) => void) | null>(null);
   const trackRef = useRef<Pick<OverlayScrollbarState, 'top' | 'left' | 'height'> | undefined>(
     undefined,
   );
@@ -69,6 +101,9 @@ export function OverlayScrollbar({
 
     const target = targetRef.current;
     if (!target) {
+      dragCleanup.current?.(false);
+      draggingRef.current = false;
+      scrollbarHoverRef.current = false;
       setState(overlayScrollbarInitialState);
       return;
     }
@@ -77,10 +112,13 @@ export function OverlayScrollbar({
     const viewportHeight = target.clientHeight;
     const maxScrollTop = scrollHeight - viewportHeight;
     if (maxScrollTop <= 1 || !viewportHeight) {
+      dragCleanup.current?.(false);
+      draggingRef.current = false;
+      scrollbarHoverRef.current = false;
       setState((current) =>
-        !current.visible && !current.canScroll
+        !current.visible && !current.dragging && !current.canScroll
           ? current
-          : { ...current, visible: false, canScroll: false },
+          : { ...current, visible: false, dragging: false, canScroll: false },
       );
       return;
     }
@@ -89,10 +127,13 @@ export function OverlayScrollbar({
     if (!track) {
       const rect = target.getBoundingClientRect();
       if (!rect.height || !rect.width) {
+        dragCleanup.current?.(false);
+        draggingRef.current = false;
+        scrollbarHoverRef.current = false;
         setState((current) =>
-          !current.visible && !current.canScroll
+          !current.visible && !current.dragging && !current.canScroll
             ? current
-            : { ...current, visible: false, canScroll: false },
+            : { ...current, visible: false, dragging: false, canScroll: false },
         );
         return;
       }
@@ -119,7 +160,8 @@ export function OverlayScrollbar({
     const maxThumbTop = Math.max(0, trackHeight - thumbHeight);
     const thumbTop = OVERLAY_SCROLLBAR_INSET + (target.scrollTop / maxScrollTop) * maxThumbTop;
 
-    const visible = hoverRef.current || draggingRef.current;
+    const dragging = draggingRef.current;
+    const visible = targetHoverRef.current || scrollbarHoverRef.current || dragging;
     setState((current) =>
       current.top === track.top &&
       current.left === track.left &&
@@ -127,6 +169,7 @@ export function OverlayScrollbar({
       current.thumbTop === thumbTop &&
       current.thumbHeight === thumbHeight &&
       current.visible === visible &&
+      current.dragging === dragging &&
       current.canScroll
         ? current
         : {
@@ -134,6 +177,7 @@ export function OverlayScrollbar({
             thumbTop,
             thumbHeight,
             visible,
+            dragging,
             canScroll: true,
           },
     );
@@ -144,7 +188,7 @@ export function OverlayScrollbar({
 
   const scheduleUpdate = useCallback(() => {
     if (frameRef.current !== null) return;
-    frameRef.current = window.requestAnimationFrame(updateScrollbar);
+    frameRef.current = viewRef.current.requestAnimationFrame(updateScrollbar);
   }, [updateScrollbar]);
 
   const scheduleTrackUpdate = useCallback(() => {
@@ -154,47 +198,65 @@ export function OverlayScrollbar({
 
   const invalidateTrack = useCallback(() => {
     trackRef.current = undefined;
-    if (hoverRef.current || draggingRef.current) scheduleUpdate();
+    if (targetHoverRef.current || scrollbarHoverRef.current || draggingRef.current)
+      scheduleUpdate();
   }, [scheduleUpdate]);
 
   useEffect(() => {
-    if (!tabActive) return undefined;
+    if (!tabActive) {
+      targetHoverRef.current = false;
+      scrollbarHoverRef.current = false;
+      draggingRef.current = false;
+      return undefined;
+    }
     const target =
       scrollRef?.current ??
       (targetSelector
-        ? [...document.querySelectorAll<HTMLElement>(targetSelector)].find(
+        ? [...ownerDocument.querySelectorAll<HTMLElement>(targetSelector)].find(
             (element) => element.getClientRects().length > 0,
           )
         : undefined);
     targetRef.current = target ?? null;
-    hoverRef.current = false;
     draggingRef.current = false;
 
+    const view = target?.ownerDocument?.defaultView ?? ownerDocument.defaultView ?? window;
+    viewRef.current = view;
+
     if (!target) {
+      targetHoverRef.current = false;
+      scrollbarHoverRef.current = false;
       setState(overlayScrollbarInitialState);
       return undefined;
     }
 
-    function showScrollbar(): void {
-      hoverRef.current = true;
+    targetHoverRef.current = matchesHover(target);
+    scrollbarHoverRef.current = matchesHover(scrollbarRef.current);
+
+    function handleTargetEnter(): void {
+      targetHoverRef.current = true;
       scheduleTrackUpdate();
     }
 
-    function hideScrollbar(): void {
-      hoverRef.current = false;
+    function handleTargetLeave(event: MouseEvent): void {
+      targetHoverRef.current = false;
+      if (containsEventTarget(scrollbarRef.current, event.relatedTarget)) {
+        scrollbarHoverRef.current = true;
+      }
       scheduleUpdate();
     }
 
     // 触摸、键盘和程序定位时，隐藏的滑块无需逐帧读取布局。
     function updateVisibleScrollbar(): void {
-      if (hoverRef.current || draggingRef.current) scheduleUpdate();
+      if (targetHoverRef.current || scrollbarHoverRef.current || draggingRef.current)
+        scheduleUpdate();
     }
     target.addEventListener('scroll', updateVisibleScrollbar, { passive: true });
-    target.addEventListener('mouseenter', showScrollbar);
-    target.addEventListener('mouseleave', hideScrollbar);
-    window.addEventListener('resize', invalidateTrack);
+    target.addEventListener('mouseenter', handleTargetEnter);
+    target.addEventListener('mouseleave', handleTargetLeave);
+    view.addEventListener('resize', invalidateTrack);
 
-    const resizeObserver = new ResizeObserver(invalidateTrack);
+    const ResizeObserverCtor = view.ResizeObserver ?? ResizeObserver;
+    const resizeObserver = new ResizeObserverCtor(invalidateTrack);
     resizeObserver.observe(target);
     if (target.parentElement && target.classList.contains('message-scroll'))
       resizeObserver.observe(target.parentElement);
@@ -204,7 +266,8 @@ export function OverlayScrollbar({
       target.matches('[data-weq-windowed-list]');
     if (content && !windowed) resizeObserver.observe(content);
 
-    const mutationObserver = new MutationObserver(updateVisibleScrollbar);
+    const MutationObserverCtor = view.MutationObserver ?? MutationObserver;
+    const mutationObserver = new MutationObserverCtor(updateVisibleScrollbar);
     if (content && windowed) {
       // 虚拟列表总高由引擎直接写入 content.style.height，不挂 subtree 监听避免每帧虚拟行增删触发回调。
       mutationObserver.observe(content, { attributes: true, attributeFilter: ['style'] });
@@ -215,20 +278,23 @@ export function OverlayScrollbar({
     scheduleTrackUpdate();
 
     return () => {
-      dragCleanup.current?.();
+      dragCleanup.current?.(false);
+      targetHoverRef.current = false;
+      scrollbarHoverRef.current = false;
       target.removeEventListener('scroll', updateVisibleScrollbar);
-      target.removeEventListener('mouseenter', showScrollbar);
-      target.removeEventListener('mouseleave', hideScrollbar);
-      window.removeEventListener('resize', invalidateTrack);
+      target.removeEventListener('mouseenter', handleTargetEnter);
+      target.removeEventListener('mouseleave', handleTargetLeave);
+      view.removeEventListener('resize', invalidateTrack);
       resizeObserver.disconnect();
       mutationObserver.disconnect();
       if (frameRef.current !== null) {
-        window.cancelAnimationFrame(frameRef.current);
+        view.cancelAnimationFrame(frameRef.current);
         frameRef.current = null;
       }
     };
   }, [
     tabActive,
+    ownerDocument,
     refreshKey,
     invalidateTrack,
     scheduleTrackUpdate,
@@ -237,29 +303,54 @@ export function OverlayScrollbar({
     scrollRef,
   ]);
 
+  function handleScrollbarEnter(): void {
+    scrollbarHoverRef.current = true;
+    scheduleUpdate();
+  }
+
+  function handleScrollbarLeave(event: ReactMouseEvent<HTMLDivElement>): void {
+    scrollbarHoverRef.current = false;
+    if (containsEventTarget(targetRef.current, event.relatedTarget)) {
+      targetHoverRef.current = true;
+    }
+    scheduleUpdate();
+  }
+
   function handlePointerDown(event: ReactPointerEvent<HTMLDivElement>): void {
-    dragCleanup.current?.();
+    if (event.button !== 0) return;
+    dragCleanup.current?.(false);
     const target = targetRef.current;
     if (!target) return;
     const scrollTarget = target;
+    const maxScrollTop = scrollTarget.scrollHeight - scrollTarget.clientHeight;
+    if (maxScrollTop <= 1) return;
     timelineViewport(scrollTarget)?.cancelScroll?.();
 
     event.preventDefault();
-    event.currentTarget.setPointerCapture(event.pointerId);
+    event.stopPropagation();
+    const thumbElement = event.currentTarget;
+    const pointerId = event.pointerId;
+    const view = scrollTarget.ownerDocument?.defaultView ?? viewRef.current;
+    try {
+      thumbElement.setPointerCapture(pointerId);
+    } catch {
+      // 合成事件或无指针捕获实现时退回 window 级监听。
+    }
     draggingRef.current = true;
-    hoverRef.current = true;
+    scrollbarHoverRef.current = true;
 
     const startY = event.clientY;
     const startScrollTop = scrollTarget.scrollTop;
-    const maxScrollTop = scrollTarget.scrollHeight - scrollTarget.clientHeight;
+    const scaleY = parentScaleY(scrollbarRef.current);
     const trackHeight = Math.max(
       0,
-      scrollTarget.getBoundingClientRect().height - OVERLAY_SCROLLBAR_INSET * 2,
+      scrollTarget.getBoundingClientRect().height / scaleY - OVERLAY_SCROLLBAR_INSET * 2,
     );
     const maxThumbTravel = Math.max(1, trackHeight - state.thumbHeight);
 
     function handlePointerMove(moveEvent: PointerEvent): void {
-      const delta = moveEvent.clientY - startY;
+      if (moveEvent.pointerId !== pointerId) return;
+      const delta = (moveEvent.clientY - startY) / scaleY;
       scrollTarget.scrollTop = clamp(
         startScrollTop + (delta / maxThumbTravel) * maxScrollTop,
         0,
@@ -268,22 +359,39 @@ export function OverlayScrollbar({
       scheduleUpdate();
     }
 
-    function handlePointerUp(): void {
+    function finishDrag(schedule = true): void {
       draggingRef.current = false;
-      hoverRef.current = scrollTarget.matches(':hover');
-      window.removeEventListener('pointermove', handlePointerMove);
-      window.removeEventListener('pointerup', handlePointerUp);
-      window.removeEventListener('pointercancel', handlePointerUp);
-      window.removeEventListener('blur', handlePointerUp);
+      targetHoverRef.current = matchesHover(scrollTarget);
+      scrollbarHoverRef.current = matchesHover(scrollbarRef.current);
+      try {
+        if (thumbElement.hasPointerCapture?.(pointerId)) {
+          thumbElement.releasePointerCapture(pointerId);
+        }
+      } catch {
+        // 节点卸载或无指针捕获时忽略释放异常。
+      }
+      view.removeEventListener('pointermove', handlePointerMove);
+      view.removeEventListener('pointerup', handlePointerEnd);
+      view.removeEventListener('pointercancel', handlePointerEnd);
+      view.removeEventListener('blur', handleWindowBlur);
       dragCleanup.current = null;
-      scheduleUpdate();
+      if (schedule) scheduleUpdate();
     }
 
-    window.addEventListener('pointermove', handlePointerMove);
-    dragCleanup.current = handlePointerUp;
-    window.addEventListener('pointerup', handlePointerUp);
-    window.addEventListener('pointercancel', handlePointerUp);
-    window.addEventListener('blur', handlePointerUp);
+    function handlePointerEnd(endEvent: PointerEvent): void {
+      if (endEvent.pointerId !== pointerId) return;
+      finishDrag();
+    }
+
+    function handleWindowBlur(): void {
+      finishDrag();
+    }
+
+    view.addEventListener('pointermove', handlePointerMove);
+    dragCleanup.current = finishDrag;
+    view.addEventListener('pointerup', handlePointerEnd);
+    view.addEventListener('pointercancel', handlePointerEnd);
+    view.addEventListener('blur', handleWindowBlur);
     scheduleUpdate();
   }
 
@@ -292,8 +400,11 @@ export function OverlayScrollbar({
   return (
     <div
       ref={scrollbarRef}
-      className={`weq-custom-scrollbar ${className}${state.visible ? ' is-visible' : ''}`}
+      data-windowed-scrollbar=""
+      className={`weq-custom-scrollbar ${className}${state.visible ? ' is-visible' : ''}${state.dragging ? ' is-dragging' : ''}`}
       style={{ position: 'absolute', top: state.top, left: state.left, height: state.height }}
+      onMouseEnter={handleScrollbarEnter}
+      onMouseLeave={handleScrollbarLeave}
     >
       <div
         className="weq-custom-scrollbar-thumb"
