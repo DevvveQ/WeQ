@@ -369,7 +369,7 @@ html[data-theme='dark'] .weq-overview-calendar-row {
 html[data-theme='dark'] .weq-overview-calendar-preview {
   border-color: var(--weq-border-strong);
 }
-@media (max-width: 960px) {
+@media (max-width: 1040px) {
   .weq-modal.weq-overview-calendar-modal.is-preview-open {
     width: min(820px, calc(100vw - 32px)) !important;
   }

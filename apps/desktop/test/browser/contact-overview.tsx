@@ -12,7 +12,15 @@ import { ContentSelectionProvider } from '../../src/renderer/src/state/contentSe
 import { ensureThemeInitialized, useThemeStore } from '../../src/renderer/src/state/theme';
 import { APP_NAVIGATION } from '../../src/renderer/src/lib/appNavigation';
 import { createTemplateDemoData } from '../support/templateDemoData';
+import { rpcFixture } from './trpc.stub';
 import '../../src/renderer/src/styles/index.css';
+
+rpcFixture.set('account.getRelationGraphSummary.useQuery', () => ({
+  data: { groups: 424, people: 17407, pairs: 14120 },
+  isLoading: false,
+  isFetching: false,
+  refetch: async () => ({ data: { groups: 424, people: 17407, pairs: 14120 } }),
+}));
 
 ensureThemeInitialized();
 Object.assign(window, { contactOverviewQa: { theme: useThemeStore } });

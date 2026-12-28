@@ -2630,19 +2630,44 @@ function PortaledPopover({
     if (!el) return;
     const margin = 8;
     const gap = 6;
-    const rect = anchor?.getBoundingClientRect();
-    const width = el.offsetWidth;
-    const height = el.offsetHeight;
-    let top = rect ? rect.bottom + gap : margin;
-    if (rect && top + height > viewport.innerHeight - margin) {
-      const above = rect.top - height - gap;
-      top = above >= margin ? above : Math.max(margin, viewport.innerHeight - height - margin);
-    }
-    let left = rect ? rect.left : margin;
-    if (left + width > viewport.innerWidth - margin) {
-      left = Math.max(margin, viewport.innerWidth - width - margin);
-    }
-    setPos({ left, top });
+    const place = () => {
+      const vp = visibleViewport(viewport);
+      const maxWidth = Math.max(1, vp.width - margin * 2);
+      const maxHeight = Math.max(1, vp.height - margin * 2);
+      el.style.setProperty('--weq-popover-max-width', `${maxWidth}px`);
+      el.style.setProperty('--weq-popover-max-height', `${maxHeight}px`);
+      const rect = anchor?.getBoundingClientRect();
+      const width = Math.min(el.offsetWidth, maxWidth);
+      const height = Math.min(el.offsetHeight, maxHeight);
+      let top = rect ? rect.bottom + gap : vp.top + margin;
+      if (rect && top + height > vp.top + vp.height - margin) {
+        const above = rect.top - height - gap;
+        top =
+          above >= vp.top + margin
+            ? above
+            : Math.max(vp.top + margin, vp.top + vp.height - height - margin);
+      }
+      top = Math.max(vp.top + margin, Math.min(top, vp.top + vp.height - height - margin));
+      let left = rect ? rect.left : vp.left + margin;
+      if (left + width > vp.left + vp.width - margin) {
+        left = Math.max(vp.left + margin, vp.left + vp.width - width - margin);
+      }
+      left = Math.max(vp.left + margin, left);
+      el.style.left = `${left}px`;
+      el.style.top = `${top}px`;
+      setPos((prev) => (prev && prev.left === left && prev.top === top ? prev : { left, top }));
+    };
+    place();
+    const nodeCtor = (viewport as Window & typeof globalThis).Node;
+    const onScroll = (event: Event) => {
+      if (!(event.target instanceof nodeCtor) || !el.contains(event.target)) place();
+    };
+    viewport.addEventListener('scroll', onScroll, true);
+    const stopViewport = observeVisibleViewport(viewport, place);
+    return () => {
+      viewport.removeEventListener('scroll', onScroll, true);
+      stopViewport();
+    };
   }, [anchor, sizeTick, viewport]);
 
   return createPortal(
@@ -2737,8 +2762,10 @@ function NodeMenu({
   const viewport = document.defaultView ?? window;
   const menuRef = useRef<HTMLDivElement | null>(null);
   const layer = useOverlayLayer(true, 'menu');
-  const left = Math.min(x, viewport.innerWidth - 170);
-  const top = Math.min(y, viewport.innerHeight - 190);
+  const vp = visibleViewport(viewport);
+  const margin = 8;
+  const left = Math.max(vp.left + margin, Math.min(x, vp.left + vp.width - 170 - margin));
+  const top = Math.max(vp.top + margin, Math.min(y, vp.top + vp.height - 190 - margin));
   useSurfaceOutside(menuRef, onClose, true);
 
   useEffect(() => {

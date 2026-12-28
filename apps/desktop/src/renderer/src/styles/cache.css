@@ -3122,7 +3122,7 @@ html[data-theme='dark'] .weq-related-stage {
 /* ---- 列表：大卡片网格 ---- */
 .weq-mpack-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr));
   gap: 14px;
   padding: 4px 2px;
 }

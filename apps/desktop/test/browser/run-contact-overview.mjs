@@ -41,7 +41,7 @@ try {
   const output = process.env.WEQ_OVERVIEW_ARTIFACTS;
   if (output) await mkdir(output, { recursive: true });
   let cases = 0;
-  for (const width of [320, 390, 1180]) {
+  for (const width of [320, 375, 390, 430, 1180]) {
     const page = await browser.newPage({
       viewport: { width, height: 900 },
       reducedMotion: 'reduce',
@@ -69,6 +69,84 @@ try {
           },
           { theme, preset },
         );
+        const checkRelhome = async () => {
+          await page.locator('.chat-main .weq-relhome').waitFor({ state: 'visible' });
+          await page.locator('.weq-relhome-stats > div').first().waitFor({ state: 'visible' });
+          const clipCheck = await page.evaluate(() => {
+            const relhome = document.querySelector('.weq-relhome');
+            const embed = document.querySelector('.weq-graph-embed-home');
+            const inner = document.querySelector('.weq-relhome-inner');
+            if (!relhome || !embed || !inner) {
+              return {
+                missing: [!relhome && 'relhome', !embed && 'embed', !inner && 'inner'].filter(
+                  Boolean,
+                ),
+              };
+            }
+            const rr = relhome.getBoundingClientRect();
+            const er = embed.getBoundingClientRect();
+            const style = getComputedStyle(relhome);
+            const contentLeft =
+              rr.left + relhome.clientLeft + (Number.parseFloat(style.paddingLeft) || 0);
+            const contentRight =
+              rr.left +
+              relhome.clientLeft +
+              relhome.clientWidth -
+              (Number.parseFloat(style.paddingRight) || 0);
+            const statCards = [...document.querySelectorAll('.weq-relhome-stats > div')];
+            const requiredSelectors = [
+              '.weq-relhome-badge',
+              '.weq-relhome-title',
+              '.weq-relhome-sub',
+              '.weq-relhome-cta',
+              '.weq-relhome-refresh',
+              '.weq-relhome-hint',
+            ];
+            const missing = requiredSelectors.filter((sel) => !document.querySelector(sel));
+            const items = [
+              inner,
+              ...requiredSelectors.map((sel) => document.querySelector(sel)).filter(Boolean),
+              ...statCards,
+            ];
+            const clipped = items
+              .map((el) => {
+                const r = el.getBoundingClientRect();
+                return {
+                  cls: el.className || el.tagName,
+                  left: Math.round(r.left - contentLeft),
+                  right: Math.round(r.right - contentRight),
+                };
+              })
+              .filter((x) => x.left < -1 || x.right > 1);
+            return {
+              missing,
+              statCount: statCards.length,
+              relhomeOverflow: relhome.scrollWidth - relhome.clientWidth,
+              embedOverflow: embed.scrollWidth - embed.clientWidth,
+              embedRightDiff: Math.abs(Math.round(rr.right - er.right)),
+              clipped,
+            };
+          });
+          assert.deepEqual(
+            {
+              missing: clipCheck.missing,
+              statCount: clipCheck.statCount,
+              relhomeOverflow: clipCheck.relhomeOverflow > 1,
+              embedOverflow: clipCheck.embedOverflow > 1,
+              embedRightDiff: clipCheck.embedRightDiff > 1,
+              clipped: clipCheck.clipped,
+            },
+            {
+              missing: [],
+              statCount: 3,
+              relhomeOverflow: false,
+              embedOverflow: false,
+              embedRightDiff: false,
+              clipped: [],
+            },
+            `${width}/${preset}/${theme}: ${JSON.stringify(clipCheck)}`,
+          );
+        };
         if (width <= 760) {
           await page.locator('[data-mobile-tab="more"]').click();
           const entry = page.locator('.weq-mobile-more').getByRole('button', {
@@ -77,7 +155,7 @@ try {
           });
           await entry.waitFor({ state: 'visible' });
           await entry.click();
-          await page.locator('.chat-main .weq-relhome').waitFor({ state: 'visible' });
+          await checkRelhome();
           const back = page.getByRole('button', { name: '返回', exact: true });
           await back.waitFor({ state: 'visible' });
           if (output && preset === 'yunli')
@@ -91,7 +169,7 @@ try {
           });
           await entry.waitFor({ state: 'visible' });
           await entry.click();
-          await page.locator('.chat-main .weq-relhome').waitFor({ state: 'visible' });
+          await checkRelhome();
           if (output && preset === 'yunli')
             await page.screenshot({ path: resolve(output, `${width}-${theme}-overview.png`) });
           await page

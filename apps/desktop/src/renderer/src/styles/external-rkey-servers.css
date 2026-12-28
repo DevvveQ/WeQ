@@ -130,11 +130,13 @@
 /* 导入/编辑表单 */
 .weq-set-server-form {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
 }
 
 .weq-set-server-form-wrap {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   margin-top: 4px;
   padding-top: 14px;
@@ -147,12 +149,28 @@
   color: #374151;
 }
 
+.weq-set-server-form .weq-set-row {
+  flex-wrap: wrap;
+  row-gap: 6px;
+  min-width: 0;
+}
+
+.weq-set-server-form .weq-set-row-ctrl {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+}
+
 .weq-set-input-wide {
+  box-sizing: border-box;
   width: 260px;
+  max-width: 100%;
 }
 
 .weq-set-tokenfield {
+  box-sizing: border-box;
   width: 260px;
+  max-width: 100%;
   padding: 4px 10px;
 }
 
