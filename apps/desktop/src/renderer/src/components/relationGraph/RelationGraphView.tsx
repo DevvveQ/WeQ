@@ -23,6 +23,8 @@ import {
   useContext,
   useDeferredValue,
   useEffect,
+  useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -35,10 +37,12 @@ import {
   CheckCheck,
   ChevronDown,
   ChevronLeft,
+  ChevronUp,
   Crosshair,
   LayoutGrid,
   RefreshCw,
   Search,
+  SlidersHorizontal,
   Table2,
   UserRound,
   Users,
@@ -57,6 +61,7 @@ import { WindowedList } from '../WindowedList';
 import { useMultiSelection } from '../../hooks/useMultiSelection';
 import { ConversationDirectoryContext } from '../../lib/conversationDirectory';
 import { useRenderDocument } from '../../lib/renderDocument';
+import { useSurfaceEscapeDismissal } from '../../lib/surfaceEscape';
 import { filterByName } from '../../lib/nameSearch';
 import { GroupProfileDialog } from '../../im-template/template/profilePanes';
 import { sharedGroupConversation } from '../ark/groupShareCard';
@@ -263,12 +268,56 @@ export function RelationGraphView({
   const { refresh, refreshing, ready, binding } = memberRefresh;
   const refreshDetails = <MemberRefreshProgress {...memberRefresh} />;
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [controlsOpen, setControlsOpen] = useState(false);
+  const [compactControls, setCompactControls] = useState(false);
+  const [overlayInset, setOverlayInset] = useState(84);
+  const embedRef = useRef<HTMLElement | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const overlayRef = useRef<HTMLDivElement | null>(null);
+  const controlsToggleRef = useRef<HTMLButtonElement | null>(null);
+  const controlsBodyRef = useRef<HTMLDivElement | null>(null);
+  const controlsBodyId = useId();
   const [pair, setPair] = usePageState<OverlapPairSelection | null>(
     'selected-pair',
     null,
     pairSchema,
   );
   const cacheScope = useContext(SnapshotContext)?.data;
+
+  const closeControls = useCallback(() => {
+    setControlsOpen(false);
+    controlsToggleRef.current?.focus({ preventScroll: true });
+  }, []);
+  useSurfaceEscapeDismissal(
+    controlsBodyRef,
+    closeControls,
+    entered && compactControls && controlsOpen,
+    false,
+  );
+
+  useLayoutEffect(() => {
+    const embed = embedRef.current;
+    const stage = stageRef.current;
+    const overlay = overlayRef.current;
+    if (!entered || !embed || !stage || !overlay) return undefined;
+    const measure = () => {
+      const nextCompact = embed.clientWidth <= 820;
+      setCompactControls((current) => (current === nextCompact ? current : nextCompact));
+      const nextInset = Math.max(
+        0,
+        Math.ceil(overlay.getBoundingClientRect().bottom - stage.getBoundingClientRect().top + 8),
+      );
+      stage.style.setProperty('--weq-graph-overlay-inset', `${nextInset}px`);
+      setOverlayInset((current) => (current === nextInset ? current : nextInset));
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(measure);
+    observer.observe(embed);
+    observer.observe(stage);
+    observer.observe(overlay);
+    return () => observer.disconnect();
+  }, [entered]);
 
   const {
     stats,
@@ -403,11 +452,37 @@ export function RelationGraphView({
   // 页面快照保存群友或群聊的上限，滑块显示含「我」的节点总数。
   const maxNodes = graph ? availableNodeCount + 1 : 0;
   const filterActive = settings.groupFilterMode !== 'all';
+  const overlapThresholdMin = settings.overlapDirection === 'small' ? 0 : 1;
+  const overlapThresholdMax = overlap ? Math.max(2, Math.min(60, overlap.maxWeight)) : 60;
+  const displayedOverlapThreshold = overlap
+    ? clampNumber(settings.overlapThreshold, overlapThresholdMin, overlapThresholdMax)
+    : settings.overlapThreshold;
+  const overlapLimitMax = Math.max(6, Math.min(80, data?.groups.length || 30));
+  const filterSummary = filterActive
+    ? `${settings.groupFilterMode === 'blacklist' ? '黑名单' : '白名单'} ${settings.groupFilter.length} 群`
+    : '';
+  const controlsSummary = overlapMode
+    ? [
+        `${overlap ? overlap.groups.length : clampNumber(settings.overlapGroupLimit, 6, overlapLimitMax)} 群`,
+        `${settings.overlapDirection === 'small' ? '≤' : '≥'} ${displayedOverlapThreshold}`,
+        settings.overlapDirection === 'small' ? '少交集' : '',
+        filterSummary,
+      ]
+        .filter(Boolean)
+        .join('，')
+    : [
+        `${graph ? graph.nodes.length : settings.nodeLimit + 1} 节点`,
+        commonRange ? `≥ ${settings.minCommon}` : '',
+        mode === 'people' && settings.friendsOnly ? '仅好友' : '',
+        filterSummary,
+      ]
+        .filter(Boolean)
+        .join('，');
 
   return (
-    <section className="weq-graph-embed">
-      <div className="weq-graph-stage">
-        <div className="weq-graph-overlay">
+    <section ref={embedRef} className="weq-graph-embed">
+      <div ref={stageRef} className="weq-graph-stage">
+        <div ref={overlayRef} className="weq-graph-overlay">
           <div className="weq-graph-overlay-bar">
             <button
               className="weq-graph-icon-btn"
@@ -496,6 +571,7 @@ export function RelationGraphView({
               model={overlap}
               showAvatars={settings.showAvatars}
               direction={settings.overlapDirection}
+              topInset={overlayInset}
               onOpenPair={setPair}
             />
           ) : (
@@ -624,193 +700,223 @@ export function RelationGraphView({
         ) : null}
       </div>
 
-      <div className={`weq-graph-controls${overlapMode ? ' is-overlap' : ''}`}>
-        {overlapMode && overlap ? (
-          <>
-            <div className="weq-graph-col weq-graph-col-sliders">
-              <RangeControl
-                value={settings.overlapGroupLimit}
-                min={6}
-                max={Math.max(6, Math.min(80, data?.groups.length || 30))}
-                step={2}
-                onCommit={(value) => patch({ overlapGroupLimit: value })}
-                label="参与计算的群数"
-              />
-              <RangeControl
-                value={settings.overlapThreshold}
-                min={settings.overlapDirection === 'small' ? 0 : 1}
-                max={Math.max(2, Math.min(60, overlap.maxWeight))}
-                step={1}
-                onCommit={(value) => patch({ overlapThreshold: value })}
-                label={settings.overlapDirection === 'small' ? '最多共同成员' : '最少共同成员'}
-                unit={settings.overlapDirection === 'small' ? '≤' : '≥'}
-              />
-            </div>
-
-            <div className="weq-graph-col">
-              <span className="weq-graph-col-label">交集显示</span>
-              <Segmented
-                small
-                value={settings.overlapDirection}
-                onChange={(direction) => patch({ overlapDirection: direction as OverlapDirection })}
-                options={[
-                  {
-                    value: 'large',
-                    label: '多交集',
-                    title: '只看共同成员达到阈值的群对，找出同一批人常在的群',
-                  },
-                  {
-                    value: 'small',
-                    label: '少交集',
-                    title: '只看共同成员不超过阈值的群对（含 0 人交集），找出彼此几乎没交集的群',
-                  },
-                ]}
-              />
-              <Toggle
-                label="显示群头像"
-                checked={settings.showAvatars}
-                onChange={(value) => patch({ showAvatars: value })}
-              />
-              <Toggle
-                label="格子里写人数"
-                checked={settings.showValues}
-                onChange={(value) => patch({ showValues: value })}
-              />
-            </div>
-
-            <div className="weq-graph-col weq-graph-col-filter">
-              <span className="weq-graph-col-label">
-                <LayoutGrid size={13} />
-                排序与过滤
-              </span>
-              <Segmented
-                small
-                value={settings.overlapSort}
-                onChange={(sort) => patch({ overlapSort: sort as GraphSettings['overlapSort'] })}
-                options={[
-                  { value: 'overlap', label: '重合总量' },
-                  { value: 'size', label: '群规模' },
-                  { value: 'name', label: '群名' },
-                ]}
-              />
-              <Segmented
-                small
-                value={settings.groupFilterMode}
-                onChange={(next) => patch({ groupFilterMode: next as GroupFilterMode })}
-                options={GROUP_FILTER_MODE_OPTIONS}
-              />
-              <GroupFilterButton
-                active={filterActive}
-                count={settings.groupFilter.length}
-                onClick={() => setPickerOpen(true)}
-                disabled={groupOptions.length === 0}
-              />
-            </div>
-          </>
-        ) : (
-          <>
-            <div className="weq-graph-col weq-graph-col-sliders">
-              <span className="weq-graph-col-label">范围</span>
-              <RangeControl
-                key={mode}
-                value={settings.nodeLimit + 1}
-                min={graph ? 1 : 0}
-                max={maxNodes}
-                squareRoot
-                onPreview={(value) => nodeCountControl.current?.preview(value)}
-                onCommit={(value) => {
-                  const save = () => {
-                    setSettings((current) =>
-                      current.nodeLimit === value - 1
-                        ? current
-                        : { ...current, nodeLimit: value - 1 },
-                    );
-                  };
-                  if (nodeCountControl.current) nodeCountControl.current.commit(value, save);
-                  else save();
-                }}
-                label="节点数量"
-              />
-              {commonRange ? (
+      <div
+        className={`weq-graph-controls${overlapMode ? ' is-overlap' : ''}${controlsOpen ? ' is-open' : ''}`}
+      >
+        <button
+          ref={controlsToggleRef}
+          type="button"
+          className="weq-graph-controls-toggle"
+          aria-expanded={controlsOpen}
+          aria-controls={controlsBodyId}
+          onClick={() => setControlsOpen((open) => !open)}
+        >
+          <SlidersHorizontal size={14} aria-hidden />
+          <span className="weq-graph-controls-toggle-label">筛选与设置</span>
+          <span className="weq-graph-controls-summary">
+            <NumericText>{controlsSummary}</NumericText>
+          </span>
+          <ChevronUp size={15} className="weq-graph-controls-chevron" aria-hidden />
+        </button>
+        <div
+          ref={controlsBodyRef}
+          id={controlsBodyId}
+          className="weq-graph-controls-body"
+          data-weq-escape-surface={compactControls && controlsOpen ? '' : undefined}
+        >
+          {overlapMode && overlap ? (
+            <>
+              <div className="weq-graph-col weq-graph-col-sliders">
                 <RangeControl
-                  value={settings.minCommon}
-                  min={commonRange.min}
-                  max={commonRange.max}
+                  value={settings.overlapGroupLimit}
+                  min={6}
+                  max={overlapLimitMax}
+                  step={2}
+                  onCommit={(value) => patch({ overlapGroupLimit: value })}
+                  label="参与计算的群数"
+                />
+                <RangeControl
+                  value={settings.overlapThreshold}
+                  min={overlapThresholdMin}
+                  max={overlapThresholdMax}
                   step={1}
-                  onCommit={(value) => patch({ minCommon: value })}
-                  label={commonRange.label}
-                  unit="≥"
+                  onCommit={(value) => patch({ overlapThreshold: value })}
+                  label={settings.overlapDirection === 'small' ? '最多共同成员' : '最少共同成员'}
+                  unit={settings.overlapDirection === 'small' ? '≤' : '≥'}
                 />
-              ) : null}
-            </div>
+              </div>
 
-            <div className="weq-graph-col">
-              <span className="weq-graph-col-label">显示与权重</span>
-              <RangeControl
-                key={mode}
-                value={repulsionPercent}
-                min={GRAPH_REPULSION.min}
-                max={GRAPH_REPULSION.max}
-                step={GRAPH_REPULSION.step}
-                disabled={!graph || graph.nodes.length < 2}
-                onPreview={(value) =>
-                  setRepulsionPreview(mode === 'groups' ? groupRepulsionFromPercent(value) : value)
-                }
-                onCommit={(value) => {
-                  if (mode === 'groups') setGroupRepulsion(groupRepulsionFromPercent(value));
-                  else setPeopleRepulsion(value);
-                  setRepulsionPreview(null);
-                }}
-                label="斥力强度"
-                suffix="%"
-              />
-              <Toggle
-                label="悬停显示简介"
-                checked={showHoverSummary}
-                onChange={mode === 'groups' ? setShowGroupHoverSummary : setShowPeopleHoverSummary}
-              />
-              {mode === 'people' ? (
-                <Toggle
-                  label="密友值决定大小"
-                  checked={settings.intimacySize}
-                  onChange={(value) => patch({ intimacySize: value })}
+              <div className="weq-graph-col">
+                <span className="weq-graph-col-label">交集显示</span>
+                <Segmented
+                  small
+                  value={settings.overlapDirection}
+                  onChange={(direction) =>
+                    patch({ overlapDirection: direction as OverlapDirection })
+                  }
+                  options={[
+                    {
+                      value: 'large',
+                      label: '多交集',
+                      title: '只看共同成员达到阈值的群对，找出同一批人常在的群',
+                    },
+                    {
+                      value: 'small',
+                      label: '少交集',
+                      title: '只看共同成员不超过阈值的群对（含 0 人交集），找出彼此几乎没交集的群',
+                    },
+                  ]}
                 />
-              ) : (
                 <Toggle
-                  label="等级决定大小"
-                  checked={settings.groupLevelSize}
-                  onChange={(value) => patch({ groupLevelSize: value })}
+                  label="显示群头像"
+                  checked={settings.showAvatars}
+                  onChange={(value) => patch({ showAvatars: value })}
                 />
-              )}
-            </div>
+                <Toggle
+                  label="格子里写人数"
+                  checked={settings.showValues}
+                  onChange={(value) => patch({ showValues: value })}
+                />
+              </div>
 
-            <div className="weq-graph-col weq-graph-col-filter">
-              <span className="weq-graph-col-label">
-                <LayoutGrid size={13} />
-                筛选
-              </span>
-              {mode === 'people' ? (
-                <Toggle
-                  label="仅显示好友"
-                  checked={settings.friendsOnly}
-                  onChange={(value) => patch({ friendsOnly: value })}
+              <div className="weq-graph-col weq-graph-col-filter">
+                <span className="weq-graph-col-label">
+                  <LayoutGrid size={13} />
+                  排序与过滤
+                </span>
+                <Segmented
+                  small
+                  value={settings.overlapSort}
+                  onChange={(sort) => patch({ overlapSort: sort as GraphSettings['overlapSort'] })}
+                  options={[
+                    { value: 'overlap', label: '重合总量' },
+                    { value: 'size', label: '群规模' },
+                    { value: 'name', label: '群名' },
+                  ]}
                 />
-              ) : null}
-              <Segmented
-                small
-                value={settings.groupFilterMode}
-                onChange={(next) => patch({ groupFilterMode: next as GroupFilterMode })}
-                options={GROUP_FILTER_MODE_OPTIONS}
-              />
-              <GroupFilterButton
-                active={filterActive}
-                count={settings.groupFilter.length}
-                onClick={() => setPickerOpen(true)}
-                disabled={groupOptions.length === 0}
-              />
-            </div>
-          </>
-        )}
+                <Segmented
+                  small
+                  value={settings.groupFilterMode}
+                  onChange={(next) => patch({ groupFilterMode: next as GroupFilterMode })}
+                  options={GROUP_FILTER_MODE_OPTIONS}
+                />
+                <GroupFilterButton
+                  active={filterActive}
+                  count={settings.groupFilter.length}
+                  onClick={() => setPickerOpen(true)}
+                  disabled={groupOptions.length === 0}
+                />
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="weq-graph-col weq-graph-col-sliders">
+                <span className="weq-graph-col-label">范围</span>
+                <RangeControl
+                  key={mode}
+                  value={settings.nodeLimit + 1}
+                  min={graph ? 1 : 0}
+                  max={maxNodes}
+                  squareRoot
+                  onPreview={(value) => nodeCountControl.current?.preview(value)}
+                  onCommit={(value) => {
+                    const save = () => {
+                      setSettings((current) =>
+                        current.nodeLimit === value - 1
+                          ? current
+                          : { ...current, nodeLimit: value - 1 },
+                      );
+                    };
+                    if (nodeCountControl.current) nodeCountControl.current.commit(value, save);
+                    else save();
+                  }}
+                  label="节点数量"
+                />
+                {commonRange ? (
+                  <RangeControl
+                    value={settings.minCommon}
+                    min={commonRange.min}
+                    max={commonRange.max}
+                    step={1}
+                    onCommit={(value) => patch({ minCommon: value })}
+                    label={commonRange.label}
+                    unit="≥"
+                  />
+                ) : null}
+              </div>
+
+              <div className="weq-graph-col">
+                <span className="weq-graph-col-label">显示与权重</span>
+                <RangeControl
+                  key={mode}
+                  value={repulsionPercent}
+                  min={GRAPH_REPULSION.min}
+                  max={GRAPH_REPULSION.max}
+                  step={GRAPH_REPULSION.step}
+                  disabled={!graph || graph.nodes.length < 2}
+                  onPreview={(value) =>
+                    setRepulsionPreview(
+                      mode === 'groups' ? groupRepulsionFromPercent(value) : value,
+                    )
+                  }
+                  onCommit={(value) => {
+                    if (mode === 'groups') setGroupRepulsion(groupRepulsionFromPercent(value));
+                    else setPeopleRepulsion(value);
+                    setRepulsionPreview(null);
+                  }}
+                  label="斥力强度"
+                  suffix="%"
+                />
+                <Toggle
+                  label="悬停显示简介"
+                  checked={showHoverSummary}
+                  onChange={
+                    mode === 'groups' ? setShowGroupHoverSummary : setShowPeopleHoverSummary
+                  }
+                />
+                {mode === 'people' ? (
+                  <Toggle
+                    label="密友值决定大小"
+                    checked={settings.intimacySize}
+                    onChange={(value) => patch({ intimacySize: value })}
+                  />
+                ) : (
+                  <Toggle
+                    label="等级决定大小"
+                    checked={settings.groupLevelSize}
+                    onChange={(value) => patch({ groupLevelSize: value })}
+                  />
+                )}
+              </div>
+
+              <div className="weq-graph-col weq-graph-col-filter">
+                <span className="weq-graph-col-label">
+                  <LayoutGrid size={13} />
+                  筛选
+                </span>
+                {mode === 'people' ? (
+                  <Toggle
+                    label="仅显示好友"
+                    checked={settings.friendsOnly}
+                    onChange={(value) => patch({ friendsOnly: value })}
+                  />
+                ) : null}
+                <Segmented
+                  small
+                  value={settings.groupFilterMode}
+                  onChange={(next) => patch({ groupFilterMode: next as GroupFilterMode })}
+                  options={GROUP_FILTER_MODE_OPTIONS}
+                />
+                <GroupFilterButton
+                  active={filterActive}
+                  count={settings.groupFilter.length}
+                  onClick={() => setPickerOpen(true)}
+                  disabled={groupOptions.length === 0}
+                />
+              </div>
+            </>
+          )}
+        </div>
       </div>
 
       {pickerOpen ? (
