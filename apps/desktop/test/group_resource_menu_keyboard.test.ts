@@ -7,10 +7,6 @@ import { ConversationActionsMenu } from '../src/renderer/src/components/Conversa
 import { useMultiSelection } from '../src/renderer/src/hooks/useMultiSelection';
 import { RenderDocumentContext } from '../src/renderer/src/lib/renderDocument';
 
-vi.mock('../src/renderer/src/components/RemoteShellMenus', () => ({
-  RemoteShellMenuItem: () => null,
-}));
-
 afterEach(() => vi.unstubAllGlobals());
 
 it('系统子窗菜单的 Esc 不被背后的文件多选监听抢走，收起后仍可清除文件选择', () => {

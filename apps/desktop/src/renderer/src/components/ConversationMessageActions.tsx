@@ -230,19 +230,9 @@ export function ConversationMessageActions({
           },
         ]
       : []),
-    ...(remoteShell
-      ? [
-          {
-            label: '连接菜单',
-            icon: <Ellipsis size={16} />,
-            action: () => window.weqRemoteShell?.openMenu(),
-            separatorBefore: true,
-          },
-        ]
-      : []),
   ];
   if (tools[0]) tools[0].separatorBefore = false;
-  const actions: ConversationMenuAction[] = [
+  const conversationActions: ConversationMenuAction[] = [
     ...(onBug
       ? [
           {
@@ -277,7 +267,20 @@ export function ConversationMessageActions({
       : []),
   ];
   // 没有宿主能力的虚拟对象不单独显示空工具栏。
-  const visible = !(actions.length === 1 && !tools.length);
+  const visible = !(conversationActions.length === 1 && !tools.length);
+  const actions: ConversationMenuAction[] = [
+    ...conversationActions,
+    ...(compact && remoteShell && visible
+      ? [
+          {
+            label: '连接菜单',
+            icon: <Ellipsis size={18} />,
+            action: () => window.weqRemoteShell?.openMenu(),
+            separatorBefore: true,
+          },
+        ]
+      : []),
+  ];
   useLayoutEffect(() => {
     onVisibleChange?.(visible);
     return () => onVisibleChange?.(false);

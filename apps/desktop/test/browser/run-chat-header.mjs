@@ -224,6 +224,7 @@ try {
           '消息',
           '工具',
           '会话设置',
+          '连接菜单',
         ];
         assert(JSON.stringify(labels) === JSON.stringify(expected), `一级菜单不一致：${labels}`);
         await menu().getByRole('menuitem', { name: '消息', exact: true }).click();
@@ -256,10 +257,10 @@ try {
           JSON.stringify(tools) ===
             JSON.stringify([
               '拉取漫游消息',
+              ...(kind === 'direct' ? ['幸运词'] : []),
               '会话分析',
               '导出聊天记录',
               ...(kind === 'group' ? ['导出群成员名单', '群聊侧栏'] : []),
-              '连接菜单',
             ]),
           `工具分组不一致：${tools}`,
         );
@@ -320,7 +321,7 @@ try {
   );
   await page.keyboard.press('End');
   assert(
-    (await page.evaluate(() => document.activeElement?.textContent)) === '会话设置',
+    (await page.evaluate(() => document.activeElement?.textContent)) === '连接菜单',
     '菜单键盘导航失败',
   );
   await page.setViewportSize({ width: 640, height: 320 });

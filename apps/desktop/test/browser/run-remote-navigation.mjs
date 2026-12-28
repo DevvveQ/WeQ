@@ -421,7 +421,6 @@ try {
   await page.getByText('合成会话', { exact: true }).first().click();
   assert.equal(await page.locator('.chat-header [aria-label="连接菜单"]').count(), 0);
   await page.getByRole('button', { name: '更多会话操作' }).click();
-  await page.getByRole('menuitem', { name: '工具', exact: true }).click();
   await page.getByRole('menuitem', { name: '连接菜单' }).click();
   assert.equal(await page.locator('body').getAttribute('data-menu-calls'), '2');
   if (output) await page.screenshot({ path: resolve(output, 'remote-chat-dark.png') });

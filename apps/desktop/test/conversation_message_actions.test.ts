@@ -192,4 +192,67 @@ describe('会话消息与工具菜单', () => {
       f.close();
     }
   });
+
+  it('Remote 连接菜单只在竖屏更多菜单一级末尾出现，不进入工具分组、宽屏工具栏或空虚拟会话', () => {
+    const openMenu = vi.fn();
+    vi.stubGlobal('weqRemoteShell', { openMenu });
+
+    const mobile = mount(group, {
+      compact: true,
+      onSearch: vi.fn(),
+      onSettings: vi.fn(),
+    });
+    try {
+      mobile.open('更多会话操作');
+      const items = [...mobile.host.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')];
+      expect(items.map((node) => node.textContent)).toEqual([
+        '搜索',
+        '工具',
+        '会话设置',
+        '连接菜单',
+      ]);
+      expect(items.at(-1)?.classList.contains('has-separator')).toBe(true);
+      mobile.click('工具');
+      const toolItems = [
+        ...mobile.host.querySelectorAll<HTMLButtonElement>(
+          '[role="group"][aria-label="工具"] [role="menuitem"]',
+        ),
+      ].map((node) => node.textContent);
+      expect(toolItems).not.toContain('连接菜单');
+      mobile.click('连接菜单');
+      expect(mobile.host.querySelector('[role="menu"]')).toBeNull();
+      expect(openMenu).toHaveBeenCalledOnce();
+    } finally {
+      mobile.close();
+    }
+
+    const wide = mount(group, {
+      compact: false,
+      onSearch: vi.fn(),
+      onSettings: vi.fn(),
+    });
+    try {
+      expect(wide.host.querySelector('[aria-label="连接菜单"]')).toBeNull();
+      wide.open('工具');
+      expect(
+        [...wide.host.querySelectorAll('[role="menuitem"]')].map((node) => node.textContent),
+      ).not.toContain('连接菜单');
+    } finally {
+      wide.close();
+    }
+
+    const virtualCompact = mount({ ...group, id: 'virtual:group' }, { compact: true });
+    try {
+      expect(virtualCompact.host.querySelector('[aria-label="更多会话操作"]')).toBeNull();
+    } finally {
+      virtualCompact.close();
+    }
+
+    const virtualWide = mount({ ...group, id: 'virtual:group' }, { compact: false });
+    try {
+      expect(virtualWide.host.querySelector('[aria-label="工具"]')).toBeNull();
+    } finally {
+      virtualWide.close();
+    }
+  });
 });

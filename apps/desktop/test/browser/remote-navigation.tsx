@@ -143,7 +143,11 @@ function Fixture() {
                   <ChatHeader
                     title="合成会话"
                     actions={
-                      <ConversationMessageActions compact conversation={conversations[0]!} />
+                      <ConversationMessageActions
+                        compact
+                        conversation={conversations[0]!}
+                        onSearch={noop}
+                      />
                     }
                     onBack={shell.backConversation}
                   />
