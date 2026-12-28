@@ -1047,7 +1047,7 @@ html[data-theme='dark'] .msg-reaction.is-self .msg-reaction-count {
 }
 
 .reaction-likers-row.is-skeleton {
-  animation: weq-loading-delay 120ms step-end both;
+  animation: var(--weq-loading-delay-animation, weq-loading-delay 260ms ease-out both);
 }
 
 .reaction-likers-skel {

@@ -486,7 +486,7 @@ function SettingsContent({
       <nav ref={setNav} className="weq-settings-nav" aria-label="设置页面">
         {!singleColumn && <div className="weq-settings-nav-heading">{directoryHeader}</div>}
         {keyword && (
-          <div className="weq-settings-nav-groups weq-settings-results" key={keyword}>
+          <div className="weq-settings-nav-groups weq-settings-results">
             <Suspense fallback={<p role="status">正在搜索…</p>}>
               <SettingsSearchResults keyword={keyword} surface={surface} onSelect={selectResult} />
             </Suspense>

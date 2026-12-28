@@ -32,6 +32,7 @@ import { createPortal } from 'react-dom';
 import { Crown, RefreshCw, X, Gift } from 'lucide-react';
 import { client } from '../trpc/client';
 import { QqAvatar } from './QqAvatar';
+import { ShimmerImage } from './ShimmerImage';
 import { ProfileAvatar } from './ProfileAvatar';
 import { useToast } from './Toast.shared';
 import { redbagSkinUrl, resourceUrl } from '../lib/resourceUrl';
@@ -242,7 +243,7 @@ function RedBagDetailDialog({
             <>
               {/* 封面底 + 顶部向下弧线：弧线以上露出封面，弧线以下由白板盖住，头像骑在弧线正中 */}
               <div className="weq-redbag-detail-hero">
-                <img
+                <ShimmerImage
                   className="weq-redbag-detail-cover"
                   src={cover}
                   alt=""
@@ -354,7 +355,7 @@ function RedBagDetailDialog({
           ) : (
             /* 无白板态：封面铺满整张卡片（开 / 领取结果 / 自己发的 都走这里） */
             <div className="weq-redbag-detail-plain">
-              <img
+              <ShimmerImage
                 className="weq-redbag-detail-cover"
                 src={cover}
                 alt=""

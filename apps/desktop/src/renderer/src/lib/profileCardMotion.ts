@@ -50,7 +50,9 @@ export function useProfileCardMotion(
   ref: RefObject<HTMLElement | null>,
   close?: () => void,
   trigger?: ProfileTrigger,
+  options?: { skipEnter?: boolean },
 ) {
+  const skipEnter = Boolean(options?.skipEnter);
   useLayoutEffect(() => {
     const element = ref.current;
     if (!element || !close) return;
@@ -65,13 +67,14 @@ export function useProfileCardMotion(
     const view = element?.ownerDocument.defaultView;
     if (!element || !view || !close) return;
     const reduced = view.matchMedia('(prefers-reduced-motion: reduce)');
-    const enter = reduced.matches
-      ? undefined
-      : element.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 150, easing: 'ease-out' });
+    const enter =
+      skipEnter || reduced.matches
+        ? undefined
+        : element.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 150, easing: 'ease-out' });
     void enter?.finished.catch(() => {});
     return () => {
       fadeRemovedSurface(element);
       enter?.cancel();
     };
-  }, [ref, close]);
+  }, [ref, close, skipEnter]);
 }

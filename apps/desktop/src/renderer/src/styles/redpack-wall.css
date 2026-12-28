@@ -108,7 +108,7 @@ html[data-theme='dark'] .weq-redpack-wall-media {
 /* ── 骨架 / 空态 ──────────────────────────────────────────────────────── */
 
 .weq-redpack-wall-skeleton {
-  animation: weq-loading-delay 120ms step-end both;
+  animation: var(--weq-loading-delay-animation, weq-loading-delay 260ms ease-out both);
 }
 
 .weq-redpack-wall-skel {

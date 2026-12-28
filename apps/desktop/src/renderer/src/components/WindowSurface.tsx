@@ -24,6 +24,10 @@ import { useSurfaceOutside } from '../lib/surfaceOutside';
 import { visibleViewport } from '../lib/visibleViewport';
 import { useMobileWebViewport } from '../hooks/useMobileWebViewport';
 import { useSurfaceRemovalFade } from '../hooks/useSurfaceRemovalFade';
+import {
+  useDeferredSurfaceHandoff,
+  useDeferredSurfaceRegistration,
+} from '../lib/deferredSurfaceHandoff';
 import { IS_WEB } from '../lib/target.shared';
 
 type Box = { x: number; y: number; width: number; height: number };
@@ -83,6 +87,7 @@ export function WindowSurface({
   dismissOnOutside = true,
   enterMotion = true,
   exitFade = true,
+  deferredPlaceholder = false,
   parentScope,
   parentScopeChain,
 }: {
@@ -101,6 +106,7 @@ export function WindowSurface({
   dismissOnOutside?: boolean;
   enterMotion?: boolean;
   exitFade?: boolean;
+  deferredPlaceholder?: boolean;
   parentScope?: symbol;
   parentScopeChain?: readonly symbol[];
 }) {
@@ -108,9 +114,13 @@ export function WindowSurface({
   const view = document.defaultView;
   const tabActive = useTabActive();
   const active = tabActive && open;
+  useDeferredSurfaceRegistration(document, 'window', active && deferredPlaceholder);
+  const handedOff = useDeferredSurfaceHandoff(document, 'window', active, deferredPlaceholder);
+  const effectiveEnterMotion = enterMotion && !deferredPlaceholder && !handedOff;
+  const effectiveExitFade = exitFade && !deferredPlaceholder;
   const card = useRef<HTMLDivElement>(null);
   const layerRef = useRef<HTMLDivElement>(null);
-  useSurfaceRemovalFade(layerRef, { enabled: active && exitFade });
+  useSurfaceRemovalFade(layerRef, { enabled: active && effectiveExitFade });
   useMobileWebViewport(layerRef, active && IS_WEB);
   const placement = useOverlayAnchor(card, active, false, anchor);
   const origin = mode === 'floating' && centered ? null : placement.anchor;
@@ -294,7 +304,7 @@ export function WindowSurface({
         aria-labelledby={role === 'dialog' ? labelledBy : undefined}
         aria-label={role === 'dialog' && !labelledBy ? title : undefined}
         data-resize-edges={mode === 'floating' && resizeEdges ? '' : undefined}
-        data-no-enter-motion={!enterMotion || undefined}
+        data-no-enter-motion={!effectiveEnterMotion || undefined}
         className={`weq-window-surface is-${mode}${className ? ` ${className}` : ''}`}
         style={{ left: box.x, top: box.y, width: box.width, height: box.height }}
         onPointerDownCapture={start}

@@ -107,6 +107,7 @@ const QzoneAlbumContent = lazyPanel<QzoneAlbumDialogProps>(
       <Modal
         presentation={presentation}
         title="空间相册"
+        deferredPlaceholder
         onClose={onClose}
         width={1080}
         labelledBy="weq-qzone-album-title"
@@ -177,6 +178,7 @@ function ProfileLoading({
     <OverlayLayer
       presentation="popover"
       fade={false}
+      deferredPlaceholder
       anchor={anchor}
       className={className}
       onClose={onClose}
@@ -195,7 +197,13 @@ function ProfileLoading({
 
 function DeviceProfileLoading({ onClose }: { onClose: () => void }) {
   return (
-    <OverlayLayer presentation="modal" fade={false} className="weq-profile-layer" onClose={onClose}>
+    <OverlayLayer
+      presentation="modal"
+      fade={false}
+      deferredPlaceholder
+      className="weq-profile-layer"
+      onClose={onClose}
+    >
       <section className="weq-profile-dialog" role="dialog" aria-label="设备信息" aria-busy="true">
         <PanelLoading>正在加载名片…</PanelLoading>
       </section>
@@ -230,6 +238,7 @@ function GroupMemberDialogLoading({
   return (
     <OverlayLayer
       fade={false}
+      deferredPlaceholder
       presentation={presentation}
       title={title}
       className="modal-scrim group-member-scrim"
@@ -382,6 +391,7 @@ export const MediaPreview = lazyPanel<ComponentProps<typeof import('./MediaPrevi
     return item ? (
       <MediaPreviewShell
         active={active}
+        deferredPlaceholder
         ownerDocument={ownerDocument}
         title={item.title || label || (item.kind === 'image' ? '图片预览' : '视频预览')}
         ariaLabel={label}
@@ -415,6 +425,7 @@ function GroupFeatureLoading({
       embedded={embedded}
       anchor={anchor}
       presentation={presentation}
+      deferredPlaceholder
       title={frame.title}
       className={frame.layerClass(presentation)}
       onClose={onClose}
@@ -452,6 +463,7 @@ function GroupEventsLoading({ groupName, onClose }: { groupName: string; onClose
     <OverlayLayer
       presentation={presentation}
       fade={false}
+      deferredPlaceholder
       title={title}
       className={layerClass}
       onClose={onClose}
@@ -494,6 +506,7 @@ function GroupLeftMembersLoading({
     <OverlayLayer
       presentation={presentation}
       fade={false}
+      deferredPlaceholder
       title={title}
       className={layerClass}
       onClose={onClose}
@@ -627,6 +640,7 @@ export const ChatRecordsModal = lazyPanel<
       presentation="floating"
       centered
       resizeEdges
+      deferredPlaceholder
       width={960}
       labelledBy="weq-chatrecords-title"
       onClose={onClose}
@@ -745,6 +759,7 @@ export const ConversationSettingsDialog = lazyPanel<
       presentation="anchored"
       anchor={anchor}
       title="会话设置"
+      deferredPlaceholder
       className="weq-conversation-settings-pane"
       onClose={onClose}
     >

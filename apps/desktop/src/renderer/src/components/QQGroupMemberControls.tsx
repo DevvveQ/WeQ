@@ -2,6 +2,7 @@ import { RefreshCw } from 'lucide-react';
 import { Fragment, useContext, useState } from 'react';
 import { trpc } from '../trpc/client';
 import { useQQWriteSession } from '../hooks/useQQWriteSession';
+import { useStableAccountScopeKey } from '../hooks/useStableAccountScopeKey';
 import { QQWriteResult, QQWriteTextRow } from './QQWriteControls';
 import { useQQAutoRefresh } from '../hooks/useQQAutoRefresh';
 import { groupMemberEditing } from '../lib/groupMemberEditing';
@@ -127,12 +128,15 @@ export function QQGroupMemberEditor({
     matched && state.data?.isSelf === true,
   );
   const disabled = !session.available || session.busy;
+  const fallbackScopeKey = useStableAccountScopeKey(
+    session.binding?.expectedAccountUin,
+    session.binding?.expectedAccountConfigId,
+  );
+  const scopeKey = session.scopeKey ?? fallbackScopeKey;
   if (!valid) return null;
   if (profile)
     return (
-      <Fragment
-        key={`${session.binding?.expectedAccountUin}:${session.binding?.expectedAccountConfigId}:${groupCode}:${uid}`}
-      >
+      <Fragment key={`${scopeKey}:${groupCode}:${uid}`}>
         {field !== 'title' ? (
           <MemberProfileField
             label="群昵称"
@@ -253,9 +257,7 @@ export function QQGroupMemberEditor({
       )}
       <QQWriteResult result={session.result} />
       {state.error && <p role="alert">{state.error.message}</p>}
-      <div
-        key={`${session.binding?.expectedAccountUin}:${session.binding?.expectedAccountConfigId}:${groupCode}:${uid}`}
-      >
+      <div key={`${scopeKey}:${groupCode}:${uid}`}>
         {field !== 'title' && permissions.card && (
           <QQWriteTextRow
             label="群昵称"

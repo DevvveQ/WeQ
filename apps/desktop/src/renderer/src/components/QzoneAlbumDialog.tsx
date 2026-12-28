@@ -1042,12 +1042,8 @@ function OpenQzoneAlbumDialog({
         {offline && (albums || hasMedia) ? (
           <p className="weq-qzn-status">QQ 当前不可用，正在显示已读取的相册。</p>
         ) : null}
-        {access === null && !albumsError && !albums && !hasMedia ? (
-          <div className="weq-qzone-album-empty">
-            <Inbox size={26} />
-            <Loader2 size={18} className="weq-spin" />
-            <span>检查在线状态…</span>
-          </div>
+        {access === null && !albumsError && !albums && !hasMedia && !selected ? (
+          <AlbumListSkeleton />
         ) : offline && !albums && !hasMedia ? (
           <div className="weq-qzone-album-empty weq-qzone-album-offline">
             <Inbox size={26} />

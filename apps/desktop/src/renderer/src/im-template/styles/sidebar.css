@@ -668,7 +668,7 @@
   inset: 0;
   border-radius: inherit;
   pointer-events: none;
-  animation: weq-loading-delay 120ms step-end both;
+  animation: var(--weq-loading-delay-animation, weq-loading-delay 260ms ease-out both);
 }
 
 .avatar-shimmer {

@@ -41,7 +41,8 @@ export function ChatMediaGallery({
   const policy = useExportSavePolicy();
   const bindingRef = useRef(policy.binding);
   bindingRef.current = policy.binding;
-  const identity = `${policy.binding?.expectedAccountConfigId}:${policy.binding?.expectedAccountUin}:${scopeKey}`;
+  const filterKey = filter ? JSON.stringify(filter) : '';
+  const identity = `${policy.binding?.expectedAccountConfigId}:${policy.binding?.expectedAccountUin}:${scopeKey}:${filterKey}`;
   const handle = useRef<ReturnType<typeof openMediaPreview> | null>(null);
   const mediaFor = useCallback(
     (rows: GalleryMessage[]) => {

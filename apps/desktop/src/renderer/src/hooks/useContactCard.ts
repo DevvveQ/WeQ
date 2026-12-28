@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { normalizeContactCard, type ContactCardSettings } from '@weq/service/contact-card';
 import { client, trpc } from '../trpc/client';
 import { useQQWriteSession, type QQWriteBinding } from './useQQWriteSession';
+import { useStableAccountScopeKey } from './useStableAccountScopeKey';
 import type { Contact, GroupMember, User } from '../im-template/template/types';
 import { useTabActive } from '../components/RetainedTabs.shared';
 import { resolveAvatar } from '../lib/avatarResolver';
@@ -116,5 +117,15 @@ export function useContactProfile(person: ProfilePerson) {
             : (local.customStatus?.desc ?? person.customStatus),
       }
     : { ...person, avatarUrl: person.avatarUrl || resolveAvatar({ uin }) };
-  return { profile, session, scope, loading: enabled && query.isFetching };
+  const fallbackScopeKey = useStableAccountScopeKey(
+    session.binding?.expectedAccountUin,
+    session.binding?.expectedAccountConfigId,
+  );
+  return {
+    profile,
+    session,
+    scope,
+    scopeKey: session.scopeKey ?? fallbackScopeKey,
+    loading: enabled && query.isFetching,
+  };
 }

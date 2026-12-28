@@ -14,6 +14,7 @@ import {
   useEffectEvent,
   useLayoutEffect,
   useContext,
+  useRef,
   useState,
   useSyncExternalStore,
   type ImgHTMLAttributes,
@@ -78,6 +79,8 @@ export function ShimmerImage({
   const messageImage = useContext(MessageImageContext);
   const tabActive = useTabActive();
   const [visible, setVisible] = useState(false);
+  const [observed, setObserved] = useState(false);
+  const decodeToken = useRef(0);
   const [dimensions, setDimensions] = useState<{ width: number; height: number } | null>(null);
   const avatarSrc = useAvatarUrl(rest.src, false);
   const source = avatarSrc ?? rest.src;
@@ -113,6 +116,9 @@ export function ShimmerImage({
   const observeLoading = (mediaLoading || readLocal) && rest.loading === 'lazy';
   const active = messageImage || (tabActive && ((!suspendOffscreen && !observeLoading) || visible));
   const enabled = !suspendOffscreen || active || retainedSource !== undefined;
+  // 首次相交探测尚未回调前保持延迟占位，避免离屏暂停图第 1 帧先闪灰框、第 2 帧再瞬间变透明。
+  const probingVisibility =
+    suspendOffscreen && tabActive && !observed && retainedSource === undefined && !messageImage;
   const directUrl = limited ? null : remoteImageSrc;
   const proxyUrl = abortableThumbnail && !rest.srcSet ? transportSrc : undefined;
   const managed = Boolean(directUrl || proxyUrl || readLocal);
@@ -245,6 +251,7 @@ export function ShimmerImage({
     if (messageImage || (!suspendOffscreen && !observeLoading) || !image) return;
     if (!tabActive) {
       setVisible(false);
+      setObserved(false);
       return;
     }
     const doc = image.ownerDocument;
@@ -252,7 +259,10 @@ export function ShimmerImage({
     let intersecting = !Observer;
     let disposed = false;
     const update = () => {
-      if (!disposed) setVisible(intersecting && doc.visibilityState !== 'hidden');
+      if (!disposed) {
+        setVisible(intersecting && doc.visibilityState !== 'hidden');
+        setObserved(true);
+      }
     };
     // 更换加载节点时保留可见性，等新节点的观察结果；不能先置 false 造成反复挂载。
     if (!Observer || doc.visibilityState === 'hidden') update();
@@ -276,6 +286,7 @@ export function ShimmerImage({
 
   // src 变化（首次挂载 / 失败回退换源）时重置；已缓存完成的直接显示，避免闪一下。
   useLayoutEffect(() => {
+    decodeToken.current += 1;
     if (
       displayedSrc &&
       image?.complete &&
@@ -290,12 +301,21 @@ export function ShimmerImage({
     setFailed(false);
   }, [displayedSrc, image, rest.srcSet]);
 
+  useEffect(
+    () => () => {
+      decodeToken.current += 1;
+    },
+    [],
+  );
+
+  const pendingPlaceholder = Boolean((enabled || probingVisibility) && src && !failed && !hint);
+
   return (
     <>
       {!enabled || !loaded ? (
         <span
           className="weq-image-placeholder"
-          data-pending={enabled && src && !failed && !hint ? '' : undefined}
+          data-pending={pendingPlaceholder ? '' : undefined}
           role={showRing ? undefined : 'img'}
           aria-label={failed ? `${alt || '图片'}未加载` : alt || '图片'}
         >
@@ -325,13 +345,26 @@ export function ShimmerImage({
         aria-hidden={!enabled || !loaded ? true : undefined}
         onLoad={(event) => {
           if (!enabled) return;
-          const image = event.currentTarget;
+          const current = event.currentTarget;
           // 保留固有比例，移除 src 后未知尺寸的图片也不能压塌时间线。
-          if (suspendOffscreen && image.naturalWidth && image.naturalHeight)
-            setDimensions({ width: image.naturalWidth, height: image.naturalHeight });
-          if (suspendOffscreen && !messageImage) cache?.remember(cacheKey, image, asset);
-          setLoaded(true);
+          if (suspendOffscreen && current.naturalWidth && current.naturalHeight)
+            setDimensions({ width: current.naturalWidth, height: current.naturalHeight });
+          if (suspendOffscreen && !messageImage) cache?.remember(cacheKey, current, asset);
           onLoad?.(event);
+          // decoding="async" 在 load 触发时像素可能尚未栅格化，等 decode 完成再撤占位避免闪白帧。
+          if (rest.decoding === 'async' && typeof current.decode === 'function') {
+            const token = ++decodeToken.current;
+            void current.decode().then(
+              () => {
+                if (decodeToken.current === token) setLoaded(true);
+              },
+              () => {
+                if (decodeToken.current === token) setLoaded(true);
+              },
+            );
+          } else {
+            setLoaded(true);
+          }
         }}
         onError={(event) => {
           if (!enabled) return;

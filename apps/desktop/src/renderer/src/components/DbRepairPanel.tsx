@@ -886,13 +886,20 @@ export function DbRepairPanel({
           ? 'report'
           : 'scan';
   const showRepairSetup = tab === 'repair' && hasRepairPlan;
+  const initialStatusSettled = Boolean(status.data || status.error);
+  const initialTabSettledRef = useRef(false);
   useLayoutEffect(() => {
     const prev = previousTabRef.current;
     previousTabRef.current = tab;
+    if (!initialStatusSettled) return;
+    if (!initialTabSettledRef.current) {
+      initialTabSettledRef.current = true;
+      return;
+    }
     if (!prev || prev === tab) return;
     const motion = fadeInSurface(bodyRef.current);
     return () => motion?.cancel();
-  }, [tab]);
+  }, [tab, initialStatusSettled]);
   const showScanSetup = tab === 'scan' && !repairing && !ending;
   const needsSourceRecheck =
     !locked &&

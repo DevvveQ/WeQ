@@ -34,7 +34,7 @@
   font-size: 13px;
 }
 .weq-panel-loading:not([data-weq-startup-pending]) {
-  animation: weq-loading-delay 120ms step-end both;
+  animation: var(--weq-loading-delay-animation, weq-loading-delay 260ms ease-out both);
 }
 .weq-composer-panel-loading > .weq-panel-loading {
   min-height: 0;

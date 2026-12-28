@@ -1,9 +1,14 @@
-/* 快速加载在 120ms 内完成时不露出占位，超过阈值后一步显现，避免闪屏。 */
+/* 快速加载在 ~140ms 内完成时不露出占位；超时后轻柔淡入，避免 120ms~200ms 区间硬切闪现。 */
+:root {
+  --weq-loading-delay-animation: weq-loading-delay 260ms ease-out both;
+}
+
 @keyframes weq-loading-delay {
-  from {
+  0%,
+  54% {
     opacity: 0;
   }
-  to {
+  100% {
     opacity: 1;
   }
 }

@@ -63,6 +63,11 @@ import {
   type ProfileTrigger,
 } from '../lib/profileCardMotion';
 import { useMobileWebViewport } from '../hooks/useMobileWebViewport';
+import {
+  surfaceHandoffBucketForPresentation,
+  useDeferredSurfaceHandoff,
+  useDeferredSurfaceRegistration,
+} from '../lib/deferredSurfaceHandoff';
 import { IS_WEB } from '../lib/target.shared';
 import '../styles/dialog-layout.css';
 
@@ -80,6 +85,8 @@ export type OverlayLayerProps = {
   open?: boolean;
   /** 业务子树随关闭立即卸载，短暂淡出浮层画面；默认开启，懒加载占位可显式传 false。 */
   fade?: boolean;
+  /** 作为懒加载/异步占位外壳渲染：关闭出入场动效并登记承接，避免替换正文后二次淡入。 */
+  deferredPlaceholder?: boolean;
   /** 点遮罩空白处 / 按 Esc 时调用。不传则两种关闭都不响应。 */
   onClose?: () => void;
   dismissOnOutside?: boolean;
@@ -115,6 +122,7 @@ export function OverlayLayer({ open = true, ...rest }: OverlayLayerProps): React
         title={rest.title}
         onClose={rest.onClose}
         className={rest.className}
+        deferredPlaceholder={rest.deferredPlaceholder}
       >
         <ContactFieldHistoryBoundary>{rest.children}</ContactFieldHistoryBoundary>
       </WindowSurface>
@@ -158,8 +166,14 @@ function OpenOverlayLayer({
   profileTrigger,
   portalTarget,
   fade = true,
+  deferredPlaceholder = false,
 }: Omit<OverlayLayerProps, 'open'>): ReactElement {
   const document = useRenderDocument();
+  const handoffBucket = surfaceHandoffBucketForPresentation(presentation);
+  useDeferredSurfaceRegistration(document, handoffBucket, deferredPlaceholder);
+  const handedOff = useDeferredSurfaceHandoff(document, handoffBucket, true, deferredPlaceholder);
+  const effectiveFade = fade && !deferredPlaceholder;
+  const allowEnterMotion = effectiveFade && !handedOff;
   const ref = useRef<HTMLDivElement>(null);
   const { layer, scope } = useOverlayLayerScope(true, {
     kind: layerKind,
@@ -168,10 +182,10 @@ function OpenOverlayLayer({
     elementRef: ref,
   });
   useLayoutEffect(() => {
-    if (!fade || profileCard) return;
+    if (!effectiveFade || profileCard) return;
     const element = ref.current;
     return () => fadeRemovedSurface(element);
-  }, [fade, profileCard]);
+  }, [effectiveFade, profileCard]);
   useMobileWebViewport(ref, IS_WEB);
   const placement = useOverlayAnchor(
     ref,
@@ -205,7 +219,9 @@ function OpenOverlayLayer({
     ignorePress: ignoreProfilePress,
     consume: consumeOutsidePress,
   });
-  useProfileCardMotion(ref, profileCard && onClose ? requestClose : undefined, trigger);
+  useProfileCardMotion(ref, profileCard && onClose ? requestClose : undefined, trigger, {
+    skipEnter: handedOff,
+  });
 
   const handleScrimMouseDown = useCallback((event: ReactMouseEvent<HTMLDivElement>) => {
     // 先断掉冒泡：内层浮层的按下不该顺带关掉下层浮层（见文件头第 4 点）。
@@ -226,7 +242,7 @@ function OpenOverlayLayer({
         placement.anchored && 'is-anchored-popover',
       )}
       role={role}
-      data-weq-surface-motion={fade && !profileCard ? 'enter' : undefined}
+      data-weq-surface-motion={allowEnterMotion && !profileCard ? 'enter' : undefined}
       style={{
         position: 'fixed',
         inset: IS_WEB ? undefined : 0,

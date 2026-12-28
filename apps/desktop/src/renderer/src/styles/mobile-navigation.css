@@ -51,7 +51,7 @@
   flex: 1;
   padding: 0 16px;
   overflow: hidden;
-  animation: weq-loading-delay 120ms step-end both;
+  animation: var(--weq-loading-delay-animation, weq-loading-delay 260ms ease-out both);
 }
 :where(html[data-weq-layout='single']) .weq-mobile-qzone-skeleton > div {
   display: grid;

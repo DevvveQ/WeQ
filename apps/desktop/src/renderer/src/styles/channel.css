@@ -386,13 +386,29 @@
   overflow-wrap: anywhere;
 }
 
+.weq-channel-search-hit-thumb {
+  flex: none;
+  width: 64px;
+  height: 64px;
+  overflow: hidden;
+  border-radius: 8px;
+  background: var(--weq-bg-app);
+}
+
+.weq-channel-search-hit-thumb > img,
+.weq-channel-search-hit > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
 .weq-channel-search-hit > img {
   flex: none;
   width: 64px;
   height: 64px;
   border-radius: 8px;
   background: var(--weq-bg-app);
-  object-fit: cover;
 }
 
 .weq-channel-search-hit-body {

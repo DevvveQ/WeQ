@@ -4085,7 +4085,7 @@ html[data-theme='dark'] .chat-empty-logo {
   display: flex;
   flex-direction: column;
   gap: 20px;
-  animation: weq-loading-delay 120ms step-end both;
+  animation: var(--weq-loading-delay-animation, weq-loading-delay 260ms ease-out both);
 }
 
 /* 骨架屏只给读屏器报一句状态，不参与视觉。 */

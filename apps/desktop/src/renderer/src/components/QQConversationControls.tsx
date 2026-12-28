@@ -13,6 +13,7 @@ import {
 import { trpc } from '../trpc/client';
 import { useQQAutoRefresh } from '../hooks/useQQAutoRefresh';
 import { useQQWriteSession } from '../hooks/useQQWriteSession';
+import { useStableAccountScopeKey } from '../hooks/useStableAccountScopeKey';
 import { useFriendSpecialCare } from '../hooks/useFriendSpecialCare';
 import { FEATURE_ICONS } from '../lib/featureIcons.shared';
 import { RelationshipDirectoryContext } from '../lib/contactRelationship';
@@ -204,11 +205,15 @@ export function QQConversationControls({
       },
     );
   }
+  const fallbackScopeKey = useStableAccountScopeKey(
+    session.binding?.expectedAccountUin,
+    session.binding?.expectedAccountConfigId,
+  );
   return (
     <div
       className="weq-qq-write-panel"
       data-qq-action
-      key={`${session.binding?.expectedAccountUin}:${session.binding?.expectedAccountConfigId}:${kind}:${conv}`}
+      key={`${session.scopeKey ?? fallbackScopeKey}:${kind}:${conv}`}
     >
       <div className="weq-qq-write-toolbar">
         <span className="weq-qq-write-status">

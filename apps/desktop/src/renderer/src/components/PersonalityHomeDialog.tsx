@@ -17,7 +17,7 @@
  *    默认用全身像替换「头像+挂件」，舞台底部的胶囊可一键切回。
  */
 
-import { useContext, useState } from 'react';
+import { useContext, useLayoutEffect, useRef, useState } from 'react';
 import { OverlayLayer } from './OverlayLayer';
 import { EmptyState } from './EmptyState';
 import { Loader2, MapPin, Sparkles, UserRound, WifiOff, X } from 'lucide-react';
@@ -85,6 +85,19 @@ export function PersonalityHomeDialog({
   // 全身像加载失败（CDN 挂了 / 图被删）就回退到头像，避免裂图。
   const [qqShowFailed, setQqShowFailed] = useState(false);
   const qqShowUrlValue = qqShow.data?.hasShow ? qqShow.data.url : '';
+  const qqShowSrc =
+    showQqShow && qqShowUrlValue && !qqShowFailed
+      ? qqShowUrl(qqShowUrlValue, qqShow.data?.expiresAt)
+      : '';
+  const [loadedQqShow, setLoadedQqShow] = useState('');
+  const qqShowImgRef = useRef<HTMLImageElement>(null);
+  // 命中缓存的 QQ 秀首帧同步就绪；未缓存时先保留头像直到全身像加载完成再无缝切换。
+  useLayoutEffect(() => {
+    const img = qqShowImgRef.current;
+    if (qqShowSrc && img?.complete && img.naturalWidth > 0 && img.getAttribute('src') === qqShowSrc)
+      setLoadedQqShow(qqShowSrc);
+  }, [qqShowSrc]);
+  const qqShowReady = Boolean(qqShowSrc && loadedQqShow === qqShowSrc);
   // 等级查询失败时 peerStats 会给出 null（获赞仍可能成功），这种半份结果不画等级行。
   const level = stats.data?.level;
 
@@ -122,7 +135,7 @@ export function PersonalityHomeDialog({
 
   const content = (
     <section
-      className={`weq-perhome${embedded ? ' weq-contact-personality' : ' weq-anim-pop'}${hasBackdrop ? ' is-onphoto' : ''}`}
+      className={`weq-perhome${embedded ? ' weq-contact-personality' : ''}${hasBackdrop ? ' is-onphoto' : ''}`}
       role={embedded ? 'region' : 'dialog'}
       aria-label={`${profile.name} 的个性主页`}
       onMouseDown={(event) => event.stopPropagation()}
@@ -146,23 +159,28 @@ export function PersonalityHomeDialog({
         {/* 标签环是绝对定位的，撑不开舞台高度，故靠 .has-tags 补一段下方间距。
               没标签时不能留那段空白——否则昵称被推到卡片外看不见。 */}
         <div
-          className={`weq-perhome-stage${tags.length ? ' has-tags' : ''}${qqShowUrlValue && showQqShow && !qqShowFailed ? ' has-qqshow' : ''}`}
+          className={`weq-perhome-stage${tags.length ? ' has-tags' : ''}${qqShowReady ? ' has-qqshow' : ''}`}
         >
-          {showQqShow && qqShowUrlValue && !qqShowFailed ? (
-            <img
-              className="weq-qqshow"
-              src={qqShowUrl(qqShowUrlValue, qqShow.data?.expiresAt)}
-              alt={profile.name}
-              draggable={false}
-              onError={() => setQqShowFailed(true)}
-            />
-          ) : (
+          {!qqShowReady && (
             <AvatarOrb
               avatarUrl={profile.avatarUrl}
               nickname={profile.name}
               widgetUrl={widgetUrl}
             />
           )}
+          {qqShowSrc ? (
+            <img
+              key={qqShowSrc}
+              ref={qqShowImgRef}
+              className="weq-qqshow"
+              src={qqShowSrc}
+              alt={profile.name}
+              hidden={!qqShowReady}
+              draggable={false}
+              onLoad={() => setLoadedQqShow(qqShowSrc)}
+              onError={() => setQqShowFailed(true)}
+            />
+          ) : null}
           <TagRing tags={tags} max={8} radiusPad={34} />
 
           {qqShowUrlValue ? (

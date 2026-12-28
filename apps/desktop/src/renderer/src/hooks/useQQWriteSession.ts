@@ -5,6 +5,9 @@ import { useViewState } from '../state/view';
 import { publishQQPeerUpdate } from '../lib/qqPeerUpdates';
 import { useToastApi, sourceToastPush } from '../components/Toast.shared';
 import type { NotificationSource } from '../lib/notificationNavigation';
+import { useStableAccountScopeKey } from './useStableAccountScopeKey';
+
+export { useStableAccountScopeKey } from './useStableAccountScopeKey';
 
 export interface QQWriteBinding {
   expectedAccountUin: string;
@@ -45,6 +48,7 @@ export function useQQWriteSession(scope: string, passive = false) {
     config.data?.uin === uin && config.data?.configId
       ? { expectedAccountUin: uin, expectedAccountConfigId: config.data.configId }
       : null;
+  const scopeKey = useStableAccountScopeKey(uin, binding?.expectedAccountConfigId);
   const key = `${binding?.expectedAccountUin}:${binding?.expectedAccountConfigId}:${scope}`;
   const latest = useRef(key);
   latest.current = key;
@@ -72,6 +76,7 @@ export function useQQWriteSession(scope: string, passive = false) {
       state.source?.expectedAccountUin === binding.expectedAccountUin &&
       state.source.expectedAccountConfigId === binding.expectedAccountConfigId,
   );
+  const bindingPending = config.isInitialLoading;
   const availabilityPending = config.isInitialLoading || access.isInitialLoading;
   const utils = trpc.useUtils();
 
@@ -265,6 +270,8 @@ export function useQQWriteSession(scope: string, passive = false) {
   }
   return {
     binding,
+    scopeKey,
+    bindingPending,
     available,
     availabilityPending,
     busy,

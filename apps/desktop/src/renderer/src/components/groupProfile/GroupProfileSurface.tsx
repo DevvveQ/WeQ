@@ -101,7 +101,7 @@ function GroupProfileBody({
   );
   const openMember = (value: GroupMember, at: { x: number; y: number }) => {
     if (conversation.generated && onOpenMember) onOpenMember(value, at);
-    else setMember({ value, anchor: at, scope: data.scope });
+    else setMember({ value, anchor: at, scope: data.scopeKey });
   };
   const canChat = Boolean(onOpenChat || openChat);
   const canPreview = Boolean(preview) && !conversation.generated;
@@ -213,10 +213,10 @@ function GroupProfileBody({
                     onRetryProfile={() => void data.retryProfile()}
                   />
                 </div>
-                <ProfileCardBody key={`${data.scope}:${conversation.id}`}>
+                <ProfileCardBody key={`${data.scopeKey}:${conversation.id}`}>
                   <GroupCardIdentityBody conversation={conversation} />
                   <GroupCardContent
-                    key={`${data.scope}:${conversation.id}`}
+                    key={`${data.scopeKey}:${conversation.id}`}
                     conversation={conversation}
                     metrics={data.metrics}
                     joinedAt={data.joinedAt}
@@ -232,7 +232,7 @@ function GroupProfileBody({
             ) : null}
             {embedded ? (
               <GroupWorkspace
-                key={`${data.scope}:${conversation.id}`}
+                key={`${data.scopeKey}:${conversation.id}`}
                 {...location}
                 data={data}
                 onOpenMember={openMember}
@@ -254,7 +254,7 @@ function GroupProfileBody({
         </TabActivity>
         {previewContent ? <div className="weq-contact-chat-preview">{previewContent}</div> : null}
       </section>
-      {member && member.scope === data.scope ? (
+      {member && member.scope === data.scopeKey ? (
         <MemberProfileCard
           key={member.value.id}
           member={member.value}
@@ -271,7 +271,7 @@ function GroupProfileBody({
       {conversation.generated ? (
         content
       ) : (
-        <ContactFieldHistoryProvider key={data.scope} entity={`group:${conversation.id}`}>
+        <ContactFieldHistoryProvider key={data.scopeKey} entity={`group:${conversation.id}`}>
           {content}
         </ContactFieldHistoryProvider>
       )}

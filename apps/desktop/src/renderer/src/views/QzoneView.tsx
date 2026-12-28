@@ -3818,7 +3818,9 @@ function FeedTimeline({
     (tab) => tab.value !== 'push' || related?.some((item) => item.activity.kind === 'push'),
   );
   const selectedInteractionTab =
-    interactionTab === 'push' && !relatedTabs.some((tab) => tab.value === 'push')
+    interactionTab === 'push' &&
+    related !== undefined &&
+    !relatedTabs.some((tab) => tab.value === 'push')
       ? 'like'
       : interactionTab;
   shownInteraction.current = selectedInteractionTab;

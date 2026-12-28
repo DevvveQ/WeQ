@@ -8,6 +8,7 @@ import { displayGroupMemberName } from '../im-template/template/user';
 import { avatarFromUin } from '../lib/avatarResolver';
 import { PROFILE_QUERY_OPTIONS } from '../lib/profileQuery';
 import { useQQAutoRefresh } from './useQQAutoRefresh';
+import { useStableAccountScopeKey } from './useStableAccountScopeKey';
 import { mergeGroupPreviewMembers } from '../lib/groupPreviewMembers';
 import type { inferRouterOutputs } from '@trpc/server';
 import type { AppRouter } from '../../../shared/router';
@@ -53,10 +54,12 @@ export function useGroupReadScope(needed = true) {
     config.data?.uin === uin && config.data.configId
       ? { expectedAccountUin: uin!, expectedAccountConfigId: config.data.configId }
       : null;
+  const scopeKey = useStableAccountScopeKey(uin, binding?.expectedAccountConfigId);
   return {
     active,
     binding,
     key: `${uin}:${binding?.expectedAccountConfigId ?? ''}`,
+    scopeKey,
     refreshScope: config.refetch,
   };
 }
@@ -89,7 +92,7 @@ export function useGroupProfile(
   previewMembers = true,
   readEntranceQuestion = false,
 ) {
-  const { active, binding, key, refreshScope } = useGroupReadScope();
+  const { active, binding, key, scopeKey, refreshScope } = useGroupReadScope();
   const enabled =
     active && Boolean(binding) && !conversation.generated && /^[1-9]\d{0,9}$/.test(conversation.id);
   const detail = useQuery({
@@ -235,6 +238,7 @@ export function useGroupProfile(
       (typeof cachedJoin === 'number' && cachedJoin > 1 ? cachedJoin : null),
     binding,
     scope: key,
+    scopeKey,
     members: mergeGroupPreviewMembers([
       ...(preview.data?.members ?? []).map((row) => previewMemberView(row, local?.ownerUid)),
       ...conversation.members.slice(0, 32),

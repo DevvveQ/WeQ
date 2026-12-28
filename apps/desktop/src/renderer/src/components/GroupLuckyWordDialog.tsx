@@ -356,7 +356,7 @@ export function GroupLuckyWordDialog({
               <p className="weq-lucky-word-status" role="status">
                 QQ 在线能力未就绪，暂时无法读取群幸运词。
               </p>
-            ) : loading && !snapshot ? (
+            ) : (loading || session.availabilityPending) && !snapshot ? (
               <p className="weq-lucky-word-status" role="status">
                 <RefreshCw size={16} className="weq-lucky-word-spin" aria-hidden />{' '}
                 正在读取群幸运词…

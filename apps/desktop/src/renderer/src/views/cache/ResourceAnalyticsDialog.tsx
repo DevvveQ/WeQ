@@ -388,7 +388,7 @@ export function ResourceAnalyticsDialog({
   ) : (
     <ToolSurface title="存储占用" onClose={onClose} presentation={presentation}>
       {(close) => (
-        <div className="weq-ra-dialog weq-anim-pop" onMouseDown={(e) => e.stopPropagation()}>
+        <div className="weq-ra-dialog" onMouseDown={(e) => e.stopPropagation()}>
           <header className="weq-ra-head">
             <div className="weq-ra-head-title">
               <Layers size={18} />

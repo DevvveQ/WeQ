@@ -35,6 +35,11 @@ import { type DialogTone, useDialog, type DialogRequest } from './Dialog.shared'
 import { useClosingContent } from '../hooks/useClosingContent';
 import { fadeRemovedSurface } from '../lib/surfaceExit';
 import { surfaceMotionTiming } from '../lib/surfaceMotion';
+import {
+  surfaceHandoffBucketForPresentation,
+  useDeferredSurfaceHandoff,
+  useDeferredSurfaceRegistration,
+} from '../lib/deferredSurfaceHandoff';
 
 const TONE_ICON: Record<DialogTone, ReactElement> = {
   error: <ShieldAlert size={20} strokeWidth={1.85} aria-hidden />,
@@ -66,6 +71,7 @@ export function Modal({
   mobileChrome = false,
   enterMotion = true,
   exitFade = true,
+  deferredPlaceholder = false,
   parentScope,
   parentScopeChain,
 }: {
@@ -100,6 +106,8 @@ export function Modal({
   enterMotion?: boolean;
   /** 条件卸载关闭时淡出画面；默认开启，加载占位或密码确认可关闭。 */
   exitFade?: boolean;
+  /** 作为懒加载/异步占位外壳渲染：关闭出入场动效并登记承接，避免替换正文后二次弹入。 */
+  deferredPlaceholder?: boolean;
   /** 根部宿主按触发时记录的所属层挂入父窗分支。 */
   parentScope?: symbol;
   /** 根部宿主传入完整祖先链，中间菜单关闭后自动接回仍在场的父窗。 */
@@ -109,6 +117,11 @@ export function Modal({
   const tabActive = useTabActive();
   const active = tabActive && open;
   const windowed = presentation === 'floating' || presentation === 'anchored';
+  const handoffBucket = windowed ? null : surfaceHandoffBucketForPresentation(presentation);
+  useDeferredSurfaceRegistration(document, handoffBucket, active && deferredPlaceholder);
+  const handedOff = useDeferredSurfaceHandoff(document, handoffBucket, active, deferredPlaceholder);
+  const effectiveEnterMotion = enterMotion && !deferredPlaceholder && !handedOff;
+  const effectiveExitFade = exitFade && !deferredPlaceholder;
   const ref = useRef<HTMLDivElement>(null);
   const { layer, scope } = useOverlayLayerScope(active && !windowed, {
     parent: parentScope,
@@ -120,7 +133,7 @@ export function Modal({
     Boolean(layerClassName?.includes('weq-lock-layer'));
   useLayoutEffect(() => {
     if (
-      !exitFade ||
+      !effectiveExitFade ||
       sensitiveLayer ||
       !active ||
       windowed ||
@@ -132,7 +145,7 @@ export function Modal({
     return () => {
       if (element && !element.querySelector('input[type="password"]')) fadeRemovedSurface(element);
     };
-  }, [exitFade, sensitiveLayer, active, windowed, presentation]);
+  }, [effectiveExitFade, sensitiveLayer, active, windowed, presentation]);
   useMobileWebViewport(
     ref,
     IS_WEB && active && !windowed && presentation !== 'page' && presentation !== 'sidecar',
@@ -182,6 +195,7 @@ export function Modal({
         dismissOnOutside={dismissOnOutside}
         enterMotion={enterMotion}
         exitFade={exitFade}
+        deferredPlaceholder={deferredPlaceholder}
         parentScope={parentScope}
         parentScopeChain={parentScopeChain}
       >
@@ -212,11 +226,11 @@ export function Modal({
       className={`weq-dialog-layer${IS_WEB ? ' weq-web-dialog-layer' : ''}${layerClassName ? ` ${layerClassName}` : ''}${presentation !== 'modal' ? ' weq-nonmodal-layer' : ''}${presentation === 'panel' ? ' weq-centered-panel' : ''}${presentation === 'popover' ? ' is-popover' : ''}${placement.anchored ? ' is-anchored-popover' : ''}`}
       data-weq-surface-motion={
         tabActive
-          ? enterMotion
+          ? effectiveEnterMotion
             ? presentation === 'popover'
               ? 'enter'
               : 'fade'
-            : exitFade
+            : effectiveExitFade
               ? 'exit'
               : undefined
           : undefined
@@ -234,7 +248,7 @@ export function Modal({
       onMouseDown={(event) => event.stopPropagation()}
     >
       <div
-        className={`weq-modal${enterMotion ? ' weq-anim-pop' : ''}${className ? ` ${className}` : ''}`}
+        className={`weq-modal${effectiveEnterMotion ? ' weq-anim-pop' : ''}${className ? ` ${className}` : ''}`}
         role="dialog"
         aria-modal={presentation === 'modal' ? true : undefined}
         {...(labelledBy ? { 'aria-labelledby': labelledBy } : {})}

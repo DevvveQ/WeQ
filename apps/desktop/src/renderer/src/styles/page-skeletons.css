@@ -18,7 +18,7 @@
 .weq-skel-db,
 .weq-skel-monitor,
 .weq-skel-messages {
-  animation: weq-loading-delay 120ms step-end both;
+  animation: var(--weq-loading-delay-animation, weq-loading-delay 260ms ease-out both);
 }
 
 .weq-skel-db-shell {

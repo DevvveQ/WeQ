@@ -976,7 +976,14 @@ export function ChannelView({
                     return (
                       <article className="weq-channel-search-hit" key={hit.id}>
                         {hit.image && (
-                          <img src={hit.image} alt="" loading="lazy" referrerPolicy="no-referrer" />
+                          <span className="weq-channel-search-hit-thumb weq-media-frame">
+                            <ShimmerImage
+                              src={hit.image}
+                              alt=""
+                              loading="lazy"
+                              referrerPolicy="no-referrer"
+                            />
+                          </span>
                         )}
                         <div className="weq-channel-search-hit-body">
                           <h3>{hit.title || hit.snippet || '未命名内容'}</h3>

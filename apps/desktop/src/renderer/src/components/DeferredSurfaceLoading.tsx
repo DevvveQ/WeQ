@@ -80,6 +80,7 @@ export function DeferredSurfaceLoading({
       height={height}
       minHeight={minHeight}
       centered={centered}
+      deferredPlaceholder
       enterMotion={false}
       exitFade={false}
       onClose={onClose}

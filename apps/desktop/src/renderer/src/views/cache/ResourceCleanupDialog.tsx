@@ -563,7 +563,7 @@ export function ResourceCleanupDialog({
   );
   const content = (onClose: () => void) => (
     <div
-      className={embedded ? undefined : 'weq-ra-dialog weq-clean-dialog weq-anim-pop'}
+      className={embedded ? undefined : 'weq-ra-dialog weq-clean-dialog'}
       role={embedded ? 'region' : 'dialog'}
       aria-label="清理本地资源"
       {...multi.rootProps}

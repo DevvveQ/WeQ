@@ -58,7 +58,7 @@ export function GiftWall() {
   const [isSend, setIsSend] = useState(false);
   const [items, setItems] = useState<WallItem[]>([]);
   const [isEnd, setIsEnd] = useState(false);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
   const cursor = useRef({

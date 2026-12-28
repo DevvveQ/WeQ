@@ -33,13 +33,14 @@
   display: grid;
   place-items: center;
   pointer-events: none;
-  animation: weq-transfer-appear 120ms step-end both;
+  animation: weq-transfer-appear 260ms ease-out both;
 }
 @keyframes weq-transfer-appear {
-  from {
+  0%,
+  54% {
     opacity: 0;
   }
-  to {
+  100% {
     opacity: 1;
   }
 }

@@ -63,7 +63,7 @@ function ContactProfilePage({
   onPreviewChat,
   previewContent,
 }: Parameters<typeof ContactProfileSurface>[0]) {
-  const { profile, scope, session } = useContactProfile(contact);
+  const { profile, scopeKey, session } = useContactProfile(contact);
   const relationship = usePersonRelationship(profile);
   const title = relationship === 'self' ? '我的资料' : '联系人资料';
   const settings = useContactCardSettings(session.binding);
@@ -89,7 +89,7 @@ function ContactProfilePage({
     <ProfilePreviewSourceContext.Provider value="contact">
       <DraftCloseContext.Provider value={closing.drafts}>
         <ContactFieldHistoryProvider
-          key={JSON.stringify(scope)}
+          key={scopeKey}
           entity={`friend:${person.uid || (/^u_/.test(person.id) ? person.id : person.identityValue)}`}
         >
           <section
@@ -131,7 +131,7 @@ function ContactProfilePage({
                     /* 群内操作（本群发言 / 聊天分析）属于「群内资料」分页的上下文操作，
                        页头再放一次会和分页里的操作条重复；快速名片没有分页，才由名片承载。 */
                     hideGroup
-                    key={JSON.stringify([...scope, person.id, person.identityValue])}
+                    key={JSON.stringify([scopeKey, contact.id])}
                     onNavigate={(action) => {
                       void closing.confirmLeave(action);
                     }}
@@ -145,7 +145,11 @@ function ContactProfilePage({
               <div className="weq-contact-chat-preview">{previewContent}</div>
             ) : (
               <ContactWorkspace
-                key={JSON.stringify([...scope, person.id, person.profileContext?.groupCode])}
+                key={JSON.stringify([
+                  scopeKey,
+                  contact.id,
+                  contact.profileContext?.groupCode ?? '',
+                ])}
                 contact={person}
                 identityBody={
                   <ContactIdentityBody

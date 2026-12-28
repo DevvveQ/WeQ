@@ -1,4 +1,5 @@
 ﻿// @ts-nocheck
+import { useLayoutEffect, useState } from 'react';
 import { cn } from './classNames';
 import { DefaultAvatar } from './defaultAvatar';
 import { useAvatarUrl } from '../../hooks/useAvatarUrl';
@@ -19,8 +20,25 @@ export function Avatar({
 }) {
   const resolved = useAvatarUrl(avatarUrl, true, resolution === 'small' ? 'small' : 'big');
   const image = useAvatarImage(resolved, { original: resolution === 'small' ? avatarUrl : null });
-  const hasImage = Boolean(resolved) && !image.failed;
-  const showShimmer = hasImage && !image.loaded;
+  const identity = avatarUrl || '';
+  const [retained, setRetained] = useState<{ identity: string; src: string } | null>(null);
+  useLayoutEffect(() => {
+    if (identity && image.loaded && !image.failed && image.src) {
+      setRetained((current) =>
+        current && current.identity === identity && current.src === image.src
+          ? current
+          : { identity, src: image.src },
+      );
+    }
+  }, [identity, image.loaded, image.failed, image.src]);
+  // 同身份头像后台复核（如打开名片触发 revalidateUserAvatar）期间保留已加载的旧图，不闪灰圆或扫光。
+  const previousSrc =
+    identity && retained?.identity === identity && retained.src !== image.src
+      ? retained.src
+      : undefined;
+  const keepPrevious = Boolean(previousSrc && (!image.loaded || image.failed));
+  const hasImage = Boolean((resolved && !image.failed) || keepPrevious);
+  const showShimmer = hasImage && !image.loaded && !keepPrevious;
 
   return (
     <span
@@ -38,16 +56,31 @@ export function Avatar({
               />
             </span>
           ) : null}
-          <img
-            key={image.retryKey}
-            ref={image.ref}
-            src={image.src}
-            alt=""
-            loading={image.loaded ? 'eager' : 'lazy'}
-            referrerPolicy="no-referrer"
-            onLoad={image.onLoad}
-            onError={image.onError}
-          />
+          {keepPrevious ? (
+            <img
+              className="avatar-retained"
+              src={previousSrc}
+              alt=""
+              referrerPolicy="no-referrer"
+            />
+          ) : null}
+          {resolved && !image.failed ? (
+            <img
+              key={image.retryKey}
+              ref={image.ref}
+              src={image.src}
+              alt=""
+              loading={image.loaded ? 'eager' : 'lazy'}
+              referrerPolicy="no-referrer"
+              style={
+                keepPrevious
+                  ? { opacity: 0, position: 'absolute', inset: 0, pointerEvents: 'none' }
+                  : undefined
+              }
+              onLoad={image.onLoad}
+              onError={image.onError}
+            />
+          ) : null}
         </>
       ) : (
         <DefaultAvatar seed={seed || name} />

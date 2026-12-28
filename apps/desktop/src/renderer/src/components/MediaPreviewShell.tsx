@@ -13,6 +13,10 @@ import { topSurface, useSurfaceEscape } from '../lib/surfaceEscape';
 import { useViewState } from '../state/view';
 import { useRenderDocument } from '../lib/renderDocument';
 import { fadeRemovedSurface } from '../lib/surfaceExit';
+import {
+  useDeferredSurfaceHandoff,
+  useDeferredSurfaceRegistration,
+} from '../lib/deferredSurfaceHandoff';
 import { prepareMediaPreviewExit } from '../lib/mediaPreviewExit';
 import { isImagePreviewWindow, publishPreviewWindowHeader } from './mediaPreviewStore.shared';
 import '../styles/unified-media-preview.css';
@@ -30,6 +34,7 @@ export function MediaPreviewShell({
   standaloneWindow: suppliedStandaloneWindow,
   parentScopeChain,
   active = true,
+  deferredPlaceholder = false,
   onKeyDown,
   onBackdrop,
   onWheelAt,
@@ -47,6 +52,7 @@ export function MediaPreviewShell({
   standaloneWindow?: boolean;
   parentScopeChain?: readonly symbol[];
   active?: boolean;
+  deferredPlaceholder?: boolean;
   onKeyDown?: (event: KeyboardEvent<HTMLDivElement>) => void;
   onBackdrop?: (side: 'left' | 'right') => void;
   onWheelAt?: (x: number, y: number, delta: number) => void;
@@ -58,6 +64,14 @@ export function MediaPreviewShell({
   const contextDocument = useRenderDocument();
   const ownerDocument = suppliedDocument ?? contextDocument;
   const standaloneWindow = suppliedStandaloneWindow ?? isImagePreviewWindow(ownerDocument);
+  useDeferredSurfaceRegistration(ownerDocument, 'lightbox', active && deferredPlaceholder);
+  const handedOff = useDeferredSurfaceHandoff(
+    ownerDocument,
+    'lightbox',
+    active,
+    deferredPlaceholder,
+  );
+  const skipEnterMotion = deferredPlaceholder || handedOff;
   const countText = typeof count === 'string' ? count : undefined;
   const root = useMemo(() => ({ current: null as HTMLDivElement | null }), [ownerDocument]);
   const closeRef = useRef(onClose);
@@ -69,7 +83,7 @@ export function MediaPreviewShell({
   const account = useViewState((state) => state.openedUin);
   const previousAccount = useRef(account);
   useLayoutEffect(() => {
-    if (!active) return;
+    if (!active || deferredPlaceholder) return;
     const element = root.current;
     return () => {
       if (useViewState.getState().openedUin !== account) return;
@@ -80,7 +94,7 @@ export function MediaPreviewShell({
           !ownerDocument.querySelector('[data-weq-media-preview]:not([hidden])'),
       });
     };
-  }, [active, root, ownerDocument, account]);
+  }, [active, deferredPlaceholder, root, ownerDocument, account]);
   useEffect(() => {
     if (previousAccount.current !== account) {
       previousAccount.current = account;
@@ -169,6 +183,7 @@ export function MediaPreviewShell({
       inert={!active}
       aria-hidden={!active || undefined}
       data-weq-media-preview=""
+      data-no-enter-motion={skipEnterMotion || undefined}
       className={`weq-lightbox-layer weq-unified-preview ${className}`}
       style={{ zIndex: layer, display: active ? undefined : 'none' }}
       onKeyDown={onKeyDown}

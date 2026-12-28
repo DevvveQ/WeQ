@@ -1142,7 +1142,7 @@ export function ChatRecordsModal({
             <ForwardKindContext.Provider value={isGroup ? 'group' : 'c2c'}>
               <ConvContext.Provider value={convKey}>
                 <ChatMediaGallery
-                  key={`${selected?.targetUid}:${JSON.stringify(filter)}`}
+                  key={selected?.targetUid}
                   scopeKey={selected?.targetUid}
                   conv={selected?.targetUid ?? ''}
                   kind={isGroup ? 'group' : 'c2c'}

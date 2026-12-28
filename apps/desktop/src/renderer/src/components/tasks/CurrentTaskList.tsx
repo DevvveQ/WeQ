@@ -32,6 +32,7 @@ import {
 import { client, trpc } from '../../trpc/client';
 import { useViewState } from '../../state/view';
 import { useQQReadActivity } from '../../hooks/useQQAutoRefresh';
+import { useStableAccountScopeKey } from '../../hooks/useStableAccountScopeKey';
 import { useDialog } from '../Dialog.shared';
 import { useToast } from '../Toast.shared';
 import { RoamingBackfillPanel } from '../RoamingBackfillPanel';
@@ -154,6 +155,10 @@ export function CurrentTaskList({
   const archive = useTaskArchive(cleanupBinding, active);
   const background = useBackgroundTasks(active, archive.entries);
   const accountId = useViewState((state) => state.openedUin);
+  const cleanupScopeKey = useStableAccountScopeKey(
+    cleanupBinding?.expectedAccountUin ?? accountId,
+    cleanupBinding?.expectedAccountConfigId,
+  );
   const utils = trpc.useUtils();
   const showError = useDialog((state) => state.showError);
   const confirm = useDialog((state) => state.confirm);
@@ -1089,7 +1094,7 @@ export function CurrentTaskList({
             ))}
           </ul>
           <FlashTaskLog
-            key={`${cleanupBinding?.expectedAccountUin}:${cleanupBinding?.expectedAccountConfigId}:${task.id}`}
+            key={`${cleanupScopeKey}:${task.id}`}
             taskId={task.id}
             version={task.logVersion}
             binding={cleanupBinding}
@@ -1469,9 +1474,7 @@ export function CurrentTaskList({
     };
     const resultAction = task.resultAction;
     return (
-      <Fragment
-        key={`${cleanupBinding?.expectedAccountUin ?? accountId}:${cleanupBinding?.expectedAccountConfigId ?? ''}:${task.id}`}
-      >
+      <Fragment key={`${cleanupScopeKey}:${task.id}`}>
         <LongTaskRow
           task={task}
           active={task.id === selectedId}

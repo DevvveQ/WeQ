@@ -69,6 +69,7 @@ import { TaskList, type UiFailure, type UiLogLine, type UiTask } from './export/
 import { CurrentTaskList, type TaskLayout } from '../components/tasks/CurrentTaskList';
 import { TaskDetailPage } from '../components/tasks/TaskDetailPage';
 import { TaskQuickActions } from '../components/tasks/TaskQuickActions';
+import { useStableAccountScopeKey } from '../hooks/useStableAccountScopeKey';
 import { EmptyState } from '../components/EmptyState';
 
 import { preflightExportEstimate } from './export/preflight';
@@ -540,6 +541,10 @@ function ExportToolBody({
     binding: saveBinding,
     isCurrent,
   } = useExportSavePolicy();
+  const saveBindingScopeKey = useStableAccountScopeKey(
+    accountUin,
+    saveBinding?.expectedAccountConfigId,
+  );
   const saveIntent = useRef<import('@weq/service').ExportSavePolicy | undefined>(undefined);
   useEffect(() => {
     saveLocationPending.current?.(null);
@@ -2372,7 +2377,7 @@ function ExportToolBody({
               {mode === 'qzone' && !modeLocked ? (
                 <QzoneTargetInput
                   disabled={!saveBinding || submitting}
-                  key={`${accountUin}:${saveBinding?.expectedAccountConfigId}`}
+                  key={saveBindingScopeKey}
                   onAdd={(uin) => {
                     setExtraQzoneTargets((current) => [...new Set([...current, uin])]);
                     setConvSelection((current) => new Set([...current, uin]));
@@ -2388,9 +2393,7 @@ function ExportToolBody({
                   disabled={pickingSaveDirectory || globalSettings.isLoading}
                 />
               ) : mode === 'persona-bot' ? (
-                <PersonaBotExportPane
-                  key={`${accountUin}:${saveBinding?.expectedAccountConfigId}`}
-                />
+                <PersonaBotExportPane key={saveBindingScopeKey} />
               ) : mode === 'generated' ? (
                 <GeneratedExportPane
                   initialSelection={initialSelection}

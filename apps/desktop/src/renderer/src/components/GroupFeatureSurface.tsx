@@ -9,6 +9,7 @@ export type GroupFeatureSurfaceProps = {
   anchor?: HTMLElement | null;
   title: string;
   className?: string;
+  deferredPlaceholder?: boolean;
   onClose: () => void;
   children: ReactNode;
 };
@@ -19,6 +20,7 @@ export function GroupFeatureSurface({
   presentation = 'sidecar',
   anchor,
   className,
+  deferredPlaceholder = false,
   ...props
 }: GroupFeatureSurfaceProps) {
   const close = useRef(props.onClose);
@@ -67,7 +69,8 @@ export function GroupFeatureSurface({
       presentation={presentation}
       anchor={anchor}
       anchorPlacement="side"
-      fade={presentation === 'popover'}
+      fade={presentation === 'popover' && !deferredPlaceholder}
+      deferredPlaceholder={deferredPlaceholder}
       consumeOutsidePress={presentation !== 'popover'}
       className={
         presentation === 'popover' ? `weq-group-feature-layer ${className ?? ''}` : className

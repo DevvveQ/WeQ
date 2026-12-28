@@ -5737,6 +5737,16 @@ html[data-theme='dark'] .weq-pb-add-wire {
 }
 
 /* ---- skeleton / shimmer 占位（本地资源各列表加载态） ---- */
+.weq-cache-skel-slot {
+  display: contents;
+}
+.weq-cache-skel-slot.is-pending > * {
+  visibility: hidden;
+}
+.weq-cache-skel-slot.is-pending .weq-cache-skel {
+  animation: none;
+}
+
 .weq-cache-skel {
   display: block;
   border-radius: 6px;

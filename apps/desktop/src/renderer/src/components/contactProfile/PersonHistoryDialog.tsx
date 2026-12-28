@@ -11,6 +11,7 @@ import type {
   HistoryTarget,
 } from '../../../../shared/person_history';
 import { useQQWriteSession, type QQWriteBinding } from '../../hooks/useQQWriteSession';
+import { useStableAccountScopeKey } from '../../hooks/useStableAccountScopeKey';
 import { useTaskPage } from '../../hooks/useTaskPage';
 import {
   CalendarNavigationContext,
@@ -23,7 +24,7 @@ import { AutoPageSentinel } from '../AutoPageSentinel';
 import { QqAvatar } from '../QqAvatar';
 import { groupAvatarSrc } from '../../views/workspace/identity';
 import '../../styles/chat-records.css';
-import { LoadingIndicator } from '../LoadingIndicator';
+import { LoadingIndicator, PanelLoading } from '../LoadingIndicator';
 import { MessageDeviceIcon } from '../MessageDeviceIcon';
 import { SegmentedControl } from '../SegmentedControl';
 import { useTabActive } from '../RetainedTabs.shared';
@@ -61,7 +62,15 @@ export default function PersonHistoryDialog({
   onNavigate?: () => void;
   namesOnly?: boolean;
 }) {
-  const { binding } = useQQWriteSession(`person-history:${initial.uid}`, true);
+  const { binding, bindingPending, scopeKey } = useQQWriteSession(
+    `person-history:${initial.uid}`,
+    true,
+  );
+  const fallbackScopeKey = useStableAccountScopeKey(
+    binding?.expectedAccountUin,
+    binding?.expectedAccountConfigId,
+  );
+  const stableScopeKey = scopeKey ?? fallbackScopeKey;
   const effectiveNamesOnly = Boolean(namesOnly || initial.namesOnly);
   const [target, setTarget] = useState<HistoryTarget>(() =>
     effectiveNamesOnly ? { ...initial, tab: 'names' } : initial,
@@ -142,12 +151,14 @@ export default function PersonHistoryDialog({
         </div>
         {binding ? (
           <Results
-            key={JSON.stringify([binding, target.scope])}
+            key={`${stableScopeKey}:${target.scope}`}
             binding={binding}
             target={target}
             locate={locate}
             onClose={onClose}
           />
+        ) : bindingPending ? (
+          <PanelLoading>正在读取历史记录…</PanelLoading>
         ) : (
           <ContactEmptyState>暂时无法读取历史记录</ContactEmptyState>
         )}

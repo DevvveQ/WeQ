@@ -109,7 +109,7 @@ export function GiftMallPanel({
   const [keyword, setKeyword] = useState('');
   const [items, setItems] = useState<GiftItem[]>([]);
   const [isEnd, setIsEnd] = useState(false);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [selected, setSelected] = useState<GiftItem | null>(null);
 

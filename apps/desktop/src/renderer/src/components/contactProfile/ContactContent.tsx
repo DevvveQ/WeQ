@@ -567,10 +567,10 @@ function ContactPendant({
     const image = imageRef.current;
     if (url && image?.complete && image.naturalWidth > 0) setLoadedUrl(url);
   }, [url]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     onVisibleChange(visible);
   }, [onVisibleChange, visible]);
-  useEffect(() => () => onVisibleChange(false), [onVisibleChange]);
+  useLayoutEffect(() => () => onVisibleChange(false), [onVisibleChange]);
   if (!url || failedUrl === url) return null;
   return (
     <img

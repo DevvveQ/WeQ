@@ -1268,6 +1268,10 @@ html[data-theme='dark'] .weq-shimmer-block {
 .weq-lightbox-stage {
   animation: weq-lightbox-stage-in var(--weq-motion-page) var(--weq-motion-ease);
 }
+.weq-lightbox-layer[data-no-enter-motion],
+.weq-lightbox-layer[data-no-enter-motion] .weq-lightbox-stage {
+  animation: none;
+}
 
 @media (prefers-reduced-motion: reduce) {
   .weq-lightbox-layer,
@@ -14782,7 +14786,7 @@ html[data-theme='dark'] .essence-unknown {
   align-items: center;
   gap: 10px;
   padding: 9px 12px;
-  animation: weq-loading-delay 120ms step-end both;
+  animation: var(--weq-loading-delay-animation, weq-loading-delay 260ms ease-out both);
 }
 
 .weq-search-skeleton-avatar {

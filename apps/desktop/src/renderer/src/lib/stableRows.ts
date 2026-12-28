@@ -3,7 +3,6 @@ type Row = {
   top: number;
   height: number;
   offset: number;
-  entering?: boolean;
   animation?: Animation;
 };
 
@@ -105,30 +104,24 @@ export function stabilizeRows(body: HTMLElement, content: HTMLElement, selector:
       if (
         animate &&
         old &&
-        (!scrolling || old.entering) &&
+        !scrolling &&
         Math.abs(old.top - row.top + delta) < 0.5 &&
         field !== anchor
       ) {
-        row.entering = old.entering;
         row.offset = old.offset;
         row.animation = old.animation;
         continue;
       }
-      const offset = old ? old.top + shift(old) - row.top + delta : -3;
-      old?.animation?.cancel();
+      if (!old) continue;
+      const offset = old.top + shift(old) - row.top + delta;
+      old.animation?.cancel();
       if (!animate || row.top + row.height <= scroll || row.top >= end) continue;
-      if (!old || (!scrolling && field !== anchor && Math.abs(offset) >= 1)) {
-        row.entering = !old;
+      if (!scrolling && field !== anchor && Math.abs(offset) >= 1) {
         row.offset = offset;
-        row.animation = field.animate(
-          old
-            ? [{ translate: `0 ${offset}px` }, { translate: '0 0' }]
-            : [
-                { translate: '0 -3px', opacity: 0, clipPath: 'inset(0 0 100%)' },
-                { translate: '0 0', opacity: 1, clipPath: 'inset(0)' },
-              ],
-          { duration, easing },
-        );
+        row.animation = field.animate([{ translate: `0 ${offset}px` }, { translate: '0 0' }], {
+          duration,
+          easing,
+        });
       }
     }
     for (const [field, row] of rows) if (!next.has(field)) row.animation?.cancel();

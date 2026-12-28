@@ -11,17 +11,27 @@
 import type { ReactElement } from 'react';
 import { useDebouncedLoading } from '../../hooks/useDebouncedLoading';
 
-/** 延迟显示包装：loading 持续不足 delayMs 时不渲染，避免快速查询闪骨架。 */
+/** 延迟显示包装：前 delayMs 保留版面占位不塌陷，超过阈值再显现，避免 0 高度跳变与快速查询闪骨架。 */
 function DebouncedSkeleton({
   delayMs = 80,
+  inline = false,
   children,
 }: {
   delayMs?: number;
+  inline?: boolean;
   children: ReactElement;
-}): ReactElement | null {
+}): ReactElement {
   const visible = useDebouncedLoading(true, delayMs);
-  if (!visible) return null;
-  return children;
+  const className = visible ? 'weq-cache-skel-slot' : 'weq-cache-skel-slot is-pending';
+  return inline ? (
+    <span className={className} aria-hidden>
+      {children}
+    </span>
+  ) : (
+    <div className={className} aria-hidden>
+      {children}
+    </div>
+  );
 }
 
 /** 网格卡片骨架：方形缩略图 + 底部 caption 条（头像/表情/媒体网格）。 */
@@ -221,7 +231,7 @@ export function InlineSkeleton({
   delayMs?: number;
 }): ReactElement | null {
   return (
-    <DebouncedSkeleton delayMs={delayMs}>
+    <DebouncedSkeleton delayMs={delayMs} inline>
       <span className="weq-cache-skel weq-cache-skel-inline" style={{ width }} aria-hidden />
     </DebouncedSkeleton>
   );

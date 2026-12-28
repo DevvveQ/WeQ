@@ -48,12 +48,12 @@ export function MemberProfileCard({
   onAnalyze?: (target: AnalysisTarget) => void;
   localClone?: boolean;
 }) {
-  const { profile, scope, session } = useContactProfile({ ...member, clone: localClone });
+  const { profile, scopeKey, session } = useContactProfile({ ...member, clone: localClone });
   const settings = useContactCardSettings(session.binding);
   const identityKey = JSON.stringify([
-    ...scope,
+    scopeKey,
     member.uid || member.id || member.identityValue,
-    groupCode || profile.profileContext?.groupCode,
+    groupCode ?? '',
     localClone,
   ]);
   const person: ProfilePerson =

@@ -7,6 +7,7 @@ import type { DirectConversation, User } from '../im-template/template/types';
 import type { MessageRenderer } from '../im-template/template/messageRenderers';
 import { Avatar } from '../im-template/template/primitives';
 import { Modal } from './Dialog';
+import { PanelLoading } from './LoadingIndicator';
 import { ReadonlyConversationPane } from './ReadonlyConversationPane';
 import { usePageDataCache, usePageState } from './PageSnapshots.shared';
 import { pageValue } from '../lib/pageSnapshots';
@@ -254,6 +255,8 @@ export function GuildDirectDialog({
               { label: '会话 ID', value: selected.nodeId },
             ]}
           />
+        ) : loading && (nodeId || searchTarget) ? (
+          <PanelLoading>正在读取频道私聊…</PanelLoading>
         ) : (
           <div
             className="weq-guild-direct-empty"

@@ -71,8 +71,9 @@ export function useResourceManagementScan(source: ResourceSource | null, enabled
   const mounted = useRef(false),
     generation = useRef(0),
     needed = useRef(true);
-  const completed = useRef<ScanData['stats']>([]);
-  const [data, setData] = useState(initial);
+  const completed = useRef<ScanData['stats']>(binding ? readScanReceipt(binding) : []);
+  const previousBinding = useRef(binding);
+  const [data, setData] = useState<ScanData>(() => ({ ...initial(), stats: completed.current }));
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -81,6 +82,8 @@ export function useResourceManagementScan(source: ResourceSource | null, enabled
     };
   }, []);
   useEffect(() => {
+    if (previousBinding.current === binding) return;
+    previousBinding.current = binding;
     needed.current = true;
     completed.current = binding ? readScanReceipt(binding) : [];
     setData({ ...initial(), stats: completed.current });

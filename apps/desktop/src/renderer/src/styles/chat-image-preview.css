@@ -67,7 +67,7 @@ button.weq-media-inline:focus-visible {
 }
 
 .weq-image-placeholder[data-pending] {
-  animation: weq-loading-delay 120ms step-end both;
+  animation: var(--weq-loading-delay-animation, weq-loading-delay 260ms ease-out both);
 }
 
 .weq-image-placeholder > svg {
