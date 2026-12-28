@@ -43,12 +43,51 @@ function writeNtHeader(dir: string, name: string, keyMeta = 'a1'.repeat(64)): vo
   writeFileSync(join(dir, name), header);
 }
 
-function encodeTdString(text: string, len: number): Buffer {
-  const raw = Buffer.alloc(len);
-  raw.write(text, 0, 'utf16le');
-  const key = 0xff ^ len;
-  for (let i = 0; i < raw.length; i += 1) raw[i] = raw[i]! ^ key;
-  return raw;
+function maskTdBytes(raw: Buffer): Buffer {
+  const len = raw.length;
+  const mask = 0xff ^ (len & 0xff) ^ ((len >> 8) & 0xff);
+  const out = Buffer.allocUnsafe(len);
+  for (let i = 0; i < len; i += 1) out[i] = raw[i]! ^ mask;
+  return out;
+}
+
+function encodeTdString(text: string): Buffer {
+  return maskTdBytes(Buffer.from(text, 'utf16le'));
+}
+
+type TdFieldFixture =
+  | { kind: 0x01; name: string; value: number }
+  | { kind: 0x08; name: string; value: string }
+  | { kind: 0x09; name: string; value: Buffer }
+  | { kind: number; name: string; rawValue: Buffer };
+
+function encodeTdFields(
+  fields: TdFieldFixture[],
+  version: [number, number] = [0x01, 0x01],
+): Buffer {
+  const countBuf = Buffer.alloc(2);
+  countBuf.writeUInt16LE(fields.length, 0);
+  const chunks: Buffer[] = [Buffer.from('TD', 'latin1'), Buffer.from(version), countBuf];
+  for (const field of fields) {
+    const encodedName = encodeTdString(field.name);
+    const nameLenBuf = Buffer.alloc(2);
+    nameLenBuf.writeUInt16LE(encodedName.length, 0);
+    let rawValue: Buffer;
+    if ('rawValue' in field) {
+      rawValue = field.rawValue;
+    } else if (field.kind === 0x01) {
+      rawValue = Buffer.alloc(4);
+      rawValue.writeUInt32LE(field.value, 0);
+    } else if (field.kind === 0x08) {
+      rawValue = encodeTdString(field.value);
+    } else {
+      rawValue = maskTdBytes(field.value);
+    }
+    const valLenBuf = Buffer.alloc(4);
+    valLenBuf.writeUInt32LE(rawValue.length, 0);
+    chunks.push(Buffer.from([field.kind]), nameLenBuf, encodedName, valLenBuf, rawValue);
+  }
+  return Buffer.concat(chunks);
 }
 
 function legacySealFixture(): Buffer {
@@ -62,24 +101,22 @@ function legacySealFixture(): Buffer {
   return seal;
 }
 
-function writeLegacyTdHeader(dir: string, name: string, seal: Buffer): void {
+function writeLegacyTdPayload(dir: string, name: string, pb: Buffer): void {
   const header = baseHeader();
-  const rawSeal = Buffer.from(seal);
-  for (let i = 0; i < rawSeal.length; i += 1) rawSeal[i] = rawSeal[i]! ^ 0xc2;
-  const pb = Buffer.concat([
-    Buffer.from('TD', 'latin1'),
-    Buffer.from([0x01, 0x01, 0x02, 0x00, 0x01]),
-    Buffer.from([0x14, 0x00]),
-    encodeTdString('bValidInit', 20),
-    Buffer.from([0x04, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x09]),
-    Buffer.from([0x1a, 0x00]),
-    encodeTdString('bufSvrSealEnc', 26),
-    Buffer.from([0x3d, 0x00, 0x00, 0x00]),
-    rawSeal,
-  ]);
   header.writeUInt32LE(pb.length, 0x24);
   pb.copy(header, 0x28);
   writeFileSync(join(dir, name), header);
+}
+
+function writeLegacyTdHeader(dir: string, name: string, seal: Buffer): void {
+  writeLegacyTdPayload(
+    dir,
+    name,
+    encodeTdFields([
+      { kind: 0x01, name: 'bValidInit', value: 1 },
+      { kind: 0x09, name: 'bufSvrSealEnc', value: seal },
+    ]),
+  );
 }
 
 afterEach(() => {
@@ -115,5 +152,80 @@ describe('phone backup header auto detection', () => {
       dbVersion: '',
       legacySeal: seal.toString('hex'),
     });
+  });
+
+  it('parses 3-field TD/MSG0 headers when bSysLocalHash precedes bValidInit', async () => {
+    const dir = makeDir();
+    const seal = legacySealFixture();
+    writeLegacyTdPayload(
+      dir,
+      '56807AC5665FA086CAC50DF2FE04684D',
+      encodeTdFields([
+        { kind: 0x01, name: 'bSysLocalHash', value: 1 },
+        { kind: 0x01, name: 'bValidInit', value: 1 },
+        { kind: 0x09, name: 'bufSvrSealEnc', value: seal },
+      ]),
+    );
+    const info = await inspectPhoneBackupDir(dir);
+    expect(info.databases[0]).toMatchObject({
+      name: '56807AC5665FA086CAC50DF2FE04684D',
+      format: 'legacyTd',
+      legacySeal: seal.toString('hex'),
+    });
+  });
+
+  it('parses TD/MSG0 headers regardless of field order or extra metadata fields', async () => {
+    const dir = makeDir();
+    const seal = legacySealFixture();
+    writeLegacyTdPayload(
+      dir,
+      'A1B2C3D4E5F60718293A4B5C6D7E8F90',
+      encodeTdFields([
+        { kind: 0x08, name: 'strExtraNote', value: 'x'.repeat(140) },
+        { kind: 0x09, name: 'bufSvrSealEnc', value: seal },
+        { kind: 0x01, name: 'dwFlag', value: 42 },
+      ]),
+    );
+    const info = await inspectPhoneBackupDir(dir);
+    expect(info.databases[0]).toMatchObject({
+      format: 'legacyTd',
+      legacySeal: seal.toString('hex'),
+    });
+  });
+
+  it('reports field summary when TD/MSG0 header lacks bufSvrSealEnc', async () => {
+    const dir = makeDir();
+    writeLegacyTdPayload(
+      dir,
+      'MISSING_SEAL',
+      encodeTdFields([
+        { kind: 0x01, name: 'bSysLocalHash', value: 1 },
+        { kind: 0x01, name: 'bValidInit', value: 1 },
+      ]),
+    );
+    await expect(inspectPhoneBackupDir(dir)).rejects.toThrow(
+      /TD 备份头缺少 bufSvrSealEnc 字段（已有字段：bSysLocalHash, bValidInit）/,
+    );
+  });
+
+  it('reports unsupported TD header version and invalid seal byte clearly', async () => {
+    const dir1 = makeDir();
+    writeLegacyTdPayload(
+      dir1,
+      'BAD_VER',
+      encodeTdFields(
+        [{ kind: 0x09, name: 'bufSvrSealEnc', value: legacySealFixture() }],
+        [0x02, 0x01],
+      ),
+    );
+    await expect(inspectPhoneBackupDir(dir1)).rejects.toThrow(/TD 备份头版本不受支持：0x02 0x01/);
+
+    const dir2 = makeDir();
+    const badSeal = legacySealFixture();
+    badSeal[0] = 0x02;
+    writeLegacyTdHeader(dir2, 'BAD_SEAL', badSeal);
+    await expect(inspectPhoneBackupDir(dir2)).rejects.toThrow(
+      /TD 备份头 bufSvrSealEnc 内容异常（首字节 0x02，预期 0x03）/,
+    );
   });
 });

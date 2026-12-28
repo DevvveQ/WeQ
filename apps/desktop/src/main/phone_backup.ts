@@ -58,7 +58,7 @@ const MSG_TABLE_RE = /^msg_(\d+)_(\d+)$/;
 const HEADER_LEN = 1024;
 const WRAPPER_MAGIC = Buffer.from('SQLite header 3\0', 'latin1');
 const LEGACY_SEAL_LEN = 61;
-const LEGACY_SEAL_XOR = 0xff ^ 0x3d; // bufSvrSealEnc 长度 0x3d → XOR 0xC2
+const LEGACY_TD_KIND_BUFFER = 0x09;
 
 export type PhoneBackupDbFormat = 'nt' | 'legacyTd';
 export type PhoneBackupConversationKind = 'group' | 'direct';
@@ -374,41 +374,92 @@ function parseHeaderProtobuf(pb: Buffer): ParsedBackupHeader {
   return { format: 'nt', keyMeta, dbVersion };
 }
 
-function decodeLegacyTdUtf16(raw: Buffer, len: number): string {
-  const key = 0xff ^ (len & 0xff);
-  const decoded = Buffer.allocUnsafe(raw.length);
-  for (let i = 0; i < raw.length; i += 1) decoded[i] = raw[i]! ^ key;
-  return decoded.toString('utf16le');
+function unmaskLegacyTd(raw: Buffer): Buffer {
+  const len = raw.length;
+  const mask = 0xff ^ (len & 0xff) ^ ((len >> 8) & 0xff);
+  const decoded = Buffer.allocUnsafe(len);
+  for (let i = 0; i < len; i += 1) decoded[i] = raw[i]! ^ mask;
+  return decoded;
 }
 
+function summarizeLegacyTdFieldName(name: string, nameLen: number): string {
+  return name && /^[\x20-\x7e]+$/.test(name) ? name : `<len=${nameLen}>`;
+}
+
+/**
+ * 解析旧版 PCQQ `TD\x01\x01`（`CTxData` 键值字典）扩展头并提取 `bufSvrSealEnc`。
+ *
+ * 字典布局：`TD\x01\x01` + `count: u16LE`，随后 `count` 项统一为
+ * `[kind: u8][nameLen: u16LE][rawName][valLen: u32LE][rawVal]`。
+ * 键名（UTF-16LE）与变长值均按 `0xff ^ (len & 0xff) ^ ((len >> 8) & 0xff)` 单字节异或混淆。
+ * 不同 PCQQ 版本或备份路径写入的字段数量与顺序不同（如首字段可能是 `bSysLocalHash`
+ * 而非 `bValidInit`），因此必须按字典条目遍历查找，不能写死偏移。
+ */
 function parseHeaderLegacyTd(pb: Buffer): ParsedBackupHeader {
-  if (pb.length < 70 || pb[0] !== 0x54 || pb[1] !== 0x44) {
+  if (pb.length < 6 || pb[0] !== 0x54 || pb[1] !== 0x44) {
     throw new Error('TD 备份头过短或缺少 TD 魔数');
   }
-  const firstLen = pb.readUInt16LE(7);
-  if (firstLen !== 20 || 9 + firstLen > pb.length) throw new Error('TD 备份头首字段异常');
-  const first = decodeLegacyTdUtf16(pb.subarray(9, 9 + firstLen), firstLen);
-  if (first !== 'bValidInit') throw new Error('TD 备份头缺少 bValidInit 字段');
+  if (pb[2] !== 0x01 || pb[3] !== 0x01) {
+    const v1 = pb[2]!.toString(16).padStart(2, '0');
+    const v2 = pb[3]!.toString(16).padStart(2, '0');
+    throw new Error(`TD 备份头版本不受支持：0x${v1} 0x${v2}（预期 0x01 0x01）`);
+  }
+  const fieldCount = pb.readUInt16LE(4);
+  if (fieldCount === 0) throw new Error('TD 备份头没有任何字段');
 
-  const sealNameLen = pb.readUInt16LE(38);
-  if (sealNameLen !== 26 || 40 + sealNameLen > pb.length) {
-    throw new Error('TD 备份头 bufSvrSealEnc 字段名异常');
-  }
-  const sealName = decodeLegacyTdUtf16(pb.subarray(40, 40 + sealNameLen), sealNameLen);
-  if (sealName !== 'bufSvrSealEnc') throw new Error('TD 备份头缺少 bufSvrSealEnc 字段');
+  let cursor = 6;
+  const seenFields: string[] = [];
+  let rawSeal: Buffer | null = null;
+  let sealKind: number | null = null;
 
-  const sealLen = pb.readUInt32LE(66);
-  if (sealLen !== LEGACY_SEAL_LEN) {
-    throw new Error(`TD 备份头 bufSvrSealEnc 长度异常：${sealLen}（预期 ${LEGACY_SEAL_LEN}）`);
+  for (let index = 0; index < fieldCount; index += 1) {
+    if (cursor + 3 > pb.length) {
+      throw new Error(`TD 备份头第 ${index + 1} 个字段头截断`);
+    }
+    const kind = pb[cursor]!;
+    const nameLen = pb.readUInt16LE(cursor + 1);
+    cursor += 3;
+    if (nameLen === 0 || nameLen % 2 !== 0 || cursor + nameLen + 4 > pb.length) {
+      throw new Error(`TD 备份头第 ${index + 1} 个字段名长度异常（${nameLen}）`);
+    }
+    const name = unmaskLegacyTd(pb.subarray(cursor, cursor + nameLen)).toString('utf16le');
+    cursor += nameLen;
+    const valueLen = pb.readUInt32LE(cursor);
+    cursor += 4;
+    if (cursor + valueLen > pb.length) {
+      const label = summarizeLegacyTdFieldName(name, nameLen);
+      throw new Error(`TD 备份头字段 ${label} 值截断`);
+    }
+    const rawValue = pb.subarray(cursor, cursor + valueLen);
+    cursor += valueLen;
+    if (seenFields.length < 8) {
+      seenFields.push(summarizeLegacyTdFieldName(name, nameLen));
+    }
+    if (name === 'bufSvrSealEnc') {
+      rawSeal = rawValue;
+      sealKind = kind;
+    }
   }
-  const sealEnd = 70 + sealLen;
-  if (sealEnd > pb.length) throw new Error('TD 备份头 bufSvrSealEnc 截断');
-  const rawSeal = pb.subarray(70, sealEnd);
-  const legacySeal = Buffer.allocUnsafe(sealLen);
-  for (let i = 0; i < rawSeal.length; i += 1) {
-    legacySeal[i] = rawSeal[i]! ^ LEGACY_SEAL_XOR;
+
+  if (!rawSeal) {
+    const suffix = fieldCount > seenFields.length ? ` 等 ${fieldCount} 项` : '';
+    const summary = seenFields.length > 0 ? `${seenFields.join(', ')}${suffix}` : '无';
+    throw new Error(`TD 备份头缺少 bufSvrSealEnc 字段（已有字段：${summary}）`);
   }
-  if (legacySeal[0] !== 0x03) throw new Error('TD 备份头 bufSvrSealEnc 内容异常');
+  if (sealKind !== LEGACY_TD_KIND_BUFFER) {
+    const hexKind = sealKind!.toString(16).padStart(2, '0');
+    throw new Error(`TD 备份头 bufSvrSealEnc 字段类型异常：0x${hexKind}（预期 0x09）`);
+  }
+  if (rawSeal.length !== LEGACY_SEAL_LEN) {
+    throw new Error(
+      `TD 备份头 bufSvrSealEnc 长度异常：${rawSeal.length}（预期 ${LEGACY_SEAL_LEN}）`,
+    );
+  }
+  const legacySeal = unmaskLegacyTd(rawSeal);
+  if (legacySeal[0] !== 0x03) {
+    const firstByte = legacySeal[0]!.toString(16).padStart(2, '0');
+    throw new Error(`TD 备份头 bufSvrSealEnc 内容异常（首字节 0x${firstByte}，预期 0x03）`);
+  }
   return { format: 'legacyTd', legacySeal };
 }
 
