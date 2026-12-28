@@ -84,6 +84,7 @@ async function run() {
       Math.max(...tailPositions) - Math.min(...tailPositions) <= 2,
       `首帧后末条消息发生位移 ${JSON.stringify(tailPositions)}`,
     );
+    await verifyEntrySync(page, timelineURL);
     if (firstFrameOnly) {
       assert.deepEqual(errors, []);
       console.log(JSON.stringify({ tailPositions }));
@@ -399,6 +400,48 @@ async function run() {
     )
   )
     throw new Error('进入会话未定位最新消息');
+}
+
+async function verifyEntrySync(page, url) {
+  const viewport = page.viewportSize();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${url}?entry&count=50&mobile-input&no-intent`);
+  const old = page.locator('.message-line[data-message-id="row-1050"]');
+  await old.waitFor();
+  await page.evaluate(() => window.timelineTest.entryStage(50));
+  const bar = page.locator('.weq-conversation-loading.is-syncing');
+  await bar.waitFor();
+  const line = await bar.boundingBox();
+  const composer = await page.locator('.chat-pane > .composer').boundingBox();
+  assert.ok(
+    line && composer && Math.abs(line.y + line.height - composer.y) < 1,
+    `校准提示未贴合输入框上沿 ${JSON.stringify({ line, composer })}`,
+  );
+  const motion = await old.evaluate(async (row) => {
+    const bottom = () => row.getBoundingClientRect().bottom;
+    const before = bottom();
+    window.timelineTest.entryStage(51, true);
+    const deadline = performance.now() + 3000;
+    while (
+      performance.now() < deadline &&
+      !document.querySelector('.message-line[data-message-id="row-1051"]')
+    )
+      await new Promise(requestAnimationFrame);
+    const animations = row.closest('.weq-virtual-timeline-row').getAnimations();
+    const moving = animations.find((a) => a.effect.getKeyframes().some((f) => f.transform));
+    if (!moving) return null;
+    moving.pause();
+    moving.currentTime = 0;
+    const start = bottom();
+    moving.finish();
+    return { before, start, end: bottom() };
+  });
+  assert.ok(
+    motion && Math.abs(motion.before - motion.start) < 2 && motion.end < motion.start,
+    `缓存末行没有从原位平滑让位 ${JSON.stringify(motion)}`,
+  );
+  await bar.waitFor({ state: 'detached' });
+  await page.setViewportSize(viewport);
 }
 
 async function verifyCrossfade(page, url) {

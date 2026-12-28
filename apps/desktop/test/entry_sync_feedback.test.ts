@@ -1,7 +1,5 @@
 import { act, createElement as h, createRef } from 'react';
 import { createRoot } from 'react-dom/client';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EntrySyncHairline } from '../src/renderer/src/components/EntrySyncHairline';
 import {
@@ -11,8 +9,6 @@ import {
 } from '../src/renderer/src/components/EntrySyncHairline.shared';
 import { ChatTimeline } from '../src/renderer/src/im-template/template/chatTimeline';
 import type { Message } from '../src/renderer/src/im-template/template/types';
-
-const rendererRoot = resolve(import.meta.dirname, '../src/renderer/src');
 
 function msg(id: string): Message {
   return {
@@ -45,11 +41,10 @@ function makeRect(top: number, height: number): DOMRect {
   } as DOMRect;
 }
 
-function createTimelineHarness(animate: ReturnType<typeof vi.fn>) {
+function createTimelineHarness(animate: ReturnType<typeof vi.fn>, fade = vi.fn()) {
   const scrollRef = createRef<HTMLDivElement>();
   const contentRef = createRef<HTMLDivElement>();
   const pinnedRef = { current: true };
-  const gaps = new Map<string, { id: string }>();
   const deleted = new Set<string>();
   const isHidden = () => false;
   const keepLatestInView = vi.fn();
@@ -73,7 +68,7 @@ function createTimelineHarness(animate: ReturnType<typeof vi.fn>) {
       ChatTimeline,
       {
         messages,
-        gaps,
+        gaps: new Map(),
         orderedIds: messages.map((m) => m.id),
         scrollRef,
         contentRef,
@@ -106,7 +101,12 @@ function createTimelineHarness(animate: ReturnType<typeof vi.fn>) {
           },
           h(
             'div',
-            { ref: captureTimelineContent },
+            {
+              ref: (node: HTMLDivElement | null) => {
+                if (node) node.animate = fade as unknown as HTMLElement['animate'];
+                captureTimelineContent(node);
+              },
+            },
             timeline.items.map((item) => {
               const m = messages[item.index]!;
               const top = 100 + item.index * 50;
@@ -254,6 +254,9 @@ describe('EntrySyncHairline', () => {
       act(() => root.render(h(EntrySyncHairline, { scope: 'conv-2', active: false })));
       expect(host.querySelector('.weq-conversation-loading.is-syncing')).toBeNull();
 
+      act(() => root.render(h(EntrySyncHairline, { scope: 'conv-1', active: false })));
+      expect(host.querySelector('.weq-conversation-loading.is-syncing')).toBeNull();
+
       // prefers-reduced-motion 下仍保留延迟防闪，但结束时不挂 exiting
       stubMatchMedia(true);
       act(() => root.render(h(EntrySyncHairline, { scope: 'conv-3', active: true })));
@@ -268,16 +271,6 @@ describe('EntrySyncHairline', () => {
     } finally {
       act(() => root.unmount());
     }
-  });
-
-  it('CSS 将流光细线贴合输入框上沿（第2行底部）并兼容减少动态效果', () => {
-    const css = readFileSync(resolve(rendererRoot, 'styles/conversation-loading.css'), 'utf8');
-    expect(css).toContain('.weq-conversation-loading.is-syncing');
-    expect(css).toContain('inset-block: auto 0;');
-    expect(css).toContain('height: 2px;');
-    expect(css).toContain('min-height: 0;');
-    expect(css).toContain('grid-column-end: 2;');
-    expect(css).toContain('weq-message-sync-sweep');
   });
 });
 
@@ -323,7 +316,7 @@ describe('ChatTimeline 缓存校准尾部追加过渡', () => {
     }
   });
 
-  it('冷首屏少量消息、超过3条追加、用户未贴底或未读边界落在旧行时不播校准入场', async () => {
+  it('仅批量追加和整窗替换轻淡入，冷首屏、用户未贴底或未读边界移到旧行时不播动画', async () => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     stubMatchMedia(false);
     const cases = [
@@ -337,6 +330,7 @@ describe('ChatTimeline 缓存校准尾部追加过渡', () => {
       },
       {
         name: '追加超过3条',
+        fade: true,
         before: [msg('1')],
         after: [msg('1'), msg('2'), msg('3'), msg('4'), msg('5')],
         pinned: true,
@@ -353,6 +347,7 @@ describe('ChatTimeline 缓存校准尾部追加过渡', () => {
       },
       {
         name: '原尾部已被替换',
+        fade: true,
         before: [msg('1'), msg('2')],
         after: [msg('3'), msg('4')],
         pinned: true,
@@ -370,7 +365,8 @@ describe('ChatTimeline 缓存校准尾部追加过渡', () => {
     ];
     for (const item of cases) {
       const animate = vi.fn(() => ({ cancel: vi.fn(), onfinish: null }));
-      const render = createTimelineHarness(animate);
+      const fade = vi.fn(() => ({ cancel: vi.fn(), onfinish: null }));
+      const render = createTimelineHarness(animate, fade);
       const host = document.createElement('div');
       document.body.append(host);
       const root = createRoot(host);
@@ -402,6 +398,7 @@ describe('ChatTimeline 缓存校准尾部追加过渡', () => {
           await Promise.resolve();
         });
         expect(animate, item.name).not.toHaveBeenCalled();
+        expect(fade, item.name).toHaveBeenCalledTimes(item.fade ? 1 : 0);
       } finally {
         act(() => root.unmount());
         host.remove();

@@ -16,6 +16,8 @@ import { conversationWindowKey } from '../src/renderer/src/lib/conversationWindo
 import { createTemplateDemoData } from './support/templateDemoData';
 
 const f = vi.hoisted(() => ({
+  web: false,
+  validate: vi.fn(),
   subscriptions: [] as Array<{
     conv: string;
     onData: (data: MessagePageStage<ChatMsgWire>) => void;
@@ -28,8 +30,15 @@ const f = vi.hoisted(() => ({
   listBefore: vi.fn(async () => []),
   listAfter: vi.fn(async () => []),
 }));
+vi.mock('../src/renderer/src/lib/target.shared', async (original) => ({
+  ...(await original<typeof import('../src/renderer/src/lib/target.shared')>()),
+  get IS_WEB() {
+    return f.web;
+  },
+}));
 vi.mock('../src/renderer/src/trpc/client', () => ({
   client: {
+    remoteCache: { messages: { query: f.validate } },
     account: {
       latestPage: {
         subscribe: (
@@ -54,6 +63,7 @@ const cleanups: Array<() => Promise<void>> = [];
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('localStorage', new Storage());
+  f.web = false;
   f.subscriptions = [];
   vi.clearAllMocks();
 });
@@ -178,12 +188,35 @@ it('本地首批和待校准缓存均立即显示，最新页到达才结束进�
   const key = conversationWindowKey(c.current.messageScope, 'c2c', 'u_first');
   const cache = c.current.conversationWindows;
   cache.put(key, { ...cache.get(key)!, dirty: true });
+  const cachedRows = cache.get(key)!.rows;
   await c.render({ conv: 'u_first' });
+  expect(c.current.loaded).toBe(cachedRows);
   expect(c.current.loaded[0]?.msgId).toBe('首屏');
   expect(c.current.messagesLoading).toBe(true);
   await act(async () => f.subscriptions.at(-1)!.onData(stage('最新页')));
   expect(c.current.loaded.map((row) => row.msgId)).toEqual(['最新页']);
   expect(c.current.messagesLoading).toBe(false);
+});
+
+it('Web 校准确认缓存未变化时保留同一个消息列表并结束加载', async () => {
+  const c = await fixture();
+  await act(async () => f.subscriptions[0].onData(stage('首屏')));
+  await c.render({ conv: 'u_second' });
+  const key = conversationWindowKey(c.current.messageScope, 'c2c', 'u_first');
+  const cache = c.current.conversationWindows;
+  cache.markDirty(key);
+  const rows = cache.get(key)!.rows;
+  const response = Promise.withResolvers<{ kind: 'unchanged' }>();
+  f.web = true;
+  f.validate.mockReturnValueOnce(response.promise);
+  await c.render({ conv: 'u_first' });
+  expect(f.validate).toHaveBeenCalledOnce();
+  expect(c.current.messagesLoading).toBe(true);
+  expect(c.current.loaded).toBe(rows);
+  await act(async () => response.resolve({ kind: 'unchanged' }));
+  expect(c.current.loaded).toBe(rows);
+  expect(c.current.messagesLoading).toBe(false);
+  expect(c.current.verifiedWindowRowsRef.current).toBe(rows);
 });
 
 it('换会话即时清掉旧正文，迟到首屏不能覆盖当前窗口', async () => {

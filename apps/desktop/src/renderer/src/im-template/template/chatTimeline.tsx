@@ -263,13 +263,23 @@ class ChatTimelineTransition extends Component<ChatTimelineProps> {
     const scroll = scrollRef.current;
     if (!active || !previous.active || scope !== previous.scope || !scroll?.clientHeight)
       return null;
+    const changed = new Set<string>();
+    const changedGapIds = new Set<string>();
+    if (gaps !== previous.gaps) {
+      for (const [id, gap] of previous.gaps) {
+        if (gaps.get(id)?.id === gap.id) continue;
+        changed.add(id);
+        changedGapIds.add(gap.id);
+      }
+      for (const [id, gap] of gaps) if (previous.gaps.get(id)?.id !== gap.id) changed.add(id);
+    }
     const isPurePrepend =
       messages !== previous.messages &&
       previous.messages.length > 0 &&
       messages.length > previous.messages.length &&
       previous.messages[0]?.id !== messages[0]?.id &&
       previous.messages.at(-1)?.id === messages.at(-1)?.id &&
-      gaps === previous.gaps &&
+      !changed.size &&
       deleted === previous.deleted &&
       isHidden === previous.isHidden &&
       unreadBoundary === previous.unreadBoundary;
@@ -283,27 +293,58 @@ class ChatTimelineTransition extends Component<ChatTimelineProps> {
         deleted !== previous.deleted ||
         isHidden !== previous.isHidden ||
         unreadBoundary !== previous.unreadBoundary);
-    const entryAppend =
+    const atEnd = live && pinnedToLatest.current;
+    const viewport = timelineViewport(scroll);
+    const oldTail = previous.messages.at(-1);
+    const newTail = messages.at(-1);
+    // 消息变化会重建缺口表，只有实际增减的缺口才会改变旧行布局。
+    const entryUpdate =
       !loading &&
       previous.loading &&
-      previous.messages.length > 0 &&
-      !isPurePrepend &&
+      atEnd &&
+      previous.live &&
       jumpRevision === previous.jumpRevision &&
-      gaps === previous.gaps &&
+      !changed.size &&
       deleted === previous.deleted &&
       isHidden === previous.isHidden &&
-      messages !== previous.messages;
-    const changed = new Set<string>();
-    const changedGapIds = new Set<string>();
-    if (gaps !== previous.gaps) {
-      for (const [id, gap] of previous.gaps) {
-        if (gaps.get(id)?.id === gap.id) continue;
-        changed.add(id);
-        changedGapIds.add(gap.id);
+      oldTail &&
+      newTail &&
+      messageKey(oldTail) !== messageKey(newTail);
+    if (!changed.size && !edits && !entryUpdate) return null;
+    let tail: readonly Message[] = [];
+    if (
+      (entryUpdate || (edits && followLive)) &&
+      atEnd &&
+      previous.live &&
+      messages !== previous.messages &&
+      !viewport?.isUserScrolling?.()
+    ) {
+      const index = oldTail
+        ? messages.findLastIndex((message) => messageKey(message) === messageKey(oldTail))
+        : -1;
+      const appended = messages.length - index - 1;
+      // 整窗替换和大批校准只淡入，免去逐行测量。进入定位与导航一样独立于实时跟随偏好。
+      if (entryUpdate && (index < 0 || appended > 3))
+        return { kind: 'batch' as const, oldTailId: index < 0 ? undefined : oldTail.id };
+      const appendedDisplay =
+        (this.props.displayRows?.length ?? messages.length) -
+        (previous.displayRows?.length ?? previous.messages.length);
+      if (
+        (!oldTail || index >= 0) &&
+        appended > 0 &&
+        appended <= 3 &&
+        (!this.props.displayRows || appendedDisplay === appended) &&
+        allowsLayoutMotion(scroll)
+      ) {
+        const nextTail = messages.slice(index + 1).filter(({ id }) => !previous.isHidden(id));
+        const unreadValid =
+          !entryUpdate ||
+          unreadBoundary === previous.unreadBoundary ||
+          (unreadBoundary !== undefined && nextTail.some(({ id }) => id === unreadBoundary));
+        if (unreadValid) tail = nextTail;
       }
-      for (const [id, gap] of gaps) if (previous.gaps.get(id)?.id !== gap.id) changed.add(id);
     }
-    if (!changed.size && !edits && !entryAppend) return null;
+    if (entryUpdate && !tail.length) return { kind: 'measure' as const, oldTailId: oldTail.id };
     const bounds = scroll.getBoundingClientRect();
     const rows = visibleLayoutRows(scroll, TIMELINE_MESSAGE_SELECTOR, timelineKey, bounds);
     const firstUnread =
@@ -340,45 +381,8 @@ class ChatTimelineTransition extends Component<ChatTimelineProps> {
         },
         bounds,
       ).size > 0;
-    const atEnd = live && pinnedToLatest.current;
-    const viewport = timelineViewport(scroll);
-    let tail: readonly Message[] = [];
-    const currentRowCount = this.props.displayRows?.length ?? this.props.messages.length;
-    const previousRowCount = previous.displayRows?.length ?? previous.messages.length;
-    if (
-      (edits || entryAppend) &&
-      live &&
-      previous.live &&
-      followLive &&
-      pinnedToLatest.current &&
-      !viewport?.isUserScrolling?.() &&
-      allowsLayoutMotion(scroll) &&
-      messages !== previous.messages
-    ) {
-      const last = previous.messages.at(-1);
-      const index = last
-        ? messages.findLastIndex((message) => messageKey(message) === messageKey(last))
-        : -1;
-      const appended = messages.length - index - 1;
-      const appendedDisplay = currentRowCount - previousRowCount;
-      // 不把大批同步、整窗切换、解除隐藏或连续灰条折叠成组当作新的实时气泡入场。
-      // 缓存尾窗校准结束时要求原尾部仍存在，避免冷首屏少量消息误播入场。
-      const matchedTail = entryAppend ? Boolean(last && index >= 0) : !last || index >= 0;
-      if (
-        matchedTail &&
-        appended > 0 &&
-        appended <= 3 &&
-        (!this.props.displayRows || appendedDisplay === appended)
-      ) {
-        const nextTail = messages.slice(index + 1).filter(({ id }) => !previous.isHidden(id));
-        const unreadValid =
-          !entryAppend ||
-          unreadBoundary === previous.unreadBoundary ||
-          (unreadBoundary !== undefined && nextTail.some(({ id }) => id === unreadBoundary));
-        if (unreadValid) tail = nextTail;
-      }
-    }
     return {
+      kind: 'rows' as const,
       rows,
       states,
       edits,
@@ -409,8 +413,25 @@ class ChatTimelineTransition extends Component<ChatTimelineProps> {
     )
       this.motion.stop();
     if (!snapshot || !scroll) return;
-    const { dismissal } = snapshot;
     const viewport = timelineViewport(scroll);
+    if (snapshot.kind !== 'rows') {
+      // 原末行变成普通行后增加的间距也要在首次绘制前计入。
+      if (snapshot.oldTailId && scroll.classList.contains('is-virtualized')) {
+        const old = messageElement(scroll, snapshot.oldTailId);
+        const row = old && timelineRow(old);
+        if (row) viewport?.measureRows?.([row]);
+      }
+      const content = this.props.contentRef.current;
+      if (
+        snapshot.kind === 'batch' &&
+        content &&
+        allowsLayoutMotion(scroll) &&
+        !viewport?.isUserScrolling?.()
+      )
+        this.motion.reveal(content);
+      return;
+    }
+    const { dismissal } = snapshot;
     const mounted = new Map<string, HTMLElement>();
     const affectedRows = new Set<HTMLDivElement>();
     const reveal = new Map<string, HTMLElement>();
