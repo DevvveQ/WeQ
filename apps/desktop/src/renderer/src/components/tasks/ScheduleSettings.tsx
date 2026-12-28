@@ -3,7 +3,7 @@ import { Save } from 'lucide-react';
 import { trpc } from '../../trpc/client';
 import { useAppDialog } from '../../lib/dialogUtils';
 import { SegmentedControl } from '../SegmentedControl';
-import { DurationInput } from '../DurationInput';
+import { ScheduleIntervalInput } from './ScheduleIntervalInput';
 import { CheckPillGroup } from '../settings/controls';
 import {
   FULL_FORMATS,
@@ -16,6 +16,7 @@ export function ScheduleSettings({ schedule }: { schedule: ScheduledTask }) {
   const dialog = useAppDialog();
   const utils = trpc.useUtils();
   const [name, setName] = useState(schedule.name);
+  const [validInterval, setValidInterval] = useState(true);
   const [cadence, setCadence] = useState(schedule.schedule);
   const [formats, setFormats] = useState(() =>
     explicitChatlabFormats(
@@ -46,7 +47,8 @@ export function ScheduleSettings({ schedule }: { schedule: ScheduledTask }) {
           !formats.length ||
           (cadence.mode === 'daily' && !/^([01]\d|2[0-3]):[0-5]\d$/.test(cadence.time)) ||
           (cadence.mode === 'interval' &&
-            (!Number.isInteger(cadence.intervalHours) ||
+            (!validInterval ||
+              !Number.isInteger(cadence.intervalHours) ||
               cadence.intervalHours < 1 ||
               cadence.intervalHours > 168))
         )
@@ -94,19 +96,14 @@ export function ScheduleSettings({ schedule }: { schedule: ScheduledTask }) {
           />
         </label>
       ) : (
-        <label>
+        <div>
           执行间隔
-          <DurationInput
-            ariaLabel="执行间隔"
+          <ScheduleIntervalInput
             value={cadence.intervalHours}
-            storageUnit="h"
-            allowedUnits={['h', 'd']}
-            min={1}
-            max={168}
-            presets={[1, 6, 12, 24, 72, 168]}
+            onValidityChange={setValidInterval}
             onChange={(intervalHours) => setCadence({ ...cadence, intervalHours })}
           />
-        </label>
+        </div>
       )}
       <fieldset>
         <legend>导出格式</legend>
@@ -121,7 +118,12 @@ export function ScheduleSettings({ schedule }: { schedule: ScheduledTask }) {
       <button
         type="submit"
         className="weq-set-btn weq-set-btn-primary"
-        disabled={update.isLoading || !formats.length || !name.trim()}
+        disabled={
+          update.isLoading ||
+          !formats.length ||
+          !name.trim() ||
+          (cadence.mode === 'interval' && !validInterval)
+        }
         aria-busy={update.isLoading || undefined}
       >
         <Save size={15} />

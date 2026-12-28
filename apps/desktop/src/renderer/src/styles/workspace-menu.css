@@ -406,14 +406,14 @@ html[data-component-style='yunli'] {
   margin-top: 20px;
 }
 
-.weq-schedule-settings > label {
+.weq-schedule-settings > :is(label, div) {
   display: flex;
   flex-direction: column;
   gap: 6px;
   font-size: 13px;
 }
 
-.weq-schedule-settings :is(input:not([type='checkbox']), .weq-select-trigger) {
+.weq-schedule-settings :is(input:not([type='checkbox'], .weq-duration-field), .weq-select-trigger) {
   min-width: 0;
   min-height: 36px;
   padding: 6px 8px;

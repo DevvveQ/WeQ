@@ -302,7 +302,7 @@ it('无效、空值及主进程尚未支持时不能保存，在途允许编辑'
 it('最近推荐期限在缓存与历史内独立编辑保存，-1 表示永不过期', async () => {
   const f = renderFixture();
   f.render('suggestions');
-  const label = '最近推荐过期时间（分钟）';
+  const label = '最近推荐过期时间';
   const input = f.input(label);
   expect(input.value).toBe(`${DEFAULT_INTENT_TUNING.suggestionExpiryMinutes} 分钟`);
   expect(input.closest('.weq-set-card')?.textContent).toContain('缓存与历史');

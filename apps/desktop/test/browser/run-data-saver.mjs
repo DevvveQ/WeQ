@@ -134,7 +134,7 @@ try {
         await page
           .getByRole('switch', { name: '自动下载个性装扮', exact: true })
           .getAttribute('aria-checked'),
-        'true',
+        'false',
       );
       await page.getByLabel('大文件暂停阈值', { exact: true }).fill('25');
       await page.getByLabel('大文件暂停阈值', { exact: true }).press('Tab');
@@ -149,7 +149,7 @@ try {
         await page
           .getByRole('switch', { name: '自动下载个性装扮', exact: true })
           .getAttribute('aria-checked'),
-        'false',
+        'true',
       );
       const autoLabel = '使用流量时自动启用';
       const settingToggle = page
@@ -221,13 +221,17 @@ try {
       await page.getByRole('button', { name: '省流量菜单', exact: true }).click();
       const menu = page.getByRole('dialog', { name: '省流量模式', exact: true });
       await menu.getByRole('button', { name: '临时关闭', exact: true }).click();
-      await menu.getByRole('radio', { name: '自定义分钟数', exact: true }).click();
-      await menu.getByRole('spinbutton', { name: '临时省流量分钟数' }).fill('0');
+      await menu.getByRole('radio', { name: '自定义时长', exact: true }).click();
+      await menu.getByRole('combobox', { name: '临时省流量时长' }).fill('0');
       assert.equal(
         await menu.getByRole('button', { name: '确认临时关闭', exact: true }).isEnabled(),
         false,
       );
-      await menu.getByRole('spinbutton', { name: '临时省流量分钟数' }).fill('30');
+      await menu.getByRole('button', { name: '展开临时省流量时长预设' }).click();
+      await menu.getByRole('option', { name: '1 小时', exact: true }).click();
+      const duration = menu.getByRole('combobox', { name: '临时省流量时长' });
+      assert.equal(await duration.inputValue(), '1 小时');
+      await duration.fill('30');
       await page.screenshot({
         path: resolve(output, `${width}-${theme}-duration.png`),
         fullPage: true,

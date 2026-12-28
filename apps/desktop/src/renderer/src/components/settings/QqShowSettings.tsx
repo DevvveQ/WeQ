@@ -5,6 +5,7 @@
  * uin → 形象 URL 的本地缓存多久后重新向 QQ 查询，个性主页共用同一份缓存。
  */
 
+import { DurationInput } from '../DurationInput';
 import { useState } from 'react';
 import { useNumericSettingDraft } from './useNumericSettingDraft';
 import { AutoSave } from './AutoSave';
@@ -75,23 +76,20 @@ export function QqShowSettings({ cacheOnly = false }: { cacheOnly?: boolean }) {
               save={applyMinutes}
               reset={() => setDraft(String(current))}
             >
-              <div className="weq-image-cache-setting">
-                <input
-                  type="number"
-                  min={1}
-                  max={MAX_MINUTES}
-                  step={1}
-                  value={draft}
-                  aria-label="QQ 秀缓存有效期（分钟）"
-                  aria-invalid={!valid}
-                  disabled={!settings.data}
-                  onChange={(event) => {
-                    setDraft(event.target.value);
-                    setError(null);
-                  }}
-                />
-                <span>分钟</span>
-              </div>
+              <DurationInput
+                ariaLabel="QQ 秀缓存有效期"
+                storageUnit="m"
+                allowedUnits={['m', 'h', 'd']}
+                presets={[1, 5, 15, 30, 60, 1440]}
+                min={1}
+                max={MAX_MINUTES}
+                value={value}
+                disabled={!settings.data}
+                onChange={(minutes) => {
+                  setDraft(String(minutes));
+                  setError(null);
+                }}
+              />
             </AutoSave>
           }
         />

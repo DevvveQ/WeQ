@@ -227,13 +227,13 @@ it('无任务禁用任务期限，分钟数校验及失败保留输入，Escape 
       (button) => button.textContent === '直到全部任务完成',
     )?.disabled,
   ).toBe(true);
-  await click('自定义分钟数');
-  const input = document.querySelector<HTMLInputElement>('[aria-label="临时省流量分钟数"]')!;
-  expect(input.value).toBe('30');
+  await click('自定义时长');
+  const input = document.querySelector<HTMLInputElement>('[aria-label="临时省流量时长"]')!;
+  expect(input.value).toBe('30 分钟');
   fixture.fail = true;
   await click('确认临时关闭');
   expect(document.querySelector('[role="alert"]')?.textContent).toBe('合成保存失败');
-  expect(input.value).toBe('30');
+  expect(input.value).toBe('30 分钟');
   await act(async () =>
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })),
   );

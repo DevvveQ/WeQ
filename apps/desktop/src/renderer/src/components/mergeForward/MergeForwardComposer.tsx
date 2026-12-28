@@ -1,3 +1,4 @@
+import { DurationInput } from '../DurationInput';
 import { CompositionButton } from './CompositionButton';
 import {
   allowedKinds,
@@ -1947,17 +1948,20 @@ function SegEditor({
             }
             onClear={() => onChange({ ...seg, path: '', fileName: undefined })}
           />
-          <label className="weq-mf-field">
-            <span>时长（秒）</span>
-            <input
-              type="number"
+          <div className="weq-mf-field">
+            <span>时长</span>
+            <DurationInput
+              ariaLabel="语音时长"
+              storageUnit="s"
+              allowedUnits={['s', 'm']}
+              presets={[1, 5, 10, 15, 30, 60]}
               min={0}
-              value={seg.duration ?? ''}
-              onChange={(e) =>
-                onChange({ ...seg, duration: e.target.value ? Number(e.target.value) : undefined })
-              }
+              offValue={null}
+              offLabel="未指定"
+              value={seg.duration ?? null}
+              onChange={(duration) => onChange({ ...seg, duration: duration ?? undefined })}
             />
-          </label>
+          </div>
         </div>
       );
     case 'video':

@@ -1,5 +1,9 @@
 import { act, createElement as h } from 'react';
 import { createRoot } from 'react-dom/client';
+import {
+  SettingsResetCardContext,
+  type ResetSave,
+} from '../src/renderer/src/components/settings/resetContext';
 import { afterEach, expect, it, vi } from 'vitest';
 
 const { save, invalidate } = vi.hoisted(() => ({ save: vi.fn(), invalidate: vi.fn() }));
@@ -22,11 +26,20 @@ it('分钟设置默认显示 5，拒绝零分钟并保存新的分钟数', async
   const host = document.createElement('div');
   document.body.append(host);
   const root = createRoot(host);
-  act(() => root.render(h(QqShowSettings, { cacheOnly: true })));
+  const settingsSaves = new Set<ResetSave>();
+  act(() =>
+    root.render(
+      h(
+        SettingsResetCardContext.Provider,
+        { value: settingsSaves },
+        h(QqShowSettings, { cacheOnly: true }),
+      ),
+    ),
+  );
   try {
-    const input = host.querySelector<HTMLInputElement>('input[type="number"]')!;
-    expect(input.value).toBe('5');
-    expect(input.getAttribute('aria-label')).toBe('QQ 秀缓存有效期（分钟）');
+    let input = host.querySelector<HTMLInputElement>('input[role="combobox"]')!;
+    expect(input.value).toBe('5 分钟');
+    expect(input.getAttribute('aria-label')).toBe('QQ 秀缓存有效期');
     expect(host.querySelector('button[aria-label="保存 QQ 秀缓存有效期"]')).toBeNull();
     const setValue = (value: string) =>
       act(() => {
@@ -41,11 +54,20 @@ it('分钟设置默认显示 5，拒绝零分钟并保存新的分钟数', async
       input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })),
     );
     expect(save).not.toHaveBeenCalled();
-    setValue('3');
+    const entry = [...settingsSaves][0]!;
+    await act(async () => {
+      await entry.suspend();
+      entry.reset();
+      entry.release();
+    });
+    input = host.querySelector<HTMLInputElement>('input[role="combobox"]')!;
+    expect(input.value).toBe('5 分钟');
+    expect(input.hasAttribute('aria-invalid')).toBe(false);
+    setValue('2h');
     await act(async () => {
       input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     });
-    expect(save).toHaveBeenCalledWith({ minutes: 3 });
+    expect(save).toHaveBeenCalledWith({ minutes: 120 });
     expect(invalidate).toHaveBeenCalled();
   } finally {
     act(() => root.unmount());

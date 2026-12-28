@@ -264,7 +264,7 @@ describe('显式保存设置不以未变化禁用', () => {
   it.each([
     {
       view: () => createElement(SsePushSection),
-      label: '防抖毫秒',
+      label: '防抖时长',
       value: '3000',
       route: 'bootstrap.setSsePushTuning',
       input: { debounceMs: 3000, massThreshold: 50 },

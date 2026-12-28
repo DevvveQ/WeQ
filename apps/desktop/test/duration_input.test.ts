@@ -1,4 +1,7 @@
 // @vitest-environment node
+import { GROUP_EVENTS_TUNING } from '@weq/service/group-events-tuning';
+import { INTENT_TUNING } from '@weq/service/intent-context';
+import { tuningDuration } from '../src/renderer/src/components/settings/tuningDuration';
 import { describe, expect, it } from 'vitest';
 import {
   durationPartsForValue,
@@ -72,4 +75,43 @@ describe('durationInput 解析与规范格式化', () => {
       kind: 'invalid',
     });
   });
+});
+
+it('群聊事件和 AI 调优的所有时长预设与默认值可按展示单位写回', () => {
+  for (const [key, rule] of Object.entries({ ...GROUP_EVENTS_TUNING, ...INTENT_TUNING })) {
+    if (!/(Seconds|Minutes|Hours|Days)$/.test(key)) continue;
+    const duration = tuningDuration(rule);
+    expect(duration, key).not.toBeNull();
+    const { input } = duration!;
+    expect(input.presets, key).toContain(rule.default);
+    expect(input.presets.length, key).toBeGreaterThan(1);
+    for (const value of input.presets) {
+      const text = formatDurationValue(value, input.storageUnit, input.allowedUnits);
+      expect(parseDurationText(text, input), key).toMatchObject({ kind: 'value', value });
+    }
+  }
+  expect(tuningDuration(GROUP_EVENTS_TUNING.autoBackfillDays)?.input.allowedUnits).toEqual(['d']);
+  expect(tuningDuration(GROUP_EVENTS_TUNING.firstWindowHours)?.input.allowedUnits).toEqual([
+    'h',
+    'd',
+  ]);
+});
+
+it('仅可空的时限允许清空，纯数字按秒换算到整毫秒', () => {
+  const options = {
+    storageUnit: 'ms',
+    defaultUnit: 's',
+    min: 1,
+    step: 1,
+    allowDecimal: true,
+    offValue: null,
+    offLabel: '按功能',
+  } as const;
+  for (const text of ['', '按功能']) {
+    expect(parseDurationText(text, options)).toEqual({ kind: 'off', value: null });
+  }
+  expect(parseDurationText('', { storageUnit: 'm', offValue: 0 })).toEqual({ kind: 'invalid' });
+  expect(parseDurationText('1.001', options)).toMatchObject({ value: 1001 });
+  expect(parseDurationText('1.000000001', options)).toEqual({ kind: 'invalid' });
+  expect(parseDurationText('0.0015', options)).toEqual({ kind: 'invalid' });
 });

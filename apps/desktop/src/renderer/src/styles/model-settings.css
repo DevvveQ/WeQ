@@ -29,7 +29,7 @@
 @media (pointer: coarse) {
   .weq-suggestion-fallback-modal :is(.weq-set-iconbtn, .weq-dialog-x) {
     width: 44px;
-    height: 44px;
+    min-height: 44px;
   }
   .weq-suggestion-fallback-modal .weq-suggestion-fallback-row {
     grid-template-columns: minmax(0, 1fr) 44px;

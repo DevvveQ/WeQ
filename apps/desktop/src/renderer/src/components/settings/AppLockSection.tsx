@@ -23,7 +23,7 @@ import { useDialog } from '../Dialog.shared';
 import { useToast } from '../Toast.shared';
 import { Card, Row, SectionHeader, Toggle } from './controls';
 import { useTabActive } from '../RetainedTabs.shared';
-import { SegmentedControl } from '../SegmentedControl';
+import { DurationInput } from '../DurationInput';
 import { shellBridge } from '../../lib/target.shared';
 import {
   fetchSystemAuthStatus,
@@ -37,15 +37,6 @@ import '../../styles/app-lock-settings.css';
 function errMsg(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
-
-/** 空闲自动锁定时长选项。0 = 关闭（仍可手动上锁）。 */
-const AUTO_LOCK_OPTIONS: ReadonlyArray<{ value: number; label: string }> = [
-  { value: 0, label: '关闭' },
-  { value: 1, label: '1 分钟' },
-  { value: 5, label: '5 分钟' },
-  { value: 10, label: '10 分钟' },
-  { value: 30, label: '30 分钟' },
-];
 
 export function AppLockSection({ heading = true }: { heading?: boolean }): ReactElement {
   const active = useTabActive();
@@ -318,14 +309,20 @@ export function AppLockSection({ heading = true }: { heading?: boolean }): React
                 : autoLockBlockReason || '满足解锁条件后可开启自动锁定。'
             }
             control={
-              <SegmentedControl
-                label="空闲自动锁定时长"
+              <DurationInput
+                ariaLabel="空闲自动锁定"
                 value={autoLockMinutes}
-                options={AUTO_LOCK_OPTIONS.map((option) => ({
-                  ...option,
-                  disabled: option.value > 0 && !canAutoLock,
-                }))}
-                disabled={settings.isLoading || setAutoLock.isLoading}
+                storageUnit="m"
+                allowedUnits={['m', 'h']}
+                presets={canAutoLock ? [1, 5, 10, 30, 60, 120] : []}
+                min={1}
+                max={120}
+                offValue={0}
+                offLabel="关闭"
+                commitOnly
+                disabled={
+                  settings.isLoading || setAutoLock.isLoading || (!canAutoLock && !autoLockMinutes)
+                }
                 onChange={(minutes) => void onSetAutoLock(minutes)}
               />
             }

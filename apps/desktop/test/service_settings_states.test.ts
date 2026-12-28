@@ -363,17 +363,17 @@ it('外部 rKey 的独立编辑表单展示已有配置', () => {
 it('SSE 同值重新读取不覆盖正在编辑的调优值', () => {
   render('sse');
   act(() => {
-    const input = host.querySelector<HTMLInputElement>('[aria-label="防抖毫秒"]')!;
+    const input = host.querySelector<HTMLInputElement>('[aria-label="防抖时长"]')!;
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '3500');
     input.dispatchEvent(new Event('input', { bubbles: true }));
   });
   api.settings = { ...api.settings, ssePush: { ...api.settings.ssePush } };
   render('sse');
-  expect(host.querySelector<HTMLInputElement>('[aria-label="防抖毫秒"]')!.value).toBe('3500');
+  expect(host.querySelector<HTMLInputElement>('[aria-label="防抖时长"]')!.value).toBe('3500');
   expect(api.mutate).not.toHaveBeenCalled();
   api.settings = { ...api.settings, ssePush: { ...api.settings.ssePush, massThreshold: 75 } };
   render('sse');
-  expect(host.querySelector<HTMLInputElement>('[aria-label="防抖毫秒"]')!.value).toBe('3500');
+  expect(host.querySelector<HTMLInputElement>('[aria-label="防抖时长"]')!.value).toBe('3500');
   expect(host.querySelector<HTMLInputElement>('[aria-label="大量消息阈值"]')!.value).toBe('75');
 });
 

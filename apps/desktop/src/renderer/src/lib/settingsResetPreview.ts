@@ -514,7 +514,7 @@ export function describeSettingsReset(
       item.current,
       item.defaultValue,
       [
-        ['debounceMs', '防抖毫秒'],
+        ['debounceMs', '防抖时长'],
         ['massThreshold', '大量消息阈值'],
       ],
       (key, value) =>

@@ -13,16 +13,7 @@ import {
 } from '@weq/service/intent-context';
 import { Card, Row } from './controls';
 import { DurationInput } from '../DurationInput';
-import type { DurationUnit } from '../../lib/durationInput';
-
-function durationUnitForKey(key: string): DurationUnit | null {
-  if (key.endsWith('Ms')) return 'ms';
-  if (key.endsWith('Seconds')) return 's';
-  if (key.endsWith('Minutes')) return 'm';
-  if (key.endsWith('Hours')) return 'h';
-  if (key.endsWith('Days')) return 'd';
-  return null;
-}
+import { tuningDuration } from './tuningDuration';
 import { intentTuningSettingId } from './aiSettingsCatalog';
 import { AiFeatureSettingsContext, useAiFeatureSettings } from './useAiFeatureSettings';
 import { useTabActive } from '../RetainedTabs.shared';
@@ -226,6 +217,7 @@ function TuningFields({
             <div className="weq-intent-tuning-form">
               {section.keys.map((key) => {
                 const rule = INTENT_TUNING[key];
+                const duration = tuningDuration(rule);
                 return (
                   <AutoSave
                     resetKeys={[key]}
@@ -245,24 +237,15 @@ function TuningFields({
                     <Row
                       settingId={intentTuningSettingId(key)}
                       label={rule.label}
-                      desc={`${INTENT_TUNING_HELP[key] ? `${INTENT_TUNING_HELP[key]} ` : ''}默认 ${rule.default}；范围 ${rule.min}–${rule.max}。`}
+                      desc={`${INTENT_TUNING_HELP[key] ? `${INTENT_TUNING_HELP[key]} ` : ''}${duration?.hint ?? `默认 ${rule.default}，范围 ${rule.min}–${rule.max}。`}`}
                       control={(() => {
-                        const unit = durationUnitForKey(key);
                         const label = 'ariaLabel' in rule ? rule.ariaLabel : rule.label;
-                        if (unit) {
-                          const step = 'step' in rule ? rule.step : 1;
-                          const isExpiry = key === 'suggestionExpiryMinutes';
+                        if (duration) {
                           return (
                             <DurationInput
                               ariaLabel={label}
                               value={draft[key]?.trim() ? Number(draft[key]) : status.data?.[key]}
-                              storageUnit={unit}
-                              min={isExpiry ? 0 : rule.min}
-                              max={rule.max}
-                              step={step}
-                              allowDecimal={step < 1}
-                              offValue={isExpiry ? -1 : undefined}
-                              offLabel={isExpiry ? '永不过期' : undefined}
+                              {...duration.input}
                               disabled={disabled || !ready}
                               onChange={(next) =>
                                 setDraft((current) => ({ ...current, [key]: String(next) }))

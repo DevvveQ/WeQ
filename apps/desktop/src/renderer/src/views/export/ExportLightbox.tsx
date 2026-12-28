@@ -1,3 +1,4 @@
+import { ScheduleIntervalInput } from '../../components/tasks/ScheduleIntervalInput';
 import { NumericText } from '../../components/NumericText';
 import {
   useEffect,
@@ -316,6 +317,7 @@ export function ExportLightbox({
   const [confirming, setConfirming] = useState(false);
   const [requestingFormat, setRequestingFormat] = useState(false);
   const confirmDialog = useDialog((state) => state.confirm);
+  const [validInterval, setValidInterval] = useState(true);
   const [schedule, setSchedule] = usePageState<Schedule>(
     `export:schedule:${variant}`,
     initialSchedule,
@@ -415,20 +417,22 @@ export function ExportLightbox({
    *  「下载配图」与「评论与点赞」为开。 */
   const htmlForced = isQzone && formats.includes('html');
   const selectionError =
-    !isAlbum &&
-    !formats.length &&
-    !(
-      isMessageFlow &&
-      (hasExportResources(contentPolicy) || requiresStructuredExport(contentPolicy))
-    )
-      ? '请至少选择一种导出格式'
-      : isMessageFlow && !hasExportContent(contentPolicy)
-        ? '请至少选择一项导出内容'
-        : isMessageFlow &&
-            contentPolicy.messages === 'none' &&
-            formats.some((value) => value === 'chatlab.json' || value === 'chatlab.jsonl')
-          ? 'ChatLab 需要导出消息正文，请选择消息正文或移除 ChatLab 格式'
-          : null;
+    isScheduled && schedule.mode === 'interval' && !validInterval
+      ? '执行间隔须为 1 小时至 7 天的整小时数'
+      : !isAlbum &&
+          !formats.length &&
+          !(
+            isMessageFlow &&
+            (hasExportResources(contentPolicy) || requiresStructuredExport(contentPolicy))
+          )
+        ? '请至少选择一种导出格式'
+        : isMessageFlow && !hasExportContent(contentPolicy)
+          ? '请至少选择一项导出内容'
+          : isMessageFlow &&
+              contentPolicy.messages === 'none' &&
+              formats.some((value) => value === 'chatlab.json' || value === 'chatlab.jsonl')
+            ? 'ChatLab 需要导出消息正文，请选择消息正文或移除 ChatLab 格式'
+            : null;
 
   const disabledBlockReason =
     selectionError ??
@@ -999,24 +1003,15 @@ export function ExportLightbox({
                     ) : (
                       <Row
                         label="执行间隔"
-                        desc="每隔指定小时数自动导出一次"
+                        desc="按指定间隔自动导出"
                         control={
-                          <span className="weq-exp-num">
-                            <span>每</span>
-                            <input
-                              type="number"
-                              min={1}
-                              max={168}
-                              value={schedule.intervalHours}
-                              onChange={(e) =>
-                                setSchedule((s) => ({
-                                  ...s,
-                                  intervalHours: Math.max(1, Number(e.target.value) || 1),
-                                }))
-                              }
-                            />
-                            <span>小时</span>
-                          </span>
+                          <ScheduleIntervalInput
+                            value={schedule.intervalHours}
+                            onValidityChange={setValidInterval}
+                            onChange={(intervalHours) =>
+                              setSchedule((s) => ({ ...s, intervalHours }))
+                            }
+                          />
                         }
                       />
                     )}

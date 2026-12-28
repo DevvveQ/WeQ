@@ -1,5 +1,6 @@
 import { createRoot } from 'react-dom/client';
 import { useState } from 'react';
+import { GroupEventsSection } from '../../src/renderer/src/components/settings/GroupEventsSection';
 import { IntentSenseSection } from '../../src/renderer/src/components/settings/IntentSenseSection';
 import { InteractionProfileSection } from '../../src/renderer/src/components/settings/InteractionProfileSection';
 import { ReplySuggestionsSection } from '../../src/renderer/src/components/settings/ReplySuggestionsSection';
@@ -14,6 +15,7 @@ ensureThemeInitialized();
 Object.assign(window, { aiSettingsTheme: useThemeStore });
 const pages = {
   意图感知: IntentSenseSection,
+  群聊事件: GroupEventsSection,
   互动画像: InteractionProfileSection,
   推荐回复: ReplySuggestionsSection,
   'API 服务': ApiServicesSection,

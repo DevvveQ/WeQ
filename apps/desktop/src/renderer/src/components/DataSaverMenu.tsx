@@ -1,3 +1,4 @@
+import { DurationInput } from './DurationInput';
 import { NumericText } from './NumericText';
 import {
   useCallback,
@@ -49,7 +50,8 @@ export function DataSaverMenu() {
   const [open, setOpen] = useState(false);
   const [target, setTarget] = useState<boolean | null>(null);
   const [duration, setDuration] = useState<'tasks' | 'exit' | 'minutes'>('exit');
-  const [minutes, setMinutes] = useState('30');
+  const [minutes, setMinutes] = useState(30);
+  const [validMinutes, setValidMinutes] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [, tick] = useState(0);
@@ -154,7 +156,6 @@ export function DataSaverMenu() {
       if (mounted.current) setBusy(false);
     }
   };
-  const validMinutes = /^\d+$/.test(minutes) && Number(minutes) >= 1 && Number(minutes) <= 1440;
   const title = status?.temporary
     ? temporaryLabel(status.temporary)
     : enabled
@@ -295,25 +296,23 @@ export function DataSaverMenu() {
                                   : undefined,
                           },
                           { value: 'exit', label: '直到 WeQ 退出' },
-                          { value: 'minutes', label: '自定义分钟数' },
+                          { value: 'minutes', label: '自定义时长' },
                         ]}
                         onChange={setDuration}
                       />
                       {duration === 'minutes' ? (
-                        <label className="weq-data-saver-minutes">
-                          <input
-                            className="weq-set-input"
-                            type="number"
-                            aria-label="临时省流量分钟数"
-                            min={1}
-                            max={1440}
-                            step={1}
-                            value={minutes}
-                            disabled={busy}
-                            onChange={(event) => setMinutes(event.target.value)}
-                          />
-                          <span>分钟</span>
-                        </label>
+                        <DurationInput
+                          ariaLabel="临时省流量时长"
+                          storageUnit="m"
+                          allowedUnits={['m', 'h', 'd']}
+                          presets={[5, 15, 30, 60, 120, 1440]}
+                          min={1}
+                          max={1440}
+                          value={minutes}
+                          disabled={busy}
+                          onValidityChange={setValidMinutes}
+                          onChange={setMinutes}
+                        />
                       ) : null}
                       <button
                         type="button"
@@ -328,7 +327,7 @@ export function DataSaverMenu() {
                           void perform(() =>
                             temporarilySetDataSaver(
                               duration === 'minutes'
-                                ? { enabled: target, duration, minutes: Number(minutes) }
+                                ? { enabled: target, duration, minutes }
                                 : duration === 'tasks'
                                   ? { enabled: false, duration }
                                   : { enabled: target, duration },

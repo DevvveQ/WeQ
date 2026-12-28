@@ -35,16 +35,7 @@ import { ApiModelRow, ApiReasoningEffortRow } from './ApiModelSelect';
 import { AutoSave } from './AutoSave';
 import { Card, Row, Toggle } from './controls';
 import { DurationInput } from '../DurationInput';
-import type { DurationUnit } from '../../lib/durationInput';
-
-function durationUnitForGroupEventsKey(key: string): DurationUnit | null {
-  if (key.endsWith('Ms')) return 'ms';
-  if (key.endsWith('Seconds')) return 's';
-  if (key.endsWith('Minutes')) return 'm';
-  if (key.endsWith('Hours')) return 'h';
-  if (key.endsWith('Days')) return 'd';
-  return null;
-}
+import { tuningDuration } from './tuningDuration';
 import { AiFeatureSettingsLayout } from './AiFeatureSettingsLayout';
 import { AiPrivacySettingsLink } from './AiPrivacySettingsLink';
 import { groupEventsTuningSettingId } from './aiSettingsCatalog';
@@ -132,6 +123,7 @@ function GroupEventsTuningRows({
     <div className="weq-intent-tuning-form">
       {keys.map((key) => {
         const rule = GROUP_EVENTS_TUNING[key];
+        const duration = tuningDuration(rule);
         const valid =
           Boolean(draft[key]?.trim()) && isGroupEventsTuningValue(key, Number(draft[key]));
         const extraHint =
@@ -157,18 +149,14 @@ function GroupEventsTuningRows({
             <Row
               settingId={groupEventsTuningSettingId(key)}
               label={rule.label}
-              desc={`${GROUP_EVENTS_TUNING_HELP[key]} 默认 ${rule.default}；范围 ${rule.min}–${rule.max}。${extraHint}`}
+              desc={`${GROUP_EVENTS_TUNING_HELP[key]} ${duration?.hint ?? `默认 ${rule.default}，范围 ${rule.min}–${rule.max}。`}${extraHint}`}
               control={(() => {
-                const unit = durationUnitForGroupEventsKey(key);
-                if (unit) {
+                if (duration) {
                   return (
                     <DurationInput
                       ariaLabel={rule.label}
                       value={draft[key]?.trim() ? Number(draft[key]) : data?.[key]}
-                      storageUnit={unit}
-                      min={rule.min}
-                      max={rule.max}
-                      step={'step' in rule ? rule.step : 1}
+                      {...duration.input}
                       disabled={disabled || !ready}
                       onChange={(next) =>
                         setDraft((current) => ({ ...current, [key]: String(next) }))

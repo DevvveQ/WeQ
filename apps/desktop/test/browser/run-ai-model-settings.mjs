@@ -57,6 +57,25 @@ try {
         store.setAccent(theme === 'light' ? '#075c30' : '#fff3a1');
         store.setBackground(theme === 'light' ? 'grid' : 'telegram');
       }, theme);
+      await page.locator('nav').getByRole('button', { name: '群聊事件' }).click();
+      const groupFields = page.locator('input.weq-duration-field:visible');
+      assert.equal(await groupFields.count(), 6);
+      for (const field of await groupFields.all()) {
+        const label = await field.getAttribute('aria-label');
+        await page.getByRole('button', { name: `展开${label}预设`, exact: true }).click();
+        const menu = page.getByRole('listbox', { name: label, exact: true });
+        assert.ok((await menu.getByRole('option').count()) > 1);
+        const bounds = await menu.boundingBox();
+        assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= width);
+        assert.ok(bounds.y >= 0 && bounds.y + bounds.height <= 900);
+        await field.press('Escape');
+      }
+      const interval = page.getByRole('combobox', { name: '自动检查间隔' });
+      await interval.fill('2d');
+      await interval.press('Enter');
+      await page.waitForFunction(() => window.groupEventsStatus().autoCheckIntervalHours === 48);
+      assert.equal(await interval.inputValue(), '2 天');
+      cases++;
       for (const title of ['意图感知', '互动画像', '推荐回复']) {
         await page.locator('nav').getByRole('button', { name: title, exact: true }).click();
         assert.equal(await page.locator('details').count(), 0);
@@ -67,13 +86,14 @@ try {
           await mode.getByRole('radio', { name: '自动', exact: true }).getAttribute('aria-checked'),
           'true',
         );
-        const model = page.getByLabel(`${title} API 模型`, { exact: true });
-        assert.equal(await model.inputValue(), 'default');
-        assert.equal(await model.locator('option[value=""]').count(), 0);
-        assert.equal(
-          await model.locator('option:checked').textContent(),
-          '默认（当前：gpt-fixture-long-model-name）',
-        );
+        const model = page.getByRole('combobox', { name: `${title} API 模型`, exact: true });
+        assert.equal(await model.getAttribute('data-value'), 'default');
+        assert.equal(await model.textContent(), '默认（当前：gpt-fixture-long-model-name）');
+        await model.click();
+        const options = page.getByRole('listbox', { name: `${title} API 模型`, exact: true });
+        await options.waitFor();
+        assert.equal(await options.locator('[role="option"][data-value=""]').count(), 0);
+        await model.press('Escape');
         if (title !== '互动画像') {
           const trigger = page.getByRole('switch', {
             name: title === '意图感知' ? '自己发送后分析' : '自己发送后推荐回复',
@@ -98,9 +118,11 @@ try {
           assert.equal(await temperature.inputValue(), value);
         }
         if (title === '推荐回复') {
-          const expiry = page.getByLabel('最近推荐过期时间（分钟）', { exact: true });
-          assert.equal(await expiry.inputValue(), '1');
-          assert.equal(await expiry.getAttribute('min'), '-1');
+          const expiry = page.getByRole('combobox', { name: '最近推荐过期时间', exact: true });
+          assert.equal(await expiry.inputValue(), '10 分钟');
+          await page.getByRole('button', { name: '展开最近推荐过期时间预设' }).click();
+          await page.getByRole('option', { name: '永不过期' }).waitFor();
+          await expiry.press('Escape');
           assert.ok(
             (await expiry.locator('xpath=ancestor::section[1]').textContent()).includes(
               '-1 表示永不过期',
@@ -140,7 +162,10 @@ try {
           const count = await inputs.count();
           await inputs.last().fill(`新增回退内容-${theme}-${width}`);
           await inputs.last().press('Enter');
-          await dialog.getByRole('status').filter({ hasText: '已保存' }).waitFor();
+          await page.waitForFunction(
+            (added) => window.aiSettingsStatus().suggestionFallbackTexts.at(-1) === added,
+            `新增回退内容-${theme}-${width}`,
+          );
           await inputs.first().fill(' ');
           await inputs.first().press('Enter');
           await dialog.getByRole('alert').first().waitFor();
@@ -153,14 +178,16 @@ try {
           const updated = `更新后的回退内容-${theme}-${width}`;
           await inputs.first().fill(`  ${updated}  `);
           await inputs.first().press('Enter');
-          await dialog.getByRole('status').filter({ hasText: '已保存' }).waitFor();
           await page.waitForFunction(
             (updated) => window.aiSettingsStatus().suggestionFallbackTexts[0] === updated,
             updated,
           );
           await dialog.getByLabel(`删除回退内容 ${count}`, { exact: true }).click();
           assert.equal(await inputs.count(), count - 1);
-          await dialog.getByRole('status').filter({ hasText: '已保存' }).waitFor();
+          await page.waitForFunction(
+            (length) => window.aiSettingsStatus().suggestionFallbackTexts.length === length,
+            count - 1,
+          );
           if (output)
             await page.screenshot({
               path: resolve(output, `回退内容列表-${theme}-${width}.png`),
@@ -234,7 +261,10 @@ try {
       await dialog.waitFor();
       for (const label of ['关闭回退内容列表', '删除回退内容 1']) {
         const bounds = await dialog.getByLabel(label, { exact: true }).boundingBox();
-        assert.ok(bounds.width >= 44 && bounds.height >= 44);
+        assert.ok(
+          bounds.width >= 44 && bounds.height >= 44,
+          `${label} ${bounds.width} × ${bounds.height}`,
+        );
       }
       const bounds = await dialog.boundingBox();
       assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= 320);

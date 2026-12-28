@@ -113,17 +113,6 @@
   flex-basis: 100%;
   text-align: left;
 }
-.weq-data-saver-minutes {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--weq-fg-secondary);
-  font-size: 12px;
-}
-.weq-data-saver-minutes input {
-  width: 96px;
-  min-width: 0;
-}
 .weq-data-saver-menu-body footer {
   margin-top: 16px;
   padding-top: 12px;

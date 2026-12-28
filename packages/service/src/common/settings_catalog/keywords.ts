@@ -118,7 +118,7 @@ export const SETTINGS_KEYWORDS: Readonly<Record<string, readonly string[]>> = {
   'enhancement-voice': ['语音转文字', '转写'],
   'ocr-online': ['文字识别'],
   'web-enabled': ['浏览器访问'],
-  'sse-tuning': ['防抖毫秒', '大量消息阈值'],
+  'sse-tuning': ['防抖时长', '大量消息阈值'],
   'assistant-service': ['公众号推送'],
   'database-repair': ['修复数据库'],
   'database-export': ['数据库解密'],

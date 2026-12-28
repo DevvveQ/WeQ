@@ -1,3 +1,4 @@
+import { DurationInput } from './DurationInput';
 import { AnimatedDetails } from './AnimatedDetails';
 import { acknowledgeVisibleTaskResult } from '../hooks/useObservedTaskResult';
 import { filterByName } from '../lib/nameSearch';
@@ -134,6 +135,7 @@ export function RoamingBackfillPanel({
   const [end, setEnd] = useState('');
   const [beforeOldest, setBeforeOldest] = useState(false);
   const [intervalMs, setIntervalMs] = useState(500);
+  const [validInterval, setValidInterval] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const autoRefresh = useQQAutoRefresh(true);
   const state = trpc.account.roamingBackfill.list.useQuery(undefined, {
@@ -311,7 +313,7 @@ export function RoamingBackfillPanel({
   }
 
   function submit() {
-    if (invalidFixedTargets) return;
+    if (invalidFixedTargets || !validInterval) return;
     setError(null);
     const range = {
       start: start ? daySeconds(start) : undefined,
@@ -651,23 +653,25 @@ export function RoamingBackfillPanel({
                     />
                     <span>尝试找回更早的聊天记录</span>
                   </label>
-                  <label className="weq-roaming-field">
+                  <div className="weq-roaming-field">
                     <span>
                       <Clock3 size={13} />
                       请求间隔
                     </span>
-                    <span className="weq-roaming-field-input">
-                      <input
-                        type="number"
-                        min={500}
-                        max={60000}
-                        step={100}
-                        value={intervalMs}
-                        onChange={(e) => setIntervalMs(Number(e.target.value))}
-                      />
-                      <small>毫秒</small>
-                    </span>
-                  </label>
+                    <DurationInput
+                      ariaLabel="请求间隔"
+                      storageUnit="ms"
+                      allowedUnits={['ms', 's', 'm']}
+                      presets={[500, 1000, 2000, 5000, 10000, 30000]}
+                      min={500}
+                      max={60000}
+                      step={100}
+                      allowDecimal
+                      value={intervalMs}
+                      onValidityChange={setValidInterval}
+                      onChange={setIntervalMs}
+                    />
+                  </div>
                 </div>
                 <div className="weq-roaming-scope-calendar">
                   <MessageCalendar
@@ -692,6 +696,7 @@ export function RoamingBackfillPanel({
                   className="weq-roaming-primary"
                   aria-label="开始拉取"
                   disabled={
+                    !validInterval ||
                     (fixed ? invalidFixedTargets : !selected.size) ||
                     busy ||
                     mutating ||

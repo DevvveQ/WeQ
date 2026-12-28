@@ -315,8 +315,8 @@ it('等待动画独立保存；本地统计隐藏推断参数及所有模型占�
   const profile = mount(InteractionProfileSection);
   expect(profile.host.querySelector('[aria-label="画像推断温度"]')).toBeNull();
   expect(profile.host.querySelector('[aria-label="模型推断采样上限（条）"]')).toBeNull();
-  expect(profile.host.querySelector('[aria-label="画像 API 请求超时（秒）"]')).toBeNull();
-  expect(profile.host.querySelector('[aria-label="趋势展示天数"]')).not.toBeNull();
+  expect(profile.host.querySelector('[aria-label="画像 API 请求超时"]')).toBeNull();
+  expect(profile.host.querySelector('[aria-label="趋势展示时长"]')).not.toBeNull();
   expect(profile.host.textContent).not.toContain('当前使用');
 });
 

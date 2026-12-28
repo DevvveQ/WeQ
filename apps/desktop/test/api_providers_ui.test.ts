@@ -428,6 +428,21 @@ describe('API 服务合并页', () => {
     expect(state.save.mock.calls[0]![0]).not.toHaveProperty('models');
   });
 
+  it.each([
+    ['1.001', 1001],
+    ['2m', 120000],
+    ['', null],
+  ])('请求时限 %s 以毫秒或按功能保存', async (text, expected) => {
+    const f = mount('services');
+    act(() => f.editProviderButton().click());
+    const selector = 'input[aria-label="请求时限"]';
+    f.set(selector, '0.0001');
+    expect(f.button('保存服务商').disabled).toBe(true);
+    f.set(selector, text);
+    await act(async () => f.button('保存服务商').click());
+    expect(state.save).toHaveBeenCalledWith(expect.objectContaining({ timeoutMs: expected }));
+  });
+
   it('新建服务商模板带入名称与 Base URL，自定义模板清空旧预设', () => {
     const f = mount('services');
     act(() => f.button('新建服务商').click());

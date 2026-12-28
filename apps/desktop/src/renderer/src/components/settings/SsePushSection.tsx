@@ -1,3 +1,4 @@
+import { DurationInput } from '../DurationInput';
 import { ConnectionTestStatus } from './ConnectionTestStatus';
 /**
  * 设置 → SSE 消息推送
@@ -12,7 +13,7 @@ import { ConnectionTestStatus } from './ConnectionTestStatus';
  *   - saveSsePushServer    新增 / 编辑推送目标（编辑保留启用状态）
  *   - deleteSsePushServer  删除
  *   - setSsePushEnabled    启用 / 停用（同时只能启用一条）
- *   - setSsePushTuning     防抖毫秒 / 大量消息阈值
+ *   - setSsePushTuning     防抖时长 / 大量消息阈值
  *   - testSsePushServer    发一条 ping 事件探测连通性
  */
 
@@ -434,20 +435,22 @@ export function SsePushSection(): ReactElement {
           }}
         >
           <Row
-            label="防抖毫秒"
+            label="防抖时长"
             desc="消息间隔小于此值时合并推送。"
             control={
-              <div className="weq-set-btn-group">
-                <input
-                  className="weq-set-input weq-set-input-sm weq-number"
-                  value={debounceDraft}
-                  inputMode="numeric"
-                  spellCheck={false}
-                  disabled={!sse}
-                  onChange={(e) => setDebounceDraft(e.target.value.replace(/[^0-9]/g, ''))}
-                  aria-label="防抖毫秒"
-                />
-              </div>
+              <DurationInput
+                ariaLabel="防抖时长"
+                storageUnit="ms"
+                allowedUnits={['ms', 's', 'm']}
+                presets={[100, 500, 1000, 2000, 5000, 10000]}
+                min={100}
+                max={60000}
+                step={1}
+                allowDecimal
+                value={Number(debounceDraft)}
+                disabled={!sse}
+                onChange={(ms) => setDebounceDraft(String(ms))}
+              />
             }
           />
           <Row

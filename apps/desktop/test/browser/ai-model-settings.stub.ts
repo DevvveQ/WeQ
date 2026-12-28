@@ -1,3 +1,4 @@
+import { DEFAULT_GROUP_EVENTS_TUNING } from '@weq/service/group-events-tuning';
 import {
   DEFAULT_INTENT_TUNING,
   DEFAULT_SUGGESTION_FALLBACK_TEXTS,
@@ -19,12 +20,23 @@ const tokenDefaults = {
   defaultMaxOutputTokens: DEFAULT_MODEL_MAX_OUTPUT_TOKENS,
 };
 const data: Record<string, unknown> = {
+  'settings.groupEvents.getStatus': {
+    ...DEFAULT_GROUP_EVENTS_TUNING,
+    comicStyle: 'classic',
+    analysisMode: 'manual',
+    customStylePrompt: '',
+    textProviderRef: null,
+    imageProviderRef: null,
+  },
   'bootstrap.getSettings': { agentLab: tokenDefaults },
   'settings.intent.getStatus': {
     ...DEFAULT_INTENT_TUNING,
     suggestionFallbackTexts: [...DEFAULT_SUGGESTION_FALLBACK_TEXTS],
     enabled: false,
     profileEnabled: false,
+    analysisMode: 'auto',
+    suggestionMode: 'auto',
+    profileMode: 'auto',
     suggestionsEnabled: false,
     engine: new URLSearchParams(location.search).has('local-model') ? 'local' : 'api',
     profileEngine: 'api',
@@ -62,7 +74,10 @@ const data: Record<string, unknown> = {
   'bootstrap.localModelResources': { selected: { intent: 'auto' } },
   'bootstrap.getLocalEngine': { available: false, models: [] },
 };
-Object.assign(window, { aiSettingsStatus: () => data['settings.intent.getStatus'] });
+Object.assign(window, {
+  groupEventsStatus: () => data['settings.groupEvents.getStatus'],
+  aiSettingsStatus: () => data['settings.intent.getStatus'],
+});
 const proxy = (path = ''): unknown =>
   new Proxy(() => undefined, {
     get(_target, key) {
@@ -83,27 +98,29 @@ const proxy = (path = ''): unknown =>
         return () => ({
           isLoading: false,
           mutateAsync: async (input: { modelIds?: string[] }) =>
-            path === 'settings.intent.setConfig'
-              ? { ...(data['settings.intent.getStatus'] as object), ...input }
-              : path === 'bootstrap.fetchAgentLabModels'
-                ? (input.modelIds ?? []).map((id) => ({
-                    id,
-                    capabilities: ['chat'],
-                    metadata: {
-                      capabilities: {
-                        chat: 'supported',
-                        embedding: 'unsupported',
-                        vision: 'unsupported',
+            path === 'settings.groupEvents.setConfig'
+              ? { ...(data['settings.groupEvents.getStatus'] as object), ...input }
+              : path === 'settings.intent.setConfig'
+                ? { ...(data['settings.intent.getStatus'] as object), ...input }
+                : path === 'bootstrap.fetchAgentLabModels'
+                  ? (input.modelIds ?? []).map((id) => ({
+                      id,
+                      capabilities: ['chat'],
+                      metadata: {
+                        capabilities: {
+                          chat: 'supported',
+                          embedding: 'unsupported',
+                          vision: 'unsupported',
+                        },
+                        reasoning: { supported: false, controls: [] },
+                        raw: {},
+                        source: 'fixture',
+                        fetchedAt: 1,
                       },
-                      reasoning: { supported: false, controls: [] },
-                      raw: {},
-                      source: 'fixture',
-                      fetchedAt: 1,
-                    },
-                  }))
-                : path === 'bootstrap.setAgentLabModelTokenDefaults'
-                  ? { ...Object.assign(tokenDefaults, input) }
-                  : undefined,
+                    }))
+                  : path === 'bootstrap.setAgentLabModelTokenDefaults'
+                    ? { ...Object.assign(tokenDefaults, input) }
+                    : undefined,
         });
       if (key === 'useSubscription') return () => {};
       return proxy(path ? `${path}.${String(key)}` : String(key));

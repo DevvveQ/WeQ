@@ -1,3 +1,4 @@
+import { DurationInput } from '../DurationInput';
 import { useMemo, useRef, useState, type ReactElement } from 'react';
 import { DownloadCloud, FlaskConical, Loader2, Save, Server, Trash2, X } from 'lucide-react';
 import type { AgentLabModelConfig, AgentLabProviderConfig } from '@weq/agentlab';
@@ -22,7 +23,7 @@ type ProviderForm = {
   vendor: string;
   baseUrl: string;
   apiKey: string;
-  timeoutSeconds: string;
+  timeoutMs: number | null;
 };
 
 /** 新建表单默认选中的厂商模板。 */
@@ -46,7 +47,7 @@ function initialProviderForm(
         vendor: provider.vendor,
         baseUrl: provider.baseUrl,
         apiKey: provider.apiKey,
-        timeoutSeconds: provider.timeoutMs === undefined ? '' : String(provider.timeoutMs / 1000),
+        timeoutMs: provider.timeoutMs ?? null,
       },
       defaults: {
         baseUrl: (entry?.baseUrl ?? '').trim(),
@@ -64,7 +65,7 @@ function initialProviderForm(
       vendor: DEFAULT_VENDOR,
       baseUrl,
       apiKey: '',
-      timeoutSeconds: '',
+      timeoutMs: null,
     },
     defaults: { baseUrl, name },
   };
@@ -111,6 +112,7 @@ export function ApiProviderModal({
   const [init] = useState(() => initialProviderForm(provider, catalog));
   const [selectedId, setSelectedId] = useState(provider?.id ?? '');
   const [form, setForm] = useState<ProviderForm>(init.form);
+  const [validTimeout, setValidTimeout] = useState(true);
   const templateDefaultsRef = useRef(init.defaults);
 
   const {
@@ -150,20 +152,13 @@ export function ApiProviderModal({
   async function onSave(): Promise<void> {
     const id = form.id;
     try {
-      const seconds = form.timeoutSeconds.trim();
-      const timeoutMs = seconds ? Math.round(Number(seconds) * 1000) : null;
-      if (
-        timeoutMs !== null &&
-        (!/^\d+(?:\.\d{1,3})?$/.test(seconds) || timeoutMs < 1 || timeoutMs > 2_147_483_647)
-      )
-        throw new Error('请求时限必须在 0.001 到 2147483.647 秒之间，最多三位小数');
       await saveProvider.mutateAsync({
         id,
         name: form.name.trim() || id,
         vendor: form.vendor,
         baseUrl: form.baseUrl.trim(),
         apiKey: form.apiKey.trim(),
-        timeoutMs,
+        timeoutMs: form.timeoutMs,
       });
       guard.reset(form);
       setSelectedId(id);
@@ -236,7 +231,7 @@ export function ApiProviderModal({
         noValidate
         onSubmit={(event) => {
           event.preventDefault();
-          if (!saveProvider.isLoading) void onSave();
+          if (validTimeout && !saveProvider.isLoading) void onSave();
         }}
       >
         <header className="weq-provider-modal-head">
@@ -329,18 +324,24 @@ export function ApiProviderModal({
             }
           />
           <Row
-            label="请求时限（秒）"
-            desc="留空按功能决定；填写后限制该服务商单次请求，也包含流式正文。"
+            label="请求时限"
+            desc="留空按功能决定。纯数字按秒计算，时限包含流式正文。"
             control={
-              <input
-                className="weq-set-input weq-number"
-                type="number"
-                min={0.001}
-                step={0.001}
-                aria-label="请求时限（秒）"
-                value={form.timeoutSeconds}
-                placeholder="按功能"
-                onChange={(event) => update('timeoutSeconds', event.target.value)}
+              <DurationInput
+                ariaLabel="请求时限"
+                storageUnit="ms"
+                defaultUnit="s"
+                allowedUnits={['ms', 's', 'm', 'h']}
+                presets={[15000, 30000, 60000, 120000, 300000, 3600000]}
+                min={1}
+                max={2_147_483_647}
+                step={1}
+                allowDecimal
+                offValue={null}
+                offLabel="按功能"
+                value={form.timeoutMs}
+                onValidityChange={setValidTimeout}
+                onChange={(ms) => update('timeoutMs', ms)}
               />
             }
           />
@@ -372,7 +373,7 @@ export function ApiProviderModal({
           <button
             type="submit"
             className="weq-set-btn weq-set-btn-primary"
-            disabled={saveProvider.isLoading}
+            disabled={!validTimeout || saveProvider.isLoading}
           >
             <Save size={14} />
             保存服务商

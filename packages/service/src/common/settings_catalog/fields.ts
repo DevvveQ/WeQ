@@ -56,7 +56,7 @@ export const APP_SETTING_FIELDS = (
     ['window', 'windowCloseBehavior', 'window-close-behavior', '关闭窗口时'],
     ['file-saving', 'exportSaveMode', 'default-save-mode', '默认保存方式'],
     ['window-appearance', 'windowsStyleControls', 'windows-style-controls', '仿 Windows 窗口按钮'],
-    ['app-lock', 'autoLockMinutes', 'auto-lock', '自动锁定分钟'],
+    ['app-lock', 'autoLockMinutes', 'auto-lock', '空闲自动锁定'],
     ['navigation-badges', 'showMessageUnreadBadge', 'message-unread-badge', '消息导航未读角标'],
     [
       'contact-badges',
