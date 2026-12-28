@@ -210,7 +210,7 @@ jobs:
           WEQ_TEST_TIMINGS: ${{ runner.temp }}/test-timings.json
         run: >-
           pnpm --filter @weq/desktop test
-          --shard=${{ matrix.shard }} --maxWorkers=4 --minWorkers=1
+          --shard=${{ matrix.shard }} --pool=forks --maxWorkers=4 --minWorkers=1
           --reporter=default --reporter=json --outputFile=${{ runner.temp }}/test-results.json
           --reporter=../../scripts/test-timing-reporter.mjs
 
