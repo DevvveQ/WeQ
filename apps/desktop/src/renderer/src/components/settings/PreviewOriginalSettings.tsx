@@ -26,7 +26,7 @@ export function PreviewOriginalSettings() {
     <>
       <Row
         settingId="auto-download-preview-original"
-        desc="省流量模式未生效时，打开聊天图片会自动下载缺失的原图；超过上限仍可手动查看。"
+        desc="打开聊天图片时自动下载缺失的原图；超过上限仍可手动查看。省流量期间同时受「省流量模式」中的同名设置约束。"
         control={
           <span
             data-setting-fallback={!enabled ? 'auto-download-preview-original-max-mib' : undefined}

@@ -1,5 +1,6 @@
 import {
   dataSaverBehaviorDefaults,
+  effectivePreviewOriginalLimitMiB,
   type DataSaverMode,
   type DataSaverBehavior,
   type NetworkCost,
@@ -13,7 +14,8 @@ import { useDataSaver, dataSaverModeOptions } from '../../lib/dataSaver';
 import { SegmentedControl } from '../SegmentedControl';
 import { IS_WEB } from '../../lib/target.shared';
 import { Card, Row, Toggle } from './controls';
-import { Download, Images, RotateCcw, Wifi } from 'lucide-react';
+import { SettingsNavigateContext } from './controls.shared';
+import { ChevronRight, Download, Images, RotateCcw, Wifi } from 'lucide-react';
 import '../../styles/data-saver-settings.css';
 import { useContext, useEffect, useState } from 'react';
 import { SettingsResetContext } from './resetContext';
@@ -31,13 +33,19 @@ const taskOptions = [
   ['dataSaverPauseBatch', '暂停联网批量任务', '纯本地任务不受影响。'],
   ['dataSaverPauseLarge', '暂停大文件下载', '达到下方阈值时暂停，可在任务中选择本次继续。'],
 ] as const;
+type DataSaverBooleanKey = Exclude<
+  keyof DataSaverBehavior,
+  'dataSaverImageLoading' | 'dataSaverPreviewOriginalMaxMiB' | 'dataSaverLargeMiB'
+>;
+type DataSaverThresholdKey = 'dataSaverPreviewOriginalMaxMiB' | 'dataSaverLargeMiB';
+
 function BooleanRow({
   name,
   label,
   desc,
   indent,
 }: {
-  name: Exclude<keyof DataSaverBehavior, 'dataSaverImageLoading' | 'dataSaverLargeMiB'>;
+  name: DataSaverBooleanKey;
   label: string;
   desc?: string;
   indent?: boolean;
@@ -57,31 +65,52 @@ function BooleanRow({
     />
   );
 }
-function TransferThreshold() {
-  const saved = preferenceValue('dataSaverLargeMiB');
-  const enabled = preferenceValue('dataSaverPauseLarge');
+function MiBThresholdRow({
+  name,
+  enabledKey,
+  label,
+  ariaLabel,
+  desc,
+  min,
+}: {
+  name: DataSaverThresholdKey;
+  enabledKey: DataSaverBooleanKey;
+  label: string;
+  ariaLabel?: string;
+  desc?: string;
+  min: number;
+}) {
+  const saved = preferenceValue(name);
+  const enabled = preferenceValue(enabledKey);
   const [draft, setDraft] = useState(String(saved));
   useEffect(() => setDraft(String(saved)), [saved]);
   if (!enabled) return null;
   return (
     <Row
-      label="大文件暂停阈值"
+      label={label}
+      desc={desc}
       indent
       control={
         <label className="weq-data-saver-limit">
           <input
             className="weq-set-input"
             type="number"
-            min={1}
+            min={min}
             max={1048576}
             step={1}
-            aria-label="大文件暂停阈值"
+            aria-label={ariaLabel ?? label}
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
             onBlur={() => {
-              const value = Number(draft);
-              if (Number.isInteger(value) && value >= 1 && value <= 1048576) {
-                if (value !== saved) void changePreference('dataSaverLargeMiB', value);
+              const trimmed = draft.trim();
+              const value = trimmed === '' ? NaN : Number(trimmed);
+              if (Number.isInteger(value) && value >= min && value <= 1048576) {
+                setDraft(String(value));
+                if (value !== saved) {
+                  void changePreference(name, value).then((ok) => {
+                    if (!ok) setDraft(String(saved));
+                  });
+                }
               } else setDraft(String(saved));
             }}
             onKeyDown={(event) => {
@@ -102,8 +131,30 @@ function describe(cost: NetworkCost) {
 }
 export function DataSaverSettings() {
   const reset = useContext(SettingsResetContext);
+  const navigate = useContext(SettingsNavigateContext);
   useClientPreferences((state) => state.tick);
   const { host, local, enabled } = useDataSaver();
+  const normalPreviewOriginal = preferenceValue('autoDownloadPreviewOriginal', true);
+  const normalPreviewMaxMiB = preferenceValue('autoDownloadPreviewOriginalMaxMiB', 5);
+  const saverPreviewOriginal = preferenceValue('dataSaverPreviewOriginal');
+  const saverPreviewMaxMiB = preferenceValue('dataSaverPreviewOriginalMaxMiB');
+  const effectivePreviewLimit = effectivePreviewOriginalLimitMiB(
+    true,
+    normalPreviewOriginal,
+    normalPreviewMaxMiB,
+    {
+      dataSaverPreviewOriginal: saverPreviewOriginal,
+      dataSaverPreviewOriginalMaxMiB: saverPreviewMaxMiB,
+    },
+  );
+  const previewOriginalDesc = !normalPreviewOriginal
+    ? '需先在「资源加载」中开启「预览时自动获取原图」才会生效。'
+    : saverPreviewOriginal &&
+        effectivePreviewLimit !== null &&
+        effectivePreviewLimit > 0 &&
+        (saverPreviewMaxMiB === 0 || effectivePreviewLimit < saverPreviewMaxMiB)
+      ? `当前受「资源加载」上限约束，实际不超过 ${effectivePreviewLimit} MiB。`
+      : '点开聊天图片时自动获取不大于上限的缺失原图；受「资源加载」同名开关与上限约束。';
   return (
     <>
       <Card
@@ -149,9 +200,22 @@ export function DataSaverSettings() {
         title="图片与媒体"
         icon={<Images size={15} strokeWidth={1.8} />}
         desc="控制省流量开启期间是否仍自动联网获取（开启即允许消耗流量）；本地缓存始终可读。链接预览同时受「消息显示」页开关约束。"
+        action={
+          navigate ? (
+            <button
+              type="button"
+              className="weq-set-btn weq-set-btn-soft weq-set-btn-sm"
+              onClick={() => navigate('resource-loading', 'auto-download-preview-original')}
+            >
+              资源加载
+              <ChevronRight size={14} aria-hidden />
+            </button>
+          ) : undefined
+        }
       >
         <Row
           label="聊天图片自动加载"
+          desc="仅控制聊天列表自动加载；选择「原图」时仍优先加载官方小图，缺失时回退原图。"
           control={
             <SegmentedControl<DataSaverBehavior['dataSaverImageLoading']>
               label="聊天图片自动加载"
@@ -165,6 +229,19 @@ export function DataSaverSettings() {
             />
           }
         />
+        <BooleanRow
+          name="dataSaverPreviewOriginal"
+          label="预览时自动获取原图"
+          desc={previewOriginalDesc}
+        />
+        <MiBThresholdRow
+          name="dataSaverPreviewOriginalMaxMiB"
+          enabledKey="dataSaverPreviewOriginal"
+          label="自动获取原图大小上限"
+          ariaLabel="省流量预览原图大小上限"
+          desc="设为 0 时不限制大小。未标注大小的原图在设置了上限时不自动获取。"
+          min={0}
+        />
         {mediaOptions.map(([name, label]) => (
           <BooleanRow key={name} name={name} label={label} />
         ))}
@@ -173,7 +250,12 @@ export function DataSaverSettings() {
         {taskOptions.map(([name, label, desc]) => (
           <BooleanRow key={name} name={name} label={label} desc={desc} />
         ))}
-        <TransferThreshold />
+        <MiBThresholdRow
+          name="dataSaverLargeMiB"
+          enabledKey="dataSaverPauseLarge"
+          label="大文件暂停阈值"
+          min={1}
+        />
         <BooleanRow
           name="dataSaverAutoResume"
           label="限制解除后自动继续任务"

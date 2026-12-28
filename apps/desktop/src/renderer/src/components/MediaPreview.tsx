@@ -22,6 +22,7 @@ import { PreviewQr } from './usePreviewQr';
 import { MediaSourceSave } from './MediaSaveControls';
 import { TransferRing } from './TransferRing';
 import { useTransferProgress } from '../lib/transferActivity';
+import { allowPreviewAutoOriginal } from '@weq/service/data-saver';
 import { preferenceValue, useClientPreferences } from '../lib/clientPreferences';
 import { useDataSaver } from '../lib/dataSaver';
 import { useTaskPage } from '../hooks/useTaskPage';
@@ -408,6 +409,10 @@ function MediaPreviewItemBody({
     preferenceValue('autoDownloadPreviewOriginalMaxMiB'),
   );
   const dataSaver = useDataSaver((state) => state.enabled);
+  const dataSaverPreviewOriginal = useDataSaver((state) => state.behavior.dataSaverPreviewOriginal);
+  const dataSaverPreviewOriginalMaxMiB = useDataSaver(
+    (state) => state.behavior.dataSaverPreviewOriginalMaxMiB,
+  );
   const resolvedItem = !showingStaticPhoto && resolved?.key === item.key ? resolved : undefined;
   const current = resolvedItem ?? item;
   const original = item.originalImage;
@@ -561,6 +566,7 @@ function MediaPreviewItemBody({
       automatic: boolean,
       pageId?: string,
       messageSource?: PreviewMedia['messageSource'],
+      options?: { dataSaver?: boolean; bytes?: number },
     ) => {
       const id = crypto.randomUUID();
       const url = new URL(source, document.baseURI);
@@ -573,32 +579,33 @@ function MediaPreviewItemBody({
       }
       if (automatic) {
         url.searchParams.set('autoOriginal', '1');
-        url.searchParams.delete('ds');
+        if (options?.bytes && options.bytes > 0)
+          url.searchParams.set('size', String(Math.trunc(options.bytes)));
+        else url.searchParams.delete('size');
+        if (options?.dataSaver) url.searchParams.set('ds', '1');
+        else url.searchParams.delete('ds');
       }
       setRequest({ key, id, url: url.href, phase: 'download' });
     },
     [],
   );
   const canFetchOriginal = Boolean(original && sourceIndex >= localOriginals.length);
-  const autoOriginalWithinLimit =
-    autoOriginalMaxMiB === 0 ||
-    !original?.bytes ||
-    original.bytes <= autoOriginalMaxMiB * 1024 * 1024;
+  const shouldAutoFetchOriginal = allowPreviewAutoOriginal(
+    dataSaver,
+    original?.bytes,
+    autoOriginal,
+    autoOriginalMaxMiB,
+    { dataSaverPreviewOriginal, dataSaverPreviewOriginalMaxMiB },
+  );
   useEffect(() => {
-    if (
-      active &&
-      autoOriginal &&
-      autoOriginalWithinLimit &&
-      !dataSaver &&
-      canFetchOriginal &&
-      !originalRequest &&
-      original
-    )
-      startOriginal(item.key, original.src, true);
+    if (active && shouldAutoFetchOriginal && canFetchOriginal && !originalRequest && original)
+      startOriginal(item.key, original.src, true, undefined, undefined, {
+        dataSaver,
+        bytes: original.bytes,
+      });
   }, [
     active,
-    autoOriginal,
-    autoOriginalWithinLimit,
+    shouldAutoFetchOriginal,
     dataSaver,
     canFetchOriginal,
     originalRequest,

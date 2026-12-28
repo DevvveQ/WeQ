@@ -31,6 +31,7 @@ import { SentMediaCache } from './sent_media_cache';
 import {
   ManagedDownload,
   TransferDeferredError,
+  TransferSizeLimitError,
   type DownloadState,
 } from '../common/managed_download';
 
@@ -79,6 +80,8 @@ export interface DownloadOptions {
   };
   /** 取消这个调用方，最后一个调用方离开时才停止共享下载。 */
   signal?: AbortSignal;
+  /** 可选体积上限（字节），超过时由底层下载器中止。 */
+  maxBytes?: number;
 }
 
 /**
@@ -92,7 +95,7 @@ export interface ExternalRkeySource {
 
 const mediaSummary = new Map<string, { count: number; failed: number; durationMs: number }>();
 type MediaProgress = (received: number, total: number) => void;
-type Consumer = { progress?: MediaProgress; reportActivity: boolean };
+type Consumer = { progress?: MediaProgress; reportActivity: boolean; maxBytes: number };
 type Transfer = {
   controller: AbortController;
   consumers: Set<Consumer>;
@@ -325,15 +328,25 @@ export class MediaDownloadService {
       this.downloading,
       path,
       opts.signal,
-      (signal, progress, hasInteractiveConsumer) =>
+      (signal, progress, hasInteractiveConsumer, getMaxBytes) =>
         writeMedia(path, signal, () =>
-          this.runDownload(fileToken, path, opts, progress, signal, hasInteractiveConsumer),
+          this.runDownload(
+            fileToken,
+            path,
+            opts,
+            progress,
+            signal,
+            hasInteractiveConsumer,
+            getMaxBytes,
+          ),
         ).catch((error: unknown) => {
-          if (error instanceof TransferDeferredError) return null;
+          if (error instanceof TransferDeferredError || error instanceof TransferSizeLimitError)
+            return null;
           throw error;
         }),
       onProgress,
       opts.reportActivity,
+      opts.maxBytes,
     );
   }
 
@@ -345,9 +358,11 @@ export class MediaDownloadService {
       signal: AbortSignal,
       progress: MediaProgress,
       hasInteractiveConsumer: () => boolean,
+      getMaxBytes: () => number,
     ) => Promise<string | null>,
     onProgress?: MediaProgress,
     reportActivity = false,
+    maxBytes?: number,
   ): Promise<string | null> {
     let task: Transfer | undefined;
     for (;;) {
@@ -374,8 +389,15 @@ export class MediaDownloadService {
       };
       const work = Promise.resolve()
         .then(() =>
-          load(controller.signal, report, () =>
-            [...consumers].some((consumer) => consumer.reportActivity),
+          load(
+            controller.signal,
+            report,
+            () => [...consumers].some((consumer) => consumer.reportActivity),
+            () => {
+              let limit = 0;
+              for (const consumer of consumers) limit = Math.max(limit, consumer.maxBytes);
+              return limit > 0 ? limit : Infinity;
+            },
           ),
         )
         .finally(() => tasks.delete(key));
@@ -384,7 +406,11 @@ export class MediaDownloadService {
       tasks.set(key, task);
     }
     const active = task;
-    const consumer: Consumer = { progress: onProgress, reportActivity };
+    const consumer: Consumer = {
+      progress: onProgress,
+      reportActivity,
+      maxBytes: maxBytes && maxBytes > 0 ? maxBytes : Infinity,
+    };
     active.consumers.add(consumer);
     const release = () => {
       active.consumers.delete(consumer);
@@ -408,6 +434,7 @@ export class MediaDownloadService {
     onProgress: MediaProgress,
     signal: AbortSignal,
     hasInteractiveConsumer: () => boolean,
+    getMaxBytes: () => number,
   ): Promise<string | null> {
     signal.throwIfAborted();
     const began = performance.now();
@@ -478,6 +505,7 @@ export class MediaDownloadService {
               },
             }
           : undefined,
+        getMaxBytes,
       );
     let bytes: number | null = null;
     for (const candidate of urls) {
@@ -610,6 +638,7 @@ async function tryFetch(
   reportActivity = false,
   activity?: DownloadOptions['activity'],
   activityResume?: ManagedDownload['activityResume'],
+  getMaxBytes?: () => number,
 ): Promise<number | null> {
   const check = () => {
     signal.throwIfAborted();
@@ -628,6 +657,7 @@ async function tryFetch(
         ((state) => activity.onState(state, state.paused ? () => transfer.continue() : undefined)),
       deferOnPolicyPause: !reportActivity,
       signal,
+      ...(getMaxBytes ? { maxBytes: getMaxBytes } : {}),
       maxAttempts: 4,
       retryBaseMs: 300,
       fetcher: async (input, init) => {
@@ -665,7 +695,8 @@ async function tryFetch(
     return bytes;
   } catch (error) {
     signal.throwIfAborted();
-    if (error instanceof TransferDeferredError) throw error;
+    if (error instanceof TransferDeferredError || error instanceof TransferSizeLimitError)
+      throw error;
     return null;
   }
 }

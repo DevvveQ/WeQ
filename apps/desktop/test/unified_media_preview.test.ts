@@ -1454,3 +1454,75 @@ it('缺少 QQ 缩略图声明的文件只开独立补图，不占下一张普通
   );
   expect(tokenless[0]?.originalImage).toBeUndefined();
 });
+it('省流量开启预览自动获取原图时按更严上限自动加载，超限与未知大小保留手动入口', async () => {
+  const previousEnabled = useDataSaver.getState().enabled;
+  const previousBehavior = useDataSaver.getState().behavior;
+  const oneMiB = 1024 * 1024;
+  const chat = galleryMedia([
+    {
+      msgId: '6',
+      sendTime: 1,
+      elements: [
+        { type: 'pic', data: { fileToken: 'small', fileSize: oneMiB } },
+        { type: 'pic', data: { fileToken: 'over', fileSize: oneMiB + 1 } },
+        { type: 'pic', data: { fileToken: 'unknown' } },
+      ],
+    },
+  ]);
+  try {
+    act(() => {
+      acceptPreferences(
+        {
+          revision: 11,
+          values: {
+            autoDownloadPreviewOriginal: true,
+            autoDownloadPreviewOriginalMaxMiB: 5,
+            dataSaverPreviewOriginal: true,
+            dataSaverPreviewOriginalMaxMiB: 1,
+          },
+          records: {},
+        },
+        false,
+      );
+      useDataSaver.setState({
+        enabled: true,
+        behavior: {
+          ...previousBehavior,
+          dataSaverPreviewOriginal: true,
+          dataSaverPreviewOriginalMaxMiB: 1,
+        },
+      });
+      root.render(h(MediaPreview, { items: chat, onClose: vi.fn() }));
+    });
+    // ≤ 1 MiB 自动获取原图并携带 ds=1 与 size
+    act(() => document.querySelector('img')!.dispatchEvent(new Event('error')));
+    load();
+    expect(document.querySelectorAll('img')).toHaveLength(2);
+    const params = new URL(document.querySelectorAll('img')[1]!.src).searchParams;
+    expect(params.get('autoOriginal')).toBe('1');
+    expect(params.get('ds')).toBe('1');
+    expect(params.get('size')).toBe(String(oneMiB));
+
+    // > 1 MiB 仅保留手动查看原图
+    act(() => button('下一项媒体').click());
+    act(() => document.querySelector('img')!.dispatchEvent(new Event('error')));
+    load();
+    expect(document.querySelectorAll('img')).toHaveLength(1);
+    expect(
+      [...document.querySelectorAll('button')].some((item) =>
+        (item.textContent ?? '').includes('查看原图'),
+      ),
+    ).toBe(true);
+
+    // 未标注大小在省流量有正上限时不自动获取
+    act(() => button('下一项媒体').click());
+    act(() => document.querySelector('img')!.dispatchEvent(new Event('error')));
+    load();
+    expect(document.querySelectorAll('img')).toHaveLength(1);
+  } finally {
+    act(() => {
+      acceptPreferences({ revision: 12, values: {}, records: {} }, false);
+      useDataSaver.setState({ enabled: previousEnabled, behavior: previousBehavior });
+    });
+  }
+});

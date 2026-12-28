@@ -21,6 +21,7 @@ const state = vi.hoisted(() => ({
   download: vi.fn(async () => null as string | null),
   mediaDownload: undefined as MediaDownloadService | undefined,
   cache: undefined as MediaCacheService | undefined,
+  clientPrefs: { dataSaverMode: 'auto' } as Record<string, unknown>,
 }));
 vi.mock('../src/main/context/app_context', () => ({
   getAppContext: () => ({
@@ -31,7 +32,7 @@ vi.mock('../src/main/context/app_context', () => ({
     bootstrap: {
       avatarCache: state.cache,
       userConfig: {
-        getSharedPreference: () => ({ dataSaverMode: 'auto' }),
+        getSharedPreference: () => state.clientPrefs,
         getSettings: () => ({}),
       },
     },
@@ -43,6 +44,7 @@ afterEach(async () => {
   state.source = state.thumb = null;
   state.cache = undefined;
   state.mediaDownload = undefined;
+  state.clientPrefs = { dataSaverMode: 'auto' };
   state.download.mockClear();
   vi.unstubAllGlobals();
   for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true });
@@ -224,18 +226,86 @@ it('省流量下有小图地址但取图失败时返回失败，也不回退原�
   expect(response.headers.has('X-WeQ-Media-State')).toBe(false);
   expect(fetch.mock.calls.map(([url]) => url)).toEqual([small]);
 });
-it('预览自动获取原图仍受宿主的省流量状态约束', async () => {
+it('预览自动获取原图仍受宿主的省流量状态与阈值约束', async () => {
   const url = 'weq-media://pic?token=token&v=original&intent=interactive&ds=1';
   expect((await handleMediaRequest(new Request(`${url}&autoOriginal=1`))).status).toBe(409);
   expect(state.download).not.toHaveBeenCalled();
+
+  updateTransferPolicy('always', UNKNOWN_NETWORK, {
+    dataSaverPreviewOriginal: true,
+    dataSaverPreviewOriginalMaxMiB: 1,
+  });
+  const mib = 1024 * 1024;
+  // 未知大小或超限时在正上限下仍拦截
+  expect((await handleMediaRequest(new Request(`${url}&autoOriginal=1`))).status).toBe(409);
+  expect(
+    (await handleMediaRequest(new Request(`${url}&autoOriginal=1&size=${mib + 1}`))).status,
+  ).toBe(409);
+  // 常规预览开关关闭时不反向放宽
+  state.clientPrefs = { dataSaverMode: 'always', autoDownloadPreviewOriginal: false };
+  expect((await handleMediaRequest(new Request(`${url}&autoOriginal=1&size=${mib}`))).status).toBe(
+    409,
+  );
+  expect(state.download).not.toHaveBeenCalled();
+
+  // 常规与省流量均开启且在有效上限内时放行，并透传 maxBytes 物理护栏
+  state.clientPrefs = {
+    dataSaverMode: 'always',
+    autoDownloadPreviewOriginal: true,
+    autoDownloadPreviewOriginalMaxMiB: 5,
+  };
+  await handleMediaRequest(new Request(`${url}&autoOriginal=1&size=${mib}`));
+  expect(state.download).toHaveBeenNthCalledWith(
+    1,
+    'token',
+    expect.objectContaining({ maxBytes: mib, reportActivity: false }),
+  );
+
   await handleMediaRequest(new Request(url));
-  expect(state.download).toHaveBeenCalledOnce();
+  expect(state.download).toHaveBeenCalledTimes(2);
 });
-it('OCR 仅在开启补取且省流量未生效时自动请求原图', async () => {
+it('媒体下载超出 maxBytes 上限时立刻短路，不轮询后续或外部 rkey', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'weq-maxbytes-shortcircuit-'));
+  roots.push(root);
+  const resolveRkeys = vi.fn(async () => [
+    { rkey: '&rkey=ext', type: 10, ttlSeconds: 3600, createTime: Math.floor(Date.now() / 1000) },
+  ]);
+  const nowSec = Math.floor(Date.now() / 1000);
+  const svc = new MediaDownloadService(
+    {
+      getConfigId: () => 'fixture',
+      getRecord: () => ({
+        configId: 'fixture',
+        rkeys: [
+          { rkey: '&rkey=local1', type: 10, ttlSeconds: 3600, createTime: nowSec },
+          { rkey: '&rkey=local2', type: 10, ttlSeconds: 3600, createTime: nowSec },
+        ],
+      }),
+    } as unknown as AccountConfigService,
+    root,
+    { resolveRkeys },
+  );
+  const oversized = new Uint8Array(2048).fill(0x41);
+  const fetch = vi.fn(
+    async () =>
+      new Response(oversized, {
+        headers: { 'Content-Type': 'image/png', 'Content-Length': String(oversized.byteLength) },
+      }),
+  );
+  vi.stubGlobal('fetch', fetch);
+  const result = await svc.download('tok-oversized', { maxBytes: 1024 });
+  expect(result).toBeNull();
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(resolveRkeys).not.toHaveBeenCalled();
+});
+it('OCR 仅在开启补取且省流量未生效时自动请求原图，不受省流量预览原图放行影响', async () => {
   state.thumb = '/existing/thumbnail.png';
   const query = new URLSearchParams('token=token&v=thumb&preview=1&intent=interactive');
   expect((await resolveOcrChatImageFile(query, false)).path).toBeNull();
-  updateTransferPolicy('always', UNKNOWN_NETWORK);
+  updateTransferPolicy('always', UNKNOWN_NETWORK, {
+    dataSaverPreviewOriginal: true,
+    dataSaverPreviewOriginalMaxMiB: 0,
+  });
   expect(await resolveOcrChatImageFile(query, true)).toMatchObject({ deferred: true });
   expect(state.download).not.toHaveBeenCalled();
   updateTransferPolicy('never', UNKNOWN_NETWORK);

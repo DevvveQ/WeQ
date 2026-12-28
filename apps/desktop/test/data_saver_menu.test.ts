@@ -268,6 +268,56 @@ it('暂停大文件关闭时隐藏阈值，重新开启保留数值，其余省�
   });
   expect(host.querySelector<HTMLInputElement>('[aria-label="大文件暂停阈值"]')?.value).toBe('37');
 });
+it('省流量预览原图开关控制上限输入框显隐，并提示常规设置约束', async () => {
+  const push = (values: Record<string, unknown>) =>
+    acceptPreferences(
+      { epoch: 'menu-fixture', revision: ++fixture.revision, values, records: {} },
+      false,
+    );
+  push({
+    autoDownloadPreviewOriginal: true,
+    autoDownloadPreviewOriginalMaxMiB: 2,
+    dataSaverPreviewOriginal: false,
+    dataSaverPreviewOriginalMaxMiB: 4,
+  });
+  await act(async () => root.render(createElement(DataSaverSettings)));
+  expect(host.querySelector('[aria-label="省流量预览原图大小上限"]')).toBeNull();
+  await act(async () => {
+    push({
+      autoDownloadPreviewOriginal: true,
+      autoDownloadPreviewOriginalMaxMiB: 2,
+      dataSaverPreviewOriginal: true,
+      dataSaverPreviewOriginalMaxMiB: 4,
+    });
+  });
+  expect(host.querySelector<HTMLInputElement>('[aria-label="省流量预览原图大小上限"]')?.value).toBe(
+    '4',
+  );
+  expect(host.textContent).toContain('实际不超过 2 MiB');
+  // 清空输入框并失焦必须回退原值，不能静默保存为 0（不限大小）
+  const limitInput = host.querySelector<HTMLInputElement>('[aria-label="省流量预览原图大小上限"]')!;
+  const revisionBefore = fixture.revision;
+  await act(async () => {
+    limitInput.focus();
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    setter.call(limitInput, '');
+    limitInput.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () => {
+    limitInput.blur();
+  });
+  expect(limitInput.value).toBe('4');
+  expect(fixture.revision).toBe(revisionBefore);
+  await act(async () => {
+    push({
+      autoDownloadPreviewOriginal: false,
+      autoDownloadPreviewOriginalMaxMiB: 2,
+      dataSaverPreviewOriginal: true,
+      dataSaverPreviewOriginalMaxMiB: 4,
+    });
+  });
+  expect(host.textContent).toContain('需先在「资源加载」中开启「预览时自动获取原图」才会生效');
+});
 it('计费选项默认关闭且仅跟随系统显示，设置和菜单共享值，切换模式保留选择', async () => {
   fixture.session!.update('auto', networkCost(false, true, 'fixture'));
   applyDataSaverStatus(fixture.session!.status());

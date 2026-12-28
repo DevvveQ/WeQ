@@ -286,7 +286,11 @@ export function formatResetValue(value: unknown, id = ''): string {
   }
   if (typeof value === 'number') {
     if (id === 'logs:logRetentionDays' && value === 0) return '不限时长';
-    if (id === 'chat-image-preview:autoDownloadPreviewOriginalMaxMiB' && value === 0)
+    if (
+      (id === 'chat-image-preview:autoDownloadPreviewOriginalMaxMiB' ||
+        id === 'data-saver:dataSaverPreviewOriginalMaxMiB') &&
+      value === 0
+    )
       return '不限大小';
     if (id === 'logs:logCapacityMiB') return historyCapacityLabel(value);
     if (id === 'app-lock:autoLockMinutes' && value === 0) return '不自动锁定';
@@ -388,6 +392,8 @@ export function describeSettingsReset(
       dataSaverMode: '省流量模式',
       dataSaverOnMetered: '使用流量时自动启用',
       dataSaverImageLoading: '聊天图片自动加载',
+      dataSaverPreviewOriginal: '预览时自动获取原图',
+      dataSaverPreviewOriginalMaxMiB: '预览原图大小上限',
       dataSaverAvatars: '自动加载未缓存的头像',
       dataSaverEmoji: '自动下载表情图片',
       dataSaverDress: '自动下载个性装扮',

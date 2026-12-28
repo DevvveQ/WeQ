@@ -2,6 +2,8 @@ import { afterEach, expect, it, vi } from 'vitest';
 import {
   dataSaverBehaviorDefaults,
   allowNetwork,
+  allowPreviewAutoOriginal,
+  effectivePreviewOriginalLimitMiB,
   shouldPauseTransfer,
   networkCost,
   UNKNOWN_NETWORK,
@@ -26,8 +28,78 @@ it('默认值兼容旧配置，计费触发默认关闭，行为偏好具有严�
     expect(() => validatePreferencePatch({ dataSaverLargeMiB })).not.toThrow();
   for (const dataSaverLargeMiB of [0, -1, 1.5, Infinity, NaN, '10', 1048577])
     expect(() => validatePreferencePatch({ dataSaverLargeMiB })).toThrow();
+  for (const dataSaverPreviewOriginalMaxMiB of [0, 1, 10, 1048576])
+    expect(() => validatePreferencePatch({ dataSaverPreviewOriginalMaxMiB })).not.toThrow();
+  for (const dataSaverPreviewOriginalMaxMiB of [-1, 1.5, Infinity, NaN, '1', 1048577])
+    expect(() => validatePreferencePatch({ dataSaverPreviewOriginalMaxMiB })).toThrow();
+  expect(() => validatePreferencePatch({ dataSaverPreviewOriginal: 'true' })).toThrow();
   expect(() => validatePreferencePatch({ dataSaverAvatars: 'false' })).toThrow();
   expect(() => validatePreferencePatch({ dataSaverImageLoading: 'auto' })).toThrow();
+});
+
+it('省流量预览自动获取原图受常规开关与更严上限共同约束', () => {
+  const mib = 1024 * 1024;
+  // 常规关闭时省流量不会反向放宽
+  expect(
+    effectivePreviewOriginalLimitMiB(true, false, 5, {
+      dataSaverPreviewOriginal: true,
+      dataSaverPreviewOriginalMaxMiB: 1,
+    }),
+  ).toBeNull();
+  expect(
+    allowPreviewAutoOriginal(true, 1024, false, 5, {
+      dataSaverPreviewOriginal: true,
+      dataSaverPreviewOriginalMaxMiB: 1,
+    }),
+  ).toBe(false);
+
+  // 省流量默认关闭
+  expect(allowPreviewAutoOriginal(true, 1024, true, 5)).toBe(false);
+
+  // 省流量开启时取常规与省流量的更严上限
+  expect(
+    effectivePreviewOriginalLimitMiB(true, true, 5, {
+      dataSaverPreviewOriginal: true,
+      dataSaverPreviewOriginalMaxMiB: 1,
+    }),
+  ).toBe(1);
+  expect(
+    effectivePreviewOriginalLimitMiB(true, true, 2, {
+      dataSaverPreviewOriginal: true,
+      dataSaverPreviewOriginalMaxMiB: 10,
+    }),
+  ).toBe(2);
+  expect(
+    effectivePreviewOriginalLimitMiB(true, true, 0, {
+      dataSaverPreviewOriginal: true,
+      dataSaverPreviewOriginalMaxMiB: 2,
+    }),
+  ).toBe(2);
+  expect(
+    effectivePreviewOriginalLimitMiB(true, true, 5, {
+      dataSaverPreviewOriginal: true,
+      dataSaverPreviewOriginalMaxMiB: 0,
+    }),
+  ).toBe(5);
+  expect(
+    effectivePreviewOriginalLimitMiB(true, true, 0, {
+      dataSaverPreviewOriginal: true,
+      dataSaverPreviewOriginalMaxMiB: 0,
+    }),
+  ).toBe(0);
+
+  // 省流量正上限下，超限与未知大小均拦截；双方不限时未知大小可放行
+  const saver1MiB = { dataSaverPreviewOriginal: true, dataSaverPreviewOriginalMaxMiB: 1 };
+  expect(allowPreviewAutoOriginal(true, mib, true, 5, saver1MiB)).toBe(true);
+  expect(allowPreviewAutoOriginal(true, mib + 1, true, 5, saver1MiB)).toBe(false);
+  expect(allowPreviewAutoOriginal(true, undefined, true, 5, saver1MiB)).toBe(false);
+  expect(allowPreviewAutoOriginal(false, undefined, true, 5, saver1MiB)).toBe(true);
+  expect(
+    allowPreviewAutoOriginal(true, undefined, true, 0, {
+      dataSaverPreviewOriginal: true,
+      dataSaverPreviewOriginalMaxMiB: 0,
+    }),
+  ).toBe(true);
 });
 
 it.each([

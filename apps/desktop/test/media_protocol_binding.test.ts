@@ -6,6 +6,8 @@ import { dirname, join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import sharp from 'sharp';
 import { chatpicRelPaths } from '@weq/service';
+import { UNKNOWN_NETWORK } from '@weq/service/data-saver';
+import { updateTransferPolicy } from '@weq/service/transfer-policy';
 import { handleMediaRequest } from '../src/main/media_protocol';
 import { setupImageWorker } from './support/image-worker';
 
@@ -34,6 +36,7 @@ vi.mock('@weq/service', async (original) => ({
   managedMediaDownload: state.managed,
 }));
 afterEach(() => {
+  updateTransferPolicy('auto', UNKNOWN_NETWORK);
   if (state.root) rmSync(state.root, { recursive: true, force: true });
   state.chatpicRoot = '';
   state.managed.mockReset();
@@ -286,6 +289,28 @@ it('文件图片原图预览支持缓存、防伪头校验和省流量暂缓', a
   expect(resolveFileUrl).not.toHaveBeenCalled();
   expect((await handleMediaRequest(new Request(`${url}&autoOriginal=1&ds=1`))).status).toBe(409);
   expect(resolveFileUrl).not.toHaveBeenCalled();
+
+  updateTransferPolicy('always', UNKNOWN_NETWORK, {
+    dataSaverPreviewOriginal: true,
+    dataSaverPreviewOriginalMaxMiB: 1,
+  });
+  state.managed.mockImplementationOnce(async (_url: string, dest: string) => {
+    mkdirSync(dirname(dest), { recursive: true });
+    writeFileSync(dest, png);
+    return { ok: true };
+  });
+  const allowedInDataSaver = await handleMediaRequest(new Request(`${url}&autoOriginal=1&ds=1`));
+  expect(allowedInDataSaver.status).toBe(200);
+  expect(state.managed).toHaveBeenCalledWith(
+    'https://synthetic.invalid/original.png',
+    expect.any(String),
+    expect.objectContaining({ maxBytes: 1024 * 1024 }),
+  );
+  // 清理缓存后测试原有手动预览失败与成功回退
+  rmSync(state.root, { recursive: true, force: true });
+  state.root = mkdtempSync(join(tmpdir(), 'weq-file-image-original-manual-'));
+  updateTransferPolicy('auto', UNKNOWN_NETWORK);
+  resolveFileUrl.mockClear();
 
   state.managed.mockImplementationOnce(async (_url: string, dest: string) => {
     mkdirSync(dirname(dest), { recursive: true });

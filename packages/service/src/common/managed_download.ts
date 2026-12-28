@@ -24,6 +24,11 @@ export class TransferDeferredError extends Error {
     super('省流量模式已暂缓自动加载');
   }
 }
+export class TransferSizeLimitError extends Error {
+  constructor() {
+    super('媒体超过大小上限。');
+  }
+}
 interface ResumeRecord {
   url: string;
   validator: string;
@@ -87,7 +92,7 @@ export class ManagedDownload {
       /** 没有任务入口的缓存填充不等待手动继续。 */
       deferOnPolicyPause?: boolean;
       signal?: AbortSignal;
-      maxBytes?: number;
+      maxBytes?: number | (() => number | undefined);
       timeoutMs?: number;
       idleTimeoutMs?: number;
       maxAttempts?: number;
@@ -426,9 +431,18 @@ export class ManagedDownload {
             throw new DownloadFailure('下载长度与文件身份不匹配', false);
           }
           if (!this.total && identity) this.total = identity.size;
-          if (this.total > (this.options.maxBytes ?? identity?.size ?? Infinity)) {
+          const resolveMaxBytes = () => {
+            const configured =
+              typeof this.options.maxBytes === 'function'
+                ? this.options.maxBytes()
+                : this.options.maxBytes;
+            return configured ?? identity?.size ?? Infinity;
+          };
+          if (this.total > resolveMaxBytes()) {
             await response.body.cancel();
-            throw new Error('媒体超过大小上限。');
+            await rm(part, { force: true }).catch(() => undefined);
+            await rm(meta, { force: true }).catch(() => undefined);
+            throw new TransferSizeLimitError();
           }
           resume = { url: currentUrl, validator, total: this.total, sha256: identity?.sha256 };
           this.update();
@@ -465,8 +479,14 @@ export class ManagedDownload {
               written += result.bytesWritten;
             }
             this.received += chunk.value.byteLength;
-            if (this.received > (this.options.maxBytes ?? identity?.size ?? Infinity))
-              throw new Error('媒体超过大小上限。');
+            if (this.received > resolveMaxBytes()) {
+              await file.close();
+              file = undefined;
+              await response.body.cancel().catch(() => undefined);
+              await rm(part, { force: true }).catch(() => undefined);
+              await rm(meta, { force: true }).catch(() => undefined);
+              throw new TransferSizeLimitError();
+            }
             const now = Date.now();
             if (!reported || now - reported >= 200) {
               progress?.(

@@ -81,6 +81,8 @@ export const SETTINGS_KEYWORDS: Readonly<Record<string, readonly string[]>> = {
   'data-saver': [
     '使用流量时自动启用',
     '聊天图片自动加载',
+    '省流量预览原图',
+    '预览原图大小上限',
     '自动加载未缓存的头像',
     '自动下载表情图片',
     '自动下载个性装扮',

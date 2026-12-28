@@ -636,7 +636,22 @@ export function GlobalSettingsSection({
         </Card>
       )}
       {section === 'network' && (
-        <Card resetId="chat-image-preview" icon={<ImageIcon size={15} strokeWidth={1.8} />}>
+        <Card
+          resetId="chat-image-preview"
+          icon={<ImageIcon size={15} strokeWidth={1.8} />}
+          action={
+            navigate ? (
+              <button
+                type="button"
+                className="weq-set-btn weq-set-btn-soft weq-set-btn-sm"
+                onClick={() => navigate('data-saver', 'data-saver')}
+              >
+                省流量设置
+                <ChevronRight size={14} aria-hidden />
+              </button>
+            ) : undefined
+          }
+        >
           <PreviewOriginalSettings />
         </Card>
       )}

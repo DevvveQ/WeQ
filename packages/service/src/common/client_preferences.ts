@@ -249,7 +249,10 @@ export function validatePreferencePatch(value: unknown): asserts value is Prefer
     else if (key === 'dataSaverLargeMiB')
       valid =
         typeof entry === 'number' && Number.isInteger(entry) && entry >= 1 && entry <= 1048576;
-    else if (key === 'autoDownloadPreviewOriginalMaxMiB')
+    else if (
+      key === 'autoDownloadPreviewOriginalMaxMiB' ||
+      key === 'dataSaverPreviewOriginalMaxMiB'
+    )
       valid =
         typeof entry === 'number' && Number.isInteger(entry) && entry >= 0 && entry <= 1048576;
     else if (key === 'preference') valid = ['system', 'light', 'dark'].includes(String(entry));

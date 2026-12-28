@@ -289,8 +289,7 @@ export function QqImage({
   if (orig) params.orig = orig;
   if (str(data, 'thumbnailUrl')) params.small = str(data, 'thumbnailUrl');
   if (md5) params.md5 = md5;
-  const wantThumbnail =
-    !isAnimatedEmoji && !(limited && behavior.dataSaverImageLoading === 'original');
+  const wantThumbnail = !isAnimatedEmoji;
   const cacheOnlyEmoji = isAnimatedEmoji && limited && !behavior.dataSaverEmoji && !loadMedia;
   const originalProxySrc = mediaUrl('pic', { ...params, intent: 'interactive' });
   const proxySrc = mediaUrl('pic', {
@@ -331,7 +330,7 @@ export function QqImage({
     );
   if (cdnSrc) candidates.push(cdnSrc);
   if (!candidates.includes(proxySrc)) candidates.push(proxySrc);
-  if ((!limited || loadMedia) && !isAnimatedEmoji)
+  if ((!limited || loadMedia || behavior.dataSaverImageLoading === 'original') && !isAnimatedEmoji)
     candidates.push(loadMedia ? originalProxySrc : mediaUrl('pic', params));
   const [srcIndex, setSrcIndex] = useState(0);
   const source = candidates[Math.min(srcIndex, candidates.length - 1)] ?? proxySrc;

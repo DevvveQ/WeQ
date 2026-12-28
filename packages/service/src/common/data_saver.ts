@@ -2,6 +2,8 @@ export type DataSaverMode = 'auto' | 'always' | 'never';
 export const dataSaverBehaviorDefaults = {
   dataSaverOnMetered: false,
   dataSaverImageLoading: 'thumbnail' as 'none' | 'thumbnail' | 'original',
+  dataSaverPreviewOriginal: false,
+  dataSaverPreviewOriginalMaxMiB: 1,
   dataSaverAvatars: true,
   dataSaverEmoji: true,
   dataSaverDress: true,
@@ -213,6 +215,52 @@ export function allowNetwork(
   if (resource === 'image') return behavior.dataSaverImageLoading !== 'none';
   return intent === 'thumbnail' || behavior.dataSaverPrefetch;
 }
+export function effectivePreviewOriginalLimitMiB(
+  restricted: boolean,
+  normalEnabled: boolean,
+  normalMaxMiB: number,
+  behavior: Pick<
+    DataSaverBehavior,
+    'dataSaverPreviewOriginal' | 'dataSaverPreviewOriginalMaxMiB'
+  > = dataSaverBehaviorDefaults,
+): number | null {
+  if (!normalEnabled) return null;
+  if (!restricted) return normalMaxMiB;
+  if (!behavior.dataSaverPreviewOriginal) return null;
+  const saverMax = behavior.dataSaverPreviewOriginalMaxMiB;
+  if (normalMaxMiB === 0) return saverMax;
+  if (saverMax === 0) return normalMaxMiB;
+  return Math.min(normalMaxMiB, saverMax);
+}
+
+/**
+ * 预览打开聊天图片时是否自动获取缺失原图：
+ * - 常规开关关闭时始终不自动获取（省流量不会比常规模式更宽松）；
+ * - 省流量生效时仅在省流量预览原图开关开启后生效，有效上限取常规与省流量中的更严值；
+ * - 有正上限且处于省流量时，未标注大小的原图不自动放行，避免未知大图绕过上限。
+ */
+export function allowPreviewAutoOriginal(
+  restricted: boolean,
+  bytes: number | undefined,
+  normalEnabled: boolean,
+  normalMaxMiB: number,
+  behavior: Pick<
+    DataSaverBehavior,
+    'dataSaverPreviewOriginal' | 'dataSaverPreviewOriginalMaxMiB'
+  > = dataSaverBehaviorDefaults,
+): boolean {
+  const limitMiB = effectivePreviewOriginalLimitMiB(
+    restricted,
+    normalEnabled,
+    normalMaxMiB,
+    behavior,
+  );
+  if (limitMiB === null) return false;
+  if (limitMiB === 0) return true;
+  if (!bytes || !Number.isFinite(bytes) || bytes <= 0) return !restricted;
+  return bytes <= limitMiB * 1024 * 1024;
+}
+
 export function shouldPauseTransfer(
   restricted: boolean,
   batch: boolean,

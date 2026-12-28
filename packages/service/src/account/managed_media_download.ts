@@ -11,21 +11,35 @@ interface ManagedMediaDownloadOptions extends DownloadOptions {
   reportActivity?: boolean;
 }
 
-const pending = new Map<string, { url: string; work: Promise<DownloadOutcome> }>();
+const pending = new Map<
+  string,
+  { url: string; maxBytes: number; work: Promise<DownloadOutcome> }
+>();
 /** 相同目标共享传输，不让两个写入器同时修改续传分段。 */
 export async function managedMediaDownload(
   url: string,
   dest: string,
   options: ManagedMediaDownloadOptions = {},
 ): Promise<DownloadOutcome> {
+  const requestedLimit = options.maxBytes && options.maxBytes > 0 ? options.maxBytes : Infinity;
   const active = pending.get(dest);
-  if (active)
-    return active.url === url
-      ? active.work
-      : { ok: false, reason: '目标正在下载其他资源，已保留现有任务。' };
-  const work = runManagedMediaDownload(url, dest, options).finally(() => pending.delete(dest));
-  pending.set(dest, { url, work });
-  return work;
+  if (active) {
+    if (active.url === url) {
+      if (requestedLimit > active.maxBytes) active.maxBytes = requestedLimit;
+      return active.work;
+    }
+    return { ok: false, reason: '目标正在下载其他资源，已保留现有任务。' };
+  }
+  const entry = {
+    url,
+    maxBytes: requestedLimit,
+    work: Promise.resolve<DownloadOutcome>({ ok: false, reason: '' }),
+  };
+  entry.work = runManagedMediaDownload(url, dest, options, () => entry.maxBytes).finally(() =>
+    pending.delete(dest),
+  );
+  pending.set(dest, entry);
+  return entry.work;
 }
 
 /** 应用内文件下载复用原有格式／哈希校验，网络暂停不丢弃已验证的续传信息。 */
@@ -33,6 +47,7 @@ async function runManagedMediaDownload(
   url: string,
   dest: string,
   options: ManagedMediaDownloadOptions,
+  getMaxBytes: () => number,
 ): Promise<DownloadOutcome> {
   if (!scopedNetworkAllowed()) return { ok: false, reason: '省流量模式已暂缓自动加载' };
   let sha256 = '';
@@ -41,9 +56,10 @@ async function runManagedMediaDownload(
   let finalUrl = url;
   const transfer = new ManagedDownload({
     name: options.reportActivity === false ? undefined : `下载：${basename(dest)}`,
+    deferOnPolicyPause: options.reportActivity === false,
     total: options.expectedSize,
     signal: options.signal,
-    maxBytes: options.maxBytes,
+    maxBytes: getMaxBytes,
     timeoutMs: options.timeoutMs,
     idleTimeoutMs: options.idleTimeoutMs,
     maxAttempts: options.attempts,

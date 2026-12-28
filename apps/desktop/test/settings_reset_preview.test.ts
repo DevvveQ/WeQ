@@ -80,11 +80,15 @@ describe('恢复默认设置的可读预览', () => {
     expect(formatResetValue(5, 'chat-image-preview:autoDownloadPreviewOriginalMaxMiB')).toBe(
       '5 MiB',
     );
+    expect(formatResetValue(0, 'data-saver:dataSaverPreviewOriginalMaxMiB')).toBe('不限大小');
+    expect(formatResetValue(1, 'data-saver:dataSaverPreviewOriginalMaxMiB')).toBe('1 MiB');
   });
   it('省流量卡片按中文设置名展示实际变化，不输出内部字段', () => {
     const defaults = {
       dataSaverMode: 'auto',
       dataSaverImageLoading: 'thumbnail',
+      dataSaverPreviewOriginal: false,
+      dataSaverPreviewOriginalMaxMiB: 1,
       dataSaverLargeMiB: 10,
       dataSaverDress: false,
     };
@@ -92,12 +96,20 @@ describe('恢复默认设置的可读预览', () => {
       describeSettingsReset(
         item(
           'data-saver:preferences',
-          { ...defaults, dataSaverMode: 'always', dataSaverLargeMiB: 25 },
+          {
+            ...defaults,
+            dataSaverMode: 'always',
+            dataSaverPreviewOriginal: true,
+            dataSaverPreviewOriginalMaxMiB: 0,
+            dataSaverLargeMiB: 25,
+          },
           defaults,
         ),
       ),
     ).toEqual([
       { label: '省流量模式', text: '开启 → 跟随系统' },
+      { label: '预览时自动获取原图', text: '开启 → 关闭' },
+      { label: '预览原图大小上限', text: '不限大小 → 1 MiB' },
       { label: '大文件暂停阈值', text: '25 MiB → 10 MiB' },
     ]);
   });

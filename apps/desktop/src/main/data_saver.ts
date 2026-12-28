@@ -302,11 +302,11 @@ export function hostNetworkCost(): Promise<NetworkCost> {
   });
   return pending;
 }
-export async function hostDataSaver(clientRestricted = false): Promise<boolean> {
+export async function hostDataSaver(clientRestricted = false, clientId?: string): Promise<boolean> {
   try {
     // 媒体命中不能排队等系统探测，实时状态由独立轮询更新。
     void hostNetworkCost();
-    const status = dataSaverSession.status();
+    const status = dataSaverSession.status(clientId);
     return status.effectiveMode !== 'never' && (clientRestricted || status.enabled);
   } catch {
     return false;

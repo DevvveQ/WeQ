@@ -43,6 +43,11 @@ import { forwardCacheKindInput } from '../shared/forward_cache';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { toUSVString } from 'node:util';
 import { networkScope, scopedNetworkAllowed, transferBehavior } from '@weq/service/network-scope';
+import {
+  allowPreviewAutoOriginal,
+  effectivePreviewOriginalLimitMiB,
+} from '@weq/service/data-saver';
+import { preferenceDefaults } from '@weq/service/client-preferences';
 import { hostDataSaver } from './data_saver';
 import { chatStickerMd5 } from '../shared/chat_sticker';
 import { ManagedDownload } from '@weq/service/managed-download';
@@ -853,11 +858,27 @@ export async function resolveChatImageFile(
   return resolved;
 }
 
+function previewOriginalPreferences() {
+  const prefs = getAppContext().bootstrap?.userConfig.getSharedPreference?.('client');
+  const maxMiB = prefs?.autoDownloadPreviewOriginalMaxMiB;
+  return {
+    enabled:
+      typeof prefs?.autoDownloadPreviewOriginal === 'boolean'
+        ? prefs.autoDownloadPreviewOriginal
+        : preferenceDefaults.autoDownloadPreviewOriginal,
+    maxMiB:
+      typeof maxMiB === 'number' && Number.isInteger(maxMiB) && maxMiB >= 0
+        ? maxMiB
+        : preferenceDefaults.autoDownloadPreviewOriginalMaxMiB,
+  };
+}
+
 async function resolveChatImageFileInner(
   q: URLSearchParams,
   check = () => mediaBinding.getStore()?.(),
   signal?: AbortSignal,
   direct?: DirectMode,
+  allowAutoOriginalInDataSaver = true,
 ) {
   check();
   const services = getAppContext().services;
@@ -906,12 +927,28 @@ async function resolveChatImageFileInner(
     return { path: cached, variant: 'downloaded' as const };
   }
   if (q.get('localOnly') === '1') return { path: null, variant: 'unknown' as const };
-  const restricted = await hostDataSaver(q.get('ds') === '1');
+  const restricted = await hostDataSaver(q.get('ds') === '1', q.get('cid') ?? undefined);
   check();
   const behavior = transferBehavior();
   if (direct === 'only' && restricted) return { path: null, variant: 'unknown' as const };
-  if (q.get('autoOriginal') === '1' && restricted)
-    return { path: null, variant: 'unknown' as const, deferred: true };
+  let autoOriginalMaxBytes: number | undefined;
+  if (q.get('autoOriginal') === '1' && restricted) {
+    if (!allowAutoOriginalInDataSaver)
+      return { path: null, variant: 'unknown' as const, deferred: true };
+    const declaredBytes = Number(q.get('size'));
+    const sizeBytes =
+      Number.isFinite(declaredBytes) && declaredBytes > 0 ? declaredBytes : undefined;
+    const normal = previewOriginalPreferences();
+    if (!allowPreviewAutoOriginal(true, sizeBytes, normal.enabled, normal.maxMiB, behavior))
+      return { path: null, variant: 'unknown' as const, deferred: true };
+    const limitMiB = effectivePreviewOriginalLimitMiB(
+      true,
+      normal.enabled,
+      normal.maxMiB,
+      behavior,
+    );
+    if (limitMiB && limitMiB > 0) autoOriginalMaxBytes = limitMiB * 1024 * 1024;
+  }
   if (
     q.get('intent') !== 'interactive' &&
     restricted &&
@@ -967,6 +1004,7 @@ async function resolveChatImageFileInner(
     signal,
     rkeyTypes,
     reportActivity: Boolean(transfer?.success && transfer.data && q.get('autoOriginal') !== '1'),
+    ...(autoOriginalMaxBytes ? { maxBytes: autoOriginalMaxBytes } : {}),
   };
   const page = transferIdInput.safeParse(q.get('pageId') ?? undefined);
   const downloaded =
@@ -1030,7 +1068,7 @@ export function resolveOcrChatImageFile(
   q.delete('autoOriginal');
   if (networkScope.getStore()?.restricted) q.set('ds', '1');
   q.set(autoDownloadOriginal ? 'autoOriginal' : 'localOnly', '1');
-  return resolveChatImageFileInner(q, check, signal);
+  return resolveChatImageFileInner(q, check, signal, undefined, false);
 }
 
 type DirectMode = 'prefer' | 'only';
@@ -1079,7 +1117,7 @@ export async function handleMediaRequest(
   try {
     const query = new URL(request.url).searchParams;
     const kind = new URL(request.url).hostname;
-    const restricted = await hostDataSaver(query.get('ds') === '1');
+    const restricted = await hostDataSaver(query.get('ds') === '1', query.get('cid') ?? undefined);
     const direct =
       (options?.directOnly || request.headers.get('x-weq-direct') === '1') &&
       !restricted &&
@@ -1643,8 +1681,33 @@ async function routeMediaRequest(
                 if (response) return response;
               }
               if (q.get('localOnly') === '1') return notFound('file original not cached');
-              if (q.get('autoOriginal') === '1' && networkScope.getStore()?.restricted)
-                return deferredMediaResponse();
+              let previewMaxBytes = MAX_FILE_IMAGE_PREVIEW_BYTES;
+              if (q.get('autoOriginal') === '1' && networkScope.getStore()?.restricted) {
+                const normal = previewOriginalPreferences();
+                const behavior = transferBehavior();
+                const sizeBytes =
+                  typeof file.element.fileSize === 'number' && file.element.fileSize > 0
+                    ? file.element.fileSize
+                    : undefined;
+                if (
+                  !allowPreviewAutoOriginal(
+                    true,
+                    sizeBytes,
+                    normal.enabled,
+                    normal.maxMiB,
+                    behavior,
+                  )
+                )
+                  return deferredMediaResponse();
+                const limitMiB = effectivePreviewOriginalLimitMiB(
+                  true,
+                  normal.enabled,
+                  normal.maxMiB,
+                  behavior,
+                );
+                if (limitMiB && limitMiB > 0)
+                  previewMaxBytes = Math.min(MAX_FILE_IMAGE_PREVIEW_BYTES, limitMiB * 1024 * 1024);
+              }
               if (!boot || !cachePath) return notFound('file image cache unavailable');
               if (file.element.fileSize && file.element.fileSize > MAX_FILE_IMAGE_PREVIEW_BYTES)
                 return notFound('file image too large for preview');
@@ -1659,7 +1722,7 @@ async function routeMediaRequest(
               const downloaded = await downloadUrlToFile(signed, cachePath, {
                 signal: request.signal,
                 expectedKind: 'image',
-                maxBytes: MAX_FILE_IMAGE_PREVIEW_BYTES,
+                maxBytes: previewMaxBytes,
                 attempts: 1,
                 reportActivity: false,
               });
