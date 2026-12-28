@@ -1,4 +1,4 @@
-.weq-web-dialog-layer.weq-remote-account-layer:not(.is-anchored-popover) {
+.weq-dialog-layer.weq-remote-account-layer:not(.is-anchored-popover) {
   padding: 0;
   background: var(--weq-bg-surface);
   backdrop-filter: none;
@@ -7,6 +7,7 @@
 .weq-remote-account-layer > .weq-modal.weq-remote-account-picker {
   box-sizing: border-box;
   width: 100%;
+  max-width: none;
   height: 100%;
   max-height: 100%;
   padding-bottom: max(24px, var(--weq-safe-bottom, 0px));
@@ -128,6 +129,106 @@
 
 .weq-remote-account-status[data-online]::before {
   background: var(--weq-account-online, #21834c);
+}
+
+.weq-remote-account-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.weq-remote-account-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.weq-remote-account-choice-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.weq-remote-account-choice-row > .weq-remote-account-choice {
+  flex: 1;
+  min-width: 0;
+  margin-bottom: 0;
+}
+
+.weq-remote-account-window-hint {
+  white-space: nowrap;
+}
+
+.weq-remote-account-row-action {
+  display: grid;
+  place-items: center;
+  flex: 0 0 44px;
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--weq-border-subtle);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--weq-fg-secondary);
+}
+
+.weq-remote-account-row-action:hover:not(:disabled) {
+  border-color: var(--weq-accent-effective);
+  color: var(--weq-fg-primary);
+}
+
+.weq-remote-account-row-action:disabled {
+  opacity: 0.6;
+}
+
+.weq-remote-account-error {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+  margin-bottom: 12px;
+  padding: 12px 16px;
+  border: 1px solid var(--weq-border-subtle);
+  border-radius: 8px;
+  color: var(--weq-fg-secondary);
+  overflow-wrap: anywhere;
+}
+
+.weq-remote-account-error button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+}
+
+.weq-remote-account-status-block,
+.weq-remote-account-empty {
+  display: flex;
+  justify-content: center;
+  margin: 20px 0;
+  color: var(--weq-fg-secondary);
+}
+
+.weq-remote-account-signout {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 46px;
+  margin-top: 16px;
+  padding: 10px 16px;
+  border: 1px solid var(--weq-border-subtle);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--weq-fg-primary);
+}
+
+.weq-remote-account-signout:hover:not(:disabled) {
+  border-color: var(--weq-accent-effective);
+}
+
+.weq-remote-account-signout:disabled {
+  opacity: 0.6;
 }
 
 html[data-theme='dark'] .weq-remote-account-picker {

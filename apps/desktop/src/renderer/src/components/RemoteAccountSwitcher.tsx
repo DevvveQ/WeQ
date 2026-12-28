@@ -29,6 +29,7 @@ export function RemoteAccountSwitcher({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [feedback, setFeedback] = useState('');
+  const [sessionExpired, setSessionExpired] = useState(false);
   const choices = useQuery({
     queryKey: ['remote-account-choices', listPath],
     queryFn: async ({ signal }): Promise<RemoteAccountChoice[]> => {
@@ -113,10 +114,18 @@ export function RemoteAccountSwitcher({
         signal: controller.signal,
         redirect: 'error',
       });
-      const result = (await response.json()) as { location?: string; error?: string };
+      const isJson = (response.headers.get('content-type') ?? '').includes('application/json');
+      const result = isJson
+        ? ((await response.json()) as { location?: string; error?: string })
+        : null;
       if (controller.signal.aborted) return;
-      if (!response.ok || !result.location?.startsWith('/_weq/account/')) {
-        setError(result.error || '账号打开失败，请重试。');
+      if (!response.ok || !result?.location?.startsWith('/_weq/account/')) {
+        if (response.status === 401 || (response.status === 409 && !isJson)) {
+          setSessionExpired(true);
+          setError('当前账号连接已失效，请重新选择账号。');
+          return;
+        }
+        setError(result?.error || '账号打开失败，请重试。');
         return;
       }
       location.assign(result.location);
@@ -159,7 +168,20 @@ export function RemoteAccountSwitcher({
             <X size={24} aria-hidden />
           </button>
         </header>
-        {error && <p role="alert">{error}</p>}
+        {error && (
+          <div className="weq-remote-account-error">
+            <p role="alert">{error}</p>
+            {sessionExpired ? (
+              <button
+                type="button"
+                className="weq-set-btn"
+                onClick={() => location.assign('/_weq/accounts')}
+              >
+                重新选择账号
+              </button>
+            ) : null}
+          </div>
+        )}
         {feedback && <p role="status">{feedback}</p>}
         {choices.isLoading ? (
           <p role="status">正在读取账号…</p>

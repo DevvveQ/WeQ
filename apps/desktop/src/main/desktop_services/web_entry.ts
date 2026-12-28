@@ -366,12 +366,13 @@ export class DesktopWebEntry {
   ) {
     const { auth, accounts } = this.options;
     const remote = !!auth.remoteClient;
-    const json = remote && returnTo && req.headers.accept === 'application/json';
+    const json = Boolean(returnTo) && req.headers.accept === 'application/json';
+    if (!auth.isAuthed(req)) return respondError(res, 401, '账号授权已变化。');
+    if (json && error) return respondSelectionJson(res, 409, { error });
     const saved = accounts.list();
     const windows = saved.length ? await accounts.windows().catch(() => null) : [];
     if (res.destroyed) return;
     if (!auth.isAuthed(req)) return respondError(res, 401, '账号授权已变化。');
-    if (json && error) return respondSelectionJson(res, 409, { error });
     const online =
       windows && new Set(windows.flatMap((w) => (w.account ? w.account.configId : [])));
     const choices: RemoteAccountChoice[] = saved.flatMap((item) => {
@@ -629,25 +630,23 @@ export class DesktopWebEntry {
     }
     if (!auth.isAuthed(req) || !this.allowed(req, routed.scope.configId))
       return respondError(res, 401, '账号授权已变化。');
-    if (auth.remoteClient) {
-      const returnTo = `/_weq/account/${routed.scope.configId}/${routed.scope.routeId}/`;
-      if (routed.scope.path === ACCOUNT_SWITCH) {
-        if (req.method === 'HEAD')
-          return res
-            .writeHead(
-              (auth.accountAccess ? accounts.list() : this.availableAccounts(req)).length > 1
-                ? 204
-                : 404,
-              {
-                'Cache-Control': 'no-store',
-              },
-            )
-            .end();
-        if (req.method === 'GET') return this.showAccounts(req, res, undefined, returnTo);
-      }
-      if (routed.scope.path === ACCOUNT_SELECT && req.method === 'POST')
-        return this.selectFromForm(req, res, returnTo);
+    const returnTo = `/_weq/account/${routed.scope.configId}/${routed.scope.routeId}/`;
+    if (routed.scope.path === ACCOUNT_SWITCH) {
+      if (req.method === 'HEAD')
+        return res
+          .writeHead(
+            (auth.accountAccess ? accounts.list() : this.availableAccounts(req)).length > 1
+              ? 204
+              : 404,
+            {
+              'Cache-Control': 'no-store',
+            },
+          )
+          .end();
+      if (req.method === 'GET') return this.showAccounts(req, res, undefined, returnTo);
     }
+    if (routed.scope.path === ACCOUNT_SELECT && req.method === 'POST')
+      return this.selectFromForm(req, res, returnTo);
     if (req.method === 'POST' && routed.scope.path === LEAVE_ACCOUNT) {
       if (!validSelectionOrigin(req, auth))
         return respondError(res, 403, '账号退出需由当前页面发起。');

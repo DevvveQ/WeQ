@@ -335,6 +335,32 @@ it('同一 Web 登录中的两个标签页可以分别读 A、B，退出 A 只�
   try {
     const a = await open('101');
     const b = await open('202');
+    const jsonHeaders = { ...headers, accept: 'application/json' };
+    expect((await fetch(a + '_weq/switch-account', { method: 'HEAD', headers })).status).toBe(204);
+    expect(await (await fetch(a + '_weq/switch-account', { headers: jsonHeaders })).json()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ configId: '101', authorized: true }),
+        expect.objectContaining({ configId: '202', authorized: true }),
+      ]),
+    );
+    expect(
+      (
+        await fetch(a + '_weq/select-account', {
+          method: 'POST',
+          headers: { ...jsonHeaders, origin: 'http://different.invalid' },
+          body: new URLSearchParams({ configId: '202' }),
+        })
+      ).status,
+    ).toBe(403);
+    const switched = await fetch(a + '_weq/select-account', {
+      method: 'POST',
+      headers: jsonHeaders,
+      body: new URLSearchParams({ configId: '202' }),
+    });
+    expect(switched.status).toBe(200);
+    expect(await switched.json()).toMatchObject({
+      location: expect.stringMatching(/^\/_weq\/account\/202\//),
+    });
     expect(await (await fetch(a + 'trpc/fixture', { headers })).json()).toEqual({ uin: '101' });
     expect(await (await fetch(b + 'trpc/fixture', { headers })).json()).toEqual({ uin: '202' });
     expect((await fetch(a + 'trpc/fixture', { headers: { cookie: 'fixture=other' } })).status).toBe(
@@ -343,6 +369,39 @@ it('同一 Web 登录中的两个标签页可以分别读 A、B，退出 A 只�
     expect((await fetch(a + '_weq/leave-account', { method: 'POST', headers })).status).toBe(204);
     expect((await fetch(a + 'trpc/fixture', { headers })).status).toBe(409);
     expect(await (await fetch(b + 'trpc/fixture', { headers })).json()).toEqual({ uin: '202' });
+  } finally {
+    entry.close();
+    stopPrivate(server);
+    worker.close();
+  }
+});
+
+it('普通网关 Web 仅一个可用账号时 switch-account HEAD 返回 404', async () => {
+  const worker = await fixture(['101']);
+  const entry = new DesktopWebEntry({
+    accounts: worker.routes,
+    publicDir: '/fixture/web',
+    loadAccountAvatar: async () => null,
+    auth: {
+      login: async () => false,
+      logout: () => {},
+      isAuthed: (req) => !!req.headers.cookie,
+      identityKey: (req) => req.headers.cookie ?? null,
+      watchSession: () => () => {},
+    },
+  });
+  const server = createServer((req, res) => entry.handle(req, res));
+  const base = `http://127.0.0.1:${await listenPrivate(server)}`;
+  const headers = { cookie: 'fixture=one', origin: base };
+  try {
+    const response = await fetch(base + '/_weq/select-account', {
+      method: 'POST',
+      headers,
+      body: new URLSearchParams({ configId: '101' }),
+      redirect: 'manual',
+    });
+    const a = base + response.headers.get('location');
+    expect((await fetch(a + '_weq/switch-account', { method: 'HEAD', headers })).status).toBe(404);
   } finally {
     entry.close();
     stopPrivate(server);

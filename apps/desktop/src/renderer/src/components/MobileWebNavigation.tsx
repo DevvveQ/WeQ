@@ -20,6 +20,7 @@ import { displayUserName } from '../im-template/template/user';
 import { TitleBarSearch } from './TitleBarSearch';
 import { DataSaverMenu } from './DataSaverMenu';
 import { RemoteShellMenuButton } from './RemoteShellMenus';
+import { LocalAccountSwitcher } from './LocalAccountSwitcher';
 import { RemoteAccountSwitcher } from './RemoteAccountSwitcher';
 import { OnlineStatus } from './OnlineStatus';
 import { useWorkspaceMobilePage } from './WorkspacePages.shared';
@@ -37,7 +38,6 @@ import {
   subscribeResponsiveLayout,
 } from '../lib/responsiveLayout';
 import { accountGatewayPath, isAccountGateway } from '../lib/accountGateway';
-import { useRemoteClient } from '../lib/remoteClient';
 import { useWebConnection } from '../state/webConnection';
 import {
   activateNavigation,
@@ -117,7 +117,6 @@ export function MobileWebNavigation({
   }, [mobile, view]);
   const openTool = useWorkspaceMenu((state) => state.openMobileTool);
   const moreOpen = view === 'more' && !mobilePage;
-  const remote = useRemoteClient();
   const [switchingAccount, setSwitchingAccount] = useState(false);
   const recovery = useWebConnection((state) => state.recovery);
   const accountSwitch = useQuery({
@@ -130,22 +129,25 @@ export function MobileWebNavigation({
       });
       return response.status === 204;
     },
-    enabled: remote && isAccountGateway && mobile && !hidden,
+    enabled: isAccountGateway && mobile && !hidden,
     staleTime: 60_000,
     keepPreviousData: true,
     retry: false,
   });
+  const showAccountSwitch = !isAccountGateway || accountSwitch.data === true;
   useEffect(() => {
     if (mobile && moreOpen && !dataSaver) return preloadMobilePages(mobileMorePageLoaders);
     return undefined;
   }, [mobile, moreOpen, dataSaver]);
   useEffect(() => {
-    if (!moreOpen) return;
+    if (!moreOpen && !switchingAccount) return;
     const leaveMobile = () => {
-      if (!isSingleColumnLayout()) onViewChange('messages');
+      if (isSingleColumnLayout()) return;
+      if (switchingAccount) setSwitchingAccount(false);
+      if (moreOpen) onViewChange('messages');
     };
     return subscribeResponsiveLayout(leaveMobile);
-  }, [moreOpen, onViewChange]);
+  }, [moreOpen, switchingAccount, onViewChange]);
   const tabs = navigationEntries('mobile-tabs', false, showHome);
   const primary = tabs.some((entry) => entry.id === view && entry.id !== 'more');
   const active = primary ? view : view === 'home' ? undefined : 'more';
@@ -196,7 +198,7 @@ export function MobileWebNavigation({
           <strong>{displayUserName(user)}</strong>
           <span>{user.identityValue}</span>
         </div>
-        {remote && accountSwitch.data === true ? (
+        {showAccountSwitch ? (
           <button
             type="button"
             className="weq-set-btn weq-mobile-more-account-switch"
@@ -270,12 +272,19 @@ export function MobileWebNavigation({
         <RemoteShellMenuButton />
       </header>
       {moreHost ? createPortal(moreContent, moreHost) : mobile || moreOpen ? moreContent : null}
-      {switchingAccount && (
-        <RemoteAccountSwitcher
-          listPath={switchAccountPath}
-          onClose={() => setSwitchingAccount(false)}
-        />
-      )}
+      {switchingAccount ? (
+        isAccountGateway ? (
+          <RemoteAccountSwitcher
+            listPath={switchAccountPath}
+            onClose={() => setSwitchingAccount(false)}
+          />
+        ) : (
+          <LocalAccountSwitcher
+            currentUin={user.identityValue}
+            onClose={() => setSwitchingAccount(false)}
+          />
+        )
+      ) : null}
       <nav className="weq-mobile-tabs" aria-label="主导航">
         {tabs.map(({ id, label, icon: Icon, target }) => {
           const badge =

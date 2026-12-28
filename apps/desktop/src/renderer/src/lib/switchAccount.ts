@@ -57,6 +57,8 @@ export interface SwitchAccountOptions {
    * 只会看到空壳）；外部 MCP 触发时也是「是」——同样是会话已关，没有别的去处。
    */
   onError?: (error: unknown) => void;
+  /** 通过离开确认并准备进入切换过渡后回调，用于关闭外层选择弹层。 */
+  onConfirmed?: () => void;
 }
 
 export interface SwitchAccountResult {
@@ -71,7 +73,7 @@ export interface SwitchAccountResult {
  * 不能让确认期间抵达的另一入口一起关闭、打开账号。
  */
 export async function switchAccount(options: SwitchAccountOptions): Promise<SwitchAccountResult> {
-  const { queryClient, utils, target, currentConfigId, currentUin, onError } = options;
+  const { queryClient, utils, target, currentConfigId, currentUin, onError, onConfirmed } = options;
   const switchState = useAccountSwitch.getState();
   if (switchState.active) return { switched: false, reason: 'busy' };
 
@@ -85,6 +87,7 @@ export async function switchAccount(options: SwitchAccountOptions): Promise<Swit
 
   const confirmedSwitchState = useAccountSwitch.getState();
   if (confirmedSwitchState.active) return { switched: false, reason: 'busy' };
+  onConfirmed?.();
   confirmedSwitchState.begin(`正在打开 ${target.displayName || target.uin}…`);
   const view = useViewState.getState();
   try {
