@@ -295,6 +295,7 @@ export type BubbleVideoSendPayload = {
 import { ComposerQuoteBar, type ComposerQuote } from './composerQuote';
 import { useClosingContent } from '../../hooks/useClosingContent';
 import { useSurfaceRemovalFade } from '../../hooks/useSurfaceRemovalFade';
+import { prefersReducedMotion, surfaceMotionTiming } from '../../lib/surfaceMotion';
 import {
   animateComposerQuote,
   composerQuoteToken,
@@ -1225,6 +1226,16 @@ function ChatPaneContent({
     () => false,
   );
   const chatPaneRef = useRef<HTMLElement | null>(null);
+  const composerRef = useRef<HTMLDivElement | null>(null);
+  const composerTrayAnimRef = useRef<Animation | null>(null);
+  const pendingComposerTrayTopRef = useRef<{
+    conversationId: string;
+    top: number;
+  } | null>(null);
+  const prevComposerTrayRef = useRef<{
+    conversationId: string;
+    tray: 'emoji' | 'font' | 'plus' | 'voice' | 'element' | null;
+  }>({ conversationId: '', tray: null });
   const [narrowPane, setNarrowPane] = useState(false);
   const needsNarrowPaneMeasure = conversation?.type === 'group' && !viewportGroupInfoOverlay;
   // 测量 .chat-pane 自身宽度（不受右侧群资料栏开合影响），避开宽窗拖宽左栏或窄窗下挤压工具栏。
@@ -5411,8 +5422,19 @@ function ChatPaneContent({
     }
   }
 
+  function captureComposerTrayTop() {
+    if (!compactHeader || !conversationId) return;
+    const node = composerRef.current;
+    if (!node || prefersReducedMotion(node)) return;
+    pendingComposerTrayTopRef.current = {
+      conversationId,
+      top: node.getBoundingClientRect().top,
+    };
+  }
+
   function openElementMode(): void {
     if (!conversationId || restrictedSource || readOnly || currentPreference.blocked) return;
+    captureComposerTrayTop();
     setComposerMenu(null);
     setContextMenu(null);
     setLocationMenu(null);
@@ -7202,6 +7224,7 @@ function ChatPaneContent({
   }
 
   function toggleFontPanel() {
+    captureComposerTrayTop();
     if ((isMobileWebComposer() || isMobileClient()) && !fontOpen) {
       currentComposerEditor()?.blur();
       handoffMobileKeyboardToPanel();
@@ -7220,6 +7243,7 @@ function ChatPaneContent({
   }
 
   function toggleEmojiPanel() {
+    captureComposerTrayTop();
     setFontOpen(false);
     if ((isMobileWebComposer() || isMobileClient()) && (!emojiOpen || toolsOpen)) {
       currentComposerEditor()?.blur();
@@ -7237,6 +7261,7 @@ function ChatPaneContent({
   }
 
   function toggleToolsPanel() {
+    captureComposerTrayTop();
     setFontOpen(false);
     if ((isMobileWebComposer() || isMobileClient()) && (!toolsOpen || emojiOpen)) {
       currentComposerEditor()?.blur();
@@ -7271,6 +7296,7 @@ function ChatPaneContent({
   }
 
   function toggleVoicePanel() {
+    captureComposerTrayTop();
     setComposerMenu(null);
     setContextMenu(null);
     setLocationMenu(null);
@@ -8247,6 +8273,75 @@ function ChatPaneContent({
     visualSelectedIds,
     waitingForEntry,
   ]);
+
+  const singleComposerTray: 'emoji' | 'font' | 'plus' | 'voice' | 'element' | null =
+    !conversation || !composerVisible || selectionMode || mobileComposerExpanded
+      ? null
+      : elementModeOpen && !restrictedSource
+        ? 'element'
+        : toolsOpen && resolveComposerActionRegistry(composerActions).plusPanel.length > 0
+          ? 'plus'
+          : composerFontAvailable && fontOpen
+            ? 'font'
+            : emojiOpen
+              ? 'emoji'
+              : voiceOpen &&
+                  tabActive &&
+                  !readOnly &&
+                  !restrictedSource &&
+                  mediaAttachments.length === 0 &&
+                  pendingSuperEmoji === null &&
+                  !flashOpen
+                ? 'voice'
+                : null;
+
+  useLayoutEffect(() => {
+    const prev = prevComposerTrayRef.current;
+    const convKey = conversation?.id ?? '';
+    prevComposerTrayRef.current = { conversationId: convKey, tray: singleComposerTray };
+    const captured = pendingComposerTrayTopRef.current;
+    pendingComposerTrayTopRef.current = null;
+    const node = composerRef.current;
+
+    if (!compactHeader || !node || prev.conversationId !== convKey || singleComposerTray === null) {
+      composerTrayAnimRef.current?.cancel();
+      composerTrayAnimRef.current = null;
+      return;
+    }
+
+    if (
+      prev.tray === singleComposerTray ||
+      captured?.conversationId !== convKey ||
+      typeof node.animate !== 'function' ||
+      prefersReducedMotion(node)
+    ) {
+      return;
+    }
+
+    const nextTop = node.getBoundingClientRect().top;
+    const deltaY = captured.top - nextTop;
+    // 仅向上展开/增高时做合成层托盘滑入；等高交接（键盘↔面板、表情↔更多）和变矮时原地淡入，避免底部露空或回弹。
+    if (deltaY <= 0.5) return;
+
+    composerTrayAnimRef.current?.cancel();
+    const anim = node.animate([{ translate: `0 ${deltaY}px` }, { translate: '0 0px' }], {
+      duration: surfaceMotionTiming.page,
+      easing: surfaceMotionTiming.easing,
+    });
+    composerTrayAnimRef.current = anim;
+    const clear = () => {
+      if (composerTrayAnimRef.current === anim) composerTrayAnimRef.current = null;
+    };
+    void anim.finished.then(clear, clear);
+  }, [compactHeader, conversation?.id, singleComposerTray]);
+
+  useLayoutEffect(
+    () => () => {
+      composerTrayAnimRef.current?.cancel();
+      composerTrayAnimRef.current = null;
+    },
+    [],
+  );
 
   if (!conversation) {
     return (
@@ -9435,6 +9530,7 @@ function ChatPaneContent({
 
       {composerVisible || selectionMode ? (
         <div
+          ref={composerRef}
           inert={composerCollapsed && !selectionMode && !compactHeader}
           className={cn(
             'composer',
