@@ -22,6 +22,7 @@ import { ContentSelectionProvider } from '../src/renderer/src/state/contentSelec
 import { useViewState } from '../src/renderer/src/state/view';
 import type { ChatMainContent } from '../src/renderer/src/im-template/template/chatMainContent';
 import type { ChatSidebarContent } from '../src/renderer/src/im-template/template/chatSidebarContent';
+import type { MainView as ShellView } from '../src/renderer/src/im-template/template/types';
 import { ConversationList } from '../src/renderer/src/im-template/template/conversationLists';
 import type { GroupSearchHit } from '../src/renderer/src/components/search/types';
 import type { MessageDbNotice, MessagePageStage } from '../src/shared/message_read';
@@ -449,6 +450,7 @@ vi.mock('../src/renderer/src/trpc/client', () => {
 });
 vi.mock('../src/renderer/src/im-template/template/chatShell', () => ({
   ChatShell: ({
+    view,
     mainContent,
     sidebarContent,
     searchPanel,
@@ -459,8 +461,9 @@ vi.mock('../src/renderer/src/im-template/template/chatShell', () => ({
     onViewChange,
     onMessageBadgeClick,
   }: {
+    view: ShellView;
     mainContent: ReactNode;
-    sidebarContent: ReactNode;
+    sidebarContent: ReactNode | ((view: ShellView) => ReactNode);
     searchPanel: ReactNode;
     onSearchFocus: () => void;
     onQueryChange: (query: string) => void;
@@ -494,7 +497,7 @@ vi.mock('../src/renderer/src/im-template/template/chatShell', () => ({
           )
         : null,
       searchPanel,
-      sidebarContent,
+      typeof sidebarContent === 'function' ? sidebarContent(view) : sidebarContent,
       mainContent,
       children,
     );
