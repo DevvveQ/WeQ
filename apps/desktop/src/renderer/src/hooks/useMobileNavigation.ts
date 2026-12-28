@@ -15,9 +15,9 @@ import { useRenderDocument } from '../lib/renderDocument';
 import { useTabActive } from '../components/RetainedTabs.shared';
 
 const IGNORING_POP_FALLBACK_MS = 400;
-const RETAINED_BACK_COOLDOWN_MS = 120;
 const stack = new MobileBackStack(compareMobileBackEntries);
 let sequence = 0;
+let retainedConsumeToken = 0;
 let syncQueued = false;
 let guardInstalled = false;
 let ignoringPopCount = 0;
@@ -49,26 +49,22 @@ function clearIgnoringPop() {
 }
 
 function releasePendingConsumedRetained(id: string) {
-  const timer = pendingConsumedRetained.get(id);
-  if (timer !== undefined) {
-    window.clearTimeout(timer);
-    pendingConsumedRetained.delete(id);
-  }
+  pendingConsumedRetained.delete(id);
 }
 
 function clearPendingConsumedRetained() {
-  for (const timer of pendingConsumedRetained.values()) {
-    window.clearTimeout(timer);
-  }
   pendingConsumedRetained.clear();
 }
 
 function markRetainedConsumed(id: string) {
-  releasePendingConsumedRetained(id);
-  const timer = window.setTimeout(() => {
-    pendingConsumedRetained.delete(id);
-  }, RETAINED_BACK_COOLDOWN_MS);
-  pendingConsumedRetained.set(id, timer);
+  const token = ++retainedConsumeToken;
+  pendingConsumedRetained.set(id, token);
+  // 仅在当前同步调用与重入窗口内去重，避免固定时长冷却吞掉取消确认后的合法再次返回。
+  queueMicrotask(() => {
+    if (pendingConsumedRetained.get(id) === token) {
+      pendingConsumedRetained.delete(id);
+    }
+  });
 }
 
 export function isMobileNavigation() {
