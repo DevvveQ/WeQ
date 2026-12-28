@@ -101,18 +101,12 @@
 .weq-remote-pair-computer p {
   margin-top: 3px;
 }
-.weq-remote-network-details summary {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--weq-fg-secondary);
-  cursor: pointer;
+.weq-remote-network-details .weq-disclosure-panel > div > .weq-set-btn {
+  justify-self: start;
 }
-.weq-remote-network-details[open] summary > svg {
-  transform: rotate(90deg);
-}
-.weq-remote-network-details .weq-disclosure-panel > div {
-  padding-top: 8px;
+.weq-remote-network-details .weq-disclosure-dl .weq-remote-addresses code {
+  color: inherit;
+  font-family: inherit;
 }
 .weq-remote-proxy-form {
   display: flex;
@@ -231,8 +225,7 @@
   flex-wrap: wrap;
   gap: 6px 16px;
 }
-.weq-remote-activity,
-.weq-remote-device-details {
+.weq-remote-activity {
   font-size: 12px;
   line-height: 1.65;
   color: var(--weq-fg-secondary);
@@ -245,30 +238,13 @@
 .weq-remote-activity[data-active='true'] {
   color: var(--weq-accent-effective);
 }
-.weq-remote-device-details summary {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  width: fit-content;
-  cursor: pointer;
-  list-style: none;
-  padding: 3px 0;
-}
-.weq-remote-device-details summary::-webkit-details-marker {
-  display: none;
-}
-.weq-remote-device-details summary:focus-visible {
-  outline: 2px solid var(--weq-accent-effective);
-  outline-offset: 2px;
-  border-radius: 2px;
-}
-.weq-remote-device-details[open] summary > svg {
-  transform: rotate(90deg);
-}
 .weq-remote-access-body {
   overflow-wrap: anywhere;
 }
-.weq-remote-account-access > .weq-set-row {
+.weq-remote-account-access > .weq-disclosure-panel > div {
+  gap: 4px;
+}
+.weq-remote-account-access > .weq-disclosure-panel > div > .weq-set-row {
   padding-block: 3px;
 }
 .weq-remote-account-label {
@@ -332,25 +308,6 @@
 }
 .weq-remote-pairing-accounts [role='alert'] > button {
   margin-inline-start: 8px;
-}
-.weq-remote-device-details dl {
-  display: grid;
-  gap: 5px;
-  margin: 8px 0 0;
-}
-.weq-remote-device-details dl > div {
-  display: grid;
-  grid-template-columns: 84px minmax(0, 1fr);
-  gap: 8px;
-}
-.weq-remote-device-details dd {
-  margin: 0;
-  color: var(--weq-fg-primary);
-  overflow-wrap: anywhere;
-  user-select: text;
-}
-html[data-theme='dark'] .weq-remote-device-details dd {
-  color: var(--weq-fg-primary);
 }
 .weq-remote-code {
   font-size: 22px;

@@ -207,7 +207,7 @@
   margin-bottom: 10px;
 }
 
-.weq-usage-personas > .weq-usage-pagination {
+.weq-usage-personas > .weq-disclosure-panel > div > .weq-usage-pagination {
   margin-top: 10px;
 }
 

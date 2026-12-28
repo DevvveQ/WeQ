@@ -6158,28 +6158,9 @@ html[data-theme='dark'] .weq-set-cache-item svg {
 }
 
 .weq-set-details summary {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
   padding: 6px 2px 4px;
   color: var(--weq-accent-effective);
-  font-size: 12px;
   font-weight: 500;
-  cursor: pointer;
-  user-select: none;
-  list-style: none;
-}
-
-.weq-set-details summary::-webkit-details-marker {
-  display: none;
-}
-
-.weq-set-details summary svg {
-  transition: transform 140ms ease;
-}
-
-.weq-set-details[open] summary svg {
-  transform: rotate(180deg);
 }
 
 .weq-set-details-body {

@@ -2,7 +2,7 @@ import { AnimatedDetails } from '../AnimatedDetails';
 import { useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { TRPCClientError } from '@trpc/client';
 import { SETTINGS_FIELDS } from '@weq/service/settings-catalog';
-import { ArrowRight, RotateCcw, SlidersHorizontal, X } from 'lucide-react';
+import { ArrowRight, ChevronRight, RotateCcw, SlidersHorizontal, X } from 'lucide-react';
 import { Modal } from '../Dialog';
 import { LoadingIndicator } from '../LoadingIndicator';
 import { RecallResetChoice } from './RecallResetChoice';
@@ -562,7 +562,14 @@ export function SettingsResetProvider({ page, children }: { page: string; childr
                         ：未能恢复，可重试。
                         {item.error ? (
                           <AnimatedDetails className="weq-settings-reset-detail">
-                            <summary>技术详情</summary>
+                            <summary className="weq-disclosure-summary">
+                              <ChevronRight
+                                className="weq-disclosure-chevron"
+                                size={14}
+                                aria-hidden
+                              />
+                              技术详情
+                            </summary>
                             <pre>{item.error}</pre>
                           </AnimatedDetails>
                         ) : null}
@@ -582,7 +589,10 @@ export function SettingsResetProvider({ page, children }: { page: string; childr
                         : '没能读取要恢复的设置项，请重试。'}
                   </p>
                   <AnimatedDetails className="weq-settings-reset-detail">
-                    <summary>技术详情</summary>
+                    <summary className="weq-disclosure-summary">
+                      <ChevronRight className="weq-disclosure-chevron" size={14} aria-hidden />
+                      技术详情
+                    </summary>
                     <pre>{error}</pre>
                   </AnimatedDetails>
                 </div>

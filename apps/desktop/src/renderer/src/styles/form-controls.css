@@ -190,18 +190,83 @@ html[data-theme]:not([data-weq-input-modality='pointer'])
 }
 
 .weq-disclosure-summary {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: 5px;
+  width: fit-content;
+  max-width: 100%;
+  padding: 3px 0;
+  color: var(--weq-fg-secondary);
+  font-size: 12px;
+  line-height: 1.65;
+  list-style: none;
+  cursor: pointer;
+  user-select: none;
+}
+
+.weq-disclosure-summary::-webkit-details-marker {
+  display: none;
+}
+
+.weq-disclosure-summary:hover {
+  color: var(--weq-fg-primary);
+}
+
+.weq-disclosure-summary:focus-visible {
+  outline: 2px solid var(--weq-accent-effective);
+  outline-offset: 2px;
+  border-radius: var(--weq-radius-inset, 4px);
 }
 
 .weq-disclosure-summary > .weq-disclosure-chevron {
   flex: none;
   color: var(--weq-fg-secondary);
+  transition: transform 140ms ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .weq-disclosure-summary > .weq-disclosure-chevron {
+    transition: none;
+  }
 }
 
 details[open] > .weq-disclosure-summary > .weq-disclosure-chevron {
   transform: rotate(90deg);
+}
+
+/* 折叠区内承载设置行时复用卡片的纵向节奏，避免被 flow-root 压紧。 */
+.weq-disclosure-rows > .weq-disclosure-panel > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  padding-top: 8px;
+}
+
+/* 折叠区内承载只读键值对信息表时统一列宽、字号与可选中行为。 */
+.weq-disclosure-dl {
+  display: grid;
+  gap: 5px;
+  margin: 8px 0 0;
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--weq-fg-secondary);
+}
+
+.weq-disclosure-rows > .weq-disclosure-panel > div > .weq-disclosure-dl {
+  margin-top: 0;
+}
+
+.weq-disclosure-dl > div {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: 8px;
+}
+
+.weq-disclosure-dl dd {
+  margin: 0;
+  color: var(--weq-fg-primary);
+  overflow-wrap: anywhere;
+  user-select: text;
 }
 
 :where(input, textarea)::placeholder {

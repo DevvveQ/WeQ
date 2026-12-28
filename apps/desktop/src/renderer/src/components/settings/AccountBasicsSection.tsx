@@ -19,7 +19,7 @@ import { preciseTimeFormatter as eventTimeFormatter } from '@weq/time';
 
 import { useEffect, useState, type ReactElement, type ReactNode } from 'react';
 import {
-  ChevronDown,
+  ChevronRight,
   Copy,
   Database,
   Eye,
@@ -530,8 +530,8 @@ export function AccountBasicsSection({
             }
           />
           <AnimatedDetails className="weq-set-details">
-            <summary>
-              <ChevronDown size={13} aria-hidden />
+            <summary className="weq-disclosure-summary">
+              <ChevronRight className="weq-disclosure-chevron" size={14} aria-hidden />
               安卓 chatpic 备份教程（点击展开）
             </summary>
             <div className="weq-set-details-body">

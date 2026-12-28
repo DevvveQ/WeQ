@@ -192,10 +192,6 @@
   font-size: 12px;
   color: var(--weq-fg-secondary);
 }
-.weq-settings-reset-detail summary {
-  cursor: pointer;
-  color: var(--weq-fg-secondary);
-}
 .weq-settings-reset-detail pre {
   margin: 6px 0 0;
   padding: 8px;

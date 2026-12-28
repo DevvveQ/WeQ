@@ -1,6 +1,6 @@
 import { useId, useState } from 'react';
 import {
-  ChevronDown,
+  ChevronRight,
   Database,
   Eye,
   LogIn,
@@ -374,9 +374,9 @@ function QqCapabilityActions({
           ) : showMacChoice ? (
             <div data-setting-id="qq-debug-copy">
               {ready ? (
-                <AnimatedDetails className="weq-set-inline-details">
-                  <summary>
-                    <ChevronDown size={14} aria-hidden />
+                <AnimatedDetails className="weq-disclosure-rows">
+                  <summary className="weq-disclosure-summary">
+                    <ChevronRight className="weq-disclosure-chevron" size={14} aria-hidden />
                     更换所用的 QQ
                   </summary>
                   {clientChoices}

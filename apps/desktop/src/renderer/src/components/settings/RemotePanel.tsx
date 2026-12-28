@@ -408,58 +408,59 @@ export function RemotePanel({
             </div>
           }
         />
-        <AnimatedDetails className="weq-remote-network-details" data-setting-id="remote-lan">
-          <summary>
-            <ChevronRight size={14} aria-hidden /> 网络详情
+        <AnimatedDetails
+          className="weq-remote-network-details weq-disclosure-rows"
+          data-setting-id="remote-lan"
+        >
+          <summary className="weq-disclosure-summary">
+            <ChevronRight className="weq-disclosure-chevron" size={14} aria-hidden /> 网络详情
           </summary>
-          <Row
-            label="局域网地址"
-            control={
-              <div className="weq-remote-addresses">
-                {addresses.length ? (
-                  addresses.map((address) => (
-                    <code key={address}>{formatRemoteAddress(address)}</code>
-                  ))
-                ) : (
-                  <span className="weq-remote-muted">
-                    {enabled ? '暂无可用地址' : '服务未开启'}
-                  </span>
-                )}
-              </div>
-            }
-          />
-          <Row
-            label="Tailscale 地址"
-            control={
-              tailscaleAddresses.length ? (
+          <dl className="weq-disclosure-dl">
+            <div>
+              <dt>局域网地址</dt>
+              <dd>
                 <div className="weq-remote-addresses">
-                  {tailscaleAddresses.map((address) => (
-                    <code key={address}>{formatRemoteAddress(address)}</code>
-                  ))}
+                  {addresses.length ? (
+                    addresses.map((address) => (
+                      <code key={address}>{formatRemoteAddress(address)}</code>
+                    ))
+                  ) : (
+                    <span className="weq-remote-muted">
+                      {enabled ? '暂无可用地址' : '服务未开启'}
+                    </span>
+                  )}
                 </div>
-              ) : (
-                '—'
-              )
-            }
-          />
+              </dd>
+            </div>
+            <div>
+              <dt>Tailscale 地址</dt>
+              <dd>
+                {tailscaleAddresses.length ? (
+                  <div className="weq-remote-addresses">
+                    {tailscaleAddresses.map((address) => (
+                      <code key={address}>{formatRemoteAddress(address)}</code>
+                    ))}
+                  </div>
+                ) : (
+                  '—'
+                )}
+              </dd>
+            </div>
+            {tailscale ? (
+              <>
+                <div>
+                  <dt>当前中继</dt>
+                  <dd>{formatRelayCode(data?.network.relay, data?.network.derpRegions)}</dd>
+                </div>
+                <div>
+                  <dt>代理状态</dt>
+                  <dd>{formatProxyStatus(data?.network.proxyMode, data?.network.proxyTarget)}</dd>
+                </div>
+              </>
+            ) : null}
+          </dl>
           {tailscale ? (
             <>
-              <Row
-                label="当前中继"
-                control={
-                  <span className="weq-remote-muted">
-                    {formatRelayCode(data?.network.relay, data?.network.derpRegions)}
-                  </span>
-                }
-              />
-              <Row
-                label="代理状态"
-                control={
-                  <span className="weq-remote-muted">
-                    {formatProxyStatus(data?.network.proxyMode, data?.network.proxyTarget)}
-                  </span>
-                }
-              />
               {onTailscaleOptions ? (
                 <>
                   <Row
@@ -691,9 +692,9 @@ export function RemotePanel({
                   </span>
                 </div>
                 {device.scope === 'web:access' && onAccountAccess && (
-                  <AnimatedDetails className="weq-remote-device-details weq-remote-account-access">
-                    <summary>
-                      <ChevronRight size={14} />
+                  <AnimatedDetails className="weq-remote-account-access weq-disclosure-rows">
+                    <summary className="weq-disclosure-summary">
+                      <ChevronRight className="weq-disclosure-chevron" size={14} aria-hidden />
                       访问权限
                     </summary>
                     {accountError && (

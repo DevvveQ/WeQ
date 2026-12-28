@@ -21,11 +21,11 @@ export function RemoteDeviceDetails({ device }: { device: RemoteAccountAccessReq
   const { deviceInfo, lastConnection } = device;
   return (
     <AnimatedDetails className="weq-remote-device-details">
-      <summary>
-        <ChevronRight size={14} aria-hidden />
+      <summary className="weq-disclosure-summary">
+        <ChevronRight className="weq-disclosure-chevron" size={14} aria-hidden />
         设备详情
       </summary>
-      <dl>
+      <dl className="weq-disclosure-dl">
         <div>
           <dt>设备型号</dt>
           <dd>{deviceInfo?.model ?? '未上报'}</dd>

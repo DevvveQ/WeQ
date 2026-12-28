@@ -23,8 +23,7 @@ import { z } from 'zod/v3';
 import { usePageDraftConfirmation, usePageState } from '../PageSnapshots.shared';
 import {
   CheckCircle2,
-  ChevronDown,
-  CloudDownload,
+  ChevronRight,
   Eye,
   EyeOff,
   KeyRound,
@@ -233,12 +232,9 @@ export function ExternalRkeySection(): ReactElement {
         }
       >
         <AnimatedDetails className="weq-set-about">
-          <summary>
-            <span className="weq-set-about-summary">
-              <CloudDownload size={15} strokeWidth={1.8} />
-              了解 RKEY 与外部服务器
-            </span>
-            <ChevronDown size={15} strokeWidth={1.8} className="weq-set-about-caret" />
+          <summary className="weq-disclosure-summary">
+            <ChevronRight className="weq-disclosure-chevron" size={14} aria-hidden />
+            了解 RKEY 与外部服务器
           </summary>
           <ul className="weq-set-about-list">
             <li>

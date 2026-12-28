@@ -296,7 +296,7 @@ button.weq-qzn-home-stat .weq-qzn-home-stat-label {
 .weq-qzn-home-greeting[open] > summary > span {
   display: none;
 }
-.weq-qzn-home-greeting > p {
+.weq-qzn-home-greeting > .weq-disclosure-panel > div > p {
   margin: 4px 0 0;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
