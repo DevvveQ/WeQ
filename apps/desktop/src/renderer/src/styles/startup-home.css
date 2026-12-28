@@ -76,7 +76,6 @@ html .weq-home-shell::after {
 
 .weq-warmup {
   gap: 0;
-  padding: 24px;
   overflow-y: auto;
 }
 

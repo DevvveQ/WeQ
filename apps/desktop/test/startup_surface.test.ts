@@ -9,6 +9,7 @@ import {
   advanceStartup,
   STARTUP_STAGES,
 } from '../src/renderer/src/state/startupProgress';
+import { extractInlineStartupCss } from '../../web/scripts/startup-assets';
 
 beforeEach(() => useStartupProgress.setState({ active: true, stage: 'resources', percent: 5 }));
 
@@ -28,6 +29,17 @@ it('初始 HTML 自带真实 Logo 和进度轨道，不依赖 React 模块成功
     String(STARTUP_STAGES.resources.percent),
   );
   expect(root?.textContent).toContain('正在加载启动界面');
+});
+
+it('内联首屏样式保留安全区留白并剥离未解析的 Logo 资源引用', () => {
+  const css = readFileSync('src/renderer/src/styles/startup-progress.css', 'utf8');
+  const inline = extractInlineStartupCss(css);
+  expect(inline).toContain('env(safe-area-inset-top)');
+  expect(inline).toContain('.weq-initial-startup');
+  expect(inline).not.toContain('@resources/');
+  expect(() =>
+    extractInlineStartupCss('.other { background: url("@resources/brand/logo.png"); }'),
+  ).toThrow();
 });
 
 it('未知耗时也显示阶段百分比，预热结束不把局部完成冒充整体 100%', () => {

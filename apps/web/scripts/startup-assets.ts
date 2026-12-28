@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
 import type { Plugin, Rolldown } from 'vite';
 import { hashedWebCodePath } from '../../desktop/src/main/web/compression.ts';
@@ -19,6 +20,44 @@ function staticAssets(
       staticAssets(bundle, css, names);
   }
   return names;
+}
+
+const STARTUP_LOGO_RULE = /\.weq-warmup-logo\[role=(['"])img\1\]\s*\{[^}]*@resources\/[^}]*\}\s*/g;
+
+/** 单源提取首屏占位样式，去掉需打包解析的 Logo 地址，避免首帧或开发模式裸露无样式文本。 */
+export function extractInlineStartupCss(css: string): string {
+  const inline = css.replace(/\r\n/g, '\n').replace(STARTUP_LOGO_RULE, '').trim();
+  if (inline.includes('@resources/'))
+    throw new Error('首屏内联样式仍包含未解析的 @resources/ 引用');
+  if (inline.toLowerCase().includes('</style'))
+    throw new Error('首屏内联样式不能包含 </style 结束标签');
+  return inline;
+}
+
+/** 在 HTML 首包中内联首屏占位样式，正式构建和打包开发模式均立即居中并避开系统栏。 */
+export function inlineStartupProgressStyle(stylePath: string): Plugin {
+  return {
+    name: 'weq-inline-startup-style',
+    enforce: 'post',
+    applyToEnvironment: (environment) => environment.name === 'client',
+    generateBundle: {
+      order: 'post',
+      handler(_options, bundle) {
+        const html = bundle['index.html'];
+        if (
+          html?.type !== 'asset' ||
+          typeof html.source !== 'string' ||
+          !html.source.includes('weq-initial-startup') ||
+          html.source.includes('data-weq-startup-style')
+        )
+          return;
+        const inline = extractInlineStartupCss(readFileSync(stylePath, 'utf8'));
+        if (!inline) return;
+        const styleTag = `<style data-weq-startup-style>${inline}</style>`;
+        html.source = html.source.replace(/<head\b[^>]*>/i, (head) => `${head}${styleTag}`);
+      },
+    },
+  };
 }
 
 /** 打包热更新的入口和静态依赖随同一份 HTML 发布，按构建后的原始字节加权。 */
