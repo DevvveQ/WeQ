@@ -10,7 +10,7 @@ import {
 } from '@weq/service/group-events-tuning';
 import { DEFAULT_MAIL_IMAGE_DISPLAY_MODE } from '@weq/service/mail-wire';
 import { DEFAULT_NOTIFICATION_EVENTS } from '@weq/service/notification-settings';
-import { DEFAULT_MONITOR_SETTINGS } from '@weq/service/performance';
+import type { DEFAULT_MONITOR_SETTINGS } from '@weq/service/performance';
 import {
   APP_SETTING_FIELDS,
   CLIENT_SETTING_FIELDS,
@@ -548,9 +548,10 @@ describe('恢复默认设置的可读预览', () => {
     };
     for (const field of SETTINGS_FIELDS.filter((entry) => entry.source === 'runtime')) {
       if (field.directory || field.id.startsWith('notification-scopes:')) continue;
-      expect(field.id in runtimeSamples, `新增 RUNTIME 设置需核对可读格式器并补充样本：${field.id}`).toBe(
-        true,
-      );
+      expect(
+        field.id in runtimeSamples,
+        `新增 RUNTIME 设置需核对可读格式器并补充样本：${field.id}`,
+      ).toBe(true);
       const sample = runtimeSamples[field.id];
       if (typeof sample !== 'boolean' && typeof sample !== 'number') {
         expect(isCovered(field.id), `RUNTIME 设置缺少可读格式器：${field.id}`).toBe(true);
