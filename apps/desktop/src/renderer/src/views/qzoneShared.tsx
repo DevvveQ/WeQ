@@ -18,7 +18,7 @@ import {
   type CSSProperties,
   type ReactElement,
 } from 'react';
-import { CircleDot, Loader2, Pause, Play, VideoOff, Images, RefreshCw } from 'lucide-react';
+import { CircleDot, Loader2, Lock, Pause, Play, VideoOff, Images, RefreshCw } from 'lucide-react';
 import { MediaPreview, type PreviewMedia } from '../components/MediaPreview';
 import { albumMediaUrl, interactiveMediaUrl } from '../lib/resourceUrl';
 import { ShimmerImage } from '../components/ShimmerImage';
@@ -32,9 +32,23 @@ import type { QzoneHomeAlbumMedia } from '../lib/qzonePublic';
 import { useQzoneRequests } from '../hooks/useQzoneRequests';
 import { client } from '../trpc/client';
 import { applyQzoneVideoTypes, type QzoneVideoType } from '../lib/qzoneMediaTypes';
+import { isQzoneNoAccessError } from '../lib/qzoneAccess';
 import { useNearViewport, QzonePageContext, QzoneReadPauseContext } from './qzoneShared.shared';
 
 export { LoadingStatus } from './QzonePagination';
+
+/** 空间对当前账号不可见时的预期空态，不按故障报错。 */
+export function QzoneNoAccess({
+  compact = false,
+  title = '没有访问权限',
+  body = '对方设置了空间访问权限，暂时无法查看。',
+}: {
+  compact?: boolean;
+  title?: string;
+  body?: string;
+}) {
+  return <EmptyState compact={compact} role="status" icon={<Lock />} title={title} body={body} />;
+}
 
 export function State({
   loading,
@@ -49,6 +63,7 @@ export function State({
   retry?: () => void;
   progress?: string;
 }) {
+  if (!loading && error && isQzoneNoAccessError(error)) return <QzoneNoAccess compact />;
   if (!loading && !error && empty) {
     return (
       <EmptyState

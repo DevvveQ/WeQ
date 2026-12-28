@@ -12,7 +12,8 @@ import type { QQWriteBinding } from '../hooks/useQQWriteSession';
 import { useQzoneRequests } from '../hooks/useQzoneRequests';
 import { useQzoneSpaceProfile } from '../hooks/useQzoneSpaceProfile';
 import { client } from '../trpc/client';
-import { LoadingStatus } from './qzoneShared';
+import { isQzoneNoAccessError } from '../lib/qzoneAccess';
+import { LoadingStatus, QzoneNoAccess } from './qzoneShared';
 import { QzonePageContext, type QzoneHomeDestination } from './qzoneShared.shared';
 
 const personalLabels = {
@@ -60,6 +61,7 @@ export function QzoneHomeOverview({
   blogCount,
   onOwnerNickname,
   onOpenPane,
+  accessDenied = false,
 }: {
   binding: QQWriteBinding;
   available: boolean;
@@ -67,12 +69,14 @@ export function QzoneHomeOverview({
   blogCount?: number;
   onOwnerNickname: (uin: string, nickname: string) => void;
   onOpenPane: (pane: QzoneHomeDestination) => void;
+  accessDenied?: boolean;
 }) {
   const { active, refresh } = useContext(QzonePageContext);
   const enabled = active && available;
   const [dialog, setDialog] = useState<'personal' | 'edit' | null>(null);
   const profile = useQzoneSpaceProfile(binding, hostUin, enabled);
   const refetchProfile = profile.refetch;
+  const accessForbidden = accessDenied || isQzoneNoAccessError(profile.error);
   const { expectedAccountUin: selfUin, expectedAccountConfigId } = binding;
   const queryKey = useMemo(
     () => ['qzone-home-metadata', { selfUin, expectedAccountConfigId, hostUin }] as const,
@@ -202,11 +206,11 @@ export function QzoneHomeOverview({
             </p>
           </AnimatedDetails>
         ) : null}
-        {error && !data && available ? (
+        {error && !data && available && !accessForbidden ? (
           <OverviewError message="空间统计读取失败" retry={() => void refetch()} />
         ) : null}
       </div>
-      {profile.error ? (
+      {profile.error && !accessForbidden ? (
         <OverviewError message={profile.error.message} retry={() => void profile.refetch()} />
       ) : null}
       {dialog === 'personal' ? (
@@ -214,7 +218,15 @@ export function QzoneHomeOverview({
           {profileData ? <PersonalProfile profile={profileData} /> : null}
           {profile.isFetching && !profileData ? <LoadingStatus text="正在读取个人资料…" /> : null}
           {profile.error ? (
-            <OverviewError message={profile.error.message} retry={() => void profile.refetch()} />
+            accessForbidden ? (
+              <QzoneNoAccess
+                compact
+                title="无权查看个人资料"
+                body="对方设置了空间访问权限，暂时无法查看个人资料。"
+              />
+            ) : (
+              <OverviewError message={profile.error.message} retry={() => void profile.refetch()} />
+            )
           ) : null}
         </EditorDialog>
       ) : null}
