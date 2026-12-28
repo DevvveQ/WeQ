@@ -52,12 +52,14 @@ export function OverlapChord({
   showAvatars,
   direction,
   topInset = 0,
+  bottomInset = 0,
   onOpenPair,
 }: {
   model: OverlapModel;
   showAvatars: boolean;
   direction: 'large' | 'small';
   topInset?: number;
+  bottomInset?: number;
   onOpenPair: (selection: OverlapPairSelection) => void;
 }) {
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -87,7 +89,8 @@ export function OverlapChord({
 
   const focus = hovered ?? picked;
   const topPad = Math.max(0, Math.min(topInset, size.h * 0.4));
-  const usableH = Math.max(200, size.h - topPad);
+  const bottomPad = Math.max(0, Math.min(bottomInset, size.h * 0.25));
+  const usableH = Math.max(200, size.h - topPad - bottomPad);
   const cx = size.w / 2;
   const cy = topPad + usableH / 2;
   const rOuter = Math.max(90, Math.min(size.w, usableH) / 2 - PAD);

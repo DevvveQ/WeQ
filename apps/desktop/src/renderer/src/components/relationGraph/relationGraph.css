@@ -16,8 +16,21 @@
 
 /* 短窗口保留可用的画布高度，控制条通过外层滚动到达。 */
 .weq-graph-embed:not(.weq-graph-embed-home) {
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.weq-graph-workspace {
+  display: grid;
   grid-template-rows: minmax(280px, 1fr) auto;
+  height: 100%;
+  min-height: 0;
   overflow-y: auto;
+  --weq-graph-controls-bar-height: 44px;
+  --weq-graph-controls-safe-bottom: var(
+    --weq-mobile-safe-bottom,
+    var(--weq-safe-bottom, env(safe-area-inset-bottom, 0px))
+  );
+  --weq-graph-controls-collapsed-height: 0px;
 }
 
 /* ---- stage (上方节点图) ---- */
@@ -416,35 +429,67 @@
 }
 
 @container (max-width: 820px) {
-  .weq-graph-embed:not(.weq-graph-embed-home) {
+  .weq-graph-workspace {
     position: relative;
-    --weq-graph-controls-safe-bottom: var(
-      --weq-mobile-safe-bottom,
-      var(--weq-safe-bottom, env(safe-area-inset-bottom, 0px))
+    grid-template-rows: minmax(280px, 1fr);
+    overflow: hidden;
+    --weq-graph-controls-collapsed-height: calc(
+      var(--weq-graph-controls-bar-height) +
+      var(--weq-graph-controls-safe-bottom)
     );
+  }
+  .weq-graph-canvas-actions {
+    bottom: calc(12px + var(--weq-graph-controls-collapsed-height));
   }
   .weq-graph-controls,
   .weq-graph-controls.is-overlap {
-    position: relative;
+    position: absolute;
+    inset-inline: 0;
+    bottom: 0;
     z-index: 5;
-    display: block;
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    max-height: min(65dvh, 480px);
     padding: 0;
     padding-bottom: var(--weq-graph-controls-safe-bottom);
+    overflow: hidden;
+    border-top: 1px solid var(--weq-border-subtle);
+    border-radius: 0;
+    background: var(--weq-bg-surface);
+    box-shadow: none;
+    transform: translate3d(0, calc(100% - var(--weq-graph-controls-collapsed-height)), 0);
+    will-change: transform;
+    transition:
+      transform 260ms cubic-bezier(0.22, 1, 0.36, 1),
+      border-radius 260ms cubic-bezier(0.22, 1, 0.36, 1),
+      box-shadow 260ms ease;
+  }
+  .weq-graph-controls.is-open {
+    border-radius: 14px 14px 0 0;
+    box-shadow: 0 -10px 28px -14px rgba(7, 31, 61, 0.28);
+    transform: translate3d(0, 0, 0);
   }
   .weq-graph-controls-toggle {
+    flex: none;
     display: flex;
     align-items: center;
     gap: 8px;
     width: 100%;
-    min-height: 44px;
+    min-height: var(--weq-graph-controls-bar-height);
     padding: 0 14px;
     border: 0;
+    border-bottom: 1px solid transparent;
     background: transparent;
     color: var(--weq-fg-primary);
     font-size: 13px;
     font-weight: 500;
     text-align: left;
     cursor: pointer;
+    transition: border-color 220ms ease;
+  }
+  .weq-graph-controls.is-open .weq-graph-controls-toggle {
+    border-bottom-color: var(--weq-border-subtle);
   }
   .weq-graph-controls-toggle:focus-visible {
     outline: 2px solid var(--weq-accent-effective);
@@ -468,34 +513,38 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     text-align: right;
+    opacity: 1;
+    transition: opacity 180ms ease 60ms;
+  }
+  .weq-graph-controls.is-open .weq-graph-controls-summary {
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 120ms ease;
   }
   .weq-graph-controls-chevron {
     flex: none;
     color: var(--weq-fg-secondary);
-    transition: transform 160ms ease;
+    transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
   }
   .weq-graph-controls.is-open .weq-graph-controls-chevron {
     transform: rotate(180deg);
   }
   .weq-graph-controls-body {
-    position: absolute;
-    inset-inline: 0;
-    bottom: 100%;
+    flex: 1;
+    min-height: 0;
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 14px 16px;
     align-items: flex-start;
-    max-height: min(55dvh, 420px);
     padding: 14px 16px 16px;
     overflow-y: auto;
     overscroll-behavior: contain;
-    border-top: 1px solid var(--weq-border-subtle);
-    border-radius: 14px 14px 0 0;
-    background: var(--weq-bg-surface);
-    box-shadow: 0 -10px 28px -14px rgba(7, 31, 61, 0.28);
+    visibility: hidden;
+    transition: visibility 0s 260ms;
   }
-  .weq-graph-controls:not(.is-open) .weq-graph-controls-body {
-    display: none;
+  .weq-graph-controls.is-open .weq-graph-controls-body {
+    visibility: visible;
+    transition: visibility 0s;
   }
   .weq-graph-col-sliders {
     grid-column: 1 / -1;
@@ -973,7 +1022,7 @@ html[data-theme='dark'] .weq-graph-controls {
   background: var(--weq-bg-surface);
 }
 
-html[data-theme='dark'] .weq-graph-controls-body {
+html[data-theme='dark'] .weq-graph-controls.is-open {
   box-shadow: 0 -12px 32px -12px rgba(0, 0, 0, 0.56);
 }
 
@@ -1799,6 +1848,16 @@ html[data-theme='dark'] .weq-grouppick-btn.is-primary {
   font-variant-numeric: tabular-nums;
 }
 
+@container (max-width: 820px) {
+  .weq-ov-chord-panel,
+  .weq-ov-paircard {
+    bottom: calc(14px + var(--weq-graph-controls-collapsed-height, 0px));
+  }
+  .weq-ov-matrix {
+    padding-bottom: var(--weq-graph-controls-collapsed-height, 0px);
+  }
+}
+
 @container (max-width: 600px) {
   .weq-ov-chord-panel {
     top: var(--weq-graph-overlay-inset, 14px);
@@ -2104,6 +2163,10 @@ html[data-theme='dark'] .weq-ov-paircard-group {
 @media (prefers-reduced-motion: reduce) {
   .weq-relhome-cta,
   .weq-relhome-refresh,
+  .weq-graph-controls,
+  .weq-graph-controls-toggle,
+  .weq-graph-controls-summary,
+  .weq-graph-controls-body,
   .weq-graph-controls-chevron,
   .weq-ov-chord-arc,
   .weq-ov-chord-link,
