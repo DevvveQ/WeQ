@@ -7245,6 +7245,7 @@ function ChatPaneContent({
   function toggleEmojiPanel() {
     captureComposerTrayTop();
     setFontOpen(false);
+    if (compactHeader && voiceOpen) closeVoicePanel();
     if ((isMobileWebComposer() || isMobileClient()) && (!emojiOpen || toolsOpen)) {
       currentComposerEditor()?.blur();
       handoffMobileKeyboardToPanel();
@@ -7263,6 +7264,7 @@ function ChatPaneContent({
   function toggleToolsPanel() {
     captureComposerTrayTop();
     setFontOpen(false);
+    if (compactHeader && voiceOpen) closeVoicePanel();
     if ((isMobileWebComposer() || isMobileClient()) && (!toolsOpen || emojiOpen)) {
       currentComposerEditor()?.blur();
       handoffMobileKeyboardToPanel();

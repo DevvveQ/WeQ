@@ -748,7 +748,11 @@
 }
 
 :where(html[data-weq-layout='single'])
-  .chat-pane:not(.selection-mode).has-composer-voice
+  .chat-pane:not(
+    .selection-mode,
+    .has-composer-emoji-panel,
+    .has-composer-plus-panel
+  ).has-composer-voice
   > .composer {
   position: absolute;
   right: 0;
