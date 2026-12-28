@@ -23,9 +23,28 @@
 .weq-qzn-composer button:where(:not([role='radio'])) {
   justify-content: center;
 }
-.weq-qzn button:where(:not(.weq-qzn-page-action)):hover,
+.weq-qzn
+  button:where(
+    :not(
+      .weq-qzn-page-action,
+      .weq-qzn-profile-avatar,
+      .weq-qzn-mention,
+      .weq-qzn-person,
+      .weq-qzn-person-link:not(.weq-qzn-identity-link)
+    )
+  ):hover,
 .weq-qzn-composer button:where(:not([role='radio'])):hover {
   background: var(--muted);
+}
+.weq-qzn
+  button:is(
+    .weq-qzn-mention,
+    .weq-qzn-person,
+    .weq-qzn-person-link:not(.weq-qzn-identity-link)
+  ):hover {
+  background: transparent;
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 .weq-qzn button:where(:not(.weq-qzn-page-action)):disabled,
 .weq-qzn-composer button:where(:not([role='radio'])):disabled {
@@ -35,6 +54,10 @@
 .weq-qzn button.weq-qzn-profile-avatar {
   flex-shrink: 0;
   padding: 0;
+}
+.weq-qzn button.weq-qzn-profile-avatar:hover {
+  background: transparent;
+  opacity: 0.85;
 }
 .weq-qzn button:focus-visible,
 .weq-qzn-composer button:focus-visible,
@@ -362,8 +385,10 @@ button.weq-qzn-home-stat .weq-qzn-home-stat-label {
   font-size: 14px;
   font-weight: 600;
 }
-.weq-qzn-post-head button {
+.weq-qzn-post-head button:not(.weq-qzn-identity-link) {
   padding: 0;
+}
+.weq-qzn-post-head button {
   font-weight: 600;
 }
 .weq-qzn-feed-kind {
@@ -793,7 +818,7 @@ button.weq-qzn-home-stat .weq-qzn-home-stat-label {
   padding-block: 0;
 }
 .weq-qzn-space-tab > button:last-child {
-  padding: 0 4px;
+  padding: 0 6px;
   color: var(--muted-foreground);
 }
 .weq-qzn button.weq-qzn-mention {

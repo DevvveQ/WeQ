@@ -122,9 +122,13 @@ html[data-theme='dark'] .weq-group-page .weq-group-profile-members > .group-info
   overscroll-behavior: contain;
 }
 
-.weq-group-page .weq-group-profile-members .group-info-heading,
-.weq-group-page .weq-group-profile-members .group-info-member-row {
+.weq-group-page .weq-group-profile-members .group-info-heading {
   padding-inline: 0;
+}
+
+.weq-group-page .weq-group-profile-members .group-info-member-row {
+  padding-inline: var(--weq-ghost-pad-row-x, 10px);
+  border-radius: var(--weq-radius-control, 6px);
 }
 
 .weq-group-page .weq-group-profile-members .group-info-member-search {

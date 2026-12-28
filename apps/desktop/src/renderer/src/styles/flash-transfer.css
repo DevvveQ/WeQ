@@ -281,7 +281,7 @@ html[data-theme='dark'] .weq-ft-history {
 .weq-ft-crumb-current {
   border: 0;
   background: transparent;
-  padding: 4px;
+  padding: var(--weq-ghost-pad-compact-y, 3px) var(--weq-ghost-pad-compact-x, 7px);
   border-radius: 4px;
   font-size: 12px;
   white-space: nowrap;

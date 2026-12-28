@@ -275,7 +275,7 @@ html[data-theme='dark'] .weq-mf-preview {
 }
 
 .weq-mf-row {
-  padding: 4px 2px;
+  padding: 4px var(--weq-ghost-pad-compact-x, 7px);
   border-radius: 12px;
   transition: background 0.14s ease;
 }
@@ -948,7 +948,7 @@ html[data-theme='dark'] .weq-mf-preview {
   flex-direction: column;
   align-items: center;
   gap: 4px;
-  padding: 8px 2px;
+  padding: 8px 6px;
   border: 0;
   border-radius: 8px;
   color: var(--weq-fg-secondary);
@@ -1257,7 +1257,7 @@ html[data-theme='dark'] .weq-mf-preview {
 }
 
 .weq-mf-record-msg {
-  padding: 4px 2px;
+  padding: 4px var(--weq-ghost-pad-compact-x, 7px);
   border-radius: 12px;
   transition: background 0.14s ease;
 }

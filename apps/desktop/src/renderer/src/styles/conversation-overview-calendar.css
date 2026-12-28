@@ -272,18 +272,28 @@
   scrollbar-gutter: stable;
 }
 .weq-overview-calendar-row {
+  position: relative;
   width: 100%;
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 8px 4px;
+  padding: 8px var(--weq-ghost-pad-row-x, 10px);
   height: 66px;
   border: 0;
-  border-bottom: 1px solid var(--weq-border-subtle);
+  border-radius: var(--weq-radius-control, 6px);
   background: transparent;
   color: inherit;
   text-align: left;
   cursor: pointer;
+}
+.weq-overview-calendar-row:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  inset-inline: var(--weq-ghost-pad-row-x, 10px);
+  bottom: 0;
+  height: 1px;
+  background: var(--weq-border-subtle);
+  pointer-events: none;
 }
 .weq-overview-calendar-row:hover {
   background: color-mix(in srgb, var(--weq-accent-effective) 10%, transparent);

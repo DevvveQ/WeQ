@@ -1,0 +1,19 @@
+/* 透明悬停面的统一呼吸边距 token。
+ *
+ * 透明底控件（平时无背景/无边框，仅 :hover 出现底色）须保证底色与内容之间有足够留白：
+ * - 工具栏独立按钮：直接使用正 padding（图文组合按左头像略紧、右文字略宽平衡视觉重心）。
+ * - 嵌入式身份链接 / 行内文字动作：用 padding + 等值负 margin-block / margin-inline-start
+ *   做光学补偿，保留静止态基线与左对齐，同时避免向右越出父容器引起横向溢出。
+ * - 全宽可悬停列表行：行本身保留横向 padding 与圆角，需要与上方标题齐边且无 overflow: hidden
+ *   裁切时由外层列表让出负外边距；禁止在局部把列表行 padding-inline 覆写为 0。
+ */
+
+:root {
+  --weq-ghost-pad-compact-y: 3px;
+  --weq-ghost-pad-compact-x: 7px;
+  --weq-ghost-pad-identity-y: 3px;
+  --weq-ghost-pad-identity-start: 4px;
+  --weq-ghost-pad-identity-end: 8px;
+  --weq-ghost-pad-row-x: 10px;
+  --weq-ghost-pad-media: 3px;
+}

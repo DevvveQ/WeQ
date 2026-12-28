@@ -298,12 +298,22 @@
   font-weight: 600;
 }
 .weq-remote-pairing-account {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 6px 4px;
-  border-bottom: 1px solid var(--weq-border-subtle);
+  padding: 8px var(--weq-ghost-pad-row-x, 10px);
+  border-radius: var(--weq-radius-control, 6px);
   cursor: pointer;
+}
+.weq-remote-pairing-account:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  inset-inline: var(--weq-ghost-pad-row-x, 10px);
+  bottom: 0;
+  height: 1px;
+  background: var(--weq-border-subtle);
+  pointer-events: none;
 }
 .weq-remote-pairing-account:hover {
   background: color-mix(in srgb, var(--weq-accent-effective) 8%, transparent);

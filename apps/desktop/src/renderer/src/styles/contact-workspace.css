@@ -455,7 +455,8 @@
 
 .weq-profile-message-name-dates .weq-profile-section-action {
   min-height: 28px;
-  padding-inline: 0;
+  padding-inline: var(--weq-ghost-pad-compact-x, 7px);
+  margin-inline-start: calc(var(--weq-ghost-pad-compact-x, 7px) * -1);
 }
 
 .weq-profile-group-picker {

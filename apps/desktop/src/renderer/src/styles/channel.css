@@ -662,7 +662,7 @@
   margin-inline-start: 0;
   border: 0;
   border-radius: 5px;
-  padding: 2px 5px;
+  padding: var(--weq-ghost-pad-compact-y, 3px) var(--weq-ghost-pad-compact-x, 7px);
   background: transparent;
   color: var(--weq-fg-secondary);
   font: inherit;
@@ -680,7 +680,7 @@
 .weq-channel-post-footer > .weq-channel-text-button {
   margin-inline-start: auto;
   border: 0;
-  padding: 2px 5px;
+  padding: var(--weq-ghost-pad-compact-y, 3px) var(--weq-ghost-pad-compact-x, 7px);
 }
 
 .weq-channel-post-action {
@@ -690,7 +690,7 @@
   margin: 0;
   border: 0;
   border-radius: 5px;
-  padding: 2px 5px;
+  padding: var(--weq-ghost-pad-compact-y, 3px) var(--weq-ghost-pad-compact-x, 7px);
   background: transparent;
   color: var(--weq-fg-secondary);
   font: inherit;

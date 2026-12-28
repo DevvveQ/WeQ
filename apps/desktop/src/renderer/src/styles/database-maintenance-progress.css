@@ -136,8 +136,8 @@
   align-items: center;
   gap: 8px;
   min-height: 32px;
-  margin: 0 0 8px;
-  padding: 0 4px;
+  margin: 0 0 8px calc(var(--weq-ghost-pad-compact-x, 7px) * -1);
+  padding: 0 var(--weq-ghost-pad-compact-x, 7px);
   border: 0;
   border-radius: 4px;
   background: transparent;

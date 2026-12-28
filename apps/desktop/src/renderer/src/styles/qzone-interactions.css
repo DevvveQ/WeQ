@@ -16,8 +16,30 @@
   font-size: 13px;
   cursor: pointer;
 }
-.weq-profile-interactions button:hover {
+.weq-profile-interactions
+  button:where(
+    :not(
+      .weq-qzn-profile-avatar,
+      .weq-qzn-mention,
+      .weq-qzn-person,
+      .weq-qzn-person-link:not(.weq-qzn-identity-link)
+    )
+  ):hover {
   background: var(--muted);
+}
+.weq-profile-interactions
+  button:is(
+    .weq-qzn-mention,
+    .weq-qzn-person,
+    .weq-qzn-person-link:not(.weq-qzn-identity-link)
+  ):hover {
+  background: transparent;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.weq-profile-interactions button.weq-qzn-profile-avatar:hover {
+  background: transparent;
+  opacity: 0.85;
 }
 .weq-profile-interactions button:disabled {
   opacity: 0.5;
@@ -100,7 +122,9 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 0;
+  padding: var(--weq-ghost-pad-compact-y, 3px) var(--weq-ghost-pad-compact-x, 7px);
+  margin-block: calc(var(--weq-ghost-pad-compact-y, 3px) * -1);
+  margin-inline-start: calc(var(--weq-ghost-pad-compact-x, 7px) * -1);
   font-size: 11px;
 }
 .weq-profile-interactions .weq-qzn-person {

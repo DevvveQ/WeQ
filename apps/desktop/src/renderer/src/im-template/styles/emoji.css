@@ -299,7 +299,7 @@
   align-items: center;
   gap: 3px;
   flex: 0 0 auto;
-  padding: 2px 6px;
+  padding: var(--weq-ghost-pad-compact-y, 3px) var(--weq-ghost-pad-compact-x, 7px);
   border-radius: 6px;
   color: var(--weq-fg-secondary, #666666);
   font-size: 12px;

@@ -107,8 +107,9 @@
   background: transparent;
   color: inherit;
   border: 0;
+  border-radius: var(--weq-radius-control, 6px);
   text-align: left;
-  padding: 14px 4px;
+  padding: 14px var(--weq-ghost-pad-row-x, 10px);
   cursor: pointer;
 }
 .contact-history-entry:hover {
@@ -135,7 +136,7 @@
   outline-offset: 2px;
 }
 .contact-history-detail {
-  padding: 0 4px 16px;
+  padding: 0 var(--weq-ghost-pad-row-x, 10px) 16px;
 }
 .contact-history summary {
   cursor: pointer;

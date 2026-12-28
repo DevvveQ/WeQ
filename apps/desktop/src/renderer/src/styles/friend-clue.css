@@ -8,11 +8,14 @@
   justify-content: flex-start;
   gap: var(--weq-profile-inline-gap);
   width: fit-content;
-  max-width: 100%;
+  max-width: calc(100% + var(--weq-ghost-pad-identity-start, 4px));
   min-width: 0;
-  padding: 0;
+  padding-block: var(--weq-ghost-pad-identity-y, 3px);
+  padding-inline: var(--weq-ghost-pad-identity-start, 4px) var(--weq-ghost-pad-identity-end, 8px);
+  margin-block: calc(var(--weq-ghost-pad-identity-y, 3px) * -1);
+  margin-inline-start: calc(var(--weq-ghost-pad-identity-start, 4px) * -1);
   border: 0;
-  border-radius: var(--radius-sm);
+  border-radius: var(--weq-radius-control, 6px);
   background: transparent;
   color: var(--weq-fg-primary);
   font: inherit;

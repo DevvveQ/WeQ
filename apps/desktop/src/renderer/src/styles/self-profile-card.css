@@ -58,6 +58,13 @@
   display: flex;
   align-items: flex-start;
   gap: 6px;
+  width: auto;
+  max-width: calc(100% + var(--weq-ghost-pad-compact-x, 7px));
+  padding-block: var(--weq-ghost-pad-compact-y, 3px);
+  padding-inline: var(--weq-ghost-pad-compact-x, 7px);
+  margin-block: calc(var(--weq-ghost-pad-compact-y, 3px) * -1);
+  margin-inline-start: calc(var(--weq-ghost-pad-compact-x, 7px) * -1);
+  border-radius: var(--weq-radius-control, 6px);
 }
 .weq-self-field-display > button.weq-self-field-value > span {
   flex: 1;

@@ -300,7 +300,7 @@
   gap: 3px;
   border: 0;
   border-radius: 5px;
-  padding: 2px 4px;
+  padding: var(--weq-ghost-pad-compact-y, 3px) var(--weq-ghost-pad-compact-x, 7px);
   background: transparent;
   color: var(--weq-accent-ink, var(--weq-fg-secondary));
   font: inherit;

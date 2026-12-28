@@ -1216,7 +1216,7 @@ html[data-weq-input='touch'] .weq-exp-dialog-close {
   color: var(--weq-accent-effective);
   font-size: 11px;
   cursor: pointer;
-  padding: 2px 6px;
+  padding: var(--weq-ghost-pad-compact-y, 3px) var(--weq-ghost-pad-compact-x, 7px);
   border-radius: 6px;
 }
 

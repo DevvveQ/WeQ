@@ -1868,7 +1868,7 @@ html[data-theme='dark']
   align-items: center;
   gap: 4px;
   min-height: 24px;
-  padding: 0 4px;
+  padding: 0 var(--weq-ghost-pad-compact-x, 7px);
   border: 0;
   border-radius: 5px;
   background: transparent;

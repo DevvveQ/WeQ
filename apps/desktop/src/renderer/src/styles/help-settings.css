@@ -21,13 +21,23 @@ html[data-theme] .weq-settings-dialog .weq-help-bug-actions {
 }
 
 html[data-theme] .weq-settings-dialog .weq-help-bug-action {
-  padding: 12px 4px;
+  position: relative;
+  padding: 12px var(--weq-ghost-pad-row-x, 10px);
   border: 0;
-  border-bottom: 1px solid var(--weq-border-subtle);
-  border-radius: 0;
+  border-radius: var(--weq-radius-control, 6px);
   background: transparent;
   box-shadow: none;
   transform: none;
+}
+
+html[data-theme] .weq-settings-dialog .weq-help-bug-action:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  inset-inline: var(--weq-ghost-pad-row-x, 10px);
+  bottom: 0;
+  height: 1px;
+  background: var(--weq-border-subtle);
+  pointer-events: none;
 }
 
 html[data-theme] .weq-settings-dialog .weq-help-bug-action:hover:not(:disabled) {
