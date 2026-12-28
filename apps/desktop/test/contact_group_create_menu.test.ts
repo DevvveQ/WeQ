@@ -67,14 +67,20 @@ describe('联系人分组添加入口位置', () => {
         act(() => entry!.click());
         const menu = host.querySelector('.weq-directory-toolbar .weq-directory-scope-menu');
         expect(menu?.getAttribute('role')).toBe('menu');
-        const items = [...menu!.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')];
-        expect(items.map((item) => item.textContent)).toEqual([
+        expect(
+          [...menu!.children].map((node) =>
+            node.getAttribute('role') === 'separator' ? '---' : node.textContent,
+          ),
+        ).toEqual([
           'QQ 号搜索',
           '群号搜索',
+          '---',
           '新建分组',
+          '---',
           '导出联系人名单',
           '导出群聊名单',
         ]);
+        const items = [...menu!.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')];
         const item = items.find((item) => item.textContent === '新建分组');
         expect(item?.textContent).toBe('新建分组');
         act(() => item!.click());
@@ -91,6 +97,49 @@ describe('联系人分组添加入口位置', () => {
         );
         expect(host.querySelector('.weq-directory-toolbar [role="menu"]')).toBeNull();
         expect(document.activeElement).toBe(entry);
+        act(() =>
+          root.render(
+            h(
+              ContentSelectionProvider,
+              null,
+              h(
+                FriendDirectoryContext.Provider,
+                {
+                  value: {
+                    categories: [],
+                    assignments: new Map(),
+                    busy: false,
+                    available: true,
+                    create,
+                    edit: noop,
+                    move: noop,
+                    sort: noop,
+                  },
+                },
+                h(SidebarHeader, {
+                  user: createTemplateDemoData().user,
+                  view: 'contacts',
+                  query: '',
+                  showSearch,
+                  onQueryChange: noop,
+                  onOpenProfile: noop,
+                  onOpenFriendNotices: noop,
+                  onOpenGroupNotices: noop,
+                  contactTab: 'group-list',
+                  onContactTabChange: noop,
+                  activeNotice: null,
+                }),
+              ),
+            ),
+          ),
+        );
+        act(() => entry!.click());
+        const groupMenu = host.querySelector('.weq-directory-toolbar .weq-directory-scope-menu');
+        expect(
+          [...groupMenu!.children].map((node) =>
+            node.getAttribute('role') === 'separator' ? '---' : node.textContent,
+          ),
+        ).toEqual(['QQ 号搜索', '群号搜索', '---', '导出联系人名单', '导出群聊名单']);
       } finally {
         act(() => root.unmount());
         host.remove();

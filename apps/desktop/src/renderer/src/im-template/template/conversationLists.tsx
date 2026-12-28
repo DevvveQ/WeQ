@@ -1304,6 +1304,33 @@ export const ConversationList = memo(function ConversationList({
             </button>
             {createOpen && !searching && !createAssistantDirectly ? (
               <div role="menu" className="weq-directory-scope-menu" aria-label="添加会话菜单">
+                {view !== 'clone' && (
+                  <>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setCreateOpen(false);
+                        setLookupOpen('user');
+                      }}
+                    >
+                      <UserRound size={16} />
+                      QQ 号搜索
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setCreateOpen(false);
+                        setLookupOpen('group');
+                      }}
+                    >
+                      <Users size={16} />
+                      群号搜索
+                    </button>
+                    <div className="weq-directory-scope-divider" role="separator" />
+                  </>
+                )}
                 <button
                   type="button"
                   role="menuitem"
@@ -1341,44 +1368,21 @@ export const ConversationList = memo(function ConversationList({
                   新建克隆体群聊
                 </button>
                 {view !== 'clone' && (
-                  <>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setCreateOpen(false);
-                        setLookupOpen('user');
-                      }}
-                    >
-                      <UserRound size={16} />
-                      QQ 号搜索
-                    </button>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setCreateOpen(false);
-                        setLookupOpen('group');
-                      }}
-                    >
-                      <Users size={16} />
-                      群号搜索
-                    </button>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setCreateOpen(false);
-                        directory?.onCreateAssistant?.();
-                      }}
-                      title={aiCreateBlockedReason}
-                      disabled={Boolean(aiCreateBlockedReason) || !directory?.onCreateAssistant}
-                    >
-                      <Sparkles size={16} />
-                      新建 WeQ 助手会话
-                    </button>
-                  </>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setCreateOpen(false);
+                      directory?.onCreateAssistant?.();
+                    }}
+                    title={aiCreateBlockedReason}
+                    disabled={Boolean(aiCreateBlockedReason) || !directory?.onCreateAssistant}
+                  >
+                    <Sparkles size={16} />
+                    新建 WeQ 助手会话
+                  </button>
                 )}
+                <div className="weq-directory-scope-divider" role="separator" />
                 <button
                   type="button"
                   role="menuitem"

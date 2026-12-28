@@ -115,19 +115,22 @@ export function FriendGroupCreateMenu({
             群号搜索
           </button>
           {showGroup && (
-            <button
-              type="button"
-              role="menuitem"
-              disabled={!directory?.available || directory.busy}
-              title={directory?.error}
-              onClick={() => {
-                setOpen(false);
-                directory?.create();
-              }}
-            >
-              <Plus size={16} />
-              新建分组
-            </button>
+            <>
+              <div className="weq-directory-scope-divider" role="separator" />
+              <button
+                type="button"
+                role="menuitem"
+                disabled={!directory?.available || directory.busy}
+                title={directory?.error}
+                onClick={() => {
+                  setOpen(false);
+                  directory?.create();
+                }}
+              >
+                <Plus size={16} />
+                新建分组
+              </button>
+            </>
           )}
           {hasExport && <div className="weq-directory-scope-divider" role="separator" />}
           {onExportContacts && (
