@@ -390,17 +390,6 @@
   cursor: pointer;
 }
 
-.contact-list-controls {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.contact-list-controls .contact-tab-switch {
-  flex: 1;
-  min-width: 0;
-}
-
 .conversation-row,
 .contact-row {
   position: relative;

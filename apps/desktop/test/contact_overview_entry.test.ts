@@ -3,55 +3,120 @@ import { createRoot } from 'react-dom/client';
 import { Storage } from 'happy-dom';
 import { expect, it, vi } from 'vitest';
 import { SidebarHeader } from '../src/renderer/src/im-template/template/sidebarHeader';
-import { APP_NAVIGATION } from '../src/renderer/src/lib/appNavigation';
+import {
+  SelectionContext,
+  type SelectionContextValue,
+} from '../src/renderer/src/state/contentSelection.shared';
+import { APP_NAVIGATION, navigationEntries } from '../src/renderer/src/lib/appNavigation';
+
+function selectionContext(
+  requestExport: SelectionContextValue['requestExport'],
+): SelectionContextValue {
+  return {
+    selection: null,
+    registry: {},
+    update: vi.fn(),
+    activate: vi.fn(),
+    memory: () => ({
+      anchorRef: { current: null },
+      messageCache: new Map(),
+      selectedIdsRef: { current: new Set() },
+      users: 0,
+    }),
+    retain: () => () => undefined,
+    reset: vi.fn(),
+    exportRequest: null,
+    requestExport,
+    analysisRequest: null,
+    requestAnalysis: vi.fn(),
+  };
+}
+
+it('群交集作为一级导航排在收藏与年度报告之间', () => {
+  for (const surface of ['rail', 'mobile-more'] as const) {
+    const ids = navigationEntries(surface).map((entry) => entry.id);
+    const collectionsIndex = ids.indexOf('collections');
+    const graphIndex = ids.indexOf('group-intersection');
+    const annualIndex = ids.indexOf('annual');
+    expect(collectionsIndex).toBeGreaterThanOrEqual(0);
+    expect(graphIndex).toBe(collectionsIndex + 1);
+    expect(annualIndex).toBe(graphIndex + 1);
+  }
+  expect(APP_NAVIGATION['group-intersection'].target).toEqual({
+    kind: 'view',
+    view: 'group-intersection',
+  });
+});
 
 it.each(['friends', 'groups'] as const)(
-  '群交集固定在 %s 目录顶部通知之后，不属于资料操作',
+  '%s 目录工具栏承载统一通知入口，名单导出收进加号菜单',
   (contactTab) => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     vi.stubGlobal('localStorage', new Storage());
     const host = document.createElement('div');
+    document.body.append(host);
     const root = createRoot(host);
-    const open = vi.fn();
+    const openNotices = vi.fn();
+    const requestExport = vi.fn();
     try {
       act(() =>
         root.render(
-          h(SidebarHeader, {
-            user: {
-              id: 'self',
-              username: 'self',
-              displayName: '我',
-              identityLabel: 'QQ',
-              identityValue: '10001',
-              avatarUrl: null,
-            },
-            view: 'contacts',
-            query: '',
-            onQueryChange: vi.fn(),
-            onOpenProfile: vi.fn(),
-            onOpenFriendNotices: vi.fn(),
-            onOpenGroupNotices: vi.fn(),
-            onOpenContactOverview: open,
-            contactOverviewActive: true,
-            contactTab,
-            onContactTabChange: vi.fn(),
-            activeNotice: null,
-            showSearch: false,
-          }),
+          h(
+            SelectionContext.Provider,
+            { value: selectionContext(requestExport) },
+            h(SidebarHeader, {
+              user: {
+                id: 'self',
+                username: 'self',
+                displayName: '我',
+                identityLabel: 'QQ',
+                identityValue: '10001',
+                avatarUrl: null,
+              },
+              view: 'contacts',
+              query: '',
+              onQueryChange: vi.fn(),
+              onOpenProfile: vi.fn(),
+              onOpenNotices: openNotices,
+              contactTab,
+              activeNotice: 'all',
+              friendNoticeCount: 1,
+              groupNoticeCount: 0,
+              showSearch: false,
+            }),
+          ),
         ),
       );
-      const buttons = [...host.querySelectorAll<HTMLButtonElement>('.contact-notice-row > button')];
-      expect(buttons.map((button) => button.textContent?.trim())).toEqual([
-        APP_NAVIGATION['friend-notice'].label,
-        APP_NAVIGATION['group-notice'].label,
-        APP_NAVIGATION['group-intersection'].label,
-      ]);
-      expect(buttons[2]?.getAttribute('aria-current')).toBe('page');
-      act(() => buttons[2]!.click());
-      expect(open).toHaveBeenCalledOnce();
-      expect(host.querySelectorAll('[title="群交集"]')).toHaveLength(1);
+      expect(host.querySelector('.contact-notice-row')).toBeNull();
+      expect(host.querySelector('.contact-tab-switch')).toBeNull();
+      const noticeButton = host.querySelector<HTMLButtonElement>('[aria-label="通知"]');
+      expect(noticeButton).not.toBeNull();
+      expect(noticeButton?.getAttribute('aria-current')).toBe('page');
+      expect(noticeButton?.querySelector('.weq-directory-notice-dot')).not.toBeNull();
+      act(() => noticeButton!.click());
+      expect(openNotices).toHaveBeenCalledOnce();
+
+      const addButton = host.querySelector<HTMLButtonElement>(
+        '[aria-label="添加联系人、分组或导出名单"]',
+      );
+      expect(addButton).not.toBeNull();
+      act(() => addButton!.click());
+      const menuLabels = [...host.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].map(
+        (item) => item.textContent?.trim(),
+      );
+      expect(menuLabels).toContain('导出联系人名单');
+      expect(menuLabels).toContain('导出群聊名单');
+      const exportContacts = [
+        ...host.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
+      ].find((item) => item.textContent?.trim() === '导出联系人名单')!;
+      act(() => exportContacts.click());
+      expect(requestExport).toHaveBeenCalledWith({
+        owner: { kind: 'contacts', container: 'friends' },
+        scope: { type: 'all' },
+      });
     } finally {
       act(() => root.unmount());
+      host.remove();
       vi.unstubAllGlobals();
     }
   },

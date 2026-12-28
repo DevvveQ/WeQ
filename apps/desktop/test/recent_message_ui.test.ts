@@ -387,13 +387,16 @@ describe('新增消息交互', () => {
       expect(create).not.toHaveBeenCalled();
       expect(button(fixture.host, '添加会话').getAttribute('aria-expanded')).toBe('true');
       const createItem = fixture.host.querySelector<HTMLButtonElement>('[role="menuitem"]')!;
-      const createItems = () =>
-        [
-          ...fixture.host.querySelectorAll<HTMLButtonElement>(
-            '[aria-label="添加会话菜单"] [role="menuitem"]',
-          ),
-        ].map((item) => item.textContent?.trim());
-      expect(createItems()).toEqual(['新建好友克隆', '新建克隆体群聊', '手机备份目录']);
+      const createMenuStructure = () =>
+        [...fixture.host.querySelector('[aria-label="添加会话菜单"]')!.children].map((node) =>
+          node.getAttribute('role') === 'separator' ? '---' : node.textContent?.trim(),
+        );
+      expect(createMenuStructure()).toEqual([
+        '新建好友克隆',
+        '新建克隆体群聊',
+        '---',
+        '手机备份目录',
+      ]);
       expect(createItem.textContent).toContain('新建好友克隆');
       act(() => createItem.click());
       expect(create).toHaveBeenCalledOnce();
@@ -416,12 +419,14 @@ describe('新增消息交互', () => {
       expect(create).toHaveBeenCalledOnce();
       act(() => button(fixture.host, '返回常规视图').click());
       act(() => button(fixture.host, '添加会话').click());
-      expect(createItems()).toEqual([
-        '新建好友克隆',
-        '新建克隆体群聊',
+      expect(createMenuStructure()).toEqual([
         'QQ 号搜索',
         '群号搜索',
+        '---',
+        '新建好友克隆',
+        '新建克隆体群聊',
         '新建 WeQ 助手会话',
+        '---',
         '手机备份目录',
       ]);
       act(() => button(fixture.host, '新建 WeQ 助手会话').click());

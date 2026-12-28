@@ -25,7 +25,7 @@ import {
 import type { RecallJournalEntry } from './recall_journal';
 import type { SyncProxyStatus } from './ipc';
 import { hashDatalineText } from './dataline_echo';
-import { qqSyncRequest, subscribeQqLive } from './runtime';
+import { qqSyncRequest, qqSyncRequestIfRunning, subscribeQqLive } from './runtime';
 import type { LiveDeviceSourceInput } from '../message_device_sources';
 import {
   decodeLivePush,
@@ -58,6 +58,7 @@ export interface AccountQqSyncOptions {
   onLiveMessages?(messages: LiveMessage[]): void;
   onLiveDeviceSources?(sources: LiveDeviceSourceInput[]): void;
   onLiveUpdates?(updates: LivePushUpdates): void;
+  onLiveConnected?(): void;
   onLiveClosed?(): void;
   allowLiveMessage?(message: GapFetchedMessage): boolean;
   current(): QqSyncSession | null;
@@ -233,7 +234,10 @@ export class AccountQqSync {
           this.options.onLiveUpdates?.(updates);
       },
       () => {
-        if (this.liveSubscription === subscription) subscription.connected = true;
+        if (this.liveSubscription === subscription) {
+          subscription.connected = true;
+          this.options.onLiveConnected?.();
+        }
       },
     )
       .catch(() => undefined)
@@ -423,7 +427,7 @@ export class AccountQqSync {
     const current = this.options.current();
     if (current && this.options.antiRecall && this.options.proxyEnabled()) {
       const generation = createHash('sha256').update(`${current.pid}:${current.key}`).digest('hex');
-      await qqSyncRequest(this.options.root, {
+      await qqSyncRequestIfRunning(this.options.root, {
         op: 'recall-policy',
         uin: String(this.options.session.context.uin),
         generation,

@@ -252,8 +252,7 @@ describe('搜索移入标题栏后的侧栏布局', () => {
         expect(window.getComputedStyle(view.host.querySelector('.contact-tools')!).marginTop).toBe(
           '0px',
         );
-        expect(view.host.textContent).toContain('好友通知');
-        expect(view.host.querySelector('[role="tablist"]')).not.toBeNull();
+        expect(view.host.querySelector('[aria-label="通知"]')).not.toBeNull();
       }
     } finally {
       view.dispose();

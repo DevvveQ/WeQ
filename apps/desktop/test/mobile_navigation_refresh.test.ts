@@ -6,7 +6,7 @@ import { mobileBack } from '../src/renderer/src/hooks/useMobileNavigation';
 import type { MobileNavigationChange } from '../src/renderer/src/lib/mobileNavigation';
 
 vi.mock('../src/renderer/src/lib/target', () => ({ IS_WEB: true }));
-vi.mock('../src/renderer/src/lib/target.shared', () => ({ IS_WEB: true }));
+vi.mock('../src/renderer/src/lib/target.shared', () => ({ IS_WEB: true, IS_MAC: false }));
 vi.mock('../src/renderer/src/trpc/client', () => ({
   trpc: {
     bootstrap: { getDevelopmentFeatures: { useQuery: () => ({ data: { dressTools: false } }) } },

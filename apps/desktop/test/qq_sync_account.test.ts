@@ -10,9 +10,15 @@ import { clientReadTargets } from '@weqbot/protocol/qq-sync';
 import { encode, FRIEND_RECALL, INPUT_STATUS_NOTIFY, MSG_PUSH_ENVELOPE } from '@weqbot/protocol';
 import type { AntiRecallService } from '@weq/service';
 
-const f = vi.hoisted(() => ({ request: vi.fn(), history: vi.fn(), subscribe: vi.fn() }));
+const f = vi.hoisted(() => ({
+  request: vi.fn(),
+  requestIfRunning: vi.fn(),
+  history: vi.fn(),
+  subscribe: vi.fn(),
+}));
 vi.mock('../src/main/qq_sync/runtime', () => ({
   qqSyncRequest: f.request,
+  qqSyncRequestIfRunning: f.requestIfRunning,
   subscribeQqLive: f.subscribe,
 }));
 vi.mock('@weqbot/protocol', async (importOriginal) => ({
@@ -60,6 +66,7 @@ function fixture(path?: string) {
   });
   services.push(service);
   f.request.mockResolvedValue({ delivered: true });
+  f.requestIfRunning.mockResolvedValue({ ok: true });
   f.history.mockResolvedValue({
     peer: { friendUid: 'u_peer' },
     rawResponse: Buffer.alloc(1),
@@ -401,4 +408,41 @@ it('实时撤回唤醒持久队列，空闲时保留低频校准', async () => {
   } finally {
     vi.useRealTimers();
   }
+});
+
+it('dispose 仅通过 qqSyncRequestIfRunning 撤销防撤回策略，不经 qqSyncRequest 重新拉起代理', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'weq-qq-sync-dispose-'));
+  directories.push(root);
+  const service = new AccountQqSync({
+    root,
+    path: join(root, 'tasks.json'),
+    session: {
+      context: { uin: '10001' },
+      selfUid: 'u_self',
+      uidMap: { sortNoByUid: () => 1n },
+      unreadInfo: {
+        getUnreadInfo: async () => ({ msgSeq: 0, localReadSeq: '0', markUnread: false }),
+      },
+      c2cMsgs: { listBySeqsInPartition: async () => [] },
+    } as unknown as AccountSession,
+    nt: {} as NtHelperBinding,
+    antiRecall: {
+      protection: () => ({ enabled: true, block: true, all: true, targets: [] }),
+    } as unknown as AntiRecallService,
+    proxyEnabled: () => true,
+    enabled: () => false,
+    current: () => ({ pid: 123, key: '07'.repeat(16) }),
+  });
+  f.request.mockClear();
+  f.requestIfRunning.mockClear();
+  await service.dispose();
+  expect(f.request).not.toHaveBeenCalled();
+  expect(f.requestIfRunning).toHaveBeenCalledWith(
+    root,
+    expect.objectContaining({
+      op: 'recall-policy',
+      uin: '10001',
+      value: expect.objectContaining({ enabled: false }),
+    }),
+  );
 });

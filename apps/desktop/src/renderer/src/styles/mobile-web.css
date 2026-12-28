@@ -506,10 +506,6 @@ html:where([data-weq-layout='single'])[data-theme='dark']
   font-size: 12px;
 }
 
-:where(html[data-weq-layout='single']) .weq-web-shell .contact-tab-switch button.active::after {
-  background: var(--weq-accent-effective);
-}
-
 :where(html[data-weq-layout='single'])
   .weq-web-shell
   :is(.weq-contact-join-entry, .contact-cat-header) {
@@ -616,6 +612,24 @@ html[data-weq-layout='single'] .weq-mobile-settings-header .weq-settings-search 
   width: 40px;
   height: 40px;
   flex: 0 0 40px;
+}
+
+html[data-weq-layout='single']
+  .weq-mobile-settings-header
+  .weq-settings-search
+  button.weq-settings-search-clear {
+  width: 28px;
+  height: 28px;
+  flex: 0 0 28px;
+}
+
+html[data-weq-layout='single']
+  .weq-mobile-settings-header
+  .weq-settings-search
+  button.weq-settings-search-close {
+  width: 36px;
+  height: 36px;
+  flex: 0 0 36px;
 }
 
 html[data-weq-layout='single'] .weq-mobile-settings .weq-settings-nav-groups {

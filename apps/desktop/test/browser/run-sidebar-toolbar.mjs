@@ -109,57 +109,23 @@ try {
               };
               const messages = geometry(document.querySelector('[data-testid="messages"]'));
               const contacts = geometry(document.querySelector('[data-testid="contacts"]'));
-              const notices = [...document.querySelectorAll('.weq-contact-notice-entry')].map(
-                (node) => {
-                  const label = node.querySelector('.notice-entry-label');
-                  const text = node.querySelector('.notice-entry-text');
-                  const styles = getComputedStyle(node);
-                  const visible = getComputedStyle(text).display !== 'none';
-                  text.style.setProperty('display', 'inline', 'important');
-                  text.style.flexShrink = '0';
-                  const rect = node.getBoundingClientRect();
-                  const available =
-                    rect.width - parseFloat(styles.paddingLeft) - parseFloat(styles.paddingRight);
-                  const needed =
-                    [...label.children].reduce(
-                      (sum, child) => sum + child.getBoundingClientRect().width,
-                      0,
-                    ) +
-                    (label.children.length - 1) * parseFloat(getComputedStyle(label).columnGap);
-                  text.removeAttribute('style');
-                  return {
-                    width: rect.width,
-                    visible,
-                    fits: label.scrollWidth <= label.clientWidth,
-                    available,
-                    needed,
-                  };
-                },
+              const noticeButton = document.querySelector(
+                '[data-testid="contacts"] .weq-directory-notice',
               );
-              const noticeWidths = notices.map((item) => item.width);
-              const noticeEqualWidth = Math.max(...noticeWidths) - Math.min(...noticeWidths) <= 0.5;
-              const noticeSynced =
-                notices.every((item) => item.visible) || notices.every((item) => !item.visible);
-              const widestNeeded = Math.max(...notices.map((item) => item.needed));
-              const noticeRowFits = notices.every((item) => item.visible)
-                ? notices.every((item) => item.fits && item.available >= item.needed - 0.1)
-                : notices[0].available < widestNeeded + 2.5;
+              const noticeDot = noticeButton?.querySelector('.weq-directory-notice-dot');
               return {
                 messages,
                 contacts,
-                notices,
-                noticeEqualWidth,
-                noticeSynced,
-                noticeRowFits,
+                hasNoticeButton: Boolean(noticeButton),
+                hasNoticeDot: Boolean(noticeDot),
               };
             });
             const label = `${layout}/${theme}/${skin}/${width}/${unread}`;
             if (
               JSON.stringify(result.messages) !== JSON.stringify(result.contacts) ||
               result.contacts.line !== '1px' ||
-              !result.noticeEqualWidth ||
-              !result.noticeSynced ||
-              !result.noticeRowFits
+              !result.hasNoticeButton ||
+              result.hasNoticeDot !== unread
             )
               failures.push({ label, ...result });
             if (output && width === 240 && skin === 'qqnt' && layout === 'split')
@@ -169,6 +135,34 @@ try {
               });
             cases++;
           }
+          await page.locator('.toolbar-fixture > .sidebar').evaluateAll((nodes) => {
+            for (const node of nodes) node.style.width = '240px';
+          });
+          const contacts = page.locator('[data-testid="contacts"]');
+          const addButton = contacts.locator('.weq-directory-scope > button');
+          await addButton.click();
+          const addMenu = contacts.locator('.weq-directory-scope-menu');
+          await addMenu.waitFor({ state: 'visible' });
+          const menuCheck = await contacts.evaluate((sidebar) => {
+            const menu = sidebar.querySelector('.weq-directory-scope-menu');
+            const tools = sidebar.querySelector('.contact-tools');
+            const mr = menu.getBoundingClientRect();
+            const tr = tools.getBoundingClientRect();
+            const hit = document.elementFromPoint(mr.left + mr.width / 2, mr.bottom - 10);
+            return {
+              toolsOverflow: getComputedStyle(tools).overflow,
+              overflowsToolbar: mr.bottom > tr.bottom + 20,
+              hitMatchesMenu: Boolean(hit && menu.contains(hit)),
+            };
+          });
+          if (
+            menuCheck.toolsOverflow === 'hidden' ||
+            menuCheck.toolsOverflow === 'clip' ||
+            !menuCheck.overflowsToolbar ||
+            !menuCheck.hitMatchesMenu
+          )
+            failures.push({ label: `${layout}/${theme}/${skin}/add-menu/${unread}`, menuCheck });
+          await addButton.click();
         }
   }
   console.log(

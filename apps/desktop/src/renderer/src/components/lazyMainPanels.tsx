@@ -734,6 +734,12 @@ export function AiAssistantConversationPane(props: AiAssistantConversationProps)
     </ConversationRenderBoundary>
   );
 }
+export const ContactNoticesPanel = lazyPanel<
+  ComponentProps<typeof import('./ContactNoticeDialogs').ContactNoticesPanel>
+>(
+  () => import('./ContactNoticeDialogs').then((m) => ({ default: m.ContactNoticesPanel })),
+  'inline',
+);
 export const ContactNoticeDialog = lazyPanel<
   ComponentProps<typeof import('./ContactNoticeDialogs').ContactNoticeDialog>
 >(

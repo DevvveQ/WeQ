@@ -210,6 +210,7 @@ export interface QuickSearchResult {
   conversations: ConversationSearchHit[];
   friends: FriendSearchHit[];
   groupMembers: GroupMemberSearchHit[];
+  hasMoreCategories?: Partial<Record<SearchCategory, boolean>>;
 }
 
 /**
@@ -254,6 +255,7 @@ export interface SlowSearchResult {
   messageHits?: Array<ChatRecordSearchHit | GeneratedSearchHit | ContentSearchHit>;
   contentHits?: ContentSearchHit[];
   contentCoverage?: Partial<Record<ContentSearchCategory, ContentSearchCoverage>>;
+  hasMoreCategories?: Partial<Record<SearchCategory, boolean>>;
   collections: CollectionSearchHit[];
   failedCategories?: SearchCategory[];
   chatRecords: ChatRecordSearchHit[];
@@ -459,39 +461,37 @@ export class UnifiedSearchService {
     const selected = this.selectedSources(scope, sources);
     const directoryScope = sources ? 'all' : scope;
     const pinyin = includeNamePinyin ? createPinyinMatcher(needle) : undefined;
-    const [convPage, friends, memberHits, contacts, groups] = await Promise.all([
-      selected.includes('qq') && (categories === undefined || categories.includes('conversation'))
+    const wantConversation =
+      selected.includes('qq') && (categories === undefined || categories.includes('conversation'));
+    const wantFriend =
+      selected.includes('qq') && (categories === undefined || categories.includes('friend'));
+    const wantMember =
+      selected.includes('qq') && (categories === undefined || categories.includes('groupMember'));
+    const wantContact = Boolean(categories?.includes('contact'));
+    const wantGroup = Boolean(categories?.includes('group'));
+    const [convPage, friendPage, memberPage, contacts, groups] = await Promise.all([
+      wantConversation
         ? this.session.recentContacts.searchByName(needle, limit, 0)
-        : { items: [] },
-      selected.includes('qq') && (categories === undefined || categories.includes('friend'))
-        ? this.quickFriends(needle, limit, pinyin)
-        : [],
-      selected.includes('qq') && (categories === undefined || categories.includes('groupMember'))
-        ? this.quickMembers(needle, limit, pinyin)
-        : [],
-      categories?.includes('contact')
-        ? this.directorySearch('contact', needle, directoryScope, selected)
-        : undefined,
-      categories?.includes('group')
-        ? this.directorySearch('group', needle, directoryScope, selected)
-        : undefined,
+        : { items: [], total: 0 },
+      wantFriend ? this.quickFriends(needle, limit, pinyin) : { items: [], hasMore: false },
+      wantMember ? this.quickMembers(needle, limit, pinyin) : { items: [], hasMore: false },
+      wantContact ? this.directorySearch('contact', needle, directoryScope, selected) : undefined,
+      wantGroup ? this.directorySearch('group', needle, directoryScope, selected) : undefined,
     ]);
+    const contactHits = contacts?.filter(
+      (hit): hit is ContactSearchHit => hit.category === 'contact',
+    );
+    const groupHits = groups?.filter((hit): hit is GroupSearchHit => hit.category === 'group');
+    const hasMoreCategories: Partial<Record<SearchCategory, boolean>> = {};
+    if (contactHits) hasMoreCategories.contact = contactHits.length > limit;
+    if (groupHits) hasMoreCategories.group = groupHits.length > limit;
+    if (wantConversation) hasMoreCategories.conversation = convPage.total > limit;
+    if (wantFriend) hasMoreCategories.friend = friendPage.hasMore;
+    if (wantMember) hasMoreCategories.groupMember = memberPage.hasMore;
 
     return {
-      ...(contacts
-        ? {
-            contacts: contacts
-              .filter((hit): hit is ContactSearchHit => hit.category === 'contact')
-              .slice(0, limit),
-          }
-        : {}),
-      ...(groups
-        ? {
-            groups: groups
-              .filter((hit): hit is GroupSearchHit => hit.category === 'group')
-              .slice(0, limit),
-          }
-        : {}),
+      ...(contactHits ? { contacts: contactHits.slice(0, limit) } : {}),
+      ...(groupHits ? { groups: groupHits.slice(0, limit) } : {}),
       conversations: convPage.items.map((c) => ({
         category: 'conversation' as const,
         targetUid: c.targetUid,
@@ -500,7 +500,7 @@ export class UnifiedSearchService {
         name: c.targetDisplayName,
         typeLabel: conversationTypeLabel(c.chatType),
       })),
-      friends: friends.map((f) => ({
+      friends: friendPage.items.map((f) => ({
         category: 'friend' as const,
         uid: f.uid,
         uin: f.uin,
@@ -508,13 +508,14 @@ export class UnifiedSearchService {
         remark: f.remark,
         avatarUrl: f.avatarUrl,
       })),
-      groupMembers: memberHits,
+      groupMembers: memberPage.items,
+      ...(Object.keys(hasMoreCategories).length ? { hasMoreCategories } : {}),
     };
   }
 
   private async quickFriends(needle: string, limit: number, pinyin: PinyinMatcher) {
-    const { items } = await this.session.profileInfo.searchFriends(needle, limit, 0);
-    if (!pinyin || items.length >= limit) return items;
+    const { items, total } = await this.session.profileInfo.searchFriends(needle, limit, 0);
+    if (!pinyin || items.length >= limit) return { items, hasMore: total > limit };
     const candidates = await this.session.profileInfo.listFriendNameCandidates(
       PICKER_NAME_CANDIDATE_LIMIT,
     );
@@ -525,27 +526,37 @@ export class UnifiedSearchService {
       return rank ? [{ item, rank }] : [];
     });
     ranked.sort((a, b) => b.rank - a.rank);
-    return items.concat(ranked.slice(0, limit - items.length).map(({ item }) => item));
+    const remaining = limit - items.length;
+    return {
+      items: items.concat(ranked.slice(0, remaining).map(({ item }) => item)),
+      hasMore: total > limit || ranked.length > remaining,
+    };
   }
 
   private async quickMembers(needle: string, limit: number, pinyin: PinyinMatcher) {
-    const { items } = await this.session.groupMembers.searchMembers(needle, limit, 0);
-    if (!pinyin || items.length >= limit) return this.decorateMembers(items, needle);
+    const { items, total } = await this.session.groupMembers.searchMembers(needle, limit, 0);
+    if (!pinyin || items.length >= limit)
+      return { items: await this.decorateMembers(items, needle), hasMore: total > limit };
     const candidates = await this.session.groupMembers.listRecentMemberNameCandidates(
       PICKER_NAME_CANDIDATE_LIMIT,
     );
     const seen = new Set(items.map((item) => item.uid || item.uin));
     const hits: Array<(typeof items)[number] & { matchedName: string }> = [];
+    const remaining = limit - items.length;
+    let hasMore = total > limit;
     for (const item of candidates) {
       const identity = item.uid || item.uin;
       if (!identity || !item.groupCode || seen.has(identity)) continue;
       const matchedName = [item.card, item.nick].find((name) => pinyin.test(name));
       if (!matchedName) continue;
+      if (hits.length >= remaining) {
+        hasMore = true;
+        break;
+      }
       hits.push({ ...item, matchedName });
       seen.add(identity);
-      if (items.length + hits.length >= limit) break;
     }
-    return this.decorateMembers([...items, ...hits], needle);
+    return { items: await this.decorateMembers([...items, ...hits], needle), hasMore };
   }
 
   /**
@@ -618,52 +629,94 @@ export class UnifiedSearchService {
     };
     if ((enabled('chatRecord') && selected.includes('qq') && !recordFilter) || enabled('file'))
       void this.ensureIndexes();
+    const hasMoreCategories: Partial<Record<SearchCategory, boolean>> = {};
     const generated = (category: 'cloneMessage' | 'assistantMessage') => {
       const sources = this.options.generatedSources?.();
-      return sources ? searchGeneratedMessages(sources, category, needle).slice(0, limit) : [];
+      const all = sources ? searchGeneratedMessages(sources, category, needle) : [];
+      hasMoreCategories[category] = all.length > limit;
+      return all.slice(0, limit);
     };
     const contentCoverage: Partial<Record<ContentSearchCategory, ContentSearchCoverage>> = {};
+    const contentHasMore: Partial<Record<ContentSearchCategory, boolean>> = {};
+    const contentCounts: Partial<Record<ContentSearchCategory, number>> = {};
     const content = Promise.all(
       CONTENT_SEARCH_CATEGORIES.map((category) =>
         read<ContentSearchHit>(category, async () => {
           const page = await this.options.searchContent?.(category, needle, limit, 0);
-          if (page) contentCoverage[category] = page.coverage;
+          if (page) {
+            contentCoverage[category] = page.coverage;
+            contentHasMore[category] = page.total > limit;
+            contentCounts[category] = page.items.length;
+          }
           return page?.items ?? [];
         }),
       ),
     );
     let messageCoverage: ContentSearchCoverage | undefined;
     let unavailableMessageSources: FtsSource[] | undefined;
-    const [messageHits, files, collections, cloneMessages, assistantMessages] = await Promise.all([
-      read('chatRecord', async () => {
-        const page = await this.messageSearch(
-          needle,
-          0,
-          limit,
-          directoryScope,
-          selected,
-          recordFilter,
-          (category, error) => {
-            failures.add(category);
-            console.error(`[unified-search] ${category} failed:`, error);
-          },
-        );
-        messageCoverage = page.coverage;
-        unavailableMessageSources = page.unavailableMessageSources;
-        return page.items;
-      }),
-      read('file', () => this.topFiles(needle, limit)),
-      read<CollectionSearchHit>(
-        'collection',
-        async () => (await this.options.searchCollections?.(needle, limit, 0))?.items ?? [],
-      ),
-      read('cloneMessage', () => generated('cloneMessage')),
-      read('assistantMessage', () => generated('assistantMessage')),
-    ]);
+    let fileHasMore = false;
+    const [messageHits, files, collections, cloneMessages, assistantMessages, contentGroups] =
+      await Promise.all([
+        read('chatRecord', async () => {
+          const page = await this.messageSearch(
+            needle,
+            0,
+            limit,
+            directoryScope,
+            selected,
+            recordFilter,
+            (category, error) => {
+              failures.add(category);
+              console.error(`[unified-search] ${category} failed:`, error);
+            },
+          );
+          messageCoverage = page.coverage;
+          unavailableMessageSources = page.unavailableMessageSources;
+          hasMoreCategories.chatRecord = page.hasMore;
+          return page.items;
+        }),
+        read('file', async () => {
+          const page = await this.topFiles(needle, limit);
+          fileHasMore = page.hasMore;
+          return page.items;
+        }),
+        read<CollectionSearchHit>('collection', async () => {
+          const page = await this.options.searchCollections?.(needle, limit, 0);
+          if (page) hasMoreCategories.collection = page.total > limit;
+          return page?.items ?? [];
+        }),
+        read('cloneMessage', () => generated('cloneMessage')),
+        read('assistantMessage', () => generated('assistantMessage')),
+        content,
+      ]);
+    for (const category of CONTENT_SEARCH_CATEGORIES) {
+      if (contentHasMore[category] !== undefined)
+        hasMoreCategories[category] = contentHasMore[category];
+    }
+    if (enabled('file')) {
+      const mergedFileCount =
+        files.length + (contentCounts.groupFile ?? 0) + (contentCounts.flashFile ?? 0);
+      hasMoreCategories.file =
+        fileHasMore ||
+        Boolean(contentHasMore.groupFile) ||
+        Boolean(contentHasMore.flashFile) ||
+        mergedFileCount > limit;
+    }
+    if (
+      needle &&
+      selected.includes('qq') &&
+      (categories ?? DEFAULT_SEARCH_CATEGORIES).includes('qzone')
+    ) {
+      const mergedQzoneCount = QZONE_SEARCH_CATEGORIES.reduce(
+        (sum, category) => sum + (contentCounts[category] ?? 0),
+        0,
+      );
+      hasMoreCategories.qzone =
+        QZONE_SEARCH_CATEGORIES.some((category) => contentHasMore[category]) ||
+        mergedQzoneCount > limit;
+    }
     return {
-      ...(this.options.searchContent
-        ? { contentHits: (await content).flat(), contentCoverage }
-        : {}),
+      ...(this.options.searchContent ? { contentHits: contentGroups.flat(), contentCoverage } : {}),
       messageHits,
       messageCoverage,
       ...(unavailableMessageSources?.length ? { unavailableMessageSources } : {}),
@@ -674,6 +727,7 @@ export class UnifiedSearchService {
       collections,
       cloneMessages,
       assistantMessages,
+      ...(Object.keys(hasMoreCategories).length ? { hasMoreCategories } : {}),
       failedCategories: SEARCH_CATEGORIES.filter((category) => failures.has(category)),
       indexStatus: this.indexStatus,
     };
@@ -1696,9 +1750,12 @@ export class UnifiedSearchService {
   }
 
   /** 文件命中保留消息身份，不把不同会话里的同名附件合并。 */
-  private async topFiles(keyword: string, limit: number): Promise<FileSearchHit[]> {
+  private async topFiles(
+    keyword: string,
+    limit: number,
+  ): Promise<{ items: FileSearchHit[]; hasMore: boolean }> {
     const ranked = await this.cachedFileRanking(keyword);
-    return ranked.slice(0, limit);
+    return { items: ranked.slice(0, limit), hasMore: ranked.length > limit };
   }
 
   private async cachedFileRanking(keyword: string): Promise<FileSearchHit[]> {

@@ -61,13 +61,13 @@ html[data-component-style='retro'][data-theme] body
     .weq-mail-folders > button,
     .weq-qzn-navigation button,
     .weq-qzn-owner-navigation > button,
-    .weq-contact-notice-entry,
     .weq-dress-chip,
     .weq-dress-scope-btn,
     .weq-emb-fee-row .weq-mpd-fee-chip,
     .weq-search-scope > button[aria-pressed],
     .weq-segmented > button,
     .contact-tab-switch button,
+    .weq-notice-tabs button,
     .mode-button,
     .ai-voice-chip,
     .ark-seg-btn,
@@ -129,6 +129,7 @@ html[data-component-style='retro'][data-theme]
   :is(
     .weq-segmented,
     .contact-tab-switch,
+    .weq-notice-tabs,
     .ark-seg,
     .redpacket-seg,
     .weq-avpath-seg,
@@ -148,7 +149,7 @@ html[data-component-style='retro'][data-theme]
   background: color-mix(in srgb, var(--weq-bg-elevated) 85%, transparent);
   box-shadow: var(--weq-control-shadow);
 
-  &:is(.weq-segmented, .contact-tab-switch) {
+  &:is(.weq-segmented, .contact-tab-switch, .weq-notice-tabs) {
     border: 1px solid var(--weq-skin-border);
   }
 }

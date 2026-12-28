@@ -295,6 +295,7 @@ export type BubbleVideoSendPayload = {
 import { ComposerQuoteBar, type ComposerQuote } from './composerQuote';
 import { useClosingContent } from '../../hooks/useClosingContent';
 import { useSurfaceRemovalFade } from '../../hooks/useSurfaceRemovalFade';
+import { prefersReducedMotion, surfaceMotionTiming } from '../../lib/surfaceMotion';
 import {
   animateComposerQuote,
   composerQuoteToken,
@@ -663,6 +664,7 @@ export type ChatPaneProps = {
   loading: boolean;
   loadingNewer?: boolean;
   locatingMessage?: boolean;
+  entryCalibrationRevision?: number;
   initialReadingPosition?: ConversationReadingPosition;
   /** 是否为最新窗口；历史分页不触发新消息提示，分离窗口改由实时会话水位驱动。 */
   atLatest?: boolean;
@@ -678,7 +680,7 @@ export type ChatPaneProps = {
     conversation: Conversation,
     visibleSeqs?: string[],
     throughSeq?: string,
-  ) => void;
+  ) => unknown;
   onSeeReplies?: (group: string, sequences: string[]) => Promise<boolean>;
   pendingInteractions?: readonly ConversationInteraction[];
   onSeeInteractions?: (ids: string[], bannerOnly?: boolean) => void;
@@ -994,6 +996,7 @@ function ChatPaneContent({
   loading,
   loadingNewer = false,
   locatingMessage,
+  entryCalibrationRevision,
   initialReadingPosition,
   atLatest = true,
   latestMessageSeq,
@@ -1228,6 +1231,16 @@ function ChatPaneContent({
     () => false,
   );
   const chatPaneRef = useRef<HTMLElement | null>(null);
+  const composerRef = useRef<HTMLDivElement | null>(null);
+  const composerTrayAnimRef = useRef<Animation | null>(null);
+  const pendingComposerTrayTopRef = useRef<{
+    conversationId: string;
+    top: number;
+  } | null>(null);
+  const prevComposerTrayRef = useRef<{
+    conversationId: string;
+    tray: 'emoji' | 'font' | 'plus' | 'voice' | 'element' | null;
+  }>({ conversationId: '', tray: null });
   const [narrowPane, setNarrowPane] = useState(false);
   const needsNarrowPaneMeasure = conversation?.type === 'group' && !viewportGroupInfoOverlay;
   // 测量 .chat-pane 自身宽度（不受右侧群资料栏开合影响），避开宽窗拖宽左栏或窄窗下挤压工具栏。
@@ -2492,6 +2505,7 @@ function ChatPaneContent({
   } = useChatTimelineNavigation({
     atLatest,
     conversation,
+    entryCalibrationRevision,
     initialReadingPosition,
     jumpRequest,
     latestMessageSeq,
@@ -5414,8 +5428,19 @@ function ChatPaneContent({
     }
   }
 
+  function captureComposerTrayTop() {
+    if (!compactHeader || !conversationId) return;
+    const node = composerRef.current;
+    if (!node || prefersReducedMotion(node)) return;
+    pendingComposerTrayTopRef.current = {
+      conversationId,
+      top: node.getBoundingClientRect().top,
+    };
+  }
+
   function openElementMode(): void {
     if (!conversationId || restrictedSource || readOnly || currentPreference.blocked) return;
+    captureComposerTrayTop();
     setComposerMenu(null);
     setContextMenu(null);
     setLocationMenu(null);
@@ -7196,6 +7221,7 @@ function ChatPaneContent({
   function openMobileComposerExpanded() {
     setContextMenu(null);
     setToolsOpen(false);
+    setFontOpen(false);
     setEmojiOpen(false);
     setLocationMenu(null);
     setLocationCardOpen(false);
@@ -7205,6 +7231,8 @@ function ChatPaneContent({
   }
 
   function toggleFontPanel() {
+    captureComposerTrayTop();
+    if (compactHeader && voiceOpen) closeVoicePanel();
     if ((isMobileWebComposer() || isMobileClient()) && !fontOpen) {
       currentComposerEditor()?.blur();
       handoffMobileKeyboardToPanel();
@@ -7217,13 +7245,17 @@ function ChatPaneContent({
     setToolsOpen(false);
     setArkOpen(false);
     setTuwenOpen(false);
+    setRedPacketMenu(null);
     setRedPacketOpen(false);
+    setGiftOpen(false);
     setEmojiOpen(false);
     setFontOpen((open) => !open);
   }
 
   function toggleEmojiPanel() {
+    captureComposerTrayTop();
     setFontOpen(false);
+    if (compactHeader && voiceOpen) closeVoicePanel();
     if ((isMobileWebComposer() || isMobileClient()) && (!emojiOpen || toolsOpen)) {
       currentComposerEditor()?.blur();
       handoffMobileKeyboardToPanel();
@@ -7240,7 +7272,9 @@ function ChatPaneContent({
   }
 
   function toggleToolsPanel() {
+    captureComposerTrayTop();
     setFontOpen(false);
+    if (compactHeader && voiceOpen) closeVoicePanel();
     if ((isMobileWebComposer() || isMobileClient()) && (!toolsOpen || emojiOpen)) {
       currentComposerEditor()?.blur();
       handoffMobileKeyboardToPanel();
@@ -7274,11 +7308,13 @@ function ChatPaneContent({
   }
 
   function toggleVoicePanel() {
+    captureComposerTrayTop();
     setComposerMenu(null);
     setContextMenu(null);
     setLocationMenu(null);
     setLocationCardOpen(false);
     setLocationShareOpen(false);
+    setFontOpen(false);
     setEmojiOpen(false);
     setToolsOpen(false);
     setArkOpen(false);
@@ -7320,6 +7356,7 @@ function ChatPaneContent({
     setLocationMenu(null);
     setLocationCardOpen(false);
     setLocationShareOpen(false);
+    setFontOpen(false);
     setEmojiOpen(false);
     setToolsOpen(false);
     setFlashSelection(null);
@@ -7332,6 +7369,7 @@ function ChatPaneContent({
     setLocationMenu(null);
     setLocationCardOpen(false);
     setLocationShareOpen(false);
+    setFontOpen(false);
     setEmojiOpen(false);
     setToolsOpen(false);
     setFlashSelection(null);
@@ -7364,6 +7402,7 @@ function ChatPaneContent({
     setLocationMenu(null);
     setLocationCardOpen(false);
     setLocationShareOpen(false);
+    setFontOpen(false);
     setEmojiOpen(false);
     setToolsOpen(false);
     setArkOpen(false);
@@ -7387,6 +7426,7 @@ function ChatPaneContent({
     setLocationMenu(null);
     setLocationCardOpen(false);
     setLocationShareOpen(false);
+    setFontOpen(false);
     setEmojiOpen(false);
     setToolsOpen(false);
     setArkOpen(false);
@@ -7402,6 +7442,7 @@ function ChatPaneContent({
     setLocationMenu(null);
     setLocationCardOpen(false);
     setLocationShareOpen(false);
+    setFontOpen(false);
     setEmojiOpen(false);
     setToolsOpen(false);
     setArkOpen(false);
@@ -7421,6 +7462,7 @@ function ChatPaneContent({
     // 已经开着菜单 / 任一个位置面板时，再点这个按钮就是收起（与其它工具栏按钮一致）。
     const alreadyOpen = locationMenu !== null || locationCardOpen || locationShareOpen;
     setContextMenu(null);
+    setFontOpen(false);
     setEmojiOpen(false);
     setToolsOpen(false);
     setArkOpen(false);
@@ -7437,6 +7479,7 @@ function ChatPaneContent({
   function openLocationCardPanel() {
     setLocationMenu(null);
     setContextMenu(null);
+    setFontOpen(false);
     setEmojiOpen(false);
     setToolsOpen(false);
     setArkOpen(false);
@@ -7456,6 +7499,7 @@ function ChatPaneContent({
   function openLocationSharePanel() {
     setLocationMenu(null);
     setContextMenu(null);
+    setFontOpen(false);
     setEmojiOpen(false);
     setToolsOpen(false);
     setArkOpen(false);
@@ -7471,6 +7515,7 @@ function ChatPaneContent({
     const nextBody = editor ? serializeComposer(editor) : bodyRef.current;
     setComposerBody(nextBody);
     setMobileComposerExpanded(false);
+    setFontOpen(false);
     setEmojiOpen(false);
 
     window.requestAnimationFrame(() => {
@@ -7800,6 +7845,7 @@ function ChatPaneContent({
             ref={captureTimeline}
             data-snapshot-conversation={conversationScope}
             data-latest-message-id={visibleMessages.at(-1)?.id}
+            data-at-latest={atLatest ? 'true' : undefined}
             tabIndex={0}
             aria-label="聊天消息，方向键浏览消息，回车打开消息操作"
             onKeyDown={stableHandleTimelineKeyDown}
@@ -8250,6 +8296,75 @@ function ChatPaneContent({
     visualSelectedIds,
     waitingForEntry,
   ]);
+
+  const singleComposerTray: 'emoji' | 'font' | 'plus' | 'voice' | 'element' | null =
+    !conversation || !composerVisible || selectionMode || mobileComposerExpanded
+      ? null
+      : elementModeOpen && !restrictedSource
+        ? 'element'
+        : toolsOpen && resolveComposerActionRegistry(composerActions).plusPanel.length > 0
+          ? 'plus'
+          : composerFontAvailable && fontOpen
+            ? 'font'
+            : emojiOpen
+              ? 'emoji'
+              : voiceOpen &&
+                  tabActive &&
+                  !readOnly &&
+                  !restrictedSource &&
+                  mediaAttachments.length === 0 &&
+                  pendingSuperEmoji === null &&
+                  !flashOpen
+                ? 'voice'
+                : null;
+
+  useLayoutEffect(() => {
+    const prev = prevComposerTrayRef.current;
+    const convKey = conversation?.id ?? '';
+    prevComposerTrayRef.current = { conversationId: convKey, tray: singleComposerTray };
+    const captured = pendingComposerTrayTopRef.current;
+    pendingComposerTrayTopRef.current = null;
+    const node = composerRef.current;
+
+    if (!compactHeader || !node || prev.conversationId !== convKey || singleComposerTray === null) {
+      composerTrayAnimRef.current?.cancel();
+      composerTrayAnimRef.current = null;
+      return;
+    }
+
+    if (
+      prev.tray === singleComposerTray ||
+      captured?.conversationId !== convKey ||
+      typeof node.animate !== 'function' ||
+      prefersReducedMotion(node)
+    ) {
+      return;
+    }
+
+    const nextTop = node.getBoundingClientRect().top;
+    const deltaY = captured.top - nextTop;
+    // 仅向上展开/增高时做合成层托盘滑入；等高交接（键盘↔面板、表情↔更多）和变矮时原地淡入，避免底部露空或回弹。
+    if (deltaY <= 0.5) return;
+
+    composerTrayAnimRef.current?.cancel();
+    const anim = node.animate([{ translate: `0 ${deltaY}px` }, { translate: '0 0px' }], {
+      duration: surfaceMotionTiming.page,
+      easing: surfaceMotionTiming.easing,
+    });
+    composerTrayAnimRef.current = anim;
+    const clear = () => {
+      if (composerTrayAnimRef.current === anim) composerTrayAnimRef.current = null;
+    };
+    void anim.finished.then(clear, clear);
+  }, [compactHeader, conversation?.id, singleComposerTray]);
+
+  useLayoutEffect(
+    () => () => {
+      composerTrayAnimRef.current?.cancel();
+      composerTrayAnimRef.current = null;
+    },
+    [],
+  );
 
   if (!conversation) {
     return (
@@ -9442,6 +9557,7 @@ function ChatPaneContent({
 
       {composerVisible || selectionMode ? (
         <div
+          ref={composerRef}
           inert={composerCollapsed && !selectionMode && !compactHeader}
           className={cn(
             'composer',

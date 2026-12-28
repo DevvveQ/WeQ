@@ -2,9 +2,6 @@ import { ContactProfileDialog, GroupProfileDialog } from '../../components/lazyM
 import { ContactProfilePane, GroupProfilePane } from '../../components/ProfileEmptyPanes';
 import { ChatPane, type ChatPaneProps } from './chatPane';
 import { ToolDetailPane } from './toolsPane';
-import { RetainedTabs, TabActivity } from '../../components/RetainedTabs';
-import { ArrowLeft } from 'lucide-react';
-import { APP_NAVIGATION } from '../../lib/appNavigation';
 import { preferenceValue, useClientPreferences } from '../../lib/clientPreferences';
 import type { ProfileActionRegistry } from './profileActions';
 import type { ContactWorkspaceTab, GroupWorkspaceTab } from '../../lib/profileNavigation';
@@ -24,9 +21,6 @@ export function ChatMainContent({
   user,
   view,
   contactTab,
-  relationGraphSlot,
-  contactOverviewOpen = false,
-  onBackContactOverview,
   selectedContact,
   onPreviewContactChat,
   contactPreviewContent,
@@ -50,6 +44,7 @@ export function ChatMainContent({
   pagingLoadError,
   loadingNewer,
   locatingMessage,
+  entryCalibrationRevision,
   initialReadingPosition,
   atLatest,
   latestMessageSeq,
@@ -168,6 +163,7 @@ export function ChatMainContent({
   | 'pagingLoadError'
   | 'loadingNewer'
   | 'locatingMessage'
+  | 'entryCalibrationRevision'
   | 'initialReadingPosition'
   | 'atLatest'
   | 'latestMessageSeq'
@@ -268,9 +264,6 @@ export function ChatMainContent({
 > & {
   view: MainView;
   contactTab?: ContactTab;
-  relationGraphSlot?: React.ReactNode;
-  contactOverviewOpen?: boolean;
-  onBackContactOverview?: () => void;
   selectedContact?: Contact;
   onPreviewContactChat?: (contact: Contact) => void;
   contactPreviewContent?: React.ReactNode;
@@ -307,38 +300,13 @@ export function ChatMainContent({
   if (view === 'contacts') {
     return (
       <>
-        <div
-          className="weq-contact-overview"
-          hidden={Boolean(selectedContact || selectedGroupConversation)}
-        >
-          {contactOverviewOpen && onBackContactOverview ? (
-            <header className="weq-contact-overview-toolbar">
-              <button
-                type="button"
-                aria-label="返回联系人列表"
-                title="返回联系人列表"
-                onClick={onBackContactOverview}
-              >
-                <ArrowLeft size={20} aria-hidden />
-              </button>
-              <strong>{APP_NAVIGATION['group-intersection'].label}</strong>
-            </header>
-          ) : null}
-          <TabActivity active={!selectedContact && !selectedGroupConversation}>
-            <RetainedTabs
-              snapshotKey="contact-overview"
-              activeKey={contactOverviewOpen ? 'graph' : 'empty'}
-            >
-              {contactOverviewOpen && relationGraphSlot ? (
-                relationGraphSlot
-              ) : contactTab === 'groups' ? (
-                <GroupProfilePane />
-              ) : (
-                <ContactProfilePane />
-              )}
-            </RetainedTabs>
-          </TabActivity>
-        </div>
+        {!selectedContact && !selectedGroupConversation ? (
+          contactTab === 'groups' ? (
+            <GroupProfilePane />
+          ) : (
+            <ContactProfilePane />
+          )
+        ) : null}
         {selectedContact ? (
           <ContactProfileDialog
             embedded
@@ -403,6 +371,7 @@ export function ChatMainContent({
       pagingLoadError={pagingLoadError}
       loadingNewer={loadingNewer}
       locatingMessage={locatingMessage}
+      entryCalibrationRevision={entryCalibrationRevision}
       initialReadingPosition={initialReadingPosition}
       atLatest={atLatest}
       latestMessageSeq={latestMessageSeq}

@@ -26,9 +26,6 @@ function countSizeClass(value: number): string {
   return '';
 }
 
-/** 卡片宽度 / 间距（设计画幅 960px 内的固定值，舞台整体缩放）。 */
-const CARD_WIDTH = 336;
-const CARD_GAP = 18;
 /** 滚轮累计超过这个值转动一格；同一手势只转一格，停 260ms 后才解锁。 */
 const WHEEL_STEP = 56;
 const WHEEL_IDLE_MS = 260;
@@ -183,10 +180,6 @@ export function HomePage({ page, data, active }: ReportPageProps<HomePageData>):
     setWheel(Math.max(0, Math.min(cardCount - 1, next)));
   };
 
-  const viewportStyle = {
-    '--wheel-card-width': `${CARD_WIDTH}px`,
-    '--wheel-step': `${CARD_WIDTH + CARD_GAP}px`,
-  } as CSSProperties;
   const trackStyle = {
     '--wheel-index': activeIndex,
   } as CSSProperties;
@@ -211,7 +204,6 @@ export function HomePage({ page, data, active }: ReportPageProps<HomePageData>):
 
             <div
               className="weq-home-wheel-viewport"
-              style={viewportStyle}
               onPointerDown={onPointerDown}
               onPointerMove={onPointerMove}
               onPointerUp={onPointerUp}

@@ -1437,9 +1437,40 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
     id: 'data-saver',
     section: 'data-saver',
     label: '启用方式与行为',
-    aliases: ['省流量模式', '低数据模式', '计费网络', '节省流量', '暂停自动联网 AI'],
+    aliases: ['省流量模式', '低数据模式', '计费网络', '节省流量'],
     from: ['resource-loading', 'data-saver'],
   },
+  ...(
+    [
+      ['data-saver-on-metered', '使用流量时自动启用', []],
+      ['data-saver-image-loading', '聊天图片自动加载', []],
+      ['data-saver-preview-original', '预览时自动获取原图', ['省流量预览原图']],
+      [
+        'data-saver-preview-original-max-mib',
+        '自动获取原图大小上限',
+        ['省流量预览原图大小上限', '预览原图大小上限'],
+      ],
+      ['data-saver-avatars', '自动加载未缓存的头像', []],
+      ['data-saver-emoji', '自动下载表情图片', []],
+      ['data-saver-dress', '自动下载个性装扮', []],
+      ['data-saver-video-covers', '自动加载视频封面', []],
+      ['data-saver-prefetch', '预加载屏幕外媒体', []],
+      ['data-saver-link-previews', '自动获取链接预览', []],
+      ['data-saver-pause-ai', '暂停自动联网 AI', []],
+      ['data-saver-pause-batch', '暂停联网批量任务', []],
+      ['data-saver-pause-large', '暂停大文件下载', []],
+      ['data-saver-large-mib', '大文件暂停阈值', []],
+      ['data-saver-auto-resume', '限制解除后自动继续任务', []],
+    ] as const
+  ).map(
+    ([id, label, aliases]): ItemRedirect => ({
+      id,
+      section: 'data-saver',
+      label,
+      ...(aliases.length ? { aliases } : {}),
+      from: ['data-saver'],
+    }),
+  ),
   {
     id: 'default-message-font',
     section: 'chat-interaction',

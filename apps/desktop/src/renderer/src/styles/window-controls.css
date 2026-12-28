@@ -43,6 +43,45 @@ html[data-weq-inline-native-controls]
   :is(button, input, a, [role='button'], .weq-titlebar-search) {
   -webkit-app-region: no-drag;
 }
+html[data-weq-layout='single'][data-weq-inline-native-controls]
+  :is(
+    .weq-page-head,
+    .weq-announcements-head,
+    .group-album-dialog > header,
+    .weq-lucky-word-header,
+    .weq-market-head,
+    .weq-phone-backup-header,
+    .weq-monitor-head,
+    .weq-remote-account-tools,
+    .weq-report-root[data-immersive='true'] .weq-report-chrome
+  )[data-weq-window-chrome] {
+  -webkit-app-region: drag;
+}
+html[data-weq-layout='single'][data-weq-inline-native-controls]
+  :is(
+    .weq-page-head,
+    .weq-announcements-head,
+    .group-album-dialog > header,
+    .weq-lucky-word-header,
+    .weq-market-head,
+    .weq-phone-backup-header,
+    .weq-monitor-head,
+    .weq-remote-account-tools,
+    .weq-report-root[data-immersive='true'] .weq-report-chrome
+  )[data-weq-window-chrome]
+  :is(
+    button,
+    input,
+    select,
+    textarea,
+    summary,
+    a,
+    [role='button'],
+    [role='tab'],
+    .weq-titlebar-search
+  ) {
+  -webkit-app-region: no-drag;
+}
 
 .weq-native-window-header {
   display: flex;

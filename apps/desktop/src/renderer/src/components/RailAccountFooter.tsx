@@ -15,7 +15,7 @@
 
 import { useCallback, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { OverlayLayer } from './OverlayLayer';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import {
   LockKeyhole,
   Eye,
@@ -31,13 +31,11 @@ import {
   ExternalLink,
   Plus,
 } from 'lucide-react';
-import { trpc, client } from '../trpc/client';
-import { leaveAccountForBootstrap } from '../lib/leaveAccount';
-import { switchAccount, type SwitchTarget } from '../lib/switchAccount';
+import { trpc } from '../trpc/client';
+import { useLocalAccountSwitcher } from '../hooks/useLocalAccountSwitcher';
 import { useAppLock } from '../state/lock';
 import { usePrivacyStore } from '../state/privacy';
 import { useThemeStore } from '../state/theme';
-import { confirmMailAccountLeave } from '../state/mailDraft';
 import {
   fetchSystemAuthStatus,
   fetchTotpStatus,
@@ -50,8 +48,7 @@ import { LoadingIndicator } from './LoadingIndicator';
 import { QqAvatar } from './QqAvatar';
 import { IS_WEB, shellBridge } from '../lib/target.shared';
 import { useRemoteClient } from '../lib/remoteClient';
-import { accountGatewayPath, isAccountGateway, rememberRemoteAccount } from '../lib/accountGateway';
-import { clearRemoteWorkspace } from '../lib/remoteWebStartup';
+import { isAccountGateway } from '../lib/accountGateway';
 import '../styles/rail-account.css';
 import { useWorkspaceMenu } from '../state/workspaceMenu';
 import { useMenuCapture } from '../hooks/useMenuCapture';
@@ -98,13 +95,24 @@ export function RailAccountFooter({
   const resolvedTheme = useThemeStore((s) => s.resolved);
   const setThemePreference = useThemeStore((s) => s.setPreference);
   const pushToast = useToast((s) => s.push);
-  const queryClient = useQueryClient();
-  const utils = trpc.useUtils();
 
   const [open, setOpen] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const closePopover = useCallback(() => setOpen(false), []);
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const capturePending = useRef(false);
+  const {
+    busy,
+    configs,
+    instanceBridge,
+    instances,
+    localConfigs,
+    others,
+    signOut,
+    switchTo,
+    openInInstance,
+    openAccountPicker,
+    deleteAccount: removeAccount,
+  } = useLocalAccountSwitcher({ enabled: open, currentUin, onClose: closePopover });
 
   // 应用锁配置（解锁方式 / 总开关），供上锁按钮做可上锁判断。
   const lockSettings = trpc.bootstrap.getSettings.useQuery(undefined, {
@@ -235,133 +243,9 @@ export function RailAccountFooter({
   } | null>(null);
   const closeCtxMenu = useCallback(() => setCtxMenu(null), []);
 
-  async function deleteAccount(configId: string): Promise<void> {
-    if (busy) return;
-    setBusy(true);
-    setCtxMenu(null);
-    setOpen(false);
-    try {
-      await client.bootstrap.deleteAccountConfig.mutate({ configId });
-      // Refetch the account list
-      void configs.refetch();
-    } catch (e) {
-      showError('删除失败', errMsg(e));
-    } finally {
-      setBusy(false);
-    }
+  function deleteAccount(configId: string): Promise<void> {
+    return removeAccount(configId, () => setCtxMenu(null));
   }
-
-  // staleTime 0 + refetchOnMount always: the account配置 is written by
-  // openAccount, i.e. AFTER bootstrap already cached this query. Without an
-  // immediate refetch the popover would keep serving the pre-login list and a
-  // freshly added account wouldn't show up until the 5min default staleTime
-  // expired.
-  const configs = trpc.bootstrap.listAccountConfigs.useQuery(undefined, {
-    enabled: open && !isAccountGateway,
-    refetchOnWindowFocus: false,
-    staleTime: 0,
-    refetchOnMount: 'always',
-  });
-  const instanceBridge =
-    typeof window === 'undefined' ? undefined : shellBridge()?.accountInstances;
-  const instanceConfigs = useQuery({
-    queryKey: ['desktop-account-instances'],
-    queryFn: () => instanceBridge?.list() ?? [],
-    enabled: open && !!instanceBridge,
-    staleTime: 0,
-  });
-
-  // 当前打开的是哪一条账号记录 —— 必须按 configId 认，不能按 uin：同一个 QQ
-  // 号可以同时存在「在线账号」和「静态账号」两条记录，只比 uin 会把另一条
-  // 也当成自己而从列表里滤掉，于是永远切不过去。
-  const currentConfig = trpc.account.getAccountConfig.useQuery(undefined, {
-    enabled: open,
-    refetchOnWindowFocus: false,
-    staleTime: 0,
-  });
-  const currentConfigId = currentConfig.data?.configId ?? null;
-
-  async function signOut(): Promise<void> {
-    if (busy) return;
-    setBusy(true);
-    if (!(await confirmMailAccountLeave())) {
-      setBusy(false);
-      return;
-    }
-    if (isAccountGateway) {
-      rememberRemoteAccount(undefined);
-      clearRemoteWorkspace();
-      await fetch(accountGatewayPath('/_weq/leave-account'), { method: 'POST' }).catch(
-        () => undefined,
-      );
-      location.assign('/_weq/accounts');
-      return;
-    }
-    setOpen(false);
-    try {
-      await leaveAccountForBootstrap(queryClient);
-    } catch (e) {
-      showError('退出失败', errMsg(e));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  // 切号流程本体在 lib/switchAccount.ts —— 外部 MCP 触发的切换也走同一份实现。
-  async function switchTo(cfg: SwitchTarget): Promise<void> {
-    if (busy) return;
-    setBusy(true);
-    setOpen(false);
-    try {
-      await switchAccount({
-        queryClient,
-        utils,
-        target: cfg,
-        currentConfigId,
-        currentUin,
-        onError: (e) => showError('切换账号失败', errMsg(e)),
-      });
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function openInInstance(configId: string): Promise<void> {
-    if (busy || !instanceBridge) return;
-    setBusy(true);
-    try {
-      await instanceBridge.open(configId);
-      setOpen(false);
-    } catch (error) {
-      showError('无法打开账号窗口', errMsg(error));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function openAccountPicker(): Promise<void> {
-    if (busy || !instanceBridge?.newWindow) return;
-    setBusy(true);
-    try {
-      await instanceBridge.newWindow();
-      setOpen(false);
-    } catch (error) {
-      showError('无法新建窗口', errMsg(error));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  // configId 尚未取到时退回按 uin 过滤（旧行为），避免把当前账号也列出来。
-  const localConfigs = new Map((configs.data ?? []).map((cfg) => [cfg.configId, cfg]));
-  const desktopAccounts = instanceBridge ? (instanceConfigs.data ?? []) : [];
-  const instances = new Map(desktopAccounts.map((cfg) => [cfg.configId, cfg]));
-  const accounts = new Map(
-    [...(configs.data ?? []), ...desktopAccounts].map((cfg) => [cfg.configId, cfg]),
-  );
-  const others = Array.from(accounts.values()).filter((c) =>
-    currentConfigId ? c.configId !== currentConfigId : c.uin !== currentUin,
-  );
 
   const controls = (
     <div className="weq-workspace-controls" aria-label="应用控制">

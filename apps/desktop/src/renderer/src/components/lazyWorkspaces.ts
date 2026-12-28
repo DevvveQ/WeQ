@@ -114,6 +114,15 @@ export const GuildDirectDialog = lazyPanel<
   () => import('./GuildDirectDialog').then((m) => ({ default: m.GuildDirectDialog })),
   surfaceLoading('频道私聊', { width: 1100, height: 'min(86vh, 740px)' }),
 );
+export const RelationGraphView = lazyPanel<
+  NonNullable<ComponentProps<typeof import('./relationGraph/RelationGraphView').RelationGraphView>>
+>(
+  () =>
+    import('./relationGraph/RelationGraphView').then((m) => ({
+      default: m.RelationGraphView,
+    })),
+  'inline',
+);
 export const AnnualReportView = lazyPanel<
   NonNullable<
     ComponentProps<typeof import('../views/annual-report/AnnualReportView').AnnualReportView>

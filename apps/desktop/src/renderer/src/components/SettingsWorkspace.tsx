@@ -1,6 +1,4 @@
 import {
-  lazy,
-  Suspense,
   useCallback,
   useEffect,
   useEffectEvent,
@@ -23,6 +21,8 @@ import { pageSnapshots } from '../lib/pageSnapshots';
 import { useSurfaceEscape } from '../lib/surfaceEscape';
 import { useRemoteClient } from '../lib/remoteClient';
 import { clientSurface } from '../lib/clientSurface';
+import { hasActiveModal } from '../lib/overlayStack';
+import { IS_MAC } from '../lib/target.shared';
 import { flushSettingsSaves, hasPendingSettingsSaves } from '../lib/settingsSaveQueue';
 import { useEnhancementUpdateBadge } from '../lib/unreadMarkers';
 import { useAppLock } from '../state/lock';
@@ -51,6 +51,7 @@ import {
 } from './settings/navigation';
 import { SettingsPageIcon } from './settings/pageIcons';
 import { preloadSettingsPage } from './settings/lazyPages';
+import SettingsSearchResults from './settings/SettingsSearchResults';
 import type { SettingsSearchTarget } from './settings/searchTarget';
 import '../styles/settings-responsive.css';
 import '../styles/settings-navigation.css';
@@ -58,7 +59,6 @@ import '../styles/mobile-web.css';
 import '../styles/app-search.css';
 
 const DEFAULT_SETTINGS_PAGE: SettingsPageId = 'overview';
-const SettingsSearchResults = lazy(() => import('./settings/SettingsSearchResults'));
 
 export type SettingsWorkspaceProps = {
   open: boolean;
@@ -193,6 +193,44 @@ function SettingsContent({
   useEffect(() => {
     if (!open) setQuery(null);
   }, [open]);
+  const openSettingsSearch = useEffectEvent(() => {
+    const focus = () => {
+      setQuery((current) => current ?? '');
+      requestAnimationFrame(() => {
+        searchInput.current?.focus();
+        searchInput.current?.select();
+      });
+    };
+    if (singleColumn && mobileDetailOpen) {
+      requestNavigation(() => {
+        setMobileDetailOpen(false);
+        focus();
+      });
+    } else {
+      focus();
+    }
+  });
+  useEffect(() => {
+    if (!open || locked || (embedded && !tabActive)) return;
+    const onShortcut = (event: KeyboardEvent) => {
+      const modifier = IS_MAC ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+      if (
+        !modifier ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.keyCode === 229 ||
+        event.altKey ||
+        event.shiftKey ||
+        event.key.toLowerCase() !== 'f' ||
+        hasActiveModal()
+      )
+        return;
+      event.preventDefault();
+      openSettingsSearch();
+    };
+    window.addEventListener('keydown', onShortcut);
+    return () => window.removeEventListener('keydown', onShortcut);
+  }, [open, locked, embedded, tabActive]);
   const [mobileDetailOpen, setMobileDetailOpen] = useState(!singleColumn || hasExplicitTarget);
   const [detailFromDirectory, setDetailFromDirectory] = useState(!hasExplicitTarget);
   const [detailReturns, setDetailReturns] = useState<
@@ -432,16 +470,43 @@ function SettingsContent({
             event.preventDefault();
             event.stopPropagation();
             closeSearch();
-          } else if (event.key === 'Enter' || event.key === 'ArrowDown') {
-            const first = nav?.querySelector<HTMLButtonElement>('.weq-settings-results button');
-            if (!first) return;
+          } else if (
+            event.key === 'Enter' ||
+            event.key === 'ArrowDown' ||
+            event.key === 'ArrowUp'
+          ) {
+            const buttons = [
+              ...(nav?.querySelectorAll<HTMLButtonElement>('.weq-settings-results button') ?? []),
+            ];
+            if (!buttons.length) return;
             event.preventDefault();
-            if (event.key === 'Enter') first.click();
-            else first.focus();
+            if (event.key === 'Enter') buttons[0]?.click();
+            else if (event.key === 'ArrowDown') buttons[0]?.focus();
+            else buttons.at(-1)?.focus();
           }
         }}
       />
-      <button type="button" aria-label="关闭搜索" onClick={closeSearch}>
+      {query ? (
+        <button
+          type="button"
+          className="weq-settings-search-clear"
+          aria-label="清空搜索"
+          title="清空搜索"
+          onClick={() => {
+            setQuery('');
+            searchInput.current?.focus();
+          }}
+        >
+          <X size={13} aria-hidden />
+        </button>
+      ) : null}
+      <button
+        type="button"
+        className="weq-settings-search-close"
+        aria-label="关闭搜索"
+        title="关闭搜索"
+        onClick={closeSearch}
+      >
         <X size={17} aria-hidden />
       </button>
     </div>
@@ -453,7 +518,8 @@ function SettingsContent({
         className="weq-settings-search-open"
         type="button"
         aria-label="搜索设置"
-        title="搜索设置"
+        aria-keyshortcuts={IS_MAC ? 'Meta+F' : 'Control+F'}
+        title={IS_MAC ? '搜索设置（⌘F）' : '搜索设置（Ctrl+F）'}
         onClick={() => setQuery('')}
       >
         <Search size={singleColumn ? 22 : 17} aria-hidden />
@@ -484,12 +550,39 @@ function SettingsContent({
         {singleColumn && !mobileDetailOpen ? directoryHeader : <strong>设置</strong>}
       </header>
       <nav ref={setNav} className="weq-settings-nav" aria-label="设置页面">
-        {!singleColumn && <div className="weq-settings-nav-heading">{directoryHeader}</div>}
+        {!singleColumn && (
+          <div className={`weq-settings-nav-heading${searching ? ' is-searching' : ''}`}>
+            {directoryHeader}
+          </div>
+        )}
         {keyword && (
-          <div className="weq-settings-nav-groups weq-settings-results">
-            <Suspense fallback={<p role="status">正在搜索…</p>}>
-              <SettingsSearchResults keyword={keyword} surface={surface} onSelect={selectResult} />
-            </Suspense>
+          <div
+            className="weq-settings-nav-groups weq-settings-results"
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing) return;
+              if (event.key === 'Escape') {
+                event.preventDefault();
+                event.stopPropagation();
+                closeSearch();
+                return;
+              }
+              if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+              const buttons = [
+                ...event.currentTarget.querySelectorAll<HTMLButtonElement>('button'),
+              ];
+              if (!buttons.length) return;
+              const index = buttons.indexOf(event.target as HTMLButtonElement);
+              if (index < 0) return;
+              event.preventDefault();
+              event.stopPropagation();
+              if (event.key === 'Home') buttons[0]?.focus();
+              else if (event.key === 'End') buttons.at(-1)?.focus();
+              else if (event.key === 'ArrowDown') buttons[(index + 1) % buttons.length]?.focus();
+              else if (index === 0) searchInput.current?.focus();
+              else buttons[index - 1]?.focus();
+            }}
+          >
+            <SettingsSearchResults keyword={keyword} surface={surface} onSelect={selectResult} />
           </div>
         )}
         <div className="weq-settings-nav-groups" hidden={Boolean(keyword)}>

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Plus, Search, UsersRound } from 'lucide-react';
+import { Plus, Search, UserRound, Users, UsersRound } from 'lucide-react';
 import { useFriendDirectory } from './FriendDirectoryControls.shared';
 import { useRenderDocument } from '../lib/renderDocument';
 import type { QQExactLookupKind } from './QQExactLookup';
@@ -10,17 +10,23 @@ export function FriendGroupCreateMenu({
   showGroup = true,
   searching = false,
   onCloseSearch,
+  onExportContacts,
+  onExportGroups,
 }: {
   onLookup: (kind: QQExactLookupKind) => void;
   showGroup?: boolean;
   searching?: boolean;
   onCloseSearch?: () => void;
+  onExportContacts?: () => void;
+  onExportGroups?: () => void;
 }) {
   const directory = useFriendDirectory();
   const document = useRenderDocument();
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
+  const hasExport = Boolean(onExportContacts || onExportGroups);
+  const label = hasExport ? '添加联系人、分组或导出名单' : '添加联系人或分组';
   useEffect(() => {
     if (!open) return;
     root.current?.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')?.focus();
@@ -46,8 +52,8 @@ export function FriendGroupCreateMenu({
       <button
         ref={trigger}
         type="button"
-        title={searching ? '退出搜索联系人' : '添加联系人或分组'}
-        aria-label={searching ? '退出搜索联系人' : '添加联系人或分组'}
+        title={searching ? '退出搜索联系人' : label}
+        aria-label={searching ? '退出搜索联系人' : label}
         aria-haspopup={searching ? undefined : 'menu'}
         aria-expanded={searching ? undefined : open}
         onClick={() => {
@@ -67,7 +73,7 @@ export function FriendGroupCreateMenu({
         <div
           className="weq-directory-scope-menu"
           role="menu"
-          aria-label="添加联系人菜单"
+          aria-label={hasExport ? '添加或导出菜单' : '添加联系人菜单'}
           onKeyDown={(event) => {
             const buttons = [
               ...(root.current?.querySelectorAll<HTMLButtonElement>(
@@ -109,22 +115,48 @@ export function FriendGroupCreateMenu({
             群号搜索
           </button>
           {showGroup && (
+            <>
+              <div className="weq-directory-scope-divider" role="separator" />
+              <button
+                type="button"
+                role="menuitem"
+                disabled={!directory?.available || directory.busy}
+                title={directory?.error}
+                onClick={() => {
+                  setOpen(false);
+                  directory?.create();
+                }}
+              >
+                <Plus size={16} />
+                新建分组
+              </button>
+            </>
+          )}
+          {hasExport && <div className="weq-directory-scope-divider" role="separator" />}
+          {onExportContacts && (
             <button
               type="button"
               role="menuitem"
-              disabled={!directory?.available || directory.busy}
-              title={directory?.error}
-              onKeyDown={(event) => {
-                if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key))
-                  event.preventDefault();
-              }}
               onClick={() => {
                 setOpen(false);
-                directory?.create();
+                onExportContacts();
               }}
             >
-              <Plus size={16} />
-              新建分组
+              <UserRound size={16} />
+              导出联系人名单
+            </button>
+          )}
+          {onExportGroups && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setOpen(false);
+                onExportGroups();
+              }}
+            >
+              <Users size={16} />
+              导出群聊名单
             </button>
           )}
         </div>

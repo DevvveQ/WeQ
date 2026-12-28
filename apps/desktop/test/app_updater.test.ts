@@ -46,7 +46,11 @@ vi.mock('electron-updater', async () => {
     },
   };
 });
-vi.mock('../src/main/update/mirrors', () => ({ FILE_MIRRORS: [], resolveBestMirror: vi.fn() }));
+vi.mock('../src/main/update/mirrors', () => ({
+  FILE_MIRRORS: [],
+  resolveBestMirror: vi.fn(),
+  rankMirrorsByBandwidth: vi.fn(async (bases: string[]) => bases),
+}));
 vi.mock('../src/main/weq_assistant/update_tweet', () => ({ announceUpdateAvailableSafe: vi.fn() }));
 vi.mock('../src/main/update/mac', () => ({
   usesMacVerifiedArchiveUpdater: () => fixture.macVerifiedArchive,
@@ -364,7 +368,8 @@ describe.each(['win32', 'linux'])('更新安装动作（%s）', (platform) => {
       includePrerelease: true,
       hasUpdate: true,
     });
-    expect(mirrors.resolveBestMirror).toHaveBeenCalledWith(undefined, true, true, true);
+    expect(mirrors.resolveBestMirror).toHaveBeenCalledWith(undefined, true, false, true);
+    expect(mirrors.rankMirrorsByBandwidth).not.toHaveBeenCalled();
     await updater.startDownload();
     expect(autoUpdater.allowPrerelease).toBe(true);
     expect(autoUpdater.channel).toBe('beta');
@@ -675,4 +680,44 @@ describe('AUR 托管的副本', () => {
       Object.defineProperty(process, 'platform', { value: previous, configurable: true });
     }
   });
+});
+
+it('检查阶段不测速，仅在非省流量真实下载多源更新时测速一次并更新选中源', async () => {
+  const { updater, events } = await ready();
+  const state = await import('../src/main/update/state');
+  const mirrors = await import('../src/main/update/mirrors');
+  vi.mocked(mirrors.resolveBestMirror).mockResolvedValue({
+    version: '1.1.0',
+    fileName: 'weQ-1.1.0-mac-arm64.zip',
+    base: 'https://slow.invalid',
+    ranked: ['https://slow.invalid', 'https://fast.invalid'],
+  });
+  vi.mocked(mirrors.rankMirrorsByBandwidth).mockResolvedValue([
+    'https://fast.invalid',
+    'https://slow.invalid',
+  ]);
+
+  await updater.checkForUpdate(true);
+  expect(mirrors.resolveBestMirror).toHaveBeenCalledWith(undefined, false, false, true);
+  expect(mirrors.rankMirrorsByBandwidth).not.toHaveBeenCalled();
+
+  fixture.restricted = true;
+  await updater.startDownload();
+  expect(mirrors.rankMirrorsByBandwidth).not.toHaveBeenCalled();
+
+  fixture.restricted = false;
+  await updater.startDownload();
+  expect(mirrors.rankMirrorsByBandwidth).toHaveBeenCalledTimes(1);
+  expect(mirrors.rankMirrorsByBandwidth).toHaveBeenCalledWith(
+    ['https://slow.invalid', 'https://fast.invalid'],
+    'weQ-1.1.0-mac-arm64.zip',
+  );
+  expect(state.getUpdateState()?.base).toBe('https://fast.invalid');
+  expect(events).toContainEqual(
+    expect.objectContaining({ kind: 'chosen', base: 'https://fast.invalid' }),
+  );
+
+  // 同版本再次下载复用已测速顺序，不重复拉取 1 MiB 探测分片。
+  await updater.startDownload();
+  expect(mirrors.rankMirrorsByBandwidth).toHaveBeenCalledTimes(1);
 });

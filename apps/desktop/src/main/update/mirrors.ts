@@ -85,12 +85,59 @@ export interface BestMirror {
   base: string;
   /** Version parsed from that mirror's latest.yml. */
   version: string;
+  /** Target asset filename selected for this platform/arch (for download-time speed probes). */
+  fileName?: string;
   /** Every healthy release base, best first (download fallback order). */
   ranked: string[];
 }
 
 const VERSION_RE = /^version:\s*(.+)$/m;
 const PATH_RE = /^path:\s*(.+)$/m;
+
+function unquoteYamlValue(value: string): string {
+  return value.trim().replace(/^(['"])(.*)\1$/, '$2');
+}
+
+/**
+ * Pick the asset filename used for bandwidth probing.
+ *
+ * On macOS `latest-mac.yml` merges both x64 and arm64 entries while keeping x64
+ * in the legacy top-level `path:` field, so probing `path:` directly fetches
+ * `mac-x64.zip` on Apple Silicon Macs too. Match `MacUpdater.filterFilesForArch`
+ * by picking the current architecture's `.zip` entry from `files:`.
+ */
+export function selectManifestFileName(
+  text: string,
+  platform: NodeJS.Platform = process.platform,
+  arch: string = process.arch,
+): string | undefined {
+  const topPath = PATH_RE.exec(text)?.[1];
+  const fallbackPath = topPath ? unquoteYamlValue(topPath) : undefined;
+  const files: string[] = [];
+  let inFiles = false;
+  for (const line of text.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const indent = line.length - line.trimStart().length;
+    if (indent === 0) {
+      inFiles = trimmed === 'files:';
+      continue;
+    }
+    if (!inFiles) continue;
+    const urlMatch = /^-\s+url:\s*(.+)$/.exec(trimmed);
+    if (urlMatch?.[1]) files.push(unquoteYamlValue(urlMatch[1]));
+  }
+  if (platform === 'darwin' && files.length > 0) {
+    const isArm64 = (name: string) => name.includes('arm64');
+    const archFiles =
+      arch === 'arm64' && files.some(isArm64)
+        ? files.filter(isArm64)
+        : files.filter((name) => !isArm64(name));
+    const pool = archFiles.length > 0 ? archFiles : files;
+    return pool.find((name) => name.toLowerCase().endsWith('.zip')) ?? pool[0] ?? fallbackPath;
+  }
+  return fallbackPath ?? files[0];
+}
 
 /**
  * Resolve with the first `n` *fulfilled* results out of `promises`, ignoring
@@ -159,8 +206,7 @@ async function probe(
     if (!version) throw new Error('manifest has no version');
     if (!semver.valid(version) || !semver.eq(version, release.version))
       throw new Error('更新清单与已选择发布的版本不一致');
-    const p = PATH_RE.exec(text);
-    const fileName = p?.[1]?.trim();
+    const fileName = selectManifestFileName(text);
     if (!fileName) throw new Error('manifest has no path');
     return { base, version, fileName, ms: performance.now() - t0 };
   } finally {
@@ -210,9 +256,53 @@ async function measureBandwidth(base: string, fileName: string): Promise<number 
   }
 }
 
+function mergeBandwidthRanking(
+  latencyOrder: string[],
+  candidates: string[],
+  measuredSpeeds: (number | null)[],
+): string[] {
+  const measured = candidates
+    .map((base, i) => ({ base, bps: measuredSpeeds[i] }))
+    .filter((x): x is { base: string; bps: number } => x.bps != null)
+    .sort((a, b) => b.bps - a.bps)
+    .map((x) => x.base);
+  const measuredSet = new Set(measured);
+  const probedSet = new Set(candidates);
+  // No usable measurements (everything stripped Range / timed out): keep the
+  // phase-1 latency order rather than demoting the mirrors we couldn't probe.
+  // Otherwise: measured-fastest first, unprobed mirrors keep their latency
+  // order, and probed mirrors whose measurement failed sink to the very end
+  // rather than silently keeping a latency rank a real transfer didn't earn.
+  if (measured.length === 0) return latencyOrder;
+  return [
+    ...measured,
+    ...latencyOrder.filter((b) => !probedSet.has(b)),
+    ...candidates.filter((b) => !measuredSet.has(b)),
+  ];
+}
+
 /**
- * Two-phase mirror selection: screen `latest.yml` everywhere, then rank the
- * fastest few by real download bandwidth. Throws if no mirror is reachable.
+ * Rank the leading mirrors by real ranged download bandwidth.
+ * Invoked only when an actual update download starts, avoiding hourly 1 MB
+ * probes on idle clients.
+ */
+export async function rankMirrorsByBandwidth(
+  bases: string[],
+  fileName: string,
+  sample = true,
+): Promise<string[]> {
+  if (!sample || bases.length <= 1 || !fileName) return bases;
+  const candidates = bases.slice(0, SPEED_PROBE_COUNT);
+  const measuredSpeeds = await Promise.all(
+    candidates.map((base) => measureBandwidth(base, fileName)),
+  );
+  return mergeBandwidthRanking(bases, candidates, measuredSpeeds);
+}
+
+/**
+ * Two-phase mirror selection: screen `latest.yml` everywhere, and optionally
+ * rank the fastest few by real download bandwidth. Throws if no mirror is
+ * reachable.
  */
 export async function resolveBestMirror(
   timeoutMs = SCREEN_TIMEOUT_MS,
@@ -246,14 +336,15 @@ export async function resolveBestMirror(
     probes.push(...batch);
     if ((await Promise.allSettled(batch)).some((item) => item.status === 'fulfilled')) break;
   }
-  const earlyOk = (await firstNFulfilled(probes, SPEED_PROBE_COUNT)).sort((a, b) => a.ms - b.ms);
+  const earlyCandidates = sample
+    ? (await firstNFulfilled(probes, SPEED_PROBE_COUNT))
+        .sort((a, b) => a.ms - b.ms)
+        .slice(0, SPEED_PROBE_COUNT)
+    : [];
   // Kick off bandwidth probes now; they keep running while the tail settles.
-  const earlyCandidates = earlyOk.slice(0, SPEED_PROBE_COUNT);
-  const earlySpeeds = Promise.all(
-    earlyCandidates.map((c) =>
-      sample ? measureBandwidth(c.base, c.fileName) : Promise.resolve(null),
-    ),
-  );
+  const earlySpeeds = sample
+    ? Promise.all(earlyCandidates.map((c) => measureBandwidth(c.base, c.fileName)))
+    : Promise.resolve<(number | null)[]>([]);
 
   // Now wait for the rest of Phase 1 so the fallback list stays complete.
   const settled = await Promise.allSettled(probes);
@@ -265,38 +356,27 @@ export async function resolveBestMirror(
   const winner = ok[0];
   if (!winner) throw new Error('无法连接更新服务器（所有加速站均不可用，请检查网络）');
 
-  // Phase 2 results. Only the probe uses the installer URL; the winner's feed
-  // is still its release base (electron-updater joins base + fileName itself).
-  const candidates = ok.slice(0, SPEED_PROBE_COUNT);
-  const earlyBps = await earlySpeeds;
-  const speeds = candidates.map((c) => {
-    const i = earlyCandidates.findIndex((e) => e.base === c.base);
-    if (i === -1) return sample ? measureBandwidth(c.base, c.fileName) : Promise.resolve(null);
-    return Promise.resolve(earlyBps[i] ?? null);
-  });
-  const measuredSpeeds = await Promise.all(speeds);
   const latencyOrder = ok.map((p) => p.base);
-  const measured = candidates
-    .map((c, i) => ({ base: c.base, bps: measuredSpeeds[i] }))
-    .filter((x): x is { base: string; bps: number } => x.bps != null)
-    .sort((a, b) => b.bps - a.bps)
-    .map((x) => x.base);
-  const measuredSet = new Set(measured);
-  const probedSet = new Set(candidates.map((c) => c.base));
-
-  // No usable measurements (everything stripped Range / timed out): keep the
-  // phase-1 latency order rather than demoting the mirrors we couldn't probe.
-  // Otherwise: measured-fastest first, unprobed mirrors keep their latency
-  // order, and probed mirrors whose measurement failed sink to the very end
-  // rather than silently keeping a latency rank a real transfer didn't earn.
-  const ranked =
-    measured.length === 0
-      ? latencyOrder
-      : [
-          ...measured,
-          ...latencyOrder.filter((b) => !probedSet.has(b)),
-          ...candidates.map((c) => c.base).filter((b) => !measuredSet.has(b)),
-        ];
+  let ranked = latencyOrder;
+  if (sample) {
+    // Phase 2 results. Only the probe uses the installer URL; the winner's feed
+    // is still its release base (electron-updater joins base + fileName itself).
+    const candidates = ok.slice(0, SPEED_PROBE_COUNT);
+    const earlyBps = await earlySpeeds;
+    const measuredSpeeds = await Promise.all(
+      candidates.map((c) => {
+        const i = earlyCandidates.findIndex((e) => e.base === c.base);
+        return i === -1
+          ? measureBandwidth(c.base, c.fileName)
+          : Promise.resolve(earlyBps[i] ?? null);
+      }),
+    );
+    ranked = mergeBandwidthRanking(
+      latencyOrder,
+      candidates.map((c) => c.base),
+      measuredSpeeds,
+    );
+  }
   // 未在冷启动探测的源留作实际下载失败后的候选，不为检查更新预拉所有站点。
   ranked.push(...orderSources(ordered).filter((base) => !ranked.includes(base)));
 
@@ -305,6 +385,7 @@ export async function resolveBestMirror(
   return {
     base: ranked[0] ?? winner.base,
     version: release.version,
+    fileName: winner.fileName,
     ranked,
     channel: release.channel,
   };

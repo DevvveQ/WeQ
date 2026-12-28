@@ -42,6 +42,7 @@ import {
 } from '@weq/desktop/main/context/app_context';
 import { getIntentSenseLocalEngine } from '@weq/desktop/main/intent_sense/bridge';
 import { assistantResourceServer } from '@weq/desktop/main/weq_assistant/server';
+import { markQqSyncClosing, shutdownQqSyncIfIdle } from '@weq/desktop/main/qq_sync/runtime';
 import { appRouter } from '@weq/desktop/main/ipc/router';
 import { currentGroupCall } from '@weq/desktop/main/group_call';
 import { startAnnouncements } from '@weq/desktop/main/announcements';
@@ -227,7 +228,19 @@ async function main(): Promise<void> {
     closeSockets();
     getAppContext().bootstrap?.enhancements.updates.stop();
     void assistantResourceServer.shutdown();
-    const servicesStopped = Promise.allSettled([performanceMonitor.dispose(), intentEngine.stop()]);
+    const qqSyncRoot = getAppContext().bootstrap?.qqSyncRoot;
+    const qqSyncStopped = (async () => {
+      if (qqSyncRoot) markQqSyncClosing(qqSyncRoot);
+      await getAppContext()
+        .services?.qqClientSync?.dispose()
+        .catch(() => undefined);
+      if (qqSyncRoot) await shutdownQqSyncIfIdle(qqSyncRoot, 1000, { closing: true });
+    })();
+    const servicesStopped = Promise.allSettled([
+      performanceMonitor.dispose(),
+      intentEngine.stop(),
+      qqSyncStopped,
+    ]);
     server.close(() => {
       void servicesStopped.finally(async () => {
         await flushFileLogger();

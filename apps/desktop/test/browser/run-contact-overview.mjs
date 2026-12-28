@@ -41,7 +41,7 @@ try {
   const output = process.env.WEQ_OVERVIEW_ARTIFACTS;
   if (output) await mkdir(output, { recursive: true });
   let cases = 0;
-  for (const width of [320, 390, 1180]) {
+  for (const width of [320, 375, 390, 430, 1180]) {
     const page = await browser.newPage({
       viewport: { width, height: 900 },
       reducedMotion: 'reduce',
@@ -56,10 +56,8 @@ try {
     await page.goto(
       `http://127.0.0.1:${server.httpServer.address().port}/test/browser/contact-overview.html`,
     );
-    const sidebar = page.locator('.app-shell-root > .app-shell > .sidebar');
-    const row = sidebar.locator('.sidebar-header .contact-notice-row');
-    await row.waitFor();
-    for (const preset of ['classic', 'retro', 'qqnt'])
+    await page.waitForFunction(() => Boolean(window.contactOverviewQa));
+    for (const preset of ['classic', 'retro', 'qqnt', 'yunli'])
       for (const theme of ['light', 'dark']) {
         await page.evaluate(
           ({ theme, preset }) => {
@@ -71,86 +69,113 @@ try {
           },
           { theme, preset },
         );
-        assert.deepEqual(await row.locator(':scope > button').allTextContents(), [
-          '好友通知',
-          '群通知',
-          '群交集',
-        ]);
-        assert.equal(
-          await row.locator('.notice-entry-text:visible').count(),
-          3,
-          JSON.stringify({
-            width,
-            preset,
-            theme,
-            buttons: await row.locator(':scope > button').evaluateAll((buttons) =>
-              buttons.map((button) => ({
-                width: button.clientWidth,
-                font: getComputedStyle(button).font,
-                padding: getComputedStyle(button).padding,
-                text: button.textContent,
-                display: getComputedStyle(button.querySelector('.notice-entry-text')).display,
-              })),
-            ),
-          }),
-        );
-        assert.equal(
-          await row.evaluate((node) => {
-            const buttons = [...node.querySelectorAll('button')];
-            return buttons.every((button, index) => {
-              const box = button.getBoundingClientRect();
-              const text = button.querySelector('.notice-entry-text');
-              const textBox = text.getBoundingClientRect();
-              const next = buttons[index + 1]?.getBoundingClientRect();
-              return (
-                (!next || box.right <= next.left) &&
-                (getComputedStyle(text).display === 'none' ||
-                  (textBox.left >= box.left && textBox.right <= box.right + 1))
-              );
-            });
-          }),
-          true,
-          `${width}/${preset}/${theme}: entries fit`,
-        );
-        if (width <= 760) {
-          await sidebar
-            .locator('.contact-tab-switch')
-            .getByRole('button', { name: '群聊', exact: true })
-            .click();
-          await sidebar.locator('[data-directory-scroll]').evaluate((node) => {
-            node.scrollTop = 500;
+        const checkRelhome = async () => {
+          await page.locator('.chat-main .weq-relhome').waitFor({ state: 'visible' });
+          await page.locator('.weq-relhome-stats > div').first().waitFor({ state: 'visible' });
+          const clipCheck = await page.evaluate(() => {
+            const relhome = document.querySelector('.weq-relhome');
+            const embed = document.querySelector('.weq-graph-embed-home');
+            const inner = document.querySelector('.weq-relhome-inner');
+            if (!relhome || !embed || !inner) {
+              return {
+                missing: [!relhome && 'relhome', !embed && 'embed', !inner && 'inner'].filter(
+                  Boolean,
+                ),
+              };
+            }
+            const rr = relhome.getBoundingClientRect();
+            const er = embed.getBoundingClientRect();
+            const style = getComputedStyle(relhome);
+            const contentLeft =
+              rr.left + relhome.clientLeft + (Number.parseFloat(style.paddingLeft) || 0);
+            const contentRight =
+              rr.left +
+              relhome.clientLeft +
+              relhome.clientWidth -
+              (Number.parseFloat(style.paddingRight) || 0);
+            const statCards = [...document.querySelectorAll('.weq-relhome-stats > div')];
+            const requiredSelectors = [
+              '.weq-relhome-badge',
+              '.weq-relhome-title',
+              '.weq-relhome-sub',
+              '.weq-relhome-cta',
+              '.weq-relhome-refresh',
+              '.weq-relhome-hint',
+            ];
+            const missing = requiredSelectors.filter((sel) => !document.querySelector(sel));
+            const items = [
+              inner,
+              ...requiredSelectors.map((sel) => document.querySelector(sel)).filter(Boolean),
+              ...statCards,
+            ];
+            const clipped = items
+              .map((el) => {
+                const r = el.getBoundingClientRect();
+                return {
+                  cls: el.className || el.tagName,
+                  left: Math.round(r.left - contentLeft),
+                  right: Math.round(r.right - contentRight),
+                };
+              })
+              .filter((x) => x.left < -1 || x.right > 1);
+            return {
+              missing,
+              statCount: statCards.length,
+              relhomeOverflow: relhome.scrollWidth - relhome.clientWidth,
+              embedOverflow: embed.scrollWidth - embed.clientWidth,
+              embedRightDiff: Math.abs(Math.round(rr.right - er.right)),
+              clipped,
+            };
           });
-        }
-        if (output && preset === 'classic')
-          await page.screenshot({ path: resolve(output, `${width}-${theme}-list.png`) });
-        await row.getByRole('button', { name: '群交集', exact: true }).click();
-        await page.locator('.chat-main .weq-relhome').waitFor({ state: 'visible' });
-        if (width <= 760) {
-          assert.equal(
-            await page.locator('.app-shell-root').getAttribute('data-mobile-detail'),
-            'true',
+          assert.deepEqual(
+            {
+              missing: clipCheck.missing,
+              statCount: clipCheck.statCount,
+              relhomeOverflow: clipCheck.relhomeOverflow > 1,
+              embedOverflow: clipCheck.embedOverflow > 1,
+              embedRightDiff: clipCheck.embedRightDiff > 1,
+              clipped: clipCheck.clipped,
+            },
+            {
+              missing: [],
+              statCount: 3,
+              relhomeOverflow: false,
+              embedOverflow: false,
+              embedRightDiff: false,
+              clipped: [],
+            },
+            `${width}/${preset}/${theme}: ${JSON.stringify(clipCheck)}`,
           );
-          const back = page.getByRole('button', { name: '返回联系人列表', exact: true });
+        };
+        if (width <= 760) {
+          await page.locator('[data-mobile-tab="more"]').click();
+          const entry = page.locator('.weq-mobile-more').getByRole('button', {
+            name: '群交集',
+            exact: true,
+          });
+          await entry.waitFor({ state: 'visible' });
+          await entry.click();
+          await checkRelhome();
+          const back = page.getByRole('button', { name: '返回', exact: true });
           await back.waitFor({ state: 'visible' });
-          if (output && preset === 'classic')
+          if (output && preset === 'yunli')
             await page.screenshot({ path: resolve(output, `${width}-${theme}-overview.png`) });
           await back.click();
-          await page.waitForFunction(
-            () => !document.querySelector('.app-shell-root').hasAttribute('data-mobile-detail'),
-          );
-          assert.equal(
-            await sidebar.locator('[data-directory-scroll]').evaluate((node) => node.scrollTop),
-            500,
-          );
-          assert.match(
-            await sidebar.locator('.contact-tab-switch button.active').innerText(),
-            /群聊/,
-          );
-          await row.getByRole('button', { name: '群交集', exact: true }).click();
-          await page.evaluate(() => window.weqMobileNavigation.back());
-          await page.waitForFunction(
-            () => !document.querySelector('.app-shell-root').hasAttribute('data-mobile-detail'),
-          );
+          await page.locator('.weq-mobile-more').waitFor({ state: 'visible' });
+        } else {
+          const entry = page.locator('.app-rail').getByRole('button', {
+            name: '群交集',
+            exact: true,
+          });
+          await entry.waitFor({ state: 'visible' });
+          await entry.click();
+          await checkRelhome();
+          if (output && preset === 'yunli')
+            await page.screenshot({ path: resolve(output, `${width}-${theme}-overview.png`) });
+          await page
+            .locator('.app-rail')
+            .getByRole('button', { name: '联系人', exact: true })
+            .click();
         }
         assert.equal(
           await page.evaluate(() => document.documentElement.scrollWidth > innerWidth),

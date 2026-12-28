@@ -252,5 +252,8 @@ export function createUnreadUpdateGuard() {
     accepts(id: string, startedAt: number) {
       return !pending.has(id) && (changed.get(id) ?? 0) <= startedAt;
     },
+    isPending(id: string) {
+      return pending.has(id);
+    },
   };
 }

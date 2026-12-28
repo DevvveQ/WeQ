@@ -364,7 +364,7 @@ html[data-component-style='starrail'][data-theme] body .search-box input {
 
 html[data-component-style='starrail'][data-theme]
   body
-  :is(.contact-tab-switch, .weq-segmented, .weq-channel-tabs) {
+  :is(.contact-tab-switch, .weq-notice-tabs, .weq-segmented, .weq-channel-tabs) {
   border: 1px solid var(--weq-skin-border);
   border-radius: var(--weq-skin-radius);
   background: var(--weq-sr-input);
@@ -373,7 +373,7 @@ html[data-component-style='starrail'][data-theme]
 
 html[data-component-style='starrail'][data-theme]
   body
-  :is(.contact-tab-switch, .weq-segmented, .weq-channel-tabs)
+  :is(.contact-tab-switch, .weq-notice-tabs, .weq-segmented, .weq-channel-tabs)
   > button {
   border-radius: 1px;
   color: var(--weq-fg-secondary);
@@ -381,7 +381,7 @@ html[data-component-style='starrail'][data-theme]
 
 html[data-component-style='starrail'][data-theme]
   body
-  :is(.contact-tab-switch, .weq-segmented, .weq-channel-tabs)
+  :is(.contact-tab-switch, .weq-notice-tabs, .weq-segmented, .weq-channel-tabs)
   > button:is(
     .active,
     [aria-selected='true'],
@@ -1208,6 +1208,17 @@ html[data-component-style='starrail'][data-theme]
   border: 1px solid transparent;
   border-radius: var(--weq-skin-radius);
   background: transparent;
+  color: var(--weq-fg-secondary);
+}
+
+html[data-component-style='starrail'][data-theme]
+  body
+  .weq-settings-dialog
+  :is(.weq-settings-nav, .weq-mobile-settings-header)
+  .weq-settings-search
+  button.weq-settings-search-clear {
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--weq-fg-primary) 12%, transparent);
   color: var(--weq-fg-secondary);
 }
 

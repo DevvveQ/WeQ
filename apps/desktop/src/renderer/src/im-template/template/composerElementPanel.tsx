@@ -138,6 +138,7 @@ export function ComposerElementPanel({
   return (
     <div
       className="composer-element-panel"
+      data-weq-surface-motion="enter"
       role="region"
       aria-label="元素编辑模式"
       onKeyDown={(event) => {

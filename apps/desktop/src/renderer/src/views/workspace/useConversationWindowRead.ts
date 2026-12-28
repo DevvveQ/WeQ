@@ -398,6 +398,7 @@ export function useConversationWindowEntry(
     setHasNewer,
     messagesLoading,
     setMessagesLoading,
+    setEntryCalibrationRevision,
     loadingOlderRef,
     loadingNewerRef,
     loadedRef,
@@ -681,6 +682,15 @@ export function useConversationWindowEntry(
           );
           setHasNewer(next.hasNewer);
           setAnchoredToLatest(next.anchored);
+          if (
+            deferInitialLoadingFlag &&
+            complete &&
+            next.anchored &&
+            !resumable &&
+            !pendingReadingPosition
+          ) {
+            setEntryCalibrationRevision((value) => value + 1);
+          }
           setMessagesLoading(!complete);
           verifiedWindowRowsRef.current = complete ? rows : null;
         };
@@ -901,6 +911,7 @@ export function useConversationWindowEntry(
     setLoaded,
     messageBindingRef,
     setMessagesLoading,
+    setEntryCalibrationRevision,
     selectionRef,
     windowRef,
     messageScopeRef,

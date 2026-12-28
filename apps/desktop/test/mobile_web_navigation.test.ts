@@ -162,6 +162,98 @@ it('Remote 取消账号切换时不导航，保留更多页和滚动位置', asy
   }
 });
 
+it('普通网关 Web 多账号显示切换入口并可取消，单账号隐藏', async () => {
+  remote.enabled = false;
+  stubNarrowViewport();
+  let available = true;
+  const fetch = vi.fn(async (_url: string, options?: RequestInit) => {
+    if (options?.method === 'HEAD') return new Response(null, { status: available ? 204 : 404 });
+    return Response.json([
+      {
+        configId: 'current',
+        displayName: '当前账号',
+        uin: '10001',
+        authorized: true,
+        online: true,
+      },
+      {
+        configId: 'another',
+        displayName: '另一个账号',
+        uin: '10002',
+        authorized: true,
+        online: false,
+      },
+    ]);
+  });
+  vi.stubGlobal('fetch', fetch);
+  const findSwitch = (container: ParentNode) =>
+    [...container.querySelectorAll('button')].find((btn) => btn.textContent?.includes('切换账号'));
+  await act(async () => root.render(createElement(MobileWebNavigation, props)));
+  await openMore();
+  const more = host.querySelector<HTMLElement>('[aria-label="更多功能"]')!;
+  await act(async () => vi.waitFor(() => expect(findSwitch(more)).toBeDefined()));
+  await act(async () => findSwitch(more)!.click());
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+  await act(async () => vi.waitFor(() => expect(dialog.textContent).toContain('另一个账号')));
+  expect(dialog.textContent).not.toContain('未授权');
+  await act(async () =>
+    dialog.querySelector<HTMLButtonElement>('[aria-label="取消切换"]')!.click(),
+  );
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+
+  available = false;
+  await act(async () => root.unmount());
+  root = createQueryRoot(host);
+  await act(async () =>
+    root.render(createElement(MobileWebNavigation, { ...props, view: 'more' })),
+  );
+  await act(async () =>
+    vi.waitFor(() =>
+      expect(
+        fetch.mock.calls.filter(([, o]) => o?.method === 'HEAD').length,
+      ).toBeGreaterThanOrEqual(2),
+    ),
+  );
+  expect(findSwitch(host)).toBeUndefined();
+});
+
+it('网关 Web 切换遇到纯文本 409 路由失效时给出重新选择入口', async () => {
+  remote.enabled = false;
+  stubNarrowViewport();
+  const fetch = vi.fn(async (_url: string, options?: RequestInit) => {
+    if (options?.method === 'HEAD') return new Response(null, { status: 204 });
+    if (options?.method === 'POST') return new Response('账号已关闭', { status: 409 });
+    return Response.json([
+      {
+        configId: 'another',
+        displayName: '另一个账号',
+        uin: '10002',
+        authorized: true,
+        online: true,
+      },
+    ]);
+  });
+  vi.stubGlobal('fetch', fetch);
+  const go = vi.spyOn(location, 'assign');
+  try {
+    await act(async () =>
+      root.render(createElement(MobileWebNavigation, { ...props, view: 'more' })),
+    );
+    const find = (container: ParentNode, text: string) =>
+      [...container.querySelectorAll('button')].find((btn) => btn.textContent?.includes(text));
+    await act(async () => vi.waitFor(() => expect(find(host, '切换账号')).toBeDefined()));
+    await act(async () => find(host, '切换账号')!.click());
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    await act(async () => vi.waitFor(() => expect(find(dialog, '另一个账号')).toBeDefined()));
+    await act(async () => find(dialog, '另一个账号')!.click());
+    expect(dialog.querySelector('[role="alert"]')?.textContent).toContain('连接已失效');
+    await act(async () => find(dialog, '重新选择账号')!.click());
+    expect(go).toHaveBeenCalledWith('/_weq/accounts');
+  } finally {
+    go.mockRestore();
+  }
+});
+
 it('Remote 未授权账号点击后先询问，批准后留在列表并更新账号状态', async () => {
   remote.enabled = true;
   stubNarrowViewport();

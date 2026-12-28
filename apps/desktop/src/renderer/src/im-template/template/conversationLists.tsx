@@ -174,6 +174,7 @@ import type {
   ContactSection,
   Conversation,
   ConversationDrafts,
+  ContactTab,
   ConversationPreferences,
   OnlineStatusInfo,
   User,
@@ -1303,6 +1304,33 @@ export const ConversationList = memo(function ConversationList({
             </button>
             {createOpen && !searching && !createAssistantDirectly ? (
               <div role="menu" className="weq-directory-scope-menu" aria-label="添加会话菜单">
+                {view !== 'clone' && (
+                  <>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setCreateOpen(false);
+                        setLookupOpen('user');
+                      }}
+                    >
+                      <UserRound size={16} />
+                      QQ 号搜索
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setCreateOpen(false);
+                        setLookupOpen('group');
+                      }}
+                    >
+                      <Users size={16} />
+                      群号搜索
+                    </button>
+                    <div className="weq-directory-scope-divider" role="separator" />
+                  </>
+                )}
                 <button
                   type="button"
                   role="menuitem"
@@ -1340,44 +1368,21 @@ export const ConversationList = memo(function ConversationList({
                   新建克隆体群聊
                 </button>
                 {view !== 'clone' && (
-                  <>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setCreateOpen(false);
-                        setLookupOpen('user');
-                      }}
-                    >
-                      <UserRound size={16} />
-                      QQ 号搜索
-                    </button>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setCreateOpen(false);
-                        setLookupOpen('group');
-                      }}
-                    >
-                      <Users size={16} />
-                      群号搜索
-                    </button>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setCreateOpen(false);
-                        directory?.onCreateAssistant?.();
-                      }}
-                      title={aiCreateBlockedReason}
-                      disabled={Boolean(aiCreateBlockedReason) || !directory?.onCreateAssistant}
-                    >
-                      <Sparkles size={16} />
-                      新建 WeQ 助手会话
-                    </button>
-                  </>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setCreateOpen(false);
+                      directory?.onCreateAssistant?.();
+                    }}
+                    title={aiCreateBlockedReason}
+                    disabled={Boolean(aiCreateBlockedReason) || !directory?.onCreateAssistant}
+                  >
+                    <Sparkles size={16} />
+                    新建 WeQ 助手会话
+                  </button>
                 )}
+                <div className="weq-directory-scope-divider" role="separator" />
                 <button
                   type="button"
                   role="menuitem"
@@ -1727,12 +1732,16 @@ function useFilteredDirectoryIds(
 
 export const GroupList = memo(function GroupList({
   active = true,
+  contactTab = 'groups',
+  onContactTabChange,
   conversations,
   activeConversationId,
   onSelect,
   loading,
 }: {
   active?: boolean;
+  contactTab?: ContactTab;
+  onContactTabChange?: (tab: ContactTab) => void;
   conversations: Conversation[];
   activeConversationId: string | null;
   onSelect: (conversationId: string, event?: React.MouseEvent) => void;
@@ -1983,15 +1992,16 @@ export const GroupList = memo(function GroupList({
     onExit: () => groupSelection.setSelectionMode(false),
   });
 
-  if (loading) return <ListSkeleton rows={9} />;
   return (
     <div className="weq-contact-directory" {...multi.rootProps}>
       <ContactDirectoryOrder
         kind="groups"
         order={order}
+        contactTab={contactTab}
+        onContactTabChange={onContactTabChange}
         active={active}
         filtersApplied={hasFilter}
-        filtersDisabled={groupSelection.selectionMode}
+        filtersDisabled={groupSelection.selectionMode || Boolean(loading)}
         filters={
           <SegmentedControl
             label="群聊关系"
@@ -2005,28 +2015,32 @@ export const GroupList = memo(function GroupList({
           />
         }
       />
-      <div className={cn('list-stack', 'contact-cat-list', 'weq-contact-directory-scroll')}>
-        {!selectionIds.length && (
-          <EmptyState
-            title={hasFilter ? '没有符合条件的群聊' : '暂无群聊'}
-            body={hasFilter ? '可调整筛选条件。' : ''}
-            icon={<Users />}
-          />
-        )}
-        {categories.map((category) => (
-          <GroupNotificationSection
-            key={category.mode}
-            category={category}
-            filtered={hasFilter}
-            activeConversationId={activeConversationId}
-            onSelect={onSelect}
-            selection={groupSelection}
-            multi={multi}
-            onMenu={setActionMenu}
-            order={order}
-          />
-        ))}
-      </div>
+      {loading ? (
+        <ListSkeleton rows={9} />
+      ) : (
+        <div className={cn('list-stack', 'contact-cat-list', 'weq-contact-directory-scroll')}>
+          {!selectionIds.length && (
+            <EmptyState
+              title={hasFilter ? '没有符合条件的群聊' : '暂无群聊'}
+              body={hasFilter ? '可调整筛选条件。' : ''}
+              icon={<Users />}
+            />
+          )}
+          {categories.map((category) => (
+            <GroupNotificationSection
+              key={category.mode}
+              category={category}
+              filtered={hasFilter}
+              activeConversationId={activeConversationId}
+              onSelect={onSelect}
+              selection={groupSelection}
+              multi={multi}
+              onMenu={setActionMenu}
+              order={order}
+            />
+          ))}
+        </div>
+      )}
       {groupSelection.selectionMode ? (
         <ConversationBatchToolbar
           conversations={conversations}
@@ -2452,6 +2466,8 @@ const offlineContactStatuses = new Set(['离线', '隐身']);
 
 const ContactListContent = memo(function ContactListContent({
   active = true,
+  contactTab = 'friends',
+  onContactTabChange,
   contacts,
   contactsError,
   contactsUsingFallback = false,
@@ -2464,6 +2480,8 @@ const ContactListContent = memo(function ContactListContent({
   loading,
 }: {
   active?: boolean;
+  contactTab?: ContactTab;
+  onContactTabChange?: (tab: ContactTab) => void;
   contacts: Contact[];
   contactsError?: string | null;
   contactsUsingFallback?: boolean;
@@ -2845,18 +2863,16 @@ const ContactListContent = memo(function ContactListContent({
     },
   });
 
-  if (loading) {
-    return <ListSkeleton rows={9} />;
-  }
-
   return (
     <div className="weq-contact-directory" {...multi.rootProps}>
       <ContactDirectoryOrder
         kind="friends"
         order={order}
+        contactTab={contactTab}
+        onContactTabChange={onContactTabChange}
         active={active}
         filtersApplied={hasFilters}
-        filtersDisabled={selection.selectionMode}
+        filtersDisabled={selection.selectionMode || Boolean(loading)}
         filters={
           <>
             <div className="weq-directory-filter-row">
@@ -2888,255 +2904,263 @@ const ContactListContent = memo(function ContactListContent({
           </>
         }
       />
-      <div className={cn('list-stack', 'contact-cat-list', 'weq-contact-directory-scroll')}>
-        {presenceLoading && (
-          <small className="contact-cat-description" role="status">
-            正在读取在线状态…
-          </small>
-        )}
-        {!categories.length && !presenceLoading && !friendDirectory?.error && !contactsError && (
-          <EmptyState
-            title={hasFilters ? '没有符合条件的联系人' : '暂无联系人'}
-            body={hasFilters ? '可调整筛选条件。' : '通过 ID 搜索或邀请链接添加联系人。'}
-            icon={<UserRound />}
-          />
-        )}
-        {contactsError && (
-          <div className="contact-cat-description" role="alert">
-            <small>
-              {contactsUsingFallback
-                ? `本地好友列表读取失败，已临时展示在线名册：${contactsError}`
-                : `好友列表读取失败：${contactsError}`}
+      {loading ? (
+        <ListSkeleton rows={9} />
+      ) : (
+        <div className={cn('list-stack', 'contact-cat-list', 'weq-contact-directory-scroll')}>
+          {presenceLoading && (
+            <small className="contact-cat-description" role="status">
+              正在读取在线状态…
             </small>
-            {onRetryContacts && (
+          )}
+          {!categories.length && !presenceLoading && !friendDirectory?.error && !contactsError && (
+            <EmptyState
+              title={hasFilters ? '没有符合条件的联系人' : '暂无联系人'}
+              body={hasFilters ? '可调整筛选条件。' : '通过 ID 搜索或邀请链接添加联系人。'}
+              icon={<UserRound />}
+            />
+          )}
+          {contactsError && (
+            <div className="contact-cat-description" role="alert">
+              <small>
+                {contactsUsingFallback
+                  ? `本地好友列表读取失败，已临时展示在线名册：${contactsError}`
+                  : `好友列表读取失败：${contactsError}`}
+              </small>
+              {onRetryContacts && (
+                <button
+                  type="button"
+                  title="重新读取好友列表"
+                  aria-label="重新读取好友列表"
+                  onClick={onRetryContacts}
+                >
+                  <RefreshCw size={14} />
+                </button>
+              )}
+            </div>
+          )}
+          {friendDirectory?.error && (
+            <div className="contact-cat-description" role="alert">
+              <small>好友分组读取失败：{friendDirectory.error}</small>
               <button
                 type="button"
-                title="重新读取好友列表"
-                aria-label="重新读取好友列表"
-                onClick={onRetryContacts}
+                title="重新读取好友分组"
+                aria-label="重新读取好友分组"
+                onClick={friendDirectory.retry}
               >
                 <RefreshCw size={14} />
               </button>
-            )}
-          </div>
-        )}
-        {friendDirectory?.error && (
-          <div className="contact-cat-description" role="alert">
-            <small>好友分组读取失败：{friendDirectory.error}</small>
-            <button
-              type="button"
-              title="重新读取好友分组"
-              aria-label="重新读取好友分组"
-              onClick={friendDirectory.retry}
-            >
-              <RefreshCw size={14} />
-            </button>
-          </div>
-        )}
-        {categories.map((category) => {
-          const expansionKey = JSON.stringify([relationshipFilter, presenceFilter, category.id]);
-          const open =
-            order.preferences.grouping === 'none' ||
-            Boolean(needle) ||
-            (expanded[expansionKey] ?? hasFilters);
-          return (
-            <div
-              className={cn(
-                'contact-cat',
-                dragTarget?.id === category.id &&
-                  dragTarget.position === 'inside' &&
-                  'is-contact-drop-target',
-              )}
-              key={category.id}
-              data-drop-position={
-                dragTarget?.id === category.id && dragTarget.position !== 'inside'
-                  ? dragTarget.position
-                  : undefined
-              }
-              onDragOver={(event) => {
-                const source = dragging.current;
-                const id = category.id;
-                if (
-                  typeof id !== 'number' ||
-                  !source ||
-                  !friendDirectory?.available ||
-                  friendDirectory.busy ||
-                  source.category === id
-                ) {
-                  setDragTarget(null);
-                  return;
+            </div>
+          )}
+          {categories.map((category) => {
+            const expansionKey = JSON.stringify([relationshipFilter, presenceFilter, category.id]);
+            const open =
+              order.preferences.grouping === 'none' ||
+              Boolean(needle) ||
+              (expanded[expansionKey] ?? hasFilters);
+            return (
+              <div
+                className={cn(
+                  'contact-cat',
+                  dragTarget?.id === category.id &&
+                    dragTarget.position === 'inside' &&
+                    'is-contact-drop-target',
+                )}
+                key={category.id}
+                data-drop-position={
+                  dragTarget?.id === category.id && dragTarget.position !== 'inside'
+                    ? dragTarget.position
+                    : undefined
                 }
-                event.preventDefault();
-                event.dataTransfer.dropEffect = 'move';
-                let position: 'inside' | 'before' | 'after' = 'inside';
-                if (source.category !== undefined) {
-                  const rect = event.currentTarget.getBoundingClientRect();
-                  position = event.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
-                }
-                setDragTarget((current) =>
-                  current?.id === id && current.position === position ? current : { id, position },
-                );
-              }}
-              onDragLeave={(event) => {
-                if (
-                  event.relatedTarget instanceof Node &&
-                  event.currentTarget.contains(event.relatedTarget)
-                )
-                  return;
-                setDragTarget(null);
-              }}
-              onDrop={(event) => {
-                event.preventDefault();
-                setDragTarget(null);
-                const source = dragging.current;
-                dragging.current = null;
-                if (
-                  typeof category.id !== 'number' ||
-                  !source ||
-                  !friendDirectory?.available ||
-                  friendDirectory.busy
-                )
-                  return;
-                if (source.category !== undefined && source.category !== category.id) {
-                  const rect = event.currentTarget.getBoundingClientRect();
-                  friendDirectory.sort(
-                    source.category,
-                    category.id,
-                    event.clientY < rect.top + rect.height / 2 ? 'before' : 'after',
-                  );
-                } else if (source.uids?.length) friendDirectory.move(source.uids, category.id);
-              }}
-            >
-              <button
-                type="button"
-                className={cn('contact-cat-header')}
-                hidden={order.preferences.grouping === 'none'}
-                draggable={
-                  typeof category.id === 'number' &&
-                  friendDirectory?.available &&
-                  !friendDirectory.busy
-                }
-                onDragStart={(event) => {
-                  if (typeof category.id !== 'number') return;
-                  dragging.current = { category: category.id };
-                  event.dataTransfer.effectAllowed = 'move';
-                  event.dataTransfer.setData('text/plain', String(category.id));
-                }}
-                onDragEnd={() => {
-                  dragging.current = null;
-                  setDragTarget(null);
-                }}
-                onContextMenu={(event) => {
-                  if (typeof category.id !== 'number') return;
-                  event.preventDefault();
-                  setActionMenu(null);
-                  setCategoryMenu({
-                    anchor: event.currentTarget,
-                    x: event.clientX,
-                    y: event.clientY,
-                    id: category.id,
-                  });
-                }}
-                onKeyDown={(event) => {
+                onDragOver={(event) => {
+                  const source = dragging.current;
+                  const id = category.id;
                   if (
-                    typeof category.id !== 'number' ||
-                    (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10'))
+                    typeof id !== 'number' ||
+                    !source ||
+                    !friendDirectory?.available ||
+                    friendDirectory.busy ||
+                    source.category === id
+                  ) {
+                    setDragTarget(null);
+                    return;
+                  }
+                  event.preventDefault();
+                  event.dataTransfer.dropEffect = 'move';
+                  let position: 'inside' | 'before' | 'after' = 'inside';
+                  if (source.category !== undefined) {
+                    const rect = event.currentTarget.getBoundingClientRect();
+                    position = event.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+                  }
+                  setDragTarget((current) =>
+                    current?.id === id && current.position === position
+                      ? current
+                      : { id, position },
+                  );
+                }}
+                onDragLeave={(event) => {
+                  if (
+                    event.relatedTarget instanceof Node &&
+                    event.currentTarget.contains(event.relatedTarget)
                   )
                     return;
-                  event.preventDefault();
-                  const rect = event.currentTarget.getBoundingClientRect();
-                  setActionMenu(null);
-                  setCategoryMenu({
-                    anchor: event.currentTarget,
-                    x: rect.left,
-                    y: rect.bottom,
-                    id: category.id,
-                  });
+                  setDragTarget(null);
                 }}
-                aria-expanded={open}
-                onClick={() =>
-                  setExpanded((current) => ({
-                    ...current,
-                    [expansionKey]: !open,
-                  }))
-                }
+                onDrop={(event) => {
+                  event.preventDefault();
+                  setDragTarget(null);
+                  const source = dragging.current;
+                  dragging.current = null;
+                  if (
+                    typeof category.id !== 'number' ||
+                    !source ||
+                    !friendDirectory?.available ||
+                    friendDirectory.busy
+                  )
+                    return;
+                  if (source.category !== undefined && source.category !== category.id) {
+                    const rect = event.currentTarget.getBoundingClientRect();
+                    friendDirectory.sort(
+                      source.category,
+                      category.id,
+                      event.clientY < rect.top + rect.height / 2 ? 'before' : 'after',
+                    );
+                  } else if (source.uids?.length) friendDirectory.move(source.uids, category.id);
+                }}
               >
-                <ChevronRight className={cn('contact-cat-caret', open && 'is-open')} size={15} />
-                <span
-                  className={cn('contact-cat-name')}
-                  data-privacy-sensitive={
-                    (typeof category.id === 'number' && category.id !== 0) || undefined
+                <button
+                  type="button"
+                  className={cn('contact-cat-header')}
+                  hidden={order.preferences.grouping === 'none'}
+                  draggable={
+                    typeof category.id === 'number' &&
+                    friendDirectory?.available &&
+                    !friendDirectory.busy
+                  }
+                  onDragStart={(event) => {
+                    if (typeof category.id !== 'number') return;
+                    dragging.current = { category: category.id };
+                    event.dataTransfer.effectAllowed = 'move';
+                    event.dataTransfer.setData('text/plain', String(category.id));
+                  }}
+                  onDragEnd={() => {
+                    dragging.current = null;
+                    setDragTarget(null);
+                  }}
+                  onContextMenu={(event) => {
+                    if (typeof category.id !== 'number') return;
+                    event.preventDefault();
+                    setActionMenu(null);
+                    setCategoryMenu({
+                      anchor: event.currentTarget,
+                      x: event.clientX,
+                      y: event.clientY,
+                      id: category.id,
+                    });
+                  }}
+                  onKeyDown={(event) => {
+                    if (
+                      typeof category.id !== 'number' ||
+                      (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10'))
+                    )
+                      return;
+                    event.preventDefault();
+                    const rect = event.currentTarget.getBoundingClientRect();
+                    setActionMenu(null);
+                    setCategoryMenu({
+                      anchor: event.currentTarget,
+                      x: rect.left,
+                      y: rect.bottom,
+                      id: category.id,
+                    });
+                  }}
+                  aria-expanded={open}
+                  onClick={() =>
+                    setExpanded((current) => ({
+                      ...current,
+                      [expansionKey]: !open,
+                    }))
                   }
                 >
-                  {category.name}
-                </span>
-                <span className={cn('contact-cat-count')}>
-                  {hasFilters
-                    ? category.items.length
-                    : category.count === null
-                      ? '-'
-                      : (category.count ?? category.items.length)}
-                </span>
-              </button>
-              {open && category.description ? (
-                <div className={cn('contact-cat-description')} role="status">
-                  <small>{category.description}</small>
-                  {category.onRetry ? (
-                    <button
-                      type="button"
-                      onClick={category.onRetry}
-                      title="重新读取特别关心"
-                      aria-label="重新读取特别关心"
-                    >
-                      <RefreshCw size={12} />
-                    </button>
-                  ) : null}
-                </div>
-              ) : null}
-              {open ? (
-                <ProgressiveContactRows
-                  items={category.items}
-                  renderRow={(contact) => {
-                    const conversation = conversationByContact.get(contact.id);
-                    return (
-                      <ContactDirectoryRow
-                        key={contact.id}
-                        contact={contact}
-                        onlineStatus={
-                          contact.onlineStatusObj ?? additionalStatuses[contact.uid || contact.id]
-                        }
-                        categoryId={category.id}
-                        active={!selection.selectionMode && contact.id === activeContactId}
-                        selectionMode={selection.selectionMode}
-                        selected={selection.selectionMode && selection.selectedIds.has(contact.id)}
-                        draggable={Boolean(
-                          contactIds.has(contact.id) &&
-                            order.preferences.grouping === 'qq' &&
-                            friendDirectory?.available &&
-                            !friendDirectory.busy,
-                        )}
-                        unreadCount={
-                          conversationDirectory?.showContactUnreadCount
-                            ? (conversation?.unreadCount ?? 0)
-                            : 0
-                        }
-                        muted={Boolean(
-                          conversationDirectory?.preferences?.[conversation?.id]?.muted ??
-                            conversation?.preference?.muted,
-                        )}
-                        sort={order.preferences.sort}
-                        identityMetrics={order.rows[`friend:${contact.identityValue}`]}
-                        uidMetrics={order.rows[`friend:${contact.id}`]}
-                        events={rowEvents}
-                      />
-                    );
-                  }}
-                />
-              ) : null}
-            </div>
-          );
-        })}
-      </div>
+                  <ChevronRight className={cn('contact-cat-caret', open && 'is-open')} size={15} />
+                  <span
+                    className={cn('contact-cat-name')}
+                    data-privacy-sensitive={
+                      (typeof category.id === 'number' && category.id !== 0) || undefined
+                    }
+                  >
+                    {category.name}
+                  </span>
+                  <span className={cn('contact-cat-count')}>
+                    {hasFilters
+                      ? category.items.length
+                      : category.count === null
+                        ? '-'
+                        : (category.count ?? category.items.length)}
+                  </span>
+                </button>
+                {open && category.description ? (
+                  <div className={cn('contact-cat-description')} role="status">
+                    <small>{category.description}</small>
+                    {category.onRetry ? (
+                      <button
+                        type="button"
+                        onClick={category.onRetry}
+                        title="重新读取特别关心"
+                        aria-label="重新读取特别关心"
+                      >
+                        <RefreshCw size={12} />
+                      </button>
+                    ) : null}
+                  </div>
+                ) : null}
+                {open ? (
+                  <ProgressiveContactRows
+                    items={category.items}
+                    renderRow={(contact) => {
+                      const conversation = conversationByContact.get(contact.id);
+                      return (
+                        <ContactDirectoryRow
+                          key={contact.id}
+                          contact={contact}
+                          onlineStatus={
+                            contact.onlineStatusObj ?? additionalStatuses[contact.uid || contact.id]
+                          }
+                          categoryId={category.id}
+                          active={!selection.selectionMode && contact.id === activeContactId}
+                          selectionMode={selection.selectionMode}
+                          selected={
+                            selection.selectionMode && selection.selectedIds.has(contact.id)
+                          }
+                          draggable={Boolean(
+                            contactIds.has(contact.id) &&
+                              order.preferences.grouping === 'qq' &&
+                              friendDirectory?.available &&
+                              !friendDirectory.busy,
+                          )}
+                          unreadCount={
+                            conversationDirectory?.showContactUnreadCount
+                              ? (conversation?.unreadCount ?? 0)
+                              : 0
+                          }
+                          muted={Boolean(
+                            conversationDirectory?.preferences?.[conversation?.id]?.muted ??
+                              conversation?.preference?.muted,
+                          )}
+                          sort={order.preferences.sort}
+                          identityMetrics={order.rows[`friend:${contact.identityValue}`]}
+                          uidMetrics={order.rows[`friend:${contact.id}`]}
+                          events={rowEvents}
+                        />
+                      );
+                    }}
+                  />
+                ) : null}
+              </div>
+            );
+          })}
+        </div>
+      )}
       {selection.selectionMode ? (
         <ConversationBatchToolbar
           conversations={conversationRows}

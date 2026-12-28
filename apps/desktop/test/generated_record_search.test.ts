@@ -979,11 +979,48 @@ it('全局正则拦截无效语法，两类结果独立，可续查和打开原�
     expect(nativeReads.mock.lastCall?.[1]).toMatchObject({ kind: 'group', before: '22' });
     expect(box.querySelectorAll('mark')).toHaveLength(3);
     await act(async () =>
-      box.querySelector<HTMLButtonElement>('[data-search-hit-key="group2"]')!.click(),
+      box.querySelector<HTMLButtonElement>('[data-search-hit-key="group:42:2"]')!.click(),
     );
     expect(open).toHaveBeenCalledWith(
       expect.objectContaining({ kind: 'group', conv: '42', msgId: '2' }),
+      expect.objectContaining({ focusKey: 'group:42:2' }),
     );
+    const savedSnapshot = open.mock.calls[0]?.[1];
+    nativeReads.mockClear();
+    // 模拟跳转到会话后关闭搜索面板再返回：重新挂载应直接复用快照，不重扫数据库。
+    act(() => root.render(null));
+    await act(async () =>
+      root.render(
+        h(RegexResults, {
+          pattern: '报告',
+          binding,
+          open,
+          initialSnapshot: savedSnapshot,
+          label: (id) => id,
+        }),
+      ),
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(400);
+    });
+    expect(nativeReads).not.toHaveBeenCalled();
+    expect(box.querySelectorAll('mark')).toHaveLength(3);
+
+    nativeReads.mockRejectedValueOnce(new Error('合成正则失败'));
+    await act(async () => root.render(panel('失败词')));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(360);
+    });
+    expect(box.querySelector('[role="listbox"]')).not.toBeNull();
+    const retry = box.querySelector<HTMLButtonElement>('[aria-label="重试私聊正则搜索"]');
+    expect(retry).not.toBeNull();
+    nativeReads.mockResolvedValueOnce({ hits: [], scanned: 10, cursor: null });
+    await act(async () => {
+      retry!.click();
+      await vi.advanceTimersByTimeAsync(10);
+    });
+    expect(box.querySelector('[aria-label="重试私聊正则搜索"]')).toBeNull();
+    expect(box.querySelector('.weq-regex-time')?.textContent).not.toContain('08:01:40');
   } finally {
     act(() => root.unmount());
     box.remove();

@@ -168,6 +168,9 @@ export function useGlobalSearch(
         if (category === 'conversation') quick.conversations = next.conversations;
         if (category === 'friend') quick.friends = next.friends;
         if (category === 'groupMember') quick.groupMembers = next.groupMembers;
+        if (next.hasMoreCategories) {
+          quick.hasMoreCategories = { ...quick.hasMoreCategories, ...next.hasMoreCategories };
+        }
       }
       if (result?.slow) {
         hasSlow = true;
@@ -186,6 +189,9 @@ export function useGlobalSearch(
         slow.contentHits ??= [];
         slow.contentHits.push(...(next.contentHits ?? []));
         slow.contentCoverage = { ...slow.contentCoverage, ...next.contentCoverage };
+        if (next.hasMoreCategories) {
+          slow.hasMoreCategories = { ...slow.hasMoreCategories, ...next.hasMoreCategories };
+        }
         slow.failedCategories ??= [];
         slow.failedCategories.push(...(next.failedCategories ?? []));
       }

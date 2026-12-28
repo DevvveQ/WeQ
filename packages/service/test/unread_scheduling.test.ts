@@ -999,3 +999,159 @@ it('已建立快照的会话刷新先发布小表未读，跨库减项异步修�
     stop();
   }
 });
+
+it('代理未读在 readThrough 越过小表末条时立即清零，保留后续新推送并支持缺行新会话', async () => {
+  const { service, update, markRead } = fixture();
+  await service.getUnreadInfos([target]);
+  service.observeLiveUnread(target, ['101']);
+  update([
+    row({
+      highlights: [
+        { kind: 'atMe', rawKind: 1000, msgSeq: 99, senderUid: 'u_peer', sendTime: 1, text: '' },
+      ],
+    }),
+  ]);
+  await service.getUnreadInfos([target]);
+  expect((await service.getUnreadInfos([target], false, true))[0]?.unreadCount).toBe(11);
+  expect((await service.markReadAndReport(2, target.uid, '101')).changed).toBe(true);
+  expect(markRead).not.toHaveBeenCalled();
+  // 未等 QQ 落库 101，返回快照已直接归零并清掉 <= 101 的提醒。
+  const afterRead = (await service.getUnreadInfos([target], false, true))[0];
+  expect(afterRead?.unreadCount).toBe(0);
+  expect(afterRead?.highlights).toBeUndefined();
+  // 期间再收到 102，仅计 1 条未读。
+  service.observeLiveUnread(target, ['102']);
+  expect((await service.getUnreadInfos([target], false, true))[0]?.unreadCount).toBe(1);
+
+  // 缺行新会话在小表 latestSeq 为 null 时也能先记录 readThrough 并归零；有跳号缺口时不得越过未读。
+  const gapped = { chatType: 2, uid: '78890' };
+  update([row(), { ...gapped, peer: '2_78890', latestSeq: null }]);
+  await service.getUnreadInfos([gapped]);
+  service.observeLiveUnread(gapped, ['501', '503']);
+  expect((await service.getUnreadInfos([gapped], false, true))[0]?.unreadCount).toBe(2);
+  expect((await service.markReadAndReport(2, gapped.uid, '503')).changed).toBe(false);
+  expect((await service.getUnreadInfos([gapped], false, true))[0]?.unreadCount).toBe(2);
+
+  const fresh = { chatType: 2, uid: '78889' };
+  update([row(), { ...fresh, peer: '2_78889', latestSeq: null }]);
+  await service.getUnreadInfos([fresh]);
+  service.observeLiveUnread(fresh, ['501']);
+  expect((await service.getUnreadInfos([fresh], false, true))[0]?.unreadCount).toBe(1);
+  expect((await service.markReadAndReport(2, fresh.uid, '501')).changed).toBe(true);
+  expect((await service.getUnreadInfos([fresh], false, true))[0]?.unreadCount).toBe(0);
+  update([row(), { ...fresh, peer: '2_78889', msgSeq: 500, latestSeq: '501' }]);
+  await service.getUnreadInfos([fresh]);
+  await vi.waitFor(() => expect(markRead).toHaveBeenCalledWith(2, fresh.uid, '501'));
+});
+
+it('QQ 离线期间自动已读暂存上报，恢复在线补报且手动标未读后取消补报', async () => {
+  let pid: number | null = null;
+  const sendPacket = vi.fn(async () => new Uint8Array(0));
+  const onAcknowledged = vi.fn();
+  const rows = [
+    row({ uid: '70001', peer: '2_70001', msgSeq: 90, latestSeq: '100' }),
+    row({ uid: '70002', peer: '2_70002', msgSeq: 90, latestSeq: '100' }),
+  ];
+  const session = {
+    context: { uin: '10001' },
+    selfUid: 'u_self',
+    msgDbPath: '/synthetic/deferred-report.db',
+    unreadInfo: {
+      getAllUnreadInfos: vi.fn(async () => rows.map((item) => ({ ...item }))),
+      getUnreadInfos: vi.fn(async (targets: { chatType: number; uid: string }[]) =>
+        rows
+          .filter((item) => targets.some((t) => t.chatType === item.chatType && t.uid === item.uid))
+          .map((item) => ({ ...item })),
+      ),
+      setReadState: vi.fn(
+        async (
+          chatType: number,
+          uid: string,
+          readSeq: string,
+          _through: string,
+          unread: boolean,
+        ) => {
+          const index = rows.findIndex((item) => item.chatType === chatType && item.uid === uid);
+          if (index >= 0)
+            rows[index] = {
+              ...rows[index]!,
+              msgSeq: unread ? rows[index]!.msgSeq : Number(readSeq),
+              markUnread: unread,
+            };
+          return {
+            chatType,
+            uid,
+            existed: true,
+            before: new Uint8Array([1]),
+            after: new Uint8Array([2]),
+            afterReadSeq: readSeq,
+          };
+        },
+      ),
+      undoReadState: vi.fn(async () => true),
+      markRead: vi.fn(async (chatType: number, uid: string, sequence: string) => {
+        const index = rows.findIndex((item) => item.chatType === chatType && item.uid === uid);
+        if (index >= 0)
+          rows[index] = { ...rows[index]!, msgSeq: Number(sequence), markUnread: false };
+        return true;
+      }),
+    },
+  } as unknown as AccountSession;
+  const service = new UnreadInfoService(session, {
+    nt: { sendPacket, hasSsoSession: vi.fn(async () => pid !== null) },
+    resolvePid: () => pid,
+    onAcknowledged,
+  });
+  services.push(service);
+  await service.getUnreadInfos([target]);
+  expect((await service.markReadAndReport(2, '70001', '100')).report.state).toBe('unavailable');
+  expect((await service.markReadAndReport(2, '70002', '100')).report.state).toBe('unavailable');
+  // 手动标为未读后，恢复在线不应再补报 70002。
+  await service.setReadState([{ chatType: 2, uid: '70002' }], true);
+  pid = 1234;
+  service.flushDeferredReports();
+  await vi.waitFor(() => expect(onAcknowledged).toHaveBeenCalledTimes(1));
+  expect(onAcknowledged).toHaveBeenCalledWith({ kind: 'group', groupUin: 70001, sequence: 100 });
+
+  // 单条读取异常不丢弃后续条目，且等待期间 cancelReports 后不得把剩余条目重新入队。
+  pid = null;
+  rows.push(row({ uid: '70003', peer: '2_70003', msgSeq: 90, latestSeq: '100' }));
+  await service.markReadAndReport(2, '70002', '100');
+  await service.markReadAndReport(2, '70003', '100');
+  const getUnreadInfos = service.getUnreadInfos.bind(service);
+  const spy = vi
+    .spyOn(service, 'getUnreadInfos')
+    .mockRejectedValueOnce(new Error('transient-busy'))
+    .mockImplementation((...args) => getUnreadInfos(...args));
+  pid = 1234;
+  service.flushDeferredReports();
+  await vi.waitFor(() => expect(onAcknowledged).toHaveBeenCalledTimes(2));
+  expect(onAcknowledged).toHaveBeenLastCalledWith({
+    kind: 'group',
+    groupUin: 70003,
+    sequence: 100,
+  });
+
+  pid = null;
+  rows.push(row({ uid: '70004', peer: '2_70004', msgSeq: 90, latestSeq: '100' }));
+  await service.markReadAndReport(2, '70002', '100');
+  await service.markReadAndReport(2, '70004', '100');
+  let releasePending!: () => void;
+  spy.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        releasePending = () => resolve([]);
+      }),
+  );
+  pid = 1234;
+  service.flushDeferredReports();
+  await vi.waitFor(() => expect(releasePending).toBeTypeOf('function'));
+  service.cancelReports();
+  releasePending();
+  await Promise.resolve();
+  await Promise.resolve();
+  onAcknowledged.mockClear();
+  service.flushDeferredReports();
+  await Promise.resolve();
+  expect(onAcknowledged).not.toHaveBeenCalled();
+});

@@ -354,7 +354,9 @@ html[data-theme][data-component-style='liuli'] body .search-box:focus-within {
   border-color: var(--weq-liuli-indicator);
 }
 
-html[data-theme][data-component-style='liuli'] body :is(.contact-tab-switch, .weq-segmented) {
+html[data-theme][data-component-style='liuli']
+  body
+  :is(.contact-tab-switch, .weq-notice-tabs, .weq-segmented) {
   border: 1px solid var(--weq-liuli-hairline);
   border-radius: var(--weq-radius-control);
   background: color-mix(in srgb, var(--weq-liuli-acrylic-low) 72%, transparent);
@@ -363,14 +365,14 @@ html[data-theme][data-component-style='liuli'] body :is(.contact-tab-switch, .we
 
 html[data-theme][data-component-style='liuli']
   body
-  :is(.contact-tab-switch, .weq-segmented)
+  :is(.contact-tab-switch, .weq-notice-tabs, .weq-segmented)
   > button {
   border-radius: var(--weq-radius-inset);
 }
 
 html[data-theme][data-component-style='liuli']
   body
-  :is(.contact-tab-switch, .weq-segmented)
+  :is(.contact-tab-switch, .weq-notice-tabs, .weq-segmented)
   > button:is(.active, .is-active, [aria-pressed='true'], [aria-selected='true']) {
   background: var(--weq-liuli-brand-soft);
   color: var(--weq-liuli-brand-strong);

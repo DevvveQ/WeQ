@@ -428,6 +428,10 @@
     width: min(336px, calc(100vw - 60px));
   }
 
+  .weq-guild-compose-mention-panel {
+    width: min(300px, calc(100vw - 60px));
+  }
+
   .weq-guild-compose-hint {
     display: none;
   }

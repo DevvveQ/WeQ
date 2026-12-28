@@ -628,7 +628,7 @@ export function observeMobileWebViewport(element: HTMLElement): () => void {
 
   const updateVisualViewport = (ignoreEditing = false) => {
     if (hasNativeKeyboardBridge()) {
-      if (performance.now() < panelHandoffUntil && window.weqRemoteKeyboard?.phase !== 'start') {
+      if (performance.now() < panelHandoffUntil) {
         return;
       }
       if (window.weqRemoteKeyboard) applyNativeState(window.weqRemoteKeyboard);

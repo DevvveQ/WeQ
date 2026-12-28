@@ -1,5 +1,30 @@
+import { thinkingLevelLabel } from '@weq/agentlab/thinking';
+import type { AiImageMode } from '@weq/agentlab/images';
+import type { QqSigningMode } from '@weq/platform';
+import type {
+  AntiRecallConfig,
+  AntiRecallMethod,
+  AppSettings,
+  CallRecordingMode,
+  ExportSaveMode,
+  IntentSenseConfig,
+  WindowCloseBehavior,
+} from '@weq/service';
+import type { AssistantSendMode } from '@weq/service/assistant-config';
+import type {
+  ChatJumpMode,
+  InputStatusDisplayMode,
+  MessageMetaDisplayMode,
+  MultiImageLayout,
+  StickerClickMode,
+} from '@weq/service/client-preferences';
+import type { DataSaverBehavior, DataSaverMode } from '@weq/service/data-saver';
 import { isQqCapabilityMode, QQ_CAPABILITY_MODE_LABELS } from '@weq/service/qq-capability-mode';
-import { COMIC_IMAGE_SIZE_LABELS, isComicImageSize } from '@weq/service/group-events-tuning';
+import {
+  COMIC_IMAGE_SIZE_LABELS,
+  isComicImageSize,
+  type GroupEventsAnalysisMode,
+} from '@weq/service/group-events-tuning';
 import { comicStyleLabel, isComicStyleId } from '@weq/service/group-event-styles';
 import { DEFAULT_AI_PRIVACY_SETTINGS, normalizeAiPrivacySettings } from '@weq/service/ai-privacy';
 import {
@@ -7,6 +32,10 @@ import {
   CONTACT_GROUP_FIELDS,
   normalizeContactCard,
 } from '@weq/service/contact-card';
+import type { MailImageDisplayMode } from '@weq/service/mail-wire';
+import type { MonitorSettings } from '@weq/service/performance';
+import type { RecognitionPriority } from '@weq/service/recognition-priority';
+import type { ToastDirection } from '@weq/service/toast-settings';
 import { ENHANCEMENT_PACK_LABELS } from '../../../shared/enhancement_manifest';
 import type { LogPrunePreview, SettingsResetItem } from '../../../shared/settings_reset';
 import {
@@ -19,75 +48,235 @@ import { historyCapacityLabel } from '@weq/service/settings-catalog';
 import { NOTIFICATION_METHODS, notificationMethodOf } from '../../../shared/notification_method';
 import { CONTACT_CARD_SECTIONS, contactCardFieldGroup } from './contactCardSections';
 
-const labels: Record<string, string> = {
+const MESSAGE_META_MODE_LABELS = {
   off: '关闭',
-  all: '全部会话',
-  selected: '按会话选择',
-  api: 'API 模型',
-  local: '本地模型',
-  heuristic: '本地统计',
+  hover: '悬停显示',
+  always: '常驻显示',
+} as const satisfies Record<MessageMetaDisplayMode, string>;
+
+const MESSAGE_META_RESET_IDS = new Set([
+  'message-content:showMessageDate',
+  'message-content:showMessageTime',
+  'message-content:showMessageSeq',
+  'message-content:showMessageRoaming',
+  'message-content:showMessageDevice',
+]);
+
+const CHAT_JUMP_LABELS = {
+  off: '不显示',
+  entry: '仅首次提示',
+  keep: '切回后仍提示',
+} as const satisfies Record<ChatJumpMode, string>;
+
+const STICKER_CLICK_LABELS = {
+  insert: '插入输入框',
+  smart: '空框直发，有草稿插入',
+  send: '直接发送',
+} as const satisfies Record<StickerClickMode, string>;
+
+const AI_ANALYSIS_MODE_LABELS = {
   auto: '自动',
   manual: '手动',
-  mixed: '双方混合',
-  self: '仅本端',
-  peer: '仅对方',
-  home: '主页',
-  messages: '消息',
-  last: '上次页面',
-  space: '空间',
-  profile: '名片',
-  totp: '验证器',
-  system: '跟随系统',
-  light: '浅色',
-  dark: '深色',
-  tray: '最小化到托盘',
-  quit: '退出',
-  ask: '每次询问',
-  comfortable: '舒适',
-  compact: '紧凑',
-  plain: '纯净',
-  paper: '纸感',
-  grid: '细网格',
-  dots: '微点阵',
-  wash: '淡洗染',
-  telegram: '电报墙',
-  qqnt: 'QQ NT',
-  yunli: '云离',
-  classic: '简约',
-  minimal: '简约',
-  retro: '立体',
-  liuli: '琉璃',
-  s4u: 'S4U',
-  starrail: '星穹铁道',
-  ocr: 'OCR',
+} as const satisfies Record<IntentSenseConfig['analysisMode'], string>;
+
+const GROUP_EVENTS_ANALYSIS_MODE_LABELS = {
+  auto: '自动',
+  manual: '手动',
+} as const satisfies Record<GroupEventsAnalysisMode, string>;
+
+const AI_IMAGE_MODE_LABELS = {
   placeholder: '文字占位',
+  ocr: 'OCR',
   vision: '视觉模型',
+} as const satisfies Record<AiImageMode, string>;
+
+const RECOGNITION_PRIORITY_LABELS = {
+  local: '本地模型',
+  qq: 'QQ 在线',
+} as const satisfies Record<RecognitionPriority, string>;
+
+const LOCAL_INTENT_MODEL_LABELS = {
+  auto: '自动选择',
+  'laya-multilingual': 'Laya 多语言 ONNX',
+  'QWeQ-NineBird-v1': 'QWeQ-NineBird-v1',
+} as const satisfies Record<IntentSenseConfig['profileLocalModelId'], string>;
+
+const ASSISTANT_PERMISSION_LABELS = {
   sandbox: '沙箱模式',
   unrestricted: '任意权限',
+} as const;
+
+const ASSISTANT_SEND_MODE_LABELS = {
   interrupt: '立即补充',
   boundary: '下一步补充',
   queue: '排队发送',
-  'top-to-bottom': '从上到下',
-  'bottom-to-top': '从下到上',
+} as const satisfies Record<AssistantSendMode, string>;
+
+const DATA_SAVER_MODE_LABELS = {
+  auto: '跟随系统',
+  always: '开启',
+  never: '关闭',
+} as const satisfies Record<DataSaverMode, string>;
+
+const DATA_SAVER_IMAGE_LOADING_LABELS = {
+  none: '不自动加载',
+  thumbnail: '仅小图',
+  original: '原图',
+} as const satisfies Record<DataSaverBehavior['dataSaverImageLoading'], string>;
+
+/** 按设置项 ID 精确映射枚举文案，避免跨字段共用扁平字典造成串味或漏译。 */
+export const RESET_ENUM_VALUE_LABELS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  'startup-page:startupPage': {
+    home: '主页',
+    messages: '消息',
+    last: '上次退出时所在页面',
+  } satisfies Record<AppSettings['startupPage'], string>,
+  'window:windowCloseBehavior': {
+    ask: '每次询问',
+    tray: '最小化到托盘',
+    quit: '直接退出',
+  } satisfies Record<WindowCloseBehavior, string>,
+  'file-saving:exportSaveMode': {
+    before: '每次询问',
+    preset: '自动保存',
+  } satisfies Record<ExportSaveMode, string>,
+  'message-content:showMessageDate': MESSAGE_META_MODE_LABELS,
+  'message-content:showMessageTime': MESSAGE_META_MODE_LABELS,
+  'message-content:showMessageSeq': MESSAGE_META_MODE_LABELS,
+  'message-content:showMessageRoaming': MESSAGE_META_MODE_LABELS,
+  'message-content:showMessageDevice': MESSAGE_META_MODE_LABELS,
+  'message-send-font:defaultMessageFont': {
+    plain: '普通字体',
+    account: '账号使用的字体',
+  } satisfies Record<AppSettings['defaultMessageFont'], string>,
+  'qzone-person:qzonePersonClickAction': {
+    profile: '显示名片',
+    space: '进入对方空间',
+  } satisfies Record<AppSettings['qzonePersonClickAction'], string>,
+  'qzone-person:qzoneNamePriority': {
+    remark: '备注优先',
+    nickname: '昵称优先',
+  } satisfies Record<AppSettings['qzoneNamePriority'], string>,
+  'attach:qqCapabilityMode': QQ_CAPABILITY_MODE_LABELS,
+  'qq-signing:qqSigningMode': {
+    vm: 'VM',
+    sign_core: 'sign_core',
+  } satisfies Record<QqSigningMode, string>,
+  'theme-mode:preference': {
+    system: '跟随系统',
+    light: '浅色',
+    dark: '深色',
+  },
+  'theme-background:background': {
+    plain: '纯净',
+    paper: '纸感',
+    grid: '细网格',
+    dots: '微点阵',
+    wash: '淡洗染',
+    telegram: '电报墙',
+  },
+  'theme-components:style': {
+    qqnt: 'QQ NT',
+    yunli: '云离',
+    classic: '简约',
+    minimal: '简约',
+    retro: '立体',
+    liuli: '琉璃',
+    s4u: 'S4U',
+    starrail: '星穹铁道',
+  },
+  'toast:toastDirection': {
+    'top-to-bottom': '从上到下',
+    'bottom-to-top': '从下到上',
+  } satisfies Record<ToastDirection, string>,
+  'conversation-order:density': {
+    comfortable: '关闭',
+    compact: '开启',
+  },
+  'unread-jumps:firstUnreadJumpMode': CHAT_JUMP_LABELS,
+  'unread-jumps:importantJumpMode': CHAT_JUMP_LABELS,
+  'unread-jumps:combinedChatJumpMode': CHAT_JUMP_LABELS,
+  'reading:readingPositionJumpMode': CHAT_JUMP_LABELS,
+  'message-content:showInputStatusEvents': {
+    off: '不显示',
+    unsent: '仅未发送',
+    all: '全部',
+  } satisfies Record<InputStatusDisplayMode, string>,
+  'message-content:multiImageLayout': {
+    grid: '九宫格',
+    sequence: '逐张顺序',
+  } satisfies Record<MultiImageLayout, string>,
+  'emoji-shortcuts:stickerClickModeWide': STICKER_CLICK_LABELS,
+  'emoji-shortcuts:stickerClickModeNarrow': STICKER_CLICK_LABELS,
+  'intent-basic:analysisMode': AI_ANALYSIS_MODE_LABELS,
+  'intent-basic:engine': {
+    api: 'API 模型',
+    local: '本地模型',
+  } satisfies Record<IntentSenseConfig['engine'], string>,
+  'suggestion-basic:suggestionMode': AI_ANALYSIS_MODE_LABELS,
+  'profile-basic:profileMode': AI_ANALYSIS_MODE_LABELS,
+  'profile-basic:profileEngine': {
+    api: 'API 模型',
+    local: '本地模型',
+    heuristic: '本地统计',
+  } satisfies Record<IntentSenseConfig['profileEngine'], string>,
+  'profile-basic:profileLocalModelId': LOCAL_INTENT_MODEL_LABELS,
+  'intent-basic:localResource': LOCAL_INTENT_MODEL_LABELS,
+  'group-events-model:analysisMode': GROUP_EVENTS_ANALYSIS_MODE_LABELS,
+  'app-lock:method': {
+    totp: 'WeQ 验证器',
+    system: 'Windows Hello / Touch ID',
+  } satisfies Record<AppSettings['appLock']['method'], string>,
+  'typing:mode': {
+    off: '关闭',
+    selected: '按会话勾选',
+    all: '永久全选',
+  } satisfies Record<AppSettings['typingStatus']['mode'], string>,
+  'call-content:mode': {
+    self: '仅本端',
+    peer: '仅对方',
+    mixed: '双方混合',
+  } satisfies Record<CallRecordingMode, string>,
+  'assistant-images:mode': AI_IMAGE_MODE_LABELS,
+  'intent-basic:imageMode': AI_IMAGE_MODE_LABELS,
+  'suggestion-basic:imageMode': AI_IMAGE_MODE_LABELS,
+  'profile-basic:imageMode': AI_IMAGE_MODE_LABELS,
+  'performance-recording:mode': {
+    off: '关闭',
+    light: '轻量记录',
+    full: '完整记录',
+  } satisfies Record<MonitorSettings['mode'], string>,
+  'voice-online:priority': RECOGNITION_PRIORITY_LABELS,
+  'ocr-online:priority': RECOGNITION_PRIORITY_LABELS,
+  'ocr-online:autoMode': {
+    off: '关闭',
+    preview: '预览时',
+    cached: '缓存时',
+    received: '收到时',
+  } satisfies Record<AppSettings['ocr']['autoMode'], string>,
+  'mail:image-display': {
+    manual: '手动显示',
+    inline: '仅内嵌',
+    all: '全部显示',
+  } satisfies Record<MailImageDisplayMode, string>,
+  'recall-scope:method': {
+    off: '关闭',
+    weq: '仅在 WeQ 中保留',
+    proxy: '在 WeQ 和本机 QQ 中保留（代理拦截）',
+    database: '在 WeQ 和本机 QQ 中保留（数据库触发器拦截）',
+  } satisfies Record<'off' | AntiRecallMethod, string>,
+  'recall-scope:scope': {
+    selected: '指定会话',
+    all: '全部会话',
+  } satisfies Record<AntiRecallConfig['mode'], string>,
 };
+
 const selections = new Set([
   'typing:selection',
   'recall-scope:targets',
   'recall-scope:notify-targets',
   'ocr-online:autoReceivedTargets',
 ]);
-
-const chatJumpLabels: Record<string, string> = {
-  off: '不显示',
-  entry: '仅首次提示',
-  keep: '切回后仍提示',
-};
-
-const stickerClickLabels: Record<string, string> = {
-  insert: '插入输入框',
-  smart: '空框直发，有草稿插入',
-  send: '直接发送',
-};
 
 function isReasoningEffortField(id: string): boolean {
   if (id === 'vision-analysis:vision-effort') return true;
@@ -97,11 +286,7 @@ function isReasoningEffortField(id: string): boolean {
 
 function formatReasoningEffort(value: string): string {
   if (!value) return '跟随模型';
-  if (value === 'off') return '关闭';
-  if (value === 'prefer_off') return '自动关闭';
-  if (value === 'lowest') return '低思考';
-  if (value === 'balanced') return '中等思考';
-  return value;
+  return thinkingLevelLabel(value);
 }
 
 function notificationMethod(value: NotificationEvents[keyof NotificationEvents]): string {
@@ -158,59 +343,20 @@ function diffObjectFields(
 
 /** 只显示产品用语，不把未知配置序列化后交给用户阅读。 */
 export function formatResetValue(value: unknown, id = ''): string {
-  if (id === 'message-send-font:defaultMessageFont')
-    return value === 'account' ? '账号使用的字体' : '普通字体';
-  if (id === 'file-saving:exportSaveMode') return value === 'preset' ? '自动保存' : '每次询问';
-  if (
-    id === 'message-content:showMessageDate' ||
-    id === 'message-content:showMessageTime' ||
-    id === 'message-content:showMessageSeq' ||
-    id === 'message-content:showMessageRoaming' ||
-    id === 'message-content:showMessageDevice'
-  ) {
-    if (value === 'off' || value === false) return '关闭';
-    if (value === 'hover') return '悬停显示';
-    if (value === 'always' || value === true) return '常驻显示';
+  if (MESSAGE_META_RESET_IDS.has(id)) {
+    const normalized = value === false ? 'off' : value === true ? 'always' : value;
+    const table = RESET_ENUM_VALUE_LABELS[id]!;
+    if (typeof normalized === 'string' && Object.hasOwn(table, normalized))
+      return table[normalized]!;
   }
-  if (id === 'ocr-online:priority' && value === 'qq') return 'QQ 在线';
-  if (id === 'ocr-online:autoMode') {
-    if (value === 'off') return '关闭';
-    if (value === 'preview') return '预览时';
-    if (value === 'cached') return '缓存时';
-    if (value === 'received') return '收到时';
+  if (typeof value === 'string' && Object.hasOwn(RESET_ENUM_VALUE_LABELS, id)) {
+    const table = RESET_ENUM_VALUE_LABELS[id]!;
+    if (Object.hasOwn(table, value)) return table[value]!;
+    return value;
   }
   if (id === 'attach:qqCapabilityMode' && isQqCapabilityMode(value))
     return QQ_CAPABILITY_MODE_LABELS[value];
   if (id === 'startup-system:autostart' && value === 'requiresApproval') return '等待系统批准';
-  if (id === 'app-lock:method') {
-    if (value === 'totp') return 'WeQ 验证器';
-    if (value === 'system') return 'Windows Hello / Touch ID';
-  }
-  if (
-    (id.startsWith('unread-jumps:') || id === 'reading:readingPositionJumpMode') &&
-    typeof value === 'string' &&
-    Object.hasOwn(chatJumpLabels, value)
-  )
-    return chatJumpLabels[value]!;
-  if (
-    (id === 'emoji-shortcuts:stickerClickModeWide' ||
-      id === 'emoji-shortcuts:stickerClickModeNarrow') &&
-    typeof value === 'string' &&
-    Object.hasOwn(stickerClickLabels, value)
-  )
-    return stickerClickLabels[value]!;
-  if (id === 'qzone-person:qzonePersonClickAction') {
-    if (value === 'profile') return '显示名片';
-    if (value === 'space') return '进入对方空间';
-  }
-  if (id === 'performance-recording:mode') {
-    if (value === 'light') return '轻量记录';
-    if (value === 'full') return '完整记录';
-  }
-  if (id === 'qzone-person:qzoneNamePriority') {
-    if (value === 'remark') return '备注优先';
-    if (value === 'nickname') return '昵称优先';
-  }
   if (id === 'onebot:config' && typeof value === 'number') return `${value} 个启用的连接`;
   if (selections.has(id) && Array.isArray(value))
     return value.length ? `已选择 ${value.length} 个会话` : '未选择会话';
@@ -220,7 +366,6 @@ export function formatResetValue(value: unknown, id = ''): string {
     return comicStyleLabel(value);
   if (id === 'group-events-comic:comicImageSize' && isComicImageSize(value))
     return COMIC_IMAGE_SIZE_LABELS[value].label;
-  if (id === 'conversation-order:density') return value === 'compact' ? '开启' : '关闭';
   if (id === 'damage-reminder:suppressDbDamageReminder' && typeof value === 'boolean')
     return value ? '不再提醒' : '显示提醒';
   if (value === true) return '开启';
@@ -286,6 +431,8 @@ export function formatResetValue(value: unknown, id = ''): string {
     return '自定义配置';
   }
   if (typeof value === 'number') {
+    if (id === 'qzone-public-refresh:qzonePublicRefreshCooldownMinutes' && value === 0)
+      return '不冷却';
     if (id === 'logs:logRetentionDays' && value === 0) return '不限时长';
     if (
       (id === 'chat-image-preview:autoDownloadPreviewOriginalMaxMiB' ||
@@ -310,11 +457,9 @@ export function formatResetValue(value: unknown, id = ''): string {
     if (/Days$/.test(key)) return `${value} 天`;
     if (/MiB$/.test(key)) return `${value} MiB`;
   }
-  if (typeof value === 'string' && id === 'message-content:multiImageLayout')
-    return value === 'sequence' ? '逐张顺序' : '九宫格';
   if (typeof value === 'string' && (id === 'rkey:enabled' || id === 'sse-targets:enabled'))
     return '已启用一个目标';
-  return typeof value === 'string' ? (labels[value] ?? value) : String(value);
+  return String(value);
 }
 
 export interface ResetPreviewLine {
@@ -374,8 +519,21 @@ export function describeSettingsReset(
     };
     const format = (key: string, value: unknown) => {
       if (key === 'customPrompt') return value ? '已配置' : '未设置';
+      if (key === 'model' && (value === null || value === '')) return '使用默认聊天模型';
       if (key === 'reasoningEffort' && typeof value === 'string')
         return formatReasoningEffort(value);
+      if (
+        key === 'permissionMode' &&
+        typeof value === 'string' &&
+        Object.hasOwn(ASSISTANT_PERMISSION_LABELS, value)
+      )
+        return ASSISTANT_PERMISSION_LABELS[value as keyof typeof ASSISTANT_PERMISSION_LABELS];
+      if (
+        key === 'sendMode' &&
+        typeof value === 'string' &&
+        Object.hasOwn(ASSISTANT_SEND_MODE_LABELS, value)
+      )
+        return ASSISTANT_SEND_MODE_LABELS[value as keyof typeof ASSISTANT_SEND_MODE_LABELS];
       return formatResetValue(value);
     };
     const lines = Object.entries(fields)
@@ -407,18 +565,23 @@ export function describeSettingsReset(
       dataSaverLargeMiB: '大文件暂停阈值',
       dataSaverAutoResume: '限制解除后自动继续任务',
     };
-    const modeNames: Record<string, string> = {
-      auto: '跟随系统',
-      always: '开启',
-      never: '关闭',
-      none: '不自动加载',
-      thumbnail: '仅小图',
-      original: '原图',
+    const format = (key: string, value: unknown) => {
+      if (
+        key === 'dataSaverMode' &&
+        typeof value === 'string' &&
+        Object.hasOwn(DATA_SAVER_MODE_LABELS, value)
+      )
+        return DATA_SAVER_MODE_LABELS[value as keyof typeof DATA_SAVER_MODE_LABELS];
+      if (
+        key === 'dataSaverImageLoading' &&
+        typeof value === 'string' &&
+        Object.hasOwn(DATA_SAVER_IMAGE_LOADING_LABELS, value)
+      )
+        return DATA_SAVER_IMAGE_LOADING_LABELS[
+          value as keyof typeof DATA_SAVER_IMAGE_LOADING_LABELS
+        ];
+      return formatResetValue(value, `data-saver:${key}`);
     };
-    const format = (key: string, value: unknown) =>
-      typeof value === 'string'
-        ? (modeNames[value] ?? value)
-        : formatResetValue(value, `data-saver:${key}`);
     const lines = Object.entries(names)
       .filter(([key]) => current[key] !== next[key])
       .map(([key, label]) => ({

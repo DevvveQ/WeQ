@@ -4583,20 +4583,24 @@ html[data-theme='dark'] .weq-report-root {
 }
 
 .weq-home-wheel-viewport {
+  --wheel-card-gap: 18px;
+  container-type: inline-size;
   position: relative;
   width: 100%;
-  height: 288px;
+  min-height: 288px;
   margin: 4px 0 0;
   overflow: hidden;
   touch-action: pan-y;
 }
 
 .weq-home-wheel-track {
+  --wheel-card-width: min(336px, calc(100cqi - 24px));
+  --wheel-step: calc(var(--wheel-card-width) + var(--wheel-card-gap));
   position: absolute;
   top: 0;
   left: 50%;
   display: flex;
-  gap: 18px;
+  gap: var(--wheel-card-gap);
   padding: 10px 0;
   transform: translateX(
     calc(var(--wheel-card-width) / -2 - var(--wheel-index, 0) * var(--wheel-step))
@@ -4614,15 +4618,15 @@ html[data-theme='dark'] .weq-report-root {
 }
 
 .weq-home-wheel-track[data-count='1'] .weq-home-wheel-card {
-  flex-basis: min(336px, 100%);
-  width: min(336px, 100%);
+  flex-basis: var(--wheel-card-width);
+  width: var(--wheel-card-width);
 }
 
 .weq-home-wheel-card {
   position: relative;
   display: flex;
-  flex: 0 0 336px;
-  width: 336px;
+  flex: 0 0 var(--wheel-card-width);
+  width: var(--wheel-card-width);
   height: 260px;
   flex-direction: column;
   gap: 6px;
@@ -4837,6 +4841,8 @@ html[data-theme='dark'] .weq-report-root {
 
 .weq-home-wheel-sig {
   display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 6px;
 }
 
@@ -4852,13 +4858,55 @@ html[data-theme='dark'] .weq-report-root {
 
 .weq-home-wheel-caption {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: center;
-  gap: 14px;
+  gap: 8px 14px;
   margin-top: 8px;
   color: var(--rp-ink-faint);
   font-size: 10px;
   letter-spacing: 0.12em;
+}
+
+@container (max-width: 359px) {
+  .weq-home-wheel-track {
+    position: relative;
+    width: max-content;
+  }
+
+  .weq-home-wheel-track[data-count='1'] {
+    width: 100%;
+  }
+
+  .weq-home-wheel-card {
+    height: auto;
+    min-height: 260px;
+    padding: 15px 16px 12px;
+  }
+
+  .weq-home-wheel-count {
+    flex-wrap: wrap;
+    height: auto;
+    min-height: 58px;
+    gap: 4px 8px;
+  }
+
+  .weq-home-wheel-number {
+    font-size: 38px;
+  }
+
+  .weq-home-wheel-count.is-long .weq-home-wheel-number {
+    font-size: 32px;
+  }
+
+  .weq-home-wheel-count.is-xl .weq-home-wheel-number {
+    font-size: 28px;
+  }
+
+  .weq-home-wheel-foot {
+    flex-wrap: wrap;
+    gap: 4px 8px;
+  }
 }
 
 .weq-home-wheel-dots {

@@ -58,13 +58,20 @@ function SortOptions({
   options,
   value,
   onChange,
+  onSelect,
+  ariaLabel = '排序依据',
 }: {
   options: Record<string, string>;
   value: string;
   onChange: (value: string) => void;
+  onSelect?: (value: string) => void;
+  ariaLabel?: string;
 }) {
   const list = useRef<HTMLDivElement>(null);
-  const [focused, setFocused] = useState(value);
+  const keys = Object.keys(options);
+  const initialFocus = keys.includes(value) ? value : (keys[0] ?? '');
+  const [focused, setFocused] = useState(initialFocus);
+  const activeFocus = keys.includes(focused) ? focused : initialFocus;
   useLayoutEffect(() => {
     const element = list.current;
     const selected = element?.querySelector<HTMLElement>('[aria-selected="true"]');
@@ -80,7 +87,7 @@ function SortOptions({
       ref={list}
       className="weq-directory-sort-options"
       role="listbox"
-      aria-label="排序依据"
+      aria-label={ariaLabel}
       onKeyDown={(event) => {
         const { key } = event;
         if (key !== 'ArrowUp' && key !== 'ArrowDown' && key !== 'Home' && key !== 'End') return;
@@ -106,10 +113,11 @@ function SortOptions({
           aria-selected={value === id}
           data-value={id}
           data-active={value === id || undefined}
-          tabIndex={focused === id ? 0 : -1}
+          tabIndex={activeFocus === id ? 0 : -1}
           onFocus={() => setFocused(id)}
           onClick={() => {
             if (value !== id) onChange(id);
+            onSelect?.(id);
           }}
         >
           {label}
@@ -131,7 +139,7 @@ export function DirectoryMenu({
   triggerIcon,
 }: {
   label: string;
-  children: ReactNode;
+  children: ReactNode | ((close: () => void) => ReactNode);
   active?: boolean;
   disabled?: boolean;
   highlighted?: boolean;
@@ -232,7 +240,7 @@ export function DirectoryMenu({
                 className="weq-directory-menu"
               >
                 <OverlayLayerContext.Provider value={scope}>
-                  {children}
+                  {typeof children === 'function' ? children(dismiss) : children}
                 </OverlayLayerContext.Provider>
               </section>
             </div>,
@@ -240,6 +248,54 @@ export function DirectoryMenu({
           )
         : null}
     </>
+  );
+}
+
+export function DirectoryOptionMenu({
+  label,
+  ariaLabel,
+  options,
+  value,
+  onChange,
+  active,
+  disabled,
+  className,
+  triggerIcon,
+  highlighted,
+  title,
+}: {
+  label: string;
+  ariaLabel?: string;
+  options: Record<string, string>;
+  value: string;
+  onChange: (value: string) => void;
+  active?: boolean;
+  disabled?: boolean;
+  className?: string;
+  triggerIcon?: ReactNode;
+  highlighted?: boolean;
+  title?: string;
+}) {
+  return (
+    <DirectoryMenu
+      label={ariaLabel ?? label}
+      active={active}
+      disabled={disabled}
+      className={className}
+      title={title ?? (triggerIcon ? `${label}：${options[value] ?? value}` : options[value])}
+      triggerIcon={triggerIcon}
+      highlighted={highlighted}
+    >
+      {(close) => (
+        <SortOptions
+          ariaLabel={ariaLabel ?? label}
+          options={options}
+          value={value}
+          onChange={onChange}
+          onSelect={() => close()}
+        />
+      )}
+    </DirectoryMenu>
   );
 }
 

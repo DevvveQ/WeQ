@@ -6,8 +6,8 @@ import { activateProfile } from '../lib/profileClick';
  * 数据与开关都由应用层给：`open` 由 MainView 的 `shell.contactNotice` 驱动，
  * `requests` 是已经取好的申请列表。
  */
-import { ArrowLeft, RefreshCw } from 'lucide-react';
-import { useContext, useEffect, useRef, useState } from 'react';
+import { ArrowLeft, Bell, RefreshCw } from 'lucide-react';
+import { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { sharedGroupConversation } from './ark/groupShareCard';
 import { cn } from '../im-template/template/classNames';
 import { useMobileWebLayout } from '../hooks/useMobileWebViewport';
@@ -17,10 +17,16 @@ import { useQQWriteSession } from '../hooks/useQQWriteSession';
 import { PROFILE_QUERY_OPTIONS } from '../lib/profileQuery';
 import { trpc } from '../trpc/client';
 import { Avatar, EmptyState } from '../im-template/template/primitives';
-import type { ContactRequest, GroupJoinRequest, User } from '../im-template/template/types';
+import type {
+  ContactNoticeView,
+  ContactRequest,
+  GroupJoinRequest,
+  User,
+} from '../im-template/template/types';
 import { displayUserName } from '../im-template/template/user';
 import { AutoPageSentinel } from './AutoPageSentinel';
 import { PageShell } from './PageShell';
+import { ReminderDot } from './ReminderBadge';
 import { RequestActions } from './qq-actions/RequestActions';
 import { useNoticeOperations } from './qq-actions/RequestActions.shared';
 import { useQQAction, withQQAccountScope } from './qq-actions/shared.shared';
@@ -683,5 +689,585 @@ function NoticeAvatar({
   );
 }
 
+function parseNoticeTime(value?: string | null): number {
+  if (!value) return 0;
+  const parsed = Date.parse(value);
+  return Number.isNaN(parsed) ? 0 : parsed;
+}
+
+function FriendNoticeCard({
+  open,
+  request,
+  operation,
+  requestAction,
+  followupError,
+  onFollowupError,
+  onOpenProfile,
+  onOpenGroupProfile,
+}: {
+  open: boolean;
+  request: ContactRequest;
+  operation?: NoticeOperation;
+  requestAction: ReturnType<typeof useQQAction>;
+  followupError: string;
+  onFollowupError: (operation: NoticeOperation, message: string) => void;
+  onOpenProfile?: NoticeProfileHandler;
+  onOpenGroupProfile?: NoticeGroupProfileHandler;
+}) {
+  const badge = FRIEND_STATE_LABEL[request.status];
+  const message = visibleFriendNoticeMessage(request);
+  const fields = message ? splitNoticeMessage(message) : [];
+  const source = request.source?.trim() ?? '';
+  const sourceGroup = request.sourceGroup?.id ? request.sourceGroup : null;
+  const sourceText = friendNoticeSourceText(request);
+  return (
+    <article className={cn('notice-card', 'notice-card-request', badge?.tone)}>
+      <NoticeAvatar user={request.user} onOpenProfile={onOpenProfile} />
+      <div className="notice-copy">
+        <p className="notice-line-head">
+          <span className="notice-action-text">
+            {request.status === 'accepted'
+              ? '已同意好友申请'
+              : request.direction === 'incoming'
+                ? '请求加为好友'
+                : '正在验证你的邀请'}
+          </span>
+        </p>
+        {fields.length > 0 || sourceText ? (
+          <dl className="notice-fields">
+            {fields.map((field) => (
+              <div className="notice-field" key={`${field.label ?? ''}${field.value}`}>
+                <dt>{field.label || '留言'}</dt>
+                <dd title={field.value}>{field.value}</dd>
+              </div>
+            ))}
+            {sourceText ? (
+              <div className="notice-field">
+                <dt>来源</dt>
+                <dd title={sourceText}>
+                  {sourceGroup ? (
+                    <>
+                      {source ? `${source}：` : null}
+                      <NoticeGroupName
+                        code={sourceGroup.id}
+                        name={sourceGroup.name || sourceGroup.id}
+                        onOpenGroupProfile={onOpenGroupProfile}
+                      />
+                    </>
+                  ) : (
+                    source
+                  )}
+                </dd>
+              </div>
+            ) : null}
+          </dl>
+        ) : null}
+      </div>
+      <div className="notice-meta">
+        {badge ? <em className={cn('notice-state', badge.tone)}>{badge.text}</em> : null}
+        <time dateTime={request.createdAt}>
+          <span className="weq-number weq-number-inherit">
+            {formatNoticeTimestamp(request.createdAt)}
+          </span>
+        </time>
+      </div>
+      {open && operation && (
+        <RequestActions
+          key={`${operation.kind}:${operation.noticeId ?? operation.token}`}
+          operation={operation}
+          action={requestAction}
+          followupError={followupError}
+          onFollowupError={(errorMessage) => onFollowupError(operation, errorMessage)}
+        />
+      )}
+      {open && !operation && followupError && (
+        <div className="notice-request-actions">
+          <p className="weq-qq-write-result" role="alert">
+            {followupError}
+          </p>
+        </div>
+      )}
+      {operation?.kind === 'doubtFriend' && (
+        <div className="notice-doubt-mark" title="可疑好友申请" />
+      )}
+    </article>
+  );
+}
+
+function GroupNoticeCard({
+  open,
+  request,
+  operation,
+  requestAction,
+  onOpenProfile,
+  onOpenGroupProfile,
+}: {
+  open: boolean;
+  request: GroupJoinRequest;
+  operation?: NoticeOperation;
+  requestAction: ReturnType<typeof useQQAction>;
+  onOpenProfile?: NoticeProfileHandler;
+  onOpenGroupProfile?: NoticeGroupProfileHandler;
+}) {
+  const badge = HANDLE_STATE_LABEL[request.handleState];
+  const fields = request.message ? splitNoticeMessage(request.message) : [];
+  return (
+    <article className={cn('notice-card', 'notice-card-request', badge?.tone)}>
+      <NoticeAvatar
+        user={request.user}
+        group={{ code: request.group.id, name: request.group.name }}
+        onOpenProfile={onOpenProfile}
+      />
+      <div className={cn('notice-copy')}>
+        <p className="notice-line-head">
+          <span className="notice-action-text">{request.action}</span>
+        </p>
+        <p className="notice-line-group">
+          <NoticeGroupName
+            code={request.group.id}
+            name={request.group.name}
+            onOpenGroupProfile={onOpenGroupProfile}
+          />
+        </p>
+        {fields.length > 0 ? (
+          <dl className="notice-fields">
+            {fields.map((field) => (
+              <div className="notice-field" key={`${field.label ?? ''}${field.value}`}>
+                {field.label ? <dt>{field.label}</dt> : null}
+                <dd title={field.value}>{field.value}</dd>
+              </div>
+            ))}
+          </dl>
+        ) : null}
+        {request.operator ? (
+          <span className="notice-operator">
+            由 {displayUserName(request.operator)} 处理
+            {request.respondedAt ? (
+              <>
+                （
+                <time dateTime={request.respondedAt}>
+                  <span className="weq-number weq-number-inherit">
+                    {formatNoticeTimestamp(request.respondedAt)}
+                  </span>
+                </time>
+                ）
+              </>
+            ) : null}
+          </span>
+        ) : null}
+        {request.systemRemark ? (
+          <span className="notice-sysremark">{request.systemRemark}</span>
+        ) : null}
+      </div>
+      <div className="notice-meta">
+        {badge ? <em className={cn('notice-state', badge.tone)}>{badge.text}</em> : null}
+        <time dateTime={request.createdAt}>
+          <span className="weq-number weq-number-inherit">
+            {formatNoticeTimestamp(request.createdAt)}
+          </span>
+        </time>
+      </div>
+      {open && operation && (
+        <RequestActions
+          key={`${operation.kind}:${operation.noticeId ?? operation.token}`}
+          operation={operation}
+          action={requestAction}
+        />
+      )}
+      {request.isDoubt ? <div className={cn('notice-doubt-mark')} /> : null}
+    </article>
+  );
+}
+
+/** 联系人统一通知面板：页头切换全部 / 好友通知 / 群通知。 */
+function ContactNoticesPanelBody({
+  open,
+  tab,
+  onTabChange,
+  friendRequests,
+  groupRequests,
+  friendInbox,
+  groupInbox,
+  friendUnreadCount = 0,
+  groupUnreadCount = 0,
+  onViewedGroup,
+  onClose,
+  onOpenProfile,
+  onOpenGroupProfile,
+}: {
+  open: boolean;
+  tab: ContactNoticeView;
+  onTabChange: (tab: ContactNoticeView) => void;
+  friendRequests: ContactRequest[];
+  groupRequests: GroupJoinRequest[];
+  friendInbox?: NoticeInbox;
+  groupInbox?: GroupNoticeInbox;
+  friendUnreadCount?: number;
+  groupUnreadCount?: number;
+  onViewedGroup?: (sequence: string) => void;
+  onClose: () => void;
+  onOpenProfile?: NoticeProfileHandler;
+  onOpenGroupProfile?: NoticeGroupProfileHandler;
+}) {
+  const showFriend = tab === 'all' || tab === 'friend';
+  const showGroup = tab === 'all' || tab === 'group';
+  const fallbackFriendInbox = useNoticeOperations(false, open && showFriend && !friendInbox);
+  const fallbackGroupInbox = useNoticeOperations(true, open && showGroup && !groupInbox);
+  const activeFriendInbox = friendInbox ?? fallbackFriendInbox;
+  const activeGroupInbox = groupInbox ?? fallbackGroupInbox;
+  const friendAction = useQQAction('request-action:friend');
+  const groupAction = useQQAction('request-action:group');
+  const [followupErrors, setFollowupErrors] = useState<FollowupErrorEntry[]>([]);
+  const recordFollowupError = (operation: NoticeOperation, message: string) => {
+    const key = requestFollowupKey(operation);
+    setFollowupErrors((previous) => [
+      ...previous.filter((entry) => entry.key !== key),
+      { key, noticeId: operation.noticeId, uid: operation.uid, message },
+    ]);
+  };
+  const panel = useRef<HTMLElement>(null);
+  useSurfaceEscape(panel, onClose, open, false, false);
+  const friendBound = useMemo(
+    () => bindNoticeOperations(friendRequests, activeFriendInbox.operations),
+    [friendRequests, activeFriendInbox.operations],
+  );
+  const groupBound = useMemo(
+    () => bindNoticeOperations(groupRequests, activeGroupInbox.operations),
+    [groupRequests, activeGroupInbox.operations],
+  );
+  const activity = useQQReadActivity(open && showGroup && Boolean(onViewedGroup));
+  const sequence =
+    showGroup && onViewedGroup
+      ? latestNormalNoticeSequence(groupRequests, groupBound.remaining)
+      : undefined;
+  const reported = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!activity.enabled || !sequence || !onViewedGroup || reported.current === sequence) return;
+    reported.current = sequence;
+    onViewedGroup(sequence);
+  }, [activity.enabled, sequence, onViewedGroup]);
+
+  const mixedCards = useMemo(() => {
+    if (tab !== 'all') return [];
+    const items: Array<
+      | {
+          kind: 'friend';
+          key: string;
+          time: number;
+          request: ContactRequest;
+          operation?: NoticeOperation;
+        }
+      | {
+          kind: 'group';
+          key: string;
+          time: number;
+          request: GroupJoinRequest;
+          operation?: NoticeOperation;
+        }
+    > = [
+      ...friendBound.cards.map(({ notice, operation }) => ({
+        kind: 'friend' as const,
+        key: `friend:${notice.id}`,
+        time: parseNoticeTime(notice.createdAt),
+        request: notice,
+        operation,
+      })),
+      ...groupBound.cards.map(({ notice, operation }) => ({
+        kind: 'group' as const,
+        key: `group:${notice.id}`,
+        time: parseNoticeTime(notice.createdAt),
+        request: notice,
+        operation,
+      })),
+    ];
+    items.sort((a, b) => b.time - a.time);
+    return items;
+  }, [tab, friendBound.cards, groupBound.cards]);
+
+  if (!open) return null;
+
+  const friendCount = friendBound.cards.length + friendBound.remaining.length;
+  const groupCount = groupBound.cards.length + groupBound.remaining.length;
+  const isEmpty =
+    tab === 'friend'
+      ? friendCount === 0
+      : tab === 'group'
+        ? groupCount === 0
+        : friendCount === 0 && groupCount === 0;
+  const groupEmptyTitle = activeGroupInbox.error
+    ? '暂无本地群通知'
+    : groupInbox?.loading
+      ? '正在读取群通知'
+      : '暂无群通知';
+  const emptyTitle =
+    tab === 'friend'
+      ? '暂无好友通知'
+      : tab === 'group'
+        ? groupEmptyTitle
+        : groupInbox?.loading
+          ? '正在读取通知'
+          : '暂无通知';
+  const emptyBody =
+    tab === 'friend'
+      ? '收到或发出的好友申请会显示在这里。'
+      : tab === 'group'
+        ? activeGroupInbox.error || groupInbox?.loading
+          ? undefined
+          : '入群申请和处理结果会显示在这里。'
+        : groupInbox?.loading
+          ? undefined
+          : '好友申请和入群申请会显示在这里。';
+  const emptyIcon =
+    tab === 'friend' ? <FriendNoticeIcon /> : tab === 'group' ? <GroupNoticeIcon /> : <Bell />;
+  const errors = [
+    ...(showFriend && activeFriendInbox.error
+      ? [{ key: 'friend', message: activeFriendInbox.error }]
+      : []),
+    ...(showGroup && activeGroupInbox.error
+      ? [{ key: 'group', message: activeGroupInbox.error }]
+      : []),
+  ];
+
+  return (
+    <section
+      ref={panel}
+      tabIndex={-1}
+      className="weq-notice-dialog weq-notice-panel"
+      role="region"
+      aria-label="通知"
+      onMouseDown={(event) => event.stopPropagation()}
+    >
+      <PageShell
+        title="通知"
+        icon={<Bell size={15} aria-hidden />}
+        leading={<ContactNoticeBackButton onBack={onClose} />}
+        actions={
+          <>
+            <div
+              className="weq-notice-tabs"
+              role="tablist"
+              aria-label="通知类型"
+              onKeyDown={(event) => {
+                if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+                event.preventDefault();
+                const order: ContactNoticeView[] = ['all', 'friend', 'group'];
+                const current = order.indexOf(tab);
+                const nextIndex =
+                  event.key === 'Home'
+                    ? 0
+                    : event.key === 'End'
+                      ? order.length - 1
+                      : (current + (event.key === 'ArrowLeft' ? -1 : 1) + order.length) %
+                        order.length;
+                const nextTab = order[nextIndex]!;
+                onTabChange(nextTab);
+                const buttons = [
+                  ...event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'),
+                ];
+                buttons[nextIndex]?.focus();
+              }}
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === 'all'}
+                tabIndex={tab === 'all' ? 0 : -1}
+                className={cn(tab === 'all' && 'active')}
+                onClick={() => onTabChange('all')}
+              >
+                全部
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === 'friend'}
+                tabIndex={tab === 'friend' ? 0 : -1}
+                className={cn(tab === 'friend' && 'active')}
+                onClick={() => onTabChange('friend')}
+              >
+                <span>{APP_NAVIGATION['friend-notice'].label}</span>
+                {friendUnreadCount > 0 && tab !== 'friend' && (
+                  <ReminderDot
+                    role="status"
+                    className="weq-notice-tab-dot"
+                    aria-label="有新的好友通知"
+                  />
+                )}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === 'group'}
+                tabIndex={tab === 'group' ? 0 : -1}
+                className={cn(tab === 'group' && 'active')}
+                onClick={() => onTabChange('group')}
+              >
+                <span>{APP_NAVIGATION['group-notice'].label}</span>
+                {groupUnreadCount > 0 && tab !== 'group' && (
+                  <ReminderDot
+                    role="status"
+                    className="weq-notice-tab-dot"
+                    aria-label="有新的群通知"
+                  />
+                )}
+              </button>
+            </div>
+            {showGroup && groupInbox?.onRefresh ? (
+              <button
+                type="button"
+                className="weq-page-close"
+                title="刷新群通知"
+                aria-label="刷新群通知"
+                disabled={groupInbox.loading}
+                onClick={groupInbox.onRefresh}
+              >
+                <RefreshCw size={16} aria-hidden />
+              </button>
+            ) : null}
+          </>
+        }
+      >
+        <div className={cn('weq-notice-scroll', isEmpty && 'is-empty')}>
+          {errors.map(({ key, message }) => (
+            <p key={key} role="alert">
+              {message}
+            </p>
+          ))}
+          {isEmpty ? (
+            <EmptyState title={emptyTitle} body={emptyBody} icon={emptyIcon} />
+          ) : tab === 'friend' ? (
+            <>
+              {friendBound.cards.map(({ notice, operation }) => (
+                <FriendNoticeCard
+                  key={notice.id}
+                  open={open}
+                  request={notice}
+                  operation={operation}
+                  requestAction={friendAction}
+                  followupError={
+                    operation
+                      ? findOperationFollowupError(followupErrors, operation)
+                      : findFriendCardFollowupError(followupErrors, notice)
+                  }
+                  onFollowupError={recordFollowupError}
+                  onOpenProfile={onOpenProfile}
+                  onOpenGroupProfile={onOpenGroupProfile}
+                />
+              ))}
+              {friendBound.remaining.map((operation) => (
+                <OnlineRequestCard
+                  key={`friend:${operation.kind}:${operation.noticeId ?? operation.token}`}
+                  operation={operation}
+                  action={friendAction}
+                  followupError={findOperationFollowupError(followupErrors, operation)}
+                  onFollowupError={(message) => recordFollowupError(operation, message)}
+                  onOpenProfile={onOpenProfile}
+                />
+              ))}
+            </>
+          ) : tab === 'group' ? (
+            <>
+              {groupBound.cards.map(({ notice, operation }) => (
+                <GroupNoticeCard
+                  key={notice.id}
+                  open={open}
+                  request={notice}
+                  operation={operation}
+                  requestAction={groupAction}
+                  onOpenProfile={onOpenProfile}
+                  onOpenGroupProfile={onOpenGroupProfile}
+                />
+              ))}
+              {groupBound.remaining.map((operation) => (
+                <OnlineRequestCard
+                  key={`group:${operation.kind}:${operation.noticeId ?? operation.token}`}
+                  operation={operation}
+                  action={groupAction}
+                  onOpenProfile={onOpenProfile}
+                  onOpenGroupProfile={onOpenGroupProfile}
+                />
+              ))}
+            </>
+          ) : (
+            <>
+              {friendBound.remaining.map((operation) => (
+                <OnlineRequestCard
+                  key={`friend:${operation.kind}:${operation.noticeId ?? operation.token}`}
+                  operation={operation}
+                  action={friendAction}
+                  followupError={findOperationFollowupError(followupErrors, operation)}
+                  onFollowupError={(message) => recordFollowupError(operation, message)}
+                  onOpenProfile={onOpenProfile}
+                />
+              ))}
+              {groupBound.remaining.map((operation) => (
+                <OnlineRequestCard
+                  key={`group:${operation.kind}:${operation.noticeId ?? operation.token}`}
+                  operation={operation}
+                  action={groupAction}
+                  onOpenProfile={onOpenProfile}
+                  onOpenGroupProfile={onOpenGroupProfile}
+                />
+              ))}
+              {mixedCards.map((item) =>
+                item.kind === 'friend' ? (
+                  <FriendNoticeCard
+                    key={item.key}
+                    open={open}
+                    request={item.request}
+                    operation={item.operation}
+                    requestAction={friendAction}
+                    followupError={
+                      item.operation
+                        ? findOperationFollowupError(followupErrors, item.operation)
+                        : findFriendCardFollowupError(followupErrors, item.request)
+                    }
+                    onFollowupError={recordFollowupError}
+                    onOpenProfile={onOpenProfile}
+                    onOpenGroupProfile={onOpenGroupProfile}
+                  />
+                ) : (
+                  <GroupNoticeCard
+                    key={item.key}
+                    open={open}
+                    request={item.request}
+                    operation={item.operation}
+                    requestAction={groupAction}
+                    onOpenProfile={onOpenProfile}
+                    onOpenGroupProfile={onOpenGroupProfile}
+                  />
+                ),
+              )}
+            </>
+          )}
+          {showGroup ? (
+            <AutoPageSentinel
+              active={open && showGroup}
+              hasMore={Boolean(groupInbox?.loadMoreNormal || groupInbox?.loadMoreFiltered)}
+              loading={Boolean(groupInbox?.loading)}
+              error={Boolean(groupInbox?.error)}
+              loadingText="正在加载更多申请…"
+              retryLabel="重试加载更多"
+              onLoad={() => {
+                if (groupInbox?.loadMoreNormal) groupInbox.loadMoreNormal();
+                else groupInbox?.loadMoreFiltered?.();
+              }}
+              onRetry={() => {
+                if (groupInbox?.loadMoreNormal) groupInbox.loadMoreNormal();
+                else groupInbox?.loadMoreFiltered?.();
+              }}
+              resetKey={
+                groupInbox?.nextCursorKey ??
+                `${groupRequests.length}:${groupBound.remaining.length}:${Boolean(groupInbox?.loadMoreNormal)}:${Boolean(groupInbox?.loadMoreFiltered)}`
+              }
+            />
+          ) : null}
+        </div>
+      </PageShell>
+    </section>
+  );
+}
+
+export const ContactNoticesPanel = withQQAccountScope(ContactNoticesPanelBody);
 export const ContactNoticeDialog = withQQAccountScope(ContactNoticeDialogBody);
 export const GroupNoticeDialog = withQQAccountScope(GroupNoticeDialogBody);

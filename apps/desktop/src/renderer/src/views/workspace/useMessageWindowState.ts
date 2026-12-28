@@ -381,6 +381,7 @@ export function useMessageWindowState({
   // messages below it; drives scroll-down paging via `requestNewerMessages`.
   const [hasNewer, setHasNewer] = useState(false);
   const [messagesLoading, setMessagesLoading] = useState(false);
+  const [entryCalibrationRevision, setEntryCalibrationRevision] = useState(0);
   const [trackedConversationId, setTrackedConversationId] = useState<string | null>(null);
   const [trackedMessageScope, setTrackedMessageScope] = useState(messageScope);
 
@@ -447,6 +448,8 @@ export function useMessageWindowState({
     setHasNewer,
     messagesLoading,
     setMessagesLoading,
+    entryCalibrationRevision,
+    setEntryCalibrationRevision,
     trackedConversationId,
     setTrackedConversationId,
     trackedMessageScope,

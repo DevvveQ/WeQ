@@ -5,11 +5,14 @@ import type { ConversationScope } from '@weq/service/search-policy';
 import { previewNodes, previewNodesToText } from './conversationPreview';
 import type { ConversationView, ConversationViewDirectory } from './conversationViews';
 import { RemoteWorkspacePendingError } from './remoteWorkspaceCheck';
+import { isWebTransportError } from './webTransportError';
+import { IS_WEB } from './target.shared';
 
 export type ConcreteConversation = Exclude<Conversation, { type: 'merged' }>;
 
 export function summarizeConversationDirectoryReads(
   queries: readonly { error: { message: string; cause?: unknown } | null }[],
+  isWeb = IS_WEB,
 ) {
   const messages = new Set<string>();
   let waitingForRemote = false;
@@ -19,6 +22,8 @@ export function summarizeConversationDirectoryReads(
       error?.cause instanceof RemoteWorkspacePendingError
     ) {
       waitingForRemote = true;
+    } else if (error && isWebTransportError(error, isWeb)) {
+      messages.add('与电脑的连接暂时中断，请稍后重试。');
     } else if (error?.message) {
       messages.add(error.message);
     }

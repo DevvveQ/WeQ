@@ -12,6 +12,14 @@ export { DEFAULT_SEARCH_CATEGORIES } from '@weq/service/search-policy';
 export type { SearchCategory } from '@weq/service';
 import type { GeneratedSearchHit } from '@weq/service';
 import type { CollectionSearchHit } from '@weq/service';
+import type { SearchHistoryHit } from '@weq/service';
+export function historyItemFillsQuery(item: SearchHistoryHit): boolean {
+  if (item.kind === 'file') return true;
+  if (item.kind === 'friend' && item.uid) return false;
+  if ((item.kind === 'group' || item.kind === 'groupMember') && item.groupCode) return false;
+  return Boolean(item.name);
+}
+
 import type { ContentSearchHit, ContentSearchCategory, ContentSearchCoverage } from '@weq/service';
 export type { ContentSearchHit, ContentSearchTarget } from '@weq/service';
 export type { GeneratedSearchHit } from '@weq/service';
@@ -115,6 +123,7 @@ export interface QuickSearchResult {
   conversations: ConversationSearchHit[];
   friends: FriendSearchHit[];
   groupMembers: GroupMemberSearchHit[];
+  hasMoreCategories?: Partial<Record<SearchCategory, boolean>>;
 }
 
 export interface SlowSearchResult {
@@ -123,6 +132,7 @@ export interface SlowSearchResult {
   messageHits?: SearchHit[];
   contentHits?: ContentSearchHit[];
   contentCoverage?: Partial<Record<ContentSearchCategory, ContentSearchCoverage>>;
+  hasMoreCategories?: Partial<Record<SearchCategory, boolean>>;
   collections: CollectionSearchHit[];
   failedCategories?: SearchCategory[];
   chatRecords: ChatRecordSearchHit[];

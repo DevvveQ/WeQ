@@ -37,7 +37,7 @@ export type NotificationTarget = (
       memberSort?: { sort: GroupMemberSort } & GroupMemberSortView;
     }
   | { kind: 'flash-share'; filesetId: string; name: string }
-  | { kind: 'contact-notice'; notice: 'friend' | 'group' }
+  | { kind: 'contact-notice'; notice: 'all' | 'friend' | 'group' }
   | { kind: 'assistant' }
   | ({ kind: 'generated-reply'; conversationKind: GeneratedReply['kind'] } & Pick<
       GeneratedReply,

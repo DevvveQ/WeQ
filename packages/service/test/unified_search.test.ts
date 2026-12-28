@@ -465,4 +465,47 @@ describe('全局搜索范围', () => {
     expect(next.chatRecords).toHaveLength(5);
     expect(f.groupRecords).toHaveBeenCalledOnce();
   });
+
+  it('quickSearch 与 slowSearch 准确返回 hasMoreCategories，恰好等于 limit 时不误报更多', async () => {
+    const f = fixture();
+    f.friends.mockResolvedValue({
+      items: [
+        { uid: '1', uin: '1', nick: '甲', remark: '', avatarUrl: null },
+        { uid: '2', uin: '2', nick: '乙', remark: '', avatarUrl: null },
+      ],
+      total: 2,
+    });
+    f.members.mockResolvedValue({
+      items: [
+        {
+          groupCode: '10',
+          uid: '1',
+          uin: '1',
+          nick: '甲',
+          card: '',
+        },
+        {
+          groupCode: '10',
+          uid: '2',
+          uin: '2',
+          nick: '乙',
+          card: '',
+        },
+      ],
+      total: 3,
+    });
+    const quick = await f.service.quickSearch('合', 2, ['friend', 'groupMember']);
+    expect(quick.hasMoreCategories).toEqual({ friend: false, groupMember: true });
+
+    f.groupRecords.mockResolvedValue([
+      { partition: 1n, count: 5 },
+      { partition: 2n, count: 4 },
+    ]);
+    const exactSlow = await f.service.slowSearch('合', 2, ['chatRecord']);
+    expect(exactSlow.chatRecords).toHaveLength(2);
+    expect(exactSlow.hasMoreCategories?.chatRecord).toBe(false);
+    const moreSlow = await f.service.slowSearch('合', 1, ['chatRecord']);
+    expect(moreSlow.chatRecords).toHaveLength(1);
+    expect(moreSlow.hasMoreCategories?.chatRecord).toBe(true);
+  });
 });

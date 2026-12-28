@@ -1107,7 +1107,8 @@ html[data-theme='dark'] .weq-mf-preview {
   display: flex;
   flex-direction: column;
   width: 288px;
-  max-height: min(58vh, 380px);
+  max-width: min(calc(100vw - 16px), var(--weq-popover-max-width, 100vw));
+  max-height: min(58vh, 380px, var(--weq-popover-max-height, 100dvh));
   padding: 6px;
   border: 1px solid var(--weq-border-subtle);
   border-radius: 10px;
@@ -1151,7 +1152,10 @@ html[data-theme='dark'] .weq-mf-preview {
 /* 表情面板：同 @ 候选，定位 / 层级走 PortaledPopover。高度必须给死——
    FacePicker 是 height:100%，没有确定高度就不出内容。 */
 .weq-mf-face-pop {
-  height: min(300px, 58vh);
+  width: min(336px, calc(100vw - 16px), var(--weq-popover-max-width, 100vw));
+  max-width: min(calc(100vw - 16px), var(--weq-popover-max-width, 100vw));
+  height: min(300px, 58vh, var(--weq-popover-max-height, 100dvh));
+  max-height: var(--weq-popover-max-height, 100dvh);
   padding: 6px;
   overflow: hidden;
   border: 1px solid var(--weq-border-subtle);

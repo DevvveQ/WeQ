@@ -1295,25 +1295,51 @@ function unreadInfoToWire(
   };
 }
 
+function unreadWireWithReplyViews(
+  services: AccountServices,
+  row: Awaited<ReturnType<AccountServices['unreadInfo']['getUnreadInfos']>>[number],
+) {
+  const viewedReplySeqs =
+    row.chatType === 2 ? services.unreadInfo.getViewedReplySeqs(row.uid) : undefined;
+  return { ...unreadInfoToWire(row), ...(viewedReplySeqs && { viewedReplySeqs }) };
+}
+
 function applyConversationRead(
   services: AccountServices,
   chatType: number,
   uid: string,
   sequence?: string,
   devicePosition?: string,
-): ReturnType<AccountServices['unreadInfo']['markReadAndReport']> {
+): Promise<
+  Awaited<ReturnType<AccountServices['unreadInfo']['markReadAndReport']>> & {
+    row?: ReturnType<typeof unreadWireWithReplyViews>;
+  }
+> {
   const ctx = getAppContext();
   if (qqDatabaseReadOnly())
     return Promise.resolve({ changed: false, report: { state: 'disabled' } });
-  if (ctx.accountIsStatic && !ctx.accountIsAndroidBackup)
-    return (
-      devicePosition === undefined
-        ? services.unreadInfo.markLocalRead(chatType, uid, sequence)
-        : services.unreadInfo.markLocalRead(chatType, uid, sequence, devicePosition)
-    ).then((changed) => ({ changed, report: { state: 'unavailable' as const } }));
-  return devicePosition === undefined
-    ? services.unreadInfo.markReadAndReport(chatType, uid, sequence)
-    : services.unreadInfo.markReadAndReport(chatType, uid, sequence, { devicePosition });
+  const uin = String(ctx.account?.context.uin ?? '');
+  const configId = services.accountConfig.getRecord()?.configId;
+  const pending =
+    ctx.accountIsStatic && !ctx.accountIsAndroidBackup
+      ? (devicePosition === undefined
+          ? services.unreadInfo.markLocalRead(chatType, uid, sequence)
+          : services.unreadInfo.markLocalRead(chatType, uid, sequence, devicePosition)
+        ).then((changed) => ({ changed, report: { state: 'unavailable' as const } }))
+      : devicePosition === undefined
+        ? services.unreadInfo.markReadAndReport(chatType, uid, sequence)
+        : services.unreadInfo.markReadAndReport(chatType, uid, sequence, { devicePosition });
+  return pending.then((result) => {
+    const current = getAppContext();
+    if (
+      current.services !== services ||
+      String(current.account?.context.uin ?? '') !== uin ||
+      services.accountConfig.getRecord()?.configId !== configId
+    )
+      return result;
+    const cached = services.unreadInfo.getCachedUnreadInfos([{ chatType, uid }], true)[0];
+    return cached ? { ...result, row: unreadWireWithReplyViews(services, cached) } : result;
+  });
 }
 
 const browserFileBinding = z.object({
@@ -3808,11 +3834,7 @@ export const accountRouter = router({
         requireExpectedAccount(input.expectedAccountUin, input.expectedAccountConfigId) !== services
       )
         throw new Error('账号或数据源已切换');
-      return rows.map((row) => {
-        const viewedReplySeqs =
-          row.chatType === 2 ? services.unreadInfo.getViewedReplySeqs(row.uid) : undefined;
-        return { ...unreadInfoToWire(row), ...(viewedReplySeqs && { viewedReplySeqs }) };
-      });
+      return rows.map((row) => unreadWireWithReplyViews(services, row));
     }),
 
   getUnreadInfos: procedure
@@ -3845,11 +3867,7 @@ export const accountRouter = router({
         requireExpectedAccount(input.expectedAccountUin, input.expectedAccountConfigId) !== services
       )
         throw new Error('账号或数据源已切换');
-      return rows.map((row) => {
-        const viewedReplySeqs =
-          row.chatType === 2 ? services.unreadInfo.getViewedReplySeqs(row.uid) : undefined;
-        return { ...unreadInfoToWire(row), ...(viewedReplySeqs && { viewedReplySeqs }) };
-      });
+      return rows.map((row) => unreadWireWithReplyViews(services, row));
     }),
 
   getDeviceReadSnapshot: procedure
@@ -7786,14 +7804,13 @@ export const accountRouter = router({
         );
         emit.next(
           unique.map((target) => {
+            const row = cached.get(`${target.chatType}:${target.uid}`);
+            if (row) return unreadWireWithReplyViews(services, row);
             const viewedReplySeqs =
               target.chatType === 2
                 ? services.unreadInfo.getViewedReplySeqs(target.uid)
                 : undefined;
-            const row = cached.get(`${target.chatType}:${target.uid}`);
-            return row
-              ? { ...unreadInfoToWire(row), ...(viewedReplySeqs && { viewedReplySeqs }) }
-              : { ...target, ...(viewedReplySeqs && { viewedReplySeqs }) };
+            return { ...target, ...(viewedReplySeqs && { viewedReplySeqs }) };
           }),
         );
       };

@@ -93,6 +93,7 @@ describe('共用功能导航', () => {
       'mail',
       'channel',
       'guild-direct',
+      'group-intersection',
       'annual',
       'tools',
       'more',
@@ -106,6 +107,7 @@ describe('共用功能导航', () => {
       expect(actions.onOpenTool).toHaveBeenCalledWith(tool);
     expect(actions.onOpenNotice).toHaveBeenCalledWith('friend');
     expect(actions.onOpenNotice).toHaveBeenCalledWith('group');
+    activateNavigation({ kind: 'contact-overview' }, actions);
     expect(actions.onOpenContactOverview).toHaveBeenCalledOnce();
   });
 });

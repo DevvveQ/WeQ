@@ -836,8 +836,9 @@ describe('QQ 主动操作的实际界面', () => {
     expect(f.button('取消媒体点赞').disabled).toBe(true);
     expect(f.button('删除相册媒体').disabled).toBe(false);
   });
-  it('通知入口按未查看数显示独立红点，查看清除后不残留', () => {
+  it('通知入口按未查看数显示红点，查看清除后不残留', () => {
     let friendNoticeCount = 1;
+    let groupNoticeCount = 0;
     const f = fixture(() =>
       h(SidebarHeader, {
         user: {
@@ -852,20 +853,22 @@ describe('QQ 主动操作的实际界面', () => {
         query: '',
         onQueryChange: vi.fn(),
         onOpenProfile: vi.fn(),
-        onOpenFriendNotices: vi.fn(),
-        onOpenGroupNotices: vi.fn(),
+        onOpenNotices: vi.fn(),
         contactTab: 'friends',
         onContactTabChange: vi.fn(),
         activeNotice: null,
         friendNoticeCount,
-        groupNoticeCount: 0,
+        groupNoticeCount,
       }),
     );
-    expect(f.host.querySelector('[aria-label="有新的好友通知"]')).not.toBeNull();
-    expect(f.host.querySelector('[aria-label="有新的群通知"]')).toBeNull();
+    expect(f.host.querySelector('[aria-label="有新的好友或群通知"]')).not.toBeNull();
     friendNoticeCount = 0;
+    groupNoticeCount = 1;
     f.update();
-    expect(f.host.querySelector('.notice-entry-dot')).toBeNull();
+    expect(f.host.querySelector('[aria-label="有新的好友或群通知"]')).not.toBeNull();
+    groupNoticeCount = 0;
+    f.update();
+    expect(f.host.querySelector('.weq-directory-notice-dot')).toBeNull();
   });
   it('最外层联系人入口使用红点而不是通知数字', () => {
     const noop = vi.fn();

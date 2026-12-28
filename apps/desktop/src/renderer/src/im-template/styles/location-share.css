@@ -29,6 +29,12 @@
   }
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .lbs-panel {
+    animation: none;
+  }
+}
+
 .lbs-panel.is-active {
   grid-template-rows: auto minmax(0, 1fr) auto auto;
 }
@@ -542,7 +548,6 @@ html[data-theme='dark'] .lbs-speed-chip {
   border-radius: 0;
   background: #f8f8f9;
   box-shadow: none;
-  animation: none;
 }
 
 :where(html[data-weq-layout='single']) .lbs-panel.is-active {

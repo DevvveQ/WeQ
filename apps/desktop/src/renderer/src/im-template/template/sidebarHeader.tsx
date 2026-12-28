@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { Plus, Search, UsersRound, Download, Users, UserRound } from 'lucide-react';
+import { Bell, Plus, Search, UsersRound } from 'lucide-react';
 import { useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useSurfaceRemovalFade } from '../../hooks/useSurfaceRemovalFade';
 import { ContactDirectoryContext } from '../../lib/conversationDirectory';
@@ -11,7 +11,6 @@ import {
   useContentMultiSelect,
   useRequestContentExport,
 } from '../../state/contentSelection.shared';
-import { ConversationActionsMenu } from '../../components/ConversationActionsMenu';
 import { DirectoryToolbar } from '../../components/DirectoryToolbar';
 import {
   allSelectionIdsSelected,
@@ -20,14 +19,9 @@ import {
 } from '../../lib/multiSelection';
 import { cn } from './classNames';
 import { Avatar } from './primitives';
-import type { ContactTab, MainView, User } from './types';
+import type { ContactNoticeView, ContactTab, MainView, User } from './types';
 import { displayUserName } from './user';
 import '../../styles/contact-navigation.css';
-import { APP_NAVIGATION } from '../../lib/appNavigation';
-
-const FriendNoticeIcon = APP_NAVIGATION['friend-notice'].icon;
-const GroupNoticeIcon = APP_NAVIGATION['group-notice'].icon;
-const GroupIntersectionIcon = APP_NAVIGATION['group-intersection'].icon;
 
 export function SidebarHeader({
   user,
@@ -35,12 +29,9 @@ export function SidebarHeader({
   query,
   onQueryChange,
   onOpenProfile,
+  onOpenNotices,
   onOpenFriendNotices,
-  onOpenGroupNotices,
-  onOpenContactOverview,
-  contactOverviewActive = false,
   contactTab,
-  onContactTabChange,
   onRefreshContacts,
   refreshingContacts = false,
   showSearch = true,
@@ -55,16 +46,15 @@ export function SidebarHeader({
   query: string;
   onQueryChange: (query: string) => void;
   onOpenProfile: () => void;
-  onOpenFriendNotices: () => void;
-  onOpenGroupNotices: () => void;
-  onOpenContactOverview?: () => void;
-  contactOverviewActive?: boolean;
+  onOpenNotices?: () => void;
+  onOpenFriendNotices?: () => void;
+  onOpenGroupNotices?: () => void;
   contactTab: ContactTab;
-  onContactTabChange: (tab: ContactTab) => void;
+  onContactTabChange?: (tab: ContactTab) => void;
   onRefreshContacts?: () => void;
   refreshingContacts?: boolean;
   showSearch?: boolean;
-  activeNotice: 'friend' | 'group' | null;
+  activeNotice: ContactNoticeView | null;
   /**
    * 挂在搜索框正下方的浮层（统一搜索下拉 / 最近搜索）。
    *
@@ -81,7 +71,7 @@ export function SidebarHeader({
   const directory = useContext(ContactDirectoryContext);
   const selection = useContentMultiSelect({ kind: 'contacts', container: contactTab });
   const requestExport = useRequestContentExport();
-  const [exportMenu, setExportMenu] = useState<{ x: number; y: number } | null>(null);
+  const totalNoticeCount = friendNoticeCount + groupNoticeCount;
 
   useEffect(() => {
     if (!addOpen) {
@@ -165,6 +155,8 @@ export function SidebarHeader({
           ? '应用'
           : displayUserName(user);
 
+  const openNotices = onOpenNotices ?? onOpenFriendNotices;
+
   return (
     <div
       className={cn(
@@ -237,139 +229,54 @@ export function SidebarHeader({
                 onLookup={setLookupOpen}
                 searching={searching}
                 onCloseSearch={closeSearch}
+                onExportContacts={
+                  requestExport
+                    ? () =>
+                        requestExport({
+                          owner: { kind: 'contacts', container: 'friends' },
+                          scope: { type: 'all' },
+                        })
+                    : undefined
+                }
+                onExportGroups={
+                  requestExport
+                    ? () =>
+                        requestExport({
+                          owner: { kind: 'contacts', container: 'group-list' },
+                          scope: { type: 'all' },
+                        })
+                    : undefined
+                }
               />
             )}
           >
-            {requestExport && (
+            {openNotices ? (
               <button
                 type="button"
-                aria-label="导出名单"
-                title="导出名单"
-                aria-haspopup="menu"
-                aria-expanded={Boolean(exportMenu)}
-                onClick={(event) => {
-                  const rect = event.currentTarget.getBoundingClientRect();
-                  setExportMenu({ x: rect.left, y: rect.bottom + 4 });
-                }}
+                className="weq-directory-notice"
+                title="通知"
+                aria-label="通知"
+                aria-current={activeNotice ? 'page' : undefined}
+                aria-pressed={Boolean(activeNotice)}
+                onClick={openNotices}
               >
-                <Download size={15} />
+                <Bell size={16} aria-hidden />
+                {totalNoticeCount > 0 && (
+                  <ReminderDot
+                    overlay
+                    className="weq-directory-notice-dot"
+                    role="status"
+                    aria-label="有新的好友或群通知"
+                  />
+                )}
               </button>
-            )}
+            ) : null}
             {onRefreshContacts ? (
               <ContactRefreshButton onRefresh={onRefreshContacts} refreshing={refreshingContacts} />
             ) : null}
           </DirectoryToolbar>
-          {exportMenu && requestExport && (
-            <ConversationActionsMenu
-              x={exportMenu.x}
-              y={exportMenu.y}
-              label="名单导出"
-              onClose={() => setExportMenu(null)}
-              actions={[
-                {
-                  label: '导出联系人名单',
-                  icon: <UserRound size={16} />,
-                  action: () =>
-                    requestExport({
-                      owner: { kind: 'contacts', container: 'friends' },
-                      scope: { type: 'all' },
-                    }),
-                },
-                {
-                  label: '导出群聊名单',
-                  icon: <Users size={16} />,
-                  action: () =>
-                    requestExport({
-                      owner: { kind: 'contacts', container: 'group-list' },
-                      scope: { type: 'all' },
-                    }),
-                },
-              ]}
-            />
-          )}
-          <div className="contact-notice-row">
-            <button
-              type="button"
-              className={cn(contactToolButtonClass(activeNotice === 'friend'))}
-              aria-current={activeNotice === 'friend' ? 'page' : undefined}
-              title={APP_NAVIGATION['friend-notice'].label}
-              onClick={onOpenFriendNotices}
-            >
-              <span className={cn('notice-entry-label')}>
-                <FriendNoticeIcon size={15} aria-hidden />
-                <span className="notice-entry-text">{APP_NAVIGATION['friend-notice'].label}</span>
-                {friendNoticeCount > 0 && (
-                  <ReminderDot
-                    className="notice-entry-dot"
-                    role="status"
-                    aria-label="有新的好友通知"
-                  />
-                )}
-              </span>
-            </button>
-            <button
-              type="button"
-              className={cn(contactToolButtonClass(activeNotice === 'group'))}
-              aria-current={activeNotice === 'group' ? 'page' : undefined}
-              title={APP_NAVIGATION['group-notice'].label}
-              onClick={onOpenGroupNotices}
-            >
-              <span className={cn('notice-entry-label')}>
-                <GroupNoticeIcon size={15} aria-hidden />
-                <span className="notice-entry-text">{APP_NAVIGATION['group-notice'].label}</span>
-                {groupNoticeCount > 0 && (
-                  <ReminderDot
-                    className="notice-entry-dot"
-                    role="status"
-                    aria-label="有新的群通知"
-                  />
-                )}
-              </span>
-            </button>
-            <button
-              type="button"
-              className={cn(contactToolButtonClass(contactOverviewActive))}
-              aria-current={contactOverviewActive ? 'page' : undefined}
-              aria-label={APP_NAVIGATION['group-intersection'].label}
-              title={APP_NAVIGATION['group-intersection'].label}
-              onClick={onOpenContactOverview}
-            >
-              <span className="notice-entry-label">
-                <GroupIntersectionIcon size={15} aria-hidden />
-                <span className="notice-entry-text">
-                  {APP_NAVIGATION['group-intersection'].label}
-                </span>
-              </span>
-            </button>
-          </div>
-          <div className="contact-list-controls">
-            <div className={cn('contact-tab-switch')} role="tablist" aria-label="联系人类型">
-              <button
-                type="button"
-                className={cn(contactTabButtonClass(contactTab === 'friends'))}
-                onClick={() => onContactTabChange('friends')}
-              >
-                好友
-              </button>
-              <button
-                type="button"
-                className={cn(contactTabButtonClass(contactTab === 'groups'))}
-                onClick={() => onContactTabChange('groups')}
-              >
-                群聊
-              </button>
-            </div>
-          </div>
         </div>
       ) : null}
     </div>
   );
-}
-
-function contactToolButtonClass(active: boolean) {
-  return cn('weq-contact-notice-entry', active && 'active');
-}
-
-function contactTabButtonClass(active: boolean) {
-  return cn(active && 'active');
 }

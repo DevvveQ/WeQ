@@ -46,7 +46,11 @@ describe('联系人页面名单导出入口', () => {
         ),
       );
       for (const label of ['导出联系人名单', '导出群聊名单']) {
-        act(() => host.querySelector<HTMLButtonElement>('[aria-label="导出名单"]')!.click());
+        act(() =>
+          host
+            .querySelector<HTMLButtonElement>('[aria-label="添加联系人、分组或导出名单"]')!
+            .click(),
+        );
         const button = [...host.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(
           (node) => node.textContent === label,
         )!;

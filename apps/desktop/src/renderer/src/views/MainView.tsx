@@ -130,7 +130,7 @@ import {
 import { useContactOnlineStatuses } from '../hooks/useContactOnlineStatuses';
 import { useContactNoticeUpdates } from '../hooks/useContactNoticeUpdates';
 import { OnlineStatusOverviewPage } from '../components/OnlineStatusOverviewPage';
-import { RegexResults } from '../components/search/RegexResults';
+import { RegexResults, type RegexSearchSnapshot } from '../components/search/RegexResults';
 import { useInputBadges } from '../hooks/useInputBadges';
 import { useQqLiveBusiness } from '../hooks/useQqLiveBusiness';
 import type { InputStatusEventWire } from '../../../shared/input_status';
@@ -251,7 +251,8 @@ import { useDialog } from '../components/Dialog.shared';
 import { generatedConversationDeletion } from '../lib/generatedConversationDeletion';
 import { ForwardWindowHost } from '../components/ForwardWindow';
 import { closeForwardWindows } from '../state/forwardWindow';
-import { Undo2 } from 'lucide-react';
+import { ArrowLeft, Undo2 } from 'lucide-react';
+import { APP_NAVIGATION } from '../lib/appNavigation';
 import { useReadStateUndo } from '../hooks/useReadStateUndo';
 import { useAccountNoticeUnread } from '../hooks/useAccountNoticeUnread';
 import {
@@ -421,6 +422,7 @@ import {
   CloneCreationDialog,
   AssistantConversationPane,
   GuildDirectDialog,
+  RelationGraphView,
   AnnualReportView,
 } from '../components/lazyWorkspaces';
 import type { CloneCreationRequest } from './agentlab/CloneCreationDialog';
@@ -452,8 +454,7 @@ import {
   GroupCallWindow,
   OfficialConversationPane,
   AiAssistantConversationPane,
-  ContactNoticeDialog,
-  GroupNoticeDialog,
+  ContactNoticesPanel,
   GroupAnnouncementsDialog,
   ConversationSettingsDialog,
   QQRemarkDialog,
@@ -529,8 +530,13 @@ import {
   type MfTarget,
 } from '../components/mergeForward/model';
 import type { MfPerson } from '../components/mergeForward/SenderPicker';
-import { isGeneratedSearchHit, isContentSearchHit } from '../components/search/types';
+import {
+  historyItemFillsQuery,
+  isGeneratedSearchHit,
+  isContentSearchHit,
+} from '../components/search/types';
 import { useGlobalSearch } from '../hooks/useGlobalSearch';
+import { useSearchHistory } from '../hooks/useSearchHistory';
 import { useSearchPreferences } from '../hooks/useSearchPreferences';
 import { useSearchReturn } from '../hooks/useSearchReturn';
 import type { AnalysisReportRequest, AnalysisToolRequest } from './analysis/model';
@@ -761,11 +767,6 @@ const SearchFlashTransferViewer = lazy(() =>
     default: module.FlashTransferViewer,
   })),
 );
-const RelationGraphView = lazy(() =>
-  import('../components/relationGraph/RelationGraphView').then((module) => ({
-    default: module.RelationGraphView,
-  })),
-);
 const workspaceLoading = <PanelLoading />;
 
 type PreparedChatFont = Awaited<ReturnType<typeof client.account.prepareChatFont.query>>;
@@ -990,6 +991,7 @@ function MainWorkspace(): ReactElement {
     setHasNewer,
     messagesLoading,
     setMessagesLoading,
+    entryCalibrationRevision,
     trackedConversationId,
     trackedMessageScope,
     loadedRef,
@@ -2037,6 +2039,7 @@ function MainWorkspace(): ReactElement {
     setSettingsSearchTarget(null);
   }, [messageScope]);
   const [surfaceNavigation, setSurfaceNavigation] = useState(0);
+  const mainPanelRef = useRef<HTMLDivElement>(null);
   /** 打开设置时要先落到哪一屏（损坏弹窗 → 数据库宽容）。 */
   const [settingsSection, setSettingsSection] = useState<SettingsDialogSectionId | undefined>(
     undefined,
@@ -3082,6 +3085,9 @@ function MainWorkspace(): ReactElement {
   );
   const unreadUpdateGuardRef = useRef(createUnreadUpdateGuard());
   const unreadRefreshStateRef = useRef(createUnreadRefreshState());
+  const deferredLiveRowsRef = useRef(
+    new Map<string, { row?: UnreadRows[number]; opaque: boolean }>(),
+  );
   const manualReadPendingRef = useRef(new Set<string>());
   const [readStateBusy, setReadStateBusy] = useState(false);
   const readStateBusyRef = useRef(false);
@@ -3576,13 +3582,18 @@ function MainWorkspace(): ReactElement {
     categoryById,
     botUids,
   ]);
+  const viewingFriendNotices =
+    shell.view === 'contacts' &&
+    (shell.contactNotice === 'all' || shell.contactNotice === 'friend');
+  const viewingGroupNotices =
+    shell.view === 'contacts' && (shell.contactNotice === 'all' || shell.contactNotice === 'group');
   const friendNoticeInbox = useOnlineNoticeInbox(
-    pinSession.available && (onlineReady || shell.contactNotice === 'friend'),
+    pinSession.available && (onlineReady || viewingFriendNotices),
     pinSession.binding,
-    shell.view === 'contacts' && shell.contactNotice === 'friend',
+    viewingFriendNotices,
   );
   const groupNoticeInbox = useGroupNoticeInbox(
-    pinSession.available && shell.view === 'contacts' && shell.contactNotice === 'group',
+    pinSession.available && viewingGroupNotices,
     pinSession.binding,
     groupNotifies.data ? groupRequests : undefined,
     user?.uid,
@@ -3679,7 +3690,7 @@ function MainWorkspace(): ReactElement {
     noticeAccountKey,
     'friend',
     friendNoticeIds,
-    viewingContactNotices && shell.contactNotice === 'friend',
+    viewingContactNotices && (shell.contactNotice === 'all' || shell.contactNotice === 'friend'),
     buddyRequests.isSuccess || friendNoticeInbox.ready,
     {
       title: '好友通知',
@@ -3692,7 +3703,7 @@ function MainWorkspace(): ReactElement {
     noticeAccountKey,
     'group',
     groupNoticeIds,
-    viewingContactNotices && shell.contactNotice === 'group',
+    viewingContactNotices && (shell.contactNotice === 'all' || shell.contactNotice === 'group'),
     groupNotifies.isSuccess || groupNoticeInbox.ready,
     {
       title: '群通知',
@@ -4571,6 +4582,7 @@ function MainWorkspace(): ReactElement {
           return;
         }
         setMobileConversationList(false);
+        mainPanelRef.current?.dispatchEvent(new Event('weq-page-navigation'));
         if (row?.directoryKind === 'phoneBackup') {
           syncDraftsFromPending();
           setSpecialChat(null);
@@ -4799,6 +4811,7 @@ function MainWorkspace(): ReactElement {
     const { guard, changed } = unreadRefreshStateRef.current.bind(source);
     unreadUpdateGuardRef.current = guard;
     if (changed) {
+      deferredLiveRowsRef.current.clear();
       setReadUndo(null);
       setDirectoryUnread(undefined);
       setHighlightsByConv({});
@@ -4907,11 +4920,42 @@ function MainWorkspace(): ReactElement {
             for (const target of targets) {
               const chatType = unreadChatType(target.chatType);
               if (chatType === null) continue;
+              const deferredKey = `${chatType}:${target.uid}`;
               if ('readError' in target) {
                 const row = { ...target, chatType } as UnreadRows[number];
+                if (guard.isPending(row.uid)) {
+                  const prev = deferredLiveRowsRef.current.get(deferredKey);
+                  const prevRow = prev?.row;
+                  const sameMetadata =
+                    !prevRow ||
+                    (!prevRow.readError &&
+                      !row.readError &&
+                      prevRow.deviceLatest === row.deviceLatest &&
+                      prevRow.groupNotifyLevel === row.groupNotifyLevel &&
+                      sameUnreadHighlights(
+                        prevRow.highlights as ConversationHighlight[] | undefined,
+                        row.highlights as ConversationHighlight[] | undefined,
+                      ) &&
+                      (prevRow.viewedReplySeqs?.join(',') ?? '') ===
+                        (row.viewedReplySeqs?.join(',') ?? ''));
+                  const nonRegressing =
+                    !prevRow ||
+                    BigInt(row.latestSeq ?? '0') > BigInt(prevRow.latestSeq ?? '0') ||
+                    (BigInt(row.latestSeq ?? '0') === BigInt(prevRow.latestSeq ?? '0') &&
+                      (row.unreadCount ?? 0) === (prevRow.unreadCount ?? 0));
+                  deferredLiveRowsRef.current.set(
+                    deferredKey,
+                    prev?.opaque || !sameMetadata || !nonRegressing
+                      ? { opaque: true }
+                      : { row, opaque: false },
+                  );
+                }
                 if (!row.readError || row.viewedReplySeqs?.length) snapshots.push(row);
                 if (row.readError) pending.push({ chatType, uid: target.uid });
               } else {
+                if (guard.isPending(target.uid)) {
+                  deferredLiveRowsRef.current.set(deferredKey, { opaque: true });
+                }
                 if (target.viewedReplySeqs?.length)
                   snapshots.push({ ...target, chatType, readError: true } as UnreadRows[number]);
                 pending.push({ chatType, uid: target.uid });
@@ -6829,7 +6873,10 @@ function MainWorkspace(): ReactElement {
     devicePosition?: string;
     throughSeq?: string;
   };
-  const readRequestsRef = useRef(new Map<string, { next?: AutoRead; promise: Promise<void> }>());
+  type ReadOutcome = 'applied' | 'skipped' | 'failed' | 'cancelled';
+  const readRequestsRef = useRef(
+    new Map<string, { next?: AutoRead; promise: Promise<ReadOutcome> }>(),
+  );
   const readSettingsReady = Boolean(displaySettings.data);
   const preserveUnread = Boolean(
     displaySettings.data?.readFromFirstUnread &&
@@ -6892,7 +6939,7 @@ function MainWorkspace(): ReactElement {
     (rows: UnreadRows, binding: UnreadBinding) => {
       useToast.getState().dismissReadMessages(binding, rows);
       applyUnreadReadPositions(rows);
-      applyDirectoryUnread(rows);
+      applyDirectoryUnread(rows, archivedUnreadRef.current);
       setHighlightsByConv((current) => {
         const next = { ...current };
         for (const row of rows) {
@@ -6906,13 +6953,13 @@ function MainWorkspace(): ReactElement {
     [applyUnreadReadPositions, applyDirectoryUnread],
   );
   const markVisibleConversationRead = useCallback(
-    async (conv: Conversation, read: AutoRead = {}) => {
-      if (conv.type !== 'direct' && conv.type !== 'group') return;
+    async (conv: Conversation, read: AutoRead = {}): Promise<ReadOutcome> => {
+      if (conv.type !== 'direct' && conv.type !== 'group') return 'skipped';
       const source = messageScopeRef.current;
       const binding = messageBindingRef.current;
       const chatType =
         conv.type === 'group' ? (2 as const) : (unreadChatType(conv.chatType ?? 1) ?? 1);
-      const isCurrent = ({ visibleSeqs, throughSeq }: AutoRead) =>
+      const canStartRead = ({ visibleSeqs, throughSeq }: AutoRead) =>
         Boolean(binding) &&
         !qqReadOnlyRef.current &&
         readPolicy.current.readSettingsReady &&
@@ -6926,7 +6973,11 @@ function MainWorkspace(): ReactElement {
         selectionRef.current?.kind === conv.type &&
         !manualReadPendingRef.current.has(conv.id) &&
         useViewState.getState().openedUin === openedUin;
-      if (!isCurrent(read) || !binding) return;
+      const canApplyRead = () =>
+        messageScopeRef.current === source &&
+        !manualReadPendingRef.current.has(conv.id) &&
+        useViewState.getState().openedUin === openedUin;
+      if (!canStartRead(read) || !binding) return 'cancelled';
       const key = `${source}:${conv.type}:${conv.id}`;
       const existing = readRequestsRef.current.get(key);
       if (existing) {
@@ -6940,19 +6991,29 @@ function MainWorkspace(): ReactElement {
             : read;
         return existing.promise;
       }
-      const entry: { next?: AutoRead; promise: Promise<void> } = {
+      const entry: { next?: AutoRead; promise: Promise<ReadOutcome> } = {
         next: read,
-        promise: Promise.resolve(),
+        promise: Promise.resolve('cancelled'),
       };
-      entry.promise = (async () => {
+      entry.promise = (async (): Promise<ReadOutcome> => {
+        let lastOutcome: ReadOutcome = 'cancelled';
         while (entry.next) {
           const { snapshot, visibleSeqs, devicePosition, throughSeq } = entry.next;
           entry.next = undefined;
-          const stillCurrent = () => isCurrent({ visibleSeqs, throughSeq });
-          if (!stillCurrent()) continue;
+          const stillActive = () => canStartRead({ visibleSeqs, throughSeq });
+          if (!stillActive()) {
+            lastOutcome = 'cancelled';
+            continue;
+          }
           const finishUpdate = unreadUpdateGuardRef.current.begin([conv.id]);
+          let needsRefresh = true;
+          let attempted = false;
           try {
-            if (visibleSeqs && chatType !== 1 && chatType !== 2) continue;
+            if (visibleSeqs && chatType !== 1 && chatType !== 2) {
+              needsRefresh = false;
+              lastOutcome = 'skipped';
+              continue;
+            }
             let latestSeq = throughSeq;
             if (!visibleSeqs && !devicePosition && !latestSeq) {
               // 摘要可能来自乐观更新或漫游；传统模式固定使用本次捕获的小表最新水位。
@@ -6966,49 +7027,110 @@ function MainWorkspace(): ReactElement {
                 info.uid !== conv.id ||
                 info.latestSeq === null ||
                 !/^\d{1,20}$/.test(info.latestSeq)
-              )
+              ) {
+                needsRefresh = false;
+                lastOutcome = 'skipped';
                 continue;
+              }
               latestSeq = info.latestSeq;
             }
-            if (!stillCurrent()) continue;
+            if (!stillActive()) {
+              needsRefresh = false;
+              lastOutcome = 'cancelled';
+              continue;
+            }
             const request = {
               chatType,
               uid: conv.id,
               ...binding,
             };
-            const changed = await retryConversationRead(
-              () =>
-                visibleSeqs && (chatType === 1 || chatType === 2)
-                  ? client.account.markViewportRead.mutate({ ...request, chatType, visibleSeqs })
-                  : client.account.markConversationRead.mutate({
-                      ...request,
-                      latestSeq,
-                      devicePosition,
-                    }),
-              stillCurrent,
-            );
-            if (
-              changed !== null &&
-              (changed.changed || !visibleSeqs || changed.report.state !== 'skipped') &&
-              stillCurrent()
-            ) {
-              const rows = await readUnreadInfos({
-                ...binding,
-                targets: [{ chatType: request.chatType, uid: conv.id }],
-              });
-              if (stillCurrent()) applyUnreadRows(rows, binding);
+            const deferredKey = `${chatType}:${conv.id}`;
+            deferredLiveRowsRef.current.delete(deferredKey);
+            const changed = (await retryConversationRead(() => {
+              attempted = true;
+              return visibleSeqs && (chatType === 1 || chatType === 2)
+                ? client.account.markViewportRead.mutate({ ...request, chatType, visibleSeqs })
+                : client.account.markConversationRead.mutate({
+                    ...request,
+                    latestSeq,
+                    devicePosition,
+                  });
+            }, stillActive)) as {
+              changed: boolean;
+              report: { state: string };
+              row?: UnreadRows[number];
+            } | null;
+            const computeDeferredNewer = (base: UnreadRows[number] | undefined) => {
+              const deferred = deferredLiveRowsRef.current.get(deferredKey);
+              deferredLiveRowsRef.current.delete(deferredKey);
+              if (!deferred) return false;
+              const next = deferred.row;
+              return (
+                !base ||
+                deferred.opaque ||
+                !next ||
+                Boolean(next.readError) ||
+                next.deviceLatest !== base.deviceLatest ||
+                next.groupNotifyLevel !== base.groupNotifyLevel ||
+                !sameUnreadHighlights(
+                  next.highlights as ConversationHighlight[] | undefined,
+                  base.highlights as ConversationHighlight[] | undefined,
+                ) ||
+                (next.viewedReplySeqs?.join(',') ?? '') !==
+                  (base.viewedReplySeqs?.join(',') ?? '') ||
+                BigInt(next.latestSeq ?? '0') > BigInt(base.latestSeq ?? '0') ||
+                (BigInt(next.readSeq ?? '0') >= BigInt(base.readSeq ?? '0') &&
+                  (next.unreadCount ?? 0) > (base.unreadCount ?? 0))
+              );
+            };
+            if (changed === null) {
+              deferredLiveRowsRef.current.delete(deferredKey);
+              needsRefresh = attempted;
+              lastOutcome = 'cancelled';
+              continue;
             }
+            const returnedRow = changed.row && !changed.row.readError ? changed.row : undefined;
+            const viewportSkipped =
+              Boolean(visibleSeqs) && !changed.changed && changed.report.state === 'skipped';
+            if (returnedRow) {
+              if (canApplyRead()) {
+                // 单栏转场动画期间延后提交列表状态，避免抢占合成层帧；离开会话仍会落地到列表。
+                if (isMobileNavigationBusy()) await waitForMobileNavigationIdle();
+                if (canApplyRead()) applyUnreadRows([returnedRow], binding);
+              }
+              needsRefresh = computeDeferredNewer(returnedRow);
+            } else if (changed.changed || !viewportSkipped) {
+              let applied = false;
+              if (stillActive()) {
+                const rows = await readUnreadInfos({
+                  ...binding,
+                  targets: [{ chatType: request.chatType, uid: conv.id }],
+                });
+                if (canApplyRead()) {
+                  applyUnreadRows(rows, binding);
+                  applied = true;
+                }
+              }
+              needsRefresh = !applied || computeDeferredNewer(undefined);
+            } else {
+              needsRefresh = computeDeferredNewer(undefined);
+            }
+            lastOutcome = viewportSkipped ? 'skipped' : 'applied';
           } catch (error) {
+            lastOutcome = 'failed';
             console.error('[unread] markConversationRead failed', error);
           } finally {
+            deferredLiveRowsRef.current.delete(`${chatType}:${conv.id}`);
             finishUpdate();
             if (
+              needsRefresh &&
               messageScopeRef.current === source &&
               useViewState.getState().openedUin === openedUin
             )
               requestUnreadRefreshRef.current?.({ chatType, uid: conv.id });
           }
         }
+        return lastOutcome;
       })().finally(() => {
         readRequestsRef.current.delete(key);
       });
@@ -7163,8 +7285,8 @@ function MainWorkspace(): ReactElement {
       await Promise.all(
         undo.ids.map(
           (id) =>
-            readRequestsRef.current.get(`${openedUin}:direct:${id}`)?.promise ??
-            readRequestsRef.current.get(`${openedUin}:group:${id}`)?.promise,
+            readRequestsRef.current.get(`${source}:direct:${id}`)?.promise ??
+            readRequestsRef.current.get(`${source}:group:${id}`)?.promise,
         ),
       );
       if (useViewState.getState().openedUin !== openedUin) return;
@@ -7380,6 +7502,7 @@ function MainWorkspace(): ReactElement {
       let info: UnreadRows[number] | undefined = recovered;
       const guard = unreadUpdateGuardRef.current;
       const startedAt = guard.revision();
+      let startedAutoRead = false;
       try {
         if (device) {
           info = await client.account.getDeviceReadSnapshot.query({
@@ -7389,6 +7512,23 @@ function MainWorkspace(): ReactElement {
           });
         } else if (!info) {
           info = await readEntryUnreadInfo(chatType, convId);
+        }
+        // 当前会话已加载到目标最新水位时，转场期间可并发发出已读写入，UI 提交仍等转场落稳。
+        const targetLatestSeq = !device && info && !info.readError ? info.latestSeq : null;
+        if (
+          info &&
+          targetLatestSeq !== null &&
+          !qqReadOnlyRef.current &&
+          readPolicy.current.readSettingsReady &&
+          !readPolicy.current.readThroughViewport &&
+          document.visibilityState !== 'hidden' &&
+          !manualReadPendingRef.current.has(convId) &&
+          !initialMessagesPendingRef.current &&
+          loaded.some((row) => row.msgSeq === targetLatestSeq) &&
+          stillCurrent()
+        ) {
+          startedAutoRead = true;
+          void markVisibleConversationRead(conv, { snapshot: info });
         }
         if (isMobileNavigationBusy()) await waitForMobileNavigationIdle();
       } catch (err) {
@@ -7432,7 +7572,7 @@ function MainWorkspace(): ReactElement {
         unread,
       });
 
-      if (!qqReadOnlyRef.current && !readPolicy.current.readThroughViewport)
+      if (!startedAutoRead && !qqReadOnlyRef.current && !readPolicy.current.readThroughViewport)
         request.autoRead = { snapshot: info, revision: startedAt };
       finishSnapshot(dock, {
         readSeq: info.readSeq,
@@ -8180,10 +8320,12 @@ function MainWorkspace(): ReactElement {
   );
 
   const [regexSearch, setRegexSearch] = useState(false);
+  const regexSnapshotRef = useRef<RegexSearchSnapshot | null>(null);
   const searchQuery = shell.query.trim();
   const searchAccountKey = noticeAccountKey || openedUin;
   useEffect(() => {
     setRegexSearch(false);
+    regexSnapshotRef.current = null;
   }, [searchAccountKey]);
   const [searchResourceGroup, setSearchResourceGroup] = useState<{
     accountKey: string;
@@ -8201,6 +8343,10 @@ function MainWorkspace(): ReactElement {
     searchAccountKey,
     searchSources,
   );
+  const searchHistory = useSearchHistory(
+    searchAccountKey || null,
+    Boolean(searchFocused && !searchDismissed && !searchQuery && !regexSearch),
+  );
   const searchReturn = useSearchReturn(
     searchAccountKey,
     searchQuery,
@@ -8215,7 +8361,7 @@ function MainWorkspace(): ReactElement {
       event.keyCode === 229 ||
       !searchDismissed ||
       !returnFromSearchTarget.current ||
-      !searchReturn.target ||
+      (!searchReturn.target && !(regexSearch && regexSnapshotRef.current)) ||
       settingsOpen ||
       topSurface(document) ||
       useAppLock.getState().locked ||
@@ -11517,6 +11663,7 @@ function MainWorkspace(): ReactElement {
     shell.view === 'qzone' ||
     shell.view === 'mail' ||
     shell.view === 'channel' ||
+    shell.view === 'group-intersection' ||
     shell.view === 'annual';
   const generatedDirectoryOptions = IS_WEB ? regularDirectoryOptions : onlineOptions;
   const directoryPersonas = trpc.account.listAgentLabPersonas.useQuery(
@@ -13092,6 +13239,7 @@ function MainWorkspace(): ReactElement {
         entry.target.kind === 'conversation-calendar' ||
         entry.target.kind === 'contact-notice' ||
         entry.target.kind === 'contact-overview' ||
+        (entry.target.kind === 'view' && entry.target.view === 'group-intersection') ||
         entry.target.kind === 'qzone-section' ||
         entry.target.kind === 'self-qzone-albums' ||
         entry.target.kind === 'task-tab') &&
@@ -13920,6 +14068,7 @@ function MainWorkspace(): ReactElement {
             onOpenInvite={noopAsync}
             onQueryChange={(query) => {
               searchReturn.clear();
+              regexSnapshotRef.current = null;
               returnFromSearchTarget.current = false;
               setSearchResourceGroup(null);
               shell.setQuery(query);
@@ -13927,6 +14076,7 @@ function MainWorkspace(): ReactElement {
             regexSearch={regexSearch}
             onRegexSearch={(enabled) => {
               searchReturn.clear();
+              regexSnapshotRef.current = null;
               setRegexSearch(enabled);
               setSearchResourceGroup(null);
               setSearchDismissed(false);
@@ -13943,6 +14093,10 @@ function MainWorkspace(): ReactElement {
                 <RegexResults
                   pattern={shell.query}
                   binding={pinSession.binding ?? undefined}
+                  initialSnapshot={regexSnapshotRef.current}
+                  onNavigate={(snapshot) => {
+                    regexSnapshotRef.current = snapshot;
+                  }}
                   label={(id, kind) => {
                     const row = recentContactsByUid.get(id);
                     if (row) return row.targetRemark || row.targetDisplayName || id;
@@ -13950,7 +14104,8 @@ function MainWorkspace(): ReactElement {
                     return id;
                   }}
                   open={(hit) => {
-                    dismissGlobalSearch();
+                    setSearchDismissed(true);
+                    setSearchFocused(false);
                     jumpToSearchConversation(hit.kind, hit.conv, hit.msgSeq, hit.msgId, true);
                   }}
                 />
@@ -14080,6 +14235,28 @@ function MainWorkspace(): ReactElement {
                   onSourcesChange={setSearchSources}
                   onRetry={globalSearch.retry}
                   onSelect={openSearchHit}
+                  history={searchHistory}
+                  onSelectHistory={(item) => {
+                    if (historyItemFillsQuery(item)) {
+                      searchReturn.clear();
+                      setSearchDismissed(false);
+                      setSearchFocused(true);
+                      shell.setQuery(item.kind === 'file' ? item.fileName || item.name : item.name);
+                      return;
+                    }
+                    if (item.kind === 'friend' && item.uid) {
+                      setSearchDismissed(true);
+                      setSearchFocused(false);
+                      jumpToSearchConversation('c2c', item.uid);
+                    } else if (
+                      (item.kind === 'group' || item.kind === 'groupMember') &&
+                      item.groupCode
+                    ) {
+                      setSearchDismissed(true);
+                      setSearchFocused(false);
+                      jumpToSearchConversation('group', item.groupCode);
+                    }
+                  }}
                   appSearchEnabled={appSearchEnabled}
                   aiCreateBlockedReason={aiApiBlockedReason}
                   numberLookupEnabled={numberLookupEnabled}
@@ -14094,18 +14271,12 @@ function MainWorkspace(): ReactElement {
                 groupResourceSearchPanel
               )
             }
+            onOpenNotices={() => settingsNavigation.navigate(() => shell.openContactNotice('all'))}
             onOpenFriendNotices={() =>
               settingsNavigation.navigate(() => shell.openContactNotice('friend'))
             }
             onOpenGroupNotices={() =>
               settingsNavigation.navigate(() => shell.openContactNotice('group'))
-            }
-            onOpenContactOverview={() => settingsNavigation.navigate(shell.openContactOverview)}
-            contactOverviewActive={
-              shell.contactOverviewOpen &&
-              !shell.selectedContact &&
-              !shell.selectedGroupConversation &&
-              !shell.contactNotice
             }
             onContactTabChange={shell.changeContactTab}
             onRefreshContacts={() => {
@@ -14121,6 +14292,7 @@ function MainWorkspace(): ReactElement {
                     user={user}
                     view={view}
                     contactTab={shell.contactTab}
+                    onContactTabChange={shell.changeContactTab}
                     conversations={
                       view === 'contacts'
                         ? contactDirectoryConversations
@@ -14263,7 +14435,7 @@ function MainWorkspace(): ReactElement {
                   />
                 ) : null}
                 {settingsOpen || dressUpOpen ? null : (
-                  <RetainedTabs snapshotKey="main" activeKey={shell.view}>
+                  <RetainedTabs snapshotKey="main" activeKey={shell.view} panelRef={mainPanelRef}>
                     <TabActivity
                       active={
                         shell.view === 'contacts' ||
@@ -14355,24 +14527,18 @@ function MainWorkspace(): ReactElement {
                         shell.view === 'mail' ||
                         shell.view === 'settings' ||
                         shell.view === 'dressup' ||
-                        channelActive ? null : shell.view === 'contacts' &&
-                        shell.contactNotice === 'friend' ? (
-                        <ContactNoticeDialog
+                        channelActive ? null : shell.view === 'contacts' && shell.contactNotice ? (
+                        <ContactNoticesPanel
                           open
-                          requests={contactRequests}
-                          onlineInbox={friendNoticeInbox}
-                          onClose={shell.backContactNotice}
-                          onOpenProfile={(member, anchor) =>
-                            setMemberCard({ member, anchor, groupContext: null })
-                          }
-                          onOpenGroupProfile={openNoticeGroupProfile}
-                        />
-                      ) : shell.view === 'contacts' && shell.contactNotice === 'group' ? (
-                        <GroupNoticeDialog
-                          open
-                          requests={groupRequests}
-                          onlineInbox={groupNoticeInbox}
-                          onViewed={
+                          tab={shell.contactNotice}
+                          onTabChange={shell.openContactNotice}
+                          friendRequests={contactRequests}
+                          groupRequests={groupRequests}
+                          friendInbox={friendNoticeInbox}
+                          groupInbox={groupNoticeInbox}
+                          friendUnreadCount={unreadMarkers.requests ? friendNoticeCount : 0}
+                          groupUnreadCount={unreadMarkers.requests ? groupNoticeCount : 0}
+                          onViewedGroup={
                             canReportRead && readSequence != null
                               ? reportViewedGroupNotices
                               : undefined
@@ -14383,6 +14549,23 @@ function MainWorkspace(): ReactElement {
                           }
                           onOpenGroupProfile={openNoticeGroupProfile}
                         />
+                      ) : shell.view === 'group-intersection' ? (
+                        <div className="weq-contact-overview">
+                          <header className="weq-contact-overview-toolbar">
+                            <button
+                              type="button"
+                              aria-label="返回"
+                              title="返回"
+                              onClick={shell.backContactOverview}
+                            >
+                              <ArrowLeft size={20} aria-hidden />
+                            </button>
+                            <strong>{APP_NAVIGATION['group-intersection'].label}</strong>
+                          </header>
+                          <Suspense fallback={workspaceLoading}>
+                            <RelationGraphView onOpenMember={handleOpenGraphMember} />
+                          </Suspense>
+                        </div>
                       ) : shell.view === 'annual' ? (
                         <Suspense fallback={workspaceLoading}>
                           <AnnualReportView />
@@ -14400,13 +14583,6 @@ function MainWorkspace(): ReactElement {
                               user={user}
                               view={shell.view}
                               contactTab={shell.contactTab}
-                              contactOverviewOpen={shell.contactOverviewOpen}
-                              onBackContactOverview={shell.backContactOverview}
-                              relationGraphSlot={
-                                <Suspense fallback={workspaceLoading}>
-                                  <RelationGraphView onOpenMember={handleOpenGraphMember} />
-                                </Suspense>
-                              }
                               selectedContact={selectedContactForDetail}
                               onPreviewContactChat={(contact) =>
                                 void previewPrivateChat(contact, 'contact')
@@ -14441,6 +14617,7 @@ function MainWorkspace(): ReactElement {
                               }
                               pagingLoadError={failedStage === 'entry' ? undefined : failedStage}
                               loadingNewer={loadingNewerMessages}
+                              entryCalibrationRevision={entryCalibrationRevision}
                               initialReadingPosition={initialReadingPosition}
                               atLatest={anchoredToLatest}
                               latestMessageSeq={
@@ -14522,10 +14699,11 @@ function MainWorkspace(): ReactElement {
                                         throughSeq ||
                                         unreadSnapshotPendingRef.current?.convId !== conv.id
                                       )
-                                        void markVisibleConversationRead(conv, {
+                                        return markVisibleConversationRead(conv, {
                                           visibleSeqs,
                                           throughSeq,
                                         });
+                                      return undefined;
                                     }
                               }
                               onSeeReplies={

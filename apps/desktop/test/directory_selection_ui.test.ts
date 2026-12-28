@@ -319,7 +319,7 @@ it.each(['会话', '联系人'])('%s 搜索复用原添加按钮和图标，关�
       ),
     );
     const toolbar = host.querySelector('.weq-directory-toolbar')!;
-    const label = noun === '会话' ? '添加会话' : '添加联系人或分组';
+    const label = noun === '会话' ? '添加会话' : '添加联系人、分组或导出名单';
     const add = toolbar.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!;
     const icon = add.querySelector('svg');
     for (const useEscape of [false, true]) {

@@ -3,6 +3,7 @@
 .weq-skel {
   display: block;
   flex: none;
+  max-width: 100%;
   background: linear-gradient(90deg, #eef1f4 25%, #e4e8ed 50%, #eef1f4 75%);
   background-size: 200% 100%;
   animation: weq-skel-shimmer 1.2s ease-in-out infinite;
@@ -22,6 +23,7 @@
 }
 
 .weq-skel-db-shell {
+  container-type: inline-size;
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -68,15 +70,27 @@
 .weq-skel-db-toolbar {
   display: flex;
   gap: 8px;
+  min-width: 0;
   margin-bottom: 10px;
+}
+
+.weq-skel-db-toolbar > .weq-skel {
+  flex: 0 1 auto;
+  min-width: 0;
 }
 
 .weq-skel-db-head,
 .weq-skel-db-row {
   display: grid;
-  grid-template-columns: 70px 1.2fr 0.8fr 90px;
+  grid-template-columns: minmax(0, 70px) minmax(0, 1.2fr) minmax(0, 0.8fr) minmax(0, 90px);
   align-items: center;
   gap: 14px;
+  min-width: 0;
+}
+
+.weq-skel-db-head > .weq-skel,
+.weq-skel-db-row > .weq-skel {
+  min-width: 0;
 }
 
 .weq-skel-db-head {
@@ -130,6 +144,7 @@
   display: flex;
   align-items: flex-start;
   gap: 10px;
+  min-width: 0;
 }
 
 .weq-skel-message.is-other {
@@ -138,12 +153,39 @@
 
 .weq-skel-message-copy {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  flex: 1;
   gap: 6px;
+  min-width: 0;
   max-width: 62%;
+}
+
+.weq-skel-message-copy > .weq-skel {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .weq-skel-message.is-other .weq-skel-message-copy {
   justify-items: end;
+}
+
+@container (max-width: 600px) {
+  .weq-skel-db {
+    flex-direction: column;
+  }
+
+  .weq-skel-db-tree {
+    width: 100%;
+    max-height: 30%;
+    overflow: hidden;
+    border-right: 0;
+    border-bottom: 1px solid var(--weq-border-subtle);
+  }
+
+  .weq-skel-db-head,
+  .weq-skel-db-row {
+    gap: 8px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -90,7 +90,11 @@ html[data-weq-layout='single']
   );
 }
 html[data-weq-layout='single']
-  .chat-pane.has-composer-extensions.has-composer-voice:not(.selection-mode) {
+  .chat-pane.has-composer-extensions.has-composer-voice:not(
+    .selection-mode,
+    .has-composer-emoji-panel,
+    .has-composer-plus-panel
+  ) {
   --mobile-composer-panel-extra: max(
     0px,
     calc(var(--mobile-voice-panel-height) - var(--composer-height))

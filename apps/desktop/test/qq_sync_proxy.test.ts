@@ -4,7 +4,7 @@ import { createServer, connect, type Socket, type Server } from 'node:net';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -37,7 +37,15 @@ import {
   encodeDatalineFile,
   encodeDatalineText,
 } from '../../../vendor/weqbot/packages/protocol/src/msg/dataline';
-import { isQqSyncProxyEnabled, resolveExpectedQqSyncBuildId } from '../src/main/qq_sync/runtime';
+import {
+  ensureQqSyncProxy,
+  isQqSyncProxyEnabled,
+  qqSyncRequestIfRunning,
+  resolveExpectedQqSyncBuildId,
+  setQqSyncPort,
+  setQqSyncProxyEnabled,
+  shutdownQqSyncIfIdle,
+} from '../src/main/qq_sync/runtime';
 import {
   buildServerFrame,
   buildServerPlain,
@@ -161,7 +169,7 @@ async function occupyPort() {
   return { server, port: (server.address() as { port: number }).port };
 }
 
-function workerFixture(port: number, temporary = false) {
+function workerFixture(port: number, temporary = false, supervised = temporary) {
   const root = mkdtempSync(join(tmpdir(), 'wq-'));
   roots.push(root);
   const config: SyncProxyConfig = {
@@ -175,6 +183,7 @@ function workerFixture(port: number, temporary = false) {
   const directory = join(root, 'qq-client-sync');
   mkdirSync(directory);
   const configPath = join(directory, 'config.json');
+  const supervisorPath = join(directory, 'supervisor.json');
   const workerPath = fileURLToPath(new URL('../src/main/qq_sync/worker.ts', import.meta.url));
   writeFileSync(configPath, JSON.stringify(config));
   const request = <T>(input: Parameters<typeof requestProxy>[1]) =>
@@ -197,7 +206,7 @@ function workerFixture(port: number, temporary = false) {
         workerPath,
         '--config',
         configPath,
-        ...(temporary ? ['--supervise'] : []),
+        ...(supervised ? ['--supervise'] : []),
       ],
       {
         stdio: 'ignore',
@@ -207,14 +216,14 @@ function workerFixture(port: number, temporary = false) {
     await vi.waitFor(status, { timeout: 5000 });
     return worker;
   }
-  return { root, configPath, request, status, stopWorker, startWorker };
+  return { root, config, configPath, supervisorPath, request, status, stopWorker, startWorker };
 }
 
-it('代理关闭后断开连接并释放端口，保存新端口后重启也保持关闭', async () => {
+it('代理关闭后断开连接、释放端口并直接退出，关闭期间改端口不拉起后台进程', async () => {
   const { server: occupied, port } = await occupyPort();
-  const { configPath, request, status, stopWorker, startWorker } = workerFixture(port);
+  const { root, configPath, request, status, stopWorker, startWorker } = workerFixture(port);
   try {
-    await startWorker();
+    const firstWorker = await startWorker();
     await expect(request({ op: 'set-enabled', enabled: true })).rejects.toThrow('已被占用');
     expect(await status()).toMatchObject({ enabled: false, running: false });
     await new Promise<void>((resolve) => occupied.close(() => resolve()));
@@ -225,25 +234,253 @@ it('代理关闭后断开连接并释放端口，保存新端口后重启也保�
     sockets.push(client);
     await once(client, 'connect');
     const disconnected = once(client, 'close');
-    await request({ op: 'set-enabled', enabled: false });
+    const exited = once(firstWorker, 'exit');
+    await expect(request({ op: 'set-enabled', enabled: false })).resolves.toMatchObject({
+      port,
+      stopped: true,
+    });
     await disconnected;
-    expect(await status()).toMatchObject({ enabled: false, running: false, tunnels: 0 });
+    expect((await exited)[0]).toBe(0);
+    expect(JSON.parse(readFileSync(configPath, 'utf8'))).toMatchObject({
+      enabled: false,
+      port,
+    });
     const rejected = connect(port, '127.0.0.1');
     sockets.push(rejected);
     await expect(once(rejected, 'connect')).rejects.toMatchObject({ code: 'ECONNREFUSED' });
-    await expect(request({ op: 'listen' })).rejects.toThrow('代理已关闭');
 
     const nextPort = port === 65535 ? port - 1 : port + 1;
-    await request({ op: 'listen', port: nextPort });
+    await expect(setQqSyncPort(root, nextPort)).resolves.toEqual({ port: nextPort });
     expect(JSON.parse(readFileSync(configPath, 'utf8'))).toMatchObject({
       enabled: false,
       port: nextPort,
     });
-    await stopWorker();
-    await startWorker();
+    await expect(status()).rejects.toThrow();
+
+    // 已处于关闭状态的 worker 收到停用指令也应直接退出。
+    const disabledWorker = await startWorker();
     expect(await status()).toMatchObject({ enabled: false, running: false, port: nextPort });
+    const disabledExit = once(disabledWorker, 'exit');
+    await expect(request({ op: 'set-enabled', enabled: false })).resolves.toMatchObject({
+      port: nextPort,
+      stopped: true,
+    });
+    expect((await disabledExit)[0]).toBe(0);
   } finally {
     await stopWorker();
+  }
+}, 15000);
+
+it('常驻监护进程仅在无活跃隧道时随退出清理，停用后与工作进程一并退出', async () => {
+  const { server: placeholder, port } = await occupyPort();
+  await new Promise<void>((resolve) => placeholder.close(() => resolve()));
+  const { root, configPath, supervisorPath, request, status, stopWorker, startWorker } =
+    workerFixture(port, false, true);
+  try {
+    // 关闭状态时重复停用不应拉起监护进程。
+    await setQqSyncProxyEnabled(root, false);
+    expect(existsSync(supervisorPath)).toBe(false);
+
+    const firstSupervisor = await startWorker();
+    await request({ op: 'set-enabled', enabled: true });
+    expect(existsSync(supervisorPath)).toBe(true);
+    expect(await status()).toMatchObject({ enabled: true, running: true, port });
+
+    // 有活跃连接时退出清理保留监护与工作进程。
+    const client = connect(port, '127.0.0.1');
+    sockets.push(client);
+    await once(client, 'connect');
+    await vi.waitFor(async () => expect((await status()).tunnels).toBe(1), { timeout: 2000 });
+    await expect(shutdownQqSyncIfIdle(root)).resolves.toEqual({ stopped: false, tunnels: 1 });
+    expect(firstSupervisor.exitCode).toBeNull();
+    expect(existsSync(supervisorPath)).toBe(true);
+
+    // 隧道断开后退出清理同时结束工作与监护进程，并保留 enabled=true。
+    const closed = once(client, 'close');
+    client.destroy();
+    await closed;
+    await vi.waitFor(async () => expect((await status()).tunnels).toBe(0), { timeout: 2000 });
+    const idleExit = once(firstSupervisor, 'exit');
+    await expect(shutdownQqSyncIfIdle(root)).resolves.toEqual({ stopped: true, tunnels: 0 });
+    expect((await idleExit)[0]).toBe(0);
+    expect(existsSync(supervisorPath)).toBe(false);
+    expect(JSON.parse(readFileSync(configPath, 'utf8'))).toMatchObject({
+      enabled: true,
+      port,
+    });
+    const rejectedAfterIdle = connect(port, '127.0.0.1');
+    sockets.push(rejectedAfterIdle);
+    await expect(once(rejectedAfterIdle, 'connect')).rejects.toMatchObject({
+      code: 'ECONNREFUSED',
+    });
+
+    // 重启后自动恢复监听；停用后立即改端口不会与旧监护锁冲突或重新拉起后台进程。
+    const secondSupervisor = await startWorker();
+    await vi.waitFor(async () => expect(await status()).toMatchObject({ running: true, port }), {
+      timeout: 5000,
+    });
+    const nextPort = port === 65535 ? port - 1 : port + 1;
+    const disableExit = once(secondSupervisor, 'exit');
+    await setQqSyncProxyEnabled(root, false);
+    await setQqSyncPort(root, nextPort);
+    expect((await disableExit)[0]).toBe(0);
+    expect(existsSync(supervisorPath)).toBe(false);
+    expect(JSON.parse(readFileSync(configPath, 'utf8'))).toMatchObject({
+      enabled: false,
+      port: nextPort,
+    });
+    // 停用与空闲退出并发执行时，仍应落盘 enabled=false 且不报错。
+    const thirdSupervisor = await startWorker();
+    await request({ op: 'set-enabled', enabled: true });
+    const concurrentExit = once(thirdSupervisor, 'exit');
+    await Promise.all([shutdownQqSyncIfIdle(root), setQqSyncProxyEnabled(root, false)]);
+    expect((await concurrentExit)[0]).toBe(0);
+    expect(existsSync(supervisorPath)).toBe(false);
+    expect(JSON.parse(readFileSync(configPath, 'utf8'))).toMatchObject({
+      enabled: false,
+      port: nextPort,
+    });
+    await expect(status()).rejects.toThrow();
+
+    // 启用失败触发重试监听（retryListen）时停用，也应直接退出工作与监护进程。
+    const { server: blocker, port: blockedPort } = await occupyPort();
+    const blocked = workerFixture(blockedPort, false, true);
+    try {
+      writeFileSync(blocked.configPath, JSON.stringify({ ...blocked.config, enabled: true }));
+      const blockedSupervisor = await blocked.startWorker();
+      await vi.waitFor(
+        async () => expect(await blocked.status()).toMatchObject({ enabled: true, running: false }),
+        { timeout: 2000 },
+      );
+      const blockedExit = once(blockedSupervisor, 'exit');
+      await setQqSyncProxyEnabled(blocked.root, false);
+      expect((await blockedExit)[0]).toBe(0);
+      expect(existsSync(blocked.supervisorPath)).toBe(false);
+      expect(JSON.parse(readFileSync(blocked.configPath, 'utf8'))).toMatchObject({
+        enabled: false,
+        port: blockedPort,
+      });
+      expect(blocker.listening).toBe(true);
+    } finally {
+      await blocked.stopWorker();
+    }
+  } finally {
+    await stopWorker();
+  }
+}, 25000);
+
+it('兼容旧版控制协议：空闲退出与停用都会终止旧 worker', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'legacy-qq-proxy-'));
+  roots.push(root);
+  const directory = join(root, 'qq-client-sync');
+  mkdirSync(directory);
+  const socketPath =
+    process.platform === 'win32' ? `\\\\.\\pipe\\weq-legacy-${randomUUID()}` : join(root, 'c.sock');
+  const config: SyncProxyConfig = { port: 19081, enabled: true, socket: socketPath, token: 'tok' };
+  writeFileSync(join(directory, 'config.json'), JSON.stringify(config));
+
+  const dummy = spawn(
+    process.execPath,
+    ['-e', 'process.on("SIGTERM", () => process.exit(0)); setInterval(() => {}, 1000);'],
+    { stdio: 'ignore' },
+  );
+  let tunnels = 1;
+  let disabled = false;
+  const control = createServer((socket) => {
+    sockets.push(socket);
+    let buf = '';
+    socket.on('data', (chunk) => {
+      buf += chunk.toString();
+      if (!buf.includes('\n')) return;
+      const req = JSON.parse(buf.slice(0, buf.indexOf('\n')));
+      if (req.op === 'status') {
+        socket.end(
+          `${JSON.stringify({
+            ok: true,
+            result: {
+              running: !disabled,
+              enabled: !disabled,
+              tunnels,
+              accounts: [],
+              delivered: 0,
+              pid: dummy.pid,
+              port: 19081,
+              protocolVersion: 7,
+            },
+          })}\n`,
+        );
+      } else if (req.op === 'set-enabled') {
+        disabled = !req.enabled;
+        socket.end(`${JSON.stringify({ ok: true, result: { port: 19081 } })}\n`);
+      }
+    });
+  });
+  servers.push(control);
+  control.listen(socketPath);
+  await once(control, 'listening');
+
+  let dummy2: ReturnType<typeof spawn> | undefined;
+  try {
+    await expect(shutdownQqSyncIfIdle(root)).resolves.toEqual({ stopped: false, tunnels: 1 });
+    expect(dummy.exitCode).toBeNull();
+    tunnels = 0;
+    const exitedIdle = once(dummy, 'exit');
+    await expect(shutdownQqSyncIfIdle(root)).resolves.toEqual({ stopped: true, tunnels: 0 });
+    await exitedIdle;
+
+    dummy2 = spawn(
+      process.execPath,
+      ['-e', 'process.on("SIGTERM", () => process.exit(0)); setInterval(() => {}, 1000);'],
+      { stdio: 'ignore' },
+    );
+    const control2Socket =
+      process.platform === 'win32'
+        ? `\\\\.\\pipe\\weq-legacy2-${randomUUID()}`
+        : join(root, 'c2.sock');
+    const config2: SyncProxyConfig = {
+      port: 19081,
+      enabled: true,
+      socket: control2Socket,
+      token: 'tok',
+    };
+    writeFileSync(join(directory, 'config.json'), JSON.stringify(config2));
+    const control2 = createServer((socket) => {
+      sockets.push(socket);
+      let buf = '';
+      socket.on('data', (chunk) => {
+        buf += chunk.toString();
+        if (!buf.includes('\n')) return;
+        const req = JSON.parse(buf.slice(0, buf.indexOf('\n')));
+        if (req.op === 'status') {
+          socket.end(
+            `${JSON.stringify({
+              ok: true,
+              result: {
+                running: true,
+                enabled: true,
+                tunnels: 1,
+                accounts: [],
+                delivered: 0,
+                pid: dummy2!.pid,
+                port: 19081,
+                protocolVersion: 7,
+              },
+            })}\n`,
+          );
+        } else if (req.op === 'set-enabled') {
+          socket.end(`${JSON.stringify({ ok: true, result: { port: 19081 } })}\n`);
+        }
+      });
+    });
+    servers.push(control2);
+    control2.listen(control2Socket);
+    await once(control2, 'listening');
+    const exitedDisable = once(dummy2, 'exit');
+    await setQqSyncProxyEnabled(root, false);
+    await exitedDisable;
+  } finally {
+    if (dummy.exitCode === null) dummy.kill();
+    if (dummy2 && dummy2.exitCode === null) dummy2.kill();
   }
 }, 15000);
 
@@ -828,3 +1065,51 @@ it('readQqSyncBuildId 兼容 sha256 与旧 UUID，忽略占位符，expectedBuil
     else globalThis.__WEQ_QQ_SYNC_BUILD_ID__ = previousGlobal;
   }
 });
+
+it('停用或应用退出关闭期间，并发 ensureQqSyncProxy 与 qqSyncRequestIfRunning 不会重新拉起孤儿代理', async () => {
+  const { server: placeholder, port } = await occupyPort();
+  await new Promise<void>((resolve) => placeholder.close(() => resolve()));
+  const { root, configPath, supervisorPath, request, status, stopWorker, startWorker } =
+    workerFixture(port, false, true);
+  try {
+    const firstSupervisor = await startWorker();
+    await request({ op: 'set-enabled', enabled: true });
+    expect(isQqSyncProxyEnabled(root)).toBe(true);
+
+    // 停用与并发 ensureQqSyncProxy 同时发生时，等待控制操作落盘并拒绝，不拉起新进程。
+    const disableExit = once(firstSupervisor, 'exit');
+    const disablePromise = setQqSyncProxyEnabled(root, false);
+    const ensureDuringDisable = ensureQqSyncProxy(root);
+    await disablePromise;
+    await expect(ensureDuringDisable).rejects.toThrow('QQ 代理已关闭');
+    expect((await disableExit)[0]).toBe(0);
+    expect(existsSync(supervisorPath)).toBe(false);
+    expect(JSON.parse(readFileSync(configPath, 'utf8'))).toMatchObject({ enabled: false, port });
+    await expect(status()).rejects.toThrow();
+
+    // 代理未运行时 qqSyncRequestIfRunning 直接返回 undefined，不拉起后台进程。
+    await expect(qqSyncRequestIfRunning(root, { op: 'status' })).resolves.toBeUndefined();
+    expect(existsSync(supervisorPath)).toBe(false);
+
+    // 模拟应用退出阶段 closing=true：关闭空闲代理后，即使 enabled 仍为 true 也不再自动拉起。
+    const closing = workerFixture(port, false, true);
+    try {
+      const secondSupervisor = await closing.startWorker();
+      await closing.request({ op: 'set-enabled', enabled: true });
+      expect(isQqSyncProxyEnabled(closing.root)).toBe(true);
+      const closingExit = once(secondSupervisor, 'exit');
+      await expect(shutdownQqSyncIfIdle(closing.root, 1500, { closing: true })).resolves.toEqual({
+        stopped: true,
+        tunnels: 0,
+      });
+      expect((await closingExit)[0]).toBe(0);
+      expect(existsSync(closing.supervisorPath)).toBe(false);
+      await expect(ensureQqSyncProxy(closing.root)).rejects.toThrow('QQ 同步代理正在退出');
+      expect(existsSync(closing.supervisorPath)).toBe(false);
+    } finally {
+      await closing.stopWorker();
+    }
+  } finally {
+    await stopWorker();
+  }
+}, 20000);

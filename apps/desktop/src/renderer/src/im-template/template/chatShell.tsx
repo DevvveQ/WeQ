@@ -35,7 +35,6 @@ export function ChatShell({
   query,
   contactTab,
   activeNotice,
-  contactOverviewActive = false,
   sidebarWidth,
   mainOpen,
   messageBadgeCount,
@@ -70,9 +69,9 @@ export function ChatShell({
   onOpenDbRepair,
   onOpenQzoneAlbum,
   onQueryChange,
+  onOpenNotices,
   onOpenFriendNotices,
   onOpenGroupNotices,
-  onOpenContactOverview,
   onContactTabChange,
   onRefreshContacts,
   refreshingContacts,
@@ -86,7 +85,6 @@ export function ChatShell({
   query: string;
   contactTab: ContactTab;
   activeNotice: ContactNoticeView | null;
-  contactOverviewActive?: boolean;
   sidebarWidth: number;
   mainOpen: boolean;
   messageBadgeCount: number;
@@ -122,10 +120,10 @@ export function ChatShell({
   onOpenDbRepair: () => void;
   onOpenQzoneAlbum: () => void;
   onQueryChange: (query: string) => void;
-  onOpenFriendNotices: () => void;
-  onOpenGroupNotices: () => void;
-  onOpenContactOverview?: () => void;
-  onContactTabChange: (tab: ContactTab) => void;
+  onOpenNotices?: () => void;
+  onOpenFriendNotices?: () => void;
+  onOpenGroupNotices?: () => void;
+  onContactTabChange?: (tab: ContactTab) => void;
   onRefreshContacts?: () => void;
   refreshingContacts?: boolean;
   onSidebarWidthChange: (width: number) => void;
@@ -218,10 +216,9 @@ export function ChatShell({
       query={query}
       onQueryChange={onQueryChange}
       onOpenProfile={onOpenProfile}
+      onOpenNotices={onOpenNotices}
       onOpenFriendNotices={onOpenFriendNotices}
       onOpenGroupNotices={onOpenGroupNotices}
-      onOpenContactOverview={onOpenContactOverview}
-      contactOverviewActive={contactOverviewActive && (!singleColumn || mainOpen)}
       contactTab={contactTab}
       onContactTabChange={onContactTabChange}
       onRefreshContacts={onRefreshContacts}
