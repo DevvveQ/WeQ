@@ -283,6 +283,16 @@ class ChatTimelineTransition extends Component<ChatTimelineProps> {
         deleted !== previous.deleted ||
         isHidden !== previous.isHidden ||
         unreadBoundary !== previous.unreadBoundary);
+    const entryAppend =
+      !loading &&
+      previous.loading &&
+      previous.messages.length > 0 &&
+      !isPurePrepend &&
+      jumpRevision === previous.jumpRevision &&
+      gaps === previous.gaps &&
+      deleted === previous.deleted &&
+      isHidden === previous.isHidden &&
+      messages !== previous.messages;
     const changed = new Set<string>();
     const changedGapIds = new Set<string>();
     if (gaps !== previous.gaps) {
@@ -293,7 +303,7 @@ class ChatTimelineTransition extends Component<ChatTimelineProps> {
       }
       for (const [id, gap] of gaps) if (previous.gaps.get(id)?.id !== gap.id) changed.add(id);
     }
-    if (!changed.size && !edits) return null;
+    if (!changed.size && !edits && !entryAppend) return null;
     const bounds = scroll.getBoundingClientRect();
     const rows = visibleLayoutRows(scroll, TIMELINE_MESSAGE_SELECTOR, timelineKey, bounds);
     const firstUnread =
@@ -336,7 +346,7 @@ class ChatTimelineTransition extends Component<ChatTimelineProps> {
     const currentRowCount = this.props.displayRows?.length ?? this.props.messages.length;
     const previousRowCount = previous.displayRows?.length ?? previous.messages.length;
     if (
-      edits &&
+      (edits || entryAppend) &&
       live &&
       previous.live &&
       followLive &&
@@ -352,13 +362,21 @@ class ChatTimelineTransition extends Component<ChatTimelineProps> {
       const appended = messages.length - index - 1;
       const appendedDisplay = currentRowCount - previousRowCount;
       // 不把大批同步、整窗切换、解除隐藏或连续灰条折叠成组当作新的实时气泡入场。
+      // 缓存尾窗校准结束时要求原尾部仍存在，避免冷首屏少量消息误播入场。
+      const matchedTail = entryAppend ? Boolean(last && index >= 0) : !last || index >= 0;
       if (
-        (!last || index >= 0) &&
+        matchedTail &&
         appended > 0 &&
         appended <= 3 &&
         (!this.props.displayRows || appendedDisplay === appended)
-      )
-        tail = messages.slice(index + 1).filter(({ id }) => !previous.isHidden(id));
+      ) {
+        const nextTail = messages.slice(index + 1).filter(({ id }) => !previous.isHidden(id));
+        const unreadValid =
+          !entryAppend ||
+          unreadBoundary === previous.unreadBoundary ||
+          (unreadBoundary !== undefined && nextTail.some(({ id }) => id === unreadBoundary));
+        if (unreadValid) tail = nextTail;
+      }
     }
     return {
       rows,

@@ -37,12 +37,49 @@
   animation: weq-message-locate-sweep 1s linear infinite;
 }
 
+.weq-conversation-loading.is-syncing {
+  display: block;
+  grid-column-end: 2;
+  inset-block: auto 0;
+  height: 2px;
+  min-height: 0;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--weq-accent-effective) 12%, transparent);
+}
+
+.weq-conversation-loading.is-syncing[data-state='visible'] {
+  animation: weq-message-sync-in 140ms ease-out both;
+}
+
+.weq-conversation-loading.is-syncing[data-state='exiting'] {
+  animation: weq-message-sync-out 150ms ease-out both;
+}
+
+.weq-conversation-loading.is-syncing::before {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  width: 100%;
+  background: linear-gradient(
+    90deg,
+    transparent 22%,
+    color-mix(in srgb, var(--weq-accent-effective) 85%, transparent) 50%,
+    transparent 78%
+  );
+  animation: weq-message-sync-sweep 1.25s cubic-bezier(0.37, 0, 0.63, 1) infinite;
+}
+
 .weq-conversation-loading svg {
   animation: weq-conversation-loading 1s linear infinite;
 }
 
 html[data-theme='dark'] .weq-conversation-loading {
   color: var(--weq-fg-secondary);
+}
+
+html[data-theme='dark'] .weq-conversation-loading.is-syncing {
+  background: color-mix(in srgb, var(--weq-accent-effective) 14%, transparent);
 }
 
 @keyframes weq-conversation-loading {
@@ -66,13 +103,48 @@ html[data-theme='dark'] .weq-conversation-loading {
   }
 }
 
+@keyframes weq-message-sync-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes weq-message-sync-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes weq-message-sync-sweep {
+  from {
+    transform: translateX(-78%);
+  }
+  to {
+    transform: translateX(78%);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .weq-conversation-loading.is-locating {
+  .weq-conversation-loading.is-locating,
+  .weq-conversation-loading.is-syncing[data-state='visible'],
+  .weq-conversation-loading.is-syncing[data-state='exiting'] {
     animation-duration: 0s;
   }
 
   .weq-conversation-loading.is-locating::before,
+  .weq-conversation-loading.is-syncing::before,
   .weq-conversation-loading svg {
     animation: none;
+  }
+
+  .weq-conversation-loading.is-syncing::before {
+    transform: none;
+    background: color-mix(in srgb, var(--weq-accent-effective) 45%, transparent);
   }
 }

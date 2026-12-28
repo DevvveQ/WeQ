@@ -51,6 +51,9 @@ import {
   LocationSharePanel,
 } from './lazyComposerPanels';
 import { ChatHeader } from '../../components/ChatHeader';
+import { EntrySyncHairline } from '../../components/EntrySyncHairline';
+import { useWebConnection } from '../../state/webConnection';
+import { remoteWorkspaceCheckPending } from '../../lib/remoteWorkspaceCheck';
 import { ConversationRenderBoundary } from '../../components/ConversationRenderBoundary';
 import { OverlayScrollbar } from '../../components/OverlayScrollbar';
 import { WindowedList } from '../../components/WindowedList';
@@ -2005,6 +2008,21 @@ function ChatPaneContent({
     return filtered.length === visible.length ? visible : filtered;
   }, [messages, hiddenMessageIds, hiddenDeletedKeys, isTimelineMessageHidden]);
   const waitingForEntry = Boolean(loading && !loadError && visibleMessages.length === 0);
+  const webConnectionStatus = useWebConnection((state) => state.status);
+  const remoteOffline =
+    IS_WEB &&
+    (webConnectionStatus !== 'connected' ||
+      (typeof navigator !== 'undefined' && navigator.onLine === false) ||
+      remoteWorkspaceCheckPending());
+  const syncingLatest = Boolean(
+    loading &&
+      !loadError &&
+      !loadingOlder &&
+      !loadingNewer &&
+      !locatingMessage &&
+      !remoteOffline &&
+      visibleMessages.length > 0,
+  );
   const mediaGalleryMessages = useCallback(
     () =>
       visibleMessages.map((message) => ({
@@ -8888,6 +8906,7 @@ function ChatPaneContent({
       {locatingMessage ? (
         <div className="weq-conversation-loading is-locating" aria-hidden />
       ) : null}
+      <EntrySyncHairline scope={conversationScope} active={syncingLatest} />
       {loadingNewer ? (
         <div className="weq-conversation-loading" role="status" aria-label="正在加载后续消息">
           <Loader2 size={18} />
