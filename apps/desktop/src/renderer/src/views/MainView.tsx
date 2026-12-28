@@ -3081,6 +3081,9 @@ function MainWorkspace(): ReactElement {
   );
   const unreadUpdateGuardRef = useRef(createUnreadUpdateGuard());
   const unreadRefreshStateRef = useRef(createUnreadRefreshState());
+  const deferredLiveRowsRef = useRef(
+    new Map<string, { row?: UnreadRows[number]; opaque: boolean }>(),
+  );
   const manualReadPendingRef = useRef(new Set<string>());
   const [readStateBusy, setReadStateBusy] = useState(false);
   const readStateBusyRef = useRef(false);
@@ -4803,6 +4806,7 @@ function MainWorkspace(): ReactElement {
     const { guard, changed } = unreadRefreshStateRef.current.bind(source);
     unreadUpdateGuardRef.current = guard;
     if (changed) {
+      deferredLiveRowsRef.current.clear();
       setReadUndo(null);
       setDirectoryUnread(undefined);
       setHighlightsByConv({});
@@ -4911,11 +4915,42 @@ function MainWorkspace(): ReactElement {
             for (const target of targets) {
               const chatType = unreadChatType(target.chatType);
               if (chatType === null) continue;
+              const deferredKey = `${chatType}:${target.uid}`;
               if ('readError' in target) {
                 const row = { ...target, chatType } as UnreadRows[number];
+                if (guard.isPending(row.uid)) {
+                  const prev = deferredLiveRowsRef.current.get(deferredKey);
+                  const prevRow = prev?.row;
+                  const sameMetadata =
+                    !prevRow ||
+                    (!prevRow.readError &&
+                      !row.readError &&
+                      prevRow.deviceLatest === row.deviceLatest &&
+                      prevRow.groupNotifyLevel === row.groupNotifyLevel &&
+                      sameUnreadHighlights(
+                        prevRow.highlights as ConversationHighlight[] | undefined,
+                        row.highlights as ConversationHighlight[] | undefined,
+                      ) &&
+                      (prevRow.viewedReplySeqs?.join(',') ?? '') ===
+                        (row.viewedReplySeqs?.join(',') ?? ''));
+                  const nonRegressing =
+                    !prevRow ||
+                    BigInt(row.latestSeq ?? '0') > BigInt(prevRow.latestSeq ?? '0') ||
+                    (BigInt(row.latestSeq ?? '0') === BigInt(prevRow.latestSeq ?? '0') &&
+                      (row.unreadCount ?? 0) === (prevRow.unreadCount ?? 0));
+                  deferredLiveRowsRef.current.set(
+                    deferredKey,
+                    prev?.opaque || !sameMetadata || !nonRegressing
+                      ? { opaque: true }
+                      : { row, opaque: false },
+                  );
+                }
                 if (!row.readError || row.viewedReplySeqs?.length) snapshots.push(row);
                 if (row.readError) pending.push({ chatType, uid: target.uid });
               } else {
+                if (guard.isPending(target.uid)) {
+                  deferredLiveRowsRef.current.set(deferredKey, { opaque: true });
+                }
                 if (target.viewedReplySeqs?.length)
                   snapshots.push({ ...target, chatType, readError: true } as UnreadRows[number]);
                 pending.push({ chatType, uid: target.uid });
@@ -6830,7 +6865,10 @@ function MainWorkspace(): ReactElement {
     devicePosition?: string;
     throughSeq?: string;
   };
-  const readRequestsRef = useRef(new Map<string, { next?: AutoRead; promise: Promise<void> }>());
+  type ReadOutcome = 'applied' | 'skipped' | 'failed' | 'cancelled';
+  const readRequestsRef = useRef(
+    new Map<string, { next?: AutoRead; promise: Promise<ReadOutcome> }>(),
+  );
   const readSettingsReady = Boolean(displaySettings.data);
   const preserveUnread = Boolean(
     displaySettings.data?.readFromFirstUnread &&
@@ -6893,7 +6931,7 @@ function MainWorkspace(): ReactElement {
     (rows: UnreadRows, binding: UnreadBinding) => {
       useToast.getState().dismissReadMessages(binding, rows);
       applyUnreadReadPositions(rows);
-      applyDirectoryUnread(rows);
+      applyDirectoryUnread(rows, archivedUnreadRef.current);
       setHighlightsByConv((current) => {
         const next = { ...current };
         for (const row of rows) {
@@ -6907,13 +6945,13 @@ function MainWorkspace(): ReactElement {
     [applyUnreadReadPositions, applyDirectoryUnread],
   );
   const markVisibleConversationRead = useCallback(
-    async (conv: Conversation, read: AutoRead = {}) => {
-      if (conv.type !== 'direct' && conv.type !== 'group') return;
+    async (conv: Conversation, read: AutoRead = {}): Promise<ReadOutcome> => {
+      if (conv.type !== 'direct' && conv.type !== 'group') return 'skipped';
       const source = messageScopeRef.current;
       const binding = messageBindingRef.current;
       const chatType =
         conv.type === 'group' ? (2 as const) : (unreadChatType(conv.chatType ?? 1) ?? 1);
-      const isCurrent = ({ visibleSeqs, throughSeq }: AutoRead) =>
+      const canStartRead = ({ visibleSeqs, throughSeq }: AutoRead) =>
         Boolean(binding) &&
         !qqReadOnlyRef.current &&
         readPolicy.current.readSettingsReady &&
@@ -6927,7 +6965,11 @@ function MainWorkspace(): ReactElement {
         selectionRef.current?.kind === conv.type &&
         !manualReadPendingRef.current.has(conv.id) &&
         useViewState.getState().openedUin === openedUin;
-      if (!isCurrent(read) || !binding) return;
+      const canApplyRead = () =>
+        messageScopeRef.current === source &&
+        !manualReadPendingRef.current.has(conv.id) &&
+        useViewState.getState().openedUin === openedUin;
+      if (!canStartRead(read) || !binding) return 'cancelled';
       const key = `${source}:${conv.type}:${conv.id}`;
       const existing = readRequestsRef.current.get(key);
       if (existing) {
@@ -6941,19 +6983,29 @@ function MainWorkspace(): ReactElement {
             : read;
         return existing.promise;
       }
-      const entry: { next?: AutoRead; promise: Promise<void> } = {
+      const entry: { next?: AutoRead; promise: Promise<ReadOutcome> } = {
         next: read,
-        promise: Promise.resolve(),
+        promise: Promise.resolve('cancelled'),
       };
-      entry.promise = (async () => {
+      entry.promise = (async (): Promise<ReadOutcome> => {
+        let lastOutcome: ReadOutcome = 'cancelled';
         while (entry.next) {
           const { snapshot, visibleSeqs, devicePosition, throughSeq } = entry.next;
           entry.next = undefined;
-          const stillCurrent = () => isCurrent({ visibleSeqs, throughSeq });
-          if (!stillCurrent()) continue;
+          const stillActive = () => canStartRead({ visibleSeqs, throughSeq });
+          if (!stillActive()) {
+            lastOutcome = 'cancelled';
+            continue;
+          }
           const finishUpdate = unreadUpdateGuardRef.current.begin([conv.id]);
+          let needsRefresh = true;
+          let attempted = false;
           try {
-            if (visibleSeqs && chatType !== 1 && chatType !== 2) continue;
+            if (visibleSeqs && chatType !== 1 && chatType !== 2) {
+              needsRefresh = false;
+              lastOutcome = 'skipped';
+              continue;
+            }
             let latestSeq = throughSeq;
             if (!visibleSeqs && !devicePosition && !latestSeq) {
               // 摘要可能来自乐观更新或漫游；传统模式固定使用本次捕获的小表最新水位。
@@ -6967,49 +7019,110 @@ function MainWorkspace(): ReactElement {
                 info.uid !== conv.id ||
                 info.latestSeq === null ||
                 !/^\d{1,20}$/.test(info.latestSeq)
-              )
+              ) {
+                needsRefresh = false;
+                lastOutcome = 'skipped';
                 continue;
+              }
               latestSeq = info.latestSeq;
             }
-            if (!stillCurrent()) continue;
+            if (!stillActive()) {
+              needsRefresh = false;
+              lastOutcome = 'cancelled';
+              continue;
+            }
             const request = {
               chatType,
               uid: conv.id,
               ...binding,
             };
-            const changed = await retryConversationRead(
-              () =>
-                visibleSeqs && (chatType === 1 || chatType === 2)
-                  ? client.account.markViewportRead.mutate({ ...request, chatType, visibleSeqs })
-                  : client.account.markConversationRead.mutate({
-                      ...request,
-                      latestSeq,
-                      devicePosition,
-                    }),
-              stillCurrent,
-            );
-            if (
-              changed !== null &&
-              (changed.changed || !visibleSeqs || changed.report.state !== 'skipped') &&
-              stillCurrent()
-            ) {
-              const rows = await readUnreadInfos({
-                ...binding,
-                targets: [{ chatType: request.chatType, uid: conv.id }],
-              });
-              if (stillCurrent()) applyUnreadRows(rows, binding);
+            const deferredKey = `${chatType}:${conv.id}`;
+            deferredLiveRowsRef.current.delete(deferredKey);
+            const changed = (await retryConversationRead(() => {
+              attempted = true;
+              return visibleSeqs && (chatType === 1 || chatType === 2)
+                ? client.account.markViewportRead.mutate({ ...request, chatType, visibleSeqs })
+                : client.account.markConversationRead.mutate({
+                    ...request,
+                    latestSeq,
+                    devicePosition,
+                  });
+            }, stillActive)) as {
+              changed: boolean;
+              report: { state: string };
+              row?: UnreadRows[number];
+            } | null;
+            const computeDeferredNewer = (base: UnreadRows[number] | undefined) => {
+              const deferred = deferredLiveRowsRef.current.get(deferredKey);
+              deferredLiveRowsRef.current.delete(deferredKey);
+              if (!deferred) return false;
+              const next = deferred.row;
+              return (
+                !base ||
+                deferred.opaque ||
+                !next ||
+                Boolean(next.readError) ||
+                next.deviceLatest !== base.deviceLatest ||
+                next.groupNotifyLevel !== base.groupNotifyLevel ||
+                !sameUnreadHighlights(
+                  next.highlights as ConversationHighlight[] | undefined,
+                  base.highlights as ConversationHighlight[] | undefined,
+                ) ||
+                (next.viewedReplySeqs?.join(',') ?? '') !==
+                  (base.viewedReplySeqs?.join(',') ?? '') ||
+                BigInt(next.latestSeq ?? '0') > BigInt(base.latestSeq ?? '0') ||
+                (BigInt(next.readSeq ?? '0') >= BigInt(base.readSeq ?? '0') &&
+                  (next.unreadCount ?? 0) > (base.unreadCount ?? 0))
+              );
+            };
+            if (changed === null) {
+              deferredLiveRowsRef.current.delete(deferredKey);
+              needsRefresh = attempted;
+              lastOutcome = 'cancelled';
+              continue;
             }
+            const returnedRow = changed.row && !changed.row.readError ? changed.row : undefined;
+            const viewportSkipped =
+              Boolean(visibleSeqs) && !changed.changed && changed.report.state === 'skipped';
+            if (returnedRow) {
+              if (canApplyRead()) {
+                // 单栏转场动画期间延后提交列表状态，避免抢占合成层帧；离开会话仍会落地到列表。
+                if (isMobileNavigationBusy()) await waitForMobileNavigationIdle();
+                if (canApplyRead()) applyUnreadRows([returnedRow], binding);
+              }
+              needsRefresh = computeDeferredNewer(returnedRow);
+            } else if (changed.changed || !viewportSkipped) {
+              let applied = false;
+              if (stillActive()) {
+                const rows = await readUnreadInfos({
+                  ...binding,
+                  targets: [{ chatType: request.chatType, uid: conv.id }],
+                });
+                if (canApplyRead()) {
+                  applyUnreadRows(rows, binding);
+                  applied = true;
+                }
+              }
+              needsRefresh = !applied || computeDeferredNewer(undefined);
+            } else {
+              needsRefresh = computeDeferredNewer(undefined);
+            }
+            lastOutcome = viewportSkipped ? 'skipped' : 'applied';
           } catch (error) {
+            lastOutcome = 'failed';
             console.error('[unread] markConversationRead failed', error);
           } finally {
+            deferredLiveRowsRef.current.delete(`${chatType}:${conv.id}`);
             finishUpdate();
             if (
+              needsRefresh &&
               messageScopeRef.current === source &&
               useViewState.getState().openedUin === openedUin
             )
               requestUnreadRefreshRef.current?.({ chatType, uid: conv.id });
           }
         }
+        return lastOutcome;
       })().finally(() => {
         readRequestsRef.current.delete(key);
       });
@@ -7164,8 +7277,8 @@ function MainWorkspace(): ReactElement {
       await Promise.all(
         undo.ids.map(
           (id) =>
-            readRequestsRef.current.get(`${openedUin}:direct:${id}`)?.promise ??
-            readRequestsRef.current.get(`${openedUin}:group:${id}`)?.promise,
+            readRequestsRef.current.get(`${source}:direct:${id}`)?.promise ??
+            readRequestsRef.current.get(`${source}:group:${id}`)?.promise,
         ),
       );
       if (useViewState.getState().openedUin !== openedUin) return;
@@ -7381,6 +7494,7 @@ function MainWorkspace(): ReactElement {
       let info: UnreadRows[number] | undefined = recovered;
       const guard = unreadUpdateGuardRef.current;
       const startedAt = guard.revision();
+      let startedAutoRead = false;
       try {
         if (device) {
           info = await client.account.getDeviceReadSnapshot.query({
@@ -7390,6 +7504,23 @@ function MainWorkspace(): ReactElement {
           });
         } else if (!info) {
           info = await readEntryUnreadInfo(chatType, convId);
+        }
+        // 当前会话已加载到目标最新水位时，转场期间可并发发出已读写入，UI 提交仍等转场落稳。
+        const targetLatestSeq = !device && info && !info.readError ? info.latestSeq : null;
+        if (
+          info &&
+          targetLatestSeq !== null &&
+          !qqReadOnlyRef.current &&
+          readPolicy.current.readSettingsReady &&
+          !readPolicy.current.readThroughViewport &&
+          document.visibilityState !== 'hidden' &&
+          !manualReadPendingRef.current.has(convId) &&
+          !initialMessagesPendingRef.current &&
+          loaded.some((row) => row.msgSeq === targetLatestSeq) &&
+          stillCurrent()
+        ) {
+          startedAutoRead = true;
+          void markVisibleConversationRead(conv, { snapshot: info });
         }
         if (isMobileNavigationBusy()) await waitForMobileNavigationIdle();
       } catch (err) {
@@ -7433,7 +7564,7 @@ function MainWorkspace(): ReactElement {
         unread,
       });
 
-      if (!qqReadOnlyRef.current && !readPolicy.current.readThroughViewport)
+      if (!startedAutoRead && !qqReadOnlyRef.current && !readPolicy.current.readThroughViewport)
         request.autoRead = { snapshot: info, revision: startedAt };
       finishSnapshot(dock, {
         readSeq: info.readSeq,
@@ -14559,10 +14690,11 @@ function MainWorkspace(): ReactElement {
                                         throughSeq ||
                                         unreadSnapshotPendingRef.current?.convId !== conv.id
                                       )
-                                        void markVisibleConversationRead(conv, {
+                                        return markVisibleConversationRead(conv, {
                                           visibleSeqs,
                                           throughSeq,
                                         });
+                                      return undefined;
                                     }
                               }
                               onSeeReplies={

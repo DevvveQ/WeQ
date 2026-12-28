@@ -417,4 +417,42 @@ describe('未读 IPC', () => {
     expect(fixture.markRead).toHaveBeenCalledTimes(1);
     expect(fixture.markLocalRead).toHaveBeenCalledWith(2, '777', undefined);
   });
+
+  it('已读提交直接附带最新缓存快照与回复查看状态，切源后不透出旧账号快照', async () => {
+    const api = accountRouter.createCaller({});
+    const binding = { expectedAccountUin: '10001', expectedAccountConfigId: 'source-a' };
+    fixture.getCachedUnreadInfos.mockReturnValueOnce([
+      { ...targets[0], msgSeq: 11, latestSeq: '11', unreadCount: 0, readSeq: '11' },
+    ]);
+    fixture.getViewedReplySeqs.mockReturnValueOnce(['11']);
+    await expect(
+      api.markConversationRead({ ...binding, ...targets[0]!, latestSeq: '11' }),
+    ).resolves.toMatchObject({
+      changed: true,
+      report: { state: 'disabled' },
+      row: {
+        uid: '777',
+        chatType: 2,
+        msgSeq: '11',
+        latestSeq: '11',
+        readSeq: '11',
+        unreadCount: 0,
+        readError: false,
+        viewedReplySeqs: ['11'],
+      },
+    });
+    fixture.markRead.mockImplementationOnce(async () => {
+      fixture.configId = 'source-b';
+      return { changed: true, report: { state: 'disabled' } };
+    });
+    fixture.getCachedUnreadInfos.mockReturnValueOnce([
+      { ...targets[0], msgSeq: 11, latestSeq: '11', unreadCount: 0, readSeq: '11' },
+    ]);
+    const switched = await api.markConversationRead({
+      ...binding,
+      ...targets[0]!,
+      latestSeq: '11',
+    });
+    expect(switched).toEqual({ changed: true, report: { state: 'disabled' } });
+  });
 });

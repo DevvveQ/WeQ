@@ -2,6 +2,8 @@
 
 ## Unreleased - 进行中
 
+- **Remote 已读消除延迟与漏消修复**：`markConversationRead` / `markViewportRead` 直接返回更新后的未读快照（复用 `onUnreadChanged` 的 reply views 序列化并复核账号与数据源），消除写后多余的二次回读与刷新；拆分「发起守卫」与「结果落地守卫」，允许快滑返回列表时仍落地服务端已确认的已读结果，同时按 `chatType:uid` 保护写入期间并发到达的更新且在单栏转场忙期延后 UI 提交；过期缓存尚未加载到目标水位时不提前抢跑自动已读。移动端 Remote 视口已读在 `visibilityState === 'visible'` 时不受 WebView 短暂 `hasFocus() === false` / `blur` 阻塞，遇 `skipped`、失败或取消后按 1 秒节流自动重试，且 `followPending` 仅补查目标行。服务层补齐缺行新会话与 `pushed.readThrough` 即时归零（含跳号防越界与过期时间按推进续期）及 QQ 离线暂存上报与恢复在线补报（单条异常隔离、取消与手动未读不重入队）。
+
 - **Web / Remote 会话读取异常提示**：修复网关或代理返回非 JSON 响应（如超时/断连时的 `502` 纯文本 `WeQ connection unavailable`、纯文本 `401` 或截断 JSON）时，`prepareRpcBatchResponse` 与 tRPC HTTP 链路直接调用 `response.json()` 导致 iOS WebKit 弹出 `The string did not match the expected pattern.` 并丢失 HTTP 状态（进而无法触发本机缓存回退）的问题；统一保留 `meta.response` 并转为可读中文提示，写操作提示结果待确认，`summarizeConversationDirectoryReads` 对传输层错误合并显示中文提示。
 
 - **竖屏与窄窗横向截断修复**：移除群交集落地页 `.weq-relhome-inner` 在横向 flex 容器中的 `flex-shrink: 0` 并补齐 `width: 100%` 与提示图标不压缩，修复统计卡片和按钮在竖屏下无法换行、右侧被裁切的问题，并强化 `run-contact-overview.mjs` 回归校验以渲染统计卡片并检查内容区截断（覆盖 320/375/390/430/1180px）。同步修复数据库与消息加载骨架屏在窄屏下的固定列宽与气泡条溢出、表情包导出/收藏/市场表情/群事件/入群批次卡片网格的 `minmax(min(..., 100%), 1fr)` 自适应、频道 `@` 浮层与外部 rkey/SSE 表单输入框及令牌框的宽度钳制、年度报告多卡轮盘在阅读模式窄屏下的卡片尺寸与高度自适应、合并转发 `PortaledPopover`/`NodeMenu` 的可见视口边界钳位（以 CSS 变量叠加避免覆盖浮层原高度上限，并补齐表情面板宽上限与跨窗口 `Node` 判断）、会话总日历三栏预览断点（调整至 `1040px` 预留滚动条余量）以及侧边栏个人卡片浮层的窄窗宽度与操作区换行。

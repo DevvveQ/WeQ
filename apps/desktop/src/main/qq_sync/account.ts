@@ -58,6 +58,7 @@ export interface AccountQqSyncOptions {
   onLiveMessages?(messages: LiveMessage[]): void;
   onLiveDeviceSources?(sources: LiveDeviceSourceInput[]): void;
   onLiveUpdates?(updates: LivePushUpdates): void;
+  onLiveConnected?(): void;
   onLiveClosed?(): void;
   allowLiveMessage?(message: GapFetchedMessage): boolean;
   current(): QqSyncSession | null;
@@ -233,7 +234,10 @@ export class AccountQqSync {
           this.options.onLiveUpdates?.(updates);
       },
       () => {
-        if (this.liveSubscription === subscription) subscription.connected = true;
+        if (this.liveSubscription === subscription) {
+          subscription.connected = true;
+          this.options.onLiveConnected?.();
+        }
       },
     )
       .catch(() => undefined)

@@ -2802,6 +2802,9 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
               events: business,
             } satisfies QqLiveBusinessBatch);
         },
+        onLiveConnected: () => {
+          if (this.account === session) this.services?.unreadInfo.flushDeferredReports();
+        },
         onLiveClosed: () => {
           proxyReactions.clearPending();
           if (this.account === session) {

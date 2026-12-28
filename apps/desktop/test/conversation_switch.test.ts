@@ -149,6 +149,9 @@ const f = vi.hoisted(() => ({
   }>,
   readCurrent: undefined as (() => void) | undefined,
   markReadReply: undefined as (() => Promise<void>) | undefined,
+  markReadResponse: undefined as
+    | (() => { changed: boolean; report: { state: string }; row?: Record<string, unknown> })
+    | undefined,
   dbChanged: undefined as ((notice?: MessageDbNotice) => void) | undefined,
   liveBusiness: undefined as ((batch: QqLiveBusinessBatch) => void) | undefined,
   liveConversation: undefined as ((change: TestLiveConversation) => void) | undefined,
@@ -360,7 +363,9 @@ vi.mock('../src/renderer/src/trpc/client', () => {
             if (path.at(-1) === 'markConversationRead' || path.at(-1) === 'markViewportRead') {
               f.markedRead.push(input as unknown as (typeof f.markedRead)[number]);
               if (f.markReadReply) await f.markReadReply();
-              return { changed: true, report: { state: 'disabled' } };
+              return f.markReadResponse
+                ? f.markReadResponse()
+                : { changed: true, report: { state: 'disabled' } };
             }
             if (path.at(-1) === 'memberDetails') return f.memberDetails;
             if (path.at(-1) === 'listBefore')
@@ -740,6 +745,7 @@ afterEach(() => {
   f.markedRead = [];
   f.readCurrent = undefined;
   f.markReadReply = undefined;
+  f.markReadResponse = undefined;
   f.atLatest = true;
   // 先把排队的页面快照写进本用例的 Storage，避免下个用例恢复本次选择。
   pageSnapshots.flush();
@@ -4331,6 +4337,186 @@ it('切换会话立即更新目标并启动对应消息读取，返回时立即�
     expect(state()).toEqual({ id: '10002', loading: false, rows: ['message-b'] });
   } finally {
     act(() => root.unmount());
+    client.clear();
+    host.remove();
+  }
+});
+
+it('markConversationRead 返回快照时跳过额外读库，快速返回列表仍落地已读且不吞更新', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('localStorage', new Storage());
+  useViewState.getState().setOpenedUin('90001');
+  f.unreadMode = true;
+  f.unreadCounts = { '10001': 5 };
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const previewOf = (id: string) => {
+    const text = host.querySelector('[data-previews]')?.textContent ?? '[]';
+    return (JSON.parse(text) as Array<{ id: string; unreadCount?: number }>).find(
+      (item) => item.id === id,
+    );
+  };
+  let releaseWrite!: () => void;
+  try {
+    await act(async () =>
+      root.render(
+        h(QueryClientProvider, { client }, h(ContentSelectionProvider, null, h(MainView))),
+      ),
+    );
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-messages]')!.click();
+      await vi.advanceTimersByTimeAsync(200);
+    });
+    expect(previewOf('10001')?.unreadCount).toBe(5);
+    f.unreadReply = async () => [
+      {
+        chatType: 2,
+        uid: '10001',
+        readSeq: '100',
+        latestSeq: '105',
+        unreadCount: 5,
+        readError: false,
+      },
+    ];
+    f.markReadReply = () =>
+      new Promise<void>((resolve) => {
+        releaseWrite = resolve;
+      });
+    f.markReadResponse = () => ({
+      changed: true,
+      report: { state: 'disabled' },
+      row: {
+        chatType: 2,
+        uid: '10001',
+        readSeq: '105',
+        latestSeq: '105',
+        unreadCount: 0,
+        readError: false,
+      },
+    });
+    const readsBeforeEnter = f.unreadReads.length;
+    await act(async () =>
+      [...host.querySelectorAll<HTMLButtonElement>('nav button')]
+        .find((button) => button.textContent === '10001')!
+        .click(),
+    );
+    await act(async () =>
+      f.reads.at(-1)!.show({
+        complete: true,
+        rows: [
+          {
+            msgId: '105',
+            msgSeq: '105',
+            sendTime: '1794200000',
+            senderUid: 'u_peer',
+            senderUin: '20001',
+            elements: [{ type: 'text', data: { textContent: '最新消息' } }],
+          },
+        ],
+      }),
+    );
+    expect(releaseWrite).toBeTypeOf('function');
+    // 在写请求未返回时直接返回会话列表，模拟 Remote 快速滑回。
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-back]')!.click());
+    const readsAfterBack = f.unreadReads.length;
+    await act(async () => {
+      // 自身写入触发的同水位推送不触发额外回读。
+      f.unreadChanged?.([
+        {
+          chatType: 2,
+          uid: '10001',
+          readSeq: '105',
+          latestSeq: '105',
+          unreadCount: 0,
+          readError: false,
+        },
+      ]);
+      releaseWrite();
+      await vi.advanceTimersByTimeAsync(200);
+    });
+    expect(previewOf('10001')?.unreadCount).toBe(0);
+    // 除进会话那 1 次快照读取外，不再补发第 2、3 次 getUnreadInfos。
+    expect(f.unreadReads.length - readsBeforeEnter).toBe(1);
+    expect(f.unreadReads.length).toBe(readsAfterBack);
+
+    // 写入期间若到达更新水位 106，释放后必须补查一次避免吞掉新未读。
+    f.unreadReply = async () => [
+      {
+        chatType: 2,
+        uid: '10001',
+        readSeq: '105',
+        latestSeq: '106',
+        unreadCount: 1,
+        readError: false,
+      },
+    ];
+    f.markReadReply = () =>
+      new Promise<void>((resolve) => {
+        releaseWrite = resolve;
+      });
+    await act(async () =>
+      [...host.querySelectorAll<HTMLButtonElement>('nav button')]
+        .find((button) => button.textContent === '10001')!
+        .click(),
+    );
+    await act(async () =>
+      f.reads.at(-1)!.show({
+        complete: true,
+        rows: [
+          {
+            msgId: '106',
+            msgSeq: '106',
+            sendTime: '1794200001',
+            senderUid: 'u_peer',
+            senderUin: '20001',
+            elements: [{ type: 'text', data: { textContent: '新消息' } }],
+          },
+        ],
+      }),
+    );
+    const readsDuringSecondWrite = f.unreadReads.length;
+    await act(async () => {
+      // 先到 107 再到较旧 105，不得因后条覆盖而丢失补查。
+      f.unreadChanged?.([
+        {
+          chatType: 2,
+          uid: '10001',
+          readSeq: '105',
+          latestSeq: '107',
+          unreadCount: 2,
+          readError: false,
+        },
+      ]);
+      f.unreadChanged?.([
+        {
+          chatType: 2,
+          uid: '10001',
+          readSeq: '105',
+          latestSeq: '105',
+          unreadCount: 0,
+          readError: false,
+        },
+      ]);
+      f.unreadReply = async () => [
+        {
+          chatType: 2,
+          uid: '10001',
+          readSeq: '105',
+          latestSeq: '107',
+          unreadCount: 2,
+          readError: false,
+        },
+      ];
+      releaseWrite();
+      await vi.advanceTimersByTimeAsync(200);
+    });
+    expect(f.unreadReads.length).toBeGreaterThan(readsDuringSecondWrite);
+    expect(previewOf('10001')?.unreadCount).toBe(2);
+  } finally {
+    await act(async () => root.unmount());
     client.clear();
     host.remove();
   }

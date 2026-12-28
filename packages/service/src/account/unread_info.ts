@@ -154,6 +154,11 @@ export class UnreadInfoService {
   private readonly targetVersions = new Map<string, number>();
   private generation = 0;
   private readonly pending = new Map<string, PendingReport>();
+  private readonly deferredReports = new Map<
+    string,
+    { chatType: number; uid: string; sequence: string }
+  >();
+  private flushingDeferred = false;
   private readonly confirmed = new Map<
     string,
     { pid: number; owner: object | undefined; watermark: number }
@@ -428,6 +433,26 @@ export class UnreadInfoService {
     const latest = row.latestSeq ? BigInt(row.latestSeq) : 0n;
     const confirmedRead = BigInt(row.readSeq ?? '0');
     const read = BigInt(pending.readThrough ?? '0');
+    // 已读水位越过当前小表最新序号时，仅保留其后新推入的未读，避免双写数据库前角标残留。
+    if (
+      !row.markUnread &&
+      read > 0n &&
+      latest <= read &&
+      (read > confirmedRead || (latest === 0n && row.latestSeq === null))
+    ) {
+      let remaining = 0;
+      for (const sequence of pending.sequences) {
+        const current = BigInt(sequence);
+        if (current > latest && current > read && current > confirmedRead) remaining++;
+      }
+      const highlights = row.highlights?.filter((hit) => BigInt(hit.msgSeq) > read);
+      if (highlights?.length) remaining = Math.max(1, remaining);
+      return {
+        ...row,
+        unreadCount: remaining,
+        highlights: highlights?.length ? highlights : undefined,
+      };
+    }
     // 只增加明确已收到的普通入站，保持数据库确认过的已读水位供写操作校验。
     let count = row.unreadCount ?? 0;
     for (const sequence of pending.sequences) {
@@ -447,6 +472,11 @@ export class UnreadInfoService {
       if (!pending || row.readError) continue;
       if (row.latestSeq) {
         const latest = BigInt(row.latestSeq);
+        const serverRead = BigInt(row.msgSeq ?? 0);
+        const localRead = BigInt(row.localReadSeq ?? '0');
+        const confirmedRead = BigInt(
+          this.results.get(row.peer)?.readSeq ?? (serverRead > localRead ? serverRead : localRead),
+        );
         const through = pending.readThrough;
         if (!pending.replaying && through && BigInt(through) <= latest && pending.expires > now) {
           pending.replaying = true;
@@ -464,7 +494,8 @@ export class UnreadInfoService {
           });
         }
         for (const sequence of pending.sequences) {
-          if (BigInt(sequence) <= latest && (!through || BigInt(sequence) > BigInt(through)))
+          const seq = BigInt(sequence);
+          if (seq <= confirmedRead || (seq <= latest && (!through || seq > BigInt(through))))
             pending.sequences.delete(sequence);
         }
       }
@@ -533,11 +564,79 @@ export class UnreadInfoService {
     await this.important.flush();
   }
 
-  cancelReports(): void {
+  cancelReports(clearDeferred = true): void {
     this.generation++;
     this.confirmed.clear();
     this.pending.clear();
+    if (clearDeferred) this.deferredReports.clear();
     this.lastReport = { state: 'disabled' };
+  }
+
+  private queueDeferredReport(chatType: number, uid: string, sequence: string): void {
+    if (
+      this.disposed ||
+      this.localOptions?.readOnly ||
+      !this.report ||
+      (chatType !== 1 && chatType !== 2) ||
+      !/^[1-9]\d{0,9}$/.test(sequence) ||
+      BigInt(sequence) > 0xffffffffn
+    )
+      return;
+    const key = this.key({ chatType, uid });
+    const existing = this.deferredReports.get(key);
+    if (existing && BigInt(existing.sequence) >= BigInt(sequence)) return;
+    if (existing) this.deferredReports.delete(key);
+    else if (this.deferredReports.size >= 64)
+      this.deferredReports.delete(this.deferredReports.keys().next().value!);
+    this.deferredReports.set(key, { chatType, uid, sequence });
+  }
+
+  flushDeferredReports(): void {
+    if (
+      this.disposed ||
+      this.flushingDeferred ||
+      !this.deferredReports.size ||
+      !this.report ||
+      this.localOptions?.readOnly ||
+      this.report.resolvePid() === null
+    )
+      return;
+    const generation = this.generation;
+    const entries = [...this.deferredReports.values()];
+    this.deferredReports.clear();
+    this.flushingDeferred = true;
+    void (async () => {
+      for (let index = 0; index < entries.length; index++) {
+        const entry = entries[index]!;
+        if (this.disposed || this.generation !== generation) break;
+        if (this.report?.resolvePid() === null) {
+          for (let rest = index; rest < entries.length; rest++) {
+            const pending = entries[rest]!;
+            this.queueDeferredReport(pending.chatType, pending.uid, pending.sequence);
+          }
+          break;
+        }
+        try {
+          const [snapshot] = await this.getUnreadInfos([
+            { chatType: entry.chatType, uid: entry.uid },
+          ]);
+          if (this.disposed || this.generation !== generation) break;
+          if (
+            !snapshot ||
+            snapshot.readError ||
+            snapshot.markUnread ||
+            BigInt(snapshot.readSeq ?? '0') < BigInt(entry.sequence)
+          )
+            continue;
+          await this.markReadAndReport(entry.chatType, entry.uid, entry.sequence, { write: false });
+        } catch {
+          if (this.disposed || this.generation !== generation) break;
+          this.queueDeferredReport(entry.chatType, entry.uid, entry.sequence);
+        }
+      }
+    })().finally(() => {
+      this.flushingDeferred = false;
+    });
   }
 
   suspendReadChanges(): void {
@@ -1208,11 +1307,13 @@ export class UnreadInfoService {
     if (resetRevision !== this.localResetRevision)
       throw new Error('会话阅读状态已切换，请重新操作');
     this.manualRevision++;
-    this.cancelReports();
+    this.cancelReports(false);
     for (const target of unique) {
-      this.proxyReads.delete(this.key(target));
-      this.proxyReadTargets.delete(this.key(target));
-      const pending = this.pushedUnread.get(this.key(target));
+      const key = this.key(target);
+      this.proxyReads.delete(key);
+      this.proxyReadTargets.delete(key);
+      if (unread) this.deferredReports.delete(key);
+      const pending = this.pushedUnread.get(key);
       if (pending) {
         pending.readThrough = undefined;
         pending.replaying = false;
@@ -1307,12 +1408,13 @@ export class UnreadInfoService {
     await this.readSnapshots(changes);
     if (resetRevision !== this.localResetRevision) throw new Error('撤销记录已失效');
     this.manualRevision++;
-    this.cancelReports();
+    this.cancelReports(false);
     const restored: ManualReadEntry[] = [];
     const written: (UnreadInfoTarget & { version: number })[] = [];
     let pending = 0;
     for (const row of changes) {
       if (!this.isCurrentManualChange(row)) continue;
+      this.deferredReports.delete(this.key(row));
       const version = this.bumpTarget(row);
       const database = row.database;
       if (database) {
@@ -1439,22 +1541,42 @@ export class UnreadInfoService {
       return { changed: false, report: { state: 'unavailable' } };
     const targetKey = this.key({ chatType, uid });
     const pushed = this.pushedUnread.get(targetKey);
+    const now = Date.now();
     if (
       options?.write !== false &&
       !manual &&
       latestSeq &&
-      snapshot?.latestSeq &&
       pushed &&
-      pushed.expires > Date.now() &&
-      pushed.sequences.has(latestSeq) &&
-      BigInt(latestSeq) > BigInt(snapshot.latestSeq)
+      pushed.expires > now &&
+      pushed.sequences.has(latestSeq)
     ) {
-      let through = BigInt(snapshot.latestSeq);
-      while (pushed.sequences.has(String(through + 1n)) && through < BigInt(latestSeq)) through++;
-      if (through === BigInt(latestSeq)) {
-        if (through > BigInt(pushed.readThrough ?? '0')) pushed.readThrough = latestSeq;
-        this.publish([pushed.target]);
-        return { changed: true, report: { state: 'skipped' } };
+      const baseLatest = snapshot?.latestSeq ? BigInt(snapshot.latestSeq) : 0n;
+      const requested = BigInt(latestSeq);
+      if (requested > baseLatest) {
+        const baseRead = snapshot?.readSeq ? BigInt(snapshot.readSeq) : 0n;
+        const floor = baseLatest > baseRead ? baseLatest : baseRead;
+        let through = floor;
+        if (floor > 0n) {
+          while (pushed.sequences.has(String(through + 1n)) && through < requested) through++;
+        } else {
+          // 缺行新会话无小表基线时，至少保证已收到的推送序号到目标之间无缺口。
+          const lower = [...pushed.sequences]
+            .map((seq) => BigInt(seq))
+            .filter((seq) => seq <= requested);
+          if (lower.length) {
+            const start = lower.reduce((min, seq) => (seq < min ? seq : min));
+            through = start;
+            while (pushed.sequences.has(String(through + 1n)) && through < requested) through++;
+          }
+        }
+        if (through === requested) {
+          if (through > BigInt(pushed.readThrough ?? '0')) {
+            pushed.readThrough = latestSeq;
+            pushed.expires = Math.max(pushed.expires, now + 30_000);
+          }
+          this.publish([pushed.target]);
+          return { changed: true, report: { state: 'skipped' } };
+        }
       }
     }
     const sequence = await this.readSequence(chatType, uid, latestSeq);
@@ -1472,8 +1594,11 @@ export class UnreadInfoService {
       initialPid === null ||
       reportOptions.resolvePid() !== initialPid ||
       ssoWorkState(reportOptions.nt, initialPid).owner !== initialOwner
-    )
+    ) {
+      if (!this.disposed && this.generation === generation && !manual)
+        this.queueDeferredReport(chatType, uid, sequence);
       return finish({ state: 'unavailable' });
+    }
     const seq = BigInt(sequence);
     if (seq > 0xffffffffn) return finish({ state: 'skipped' });
     try {
@@ -1510,13 +1635,25 @@ export class UnreadInfoService {
         this.generation !== generation ||
         reportOptions.resolvePid() !== initialPid ||
         ssoWorkState(reportOptions.nt, initialPid).owner !== initialOwner
-      )
+      ) {
+        if (!this.disposed && this.generation === generation && !manual)
+          this.queueDeferredReport(chatType, uid, sequence);
         return finish({ state: 'unavailable' });
+      }
       const result = finish({ state: 'pending', sequence });
       const report = this.reportTarget(`${manual ? 'manual:' : ''}${chatType}_${uid}`, target);
       const complete = (status: ReadReportStatus) => {
-        if (status.state === 'acknowledged' && !this.disposed && this.generation === generation)
-          this.report?.onAcknowledged?.(target);
+        if (!this.disposed && this.generation === generation) {
+          if (status.state === 'acknowledged') {
+            const key = this.key({ chatType, uid });
+            const deferred = this.deferredReports.get(key);
+            if (deferred && BigInt(deferred.sequence) <= BigInt(sequence))
+              this.deferredReports.delete(key);
+            this.report?.onAcknowledged?.(target);
+          } else if (status.state === 'unavailable' && !manual) {
+            this.queueDeferredReport(chatType, uid, sequence);
+          }
+        }
         return finish(status);
       };
       if (manual) return complete(await report);

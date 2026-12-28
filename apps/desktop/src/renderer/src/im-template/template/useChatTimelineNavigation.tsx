@@ -3,6 +3,7 @@ import { conversationInteractionId } from '../../../../shared/conversation_inter
 import { isReplyToSelf } from '../../../../shared/message_notifications';
 import { revealTimelineMessage, timelineViewport } from '../../lib/timelineViewport';
 import { findUnreadMessage } from '../../lib/unreadNavigation';
+import { isRemoteClient } from '../../lib/remoteClient';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReplyJump, ReplyJumpTarget } from '../../state/messageContext';
 import { restoreReadingPosition } from '../../lib/conversationReadingPosition';
@@ -289,6 +290,8 @@ export function useChatTimelineNavigation({
       ready: new Set<string>(),
       watermark: undefined as bigint | undefined,
       lastReport: '',
+      retryAt: 0,
+      retryTimer: undefined as number | undefined,
     }),
     [conversation?.id, conversation?.type, readThroughViewport],
   );
@@ -300,6 +303,12 @@ export function useChatTimelineNavigation({
     if (viewportReadEnabled && tabActive) return;
     viewportRead.visible.clear();
     viewportRead.scrollTop = undefined;
+    viewportRead.lastReport = '';
+    viewportRead.retryAt = 0;
+    if (viewportRead.retryTimer !== undefined) {
+      window.clearTimeout(viewportRead.retryTimer);
+      viewportRead.retryTimer = undefined;
+    }
   }, [viewportRead, viewportReadEnabled, tabActive]);
 
   const readContextRef = useRef({
@@ -915,12 +924,13 @@ export function useChatTimelineNavigation({
       window.clearTimeout(dockTimer);
       dockTimer = undefined;
       const current = readContextRef.current;
+      const focused = isRemoteClient() || document.hasFocus();
       if (
         !current.tabActive ||
         !current.conversation ||
         current.conversation.id !== conversation?.id ||
         document.visibilityState === 'hidden' ||
-        !document.hasFocus()
+        !focused
       ) {
         clearVisibleRead();
         return;
@@ -978,7 +988,27 @@ export function useChatTimelineNavigation({
           ready.add(seq);
       };
       // 有 IntersectionObserver 回报时只扫描已知相交行，跳过几十条离屏预挂载／预热行的 getBoundingClientRect。
-      const scanTargets = observer && observerDelivered ? intersecting : rows.keys();
+      // 刚追加消息等待跟随确认时仅补查目标行本身，避免退化扫描全部已挂载行。
+      let scanTargets: Iterable<Element> =
+        observer && observerDelivered ? intersecting : rows.keys();
+      if (
+        observer &&
+        observerDelivered &&
+        observeFollow &&
+        followRead.current?.scope === navigationKey
+      ) {
+        const targetId = followRead.current.id;
+        let followElement: Element | undefined;
+        for (const [el, entry] of rows) {
+          if (entry.id === targetId) {
+            followElement = el;
+            break;
+          }
+        }
+        if (followElement && !intersecting.has(followElement)) {
+          scanTargets = [...intersecting, followElement];
+        }
+      }
       for (const target of scanTargets) {
         const entry = rows.get(target);
         if (!entry) continue;
@@ -1100,13 +1130,33 @@ export function useChatTimelineNavigation({
       viewportRead.scrollTop = scrollTop;
       if (!ready.size) return;
       const key = `${viewportReadVersion}:${ready.size}`;
-      if (viewportRead.lastReport === key) return;
+      if (viewportRead.lastReport === key && now < viewportRead.retryAt) return;
+      if (viewportRead.retryTimer !== undefined) {
+        window.clearTimeout(viewportRead.retryTimer);
+        viewportRead.retryTimer = undefined;
+      }
       viewportRead.lastReport = key;
+      viewportRead.retryAt = Infinity;
       // 提交最早的已读候选，后续视口可补上跳转留下的缺口。
       const sequences = [...ready]
         .sort((a, b) => a.length - b.length || a.localeCompare(b))
         .slice(0, 512);
-      current.onReadCurrentConversation?.(current.conversation, sequences);
+      const scheduleRetry = () => {
+        if (viewportRead.lastReport !== key) return;
+        viewportRead.retryAt = performance.now() + 1000;
+        if (viewportRead.retryTimer !== undefined) window.clearTimeout(viewportRead.retryTimer);
+        viewportRead.retryTimer = window.setTimeout(() => {
+          viewportRead.retryTimer = undefined;
+          if (viewportRead.lastReport === key) sampleViewport();
+        }, 1000);
+      };
+      const pending = current.onReadCurrentConversation?.(current.conversation, sequences);
+      if (pending && typeof (pending as Promise<unknown>).then === 'function') {
+        void (pending as Promise<unknown>).then((outcome) => {
+          if (outcome === 'skipped' || outcome === 'failed' || outcome === 'cancelled')
+            scheduleRetry();
+        }, scheduleRetry);
+      }
     };
     let readFrame: number | undefined;
     const scheduleRead = () => {
@@ -1251,9 +1301,10 @@ export function useChatTimelineNavigation({
     };
     if (observeRead || observeDock || observeFollow || observeReplies)
       scroll.addEventListener('scroll', onViewportScroll, { passive: true });
+    const remoteClient = isRemoteClient();
     if (interactionTargets || observeRead || observeDock || observeFollow || observeReplies) {
       window.addEventListener('focus', probe);
-      window.addEventListener('blur', clearVisibleRead);
+      if (!remoteClient) window.addEventListener('blur', clearVisibleRead);
       document.addEventListener('visibilitychange', probe);
     }
     return {
@@ -1264,8 +1315,12 @@ export function useChatTimelineNavigation({
         scroll.removeEventListener('scroll', onViewportScroll);
         if (readFrame !== undefined) window.cancelAnimationFrame(readFrame);
         window.clearTimeout(dockTimer);
+        if (viewportRead.retryTimer !== undefined) {
+          window.clearTimeout(viewportRead.retryTimer);
+          viewportRead.retryTimer = undefined;
+        }
         window.removeEventListener('focus', probe);
-        window.removeEventListener('blur', clearVisibleRead);
+        if (!remoteClient) window.removeEventListener('blur', clearVisibleRead);
         document.removeEventListener('visibilitychange', probe);
       },
     };

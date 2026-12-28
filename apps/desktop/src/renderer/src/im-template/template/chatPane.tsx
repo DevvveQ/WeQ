@@ -679,7 +679,7 @@ export type ChatPaneProps = {
     conversation: Conversation,
     visibleSeqs?: string[],
     throughSeq?: string,
-  ) => void;
+  ) => unknown;
   onSeeReplies?: (group: string, sequences: string[]) => Promise<boolean>;
   pendingInteractions?: readonly ConversationInteraction[];
   onSeeInteractions?: (ids: string[], bannerOnly?: boolean) => void;
