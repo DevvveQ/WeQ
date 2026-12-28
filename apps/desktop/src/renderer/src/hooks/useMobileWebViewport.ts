@@ -1,6 +1,15 @@
-import { useEffect, useSyncExternalStore, type RefObject } from 'react';
+import { useLayoutEffect, useSyncExternalStore, type RefObject } from 'react';
 import { getSingleColumnLayoutSnapshot, subscribeResponsiveLayout } from '../lib/responsiveLayout';
 import '../styles/responsive-layout.css';
+
+const MOBILE_PANEL_HANDOFF_EVENT = 'weq-mobile-panel-handoff';
+const MOBILE_PANEL_HANDOFF_WINDOW_MS = 600;
+
+/** 软键盘已弹出时切入底部功能面板（表情/语音/+），提前交还整屏高度避免键盘与面板叠加跳变。 */
+export function handoffMobileKeyboardToPanel() {
+  if (typeof window === 'undefined') return;
+  window.dispatchEvent(new Event(MOBILE_PANEL_HANDOFF_EVENT));
+}
 
 export type RemoteKeyboardPhase = 'start' | 'progress' | 'end' | 'settle';
 
@@ -144,6 +153,7 @@ export function observeMobileWebViewport(element: HTMLElement): () => void {
   let activeAnimations: Animation[] = [];
   const transformedNodes = new Map<HTMLElement, string>();
   let fallbackTimer: number | null = null;
+  let panelHandoffUntil = 0;
   let lastNativeScrollState = {
     hasStart: false,
     nearBottom: false,
@@ -336,7 +346,19 @@ export function observeMobileWebViewport(element: HTMLElement): () => void {
     const currentShift = Math.max(0, current - safeBottom);
 
     if (state.phase === 'settle' || state.phase === 'end') {
+      panelHandoffUntil = 0;
       settlePending(target, safeBottom);
+      return;
+    }
+
+    if (target > 0) {
+      panelHandoffUntil = 0;
+    } else if (
+      committedHeight === 0 &&
+      activeTargetHeight === 0 &&
+      (panelHandoffUntil > performance.now() || activeAnimations.length === 0)
+    ) {
+      // 底部面板已接管整屏高度，忽略原生键盘退场期间的 start/progress 位移，避免把已展开面板托飞。
       return;
     }
 
@@ -537,6 +559,9 @@ export function observeMobileWebViewport(element: HTMLElement): () => void {
 
   const updateVisualViewport = () => {
     if (hasNativeKeyboardBridge()) {
+      if (performance.now() < panelHandoffUntil && window.weqRemoteKeyboard?.phase !== 'start') {
+        return;
+      }
       if (window.weqRemoteKeyboard) applyNativeState(window.weqRemoteKeyboard);
       else {
         applyNativeState({
@@ -581,10 +606,9 @@ export function observeMobileWebViewport(element: HTMLElement): () => void {
         layoutWidth = window.innerWidth;
         layoutHeight = window.innerHeight;
         const current = window.weqRemoteKeyboard;
-        commitHeight(
-          current?.target ?? committedHeight,
-          current?.safeBottom ?? committedSafeBottom,
-        );
+        const targetHeight =
+          performance.now() < panelHandoffUntil ? 0 : (current?.target ?? committedHeight);
+        commitHeight(targetHeight, current?.safeBottom ?? committedSafeBottom);
       }
       return;
     }
@@ -600,8 +624,33 @@ export function observeMobileWebViewport(element: HTMLElement): () => void {
     updateVisualViewport();
   };
 
+  const handlePanelHandoff = () => {
+    if (!isRootShell) return;
+    if (hasNativeKeyboardBridge()) {
+      if (committedHeight <= 0 && activeTargetHeight <= 0) return;
+      clearFallbackTimer();
+      pendingCommit = null;
+      cancelTransforms(false);
+      element.removeAttribute('data-weq-keyboard-animating');
+      commitHeight(0, committedSafeBottom || readSafeBottomFallback());
+      activeTargetHeight = 0;
+      activeFromShift = 0;
+      activeToShift = 0;
+      activeProgressScroll = null;
+      activeProgressScrollDelta = 0;
+      activeProgressScrollBase = 0;
+      activeDialogMaxUp = Infinity;
+      lastNativeScrollState.hasStart = false;
+      panelHandoffUntil = performance.now() + MOBILE_PANEL_HANDOFF_WINDOW_MS;
+      return;
+    }
+    leavingKeyboard = true;
+    updateVisualViewport();
+  };
+
   updateVisualViewport();
   window.addEventListener('weq-remote-keyboard', handleNativeKeyboard);
+  window.addEventListener(MOBILE_PANEL_HANDOFF_EVENT, handlePanelHandoff);
   viewport?.addEventListener('resize', updateVisualViewport);
   viewport?.addEventListener('scroll', updateVisualViewport);
   window.addEventListener('resize', handleResize);
@@ -609,6 +658,7 @@ export function observeMobileWebViewport(element: HTMLElement): () => void {
   element.addEventListener('focusin', updateVisualViewport);
   return () => {
     window.removeEventListener('weq-remote-keyboard', handleNativeKeyboard);
+    window.removeEventListener(MOBILE_PANEL_HANDOFF_EVENT, handlePanelHandoff);
     viewport?.removeEventListener('resize', updateVisualViewport);
     viewport?.removeEventListener('scroll', updateVisualViewport);
     window.removeEventListener('resize', handleResize);
@@ -624,7 +674,7 @@ export function observeMobileWebViewport(element: HTMLElement): () => void {
 }
 
 export function useMobileWebViewport(ref: RefObject<HTMLElement | null>, enabled: boolean) {
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (enabled && ref.current) return observeMobileWebViewport(ref.current);
     return undefined;
   }, [enabled, ref]);

@@ -7,6 +7,7 @@ import { DressSearchForm } from '../../components/DressSearchForm';
 import { ShimmerImage } from '../../components/ShimmerImage';
 import { observeCompactToolbar } from '../../components/CompactToolbar.shared';
 import { ActionIcon } from '../../components/qq-actions/shared';
+import { useMobileWebLayout } from '../../hooks/useMobileWebViewport';
 import { useSurfaceRemovalFade } from '../../hooks/useSurfaceRemovalFade';
 import { dressUrl } from '../../lib/resourceUrl';
 import { trpc } from '../../trpc/client';
@@ -82,7 +83,8 @@ export function ComposerFontPanel({
   const disabled = !preferences || save.isLoading || remove.isLoading;
   const mixedSize = preferences?.size === 'mixed';
   const rootRef = useRef<HTMLDivElement>(null);
-  useSurfaceRemovalFade(rootRef);
+  const singleColumn = useMobileWebLayout();
+  useSurfaceRemovalFade(rootRef, { enabled: !singleColumn });
 
   return (
     <div

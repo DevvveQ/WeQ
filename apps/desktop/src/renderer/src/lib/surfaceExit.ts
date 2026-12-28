@@ -71,7 +71,8 @@ export function fadeRemovedSurface(
     if (element.isConnected || !parent.isConnected || canShow?.() === false) return;
     const reduced = view.matchMedia('(prefers-reduced-motion: reduce)');
     if (reduced.matches) return;
-    parent.prepend(snapshot);
+    if (parent === document.body) parent.append(snapshot);
+    else parent.prepend(snapshot);
     for (const { target, top, left } of scroll) {
       target.scrollTop = top;
       target.scrollLeft = left;

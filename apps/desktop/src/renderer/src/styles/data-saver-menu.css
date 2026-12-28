@@ -24,6 +24,14 @@
 .weq-data-saver-indicator[hidden] {
   display: none;
 }
+@media (prefers-reduced-motion: no-preference) {
+  .weq-data-saver-indicator:not([hidden]) {
+    transition: opacity var(--weq-motion-enter, 150ms) var(--weq-motion-ease, ease-out);
+    @starting-style {
+      opacity: 0;
+    }
+  }
+}
 .weq-data-saver-indicator.is-active {
   color: var(--weq-accent-effective);
 }

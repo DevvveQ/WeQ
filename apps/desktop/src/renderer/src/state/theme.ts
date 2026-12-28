@@ -38,6 +38,7 @@ const storageKeys = {
   background: 'weq.theme-background',
   componentStyle: 'weq.theme-component-style',
   density: 'weq.theme-density',
+  resolvedVars: 'weq.theme-resolved-vars.v1',
 } as const;
 
 function nativeThemeAccent(): string | undefined {
@@ -190,6 +191,24 @@ function applyTheme({
   root.style.setProperty('--weq-accent-solid', colors.solid);
   root.style.setProperty('--weq-accent-solid-foreground', colors.onSolid);
   root.style.setProperty('--weq-accent-solid-hover', colors.solidHover);
+  persist(
+    storageKeys.resolvedVars,
+    JSON.stringify({
+      mode: resolved,
+      accent: appliedAccent,
+      background,
+      componentStyle,
+      density,
+      vars: {
+        on: colors.onAccent,
+        ink: colors.ink,
+        hover: colors.hover,
+        solid: colors.solid,
+        solidFg: colors.onSolid,
+        solidHover: colors.solidHover,
+      },
+    }),
+  );
   // Keep the built-in QQ 频道 / QQ 空间 browsers' 深/浅 mode in lockstep with WeQ.
   // Safe when no such window is open; the bridge may be absent in non-electron
   // contexts (tests), hence the optional chaining.
@@ -200,6 +219,12 @@ function applyTheme({
     // The 每日推文 ARK 封面 / 跳转页 render in the main process (no localStorage),
     // so push the effective accent + resolved 深/浅 for them to follow.
     window.weq?.weqAssistant?.setTheme?.({ accent: colors.accent, mode: resolved });
+    const remoteShell = window as Window & {
+      weqRemoteLinks?: { themeMode?: (mode: string) => void };
+      webkit?: { messageHandlers?: { weqShell?: { postMessage: (value: unknown) => void } } };
+    };
+    remoteShell.weqRemoteLinks?.themeMode?.(resolved);
+    remoteShell.webkit?.messageHandlers?.weqShell?.postMessage({ themeMode: resolved });
   } catch {}
 }
 
@@ -341,28 +366,38 @@ export const useThemeStore = create<ThemeState>((set, get) => ({
     set({ resolved });
   },
   hydrate: () => {
-    preferenceRevision++;
+    const revision = ++preferenceRevision;
+    const prev = get();
     const preference = readPreference();
     const accent = normalizeHex(readAccent()) ?? '';
     const background = readBackground();
     const componentStyle = readComponentStyle();
     const density = readDensity();
-    applyTheme({ preference, accent, background, componentStyle, density });
-    persist(storageKeys.preference, preference);
-    persist(storageKeys.accent, accent);
-    persist(storageKeys.background, background);
-    persist(storageKeys.componentStyle, componentStyle);
-    persist(storageKeys.density, density);
-    set({
-      preference,
-      resolved: resolvePreference(preference),
-      accent,
-      background,
-      componentStyle,
-      density,
-      initialized: true,
-      nativeAccentSettings: nativeThemeAccent() !== undefined,
-    });
+    const resolved = resolvePreference(preference);
+    const commit = () => {
+      if (revision !== preferenceRevision) return;
+      applyTheme({ preference, accent, background, componentStyle, density });
+      persist(storageKeys.preference, preference);
+      persist(storageKeys.accent, accent);
+      persist(storageKeys.background, background);
+      persist(storageKeys.componentStyle, componentStyle);
+      persist(storageKeys.density, density);
+      set({
+        preference,
+        resolved,
+        accent,
+        background,
+        componentStyle,
+        density,
+        initialized: true,
+        nativeAccentSettings: nativeThemeAccent() !== undefined,
+      });
+    };
+    if (prev.initialized && prev.resolved !== resolved && canRunThemeRipple()) {
+      runThemeRipple(commit);
+      return;
+    }
+    commit();
   },
 }));
 

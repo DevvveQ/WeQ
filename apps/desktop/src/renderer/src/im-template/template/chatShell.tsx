@@ -226,6 +226,7 @@ export function ChatShell({
         rootTab && (page === 'messages' || page === 'contacts') ? page : undefined
       }
       inert={!active}
+      aria-hidden={mobileDetail || undefined}
       className={cn(
         'sidebar',
         view === 'home' && 'is-home-view',

@@ -304,7 +304,21 @@ export function retryPreferences() {
       .catch((error) => notify(`账号状态未保存：${String(error)}`));
   }
 }
-export function acceptPreferences(snapshot: ClientStateSnapshot, persist = true) {
+export function acceptPreferences(
+  snapshot: ClientStateSnapshot & { serverId?: string },
+  persist = true,
+) {
+  if (snapshot.serverId && snapshot.serverId !== serverId) {
+    serverId = snapshot.serverId;
+    epoch = '';
+    revision = -1;
+    settingsCommit = 0;
+    try {
+      if (persist) write(`${prefix}server`, serverId);
+    } catch {
+      /* 共享保存不依赖浏览器缓存。 */
+    }
+  }
   if (snapshot.epoch && retiredEpochs.has(snapshot.epoch)) return;
   if (snapshot.epoch !== epoch) {
     if (epoch) retiredEpochs.add(epoch);

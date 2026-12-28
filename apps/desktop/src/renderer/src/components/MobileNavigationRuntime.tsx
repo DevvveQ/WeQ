@@ -188,7 +188,7 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
           return;
         }
         // 子页可能已经绘制，晚到的返回栈通知不能让它先横移再滑回。
-        animate(target, [{ opacity: 0.9 }, { opacity: 1 }], 120);
+        animate(target, [{ opacity: 0.96 }, { opacity: 1 }], 90);
       });
     };
     const clickTab = (event: MouseEvent) => {
@@ -230,7 +230,6 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
       const touch = event.touches[0]!;
       const origin = event.target instanceof Element ? event.target : null;
       if (!origin) return;
-      if (nativePager()?.contains(origin)) return;
       const edge = touch.clientX <= 24;
       if (!edge && element.hasAttribute('data-mobile-detail')) return;
       if (
@@ -257,7 +256,10 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
       const kind =
         backTarget && edge
           ? 'back'
-          : !surface && rootPage && !backTarget?.hasAttribute('data-mobile-workspace-detail')
+          : !surface &&
+              rootPage &&
+              !nativePager() &&
+              !backTarget?.hasAttribute('data-mobile-workspace-detail')
             ? 'tab'
             : null;
       const target = kind === 'back' ? backTarget : contentTarget();
@@ -293,11 +295,14 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
         }
         if (Math.abs(dx) < 8 || Math.abs(dx) <= dy) return;
         // 只有确认为横向拖动时才读取祖先布局。普通上下滚动直接走原生滚动。
+        // 返回手势只检查被拖动层内部是否有横向滚动，不能被背后保活的 [data-mobile-pager] 误拦。
+        const stopAt = swipe.kind === 'back' ? swipe.target.parentElement : element;
         for (
           let node: Element | null = swipe.origin;
-          node && node !== element;
+          node && node !== element && node !== stopAt;
           node = node.parentElement
         ) {
+          if (swipe.kind === 'back' && node.hasAttribute('data-mobile-pager')) continue;
           const style = getComputedStyle(node);
           if (
             style.touchAction === 'none' ||
@@ -437,6 +442,7 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
       const zoomed = Math.abs((viewport?.scale ?? 1) - 1) > 0.01;
       if (element.hasAttribute('data-mobile-navigation-zoomed') === zoomed) return;
       element.toggleAttribute('data-mobile-navigation-zoomed', zoomed);
+      document.documentElement.toggleAttribute('data-mobile-navigation-zoomed', zoomed);
       if (zoomed) finish(true);
     };
     resize();
@@ -458,6 +464,7 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
       clearSwipe();
       viewport?.removeEventListener('resize', syncZoom);
       element.removeAttribute('data-mobile-navigation-zoomed');
+      document.documentElement.removeAttribute('data-mobile-navigation-zoomed');
       unsubscribeLayout();
       document.removeEventListener('visibilitychange', visibility);
       window.removeEventListener('resize', resize);

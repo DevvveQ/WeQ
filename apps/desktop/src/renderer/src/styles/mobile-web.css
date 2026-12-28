@@ -51,7 +51,7 @@
 
 :where(html[data-weq-layout='single']) .weq-web-shell .weq-mobile-navigation[aria-hidden='true'],
 :where(html[data-weq-layout='single'])
-  .weq-web-shell:has(.weq-workspace-page:not([hidden]) [data-mobile-workspace-detail])
+  .weq-web-shell[data-mobile-workspace-detail-open]
   .weq-mobile-navigation {
   visibility: hidden;
   pointer-events: none;
@@ -289,8 +289,12 @@ html:where([data-weq-layout='single'])[data-component-style][data-theme]
 }
 
 :where(html[data-weq-layout='single']) .weq-web-shell .chat-main {
+  /* 详情页共用一次系统占位；常驻声明避免进入/退出详情时触发整棵子树的自定义属性重算。 */
+  --weq-window-safe-top: 0px;
+  --weq-mobile-header-height: calc(56px + var(--weq-window-header-top, 0px));
   position: absolute;
   height: auto;
+  background: var(--weq-chat-bg, var(--background));
   visibility: hidden;
   pointer-events: none;
 }
@@ -308,25 +312,15 @@ html:where([data-weq-layout='single'])[data-component-style][data-theme]
 }
 
 :where(html[data-weq-layout='single'])
-  .weq-web-shell:is(
-    [data-mobile-detail],
-    :has(.weq-workspace-page:not([hidden]) [data-mobile-workspace-detail])
-  )
+  .weq-web-shell:is([data-mobile-detail], [data-mobile-workspace-detail-open])
   .app-shell
   > .chat-main {
-  /* 全屏详情共用一次系统占位；内部聊天/设置标题栏不再重复计算安全区。 */
-  --weq-window-safe-top: 0px;
-  --weq-mobile-header-height: calc(56px + var(--weq-window-header-top, 0px));
   inset: var(--weq-mobile-window-chrome-height, 0px) 0 0;
   padding-top: var(--weq-safe-top, env(safe-area-inset-top, 0px));
   z-index: 45;
   visibility: visible;
   transform: none;
   pointer-events: auto;
-}
-
-:where(html[data-weq-layout='single']) .weq-web-shell[data-mobile-detail] .sidebar {
-  visibility: hidden;
 }
 
 :where(html[data-weq-layout='single']) .weq-web-shell .chat-pane {

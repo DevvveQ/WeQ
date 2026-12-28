@@ -130,7 +130,9 @@ export function MobileWebNavigation({
       });
       return response.status === 204;
     },
-    enabled: remote && isAccountGateway && mobile && moreOpen && !hidden,
+    enabled: remote && isAccountGateway && mobile && !hidden,
+    staleTime: 60_000,
+    keepPreviousData: true,
     retry: false,
   });
   useEffect(() => {
@@ -178,7 +180,7 @@ export function MobileWebNavigation({
   );
   const moreHost = useMobileRootPager(
     mobile && isMobileClient() ? pagerRef : undefined,
-    !hidden && !mobilePage ? mobileRootTab(view) : undefined,
+    !mobilePage ? mobileRootTab(view) : undefined,
     select,
   );
   const moreContent = (
@@ -241,7 +243,7 @@ export function MobileWebNavigation({
           <SelfProfileAvatar user={user} group={selfProfileGroup} className="weq-mobile-account">
             <strong title={displayUserName(user)}>{displayUserName(user)}</strong>
           </SelfProfileAvatar>
-          <div className="weq-mobile-identity">
+          <div className="weq-mobile-identity" data-status-slot={user.uid ? '' : undefined}>
             {user.uid && (
               <OnlineStatus
                 key={user.uid}

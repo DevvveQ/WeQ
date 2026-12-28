@@ -186,7 +186,7 @@ function OpenOverlayLayer({
     const element = ref.current;
     return () => fadeRemovedSurface(element);
   }, [effectiveFade, profileCard]);
-  useMobileWebViewport(ref, IS_WEB);
+  useMobileWebViewport(ref, IS_WEB && layerKind !== 'menu');
   const placement = useOverlayAnchor(
     ref,
     true,

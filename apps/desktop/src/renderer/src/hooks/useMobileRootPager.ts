@@ -22,7 +22,6 @@ export function useMobileRootPager(
     const sync = () => {
       setReady(
         !motion.matches &&
-          !mobileBackEntry() &&
           !!host.querySelector(':scope > [data-mobile-root-page="messages"]') &&
           !!host.querySelector(':scope > [data-mobile-root-page="contacts"]'),
       );
@@ -31,12 +30,10 @@ export function useMobileRootPager(
     const observer = new MutationObserver(sync);
     observer.observe(host, { childList: true });
     motion.addEventListener('change', sync);
-    window.addEventListener('weq-mobile-navigate', sync);
     sync();
     return () => {
       observer.disconnect();
       motion.removeEventListener('change', sync);
-      window.removeEventListener('weq-mobile-navigate', sync);
       setReady(false);
     };
   }, [host, enabled]);
@@ -48,6 +45,7 @@ export function useMobileRootPager(
     pager.dataset.mobilePager = '';
     return () => {
       delete pager.dataset.mobilePager;
+      delete pager.dataset.mobilePagerLocked;
       pager.scrollLeft = 0;
       initialized.current = false;
     };
@@ -59,6 +57,7 @@ export function useMobileRootPager(
     let touching = false;
     let scrolling = false;
     let positioning = false;
+    let locked = Boolean(mobileBackEntry());
     const stop = () => {
       window.clearTimeout(timer);
       timer = undefined;
@@ -71,9 +70,25 @@ export function useMobileRootPager(
       // 连点标签时上次动画可能还没走出第一帧，即使已对齐也要取消旧目标。
       pager.scrollTo({ left, behavior: positioning ? 'smooth' : 'instant' });
     };
+    const syncLock = () => {
+      const nextLocked = Boolean(mobileBackEntry());
+      pager.toggleAttribute('data-mobile-pager-locked', nextLocked);
+      if (nextLocked === locked) return;
+      locked = nextLocked;
+      touching = false;
+      positioning = false;
+      stop();
+      // 进出子层或返回栈变化时将容器对齐到当前主标签，避免半途滚动滞留。
+      align(false);
+    };
     const settle = () => {
       if (touching) return;
       stop();
+      if (locked) {
+        positioning = false;
+        align(false);
+        return;
+      }
       const width = pager.clientWidth;
       if (!width) return;
       const position = pager.scrollLeft;
@@ -92,6 +107,7 @@ export function useMobileRootPager(
       if (!touching) timer = window.setTimeout(settle, 150);
     };
     const scroll = () => {
+      if (locked) return;
       if (!scrolling) {
         scrolling = true;
         setMobileNavigationBusy(true);
@@ -103,6 +119,7 @@ export function useMobileRootPager(
       positioning = false;
     };
     const start = () => {
+      if (locked) return;
       interrupt();
       touching = true;
     };
@@ -119,6 +136,7 @@ export function useMobileRootPager(
     const controller = new AbortController();
     const { signal } = controller;
     const options = { passive: true, capture: true, signal };
+    pager.toggleAttribute('data-mobile-pager-locked', locked);
     pager.addEventListener('scroll', scroll, { passive: true, signal });
     pager.addEventListener('scrollend', settle, { signal });
     pager.addEventListener('touchstart', start, options);
@@ -127,7 +145,8 @@ export function useMobileRootPager(
     window.addEventListener('touchcancel', end, options);
     window.addEventListener('resize', reset, { signal });
     window.addEventListener('blur', reset, { signal });
-    align(initialized.current);
+    window.addEventListener('weq-mobile-navigate', syncLock, { signal });
+    align(initialized.current && !locked);
     initialized.current = true;
     return () => {
       controller.abort();

@@ -35,11 +35,51 @@ type NetworkWindow = Window & {
   weqRemoteLinks?: { networkCost?: () => string; networkPreference?: (mode: string) => void };
   webkit?: { messageHandlers?: { weqShell?: { postMessage: (value: unknown) => void } } };
 };
+function localNetwork(): NetworkCost {
+  if (typeof window === 'undefined') return UNKNOWN_NETWORK;
+  let native = (window as NetworkWindow).weqRemoteNetworkCost;
+  try {
+    const read = (window as NetworkWindow).weqRemoteLinks?.networkCost;
+    if (read) native = JSON.parse(read());
+  } catch {
+    /* 旧壳或不可用桥继续使用浏览器信号。 */
+  }
+  if (
+    native &&
+    ['restricted', 'unrestricted', 'unknown'].includes(native.state) &&
+    typeof native.constrained === 'boolean' &&
+    typeof native.metered === 'boolean'
+  )
+    return native;
+  const connection =
+    typeof navigator !== 'undefined'
+      ? (navigator as Navigator & { connection?: Connection }).connection
+      : undefined;
+  return typeof connection?.saveData === 'boolean'
+    ? connection.saveData
+      ? networkCost(true, false, 'browser')
+      : networkCost(false, false, 'browser')
+    : UNKNOWN_NETWORK;
+}
+const initialLocalNetwork = IS_WEB ? localNetwork() : UNKNOWN_NETWORK;
+function readBehavior(): DataSaverBehavior {
+  return Object.fromEntries(
+    Object.keys(dataSaverBehaviorDefaults).map((key) => [
+      key,
+      preferenceValue(key as keyof DataSaverBehavior),
+    ]),
+  ) as DataSaverBehavior;
+}
+const initialBehavior = readBehavior();
 export const useDataSaver = create(() => ({
-  enabled: preferenceValue('dataSaverMode') === 'always',
+  enabled: dataSaverEnabled(
+    preferenceValue('dataSaverMode'),
+    [UNKNOWN_NETWORK, initialLocalNetwork],
+    initialBehavior.dataSaverOnMetered,
+  ),
   host: UNKNOWN_NETWORK,
-  local: UNKNOWN_NETWORK,
-  behavior: { ...dataSaverBehaviorDefaults },
+  local: initialLocalNetwork,
+  behavior: initialBehavior,
   status: null as DataSaverStatus | null,
 }));
 function hostRestricted({ status, behavior, host }: ReturnType<typeof useDataSaver.getState>) {
@@ -66,28 +106,6 @@ export function useClientDataSaver() {
 }
 // 同源弹窗会复制 sessionStorage；每份文档必须有独立的任务来源。
 const taskWindowId = globalThis.crypto.randomUUID();
-function localNetwork(): NetworkCost {
-  let native = (window as NetworkWindow).weqRemoteNetworkCost;
-  try {
-    const read = (window as NetworkWindow).weqRemoteLinks?.networkCost;
-    if (read) native = JSON.parse(read());
-  } catch {
-    /* 旧壳或不可用桥继续使用浏览器信号。 */
-  }
-  if (
-    native &&
-    ['restricted', 'unrestricted', 'unknown'].includes(native.state) &&
-    typeof native.constrained === 'boolean' &&
-    typeof native.metered === 'boolean'
-  )
-    return native;
-  const connection = (navigator as Navigator & { connection?: Connection }).connection;
-  return typeof connection?.saveData === 'boolean'
-    ? connection.saveData
-      ? networkCost(true, false, 'browser')
-      : networkCost(false, false, 'browser')
-    : UNKNOWN_NETWORK;
-}
 function refresh() {
   const host = useDataSaver.getState().host;
   const local = IS_WEB ? localNetwork() : host;

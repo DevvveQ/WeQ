@@ -1469,6 +1469,12 @@ html:where([data-weq-layout='single'])[data-theme='dark']
   border-radius: 0;
   background: #f8f8f9;
   box-shadow: none;
+  animation: none;
+}
+
+:where(html[data-weq-layout='single']) .emoji-group {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 180px;
 }
 
 :where(html[data-weq-layout='single']) .emoji-panel-body {

@@ -16,6 +16,7 @@ import { usePreferenceState } from '../../lib/clientPreferences';
 import { EmptyState } from '../../components/EmptyState';
 import {
   lazy,
+  startTransition,
   Suspense,
   useCallback,
   useEffect,
@@ -53,6 +54,7 @@ import { ConversationActionsMenu } from '../../components/ConversationActionsMen
 import { DressSearchForm } from '../../components/DressSearchForm';
 import { ShimmerImage } from '../../components/ShimmerImage';
 import { useDevelopmentDressTools } from '../../hooks/useDevelopmentDressTools';
+import { useMobileWebLayout } from '../../hooks/useMobileWebViewport';
 import { useSurfaceRemovalFade } from '../../hooks/useSurfaceRemovalFade';
 import { fadeInSurface } from '../../lib/surfaceMotion';
 import { mediaUrl } from '../../lib/resourceUrl';
@@ -152,7 +154,8 @@ export function EmojiPanel({
   const [marketPackId, setMarketPackId] = useState<string | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [faceQuery, setFaceQuery] = useState('');
-  useSurfaceRemovalFade(rootRef);
+  const singleColumn = useMobileWebLayout();
+  useSurfaceRemovalFade(rootRef, { enabled: !singleColumn });
 
   const tabs = TABS.filter(({ id }) => {
     if (id === 'poke') return Boolean(onSendPoke);
@@ -200,6 +203,32 @@ export function EmojiPanel({
         .filter((g) => g.items.length)
     : systemGroups;
   const displayRecent = recent.filter((item) => !item.unicode && (!large || item.sticker));
+  const [hydratedTab, setHydratedTab] = useState<TabId | null>(null);
+  useEffect(() => {
+    if (tab !== 'face' && tab !== 'super') return;
+    if (hydratedTab === tab) return;
+    const frame = window.requestAnimationFrame(() => {
+      startTransition(() => setHydratedTab(tab));
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [tab, hydratedTab]);
+  const initialFaceBudget = large ? 30 : 56;
+  const visibleGroups = useMemo(() => {
+    if (hydratedTab === tab) return displayGroups;
+    let remaining = initialFaceBudget;
+    const sliced: typeof displayGroups = [];
+    for (const group of displayGroups) {
+      if (remaining <= 0) break;
+      if (group.items.length <= remaining) {
+        sliced.push(group);
+        remaining -= group.items.length;
+      } else {
+        sliced.push({ ...group, items: group.items.slice(0, remaining) });
+        remaining = 0;
+      }
+    }
+    return sliced;
+  }, [displayGroups, hydratedTab, initialFaceBudget, tab]);
   const searchingFaces = Boolean(faceQuery.trim());
   const faceMatches = useMemo(() => {
     if (!searchingFaces || !usesCatalog) return [];
@@ -356,7 +385,7 @@ export function EmojiPanel({
                 />
               </section>
             ) : null}
-            {displayGroups.map((group) => (
+            {visibleGroups.map((group) => (
               <section className="emoji-group" key={group.key}>
                 <h3>{group.label}</h3>
                 <FaceGrid
@@ -487,15 +516,17 @@ function FaceGrid({
         layout === 'super' && 'emoji-super-grid',
       )}
     >
-      {(rows ? items.slice(0, columns * rows) : items).map((cell) => (
-        <FaceCell
-          key={cell.key}
-          cell={cell}
-          onSelect={onSelect}
-          onBounce={onBounce}
-          onContextAction={onContextAction}
-        />
-      ))}
+      {(rows ? items.slice(0, (columns || (layout === 'super' ? 5 : 8)) * rows) : items).map(
+        (cell) => (
+          <FaceCell
+            key={cell.key}
+            cell={cell}
+            onSelect={onSelect}
+            onBounce={onBounce}
+            onContextAction={onContextAction}
+          />
+        ),
+      )}
     </div>
   );
 }

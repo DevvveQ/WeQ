@@ -244,8 +244,14 @@
   position: relative;
   pointer-events: auto;
 }
+/* 登录账号已知 uid 时为在线状态预留稳定单行高度，状态返回后昵称不上下跳动。 */
 :where(html[data-weq-layout='single'])
-  .weq-mobile-self-identity:has(> .weq-mobile-identity:empty)
+  .weq-mobile-self-identity
+  .weq-mobile-identity[data-status-slot] {
+  min-height: 18px;
+}
+:where(html[data-weq-layout='single'])
+  .weq-mobile-self-identity:has(> .weq-mobile-identity:not([data-status-slot]):empty)
   .weq-mobile-account
   > strong {
   grid-row: 1 / 3;

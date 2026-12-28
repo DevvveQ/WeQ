@@ -2,6 +2,7 @@ import { z } from 'zod/v3';
 import { procedure, router } from '../trpc';
 import { bootstrapRouter } from './bootstrap';
 import { accountRouter } from './account';
+import { clientStateRouter } from './client_state';
 import { runtimeMaintenance } from '../../runtime_maintenance';
 
 /** 复用原有读取，恢复交接未完成时不触碰账号；非必要读取失败仍交给原查询处理。 */
@@ -18,10 +19,13 @@ export const startupRouter = router({
         runtimeMaintenance.status().state !== 'ready'
       )
         return { backup, snapshot: null };
-      const [native, current, settings] = await Promise.all([
+      const [native, current, settings, preferences] = await Promise.all([
         boot.nativeStatus(),
         boot.currentAccount(),
         boot.getSettings(),
+        Promise.resolve()
+          .then(() => clientStateRouter.createCaller(ctx).snapshot())
+          .catch(() => undefined),
       ]);
       const config =
         current && !native
@@ -38,7 +42,7 @@ export const startupRouter = router({
               boot.getAutoEnter({ startup: false }).catch(() => undefined),
             ])
           : null;
-      return { backup, snapshot: { native, current, settings, config, home } };
+      return { backup, snapshot: { native, current, settings, config, home, preferences } };
     }),
   /** 桌面启动单次握手：合并 nativeStatus、desktopStartup、currentAccount、账号配置与本人资料。 */
   desktopBootstrap: procedure.query(async ({ ctx }) => {

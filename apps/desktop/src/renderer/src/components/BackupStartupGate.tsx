@@ -145,6 +145,7 @@ export function BackupStartupGate({ children }: { children: ReactNode }) {
         // An online result is authoritative only after recovery and account/source verification.
         const snapshot = verified as RemoteStartupSnapshot | null;
         let same = false;
+        let fallbackReason: string | null = null;
         if (cachedWorkspace && queryCache) {
           same =
             result.ok &&
@@ -152,6 +153,13 @@ export function BackupStartupGate({ children }: { children: ReactNode }) {
             snapshot.config.configId === cachedWorkspace.configId &&
             !snapshot.settings.appLock?.enabled;
           if (!same) {
+            if (cachedShown.current) {
+              if (snapshot?.settings.appLock?.enabled) {
+                fallbackReason = '已启用应用锁，请重新验证';
+              } else if (result.ok && snapshot && !snapshot.native) {
+                fallbackReason = '电脑当前账号已变更，请重新进入';
+              }
+            }
             clearRemoteWorkspace();
             purgeAccountQueries(queryCache);
             useViewState.setState({ openedUin: null, view: 'bootstrap', homeStage: 'booting' });
@@ -169,7 +177,14 @@ export function BackupStartupGate({ children }: { children: ReactNode }) {
           setRemoteWorkspaceCheckPending(false);
           setCachedReady(false);
         }
+        let hydratedPreferences = false;
         if (snapshot && queryCache) {
+          if (snapshot.preferences) {
+            const { acceptPreferences } = await import('../lib/clientPreferences');
+            if (seq !== generation.current) return;
+            acceptPreferences(snapshot.preferences);
+            hydratedPreferences = true;
+          }
           hydrateWebStartupCache(queryCache, snapshot);
           saveRemoteWorkspace(
             snapshot.config,
@@ -180,8 +195,16 @@ export function BackupStartupGate({ children }: { children: ReactNode }) {
         if (same) useWebConnection.getState().workspaceVerified();
         setState(result);
         if (result.toastDurations) useToast.getState().setDurations(result.toastDurations);
+        if (fallbackReason) {
+          useToast.getState().push({
+            key: 'remote-workspace-fallback',
+            tone: 'info',
+            title: fallbackReason,
+            system: false,
+          });
+        }
         if (result.ok) {
-          useThemeStore.getState().hydrate();
+          if (!hydratedPreferences) useThemeStore.getState().hydrate();
           usePrivacyStore.getState().hydrate();
           try {
             const failure = sessionStorage.getItem(RUNTIME_ERROR_KEY);

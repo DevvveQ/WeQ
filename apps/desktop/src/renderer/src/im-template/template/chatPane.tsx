@@ -72,7 +72,7 @@ import {
 } from '../../lib/chatNavigation';
 import { sendTargetOf } from '../../lib/conversationIdentity';
 import { outgoingCanCancel } from '../../lib/outgoingCancellation';
-import { useMobileWebLayout } from '../../hooks/useMobileWebViewport';
+import { handoffMobileKeyboardToPanel, useMobileWebLayout } from '../../hooks/useMobileWebViewport';
 import { useMobileBack } from '../../hooks/useMobileNavigation';
 import {
   isMobileClient,
@@ -2512,6 +2512,11 @@ function ChatPaneContent({
     user,
     visibleMessages,
   });
+  // 底部面板展开或收起会改变消息区高度；在绘制前同步贴底，避免先遮住一帧再跳回底部。
+  useLayoutEffect(() => {
+    if (!tabActive) return;
+    keepLatestInView();
+  }, [tabActive, emojiOpen, fontOpen, toolsOpen, voiceOpen, keepLatestInView]);
   const canOpenImportant = conversation?.type === 'group' && !restrictedSource;
   function openImportantMessages() {
     if (!conversation) return;
@@ -7161,7 +7166,10 @@ function ChatPaneContent({
   }
 
   function toggleFontPanel() {
-    if ((isMobileWebComposer() || isMobileClient()) && !fontOpen) currentComposerEditor()?.blur();
+    if ((isMobileWebComposer() || isMobileClient()) && !fontOpen) {
+      currentComposerEditor()?.blur();
+      handoffMobileKeyboardToPanel();
+    }
     setComposerMenu(null);
     setContextMenu(null);
     setLocationMenu(null);
@@ -7177,8 +7185,10 @@ function ChatPaneContent({
 
   function toggleEmojiPanel() {
     setFontOpen(false);
-    if ((isMobileWebComposer() || isMobileClient()) && (!emojiOpen || toolsOpen))
+    if ((isMobileWebComposer() || isMobileClient()) && (!emojiOpen || toolsOpen)) {
       currentComposerEditor()?.blur();
+      handoffMobileKeyboardToPanel();
+    }
     setComposerMenu(null);
     setContextMenu(null);
     setLocationMenu(null);
@@ -7192,8 +7202,10 @@ function ChatPaneContent({
 
   function toggleToolsPanel() {
     setFontOpen(false);
-    if ((isMobileWebComposer() || isMobileClient()) && (!toolsOpen || emojiOpen))
+    if ((isMobileWebComposer() || isMobileClient()) && (!toolsOpen || emojiOpen)) {
       currentComposerEditor()?.blur();
+      handoffMobileKeyboardToPanel();
+    }
     setContextMenu(null);
     setLocationMenu(null);
     setLocationCardOpen(false);
@@ -7255,7 +7267,13 @@ function ChatPaneContent({
       bumpComposerModes();
     }
     if (voiceOpen) closeVoicePanel();
-    else if (conversationId !== null) openVoiceComposer(conversationId);
+    else if (conversationId !== null) {
+      if (isMobileWebComposer() || isMobileClient()) {
+        currentComposerEditor()?.blur();
+        handoffMobileKeyboardToPanel();
+      }
+      openVoiceComposer(conversationId);
+    }
   }
 
   function toggleArkPanel() {
@@ -10842,15 +10860,12 @@ function ComposerPlusPanel({
 }) {
   const pageSize = 8;
   const pageCount = Math.ceil(actions.length / pageSize);
-  const rootRef = useRef<HTMLDivElement>(null);
-  useSurfaceRemovalFade(rootRef);
 
   return (
     <div
       className={cn('composer-plus-panel', pageCount <= 1 && 'single-page')}
       data-weq-surface-motion="enter"
       ref={(node) => {
-        rootRef.current = node;
         panelRef.current = node;
       }}
     >

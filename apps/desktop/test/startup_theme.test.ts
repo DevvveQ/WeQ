@@ -61,3 +61,45 @@ it('没有偏好或缓存损坏都跟随系统，不中止启动', () => {
   expect(render({}, true).dataset.theme).toBe('dark');
   expect(render({ 'weq.sync.v1:server': '{broken' }, false).dataset.theme).toBe('light');
 });
+
+it('派生主题变量缓存命中时首帧直接写齐外观变量，模式或强调色不匹配时不误用旧值', () => {
+  const cached = JSON.stringify({
+    mode: 'dark',
+    accent: '#198754',
+    background: 'paper',
+    componentStyle: 'yunli',
+    density: 'compact',
+    vars: {
+      on: '#ffffff',
+      ink: '#63e6be',
+      hover: '#157347',
+      solid: '#198754',
+      solidFg: '#ffffff',
+      solidHover: '#146c43',
+    },
+  });
+  const hit = render(
+    {
+      'weq.theme-preference': 'dark',
+      'weq.theme-accent': '#198754',
+      'weq.theme-resolved-vars.v1': cached,
+    },
+    true,
+  );
+  expect(hit.dataset.componentStyle).toBe('yunli');
+  expect(hit.dataset.background).toBe('paper');
+  expect(hit.dataset.density).toBe('compact');
+  expect(hit.style.setProperty).toHaveBeenCalledWith('--weq-accent-ink', '#63e6be');
+  expect(hit.style.setProperty).toHaveBeenCalledWith('--weq-accent-solid', '#198754');
+
+  const miss = render(
+    {
+      'weq.theme-preference': 'light',
+      'weq.theme-accent': '#198754',
+      'weq.theme-resolved-vars.v1': cached,
+    },
+    false,
+  );
+  expect(miss.style.setProperty).toHaveBeenCalledWith('--weq-accent-custom', '#198754');
+  expect(miss.style.setProperty).not.toHaveBeenCalledWith('--weq-accent-ink', '#63e6be');
+});

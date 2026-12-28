@@ -1,5 +1,5 @@
 /* 边缘返回和手动切页保留纵向滚动与双指缩放。 */
-:where(html[data-weq-layout='single']:not(:has([data-mobile-navigation-zoomed])))
+:where(html[data-weq-layout='single']:not([data-mobile-navigation-zoomed]))
   :is(
     .weq-web-shell,
     .weq-web-shell .sidebar,
@@ -44,6 +44,9 @@
   overscroll-behavior-x: contain;
   scroll-snap-type: x mandatory;
   scrollbar-width: none;
+}
+.weq-web-shell > .app-shell[data-mobile-pager][data-mobile-pager-locked] {
+  overflow-x: hidden;
 }
 .weq-web-shell > .app-shell[data-mobile-pager]::-webkit-scrollbar {
   display: none;
@@ -114,7 +117,6 @@
 :where(html[data-weq-layout='single'])
   .weq-web-shell[data-mobile-swiping]:not([data-mobile-tab-transition]) {
   overflow: hidden;
-  user-select: none;
 }
 /* 用独立遮罩拦截点击，避免切换继承的 pointer-events 导致整页重新计算样式。 */
 :where(html[data-weq-layout='single']) .weq-web-shell[data-mobile-tab-transition]::after {
@@ -124,14 +126,11 @@
   z-index: 39;
 }
 :where(html[data-weq-layout='single'])
-  .weq-web-shell[data-mobile-animating]:not([data-mobile-tab-transition])
-  > .app-shell {
-  pointer-events: none;
-}
-:where(html[data-weq-layout='single'])
-  .weq-web-shell[data-mobile-swiping][data-mobile-detail]
-  .sidebar:not([inert]) {
-  visibility: visible;
+  .weq-web-shell[data-mobile-animating]:not([data-mobile-tab-transition])::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 60;
 }
 :where(html[data-weq-layout='single'])
   .weq-web-shell[data-mobile-swiping][data-mobile-detail]
