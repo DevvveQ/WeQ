@@ -116,7 +116,11 @@ html[data-theme][data-component-style='yunli']:not([data-weq-layout='single']) .
   box-shadow: none;
 }
 
-html[data-theme][data-component-style='yunli'][data-density] body .app-shell .conversation-row {
+/* 云离会话行带 9px 水平内缩底色，限定在会话窗口内并与 qqnt-appearance.css 解耦加载顺序。 */
+html[data-theme][data-component-style='yunli'][data-density] body
+  .app-shell
+  .weq-conversation-window
+  .conversation-row {
   padding-inline: 17px;
 }
 

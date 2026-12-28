@@ -523,7 +523,7 @@ html[data-component-style][data-theme]:not([data-component-style='classic'])
   outline-offset: 2px;
 }
 
-/* 紧凑列表仅调整桌面端会话与联系人列表行高及头像尺寸。 */
+/* 紧凑列表按布局区分行高与头像，多栏（含触屏平板横屏）与桌面端保持一致。 */
 html[data-density='compact'] {
   --weq-conversation-row-height: 54px;
 }
@@ -538,11 +538,6 @@ html[data-density='compact'] body :is(.conversation-row, .contact-row) .avatar {
   width: 36px;
   height: 36px;
   min-width: 36px;
-}
-@media (max-width: 720px), (pointer: coarse) {
-  html[data-density='compact'] {
-    --weq-conversation-row-height: 64px;
-  }
 }
 html:where([data-weq-layout='single'])[data-density='compact'] .app-shell-root.weq-web-shell {
   --weq-conversation-row-height: 64px;

@@ -96,8 +96,11 @@ html:is([data-component-style='qqnt'], [data-component-style='yunli'])[data-them
   --weq-conversation-row-height: 64px;
   --weq-qqnt-row-avatar: 40px;
   --weq-qqnt-row-padding: 12px;
+  --weq-qqnt-row-gap: 12px;
+  --weq-qqnt-row-main-gap: 4px;
   --weq-qqnt-row-title-line: 20px;
   --weq-qqnt-row-preview-line: 16px;
+  --weq-qqnt-row-meta-size: 11px;
   font-family: var(--im-font-body, system-ui, -apple-system, 'Segoe UI', sans-serif);
 }
 
@@ -115,16 +118,16 @@ html:is(
 html:is([data-component-style='qqnt'], [data-component-style='yunli'])[data-theme][data-density]
   body
   .app-shell
-  .conversation-row {
+  :is(.conversation-row, .contact-row) {
   grid-template-columns: var(--weq-qqnt-row-avatar) minmax(0, 1fr) auto;
-  gap: 12px;
+  gap: var(--weq-qqnt-row-gap);
   padding: var(--weq-qqnt-row-padding);
 }
 
 html:is([data-component-style='qqnt'], [data-component-style='yunli'])[data-theme][data-density]
   body
   .app-shell
-  .conversation-row
+  :is(.conversation-row, .contact-row)
   .avatar {
   width: var(--weq-qqnt-row-avatar);
   height: var(--weq-qqnt-row-avatar);
@@ -134,15 +137,15 @@ html:is([data-component-style='qqnt'], [data-component-style='yunli'])[data-them
 html:is([data-component-style='qqnt'], [data-component-style='yunli'])[data-theme][data-density]
   body
   .app-shell
-  .conversation-row
+  :is(.conversation-row, .contact-row)
   .row-main {
-  gap: 4px;
+  gap: var(--weq-qqnt-row-main-gap);
 }
 
 html:is([data-component-style='qqnt'], [data-component-style='yunli'])[data-theme][data-density]
   body
   .app-shell
-  .conversation-row
+  :is(.conversation-row, .contact-row)
   .row-main
   strong {
   line-height: var(--weq-qqnt-row-title-line);
@@ -152,7 +155,7 @@ html:is([data-component-style='qqnt'], [data-component-style='yunli'])[data-them
 html:is([data-component-style='qqnt'], [data-component-style='yunli'])[data-theme][data-density]
   body
   .app-shell
-  .conversation-row
+  :is(.conversation-row, .contact-row)
   .row-preview-line {
   font-size: 12px;
   line-height: var(--weq-qqnt-row-preview-line);
@@ -162,10 +165,10 @@ html:is([data-component-style='qqnt'], [data-component-style='yunli'])[data-them
 html:is([data-component-style='qqnt'], [data-component-style='yunli'])[data-theme][data-density]
   body
   .app-shell
-  .conversation-row
+  :is(.conversation-row, .contact-row)
   .row-meta {
   gap: 4px;
-  font-size: 11px;
+  font-size: var(--weq-qqnt-row-meta-size);
   line-height: var(--weq-qqnt-row-title-line);
   color: var(--weq-qqnt-time);
 }
@@ -345,23 +348,32 @@ html:where(:is([data-weq-layout='single'], [data-weq-input='touch'])):is(
   --chat-header-height: var(--weq-mobile-header-height, calc(52px + env(safe-area-inset-top, 0px)));
 }
 
-html:where(:is([data-weq-layout='single'], [data-weq-input='touch'])):is(
+/* 仅手机／单栏 Web 壳使用触控大行；多栏（含 iPad 横屏）与桌面端共用同一套行高、头像与边距。 */
+html:where([data-weq-layout='single']):is(
   [data-component-style='qqnt'],
   [data-component-style='yunli']
-)[data-theme] {
+)[data-theme]
+.weq-web-shell {
+  --weq-conversation-row-height: 76px;
   --weq-qqnt-row-avatar: 50px;
   --weq-qqnt-row-padding: 10px 16px;
+  --weq-qqnt-row-main-gap: 6px;
   --weq-qqnt-row-title-line: 22px;
   --weq-qqnt-row-preview-line: 18px;
+  --weq-qqnt-row-meta-size: 12px;
 }
 
-html:where(:is([data-weq-layout='single'], [data-weq-input='touch'])):is(
-  [data-component-style='qqnt'],
-  [data-component-style='yunli']
-)[data-theme][data-density='compact'] {
+html:where([data-weq-layout='single']):is(
+    [data-component-style='qqnt'],
+    [data-component-style='yunli']
+  )[data-theme][data-density='compact']
+  .weq-web-shell {
   --weq-conversation-row-height: 64px;
   --weq-qqnt-row-avatar: 36px;
   --weq-qqnt-row-padding: 7px 12px;
+  --weq-qqnt-row-gap: 8px;
+  --weq-qqnt-row-main-gap: 4px;
   --weq-qqnt-row-title-line: 18px;
   --weq-qqnt-row-preview-line: 14px;
+  --weq-qqnt-row-meta-size: 11px;
 }
