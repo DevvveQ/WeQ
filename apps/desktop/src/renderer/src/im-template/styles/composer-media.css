@@ -1336,13 +1336,7 @@ html[data-theme='dark'] .link-card-preview-card {
 /* 引用条：小屏依旧放在正文上面，正文整体下移一行（下面那格要留给表情 / 更多面板）。
      这一整套只在面板没开时生效（下面 :not 链），所以不会把面板那三行布局搞乱。 */
 
-:where(html[data-weq-layout='single'])
-  .chat-pane.has-composer-quote:not(
-    .has-composer-voice,
-    .selection-mode,
-    .has-composer-emoji-panel,
-    .has-composer-plus-panel
-  ) {
+:where(html[data-weq-layout='single']) .chat-pane.has-composer-quote:not(.selection-mode) {
   --weq-composer-quote-space: 40px;
 }
 
@@ -1536,11 +1530,15 @@ html[data-theme='dark'] .link-card-preview-card {
 
 :where(html[data-weq-layout='single']) .chat-pane.has-composer-voice {
   --mobile-voice-height: clamp(150px, 32dvh, 220px);
-  --composer-height: calc(
+  --mobile-composer-panel-height: calc(
     var(--mobile-voice-height) +
     62px +
     var(--mobile-composer-safe-bottom)
-  ) !important;
+  );
+  --mobile-composer-panel-extra: max(
+    0px,
+    calc(var(--mobile-composer-panel-height) - var(--mobile-composer-base-height))
+  );
 }
 
 :where(html[data-weq-layout='single']) .chat-pane .composer.voice-open {

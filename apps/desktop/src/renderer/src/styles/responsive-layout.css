@@ -235,10 +235,14 @@ html[data-weq-mobile-client='true'][data-weq-layout='wide'] :where(
 @media (max-height: 600px) {
   html[data-weq-layout='single']
     .chat-pane:is(.has-composer-emoji-panel, .has-composer-plus-panel) {
-    --composer-height: min(
-      var(--mobile-composer-panel-height, 336px),
+    --mobile-composer-panel-height: min(
+      calc(
+        var(--mobile-composer-editor-height, 42px) +
+        62px +
+        var(--weq-mobile-panel-height, 348px)
+      ),
       calc(var(--weq-mobile-viewport-height, 100dvh) - 112px)
-    ) !important;
+    );
   }
 
   html[data-weq-layout='single'] .mobile-composer-expanded :is(.emoji-panel, .bounce-panel) {

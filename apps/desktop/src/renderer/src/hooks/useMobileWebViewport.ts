@@ -4,6 +4,13 @@ import '../styles/responsive-layout.css';
 
 const MOBILE_PANEL_HANDOFF_EVENT = 'weq-mobile-panel-handoff';
 const MOBILE_PANEL_HANDOFF_WINDOW_MS = 600;
+const DEFAULT_MOBILE_PANEL_HEIGHT = 348;
+const MIN_MOBILE_PANEL_HEIGHT = 280;
+const MAX_MOBILE_PANEL_HEIGHT = 380;
+
+function clampPanelHeight(value: number): number {
+  return Math.round(Math.max(MIN_MOBILE_PANEL_HEIGHT, Math.min(MAX_MOBILE_PANEL_HEIGHT, value)));
+}
 
 /** 软键盘已弹出时切入底部功能面板（表情/语音/+），提前交还整屏高度避免键盘与面板叠加跳变。 */
 export function handoffMobileKeyboardToPanel() {
@@ -154,6 +161,7 @@ export function observeMobileWebViewport(element: HTMLElement): () => void {
   const transformedNodes = new Map<HTMLElement, string>();
   let fallbackTimer: number | null = null;
   let panelHandoffUntil = 0;
+  let lastKeyboardHeight: number | null = null;
   let lastNativeScrollState = {
     hasStart: false,
     nearBottom: false,
@@ -165,6 +173,17 @@ export function observeMobileWebViewport(element: HTMLElement): () => void {
     if (element.style.getPropertyValue(property) === value) return;
     if (value) element.style.setProperty(property, value);
     else element.style.removeProperty(property);
+  };
+
+  const syncPanelHeight = () => {
+    if (isDialogLayer) return;
+    css('--weq-mobile-panel-height', `${lastKeyboardHeight ?? DEFAULT_MOBILE_PANEL_HEIGHT}px`);
+  };
+
+  const rememberKeyboardHeight = (rawHeight: number) => {
+    if (!Number.isFinite(rawHeight) || rawHeight <= 120) return;
+    lastKeyboardHeight = clampPanelHeight(rawHeight);
+    syncPanelHeight();
   };
 
   const clearFallbackTimer = () => {
@@ -344,6 +363,10 @@ export function observeMobileWebViewport(element: HTMLElement): () => void {
     const target = clampKeyboardHeight(state.target, fullHeight);
     const toShift = Math.max(0, target - safeBottom);
     const currentShift = Math.max(0, current - safeBottom);
+    if (target > 120) rememberKeyboardHeight(target);
+    else if (current > 120 && state.phase !== 'end' && state.phase !== 'settle') {
+      rememberKeyboardHeight(current);
+    }
 
     if (state.phase === 'settle' || state.phase === 'end') {
       panelHandoffUntil = 0;
@@ -354,9 +377,8 @@ export function observeMobileWebViewport(element: HTMLElement): () => void {
     if (target > 0) {
       panelHandoffUntil = 0;
     } else if (
-      committedHeight === 0 &&
-      activeTargetHeight === 0 &&
-      (panelHandoffUntil > performance.now() || activeAnimations.length === 0)
+      panelHandoffUntil > performance.now() ||
+      (committedHeight === 0 && activeTargetHeight === 0 && activeAnimations.length === 0)
     ) {
       // 底部面板已接管整屏高度，忽略原生键盘退场期间的 start/progress 位移，避免把已展开面板托飞。
       return;
@@ -554,10 +576,11 @@ export function observeMobileWebViewport(element: HTMLElement): () => void {
     element.style.removeProperty('--weq-mobile-viewport-height');
     element.style.removeProperty('--weq-mobile-viewport-top');
     element.style.removeProperty('--weq-mobile-safe-bottom');
+    element.style.removeProperty('--weq-mobile-panel-height');
     keyboardOpen = false;
   };
 
-  const updateVisualViewport = () => {
+  const updateVisualViewport = (ignoreEditing = false) => {
     if (hasNativeKeyboardBridge()) {
       if (performance.now() < panelHandoffUntil && window.weqRemoteKeyboard?.phase !== 'start') {
         return;
@@ -575,7 +598,9 @@ export function observeMobileWebViewport(element: HTMLElement): () => void {
       return;
     }
     if (viewport && Math.abs(viewport.scale - 1) > 0.01) return;
-    const editing = document.activeElement?.matches('input, textarea, [contenteditable="true"]');
+    const editing =
+      !ignoreEditing &&
+      document.activeElement?.matches('input, textarea, [contenteditable="true"]');
     if (editing || (viewport?.height ?? window.innerHeight) >= window.innerHeight - 1)
       leavingKeyboard = false;
     const height = leavingKeyboard
@@ -590,6 +615,7 @@ export function observeMobileWebViewport(element: HTMLElement): () => void {
       layoutHeight = Math.max(layoutHeight, window.innerHeight);
     }
     keyboardOpen = !leavingKeyboard && !!(editing || keyboardOpen) && layoutHeight - height > 120;
+    if (keyboardOpen) rememberKeyboardHeight(layoutHeight - height);
     element.toggleAttribute('data-weq-compact-viewport', keyboardOpen || height <= 600);
     css('--weq-mobile-safe-bottom', keyboardOpen ? '0px' : '');
     css('--weq-mobile-viewport-height', `${height}px`);
@@ -627,7 +653,22 @@ export function observeMobileWebViewport(element: HTMLElement): () => void {
   const handlePanelHandoff = () => {
     if (!isRootShell) return;
     if (hasNativeKeyboardBridge()) {
-      if (committedHeight <= 0 && activeTargetHeight <= 0) return;
+      const activeKbHeight = Math.max(
+        committedHeight,
+        activeTargetHeight,
+        window.weqRemoteKeyboard?.target ?? 0,
+        window.weqRemoteKeyboard?.height ?? 0,
+      );
+      if (activeKbHeight > 120) rememberKeyboardHeight(activeKbHeight);
+      if (
+        committedHeight <= 0 &&
+        activeTargetHeight <= 0 &&
+        activeAnimations.length === 0 &&
+        !pendingCommit &&
+        transformedNodes.size === 0
+      ) {
+        return;
+      }
       clearFallbackTimer();
       pendingCommit = null;
       cancelTransforms(false);
@@ -645,25 +686,28 @@ export function observeMobileWebViewport(element: HTMLElement): () => void {
       return;
     }
     leavingKeyboard = true;
-    updateVisualViewport();
+    updateVisualViewport(true);
   };
 
+  const handleViewportChange = () => updateVisualViewport();
+
+  syncPanelHeight();
   updateVisualViewport();
   window.addEventListener('weq-remote-keyboard', handleNativeKeyboard);
   window.addEventListener(MOBILE_PANEL_HANDOFF_EVENT, handlePanelHandoff);
-  viewport?.addEventListener('resize', updateVisualViewport);
-  viewport?.addEventListener('scroll', updateVisualViewport);
+  viewport?.addEventListener('resize', handleViewportChange);
+  viewport?.addEventListener('scroll', handleViewportChange);
   window.addEventListener('resize', handleResize);
   window.addEventListener('weq-mobile-navigate', navigate);
-  element.addEventListener('focusin', updateVisualViewport);
+  element.addEventListener('focusin', handleViewportChange);
   return () => {
     window.removeEventListener('weq-remote-keyboard', handleNativeKeyboard);
     window.removeEventListener(MOBILE_PANEL_HANDOFF_EVENT, handlePanelHandoff);
-    viewport?.removeEventListener('resize', updateVisualViewport);
-    viewport?.removeEventListener('scroll', updateVisualViewport);
+    viewport?.removeEventListener('resize', handleViewportChange);
+    viewport?.removeEventListener('scroll', handleViewportChange);
     window.removeEventListener('resize', handleResize);
     window.removeEventListener('weq-mobile-navigate', navigate);
-    element.removeEventListener('focusin', updateVisualViewport);
+    element.removeEventListener('focusin', handleViewportChange);
     if (claimedNative) {
       claimedNative = false;
       managedShellCount = Math.max(0, managedShellCount - 1);

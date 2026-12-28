@@ -366,8 +366,18 @@ export function useChatTimelineNavigation({
       (layout.height !== scroll.scrollHeight || layout.viewportHeight !== scroll.clientHeight) &&
       Math.abs(Math.max(0, layout.height - layout.viewportHeight) - scroll.scrollTop) <= 2;
     if (layout.revision !== revision && !layoutShiftedFromBottom) return;
-    if (scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop > 1)
+    if (scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop > 1) {
       scrollMessagesToBottomRef.current();
+    } else if (
+      layout.height !== scroll.scrollHeight ||
+      layout.viewportHeight !== scroll.clientHeight
+    ) {
+      bottomLayoutRef.current = {
+        height: scroll.scrollHeight,
+        viewportHeight: scroll.clientHeight,
+        revision,
+      };
+    }
   }, []);
 
   useLayoutEffect(() => {

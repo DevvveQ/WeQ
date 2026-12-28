@@ -58,6 +58,7 @@ export function timelineViewportRange(
   direction: 'forward' | 'backward' | null,
   estimateAt?: (index: number) => number,
   aheadViewports = 2,
+  extraBackwardPixels = 0,
 ): number[] {
   if (!(viewportHeight > 0)) return defaultRangeExtractor(range);
   let start = range.startIndex,
@@ -81,7 +82,11 @@ export function timelineViewportRange(
       else end = index;
     }
   };
-  extend(-1, viewportHeight * (direction === 'backward' ? aheadViewports : 1));
+  extend(
+    -1,
+    viewportHeight * (direction === 'backward' ? aheadViewports : 1) +
+      Math.max(0, extraBackwardPixels),
+  );
   extend(1, viewportHeight * (direction === 'forward' ? aheadViewports : 1));
   return defaultRangeExtractor({ ...range, startIndex: start, endIndex: end, overscan: 0 });
 }

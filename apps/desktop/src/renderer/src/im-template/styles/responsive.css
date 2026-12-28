@@ -749,26 +749,40 @@
 :where(html[data-weq-layout='single']) .chat-pane {
   --chat-header-height: 42px;
   --mobile-composer-safe-bottom: var(--weq-mobile-safe-bottom, env(safe-area-inset-bottom, 0px));
-  --composer-height: calc(
+  --mobile-composer-base-height: calc(
     var(--mobile-composer-editor-height, 42px) +
     62px +
     var(--weq-composer-quote-space, 0px) +
     var(--mobile-composer-safe-bottom)
-  ) !important;
+  );
+  --mobile-composer-panel-extra: 0px;
+  --composer-height: var(--mobile-composer-base-height) !important;
   grid-template-rows: var(--chat-header-height) minmax(0, 1fr) var(--composer-height);
   background: #f1f2f4;
 }
 
+/* 底部面板以贴底托盘承接，保持 .message-scroll 视口 clientHeight 恒定，避免虚拟列表反复卸载重建。 */
 :where(html[data-weq-layout='single']) .chat-pane.has-composer-emoji-panel,
 :where(html[data-weq-layout='single']) .chat-pane.has-composer-plus-panel {
-  --composer-height: var(--mobile-composer-panel-height, 336px) !important;
-}
-
-:where(html[data-weq-layout='single']) .chat-pane.has-composer-emoji-panel {
   --mobile-composer-panel-height: min(
-    452px,
+    calc(var(--mobile-composer-editor-height, 42px) + 62px + var(--weq-mobile-panel-height, 348px)),
     calc(var(--weq-mobile-viewport-height, 100dvh) - 112px)
   );
+  --mobile-composer-panel-extra: max(
+    0px,
+    calc(var(--mobile-composer-panel-height) - var(--mobile-composer-base-height))
+  );
+}
+
+:where(html[data-weq-layout='single'])
+  .chat-pane:is(.has-composer-emoji-panel, .has-composer-plus-panel, .has-composer-voice)
+  > .composer {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 12;
+  height: var(--mobile-composer-panel-height);
 }
 
 :where(html[data-weq-layout='single']) .chat-pane.has-composer-emoji-panel .composer {
@@ -835,9 +849,13 @@
 
 :where(html[data-weq-layout='single']) .message-scroll {
   gap: 14px;
-  padding: 16px 14px 12px 10px;
+  padding: 16px 14px calc(12px + var(--mobile-composer-panel-extra, 0px)) 10px;
   overflow-x: hidden;
   background: #f1f2f4;
+}
+
+:where(html[data-weq-layout='single']) .chat-pane > .new-message-pill {
+  bottom: calc(14px + var(--mobile-composer-panel-extra, 0px));
 }
 
 /* 移动端把跳转坞放在顶栏正下方、贴右边缘。 */
@@ -1044,7 +1062,7 @@
 :where(html[data-weq-layout='single']) .mention-menu {
   position: fixed;
   right: 0;
-  bottom: var(--composer-height, 104px);
+  bottom: calc(var(--composer-height, 104px) + var(--mobile-composer-panel-extra, 0px));
   left: 0;
   width: 100%;
   max-height: min(42dvh, 320px);
@@ -1277,7 +1295,7 @@ html:where([data-weq-layout='single'])[data-theme='dark']
   bottom: calc(64px + var(--mobile-composer-safe-bottom));
   left: 0;
   width: 100%;
-  height: 348px;
+  height: var(--weq-mobile-panel-height, 348px);
   min-height: 0;
   margin: 0;
   border: 0;
@@ -1469,11 +1487,6 @@ html:where([data-weq-layout='single'])[data-theme='dark']
   background: #f8f8f9;
   box-shadow: none;
   animation: none;
-}
-
-:where(html[data-weq-layout='single']) .emoji-group {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 180px;
 }
 
 :where(html[data-weq-layout='single']) .emoji-panel-body {

@@ -16,7 +16,7 @@ import { usePreferenceState } from '../../lib/clientPreferences';
 import { EmptyState } from '../../components/EmptyState';
 import {
   lazy,
-  startTransition,
+  memo,
   Suspense,
   useCallback,
   useEffect,
@@ -73,6 +73,11 @@ const MarketEmojiBrowserLightbox = lazy(() =>
 );
 
 type TabId = 'face' | 'super' | 'unicode' | 'market' | 'fav' | 'kaomoji' | 'poke' | 'custom';
+
+const INITIAL_FACE_BUDGET = 56;
+const INITIAL_SUPER_BUDGET = 30;
+const FACE_LOAD_MORE_STEP = 64;
+const FACE_LOAD_MORE_MARGIN_PX = 160;
 
 const TABS: Array<{ id: TabId; label: string; icon: typeof Smile }> = [
   { id: 'face', label: '表情', icon: Smile },
@@ -189,46 +194,72 @@ export function EmojiPanel({
     staleTime: 30_000,
     retry: false,
   });
-  const faces = catalog.data?.faces ?? [];
-  const systemGroups = faces.filter((g) => !g.unicode);
-  const unicodeGroups = faces.filter((g) => g.unicode);
-  const recent = catalog.data?.recent ?? [];
+  const faces = catalog.data?.faces;
+  const systemGroups = useMemo(() => (faces ?? []).filter((g) => !g.unicode), [faces]);
+  const unicodeGroups = useMemo(() => (faces ?? []).filter((g) => g.unicode), [faces]);
+  const recent = catalog.data?.recent;
   const favorites = favoriteQuery.data;
   const catalogUnavailable = !catalog.data && (catalog.isError || catalog.isPaused);
   const large = tab === 'super';
-  const canBounce = onSendBounce && !textOnly;
-  const displayGroups = large
-    ? systemGroups
-        .map((g) => ({ ...g, items: g.items.filter((item) => item.sticker) }))
-        .filter((g) => g.items.length)
-    : systemGroups;
-  const displayRecent = recent.filter((item) => !item.unicode && (!large || item.sticker));
-  const [hydratedTab, setHydratedTab] = useState<TabId | null>(null);
-  useEffect(() => {
-    if (tab !== 'face' && tab !== 'super') return;
-    if (hydratedTab === tab) return;
-    const frame = window.requestAnimationFrame(() => {
-      startTransition(() => setHydratedTab(tab));
-    });
-    return () => window.cancelAnimationFrame(frame);
-  }, [tab, hydratedTab]);
-  const initialFaceBudget = large ? 30 : 56;
+  const canBounce = Boolean(onSendBounce && !textOnly);
+  const displayGroups = useMemo(
+    () =>
+      large
+        ? systemGroups
+            .map((g) => ({ ...g, items: g.items.filter((item) => item.sticker) }))
+            .filter((g) => g.items.length)
+        : systemGroups,
+    [large, systemGroups],
+  );
+  const displayCellGroups = useMemo(
+    () =>
+      displayGroups.map((group) => ({
+        key: group.key,
+        label: group.label,
+        cells: group.items.map((item) => ({
+          key: item.id,
+          title: item.desc,
+          item: faceItemToEmoji(item, large),
+        })),
+      })),
+    [displayGroups, large],
+  );
+  const displayRecentCells = useMemo(
+    () =>
+      (recent ?? [])
+        .filter((item) => !item.unicode && (!large || item.sticker))
+        .map((item) => ({
+          key: item.id,
+          title: item.desc,
+          item: faceItemToEmoji(item, large),
+        })),
+    [large, recent],
+  );
+  const initialFaceBudget = large ? INITIAL_SUPER_BUDGET : INITIAL_FACE_BUDGET;
+  const [loadedFaceLimit, setLoadedFaceLimit] = useState<{ tab: TabId; count: number }>({
+    tab,
+    count: initialFaceBudget,
+  });
+  const faceLimit = loadedFaceLimit.tab === tab ? loadedFaceLimit.count : initialFaceBudget;
+  const totalDisplayFaces = useMemo(
+    () => displayCellGroups.reduce((sum, group) => sum + group.cells.length, 0),
+    [displayCellGroups],
+  );
   const visibleGroups = useMemo(() => {
-    if (hydratedTab === tab) return displayGroups;
-    let remaining = initialFaceBudget;
-    const sliced: typeof displayGroups = [];
-    for (const group of displayGroups) {
+    let remaining = faceLimit;
+    const sliced: Array<{ key: string; label: string; cells: GridCell[] }> = [];
+    for (const group of displayCellGroups) {
       if (remaining <= 0) break;
-      if (group.items.length <= remaining) {
+      if (group.cells.length <= remaining) {
         sliced.push(group);
-        remaining -= group.items.length;
+        remaining -= group.cells.length;
       } else {
-        sliced.push({ ...group, items: group.items.slice(0, remaining) });
+        sliced.push({ ...group, cells: group.cells.slice(0, remaining) });
         remaining = 0;
       }
     }
     return sliced;
-  }, [displayGroups, hydratedTab, initialFaceBudget, tab]);
+  }, [displayCellGroups, faceLimit]);
   const searchingFaces = Boolean(faceQuery.trim());
   const faceMatches = useMemo(() => {
     if (!searchingFaces || !usesCatalog) return [];
@@ -239,25 +270,68 @@ export function EmojiPanel({
       item.desc,
     ]);
   }, [catalog.data, faceQuery, large, searchingFaces, tab, usesCatalog]);
+  const faceMatchCells = useMemo(
+    () =>
+      faceMatches.map((item) => ({
+        key: item.id,
+        title: item.desc,
+        item: faceItemToEmoji(item, large),
+      })),
+    [faceMatches, large],
+  );
   const bouncing = Boolean(bounceFace && onSendBounce);
   const showFaceSearch = usesCatalog && !bouncing;
-  const selectFace = large ? (onSelectSuper ?? onSelect) : onSelect;
-  const openBounce =
-    !large && canBounce
-      ? (item: EmojiItem) => {
-          bounceReturnScroll.current = bodyRef.current?.scrollTop ?? 0;
-          setBounceFace(item);
+  const hasMoreFaces =
+    (tab === 'face' || tab === 'super') &&
+    !searchingFaces &&
+    !bouncing &&
+    faceLimit < totalDisplayFaces;
+  const loadMoreSentinelRef = useRef<HTMLDivElement>(null);
+  const loadMoreFaces = useCallback(() => {
+    setLoadedFaceLimit((prev) => {
+      const current = prev.tab === tab ? prev.count : initialFaceBudget;
+      if (current >= totalDisplayFaces) return prev;
+      return { tab, count: Math.min(totalDisplayFaces, current + FACE_LOAD_MORE_STEP) };
+    });
+  }, [initialFaceBudget, tab, totalDisplayFaces]);
+  useEffect(() => {
+    if (!hasMoreFaces) return;
+    const root = bodyRef.current;
+    const sentinel = loadMoreSentinelRef.current;
+    if (!root || !sentinel || typeof IntersectionObserver !== 'function') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((entry) => entry.isIntersecting)) return;
+        // 仅当用户已实际向下滚动（或超高容器首屏未填满）时追加，打开面板首帧不自动全量灌入。
+        if (
+          root.scrollTop > 0 ||
+          (root.clientHeight > 0 && root.scrollHeight <= root.clientHeight + 4)
+        ) {
+          loadMoreFaces();
         }
-      : undefined;
+      },
+      { root, rootMargin: `0px 0px ${FACE_LOAD_MORE_MARGIN_PX}px 0px` },
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [hasMoreFaces, loadMoreFaces, faceLimit]);
+  const handleBodyScroll = useCallback(() => {
+    if (!hasMoreFaces) return;
+    const root = bodyRef.current;
+    if (!root || root.scrollTop <= 0) return;
+    if (root.scrollHeight - root.scrollTop - root.clientHeight <= FACE_LOAD_MORE_MARGIN_PX) {
+      loadMoreFaces();
+    }
+  }, [hasMoreFaces, loadMoreFaces]);
+  const selectFace = large ? (onSelectSuper ?? onSelect) : onSelect;
+  const openBounceAction = useCallback((item: EmojiItem) => {
+    bounceReturnScroll.current = bodyRef.current?.scrollTop ?? 0;
+    setBounceFace(item);
+  }, []);
+  const openBounce = !large && canBounce ? openBounceAction : undefined;
   useLayoutEffect(() => {
     if (bodyRef.current) bodyRef.current.scrollTop = bounceFace ? 0 : bounceReturnScroll.current;
   }, [tab, bounceFace]);
-  const faceCells = (items: typeof displayRecent) =>
-    items.map((item) => ({
-      key: item.id,
-      title: item.desc,
-      item: faceItemToEmoji(item, large),
-    }));
 
   const emojiBodyView = `${tab}:${bounceFace ? 'bounce' : ''}:${marketPackId ?? ''}`;
   const previousEmojiBodyView = useRef(emojiBodyView);
@@ -323,7 +397,7 @@ export function EmojiPanel({
           />
         </label>
       ) : null}
-      <div className="emoji-panel-body" ref={bodyRef}>
+      <div className="emoji-panel-body" ref={bodyRef} onScroll={handleBodyScroll}>
         {bounceFace && onSendBounce ? (
           <BounceEmojiPanel
             initialFace={bounceFace}
@@ -359,7 +433,7 @@ export function EmojiPanel({
               <FaceGrid
                 layout={large ? 'super' : 'default'}
                 loading={catalog.isFetching}
-                items={faceCells(faceMatches)}
+                items={faceMatchCells}
                 emptyText="没有匹配的表情"
                 onSelect={selectFace}
                 onBounce={openBounce}
@@ -373,13 +447,13 @@ export function EmojiPanel({
                 {catalog.isFetching ? '加载中…' : large ? '没有超级表情' : '没有系统表情'}
               </div>
             ) : null}
-            {displayRecent.length > 0 ? (
+            {displayRecentCells.length > 0 ? (
               <section className="emoji-group">
                 <h3>最近使用</h3>
                 <FaceGrid
                   layout={large ? 'super' : 'default'}
                   rows={large ? 1 : 2}
-                  items={faceCells(displayRecent)}
+                  items={displayRecentCells}
                   onSelect={selectFace}
                   onBounce={openBounce}
                 />
@@ -390,12 +464,20 @@ export function EmojiPanel({
                 <h3>{group.label}</h3>
                 <FaceGrid
                   layout={large ? 'super' : 'default'}
-                  items={faceCells(group.items)}
+                  items={group.cells}
                   onSelect={selectFace}
                   onBounce={openBounce}
                 />
               </section>
             ))}
+            {hasMoreFaces ? (
+              <div
+                ref={loadMoreSentinelRef}
+                className="emoji-load-more-sentinel"
+                aria-hidden="true"
+                style={{ height: 1, flexShrink: 0 }}
+              />
+            ) : null}
           </div>
         ) : tab === 'unicode' ? (
           <CharacterGrid
@@ -466,7 +548,7 @@ export function EmojiPanel({
 
 type GridCell = { key: string; title: string; item: EmojiItem; previewSrc?: string | null };
 
-function FaceGrid({
+const FaceGrid = memo(function FaceGrid({
   items,
   onSelect,
   loading,
@@ -529,9 +611,9 @@ function FaceGrid({
       )}
     </div>
   );
-}
+});
 
-function FaceCell({
+const FaceCell = memo(function FaceCell({
   cell,
   onSelect,
   onBounce,
@@ -633,7 +715,7 @@ function FaceCell({
       )}
     </button>
   );
-}
+});
 
 function CharacterGrid({
   items,

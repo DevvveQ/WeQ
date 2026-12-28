@@ -216,16 +216,35 @@ export function useVirtualTimeline({
         canPrewarm && instance?.isScrolling && height > 0
           ? 2 + Math.min(2, Math.floor((motion.current.velocity * 80) / height))
           : 2;
+      // 移动端底部面板通过 padding-bottom 抬升最新消息时，视口下沿越过内容末尾，
+      // 把尾部留白折算回向上缓冲，保持已挂载的顶部消息行稳定、不因开合面板反复卸装。
+      const scrollOffset = instance?.scrollOffset ?? 0;
+      const contentEnd =
+        instance && height > 0 ? instance.getTotalSize() + (instance.options.scrollMargin ?? 0) : 0;
+      const extraBackwardPixels =
+        height > 0 && contentEnd > 0
+          ? Math.min(height, Math.max(0, scrollOffset + height - contentEnd))
+          : 0;
+      // 底部面板收起使 scrollTop 被浏览器夹回新的末尾时，用户仍在底部而非向上翻阅历史，
+      // 不把这次夹回当成向后滚动触发双屏预挂载。
+      const scrollEl = scrollRef.current;
+      const atScrollEnd =
+        scrollEl !== null && scrollEl.scrollHeight - scrollEl.clientHeight - scrollOffset <= 4;
+      const effectiveDirection =
+        atScrollEnd && instance?.scrollDirection === 'backward'
+          ? null
+          : (instance?.scrollDirection ?? null);
       return timelineViewportRange(
         range,
         height,
         (position) => instance?.itemSizeCache.get(key(position)),
-        instance?.scrollDirection ?? null,
+        effectiveDirection,
         (position) => instance?.measurementsCache[position]?.size ?? estimateSize(position),
         ahead,
+        extraBackwardPixels,
       );
     },
-    [canPrewarm, estimateSize, key],
+    [canPrewarm, estimateSize, key, scrollRef],
   );
   const rangeExtractor = useCallback(
     (range: Range) => {

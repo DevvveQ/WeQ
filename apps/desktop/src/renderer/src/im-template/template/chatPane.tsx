@@ -2512,11 +2512,16 @@ function ChatPaneContent({
     user,
     visibleMessages,
   });
-  // 底部面板展开或收起会改变消息区高度；在绘制前同步贴底，避免先遮住一帧再跳回底部。
+  const composerPanelKey = `${emojiOpen ? 1 : 0}:${fontOpen ? 1 : 0}:${toolsOpen ? 1 : 0}:${voiceOpen ? 1 : 0}`;
+  const previousComposerPanelKeyRef = useRef(composerPanelKey);
+  // 底部面板展开或收起会改变消息区尾部占位；仅在状态实际切换时同步补齐贴底，
+  // 避免首次进入会话额外触发强制布局读。
   useLayoutEffect(() => {
+    if (previousComposerPanelKeyRef.current === composerPanelKey) return;
+    previousComposerPanelKeyRef.current = composerPanelKey;
     if (!tabActive) return;
     keepLatestInView();
-  }, [tabActive, emojiOpen, fontOpen, toolsOpen, voiceOpen, keepLatestInView]);
+  }, [tabActive, composerPanelKey, keepLatestInView]);
   const canOpenImportant = conversation?.type === 'group' && !restrictedSource;
   function openImportantMessages() {
     if (!conversation) return;
@@ -7560,6 +7565,642 @@ function ChatPaneContent({
     void mediaSave.run({ kind: 'url', url, name: imageFilenameFromUrl(url), mediaKind: 'image' });
   }
 
+  const showSenderNames = conversation?.type !== 'direct';
+  const currentPreference = {
+    ...defaultConversationPreference,
+    ...preference,
+  };
+  const actionGateReason = !sendAvailable
+    ? sendBlockedReason || '在线能力受限，无法发送消息'
+    : currentPreference.blocked
+      ? '当前会话已被屏蔽'
+      : sending
+        ? '消息发送中，请稍候'
+        : null;
+  const sendGateReason = actionGateReason || (groupSpeechBlocked ? groupSpeechReason : null);
+  const reactionBlockedReason =
+    conversation?.type !== 'group'
+      ? '仅群消息支持贴表情'
+      : !sendAvailable
+        ? '在线能力受限，无法贴表情'
+        : actionGateReason
+          ? `${actionGateReason}，暂不可贴表情`
+          : null;
+  const repeatMessage = useMemo(
+    () =>
+      repeatTarget(messages, atLatest, (message) => deletedKeys.has(deletionIdentity(message.id))),
+    [messages, atLatest, deletedKeys],
+  );
+  function messageCanRepeat(message: Message) {
+    return (
+      (conversation?.type === 'group' || conversation?.type === 'direct') &&
+      !grayTipOf(message) &&
+      canRepeatMessage(message)
+    );
+  }
+  async function repeatMessageFor(message: Message) {
+    if (
+      !conversation ||
+      !messageCanRepeat(message) ||
+      !onRepeatMessage ||
+      repeatBusy.current ||
+      sendGateReason ||
+      sending
+    )
+      return;
+    setContextMenu(null);
+    repeatBusy.current = true;
+    setRepeating(true);
+    try {
+      await onRepeatMessage(message, conversation);
+      await jumpAfterSuccessfulSend(conversation);
+    } catch (error) {
+      pushToast({
+        tone: 'error',
+        message: '重发失败',
+        detail: error instanceof Error ? error.message : String(error),
+      });
+    } finally {
+      repeatBusy.current = false;
+      setRepeating(false);
+    }
+  }
+  function timelineMessageAppearance(message: Message, groupPosition?: MessageGroupPosition) {
+    const translationResult =
+      translation?.scope === translationScope && translation.id === message.id
+        ? translation
+        : undefined;
+    return {
+      message,
+      groupPosition,
+      conversation: conversation!,
+      user,
+      sender: resolveMessageSender(message, conversation!, user),
+      renderers: messageRenderers,
+      showSenderName: showSenderNames,
+      deleted: deletedKeys.has(deletionIdentity(message.id)),
+      deletedKind: message.deletedKind,
+      recallRevokerName: message.recallRevokerName,
+      textResultRevision: translationResult,
+      textResult: translationResult ? (
+        <MessageTextResult
+          label="译文"
+          error={translationResult.error}
+          onCollapse={() => setTranslation(null)}
+        >
+          <span
+            role="status"
+            data-privacy-sensitive={
+              Boolean(translationResult.value && !translationResult.error) || undefined
+            }
+          >
+            {translationResult.value ?? '正在翻译…'}
+          </span>
+        </MessageTextResult>
+      ) : undefined,
+    };
+  }
+  const stableSelectPanelEmoji = useStableCallback(selectPanelEmoji);
+  const stableStageSuperEmoji = useStableCallback(stageSuperEmoji);
+  const stableSendBounceEmoji = useStableCallback((draft: BounceEmojiDraft) => {
+    void sendBounceEmoji(draft);
+  });
+  const stableSendPokeEmoji = useStableCallback((draft: PokeEmojiDraft) => {
+    void sendPokeEmoji(draft);
+  });
+  const stableSendRandomFace = useStableCallback((draft: RandomFaceDraft) => {
+    void sendRandomFace(draft);
+  });
+  const stableHandleTimelineKeyDown = useStableCallback(handleTimelineKeyDown);
+  const stableHandleMessageScroll = useStableCallback(handleMessageScroll);
+  const stableMarqueeScrollCapture = useStableCallback(marquee.handlers.onScrollCapture);
+  const stableMarqueePointerDownCapture = useStableCallback(marquee.handlers.onPointerDownCapture);
+  const stableToggleSelectFoldGroup = useStableCallback(toggleSelectFoldGroup);
+  const stableOpenFoldContextMenu = useStableCallback(openFoldContextMenu);
+  const stableRepeatMessageFor = useStableCallback(repeatMessageFor);
+  const stableOpenGapMessages = useStableCallback(
+    (
+      gap: {
+        conversation: Conversation;
+        previousSeq: string;
+        currentSeq: string;
+        count: number;
+      },
+      automatic?: boolean,
+    ) => onOpenGapMessages?.(gap, automatic),
+  );
+  const stableGetGapSelectionProps = useStableCallback((id: string) => multi.itemProps(id));
+  const stableIsGapSelected = useStableCallback(displayedGapSelected);
+  const stableMessageCanRepeat = useStableCallback(messageCanRepeat);
+  const stableMessageReactionBlockedReason = useStableCallback(messageReactionBlockedReason);
+  const stableOutgoingActionBlockReason = useStableCallback(outgoingActionBlockReason);
+  const stableQuoteBlockReason = useStableCallback(quoteBlockReason);
+  const stableTimelineMessageAppearance = useStableCallback(timelineMessageAppearance);
+  const activeContextMessageId = activeContextMenu?.message.id;
+  const autoFollowLatestMessages = mediaSettings.data?.autoFollowLatestMessages !== false;
+  const chatMessagePrewarmMiB = mediaSettings.data?.chatMessagePrewarmMiB;
+  const hasOpenGapMessages = Boolean(onOpenGapMessages);
+  const hasRepeatMessage = Boolean(onRepeatMessage);
+  const hasOpenGroupMember = Boolean(effectiveOpenGroupMember);
+  const repeatMessageId = repeatMessage?.id;
+  const jumpRequestRevision = jumpRequest?.revision;
+  const jumpRequestMessageId = jumpRequest?.messageId;
+  const conversationScope = conversation
+    ? JSON.stringify([user.id, conversation.type, conversation.id])
+    : '';
+  // 隔离时间线子树：开关表情/字体/更多/语音面板或悬浮菜单时不再重建消息行数组与时间线 JSX。
+  const chatTimelineElement = useMemo(() => {
+    if (!conversation) return null;
+    return (
+      <ChatTimeline
+        messages={visibleMessages}
+        displayRows={foldEnabled ? foldProjection.rows : undefined}
+        onMissingScrollTarget={foldEnabled ? onMissingScrollTarget : undefined}
+        gaps={timelineGaps}
+        groupPositions={groupPositions}
+        orderedIds={displaySelectableOrder}
+        scrollRef={messageScrollRef}
+        contentRef={timelineContentRef}
+        scope={`${user.id}:${conversation.id}`}
+        active={tabActive}
+        live={atLatest}
+        followLive={autoFollowLatestMessages}
+        pinnedToLatest={pinnedToLatest}
+        keepLatestInView={keepLatestInView}
+        loading={Boolean(loading || loadingOlder || loadingNewer)}
+        jumpRevision={jumpRequestRevision}
+        deleted={deletedKeys}
+        isHidden={isTimelineMessageHidden}
+        unreadBoundary={visibleUnreadBoundaryId}
+        unreadBoundaryClosing={Boolean(displayedUnreadBoundaryId && unreadDividerDismissed)}
+        prewarmBudgetMiB={chatMessagePrewarmMiB}
+        ownSenderId={user.id}
+        selectionMode={selectionMode}
+        renderStickyAvatar={stickyMessageAvatar ? renderStickyAvatar : undefined}
+        observeMessageVisibility={observeMessageVisibility}
+      >
+        {(timeline, captureTimelineContent, rowSpacing, preview, rowCache, stickyAvatar) => (
+          <div
+            className={cn(
+              'message-scroll',
+              timeline.enabled && 'is-virtualized',
+              marquee.dragging && 'is-marquee-selecting',
+            )}
+            ref={captureTimeline}
+            data-snapshot-conversation={conversationScope}
+            data-latest-message-id={visibleMessages.at(-1)?.id}
+            tabIndex={0}
+            aria-label="聊天消息，方向键浏览消息，回车打开消息操作"
+            onKeyDown={stableHandleTimelineKeyDown}
+            onScroll={stableHandleMessageScroll}
+            onScrollCapture={stableMarqueeScrollCapture}
+            onPointerDownCapture={stableMarqueePointerDownCapture}
+          >
+            {timelineNotice}
+            {jumpMissing && !loadError ? <div role="status">该条记录已不在当前会话中</div> : null}
+            {loadError ? <MessageLoadFailure>{loadError}</MessageLoadFailure> : null}
+            {pagingLoadError === 'older' && !loadingOlder ? (
+              <MessageLoadFailure>更早的聊天记录暂时无法加载</MessageLoadFailure>
+            ) : null}
+            {marquee.box ? (
+              <div className="weq-message-marquee" aria-hidden style={marquee.box} />
+            ) : null}
+            {waitingForEntry ? (
+              <span className="sr-only" role="status">
+                正在加载消息
+              </span>
+            ) : visibleMessages.length === 0 && !loadingNewer && !loadError ? (
+              (emptyTimeline ?? (
+                <EmptyState
+                  title="还没有消息"
+                  body={composerVisible && !readOnly && sendAvailable ? '发出第一条消息。' : ''}
+                  icon={<MessageSquareText />}
+                />
+              ))
+            ) : (
+              (() => {
+                // 灰条分流 + 气泡组装统一走 messageRow 的 MessageRow —— 转发窗口与合成转发
+                // 预览用的是同一份实现，所以三处的画法不会再各写一套。
+                const renderLeadingDecorations = (
+                  anchorMessage: Message,
+                  previousMessage: Message | undefined,
+                ) => {
+                  const gap = timelineGaps.get(anchorMessage.id);
+                  return (
+                    <>
+                      {gap ? (
+                        <MessageGapDivider
+                          key={`gap-${anchorMessage.id}`}
+                          id={gap.id}
+                          selectionMode={selectionMode}
+                          selected={stableIsGapSelected(gap)}
+                          selectionProps={stableGetGapSelectionProps(gap.id)}
+                          count={gap.count}
+                          autoFetch={gap.autoFetch}
+                          onOpen={
+                            hasOpenGapMessages
+                              ? (automatic) =>
+                                  stableOpenGapMessages(
+                                    {
+                                      conversation,
+                                      previousSeq: gap.previousSeq,
+                                      currentSeq: gap.currentSeq,
+                                      count: gap.count,
+                                    },
+                                    automatic,
+                                  )
+                              : undefined
+                          }
+                        />
+                      ) : null}
+                      <MessageTimeDivider
+                        value={anchorMessage.createdAt}
+                        visible={shouldShowMessageTime(
+                          previousMessage?.createdAt,
+                          anchorMessage.createdAt,
+                        )}
+                        animate={Boolean(anchorMessage.optimistic || anchorMessage.outgoingId)}
+                        precision={
+                          conversation.generated || anchorMessage.optimistic
+                            ? 'millisecond'
+                            : 'second'
+                        }
+                      />
+                      {anchorMessage.id === displayedUnreadBoundaryId ? (
+                        <div
+                          className="weq-unread-divider"
+                          role="separator"
+                          aria-label="以下为未读消息"
+                          aria-hidden={unreadDividerDismissed || undefined}
+                          data-closing={unreadDividerDismissed || undefined}
+                        >
+                          <div className="weq-unread-divider-content">
+                            <button
+                              className="weq-unread-divider-dismiss"
+                              type="button"
+                              aria-label="以下为未读消息，关闭未读分界线"
+                              disabled={unreadDividerDismissed}
+                              onClick={(event) => {
+                                if (event.detail === 0)
+                                  messageScrollRef.current?.focus({ preventScroll: true });
+                                setDismissedUnreadDivider({
+                                  scope: unreadDividerScope,
+                                  messageId: anchorMessage.id,
+                                });
+                              }}
+                            >
+                              以下为未读消息
+                              <X className="weq-unread-divider-close-icon" size={12} aria-hidden />
+                            </button>
+                          </div>
+                        </div>
+                      ) : null}
+                    </>
+                  );
+                };
+                const out: React.ReactNode[] = [];
+                timeline.items.forEach((virtualRow) => {
+                  const rowPosition = virtualRow.index;
+                  const cached = rowCache.get(rowPosition);
+                  if (cached?.key === virtualRow.key) {
+                    out.push(cached.node);
+                    return;
+                  }
+                  const displayRow = foldEnabled ? foldProjection.rows[rowPosition] : undefined;
+                  if (displayRow && displayRow.kind !== 'message') {
+                    const selectionInfo =
+                      displayRow.kind === 'fold-collapsed'
+                        ? resolveFoldSelectionState(displayRow.group, displayedSelectedIds)
+                        : { state: 'none' as const, selectedCount: 0 };
+                    const firstMember = displayRow.group.members[0];
+                    const previousBeforeGroup =
+                      visibleMessages[displayRow.group.firstMemberIndex - 1];
+                    const node = (
+                      <div
+                        className="weq-virtual-timeline-row"
+                        role="listitem"
+                        aria-posinset={rowPosition + 1}
+                        aria-setsize={foldProjection.rows.length}
+                        key={virtualRow.key}
+                        data-index={rowPosition}
+                        data-weq-motion-key={virtualRow.key}
+                        data-weq-fold-id={displayRow.group.id}
+                        data-weq-fold-row-kind={displayRow.kind}
+                        style={{ paddingBlockEnd: rowSpacing(rowPosition) }}
+                        ref={timeline.measure}
+                      >
+                        {displayRow.kind !== 'fold-footer' && firstMember
+                          ? renderLeadingDecorations(firstMember, previousBeforeGroup)
+                          : null}
+                        <GrayTipFoldRow
+                          mode={
+                            displayRow.kind === 'fold-collapsed'
+                              ? 'collapsed'
+                              : displayRow.kind === 'fold-header'
+                                ? 'header'
+                                : 'footer'
+                          }
+                          group={displayRow.group}
+                          conversation={conversation ?? undefined}
+                          user={user}
+                          selectionMode={selectionMode}
+                          selectionState={selectionInfo.state}
+                          selectedCount={selectionInfo.selectedCount}
+                          onExpand={expandFoldGroup}
+                          onCollapse={collapseFoldGroup}
+                          onToggleSelect={stableToggleSelectFoldGroup}
+                          onContextMenu={stableOpenFoldContextMenu}
+                        />
+                      </div>
+                    );
+                    rowCache.set(rowPosition, { key: virtualRow.key, node });
+                    out.push(node);
+                    return;
+                  }
+                  const index = displayRow ? displayRow.messageIndex : rowPosition;
+                  const message = displayRow ? displayRow.message : visibleMessages[index];
+                  if (!message) return;
+                  const deleted = deletedKeys.has(deletionIdentity(message.id));
+                  const layoutState = message.qqElements?.some(
+                    ({ type }) => type === 'grayTipRevoke',
+                  )
+                    ? 'recall-tip'
+                    : message.deletedKind || deleted
+                      ? 'deleted'
+                      : message.recall
+                        ? 'recalled'
+                        : undefined;
+                  const blockStart = out.length;
+                  const previous = visibleMessages[index - 1];
+                  out.push(
+                    <Fragment key={virtualRow.key}>
+                      {!displayRow?.isFirstInFold
+                        ? renderLeadingDecorations(message, previous)
+                        : null}
+                      <MessageRow
+                        {...stableTimelineMessageAppearance(message, groupPositions?.[index])}
+                        surface="timeline"
+                        active={activeContextMessageId === message.id}
+                        onRestore={rowRestore}
+                        onContextMenu={rowContext}
+                        onLongPress={rowLongPress}
+                        onSwipeReply={
+                          swipeToQuote &&
+                          composerVisible &&
+                          !readOnly &&
+                          !currentPreference.blocked &&
+                          !selectionMode &&
+                          !restrictedSource &&
+                          !stableOutgoingActionBlockReason(message) &&
+                          !stableQuoteBlockReason(message)
+                            ? rowSwipeReply
+                            : undefined
+                        }
+                        onAction={rowAction}
+                        onReedit={!readOnly && composerVisible ? rowReedit : undefined}
+                        onDismissUnsent={rowDismiss}
+                        onStartOutgoing={
+                          !sendAvailable || currentPreference.blocked ? undefined : rowStart
+                        }
+                        onOpenDeviceDetails={rowOpenDeviceDetails}
+                        repeatAction={
+                          !selectionMode &&
+                          hasRepeatMessage &&
+                          repeatMessageId === message.id &&
+                          stableMessageCanRepeat(message) ? (
+                            <button
+                              type="button"
+                              className="weq-message-repeat"
+                              title={
+                                !sendAvailable
+                                  ? '在线能力受限，无法复读消息'
+                                  : sendGateReason || '发送一条相同的消息'
+                              }
+                              aria-label="+1，发送相同消息"
+                              disabled={Boolean(sendGateReason) || sending || repeating}
+                              aria-busy={repeating}
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                void stableRepeatMessageFor(message);
+                              }}
+                            >
+                              {repeating ? <Loader2 size={15} className="spin" /> : '+1'}
+                            </button>
+                          ) : undefined
+                        }
+                        selectionMode={selectionMode && !message.generatedPending}
+                        selected={
+                          (selectionMode || Boolean(marquee.previewIds)) &&
+                          displayedSelectedIds.has(message.id)
+                        }
+                        onToggleSelect={rowToggle}
+                        onReactionChange={rowReaction}
+                        reactionBlockedReason={stableMessageReactionBlockedReason(message)}
+                        reactionBusy={reactionFeedback.pending?.messageId === message.id}
+                        reactionPending={
+                          reactionFeedback.pending?.messageId === message.id
+                            ? reactionFeedback.pending
+                            : undefined
+                        }
+                        pendingAction={
+                          pendingActions[message.id] ? (
+                            <span
+                              className="weq-msg-status-tag is-pending"
+                              role="status"
+                              aria-label={pendingActions[message.id]}
+                              title={pendingActions[message.id]}
+                            >
+                              <Loader2 size={12} className="weq-spin" aria-hidden />
+                              <span>
+                                {pendingActions[message.id] === '正在撤回消息'
+                                  ? '撤回中…'
+                                  : pendingActions[message.id]}
+                              </span>
+                            </span>
+                          ) : undefined
+                        }
+                        onAvatarClick={
+                          !selectionMode &&
+                          (conversation.type === 'group' || conversation.type === 'direct') &&
+                          hasOpenGroupMember
+                            ? rowAvatar
+                            : undefined
+                        }
+                        getAvatarChatShortcut={getAvatarShortcut}
+                        onAvatarContextMenu={!selectionMode ? rowAvatarMenu : undefined}
+                      />
+                    </Fragment>,
+                  );
+                  {
+                    const children = out.splice(blockStart);
+                    const node = (
+                      <div
+                        className={cn(
+                          'weq-virtual-timeline-row',
+                          jumpRequestMessageId === message.id && 'is-search-hit',
+                        )}
+                        role="listitem"
+                        aria-posinset={rowPosition + 1}
+                        aria-setsize={
+                          foldEnabled ? foldProjection.rows.length : visibleMessages.length
+                        }
+                        key={virtualRow.key}
+                        data-index={rowPosition}
+                        data-weq-motion-key={virtualRow.key}
+                        data-weq-motion-state={layoutState}
+                        data-weq-fold-id={displayRow?.foldGroupId}
+                        data-weq-fold-member={displayRow?.foldGroupId ? '' : undefined}
+                        data-weq-fold-tail={displayRow?.isTailInFoldWithoutFooter ? '' : undefined}
+                        data-weq-sync-placeholder={
+                          message.emptyKind === 'syncPlaceholder' ? '' : undefined
+                        }
+                        style={{ paddingBlockEnd: rowSpacing(rowPosition) }}
+                        ref={timeline.measure}
+                      >
+                        {children}
+                      </div>
+                    );
+                    rowCache.set(rowPosition, { key: virtualRow.key, node });
+                    out.push(node);
+                  }
+                });
+                return (
+                  <div
+                    ref={captureTimelineContent}
+                    className={cn('weq-virtual-timeline', timeline.enabled && 'is-windowed')}
+                    data-sticky-avatars={stickyAvatar ? '' : undefined}
+                    role="list"
+                    aria-label="聊天消息"
+                    data-total-items={
+                      foldEnabled ? foldProjection.rows.length : visibleMessages.length
+                    }
+                    data-prewarm-enabled={timeline.prewarmEnabled || undefined}
+                  >
+                    {preview}
+                    {out}
+                    {stickyAvatar}
+                  </div>
+                );
+              })()
+            )}
+            {pagingLoadError === 'newer' && !loadingNewer ? (
+              <MessageLoadFailure>后续聊天记录暂时无法加载</MessageLoadFailure>
+            ) : null}
+            {pendingActions['timeline:poke'] ? (
+              <div className="weq-inline-interaction-pending" role="status" aria-label="正在戳一戳">
+                <span className="weq-message-sending">
+                  <Loader2 size={15} />
+                </span>
+              </div>
+            ) : null}
+            <div ref={endRef} />
+          </div>
+        )}
+      </ChatTimeline>
+    );
+  }, [
+    activeContextMessageId,
+    atLatest,
+    autoFollowLatestMessages,
+    captureTimeline,
+    chatMessagePrewarmMiB,
+    collapseFoldGroup,
+    composerVisible,
+    conversation,
+    conversationScope,
+    currentPreference.blocked,
+    deletedKeys,
+    displaySelectableOrder,
+    displayedSelectedIds,
+    displayedUnreadBoundaryId,
+    emptyTimeline,
+    endRef,
+    expandFoldGroup,
+    foldEnabled,
+    foldProjection,
+    getAvatarShortcut,
+    groupPositions,
+    hasOpenGapMessages,
+    hasOpenGroupMember,
+    hasRepeatMessage,
+    isTimelineMessageHidden,
+    jumpMissing,
+    jumpRequestMessageId,
+    jumpRequestRevision,
+    keepLatestInView,
+    loadError,
+    loading,
+    loadingNewer,
+    loadingOlder,
+    marquee.box,
+    marquee.dragging,
+    marquee.previewIds,
+    messageRenderers,
+    messageScrollRef,
+    observeMessageVisibility,
+    onMissingScrollTarget,
+    pagingLoadError,
+    pendingActions,
+    pinnedToLatest,
+    previewGapIndex,
+    reactionBlockedReason,
+    reactionFeedback.pending,
+    readOnly,
+    renderStickyAvatar,
+    repeatMessageId,
+    repeating,
+    restrictedSource,
+    rowAction,
+    rowAvatar,
+    rowAvatarMenu,
+    rowContext,
+    rowDismiss,
+    rowLongPress,
+    rowOpenDeviceDetails,
+    rowReaction,
+    rowReedit,
+    rowRestore,
+    rowStart,
+    rowSwipeReply,
+    rowToggle,
+    selectedIds,
+    selectionMode,
+    sendAvailable,
+    sendGateReason,
+    sending,
+    showSenderNames,
+    stableGetGapSelectionProps,
+    stableHandleMessageScroll,
+    stableHandleTimelineKeyDown,
+    stableIsGapSelected,
+    stableMarqueePointerDownCapture,
+    stableMarqueeScrollCapture,
+    stableMessageCanRepeat,
+    stableMessageReactionBlockedReason,
+    stableOpenFoldContextMenu,
+    stableOpenGapMessages,
+    stableOutgoingActionBlockReason,
+    stableQuoteBlockReason,
+    stableRepeatMessageFor,
+    stableTimelineMessageAppearance,
+    stableToggleSelectFoldGroup,
+    stickyMessageAvatar,
+    swipeToQuote,
+    tabActive,
+    timelineContentRef,
+    timelineGaps,
+    timelineNotice,
+    translation,
+    translationScope,
+    unreadDividerDismissed,
+    unreadDividerScope,
+    user,
+    visibleMessages,
+    visibleUnreadBoundaryId,
+    visualSelectedIds,
+    waitingForEntry,
+  ]);
+
   if (!conversation) {
     return (
       <section className={cn('chat-empty')}>
@@ -7573,14 +8214,9 @@ function ChatPaneContent({
     );
   }
 
-  const showSenderNames = conversation.type !== 'direct';
   const bottomUnreadCount =
     readThroughViewport && unreadCount !== undefined ? Math.max(0, unreadCount) : newMessagePill;
   const showNewMessagePill = bottomUnreadCount > 0 && (newMessagePill > 0 || !atLatest);
-  const currentPreference = {
-    ...defaultConversationPreference,
-    ...preference,
-  };
   const composerActionRegistry = resolveComposerActionRegistry(composerActions);
   // 托盘附件和超级表情占用发送工具状态，只有超级表情会隐藏正文。
   const hasSingleSend = mediaAttachments.length > 0 || pendingSuperEmoji !== null;
@@ -7592,18 +8228,6 @@ function ChatPaneContent({
     : groupSpeechBlocked
       ? groupSpeechReason
       : '发送';
-  // 所有「发包类」操作（戳一戳 / 贴表情 / 撤回 / 群管理）与发送按钮共用同一套硬限制：
-  // QQ 在线且未完全离线 + 会话未被屏蔽 + 当前没有消息正在发送。渲染层不再各自放一套
-  // 宽松判断，避免「戳一戳能点、发送键却灰着」这类不一致。
-  const actionGateReason = !sendAvailable
-    ? sendBlockedReason || '在线能力受限，无法发送消息'
-    : currentPreference.blocked
-      ? '当前会话已被屏蔽'
-      : sending
-        ? '消息发送中，请稍候'
-        : null;
-  // 来源群禁言只限制在原地发送；转发另选目标，不使用此限制。
-  const sendGateReason = actionGateReason || (groupSpeechBlocked ? groupSpeechReason : null);
   // 图片 token 算正文，单发内容、引用和外部附件也可以独立发送。
   const hasSendableContent = hasComposerBody || hasSingleSend || hasQuote || hasExternalAttachments;
   const composerSendBlockedReason =
@@ -7662,14 +8286,6 @@ function ChatPaneContent({
     : actionGateReason
       ? `${actionGateReason}，暂不可戳一戳`
       : null;
-  const reactionBlockedReason =
-    conversation.type !== 'group'
-      ? '仅群消息支持贴表情'
-      : !sendAvailable
-        ? '在线能力受限，无法贴表情'
-        : actionGateReason
-          ? `${actionGateReason}，暂不可贴表情`
-          : null;
   const moderationBlockedReason = !sendAvailable
     ? '在线能力受限，无法撤回消息或执行群管理操作'
     : actionGateReason
@@ -7717,43 +8333,6 @@ function ChatPaneContent({
         : 0;
   const locationShareSelfUin = Number(user.identityValue);
   const mediaSendDisabled = Boolean(sendGateReason);
-  const repeatMessage = repeatTarget(messages, atLatest, (message) =>
-    deletedKeys.has(deletionIdentity(message.id)),
-  );
-  function messageCanRepeat(message: Message) {
-    return (
-      (conversation?.type === 'group' || conversation?.type === 'direct') &&
-      !grayTipOf(message) &&
-      canRepeatMessage(message)
-    );
-  }
-  async function repeatMessageFor(message: Message) {
-    if (
-      !conversation ||
-      !messageCanRepeat(message) ||
-      !onRepeatMessage ||
-      repeatBusy.current ||
-      sendGateReason ||
-      sending
-    )
-      return;
-    setContextMenu(null);
-    repeatBusy.current = true;
-    setRepeating(true);
-    try {
-      await onRepeatMessage(message, conversation);
-      await jumpAfterSuccessfulSend(conversation);
-    } catch (error) {
-      pushToast({
-        tone: 'error',
-        message: '重发失败',
-        detail: error instanceof Error ? error.message : String(error),
-      });
-    } finally {
-      repeatBusy.current = false;
-      setRepeating(false);
-    }
-  }
   const composerActionContext: ComposerActionContext = {
     conversation,
     blocked: currentPreference.blocked,
@@ -7812,10 +8391,10 @@ function ChatPaneContent({
   const specialEmojiProps = {
     disabled: mediaSendDisabled,
     disabledHint: sendTitle,
-    onSendBounce: (draft: BounceEmojiDraft) => void sendBounceEmoji(draft),
-    onSendPoke: (draft: PokeEmojiDraft) => void sendPokeEmoji(draft),
+    onSendBounce: stableSendBounceEmoji,
+    onSendPoke: stableSendPokeEmoji,
     randomFaces: randomFacesQuery.data?.items ?? [],
-    onSendRandom: (draft: RandomFaceDraft) => void sendRandomFace(draft),
+    onSendRandom: stableSendRandomFace,
   };
 
   const composerMenuActions = dataLine
@@ -7903,41 +8482,6 @@ function ChatPaneContent({
       : null;
   const directRelation = directHeaderConversation ? relationOf(peerProfile) : null;
   const directLuckyWord = directHeaderConversation ? luckyWordOf(peerProfile) : null;
-  function timelineMessageAppearance(message: Message, groupPosition?: MessageGroupPosition) {
-    const translationResult =
-      translation?.scope === translationScope && translation.id === message.id
-        ? translation
-        : undefined;
-    return {
-      message,
-      groupPosition,
-      conversation: conversation!,
-      user,
-      sender: resolveMessageSender(message, conversation!, user),
-      renderers: messageRenderers,
-      showSenderName: showSenderNames,
-      deleted: deletedKeys.has(deletionIdentity(message.id)),
-      deletedKind: message.deletedKind,
-      recallRevokerName: message.recallRevokerName,
-      textResultRevision: translationResult,
-      textResult: translationResult ? (
-        <MessageTextResult
-          label="译文"
-          error={translationResult.error}
-          onCollapse={() => setTranslation(null)}
-        >
-          <span
-            role="status"
-            data-privacy-sensitive={
-              Boolean(translationResult.value && !translationResult.error) || undefined
-            }
-          >
-            {translationResult.value ?? '正在翻译…'}
-          </span>
-        </MessageTextResult>
-      ) : undefined,
-    };
-  }
 
   async function copySelectedMessagesImage() {
     if (!conversation || messageImage.busy) return;
@@ -8063,7 +8607,6 @@ function ChatPaneContent({
     }
   }
 
-  const conversationScope = JSON.stringify([user.id, conversation.type, conversation.id]);
   const pane = (
     <section
       {...multi.rootProps}
@@ -8537,400 +9080,7 @@ function ChatPaneContent({
             : undefined
         }
       >
-        <ChatTimeline
-          messages={visibleMessages}
-          displayRows={foldEnabled ? foldProjection.rows : undefined}
-          onMissingScrollTarget={foldEnabled ? onMissingScrollTarget : undefined}
-          gaps={timelineGaps}
-          groupPositions={groupPositions}
-          orderedIds={displaySelectableOrder}
-          scrollRef={messageScrollRef}
-          contentRef={timelineContentRef}
-          scope={`${user.id}:${conversation.id}`}
-          active={tabActive}
-          live={atLatest}
-          followLive={mediaSettings.data?.autoFollowLatestMessages !== false}
-          pinnedToLatest={pinnedToLatest}
-          keepLatestInView={keepLatestInView}
-          loading={Boolean(loading || loadingOlder || loadingNewer)}
-          jumpRevision={jumpRequest?.revision}
-          deleted={deletedKeys}
-          isHidden={isTimelineMessageHidden}
-          unreadBoundary={visibleUnreadBoundaryId}
-          unreadBoundaryClosing={Boolean(displayedUnreadBoundaryId && unreadDividerDismissed)}
-          prewarmBudgetMiB={mediaSettings.data?.chatMessagePrewarmMiB}
-          ownSenderId={user.id}
-          selectionMode={selectionMode}
-          renderStickyAvatar={stickyMessageAvatar ? renderStickyAvatar : undefined}
-          observeMessageVisibility={observeMessageVisibility}
-        >
-          {(timeline, captureTimelineContent, rowSpacing, preview, rowCache, stickyAvatar) => (
-            <div
-              className={cn(
-                'message-scroll',
-                timeline.enabled && 'is-virtualized',
-                marquee.dragging && 'is-marquee-selecting',
-              )}
-              ref={captureTimeline}
-              data-snapshot-conversation={conversationScope}
-              data-latest-message-id={visibleMessages.at(-1)?.id}
-              tabIndex={0}
-              aria-label="聊天消息，方向键浏览消息，回车打开消息操作"
-              onKeyDown={handleTimelineKeyDown}
-              onScroll={handleMessageScroll}
-              {...marquee.handlers}
-            >
-              {timelineNotice}
-              {jumpMissing && !loadError ? <div role="status">该条记录已不在当前会话中</div> : null}
-              {loadError ? <MessageLoadFailure>{loadError}</MessageLoadFailure> : null}
-              {pagingLoadError === 'older' && !loadingOlder ? (
-                <MessageLoadFailure>更早的聊天记录暂时无法加载</MessageLoadFailure>
-              ) : null}
-              {marquee.box ? (
-                <div className="weq-message-marquee" aria-hidden style={marquee.box} />
-              ) : null}
-              {waitingForEntry ? (
-                <span className="sr-only" role="status">
-                  正在加载消息
-                </span>
-              ) : visibleMessages.length === 0 && !loadingNewer && !loadError ? (
-                (emptyTimeline ?? (
-                  <EmptyState
-                    title="还没有消息"
-                    body={composerVisible && !readOnly && sendAvailable ? '发出第一条消息。' : ''}
-                    icon={<MessageSquareText />}
-                  />
-                ))
-              ) : (
-                (() => {
-                  // 灰条分流 + 气泡组装统一走 messageRow 的 MessageRow —— 转发窗口与合成转发
-                  // 预览用的是同一份实现，所以三处的画法不会再各写一套。
-                  const renderLeadingDecorations = (
-                    anchorMessage: Message,
-                    previousMessage: Message | undefined,
-                  ) => {
-                    const gap = timelineGaps.get(anchorMessage.id);
-                    return (
-                      <>
-                        {gap ? (
-                          <MessageGapDivider
-                            key={`gap-${anchorMessage.id}`}
-                            id={gap.id}
-                            selectionMode={selectionMode}
-                            selected={displayedGapSelected(gap)}
-                            selectionProps={multi.itemProps(gap.id)}
-                            count={gap.count}
-                            autoFetch={gap.autoFetch}
-                            onOpen={
-                              conversation && onOpenGapMessages
-                                ? (automatic) =>
-                                    onOpenGapMessages(
-                                      {
-                                        conversation,
-                                        previousSeq: gap.previousSeq,
-                                        currentSeq: gap.currentSeq,
-                                        count: gap.count,
-                                      },
-                                      automatic,
-                                    )
-                                : undefined
-                            }
-                          />
-                        ) : null}
-                        <MessageTimeDivider
-                          value={anchorMessage.createdAt}
-                          visible={shouldShowMessageTime(
-                            previousMessage?.createdAt,
-                            anchorMessage.createdAt,
-                          )}
-                          animate={Boolean(anchorMessage.optimistic || anchorMessage.outgoingId)}
-                          precision={
-                            conversation.generated || anchorMessage.optimistic
-                              ? 'millisecond'
-                              : 'second'
-                          }
-                        />
-                        {anchorMessage.id === displayedUnreadBoundaryId ? (
-                          <div
-                            className="weq-unread-divider"
-                            role="separator"
-                            aria-label="以下为未读消息"
-                            aria-hidden={unreadDividerDismissed || undefined}
-                            data-closing={unreadDividerDismissed || undefined}
-                          >
-                            <div className="weq-unread-divider-content">
-                              <button
-                                className="weq-unread-divider-dismiss"
-                                type="button"
-                                aria-label="以下为未读消息，关闭未读分界线"
-                                disabled={unreadDividerDismissed}
-                                onClick={(event) => {
-                                  if (event.detail === 0)
-                                    messageScrollRef.current?.focus({ preventScroll: true });
-                                  setDismissedUnreadDivider({
-                                    scope: unreadDividerScope,
-                                    messageId: anchorMessage.id,
-                                  });
-                                }}
-                              >
-                                以下为未读消息
-                                <X
-                                  className="weq-unread-divider-close-icon"
-                                  size={12}
-                                  aria-hidden
-                                />
-                              </button>
-                            </div>
-                          </div>
-                        ) : null}
-                      </>
-                    );
-                  };
-                  const out: React.ReactNode[] = [];
-                  timeline.items.forEach((virtualRow) => {
-                    const rowPosition = virtualRow.index;
-                    const cached = rowCache.get(rowPosition);
-                    if (cached?.key === virtualRow.key) {
-                      out.push(cached.node);
-                      return;
-                    }
-                    const displayRow = foldEnabled ? foldProjection.rows[rowPosition] : undefined;
-                    if (displayRow && displayRow.kind !== 'message') {
-                      const selectionInfo =
-                        displayRow.kind === 'fold-collapsed'
-                          ? resolveFoldSelectionState(displayRow.group, displayedSelectedIds)
-                          : { state: 'none' as const, selectedCount: 0 };
-                      const firstMember = displayRow.group.members[0];
-                      const previousBeforeGroup =
-                        visibleMessages[displayRow.group.firstMemberIndex - 1];
-                      const node = (
-                        <div
-                          className="weq-virtual-timeline-row"
-                          role="listitem"
-                          aria-posinset={rowPosition + 1}
-                          aria-setsize={foldProjection.rows.length}
-                          key={virtualRow.key}
-                          data-index={rowPosition}
-                          data-weq-motion-key={virtualRow.key}
-                          data-weq-fold-id={displayRow.group.id}
-                          data-weq-fold-row-kind={displayRow.kind}
-                          style={{ paddingBlockEnd: rowSpacing(rowPosition) }}
-                          ref={timeline.measure}
-                        >
-                          {displayRow.kind !== 'fold-footer' && firstMember
-                            ? renderLeadingDecorations(firstMember, previousBeforeGroup)
-                            : null}
-                          <GrayTipFoldRow
-                            mode={
-                              displayRow.kind === 'fold-collapsed'
-                                ? 'collapsed'
-                                : displayRow.kind === 'fold-header'
-                                  ? 'header'
-                                  : 'footer'
-                            }
-                            group={displayRow.group}
-                            conversation={conversation ?? undefined}
-                            user={user}
-                            selectionMode={selectionMode}
-                            selectionState={selectionInfo.state}
-                            selectedCount={selectionInfo.selectedCount}
-                            onExpand={expandFoldGroup}
-                            onCollapse={collapseFoldGroup}
-                            onToggleSelect={toggleSelectFoldGroup}
-                            onContextMenu={openFoldContextMenu}
-                          />
-                        </div>
-                      );
-                      rowCache.set(rowPosition, { key: virtualRow.key, node });
-                      out.push(node);
-                      return;
-                    }
-                    const index = displayRow ? displayRow.messageIndex : rowPosition;
-                    const message = displayRow ? displayRow.message : visibleMessages[index];
-                    if (!message) return;
-                    const deleted = deletedKeys.has(deletionIdentity(message.id));
-                    const layoutState = message.qqElements?.some(
-                      ({ type }) => type === 'grayTipRevoke',
-                    )
-                      ? 'recall-tip'
-                      : message.deletedKind || deleted
-                        ? 'deleted'
-                        : message.recall
-                          ? 'recalled'
-                          : undefined;
-                    const blockStart = out.length;
-                    const previous = visibleMessages[index - 1];
-                    out.push(
-                      <Fragment key={virtualRow.key}>
-                        {!displayRow?.isFirstInFold
-                          ? renderLeadingDecorations(message, previous)
-                          : null}
-                        <MessageRow
-                          {...timelineMessageAppearance(message, groupPositions?.[index])}
-                          surface="timeline"
-                          active={activeContextMenu?.message.id === message.id}
-                          onRestore={rowRestore}
-                          onContextMenu={rowContext}
-                          onLongPress={rowLongPress}
-                          onSwipeReply={
-                            swipeToQuote &&
-                            composerVisible &&
-                            !readOnly &&
-                            !currentPreference.blocked &&
-                            !selectionMode &&
-                            !restrictedSource &&
-                            !outgoingActionBlockReason(message) &&
-                            !quoteBlockReason(message)
-                              ? rowSwipeReply
-                              : undefined
-                          }
-                          onAction={rowAction}
-                          onReedit={!readOnly && composerVisible ? rowReedit : undefined}
-                          onDismissUnsent={rowDismiss}
-                          onStartOutgoing={
-                            !sendAvailable || currentPreference.blocked ? undefined : rowStart
-                          }
-                          onOpenDeviceDetails={rowOpenDeviceDetails}
-                          repeatAction={
-                            !selectionMode &&
-                            onRepeatMessage &&
-                            repeatMessage?.id === message.id &&
-                            messageCanRepeat(message) ? (
-                              <button
-                                type="button"
-                                className="weq-message-repeat"
-                                title={
-                                  !sendAvailable
-                                    ? '在线能力受限，无法复读消息'
-                                    : sendGateReason || '发送一条相同的消息'
-                                }
-                                aria-label="+1，发送相同消息"
-                                disabled={Boolean(sendGateReason) || sending || repeating}
-                                aria-busy={repeating}
-                                onClick={(event) => {
-                                  event.stopPropagation();
-                                  void repeatMessageFor(message);
-                                }}
-                              >
-                                {repeating ? <Loader2 size={15} className="spin" /> : '+1'}
-                              </button>
-                            ) : undefined
-                          }
-                          selectionMode={selectionMode && !message.generatedPending}
-                          selected={
-                            (selectionMode || Boolean(marquee.previewIds)) &&
-                            displayedSelectedIds.has(message.id)
-                          }
-                          onToggleSelect={rowToggle}
-                          onReactionChange={rowReaction}
-                          reactionBlockedReason={messageReactionBlockedReason(message)}
-                          reactionBusy={reactionFeedback.pending?.messageId === message.id}
-                          reactionPending={
-                            reactionFeedback.pending?.messageId === message.id
-                              ? reactionFeedback.pending
-                              : undefined
-                          }
-                          pendingAction={
-                            pendingActions[message.id] ? (
-                              <span
-                                className="weq-msg-status-tag is-pending"
-                                role="status"
-                                aria-label={pendingActions[message.id]}
-                                title={pendingActions[message.id]}
-                              >
-                                <Loader2 size={12} className="weq-spin" aria-hidden />
-                                <span>
-                                  {pendingActions[message.id] === '正在撤回消息'
-                                    ? '撤回中…'
-                                    : pendingActions[message.id]}
-                                </span>
-                              </span>
-                            ) : undefined
-                          }
-                          onAvatarClick={
-                            !selectionMode &&
-                            (conversation.type === 'group' || conversation.type === 'direct') &&
-                            effectiveOpenGroupMember
-                              ? rowAvatar
-                              : undefined
-                          }
-                          getAvatarChatShortcut={getAvatarShortcut}
-                          onAvatarContextMenu={!selectionMode ? rowAvatarMenu : undefined}
-                        />
-                      </Fragment>,
-                    );
-                    {
-                      const children = out.splice(blockStart);
-                      const node = (
-                        <div
-                          className={cn(
-                            'weq-virtual-timeline-row',
-                            jumpRequest?.messageId === message.id && 'is-search-hit',
-                          )}
-                          role="listitem"
-                          aria-posinset={rowPosition + 1}
-                          aria-setsize={
-                            foldEnabled ? foldProjection.rows.length : visibleMessages.length
-                          }
-                          key={virtualRow.key}
-                          data-index={rowPosition}
-                          data-weq-motion-key={virtualRow.key}
-                          data-weq-motion-state={layoutState}
-                          data-weq-fold-id={displayRow?.foldGroupId}
-                          data-weq-fold-member={displayRow?.foldGroupId ? '' : undefined}
-                          data-weq-fold-tail={
-                            displayRow?.isTailInFoldWithoutFooter ? '' : undefined
-                          }
-                          data-weq-sync-placeholder={
-                            message.emptyKind === 'syncPlaceholder' ? '' : undefined
-                          }
-                          style={{ paddingBlockEnd: rowSpacing(rowPosition) }}
-                          ref={timeline.measure}
-                        >
-                          {children}
-                        </div>
-                      );
-                      rowCache.set(rowPosition, { key: virtualRow.key, node });
-                      out.push(node);
-                    }
-                  });
-                  return (
-                    <div
-                      ref={captureTimelineContent}
-                      className={cn('weq-virtual-timeline', timeline.enabled && 'is-windowed')}
-                      data-sticky-avatars={stickyAvatar ? '' : undefined}
-                      role="list"
-                      aria-label="聊天消息"
-                      data-total-items={
-                        foldEnabled ? foldProjection.rows.length : visibleMessages.length
-                      }
-                      data-prewarm-enabled={timeline.prewarmEnabled || undefined}
-                    >
-                      {preview}
-                      {out}
-                      {stickyAvatar}
-                    </div>
-                  );
-                })()
-              )}
-              {pagingLoadError === 'newer' && !loadingNewer ? (
-                <MessageLoadFailure>后续聊天记录暂时无法加载</MessageLoadFailure>
-              ) : null}
-              {pendingActions['timeline:poke'] ? (
-                <div
-                  className="weq-inline-interaction-pending"
-                  role="status"
-                  aria-label="正在戳一戳"
-                >
-                  <span className="weq-message-sending">
-                    <Loader2 size={15} />
-                  </span>
-                </div>
-              ) : null}
-              <div ref={endRef} />
-            </div>
-          )}
-        </ChatTimeline>
+        {chatTimelineElement}
         {messageImage.portal}
       </IntentSenseProvider>
       {loadingOlder ? (
@@ -9818,12 +9968,12 @@ function ChatPaneContent({
           {emojiOpen && !mobileComposerExpanded ? (
             <EmojiPanel
               panelRef={emojiPanelRef}
-              onSelect={selectPanelEmoji}
+              onSelect={stableSelectPanelEmoji}
               onInsert={(item) => insertEmoji(item)}
               onSendInBubble={(item) =>
                 sendDirectEmoji(item, { wrapInBubble: true, omitQuote: true })
               }
-              onSelectSuper={stageSuperEmoji}
+              onSelectSuper={stableStageSuperEmoji}
               {...specialEmojiProps}
               onInsertCustomEmoji={
                 canInsertCustomEmoji ? (file) => void addFiles([file], 'emoji') : undefined

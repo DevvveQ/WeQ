@@ -319,3 +319,120 @@ it('软键盘已弹出时交接给底部面板会立刻恢复整屏高度，并�
     element.remove();
   }
 });
+
+it('按最近一次软键盘高度同步 --weq-mobile-panel-height（夹在 280–380px，默认 348px），并在键盘已进入收起动画时也能安全交接', () => {
+  const viewport = Object.assign(new EventTarget(), { height: 844, offsetTop: 0, scale: 1 });
+  vi.stubGlobal('visualViewport', viewport);
+  vi.stubGlobal('innerHeight', 844);
+  vi.stubGlobal('webkit', {
+    messageHandlers: { weqKeyboard: { postMessage: () => {} } },
+  });
+  window.weqRemoteKeyboard = {
+    phase: 'settle',
+    height: 0,
+    target: 0,
+    durationMs: 0,
+    easing: '',
+    safeBottom: 34,
+  };
+  const element = document.createElement('div');
+  element.className = 'app-shell-root';
+  const pane = document.createElement('div');
+  pane.className = 'chat-pane';
+  const composer = document.createElement('div');
+  composer.className = 'composer';
+  pane.append(composer);
+  element.append(pane);
+  document.body.append(element);
+
+  const stop = observeMobileWebViewport(element);
+  try {
+    expect(element.style.getPropertyValue('--weq-mobile-panel-height')).toBe('348px');
+
+    // 下界钳制：220px → 280px
+    window.weqRemoteKeyboard = {
+      phase: 'settle',
+      height: 220,
+      target: 220,
+      durationMs: 0,
+      easing: '',
+      safeBottom: 34,
+    };
+    window.dispatchEvent(new Event('weq-remote-keyboard'));
+    expect(element.style.getPropertyValue('--weq-mobile-panel-height')).toBe('280px');
+
+    // 上界钳制：440px → 380px
+    window.weqRemoteKeyboard = {
+      phase: 'settle',
+      height: 440,
+      target: 440,
+      durationMs: 0,
+      easing: '',
+      safeBottom: 34,
+    };
+    window.dispatchEvent(new Event('weq-remote-keyboard'));
+    expect(element.style.getPropertyValue('--weq-mobile-panel-height')).toBe('380px');
+
+    // 区间内高度原样保留：312px
+    window.weqRemoteKeyboard = {
+      phase: 'settle',
+      height: 312,
+      target: 312,
+      durationMs: 0,
+      easing: '',
+      safeBottom: 34,
+    };
+    window.dispatchEvent(new Event('weq-remote-keyboard'));
+    expect(element.style.getPropertyValue('--weq-mobile-panel-height')).toBe('312px');
+
+    // 竞态：若原生键盘在 blur 后先发来收起 start（附带 translate3d），紧随其后的面板交接仍应清掉位移。
+    window.weqRemoteKeyboard = {
+      phase: 'start',
+      height: 312,
+      target: 0,
+      durationMs: 0,
+      easing: '',
+      safeBottom: 34,
+    };
+    window.dispatchEvent(new Event('weq-remote-keyboard'));
+    expect(composer.style.transform).toContain('translate3d(0, -278px, 0)');
+    handoffMobileKeyboardToPanel();
+    expect(composer.style.transform).toBe('');
+    expect(element.hasAttribute('data-weq-keyboard-animating')).toBe(false);
+    expect(element.style.getPropertyValue('--weq-mobile-viewport-height')).toBe('844px');
+    expect(element.style.getPropertyValue('--weq-mobile-panel-height')).toBe('312px');
+  } finally {
+    stop();
+    expect(element.style.getPropertyValue('--weq-mobile-panel-height')).toBe('');
+    delete window.weqRemoteKeyboard;
+    delete (window as unknown as { webkit?: unknown }).webkit;
+    element.remove();
+  }
+});
+
+it('visualViewport 键盘态同样记录并钳制 --weq-mobile-panel-height', () => {
+  const viewport = Object.assign(new EventTarget(), { height: 844, offsetTop: 0, scale: 1 });
+  vi.stubGlobal('visualViewport', viewport);
+  vi.stubGlobal('innerHeight', 844);
+  vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: true }));
+  const element = document.createElement('div');
+  element.className = 'app-shell-root';
+  const editor = document.createElement('textarea');
+  element.append(editor);
+  document.body.append(element);
+
+  const stop = observeMobileWebViewport(element);
+  try {
+    expect(element.style.getPropertyValue('--weq-mobile-panel-height')).toBe('348px');
+    editor.focus();
+    viewport.height = 514;
+    viewport.dispatchEvent(new Event('resize'));
+    expect(element.style.getPropertyValue('--weq-mobile-panel-height')).toBe('330px');
+    handoffMobileKeyboardToPanel();
+    expect(element.style.getPropertyValue('--weq-mobile-viewport-height')).toBe('844px');
+    expect(element.style.getPropertyValue('--weq-mobile-panel-height')).toBe('330px');
+  } finally {
+    stop();
+    element.remove();
+  }
+});
