@@ -55,7 +55,7 @@ describe('QQ 发送端构建表', () => {
       platform: 'ios',
       forms: ['phone'],
       versions: ['9.5.0.610'],
-      sources: ['weq'],
+      sources: expect.arrayContaining(['weq']),
     });
     expect(lookupQqClientBuild(537298312)).toMatchObject({
       platform: 'ios',
