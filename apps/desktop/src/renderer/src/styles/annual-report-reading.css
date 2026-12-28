@@ -7,6 +7,7 @@
   height: var(--weq-mobile-viewport-height, 100dvh);
 }
 .weq-report-root:is([data-immersive='true'], :fullscreen) {
+  --weq-window-safe-top: 0px;
   padding: var(--weq-safe-top, env(safe-area-inset-top, 0px))
     var(--weq-safe-right, env(safe-area-inset-right, 0px))
     var(--weq-safe-bottom, env(safe-area-inset-bottom, 0px))

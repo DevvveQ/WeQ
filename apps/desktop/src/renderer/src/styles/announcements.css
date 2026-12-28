@@ -217,6 +217,8 @@
 :where(html[data-weq-layout='single']) .weq-workspace-page-fallback:has(.weq-announcements-panel) {
   inset: 0;
   z-index: 120;
+  padding-top: var(--weq-safe-top, env(safe-area-inset-top, 0px));
+  --weq-window-safe-top: 0px;
 }
 
 :where(html[data-weq-layout='single']) .weq-announcements-panel.weq-modal {
@@ -224,7 +226,6 @@
   max-height: none;
   border: 0;
   border-radius: 0;
-  padding-top: env(safe-area-inset-top);
   padding-bottom: env(safe-area-inset-bottom);
 }
 

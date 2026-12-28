@@ -218,3 +218,85 @@ it('补读早到布局，原地更新并在全屏或卸载时清除，不替换�
   expect(header.hasAttribute('data-weq-window-chrome')).toBe(false);
   expect(document.documentElement.style.getPropertyValue('--weq-window-header-top')).toBe('');
 });
+
+it('覆盖竖屏详情/侧栏/公告/切号/沉浸年报等顶栏选择器并响应属性切换', async () => {
+  const shell = document.createElement('div');
+  shell.className = 'app-shell-root weq-web-shell';
+  const makeHeader = (parent: Element, tag: string, className: string) => {
+    const node = document.createElement(tag);
+    node.className = className;
+    vi.spyOn(node, 'getBoundingClientRect').mockReturnValue({
+      ...wide,
+      width: 1000,
+      height: 56,
+    } as DOMRect);
+    parent.append(node);
+    return node;
+  };
+  const pageHead = makeHeader(shell, 'header', 'weq-page-head');
+  const luckyHeader = makeHeader(shell, 'header', 'weq-lucky-word-header');
+  const marketHead = makeHeader(shell, 'header', 'weq-market-head');
+  const backupHeader = makeHeader(shell, 'header', 'weq-phone-backup-header');
+  const monitorHead = makeHeader(shell, 'header', 'weq-monitor-head');
+  const groupDialog = document.createElement('section');
+  groupDialog.className = 'group-album-dialog';
+  const groupHeader = makeHeader(groupDialog, 'header', '');
+  shell.append(groupDialog);
+
+  const reportRoot = document.createElement('div');
+  reportRoot.className = 'weq-report-root';
+  const reportChrome = makeHeader(reportRoot, 'div', 'weq-report-chrome');
+  shell.append(reportRoot);
+
+  const announcementsHead = makeHeader(document.body, 'header', 'weq-announcements-head');
+  const accountTools = makeHeader(document.body, 'div', 'weq-remote-account-tools weq-web-shell');
+  document.body.append(shell);
+
+  vi.spyOn(document.documentElement, 'clientWidth', 'get').mockReturnValue(1000);
+  const frames: FrameRequestCallback[] = [];
+  vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+    frames.push(callback);
+    return frames.length;
+  });
+  const flushFrames = async () => {
+    await Promise.resolve();
+    while (frames.length) frames.shift()!(0);
+  };
+  window.weqRemoteWindowLayout = { ...layout, topRight: { width: 28, height: 32 } };
+
+  const stop = observeRemoteWindowLayout(document);
+  try {
+    for (const node of [
+      pageHead,
+      announcementsHead,
+      groupHeader,
+      luckyHeader,
+      marketHead,
+      backupHeader,
+      monitorHead,
+      accountTools,
+    ]) {
+      expect(node.hasAttribute('data-weq-window-chrome')).toBe(true);
+      expect(node.style.getPropertyValue('--weq-window-chrome-left')).toBe('108px');
+      expect(node.style.getPropertyValue('--weq-window-chrome-right')).toBe('36px');
+    }
+    expect(reportChrome.hasAttribute('data-weq-window-chrome')).toBe(false);
+
+    reportRoot.setAttribute('data-immersive', 'true');
+    await flushFrames();
+    expect(reportChrome.hasAttribute('data-weq-window-chrome')).toBe(true);
+    expect(reportChrome.style.getPropertyValue('--weq-window-chrome-left')).toBe('108px');
+
+    reportRoot.removeAttribute('data-immersive');
+    await flushFrames();
+    expect(reportChrome.hasAttribute('data-weq-window-chrome')).toBe(false);
+
+    // 切换 data-mobile-workspace-detail-open 也会触发重新测量。
+    const spy = vi.spyOn(pageHead, 'getBoundingClientRect');
+    shell.setAttribute('data-mobile-workspace-detail-open', '');
+    await flushFrames();
+    expect(spy).toHaveBeenCalled();
+  } finally {
+    stop();
+  }
+});

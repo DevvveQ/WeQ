@@ -84,6 +84,15 @@ const chromeSelector = [
   '.weq-web-shell .app-shell > .app-rail',
   '.weq-web-shell .weq-mobile-settings-header',
   '.weq-web-shell .weq-profile-page-toolbar',
+  '.weq-web-shell .weq-page-head',
+  '.weq-announcements-head',
+  '.weq-web-shell .group-album-dialog > header',
+  '.weq-web-shell .weq-lucky-word-header',
+  '.weq-web-shell .weq-market-head',
+  '.weq-web-shell .weq-phone-backup-header',
+  '.weq-web-shell .weq-monitor-head',
+  '.weq-remote-account-tools',
+  '.weq-report-root[data-immersive="true"] .weq-report-chrome',
   '.weq-preview-header',
 ].join(',');
 
@@ -152,7 +161,14 @@ export function observeRemoteWindowLayout(doc: Document): () => void {
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ['class', 'hidden', 'data-mobile-detail', 'data-mobile-workspace'],
+      attributeFilter: [
+        'class',
+        'hidden',
+        'data-mobile-detail',
+        'data-mobile-workspace',
+        'data-mobile-workspace-detail-open',
+        'data-immersive',
+      ],
     });
     const current = new Set(doc.querySelectorAll<HTMLElement>(chromeSelector));
     for (const node of targets) {
@@ -208,7 +224,7 @@ export function observeRemoteWindowLayout(doc: Document): () => void {
         return (
           record.target instanceof Element &&
           (record.target.matches(
-            `${chromeSelector}, .app-shell-root, .weq-dialog-layer, .weq-workspace-page`,
+            `${chromeSelector}, .app-shell-root, .weq-dialog-layer, .weq-workspace-page, .weq-report-root`,
           ) ||
             chromeAncestors.has(record.target))
         );
