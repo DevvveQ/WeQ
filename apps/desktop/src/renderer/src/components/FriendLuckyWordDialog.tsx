@@ -271,25 +271,53 @@ function Library({
       </div>
       {draw.data && (
         <div className="weq-lucky-word-draw-overlay" role="dialog" aria-label="抽取结果">
-          <div className="weq-lucky-word-draw-card is-result">
-            {draw.data.card?.image && (
-              <img src={draw.data.card.image} alt="" referrerPolicy="no-referrer" />
-            )}
-            {!draw.data.card && draw.data.limitReached ? (
+          {draw.data.card ? (
+            <div className="weq-lucky-word-draw-card is-result">
+              {draw.data.card.image && (
+                <img src={draw.data.card.image} alt="" referrerPolicy="no-referrer" />
+              )}
+              <strong>{`抽中了 ${draw.data.card.name}`}</strong>
+              <p>{draw.data.description}</p>
+              <button type="button" className="weq-lucky-word-primary" onClick={() => draw.reset()}>
+                知道了
+              </button>
+            </div>
+          ) : draw.data.limitReached ? (
+            <div className="weq-lucky-word-draw-card is-result">
               <CalendarClock size={30} aria-hidden />
-            ) : null}
-            <strong>
-              {draw.data.card
-                ? `抽中了 ${draw.data.card.name}`
-                : draw.data.limitReached
-                  ? '今日抽取次数已用完'
-                  : '这次没抽中'}
-            </strong>
-            <p>{draw.data.description}</p>
-            <button type="button" className="weq-lucky-word-primary" onClick={() => draw.reset()}>
-              知道了
-            </button>
-          </div>
+              <strong>今日抽取次数已用完</strong>
+              <p>明天再来试试吧。</p>
+              <button type="button" className="weq-lucky-word-primary" onClick={() => draw.reset()}>
+                知道了
+              </button>
+            </div>
+          ) : (
+            <div className="weq-lucky-word-draw-card is-result">
+              <Shuffle size={30} aria-hidden />
+              <strong>这次没抽中</strong>
+              <p>再抽一次试试，可能就中了。</p>
+              <div className="weq-lucky-word-draw-actions">
+                <button
+                  type="button"
+                  className="weq-lucky-word-primary"
+                  disabled={busy || exhausted}
+                  onClick={() => {
+                    draw.reset();
+                    void change();
+                  }}
+                >
+                  {draw.isLoading ? '抽取中…' : '再抽一次'}
+                </button>
+                <button
+                  type="button"
+                  className="weq-lucky-word-secondary"
+                  onClick={() => draw.reset()}
+                >
+                  关闭
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
     </>
