@@ -157,9 +157,9 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 9px 11px;
+  padding: 8px 10px;
   border: 1px solid transparent;
-  border-radius: 11px;
+  border-radius: 13px;
   background: color-mix(in srgb, var(--weq-bg-surface) 60%, transparent);
   backdrop-filter: blur(10px);
   cursor: pointer;
@@ -189,7 +189,7 @@
   width: 32px;
   height: 32px;
   flex: none;
-  border-radius: 9px;
+  border-radius: 4px;
   background: color-mix(in srgb, var(--weq-accent-effective) 12%, transparent);
   color: var(--weq-accent-effective);
   transition:
@@ -3469,9 +3469,9 @@ html[data-theme='dark'] .weq-related-stage {
   flex-direction: column;
   align-items: center;
   gap: 5px;
-  padding: 8px 6px;
+  padding: 6px;
   border: 1px solid rgba(0, 0, 0, 0.06);
-  border-radius: 10px;
+  border-radius: 12px;
   background: rgba(255, 255, 255, 0.5);
 }
 
@@ -3489,7 +3489,7 @@ html[data-theme='dark'] .weq-related-stage {
       transparent 0
     )
     0 0 / 14px 14px;
-  border-radius: 8px;
+  border-radius: 5px;
   overflow: hidden;
 }
 
@@ -3737,9 +3737,9 @@ html[data-theme='dark'] .weq-mpack-emoji {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 8px;
+  padding: 6px;
   border: 1px solid rgba(0, 0, 0, 0.07);
-  border-radius: 10px;
+  border-radius: 12px;
   background: rgba(255, 255, 255, 0.55);
   cursor: pointer;
   transition:
@@ -3755,7 +3755,7 @@ html[data-theme='dark'] .weq-mpack-emoji {
 .weq-filecard-thumb {
   position: relative;
   aspect-ratio: 4 / 3;
-  border-radius: 7px;
+  border-radius: 5px;
   overflow: hidden;
   display: flex;
   align-items: center;
@@ -3866,9 +3866,9 @@ html[data-theme='dark'] .weq-mpack-emoji {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 8px 10px;
+  padding: 6px 8px;
   border: 1px solid rgba(0, 0, 0, 0.06);
-  border-radius: 9px;
+  border-radius: 11px;
   background: rgba(255, 255, 255, 0.5);
   cursor: pointer;
   transition:
@@ -3891,7 +3891,7 @@ html[data-theme='dark'] .weq-mpack-emoji {
   flex: 0 0 auto;
   width: 38px;
   height: 38px;
-  border-radius: 7px;
+  border-radius: 4px;
   overflow: hidden;
   display: flex;
   align-items: center;

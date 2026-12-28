@@ -1,6 +1,6 @@
 /* 桌面分栏留出底色。保留栏宽、拖动手柄坐标和消息列表的滚动容器。 */
 html[data-theme][data-component-style='yunli']:not([data-weq-layout='single']) .app-shell-root {
-  --weq-pane-gap: 8px;
+  --weq-pane-gap: 6px;
   --weq-pane-frame: var(--weq-qqnt-chrome, var(--weq-bg-muted, var(--muted)));
 }
 html[data-theme][data-component-style='yunli']:not([data-weq-layout='single'])
@@ -46,10 +46,10 @@ html[data-theme][data-component-style='yunli']:not([data-weq-layout='single'])
   .chat-main
   .chat-pane:not(.composer-collapsed)
   > .composer:not(.selection-mode) {
-  margin: 0 var(--weq-pane-gap, 8px) var(--weq-pane-gap, 8px);
+  margin: 0 var(--weq-pane-gap, 6px) var(--weq-pane-gap, 6px);
   --composer-side-inset: 14px;
   border: 1px solid var(--weq-border-subtle);
-  border-radius: var(--weq-radius-card);
+  border-radius: max(0px, calc(var(--weq-pane-radius) - var(--weq-pane-gap, 6px)));
   background: color-mix(
     in srgb,
     var(--weq-bar-surface, var(--weq-bg-surface)) 84%,
@@ -68,10 +68,11 @@ html[data-theme][data-component-style='yunli']:not([data-weq-layout='single'])
   .chat-main
   .chat-pane:not(.composer-collapsed)
   > .weq-int-suggest {
-  margin: 0 var(--weq-pane-gap, 8px);
+  margin: 0 var(--weq-pane-gap, 6px);
   border: 1px solid var(--weq-border-subtle);
   border-bottom: 0;
-  border-radius: var(--weq-radius-card) var(--weq-radius-card) 0 0;
+  border-radius: max(0px, calc(var(--weq-pane-radius) - var(--weq-pane-gap, 6px)))
+    max(0px, calc(var(--weq-pane-radius) - var(--weq-pane-gap, 6px))) 0 0;
   overflow: hidden;
   background: color-mix(
     in srgb,

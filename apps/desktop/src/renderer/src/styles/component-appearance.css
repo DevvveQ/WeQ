@@ -36,6 +36,12 @@
 }
 
 :is(html[data-component-style='retro'], [data-component-preview='retro']) {
+  --weq-pane-radius: 0px;
+  --weq-radius-card: 0px;
+  --weq-radius-row: 0px;
+  --weq-radius-control: 0px;
+  --weq-radius-inset: 0px;
+  --weq-bubble-radius: 0px;
   --weq-skin-radius: 0px;
   --weq-skin-border-width: 2px;
   --weq-skin-input-radius: 0px;
@@ -215,7 +221,7 @@ html[data-theme][data-component-style='yunli']:not([data-weq-layout='single'])
     .confirm-dialog,
     .weq-qr-dialog
   ) {
-  --weq-window-radius: var(--weq-pane-radius, 17px);
+  --weq-window-radius: var(--weq-pane-radius, 18px);
   border-radius: var(--weq-window-radius);
 }
 
@@ -594,14 +600,20 @@ html:where([data-weq-layout='single'])[data-density='compact']
   }
 }
 .weq-style-option {
+  --weq-style-option-pad: 6px;
+  --weq-style-option-radius: var(--weq-radius-card, 8px);
+  --weq-style-preview-frame-radius: max(
+    0px,
+    calc(var(--weq-style-option-radius) - var(--weq-style-option-pad) - 1px)
+  );
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: max-content 1fr;
   min-width: 0;
   gap: 8px;
-  padding: 8px;
+  padding: var(--weq-style-option-pad);
   border: 1px solid var(--weq-border-strong);
-  border-radius: 8px;
+  border-radius: var(--weq-style-option-radius);
   background: transparent;
   color: var(--weq-fg-primary);
   cursor: pointer;
@@ -648,7 +660,7 @@ html:where([data-weq-layout='single'])[data-density='compact']
   min-width: 0;
   padding: 7px;
   border: 1px solid var(--weq-border-subtle);
-  border-radius: var(--weq-skin-input-radius);
+  border-radius: var(--weq-style-preview-frame-radius, var(--weq-skin-input-radius));
   background: var(--weq-preview-canvas);
   color: var(--weq-fg-primary);
 }
@@ -664,7 +676,6 @@ html:where([data-weq-layout='single'])[data-density='compact']
 .weq-style-preview[data-component-preview='yunli'] {
   --weq-preview-row-radius: var(--weq-radius-row);
   --weq-preview-button-radius: var(--weq-radius-control);
-  border-radius: var(--weq-radius-card);
   border-color: transparent;
   background: var(--weq-qqnt-chrome);
 }

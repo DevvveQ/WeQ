@@ -482,13 +482,14 @@ html[data-theme='dark'] .weq-mf-preview {
 
 /* ── 右键菜单 ─────────────────────────────────────────────────────────── */
 .weq-mf-menu {
+  --weq-menu-pad: 4px;
   position: fixed;
   display: flex;
   flex-direction: column;
   min-width: 154px;
-  padding: 5px;
+  padding: var(--weq-menu-pad);
   border: 1px solid var(--weq-border-subtle);
-  border-radius: 10px;
+  border-radius: var(--weq-skin-popup-radius, 10px);
   background: var(--weq-bg-surface);
   box-shadow: 0 14px 34px rgba(0, 0, 0, 0.22);
 }
@@ -499,7 +500,14 @@ html[data-theme='dark'] .weq-mf-preview {
   gap: 8px;
   padding: 7px 10px;
   border: 0;
-  border-radius: 7px;
+  border-radius: max(
+    0px,
+    calc(
+      var(--weq-skin-popup-radius, 10px) -
+      var(--weq-menu-pad, 4px) -
+      var(--weq-skin-popup-border-width, 1px)
+    )
+  );
   color: var(--weq-fg-primary);
   font-size: 13px;
   text-align: left;
@@ -1156,9 +1164,9 @@ html[data-theme='dark'] .weq-mf-preview {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 8px;
+  padding: 6px;
   border: 1px dashed color-mix(in srgb, var(--weq-accent-effective) 34%, transparent);
-  border-radius: 10px;
+  border-radius: 14px;
   background: color-mix(in srgb, var(--weq-accent-effective) 4%, transparent);
 }
 
@@ -1171,7 +1179,7 @@ html[data-theme='dark'] .weq-mf-preview {
   max-width: 260px;
   padding: 10px 12px;
   border: 1px solid var(--weq-border-subtle);
-  border-radius: 12px;
+  border-radius: 7px;
   background: var(--weq-bg-surface);
 }
 

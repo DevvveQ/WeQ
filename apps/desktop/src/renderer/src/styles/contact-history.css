@@ -49,6 +49,7 @@
   outline-offset: 2px;
 }
 .contact-history-filter-menu {
+  --weq-menu-pad: 4px;
   position: absolute;
   inset-inline-start: 0;
   top: calc(100% + 4px);
@@ -59,9 +60,9 @@
   max-width: min(320px, 80vw);
   max-height: 280px;
   overflow: auto;
-  padding: 4px;
+  padding: var(--weq-menu-pad);
   border: 1px solid var(--weq-border-subtle);
-  border-radius: 8px;
+  border-radius: var(--weq-skin-popup-radius, 8px);
   background: var(--weq-bg-surface);
   box-shadow: var(--weq-shadow-card);
 }
@@ -69,7 +70,14 @@
   flex: 0 0 auto;
   padding: 7px 10px;
   border: 0;
-  border-radius: 5px;
+  border-radius: max(
+    0px,
+    calc(
+      var(--weq-skin-popup-radius, 8px) -
+      var(--weq-menu-pad, 4px) -
+      var(--weq-skin-popup-border-width, 1px)
+    )
+  );
   background: transparent;
   color: var(--weq-fg-primary);
   font: inherit;

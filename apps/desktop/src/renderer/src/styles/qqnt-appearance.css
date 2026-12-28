@@ -21,6 +21,7 @@
   --weq-skin-radius: 4px;
   --weq-skin-input-radius: 8px;
   --weq-skin-popup-radius: 8px;
+  --weq-bubble-radius: 12px;
   --weq-skin-border-width: 1px;
   --weq-skin-input-border-width: 1px;
   --weq-skin-primary-border-width: 1px;
@@ -287,6 +288,14 @@ html:is([data-component-style='qqnt'], [data-component-style='yunli'])[data-them
   border-radius: var(--weq-row-radius, 8px);
 }
 
+html[data-theme][data-component-style='qqnt'],
+.weq-style-preview[data-component-preview='qqnt'] {
+  --weq-radius-card: 8px;
+  --weq-radius-row: 8px;
+  --weq-radius-control: 6px;
+  --weq-radius-inset: 4px;
+}
+
 html:is([data-component-style='qqnt'], [data-component-style='yunli'])[data-theme]
   body
   .message-content:not(
@@ -296,7 +305,7 @@ html:is([data-component-style='qqnt'], [data-component-style='yunli'])[data-them
     .markdown-image-only,
     .code-only
   ) {
-  border-radius: 12px;
+  border-radius: var(--weq-bubble-radius, 12px);
   font-size: 14px;
   line-height: 20px;
 }

@@ -181,7 +181,7 @@ html[data-theme='dark'] .weq-dbm {
   gap: 8px;
   min-width: 0;
   padding: 6px 9px;
-  border-radius: 7px;
+  border-radius: 5px;
   color: var(--weq-fg-muted);
 }
 

@@ -1,5 +1,6 @@
 .emoji-panel {
   --emoji-tabs-height: 46px;
+  --weq-emoji-panel-radius: 12px;
   position: absolute;
   bottom: calc(100% - 1px);
   left: 12px;
@@ -15,7 +16,7 @@
   grid-template-rows: auto minmax(0, 1fr) var(--emoji-tabs-height);
   overflow: hidden;
   border: 1px solid color-mix(in srgb, var(--im-color-line, #dedede) 82%, transparent);
-  border-radius: 12px;
+  border-radius: var(--weq-emoji-panel-radius);
   background: var(--popover, #ffffff);
   box-shadow: 0 14px 40px rgba(0, 0, 0, 0.16);
   animation: emoji-panel-in var(--weq-motion-enter, 160ms)
@@ -472,7 +473,7 @@ html[data-theme='dark'] .emoji-panel {
   min-width: 0;
   align-items: center;
   gap: 4px;
-  padding: 5px 8px;
+  padding: 5px;
   overflow-x: auto;
   border-top: 1px solid color-mix(in srgb, var(--im-color-line, #dedede) 78%, transparent);
   background: color-mix(in srgb, var(--weq-fg-muted, #858585) 4%, transparent);
@@ -488,7 +489,7 @@ html[data-theme='dark'] .emoji-panel {
   height: 34px;
   flex: 1 0 0;
   place-items: center;
-  border-radius: 8px;
+  border-radius: max(0px, calc(var(--weq-emoji-panel-radius, 12px) - 6px));
   color: var(--weq-fg-secondary, #666666);
 }
 

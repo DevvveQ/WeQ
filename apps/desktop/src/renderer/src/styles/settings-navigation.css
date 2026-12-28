@@ -121,7 +121,8 @@ html[data-theme] .weq-settings-dialog .weq-settings-nav .weq-settings-nav-title 
 }
 
 .weq-settings-nav-group ul {
-  border-radius: var(--weq-radius-card, 13px);
+  --weq-settings-nav-group-radius: var(--weq-radius-card, 12px);
+  border-radius: var(--weq-settings-nav-group-radius);
   background: var(--settings-directory-card);
 }
 
@@ -133,6 +134,10 @@ html[data-theme] .weq-settings-dialog .weq-settings-nav-group ul {
 html[data-theme] .weq-settings-dialog .weq-settings-nav-group .weq-settings-nav-item {
   grid-template-columns: 30px minmax(0, 1fr);
   padding: 5px 8px;
+  border-radius: max(
+    0px,
+    calc(var(--weq-settings-nav-group-radius, var(--weq-radius-card, 12px)) - 4px)
+  );
   color: var(--weq-fg-primary);
 }
 
@@ -237,7 +242,7 @@ html[data-theme] .weq-settings-dialog :is(.weq-settings-nav-item, .weq-set-iconb
 /* 桌面设置的目录和右侧内容独立滚动，底色只留在栏之间。 */
 html[data-theme][data-component-style='yunli']:not([data-weq-layout='single']) .weq-workspace-page
   .weq-settings-dialog {
-  gap: var(--weq-pane-gap, 8px);
+  gap: var(--weq-pane-gap, 6px);
   background: var(--weq-qqnt-chrome, var(--weq-bg-app));
 
   & > .weq-settings-nav,
@@ -257,7 +262,7 @@ html[data-theme][data-component-style='yunli']:not([data-weq-layout='single']) .
 
 html[data-theme][data-component-style='yunli']
   :is(.weq-settings-dialog, .weq-tool-modal, .weq-window-content) {
-  --weq-skin-input-radius: var(--weq-radius-control, 9px);
+  --weq-skin-input-radius: var(--weq-radius-control, 8px);
 
   &
     :is(
@@ -268,13 +273,12 @@ html[data-theme][data-component-style='yunli']
       .weq-segmented > button,
       .weq-set-input,
       .weq-select-trigger,
-      .weq-overview-preset,
       .weq-onebot-server-card
     ) {
     border-radius: var(--weq-radius-control);
   }
 
-  & :is(.weq-overview-metrics, .weq-overview-card, .weq-overview-presets) {
+  & :is(.weq-overview-metrics, .weq-overview-card) {
     border-radius: var(--weq-radius-card);
   }
 

@@ -1,4 +1,5 @@
 .message-menu-v2.message-context-menu {
+  --weq-menu-pad: 4px;
   display: flex;
   flex-direction: column;
   width: 304px;
@@ -6,10 +7,10 @@
   max-height: calc(100dvh - 16px);
   overflow: auto;
   overscroll-behavior: contain;
-  padding: 6px;
+  padding: var(--weq-menu-pad);
   gap: 4px;
   border: 1px solid var(--weq-border-subtle);
-  border-radius: 8px;
+  border-radius: var(--weq-skin-popup-radius, 8px);
   background: var(--weq-bg-surface);
   box-shadow: var(--weq-shadow-card);
   color: var(--weq-fg-primary);

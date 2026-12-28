@@ -152,15 +152,16 @@
 }
 
 .sidebar-add-menu {
+  --weq-menu-pad: 4px;
   position: absolute;
   top: 42px;
   left: 0;
   z-index: 24;
   display: grid;
   width: max-content;
-  padding: 6px;
+  padding: var(--weq-menu-pad);
   border: 1px solid rgba(0, 0, 0, 0.08);
-  border-radius: 8px;
+  border-radius: var(--weq-skin-popup-radius, 8px);
   background: var(--popover, rgba(255, 255, 255, 0.98));
   box-shadow: 0 16px 40px rgba(0, 0, 0, 0.16);
 }
@@ -175,7 +176,14 @@
   gap: 8px;
   padding: 0 8px;
   border: 0;
-  border-radius: 6px;
+  border-radius: max(
+    0px,
+    calc(
+      var(--weq-skin-popup-radius, 8px) -
+      var(--weq-menu-pad, 4px) -
+      var(--weq-skin-popup-border-width, 1px)
+    )
+  );
   background: transparent;
   color: var(--weq-fg-primary, #111111);
   font-size: 15px;

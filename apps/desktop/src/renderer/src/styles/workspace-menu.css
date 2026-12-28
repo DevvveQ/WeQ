@@ -27,12 +27,26 @@
 
 html[data-component-style='yunli'] {
   & .weq-dialog-layer.is-anchored-popover[tabindex] > .weq-workspace-menu.is-compact {
-    border-radius: 18px;
+    --weq-wmenu-radius: var(--weq-pane-radius, 18px);
+    --weq-wmenu-island-inset: 6px;
+    --weq-wmenu-island-radius: max(
+      0px,
+      calc(var(--weq-wmenu-radius) - var(--weq-wmenu-island-inset) - 1px)
+    );
+    --weq-wmenu-action-radius: max(0px, calc(var(--weq-wmenu-island-radius) - 4px));
+    border-radius: var(--weq-wmenu-radius);
   }
 
   /* 折叠菜单中的任务和工具各占一块内层圆角区域，展开后的双栏列表不受影响。 */
   .weq-workspace-menu.is-compact {
     --weq-task-island: color-mix(in srgb, var(--weq-fg-primary) 4%, transparent);
+    --weq-wmenu-radius: var(--weq-pane-radius, 18px);
+    --weq-wmenu-island-inset: 6px;
+    --weq-wmenu-island-radius: max(
+      0px,
+      calc(var(--weq-wmenu-radius) - var(--weq-wmenu-island-inset) - 1px)
+    );
+    --weq-wmenu-action-radius: max(0px, calc(var(--weq-wmenu-island-radius) - 4px));
   }
   .weq-workspace-menu.is-compact .weq-export-tool.is-tasks {
     background: transparent;
@@ -40,9 +54,9 @@ html[data-component-style='yunli'] {
   .weq-workspace-menu.is-compact .weq-current-tasks.is-empty > .weq-empty-state {
     flex-direction: row;
     min-height: 62px;
-    margin-inline: 8px;
+    margin-inline: var(--weq-wmenu-island-inset);
     padding: 12px;
-    border-radius: 12px;
+    border-radius: var(--weq-wmenu-island-radius);
     background: var(--weq-task-island);
   }
   .weq-workspace-menu.is-compact .weq-current-tasks.is-empty > .weq-current-tasks-results {
@@ -58,14 +72,14 @@ html[data-component-style='yunli'] {
     color: var(--weq-fg-primary);
   }
   .weq-workspace-menu.is-compact .weq-current-task-list {
-    padding-inline: 8px;
+    padding-inline: var(--weq-wmenu-island-inset);
   }
   .weq-workspace-menu.is-compact
     .weq-current-task-list
     :is(.weq-long-task-entry, .weq-long-task:not(.weq-long-task-entry > *)) {
     margin-block-end: 4px;
     border: 0;
-    border-radius: 12px;
+    border-radius: var(--weq-wmenu-island-radius);
     background: var(--weq-task-island);
   }
   .weq-workspace-menu.is-compact
@@ -74,33 +88,33 @@ html[data-component-style='yunli'] {
     background: color-mix(in srgb, var(--weq-fg-primary) 7%, transparent);
   }
   .weq-workspace-menu.is-compact .weq-long-task {
-    border-radius: 12px;
+    border-radius: var(--weq-wmenu-island-radius);
   }
   .weq-workspace-menu.is-compact .weq-task-quick-actions .weq-set-btn {
-    border-radius: 9px;
+    border-radius: var(--weq-wmenu-action-radius);
   }
   .weq-workspace-menu.is-compact .weq-announcement-entry.is-workspace {
-    margin: 4px 8px;
+    margin: 4px var(--weq-wmenu-island-inset);
     width: auto;
     padding-inline: 8px;
     border: 0;
-    border-radius: 10px;
+    border-radius: var(--weq-wmenu-island-radius);
   }
   .weq-workspace-menu.is-compact .weq-workspace-actions {
-    margin-inline: 8px;
+    margin-inline: var(--weq-wmenu-island-inset);
     padding: 4px;
     gap: 1px;
     border: 0;
-    border-radius: 12px;
+    border-radius: var(--weq-wmenu-island-radius);
     background: var(--weq-task-island);
   }
   .weq-workspace-menu.is-compact .weq-workspace-actions > button {
     padding-inline: 0;
     border: 0;
-    border-radius: 9px;
+    border-radius: var(--weq-wmenu-action-radius);
   }
   .weq-workspace-menu.is-compact .weq-workspace-control {
-    border-radius: 10px;
+    border-radius: var(--weq-radius-row);
   }
   @media (prefers-reduced-motion: no-preference) {
     .weq-workspace-menu.is-compact

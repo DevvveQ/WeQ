@@ -488,9 +488,9 @@
   display: flex;
   gap: 10px;
   width: 100%;
-  padding: 8px;
+  padding: 6px;
   border: 1px solid var(--weq-border-subtle, rgba(0, 0, 0, 0.07));
-  border-radius: 8px;
+  border-radius: 11px;
   background: #fff;
   text-align: left;
   cursor: pointer;
@@ -503,7 +503,7 @@
   flex: none;
   width: 52px;
   height: 52px;
-  border-radius: 6px;
+  border-radius: 4px;
   object-fit: cover;
   background: #eef0f2;
 }

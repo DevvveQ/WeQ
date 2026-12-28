@@ -4600,12 +4600,13 @@ html[data-theme='dark'] .app-shell .rail-footer .weq-rail-privacy-btn {
 }
 
 .weq-rail-account-ctx-menu {
+  --weq-menu-pad: 4px;
   position: fixed;
   z-index: 70;
   min-width: 120px;
-  padding: 5px;
+  padding: var(--weq-menu-pad);
   border: 1px solid rgba(0, 0, 0, 0.08);
-  border-radius: 8px;
+  border-radius: var(--weq-skin-popup-radius, 8px);
   background: rgba(255, 255, 255, 0.98);
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.14);
   backdrop-filter: blur(12px);
@@ -4617,7 +4618,14 @@ html[data-theme='dark'] .app-shell .rail-footer .weq-rail-privacy-btn {
   gap: 8px;
   padding: 7px 10px;
   border: 0;
-  border-radius: 6px;
+  border-radius: max(
+    0px,
+    calc(
+      var(--weq-skin-popup-radius, 8px) -
+      var(--weq-menu-pad, 4px) -
+      var(--weq-skin-popup-border-width, 1px)
+    )
+  );
   background: transparent;
   color: #d32f2f;
   font-size: 13.5px;
@@ -10625,7 +10633,7 @@ html[data-theme='dark'] .weq-forward-row-name:where(:not(.message-name)) {
   align-items: center;
   gap: 10px;
   width: 100%;
-  padding: 8px 10px;
+  padding: 6px 8px;
   border: none;
   border-radius: 12px;
   background: transparent;
@@ -10648,7 +10656,7 @@ html[data-theme='dark'] .weq-forward-row-name:where(:not(.message-name)) {
   width: 34px;
   height: 34px;
   flex-shrink: 0;
-  border-radius: 10px;
+  border-radius: 6px;
   color: #fff;
 }
 .weq-agentlab-item-avatar.is-bot {
@@ -10757,7 +10765,7 @@ html[data-theme='dark'] .weq-forward-row-name:where(:not(.message-name)) {
   gap: 2px;
   width: 100%;
   margin: 0 0 6px;
-  padding: 5px;
+  padding: 4px;
   border: 1px solid color-mix(in srgb, var(--weq-accent-effective) 10%, transparent);
   border-radius: 12px;
   background: rgba(127, 127, 127, 0.05);
@@ -10768,7 +10776,7 @@ html[data-theme='dark'] .weq-forward-row-name:where(:not(.message-name)) {
   display: flex;
   align-items: center;
   gap: 2px;
-  border-radius: 9px;
+  border-radius: 7px;
   transition: background 120ms ease;
 }
 .weq-clone-session:hover {
@@ -10896,7 +10904,7 @@ html[data-theme='dark'] .weq-forward-row-name:where(:not(.message-name)) {
   margin-top: 4px;
   padding: 6px 8px;
   border: 1px dashed color-mix(in srgb, var(--weq-accent-effective) 35%, transparent);
-  border-radius: 9px;
+  border-radius: 7px;
   background: transparent;
   color: var(--weq-fg-secondary);
   cursor: pointer;
@@ -12942,7 +12950,7 @@ html[data-theme='dark'] .weq-provider-modal {
   gap: 10px;
   padding: 8px 10px;
   border: 1px solid transparent;
-  border-radius: 10px;
+  border-radius: 7px;
   background: transparent;
   cursor: pointer;
   text-align: left;

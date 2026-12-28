@@ -9,6 +9,8 @@
  * 边距几何法则：
  * - 圆形头像/圆标胶囊（--weq-pill-{sm,md,lg}-*）：左端圆形媒体强制 上 = 下 = 左 = pad（严格同心），
  *   右端文字尾端统一为 end，且由内容 + padding 自然撑高，不写死 height 压扁纵向留白。
+ * - 紧贴转角的嵌套容器：严格遵守同心公式 R_inner = max(0px, R_outer - inset)（inset 为内边距/外边距 +
+ *   外边框厚度），或由内层反推外槽 R_outer = R_inner + inset；松散内容区只要求 R_inner <= R_outer。
  * - 纯文字/线框小图标控件、列表行与弹窗头：严格双轴对称（top = bottom, left = right）；
  *   容器末端有透明图标按钮时，由按钮自身用 --weq-icon-btn-optical-inset 做负外边距光学补偿，不在容器上砍 padding-right。
  * - 嵌入式身份链接 / 行内文字动作：用 padding + 等值负 margin-block / margin-inline-start
@@ -17,6 +19,12 @@
 
 :root,
 [data-component-preview] {
+  --weq-pane-radius: 10px;
+  --weq-radius-card: 8px;
+  --weq-radius-row: 6px;
+  --weq-radius-control: 6px;
+  --weq-radius-inset: 4px;
+  --weq-bubble-radius: 8px;
   --weq-radius-pill: var(--weq-skin-toggle-radius, 999px);
 
   --weq-pill-sm-pad: 2px;

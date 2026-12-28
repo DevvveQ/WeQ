@@ -74,6 +74,12 @@ html[data-component-style='starrail'][data-theme],
   --weq-field-bg: var(--weq-sr-input);
   --weq-field-fg: var(--weq-fg-primary);
   --weq-field-border: var(--weq-sr-line);
+  --weq-pane-radius: 2px;
+  --weq-radius-card: 2px;
+  --weq-radius-row: 2px;
+  --weq-radius-control: 2px;
+  --weq-radius-inset: 1px;
+  --weq-bubble-radius: 13px;
   --weq-skin-radius: 2px;
   --weq-skin-border-width: 1px;
   --weq-skin-border: var(--weq-sr-line);
@@ -1649,7 +1655,6 @@ html[data-component-style='starrail'][data-theme] body .weq-toast-icon {
   --weq-preview-bubble-shadow: 1px 1px 0 var(--weq-sr-shadow-line);
   padding: 7px 8px;
   border: 1px solid var(--weq-sr-line);
-  border-radius: var(--weq-skin-radius);
   background:
     url('../assets/starrail/img_header.png') 0 0 / 72px 72px no-repeat,
     linear-gradient(

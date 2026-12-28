@@ -1409,7 +1409,6 @@ html[data-component-style='yunli'] .message-content.qq-has-reply {
 }
 html[data-component-style='yunli'] .qq-reply-quote {
   padding: 6px 9px;
-  border-radius: 8px;
 }
 
 .message-content.qq-has-reply {
@@ -1427,7 +1426,7 @@ html[data-component-style='yunli'] .qq-reply-quote {
   gap: 8px;
   max-width: 100%;
   padding: 4px 8px;
-  border-radius: 6px;
+  border-radius: max(0px, calc(var(--weq-bubble-radius, 8px) - var(--weq-bubble-padding-y, 7px)));
   background: rgba(0, 0, 0, 0.08);
   color: inherit;
   /* 引用条是附注信息，不跟随消息气泡的装扮字体（气泡上的 font-family 会继承下来，
@@ -1984,12 +1983,13 @@ html[data-theme='dark']
 /* 右键菜单（消息 / 头像）：固定用正文体、字重 400、略微减小字号，避免继承
    聊天区可能挂着的装扮字体（子集化 / 粗体）而显得「格格不入」。 */
 .message-context-menu {
+  --weq-menu-pad: 4px;
   position: fixed;
   display: grid;
   width: max-content;
-  padding: 6px;
+  padding: var(--weq-menu-pad);
   border: 1px solid rgba(0, 0, 0, 0.08);
-  border-radius: 8px;
+  border-radius: var(--weq-skin-popup-radius, 8px);
   background: rgba(255, 255, 255, 0.98);
   box-shadow: 0 14px 36px rgba(0, 0, 0, 0.16);
   font-family: var(--im-font-body, Inter, ui-sans-serif, system-ui, sans-serif);
@@ -2010,7 +2010,14 @@ html[data-theme='dark']
   gap: 7px;
   padding: 0 8px;
   border: 0;
-  border-radius: 6px;
+  border-radius: max(
+    0px,
+    calc(
+      var(--weq-skin-popup-radius, 8px) -
+      var(--weq-menu-pad, 4px) -
+      var(--weq-skin-popup-border-width, 1px)
+    )
+  );
   background: transparent;
   color: var(--weq-fg-primary, #111111);
   font-size: 13.5px;
@@ -3024,6 +3031,7 @@ html[data-theme='dark'] .composer-send:disabled {
 }
 
 .mention-menu {
+  --weq-menu-pad: 4px;
   position: absolute;
   bottom: calc(100% + 8px);
   left: 22px;
@@ -3032,10 +3040,10 @@ html[data-theme='dark'] .composer-send:disabled {
   flex-direction: column;
   width: min(300px, calc(100% - 44px));
   max-height: 310px;
-  padding: 8px;
+  padding: var(--weq-menu-pad);
   overflow: hidden;
   border: 1px solid rgba(0, 0, 0, 0.08);
-  border-radius: 10px;
+  border-radius: var(--weq-skin-popup-radius, 10px);
   background: #ffffff;
   box-shadow: 0 12px 30px rgba(0, 0, 0, 0.14);
 }
@@ -3055,7 +3063,14 @@ html[data-theme='dark'] .composer-send:disabled {
   min-height: 42px;
   padding: 6px 8px;
   border: 0;
-  border-radius: 7px;
+  border-radius: max(
+    0px,
+    calc(
+      var(--weq-skin-popup-radius, 10px) -
+      var(--weq-menu-pad, 4px) -
+      var(--weq-skin-popup-border-width, 1px)
+    )
+  );
   background: transparent;
   color: #17191f;
   text-align: left;
