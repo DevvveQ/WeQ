@@ -2,6 +2,7 @@ import { FILE_MIRRORS } from '@weq/network/mirrors';
 import bundled from './qq_client_builds.json';
 import {
   compactQqClientVersions,
+  compareQqClientVersions,
   isConflictingShirobotDesktopPreset,
   isLegacyPatcherGuess,
   normalizeQqClientId,
@@ -40,11 +41,19 @@ export type QqClientBuildInferenceRule =
   | 'desktop-build-40-slot'
   | 'harmony-cross-evidence';
 
+export type QqClientBuildVersionRange = {
+  min?: string;
+  max?: string;
+};
+
 export type QqClientBuildInference = {
   platform: QqClientPlatform;
   product?: QqClientProduct;
-  /** 同平台可确定版本号时填写；跨平台桌面模板仅提供 anchorVersion 与 buildNumber。 */
+  /** 同平台可确定版本号时填写（含 Android 灰度三段营销号）。 */
   versions?: readonly string[];
+  /** 跨平台桌面模板结合同平台 L1 邻近条目推出的营销版本范围（min === max 时为唯一营销号）。 */
+  versionRange?: QqClientBuildVersionRange;
+  /** 同平台可确定构建号时填写；跨平台桌面模板不把异端构建号当成本端构建号。 */
   buildNumber?: string;
   architectures?: readonly string[];
   forms?: readonly string[];
@@ -63,6 +72,8 @@ export type QqClientBuildInference = {
         anchorVersion: string;
         offset: number;
         channelSlot?: number;
+        /** 桌面 40 槽模板在批次内的槽位偏移（0..40），与相对锚点 offset 区分。 */
+        batchSlot?: number;
         label: string;
       };
 };
@@ -150,6 +161,14 @@ const DESKTOP_SLOT_BY_PLATFORM_ARCH: Readonly<Record<string, number>> = {
 const DEFAULT_MAX_MIRROR_CANDIDATES = 9;
 const CACHE_SCHEMA_VERSION = 2;
 
+const ARCHIVED_BUILD_SOURCES = ['napcat-reference', 'qq-subid-supplement'] as const;
+
+function stripArchivedSources(sources: Record<string, string>): Record<string, string> {
+  const cleaned = { ...sources };
+  for (const key of ARCHIVED_BUILD_SOURCES) delete cleaned[key];
+  return cleaned;
+}
+
 export function parseQqClientBuildCatalog(value: unknown): QqClientBuildCatalog {
   if (!value || typeof value !== 'object' || Array.isArray(value))
     throw new Error('QQ 构建目录格式无效');
@@ -207,7 +226,7 @@ export function parseQqClientBuildCatalog(value: unknown): QqClientBuildCatalog 
       ([key, entry]) => !isConflictingShirobotDesktopPreset(key, entry, nonLegacy),
     ),
   );
-  return { ...catalog, entries };
+  return { ...catalog, sources: stripArchivedSources(catalog.sources), entries };
 }
 
 export const bundledQqClientBuildCatalog = parseQqClientBuildCatalog(bundled);
@@ -280,7 +299,7 @@ export function mergeQqClientBuildCatalog(
   return {
     schemaVersion: 1,
     updatedAt: remoteIsNewer ? remote.updatedAt : local.updatedAt,
-    sources: { ...remote.sources, ...local.sources },
+    sources: stripArchivedSources({ ...remote.sources, ...local.sources }),
     entries,
   };
 }
@@ -305,12 +324,75 @@ function inferHarmonyBuild(key: string): QqClientBuildInference | null {
   };
 }
 
+function marketingVersionOf(version: string): string | null {
+  const match = version.match(/^(\d+\.\d+\.\d+)(?:[.-]\d+)?$/);
+  return match?.[1] ?? null;
+}
+
+function desktopBuildNumbersOf(entry: QqClientBuild): number[] {
+  return entry.versions
+    .map((v) => v.match(/-(\d+)$/)?.[1])
+    .filter((b): b is string => Boolean(b))
+    .map(Number)
+    .filter((n) => Number.isFinite(n) && n >= 45000);
+}
+
+function isCompatibleDesktopSlotEntry(
+  row: { id: number; entry: QqClientBuild },
+  batchBase: number,
+): boolean {
+  if (getProduct(row.entry) !== 'qq') return false;
+  const slotOffset = row.id - batchBase;
+  const slot = DESKTOP_BUILD_SLOTS[slotOffset];
+  if (!slot || slot.platform !== row.entry.platform) return false;
+  const arches = row.entry.architectures;
+  const accepted = slot.acceptedArchitectures ?? slot.architectures;
+  if (arches?.length && !arches.every((arch) => accepted.includes(arch))) return false;
+  if (row.entry.platform === 'macos' && row.entry.channels?.length) {
+    const hasAppStore = row.entry.channels.includes('AppStore');
+    const hasOfficial = row.entry.channels.includes('official');
+    if (hasAppStore && !hasOfficial && slotOffset !== 26) return false;
+    if (hasOfficial && !hasAppStore && slotOffset !== 25) return false;
+  }
+  return true;
+}
+
+function inferDesktopVersionRange(
+  target: number,
+  platform: 'windows' | 'macos' | 'linux',
+  allEntries: ReadonlyArray<{ id: number; key: string; entry: QqClientBuild }>,
+): QqClientBuildVersionRange | undefined {
+  let prev: { id: number; mvs: string[] } | null = null;
+  let next: { id: number; mvs: string[] } | null = null;
+  for (const row of allEntries) {
+    if (row.entry.platform !== platform || getProduct(row.entry) !== 'qq') continue;
+    const mvs = [
+      ...new Set(
+        row.entry.versions
+          .map(marketingVersionOf)
+          .filter((value): value is string => Boolean(value)),
+      ),
+    ].sort(compareQqClientVersions);
+    if (!mvs.length) continue;
+    if (row.id < target) {
+      if (!prev || row.id > prev.id) prev = { id: row.id, mvs };
+    } else if (row.id > target) {
+      if (!next || row.id < next.id) next = { id: row.id, mvs };
+    }
+  }
+  const min = prev?.mvs[0];
+  const max = next?.mvs.at(-1);
+  if (!min) return undefined;
+  if (max && compareQqClientVersions(min, max) > 0) return undefined;
+  return max ? { min, max } : { min };
+}
+
 /**
  * L2 同批次模板推断（仅以 L1 实包条目为锚点，不链式外推，遇冲突即放弃）：
  * 1. Android 正式版 39 槽渠道块（Pad = Phone + 39，Phone [base, base+38]、Pad [base+39, base+77]）
  * 2. Android 灰度/Beta 固定步长（正式 base - 灰度 base = 462，Pad - Phone = +11）
  * 3. iOS 候选（Android 正式版前 `[base-1100, base-550]` 且按 11 槽对齐，全表零非 iOS 冲突；-968/-957 标 high，其余标 medium）
- * 4. 桌面端 NTQQ 同 build 号模板（+0 Win x86, +1 Win x64, +13 Win arm64, +25 macOS 官方, +26 macOS App Store, +37..+40 Linux 含旧版 MIPS）
+ * 4. 桌面端 NTQQ 同批次 40 槽模板（+0 Win x86, +1 Win x64, +13 Win arm64, +25 macOS 官方, +26 macOS App Store, +37..+40 Linux 含旧版 MIPS）
  */
 export function inferQqClientBuild(
   id: string | number | bigint | null | undefined,
@@ -435,8 +517,10 @@ export function inferQqClientBuild(
       !hasAnyEntryInRange(base - 462, base - 462 + 11)
     ) {
       const offset = target - base;
+      const marketing = marketingVersionOf(version);
       candidates.push({
         platform: 'android',
+        ...(marketing ? { versionRange: { min: marketing, max: marketing } } : {}),
         forms: [target === base - 462 ? 'phone' : 'pad'],
         beta: true,
         inference: {
@@ -476,6 +560,7 @@ export function inferQqClientBuild(
     }
   }
 
+  const desktopBatches = new Map<number, number[]>();
   for (const [buildNumber, rows] of desktopByBuild.entries()) {
     const uniqueRows = [...new Map(rows.map((r) => [r.id, r])).values()];
     if (uniqueRows.length < 2) continue;
@@ -501,47 +586,76 @@ export function inferQqClientBuild(
       }
     }
     if (base === null) continue;
-    const valid = uniqueRows.every((row) => {
-      const offset = row.id - base!;
-      const slot = DESKTOP_BUILD_SLOTS[offset];
-      if (!slot || slot.platform !== row.entry.platform) return false;
-      const arches = row.entry.architectures;
-      const accepted = slot.acceptedArchitectures ?? slot.architectures;
-      if (arches?.length && !arches.every((arch) => accepted.includes(arch))) return false;
-      if (row.entry.platform === 'macos' && row.entry.channels?.length) {
-        const hasAppStore = row.entry.channels.includes('AppStore');
-        const hasOfficial = row.entry.channels.includes('official');
-        if (hasAppStore && !hasOfficial && offset !== 26) return false;
-        if (hasOfficial && !hasAppStore && offset !== 25) return false;
-      }
-      return true;
-    });
-    if (!valid) continue;
-    const offset = target - base;
-    const slot = DESKTOP_BUILD_SLOTS[offset];
+    if (!uniqueRows.every((row) => isCompatibleDesktopSlotEntry(row, base!))) continue;
+    const seeds = desktopBatches.get(base) ?? [];
+    seeds.push(Number(buildNumber));
+    desktopBatches.set(base, seeds);
+  }
+
+  for (const [base, seedBuilds] of desktopBatches.entries()) {
+    const batchSlot = target - base;
+    const slot = DESKTOP_BUILD_SLOTS[batchSlot];
     if (!slot) continue;
-    const foreign = allEntries.some(
-      (row) =>
-        row.id >= base! &&
-        row.id <= base! + 40 &&
-        !row.entry.versions.some((v) => v.endsWith(`-${buildNumber}`)),
-    );
-    if (foreign) continue;
-    const anchor = uniqueRows.find((r) => r.entry.platform === slot.platform) ?? uniqueRows[0]!;
-    const samePlatformVersion =
-      anchor.entry.platform === slot.platform ? anchor.version : undefined;
+    if (Math.max(...seedBuilds) - Math.min(...seedBuilds) > 1000) continue;
+    const rowsInBatch = allEntries
+      .filter((row) => row.id >= base && row.id <= base + 40)
+      .sort((a, b) => a.id - b.id);
+    if (rowsInBatch.length < 2) continue;
+    // 同批次允许单端热修（如 55173/55398）或跨端拆号（如 52194/52230），但区间内全部条目必须
+    // 落在合法桌面 40 槽且构建号靠近本批所有锚点（<= 1000），避免与非桌面或异代条目混并。
+    const compatible = rowsInBatch.every((row) => {
+      if (!isCompatibleDesktopSlotEntry(row, base)) return false;
+      const builds = desktopBuildNumbersOf(row.entry);
+      return builds.some((b) => seedBuilds.every((seed) => Math.abs(b - seed) <= 1000));
+    });
+    if (!compatible) continue;
+
+    const samePlatformRows = rowsInBatch.filter((row) => row.entry.platform === slot.platform);
+    const anchor = samePlatformRows[0] ?? rowsInBatch[0]!;
+    const offset = target - anchor.id;
+    const anchorVersion = anchor.entry.versions.at(-1) ?? anchor.entry.versions[0]!;
+
+    let versions: readonly string[] | undefined;
+    let buildNumber: string | undefined;
+    let versionRange: QqClientBuildVersionRange | undefined;
+    if (samePlatformRows.length > 0) {
+      const samePlatformVersions = [
+        ...new Set(samePlatformRows.flatMap((row) => row.entry.versions)),
+      ].sort(compareQqClientVersions);
+      if (samePlatformVersions.length === 1) {
+        const exact = samePlatformVersions[0]!;
+        versions = [exact];
+        buildNumber = exact.match(/-(\d+)$/)?.[1];
+      } else {
+        const mvs = [
+          ...new Set(
+            samePlatformVersions
+              .map(marketingVersionOf)
+              .filter((value): value is string => Boolean(value)),
+          ),
+        ].sort(compareQqClientVersions);
+        if (mvs.length) {
+          versionRange = { min: mvs[0]!, max: mvs.at(-1)! };
+        }
+      }
+    } else {
+      versionRange = inferDesktopVersionRange(target, slot.platform, allEntries);
+    }
+
     candidates.push({
       platform: slot.platform,
-      ...(samePlatformVersion ? { versions: [samePlatformVersion] } : {}),
-      buildNumber,
+      ...(versions ? { versions } : {}),
+      ...(versionRange ? { versionRange } : {}),
+      ...(buildNumber ? { buildNumber } : {}),
       architectures: slot.architectures,
       ...(slot.channels ? { channels: slot.channels } : {}),
       inference: {
         rule: 'desktop-build-40-slot',
         anchorId: anchor.key,
-        anchorVersion: anchor.version,
+        anchorVersion,
         offset,
-        label: '按同构建号桌面模板推断',
+        batchSlot,
+        label: '按同批次桌面模板推断',
       },
     });
   }
@@ -557,8 +671,10 @@ export function inferQqClientBuild(
     'offset' in c.inference &&
     'offset' in first.inference &&
     c.inference.offset === first.inference.offset &&
+    c.inference.batchSlot === first.inference.batchSlot &&
     c.buildNumber === first.buildNumber &&
     JSON.stringify(c.versions ?? []) === JSON.stringify(first.versions ?? []) &&
+    JSON.stringify(c.versionRange ?? null) === JSON.stringify(first.versionRange ?? null) &&
     JSON.stringify(c.forms ?? []) === JSON.stringify(first.forms ?? []);
   if (candidates.some((c) => !sameCandidate(c))) return null;
   return first;
@@ -692,8 +808,6 @@ function parsePersistedCache(raw: string | null): {
     // v1 对架构和形态取并集，即使已拉到纠正表仍会带着新日期保留旧值。
     // 复用增量条目与检查时间，但不让该日期覆盖内置表的核验结果。
     if (parsed.schemaVersion === 1) catalog.updatedAt = null;
-    // 清理旧版持久化缓存残留的已下线私有仓库链接；条目的历史来源标签保留不变。
-    delete catalog.sources['napcat-reference'];
     return {
       checkedAt: parsed.checkedAt,
       catalog,

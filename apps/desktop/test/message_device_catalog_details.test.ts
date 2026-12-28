@@ -41,7 +41,7 @@ describe('消息设备详情证据', () => {
       ),
     ).toContain('APPIMAGE / DEB / RPM');
   });
-  it('推断显示规则、锚点、偏移与渠道槽，未收录仍保留原始 ID', () => {
+  it('推断显示规则、锚点、真实相对偏移、批次槽与版本范围，未收录仍保留原始 ID', () => {
     const evidence = deviceBuildEvidence(
       resolveQqClientBuild(537402558).build,
       bundledQqClientBuildCatalog,
@@ -52,6 +52,31 @@ describe('消息设备详情证据', () => {
     expect(html).toContain('+<span');
     expect(html).toContain('>7</span>');
     expect(html).toContain('渠道槽 7');
+
+    // 跨平台桌面模板：相对锚点为真实差值（537404806 - 537404830 = -24），同时展示批次槽与夹逼版本
+    const win55173Html = markup(
+      deviceBuildEvidence(resolveQqClientBuild(537404806).build, bundledQqClientBuildCatalog),
+    );
+    expect(win55173Html).toContain('推测版本');
+    expect(win55173Html).toContain('9.9.38');
+    expect(win55173Html).toContain('537404830');
+    expect(win55173Html).toContain('-<span');
+    expect(win55173Html).toContain('>24</span>');
+    expect(win55173Html).toContain('批次槽 1');
+
+    // 双边区间与仅有下界
+    const linux54985Html = markup(
+      deviceBuildEvidence(resolveQqClientBuild(537404088).build, bundledQqClientBuildCatalog),
+    );
+    expect(linux54985Html).toContain('推测版本范围');
+    expect(linux54985Html).toContain('3.2.35–3.2.36');
+    expect(linux54985Html).toContain('批次槽 37');
+
+    const linuxTailHtml = markup(
+      deviceBuildEvidence(resolveQqClientBuild(537414142).build, bundledQqClientBuildCatalog),
+    );
+    expect(linuxTailHtml).toContain('推测版本范围');
+    expect(linuxTailHtml).toContain('不早于 3.2.36');
   });
 
   it('未核实的鸿蒙编号不展示版本和同批次锚点', () => {
@@ -84,5 +109,20 @@ describe('消息设备详情证据', () => {
     expect(html).toContain('NapCat 历史参考表（已归档）');
     expect(html).not.toContain('<a ');
     expect(html).not.toContain('href=');
+
+    const archivedSupplement = deviceBuildEvidence(
+      resolveQqClientBuild(537376500).build,
+      bundledQqClientBuildCatalog,
+    );
+    expect(archivedSupplement?.sources).toEqual([
+      {
+        key: 'qq-subid-supplement',
+        label: 'GuZhi223 补充表（已归档）',
+        url: null,
+      },
+    ]);
+    const supplementHtml = markup(archivedSupplement);
+    expect(supplementHtml).toContain('GuZhi223 补充表（已归档）');
+    expect(supplementHtml).not.toContain('<a ');
   });
 });

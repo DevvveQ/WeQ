@@ -16,6 +16,19 @@ export function MessageDeviceBuildEvidence({
           <th scope="row">已知版本</th>
           <td>{evidence.versions.join(' / ')}</td>
         </tr>
+      ) : evidence.versionRange?.min ? (
+        <tr>
+          <th scope="row">
+            {evidence.versionRange.max === evidence.versionRange.min ? '推测版本' : '推测版本范围'}
+          </th>
+          <td>
+            {evidence.versionRange.max
+              ? evidence.versionRange.max === evidence.versionRange.min
+                ? evidence.versionRange.min
+                : `${evidence.versionRange.min}–${evidence.versionRange.max}`
+              : `不早于 ${evidence.versionRange.min}`}
+          </td>
+        </tr>
       ) : null}
       {evidence.releaseDates.length ? (
         <tr>
@@ -84,6 +97,7 @@ export function MessageDeviceBuildEvidence({
                 {inference.offset > 0 ? `+${inference.offset}` : String(inference.offset)}
               </NumericText>
               {inference.channelSlot !== undefined ? `，渠道槽 ${inference.channelSlot}` : ''}
+              {inference.batchSlot !== undefined ? `，批次槽 ${inference.batchSlot}` : ''}
             </td>
           </tr>
         </>

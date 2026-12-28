@@ -4,6 +4,7 @@ import {
   type QqClientBuild,
   type QqClientBuildCatalog,
   type QqClientBuildInference,
+  type QqClientBuildVersionRange,
   type QqClientPlatform,
   type QqClientProduct,
 } from '@weq/codec/qq-client-builds';
@@ -285,11 +286,35 @@ export function deviceSourceInferredKind(
   return undefined;
 }
 
+function formatCompactVersions(versions: readonly string[]): string | null {
+  if (!versions.length) return null;
+  if (versions.length === 1) return versions[0] ?? null;
+  if (versions.length === 2) {
+    const first = versions[0]!;
+    const second = versions[1]!;
+    const a = first.match(/^(\d+\.\d+\.\d+)-(\d+)$/);
+    const b = second.match(/^(\d+\.\d+\.\d+)-(\d+)$/);
+    if (a && b && a[1] === b[1]) return `${a[1]}-${a[2]} / ${b[2]}`;
+    return `${first} / ${second}`;
+  }
+  return `${versions[0]} 等 ${versions.length} 版`;
+}
+
+function formatVersionRange(range?: QqClientBuildVersionRange): string | null {
+  if (!range?.min || !range.max) return null;
+  return range.min === range.max ? range.min : `${range.min}–${range.max}`;
+}
+
 function formatBuildVersion(
-  build: Pick<QqClientBuild, 'versions'> | Pick<QqClientBuildInference, 'versions' | 'buildNumber'>,
+  build:
+    | Pick<QqClientBuild, 'versions'>
+    | Pick<QqClientBuildInference, 'versions' | 'versionRange' | 'buildNumber'>,
 ): string | null {
   const versions = 'versions' in build ? build.versions : undefined;
-  if (versions?.length) return versions.at(-1) ?? null;
+  if (versions?.length) return formatCompactVersions(versions);
+  if ('versionRange' in build && build.versionRange) {
+    return formatVersionRange(build.versionRange);
+  }
   if ('buildNumber' in build && build.buildNumber) return `构建 ${build.buildNumber}`;
   return null;
 }
@@ -613,7 +638,7 @@ function resolveDirectSource(
     if (auto?.matchKind === 'inferred') {
       const b = auto.build;
       const version = formatBuildVersion(b);
-      const isBuildOnly = !b.versions?.length && Boolean(b.buildNumber);
+      const isBuildOnly = !b.versions?.length && !b.versionRange && Boolean(b.buildNumber);
       const menuLabel = compactMenuText(
         b.platform,
         b.product,
@@ -688,7 +713,7 @@ export const DEVICE_BUILD_SOURCE_LABELS: Readonly<Record<string, string>> = {
   'napcat-reference': 'NapCat 历史参考表（已归档）',
   'official-android': 'QQ 官方 Android',
   'official-desktop': 'QQ 官方桌面端',
-  'qq-subid-supplement': 'GuZhi223 补充表',
+  'qq-subid-supplement': 'GuZhi223 补充表（已归档）',
   'harmony-profiles': '鸿蒙 QQ 手机和平板公开配置',
   'shirobot-presets': 'ShiroBot 预设',
   'android-store-yingyongbao': '应用宝',
@@ -717,6 +742,7 @@ export function deviceBuildEvidence(
       : [];
   return {
     versions: build.versions ?? [],
+    versionRange: 'versionRange' in build ? (build.versionRange ?? null) : null,
     sources,
     releaseDates: 'releaseDates' in build ? (build.releaseDates ?? []) : [],
     packages: 'packages' in build ? (build.packages ?? []) : [],

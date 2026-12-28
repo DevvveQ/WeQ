@@ -310,7 +310,7 @@ describe('resolveDeviceSourcePresentation', () => {
       versionLabel: null,
     });
 
-    // 桌面模板推断（无营销版本号）使用 `Windows 构建 60000` 简洁写法
+    // 跨平台桌面模板无同平台邻近版本时仅显示平台名，不把异端构建号当成本端构建号
     const inferredDesktopCatalog = {
       schemaVersion: 1 as const,
       updatedAt: null,
@@ -336,7 +336,8 @@ describe('resolveDeviceSourcePresentation', () => {
     );
     expect(inferredWin).toMatchObject({
       iconKind: 'windows',
-      menuLabel: 'Windows 构建 60000',
+      menuLabel: 'Windows',
+      versionLabel: null,
       originLabel: '按同批次规则推断',
       matchKind: 'inferred',
     });
@@ -532,9 +533,42 @@ describe('resolveDeviceSourcePresentation', () => {
       resolveDeviceSourcePresentation({ fromAppId: 1001, fromInstId: 537404806 }),
     ).toMatchObject({
       iconKind: 'windows',
-      menuLabel: 'Windows 构建 55173',
-      versionLabel: '构建 55173',
+      menuLabel: 'Windows QQ 9.9.38',
+      versionLabel: '9.9.38',
       matchKind: 'inferred',
+    });
+    expect(
+      resolveDeviceSourcePresentation({ fromAppId: 1001, fromInstId: 537404088 }),
+    ).toMatchObject({
+      iconKind: 'linux',
+      menuLabel: 'Linux QQ 3.2.35–3.2.36',
+      versionLabel: '3.2.35–3.2.36',
+      matchKind: 'inferred',
+    });
+    expect(
+      resolveDeviceSourcePresentation({ fromAppId: 1001, fromInstId: 537414142 }),
+    ).toMatchObject({
+      iconKind: 'linux',
+      menuLabel: 'Linux',
+      versionLabel: null,
+      matchKind: 'inferred',
+    });
+    // L1 一 ID 多构建复用时主标签列出全部候选或数量，不再静默只显示最后一个版本
+    expect(
+      resolveDeviceSourcePresentation({ fromAppId: 1001, fromInstId: 537337416 }),
+    ).toMatchObject({
+      iconKind: 'windows',
+      menuLabel: 'Windows QQ 9.9.26-44498 / 44563',
+      versionLabel: '9.9.26-44498 / 9.9.26-44563',
+      matchKind: 'verified',
+    });
+    expect(
+      resolveDeviceSourcePresentation({ fromAppId: 1001, fromInstId: 537249321 }),
+    ).toMatchObject({
+      iconKind: 'windows',
+      menuLabel: 'Windows QQ 9.9.15-28327 等 3 版',
+      versionLabel: '9.9.15-28327 / 9.9.15-28418 / 9.9.15-28498',
+      matchKind: 'verified',
     });
     expect(
       resolveDeviceSourcePresentation({ fromAppId: 1001, fromInstId: 537390542 }),

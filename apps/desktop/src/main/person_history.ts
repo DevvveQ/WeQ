@@ -167,6 +167,7 @@ function applyDevicePresentation(
     row.verifiedVersion =
       (m.matchKind === 'verified' && m.autoBuild?.versions?.length === 1) ||
       (m.matchKind === 'inferred' &&
+        m.autoBuild?.versions?.length === 1 &&
         Boolean(row.version && row.version !== '版本未知' && !row.version.includes(' / ')));
   }
 }
@@ -179,7 +180,7 @@ function historyStorePath(services: AccountServices) {
     .update(
       JSON.stringify([
         // 索引存有计算后的平台、形态、渠道和版本。规则或表结构更换时按需重建，避免复用旧判断。
-        'device-evidence-v12',
+        'device-evidence-v13',
         session.context.uin,
         services.accountConfig.getRecord()?.configId,
         session.msgDbPath,

@@ -25,9 +25,6 @@ export const IOS_APP_STORE_LOOKUP_URL = 'https://itunes.apple.com/lookup?id=4449
 const IOS_APP_STORE_TRACK_ID = 444934666;
 const PUBLIC_DATA =
   'https://raw.githubusercontent.com/CattaFish/qqDecoder/main/data/qq_subid_map.json';
-const GUZHI_REPO_BASE = 'https://raw.githubusercontent.com/GuZhi223/qq-subid-supplement/main';
-const SUPPLEMENT_DESKTOP = `${GUZHI_REPO_BASE}/desktop/index.json`;
-const SUPPLEMENT_ANDROID_GRAY = `${GUZHI_REPO_BASE}/android_gray/index.json`;
 const QQNT_PATCHER =
   'https://raw.githubusercontent.com/CattaFish/QQNT-Patcher/main/assets/subid.json';
 const SHIROBOT_REPO = 'ShirokaProject/ShiroBot.LagrangeAdapter';
@@ -49,12 +46,11 @@ const MOBILE_CONFIG = [
 ];
 const SOURCES = {
   qqdecoder: 'https://github.com/CattaFish/qqDecoder/blob/main/data/qq_subid_map.json',
-  // napcat-reference 为早期手动导入的只读历史快照，CI 不再拉取，故不登记公开链接。
+  // napcat-reference 与 qq-subid-supplement 均为已归档/下线历史来源，CI 不再拉取，故不登记失效外链。
   weq: 'https://github.com/DevvveQ/WeQ/blob/dev/scripts/refresh-qq-client-builds.mjs',
   'official-android':
     'https://im.qq.com/proxy/domain/qq-web.cdn-go.cn/im.qq.com_new/latest/rainbow/mobileConfig.json',
   'official-desktop': SUPPORTED_DESKTOP_URL,
-  'qq-subid-supplement': 'https://github.com/GuZhi223/qq-subid-supplement',
   'qqnt-patcher': 'https://github.com/CattaFish/QQNT-Patcher/blob/main/assets/subid.json',
   'qqnt-patcher-android': 'https://github.com/CattaFish/QQNT-Patcher/blob/main/assets/subid.json',
   'harmony-profiles':
@@ -380,12 +376,18 @@ export function importSupportedDesktop(supported, previous = {}) {
   for (const rows of Object.values(platformsMap)) {
     if (!Array.isArray(rows)) continue;
     for (const row of rows) {
-      const db = row?.desktopBuild;
-      if (!db || !normalizeQqClientId(db.subAppId)) continue;
-      add(entries, db.subAppId, db.platform, db.version, {
-        architecture: db.architecture,
-        source: 'official-desktop',
-      });
+      const builds = [
+        ...(Array.isArray(row?.desktopBuilds) ? row.desktopBuilds : []),
+        ...(row?.desktopBuild ? [row.desktopBuild] : []),
+      ];
+      for (const db of builds) {
+        if (!db || !normalizeQqClientId(db.subAppId)) continue;
+        add(entries, db.subAppId, db.platform, db.version, {
+          architecture: db.architecture,
+          channel: 'official',
+          source: 'official-desktop',
+        });
+      }
     }
   }
   return entries;
@@ -413,8 +415,8 @@ export function importWeqAnchors(previous = {}) {
     [537403759, 'linux', '3.2.35-54395', 'x64'],
     [537403760, 'linux', '3.2.35-54395', 'arm64', 'official'],
     [537403761, 'linux', '3.2.35-54395', 'loongarch64', 'official'],
-    [537404659, 'linux', '3.2.36-55123'],
-    [537404842, 'linux', '3.2.36-55173'],
+    [537404659, 'linux', '3.2.36-55123', 'x64'],
+    [537404842, 'linux', '3.2.36-55173', 'x64'],
     [537410844, 'linux', '3.2.36-55723', 'x64', 'official'],
     [537382843, 'macos', '7.0.1-52892'],
     [537404076, 'macos', '7.0.4-54985'],
@@ -548,15 +550,6 @@ export async function listGithubDirJsonFiles(owner, repo, dir, fetchImpl = fetch
     )
     .map((item) => item.name)
     .sort();
-}
-
-async function fetchJsonBatched(urls, fetchImpl = fetch, batchSize = 6) {
-  const results = [];
-  for (let i = 0; i < urls.length; i += batchSize) {
-    const chunk = urls.slice(i, i + batchSize);
-    results.push(...(await Promise.all(chunk.map((url) => fetchJson(url, fetchImpl)))));
-  }
-  return results;
 }
 
 function findZipEntry(data, targetName) {
@@ -1040,39 +1033,15 @@ async function main() {
     : await fetchJson(PUBLIC_DATA, fetch);
   entries = importQqDecoder(raw, entries);
 
+  const warnings = [];
+  const warn = (message) => {
+    warnings.push(message);
+    console.warn(message);
+  };
+
   if (!args.includes('--skip-supplements')) {
+    // GuZhi223/qq-subid-supplement 已于 2026-12-25 下线（HTTP 404），不再定时轮询；历史条目与解析函数保留。
     const tasks = [
-      {
-        name: 'GuZhi223 desktop',
-        run: async () =>
-          importSupplementDesktop(await fetchJson(SUPPLEMENT_DESKTOP, fetch), entries),
-      },
-      {
-        name: 'GuZhi223 android_gray',
-        run: async () =>
-          importSupplementAndroidGray(await fetchJson(SUPPLEMENT_ANDROID_GRAY, fetch), entries),
-      },
-      {
-        name: 'GuZhi223 android_phone/pad',
-        run: async () => {
-          let nextEntries = entries;
-          for (const form of ['phone', 'pad']) {
-            const dir = `android_${form}`;
-            const files = await listGithubDirJsonFiles(
-              'GuZhi223',
-              'qq-subid-supplement',
-              dir,
-              fetch,
-            );
-            const records = await fetchJsonBatched(
-              files.map((file) => `${GUZHI_REPO_BASE}/${dir}/${file}`),
-              fetch,
-            );
-            nextEntries = importSupplementAndroidDir(records, form, nextEntries);
-          }
-          return nextEntries;
-        },
-      },
       {
         name: 'QQNT-Patcher',
         run: async () => importQqntPatcher(await fetchJson(QQNT_PATCHER, fetch), entries),
@@ -1090,7 +1059,7 @@ async function main() {
             );
             if (discovered.length) files = discovered;
           } catch (error) {
-            console.warn(
+            warn(
               `ShiroBot 预设目录枚举失败，回退内置列表：${error instanceof Error ? error.message : String(error)}`,
             );
           }
@@ -1108,7 +1077,7 @@ async function main() {
       try {
         entries = await task.run();
       } catch (error) {
-        console.warn(
+        warn(
           `补充源 ${task.name} 未更新：${error instanceof Error ? error.message : String(error)}`,
         );
       }
@@ -1124,8 +1093,10 @@ async function main() {
   } else if (!args.includes('--skip-supplements')) {
     try {
       entries = importSupportedDesktop(await fetchJson(SUPPORTED_DESKTOP_URL, fetch), entries);
-    } catch {
-      /* main 分支 supported.json 尚无 desktopBuild 或暂不可达时跳过 */
+    } catch (error) {
+      warn(
+        `官方桌面 supported.json 未更新：${error instanceof Error ? error.message : String(error)}`,
+      );
     }
   }
 
@@ -1133,18 +1104,14 @@ async function main() {
     try {
       entries = importOfficialAndroid(await fetchOfficialAndroid(), entries);
     } catch (error) {
-      console.warn(
-        `官方 Android 核验未更新：${error instanceof Error ? error.message : String(error)}`,
-      );
+      warn(`官方 Android 核验未更新：${error instanceof Error ? error.message : String(error)}`);
     }
     try {
       for (const grayAnchor of await fetchTelegramGrayAndroids(fetch, entries)) {
         entries = importOfficialAndroid(grayAnchor, entries, grayAnchor.source);
       }
     } catch (error) {
-      console.warn(
-        `Android 灰度直连核验未更新：${error instanceof Error ? error.message : String(error)}`,
-      );
+      warn(`Android 灰度直连核验未更新：${error instanceof Error ? error.message : String(error)}`);
     }
     if (!args.includes('--skip-stores')) {
       for (const storeAnchor of await fetchStoreAndroids()) {
@@ -1170,14 +1137,12 @@ async function main() {
       }
       unmatchedIos = findUnmatchedIosReleases(nextIos, entries);
       if (unmatchedIos.length) {
-        console.warn(
+        warn(
           `iOS App Store 新版待补 SubID：${unmatchedIos.map((item) => `${item.version} (${item.releaseDate})`).join(', ')}`,
         );
       }
     } catch (error) {
-      console.warn(
-        `iOS App Store 巡检未更新：${error instanceof Error ? error.message : String(error)}`,
-      );
+      warn(`iOS App Store 巡检未更新：${error instanceof Error ? error.message : String(error)}`);
     }
   }
 
@@ -1196,9 +1161,19 @@ async function main() {
       : '';
     writeFileSync(
       process.env.GITHUB_OUTPUT,
-      `changed=${changed}\ncatalog_changed=${catalogChanged}\nios_changed=${iosChanged}\nentries=${Object.keys(next.entries).length}\n${iosLines}`,
+      `changed=${changed}\ncatalog_changed=${catalogChanged}\nios_changed=${iosChanged}\nentries=${Object.keys(next.entries).length}\nwarnings=${warnings.length}\n${iosLines}`,
       { flag: 'a' },
     );
+  }
+  if (process.env.GITHUB_STEP_SUMMARY) {
+    const lines = [
+      '### QQ 发送端构建表巡检',
+      `- 条目总数：\`${Object.keys(next.entries).length}\`（目录变化：\`${catalogChanged}\`，iOS 观测变化：\`${iosChanged}\`）`,
+    ];
+    if (warnings.length) {
+      lines.push('', '#### 告警 / 跳过项', ...warnings.map((item) => `- ${item}`));
+    }
+    writeFileSync(process.env.GITHUB_STEP_SUMMARY, `${lines.join('\n')}\n`, { flag: 'a' });
   }
   if (check && changed) {
     if (catalogChanged)

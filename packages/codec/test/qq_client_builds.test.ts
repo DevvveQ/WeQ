@@ -118,8 +118,9 @@ describe('QQ 发送端构建表', () => {
           rule: 'desktop-build-40-slot',
           anchorId: '537404830',
           anchorVersion: '7.0.5-55173',
-          offset: 26,
-          label: '按同构建号桌面模板推断',
+          offset: 1,
+          batchSlot: 26,
+          label: '按同批次桌面模板推断',
         },
       },
     });
@@ -127,14 +128,15 @@ describe('QQ 发送端构建表', () => {
       matchKind: 'inferred',
       build: {
         platform: 'windows',
-        buildNumber: '55173',
+        versionRange: { min: '9.9.38', max: '9.9.38' },
         architectures: ['x64'],
         inference: {
           rule: 'desktop-build-40-slot',
           anchorId: '537404830',
           anchorVersion: '7.0.5-55173',
-          offset: 1,
-          label: '按同构建号桌面模板推断',
+          offset: -24,
+          batchSlot: 1,
+          label: '按同批次桌面模板推断',
         },
       },
     });
@@ -142,17 +144,103 @@ describe('QQ 发送端构建表', () => {
       matchKind: 'inferred',
       build: {
         platform: 'linux',
-        buildNumber: '54985',
+        versionRange: { min: '3.2.35', max: '3.2.36' },
         architectures: ['x64'],
         inference: {
           rule: 'desktop-build-40-slot',
           anchorId: '537404051',
           anchorVersion: '9.9.38-54985',
           offset: 37,
-          label: '按同构建号桌面模板推断',
+          batchSlot: 37,
+          label: '按同批次桌面模板推断',
         },
       },
     });
+    // 表尾最新批次跨端推断仅有下界，不凭空编造上界或套用异端构建号
+    expect(resolveQqClientBuild('537414142')).toEqual({
+      matchKind: 'inferred',
+      build: {
+        platform: 'linux',
+        versionRange: { min: '3.2.36' },
+        architectures: ['x64'],
+        inference: {
+          rule: 'desktop-build-40-slot',
+          anchorId: '537414105',
+          anchorVersion: '9.9.39-56063',
+          offset: 37,
+          batchSlot: 37,
+          label: '按同批次桌面模板推断',
+        },
+      },
+    });
+    // 单端热修补录（仅含 9.9.38-55398、不含 55173）不得反手炸掉同批 macOS App Store 推断
+    const withHotfixOnly = mergeQqClientBuildCatalog(bundledQqClientBuildCatalog, {
+      schemaVersion: 1,
+      updatedAt: null,
+      sources: {},
+      entries: {
+        537404806: {
+          platform: 'windows',
+          versions: ['9.9.38-55398'],
+          architectures: ['x64'],
+          channels: ['official'],
+          sources: ['official-desktop'],
+        },
+      },
+    });
+    expect(resolveQqClientBuild('537404831', withHotfixOnly)).toMatchObject({
+      matchKind: 'inferred',
+      build: {
+        platform: 'macos',
+        versions: ['7.0.5-55173'],
+        channels: ['AppStore'],
+        inference: { anchorId: '537404830', offset: 1, batchSlot: 26 },
+      },
+    });
+    // 同批次同平台多个槽位构建号不一致（如 x86 为 55173、x64 含热修 55398）时，推 arm64 退回营销号范围而不盲信单个槽位构建号
+    const mixedHotfixWin = mergeQqClientBuildCatalog(bundledQqClientBuildCatalog, {
+      schemaVersion: 1,
+      updatedAt: null,
+      sources: {
+        'qq-subid-supplement': 'https://github.com/GuZhi223/qq-subid-supplement',
+      },
+      entries: {
+        537404805: {
+          platform: 'windows',
+          versions: ['9.9.38-55173'],
+          architectures: ['x86'],
+          channels: ['official'],
+          sources: ['test'],
+        },
+        537404806: {
+          platform: 'windows',
+          versions: ['9.9.38-55173', '9.9.38-55398'],
+          architectures: ['x64'],
+          channels: ['official'],
+          sources: ['official-desktop'],
+        },
+      },
+    });
+    expect(resolveQqClientBuild('537404818', mixedHotfixWin)).toMatchObject({
+      matchKind: 'inferred',
+      build: {
+        platform: 'windows',
+        versionRange: { min: '9.9.38', max: '9.9.38' },
+        architectures: ['arm64'],
+        inference: { anchorId: '537404805', offset: 13, batchSlot: 13 },
+      },
+    });
+    expect(resolveQqClientBuild('537404818', mixedHotfixWin).build?.versions).toBeUndefined();
+    expect(
+      parseQqClientBuildCatalog({
+        ...bundledQqClientBuildCatalog,
+        sources: {
+          ...bundledQqClientBuildCatalog.sources,
+          'qq-subid-supplement': 'https://github.com/GuZhi223/qq-subid-supplement',
+          'napcat-reference': 'https://github.com/example/archived',
+        },
+      }).sources,
+    ).not.toHaveProperty('qq-subid-supplement');
     // 旧缓存残留 shirobot-presets 错标 537404088=3.2.36-55173 时，解析与合并都会自动清理，保留同批有效预设 537404830。
     const pollutedCache = parseQqClientBuildCatalog({
       ...bundledQqClientBuildCatalog,
@@ -525,18 +613,20 @@ describe('QQ 发送端构建表', () => {
     };
     expect(inferQqClientBuild(537500000, releaseOnly)).toMatchObject({
       platform: 'android',
+      versionRange: { min: '9.6.0', max: '9.6.0' },
       forms: ['phone'],
       beta: true,
       inference: { rule: 'android-beta-462-step', offset: -462 },
     });
     expect(inferQqClientBuild(537500011, releaseOnly)).toMatchObject({
       platform: 'android',
+      versionRange: { min: '9.6.0', max: '9.6.0' },
       forms: ['pad'],
       beta: true,
       inference: { rule: 'android-beta-462-step', offset: -451 },
     });
 
-    // 桌面同构建号 40 槽模板推断（反推缺失的 macOS 槽）
+    // 桌面同批次 40 槽模板推断（反推缺失的 macOS 槽，跨平台不套用异端构建号）
     const desktopPartial = {
       schemaVersion: 1 as const,
       updatedAt: null,
@@ -558,18 +648,28 @@ describe('QQ 发送端构建表', () => {
     };
     expect(inferQqClientBuild(537600025, desktopPartial)).toMatchObject({
       platform: 'macos',
-      buildNumber: '60000',
       architectures: ['universal'],
-      inference: { rule: 'desktop-build-40-slot', offset: 25 },
+      inference: {
+        rule: 'desktop-build-40-slot',
+        anchorId: '537600000',
+        offset: 25,
+        batchSlot: 25,
+      },
     });
     expect(inferQqClientBuild(537600025, desktopPartial)?.versions).toBeUndefined();
+    expect(inferQqClientBuild(537600025, desktopPartial)?.buildNumber).toBeUndefined();
     expect(inferQqClientBuild(537600026, desktopPartial)).toMatchObject({
       platform: 'macos',
-      buildNumber: '60000',
       architectures: ['universal'],
       channels: ['AppStore'],
-      inference: { rule: 'desktop-build-40-slot', offset: 26 },
+      inference: {
+        rule: 'desktop-build-40-slot',
+        anchorId: '537600000',
+        offset: 26,
+        batchSlot: 26,
+      },
     });
+    expect(inferQqClientBuild(537600026, desktopPartial)?.buildNumber).toBeUndefined();
     // 仅有 AppStore macOS 与 Windows 锚点时，仍能按 +26 正确反推基址并补全 +25 / +37
     const appStoreAnchored = {
       schemaVersion: 1 as const,
@@ -596,21 +696,31 @@ describe('QQ 发送端构建表', () => {
       versions: ['7.0.7-60000'],
       buildNumber: '60000',
       architectures: ['universal'],
-      inference: { rule: 'desktop-build-40-slot', offset: 25 },
+      inference: {
+        rule: 'desktop-build-40-slot',
+        anchorId: '537600026',
+        offset: -1,
+        batchSlot: 25,
+      },
     });
     expect(inferQqClientBuild(537600037, appStoreAnchored)).toMatchObject({
       platform: 'linux',
-      buildNumber: '60000',
       architectures: ['x64'],
-      inference: { rule: 'desktop-build-40-slot', offset: 37 },
+      inference: {
+        rule: 'desktop-build-40-slot',
+        anchorId: '537600001',
+        offset: 36,
+        batchSlot: 37,
+      },
     });
+    expect(inferQqClientBuild(537600037, appStoreAnchored)?.buildNumber).toBeUndefined();
     expect(inferQqClientBuild(537408291)).toMatchObject({
       platform: 'macos',
       versions: ['7.0.6-55539'],
       buildNumber: '55539',
       architectures: ['universal'],
       channels: ['AppStore'],
-      inference: { rule: 'desktop-build-40-slot', anchorId: '537408290', offset: 26 },
+      inference: { rule: 'desktop-build-40-slot', anchorId: '537408290', offset: 1, batchSlot: 26 },
     });
     // 兼容旧版 Linux 简写 loongarch 与停发的 +40 mips/mips64el（build >= 45000）
     for (const [id, anchorId, version, buildNumber] of [
@@ -626,11 +736,18 @@ describe('QQ 发送端构建表', () => {
         buildNumber,
         architectures: ['universal'],
         channels: ['AppStore'],
-        inference: { rule: 'desktop-build-40-slot', anchorId, offset: 26 },
+        inference: { rule: 'desktop-build-40-slot', anchorId, offset: 1, batchSlot: 26 },
       });
     }
-    // 52194/52230 拆号批次及 build < 45000 维持保守放弃
-    expect(inferQqClientBuild(537379436)).toBeNull();
+    // 52194/52230 同批次跨端拆号在槽位兼容护栏下可恢复 macOS App Store 推断；build < 45000 仍保守放弃
+    expect(inferQqClientBuild(537379436)).toMatchObject({
+      platform: 'macos',
+      versions: ['7.0.0-52194'],
+      buildNumber: '52194',
+      architectures: ['universal'],
+      channels: ['AppStore'],
+      inference: { rule: 'desktop-build-40-slot', anchorId: '537379435', offset: 1, batchSlot: 26 },
+    });
     expect(inferQqClientBuild(537313931)).toBeNull();
     // 同时包含 official 与 AppStore 的 macOS 记录（55723）不互相冲突，仍可推断 Linux 等同批缺失槽
     const withMissingLinux = {
@@ -641,9 +758,10 @@ describe('QQ 发送端构建表', () => {
     };
     expect(inferQqClientBuild(537410845, withMissingLinux)).toMatchObject({
       platform: 'linux',
+      versions: ['3.2.36-55723'],
       buildNumber: '55723',
       architectures: ['arm64'],
-      inference: { rule: 'desktop-build-40-slot', offset: 38 },
+      inference: { rule: 'desktop-build-40-slot', anchorId: '537410844', offset: 1, batchSlot: 38 },
     });
     // 若 AppStore 锚点被错标为 official，则不继续外推
     const badChannelCatalog = {

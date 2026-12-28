@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { deflateRawSync } from 'node:zlib';
 import { extractDesktopBuildFromBuffer } from './extract-qq-desktop-build.mjs';
+import { mergeDesktopBuilds, mergeSupportedEntry } from './merge-version-reports.mjs';
 import {
   fetchOfficialAndroid,
   fetchTelegramGrayAndroids,
@@ -386,6 +387,61 @@ test('补充源：GuZhi223、QQNT-Patcher、ShiroBot 与 desktop supported.json 
   assert.equal(entries['537390531'].platform, 'harmonyos');
   assert.deepEqual(entries['537400153'].channels, []);
   assert.equal(entries['537410808'].platform, 'windows');
+  assert.deepEqual(importWeqAnchors()['537404842']?.architectures, ['x64']);
+});
+
+test('merge-version-reports 与 importSupportedDesktop 保留同营销版热修换包的历史 desktopBuilds', () => {
+  const list = [];
+  mergeSupportedEntry(list, {
+    version: '9.9.38',
+    url: 'https://qqdl.gtimg.cn/qqfile/QQNTV2/9.9.38/release/8742bdc3/QQ_9.9.38_261202_x64_01.exe',
+    desktopBuild: {
+      platform: 'windows',
+      version: '9.9.38-55173',
+      subAppId: '537404806',
+      architecture: 'x64',
+    },
+  });
+  mergeSupportedEntry(list, {
+    version: '9.9.38',
+    url: 'https://qqdl.gtimg.cn/qqfile/QQNTV2/9.9.38/release/35c0ae46/QQ_9.9.38_261207_x64_01.exe',
+    desktopBuild: {
+      platform: 'windows',
+      version: '9.9.38-55398',
+      subAppId: '537404806',
+      architecture: 'x64',
+    },
+  });
+  mergeSupportedEntry(list, {
+    version: '9.9.38',
+    url: 'https://qqdl.gtimg.cn/qqfile/QQNTV2/9.9.38/release/4bf75e37/QQ_9.9.38_261216_x64_01.exe',
+    desktopBuild: {
+      platform: 'windows',
+      version: '9.9.38-55723',
+      subAppId: '537410808',
+      architecture: 'x64',
+    },
+  });
+  assert.equal(list.length, 1);
+  assert.equal(list[0].desktopBuild.version, '9.9.38-55723');
+  assert.equal(list[0].desktopBuilds.length, 3);
+  assert.equal(
+    mergeDesktopBuilds(list[0], {
+      platform: 'windows',
+      version: '9.9.38-55398',
+      subAppId: '537404806',
+      architecture: 'x64',
+    }).length,
+    3,
+  );
+
+  const imported = serializeCatalog(
+    importSupportedDesktop({ platforms: { 'windows-x64': list } }),
+  ).entries;
+  assert.deepEqual(imported['537404806']?.versions, ['9.9.38-55173', '9.9.38-55398']);
+  assert.deepEqual(imported['537404806']?.architectures, ['x64']);
+  assert.deepEqual(imported['537404806']?.channels, ['official']);
+  assert.deepEqual(imported['537410808']?.versions, ['9.9.38-55723']);
 });
 
 test('裸 QQ 和 Pad 不生成系统，旧目录不能把猜测重新导入', () => {

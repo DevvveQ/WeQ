@@ -15,8 +15,45 @@
 
 import fs from 'node:fs';
 
+import { pathToFileURL } from 'node:url';
+
 const SUPPORTED = 'versions/supported.json';
 const REPORTS = 'reports';
+
+export function mergeDesktopBuilds(previous, incoming) {
+  const seen = new Map();
+  const push = (item) => {
+    if (!item || typeof item !== 'object' || !item.subAppId || !item.version) return;
+    const key = [
+      String(item.subAppId),
+      String(item.platform ?? ''),
+      String(item.version),
+      String(item.architecture ?? ''),
+    ].join('|');
+    seen.set(key, item);
+  };
+  if (Array.isArray(previous?.desktopBuilds)) {
+    for (const item of previous.desktopBuilds) push(item);
+  }
+  push(previous?.desktopBuild);
+  push(incoming);
+  return [...seen.values()];
+}
+
+export function mergeSupportedEntry(list, entry) {
+  const at = list.findIndex((v) => v.version === entry.version);
+  const previous = at >= 0 ? list[at] : undefined;
+  const desktopBuilds = mergeDesktopBuilds(previous, entry.desktopBuild);
+  const merged = {
+    ...entry,
+    ...(desktopBuilds.length ? { desktopBuilds } : {}),
+  };
+  if (at >= 0) list[at] = merged;
+  else list.push(merged);
+  // 新版本在前，方便人看。
+  list.sort((a, b) => (a.version < b.version ? 1 : -1));
+  return merged;
+}
 
 function main() {
   const supported = JSON.parse(fs.readFileSync(SUPPORTED, 'utf8'));
@@ -72,11 +109,7 @@ function main() {
       },
       ...(report.desktopBuild?.subAppId ? { desktopBuild: report.desktopBuild } : {}),
     };
-    const at = list.findIndex((v) => v.version === entry.version);
-    if (at >= 0) list[at] = entry;
-    else list.push(entry);
-    // 新版本在前，方便人看。
-    list.sort((a, b) => (a.version < b.version ? 1 : -1));
+    mergeSupportedEntry(list, entry);
     // 只清掉**这一个**平台在这个版本上的 pending；别的平台原样保留。
     supported.pending = (supported.pending ?? []).filter(
       (p) => !(p.platform === platform && p.version === entry.version && p.url === entry.url),
@@ -94,4 +127,6 @@ function main() {
   }
 }
 
-main();
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main();
+}
