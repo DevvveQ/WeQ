@@ -156,3 +156,57 @@ it('明确 UID 与 QQ 号冲突时不套用另一人的昵称', async () => {
   ] as MsgCacheRecord[]);
   expect(await f.service.getC2cForward(1n)).toMatchObject([{ sendNick: '记录原名' }]);
 });
+
+it('转发快照让不同作者共用 QQ 号和 UID 时保留各自昵称并移除错误身份', async () => {
+  const f = fixture([
+    {
+      msgId: 1n,
+      senderUid: 'u_shared',
+      senderUin: 1094950020,
+      sendNick: '甲',
+      senderInfo: { avatar: { encryptedUin: 'avatar-a' } },
+    },
+    {
+      msgId: 2n,
+      senderUid: 'u_shared',
+      senderUin: 1094950020,
+      sendNick: '乙',
+      senderInfo: { avatar: { encryptedUin: 'avatar-b' } },
+    },
+  ] as MsgCacheRecord[]);
+  f.profilesByUids.mockResolvedValue([
+    { uid: 'u_shared', uin: 1094950020n, nick: 'QQ用户', remark: '' },
+  ]);
+  const result = await f.service.getGroupForward(1n);
+  expect(result.map((row) => row.sendNick)).toEqual(['甲', '乙']);
+  expect(result[0]).not.toHaveProperty('senderUid');
+  expect(result[0]).not.toHaveProperty('senderUin');
+  expect(result[1]).not.toHaveProperty('senderUid');
+  expect(result[1]).not.toHaveProperty('senderUin');
+  expect(f.profilesByUids).not.toHaveBeenCalled();
+  expect(f.getProfileByUin).not.toHaveBeenCalled();
+});
+
+it('共用身份但加密头像一致时仍按同一作者补全本地备注', async () => {
+  const sharedAvatar = { avatar: { encryptedUin: 'avatar-a' } };
+  const f = fixture([
+    {
+      msgId: 1n,
+      senderUid: 'u_friend',
+      senderUin: 10002,
+      sendNick: '旧昵称',
+      senderInfo: sharedAvatar,
+    },
+    {
+      msgId: 2n,
+      senderUid: 'u_friend',
+      senderUin: 10002,
+      sendNick: '另一个旧昵称',
+      senderInfo: sharedAvatar,
+    },
+  ] as MsgCacheRecord[]);
+  expect(await f.service.getC2cForward(1n)).toMatchObject([
+    { senderUid: 'u_friend', senderUin: 10002, sendNick: '本地备注' },
+    { senderUid: 'u_friend', senderUin: 10002, sendNick: '本地备注' },
+  ]);
+});

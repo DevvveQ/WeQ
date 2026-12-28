@@ -158,8 +158,70 @@ export class ForwardMsgService {
       const value = String(row.senderUin ?? '');
       return /^[1-9]\d*$/.test(value) ? value : '';
     };
+    const validUidOf = (row: (typeof records)[number]) => {
+      const uid = row.senderUid?.trim();
+      return uid && /^u_[A-Za-z0-9_-]+$/.test(uid) ? uid : '';
+    };
+    // QQ 的转发快照可能把不同作者填成同一个 QQ 号 / UID（常见是转发者本人），
+    // 真正的区分信息留在每条快照自己的头像加密 uin 与昵称里。若同一身份下出现
+    // 多个快照作者，说明这个身份不可信：不能再拿它去查资料覆盖昵称，也不能让
+    // 头像点击跳到这个共用账号。
+    const parent = senders.map((_, index) => index);
+    const find = (index: number): number => {
+      while (parent[index] !== index) {
+        parent[index] = parent[parent[index]!]!;
+        index = parent[index]!;
+      }
+      return index;
+    };
+    const union = (a: number, b: number) => {
+      const rootA = find(a);
+      const rootB = find(b);
+      if (rootA !== rootB) parent[rootB] = rootA;
+    };
+    const firstByUid = new Map<string, number>();
+    const firstByUin = new Map<string, number>();
+    for (const [index, row] of senders.entries()) {
+      const uid = validUidOf(row);
+      if (uid) {
+        const first = firstByUid.get(uid);
+        if (first === undefined) firstByUid.set(uid, index);
+        else union(first, index);
+      }
+      const uin = uinOf(row);
+      if (uin) {
+        const first = firstByUin.get(uin);
+        if (first === undefined) firstByUin.set(uin, index);
+        else union(first, index);
+      }
+    }
+    const clusters = new Map<number, number[]>();
+    for (const index of senders.keys()) {
+      const root = find(index);
+      const group = clusters.get(root);
+      if (group) group.push(index);
+      else clusters.set(root, [index]);
+    }
+    for (const indices of clusters.values()) {
+      if (indices.length < 2) continue;
+      const avatarIds = new Set<string>();
+      for (const index of indices) {
+        const row = senders[index]!;
+        const avatarId = (
+          row as { senderInfo?: { avatar?: { encryptedUin?: string } } }
+        ).senderInfo?.avatar?.encryptedUin?.trim();
+        if (avatarId) avatarIds.add(avatarId);
+      }
+      if (avatarIds.size <= 1) continue;
+      for (const index of indices) {
+        const row = senders[index]!;
+        delete row.senderUid;
+        delete row.senderUin;
+      }
+    }
     const uidOf = (row: (typeof records)[number]) => {
-      if (row.senderUid && /^u_[A-Za-z0-9_-]+$/.test(row.senderUid)) return row.senderUid;
+      const uid = validUidOf(row);
+      if (uid) return uid;
       const uin = uinOf(row);
       return (uin ? this.session.uidMap.uidByUin(BigInt(uin)) : '') || '';
     };

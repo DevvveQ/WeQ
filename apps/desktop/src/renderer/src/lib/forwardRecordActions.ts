@@ -136,8 +136,16 @@ function presentForwardEntries(
       const senderId = /^[1-9]\d*$/.test(record.senderUin ?? '') ? record.senderUin : undefined;
       const senderUid = record.senderUid && record.senderUid !== '0' ? record.senderUid : undefined;
       // QQ 的转发快照可能给不同作者填相同 QQ 号和 UID，加密头像账号仍能区分。
-      const senderSnapshotId = record.senderInfo?.avatar?.encryptedUin;
+      const senderSnapshotId = record.senderInfo?.avatar?.encryptedUin?.trim() || undefined;
       if (senderId || senderUid) return { senderId, senderUid, senderSnapshotId, time: sendTimeMs };
+      // 共用身份已被服务端判定不可信并移除时，仍按快照头像 / 昵称维持连续发言分组。
+      const snapshotName = record.sendNick?.trim();
+      const fallbackSender = senderSnapshotId
+        ? `avatar:${senderSnapshotId}`
+        : snapshotName
+          ? `name:${snapshotName}`
+          : undefined;
+      if (fallbackSender) return { senderUid: fallbackSender, senderSnapshotId, time: sendTimeMs };
     },
     (_previous, entry) => entry.showTime,
   );

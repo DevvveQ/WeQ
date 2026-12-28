@@ -129,6 +129,27 @@ it('转发作者共用 QQ 号和 UID 时，仍按头像快照身份拆组', () =
   ]);
 });
 
+it('身份不可信已移除时仍按快照头像和昵称维持连续发言分组', () => {
+  const base = { sendNick: '甲', time: 1700000000, elements: [{ type: 'text' }] };
+  const first = {
+    ...base,
+    msgId: '1',
+    sendTime: 1700000000,
+    senderInfo: { avatar: { encryptedUin: 'avatar-a' } },
+  };
+  const second = { ...first, msgId: '2', sendTime: 1700000001 };
+  const other = {
+    ...first,
+    msgId: '3',
+    sendTime: 1700000002,
+    senderInfo: { avatar: { encryptedUin: 'avatar-b' } },
+  };
+  const positions = (...records: ForwardRecordWire[]) =>
+    forwardEntries({ id: 1, records }, true).map((entry) => entry.groupPosition);
+  expect(positions(first, second)).toEqual(['first', 'last']);
+  expect(positions(first, second, other)).toEqual(['first', 'last', undefined]);
+});
+
 it('转发长图从选区首条重新显示作者和时间，跳选不会把相邻片段连组', () => {
   const records = Array.from(
     { length: 5 },
