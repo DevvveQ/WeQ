@@ -116,18 +116,21 @@ describe('标题栏在线状态', () => {
     expect(f.host.querySelector('[aria-label="编辑在线状态"]')).toBeNull();
     expect(f.host.querySelector('.weq-title-online-status')?.textContent).toBe('在线');
   });
-  it('搜索与省流量菜单在签名右侧、受限提示左侧，签名保留全文提示且受限状态可收拢', () => {
+  it('状态提示组位于签名右侧、搜索框左侧，签名保留全文提示且受限状态可收拢', () => {
     const f = fixture();
     const signature = f.host.querySelector('.app-title-bar-signature')!;
+    const statusGroup = f.host.querySelector('.app-title-bar-status-group')!;
     const search = f.host.querySelector('.weq-titlebar-search')!;
     const dataSaver = f.host.querySelector('.weq-data-saver-entry')!;
     const restriction = f.host.querySelector('.weq-titlebar-restriction')!;
     expect(signature.getAttribute('title')).toBe(f.user.signature);
     expect(
-      signature.compareDocumentPosition(search) & Node.DOCUMENT_POSITION_FOLLOWING,
+      signature.compareDocumentPosition(statusGroup) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
-    expect(search.nextElementSibling).toBe(dataSaver);
+    expect(statusGroup.contains(dataSaver)).toBe(true);
+    expect(statusGroup.contains(restriction)).toBe(true);
     expect(dataSaver.nextElementSibling).toBe(restriction);
+    expect(statusGroup.nextElementSibling).toBe(search);
     const indicator = restriction.querySelector('button')!;
     expect(indicator.getAttribute('aria-hidden')).toBe('true');
     expect(indicator.disabled).toBe(true);

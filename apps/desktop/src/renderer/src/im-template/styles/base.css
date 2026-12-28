@@ -1,4 +1,5 @@
 :root {
+  --group-info-panel-width: clamp(220px, 17vw, 248px);
   --im-color-text: var(--weq-fg-primary, #111111);
   --im-color-app-bg: var(--weq-bg-app, #f1f1f1);
   --im-color-chat-surface: var(--weq-bg-surface, #f0f0f0);

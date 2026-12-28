@@ -888,7 +888,7 @@ html[data-theme][data-component-style='liuli']
 html[data-theme][data-component-style='liuli'] body
   :is(
     .weq-settings-scope,
-    .weq-set-status-badge,
+    .weq-set-status-badge:not(.weq-title-status-indicator),
     .weq-profile-tag,
     .weq-dress-chip,
     .weq-exp-chip

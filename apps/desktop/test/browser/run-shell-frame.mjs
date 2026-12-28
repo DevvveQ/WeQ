@@ -207,6 +207,161 @@ try {
     if (button.weight) assert.equal(button.weight, button.active ? 'fill' : 'regular');
   }
   for (const row of report) assert.equal(row.overflow, false, `${row.width} 不能横向溢出`);
+  // 校验全局搜索与群聊侧栏跨皮肤对齐、状态胶囊统一样式与无位移，以及签名拖拽区域。
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.evaluate(() => {
+    document.documentElement.dataset.weqLayout = 'wide';
+    window.shellQa.theme.getState().setPreference('light');
+    window.shellQa.setGroupChat(true);
+  });
+  await page.waitForSelector('.group-info-panel.weq-group-sections');
+  for (const width of [1280, 1440, 1560]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const skin of ['yunli', 'liuli', 'classic', 'qqnt', 'starrail', 's4u', 'retro']) {
+      await page.evaluate(
+        (value) => window.shellQa.theme.getState().setComponentStyle(value),
+        skin,
+      );
+      await page.waitForTimeout(20);
+      const check = await page.evaluate((skin) => {
+        const search = document
+          .querySelector('.app-title-bar .weq-titlebar-search')
+          .getBoundingClientRect();
+        const target =
+          skin === 'yunli' || skin === 'liuli'
+            ? document.querySelector('.group-info-panel.weq-group-sections').getBoundingClientRect()
+            : document
+                .querySelector('.group-info-panel.weq-group-sections > .weq-group-summary')
+                .getBoundingClientRect();
+        const sig = document.querySelector('.app-title-bar-signature');
+        const sigRect = sig.getBoundingClientRect();
+        return {
+          leftDelta: +(search.left - target.left).toFixed(2),
+          rightDelta: +(search.right - target.right).toFixed(2),
+          widthDelta: +(search.width - target.width).toFixed(2),
+          sigDrag: getComputedStyle(sig).getPropertyValue('-webkit-app-region').trim(),
+          sigHeight: Math.round(sigRect.height),
+        };
+      }, skin);
+      assert.ok(
+        Math.abs(check.leftDelta) <= 0.5 &&
+          Math.abs(check.rightDelta) <= 0.5 &&
+          Math.abs(check.widthDelta) <= 0.5,
+        `${skin}@${width}: 全局搜索与群聊侧栏未对齐 ${JSON.stringify(check)}`,
+      );
+      assert.equal(check.sigDrag, 'drag', `${skin}@${width}: 签名区域应支持拖拽`);
+      assert.equal(check.sigHeight, 40, `${skin}@${width}: 签名拖拽热区应占满顶栏高度`);
+    }
+  }
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.evaluate(() => {
+    window.shellQa.theme.getState().setComponentStyle('yunli');
+  });
+  const searchBefore = await page
+    .locator('.app-title-bar .weq-titlebar-search')
+    .evaluate((node) => {
+      const rect = node.getBoundingClientRect();
+      return { left: +rect.left.toFixed(2), right: +rect.right.toFixed(2) };
+    });
+  await page.evaluate(() => {
+    window.shellQa.setStatusBadges(true);
+    window.shellQa.restricted.setState({
+      reasons: [{ code: 'data-access', title: '无法读取 QQ 数据', detail: '测试' }],
+    });
+  });
+  await page.waitForSelector('.app-title-bar-status-group .weq-title-status-indicator');
+  await page.waitForTimeout(30);
+  const statusCheck = await page.evaluate(() => {
+    const search = document
+      .querySelector('.app-title-bar .weq-titlebar-search')
+      .getBoundingClientRect();
+    const chips = [
+      ...document.querySelectorAll(
+        '.app-title-bar-status-group .weq-title-status-indicator, .app-title-bar-status-group .weq-restricted-indicator:not([aria-hidden="true"])',
+      ),
+    ].map((node) => {
+      const rect = node.getBoundingClientRect();
+      const style = getComputedStyle(node);
+      return {
+        text: node.textContent.trim(),
+        right: +rect.right.toFixed(2),
+        height: Math.round(rect.height),
+        radius: style.borderRadius,
+        borderWidth: style.borderTopWidth,
+      };
+    });
+    return {
+      search: { left: +search.left.toFixed(2), right: +search.right.toFixed(2) },
+      chips,
+    };
+  });
+  assert.equal(statusCheck.chips.length, 3, '应同时显示两个警告胶囊与受限胶囊');
+  assert.ok(
+    Math.abs(statusCheck.search.left - searchBefore.left) <= 0.5 &&
+      Math.abs(statusCheck.search.right - searchBefore.right) <= 0.5,
+    `状态胶囊出现后不应挪动全局搜索 ${JSON.stringify({ searchBefore, after: statusCheck.search })}`,
+  );
+  for (const chip of statusCheck.chips) {
+    assert.equal(chip.height, 28, `${chip.text}: 状态胶囊高度应为 28px`);
+    assert.equal(chip.radius, '999px', `${chip.text}: 云离下状态胶囊应为胶囊圆角`);
+    assert.equal(chip.borderWidth, '1px', `${chip.text}: 警告/受限胶囊应保留 1px 描边`);
+    assert.ok(
+      chip.right <= statusCheck.search.left - 7.5,
+      `${chip.text}: 应位于搜索框左侧并留间距`,
+    );
+  }
+  if (output) {
+    await page.screenshot({ path: resolve(output, 'aligned-yunli-light.png') });
+    await page.evaluate(() => window.shellQa.theme.getState().setPreference('dark'));
+    await page.waitForTimeout(40);
+    await page.screenshot({ path: resolve(output, 'aligned-yunli-dark.png') });
+    await page.evaluate(() => window.shellQa.theme.getState().setPreference('light'));
+    await page.waitForTimeout(20);
+  }
+  await page.setViewportSize({ width: 720, height: 900 });
+  await page.waitForTimeout(30);
+  const compactChips = await page.evaluate(() =>
+    [
+      ...document.querySelectorAll(
+        '.app-title-bar-status-group .weq-title-status-indicator, .app-title-bar-status-group .weq-restricted-indicator:not([aria-hidden="true"])',
+      ),
+    ].map((node) => {
+      const rect = node.getBoundingClientRect();
+      const span = node.querySelector('span');
+      return {
+        w: Math.round(rect.width),
+        h: Math.round(rect.height),
+        spanDisplay: span ? getComputedStyle(span).display : null,
+      };
+    }),
+  );
+  assert.equal(compactChips.length, 3);
+  for (const chip of compactChips) {
+    assert.equal(chip.w, 28, `窄屏下状态胶囊应收成 28px 纯图标 ${JSON.stringify(chip)}`);
+    assert.equal(chip.h, 28);
+    assert.equal(chip.spanDisplay, 'none');
+  }
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.evaluate(() => window.shellQa.setWindowControls('windows'));
+  await page.waitForSelector('.app-title-bar-actions');
+  const winCheck = await page.evaluate(() => {
+    const search = document
+      .querySelector('.app-title-bar .weq-titlebar-search')
+      .getBoundingClientRect();
+    const actions = document.querySelector('.app-title-bar-actions').getBoundingClientRect();
+    return {
+      searchWidth: Math.round(search.width),
+      gapToActions: +(actions.left - search.right).toFixed(2),
+    };
+  });
+  assert.equal(winCheck.searchWidth, 240, '带 Windows 窗口按钮时搜索框维持常规宽度');
+  assert.ok(winCheck.gapToActions >= 0, '搜索框不得与窗口控制按钮重叠');
+  await page.evaluate(() => {
+    window.shellQa.setWindowControls('native');
+    window.shellQa.setStatusBadges(false);
+    window.shellQa.restricted.setState({ reasons: [] });
+    window.shellQa.setGroupChat(false);
+  });
   for (const row of report) {
     assert.equal(row.searchBorder, '0px', '标题栏搜索框不应有常驻描边');
     assert.equal(row.titleLine, '0px', '标题栏下方不应出现横线');

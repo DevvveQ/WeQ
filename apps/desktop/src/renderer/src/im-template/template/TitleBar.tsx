@@ -98,14 +98,16 @@ export function TitleBar({
         </div>
       )}
       <div className="app-title-bar-drag" />
-      {!windowOnly && search}
-      {!windowOnly && <DataSaverMenu />}
-      {statusIndicators}
-      <div className="weq-titlebar-restriction">
-        <div>
-          <RestrictedModeIndicator persistent />
+      <div className="app-title-bar-status-group">
+        {!windowOnly && <DataSaverMenu />}
+        {statusIndicators}
+        <div className="weq-titlebar-restriction">
+          <div>
+            <RestrictedModeIndicator persistent />
+          </div>
         </div>
       </div>
+      {!windowOnly && search}
       <DesktopOnly>
         {controls === 'windows' && (
           <div className="app-title-bar-actions">

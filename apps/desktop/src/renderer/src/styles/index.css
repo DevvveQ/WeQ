@@ -3866,7 +3866,7 @@ html[data-theme='dark']:where(:not([data-component-style='yunli'])) .app-title-b
 .app-title-bar-nick {
   font-size: 13px;
   font-weight: 600;
-  color: #142235;
+  color: var(--weq-fg-primary, #142235);
   max-width: 150px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -3878,21 +3878,24 @@ html[data-theme='dark']:where(:not([data-component-style='yunli'])) .app-title-b
   font-weight: 400;
   font-style: normal;
   font-family: var(--font-sans, inherit);
-  color: #5c7c99;
+  color: var(--weq-fg-secondary, #5c7c99);
   max-width: 280px;
+  padding-block: 11px;
+  line-height: 18px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   letter-spacing: 0;
   opacity: 0.85;
+  -webkit-app-region: drag;
 }
 
 html[data-theme='dark'] .app-title-bar-nick {
-  color: #eef0f3;
+  color: var(--weq-fg-primary, #eef0f3);
 }
 
 html[data-theme='dark'] .app-title-bar-signature {
-  color: #9da3ad;
+  color: var(--weq-fg-secondary, #9da3ad);
 }
 
 .app-title-bar-drag {
