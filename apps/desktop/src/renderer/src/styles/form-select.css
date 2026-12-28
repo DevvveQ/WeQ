@@ -21,6 +21,8 @@
   display: grid;
   place-items: center;
   flex: 0 0 16px;
+  /* 显式宽度避免 WebKit 计算 .weq-select-label 固有宽度时按内部 SVG 尺寸低估占位。 */
+  width: 16px;
   color: var(--weq-fg-secondary);
 }
 
