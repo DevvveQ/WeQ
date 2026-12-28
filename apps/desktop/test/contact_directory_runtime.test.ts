@@ -339,6 +339,96 @@ it('账号关闭后在途群会话摘要不能返回给旧目录', async () => {
   expect(session.groupMsgs.directoryTimes).not.toHaveBeenCalled();
 });
 
+it('localMaxSeqs 复用缓存、合并并发并在库变更冷却后重查，失败时保留重试标记', async () => {
+  vi.useFakeTimers();
+  try {
+    const root = await mkdtemp(join(tmpdir(), 'weq-max-seq-cache-'));
+    const c2cPath = join(root, 'c2c.db');
+    const watchCallbacks: Record<string, () => void> = {};
+    const directoryMaxSeqs = vi.fn<() => Promise<Record<string, string>>>();
+    const first = deferred<Record<string, string>>();
+    directoryMaxSeqs.mockReturnValueOnce(first.promise);
+    const runtime = new ContactDirectoryRuntime(
+      {
+        recentContacts: { getRecentContact: vi.fn(async () => []) },
+        deletedSessions: { listDeletedSessions: vi.fn(async () => []) },
+        profile: { listBuddies: vi.fn(async () => []), profilesByUids: vi.fn(async () => []) },
+        accountWrite: {},
+        peerStats: {},
+        intentSense: { cachedProfileSummaries: vi.fn(() => []) },
+        groupInfo: {
+          setMemberRosterCache: vi.fn(),
+          setGroupProfileCache: vi.fn(),
+          disposeGroupProfiles: vi.fn(),
+          listAllGroups: vi.fn(async () => []),
+          contactMembershipSnapshot: vi.fn(async () => new Map()),
+        },
+      } as unknown as AccountServices,
+      {
+        context: { uin: '99999' },
+        selfUid: 'u_self',
+        c2cMsgs: {
+          sourcePath: c2cPath,
+          directoryTimePage: vi.fn(async () => ({ items: [], done: true })),
+          directoryMaxSeqs,
+        },
+        groupMsgs: {
+          recentDirectoryTimes: vi.fn(async () => ({})),
+          directoryTimes: vi.fn(async () => ({ time: null, mine: null })),
+          directoryMaxSeqs: vi.fn(async () => ({})),
+        },
+        profileInfo: { dbPath: '/synthetic/profile.db' },
+        groupMembers: { dbPath: '/synthetic/groups.db', selfJoinTimes: vi.fn(async () => ({})) },
+      } as unknown as AccountSession,
+      root,
+      {
+        mount: (input: { dbPath: string; onDbFileChangeHook: () => void }) => {
+          watchCallbacks[input.dbPath] = input.onDbFileChangeHook;
+          return { unmount: vi.fn() };
+        },
+      } as unknown as DbWatchService,
+      () => false,
+      () => true,
+      'synthetic',
+      60_000,
+      60_000,
+    );
+    cleanup.push(async () => {
+      await runtime.dispose();
+      await rm(root, { recursive: true, force: true });
+    });
+
+    const p1 = runtime.localMaxSeqs('friends');
+    const p2 = runtime.localMaxSeqs('friends');
+    expect(directoryMaxSeqs).toHaveBeenCalledTimes(1);
+    first.resolve({ u_a: '10' });
+    await expect(p1).resolves.toEqual({ u_a: '10' });
+    await expect(p2).resolves.toEqual({ u_a: '10' });
+
+    // 未发生库变更时命中缓存
+    await expect(runtime.localMaxSeqs('friends')).resolves.toEqual({ u_a: '10' });
+    expect(directoryMaxSeqs).toHaveBeenCalledTimes(1);
+
+    // 冷却期内库变更不立刻重查
+    watchCallbacks[c2cPath]?.();
+    vi.advanceTimersByTime(4_000);
+    await expect(runtime.localMaxSeqs('friends')).resolves.toEqual({ u_a: '10' });
+    expect(directoryMaxSeqs).toHaveBeenCalledTimes(1);
+
+    // 冷却到期后重查失败，抛错并保留脏标记等待下次重试
+    vi.advanceTimersByTime(5_000);
+    directoryMaxSeqs.mockRejectedValueOnce(new Error('transient'));
+    await expect(runtime.localMaxSeqs('friends')).rejects.toThrow('transient');
+    expect(directoryMaxSeqs).toHaveBeenCalledTimes(2);
+
+    directoryMaxSeqs.mockResolvedValueOnce({ u_a: '12' });
+    await expect(runtime.localMaxSeqs('friends')).resolves.toEqual({ u_a: '12' });
+    expect(directoryMaxSeqs).toHaveBeenCalledTimes(3);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it('群时间先返回已核对摘要和落盘结果，并定向重查发生变化的群', async () => {
   const root = await mkdtemp(join(tmpdir(), 'weq-group-time-cache-'));
   cleanup.push(() => rm(root, { recursive: true, force: true }));

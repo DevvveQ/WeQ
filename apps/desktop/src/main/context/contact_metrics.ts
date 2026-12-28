@@ -78,6 +78,7 @@ const refreshCheckpoint = z.object({
 type RefreshCheckpoint = z.infer<typeof refreshCheckpoint>;
 type RefreshOptions = z.infer<typeof refreshOptions>;
 const GROUP_MEMBERSHIP_RECONCILE_MS = 30_000;
+const MAX_SEQ_RECHECK_INTERVAL_MS = 9_000;
 const PROFILE_RECONCILE_BATCH_SIZE = 300;
 const GROUP_PROFILE_METRICS = ['grade', 'freezeState', 'joinedAt'] as const;
 const GROUP_LOCAL_METRICS = ['friendCount', 'activityScore'] as const;
@@ -178,6 +179,18 @@ export class ContactDirectoryRuntime {
   private readonly selfUid: string;
   private readonly friendTimes: DirectoryTimeReader;
   private readonly groupTimes: GroupDirectoryTimeCache;
+  private readonly maxSeqCaches: Record<
+    'friends' | 'groups',
+    {
+      dirty: boolean;
+      value?: Record<string, string>;
+      checkedAt: number;
+      inflight?: Promise<Record<string, string>>;
+    }
+  > = {
+    friends: { dirty: true, checkedAt: 0 },
+    groups: { dirty: true, checkedAt: 0 },
+  };
   private readonly stopProfileWatch?: () => void;
 
   constructor(
@@ -295,8 +308,14 @@ export class ContactDirectoryRuntime {
         watcher.mount({
           dbPath,
           onDbFileChangeHook: () => {
-            if (dbPath === friendSourcePath) this.friendTimes.invalidate();
-            if (dbPath === groupSourcePath) this.groupTimes.invalidate();
+            if (dbPath === friendSourcePath) {
+              this.friendTimes.invalidate();
+              this.maxSeqCaches.friends.dirty = true;
+            }
+            if (dbPath === groupSourcePath) {
+              this.groupTimes.invalidate();
+              this.maxSeqCaches.groups.dirty = true;
+            }
           },
         }),
       );
@@ -321,10 +340,14 @@ export class ContactDirectoryRuntime {
     return !this.disposed && !this.lifetime.signal.aborted && this.current();
   }
 
-  private assertCurrent(): void {
+  private assertLifetime(): void {
     this.lifetime.signal.throwIfAborted();
-    databaseRequestSignal()?.throwIfAborted();
     if (!this.isCurrent()) throw new DOMException('账号已切换', 'AbortError');
+  }
+
+  private assertCurrent(): void {
+    this.assertLifetime();
+    databaseRequestSignal()?.throwIfAborted();
   }
 
   async snapshot() {
@@ -355,12 +378,44 @@ export class ContactDirectoryRuntime {
   }
   async localMaxSeqs(kind: 'friends' | 'groups') {
     this.assertCurrent();
+    const cache = this.maxSeqCaches[kind];
+    if (cache.inflight) {
+      const result = await cache.inflight;
+      this.assertCurrent();
+      return result;
+    }
     const messages = kind === 'friends' ? this.session.c2cMsgs : this.session.groupMsgs;
-    const result = await withDatabasePriority(
+    const stale = cache.dirty || !messages.sourcePath;
+    const shouldRefresh =
+      !cache.value || (stale && Date.now() - cache.checkedAt >= MAX_SEQ_RECHECK_INTERVAL_MS);
+    if (!shouldRefresh) return cache.value!;
+    cache.dirty = false;
+    const task = withDatabasePriority(
       'background',
-      () => messages.directoryMaxSeqs(),
+      async () => {
+        this.assertLifetime();
+        const result = await messages.directoryMaxSeqs();
+        this.assertLifetime();
+        return result;
+      },
       this.lifetime.signal,
+    ).then(
+      (result) => {
+        cache.value = result;
+        cache.checkedAt = Date.now();
+        return result;
+      },
+      (error: unknown) => {
+        cache.dirty = true;
+        throw error;
+      },
     );
+    cache.inflight = task;
+    const clear = () => {
+      if (cache.inflight === task) cache.inflight = undefined;
+    };
+    task.then(clear, clear);
+    const result = await task;
     this.assertCurrent();
     return result;
   }

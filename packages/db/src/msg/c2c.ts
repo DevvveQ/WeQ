@@ -219,6 +219,7 @@ export class C2cMsgDb {
 
   /** 按索引跳过已分区的私聊历史，未分区的记录按对端 UID 归并。 */
   async directoryMaxSeqs(): Promise<Record<string, string>> {
+    // 一元 + 禁用 weq_read_uid_seq_c2c 等 "40021" 索引，避免未分区空分支退化为全表回表扫描。
     const rows = await this.qq.query(
       `WITH RECURSIVE peers(sort_no) AS (
          SELECT MIN("40027") FROM ${this.table} WHERE "40027">0
@@ -234,8 +235,8 @@ export class C2cMsgDb {
        )
        UNION ALL
        SELECT "40021", CAST(MAX("40003") AS TEXT) FROM ${this.table}
-       WHERE ("40027" IS NULL OR "40027"<=0) AND "40003">0 AND "40021" GLOB 'u_?*'
-       GROUP BY "40021"`,
+       WHERE ("40027" IS NULL OR "40027"<=0) AND "40003">0 AND +"40021" GLOB 'u_?*'
+       GROUP BY +"40021"`,
     );
     const result: Record<string, string> = {};
     for (const [uid, seq] of rows) {

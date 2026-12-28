@@ -50,19 +50,35 @@ it('好友目录按对端 UID 取最大正序号，合并无分区记录且保�
   root = mkdtempSync(join(tmpdir(), 'weq-directory-seqs-'));
   const path = join(root, 'messages.db');
   const sql = fixtureDb(path);
-  sql.exec(`CREATE TABLE c2c_msg_table ("40027" INTEGER,"40021" TEXT,"40003" INTEGER);
-    CREATE INDEX c2c_partition_seq ON c2c_msg_table ("40027","40003");
+  sql.exec(`CREATE TABLE c2c_msg_table ("40027" INTEGER,"40021" TEXT,"40003" INTEGER,"40050" INTEGER,"40001" INTEGER);
+    CREATE INDEX c2c_msg_table_idx40027_40003 ON c2c_msg_table ("40027","40003");
+    CREATE INDEX weq_read_uid_seq_c2c ON c2c_msg_table ("40021","40003","40050","40001");
     INSERT INTO c2c_msg_table VALUES
-      (1,'u_a',9007199254740993),(1,'u_a',9007199254740992),(1,'',9223372036854775807),
-      (2,'u_b',18),(3,'u_c',0),(3,'u_c',-1),(4,'u_d',NULL),
-      (0,'u_a',9007199254740992),(0,'u_b',19),(NULL,'u_e',7),(5,'device',1000);`);
+      (1,'u_a',9007199254740993,1,1),(1,'u_a',9007199254740992,1,2),(1,'',9223372036854775807,1,3),
+      (2,'u_b',18,1,4),(3,'u_c',0,1,5),(3,'u_c',-1,1,6),(4,'u_d',NULL,1,7),
+      (0,'u_a',9007199254740992,1,8),(0,'u_b',19,1,9),(NULL,'u_e',7,1,10),(5,'device',1000,1,11);`);
   const db = new C2cMsgDb(createSqliteStub(), { dbPath: path });
   close.push(() => db.close());
+  // 捕获 directoryMaxSeqs 实际发出的 SQL，确认存在 weq_read_uid_seq_c2c 时不会误选它回表扫描。
+  const qq = (db as unknown as { qq: { query: (sql: string) => Promise<unknown[][]> } }).qq;
+  const rawQuery = qq.query.bind(qq);
+  let capturedSql = '';
+  qq.query = async (querySql: string) => {
+    capturedSql = querySql;
+    return rawQuery(querySql);
+  };
   expect(await db.directoryMaxSeqs()).toEqual({
     u_a: '9007199254740993',
     u_b: '19',
     u_e: '7',
   });
+  const plan = sql
+    .prepare(`EXPLAIN QUERY PLAN ${capturedSql}`)
+    .all()
+    .map((row) => String((row as { detail: string }).detail))
+    .join('\n');
+  expect(plan).toContain('c2c_msg_table_idx40027_40003');
+  expect(plan).not.toContain('weq_read_uid_seq_c2c');
   sql.exec('DELETE FROM c2c_msg_table');
   expect(await db.directoryMaxSeqs()).toEqual({});
 });

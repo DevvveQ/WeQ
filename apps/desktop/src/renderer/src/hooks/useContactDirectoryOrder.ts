@@ -137,7 +137,7 @@ export function useContactDirectoryOrder(
   const groupTimes = previousGroupQueries.current;
   const maxSeqs = trpc.account.contactMetrics.localMaxSeqs.useQuery(
     { ...binding, kind },
-    { enabled: activity.enabled && needsMaxSeq, keepPreviousData: false, refetchInterval: 5000 },
+    { enabled: activity.enabled && needsMaxSeq, keepPreviousData: false, refetchInterval: 10_000 },
   );
   const profiles = trpc.account.contactMetrics.cachedProfiles.useQuery(binding, {
     enabled: activity.enabled && kind === 'friends' && preferences.sort === 'affinity',
