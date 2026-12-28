@@ -269,6 +269,7 @@ html:where([data-weq-layout='single'])[data-component-style][data-theme]
   right: -6px;
 }
 
+:where(html[data-weq-layout='single']) .weq-web-shell .app-shell[data-mobile-pager],
 :where(html[data-weq-layout='single']) .weq-web-shell .sidebar {
   height: calc(
     var(--weq-mobile-viewport-height, 100dvh) -
@@ -453,12 +454,14 @@ html:where([data-weq-layout='single'])[data-theme='dark']
   height: 50px;
 }
 
-:where(html[data-weq-layout='single']) .weq-mobile-navigation button:active {
+:where(html[data-weq-layout='single']) :is(.weq-mobile-navigation, .weq-mobile-more) button:active {
   background: var(--weq-list-selected-background, rgba(0, 153, 255, 0.12));
 }
 
 @supports (color: color-mix(in srgb, red, red)) {
-  :where(html[data-weq-layout='single']) .weq-mobile-navigation button:active {
+  :where(html[data-weq-layout='single'])
+    :is(.weq-mobile-navigation, .weq-mobile-more)
+    button:active {
     background: color-mix(in srgb, var(--weq-accent-effective) 12%, transparent);
   }
 }
@@ -801,7 +804,9 @@ html:where([data-weq-layout='single'])[data-theme]
   color: var(--weq-fg-primary);
 }
 
-:where(html[data-weq-layout='single']) .weq-mobile-navigation button:focus-visible {
+:where(html[data-weq-layout='single'])
+  :is(.weq-mobile-navigation, .weq-mobile-more)
+  button:focus-visible {
   outline: 2px solid var(--weq-accent-effective);
   outline-offset: -3px;
 }

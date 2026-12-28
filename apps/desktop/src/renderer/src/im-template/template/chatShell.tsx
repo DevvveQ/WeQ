@@ -135,6 +135,7 @@ export function ChatShell({
   const pageOpen = useWorkspacePageOpen();
   const mobilePage = useWorkspaceMobilePage();
   const root = useRef<HTMLDivElement>(null);
+  const shellRef = useRef<HTMLDivElement>(null);
   const sidebarBodyRef = useRef<HTMLDivElement>(null);
   const mainRef = useRef<HTMLElement>(null);
   const singleColumn = useMobileWebLayout();
@@ -284,6 +285,7 @@ export function ChatShell({
       {sharedShell && <MobileNavigationRuntime root={root} />}
       {sharedShell && (
         <MobileWebNavigation
+          pagerRef={typeof sidebarContent === 'function' ? shellRef : undefined}
           regexSearch={regexSearch}
           onRegexSearch={onRegexSearch}
           user={user}
@@ -308,7 +310,11 @@ export function ChatShell({
           onOpenCollection={onOpenCollection}
         />
       )}
-      <div className={cn('app-shell', view === 'tools' && 'app-shell-tools')} style={shellStyle}>
+      <div
+        ref={shellRef}
+        className={cn('app-shell', view === 'tools' && 'app-shell-tools')}
+        style={shellStyle}
+      >
         <AppRail
           user={user}
           view={view}

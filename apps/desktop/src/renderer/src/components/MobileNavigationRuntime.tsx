@@ -23,6 +23,7 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
     const element = root.current;
     if (!element) return;
     const topMobileSurface = () => topSurface(document, true, WORKSPACE_FALLBACK_SURFACE);
+    const nativePager = () => element.querySelector(':scope > [data-mobile-pager]');
     const reduced = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     let detach: (() => void) | undefined;
     let frame = 0;
@@ -42,9 +43,7 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
       rootTransition = undefined;
     };
     const contentTarget = () =>
-      element.querySelector<HTMLElement>(
-        '.weq-mobile-navigation > .weq-mobile-more:not([inert])',
-      ) ??
+      element.querySelector<HTMLElement>('.weq-mobile-more:not([inert])') ??
       (element.hasAttribute('data-mobile-workspace')
         ? element.querySelector<HTMLElement>('.app-shell > .chat-main')
         : element.querySelector<HTMLElement>(
@@ -170,6 +169,7 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
       completing = false;
       clearSwipe();
       const { direction, source } = (event as CustomEvent<MobileNavigationChange>).detail;
+      if (direction === 'root' && nativePager()) return;
       // 浮层或已卸载页面的退栈不应让背后的会话重播进入动画。
       const canAnimate = () =>
         !topMobileSurface() && !(source && (!source.isConnected || containingSurface(source)));
@@ -195,6 +195,7 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
       if (
         !getSingleColumnLayoutSnapshot() ||
         skipRootClick ||
+        nativePager() ||
         element.hasAttribute('data-mobile-detail')
       )
         return;
@@ -229,6 +230,7 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
       const touch = event.touches[0]!;
       const origin = event.target instanceof Element ? event.target : null;
       if (!origin) return;
+      if (nativePager()?.contains(origin)) return;
       const edge = touch.clientX <= 24;
       if (!edge && element.hasAttribute('data-mobile-detail')) return;
       if (

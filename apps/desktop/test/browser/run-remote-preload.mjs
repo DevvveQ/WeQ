@@ -37,7 +37,12 @@ try {
       ? { executablePath: process.env.WEQ_BROWSER_EXECUTABLE }
       : {}),
   });
-  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true });
+  await checkNativePager(browser);
+  const page = await browser.newPage({
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+    userAgent: 'Desktop fixture',
+  });
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
   await page.route('**/*', (route) =>
@@ -319,4 +324,132 @@ try {
 } finally {
   await browser?.close();
   await server.close();
+}
+
+async function checkNativePager(browser) {
+  const chromium = engine.name() === 'chromium';
+  const page = await browser.newPage({
+    hasTouch: true,
+    isMobile: true,
+    viewport: { width: 375, height: 610 },
+    userAgent: chromium
+      ? 'Mozilla/5.0 (Linux; Android 15; Mobile) AppleWebKit/537.36 WeQRemote'
+      : 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 WeQRemote',
+  });
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.route('**/*', (route) =>
+    new URL(route.request().url()).hostname === '127.0.0.1' ? route.continue() : route.abort(),
+  );
+  await page.goto(
+    `http://127.0.0.1:${server.httpServer.address().port}/test/browser/remote-preload.html`,
+    { timeout: 90000 },
+  );
+  const pager = page.locator('[data-mobile-pager]');
+  await pager.waitFor();
+  const tabs = ['messages', 'contacts', 'more'];
+  const at = async (index) => {
+    await page.waitForFunction(
+      ({ tab, index }) => {
+        const node = document.querySelector('[data-mobile-pager]');
+        return (
+          node &&
+          Math.abs(node.scrollLeft - node.clientWidth * index) < 1 &&
+          document.querySelector('[data-mobile-tab][aria-current="page"]')?.dataset.mobileTab ===
+            tab
+        );
+      },
+      { tab: tabs[index], index },
+      { timeout: 6000 },
+    );
+  };
+  await at(0);
+  const cdp = chromium ? await page.context().newCDPSession(page) : null;
+  const drag = async (from, to) => {
+    const sign = to > from ? -1 : 1;
+    const x = sign < 0 ? 338 : 37;
+    await pager.evaluate((node) => {
+      window.dragPositions = [];
+      node.onscroll = () => window.dragPositions.push(node.scrollLeft);
+    });
+    if (cdp) {
+      await cdp.send('Input.synthesizeScrollGesture', {
+        x,
+        y: 310,
+        xDistance: sign * 290,
+        yDistance: 0,
+        speed: 420,
+        gestureSourceType: 'touch',
+        preventFling: true,
+      });
+    } else {
+      // 移动 WebKit 不支持合成滚轮事件，驱动真实滚动容器核对中间位置和页面交接。
+      await pager.evaluate(
+        (el, delta) => el.scrollBy({ left: delta, behavior: 'smooth' }),
+        -sign * 290,
+      );
+    }
+    await at(to);
+    const intermediate = await pager.evaluate((node) =>
+      window.dragPositions.filter(
+        (x) => Math.abs(x / node.clientWidth - Math.round(x / node.clientWidth)) > 0.01,
+      ),
+    );
+    assert.ok(new Set(intermediate).size >= 2, '拖动期间应有多个不同的滚动位置');
+  };
+  if (cdp) {
+    await cdp.send('Input.synthesizeScrollGesture', {
+      x: 180,
+      y: 410,
+      xDistance: 0,
+      yDistance: -180,
+      speed: 400,
+      gestureSourceType: 'touch',
+      preventFling: true,
+    });
+    await page.waitForFunction(
+      () => document.querySelector('.weq-conversation-window').scrollTop > 0,
+    );
+    await at(0);
+  }
+  await drag(0, 1);
+  await drag(1, 2);
+  const more = page.locator('[data-mobile-root-page="more"]');
+  const saved = await more.evaluate((el) => {
+    el.scrollTop = el.scrollHeight;
+    return el.scrollTop;
+  });
+  assert.ok(saved > 0);
+  assert.ok(
+    await more.evaluate(
+      (el) =>
+        el.lastElementChild.getBoundingClientRect().bottom <=
+        document.querySelector('.weq-mobile-tabs').getBoundingClientRect().top + 1,
+    ),
+  );
+  await page.evaluate(() => window.remotePreloadQa.navigate('qzone'));
+  await pager.waitFor({ state: 'detached' });
+  await page.evaluate(() => window.remotePreloadQa.navigate('more'));
+  await at(2);
+  assert.equal(await more.evaluate((el) => el.scrollTop), saved);
+  await drag(2, 1);
+  await drag(1, 0);
+  await page.evaluate(async () => {
+    document.querySelector('[data-mobile-tab="more"]').click();
+    await new Promise((resolve) => setTimeout(resolve, 8));
+    document.querySelector('[data-mobile-tab="messages"]').click();
+  });
+  await page.waitForTimeout(600);
+  await at(0);
+  await page.locator('[data-mobile-tab="more"]').click();
+  await at(2);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await at(2);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await pager.waitFor({ state: 'detached' });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await at(2);
+  assert.deepEqual(errors, []);
+  await page.close();
+  console.log('Remote 主标签连续横滑、短屏末项、位置恢复、快速反向点击与减少动态效果通过');
 }

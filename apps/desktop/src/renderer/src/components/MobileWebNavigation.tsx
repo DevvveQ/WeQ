@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { createPortal } from 'react-dom';
+import { useMobileRootPager } from '../hooks/useMobileRootPager';
 import { ArrowLeftRight, ChevronRight } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { Avatar } from '../im-template/template/primitives';
@@ -29,7 +31,11 @@ import { mobileMorePageLoaders, preloadWorkspace } from './lazyWorkspaces.shared
 import { useDataSaver } from '../lib/dataSaver';
 import { registerMobileBack } from '../hooks/useMobileNavigation';
 import { mobileRootTab } from '../lib/mobileRootTransition';
-import { isSingleColumnLayout, subscribeResponsiveLayout } from '../lib/responsiveLayout';
+import {
+  isMobileClient,
+  isSingleColumnLayout,
+  subscribeResponsiveLayout,
+} from '../lib/responsiveLayout';
 import { accountGatewayPath, isAccountGateway } from '../lib/accountGateway';
 import { useRemoteClient } from '../lib/remoteClient';
 import { useWebConnection } from '../state/webConnection';
@@ -43,6 +49,7 @@ import '../styles/mobile-web.css';
 const switchAccountPath = accountGatewayPath('/_weq/switch-account');
 
 export function MobileWebNavigation({
+  pagerRef,
   user,
   selfProfileGroup,
   view,
@@ -66,6 +73,7 @@ export function MobileWebNavigation({
   onOpenDressUp,
   onOpenCollection,
 }: {
+  pagerRef?: RefObject<HTMLElement | null>;
   user: User;
   selfProfileGroup?: ProfileGroup;
   view: MainView;
@@ -168,11 +176,16 @@ export function MobileWebNavigation({
   const { badge: moreBadge, description: moreBadgeDescription } = summarizeNavigationBadges(
     moreEntries.map(({ badge }) => badge),
   );
+  const moreHost = useMobileRootPager(
+    mobile && isMobileClient() ? pagerRef : undefined,
+    !hidden && !mobilePage ? mobileRootTab(view) : undefined,
+    select,
+  );
   const moreContent = (
     <section
       className="weq-mobile-more"
       data-mobile-root-page="more"
-      inert={!moreOpen}
+      inert={hidden || !moreOpen}
       aria-label="更多功能"
     >
       <div className="weq-mobile-more-account">
@@ -254,7 +267,7 @@ export function MobileWebNavigation({
         {statusIndicators}
         <RemoteShellMenuButton />
       </header>
-      {mobile || moreOpen ? moreContent : null}
+      {moreHost ? createPortal(moreContent, moreHost) : mobile || moreOpen ? moreContent : null}
       {switchingAccount && (
         <RemoteAccountSwitcher
           listPath={switchAccountPath}
