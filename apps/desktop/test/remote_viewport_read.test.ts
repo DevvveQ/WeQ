@@ -3,6 +3,10 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { Message } from '../src/renderer/src/im-template/template/types';
 import { useChatTimelineNavigation } from '../src/renderer/src/im-template/template/useChatTimelineNavigation';
+import {
+  conversationInteractionId,
+  type ConversationInteraction,
+} from '../src/shared/conversation_interaction';
 import { createTemplateDemoData } from './support/templateDemoData';
 
 vi.mock('../src/renderer/src/lib/remoteClient', () => ({
@@ -153,6 +157,126 @@ it('Remote 续读模式在 visibilityState 可见但 hasFocus 为 false 时仍�
       await vi.advanceTimersByTimeAsync(1200);
     });
     expect(calls).toHaveLength(2);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});
+
+it('Remote 在 visibilityState 可见但 hasFocus 为 false 时仍清除视口内 @我 与互动提醒', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.spyOn(document, 'hasFocus').mockReturnValue(false);
+  Object.defineProperty(document, 'visibilityState', {
+    configurable: true,
+    value: 'visible',
+  });
+  const data = createTemplateDemoData();
+  const conversation = {
+    ...data.conversations[0]!,
+    id: '10002',
+    type: 'group' as const,
+    unreadCount: 1,
+  };
+  const messages: Message[] = [
+    {
+      ...data.messages[0]!,
+      id: '201',
+      msgId: '201',
+      msgSeq: '201',
+      conversationId: '10002',
+      optimistic: undefined,
+      source: undefined,
+      ntSeqVerified: true,
+      recall: { revokeUid: 'peer', sameSender: true, recallTs: 1 },
+    },
+  ];
+  const realBounds = HTMLElement.prototype.getBoundingClientRect;
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    if (this.classList.contains('message-scroll')) {
+      Object.defineProperties(this, {
+        clientHeight: { value: 100, configurable: true },
+        scrollHeight: { value: 100, configurable: true },
+      });
+      return new DOMRect(0, 0, 400, 100);
+    }
+    if (this.classList.contains('message-line')) return new DOMRect(0, 0, 400, 50);
+    return realBounds.call(this);
+  });
+  const onSeeInteractions = vi.fn();
+  const interaction: ConversationInteraction = {
+    kind: 'group',
+    conv: '10002',
+    msgId: '201',
+    action: 'recall',
+  };
+  const pendingInteractions = [interaction];
+  function Harness() {
+    const nav = useChatTimelineNavigation({
+      atLatest: true,
+      conversation,
+      initialReadingPosition: undefined,
+      pendingInteractions,
+      jumpRequest: undefined,
+      latestMessageSeq: '201',
+      loadError: null,
+      loading: false,
+      loadingNewer: false,
+      timelineSettings: undefined,
+      messages,
+      onJumpToLatest: undefined,
+      onReadCurrentConversation: undefined,
+      onSeeInteractions,
+      parentJumpToSeq: vi.fn(),
+      tabActive: true,
+      unreadDock: null,
+      unreadDockEntryPending: false,
+      user: data.user,
+      visibleMessages: messages,
+    });
+    const observerRef = useRef<ReturnType<typeof nav.observeMessageVisibility>>(undefined);
+    useLayoutEffect(() => {
+      observerRef.current = nav.observeMessageVisibility();
+      observerRef.current?.syncRows();
+      return () => observerRef.current?.dispose();
+    }, [nav.observeMessageVisibility]);
+    return h(
+      'div',
+      { className: 'message-scroll', ref: nav.messageScrollRef },
+      messages.map((message, index) =>
+        h(
+          'div',
+          { key: message.id, className: 'weq-virtual-timeline-row', 'data-index': String(index) },
+          h('div', { className: 'message-line', 'data-message-id': message.id }, message.id),
+        ),
+      ),
+    );
+  }
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(h(Harness)));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(32);
+    });
+    expect(onSeeInteractions).toHaveBeenCalledWith([conversationInteractionId(interaction)]);
+    onSeeInteractions.mockClear();
+
+    // 真正切后台（visibilityState === 'hidden'）后不再清除互动提醒。
+    Object.defineProperty(document, 'visibilityState', {
+      configurable: true,
+      value: 'hidden',
+    });
+    const scroll = host.querySelector<HTMLElement>('.message-scroll')!;
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+      scroll.dispatchEvent(new Event('scroll'));
+      await vi.advanceTimersByTimeAsync(32);
+    });
+    expect(onSeeInteractions).not.toHaveBeenCalled();
   } finally {
     await act(async () => root.unmount());
     host.remove();

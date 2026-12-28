@@ -7218,6 +7218,7 @@ function ChatPaneContent({
   function openMobileComposerExpanded() {
     setContextMenu(null);
     setToolsOpen(false);
+    setFontOpen(false);
     setEmojiOpen(false);
     setLocationMenu(null);
     setLocationCardOpen(false);
@@ -7228,6 +7229,7 @@ function ChatPaneContent({
 
   function toggleFontPanel() {
     captureComposerTrayTop();
+    if (compactHeader && voiceOpen) closeVoicePanel();
     if ((isMobileWebComposer() || isMobileClient()) && !fontOpen) {
       currentComposerEditor()?.blur();
       handoffMobileKeyboardToPanel();
@@ -7240,7 +7242,9 @@ function ChatPaneContent({
     setToolsOpen(false);
     setArkOpen(false);
     setTuwenOpen(false);
+    setRedPacketMenu(null);
     setRedPacketOpen(false);
+    setGiftOpen(false);
     setEmojiOpen(false);
     setFontOpen((open) => !open);
   }
@@ -7307,6 +7311,7 @@ function ChatPaneContent({
     setLocationMenu(null);
     setLocationCardOpen(false);
     setLocationShareOpen(false);
+    setFontOpen(false);
     setEmojiOpen(false);
     setToolsOpen(false);
     setArkOpen(false);
@@ -7348,6 +7353,7 @@ function ChatPaneContent({
     setLocationMenu(null);
     setLocationCardOpen(false);
     setLocationShareOpen(false);
+    setFontOpen(false);
     setEmojiOpen(false);
     setToolsOpen(false);
     setFlashSelection(null);
@@ -7360,6 +7366,7 @@ function ChatPaneContent({
     setLocationMenu(null);
     setLocationCardOpen(false);
     setLocationShareOpen(false);
+    setFontOpen(false);
     setEmojiOpen(false);
     setToolsOpen(false);
     setFlashSelection(null);
@@ -7392,6 +7399,7 @@ function ChatPaneContent({
     setLocationMenu(null);
     setLocationCardOpen(false);
     setLocationShareOpen(false);
+    setFontOpen(false);
     setEmojiOpen(false);
     setToolsOpen(false);
     setArkOpen(false);
@@ -7415,6 +7423,7 @@ function ChatPaneContent({
     setLocationMenu(null);
     setLocationCardOpen(false);
     setLocationShareOpen(false);
+    setFontOpen(false);
     setEmojiOpen(false);
     setToolsOpen(false);
     setArkOpen(false);
@@ -7430,6 +7439,7 @@ function ChatPaneContent({
     setLocationMenu(null);
     setLocationCardOpen(false);
     setLocationShareOpen(false);
+    setFontOpen(false);
     setEmojiOpen(false);
     setToolsOpen(false);
     setArkOpen(false);
@@ -7449,6 +7459,7 @@ function ChatPaneContent({
     // 已经开着菜单 / 任一个位置面板时，再点这个按钮就是收起（与其它工具栏按钮一致）。
     const alreadyOpen = locationMenu !== null || locationCardOpen || locationShareOpen;
     setContextMenu(null);
+    setFontOpen(false);
     setEmojiOpen(false);
     setToolsOpen(false);
     setArkOpen(false);
@@ -7465,6 +7476,7 @@ function ChatPaneContent({
   function openLocationCardPanel() {
     setLocationMenu(null);
     setContextMenu(null);
+    setFontOpen(false);
     setEmojiOpen(false);
     setToolsOpen(false);
     setArkOpen(false);
@@ -7484,6 +7496,7 @@ function ChatPaneContent({
   function openLocationSharePanel() {
     setLocationMenu(null);
     setContextMenu(null);
+    setFontOpen(false);
     setEmojiOpen(false);
     setToolsOpen(false);
     setArkOpen(false);
@@ -7499,6 +7512,7 @@ function ChatPaneContent({
     const nextBody = editor ? serializeComposer(editor) : bodyRef.current;
     setComposerBody(nextBody);
     setMobileComposerExpanded(false);
+    setFontOpen(false);
     setEmojiOpen(false);
 
     window.requestAnimationFrame(() => {

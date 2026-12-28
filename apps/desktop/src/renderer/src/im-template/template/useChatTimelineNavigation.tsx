@@ -1183,8 +1183,8 @@ export function useChatTimelineNavigation({
       scheduleRead();
     };
     const report = (rows: string[]) => {
-      if (!interactionTargets || document.visibilityState === 'hidden' || !document.hasFocus())
-        return;
+      const focused = isRemoteClient() || document.hasFocus();
+      if (!interactionTargets || document.visibilityState === 'hidden' || !focused) return;
       const visible = rows.flatMap((id) => interactionTargets.targets.get(id) ?? []);
       if (visible.length) onSeeInteractions?.(visible);
       const latest = interactionTargets.latestBannerTarget;

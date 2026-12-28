@@ -614,3 +614,76 @@ it('单栏会话列表态弹键盘时不误平移离屏聊天区的 composer 与
     element.remove();
   }
 });
+
+it('原生键盘 start 动画中途切底部面板，保护窗内 focusin/resize 不回放旧 start 快照', () => {
+  const viewport = Object.assign(new EventTarget(), { height: 844, offsetTop: 0, scale: 1 });
+  vi.stubGlobal('visualViewport', viewport);
+  vi.stubGlobal('innerHeight', 844);
+  vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: true }));
+  vi.stubGlobal('webkit', {
+    messageHandlers: { weqKeyboard: { postMessage: () => {} } },
+  });
+  window.weqRemoteKeyboard = {
+    phase: 'settle',
+    height: 0,
+    target: 0,
+    durationMs: 0,
+    easing: '',
+    safeBottom: 34,
+  };
+  const element = document.createElement('div');
+  element.className = 'app-shell-root';
+  const pane = document.createElement('div');
+  pane.className = 'chat-pane';
+  const scroll = document.createElement('div');
+  scroll.className = 'message-scroll';
+  const composer = document.createElement('div');
+  composer.className = 'composer';
+  const button = document.createElement('button');
+  composer.append(button);
+  pane.append(scroll, composer);
+  element.append(pane);
+  document.body.append(element);
+
+  const stop = observeMobileWebViewport(element);
+  try {
+    // 键盘刚进入 start 阶段，用户立即点底部面板触发交接。
+    window.weqRemoteKeyboard = {
+      phase: 'start',
+      height: 0,
+      target: 336,
+      durationMs: 250,
+      easing: 'ease-out',
+      safeBottom: 34,
+    };
+    window.dispatchEvent(new Event('weq-remote-keyboard'));
+    expect(element.hasAttribute('data-weq-keyboard-animating')).toBe(true);
+
+    handoffMobileKeyboardToPanel();
+    expect(element.hasAttribute('data-weq-keyboard-animating')).toBe(false);
+    expect(element.style.getPropertyValue('--weq-mobile-viewport-height')).toBe('844px');
+
+    // 保护窗内按钮 focusin 与视口 resize 不应把旧的 phase='start' 快照重新回放上来。
+    button.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+    viewport.dispatchEvent(new Event('resize'));
+    expect(element.hasAttribute('data-weq-keyboard-animating')).toBe(false);
+    expect(element.style.getPropertyValue('--weq-mobile-viewport-height')).toBe('844px');
+
+    // 保护窗内若原生确实发来新的键盘展开事件，仍正常接管。
+    window.weqRemoteKeyboard = {
+      phase: 'start',
+      height: 0,
+      target: 336,
+      durationMs: 250,
+      easing: 'ease-out',
+      safeBottom: 34,
+    };
+    window.dispatchEvent(new Event('weq-remote-keyboard'));
+    expect(element.hasAttribute('data-weq-keyboard-animating')).toBe(true);
+  } finally {
+    stop();
+    delete window.weqRemoteKeyboard;
+    delete (window as unknown as { webkit?: unknown }).webkit;
+    element.remove();
+  }
+});
