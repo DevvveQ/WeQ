@@ -2668,37 +2668,52 @@ function ChatPaneContent({
   const rowAvatar = useStableCallback(effectiveOpenGroupMember);
   const rowAvatarMenu = useStableCallback(openAvatarMenu);
   const selfIdentities = useMemo(() => new Set(selfIdentityValues(user)), [user]);
-  const renderStickyAvatar = useStableCallback((message: Message) => {
-    if (!conversation) return null;
-    const author = resolveMessageSender(message, conversation, user);
-    const mine = isSelfIdentity(selfIdentities, message.senderId);
-    const senderName = message.historicalSenderName || author.displayName || author.username || '';
-    return {
-      mine,
-      deleted: Boolean(message.deletedKind || deletedKeys.has(deletionIdentity(message.id))),
-      node: (
-        <MessageStickyAvatar
-          message={message}
-          conversation={conversation}
-          sender={author}
-          mine={mine}
-          senderName={senderName}
-          senderAvatarUrl={author.avatarUrl}
-          senderSeed={author.identityValue}
-          avatarBadge={author.clone ? <VirtualConversationBadge /> : undefined}
-          onAvatarClick={
-            !selectionMode &&
-            (conversation.type === 'group' || conversation.type === 'direct') &&
-            effectiveOpenGroupMember
-              ? rowAvatar
-              : undefined
-          }
-          getAvatarChatShortcut={getAvatarShortcut}
-          onAvatarContextMenu={!selectionMode ? rowAvatarMenu : undefined}
-        />
-      ),
-    };
-  });
+  const hasOpenGroupMember = Boolean(effectiveOpenGroupMember);
+  const renderStickyAvatar = useCallback(
+    (message: Message) => {
+      if (!conversation) return null;
+      const author = resolveMessageSender(message, conversation, user);
+      const mine = isSelfIdentity(selfIdentities, message.senderId);
+      const senderName =
+        message.historicalSenderName || author.displayName || author.username || '';
+      return {
+        mine,
+        deleted: Boolean(message.deletedKind || deletedKeys.has(deletionIdentity(message.id))),
+        node: (
+          <MessageStickyAvatar
+            message={message}
+            conversation={conversation}
+            sender={author}
+            mine={mine}
+            senderName={senderName}
+            senderAvatarUrl={author.avatarUrl}
+            senderSeed={author.identityValue}
+            avatarBadge={author.clone ? <VirtualConversationBadge /> : undefined}
+            onAvatarClick={
+              !selectionMode &&
+              (conversation.type === 'group' || conversation.type === 'direct') &&
+              hasOpenGroupMember
+                ? rowAvatar
+                : undefined
+            }
+            getAvatarChatShortcut={getAvatarShortcut}
+            onAvatarContextMenu={!selectionMode ? rowAvatarMenu : undefined}
+          />
+        ),
+      };
+    },
+    [
+      conversation,
+      deletedKeys,
+      getAvatarShortcut,
+      hasOpenGroupMember,
+      rowAvatar,
+      rowAvatarMenu,
+      selectionMode,
+      selfIdentities,
+      user,
+    ],
+  );
   useLayoutEffect(() => {
     if (!avatarMenuHost) return;
     avatarMenuHost.current = selectionMode ? null : rowAvatarMenu;
@@ -3031,8 +3046,11 @@ function ChatPaneContent({
         : null,
     [marquee.previewIds],
   );
-  const displayedGapSelected = (gap: SelectionGap) =>
-    previewGapIndex ? previewGapIndex.containsGap(gap) : selectionFlow.gapSelected(gap);
+  const displayedGapSelected = useCallback(
+    (gap: SelectionGap) =>
+      previewGapIndex ? previewGapIndex.containsGap(gap) : selectionFlow.gapSelected(gap),
+    [previewGapIndex, selectionFlow.gapSelected],
+  );
   const displayedSelectedIds = useMemo(
     () =>
       marquee.previewIds
@@ -6869,6 +6887,9 @@ function ChatPaneContent({
     if (message.generatedPending) return;
     setContextMenu(null);
     setMessageDetails(null);
+    setEmojiOpen(false);
+    setFontOpen(false);
+    setToolsOpen(false);
     window.getSelection()?.removeAllRanges();
     setSelectionMode(true);
     selection.messageCache.set(message.id, message);
@@ -7591,13 +7612,13 @@ function ChatPaneContent({
       repeatTarget(messages, atLatest, (message) => deletedKeys.has(deletionIdentity(message.id))),
     [messages, atLatest, deletedKeys],
   );
-  function messageCanRepeat(message: Message) {
-    return (
+  const messageCanRepeat = useCallback(
+    (message: Message) =>
       (conversation?.type === 'group' || conversation?.type === 'direct') &&
       !grayTipOf(message) &&
-      canRepeatMessage(message)
-    );
-  }
+      canRepeatMessage(message),
+    [conversation?.type],
+  );
   async function repeatMessageFor(message: Message) {
     if (
       !conversation ||
@@ -7625,41 +7646,66 @@ function ChatPaneContent({
       setRepeating(false);
     }
   }
-  function timelineMessageAppearance(message: Message, groupPosition?: MessageGroupPosition) {
-    const translationResult =
-      translation?.scope === translationScope && translation.id === message.id
-        ? translation
-        : undefined;
-    return {
-      message,
-      groupPosition,
-      conversation: conversation!,
-      user,
-      sender: resolveMessageSender(message, conversation!, user),
-      renderers: messageRenderers,
-      showSenderName: showSenderNames,
-      deleted: deletedKeys.has(deletionIdentity(message.id)),
-      deletedKind: message.deletedKind,
-      recallRevokerName: message.recallRevokerName,
-      textResultRevision: translationResult,
-      textResult: translationResult ? (
-        <MessageTextResult
-          label="译文"
-          error={translationResult.error}
-          onCollapse={() => setTranslation(null)}
-        >
-          <span
-            role="status"
-            data-privacy-sensitive={
-              Boolean(translationResult.value && !translationResult.error) || undefined
-            }
+  const timelineMessageAppearance = useCallback(
+    (message: Message, groupPosition?: MessageGroupPosition) => {
+      const translationResult =
+        translation?.scope === translationScope && translation.id === message.id
+          ? translation
+          : undefined;
+      return {
+        message,
+        groupPosition,
+        conversation: conversation!,
+        user,
+        sender: resolveMessageSender(message, conversation!, user),
+        renderers: messageRenderers,
+        showSenderName: showSenderNames,
+        deleted: deletedKeys.has(deletionIdentity(message.id)),
+        deletedKind: message.deletedKind,
+        recallRevokerName: message.recallRevokerName,
+        textResultRevision: translationResult,
+        textResult: translationResult ? (
+          <MessageTextResult
+            label="译文"
+            error={translationResult.error}
+            onCollapse={() => setTranslation(null)}
           >
-            {translationResult.value ?? '正在翻译…'}
-          </span>
-        </MessageTextResult>
-      ) : undefined,
-    };
-  }
+            <span
+              role="status"
+              data-privacy-sensitive={
+                Boolean(translationResult.value && !translationResult.error) || undefined
+              }
+            >
+              {translationResult.value ?? '正在翻译…'}
+            </span>
+          </MessageTextResult>
+        ) : undefined,
+      };
+    },
+    [
+      conversation,
+      deletedKeys,
+      messageRenderers,
+      showSenderNames,
+      translation,
+      translationScope,
+      user,
+    ],
+  );
+  const timelineReactionBlockedReason = useCallback(
+    (message: Message): string | null => {
+      if (grayTipOf(message)) return '系统消息不支持贴表情';
+      if (conversation?.type !== 'group') return '只有群消息支持贴表情';
+      return (
+        outgoingActionBlockReason(message) ??
+        reactionBlockedReason ??
+        (Number.isSafeInteger(Number(message.msgSeq)) && Number(message.msgSeq) > 0
+          ? null
+          : '这条消息缺少会话内序号，无法贴表情')
+      );
+    },
+    [conversation?.type, reactionBlockedReason],
+  );
   const stableSelectPanelEmoji = useStableCallback(selectPanelEmoji);
   const stableStageSuperEmoji = useStableCallback(stageSuperEmoji);
   const stableSendBounceEmoji = useStableCallback((draft: BounceEmojiDraft) => {
@@ -7689,19 +7735,11 @@ function ChatPaneContent({
       automatic?: boolean,
     ) => onOpenGapMessages?.(gap, automatic),
   );
-  const stableGetGapSelectionProps = useStableCallback((id: string) => multi.itemProps(id));
-  const stableIsGapSelected = useStableCallback(displayedGapSelected);
-  const stableMessageCanRepeat = useStableCallback(messageCanRepeat);
-  const stableMessageReactionBlockedReason = useStableCallback(messageReactionBlockedReason);
-  const stableOutgoingActionBlockReason = useStableCallback(outgoingActionBlockReason);
-  const stableQuoteBlockReason = useStableCallback(quoteBlockReason);
-  const stableTimelineMessageAppearance = useStableCallback(timelineMessageAppearance);
   const activeContextMessageId = activeContextMenu?.message.id;
   const autoFollowLatestMessages = mediaSettings.data?.autoFollowLatestMessages !== false;
   const chatMessagePrewarmMiB = mediaSettings.data?.chatMessagePrewarmMiB;
   const hasOpenGapMessages = Boolean(onOpenGapMessages);
   const hasRepeatMessage = Boolean(onRepeatMessage);
-  const hasOpenGroupMember = Boolean(effectiveOpenGroupMember);
   const repeatMessageId = repeatMessage?.id;
   const jumpRequestRevision = jumpRequest?.revision;
   const jumpRequestMessageId = jumpRequest?.messageId;
@@ -7793,8 +7831,8 @@ function ChatPaneContent({
                           key={`gap-${anchorMessage.id}`}
                           id={gap.id}
                           selectionMode={selectionMode}
-                          selected={stableIsGapSelected(gap)}
-                          selectionProps={stableGetGapSelectionProps(gap.id)}
+                          selected={displayedGapSelected(gap)}
+                          selectionProps={multi.itemProps(gap.id)}
                           count={gap.count}
                           autoFetch={gap.autoFetch}
                           onOpen={
@@ -7938,7 +7976,7 @@ function ChatPaneContent({
                         ? renderLeadingDecorations(message, previous)
                         : null}
                       <MessageRow
-                        {...stableTimelineMessageAppearance(message, groupPositions?.[index])}
+                        {...timelineMessageAppearance(message, groupPositions?.[index])}
                         surface="timeline"
                         active={activeContextMessageId === message.id}
                         onRestore={rowRestore}
@@ -7951,8 +7989,8 @@ function ChatPaneContent({
                           !currentPreference.blocked &&
                           !selectionMode &&
                           !restrictedSource &&
-                          !stableOutgoingActionBlockReason(message) &&
-                          !stableQuoteBlockReason(message)
+                          !outgoingActionBlockReason(message) &&
+                          !quoteBlockReason(message)
                             ? rowSwipeReply
                             : undefined
                         }
@@ -7967,7 +8005,7 @@ function ChatPaneContent({
                           !selectionMode &&
                           hasRepeatMessage &&
                           repeatMessageId === message.id &&
-                          stableMessageCanRepeat(message) ? (
+                          messageCanRepeat(message) ? (
                             <button
                               type="button"
                               className="weq-message-repeat"
@@ -7995,7 +8033,7 @@ function ChatPaneContent({
                         }
                         onToggleSelect={rowToggle}
                         onReactionChange={rowReaction}
-                        reactionBlockedReason={stableMessageReactionBlockedReason(message)}
+                        reactionBlockedReason={timelineReactionBlockedReason(message)}
                         reactionBusy={reactionFeedback.pending?.messageId === message.id}
                         reactionPending={
                           reactionFeedback.pending?.messageId === message.id
@@ -8111,6 +8149,7 @@ function ChatPaneContent({
     currentPreference.blocked,
     deletedKeys,
     displaySelectableOrder,
+    displayedGapSelected,
     displayedSelectedIds,
     displayedUnreadBoundaryId,
     emptyTimeline,
@@ -8135,8 +8174,10 @@ function ChatPaneContent({
     marquee.box,
     marquee.dragging,
     marquee.previewIds,
+    messageCanRepeat,
     messageRenderers,
     messageScrollRef,
+    multi.itemProps,
     observeMessageVisibility,
     onMissingScrollTarget,
     pagingLoadError,
@@ -8164,32 +8205,28 @@ function ChatPaneContent({
     rowSwipeReply,
     rowToggle,
     selectedIds,
+    selectionFlow.gapSelected,
     selectionMode,
     sendAvailable,
     sendGateReason,
     sending,
     showSenderNames,
-    stableGetGapSelectionProps,
     stableHandleMessageScroll,
     stableHandleTimelineKeyDown,
-    stableIsGapSelected,
     stableMarqueePointerDownCapture,
     stableMarqueeScrollCapture,
-    stableMessageCanRepeat,
-    stableMessageReactionBlockedReason,
     stableOpenFoldContextMenu,
     stableOpenGapMessages,
-    stableOutgoingActionBlockReason,
-    stableQuoteBlockReason,
     stableRepeatMessageFor,
-    stableTimelineMessageAppearance,
     stableToggleSelectFoldGroup,
     stickyMessageAvatar,
     swipeToQuote,
     tabActive,
     timelineContentRef,
     timelineGaps,
+    timelineMessageAppearance,
     timelineNotice,
+    timelineReactionBlockedReason,
     translation,
     translationScope,
     unreadDividerDismissed,
@@ -8638,9 +8675,10 @@ function ChatPaneContent({
         mobileGroupInfoVisible && 'is-mobile-group-info-open',
         groupInfoOverlay && groupInfoPresent && 'is-mobile-group-info-present',
         composerCollapsed && !selectionMode ? 'composer-collapsed' : '',
-        (composerVisible || selectionMode) && voicePanelActive && 'has-composer-voice',
+        composerVisible && !selectionMode && voicePanelActive && 'has-composer-voice',
         (composerVisible || selectionMode) && elementModeActive && 'has-composer-element-mode',
-        (composerVisible || selectionMode) &&
+        composerVisible &&
+          !selectionMode &&
           voicePanelActive &&
           voiceRecordBodyVisible &&
           'has-composer-voice-record',
@@ -8659,11 +8697,13 @@ function ChatPaneContent({
         (composerVisible || selectionMode) &&
           composerPanelReplacesEditor &&
           'has-composer-panel-replaces-editor',
-        (composerVisible || selectionMode) &&
+        composerVisible &&
+          !selectionMode &&
           !mobileComposerExpanded &&
           ((composerFontAvailable && fontOpen) || emojiOpen) &&
           'has-composer-emoji-panel',
-        (composerVisible || selectionMode) &&
+        composerVisible &&
+          !selectionMode &&
           toolsOpen &&
           hasPlusActions &&
           'has-composer-plus-panel',
@@ -9396,14 +9436,15 @@ function ChatPaneContent({
             hasMobileSendButton && 'has-mobile-send',
             !elementModeActive && mediaAttachments.length > 0 && 'has-media-attachments',
             !elementModeActive && hasQuote && 'has-quote',
-            voicePanelActive && 'voice-open',
+            !selectionMode && voicePanelActive && 'voice-open',
             dropActive && 'is-dropping',
             selectionMode && 'selection-mode',
             Boolean(composerParameters) && 'has-assistant-parameters',
-            !mobileComposerExpanded &&
+            !selectionMode &&
+              !mobileComposerExpanded &&
               ((composerFontAvailable && fontOpen) || emojiOpen) &&
               'has-emoji-panel',
-            toolsOpen && hasPlusActions && 'has-plus-panel',
+            !selectionMode && toolsOpen && hasPlusActions && 'has-plus-panel',
           )}
           onDragOver={handleComposerDragOver}
           onDragLeave={handleComposerDragLeave}

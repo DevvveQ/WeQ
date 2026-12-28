@@ -174,10 +174,19 @@ export function EmojiPanel({
     ? selectedTab
     : 'face';
 
+  const [loadedFaceLimit, setLoadedFaceLimit] = useState<{ tab: TabId; count: number }>(() => ({
+    tab,
+    count: tab === 'super' ? INITIAL_SUPER_BUDGET : INITIAL_FACE_BUDGET,
+  }));
+
   function selectTab(id: TabId) {
     if (id !== tab) {
       bounceReturnScroll.current = 0;
       setFaceQuery('');
+      setLoadedFaceLimit({
+        tab: id,
+        count: id === 'super' ? INITIAL_SUPER_BUDGET : INITIAL_FACE_BUDGET,
+      });
     }
     setSelectedTab(id);
     setBounceFace(null);
@@ -236,10 +245,6 @@ export function EmojiPanel({
     [large, recent],
   );
   const initialFaceBudget = large ? INITIAL_SUPER_BUDGET : INITIAL_FACE_BUDGET;
-  const [loadedFaceLimit, setLoadedFaceLimit] = useState<{ tab: TabId; count: number }>({
-    tab,
-    count: initialFaceBudget,
-  });
   const faceLimit = loadedFaceLimit.tab === tab ? loadedFaceLimit.count : initialFaceBudget;
   const totalDisplayFaces = useMemo(
     () => displayCellGroups.reduce((sum, group) => sum + group.cells.length, 0),

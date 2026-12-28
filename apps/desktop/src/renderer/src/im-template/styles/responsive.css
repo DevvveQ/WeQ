@@ -762,34 +762,49 @@
 }
 
 /* 底部面板以贴底托盘承接，保持 .message-scroll 视口 clientHeight 恒定，避免虚拟列表反复卸载重建。 */
-:where(html[data-weq-layout='single']) .chat-pane.has-composer-emoji-panel,
-:where(html[data-weq-layout='single']) .chat-pane.has-composer-plus-panel {
+:where(html[data-weq-layout='single']) .chat-pane:not(.selection-mode).has-composer-emoji-panel,
+:where(html[data-weq-layout='single']) .chat-pane:not(.selection-mode).has-composer-plus-panel {
   --mobile-composer-panel-height: min(
     calc(var(--mobile-composer-editor-height, 42px) + 62px + var(--weq-mobile-panel-height, 348px)),
     calc(var(--weq-mobile-viewport-height, 100dvh) - 112px)
   );
   --mobile-composer-panel-extra: max(
     0px,
-    calc(var(--mobile-composer-panel-height) - var(--mobile-composer-base-height))
+    calc(var(--mobile-composer-panel-height) - var(--composer-height))
   );
 }
 
 :where(html[data-weq-layout='single'])
-  .chat-pane:is(.has-composer-emoji-panel, .has-composer-plus-panel, .has-composer-voice)
+  .chat-pane:not(.selection-mode):is(.has-composer-emoji-panel, .has-composer-plus-panel)
   > .composer {
   position: absolute;
   right: 0;
   bottom: 0;
   left: 0;
   z-index: 12;
-  height: var(--mobile-composer-panel-height);
+  height: max(var(--composer-height), var(--mobile-composer-panel-height));
 }
 
-:where(html[data-weq-layout='single']) .chat-pane.has-composer-emoji-panel .composer {
+:where(html[data-weq-layout='single'])
+  .chat-pane:not(.selection-mode).has-composer-voice
+  > .composer {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 12;
+  height: max(var(--composer-height), var(--mobile-voice-panel-height));
+}
+
+:where(html[data-weq-layout='single'])
+  .chat-pane:not(.selection-mode).has-composer-emoji-panel
+  .composer {
   grid-template-rows: var(--mobile-composer-editor-height, 42px) 48px minmax(0, 1fr);
 }
 
-:where(html[data-weq-layout='single']) .chat-pane.has-composer-plus-panel .composer {
+:where(html[data-weq-layout='single'])
+  .chat-pane:not(.selection-mode).has-composer-plus-panel
+  .composer {
   grid-template-rows: var(--mobile-composer-editor-height, 42px) 48px minmax(0, 1fr);
 }
 

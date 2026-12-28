@@ -1528,16 +1528,16 @@ html[data-theme='dark'] .link-card-preview-card {
   box-shadow: none;
 }
 
-:where(html[data-weq-layout='single']) .chat-pane.has-composer-voice {
+:where(html[data-weq-layout='single']) .chat-pane.has-composer-voice:not(.selection-mode) {
   --mobile-voice-height: clamp(150px, 32dvh, 220px);
-  --mobile-composer-panel-height: calc(
+  --mobile-voice-panel-height: calc(
     var(--mobile-voice-height) +
     62px +
     var(--mobile-composer-safe-bottom)
   );
   --mobile-composer-panel-extra: max(
     0px,
-    calc(var(--mobile-composer-panel-height) - var(--mobile-composer-base-height))
+    calc(var(--mobile-voice-panel-height) - var(--composer-height))
   );
 }
 

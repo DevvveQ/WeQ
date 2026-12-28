@@ -1880,4 +1880,79 @@ describe('输入区发送交接', () => {
       f.close();
     }
   });
+
+  it('从 conversation: undefined 首次切入有消息会话不崩，切会话后立即渲染新会话消息', () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.stubGlobal('localStorage', new Storage());
+    const demo = createTemplateDemoData();
+    const convA = demo.conversations.find((row) => row.type === 'direct')!;
+    const convB = demo.conversations.find((row) => row.id !== convA.id)!;
+    const msgA = {
+      id: 'msg-a-1',
+      conversationId: convA.id,
+      senderId: demo.user.id,
+      body: '会话A首条消息',
+      createdAt: '2026-12-28T10:00:00.000Z',
+    };
+    const msgB = {
+      id: 'msg-b-1',
+      conversationId: convB.id,
+      senderId: demo.user.id,
+      body: '会话B新消息',
+      createdAt: '2026-12-28T10:01:00.000Z',
+    };
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    const baseProps = {
+      user: demo.user,
+      loading: false,
+      sendAvailable: true,
+      draft: '',
+      onSend: vi.fn(async () => {}),
+      onDraftChange: vi.fn(),
+      onDraftClear: vi.fn(),
+      onBack: vi.fn(),
+    };
+    try {
+      act(() =>
+        root.render(
+          h(ChatPane, {
+            ...baseProps,
+            conversation: undefined,
+            messages: [],
+          }),
+        ),
+      );
+      expect(host.querySelector('.chat-empty')).not.toBeNull();
+
+      // 首次从 undefined → convA：渲染期同步计算外观，不会读取旧闭包导致 conversation.type 崩溃。
+      act(() =>
+        root.render(
+          h(ChatPane, {
+            ...baseProps,
+            conversation: convA,
+            messages: [msgA],
+          }),
+        ),
+      );
+      expect(host.textContent).toContain('会话A首条消息');
+
+      // 切到 convB：立即渲染新会话消息，不残留旧会话闭包产物。
+      act(() =>
+        root.render(
+          h(ChatPane, {
+            ...baseProps,
+            conversation: convB,
+            messages: [msgB],
+          }),
+        ),
+      );
+      expect(host.textContent).toContain('会话B新消息');
+      expect(host.textContent).not.toContain('会话A首条消息');
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+    }
+  });
 });

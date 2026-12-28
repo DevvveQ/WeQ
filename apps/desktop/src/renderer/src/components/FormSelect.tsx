@@ -103,7 +103,7 @@ function useOptionPopup<T extends HTMLElement>(options: Option[], enabled: boole
     setActive(index);
     setExpanded(true);
   }, []);
-  useMobileBack(open, close, 110, () => list.current);
+  useMobileBack(open, close, 110, () => list.current, 'overlay');
 
   useOptionList(trigger, list, open, close, id, active);
 

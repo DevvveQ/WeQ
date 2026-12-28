@@ -162,6 +162,22 @@ export function ChatShell({
   const mobileWorkspace =
     Boolean(mobilePage) ||
     (view !== 'messages' && view !== 'contacts' && view !== 'tools' && view !== 'more');
+  const chatMainOffscreen = singleColumn && !mobileDetail && !mobileWorkspace;
+  const focusVisibleShellTarget = () => {
+    const target =
+      root.current?.querySelector<HTMLElement>(
+        '.weq-mobile-navigation:not([inert]) :is(button, input, a[href], [tabindex]:not([tabindex="-1"])), .app-shell > .sidebar:not([inert]):not([hidden]) :is(button, input, a[href], [tabindex]:not([tabindex="-1"]))',
+      ) ?? null;
+    target?.focus({ preventScroll: true });
+  };
+  useLayoutEffect(() => {
+    if (!chatMainOffscreen) return;
+    const main = mainRef.current;
+    const active = main?.ownerDocument.activeElement;
+    if (main && active instanceof HTMLElement && main.contains(active)) {
+      active.blur();
+    }
+  }, [chatMainOffscreen]);
   const triggerNotice = useAntiRecallTriggerNotice();
   const antiRecallIndicator = triggerNotice && (
     <button
@@ -359,8 +375,15 @@ export function ChatShell({
         <main
           ref={mainRef}
           className={cn('chat-main', (mainOpen || pageOpen) && 'chat-main-open')}
-          aria-hidden={(singleColumn && !mobileDetail && !mobileWorkspace) || undefined}
+          data-mobile-offscreen={chatMainOffscreen || undefined}
           data-workspace-surface={mainPageOpen || sidecarOpen || undefined}
+          onFocusCapture={(event) => {
+            if (!chatMainOffscreen) return;
+            if (event.target instanceof HTMLElement) {
+              event.target.blur();
+              focusVisibleShellTarget();
+            }
+          }}
         >
           {mainContent}
         </main>

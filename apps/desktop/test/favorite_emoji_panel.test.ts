@@ -194,11 +194,16 @@ describe('收藏表情面板', () => {
       const body = host.querySelector<HTMLDivElement>('.emoji-panel-body')!;
       Object.defineProperty(body, 'scrollHeight', { configurable: true, value: 900 });
       Object.defineProperty(body, 'clientHeight', { configurable: true, value: 260 });
-      Object.defineProperty(body, 'scrollTop', { configurable: true, value: 580 });
+      Object.defineProperty(body, 'scrollTop', { configurable: true, writable: true, value: 580 });
       act(() => {
         body.dispatchEvent(new Event('scroll'));
       });
       expect(host.querySelectorAll('.emoji-cell').length).toBe(120);
+
+      // 切换到其他 tab 再切回「表情」，应重置分页预算回初始 56 个。
+      act(() => host.querySelector<HTMLButtonElement>('[aria-label="收藏"]')!.click());
+      act(() => host.querySelector<HTMLButtonElement>('[aria-label="表情"]')!.click());
+      expect(host.querySelectorAll('.emoji-cell').length).toBe(56);
     } finally {
       mockFaces = defaultFaces;
       act(() => root.unmount());

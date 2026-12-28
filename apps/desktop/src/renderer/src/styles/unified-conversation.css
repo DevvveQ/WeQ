@@ -76,18 +76,24 @@ html[data-weq-layout='single']
   grid-row: 3;
 }
 html[data-weq-layout='single']
-  .chat-pane.has-composer-extensions:is(.has-composer-emoji-panel, .has-composer-plus-panel) {
+  .chat-pane.has-composer-extensions:not(.selection-mode):is(
+    .has-composer-emoji-panel,
+    .has-composer-plus-panel
+  ) {
   --mobile-composer-panel-height: min(
     calc(var(--mobile-composer-editor-height, 42px) + 62px + var(--weq-mobile-panel-height, 348px)),
     calc(var(--weq-mobile-viewport-height, 100dvh) - 112px)
   );
   --mobile-composer-panel-extra: max(
     0px,
-    calc(
-      var(--mobile-composer-panel-height) -
-      var(--mobile-composer-base-height) -
-      var(--composer-extensions-height, 0px)
-    )
+    calc(var(--mobile-composer-panel-height) - var(--composer-height))
+  );
+}
+html[data-weq-layout='single']
+  .chat-pane.has-composer-extensions.has-composer-voice:not(.selection-mode) {
+  --mobile-composer-panel-extra: max(
+    0px,
+    calc(var(--mobile-voice-panel-height) - var(--composer-height))
   );
 }
 html[data-weq-layout='single'] .composer.has-extensions:is(.has-emoji-panel, .has-plus-panel) {

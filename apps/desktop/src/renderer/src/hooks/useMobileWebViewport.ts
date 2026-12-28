@@ -137,6 +137,8 @@ export function observeMobileWebViewport(element: HTMLElement): () => void {
   const isRootShell = element.classList.contains('app-shell-root');
   const isDialogLayer = element.classList.contains('weq-web-dialog-layer');
   let leavingKeyboard = false;
+  let leavingKeyboardUntil = 0;
+  let leavingKeyboardTimer: number | null = null;
   let keyboardOpen = false;
   let layoutWidth = window.innerWidth;
   let layoutHeight = window.innerHeight;
@@ -162,6 +164,7 @@ export function observeMobileWebViewport(element: HTMLElement): () => void {
   let fallbackTimer: number | null = null;
   let panelHandoffUntil = 0;
   let lastKeyboardHeight: number | null = null;
+  let appliedPanelHeight: number | null = null;
   let lastNativeScrollState = {
     hasStart: false,
     nearBottom: false,
@@ -177,13 +180,40 @@ export function observeMobileWebViewport(element: HTMLElement): () => void {
 
   const syncPanelHeight = () => {
     if (isDialogLayer) return;
-    css('--weq-mobile-panel-height', `${lastKeyboardHeight ?? DEFAULT_MOBILE_PANEL_HEIGHT}px`);
+    const next = lastKeyboardHeight ?? DEFAULT_MOBILE_PANEL_HEIGHT;
+    if (appliedPanelHeight === next) return;
+    appliedPanelHeight = next;
+    css('--weq-mobile-panel-height', `${next}px`);
   };
 
   const rememberKeyboardHeight = (rawHeight: number) => {
     if (!Number.isFinite(rawHeight) || rawHeight <= 120) return;
-    lastKeyboardHeight = clampPanelHeight(rawHeight);
+    const clamped = clampPanelHeight(rawHeight);
+    if (lastKeyboardHeight === clamped) return;
+    lastKeyboardHeight = clamped;
     syncPanelHeight();
+  };
+
+  const clearLeavingKeyboard = () => {
+    leavingKeyboard = false;
+    leavingKeyboardUntil = 0;
+    if (leavingKeyboardTimer !== null) {
+      window.clearTimeout(leavingKeyboardTimer);
+      leavingKeyboardTimer = null;
+    }
+  };
+
+  const startLeavingKeyboard = () => {
+    leavingKeyboard = true;
+    leavingKeyboardUntil = performance.now() + MOBILE_PANEL_HANDOFF_WINDOW_MS;
+    if (leavingKeyboardTimer !== null) window.clearTimeout(leavingKeyboardTimer);
+    leavingKeyboardTimer = window.setTimeout(() => {
+      leavingKeyboardTimer = null;
+      if (!leavingKeyboard) return;
+      leavingKeyboard = false;
+      leavingKeyboardUntil = 0;
+      updateVisualViewport();
+    }, MOBILE_PANEL_HANDOFF_WINDOW_MS);
   };
 
   const clearFallbackTimer = () => {
@@ -268,18 +298,28 @@ export function observeMobileWebViewport(element: HTMLElement): () => void {
     let scroll: HTMLElement | null = null;
     let isCenteredDialog = false;
     if (isRootShell) {
-      const composer = element.querySelector<HTMLElement>('.chat-pane > .composer');
-      if (composer) bottomControls.push(composer);
-      const mention = element.querySelector<HTMLElement>('.mention-menu');
-      if (mention) bottomControls.push(mention);
-      const expanded = element.querySelector<HTMLElement>(
-        '.mobile-composer-expanded:not([inert]) > .mobile-composer-expanded-sheet',
-      );
-      if (expanded) bottomControls.push(expanded);
+      const chatMain = element.querySelector<HTMLElement>('.chat-main');
+      const chatOffscreen =
+        chatMain?.getAttribute('aria-hidden') === 'true' ||
+        chatMain?.hasAttribute('data-mobile-offscreen') ||
+        (element.hasAttribute('data-mobile-root-view') &&
+          getSingleColumnLayoutSnapshot() &&
+          !element.hasAttribute('data-mobile-detail') &&
+          !element.hasAttribute('data-mobile-workspace'));
+      if (!chatOffscreen) {
+        const composer = element.querySelector<HTMLElement>('.chat-pane > .composer');
+        if (composer) bottomControls.push(composer);
+        const mention = element.querySelector<HTMLElement>('.mention-menu');
+        if (mention) bottomControls.push(mention);
+        const expanded = element.querySelector<HTMLElement>(
+          '.mobile-composer-expanded:not([inert]) > .mobile-composer-expanded-sheet',
+        );
+        if (expanded) bottomControls.push(expanded);
+        scroll = element.querySelector<HTMLElement>('.chat-pane > .message-scroll');
+        if (scroll && window.getComputedStyle(scroll).visibility === 'hidden') scroll = null;
+      }
       const tabs = element.querySelector<HTMLElement>('.weq-mobile-tabs');
       if (tabs && window.getComputedStyle(tabs).visibility !== 'hidden') bottomControls.push(tabs);
-      scroll = element.querySelector<HTMLElement>('.chat-pane > .message-scroll');
-      if (scroll && window.getComputedStyle(scroll).visibility === 'hidden') scroll = null;
     } else if (isDialogLayer && !element.classList.contains('is-anchored-popover')) {
       const card = element.firstElementChild;
       if (card instanceof HTMLElement) {
@@ -363,9 +403,13 @@ export function observeMobileWebViewport(element: HTMLElement): () => void {
     const target = clampKeyboardHeight(state.target, fullHeight);
     const toShift = Math.max(0, target - safeBottom);
     const currentShift = Math.max(0, current - safeBottom);
-    if (target > 120) rememberKeyboardHeight(target);
-    else if (current > 120 && state.phase !== 'end' && state.phase !== 'settle') {
-      rememberKeyboardHeight(current);
+    const inPanelHandoff = panelHandoffUntil > performance.now();
+    if (!inPanelHandoff) {
+      if (target > 120) {
+        rememberKeyboardHeight(target);
+      } else if (state.phase === 'start' && current > 120 && lastKeyboardHeight === null) {
+        rememberKeyboardHeight(current);
+      }
     }
 
     if (state.phase === 'settle' || state.phase === 'end') {
@@ -570,6 +614,7 @@ export function observeMobileWebViewport(element: HTMLElement): () => void {
 
   const clear = () => {
     clearFallbackTimer();
+    clearLeavingKeyboard();
     cancelTransforms(false);
     element.removeAttribute('data-weq-keyboard-animating');
     element.removeAttribute('data-weq-compact-viewport');
@@ -577,6 +622,7 @@ export function observeMobileWebViewport(element: HTMLElement): () => void {
     element.style.removeProperty('--weq-mobile-viewport-top');
     element.style.removeProperty('--weq-mobile-safe-bottom');
     element.style.removeProperty('--weq-mobile-panel-height');
+    appliedPanelHeight = null;
     keyboardOpen = false;
   };
 
@@ -601,13 +647,22 @@ export function observeMobileWebViewport(element: HTMLElement): () => void {
     const editing =
       !ignoreEditing &&
       document.activeElement?.matches('input, textarea, [contenteditable="true"]');
-    if (editing || (viewport?.height ?? window.innerHeight) >= window.innerHeight - 1)
-      leavingKeyboard = false;
+    const currentHeight = viewport?.height ?? window.innerHeight;
+    if (leavingKeyboard && performance.now() >= leavingKeyboardUntil) {
+      clearLeavingKeyboard();
+    }
+    if (layoutWidth !== window.innerWidth) {
+      clearLeavingKeyboard();
+      layoutWidth = window.innerWidth;
+      layoutHeight = window.innerHeight;
+    } else if (editing || currentHeight >= layoutHeight - 1) {
+      clearLeavingKeyboard();
+    }
     const height = leavingKeyboard
-      ? Math.max(viewport?.height ?? 0, window.innerHeight)
-      : (viewport?.height ?? window.innerHeight);
+      ? Math.max(viewport?.height ?? 0, window.innerHeight, layoutHeight)
+      : currentHeight;
     if (height <= 0) return;
-    if (layoutWidth !== window.innerWidth || (!editing && !keyboardOpen)) {
+    if (!leavingKeyboard && !editing && !keyboardOpen) {
       layoutWidth = window.innerWidth;
       layoutHeight = window.innerHeight;
     } else {
@@ -646,20 +701,26 @@ export function observeMobileWebViewport(element: HTMLElement): () => void {
     // 原生壳接管时由系统收起键盘动画统一驱动，不提前瞬切高度。
     if (hasNativeKeyboardBridge()) return;
     // 离开编辑页时键盘的 viewport 事件可能晚于页面切换，不把短暂的小视口带回列表。
-    leavingKeyboard = !document.activeElement?.matches('input, textarea, [contenteditable="true"]');
+    if (document.activeElement?.matches('input, textarea, [contenteditable="true"]')) {
+      clearLeavingKeyboard();
+    } else {
+      startLeavingKeyboard();
+    }
     updateVisualViewport();
   };
 
   const handlePanelHandoff = () => {
     if (!isRootShell) return;
     if (hasNativeKeyboardBridge()) {
-      const activeKbHeight = Math.max(
+      const stableKbHeight = Math.max(
         committedHeight,
         activeTargetHeight,
         window.weqRemoteKeyboard?.target ?? 0,
-        window.weqRemoteKeyboard?.height ?? 0,
       );
-      if (activeKbHeight > 120) rememberKeyboardHeight(activeKbHeight);
+      if (stableKbHeight > 120) rememberKeyboardHeight(stableKbHeight);
+      else if (lastKeyboardHeight === null && (window.weqRemoteKeyboard?.height ?? 0) > 120) {
+        rememberKeyboardHeight(window.weqRemoteKeyboard!.height);
+      }
       if (
         committedHeight <= 0 &&
         activeTargetHeight <= 0 &&
@@ -685,7 +746,7 @@ export function observeMobileWebViewport(element: HTMLElement): () => void {
       panelHandoffUntil = performance.now() + MOBILE_PANEL_HANDOFF_WINDOW_MS;
       return;
     }
-    leavingKeyboard = true;
+    startLeavingKeyboard();
     updateVisualViewport(true);
   };
 

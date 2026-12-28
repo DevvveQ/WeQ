@@ -234,7 +234,7 @@ html[data-weq-mobile-client='true'][data-weq-layout='wide'] :where(
 
 @media (max-height: 600px) {
   html[data-weq-layout='single']
-    .chat-pane:is(.has-composer-emoji-panel, .has-composer-plus-panel) {
+    .chat-pane:not(.selection-mode):is(.has-composer-emoji-panel, .has-composer-plus-panel) {
     --mobile-composer-panel-height: min(
       calc(
         var(--mobile-composer-editor-height, 42px) +

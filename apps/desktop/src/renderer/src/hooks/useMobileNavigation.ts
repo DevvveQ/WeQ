@@ -1,4 +1,4 @@
-import { useEffect, useRef, useSyncExternalStore } from 'react';
+import { useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 import {
   MobileBackStack,
   type MobileBackEntry,
@@ -14,13 +14,62 @@ import {
 import { useRenderDocument } from '../lib/renderDocument';
 import { useTabActive } from '../components/RetainedTabs.shared';
 
+const IGNORING_POP_FALLBACK_MS = 400;
+const RETAINED_BACK_COOLDOWN_MS = 120;
 const stack = new MobileBackStack(compareMobileBackEntries);
 let sequence = 0;
 let syncQueued = false;
 let guardInstalled = false;
 let ignoringPopCount = 0;
+let ignoringPopTimer: number | null = null;
 let attached = false;
 const marker = `weq-mobile-${Date.now()}`;
+const pendingConsumedRetained = new Map<string, number>();
+
+function clearIgnoringPopTimer() {
+  if (ignoringPopTimer !== null) {
+    window.clearTimeout(ignoringPopTimer);
+    ignoringPopTimer = null;
+  }
+}
+
+function scheduleIgnoringPopReset() {
+  clearIgnoringPopTimer();
+  ignoringPopTimer = window.setTimeout(() => {
+    ignoringPopTimer = null;
+    if (ignoringPopCount <= 0) return;
+    ignoringPopCount = 0;
+    syncHistory();
+  }, IGNORING_POP_FALLBACK_MS);
+}
+
+function clearIgnoringPop() {
+  ignoringPopCount = 0;
+  clearIgnoringPopTimer();
+}
+
+function releasePendingConsumedRetained(id: string) {
+  const timer = pendingConsumedRetained.get(id);
+  if (timer !== undefined) {
+    window.clearTimeout(timer);
+    pendingConsumedRetained.delete(id);
+  }
+}
+
+function clearPendingConsumedRetained() {
+  for (const timer of pendingConsumedRetained.values()) {
+    window.clearTimeout(timer);
+  }
+  pendingConsumedRetained.clear();
+}
+
+function markRetainedConsumed(id: string) {
+  releasePendingConsumedRetained(id);
+  const timer = window.setTimeout(() => {
+    pendingConsumedRetained.delete(id);
+  }, RETAINED_BACK_COOLDOWN_MS);
+  pendingConsumedRetained.set(id, timer);
+}
 
 export function isMobileNavigation() {
   return typeof window !== 'undefined' && (isSingleColumnLayout() || isMobileClient());
@@ -50,6 +99,7 @@ function syncHistory() {
       guardInstalled = true;
     } else if (!stack.size && guardInstalled) {
       ignoringPopCount += 1;
+      scheduleIgnoringPopReset();
       guardInstalled = false;
       window.history.back();
     }
@@ -57,12 +107,21 @@ function syncHistory() {
 }
 
 function consumeBack(expectedId?: string) {
-  if (expectedId !== undefined && stack.top?.id !== expectedId) return false;
-  blurMobileEditor();
   const top = stack.top;
-  const source = top?.target?.();
-  const consumed = stack.back();
-  if (consumed) signal('back', source, top?.kind);
+  if (!top) return false;
+  if (expectedId !== undefined && top.id !== expectedId) return false;
+  if (top.retained && pendingConsumedRetained.has(top.id)) return false;
+  blurMobileEditor();
+  const source = top.target?.();
+  if (top.retained) markRetainedConsumed(top.id);
+  let consumed = false;
+  try {
+    consumed = stack.back();
+  } catch (error) {
+    if (top.retained) releasePendingConsumedRetained(top.id);
+    throw error;
+  }
+  if (consumed) signal('back', source, top.kind);
   syncHistory();
   return consumed;
 }
@@ -90,12 +149,14 @@ export function registerMobileBack(entry: MobileBackEntry) {
   if (!isMobileNavigation()) return () => {};
   // React 卸载时 ref 已可能清空，保留原节点以识别本次退出来自哪个页面或浮层。
   const source = entry.target?.();
+  releasePendingConsumedRetained(entry.id);
   const remove = stack.register(entry);
   signal('forward', source, entry.kind);
   syncHistory();
   return () => {
     const top = stack.top?.id === entry.id;
     const departing = entry.target?.() ?? source;
+    releasePendingConsumedRetained(entry.id);
     remove();
     if (top) signal('back', departing, entry.kind);
     syncHistory();
@@ -109,6 +170,7 @@ export function pushMobileBack(back: () => void, target?: () => HTMLElement | nu
 export function resetMobileRoot() {
   if (!isMobileNavigation()) return;
   blurMobileEditor();
+  clearPendingConsumedRetained();
   stack.clear();
   signal('root');
   syncHistory();
@@ -137,7 +199,7 @@ export function useMobileBack(
   const id = useRef(`layer-${++sequence}`);
   const latest = useRef({ back, target });
   latest.current = { back, target };
-  useEffect(() => {
+  useLayoutEffect(() => {
     // 系统工具窗有自己的目录导航，不向主窗口的浏览历史注册返回动作。
     if (!active || !tabActive || !mobile || renderDocument !== document) return;
     return registerMobileBack({
@@ -157,12 +219,14 @@ export function attachMobileHistory() {
   window.history.scrollRestoration = 'manual';
   const onPop = (event: PopStateEvent) => {
     if (event.state?.weqMobileGuard === marker) {
+      if (ignoringPopCount > 0) clearIgnoringPop();
       guardInstalled = true;
       syncHistory();
       return;
     }
     if (ignoringPopCount > 0) {
       ignoringPopCount -= 1;
+      if (ignoringPopCount === 0) clearIgnoringPopTimer();
       guardInstalled = false;
       syncHistory();
       return;
@@ -180,12 +244,13 @@ export function attachMobileHistory() {
     window.removeEventListener('popstate', onPop);
     delete window.weqMobileNavigation;
     stack.clear();
+    clearPendingConsumedRetained();
     if (guardInstalled) {
       const { weqMobileGuard: _, ...state } = window.history.state ?? {};
       window.history.replaceState(state, '');
     }
     guardInstalled = false;
-    ignoringPopCount = 0;
+    // 保留在途待收的 ignoringPopCount（配合 400ms 兜底定时器），避免迟到的旧 popstate 误踢新页面。
     window.history.scrollRestoration = scrollRestoration;
   };
 }

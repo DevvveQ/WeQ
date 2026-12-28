@@ -17,6 +17,7 @@ let categoryBack: ReturnType<typeof vi.fn>;
 let animations: Array<{
   target: HTMLElement;
   finish: () => void;
+  reject: (reason?: unknown) => void;
   cancel: ReturnType<typeof vi.fn>;
 }>;
 
@@ -128,11 +129,13 @@ beforeEach(() => {
   animations = [];
   vi.spyOn(HTMLElement.prototype, 'animate').mockImplementation(function (this: HTMLElement) {
     let finish!: () => void;
-    const finished = new Promise<void>((resolve) => {
+    let reject!: (reason?: unknown) => void;
+    const finished = new Promise<void>((resolve, rej) => {
       finish = resolve;
+      reject = rej;
     });
     const cancel = vi.fn();
-    animations.push({ target: this, finish, cancel });
+    animations.push({ target: this, finish, reject, cancel });
     return { finished, cancel } as unknown as Animation;
   });
   // 单测聚焦手势与页面提交，不依赖模拟 DOM 的浏览历史时序。
@@ -368,4 +371,31 @@ it('纵滑不读取布局，横向跟手只读取一次屏宽', async () => {
   expect(read).not.toHaveBeenCalled();
   touch(page, 'touchcancel', 164);
   await act(async () => animations.at(-1)!.finish());
+});
+
+it('retained 返回项在卸载前被快速连点返回时不会重复调用 entry.back', async () => {
+  await act(async () => root.render(createElement(Fixture)));
+  expect(mobileBack()).toBe(true);
+  // 模拟尚未提交卸载前的第二次快速连点返回
+  expect(mobileBack()).toBe(false);
+  expect(categoryBack).toHaveBeenCalledOnce();
+});
+
+it('收尾动画意外 reject 时自动释放 completing、data-mobile-animating 与繁忙态', async () => {
+  await act(async () => root.render(createElement(Fixture)));
+  animations = [];
+  const shell = host.firstElementChild as HTMLElement;
+  const page = host.querySelector('[data-testid="category"]') as HTMLElement;
+  touch(page, 'touchstart', 4);
+  touch(page, 'touchmove', 164);
+  touch(page, 'touchend', 164);
+  expect(shell.dataset.mobileAnimating).toBe('true');
+  expect(isMobileNavigationBusy()).toBe(true);
+  await act(async () => {
+    animations.at(-1)!.reject(new DOMException('Aborted', 'AbortError'));
+    await Promise.resolve();
+  });
+  expect(shell.dataset.mobileAnimating).toBeUndefined();
+  expect(isMobileNavigationBusy()).toBe(false);
+  expect(page.style.transform).toBe('');
 });

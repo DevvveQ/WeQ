@@ -227,13 +227,14 @@ export function useVirtualTimeline({
           : 0;
       // 底部面板收起使 scrollTop 被浏览器夹回新的末尾时，用户仍在底部而非向上翻阅历史，
       // 不把这次夹回当成向后滚动触发双屏预挂载。
-      const scrollEl = scrollRef.current;
-      const atScrollEnd =
-        scrollEl !== null && scrollEl.scrollHeight - scrollEl.clientHeight - scrollOffset <= 4;
+      const direction = instance?.scrollDirection ?? null;
+      const scrollEl = direction === 'backward' ? scrollRef.current : null;
       const effectiveDirection =
-        atScrollEnd && instance?.scrollDirection === 'backward'
+        direction === 'backward' &&
+        scrollEl !== null &&
+        scrollEl.scrollHeight - scrollEl.clientHeight - scrollOffset <= 4
           ? null
-          : (instance?.scrollDirection ?? null);
+          : direction;
       return timelineViewportRange(
         range,
         height,

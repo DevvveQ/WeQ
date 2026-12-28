@@ -436,3 +436,181 @@ it('visualViewport 键盘态同样记录并钳制 --weq-mobile-panel-height', ()
     element.remove();
   }
 });
+
+it('原生键盘退场 progress 帧与交接窗口期不污染 lastKeyboardHeight，且钳制值不变时不重复写 CSS 变量', () => {
+  vi.stubGlobal(
+    'visualViewport',
+    Object.assign(new EventTarget(), { height: 844, offsetTop: 0, scale: 1 }),
+  );
+  vi.stubGlobal('innerHeight', 844);
+  vi.stubGlobal('webkit', {
+    messageHandlers: { weqKeyboard: { postMessage: () => {} } },
+  });
+  window.weqRemoteKeyboard = {
+    phase: 'settle',
+    height: 336,
+    target: 336,
+    durationMs: 0,
+    easing: '',
+    safeBottom: 34,
+  };
+  const element = document.createElement('div');
+  element.className = 'app-shell-root';
+  document.body.append(element);
+
+  const stop = observeMobileWebViewport(element);
+  try {
+    expect(element.style.getPropertyValue('--weq-mobile-panel-height')).toBe('336px');
+    const setPropertySpy = vi.spyOn(element.style, 'setProperty');
+
+    // 退场动画逐帧进度（target=0, height 从 290 → 160）绝不能把记录值压回 280px。
+    window.weqRemoteKeyboard = {
+      phase: 'start',
+      height: 336,
+      target: 0,
+      durationMs: 0,
+      easing: '',
+      safeBottom: 34,
+    };
+    window.dispatchEvent(new Event('weq-remote-keyboard'));
+    for (const h of [290, 220, 160]) {
+      window.weqRemoteKeyboard = {
+        phase: 'progress',
+        height: h,
+        target: 0,
+        durationMs: 0,
+        easing: '',
+        safeBottom: 34,
+      };
+      window.dispatchEvent(new Event('weq-remote-keyboard'));
+    }
+    expect(element.style.getPropertyValue('--weq-mobile-panel-height')).toBe('336px');
+
+    // 交接窗口期内即使收到低矮高度帧也不改写 lastKeyboardHeight。
+    window.weqRemoteKeyboard = {
+      phase: 'end',
+      height: 336,
+      target: 336,
+      durationMs: 0,
+      easing: '',
+      safeBottom: 34,
+    };
+    window.dispatchEvent(new Event('weq-remote-keyboard'));
+    handoffMobileKeyboardToPanel();
+    window.weqRemoteKeyboard = {
+      phase: 'progress',
+      height: 200,
+      target: 0,
+      durationMs: 0,
+      easing: '',
+      safeBottom: 34,
+    };
+    window.dispatchEvent(new Event('weq-remote-keyboard'));
+    expect(element.style.getPropertyValue('--weq-mobile-panel-height')).toBe('336px');
+    expect(
+      setPropertySpy.mock.calls.filter(([prop]) => prop === '--weq-mobile-panel-height'),
+    ).toHaveLength(0);
+  } finally {
+    stop();
+    delete window.weqRemoteKeyboard;
+    delete (window as unknown as { webkit?: unknown }).webkit;
+    element.remove();
+  }
+});
+
+it('Android adjustResize 同步缩小时 handoffMobileKeyboardToPanel 立即恢复整屏高度，600ms 后允许分屏真变矮', () => {
+  vi.useFakeTimers();
+  const viewport = Object.assign(new EventTarget(), { height: 844, offsetTop: 0, scale: 1 });
+  vi.stubGlobal('visualViewport', viewport);
+  vi.stubGlobal('innerWidth', 390);
+  vi.stubGlobal('innerHeight', 844);
+  vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: true }));
+  const element = document.createElement('div');
+  element.className = 'app-shell-root';
+  const editor = document.createElement('textarea');
+  element.append(editor);
+  document.body.append(element);
+
+  const stop = observeMobileWebViewport(element);
+  try {
+    editor.focus();
+    // Android adjustResize：innerHeight 与 visualViewport.height 同步缩小到 500。
+    viewport.height = 500;
+    vi.stubGlobal('innerHeight', 500);
+    viewport.dispatchEvent(new Event('resize'));
+    expect(element.style.getPropertyValue('--weq-mobile-viewport-height')).toBe('500px');
+    expect(element.style.getPropertyValue('--weq-mobile-panel-height')).toBe('344px');
+
+    editor.blur();
+    handoffMobileKeyboardToPanel();
+    expect(element.style.getPropertyValue('--weq-mobile-viewport-height')).toBe('844px');
+
+    // 键盘收起完成前若再收到 500px 的 resize，仍保持 844px 不回跳。
+    viewport.dispatchEvent(new Event('resize'));
+    expect(element.style.getPropertyValue('--weq-mobile-viewport-height')).toBe('844px');
+
+    // 若 600ms 后视口仍停在 500px（如分屏真变矮），到期后应回落到 500px 而不永久卡住。
+    vi.advanceTimersByTime(600);
+    expect(element.style.getPropertyValue('--weq-mobile-viewport-height')).toBe('500px');
+  } finally {
+    stop();
+    element.remove();
+    vi.useRealTimers();
+  }
+});
+
+it('单栏会话列表态弹键盘时不误平移离屏聊天区的 composer 与 message-scroll', () => {
+  vi.stubGlobal(
+    'visualViewport',
+    Object.assign(new EventTarget(), { height: 844, offsetTop: 0, scale: 1 }),
+  );
+  vi.stubGlobal('innerHeight', 844);
+  vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: true }));
+  vi.stubGlobal('webkit', {
+    messageHandlers: { weqKeyboard: { postMessage: () => {} } },
+  });
+  window.weqRemoteKeyboard = {
+    phase: 'settle',
+    height: 0,
+    target: 0,
+    durationMs: 0,
+    easing: '',
+    safeBottom: 34,
+  };
+  const element = document.createElement('div');
+  element.className = 'app-shell-root';
+  element.setAttribute('data-mobile-root-view', 'messages');
+  const main = document.createElement('main');
+  main.className = 'chat-main';
+  main.setAttribute('data-mobile-offscreen', '');
+  const pane = document.createElement('div');
+  pane.className = 'chat-pane';
+  const scroll = document.createElement('div');
+  scroll.className = 'message-scroll';
+  const composer = document.createElement('div');
+  composer.className = 'composer';
+  pane.append(scroll, composer);
+  main.append(pane);
+  element.append(main);
+  document.body.append(element);
+
+  const stop = observeMobileWebViewport(element);
+  try {
+    window.weqRemoteKeyboard = {
+      phase: 'start',
+      height: 300,
+      target: 300,
+      durationMs: 0,
+      easing: '',
+      safeBottom: 34,
+    };
+    window.dispatchEvent(new Event('weq-remote-keyboard'));
+    expect(composer.style.transform).toBe('');
+    expect(scroll.style.transform).toBe('');
+  } finally {
+    stop();
+    delete window.weqRemoteKeyboard;
+    delete (window as unknown as { webkit?: unknown }).webkit;
+    element.remove();
+  }
+});
