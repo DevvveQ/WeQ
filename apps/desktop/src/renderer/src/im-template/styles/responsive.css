@@ -664,7 +664,6 @@
 
 :where(html[data-weq-layout='single']) .contact-tools {
   margin-top: 0;
-  overflow: hidden;
   background: #ffffff;
 }
 

@@ -135,6 +135,34 @@ try {
               });
             cases++;
           }
+          await page.locator('.toolbar-fixture > .sidebar').evaluateAll((nodes) => {
+            for (const node of nodes) node.style.width = '240px';
+          });
+          const contacts = page.locator('[data-testid="contacts"]');
+          const addButton = contacts.locator('.weq-directory-scope > button');
+          await addButton.click();
+          const addMenu = contacts.locator('.weq-directory-scope-menu');
+          await addMenu.waitFor({ state: 'visible' });
+          const menuCheck = await contacts.evaluate((sidebar) => {
+            const menu = sidebar.querySelector('.weq-directory-scope-menu');
+            const tools = sidebar.querySelector('.contact-tools');
+            const mr = menu.getBoundingClientRect();
+            const tr = tools.getBoundingClientRect();
+            const hit = document.elementFromPoint(mr.left + mr.width / 2, mr.bottom - 10);
+            return {
+              toolsOverflow: getComputedStyle(tools).overflow,
+              overflowsToolbar: mr.bottom > tr.bottom + 20,
+              hitMatchesMenu: Boolean(hit && menu.contains(hit)),
+            };
+          });
+          if (
+            menuCheck.toolsOverflow === 'hidden' ||
+            menuCheck.toolsOverflow === 'clip' ||
+            !menuCheck.overflowsToolbar ||
+            !menuCheck.hitMatchesMenu
+          )
+            failures.push({ label: `${layout}/${theme}/${skin}/add-menu/${unread}`, menuCheck });
+          await addButton.click();
         }
   }
   console.log(
