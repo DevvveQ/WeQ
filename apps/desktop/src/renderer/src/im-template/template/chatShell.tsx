@@ -359,6 +359,7 @@ export function ChatShell({
         <main
           ref={mainRef}
           className={cn('chat-main', (mainOpen || pageOpen) && 'chat-main-open')}
+          aria-hidden={(singleColumn && !mobileDetail && !mobileWorkspace) || undefined}
           data-workspace-surface={mainPageOpen || sidecarOpen || undefined}
         >
           {mainContent}

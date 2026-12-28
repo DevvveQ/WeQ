@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, type RefObject } from 'react';
+import { flushSync } from 'react-dom';
 import {
   attachMobileHistory,
   isMobileNavigation,
@@ -27,10 +28,20 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
     const reduced = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     let detach: (() => void) | undefined;
     let frame = 0;
+    let swipeFrame = 0;
+    let pendingSwipeMove = false;
+    let navigationToken = 0;
     let animation: Animation | undefined;
     let completing = false;
     let backCommitted = false;
     let removeBackPreview: (() => void) | undefined;
+    const cancelSwipeMove = () => {
+      if (swipeFrame) {
+        cancelAnimationFrame(swipeFrame);
+        swipeFrame = 0;
+      }
+      pendingSwipeMove = false;
+    };
     const cancelAnimation = () => {
       const current = animation;
       animation = undefined;
@@ -79,10 +90,12 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
     };
     const abandonCandidate = () => {
       stopTracking();
+      cancelSwipeMove();
       swipe = undefined;
     };
     const clearSwipe = () => {
       stopTracking();
+      cancelSwipeMove();
       removeBackPreview?.();
       removeBackPreview = undefined;
       if (swipe?.kind === 'back' && swipe.layout) {
@@ -126,6 +139,7 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
       frames: Keyframe[],
       duration: number,
       done?: () => void,
+      easing = 'cubic-bezier(0.2, 0.9, 0.2, 1)',
     ) => {
       cancelAnimation();
       setMobileNavigationBusy(true);
@@ -136,7 +150,7 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
       }
       const current = target.animate(frames, {
         duration: reduced() ? 100 : duration,
-        easing: 'cubic-bezier(0.16, 1, 0.3, 1)',
+        easing,
       });
       animation = current;
       current.finished.then(
@@ -151,32 +165,25 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
     };
     const navigate = (event: Event) => {
       if (rootTransition) return;
-      if (completing && backCommitted) {
-        // 等页面提交并绘制后再还原被拖动节点，避免先闪回退出前的页面。
-        cancelAnimationFrame(frame);
-        frame = requestAnimationFrame(() => {
-          frame = requestAnimationFrame(() => {
-            frame = 0;
-            completing = false;
-            clearSwipe();
-          });
-        });
-        return;
-      }
+      if (completing && backCommitted) return;
       cancelAnimation();
       cancelAnimationFrame(frame);
       frame = 0;
+      navigationToken += 1;
       completing = false;
       clearSwipe();
-      const { direction, source } = (event as CustomEvent<MobileNavigationChange>).detail;
+      const { direction, source, kind } = (event as CustomEvent<MobileNavigationChange>).detail;
       if (direction === 'root' && nativePager()) return;
+      if (kind === 'overlay') return;
       // 浮层或已卸载页面的退栈不应让背后的会话重播进入动画。
       const canAnimate = () =>
         !topMobileSurface() && !(source && (!source.isConnected || containingSurface(source)));
       if (!canAnimate()) return;
       setMobileNavigationBusy(true);
-      frame = requestAnimationFrame(() => {
-        frame = 0;
+      const token = navigationToken;
+      // 在当前事件微任务内启动合成层动画：React 提交完成后、浏览器首帧绘制前即可命中，避免迟到一帧闪暗。
+      queueMicrotask(() => {
+        if (token !== navigationToken || rootTransition || swipe || completing) return;
         if (!canAnimate()) {
           setMobileNavigationBusy(false);
           return;
@@ -187,8 +194,27 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
           setMobileNavigationBusy(false);
           return;
         }
-        // 子页可能已经绘制，晚到的返回栈通知不能让它先横移再滑回。
-        animate(target, [{ opacity: 0.96 }, { opacity: 1 }], 90);
+        if (reduced()) {
+          animate(target, [{ opacity: 0.92 }, { opacity: 1 }], 100);
+          return;
+        }
+        if (direction === 'forward') {
+          animate(
+            target,
+            [{ transform: 'translate3d(100%, 0, 0)' }, { transform: 'translate3d(0, 0, 0)' }],
+            180,
+          );
+          return;
+        }
+        if (direction === 'back') {
+          animate(
+            target,
+            [{ transform: 'translate3d(-16px, 0, 0)' }, { transform: 'translate3d(0, 0, 0)' }],
+            150,
+          );
+          return;
+        }
+        animate(target, [{ opacity: 0.96 }, { opacity: 1 }], 100);
       });
     };
     const clickTab = (event: MouseEvent) => {
@@ -335,6 +361,7 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
           swipe.direction = direction;
         }
         cancelAnimationFrame(frame);
+        navigationToken += 1;
         cancelAnimation();
         const { target } = swipe;
         swipe.layout = {
@@ -353,19 +380,37 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
         setMobileNavigationBusy(true);
         element.dataset.mobileSwiping = 'true';
       }
-      const { width, reduced: reduceMotion } = swipe.layout;
+      const applySwipeMove = () => {
+        if (!swipe?.layout) return;
+        const { width: layoutWidth, reduced: reduceMotion } = swipe.layout;
+        if (swipe.kind === 'tab') {
+          rootTransition?.move(swipe.distance);
+          return;
+        }
+        if (reduceMotion)
+          swipe.target.style.opacity = String(
+            1 - (Math.abs(swipe.distance) / Math.max(layoutWidth, 1)) * 0.4,
+          );
+        else swipe.target.style.transform = `translateX(${swipe.distance}px)`;
+      };
+      const { width } = swipe.layout;
       swipe.distance = Math.max(swipe.kind === 'back' ? 0 : -width, Math.min(dx, width));
       if (swipe.kind === 'tab') {
         swipe.distance =
           swipe.direction === 1 ? Math.min(0, swipe.distance) : Math.max(0, swipe.distance);
-        rootTransition?.move(swipe.distance);
-        return;
       }
-      if (reduceMotion)
-        swipe.target.style.opacity = String(
-          1 - (Math.abs(swipe.distance) / Math.max(width, 1)) * 0.4,
-        );
-      else swipe.target.style.transform = `translateX(${swipe.distance}px)`;
+      // 帧首/无在途 rAF 时即时写入首样本以保证零首帧延迟，同帧后续高频采样合并到下一帧统一写一次。
+      if (!swipeFrame) {
+        applySwipeMove();
+        swipeFrame = requestAnimationFrame(() => {
+          swipeFrame = 0;
+          if (!pendingSwipeMove) return;
+          pendingSwipeMove = false;
+          applySwipeMove();
+        });
+      } else {
+        pendingSwipeMove = true;
+      }
     };
     const finish = (cancelled: boolean) => {
       if (!swipe || completing) return;
@@ -375,6 +420,7 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
         return;
       }
       stopTracking();
+      cancelSwipeMove();
       const { width, reduced: reduceMotion } = current.layout;
       const commit =
         !cancelled &&
@@ -403,7 +449,12 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
       else current.target.style.transform = `translateX(${endDistance}px)`;
       animate(current.target, frames, 200, () => {
         backCommitted = accepted;
-        if (accepted && mobileBack(current.entryId)) return;
+        if (accepted) {
+          // 同步刷出退出后的 DOM 状态，再还原拖动节点，无需等待多余的 2-rAF 且不闪回。
+          flushSync(() => {
+            mobileBack(current.entryId);
+          });
+        }
         completing = false;
         clearSwipe();
       });
@@ -420,10 +471,12 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
     }
     const cancel = () => finish(true);
     const resize = () => {
-      if (completing || frame || rootTransition || swipe || animation) {
+      if (completing || frame || swipeFrame || rootTransition || swipe || animation) {
         completing = false;
+        navigationToken += 1;
         cancelAnimationFrame(frame);
         frame = 0;
+        cancelSwipeMove();
         removeRootTransition();
         cancelAnimation();
         clearSwipe();
@@ -458,9 +511,11 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
     document.addEventListener('touchcancel', cancel, { passive: true, capture: true });
     return () => {
       detach?.();
+      navigationToken += 1;
       removeRootTransition();
       cancelAnimation();
       cancelAnimationFrame(frame);
+      cancelSwipeMove();
       clearSwipe();
       viewport?.removeEventListener('resize', syncZoom);
       element.removeAttribute('data-mobile-navigation-zoomed');

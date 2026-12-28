@@ -1,7 +1,7 @@
 import { PenLine } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { memo, type ReactNode } from 'react';
 
-export function ConversationRowContent({
+export const ConversationRowContent = memo(function ConversationRowContent({
   title,
   time,
   preview,
@@ -36,4 +36,4 @@ export function ConversationRowContent({
       ) : null}
     </span>
   );
-}
+});

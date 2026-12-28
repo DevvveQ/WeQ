@@ -33,11 +33,7 @@ html[data-weq-mobile-client='true'][data-weq-layout='single']
   .weq-web-shell
   :is(.weq-mobile-tabs, .weq-mobile-more),
 html[data-weq-mobile-client='true'][data-weq-layout='single']
-  .weq-web-shell[data-mobile-detail]
-  .app-shell
-  > .chat-main,
-html[data-weq-mobile-client='true'][data-weq-layout='single']
-  .weq-web-shell[data-mobile-workspace]
+  .weq-web-shell
   .app-shell
   > .chat-main {
   left: var(--weq-client-safe-left);

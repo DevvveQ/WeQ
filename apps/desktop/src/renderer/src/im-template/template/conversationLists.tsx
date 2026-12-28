@@ -57,6 +57,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ComponentProps,
   type DragEvent,
   type KeyboardEvent,
@@ -276,7 +277,442 @@ function ConversationListLoadMore({
   return <div ref={sentinelRef} className="conversation-list-load-more" aria-hidden="true" />;
 }
 
-export function ConversationList({
+const conversationItemKey = (item: Conversation) => item.id;
+
+type ConversationRowListSnapshot = {
+  orderedRows: readonly Conversation[];
+  activeConversationId: string | null;
+  preferences: ConversationPreferences;
+  drafts: ConversationDrafts;
+  user?: User;
+  showPreview: boolean;
+  markers: ReturnType<typeof useUnreadMarkers>;
+  virtualById: Map<
+    string,
+    NonNullable<React.ContextType<typeof ConversationDirectoryContext>>['virtual'][number]
+  >;
+  selectionMode: boolean;
+  selectedIds: ReadonlySet<string>;
+  contextTargetIds: ReadonlySet<string>;
+  locateHighlight: { id: string; revision: number | undefined } | null;
+  typingBadges?: ReadonlyMap<string, string>;
+  interactionBadges?: ReadonlySet<string>;
+  hasPreviewAction: boolean;
+  hasPinAction: boolean;
+  multiItemProps: ReturnType<typeof useMultiSelection<string>>['itemProps'];
+  onIntent: (conversation: Conversation) => void;
+  onContextMenu: (conversation: Conversation, event: MouseEvent<HTMLButtonElement>) => void;
+  onKeyDown: (conversation: Conversation, event: KeyboardEvent<HTMLButtonElement>) => void;
+  onClick: (conversation: Conversation, event: MouseEvent<HTMLButtonElement>) => void;
+};
+
+type ConversationRowSlice = {
+  active: boolean;
+  showPreview: boolean;
+  importantMarkers: boolean;
+  aggregateUnreadEnabled: boolean;
+  draft: string | undefined;
+  user: User | undefined;
+  muted: boolean;
+  pinned: boolean;
+  startsPinGroup: boolean;
+  endsPinGroup: boolean;
+  typingLabel: string | undefined;
+  hasInteractionBadge: boolean;
+  virtualRow: ConversationRowListSnapshot['virtualById'] extends Map<string, infer V>
+    ? V | undefined
+    : undefined;
+  selectionMode: boolean;
+  selected: boolean;
+  contextTarget: boolean;
+  isLocateTarget: boolean;
+  locateRevision: number | undefined;
+  canForceClick: boolean;
+  canOpenContextMenu: boolean;
+  multiProps: ReturnType<ConversationRowListSnapshot['multiItemProps']> | null;
+};
+
+function readConversationRowSlice(
+  s: ConversationRowListSnapshot,
+  conversation: Conversation,
+  index: number,
+): ConversationRowSlice {
+  const pinned = isPinned(conversation, s.preferences);
+  const prevRow = index > 0 ? s.orderedRows[index - 1] : undefined;
+  const nextRow = index < s.orderedRows.length - 1 ? s.orderedRows[index + 1] : undefined;
+  const muted = conversation.generated
+    ? Boolean(conversation.preference?.muted)
+    : Boolean(
+        {
+          ...conversation.preference,
+          ...s.preferences[conversation.id],
+        }.muted,
+      );
+  return {
+    active: conversation.id === s.activeConversationId,
+    showPreview: s.showPreview,
+    importantMarkers: s.markers.important,
+    aggregateUnreadEnabled:
+      conversation.type !== 'merged' || Boolean(s.markers.aggregates[conversation.mergedKind]),
+    draft: s.drafts[conversation.id] ?? conversation.draftPreview,
+    user: s.user,
+    muted,
+    pinned,
+    startsPinGroup: pinned && (!prevRow || !isPinned(prevRow, s.preferences)),
+    endsPinGroup: pinned && (!nextRow || !isPinned(nextRow, s.preferences)),
+    typingLabel:
+      conversation.type === 'direct' && !conversation.generated
+        ? s.typingBadges?.get(conversation.id)
+        : undefined,
+    hasInteractionBadge:
+      conversation.type !== 'merged' &&
+      Boolean(
+        s.interactionBadges?.has(
+          `${conversation.type === 'group' ? 'group' : 'c2c'}:${conversation.id}`,
+        ),
+      ),
+    virtualRow: s.virtualById.get(conversation.id),
+    selectionMode: s.selectionMode,
+    selected: s.selectionMode && s.selectedIds.has(conversation.id),
+    contextTarget: s.contextTargetIds.has(conversation.id),
+    isLocateTarget: s.locateHighlight?.id === conversation.id,
+    locateRevision:
+      s.locateHighlight?.id === conversation.id ? s.locateHighlight.revision : undefined,
+    canForceClick: !s.selectionMode && conversation.type !== 'merged' && s.hasPreviewAction,
+    canOpenContextMenu: conversation.type !== 'merged' || s.hasPinAction,
+    multiProps: conversation.type === 'merged' ? null : s.multiItemProps(conversation.id),
+  };
+}
+
+function conversationRowSlicesEqual(a: ConversationRowSlice, b: ConversationRowSlice): boolean {
+  return (
+    a.active === b.active &&
+    a.showPreview === b.showPreview &&
+    a.importantMarkers === b.importantMarkers &&
+    a.aggregateUnreadEnabled === b.aggregateUnreadEnabled &&
+    a.draft === b.draft &&
+    a.user === b.user &&
+    a.muted === b.muted &&
+    a.pinned === b.pinned &&
+    a.startsPinGroup === b.startsPinGroup &&
+    a.endsPinGroup === b.endsPinGroup &&
+    a.typingLabel === b.typingLabel &&
+    a.hasInteractionBadge === b.hasInteractionBadge &&
+    a.virtualRow === b.virtualRow &&
+    a.selectionMode === b.selectionMode &&
+    a.selected === b.selected &&
+    a.contextTarget === b.contextTarget &&
+    a.isLocateTarget === b.isLocateTarget &&
+    a.locateRevision === b.locateRevision &&
+    a.canForceClick === b.canForceClick &&
+    a.canOpenContextMenu === b.canOpenContextMenu &&
+    a.multiProps === b.multiProps
+  );
+}
+
+class ConversationRowStore {
+  snapshot: ConversationRowListSnapshot;
+  private listeners = new Set<() => void>();
+
+  constructor(initial: ConversationRowListSnapshot) {
+    this.snapshot = initial;
+  }
+
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
+
+  notify() {
+    for (const listener of this.listeners) listener();
+  }
+}
+
+const ConversationListRow = memo(function ConversationListRow({
+  conversation,
+  index,
+  store,
+}: {
+  conversation: Conversation;
+  index: number;
+  store: ConversationRowStore;
+}) {
+  const sliceRef = useRef<ConversationRowSlice | null>(null);
+  const getSnapshot = () => {
+    const next = readConversationRowSlice(store.snapshot, conversation, index);
+    if (sliceRef.current && conversationRowSlicesEqual(sliceRef.current, next)) {
+      return sliceRef.current;
+    }
+    sliceRef.current = next;
+    return next;
+  };
+  const slice = useSyncExternalStore(store.subscribe, getSnapshot, getSnapshot);
+  const {
+    active,
+    showPreview,
+    importantMarkers,
+    aggregateUnreadEnabled,
+    draft,
+    user,
+    muted,
+    pinned,
+    startsPinGroup,
+    endsPinGroup,
+    typingLabel,
+    hasInteractionBadge,
+    virtualRow,
+    selectionMode,
+    selected,
+    contextTarget,
+    isLocateTarget,
+    locateRevision,
+    canForceClick,
+    canOpenContextMenu,
+    multiProps,
+  } = slice;
+  const updatedAt = conversation.updatedAt;
+  const unreadCount = conversation.unreadCount ?? 0;
+  const showUnreadCount = unreadCount > 0 && aggregateUnreadEnabled;
+  const hasDraft = showPreview && Boolean(draft?.trim());
+  const showDraftSummary = hasDraft && !active;
+  const lastMessage = conversation.lastMessage;
+  const preview = showPreview && !showDraftSummary ? conversationPreviewNodes(conversation) : [];
+  // 提醒高亮：来自 48902 的权威标记（特别关心 / @我 …）。
+  const highlightKinds = new Set(
+    (importantMarkers ? (conversation.highlights ?? []) : []).map((h) => h.kind),
+  );
+  // @我：优先用 48902 权威标记，回退到本地对消息正文的启发式解析。
+  const showMentionAlert =
+    importantMarkers &&
+    unreadCount > 0 &&
+    (highlightKinds.has('atMe') ||
+      (conversation.type === 'group' &&
+        lastMessage?.body &&
+        lastMessage.senderId !== user?.id &&
+        messageMentionsUser(lastMessage.body, user)));
+  // @全体成员：同属「找你」红色告警类。
+  const showAtAll = unreadCount > 0 && highlightKinds.has('atAll');
+  // 回复我：同属「找你」红色告警类。
+  const showReplyMe = unreadCount > 0 && highlightKinds.has('replyMe');
+  // 特别关心：会话存在特别关心好友未读时，行首挂红色标记。
+  const showSpecialCare = unreadCount > 0 && highlightKinds.has('specialCare');
+  // 新文件：内容类提示（非「找你」告警），行首挂蓝色标记。
+  const showNewFile = unreadCount > 0 && highlightKinds.has('newFile');
+  // QQ红包：内容类提示，行首挂金色标记。
+  const showRedPacket = unreadCount > 0 && highlightKinds.has('redPacket');
+  // 群公告：内容类提示（群内广播），行首挂蓝色标记。
+  const showGroupAnnouncement = unreadCount > 0 && highlightKinds.has('groupAnnouncement');
+  // 群提醒词：命中用户设置的关注词，与「找你」同类，行首挂红色标记。
+  const showGroupKeyword = unreadCount > 0 && highlightKinds.has('groupKeyword');
+  const showPreviewLine =
+    showPreview ||
+    showSpecialCare ||
+    showMentionAlert ||
+    showAtAll ||
+    showReplyMe ||
+    showGroupKeyword ||
+    showNewFile ||
+    showGroupAnnouncement ||
+    showRedPacket;
+  // 命中的关键词（可能多个）；让「[群提醒词]」能区分是哪个词命中的。
+  const groupKeywordWords =
+    importantMarkers && unreadCount > 0
+      ? [
+          ...new Set(
+            (conversation.highlights ?? [])
+              .filter((h) => h.kind === 'groupKeyword' && h.text)
+              .map((h) => h.text as string),
+          ),
+        ]
+      : [];
+  const reminderTone = muted ? 'muted' : 'notice';
+
+  return (
+    <button
+      data-conversation-id={conversation.id}
+      data-weq-force-click={canForceClick ? 'conversation' : undefined}
+      className={cn(
+        listRowClass(!selectionMode && (active || contextTarget), 'conversation-row'),
+        pinned && 'pinned',
+        startsPinGroup && 'pin-start',
+        endsPinGroup && 'pin-end',
+        isLocateTarget && 'is-locate-target',
+        selected && 'is-multiselected',
+        contextTarget && 'is-context-target',
+      )}
+      aria-pressed={selectionMode ? selected : undefined}
+      {...(multiProps ?? {})}
+      onPointerEnter={() => store.snapshot.onIntent(conversation)}
+      onFocus={() => store.snapshot.onIntent(conversation)}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        if (!canOpenContextMenu) return;
+        store.snapshot.onContextMenu(conversation, event);
+      }}
+      onKeyDown={(event) => {
+        if (!canOpenContextMenu) return;
+        store.snapshot.onKeyDown(conversation, event);
+      }}
+      onClick={(event) => store.snapshot.onClick(conversation, event)}
+    >
+      {isLocateTarget ? (
+        <span
+          key={locateRevision}
+          className="weq-conversation-locate-highlight"
+          aria-hidden="true"
+        />
+      ) : null}
+      {conversation.type === 'merged' ? (
+        <span className={cn('avatar', 'has-default', 'merged-avatar')}>
+          {conversation.mergedKind === 'hidden' ? (
+            <EyeOff size={20} strokeWidth={2} />
+          ) : conversation.mergedKind === 'deleted' ? (
+            <Trash2 size={20} strokeWidth={2} />
+          ) : conversation.mergedKind === 'guildDirect' ? (
+            <FEATURE_ICONS.guildDirect size={20} strokeWidth={2} aria-hidden />
+          ) : conversation.mergedKind === 'clone' ? (
+            <Bot size={20} strokeWidth={2} />
+          ) : conversation.mergedKind === 'assistant' ? (
+            <Sparkles size={20} strokeWidth={2} />
+          ) : conversation.mergedKind === 'service' ||
+            conversation.mergedKind === 'groupAssistant' ? (
+            <Users size={20} strokeWidth={2} />
+          ) : (
+            <UserRound size={20} strokeWidth={2} />
+          )}
+        </span>
+      ) : conversation.generated?.kind === 'assistant' ? (
+        <span className={cn('avatar', 'has-default', 'merged-avatar')}>
+          <Sparkles size={20} />
+        </span>
+      ) : virtualRow ? (
+        <VirtualConversationAvatar item={virtualRow} />
+      ) : (
+        <Avatar
+          resolution="small"
+          name={conversationTitle(conversation)}
+          avatarUrl={conversationAvatarUrl(conversation)}
+          seed={conversationSeed(conversation)}
+        />
+      )}
+      <ConversationRowContent
+        title={
+          <>
+            <span className={cn('row-title-text')}>{conversationTitle(conversation)}</span>
+            {virtualRow ? (
+              <small
+                className={cn(
+                  'weq-conversation-virtual',
+                  virtualRow.kind === 'group' ? 'is-group' : 'is-persona',
+                )}
+                title={virtualRow.kind === 'group' ? '克隆群聊' : '克隆体'}
+                aria-label="虚拟会话"
+              >
+                {virtualRow.kind === 'group' ? (
+                  <FEATURE_ICONS.cloneGroup size={11} aria-hidden />
+                ) : (
+                  <FEATURE_ICONS.clone size={11} aria-hidden />
+                )}
+              </small>
+            ) : null}
+            {isBotConversation(conversation) ? (
+              <small className={cn('bot-badge')} aria-label="机器人" title="机器人">
+                <Bot size={12} strokeWidth={2.4} />
+              </small>
+            ) : null}
+            {conversation.sourceTag ? (
+              <small
+                className={cn('weq-phone-backup-tag')}
+                title={`来自手机备份：${conversation.sourceTag}`}
+                aria-label={`来自手机备份：${conversation.sourceTag}`}
+              >
+                {conversation.sourceTag}
+              </small>
+            ) : null}
+          </>
+        }
+        hasDraft={hasDraft}
+        preview={
+          !showPreviewLine ? null : showDraftSummary ? (
+            <span className={cn('row-draft-text')}>
+              {conversation.generated ? draft : formatDraftPreview(draft)}
+            </span>
+          ) : (
+            <span className={cn('row-message-preview')}>
+              {showSpecialCare ? (
+                <span className={cn('row-specialcare-alert')}>[特别关心]</span>
+              ) : null}
+              {showMentionAlert ? <span className={cn('row-mention-alert')}>[有人@我]</span> : null}
+              {showAtAll ? <span className={cn('row-mention-alert')}>[@全体]</span> : null}
+              {showReplyMe ? <span className={cn('row-mention-alert')}>[有人回复我]</span> : null}
+              {showGroupKeyword ? (
+                <span className={cn('row-mention-alert')}>
+                  {groupKeywordWords.length > 0
+                    ? `[群提醒词：${groupKeywordWords.join('、')}]`
+                    : '[群提醒词]'}
+                </span>
+              ) : null}
+              {showNewFile ? <span className={cn('row-newfile-alert')}>[新文件]</span> : null}
+              {showGroupAnnouncement ? (
+                <span className={cn('row-newfile-alert')}>[群公告]</span>
+              ) : null}
+              {showRedPacket ? <span className={cn('row-redpacket-alert')}>[红包]</span> : null}
+              {preview.length ? <PreviewNodes nodes={preview} /> : null}
+            </span>
+          )
+        }
+        time={
+          <>
+            {pinned ? (
+              <Pin className={cn('row-pinned')} size={12} aria-label="置顶" title="置顶会话" />
+            ) : null}
+            {conversation.hidden ? (
+              <EyeOff
+                className={cn('row-hidden')}
+                size={12}
+                aria-label="隐藏会话"
+                title="隐藏会话"
+              />
+            ) : null}
+            <TimeLabel value={updatedAt} tabbable={false}>
+              {formatConversationTime(updatedAt)}
+            </TimeLabel>
+          </>
+        }
+        status={
+          showUnreadCount ? (
+            <ReminderCount count={unreadCount} tone={reminderTone} className="row-unread" />
+          ) : typingLabel ? (
+            <ReminderDot
+              className={cn(
+                'row-unread',
+                typingLabel === '对方正在输入' && 'row-unread-typing-live',
+              )}
+              tone={reminderTone}
+              role="img"
+              aria-label={typingLabel}
+              title={typingLabel}
+            />
+          ) : hasInteractionBadge ? (
+            <ReminderDot
+              className="row-unread"
+              tone={reminderTone}
+              role="img"
+              aria-label="有新互动"
+              title="有新互动"
+            />
+          ) : !unreadCount && muted ? (
+            <BellOff className="row-muted" size={12} strokeWidth={1.65} />
+          ) : null
+        }
+      />
+    </button>
+  );
+});
+
+export const ConversationList = memo(function ConversationList({
   active = true,
   conversations,
   activeConversationId,
@@ -698,6 +1134,88 @@ export function ConversationList({
     };
   }, [createOpen]);
 
+  const nextRowSnapshot: ConversationRowListSnapshot = {
+    orderedRows,
+    activeConversationId,
+    preferences,
+    drafts,
+    user,
+    showPreview,
+    markers,
+    virtualById,
+    selectionMode,
+    selectedIds: rowSelectedIds,
+    contextTargetIds,
+    locateHighlight,
+    typingBadges: directory?.typingBadges,
+    interactionBadges: directory?.interactionBadges,
+    hasPreviewAction: Boolean(directory?.onPreview),
+    hasPinAction: Boolean(directory?.onPin),
+    multiItemProps: multi.itemProps,
+    onIntent: (conversation) => {
+      if (!selectionMode) directory?.onConversationIntent?.(conversation);
+    },
+    onContextMenu: (conversation, event) => {
+      setActionMenu({
+        conversation,
+        ids: menuIds(conversation),
+        anchor: event.currentTarget,
+        x: event.clientX,
+        y: event.clientY,
+      });
+    },
+    onKeyDown: (conversation, event) => {
+      if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
+      event.preventDefault();
+      const rect = event.currentTarget.getBoundingClientRect();
+      setActionMenu({
+        conversation,
+        ids: menuIds(conversation),
+        anchor: event.currentTarget,
+        x: rect.left + 20,
+        y: rect.top + 20,
+      });
+    },
+    onClick: (conversation, event) => {
+      if (
+        runForceClick(event.nativeEvent, 'conversation', () => {
+          if (selectionMode || conversation.type === 'merged' || !directory?.onPreview)
+            return false;
+          setActionMenu(null);
+          directory.onPreview(conversation);
+          return true;
+        })
+      )
+        return;
+      selectConversation(conversation.id, event);
+    },
+  };
+  const rowStoreRef = useRef<ConversationRowStore | null>(null);
+  if (!rowStoreRef.current) rowStoreRef.current = new ConversationRowStore(nextRowSnapshot);
+  else rowStoreRef.current.snapshot = nextRowSnapshot;
+  const rowStore = rowStoreRef.current;
+  useLayoutEffect(() => {
+    rowStore.snapshot = nextRowSnapshot;
+    rowStore.notify();
+  });
+  const handleScrollTopChange = useCallback(
+    (top: number) => {
+      scrollPositions.current.set(listKey, top);
+    },
+    [listKey],
+  );
+  const layoutMotion = useMemo(
+    () => ({ paused: Boolean(loading || loadingMore) }),
+    [loading, loadingMore],
+  );
+  // 保持 renderItem 引用恒定，让 WindowedRow memo 生效；列表级变化按行切片定向通知。
+  const renderConversationRow = useCallback(
+    (conversation: Conversation, index: number) => (
+      <ConversationListRow conversation={conversation} index={index} store={rowStore} />
+    ),
+    [rowStore],
+  );
+
   const interruptUnreadCycle = (event: React.SyntheticEvent<HTMLElement>) => {
     // 排除从菜单、弹窗等 Portal 冒泡的交互；程序滚动不会产生此处监听的输入事件。
     if (event.currentTarget.contains(event.target as Node)) directory?.onListInteraction?.();
@@ -956,347 +1474,16 @@ export function ConversationList({
           rowHeight={rowHeight}
           height={Math.max(1, listHeight)}
           resetKey={listKey}
-          layoutMotion={{ paused: Boolean(loading || loadingMore) }}
+          layoutMotion={layoutMotion}
           restoreScrollTop={scrollPositions.current.get(listKey) ?? 0}
-          onScrollTopChange={(top) => scrollPositions.current.set(listKey, top)}
-          itemKey={(item) => item.id}
+          onScrollTopChange={handleScrollTopChange}
+          itemKey={conversationItemKey}
           scrollToKey={scrollToFocus ? focusRequest.id : !keyword ? locateId : null}
           scrollRevision={Math.max(focusRequest?.revision ?? 0, locateRevision ?? 0)}
           scrollAlign={scrollToFocus ? undefined : directory?.locate?.align}
           onNearEnd={hasMore && !loadingMore ? onLoadMore : undefined}
           className="weq-conversation-window"
-          renderItem={(conversation, index) => {
-            const active = conversation.id === activeConversationId;
-            const updatedAt = conversation.updatedAt;
-            const unreadCount = conversation.unreadCount ?? 0;
-            const showUnreadCount =
-              unreadCount > 0 &&
-              (conversation.type !== 'merged' || markers.aggregates[conversation.mergedKind]);
-            const draft = drafts[conversation.id] ?? conversation.draftPreview;
-            const hasDraft = showPreview && Boolean(draft?.trim());
-            const showDraftSummary = hasDraft && !active;
-            const lastMessage = conversation.lastMessage;
-            const preview =
-              showPreview && !showDraftSummary ? conversationPreviewNodes(conversation) : [];
-            // 提醒高亮：来自 48902 的权威标记（特别关心 / @我 …）。
-            const highlightKinds = new Set(
-              (markers.important ? (conversation.highlights ?? []) : []).map((h) => h.kind),
-            );
-            // @我：优先用 48902 权威标记，回退到本地对消息正文的启发式解析。
-            const showMentionAlert =
-              markers.important &&
-              unreadCount > 0 &&
-              (highlightKinds.has('atMe') ||
-                (conversation.type === 'group' &&
-                  lastMessage?.body &&
-                  lastMessage.senderId !== user?.id &&
-                  messageMentionsUser(lastMessage.body, user)));
-            // @全体成员：同属「找你」红色告警类。
-            const showAtAll = unreadCount > 0 && highlightKinds.has('atAll');
-            // 回复我：同属「找你」红色告警类。
-            const showReplyMe = unreadCount > 0 && highlightKinds.has('replyMe');
-            // 特别关心：会话存在特别关心好友未读时，行首挂红色标记。
-            const showSpecialCare = unreadCount > 0 && highlightKinds.has('specialCare');
-            // 新文件：内容类提示（非「找你」告警），行首挂蓝色标记。
-            const showNewFile = unreadCount > 0 && highlightKinds.has('newFile');
-            // QQ红包：内容类提示，行首挂金色标记。
-            const showRedPacket = unreadCount > 0 && highlightKinds.has('redPacket');
-            // 群公告：内容类提示（群内广播），行首挂蓝色标记。
-            const showGroupAnnouncement =
-              unreadCount > 0 && highlightKinds.has('groupAnnouncement');
-            // 群提醒词：命中用户设置的关注词，与「找你」同类，行首挂红色标记。
-            const showGroupKeyword = unreadCount > 0 && highlightKinds.has('groupKeyword');
-            const showPreviewLine =
-              showPreview ||
-              showSpecialCare ||
-              showMentionAlert ||
-              showAtAll ||
-              showReplyMe ||
-              showGroupKeyword ||
-              showNewFile ||
-              showGroupAnnouncement ||
-              showRedPacket;
-            // 命中的关键词（可能多个）；让「[群提醒词]」能区分是哪个词命中的。
-            const groupKeywordWords =
-              markers.important && unreadCount > 0
-                ? [
-                    ...new Set(
-                      (conversation.highlights ?? [])
-                        .filter((h) => h.kind === 'groupKeyword' && h.text)
-                        .map((h) => h.text as string),
-                    ),
-                  ]
-                : [];
-            // 普通会话的免打扰由 DB 值（41220）打底，本地手动偏好覆盖。
-            const muted = conversation.generated
-              ? Boolean(conversation.preference?.muted)
-              : Boolean(
-                  {
-                    ...conversation.preference,
-                    ...preferences[conversation.id],
-                  }.muted,
-                );
-            const reminderTone = muted ? 'muted' : 'notice';
-            const typingLabel =
-              conversation.type === 'direct' && !conversation.generated
-                ? directory?.typingBadges?.get(conversation.id)
-                : undefined;
-            const pinned = isPinned(conversation, preferences);
-            // 用过滤后的真实相邻项判断边界，虚拟窗口滚动时不会在截断处多出圆角。
-            const startsPinGroup =
-              pinned && (index === 0 || !isPinned(orderedRows[index - 1]!, preferences));
-            const endsPinGroup =
-              pinned &&
-              (index === orderedRows.length - 1 || !isPinned(orderedRows[index + 1]!, preferences));
-            const virtualRow = virtualById.get(conversation.id);
-            const canOpenContextMenu = conversation.type !== 'merged' || Boolean(directory?.onPin);
-
-            return (
-              <button
-                key={conversation.id}
-                data-conversation-id={conversation.id}
-                data-weq-force-click={
-                  !selectionMode && conversation.type !== 'merged' && directory?.onPreview
-                    ? 'conversation'
-                    : undefined
-                }
-                className={cn(
-                  listRowClass(
-                    !selectionMode && (active || contextTargetIds.has(conversation.id)),
-                    'conversation-row',
-                  ),
-                  pinned && 'pinned',
-                  startsPinGroup && 'pin-start',
-                  endsPinGroup && 'pin-end',
-                  locateHighlight?.id === conversation.id && 'is-locate-target',
-                  selectionMode && rowSelectedIds.has(conversation.id) && 'is-multiselected',
-                  contextTargetIds.has(conversation.id) && 'is-context-target',
-                )}
-                aria-pressed={selectionMode ? rowSelectedIds.has(conversation.id) : undefined}
-                {...(conversation.type === 'merged' ? {} : multi.itemProps(conversation.id))}
-                onPointerEnter={() => {
-                  if (!selectionMode) directory?.onConversationIntent?.(conversation);
-                }}
-                onFocus={() => {
-                  if (!selectionMode) directory?.onConversationIntent?.(conversation);
-                }}
-                onContextMenu={(event) => {
-                  event.preventDefault();
-                  if (!canOpenContextMenu) return;
-                  setActionMenu({
-                    conversation,
-                    ids: menuIds(conversation),
-                    anchor: event.currentTarget,
-                    x: event.clientX,
-                    y: event.clientY,
-                  });
-                }}
-                onKeyDown={(event) => {
-                  if (!canOpenContextMenu) return;
-                  if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10'))
-                    return;
-                  event.preventDefault();
-                  const rect = event.currentTarget.getBoundingClientRect();
-                  setActionMenu({
-                    conversation,
-                    ids: menuIds(conversation),
-                    anchor: event.currentTarget,
-                    x: rect.left + 20,
-                    y: rect.top + 20,
-                  });
-                }}
-                onClick={(event) => {
-                  if (
-                    runForceClick(event.nativeEvent, 'conversation', () => {
-                      if (selectionMode || conversation.type === 'merged' || !directory?.onPreview)
-                        return false;
-                      setActionMenu(null);
-                      directory.onPreview(conversation);
-                      return true;
-                    })
-                  )
-                    return;
-                  selectConversation(conversation.id, event);
-                }}
-              >
-                {locateHighlight?.id === conversation.id ? (
-                  <span
-                    key={locateHighlight.revision}
-                    className="weq-conversation-locate-highlight"
-                    aria-hidden="true"
-                  />
-                ) : null}
-                {conversation.type === 'merged' ? (
-                  <span className={cn('avatar', 'has-default', 'merged-avatar')}>
-                    {conversation.mergedKind === 'hidden' ? (
-                      <EyeOff size={20} strokeWidth={2} />
-                    ) : conversation.mergedKind === 'deleted' ? (
-                      <Trash2 size={20} strokeWidth={2} />
-                    ) : conversation.mergedKind === 'guildDirect' ? (
-                      <FEATURE_ICONS.guildDirect size={20} strokeWidth={2} aria-hidden />
-                    ) : conversation.mergedKind === 'clone' ? (
-                      <Bot size={20} strokeWidth={2} />
-                    ) : conversation.mergedKind === 'assistant' ? (
-                      <Sparkles size={20} strokeWidth={2} />
-                    ) : conversation.mergedKind === 'service' ||
-                      conversation.mergedKind === 'groupAssistant' ? (
-                      <Users size={20} strokeWidth={2} />
-                    ) : (
-                      <UserRound size={20} strokeWidth={2} />
-                    )}
-                  </span>
-                ) : conversation.generated?.kind === 'assistant' ? (
-                  <span className={cn('avatar', 'has-default', 'merged-avatar')}>
-                    <Sparkles size={20} />
-                  </span>
-                ) : virtualRow ? (
-                  <VirtualConversationAvatar item={virtualRow} />
-                ) : (
-                  <Avatar
-                    resolution="small"
-                    name={conversationTitle(conversation)}
-                    avatarUrl={conversationAvatarUrl(conversation)}
-                    seed={conversationSeed(conversation)}
-                  />
-                )}
-                <ConversationRowContent
-                  title={
-                    <>
-                      <span className={cn('row-title-text')}>
-                        {conversationTitle(conversation)}
-                      </span>
-                      {virtualRow ? (
-                        <small
-                          className={cn(
-                            'weq-conversation-virtual',
-                            virtualRow.kind === 'group' ? 'is-group' : 'is-persona',
-                          )}
-                          title={virtualRow.kind === 'group' ? '克隆群聊' : '克隆体'}
-                          aria-label="虚拟会话"
-                        >
-                          {virtualRow.kind === 'group' ? (
-                            <FEATURE_ICONS.cloneGroup size={11} aria-hidden />
-                          ) : (
-                            <FEATURE_ICONS.clone size={11} aria-hidden />
-                          )}
-                        </small>
-                      ) : null}
-                      {isBotConversation(conversation) ? (
-                        <small className={cn('bot-badge')} aria-label="机器人" title="机器人">
-                          <Bot size={12} strokeWidth={2.4} />
-                        </small>
-                      ) : null}
-                      {conversation.sourceTag ? (
-                        <small
-                          className={cn('weq-phone-backup-tag')}
-                          title={`来自手机备份：${conversation.sourceTag}`}
-                          aria-label={`来自手机备份：${conversation.sourceTag}`}
-                        >
-                          {conversation.sourceTag}
-                        </small>
-                      ) : null}
-                    </>
-                  }
-                  hasDraft={hasDraft}
-                  preview={
-                    !showPreviewLine ? null : showDraftSummary ? (
-                      <span className={cn('row-draft-text')}>
-                        {conversation.generated ? draft : formatDraftPreview(draft)}
-                      </span>
-                    ) : (
-                      <span className={cn('row-message-preview')}>
-                        {showSpecialCare ? (
-                          <span className={cn('row-specialcare-alert')}>[特别关心]</span>
-                        ) : null}
-                        {showMentionAlert ? (
-                          <span className={cn('row-mention-alert')}>[有人@我]</span>
-                        ) : null}
-                        {showAtAll ? (
-                          <span className={cn('row-mention-alert')}>[@全体]</span>
-                        ) : null}
-                        {showReplyMe ? (
-                          <span className={cn('row-mention-alert')}>[有人回复我]</span>
-                        ) : null}
-                        {showGroupKeyword ? (
-                          <span className={cn('row-mention-alert')}>
-                            {groupKeywordWords.length > 0
-                              ? `[群提醒词：${groupKeywordWords.join('、')}]`
-                              : '[群提醒词]'}
-                          </span>
-                        ) : null}
-                        {showNewFile ? (
-                          <span className={cn('row-newfile-alert')}>[新文件]</span>
-                        ) : null}
-                        {showGroupAnnouncement ? (
-                          <span className={cn('row-newfile-alert')}>[群公告]</span>
-                        ) : null}
-                        {showRedPacket ? (
-                          <span className={cn('row-redpacket-alert')}>[红包]</span>
-                        ) : null}
-                        {preview.length ? <PreviewNodes nodes={preview} /> : null}
-                      </span>
-                    )
-                  }
-                  time={
-                    <>
-                      {pinned ? (
-                        <Pin
-                          className={cn('row-pinned')}
-                          size={12}
-                          aria-label="置顶"
-                          title="置顶会话"
-                        />
-                      ) : null}
-                      {conversation.hidden ? (
-                        <EyeOff
-                          className={cn('row-hidden')}
-                          size={12}
-                          aria-label="隐藏会话"
-                          title="隐藏会话"
-                        />
-                      ) : null}
-                      <TimeLabel value={updatedAt} tabbable={false}>
-                        {formatConversationTime(updatedAt)}
-                      </TimeLabel>
-                    </>
-                  }
-                  status={
-                    showUnreadCount ? (
-                      <ReminderCount
-                        count={unreadCount}
-                        tone={reminderTone}
-                        className="row-unread"
-                      />
-                    ) : typingLabel ? (
-                      <ReminderDot
-                        className={cn(
-                          'row-unread',
-                          typingLabel === '对方正在输入' && 'row-unread-typing-live',
-                        )}
-                        tone={reminderTone}
-                        role="img"
-                        aria-label={typingLabel}
-                        title={typingLabel}
-                      />
-                    ) : conversation.type !== 'merged' &&
-                      directory?.interactionBadges?.has(
-                        `${conversation.type === 'group' ? 'group' : 'c2c'}:${conversation.id}`,
-                      ) ? (
-                      <ReminderDot
-                        className="row-unread"
-                        tone={reminderTone}
-                        role="img"
-                        aria-label="有新互动"
-                        title="有新互动"
-                      />
-                    ) : !unreadCount && muted ? (
-                      <BellOff className="row-muted" size={12} strokeWidth={1.65} />
-                    ) : null
-                  }
-                />
-              </button>
-            );
-          }}
+          renderItem={renderConversationRow}
         />
       </div>
       {hasMore ? <ConversationListLoadMore loading={loadingMore} onLoadMore={onLoadMore} /> : null}
@@ -1520,7 +1707,7 @@ export function ConversationList({
       {batch.confirmation}
     </div>
   );
-}
+});
 
 const NO_FILTER_MATCHES: string[] = [];
 
@@ -1538,7 +1725,7 @@ function useFilteredDirectoryIds(
   }, [active, tab, update]);
 }
 
-export function GroupList({
+export const GroupList = memo(function GroupList({
   active = true,
   conversations,
   activeConversationId,
@@ -1908,7 +2095,7 @@ export function GroupList({
       {batch.confirmation}
     </div>
   );
-}
+});
 
 function GroupNotificationSection({
   category,
@@ -2233,7 +2420,9 @@ const ContactDirectoryRow = memo(function ContactDirectoryRow({
 });
 
 /** 群消息只更新群目录，不唤醒未变化的整组好友行。 */
-export function ContactList(props: ComponentProps<typeof ContactListContent>) {
+export const ContactList = memo(function ContactList(
+  props: ComponentProps<typeof ContactListContent>,
+) {
   const directory = useContext(ConversationDirectoryContext);
   const previous = useRef<Conversation[]>([]);
   const real = useMemo(
@@ -2253,7 +2442,7 @@ export function ContactList(props: ComponentProps<typeof ContactListContent>) {
       <ContactListContent {...props} />
     </ConversationDirectoryContext.Provider>
   );
-}
+});
 
 type ContactRelationshipFilter = 'all' | 'friend' | 'nonfriend';
 type ContactPresenceFilter = 'all' | 'online' | 'offline';

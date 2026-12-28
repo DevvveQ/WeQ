@@ -26,6 +26,7 @@
   position: fixed;
   inset: var(--weq-mobile-viewport-top, 0px) 0 auto;
   height: var(--weq-mobile-viewport-height, 100dvh);
+  overflow: hidden;
   isolation: isolate;
 }
 
@@ -288,27 +289,35 @@ html:where([data-weq-layout='single'])[data-component-style][data-theme]
   background: var(--weq-bg-surface);
 }
 
-:where(html[data-weq-layout='single']) .weq-web-shell .chat-main {
-  /* 详情页共用一次系统占位；常驻声明避免进入/退出详情时触发整棵子树的自定义属性重算。 */
+:where(html[data-weq-layout='single']) .weq-web-shell .app-shell > .chat-main {
+  /* 详情页共用一次系统占位；常驻布局几何与非继承合成层位移，避免进出详情时切换继承属性触发整棵子树样式重算。 */
   --weq-window-safe-top: 0px;
   --weq-mobile-header-height: calc(56px + var(--weq-window-header-top, 0px));
   position: absolute;
+  inset: var(--weq-mobile-window-chrome-height, 0px) 0 0;
+  padding-top: var(--weq-safe-top, env(safe-area-inset-top, 0px));
+  z-index: 45;
   height: auto;
   background: var(--weq-chat-bg, var(--background));
-  visibility: hidden;
-  pointer-events: none;
+  visibility: visible;
+  pointer-events: auto;
+  transform: translate3d(100%, 0, 0);
+  transition: none;
 }
 
 :where(html[data-weq-layout='single']) .weq-web-shell[data-mobile-workspace] .sidebar {
   display: none;
 }
 
-:where(html[data-weq-layout='single']) .weq-web-shell[data-mobile-workspace] .chat-main {
+:where(html[data-weq-layout='single'])
+  .weq-web-shell[data-mobile-workspace]
+  .app-shell
+  > .chat-main {
   top: var(--weq-mobile-content-top);
   bottom: var(--weq-mobile-tabs-height);
-  visibility: visible;
+  padding-top: 0;
+  z-index: 35;
   transform: none;
-  pointer-events: auto;
 }
 
 :where(html[data-weq-layout='single'])
@@ -318,9 +327,7 @@ html:where([data-weq-layout='single'])[data-component-style][data-theme]
   inset: var(--weq-mobile-window-chrome-height, 0px) 0 0;
   padding-top: var(--weq-safe-top, env(safe-area-inset-top, 0px));
   z-index: 45;
-  visibility: visible;
   transform: none;
-  pointer-events: auto;
 }
 
 :where(html[data-weq-layout='single']) .weq-web-shell .chat-pane {
@@ -542,10 +549,6 @@ html:where([data-weq-layout='single'])[data-theme='dark']
   border: 0;
   border-radius: 0;
   box-shadow: none;
-}
-
-:where(html[data-weq-layout='single']) .weq-web-shell .chat-main {
-  transition: none;
 }
 
 html:where([data-weq-layout='single']) .weq-web-shell .weq-mobile-settings {

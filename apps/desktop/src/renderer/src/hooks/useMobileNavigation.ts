@@ -18,10 +18,8 @@ const stack = new MobileBackStack(compareMobileBackEntries);
 let sequence = 0;
 let syncQueued = false;
 let guardInstalled = false;
-let returningToRoot = false;
-let backing = false;
+let ignoringPopCount = 0;
 let attached = false;
-let requestedEntry: string | undefined;
 const marker = `weq-mobile-${Date.now()}`;
 
 export function isMobileNavigation() {
@@ -46,12 +44,13 @@ function syncHistory() {
   syncQueued = true;
   queueMicrotask(() => {
     syncQueued = false;
-    if (!attached || returningToRoot) return;
+    if (!attached || ignoringPopCount > 0) return;
     if (stack.size && !guardInstalled) {
       window.history.pushState({ ...window.history.state, weqMobileGuard: marker }, '');
       guardInstalled = true;
     } else if (!stack.size && guardInstalled) {
-      returningToRoot = true;
+      ignoringPopCount += 1;
+      guardInstalled = false;
       window.history.back();
     }
   });
@@ -70,15 +69,9 @@ function consumeBack(expectedId?: string) {
 
 export function mobileBack(expectedId?: string) {
   if (!isMobileNavigation()) return false;
-  if (expectedId !== undefined && stack.top?.id !== expectedId) return false;
-  if (backing || returningToRoot) return expectedId === undefined && (stack.size > 0 || backing);
   if (!stack.size) return false;
-  if (attached && guardInstalled) {
-    backing = true;
-    requestedEntry = stack.top?.id;
-    window.history.back();
-  } else consumeBack();
-  return true;
+  // 立即同步提交返回状态，不再等待浏览器异步 popstate；历史哨兵在后台对齐。
+  return consumeBack(expectedId);
 }
 
 export function mobileBackTarget() {
@@ -168,12 +161,15 @@ export function attachMobileHistory() {
       syncHistory();
       return;
     }
+    if (ignoringPopCount > 0) {
+      ignoringPopCount -= 1;
+      guardInstalled = false;
+      syncHistory();
+      return;
+    }
     const wasGuarded = guardInstalled;
     guardInstalled = false;
-    if (returningToRoot) returningToRoot = false;
-    else if (wasGuarded) consumeBack(requestedEntry);
-    requestedEntry = undefined;
-    backing = false;
+    if (wasGuarded) consumeBack();
     syncHistory();
   };
   window.addEventListener('popstate', onPop);
@@ -189,9 +185,7 @@ export function attachMobileHistory() {
       window.history.replaceState(state, '');
     }
     guardInstalled = false;
-    backing = false;
-    requestedEntry = undefined;
-    returningToRoot = false;
+    ignoringPopCount = 0;
     window.history.scrollRestoration = scrollRestoration;
   };
 }

@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { memo } from 'react';
 import { ContactList, ConversationList, GroupList } from './sidebar';
 import { ToolsPane } from './toolsPane';
 import type { ToolPaneGroup, ToolPaneItem } from './toolRegistry';
@@ -20,7 +21,7 @@ import type {
  * unified search dropdown (see SearchDropdown in MainView). The tools pane is
  * the one exception: it keeps its own local keyword filter.
  */
-export function ChatSidebarContent({
+export const ChatSidebarContent = memo(function ChatSidebarContent({
   active = true,
   user,
   view,
@@ -139,4 +140,4 @@ export function ChatSidebarContent({
   }
 
   return null;
-}
+});
