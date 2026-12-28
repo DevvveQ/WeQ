@@ -1,4 +1,4 @@
-import { Check, Images } from 'lucide-react';
+import { Check, Image as ImageIcon, ImageOff, Images } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import type { MultiSelectionItemProps } from '../hooks/useMultiSelection';
 import { useAlbumMediaLoadAction } from '../hooks/useMediaLoadAction';
@@ -76,6 +76,8 @@ export function QzoneAlbumTile({
               src={media.src}
               alt={`${coverAlt}封面`}
               loading={media.loading ? 'eager' : 'lazy'}
+              hint={previewVideo ? media.hint : undefined}
+              placeholderState={previewVideo ? media.state : undefined}
               referrerPolicy="no-referrer"
               onLoad={previewVideo ? media.onLoad : undefined}
               onError={
@@ -90,12 +92,28 @@ export function QzoneAlbumTile({
           ) : (
             <span className="weq-qzal-album-cover-empty">
               <Images size={22} aria-hidden />
+              {previewVideo && media.hint ? (
+                <span className="weq-image-placeholder-hint" aria-hidden>
+                  {media.hint}
+                </span>
+              ) : null}
             </span>
           )}
-          {prepareVideo && media.loading ? <MediaLoadingRing label="正在加载视频" /> : null}
-          {previewVideo && media.hint ? (
-            <span className="weq-media-load-hint" aria-hidden>
-              {media.hint}
+          {prepareVideo && media.loading ? (
+            <span className="weq-image-placeholder" data-pending="">
+              <MediaLoadingRing label="正在加载视频" />
+            </span>
+          ) : null}
+          {prepareVideo && media.requested && media.hint ? (
+            <span className="weq-image-placeholder">
+              {media.state === 'failed' ? (
+                <ImageOff size={28} strokeWidth={1.5} aria-hidden />
+              ) : (
+                <ImageIcon size={28} strokeWidth={1.5} aria-hidden />
+              )}
+              <span className="weq-image-placeholder-hint" aria-hidden>
+                {media.hint}
+              </span>
             </span>
           ) : null}
           {indicator}

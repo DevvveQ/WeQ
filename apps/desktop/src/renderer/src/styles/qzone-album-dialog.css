@@ -141,10 +141,13 @@
 }
 
 .weq-qzal-album-cover-empty {
-  display: grid;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   width: 100%;
   height: 100%;
-  place-items: center;
   color: var(--weq-fg-muted, var(--weq-fg-secondary));
 }
 
@@ -290,12 +293,14 @@
   position: relative;
   display: block;
   width: 100%;
+  aspect-ratio: 1 / 1;
+  overflow: hidden;
 }
 
 .weq-qzal-media-thumb > :is(img, video) {
   display: block;
   width: 100%;
-  aspect-ratio: 1 / 1;
+  height: 100%;
   object-fit: cover;
 }
 
@@ -343,6 +348,11 @@
   background: rgb(0 0 0 / 0.5);
   backdrop-filter: blur(4px);
   pointer-events: none;
+}
+
+.weq-qzal-media-thumb:has(> .weq-image-placeholder) > .weq-qzal-media-play,
+.weq-qzal-album-cover:has(> .weq-image-placeholder) > .weq-qzal-media-play {
+  display: none;
 }
 
 .weq-qzal-media-caption {

@@ -174,6 +174,10 @@ function QzoneAlbumMediaButton({
             onLoadedData={() => setVideo({ phase: 'ready', src: video.src })}
             onError={() => setVideo({ phase: 'failed' })}
           />
+        ) : videoFallback && loading ? (
+          <span className="weq-image-placeholder" data-pending="">
+            <MediaLoadingRing label="正在加载视频" />
+          </span>
         ) : (
           <ShimmerImage
             src={media.src || undefined}
@@ -181,6 +185,8 @@ function QzoneAlbumMediaButton({
             loading={media.loading ? 'eager' : 'lazy'}
             mediaLoading
             reuseRemoteCache
+            hint={hint}
+            placeholderState={videoFallback && video?.phase === 'failed' ? 'failed' : media.state}
             referrerPolicy="no-referrer"
             onLoad={media.onLoad}
             onError={() => {
@@ -190,12 +196,7 @@ function QzoneAlbumMediaButton({
             }}
           />
         )}
-        {videoFallback && loading ? <MediaLoadingRing label="正在加载视频" /> : null}
-        {hint ? (
-          <span className="weq-media-load-hint" aria-hidden>
-            {hint}
-          </span>
-        ) : null}
+        {videoFallback && video?.src && loading ? <MediaLoadingRing label="正在加载视频" /> : null}
         {!videoFallback || video?.phase === 'ready' ? indicator : null}
       </span>
       {caption}

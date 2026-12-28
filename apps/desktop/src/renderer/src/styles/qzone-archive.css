@@ -20,6 +20,8 @@
   flex: none;
   width: 16px;
   height: 16px;
+  overflow: hidden;
+  border-radius: 3px;
 }
 .weq-qzn button.weq-qzn-archive-menu-button {
   width: 32px;

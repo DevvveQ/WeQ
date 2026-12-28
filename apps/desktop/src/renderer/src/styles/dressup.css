@@ -987,6 +987,7 @@ html[data-theme='dark'] .weq-dress-save {
   position: relative;
   width: 100%;
   margin-bottom: 8px;
+  overflow: hidden;
   aspect-ratio: 4 / 3;
   background:
     repeating-conic-gradient(rgba(0, 0, 0, 0.04) 0% 25%, transparent 0% 50%) 50% / 12px 12px;

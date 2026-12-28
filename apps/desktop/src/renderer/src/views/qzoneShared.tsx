@@ -227,6 +227,8 @@ export function QzoneVideo({
             loading={coverMedia.loading ? 'eager' : 'lazy'}
             mediaLoading
             reuseRemoteCache
+            hint={coverMedia.hint}
+            placeholderState={coverMedia.state}
             onLoad={coverMedia.onLoad}
             onError={() => {
               coverMedia.onError();
@@ -234,7 +236,16 @@ export function QzoneVideo({
             }}
           />
         ) : (
-          !videoMedia.ready && <span className="weq-qzn-video-placeholder">{label}</span>
+          !videoMedia.ready && (
+            <span className="weq-qzn-video-placeholder">
+              <span>{label}</span>
+              {videoMedia.hint ? (
+                <span className="weq-image-placeholder-hint" aria-hidden>
+                  {videoMedia.hint}
+                </span>
+              ) : null}
+            </span>
+          )
         )}
         {inlineSource ? (
           <video
@@ -257,11 +268,6 @@ export function QzoneVideo({
               setPlayError(true);
             }}
           />
-        ) : null}
-        {action.hint ? (
-          <span className="weq-media-load-hint" aria-hidden>
-            {action.hint}
-          </span>
         ) : null}
         {buffering.waiting && <MediaLoadingRing label="正在缓冲视频" />}
         <MediaTransferBadge target={progressTarget} />
@@ -342,6 +348,8 @@ function Picture({
         loading={media.loading ? 'eager' : 'lazy'}
         mediaLoading
         reuseRemoteCache
+        hint={media.hint}
+        placeholderState={media.state}
         onLoad={() => {
           setLoadedUrl(displayUrl);
           media.onLoad();
@@ -351,11 +359,6 @@ function Picture({
           else media.onError();
         }}
       />
-      {media.hint ? (
-        <span className="weq-media-load-hint" aria-hidden>
-          {media.hint}
-        </span>
-      ) : null}
       <MediaTransferBadge target={mediaTransferTarget({ kind: 'url', url: media.src })} />
     </button>
   );

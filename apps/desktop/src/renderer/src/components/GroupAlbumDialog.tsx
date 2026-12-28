@@ -35,6 +35,7 @@ import type { inferRouterOutputs } from '@trpc/server';
 import type { AppRouter } from '../../../shared/router';
 import { client } from '../trpc/client';
 import { albumMediaUrl } from '../lib/resourceUrl';
+import { useAlbumMediaLoadAction } from '../hooks/useMediaLoadAction';
 import { ShimmerImage } from './ShimmerImage';
 import { MediaPreview, type PreviewMedia } from './MediaPreview';
 import { ContactEmptyState } from './contactProfile/ContactRow';
@@ -666,11 +667,13 @@ function AlbumCover({ album }: { album: GroupAlbumWire }): ReactElement {
     );
   }
   return (
-    <span className="group-album-cover">
-      <img
+    <span className="group-album-cover weq-media-frame">
+      <ShimmerImage
         src={resourceForRenderDocument(album.coverUrl, document)}
         alt=""
         loading="lazy"
+        mediaLoading
+        reuseRemoteCache
         referrerPolicy="no-referrer"
         onError={() => setBroken(true)}
       />
@@ -1012,21 +1015,33 @@ function MediaThumbnail({
 }): ReactElement {
   const document = useRenderDocument();
   const src = item.previewUrl || (item.kind === 'image' ? item.originalUrl : '');
+  const resolved = src ? resourceForRenderDocument(albumMediaUrl(src), document) : '';
+  const media = useAlbumMediaLoadAction(resolved, item.kind === 'video' ? '视频封面' : '相册图片');
+  const title = media.hint
+    ? media.label
+    : `预览 ${item.fileName || (item.kind === 'video' ? '视频' : '图片')}`;
   return (
     <button
       type="button"
       {...selectionProps}
       className={`group-album-media-card weq-media-frame${item.kind === 'video' ? ' is-video' : ''}${selected ? ' is-selected' : ''}`}
-      onClick={onOpen}
-      aria-label={`预览 ${item.fileName || (item.kind === 'video' ? '视频' : '图片')}`}
-      title={item.fileName || '未命名媒体'}
+      onClick={() => (media.hint ? media.activate(onOpen) : onOpen())}
+      aria-busy={media.loading || undefined}
+      aria-label={title}
+      title={media.hint ? media.label : item.fileName || '未命名媒体'}
     >
       {src ? (
         <ShimmerImage
-          src={resourceForRenderDocument(albumMediaUrl(src), document)}
+          src={media.src}
           alt="相册媒体"
-          loading="lazy"
+          loading={media.loading ? 'eager' : 'lazy'}
+          mediaLoading
+          reuseRemoteCache
+          hint={media.hint}
+          placeholderState={media.state}
           referrerPolicy="no-referrer"
+          onLoad={media.onLoad}
+          onError={media.onError}
         />
       ) : (
         <span className="group-album-thumbnail-fallback">

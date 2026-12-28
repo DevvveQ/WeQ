@@ -137,9 +137,11 @@
 }
 
 .group-album-cover {
+  position: relative;
   display: grid;
   aspect-ratio: 4 / 3;
   place-items: center;
+  overflow: hidden;
   background: linear-gradient(
     135deg,
     color-mix(in srgb, var(--weq-accent-effective) 10%, var(--weq-bg-elevated)),
@@ -401,6 +403,10 @@
   background: color-mix(in srgb, black 55%, transparent);
   color: white;
   pointer-events: none;
+}
+
+.group-album-media-card:has(> .weq-image-placeholder) > .group-album-media-play {
+  display: none;
 }
 
 /* ---- 导出根（保存为图片时用的隐藏窗口）---- */

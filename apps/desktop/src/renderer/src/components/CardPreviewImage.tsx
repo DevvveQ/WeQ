@@ -1,4 +1,5 @@
 import { useContext, useEffect, useLayoutEffect, useState, type ImgHTMLAttributes } from 'react';
+import { Image as ImageIcon } from 'lucide-react';
 import { useDataSaver } from '../lib/dataSaver';
 import { inlineImageUrl, interactiveMediaUrl } from '../lib/resourceUrl';
 import { CardImagePreviewContext } from './CardPreviewImage.shared';
@@ -108,6 +109,8 @@ export function CardPreviewImage({
       <button
         type="button"
         className={`${className} weq-card-load-image`}
+        title={label}
+        aria-label={label}
         onKeyDown={(event) => event.stopPropagation()}
         onClick={(event) => {
           event.stopPropagation();
@@ -115,7 +118,8 @@ export function CardPreviewImage({
           setFailure(undefined);
         }}
       >
-        {label}
+        <ImageIcon className="weq-card-load-image-icon" size={22} strokeWidth={1.5} aria-hidden />
+        <span className="weq-card-load-image-text">{label}</span>
       </button>
     );
   }

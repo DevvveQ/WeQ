@@ -402,6 +402,8 @@
   display: grid;
   width: min(76px, 100%);
   aspect-ratio: 1;
+  overflow: hidden;
+  border-radius: 6px;
   grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   place-items: center;
   color: var(--weq-fg-muted);

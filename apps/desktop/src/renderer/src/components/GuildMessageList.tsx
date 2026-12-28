@@ -16,6 +16,7 @@ import { openExternalLink } from '../lib/openExternalLink';
 import { openMediaPreview } from './mediaPreviewStore.shared';
 import { FaceEmoji } from './FaceEmoji';
 import { QqAvatar } from './QqAvatar';
+import { ShimmerImage } from './ShimmerImage';
 import '../styles/guild-messages.css';
 
 type GuildOutput = inferRouterOutputs<AppRouter>['account']['guild'];
@@ -164,7 +165,7 @@ function SegmentView({ part }: { part: Segment }) {
           openMediaPreview({ items: [{ key: part.url, kind: 'image', src: part.url }] })
         }
       >
-        <img src={part.url} alt="消息图片" loading="lazy" referrerPolicy="no-referrer" />
+        <ShimmerImage src={part.url} alt="消息图片" loading="lazy" referrerPolicy="no-referrer" />
       </button>
     );
   if (part.type === 'markdown')
@@ -196,7 +197,12 @@ function SegmentView({ part }: { part: Segment }) {
                     openMediaPreview({ items: [{ key: url, kind: 'image', src: url }] })
                   }
                 >
-                  <img src={url} alt="消息图片" loading="lazy" referrerPolicy="no-referrer" />
+                  <ShimmerImage
+                    src={url}
+                    alt="消息图片"
+                    loading="lazy"
+                    referrerPolicy="no-referrer"
+                  />
                 </button>
               ))}
             </div>
@@ -276,7 +282,12 @@ function MessageRow({ message }: { message: GuildMessage }) {
                     openMediaPreview({ items: [{ key: url, kind: 'image', src: url }] })
                   }
                 >
-                  <img src={url} alt="消息图片" loading="lazy" referrerPolicy="no-referrer" />
+                  <ShimmerImage
+                    src={url}
+                    alt="消息图片"
+                    loading="lazy"
+                    referrerPolicy="no-referrer"
+                  />
                 </button>
               ))}
             </div>

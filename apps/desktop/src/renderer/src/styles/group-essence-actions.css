@@ -14,7 +14,8 @@
   background: transparent;
   cursor: pointer;
 }
-.weq-essence-jump:disabled {
+.weq-essence-jump:disabled,
+.weq-essence-jump[aria-disabled='true'] {
   cursor: default;
 }
 .weq-essence-jump:focus-visible,

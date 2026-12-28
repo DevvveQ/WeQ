@@ -11,6 +11,8 @@ import { useQzoneRequests } from '../hooks/useQzoneRequests';
 import { openExternalLink } from '../lib/openExternalLink';
 import { qzoneMediaSource } from '../lib/qzone';
 import { albumMediaUrl } from '../lib/resourceUrl';
+import { InlineAlbumImage } from '../components/InlineAlbumImage';
+import { ShimmerImage } from '../components/ShimmerImage';
 import { client } from '../trpc/client';
 import {
   blogItems,
@@ -73,7 +75,7 @@ const blogTextTags = new Set([
 ]);
 
 /** 从惰性模板投影为原生节点，只从地址白名单取图，不挂载 QQ 的 DOM。 */
-function renderBlogNodes(parent: ParentNode, depth = 0): ReactNode[] {
+function renderBlogNodes(parent: ParentNode, depth = 0, insideLink = false): ReactNode[] {
   if (depth > 64) return [];
   return [...parent.childNodes].flatMap((node, index): ReactNode[] => {
     if (node.nodeType === Node.TEXT_NODE) return [node.textContent];
@@ -84,20 +86,23 @@ function renderBlogNodes(parent: ParentNode, depth = 0): ReactNode[] {
       const source =
         qzoneMediaSource(node.getAttribute('orgsrc') || '') ??
         qzoneMediaSource(node.getAttribute('src') || '');
-      return source
-        ? [
-            <img
-              key={key}
-              src={albumMediaUrl(source)}
-              alt={node.getAttribute('alt') || ''}
-              loading="lazy"
-            />,
-          ]
-        : [];
+      if (!source) return [];
+      const alt = node.getAttribute('alt') || '日志图片';
+      if (insideLink) {
+        return [
+          <span key={key} className="weq-media-inline">
+            <ShimmerImage src={albumMediaUrl(source)} alt={alt} loading="lazy" mediaLoading />
+          </span>,
+        ];
+      }
+      return [<InlineAlbumImage key={key} src={source} alt={alt} />];
     }
     if (tag === 'a') {
       const href = normalizedUrl(node.getAttribute('href') || '');
-      const children = renderBlogNodes(node, depth + 1);
+      const hasImage = node.querySelector('img') !== null;
+      const onlyImages = hasImage && !(node.textContent || '').trim();
+      if (onlyImages) return renderBlogNodes(node, depth + 1, insideLink);
+      const children = renderBlogNodes(node, depth + 1, insideLink || Boolean(href));
       return href
         ? [
             <a
@@ -116,9 +121,9 @@ function renderBlogNodes(parent: ParentNode, depth = 0): ReactNode[] {
         : [<span key={key}>{children}</span>];
     }
     if (tag === 'font' || tag === 'center')
-      return [<span key={key}>{renderBlogNodes(node, depth + 1)}</span>];
+      return [<span key={key}>{renderBlogNodes(node, depth + 1, insideLink)}</span>];
     if (!blogTextTags.has(tag)) return [];
-    const children = renderBlogNodes(node, depth + 1);
+    const children = renderBlogNodes(node, depth + 1, insideLink);
     return [children.length ? createElement(tag, { key }, children) : createElement(tag, { key })];
   });
 }

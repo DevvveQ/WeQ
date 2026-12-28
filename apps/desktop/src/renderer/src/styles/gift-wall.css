@@ -92,6 +92,7 @@
   place-items: center;
   min-height: 132px;
   padding: 16px;
+  overflow: hidden;
   background: color-mix(in srgb, var(--weq-fg-primary) 3%, var(--weq-bg-surface));
 }
 

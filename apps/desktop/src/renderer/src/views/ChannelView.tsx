@@ -33,6 +33,7 @@ import { formatListTimestamp } from '@weq/time';
 import type { AppRouter } from '../../../shared/router';
 import { AutoPageSentinel } from '../components/AutoPageSentinel';
 import { EmptyState } from '../components/EmptyState';
+import { ShimmerImage } from '../components/ShimmerImage';
 import { FaceEmoji } from '../components/FaceEmoji';
 import { GuildCommentsDialog, type GuildCommentsTarget } from '../components/GuildCommentsDialog';
 import { GuildMembersDialog } from '../components/GuildMembersDialog';
@@ -112,7 +113,7 @@ function FeedImages({ post }: { post: FeedCard }) {
           style={images.length === 1 ? singleImageStyle(image) : undefined}
           onClick={() => open(index)}
         >
-          <img
+          <ShimmerImage
             src={image.url}
             alt=""
             loading="lazy"

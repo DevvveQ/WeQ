@@ -1496,6 +1496,8 @@ html[data-theme='dark'] .weq-splash-track {
   justify-content: center;
   width: 64px;
   height: 64px;
+  overflow: hidden;
+  border-radius: 6px;
 }
 
 .weq-mface-lb-stage img {
@@ -8106,19 +8108,70 @@ html[data-theme='dark'] .weq-ark-container.weq-ark-vote:hover {
   object-fit: cover;
   z-index: 0;
 }
-.weq-card-load-image {
+button.weq-card-load-image {
+  container: weq-card-load-image / size;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  box-sizing: border-box;
+  padding: 6px;
   border: 0;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--weq-fg-primary) 6%, var(--weq-bg-surface));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--weq-fg-primary) 8%, transparent);
   color: var(--weq-fg-secondary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.3;
   cursor: pointer;
+}
+html[data-theme='dark'] button.weq-card-load-image {
+  background: color-mix(in srgb, var(--weq-fg-primary) 8%, var(--weq-bg-surface));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--weq-fg-primary) 12%, transparent);
+}
+.weq-card-load-image-icon {
+  flex: 0 1 auto;
+  max-width: 50%;
+  max-height: 50%;
+  opacity: 0.78;
+}
+.weq-card-load-image-text {
+  flex: none;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@container weq-card-load-image (width < 76px) or (height < 52px) {
+  .weq-card-load-image-text {
+    display: none;
+  }
+}
+button.weq-dynamic-cover.weq-card-load-image {
+  min-height: 120px;
 }
 .weq-card-preview-zoomable {
   cursor: zoom-in;
 }
-.weq-ark-map-img.weq-card-load-image {
+button.weq-ark-map-img.weq-card-load-image,
+html[data-theme='dark'] button.weq-ark-map-img.weq-card-load-image {
+  container-type: normal;
+  flex-direction: row;
   inset: auto 8px 8px auto;
   width: auto;
   height: auto;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--weq-bg-surface) 92%, transparent);
   z-index: 2;
+}
+button.weq-ark-map-img.weq-card-load-image > .weq-card-load-image-icon {
+  width: 14px;
+  height: 14px;
+  max-width: none;
+  max-height: none;
 }
 .weq-ark-map-pin {
   position: relative; /* 抬到静态图 (absolute) 之上 */

@@ -4,8 +4,7 @@ import { groupPermission, qqResourceOwnedBy } from '@weq/service/qq-permissions'
 import { useRef, type ReactElement } from 'react';
 import { useSearchTargetFocus } from '../hooks/useSearchTargetFocus';
 import { FileText, RefreshCw, X } from 'lucide-react';
-import { albumMediaUrl } from '../lib/resourceUrl';
-import { ShimmerImage } from './ShimmerImage';
+import { InlineAlbumImage } from './InlineAlbumImage';
 import { GroupFeatureSurface, type GroupFeaturePresentation } from './GroupFeatureSurface';
 import { useQQWriteSession } from '../hooks/useQQWriteSession';
 import { useQQGroupPermissions } from './qq-actions/shared.shared';
@@ -159,8 +158,10 @@ export function GroupEssenceDialog({
                     data-essence-seq={item.msgSeq}
                     className={`group-essence-item${canJump ? ' is-clickable' : ''}`}
                   >
-                    <button
-                      type="button"
+                    <div
+                      role={canJump ? 'button' : undefined}
+                      tabIndex={canJump ? 0 : undefined}
+                      aria-disabled={!canJump || undefined}
                       className="weq-essence-jump"
                       title={canJump ? '跳转到消息' : '缺少可用的消息序号'}
                       onClick={() => {
@@ -169,7 +170,17 @@ export function GroupEssenceDialog({
                           onJumpToMessage?.(item.msgSeq);
                         }
                       }}
-                      disabled={!canJump}
+                      onKeyDown={(event) => {
+                        if (
+                          canJump &&
+                          event.target === event.currentTarget &&
+                          (event.key === 'Enter' || event.key === ' ')
+                        ) {
+                          event.preventDefault();
+                          onClose();
+                          onJumpToMessage?.(item.msgSeq);
+                        }
+                      }}
                     >
                       <header className="group-essence-header">
                         <span className="group-essence-sender">{item.senderName || 'Member'}</span>
@@ -198,14 +209,11 @@ export function GroupEssenceDialog({
                                     ]
                                   </span>
                                 ) : element.type === 3 && element.imageUrl ? (
-                                  <span className="weq-media-inline">
-                                    <ShimmerImage
-                                      src={albumMediaUrl(element.imageUrl)}
-                                      alt="精华消息图片"
-                                      className="essence-image"
-                                      loading="lazy"
-                                    />
-                                  </span>
+                                  <InlineAlbumImage
+                                    src={element.imageUrl}
+                                    alt="精华消息图片"
+                                    className="essence-image"
+                                  />
                                 ) : element.type === 5 && element.fileName ? (
                                   <div className="essence-file">
                                     <FileText size={14} aria-hidden /> {element.fileName}
@@ -233,7 +241,7 @@ export function GroupEssenceDialog({
                           {item.active ? '已设为精华' : '已取消精华'}
                         </p>
                       )}
-                    </button>
+                    </div>
                     <div className="weq-essence-actions">
                       <QQEssenceAction
                         target={qqEssenceTargetParts(

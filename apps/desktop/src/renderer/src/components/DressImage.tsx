@@ -1,14 +1,20 @@
 import { useContext, useEffect, useEffectEvent, type ImgHTMLAttributes } from 'react';
+import { Image as ImageIcon, ImageOff } from 'lucide-react';
 import { useAvatarImage } from '../hooks/useAvatarImage';
 import { CdnContext } from '../lib/cdn';
 import { useDataSaver } from '../lib/dataSaver';
+import { observePlaceholderAnimation } from '../lib/placeholderAnimation';
 import { publicDressImage } from '../lib/remoteImage';
 import { dressUrl, thumbnailPolicyRequest } from '../lib/resourceUrl';
 import { ShimmerImage } from './ShimmerImage';
+import { MediaLoadingRing } from './TransferRing';
 
 type Props = ImgHTMLAttributes<HTMLImageElement> & {
   src: string;
   placeholder?: boolean;
+  mediaLoading?: boolean;
+  hint?: string;
+  placeholderState?: 'deferred' | 'failed';
   onUnavailable?: () => void;
   onLoadFailed?: () => void;
   reuseRemoteCache?: boolean;
@@ -18,6 +24,9 @@ type Props = ImgHTMLAttributes<HTMLImageElement> & {
 export function DressImage({
   src,
   placeholder,
+  mediaLoading,
+  hint,
+  placeholderState,
   onUnavailable,
   onLoadFailed,
   reuseRemoteCache,
@@ -36,6 +45,10 @@ export function DressImage({
     return (
       <CachedDressImage
         src={fallback}
+        placeholder={placeholder}
+        mediaLoading={mediaLoading}
+        hint={hint}
+        placeholderState={placeholderState}
         onUnavailable={onUnavailable}
         onLoadFailed={onLoadFailed}
         onError={onError}
@@ -48,19 +61,31 @@ export function DressImage({
   };
   if (placeholder)
     return (
-      <ShimmerImage src={fallback} reuseRemoteCache={reuseRemoteCache} onError={failed} {...rest} />
+      <ShimmerImage
+        src={fallback}
+        mediaLoading={mediaLoading}
+        hint={hint}
+        placeholderState={placeholderState}
+        reuseRemoteCache={reuseRemoteCache}
+        onError={failed}
+        {...rest}
+      />
     );
   return <img src={fallback} onError={failed} {...rest} alt={rest.alt ?? ''} />;
 }
 
 function CachedDressImage({
   src,
+  placeholder,
+  mediaLoading = false,
+  hint,
+  placeholderState,
   onError,
   onLoad,
   onUnavailable,
   onLoadFailed,
   ...rest
-}: Omit<Props, 'placeholder'>) {
+}: Props) {
   const allowed = useDataSaver((state) => !state.enabled || state.behavior.dataSaverDress);
   const source = `${thumbnailPolicyRequest(src).src}&_weq_dress_direct=${allowed ? '1' : '0'}`;
   const image = useAvatarImage(source);
@@ -71,13 +96,19 @@ function CachedDressImage({
   useEffect(() => {
     if (image.failed) reportFailure();
   }, [image.failed, allowed, source]);
-  return (
+  const ready = Boolean(image.loaded && !image.failed && image.src);
+  const pending = Boolean(source) && !image.failed && !hint;
+  const showRing = Boolean(mediaLoading && pending);
+  const PlaceholderIcon = placeholderState === 'failed' ? ImageOff : ImageIcon;
+  const img = (
     <img
       {...rest}
       key={image.src}
       ref={image.ref}
       src={image.src}
       alt={rest.alt ?? ''}
+      aria-hidden={placeholder && !ready ? true : undefined}
+      style={placeholder ? { ...rest.style, opacity: ready ? rest.style?.opacity : 0 } : rest.style}
       onLoad={(event) => {
         image.onLoad();
         onLoad?.(event);
@@ -87,5 +118,35 @@ function CachedDressImage({
         onError?.(event);
       }}
     />
+  );
+  if (!placeholder) return img;
+  return (
+    <>
+      {!ready ? (
+        <span
+          className="weq-image-placeholder"
+          data-pending={pending ? '' : undefined}
+          role={showRing ? undefined : 'img'}
+          aria-label={image.failed ? `${rest.alt || '图片'}未加载` : rest.alt || '图片'}
+        >
+          {showRing ? (
+            <MediaLoadingRing label="正在加载图片" />
+          ) : (
+            <>
+              {pending && !mediaLoading ? (
+                <span ref={observePlaceholderAnimation} className="weq-shimmer-block" aria-hidden />
+              ) : null}
+              <PlaceholderIcon size={28} strokeWidth={1.5} aria-hidden />
+              {hint ? (
+                <span className="weq-image-placeholder-hint" aria-hidden>
+                  {hint}
+                </span>
+              ) : null}
+            </>
+          )}
+        </span>
+      ) : null}
+      {img}
+    </>
   );
 }

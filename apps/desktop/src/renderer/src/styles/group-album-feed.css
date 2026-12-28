@@ -62,6 +62,9 @@
   color: var(--weq-fg-primary);
   background: var(--weq-bg-surface);
 }
+.group-feed-media-item:has(> .weq-image-placeholder) > svg {
+  display: none;
+}
 .group-feed-media-fallback {
   display: grid;
   place-items: center;

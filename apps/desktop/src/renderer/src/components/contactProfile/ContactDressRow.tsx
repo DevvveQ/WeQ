@@ -7,7 +7,6 @@ import { ContactRow } from './ContactRow';
 import { openMediaPreview } from '../mediaPreviewStore.shared';
 import { Film } from 'lucide-react';
 import { DressImage } from '../DressImage';
-import { MediaLoadingRing } from '../TransferRing';
 
 /** 主三类之外可折叠展示的上限 —— 再多就只在 title 里列出。 */
 const EXTRA_VISIBLE_LIMIT = 4;
@@ -49,6 +48,9 @@ function ContactDressTile({
       >
         <DressImage
           placeholder
+          mediaLoading={media.loading}
+          hint={media.hint}
+          placeholderState={media.state}
           reuseRemoteCache
           src={media.src}
           alt={label}
@@ -56,11 +58,6 @@ function ContactDressTile({
           onLoad={media.onLoad}
           onLoadFailed={media.onError}
         />
-        {media.hint || media.loading ? (
-          <span className="weq-media-load-hint" aria-hidden>
-            {media.loading ? <MediaLoadingRing /> : media.hint}
-          </span>
-        ) : null}
       </button>
       <figcaption className="weq-contact-dress-caption">
         <span className="weq-contact-dress-kind">{kind}</span>

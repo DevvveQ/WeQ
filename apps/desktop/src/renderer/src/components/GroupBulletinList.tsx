@@ -1,7 +1,6 @@
 import { useRef, type ReactNode, type MouseEvent } from 'react';
 import { useSearchTargetFocus } from '../hooks/useSearchTargetFocus';
-import { albumMediaUrl } from '../lib/resourceUrl';
-import { ShimmerImage } from './ShimmerImage';
+import { InlineAlbumImage } from './InlineAlbumImage';
 import type { GroupNoticeEntry } from '../lib/groupNotices';
 import { ProfileAvatar } from './ProfileAvatar';
 import { QqAvatar } from './QqAvatar';
@@ -82,13 +81,11 @@ export function GroupBulletinList({
               {entry.images.length > 0 && (
                 <div className="group-bulletin-images">
                   {entry.images.map((image) => (
-                    <span key={image.id} className="weq-media-inline">
-                      <ShimmerImage
-                        src={albumMediaUrl(`https://gdynamic.qpic.cn/gdynamic/${image.id}/628`)}
-                        alt="公告图片"
-                        loading="lazy"
-                      />
-                    </span>
+                    <InlineAlbumImage
+                      key={image.id}
+                      src={`https://gdynamic.qpic.cn/gdynamic/${image.id}/628`}
+                      alt="公告图片"
+                    />
                   ))}
                 </div>
               )}

@@ -11,6 +11,7 @@ import type { GroupAlbumCardTarget } from '../lib/groupAlbumNavigation';
 import { QzoneNavigationContext } from '../lib/qzoneNavigation';
 import { qzoneTextParts } from '../lib/qzone';
 import { albumMediaUrl } from '../lib/resourceUrl';
+import { useAlbumMediaLoadAction } from '../hooks/useMediaLoadAction';
 import { ShimmerImage } from './ShimmerImage';
 import { mergeGroupAlbumFeedPages } from '../lib/groupAlbumFeedState';
 import { client } from '../trpc/client';
@@ -90,20 +91,51 @@ function Comment({
     </li>
   );
 }
-function MediaThumb({ item, video = false }: { item: PreviewMedia; video?: boolean }) {
+function MediaThumb({
+  item,
+  video = false,
+  disabled,
+  onOpen,
+}: {
+  item: PreviewMedia;
+  video?: boolean;
+  disabled: boolean;
+  onOpen: () => void;
+}) {
   const isVideo = video || item.kind === 'video';
   const source = item.poster || (item.kind === 'image' ? item.src : '');
+  const media = useAlbumMediaLoadAction(source, isVideo ? '视频封面' : '相册照片');
+  const label = media.hint ? media.label : item.title;
   return (
-    <>
+    <button
+      type="button"
+      className="group-feed-media-item weq-media-frame"
+      data-album-feed-media={item.key}
+      aria-label={label}
+      aria-busy={media.loading || undefined}
+      title={label}
+      disabled={disabled}
+      onClick={() => (media.hint ? media.activate(onOpen) : onOpen())}
+    >
       {source ? (
-        <ShimmerImage src={source} alt={isVideo ? '视频封面' : '相册照片'} loading="lazy" />
+        <ShimmerImage
+          src={media.src}
+          alt={isVideo ? '视频封面' : '相册照片'}
+          loading={media.loading ? 'eager' : 'lazy'}
+          mediaLoading
+          reuseRemoteCache
+          hint={media.hint}
+          placeholderState={media.state}
+          onLoad={media.onLoad}
+          onError={media.onError}
+        />
       ) : (
         <span className="group-feed-media-fallback">
           {isVideo ? <Film size={24} /> : <Images size={24} />}
         </span>
       )}
       {isVideo && source ? <Film size={20} /> : null}
-    </>
+    </button>
   );
 }
 
@@ -353,21 +385,16 @@ function GroupAlbumFeedBody({ target, binding, groupName, onClose, onOpenAlbum }
                     title: '媒体地址未返回',
                   };
                   return (
-                    <button
+                    <MediaThumb
                       key={item.key}
-                      type="button"
-                      className="group-feed-media-item"
-                      data-album-feed-media={item.key}
-                      aria-label={item.title}
-                      title={item.title}
+                      item={item}
+                      video={media.kind === 'video'}
                       disabled={!preview}
-                      onClick={() => {
+                      onOpen={() => {
                         autoOpened.current = true;
                         setPreviewId(item.key);
                       }}
-                    >
-                      <MediaThumb item={item} video={media.kind === 'video'} />
-                    </button>
+                    />
                   );
                 })}
               </div>

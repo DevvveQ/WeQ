@@ -232,14 +232,6 @@
   object-fit: contain;
 }
 
-.weq-contact-dress-assets [aria-busy='true'] .weq-media-load-hint {
-  inset: 0;
-  display: grid;
-  place-items: center;
-  border-radius: inherit;
-  background: var(--weq-bg-surface);
-}
-
 .weq-contact-dress-caption {
   display: flex;
   flex-direction: column;

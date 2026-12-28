@@ -38,9 +38,15 @@ import { fixturePrivileges, qa, useFixture } from './contact-card.stub';
 import { useDataSaver } from '../../src/renderer/src/lib/dataSaver';
 import { activateProfile, trackProfileTouch } from '../../src/renderer/src/lib/profileClick';
 import { MediaPreviewHost } from '../../src/renderer/src/components/mediaPreviewStore';
+import { QzoneMediaGrid } from '../../src/renderer/src/views/qzoneShared';
+import { CardPreviewImage } from '../../src/renderer/src/components/CardPreviewImage';
+import { InlineAlbumImage } from '../../src/renderer/src/components/InlineAlbumImage';
+import { ShimmerImage } from '../../src/renderer/src/components/ShimmerImage';
 import '../../src/renderer/src/styles/index.css';
 import '../../src/renderer/src/im-template/styles.css';
 import '../../src/renderer/src/styles/contact-profile.css';
+import '../../src/renderer/src/styles/qzone.css';
+import '../../src/renderer/src/styles/cache.css';
 
 const sample: Contact = {
   id: 'u_sample',
@@ -118,6 +124,7 @@ if (new URLSearchParams(location.search).has('data-saver')) {
 }
 const grayTip = new URLSearchParams(location.search).has('gray-tip');
 const gestures = new URLSearchParams(location.search).has('gestures');
+const mediaAudit = new URLSearchParams(location.search).has('media-audit');
 Object.assign(window, { contactCardQa: qa });
 function Fixture() {
   useFixture();
@@ -384,7 +391,121 @@ function Fixture() {
                           </button>
                         </nav>
                         <div className="fixture-body">
-                          {view === 'card' ? (
+                          {mediaAudit ? (
+                            <section
+                              className="weq-qzn"
+                              data-placeholder-audit
+                              style={{
+                                height: 'auto',
+                                padding: 16,
+                                gap: 16,
+                                maxWidth: 420,
+                              }}
+                            >
+                              <div data-audit="qzone-single-video">
+                                <QzoneMediaGrid
+                                  images={[]}
+                                  videos={[
+                                    {
+                                      coverUrl: 'https://a.qpic.cn/video-cover.png',
+                                      videoUrl: 'https://a.qpic.cn/video.mp4',
+                                    },
+                                  ]}
+                                />
+                              </div>
+                              <div data-audit="qzone-single-picture">
+                                <QzoneMediaGrid images={['https://a.qpic.cn/single-pic.png']} />
+                              </div>
+                              <div className="weq-qzn-comment" data-audit="qzone-comment-grid">
+                                <div>
+                                  <QzoneMediaGrid
+                                    images={[
+                                      'https://a.qpic.cn/c1.png',
+                                      'https://a.qpic.cn/c2.png',
+                                      'https://a.qpic.cn/c3.png',
+                                    ]}
+                                  />
+                                </div>
+                              </div>
+                              <div data-audit="inline-album">
+                                <InlineAlbumImage
+                                  src="https://a.qpic.cn/bulletin.png"
+                                  alt="公告图片"
+                                />
+                              </div>
+                              <div data-audit="qzone-multi-portrait-video">
+                                <QzoneMediaGrid
+                                  images={[
+                                    'https://a.qpic.cn/photo-0.png',
+                                    'https://a.qpic.cn/photo-0.png',
+                                  ]}
+                                  videos={[
+                                    {
+                                      coverUrl: 'https://a.qpic.cn/portrait-video.png',
+                                      videoUrl: 'https://a.qpic.cn/portrait-video.mp4',
+                                    },
+                                  ]}
+                                />
+                              </div>
+                              <div data-audit="card-preview" style={{ display: 'grid', gap: 8 }}>
+                                <CardPreviewImage
+                                  className="weq-ark-preview-small"
+                                  src="https://fixture.invalid/card-small.png"
+                                />
+                                <CardPreviewImage
+                                  className="weq-dynamic-cover"
+                                  src="https://fixture.invalid/card-cover.png"
+                                />
+                                <div className="weq-ark-map-view">
+                                  <CardPreviewImage
+                                    className="weq-ark-map-img"
+                                    src="https://fixture.invalid/card-map.png"
+                                    label="加载地图"
+                                  />
+                                </div>
+                              </div>
+                              <div
+                                data-audit="positioned-parents"
+                                style={{
+                                  position: 'relative',
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  gap: 12,
+                                  padding: 12,
+                                  minHeight: 120,
+                                }}
+                              >
+                                <span className="weq-profile-data-icon" data-bound-parent>
+                                  <ShimmerImage
+                                    src="/_media/album?src=https%3A%2F%2Ffixture.invalid%2Ficon.png&ds=1"
+                                    alt="图标"
+                                  />
+                                </span>
+                                <div className="weq-avpath-preview" data-bound-parent>
+                                  <ShimmerImage
+                                    src="/_media/album?src=https%3A%2F%2Ffixture.invalid%2Favpath.png&ds=1"
+                                    alt="头像"
+                                  />
+                                </div>
+                                <div className="weq-filerow-thumb" data-bound-parent>
+                                  <ShimmerImage
+                                    src="/_media/album?src=https%3A%2F%2Ffixture.invalid%2Ffile.png&ds=1"
+                                    alt="文件"
+                                  />
+                                </div>
+                                <div
+                                  className="weq-sysemoji-stage"
+                                  style={{ width: 84 }}
+                                  data-bound-parent
+                                >
+                                  <ShimmerImage
+                                    src="/_media/album?src=https%3A%2F%2Ffixture.invalid%2Fsys.png&ds=1"
+                                    alt="表情"
+                                  />
+                                </div>
+                              </div>
+                            </section>
+                          ) : view === 'card' ? (
                             <MemberProfileCard
                               member={target}
                               anchor={{

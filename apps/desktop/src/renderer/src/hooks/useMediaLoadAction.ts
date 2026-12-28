@@ -41,6 +41,7 @@ export function useMediaLoadAction(
     ready,
     loading,
     requested: attempt > 0,
+    state: failed ? (retry ? ('failed' as const) : ('deferred' as const)) : undefined,
     hint: failed ? (retry ? '点击重试加载' : '点击加载') : undefined,
     label: `${action}${label}`,
     activate(onReady: () => void) {

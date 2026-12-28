@@ -817,7 +817,9 @@ export function QqVideo({
             }}
           />
         )}
-        <span className="qq-media-video-play" aria-hidden />
+        {posterBroken || !coverSrc || readyCover === coverSrc ? (
+          <span className="qq-media-video-play" aria-hidden />
+        ) : null}
         {duration > 0 ? (
           <span className="qq-media-video-duration">
             <span className="weq-number weq-number-inherit">{formatDuration(duration)}</span>
@@ -1704,6 +1706,7 @@ export function QqMarketFace({ data, interactive = true }: { data: Data; interac
       {media.hint ? (
         <QqMediaMissing
           label="该表情"
+          state={media.state}
           hint={interactive ? media.hint : undefined}
           style={{ ...style, minWidth: 0, minHeight: 0, padding: 0 }}
         />

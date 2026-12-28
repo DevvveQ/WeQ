@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdir, readFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import sharp from 'sharp';
 import { createServer } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwind from '@tailwindcss/vite';
@@ -37,6 +38,11 @@ try {
       : {}),
   });
   const image = await readFile(resolve(root, '../../resources/qqlevel/penguin.png'));
+  const portraitImage = await sharp({
+    create: { width: 108, height: 240, channels: 3, background: '#3a7bd5' },
+  })
+    .png()
+    .toBuffer();
   for (const width of [1280, 390, 320])
     for (const theme of ['light', 'dark']) {
       const page = await browser.newPage({ viewport: { width, height: 800 } });
@@ -46,9 +52,12 @@ try {
         page.on('pageerror', (error) => errors.push(error.message));
         await page.route('**/*', async (route) => {
           const url = new URL(route.request().url());
-          if (url.pathname === '/_media/album') {
+          if (url.pathname === '/_media/album' || url.pathname === '/_avatar/fetch') {
             requests.push(Object.fromEntries(url.searchParams));
-            const cached = url.searchParams.get('src')?.endsWith('photo-0.png');
+            const srcParam = url.searchParams.get('src') ?? '';
+            if (srcParam.endsWith('portrait-video.png'))
+              return route.fulfill({ contentType: 'image/png', body: portraitImage });
+            const cached = srcParam.endsWith('photo-0.png');
             return url.searchParams.get('ds') === '1' &&
               url.searchParams.get('intent') !== 'interactive' &&
               !cached
@@ -118,7 +127,10 @@ try {
         await page.evaluate(() => window.mediaPlaceholderQa.setEnabled(false));
         await page.waitForFunction(() =>
           [...document.querySelectorAll('.weq-profile-photo img')].every(
-            (image) => !new URL(image.src).searchParams.has('ds'),
+            (image) =>
+              !new URL(image.src).searchParams.has('ds') &&
+              image.complete &&
+              image.naturalWidth > 0,
           ),
         );
         await photos
@@ -127,6 +139,154 @@ try {
         await page.waitForFunction(
           () => document.querySelectorAll('.weq-profile-photo .weq-image-placeholder').length === 0,
         );
+        // 核对空间单视频/单图/评论小图、行内相册图、富卡片与定位容器的占位几何与无重叠。
+        if (width === 1280) {
+          await page.goto(
+            `http://127.0.0.1:${server.httpServer.address().port}/test/browser/contact-card.html?media-audit=1&data-saver=1`,
+          );
+          await page.evaluate((theme) => {
+            document.documentElement.dataset.theme = theme;
+          }, theme);
+          await page.waitForSelector(
+            '[data-audit="qzone-single-video"] .weq-image-placeholder-hint',
+          );
+          await page.waitForSelector('[data-audit="card-preview"] button.weq-card-load-image');
+          await page.waitForSelector(
+            '[data-audit="qzone-multi-portrait-video"] .weq-qzn-video-play',
+          );
+          await page.screenshot({ path: resolve(output, `audit-${theme}.png`), fullPage: true });
+          const audit = await page.evaluate(() => {
+            const fits = (outer, inner) => {
+              const a = outer.getBoundingClientRect();
+              const b = inner.getBoundingClientRect();
+              return (
+                a.width > 0 &&
+                a.height > 0 &&
+                Math.abs(a.width - b.width) <= 2 &&
+                Math.abs(a.height - b.height) <= 2 &&
+                Math.abs(a.top - b.top) <= 2 &&
+                Math.abs(a.left - b.left) <= 2
+              );
+            };
+            const noOverlap = (holder) => {
+              const svg = holder.querySelector('svg')?.getBoundingClientRect();
+              const hint = holder.querySelector('.weq-image-placeholder-hint');
+              if (!svg || !hint || getComputedStyle(hint).display === 'none') return true;
+              const h = hint.getBoundingClientRect();
+              return svg.bottom <= h.top + 1;
+            };
+            const videoBox = document.querySelector(
+              '[data-audit="qzone-single-video"] .weq-qzn-video',
+            );
+            const videoBtn = videoBox.querySelector('.weq-qzn-video-open');
+            const videoPh = videoBtn.querySelector('.weq-image-placeholder');
+            const picBtn = document.querySelector(
+              '[data-audit="qzone-single-picture"] .weq-qzn-picture',
+            );
+            const picPh = picBtn.querySelector('.weq-image-placeholder');
+            const commentHints = [
+              ...document.querySelectorAll(
+                '[data-audit="qzone-comment-grid"] .weq-image-placeholder-hint',
+              ),
+            ].map((node) => getComputedStyle(node).display);
+            const smallCard = document.querySelector(
+              '[data-audit="card-preview"] .weq-ark-preview-small',
+            );
+            const smallCardText = getComputedStyle(
+              smallCard.querySelector('.weq-card-load-image-text'),
+            ).display;
+            const coverCard = document.querySelector(
+              '[data-audit="card-preview"] .weq-dynamic-cover',
+            );
+            const mapBtn = document.querySelector('[data-audit="card-preview"] .weq-ark-map-img');
+            const portraitVideoBox = document.querySelector(
+              '[data-audit="qzone-multi-portrait-video"] .weq-qzn-video',
+            );
+            const portraitVideoBtn = portraitVideoBox.querySelector('.weq-qzn-video-open');
+            const portraitPlay = portraitVideoBox.querySelector('.weq-qzn-video-play');
+            const pBoxRect = portraitVideoBox.getBoundingClientRect();
+            const pPlayRect = portraitPlay?.getBoundingClientRect();
+            const parents = [...document.querySelectorAll('[data-bound-parent]')].map((el) =>
+              fits(el, el.querySelector('.weq-image-placeholder')),
+            );
+            return {
+              videoHeight: videoBox.getBoundingClientRect().height,
+              videoBtnFits: fits(videoBox, videoBtn),
+              videoPhFits: fits(videoBox, videoPh),
+              videoNoOverlap: noOverlap(videoPh),
+              picFits: fits(picBtn, picPh),
+              picNoOverlap: noOverlap(picPh),
+              commentHintsHidden:
+                commentHints.length === 3 && commentHints.every((d) => d === 'none'),
+              smallCardTextHidden: smallCardText === 'none',
+              coverHeight: coverCard.getBoundingClientRect().height,
+              mapPillHeight: mapBtn.getBoundingClientRect().height,
+              portraitVideoBtnFits: fits(portraitVideoBox, portraitVideoBtn),
+              portraitPlayCentered: Boolean(
+                pPlayRect &&
+                  pPlayRect.top >= pBoxRect.top &&
+                  pPlayRect.bottom <= pBoxRect.bottom &&
+                  Math.abs(
+                    (pPlayRect.top + pPlayRect.bottom) / 2 - (pBoxRect.top + pBoxRect.bottom) / 2,
+                  ) <= 3,
+              ),
+              parentsBounded: parents.length === 4 && parents.every(Boolean),
+            };
+          });
+          assert.ok(audit.videoHeight >= 118, `单视频框高度异常：${JSON.stringify(audit)}`);
+          assert.equal(audit.videoBtnFits, true, `单视频按钮未撑满容器：${JSON.stringify(audit)}`);
+          assert.equal(audit.videoPhFits, true, `单视频占位未撑满容器：${JSON.stringify(audit)}`);
+          assert.equal(
+            audit.videoNoOverlap,
+            true,
+            `单视频图标与提示重叠：${JSON.stringify(audit)}`,
+          );
+          assert.equal(audit.picFits, true, `单图占位未撑满容器：${JSON.stringify(audit)}`);
+          assert.equal(audit.picNoOverlap, true, `单图图标与提示重叠：${JSON.stringify(audit)}`);
+          assert.equal(
+            audit.commentHintsHidden,
+            true,
+            `评论小图提示未自动隐藏：${JSON.stringify(audit)}`,
+          );
+          assert.equal(
+            audit.smallCardTextHidden,
+            true,
+            `64px 卡片小图文字未隐藏：${JSON.stringify(audit)}`,
+          );
+          assert.ok(
+            audit.coverHeight >= 118,
+            `动态封面待加载按钮高度塌陷：${JSON.stringify(audit)}`,
+          );
+          assert.ok(
+            audit.mapPillHeight > 18 && audit.mapPillHeight < 44,
+            `地图卡待加载胶囊尺寸异常：${JSON.stringify(audit)}`,
+          );
+          assert.equal(
+            audit.portraitVideoBtnFits,
+            true,
+            `多图竖屏视频按钮撑破方格：${JSON.stringify(audit)}`,
+          );
+          assert.equal(
+            audit.portraitPlayCentered,
+            true,
+            `多图竖屏视频播放按钮偏出方格：${JSON.stringify(audit)}`,
+          );
+          assert.equal(audit.parentsBounded, true, `定位容器占位逃逸：${JSON.stringify(audit)}`);
+          // 点击单视频占位加载封面
+          await page.locator('[data-audit="qzone-single-video"] .weq-qzn-video-open').click();
+          await page.waitForFunction(
+            () =>
+              document.querySelectorAll('[data-audit="qzone-single-video"] .weq-image-placeholder')
+                .length === 0,
+          );
+          // 点击行内相册图加载
+          await page.locator('[data-audit="inline-album"] button.weq-media-inline').click();
+          await page.waitForFunction(
+            () =>
+              document.querySelectorAll('[data-audit="inline-album"] .weq-image-placeholder')
+                .length === 0,
+          );
+        }
         assert.deepEqual(errors, []);
       } finally {
         await page.close();

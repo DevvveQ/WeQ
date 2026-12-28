@@ -95,6 +95,7 @@
 }
 
 .weq-guild-message-image {
+  position: relative;
   width: 120px;
   height: 120px;
   padding: 0;
@@ -109,6 +110,11 @@
   width: auto;
   height: auto;
   max-width: min(320px, 100%);
+}
+
+.weq-guild-message-images[data-count='1'] .weq-guild-message-image:has(> .weq-image-placeholder) {
+  min-width: min(120px, 100%);
+  min-height: 96px;
 }
 
 .weq-guild-message-image img {

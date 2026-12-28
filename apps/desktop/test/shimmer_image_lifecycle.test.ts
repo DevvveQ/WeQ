@@ -2,7 +2,12 @@ import { act, createElement as h, StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ShimmerImage } from '../src/renderer/src/components/ShimmerImage';
+import { DressImage } from '../src/renderer/src/components/DressImage';
+import { InlineAlbumImage } from '../src/renderer/src/components/InlineAlbumImage';
+import { CardPreviewImage } from '../src/renderer/src/components/CardPreviewImage';
+import { QqMarketFace } from '../src/renderer/src/components/QqMedia';
 import { ChatImageCacheContext } from '../src/renderer/src/components/ChatImageCacheProvider.shared';
+import { CdnContext } from '../src/renderer/src/lib/cdn';
 import { TabActivity } from '../src/renderer/src/components/RetainedTabs';
 import { createChatImageCache } from '../src/renderer/src/lib/chatImageCache';
 import { useDataSaver } from '../src/renderer/src/lib/dataSaver';
@@ -464,5 +469,170 @@ it('没有 IntersectionObserver 时仍遵守文档可见性和显式尺寸', () 
   } finally {
     act(() => root.unmount());
     visibility.restore();
+  }
+});
+
+it('ShimmerImage 在提供 hint 时内置文案、清除 data-pending 并按 placeholderState 切换图标', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  try {
+    act(() =>
+      root.render(
+        h(ShimmerImage, {
+          src: '/deferred.png',
+          alt: '空间图片',
+          mediaLoading: true,
+          hint: '点击加载',
+          placeholderState: 'deferred',
+        }),
+      ),
+    );
+    const placeholder = host.querySelector('.weq-image-placeholder')!;
+    expect(placeholder.hasAttribute('data-pending')).toBe(false);
+    expect(placeholder.querySelector('.weq-media-loading-ring')).toBeNull();
+    expect(placeholder.querySelector('.weq-image-placeholder-hint')?.textContent).toBe('点击加载');
+    const deferredIcon = placeholder.querySelector('svg')?.outerHTML;
+
+    act(() =>
+      root.render(
+        h(ShimmerImage, {
+          src: '/failed.png',
+          alt: '空间图片',
+          mediaLoading: true,
+          hint: '点击重试加载',
+          placeholderState: 'failed',
+        }),
+      ),
+    );
+    expect(host.querySelector('.weq-image-placeholder-hint')?.textContent).toBe('点击重试加载');
+    expect(host.querySelector('.weq-image-placeholder svg')?.outerHTML).not.toBe(deferredIcon);
+  } finally {
+    act(() => root.unmount());
+  }
+});
+
+it('DressImage 在 Remote 缓存直连分支仍渲染占位并隐藏未就绪 img', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  useDataSaver.setState({
+    enabled: true,
+    behavior: { ...initialPolicy.behavior, dataSaverDress: false },
+  });
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  try {
+    act(() =>
+      root.render(
+        h(
+          CdnContext.Provider,
+          { value: { cdn: false, remote: true, remoteDress: true } },
+          h(DressImage, {
+            placeholder: true,
+            hint: '点击加载',
+            placeholderState: 'deferred',
+            src: '/_media/dress?src=https%3A%2F%2Ftianquan.gtimg.cn%2Fcard%2Fitem%2F123%2Fnew1.jpg',
+            alt: '名片装扮',
+          }),
+        ),
+      ),
+    );
+    expect(host.querySelector('.weq-image-placeholder')).not.toBeNull();
+    expect(host.querySelector('.weq-image-placeholder-hint')?.textContent).toBe('点击加载');
+    expect(host.querySelector('img')?.style.opacity).toBe('0');
+  } finally {
+    act(() => root.unmount());
+  }
+});
+
+it('InlineAlbumImage 省流量失败后显示点击加载，点击后带主动意图重试且不冒泡到外层容器', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  useDataSaver.setState({
+    enabled: true,
+    behavior: { ...initialPolicy.behavior, dataSaverPrefetch: false },
+  });
+  const outerClick = vi.fn();
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  try {
+    act(() =>
+      root.render(
+        h(
+          'div',
+          { onClick: outerClick },
+          h(InlineAlbumImage, { src: 'https://a.qpic.cn/p.jpg', alt: '公告图片' }),
+        ),
+      ),
+    );
+    const button = host.querySelector<HTMLButtonElement>('button.weq-media-inline')!;
+    const firstImg = button.querySelector('img')!;
+    act(() => firstImg.dispatchEvent(new Event('error')));
+    expect(button.querySelector('.weq-image-placeholder-hint')?.textContent).toBe('点击加载');
+    act(() => button.click());
+    expect(outerClick).not.toHaveBeenCalled();
+    const retriedImg = button.querySelector('img')!;
+    expect(new URL(retriedImg.src).searchParams.get('intent')).toBe('interactive');
+    act(() => retriedImg.dispatchEvent(new Event('load')));
+    expect(button.querySelector('.weq-image-placeholder')).toBeNull();
+  } finally {
+    act(() => root.unmount());
+  }
+});
+
+it('QqMarketFace 省流量待加载使用待加载图标而非裂图图标，CardPreviewImage 带图标与文案', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal(
+    'IntersectionObserver',
+    class {
+      disconnect() {}
+      constructor(private readonly callback: (entries: { isIntersecting: boolean }[]) => void) {}
+      observe() {
+        this.callback([{ isIntersecting: true }]);
+      }
+    },
+  );
+  useDataSaver.setState({
+    enabled: true,
+    behavior: {
+      ...initialPolicy.behavior,
+      dataSaverEmoji: false,
+      dataSaverLinkPreviews: false,
+    },
+  });
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  try {
+    act(() =>
+      root.render(
+        h(QqMarketFace, {
+          data: { emojiPackId: 123, marketEmoticonIdHex: 'deadbeef' },
+        }),
+      ),
+    );
+    const img = host.querySelector('img')!;
+    act(() => img.dispatchEvent(new Event('error')));
+    const deferredBtn = host.querySelector('.qq-media-missing')!;
+    expect(deferredBtn.querySelector('.qq-media-missing-text')?.textContent).toBe('点击加载');
+    const deferredSvg = deferredBtn.querySelector('svg')?.outerHTML;
+
+    // 主动点击后再次失败切换为 failed 图标（ImageOff）
+    act(() => host.querySelector<HTMLButtonElement>('button.qq-mface-wrap')!.click());
+    act(() => host.querySelector('img')!.dispatchEvent(new Event('error')));
+    expect(host.querySelector('.qq-media-missing-text')?.textContent).toBe('点击重试加载');
+    expect(host.querySelector('.qq-media-missing svg')?.outerHTML).not.toBe(deferredSvg);
+
+    act(() =>
+      root.render(
+        h(CardPreviewImage, {
+          src: 'https://example.invalid/cover.png',
+          className: 'weq-dynamic-cover',
+        }),
+      ),
+    );
+    act(() => host.querySelector('img')!.dispatchEvent(new Event('error')));
+    const loadBtn = host.querySelector('button.weq-card-load-image')!;
+    expect(loadBtn.querySelector('.weq-card-load-image-icon')).not.toBeNull();
+    expect(loadBtn.querySelector('.weq-card-load-image-text')?.textContent).toBe('加载配图');
+  } finally {
+    act(() => root.unmount());
   }
 });

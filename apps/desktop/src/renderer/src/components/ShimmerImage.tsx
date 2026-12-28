@@ -19,7 +19,7 @@ import {
   type ImgHTMLAttributes,
   type ReactElement,
 } from 'react';
-import { Image as ImageIcon } from 'lucide-react';
+import { Image as ImageIcon, ImageOff } from 'lucide-react';
 import { useRenderDocument, resourceForRenderDocument } from '../lib/renderDocument';
 import { useAvatarUrl } from '../hooks/useAvatarUrl';
 import { observePlaceholderAnimation } from '../lib/placeholderAnimation';
@@ -55,6 +55,8 @@ export function ShimmerImage({
   abortableThumbnail = false,
   onThumbnailError,
   reuseRemoteCache = false,
+  hint,
+  placeholderState,
   ...rest
 }: ImgHTMLAttributes<HTMLImageElement> & {
   suspendOffscreen?: boolean;
@@ -63,6 +65,8 @@ export function ShimmerImage({
   abortableThumbnail?: boolean;
   onThumbnailError?: (state: 'deferred' | 'failed') => void;
   reuseRemoteCache?: boolean;
+  hint?: string;
+  placeholderState?: 'deferred' | 'failed';
 }): ReactElement {
   const [loaded, setLoaded] = useState(false);
   const limited = useDataSaver((state) => state.enabled);
@@ -216,7 +220,9 @@ export function ShimmerImage({
     ((!suspendOffscreen && !observeLoading) || active) &&
     enabled &&
     Boolean(src) &&
-    !failed;
+    !failed &&
+    !hint;
+  const PlaceholderIcon = placeholderState === 'failed' ? ImageOff : ImageIcon;
 
   useEffect(() => {
     if (suspendOffscreen && active) return cache?.activate(cacheKey);
@@ -289,16 +295,25 @@ export function ShimmerImage({
       {!enabled || !loaded ? (
         <span
           className="weq-image-placeholder"
-          data-pending={enabled && src && !failed ? '' : undefined}
+          data-pending={enabled && src && !failed && !hint ? '' : undefined}
           role={showRing ? undefined : 'img'}
           aria-label={failed ? `${alt || '图片'}未加载` : alt || '图片'}
         >
           {showRing ? (
             <MediaLoadingRing label="正在加载图片" />
-          ) : enabled && src && !failed && !mediaLoading ? (
-            <span ref={observePlaceholderAnimation} className="weq-shimmer-block" aria-hidden />
-          ) : null}
-          {!showRing && <ImageIcon size={28} strokeWidth={1.5} aria-hidden />}
+          ) : (
+            <>
+              {enabled && src && !failed && !mediaLoading && !hint ? (
+                <span ref={observePlaceholderAnimation} className="weq-shimmer-block" aria-hidden />
+              ) : null}
+              <PlaceholderIcon size={28} strokeWidth={1.5} aria-hidden />
+              {hint ? (
+                <span className="weq-image-placeholder-hint" aria-hidden>
+                  {hint}
+                </span>
+              ) : null}
+            </>
+          )}
         </span>
       ) : null}
       <img
