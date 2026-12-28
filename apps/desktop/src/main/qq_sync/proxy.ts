@@ -333,6 +333,10 @@ export class QqSyncProxy {
     };
     client.on('close', cleanup);
     client.on('error', () => client.destroy());
+    // allowHalfOpen 下握手或建连阶段收到对端 FIN 不会自动触发 close，避免半开连接滞留 tunnels。
+    client.on('end', () => {
+      if (phase !== 'stream') client.destroy();
+    });
     const establish = (
       host: string,
       port: number,

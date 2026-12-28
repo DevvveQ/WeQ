@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { getLogger, updateRuntimeDiagnostics } from '@weq/service';
+import { writeFileAtomic } from '@weq/service/atomic-write';
 import { resolveChildWorkerPath } from '../worker_path';
 import {
   DEFAULT_QQ_SYNC_PORT,
@@ -24,6 +25,7 @@ declare global {
 }
 
 const starting = new Map<string, Promise<{ config: SyncProxyConfig; status: SyncProxyStatus }>>();
+const controlOps = new Map<string, Promise<void>>();
 const enabledByRoot = new Map<string, { enabled: boolean; expiresAt: number }>();
 const expectedBuildIds = new Map<string, string>();
 const moduleDir = dirname(fileURLToPath(import.meta.url));
@@ -126,6 +128,90 @@ async function stopWindowsSupervisor(root: string, workerPid: number): Promise<v
     timeout: 5000,
     windowsHide: true,
   });
+  // Stop-Process -Force 会跳过监护的 finally 清理，确认已停后同步移除锁文件避免空转等待。
+  await unlink(join(directory, 'supervisor.json')).catch(() => undefined);
+}
+
+function isUnreachableError(error: unknown): boolean {
+  return ['ENOENT', 'ECONNREFUSED'].includes((error as NodeJS.ErrnoException)?.code ?? '');
+}
+
+function isDisconnectError(error: unknown): boolean {
+  const err = error as NodeJS.ErrnoException | undefined;
+  return (
+    ['ENOENT', 'ECONNREFUSED', 'ECONNRESET', 'EPIPE'].includes(err?.code ?? '') ||
+    err?.message === 'QQ 同步代理连接中断'
+  );
+}
+
+function isStoppingError(error: unknown): boolean {
+  return (error as Error | undefined)?.message === 'QQ 同步代理正在退出';
+}
+
+function withControlOp<T>(root: string, task: () => Promise<T>): Promise<T> {
+  const prior = controlOps.get(root) ?? Promise.resolve();
+  const next = prior.then(task);
+  const marker = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  controlOps.set(root, marker);
+  return next.finally(() => {
+    if (controlOps.get(root) === marker) controlOps.delete(root);
+  });
+}
+
+async function readRunningStatus(
+  config: SyncProxyConfig,
+  timeoutMs = 1000,
+): Promise<SyncProxyStatus | undefined> {
+  try {
+    return await requestProxy<SyncProxyStatus>(config, { op: 'status' }, timeoutMs);
+  } catch (error) {
+    if (isUnreachableError(error)) return undefined;
+    throw error;
+  }
+}
+
+async function waitForControllerExit(
+  root: string,
+  workerPid: number,
+  attempts = 30,
+): Promise<void> {
+  // 旧监护进程在子进程正常退出后会删除 supervisor.json，等锁释放后再继续拉起或返回。
+  const supervisorLock = join(root, 'qq-client-sync', 'supervisor.json');
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    let workerAlive = Number.isSafeInteger(workerPid) && workerPid > 1;
+    if (workerAlive) {
+      try {
+        process.kill(workerPid, 0);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ESRCH') workerAlive = false;
+      }
+    }
+    const lockExists = await access(supervisorLock).then(
+      () => true,
+      () => false,
+    );
+    if (!workerAlive && !lockExists) break;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+}
+
+async function stopController(root: string, workerPid: number, attempts = 30): Promise<void> {
+  if (!Number.isSafeInteger(workerPid) || workerPid <= 1) throw new Error('旧代理进程信息无效');
+  // Windows 的终止信号会直接结束子进程。先停止监护，避免它立即拉起旧版本。
+  if (process.platform === 'win32') await stopWindowsSupervisor(root, workerPid);
+  try {
+    process.kill(workerPid, 'SIGTERM');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
+  }
+  await waitForControllerExit(root, workerPid, attempts);
+}
+
+async function persistConfig(root: string, config: SyncProxyConfig): Promise<void> {
+  await writeFileAtomic(join(root, 'qq-client-sync', 'config.json'), JSON.stringify(config));
 }
 
 async function ensureQqSyncController(root: string, deferListen = false) {
@@ -143,8 +229,10 @@ async function ensureQqSyncController(root: string, deferListen = false) {
       );
     const readStatus = () => requestProxy<SyncProxyStatus>(config, { op: 'status' }, 1000);
     const status = await readStatus().catch(() => undefined);
-    if (status && isCurrent(status)) return { config, status };
-    if (status) {
+    if (status && isCurrent(status) && !status.stopping) return { config, status };
+    if (status?.stopping) {
+      await waitForControllerExit(root, status.pid);
+    } else if (status) {
       getLogger().info('升级 QQ 同步代理', {
         scope: 'qq-sync',
         event: 'qq-proxy-upgrade',
@@ -154,8 +242,6 @@ async function ensureQqSyncController(root: string, deferListen = false) {
         fromBuildId: status.buildId?.slice(0, 12),
         toBuildId: expectedBuildId?.slice(0, 12),
       });
-      if (!Number.isSafeInteger(status.pid) || status.pid <= 1)
-        throw new Error('旧代理进程信息无效');
       await writeFile(
         join(root, 'qq-client-sync', 'status.json'),
         JSON.stringify({
@@ -167,29 +253,7 @@ async function ensureQqSyncController(root: string, deferListen = false) {
         }),
         { mode: 0o600 },
       );
-      // Windows 的终止信号会直接结束子进程。先停止监护，避免它立即拉起旧版本。
-      if (process.platform === 'win32') await stopWindowsSupervisor(root, status.pid);
-      try {
-        process.kill(status.pid, 'SIGTERM');
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
-      }
-      // 旧监护进程在子进程正常退出后会删除 supervisor.json，等锁释放后再拉起新版。
-      const supervisorLock = join(root, 'qq-client-sync', 'supervisor.json');
-      for (let attempt = 0; attempt < 30; attempt++) {
-        let workerAlive = true;
-        try {
-          process.kill(status.pid, 0);
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code === 'ESRCH') workerAlive = false;
-        }
-        const lockExists = await access(supervisorLock).then(
-          () => true,
-          () => false,
-        );
-        if (!workerAlive && !lockExists) break;
-        await new Promise((resolve) => setTimeout(resolve, 100));
-      }
+      await stopController(root, status.pid);
     }
     const child = spawn(
       process.execPath,
@@ -236,18 +300,117 @@ export async function ensureQqSyncProxy(root: string): Promise<SyncProxyConfig> 
 }
 
 export async function setQqSyncProxyEnabled(root: string, enabled: boolean): Promise<void> {
-  const { config } = await ensureQqSyncController(root, true);
-  try {
-    await requestProxy(config, { op: 'set-enabled', enabled });
-  } finally {
-    enabledByRoot.delete(root);
-    isQqSyncProxyEnabled(root);
-  }
+  return withControlOp(root, async () => {
+    try {
+      if (enabled) {
+        const { config } = await ensureQqSyncController(root, true);
+        await requestProxy(config, { op: 'set-enabled', enabled: true });
+        return;
+      }
+      await starting.get(root)?.catch(() => undefined);
+      const config = await loadConfig(root);
+      if (!config) return;
+      const status = await readRunningStatus(config);
+      if (!status) {
+        if (config.enabled !== false) await persistConfig(root, { ...config, enabled: false });
+        return;
+      }
+      if (status.stopping) {
+        await waitForControllerExit(root, status.pid);
+        const latest = await loadConfig(root);
+        if (latest && latest.enabled !== false)
+          await persistConfig(root, { ...latest, enabled: false });
+        return;
+      }
+      try {
+        await requestProxy(config, { op: 'set-enabled', enabled: false });
+      } catch (error) {
+        if (isDisconnectError(error) || isStoppingError(error)) {
+          await waitForControllerExit(root, status.pid);
+          const latest = await loadConfig(root);
+          if (latest && latest.enabled !== false)
+            await persistConfig(root, { ...latest, enabled: false });
+          return;
+        }
+        throw error;
+      }
+      if ((status.protocolVersion ?? 1) < QQ_SYNC_CONTROL_VERSION) {
+        await stopController(root, status.pid);
+      } else {
+        await waitForControllerExit(root, status.pid);
+      }
+    } finally {
+      enabledByRoot.delete(root);
+      isQqSyncProxyEnabled(root);
+    }
+  });
 }
 
 export async function setQqSyncPort(root: string, port: number): Promise<{ port: number }> {
-  const { config } = await ensureQqSyncController(root, true);
-  return requestProxy(config, { op: 'listen', port });
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('代理端口无效');
+  return withControlOp(root, async () => {
+    await starting.get(root)?.catch(() => undefined);
+    let config = await ensureConfig(root);
+    let status = await readRunningStatus(config);
+    if (status?.stopping) {
+      await waitForControllerExit(root, status.pid);
+      config = await ensureConfig(root);
+      status = await readRunningStatus(config);
+    }
+    if (status) return requestProxy(config, { op: 'listen', port });
+    if (config.enabled === false) {
+      const next: SyncProxyConfig = { ...config, port };
+      delete next.portSelection;
+      await persistConfig(root, next);
+      return { port };
+    }
+    const { config: ready } = await ensureQqSyncController(root, true);
+    return requestProxy(ready, { op: 'listen', port });
+  });
+}
+
+/** 仅在没有活跃 QQ 隧道时停止监护与工作进程，保留 enabled 配置供下次启动恢复。 */
+export async function shutdownQqSyncIfIdle(
+  root: string,
+  timeoutMs = 1500,
+): Promise<{ stopped: boolean; tunnels: number }> {
+  return withControlOp(root, async () => {
+    await starting.get(root)?.catch(() => undefined);
+    const config = await loadConfig(root);
+    if (!config) return { stopped: false, tunnels: 0 };
+    const status = await requestProxy<SyncProxyStatus>(
+      config,
+      { op: 'status' },
+      Math.min(1000, timeoutMs),
+    ).catch(() => undefined);
+    if (!status) return { stopped: false, tunnels: 0 };
+    const attempts = Math.max(10, Math.ceil(timeoutMs / 100));
+    if (status.stopping) {
+      await waitForControllerExit(root, status.pid, attempts);
+      return { stopped: true, tunnels: 0 };
+    }
+    if (status.tunnels > 0) return { stopped: false, tunnels: status.tunnels };
+    if ((status.protocolVersion ?? 1) < QQ_SYNC_CONTROL_VERSION) {
+      await stopController(root, status.pid, attempts);
+      return { stopped: true, tunnels: 0 };
+    }
+    let result: { stopped: boolean; tunnels: number };
+    try {
+      result = await requestProxy<{ stopped: boolean; tunnels: number }>(
+        config,
+        { op: 'shutdown', ifEmpty: true },
+        timeoutMs,
+      );
+    } catch (error) {
+      if (isDisconnectError(error) || isStoppingError(error)) {
+        await waitForControllerExit(root, status.pid, attempts);
+        return { stopped: true, tunnels: 0 };
+      }
+      throw error;
+    }
+    if (result.stopped) await waitForControllerExit(root, status.pid, attempts);
+    return result;
+  });
 }
 
 export async function qqSyncRequest<T>(root: string, request: SyncProxyRequest): Promise<T> {
@@ -314,7 +477,7 @@ export async function qqSyncStatus(root: string) {
     }
   } catch (cause) {
     const failure = cause as NodeJS.ErrnoException;
-    const unavailable = ['ENOENT', 'ECONNREFUSED'].includes(failure.code ?? '');
+    const unavailable = isUnreachableError(failure);
     error = unavailable ? (enabled ? 'QQ 同步代理尚未启动' : '') : failure.message;
   }
   return recordProxyStatus({
