@@ -18,6 +18,7 @@ import { useToast } from './Toast.shared';
 import '../styles/online-status-overview.css';
 
 type SortKey = 'default' | 'name' | 'status' | 'device' | 'statusUpdated' | 'lastOnline';
+type Profile = Awaited<ReturnType<typeof client.account.getProfilesByUids.query>>[number];
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -49,6 +50,7 @@ export function OnlineStatusOverviewPage({ onClose }: { onClose: () => void }) {
   const overview = trpc.account.getOnlineStatusOverview.useQuery(undefined, { enabled: loaded });
   const profiles = trpc.account.listProfiles.useQuery({ limit: 2000 });
   const buddies = trpc.account.listBuddies.useQuery({ limit: 2000 });
+  const [extraProfiles, setExtraProfiles] = useState<Profile[]>([]);
 
   const runRefresh = useCallback(async () => {
     setRefreshing(true);
@@ -77,14 +79,55 @@ export function OnlineStatusOverviewPage({ onClose }: { onClose: () => void }) {
     pushToast({ tone: 'error', title: '读取在线状态失败', message: errorMessage(overviewError) });
   }, [overviewError, pushToast]);
 
-  const profileByUid = useMemo(
-    () => new Map((profiles.data ?? []).map((profile) => [profile.uid, profile])),
-    [profiles.data],
-  );
+  const profileByUid = useMemo(() => {
+    const map = new Map<string, Profile>();
+    for (const profile of profiles.data ?? []) map.set(profile.uid, profile);
+    for (const profile of extraProfiles) map.set(profile.uid, profile);
+    return map;
+  }, [profiles.data, extraProfiles]);
   const buddyByUid = useMemo(
     () => new Map((buddies.data ?? []).map((buddy) => [buddy.uid, buddy])),
     [buddies.data],
   );
+
+  const entryUidsKey = useMemo(
+    () =>
+      (overview.data?.entries ?? [])
+        .map((entry) => entry.uid)
+        .sort()
+        .join('\n'),
+    [overview.data],
+  );
+  useEffect(() => {
+    if (!entryUidsKey || !profiles.isFetched) return;
+    const missing = [...new Set(entryUidsKey.split('\n'))].filter(
+      (uid) => uid && !profileByUid.has(uid),
+    );
+    if (!missing.length) return;
+    let cancelled = false;
+    void (async () => {
+      const fetched: Profile[] = [];
+      for (let index = 0; index < missing.length; index += 200) {
+        try {
+          const chunk = await client.account.getProfilesByUids.query({
+            uids: missing.slice(index, index + 200),
+          });
+          fetched.push(...chunk);
+        } catch {
+          // 缺资料时仍按未命名展示，不影响列表读取。
+        }
+      }
+      if (cancelled || !fetched.length) return;
+      setExtraProfiles((current) => {
+        const merged = new Map(current.map((profile) => [profile.uid, profile]));
+        for (const profile of fetched) merged.set(profile.uid, profile);
+        return [...merged.values()];
+      });
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [entryUidsKey, profileByUid, profiles.isFetched]);
 
   const rows = useMemo(() => {
     const entries = overview.data?.entries ?? [];
@@ -97,9 +140,7 @@ export function OnlineStatusOverviewPage({ onClose }: { onClose: () => void }) {
         entry.uin ||
         '';
       const name =
-        [profile?.remark, profile?.nick, profile?.qid].find((value) => value?.trim()) ||
-        buddy?.qid ||
-        entry.uid;
+        [profile?.remark, profile?.nick].find((value) => value?.trim())?.trim() || '未命名';
       const avatarUrl = resolveAvatar({ uin, profileAvatarUrl: profile?.avatarUrl });
       const searchText = [
         name,
