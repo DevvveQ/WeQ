@@ -453,7 +453,7 @@ it('批量在线状态：上线查询一次，协议快照优先并透出同屏/
         uid: 'u_peer',
         status: 10,
         statusLabel: '在线',
-        deviceName: '手机在线',
+        statusText: '手机在线',
         statusUpdatedAt: 100,
         lastOnlineAt: 200,
         sameScreenOnline: true,
@@ -503,7 +503,7 @@ it('批量在线状态：离线或无有效快照时整表回退 misc.db，不�
   await expect(service.getOnlineStatusOverview()).resolves.toEqual({
     source: 'database',
     entries: [
-      { uid: 'u_db', uin: '10002', status: 10, statusLabel: '在线', deviceName: '手机在线' },
+      { uid: 'u_db', uin: '10002', status: 10, statusLabel: '在线', statusText: '手机在线' },
       { uid: 'u_db2', uin: '10003', status: 20, statusLabel: '离线' },
     ],
   });

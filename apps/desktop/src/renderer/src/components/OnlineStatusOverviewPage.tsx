@@ -17,7 +17,7 @@ import { PageShell } from './PageShell';
 import { useToast } from './Toast.shared';
 import '../styles/online-status-overview.css';
 
-type SortKey = 'default' | 'name' | 'status' | 'device' | 'statusUpdated' | 'lastOnline';
+type SortKey = 'default' | 'name' | 'status' | 'statusUpdated' | 'lastOnline';
 type Profile = Awaited<ReturnType<typeof client.account.getProfilesByUids.query>>[number];
 
 function errorMessage(error: unknown): string {
@@ -28,9 +28,15 @@ function defaultSortDirection(key: SortKey): 'asc' | 'desc' {
   return key === 'statusUpdated' || key === 'lastOnline' ? 'desc' : 'asc';
 }
 
-function statusTone(status: number): 'online' | 'away' | 'offline' {
+function statusDisplay(entry: { statusLabel: string; statusText?: string }): string {
+  return entry.statusText?.trim() || entry.statusLabel;
+}
+
+function statusTone(status: number, text?: string): 'online' | 'away' | 'offline' {
+  const value = text?.trim() ?? '';
+  if (/离开|忙碌|请勿打扰|隐身/.test(value)) return 'away';
+  if (status === 0 || status === 20 || value === '离线') return 'offline';
   if (status === 10 || status === 11) return 'online';
-  if (status === 0 || status === 20) return 'offline';
   return 'away';
 }
 
@@ -151,7 +157,7 @@ export function OnlineStatusOverviewPage({ onClose }: { onClose: () => void }) {
         uin,
         entry.uid,
         entry.statusLabel,
-        entry.deviceName,
+        entry.statusText,
       ]
         .filter(Boolean)
         .join(' ')
@@ -174,13 +180,8 @@ export function OnlineStatusOverviewPage({ onClose }: { onClose: () => void }) {
           break;
         case 'status':
           diff =
-            Number(statusTone(a.entry.status) !== 'online') -
-            Number(statusTone(b.entry.status) !== 'online');
-          break;
-        case 'device':
-          diff = (a.entry.deviceName ?? '').localeCompare(b.entry.deviceName ?? '', 'zh-Hans-CN', {
-            numeric: true,
-          });
+            Number(statusTone(a.entry.status, a.entry.statusText) !== 'online') -
+            Number(statusTone(b.entry.status, b.entry.statusText) !== 'online');
           break;
         case 'statusUpdated':
           diff = (a.entry.statusUpdatedAt ?? 0) - (b.entry.statusUpdatedAt ?? 0);
@@ -190,8 +191,8 @@ export function OnlineStatusOverviewPage({ onClose }: { onClose: () => void }) {
           break;
         default:
           diff =
-            Number(statusTone(a.entry.status) !== 'online') -
-              Number(statusTone(b.entry.status) !== 'online') ||
+            Number(statusTone(a.entry.status, a.entry.statusText) !== 'online') -
+              Number(statusTone(b.entry.status, b.entry.statusText) !== 'online') ||
             (b.entry.lastOnlineAt ?? 0) - (a.entry.lastOnlineAt ?? 0);
           break;
       }
@@ -237,7 +238,7 @@ export function OnlineStatusOverviewPage({ onClose }: { onClose: () => void }) {
               <input
                 value={keyword}
                 onChange={(event) => setKeyword(event.target.value)}
-                placeholder="搜索昵称、QQ 或设备"
+                placeholder="搜索昵称或 QQ"
                 aria-label="搜索好友在线状态"
               />
             </label>
@@ -254,7 +255,6 @@ export function OnlineStatusOverviewPage({ onClose }: { onClose: () => void }) {
                 <option value="default">默认排序</option>
                 <option value="name">昵称</option>
                 <option value="status">在线状态</option>
-                <option value="device">设备</option>
                 <option value="statusUpdated">状态更新时间</option>
                 <option value="lastOnline">最后在线</option>
               </select>
@@ -304,7 +304,6 @@ export function OnlineStatusOverviewPage({ onClose }: { onClose: () => void }) {
                     <tr>
                       <th>好友</th>
                       <th>在线状态</th>
-                      <th>设备</th>
                       <th>状态更新时间</th>
                       <th>最后在线</th>
                       <th>同屏在线</th>
@@ -313,7 +312,8 @@ export function OnlineStatusOverviewPage({ onClose }: { onClose: () => void }) {
                   <tbody>
                     {visibleRows.map((row, index) => {
                       const { entry } = row;
-                      const tone = statusTone(entry.status);
+                      const status = statusDisplay(entry);
+                      const tone = statusTone(entry.status, status);
                       const sameScreen = entry.sameScreenOnline;
                       return (
                         <tr
@@ -329,13 +329,12 @@ export function OnlineStatusOverviewPage({ onClose }: { onClose: () => void }) {
                               </span>
                             </span>
                           </td>
-                          <td>
+                          <td title={status}>
                             <span className={`weq-os-status is-${tone}`}>
                               <i aria-hidden />
-                              {entry.statusLabel}
+                              {status}
                             </span>
                           </td>
-                          <td title={entry.deviceName}>{entry.deviceName || '—'}</td>
                           <td className="weq-number">{formatSeconds(entry.statusUpdatedAt)}</td>
                           <td className="weq-number">{formatSeconds(entry.lastOnlineAt)}</td>
                           <td>

@@ -78,8 +78,8 @@ export interface OnlineStatusOverviewEntry {
   uin?: string;
   status: number;
   statusLabel: string;
-  /** 设备/终端文案（如「手机在线」「电脑在线」）。 */
-  deviceName?: string;
+  /** 在线状态文案（如「手机在线」「电脑在线」「离开」）。 */
+  statusText?: string;
   /** 状态更新时间（Unix 秒）。 */
   statusUpdatedAt?: number;
   /** 最后在线/活跃时间（Unix 秒）。 */
@@ -127,7 +127,7 @@ function overviewEntryFromProtocol(item: ContactOnlineStatusListItem): OnlineSta
     statusLabel: statusLabelFor(item.status),
     sameScreenOnline: item.sameScreenOnline,
   };
-  if (item.statusText) entry.deviceName = item.statusText;
+  if (item.statusText) entry.statusText = item.statusText;
   if (item.statusUpdatedAt) entry.statusUpdatedAt = item.statusUpdatedAt;
   if (item.lastOnlineAt) entry.lastOnlineAt = item.lastOnlineAt;
   if (item.customStatus) entry.customStatus = item.customStatus;
@@ -142,7 +142,7 @@ function overviewEntryFromDatabase(row: OnlineStatusData): OnlineStatusOverviewE
     statusLabel: statusLabelFor(status),
   };
   if (row.uin) entry.uin = row.uin;
-  if (row.statusName) entry.deviceName = row.statusName;
+  if (row.statusName) entry.statusText = row.statusName;
   if (row.customStatus) entry.customStatus = row.customStatus;
   return entry;
 }
