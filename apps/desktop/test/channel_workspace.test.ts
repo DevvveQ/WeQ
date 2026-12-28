@@ -495,7 +495,17 @@ describe('主聊天区域的频道私聊', () => {
         [...f.host.querySelectorAll('.rail-nav .rail-tab:not(.rail-mobile-settings)')].map((b) =>
           b.getAttribute('title'),
         ),
-      ).toEqual(['消息', '联系人', 'QQ 空间', 'QQ 频道', 'QQ 邮箱', '收藏', '年度报告', '应用']);
+      ).toEqual([
+        '消息',
+        '联系人',
+        'QQ 空间',
+        'QQ 频道',
+        'QQ 邮箱',
+        '收藏',
+        '群交集',
+        '年度报告',
+        '应用',
+      ]);
       const settingsButton = f.host.querySelector<HTMLButtonElement>(
         '.rail-footer [aria-label="设置"]',
       )!;
