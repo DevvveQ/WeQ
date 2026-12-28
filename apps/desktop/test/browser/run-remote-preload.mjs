@@ -71,10 +71,10 @@ try {
   await page.locator('.app-shell').getByText('合成联系人 0', { exact: true }).waitFor();
   // 半程必须同时看见两页，而不是等手势结束才挂载目标画面。
   await page
-    .locator('.app-shell > .sidebar')
+    .locator('.app-shell-root > .app-shell > .sidebar')
     .dispatchEvent('touchstart', { touches: [{ clientX: 280, clientY: 400 }] });
   await page
-    .locator('.app-shell > .sidebar')
+    .locator('.app-shell-root > .app-shell > .sidebar')
     .dispatchEvent('touchmove', { touches: [{ clientX: 85, clientY: 400 }], cancelable: true });
   const half = await page.locator('[data-mobile-transition-page]').evaluateAll((pages) =>
     pages.map((el) => ({
@@ -92,7 +92,9 @@ try {
   assert.ok(half[1].text.includes('QQ 空间'));
   assert.ok(half[1].text.includes('QQ 邮箱'));
   if (output) await page.screenshot({ path: resolve(output, 'contacts-more-half.png') });
-  await page.locator('.app-shell > .sidebar').dispatchEvent('touchcancel', { touches: [] });
+  await page
+    .locator('.app-shell-root > .app-shell > .sidebar')
+    .dispatchEvent('touchcancel', { touches: [] });
   await settled();
   assert.equal(
     await page.locator('[data-mobile-tab="contacts"]').getAttribute('aria-current'),
@@ -172,7 +174,9 @@ try {
     await page.evaluate((from) => window.remotePreloadQa.navigate(from), from);
     await page.waitForTimeout(400);
     const source = page.locator(
-      from === 'more' ? '.weq-mobile-navigation > .weq-mobile-more' : '.app-shell > .sidebar',
+      from === 'more'
+        ? '.weq-mobile-navigation > .weq-mobile-more'
+        : '.app-shell-root > .app-shell > .sidebar',
     );
     const tabs = ['messages', 'contacts', 'more'];
     const forward = tabs.indexOf(to) > tabs.indexOf(from);
@@ -200,7 +204,7 @@ try {
     gestureCases++;
   }
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  const source = page.locator('.app-shell > .sidebar');
+  const source = page.locator('.app-shell-root > .app-shell > .sidebar');
   await source.dispatchEvent('touchstart', { touches: [{ clientX: 280, clientY: 400 }] });
   await source.dispatchEvent('touchmove', {
     touches: [{ clientX: 85, clientY: 400 }],

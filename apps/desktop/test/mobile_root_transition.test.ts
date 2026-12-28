@@ -25,6 +25,8 @@ it('半程已经显示目标页，源页和目标页连续相邻，副本不参�
   expect(outgoing.style.transform).toBe('translate3d(-150px,0,0)');
   expect(incoming.style.transform).toBe('translate3d(250px,0,0)');
   expect(incoming.textContent).toContain('联系人列表');
+  expect(outgoing.querySelector(':scope > .app-shell > .sidebar')).not.toBeNull();
+  expect(incoming.querySelector(':scope > .app-shell > .sidebar')).not.toBeNull();
   expect(incoming.querySelector('[data-mobile-sidebar-page]')?.hasAttribute('hidden')).toBe(false);
   expect(incoming.querySelector('input')?.value).toBe('当前值');
   expect(incoming.querySelector('[id]')).toBeNull();
@@ -51,6 +53,8 @@ it('减少动态效果时使用两页交叉淡变，不作横向移动', async (
   const transition = createMobileRootTransition(host, 'messages', 'more', true)!;
   transition.move(-200);
   const incoming = host.querySelector<HTMLElement>('[data-mobile-transition-page="more"]')!;
+  expect(incoming.querySelector(':scope > .app-shell')).toBeNull();
+  expect(incoming.querySelector(':scope > .weq-mobile-more')).not.toBeNull();
   expect(incoming.style.opacity).toBe('0.5');
   expect(incoming.style.transform).toBe('');
   await transition.finish(-200, true);

@@ -63,8 +63,11 @@ function copySidebar(source: HTMLElement, list: HTMLElement) {
       restores.push(header.restore);
     }
   }
+  const shell = document.createElement('div');
+  shell.className = 'app-shell';
+  shell.append(copy);
   return {
-    copy,
+    copy: shell,
     restore: () => {
       for (const restore of restores) restore();
     },
