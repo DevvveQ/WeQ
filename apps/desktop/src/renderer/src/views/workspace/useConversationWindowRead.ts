@@ -522,12 +522,13 @@ export function useConversationWindowEntry(
       setAnchoredToLatest(false);
       windowRef.current = expectedWindow = { ...expectedWindow, anchored: false };
     }
-    let entryFinished = false;
-    let deferredShow: {
+    type DeferredShow = {
       next: EntryWindow<MessageWire>;
       first: boolean;
       complete: boolean;
-    } | null = null;
+    };
+    let entryFinished = false;
+    let deferredShow: DeferredShow | null = null;
     let deferredSettled = false;
     let deferredFlushScheduled = false;
     let applyDeferredShow:
@@ -835,7 +836,7 @@ export function useConversationWindowEntry(
         });
       } catch (err) {
         entryFinished = true;
-        const pendingShow = deferredShow;
+        const pendingShow = deferredShow as DeferredShow | null;
         const shouldSettle = deferredSettled;
         deferredShow = null;
         deferredSettled = false;

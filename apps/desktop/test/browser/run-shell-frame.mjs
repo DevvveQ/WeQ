@@ -235,14 +235,50 @@ try {
                 .getBoundingClientRect();
         const sig = document.querySelector('.app-title-bar-signature');
         const sigRect = sig.getBoundingClientRect();
+        const railButtons = [...document.querySelectorAll('.app-rail .weq-rail-button')]
+          .map((button) => {
+            const rect = button.getBoundingClientRect();
+            const style = getComputedStyle(button);
+            if (!rect.width || style.display === 'none') return null;
+            const svg = button.querySelector('svg');
+            const svgRect = svg?.getBoundingClientRect();
+            return {
+              title: button.getAttribute('title'),
+              size: `${Math.round(rect.width)}x${Math.round(rect.height)}`,
+              radius: style.borderRadius,
+              icon: svgRect ? `${Math.round(svgRect.width)}x${Math.round(svgRect.height)}` : null,
+            };
+          })
+          .filter(Boolean);
         return {
           leftDelta: +(search.left - target.left).toFixed(2),
           rightDelta: +(search.right - target.right).toFixed(2),
           widthDelta: +(search.width - target.width).toFixed(2),
           sigDrag: getComputedStyle(sig).getPropertyValue('-webkit-app-region').trim(),
           sigHeight: Math.round(sigRect.height),
+          railButtons,
         };
       }, skin);
+      if (width === 1280) {
+        const sizes = new Set(check.railButtons.map((button) => button.size));
+        const radii = new Set(check.railButtons.map((button) => button.radius));
+        const icons = new Set(check.railButtons.map((button) => button.icon));
+        assert.equal(
+          sizes.size,
+          1,
+          `${skin}: 左侧 rail 入口尺寸必须一致 ${JSON.stringify(check.railButtons)}`,
+        );
+        assert.equal(
+          radii.size,
+          1,
+          `${skin}: 左侧 rail 入口圆角必须一致 ${JSON.stringify(check.railButtons)}`,
+        );
+        assert.equal(
+          icons.size,
+          1,
+          `${skin}: 左侧 rail 图标尺寸必须一致 ${JSON.stringify(check.railButtons)}`,
+        );
+      }
       assert.ok(
         Math.abs(check.leftDelta) <= 0.5 &&
           Math.abs(check.rightDelta) <= 0.5 &&

@@ -3979,28 +3979,6 @@ html[data-theme='dark'] .app-title-bar-signature {
   border-radius: 6px;
 }
 
-html:not([data-component-style='yunli']) {
-  /* Scale only the messages & contacts tabs (~1.2×); leave tools and footer alone. */
-  .app-shell .rail-nav button.rail-tab-messages,
-  .app-shell .rail-nav button.rail-tab-contacts {
-    width: 46px;
-    height: 46px;
-    border-radius: 8px;
-  }
-
-  .app-shell .rail-nav button.rail-tab-messages .rail-tab-icon,
-  .app-shell .rail-nav button.rail-tab-contacts .rail-tab-icon {
-    width: 26px;
-    height: 26px;
-  }
-
-  .app-shell .rail-nav button.rail-tab-messages .rail-tab-icon > svg,
-  .app-shell .rail-nav button.rail-tab-contacts .rail-contact-icon {
-    width: 26px;
-    height: 26px;
-  }
-}
-
 .app-shell .rail-avatar .avatar {
   width: 31px;
   height: 31px;

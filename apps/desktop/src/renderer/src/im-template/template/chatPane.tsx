@@ -1224,25 +1224,26 @@ function ChatPaneContent({
     isGroupInfoOverlayLayout,
     () => false,
   );
-  const [chatPaneElement, setChatPaneElement] = useState<HTMLElement | null>(null);
+  const chatPaneRef = useRef<HTMLElement | null>(null);
   const [narrowPane, setNarrowPane] = useState(false);
+  const needsNarrowPaneMeasure = conversation?.type === 'group' && !viewportGroupInfoOverlay;
   // 测量 .chat-pane 自身宽度（不受右侧群资料栏开合影响），避开宽窗拖宽左栏或窄窗下挤压工具栏。
   useLayoutEffect(() => {
-    if (!chatPaneElement) return;
+    const node = chatPaneRef.current;
+    if (!node || !needsNarrowPaneMeasure) return;
     const syncWidth = (width: number) => {
       setNarrowPane((current) => resolveNarrowGroupInfoOverlay(width, current));
     };
-    syncWidth(chatPaneElement.getBoundingClientRect().width);
+    syncWidth(node.getBoundingClientRect().width);
     if (typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver((entries) => {
       const entry = entries[0];
       if (entry) syncWidth(entry.contentRect.width);
     });
-    observer.observe(chatPaneElement);
+    observer.observe(node);
     return () => observer.disconnect();
-  }, [chatPaneElement, tabActive]);
-  const narrowGroupInfoOverlay =
-    conversation?.type === 'group' && !viewportGroupInfoOverlay && narrowPane;
+  }, [needsNarrowPaneMeasure, conversation?.id, tabActive]);
+  const narrowGroupInfoOverlay = needsNarrowPaneMeasure && narrowPane;
   const groupInfoOverlay = viewportGroupInfoOverlay || narrowGroupInfoOverlay;
   const mobileGroupInfoVisible = groupInfoOverlay && mobileGroupInfoOpen;
   const groupInfoVisible = groupInfoOverlay ? mobileGroupInfoVisible : !groupInfoCollapsed;
@@ -3014,7 +3015,7 @@ function ChatPaneContent({
   const setChatPaneNode = useCallback(
     (node: HTMLElement | null) => {
       multi.rootProps.ref(node);
-      setChatPaneElement(node);
+      chatPaneRef.current = node;
     },
     [multi.rootProps.ref],
   );
