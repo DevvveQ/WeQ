@@ -170,6 +170,7 @@ import { PhoneBackupConversationPane } from '../components/PhoneBackupConversati
 import { PhoneBackupWindowHost } from '../components/PhoneBackupWindow';
 import { useMailNavigation } from '../hooks/useMailNavigation';
 import { useMobilePageSettled } from '../hooks/useMobilePageSettled';
+import { isMobileNavigationBusy, waitForMobileNavigationIdle } from '../lib/mobilePageLoading';
 import { useMobileWebLayout } from '../hooks/useMobileWebViewport';
 import { mobileBack, useMobileBack } from '../hooks/useMobileNavigation';
 import { withBrowserFile } from '../lib/browserFileUpload';
@@ -4641,10 +4642,10 @@ function MainWorkspace(): ReactElement {
   );
 
   useEffect(() => {
-    setDeletedIds(new Set());
-    setHiddenDeletedIds(new Set());
+    setDeletedIds((current) => (current.size ? new Set() : current));
+    setHiddenDeletedIds((current) => (current.size ? new Set() : current));
     // 换会话后缺口要重新判断：上个会话「确认无消息」的缺口 id 与本会话无关。
-    setResolvedGaps(new Set());
+    setResolvedGaps((current) => (current.size ? new Set() : current));
     automaticGapAttempts.current.clear();
   }, [selectedUid, isDirect, isGroup, messageScope]);
 
@@ -4659,7 +4660,8 @@ function MainWorkspace(): ReactElement {
       client.account.deletedMsgIds.query(target),
       client.account.hiddenDeletedMsgIds.query(target),
     ])
-      .then(([ids, hidden]) => {
+      .then(async ([ids, hidden]) => {
+        if (isMobileNavigationBusy()) await waitForMobileNavigationIdle();
         if (alive && revision === deletionRevision.current) {
           const nextDeleted = new Set(ids);
           setDeletedIds((current) => shareDeletionIds(current, nextDeleted));
@@ -7383,6 +7385,7 @@ function MainWorkspace(): ReactElement {
         } else if (!info) {
           info = await readEntryUnreadInfo(chatType, convId);
         }
+        if (isMobileNavigationBusy()) await waitForMobileNavigationIdle();
       } catch (err) {
         console.error('[unread-dock] getUnreadInfo failed', err);
       } finally {

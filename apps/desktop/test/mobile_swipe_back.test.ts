@@ -399,3 +399,64 @@ it('收尾动画意外 reject 时自动释放 completing、data-mobile-animating
   expect(isMobileNavigationBusy()).toBe(false);
   expect(page.style.transform).toBe('');
 });
+
+it('从浮层内进入会话并同时关闭浮层时，overlay 卸载不会吞掉或取消会话进场动画', async () => {
+  function SearchToChatFixture() {
+    const shell = useRef<HTMLDivElement>(null);
+    const chat = useRef<HTMLElement>(null);
+    const [searchOpen, setSearchOpen] = useState(true);
+    const [chatOpen, setChatOpen] = useState(false);
+    useMobileBack(
+      chatOpen,
+      () => setChatOpen(false),
+      10,
+      () => chat.current,
+    );
+    return createElement(
+      'div',
+      { ref: shell },
+      createElement(MobileNavigationRuntime, { root: shell }),
+      createElement(
+        'div',
+        { className: 'app-shell' },
+        createElement('aside', { className: 'sidebar' }),
+        createElement('main', { ref: chat, className: 'chat-main' }),
+      ),
+      searchOpen &&
+        createPortal(
+          createElement(ChatOverlay, {
+            open: true,
+            close: () => {
+              setSearchOpen(false);
+              setChatOpen(true);
+            },
+          }),
+          document.body,
+        ),
+    );
+  }
+  await act(async () => root.render(createElement(SearchToChatFixture)));
+  animations = [];
+  await act(async () =>
+    document.querySelector<HTMLButtonElement>('[role="dialog"] button')!.click(),
+  );
+  await paintNavigation();
+  expect(animations).toHaveLength(1);
+  expect(animations[0]!.target).toBe(host.querySelector('.chat-main'));
+  expect(animations[0]!.cancel).not.toHaveBeenCalled();
+  expect((host.querySelector('.chat-main') as HTMLElement).style.willChange).toBe('transform');
+  await act(async () => animations[0]!.finish());
+  expect((host.querySelector('.chat-main') as HTMLElement).style.willChange).toBe('');
+});
+
+it('仅视口高度变化（如软键盘收起）触发 resize 时不取消进行中的页面进场动画', async () => {
+  await act(async () => root.render(createElement(ChatFixture)));
+  await paintNavigation();
+  expect(animations).toHaveLength(1);
+  const entryAnimation = animations[0]!;
+  window.dispatchEvent(new Event('resize'));
+  expect(entryAnimation.cancel).not.toHaveBeenCalled();
+  expect(isMobileNavigationBusy()).toBe(true);
+  await act(async () => entryAnimation.finish());
+  expect(isMobileNavigationBusy()).toBe(false);
+});

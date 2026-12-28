@@ -1509,7 +1509,10 @@ function ChatPaneContent({
   const [pendingActions, setPendingActions] = useState<Record<string, string>>({});
   const actionContext = useRef(conversation?.id);
   actionContext.current = conversation?.id;
-  useEffect(() => setPendingActions({}), [conversation?.id]);
+  useEffect(
+    () => setPendingActions((current) => (Object.keys(current).length ? {} : current)),
+    [conversation?.id],
+  );
   function beginInlineAction(id: string, label: string) {
     const context = conversation?.id;
     setPendingActions((current) => ({ ...current, [id]: label }));
@@ -3189,7 +3192,12 @@ function ChatPaneContent({
     setMentionMenu(null);
     setClearMessagesConfirmOpen(false);
     setMobileComposerExpanded(false);
-    setHiddenMessageIds(loadHiddenMessageIds(conversation?.id));
+    const nextHidden = loadHiddenMessageIds(conversation?.id);
+    setHiddenMessageIds((current) =>
+      current.size === nextHidden.size && [...current].every((id) => nextHidden.has(id))
+        ? current
+        : nextHidden,
+    );
   }, [conversation?.id, modeScopeKey, syncLeavingElementEntry]);
 
   useLayoutEffect(() => {
@@ -3665,6 +3673,7 @@ function ChatPaneContent({
     setMediaAttachments(next);
   }, []);
   const clearMediaAttachments = useCallback(() => {
+    if (!mediaAttachmentRef.current.length) return;
     for (const attachment of mediaAttachmentRef.current) releaseAttachment(attachment);
     updateMediaAttachments([]);
   }, [updateMediaAttachments]);

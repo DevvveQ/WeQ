@@ -5,6 +5,7 @@ import {
   MOBILE_PAGE_SETTLE_MS,
   preloadMobilePages,
   setMobileNavigationBusy,
+  waitForMobileNavigationIdle,
 } from '../src/renderer/src/lib/mobilePageLoading';
 import { useMobilePageSettled } from '../src/renderer/src/hooks/useMobilePageSettled';
 import { MobileSidebarPages } from '../src/renderer/src/components/MobileSidebarPages';
@@ -230,4 +231,29 @@ it('手机预渲染消息和联系人，切页复用节点；其他页面不后�
   expect(mounted).toHaveBeenCalledTimes(2);
   expect(host.querySelectorAll('[data-mobile-sidebar-active="true"]')).toHaveLength(1);
   expect(host.querySelector('input[aria-label="messages"]')?.closest('[inert]')).toBeTruthy();
+});
+
+it('waitForMobileNavigationIdle 非繁忙态立即返回，繁忙态等转场结束或超时兜底', async () => {
+  const immediate = vi.fn();
+  await waitForMobileNavigationIdle().then(immediate);
+  expect(immediate).toHaveBeenCalledOnce();
+
+  setMobileNavigationBusy(true);
+  const afterIdle = vi.fn();
+  const pending = waitForMobileNavigationIdle(300).then(afterIdle);
+  await Promise.resolve();
+  expect(afterIdle).not.toHaveBeenCalled();
+  setMobileNavigationBusy(false);
+  await pending;
+  expect(afterIdle).toHaveBeenCalledOnce();
+
+  setMobileNavigationBusy(true);
+  const afterTimeout = vi.fn();
+  const timed = waitForMobileNavigationIdle(200).then(afterTimeout);
+  await vi.advanceTimersByTimeAsync(199);
+  expect(afterTimeout).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  await timed;
+  expect(afterTimeout).toHaveBeenCalledOnce();
+  setMobileNavigationBusy(false);
 });

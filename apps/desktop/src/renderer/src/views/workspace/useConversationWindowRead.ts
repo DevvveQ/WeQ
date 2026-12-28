@@ -22,7 +22,8 @@ import {
   isConversationPagingVisible,
   scheduleConversationPagingCheck,
 } from '../../lib/conversationPaging';
-import { loadConversationEntry } from '../../lib/conversationEntry';
+import { loadConversationEntry, type EntryWindow } from '../../lib/conversationEntry';
+import { isMobileNavigationBusy, waitForMobileNavigationIdle } from '../../lib/mobilePageLoading';
 import { readCachedMessageWindow } from '../../lib/cachedMessageRead';
 import { useQueryClient } from '@tanstack/react-query';
 import {
@@ -511,7 +512,8 @@ export function useConversationWindowEntry(
         cancelled = true;
       };
     }
-    setMessagesLoading(true);
+    const deferInitialLoadingFlag = Boolean(cached && isMobileNavigationBusy());
+    if (!deferInitialLoadingFlag) setMessagesLoading(true);
     entryLoadingRef.current = true;
     setLoadingNewerMessages(false);
     if (cached?.anchored && resumable) {
@@ -519,6 +521,36 @@ export function useConversationWindowEntry(
       setHasNewer(true);
       setAnchoredToLatest(false);
       windowRef.current = expectedWindow = { ...expectedWindow, anchored: false };
+    }
+    let entryFinished = false;
+    let deferredShow: {
+      next: EntryWindow<MessageWire>;
+      first: boolean;
+      complete: boolean;
+    } | null = null;
+    let deferredSettled = false;
+    let deferredFlushScheduled = false;
+    let applyDeferredShow:
+      | ((next: EntryWindow<MessageWire>, first: boolean, complete?: boolean) => void)
+      | null = null;
+    const applySettled = () => {
+      entryFinished = true;
+      if (!active() || selection?.explicitWindow) return;
+      finishEntry();
+      if (!valid() || conversationWindows.changedSince(readKey, revision)) void refreshWindow();
+    };
+    if (deferInitialLoadingFlag) {
+      void waitForMobileNavigationIdle().then(() => {
+        if (
+          !cancelled &&
+          !entryFinished &&
+          entryLoadingRef.current &&
+          valid() &&
+          !deferredSettled
+        ) {
+          setMessagesLoading(true);
+        }
+      });
     }
     void (async () => {
       try {
@@ -535,6 +567,139 @@ export function useConversationWindowEntry(
         let localShown = false;
         const entryStarted = performance.now();
         let firstRows = false;
+        const applyShow = (next: EntryWindow<MessageWire>, first: boolean, complete = true) => {
+          if (!valid()) return;
+          // unchanged 返回原数组。复用已合并的缓存页，避免重复投影整窗消息。
+          const sameCache = next.rows === entryCache?.rows;
+          const current = loadedRef.current;
+          let page = sameCache ? cachedPage : undefined;
+          if (!page) {
+            page = mergeRoamingTimeline(kind, next.rows, [], {
+              allowZeroSeq: kind === 'c2c' && isDatalineUid(conv),
+            });
+            if (sameCache) {
+              if (page.length === next.rows.length && page.every((row, i) => row === next.rows[i]))
+                page = next.rows;
+              cachedPage = page;
+            }
+          }
+          const hasOverlapOrContiguous = () => {
+            if (current.length <= limit || page.length === 0) return false;
+            const existingKeys = new Set(current.map(timelineRowKey));
+            if (page.some((row) => existingKeys.has(timelineRowKey(row)))) return true;
+            const firstPageSeq = page[0]?.msgSeq;
+            const lastCachedSeq = current.at(-1)?.msgSeq;
+            if (
+              firstPageSeq &&
+              lastCachedSeq &&
+              /^\d+$/.test(firstPageSeq) &&
+              /^\d+$/.test(lastCachedSeq)
+            ) {
+              return BigInt(firstPageSeq) <= BigInt(lastCachedSeq) + 1n;
+            }
+            return false;
+          };
+          const preservePagedCache = Boolean(
+            complete &&
+              !resumable &&
+              next.anchored &&
+              cached?.anchored &&
+              page !== current &&
+              hasOverlapOrContiguous(),
+          );
+          const rows =
+            complete && (localShown || preservePagedCache)
+              ? mergeRefreshedWindow(current, page, limit)
+              : page;
+          if (!complete && !localShown && rows !== current)
+            entryScrollIntentRef.current = { selection, revision: null };
+          if (!firstRows && next.rows.length) {
+            recordMessagePhase('entryFirstRows', performance.now() - entryStarted);
+            firstRows = true;
+          }
+          if (first && readSeq && resumable) {
+            const sequence = BigInt(readSeq);
+            const anchor =
+              rows.find((row) => timelineRowKey(row) === resumable.anchorId) ??
+              rows.findLast((row) => row.msgSeq === readSeq) ??
+              rows.findLast((row) => /^\d+$/.test(row.msgSeq) && BigInt(row.msgSeq) < sequence) ??
+              rows[0];
+            if (anchor) {
+              pendingReadingPosition = { ...resumable, anchorId: timelineRowKey(anchor) };
+              entryScrollIntentRef.current = { selection, revision: null };
+              setInitialReadingPosition(pendingReadingPosition);
+            }
+          } else if (!first && rows !== current) {
+            const scroll = nativeMessageScrollRef.current;
+            const intent = entryScrollIntentRef.current;
+            const interacted =
+              intent?.selection === selection &&
+              intent.revision !== null &&
+              intent.revision !==
+                (scroll ? timelineViewport(scroll)?.scrollRevision?.() : undefined);
+            if (
+              pendingReadingPosition &&
+              !interacted &&
+              rows.some((row) => timelineRowKey(row) === pendingReadingPosition?.anchorId)
+            ) {
+              // 首批只含锚点之前的消息，补齐后续页后才能准确恢复屏幕偏移。
+              cachedScrollRef.current = { id: conv, position: pendingReadingPosition };
+            } else if (
+              scroll &&
+              (resumable ||
+                !expectedWindow.anchored ||
+                !next.anchored ||
+                !atConversationBottom(scroll, true))
+            ) {
+              const remaining = new Set(rows.map(timelineRowKey));
+              const position = captureReadingPosition(scroll, {
+                transient: true,
+                acceptAnchor: (id) => remaining.has(id),
+              });
+              if (position.anchorId) cachedScrollRef.current = { id: conv, position };
+            }
+          }
+          const alreadyStored = rows === restored?.rows && next.hasOlder === restored.hasOlder;
+          if (complete && next.anchored && next !== cached && !alreadyStored)
+            rememberRecentMessageCache(queryCache, scope, kind, conv, rows, next.hasOlder);
+          // 只有分阶段读取的本地页需要合并。旧缓存必须允许被最新页整页替换。
+          if (!complete && next !== entryCache) localShown = true;
+          loadedRevisionRef.current = revision;
+          windowVerifiedAtRef.current = complete ? Date.now() : 0;
+          windowRef.current = expectedWindow = {
+            minSeq: rows[0]?.msgSeq ?? null,
+            anchored: next.anchored,
+          };
+          if (rows !== current) {
+            loadedRef.current = rows;
+            pendingMessageCommit.current = performance.now();
+            setLoaded(rows);
+          }
+          setHasOlder(
+            next.hasOlder || (preservePagedCache && loadedRef.current.length > page.length),
+          );
+          setHasNewer(next.hasNewer);
+          setAnchoredToLatest(next.anchored);
+          setMessagesLoading(!complete);
+          verifiedWindowRowsRef.current = complete ? rows : null;
+        };
+        applyDeferredShow = applyShow;
+        const flushDeferredEntry = () => {
+          deferredFlushScheduled = false;
+          const pending = deferredShow;
+          const shouldSettle = deferredSettled;
+          deferredShow = null;
+          deferredSettled = false;
+          if (pending) applyShow(pending.next, pending.first, pending.complete);
+          if (shouldSettle) applySettled();
+        };
+        const scheduleDeferredEntry = () => {
+          if (deferredFlushScheduled) return;
+          deferredFlushScheduled = true;
+          void waitForMobileNavigationIdle().then(() => {
+            if (!cancelled) flushDeferredEntry();
+          });
+        };
         await loadConversationEntry<MessageWire>({
           cached: entryCache,
           dirty: Boolean(restored) || dirty || Boolean(verifyUnknown),
@@ -546,9 +711,12 @@ export function useConversationWindowEntry(
           active,
           settled: () => {
             if (selection?.explicitWindow) return;
-            finishEntry();
-            if (!valid() || conversationWindows.changedSince(readKey, revision))
-              void refreshWindow();
+            if (!isMobileNavigationBusy() && !deferredShow) {
+              applySettled();
+              return;
+            }
+            deferredSettled = true;
+            scheduleDeferredEntry();
           },
           cursor: (rows) =>
             rows
@@ -652,130 +820,44 @@ export function useConversationWindowEntry(
           },
           show: (next, first, complete = true) => {
             if (!valid()) return;
-            // unchanged 返回原数组。复用已合并的缓存页，避免重复投影整窗消息。
-            const sameCache = next.rows === entryCache?.rows;
-            const current = loadedRef.current;
-            let page = sameCache ? cachedPage : undefined;
-            if (!page) {
-              page = mergeRoamingTimeline(kind, next.rows, [], {
-                allowZeroSeq: kind === 'c2c' && isDatalineUid(conv),
-              });
-              if (sameCache) {
-                if (
-                  page.length === next.rows.length &&
-                  page.every((row, i) => row === next.rows[i])
-                )
-                  page = next.rows;
-                cachedPage = page;
-              }
+            // 单栏滑入转场期间不打断合成层动画，保留最新快照并在动画落稳那一帧立刻提交。
+            if (!isMobileNavigationBusy() && !deferredShow) {
+              applyShow(next, first, complete);
+              return;
             }
-            const hasOverlapOrContiguous = () => {
-              if (current.length <= limit || page.length === 0) return false;
-              const existingKeys = new Set(current.map(timelineRowKey));
-              if (page.some((row) => existingKeys.has(timelineRowKey(row)))) return true;
-              const firstPageSeq = page[0]?.msgSeq;
-              const lastCachedSeq = current.at(-1)?.msgSeq;
-              if (
-                firstPageSeq &&
-                lastCachedSeq &&
-                /^\d+$/.test(firstPageSeq) &&
-                /^\d+$/.test(lastCachedSeq)
-              ) {
-                return BigInt(firstPageSeq) <= BigInt(lastCachedSeq) + 1n;
-              }
-              return false;
+            deferredShow = {
+              next,
+              first: deferredShow && deferredShow.next !== cached ? deferredShow.first : first,
+              complete,
             };
-            const preservePagedCache = Boolean(
-              complete &&
-                !resumable &&
-                next.anchored &&
-                cached?.anchored &&
-                page !== current &&
-                hasOverlapOrContiguous(),
-            );
-            const rows =
-              complete && (localShown || preservePagedCache)
-                ? mergeRefreshedWindow(current, page, limit)
-                : page;
-            if (!complete && !localShown && rows !== current)
-              entryScrollIntentRef.current = { selection, revision: null };
-            if (!firstRows && next.rows.length) {
-              recordMessagePhase('entryFirstRows', performance.now() - entryStarted);
-              firstRows = true;
-            }
-            if (first && readSeq && resumable) {
-              const sequence = BigInt(readSeq);
-              const anchor =
-                rows.find((row) => timelineRowKey(row) === resumable.anchorId) ??
-                rows.findLast((row) => row.msgSeq === readSeq) ??
-                rows.findLast((row) => /^\d+$/.test(row.msgSeq) && BigInt(row.msgSeq) < sequence) ??
-                rows[0];
-              if (anchor) {
-                pendingReadingPosition = { ...resumable, anchorId: timelineRowKey(anchor) };
-                entryScrollIntentRef.current = { selection, revision: null };
-                setInitialReadingPosition(pendingReadingPosition);
-              }
-            } else if (!first && rows !== current) {
-              const scroll = nativeMessageScrollRef.current;
-              const intent = entryScrollIntentRef.current;
-              const interacted =
-                intent?.selection === selection &&
-                intent.revision !== null &&
-                intent.revision !==
-                  (scroll ? timelineViewport(scroll)?.scrollRevision?.() : undefined);
-              if (
-                pendingReadingPosition &&
-                !interacted &&
-                rows.some((row) => timelineRowKey(row) === pendingReadingPosition?.anchorId)
-              ) {
-                // 首批只含锚点之前的消息，补齐后续页后才能准确恢复屏幕偏移。
-                cachedScrollRef.current = { id: conv, position: pendingReadingPosition };
-              } else if (
-                scroll &&
-                (resumable ||
-                  !expectedWindow.anchored ||
-                  !next.anchored ||
-                  !atConversationBottom(scroll, true))
-              ) {
-                const remaining = new Set(rows.map(timelineRowKey));
-                const position = captureReadingPosition(scroll, {
-                  transient: true,
-                  acceptAnchor: (id) => remaining.has(id),
-                });
-                if (position.anchorId) cachedScrollRef.current = { id: conv, position };
-              }
-            }
-            const alreadyStored = rows === restored?.rows && next.hasOlder === restored.hasOlder;
-            if (complete && next.anchored && next !== cached && !alreadyStored)
-              rememberRecentMessageCache(queryCache, scope, kind, conv, rows, next.hasOlder);
-            // 只有分阶段读取的本地页需要合并。旧缓存必须允许被最新页整页替换。
-            if (!complete && next !== entryCache) localShown = true;
-            loadedRevisionRef.current = revision;
-            windowVerifiedAtRef.current = complete ? Date.now() : 0;
-            windowRef.current = expectedWindow = {
-              minSeq: rows[0]?.msgSeq ?? null,
-              anchored: next.anchored,
-            };
-            if (rows !== current) {
-              loadedRef.current = rows;
-              pendingMessageCommit.current = performance.now();
-              setLoaded(rows);
-            }
-            setHasOlder(
-              next.hasOlder || (preservePagedCache && loadedRef.current.length > page.length),
-            );
-            setHasNewer(next.hasNewer);
-            setAnchoredToLatest(next.anchored);
-            setMessagesLoading(!complete);
-            verifiedWindowRowsRef.current = complete ? rows : null;
+            scheduleDeferredEntry();
           },
         });
       } catch (err) {
-        if (!valid()) return;
+        entryFinished = true;
+        const pendingShow = deferredShow;
+        const shouldSettle = deferredSettled;
+        deferredShow = null;
+        deferredSettled = false;
+        if (isMobileNavigationBusy()) await waitForMobileNavigationIdle();
+        if (cancelled) return;
+        if (pendingShow && valid()) {
+          applyDeferredShow?.(pendingShow.next, pendingShow.first, pendingShow.complete);
+        }
+        if (!valid()) {
+          if (shouldSettle) applySettled();
+          else if (active() && !selection?.explicitWindow) finishEntry();
+          return;
+        }
         if (IS_WEB && remoteDataCacheOffline() && resumable && !loadedRef.current.length) {
           // 旧锚点未缓存时，仍能从本机尾窗开始阅读已取得的历史。
           const latest = await readRemoteRecentMessageWindow(readKey);
-          if (!valid()) return;
+          if (cancelled) return;
+          if (!valid()) {
+            if (shouldSettle) applySettled();
+            else if (active() && !selection?.explicitWindow) finishEntry();
+            return;
+          }
           if (latest) {
             loadedRef.current = latest.rows;
             verifiedWindowRowsRef.current = latest.rows;
@@ -784,17 +866,21 @@ export function useConversationWindowEntry(
             setHasOlder(latest.hasOlder);
             setHasNewer(false);
             setAnchoredToLatest(true);
-            finishEntry();
+            if (shouldSettle) applySettled();
+            else finishEntry();
             return;
           }
         }
         console.error('[msgs] entry load failed', err);
         setReadFailure({ key: readKey, stage: 'entry' });
-        setMessagesLoading(false);
+        if (shouldSettle) applySettled();
+        else finishEntry();
       }
     })();
     return () => {
       cancelled = true;
+      deferredShow = null;
+      deferredSettled = false;
     };
   }, [
     selectedUid,

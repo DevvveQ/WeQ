@@ -48,6 +48,7 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
     let pendingNavigate = false;
     let navigationToken = 0;
     let animation: Animation | undefined;
+    let animationCleanup: (() => void) | undefined;
     let completing = false;
     let backCommitted = false;
     let removeBackPreview: (() => void) | undefined;
@@ -60,8 +61,11 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
     };
     const cancelAnimation = () => {
       const current = animation;
+      const cleanup = animationCleanup;
       animation = undefined;
+      animationCleanup = undefined;
       current?.cancel();
+      cleanup?.();
     };
     let rootTransition: ReturnType<typeof createMobileRootTransition>;
     let skipRootClick = false;
@@ -155,7 +159,7 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
       frames: Keyframe[],
       duration: number,
       done?: () => void,
-      easing = 'cubic-bezier(0.2, 0.9, 0.2, 1)',
+      easing = 'cubic-bezier(0.22, 1, 0.36, 1)',
       onAbort?: () => void,
     ) => {
       cancelAnimation();
@@ -165,21 +169,35 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
         done?.();
         return;
       }
+      const managesWillChange =
+        !swipe?.layout && frames.some((item) => item.transform !== undefined);
+      const previousWillChange = managesWillChange ? target.style.willChange : '';
+      if (managesWillChange) target.style.willChange = 'transform';
+      const cleanup = () => {
+        if (managesWillChange && target.style.willChange === 'transform') {
+          target.style.willChange = previousWillChange;
+        }
+      };
       const current = target.animate(frames, {
         duration: reduced() ? 100 : duration,
         easing,
       });
       animation = current;
+      animationCleanup = cleanup;
       current.finished.then(
         () => {
           if (animation !== current) return;
           animation = undefined;
+          animationCleanup = undefined;
+          cleanup();
           if (!done) setMobileNavigationBusy(false);
           done?.();
         },
         () => {
           if (animation !== current) return;
           animation = undefined;
+          animationCleanup = undefined;
+          cleanup();
           if (onAbort) onAbort();
           else if (!rootTransition && !swipe?.layout && !completing) setMobileNavigationBusy(false);
         },
@@ -188,6 +206,12 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
     const navigate = (event: Event) => {
       if (rootTransition) return;
       if (completing && backCommitted) return;
+      const { direction, source, kind } = (event as CustomEvent<MobileNavigationChange>).detail;
+      // 浮层通知不参与页面转场，不打断正在排队或播放中的会话进场动画，但仍须清理活跃手势。
+      if (kind === 'overlay') {
+        if (swipe && !completing) clearSwipe();
+        return;
+      }
       cancelAnimation();
       cancelAnimationFrame(frame);
       frame = 0;
@@ -195,55 +219,58 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
       navigationToken += 1;
       completing = false;
       clearSwipe();
-      const { direction, source, kind } = (event as CustomEvent<MobileNavigationChange>).detail;
       if (direction === 'root' && nativePager()) return;
-      if (kind === 'overlay') return;
-      // 浮层或已卸载页面的退栈不应让背后的会话重播进入动画。
+      // 浮层或已卸载页面的退栈不应让背后的会话重播进入动画；
+      // 前进导航可能同时关闭来源浮层（如搜索面板点进会话），等 React 提交后再做 canAnimate 判断。
       const canAnimate = () =>
         !topMobileSurface() && !(source && (!source.isConnected || containingSurface(source)));
-      if (!canAnimate()) return;
+      if (direction !== 'forward' && !canAnimate()) return;
       setMobileNavigationBusy(true);
       pendingNavigate = true;
       const token = navigationToken;
-      // 在当前事件微任务内启动合成层动画：React 提交完成后、浏览器首帧绘制前即可命中，避免迟到一帧闪暗。
+      // 两级微任务确保异步 setState（如 pushMobileBack 先于 setState 排队）完成 React 提交，
+      // 仍在浏览器首帧绘制前启动合成层动画，既不抢跑也不迟到一帧闪暗。
       queueMicrotask(() => {
         if (token !== navigationToken) return;
-        pendingNavigate = false;
-        if (rootTransition || swipe || completing || !canAnimate()) {
-          if (!rootTransition && !swipe?.layout && !completing && !animation) {
-            setMobileNavigationBusy(false);
+        queueMicrotask(() => {
+          if (token !== navigationToken) return;
+          pendingNavigate = false;
+          if (rootTransition || swipe || completing || !canAnimate()) {
+            if (!rootTransition && !swipe?.layout && !completing && !animation) {
+              setMobileNavigationBusy(false);
+            }
+            return;
           }
-          return;
-        }
-        const target =
-          direction === 'root' ? contentTarget() : (mobileBackTarget() ?? contentTarget());
-        if (!target) {
-          if (!animation) {
-            setMobileNavigationBusy(false);
+          const target =
+            direction === 'root' ? contentTarget() : (mobileBackTarget() ?? contentTarget());
+          if (!target) {
+            if (!animation) {
+              setMobileNavigationBusy(false);
+            }
+            return;
           }
-          return;
-        }
-        if (reduced()) {
-          animate(target, [{ opacity: 0.92 }, { opacity: 1 }], 100);
-          return;
-        }
-        if (direction === 'forward') {
-          animate(
-            target,
-            [{ transform: 'translate3d(100%, 0, 0)' }, { transform: 'translate3d(0, 0, 0)' }],
-            180,
-          );
-          return;
-        }
-        if (direction === 'back') {
-          animate(
-            target,
-            [{ transform: 'translate3d(-16px, 0, 0)' }, { transform: 'translate3d(0, 0, 0)' }],
-            150,
-          );
-          return;
-        }
-        animate(target, [{ opacity: 0.96 }, { opacity: 1 }], 100);
+          if (reduced()) {
+            animate(target, [{ opacity: 0.92 }, { opacity: 1 }], 100);
+            return;
+          }
+          if (direction === 'forward') {
+            animate(
+              target,
+              [{ transform: 'translate3d(100%, 0, 0)' }, { transform: 'translate3d(0, 0, 0)' }],
+              220,
+            );
+            return;
+          }
+          if (direction === 'back') {
+            animate(
+              target,
+              [{ transform: 'translate3d(-16px, 0, 0)' }, { transform: 'translate3d(0, 0, 0)' }],
+              160,
+            );
+            return;
+          }
+          animate(target, [{ opacity: 0.96 }, { opacity: 1 }], 100);
+        });
       });
     };
     const clickTab = (event: MouseEvent) => {
@@ -512,16 +539,30 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
       if (ended && layout && event.cancelable) event.preventDefault();
       finish(event.touches.length > 0 || !ended);
     }
+    let lastWindowWidth = window.innerWidth;
     const cancel = () => finish(true);
-    const resize = () => {
+    const resetRuntime = (forceAbortTransition = true) => {
+      const mobileNow = isMobileNavigation();
+      const widthChanged = window.innerWidth !== lastWindowWidth;
+      lastWindowWidth = window.innerWidth;
+      // 仅软键盘收起/地址栏伸缩引起的高度变化不中断正在播放的非手势页面滑入转场。
+      const keepPageTransition =
+        !forceAbortTransition &&
+        mobileNow &&
+        !widthChanged &&
+        !completing &&
+        !rootTransition &&
+        !swipe &&
+        !swipeFrame;
       if (
-        completing ||
-        pendingNavigate ||
-        frame ||
-        swipeFrame ||
-        rootTransition ||
-        swipe ||
-        animation
+        !keepPageTransition &&
+        (completing ||
+          pendingNavigate ||
+          frame ||
+          swipeFrame ||
+          rootTransition ||
+          swipe ||
+          animation)
       ) {
         completing = false;
         pendingNavigate = false;
@@ -533,14 +574,16 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
         cancelAnimation();
         clearSwipe();
       }
-      if (isMobileNavigation() && !detach) detach = attachMobileHistory();
-      else if (!isMobileNavigation() && detach) {
+      if (mobileNow && !detach) detach = attachMobileHistory();
+      else if (!mobileNow && detach) {
         detach();
         detach = undefined;
       }
     };
+    const resize = () => resetRuntime(false);
+    const interruptAll = () => resetRuntime(true);
     const visibility = () => {
-      if (document.hidden) resize();
+      if (document.hidden) interruptAll();
     };
     const viewport = window.visualViewport;
     const syncZoom = () => {
@@ -550,13 +593,13 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
       document.documentElement.toggleAttribute('data-mobile-navigation-zoomed', zoomed);
       if (zoomed) finish(true);
     };
-    resize();
+    interruptAll();
     syncZoom();
     viewport?.addEventListener('resize', syncZoom);
     document.addEventListener('visibilitychange', visibility);
-    const unsubscribeLayout = subscribeResponsiveLayout(resize);
+    const unsubscribeLayout = subscribeResponsiveLayout(interruptAll);
     window.addEventListener('resize', resize);
-    window.addEventListener('blur', resize);
+    window.addEventListener('blur', interruptAll);
     window.addEventListener('weq-mobile-navigate', navigate);
     if (earlyNavigateEvent.current) {
       const queued = earlyNavigateEvent.current;
@@ -582,7 +625,7 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
       unsubscribeLayout();
       document.removeEventListener('visibilitychange', visibility);
       window.removeEventListener('resize', resize);
-      window.removeEventListener('blur', resize);
+      window.removeEventListener('blur', interruptAll);
       window.removeEventListener('weq-mobile-navigate', navigate);
       element.removeEventListener('click', clickTab, true);
       document.removeEventListener('touchstart', start, true);
