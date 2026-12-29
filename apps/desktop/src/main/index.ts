@@ -48,6 +48,10 @@ import {
   type IpcMainEvent,
 } from 'electron';
 import { startOverviewStatistics } from './overview_statistics';
+import {
+  guardStorageOptimizationQuit,
+  storageOptimizationTasks,
+} from './storage_optimization_tasks';
 import fs from 'node:fs';
 import { spawn } from 'node:child_process';
 import { WINDOW_LAYOUTS, applyWindowLayout, type WindowLayout } from './window_layout';
@@ -1431,7 +1435,12 @@ async function startDesktop(): Promise<void> {
   app.once('will-quit', stopNetwork);
   accountEventBus.on('closing', () => electronHost.setApplicationBadge?.(0));
   if (isQuitting) return;
-  const statistics = startOverviewStatistics(defaultDataRoot);
+  const statistics = startOverviewStatistics(defaultDataRoot, {
+    onStorageOptimization: storageOptimizationTasks.observer({
+      label: '总览统计',
+      archiveRoot: defaultDataRoot,
+    }),
+  });
   powerMonitor.on('suspend', statistics.suspend);
   powerMonitor.on('resume', statistics.resume);
   app.once('quit', () => {
@@ -1547,6 +1556,12 @@ async function startDesktop(): Promise<void> {
         performanceDatabaseDetails,
         (kind, reason) => performanceMonitor?.recordEvent(kind, reason),
       ),
+      {
+        onStorageOptimization: storageOptimizationTasks.observer({
+          label: '性能监控历史',
+          archiveRoot: defaultDataRoot,
+        }),
+      },
     );
     const files = getBackupContext();
     if (files.ok) {
@@ -1655,6 +1670,7 @@ async function startDesktop(): Promise<void> {
         }) === 1,
       cancelled: () => {
         isQuitting = false;
+        resetStorageQuitGuard();
         resetQuitPreparation();
         cancelApplicationRestart();
         for (const root of collectQqSyncRoots()) clearQqSyncClosing(root);
@@ -1842,6 +1858,7 @@ guardDatabaseMaintenanceQuit(app, {
   stop: () => databaseMaintenance.shutdown(),
   cancelled: () => {
     isQuitting = false;
+    resetStorageQuitGuard();
     resetQuitPreparation();
     cancelApplicationRestart();
   },
@@ -1855,6 +1872,7 @@ guardDatabaseMaintenanceQuit(app, {
     });
   },
 });
+const resetStorageQuitGuard = guardStorageOptimizationQuit(app, storageOptimizationTasks, 5000);
 function collectQqSyncRoots(): string[] {
   const roots = new Set<string>();
   for (const runtime of accountWindows.keys()) {

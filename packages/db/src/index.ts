@@ -149,3 +149,16 @@ export {
   qqFileWriteTouchesData,
   withQqFileWrite,
 } from './qq_files';
+
+export {
+  isStorageDeferrableError,
+  sqliteSetBytes,
+  storageErrorMessage,
+  withSyncFull,
+  withSyncFullAsync,
+} from './storage_optimization';
+export type {
+  StorageOptimizationEvent,
+  StorageOptimizationListener,
+  StorageOptimizationStage,
+} from './storage_optimization';

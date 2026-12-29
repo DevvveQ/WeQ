@@ -3,6 +3,13 @@ import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { Worker } from 'node:worker_threads';
+import {
+  isStorageDeferrableError,
+  sqliteSetBytes,
+  storageErrorMessage,
+  withSyncFull,
+  type StorageOptimizationListener,
+} from '@weq/db';
 import type { DevicesLiveSummary } from '@weq/service';
 import type {
   QqClientBuildCatalog,
@@ -84,6 +91,7 @@ export interface MessageDeviceSourceStoreOptions {
   coldArchiveAfterMs?: number;
   /** 单会话冷记录至少累计多少行才打包成冷块（默认 64）。 */
   minArchiveChunkRows?: number;
+  onStorageOptimization?: StorageOptimizationListener;
 }
 
 type ColdDeviceTuple = [
@@ -555,11 +563,13 @@ export class MessageDeviceSourceStore {
   private schemaReady = false;
   private hasV2Table = false;
   private hasLegacyTable = false;
+  private deferredReported = false;
   private legacyCols?: Set<string>;
   private hasColdChunks = false;
   private writesSinceArchive = 0;
   private readonly coldArchiveAfterMs: number;
   private readonly minArchiveChunkRows: number;
+  private readonly onStorageOptimization?: StorageOptimizationListener;
   private readonly chunkCache = new Map<number, ColdDeviceTuple[]>();
 
   constructor(
@@ -568,6 +578,7 @@ export class MessageDeviceSourceStore {
   ) {
     this.coldArchiveAfterMs = options?.coldArchiveAfterMs ?? DEFAULT_COLD_ARCHIVE_AFTER_MS;
     this.minArchiveChunkRows = options?.minArchiveChunkRows ?? DEFAULT_MIN_ARCHIVE_CHUNK_ROWS;
+    this.onStorageOptimization = options?.onStorageOptimization;
   }
 
   private hasStore(): boolean {
@@ -727,7 +738,23 @@ export class MessageDeviceSourceStore {
     this.hasV2Table = true;
     const hasLegacy = this.tableExists(db, 'message_device_sources');
     this.hasLegacyTable = hasLegacy;
+    const beforeBytes = hasLegacy ? sqliteSetBytes(this.path) : undefined;
     if (hasLegacy) {
+      const totalRows = Number(
+        (
+          db.prepare('SELECT COUNT(*) AS n FROM message_device_sources').get() as
+            | { n: number }
+            | undefined
+        )?.n ?? 0,
+      );
+      const totalBatches = Math.max(1, Math.ceil(totalRows / LEGACY_MIGRATION_BATCH));
+      this.onStorageOptimization?.({
+        type: 'start',
+        beforeBytes,
+        totalUnits: totalBatches,
+        stage: 'migrating',
+        stageLabel: '正在压缩消息设备来源库…',
+      });
       const { expr: sel } = this.legacySelectExpr(db);
       const selectBatch = db.prepare(
         `SELECT ${sel} FROM message_device_sources ORDER BY kind, conv, msg_seq LIMIT ?`,
@@ -739,90 +766,169 @@ export class MessageDeviceSourceStore {
         kind, conv_id, msg_seq, msg_random, from_app_id, from_inst_id, cluster_id, tags_id,
         client_seq, flags, host_id, origin_id, captured_at, sender_id
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
-      for (;;) {
-        db.exec('BEGIN IMMEDIATE');
-        try {
-          const batch = selectBatch.all(LEGACY_MIGRATION_BATCH) as Array<{
-            kind: string;
-            conv: string;
-            msg_seq: string;
-            msg_random: string | null;
-            from_app_id: number | null;
-            from_inst_id: number | null;
-            live_cluster: string | null;
-            elem_tags: string | null;
-            client_seq: number | null;
-            is_self: number;
-            sent_from_weq: number;
-            host_platform: string | null;
-            send_origin: string | null;
-            captured_at: number;
-            sender_uid: string | null;
-          }>;
-          if (!batch.length) {
-            db.exec('DROP TABLE message_device_sources;');
-            db.exec('COMMIT');
-            this.hasLegacyTable = false;
-            this.legacyCols = undefined;
-            break;
-          }
-          for (const row of batch) {
-            const msgSeq = parsePositiveInt64(String(row.msg_seq));
-            if (!row.conv || msgSeq === null) {
-              throw new Error(`旧消息来源表包含无法无损迁移的 msg_seq: ${String(row.msg_seq)}`);
+      let doneBatches = 0;
+      try {
+        withSyncFull(db, () => {
+          for (;;) {
+            db.exec('BEGIN IMMEDIATE');
+            try {
+              const batch = selectBatch.all(LEGACY_MIGRATION_BATCH) as Array<{
+                kind: string;
+                conv: string;
+                msg_seq: string;
+                msg_random: string | null;
+                from_app_id: number | null;
+                from_inst_id: number | null;
+                live_cluster: string | null;
+                elem_tags: string | null;
+                client_seq: number | null;
+                is_self: number;
+                sent_from_weq: number;
+                host_platform: string | null;
+                send_origin: string | null;
+                captured_at: number;
+                sender_uid: string | null;
+              }>;
+              if (!batch.length) {
+                db.exec('DROP TABLE message_device_sources;');
+                db.exec('COMMIT');
+                this.hasLegacyTable = false;
+                this.legacyCols = undefined;
+                this.deferredReported = false;
+                break;
+              }
+              for (const row of batch) {
+                const msgSeq = parsePositiveInt64(String(row.msg_seq));
+                if (!row.conv || msgSeq === null) {
+                  throw new Error(`旧消息来源表包含无法无损迁移的 msg_seq: ${String(row.msg_seq)}`);
+                }
+                const rawRandom = row.msg_random?.trim() ?? '';
+                const msgRandom = parseOptionalRandomInt64(rawRandom);
+                if (rawRandom && rawRandom !== '0' && msgRandom === null) {
+                  throw new Error(`旧消息来源表包含无法无损迁移的 msg_random: ${rawRandom}`);
+                }
+                const flags =
+                  (row.is_self ? FLAG_IS_SELF : 0) | (row.sent_from_weq ? FLAG_SENT_FROM_WEQ : 0);
+                insertV2.run(
+                  row.kind === 'group' ? 1 : 0,
+                  dicts.conv.intern(row.conv),
+                  msgSeq,
+                  msgRandom,
+                  normalizePositiveInt(row.from_app_id) ?? null,
+                  normalizePositiveInt(row.from_inst_id) ?? null,
+                  dicts.cluster.internOpt(row.live_cluster),
+                  dicts.tags.internOpt(row.elem_tags),
+                  normalizePositiveInt(row.client_seq) ?? null,
+                  flags,
+                  dicts.host.internOpt(row.host_platform),
+                  dicts.origin.internOpt(row.send_origin),
+                  Number(row.captured_at),
+                  dicts.sender.internOpt(row.sender_uid),
+                );
+                deleteLegacy.run(row.kind, row.conv, row.msg_seq);
+              }
+              db.exec('COMMIT');
+              doneBatches++;
+              this.onStorageOptimization?.({
+                type: 'progress',
+                doneUnits: Math.min(doneBatches, totalBatches),
+                totalUnits: totalBatches,
+                stage: 'migrating',
+              });
+            } catch (error) {
+              try {
+                db.exec('ROLLBACK');
+              } catch {
+                /* ignore */
+              }
+              this.clearDicts();
+              throw error;
             }
-            const rawRandom = row.msg_random?.trim() ?? '';
-            const msgRandom = parseOptionalRandomInt64(rawRandom);
-            if (rawRandom && rawRandom !== '0' && msgRandom === null) {
-              throw new Error(`旧消息来源表包含无法无损迁移的 msg_random: ${rawRandom}`);
-            }
-            const flags =
-              (row.is_self ? FLAG_IS_SELF : 0) | (row.sent_from_weq ? FLAG_SENT_FROM_WEQ : 0);
-            insertV2.run(
-              row.kind === 'group' ? 1 : 0,
-              dicts.conv.intern(row.conv),
-              msgSeq,
-              msgRandom,
-              normalizePositiveInt(row.from_app_id) ?? null,
-              normalizePositiveInt(row.from_inst_id) ?? null,
-              dicts.cluster.internOpt(row.live_cluster),
-              dicts.tags.internOpt(row.elem_tags),
-              normalizePositiveInt(row.client_seq) ?? null,
-              flags,
-              dicts.host.internOpt(row.host_platform),
-              dicts.origin.internOpt(row.send_origin),
-              Number(row.captured_at),
-              dicts.sender.internOpt(row.sender_uid),
-            );
-            deleteLegacy.run(row.kind, row.conv, row.msg_seq);
           }
-          db.exec('COMMIT');
-        } catch (error) {
-          try {
-            db.exec('ROLLBACK');
-          } catch {
-            /* ignore */
+        });
+      } catch (error) {
+        const reason = storageErrorMessage(error);
+        if (isStorageDeferrableError(error)) {
+          if (!this.deferredReported) {
+            this.deferredReported = true;
+            this.onStorageOptimization?.({ type: 'deferred', reason, beforeBytes });
           }
-          this.clearDicts();
-          throw error;
+        } else {
+          this.onStorageOptimization?.({ type: 'failed', reason });
         }
+        throw error;
       }
     }
     const mode = Number(
       (db.prepare('PRAGMA auto_vacuum').get() as { auto_vacuum: number }).auto_vacuum,
     );
     if (mode !== 2) {
+      const standalone = !hasLegacy;
+      const vacBeforeBytes = standalone ? sqliteSetBytes(this.path) : beforeBytes;
+      if (standalone) {
+        this.onStorageOptimization?.({
+          type: 'start',
+          beforeBytes: vacBeforeBytes,
+          stage: 'reclaiming',
+          stageLabel: '正在回收死页…',
+        });
+      } else {
+        this.onStorageOptimization?.({
+          type: 'progress',
+          stage: 'reclaiming',
+          stageLabel: '正在回收死页…',
+        });
+      }
       try {
-        db.exec('PRAGMA auto_vacuum=INCREMENTAL; VACUUM;');
-      } catch {
+        withSyncFull(db, () => {
+          db.exec('PRAGMA auto_vacuum=INCREMENTAL; VACUUM;');
+        });
+        if (standalone) {
+          const afterBytes = sqliteSetBytes(this.path);
+          this.onStorageOptimization?.({
+            type: 'complete',
+            beforeBytes: vacBeforeBytes,
+            afterBytes,
+            reclaimedBytes:
+              vacBeforeBytes !== undefined ? Math.max(0, vacBeforeBytes - afterBytes) : undefined,
+          });
+        }
+      } catch (error) {
+        if (standalone && isStorageDeferrableError(error) && !this.deferredReported) {
+          this.deferredReported = true;
+          this.onStorageOptimization?.({
+            type: 'deferred',
+            reason: storageErrorMessage(error),
+            beforeBytes: vacBeforeBytes,
+          });
+        }
         /* 下次打开时重试 */
       }
     } else if (hasLegacy) {
+      this.onStorageOptimization?.({
+        type: 'progress',
+        stage: 'reclaiming',
+        stageLabel: '正在回收死页…',
+      });
       try {
-        db.exec('PRAGMA incremental_vacuum;');
+        withSyncFull(db, () => {
+          db.exec(
+            'PRAGMA wal_checkpoint(TRUNCATE); PRAGMA incremental_vacuum; PRAGMA wal_checkpoint(TRUNCATE);',
+          );
+        });
       } catch {
         /* 下次回收时重试 */
       }
+    }
+    if (hasLegacy) {
+      const afterBytes = sqliteSetBytes(this.path);
+      this.onStorageOptimization?.({
+        type: 'complete',
+        beforeBytes,
+        afterBytes,
+        reclaimedBytes:
+          beforeBytes !== undefined ? Math.max(0, beforeBytes - afterBytes) : undefined,
+      });
     }
     this.hasColdChunks = Boolean(
       db.prepare('SELECT 1 FROM device_source_cold_chunks LIMIT 1').get(),
@@ -853,6 +959,14 @@ export class MessageDeviceSourceStore {
         // 写锁竞争或低磁盘导致迁移暂缓：探测现存表进入安全双读降级，不阻断业务读取。
         this.hasV2Table = this.tableExists(db, 'message_device_sources_v2');
         this.hasLegacyTable = this.tableExists(db, 'message_device_sources');
+        if (this.hasLegacyTable && !this.deferredReported) {
+          this.deferredReported = true;
+          this.onStorageOptimization?.({
+            type: 'deferred',
+            reason: storageErrorMessage(error),
+            beforeBytes: sqliteSetBytes(this.path),
+          });
+        }
         this.hasColdChunks =
           this.tableExists(db, 'device_source_cold_chunks') &&
           Boolean(db.prepare('SELECT 1 FROM device_source_cold_chunks LIMIT 1').get());
@@ -1027,9 +1141,11 @@ export class MessageDeviceSourceStore {
     }
     if (archived > 0) {
       try {
-        db.exec(
-          'PRAGMA wal_checkpoint(TRUNCATE); PRAGMA incremental_vacuum; PRAGMA wal_checkpoint(TRUNCATE);',
-        );
+        withSyncFull(db, () => {
+          db.exec(
+            'PRAGMA wal_checkpoint(TRUNCATE); PRAGMA incremental_vacuum; PRAGMA wal_checkpoint(TRUNCATE);',
+          );
+        });
       } catch {
         /* ignore */
       }

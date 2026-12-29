@@ -3,7 +3,8 @@ import { createHash } from 'node:crypto';
 import { readFile, readdir, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { contactHistoryWorker } from './contact_history_worker';
+import type { StorageOptimizationEvent } from '@weq/db';
+import { contactHistoryWorker, createAtomicSwapFsyncHelpers } from './contact_history_worker';
 import type { ContactMetricRows } from './contact_metrics';
 import { validGroupProfile, validGroupRosterMember } from './contact_cache_validation';
 import { projectContactHistoryFields } from './contact_field_history';
@@ -20,12 +21,18 @@ export function canonicalContactValue(value: unknown): string {
 
 export type ContactHistoryTimeKind = 'evidenced' | 'observed_window' | 'last_observed';
 
+export interface ContactHistoryOptimizationEvent {
+  source: 'v1-migration' | 'reclaim';
+  event: StorageOptimizationEvent;
+}
+
 export interface ContactHistoryOptions {
   maxLatestCacheEntries?: number;
   maxRosterSnapshots?: number;
   maxThumbnailBytes?: number;
   minFreeBytesForCompaction?: number;
   freeBytesOverride?: number;
+  onStorageOptimization?: (update: ContactHistoryOptimizationEvent) => void;
 }
 
 export interface ContactObservation {
@@ -202,6 +209,8 @@ export class ContactHistoryService {
   private checkpointTimer?: ReturnType<typeof setTimeout>;
   private flushing?: Promise<void>;
   private avatarReader?: (url: string, cachedOnly: boolean) => Promise<Uint8Array | null>;
+  private readonly onStorageOptimization?: (update: ContactHistoryOptimizationEvent) => void;
+  private activeOptimizationSource?: 'v1-migration' | 'reclaim';
   setAvatarReader(reader: NonNullable<ContactHistoryService['avatarReader']>) {
     this.avatarReader = reader;
   }
@@ -246,27 +255,79 @@ export class ContactHistoryService {
     readonly root: string,
     options?: ContactHistoryOptions,
   ) {
+    this.onStorageOptimization = options?.onStorageOptimization;
+    const workerOptions = options
+      ? {
+          maxLatestCacheEntries: options.maxLatestCacheEntries,
+          maxRosterSnapshots: options.maxRosterSnapshots,
+          maxThumbnailBytes: options.maxThumbnailBytes,
+          minFreeBytesForCompaction: options.minFreeBytesForCompaction,
+          freeBytesOverride: options.freeBytesOverride,
+        }
+      : undefined;
     this.worker = new Worker(
-      `(${contactHistoryWorker.toString()})(${encodeContactValue.toString()},require,${projectContactHistoryFields.toString()},${decodeContactValue.toString()})`,
+      `(${contactHistoryWorker.toString()})(${encodeContactValue.toString()},require,${projectContactHistoryFields.toString()},${decodeContactValue.toString()},${createAtomicSwapFsyncHelpers.toString()})`,
       {
         eval: true,
-        workerData: { path: join(root, 'history.sqlite'), options },
+        workerData: { path: join(root, 'history.sqlite'), options: workerOptions },
         execArgv: [],
       },
     );
     this.worker.unref();
-    this.worker.on('message', (reply: { id: number; value?: unknown; error?: string }) => {
-      const task = this.pending.get(reply.id);
-      if (!task) return;
-      this.pending.delete(reply.id);
-      if (reply.error) {
-        this.lastError = reply.error;
-        task.reject(new Error(reply.error));
-      } else task.resolve(reply.value);
-      this.waiting.shift()?.();
-      if (!this.pending.size) this.worker.unref();
-    });
+    this.worker.on(
+      'message',
+      (
+        reply:
+          | {
+              event: 'storageOptimization';
+              source: 'v1-migration' | 'reclaim';
+              payload: StorageOptimizationEvent;
+            }
+          | { id: number; value?: unknown; error?: string },
+      ) => {
+        if ('event' in reply) {
+          if (reply.event === 'storageOptimization') {
+            if (reply.payload.type === 'start') {
+              this.activeOptimizationSource = reply.source;
+            } else if (
+              reply.payload.type === 'complete' ||
+              reply.payload.type === 'deferred' ||
+              reply.payload.type === 'failed'
+            ) {
+              this.activeOptimizationSource = undefined;
+            }
+            try {
+              this.onStorageOptimization?.({ source: reply.source, event: reply.payload });
+            } catch {
+              // 任务面板回调异常不中断存储 worker 通信
+            }
+          }
+          return;
+        }
+        const task = this.pending.get(reply.id);
+        if (!task) return;
+        this.pending.delete(reply.id);
+        if (reply.error) {
+          this.lastError = reply.error;
+          task.reject(new Error(reply.error));
+        } else task.resolve(reply.value);
+        this.waiting.shift()?.();
+        if (!this.pending.size) this.worker.unref();
+      },
+    );
     const fail = (error: Error) => {
+      if (this.activeOptimizationSource) {
+        const source = this.activeOptimizationSource;
+        this.activeOptimizationSource = undefined;
+        try {
+          this.onStorageOptimization?.({
+            source,
+            event: { type: 'failed', reason: error.message },
+          });
+        } catch {
+          // ignore
+        }
+      }
       this.failure = error;
       this.lastError = error.message;
       for (const task of this.pending.values()) task.reject(error);

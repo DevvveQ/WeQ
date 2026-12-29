@@ -17,7 +17,16 @@ import { createRequire } from 'node:module';
 import { dirname } from 'node:path';
 import type { NtHelperBinding, SqlRow, SqlValue } from '@weq/native';
 import { compareMessageOrder, FaceSubType } from '@weq/codec';
-import { QqDb, scheduleDatabase } from '@weq/db';
+import {
+  isStorageDeferrableError,
+  QqDb,
+  scheduleDatabase,
+  sqliteSetBytes,
+  storageErrorMessage,
+  withSyncFull,
+  withSyncFullAsync,
+  type StorageOptimizationListener,
+} from '@weq/db';
 import { decodeMessage } from '@weqbot/protocol';
 import type { GapFetchedMessage } from './gap_history';
 import { renderDecodedElements, renderProtocolMessageDecoration } from './msg_view';
@@ -316,6 +325,7 @@ export class RoamMsgCacheDb {
     nt: Pick<NtHelperBinding, 'executeSql' | 'executeSqlWrite' | 'closeDb'>,
     dbPath: string,
     private readonly hiddenIds: (kind: 'c2c' | 'group', conv: string) => string[] = () => [],
+    private readonly onStorageOptimization?: StorageOptimizationListener,
   ) {
     this.nt = nt;
     this.dbPath = dbPath;
@@ -1599,14 +1609,17 @@ export class RoamMsgCacheDb {
   }
 
   /** 关闭 native 句柄后经内置 node:sqlite 启用 auto_vacuum=INCREMENTAL 并回收死页。 */
-  private async reclaimDiskSpace(forceReclaim: boolean): Promise<void> {
+  private async reclaimDiskSpace(forceReclaim: boolean, emitStandalone = false): Promise<void> {
     try {
       const modeRow = await this.nt.executeSql(this.dbPath, 'PRAGMA auto_vacuum', null);
       const currentMode = Number(modeRow[0]?.[0] ?? 0);
       if (currentMode === 2 && !forceReclaim) return;
       if (currentMode === 2 && forceReclaim) {
         try {
-          await this.nt.executeSqlWrite(this.dbPath, 'PRAGMA incremental_vacuum', null);
+          await withSyncFullAsync(
+            (sql) => this.nt.executeSqlWrite(this.dbPath, sql, null),
+            () => this.nt.executeSqlWrite(this.dbPath, 'PRAGMA incremental_vacuum', null),
+          );
           return;
         } catch {
           /* 回落至独立连接回收 */
@@ -1620,6 +1633,8 @@ export class RoamMsgCacheDb {
     } catch {
       /* ignore */
     }
+    let startedStandalone = false;
+    const beforeBytes = emitStandalone ? sqliteSetBytes(this.dbPath) : undefined;
     try {
       const { DatabaseSync } = requireFromHere('node:sqlite') as typeof import('node:sqlite');
       const db = new DatabaseSync(this.dbPath);
@@ -1629,16 +1644,47 @@ export class RoamMsgCacheDb {
           (db.prepare('PRAGMA auto_vacuum').get() as { auto_vacuum: number }).auto_vacuum,
         );
         if (mode !== 2) {
-          db.exec('PRAGMA auto_vacuum = INCREMENTAL; VACUUM;');
+          if (emitStandalone) {
+            startedStandalone = true;
+            this.onStorageOptimization?.({
+              type: 'start',
+              beforeBytes,
+              stage: 'reclaiming',
+              stageLabel: '正在回收死页…',
+            });
+          }
+          withSyncFull(db, () => {
+            db.exec('PRAGMA auto_vacuum = INCREMENTAL; VACUUM;');
+          });
         } else if (forceReclaim) {
-          db.exec(
-            'PRAGMA wal_checkpoint(TRUNCATE); PRAGMA incremental_vacuum; PRAGMA wal_checkpoint(TRUNCATE);',
-          );
+          withSyncFull(db, () => {
+            db.exec(
+              'PRAGMA wal_checkpoint(TRUNCATE); PRAGMA incremental_vacuum; PRAGMA wal_checkpoint(TRUNCATE);',
+            );
+          });
         }
       } finally {
         db.close();
       }
-    } catch {
+      if (startedStandalone) {
+        const afterBytes = sqliteSetBytes(this.dbPath);
+        this.onStorageOptimization?.({
+          type: 'complete',
+          beforeBytes,
+          afterBytes,
+          reclaimedBytes:
+            beforeBytes !== undefined ? Math.max(0, beforeBytes - afterBytes) : undefined,
+        });
+      }
+    } catch (error) {
+      if (startedStandalone) {
+        const reason = storageErrorMessage(error);
+        if (isStorageDeferrableError(error)) {
+          this.onStorageOptimization?.({ type: 'deferred', reason, beforeBytes });
+        } else {
+          this.onStorageOptimization?.({ type: 'failed', reason });
+        }
+      }
       /* 并发读锁或磁盘空间紧张时留待下次打开/压缩重试 */
     }
   }
@@ -1695,9 +1741,17 @@ export class RoamMsgCacheDb {
   }
 
   private async createSchema(): Promise<void> {
+    const existedBefore = existsSync(this.dbPath) && sqliteSetBytes(this.dbPath) > 0;
     if (!existsSync(this.dbPath)) {
       mkdirSync(dirname(this.dbPath), { recursive: true });
       writeFileSync(this.dbPath, '');
+    }
+    if (!existedBefore) {
+      try {
+        await this.nt.executeSqlWrite(this.dbPath, 'PRAGMA auto_vacuum = INCREMENTAL', null);
+      } catch {
+        /* 仅优化新库初始页模式，失败时沿用后续兜底 */
+      }
     }
     await this.nt.executeSqlWrite(
       this.dbPath,
@@ -1835,124 +1889,215 @@ export class RoamMsgCacheDb {
     );
     const backfillAlreadyDone = String(metaDoneRow[0]?.[0] ?? '') === '1';
 
-    let migratedAny = false;
-    // 以显式完成标记判定是否需要回填，避免 ALTER TABLE 与 UPDATE 之间中断漏掉 sendTime=0 的行。
-    if (!backfillAlreadyDone || protoAdded.length > 0) {
-      const hasProtoInline =
-        (
-          await this.nt.executeSql(
-            this.dbPath,
-            `SELECT 1 FROM ${PROTOCOL_TABLE} WHERE payload <> '' LIMIT 1`,
-            null,
-          )
-        ).length > 0;
-      if (hasProtoInline) {
-        await this.nt.executeSqlWrite(
-          this.dbPath,
-          `UPDATE ${PROTOCOL_TABLE}
-           SET send_time = COALESCE(CAST(json_extract(payload,'$.sendTime') AS INTEGER), 0),
-               local_sent = CASE WHEN json_extract(payload,'$.localSent')=1 THEN 1 ELSE 0 END,
-               has_recall = CASE WHEN json_type(payload,'$.recall')='object' THEN 1 ELSE 0 END,
-               sender_uid = COALESCE(CAST(json_extract(payload,'$.senderUid') AS TEXT), ''),
-               sender_uin = COALESCE(CAST(json_extract(payload,'$.senderUin') AS TEXT), ''),
-               msg_random = COALESCE(CAST(json_extract(payload,'$.msgRandom') AS TEXT), ''),
-               client_seq = CAST(json_extract(payload,'$.clientSeq') AS TEXT)
-           WHERE payload <> ''`,
-          null,
-        );
-        migratedAny = true;
-      }
-    }
-
-    if (!backfillAlreadyDone || nativeAdded.length > 0) {
-      const hasNativeInline =
-        (
-          await this.nt.executeSql(
-            this.dbPath,
-            `SELECT 1 FROM ${NATIVE_TABLE} WHERE payload <> '' LIMIT 1`,
-            null,
-          )
-        ).length > 0;
-      if (hasNativeInline) {
-        await this.nt.executeSqlWrite(
-          this.dbPath,
-          `UPDATE ${NATIVE_TABLE}
-           SET send_time = COALESCE(CAST(json_extract(payload,'$.sendTime') AS INTEGER), 0),
-               has_recall = CASE WHEN json_type(payload,'$.recall')='object' THEN 1 ELSE 0 END,
-               nt_seq_verified = CASE WHEN json_extract(payload,'$.ntSeqVerified')=1 THEN 1 ELSE 0 END,
-               sender_uid = COALESCE(CAST(json_extract(payload,'$.senderUid') AS TEXT), ''),
-               sender_uin = COALESCE(CAST(json_extract(payload,'$.senderUin') AS TEXT), ''),
-               msg_random = COALESCE(CAST(json_extract(payload,'$.msgRandom') AS TEXT), '')
-           WHERE payload <> ''`,
-          null,
-        );
-        migratedAny = true;
-      }
-    }
-
-    // 用提取列替换旧 json_extract 部分索引。
+    const hasProtoInline =
+      !backfillAlreadyDone || protoAdded.length > 0
+        ? (
+            await this.nt.executeSql(
+              this.dbPath,
+              `SELECT 1 FROM ${PROTOCOL_TABLE} WHERE payload <> '' LIMIT 1`,
+              null,
+            )
+          ).length > 0
+        : false;
+    const hasNativeInline =
+      !backfillAlreadyDone || nativeAdded.length > 0
+        ? (
+            await this.nt.executeSql(
+              this.dbPath,
+              `SELECT 1 FROM ${NATIVE_TABLE} WHERE payload <> '' LIMIT 1`,
+              null,
+            )
+          ).length > 0
+        : false;
     const idxSql = await this.nt.executeSql(
       this.dbPath,
       "SELECT sql FROM sqlite_master WHERE type='index' AND name='protocol_sent_preview'",
       null,
     );
-    if (idxSql.length > 0 && String(idxSql[0]?.[0] ?? '').includes('json_extract')) {
-      await this.nt.executeSqlWrite(
-        this.dbPath,
-        'DROP INDEX IF EXISTS protocol_sent_preview',
-        null,
-      );
-      migratedAny = true;
-    }
-    await this.nt.executeSqlWrite(
-      this.dbPath,
-      `CREATE INDEX IF NOT EXISTS protocol_sent_preview ON ${PROTOCOL_TABLE}(kind,conv,msg_seq)
-       WHERE ${CONFIRMED_SENT_V2}`,
-      null,
-    );
-    await this.nt.executeSqlWrite(
-      this.dbPath,
-      `CREATE INDEX IF NOT EXISTS protocol_gap_id ON ${PROTOCOL_TABLE}(msg_id)`,
-      null,
-    );
-    await this.nt.executeSqlWrite(
-      this.dbPath,
-      `CREATE INDEX IF NOT EXISTS native_gap_accepted_id ON ${NATIVE_TABLE}(msg_id) WHERE accepted=1`,
-      null,
-    );
-    if (!backfillAlreadyDone) {
-      await this.nt.executeSqlWrite(
-        this.dbPath,
-        `INSERT OR REPLACE INTO ${SCHEMA_META_TABLE}(key, value) VALUES (?, '1')`,
-        [BACKFILL_DONE_KEY],
-      );
+    const hasLegacySentIndex =
+      idxSql.length > 0 && String(idxSql[0]?.[0] ?? '').includes('json_extract');
+
+    const hasLegacyMigrationWork =
+      existedBefore &&
+      (hasProtoInline || hasNativeInline || hasLegacySentIndex || obsAdded.length > 0);
+    const beforeBytes = hasLegacyMigrationWork ? sqliteSetBytes(this.dbPath) : undefined;
+    let migratedAny = false;
+    if (hasLegacyMigrationWork) {
+      this.onStorageOptimization?.({
+        type: 'start',
+        beforeBytes,
+        stage: 'migrating',
+        stageLabel: '正在压缩漫游消息缓存…',
+      });
     }
 
-    // 存量库打包：把已有 ≥ 64 行的会话分块压成 zstd。
-    if (migratedAny || obsAdded.length > 0) {
-      try {
-        for (const [table, sourceCode] of [
-          [PROTOCOL_TABLE, SOURCE_PROTOCOL],
-          [NATIVE_TABLE, SOURCE_NATIVE],
-        ] as const) {
-          const scopes = await this.nt.executeSql(
-            this.dbPath,
-            `SELECT kind, conv FROM ${table}
-             WHERE chunk_id IS NULL AND payload <> ''
-             GROUP BY kind, conv
-             HAVING COUNT(*) >= ${CHUNK_SIZE}`,
-            null,
+    try {
+      await (hasLegacyMigrationWork
+        ? withSyncFullAsync(
+            (sql) => this.nt.executeSqlWrite(this.dbPath, sql, null),
+            async () => {
+              // 以显式完成标记判定是否需要回填，避免 ALTER TABLE 与 UPDATE 之间中断漏掉 sendTime=0 的行。
+              if (hasProtoInline) {
+                await this.nt.executeSqlWrite(
+                  this.dbPath,
+                  `UPDATE ${PROTOCOL_TABLE}
+                   SET send_time = COALESCE(CAST(json_extract(payload,'$.sendTime') AS INTEGER), 0),
+                       local_sent = CASE WHEN json_extract(payload,'$.localSent')=1 THEN 1 ELSE 0 END,
+                       has_recall = CASE WHEN json_type(payload,'$.recall')='object' THEN 1 ELSE 0 END,
+                       sender_uid = COALESCE(CAST(json_extract(payload,'$.senderUid') AS TEXT), ''),
+                       sender_uin = COALESCE(CAST(json_extract(payload,'$.senderUin') AS TEXT), ''),
+                       msg_random = COALESCE(CAST(json_extract(payload,'$.msgRandom') AS TEXT), ''),
+                       client_seq = CAST(json_extract(payload,'$.clientSeq') AS TEXT)
+                   WHERE payload <> ''`,
+                  null,
+                );
+                migratedAny = true;
+              }
+              if (hasNativeInline) {
+                await this.nt.executeSqlWrite(
+                  this.dbPath,
+                  `UPDATE ${NATIVE_TABLE}
+                   SET send_time = COALESCE(CAST(json_extract(payload,'$.sendTime') AS INTEGER), 0),
+                       has_recall = CASE WHEN json_type(payload,'$.recall')='object' THEN 1 ELSE 0 END,
+                       nt_seq_verified = CASE WHEN json_extract(payload,'$.ntSeqVerified')=1 THEN 1 ELSE 0 END,
+                       sender_uid = COALESCE(CAST(json_extract(payload,'$.senderUid') AS TEXT), ''),
+                       sender_uin = COALESCE(CAST(json_extract(payload,'$.senderUin') AS TEXT), ''),
+                       msg_random = COALESCE(CAST(json_extract(payload,'$.msgRandom') AS TEXT), '')
+                   WHERE payload <> ''`,
+                  null,
+                );
+                migratedAny = true;
+              }
+              if (hasLegacySentIndex) {
+                await this.nt.executeSqlWrite(
+                  this.dbPath,
+                  'DROP INDEX IF EXISTS protocol_sent_preview',
+                  null,
+                );
+                migratedAny = true;
+              }
+            },
+          )
+        : Promise.resolve());
+
+      await this.nt.executeSqlWrite(
+        this.dbPath,
+        `CREATE INDEX IF NOT EXISTS protocol_sent_preview ON ${PROTOCOL_TABLE}(kind,conv,msg_seq)
+         WHERE ${CONFIRMED_SENT_V2}`,
+        null,
+      );
+      await this.nt.executeSqlWrite(
+        this.dbPath,
+        `CREATE INDEX IF NOT EXISTS protocol_gap_id ON ${PROTOCOL_TABLE}(msg_id)`,
+        null,
+      );
+      await this.nt.executeSqlWrite(
+        this.dbPath,
+        `CREATE INDEX IF NOT EXISTS native_gap_accepted_id ON ${NATIVE_TABLE}(msg_id) WHERE accepted=1`,
+        null,
+      );
+      if (!backfillAlreadyDone) {
+        await this.nt.executeSqlWrite(
+          this.dbPath,
+          `INSERT OR REPLACE INTO ${SCHEMA_META_TABLE}(key, value) VALUES (?, '1')`,
+          [BACKFILL_DONE_KEY],
+        );
+      }
+
+      // 存量库打包：把已有 ≥ 64 行的会话分块压成 zstd。
+      if (migratedAny || obsAdded.length > 0) {
+        let packDeferred: string | undefined;
+        try {
+          await withSyncFullAsync(
+            (sql) => this.nt.executeSqlWrite(this.dbPath, sql, null),
+            async () => {
+              const workItems: Array<{
+                table: typeof PROTOCOL_TABLE | typeof NATIVE_TABLE;
+                sourceCode: number;
+                kind: string;
+                conv: string;
+              }> = [];
+              for (const [table, sourceCode] of [
+                [PROTOCOL_TABLE, SOURCE_PROTOCOL],
+                [NATIVE_TABLE, SOURCE_NATIVE],
+              ] as const) {
+                const scopes = await this.nt.executeSql(
+                  this.dbPath,
+                  `SELECT kind, conv FROM ${table}
+                   WHERE chunk_id IS NULL AND payload <> ''
+                   GROUP BY kind, conv
+                   HAVING COUNT(*) >= ${CHUNK_SIZE}`,
+                  null,
+                );
+                for (const [kind, conv] of scopes) {
+                  workItems.push({ table, sourceCode, kind: String(kind), conv: String(conv) });
+                }
+              }
+              for (let i = 0; i < workItems.length; i++) {
+                const item = workItems[i]!;
+                await this.packTableScope(
+                  item.table,
+                  item.sourceCode,
+                  item.kind,
+                  item.conv,
+                  CHUNK_SIZE,
+                );
+                if (hasLegacyMigrationWork) {
+                  this.onStorageOptimization?.({
+                    type: 'progress',
+                    doneUnits: i + 1,
+                    totalUnits: workItems.length,
+                    stage: 'migrating',
+                  });
+                }
+              }
+            },
           );
-          for (const [kind, conv] of scopes) {
-            await this.packTableScope(table, sourceCode, String(kind), String(conv), CHUNK_SIZE);
+        } catch (error) {
+          if (isStorageDeferrableError(error)) {
+            packDeferred = storageErrorMessage(error);
+          }
+          /* 迁移打包遇磁盘满或写锁时保持双读可用，下次打开续迁 */
+        }
+        if (hasLegacyMigrationWork) {
+          if (packDeferred) {
+            this.onStorageOptimization?.({
+              type: 'deferred',
+              reason: packDeferred,
+              beforeBytes,
+            });
+          } else {
+            this.onStorageOptimization?.({
+              type: 'progress',
+              stage: 'reclaiming',
+              stageLabel: '正在回收死页…',
+            });
           }
         }
-      } catch {
-        /* 迁移打包遇磁盘满或写锁时保持双读可用，下次打开续迁 */
+        await this.reclaimDiskSpace(true);
+        if (hasLegacyMigrationWork && !packDeferred) {
+          const afterBytes = sqliteSetBytes(this.dbPath);
+          this.onStorageOptimization?.({
+            type: 'complete',
+            beforeBytes,
+            afterBytes,
+            reclaimedBytes:
+              beforeBytes !== undefined ? Math.max(0, beforeBytes - afterBytes) : undefined,
+          });
+        }
+      } else {
+        await this.reclaimDiskSpace(false, existedBefore);
       }
-      await this.reclaimDiskSpace(true);
-    } else {
-      await this.reclaimDiskSpace(false);
+    } catch (error) {
+      if (hasLegacyMigrationWork) {
+        const reason = storageErrorMessage(error);
+        if (isStorageDeferrableError(error)) {
+          this.onStorageOptimization?.({ type: 'deferred', reason, beforeBytes });
+        } else {
+          this.onStorageOptimization?.({ type: 'failed', reason });
+        }
+      }
+      throw error;
     }
     // 兼容历史索引检测语句
     void CONFIRMED_SENT_LEGACY;

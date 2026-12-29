@@ -67,6 +67,7 @@ import {
 } from './util';
 import { appendClonedRow, type AppendMsgFields, type AppendMsgResult } from './append';
 import { QqDb } from '../qq_db';
+import type { StorageOptimizationListener } from '../storage_optimization';
 import {
   queryMessageDays,
   queryMessageBoundary,
@@ -174,6 +175,8 @@ export interface GroupMsgDbOptions {
   /** 仅在读取完整的静态备份时复用群内时间摘要。 */
   staticTimeIndex?: () => boolean;
   senderNameIndexPath?: string | (() => string);
+  /** 旧版群称呼索引无损迁移时的生命周期回调。 */
+  onStorageOptimization?: StorageOptimizationListener;
   /** Absolute path to nt_msg.db. */
   dbPath: string;
   /** SQLCipher key. (omit for plain decrypted). */
@@ -198,6 +201,7 @@ export class GroupMsgDb {
   private readonly qq: QqDb;
   private readonly timeIndex: GroupTimeIndex;
   private readonly senderNameIndexPath?: () => string;
+  private storageOptimizationListener?: StorageOptimizationListener;
   private senderNameIndex?: GroupSenderNameIndex;
   private senderPeriodIndex?: GroupSenderPeriodIndex;
 
@@ -206,6 +210,11 @@ export class GroupMsgDb {
     this.timeIndex = new GroupTimeIndex(this.qq, opts.staticTimeIndex);
     const path = opts.senderNameIndexPath;
     this.senderNameIndexPath = typeof path === 'function' ? path : path ? () => path : undefined;
+    this.storageOptimizationListener = opts.onStorageOptimization;
+  }
+
+  setStorageOptimizationListener(listener?: StorageOptimizationListener): void {
+    this.storageOptimizationListener = listener;
   }
   async senderNames(filter: Parameters<typeof groupSenderNames>[1]) {
     const index = this.getSenderNameIndex(filter.groupCode);
@@ -219,7 +228,11 @@ export class GroupMsgDb {
         indexPending: false,
         revision: 'direct',
       };
-    this.senderPeriodIndex ??= new GroupSenderPeriodIndex(this.qq, this.senderNameIndexPath());
+    this.senderPeriodIndex ??= new GroupSenderPeriodIndex(
+      this.qq,
+      this.senderNameIndexPath(),
+      this.storageOptimizationListener,
+    );
     return this.senderPeriodIndex.read(filter);
   }
 
@@ -235,7 +248,11 @@ export class GroupMsgDb {
 
   private getSenderNameIndex(groupCode?: string) {
     if (groupCode || !this.senderNameIndexPath) return undefined;
-    this.senderNameIndex ??= new GroupSenderNameIndex(this.qq, this.senderNameIndexPath());
+    this.senderNameIndex ??= new GroupSenderNameIndex(
+      this.qq,
+      this.senderNameIndexPath(),
+      this.storageOptimizationListener,
+    );
     return this.senderNameIndex;
   }
 

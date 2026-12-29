@@ -1683,9 +1683,14 @@ export {
   encodeContactValue,
   decodeContactValue,
 } from './account/contact_history';
+export {
+  createAtomicSwapFsyncHelpers,
+  type AtomicSwapFsLike,
+} from './account/contact_history_worker';
 export type {
   ContactObservation,
   ContactHistoryOptions,
+  ContactHistoryOptimizationEvent,
   ContactHistoryRow,
   ContactHistoryVersion,
   ContactHistoryTimeKind,
@@ -1696,6 +1701,11 @@ export type {
   GroupMembershipChangeEvent,
   ContactHistoryReclaimResult,
 } from './account/contact_history';
+export type {
+  StorageOptimizationEvent,
+  StorageOptimizationListener,
+  StorageOptimizationStage,
+} from '@weq/db';
 export {
   installContactHistoryCapture,
   CONTACT_HISTORY_CAPTURE,

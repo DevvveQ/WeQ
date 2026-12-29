@@ -18,7 +18,7 @@
 
 import type { AccountSession } from '@weq/account';
 import type { MsgDecoration } from '@weq/codec';
-import { measureMessageWork } from '@weq/db';
+import { measureMessageWork, type StorageOptimizationListener } from '@weq/db';
 import type { NtHelperBinding } from '@weq/native';
 import { decodeMessage, fetchC2cHistoryRaw, fetchGroupHistoryRaw } from '@weqbot/protocol';
 import type { SpecialMessageKind } from '@weqbot/protocol/message-fallbacks';
@@ -207,11 +207,13 @@ export class GapHistoryService {
     cacheDbPath: string,
     private readonly deleted?: DeletedMsgStore,
     readonly recallArchive?: RecallArchive,
+    onStorageOptimization?: StorageOptimizationListener,
   ) {
     this.cache = new RoamMsgCacheDb(
       nt,
       cacheDbPath,
       (kind, conv) => this.deleted?.listHiddenIds(kind, conv) ?? [],
+      onStorageOptimization,
     );
   }
 

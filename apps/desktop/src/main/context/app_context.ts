@@ -390,6 +390,7 @@ import { getQqClientBuildCatalogCached } from '../qq_client_builds';
 import type { LiveReactionUpdate } from '../qq_sync/live_messages';
 import type { QqLiveBusinessBatch, QqLivePeer } from '../../shared/qq_live_business';
 import { ContactDirectoryRuntime } from './contact_metrics';
+import { storageOptimizationTasks } from '../storage_optimization_tasks';
 import { hostDataSaver } from '../data_saver';
 
 /**
@@ -2466,6 +2467,14 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       );
       openedSession = session;
       this.account = session;
+      const accountTaskScope = { uin: session.context.uin, configId: exportConfigId };
+      session.groupMsgs.setStorageOptimizationListener(
+        storageOptimizationTasks.observer({
+          label: '群称呼索引',
+          scope: accountTaskScope,
+          archiveRoot: platform.appDataRoot(),
+        }),
+      );
       accountCacheRoots.set(this, userConfig.cacheBaseDir());
       // Online account: resources resolve against the local install as always.
       this.resourcePlatform = platform;
@@ -2661,6 +2670,11 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             userConfig.cacheDir(join('anti_recall', exportConfigId)),
             'retained.db',
           ),
+          onStorageOptimization: storageOptimizationTasks.observer({
+            label: '防撤回留存',
+            scope: accountTaskScope,
+            archiveRoot: platform.appDataRoot(),
+          }),
           messageWatch: state.liveMessageObservers.consumer(
             session,
             () => antiRecall.protection().enabled,
@@ -2743,6 +2757,11 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         join(userConfig.cacheDir('roam-msg'), `${session.context.uin}.db`),
         deletedMsgs,
         antiRecall.archive,
+        storageOptimizationTasks.observer({
+          label: '漫游消息缓存',
+          scope: accountTaskScope,
+          archiveRoot: platform.appDataRoot(),
+        }),
       );
       groupInfo.setAnalysisCache(gapHistory);
       const guildDirect = new GuildDirectService(session);
@@ -3007,6 +3026,13 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             exportConfigId,
             'reaction-events.sqlite',
           ),
+          {
+            onStorageOptimization: storageOptimizationTasks.observer({
+              label: '表态事件',
+              scope: accountTaskScope,
+              archiveRoot: platform.appDataRoot(),
+            }),
+          },
         ),
         deviceSources: (() => {
           const store = new MessageDeviceSourceStore(
@@ -3017,6 +3043,13 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
               exportConfigId,
               'message-device-sources.sqlite',
             ),
+            {
+              onStorageOptimization: storageOptimizationTasks.observer({
+                label: '消息设备来源',
+                scope: accountTaskScope,
+                archiveRoot: platform.appDataRoot(),
+              }),
+            },
           );
           profile.setBotMessageEvidenceProvider(createBotMessageEvidenceProvider(store));
           groupInfo.setBotFilterContextProvider(() => profile.botFilterContext());
@@ -4060,6 +4093,14 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
 
       const accountConfig = new AccountConfigService(session, platform.appDataRoot(), userConfig);
       const exportConfigId = accountConfigId(session.context.uin, dirPath);
+      const accountTaskScope = { uin: session.context.uin, configId: exportConfigId };
+      session.groupMsgs.setStorageOptimizationListener(
+        storageOptimizationTasks.observer({
+          label: '群称呼索引',
+          scope: accountTaskScope,
+          archiveRoot: platform.appDataRoot(),
+        }),
+      );
 
       const staticPlatform = withResourceRoots(platform, () => backupResourceRoots(backup));
       this.resourcePlatform = staticPlatform;
@@ -4259,6 +4300,12 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         },
         join(userConfig.cacheDir('roam-msg'), `${session.context.uin}.db`),
         deletedMsgs,
+        undefined,
+        storageOptimizationTasks.observer({
+          label: '漫游消息缓存',
+          scope: accountTaskScope,
+          archiveRoot: platform.appDataRoot(),
+        }),
       );
       groupInfo.setAnalysisCache(gapHistory);
       const guildDirect = new GuildDirectService(session);
@@ -4316,6 +4363,13 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             exportConfigId,
             'reaction-events.sqlite',
           ),
+          {
+            onStorageOptimization: storageOptimizationTasks.observer({
+              label: '表态事件',
+              scope: accountTaskScope,
+              archiveRoot: platform.appDataRoot(),
+            }),
+          },
         ),
         deviceSources: (() => {
           const store = new MessageDeviceSourceStore(
@@ -4326,6 +4380,13 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
               exportConfigId,
               'message-device-sources.sqlite',
             ),
+            {
+              onStorageOptimization: storageOptimizationTasks.observer({
+                label: '消息设备来源',
+                scope: accountTaskScope,
+                archiveRoot: platform.appDataRoot(),
+              }),
+            },
           );
           profile.setBotMessageEvidenceProvider(createBotMessageEvidenceProvider(store));
           groupInfo.setBotFilterContextProvider(() => profile.botFilterContext());

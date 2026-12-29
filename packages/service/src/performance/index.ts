@@ -3,6 +3,7 @@ import { Worker } from 'node:worker_threads';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { setTimeout as deadlineTimer, clearTimeout as clearDeadlineTimer } from 'node:timers';
+import type { StorageOptimizationEvent, StorageOptimizationListener } from '@weq/db';
 import { performanceWorker } from './worker';
 import type { UserConfigService } from '../bootstrap/user_config';
 import {
@@ -46,10 +47,16 @@ export function normalizeMonitorSettings(value: unknown): MonitorSettings {
   };
 }
 
+export interface PerformanceMonitorOptions {
+  onStorageOptimization?: StorageOptimizationListener;
+}
+
 export class PerformanceMonitor {
   readonly session = randomUUID();
   readonly ready: Promise<void>;
   settings = { ...DEFAULT_MONITOR_SETTINGS };
+  private readonly onStorageOptimization?: StorageOptimizationListener;
+  private optimizationActive = false;
   private worker?: Worker;
   private pending = new Map<
     number,
@@ -92,7 +99,9 @@ export class PerformanceMonitor {
   constructor(
     readonly root: string,
     readonly collector: MonitorCollector,
+    options?: PerformanceMonitorOptions,
   ) {
+    this.onStorageOptimization = options?.onStorageOptimization;
     this.ready = this.initialize();
   }
   get historyDirectory() {
@@ -104,17 +113,51 @@ export class PerformanceMonitor {
       workerData: { path: join(this.historyDirectory, 'history.sqlite') },
     });
     this.worker = worker;
-    worker.on('message', (reply: { id: number; value: unknown; error?: string }) => {
-      const request = this.pending.get(reply.id);
-      if (!request) return;
-      clearDeadlineTimer(request.timer);
-      this.pending.delete(reply.id);
-      if (reply.error) request.reject(new Error(reply.error));
-      else request.resolve(reply.value);
-      if (!this.pending.size) worker.unref();
-    });
+    worker.on(
+      'message',
+      (
+        reply:
+          | { event: 'storageOptimization'; payload: StorageOptimizationEvent }
+          | { id: number; value: unknown; error?: string },
+      ) => {
+        if ('event' in reply) {
+          if (reply.event === 'storageOptimization') {
+            if (reply.payload.type === 'start') {
+              this.optimizationActive = true;
+            } else if (
+              reply.payload.type === 'complete' ||
+              reply.payload.type === 'deferred' ||
+              reply.payload.type === 'failed'
+            ) {
+              this.optimizationActive = false;
+            }
+            try {
+              this.onStorageOptimization?.(reply.payload);
+            } catch {
+              // ignore UI observer errors
+            }
+          }
+          return;
+        }
+        const request = this.pending.get(reply.id);
+        if (!request) return;
+        clearDeadlineTimer(request.timer);
+        this.pending.delete(reply.id);
+        if (reply.error) request.reject(new Error(reply.error));
+        else request.resolve(reply.value);
+        if (!this.pending.size) worker.unref();
+      },
+    );
     const fail = (error: Error) => {
       if (this.worker !== worker) return;
+      if (this.optimizationActive) {
+        this.optimizationActive = false;
+        try {
+          this.onStorageOptimization?.({ type: 'failed', reason: error.message });
+        } catch {
+          // ignore
+        }
+      }
       this.worker = undefined;
       this.failed(error);
       for (const request of this.pending.values()) {
@@ -520,9 +563,13 @@ export class PerformanceMonitor {
 }
 
 let current: PerformanceMonitor | undefined;
-export function installPerformanceMonitor(root: string, collector: MonitorCollector) {
+export function installPerformanceMonitor(
+  root: string,
+  collector: MonitorCollector,
+  options?: PerformanceMonitorOptions,
+) {
   if (current) throw new Error('宿主性能监视已经启动');
-  current = new PerformanceMonitor(root, collector);
+  current = new PerformanceMonitor(root, collector, options);
   return current;
 }
 export function getPerformanceMonitor() {

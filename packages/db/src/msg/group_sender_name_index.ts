@@ -5,6 +5,13 @@ import type { DatabaseSync } from 'node:sqlite';
 import type { QqDb } from '../qq_db';
 import { withDatabasePriority } from '../query_schedule';
 import {
+  isStorageDeferrableError,
+  sqliteSetBytes,
+  storageErrorMessage,
+  withSyncFull,
+  type StorageOptimizationListener,
+} from '../storage_optimization';
+import {
   SENDER_NAME_COLUMNS,
   type GroupSenderName,
   type GroupSenderNameFilter,
@@ -59,11 +66,13 @@ export class GroupSenderNameIndex {
   private readonly groupIds = new Map<string, number>();
   private readonly uidIds = new Map<string, number>();
   private hasLegacyNames = false;
+  private deferredReported = false;
   pending = false;
 
   constructor(
     private readonly source: QqDb,
     private readonly path: string,
+    private readonly onStorageOptimization?: StorageOptimizationListener,
   ) {}
 
   close() {
@@ -117,7 +126,7 @@ export class GroupSenderNameIndex {
           /* 写锁竞争或磁盘满时保留双读，下次操作续迁 */
         }
       } else {
-        this.reclaimPages(db, false);
+        this.reclaimPages(db, false, true);
       }
       // 修复旧版本在完成时遗漏将 rebuilding 归零的历史状态。
       const rawCheckpoint = this.checkpoint(db);
@@ -202,6 +211,18 @@ export class GroupSenderNameIndex {
 
   /** 分批原子迁移旧 `names` 表到整数化 + 字典化 + WITHOUT ROWID 的 `names_v2`。 */
   private migrateLegacyNames(db: DatabaseSync): void {
+    const beforeBytes = sqliteSetBytes(this.path);
+    const totalRows = Number(
+      (db.prepare('SELECT COUNT(*) AS n FROM names').get() as { n: number } | undefined)?.n ?? 0,
+    );
+    const totalBatches = Math.max(1, Math.ceil(totalRows / MIGRATION_BATCH_SIZE));
+    this.onStorageOptimization?.({
+      type: 'start',
+      beforeBytes,
+      totalUnits: totalBatches,
+      stage: 'migrating',
+      stageLabel: '正在压缩群称呼索引…',
+    });
     const selectBatch = db.prepare(`
       SELECT rowid, groupCode, uid, uin, name, kind, first, last, generation
       FROM names
@@ -210,84 +231,151 @@ export class GroupSenderNameIndex {
     `);
     const upsert = this.upsertNameStatement(db);
     const deleteBatch = db.prepare('DELETE FROM names WHERE rowid <= ?');
-    for (;;) {
-      db.exec('BEGIN IMMEDIATE');
-      try {
-        const rows = selectBatch.all(MIGRATION_BATCH_SIZE) as Array<{
-          rowid: number;
-          groupCode: string | null;
-          uid: string;
-          uin: string | null;
-          name: string;
-          kind: string;
-          first: string;
-          last: string;
-          generation: number;
-        }>;
-        if (!rows.length) {
-          db.exec('DROP TABLE names;');
-          db.exec('COMMIT');
-          this.hasLegacyNames = false;
-          this.reclaimPages(db, true);
-          return;
+    let doneBatches = 0;
+    try {
+      withSyncFull(db, () => {
+        for (;;) {
+          db.exec('BEGIN IMMEDIATE');
+          try {
+            const rows = selectBatch.all(MIGRATION_BATCH_SIZE) as Array<{
+              rowid: number;
+              groupCode: string | null;
+              uid: string;
+              uin: string | null;
+              name: string;
+              kind: string;
+              first: string;
+              last: string;
+              generation: number;
+            }>;
+            if (!rows.length) {
+              db.exec('DROP TABLE names;');
+              db.exec('COMMIT');
+              this.hasLegacyNames = false;
+              this.deferredReported = false;
+              this.onStorageOptimization?.({
+                type: 'progress',
+                stage: 'reclaiming',
+                stageLabel: '正在回收死页…',
+              });
+              this.reclaimPages(db, true);
+              return;
+            }
+            let maxRowid = 0;
+            for (const row of rows) {
+              const rid = Number(row.rowid);
+              if (rid > maxRowid) maxRowid = rid;
+              const uidId = this.intern(db, this.uidIds, 'name_dict_uid', String(row.uid));
+              const groupId = this.intern(
+                db,
+                this.groupIds,
+                'name_dict_group',
+                row.groupCode == null ? '' : String(row.groupCode),
+              );
+              const kindCode = row.kind === 'display' ? 1 : 0;
+              const first = parseEvidenceTriple(String(row.first ?? '0:0:0'));
+              const last = parseEvidenceTriple(String(row.last ?? '0:0:0'));
+              upsert.run(
+                uidId,
+                groupId,
+                kindCode,
+                String(row.name),
+                toBigInt(row.uin),
+                first.sendTime,
+                first.msgId,
+                first.msgSeq,
+                last.sendTime,
+                last.msgId,
+                last.msgSeq,
+                Number(row.generation ?? 1),
+              );
+            }
+            deleteBatch.run(maxRowid);
+            db.exec('COMMIT');
+            doneBatches++;
+            this.onStorageOptimization?.({
+              type: 'progress',
+              doneUnits: Math.min(doneBatches, totalBatches),
+              totalUnits: totalBatches,
+              stage: 'migrating',
+            });
+          } catch (error) {
+            try {
+              db.exec('ROLLBACK');
+            } catch {
+              /* ignore */
+            }
+            this.groupIds.clear();
+            this.uidIds.clear();
+            throw error;
+          }
         }
-        let maxRowid = 0;
-        for (const row of rows) {
-          const rid = Number(row.rowid);
-          if (rid > maxRowid) maxRowid = rid;
-          const uidId = this.intern(db, this.uidIds, 'name_dict_uid', String(row.uid));
-          const groupId = this.intern(
-            db,
-            this.groupIds,
-            'name_dict_group',
-            row.groupCode == null ? '' : String(row.groupCode),
-          );
-          const kindCode = row.kind === 'display' ? 1 : 0;
-          const first = parseEvidenceTriple(String(row.first ?? '0:0:0'));
-          const last = parseEvidenceTriple(String(row.last ?? '0:0:0'));
-          upsert.run(
-            uidId,
-            groupId,
-            kindCode,
-            String(row.name),
-            toBigInt(row.uin),
-            first.sendTime,
-            first.msgId,
-            first.msgSeq,
-            last.sendTime,
-            last.msgId,
-            last.msgSeq,
-            Number(row.generation ?? 1),
-          );
+      });
+      const afterBytes = sqliteSetBytes(this.path);
+      this.onStorageOptimization?.({
+        type: 'complete',
+        beforeBytes,
+        afterBytes,
+        reclaimedBytes: Math.max(0, beforeBytes - afterBytes),
+      });
+    } catch (error) {
+      const reason = storageErrorMessage(error);
+      if (isStorageDeferrableError(error)) {
+        if (!this.deferredReported) {
+          this.deferredReported = true;
+          this.onStorageOptimization?.({ type: 'deferred', reason, beforeBytes });
         }
-        deleteBatch.run(maxRowid);
-        db.exec('COMMIT');
-      } catch (error) {
-        try {
-          db.exec('ROLLBACK');
-        } catch {
-          /* ignore */
-        }
-        this.groupIds.clear();
-        this.uidIds.clear();
-        throw error;
+      } else {
+        this.onStorageOptimization?.({ type: 'failed', reason });
       }
+      throw error;
     }
   }
 
-  private reclaimPages(db: DatabaseSync, force: boolean): void {
+  private reclaimPages(db: DatabaseSync, force: boolean, emitStandalone = false): void {
     try {
       const mode = Number(
         (db.prepare('PRAGMA auto_vacuum').get() as { auto_vacuum: number }).auto_vacuum,
       );
       if (mode !== 2) {
-        db.exec('PRAGMA auto_vacuum=INCREMENTAL; VACUUM;');
+        const beforeBytes = emitStandalone ? sqliteSetBytes(this.path) : undefined;
+        if (emitStandalone) {
+          this.onStorageOptimization?.({
+            type: 'start',
+            beforeBytes,
+            stage: 'reclaiming',
+            stageLabel: '正在回收死页…',
+          });
+        }
+        withSyncFull(db, () => {
+          db.exec('PRAGMA auto_vacuum=INCREMENTAL; VACUUM;');
+        });
+        if (emitStandalone) {
+          const afterBytes = sqliteSetBytes(this.path);
+          this.onStorageOptimization?.({
+            type: 'complete',
+            beforeBytes,
+            afterBytes,
+            reclaimedBytes:
+              beforeBytes !== undefined ? Math.max(0, beforeBytes - afterBytes) : undefined,
+          });
+        }
       } else if (force) {
-        db.exec(
-          'PRAGMA wal_checkpoint(TRUNCATE); PRAGMA incremental_vacuum; PRAGMA wal_checkpoint(TRUNCATE);',
-        );
+        withSyncFull(db, () => {
+          db.exec(
+            'PRAGMA wal_checkpoint(TRUNCATE); PRAGMA incremental_vacuum; PRAGMA wal_checkpoint(TRUNCATE);',
+          );
+        });
       }
-    } catch {
+    } catch (error) {
+      if (emitStandalone && isStorageDeferrableError(error) && !this.deferredReported) {
+        this.deferredReported = true;
+        this.onStorageOptimization?.({
+          type: 'deferred',
+          reason: storageErrorMessage(error),
+          beforeBytes: sqliteSetBytes(this.path),
+        });
+      }
       /* 并发读锁或磁盘空间不足时延后回收 */
     }
   }

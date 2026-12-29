@@ -28,6 +28,7 @@ import {
   type RecallConvSummary,
   type RecallCursor,
   type RecallLogRow,
+  type StorageOptimizationListener,
 } from '@weq/db';
 import { isDatalineUid } from '@weq/codec';
 import { type AccountSession, algoFor } from '@weq/account';
@@ -133,6 +134,7 @@ export interface AntiRecallOptions {
   archivePath?: string;
   messageWatch?: Pick<DbWatchService, 'mount'>;
   onArchiveChanged?: (message: GapFetchedMessage) => void;
+  onStorageOptimization?: StorageOptimizationListener;
   preferences?: PreferencePersistence<AntiRecallConfig>;
   notificationsEnabled?: () => boolean;
   /** 可选自定义撤回通知范围判断；省略时回退至旧 `config.notifyTargets` 白名单。 */
@@ -287,6 +289,7 @@ export class AntiRecallService {
           });
           opts.onArchiveChanged?.(message);
         },
+        opts.onStorageOptimization,
       );
   }
 

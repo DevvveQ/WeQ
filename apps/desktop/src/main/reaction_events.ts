@@ -2,6 +2,13 @@ import { existsSync, mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
+import {
+  isStorageDeferrableError,
+  sqliteSetBytes,
+  storageErrorMessage,
+  withSyncFull,
+  type StorageOptimizationListener,
+} from '@weq/db';
 import type { ReactionEventWire } from '../shared/reaction_events';
 
 const requireHere = createRequire(import.meta.url);
@@ -24,6 +31,7 @@ export interface ReactionEventStoreOptions {
   coldArchiveAfterSec?: number;
   /** 单群冷记录至少累计多少行才打包成冷块，避免零散小块产生负收益（默认 64）。 */
   minArchiveChunkRows?: number;
+  onStorageOptimization?: StorageOptimizationListener;
 }
 
 const MAX_SQLITE_INT64 = 9223372036854775807n;
@@ -199,10 +207,12 @@ export class ReactionEventStore {
   private db?: DatabaseSync;
   private dicts?: ReactionDicts;
   private hasLegacyTable = false;
+  private deferredReported = false;
   private hasColdChunks = false;
   private writesSinceArchive = 0;
   private readonly coldArchiveAfterSec: number;
   private readonly minArchiveChunkRows: number;
+  private readonly onStorageOptimization?: StorageOptimizationListener;
   private readonly chunkCache = new Map<number, ColdReactionTuple[]>();
 
   constructor(
@@ -211,6 +221,7 @@ export class ReactionEventStore {
   ) {
     this.coldArchiveAfterSec = options?.coldArchiveAfterSec ?? DEFAULT_COLD_ARCHIVE_AFTER_SEC;
     this.minArchiveChunkRows = options?.minArchiveChunkRows ?? DEFAULT_MIN_ARCHIVE_CHUNK_ROWS;
+    this.onStorageOptimization = options?.onStorageOptimization;
   }
 
   private hasStore(): boolean {
@@ -310,7 +321,7 @@ export class ReactionEventStore {
         }
       } else {
         db.prepare("INSERT OR IGNORE INTO schema_meta(key, value) VALUES('version', '2')").run();
-        this.reclaimPages(db, false);
+        this.reclaimPages(db, false, true);
       }
       this.syncNextId(db);
       this.hasColdChunks = Boolean(db.prepare('SELECT 1 FROM reaction_cold_chunks LIMIT 1').get());
@@ -371,6 +382,19 @@ export class ReactionEventStore {
   /** 分批原子迁移旧 `reaction_events` 宽表至字典化 v2 表，并在完成后清理旧表与回收死页。 */
   private migrateLegacy(db: DatabaseSync, maxBatches = Number.POSITIVE_INFINITY): boolean {
     const dicts = this.dicts!;
+    const beforeBytes = sqliteSetBytes(this.path);
+    const totalRows = Number(
+      (db.prepare('SELECT COUNT(*) AS n FROM reaction_events').get() as { n: number } | undefined)
+        ?.n ?? 0,
+    );
+    const totalBatches = Math.max(1, Math.ceil(totalRows / MIGRATION_BATCH_SIZE));
+    this.onStorageOptimization?.({
+      type: 'start',
+      beforeBytes,
+      totalUnits: totalBatches,
+      stage: 'migrating',
+      stageLabel: '正在压缩表态事件库…',
+    });
     const selectBatch = db.prepare(`
       SELECT id, group_code, CAST(target_seq AS TEXT) AS target_seq, emoji_code, operator_uid,
              added, event_time, target_sender_uid, target_sender_uin, target_is_self
@@ -387,82 +411,169 @@ export class ReactionEventStore {
     const deleteBatch = db.prepare('DELETE FROM reaction_events WHERE id <= ?');
 
     let batches = 0;
-    while (batches < maxBatches) {
-      db.exec('BEGIN IMMEDIATE');
-      try {
-        const rows = selectBatch.all(MIGRATION_BATCH_SIZE) as Array<{
-          id: number;
-          group_code: string;
-          target_seq: string;
-          emoji_code: string;
-          operator_uid: string;
-          added: number;
-          event_time: number;
-          target_sender_uid: string;
-          target_sender_uin: string;
-          target_is_self: number;
-        }>;
-        if (!rows.length) {
-          db.exec('DROP TABLE reaction_events;');
-          db.prepare("INSERT OR REPLACE INTO schema_meta(key, value) VALUES('version', '2')").run();
-          db.exec('COMMIT');
-          this.hasLegacyTable = false;
-          this.reclaimPages(db, true);
-          return true;
+    try {
+      return withSyncFull(db, () => {
+        while (batches < maxBatches) {
+          db.exec('BEGIN IMMEDIATE');
+          try {
+            const rows = selectBatch.all(MIGRATION_BATCH_SIZE) as Array<{
+              id: number;
+              group_code: string;
+              target_seq: string;
+              emoji_code: string;
+              operator_uid: string;
+              added: number;
+              event_time: number;
+              target_sender_uid: string;
+              target_sender_uin: string;
+              target_is_self: number;
+            }>;
+            if (!rows.length) {
+              db.exec('DROP TABLE reaction_events;');
+              db.prepare(
+                "INSERT OR REPLACE INTO schema_meta(key, value) VALUES('version', '2')",
+              ).run();
+              db.exec('COMMIT');
+              this.hasLegacyTable = false;
+              this.deferredReported = false;
+              this.onStorageOptimization?.({
+                type: 'progress',
+                stage: 'reclaiming',
+                stageLabel: '正在回收死页…',
+              });
+              this.reclaimPages(db, true);
+              const afterBytes = sqliteSetBytes(this.path);
+              this.onStorageOptimization?.({
+                type: 'complete',
+                beforeBytes,
+                afterBytes,
+                reclaimedBytes: Math.max(0, beforeBytes - afterBytes),
+              });
+              return true;
+            }
+            let maxId = 0;
+            for (const row of rows) {
+              const id = Number(row.id);
+              if (id > maxId) maxId = id;
+              insertV2.run(
+                id,
+                dicts.group.intern(String(row.group_code)),
+                BigInt(row.target_seq),
+                dicts.emoji.intern(String(row.emoji_code)),
+                dicts.actor.intern(String(row.operator_uid ?? ''), ''),
+                Number(row.added) ? 1 : 0,
+                Number(row.event_time),
+                dicts.actor.intern(
+                  String(row.target_sender_uid ?? ''),
+                  String(row.target_sender_uin ?? ''),
+                ),
+                Number(row.target_is_self) ? 1 : 0,
+              );
+            }
+            deleteBatch.run(maxId);
+            db.exec('COMMIT');
+            batches++;
+            this.onStorageOptimization?.({
+              type: 'progress',
+              doneUnits: Math.min(batches, totalBatches),
+              totalUnits: totalBatches,
+              stage: 'migrating',
+            });
+          } catch (error) {
+            try {
+              db.exec('ROLLBACK');
+            } catch {
+              /* ignore */
+            }
+            this.clearCaches();
+            throw error;
+          }
         }
-        let maxId = 0;
-        for (const row of rows) {
-          const id = Number(row.id);
-          if (id > maxId) maxId = id;
-          insertV2.run(
-            id,
-            dicts.group.intern(String(row.group_code)),
-            BigInt(row.target_seq),
-            dicts.emoji.intern(String(row.emoji_code)),
-            dicts.actor.intern(String(row.operator_uid ?? ''), ''),
-            Number(row.added) ? 1 : 0,
-            Number(row.event_time),
-            dicts.actor.intern(
-              String(row.target_sender_uid ?? ''),
-              String(row.target_sender_uin ?? ''),
-            ),
-            Number(row.target_is_self) ? 1 : 0,
-          );
+        this.hasLegacyTable = Boolean(
+          db
+            .prepare(
+              "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'reaction_events'",
+            )
+            .get(),
+        );
+        if (!this.hasLegacyTable) {
+          this.deferredReported = false;
+          const afterBytes = sqliteSetBytes(this.path);
+          this.onStorageOptimization?.({
+            type: 'complete',
+            beforeBytes,
+            afterBytes,
+            reclaimedBytes: Math.max(0, beforeBytes - afterBytes),
+          });
+        } else {
+          this.onStorageOptimization?.({
+            type: 'deferred',
+            reason: '本轮已达到分批上限，剩余记录稍后继续迁移',
+            beforeBytes,
+          });
         }
-        deleteBatch.run(maxId);
-        db.exec('COMMIT');
-        batches++;
-      } catch (error) {
-        try {
-          db.exec('ROLLBACK');
-        } catch {
-          /* ignore */
+        return !this.hasLegacyTable;
+      });
+    } catch (error) {
+      const reason = storageErrorMessage(error);
+      if (isStorageDeferrableError(error)) {
+        if (!this.deferredReported) {
+          this.deferredReported = true;
+          this.onStorageOptimization?.({ type: 'deferred', reason, beforeBytes });
         }
-        this.clearCaches();
-        throw error;
+      } else {
+        this.onStorageOptimization?.({ type: 'failed', reason });
       }
+      throw error;
     }
-    this.hasLegacyTable = Boolean(
-      db
-        .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'reaction_events'")
-        .get(),
-    );
-    return !this.hasLegacyTable;
   }
 
-  private reclaimPages(db: DatabaseSync, force: boolean): void {
+  private reclaimPages(db: DatabaseSync, force: boolean, emitStandalone = false): void {
+    let startedStandalone = false;
+    const beforeBytes = emitStandalone ? sqliteSetBytes(this.path) : undefined;
     try {
       const mode = Number(
         (db.prepare('PRAGMA auto_vacuum').get() as { auto_vacuum: number }).auto_vacuum,
       );
       if (mode !== 2) {
-        db.exec('PRAGMA auto_vacuum = INCREMENTAL; VACUUM;');
+        if (emitStandalone) {
+          startedStandalone = true;
+          this.onStorageOptimization?.({
+            type: 'start',
+            beforeBytes,
+            stage: 'reclaiming',
+            stageLabel: '正在回收死页…',
+          });
+        }
+        withSyncFull(db, () => {
+          db.exec('PRAGMA auto_vacuum = INCREMENTAL; VACUUM;');
+        });
+        if (startedStandalone) {
+          const afterBytes = sqliteSetBytes(this.path);
+          this.onStorageOptimization?.({
+            type: 'complete',
+            beforeBytes,
+            afterBytes,
+            reclaimedBytes:
+              beforeBytes !== undefined ? Math.max(0, beforeBytes - afterBytes) : undefined,
+          });
+        }
       } else if (force) {
-        db.exec(
-          'PRAGMA wal_checkpoint(TRUNCATE); PRAGMA incremental_vacuum; PRAGMA wal_checkpoint(TRUNCATE);',
-        );
+        withSyncFull(db, () => {
+          db.exec(
+            'PRAGMA wal_checkpoint(TRUNCATE); PRAGMA incremental_vacuum; PRAGMA wal_checkpoint(TRUNCATE);',
+          );
+        });
       }
-    } catch {
+    } catch (error) {
+      if (startedStandalone && isStorageDeferrableError(error) && !this.deferredReported) {
+        this.deferredReported = true;
+        this.onStorageOptimization?.({
+          type: 'deferred',
+          reason: storageErrorMessage(error),
+          beforeBytes,
+        });
+      }
       /* 并发读锁或磁盘满时延迟回收 */
     }
   }

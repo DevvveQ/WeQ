@@ -1,5 +1,12 @@
 import type { DatabaseSync, StatementSync } from 'node:sqlite';
 import type { SqlRow } from '@weq/native';
+import {
+  isStorageDeferrableError,
+  sqliteSetBytes,
+  storageErrorMessage,
+  withSyncFull,
+  type StorageOptimizationListener,
+} from '../storage_optimization';
 import { readSenderNames } from './group_sender_history';
 import type { ProfileNameFilter } from './profile_sender_name_periods';
 
@@ -141,7 +148,10 @@ class BlockDict {
   }
 }
 
-export function createSenderNameBlockTables(db: DatabaseSync) {
+export function createSenderNameBlockTables(
+  db: DatabaseSync,
+  options?: { dbPath?: string; onStorageOptimization?: StorageOptimizationListener },
+) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS sh_dict_target (id INTEGER PRIMARY KEY, val TEXT UNIQUE NOT NULL);
     CREATE TABLE IF NOT EXISTS sh_dict_scope (id INTEGER PRIMARY KEY, val TEXT UNIQUE NOT NULL);
@@ -153,7 +163,7 @@ export function createSenderNameBlockTables(db: DatabaseSync) {
   }>;
   const hasLegacyLayout = blocksInfo.some((col) => col.name === 'target');
   if (hasLegacyLayout) {
-    migrateLegacyBlockTables(db);
+    migrateLegacyBlockTables(db, options);
     return;
   }
 
@@ -214,14 +224,27 @@ export function createSenderNameBlockTables(db: DatabaseSync) {
   `);
 }
 
-function migrateLegacyBlockTables(db: DatabaseSync) {
+function migrateLegacyBlockTables(
+  db: DatabaseSync,
+  options?: { dbPath?: string; onStorageOptimization?: StorageOptimizationListener },
+) {
+  const onEvent = options?.onStorageOptimization;
+  const beforeBytes = options?.dbPath ? sqliteSetBytes(options.dbPath) : undefined;
+  onEvent?.({
+    type: 'start',
+    beforeBytes,
+    stage: 'migrating',
+    stageLabel: '正在压缩群称呼索引…',
+  });
   const targetDict = new BlockDict(db, 'sh_dict_target');
   const scopeDict = new BlockDict(db, 'sh_dict_scope');
   const nameDict = new BlockDict(db, 'sh_dict_name');
 
-  db.exec('BEGIN IMMEDIATE');
   try {
-    db.exec(`
+    withSyncFull(db, () => {
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        db.exec(`
       CREATE TABLE IF NOT EXISTS sender_history_blocks_v2 (
         id INTEGER PRIMARY KEY,
         target_id INTEGER NOT NULL,
@@ -264,123 +287,123 @@ function migrateLegacyBlockTables(db: DatabaseSync) {
       ) WITHOUT ROWID;
     `);
 
-    const insBlock = db.prepare(
-      'INSERT OR REPLACE INTO sender_history_blocks_v2(id, target_id, scope_id, fence, count) VALUES(?,?,?,?,?)',
-    );
-    for (const b of db
-      .prepare('SELECT id, target, scope, fence, count FROM sender_history_blocks')
-      .iterate() as Iterable<{
-      id: number;
-      target: string;
-      scope: string;
-      fence: string;
-      count: number;
-    }>) {
-      const fenceBlob = b.fence
-        ? encodePointBlob(parseLegacyPointText(String(b.fence)))
-        : EMPTY_FENCE;
-      insBlock.run(
-        Number(b.id),
-        targetDict.intern(String(b.target)),
-        scopeDict.intern(String(b.scope)),
-        fenceBlob,
-        Number(b.count),
-      );
-    }
+        const insBlock = db.prepare(
+          'INSERT OR REPLACE INTO sender_history_blocks_v2(id, target_id, scope_id, fence, count) VALUES(?,?,?,?,?)',
+        );
+        for (const b of db
+          .prepare('SELECT id, target, scope, fence, count FROM sender_history_blocks')
+          .iterate() as Iterable<{
+          id: number;
+          target: string;
+          scope: string;
+          fence: string;
+          count: number;
+        }>) {
+          const fenceBlob = b.fence
+            ? encodePointBlob(parseLegacyPointText(String(b.fence)))
+            : EMPTY_FENCE;
+          insBlock.run(
+            Number(b.id),
+            targetDict.intern(String(b.target)),
+            scopeDict.intern(String(b.scope)),
+            fenceBlob,
+            Number(b.count),
+          );
+        }
 
-    const hasObs = Boolean(
-      db
-        .prepare(
-          "SELECT 1 FROM sqlite_master WHERE type='table' AND name='sender_history_observations'",
-        )
-        .get(),
-    );
-    if (hasObs) {
-      const insObs = db.prepare(`
+        const hasObs = Boolean(
+          db
+            .prepare(
+              "SELECT 1 FROM sqlite_master WHERE type='table' AND name='sender_history_observations'",
+            )
+            .get(),
+        );
+        if (hasObs) {
+          const insObs = db.prepare(`
         INSERT OR REPLACE INTO sender_history_observations_v2(
           target_id, msg_group, msg_id, scope_id, name_id, send_time, msg_seq, uin, block, generation
         ) VALUES(?,?,?,?,?,?,?,?,?,?)
       `);
-      for (const o of db
-        .prepare(
-          'SELECT target, message, scope, name, point, uin, block, generation FROM sender_history_observations',
-        )
-        .iterate() as Iterable<{
-        target: string;
-        message: string;
-        scope: string;
-        name: string;
-        point: string;
-        uin: string;
-        block: number;
-        generation: number;
-      }>) {
-        const msg = parseMessageKey(String(o.message));
-        const pt = parseLegacyPointText(String(o.point));
-        insObs.run(
-          targetDict.intern(String(o.target)),
-          msg.msgGroup,
-          msg.msgId,
-          scopeDict.intern(String(o.scope)),
-          nameDict.intern(String(o.name)),
-          pt.sendTime,
-          pt.msgSeq,
-          toBigInt(o.uin),
-          Number(o.block),
-          Number(o.generation),
+          for (const o of db
+            .prepare(
+              'SELECT target, message, scope, name, point, uin, block, generation FROM sender_history_observations',
+            )
+            .iterate() as Iterable<{
+            target: string;
+            message: string;
+            scope: string;
+            name: string;
+            point: string;
+            uin: string;
+            block: number;
+            generation: number;
+          }>) {
+            const msg = parseMessageKey(String(o.message));
+            const pt = parseLegacyPointText(String(o.point));
+            insObs.run(
+              targetDict.intern(String(o.target)),
+              msg.msgGroup,
+              msg.msgId,
+              scopeDict.intern(String(o.scope)),
+              nameDict.intern(String(o.name)),
+              pt.sendTime,
+              pt.msgSeq,
+              toBigInt(o.uin),
+              Number(o.block),
+              Number(o.generation),
+            );
+          }
+        }
+
+        const insRun = db.prepare(
+          'INSERT OR REPLACE INTO sender_history_runs_v2(block, target_id, scope_id, name_id, first, last, uin) VALUES(?,?,?,?,?,?,?)',
         );
-      }
-    }
+        for (const r of db
+          .prepare('SELECT block, target, scope, name, first, last, uin FROM sender_history_runs')
+          .iterate() as Iterable<{
+          block: number;
+          target: string;
+          scope: string;
+          name: string;
+          first: string;
+          last: string;
+          uin: string;
+        }>) {
+          insRun.run(
+            Number(r.block),
+            targetDict.intern(String(r.target)),
+            scopeDict.intern(String(r.scope)),
+            nameDict.intern(String(r.name)),
+            encodePointBlob(parseLegacyPointText(String(r.first))),
+            encodePointBlob(parseLegacyPointText(String(r.last))),
+            toBigInt(r.uin),
+          );
+        }
 
-    const insRun = db.prepare(
-      'INSERT OR REPLACE INTO sender_history_runs_v2(block, target_id, scope_id, name_id, first, last, uin) VALUES(?,?,?,?,?,?,?)',
-    );
-    for (const r of db
-      .prepare('SELECT block, target, scope, name, first, last, uin FROM sender_history_runs')
-      .iterate() as Iterable<{
-      block: number;
-      target: string;
-      scope: string;
-      name: string;
-      first: string;
-      last: string;
-      uin: string;
-    }>) {
-      insRun.run(
-        Number(r.block),
-        targetDict.intern(String(r.target)),
-        scopeDict.intern(String(r.scope)),
-        nameDict.intern(String(r.name)),
-        encodePointBlob(parseLegacyPointText(String(r.first))),
-        encodePointBlob(parseLegacyPointText(String(r.last))),
-        toBigInt(r.uin),
-      );
-    }
+        const insName = db.prepare(
+          'INSERT OR REPLACE INTO sender_history_names_v2(target_id, scope_id, name_id, first, last, uin) VALUES(?,?,?,?,?,?)',
+        );
+        for (const n of db
+          .prepare('SELECT target, scope, name, first, last, uin FROM sender_history_names')
+          .iterate() as Iterable<{
+          target: string;
+          scope: string;
+          name: string;
+          first: string;
+          last: string;
+          uin: string;
+        }>) {
+          insName.run(
+            targetDict.intern(String(n.target)),
+            scopeDict.intern(String(n.scope)),
+            nameDict.intern(String(n.name)),
+            encodePointBlob(parseLegacyPointText(String(n.first))),
+            encodePointBlob(parseLegacyPointText(String(n.last))),
+            toBigInt(n.uin),
+          );
+        }
 
-    const insName = db.prepare(
-      'INSERT OR REPLACE INTO sender_history_names_v2(target_id, scope_id, name_id, first, last, uin) VALUES(?,?,?,?,?,?)',
-    );
-    for (const n of db
-      .prepare('SELECT target, scope, name, first, last, uin FROM sender_history_names')
-      .iterate() as Iterable<{
-      target: string;
-      scope: string;
-      name: string;
-      first: string;
-      last: string;
-      uin: string;
-    }>) {
-      insName.run(
-        targetDict.intern(String(n.target)),
-        scopeDict.intern(String(n.scope)),
-        nameDict.intern(String(n.name)),
-        encodePointBlob(parseLegacyPointText(String(n.first))),
-        encodePointBlob(parseLegacyPointText(String(n.last))),
-        toBigInt(n.uin),
-      );
-    }
-
-    db.exec(`
+        db.exec(`
       DROP TABLE IF EXISTS sender_history_observations;
       DROP TABLE IF EXISTS sender_history_runs;
       DROP TABLE IF EXISTS sender_history_names;
@@ -402,23 +425,48 @@ function migrateLegacyBlockTables(db: DatabaseSync) {
       CREATE INDEX IF NOT EXISTS sender_history_names_order
         ON sender_history_names(target_id, scope_id, last DESC, name_id);
     `);
-    db.exec('COMMIT');
+        db.exec('COMMIT');
+      } catch (error) {
+        try {
+          db.exec('ROLLBACK');
+        } catch {
+          /* ignore */
+        }
+        throw error;
+      }
+      onEvent?.({
+        type: 'progress',
+        stage: 'reclaiming',
+        stageLabel: '正在回收死页…',
+      });
+      try {
+        const mode = Number(
+          (db.prepare('PRAGMA auto_vacuum').get() as { auto_vacuum: number }).auto_vacuum,
+        );
+        if (mode !== 2) db.exec('PRAGMA auto_vacuum=INCREMENTAL; VACUUM;');
+        else db.exec('PRAGMA wal_checkpoint(TRUNCATE); PRAGMA incremental_vacuum;');
+      } catch {
+        /* ignore */
+      }
+    });
+    const afterBytes = options?.dbPath ? sqliteSetBytes(options.dbPath) : undefined;
+    onEvent?.({
+      type: 'complete',
+      beforeBytes,
+      afterBytes,
+      reclaimedBytes:
+        beforeBytes !== undefined && afterBytes !== undefined
+          ? Math.max(0, beforeBytes - afterBytes)
+          : undefined,
+    });
   } catch (error) {
-    try {
-      db.exec('ROLLBACK');
-    } catch {
-      /* ignore */
+    const reason = storageErrorMessage(error);
+    if (isStorageDeferrableError(error)) {
+      onEvent?.({ type: 'deferred', reason, beforeBytes });
+    } else {
+      onEvent?.({ type: 'failed', reason });
     }
     throw error;
-  }
-  try {
-    const mode = Number(
-      (db.prepare('PRAGMA auto_vacuum').get() as { auto_vacuum: number }).auto_vacuum,
-    );
-    if (mode !== 2) db.exec('PRAGMA auto_vacuum=INCREMENTAL; VACUUM;');
-    else db.exec('PRAGMA wal_checkpoint(TRUNCATE); PRAGMA incremental_vacuum;');
-  } catch {
-    /* ignore */
   }
 }
 

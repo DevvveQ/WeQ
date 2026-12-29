@@ -5,6 +5,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import type { SqlRow } from '@weq/native';
 import type { QqDb } from '../qq_db';
 import { databaseRequestSignal, withDatabasePriority } from '../query_schedule';
+import type { StorageOptimizationListener } from '../storage_optimization';
 import { type GroupSenderName, readSenderNames } from './group_sender_history';
 import type { ProfileNameFilter } from './profile_sender_name_periods';
 import { createSenderNameBlockTables, SenderNameBlocks } from './sender_name_blocks';
@@ -62,6 +63,7 @@ export class GroupSenderPeriodIndex {
   constructor(
     private readonly qq: QqDb,
     private readonly path: string,
+    private readonly onStorageOptimization?: StorageOptimizationListener,
   ) {}
 
   close() {
@@ -457,7 +459,10 @@ export class GroupSenderPeriodIndex {
           generation INTEGER NOT NULL, version INTEGER NOT NULL, updated INTEGER NOT NULL, accessed INTEGER NOT NULL
         ) WITHOUT ROWID;
       `);
-      createSenderNameBlockTables(db);
+      createSenderNameBlockTables(db, {
+        dbPath: this.path,
+        onStorageOptimization: this.onStorageOptimization,
+      });
       this.legacy = Boolean(
         db.prepare(`SELECT 1 FROM sqlite_master WHERE name='profile_name_targets'`).get(),
       );

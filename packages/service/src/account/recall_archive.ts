@@ -3,7 +3,15 @@ import { createRequire } from 'node:module';
 import { dirname } from 'node:path';
 import type { NtHelperBinding, SqlValue } from '@weq/native';
 import type { C2cMsg, GroupMsg } from '@weq/db';
-import { scheduleDatabase } from '@weq/db';
+import {
+  isStorageDeferrableError,
+  scheduleDatabase,
+  sqliteSetBytes,
+  storageErrorMessage,
+  withSyncFull,
+  withSyncFullAsync,
+  type StorageOptimizationListener,
+} from '@weq/db';
 import { decodeMessage } from '@weqbot/protocol';
 import { decodePushEnvelope } from '@weqbot/protocol/push';
 import { wrapClientMessage } from '@weqbot/protocol/qq-sync';
@@ -103,6 +111,7 @@ export class RecallArchive {
     readonly path: string,
     private readonly protects: (kind: 'c2c' | 'group', conv: string) => boolean,
     private readonly onRecall: (message: GapFetchedMessage) => void,
+    private readonly onStorageOptimization?: StorageOptimizationListener,
   ) {}
 
   private getCachedChunk(chunkId: number): string[] | undefined {
@@ -154,8 +163,16 @@ export class RecallArchive {
 
   private async prepare() {
     this.ready ??= (async () => {
+      const existedBefore = existsSync(this.path) && sqliteSetBytes(this.path) > 0;
       mkdirSync(dirname(this.path), { recursive: true });
       if (!existsSync(this.path)) writeFileSync(this.path, '', { flag: 'wx', mode: 0o600 });
+      if (!existedBefore) {
+        try {
+          await this.nt.executeSqlWrite(this.path, 'PRAGMA auto_vacuum = INCREMENTAL', null);
+        } catch {
+          /* 新库设置失败时沿用后续兜底 */
+        }
+      }
       await this.nt.executeSqlWrite(
         this.path,
         `CREATE TABLE IF NOT EXISTS recall_snapshot (
@@ -316,13 +333,67 @@ export class RecallArchive {
       );
       await this.prepareRetention();
 
+      const legacyCountRows = existedBefore
+        ? await this.nt.executeSql(
+            this.path,
+            'SELECT COUNT(*) FROM recall_snapshot WHERE recalled = 1',
+            null,
+          )
+        : [];
+      const legacyRecalledCount = Number(legacyCountRows[0]?.[0] ?? 0);
+      const hasLegacyWork = existedBefore && (legacyRecalledCount > 0 || droppedDupIndex);
+      const beforeBytes = hasLegacyWork ? sqliteSetBytes(this.path) : undefined;
       let migrated = 0;
+      let migrationDeferred: string | undefined;
+      if (hasLegacyWork) {
+        const totalBatches =
+          legacyRecalledCount > 0
+            ? Math.max(1, Math.ceil(legacyRecalledCount / COLD_CHUNK_SIZE))
+            : undefined;
+        this.onStorageOptimization?.({
+          type: 'start',
+          beforeBytes,
+          ...(totalBatches !== undefined ? { totalUnits: totalBatches } : {}),
+          stage: legacyRecalledCount > 0 ? 'migrating' : 'reclaiming',
+          stageLabel: legacyRecalledCount > 0 ? '正在归档旧防撤回记录…' : '正在回收死页…',
+        });
+      }
       try {
-        migrated = await this.migrateLegacyRecalledRows();
-      } catch {
+        migrated = await this.migrateLegacyRecalledRows(
+          legacyRecalledCount > 0
+            ? Math.max(1, Math.ceil(legacyRecalledCount / COLD_CHUNK_SIZE))
+            : undefined,
+        );
+      } catch (error) {
+        if (hasLegacyWork) {
+          const reason = storageErrorMessage(error);
+          if (isStorageDeferrableError(error)) {
+            migrationDeferred = reason;
+            this.onStorageOptimization?.({ type: 'deferred', reason, beforeBytes });
+          } else {
+            this.onStorageOptimization?.({ type: 'failed', reason });
+          }
+        }
         /* 遇锁竞争或低磁盘时保留双读，留待下次打开续迁 */
       }
-      await this.reclaimDiskSpace(droppedDupIndex || migrated > 0);
+      if (hasLegacyWork && !migrationDeferred) {
+        this.onStorageOptimization?.({
+          type: 'progress',
+          stage: 'reclaiming',
+          stageLabel: '正在回收死页…',
+        });
+      }
+      await this.reclaimDiskSpace(droppedDupIndex || migrated > 0, !hasLegacyWork && existedBefore);
+      if (hasLegacyWork && !migrationDeferred) {
+        const afterBytes = sqliteSetBytes(this.path);
+        this.onStorageOptimization?.({
+          type: 'complete',
+          beforeBytes,
+          afterBytes,
+          reclaimedBytes:
+            beforeBytes !== undefined ? Math.max(0, beforeBytes - afterBytes) : undefined,
+        });
+      }
     })().catch((error) => {
       this.ready = undefined;
       throw error;
@@ -336,50 +407,71 @@ export class RecallArchive {
    * 2. 再写 `recall_cold_index`；
    * 3. 最后删除 `recall_snapshot` 中对应 `recalled=1` 行。
    */
-  private async migrateLegacyRecalledRows(): Promise<number> {
+  private async migrateLegacyRecalledRows(totalBatches?: number): Promise<number> {
     let moved = 0;
-    for (;;) {
-      const rows = await this.nt.executeSql(
-        this.path,
-        `SELECT identity, kind, conv, msg_id, seq, sender,
-                COALESCE(CAST(json_extract(payload,'$.sendTime') AS INTEGER), 0) AS send_time,
-                payload
-         FROM recall_snapshot
-         WHERE recalled = 1
-         ORDER BY kind, conv, seq, send_time, msg_id
-         LIMIT ${COLD_CHUNK_SIZE}`,
-        null,
-      );
-      if (!rows.length) break;
-      const allRecords = rows.map((r) => ({
-        identity: String(r[0]),
-        kind: String(r[1] ?? ''),
-        conv: String(r[2] ?? ''),
-        msgId: String(r[3] ?? ''),
-        seq: BigInt(String(r[4] ?? 0)),
-        sender: String(r[5] ?? ''),
-        sendTime: toSafeInt(r[6]),
-        payload: String(r[7] ?? '{}'),
-      }));
-      const allIds = allRecords.map((r) => r.identity);
-      const alreadyMigrated = new Set<string>();
-      const existingCold = await this.nt.executeSql(
-        this.path,
-        `SELECT identity FROM recall_cold_index WHERE identity IN (${allIds.map(() => '?').join(',')})`,
-        allIds,
-      );
-      for (const [id] of existingCold) alreadyMigrated.add(String(id));
-      const pendingRecords = allRecords.filter((r) => !alreadyMigrated.has(r.identity));
-      if (pendingRecords.length > 0) {
-        await this.writeColdChunk(pendingRecords);
-      }
-      await this.nt.executeSqlWrite(
-        this.path,
-        `DELETE FROM recall_snapshot WHERE recalled = 1 AND identity IN (${allIds.map(() => '?').join(',')})`,
-        allIds,
-      );
-      moved += allRecords.length;
-    }
+    let batches = 0;
+    const firstProbe = await this.nt.executeSql(
+      this.path,
+      'SELECT 1 FROM recall_snapshot WHERE recalled = 1 LIMIT 1',
+      null,
+    );
+    if (!firstProbe.length) return 0;
+    await withSyncFullAsync(
+      (sql) => this.nt.executeSqlWrite(this.path, sql, null),
+      async () => {
+        for (;;) {
+          const rows = await this.nt.executeSql(
+            this.path,
+            `SELECT identity, kind, conv, msg_id, seq, sender,
+                    COALESCE(CAST(json_extract(payload,'$.sendTime') AS INTEGER), 0) AS send_time,
+                    payload
+             FROM recall_snapshot
+             WHERE recalled = 1
+             ORDER BY kind, conv, seq, send_time, msg_id
+             LIMIT ${COLD_CHUNK_SIZE}`,
+            null,
+          );
+          if (!rows.length) break;
+          const allRecords = rows.map((r) => ({
+            identity: String(r[0]),
+            kind: String(r[1] ?? ''),
+            conv: String(r[2] ?? ''),
+            msgId: String(r[3] ?? ''),
+            seq: BigInt(String(r[4] ?? 0)),
+            sender: String(r[5] ?? ''),
+            sendTime: toSafeInt(r[6]),
+            payload: String(r[7] ?? '{}'),
+          }));
+          const allIds = allRecords.map((r) => r.identity);
+          const alreadyMigrated = new Set<string>();
+          const existingCold = await this.nt.executeSql(
+            this.path,
+            `SELECT identity FROM recall_cold_index WHERE identity IN (${allIds.map(() => '?').join(',')})`,
+            allIds,
+          );
+          for (const [id] of existingCold) alreadyMigrated.add(String(id));
+          const pendingRecords = allRecords.filter((r) => !alreadyMigrated.has(r.identity));
+          if (pendingRecords.length > 0) {
+            await this.writeColdChunk(pendingRecords);
+          }
+          await this.nt.executeSqlWrite(
+            this.path,
+            `DELETE FROM recall_snapshot WHERE recalled = 1 AND identity IN (${allIds.map(() => '?').join(',')})`,
+            allIds,
+          );
+          moved += allRecords.length;
+          batches++;
+          if (totalBatches !== undefined) {
+            this.onStorageOptimization?.({
+              type: 'progress',
+              doneUnits: Math.min(batches, totalBatches),
+              totalUnits: totalBatches,
+              stage: 'migrating',
+            });
+          }
+        }
+      },
+    );
     return moved;
   }
 
@@ -480,14 +572,17 @@ export class RecallArchive {
     });
   }
 
-  private async reclaimDiskSpace(forceReclaim: boolean): Promise<void> {
+  private async reclaimDiskSpace(forceReclaim: boolean, emitStandalone = false): Promise<void> {
     try {
       const modeRow = await this.nt.executeSql(this.path, 'PRAGMA auto_vacuum', null);
       const currentMode = Number(modeRow[0]?.[0] ?? 0);
       if (currentMode === 2 && !forceReclaim) return;
       if (currentMode === 2 && forceReclaim) {
         try {
-          await this.nt.executeSqlWrite(this.path, 'PRAGMA incremental_vacuum', null);
+          await withSyncFullAsync(
+            (sql) => this.nt.executeSqlWrite(this.path, sql, null),
+            () => this.nt.executeSqlWrite(this.path, 'PRAGMA incremental_vacuum', null),
+          );
           return;
         } catch {
           /* 回落至关闭句柄后独立连接回收 */
@@ -501,6 +596,8 @@ export class RecallArchive {
     } catch {
       /* ignore */
     }
+    let startedStandalone = false;
+    const beforeBytes = emitStandalone ? sqliteSetBytes(this.path) : undefined;
     try {
       const { DatabaseSync } = requireFromHere('node:sqlite') as typeof import('node:sqlite');
       const db = new DatabaseSync(this.path);
@@ -510,16 +607,47 @@ export class RecallArchive {
           (db.prepare('PRAGMA auto_vacuum').get() as { auto_vacuum: number }).auto_vacuum,
         );
         if (mode !== 2) {
-          db.exec('PRAGMA auto_vacuum = INCREMENTAL; VACUUM;');
+          if (emitStandalone) {
+            startedStandalone = true;
+            this.onStorageOptimization?.({
+              type: 'start',
+              beforeBytes,
+              stage: 'reclaiming',
+              stageLabel: '正在回收死页…',
+            });
+          }
+          withSyncFull(db, () => {
+            db.exec('PRAGMA auto_vacuum = INCREMENTAL; VACUUM;');
+          });
         } else if (forceReclaim) {
-          db.exec(
-            'PRAGMA wal_checkpoint(TRUNCATE); PRAGMA incremental_vacuum; PRAGMA wal_checkpoint(TRUNCATE);',
-          );
+          withSyncFull(db, () => {
+            db.exec(
+              'PRAGMA wal_checkpoint(TRUNCATE); PRAGMA incremental_vacuum; PRAGMA wal_checkpoint(TRUNCATE);',
+            );
+          });
         }
       } finally {
         db.close();
       }
-    } catch {
+      if (startedStandalone) {
+        const afterBytes = sqliteSetBytes(this.path);
+        this.onStorageOptimization?.({
+          type: 'complete',
+          beforeBytes,
+          afterBytes,
+          reclaimedBytes:
+            beforeBytes !== undefined ? Math.max(0, beforeBytes - afterBytes) : undefined,
+        });
+      }
+    } catch (error) {
+      if (startedStandalone) {
+        const reason = storageErrorMessage(error);
+        if (isStorageDeferrableError(error)) {
+          this.onStorageOptimization?.({ type: 'deferred', reason, beforeBytes });
+        } else {
+          this.onStorageOptimization?.({ type: 'failed', reason });
+        }
+      }
       /* 并发锁或磁盘紧张时延迟回收 */
     }
   }

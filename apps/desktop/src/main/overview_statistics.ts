@@ -3,6 +3,13 @@ import { mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
+import {
+  isStorageDeferrableError,
+  sqliteSetBytes,
+  storageErrorMessage,
+  withSyncFull,
+  type StorageOptimizationListener,
+} from '@weq/db';
 import { getLogger } from '@weq/service';
 import { lockOwnerFile } from './account_instances';
 
@@ -80,12 +87,16 @@ export class OverviewStatistics {
   private readonly sourceIds = new Map<string, number>();
   private readonly convIds = new Map<string, number>();
   private hasLegacyObservations = false;
+  private deferredReported = false;
   private lastPruneAt = 0;
+  private readonly onStorageOptimization?: StorageOptimizationListener;
 
   constructor(
     private readonly directory: string,
     private readonly clock: Clock = { wall: Date.now, steady: () => performance.now() },
+    options?: { onStorageOptimization?: StorageOptimizationListener },
   ) {
+    this.onStorageOptimization = options?.onStorageOptimization;
     this.launchedAt = clock.wall();
     this.runBackground(() => {
       this.claimClock();
@@ -170,7 +181,7 @@ export class OverviewStatistics {
         }
       } else {
         db.prepare("INSERT OR IGNORE INTO schema_meta (key, value) VALUES ('version', '2')").run();
-        this.ensureIncrementalVacuum(db, false);
+        this.ensureIncrementalVacuum(db, false, true);
       }
       this.db = db;
       return db;
@@ -233,100 +244,202 @@ export class OverviewStatistics {
       this.hasLegacyObservations = false;
       return true;
     }
-    db.exec('BEGIN IMMEDIATE');
+    const dbPath = join(this.directory, 'overview.sqlite');
+    const beforeBytes = sqliteSetBytes(dbPath);
+    const totalRows = Number(
+      (
+        db.prepare('SELECT COUNT(*) AS n FROM message_observations').get() as
+          | { n: number }
+          | undefined
+      )?.n ?? 0,
+    );
+    const totalBatches = Math.max(1, Math.ceil(totalRows / MIGRATION_BATCH_SIZE));
+    this.onStorageOptimization?.({
+      type: 'start',
+      beforeBytes,
+      totalUnits: totalBatches,
+      stage: 'migrating',
+      stageLabel: '正在压缩总览统计旧表…',
+    });
+
     try {
-      db.exec(`
+      return withSyncFull(db, () => {
+        db.exec('BEGIN IMMEDIATE');
+        try {
+          db.exec(`
         DROP TRIGGER IF EXISTS update_message_totals;
         DROP INDEX IF EXISTS message_observations_by_time;
       `);
-      db.exec('COMMIT');
-    } catch (error) {
-      try {
-        db.exec('ROLLBACK');
-      } catch {
-        /* ignore */
-      }
-      throw error;
-    }
+          db.exec('COMMIT');
+        } catch (error) {
+          try {
+            db.exec('ROLLBACK');
+          } catch {
+            /* ignore */
+          }
+          throw error;
+        }
 
-    const selectBatch = db.prepare(`
+        const selectBatch = db.prepare(`
       SELECT source, direction, identity, observed_at
       FROM message_observations
       ORDER BY source, direction, identity
       LIMIT ?
     `);
-    const insertDedup = db.prepare(
-      'INSERT OR IGNORE INTO message_dedup (source_id, direction, hash) VALUES (?, ?, ?)',
-    );
-    const insertRecent = db.prepare(`
+        const insertDedup = db.prepare(
+          'INSERT OR IGNORE INTO message_dedup (source_id, direction, hash) VALUES (?, ?, ?)',
+        );
+        const insertRecent = db.prepare(`
       INSERT INTO message_recent_24h (source_id, observed_at, direction, count)
       VALUES (?, ?, ?, 1)
       ON CONFLICT (source_id, observed_at, direction) DO UPDATE SET count = count + 1
     `);
-    const deleteLegacy = db.prepare(
-      'DELETE FROM message_observations WHERE source = ? AND direction = ? AND identity = ?',
-    );
-    const recentFloor = this.clock.wall() - DAY_MS - RECENT_GRACE_MS;
+        const deleteLegacy = db.prepare(
+          'DELETE FROM message_observations WHERE source = ? AND direction = ? AND identity = ?',
+        );
+        const recentFloor = this.clock.wall() - DAY_MS - RECENT_GRACE_MS;
 
-    let batches = 0;
-    while (batches < maxBatches) {
-      db.exec('BEGIN IMMEDIATE');
-      try {
-        const rows = selectBatch.all(MIGRATION_BATCH_SIZE) as Array<{
-          source: string;
-          direction: string;
-          identity: Uint8Array;
-          observed_at: number;
-        }>;
-        if (!rows.length) {
-          db.exec('DROP TABLE message_observations;');
-          db.prepare(
-            "INSERT OR REPLACE INTO schema_meta (key, value) VALUES ('version', '2')",
-          ).run();
-          db.exec('COMMIT');
-          this.hasLegacyObservations = false;
-          this.ensureIncrementalVacuum(db, true);
-          return true;
+        let batches = 0;
+        while (batches < maxBatches) {
+          db.exec('BEGIN IMMEDIATE');
+          try {
+            const rows = selectBatch.all(MIGRATION_BATCH_SIZE) as Array<{
+              source: string;
+              direction: string;
+              identity: Uint8Array;
+              observed_at: number;
+            }>;
+            if (!rows.length) {
+              db.exec('DROP TABLE message_observations;');
+              db.prepare(
+                "INSERT OR REPLACE INTO schema_meta (key, value) VALUES ('version', '2')",
+              ).run();
+              db.exec('COMMIT');
+              this.hasLegacyObservations = false;
+              this.deferredReported = false;
+              this.onStorageOptimization?.({
+                type: 'progress',
+                stage: 'reclaiming',
+                stageLabel: '正在回收死页…',
+              });
+              this.ensureIncrementalVacuum(db, true);
+              const afterBytes = sqliteSetBytes(dbPath);
+              this.onStorageOptimization?.({
+                type: 'complete',
+                beforeBytes,
+                afterBytes,
+                reclaimedBytes: Math.max(0, beforeBytes - afterBytes),
+              });
+              return true;
+            }
+            for (const row of rows) {
+              const sourceId = this.intern(db, this.sourceIds, 'dict_source', String(row.source));
+              const dir = row.direction === 'sent' ? 1 : 0;
+              const rawBytes = Buffer.from(row.identity);
+              const digest16 = rawBytes.length > 16 ? rawBytes.subarray(0, 16) : rawBytes;
+              insertDedup.run(sourceId, dir, digest16);
+              const observedAt = Number(row.observed_at);
+              if (observedAt > recentFloor) insertRecent.run(sourceId, observedAt, dir);
+              deleteLegacy.run(row.source, row.direction, row.identity);
+            }
+            db.exec('COMMIT');
+            batches++;
+            this.onStorageOptimization?.({
+              type: 'progress',
+              doneUnits: Math.min(batches, totalBatches),
+              totalUnits: totalBatches,
+              stage: 'migrating',
+            });
+          } catch (error) {
+            try {
+              db.exec('ROLLBACK');
+            } catch {
+              /* ignore */
+            }
+            this.sourceIds.clear();
+            throw error;
+          }
         }
-        for (const row of rows) {
-          const sourceId = this.intern(db, this.sourceIds, 'dict_source', String(row.source));
-          const dir = row.direction === 'sent' ? 1 : 0;
-          const rawBytes = Buffer.from(row.identity);
-          const digest16 = rawBytes.length > 16 ? rawBytes.subarray(0, 16) : rawBytes;
-          insertDedup.run(sourceId, dir, digest16);
-          const observedAt = Number(row.observed_at);
-          if (observedAt > recentFloor) insertRecent.run(sourceId, observedAt, dir);
-          deleteLegacy.run(row.source, row.direction, row.identity);
+        this.hasLegacyObservations = this.tableExists(db, 'message_observations');
+        if (!this.hasLegacyObservations) {
+          this.deferredReported = false;
+          const afterBytes = sqliteSetBytes(dbPath);
+          this.onStorageOptimization?.({
+            type: 'complete',
+            beforeBytes,
+            afterBytes,
+            reclaimedBytes: Math.max(0, beforeBytes - afterBytes),
+          });
+        } else {
+          this.onStorageOptimization?.({
+            type: 'deferred',
+            reason: '本轮已达到分批上限，剩余记录稍后继续迁移',
+            beforeBytes,
+          });
         }
-        db.exec('COMMIT');
-        batches++;
-      } catch (error) {
-        try {
-          db.exec('ROLLBACK');
-        } catch {
-          /* ignore */
+        return !this.hasLegacyObservations;
+      });
+    } catch (error) {
+      const reason = storageErrorMessage(error);
+      if (isStorageDeferrableError(error)) {
+        if (!this.deferredReported) {
+          this.deferredReported = true;
+          this.onStorageOptimization?.({ type: 'deferred', reason, beforeBytes });
         }
-        this.sourceIds.clear();
-        throw error;
+      } else {
+        this.onStorageOptimization?.({ type: 'failed', reason });
       }
+      throw error;
     }
-    this.hasLegacyObservations = this.tableExists(db, 'message_observations');
-    return !this.hasLegacyObservations;
   }
 
-  private ensureIncrementalVacuum(db: DatabaseSync, forceReclaim: boolean) {
+  private ensureIncrementalVacuum(db: DatabaseSync, forceReclaim: boolean, emitStandalone = false) {
+    const dbPath = join(this.directory, 'overview.sqlite');
+    let startedStandalone = false;
+    const beforeBytes = emitStandalone ? sqliteSetBytes(dbPath) : undefined;
     try {
       const mode = Number(
         (db.prepare('PRAGMA auto_vacuum').get() as { auto_vacuum: number }).auto_vacuum,
       );
       if (mode !== 2) {
-        db.exec('PRAGMA auto_vacuum = INCREMENTAL; VACUUM;');
+        if (emitStandalone) {
+          startedStandalone = true;
+          this.onStorageOptimization?.({
+            type: 'start',
+            beforeBytes,
+            stage: 'reclaiming',
+            stageLabel: '正在回收死页…',
+          });
+        }
+        withSyncFull(db, () => {
+          db.exec('PRAGMA auto_vacuum = INCREMENTAL; VACUUM;');
+        });
+        if (startedStandalone) {
+          const afterBytes = sqliteSetBytes(dbPath);
+          this.onStorageOptimization?.({
+            type: 'complete',
+            beforeBytes,
+            afterBytes,
+            reclaimedBytes:
+              beforeBytes !== undefined ? Math.max(0, beforeBytes - afterBytes) : undefined,
+          });
+        }
       } else if (forceReclaim) {
-        db.exec(
-          'PRAGMA wal_checkpoint(TRUNCATE); PRAGMA incremental_vacuum; PRAGMA wal_checkpoint(TRUNCATE);',
-        );
+        withSyncFull(db, () => {
+          db.exec(
+            'PRAGMA wal_checkpoint(TRUNCATE); PRAGMA incremental_vacuum; PRAGMA wal_checkpoint(TRUNCATE);',
+          );
+        });
       }
-    } catch {
+    } catch (error) {
+      if (startedStandalone && isStorageDeferrableError(error) && !this.deferredReported) {
+        this.deferredReported = true;
+        this.onStorageOptimization?.({
+          type: 'deferred',
+          reason: storageErrorMessage(error),
+          beforeBytes,
+        });
+      }
       /* 并发读锁或磁盘空间不足时留待后续维护重试，不破坏已提交迁移 */
     }
   }
@@ -346,7 +459,9 @@ export class OverviewStatistics {
     const res = db.prepare('DELETE FROM message_recent_24h WHERE observed_at <= ?').run(cutoff);
     if (Number(res.changes) > 0) {
       try {
-        db.exec('PRAGMA incremental_vacuum(256);');
+        withSyncFull(db, () => {
+          db.exec('PRAGMA incremental_vacuum(256);');
+        });
       } catch {
         /* ignore */
       }
@@ -677,8 +792,11 @@ export class OverviewStatistics {
 
 let hostStatistics: OverviewStatistics | undefined;
 
-export function startOverviewStatistics(dataRoot: string) {
-  hostStatistics ??= new OverviewStatistics(join(dataRoot, 'statistics'));
+export function startOverviewStatistics(
+  dataRoot: string,
+  options?: { onStorageOptimization?: StorageOptimizationListener },
+) {
+  hostStatistics ??= new OverviewStatistics(join(dataRoot, 'statistics'), undefined, options);
   return hostStatistics;
 }
 

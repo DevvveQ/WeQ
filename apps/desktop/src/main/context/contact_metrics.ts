@@ -23,6 +23,7 @@ import { classifyChatType } from '@weq/codec';
 import { isNonPersonalContact, isPersonalContactMetric } from '../../shared/contact_metric_policy';
 import type { AccountServices } from './app_context';
 import { archiveCompletedTask, backgroundTasks } from '../background_tasks';
+import { storageOptimizationTasks } from '../storage_optimization_tasks';
 import { GroupDirectoryTimeCache } from './group_directory_times';
 const validContactUid = (uid: string) => /^u_[A-Za-z0-9_-]+$/.test(uid);
 type RefreshContact = { uid: string; uin: bigint };
@@ -248,7 +249,23 @@ export class ContactDirectoryRuntime {
     );
     services.groupInfo.setMemberRosterCache(join(cacheDir, 'group-members'));
     services.groupInfo.setGroupProfileCache(join(cacheDir, 'group-profiles'));
-    this.history = new ContactHistoryService(cacheDir);
+    const autoHistoryOptimization = storageOptimizationTasks.observer({
+      label: '联系人资料历史',
+      scope: this.scope,
+      archiveRoot: this.archiveRoot,
+    });
+    const manualHistoryOptimization = storageOptimizationTasks.observer({
+      label: '联系人资料历史',
+      scope: this.scope,
+      archiveRoot: this.archiveRoot,
+      forceSeparateWhenIdle: true,
+    });
+    this.history = new ContactHistoryService(cacheDir, {
+      onStorageOptimization: ({ source, event }) => {
+        if (source === 'reclaim') manualHistoryOptimization(event);
+        else autoHistoryOptimization(event);
+      },
+    });
     services.groupInfo.setContactHistory?.(this.history);
     this.stopHistoryCapture = installContactHistoryCapture(
       services,

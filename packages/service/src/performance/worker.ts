@@ -160,6 +160,44 @@ export function performanceWorker(load: NodeJS.Require) {
   let hasLegacyRecords = tableExists('records');
   let hasLegacyPoints = tableExists('points');
 
+  const withSyncFull = <T>(work: () => T): T => {
+    let elevated = false;
+    try {
+      db.exec('PRAGMA synchronous = FULL;');
+      elevated = true;
+    } catch {
+      /* 只读或已关闭连接跳过 */
+    }
+    try {
+      return work();
+    } finally {
+      if (elevated) {
+        try {
+          db.exec('PRAGMA synchronous = NORMAL;');
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+  };
+  const emitOptimization = (payload: import('@weq/db').StorageOptimizationEvent) => {
+    parentPort?.postMessage({ event: 'storageOptimization', payload });
+  };
+  const isDeferrableError = (error: unknown) => {
+    const text = error instanceof Error ? error.message : String(error);
+    return /locked|busy|disk.*full|no space|enospc|空间不足|SQLITE_BUSY|SQLITE_LOCKED|SQLITE_FULL|readonly/i.test(
+      text,
+    );
+  };
+  const bytes = () =>
+    ['', '-wal', '-shm'].reduce((sum, suffix) => {
+      try {
+        return sum + statSync(workerData.path + suffix).size;
+      } catch {
+        return sum;
+      }
+    }, 0);
+
   const syncNextId = () => {
     const m = db.prepare("SELECT value FROM meta WHERE key='next_id'").get() as
       | { value: string }
@@ -232,6 +270,21 @@ export function performanceWorker(load: NodeJS.Require) {
   /** 分批原子迁移旧 `records` + `points` 表到 60 条 zstd 块与字典化 `points_v2`。 */
   const migrateLegacy = () => {
     if (!hasLegacyRecords && !hasLegacyPoints) return;
+    const beforeBytes = bytes();
+    const totalLegacyRows = hasLegacyRecords
+      ? Number(
+          (db.prepare('SELECT COUNT(*) AS n FROM records').get() as { n: number } | undefined)?.n ??
+            0,
+        )
+      : 0;
+    const totalBatches = Math.max(1, Math.ceil(totalLegacyRows / CHUNK_SIZE));
+    emitOptimization({
+      type: 'start',
+      beforeBytes,
+      totalUnits: totalBatches,
+      stage: 'migrating',
+      stageLabel: '正在压缩性能监控历史…',
+    });
     const selectLegacy = hasLegacyRecords
       ? db.prepare('SELECT id, at, kind, data FROM records ORDER BY id ASC LIMIT ?')
       : undefined;
@@ -240,125 +293,171 @@ export function performanceWorker(load: NodeJS.Require) {
           'SELECT record, at, process, label, segment, interval_ms, cpuPercent, residentBytes, heapBytes, externalBytes, eventLoopP95Ms FROM points WHERE record>=? AND record<=?',
         )
       : undefined;
-    for (;;) {
-      db.exec('BEGIN IMMEDIATE');
-      try {
-        const batch = selectLegacy
-          ? (selectLegacy.all(CHUNK_SIZE) as Array<{
-              id: number;
-              at: number;
-              kind: string;
-              data: string;
-            }>)
-          : [];
-        if (!batch.length) {
-          if (hasLegacyPoints) db.exec('DROP TABLE IF EXISTS points;');
-          if (hasLegacyRecords) db.exec('DROP TABLE IF EXISTS records;');
-          db.prepare("INSERT OR REPLACE INTO meta(key,value) VALUES('version','2')").run();
-          db.exec('COMMIT');
-          hasLegacyRecords = false;
-          hasLegacyPoints = false;
-          break;
+    let doneBatches = 0;
+    try {
+      withSyncFull(() => {
+        for (;;) {
+          db.exec('BEGIN IMMEDIATE');
+          try {
+            const batch = selectLegacy
+              ? (selectLegacy.all(CHUNK_SIZE) as Array<{
+                  id: number;
+                  at: number;
+                  kind: string;
+                  data: string;
+                }>)
+              : [];
+            if (!batch.length) {
+              if (hasLegacyPoints) db.exec('DROP TABLE IF EXISTS points;');
+              if (hasLegacyRecords) db.exec('DROP TABLE IF EXISTS records;');
+              db.prepare("INSERT OR REPLACE INTO meta(key,value) VALUES('version','2')").run();
+              db.exec('COMMIT');
+              hasLegacyRecords = false;
+              hasLegacyPoints = false;
+              break;
+            }
+            const minId = Number(batch[0]!.id);
+            const maxId = Number(batch[batch.length - 1]!.id);
+            if (selectLegacyPoints) {
+              const pts = selectLegacyPoints.all(minId, maxId) as Array<{
+                record: number;
+                at: number;
+                process: string;
+                label: string;
+                segment: string;
+                interval_ms: number;
+                cpuPercent: number | null;
+                residentBytes: number | null;
+                heapBytes: number | null;
+                externalBytes: number | null;
+                eventLoopP95Ms: number | null;
+              }>;
+              const seqByRecord = new Map<number, number>();
+              for (const p of pts) {
+                const recId = Number(p.record);
+                const seq = seqByRecord.get(recId) ?? 0;
+                seqByRecord.set(recId, seq + 1);
+                insertPoint.run(
+                  Number(p.at),
+                  recId,
+                  seq,
+                  internDict('process', String(p.process)),
+                  internDict('label', String(p.label)),
+                  internDict('segment', String(p.segment)),
+                  Number(p.interval_ms),
+                  p.cpuPercent,
+                  p.residentBytes,
+                  p.heapBytes,
+                  p.externalBytes,
+                  p.eventLoopP95Ms,
+                );
+              }
+            }
+            for (const r of batch) {
+              if (r.kind === 'event') {
+                try {
+                  const parsed = JSON.parse(String(r.data)) as {
+                    event?: string;
+                    session?: string;
+                    reason?: string;
+                  };
+                  insertEvent.run(
+                    Number(r.id),
+                    Number(r.at),
+                    parsed.event ?? null,
+                    parsed.session ?? null,
+                    parsed.reason ?? null,
+                  );
+                } catch {
+                  /* ignore malformed legacy event */
+                }
+              }
+            }
+            if (batch.length === CHUNK_SIZE) {
+              const ids = batch.map((r) => Number(r.id));
+              const ats = batch.map((r) => Number(r.at));
+              const rows = batch.map((r) => String(r.data));
+              let minAt = Number.POSITIVE_INFINITY;
+              let maxAt = Number.NEGATIVE_INFINITY;
+              for (const at of ats) {
+                if (at < minAt) minAt = at;
+                if (at > maxAt) maxAt = at;
+              }
+              insertChunk.run(
+                minId,
+                maxId,
+                minAt,
+                maxAt,
+                ids.length,
+                encodeChunk({ ids, ats, rows }),
+              );
+            } else {
+              for (const r of batch) {
+                insertHot.run(
+                  Number(r.id),
+                  Number(r.at),
+                  r.kind === 'event' ? 1 : 0,
+                  String(r.data),
+                );
+              }
+            }
+            db.prepare('DELETE FROM records WHERE id>=? AND id<=?').run(minId, maxId);
+            db.exec('COMMIT');
+            doneBatches++;
+            if (doneBatches % 5 === 0 || doneBatches >= totalBatches) {
+              emitOptimization({
+                type: 'progress',
+                doneUnits: Math.min(doneBatches, totalBatches),
+                totalUnits: totalBatches,
+                stage: 'migrating',
+              });
+            }
+          } catch (error) {
+            try {
+              db.exec('ROLLBACK');
+            } catch {
+              /* ignore */
+            }
+            chunkCache.clear();
+            clearDictCaches();
+            throw error;
+          }
         }
-        const minId = Number(batch[0]!.id);
-        const maxId = Number(batch[batch.length - 1]!.id);
-        if (selectLegacyPoints) {
-          const pts = selectLegacyPoints.all(minId, maxId) as Array<{
-            record: number;
-            at: number;
-            process: string;
-            label: string;
-            segment: string;
-            interval_ms: number;
-            cpuPercent: number | null;
-            residentBytes: number | null;
-            heapBytes: number | null;
-            externalBytes: number | null;
-            eventLoopP95Ms: number | null;
-          }>;
-          const seqByRecord = new Map<number, number>();
-          for (const p of pts) {
-            const recId = Number(p.record);
-            const seq = seqByRecord.get(recId) ?? 0;
-            seqByRecord.set(recId, seq + 1);
-            insertPoint.run(
-              Number(p.at),
-              recId,
-              seq,
-              internDict('process', String(p.process)),
-              internDict('label', String(p.label)),
-              internDict('segment', String(p.segment)),
-              Number(p.interval_ms),
-              p.cpuPercent,
-              p.residentBytes,
-              p.heapBytes,
-              p.externalBytes,
-              p.eventLoopP95Ms,
+        emitOptimization({
+          type: 'progress',
+          stage: 'reclaiming',
+          stageLabel: '正在回收死页…',
+        });
+        try {
+          const mode = Number(
+            (db.prepare('PRAGMA auto_vacuum').get() as { auto_vacuum: number }).auto_vacuum,
+          );
+          if (mode !== 2) {
+            db.exec('PRAGMA auto_vacuum=INCREMENTAL; VACUUM;');
+          } else {
+            db.exec(
+              'PRAGMA wal_checkpoint(TRUNCATE); PRAGMA incremental_vacuum; PRAGMA wal_checkpoint(TRUNCATE);',
             );
           }
-        }
-        for (const r of batch) {
-          if (r.kind === 'event') {
-            try {
-              const parsed = JSON.parse(String(r.data)) as {
-                event?: string;
-                session?: string;
-                reason?: string;
-              };
-              insertEvent.run(
-                Number(r.id),
-                Number(r.at),
-                parsed.event ?? null,
-                parsed.session ?? null,
-                parsed.reason ?? null,
-              );
-            } catch {
-              /* ignore malformed legacy event */
-            }
-          }
-        }
-        if (batch.length === CHUNK_SIZE) {
-          const ids = batch.map((r) => Number(r.id));
-          const ats = batch.map((r) => Number(r.at));
-          const rows = batch.map((r) => String(r.data));
-          let minAt = Number.POSITIVE_INFINITY;
-          let maxAt = Number.NEGATIVE_INFINITY;
-          for (const at of ats) {
-            if (at < minAt) minAt = at;
-            if (at > maxAt) maxAt = at;
-          }
-          insertChunk.run(minId, maxId, minAt, maxAt, ids.length, encodeChunk({ ids, ats, rows }));
-        } else {
-          for (const r of batch) {
-            insertHot.run(Number(r.id), Number(r.at), r.kind === 'event' ? 1 : 0, String(r.data));
-          }
-        }
-        db.prepare('DELETE FROM records WHERE id>=? AND id<=?').run(minId, maxId);
-        db.exec('COMMIT');
-      } catch (error) {
-        try {
-          db.exec('ROLLBACK');
         } catch {
-          /* ignore */
+          /* 并发锁或磁盘紧张时延迟回收 */
         }
-        chunkCache.clear();
-        clearDictCaches();
-        throw error;
-      }
-    }
-    try {
-      const mode = Number(
-        (db.prepare('PRAGMA auto_vacuum').get() as { auto_vacuum: number }).auto_vacuum,
+      });
+      const afterBytes = bytes();
+      emitOptimization({
+        type: 'complete',
+        beforeBytes,
+        afterBytes,
+        reclaimedBytes: Math.max(0, beforeBytes - afterBytes),
+      });
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      emitOptimization(
+        isDeferrableError(error)
+          ? { type: 'deferred', reason, beforeBytes }
+          : { type: 'failed', reason },
       );
-      if (mode !== 2) {
-        db.exec('PRAGMA auto_vacuum=INCREMENTAL; VACUUM;');
-      } else {
-        db.exec(
-          'PRAGMA wal_checkpoint(TRUNCATE); PRAGMA incremental_vacuum; PRAGMA wal_checkpoint(TRUNCATE);',
-        );
-      }
-    } catch {
-      /* 并发锁或磁盘紧张时延迟回收 */
+      throw error;
     }
   };
 
@@ -372,15 +471,6 @@ export function performanceWorker(load: NodeJS.Require) {
   } catch {
     /* 若库处于写锁，首次写入前再同步 */
   }
-
-  const bytes = () =>
-    ['', '-wal', '-shm'].reduce((sum, suffix) => {
-      try {
-        return sum + statSync(workerData.path + suffix).size;
-      } catch {
-        return sum;
-      }
-    }, 0);
 
   const status = (): import('./types').MonitorStorageStatus => {
     const hot = db
@@ -414,8 +504,10 @@ export function performanceWorker(load: NodeJS.Require) {
 
   // 回收本身也会写 WAL，落盘后再按实际文件占用判断容量。
   const reclaim = () =>
-    db.exec(
-      'PRAGMA wal_checkpoint(TRUNCATE); PRAGMA incremental_vacuum(2048); PRAGMA wal_checkpoint(TRUNCATE);',
+    withSyncFull(() =>
+      db.exec(
+        'PRAGMA wal_checkpoint(TRUNCATE); PRAGMA incremental_vacuum(2048); PRAGMA wal_checkpoint(TRUNCATE);',
+      ),
     );
   const capacityBudget = (settings: Settings) =>
     settings.capacityMiB === 0 ? null : settings.capacityMiB * 1024 * 1024 * 0.9;
@@ -703,13 +795,13 @@ export function performanceWorker(load: NodeJS.Require) {
       const delta = expired && cutoff !== null ? deleteExpiredBatch(cutoff) : deleteOldestBatch();
       removed += delta;
       if (!delta) {
-        db.exec('PRAGMA wal_checkpoint(TRUNCATE); PRAGMA incremental_vacuum;');
+        withSyncFull(() => db.exec('PRAGMA wal_checkpoint(TRUNCATE); PRAGMA incremental_vacuum;'));
         break;
       }
       await new Promise<void>((resolve) => setImmediate(resolve));
     }
     if (removed || budget !== null)
-      db.exec('PRAGMA wal_checkpoint(TRUNCATE); PRAGMA incremental_vacuum;');
+      withSyncFull(() => db.exec('PRAGMA wal_checkpoint(TRUNCATE); PRAGMA incremental_vacuum;'));
     return removed;
   }
 

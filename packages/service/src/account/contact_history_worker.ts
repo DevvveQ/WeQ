@@ -1,9 +1,72 @@
+export interface AtomicSwapFsLike {
+  openSync(path: string, flags: string): number;
+  fsyncSync(fd: number): void;
+  closeSync(fd: number): void;
+}
+
+/**
+ * 为 `atomicSwap` 提供文件与父目录 fsync 能力：
+ * 写完临时库后先刷盘再 rename，并在两次 rename 后刷新父目录元数据；
+ * 对不支持目录 fsync 的平台（Windows 等抛出 EINVAL/EBADF/EPERM/EISDIR）安全降级。
+ */
+export function createAtomicSwapFsyncHelpers(fsModule: AtomicSwapFsLike) {
+  const ignorableCodes = new Set(['EINVAL', 'EBADF', 'EPERM', 'EISDIR']);
+  const fsyncFile = (filePath: string) => {
+    let fd: number | undefined;
+    try {
+      fd = fsModule.openSync(filePath, 'r+');
+      fsModule.fsyncSync(fd);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException | null)?.code;
+      if (code === 'EACCES' || code === 'EPERM' || code === 'EROFS') {
+        try {
+          fd = fsModule.openSync(filePath, 'r');
+          fsModule.fsyncSync(fd);
+        } catch (readError) {
+          const readCode = (readError as NodeJS.ErrnoException | null)?.code;
+          if (!readCode || !ignorableCodes.has(readCode)) throw readError;
+        }
+      } else if (!code || !ignorableCodes.has(code)) {
+        throw error;
+      }
+    } finally {
+      if (fd !== undefined) {
+        try {
+          fsModule.closeSync(fd);
+        } catch {
+          // ignore
+        }
+      }
+    }
+  };
+  const fsyncDir = (dirPath: string) => {
+    let fd: number | undefined;
+    try {
+      fd = fsModule.openSync(dirPath, 'r');
+      fsModule.fsyncSync(fd);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException | null)?.code;
+      if (!code || !ignorableCodes.has(code)) throw error;
+    } finally {
+      if (fd !== undefined) {
+        try {
+          fsModule.closeSync(fd);
+        } catch {
+          // ignore
+        }
+      }
+    }
+  };
+  return { fsyncFile, fsyncDir };
+}
+
 /** 自包含函数供 worker 执行；不捕获主线程闭包，桌面和 Web 共用同一实现。 */
 export function contactHistoryWorker(
   encode: (value: unknown) => unknown,
   load: NodeRequire,
   projectFields: typeof import('./contact_field_history').projectContactHistoryFields,
   decode: typeof import('./contact_history').decodeContactValue,
+  buildFsyncHelpers?: typeof createAtomicSwapFsyncHelpers,
 ) {
   const { parentPort, workerData } = load(
     'node:worker_threads',
@@ -12,10 +75,82 @@ export function contactHistoryWorker(
   const { createHash } = load('node:crypto') as typeof import('node:crypto');
   const { brotliDecompressSync, constants, inflateRawSync, zstdCompressSync, zstdDecompressSync } =
     load('node:zlib') as typeof import('node:zlib');
-  const { existsSync, mkdirSync, renameSync, statSync, statfsSync, unlinkSync } = load(
-    'node:fs',
-  ) as typeof import('node:fs');
+  const {
+    closeSync,
+    existsSync,
+    fsyncSync,
+    mkdirSync,
+    openSync,
+    renameSync,
+    statSync,
+    statfsSync,
+    unlinkSync,
+  } = load('node:fs') as typeof import('node:fs');
   const { dirname } = load('node:path') as typeof import('node:path');
+  const { fsyncFile, fsyncDir } = buildFsyncHelpers
+    ? buildFsyncHelpers({ openSync, fsyncSync, closeSync })
+    : {
+        fsyncFile: (filePath: string) => {
+          let fd: number | undefined;
+          try {
+            fd = openSync(filePath, 'r+');
+            fsyncSync(fd);
+          } catch (error) {
+            const code = (error as NodeJS.ErrnoException | null)?.code;
+            if (
+              code !== 'EINVAL' &&
+              code !== 'EBADF' &&
+              code !== 'EPERM' &&
+              code !== 'EISDIR' &&
+              code !== 'EACCES' &&
+              code !== 'EROFS'
+            ) {
+              throw error;
+            }
+          } finally {
+            if (fd !== undefined) {
+              try {
+                closeSync(fd);
+              } catch {
+                // ignore
+              }
+            }
+          }
+        },
+        fsyncDir: (dirPath: string) => {
+          let fd: number | undefined;
+          try {
+            fd = openSync(dirPath, 'r');
+            fsyncSync(fd);
+          } catch (error) {
+            const code = (error as NodeJS.ErrnoException | null)?.code;
+            if (code !== 'EINVAL' && code !== 'EBADF' && code !== 'EPERM' && code !== 'EISDIR') {
+              throw error;
+            }
+          } finally {
+            if (fd !== undefined) {
+              try {
+                closeSync(fd);
+              } catch {
+                // ignore
+              }
+            }
+          }
+        },
+      };
+  type OptimizationSource = 'v1-migration' | 'reclaim';
+  const emitOptimization = (
+    source: OptimizationSource,
+    payload: import('@weq/db').StorageOptimizationEvent,
+  ) => {
+    parentPort?.postMessage({ event: 'storageOptimization', source, payload });
+  };
+  const isDeferrableError = (error: unknown) => {
+    const text = error instanceof Error ? error.message : String(error);
+    return /locked|busy|disk.*full|no space|enospc|空间不足|并发读取|并发读锁|SQLITE_BUSY|SQLITE_LOCKED|SQLITE_FULL|readonly/i.test(
+      text,
+    );
+  };
 
   type DatabaseInstance = InstanceType<typeof DatabaseSync>;
   type StatementInstance = ReturnType<DatabaseInstance['prepare']>;
@@ -3330,16 +3465,32 @@ export function contactHistoryWorker(
     return n.v;
   }
 
-  function atomicSwap(tmpPath: string, verifyFn: (reopened: DatabaseInstance) => void) {
+  function atomicSwap(
+    tmpPath: string,
+    verifyFn: (reopened: DatabaseInstance) => void,
+    source?: OptimizationSource,
+  ) {
+    if (source) {
+      emitOptimization(source, {
+        type: 'progress',
+        stage: 'swapping',
+        stageLabel: '正在校验并安全替换旧库…',
+      });
+    }
+    const parentDir = dirname(dbPath);
+    // 切换前先把构建好的临时库刷盘，防止断电后新库落盘不完整。
+    fsyncFile(tmpPath);
     const bakPath = `${dbPath}.bak`;
     removeSqliteSet(bakPath);
     renameSync(dbPath, bakPath);
     unlinkQuiet(`${dbPath}-wal`);
     unlinkQuiet(`${dbPath}-shm`);
+    fsyncDir(parentDir);
     try {
       renameSync(tmpPath, dbPath);
       unlinkQuiet(`${tmpPath}-wal`);
       unlinkQuiet(`${tmpPath}-shm`);
+      fsyncDir(parentDir);
       const reopened = new DatabaseSync(dbPath);
       try {
         reopened.exec('PRAGMA busy_timeout=1000');
@@ -3354,10 +3505,18 @@ export function contactHistoryWorker(
         reopened.close();
       }
       removeSqliteSet(bakPath);
+      fsyncDir(parentDir);
     } catch (error) {
       // 切换失败自动回滚恢复原库
       removeSqliteSet(dbPath);
-      if (existsSync(bakPath)) renameSync(bakPath, dbPath);
+      if (existsSync(bakPath)) {
+        renameSync(bakPath, dbPath);
+        try {
+          fsyncDir(parentDir);
+        } catch {
+          // 回滚后目录 fsync 失败不遮盖原始错误
+        }
+      }
       removeSqliteSet(tmpPath);
       throw error;
     }
@@ -3372,30 +3531,79 @@ export function contactHistoryWorker(
     }
   }
 
-  function migrateV1FileToV2(v1Db: DatabaseInstance): void {
+  function migrateV1FileToV2(
+    v1Db: DatabaseInstance,
+    optSource: OptimizationSource = 'v1-migration',
+  ): void {
     const beforeBytes = dbTotalBytes(dbPath);
     const minFree =
       options.minFreeBytesForCompaction ?? Math.max(4 * 1024 * 1024, Math.ceil(beforeBytes * 0.75));
     const freeBytes = getFreeBytes(dirname(dbPath));
     if (freeBytes < minFree) {
-      throw new Error(`可用磁盘空间不足（需要至少 ${minFree} 字节，当前剩余 ${freeBytes} 字节）`);
+      const reason = `可用磁盘空间不足（需要至少 ${minFree} 字节，当前剩余 ${freeBytes} 字节）`;
+      emitOptimization(optSource, { type: 'deferred', reason, beforeBytes });
+      throw new Error(reason);
     }
 
     const tmpPath = `${dbPath}.v2tmp`;
     removeSqliteSet(tmpPath);
     // 提前检测外部写锁与并发读者，遇占用安全暂缓升级，避免未刷盘 WAL 帧丢失。
-    v1Db.exec('BEGIN IMMEDIATE; ROLLBACK;');
-    checkpointTruncateStrict(v1Db, 'V1 升级检查点');
+    try {
+      v1Db.exec('BEGIN IMMEDIATE; ROLLBACK;');
+      checkpointTruncateStrict(v1Db, 'V1 升级检查点');
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      emitOptimization(optSource, {
+        type: isDeferrableError(error) ? 'deferred' : 'failed',
+        reason,
+        ...(isDeferrableError(error) ? { beforeBytes } : {}),
+      });
+      throw error;
+    }
 
     const v2Db = new DatabaseSync(tmpPath);
     let expectedVersions = 0;
     let expectedAliases = 0;
     let expectedProjections = 0;
     let expectedLatestCache = 0;
+    let started = false;
     try {
       createSchemaV2(v2Db);
       const eng = createEngine(v2Db);
       const getV1Content = v1Db.prepare('SELECT codec,data FROM content WHERE hash=?');
+
+      const v1HasEffective = (
+        v1Db.prepare('PRAGMA table_info(versions)').all() as Array<{ name: string }>
+      ).some((c) => c.name === 'effective_hash');
+      const versionRows = v1Db
+        .prepare(
+          v1HasEffective
+            ? 'SELECT id,entity,category,source,scope,completeness,hash,first_at,last_at,effective_hash FROM versions ORDER BY id ASC'
+            : 'SELECT id,entity,category,source,scope,completeness,hash,first_at,last_at,NULL AS effective_hash FROM versions ORDER BY id ASC',
+        )
+        .all() as Array<{
+        id: number;
+        entity: string;
+        category: string;
+        source: string;
+        scope: string;
+        completeness: string;
+        hash: string;
+        first_at: number;
+        last_at: number;
+        effective_hash: string | null;
+      }>;
+      expectedVersions = versionRows.length;
+      const progressStep = 200;
+      const totalUnits = Math.max(1, Math.ceil(expectedVersions / progressStep));
+      started = true;
+      emitOptimization(optSource, {
+        type: 'start',
+        beforeBytes,
+        totalUnits,
+        stage: 'migrating',
+        stageLabel: '正在迁移联系人资料历史…',
+      });
 
       v2Db.exec('BEGIN IMMEDIATE');
       try {
@@ -3416,34 +3624,13 @@ export function contactHistoryWorker(
         for (const r of migRows) putMig.run(r.path, r.hash);
 
         // 2. versions（按 id 顺序重建，启用 64 条 zstd 分块、数组 varint/delta 关键帧与稀疏发言时间表）
-        const v1HasEffective = (
-          v1Db.prepare('PRAGMA table_info(versions)').all() as Array<{ name: string }>
-        ).some((c) => c.name === 'effective_hash');
-        const versionRows = v1Db
-          .prepare(
-            v1HasEffective
-              ? 'SELECT id,entity,category,source,scope,completeness,hash,first_at,last_at,effective_hash FROM versions ORDER BY id ASC'
-              : 'SELECT id,entity,category,source,scope,completeness,hash,first_at,last_at,NULL AS effective_hash FROM versions ORDER BY id ASC',
-          )
-          .all() as Array<{
-          id: number;
-          entity: string;
-          category: string;
-          source: string;
-          scope: string;
-          completeness: string;
-          hash: string;
-          first_at: number;
-          last_at: number;
-          effective_hash: string | null;
-        }>;
-        expectedVersions = versionRows.length;
         const putVersion = v2Db.prepare(
           'INSERT INTO versions(id,entity,category,source,scope,completeness,content_id,first_at,last_at,effective_id) VALUES(?,?,?,?,?,?,?,?,?,?)',
         );
         const v1HashToV2Id = new Map<string, number>();
 
-        for (const r of versionRows) {
+        for (let idx = 0; idx < versionRows.length; idx++) {
+          const r = versionRows[idx]!;
           const entityKey = String(r.entity);
           const category = String(r.category);
           const source = String(r.source);
@@ -3483,6 +3670,15 @@ export function contactHistoryWorker(
             Number(r.last_at),
             effectiveId,
           );
+          const processed = idx + 1;
+          if (processed % progressStep === 0 || processed === versionRows.length) {
+            emitOptimization(optSource, {
+              type: 'progress',
+              doneUnits: Math.min(totalUnits, Math.ceil(processed / progressStep)),
+              totalUnits,
+              stage: 'migrating',
+            });
+          }
         }
 
         // 3. avatar_content & avatar_pending
@@ -3622,32 +3818,63 @@ export function contactHistoryWorker(
         // ignore
       }
       removeSqliteSet(tmpPath);
+      if (started) {
+        const reason = err instanceof Error ? err.message : String(err);
+        emitOptimization(
+          optSource,
+          isDeferrableError(err)
+            ? { type: 'deferred', reason, beforeBytes }
+            : { type: 'failed', reason },
+        );
+      }
       throw err;
     }
 
     v1Db.close();
-    atomicSwap(tmpPath, (reopened) => {
-      const actualVersions = Number(
-        (reopened.prepare('SELECT COUNT(*) AS n FROM versions').get() as { n: number }).n,
+    try {
+      atomicSwap(
+        tmpPath,
+        (reopened) => {
+          const actualVersions = Number(
+            (reopened.prepare('SELECT COUNT(*) AS n FROM versions').get() as { n: number }).n,
+          );
+          const actualAliases = Number(
+            (reopened.prepare('SELECT COUNT(*) AS n FROM aliases').get() as { n: number }).n,
+          );
+          const actualProjections = Number(
+            (reopened.prepare('SELECT COUNT(*) AS n FROM projections').get() as { n: number }).n,
+          );
+          const actualLatestCache = Number(
+            (reopened.prepare('SELECT COUNT(*) AS n FROM latest_cache').get() as { n: number }).n,
+          );
+          if (
+            actualVersions !== expectedVersions ||
+            actualAliases !== expectedAliases ||
+            actualProjections !== expectedProjections ||
+            actualLatestCache !== expectedLatestCache
+          ) {
+            throw new Error('V2 迁移记录数核对不一致');
+          }
+        },
+        optSource,
       );
-      const actualAliases = Number(
-        (reopened.prepare('SELECT COUNT(*) AS n FROM aliases').get() as { n: number }).n,
+      const afterBytes = dbTotalBytes(dbPath);
+      emitOptimization(optSource, {
+        type: 'complete',
+        beforeBytes,
+        afterBytes,
+        reclaimedBytes: Math.max(0, beforeBytes - afterBytes),
+      });
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      emitOptimization(
+        optSource,
+        isDeferrableError(err)
+          ? { type: 'deferred', reason, beforeBytes }
+          : { type: 'failed', reason },
       );
-      const actualProjections = Number(
-        (reopened.prepare('SELECT COUNT(*) AS n FROM projections').get() as { n: number }).n,
-      );
-      const actualLatestCache = Number(
-        (reopened.prepare('SELECT COUNT(*) AS n FROM latest_cache').get() as { n: number }).n,
-      );
-      if (
-        actualVersions !== expectedVersions ||
-        actualAliases !== expectedAliases ||
-        actualProjections !== expectedProjections ||
-        actualLatestCache !== expectedLatestCache
-      ) {
-        throw new Error('V2 迁移记录数核对不一致');
-      }
-    });
+      throw err;
+    }
   }
 
   function reclaimSpaceV2(
@@ -3663,26 +3890,42 @@ export function contactHistoryWorker(
     versions: number;
     contents: number;
   } {
-    liveDb.exec('BEGIN IMMEDIATE');
+    const beforeBytes = dbTotalBytes(dbPath);
     try {
-      liveEngine.flushOpenChunk(true);
-      liveDb.exec('COMMIT');
+      liveDb.exec('BEGIN IMMEDIATE');
+      try {
+        liveEngine.flushOpenChunk(true);
+        liveDb.exec('COMMIT');
+      } catch (err) {
+        liveDb.exec('ROLLBACK');
+        throw err;
+      }
+      checkpointTruncateStrict(liveDb, '空间整理检查点');
     } catch (err) {
-      liveDb.exec('ROLLBACK');
+      const reason = err instanceof Error ? err.message : String(err);
+      emitOptimization(
+        'reclaim',
+        isDeferrableError(err)
+          ? { type: 'deferred', reason, beforeBytes }
+          : { type: 'failed', reason },
+      );
       throw err;
     }
-    checkpointTruncateStrict(liveDb, '空间整理检查点');
 
-    const beforeBytes = dbTotalBytes(dbPath);
+    const updatedBeforeBytes = dbTotalBytes(dbPath);
     const minFree =
       minFreeOverride ??
       options.minFreeBytesForCompaction ??
-      Math.max(2 * 1024 * 1024, Math.ceil(beforeBytes * 0.5));
+      Math.max(2 * 1024 * 1024, Math.ceil(updatedBeforeBytes * 0.5));
     const freeBytes = getFreeBytes(dirname(dbPath));
     if (freeBytes < minFree) {
-      throw new Error(
-        `可用磁盘空间不足，已取消整理并保留原库（需要 ${minFree} 字节，剩余 ${freeBytes} 字节）`,
-      );
+      const reason = `可用磁盘空间不足，已取消整理并保留原库（需要 ${minFree} 字节，剩余 ${freeBytes} 字节）`;
+      emitOptimization('reclaim', {
+        type: 'deferred',
+        reason,
+        beforeBytes: updatedBeforeBytes,
+      });
+      throw new Error(reason);
     }
 
     const tmpPath = `${dbPath}.compact.tmp`;
@@ -3693,6 +3936,18 @@ export function contactHistoryWorker(
     let expectedProjections = 0;
     let outVersions = 0;
     let outContents = 0;
+    const progressStep = 200;
+    const versionCountRow = liveDb.prepare('SELECT COUNT(*) AS n FROM versions').get() as
+      | { n: number }
+      | undefined;
+    const totalUnits = Math.max(1, Math.ceil(Number(versionCountRow?.n ?? 0) / progressStep));
+    emitOptimization('reclaim', {
+      type: 'start',
+      beforeBytes: updatedBeforeBytes,
+      totalUnits,
+      stage: 'migrating',
+      stageLabel: mode === 'pruneHistory' ? '正在精简联系人历史版本…' : '正在整理联系人资料历史…',
+    });
 
     try {
       createSchemaV2(outDb);
@@ -3814,7 +4069,8 @@ export function contactHistoryWorker(
           const putVersion = outDb.prepare(
             'INSERT INTO versions(id,entity,category,source,scope,completeness,content_id,first_at,last_at,effective_id) VALUES(?,?,?,?,?,?,?,?,?,?)',
           );
-          for (const r of versions) {
+          for (let idx = 0; idx < versions.length; idx++) {
+            const r = versions[idx]!;
             const entityKey = String(r.entity);
             const category = String(r.category);
             const source = String(r.source);
@@ -3847,6 +4103,15 @@ export function contactHistoryWorker(
               Number(r.last_at),
               newEid,
             );
+            const processed = idx + 1;
+            if (processed % progressStep === 0 || processed === versions.length) {
+              emitOptimization('reclaim', {
+                type: 'progress',
+                doneUnits: Math.min(totalUnits, Math.ceil(processed / progressStep)),
+                totalUnits,
+                stage: 'migrating',
+              });
+            }
           }
 
           const putAv = outDb.prepare('INSERT OR IGNORE INTO avatar_content VALUES(?,?)');
@@ -4058,34 +4323,63 @@ export function contactHistoryWorker(
         // ignore
       }
       removeSqliteSet(tmpPath);
+      const reason = err instanceof Error ? err.message : String(err);
+      emitOptimization(
+        'reclaim',
+        isDeferrableError(err)
+          ? { type: 'deferred', reason, beforeBytes: updatedBeforeBytes }
+          : { type: 'failed', reason },
+      );
       throw err;
     }
 
     liveDb.close();
-    atomicSwap(tmpPath, (reopened) => {
-      const actualVersions = Number(
-        (reopened.prepare('SELECT COUNT(*) AS n FROM versions').get() as { n: number }).n,
+    try {
+      atomicSwap(
+        tmpPath,
+        (reopened) => {
+          const actualVersions = Number(
+            (reopened.prepare('SELECT COUNT(*) AS n FROM versions').get() as { n: number }).n,
+          );
+          const actualAliases = Number(
+            (reopened.prepare('SELECT COUNT(*) AS n FROM aliases').get() as { n: number }).n,
+          );
+          const actualProjections = Number(
+            (reopened.prepare('SELECT COUNT(*) AS n FROM projections').get() as { n: number }).n,
+          );
+          if (
+            actualVersions !== expectedVersions ||
+            actualAliases !== expectedAliases ||
+            actualProjections !== expectedProjections
+          ) {
+            throw new Error('空间整理核对不一致');
+          }
+        },
+        'reclaim',
       );
-      const actualAliases = Number(
-        (reopened.prepare('SELECT COUNT(*) AS n FROM aliases').get() as { n: number }).n,
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      emitOptimization(
+        'reclaim',
+        isDeferrableError(err)
+          ? { type: 'deferred', reason, beforeBytes: updatedBeforeBytes }
+          : { type: 'failed', reason },
       );
-      const actualProjections = Number(
-        (reopened.prepare('SELECT COUNT(*) AS n FROM projections').get() as { n: number }).n,
-      );
-      if (
-        actualVersions !== expectedVersions ||
-        actualAliases !== expectedAliases ||
-        actualProjections !== expectedProjections
-      ) {
-        throw new Error('空间整理核对不一致');
-      }
-    });
+      throw err;
+    }
 
     const afterBytes = dbTotalBytes(dbPath);
-    return {
-      beforeBytes,
+    const reclaimedBytes = Math.max(0, updatedBeforeBytes - afterBytes);
+    emitOptimization('reclaim', {
+      type: 'complete',
+      beforeBytes: updatedBeforeBytes,
       afterBytes,
-      reclaimedBytes: Math.max(0, beforeBytes - afterBytes),
+      reclaimedBytes,
+    });
+    return {
+      beforeBytes: updatedBeforeBytes,
+      afterBytes,
+      reclaimedBytes,
       mode,
       versions: outVersions,
       contents: outContents,
@@ -4346,7 +4640,7 @@ export function contactHistoryWorker(
           if (v1Fallback) {
             const beforeBytes = dbTotalBytes(dbPath);
             try {
-              migrateV1FileToV2(db);
+              migrateV1FileToV2(db, 'reclaim');
               openV2();
             } catch (err) {
               // 升级失败时恢复 V1 兼容句柄，防止 db 处于已关闭状态
