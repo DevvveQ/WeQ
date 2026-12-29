@@ -298,9 +298,13 @@ export function MessageDeviceTab({
   const title = waiting ? '正在读取设备来源…' : cannotRead ? '无法读取设备来源' : headline.title;
   const serviceSource = live?.fromAppId === 3091 || live?.fromAppId === 1016;
   const botClassification = data?.botClassification ?? null;
+  const senderUin =
+    message.sender?.uin ??
+    (message.sender?.identityLabel === 'QQ' ? message.sender.identityValue : undefined);
   const bot = groupBotDecision({
     messageType: offline?.botType,
     fromAppId: live?.fromAppId,
+    ...(senderUin ? { uin: senderUin } : {}),
     identityConflict: botClassification?.conflicts.some(
       (item) => item.kind !== 'default-fill-ambiguous',
     ),

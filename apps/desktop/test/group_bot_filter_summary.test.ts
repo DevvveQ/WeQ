@@ -5,11 +5,11 @@ import type { GroupStatsReport } from '@weq/service';
 import { GroupBotFilterSummary } from '../src/renderer/src/components/GroupBotFilterSummary';
 
 const base: NonNullable<GroupStatsReport['botFilter']> = {
-  excluded: 3,
+  excluded: 4,
   duplicates: 4,
   conflicts: 2,
   candidates: 1,
-  bySource: { 'third-party': 1, xiaoq: 1, 'official-other': 1 },
+  bySource: { 'third-party': 1, xiaoq: 1, 'ai-agent': 1, 'official-other': 1 },
   unavailable: [],
 };
 function label(summary: typeof base) {
@@ -19,10 +19,10 @@ function label(summary: typeof base) {
 }
 
 it('重复副本单列，未知来源和证据冲突分别说明', () => {
-  const text = label({ ...base, excluded: 5, bySource: { ...base.bySource, 'unknown-bot': 2 } });
+  const text = label({ ...base, excluded: 6, bySource: { ...base.bySource, 'unknown-bot': 2 } });
   expect(text).toContain('合并重复副本 4 条');
   expect(text).toContain(
-    '排除 5 条（第三方机器人 1 条、小Q 1 条、其他官方机器人 1 条、未知来源候选 2 条）',
+    '排除 6 条（第三方机器人 1 条、小Q 1 条、AI 智能体 1 条、其他官方机器人 1 条、未知来源候选 2 条）',
   );
   expect(text).toContain('保留候选消息 1 条');
   expect(text).toContain('保留证据冲突的消息 2 条');

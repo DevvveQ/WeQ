@@ -33,6 +33,7 @@ const uin = '10002';
 function show({
   profileType,
   profileUin = uin,
+  memberUin = uin,
   title = 310,
   senderUid = uid,
   senderUin = uin,
@@ -42,6 +43,7 @@ function show({
 }: {
   profileType?: number;
   profileUin?: string;
+  memberUin?: string;
   title?: number | null;
   senderUid?: string;
   senderUin?: string;
@@ -92,7 +94,7 @@ function show({
     {
       groupCode: '42',
       uid,
-      uin,
+      uin: memberUin,
       card: '现任群名片',
       nick: '本群昵称',
       joinTime: 1500,
@@ -173,7 +175,7 @@ it('同一 UID 的连续消息遇到号码冲突、入群分界或来源变化�
 it.each([
   [undefined, '机器人', '官方机器人'],
   [1, '来源未确认', '证据有冲突'],
-  [2, '小Q', '资料中的机器人类型'],
+  [2, 'AI 智能体', '资料中的机器人类型'],
 ] as const)(
   '群名册转为真实气泡时保留 310 对应的来源，资料类型 %s 不重复绘制图标',
   (profileType, label, title) => {
@@ -184,9 +186,20 @@ it.each([
   },
 );
 
+it('群内官方固定号 66600000 叠加资料类型 2 渲染为小Q', () => {
+  const row = show({
+    profileType: 2,
+    profileUin: '66600000',
+    memberUin: '66600000',
+    senderUin: '66600000',
+  });
+  expect(row.badge?.textContent).toBe('小Q');
+  expect(row.icon).toBeNull();
+});
+
 it.each([
   [1, '第三方机器人'],
-  [2, '小Q'],
+  [2, 'AI 智能体'],
 ] as const)('无群头衔时有明确资料类型 %s 的图标仍说明来源', (profileType, label) => {
   const row = show({ profileType, title: null });
   expect(row.icon?.getAttribute('title')).toContain(label);

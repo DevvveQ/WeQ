@@ -28,6 +28,7 @@ export function createEmptyBotSourceCounts(): BotSourceCountMap {
   return {
     'third-party': 0,
     xiaoq: 0,
+    'ai-agent': 0,
     'official-other': 0,
     'unknown-bot': 0,
   };

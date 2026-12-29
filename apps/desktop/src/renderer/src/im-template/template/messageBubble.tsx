@@ -846,9 +846,15 @@ function MessageBubbleBody({
     avatar
   );
   // 310 的来源或冲突已经由文字头衔说明，不再额外贴一个暗示已确认的机器人图标。
+  const senderUin =
+    sender.uin ?? (sender.identityLabel === 'QQ' ? sender.identityValue : undefined);
   const iconBot =
     senderKind === 'bot' && conversation.type === 'group'
-      ? groupBotDecision({ profileType: sender.botProfileType, titleDisplay: sender.titleDisplay })
+      ? groupBotDecision({
+          profileType: sender.botProfileType,
+          titleDisplay: sender.titleDisplay,
+          ...(senderUin ? { uin: senderUin } : {}),
+        })
       : undefined;
   const botLabel = iconBot?.source ? describeGroupBotDecision(iconBot) : '机器人';
   const senderHeading =
@@ -857,7 +863,7 @@ function MessageBubbleBody({
       <>
         {conversation.type === 'group' ? (
           <GroupMessageBadge
-            member={sender}
+            member={senderUin ? { ...sender, uin: senderUin } : sender}
             showLevel={Boolean(groupDisplay & 2)}
             showTitle={Boolean(groupDisplay & 4)}
           />

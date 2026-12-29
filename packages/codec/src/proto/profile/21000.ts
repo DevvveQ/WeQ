@@ -46,7 +46,7 @@
  *       #20032 免打扰(明确的0/1；缺失不猜关闭)
  *     #22007 杂项开关
  *       #29100 机器人标识 —— 只有机器人有这一块；但不完整，需 uin 号段兜底
- *         #29101 botType  1=第三方机器人, 2=QQ官方AI(小Q)
+ *         #29101 botType  1=第三方机器人, 2=AI 智能体（Adelie AI 机器人，含官方小Q）
  *     #22009 QQ空间相册
  *       #20066
  *         #20461 (repeated) 每张照片
@@ -189,7 +189,7 @@ export const AlbumGroupWire = {
  * uin 号段兜底（见 `profile_info.ts` 的 `BOT_UIN_RANGES`）。
  */
 export const BotMarkWire = {
-  /** #29101: 机器人类型。1 = 第三方机器人，2 = QQ 官方 AI（小Q）。 */
+  /** #29101: 机器人类型。1 = 第三方机器人，2 = AI 智能体（Adelie AI 机器人，含官方小Q）。 */
   botType: ProtoField(29101, ScalarType.INT32, { optional: true }),
 };
 

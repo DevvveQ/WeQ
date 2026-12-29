@@ -15,6 +15,8 @@ export type User = {
    * `GrayTipPokeMessage.isSelfPerson`），光靠下面那个 uin 比不出来「我」。
    */
   uid?: string;
+  /** 可选数字 QQ 号（供群内固定官方号如小Q `66600000` 判别）。 */
+  uin?: string;
   identityLabel: string;
   identityValue: string;
   username: string;

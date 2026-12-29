@@ -12,6 +12,7 @@ export function GroupBotFilterSummary({
   const sources = [
     bySource['third-party'] && `第三方机器人 ${bySource['third-party']} 条`,
     bySource.xiaoq && `小Q ${bySource.xiaoq} 条`,
+    bySource['ai-agent'] && `AI 智能体 ${bySource['ai-agent']} 条`,
     bySource['official-other'] && `其他官方机器人 ${bySource['official-other']} 条`,
     bySource['unknown-bot'] && `未知来源候选 ${bySource['unknown-bot']} 条`,
   ].filter(Boolean);

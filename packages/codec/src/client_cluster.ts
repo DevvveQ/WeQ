@@ -18,7 +18,7 @@ export interface OfflineClientClusterHint {
   forwardedImageRisk?: true;
   note: string;
   botType?: 1 | 2;
-  /** 细分机器人来源（区分第三方机器人 / 小Q / 其他官方机器人 / 未知来源机器人）。 */
+  /** 细分机器人来源（区分第三方机器人 / 小Q / AI 智能体 / 其他官方机器人 / 未知来源机器人）。 */
   botSource?: ConfirmedBotSourceKind;
   /** `52346.29101` 原始值（含默认补值 0 或未识别枚举，供排障与依据展示）。 */
   rawBotType?: number;
@@ -57,7 +57,7 @@ export interface Merged40801Fields {
   tags: Set<number>;
   /** 各分项出现的 41502 取值（如 0=装扮与会员，2=群名牌，22=机器人扩展）。 */
   protoVersions: Set<number>;
-  /** 命中 52346.29101 且为已确认枚举时的机器人类型（1=第三方机器人，2=小Q）。 */
+  /** 命中 52346.29101 且为已确认枚举时的机器人类型（1=第三方机器人，2=AI 智能体）。 */
   botType?: 1 | 2;
   /** 同一消息出现互斥的明确类型，不以最后写入的标记覆盖前者。 */
   botConflict?: true;
@@ -503,7 +503,7 @@ function matched(hint: OfflineClientClusterHint): OfflineClientClusterAnalysis {
  * 基于已提取的 `40801` BLOB 和消息类型/方向列，同时返回端簇推断结果与判断依据。
  *
  * 规则与实测口径：
- * - 先判 `52346.29101` 机器人（1=第三方机器人，2=小Q）；
+ * - 先判 `52346.29101` 机器人（1=第三方机器人，2=AI 智能体）；
  * - 覆盖收到（`40013=0`）、本机发出（`40013=1`）与本账号其他端发出（`40013=2`），排除本地灰条（`3`）与转发副本（`4/5`）；
  *   其中 `40013=2` 命中簇 A 时附带 WeqBot 默认发包骨架重合提醒（展示层对已知 `sentFromWeq/localSent` 会抑制簇 A 推断）；
  * - 私聊（`c2c`）：A 需同时含 `41511, 41512` 与 `41519..41525`（不含单独 `41532`）；
@@ -556,7 +556,7 @@ export function analyzeOfflineClientClusterFromBlob(
   if (botType === 1 || botType === 2 || hasBotExt) {
     const isKnown = botType === 1 || botType === 2;
     const botSource: ConfirmedBotSourceKind =
-      botType === 1 ? 'third-party' : botType === 2 ? 'xiaoq' : 'unknown-bot';
+      botType === 1 ? 'third-party' : botType === 2 ? 'ai-agent' : 'unknown-bot';
     const protoPrefix = protoVersions.has(22) ? '41502=22, ' : '';
     const basis = isKnown
       ? `40801.52346.29101=${botType}`
@@ -568,8 +568,8 @@ export function analyzeOfflineClientClusterFromBlob(
       ...(isKnown ? { botType } : {}),
       botSource,
       ...(rawBotType !== undefined ? { rawBotType } : {}),
-      shortLabel: botType === 2 ? '小Q' : '机器人',
-      label: botType === 1 ? '第三方机器人' : botType === 2 ? '小Q（官方 AI）' : '未知来源机器人',
+      shortLabel: botType === 2 ? 'AI 智能体' : '机器人',
+      label: botType === 1 ? '第三方机器人' : botType === 2 ? 'AI 智能体' : '未知来源机器人',
       originLabel: ORIGIN_LABEL,
       basis,
       note: isKnown

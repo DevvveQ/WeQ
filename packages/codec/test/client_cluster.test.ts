@@ -312,11 +312,15 @@ describe('40801 离线端簇推断（合并重复分项）', () => {
       label: '第三方机器人',
     });
 
-    const xiaoQ = wrap40801([...fieldVarint(41502, 22), ...fieldLen(52346, fieldVarint(29101, 2))]);
-    expect(inferOfflineClientClusterFromBlob('group', xiaoQ, 2, 2, 0)).toMatchObject({
+    const aiAgent = wrap40801([
+      ...fieldVarint(41502, 22),
+      ...fieldLen(52346, fieldVarint(29101, 2)),
+    ]);
+    expect(inferOfflineClientClusterFromBlob('group', aiAgent, 2, 2, 0)).toMatchObject({
       kind: 'bot',
       botType: 2,
-      shortLabel: '小Q',
+      botSource: 'ai-agent',
+      shortLabel: 'AI 智能体',
     });
   });
 

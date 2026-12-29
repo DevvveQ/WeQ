@@ -397,7 +397,7 @@ describe('统一机器人来源分类器（@weq/codec/bot-source）', () => {
           ],
         },
       },
-      // 小Q
+      // 小Q（固定号 / AI 助手会话 / 小Q 开场白）与通用 AI 智能体（29101=2）
       {
         id: 'bot-xiaoq-uin-and-profile',
         expected: 'xiaoq',
@@ -405,8 +405,52 @@ describe('统一机器人来源分类器（@weq/codec/bot-source）', () => {
         input: { profile: { uid: 'b3', uin: 66600000n, botMarkPresent: true, rawBotType: 2 } },
       },
       {
-        id: 'bot-xiaoq-msg-only',
+        id: 'bot-xiaoq-adelie-greeting',
         expected: 'xiaoq',
+        expectBot: true,
+        input: {
+          profile: {
+            uid: 'b3b',
+            uin: 199999998n,
+            botMarkPresent: true,
+            rawBotType: 2,
+            hasAdelieProfile: true,
+            adelieHasGreeting: true,
+          },
+        },
+      },
+      {
+        id: 'bot-xiaoq-group310-and-greeting',
+        expected: 'xiaoq',
+        expectBot: true,
+        input: {
+          profile: {
+            uid: 'b3c',
+            uin: 199999997n,
+            hasAdelieProfile: true,
+            adelieHasGreeting: true,
+          },
+          groupMembers: [{ groupCode: 'g1', titleDisplay: 310 }],
+        },
+      },
+      {
+        id: 'bot-ai-agent-3889-profile',
+        expected: 'ai-agent',
+        expectBot: true,
+        input: {
+          profile: {
+            uid: 'b4a',
+            uin: 3889199119n,
+            botMarkPresent: true,
+            rawBotType: 2,
+            hasAdelieProfile: true,
+            adelieHasGreeting: false,
+          },
+        },
+      },
+      {
+        id: 'bot-ai-agent-msg-only',
+        expected: 'ai-agent',
         expectBot: true,
         input: {
           profile: { uid: 'b4', uin: 199999999n },
@@ -518,11 +562,16 @@ describe('机器人来源与排除依据', () => {
     });
   });
 
-  it('当前群官方身份可细分小Q，不能当作第三方依据或跨群传播', () => {
+  it('当前群官方身份可细分小Q与 AI 智能体，不能当作第三方依据或跨群传播', () => {
     expect(groupBotDecision({ titleDisplay: 310 }).source).toBe('official-other');
     expect(groupBotDecision({ titleDisplay: 310, profileType: 2, messageType: 2 }).source).toBe(
-      'xiaoq',
+      'ai-agent',
     );
+    expect(
+      groupBotDecision({ titleDisplay: 310, profileType: 2, messageType: 2, uin: 66600000n })
+        .source,
+    ).toBe('xiaoq');
+    expect(groupBotDecision({ profileType: 2, uin: 3889199119n }).source).toBe('ai-agent');
     expect(groupBotDecision({ titleDisplay: 310, profileType: 1 })).toMatchObject({
       source: undefined,
       conflict: true,

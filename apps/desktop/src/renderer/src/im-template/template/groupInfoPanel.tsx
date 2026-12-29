@@ -247,6 +247,7 @@ const GroupMemberRow = memo(function GroupMemberRow({
             ) : null}
             <GroupMessageBadge
               member={{
+                uin: member.uin,
                 role: member.role,
                 customTitle: member.customTitle,
                 levelName: member.levelName,

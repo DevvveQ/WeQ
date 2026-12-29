@@ -2814,6 +2814,9 @@ function devicesSlide(data: Record<string, unknown>): string {
           ? `第三方 ${fmt(Number(botBySource['third-party']))}`
           : '',
         Number(botBySource.xiaoq ?? 0) > 0 ? `小Q ${fmt(Number(botBySource.xiaoq))}` : '',
+        Number(botBySource['ai-agent'] ?? 0) > 0
+          ? `AI 智能体 ${fmt(Number(botBySource['ai-agent']))}`
+          : '',
         Number(botBySource['official-other'] ?? 0) > 0
           ? `其他官方 ${fmt(Number(botBySource['official-other']))}`
           : '',

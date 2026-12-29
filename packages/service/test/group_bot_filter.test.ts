@@ -126,7 +126,7 @@ it('默认不查机器人名册；启用后成员、消息、群内身份的证�
     duplicates: 0,
     conflicts: 2,
     candidates: 2,
-    bySource: { 'third-party': 1, xiaoq: 1, 'official-other': 1 },
+    bySource: { 'third-party': 1, xiaoq: 0, 'ai-agent': 1, 'official-other': 1 },
     profileOnly: { excluded: 0, unknownJoinTime: 0 },
     unavailable: [],
   });
@@ -241,13 +241,13 @@ it('当前群身份不早于本次入群，单条消息标记不扩散到同人�
     excluded: 2,
     beforeJoin: 2,
     withoutTime: 1,
-    bySource: { 'official-other': 1, xiaoq: 1 },
+    bySource: { 'official-other': 1, 'ai-agent': 1 },
   });
   // 同一人入群前、后分别有消息标记和本群身份。按来源统计两行，排除人数仍为一人。
   expect(report.exclusionStats?.excludedBotAccountCount).toBe(1);
   expect(report.exclusionStats?.excludedBotProvenance).toEqual(
     expect.arrayContaining([
-      expect.objectContaining({ senderKey: 'u_official', source: 'xiaoq', count: 1 }),
+      expect.objectContaining({ senderKey: 'u_official', source: 'ai-agent', count: 1 }),
       expect.objectContaining({ senderKey: 'u_official', source: 'official-other', count: 1 }),
     ]),
   );
@@ -260,7 +260,7 @@ it('当前群身份不早于本次入群，单条消息标记不扩散到同人�
   expect(old.botFilter).toMatchObject({
     excluded: 1,
     beforeJoin: 1,
-    bySource: { 'official-other': 0, xiaoq: 1 },
+    bySource: { 'official-other': 0, 'ai-agent': 1 },
   });
   expect((await compareStages(group, 888n)).botFilter?.excluded).toBe(0);
 });
@@ -547,7 +547,7 @@ it('撤回原文替换本地行时沿用同一消息的离线标记，单选任�
     expect(report.botFilter).toMatchObject({
       excluded: 1,
       duplicates: ids.length - 1,
-      bySource: { xiaoq: 1 },
+      bySource: { 'ai-agent': 1 },
     });
     expect(report.totals.totalMessages).toBe(0);
   }

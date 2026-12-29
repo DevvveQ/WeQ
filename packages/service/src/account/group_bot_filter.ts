@@ -84,7 +84,7 @@ export async function groupBotFilter(
     duplicates: 0,
     conflicts: 0,
     candidates: 0,
-    bySource: { 'third-party': 0, xiaoq: 0, 'official-other': 0 },
+    bySource: { 'third-party': 0, xiaoq: 0, 'ai-agent': 0, 'official-other': 0 },
     profileOnly,
     unavailable: [],
   };

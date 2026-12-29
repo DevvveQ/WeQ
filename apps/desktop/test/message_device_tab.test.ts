@@ -330,7 +330,7 @@ describe('设备来源的结果和依据', () => {
   it('3091 只有候选依据，同时有本地机器人标记时显示确切来源', () => {
     for (const [botType, label] of [
       [1, '第三方机器人'],
-      [2, '小Q'],
+      [2, 'AI 智能体'],
     ] as const) {
       trpcState.details.data = {
         sourceStatus: 'found',

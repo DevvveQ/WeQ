@@ -10,6 +10,7 @@ import type { MessageBotType } from './client_cluster';
  *
  * - `third-party`：第三方机器人
  * - `xiaoq`：小Q（QQ 官方 AI）
+ * - `ai-agent`：AI 智能体（QQ Adelie AI 机器人，29101=2；不含已确认为小Q 的官方号）
  * - `official-other`：其他官方机器人（如 Q群管家 / 小冰）
  * - `unknown-bot`：未知来源机器人（已确认或疑似为机器人，但具体来源未明或存在来源冲突）
  * - `human`：普通用户
@@ -26,10 +27,16 @@ import type { MessageBotType } from './client_cluster';
  *    客户端证据，撤回机器人判定并记录冲突。
  */
 
-export type BotSourceKind = 'third-party' | 'xiaoq' | 'official-other' | 'unknown-bot' | 'human';
+export type BotSourceKind =
+  | 'third-party'
+  | 'xiaoq'
+  | 'ai-agent'
+  | 'official-other'
+  | 'unknown-bot'
+  | 'human';
 
 export type ConfirmedBotSourceKind = Exclude<BotSourceKind, 'human'>;
-export type SpecificBotSourceKind = 'third-party' | 'xiaoq' | 'official-other';
+export type SpecificBotSourceKind = 'third-party' | 'xiaoq' | 'ai-agent' | 'official-other';
 
 export type BotProvenanceLayer = 'profile' | 'uin' | 'group' | 'message-live' | 'message-offline';
 
@@ -106,6 +113,7 @@ export interface BotSourceDisplayMeta {
 export const BOT_SOURCE_META: Readonly<Record<BotSourceKind, BotSourceDisplayMeta>> = {
   'third-party': { label: '第三方机器人', shortLabel: '第三方机器人' },
   xiaoq: { label: '小Q', shortLabel: '小Q' },
+  'ai-agent': { label: 'AI 智能体', shortLabel: 'AI 智能体' },
   'official-other': { label: '其他官方机器人', shortLabel: '官方机器人' },
   'unknown-bot': { label: '未知来源机器人', shortLabel: '未知机器人' },
   human: { label: '普通用户', shortLabel: '普通用户' },
@@ -303,7 +311,12 @@ function isPositiveInt(value?: number | string | null): boolean {
 }
 
 function isSpecificBotSource(source?: ConfirmedBotSourceKind): source is SpecificBotSourceKind {
-  return source === 'third-party' || source === 'xiaoq' || source === 'official-other';
+  return (
+    source === 'third-party' ||
+    source === 'xiaoq' ||
+    source === 'ai-agent' ||
+    source === 'official-other'
+  );
 }
 
 function addCoSourceLink(a: BotEvidenceItem, b: BotEvidenceItem): void {
@@ -417,7 +430,7 @@ function reconcileClassification(
     });
   }
 
-  // ── 来源归并（third-party / xiaoq / official-other / unknown-bot） ──
+  // ── 来源归并（third-party / xiaoq / ai-agent / official-other / unknown-bot） ──
   const strongSpecific = strongBot.filter((item) => isSpecificBotSource(item.impliedSource));
   const weakOrSupportingSpecific = botEvidence.filter(
     (item) => item.strength !== 'strong' && isSpecificBotSource(item.impliedSource),
@@ -440,15 +453,28 @@ function reconcileClassification(
     if (sourceSet.size === 1) {
       return { source: [...sourceSet][0]!, mismatch: false, mismatchSources: [] };
     }
-    // 兼容特例：小Q 本身是官方机器人，若仅与通用群官方机器人徽标 `64022=310` 并存（无 Q群管家固定号或 2854 号段冲突），
-    // 则以更具体的 `xiaoq` 为准，不视为来源冲突。
-    if (sourceSet.size === 2 && sourceSet.has('xiaoq') && sourceSet.has('official-other')) {
-      const nonGenericOfficial = items.some(
-        (item) => item.impliedSource === 'official-other' && item.originGroup !== 'group-title-310',
-      );
-      if (!nonGenericOfficial) {
-        return { source: 'xiaoq', mismatch: false, mismatchSources: [] };
-      }
+    // 兼容特例：
+    // 1) 小Q 本身属于 AI 智能体（29101=2）也是官方机器人（64022=310），与 ai-agent 或仅来自通用
+    //    群官方机器人徽标 `64022=310` 的 official-other 并存时，以更具体的 `xiaoq` 为准，不视为冲突。
+    // 2) AI 智能体（29101=2）仅与通用群官方机器人徽标 `64022=310` 并存（无 Q群管家固定号或 2854 号段冲突）
+    //    时，以更具体的 `ai-agent` 为准，不视为冲突。
+    const hasNonGenericOfficial = items.some(
+      (item) => item.impliedSource === 'official-other' && item.originGroup !== 'group-title-310',
+    );
+    if (
+      sourceSet.has('xiaoq') &&
+      !sourceSet.has('third-party') &&
+      (!sourceSet.has('official-other') || !hasNonGenericOfficial)
+    ) {
+      return { source: 'xiaoq', mismatch: false, mismatchSources: [] };
+    }
+    if (
+      sourceSet.size === 2 &&
+      sourceSet.has('ai-agent') &&
+      sourceSet.has('official-other') &&
+      !hasNonGenericOfficial
+    ) {
+      return { source: 'ai-agent', mismatch: false, mismatchSources: [] };
     }
     return {
       source: 'unknown-bot',
@@ -474,10 +500,41 @@ function reconcileClassification(
       });
     } else {
       resolvedSource = strongPick.source;
+      const strongOnlyGeneric310 =
+        resolvedSource === 'official-other' &&
+        strongSpecific.every((item) => item.originGroup === 'group-title-310');
+      const hasHardWeakConflict = weakOrSupportingSpecific.some(
+        (item) =>
+          item.impliedSource === 'third-party' ||
+          (item.impliedSource === 'official-other' && item.originGroup !== 'group-title-310'),
+      );
+      // AI 智能体（29101=2）或通用群官方机器人（仅 64022=310）强证据叠加小Q 专属辅证（如开场白）时，
+      // 无其他来源冲突则细化为小Q。
+      if (
+        (resolvedSource === 'ai-agent' || strongOnlyGeneric310) &&
+        weakOrSupportingSpecific.some((item) => item.impliedSource === 'xiaoq') &&
+        !hasHardWeakConflict
+      ) {
+        resolvedSource = 'xiaoq';
+      }
       // 强证据内部一致时，仍检查是否与弱/辅助号段冲突（记录冲突但不覆盖强证据，除非属于强强冲突）。
       const disagreeingWeak = weakOrSupportingSpecific.filter((item) => {
         if (!item.impliedSource || item.impliedSource === resolvedSource) return false;
-        if (resolvedSource === 'xiaoq' && item.originGroup === 'group-title-310') return false;
+        if (
+          resolvedSource === 'xiaoq' &&
+          (item.impliedSource === 'ai-agent' || item.originGroup === 'group-title-310')
+        )
+          return false;
+        if (
+          resolvedSource === 'ai-agent' &&
+          (item.impliedSource === 'xiaoq' || item.originGroup === 'group-title-310')
+        )
+          return false;
+        if (
+          strongOnlyGeneric310 &&
+          (item.impliedSource === 'xiaoq' || item.impliedSource === 'ai-agent')
+        )
+          return false;
         return true;
       });
       if (disagreeingWeak.length > 0) {
@@ -614,9 +671,9 @@ function collectMessageEvidence(
         layer: 'message-offline',
         originGroup: 'qq-bot-type-29101',
         direction: 'bot',
-        impliedSource: 'xiaoq',
+        impliedSource: 'ai-agent',
         strength: 'strong',
-        label: '离线消息 40801 小Q 标记',
+        label: '离线消息 40801 AI 智能体标记',
         detail: `40801(${proto22Note}52346.29101=2)`,
       };
     } else if (raw === undefined || raw === null || raw === 0) {
@@ -751,9 +808,9 @@ export function classifyBotAccount(input: BotAccountClassificationInput): BotSou
         layer: 'profile',
         originGroup: 'qq-bot-type-29101',
         direction: 'bot',
-        impliedSource: 'xiaoq',
+        impliedSource: 'ai-agent',
         strength: 'strong',
-        label: '资料 21000 小Q 标记',
+        label: '资料 21000 AI 智能体标记',
         detail: 'profile_info_v6.21000.22007.29100.29101=2',
       });
     } else if (raw === undefined || raw === null || raw === 0) {
@@ -1005,7 +1062,7 @@ interface GroupBotDecision {
   evidence: Array<'profile' | 'group' | 'message' | 'range' | 'app' | 'untyped'>;
 }
 
-// 强证据只有「资料类型 × 消息类型 × 本群 310」18 种组合。仅复用与用户身份无关的归类结论。
+// 强证据只有「资料类型 × 消息类型 × 本群 310 × 是否小Q 固定号」36 种组合。仅复用与用户身份无关的归类结论。
 const groupSources = new Map<string, Pick<GroupBotDecision, 'source' | 'conflict'>>();
 
 /** 历史群消息只归并同一条消息、对应资料和本群已核实的强证据。号段和应用号仅供解释。 */
@@ -1021,11 +1078,18 @@ export function groupBotDecision(input: GroupBotSignals): GroupBotDecision {
   if (isKnownBotUin(input.uin)) evidence.push('range');
   if (input.identityConflict || messageType === 'conflict') return { conflict: true, evidence };
   if (!profile && !messageType && titleDisplay !== 310) return { conflict: false, evidence };
-  const key = `${profile ? profileType : 0}:${messageType ?? 0}:${titleDisplay === 310}`;
+  const isXiaoqUin = parseUinBigInt(input.uin) === 66600000n;
+  const key = `${profile ? profileType : 0}:${messageType ?? 0}:${titleDisplay === 310}:${isXiaoqUin}`;
   let decision = groupSources.get(key);
   if (!decision) {
     const { source, conflicts } = classifyBotAccount({
-      profile: profile ? { botMarkPresent: true, rawBotType: profileType } : undefined,
+      profile:
+        profile || isXiaoqUin
+          ? {
+              ...(profile ? { botMarkPresent: true, rawBotType: profileType } : {}),
+              ...(isXiaoqUin ? { uin: 66600000n } : {}),
+            }
+          : undefined,
       groupMembers: titleDisplay === 310 ? [{ groupCode: 'current', titleDisplay }] : undefined,
       messages: messageType
         ? [{ scope: 'group', offlineBotExt: { present: true, rawBotType: messageType } }]

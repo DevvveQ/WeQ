@@ -47,11 +47,16 @@ function normalizeBotBySource(
   const counts: BotSourceCounts = {
     'third-party': Number(raw?.['third-party'] ?? 0) || 0,
     xiaoq: Number(raw?.xiaoq ?? 0) || 0,
+    'ai-agent': Number(raw?.['ai-agent'] ?? 0) || 0,
     'official-other': Number(raw?.['official-other'] ?? 0) || 0,
     'unknown-bot': Number(raw?.['unknown-bot'] ?? 0) || 0,
   };
   const sum =
-    counts['third-party'] + counts.xiaoq + counts['official-other'] + counts['unknown-bot'];
+    counts['third-party'] +
+    counts.xiaoq +
+    counts['ai-agent'] +
+    counts['official-other'] +
+    counts['unknown-bot'];
   if (botTotal > sum) {
     counts['unknown-bot'] += botTotal - sum;
   }
@@ -240,12 +245,14 @@ export const devicesPage: ReportPageDefinition<DevicesPageData> = {
         if (!part) continue;
         botBySource['third-party'] += part['third-party'];
         botBySource.xiaoq += part.xiaoq;
+        botBySource['ai-agent'] += part['ai-agent'];
         botBySource['official-other'] += part['official-other'];
         botBySource['unknown-bot'] += part['unknown-bot'];
       }
       const sum =
         botBySource['third-party'] +
         botBySource.xiaoq +
+        botBySource['ai-agent'] +
         botBySource['official-other'] +
         botBySource['unknown-bot'];
       if (botTotal > sum) botBySource['unknown-bot'] += botTotal - sum;

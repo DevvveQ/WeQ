@@ -160,7 +160,13 @@ function groupBotIdentity(
   ) {
     return { titleDisplay: titleDisplay === 310 ? undefined : titleDisplay, bot: false };
   }
-  const result = groupBotDecision({ profileType, titleDisplay });
+  const resolvedUin =
+    message.senderUin && message.senderUin !== '0' ? message.senderUin : member?.uin;
+  const result = groupBotDecision({
+    profileType,
+    titleDisplay,
+    ...(resolvedUin ? { uin: resolvedUin } : {}),
+  });
   return { titleDisplay, botProfileType: profileType, bot: Boolean(marked && !result.conflict) };
 }
 
@@ -199,6 +205,11 @@ export function messageSender(
     const badges = member?.titleDisplay === 310 && titleDisplay === undefined ? undefined : member;
     return {
       id: isMine ? user.id : message.senderUid || `sender:${message.senderUin}`,
+      uin: isMine
+        ? (user.uin ?? (user.identityLabel === 'QQ' ? user.identityValue : undefined))
+        : message.senderUin && message.senderUin !== '0'
+          ? message.senderUin
+          : member?.uin,
       identityLabel: isMine
         ? user.identityLabel
         : message.senderUin && message.senderUin !== '0'

@@ -14,7 +14,9 @@ export interface GroupBadgeMember {
   memberLevel?: number;
   /** `group_member3.64022`：QQ 的头衔展示配置，缺省按自动策略。 */
   titleDisplay?: number | null;
-  /** 可选机器人来源名称（如 第三方机器人 / 小Q / 其他官方机器人 / 未知来源机器人），用于悬停说明。 */
+  /** 可选 QQ 号（用于识别官方固定号，如小Q `66600000`）。 */
+  uin?: string | number | bigint | null;
+  /** 可选机器人来源名称（如 第三方机器人 / 小Q / AI 智能体 / 其他官方机器人 / 未知来源机器人），用于悬停说明。 */
   botSourceLabel?: string | null;
   /** 可选机器人分类依据摘要，用于悬停说明。 */
   botReason?: string | null;
@@ -50,13 +52,19 @@ export function GroupMessageBadge({
       : '';
   const bot =
     policy.source === 'bot' && showTitle
-      ? groupBotDecision({ profileType: member.botProfileType, titleDisplay: member.titleDisplay })
+      ? groupBotDecision({
+          profileType: member.botProfileType,
+          titleDisplay: member.titleDisplay,
+          ...(member.uin != null ? { uin: String(member.uin) } : {}),
+        })
       : undefined;
   const title = bot?.conflict
     ? '来源未确认'
     : bot?.source === 'xiaoq'
       ? '小Q'
-      : (picked?.text ?? '');
+      : bot?.source === 'ai-agent'
+        ? 'AI 智能体'
+        : (picked?.text ?? '');
   if (!title && !level) return null;
   // 配色只取决于身份与专属头衔，与最终选出的文字（含仅数字等级）无关。
   const tone =

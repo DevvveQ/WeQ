@@ -207,6 +207,9 @@ export function DevicesPage({
                         ? `第三方 ${fmt(data.botBySource['third-party'])}`
                         : '',
                       data.botBySource.xiaoq > 0 ? `小Q ${fmt(data.botBySource.xiaoq)}` : '',
+                      data.botBySource['ai-agent'] > 0
+                        ? `AI 智能体 ${fmt(data.botBySource['ai-agent'])}`
+                        : '',
                       data.botBySource['official-other'] > 0
                         ? `其他官方 ${fmt(data.botBySource['official-other'])}`
                         : '',
