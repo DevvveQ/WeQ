@@ -74,9 +74,7 @@ import {
   drawGroupLuckyWord,
   equipGroupLuckyWord,
   fetchGroupLuckyWordList,
-  GroupLuckyWordError,
   setGroupLuckyWordEnabled,
-  type GroupLuckyWordEquipResult,
   type GroupLuckyWordPage,
 } from './group_lucky_word';
 import {
@@ -1570,25 +1568,15 @@ export class WebQueryService {
     }
   }
 
-  /** 切换群默认幸运字符（写操作，不重放）；将协议层 `GroupLuckyWordError(kind: 'permission')` 转换为兼容返回形。 */
+  /** 切换群默认幸运字符（写操作，不重放）；权限不足时由协议层抛出 `GroupLuckyWordError(kind: 'permission')`。 */
   async equipGroupLuckyWord(
     groupCode: string,
     wordId: string,
     beforeSend?: () => void,
-  ): Promise<GroupLuckyWordEquipResult> {
-    return this.runWriteOnce(
+  ): Promise<void> {
+    await this.runWriteOnce(
       QUN_DOMAIN,
-      async (c) => {
-        try {
-          await equipGroupLuckyWord(c, groupCode, wordId);
-          return { permissionDenied: false };
-        } catch (error) {
-          if (error instanceof GroupLuckyWordError && error.kind === 'permission') {
-            return { permissionDenied: true };
-          }
-          throw error;
-        }
-      },
+      (c) => equipGroupLuckyWord(c, groupCode, wordId),
       beforeSend,
       { requireSkey: true },
     );
@@ -1793,7 +1781,6 @@ export {
 export type {
   FetchGroupLuckyWordListParams,
   GroupLuckyWordDrawResult,
-  GroupLuckyWordEquipResult,
   GroupLuckyWordEntry,
   GroupLuckyWordEquipped,
   GroupLuckyWordInfo,

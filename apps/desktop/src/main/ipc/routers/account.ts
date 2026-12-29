@@ -10796,7 +10796,7 @@ export const accountRouter = router({
         })
         .optional(),
     )
-    .query(async ({ input }) => {
+    .query(async ({ input, ctx }) => {
       const svc = requireServices().collection;
       const limit = input?.limit ?? 50;
       const offset = input?.offset ?? 0;
@@ -10805,13 +10805,15 @@ export const accountRouter = router({
       const offlineMode = !fullModeAllowed(getAppContext());
       if (input?.source === 'network') {
         if (offlineMode) return null;
-        const page = await svc.fetchCollectionsFromNetwork(limit, offset);
+        const page = await svc.fetchCollectionsFromNetwork(limit, offset, ctx.signal);
         return {
           offset: page.offset,
           limit: page.limit,
           hasMore: page.hasMore,
           source: page.source,
           items: page.items.map(collectionItemToWire),
+          ...(page.cacheIncomplete ? { cacheIncomplete: true } : {}),
+          ...(page.cachedCount !== undefined ? { cachedCount: page.cachedCount } : {}),
         };
       }
       const source = offlineMode ? 'db' : (input?.source ?? 'auto');
@@ -10826,6 +10828,8 @@ export const accountRouter = router({
         hasMore: page.hasMore,
         source: page.source,
         items: page.items.map(collectionItemToWire),
+        ...(page.cacheIncomplete ? { cacheIncomplete: true } : {}),
+        ...(page.cachedCount !== undefined ? { cachedCount: page.cachedCount } : {}),
       };
     }),
 

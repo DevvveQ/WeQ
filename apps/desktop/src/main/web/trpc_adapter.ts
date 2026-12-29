@@ -28,6 +28,18 @@ import { parseLargeRpcJson } from './rpc_json_worker';
 export const HTTP_RPC_MAX_BODY_BYTES = 16 * 1024 * 1024;
 const INLINE_JSON_BYTES = 256 * 1024;
 
+function extractNetworkClientId(req: IncomingMessage): string | undefined {
+  const header = req.headers['x-weq-client-id'];
+  if (typeof header === 'string' && header.trim()) return header.trim();
+  try {
+    const cid = new URL(req.url ?? '/', 'http://localhost').searchParams.get('cid');
+    if (cid?.trim()) return cid.trim();
+  } catch {
+    /* ignore malformed url */
+  }
+  return undefined;
+}
+
 /** HTTP handler for queries + mutations, mounted under `/trpc`. */
 export function createTrpcHandler(
   router: AnyRouter,
@@ -39,20 +51,26 @@ export function createTrpcHandler(
     router,
     maxBodySize: HTTP_RPC_MAX_BODY_BYTES,
     onError: ({ error, path }) => logTransportError('trpc-http', path, error),
-    createContext: ({ req }) => ({
-      accountRuntime,
-      networkClientId:
-        typeof req.headers['x-weq-client-id'] === 'string'
-          ? req.headers['x-weq-client-id']
+    createContext: ({ req, res }) => {
+      const ac = new AbortController();
+      const abortOnClose = () => {
+        if (!res.writableEnded) ac.abort();
+      };
+      req.once('close', abortOnClose);
+      res.once('finish', () => req.off('close', abortOnClose));
+      return {
+        accountRuntime,
+        networkClientId: extractNetworkClientId(req),
+        host,
+        sendOrigin: host?.remoteClient ? 'remote' : 'web',
+        signal: ac.signal,
+        authorize: auth
+          ? () => {
+              if (!auth.isAuthed(req)) throw new TRPCError({ code: 'UNAUTHORIZED' });
+            }
           : undefined,
-      host,
-      sendOrigin: host?.remoteClient ? 'remote' : 'web',
-      authorize: auth
-        ? () => {
-            if (!auth.isAuthed(req)) throw new TRPCError({ code: 'UNAUTHORIZED' });
-          }
-        : undefined,
-    }),
+      };
+    },
   });
   return (req, res) => {
     const invoke = () => {
@@ -210,14 +228,20 @@ export function attachWsHandler(
     wss,
     router,
     onError: ({ error, path }) => logTransportError('trpc-ws', path, error),
-    createContext: ({ req }) => ({
-      accountRuntime,
-      host,
-      sendOrigin: host?.remoteClient ? 'remote' : 'web',
-      authorize: () => {
-        if (!auth.isAuthed(req)) throw new TRPCError({ code: 'UNAUTHORIZED' });
-      },
-    }),
+    createContext: ({ req, res }) => {
+      const ac = new AbortController();
+      res.once('close', () => ac.abort());
+      return {
+        accountRuntime,
+        networkClientId: extractNetworkClientId(req),
+        host,
+        sendOrigin: host?.remoteClient ? 'remote' : 'web',
+        signal: ac.signal,
+        authorize: () => {
+          if (!auth.isAuthed(req)) throw new TRPCError({ code: 'UNAUTHORIZED' });
+        },
+      };
+    },
   });
   return () => {
     server.off('upgrade', upgrade);

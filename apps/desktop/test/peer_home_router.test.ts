@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { HostBridge } from '@weq/service';
+import { PeerDressService, type HostBridge } from '@weq/service';
 
 /**
  * `dressup.peerHome` 的数据源优先级：
@@ -32,7 +32,10 @@ vi.mock('../src/main/context/app_context', () => {
         qqPid: state.online ? 123 : undefined,
       }),
     },
-    peerDress: { getUsingDress: state.using },
+    peerDress: {
+      getUsingDress: state.using,
+      resolveFriendDress: PeerDressService.prototype.resolveFriendDress,
+    },
     qqShow: { resolve: state.shows, resolveOne: state.profile },
     webQuery: { getFriendDress: state.friendDress },
   });
@@ -57,7 +60,7 @@ vi.mock('../src/main/context/app_context', () => {
 const { dressupRouter } = await import('../src/main/ipc/routers/dressup');
 
 const host = { isPackaged: () => true } as HostBridge;
-const call = () => dressupRouter.createCaller({ host });
+const call = (signal?: AbortSignal) => dressupRouter.createCaller({ host, signal });
 
 beforeEach(() => {
   // 必须 reset：上一个用例的 mockResolvedValue 会留在实现里，clear 只清调用记录。
@@ -217,7 +220,10 @@ it('头像合批校验账号与来源，在途切源不回传旧结果，错账�
     return {};
   });
   await expect(call().chatQqShows({ ...binding, uins })).rejects.toThrow('已切换');
-  expect(state.shows).toHaveBeenCalledWith(uins, { includeWait: true });
+  expect(state.shows).toHaveBeenCalledWith(uins, {
+    includeWait: true,
+    signal: expect.any(AbortSignal),
+  });
 });
 
 it('资料页显示明确等待时长，不暴露内部详情，切源后迟到的错误也丢弃', async () => {
@@ -240,7 +246,7 @@ it('资料页显示明确等待时长，不暴露内部详情，切源后迟到�
   await expect(call().peerQqShow(input)).rejects.toThrow('已切换');
 });
 
-it('销毁窗口时退订仅撤回本窗口未发请求，另一个窗口的需求继续复用', async () => {
+it('取消请求 signal 时仅撤回本窗口未发请求，另一个窗口的需求继续复用', async () => {
   const { ChatQqShowService } = await import('@weq/service');
   const gate = Promise.withResolvers<{ hasShow: boolean; url: string }>();
   const calls: string[] = [];
@@ -254,30 +260,28 @@ it('销毁窗口时退订仅撤回本窗口未发请求，另一个窗口的需�
     },
   });
   state.shows.mockImplementation((uins, options) => service.resolve(uins, options));
-  const first = vi.fn();
-  const second = vi.fn();
   const binding = { expectedAccountUin: '74501', expectedAccountConfigId: 'synthetic' };
-  const watch = async (uins: string[], next: (v: unknown) => void) => {
-    const topic = await call().watchChatQqShows({ ...binding, uins });
-    return topic.subscribe({ next });
+  const query = (uins: string[]) => {
+    const controller = new AbortController();
+    const promise = call(controller.signal).chatQqShows({ ...binding, uins });
+    return { controller, promise };
   };
-  const old = await watch(['10001', '10002', '10003'], first);
-  const sameWindow = await watch(['10002'], first);
-  const otherWindow = await watch(['10002'], second);
-  const onlyOld = await watch(['10003'], first);
-  expect(calls).toEqual(['10001']);
-  old.unsubscribe();
-  sameWindow.unsubscribe();
-  onlyOld.unsubscribe();
+  const old = query(['10001', '10002', '10003']);
+  const sameWindow = query(['10002']);
+  const otherWindow = query(['10002']);
+  const onlyOld = query(['10003']);
+  await vi.waitFor(() => expect(calls).toEqual(['10001']));
+  old.controller.abort();
+  sameWindow.controller.abort();
+  onlyOld.controller.abort();
   const signals = state.shows.mock.calls.map(([, options]) => options.signal as AbortSignal);
   expect(signals.map((s) => s.aborted)).toEqual([true, true, false, true]);
   gate.resolve({ hasShow: true, url: 'show:10001' });
-  await vi.waitFor(() => expect(second).toHaveBeenCalledOnce());
-  expect(second).toHaveBeenCalledWith(
-    expect.objectContaining({ '10002': expect.objectContaining({ url: 'show:10002' }) }),
-  );
-  expect(first).not.toHaveBeenCalled();
+  await expect(otherWindow.promise).resolves.toMatchObject({
+    '10002': expect.objectContaining({ url: 'show:10002', visibleInChat: true }),
+  });
+  await Promise.allSettled([old.promise, sameWindow.promise, onlyOld.promise]);
   expect(calls).toEqual(['10001', '10002']);
-  otherWindow.unsubscribe();
+  otherWindow.controller.abort();
   expect(signals.every((s) => s.aborted)).toBe(true);
 });

@@ -968,26 +968,11 @@ export const dressupRouter = router({
    *
    * 本地映射命中时不联网，直接返回；未命中才逐个查 QQ。离线时返回已缓存的
    * 记录（过期记录也保留）。明确等待期间给未命中项附上剩余时长，避免界面提前重试。
+   * 支持经由 `ctx.signal` 取消在途批量查询，并直接透传 `visibleInChat` 语义字段。
    */
-  chatQqShows: procedure.input(chatQqShowsInput).query(({ input }) => resolveChatQqShows(input)),
-
-  /** 一个可见批次对应一个订阅。窗口关闭、导航或主动退订时仅撤回本批未发出的查询。 */
-  watchChatQqShows: procedure.input(chatQqShowsInput).subscription(({ input }) =>
-    observable<Awaited<ReturnType<typeof resolveChatQqShows>>>((emit) => {
-      const request = new AbortController();
-      void resolveChatQqShows(input, request.signal).then(
-        (result) => {
-          if (request.signal.aborted) return;
-          emit.next(result);
-          emit.complete();
-        },
-        (error: unknown) => {
-          if (!request.signal.aborted) emit.error(error);
-        },
-      );
-      return () => request.abort();
-    }),
-  ),
+  chatQqShows: procedure
+    .input(chatQqShowsInput)
+    .query(({ input, ctx }) => resolveChatQqShows(input, ctx.signal)),
 
   /**
    * 他人的 QQ 秀形象（0xFE1_3，透明全身像 URL）。

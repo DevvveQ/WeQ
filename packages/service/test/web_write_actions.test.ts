@@ -366,12 +366,13 @@ describe('群幸运字符凭据与重试', () => {
     expect(ptFetchWebSkey).toHaveBeenCalledTimes(2);
   });
 
-  it('equipGroupLuckyWord 兼容处理非管理员权限拒绝而不失效凭据', async () => {
+  it('equipGroupLuckyWord 遇非管理员权限拒绝抛出 GroupLuckyWordError 且不失效凭据', async () => {
     const { service } = createWebQuery();
     const invalidateSpy = vi.spyOn(service.credentialProvider, 'invalidate');
     mockFetch({ retcode: 10001, msg: 'user auth unpass' });
-    await expect(service.equipGroupLuckyWord('123456', 'w1')).resolves.toEqual({
-      permissionDenied: true,
+    await expect(service.equipGroupLuckyWord('123456', 'w1')).rejects.toMatchObject({
+      name: 'GroupLuckyWordError',
+      kind: 'permission',
     });
     expect(invalidateSpy).not.toHaveBeenCalled();
   });

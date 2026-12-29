@@ -470,15 +470,13 @@ export function c2cMsgToWire(m: RenderC2cMsg): ChatMsgWire {
     senderUid: m.senderUid,
     senderUin: m.senderUin.toString(),
     sendTime: m.sendTime.toString(),
-    elements: sanitize(
-      pending
-        ? m.elements.map((element) =>
-            element.type === 'onlineFile' || element.type === 'onlineFolder'
-              ? { ...element, data: { ...element.data, pendingReceipt: true } }
-              : element,
-          )
-        : m.elements,
-    ),
+    elements: pending
+      ? m.elements.map((element) =>
+          element.type === 'onlineFile' || element.type === 'onlineFolder'
+            ? { ...element, data: { ...element.data, pendingReceipt: true } }
+            : element,
+        )
+      : m.elements,
     ...(m.elements.length === 0 && !m.deletedKind && !m.recall
       ? { emptyKind: classifyLocalEmptyMessage(m.msgType, m.subType) }
       : {}),
@@ -500,7 +498,7 @@ export function groupMsgToWire(m: RenderGroupMsg): ChatMsgWire {
     senderUid: m.senderUid,
     senderUin: m.senderUin.toString(),
     sendTime: m.sendTime.toString(),
-    elements: sanitize(m.elements),
+    elements: m.elements,
     ...(m.elements.length === 0 && !m.deletedKind && !m.recall
       ? { emptyKind: classifyLocalEmptyMessage(m.msgType, m.subType, m.syncPlaceholder) }
       : {}),
@@ -590,7 +588,7 @@ export function guildDirectSessionToWire(v: GuildDirectSessionView): GuildDirect
     nickGlobal: v.raw.nickGlobal,
     peerNick: v.peerNick,
     peerAvatarUrl: v.peerAvatarUrl,
-    preview: v.preview ? sanitize(v.preview) : null,
+    preview: v.preview ? sanitizeWireValue(v.preview) : null,
     messageCount: v.messageCount,
   };
 }
@@ -603,7 +601,7 @@ export function guildDirectMsgToWire(m: RenderGuildDirectMsg): GuildDirectMsgWir
     senderTinyId: m.senderTinyId.toString(),
     sendType: m.sendType.toString(),
     sendTime: m.sendTime.toString(),
-    elements: sanitize(m.elements),
+    elements: m.elements,
     decoration: m.decoration,
   };
 }
@@ -618,7 +616,7 @@ export function recentContactToWire(c: RecentContact): RecentContactWire {
     sendTime: c.sendTime.toString(),
     topTime: c.topTime.toString(),
     pinned: c.pinned,
-    preview: c.preview ? sanitize(c.preview) : null,
+    preview: c.preview ? sanitizeWireValue(c.preview) : null,
     senderDisplayName: c.senderDisplayName,
     senderNick: c.senderNick,
     targetDisplayName: c.targetDisplayName,
@@ -648,7 +646,7 @@ export function hiddenSessionToWire(h: HiddenSessionSummary): HiddenSessionWire 
     resolvable: h.resolvable,
     sendTime: h.sendTime.toString(),
     senderUid: h.senderUid,
-    preview: h.preview ? sanitize(h.preview) : null,
+    preview: h.preview ? sanitizeWireValue(h.preview) : null,
   };
 }
 
@@ -662,7 +660,7 @@ export function deletedSessionToWire(
     resolvable: d.resolvable,
     sendTime: d.sendTime.toString(),
     senderUid: d.senderUid,
-    preview: d.preview ? sanitize(d.preview) : null,
+    preview: d.preview ? sanitizeWireValue(d.preview) : null,
     deleteTime: d.deleteTime.toString(),
   };
 }
@@ -725,8 +723,8 @@ export function aiAssistantMessageToWire(
     sendTime: m.sendTime,
     mine: m.mine,
     senderUid: m.senderUid,
-    segments: sanitize(m.segments) as AiSegmentWire[],
-    elements: sanitize(m.elements) as AiAssistantMessageWire['elements'],
+    segments: sanitizeWireValue(m.segments) as unknown as AiSegmentWire[],
+    elements: m.elements as AiAssistantMessageWire['elements'],
     needsAuth: m.needsAuth,
   };
 }
@@ -936,7 +934,7 @@ export function groupTodoToWire(t: GroupTodoView): GroupTodoWire {
     senderUid: t.senderUid,
     sendTime: t.sendTime,
     messageFound: t.messageFound,
-    elements: sanitize(t.elements),
+    elements: t.elements,
   };
 }
 
@@ -1018,10 +1016,8 @@ export function forwardRecordToWire(
 ): unknown {
   const scope = record.chatType === 2 ? 'group' : record.chatType === 1 ? 'c2c' : fallbackScope;
   const elements = Array.isArray(record.elements)
-    ? sanitize(
-        toRenderElements(
-          withFlashPhotoFlag(record.elements, record.msgType, record.msgSubType).map(decodeElement),
-        ),
+    ? toRenderElements(
+        withFlashPhotoFlag(record.elements, record.msgType, record.msgSubType).map(decodeElement),
       )
     : [];
   const subMsgs = Array.isArray((record as { subMsgs?: unknown }).subMsgs)
@@ -1042,7 +1038,7 @@ export function forwardRecordToWire(
     proto40801,
     ...rest
   } = record as unknown as Record<string, unknown>;
-  const carrier = sanitize(rest) as Record<string, unknown>;
+  const carrier = sanitizeWireValue(rest) as Record<string, unknown>;
   if (record.senderUin !== undefined) carrier.senderUin = String(record.senderUin);
   if (record.flag40005) carrier.clientSeq = String(record.flag40005);
   if (typeof record.msgSubType === 'number') carrier.msgSubType = record.msgSubType;
@@ -1076,8 +1072,10 @@ export function forwardRecordToWire(
   };
 }
 
-export function fetchedForwardRecordToWire<T extends { elements: unknown[] }>(record: T): T {
-  return sanitize(record);
+export function fetchedForwardRecordToWire<T extends { elements: unknown[] }>(
+  record: T,
+): WireSafe<T> {
+  return sanitizeWireValue(record);
 }
 
 /**
@@ -1134,50 +1132,54 @@ export function elementsFromEditable<T>(v: T): T {
 }
 
 export function messageElementsToWire(elements: ReturnType<typeof toRenderElements>) {
-  return elements.map(({ type, data }) => ({ type, data: sanitize({ ...data }) }));
+  return elements;
 }
 
-export function replyMediaToWire<T extends { msgId: string; elements: unknown[] }>(patch: T) {
-  return { ...patch, elements: sanitize(patch.elements) };
+export function replyMediaToWire<
+  T extends { msgId: string; elements: ReturnType<typeof toRenderElements> },
+>(patch: T): T {
+  return patch;
 }
+
+/** 显式表达经边界清洗后可安全跨 IPC / JSON 传输的值类型（bigint 与 Uint8Array 转为 string）。 */
+export type WireSafe<T> = T extends bigint
+  ? string
+  : T extends Uint8Array
+    ? string
+    : T extends readonly (infer U)[]
+      ? WireSafe<U>[]
+      : T extends object
+        ? { [K in keyof T]: WireSafe<T[K]> }
+        : T;
 
 /**
- * Deep-sanitize any object to be IPC-safe.
+ * Deep-sanitize any raw/unprojected boundary value to be IPC-safe.
  * - Uint8Array -> hex string
  * - bigint -> string
  *
- * 性能约定（B7+F4 审计后的保底优化）：superjson transformer 是全局的（electron-trpc
- * 主进程按 router 配置反序列化全部输入、序列化全部输出；@trpc/client v10 的
- * transformer 也是 client 级而非 link 级），无法对纯 JSON 热路由摘掉了了之，因此
- * 这里避免「手工 serde 深拷贝 + superjson 再遍历」的双重代价——子树不含任何
- * bigint/Uint8Array 时**按引用原样返回**（等值对象不重复分配，见 AGENTS.md 性能
- * 原则），只在确有转换时重建该层。wire 值本就只在序列化前短暂存活，调用方不应
- * 再原地改写它（与旧行为唯一的差别是干净了不再拷一份）。
- *
- * 非 plain object（Date/Map/类实例…）不享受按引用透传：维持旧行为，仍按可枚举键
- * 重建成 plain object（例如 Date 旧行为就是落成 {}，不能因透传给 superjson 而变）。
+ * 子树不含 bigint/Uint8Array 且为 plain object 时按引用原样返回，避免双重深拷贝。
  */
-export function sanitizeWireValue<T>(v: T): T {
-  return sanitize(v);
+export function sanitizeWireValue<T>(v: T): WireSafe<T> {
+  return toWireSafe(v) as WireSafe<T>;
 }
 
-function sanitize<T>(v: T): T {
+function toWireSafe(v: unknown): unknown {
   if (v === null || v === undefined) return v;
-  if (typeof v === 'bigint') return v.toString() as T;
+  if (typeof v === 'bigint') return v.toString();
   if (v instanceof Uint8Array) {
-    return Buffer.from(v).toString('hex') as T;
+    return Buffer.from(v).toString('hex');
   }
   if (Array.isArray(v)) {
     let out: unknown[] | null = null;
     for (let i = 0; i < v.length; i++) {
-      const item = sanitize(v[i]);
+      const item = toWireSafe(v[i]);
       if (out) out[i] = item;
       else if (item !== v[i]) {
         out = v.slice();
         out[i] = item;
       }
     }
-    return (out ?? v) as T;
+    return out ?? v;
   }
   if (typeof v === 'object') {
     const proto = Object.getPrototypeOf(v) as object | null;
@@ -1185,24 +1187,22 @@ function sanitize<T>(v: T): T {
       const record = v as Record<string, unknown>;
       const out: Record<string, unknown> = {};
       for (const k of Object.keys(record)) {
-        out[k] = sanitize(record[k]);
+        out[k] = toWireSafe(record[k]);
       }
-      return out as T;
+      return out;
     }
     const record = v as Record<string, unknown>;
     let out: Record<string, unknown> | null = null;
     for (const k of Object.keys(record)) {
-      const item = sanitize(record[k]);
+      const item = toWireSafe(record[k]);
       if (out) out[k] = item;
       else if (item !== record[k]) {
-        // 懒拷贝：首个需要转换的键出现时，按 Object.keys（仅字符串键）复制原值，
-        // 与旧实现的逐键重建逐字段等价。
         out = {};
         for (const k2 of Object.keys(record)) out[k2] = record[k2];
         out[k] = item;
       }
     }
-    return (out ?? v) as T;
+    return out ?? v;
   }
   return v;
 }

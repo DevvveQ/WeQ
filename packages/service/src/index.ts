@@ -1164,7 +1164,6 @@ export type {
   FetchDaySignedListParams,
   FetchGroupLuckyWordListParams,
   GroupLuckyWordDrawResult,
-  GroupLuckyWordEquipResult,
   GroupLuckyWordEntry,
   GroupLuckyWordEquipped,
   GroupLuckyWordInfo,
