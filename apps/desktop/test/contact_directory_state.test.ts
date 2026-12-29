@@ -2,7 +2,10 @@ import { act, createElement, useLayoutEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { Storage } from 'happy-dom';
-import { useContactDirectoryOrder } from '../src/renderer/src/hooks/useContactDirectoryOrder';
+import {
+  useContactDirectoryOrder,
+  useFrozenDirectory,
+} from '../src/renderer/src/hooks/useContactDirectoryOrder';
 import { ContactDirectoryOrder } from '../src/renderer/src/components/ContactDirectoryOrder';
 import type { DirectoryPreferences } from '../src/renderer/src/lib/contactListOrder';
 
@@ -288,4 +291,33 @@ it('群聊分组默认按我的身份且不高亮，消息提醒方式排在其�
   expect(button().hasAttribute('data-active')).toBe(true);
   g.change({ grouping: 'identity' });
   expect(button().hasAttribute('data-active')).toBe(false);
+});
+
+it('useFrozenDirectory 在 freeze 由 false 切到 true 时采纳同帧到达的数据，不冻住加载期空列表', () => {
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  let latest: string[] = [];
+  function Probe({ value, freeze, scope }: { value: string[]; freeze: boolean; scope: string }) {
+    latest = useFrozenDirectory(value, freeze, scope);
+    return null;
+  }
+  try {
+    // 1) 加载中进入多选：loading=true => freeze=false，拿到空列表
+    act(() => root.render(createElement(Probe, { value: [], freeze: false, scope: 'k' })));
+    expect(latest).toEqual([]);
+    // 2) 数据到达同帧 loading=false => freeze=true（即使 scope 相同），必须采纳新列表并随后冻结
+    act(() =>
+      root.render(createElement(Probe, { value: ['u_1', 'u_2'], freeze: true, scope: 'k' })),
+    );
+    expect(latest).toEqual(['u_1', 'u_2']);
+    // 3) 冻结期间后续背景刷新不改变已冻结视图
+    act(() =>
+      root.render(createElement(Probe, { value: ['u_1', 'u_2', 'u_3'], freeze: true, scope: 'k' })),
+    );
+    expect(latest).toEqual(['u_1', 'u_2']);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
 });

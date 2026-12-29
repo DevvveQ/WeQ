@@ -1970,8 +1970,8 @@ export const GroupList = memo(function GroupList({
   );
   const categories = useFrozenDirectory(
     shownCategories,
-    groupSelection.selectionMode,
-    `${order.scopeKey}:${JSON.stringify(order.preferences)}:${needle}:${membership}`,
+    groupSelection.selectionMode && !loading,
+    `${order.scopeKey}:${JSON.stringify(order.preferences)}:${needle}:${membership}:${Boolean(loading)}`,
   );
   const selectionIds = useMemo(
     () => [...new Set(categories.flatMap((category) => category.items.map((row) => row.id)))],
@@ -2001,7 +2001,6 @@ export const GroupList = memo(function GroupList({
         onContactTabChange={onContactTabChange}
         active={active}
         filtersApplied={hasFilter}
-        filtersDisabled={groupSelection.selectionMode || Boolean(loading)}
         filters={
           <SegmentedControl
             label="群聊关系"
@@ -2653,7 +2652,7 @@ const ContactListContent = memo(function ContactListContent({
   );
   const { statuses: additionalStatuses, loading: presenceLoading } = useContactOnlineStatuses(
     presenceTargets,
-    active && !loading && hasPresenceFilter && !selection.selectionMode,
+    active && !loading && hasPresenceFilter,
     Infinity,
   );
   const matches = useCallback(
@@ -2774,8 +2773,8 @@ const ContactListContent = memo(function ContactListContent({
   );
   const categories = useFrozenDirectory(
     filteredCategories,
-    selection.selectionMode,
-    `${order.scopeKey}:${JSON.stringify(order.preferences)}:${needle}:${relationshipFilter}:${presenceFilter}`,
+    selection.selectionMode && !loading && !presenceLoading,
+    `${order.scopeKey}:${JSON.stringify(order.preferences)}:${needle}:${relationshipFilter}:${presenceFilter}:${Boolean(loading)}:${presenceLoading}`,
   );
   // 同一好友在特别关心、亲密关系及普通分组中各有独立的范围位置。
   const selectionRows = useMemo(
@@ -2872,7 +2871,6 @@ const ContactListContent = memo(function ContactListContent({
         onContactTabChange={onContactTabChange}
         active={active}
         filtersApplied={hasFilters}
-        filtersDisabled={selection.selectionMode || Boolean(loading)}
         filters={
           <>
             <div className="weq-directory-filter-row">

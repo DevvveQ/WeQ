@@ -2,6 +2,7 @@
 
 ## Unreleased - 进行中
 
+- **联系人/群成员大库历史迁移解耦与侧栏按钮统一**：修复旧版超大 `contacts/history.sqlite` 启动同步执行 V1 → V2 迁移阻塞 Worker 并通过历史留存 32 槽背压卡死好友列表、群聊列表、群成员列表及排序指标快照的问题；迁移改为启动以 V1 只读兜底立即就绪、后台分片让出事件循环并启用元素/根节点有界哈希复用提速，旁路历史捕获不再阻塞前台只读接口且切号/退出可快速安全暂缓；同时移除联系人侧栏筛选按钮在加载中与多选模式下的禁用态，并修复加载中进入多选时冻结空列表的问题。
 - **手 Q Android 指纹收敛与原生 SSO 减载**：
   - **单源 Android 画像按账号派生**：接入 `@weqbot/protocol` 单源 Android 兼容画像工厂（按账号 UIN 经 SHA-256 确定性映射到常见 Android 13/14 机型与 Build 池，统一正式版手 Q `9.3.75` 与 `Chrome/121` / `WIFI`，彻底消除 8 个手 Q Android CGI 共用同一 `2109119BC` 与版本横跳问题），在打开、切换与关闭账号时自动同步并在多窗口间隔离。
   - **通话背景直走原生 SSO、互动标识内存缓存与装扮探测 UA 收口**：通话背景（`appId = 17`）改由原生 SSO `GetUserDressUsing` 毫秒级直查并写回 `callBg*` / `callBgCheckedAt`，不再触发 `self-dress` Android Dalvik CGI；好友互动标识（`getFriendMutualMark`）补齐 15 分钟内存 TTL 缓存与并发单飞（按账号/配置/目标隔离、异常不缓存、切号精准清理）；收紧 `peerHome` 在切号/进程切换/安全模式下的 SSR 回退；装扮 CDN `headOk` 探测统一携带单源桌面 `User-Agent`。

@@ -503,3 +503,89 @@ it.each(['20001', '20002', '20003'])('现行群名片 %s 不暴露模板资料�
   expect(host.querySelector('[placeholder="输入 GitHub 用户名"]')).toBeNull();
   expect(host.textContent).toContain(conversation.group.name);
 });
+
+it('好友和群聊列表在加载中与多选模式下均不禁用筛选按钮，加载中进多选不会冻住空列表', async () => {
+  const { ContentSelectionProvider } = await import('../src/renderer/src/state/contentSelection');
+  const { useContentMultiSelect } = await import(
+    '../src/renderer/src/state/contentSelection.shared'
+  );
+  let setFriendsSelecting!: (value: boolean) => void;
+  let setGroupsSelecting!: (value: boolean) => void;
+  function SelectionHarness() {
+    const friendsSel = useContentMultiSelect({ kind: 'contacts', container: 'friends' });
+    const groupsSel = useContentMultiSelect({ kind: 'contacts', container: 'groups' });
+    setFriendsSelecting = friendsSel.setSelectionMode;
+    setGroupsSelecting = groupsSel.setSelectionMode;
+    return null;
+  }
+
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const renderView = (loading: boolean) =>
+    act(() => {
+      root.render(
+        h(
+          QueryClientProvider,
+          { client: queryClient },
+          h(
+            ContentSelectionProvider,
+            null,
+            h(
+              RelationshipDirectoryContext.Provider,
+              { value: directory },
+              h(
+                'div',
+                null,
+                h(SelectionHarness),
+                h(ContactList, {
+                  contacts: loading ? [] : [person],
+                  activeContactId: null,
+                  loading,
+                  onSelect: vi.fn(),
+                }),
+                h(GroupList, {
+                  conversations: loading ? [] : [group],
+                  activeConversationId: null,
+                  loading,
+                  onSelect: vi.fn(),
+                }),
+              ),
+            ),
+          ),
+        ),
+      );
+    });
+  try {
+    renderView(true);
+    act(() => {
+      setFriendsSelecting(true);
+      setGroupsSelecting(true);
+    });
+    const filterButtonsLoading = [...host.querySelectorAll<HTMLButtonElement>('button')].filter(
+      (button) => button.getAttribute('aria-label') === '筛选',
+    );
+    expect(filterButtonsLoading).toHaveLength(2);
+    for (const button of filterButtonsLoading) expect(button.disabled).toBe(false);
+
+    // 加载完成后，多选模式仍能看到新到达的好友与群聊，且筛选按钮保持可用
+    renderView(false);
+    act(() => {
+      for (const header of host.querySelectorAll<HTMLButtonElement>(
+        '.contact-cat-header[aria-expanded="false"]',
+      ))
+        header.click();
+    });
+    const filterButtonsLoaded = [...host.querySelectorAll<HTMLButtonElement>('button')].filter(
+      (button) => button.getAttribute('aria-label') === '筛选',
+    );
+    expect(filterButtonsLoaded).toHaveLength(2);
+    for (const button of filterButtonsLoaded) expect(button.disabled).toBe(false);
+    expect(host.textContent).toContain(person.displayName);
+    expect(host.textContent).toContain(group.group.name);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});

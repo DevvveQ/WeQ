@@ -319,7 +319,10 @@ export function useContactDirectoryOrder(
 }
 
 export function useFrozenDirectory<T>(value: T, freeze: boolean, key: string): T {
-  const ref = useRef({ key, value });
-  if (!freeze || ref.current.key !== key) ref.current = { key, value };
+  const ref = useRef({ key, value, frozen: false });
+  // 从未冻结切到冻结的那一帧（例如加载或在线状态补全刚好完成）必须采纳新值，避免把空列表冻住。
+  if (!freeze || !ref.current.frozen || ref.current.key !== key) {
+    ref.current = { key, value, frozen: freeze };
+  }
   return ref.current.value;
 }
