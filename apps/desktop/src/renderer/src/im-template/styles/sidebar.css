@@ -605,6 +605,18 @@
   font-size: 12px;
   color: var(--weq-fg-secondary);
   flex-shrink: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.contact-card-status > :is(img, svg) {
+  flex-shrink: 0;
+}
+
+.contact-card-status > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .contact-row.active .contact-card-status {
