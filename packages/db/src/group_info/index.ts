@@ -18,7 +18,12 @@ export type { GroupDetailDbOptions, GroupDetail, GroupAddress, GroupCustomLabel 
 export { GroupBulletinDb } from './bulletin';
 export type { GroupBulletinDbOptions, GroupBulletin } from './bulletin';
 
-export { GroupMemberDb, GROUP_HONOR_NAMES, decodeMemberHonorIds } from './member';
+export {
+  GroupMemberDb,
+  GROUP_HONOR_NAMES,
+  GROUP_HONOR_ICON_URLS,
+  decodeMemberHonorIds,
+} from './member';
 export type {
   GroupMemberDbOptions,
   GroupMember,

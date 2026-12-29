@@ -44,6 +44,7 @@ import { FEATURE_ICONS } from '../../lib/featureIcons.shared';
 import { OverlayScrollbar } from '../../components/OverlayScrollbar';
 import { formatShortDate } from './format';
 import { resolveSidebarGroupEventsDisplay } from '../../components/GroupEventsDialog.shared';
+import { GroupHonorBadge } from '../../components/GroupHonorBadge';
 import { GroupMessageBadge } from '../../components/GroupMessageBadge';
 import { GroupProfileMetrics } from '../../components/GroupProfileMetrics';
 import { VirtualConversationBadge } from '../../components/VirtualConversationAvatar';
@@ -104,7 +105,8 @@ const GroupMemberRow = memo(function GroupMemberRow({
   const roleTitle = member.role === 'owner' ? '群主' : member.role === 'admin' ? '管理员' : '';
   const honors = resolveKnownGroupHonors(member.honorIds);
   const visibleHonors = honors.slice(0, 2);
-  const hiddenHonorCount = Math.max(0, honors.length - visibleHonors.length);
+  const hiddenHonors = honors.slice(visibleHonors.length);
+  const hiddenHonorCount = hiddenHonors.length;
   const resolvedIsFriend =
     events.relationship === 'friend'
       ? true
@@ -214,33 +216,31 @@ const GroupMemberRow = memo(function GroupMemberRow({
       </div>
       <span className="member-name-text">
         <span className="member-name-with-badge">
-          <span className="member-display-name" title={metadata || name || undefined}>
-            {name}
-          </span>
-          {notice ? (
-            <span className="weq-member-notice-mark" data-mode={notice} title="WeQ 本群提醒">
-              {notice === 'focus' ? '特别关注' : '已屏蔽'}
+          <span className="member-name-main">
+            <span className="member-display-name" title={metadata || name || undefined}>
+              {name}
             </span>
-          ) : null}
-          {member.titleDisplay !== 310 && !bot.conflict && (bot.source || member.kind === 'bot') ? (
-            <small className="bot-badge" aria-label={botLabel} title={botLabel}>
-              <Bot size={12} strokeWidth={2.4} />
-            </small>
-          ) : null}
+            {notice ? (
+              <span className="weq-member-notice-mark" data-mode={notice} title="WeQ 本群提醒">
+                {notice === 'focus' ? '特别关注' : '已屏蔽'}
+              </span>
+            ) : null}
+            {member.titleDisplay !== 310 &&
+            !bot.conflict &&
+            (bot.source || member.kind === 'bot') ? (
+              <small className="bot-badge" aria-label={botLabel} title={botLabel}>
+                <Bot size={12} strokeWidth={2.4} />
+              </small>
+            ) : null}
+          </span>
           <span className="weq-member-row-badges">
             {visibleHonors.map((honor) => (
-              <small
-                key={honor.id}
-                className="weq-member-honor-badge"
-                title={`群荣誉：${honors.map((h) => h.name).join('、')}`}
-              >
-                {honor.name}
-              </small>
+              <GroupHonorBadge key={honor.id} honor={honor} />
             ))}
             {hiddenHonorCount > 0 ? (
               <small
-                className="weq-member-honor-badge"
-                title={`群荣誉：${honors.map((h) => h.name).join('、')}`}
+                className="weq-member-honor-badge is-count"
+                title={`更多群荣誉：${hiddenHonors.map((h) => h.name).join('、')}`}
               >
                 +{hiddenHonorCount}
               </small>

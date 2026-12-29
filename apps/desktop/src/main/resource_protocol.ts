@@ -33,6 +33,7 @@ import { fileResponse } from './file_response';
 import { withCors } from './protocol_response';
 import { getAppContext } from './context/app_context';
 import { networkFetch } from '@weq/network';
+import { GROUP_HONOR_ICON_URLS } from '@weq/db/group-honor';
 import { writeFileAtomic } from '@weq/service/atomic-write';
 import { fallbackOnlineStatusIconUrl, isSafeIconFile } from '@weq/service';
 
@@ -109,6 +110,7 @@ async function routeResourceRequest(request: Request): Promise<Response> {
   const url = new URL(request.url);
   if (url.hostname === 'emoji') return handleEmojiRequest(request, url);
   if (url.hostname === 'onlinestatus') return handleOnlineStatusIconRequest(request, url);
+  if (url.hostname === 'grouphonor') return handleGroupHonorIconRequest(url);
 
   const root = resolveResourceRoot();
   if (!root) return new Response('resource root not found', { status: 404 });
@@ -311,4 +313,56 @@ async function handleOnlineStatusIconRequest(request: Request, url: URL): Promis
   } catch {
     return new Response('not found', { status: 404 });
   }
+}
+
+// ── Group honor icons ────────────────────────────────────────────────────────
+
+function parseGroupHonorId(pathname: string): number | null {
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(pathname);
+  } catch {
+    return null;
+  }
+  const match = /^\/([1-9]\d*)\.png$/.exec(decoded);
+  if (!match) return null;
+  const id = Number(match[1]);
+  return Number.isSafeInteger(id) && Object.hasOwn(GROUP_HONOR_ICON_URLS, id) ? id : null;
+}
+
+/**
+ * Serve one official group honor icon (`weq-asset://grouphonor/<id>.png`).
+ *
+ * Uses `MediaCacheService` (`subdir = 'grouphonor'`, 30d TTL) for in-flight
+ * de-duplication, disk caching, and data-saver compliance, with an offline
+ * `getLocal` fallback when a previously cached icon expires while offline.
+ */
+async function handleGroupHonorIconRequest(url: URL): Promise<Response> {
+  const id = parseGroupHonorId(url.pathname);
+  if (id === null) return new Response('not found', { status: 404 });
+  const iconUrl = GROUP_HONOR_ICON_URLS[id];
+  if (!iconUrl) return new Response('not found', { status: 404 });
+
+  const cache = getAppContext().bootstrap?.avatarCache;
+  if (!cache) return new Response('not found', { status: 404 });
+
+  let blob = null;
+  try {
+    blob = await cache.get(iconUrl, 'grouphonor');
+  } catch {
+    try {
+      blob = await cache.getLocal(iconUrl, 'grouphonor');
+    } catch {
+      blob = null;
+    }
+  }
+  if (!blob || blob.data.length === 0) return new Response('not found', { status: 404 });
+
+  return new Response(new Uint8Array(blob.data), {
+    status: 200,
+    headers: {
+      'Content-Type': blob.contentType || 'image/png',
+      'Cache-Control': 'public, max-age=86400',
+    },
+  });
 }

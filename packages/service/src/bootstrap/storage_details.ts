@@ -36,6 +36,7 @@ export const CACHE_DETAILS: Readonly<Record<string, Detail>> = {
   qqshow: { label: 'QQ 秀资源缓存', category: 'dress' },
   redpack: { label: '红包封面缓存', category: 'dress' },
   onlinestatus: { label: '在线状态图标缓存', category: 'media' },
+  grouphonor: { label: '群荣誉图标缓存', category: 'media' },
   dress_shared: { label: '共享装扮资源缓存', category: 'dress' },
 };
 

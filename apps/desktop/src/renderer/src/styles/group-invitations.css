@@ -15,6 +15,7 @@
 .weq-group-honor-tag {
   display: inline-flex;
   align-items: center;
+  gap: 4px;
   padding: 2px 7px;
   border-radius: 999px;
   background: color-mix(in srgb, var(--weq-accent-effective) 11%, transparent);
@@ -23,6 +24,14 @@
   font-weight: 500;
   line-height: 1.45;
   white-space: nowrap;
+}
+
+.weq-group-honor-tag-icon {
+  width: 14px;
+  height: 14px;
+  object-fit: contain;
+  flex: 0 0 auto;
+  display: block;
 }
 
 .weq-group-honor-tag.is-unknown {
@@ -100,7 +109,31 @@ html[data-theme='dark'] .weq-group-honor-tag {
   text-overflow: ellipsis;
 }
 
-html[data-theme='dark'] .weq-member-honor-badge {
+.weq-member-honor-badge.is-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  inline-size: 16px;
+  block-size: 16px;
+  padding: 0;
+  background: transparent;
+  overflow: visible;
+}
+
+.weq-member-honor-icon {
+  width: 15px;
+  height: 15px;
+  object-fit: contain;
+  display: block;
+}
+
+.weq-member-honor-badge.is-count {
+  flex: 0 0 auto;
+  padding: 1px 4px;
+}
+
+html[data-theme='dark'] .weq-member-honor-badge:not(.is-icon) {
   background: color-mix(in srgb, var(--weq-accent-effective) 18%, transparent);
 }
 

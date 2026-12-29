@@ -593,10 +593,19 @@ describe('资料卡、成员列表与群管理邀请关系 UI 组件', () => {
 
     const rows = [...host.querySelectorAll('.group-info-member-row')];
     expect(rows).toHaveLength(2);
-    // 第一行：展示前 2 个荣誉 + +1、好友备注差异，不常驻露出原群魅力，且 .member-badge 仅保留群内徽标
+    // 第一行：展示前 2 个官方荣誉图标（悬停显示各自名称）+ +1（悬停显示剩余荣誉）、好友备注差异，不常驻露出原群魅力，且 .member-badge 仅保留群内徽标
+    const honorNodes = [...rows[0]!.querySelectorAll<HTMLElement>('.weq-member-honor-badge')];
+    expect(honorNodes.map((n) => n.title)).toEqual([
+      '群荣誉：龙王',
+      '群荣誉：群聊之火',
+      '更多群荣誉：快乐源泉',
+    ]);
     expect(
-      [...rows[0]!.querySelectorAll('.weq-member-honor-badge')].map((n) => n.textContent),
-    ).toEqual(['龙王', '群聊之火', '+1']);
+      [...rows[0]!.querySelectorAll<HTMLImageElement>('.weq-member-honor-icon')].map((img) =>
+        img.getAttribute('src'),
+      ),
+    ).toEqual(['weq-asset://grouphonor/1.png', 'weq-asset://grouphonor/2.png']);
+    expect(honorNodes[2]?.textContent).toBe('+1');
     expect(rows[0]!.querySelector('.weq-member-name-diff')?.textContent).toBe(
       '好友备注：好友备注甲',
     );

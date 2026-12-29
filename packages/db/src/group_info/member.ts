@@ -57,7 +57,7 @@ import {
   withDatabaseReadBudget,
 } from '../query_schedule';
 
-export { GROUP_HONOR_NAMES } from './honor';
+export { GROUP_HONOR_NAMES, GROUP_HONOR_ICON_URLS } from './honor';
 
 /**
  * 解码 `group_member3.64004`（`MemberHonor`，即 `0xFE7_3` tag 12 `MEMBER_LIST_LEVEL`）中的群荣誉 ID 列表。

@@ -29,6 +29,7 @@ it('avatar 子目录 TTL 是 1 小时，其它子目录保持原值', () => {
   expect(ttlForSubdir('linkpreview')).toBe(7 * DAY);
   expect(ttlForSubdir('dress')).toBe(30 * DAY);
   expect(ttlForSubdir('qqshow')).toBe(30 * DAY);
+  expect(ttlForSubdir('grouphonor')).toBe(30 * DAY);
 });
 
 it('avatar 缓存超过 1 小时即失效并重新拉取，collection 7 天内仍命中', async () => {
@@ -131,4 +132,35 @@ it('getCached 只读未过期条目，不触发回源下载', async () => {
   await utimes(join(root, 'avatar', `${hash}.png`), stale, stale);
   expect(await cache.getCached(missingUrl, 'avatar')).toBeNull();
   expect(fetcher).toHaveBeenCalledTimes(1);
+});
+
+it('缓存过期后离线回源失败时保留本地旧图，getLocal 仍可兜底读取', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'weq-media-offline-fallback-'));
+  roots.push(root);
+  const cache = new MediaCacheService({
+    cacheDir: (subdir) => {
+      const dir = join(root, subdir);
+      mkdirSync(dir, { recursive: true });
+      return dir;
+    },
+  });
+  const fetcher = vi
+    .fn()
+    .mockResolvedValueOnce(
+      new Response('cached-honor', { headers: { 'content-type': 'image/png' } }),
+    )
+    .mockRejectedValueOnce(new Error('offline'));
+  vi.stubGlobal('fetch', fetcher);
+
+  const url =
+    'https://qq-ecommerce.cdn-go.cn/url/latest/defaultmode/qqgroup/9165/qecommerce_group_groupflame1_0_small.png';
+  await cache.get(url, 'grouphonor');
+  const expired = new Date(Date.now() - 31 * DAY);
+  const hash = createHash('sha1').update(url).digest('hex');
+  await utimes(join(root, 'grouphonor', `${hash}.png`), expired, expired);
+
+  await expect(cache.get(url, 'grouphonor')).rejects.toThrow('offline');
+  const local = await cache.getLocal(url, 'grouphonor');
+  expect(local?.fromCache).toBe(true);
+  expect(local?.data.toString()).toBe('cached-honor');
 });

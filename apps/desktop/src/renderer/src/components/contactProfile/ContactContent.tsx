@@ -58,6 +58,7 @@ import { ContactBirthdayRow } from '../ContactBirthdayRow';
 import { NumericText } from '../NumericText';
 import { CommonRelationships } from '../qq-actions/CommonRelationships';
 import { FriendClue } from '../qq-actions/FriendClue';
+import { GroupHonorBadge } from '../GroupHonorBadge';
 import { ProfileLikeAction } from '../qq-actions/ProfileLikeAction';
 import { QQProfileField } from '../QQProfileField';
 import { QQLevel } from '../QQLevel';
@@ -1306,12 +1307,7 @@ export function ContactGroupContent({
       <ContactRow label="群荣誉">
         <div className="weq-group-honor-tags">
           {honors.map((honor) => (
-            <span
-              key={honor.id}
-              className={`weq-group-honor-tag${honor.known ? '' : ' is-unknown'}`}
-            >
-              {honor.name}
-            </span>
+            <GroupHonorBadge key={honor.id} honor={honor} variant="tag" />
           ))}
         </div>
       </ContactRow>

@@ -221,7 +221,15 @@ describe('群资料面板', () => {
       expect(row.querySelector<HTMLElement>('.member-display-name')?.title).toContain(value);
       expect(row.getAttribute('aria-description')).toContain(value);
     }
-    expect(row.querySelector('.weq-member-honor-badge')?.textContent).toBe('龙王');
+    const honorBadge = row.querySelector<HTMLElement>('.weq-member-honor-badge.is-icon')!;
+    expect(honorBadge.title).toBe('群荣誉：龙王');
+    const honorImg = honorBadge.querySelector<HTMLImageElement>('img.weq-member-honor-icon')!;
+    expect(honorImg.getAttribute('src')).toBe('weq-asset://grouphonor/1.png');
+    expect(honorImg.title).toBe('群荣誉：龙王');
+    act(() => {
+      honorImg.dispatchEvent(new Event('error'));
+    });
+    expect(row.querySelector('.weq-member-honor-badge.is-fallback')?.textContent).toBe('龙王');
   });
   it('群成员列表只保留一枚徽标，并按消息区相同策略选择头衔与身份配色', () => {
     const cases = [
@@ -550,8 +558,10 @@ describe('群资料面板', () => {
     );
     expect(remarkRow.querySelector('.weq-directory-sort-detail')).toBeNull();
     const badgeGroup = remarkRow.querySelector('.weq-member-row-badges')!;
-    expect([...badgeGroup.querySelectorAll('small')].map((el) => el.textContent)).toEqual([
-      '群聊之火',
+    expect(badgeGroup.querySelector<HTMLElement>('.weq-member-honor-badge.is-icon')?.title).toBe(
+      '群荣誉：群聊之火',
+    );
+    expect([...badgeGroup.querySelectorAll('.member-badge')].map((el) => el.textContent)).toEqual([
       '管理员',
     ]);
 
