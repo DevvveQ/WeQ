@@ -321,8 +321,29 @@ function formatReactionTime(sec: number): string {
 /** tRPC 的错误形状不稳定，统一抠出一句能读的话。 */
 function normalizeError(error: unknown): string {
   const raw = error instanceof Error ? error.message : String(error ?? '');
-  if (/需要先登录|完全离线模式/.test(raw)) {
-    return '需要该账号的 QQ 在线才能看到回应人名单。';
+  if (!raw.trim()) return '加载回应人失败。';
+  if (/安全模式/.test(raw)) {
+    return '当前处于安全模式，已暂停在线能力，请正常重启 WeQ 后查看回应人名单。';
   }
-  return raw || '加载回应人失败。';
+  if (/只读模式/.test(raw)) {
+    return '当前为只读模式，请在「QQ 能力档位」切换为在线模式或完整模式后查看回应人名单。';
+  }
+  if (/本地模式/.test(raw)) {
+    return '当前为本地模式，请在「QQ 能力档位」切换为在线模式或完整模式后查看回应人名单。';
+  }
+  if (/QQ 能力档位|未启用 QQ 在线能力|在线能力已关闭|完全离线模式/.test(raw)) {
+    return '当前未启用 QQ 在线能力，请在「QQ 能力档位」切换为在线模式或完整模式后查看回应人名单。';
+  }
+  if (/需要先登录|未登录 QQ|QQ 未在线/.test(raw)) {
+    return '需要当前账号在本机 QQ 在线才能查看回应人名单。';
+  }
+  if (/凭据|SSO|会话.*未就绪|物料不全|a2|d2key|guid/i.test(raw)) {
+    return '在线会话凭据尚未就绪，请保持 QQ 登录并稍后重试。';
+  }
+  if (
+    /failed to fetch|fetch failed|network|timeout|timed out|econn|enotfound|网络|超时/i.test(raw)
+  ) {
+    return '网络连接异常，暂时无法加载回应人名单，请检查网络后重试。';
+  }
+  return raw;
 }

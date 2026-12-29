@@ -14,6 +14,7 @@ import { AvatarPicture } from './AvatarPicture';
 import { EmptyState } from './EmptyState';
 import { PageShell } from './PageShell';
 import { useToast } from './Toast.shared';
+import { useRestrictedMode } from '../state/restrictedMode';
 import '../styles/online-status-overview.css';
 
 type SortKey = 'default' | 'name' | 'status' | 'statusUpdated' | 'lastOnline';
@@ -52,6 +53,51 @@ export function OnlineStatusOverviewPage({ onClose }: { onClose?: () => void }) 
   const [sortKey, setSortKey] = useState<SortKey>('default');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
 
+  const access = trpc.account.getGroupAlbumAccessState.useQuery(undefined, {
+    refetchOnWindowFocus: false,
+    staleTime: 4000,
+  });
+  const capabilityMode = useRestrictedMode((state) => state.capabilityMode);
+  const onlineAvailable = Boolean(
+    access.data &&
+      !access.data.accountIsStatic &&
+      !access.data.safeMode &&
+      access.data.qqOnline &&
+      access.data.attachEnabled &&
+      access.data.hasA2 &&
+      access.data.hasD2 &&
+      access.data.hasD2Key &&
+      access.data.hasGuid &&
+      access.data.hasUid !== false &&
+      access.data.needsMemoryRead !== true &&
+      access.data.ssoReady !== false &&
+      !access.data.credentialsIssue,
+  );
+  const modeStatusText = useMemo(() => {
+    const data = access.data;
+    if (!data || onlineAvailable) return null;
+    if (data.accountIsStatic) return '静态备份';
+    if (data.safeMode) return '安全模式已暂停在线能力';
+    if (!data.attachEnabled) {
+      if (capabilityMode === 'read-only') return '只读模式';
+      if (capabilityMode === 'local') return '本地模式';
+      return '未启用 QQ 在线能力';
+    }
+    if (!data.qqOnline) return 'QQ 未在线';
+    return '在线凭据未就绪';
+  }, [access.data, capabilityMode, onlineAvailable]);
+  const refreshBlockedTitle = useMemo(() => {
+    if (onlineAvailable) return undefined;
+    if (access.isError) return '暂时无法确认在线状态，当前显示本地记录';
+    const data = access.data;
+    if (!data) return undefined;
+    if (data.accountIsStatic) return '静态备份不支持在线刷新，当前显示本地记录';
+    if (data.safeMode) return '安全模式下已暂停在线能力，请正常重启 WeQ 后刷新';
+    if (!data.attachEnabled) return '当前未启用 QQ 在线能力，请在「QQ 能力档位」切换后刷新';
+    if (!data.qqOnline) return '当前账号未登录 QQ，暂时显示本地记录';
+    return '在线凭据尚未就绪，暂时显示本地记录';
+  }, [access.data, access.isError, onlineAvailable]);
+
   const overview = trpc.account.getOnlineStatusOverview.useQuery(undefined, { enabled: loaded });
   const profiles = trpc.account.listProfiles.useQuery({ limit: 2000 });
   const buddies = trpc.account.listBuddies.useQuery({ limit: 2000 });
@@ -73,10 +119,15 @@ export function OnlineStatusOverviewPage({ onClose }: { onClose?: () => void }) 
 
   const started = useRef(false);
   useEffect(() => {
-    if (started.current) return;
+    if (started.current || !access.isFetched) return;
     started.current = true;
-    void runRefresh();
-  }, [runRefresh]);
+    if (onlineAvailable) {
+      void runRefresh();
+    } else {
+      setRefreshing(false);
+      setLoaded(true);
+    }
+  }, [access.isFetched, onlineAvailable, runRefresh]);
 
   const overviewError = overview.error;
   useEffect(() => {
@@ -204,9 +255,15 @@ export function OnlineStatusOverviewPage({ onClose }: { onClose?: () => void }) 
 
   const meta = overview.data
     ? overview.data.source === 'protocol' && overview.data.queriedAt
-      ? `更新于 ${formatUnixTime(Math.floor(overview.data.queriedAt / 1000))}`
-      : '本地记录'
-    : undefined;
+      ? modeStatusText
+        ? `更新于 ${formatUnixTime(Math.floor(overview.data.queriedAt / 1000))}（${modeStatusText}）`
+        : `更新于 ${formatUnixTime(Math.floor(overview.data.queriedAt / 1000))}`
+      : modeStatusText
+        ? `本地记录（${modeStatusText}）`
+        : '本地记录'
+    : modeStatusText
+      ? `本地记录（${modeStatusText}）`
+      : undefined;
   const loading = !loaded || (refreshing && !overview.data) || overview.isLoading;
 
   return (
@@ -221,8 +278,8 @@ export function OnlineStatusOverviewPage({ onClose }: { onClose?: () => void }) 
             type="button"
             className="weq-os-refresh"
             onClick={() => void runRefresh()}
-            disabled={refreshing}
-            title={refreshing ? '正在刷新' : '刷新'}
+            disabled={refreshing || (access.isFetched && !onlineAvailable)}
+            title={refreshing ? '正在刷新' : (refreshBlockedTitle ?? '刷新')}
             aria-label="刷新在线状态"
           >
             <RefreshCw size={15} className={refreshing ? 'weq-spin' : undefined} aria-hidden />
@@ -284,7 +341,11 @@ export function OnlineStatusOverviewPage({ onClose }: { onClose?: () => void }) 
               icon={<Users />}
               title="读取失败"
               action={
-                <button type="button" className="weq-os-retry" onClick={() => void runRefresh()}>
+                <button
+                  type="button"
+                  className="weq-os-retry"
+                  onClick={() => void (onlineAvailable ? runRefresh() : overview.refetch())}
+                >
                   重试
                 </button>
               }
@@ -294,6 +355,7 @@ export function OnlineStatusOverviewPage({ onClose }: { onClose?: () => void }) 
               compact
               icon={<Users />}
               title={keyword.trim() ? '没有匹配结果' : '暂无记录'}
+              body={!keyword.trim() && refreshBlockedTitle ? refreshBlockedTitle : undefined}
             />
           ) : (
             <div className="weq-os-table-wrap">

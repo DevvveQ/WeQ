@@ -1352,23 +1352,71 @@ function MainWorkspace(): ReactElement {
     );
   }, [displaySettings.data, profileAccount, profileSource, queryClient]);
 
-  // 与互动标识等在线能力使用同一套前置条件：QQ 账号在线，且没有开启
-  // 「完全离线模式」（自动读取 QQ 内存 总闸开启）。状态未读到前按不可发送处理。
+  // 与互动标识等在线能力使用同一套前置条件：当前账号非静态备份、非安全模式、
+  // QQ 在线且已启用在线能力。状态未读到前按不可发送处理。
   const sendAccess = trpc.account.getGroupAlbumAccessState.useQuery(undefined, {
     refetchOnWindowFocus: true,
     staleTime: 4000,
     refetchInterval: 5000,
   });
-  // 发送能力总闸：QQ 在线 + 未开完全离线模式，且本地账号配置里 a2 / d2 / d2key / guid
-  // 都非空（发包要拿它们做 TEA 加密与设备身份）。缺任一项发送键就置灰。
+  // 发送能力总闸：非静态备份、非安全模式、QQ 在线且启用在线能力，且发包所需会话凭据、
+  // 设备身份与 SSO 会话均已就绪。缺任一项发送键就置灰。
   const sendAvailable = Boolean(
-    sendAccess.data?.qqOnline &&
+    sendAccess.data &&
+      !sendAccess.data.accountIsStatic &&
+      !sendAccess.data.safeMode &&
+      sendAccess.data.qqOnline &&
       sendAccess.data.attachEnabled &&
       sendAccess.data.hasA2 &&
       sendAccess.data.hasD2 &&
       sendAccess.data.hasD2Key &&
-      sendAccess.data.hasGuid,
+      sendAccess.data.hasGuid &&
+      sendAccess.data.hasUid !== false &&
+      sendAccess.data.needsMemoryRead !== true &&
+      sendAccess.data.ssoReady !== false &&
+      !sendAccess.data.credentialsIssue,
   );
+  const sendOnlineBlockedNotice = (action: string): { message: string; detail: string } | null => {
+    const access = sendAccess.data;
+    if (!access) {
+      return {
+        message: 'QQ 在线状态检查中',
+        detail: `暂时无法确认 QQ 在线状态，请稍后重试${action}。`,
+      };
+    }
+    if (access.accountIsStatic) {
+      return {
+        message: '静态备份不支持此操作',
+        detail: `静态备份为离线快照，无法${action}，请切换到本机 QQ 账号后重试。`,
+      };
+    }
+    if (access.safeMode) {
+      return {
+        message: '安全模式已暂停在线能力',
+        detail: `当前以安全模式启动，无法${action}，请正常重启 WeQ 后重试。`,
+      };
+    }
+    if (!access.qqOnline) {
+      return {
+        message: '当前账号未登录 QQ',
+        detail: `${action}需要当前账号在本机 QQ 在线，请先登录 QQ 后重试。`,
+      };
+    }
+    if (!access.attachEnabled) {
+      const mode = displaySettings.data?.qqCapabilityMode;
+      const message =
+        mode === 'read-only'
+          ? '当前为只读模式'
+          : mode === 'local'
+            ? '当前为本地模式'
+            : 'QQ 在线能力未启用';
+      return {
+        message,
+        detail: `${action}需要启用 QQ 在线能力，请在「QQ 能力档位」选择在线模式或完整模式后重试。`,
+      };
+    }
+    return null;
+  };
   const groupBugStatus = trpc.groupFeedback.status.useQuery(undefined, {
     enabled: onlineReady,
     refetchOnWindowFocus: true,
@@ -10075,15 +10123,6 @@ function MainWorkspace(): ReactElement {
       throw new Error('no conversation');
     }
     let mediaSend = submission?.mediaSend;
-    if (!sendAccess.data?.qqOnline || !sendAccess.data.attachEnabled) {
-      if (!mediaSend)
-        pushToast({
-          tone: 'warning',
-          message: 'QQ 未在线或处于完全离线模式',
-          detail: '发送消息需要在线 QQ 实例，请先登录 QQ 并退出完全离线模式后重试。',
-        });
-      throw new Error(mediaSend ? '请登录 QQ 并退出完全离线模式后重试' : 'qq offline');
-    }
     const target = sendTargetOf(conversation);
     if (!target) {
       if (!mediaSend)
@@ -10094,6 +10133,16 @@ function MainWorkspace(): ReactElement {
           detail: '服务号 / 公众号这类聚合会话不能作为发送目标。',
         });
       throw new Error(mediaSend ? '这个会话不支持发送附件' : 'unsupported conversation');
+    }
+    const blocked = sendOnlineBlockedNotice('发送消息');
+    if (blocked) {
+      if (!mediaSend)
+        pushToast({
+          tone: 'warning',
+          message: blocked.message,
+          detail: blocked.detail,
+        });
+      throw new Error(mediaSend ? blocked.detail : 'qq offline');
     }
 
     // 正文回显与请求共用字体快照，目录、媒体和提及仍在回显后准备。
@@ -10497,11 +10546,12 @@ function MainWorkspace(): ReactElement {
       });
       throw new Error('unsupported conversation');
     }
-    if (!sendAccess.data?.qqOnline || !sendAccess.data.attachEnabled) {
+    const blocked = sendOnlineBlockedNotice('发送表情');
+    if (blocked) {
       pushToast({
         tone: 'warning',
-        message: 'QQ 未在线或处于完全离线模式',
-        detail: '发送表情需要在线 QQ 实例，请先登录 QQ 并退出完全离线模式后重试。',
+        message: blocked.message,
+        detail: blocked.detail,
       });
       throw new Error('qq offline');
     }
@@ -10585,11 +10635,12 @@ function MainWorkspace(): ReactElement {
     media: 'audio' | 'video' = 'audio',
   ) {
     const pushToast = sourceToastPush(conversationNotificationSource(conversation));
-    if (!sendAccess.data?.qqOnline || !sendAccess.data.attachEnabled) {
+    const blocked = sendOnlineBlockedNotice('发起通话');
+    if (blocked) {
       pushToast({
         tone: 'warning',
-        message: 'QQ 未在线或处于完全离线模式',
-        detail: '通话需要借用在线 QQ 实例的凭据，请先登录 QQ 并退出完全离线模式。',
+        message: blocked.message,
+        detail: blocked.detail,
       });
       throw new Error('qq offline');
     }
@@ -10755,14 +10806,6 @@ function MainWorkspace(): ReactElement {
     const scope = messageScopeRef.current;
     const expectedAccountConfigId = pinSession.binding?.expectedAccountConfigId;
     const pushToast = sourceToastPush(conversationNotificationSource(conversation));
-    if (!sendAccess.data?.qqOnline || !sendAccess.data.attachEnabled) {
-      pushToast({
-        tone: 'warning',
-        message: 'QQ 未在线或处于完全离线模式',
-        detail: '发送闪照需要在线 QQ 实例，请先登录 QQ 并退出完全离线模式后重试。',
-      });
-      throw new Error('qq offline');
-    }
     const target = sendTargetOf(conversation);
     if (!target) {
       pushToast({
@@ -10791,6 +10834,15 @@ function MainWorkspace(): ReactElement {
         detail: '请通过「发送图片」或「发送文件」向设备传输图片。',
       });
       throw new Error('dataline flash photo unsupported');
+    }
+    const blocked = sendOnlineBlockedNotice('发送闪照');
+    if (blocked) {
+      pushToast({
+        tone: 'warning',
+        message: blocked.message,
+        detail: blocked.detail,
+      });
+      throw new Error('qq offline');
     }
     // 乐观气泡：先拿本地字节画一张预览图（与真实闪照气泡同形），上传完成后再换真图。
     const previewUrl = URL.createObjectURL(
@@ -10935,14 +10987,6 @@ function MainWorkspace(): ReactElement {
     const scope = messageScopeRef.current;
     const expectedAccountConfigId = pinSession.binding?.expectedAccountConfigId;
     const pushToast = sourceToastPush(conversationNotificationSource(conversation));
-    if (!sendAccess.data?.qqOnline || !sendAccess.data.attachEnabled) {
-      pushToast({
-        tone: 'warning',
-        message: 'QQ 未在线或处于完全离线模式',
-        detail: '发送泡泡消息需要在线 QQ 实例，请先登录 QQ 并退出完全离线模式后重试。',
-      });
-      throw new Error('qq offline');
-    }
     const target = sendTargetOf(conversation);
     if (!target) {
       pushToast({
@@ -10961,6 +11005,15 @@ function MainWorkspace(): ReactElement {
         detail: '请通过「发送视频」或「发送文件」向设备传输视频。',
       });
       throw new Error('dataline bubble video unsupported');
+    }
+    const blocked = sendOnlineBlockedNotice('发送泡泡消息');
+    if (blocked) {
+      pushToast({
+        tone: 'warning',
+        message: blocked.message,
+        detail: blocked.detail,
+      });
+      throw new Error('qq offline');
     }
 
     const bytes = new Uint8Array(payload.bytes ?? new Uint8Array(0));
@@ -11104,14 +11157,6 @@ function MainWorkspace(): ReactElement {
     payload: FlashSendPayload,
   ): Promise<void> {
     const pushToast = sourceToastPush(conversationNotificationSource(conversation));
-    if (!sendAccess.data?.qqOnline || !sendAccess.data.attachEnabled) {
-      pushToast({
-        tone: 'warning',
-        message: 'QQ 未在线或处于完全离线模式',
-        detail: '闪传需要在线 QQ 实例，请先登录 QQ 并退出完全离线模式后重试。',
-      });
-      throw new Error('qq offline');
-    }
     const target = sendTargetOf(conversation);
     if (!target) {
       pushToast({
@@ -11130,6 +11175,15 @@ function MainWorkspace(): ReactElement {
         detail: '请通过「发送文件」向设备传输文件。',
       });
       throw new Error('dataline flash transfer unsupported');
+    }
+    const blocked = sendOnlineBlockedNotice('发送闪传');
+    if (blocked) {
+      pushToast({
+        tone: 'warning',
+        message: blocked.message,
+        detail: blocked.detail,
+      });
+      throw new Error('qq offline');
     }
 
     const first = payload.files[0];
@@ -11254,14 +11308,6 @@ function MainWorkspace(): ReactElement {
    */
   async function sendRedPacket(conversation: Conversation, draft: RedPacketDraft): Promise<void> {
     const pushToast = sourceToastPush(conversationNotificationSource(conversation));
-    if (!sendAccess.data?.qqOnline || !sendAccess.data.attachEnabled) {
-      pushToast({
-        tone: 'warning',
-        message: 'QQ 未在线或处于完全离线模式',
-        detail: '发红包需要在线 QQ 实例，请先登录 QQ 并退出完全离线模式后重试。',
-      });
-      throw new Error('qq offline');
-    }
     const target = sendTargetOf(conversation);
     if (!target) {
       pushToast({
@@ -11271,6 +11317,23 @@ function MainWorkspace(): ReactElement {
         detail: '服务号 / 公众号这类聚合会话不能作为发送目标。',
       });
       throw new Error('unsupported conversation');
+    }
+    if (isDatalineUid(target.targetId)) {
+      pushToast({
+        tone: 'warning',
+        message: '设备会话暂不支持发红包',
+        durationKind: 'success',
+      });
+      throw new Error('dataline red packet unsupported');
+    }
+    const blocked = sendOnlineBlockedNotice('发红包');
+    if (blocked) {
+      pushToast({
+        tone: 'warning',
+        message: blocked.message,
+        detail: blocked.detail,
+      });
+      throw new Error('qq offline');
     }
 
     // 私聊给 uid（路由器会查 uid→uin），群聊给群号。
@@ -11310,11 +11373,17 @@ function MainWorkspace(): ReactElement {
 
   const arkContext = useMemo<ArkSegEditorContext>(() => {
     const binding = pinSession.binding;
-    const online = Boolean(sendAccess.data?.qqOnline && sendAccess.data?.attachEnabled);
+    const online = Boolean(
+      sendAccess.data &&
+        !sendAccess.data.accountIsStatic &&
+        !sendAccess.data.safeMode &&
+        sendAccess.data.qqOnline &&
+        sendAccess.data.attachEnabled,
+    );
     return {
       contacts: arkContacts,
       disabled: !online,
-      disabledHint: online ? undefined : '需要在线 QQ 实例才能由服务端生成卡片',
+      disabledHint: online ? undefined : '需要启用 QQ 在线能力并保持当前账号在本机 QQ 在线',
       ...(binding
         ? {
             onFetchContactArk: async (input) => {
@@ -11329,7 +11398,7 @@ function MainWorkspace(): ReactElement {
           }
         : {}),
     };
-  }, [arkContacts, pinSession.binding, sendAccess.data?.attachEnabled, sendAccess.data?.qqOnline]);
+  }, [arkContacts, pinSession.binding, sendAccess.data]);
 
   async function sendElementMode(
     conversation: Conversation,
@@ -11425,15 +11494,6 @@ function MainWorkspace(): ReactElement {
     binding?: QQWriteBinding,
   ): Promise<{ messageId: string } | undefined | 'unconfirmed'> {
     const pushToast = sourceToastPush(conversationNotificationSource(conversation));
-    if (!sendAccess.data?.qqOnline || !sendAccess.data.attachEnabled) {
-      pushToast({
-        tone: 'warning',
-        message: 'QQ 未在线或处于完全离线模式',
-        detail: '发送卡片需要在线 QQ 实例，请先登录 QQ 并退出完全离线模式后重试。',
-      });
-      throw new Error('qq offline');
-    }
-
     // 目标会话：群聊给群号，私聊优先给 QQ 号（服务层会顺手补上 uid）。
     const target = sendTargetOf(conversation);
     if (!target) {
@@ -11444,6 +11504,15 @@ function MainWorkspace(): ReactElement {
         detail: '服务号 / 公众号这类聚合会话不能作为发送目标。',
       });
       throw new Error('unsupported conversation');
+    }
+    const blocked = sendOnlineBlockedNotice('发送卡片');
+    if (blocked) {
+      pushToast({
+        tone: 'warning',
+        message: blocked.message,
+        detail: blocked.detail,
+      });
+      throw new Error('qq offline');
     }
 
     // ── 乐观卡片 ───────────────────────────────────────────────────────────
@@ -14387,9 +14456,13 @@ function MainWorkspace(): ReactElement {
                     online={
                       sendAccess.data?.source?.expectedAccountConfigId === configId &&
                       sendAccess.data
-                        ? sendAccess.data.qqOnline && sendAccess.data.attachEnabled
+                        ? sendAccess.data.accountIsStatic
+                          ? 'static'
+                          : sendAccess.data.safeMode
+                            ? 'safe-mode'
+                            : sendAccess.data.qqOnline && sendAccess.data.attachEnabled
                         : sendAccess.isError
-                          ? false
+                          ? 'error'
                           : undefined
                     }
                     onOpenDirect={() => {

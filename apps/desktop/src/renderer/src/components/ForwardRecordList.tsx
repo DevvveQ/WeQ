@@ -90,6 +90,8 @@ import {
   type IntentAnalysis,
   type IntentSenseContextValue,
 } from './intentSense/context.shared';
+import { useRestrictedMode } from '../state/restrictedMode';
+import { restrictedActionTitle } from '../lib/restrictedMode';
 
 export interface ForwardActions {
   binding: QQWriteBinding | null;
@@ -139,6 +141,16 @@ export function ForwardRecordList({
   ) => ReactNode;
   dismissRef: { current: (() => boolean) | null };
 }) {
+  const restrictedReasons = useRestrictedMode((state) => state.reasons);
+  const accountIsStatic = useRestrictedMode((state) => state.accountIsStatic);
+  const capabilityMode = useRestrictedMode((state) => state.capabilityMode);
+  const forwardBlockedReason = actions.sendAvailable
+    ? undefined
+    : restrictedActionTitle('转发消息', {
+        reasons: restrictedReasons,
+        mode: capabilityMode,
+        isStatic: accountIsStatic,
+      });
   const bodyRef = useRef<HTMLDivElement>(null);
   const messageImage = useMessageImage();
   const anchor = useRef<string | null>(null);
@@ -812,7 +824,7 @@ export function ForwardRecordList({
             label="转发"
             menu
             disabled={!ids.size || merging || !actions.sendAvailable}
-            reason={actions.sendAvailable ? undefined : '在线能力受限，无法转发消息'}
+            reason={forwardBlockedReason}
             run={(button) => openTools('forward', button)}
           >
             <Share2 size={17} />
@@ -903,7 +915,7 @@ export function ForwardRecordList({
             closeMenu();
             actions.forward([message]);
           }}
-          forwardBlockedReason={actions.sendAvailable ? null : 'QQ 在线能力暂不可用'}
+          forwardBlockedReason={forwardBlockedReason ?? null}
           onAddToComposition={
             actions.binding
               ? (message) => {

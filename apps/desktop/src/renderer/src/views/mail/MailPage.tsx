@@ -94,6 +94,7 @@ import { useRequestContentExport } from '../../state/contentSelection.shared';
 import { useMobileBack } from '../../hooks/useMobileNavigation';
 import type { MailOpenTarget } from '../../lib/mailNavigation';
 import { scrollToNewest } from '../../lib/scrollToNewest';
+import { useRestrictedMode } from '../../state/restrictedMode';
 
 const initialStatus: MailStatus = {
   state: 'disconnected',
@@ -244,6 +245,42 @@ export function MailPage({
   const save = useExportSavePolicy();
   const requestExport = useRequestContentExport();
   const activity = useQQReadActivity(active, { remoteCache: true });
+  const restrictedReasons = useRestrictedMode((state) => state.reasons);
+  const accountIsStatic = useRestrictedMode((state) => state.accountIsStatic);
+  const capabilityMode = useRestrictedMode((state) => state.capabilityMode);
+  const mailModeRestriction = useMemo(() => {
+    if (accountIsStatic) {
+      return {
+        title: '静态备份不支持连接邮箱',
+        body: '当前打开的是静态备份（离线快照），无法在线连接 QQ 邮箱。请切换到本机 QQ 账号后再使用邮箱功能。',
+        canOpenCapability: false,
+      };
+    }
+    if (restrictedReasons.some((reason) => reason.code === 'safe-mode')) {
+      return {
+        title: '安全模式已暂停在线能力',
+        body: '当前以安全模式启动，已暂停 QQ 邮箱等在线功能。请正常重启 WeQ 后再连接邮箱。',
+        canOpenCapability: false,
+      };
+    }
+    if (
+      capabilityMode === 'read-only' ||
+      capabilityMode === 'local' ||
+      restrictedReasons.some((reason) => reason.code === 'disabled')
+    ) {
+      return {
+        title:
+          capabilityMode === 'read-only'
+            ? '当前为只读模式，邮箱未连接'
+            : capabilityMode === 'local'
+              ? '当前为本地模式，邮箱未连接'
+              : 'QQ 在线能力未启用',
+        body: '连接 QQ 邮箱需要启用 QQ 在线能力。请在「QQ 能力档位」切换为在线模式或完整模式后重试。',
+        canOpenCapability: true,
+      };
+    }
+    return null;
+  }, [accountIsStatic, capabilityMode, restrictedReasons]);
   const [status, setStatus] = useState(initialStatus);
   const savedWidth = usePreferenceValue('mailListWidth');
   const [dragWidth, setDragWidth] = useState<number | null>(null);
@@ -570,7 +607,17 @@ export function MailPage({
         if (value.version !== undefined && value.version < lastStatusVersion.current) return;
         if (value.version !== undefined) lastStatusVersion.current = value.version;
         if (value.state === 'ready') setStatus(value);
-        else void connect();
+        else {
+          const modeState = useRestrictedMode.getState();
+          const blockedByMode =
+            modeState.accountIsStatic ||
+            modeState.capabilityMode === 'read-only' ||
+            modeState.capabilityMode === 'local' ||
+            modeState.reasons.some(
+              (reason) => reason.code === 'safe-mode' || reason.code === 'disabled',
+            );
+          if (!blockedByMode) void connect();
+        }
       })
       .catch((error) => {
         if (alive) setError(mailError(error));
@@ -991,7 +1038,12 @@ export function MailPage({
               type="button"
               title={ready ? '重试读取邮箱' : '重新连接邮箱'}
               aria-label={ready ? '重试读取邮箱' : '重新连接邮箱'}
-              disabled={!activity.enabled || loading || status.state === 'connecting'}
+              disabled={
+                !activity.enabled ||
+                loading ||
+                status.state === 'connecting' ||
+                (!ready && Boolean(mailModeRestriction))
+              }
               onClick={() => {
                 if (ready) {
                   setRevision((value) => value + 1);
@@ -1056,26 +1108,45 @@ export function MailPage({
           <h2>
             {status.state === 'connecting'
               ? '正在连接邮箱'
-              : status.state === 'error'
-                ? '邮箱连接失败'
-                : '邮箱未连接'}
+              : mailModeRestriction
+                ? mailModeRestriction.title
+                : status.state === 'error'
+                  ? '邮箱连接失败'
+                  : '邮箱未连接'}
           </h2>
           {status.state !== 'connecting' ? (
-            <p>连接当前 QQ 账号的邮箱后，可以收发邮件、搜索历史邮件和查看附件。</p>
+            <p>
+              {mailModeRestriction
+                ? mailModeRestriction.body
+                : '连接当前 QQ 账号的邮箱后，可以收发邮件、搜索历史邮件和查看附件。'}
+            </p>
           ) : null}
-          <button
-            type="button"
-            className="weq-mail-primary"
-            disabled={status.state === 'connecting'}
-            onClick={() => void connect()}
-          >
-            {status.state === 'connecting' ? (
-              <LoaderCircle size={16} className="weq-mail-spin" />
-            ) : (
-              <Link size={16} />
-            )}
-            连接当前 QQ
-          </button>
+          {mailModeRestriction ? (
+            mailModeRestriction.canOpenCapability ? (
+              <button
+                type="button"
+                className="weq-mail-primary"
+                onClick={() => useRestrictedMode.getState().setOpen(true, 'online')}
+              >
+                <Settings size={16} />
+                调整 QQ 能力档位
+              </button>
+            ) : null
+          ) : (
+            <button
+              type="button"
+              className="weq-mail-primary"
+              disabled={status.state === 'connecting'}
+              onClick={() => void connect()}
+            >
+              {status.state === 'connecting' ? (
+                <LoaderCircle size={16} className="weq-mail-spin" />
+              ) : (
+                <Link size={16} />
+              )}
+              连接当前 QQ
+            </button>
+          )}
         </div>
       ) : (
         <div

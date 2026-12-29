@@ -179,11 +179,19 @@ export function QqWallet({
     void (async () => {
       try {
         const access = await client.account.getGroupAlbumAccessState.query();
-        if (!access.qqOnline || !access.attachEnabled) {
+        if (access.accountIsStatic) {
+          dialog.info('无法查看领取记录', '静态备份不支持查看红包领取记录，请切换到本机 QQ 账号。');
+          return;
+        }
+        if (access.safeMode) {
           dialog.info(
             '无法查看领取记录',
-            '需要在线且已注入的 QQ 客户端 —— 红包明细要走 hook 发包。',
+            '当前处于安全模式，已暂停 QQ 在线能力，请正常重启 WeQ 后重试。',
           );
+          return;
+        }
+        if (!access.qqOnline || !access.attachEnabled) {
+          dialog.info('无法查看领取记录', '需要启用 QQ 在线能力并保持当前账号在本机 QQ 在线。');
           return;
         }
       } catch {
