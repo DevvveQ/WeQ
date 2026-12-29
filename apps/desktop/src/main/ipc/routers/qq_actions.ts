@@ -1629,22 +1629,9 @@ export function createQQActionsRouter(
     favoriteIds: procedure
       .input(binding)
       .query(({ input: i }) => read(i, (s) => s.emoji.fetchOnlineFavoriteIds())),
-    favorites: procedure.input(binding).query(({ input: i }) =>
-      read(i, async (s) => {
-        const [ids, local] = await Promise.all([
-          s.emoji.fetchOnlineFavoriteIds(),
-          s.emoji.listFavoriteEmojis(),
-        ]);
-        const refs = ids.map(parseCustomFaceId);
-        const details = await s.emoji.fetchOnlineFavoriteDetails(refs);
-        return refs.map(({ emojiId, md5 }, index) => ({
-          emojiId,
-          position: index + 1,
-          desc: details.find((d) => d.emojiId === emojiId)?.desc ?? '',
-          local: local.find((f) => f.hash.toLowerCase() === md5.toLowerCase()) ?? null,
-        }));
-      }),
-    ),
+    favorites: procedure
+      .input(binding)
+      .query(({ input: i }) => read(i, (s) => s.emoji.fetchOnlineFavoriteCatalog())),
     favoriteImportPreview: procedure
       .input(binding.extend({ path: z.string().min(1).max(8192) }))
       .mutation(({ input: i }) =>

@@ -14,9 +14,13 @@ import { QqRuntimeModulesMissingError, isErrnoPathMissing } from '@weq/platform'
 import { statSync } from 'node:fs';
 import type { NtHelperBinding } from '@weq/native';
 import { applyCollectionFileDownload } from './web/collection_download';
+import { writeFileAtomicSync } from '../common/atomic_write';
+import { readJsonFile } from '../common/json_store';
 import { getLogger, logErrorContext } from '../common/logger';
+import { OperationError } from '../common/operation_error';
+import { decodeStructured, encodeStructured } from '../common/structured_json';
 import { WebCredentialProvider } from './web/credential';
-import type { WebCredential, WebNative } from './web/credential';
+import type { WebNative } from './web/credential';
 import {
   getCollectionDetailsNetwork,
   getCollectionListNetwork,
@@ -25,7 +29,7 @@ import {
   type CollectionNetworkOptions,
   type NetworkCollectionCursorPage,
 } from './web/collection';
-import type { CollectionNetworkDetail, NetworkCollectionPage } from './web/collection';
+import type { CollectionNetworkDetail } from './web/collection';
 import { captureCollectionPages, type CollectionCaptureOptions } from './collection_capture';
 import { CollectionHistoryStore, type CollectionHistorySummary } from './collection_history';
 import { CollectionDetailStore } from './collection_detail_store';
@@ -39,6 +43,98 @@ import {
 } from './collection_media';
 
 const WEIYUN_DOMAIN = 'weiyun.com';
+const NETWORK_SNAPSHOT_TTL_MS = 15_000;
+
+interface CollectionCloudSnapshot {
+  version: 1;
+  uin: string;
+  syncedAt: number;
+  /** 快照内来自服务端的最新收藏/修改时间戳（0 表示空快照），避免本机与服务端时钟偏差。 */
+  maxServerTime: number;
+  items: CollectionItem[];
+}
+
+function maxCollectionTime(items: readonly CollectionItem[]): number {
+  let max = 0;
+  for (const item of items) {
+    const t = Math.max(item.collectTime || 0, item.modifyTime || 0);
+    if (t > max) max = t;
+  }
+  return max;
+}
+
+function stripCachedContent(item: CollectionItem): CollectionItem {
+  if (!item.cachedContent) return { ...item };
+  const { cachedContent: _dropped, ...rest } = item;
+  return rest;
+}
+
+class CollectionCloudCache {
+  private readonly path: string;
+  private cached: CollectionCloudSnapshot | null | undefined;
+
+  constructor(
+    root: string,
+    private readonly uin: string,
+  ) {
+    this.path = join(root, 'cloud-list.json');
+  }
+
+  read(): CollectionCloudSnapshot | null {
+    if (this.cached !== undefined) return this.cached;
+    try {
+      const raw = decodeStructured(
+        readJsonFile(this.path),
+      ) as Partial<CollectionCloudSnapshot> | null;
+      if (
+        raw &&
+        typeof raw === 'object' &&
+        raw.version === 1 &&
+        raw.uin === this.uin &&
+        typeof raw.syncedAt === 'number' &&
+        Number.isFinite(raw.syncedAt) &&
+        Array.isArray(raw.items)
+      ) {
+        const items = raw.items.filter(
+          (item): item is CollectionItem =>
+            Boolean(item) &&
+            typeof item === 'object' &&
+            typeof item.cid === 'string' &&
+            item.cid.length > 0,
+        );
+        const maxServerTime =
+          typeof raw.maxServerTime === 'number' && Number.isFinite(raw.maxServerTime)
+            ? raw.maxServerTime
+            : maxCollectionTime(items);
+        this.cached = {
+          version: 1,
+          uin: this.uin,
+          syncedAt: raw.syncedAt,
+          maxServerTime,
+          items,
+        };
+        return this.cached;
+      }
+    } catch {
+      /* 缓存文件损坏时视为未缓存，等待下次云端同步重建。 */
+    }
+    this.cached = null;
+    return null;
+  }
+
+  save(items: readonly CollectionItem[], syncedAt = Date.now()): void {
+    const stripped = items.map(stripCachedContent);
+    const snapshot: CollectionCloudSnapshot = {
+      version: 1,
+      uin: this.uin,
+      syncedAt,
+      maxServerTime: maxCollectionTime(stripped),
+      items: stripped,
+    };
+    writeFileAtomicSync(this.path, JSON.stringify(encodeStructured(snapshot)));
+    this.cached = snapshot;
+  }
+}
 
 export interface CollectionPage {
   /** Items on this page, newest-collected first. */
@@ -62,9 +158,16 @@ export class CollectionService {
   private readonly creds: WebCredentialProvider;
   private readonly logger;
   private readonly history?: CollectionHistoryStore;
+  private readonly cloudCache?: CollectionCloudCache;
   private readonly details?: CollectionDetailStore;
   private readonly media?: CollectionMediaStore;
   private readonly listedItems = new Map<string, CollectionItem>();
+  private networkSnapshot: {
+    at: number;
+    items: CollectionItem[];
+    serverHasMore: boolean;
+  } | null = null;
+  private networkFetchGeneration = 0;
 
   constructor(
     private readonly nt: WebNative &
@@ -79,6 +182,7 @@ export class CollectionService {
     this.logger = getLogger().child({ scope: 'collection', accountUin: session.context.uin });
     if (historyRoot) {
       this.history = new CollectionHistoryStore(historyRoot, session.context.uin);
+      this.cloudCache = new CollectionCloudCache(historyRoot, session.context.uin);
       this.details = new CollectionDetailStore(join(historyRoot, 'details'), session.context.uin);
       this.media = new CollectionMediaStore(join(historyRoot, 'media', session.context.uin));
     }
@@ -114,6 +218,20 @@ export class CollectionService {
    */
   async listCollectionsFromNetwork(limit = 50, offset = 0): Promise<CollectionPage | null> {
     return this.tryNetwork(Math.max(1, Math.min(limit, 200)), Math.max(0, offset));
+  }
+
+  /**
+   * 显式云端刷新路径：不吞掉凭据或网络错误，调用方可明确区分「云端确无收藏」
+   * 与「未能连上云端同步」。拉取到完整云端列表后自动持久化到 WeQ 本地缓存。
+   */
+  async fetchCollectionsFromNetwork(
+    limit = 50,
+    offset = 0,
+    signal?: AbortSignal,
+  ): Promise<CollectionPage> {
+    const safeLimit = Math.max(1, Math.min(limit, 200));
+    const safeOffset = Math.max(0, offset);
+    return this.fetchNetworkStrict(safeLimit, safeOffset, signal);
   }
 
   /** A single resumable cloud page; errors remain visible and never fall back to a local summary. */
@@ -166,12 +284,14 @@ export class CollectionService {
     this.details.writeSnapshot(path);
   }
 
-  /** Total number of collected items (db-backed count, 0 when db/table absent). */
+  /** Total number of collected items (db-backed + persisted cloud cache). */
   async countCollections(): Promise<number> {
-    return this.session.collection.count();
+    const snapshot = this.cloudCache?.read();
+    if (!snapshot) return this.session.collection.count();
+    return (await this.mergedLocalItems(snapshot)).length;
   }
 
-  /** 合并当前账号的本地库、已采集历史和已浏览摘要；搜索绝不隐式联网。 */
+  /** 合并当前账号的本地库、已同步云端缓存、已采集历史和已浏览摘要；搜索绝不隐式联网。 */
   async searchLocal(keyword: string, limit = 20, offset = 0) {
     if (!keyword.trim()) return { items: [], total: 0 };
     const items = new Map<string, CollectionItem>();
@@ -184,6 +304,7 @@ export class CollectionService {
       for (const item of rows) merge(item);
       if (rows.length < 200) break;
     }
+    for (const item of this.cloudCache?.read()?.items ?? []) merge(item);
     for (const item of this.history?.localItems() ?? []) merge(item);
     for (const item of this.listedItems.values()) merge(item);
     const rows = await this.hydrateAuthors([...items.values()]);
@@ -201,14 +322,18 @@ export class CollectionService {
         scope: 'local-database' as const,
         records: rows.length,
         limited: false,
-        updatedAt: null,
-        available: rows.length > 0 || (await this.session.collection.hasLocalList()),
+        updatedAt: this.cloudCache?.read()?.syncedAt ?? null,
+        available:
+          rows.length > 0 ||
+          Boolean(this.cloudCache?.read()) ||
+          (await this.session.collection.hasLocalList()),
       },
     };
   }
 
   async readLocalItem(cid: string): Promise<CollectionItem | null> {
-    const candidates = [this.listedItems.get(cid), this.history?.getByCid(cid)];
+    const cloudItem = this.cloudCache?.read()?.items.find((entry) => entry.cid === cid);
+    const candidates = [this.listedItems.get(cid), cloudItem, this.history?.getByCid(cid)];
     try {
       candidates.push(await this.session.collection.getByCid(cid));
     } catch {
@@ -246,6 +371,8 @@ export class CollectionService {
   private async cachedListItem(cid: string): Promise<CollectionItem | null> {
     const item = this.listedItems.get(cid);
     if (item) return item;
+    const cloudItem = this.cloudCache?.read()?.items.find((entry) => entry.cid === cid);
+    if (cloudItem) return cloudItem;
     const historical = this.history?.getByCid(cid);
     if (historical) return historical;
     try {
@@ -494,41 +621,62 @@ export class CollectionService {
   }
 
   /**
-   * 网络路径:拿 weiyun.com p_skey → collector.fcg 拉取。拿不到 p_skey 或网络请求
-   * 失败均返回 null,让调用方回退 collection.db。
+   * 严格云端拉取路径：拿 weiyun.com p_skey → collector.fcg 拉取；失败直接抛出错误。
+   * 当服务端已见底（`!serverHasMore`）时自动落盘到 `cloud-list.json`。
    */
-  private async tryNetwork(limit: number, offset: number): Promise<CollectionPage | null> {
-    let cred: WebCredential;
-    try {
-      cred = await this.creds.forDomain(WEIYUN_DOMAIN);
-    } catch (error) {
-      // 拿不到凭据(未 attach / 静态账号 noPid / 关了 ClientKey)→ 回退 db。
-      this.logger.info('no weiyun p_skey — falling back to collection.db', {
-        event: 'collection-network-no-cred',
-        ...logErrorContext(error),
-      });
-      return null;
-    }
-    if (!cred.pskey) {
-      this.logger.info('empty weiyun p_skey — falling back to collection.db', {
-        event: 'collection-network-empty-pskey',
-      });
-      return null;
+  private async fetchNetworkStrict(
+    limit: number,
+    offset: number,
+    signal?: AbortSignal,
+  ): Promise<CollectionPage> {
+    const wanted = offset + limit + 1;
+    let itemsAll: CollectionItem[];
+    let serverHasMore: boolean;
+    const cachedSnapshot =
+      offset > 0 &&
+      this.networkSnapshot &&
+      Date.now() - this.networkSnapshot.at <= NETWORK_SNAPSHOT_TTL_MS &&
+      (!this.networkSnapshot.serverHasMore || this.networkSnapshot.items.length >= wanted)
+        ? this.networkSnapshot
+        : null;
+
+    if (cachedSnapshot) {
+      itemsAll = cachedSnapshot.items;
+      serverHasMore = cachedSnapshot.serverHasMore;
+    } else {
+      if (offset === 0) {
+        this.networkFetchGeneration += 1;
+        this.networkSnapshot = null;
+      }
+      const generation = this.networkFetchGeneration;
+      const cred = await this.creds.forDomain(WEIYUN_DOMAIN);
+      if (!cred.pskey) {
+        throw new OperationError(
+          '未获取到 weiyun.com 的 p_skey，无法同步云端收藏。',
+          'unavailable',
+        );
+      }
+      const page = await getCollectionListNetwork(cred, wanted, signal ? { signal } : undefined);
+      itemsAll = page.items;
+      serverHasMore = page.serverHasMore ?? page.hasMore;
+      if (generation === this.networkFetchGeneration) {
+        this.networkSnapshot = { at: Date.now(), items: itemsAll, serverHasMore };
+        if (!serverHasMore) {
+          this.listedItems.clear();
+          for (const item of itemsAll) this.listedItems.set(item.cid, item);
+          try {
+            this.cloudCache?.save(itemsAll);
+          } catch (error) {
+            this.logger.warn('failed to persist cloud collection cache', {
+              event: 'collection-cloud-cache-save-failed',
+              ...logErrorContext(error),
+            });
+          }
+        }
+      }
     }
 
-    // 有凭据:网络拉取,失败则回退 db。
-    const wanted = offset + limit + 1;
-    let page: NetworkCollectionPage;
-    try {
-      page = await getCollectionListNetwork(cred, wanted);
-    } catch (error) {
-      this.logger.warn('collection network fetch failed — falling back to collection.db', {
-        event: 'collection-network-fetch-failed',
-        ...logErrorContext(error),
-      });
-      return null;
-    }
-    const window = await this.hydrateAuthors(page.items.slice(offset, offset + limit));
+    const window = await this.hydrateAuthors(itemsAll.slice(offset, offset + limit));
     for (const item of window) this.listedItems.set(item.cid, item);
     // Cloud summaries do not carry full content. Preserve independently loaded
     // local details when the network stage replaces the initial database page.
@@ -544,15 +692,69 @@ export class CollectionService {
         ...logErrorContext(error),
       });
     }
-    const hasMore = page.hasMore || page.items.length > offset + limit;
+    const hasMore = serverHasMore || itemsAll.length > offset + limit;
     return { items: window, offset, limit, hasMore, source: 'network' };
   }
 
-  /** Local collection.db path — fetches one extra row to compute `hasMore`. */
+  /**
+   * 网络路径:拿 weiyun.com p_skey → collector.fcg 拉取。拿不到 p_skey 或网络请求
+   * 失败均返回 null,让调用方回退 collection.db。
+   */
+  private async tryNetwork(limit: number, offset: number): Promise<CollectionPage | null> {
+    try {
+      return await this.fetchNetworkStrict(limit, offset);
+    } catch (error) {
+      this.logger.warn('collection network fetch failed — falling back to collection.db', {
+        event: 'collection-network-fetch-failed',
+        ...logErrorContext(error),
+      });
+      return null;
+    }
+  }
+
+  private async mergedLocalItems(snapshot: CollectionCloudSnapshot): Promise<CollectionItem[]> {
+    const byCid = new Map<string, CollectionItem>();
+    for (const item of snapshot.items) byCid.set(item.cid, { ...item });
+    // 非空快照优先使用服务端最新时间戳作为基线，避免本机与服务端时钟偏差误滤新项或复活已删项。
+    const newerCutoff = snapshot.maxServerTime > 0 ? snapshot.maxServerTime : snapshot.syncedAt;
+    try {
+      for (let page = 0; ; page++) {
+        const rows = await this.session.collection.listAll(200, page * 200);
+        for (const row of rows) {
+          const existing = byCid.get(row.cid);
+          if (existing) {
+            if (row.modifyTime > existing.modifyTime) byCid.set(row.cid, { ...row });
+            else if (row.cachedContent && !existing.cachedContent)
+              existing.cachedContent = row.cachedContent;
+          } else if (Math.max(row.collectTime, row.modifyTime) > newerCutoff) {
+            byCid.set(row.cid, { ...row });
+          }
+        }
+        if (rows.length < 200) break;
+      }
+    } catch {
+      /* 本地 collection.db 暂不可读时仍保留已持久化的云端收藏列表。 */
+    }
+    return [...byCid.values()].sort(
+      (a, b) => b.collectTime - a.collectTime || a.cid.localeCompare(b.cid),
+    );
+  }
+
+  /** Local collection.db (+ persisted cloud cache) path — fetches one extra row to compute `hasMore`. */
   private async fromDb(limit: number, offset: number): Promise<CollectionPage> {
-    const rows = await this.session.collection.listAll(limit + 1, offset);
-    const hasMore = rows.length > limit;
-    const items = await this.hydrateAuthors(hasMore ? rows.slice(0, limit) : rows);
+    const snapshot = this.cloudCache?.read();
+    let rows: CollectionItem[];
+    let hasMore: boolean;
+    if (snapshot) {
+      const merged = await this.mergedLocalItems(snapshot);
+      rows = merged.slice(offset, offset + limit);
+      hasMore = merged.length > offset + limit;
+    } else {
+      const raw = await this.session.collection.listAll(limit + 1, offset);
+      hasMore = raw.length > limit;
+      rows = hasMore ? raw.slice(0, limit) : raw;
+    }
+    const items = await this.hydrateAuthors(rows);
     const stored = this.details?.getMany(items.map((item) => item.cid));
     if (stored) {
       for (const item of items) {

@@ -255,7 +255,9 @@ export async function runResumableExport(
     progress: context.progress,
     checkpoint: context.checkpoint,
     readLocal: async (path) => {
-      const safe = await services.fileResource.resolveLocalFile(path);
+      const cached = services.emoji.resolveCachedFavorite(basename(path));
+      const safe =
+        cached && cached === path ? cached : await services.fileResource.resolveLocalFile(path);
       current();
       if (!safe) return null;
       const handle = await open(safe, 'r');

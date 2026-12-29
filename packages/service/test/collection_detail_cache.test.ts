@@ -129,4 +129,47 @@ describe('cloud summaries with local collection details', () => {
       rmSync(root, { recursive: true, force: true });
     }
   });
+
+  it('persists full cloud collection list for offline reads, search, and count when collection.db is empty', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'weq-collection-cloud-cache-'));
+    try {
+      const emptySession = {
+        context: { uin: '10001' },
+        collection: {
+          listAll: vi.fn(async () => []),
+          count: vi.fn(async () => 0),
+          getByCid: vi.fn(async () => null),
+          hasLocalList: vi.fn(async () => false),
+          cachedContentByCids: vi.fn(async () => new Map()),
+        },
+      } as unknown as AccountSession;
+      vi.mocked(getCollectionListNetwork).mockReset();
+      vi.mocked(getCollectionListNetwork).mockResolvedValue({
+        items: [item()],
+        hasMore: false,
+      });
+
+      const first = new CollectionService({} as WebNative, emptySession, () => 123, root);
+      const fetched = await first.fetchCollectionsFromNetwork(50, 0);
+      expect(fetched.source).toBe('network');
+      expect(fetched.items.map((entry) => entry.cid)).toEqual(['cid-1']);
+
+      // 同一服务重开后（离线，不联网），db/count/search/readLocalItem 均能读到云端缓存。
+      vi.mocked(getCollectionListNetwork).mockClear();
+      const reopened = new CollectionService({} as WebNative, emptySession, () => 123, root);
+      const localPage = await reopened.listCollectionsFromDb(50, 0);
+      expect(localPage.source).toBe('db');
+      expect(localPage.items.map((entry) => entry.cid)).toEqual(['cid-1']);
+      expect(await reopened.countCollections()).toBe(1);
+      expect((await reopened.readLocalItem('cid-1'))?.cid).toBe('cid-1');
+      expect((await reopened.searchLocal('摘要', 10, 0)).total).toBe(1);
+      expect(getCollectionListNetwork).not.toHaveBeenCalled();
+
+      // 严格云端拉取失败时不吞错。
+      vi.mocked(getCollectionListNetwork).mockRejectedValueOnce(new Error('collector failed'));
+      await expect(reopened.fetchCollectionsFromNetwork(50, 0)).rejects.toThrow('collector failed');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 });

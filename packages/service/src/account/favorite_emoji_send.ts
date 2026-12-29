@@ -24,6 +24,8 @@ interface FavoriteSendDeps {
   ): Promise<string | null>;
   checkCurrent(): void;
   resolveCachedFavorite?(file: string): string | null;
+  resolveCachedFavoriteByHash?(hash: string): string | null;
+  ensureCachedFavoriteByHash?(hash: string): Promise<string | null>;
   download?: typeof downloadUrlToFile;
 }
 
@@ -31,16 +33,21 @@ function record(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === 'object' ? (value as Record<string, unknown>) : null;
 }
 function address(value: Record<string, unknown>): Omit<EmojiPreviewAddress, 'scope'> & {
-  scope: EmojiPreviewAddress['scope'] | 'favorite';
+  scope: EmojiPreviewAddress['scope'] | 'favorite' | 'favorite-remote';
 } {
   const { scope, bucket, variant, file } = value;
   if (
-    (scope !== 'personal' && scope !== 'recv' && scope !== 'favorite') ||
+    (scope !== 'personal' &&
+      scope !== 'recv' &&
+      scope !== 'favorite' &&
+      scope !== 'favorite-remote') ||
     typeof bucket !== 'string' ||
     (scope === 'recv' ? !/^\d{4}-\d{2}$/.test(bucket) : bucket !== '') ||
     (variant !== 'ori' && variant !== 'thumb') ||
     typeof file !== 'string' ||
-    !/^[0-9a-f]{6,}[^/\\]*$/i.test(file) ||
+    (scope === 'favorite-remote'
+      ? !/^[0-9a-f]{32}$/i.test(file)
+      : !/^[0-9a-f]{6,}[^/\\]*$/i.test(file)) ||
     file.includes('..')
   )
     throw new Error('收藏表情资源地址无效');
@@ -110,6 +117,18 @@ export async function prepareFavoriteEmojiElements(
       if (!path) throw new Error('收藏表情原图缓存已移除，请重新选择');
       bytes = await readOriginal(path);
       hash = ref.file.slice(0, 32);
+    } else if (ref.scope === 'favorite-remote') {
+      const lowerHash = ref.file.toLowerCase();
+      const path =
+        ref.variant === 'ori'
+          ? (deps.resolveCachedFavoriteByHash?.(lowerHash) ??
+            (await deps.ensureCachedFavoriteByHash?.(lowerHash)) ??
+            null)
+          : null;
+      deps.checkCurrent();
+      if (!path) throw new Error('收藏表情原图尚未下载成功，请稍后重试');
+      bytes = await readOriginal(path);
+      hash = lowerHash;
     } else {
       rows ??= await deps.listRows();
       deps.checkCurrent();

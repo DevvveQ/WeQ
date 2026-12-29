@@ -7,9 +7,28 @@ import { TabActivity } from '../src/renderer/src/components/RetainedTabs';
 import { PageSnapshots } from '../src/renderer/src/components/PageSnapshots';
 import { PAGE_REENTRY_STALE_MS } from '../src/renderer/src/lib/pageDataCache';
 
-const rpc = vi.hoisted(() => ({ list: vi.fn() }));
+const rpc = vi.hoisted(() => ({
+  list: vi.fn(),
+  onReady: null as ((event: { at: number }) => void) | null,
+}));
 vi.mock('../src/renderer/src/trpc/client', () => ({
-  client: { account: { listCollections: { query: rpc.list } } },
+  client: {
+    account: {
+      listCollections: { query: rpc.list },
+      onOnlineCredentialsReady: {
+        subscribe: (_input: undefined, opts: { onData: (event: { at: number }) => void }) => {
+          rpc.onReady = opts.onData;
+          // 模拟真实订阅建立时补发一次当前时刻。
+          opts.onData({ at: Date.now() });
+          return {
+            unsubscribe() {
+              if (rpc.onReady === opts.onData) rpc.onReady = null;
+            },
+          };
+        },
+      },
+    },
+  },
 }));
 vi.mock('../src/renderer/src/components/QqAvatar', () => ({ QqAvatar: () => null }));
 vi.mock('../src/renderer/src/components/ProfileAvatar', () => ({ ProfileAvatar: () => null }));
@@ -148,6 +167,65 @@ it('收藏首批未读完已可见，重挂载期间立即恢复已显示结果'
     expect(rpc.list).toHaveBeenCalledTimes(2);
     expect(host.textContent).toContain('首批立即可见');
     expect(host.querySelector('.weq-collection-pager')).not.toBeNull();
+  } finally {
+    act(() => root.unmount());
+  }
+});
+
+it('本地为空且云端未同步时不误报无收藏，在线凭据就绪后自动刷新', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
+  let ready = false;
+  rpc.list.mockReset().mockImplementation(async ({ source }: { source: string }) => {
+    if (source === 'db') return { items: [], hasMore: false };
+    if (!ready) throw new Error('QQ 未在线，且没有可用的登录 p_skey。');
+    return {
+      items: [
+        {
+          cid: 'cloud-1',
+          kind: 'text',
+          type: 1,
+          collectTime: 2,
+          createTime: 2,
+          authorName: '',
+          authorUin: '',
+          groupName: '',
+          text: '凭据就绪后自动刷出的收藏',
+          fullContent: '',
+          fullContentFormat: null,
+          link: null,
+          gallery: null,
+          audio: null,
+          video: null,
+          file: null,
+          location: null,
+          richMedia: null,
+        },
+      ],
+      hasMore: false,
+    };
+  });
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  try {
+    await act(async () =>
+      root.render(
+        h(
+          TabActivity,
+          { active: true },
+          h(CollectionDialog, { open: true, embedded: true, onClose() {} }),
+        ),
+      ),
+    );
+    expect(host.textContent).toContain('尚未同步云端收藏');
+    expect(host.textContent).not.toContain('收藏读取失败');
+    expect(host.textContent).not.toContain('还没有收藏');
+
+    ready = true;
+    await act(async () => {
+      rpc.onReady?.({ at: Date.now() + 1000 });
+    });
+    expect(host.textContent).toContain('凭据就绪后自动刷出的收藏');
   } finally {
     act(() => root.unmount());
   }

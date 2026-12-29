@@ -133,12 +133,14 @@ async function chromiumFetch(
   };
   if (request.method !== 'GET' && request.method !== 'HEAD') {
     const headers = new Headers(request.headers);
-    // Chromium 禁止调用方指定长度，沿用原正文并让网络栈计算。
+    // Chromium 禁止调用方指定长度与 Host，沿用原正文并让网络栈计算。
     headers.delete('content-length');
+    headers.delete('host');
     return net.fetch(input instanceof URL ? input.toString() : input, { ...options, headers });
   }
   let url = request.url;
   const headers = new Headers(request.headers);
+  headers.delete('host');
   for (let redirects = 0; redirects <= 20; redirects++) {
     const response = await chromiumRead(url, request, headers, requestSession);
     Object.defineProperties(response, {

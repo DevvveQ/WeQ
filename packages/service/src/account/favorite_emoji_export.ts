@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { parseCustomFaceId } from '@weqbot/protocol';
+import { customFaceRemoteUrl, parseCustomFaceId } from '@weqbot/protocol';
 import { canonicalHash, type FavEmojiRow } from './export/emoji_export';
 import { webRequestBytes } from './web/http';
 import type { ExportCheckpoint } from './export/checkpoint';
@@ -12,6 +12,7 @@ import {
 
 export interface FavoriteEmojiExportPort {
   fetchOnlineFavoriteIds(): Promise<string[]>;
+  fetchOnlineFavoriteList?(): Promise<{ ids: string[]; bid: string }>;
   fetchOnlineFavoriteDetails(
     refs: { emojiId: string; md5: string }[],
   ): Promise<readonly { emojiId: string; desc: string }[]>;
@@ -53,7 +54,10 @@ export async function exportOnlineFavoriteEmojiBundle(
   };
   current();
   const capture = async () => {
-    const ids = await port.fetchOnlineFavoriteIds();
+    const fetched = port.fetchOnlineFavoriteList
+      ? await port.fetchOnlineFavoriteList()
+      : { ids: await port.fetchOnlineFavoriteIds(), bid: '' };
+    const { ids, bid } = fetched;
     current();
     if (ids.length > FAVORITE_EMOJI_MAX_ITEMS)
       throw new Error('收藏条目数超过单包上限，本次未导出');
@@ -68,9 +72,9 @@ export async function exportOnlineFavoriteEmojiBundle(
     });
     const rows = await port.listFavEmojiRows();
     current();
-    return { sources, rows };
+    return { sources, rows, bid };
   };
-  const { sources, rows } = options.checkpoint
+  const { sources, rows, bid } = options.checkpoint
     ? await options.checkpoint.run('favorite-selection', capture)
     : await capture();
   const byHash = new Map<string, FavEmojiRow[]>();
@@ -98,7 +102,12 @@ export async function exportOnlineFavoriteEmojiBundle(
           current();
         }
       }
-      for (const url of new Set(candidates.map((row) => favoriteEmojiOriginalUrl(row.remoteUrl)))) {
+      const urls = new Set(candidates.map((row) => favoriteEmojiOriginalUrl(row.remoteUrl)));
+      if (bid) {
+        const derived = customFaceRemoteUrl(source.emojiId, bid);
+        if (derived) urls.add(favoriteEmojiOriginalUrl(derived));
+      }
+      for (const url of urls) {
         if (!url) continue;
         current();
         try {

@@ -264,6 +264,13 @@ function applyDetailPatch(
   return item.cid === patch.cid ? { ...item, ...patch } : item;
 }
 
+function isCloudUnavailableError(error: unknown): boolean {
+  const text = error instanceof Error ? error.message : String(error ?? '');
+  return /安全模式|完全离线模式|QQ 能力档位|未启用 QQ 在线能力|在线能力已关闭|pt_login|需要先登录|未登录 QQ|QQ 未在线|qqPid|no online qq|尚未登记|还没有登记|p_skey/i.test(
+    text,
+  );
+}
+
 function detailErrorText(error: unknown): string {
   const text = error instanceof Error ? error.message : String(error ?? '');
   if (/cancel|abort|取消/i.test(text)) return '同步已取消';
@@ -654,7 +661,10 @@ export function CollectionDialog({
   }, [items, loaded, dataCache]);
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [cloudSynced, setCloudSynced] = useState(Boolean(cached?.cloudAt));
+  const [cloudHint, setCloudHint] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const syncInFlight = useRef(false);
   const [query, setQuery] = usePageState('collection:query', '', pageValue.string);
   const [kind, setKind] = usePageState('collection:kind', 'all', pageValue.string);
   const { panel: kindPanel, rememberScroll: rememberKindScroll } = useTabPanelMotion(kind, true);
@@ -781,49 +791,64 @@ export function CollectionDialog({
     const controller = new AbortController();
     let cancelled = false;
     const hadItems = loadedRef.current;
+    syncInFlight.current = true;
     setLoading(readLocal && !hadItems);
     setRefreshing(false);
+    setCloudHint(null);
     setError(null);
     (async () => {
-      if (readLocal) {
-        try {
-          const local = await fetchAllCollections('db', controller.signal, (page) => {
-            if (cancelled || hadItems) return;
-            setItems(page);
-            setLoaded(true);
-          });
-          if (cancelled) return;
-          if (local) {
-            readAt.current.localAt = Date.now();
-            if (!hadItems || !readAt.current.cloudAt) setItems(local);
-            else dataCache.write('collections', { items: itemsRef.current, ...readAt.current });
-          }
-          setLoaded(true);
-        } catch (e) {
-          if (!cancelled) setError(e instanceof Error ? e.message : '加载收藏失败');
-        } finally {
-          if (!cancelled) setLoading(false);
-        }
-      }
-
-      if (cancelled || !readCloud) return;
-      setRefreshing(true);
       try {
-        const fresh = await fetchAllCollections('network', controller.signal);
-        if (!cancelled && fresh) {
-          readAt.current.cloudAt = Date.now();
-          setItems(fresh);
-          setLoaded(true);
-          setError(null);
+        if (readLocal) {
+          try {
+            const local = await fetchAllCollections('db', controller.signal, (page) => {
+              if (cancelled || hadItems) return;
+              setItems(page);
+              setLoaded(true);
+            });
+            if (cancelled) return;
+            if (local) {
+              readAt.current.localAt = Date.now();
+              if (!hadItems || !readAt.current.cloudAt) setItems(local);
+              else dataCache.write('collections', { items: itemsRef.current, ...readAt.current });
+            }
+            setLoaded(true);
+          } catch (e) {
+            if (!cancelled) setError(e instanceof Error ? e.message : '加载收藏失败');
+          } finally {
+            if (!cancelled) setLoading(false);
+          }
         }
-      } catch (error) {
-        if (!cancelled) setError(detailErrorText(error));
+
+        if (cancelled || !readCloud) return;
+        setRefreshing(true);
+        try {
+          const fresh = await fetchAllCollections('network', controller.signal);
+          if (!cancelled && fresh) {
+            readAt.current.cloudAt = Date.now();
+            setCloudSynced(true);
+            setCloudHint(null);
+            setItems(fresh);
+            setLoaded(true);
+            setError(null);
+          }
+        } catch (error) {
+          if (!cancelled) {
+            if (itemsRef.current.length === 0 && isCloudUnavailableError(error)) {
+              setCloudHint(detailErrorText(error));
+            } else {
+              setError(detailErrorText(error));
+            }
+          }
+        } finally {
+          if (!cancelled) setRefreshing(false);
+        }
       } finally {
-        if (!cancelled) setRefreshing(false);
+        if (!cancelled) syncInFlight.current = false;
       }
     })();
     return () => {
       cancelled = true;
+      syncInFlight.current = false;
       controller.abort();
     };
   }, [
@@ -835,6 +860,30 @@ export function CollectionDialog({
     dataCache,
     setDetailId,
   ]);
+
+  // 刚打开收藏时 QQ 在线凭据可能尚未登记完毕；就绪后若当前不在拉取中且仍未同步云端，自动补拉。
+  useEffect(() => {
+    if (!open || !networkActivity.enabled) return;
+    const subApi = (
+      client.account as {
+        onOnlineCredentialsReady?: {
+          subscribe: (
+            input: undefined,
+            opts: { onData: (event: { at: number }) => void },
+          ) => { unsubscribe: () => void };
+        };
+      }
+    ).onOnlineCredentialsReady;
+    if (!subApi?.subscribe) return;
+    const sub = subApi.subscribe(undefined, {
+      onData: () => {
+        if (!syncInFlight.current && readAt.current.cloudAt === 0) {
+          setReload((n) => n + 1);
+        }
+      },
+    });
+    return () => sub.unsubscribe();
+  }, [open, networkActivity.enabled]);
 
   useEffect(() => {
     setMediaResults(null);
@@ -1524,17 +1573,38 @@ export function CollectionDialog({
                 <>
                   <EmptyState
                     icon={refreshing ? <RefreshCw className="weq-spin" /> : <Bookmark />}
-                    title={refreshing ? '正在同步收藏…' : '还没有收藏'}
+                    title={
+                      refreshing
+                        ? '正在同步收藏…'
+                        : !cloudSynced
+                          ? '尚未同步云端收藏'
+                          : '还没有收藏'
+                    }
                     body={
                       refreshing
                         ? '正在从 QQ 读取收藏内容，完成后会显示在这里。'
-                        : '在聊天里把想留的消息收藏起来，之后可以在这里统一查看。'
+                        : !cloudSynced
+                          ? (cloudHint ??
+                            '本地暂无收藏缓存。启用 QQ 在线能力后会自动同步云端收藏，也可以点击下方手动刷新。')
+                          : '在聊天里把想留的消息收藏起来，之后可以在这里统一查看。'
                     }
                   />
                   {!refreshing ? (
-                    <button type="button" className="weq-set-btn" onClick={onClose}>
-                      去聊天里看看
-                    </button>
+                    !cloudSynced ? (
+                      <button
+                        type="button"
+                        className="weq-set-btn"
+                        disabled={!activity.enabled || !networkActivity.enabled}
+                        onClick={() => setReload((value) => value + 1)}
+                      >
+                        <RefreshCw size={14} aria-hidden />
+                        刷新收藏
+                      </button>
+                    ) : (
+                      <button type="button" className="weq-set-btn" onClick={onClose}>
+                        去聊天里看看
+                      </button>
+                    )
                   ) : null}
                 </>
               ) : (

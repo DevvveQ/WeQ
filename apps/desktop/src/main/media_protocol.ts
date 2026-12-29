@@ -2085,6 +2085,17 @@ async function routeMediaRequest(
                 : null;
             return path ? serve(path) : notFound('favorite emoji not found');
           }
+          if (scope === 'favorite-remote') {
+            if (bucket !== '' || variant !== 'ori' || !/^[0-9a-f]{32}$/i.test(file)) {
+              return notFound('favorite emoji not found');
+            }
+            const path =
+              services.emoji.resolveCachedFavoriteByHash(file) ??
+              (await services.emoji.ensureFavoriteEmojiCachedByHash(file, request.signal));
+            mediaBinding.getStore()?.();
+            if (getAppContext().services !== services) return notFound('favorite emoji not found');
+            return path ? serve(path) : notFound('favorite emoji not found');
+          }
           if (scope !== 'recv' && scope !== 'personal') {
             return notFound('cemoji needs scope=recv|personal');
           }

@@ -8617,6 +8617,9 @@ export const accountRouter = router({
           listRows: () => services.emoji.listFavEmojiRows(),
           resolveFile: (...args) => services.customEmoji.resolveFile(...args),
           resolveCachedFavorite: (file) => services.emoji.resolveCachedFavorite(file),
+          resolveCachedFavoriteByHash: (hash) => services.emoji.resolveCachedFavoriteByHash(hash),
+          ensureCachedFavoriteByHash: (hash) =>
+            services.emoji.ensureFavoriteEmojiCachedByHash(hash),
           checkCurrent,
         },
       );
@@ -10628,16 +10631,25 @@ export const accountRouter = router({
       const svc = requireServices().collection;
       const limit = input?.limit ?? 50;
       const offset = input?.offset ?? 0;
-      // 完全离线模式（自动读取 QQ 内存 关闭）：网络同步需要 weiyun p_skey（在线实例），
-      // 一律回退本地 collection.db，避免白打一次网络 + 凭证换取。
+      // 完全离线模式（自动读取 QQ 内存 关闭）：网络同步需要 weiyun p_skey（在线实例）。
+      // 显式请求 `network` 时返回 null，不再静默改写成 `db` 冒充云端刷新成功。
       const offlineMode = !fullModeAllowed(getAppContext());
+      if (input?.source === 'network') {
+        if (offlineMode) return null;
+        const page = await svc.fetchCollectionsFromNetwork(limit, offset);
+        return {
+          offset: page.offset,
+          limit: page.limit,
+          hasMore: page.hasMore,
+          source: page.source,
+          items: page.items.map(collectionItemToWire),
+        };
+      }
       const source = offlineMode ? 'db' : (input?.source ?? 'auto');
       const page =
         source === 'db'
           ? await svc.listCollectionsFromDb(limit, offset)
-          : source === 'network'
-            ? await svc.listCollectionsFromNetwork(limit, offset)
-            : await svc.listCollections(limit, offset);
+          : await svc.listCollections(limit, offset);
       if (!page) return null;
       return {
         offset: page.offset,

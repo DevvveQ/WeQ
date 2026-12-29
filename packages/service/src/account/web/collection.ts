@@ -54,6 +54,8 @@ const KIND_BY_TYPE: Record<number, CollectionKind> = {
 export interface NetworkCollectionPage {
   items: CollectionItem[];
   hasMore: boolean;
+  /** 服务端本身是否还有下一页（区别于 `items.length > wanted` 导致的窗口截断）。 */
+  serverHasMore?: boolean;
 }
 
 export interface CollectionNetworkOptions {
@@ -383,5 +385,5 @@ export async function getCollectionListNetwork(
     if (items.length >= target || !serverHasMore) break;
   }
 
-  return { items, hasMore: serverHasMore || items.length > target };
+  return { items, hasMore: serverHasMore || items.length > target, serverHasMore };
 }
