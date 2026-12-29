@@ -343,67 +343,69 @@ export const MessageRow = memo(function MessageRow({
       </div>
     );
   }
-  // 只读列表可在外层接管长按和右键。
-  const noopContextMenu = onContextMenu ?? (() => {});
-  const noopLongPress = onLongPress ?? (() => {});
-  const author = sender ?? resolveMessageSender(message, conversation, user);
   const mine = isSelfIdentity(new Set(selfIdentityValues(user)), message.senderId);
-  const bubble = (
-    <MessageBubble
-      message={message}
-      groupPosition={groupPosition}
-      conversation={conversation}
-      sender={author}
-      mine={mine}
-      senderName={message.historicalSenderName || displayNameOf(author)}
-      senderAvatarUrl={author.avatarUrl}
-      senderSeed={author.identityValue}
-      senderKind={author.kind}
-      avatarBadge={author.clone ? <VirtualConversationBadge /> : undefined}
-      showSenderName={showSenderName || Boolean(message.historicalSenderName)}
-      alwaysShowSenderName={alwaysShowSenderName}
-      alwaysShowTime={alwaysShowTime}
-      alwaysShowDate={alwaysShowDate}
-      surface={surface}
-      align={align}
-      variant={variant}
-      embeddedInItem={embeddedInItem}
-      profileTarget={profileTarget}
-      avatarOverride={avatarOverride}
-      headingExtra={headingExtra}
-      rowClassName={rowClassName}
-      intentEnabled={intentEnabled}
-      intentAnalyzable={intentAnalyzable}
-      active={active}
-      renderers={renderers}
-      deleted={deleted}
-      deletedKind={deletedKind ?? message.deletedKind}
-      recallRevokerName={recallRevokerName ?? message.recallRevokerName}
-      hideRecallTag={hideRecallTag}
-      onRestore={onRestore}
-      onContextMenu={noopContextMenu}
-      onLongPress={noopLongPress}
-      onSwipeReply={onSwipeReply}
-      onAction={onAction}
-      onReedit={onReedit}
-      onDismissUnsent={onDismissUnsent}
-      onStartOutgoing={onStartOutgoing}
-      onOpenDeviceDetails={onOpenDeviceDetails}
-      onAvatarClick={onAvatarClick}
-      getAvatarChatShortcut={getAvatarChatShortcut}
-      onAvatarContextMenu={onAvatarContextMenu}
-      selectionMode={selectionMode}
-      selected={selected}
-      onToggleSelect={onToggleSelect}
-      reactionInteraction={reactions}
-      repeatAction={repeatAction}
-      pendingAction={pendingAction}
-      textResult={textResult}
-      textResultRevision={textResultRevision}
-    />
-  );
+  const renderBubble = () => {
+    // 只读列表可在外层接管长按和右键。
+    const noopContextMenu = onContextMenu ?? (() => {});
+    const noopLongPress = onLongPress ?? (() => {});
+    const author = sender ?? resolveMessageSender(message, conversation, user);
+    return (
+      <MessageBubble
+        message={message}
+        groupPosition={groupPosition}
+        conversation={conversation}
+        sender={author}
+        mine={mine}
+        senderName={message.historicalSenderName || displayNameOf(author)}
+        senderAvatarUrl={author.avatarUrl}
+        senderSeed={author.identityValue}
+        senderKind={author.kind}
+        avatarBadge={author.clone ? <VirtualConversationBadge /> : undefined}
+        showSenderName={showSenderName || Boolean(message.historicalSenderName)}
+        alwaysShowSenderName={alwaysShowSenderName}
+        alwaysShowTime={alwaysShowTime}
+        alwaysShowDate={alwaysShowDate}
+        surface={surface}
+        align={align}
+        variant={variant}
+        embeddedInItem={embeddedInItem}
+        profileTarget={profileTarget}
+        avatarOverride={avatarOverride}
+        headingExtra={headingExtra}
+        rowClassName={rowClassName}
+        intentEnabled={intentEnabled}
+        intentAnalyzable={intentAnalyzable}
+        active={active}
+        renderers={renderers}
+        deleted={deleted}
+        deletedKind={deletedKind ?? message.deletedKind}
+        recallRevokerName={recallRevokerName ?? message.recallRevokerName}
+        hideRecallTag={hideRecallTag}
+        onRestore={onRestore}
+        onContextMenu={noopContextMenu}
+        onLongPress={noopLongPress}
+        onSwipeReply={onSwipeReply}
+        onAction={onAction}
+        onReedit={onReedit}
+        onDismissUnsent={onDismissUnsent}
+        onStartOutgoing={onStartOutgoing}
+        onOpenDeviceDetails={onOpenDeviceDetails}
+        onAvatarClick={onAvatarClick}
+        getAvatarChatShortcut={getAvatarChatShortcut}
+        onAvatarContextMenu={onAvatarContextMenu}
+        selectionMode={selectionMode}
+        selected={selected}
+        onToggleSelect={onToggleSelect}
+        reactionInteraction={reactions}
+        repeatAction={repeatAction}
+        pendingAction={pendingAction}
+        textResult={textResult}
+        textResultRevision={textResultRevision}
+      />
+    );
+  };
   if (!memberShielded || mine || conversation.type !== 'group' || conversation.generated)
-    return bubble;
+    return renderBubble();
   // 切入多选时仍然折叠正文，选择标记对齐整行左侧选择列并保留拖选定位。
   if (selectionMode)
     return (
@@ -453,18 +455,11 @@ export const MessageRow = memo(function MessageRow({
     );
   return (
     <ShieldedMessage
-      key={JSON.stringify([
-        memberShieldScope,
-        user.id,
-        conversation.id,
-        message.senderUid,
-        message.id,
-      ])}
+      key={`${memberShieldScope ?? ''}\0${user.id}\0${conversation.id}\0${message.senderUid ?? ''}\0${message.id}`}
       message={message}
       onContextMenu={onContextMenu}
-    >
-      {bubble}
-    </ShieldedMessage>
+      renderBubble={renderBubble}
+    />
   );
 });
 
@@ -472,11 +467,11 @@ export const MessageRow = memo(function MessageRow({
 function ShieldedMessage({
   message,
   onContextMenu,
-  children,
+  renderBubble,
 }: {
   message: Message;
   onContextMenu?: (event: ReactMouseEvent, message: Message) => void;
-  children: ReactNode;
+  renderBubble: () => ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   return (
@@ -550,7 +545,7 @@ function ShieldedMessage({
           </div>
         )}
       </div>
-      {open ? children : null}
+      {open ? renderBubble() : null}
     </>
   );
 }

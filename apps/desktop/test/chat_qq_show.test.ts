@@ -7,9 +7,9 @@ import {
   type QqShowResolved,
 } from '../../../packages/service/src/account/qq_show';
 
-const { query, subscribe } = vi.hoisted(() => ({ query: vi.fn(), subscribe: vi.fn() }));
+const { query } = vi.hoisted(() => ({ query: vi.fn() }));
 vi.mock('../src/renderer/src/trpc/client', () => ({
-  client: { account: { dressup: { watchChatQqShows: { subscribe } } } },
+  client: { account: { dressup: { chatQqShows: { query } } } },
 }));
 import {
   resetChatQqShowCache,
@@ -20,9 +20,19 @@ import { qqShowUrl } from '../src/renderer/src/lib/resourceUrl';
 
 let host: HTMLDivElement;
 let root: Root;
+let observerCreations = 0;
 const observers = new Map<Element, (visible: boolean) => void>();
 
-function Avatar({ uin = '10001', enabled = true }: { uin?: string; enabled?: boolean }) {
+function Avatar({
+  uin = '10001',
+  enabled = true,
+  onRender,
+}: {
+  uin?: string;
+  enabled?: boolean;
+  onRender?: (uin: string) => void;
+}) {
+  onRender?.(uin);
   const ref = useRef<HTMLSpanElement>(null);
   const info = useChatQqShow(uin, enabled, ref);
   return h('span', { ref, 'data-uin': uin }, info?.url ?? '');
@@ -43,43 +53,44 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(new Date('2026-11-05T15:00:00Z'));
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  observerCreations = 0;
   vi.stubGlobal(
     'IntersectionObserver',
     class {
-      private element?: Element;
-      constructor(private callback: (entries: Array<{ isIntersecting: boolean }>) => void) {}
+      private elements = new Set<Element>();
+      constructor(
+        private callback: (entries: Array<{ target: Element; isIntersecting: boolean }>) => void,
+      ) {
+        observerCreations += 1;
+      }
       observe(element: Element) {
-        this.element = element;
-        observers.set(element, (value) => this.callback([{ isIntersecting: value }]));
+        this.elements.add(element);
+        observers.set(element, (value) =>
+          this.callback([{ target: element, isIntersecting: value }]),
+        );
+      }
+      unobserve(element: Element) {
+        this.elements.delete(element);
+        observers.delete(element);
       }
       disconnect() {
-        if (this.element) observers.delete(this.element);
+        for (const element of this.elements) observers.delete(element);
+        this.elements.clear();
       }
     },
   );
-  subscribe.mockReset().mockImplementation((input, observer) => {
-    let active = true;
-    void query(input).then(
-      (value: unknown) => {
-        if (active) observer.onData(value);
-      },
-      () => {
-        if (active) observer.onError();
-      },
-    );
-    return {
-      unsubscribe: () => {
-        active = false;
-        observer.onComplete();
-      },
-    };
-  });
   query.mockReset();
   query.mockImplementation(async ({ uins }: { uins: string[] }) =>
     Object.fromEntries(
       uins.map((uin) => [
         uin,
-        { hasShow: true, url: `show:${uin}`, displayStatus: 1, expiresAt: Date.now() + 300_000 },
+        {
+          hasShow: true,
+          url: `show:${uin}`,
+          visibleInChat: true,
+          displayStatus: 1,
+          expiresAt: Date.now() + 300_000,
+        },
       ]),
     ),
   );
@@ -100,12 +111,13 @@ afterEach(() => {
 
 describe('聊天 QQ 秀按需刷新', () => {
   it.each([
+    { url: 'show:10001', visibleInChat: false, displayStatus: 1 },
     { url: 'show:10001', displayStatus: 0 },
     { url: 'show:10001', displayStatus: 2 },
     { url: 'show:10001', displayStatus: null },
     { url: 'show:10001' },
     { url: 'show:10001', displayStatus: 1, chatDisplayStatus: 2 },
-    { url: '', displayStatus: 1 },
+    { url: '', visibleInChat: true, displayStatus: 1 },
   ])('URL 或展示状态不满足条件时保留头像（%o）', async (show) => {
     query.mockResolvedValueOnce({
       '10001': { ...show, hasShow: Boolean(show.url), expiresAt: Date.now() + 300_000 },
@@ -115,6 +127,23 @@ describe('聊天 QQ 秀按需刷新', () => {
     await advance(30);
     expect(query).toHaveBeenCalledTimes(1);
     expect(host.textContent).toBe('');
+  });
+
+  it('优先消费服务端语义布尔 visibleInChat', async () => {
+    query.mockResolvedValueOnce({
+      '10001': {
+        hasShow: true,
+        url: 'show:10001',
+        visibleInChat: true,
+        displayStatus: 0,
+        chatDisplayStatus: 2,
+        expiresAt: Date.now() + 300_000,
+      },
+    });
+    act(() => root.render(h(Avatar, {})));
+    visible('10001', true);
+    await advance(30);
+    expect(host.textContent).toBe('show:10001');
   });
 
   it('挂载和离屏不请求，进入视口后才查，到期刷新仍可见的头像', async () => {
@@ -192,7 +221,14 @@ describe('聊天 QQ 秀按需刷新', () => {
     act(() => resetChatQqShowCache());
     await advance(30);
     await act(async () =>
-      finish({ '10001': { hasShow: true, url: 'old-account', expiresAt: Date.now() + 300_000 } }),
+      finish({
+        '10001': {
+          hasShow: true,
+          url: 'old-account',
+          visibleInChat: true,
+          expiresAt: Date.now() + 300_000,
+        },
+      }),
     );
     expect(host.textContent).toBe('show:10001');
   });
@@ -211,6 +247,7 @@ describe('聊天 QQ 秀按需刷新', () => {
         '10001': {
           hasShow: true,
           url: 'show:10001',
+          visibleInChat: true,
           displayStatus: 1,
           expiresAt: Date.now() + 100_000,
         },
@@ -249,6 +286,28 @@ describe('聊天 QQ 秀按需刷新', () => {
   });
 });
 
+it('多个头像共享单个 IntersectionObserver，且批次返回只按 uin 定向通知', async () => {
+  const renders: Record<string, number> = {};
+  const onRender = (uin: string) => {
+    renders[uin] = (renders[uin] ?? 0) + 1;
+  };
+  const peers = ['10001', '10002', '10003'];
+  act(() =>
+    root.render(h('div', {}, ...peers.map((uin) => h(Avatar, { key: uin, uin, onRender })))),
+  );
+  expect(observerCreations).toBe(1);
+  renders['10001'] = 0;
+  renders['10002'] = 0;
+  renders['10003'] = 0;
+
+  visible('10001', true);
+  await advance(30);
+  expect(host.querySelector('[data-uin="10001"]')?.textContent).toBe('show:10001');
+  expect(renders['10001']).toBeGreaterThan(0);
+  expect(renders['10002']).toBe(0);
+  expect(renders['10003']).toBe(0);
+});
+
 it('头像在合并窗口内被关闭或离开视口，尚未投递的任务会撤销', async () => {
   act(() => root.render(h(Avatar, {})));
   visible('10001', true);
@@ -276,7 +335,13 @@ it('相同目标仍有可见头像时，移除其中一个不会取消另一处�
 it('服务端要求等待时保留旧图，不按 30 秒退避重试，到期才再次合批', async () => {
   query
     .mockImplementationOnce(async () => ({
-      '10001': { hasShow: true, displayStatus: 1, url: 'old', expiresAt: Date.now() + 1000 },
+      '10001': {
+        hasShow: true,
+        visibleInChat: true,
+        displayStatus: 1,
+        url: 'old',
+        expiresAt: Date.now() + 1000,
+      },
     }))
     .mockResolvedValueOnce({
       '10001': { hasShow: false, url: '', expiresAt: 1, retryAfterMs: 120_000 },
@@ -307,17 +372,21 @@ it('同一账号更换数据源会取消旧队列，下一批仅绑定当前来�
   expect(query).not.toHaveBeenCalled();
   await advance(9);
   expect(query).toHaveBeenCalledOnce();
-  expect(query).toHaveBeenCalledWith({ ...next, uins: ['10001'] });
+  expect(query).toHaveBeenCalledWith(
+    { ...next, uins: ['10001'] },
+    expect.objectContaining({ signal: expect.any(AbortSignal) }),
+  );
 });
 
-it('合批送入主进程后部分头像滚走，不发 B/C，不重复 A，滚回 B 后仅新增 B', async () => {
+it('合批送入主进程后部分头像滚走不打断整批，全员离屏才触发 abort', async () => {
   const gate = Promise.withResolvers<QqShowResolved>();
   const calls: string[] = [];
   const show = (uin: string) => ({
     hasShow: true,
+    visibleInChat: true,
     displayStatus: 1,
     chatDisplayStatus: 1,
-    url: 'show:' + uin,
+    url: `show:${uin}`,
   });
   const service = new ChatQqShowService({
     ttlMinutes: () => 5,
@@ -327,51 +396,59 @@ it('合批送入主进程后部分头像滚走，不发 B/C，不重复 A，滚�
     },
   });
   const signals: AbortSignal[] = [];
-  subscribe.mockImplementation(({ uins }, observer) => {
-    const owner = new AbortController();
-    signals.push(owner.signal);
-    // 故意投递旧回调，验证旧批的清理不会污染新批。
-    void service.resolve(uins, { signal: owner.signal }).then(observer.onData);
-    return { unsubscribe: () => owner.abort() };
+  query.mockImplementation(({ uins }: { uins: string[] }, opts?: { signal?: AbortSignal }) => {
+    if (opts?.signal) signals.push(opts.signal);
+    return service.resolve(uins, { signal: opts?.signal });
   });
   const peers = ['10001', '10002', '10003'];
   act(() => root.render(h('div', {}, ...peers.map((uin) => h(Avatar, { key: uin, uin })))));
   for (const uin of peers) visible(uin, true);
   await advance(24);
   expect(calls).toEqual(['10001']);
+  // 10002/10003 离屏，但 10001 仍可见 -> 不中止整批，也不重复发第二批请求。
   visible('10002', false);
   visible('10003', false);
-  expect(signals[0]?.aborted).toBe(true);
+  expect(signals[0]?.aborted).toBe(false);
   await advance(24);
-  expect(signals).toHaveLength(2);
+  expect(signals).toHaveLength(1);
+  // 10001 也离屏 -> 整批全员离屏，立即 abort。
+  visible('10001', false);
+  expect(signals[0]?.aborted).toBe(true);
   await act(async () => gate.resolve(show('10001')));
-  expect(calls).toEqual(['10001']);
-  expect(host.textContent).toBe('show:10001');
+  // 10002 滚回后仅单独查询 10002。
   visible('10002', true);
   await advance(24);
-  expect(calls).toEqual(['10001', '10002']);
-  expect(host.textContent).toBe('show:10001show:10002');
-  expect(signals.every((s) => s.aborted)).toBe(true);
+  expect(signals).toHaveLength(2);
+  expect(host.querySelector('[data-uin="10002"]')?.textContent).toBe('show:10002');
 });
 
-it('最后一个头像卸载会释放订阅，旧回调不能覆盖重新挂载后的新结果', async () => {
-  const unsub = vi.fn();
+it('最后一个头像卸载会中止在途查询，旧回调不能覆盖重新挂载后的新结果', async () => {
+  let firstSignal: AbortSignal | undefined;
   let delayed!: (data: unknown) => void;
-  subscribe.mockImplementationOnce((_, observer) => {
-    delayed = observer.onData;
-    return { unsubscribe: unsub };
-  });
+  query.mockImplementationOnce(
+    (_input: unknown, opts?: { signal?: AbortSignal }) =>
+      new Promise((resolve) => {
+        firstSignal = opts?.signal;
+        delayed = resolve;
+      }),
+  );
   act(() => root.render(h(Avatar, {})));
   visible('10001', true);
   await advance(24);
   act(() => root.render(null));
-  expect(unsub).toHaveBeenCalledOnce();
+  expect(firstSignal?.aborted).toBe(true);
   act(() => root.render(h(Avatar, {})));
   visible('10001', true);
   await advance(24);
-  act(() =>
+  await act(async () =>
     delayed({
-      '10001': { hasShow: true, displayStatus: 1, url: 'old', expiresAt: Date.now() + 60_000 },
+      '10001': {
+        hasShow: true,
+        visibleInChat: true,
+        displayStatus: 1,
+        url: 'old',
+        expiresAt: Date.now() + 60_000,
+      },
     }),
   );
   expect(host.textContent).toBe('show:10001');
