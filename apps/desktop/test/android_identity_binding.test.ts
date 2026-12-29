@@ -18,6 +18,15 @@ import {
 } from '../src/main/context/app_context';
 import { clearMutualMarkCache, mutualMarkRouter } from '../src/main/ipc/routers/mutual_mark';
 
+// CI test-suites 不拉取原生二进制；提供最小桩让 initAppContext 走完整初始化并注册多窗口 runtime。
+vi.mock('@weq/native', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@weq/native')>()),
+  loadNativeSafe: () => ({
+    ok: true,
+    bundle: { ntHelper: {} },
+  }),
+}));
+
 const tempDirs: string[] = [];
 
 function makeTempDir(): string {
