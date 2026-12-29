@@ -34,6 +34,8 @@ function check(ok: boolean, label: string): void {
 for (const entry of [
   'server.mjs',
   'attachWorker.mjs',
+  'clientMetadataWorker.mjs',
+  'dbDecryptWorker.mjs',
   'imageWorker.mjs',
   'coverWorker.mjs',
   'analysisReportsWorker.mjs',

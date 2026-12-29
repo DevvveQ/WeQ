@@ -58,7 +58,12 @@ import {
 } from '@weq/service';
 import { fileURLToPath } from 'node:url';
 import { dirname } from 'node:path';
-import { resolveNtHelperPath, type NtHelperBinding, type SessionMaterial } from '@weq/native';
+import {
+  fixedWebWorkerInvocation,
+  resolveNtHelperPath,
+  type NtHelperBinding,
+  type SessionMaterial,
+} from '@weq/native';
 import {
   isOnPrivateFuseMount,
   linuxSudoErrorHint,
@@ -166,6 +171,12 @@ async function sudoAttach(
 ): Promise<SessionMaterial> {
   const workerPath = resolveWorkerPath();
   const ntHelperPath = resolveNtHelperPath();
+  const fixed = fixedWebWorkerInvocation('attachWorker.mjs', [
+    String(pid),
+    identity.uin ?? '',
+    identity.uid ?? '',
+    ntHelperPath,
+  ]);
 
   const result = await runOwnedChild(
     resolveSudoPath(),
@@ -175,12 +186,14 @@ async function sudoAttach(
       '',
       '/usr/bin/env',
       'ELECTRON_RUN_AS_NODE=1',
-      process.execPath,
-      workerPath,
-      String(pid),
-      identity.uin ?? '',
-      identity.uid ?? '',
-      ntHelperPath,
+      fixed?.command ?? process.execPath,
+      ...(fixed?.args ?? [
+        workerPath,
+        String(pid),
+        identity.uin ?? '',
+        identity.uid ?? '',
+        ntHelperPath,
+      ]),
     ],
     {
       ...(password === null ? {} : { input: `${password}\n` }),

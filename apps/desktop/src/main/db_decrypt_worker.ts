@@ -21,6 +21,9 @@ async function main(): Promise<void> {
     key?: string;
     algo?: unknown;
   };
+  if (!['copy', 'fastDecryptDatabase', 'safeDecryptDatabase'].includes(request.method)) {
+    throw new Error(`unsupported decrypt worker method: ${request.method}`);
+  }
   if (request.method === 'copy') {
     copyFileSync(request.dbPath, request.outPath);
     return;

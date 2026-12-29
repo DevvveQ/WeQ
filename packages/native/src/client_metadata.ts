@@ -1,10 +1,11 @@
 import { execFile } from 'node:child_process';
 import { mkdir } from 'node:fs/promises';
-import { existsSync, statSync } from 'node:fs';
+import { statSync } from 'node:fs';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { getNativeLogRoot, loadedNtHelperPath } from './loader';
 import { InitStatus, type AppidInfo, type NtHelperBinding } from './types';
+import { fixedWorkerInvocation } from './fixed_worker';
 
 const execute = promisify(execFile);
 const program = `const nt=require(process.argv[1]);
@@ -22,13 +23,6 @@ if(typeof nt.beginHostAuth==='function'&&typeof nt.authenticateHost==='function'
   }
 }
 process.stdout.write(JSON.stringify(nt.resolveAppidFromMajor(process.argv[2])));`;
-
-function packagedWorkerPath(): string | undefined {
-  const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
-  if (!resourcesPath) return undefined;
-  const candidate = join(resourcesPath, 'out', 'main', 'clientMetadataWorker.mjs');
-  return existsSync(candidate) ? candidate : undefined;
-}
 
 function parseInfo(text: string): AppidInfo {
   const value: unknown = JSON.parse(text);
@@ -72,11 +66,10 @@ export function createClientMetadataReader(
       const root = logRoot();
       await mkdir(root, { recursive: true });
       const log = join(root, `metadata_probe_${new Date().toISOString().slice(0, 10)}.log`);
-      const worker = packagedWorkerPath();
-      const args = worker
-        ? [worker, addon, majorPath, log]
-        : ['-e', program, addon, majorPath, log];
-      const { stdout } = await execute(process.execPath, args, {
+      const fixed = fixedWorkerInvocation('clientMetadataWorker.mjs', [addon, majorPath, log]);
+      const command = fixed?.command ?? process.execPath;
+      const args = fixed?.args ?? ['-e', program, addon, majorPath, log];
+      const { stdout } = await execute(command, args, {
         env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
         cwd: root,
         encoding: 'utf8',

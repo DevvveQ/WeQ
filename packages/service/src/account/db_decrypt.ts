@@ -7,11 +7,12 @@ import { withQqFileWrite } from '@weq/db';
  */
 
 import type { ExportCheckpoint } from './export/checkpoint';
-import { constants as fsConstants, existsSync, mkdirSync } from 'node:fs';
+import { constants as fsConstants, mkdirSync } from 'node:fs';
 import { copyFile, link, lstat, mkdtemp, readdir, rm, stat } from 'node:fs/promises';
 import { basename, extname, join, resolve } from 'node:path';
 import { type AccountSession, algoFor } from '@weq/account';
 import {
+  fixedWorkerInvocation,
   resolveNtHelperPath,
   selectDatabaseDecryptMethod,
   type DatabaseAlgorithms,
@@ -276,6 +277,9 @@ async function exportInChild(
     try {
       const { method, dbPath, outPath, ntHelperPath, key, algo } =
         JSON.parse(readFileSync(0, 'utf8'));
+      if (!['copy', 'fastDecryptDatabase', 'safeDecryptDatabase'].includes(method)) {
+        throw new Error('不支持的导出操作：' + method);
+      }
       if (method === 'copy') {
         copyFileSync(dbPath, outPath);
       } else {
@@ -292,18 +296,18 @@ async function exportInChild(
       process.exitCode = 1;
     }
   `;
-  const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
-  const packagedWorker = resourcesPath
-    ? join(resourcesPath, 'out', 'main', 'dbDecryptWorker.mjs')
-    : undefined;
-  const worker = packagedWorker && existsSync(packagedWorker) ? packagedWorker : undefined;
-  const result = await runOwnedChild(process.execPath, worker ? [worker] : ['-e', script], {
-    input: JSON.stringify({ dbPath, outPath, ...operation }),
-    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
-    signal,
-    timeoutMs: 24 * 60 * 60_000,
-    killAfterMs: 2_000,
-  });
+  const fixed = fixedWorkerInvocation('dbDecryptWorker.mjs', []);
+  const result = await runOwnedChild(
+    fixed?.command ?? process.execPath,
+    fixed?.args ?? ['-e', script],
+    {
+      input: JSON.stringify({ dbPath, outPath, ...operation }),
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+      signal,
+      timeoutMs: 24 * 60 * 60_000,
+      killAfterMs: 2_000,
+    },
+  );
   if (result.code !== 0)
     throw new Error(
       result.stderr.trim() || `decrypt worker exited with ${result.signal ?? result.code}`,

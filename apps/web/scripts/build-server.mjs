@@ -71,6 +71,8 @@ const ENTRIES = {
   annualReportWorker: join(repoRoot, 'packages/service/src/account/annual_report/worker.ts'),
   attachWorker: join(desktopMain, 'attach_worker.ts'),
   backupProbeWorker: join(desktopMain, 'backup_probe_worker.ts'),
+  clientMetadataWorker: join(desktopMain, 'client_metadata_worker.ts'),
+  dbDecryptWorker: join(desktopMain, 'db_decrypt_worker.ts'),
   transcribeWorker: join(desktopMain, 'transcribe/worker.ts'),
   intentSenseWorker: join(desktopMain, 'intent_sense/worker.ts'),
 };
@@ -95,9 +97,11 @@ const shared = {
       "import { createRequire as __weqCreateRequire } from 'node:module';",
       "import { fileURLToPath as __weqFromFileUrl } from 'node:url';",
       "import { dirname as __weqDirname } from 'node:path';",
+      "import { execPath as __weqHostExecPath } from 'node:process';",
       "import { isSea as __weqIsSea } from 'node:sea';",
-      // 显式启动的脚本和 -e 探针继续走原来的 Node，不能在已授权宿主内执行任意代码。
-      'const __weqChildNode = __weqIsSea() ? process.env.WEQ_WEB_NODE : process.execPath;',
+      // 通用脚本/-e 继续走外部 Node；受保护的固定 worker 只在正式 SEA 宿主内走随包入口。
+      'const __weqChildNode = __weqIsSea() ? process.env.WEQ_WEB_NODE : __weqHostExecPath;',
+      'const __weqFixedWebHost = __weqIsSea() ? __weqHostExecPath : undefined;',
       'const require = __weqCreateRequire(import.meta.url);',
       'const __weqFilename = __weqFromFileUrl(import.meta.url);',
       'const __weqDirnameValue = __weqDirname(__weqFilename);',
@@ -105,6 +109,7 @@ const shared = {
   },
   define: {
     'process.execPath': '__weqChildNode',
+    __WEQ_FIXED_WEB_HOST__: '__weqFixedWebHost',
     __filename: '__weqFilename',
     __dirname: '__weqDirnameValue',
     __WEQ_VERSION__: JSON.stringify(version),

@@ -1,6 +1,6 @@
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { resolveNtHelperPath } from '@weq/native';
+import { fixedWorkerInvocation, resolveNtHelperPath } from '@weq/native';
 import { getLogger, runOwnedChild } from '@weq/service';
 import {
   backupProbeInput,
@@ -21,18 +21,26 @@ export async function runBackupProbe(
   } = {},
 ) {
   const request = backupProbeInput.parse(input);
+  const fixed =
+    options.workerPath || options.executable
+      ? undefined
+      : fixedWorkerInvocation('backupProbeWorker.mjs', []);
   const worker =
     options.workerPath ??
     resolveChildWorkerPath('backupProbeWorker.mjs', dirname(fileURLToPath(import.meta.url)));
   const nativeRoot = options.nativeRoot ?? dirname(dirname(dirname(resolveNtHelperPath())));
   const start = performance.now();
-  const result = await runOwnedChild(options.executable ?? process.execPath, [worker], {
-    input: JSON.stringify(request),
-    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', WEQ_NATIVE_DIR: nativeRoot },
-    signal: options.signal,
-    timeoutMs: options.timeoutMs ?? 60_000,
-    maxOutputBytes: 65536,
-  });
+  const result = await runOwnedChild(
+    options.executable ?? fixed?.command ?? process.execPath,
+    fixed?.args ?? [worker],
+    {
+      input: JSON.stringify(request),
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', WEQ_NATIVE_DIR: nativeRoot },
+      signal: options.signal,
+      timeoutMs: options.timeoutMs ?? 60_000,
+      maxOutputBytes: 65536,
+    },
+  );
   if (result.signal || result.code !== 0) {
     throw new Error(
       `备份数据库探测进程异常退出（${result.signal ?? result.code}），已隔离，不影响主窗口。`,
