@@ -75,9 +75,26 @@ function describeGhFailure(method, endpoint, result) {
   return `gh api ${method} ${endpoint} 失败${detail ? `：${detail.slice(0, 400)}` : ''}`;
 }
 
-function isNotFound(result) {
+function explicitHttpStatus(result) {
   const text = [result?.stderr, result?.stdout, result?.error?.message].filter(Boolean).join('\n');
-  return /HTTP 404|404 Not Found|not found/i.test(text);
+  const matches = [...text.matchAll(/\bHTTP\s*(\d{3})\b/gi)];
+  if (matches.length) return Number(matches[matches.length - 1][1]);
+  if (result?.stdout) {
+    try {
+      const parsed = JSON.parse(result.stdout);
+      if (parsed && typeof parsed === 'object' && parsed.status !== undefined) {
+        const status = Number(parsed.status);
+        if (Number.isInteger(status) && status >= 100 && status <= 599) return status;
+      }
+    } catch {
+      // 不是 JSON 错误体时只接受明确的 HTTP 状态文本。
+    }
+  }
+  return null;
+}
+
+function isHttpStatus(result, status) {
+  return result?.status !== 0 && explicitHttpStatus(result) === status;
 }
 
 /**
@@ -311,7 +328,7 @@ export function publishCompatChecker({
   const getOptional = (endpoint) => {
     const result = callRaw('GET', endpoint);
     if (result.status !== 0) {
-      if (isNotFound(result)) return null;
+      if (isHttpStatus(result, 404)) return null;
       throw new Error(describeGhFailure('GET', endpoint, result));
     }
     return parseJson(result.stdout, `GET ${endpoint}`);
@@ -327,24 +344,60 @@ export function publishCompatChecker({
     if (latest === plan.tag) throw new Error(`辅助 Release ${plan.tag} 不得占用 WeQ Latest`);
   };
 
-  // 同名 tag 必须实际解析到 SOURCE_COMMIT；即使只有 tag 没有 Release 也不能忽略。
-  const tagEndpoint = `repos/${repo}/commits/${encodeURIComponent(plan.tag)}`;
-  const tagResult = callRaw('GET', tagEndpoint);
-  if (tagResult.status !== 0) {
-    if (!isNotFound(tagResult)) throw new Error(describeGhFailure('GET', tagEndpoint, tagResult));
-  } else {
-    const tagCommit = parseJson(tagResult.stdout, `GET ${tagEndpoint}`);
-    if (typeof tagCommit.sha !== 'string' || !/^[a-f0-9]{40}$/i.test(tagCommit.sha))
-      throw new Error('同名 tag 查询响应缺少有效提交 SHA');
-    if (tagCommit.sha.toLowerCase() !== plan.sourceCommit)
-      throw new Error(
-        `同名 tag ${plan.tag} 已存在并指向 ${tagCommit.sha}，与 SOURCE_COMMIT 不一致；拒绝修改旧 tag`,
-      );
-  }
+  const resolveTagState = () => {
+    const endpoint = `repos/${repo}/git/ref/tags/${encodeURIComponent(plan.tag)}`;
+    const result = callRaw('GET', endpoint);
+    if (result.status !== 0) {
+      if (isHttpStatus(result, 404)) return { state: 'absent' };
+      throw new Error(describeGhFailure('GET', endpoint, result));
+    }
+    const ref = parseJson(result.stdout, `GET ${endpoint}`);
+    if (
+      ref?.ref !== `refs/tags/${plan.tag}` ||
+      !ref.object ||
+      typeof ref.object.sha !== 'string' ||
+      !/^[a-f0-9]{40}$/i.test(ref.object.sha) ||
+      typeof ref.object.type !== 'string'
+    )
+      throw new Error('tag ref 查询响应格式异常，无法确认 tag 状态');
+    let type = ref.object.type;
+    let sha = ref.object.sha;
+    let depth = 0;
+    while (type === 'tag') {
+      if (++depth > 5) throw new Error('带注释 tag 解引用层数异常');
+      const tagEndpoint = `repos/${repo}/git/tags/${encodeURIComponent(sha)}`;
+      const tagResult = callRaw('GET', tagEndpoint);
+      if (tagResult.status !== 0) throw new Error(describeGhFailure('GET', tagEndpoint, tagResult));
+      const tagObject = parseJson(tagResult.stdout, `GET ${tagEndpoint}`);
+      if (
+        !tagObject?.object ||
+        typeof tagObject.object.sha !== 'string' ||
+        !/^[a-f0-9]{40}$/i.test(tagObject.object.sha) ||
+        typeof tagObject.object.type !== 'string'
+      )
+        throw new Error('带注释 tag 对象响应格式异常');
+      type = tagObject.object.type;
+      sha = tagObject.object.sha;
+    }
+    if (type !== 'commit')
+      throw new Error(`同名 tag ${plan.tag} 指向非提交对象（${type || '未知'}）`);
+    return { state: 'present', commit: sha.toLowerCase() };
+  };
+
+  // 精确查询 refs/tags/<tag>：只把明确 HTTP 404 视为不存在，解析轻量/带注释 tag 到真实提交。
+  const initialTag = resolveTagState();
+  if (initialTag.state === 'present' && initialTag.commit !== plan.sourceCommit)
+    throw new Error(
+      `同名 tag ${plan.tag} 已存在并指向 ${initialTag.commit}，与来源提交 SOURCE_COMMIT 不一致；拒绝修改旧 tag`,
+    );
 
   // 先查询同名 Release；查询异常（非 404）立即中止，不能盲目创建或覆盖。
   const existing = getOptional(`repos/${repo}/releases/tags/${encodeURIComponent(plan.tag)}`);
   if (existing) {
+    if (initialTag.state !== 'present' || initialTag.commit !== plan.sourceCommit)
+      throw new Error(
+        `已存在同名 Release 但无法证实 tag ${plan.tag} 指向 SOURCE_COMMIT，拒绝按幂等成功，请人工复核`,
+      );
     if (existing.tag_name !== plan.tag) throw new Error('同名 Release 查询结果 tag_name 不一致');
     if (existing.draft === true)
       throw new Error(`标签 ${plan.tag} 已存在未清理草稿，拒绝覆盖，请人工处理`);
@@ -525,6 +578,11 @@ export function publishCompatChecker({
     if (uploaded.release.draft !== true) throw new Error('上传完成前草稿状态异常');
     if (uploaded.release.tag_name !== plan.tag) throw new Error('草稿 tag_name 与计划不一致');
     assertRemoteAssetsMatch(uploaded.release, plan);
+    const beforePublishTag = resolveTagState();
+    if (beforePublishTag.state === 'present' && beforePublishTag.commit !== plan.sourceCommit)
+      throw new Error(
+        `十件上传完成后 tag ${plan.tag} 已指向 ${beforePublishTag.commit}，与 SOURCE_COMMIT 不一致；中止公开且不修改旧 tag`,
+      );
   } catch (error) {
     const cleanup = cleanupOwnedDraft();
     throw withReview(
@@ -544,6 +602,34 @@ export function publishCompatChecker({
     publishError = error instanceof Error ? error.message : String(error);
   }
 
+  const finalizePublished = (releaseIdValue, recovered) => {
+    let finalTag;
+    try {
+      finalTag = resolveTagState();
+    } catch (error) {
+      throw new Error(
+        `Release ${releaseIdValue} 已公开但无法确认最终 tag ${plan.tag} 指向` +
+          `（${error instanceof Error ? error.message : error}），保留对象不删除，请人工复核`,
+      );
+    }
+    if (finalTag.state !== 'present' || finalTag.commit !== plan.sourceCommit)
+      throw new Error(
+        `Release ${releaseIdValue} 已公开但最终 tag ${plan.tag} ${
+          finalTag.state === 'absent' ? '不存在' : `指向 ${finalTag.commit}`
+        }，与 SOURCE_COMMIT 不一致；保留对象不删除，请人工复核`,
+      );
+    try {
+      assertLatestIsolation();
+    } catch (error) {
+      throw new Error(
+        `Release ${releaseIdValue} 已公开但 Latest 复核失败（${
+          error instanceof Error ? error.message : error
+        }），保留对象不删除，请人工复核 ${plan.tag}`,
+      );
+    }
+    return publishedResult(releaseIdValue, recovered);
+  };
+
   const confirmPublicOrCleanDraft = (reason) => {
     const current = getReleaseById(releaseId);
     if (current.error) {
@@ -556,15 +642,7 @@ export function publishCompatChecker({
     const release = current.release;
     if (isMatchingPublicRelease(release)) {
       ownedDraftConfirmed = false;
-      try {
-        assertLatestIsolation();
-      } catch (error) {
-        throw new Error(
-          `Release ${releaseId} 已公开但 Latest 复核失败（${error instanceof Error ? error.message : error}），` +
-            `保留对象不删除，请人工复核 ${plan.tag}`,
-        );
-      }
-      return publishedResult(releaseId, true);
+      return finalizePublished(releaseId, true);
     }
     if (isOwnedDraft(release)) {
       const cleanup = cleanupOwnedDraft();
@@ -602,15 +680,7 @@ export function publishCompatChecker({
     if (!isMatchingPublicRelease(current.release))
       return confirmPublicOrCleanDraft('PATCH 返回已公开但复查状态与预期不符');
     ownedDraftConfirmed = false;
-    try {
-      assertLatestIsolation();
-    } catch (error) {
-      throw new Error(
-        `Release ${releaseId} 已公开但 Latest 复核失败（${error instanceof Error ? error.message : error}），` +
-          `保留对象不删除，请人工复核 ${plan.tag}`,
-      );
-    }
-    return publishedResult(releaseId);
+    return finalizePublished(releaseId, false);
   }
   if (publishResponse.draft === true) {
     return confirmPublicOrCleanDraft('PATCH 成功响应仍显示 draft=true');

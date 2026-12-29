@@ -109,7 +109,10 @@ function createFakeGh(options = {}) {
     latestTag: options.latestTag ?? 'v2.8.13',
     releasesById: new Map(),
     releasesByTag: new Map(),
-    tags: new Map(options.tags ?? []),
+    tags: new Map(),
+    tagObjectByTag: new Map(),
+    tagObjects: new Map(),
+    branches: new Map(options.branches ?? []),
     nextId: 100,
     calls: [],
     createdBodies: [],
@@ -119,7 +122,22 @@ function createFakeGh(options = {}) {
     fail: options.fail,
     omitUploadUrl: options.omitUploadUrl === true,
   };
+  for (const [tag, value] of options.tags ?? []) {
+    if (typeof value === 'string') {
+      state.tags.set(tag, value);
+    } else {
+      state.tags.set(tag, value.commit);
+      state.tagObjectByTag.set(tag, value.sha);
+      state.tagObjects.set(value.sha, { type: 'commit', sha: value.commit });
+    }
+  }
   const ok = (value) => ({ status: 0, stdout: JSON.stringify(value), stderr: '' });
+  const errorResponse = (status, message) => ({
+    status: 1,
+    stderr: `gh: ${message} (HTTP ${status})`,
+    stdout: JSON.stringify({ message, status: String(status) }),
+  });
+  const notFound = () => errorResponse(404, 'Not Found');
   const addRelease = (release) => {
     state.releasesById.set(release.id, release);
     if (release.draft === false) {
@@ -191,11 +209,7 @@ function createFakeGh(options = {}) {
           stderr: `content-length mismatch: expected ${bytes.length}, got ${declaredLength}`,
         };
       }
-      const asset = {
-        name,
-        size: bytes.length,
-        digest: `sha256:${shaHex(bytes)}`,
-      };
+      const asset = { name, size: bytes.length, digest: `sha256:${shaHex(bytes)}` };
       release.assets.push(asset);
       state.uploadCalls.push({
         id,
@@ -213,14 +227,35 @@ function createFakeGh(options = {}) {
       return ok({ tag_name: state.latestTag, draft: false, prerelease: false });
     if (method === 'GET' && rest.startsWith('commits/')) {
       const ref = decodeURIComponent(rest.slice('commits/'.length));
-      const commit = state.tags.get(ref) ?? state.releasesByTag.get(ref)?.target_commitish ?? null;
-      if (!commit) return { status: 1, stdout: '', stderr: 'HTTP 404: Not Found' };
+      const commit = state.tags.get(ref) ?? state.branches.get(ref) ?? null;
+      if (!commit) return errorResponse(422, `No commit found for SHA: ${ref}`);
       return ok({ sha: commit });
+    }
+    if (method === 'GET' && rest.startsWith('git/ref/tags/')) {
+      const tag = decodeURIComponent(rest.slice('git/ref/tags/'.length));
+      if (!state.tags.has(tag)) return notFound();
+      const annotatedSha = state.tagObjectByTag.get(tag);
+      if (annotatedSha)
+        return ok({ ref: `refs/tags/${tag}`, object: { type: 'tag', sha: annotatedSha } });
+      return ok({
+        ref: `refs/tags/${tag}`,
+        object: { type: 'commit', sha: state.tags.get(tag) },
+      });
+    }
+    if (method === 'GET' && rest.startsWith('git/tags/')) {
+      const sha = decodeURIComponent(rest.slice('git/tags/'.length));
+      const tagObject = state.tagObjects.get(sha);
+      if (!tagObject) return notFound();
+      return ok({
+        sha,
+        tag: 'annotated',
+        object: { type: tagObject.type, sha: tagObject.sha },
+      });
     }
     if (method === 'GET' && rest.startsWith('releases/tags/')) {
       const tag = decodeURIComponent(rest.slice('releases/tags/'.length));
       const release = state.releasesByTag.get(tag);
-      if (!release) return { status: 1, stdout: '', stderr: 'HTTP 404: Not Found' };
+      if (!release) return notFound();
       return ok(release);
     }
     if (method === 'POST' && rest === 'releases') {
@@ -249,19 +284,20 @@ function createFakeGh(options = {}) {
     const releaseIdMatch = /^releases\/(\d+)$/.exec(rest);
     if (method === 'GET' && releaseIdMatch) {
       const release = state.releasesById.get(Number(releaseIdMatch[1]));
-      if (!release) return { status: 1, stdout: '', stderr: 'HTTP 404: Not Found' };
+      if (!release) return notFound();
       return ok(release);
     }
     if (method === 'PATCH' && releaseIdMatch) {
       const release = state.releasesById.get(Number(releaseIdMatch[1]));
-      if (!release) return { status: 1, stdout: '', stderr: 'missing release' };
+      if (!release) return notFound();
       const body = JSON.parse(call.inputText);
       if (typeof body.draft === 'boolean') release.draft = body.draft;
       if (typeof body.prerelease === 'boolean') release.prerelease = body.prerelease;
       state.patchBodies.push(body);
       if (release.draft === false) {
         state.releasesByTag.set(release.tag_name, release);
-        state.tags.set(release.tag_name, release.target_commitish);
+        if (!state.tags.has(release.tag_name))
+          state.tags.set(release.tag_name, release.target_commitish);
       }
       return ok(release);
     }
@@ -1019,4 +1055,396 @@ test('本地前置校验：缺一端、来源提交不符、版本锚状态不�
     publicKeys: full.publicKeys,
   });
   assert.equal(plan.assets.length, 5);
+});
+
+const RECORDED_TAG_PUBLIC = [
+  [
+    'https://api.github.com/repos/DevvveQ/WeQ/commits/compat-checker-v0.1.0',
+    422,
+    '{"message":"No commit found for SHA: compat-checker-v0.1.0","documentation_url":"https://docs.github.com/rest/commits/commits#get-a-commit","status":"422"}',
+  ],
+  [
+    'https://api.github.com/repos/DevvveQ/WeQ/git/ref/tags/compat-checker-v0.1.0',
+    404,
+    '{"message":"Not Found","documentation_url":"https://docs.github.com/rest/git/refs#get-a-reference","status":"404"}',
+  ],
+  [
+    'https://api.github.com/repos/DevvveQ/WeQ/releases/tags/compat-checker-v0.1.0',
+    404,
+    '{"message":"Not Found","documentation_url":"https://docs.github.com/rest/releases/releases#get-a-release-by-tag-name","status":"404"}',
+  ],
+];
+
+test('G3 真实只读响应回放：新 tag 首发不被 422/404 阻塞，不查询 commits 猜 tag', (t) => {
+  const fixture = makeFixture(t);
+  const fake = createFakeGh();
+  const endpoints = [];
+  let writes = 0;
+  const runGh = (args, opts = {}) => {
+    const method = args[args.indexOf('--method') + 1];
+    const endpoint = args.at(-1);
+    const abs = resolveGhEndpoint(endpoint);
+    endpoints.push(abs.href);
+    if (method !== 'GET') writes += 1;
+    if (method === 'GET' && !fake.state.tags.size) {
+      const recorded = RECORDED_TAG_PUBLIC.find((item) => item[0] === abs.href);
+      if (recorded) {
+        const [, status, stdout] = recorded;
+        return {
+          status: 1,
+          stdout,
+          stderr: `gh: ${JSON.parse(stdout).message} (HTTP ${status})`,
+        };
+      }
+    }
+    return fake.runGh(args, opts);
+  };
+  const result = publishCompatChecker({
+    inputDir: fixture.inputDir,
+    anchor: fixture.anchorPending,
+    sourceCommit: SOURCE_COMMIT,
+    publicKeys: fixture.publicKeys,
+    runGh,
+  });
+  assert.equal(result.status, 'published');
+  assert.equal(fake.state.uploadCalls.length, 10);
+  assert.equal(writes, 12);
+  assert.equal(
+    endpoints.some((url) => url.includes('/commits/')),
+    false,
+  );
+  assert.equal(fake.state.tags.get('compat-checker-v0.1.0'), SOURCE_COMMIT);
+  assert.equal(fake.state.releasesByTag.get('compat-checker-v0.1.0')?.draft, false);
+});
+
+test('G3 精确 tag 校验：轻量/带注释 tag、仅有 tag 无 Release 与同名分支', (t) => {
+  const tag = 'compat-checker-v0.1.0';
+
+  // 已有轻量 tag 且指向 SOURCE_COMMIT：无 Release 时允许首发，且不改 tag。
+  {
+    const fixture = makeFixture(t);
+    const fake = createFakeGh({ tags: [[tag, SOURCE_COMMIT]] });
+    const result = publishCompatChecker({
+      inputDir: fixture.inputDir,
+      anchor: fixture.anchorPending,
+      sourceCommit: SOURCE_COMMIT,
+      publicKeys: fixture.publicKeys,
+      runGh: fake.runGh,
+    });
+    assert.equal(result.status, 'published');
+    assert.equal(fake.state.uploadCalls.length, 10);
+    assert.equal(fake.state.tags.get(tag), SOURCE_COMMIT);
+    assert.equal(
+      fake.state.calls.some((call) => call.pathname.includes('/git/tags/')),
+      false,
+    );
+  }
+
+  // 已有带注释 tag：解析到最终 commit 后允许首发；幂等重跑也能解析。
+  {
+    const fixture = makeFixture(t);
+    const tagSha = 'a'.repeat(40);
+    const fake = createFakeGh({
+      tags: [[tag, { annotated: true, sha: tagSha, commit: SOURCE_COMMIT }]],
+    });
+    const result = publishCompatChecker({
+      inputDir: fixture.inputDir,
+      anchor: fixture.anchorPending,
+      sourceCommit: SOURCE_COMMIT,
+      publicKeys: fixture.publicKeys,
+      runGh: fake.runGh,
+    });
+    assert.equal(result.status, 'published');
+    assert.equal(fake.state.uploadCalls.length, 10);
+    assert.equal(
+      fake.state.calls.some((call) => call.pathname.endsWith(`/git/tags/${tagSha}`)),
+      true,
+    );
+    assert.equal(fake.state.tagObjectByTag.get(tag), tagSha);
+    assert.equal(fake.state.tags.get(tag), SOURCE_COMMIT);
+    fake.state.calls.length = 0;
+    const rerun = publishCompatChecker({
+      inputDir: fixture.inputDir,
+      anchor: fixture.anchorReleased,
+      sourceCommit: SOURCE_COMMIT,
+      publicKeys: fixture.publicKeys,
+      runGh: fake.runGh,
+    });
+    assert.equal(rerun.status, 'up-to-date');
+    assert.equal(
+      fake.state.calls.some((call) => ['POST', 'PATCH', 'DELETE'].includes(call.method)),
+      false,
+    );
+  }
+
+  // 带注释 tag 指向其他提交：中止且不修改旧 tag。
+  {
+    const fixture = makeFixture(t);
+    const tagSha = 'b'.repeat(40);
+    const fake = createFakeGh({
+      tags: [[tag, { annotated: true, sha: tagSha, commit: 'd'.repeat(40) }]],
+    });
+    assert.throws(
+      () =>
+        publishCompatChecker({
+          inputDir: fixture.inputDir,
+          anchor: fixture.anchorPending,
+          sourceCommit: SOURCE_COMMIT,
+          publicKeys: fixture.publicKeys,
+          runGh: fake.runGh,
+        }),
+      /来源提交|tag/,
+    );
+    assert.equal(
+      fake.state.calls.some((call) => ['POST', 'PATCH', 'DELETE'].includes(call.method)),
+      false,
+    );
+    assert.equal(fake.state.tags.get(tag), 'd'.repeat(40));
+    assert.equal(fake.state.tagObjectByTag.get(tag), tagSha);
+  }
+
+  // 只有同名分支、没有 tag，但已有同名 Release：无法证实 tag，不得幂等成功。
+  {
+    const fixture = makeFixture(t);
+    const existingRelease = {
+      id: 12,
+      tag_name: tag,
+      target_commitish: SOURCE_COMMIT,
+      draft: false,
+      prerelease: true,
+      assets: [],
+    };
+    const fake = createFakeGh({
+      branches: [[tag, SOURCE_COMMIT]],
+      release: existingRelease,
+    });
+    fake.state.tags.delete(tag);
+    assert.throws(
+      () =>
+        publishCompatChecker({
+          inputDir: fixture.inputDir,
+          anchor: fixture.anchorReleased,
+          sourceCommit: SOURCE_COMMIT,
+          publicKeys: fixture.publicKeys,
+          runGh: fake.runGh,
+        }),
+      /无法证实 tag|复核/,
+    );
+    assert.equal(
+      fake.state.calls.some((call) => ['POST', 'PATCH', 'DELETE'].includes(call.method)),
+      false,
+    );
+    assert.equal(fake.state.releasesById.get(12), existingRelease);
+    assert.equal(fake.state.branches.get(tag), SOURCE_COMMIT);
+    assert.equal(fake.state.tags.size, 0);
+  }
+
+  // 只有同名分支、没有 tag 也没有 Release：分支不能被当作 tag，首发按缺 tag 继续。
+  {
+    const fixture = makeFixture(t);
+    const fake = createFakeGh({ branches: [[tag, 'd'.repeat(40)]] });
+    const result = publishCompatChecker({
+      inputDir: fixture.inputDir,
+      anchor: fixture.anchorPending,
+      sourceCommit: SOURCE_COMMIT,
+      publicKeys: fixture.publicKeys,
+      runGh: fake.runGh,
+    });
+    assert.equal(result.status, 'published');
+    assert.equal(fake.state.branches.get(tag), 'd'.repeat(40));
+    assert.equal(fake.state.tags.get(tag), SOURCE_COMMIT);
+  }
+});
+
+test('G3 非 404 异常/网络失败不能当作 tag 缺失', (t) => {
+  const tag = 'compat-checker-v0.1.0';
+  for (const response of [
+    { status: 1, stdout: '', stderr: 'gh: upstream not found (HTTP 503)' },
+    {
+      status: 1,
+      stdout: '{"message":"No commit found for SHA: compat-checker-v0.1.0","status":"422"}',
+      stderr: 'gh: No commit found for SHA: compat-checker-v0.1.0 (HTTP 422)',
+    },
+    { status: 1, stdout: '', stderr: 'network timeout without status' },
+  ]) {
+    const fixture = makeFixture(t);
+    const fake = createFakeGh();
+    const runGh = (args, opts = {}) => {
+      const endpoint = args.at(-1);
+      const abs = resolveGhEndpoint(endpoint);
+      if (
+        args[args.indexOf('--method') + 1] === 'GET' &&
+        abs.pathname.endsWith(`/git/ref/tags/${tag}`)
+      )
+        return response;
+      return fake.runGh(args, opts);
+    };
+    assert.throws(
+      () =>
+        publishCompatChecker({
+          inputDir: fixture.inputDir,
+          anchor: fixture.anchorPending,
+          sourceCommit: SOURCE_COMMIT,
+          publicKeys: fixture.publicKeys,
+          runGh,
+        }),
+      /失败|503|422|network timeout/,
+    );
+    assert.equal(
+      fake.state.calls.some((call) => ['POST', 'PATCH', 'DELETE'].includes(call.method)),
+      false,
+    );
+    assert.equal(fake.state.releasesById.size, 0);
+    assert.equal(fake.state.releasesByTag.size, 0);
+  }
+
+  // 带注释 tag 已存在但解引用查询失败：同样不能当作缺失。
+  {
+    const fixture = makeFixture(t);
+    const fake = createFakeGh({
+      tags: [[tag, { annotated: true, sha: 'c'.repeat(40), commit: SOURCE_COMMIT }]],
+    });
+    const runGh = (args, opts = {}) => {
+      const endpoint = args.at(-1);
+      const abs = resolveGhEndpoint(endpoint);
+      if (abs.pathname.includes('/git/tags/'))
+        return { status: 1, stdout: '', stderr: 'gh: service unavailable (HTTP 503)' };
+      return fake.runGh(args, opts);
+    };
+    assert.throws(
+      () =>
+        publishCompatChecker({
+          inputDir: fixture.inputDir,
+          anchor: fixture.anchorPending,
+          sourceCommit: SOURCE_COMMIT,
+          publicKeys: fixture.publicKeys,
+          runGh,
+        }),
+      /503|失败/,
+    );
+    assert.equal(
+      fake.state.calls.some((call) => ['POST', 'PATCH', 'DELETE'].includes(call.method)),
+      false,
+    );
+  }
+});
+
+test('G3 上传期间 tag 改变与公开后 tag 无法确认：中止公开并保留已公开对象', (t) => {
+  const tag = 'compat-checker-v0.1.0';
+
+  // 十件上传完成后、PATCH 前 tag 被指向其他提交：中止且清理本次草稿，不改旧 tag。
+  {
+    const fixture = makeFixture(t);
+    const fake = createFakeGh();
+    const runGh = (args, opts = {}) => {
+      const result = fake.runGh(args, opts);
+      if (fake.state.uploadCalls.length === 10) fake.state.tags.set(tag, 'd'.repeat(40));
+      return result;
+    };
+    assert.throws(
+      () =>
+        publishCompatChecker({
+          inputDir: fixture.inputDir,
+          anchor: fixture.anchorPending,
+          sourceCommit: SOURCE_COMMIT,
+          publicKeys: fixture.publicKeys,
+          runGh,
+        }),
+      /上传完成后 tag|中止公开|不修改旧 tag/,
+    );
+    assert.equal(fake.state.uploadCalls.length, 10);
+    assert.equal(fake.state.patchBodies.length, 0);
+    assert.equal(fake.state.releasesByTag.size, 0);
+    assert.equal(fake.state.deleteCalls.length, 1);
+    assert.equal(fake.state.tags.get(tag), 'd'.repeat(40));
+  }
+
+  // PATCH 成功后最终 tag 指向其他提交：保留已公开 Release 不删除，提示复核。
+  {
+    const fixture = makeFixture(t);
+    const fake = createFakeGh();
+    const runGh = (args, opts = {}) => {
+      const op = args[args.indexOf('--method') + 1];
+      const result = fake.runGh(args, opts);
+      if (op === 'PATCH') fake.state.tags.set(tag, 'e'.repeat(40));
+      return result;
+    };
+    assert.throws(
+      () =>
+        publishCompatChecker({
+          inputDir: fixture.inputDir,
+          anchor: fixture.anchorPending,
+          sourceCommit: SOURCE_COMMIT,
+          publicKeys: fixture.publicKeys,
+          runGh,
+        }),
+      /最终 tag|保留对象不删除|复核/,
+    );
+    assert.equal(fake.state.deleteCalls.length, 0);
+    assert.equal(fake.state.releasesByTag.size, 1);
+    assert.equal(fake.state.releasesByTag.get(tag)?.draft, false);
+  }
+
+  // PATCH 成功后最终 tag 查询失败：保留已公开 Release 不删除，提示复核。
+  {
+    const fixture = makeFixture(t);
+    const fake = createFakeGh();
+    let patched = false;
+    const runGh = (args, opts = {}) => {
+      const op = args[args.indexOf('--method') + 1];
+      const abs = resolveGhEndpoint(args.at(-1));
+      if (op === 'GET' && patched && abs.pathname.endsWith(`/git/ref/tags/${tag}`))
+        return { status: 1, stdout: '', stderr: 'gh: upstream timeout (HTTP 503)' };
+      const result = fake.runGh(args, opts);
+      if (op === 'PATCH') patched = true;
+      return result;
+    };
+    assert.throws(
+      () =>
+        publishCompatChecker({
+          inputDir: fixture.inputDir,
+          anchor: fixture.anchorPending,
+          sourceCommit: SOURCE_COMMIT,
+          publicKeys: fixture.publicKeys,
+          runGh,
+        }),
+      /最终 tag|保留对象不删除|复核/,
+    );
+    assert.equal(fake.state.deleteCalls.length, 0);
+    assert.equal(fake.state.releasesByTag.size, 1);
+    assert.equal(fake.state.releasesByTag.get(tag)?.draft, false);
+  }
+
+  // PATCH 成功响应丢失后恢复公开成功，但最终 tag 查询失败：仍保留公开对象。
+  {
+    const fixture = makeFixture(t);
+    const fake = createFakeGh();
+    let exposed = false;
+    const runGh = (args, opts = {}) => {
+      const op = args[args.indexOf('--method') + 1];
+      const abs = resolveGhEndpoint(args.at(-1));
+      if (exposed && op === 'GET' && abs.pathname.endsWith(`/git/ref/tags/${tag}`))
+        return { status: 1, stdout: '', stderr: 'gh: upstream timeout (HTTP 503)' };
+      const result = fake.runGh(args, opts);
+      if (op === 'PATCH') {
+        exposed = fake.state.releasesByTag.size === 1;
+        return { status: 1, stdout: '', stderr: 'connection closed after successful publish' };
+      }
+      return result;
+    };
+    assert.throws(
+      () =>
+        publishCompatChecker({
+          inputDir: fixture.inputDir,
+          anchor: fixture.anchorPending,
+          sourceCommit: SOURCE_COMMIT,
+          publicKeys: fixture.publicKeys,
+          runGh,
+        }),
+      /最终 tag|保留对象不删除|复核/,
+    );
+    assert.equal(fake.state.deleteCalls.length, 0);
+    assert.equal(fake.state.releasesByTag.size, 1);
+    assert.equal(fake.state.releasesByTag.get(tag)?.draft, false);
+  }
 });
