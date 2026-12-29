@@ -1,7 +1,6 @@
 import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
 import type { AccountSession } from '@weq/account';
-import * as codec from '@weq/codec';
-import type { Element } from '@weq/codec';
+import { mayContainGroupInvitationGrayTip, type Element } from '@weq/codec';
 import { databaseRequestSignal, type GroupMember } from '@weq/db';
 import {
   INVITATION_UID_RE,
@@ -16,13 +15,8 @@ export type InvitationMember = Awaited<
 const PAGE_SIZE = 128;
 /** 仅容忍入群事件及灰条之间的秒级时间差，避免复用上一次入群。 */
 export const JOIN_TIME_TOLERANCE = 5;
-const JOIN_BYTES = Buffer.from('加入');
-const XML_ENTITY_BYTES = Buffer.from('&#');
-const JSON_ESCAPE_BYTES = Buffer.from('\\u');
-/** Protobuf wire: tag 45003 (varint) = GrayTipSubType.GROUP_TIP (4) */
-const GRAY_TIP_GROUP_SUBTYPE_WIRE_BYTES = Buffer.from([0xd8, 0xfc, 0x15, 0x04]);
-/** Protobuf wire: tag 48501 (varint) = TipGroupElementType.KMEMBERADD (1) */
-const GROUP_TIP_MEMBER_ADD_WIRE_BYTES = Buffer.from([0xa8, 0xd7, 0x17, 0x01]);
+
+export { mayContainGroupInvitationGrayTip };
 
 export type JoinRow = {
   elements: readonly Element[];
@@ -31,41 +25,6 @@ export type JoinRow = {
   msgSeq: bigint;
   rowId?: string;
 };
-
-/**
- * 精准预判 `40800` 字节流是否可能包含群邀请/入群灰条（修复原先 `bytes.includes(4)` 误查单字节 `0x04` 的 Bug）：
- * 优先复用 `@weq/codec` 导出的同签名预判函数；未导出时使用完全等价的 UTF-8 关键词与精确 protobuf wire 字段组合判定。
- */
-export function mayContainGroupInvitationGrayTip(
-  body: Uint8Array | null | undefined,
-  options?: { includeStructuredGroupTip?: boolean },
-): boolean {
-  const codecPrefilter = (
-    codec as {
-      mayContainGroupInvitationGrayTip?: (
-        body: Uint8Array | null | undefined,
-        options?: { includeStructuredGroupTip?: boolean },
-      ) => boolean;
-    }
-  ).mayContainGroupInvitationGrayTip;
-  if (typeof codecPrefilter === 'function') {
-    return codecPrefilter(body, options);
-  }
-  if (!body || body.byteLength === 0) return false;
-  const bytes = Buffer.from(body.buffer, body.byteOffset, body.byteLength);
-  if (
-    bytes.includes(JOIN_BYTES) ||
-    bytes.includes(XML_ENTITY_BYTES) ||
-    bytes.includes(JSON_ESCAPE_BYTES)
-  ) {
-    return true;
-  }
-  if (options?.includeStructuredGroupTip === false) return false;
-  return (
-    bytes.includes(GRAY_TIP_GROUP_SUBTYPE_WIRE_BYTES) &&
-    bytes.includes(GROUP_TIP_MEMBER_ADD_WIRE_BYTES)
-  );
-}
 
 /**
  * 统一的双向 UID / UIN 身份冲突校验（同时供 `validatedInvitations` 与 `reconcileGroupJoinRecords` 复用）：

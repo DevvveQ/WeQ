@@ -21,6 +21,7 @@ import type {
 import type { ProtoDecodeStructType } from '@weq/codec';
 import type { CollectorRespBody } from '@weq/codec/proto/collection/index';
 import {
+  isCollectorAuthFailure as isProtocolCollectorAuthFailure,
   readCollectionDetails,
   readCollectionPage,
   WebAuthError,
@@ -35,19 +36,9 @@ import { WEB_READ_RETRY, webRequestBytes, WebRequestError } from './http';
 export { encodeCollectionEnvelope as encodeEnvelope } from '@weqbot/protocol';
 export type { CollectionHttpRequest, CollectionNetworkCursor, CollectionTransport };
 
-const COLLECTOR_AUTH_RETCODES = new Set([
-  41, -3000, -10000, -10001, 100001, 100003, 200001, 200002,
-]);
-
-/** 判断微云 collector 响应码或错误文案是否属于凭据/鉴权失效（对齐 @weqbot/protocol）。 */
+/** 判断微云 collector 响应码或错误文案是否属于凭据/鉴权失效（单源委派至 `@weqbot/protocol`）。 */
 export function isCollectorAuthFailure(retCode: number | undefined, detail?: string): boolean {
-  if (typeof retCode === 'number' && COLLECTOR_AUTH_RETCODES.has(retCode)) return true;
-  if (typeof detail === 'string' && detail.trim()) {
-    return /\b(?:skey|p_skey|pskey|ticket|login|session|token)\b.*(?:invalid|expired|fail|error|timeout)|鉴权|登录态|票据.*(?:失效|过期|无效)/i.test(
-      detail,
-    );
-  }
-  return false;
+  return isProtocolCollectorAuthFailure(retCode ?? 0, detail ?? '');
 }
 
 /** 将协议层尚未升级或旧版抛出的 collector 鉴权错误统一规整为 `WebAuthError`。 */

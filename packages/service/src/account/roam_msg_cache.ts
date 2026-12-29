@@ -152,14 +152,12 @@ function parseProtocolMessage(payload: SqlRow[number]): GapFetchedMessage {
       let envelope:
         | {
             contentHead?: { newId?: bigint };
-            responseHead?: { forward?: { tempGroupUin?: number } };
           }
         | undefined;
       const readEnvelope = () => {
         if (!envelope) {
           envelope = decode(PUSH_MSG_BODY, raw) as {
             contentHead?: { newId?: bigint };
-            responseHead?: { forward?: { tempGroupUin?: number } };
           };
         }
         return envelope;
@@ -192,14 +190,7 @@ function parseProtocolMessage(payload: SqlRow[number]): GapFetchedMessage {
           (decoded.sender.uid === message.conv || decoded.session.uid === message.conv) &&
           (!message.senderUid || decoded.sender.uid === message.senderUid)
         ) {
-          const sessionTempGroup = (decoded.session as { tempGroupUin?: number }).tempGroupUin;
-          const tempGroupUin =
-            sessionTempGroup !== undefined
-              ? sessionTempGroup
-              : decoded.head.msgType === 141
-                ? readEnvelope().responseHead?.forward?.tempGroupUin
-                : undefined;
-          const group = mediaSourceGroup(decoded.head.msgType, tempGroupUin);
+          const group = mediaSourceGroup(decoded.head.msgType, decoded.session.tempGroupUin);
           if (group !== undefined) message.mediaTempGroupId = group;
         }
         message.decodeVersion = PROTOCOL_DECODE_VERSION;

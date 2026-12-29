@@ -15,14 +15,16 @@ import type { AccountSession } from '@weq/account';
 import {
   classifyBotAccount,
   classifyBotMessage,
+  createEmptyBotSourceCounts,
   type BotGroupMemberObservation,
   type BotMessageObservation,
   type BotSourceClassification,
+  type BotSourceCountMap,
   type ConfirmedBotSourceKind,
 } from '@weq/codec';
 import type { BotProfile, GroupMemberBotSignal, ProfileBotCandidate, UserProfile } from '@weq/db';
 
-export type BotSourceCountMap = Record<ConfirmedBotSourceKind, number>;
+export { createEmptyBotSourceCounts, type BotSourceCountMap };
 
 export const BOT_SOURCE_KINDS: readonly ConfirmedBotSourceKind[] = [
   'third-party',
@@ -31,16 +33,6 @@ export const BOT_SOURCE_KINDS: readonly ConfirmedBotSourceKind[] = [
   'official-other',
   'unknown-bot',
 ];
-
-export function createEmptyBotSourceCounts(): BotSourceCountMap {
-  return {
-    'third-party': 0,
-    xiaoq: 0,
-    'ai-agent': 0,
-    'official-other': 0,
-    'unknown-bot': 0,
-  };
-}
 
 export interface ExcludedBotProvenanceEntry {
   senderKey: string;

@@ -11,7 +11,14 @@
 
 import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
 import type { AccountSession } from '@weq/account';
-import { databaseRequestSignal, withDatabasePriority, type GroupNotify } from '@weq/db';
+import {
+  databaseRequestSignal,
+  withDatabasePriority,
+  type GroupNotifyApprovedJoinRow,
+  type GroupNotifyApprovedJoinsPage,
+  type GroupNotifyApprovedJoinsPageOptions,
+  type GroupNotifyPageCursor,
+} from '@weq/db';
 import type { SelfIdentity } from './group_invitation_evidence';
 import {
   extractJoinEventsFromElements,
@@ -27,44 +34,17 @@ import {
 import type {
   GroupInvitationIndexStore,
   GroupInvitationScanCursor,
-  GroupNotifyCursorTable,
 } from './group_invitation_store';
 
 const DEFAULT_BATCH_SIZE = 128;
 const NOTIFY_QUICK_TOLERANCE = 60;
 
-/** 与 `@weq/db` `GroupNotifyDb.listApprovedJoinsPage` 对齐的鸭子类型契约。 */
-export interface GroupNotifyPageCursor {
-  table: GroupNotifyCursorTable;
-  rowId: string;
-}
-
-export interface GroupNotifyApprovedJoinsPageOptions {
-  groupCode?: bigint;
-  table?: GroupNotifyCursorTable;
-  cursor?: GroupNotifyPageCursor;
-  afterRowId?: bigint | string;
-  startTime?: number;
-  endTime?: number;
-  limit?: number;
-  direction?: 'older' | 'newer';
-}
-
-export type GroupNotifyApprovedJoinRow = GroupNotify & { rowId: string };
-
-export interface GroupNotifyApprovedJoinsPage {
-  rows: GroupNotifyApprovedJoinRow[];
-  hasMore: boolean;
-  nextCursor: GroupNotifyPageCursor | null;
-  maxRowIds: Partial<Record<GroupNotifyCursorTable, string>>;
-  scannedRows: number;
-}
-
-interface PaginatedGroupNotifyDb {
-  listApprovedJoinsPage?: (
-    options?: GroupNotifyApprovedJoinsPageOptions,
-  ) => Promise<GroupNotifyApprovedJoinsPage>;
-}
+export type {
+  GroupNotifyApprovedJoinRow,
+  GroupNotifyApprovedJoinsPage,
+  GroupNotifyApprovedJoinsPageOptions,
+  GroupNotifyPageCursor,
+};
 
 export interface GroupInvitationScanProgress {
   done: boolean;
@@ -170,8 +150,10 @@ export class GroupInvitationScanner {
     });
   }
 
-  private paginatedNotifies(): PaginatedGroupNotifyDb['listApprovedJoinsPage'] {
-    const db = this.session.groupNotifies as unknown as PaginatedGroupNotifyDb | undefined;
+  private paginatedNotifies():
+    | ((options?: GroupNotifyApprovedJoinsPageOptions) => Promise<GroupNotifyApprovedJoinsPage>)
+    | undefined {
+    const db = this.session.groupNotifies;
     return typeof db?.listApprovedJoinsPage === 'function'
       ? db.listApprovedJoinsPage.bind(db)
       : undefined;

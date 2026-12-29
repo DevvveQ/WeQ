@@ -39,6 +39,7 @@ export {
   resolveMessageBotClassification,
 } from './account/message_filter';
 export {
+  BOT_SOURCE_KINDS,
   BotDetectionService,
   MessageExclusionTracker,
   createEmptyBotSourceCounts,
@@ -49,7 +50,14 @@ export type {
   ExcludedBotProvenanceEntry,
   MessageExclusionStats,
 } from './account/bot_detection';
-export type { AnalyticsBotFilterOptions } from './account/analytics_source';
+export type {
+  AnalyticsBotDecision,
+  AnalyticsBotFilterOptions,
+  AnalyticsFilterOptions,
+  AnalyticsMessageBotStrategy,
+  AnalyticsMessageLedger,
+  AnalyticsQueryRange,
+} from './account/analytics_source';
 export { installContentSearchCapture } from './account/content_search_capture';
 export { writeCompositionBundle } from './account/export/composition_export';
 export { fileDigest } from './account/export/archive_resource';
@@ -452,6 +460,7 @@ export {
   type GroupTodoView,
 } from './account/group_info';
 export {
+  extractJoinEventsFromElements,
   parseJoinGrayTipXml,
   parseJoinGrayTipGroup,
   parseApprovedGroupNotify,
@@ -471,6 +480,22 @@ export {
   type ParsedJoinEvent,
   type LiveJoinObservation,
 } from './account/group_invitations';
+export {
+  GroupInvitationIndexStore,
+  resolveGroupInvitationIndexPath,
+  GROUP_INVITATION_INDEX_SCHEMA_VERSION,
+  groupJoinEventKey,
+  type GroupInvitationIndexIdentity,
+  type GroupInvitationScanCursor,
+  type GroupNotifyCursorTable,
+} from './account/group_invitation_store';
+export {
+  GroupInvitationScanner,
+  type GroupInvitationScanProgress,
+  type GroupInvitationBatchOptions,
+  type GroupInvitationQuickScanTarget,
+  type GroupInvitationQuickScanOptions,
+} from './account/group_invitation_scanner';
 export {
   BuddyAnalyticsService,
   type BuddyAnalytics,
@@ -764,6 +789,38 @@ export {
 } from './account/content_search';
 export { htmlPlainText } from './common/html_text';
 export { grayTipText } from './common/gray_tip_text';
+export {
+  resolveTipImgRef,
+  normalizePositiveSeq,
+  extractGrayTipJsonUrl,
+  extractGrayTipJsonMsgSeq,
+  extractGrayTipPersonUinFromUrl,
+  grayTipJsonPersonParam,
+  createGrayTipPersonKey,
+  parseGrayTipLink,
+  type GrayTipImgInfo,
+  type GrayTipLinkTarget,
+} from './common/gray_tip_link';
+export {
+  locationCoordinate,
+  locationPoint,
+  readLocationArk,
+  type LocationPoint,
+  type LocationArk,
+} from './common/location_ark';
+export {
+  matchesMediaElement,
+  matchesMediaElementKind,
+  type MediaMatchKind,
+  type VideoMediaPart,
+  type MediaTokenFields,
+  type MediaMatchElementLike,
+} from './common/media_match';
+export {
+  mergeRoamingTimelineWithReport,
+  type RoamingTimelineMergeOptions,
+  type RoamingTimelineMergeResult,
+} from './common/roaming_timeline';
 export { qzoneFeedSearchRecord } from './account/content_search_projection';
 export type {
   ContentSearchHit,
@@ -1005,11 +1062,18 @@ export type {
 // nt_msg.db watch task: fans every file change into onDbChanged (always) +
 // onNewMessages (rowid-delta). Mount the returned task on a DbWatchService.
 export {
+  createInitialMessageReadController,
   createNtMsgDbHook,
   setInitialMessageReadCheck,
   setProxyMessageReadSharing,
 } from './account/nt_msg_hook';
-export type { NewMessages, NtMsgHooks } from './account/nt_msg_hook';
+export type {
+  InitialMessageReadController,
+  InitialReadCheck,
+  NewMessages,
+  NtMsgHookOptions,
+  NtMsgHooks,
+} from './account/nt_msg_hook';
 
 // 群关键词提醒：和 SSE 推送共用 createNtMsgDbHook，监听新插入的群消息，按用户
 // 为每个群配置的关键词匹配。命中结果交给上层弹通知 + 写 unread 2006 高亮。
@@ -1722,10 +1786,21 @@ export {
   readStorageCleanupResult,
 } from './bootstrap/storage_cleanup';
 export type { StorageCleanupPlan, StorageCleanupResult } from './bootstrap/storage_cleanup';
-export { ContactMetricsService, ContactMetricsOfflineError } from './account/contact_metrics';
+export {
+  CONTACT_METRIC_META,
+  CONTACT_METRICS,
+  CONTACT_REFRESH_SCOPES,
+  ContactMetricsService,
+  ContactMetricsOfflineError,
+  isContactMetric,
+  isContactRefreshScope,
+  isPersonalContactMetric,
+} from './account/contact_metrics';
 export { DirectoryTimeReader } from './account/directory_times';
 export type {
   ContactMetric,
+  ContactMetricMeta,
+  ContactRefreshScope,
   ContactMetricRows,
   ContactMetricsSnapshot,
   ContactMetricsProgress,
@@ -1739,6 +1814,11 @@ export {
   encodeContactValue,
   decodeContactValue,
 } from './account/contact_history';
+export {
+  GROUP_ROSTER_EXTRA_FIELDS,
+  projectCommonProfile,
+  type GroupRosterExtraField,
+} from './account/contact_field_history';
 export {
   createAtomicSwapFsyncHelpers,
   type AtomicSwapFsLike,

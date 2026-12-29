@@ -1570,7 +1570,7 @@ export class WebQueryService {
     }
   }
 
-  /** 切换群默认幸运字符（写操作，不重放）；兼容协议层抛 `GroupLuckyWordError(kind: 'permission')` 与旧返回形。 */
+  /** 切换群默认幸运字符（写操作，不重放）；将协议层 `GroupLuckyWordError(kind: 'permission')` 转换为兼容返回形。 */
   async equipGroupLuckyWord(
     groupCode: string,
     wordId: string,
@@ -1580,12 +1580,8 @@ export class WebQueryService {
       QUN_DOMAIN,
       async (c) => {
         try {
-          const result = (await equipGroupLuckyWord(c, groupCode, wordId)) as
-            | GroupLuckyWordEquipResult
-            | undefined;
-          return result?.permissionDenied === true
-            ? { permissionDenied: true }
-            : { permissionDenied: false };
+          await equipGroupLuckyWord(c, groupCode, wordId);
+          return { permissionDenied: false };
         } catch (error) {
           if (error instanceof GroupLuckyWordError && error.kind === 'permission') {
             return { permissionDenied: true };
