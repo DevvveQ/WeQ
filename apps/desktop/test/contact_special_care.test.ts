@@ -116,9 +116,7 @@ describe('联系人特别关心名单', () => {
       { uid: 'u_care', uin: '10002', name: '' },
     ]);
     expect(send).toHaveBeenCalledTimes(2);
-    expect(decode(GetFriendSnsPage.reqSchema, send.mock.calls[1]![3]).cookie).toEqual(
-      Buffer.from(cookie),
-    );
+    expect(decode(GetFriendSnsPage.reqSchema, send.mock.calls[1]![3]).cookie).toEqual(cookie);
   });
 
   it('服务端缓存命中期间复用结果并合并并发请求，仅在过期、换进程、失效或强制刷新时重拉', async () => {

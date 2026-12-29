@@ -122,7 +122,7 @@ describe('好友免打扰云端读回', () => {
     });
     expect(f.send).toHaveBeenCalledTimes(2);
     const call = f.send.mock.calls[1]!;
-    expect(decode(GetFriendSnsPage.reqSchema, call[3]).cookie).toEqual(Buffer.from(cookie));
+    expect(decode(GetFriendSnsPage.reqSchema, call[3]).cookie).toEqual(cookie);
   });
   it('拒绝非好友且不发包', async () => {
     const f = fixture([]);
