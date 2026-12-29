@@ -24,7 +24,7 @@ export function useLiveCloneConversation<
   active: boolean,
   messageFrom: (event: CloneConversationEvent) => T | undefined,
 ) {
-  const binding = useAccountStateStore((state) => state.binding);
+  const binding = useAccountStateStore((state) => state.binding) ?? accountBinding();
   const utils = trpc.useUtils();
   const [typing, setTyping] = useState(false);
   const [stopping, setStopping] = useState(false);

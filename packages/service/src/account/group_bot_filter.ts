@@ -1,8 +1,9 @@
 import type { AccountSession } from '@weq/account';
 import {
   BOT_SOURCE_META,
-  describeGroupBotDecision,
   groupBotDecision,
+  type GroupBotDecision,
+  type GroupBotEvidenceKind,
   type MessageBotType,
 } from '@weq/codec';
 import { databaseRequestSignal, isSenderUid } from '@weq/db';
@@ -14,6 +15,24 @@ import type {
 } from './analytics_source';
 import type { BotSourceCountMap } from './bot_detection';
 import { resolveMessageBotClassification, type MessageFilterContext } from './message_filter';
+
+const GROUP_BOT_EVIDENCE_LABELS: Record<GroupBotEvidenceKind, string> = {
+  profile: '资料中的机器人类型',
+  group: '本群的官方机器人身份',
+  message: '本条消息的机器人标记',
+  range: '号码落在候选号段',
+  app: '实时来源标识 3091',
+  untyped: '资料中的机器人类型缺失或未知',
+};
+
+function formatGroupBotDecisionSummary(result: GroupBotDecision): string {
+  const basis = result.evidence.map((source) => GROUP_BOT_EVIDENCE_LABELS[source]);
+  if (result.conflict) basis.push('证据有冲突，保留消息');
+  else if (!result.source) basis.push('依据不足，保留消息');
+  return [result.source ? BOT_SOURCE_META[result.source].shortLabel : '来源未确认', ...basis].join(
+    ' · ',
+  );
+}
 
 /** 保存的是消息数量和证据渠道，不把成员名册或原始资料带入分析结果。 */
 export interface GroupBotSummary {
@@ -193,7 +212,8 @@ export async function groupBotFilter(
         classification: {
           source,
           label: BOT_SOURCE_META[source].label,
-          summary: !result.source && choice ? choice.summary : describeGroupBotDecision(result),
+          summary:
+            !result.source && choice ? choice.summary : formatGroupBotDecisionSummary(result),
           conflicts: [],
         },
         ...(isProfileOnly

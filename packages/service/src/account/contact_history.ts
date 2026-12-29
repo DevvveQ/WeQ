@@ -71,11 +71,20 @@ function resolveContactHistoryWorker(customPath?: string | URL): {
     };
   }
   const baseDir = resolveContactHistoryModuleDir();
+  const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
+  const bundledCandidates = [
+    ...(resourcesPath ? [join(resourcesPath, 'out', 'main', 'contactHistoryWorker.mjs')] : []),
+    ...(baseDir
+      ? [join(baseDir, 'contactHistoryWorker.mjs'), join(baseDir, '..', 'contactHistoryWorker.mjs')]
+      : []),
+  ];
+  const bundledPath = bundledCandidates.find(
+    (candidate) => !/[\\/]app\.asar[\\/]/.test(candidate) && existsSync(candidate),
+  );
+  if (bundledPath) {
+    return { workerPath: pathToFileURL(bundledPath), execArgv: [] };
+  }
   if (baseDir) {
-    const bundledPath = join(baseDir, 'contactHistoryWorker.mjs');
-    if (existsSync(bundledPath)) {
-      return { workerPath: pathToFileURL(bundledPath), execArgv: [] };
-    }
     return {
       workerPath: pathToFileURL(join(baseDir, 'contact_history_worker.ts')),
       execArgv: ['--import', TS_EXTENSION_HOOK_URL],

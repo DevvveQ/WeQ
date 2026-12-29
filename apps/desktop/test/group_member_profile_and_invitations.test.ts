@@ -14,7 +14,7 @@ beforeAll(() => {
     };
   }
 });
-import { GROUP_HONOR_NAMES as DB_GROUP_HONOR_NAMES } from '@weq/db';
+import { GROUP_HONOR_NAMES as CODEC_GROUP_HONOR_NAMES } from '@weq/codec';
 import { DEFAULT_CONTACT_CARD } from '@weq/service/contact-card';
 import type { GroupInvitationOverview, GroupMemberInvitationRelation } from '@weq/service';
 import type { GroupMember as DbGroupMember } from '@weq/db';
@@ -261,8 +261,8 @@ async function flush() {
 }
 
 describe('群成员资料共享解析规则（荣誉枚举、autoRemark 回落与有限期限）', () => {
-  it('64004 官方群荣誉枚举与 @weq/db 单源一致，支持去重与未知 ID 降级', () => {
-    expect(GROUP_HONOR_NAMES).toEqual(DB_GROUP_HONOR_NAMES);
+  it('64004 官方群荣誉枚举与 @weq/codec 单源一致，支持去重与未知 ID 降级', () => {
+    expect(GROUP_HONOR_NAMES).toEqual(CODEC_GROUP_HONOR_NAMES);
     expect(resolveGroupHonors([3, 1, 3, 0, -2, 99])).toEqual([
       { id: 3, name: '群聊炽焰', known: true },
       { id: 1, name: '龙王', known: true },

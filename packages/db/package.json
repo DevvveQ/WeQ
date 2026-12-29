@@ -5,7 +5,6 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./group-honor": "./src/group_info/honor.ts",
     "./qq-files": "./src/qq_files.ts",
     "./startup-diagnostics": "./src/startup_diagnostics.ts"
   },

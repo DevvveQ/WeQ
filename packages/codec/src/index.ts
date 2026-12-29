@@ -58,7 +58,6 @@ export {
   createEmptyBotSourceCounts,
   groupBotDecision,
   resolveGroupBotPresentation,
-  describeGroupBotDecision,
   BOT_UIN_RANGE_RULES,
   BOT_UIN_SQL_RANGES,
   classifyBotAccount,

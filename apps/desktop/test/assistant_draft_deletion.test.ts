@@ -27,6 +27,7 @@ vi.mock('../src/renderer/src/lib/clientPreferences', () => ({
   rememberClientRetry: (key: string, run: () => void | Promise<void>) =>
     fixture.retries.set(key, run),
   forgetClientRetry: (key: string) => fixture.retries.delete(key),
+  subscribeAccountRecords: () => () => {},
 }));
 vi.mock('../src/renderer/src/trpc/client', () => ({
   client: { clientState: { draft: { query: fixture.read }, saveDraft: { mutate: fixture.save } } },

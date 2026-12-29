@@ -1191,25 +1191,3 @@ export function resolveGroupBotPresentation(
     cacheKey,
   };
 }
-
-const EVIDENCE_LABELS: Record<GroupBotEvidenceKind, string> = {
-  profile: '资料中的机器人类型',
-  group: '本群的官方机器人身份',
-  message: '本条消息的机器人标记',
-  range: '号码落在候选号段',
-  app: '实时来源标识 3091',
-  untyped: '资料中的机器人类型缺失或未知',
-};
-
-/**
- * @deprecated 兼容薄层，待 Wave 2 `group_bot_filter.ts` 与 `GroupMessageBadge.tsx`
- * 改用结构化 `resolveGroupBotPresentation` / `GroupBotDecision` 后移除。
- */
-export function describeGroupBotDecision(result: GroupBotDecision): string {
-  const basis = result.evidence.map((source) => EVIDENCE_LABELS[source]);
-  if (result.conflict) basis.push('证据有冲突，保留消息');
-  else if (!result.source) basis.push('依据不足，保留消息');
-  return [result.source ? BOT_SOURCE_META[result.source].shortLabel : '来源未确认', ...basis].join(
-    ' · ',
-  );
-}

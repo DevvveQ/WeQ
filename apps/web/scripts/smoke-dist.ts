@@ -37,6 +37,7 @@ for (const entry of [
   'imageWorker.mjs',
   'coverWorker.mjs',
   'analysisReportsWorker.mjs',
+  'contactHistoryWorker.mjs',
   'backupProbeWorker.mjs',
   'transcribeWorker.mjs',
   'intentSenseWorker.mjs',

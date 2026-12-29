@@ -1,6 +1,6 @@
 import { formatUnixTime } from '@weq/time';
 
-import { GROUP_HONOR_NAMES } from '@weq/db/group-honor';
+import { GROUP_HONOR_NAMES } from '@weq/codec/group-honor';
 export { GROUP_HONOR_NAMES };
 
 /** 永久专属头衔在 QQNT 数据库与 `0xFE7_3` 中的哨兵值（`0xFFFFFFFF`）。 */

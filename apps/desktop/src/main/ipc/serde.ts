@@ -1132,7 +1132,7 @@ export function elementsFromEditable<T>(v: T): T {
 }
 
 export function messageElementsToWire(elements: ReturnType<typeof toRenderElements>) {
-  return elements;
+  return sanitizeWireValue(elements);
 }
 
 export function replyMediaToWire<

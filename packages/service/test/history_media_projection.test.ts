@@ -135,7 +135,12 @@ it.each([11, 12, 14])(
     const token = kind === 'video' ? 'movie' : 'voice';
     for (const input of [
       row,
-      { ...old, msgId: row.msgId, decodeVersion: PROTOCOL_DECODE_VERSION - 1 },
+      {
+        ...old,
+        msgId: row.msgId,
+        mediaTempGroupId: undefined,
+        decodeVersion: PROTOCOL_DECODE_VERSION - 1,
+      },
       { ...row, protocolRaw: undefined },
     ]) {
       const history = await openHistory(input);
@@ -169,7 +174,12 @@ it('旧缓存原包的目标、消息、时间或媒体标识冲突时不借用�
     { protocolRaw: '//8=' },
     { elements: [{ ...item, data: { ...item.data, videoToken: 'wrong' } }] },
   ]) {
-    const row = { ...old, decodeVersion: PROTOCOL_DECODE_VERSION - 1, ...patch };
+    const row = {
+      ...old,
+      mediaTempGroupId: undefined,
+      decodeVersion: PROTOCOL_DECODE_VERSION - 1,
+      ...patch,
+    };
     const history = await openHistory(row);
     const found = await history.findMediaElement(row.msgId, 'video', 'movie');
     expect(found?.element.fileToken).toBe('movie');

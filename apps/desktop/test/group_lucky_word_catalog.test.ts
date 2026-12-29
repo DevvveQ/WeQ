@@ -3,6 +3,7 @@ import { act, createElement, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { GroupLuckyWordDialog } from '../src/renderer/src/components/GroupLuckyWordDialog';
+import { useDialog } from '../src/renderer/src/components/Dialog.shared';
 import { RenderDocumentContext } from '../src/renderer/src/lib/renderDocument';
 
 const state = vi.hoisted(() => {
@@ -53,7 +54,8 @@ vi.mock('../src/renderer/src/lib/resourceUrl', () => ({
 beforeEach(() => {
   state.binding = null;
   state.available = true;
-  vi.clearAllMocks();
+  useDialog.getState().close();
+  vi.resetAllMocks();
 });
 
 it('离线浏览本地目录，按主段切换预览并在换词时重置进度', () => {
@@ -126,7 +128,8 @@ it('首次读取失败只显示面板错误，已有快照的后台刷新失败�
       words: [],
       nextPos: 0,
       closed: true,
-      memberPrivilege: 0,
+      memberPrivilege: 1,
+      canManage: true,
     });
     const retry = [...host.querySelectorAll('button')].find(
       (button) => button.textContent === '重试',
@@ -261,7 +264,11 @@ it('普通成员切换默认字符时弹窗提示权限不足，不弹错误 Toa
     closed: false,
     memberPrivilege: 1,
   });
-  state.equip.mockResolvedValueOnce({ permissionDenied: true });
+  state.equip.mockRejectedValueOnce(
+    Object.assign(new Error('只有群主或管理员才能修改群幸运字符'), {
+      data: { code: 'FORBIDDEN' },
+    }),
+  );
   const host = document.createElement('div');
   document.body.append(host);
   const root = createRoot(host);
@@ -288,16 +295,15 @@ it('普通成员切换默认字符时弹窗提示权限不足，不弹错误 Toa
     await act(async () => equip!.click());
     await flush();
     expect(state.equip).toHaveBeenCalledOnce();
-    expect(host.querySelector('[role="dialog"]')?.textContent).toContain(
-      '只有群主或管理员可以切换默认幸运字符',
-    );
+    expect(useDialog.getState().current).toMatchObject({
+      tone: 'info',
+      title: '无法修改群幸运字符',
+      message: '只有群主或管理员才能修改群幸运字符',
+    });
     expect(state.toast.push).not.toHaveBeenCalled();
 
-    const dismiss = [...host.querySelectorAll('button')].find(
-      (button) => button.textContent === '知道了',
-    );
-    await act(async () => dismiss!.click());
-    expect(host.querySelector('[role="dialog"]')).toBeNull();
+    useDialog.getState().close();
+    expect(useDialog.getState().current).toBeNull();
   } finally {
     act(() => root.unmount());
     host.remove();

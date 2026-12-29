@@ -7,7 +7,6 @@ import {
   createEmptyBotSourceCounts,
   parse40801MergedFields,
   groupBotDecision,
-  describeGroupBotDecision,
   isKnownBotUin,
   isOfficialBotTitleDisplay,
   messageBotType,
@@ -557,7 +556,8 @@ describe('机器人来源与排除依据', () => {
     for (const profileType of [null, undefined, 0, 8]) {
       const result = groupBotDecision({ uin: 4010000123n, fromAppId: 3091, profileType });
       expect(result.source).toBeUndefined();
-      expect(describeGroupBotDecision(result)).toContain('保留消息');
+      expect(result.conflict).toBe(false);
+      expect(result.evidence.length).toBeGreaterThan(0);
     }
     expect(groupBotDecision({ fromAppId: 1016 })).toEqual({
       source: undefined,

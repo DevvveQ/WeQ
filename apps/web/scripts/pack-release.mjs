@@ -41,6 +41,7 @@ for (const entry of [
   webHostName,
   'weq-web.sig',
   'attachWorker.mjs',
+  'contactHistoryWorker.mjs',
   'imageWorker.mjs',
   'coverWorker.mjs',
   'transcribeWorker.mjs',

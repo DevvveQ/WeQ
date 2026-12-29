@@ -143,7 +143,7 @@ export interface ContactDirectoryHost {
 }
 
 export interface ContactDirectoryIntentSense {
-  cachedProfileSummaries(): Array<{ uid: string; affinity: number }>;
+  cachedProfileSummaries(): Array<{ uid: string; affinity: number; computedAt: number }>;
   onCachedProfilesChanged?(listener: () => void): () => void;
 }
 

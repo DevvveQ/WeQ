@@ -53,7 +53,7 @@ export function renderProtocolMessageDecoration(dress: DecodedDress) {
 }
 
 /** Common metadata fields moved inside the 'data' property. */
-interface BaseRenderData {
+type BaseRenderData = {
   /** Original SDK element retained for native-history projections and export. */
   nativeElement?: unknown;
   elementId?: string;
@@ -73,7 +73,7 @@ interface BaseRenderData {
    * bundle.
    */
   exportPath?: string;
-}
+};
 
 export interface RenderTextElement {
   type: 'text';

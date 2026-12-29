@@ -51,16 +51,14 @@ const MailPanel = lazyPanel<ComponentProps<typeof import('../views/MailView').Ma
   () => import('../views/MailView').then((module) => ({ default: module.MailWorkspace })),
   ({ active }) => (active ? createElement(PanelLoading) : null),
 );
-export const MailWorkspace = Object.assign(
-  function MailWorkspace(props: ComponentProps<typeof MailPanel>) {
-    const [visited, setVisited] = useState(props.active);
-    useEffect(() => {
-      if (props.active) setVisited(true);
-    }, [props.active]);
-    return props.active || visited ? createElement(MailPanel, props) : null;
-  },
-  { preload: MailPanel.preload },
-);
+export function MailWorkspace(props: ComponentProps<typeof MailPanel>) {
+  const [visited, setVisited] = useState(props.active);
+  useEffect(() => {
+    if (props.active) setVisited(true);
+  }, [props.active]);
+  return props.active || visited ? createElement(MailPanel, props) : null;
+}
+MailWorkspace.preload = MailPanel.preload;
 export const ChannelView = lazyRetainedPanel<
   ComponentProps<typeof import('../views/ChannelView').ChannelView>
 >(() => import('../views/ChannelView').then((m) => ({ default: m.ChannelView })));

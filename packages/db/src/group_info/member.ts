@@ -57,8 +57,6 @@ import {
   withDatabaseReadBudget,
 } from '../query_schedule';
 
-export { GROUP_HONOR_NAMES, GROUP_HONOR_ICON_URLS } from './honor';
-
 /**
  * 解码 `group_member3.64004`（`MemberHonor`，即 `0xFE7_3` tag 12 `MEMBER_LIST_LEVEL`）中的群荣誉 ID 列表。
  * 只读取 `tag 1`（repeated uint32，兼容 varint 与 packed 形态），损坏或非二进制数据安全返回空数组。

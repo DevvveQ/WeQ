@@ -3,10 +3,8 @@ import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CollectionDisplayMediaItem } from '@weq/service';
-import {
-  CollectionAttachments,
-  mediaErrorText,
-} from '../src/renderer/src/components/CollectionAttachments';
+import { CollectionAttachments } from '../src/renderer/src/components/CollectionAttachments';
+import { mediaErrorText } from '../src/renderer/src/components/CollectionAttachments.shared';
 
 const rpc = vi.hoisted(() => ({
   listMedia: vi.fn(),
