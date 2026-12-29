@@ -591,12 +591,25 @@ export function ForwardRecordList({
     if (!isCurrent()) return;
     inFlight.current = null;
     setStoppingIntent(false);
-    if (list.length > 1 || failure)
+    if (list.length > 1 || failure) {
+      const failedCount = eligible.length - succeeded;
+      const skippedCount = list.length - eligible.length;
+      const counts =
+        list.length > 1
+          ? [
+              succeeded > 0 ? `成功 ${succeeded} 条` : '',
+              failedCount > 0 ? `失败 ${failedCount} 条` : '',
+              skippedCount > 0 ? `跳过 ${skippedCount} 条` : '',
+            ]
+              .filter(Boolean)
+              .join('，')
+          : '';
       pushToast({
         tone: failure ? (succeeded ? 'warning' : 'error') : 'success',
         title: failure ? (succeeded ? '意图感知部分完成' : '意图感知失败') : '意图感知完成',
-        detail: `${list.length > 1 ? `成功 ${succeeded} 条，失败 ${eligible.length - succeeded} 条，跳过 ${list.length - eligible.length} 条` : ''}${failure ? `${list.length > 1 ? '\n' : ''}${failure}` : ''}`,
+        detail: [counts, failure].filter(Boolean).join('\n'),
       });
+    }
   }
 
   function stopAnalyze() {

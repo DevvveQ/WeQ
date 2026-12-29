@@ -328,8 +328,7 @@ describe('统一竖向工作菜单', () => {
         unreadFailed: 1,
       });
       act(() => document.querySelector<HTMLButtonElement>('[aria-label="收起到菜单"]')!.click());
-      expect(taskBadge()?.getAttribute('data-tone')).toBe('running');
-      expect(taskBadge()?.textContent).toBe('1');
+      expect(taskBadge()).toBeNull();
       expect(trigger().querySelector('.is-running')?.textContent).toBe('1');
       expect(trigger().title).toContain('1 项任务失败');
       render(1);

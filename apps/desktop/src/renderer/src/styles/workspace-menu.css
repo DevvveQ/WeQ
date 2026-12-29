@@ -59,9 +59,6 @@ html[data-component-style='yunli'] {
     border-radius: var(--weq-wmenu-island-radius);
     background: var(--weq-task-island);
   }
-  .weq-workspace-menu.is-compact .weq-current-tasks.is-empty > .weq-current-tasks-results {
-    display: none;
-  }
   .weq-workspace-menu.is-compact .weq-current-tasks-head {
     border: 0;
     padding: 8px 14px;

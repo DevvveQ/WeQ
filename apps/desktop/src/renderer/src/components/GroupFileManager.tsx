@@ -864,29 +864,45 @@ function GroupFileManagerBody({
           </ActionIcon>
         </div>
       )}
-      <div className="weq-file-manager-status">
-        <span>
-          <NumericText>{`${folders.length} 个文件夹、${files.length} 个文件`}</NumericText>
-        </span>
-        {summary.data && Number.isFinite(summary.data.fileCount) && (
-          <span>
-            <span className="weq-number weq-number-inherit">{summary.data.fileCount}</span>
-            {Number.isFinite(summary.data.maxCount) ? (
-              <NumericText>{` / ${summary.data.maxCount}`}</NumericText>
-            ) : (
-              ''
-            )}{' '}
-            个文件
-            {summary.data.usedSpace != null ? (
-              <NumericText>{`，${formatSize(summary.data.usedSpace)}${
-                summary.data.totalSpace != null ? ` / ${formatSize(summary.data.totalSpace)}` : ''
-              }`}</NumericText>
-            ) : (
-              ''
+      {(() => {
+        const directorySummary = [
+          folders.length > 0 ? `${folders.length} 个文件夹` : '',
+          files.length > 0 ? `${files.length} 个文件` : '',
+        ]
+          .filter(Boolean)
+          .join('、');
+        const hasTotalSummary = Boolean(summary.data && Number.isFinite(summary.data.fileCount));
+        if (!directorySummary && !hasTotalSummary) return null;
+        return (
+          <div className="weq-file-manager-status">
+            {directorySummary ? (
+              <span>
+                <NumericText>{directorySummary}</NumericText>
+              </span>
+            ) : null}
+            {hasTotalSummary && summary.data && (
+              <span>
+                <span className="weq-number weq-number-inherit">{summary.data.fileCount}</span>
+                {Number.isFinite(summary.data.maxCount) ? (
+                  <NumericText>{` / ${summary.data.maxCount}`}</NumericText>
+                ) : (
+                  ''
+                )}{' '}
+                个文件
+                {summary.data.usedSpace != null ? (
+                  <NumericText>{`，${formatSize(summary.data.usedSpace)}${
+                    summary.data.totalSpace != null
+                      ? ` / ${formatSize(summary.data.totalSpace)}`
+                      : ''
+                  }`}</NumericText>
+                ) : (
+                  ''
+                )}
+              </span>
             )}
-          </span>
-        )}
-      </div>
+          </div>
+        );
+      })()}
       {error && <p role="alert">{error}</p>}
       {summary.error && <p role="alert">{summary.error.message}</p>}
       {editor && (

@@ -1741,4 +1741,62 @@ describe('统一当前任务', () => {
       act(() => root.unmount());
     }
   });
+
+  it('不渲染多余的已结束计数底栏；空列表不显示 0 项任务，有工具栏动作时保留简洁标题', () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const host = document.createElement('div');
+    const root = createRoot(host);
+    try {
+      act(() =>
+        root.render(
+          h(CurrentTaskList, {
+            archived: true,
+            exports: [],
+            renderExport: () => null,
+            layout: 'split',
+          }),
+        ),
+      );
+      expect(host.querySelector('.weq-current-tasks-results')).toBeNull();
+      expect(host.querySelector('.weq-current-tasks-head')).toBeNull();
+      expect(host.textContent).not.toContain('0 项任务');
+      expect(host.textContent).not.toContain('项已结束');
+
+      act(() =>
+        root.render(
+          h(CurrentTaskList, {
+            archived: true,
+            exports: [],
+            renderExport: () => null,
+            layout: 'compact',
+            toolbarAction: h('button', { type: 'button' }, '展开'),
+          }),
+        ),
+      );
+      expect(host.querySelector('.weq-current-tasks-head')).not.toBeNull();
+      expect(host.querySelector('.weq-current-tasks-summary > span')?.textContent).toBe(
+        '已归档任务',
+      );
+      expect(host.textContent).not.toContain('0 项任务');
+      expect(host.querySelector('.weq-current-tasks-results')).toBeNull();
+
+      act(() =>
+        root.render(
+          h(CurrentTaskList, {
+            exports: [],
+            renderExport: () => null,
+            layout: 'compact',
+            toolbarAction: h('button', { type: 'button' }, '展开'),
+          }),
+        ),
+      );
+      expect(host.querySelector('.weq-current-tasks-summary > span')?.textContent).toBe(
+        '3 项任务（1 项进行中）',
+      );
+      expect(host.querySelector('.weq-current-tasks-results')).toBeNull();
+      expect(host.textContent).not.toContain('项已结束');
+    } finally {
+      act(() => root.unmount());
+    }
+  });
 });

@@ -69,7 +69,9 @@ function TaskToolbarAction({ onExpand }: { onExpand: () => void }) {
   const badge = useWorkspaceTaskBadge();
   return (
     <>
-      <WorkspaceStatusDot badge={badge} overlay={false} />
+      {badge && badge.kind !== 'running' ? (
+        <WorkspaceStatusDot badge={badge} overlay={false} />
+      ) : null}
       <button
         type="button"
         className="weq-workspace-control"

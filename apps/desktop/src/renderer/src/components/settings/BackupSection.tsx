@@ -508,9 +508,16 @@ export function BackupSection({ api = backupApi }: { api?: BackupApi }) {
           icon={<ArchiveRestore size={15} strokeWidth={1.8} />}
         >
           <p>
-            {result.error || (
-              <NumericText>{`已应用 ${result.applied.length} 项，跳过 ${result.skipped.length} 项。`}</NumericText>
-            )}
+            {result.error ||
+              (() => {
+                const summary = [
+                  result.applied.length > 0 ? `已应用 ${result.applied.length} 项` : '',
+                  result.skipped.length > 0 ? `跳过 ${result.skipped.length} 项` : '',
+                ]
+                  .filter(Boolean)
+                  .join('，');
+                return summary ? <NumericText>{`${summary}。`}</NumericText> : '没有可应用的项目。';
+              })()}
           </p>
           {result.warnings.length ? (
             <ul className="weq-backup-list">

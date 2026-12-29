@@ -157,7 +157,18 @@ export function SysEmojiExplorer(): ReactElement {
         </p>
       ) : progress?.phase === 'finished' ? (
         <p className="weq-cache-sysemoji-progress" role="status">
-          <NumericText>{`补全结束：新下载 ${progress.result.downloaded} 个，已有 ${progress.result.skipped} 个，失败 ${progress.result.failed} 个`}</NumericText>
+          {(() => {
+            const parts = [
+              progress.result.downloaded > 0 ? `新下载 ${progress.result.downloaded} 个` : '',
+              progress.result.skipped > 0 ? `已有 ${progress.result.skipped} 个` : '',
+              progress.result.failed > 0 ? `失败 ${progress.result.failed} 个` : '',
+            ].filter(Boolean);
+            return parts.length ? (
+              <NumericText>{`补全结束：${parts.join('，')}`}</NumericText>
+            ) : (
+              '补全结束：无需下载新表情'
+            );
+          })()}
         </p>
       ) : null}
 

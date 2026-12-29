@@ -2895,6 +2895,14 @@ function ChatPaneContent({
           !grayTipOf(message) && !isLocalOutgoingMessage(message) && messageHasIntentText(message),
       );
       const skipped = selected.length - targets.length;
+      const formatCounts = (ok: number, fail: number, skip: number) =>
+        [
+          ok > 0 ? `成功 ${ok} 条` : '',
+          fail > 0 ? `失败 ${fail} 条` : '',
+          skip > 0 ? `跳过 ${skip} 条` : '',
+        ]
+          .filter(Boolean)
+          .join('，');
       setIntentBusy(true);
       if (batch)
         progressId = pushToast({
@@ -2902,7 +2910,7 @@ function ChatPaneContent({
           loading: true,
           dismissible: false,
           title: `正在分析消息意图 0/${targets.length}`,
-          detail: `跳过 ${skipped} 条已有结果或不可分析的消息`,
+          ...(skipped > 0 ? { detail: `跳过 ${skipped} 条已有结果或不可分析的消息` } : {}),
         });
       setManualIntentPending({
         scope: `${intentKind}:${intentConv}`,
@@ -2935,7 +2943,7 @@ function ChatPaneContent({
           if (progressId !== undefined)
             useToast.getState().update(progressId, {
               title: `正在分析消息意图 ${succeeded + failed}/${targets.length}`,
-              detail: `成功 ${succeeded} 条，失败 ${failed} 条，跳过 ${skipped} 条`,
+              detail: formatCounts(succeeded, failed, skipped) || undefined,
             });
           setManualIntentPending((current) => {
             if (current?.run !== run) return current;
@@ -2957,10 +2965,9 @@ function ChatPaneContent({
             : succeeded
               ? '意图感知完成'
               : '没有可分析的消息',
-          detail: [
-            `成功 ${succeeded} 条，失败 ${failed} 条，跳过 ${skipped} 条`,
-            ...failureReasons,
-          ].join('\n'),
+          detail: [formatCounts(succeeded, failed, skipped), ...failureReasons]
+            .filter(Boolean)
+            .join('\n'),
         } as const;
         if (progressId !== undefined) useToast.getState().update(progressId, completion);
         else pushToast(completion);

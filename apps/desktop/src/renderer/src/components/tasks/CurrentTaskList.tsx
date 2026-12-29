@@ -1503,18 +1503,23 @@ export function CurrentTaskList({
   const transfers = ordered.filter((task) => task.transfer);
   const otherTasks = ordered.filter((task) => !task.transfer);
   const ended = paged && !archived ? otherTasks.filter(isEnded) : [];
+  const showHeader = !paged && (visibleItems.length > 0 || Boolean(toolbarAction));
   const list = (
     <section
       className={`weq-current-tasks is-${layout}${!visibleItems.length ? ' is-empty' : ''}`}
       aria-label={archived ? '已归档任务列表' : '当前任务列表'}
     >
-      {!paged ? (
+      {showHeader ? (
         <header ref={observeCompactToolbar} className="weq-current-tasks-head">
           <div className="weq-current-tasks-summary">
-            <span>
-              <span className="weq-number weq-number-inherit">{visibleItems.length}</span> 项任务
-              <NumericText>{running ? `（${running} 项进行中）` : ''}</NumericText>
-            </span>
+            {visibleItems.length > 0 ? (
+              <span>
+                <span className="weq-number weq-number-inherit">{visibleItems.length}</span> 项任务
+                <NumericText>{running ? `（${running} 项进行中）` : ''}</NumericText>
+              </span>
+            ) : (
+              <span>{archived ? '已归档任务' : '任务'}</span>
+            )}
             {toolbarAction}
           </div>
           {!archived &&
@@ -1635,13 +1640,6 @@ export function CurrentTaskList({
               )}
             </div>
           ) : null}
-        </div>
-      ) : null}
-      {!paged && !archived && !showArchiveAction ? (
-        <div className="weq-current-tasks-results" role="group" aria-label="已结束任务">
-          <span>
-            <NumericText>{`${visibleItems.filter(isEnded).length} 项已结束`}</NumericText>
-          </span>
         </div>
       ) : null}
       {paged && cleanupMenu ? (
