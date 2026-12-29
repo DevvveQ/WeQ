@@ -14,6 +14,7 @@
 import { setTimeout as wait } from 'node:timers/promises';
 import type { AccountSession } from '@weq/account';
 import { buildGiftMallBuyItemRequest } from '@weqbot/protocol';
+import { OperationError } from '../../common/operation_error';
 import { qzonePostBodyHasMore, qzonePostBodyLength } from '../../common/qzone_post_body';
 import {
   WebAuthError,
@@ -1364,14 +1365,28 @@ export class WebQueryService {
     );
   }
 
+  private async runWriteOnce<T>(
+    domain: string,
+    fn: (cred: WebCredential) => Promise<T>,
+    beforeSend?: () => void,
+  ): Promise<T> {
+    const cred = await this.creds.forDomain(domain);
+    beforeSend?.();
+    try {
+      return await fn(cred);
+    } catch (error) {
+      if (error instanceof WebAuthError) this.creds.invalidate(domain);
+      throw error;
+    }
+  }
+
   /** 切换群默认幸运字符（写操作，不重放）。 */
   async equipGroupLuckyWord(
     groupCode: string,
     wordId: string,
     beforeSend?: () => void,
   ): Promise<void> {
-    return withRetry(
-      this.creds,
+    return this.runWriteOnce(
       QUN_DOMAIN,
       (c) => equipGroupLuckyWord(c, groupCode, wordId),
       beforeSend,
@@ -1380,7 +1395,7 @@ export class WebQueryService {
 
   /** 抽取一个新的群幸运字符（写操作，不重放）。 */
   async drawGroupLuckyWord(groupCode: string, beforeSend?: () => void) {
-    return withRetry(this.creds, QUN_DOMAIN, (c) => drawGroupLuckyWord(c, groupCode), beforeSend);
+    return this.runWriteOnce(QUN_DOMAIN, (c) => drawGroupLuckyWord(c, groupCode), beforeSend);
   }
 
   /** 启用 / 关闭群幸运字符功能（写操作，不重放）。 */
@@ -1389,8 +1404,7 @@ export class WebQueryService {
     enabled = true,
     beforeSend?: () => void,
   ): Promise<void> {
-    return withRetry(
-      this.creds,
+    return this.runWriteOnce(
       QUN_DOMAIN,
       (c) => setGroupLuckyWordEnabled(c, groupCode, enabled),
       beforeSend,
@@ -1399,12 +1413,14 @@ export class WebQueryService {
 
   /** 上传一张图片到群相册（写操作，不自动重试）。 */
   async uploadGroupAlbumImage(params: UploadGroupAlbumImageParams): Promise<{ session: string }> {
-    return withRetry(
-      this.creds,
-      QZONE_DOMAIN,
-      (c) => uploadGroupAlbumImage(c, params),
-      params.beforeSend,
-    );
+    params.signal?.throwIfAborted();
+    params.beforeSend?.();
+    await this.creds.waitForSkey();
+    params.signal?.throwIfAborted();
+    const cred = await this.creds.forDomain(QZONE_DOMAIN);
+    params.signal?.throwIfAborted();
+    if (!cred.skey) throw new OperationError('全局 skey 暂不可用，请稍后重试。', 'unavailable');
+    return uploadGroupAlbumImage(cred, params);
   }
 
   /** 点赞 / 取消一条说说。 */

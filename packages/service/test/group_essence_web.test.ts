@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it } from 'vitest';
+import { computeBkn, WebAuthError } from '../src/account/web/credential';
 import { getGroupEssence, getGroupEssencePage } from '../src/account/web/group_essence';
 import { stubWebFetch } from './support/web-fetch';
 
@@ -48,4 +49,21 @@ it('只信任首个分页的明确 is_end，短页和后续空页不能代表完
     messages: [],
     complete: false,
   });
+});
+
+it('缺失 skey 时优先使用 p_skey 计算 bkn，且返回码 41 按凭据失效触发重试错误', async () => {
+  web.reply({ text: JSON.stringify({ retcode: 0, data: { is_end: true, msg_list: [] } }) });
+  await expect(
+    getGroupEssencePage({ uin: '10000', skey: '', pskey: 'qun-pskey-only' }, '123'),
+  ).resolves.toEqual({ messages: [], complete: true });
+  expect(new URL(web.calls[0]!.url).searchParams.get('bkn')).toBe(
+    String(computeBkn('qun-pskey-only')),
+  );
+
+  web.reply({
+    text: JSON.stringify({ retcode: 41, retmsg: 'ptlogin verify fail[filter].' }),
+  });
+  await expect(
+    getGroupEssencePage({ uin: '10000', skey: '', pskey: 'qun-pskey-only' }, '123'),
+  ).rejects.toSatisfy((error: unknown) => error instanceof WebAuthError && error.code === 41);
 });
