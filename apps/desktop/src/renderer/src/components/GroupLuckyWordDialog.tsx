@@ -103,6 +103,7 @@ export function GroupLuckyWordDialog({
   >(null);
   const [drawing, setDrawing] = useState(false);
   const [drawLimit, setDrawLimit] = useState(false);
+  const [equipDenied, setEquipDenied] = useState(false);
 
   const requestSeq = useRef(0);
   const bodyRef = useRef<HTMLDivElement | null>(null);
@@ -204,11 +205,15 @@ export function GroupLuckyWordDialog({
     if (!captured || !selectedEntry || busy) return;
     setBusy('equip');
     try {
-      await client.account.qqActions.luckyWordEquip.mutate({
+      const result = await client.account.qqActions.luckyWordEquip.mutate({
         ...captured,
         groupId,
         wordId: selectedEntry.word.wordId,
       });
+      if (result.permissionDenied) {
+        setEquipDenied(true);
+        return;
+      }
       toast.push({
         tone: 'success',
         title: `已把「${selectedEntry.word.wording || selectedEntry.word.wordId}」设为群默认幸运字符`,
@@ -580,6 +585,21 @@ export function GroupLuckyWordDialog({
             <div className="weq-lucky-word-draw-card">
               <Shuffle size={30} className="weq-lucky-word-spin" aria-hidden />
               <strong>正在抽取…</strong>
+            </div>
+          </div>
+        ) : equipDenied ? (
+          <div className="weq-lucky-word-draw-overlay" role="dialog" aria-label="无法切换">
+            <div className="weq-lucky-word-draw-card is-result">
+              <Sparkles size={30} aria-hidden />
+              <strong>只有群主或管理员可以切换默认幸运字符</strong>
+              <p>当前账号没有这个群的这项权限，请联系群主或管理员操作。</p>
+              <button
+                type="button"
+                className="weq-lucky-word-primary"
+                onClick={() => setEquipDenied(false)}
+              >
+                知道了
+              </button>
             </div>
           </div>
         ) : drawResult === 'limit' ? (

@@ -16,6 +16,7 @@ const state = vi.hoisted(() => {
     toast,
     utils,
     list: vi.fn(),
+    equip: vi.fn(),
     draw: vi.fn(),
     setting: vi.fn(),
   };
@@ -32,6 +33,7 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
     account: {
       qqActions: {
         luckyWordList: { query: state.list },
+        luckyWordEquip: { mutate: state.equip },
         luckyWordDraw: { mutate: state.draw },
         luckyWordSetting: { mutate: state.setting },
       },
@@ -221,6 +223,81 @@ it('今日抽取次数用完后给出明确提示并停用抽取，不弹错误 
     expect(host.querySelector('[role="status"]')?.textContent).toContain('今日抽取次数已用完');
     expect(host.querySelector<HTMLButtonElement>('.weq-lucky-word-draw')?.disabled).toBe(true);
     expect(state.toast.push).not.toHaveBeenCalledWith(expect.objectContaining({ tone: 'error' }));
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('普通成员切换默认字符时弹窗提示权限不足，不弹错误 Toast', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  state.binding = { expectedAccountUin: '10001', expectedAccountConfigId: 'fixture' };
+  state.list.mockResolvedValue({
+    equipped: null,
+    words: [
+      {
+        word: {
+          wordId: '25',
+          charCount: 6,
+          wording: 'elixir',
+          desc: '意为灵丹妙药',
+          imagePrefix: 'https://tianquan.gtimg.cn/groupluckyword/item',
+          mtime: 0,
+          chargeType: 0,
+        },
+        lightUp: {
+          litCharCount: 0,
+          currentCharChatCount: 0,
+          totalChatCount: 0,
+          lastChatTime: 0,
+          firstChatTime: 0,
+          lightUpAllTime: 0,
+        },
+        lightUpConfigs: [],
+      },
+    ],
+    nextPos: 0,
+    closed: false,
+    memberPrivilege: 1,
+  });
+  state.equip.mockResolvedValueOnce({ permissionDenied: true });
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const flush = async () => {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  };
+  try {
+    await act(async () => {
+      root.render(
+        createElement(GroupLuckyWordDialog, {
+          groupCode: '12345',
+          groupName: '测试群',
+          onClose: vi.fn(),
+        }),
+      );
+    });
+    await flush();
+    const equip = [...host.querySelectorAll('button')].find(
+      (button) => button.textContent === '设为群默认幸运字符',
+    );
+    expect(equip).toBeDefined();
+    await act(async () => equip!.click());
+    await flush();
+    expect(state.equip).toHaveBeenCalledOnce();
+    expect(host.querySelector('[role="dialog"]')?.textContent).toContain(
+      '只有群主或管理员可以切换默认幸运字符',
+    );
+    expect(state.toast.push).not.toHaveBeenCalled();
+
+    const dismiss = [...host.querySelectorAll('button')].find(
+      (button) => button.textContent === '知道了',
+    );
+    await act(async () => dismiss!.click());
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
   } finally {
     act(() => root.unmount());
     host.remove();

@@ -74,6 +74,7 @@ import {
   equipGroupLuckyWord,
   fetchGroupLuckyWordList,
   setGroupLuckyWordEnabled,
+  type GroupLuckyWordEquipResult,
   type GroupLuckyWordPage,
 } from './group_lucky_word';
 import {
@@ -1450,12 +1451,12 @@ export class WebQueryService {
     }
   }
 
-  /** 切换群默认幸运字符（写操作，不重放）。 */
+  /** 切换群默认幸运字符（写操作，不重放）；非群主 / 管理员按正常结果返回。 */
   async equipGroupLuckyWord(
     groupCode: string,
     wordId: string,
     beforeSend?: () => void,
-  ): Promise<void> {
+  ): Promise<GroupLuckyWordEquipResult> {
     return this.runWriteOnce(
       QUN_DOMAIN,
       (c) => equipGroupLuckyWord(c, groupCode, wordId),
@@ -1652,6 +1653,7 @@ export {
   setGroupLuckyWordEnabled,
   GroupLuckyWordError,
   GROUP_LUCKY_WORD_IMAGE_PREFIX,
+  GROUP_LUCKY_WORD_PERMISSION_MESSAGE,
   groupLuckyWordImageUrl,
   mapGroupLuckyWordEntry,
   mapGroupLuckyWordEquipped,
@@ -1659,6 +1661,7 @@ export {
 export type {
   FetchGroupLuckyWordListParams,
   GroupLuckyWordDrawResult,
+  GroupLuckyWordEquipResult,
   GroupLuckyWordEntry,
   GroupLuckyWordEquipped,
   GroupLuckyWordInfo,

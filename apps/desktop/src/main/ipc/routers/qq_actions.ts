@@ -2394,7 +2394,7 @@ export function createQQActionsRouter(
      * 群幸运字符：列表、切换默认、抽取、启用。
      *
      * 功能未开启是正常状态（`closed: true`），前端据此显示开启按钮；
-     * 抽取结果需要立刻展示，所以走 `writeResult` 而不是丢弃回执的 `write`。
+     * 切换与抽取的结果需要立刻展示，所以走 `writeResult` 而不是丢弃回执的 `write`。
      */
     luckyWordList: procedure
       .input(
@@ -2414,7 +2414,7 @@ export function createQQActionsRouter(
     luckyWordEquip: procedure
       .input(group.extend({ wordId: z.string().regex(/^\d{1,12}$/) }))
       .mutation(({ input: i }) =>
-        write(i, (s, current) =>
+        writeResult(i, (s, current) =>
           s.webQuery.equipGroupLuckyWord(String(i.groupId), i.wordId, current),
         ),
       ),
