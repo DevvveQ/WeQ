@@ -71,7 +71,11 @@ export {
   validateDatabaseHealth,
   wrapBindingForCorruption,
 } from './errors';
-export type { CorruptionSuspectInfo } from './errors';
+export type {
+  CorruptionSuspectInfo,
+  DatabaseCheckErrorResult,
+  DatabaseReadFailureKind,
+} from './errors';
 
 // --- 损坏宽容（salvage）---
 export {

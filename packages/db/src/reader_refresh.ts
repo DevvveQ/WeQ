@@ -18,6 +18,11 @@ function readSharedIndex(dbPath: string): string | undefined {
   }
 }
 
+export interface DatabaseReaderRefreshOptions {
+  /** 连接退役或刷新后置回调失败时的诊断回调（默认输出 `console.warn`）。 */
+  onRefreshError?: (stage: 'retire' | 'post-refresh', error: unknown) => void;
+}
+
 /**
  * 同一进程中的 SQLite 连接可能共用旧的 SHM 映射。只关闭一条再新开仍可能读到旧页。
  * 该对象只属于一个在线账号的消息库。绝不删除文件、合并日志或自动重放写入。
@@ -29,6 +34,9 @@ export class DatabaseReaderRefresh {
   private pendingIdentity?: string;
   private generation = 0;
   private refreshRequired = false;
+  /** 连接已成功退役但 `refreshed()` 后置恢复尚未成功完成，下次触发时仅重试回调而不重复关连接。 */
+  private postRefreshPending = false;
+  private readonly onRefreshError?: DatabaseReaderRefreshOptions['onRefreshError'];
 
   /** 在任何连接建立前采样，区分“未采样”和“采样时尚无索引”。 */
   static capture(dbPath: string): { readonly identity?: string } {
@@ -41,10 +49,12 @@ export class DatabaseReaderRefresh {
     private readonly current: () => boolean,
     private readonly refreshed: () => void | Promise<void>,
     opening?: ReturnType<typeof DatabaseReaderRefresh.capture>,
+    options?: DatabaseReaderRefreshOptions,
   ) {
     this.identity = opening ? opening.identity : readSharedIndex(dbPath);
     // 打开账号包含多次异步读取。在此期间先创建再替换的索引也需要安全重建。
     this.missingAtMount = opening !== undefined && !opening.identity;
+    this.onRefreshError = options?.onRefreshError;
   }
 
   /** 供检查前后比对，丢弃已离开旧连接的检查结果。 */
@@ -54,12 +64,12 @@ export class DatabaseReaderRefresh {
 
   /**
    * 实时监听已接管检查时，读取窗口走同步快路径。
-   * 未监听或前一次退役被占用时，先确认旧连接能否继续使用。
+   * 未监听、前一次退役被占用或后置刷新回调未完成时，先确认旧连接与恢复状态。
    */
   beforeWindowRead(watching: boolean): boolean | Promise<boolean> {
     if (!this.current()) return false;
     if (this.pending) return this.pending;
-    return watching && !this.refreshRequired ? true : this.check();
+    return watching && !this.refreshRequired && !this.postRefreshPending ? true : this.check();
   }
 
   check(): boolean | Promise<boolean> {
@@ -70,7 +80,7 @@ export class DatabaseReaderRefresh {
    * 首次打开库时共享索引可能还没有创建。挂载监听时补记首次实际看到的身份，
    * 以后重新挂载只比较，不把停用监听期间刚替换的新文件当成旧连接的基线。
    */
-  baselineChanged(identity: string | undefined): boolean {
+  syncBaseline(identity: string | undefined): boolean {
     if (!this.current()) return false;
     if (!identity) {
       if (!this.identity) this.missingAtMount = true;
@@ -82,13 +92,37 @@ export class DatabaseReaderRefresh {
     return identity !== this.identity;
   }
 
+  /**
+   * @deprecated 兼容过渡别名，请改用 {@link syncBaseline}（待 Wave 2 迁移 `app_context.ts` 后移除）。
+   */
+  baselineChanged(identity: string | undefined): boolean {
+    return this.syncBaseline(identity);
+  }
+
   /** 正常监听复用目录扫描得到的身份，不给逐条消息读取增加 stat。 */
   observe(identity: string | undefined): boolean | Promise<boolean> {
     if (!this.current()) return false;
-    if (this.pending) return identity === this.pendingIdentity ? this.pending : false;
-    if (!identity) return !this.refreshRequired;
-    this.refreshRequired = this.baselineChanged(identity);
-    if (!this.refreshRequired) return true;
+    if (this.pending) {
+      if (identity === this.pendingIdentity) return this.pending;
+      if (
+        this.postRefreshPending &&
+        !this.refreshRequired &&
+        (!identity || identity === this.identity)
+      ) {
+        return this.pending;
+      }
+      return false;
+    }
+    if (!identity) {
+      if (this.postRefreshPending && !this.refreshRequired) {
+        return this.runPostRefresh(this.identity);
+      }
+      return !this.refreshRequired;
+    }
+    this.refreshRequired = this.syncBaseline(identity);
+    if (!this.refreshRequired) {
+      return this.postRefreshPending ? this.runPostRefresh(identity) : true;
+    }
     if (databaseUnderMaintenance(this.dbPath)) return false;
 
     this.pendingIdentity = identity;
@@ -104,16 +138,60 @@ export class DatabaseReaderRefresh {
         this.identity = identity;
         this.missingAtMount = false;
         this.refreshRequired = false;
+        this.postRefreshPending = true;
         this.generation++;
-        // 通过窗口、检查或其他监听触发换新时也要先补齐首次水位，避免吞掉下一条消息。
-        await this.refreshed();
-        return this.current();
+        try {
+          // 通过窗口、检查或其他监听触发换新时也要先补齐首次水位，避免吞掉下一条消息。
+          await this.refreshed();
+        } catch (error) {
+          this.reportError('post-refresh', error);
+          return false;
+        }
+        if (!this.current()) return false;
+        this.postRefreshPending = false;
+        return true;
       })
-      .catch(() => false)
+      .catch((error: unknown) => {
+        this.reportError('retire', error);
+        return false;
+      })
       .finally(() => {
         this.pending = undefined;
         this.pendingIdentity = undefined;
       });
     return this.pending;
+  }
+
+  private runPostRefresh(identity: string | undefined): Promise<boolean> {
+    this.pendingIdentity = identity;
+    this.pending = Promise.resolve()
+      .then(async () => {
+        if (!this.current()) return false;
+        await this.refreshed();
+        if (!this.current()) return false;
+        this.postRefreshPending = false;
+        return true;
+      })
+      .catch((error: unknown) => {
+        this.reportError('post-refresh', error);
+        return false;
+      })
+      .finally(() => {
+        this.pending = undefined;
+        this.pendingIdentity = undefined;
+      });
+    return this.pending;
+  }
+
+  private reportError(stage: 'retire' | 'post-refresh', error: unknown): void {
+    if (this.onRefreshError) {
+      try {
+        this.onRefreshError(stage, error);
+      } catch {
+        // 诊断钩子本身不得中断恢复状态机。
+      }
+      return;
+    }
+    console.warn(`[db] DatabaseReaderRefresh ${stage} failed; will retry on next check:`, error);
   }
 }

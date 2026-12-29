@@ -16,8 +16,25 @@ import { aliasDatabaseBinding } from './query_schedule';
 
 /** SQLite 返回的“无法打开”或“格式无法识别”不能单独证明结构损坏。
  * errorCode 来自桌面读取器，errcode 来自 node:sqlite。扩展码的低八位是主错误码。 */
-type FailureKind = 'busy' | 'readonly' | 'io' | 'unrecognized' | 'corrupt' | 'suspect' | 'other';
-function sqliteFailureKind(code: unknown): FailureKind | undefined {
+export type DatabaseReadFailureKind =
+  | 'busy'
+  | 'readonly'
+  | 'io'
+  | 'unrecognized'
+  | 'corrupt'
+  | 'suspect'
+  | 'other';
+
+export interface DatabaseCheckErrorResult {
+  kind: DatabaseReadFailureKind;
+  /** 底层原始错误文本（不含用户引导文案，便于结构化日志与分类判断）。 */
+  rawMessage: string;
+  /** 兼容旧调用方的默认展示文案；上层建议结合 `kind` 在服务层统一映射用户引导。 */
+  message: string;
+  corrupt: boolean;
+}
+
+function sqliteFailureKind(code: unknown): DatabaseReadFailureKind | undefined {
   if (typeof code !== 'number' || !Number.isSafeInteger(code) || code <= 0) return;
   switch (code & 255) {
     case 5:
@@ -36,10 +53,10 @@ function sqliteFailureKind(code: unknown): FailureKind | undefined {
   }
 }
 
-function classifyReadFailure(error: unknown): FailureKind {
+function classifyReadFailure(error: unknown): DatabaseReadFailureKind {
   const parts: string[] = [];
   const seen = new Set<unknown>();
-  let reported: FailureKind | undefined;
+  let reported: DatabaseReadFailureKind | undefined;
   // 保留内层的 SQLite 错误码，避免外层的通用报错文案改变结论。
   for (let value = error; value != null && !seen.has(value) && seen.size < 8; ) {
     if (typeof value !== 'object') {
@@ -61,7 +78,7 @@ function classifyReadFailure(error: unknown): FailureKind {
   return reported ?? classifyFailureText(parts.join(' ').toLowerCase());
 }
 
-function classifyFailureText(text: string): FailureKind {
+function classifyFailureText(text: string): DatabaseReadFailureKind {
   if (/\bsqlite_(?:busy|locked)(?:\b|_)|database(?: table| schema)? is (?:busy|locked)/.test(text))
     return 'busy';
   if (/\bsqlite_readonly(?:\b|_)|read[- ]?only database|\berofs\b/.test(text)) return 'readonly';
@@ -106,9 +123,21 @@ export function isLikelyCorruptionError(error: unknown): boolean {
   return kind === 'corrupt' || kind === 'unrecognized' || kind === 'suspect';
 }
 
-/** 只供独立结构检查使用。忙锁、I/O 和无法识别的文件都保留为未判定。 */
-export function databaseCheckError(error: unknown) {
+function extractRawErrorMessage(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  if (typeof error === 'string') return error;
+  if (typeof error === 'object' && error !== null) {
+    const record = error as Record<string, unknown>;
+    if (typeof record.message === 'string') return record.message;
+    if (typeof record.code === 'string') return record.code;
+  }
+  return '';
+}
+
+/** 只供独立结构检查使用。忙锁、I/O 和无法识别的文件都保留为未判定，输出结构化 `kind` / `rawMessage` / `corrupt`。 */
+export function databaseCheckError(error: unknown): DatabaseCheckErrorResult {
   const kind = classifyReadFailure(error);
+  const rawMessage = extractRawErrorMessage(error);
   const descriptions = {
     busy: '数据库正忙或被占用，请稍后重新检查。',
     readonly: '当前读取遇到只读限制，请核对数据源和访问权限后重试。',
@@ -116,14 +145,13 @@ export function databaseCheckError(error: unknown) {
     unrecognized: '无法识别当前数据库格式，请核对所选数据源和版本。尚不能确认文件损坏。',
     suspect: '结构检查未能完成，尚不能确认损坏。请核对数据源后重新检查。',
   };
-  const fallback = error instanceof Error ? error.message : typeof error === 'string' ? error : '';
   const message =
     kind === 'corrupt'
-      ? fallback || 'SQLite 报告结构异常'
+      ? rawMessage || 'SQLite 报告结构异常'
       : kind === 'other'
-        ? fallback || '检查未完成，请稍后重试。'
+        ? rawMessage || '检查未完成，请稍后重试。'
         : descriptions[kind];
-  return { kind, message, corrupt: kind === 'corrupt' };
+  return { kind, rawMessage, message, corrupt: kind === 'corrupt' };
 }
 
 /** Payload handed to the corruption-suspected hook. */

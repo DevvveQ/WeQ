@@ -19,7 +19,11 @@
  * order by 40003 to hit the `(40027,40003)` composite index.
  */
 
-import { inferOfflineClientClusterFromBlob, messageBotType } from '@weq/codec';
+import {
+  BOT_MSG_EXT_WIRE_KEY_HEX,
+  inferOfflineClientClusterFromBlob,
+  messageBotType,
+} from '@weq/codec';
 import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
 import { databaseRequestSignal } from '../query_schedule';
 import type { DatabaseAlgorithms, NtHelperBinding, SqlRow, SqlValue } from '@weq/native';
@@ -370,22 +374,31 @@ export class GroupMsgDb {
 
   /** 只在当前群查可能与漫游副本重合的行，不读取或解码正文。 */
   async listBotAnalysisMatches(conv: string, seqs: bigint[], ids: bigint[]) {
-    if (!seqs.length || !ids.length) return [];
+    if (!seqs.length && !ids.length) return [];
     const mark = (await this.hasBotMessageEvidence())
-      ? `CASE WHEN instr("40801",x'D2C719') > 0 THEN "40801" END`
+      ? `CASE WHEN instr("40801",x'${BOT_MSG_EXT_WIRE_KEY_HEX}') > 0 THEN "40801" END`
       : 'NULL';
     // 合并为 OR 时 SQLite 会对每批漫游消息重扫全群。ID 分支按主键查找后复核群号，
-    // 序号分支走 (40027,40003) 索引；同一行命中两次也只需解码一次。
+    // 序号分支走 (40027,40003) 索引；按非空分支组装 UNION，同一行命中两次也只需解码一次。
     const fields = `"40001","40003","40002","40020","40033","40050",${mark}`;
-    const rows = await this.qq.query(
-      `SELECT ${fields} FROM group_msg_table
-         WHERE "40001" IN (${ids.map(() => '?').join(',')}) AND CAST("40027" AS TEXT)=?
-       UNION
-       SELECT ${fields} FROM group_msg_table
-         WHERE "40027"=? AND "40003" IN (${seqs.map(() => '?').join(',')})
-           AND ${NOT_GROUP_SYNC_PLACEHOLDER_SQL}`,
-      [...ids, conv, conv, ...seqs],
-    );
+    const branches: string[] = [];
+    const params: SqlValue[] = [];
+    if (ids.length) {
+      branches.push(
+        `SELECT ${fields} FROM group_msg_table
+           WHERE "40001" IN (${ids.map(() => '?').join(',')}) AND "40027"=?`,
+      );
+      params.push(...ids, conv);
+    }
+    if (seqs.length) {
+      branches.push(
+        `SELECT ${fields} FROM group_msg_table
+           WHERE "40027"=? AND "40003" IN (${seqs.map(() => '?').join(',')})
+             AND ${NOT_GROUP_SYNC_PLACEHOLDER_SQL}`,
+      );
+      params.push(conv, ...seqs);
+    }
+    const rows = await this.qq.query(branches.join('\nUNION\n'), params);
     return rows.map((row) => ({
       msgId: toBigint(row[0]),
       msgSeq: toBigint(row[1]),
@@ -405,8 +418,8 @@ export class GroupMsgDb {
     direction: BrowseDirection = 'older',
   ) {
     const missingMarker = filter.botEvidence && !(await this.hasBotMessageEvidence());
-    const columns = missingMarker
-      ? SELECT_COLUMN_NAMES.filter((id) => id !== '40801')
+    const columns: readonly (string | null)[] = missingMarker
+      ? SELECT_COLUMN_NAMES.map((id) => (id === '40801' ? null : id))
       : SELECT_COLUMN_NAMES;
     const rows = await this.timeIndex.read(
       conv,
@@ -426,13 +439,12 @@ export class GroupMsgDb {
     );
     const timeIndex = SELECT_COLUMN_NAMES.indexOf('40050');
     const bodyIndex = SELECT_COLUMN_NAMES.indexOf('40800');
+    const botExtIndex = SELECT_COLUMN_NAMES.indexOf('40801');
     const decode = filter.botEvidence
-      ? (fields: SqlRow) => {
-          // 旧库没有 40801 时补回空位，不能让随机数错位成装扮字段。
-          if (missingMarker)
-            return rowToGroupMsg([...fields.slice(0, 10), null, ...fields.slice(10)]);
-          return { ...rowToGroupMsg(fields), messageBotType: messageBotType(fields[10]) };
-        }
+      ? (fields: SqlRow) => ({
+          ...rowToGroupMsg(fields),
+          ...(missingMarker ? {} : { messageBotType: messageBotType(fields[botExtIndex]) }),
+        })
       : rowToGroupMsg;
     return rows.map((row) => browseRow(row, timeIndex, bodyIndex, decode));
   }
@@ -2421,7 +2433,7 @@ export class GroupMsgDb {
         const query = browseConditions(clause, value, filter, cursor, 'newer');
         return this.qq.query(
           `SELECT rowid,"40001","40003","40020","40033",COALESCE("40050",0)
-           ${withMarker ? `,CASE WHEN instr("40801",x'D2C719') > 0 THEN "40801" END` : ''} FROM ${from}
+           ${withMarker ? `,CASE WHEN instr("40801",x'${BOT_MSG_EXT_WIRE_KEY_HEX}') > 0 THEN "40801" END` : ''} FROM ${from}
        WHERE ${query.clause} ORDER BY COALESCE("40050",0) ASC,rowid ASC LIMIT ?`,
           [...query.params, BigInt(limit)],
         );

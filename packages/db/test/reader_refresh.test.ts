@@ -52,18 +52,18 @@ test('打开后才创建的共享索引在首次挂载时补记，重新挂载�
   renameSync(shared, shared + '.old');
   const { guard, native, active } = fixture();
   writeFileSync(shared, 'first');
-  expect(guard.baselineChanged(identity())).toBe(false);
+  expect(guard.syncBaseline(identity())).toBe(false);
   expect(native.closeDb).not.toHaveBeenCalled();
   rotate();
-  expect(guard.baselineChanged(identity())).toBe(true);
-  expect(guard.baselineChanged(identity())).toBe(true);
+  expect(guard.syncBaseline(identity())).toBe(true);
+  expect(guard.syncBaseline(identity())).toBe(true);
   expect(native.closeDb).not.toHaveBeenCalled();
   expect(await guard.observe(identity())).toBe(true);
-  expect(guard.baselineChanged(identity())).toBe(false);
+  expect(guard.syncBaseline(identity())).toBe(false);
   expect(native.closeDb).toHaveBeenCalledOnce();
   active.current = false;
   rotate();
-  expect(guard.baselineChanged(identity())).toBe(false);
+  expect(guard.syncBaseline(identity())).toBe(false);
   expect(await guard.observe(identity())).toBe(false);
   expect(native.closeDb).toHaveBeenCalledOnce();
 });
@@ -71,7 +71,7 @@ test('打开后才创建的共享索引在首次挂载时补记，重新挂载�
 test('首次挂载没有索引时，首次轮询前创建又换新的文件仅触发一次安全重建', async () => {
   renameSync(shared, shared + '.old');
   const { guard, native } = fixture();
-  expect(guard.baselineChanged(undefined)).toBe(false);
+  expect(guard.syncBaseline(undefined)).toBe(false);
   expect(await guard.observe(undefined)).toBe(true);
   expect(native.closeDb).not.toHaveBeenCalled();
   writeFileSync(shared, 'first');
@@ -83,7 +83,7 @@ test('首次挂载没有索引时，首次轮询前创建又换新的文件仅�
     release();
   }
   expect(await guard.observe(identity())).toBe(true);
-  expect(guard.baselineChanged(identity())).toBe(false);
+  expect(guard.syncBaseline(identity())).toBe(false);
   expect(await guard.observe(identity())).toBe(true);
   expect(native.closeDb).toHaveBeenCalledOnce();
 });
@@ -214,7 +214,7 @@ test.each(['existing', 'missing', 'unchanged'])(
     const guard = new DatabaseReaderRefresh(path, native, () => true, refreshed, opening);
     expect(await guard.check()).toBe(true);
     expect(await guard.check()).toBe(true);
-    expect(guard.baselineChanged(identity())).toBe(false);
+    expect(guard.syncBaseline(identity())).toBe(false);
     const expected = scenario === 'unchanged' ? 0 : 1;
     expect(native.closeDb).toHaveBeenCalledTimes(expected);
     expect(refreshed).toHaveBeenCalledTimes(expected);
@@ -273,4 +273,36 @@ test('连接换新后初次消息水位尚未就绪，窗口等待同一个完�
   finish();
   expect(await result).toBe(false);
   expect(await windowReady).toBe(false);
+});
+
+test('刷新回调抛错时记录诊断并保留 postRefreshPending，下次触发仅重试回调不重复关闭连接', async () => {
+  const native = { closeDb: vi.fn((_path: string) => 1) };
+  const onRefreshError = vi.fn();
+  const refreshed = vi
+    .fn<() => void | Promise<void>>()
+    .mockRejectedValueOnce(new Error('watermark init failed'))
+    .mockResolvedValueOnce(undefined);
+  const guard = new DatabaseReaderRefresh(path, native, () => true, refreshed, undefined, {
+    onRefreshError,
+  });
+
+  rotate();
+  // 首次触发：连接已退役（revision 递增），但 refreshed() 失败返回 false，不静默吞错。
+  expect(await guard.check()).toBe(false);
+  expect(native.closeDb).toHaveBeenCalledOnce();
+  expect(guard.revision).toBe(1);
+  expect(onRefreshError).toHaveBeenCalledTimes(1);
+  expect(onRefreshError.mock.calls[0]?.[0]).toBe('post-refresh');
+  expect((onRefreshError.mock.calls[0]?.[1] as Error | undefined)?.message).toBe(
+    'watermark init failed',
+  );
+
+  // 即使 watching=true，beforeWindowRead 也不得跳过未完成的后置恢复；重试时不再重复 closeDb。
+  expect(await guard.beforeWindowRead(true)).toBe(true);
+  expect(native.closeDb).toHaveBeenCalledOnce();
+  expect(refreshed).toHaveBeenCalledTimes(2);
+  expect(guard.revision).toBe(1);
+
+  // 恢复完成后重新回到同步快路径。
+  expect(guard.beforeWindowRead(true)).toBe(true);
 });

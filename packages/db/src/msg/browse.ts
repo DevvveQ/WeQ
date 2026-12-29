@@ -99,11 +99,12 @@ export function browseConditions(
   return { clause: where.join(' AND '), params };
 }
 
-/** 先按轻量时间键取页，再在同一读快照按 rowid 取正文，避免把 BLOB 放入候选排序。 */
+/** 先按轻量时间键取页，再在同一读快照按 rowid 取正文，避免把 BLOB 放入候选排序。
+ * 列项为 `null` 时直接在 SQL 投影 `NULL`，兼容旧库缺失的可选列而无需下游数组拼补。 */
 export function queryBrowsePage(
   qq: QqDb,
   table: string,
-  columns: readonly string[],
+  columns: readonly (string | null)[],
   partition: { from?: string; clause: string; value: SqlValue | SqlValue[] },
   filter: BrowseFilter,
   cursor: BrowseCursor | undefined,
@@ -136,7 +137,7 @@ export function queryBrowsePage(
             ${orderPage}`;
     params.push(...undated.params, BigInt(limit), BigInt(limit));
   }
-  const fields = columns.map((column) => `m."${column}"`).join(',');
+  const fields = columns.map((column) => (column === null ? 'NULL' : `m."${column}"`)).join(',');
   return qq.query(
     `WITH page AS MATERIALIZED (${page})
      SELECT page.id,${fields} FROM page CROSS JOIN ${table} m ON m.rowid=page.id

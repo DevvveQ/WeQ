@@ -63,12 +63,58 @@ export interface GroupNotify {
   sourceTable: 'group_notify_list' | 'doubt_group_notify_list';
 }
 
+export type GroupNotifyTable = 'group_notify_list' | 'doubt_group_notify_list';
+
+export interface GroupNotifyPageCursor {
+  /** 当前扫描表（未指定单表时依次扫描 `group_notify_list` 与 `doubt_group_notify_list`）。 */
+  table: GroupNotifyTable;
+  /** 上一页末行在该表的 SQLite rowid（字符串化大整数，便于持久化）。 */
+  rowId: string;
+}
+
+export interface GroupNotifyApprovedJoinsPageOptions {
+  /** 目标群号；省略时返回全账号已同意入群通知。 */
+  groupCode?: bigint;
+  /** 限定单表扫描（适合按表分别维护增量高水位）；省略时依次扫描主表与过滤表。 */
+  table?: GroupNotifyTable;
+  /** 翻页游标（由上一页 `nextCursor` 传入）。 */
+  cursor?: GroupNotifyPageCursor;
+  /** 仅返回 rowid 严格大于该值的增量新行（通常配合 `direction: 'newer'` 使用）。 */
+  afterRowId?: bigint | string;
+  /** 可选操作时间下界（61008，unix 秒，闭区间）。 */
+  startTime?: number;
+  /** 可选操作时间上界（61008，unix 秒，闭区间）。 */
+  endTime?: number;
+  /** 本次最多扫描的原始候选行数（默认 128，上限 500）。 */
+  limit?: number;
+  /** 扫描方向：默认 `'older'`（`rowid DESC`）；增量续扫传 `'newer'`（`rowid ASC`）。 */
+  direction?: 'older' | 'newer';
+}
+
+export interface GroupNotifyApprovedJoinRow extends GroupNotify {
+  /** SQLite rowid（字符串），用于增量高水位与游标定位。 */
+  rowId: string;
+}
+
+export interface GroupNotifyApprovedJoinsPage {
+  rows: GroupNotifyApprovedJoinRow[];
+  /** 是否还有更多可扫行；`false` 表示已扫到尽头。 */
+  hasMore: boolean;
+  /** 下一页游标；无更多时为 `null`。 */
+  nextCursor: GroupNotifyPageCursor | null;
+  /** 本页扫过的各表最大 rowid（含未命中指定群号的候选行，供增量扫描持久化高水位）。 */
+  maxRowIds: Partial<Record<GroupNotifyTable, string>>;
+  /** 本页实际扫描的原始候选行数。 */
+  scannedRows: number;
+}
+
 export interface GroupNotifyDbOptions {
   dbPath: string;
   key?: string;
   algo?: DatabaseAlgorithms;
 }
 
+const NOTIFY_TABLES: readonly GroupNotifyTable[] = ['group_notify_list', 'doubt_group_notify_list'];
 const SELECT_COLUMNS = `"61001","61002","61003","61004","61005","61006","61007","61008","61010","61011"`;
 
 export class GroupNotifyDb {
@@ -150,6 +196,134 @@ export class GroupNotifyDb {
       }
     }
     return closest;
+  }
+
+  /**
+   * 按群号与游标分页读取本地已获同意的入群申请（支持历史倒序翻页与高水位正序增量续扫）。
+   * 每次最多扫描 `limit`（默认 128，上限 500）条原始候选行，避免在后台增量扫描中阻塞。
+   */
+  async listApprovedJoinsPage(
+    options: GroupNotifyApprovedJoinsPageOptions = {},
+  ): Promise<GroupNotifyApprovedJoinsPage> {
+    const signal = databaseRequestSignal();
+    const direction = options.direction ?? 'older';
+    const budget = Math.max(1, Math.min(Math.trunc(options.limit ?? 128), 500));
+    const afterRowId = parseOptionalRowId(options.afterRowId);
+    const startCursorRowId = options.cursor ? parseOptionalRowId(options.cursor.rowId) : undefined;
+    const startTable: GroupNotifyTable =
+      options.table ?? options.cursor?.table ?? NOTIFY_TABLES[0]!;
+    const tables: readonly GroupNotifyTable[] = options.table
+      ? [options.table]
+      : startTable === NOTIFY_TABLES[1]
+        ? [NOTIFY_TABLES[1]]
+        : NOTIFY_TABLES;
+
+    const matched: GroupNotifyApprovedJoinRow[] = [];
+    const maxRowIds: Partial<Record<GroupNotifyTable, string>> = {};
+    let scannedRows = 0;
+
+    for (let index = 0; index < tables.length; index++) {
+      const table = tables[index]!;
+      signal?.throwIfAborted();
+      if (!(await this.qq.hasTable(table))) continue;
+      signal?.throwIfAborted();
+
+      const remaining = budget - scannedRows;
+      if (remaining <= 0) {
+        return {
+          rows: matched,
+          hasMore: true,
+          nextCursor:
+            matched.length > 0 && matched.at(-1)!.sourceTable === tables[index - 1]
+              ? { table: tables[index - 1]!, rowId: matched.at(-1)!.rowId }
+              : null,
+          maxRowIds,
+          scannedRows,
+        };
+      }
+
+      const columns = await this.qq.tableColumns(table);
+      signal?.throwIfAborted();
+      const select = SELECT_COLUMNS.split(',')
+        .map((column) => (columns.has(column.slice(1, -1)) ? column : 'NULL'))
+        .join(',');
+
+      const where: string[] = ['"61002" = ?', '"61003" = ?'];
+      const params: SqlValue[] = [GroupNotifyStatus.Apply, GroupNotifyVerifyStatus.Agreed];
+      if (options.startTime !== undefined && Number.isSafeInteger(options.startTime)) {
+        where.push('"61008" >= ?');
+        params.push(options.startTime);
+      }
+      if (options.endTime !== undefined && Number.isSafeInteger(options.endTime)) {
+        where.push('"61008" <= ?');
+        params.push(options.endTime);
+      }
+      const tableCursor = options.cursor?.table === table ? startCursorRowId : undefined;
+      if (afterRowId !== undefined) {
+        where.push('rowid > ?');
+        params.push(afterRowId);
+      }
+      if (tableCursor !== undefined) {
+        where.push(direction === 'older' ? 'rowid < ?' : 'rowid > ?');
+        params.push(tableCursor);
+      }
+
+      const order = direction === 'older' ? 'DESC' : 'ASC';
+      const page = await this.qq.queryPage(
+        `SELECT rowid,${select} FROM ${table}
+         WHERE ${where.join(' AND ')}
+         ORDER BY rowid ${order} LIMIT ?`,
+        params,
+        remaining,
+      );
+      signal?.throwIfAborted();
+
+      let tableMax: bigint | undefined;
+      let lastRowId: bigint | undefined;
+      for (const [rawRowId, ...fields] of page.rows) {
+        const rowId = toBigint(rawRowId);
+        lastRowId = rowId;
+        if (tableMax === undefined || rowId > tableMax) tableMax = rowId;
+        const record = rowToNotify(fields, table);
+        if (
+          record.operatedUser?.uid &&
+          (options.groupCode === undefined || record.groupInfo?.groupUin === options.groupCode)
+        ) {
+          matched.push({ ...record, rowId: rowId.toString() });
+        }
+      }
+      scannedRows += page.rows.length;
+      if (tableMax !== undefined) {
+        maxRowIds[table] = tableMax.toString();
+      }
+
+      if (page.rows.length >= page.limit && lastRowId !== undefined) {
+        return {
+          rows: matched,
+          hasMore: true,
+          nextCursor: { table, rowId: lastRowId.toString() },
+          maxRowIds,
+          scannedRows,
+        };
+      }
+      if (index + 1 < tables.length && scannedRows >= budget && lastRowId !== undefined) {
+        return {
+          rows: matched,
+          hasMore: true,
+          nextCursor: { table, rowId: lastRowId.toString() },
+          maxRowIds,
+          scannedRows,
+        };
+      }
+    }
+
+    return {
+      rows: matched,
+      hasMore: false,
+      nextCursor: null,
+      maxRowIds,
+      scannedRows,
+    };
   }
 
   /**
@@ -297,6 +471,14 @@ function rowToNotify(
     systemRemark: String(row[9] ?? ''),
     sourceTable,
   };
+}
+
+function parseOptionalRowId(value: bigint | string | undefined): bigint | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value === 'bigint') return value;
+  const trimmed = value.trim();
+  if (!/^-?\d+$/.test(trimmed)) return undefined;
+  return BigInt(trimmed);
 }
 
 function toBigint(v: SqlValue | undefined): bigint {

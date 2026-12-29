@@ -35,6 +35,11 @@ export { GroupNotifyDb } from './notify';
 export type {
   GroupNotifyDbOptions,
   GroupNotify,
+  GroupNotifyTable,
+  GroupNotifyPageCursor,
+  GroupNotifyApprovedJoinsPageOptions,
+  GroupNotifyApprovedJoinRow,
+  GroupNotifyApprovedJoinsPage,
   GroupNotifyUserInfo,
   GroupNotifyGroupInfo,
 } from './notify';

@@ -30,6 +30,7 @@
 
 import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
 import {
+  BOT_PROFILE_MARK_WIRE_KEY_HEX,
   BOT_UIN_SQL_RANGES,
   ProtoMsg,
   classifyBotAccount,
@@ -578,7 +579,7 @@ export class ProfileInfoDb {
     if (options.requireMarkerColumn && !columns.has('21000'))
       throw new Error('当前资料库没有机器人标记列');
     const ext = columns.has('21000') ? this.column('21000') : 'NULL';
-    const marked = `instr(${ext}, x'E29A0E') > 0`;
+    const marked = `instr(${ext}, x'${BOT_PROFILE_MARK_WIRE_KEY_HEX}') > 0`;
     // 先按号段和标记筛 UID，再核对该 UID 的其余记录。未标记的旧号码也能否决误配。
     const rows = await this.qq.query(
       `SELECT "1000", "1002", CASE WHEN ${marked} THEN ${ext} END
