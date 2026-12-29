@@ -287,11 +287,13 @@ export async function tallyDressFromTable(
   conditions: string[],
   params: SqlValue[],
   into: DressTally,
+  coveringIndex?: string,
 ): Promise<DressTally> {
+  const indexClause = coveringIndex ? ` INDEXED BY "${coveringIndex.replaceAll('"', '""')}"` : '';
   const filter = conditions.join(' AND ');
   const grouped = await db.query(
     `SELECT "40801", COUNT(*), MIN("40050"), MAX("40050")
-     FROM ${table}
+     FROM ${table}${indexClause}
      WHERE ${filter}
      GROUP BY "40801"`,
     params,
@@ -374,7 +376,7 @@ export async function tallyDressFromTable(
       `WITH ranked AS (
          SELECT rowid AS rid, "40801",
                 ROW_NUMBER() OVER (PARTITION BY "40801" ORDER BY rowid) AS rn
-         FROM ${table}
+         FROM ${table}${indexClause}
          WHERE ${filter} AND length("40800") > 0 AND "40801" IN (${placeholders})
        )
        SELECT t."40801", t."40800"

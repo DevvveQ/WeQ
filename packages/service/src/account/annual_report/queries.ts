@@ -8,6 +8,7 @@ import {
   mergeDressTally,
   promoteDatabaseSignal,
   withDatabasePriority,
+  withDatabaseSignal,
   type C2cInitiationTally,
   type C2cPeerDayTally,
   type ClientClusterTally,
@@ -37,10 +38,6 @@ export type SharedSignalBinding = {
 
 function isBeijingMidnight(seconds: number): boolean {
   return seconds === 0 || (Number.isInteger(seconds) && (seconds + 28800) % 86400 === 0);
-}
-
-function isAbortError(error: unknown): boolean {
-  return error instanceof Error && error.name === 'AbortError';
 }
 
 function clampEndTime(startTime: number, endTime: number, snapshotEnd: number | null): number {
@@ -527,6 +524,7 @@ export function createReportQueries(
               const rows = await session.groupMsgs.countAllGroupsByDirection({
                 startTime,
                 endTime: boundEnd,
+                totalForTop: 8,
                 ...identity,
               });
               const sentRows = rows.filter((row) => row.sent > 0);
@@ -973,6 +971,30 @@ export function createReportQueries(
     },
     devices: {
       clusterTally(startTime: number, endTime: number) {
+        const runOptionalGroupClues = async <T>(
+          entrySignal: AbortSignal,
+          fallback: T,
+          run: () => Promise<T>,
+        ): Promise<T> => {
+          const budget = new AbortController();
+          const onParentAbort = () => budget.abort();
+          if (entrySignal.aborted) {
+            budget.abort();
+          } else {
+            entrySignal.addEventListener('abort', onParentAbort, { once: true });
+          }
+          // 群聊离线线索不参与主占比计算：在千万级群库下限制最多 6 秒预算，超时静默降级不拖垮整页。
+          const timer = setTimeout(() => budget.abort(), 6_000);
+          try {
+            return await withDatabaseSignal(budget.signal, run);
+          } catch (error: unknown) {
+            if (entrySignal.aborted) throw error;
+            return fallback;
+          } finally {
+            clearTimeout(timer);
+            entrySignal.removeEventListener('abort', onParentAbort);
+          }
+        };
         return withEffectiveEnd(startTime, endTime, (boundEnd) =>
           runShared(deviceClusterCache, `${startTime}:${boundEnd}`, async (entrySignal) => {
             if (
@@ -982,12 +1004,9 @@ export function createReportQueries(
             ) {
               const [c2cRows, groupRows] = await Promise.all([
                 session.c2cMsgs.rawClientClusterGroups({ startTime, endTime: boundEnd }),
-                session.groupMsgs
-                  .rawClientClusterGroups({ startTime, endTime: boundEnd })
-                  .catch((error: unknown) => {
-                    if (entrySignal.aborted || isAbortError(error)) throw error;
-                    return [];
-                  }),
+                runOptionalGroupClues(entrySignal, [], () =>
+                  session.groupMsgs.rawClientClusterGroups({ startTime, endTime: boundEnd }),
+                ),
               ]);
               entrySignal.throwIfAborted();
               return options.worker.runDeviceClusters(c2cRows, groupRows, entrySignal);
@@ -998,12 +1017,9 @@ export function createReportQueries(
                 : Promise.resolve(emptyClientClusterTally());
             const readGroup =
               typeof session.groupMsgs.tallyClientClusters === 'function'
-                ? session.groupMsgs
-                    .tallyClientClusters({ startTime, endTime: boundEnd })
-                    .catch((error: unknown) => {
-                      if (entrySignal.aborted || isAbortError(error)) throw error;
-                      return emptyClientClusterTally();
-                    })
+                ? runOptionalGroupClues(entrySignal, emptyClientClusterTally(), () =>
+                    session.groupMsgs.tallyClientClusters({ startTime, endTime: boundEnd }),
+                  )
                 : Promise.resolve(emptyClientClusterTally());
             return Promise.all([readC2c, readGroup]).then(([c2c, group]) => ({ c2c, group }));
           }),

@@ -1965,42 +1965,130 @@ export class GroupMsgDb {
    * 导致的退群历史消息丢失。
    */
   async countAllGroupsByDirection(
-    opts: { startTime?: number; endTime?: number; senderUid?: string; selfUin?: bigint } = {},
+    opts: {
+      startTime?: number;
+      endTime?: number;
+      senderUid?: string;
+      selfUin?: bigint;
+      /**
+       * 仅对「我发得最多」的前 N 个活跃群计算全群 `total`；其余活跃群保留精确 `sent`
+       * 并以 `total = sent` 占位。省略时为全部有发言群计算精确 `total`。
+       */
+      totalForTop?: number;
+    } = {},
   ): Promise<Array<{ groupCode: string; sent: number; total: number }>> {
+    const signal = databaseRequestSignal();
+    signal?.throwIfAborted();
     const hasSendType = await this.hasSendTypeColumn();
-    const mineExpr = hasSendType
-      ? `"40013" IN (1, 2, 4, 5)`
-      : opts.senderUid
-        ? `"40020" = ? AND "40020" != ''`
-        : opts.selfUin !== undefined && opts.selfUin > 0n
-          ? `"40033" = ?`
-          : `"40040" = 1`;
-    const mineParams: SqlValue[] =
-      hasSendType || (!opts.senderUid && !(opts.selfUin !== undefined && opts.selfUin > 0n))
-        ? []
-        : [opts.senderUid ?? opts.selfUin!];
+    const startTime = opts.startTime != null && opts.startTime > 0 ? opts.startTime : undefined;
+    const endTime = opts.endTime != null && opts.endTime > 0 ? opts.endTime : undefined;
 
     const timeConditions: string[] = [];
     const timeParams: SqlValue[] = [];
-    if (opts.startTime != null && opts.startTime > 0) {
+    if (startTime !== undefined) {
       timeConditions.push(`"40050" >= ?`);
-      timeParams.push(BigInt(opts.startTime));
+      timeParams.push(BigInt(startTime));
     }
-    if (opts.endTime != null && opts.endTime > 0) {
+    if (endTime !== undefined) {
       timeConditions.push(`"40050" < ?`);
-      timeParams.push(BigInt(opts.endTime));
+      timeParams.push(BigInt(endTime));
     }
 
-    const hasStartBound = opts.startTime != null && opts.startTime > 0;
-    const timeIndex = hasStartBound
-      ? await this.qq.findIndexPrefix('group_msg_table', ['40050'])
-      : undefined;
-    const indexClause = timeIndex ? ` INDEXED BY "${timeIndex.replaceAll('"', '""')}"` : '';
+    const hasSyncCols = await hasGroupSyncPlaceholderColumns(this.qq);
+
+    // 千万级群表快路径：有 40013 列时先借 ("40050", "40013") 覆盖索引只扫本人发出的行
+    // （通常仅占全表的 <1%，彻底避免 1200 万行随机回表读 "40027" 触发超时），
+    // 再按单群 "(40027, 40003)" 索引仅为主场前 N 群精准统计全群 total。
+    if (hasSendType) {
+      const coveringIndex = await this.qq.findIndexPrefix('group_msg_table', ['40050', '40013']);
+      const coveringClause = coveringIndex
+        ? ` INDEXED BY "${coveringIndex.replaceAll('"', '""')}"`
+        : '';
+      const sentConds = [`"40013" IN (1, 2, 4, 5)`, ...timeConditions];
+      const sentRows = await this.qq.query(
+        `SELECT "40027", COUNT(*) AS sent
+         FROM group_msg_table${coveringClause}
+         WHERE ${sentConds.join(' AND ')}
+         GROUP BY "40027"`,
+        timeParams,
+      );
+
+      const sentByGroup = new Map<string, number>();
+      for (const row of sentRows) {
+        const code = String(row[0] ?? '').trim();
+        if (!code || code === '0') continue;
+        const sent = Number(row[1] ?? 0);
+        if (sent <= 0) continue;
+        sentByGroup.set(code, (sentByGroup.get(code) ?? 0) + sent);
+      }
+
+      if (hasSyncCols && sentByGroup.size > 0) {
+        const syncSentConds = [
+          `"40013" IN (1, 2, 4, 5)`,
+          `"40011" = 1`,
+          `"40012" = 1`,
+          `"40800" IS NULL`,
+          ...timeConditions,
+        ];
+        const syncSentRows = await this.qq.query(
+          `SELECT "40027", COUNT(*) AS sent
+           FROM group_msg_table${coveringClause}
+           WHERE ${syncSentConds.join(' AND ')}
+           GROUP BY "40027"`,
+          timeParams,
+        );
+        for (const row of syncSentRows) {
+          const code = String(row[0] ?? '').trim();
+          const prev = sentByGroup.get(code);
+          if (prev === undefined) continue;
+          const next = prev - Number(row[1] ?? 0);
+          if (next <= 0) sentByGroup.delete(code);
+          else sentByGroup.set(code, next);
+        }
+      }
+
+      if (sentByGroup.size === 0) return [];
+
+      const ranked = [...sentByGroup.entries()]
+        .map(([groupCode, sent]) => ({ groupCode, sent, total: sent }))
+        .sort((a, b) => b.sent - a.sent || a.groupCode.localeCompare(b.groupCode));
+
+      const topCount =
+        opts.totalForTop != null && opts.totalForTop > 0
+          ? Math.min(opts.totalForTop, ranked.length)
+          : ranked.length;
+      const hasSeqIndex = await this.qq.hasIndexPrefix('group_msg_table', ['40027', '40003']);
+
+      for (let i = 0; i < topCount; i++) {
+        signal?.throwIfAborted();
+        const item = ranked[i]!;
+        const total = await this.countSingleGroupMessages(
+          item.groupCode,
+          startTime,
+          endTime,
+          hasSeqIndex,
+          hasSyncCols,
+        );
+        item.total = Math.max(item.sent, total);
+      }
+
+      return ranked;
+    }
+
+    const mineExpr = opts.senderUid
+      ? `"40020" = ? AND "40020" != ''`
+      : opts.selfUin !== undefined && opts.selfUin > 0n
+        ? `"40033" = ?`
+        : `"40040" = 1`;
+    const mineParams: SqlValue[] =
+      !opts.senderUid && !(opts.selfUin !== undefined && opts.selfUin > 0n)
+        ? []
+        : [opts.senderUid ?? opts.selfUin!];
     const mainWhere = timeConditions.length > 0 ? ` WHERE ${timeConditions.join(' AND ')}` : '';
 
     const rows = await this.qq.query(
       `SELECT "40027", COUNT(*) AS total, SUM(CASE WHEN ${mineExpr} THEN 1 ELSE 0 END) AS sent
-       FROM group_msg_table${indexClause}${mainWhere}
+       FROM group_msg_table${mainWhere}
        GROUP BY "40027"`,
       [...mineParams, ...timeParams],
     );
@@ -2021,7 +2109,7 @@ export class GroupMsgDb {
       }
     }
 
-    if (await hasGroupSyncPlaceholderColumns(this.qq)) {
+    if (hasSyncCols) {
       const syncConditions = [`"40011" = 1`, `"40012" = 1`, `"40800" IS NULL`, ...timeConditions];
       const syncRows = await this.qq.query(
         `SELECT "40027", COUNT(*) AS total, SUM(CASE WHEN ${mineExpr} THEN 1 ELSE 0 END) AS sent
@@ -2048,6 +2136,77 @@ export class GroupMsgDb {
   }
 
   /**
+   * 统计单个群在 `[startTime, endTime)` 内的总消息数（扣除同步占位空壳）。
+   * 有 `(40027, 40003)` 索引时先做序号缩窗，只扫该群在目标时间段内的连续行。
+   */
+  private async countSingleGroupMessages(
+    groupCode: string,
+    startTime: number | undefined,
+    endTime: number | undefined,
+    hasSeqIndex: boolean,
+    hasSyncCols: boolean,
+  ): Promise<number> {
+    const timeConds: string[] = [];
+    const timeParams: SqlValue[] = [];
+    if (startTime !== undefined) {
+      timeConds.push(`"40050" >= ?`);
+      timeParams.push(BigInt(startTime));
+    }
+    if (endTime !== undefined) {
+      timeConds.push(`"40050" < ?`);
+      timeParams.push(BigInt(endTime));
+    }
+
+    let total = 0;
+    if (hasSeqIndex) {
+      const range = await this.narrowInteractionSeqRange(groupCode, startTime, endTime);
+      if (range !== 'empty') {
+        const seqConds = [`"40027" = ?`, `"40003" > 0`, ...timeConds];
+        const seqParams: SqlValue[] = [groupCode, ...timeParams];
+        if (range) {
+          seqConds.push(`"40003" >= ?`, `"40003" <= ?`);
+          seqParams.push(range.loSeq, range.hiSeq);
+        }
+        const rows = await this.qq.query(
+          `SELECT COUNT(*) FROM group_msg_table WHERE ${seqConds.join(' AND ')}`,
+          seqParams,
+        );
+        total += Number(rows[0]?.[0] ?? 0);
+      }
+      const seqlessConds = [`"40027" = ?`, `("40003" = 0 OR "40003" IS NULL)`, ...timeConds];
+      const seqlessRows = await this.qq.query(
+        `SELECT COUNT(*) FROM group_msg_table WHERE ${seqlessConds.join(' AND ')}`,
+        [groupCode, ...timeParams],
+      );
+      total += Number(seqlessRows[0]?.[0] ?? 0);
+    } else {
+      const conds = [`"40027" = ?`, ...timeConds];
+      const rows = await this.qq.query(
+        `SELECT COUNT(*) FROM group_msg_table WHERE ${conds.join(' AND ')}`,
+        [groupCode, ...timeParams],
+      );
+      total += Number(rows[0]?.[0] ?? 0);
+    }
+
+    if (hasSyncCols && total > 0) {
+      const syncConds = [
+        `"40027" = ?`,
+        `"40011" = 1`,
+        `"40012" = 1`,
+        `"40800" IS NULL`,
+        ...timeConds,
+      ];
+      const syncRows = await this.qq.query(
+        `SELECT COUNT(*) FROM group_msg_table WHERE ${syncConds.join(' AND ')}`,
+        [groupCode, ...timeParams],
+      );
+      total = Math.max(0, total - Number(syncRows[0]?.[0] ?? 0));
+    }
+
+    return total;
+  }
+
+  /**
    * 统计**我发出的**群消息里各套装扮各用了多少条（列 40801），顺带采样正文。与
    * {@link C2cMsgDb.tallyDress} 同形，只是「我」的判据换成群聊那一套：`senderUid`
    * （40020）优先，没有时退到 `selfUin`（40033）。两个都没有就返回空 tally ——
@@ -2056,15 +2215,18 @@ export class GroupMsgDb {
   async tallyDress(
     opts: { startTime?: number; endTime?: number; selfUin?: bigint; senderUid?: string } = {},
   ): Promise<DressTally> {
-    const mine = opts.senderUid
-      ? { clause: `"40020" = ? AND "40020" != ''`, value: opts.senderUid as SqlValue }
-      : opts.selfUin !== undefined && opts.selfUin > 0n
-        ? { clause: `"40033" = ?`, value: opts.selfUin as SqlValue }
-        : null;
+    const hasSendType = await this.hasSendTypeColumn();
+    const mine = hasSendType
+      ? { clause: `"40013" IN (1, 2, 4, 5)`, params: [] as SqlValue[] }
+      : opts.senderUid
+        ? { clause: `"40020" = ? AND "40020" != ''`, params: [opts.senderUid as SqlValue] }
+        : opts.selfUin !== undefined && opts.selfUin > 0n
+          ? { clause: `"40033" = ?`, params: [opts.selfUin as SqlValue] }
+          : null;
     if (!mine) return emptyDressTally();
 
     const conditions = [mine.clause, `length("40801") > 0`];
-    const params: SqlValue[] = [mine.value];
+    const params: SqlValue[] = [...mine.params];
     if (opts.startTime != null && opts.startTime > 0) {
       conditions.push(`"40050" >= ?`);
       params.push(BigInt(opts.startTime));
@@ -2073,7 +2235,17 @@ export class GroupMsgDb {
       conditions.push(`"40050" < ?`);
       params.push(BigInt(opts.endTime));
     }
-    return tallyDressFromTable(this.qq, 'group_msg_table', conditions, params, emptyDressTally());
+    const coveringIndex = hasSendType
+      ? await this.qq.findIndexPrefix('group_msg_table', ['40050', '40013'])
+      : undefined;
+    return tallyDressFromTable(
+      this.qq,
+      'group_msg_table',
+      conditions,
+      params,
+      emptyDressTally(),
+      coveringIndex,
+    );
   }
 
   /** 仅返回 SQL GROUP BY 折叠后的 40801 原始分组，供 Worker 线程离线端簇推断。 */
@@ -2243,72 +2415,95 @@ export class GroupMsgDb {
     }
     if (!(anchor > 0)) return [];
 
+    const signal = databaseRequestSignal();
+    signal?.throwIfAborted();
+    const startTime = opts.startTime > 0 ? opts.startTime : undefined;
+    const endTime = opts.endTime > 0 ? opts.endTime : undefined;
     const firstWeekStartSec = BigInt(reportWeekStartSeconds(anchor));
-    const timeIndex =
-      groupCodes.length > 1 && opts.startTime > 0
-        ? await this.qq.findIndexPrefix('group_msg_table', ['40050'])
-        : undefined;
-    const indexClause = timeIndex ? ` INDEXED BY "${timeIndex.replaceAll('"', '""')}"` : '';
-    const allowed = new Set(groupCodes);
-    const mainConditions = timeIndex
-      ? timeConditions
-      : [`"40027" IN (${placeholders})`, ...timeConditions];
-    const mainParams: SqlValue[] = timeIndex
-      ? [firstWeekStartSec, ...timeParams]
-      : [firstWeekStartSec, ...groupCodes, ...timeParams];
-
-    const rows = await this.qq.query(
-      `SELECT "40027",
-              ("40050" - ?) / 604800 AS week,
-              COUNT(*)
-         FROM group_msg_table${indexClause}
-        WHERE ${mainConditions.join(' AND ')}
-        GROUP BY "40027", week`,
-      mainParams,
-    );
-
+    const hasSeqIndex = await this.qq.hasIndexPrefix('group_msg_table', ['40027', '40003']);
     const counts = new Map<string, { groupCode: string; week: number; count: number }>();
-    for (const row of rows) {
-      const groupCode = String(row[0] ?? '');
-      if (!allowed.has(groupCode)) continue;
-      const week = Number(row[1] ?? 0);
-      const count = Number(row[2] ?? 0);
-      if (count <= 0) continue;
+
+    const addBucket = (groupCode: string, week: number, delta: number): void => {
+      if (delta === 0) return;
       const key = `${groupCode}:${week}`;
       const existing = counts.get(key);
-      if (existing) existing.count += count;
-      else counts.set(key, { groupCode, week, count });
-    }
-
-    if (hasSyncCols) {
-      const syncConditions = [
-        `"40011" = 1`,
-        `"40012" = 1`,
-        `"40800" IS NULL`,
-        `"40027" IN (${placeholders})`,
-        ...timeConditions,
-      ];
-      const syncRows = await this.qq.query(
-        `SELECT "40027",
-                ("40050" - ?) / 604800 AS week,
-                COUNT(*)
-           FROM group_msg_table
-          WHERE ${syncConditions.join(' AND ')}
-          GROUP BY "40027", week`,
-        [firstWeekStartSec, ...groupCodes, ...timeParams],
-      );
-      for (const row of syncRows) {
-        const groupCode = String(row[0] ?? '');
-        const week = Number(row[1] ?? 0);
-        const key = `${groupCode}:${week}`;
-        const existing = counts.get(key);
-        if (!existing) continue;
-        existing.count -= Number(row[2] ?? 0);
+      if (existing) {
+        existing.count += delta;
         if (existing.count <= 0) counts.delete(key);
+      } else if (delta > 0) {
+        counts.set(key, { groupCode, week, count: delta });
+      }
+    };
+
+    // 逐群走 ("40027", "40003") 缩窗扫描，只碰目标 8 个群的行，避免误扫全库 1200 万行触发超时。
+    for (const groupCode of groupCodes) {
+      signal?.throwIfAborted();
+      if (hasSeqIndex) {
+        const range = await this.narrowInteractionSeqRange(groupCode, startTime, endTime);
+        if (range !== 'empty') {
+          const seqConds = [`"40027" = ?`, `"40003" > 0`, ...timeConditions];
+          const seqParams: SqlValue[] = [firstWeekStartSec, groupCode, ...timeParams];
+          if (range) {
+            seqConds.push(`"40003" >= ?`, `"40003" <= ?`);
+            seqParams.push(range.loSeq, range.hiSeq);
+          }
+          const rows = await this.qq.query(
+            `SELECT ("40050" - ?) / 604800 AS week, COUNT(*)
+               FROM group_msg_table
+              WHERE ${seqConds.join(' AND ')}
+              GROUP BY week`,
+            seqParams,
+          );
+          for (const row of rows) {
+            addBucket(groupCode, Number(row[0] ?? 0), Number(row[1] ?? 0));
+          }
+        }
+        const seqlessConds = [`"40027" = ?`, `("40003" = 0 OR "40003" IS NULL)`, ...timeConditions];
+        const seqlessRows = await this.qq.query(
+          `SELECT ("40050" - ?) / 604800 AS week, COUNT(*)
+             FROM group_msg_table
+            WHERE ${seqlessConds.join(' AND ')}
+            GROUP BY week`,
+          [firstWeekStartSec, groupCode, ...timeParams],
+        );
+        for (const row of seqlessRows) {
+          addBucket(groupCode, Number(row[0] ?? 0), Number(row[1] ?? 0));
+        }
+      } else {
+        const rows = await this.qq.query(
+          `SELECT ("40050" - ?) / 604800 AS week, COUNT(*)
+             FROM group_msg_table
+            WHERE "40027" = ? AND ${timeConditions.join(' AND ')}
+            GROUP BY week`,
+          [firstWeekStartSec, groupCode, ...timeParams],
+        );
+        for (const row of rows) {
+          addBucket(groupCode, Number(row[0] ?? 0), Number(row[1] ?? 0));
+        }
+      }
+
+      if (hasSyncCols) {
+        const syncConds = [
+          `"40027" = ?`,
+          `"40011" = 1`,
+          `"40012" = 1`,
+          `"40800" IS NULL`,
+          ...timeConditions,
+        ];
+        const syncRows = await this.qq.query(
+          `SELECT ("40050" - ?) / 604800 AS week, COUNT(*)
+             FROM group_msg_table
+            WHERE ${syncConds.join(' AND ')}
+            GROUP BY week`,
+          [firstWeekStartSec, groupCode, ...timeParams],
+        );
+        for (const row of syncRows) {
+          addBucket(groupCode, Number(row[0] ?? 0), -Number(row[1] ?? 0));
+        }
       }
     }
 
-    return [...counts.values()];
+    return [...counts.values()].filter((item) => item.count > 0);
   }
 
   /**
