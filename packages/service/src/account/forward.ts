@@ -24,6 +24,7 @@ import {
   type RenderElement,
 } from './msg_view';
 import { mediaElementFromRenderElement, type MediaElement } from './media_url';
+import { matchesMediaElement } from '../common/media_match';
 import { sourceVersionHash } from './collection_capture';
 
 export function forwardCacheIdentity(row: MsgCacheRecord, depth = 0): string {
@@ -53,7 +54,7 @@ export interface FetchedForwardRecord {
 }
 
 export class ForwardMsgService {
-  private readonly fetchedMedia = new Map<string, Map<string, MediaElement>>();
+  private readonly fetchedMedia = new Map<string, Map<string, MediaElement[]>>();
   private readonly snapshots = new Map<string, FetchedForwardRecord[]>();
 
   constructor(
@@ -107,8 +108,9 @@ export class ForwardMsgService {
       this.snapshots.set(resId, structuredClone(records));
       if (this.snapshots.size > 4) this.snapshots.delete(this.snapshots.keys().next().value!);
     }
-    const media = new Map<string, MediaElement>();
+    const media = new Map<string, MediaElement[]>();
     for (const row of records) {
+      let list = media.get(row.msgId);
       for (const element of row.elements) {
         if (
           element.type !== 'file' &&
@@ -117,16 +119,11 @@ export class ForwardMsgService {
           element.type !== 'ptt'
         )
           continue;
-        const token = element.data.fileToken;
-        const kind = element.type === 'bubbleVideo' ? 'video' : element.type;
-        const mediaElement = mediaElementFromRenderElement(element);
-        if (token) media.set(JSON.stringify([row.msgId, kind, token]), mediaElement);
-        // 本片与封面标识独立，转发中的多段视频也不能互相覆盖。
-        if (kind === 'video' && mediaElement.videoToken)
-          media.set(
-            JSON.stringify([row.msgId, 'video-cover', mediaElement.videoToken]),
-            mediaElement,
-          );
+        if (!list) {
+          list = [];
+          media.set(row.msgId, list);
+        }
+        list.push(mediaElementFromRenderElement(element));
       }
     }
     this.fetchedMedia.delete(resId);
@@ -149,15 +146,16 @@ export class ForwardMsgService {
     token: string,
     videoPart?: 'original' | 'cover',
   ): MediaElement | undefined {
-    const media = this.fetchedMedia.get(resId);
-    const original =
-      videoPart === 'cover' ? undefined : media?.get(JSON.stringify([msgId, kind, token]));
-    return (
-      original ??
-      (kind === 'video' && videoPart !== 'original'
-        ? media?.get(JSON.stringify([msgId, 'video-cover', token]))
-        : undefined)
-    );
+    if (!token || (kind !== 'video' && kind !== 'file' && kind !== 'ptt')) return undefined;
+    const list = this.fetchedMedia.get(resId)?.get(msgId);
+    if (!list?.length) return undefined;
+    if (kind === 'video' && videoPart === undefined) {
+      return (
+        list.find((item) => matchesMediaElement(item, 'video', token, 'original')) ??
+        list.find((item) => matchesMediaElement(item, 'video', token, 'cover'))
+      );
+    }
+    return list.find((item) => matchesMediaElement(item, kind, token, videoPart));
   }
 
   /** 转发快照常常没有昵称；本地资料优先，缺项仍保留快照，不为显示名称联网。 */

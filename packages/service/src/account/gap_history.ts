@@ -20,13 +20,7 @@ import type { AccountSession } from '@weq/account';
 import type { MsgDecoration } from '@weq/codec';
 import { measureMessageWork, type StorageOptimizationListener } from '@weq/db';
 import type { NtHelperBinding } from '@weq/native';
-import {
-  decode,
-  decodeMessage,
-  fetchC2cHistoryRaw,
-  fetchGroupHistoryRaw,
-  PUSH_MSG_BODY,
-} from '@weqbot/protocol';
+import { decodeMessage, fetchC2cHistoryRaw, fetchGroupHistoryRaw } from '@weqbot/protocol';
 import type { SpecialMessageKind } from '@weqbot/protocol/message-fallbacks';
 import {
   renderDecodedElements,
@@ -37,6 +31,7 @@ import { PROTOCOL_DECODE_VERSION, RoamMsgCacheDb, type SentFileRecord } from './
 import type { UnreadSequenceRange } from './unread_info';
 import type { DeletedMsgStore } from './deleted_msgs';
 import { mediaElementFromRenderElement, type MediaElement } from './media_url';
+import { matchesMediaElement } from '../common/media_match';
 import { withRoamingRequest } from '../common/roaming_request_queue';
 import { logErrorContext, getLogger } from '../common/logger';
 import { existsSync, statfsSync } from 'node:fs';
@@ -173,84 +168,11 @@ function projectSpecialMessage(
   }
 }
 
-function mediaSourceGroup(msgType: number | undefined, group: unknown) {
+export function mediaSourceGroup(msgType: number | undefined, group: unknown) {
   if (msgType === 166) return null;
   return msgType === 141 && typeof group === 'number' && Number.isSafeInteger(group) && group > 0
     ? group
     : undefined;
-}
-
-/** 仅按当前消息恢复媒体来源和旧版漏掉的封面尺寸，不改写缓存。 */
-function restoreMediaDetails(message: GapFetchedMessage, element: MediaElement): void {
-  const privateMedia =
-    message.kind === 'c2c' &&
-    /^u_[A-Za-z0-9_-]+$/.test(message.conv) &&
-    ['video', 'bubbleVideo', 'ptt'].includes(element.kind);
-  const bind = (group: number | null | undefined) => {
-    if (!privateMedia || group === undefined) return;
-    if (group === null) element.privateRoute = { peerUid: message.conv };
-    else if (Number.isSafeInteger(group) && group > 0)
-      element.privateRoute = { peerUid: message.conv, tempGroupId: group };
-  };
-  bind(message.mediaTempGroupId);
-  const missingCover =
-    element.kind === 'video' &&
-    element.videoToken &&
-    element.imgWidth === undefined &&
-    element.imgHeight === undefined;
-  if (
-    (!missingCover && (!privateMedia || element.privateRoute)) ||
-    !element.fileToken ||
-    message.sourceFormat !== 'protocol' ||
-    !message.protocolRaw ||
-    message.localSent
-  )
-    return;
-  try {
-    const raw = Buffer.from(message.protocolRaw, 'base64');
-    const decoded = decodeMessage(raw);
-    const { contentHead, responseHead } = decode(PUSH_MSG_BODY, raw) as {
-      contentHead?: { newId?: bigint };
-      responseHead?: { forward?: { tempGroupUin?: number } };
-    };
-    if (
-      String(decoded.head.msgId) !== message.msgId &&
-      (!contentHead?.newId || String(contentHead.newId) !== message.msgId)
-    )
-      return;
-    if (
-      String(decoded.head.sequence) !== message.msgSeq ||
-      String(decoded.head.timestamp) !== message.sendTime
-    )
-      return;
-    const original = decoded.elements.find(
-      (item) =>
-        item.kind === element.kind &&
-        item.fileToken === element.fileToken &&
-        (!element.videoToken || item.videoToken === element.videoToken),
-    );
-    if (!original) return;
-    if (
-      privateMedia &&
-      !element.privateRoute &&
-      (decoded.sender.uid === message.conv || decoded.session.uid === message.conv) &&
-      (!message.senderUid || decoded.sender.uid === message.senderUid)
-    ) {
-      bind(mediaSourceGroup(decoded.head.msgType, responseHead?.forward?.tempGroupUin));
-    }
-    if (
-      missingCover &&
-      typeof original?.imgWidth === 'number' &&
-      original.imgWidth > 0 &&
-      typeof original.imgHeight === 'number' &&
-      original.imgHeight > 0
-    ) {
-      element.imgWidth = original.imgWidth;
-      element.imgHeight = original.imgHeight;
-    }
-  } catch {
-    // 原包残缺时沿用现有元数据，不能借用本片或相邻视频的尺寸。
-  }
 }
 
 export function toGapMessage(
@@ -261,12 +183,14 @@ export function toGapMessage(
 ): GapFetchedMessage {
   const { head, sender, dress } = decoded;
   const decoration = renderProtocolMessageDecoration(dress);
+  const resolvedTempGroup =
+    tempSourceGroupCode ?? (decoded.session as { tempGroupUin?: number }).tempGroupUin;
   const mediaTempGroupId =
     kind === 'c2c' &&
     decoded.elements.some(
       (item) => item.kind === 'video' || item.kind === 'bubbleVideo' || item.kind === 'ptt',
     )
-      ? mediaSourceGroup(head.msgType, tempSourceGroupCode)
+      ? mediaSourceGroup(head.msgType, resolvedTempGroup)
       : undefined;
   return {
     kind,
@@ -576,23 +500,20 @@ export class GapHistoryService {
   ): Promise<{ element: MediaElement; conv: 'c2c' | 'group' } | null> {
     const gap = await this.findByMsgId(msgId);
     if (!gap) return null;
-    const el = gap.elements.find((item) => {
-      if (item.type === 'video' || item.type === 'bubbleVideo')
-        return (
-          kind === 'video' &&
-          (!token ||
-            (videoPart !== 'cover' && item.data?.fileToken === token) ||
-            (videoPart !== 'original' && item.data?.videoToken === token))
-        );
-      return (
-        (item.type === 'ptt' || item.type === 'file') &&
-        item.type === kind &&
-        (!token || item.data?.fileToken === token)
-      );
-    });
+    const el = gap.elements.find((item) => matchesMediaElement(item, kind, token, videoPart));
     if (!el) return null;
     const element = mediaElementFromRenderElement(el);
-    restoreMediaDetails(gap, element);
+    const privateMedia =
+      gap.kind === 'c2c' &&
+      /^u_[A-Za-z0-9_-]+$/.test(gap.conv) &&
+      (element.kind === 'video' || element.kind === 'bubbleVideo' || element.kind === 'ptt');
+    if (privateMedia && gap.mediaTempGroupId !== undefined) {
+      if (gap.mediaTempGroupId === null) {
+        element.privateRoute = { peerUid: gap.conv };
+      } else if (Number.isSafeInteger(gap.mediaTempGroupId) && gap.mediaTempGroupId > 0) {
+        element.privateRoute = { peerUid: gap.conv, tempGroupId: gap.mediaTempGroupId };
+      }
+    }
     return { element, conv: gap.kind };
   }
 

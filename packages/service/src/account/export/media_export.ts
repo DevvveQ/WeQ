@@ -18,6 +18,7 @@
 import { copyFile, mkdir, unlink, writeFile } from 'node:fs/promises';
 import { basename, extname, join } from 'node:path';
 import type { Element } from '@weq/codec';
+import { matchesMediaElement } from '../../common/media_match';
 import type { MsgService } from '../msg';
 import type { GapHistoryService } from '../gap_history';
 import type { MediaDownloadService } from '../media_download';
@@ -545,8 +546,7 @@ async function findRawElement(
   kind: 'video' | 'file' | 'ptt',
 ): Promise<Element | null> {
   ctx.msgs.exportSignal?.throwIfAborted();
-  const matchesToken = (item: { fileToken?: string }) =>
-    !ref.fileToken || item.fileToken === ref.fileToken;
+  const token = ref.fileToken || '';
   if (
     ref.forwardMsgId &&
     ctx.msgs.findForwardedMediaElement &&
@@ -560,11 +560,13 @@ async function findRawElement(
       ref.fileToken,
       'original',
     );
-    if (forwarded && matchesToken(forwarded as { fileToken?: string })) return forwarded;
+    if (forwarded && matchesMediaElement(forwarded, kind, token, 'original')) return forwarded;
   }
   if (ref.forwardElement) {
     const element = mediaElementFromRenderElement(ref.forwardElement);
-    return matchesToken(element) ? (element as unknown as Element) : null;
+    return matchesMediaElement(element, kind, token, 'original')
+      ? (element as unknown as Element)
+      : null;
   }
   let raw: Awaited<ReturnType<MsgService['getRawElements']>>;
   try {
@@ -573,11 +575,7 @@ async function findRawElement(
     raw = null;
   }
   if (raw) {
-    const matches = raw.elements.filter(
-      (e) =>
-        (e.kind === kind || (kind === 'video' && e.kind === 'bubbleVideo')) &&
-        matchesToken(e as { fileToken?: string }),
-    );
+    const matches = raw.elements.filter((e) => matchesMediaElement(e, kind, token, 'original'));
     // Older records can lack a token. Only then is a filename our best evidence.
     const el =
       matches.find((e) => stemOf((e as { fileName?: string }).fileName ?? '') === ref.stem) ??
@@ -587,10 +585,10 @@ async function findRawElement(
   }
   const gap = ctx.gapHistory;
   if (!gap) return null;
-  const hit = await gap.findMediaElement(ref.msgId, kind, ref.fileToken || '', 'original');
+  const hit = await gap.findMediaElement(ref.msgId, kind, token, 'original');
   if (
     !hit ||
-    !matchesToken(hit.element) ||
+    !matchesMediaElement(hit.element, kind, token, 'original') ||
     hit.conv !== ctx.kind ||
     (hit.element.privateRoute && hit.element.privateRoute.peerUid !== ctx.conv)
   )

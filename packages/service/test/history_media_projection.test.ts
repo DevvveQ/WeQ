@@ -18,7 +18,7 @@ import {
   toGapMessage,
   type GapFetchedMessage,
 } from '../src/account/gap_history';
-import { RoamMsgCacheDb } from '../src/account/roam_msg_cache';
+import { PROTOCOL_DECODE_VERSION, RoamMsgCacheDb } from '../src/account/roam_msg_cache';
 import { renderDecodedElements } from '../src/account/msg_view';
 import {
   mediaElementFromRenderElement,
@@ -133,7 +133,11 @@ it.each([11, 12, 14])(
     expect(row).toMatchObject({ msgId: '900001', msgRandom: '701', mediaTempGroupId: 70001 });
     const kind = businessType === 12 ? 'ptt' : 'video';
     const token = kind === 'video' ? 'movie' : 'voice';
-    for (const input of [row, { ...old, msgId: row.msgId }, { ...row, protocolRaw: undefined }]) {
+    for (const input of [
+      row,
+      { ...old, msgId: row.msgId, decodeVersion: PROTOCOL_DECODE_VERSION - 1 },
+      { ...row, protocolRaw: undefined },
+    ]) {
       const history = await openHistory(input);
       const found = await history.findMediaElement(input.msgId, kind, token);
       expect(found?.element.privateRoute).toEqual({ peerUid: 'u_synthetic', tempGroupId: 70001 });
@@ -165,7 +169,7 @@ it('旧缓存原包的目标、消息、时间或媒体标识冲突时不借用�
     { protocolRaw: '//8=' },
     { elements: [{ ...item, data: { ...item.data, videoToken: 'wrong' } }] },
   ]) {
-    const row = { ...old, ...patch };
+    const row = { ...old, decodeVersion: PROTOCOL_DECODE_VERSION - 1, ...patch };
     const history = await openHistory(row);
     const found = await history.findMediaElement(row.msgId, 'video', 'movie');
     expect(found?.element.fileToken).toBe('movie');
@@ -358,9 +362,12 @@ it('兼容旧泡泡缓存的序号字节表和 Buffer JSON，坏数据不生成�
 });
 
 it.each(['matching', 'wrong-cover', 'wrong-video', 'wrong-message', 'broken', 'missing'])(
-  '旧投影缺少封面尺寸时仅从相同消息、原片和封面恢复（%s）',
+  '旧投影缺少封面尺寸时仅在 parseProtocolMessage 重解中从相同消息、原片和封面恢复（%s）',
   async (scenario) => {
-    const row = protocolMessage(21);
+    const row: GapFetchedMessage = {
+      ...protocolMessage(21),
+      decodeVersion: PROTOCOL_DECODE_VERSION - 1,
+    };
     const item = row.elements[0]!;
     if (item.type !== 'video') throw Error('缺少测试视频');
     delete item.data.imgWidth;
@@ -374,13 +381,18 @@ it.each(['matching', 'wrong-cover', 'wrong-video', 'wrong-message', 'broken', 'm
     const found = await history.findMediaElement(row.msgId, 'video', item.data.videoToken);
     expect(found?.element.fileToken).toBe(item.data.fileToken);
     const cover = videoCoverFromElement(found!.element);
-    if (scenario === 'matching') expect(cover).toMatchObject({ width: 180, height: 320 });
-    else {
+    if (scenario === 'matching') {
+      expect(cover).toMatchObject({ width: 180, height: 320 });
+      expect((await history.findByMsgId(row.msgId))?.elements[0]?.data).toMatchObject({
+        imgWidth: 180,
+        imgHeight: 320,
+      });
+    } else {
       expect(cover).not.toHaveProperty('width');
       expect(cover).not.toHaveProperty('height');
+      expect((await history.findByMsgId(row.msgId))?.elements[0]?.data).not.toHaveProperty(
+        'imgWidth',
+      );
     }
-    expect((await history.findByMsgId(row.msgId))?.elements[0]?.data).not.toHaveProperty(
-      'imgWidth',
-    );
   },
 );

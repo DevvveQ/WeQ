@@ -7,6 +7,7 @@ import {
   type GroupMsg,
 } from '@weq/db';
 import {
+  createInitialMessageReadController,
   createNtMsgDbHook,
   setInitialMessageReadCheck,
   setProxyMessageReadSharing,
@@ -386,4 +387,46 @@ it('整页读取途中退出，返回后不继续同序号边界补查和后续�
   await pending;
   expect(f.boundary).not.toHaveBeenCalled();
   expect(f.notify).not.toHaveBeenCalled();
+});
+
+it('支持通过显式 options 注入 initialRead 控制器与 proxyReadSharing，不依赖全局 WeakMap', async () => {
+  let seq = 0n;
+  const readWatermarks = vi.fn(async () => [
+    { chatType: 2, targetUid: '100', msgSeq: seq, sendTime: 1n },
+  ]);
+  const listAfter = vi.fn(async () => [{ msgSeq: 1n, msgId: 1n, sendTime: 2n } as GroupMsg]);
+  const session = {
+    msgDbPath: change.dbPath,
+    recentContacts: { listSeqWatermarks: readWatermarks },
+    groupMsgs: { listAfter, listBySeqsInPartition: vi.fn(async () => []) },
+  } as unknown as AccountSession;
+
+  let ready = false;
+  const controller = createInitialMessageReadController(() => ready);
+  const firstNotify = vi.fn();
+  const secondNotify = vi.fn();
+  const first = createNtMsgDbHook(
+    session,
+    { onDbChanged: () => {}, onNewMessages: firstNotify },
+    { initialRead: controller, proxyReadSharing: () => true },
+  );
+  const second = createNtMsgDbHook(
+    session,
+    { onDbChanged: () => {}, onNewMessages: secondNotify },
+    { initialRead: controller, proxyReadSharing: () => true },
+  );
+  hooks.push(first, second);
+  await turn();
+  expect(readWatermarks).not.toHaveBeenCalled();
+
+  ready = true;
+  await controller.resume();
+  expect(readWatermarks).toHaveBeenCalledTimes(1);
+
+  seq = 1n;
+  const observed = { ...change, observation: {} };
+  await Promise.all([first.onDbFileChangeHook(observed), second.onDbFileChangeHook(observed)]);
+  expect(listAfter).toHaveBeenCalledTimes(1);
+  expect(firstNotify).toHaveBeenCalledTimes(1);
+  expect(secondNotify).toHaveBeenCalledTimes(1);
 });

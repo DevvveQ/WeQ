@@ -56,7 +56,7 @@ export function renderProtocolMessageDecoration(dress: DecodedDress) {
 interface BaseRenderData {
   /** Original SDK element retained for native-history projections and export. */
   nativeElement?: unknown;
-  elementId?: bigint;
+  elementId?: string;
   isSender?: boolean;
   subType?: number;
   /**
@@ -276,7 +276,7 @@ export interface RenderFaceElement {
     superEmojiFlag1?: number;
     superEmojiFlag2?: number;
     innerId?: string;
-    surpriseId?: Uint8Array;
+    surpriseId?: string;
     superEmojiFlag3?: number;
     superEmojiFlag4?: number;
     canChain?: boolean;
@@ -300,11 +300,11 @@ export interface RenderReplyElement {
     origSenderUin: number;
     origMsgTime: number;
     // origReceiverUin: number;
-    origMsgId: bigint;
+    origMsgId: string;
     origMsgIndex: number;
     /** The quoted message's elements, already mapped to render view ({type,data}). */
     origElements: RenderElement[];
-    replyOrigMsgIdRef?: bigint;
+    replyOrigMsgIdRef?: string;
     replyTextSummary?: string;
     authoredPreview?: true;
   };
@@ -360,7 +360,7 @@ export interface RenderGrayTipGroupElement {
     muteInfo?: {
       operator?: { uid?: string };
       mutedUser?: { uid?: string; groupNick?: string };
-      timestamp?: bigint;
+      timestamp?: string;
       duration?: number;
     };
     /** 提示所指的群名称（改群名 / 跨群邀请时才有）。 */
@@ -648,6 +648,22 @@ function toHex(bytes: Uint8Array | undefined): string {
   return out;
 }
 
+/** 源头将 BigInt/数值 ID 归一化为 JSON 安全的字符串。 */
+function toIdString(value: unknown): string | undefined {
+  if (typeof value === 'bigint') return value.toString();
+  if (typeof value === 'string') return value;
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  return undefined;
+}
+
+function toHexStringOpt(value: unknown): string | undefined {
+  if (value instanceof Uint8Array) {
+    const hex = toHex(value);
+    return hex || undefined;
+  }
+  return typeof value === 'string' && value ? value : undefined;
+}
+
 const observedElements = new WeakMap<Element[], RenderElement[] | null>();
 
 /** Register rows read once by the shared message watcher. */
@@ -669,6 +685,15 @@ export function renderDecodedElements(elements: Record<string, unknown>[]): Rend
     if (el.kind === 'reply') {
       const { kind: _kind, origElements, ...rest } = el;
       const data: Record<string, unknown> = { ...rest };
+      const elementId = toIdString(rest.elementId);
+      if (elementId !== undefined) data.elementId = elementId;
+      else delete data.elementId;
+      if (rest.origMsgId !== undefined) data.origMsgId = toIdString(rest.origMsgId) ?? '0';
+      if (rest.replyOrigMsgIdRef !== undefined) {
+        const ref = toIdString(rest.replyOrigMsgIdRef);
+        if (ref !== undefined) data.replyOrigMsgIdRef = ref;
+        else delete data.replyOrigMsgIdRef;
+      }
       if (Array.isArray(origElements)) {
         data.origElements = renderDecodedElements(origElements as Record<string, unknown>[]);
       }
@@ -740,7 +765,11 @@ export function toRenderElements(elements: Element[]): RenderElement[] {
         // Element 联合已被上面的 case 穷尽；真跑到这里说明 codec 新增了 kind
         // 而这里没跟上，原样透传避免整条消息渲染失败。
         const { kind, ...rest } = el as Extract<Element, { kind: string }>;
-        return { type: kind, data: rest } as unknown as RenderElement;
+        const elementId = toIdString((rest as { elementId?: unknown }).elementId);
+        return {
+          type: kind,
+          data: { ...rest, ...(elementId !== undefined ? { elementId } : {}) },
+        } as unknown as RenderElement;
       }
     }
   });
@@ -753,7 +782,7 @@ function mapText(el: TextElement): RenderTextElement {
     data: {
       textContent: el.textContent,
       ...(urlVerify ? { urlVerify } : {}),
-      elementId: el.elementId,
+      elementId: toIdString(el.elementId),
       isSender: el.isSender,
       subType: el.subType,
     },
@@ -766,7 +795,7 @@ function mapAt(el: AtElement): RenderAtElement {
     data: {
       textContent: el.textContent,
       atTargetUid: el.atTargetUid,
-      elementId: el.elementId,
+      elementId: toIdString(el.elementId),
       isSender: el.isSender,
       subType: el.subType,
     },
@@ -794,7 +823,7 @@ function mapPic(el: PicElement): RenderPicElement {
       originalUrl: el.originalUrl,
       summary: el.summary,
       // cdnHost: el.cdnHost,
-      elementId: el.elementId,
+      elementId: toIdString(el.elementId),
       isSender: el.isSender,
       subType: el.subType,
       filePath: el.filePath,
@@ -829,7 +858,7 @@ function mapFile(el: FileElement): RenderFileElement {
       // transferVersion: el.transferVersion,
       // transferState: el.transferState,
       // videoToken: el.videoToken,
-      elementId: el.elementId,
+      elementId: toIdString(el.elementId),
       isSender: el.isSender,
       subType: el.subType,
     },
@@ -848,7 +877,10 @@ function mapVideo(
   if (el.kind === 'bubbleVideo') {
     // 保留泡泡模板等独有字段，字节值与普通视频统一为可跨 JSON 往返的十六进制。
     const { kind, ...data } = el;
-    return { type: kind, data: { ...data, ...hashes } };
+    return {
+      type: kind,
+      data: { ...data, ...hashes, elementId: toIdString(el.elementId) },
+    };
   }
   return {
     type: 'video',
@@ -875,7 +907,7 @@ function mapVideo(
       storeId: el.storeId,
       fileFlag45415: el.fileFlag45415,
       // secondExpireTimestamp: el.secondExpireTimestamp,
-      elementId: el.elementId,
+      elementId: toIdString(el.elementId),
       isSender: el.isSender,
       subType: el.subType,
     },
@@ -911,7 +943,7 @@ function mapPtt(el: PttElement): RenderPttElement {
       // transferState: el.transferState,
       // picTransferState: el.picTransferState,
       // transferVersion: el.transferVersion,
-      elementId: el.elementId,
+      elementId: toIdString(el.elementId),
       isSender: el.isSender,
       subType: el.subType,
     },
@@ -930,12 +962,12 @@ function mapFace(el: FaceElement): RenderFaceElement {
       // superEmojiFlag1: el.superEmojiFlag1,
       // superEmojiFlag2: el.superEmojiFlag2,
       innerId: el.innerId,
-      surpriseId: el.surpriseId,
+      surpriseId: toHexStringOpt(el.surpriseId),
       // superEmojiFlag3: el.superEmojiFlag3,
       // superEmojiFlag4: el.superEmojiFlag4,
       canChain: el.canChain,
       interactiveFaceCombo: el.interactiveFaceCombo,
-      elementId: el.elementId,
+      elementId: toIdString(el.elementId),
       isSender: el.isSender,
       subType: el.subType,
     },
@@ -966,16 +998,18 @@ function mapReply(el: ReplyElement): RenderReplyElement {
       origSenderUin: el.origSenderUin,
       origMsgTime: el.origMsgTime,
       // origReceiverUin: el.origReceiverUin,
-      origMsgId: el.origMsgId,
+      origMsgId: toIdString(el.origMsgId) ?? '0',
       origMsgIndex: el.origMsgIndex,
       // origElements arrive as raw ElementWire (no kind/type); decode then map
       // to the same render view ({type,data}) the main elements use so the
       // front-end reply quote can render them with the shared element renderer.
       origElements: toRenderElements((el.origElements ?? []).map((w) => decodeElement(w as never))),
-      // replyOrigMsgIdRef: el.replyOrigMsgIdRef,
+      ...(el.replyOrigMsgIdRef !== undefined
+        ? { replyOrigMsgIdRef: toIdString(el.replyOrigMsgIdRef) }
+        : {}),
       ...(replyTextSummary ? { replyTextSummary } : {}),
       ...(hasAuthoredReplyPreview(el) ? { authoredPreview: true } : {}),
-      elementId: el.elementId,
+      elementId: toIdString(el.elementId),
       isSender: el.isSender,
       subType: el.subType,
     },
@@ -1021,7 +1055,7 @@ function mapGrayTipRevoke(el: GrayTipRevokeElement): RenderGrayTipRevokeElement 
       recallRevokeNick: el.recallRevokeNick,
       recallElements: el.recallElements,
       ...(draft ? { recallDraftElements: draft } : {}),
-      elementId: el.elementId,
+      elementId: toIdString(el.elementId),
       isSender: el.isSender,
       subType: el.subType,
     },
@@ -1045,7 +1079,7 @@ function mapGrayTipPoke(el: GrayTipPokeElement): RenderGrayTipPokeElement {
       actionTarget: el.actionTarget,
       actionAttributes: el.actionAttributes,
       grayTipReserved: el.grayTipReserved,
-      elementId: el.elementId,
+      elementId: toIdString(el.elementId),
       isSender: el.isSender,
       subType: el.subType,
     },
@@ -1053,6 +1087,15 @@ function mapGrayTipPoke(el: GrayTipPokeElement): RenderGrayTipPokeElement {
 }
 
 function mapGrayTipGroup(el: GrayTipGroupElement): RenderGrayTipGroupElement {
+  const muteInfo = el.muteInfo
+    ? (() => {
+        const { timestamp, ...rest } = el.muteInfo;
+        return {
+          ...rest,
+          ...(timestamp !== undefined ? { timestamp: toIdString(timestamp) } : {}),
+        };
+      })()
+    : undefined;
   return {
     type: 'grayTipGroup',
     data: {
@@ -1063,9 +1106,9 @@ function mapGrayTipGroup(el: GrayTipGroupElement): RenderGrayTipGroupElement {
       user2Uid: el.user2Uid,
       user2Nick: el.user2Nick,
       user2GroupNick: el.user2GroupNick,
-      muteInfo: el.muteInfo,
+      muteInfo,
       groupTipGroupName: el.groupTipGroupName,
-      elementId: el.elementId,
+      elementId: toIdString(el.elementId),
       isSender: el.isSender,
       subType: el.subType,
     },
@@ -1082,7 +1125,7 @@ function mapGrayTipXml(el: GrayTipXmlElement): RenderGrayTipXmlElement {
       actionInitiator: el.actionInitiator,
       actionTarget: el.actionTarget,
       actionAttributes: el.actionAttributes,
-      elementId: el.elementId,
+      elementId: toIdString(el.elementId),
       isSender: el.isSender,
       subType: el.subType,
     },
@@ -1094,7 +1137,7 @@ function mapArk(el: ArkElement): RenderArkElement {
     type: 'ark',
     data: {
       arkData: el.arkData,
-      elementId: el.elementId,
+      elementId: toIdString(el.elementId),
       isSender: el.isSender,
       subType: el.subType,
     },
@@ -1115,7 +1158,7 @@ function mapMface(el: MfaceElement): RenderMfaceElement {
       previewWidth: el.previewWidth,
       previewHeight: el.previewHeight,
       isAnimated: el.isAnimated,
-      elementId: el.elementId,
+      elementId: toIdString(el.elementId),
       isSender: el.isSender,
       subType: el.subType,
     },
@@ -1131,7 +1174,7 @@ function mapMarkdown(el: MarkdownElement): RenderMarkdownElement {
       // markdownFlag48703: el.markdownFlag48703,
       markdownTextSummary: el.markdownTextSummary,
       flashTransferInfo: el.flashTransferInfo,
-      elementId: el.elementId,
+      elementId: toIdString(el.elementId),
       isSender: el.isSender,
       subType: el.subType,
     },
@@ -1145,7 +1188,7 @@ function mapMultiMsg(el: MultiMsgElement): RenderMultiMsgElement {
       resId: el.resId,
       xmlContent: el.xmlContent,
       sessionId: el.sessionId,
-      elementId: el.elementId,
+      elementId: toIdString(el.elementId),
       isSender: el.isSender,
       subType: el.subType,
     },
@@ -1169,7 +1212,7 @@ function mapInlineKeyboard(el: InlineKeyboardElement): RenderInlineKeyboardEleme
         )
         .filter((row) => row.length > 0),
       botAppId: el.keyboardBotAppId?.toString() ?? '',
-      elementId: el.elementId,
+      elementId: toIdString(el.elementId),
       isSender: el.isSender,
       subType: el.subType,
     },
@@ -1184,7 +1227,7 @@ function mapCall(el: CallElement): RenderCallElement {
       duration: el.duration,
       callMethod: el.callMethod,
       callSummary: el.callSummary,
-      elementId: el.elementId,
+      elementId: toIdString(el.elementId),
       isSender: el.isSender,
       subType: el.subType,
     },
@@ -1201,7 +1244,7 @@ function mapWallet(el: WalletElement): RenderWalletElement {
       walletRedbagType: el.walletRedbagType,
       walletDesignatedUin: el.walletDesignatedUin,
       walletExt: el.walletExt,
-      elementId: el.elementId,
+      elementId: toIdString(el.elementId),
       isSender: el.isSender,
       subType: el.subType,
     },
@@ -1218,7 +1261,7 @@ function mapOnlineFile(el: OnlineFileElement): RenderOnlineFileElement {
       imgWidth: el.imgWidth,
       imgHeight: el.imgHeight,
       fileToken: el.fileToken,
-      elementId: el.elementId,
+      elementId: toIdString(el.elementId),
       isSender: el.isSender,
       subType: el.subType,
     },
@@ -1233,7 +1276,7 @@ function mapOnlineFolder(el: OnlineFolderElement): RenderOnlineFolderElement {
       filePath: el.filePath,
       fileSize: el.fileSize,
       fileToken: el.fileToken,
-      elementId: el.elementId,
+      elementId: toIdString(el.elementId),
       isSender: el.isSender,
       subType: el.subType,
     },
@@ -1250,7 +1293,7 @@ function mapEmojiBounce(el: EmojiBounceElement): RenderEmojiBounceElement {
       emojiBounceDetail: el.emojiBounceDetail,
       emojiBounceTextSummary: el.emojiBounceTextSummary,
       emojiBouncePcText: el.emojiBouncePcText,
-      elementId: el.elementId,
+      elementId: toIdString(el.elementId),
       isSender: el.isSender,
       subType: el.subType,
     },
@@ -1271,7 +1314,7 @@ function mapQqDynamic(el: QqDynamicElement): RenderQqDynamicElement {
       dynamicPublisherUid: el.dynamicPublisherUid,
       dynamicMeta: el.dynamicMeta,
       dynamicTags: el.dynamicTags,
-      elementId: el.elementId,
+      elementId: toIdString(el.elementId),
       isSender: el.isSender,
       subType: el.subType,
     },
@@ -1283,7 +1326,7 @@ function mapShareLocation(el: ShareLocationElement): RenderShareLocationElement 
     type: 'shareLocation',
     data: {
       shareLocationText: el.shareLocationText,
-      elementId: el.elementId,
+      elementId: toIdString(el.elementId),
       isSender: el.isSender,
       subType: el.subType,
     },
@@ -1297,7 +1340,7 @@ function mapGrayTipFileRecv(el: GrayTipFileRecvElement): RenderGrayTipFileRecvEl
       fileName: el.fileName,
       fileSize: el.fileSize,
       fileToken: el.fileToken,
-      elementId: el.elementId,
+      elementId: toIdString(el.elementId),
       isSender: el.isSender,
       subType: el.subType,
     },
@@ -1309,7 +1352,7 @@ function mapGrayTipTempSession(el: GrayTipTempSessionElement): RenderGrayTipTemp
     type: 'grayTipTempSession',
     data: {
       tempSessionGroupCode: el.tempSessionGroupCode,
-      elementId: el.elementId,
+      elementId: toIdString(el.elementId),
       isSender: el.isSender,
       subType: el.subType,
     },
@@ -1323,7 +1366,7 @@ function mapUnknown(el: UnknownElement): RenderUnknownElement {
     data: {
       elementType: el.elementType,
       ...(typeof protocolTag === 'string' && protocolTag ? { protocolTag } : {}),
-      elementId: el.elementId,
+      elementId: toIdString(el.elementId),
       isSender: el.isSender,
       subType: el.subType,
     },

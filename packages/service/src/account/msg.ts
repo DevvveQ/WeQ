@@ -17,6 +17,7 @@ import type { ForwardCacheKind } from '@weq/db';
 
 import { withMessageRegex } from './regex_search';
 import { displayGroupName } from '../common/display_name';
+import { matchesMediaElement, matchesMediaElementKind } from '../common/media_match';
 import { createHash } from 'node:crypto';
 import type { AccountSession } from '@weq/account';
 import {
@@ -2601,13 +2602,7 @@ function findMediaInCache(
   videoPart?: 'original' | 'cover',
   depth = 0,
 ): Element | null {
-  const matchesToken = (e: Element): boolean => {
-    const el = e as { fileToken?: string; videoToken?: string };
-    return (
-      (videoPart !== 'cover' && el.fileToken === token) ||
-      (videoPart !== 'original' && mediaKind === 'video' && el.videoToken === token)
-    );
-  };
+  const matchesToken = (e: Element): boolean => matchesMediaElement(e, mediaKind, token, videoPart);
   const byId = walkCache(
     records,
     mediaKind,
@@ -2638,8 +2633,7 @@ function walkCache(
       for (const wire of rec.elements) {
         try {
           const el = decodeElement(wire as never);
-          if (el.kind === mediaKind || (mediaKind === 'video' && el.kind === 'bubbleVideo'))
-            out.push(el);
+          if (matchesMediaElementKind(el, mediaKind)) out.push(el);
         } catch {
           /* skip an element the codec can't parse — others may still match */
         }

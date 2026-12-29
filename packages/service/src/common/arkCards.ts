@@ -20,6 +20,8 @@ export {
   resolveGiftArk,
 } from './giftArk';
 export type { GiftArk } from './giftArk';
+export { locationCoordinate, locationPoint, readLocationArk } from './location_ark';
+export type { LocationArk, LocationPoint } from './location_ark';
 
 export type LayoutKind = 'contact' | 'news' | 'appBlock' | 'mediaBlock' | 'generic';
 

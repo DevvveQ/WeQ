@@ -1744,7 +1744,7 @@ export class MessageSendService {
               {
                 type: 'file',
                 data: {
-                  elementId: 0n,
+                  elementId: '0',
                   isSender: true,
                   subType: 0,
                   fileName: result.fileName,
@@ -2028,7 +2028,7 @@ export class MessageSendService {
               {
                 type: 'file',
                 data: {
-                  elementId: 0n,
+                  elementId: '0',
                   isSender: true,
                   subType: 0,
                   fileName: result.fileName,
@@ -2225,7 +2225,7 @@ export class MessageSendService {
                 {
                   type: 'file',
                   data: {
-                    elementId: 0n,
+                    elementId: '0',
                     isSender: true,
                     subType: 0,
                     fileName: params.file.fileName,

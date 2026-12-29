@@ -6,7 +6,7 @@ import { createSqliteStub, closeAllFixtureDbs, fixtureDb } from '@weq/testkit';
 import type { Platform } from '@weq/platform';
 import type { AccountSession } from '@weq/account';
 import { GapHistoryService, type GapFetchedMessage } from '../src/account/gap_history';
-import { RoamMsgCacheDb } from '../src/account/roam_msg_cache';
+import { PROTOCOL_DECODE_VERSION, RoamMsgCacheDb } from '../src/account/roam_msg_cache';
 import { DeletedMsgStore } from '../src/account/deleted_msgs';
 import { MsgService } from '../src/account/msg';
 import { UserConfigService } from '../src/bootstrap/user_config';
@@ -231,7 +231,7 @@ it('旧 v3 漫游缓存按 protocolRaw 自动重解去掉方括号超级表情�
   expect(restored?.elements).toMatchObject([
     { type: 'face', data: { faceId: 497, faceText, AniStickerId: '99', subType: 3 } },
   ]);
-  expect(restored?.decodeVersion).toBe(4);
+  expect(restored?.decodeVersion).toBe(PROTOCOL_DECODE_VERSION);
 });
 
 it('消息详情仅取撤回缓存，一次索引读取保持协议优先与原生采纳状态', async () => {
@@ -749,7 +749,7 @@ describe('offline roaming timeline cache pages', () => {
         {
           type: 'file',
           data: {
-            elementId: 0n,
+            elementId: '0',
             fileName: 'master.mp3',
             filePath: '',
             fileSize: 6_900_000,
@@ -774,7 +774,7 @@ describe('offline roaming timeline cache pages', () => {
         {
           type: 'file',
           data: {
-            elementId: 0n,
+            elementId: '0',
             fileName: 'other.mp3',
             filePath: '',
             fileSize: 1024,
