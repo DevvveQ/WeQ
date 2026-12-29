@@ -244,6 +244,7 @@ it('群通知只在打开时读取；空闲期间无轮询，在线刷新失败�
     'group',
     'filteredGroup',
   ]);
+  expect(f.utils.account.listGroupNotifies.invalidate).toHaveBeenCalledTimes(1);
   expect(inbox?.error).toBe('服务端限制');
   expect(inbox?.operations).toHaveLength(2);
 });

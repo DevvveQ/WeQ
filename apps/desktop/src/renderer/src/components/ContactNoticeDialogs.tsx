@@ -58,6 +58,56 @@ function ContactNoticeBackButton({ onBack }: { onBack: () => void }) {
   );
 }
 
+const REFRESH_DONE_HINT_MS = 2000;
+
+/** 手动刷新反馈：旋转按钮配合页头状态文案，避免接口快返回或无新通知时看起来无响应。 */
+function useNoticeRefreshFeedback(refreshing: boolean, hasError: boolean, resetKey?: string) {
+  const [phase, setPhase] = useState<'idle' | 'pending' | 'done'>('idle');
+  const sawRefreshing = useRef(false);
+
+  useEffect(() => {
+    setPhase('idle');
+    sawRefreshing.current = false;
+  }, [resetKey]);
+
+  useEffect(() => {
+    if (phase !== 'pending') return;
+    if (refreshing) {
+      sawRefreshing.current = true;
+      return;
+    }
+    if (!sawRefreshing.current) return;
+    sawRefreshing.current = false;
+    setPhase(hasError ? 'idle' : 'done');
+  }, [phase, refreshing, hasError]);
+
+  useEffect(() => {
+    if (phase !== 'done') return;
+    const timer = window.setTimeout(() => setPhase('idle'), REFRESH_DONE_HINT_MS);
+    return () => window.clearTimeout(timer);
+  }, [phase]);
+
+  const status: 'idle' | 'refreshing' | 'done' =
+    phase === 'pending' && refreshing ? 'refreshing' : phase === 'done' ? 'done' : 'idle';
+
+  const trigger = (run: () => void) => {
+    sawRefreshing.current = false;
+    setPhase('pending');
+    run();
+  };
+
+  return { status, trigger };
+}
+
+function noticeRefreshMeta(status: 'idle' | 'refreshing' | 'done') {
+  if (status === 'idle') return null;
+  return (
+    <span role="status" aria-live="polite">
+      {status === 'refreshing' ? '正在刷新…' : '已刷新'}
+    </span>
+  );
+}
+
 export type NoticeProfileHandler = (
   user: User,
   anchor: { x: number; y: number },
@@ -347,12 +397,10 @@ function GroupNoticeDialogBody({
     reported.current = sequence;
     onViewed(sequence);
   }, [activity.enabled, sequence, onViewed]);
+  const refreshing = Boolean(onlineInbox?.loading);
+  const refreshFeedback = useNoticeRefreshFeedback(refreshing, Boolean(inbox.error));
   if (!open) return null;
-  const emptyTitle = inbox.error
-    ? '暂无本地群通知'
-    : onlineInbox?.loading
-      ? '正在读取群通知'
-      : '暂无群通知';
+  const emptyTitle = inbox.error ? '暂无本地群通知' : refreshing ? '正在读取群通知' : '暂无群通知';
   return (
     <section
       ref={panel}
@@ -366,6 +414,7 @@ function GroupNoticeDialogBody({
         title={APP_NAVIGATION['group-notice'].label}
         icon={<GroupNoticeIcon size={15} aria-hidden />}
         leading={<ContactNoticeBackButton onBack={onClose} />}
+        meta={noticeRefreshMeta(refreshFeedback.status)}
         onClose={!singleColumn ? onClose : undefined}
         closeLabel="关闭群通知"
         actions={
@@ -373,12 +422,13 @@ function GroupNoticeDialogBody({
             <button
               type="button"
               className="weq-page-close"
-              title="刷新群通知"
+              title={refreshing ? '正在刷新…' : '刷新群通知'}
               aria-label="刷新群通知"
-              disabled={onlineInbox.loading}
-              onClick={onlineInbox.onRefresh}
+              aria-busy={refreshing || undefined}
+              disabled={refreshing}
+              onClick={() => refreshFeedback.trigger(() => onlineInbox.onRefresh?.())}
             >
-              <RefreshCw size={16} aria-hidden />
+              <RefreshCw size={16} className={refreshing ? 'weq-spin' : undefined} aria-hidden />
             </button>
           )
         }
@@ -1035,6 +1085,14 @@ function ContactNoticesPanelBody({
     return items;
   }, [tab, friendBound.cards, groupBound.cards]);
 
+  const friendFailure = friendError || activeFriendInbox.error;
+  const groupFailure = groupError || activeGroupInbox.error;
+  const friendLoading = Boolean(friendInbox?.loading);
+  const groupLoading = Boolean(groupInbox?.loading);
+  const refreshing = (showFriend && friendLoading) || (showGroup && groupLoading);
+  const hasVisibleError = Boolean((showFriend && friendFailure) || (showGroup && groupFailure));
+  const refreshFeedback = useNoticeRefreshFeedback(refreshing, hasVisibleError, tab);
+
   if (!open) return null;
 
   const friendCount = friendBound.cards.length + friendBound.remaining.length;
@@ -1045,10 +1103,6 @@ function ContactNoticesPanelBody({
       : tab === 'group'
         ? groupCount === 0
         : friendCount === 0 && groupCount === 0;
-  const friendFailure = friendError || activeFriendInbox.error;
-  const groupFailure = groupError || activeGroupInbox.error;
-  const friendLoading = Boolean(friendInbox?.loading);
-  const groupLoading = Boolean(groupInbox?.loading);
   const friendEmptyTitle = friendFailure
     ? '暂无本地好友通知'
     : friendLoading
@@ -1103,7 +1157,6 @@ function ContactNoticesPanelBody({
   const canRefreshFriend = showFriend && Boolean(friendInbox?.onRefresh);
   const canRefreshGroup = showGroup && Boolean(groupInbox?.onRefresh);
   const canRefresh = canRefreshFriend || canRefreshGroup;
-  const refreshing = (showFriend && friendLoading) || (showGroup && groupLoading);
   const refreshLabel =
     tab === 'friend' ? '刷新好友通知' : tab === 'group' ? '刷新群通知' : '刷新通知';
 
@@ -1120,6 +1173,7 @@ function ContactNoticesPanelBody({
         title="通知"
         icon={<Bell size={15} aria-hidden />}
         leading={<ContactNoticeBackButton onBack={onClose} />}
+        meta={noticeRefreshMeta(refreshFeedback.status)}
         onClose={!singleColumn ? onClose : undefined}
         closeLabel="关闭通知"
         actions={
@@ -1197,15 +1251,18 @@ function ContactNoticesPanelBody({
               <button
                 type="button"
                 className="weq-page-close"
-                title={refreshLabel}
+                title={refreshing ? '正在刷新…' : refreshLabel}
                 aria-label={refreshLabel}
+                aria-busy={refreshing || undefined}
                 disabled={refreshing}
-                onClick={() => {
-                  if (canRefreshFriend) friendInbox?.onRefresh?.();
-                  if (canRefreshGroup) groupInbox?.onRefresh?.();
-                }}
+                onClick={() =>
+                  refreshFeedback.trigger(() => {
+                    if (canRefreshFriend) friendInbox?.onRefresh?.();
+                    if (canRefreshGroup) groupInbox?.onRefresh?.();
+                  })
+                }
               >
-                <RefreshCw size={16} aria-hidden />
+                <RefreshCw size={16} className={refreshing ? 'weq-spin' : undefined} aria-hidden />
               </button>
             ) : null}
           </>

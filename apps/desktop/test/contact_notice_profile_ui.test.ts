@@ -430,4 +430,64 @@ describe('通知头像名片入口', () => {
     act(() => closeBtn!.click());
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+  it('手动刷新通知展示旋转加载、正在刷新与已刷新反馈，失败时不误报已刷新', () => {
+    vi.useFakeTimers();
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    cleanups.push(() => {
+      act(() => root.unmount());
+      host.remove();
+      vi.useRealTimers();
+    });
+    const refreshFriend = vi.fn();
+    const render = (loading: boolean, error?: string) =>
+      act(() =>
+        root.render(
+          h(ContactNoticesPanel, {
+            open: true,
+            tab: 'friend',
+            onTabChange: vi.fn(),
+            friendRequests: [friend],
+            groupRequests: [],
+            friendInbox: { operations: [], loading, error, onRefresh: refreshFriend },
+            groupInbox: { operations: [], loading: false },
+            onClose: vi.fn(),
+          }),
+        ),
+      );
+
+    render(false);
+    const button = () =>
+      host.querySelector<HTMLButtonElement>('button[aria-label="刷新好友通知"]')!;
+    expect(button().getAttribute('aria-busy')).toBeNull();
+    expect(button().querySelector('svg')?.classList.contains('weq-spin')).toBe(false);
+    expect(host.querySelector('.weq-page-meta')).toBeNull();
+
+    act(() => button().click());
+    expect(refreshFriend).toHaveBeenCalledTimes(1);
+    render(true);
+    expect(button().disabled).toBe(true);
+    expect(button().getAttribute('aria-busy')).toBe('true');
+    expect(button().title).toBe('正在刷新…');
+    expect(button().querySelector('svg')?.classList.contains('weq-spin')).toBe(true);
+    expect(host.querySelector('.weq-page-meta [role="status"]')?.textContent).toBe('正在刷新…');
+
+    render(false);
+    expect(button().disabled).toBe(false);
+    expect(button().getAttribute('aria-busy')).toBeNull();
+    expect(button().querySelector('svg')?.classList.contains('weq-spin')).toBe(false);
+    expect(host.querySelector('.weq-page-meta [role="status"]')?.textContent).toBe('已刷新');
+
+    act(() => {
+      vi.advanceTimersByTime(2100);
+    });
+    expect(host.querySelector('.weq-page-meta')).toBeNull();
+
+    act(() => button().click());
+    render(true);
+    render(false, '网络受限');
+    expect(host.querySelector('.weq-page-meta')).toBeNull();
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe('网络受限');
+  });
 });

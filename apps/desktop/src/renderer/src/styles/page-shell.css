@@ -75,10 +75,16 @@ html[data-theme='dark'] .weq-page-head {
   cursor: pointer;
 }
 
-.weq-page-back:hover,
-.weq-page-close:hover {
+.weq-page-back:hover:not(:disabled),
+.weq-page-close:hover:not(:disabled) {
   background: color-mix(in srgb, var(--weq-accent-effective) 12%, transparent);
   color: var(--weq-fg-primary);
+}
+
+.weq-page-back:disabled,
+.weq-page-close:disabled {
+  cursor: default;
+  opacity: 0.55;
 }
 
 .weq-page-back:focus-visible,

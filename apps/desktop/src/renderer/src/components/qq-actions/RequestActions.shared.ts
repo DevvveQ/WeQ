@@ -108,7 +108,11 @@ export function useOnlineNoticeInbox(
         errors.push(error);
       }
     }
-    void utils.account.listBuddyRequests.invalidate();
+    try {
+      await utils.account.listBuddyRequests.invalidate();
+    } catch {
+      /* 本地查询自身保留读取错误提示。 */
+    }
     if (errors.length) throw errors[0];
   });
   const actionHere =
@@ -299,6 +303,11 @@ export function useGroupNoticeInbox(
         } catch (error) {
           errors.push(error);
         }
+      }
+      try {
+        await utils.account.listGroupNotifies.invalidate();
+      } catch {
+        /* 本地查询自身保留读取错误提示。 */
       }
       if (errors.length) throw errors[0];
     },
