@@ -1,9 +1,9 @@
-import { basename } from 'node:path';
+import { basename, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AccountSession } from '@weq/account';
 
 const fs = vi.hoisted(() => ({
-  files: new Map<string, { size: number; mtimeMs: number }>(),
+  files: new Map<string, { size: number; mtimeMs: number; dev?: bigint; ino?: bigint }>(),
   listener: undefined as ((event: string, filename: string | null) => void) | undefined,
   close: vi.fn(),
   failWatch: false,
@@ -44,6 +44,84 @@ afterEach(() => {
 });
 
 describe('数据库文件变化监听', () => {
+  it('挂载时记录共享索引，停用期间换新则补读一次，忙时保留待处理基线', async () => {
+    vi.useFakeTimers();
+    const dbPath = '/fixture/nt_msg.db';
+    const index = (ino: bigint) =>
+      fs.files.set('nt_msg.db-shm', { size: 32768, mtimeMs: 7, dev: 2n, ino });
+    const baselineChanged = vi.fn((_path: string, id?: string) => id === '2:41');
+    const beforeChange = vi.fn().mockReturnValueOnce(false).mockReturnValue(true);
+    const service = new DbWatchService({ baselineChanged, beforeChange });
+    const hook = vi.fn();
+    const mount = () => service.mount({ dbPath, onDbFileChangeHook: hook });
+    try {
+      index(40n);
+      const original = mount();
+      expect(baselineChanged.mock.calls).toEqual([[resolve(dbPath), '2:40']]);
+      await vi.advanceTimersByTimeAsync(1200);
+      expect(hook).not.toHaveBeenCalled();
+      expect(beforeChange).not.toHaveBeenCalled();
+      original.unmount();
+      index(41n);
+      mount();
+      expect(baselineChanged).toHaveBeenLastCalledWith(resolve(dbPath), '2:41');
+      await vi.advanceTimersByTimeAsync(100);
+      expect(beforeChange).toHaveBeenCalledOnce();
+      expect(hook).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(beforeChange).toHaveBeenCalledTimes(2);
+      expect(hook).toHaveBeenCalledOnce();
+      expect(hook.mock.calls[0]![0]).toMatchObject({ delta: 0 });
+      await vi.advanceTimersByTimeAsync(2100);
+      expect(hook).toHaveBeenCalledOnce();
+    } finally {
+      service.dispose();
+    }
+  });
+
+  it('共享索引大小和时间相同也识别换新，同轮多个任务等同一次连接刷新，拒绝时下轮补读', async () => {
+    vi.useFakeTimers();
+    const dbPath = '/fixture/nt_msg.db';
+    const index = (ino: bigint) =>
+      fs.files.set('nt_msg.db-shm', { size: 32768, mtimeMs: 7, dev: 2n, ino });
+    index(40n);
+    const ready = Promise.withResolvers<boolean>();
+    const beforeChange = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(ready.promise);
+    const service = new DbWatchService({ beforeChange });
+    const call = vi.fn();
+    const other = vi.fn();
+    service.mount({ dbPath, onDbFileChangeHook: call });
+    const handle = service.mount({ dbPath, onDbFileChangeHook: other });
+    try {
+      index(41n);
+      service.pollNow();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(beforeChange.mock.calls).toEqual([[resolve(dbPath), '2:41']]);
+      expect(call).not.toHaveBeenCalled();
+      service.pollNow();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(beforeChange).toHaveBeenCalledTimes(2);
+      expect(call).not.toHaveBeenCalled();
+      handle.unmount();
+      ready.resolve(true);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(other).not.toHaveBeenCalled();
+      expect(call).toHaveBeenCalledOnce();
+      expect(call.mock.calls[0]![0]).toMatchObject({
+        total: 32768,
+        prevTotal: 32768,
+        delta: 0,
+        files: [{ name: 'nt_msg.db-shm', size: 32768, mtimeMs: 7 }],
+      });
+      expect(JSON.stringify(call.mock.calls[0]![0])).not.toContain('2:41');
+      service.pollNow();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(call).toHaveBeenCalledOnce();
+    } finally {
+      service.dispose();
+    }
+  });
+
   it('活跃库的事件不会放慢另一个未收到事件的库的轮询', async () => {
     vi.useFakeTimers();
     const service = new DbWatchService();

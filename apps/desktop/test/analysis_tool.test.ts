@@ -445,3 +445,24 @@ it('历史仅号成员以真实 QQ 号生成请求，不将选择器键伪造为
     f.close();
   }
 });
+
+it('群聊分析默认保留所有消息，主动排除选项与精确选区共存且不带入好友分析', async () => {
+  const f = mount({ kind: 'group', groupCode: '777' }, ['1', '4'], false);
+  try {
+    expect(f.button('全部保留').getAttribute('aria-checked')).toBe('true');
+    act(() => f.button('排除已确认').click());
+    expect(f.host.textContent).toContain('证据冲突时保留');
+    await act(async () => f.button('生成报告').click());
+    expect(f.generate.mock.calls[0]?.[0].scope).toMatchObject({
+      excludeBots: true,
+      messageIds: ['1', '4'],
+    });
+    act(() => f.button('好友分析').click());
+    expect(f.host.querySelector('[aria-label="机器人消息"]')).toBeNull();
+    act(() => f.chooseObject('u_friend_0').click());
+    await act(async () => f.button('生成报告').click());
+    expect(f.generate.mock.calls[1]?.[0].scope).not.toHaveProperty('excludeBots');
+  } finally {
+    f.close();
+  }
+});

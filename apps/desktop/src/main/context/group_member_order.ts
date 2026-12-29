@@ -5,6 +5,7 @@ import { profileTimeSeconds } from '@weqbot/protocol/profile-values';
 import type { GroupMember } from '@weq/db';
 import type { ContactMetricRows } from '@weq/service';
 import { isNonPersonalContact, isPersonalContactMetric } from '../../shared/contact_metric_policy';
+import { currentNoticeMembers } from '../../shared/member_notice_identity';
 import { holdTaskOnPage } from '../task_page';
 import { resolveDistinctFriendRemark } from '../../shared/group_member_profile';
 import {
@@ -58,18 +59,29 @@ async function rosterProfiles(
     ['age', 'birthday', 'intimacy', 'sigUpdateTime'].includes(sort) ||
     isPersonalContactMetric(sort);
   const profiles = new Map<string, MemberProfile>();
+  const mismatches = new Set<string>();
   for (let offset = 0; offset < members.length; offset += 400) {
-    const ids = members.slice(offset, offset + 400).map(({ uid }) => uid);
+    const numbers = new Map(members.slice(offset, offset + 400).map(({ uid, uin }) => [uid, uin]));
+    const ids = [...numbers.keys()];
     const rows = full
       ? await services.profile.profilesByUids(ids)
       : await services.profile.memberNamesByUids(ids);
-    for (const row of rows) profiles.set(row.uid, row);
+    for (const row of rows) {
+      const number = numbers.get(row.uid);
+      if (number === undefined || mismatches.has(row.uid)) continue;
+      if (row.uin > 0n && number > 0n && row.uin !== number) {
+        // 同 UID 包含其他号码，任何排序都只使用本群资料，避免切换排序后串人。
+        mismatches.add(row.uid);
+        profiles.delete(row.uid);
+      } else profiles.set(row.uid, row);
+    }
   }
-  return profiles;
+  return { profiles, mismatches };
 }
 
-async function activeRoster(services: AccountServices, groupCode: string) {
+async function activeRoster(services: AccountServices, groupCode: string, notices = false) {
   const rows = await services.groupInfo.listMembersInGroup(BigInt(groupCode), -1);
+  if (notices) return [...currentNoticeMembers(groupCode, rows).values()];
   const members = new Map<string, GroupMember>();
   for (const row of rows) {
     if (row.uid.trim() && row.uin > 0n && row.memberFlag !== 1 && !members.has(row.uid))
@@ -215,6 +227,7 @@ export async function listOrderedGroupMembers(
     groupCode: string;
     keyword: string;
     relationship?: GroupMemberRelationshipFilter;
+    noticeView?: 'all' | 'qqMarked';
     selfUin?: string;
     sort: GroupMemberSort;
     descending: boolean;
@@ -228,7 +241,7 @@ export async function listOrderedGroupMembers(
   const directory = services.contactDirectory;
   const needBuddies = relationship !== 'all' || sort === 'remark';
   const [roster, detail, buddies] = await Promise.all([
-    activeRoster(services, groupCode),
+    activeRoster(services, groupCode, Boolean(input.noticeView)),
     services.groupInfo.getGroupDetail(BigInt(groupCode)),
     needBuddies && typeof services.profile.listBuddies === 'function'
       ? services.profile.listBuddies()
@@ -245,16 +258,21 @@ export async function listOrderedGroupMembers(
           .map((row) => String(row.uin)),
       )
     : undefined;
+  // 先按群资料里的原始关注标记筛选，再排序分页。标记可能和好友特别关心重叠。
+  const source =
+    input.noticeView === 'qqMarked'
+      ? roster.filter((member) => member.specialConcerned === 2)
+      : roster;
   const candidates =
     relationship === 'all'
-      ? roster
-      : roster.filter((member) => {
+      ? source
+      : source.filter((member) => {
           const uin = String(member.uin);
           if ((selfUid && member.uid === selfUid) || (selfUin && uin === selfUin)) return false;
           const isFriend = Boolean(buddyUids?.has(member.uid) || buddyUins?.has(uin));
           return relationship === 'friend' ? isFriend : !isFriend;
         });
-  const [profiles, metrics, times, affinities] = await Promise.all([
+  const [{ profiles, mismatches }, metrics, times, affinities] = await Promise.all([
     rosterProfiles(services, candidates, sort),
     isGroupMemberOnlineSort(sort) && directory
       ? directory.cache.rowsFor(
@@ -285,7 +303,10 @@ export async function listOrderedGroupMembers(
       return [];
     const birth =
       sort === 'age' || sort === 'birthday' ? contactBirth(profile ?? {}, reference) : undefined;
-    const inapplicable = isPersonalContactMetric(sort) && isNonPersonalContact(profile);
+    const inapplicable =
+      (isPersonalContactMetric(sort) && isNonPersonalContact(profile)) ||
+      (mismatches.has(member.uid) &&
+        (isGroupMemberOnlineSort(sort) || sort === 'lastMessageAt' || sort === 'affinity'));
     const uin = String(member.uin);
     const isSelf = Boolean((selfUid && member.uid === selfUid) || (selfUin && uin === selfUin));
     const isFriend =
@@ -330,9 +351,11 @@ export async function listOrderedGroupMembers(
       .map(({ member, name, birth, value, inapplicable, isFriend, isSelf }) => ({
         member: groupMemberToWire(member),
         displayName: name,
+        ...(mismatches.has(member.uid) ? { profileMismatch: true } : {}),
         remark: profiles.get(member.uid)?.remark,
         nick: member.nick.trim() || profiles.get(member.uid)?.nick,
         isBot: profiles.get(member.uid)?.isBot || undefined,
+        botProfileType: profiles.get(member.uid)?.extInfo?.botType,
         sortDetail: inapplicable
           ? null
           : orderDetail(sort, value, { birth, displayName: name, isFriend, isSelf }),
@@ -454,7 +477,10 @@ export function startGroupMemberOrderTask(
       const members = roster.filter((row) => {
         if (String(row.uin) === scope.uin || !/^u_[\w-]+$/.test(row.uid)) return false;
         if (friendUids && !friendUids.has(row.uid)) return false;
-        return !isNonPersonalContact(profiles?.get(row.uid));
+        return (
+          !profiles?.mismatches.has(row.uid) &&
+          !isNonPersonalContact(profiles?.profiles.get(row.uid))
+        );
       });
       const rows = await directory.cache.rowsFor(
         members.flatMap(({ uid, uin }) => [`friend:${uid}`, `friend:${uin}`]),

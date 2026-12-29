@@ -1,10 +1,11 @@
 import type { AccountSession } from '@weq/account';
 import type { MsgCacheRecord } from '@weq/codec';
 import { UidMap, type UserProfile } from '@weq/db';
-import { encode, LONG_MSG_RESULT, RECV_LONG_MSG_RESP } from '@weqbot/protocol';
+import { encode, LONG_MSG_RESULT, RECV_LONG_MSG_RESP, UPLOAD_MSG_INFO } from '@weqbot/protocol';
 import { gzipSync } from 'node:zlib';
 import { expect, it, vi } from 'vitest';
 import { ForwardMsgService } from '../src/account/forward';
+import { MsgService } from '../src/account/msg';
 
 function fixture(records: MsgCacheRecord[] = []) {
   const profilesByUids = vi.fn(async (_uids: string[]) => [
@@ -125,6 +126,95 @@ it('在线私聊转发保留引用所需的发送方序号和昵称，优先使�
   expect(await f.service.fetchForExport('fixture')).toEqual(viewed);
   expect(f.sendPacket).toHaveBeenCalledOnce();
   await expect(f.service.fetchRemote('other-card')).rejects.toThrow('资源与请求不一致');
+});
+
+it('合并转发的本地缓存按原片与封面分别查询，冲突时不取前一段视频', async () => {
+  const service = Object.assign(Object.create(MsgService.prototype), {
+    listForward: async () => [
+      {
+        msgId: 701n,
+        elements: [
+          { elementType: 5, fileName: 'one.mp4', fileToken: 'first', videoToken: 'shared' },
+          { elementType: 5, fileName: 'two.mp4', fileToken: 'shared', videoToken: 'second-cover' },
+        ],
+      },
+    ],
+  }) as MsgService;
+  expect(
+    await service.findForwardedMediaElement('c2c', 2n, 701n, 'video', 'shared', 'original'),
+  ).toMatchObject({ fileName: 'two.mp4' });
+  expect(
+    await service.findForwardedMediaElement('c2c', 2n, 701n, 'video', 'shared', 'cover'),
+  ).toMatchObject({ fileName: 'one.mp4' });
+  expect(
+    await service.findForwardedMediaElement('c2c', 2n, 701n, 'video', 'first', 'cover'),
+  ).toBeNull();
+});
+
+it.each([11, 14])('合成转发记录 %i 中原片与封面使用各自的标识和子消息', async (businessType) => {
+  const f = fixture();
+  const file = (fileName: string, fileUuid: string) => ({
+    index: {
+      info: { fileName, fileSize: 100, time: 1, width: 64, height: 128, original: 1 },
+      fileUuid,
+      storeId: 1,
+    },
+  });
+  const pbElem = encode(UPLOAD_MSG_INFO, {
+    msgInfoBody: [file('movie.mp4', 'movie'), file('cover.jpg', 'poster')],
+  });
+  const payload = encode(LONG_MSG_RESULT, {
+    action: [
+      {
+        actionCommand: 'MultiMsg',
+        actionData: {
+          msgBody: [
+            {
+              responseHead: { fromUin: 10002, fromUid: 'u_friend' },
+              contentHead: {
+                msgType: 166,
+                msgId: 701,
+                sequence: 7,
+                ntMsgSeq: 90,
+                timestamp: 1700000000,
+              },
+              body: {
+                richText: { elems: [{ commonElem: { serviceType: 48, businessType, pbElem } }] },
+              },
+            },
+          ],
+        },
+      },
+    ],
+  });
+  f.sendPacket.mockResolvedValue(
+    Buffer.from(
+      encode(RECV_LONG_MSG_RESP, { result: { resId: 'fixture', payload: gzipSync(payload) } }),
+    ),
+  );
+  const [row] = await f.service.fetchRemote('fixture');
+  expect(row?.msgId).toBe('701');
+  for (const [token, part] of [
+    ['movie', 'original'],
+    ['poster', 'cover'],
+  ] as const) {
+    const hit = f.service.getFetchedMedia('fixture', '701', 'video', token, part);
+    expect(hit).toMatchObject({
+      kind: businessType === 14 ? 'bubbleVideo' : 'video',
+      fileToken: 'movie',
+      videoToken: 'poster',
+    });
+    expect(f.service.getFetchedMedia('fixture', '702', 'video', token, part)).toBeUndefined();
+    expect(
+      f.service.getFetchedMedia(
+        'fixture',
+        '701',
+        'video',
+        token,
+        part === 'cover' ? 'original' : 'cover',
+      ),
+    ).toBeUndefined();
+  }
 });
 
 it('资料查询失败仍返回原记录，不让缺少昵称阻断聊天记录加载', async () => {

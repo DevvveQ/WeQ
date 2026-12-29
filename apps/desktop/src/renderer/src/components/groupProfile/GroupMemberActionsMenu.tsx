@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
-import { UserRoundPlus, UserX, UsersRound } from 'lucide-react';
+import { BellRing, UserRoundPlus, UserX, UsersRound } from 'lucide-react';
 import type { GroupMemberRelationshipFilter } from '../../../../shared/group_member_order';
 import { useGroupFriendSources } from '../../hooks/useGroupFriendSources';
 import type { GroupConversation, GroupMember } from '../../im-template/template/types';
 import { ConversationActionsMenu, type ConversationMenuAction } from '../ConversationActionsMenu';
 import { NumericText } from '../NumericText';
 import { GroupCardMemberList } from './GroupCardMemberList';
+import { MemberNoticeList } from './MemberNoticeList';
 
 export function GroupMemberActionsMenu({
   conversation,
@@ -24,8 +25,13 @@ export function GroupMemberActionsMenu({
 }) {
   const sources = useGroupFriendSources(conversation.id);
   const { data, scope } = sources;
-  const [list, setList] = useState<'friends' | 'nonfriends' | 'addedFriends' | null>(null);
+  const [list, setList] = useState<'friends' | 'nonfriends' | 'addedFriends' | 'notices' | null>(
+    null,
+  );
   useEffect(() => setList(null), [scope]);
+
+  if (list === 'notices')
+    return <MemberNoticeList groupCode={conversation.id} anchor={menu.anchor} onClose={onClose} />;
 
   if (list) {
     return (
@@ -78,6 +84,12 @@ export function GroupMemberActionsMenu({
           reason: sources.reason,
           keepOpen: true,
           action: () => sources.activate(() => setList('addedFriends')),
+        },
+        {
+          label: '特别关注与屏蔽',
+          icon: <BellRing size={15} />,
+          keepOpen: true,
+          action: () => setList('notices'),
         },
         ...actions,
       ]}

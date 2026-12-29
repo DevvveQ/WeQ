@@ -29,7 +29,12 @@ import { networkFetch } from '@weq/network';
 
 import type { AccountSession } from '@weq/account';
 import { dressKind, getDefaultClientIdentity, type UserDressUsingResult } from '@weqbot/protocol';
-import { WebCredentialProvider } from './web/credential';
+import { WebAuthError, WebCredentialProvider } from './web/credential';
+import {
+  OptionalOnlineRead,
+  OptionalReadCooldown,
+  requireCurrentRead,
+} from './optional_online_read';
 import type { WebNative } from './web/credential';
 import type { FriendDress } from './web/friend_dress';
 import { getSelfDress } from './web/self_dress';
@@ -46,7 +51,11 @@ const SCREEN = 22;
 
 const VIP_DOMAIN = 'vip.qq.com';
 
+const snapshots = new WeakMap<AccountSession, OptionalOnlineRead<HomeDressSnapshot>>();
+
 export interface HomeDressSnapshot {
+  /** 最近一次完整读取的时间（毫秒），本地选择通话背景不刷新此字段。 */
+  fetchedAt?: number;
   widgetUrl: string;
   cardUrl: string;
   cardVideoUrl: string;
@@ -163,37 +172,62 @@ export async function fetchHomeDress(
   seedPskey?: Record<string, string>,
   onSeedInvalidated?: (domain: string) => void,
   credentialProvider?: WebCredentialProvider,
+  options?: { generation?: number; current: () => boolean; startupCache?: HomeDressSnapshot },
 ): Promise<HomeDressSnapshot> {
-  const logger = getLogger().child({ scope: 'home-dress', accountUin: session.context.uin });
-  const uin = session.context.uin;
-
-  // ---- 1. 自己的装扮 ----
-  // seed 票据是登录时收下的，p_skey 服务端时效很短，落盘那份很可能已经过期。过期的 seed
-  // 会短路掉 WebCredentialProvider 的 hook 查询（见 credential.ts 的 seedPskey），让本来
-  // 能成功的在线实例也抓不到，且失败是静默的。所以 seed 失败后丢掉 seed 重试一次走活 hook。
-  // 不按时间戳判过期 —— p_skey 的真实 TTL 没有可靠依据，宁可多一次往返也别硬编码猜测值。
-  let self: Awaited<ReturnType<typeof getSelfDress>>;
-  try {
-    self = await getSelfDress(
-      await resolveCred(nt, uin, pid, seedPskey, onSeedInvalidated, credentialProvider),
-    );
-  } catch (e) {
-    if (!seedPskey) throw e;
-    logger.warn('self dress failed with seeded pskey; retrying via live hook', {
-      event: 'home-dress-seed-retry',
-      pid,
-      ...logErrorContext(e),
-    });
-    // 既然这份 seed 用不了就把落盘那份也删掉（见 `clearLoginPskey`）—— 这里的 cgi 不
-    // 会报 `WebAuthError`，所以 provider 的失效回调不会触发，得自己删。留着只会让下次
-    // 开账号又先白失败一轮；代价是以后多打一次 hook 而已。
-    if (credentialProvider) credentialProvider.invalidate(VIP_DOMAIN);
-    else if (seedPskey[VIP_DOMAIN]) dropSeededDomain(onSeedInvalidated, VIP_DOMAIN);
-    self = await getSelfDress(
-      await resolveCred(nt, uin, pid, undefined, onSeedInvalidated, credentialProvider),
-    );
+  const current = options?.current ?? (() => true);
+  requireCurrentRead(current());
+  const cached = options?.startupCache;
+  if (cached?.fetchedAt) {
+    const age = Date.now() - cached.fetchedAt;
+    if (age >= 0 && age < 6 * 60 * 60 * 1000) return cached;
   }
+  let reads = snapshots.get(session);
+  if (!reads) {
+    reads = new OptionalOnlineRead<HomeDressSnapshot>(
+      0,
+      new OptionalReadCooldown(session.context.uin, 'own-dress'),
+    );
+    snapshots.set(session, reads);
+  }
+  return reads.read(
+    JSON.stringify([pid, options?.generation]),
+    async () => {
+      const uin = session.context.uin;
+      const credential = await resolveCred(
+        nt,
+        uin,
+        pid,
+        seedPskey,
+        onSeedInvalidated,
+        credentialProvider,
+      );
+      requireCurrentRead(current());
+      reads.requireReady();
+      let self: Awaited<ReturnType<typeof getSelfDress>>;
+      try {
+        self = await getSelfDress(credential);
+      } catch (error) {
+        // 可选装饰查询只尝试一次。被限流或普通网络失败不代表原有授权已失效。
+        if (error instanceof WebAuthError && current()) {
+          if (credentialProvider) credentialProvider.invalidate(VIP_DOMAIN);
+          else if (seedPskey?.[VIP_DOMAIN]) dropSeededDomain(onSeedInvalidated, VIP_DOMAIN);
+        }
+        throw error;
+      }
+      requireCurrentRead(current());
+      return buildSnapshot(session, self, current);
+    },
+    current,
+  );
+}
 
+async function buildSnapshot(
+  session: AccountSession,
+  self: Awaited<ReturnType<typeof getSelfDress>>,
+  current: () => boolean,
+) {
+  const uin = session.context.uin;
+  const logger = getLogger().child({ scope: 'home-dress', accountUin: uin });
   const pick = (appId: number) => self.items.find((i) => i.appId === appId);
 
   const widgetItem = pick(WIDGET);
@@ -212,6 +246,7 @@ export async function fetchHomeDress(
     resolveCardVideoUrl(cardItem?.itemId ?? 0),
   ]);
 
+  requireCurrentRead(current());
   // ---- 3. 个性标签（本地 profile_info.db，无需网络）----
   let tags: string[] = [];
   try {
@@ -255,7 +290,8 @@ export async function fetchHomeDress(
   // 通话背景：静态图一列，动态视频在 extraimage.images 里（以 .mp4 结尾）。
   // 与聊天背景同理，目录段不一定是 itemId，所以只认接口给的完整 URL。
   // 无论有没有设，都记下「这一项查过了」——通话时据此决定要不要再联网。
-  snapshot.callBgCheckedAt = Date.now();
+  snapshot.fetchedAt = Date.now();
+  snapshot.callBgCheckedAt = snapshot.fetchedAt;
   if (callBgItem?.itemId) {
     snapshot.callBgId = callBgItem.itemId;
     if (callBgItem.name) snapshot.callBgName = callBgItem.name;

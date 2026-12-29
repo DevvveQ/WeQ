@@ -338,6 +338,33 @@ it('静态群按真实时间摘要收窄索引；跨日期键的同秒消息、�
   expect(plan.some((row) => String(row.detail).includes('40027=? AND 40058=?'))).toBe(true);
 });
 
+it('静态大群按灰条命中数裁剪日期桶，普通消息满页不截断稀疏的入群历史', async () => {
+  const { indexed, group, sql, groupBinding } = largeStaticGroup();
+  sql.exec(`UPDATE group_msg_table SET "40011"=5
+    WHERE "40027"='444' AND ("40003" IN (880,881,882,1802,3500) OR "40050" IS NULL)`);
+  const query = vi.spyOn(groupBinding, 'executeSql');
+  for (const direction of ['older', 'newer'] as const) {
+    for (const filter of [{ grayTipsOnly: true, start: 1 }, { grayTipsOnly: true }]) {
+      const expected = await group.browseRows('444', filter, undefined, 100, direction);
+      expect(expected).toHaveLength(filter.start ? 5 : 6);
+      const actual: string[] = [];
+      let cursor: { time: bigint; rowId: string } | undefined;
+      for (let i = 0; i < 4; i++) {
+        const rows = await indexed.browseRows('444', filter, cursor, 2, direction);
+        if (!rows.length) break;
+        actual.push(...rows.map((row) => row.rowId));
+        const last = rows.at(-1)!;
+        cursor = { time: last.time, rowId: last.rowId };
+      }
+      expect(actual).toEqual(expected.map((row) => row.rowId));
+    }
+  }
+  expect(query.mock.calls.filter(([, q]) => q.includes('GROUP BY "40058"'))).toHaveLength(1);
+  expect(
+    query.mock.calls.some(([, q]) => q.includes('"40058" IN') && q.includes('"40011"=5')),
+  ).toBe(true);
+});
+
 it('静态群并发查询合并摘要；WAL 追加后重算，新日期键的记录可以被找到', async () => {
   const { groupBinding, indexed, sql } = largeStaticGroup();
   sql.exec('PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; PRAGMA user_version=1;');

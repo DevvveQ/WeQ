@@ -1,3 +1,4 @@
+import { groupMemberMetadata } from '../../lib/groupMemberDetails';
 import { ProfileChatShortcutContext } from '../../lib/chatNavigation';
 import { activateProfile } from '../../lib/profileClick';
 import { FormSelect } from '../FormSelect';
@@ -8,7 +9,7 @@ import { ExternalLink } from 'lucide-react';
 import type { Contact, GroupConversation } from '../../im-template/template/types';
 import { ConversationDirectoryContext } from '../../lib/conversationDirectory';
 import { useQQWriteSession } from '../../hooks/useQQWriteSession';
-import { PROFILE_QUERY_OPTIONS } from '../../lib/profileQuery';
+import { groupProfileMismatch, PROFILE_QUERY_OPTIONS } from '../../lib/profileQuery';
 import { client } from '../../trpc/client';
 import { useTabActive } from '../RetainedTabs.shared';
 import { DraftCloseContext, useDraftClose } from '../../lib/draftClose';
@@ -72,7 +73,15 @@ function GroupWorkspace({
     enabled: active && Boolean(binding) && /^u_/.test(uid),
     ...PROFILE_QUERY_OPTIONS,
   });
-  const rows = new Map(groups.data?.map((member) => [member.groupCode, member]));
+  // 完整资料页也必须核对身份。多条当前名册不能依靠数据库顺序决定群名片和权限。
+  const rows = new Map<string, NonNullable<typeof groups.data>[number]>();
+  const seen = new Set<string>();
+  for (const member of groups.data ?? []) {
+    if (seen.has(member.groupCode)) rows.delete(member.groupCode);
+    else if (!groupProfileMismatch(uid, contact.identityValue, member))
+      rows.set(member.groupCode, member);
+    seen.add(member.groupCode);
+  }
   const codes = [
     ...new Set([
       ...(contact.profileContext ? [contact.profileContext.groupCode] : []),
@@ -99,8 +108,11 @@ function GroupWorkspace({
     return value;
   };
   const row = code ? rows.get(code) : undefined;
+  // 仅在没有本群记录时沿用入口快照。名册明确冲突时不能重新带回旧名片和角色。
   const source =
-    contact.profileContext?.groupCode === code ? contact.profileContext?.member : undefined;
+    code && contact.profileContext?.groupCode === code && (row || !seen.has(code))
+      ? contact.profileContext.member
+      : undefined;
   const date = (seconds: number | null | undefined) =>
     seconds && seconds > 0 ? new Date(seconds * 1000).toISOString() : null;
   const person: Contact = {
@@ -111,6 +123,8 @@ function GroupWorkspace({
           groupName: name(code),
           member: row
             ? {
+                uin: row.uin,
+                nick: row.nick,
                 card: row.card,
                 customTitle: row.customTitle,
                 role: detail.data
@@ -122,20 +136,7 @@ function GroupWorkspace({
                   : source?.role,
                 memberLevel: row.memberLevel,
                 titleDisplay: row.titleDisplay ?? null,
-                ...(row.honorIds && row.honorIds.length > 0 ? { honorIds: row.honorIds } : {}),
-                ...(row.globalGroupLevel !== undefined
-                  ? { globalGroupLevel: row.globalGroupLevel }
-                  : {}),
-                ...(row.globalGroupPoint !== undefined
-                  ? { globalGroupPoint: row.globalGroupPoint }
-                  : {}),
-                ...(row.specialTitleExpireTime !== undefined
-                  ? { specialTitleExpireTime: row.specialTitleExpireTime }
-                  : {}),
-                ...(row.autoRemark ? { autoRemark: row.autoRemark } : {}),
-                ...(row.memberRealLevel !== undefined
-                  ? { memberRealLevel: row.memberRealLevel }
-                  : {}),
+                ...groupMemberMetadata(row),
                 joinedAt: date(row.joinTime) ?? '',
                 lastSpeakAt: date(row.lastSpeakTime),
                 muteUntil: date(row.muteUntil),

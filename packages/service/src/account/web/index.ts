@@ -9,8 +9,14 @@
  *
  * 前提是各 cgi 包装函数会在票据失效时抛 WebAuthError 而不是静默返回空值 ——
  * 群相册踩过这个坑(过期回的是 200 + code:-3000,被当成「这个群没有相册」)。
- * 新增的相册管理写入只尝试一次，认证拒绝也不自动换票重放。
+ * 相册管理写入及可选的装扮、会员和互动标识仅尝试一次，授权拒绝后停止。
  */
+import {
+  OptionalOnlineRead,
+  OptionalReadCooldown,
+  optionalReadTarget,
+  requireCurrentRead,
+} from '../optional_online_read';
 import { setTimeout as wait } from 'node:timers/promises';
 import type { AccountSession } from '@weq/account';
 import { buildGiftMallBuyItemRequest } from '@weqbot/protocol';
@@ -229,6 +235,12 @@ const YUNDONG_DOMAIN = 'yundong.qq.com';
 
 export class WebQueryService {
   private readonly creds: WebCredentialProvider;
+  private readonly onlineGeneration?: () => number;
+  private readonly friendDressReads: OptionalOnlineRead<FriendDress | null>;
+  private readonly mutualMarkReads: OptionalOnlineRead<FriendMutualMark>;
+  // 本人装扮和会员状态可被用户主动刷新，成功后不保留结果。
+  private readonly selfDressReads: OptionalOnlineRead<SelfDress>;
+  private readonly vipReads: OptionalOnlineRead<VipInfo | null>;
   private readonly uin: string;
   private readonly mediaTypes?: QzoneMediaTypesService;
   private readonly qzoneNameCache = new Map<string, { name: string; at: number }>();
@@ -249,9 +261,23 @@ export class WebQueryService {
     resolvePid: () => number,
     loginPskey?: Record<string, string>,
     onSeedInvalidated?: (domain: string) => void,
-    credentialOptions?: WebCredentialProviderOptions,
+    credentialOptions?: WebCredentialProviderOptions & { onlineGeneration?: () => number },
   ) {
     this.uin = session.context.uin;
+    this.friendDressReads = new OptionalOnlineRead(
+      60_000,
+      new OptionalReadCooldown(this.uin, 'peer-dress'),
+    );
+    this.mutualMarkReads = new OptionalOnlineRead(
+      60_000,
+      new OptionalReadCooldown(this.uin, 'mutual-mark'),
+    );
+    this.selfDressReads = new OptionalOnlineRead(
+      0,
+      new OptionalReadCooldown(this.uin, 'own-dress'),
+    );
+    this.vipReads = new OptionalOnlineRead(0, new OptionalReadCooldown(this.uin, 'vip'));
+    this.onlineGeneration = credentialOptions?.onlineGeneration;
     this.creds = new WebCredentialProvider(
       nt,
       session.context.uin,
@@ -403,14 +429,43 @@ export class WebQueryService {
     return deleteGroupAlbum(cred, params);
   }
 
+  private async optionalRead<T>(
+    reads: OptionalOnlineRead<T>,
+    key: string,
+    domain: string,
+    read: (credential: WebCredential) => Promise<T>,
+  ) {
+    const generation = this.onlineGeneration?.();
+    const current = () => generation === this.onlineGeneration?.();
+    return reads.read(
+      `${generation}:${key}`,
+      async () => {
+        const credential = await this.creds.forDomain(domain);
+        requireCurrentRead(current());
+        reads.requireReady();
+        try {
+          return await read(credential);
+        } catch (error) {
+          // 可选资料被拒时只失效本轮的旧缓存，不在同一次读取中重放。
+          if (current() && error instanceof WebAuthError) this.creds.invalidate(domain);
+          throw error;
+        }
+      },
+      current,
+    );
+  }
+
   /** 查某人正在用的好友装扮(挂件/名片/来电/输入状态等)。解析不出返回 null。 */
   async getFriendDress(targetUin: string): Promise<FriendDress | null> {
-    return withRetry(this.creds, VIP_DOMAIN, (c) => getFriendDress(c, targetUin));
+    const target = optionalReadTarget(targetUin);
+    return this.optionalRead(this.friendDressReads, target, VIP_DOMAIN, (c) =>
+      getFriendDress(c, target),
+    );
   }
 
   /** 查**本账号**正在用的全部装扮 —— 含查他人拿不到的气泡/字体。 */
   async getSelfDress(): Promise<SelfDress> {
-    return withRetry(this.creds, VIP_DOMAIN, (c) => getSelfDress(c));
+    return this.optionalRead(this.selfDressReads, '', VIP_DOMAIN, getSelfDress);
   }
 
   /** 设置自定义在线设备名称；写入不走换票重放，beforeSend 在 HTTP 发出前执行。 */
@@ -425,10 +480,10 @@ export class WebQueryService {
 
   /**
    * 查本账号的会员身份（VIP / SVIP / 大会员 + 年费 + 等级）。
-   * 不是会员返回 null；票据失效抛 `WebAuthError`，由 withRetry 换票重试一次。
+   * 不是会员返回 null。授权失效时暂停查询，等待下一次主动读取。
    */
   async getVipInfo(): Promise<VipInfo | null> {
-    return withRetry(this.creds, VIP_DOMAIN, (c) => fetchVipInfo(c));
+    return this.optionalRead(this.vipReads, '', VIP_DOMAIN, fetchVipInfo);
   }
 
   /** 读取礼物商城首页推荐、愿望单和服务端页签。 */
@@ -486,7 +541,10 @@ export class WebQueryService {
 
   /** 查 `targetUin` 与你之间的互动标识(任务进度/关系标识),按 ti.qq.com 域取 skey/pskey。 */
   async getFriendMutualMark(targetUin: string): Promise<FriendMutualMark> {
-    return withRetry(this.creds, TI_DOMAIN, (c) => getFriendMutualMark(c, targetUin));
+    const target = optionalReadTarget(targetUin);
+    return this.optionalRead(this.mutualMarkReads, target, TI_DOMAIN, (c) =>
+      getFriendMutualMark(c, target),
+    );
   }
 
   getFriendLuckyWords(friendUin: string) {

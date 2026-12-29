@@ -19,6 +19,7 @@ const importantNoticeLabel = {
   redPacket: '红包',
   poke: '戳一戳',
   specialCare: '特别关心',
+  groupMemberFocus: '群成员特别关注',
 } as const;
 
 export const incomingNoticePriority = [
@@ -28,6 +29,7 @@ export const incomingNoticePriority = [
   'redPacket',
   'poke',
   'specialCare',
+  'groupMemberFocus',
   'directMessage',
   'groupMessage',
 ] as const satisfies readonly NotificationEvent[];

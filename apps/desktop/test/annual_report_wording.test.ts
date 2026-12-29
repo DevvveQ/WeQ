@@ -890,4 +890,6 @@ it('各单页审计回归：火花滚动月尺、同路人 +N 与换人不闪烁
     }),
   );
   expect(devicesHost.querySelector('footer.weq-dev-band')).toBeNull();
+  expect(devicesHost.textContent).toContain('5 条机器人候选（来源 3091）');
+  expect(devicesHost.textContent).not.toContain('人类消息');
 });

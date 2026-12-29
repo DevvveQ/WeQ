@@ -640,6 +640,16 @@ describe('资料卡、成员列表与群管理邀请关系 UI 组件', () => {
     expect(dialog.textContent).toContain('审核：审核员老张');
     expect(dialog.textContent).toContain('另有 3 位当前成员缺少本地入群记录');
 
+    act(() => {
+      queryClient.setQueriesData<GroupInvitationOverview>(
+        { queryKey: ['group-invitation-overview'] },
+        (data) => data && { ...data, grayTipsPartial: true },
+      );
+    });
+    await flush();
+    expect(dialog.textContent).toContain('只查到部分记录');
+    expect(dialog.textContent).not.toContain('缺少本地入群记录');
+
     // 切到「全部入群记录」并筛选「申请获批」
     const recordsTab = [...dialog.querySelectorAll('button')].find((b) =>
       b.textContent?.includes('全部入群记录'),

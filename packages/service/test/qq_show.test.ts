@@ -305,3 +305,222 @@ describe('ChatQqShowService', () => {
     expect(forced.url).toBe('https://example.invalid/80001-v2.png');
   });
 });
+
+it('QQ 秀拒绝在共用队列出队前生效，覆盖并行批次、资料页、强制读取及同账号重建', async () => {
+  let now = Date.UTC(2026, 9, 1);
+  const calls: string[] = [];
+  const make = (accountUin: string) =>
+    new ChatQqShowService({
+      accountUin,
+      ttlMinutes: () => 5,
+      now: () => now,
+      fetchShow: async (uin) => {
+        calls.push(uin);
+        if (calls.length === 1) throw { status: 429, retryAfterMs: 120_000 };
+        return show(uin);
+      },
+    });
+  const first = make('72001');
+  await Promise.all([
+    first.resolve(['50001', '50002']),
+    first.resolve(['50003', '50004']),
+    first.resolveOne('50005').catch(() => null),
+  ]);
+  expect(calls).toEqual(['50001']);
+  const reopened = make('72001');
+  await expect(reopened.resolveOne('50006', { force: true })).rejects.toThrow('120 秒');
+  await make('72002').resolve(['50006']);
+  expect(calls).toEqual(['50001', '50006']);
+  now += 119_999;
+  await reopened.resolve(['50007']);
+  expect(calls).toHaveLength(2);
+  now++;
+  await reopened.resolve(['50007']);
+  expect(calls).toEqual(['50001', '50006', '50007']);
+});
+
+it('QQ 秀资料页先收到拒绝后，头像和同目标资料都遵守等待，已有成功缓存仍能显示', async () => {
+  let now = Date.UTC(2026, 9, 1);
+  const calls: string[] = [];
+  const service = new ChatQqShowService({
+    accountUin: '72003',
+    ttlMinutes: () => 5,
+    now: () => now,
+    fetchShow: async (uin) => {
+      calls.push(uin);
+      if (uin === '50002') throw { kind: 'rate-limit', retryAfterMs: 160_000 };
+      return show(uin);
+    },
+  });
+  await service.resolveOne('50001');
+  await expect(service.resolveOne('50002')).rejects.toMatchObject({ kind: 'rate-limit' });
+  expect((await service.resolve(['50001', '50003']))['50001']).toMatchObject(show('50001'));
+  now += 90_000;
+  await expect(service.resolveOne('50002')).rejects.toThrow('70 秒');
+  expect(calls).toEqual(['50001', '50002']);
+});
+
+it('关闭期间撤回已排队的头像请求，再次打开不恢复旧队列；主动资料不依赖头像开关', async () => {
+  const pending = Promise.withResolvers<QqShowResolved>();
+  const calls: string[] = [];
+  let enabled = true;
+  const service = new ChatQqShowService({
+    chatEnabled: () => enabled,
+    ttlMinutes: () => 5,
+    fetchShow: async (uin) => {
+      calls.push(uin);
+      return uin === '50001' ? pending.promise : show(uin);
+    },
+  });
+  const batches = Promise.all([service.resolve(['50001', '50002']), service.resolve(['50003'])]);
+  await Promise.resolve();
+  expect(calls).toEqual(['50001']);
+  enabled = false;
+  service.cancelChatReads();
+  await service.resolve(['50004']);
+  const profile = service.resolveOne('50005');
+  enabled = true;
+  pending.resolve(show('50001'));
+  await batches;
+  await profile;
+  expect(calls).toEqual(['50001', '50005']);
+  expect(service.cached('50001')).toBeNull();
+  await service.resolve(['50003']);
+  expect(calls).toEqual(['50001', '50005', '50003']);
+});
+
+it('重开同一账号时排到旧队列之后，迟到的明确拒绝可阻止资料页和其他批次', async () => {
+  const gate = Promise.withResolvers<QqShowResolved>();
+  const calls: string[] = [];
+  let generation = 1;
+  const open = () =>
+    new ChatQqShowService({
+      accountUin: '72006',
+      generation: () => generation,
+      now: () => 1_800_000_000_000,
+      ttlMinutes: () => 5,
+      fetchShow: async (uin) => {
+        calls.push(uin);
+        return gate.promise;
+      },
+    });
+  const old = open();
+  const request = old.resolve(['50001', '50002']);
+  await Promise.resolve();
+  generation++;
+  const fresh = open();
+  const queued = fresh.resolve(['50003', '50004'], { includeWait: true });
+  const card = fresh.resolveOne('50005', { force: true });
+  await Promise.resolve();
+  expect(calls).toEqual(['50001']);
+  gate.reject({ status: 429, retryAfterMs: 120_000 });
+  await expect(request).resolves.toEqual({});
+  await expect(queued).resolves.toMatchObject({
+    '50003': { retryAfterMs: 120_000 },
+    '50004': { retryAfterMs: 120_000 },
+  });
+  await expect(card).rejects.toThrow('120 秒');
+  expect(calls).toEqual(['50001']);
+  expect(fresh.cached('50003')).toBeNull();
+});
+
+it('当前批次更换在线会话后不缓存旧结果，不再发出该批剩余查询', async () => {
+  let generation = 1;
+  const calls: string[] = [];
+  const service = new ChatQqShowService({
+    generation: () => generation,
+    ttlMinutes: () => 5,
+    fetchShow: async (uin) => {
+      calls.push(uin);
+      generation++;
+      return show(uin);
+    },
+  });
+  await expect(service.resolve(['50001', '50002'])).resolves.toEqual({});
+  expect(calls).toEqual(['50001']);
+  expect(service.cached('50001')).toBeNull();
+});
+
+it.each(['toggle', 'generation'])('同一目标的已取消队列不拦截新一轮读取 %s', async (change) => {
+  let generation = 1;
+  const active = Promise.withResolvers<QqShowResolved>();
+  const replacement = Promise.withResolvers<QqShowResolved>();
+  const calls: string[] = [];
+  const service = new ChatQqShowService({
+    generation: () => generation,
+    ttlMinutes: () => 5,
+    fetchShow: async (uin) => {
+      calls.push(uin);
+      if (uin === '50001') return active.promise;
+      return replacement.promise;
+    },
+  });
+  const a = service.resolve(['50001']);
+  const b = service.resolve(['50002']);
+  await Promise.resolve();
+  if (change === 'toggle') service.cancelChatReads();
+  else generation++;
+  const next = service.resolve(['50002']);
+  active.resolve(show('50001'));
+  await Promise.all([a, b]);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  expect(calls).toEqual(['50001', '50002']);
+  const card = service.resolveOne('50002');
+  replacement.resolve(show('50002'));
+  expect((await next)['50002']).toMatchObject(show('50002'));
+  await expect(card).resolves.toMatchObject(show('50002'));
+  expect(calls).toEqual(['50001', '50002']);
+});
+
+it('主动资料与离屏头像共享等待时，最后一个头像撤回仍保留资料页请求', async () => {
+  const block = Promise.withResolvers<QqShowResolved>();
+  const calls: string[] = [];
+  const service = new ChatQqShowService({
+    ttlMinutes: () => 5,
+    fetchShow: async (uin) => {
+      calls.push(uin);
+      return uin === '50001' ? block.promise : show(uin);
+    },
+  });
+  const blocker = service.resolveOne('50001');
+  const windowA = new AbortController();
+  const windowB = new AbortController();
+  const first = service.resolve(['50002'], { signal: windowA.signal });
+  const second = service.resolve(['50002'], { signal: windowB.signal });
+  const card = service.resolveOne('50002');
+  const other = service.resolve(['50003'], { signal: windowA.signal });
+  await Promise.resolve();
+  windowA.abort();
+  windowB.abort();
+  block.resolve(show('50001'));
+  await blocker;
+  await expect(Promise.all([first, second, other])).resolves.toEqual([{}, {}, {}]);
+  await expect(card).resolves.toMatchObject(show('50002'));
+  expect(calls).toEqual(['50001', '50002']);
+});
+
+it('已发出的头像被撤回后仍遵守迟到的等待，不给重新滚入的头像增加读取', async () => {
+  const pending = Promise.withResolvers<QqShowResolved>();
+  const calls: string[] = [];
+  const service = new ChatQqShowService({
+    accountUin: '72008',
+    ttlMinutes: () => 5,
+    now: () => 1_800_000_000_000,
+    fetchShow: async (uin) => {
+      calls.push(uin);
+      return pending.promise;
+    },
+  });
+  const controller = new AbortController();
+  const request = service.resolve(['50001', '50002'], { signal: controller.signal });
+  await Promise.resolve();
+  controller.abort();
+  const again = service.resolve(['50001', '50002'], { includeWait: true });
+  pending.reject({ status: 429, retryAfterMs: 120_000 });
+  await expect(request).resolves.toEqual({});
+  await expect(again).resolves.toMatchObject({
+    '50001': { retryAfterMs: 120_000 },
+    '50002': { retryAfterMs: 120_000 },
+  });
+  expect(calls).toEqual(['50001']);
+});

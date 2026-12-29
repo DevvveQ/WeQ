@@ -3,7 +3,7 @@
  *
  * 每条消息都挂一个头像，如果各自 `useQuery` 会瞬间打出几十个 IPC 查询；这里改用
  * 一个模块级缓存 + 一个短窗口合批：同一轮渲染里出现的 uin 合并成一次
- * `chatQqShows` 查询（服务端串行查 QQ），结果按 uin 广播给订阅者。
+ * `watchChatQqShows` 订阅（服务端串行查 QQ），结果按 uin 广播给订阅者。
  *
  * 仅可见头像订阅有效期计时；离屏后不再主动查询，失败退避后可重试。
  */
@@ -21,6 +21,7 @@ interface QqShowValue {
   displayStatus?: number | null;
   chatDisplayStatus?: number | null;
   expiresAt: number;
+  retryAfterMs?: number;
 }
 let emptyEntry: QqShowValue = { hasShow: false, url: '', expiresAt: 0 };
 
@@ -29,8 +30,12 @@ const FAILURE_BACKOFF_MAX_MS = 600_000;
 
 const entries = new Map<string, QqShowValue>();
 const failureCounts = new Map<string, number>();
-const pending = new Set<string>();
+const pending = new Map<string, () => void>();
 const queued = new Set<string>();
+// 同一成员可有多个可见头像。只有最后一个订阅者离开时才撤回合批窗口中的查询。
+const visibleCounts = new Map<string, number>();
+type ChatAccount = { expectedAccountUin: string; expectedAccountConfigId: string };
+let scope: ChatAccount | undefined;
 const listeners = new Set<() => void>();
 let timer: ReturnType<typeof setTimeout> | null = null;
 let generation = 0;
@@ -64,43 +69,55 @@ function schedule(): void {
   }, 24);
 }
 
-async function flush(): Promise<void> {
+function flush(): void {
   const batch = [...queued].slice(0, 120);
   for (const uin of batch) queued.delete(uin);
   if (queued.size > 0) schedule();
   if (batch.length === 0) return;
   const owner = generation;
-  for (const uin of batch) pending.add(uin);
-  try {
-    const result = await client.account.dressup.chatQqShows.query({ uins: batch });
-    if (owner !== generation) return;
+  let active = true;
+  let subscription: { unsubscribe(): void } | undefined;
+  const release = () => {
+    if (!active) return false;
+    active = false;
+    for (const uin of batch) pending.delete(uin);
+    subscription?.unsubscribe();
+    return owner === generation;
+  };
+  const cancel = () => {
+    // 合批订阅只传一个取消信号。仍可见的成员重新合批，主进程会复用已发出的读取。
+    if (release()) requestChatQqShows(batch.filter((uin) => visibleCounts.has(uin)));
+  };
+  const finish = (result?: Record<string, QqShowValue>) => {
+    if (!release()) return;
     for (const uin of batch) {
-      const value = result[uin];
-      if (value) {
+      const value = result?.[uin];
+      if (value?.retryAfterMs && value.retryAfterMs > 0) {
+        entries.set(uin, {
+          ...(entries.get(uin) ?? emptyEntry),
+          expiresAt: Date.now() + value.retryAfterMs,
+        });
+      } else if (value) {
         failureCounts.delete(uin);
         entries.set(uin, value);
       } else {
-        const old = entries.get(uin);
         entries.set(uin, {
-          ...(old ?? emptyEntry),
+          ...(entries.get(uin) ?? emptyEntry),
           expiresAt: Date.now() + nextFailureBackoffMs(uin),
         });
       }
     }
+    emit();
+  };
+  for (const uin of batch) pending.set(uin, cancel);
+  try {
+    subscription = client.account.dressup.watchChatQqShows.subscribe(
+      { uins: batch, ...scope },
+      { onData: finish, onError: () => finish(), onComplete: () => finish() },
+    );
+    if (!active) subscription.unsubscribe();
   } catch {
-    if (owner !== generation) return;
-    for (const uin of batch) {
-      const old = entries.get(uin);
-      entries.set(uin, {
-        ...(old ?? emptyEntry),
-        expiresAt: Date.now() + nextFailureBackoffMs(uin),
-      });
-    }
-  } finally {
-    if (owner === generation) {
-      for (const uin of batch) pending.delete(uin);
-      emit();
-    }
+    finish();
   }
 }
 
@@ -150,6 +167,24 @@ export function useChatQqShow(
   }, [key, target]);
   useEffect(() => {
     if (!key || !visible) return;
+    visibleCounts.set(key, (visibleCounts.get(key) ?? 0) + 1);
+    return () => {
+      const count = (visibleCounts.get(key) ?? 1) - 1;
+      if (count) {
+        visibleCounts.set(key, count);
+        return;
+      }
+      visibleCounts.delete(key);
+      queued.delete(key);
+      pending.get(key)?.();
+      if (!queued.size && timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+    };
+  }, [key, visible]);
+  useEffect(() => {
+    if (!key || !visible) return;
     let refresh: ReturnType<typeof setTimeout>;
     const scheduleRefresh = () => {
       const wait = Math.max(0, (entry?.expiresAt ?? 0) - Date.now());
@@ -170,11 +205,13 @@ export function useChatQqShow(
 }
 
 /** 测试 / 账号切换用：清空本次会话的请求状态。 */
-export function resetChatQqShowCache(): void {
+export function resetChatQqShowCache(binding?: ChatAccount | null): void {
+  scope = binding ?? undefined;
   generation += 1;
   emptyEntry = { hasShow: false, url: '', expiresAt: 0 };
   entries.clear();
   failureCounts.clear();
+  for (const cancel of new Set(pending.values())) cancel();
   pending.clear();
   queued.clear();
   if (timer !== null) {

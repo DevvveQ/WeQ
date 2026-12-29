@@ -187,3 +187,19 @@ it('年度报告的目录、正文、媒体与三种保存入口同样拒绝旧�
   expect(fixture.manifest).toHaveBeenCalledOnce();
   expect(fixture.page).toHaveBeenCalledOnce();
 });
+
+it('群聊分析、会话力图和入群批次使用同一机器人筛选范围，未开启时不主动排除', async () => {
+  const api = accountRouter.createCaller({});
+  for (const excludeBots of [undefined, true]) {
+    const scope = { groupCode: '777', ...range, excludeBots, messageIds: ['1', '4'] };
+    await api.getGroupStatsReport(scope);
+    await api.getGroupConversationGraph(scope);
+    await api.getGroupJoinBatches(scope);
+    for (const fn of [fixture.stats, fixture.graph, fixture.batches]) {
+      const [group, options] = fn.mock.calls.at(-1)!;
+      expect(group).toBe(777n);
+      expect(options).toMatchObject({ startTime: 100, endTime: 200, messageIds: ['1', '4'] });
+      expect(options.excludeBots).toBe(excludeBots);
+    }
+  }
+});

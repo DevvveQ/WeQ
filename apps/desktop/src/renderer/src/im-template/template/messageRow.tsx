@@ -4,7 +4,8 @@
  */
 
 import type { ReactElement, ReactNode, MouseEvent as ReactMouseEvent } from 'react';
-import { memo, useMemo } from 'react';
+import { memo, useMemo, useState } from 'react';
+import '../../styles/group-member-notices.css';
 import { recordMessageCounter } from '../../lib/messagePerformance';
 import type { ProfileShortcut } from '../../lib/profileClick';
 import { MessageSelectionMark } from '../../components/MessageSelectionMark';
@@ -146,6 +147,8 @@ export function GrayTipLine({
  */
 export const MessageRow = memo(function MessageRow({
   message,
+  memberShielded,
+  memberShieldScope,
   groupPosition,
   conversation,
   user,
@@ -198,6 +201,8 @@ export const MessageRow = memo(function MessageRow({
   grayTipClassName,
 }: {
   message: Message;
+  memberShielded?: boolean;
+  memberShieldScope?: string;
   groupPosition?: MessageGroupPosition;
   conversation: Conversation;
   user: User;
@@ -340,13 +345,14 @@ export const MessageRow = memo(function MessageRow({
   const noopContextMenu = onContextMenu ?? (() => {});
   const noopLongPress = onLongPress ?? (() => {});
   const author = sender ?? resolveMessageSender(message, conversation, user);
-  return (
+  const mine = isSelfIdentity(new Set(selfIdentityValues(user)), message.senderId);
+  const bubble = (
     <MessageBubble
       message={message}
       groupPosition={groupPosition}
       conversation={conversation}
       sender={author}
-      mine={isSelfIdentity(new Set(selfIdentityValues(user)), message.senderId)}
+      mine={mine}
       senderName={message.historicalSenderName || displayNameOf(author)}
       senderAvatarUrl={author.avatarUrl}
       senderSeed={author.identityValue}
@@ -394,7 +400,59 @@ export const MessageRow = memo(function MessageRow({
       textResultRevision={textResultRevision}
     />
   );
+  if (!memberShielded || mine || conversation.type !== 'group' || conversation.generated)
+    return bubble;
+  // 切入多选时仍然折叠正文，保留选择标记和拖选定位。
+  if (selectionMode)
+    return (
+      <div className="weq-member-shielded" data-message-id={message.id}>
+        <button
+          type="button"
+          className={`weq-message-selectable selection-mode${selected ? ' is-selected' : ''}`}
+          data-weq-select-id={message.id}
+          data-weq-selection-id={message.id}
+          aria-pressed={selected}
+          disabled={!onToggleSelect}
+          onClick={(event) => {
+            event.stopPropagation();
+            onToggleSelect?.(message, event);
+          }}
+        >
+          <MessageSelectionMark selected={selected} />
+          已屏蔽成员的消息
+        </button>
+      </div>
+    );
+  return (
+    <ShieldedMessage
+      key={JSON.stringify([
+        memberShieldScope,
+        user.id,
+        conversation.id,
+        message.senderUid,
+        message.id,
+      ])}
+      messageId={message.id}
+    >
+      {bubble}
+    </ShieldedMessage>
+  );
 });
+
+/** 保留原消息的列表位置和定位锚点；用户逐条展开时再挂载内容与媒体。 */
+function ShieldedMessage({ messageId, children }: { messageId: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <div className="weq-member-shielded" data-message-id={open ? undefined : messageId}>
+        <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
+          {open ? '重新折叠此消息' : '已屏蔽成员的消息 · 查看这一条'}
+        </button>
+      </div>
+      {open ? children : null}
+    </>
+  );
+}
 
 function displayNameOf(user: User): string {
   return user.displayName || user.username || '';

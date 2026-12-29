@@ -11,12 +11,18 @@ import {
   useEffect,
   useLayoutEffect,
   useMemo,
+  useSyncExternalStore,
   type ReactElement,
   type ReactNode,
 } from 'react';
 import { useViewState } from './state/view';
 import { ClientStateSync } from './components/ClientStateSync';
-import { useEffectiveDisplaySettings, usePreferenceValue } from './lib/clientPreferences';
+import {
+  accountBinding,
+  subscribeAccountRecords,
+  useEffectiveDisplaySettings,
+  usePreferenceValue,
+} from './lib/clientPreferences';
 import { BootstrapView } from './views/BootstrapView';
 import { SettingsDialog } from './components/lazyWorkspaces';
 import { DialogHost } from './components/Dialog';
@@ -122,9 +128,12 @@ function TextMarkdownProvider({
     preferenceDefaults.showMessageFont;
   const widget = settings.data?.showAvatarPendant ?? preferenceDefaults.showAvatarPendant;
   const messageDecoration = useMemo(() => ({ bubble, font, widget }), [bubble, font, widget]);
+  const binding = useSyncExternalStore(subscribeAccountRecords, accountBinding);
+  const chatSource = binding?.expectedAccountUin === cacheScope ? binding : null;
+  const showChatQqShow = Boolean(chatSource && settings.data?.showChatQqShow === true);
   useLayoutEffect(() => {
-    resetChatQqShowCache();
-  }, [cacheScope, settings.data?.qqShowCacheMinutes]);
+    resetChatQqShowCache(showChatQqShow ? chatSource : null);
+  }, [chatSource, showChatQqShow, settings.data?.qqShowCacheMinutes]);
   useEffect(() => {
     if (settings.data?.toastDurations)
       useToast.getState().setDurations(settings.data.toastDurations);
@@ -134,7 +143,7 @@ function TextMarkdownProvider({
       <LinkPreviewContext.Provider
         value={settings.data?.linkPreview ?? DEFAULT_LINK_PREVIEW_DISPLAY}
       >
-        <ChatQqShowEnabledContext.Provider value={settings.data?.showChatQqShow ?? true}>
+        <ChatQqShowEnabledContext.Provider value={showChatQqShow}>
           <MsgDecorationEnabledContext.Provider value={messageDecoration}>
             <ShowMessageSeqContext.Provider
               value={normalizeMessageMetaDisplayMode(

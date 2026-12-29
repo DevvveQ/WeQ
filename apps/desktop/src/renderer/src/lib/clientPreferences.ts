@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { replaceEqualDeep } from '@tanstack/react-query';
 import { useShallow } from 'zustand/react/shallow';
 import { useCallback, useSyncExternalStore, type Dispatch, type SetStateAction } from 'react';
 import {
@@ -20,6 +21,7 @@ import { IS_WEB } from './target.shared';
 
 export const PREFERENCES_CHANGED = 'weq-shared-preferences';
 export const ACCOUNT_STATE_CHANGED = 'weq-shared-account-state';
+export const RETRY_ACCOUNT_STATE = 'weq-retry-account-state';
 type Binding = { expectedAccountUin: string; expectedAccountConfigId: string };
 type Pending = {
   key: PreferenceKey;
@@ -102,8 +104,54 @@ export function forgetClientRetry(key: string) {
     useClientPreferences.setState({ error: '' });
 }
 let binding: Binding | null = null;
+let accountScope = '';
 let account: ClientStateSnapshot = { revision: 0, values: {}, records: {} };
 let accountReady = false;
+let bindingRevision = 0;
+let notificationRevision = 0;
+let receivedAccountSnapshot = false;
+let accountVerified = false;
+let readFailed = false;
+/** 本地缓存可用于离线展示，发提醒和编辑成员设置须等本次账号读取完成。 */
+export function accountNotificationsReady() {
+  return accountVerified;
+}
+export function accountReadFailed() {
+  return readFailed;
+}
+export function retryAccountRead() {
+  if (!binding) return;
+  readFailed = false;
+  window.dispatchEvent(new Event(ACCOUNT_STATE_CHANGED));
+  window.dispatchEvent(new Event(RETRY_ACCOUNT_STATE));
+}
+/** 另一窗口已经落盘。读回完成前不能让正在解析的发送者名称触发旧提醒。 */
+export function invalidateAccountNotifications() {
+  notificationRevision++;
+  accountVerified = false;
+  window.dispatchEvent(new Event(ACCOUNT_STATE_CHANGED));
+}
+export function startAccountRead(mutation = false) {
+  return {
+    bindingRevision,
+    notificationRevision,
+    mutation,
+    epoch: account.epoch,
+    revision: account.revision,
+  };
+}
+type AccountRequest = ReturnType<typeof startAccountRead>;
+export function markAccountReadFailed(start: AccountRequest) {
+  if (
+    start.bindingRevision !== bindingRevision ||
+    start.notificationRevision !== notificationRevision ||
+    (accountVerified && (start.epoch !== account.epoch || start.revision !== account.revision))
+  )
+    return;
+  accountVerified = false;
+  readFailed = true;
+  window.dispatchEvent(new Event(ACCOUNT_STATE_CHANGED));
+}
 const failedRecords = new Map<
   string,
   { binding: Binding; namespace: StateNamespace; values: Record<string, unknown> }
@@ -112,9 +160,7 @@ export function isAccountStateReady() {
   return accountReady;
 }
 export function currentAccountScope() {
-  return binding
-    ? JSON.stringify([binding.expectedAccountUin, binding.expectedAccountConfigId])
-    : '';
+  return accountScope;
 }
 
 export const useClientPreferences = create<{ tick: number; error: string; ready: boolean }>(() => ({
@@ -447,7 +493,7 @@ const emptyAccountRecords: Readonly<Record<string, unknown>> = Object.freeze({})
 export function sharedAccountRecords(namespace: StateNamespace) {
   return account.records[namespace] ?? emptyAccountRecords;
 }
-function subscribeAccountRecords(listener: () => void) {
+export function subscribeAccountRecords(listener: () => void) {
   window.addEventListener(ACCOUNT_STATE_CHANGED, listener);
   return () => window.removeEventListener(ACCOUNT_STATE_CHANGED, listener);
 }
@@ -464,7 +510,14 @@ export function useShowHistoricalNames(conversationKey?: string) {
 }
 
 export function bindAccountState(next: Binding | null) {
+  bindingRevision++;
+  receivedAccountSnapshot = false;
+  accountVerified = false;
+  readFailed = false;
   binding = next;
+  accountScope = next
+    ? JSON.stringify([next.expectedAccountUin, next.expectedAccountConfigId])
+    : '';
   const cached = next
     ? read<ClientStateSnapshot | null>(
         `${prefix}${serverId}:${currentAccountScope()}:account`,
@@ -475,14 +528,37 @@ export function bindAccountState(next: Binding | null) {
   accountReady = Boolean(cached);
   window.dispatchEvent(new Event(ACCOUNT_STATE_CHANGED));
 }
-export function acceptAccountState(snapshot: ClientStateSnapshot, expected: Binding) {
+export function acceptAccountState(
+  snapshot: ClientStateSnapshot,
+  expected: Binding,
+  start?: AccountRequest,
+) {
+  // 首次写入会从 empty 切到新的 epoch。较早发出的空快照、旧账号重绑前
+  // 的写回都不能覆盖当前值。新发起的读取仍可接纳真实的恢复或重置。
   if (
-    JSON.stringify(binding) !== JSON.stringify(expected) ||
-    (snapshot.epoch === account.epoch && snapshot.revision < account.revision)
+    binding?.expectedAccountUin !== expected.expectedAccountUin ||
+    binding.expectedAccountConfigId !== expected.expectedAccountConfigId ||
+    (start && start.bindingRevision !== bindingRevision) ||
+    (start && !start.mutation && start.notificationRevision !== notificationRevision) ||
+    (start && start.epoch !== account.epoch && snapshot.epoch !== account.epoch) ||
+    (receivedAccountSnapshot &&
+      snapshot.epoch === account.epoch &&
+      snapshot.revision < account.revision)
   )
-    return;
-  account = snapshot;
+    return false;
+  // 任务、已读等回写也会返回完整快照。提醒内容没变化时沿用索引，避免重扫所有群。
+  const previous = account.records.notifications;
+  account =
+    previous && replaceEqualDeep(previous, snapshot.records.notifications) === previous
+      ? { ...snapshot, records: { ...snapshot.records, notifications: previous } }
+      : snapshot;
   accountReady = true;
+  receivedAccountSnapshot = true;
+  // 期间若又收到了通知设置变更，写回可更新展示，但须等下一轮读取再发提醒。
+  if (!start || start.notificationRevision === notificationRevision) {
+    accountVerified = true;
+    readFailed = false;
+  }
   try {
     write(`${prefix}${serverId}:${currentAccountScope()}:account`, snapshot);
   } catch {
@@ -490,6 +566,7 @@ export function acceptAccountState(snapshot: ClientStateSnapshot, expected: Bind
   }
   useClientPreferences.setState((state) => ({ tick: state.tick + 1 }));
   window.dispatchEvent(new Event(ACCOUNT_STATE_CHANGED));
+  return true;
 }
 export async function patchAccountRecords(
   namespace: StateNamespace,
@@ -498,16 +575,16 @@ export async function patchAccountRecords(
 ) {
   const expected = binding;
   if (!expected) return;
+  const start = startAccountRead(true);
   const { client } = await import('../trpc/client');
-  if (JSON.stringify(binding) !== JSON.stringify(expected))
-    throw new Error('账号已切换，请返回原账号重试');
+  if (start.bindingRevision !== bindingRevision) throw new Error('账号已切换，请返回原账号重试');
   const snapshot = await client.clientState.accountPatch.mutate({
     ...expected,
     namespace,
     values,
     seed,
   });
-  acceptAccountState(snapshot, expected);
+  acceptAccountState(snapshot, expected, start);
 }
 export function saveAccountRecords(namespace: StateNamespace, values: Record<string, unknown>) {
   const previous = sharedAccountRecords(namespace);
@@ -530,7 +607,9 @@ export function saveAccountRecords(namespace: StateNamespace, values: Record<str
   });
 }
 export async function migrateAccountState(expected: Binding) {
+  const start = startAccountRead();
   const { client } = await import('../trpc/client');
+  if (start.bindingRevision !== bindingRevision) return;
   const scope = JSON.stringify([expected.expectedAccountUin, expected.expectedAccountConfigId]);
   const marker = `${prefix}${serverId}:${scope}:migrated`;
   if (read(marker, false)) return;
@@ -573,13 +652,15 @@ export async function migrateAccountState(expected: Binding) {
   }
   for (const [namespace, values] of Object.entries(patches)) {
     if (!Object.keys(values).length) continue;
+    if (start.bindingRevision !== bindingRevision) return;
+    const request = startAccountRead();
     const snapshot = await client.clientState.accountPatch.mutate({
       ...expected,
       namespace: namespace as StateNamespace,
       values,
       seed: true,
     });
-    acceptAccountState(snapshot, expected);
+    acceptAccountState(snapshot, expected, request);
   }
   write(marker, true);
 }

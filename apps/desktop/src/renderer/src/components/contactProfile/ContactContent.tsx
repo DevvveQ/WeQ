@@ -77,6 +77,10 @@ import { AsyncFieldStatusIcon } from '../AsyncFieldStatusIcon';
 import '../../styles/contact-card.css';
 import { ContactFieldHistoryButton } from './ContactFieldHistory';
 import { useContactFieldHistoryAvailable } from './ContactFieldHistory.shared';
+import { MemberNoticeButton } from '../groupProfile/MemberNoticeButton';
+import { readMemberHistory } from './memberHistoryRead';
+import { memberRemarkSnapshot } from '../../lib/groupMemberDetails';
+import { groupProfileMismatch } from '../../lib/profileQuery';
 import { useGroupMemberUnmute } from '../../hooks/useGroupMemberUnmute';
 import { CalendarNavigationContext } from '../../lib/calendarNavigation';
 import { QzoneNavigationContext } from '../../lib/qzoneNavigation';
@@ -1122,11 +1126,19 @@ export function ContactGroupContent({
   const context = person.profileContext;
   const relationship = useGroupRelationship({ id: context?.groupCode });
   const personRelationship = usePersonRelationship(person);
-  const cachedMember = { ...person, ...context?.member };
+  const staleContext = groupProfileMismatch(
+    person.uid || person.id,
+    person.identityValue,
+    context?.member,
+  );
+  const cachedMember = { ...person, ...(staleContext ? undefined : context?.member) };
   const visibleOrder = settings.groupOrder.filter((key) => full || settings.visible[key]);
   const action = useGroupMemberUnmute({
     groupCode: context?.groupCode ?? '',
     uid: person.uid || person.id,
+    memberUin: /^[1-9]\d*$/.test(person.identityValue ?? '')
+      ? person.identityValue
+      : cachedMember.uin,
     name: displayUserName(person),
     role: cachedMember.role,
     muteUntil: cachedMember.muteUntil,
@@ -1137,6 +1149,7 @@ export function ContactGroupContent({
     ? {
         ...cachedMember,
         ...freshMember,
+        remark: cachedMember.remark,
         role: cachedMember.role === 'owner' ? ('owner' as const) : freshMember.role,
         joinedAt: freshMember.joinedAt || cachedMember.joinedAt,
         lastSpeakAt: freshMember.lastSpeakAt || cachedMember.lastSpeakAt,
@@ -1162,12 +1175,23 @@ export function ContactGroupContent({
     onNavigate,
   );
   if (!context || !visibleOrder.length) return null;
+  const snapshot =
+    full || settings.visible.remark
+      ? memberRemarkSnapshot({
+          ...member,
+          nick: person.nick || member.nick,
+          remark: person.remark,
+          uin: action.member?.uin ?? person.identityValue,
+        })
+      : '';
   const isOfficialBotTitle = member.titleDisplay === 310;
   const groupLevel =
     member.memberLevel && !isOfficialBotTitle ? (
       <>
         <span className="weq-number weq-number-inherit">{`Lv.${member.memberLevel}`}</span>
-        {member.levelName ? ` ${member.levelName}` : null}
+        {member.levelName && !/^lv\.?\s*\d+$/i.test(member.levelName.trim())
+          ? ` ${member.levelName}`
+          : null}
       </>
     ) : !isOfficialBotTitle ? (
       member.levelName
@@ -1204,29 +1228,40 @@ export function ContactGroupContent({
         activateTitle={`定位到${label}`}
       />
     );
-    if (key !== 'joinedAt' || !time) return row;
+    if (key !== 'joinedAt') return row;
     return (
       <>
         {row}
-        <MemberJoinMethod action={action} />
+        {time ? <MemberJoinMethod action={action} /> : null}
       </>
     );
   }
-  const editable = relationship !== 'nonmember' && !member.leftGroup;
+  const editable =
+    !staleContext && !action.identityMismatch && relationship !== 'nonmember' && !member.leftGroup;
   const profile = { card: member.card, title: member.customTitle ?? undefined, role: member.role };
   const editorProps = { groupCode: context.groupCode, uid: person.uid || person.id, profile };
   const rows: Record<ContactGroupField, ReactNode> = {
-    groupNickname: editable ? (
-      <QQGroupMemberControls {...editorProps} field="card" cardHint={cardDiffHint} />
-    ) : member.card?.trim() && cardDiffHint ? (
-      <ContactRow label="群昵称">
-        <span className="weq-group-card-value">
-          <span>{member.card}</span>
-          <span className="weq-group-card-diff-hint">{cardDiffHint}</span>
-        </span>
-      </ContactRow>
-    ) : (
-      <ContactRow label="群昵称" value={member.card} />
+    groupNickname: (
+      <>
+        {editable ? (
+          <QQGroupMemberControls {...editorProps} field="card" cardHint={cardDiffHint} />
+        ) : member.card?.trim() && cardDiffHint ? (
+          <ContactRow label="群昵称">
+            <span className="weq-group-card-value">
+              <span>{member.card}</span>
+              <span className="weq-group-card-diff-hint">{cardDiffHint}</span>
+            </span>
+          </ContactRow>
+        ) : (
+          <ContactRow label="群昵称" value={member.card} />
+        )}
+        {snapshot && !cardDiffHint ? (
+          <ContactRow label="名称快照">
+            {snapshot}
+            <small className="weq-member-snapshot-note">当时的昵称或备注</small>
+          </ContactRow>
+        ) : null}
+      </>
     ),
     groupTitle: editable ? (
       <QQGroupMemberControls
@@ -1248,10 +1283,22 @@ export function ContactGroupContent({
       <ContactRow label="专属头衔" value={member.customTitle} />
     ),
     groupRole: (
-      <ContactRow
-        label="群角色"
-        value={member.role ? { owner: '群主', admin: '管理员', member: '成员' }[member.role] : null}
-      />
+      <>
+        <ContactRow
+          label="群角色"
+          value={
+            member.role ? { owner: '群主', admin: '管理员', member: '成员' }[member.role] : null
+          }
+        />
+        {relationship === 'member' &&
+        !action.identityMismatch &&
+        !member.leftGroup &&
+        action.memberTarget &&
+        action.member &&
+        action.member.memberFlag !== 1 ? (
+          <MemberNoticeButton groupCode={context.groupCode} member={action.member} />
+        ) : null}
+      </>
     ),
     leftGroup: member.leftGroup ? <ContactEmptyState>已退出这个群</ContactEmptyState> : null,
     groupLevel: <ContactRow label="群内等级" historyField="groupLevel" value={groupLevel} />,
@@ -1284,8 +1331,9 @@ export function ContactGroupContent({
       />
     ),
     joinedAt: memberTimeRow('joinedAt', '入群时间', member.joinedAt),
-    groupInvitations: (
+    groupInvitations: action.identityMismatch ? null : (
       <GroupMemberInvitationsRow
+        onNavigate={onNavigate}
         groupCode={context.groupCode}
         groupName={context.groupName}
         uid={person.uid || person.id}
@@ -1307,6 +1355,7 @@ export function ContactGroupContent({
   return (
     <ContactSection
       fields
+      anchor="group-member"
       title={context.groupName ? `群内资料（${context.groupName}）` : '群内资料'}
     >
       {visibleOrder.map((key) => (
@@ -1329,7 +1378,10 @@ function MemberJoinMethod({
   const query = useQuery({
     ...PROFILE_QUERY_OPTIONS,
     queryKey: ['group-member-join-method', input],
-    queryFn: () => client.account.qqWrite.memberJoinMethod.query(input!),
+    queryFn: ({ signal }) =>
+      readMemberHistory(input!, signal, (readWindow) =>
+        client.account.qqWrite.memberJoinMethod.query({ ...input!, readWindow }, { signal }),
+      ),
     enabled: !!input,
     refetchOnMount: true,
   });

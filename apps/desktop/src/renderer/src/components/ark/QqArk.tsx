@@ -53,6 +53,7 @@ import type { User } from '../../im-template/template/types';
 import { GrayTipNamesContext } from '../../lib/grayTipProfile';
 import { selfIdentityValues } from '../../lib/selfIdentity';
 import { cachedAvatarUrl } from '../../lib/avatarCache';
+import { readLocationArk } from '../../lib/locationArk';
 import { CardPreviewImage } from '../CardPreviewImage';
 import { CardImagePreviewContext } from '../CardPreviewImage.shared';
 import {
@@ -1077,52 +1078,41 @@ function qqStaticMapUrl(lat: string, lng: string): string {
 }
 
 function ArkLocation({
-  lat,
-  lng,
+  point,
   name,
   address,
   jump,
-}: {
-  lat: string;
-  lng: string;
-  name: string;
-  address: string;
-  jump?: string;
-}): ReactElement {
-  const mapSrc = lat && lng ? qqStaticMapUrl(lat, lng) : null;
-  const onOpen = openHandler(jump);
+}: NonNullable<ReturnType<typeof readLocationArk>>): ReactElement {
+  const title = name || (point && !address ? `${point.lat}, ${point.lng}` : '位置');
   return (
-    <div
-      className="weq-ark-container"
-      role={onOpen ? 'link' : undefined}
-      title={onOpen ? jump : undefined}
-      onClick={onOpen}
-    >
-      <div className="weq-ark-content">
-        {name ? <div className="weq-ark-title">{name}</div> : null}
-        {address ? (
-          <div
-            className="weq-ark-desc"
-            style={{ color: 'var(--weq-fg-secondary)', marginBottom: 8 }}
-          >
-            {address}
-          </div>
-        ) : null}
-        <div className="weq-ark-map-view">
-          {mapSrc ? (
-            <CardPreviewImage
-              className="weq-ark-map-img"
-              src={mapSrc}
-              label="加载地图"
-              hideUnavailable
-              previewable={!onOpen}
-            />
-          ) : null}
-          <MapPin className="weq-ark-map-pin" size={28} strokeWidth={2.2} />
-          {name ? <span className="weq-ark-map-name">{name}</span> : null}
-        </div>
+    <ArkShell jump={jump}>
+      <div className="weq-ark-title" title={title}>
+        {title}
       </div>
-    </div>
+      {address && address !== title ? (
+        <div className="weq-ark-desc" style={{ color: 'var(--weq-fg-secondary)' }} title={address}>
+          {address}
+        </div>
+      ) : null}
+      {point ? (
+        <div className="weq-ark-map-view">
+          <CardPreviewImage
+            className="weq-ark-map-img"
+            src={qqStaticMapUrl(String(point.lat), String(point.lng))}
+            label="加载地图"
+            hideUnavailable
+          />
+          <MapPin className="weq-ark-map-pin" size={28} strokeWidth={2.2} />
+          {name ? (
+            <span className="weq-ark-map-name" aria-hidden>
+              {name}
+            </span>
+          ) : null}
+        </div>
+      ) : (
+        <div className="weq-ark-desc">地图坐标不可用</div>
+      )}
+    </ArkShell>
   );
 }
 
@@ -1225,7 +1215,9 @@ function ArkCardBody({ data, sender }: ArkSender & { data: ArkData | null }): Re
 
   const firstKey = data?.meta ? Object.keys(data.meta)[0] : undefined;
   const p: ArkPayload | null = data?.meta && firstKey ? (data.meta[firstKey] ?? null) : null;
-  if (!data || !p) return null;
+  if (!data) return null;
+  const location = readLocationArk(data);
+  if (!p) return location ? <ArkLocation {...location} /> : null;
 
   const app = typeof data.app === 'string' ? data.app : '';
   const prompt = typeof data.prompt === 'string' ? data.prompt : '';
@@ -1264,20 +1256,8 @@ function ArkCardBody({ data, sender }: ArkSender & { data: ArkData | null }): Re
   // 特例6：QQ钱包通知卡。
   if (app === 'com.tencent.qianbao') return <ArkQianBaoMessage p={p} />;
 
-  // 特例7：位置分享（任何带 lat/lng 的卡都走静态地图）。
-  const lat = s(p, 'lat');
-  const lng = s(p, 'lng');
-  if (lat && lng) {
-    return (
-      <ArkLocation
-        lat={lat}
-        lng={lng}
-        name={s(p, 'name')}
-        address={s(p, 'address') || s(p, 'desc')}
-        jump={s(p, 'jumpUrl') || s(p, 'qqdocurl') || s(p, 'url') || undefined}
-      />
-    );
-  }
+  // 特例7：位置分享（位置块可能排在附加信息之后）。
+  if (location) return <ArkLocation {...location} />;
 
   const { layout, values } = resolveArkCard(app, data.meta ?? {});
   const group = groupShareTarget(app, data.meta ?? {});

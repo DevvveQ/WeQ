@@ -111,6 +111,12 @@ export const APP_SETTING_FIELDS = (
     ['realtime', 'realtimeEnabled', 'realtime-enabled', '启用数据库监听'],
     ['attach', 'qqCapabilityMode', 'auto-full-mode', 'QQ 能力档位'],
     ['attach', 'ptLoginCredentialsEnabled', 'pt-login-credentials', '低档位 pt_login 凭据'],
+    [
+      'attach',
+      'profileDecorationsAutoRefresh',
+      'profile-decorations-auto-refresh',
+      '自动更新装扮和会员徽章',
+    ],
     ['qq-signing', 'qqSigningMode', 'qq-signing-mode', '签名方式'],
     [
       'qq-status-reminders',

@@ -58,7 +58,9 @@ export interface Merged40801Fields {
   /** 各分项出现的 41502 取值（如 0=装扮与会员，2=群名牌，22=机器人扩展）。 */
   protoVersions: Set<number>;
   /** 命中 52346.29101 且为已确认枚举时的机器人类型（1=第三方机器人，2=小Q）。 */
-  botType?: number;
+  botType?: 1 | 2;
+  /** 同一消息出现互斥的明确类型，不以最后写入的标记覆盖前者。 */
+  botConflict?: true;
   /** 是否出现 52346 机器人扩展子块（含缺省 29101 或 29101=0 的默认补值场景）。 */
   hasBotExt: boolean;
   /** `52346.29101` 的原始整数值（不把缺失/0 强行补值为 1）。 */
@@ -332,22 +334,33 @@ function columnBytes(value: unknown): Uint8Array | null {
   return null;
 }
 
-function parseBotInfo(bytes: Uint8Array): number | undefined {
+export type MessageBotType = 1 | 2 | 'conflict';
+
+function parseBotInfo(bytes: Uint8Array, previous?: MessageBotType) {
+  let result = previous;
+  let raw: number | undefined;
   let offset = 0;
   while (offset < bytes.length) {
     const key = readVarint(bytes, offset);
-    if (!key) break;
+    if (!key) return undefined;
     const tag = Number(key.value >> 3n);
     const wireType = Number(key.value & 7n);
     if (tag === 29101 && wireType === 0) {
       const value = readVarint(bytes, key.next);
-      return value ? Number(value.value) : undefined;
+      if (!value) return undefined;
+      raw = Number(value.value);
+      if (value.value === 1n || value.value === 2n) {
+        const type = value.value === 1n ? 1 : 2;
+        result = result === undefined || result === type ? type : 'conflict';
+      }
+      offset = value.next;
+      continue;
     }
     const next = skipWireValue(bytes, key.next, wireType);
-    if (next === null) break;
+    if (next === null) return undefined;
     offset = next;
   }
-  return undefined;
+  return { result, raw };
 }
 
 /**
@@ -359,7 +372,7 @@ function parseBotInfo(bytes: Uint8Array): number | undefined {
 export function parse40801MergedFields(bytes: Uint8Array): Merged40801Fields {
   const tags = new Set<number>();
   const protoVersions = new Set<number>();
-  let botType: number | undefined;
+  let botType: MessageBotType | undefined;
   let hasBotExt = false;
   let rawBotType: number | undefined;
   let entryCount = 0;
@@ -398,10 +411,10 @@ export function parse40801MergedFields(bytes: Uint8Array): Merged40801Fields {
           const size = Number(subLen.value);
           if (!Number.isSafeInteger(size) || size < 0 || subLen.next + size > inner.length) break;
           hasBotExt = true;
-          const parsedBot = parseBotInfo(inner.subarray(subLen.next, subLen.next + size));
-          if (parsedBot !== undefined) {
-            rawBotType = parsedBot;
-            if (parsedBot === 1 || parsedBot === 2) botType = parsedBot;
+          const parsed = parseBotInfo(inner.subarray(subLen.next, subLen.next + size), botType);
+          if (parsed) {
+            botType = parsed.result;
+            rawBotType = parsed.raw ?? rawBotType;
           }
           innerOffset = subLen.next + size;
           continue;
@@ -419,7 +432,26 @@ export function parse40801MergedFields(bytes: Uint8Array): Merged40801Fields {
     outerOffset = next;
   }
 
-  return { tags, protoVersions, botType, hasBotExt, rawBotType, entryCount };
+  return {
+    tags,
+    protoVersions,
+    entryCount,
+    hasBotExt,
+    ...(botType === 'conflict'
+      ? { botConflict: true as const }
+      : { botType, rawBotType: botType ?? rawBotType }),
+  };
+}
+
+/** 分析轻量页不推断设备。先筛选 52346 的 wire key，再按完整结构核实。 */
+export function messageBotType(blob: unknown): MessageBotType | undefined {
+  if (!(blob instanceof Uint8Array)) return undefined;
+  for (let i = blob.indexOf(0xd2); i >= 0; i = blob.indexOf(0xd2, i + 1)) {
+    if (blob[i + 1] !== 0xc7 || blob[i + 2] !== 0x19) continue;
+    const parsed = parse40801MergedFields(blob);
+    return parsed.botConflict ? 'conflict' : parsed.botType;
+  }
+  return undefined;
 }
 
 // 群纯文本的同一组属性有线上和落库两种编号。显式零也算出现。
@@ -501,7 +533,7 @@ export function analyzeOfflineClientClusterFromBlob(
       },
     };
   }
-  const { tags, protoVersions, botType, hasBotExt, rawBotType, entryCount } =
+  const { tags, protoVersions, botType, botConflict, hasBotExt, rawBotType, entryCount } =
     parse40801MergedFields(blob);
   if (entryCount === 0) {
     return {
@@ -513,6 +545,14 @@ export function analyzeOfflineClientClusterFromBlob(
     };
   }
 
+  if (botConflict)
+    return {
+      hint: null,
+      diagnostic: {
+        status: 'ambiguous',
+        reason: '本地消息中有互相冲突的机器人类型，无法确认发送来源。',
+      },
+    };
   if (botType === 1 || botType === 2 || hasBotExt) {
     const isKnown = botType === 1 || botType === 2;
     const botSource: ConfirmedBotSourceKind =

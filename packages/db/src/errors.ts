@@ -11,84 +11,119 @@
  * session's binding with {@link wrapBindingForCorruption}.
  */
 
-import type { NtHelperBinding } from '@weq/native';
+import type { DatabaseHealthResult, NtHelperBinding } from '@weq/native';
 import { aliasDatabaseBinding } from './query_schedule';
 
-/**
- * Lower-cased substrings that strongly indicate the underlying SQLite /
- * SQLCipher database file is corrupt (SQLITE_CORRUPT / SQLITE_NOTADB and
- * friends). Intentionally conservative: we exclude transient / unrelated
- * failures ("database is locked", "no such table", "disk I/O error", key
- * mismatches) so a one-off query error never triggers a false "数据库损坏"
- * force-close. The full health check is the confirmation step regardless — a
- * match here only *requests* that check, it does not declare corruption.
- */
-const CORRUPTION_SIGNATURES = [
-  'database disk image is malformed',
-  'disk image is malformed',
-  'database is malformed',
-  'malformed database schema',
-  'file is not a database',
-  'failed to decrypt database with provided key',
-  'is not a database',
-  'database corruption',
-  'sqlite_corrupt',
-  'sqlite_notadb',
-] as const;
-
-/** Best-effort flatten of an unknown thrown value into searchable text. */
-function extractMessage(err: unknown): string {
-  if (err == null) return '';
-  if (typeof err === 'string') return err;
-  if (err instanceof Error) {
-    let msg = err.message;
-    const cause = (err as { cause?: unknown }).cause;
-    if (cause != null && cause !== err) msg += ` ${extractMessage(cause)}`;
-    return msg;
+/** SQLite 返回的“无法打开”或“格式无法识别”不能单独证明结构损坏。
+ * errorCode 来自桌面读取器，errcode 来自 node:sqlite。扩展码的低八位是主错误码。 */
+type FailureKind = 'busy' | 'readonly' | 'io' | 'unrecognized' | 'corrupt' | 'suspect' | 'other';
+function sqliteFailureKind(code: unknown): FailureKind | undefined {
+  if (typeof code !== 'number' || !Number.isSafeInteger(code) || code <= 0) return;
+  switch (code & 255) {
+    case 5:
+    case 6:
+      return 'busy';
+    case 8:
+      return 'readonly';
+    case 10:
+    case 13:
+    case 14:
+      return 'io';
+    case 11:
+      return 'corrupt';
+    case 26:
+      return 'unrecognized';
   }
-  if (typeof err === 'object') {
-    const obj = err as Record<string, unknown>;
-    const parts: string[] = [];
-    if (typeof obj.message === 'string') parts.push(obj.message);
-    if (typeof obj.code === 'string') parts.push(obj.code);
-    if (parts.length > 0) return parts.join(' ');
-  }
-  return String(err);
 }
 
-/**
- * SQLite 主错误码里能**确定**是损坏的两个：
- *   11 = SQLITE_CORRUPT（页结构 / b-tree 读坏了）
- *   26 = SQLITE_NOTADB（页 HMAC 校验失败，SQLCipher 报的也是它）
- *
- * 用错误码而不是文案，是因为宽容模式会对同一处损坏**改写错误文案**
- * （例如"损坏超出宽容预算…"），但码不会变：能按码认得出来，就不必把原始文案
- * 硬拼进新句子里。
- */
-const CORRUPTION_CODES = [11, 26] as const;
-
-/** 结构化字段里的损坏信号（native 侧写进去的错误码）。 */
-function hasCorruptionCode(err: unknown): boolean {
-  if (err == null || typeof err !== 'object') return false;
-  const code = (err as { errorCode?: unknown }).errorCode;
-  return typeof code === 'number' && (CORRUPTION_CODES as readonly number[]).includes(code);
+function classifyReadFailure(error: unknown): FailureKind {
+  const parts: string[] = [];
+  const seen = new Set<unknown>();
+  let reported: FailureKind | undefined;
+  // 保留内层的 SQLite 错误码，避免外层的通用报错文案改变结论。
+  for (let value = error; value != null && !seen.has(value) && seen.size < 8; ) {
+    if (typeof value !== 'object') {
+      if (typeof value === 'string') parts.push(value);
+      break;
+    }
+    seen.add(value);
+    const { errorCode, errcode, code, message, cause } = value as Record<string, unknown>;
+    const numeric = sqliteFailureKind(errorCode) ?? sqliteFailureKind(errcode);
+    if (numeric) reported = numeric;
+    else if (typeof code === 'string' && /^sqlite_[a-z_0-9]+$/i.test(code)) {
+      const kind = classifyFailureText(code.toLowerCase());
+      if (kind !== 'other') reported = kind;
+    }
+    if (typeof code === 'string') parts.push(code);
+    if (typeof message === 'string') parts.push(message);
+    value = cause;
+  }
+  return reported ?? classifyFailureText(parts.join(' ').toLowerCase());
 }
 
-/**
- * True when `err` looks like it was caused by on-disk database corruption
- * (high-probability signal, not a guarantee). Callers should follow up with a
- * real integrity check before acting.
- *
- * 先看结构化错误码，再看文案：宽容模式（salvage）抛出的错误带着 native 写的
- * `errorCode`，即使文案被改写成"超预算"之类，也仍然是**已确认的损坏**产生的，
- * 必须照旧触发"疑似损坏"这一条既有链路（健康检查 + 弹窗）。
- */
-export function isLikelyCorruptionError(err: unknown): boolean {
-  if (hasCorruptionCode(err)) return true;
-  const msg = extractMessage(err).toLowerCase();
-  if (!msg) return false;
-  // 消息统一转小写，签名也要小写比较，避免大小写不一致导致漏判。
-  return CORRUPTION_SIGNATURES.some((sig) => msg.includes(sig.toLowerCase()));
+function classifyFailureText(text: string): FailureKind {
+  if (/\bsqlite_(?:busy|locked)(?:\b|_)|database(?: table| schema)? is (?:busy|locked)/.test(text))
+    return 'busy';
+  if (/\bsqlite_readonly(?:\b|_)|read[- ]?only database|\berofs\b/.test(text)) return 'readonly';
+  if (
+    /\bsqlite_(?:ioerr|full|cantopen)(?:\b|_)|disk i\/o error|unable to open database file|database or disk is full|\b(?:eio|enospc|eacces)\b/.test(
+      text,
+    )
+  )
+    return 'io';
+  if (
+    /\bsqlite_notadb(?:\b|_)|is not a database|failed to decrypt database with provided key/.test(
+      text,
+    )
+  )
+    return 'unrecognized';
+  if (/\bsqlite_corrupt(?:\b|_)|disk image is malformed|database is malformed/.test(text))
+    return 'corrupt';
+  if (/malformed database schema|database corruption/.test(text)) return 'suspect';
+  return 'other';
+}
+
+/** 原生端版本不一致或应答不完整时，既不能报损坏，也不能报健康。 */
+export function validateDatabaseHealth(result: DatabaseHealthResult): void {
+  if (
+    typeof result?.healthy !== 'boolean' ||
+    !Array.isArray(result.corruptedTables) ||
+    result.corruptedTables.some((name) => typeof name !== 'string' || !name.trim()) ||
+    (result.healthy && result.corruptedTables.length > 0) ||
+    (result.complete !== undefined && typeof result.complete !== 'boolean') ||
+    (result.unverifiedTables !== undefined &&
+      (!Array.isArray(result.unverifiedTables) ||
+        result.unverifiedTables.some((name) => typeof name !== 'string' || !name.trim()) ||
+        (result.complete !== false && result.unverifiedTables.length > 0)))
+  ) {
+    throw new Error('结构检查未返回有效结果，请稍后重新检查。');
+  }
+}
+
+/** 普通语句失败时仅请求独立体检，不能由一次查询失败推断损坏范围。 */
+export function isLikelyCorruptionError(error: unknown): boolean {
+  const kind = classifyReadFailure(error);
+  return kind === 'corrupt' || kind === 'unrecognized' || kind === 'suspect';
+}
+
+/** 只供独立结构检查使用。忙锁、I/O 和无法识别的文件都保留为未判定。 */
+export function databaseCheckError(error: unknown) {
+  const kind = classifyReadFailure(error);
+  const descriptions = {
+    busy: '数据库正忙或被占用，请稍后重新检查。',
+    readonly: '当前读取遇到只读限制，请核对数据源和访问权限后重试。',
+    io: '数据库文件暂时无法读取，请检查存储空间、文件位置和访问权限后重试。',
+    unrecognized: '无法识别当前数据库格式，请核对所选数据源和版本。尚不能确认文件损坏。',
+    suspect: '结构检查未能完成，尚不能确认损坏。请核对数据源后重新检查。',
+  };
+  const fallback = error instanceof Error ? error.message : typeof error === 'string' ? error : '';
+  const message =
+    kind === 'corrupt'
+      ? fallback || 'SQLite 报告结构异常'
+      : kind === 'other'
+        ? fallback || '检查未完成，请稍后重试。'
+        : descriptions[kind];
+  return { kind, message, corrupt: kind === 'corrupt' };
 }
 
 /** Payload handed to the corruption-suspected hook. */

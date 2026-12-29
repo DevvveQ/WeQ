@@ -12,6 +12,8 @@ import {
   resolveRecallNotificationScope,
   hasRecallNotificationCandidates,
   isNotificationOverrideKey,
+  groupMemberNotice,
+  groupMemberNoticeKey,
 } from '../src/common/notification_settings';
 import { configFixture } from './support/user_config';
 import { ClientStateStore } from '../src/bootstrap/client_state';
@@ -20,7 +22,7 @@ import { migrateSharedPreferences } from '../src/bootstrap/shared_preferences_mi
 
 it('默认与极客预设同步（前三组双渠道开启），亲切预设对齐 QQ NT，应用高危项双开', () => {
   expect(NOTIFICATION_GROUPS).toHaveLength(5);
-  expect(NOTIFICATION_EVENTS).toHaveLength(27);
+  expect(NOTIFICATION_EVENTS).toHaveLength(28);
   expect(new Set(NOTIFICATION_EVENTS).size).toBe(NOTIFICATION_EVENTS.length);
   const values = normalizeNotificationEvents(undefined);
   for (const event of NOTIFICATION_GROUPS.slice(0, 3).flatMap(({ events }) => [...events])) {
@@ -32,6 +34,7 @@ it('默认与极客预设同步（前三组双渠道开启），亲切预设对�
   expect(FRIENDLY_NOTIFICATION_EVENTS.reaction).toEqual({ banner: false, system: false });
   expect(FRIENDLY_NOTIFICATION_EVENTS.inputStatus).toEqual({ banner: false, system: false });
   expect(FRIENDLY_NOTIFICATION_EVENTS.directMessage).toEqual({ banner: false, system: true });
+  expect(FRIENDLY_NOTIFICATION_EVENTS.groupMemberFocus).toEqual({ banner: false, system: true });
   expect(values.progress).toEqual({ banner: true, system: false });
   expect(values.taskComplete).toEqual({ banner: true, system: false });
   expect(values.taskFailure).toEqual({ banner: true, system: true });
@@ -206,6 +209,50 @@ it('范围按数据源持久保存，写其他事件不覆盖已有名单，非�
   expect(new ClientStateStore(first.path).snapshot().records.notifications).toEqual(
     reopened.records.notifications,
   );
+});
+it('群成员提醒按数据源、群号和 UID 分离，恢复默认删除记录，好友设置保持独立', () => {
+  const f = configFixture();
+  const a = new ClientStateStore(join(f.root, 'members-a.json'));
+  const b = new ClientStateStore(join(f.root, 'members-b.json'));
+  const first = groupMemberNoticeKey('10001', 'u_member')!;
+  const other = groupMemberNoticeKey('10002', 'u_member')!;
+  const friend = { mode: 'selected', targets: ['c2c:u_member'] };
+  a.records('notifications', { [first]: 'focus', [other]: 'shield', specialCare: friend });
+  b.records('notifications', { [first]: 'shield' });
+  const rows = (store = a) =>
+    new ClientStateStore(store.path).snapshot().records.notifications ?? {};
+  expect(groupMemberNotice(rows(), '10001', 'u_member')).toBe('focus');
+  expect(groupMemberNotice(rows(), '10002', 'u_member')).toBe('shield');
+  expect(groupMemberNotice(rows(b), '10001', 'u_member')).toBe('shield');
+  expect(groupMemberNotice(rows(), '10001', 'u_other')).toBeUndefined();
+  expect(groupMemberNotice(rows(), '10003', 'u_member')).toBeUndefined();
+  expect(groupMemberNotice({ [first]: 2 }, '10001', 'u_member')).toBeUndefined();
+  a.records('notifications', { [first]: 'shield' }, true);
+  expect(rows()[first]).toBe('focus');
+  a.records('notifications', { [first]: 'shield' });
+  expect(rows()[first]).toBe('shield');
+  a.records('notifications', { [first]: null });
+  expect(rows()).toEqual({ [other]: 'shield', specialCare: friend });
+  expect(rows(b)[first]).toBe('shield');
+});
+it('不将异常成员标识、好友 UID 或 QQ 枚举误写为本群屏蔽，提交按批回滚', () => {
+  const f = configFixture();
+  const store = new ClientStateStore(join(f.root, 'members.json'));
+  expect(groupMemberNoticeKey('20001', '12345')).toBeUndefined();
+  expect(groupMemberNoticeKey('20001:other', 'u_ok')).toBeUndefined();
+  for (const invalid of [
+    { 'member:123:u_x': 2 },
+    { 'member:0123:u_x': 'shield' },
+    { 'member:123:u_x:more': 'shield' },
+    { 'member:123:': 'focus' },
+    { 'member:123:u_x': 'default' },
+    { 'override:groupMemberFocus:c2c:u_x': true },
+  ]) {
+    expect(() =>
+      store.records('notifications', { 'member:123:u_other': 'focus', ...invalid }),
+    ).toThrow();
+  }
+  expect(store.snapshot().records.notifications).toBeUndefined();
 });
 it('单会话覆盖独立保存，重开后优先于范围；清除后重新跟随范围', () => {
   const f = configFixture();

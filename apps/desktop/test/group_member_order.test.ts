@@ -66,6 +66,76 @@ const input = {
 } as const;
 
 describe('群成员列表排序', () => {
+  it('轻量和完整排序都不套用同 UID 异号的备注与机器人标记', async () => {
+    const names = [
+      { uid: 'u_1', uin: 20001n, remark: '本人备注' },
+      { uid: 'u_2', uin: 99999n, remark: '异号备注' },
+    ];
+    const roster = {
+      groupInfo: {
+        ...services.groupInfo,
+        listMembersInGroup: async () => [member('u_1', '', 2), member('u_2', '', 5)],
+      },
+      profile: {
+        memberNamesByUids: async () => names,
+        profilesByUids: async () => names.map((row) => ({ ...row, extInfo: { botType: 1 } })),
+      },
+    } as unknown as AccountServices;
+    for (const sort of ['displayName', 'age'] as const) {
+      const page = await listOrderedGroupMembers(roster, { ...input, sort });
+      const normal = page.members.find((row) => row.member.uid === 'u_1')!;
+      const conflict = page.members.find((row) => row.member.uid === 'u_2')!;
+      expect(normal.displayName).toBe('本人备注');
+      if (sort === 'age') expect(normal.botProfileType).toBe(1);
+      expect(conflict).toMatchObject({ profileMismatch: true, displayName: 'QQ 昵称' });
+      expect(conflict.remark).toBeUndefined();
+      expect(conflict.botProfileType).toBeUndefined();
+    }
+  });
+
+  it('设置列表按唯一现成员选择，活动号码冲突和无效号码均不能新增提醒', async () => {
+    const roster = {
+      ...services,
+      groupInfo: {
+        ...services.groupInfo,
+        listMembersInGroup: async () => [
+          members[0],
+          { ...members[0], uin: 99999n },
+          { ...members[1], uin: 0n },
+          { ...members[2], memberFlag: 1 },
+          members[2],
+          { ...members[3], groupCode: 12346n },
+        ],
+      },
+    } as unknown as AccountServices;
+    const page = await listOrderedGroupMembers(roster, { ...input, noticeView: 'all' });
+    expect(page.members.map((item) => item.member.uid)).toEqual(['u_3']);
+  });
+  it('QQ 关注标记按完整群名册筛选后再搜索分页，不将未知屏蔽值当成关注', async () => {
+    const fixture = {
+      ...services,
+      groupInfo: {
+        listMembersInGroup: async () => [
+          members[0],
+          { ...members[1], specialConcerned: 1, specialShield: 2 },
+          { ...members[2], specialConcerned: 2, memberFlag: 1 },
+          { ...members[3], specialConcerned: 2 },
+          { ...members[4], specialConcerned: 2 },
+        ],
+        getGroupDetail: async () => ({ memberCount: 4 }),
+      },
+    } as unknown as AccountServices;
+    const query = { ...input, noticeView: 'qqMarked' as const, limit: 1 };
+    const first = await listOrderedGroupMembers(fixture, query);
+    expect(first.total).toBe(2);
+    expect(first.rosterComplete).toBe(true);
+    expect(first.members.map(({ member }) => member.uid)).toEqual(['u_5']);
+    const next = await listOrderedGroupMembers(fixture, { ...query, offset: 1 });
+    expect(next.members.map(({ member }) => member.uid)).toEqual(['u_4']);
+    const search = await listOrderedGroupMembers(fixture, { ...query, keyword: '丁' });
+    expect(search.total).toBe(1);
+    expect(search.members[0]?.member.uid).toBe('u_4');
+  });
   it('默认按显示昵称排序且在选取页面前处理整群名单', async () => {
     const page = await listOrderedGroupMembers(services, input);
     expect(page.total).toBe(5);

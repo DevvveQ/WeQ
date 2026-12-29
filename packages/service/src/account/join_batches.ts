@@ -42,6 +42,7 @@ export interface GroupJoinBatch {
 
 /** 入群批次分析结果。 */
 export interface GroupJoinBatchReport {
+  botFilter?: import('./group_bot_filter').GroupBotSummary;
   /** 群总人数（含入群时间缺失的人）—— 门槛的分母。 */
   memberTotal: number;
   /** 有入群时间、参与批次统计的成员数。 */

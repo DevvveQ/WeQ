@@ -19,7 +19,7 @@
  * order by 40003 to hit the `(40027,40003)` composite index.
  */
 
-import { inferOfflineClientClusterFromBlob } from '@weq/codec';
+import { inferOfflineClientClusterFromBlob, messageBotType } from '@weq/codec';
 import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
 import { databaseRequestSignal } from '../query_schedule';
 import type { DatabaseAlgorithms, NtHelperBinding, SqlRow, SqlValue } from '@weq/native';
@@ -355,7 +355,7 @@ export class GroupMsgDb {
 
   async browse(
     conv: string,
-    filter: BrowseFilter,
+    filter: BrowseFilter & { botEvidence?: boolean },
     cursor?: BrowseCursor,
     limit = 500,
     direction: BrowseDirection = 'older',
@@ -364,13 +364,50 @@ export class GroupMsgDb {
     return rows.map((row) => ({ rowId: row.rowId, message: row.decode() }));
   }
 
+  async hasBotMessageEvidence() {
+    return (await this.qq.tableColumns('group_msg_table')).has('40801');
+  }
+
+  /** 只在当前群查可能与漫游副本重合的行，不读取或解码正文。 */
+  async listBotAnalysisMatches(conv: string, seqs: bigint[], ids: bigint[]) {
+    if (!seqs.length || !ids.length) return [];
+    const mark = (await this.hasBotMessageEvidence())
+      ? `CASE WHEN instr("40801",x'D2C719') > 0 THEN "40801" END`
+      : 'NULL';
+    // 合并为 OR 时 SQLite 会对每批漫游消息重扫全群。ID 分支按主键查找后复核群号，
+    // 序号分支走 (40027,40003) 索引；同一行命中两次也只需解码一次。
+    const fields = `"40001","40003","40002","40020","40033","40050",${mark}`;
+    const rows = await this.qq.query(
+      `SELECT ${fields} FROM group_msg_table
+         WHERE "40001" IN (${ids.map(() => '?').join(',')}) AND CAST("40027" AS TEXT)=?
+       UNION
+       SELECT ${fields} FROM group_msg_table
+         WHERE "40027"=? AND "40003" IN (${seqs.map(() => '?').join(',')})
+           AND ${NOT_GROUP_SYNC_PLACEHOLDER_SQL}`,
+      [...ids, conv, conv, ...seqs],
+    );
+    return rows.map((row) => ({
+      msgId: toBigint(row[0]),
+      msgSeq: toBigint(row[1]),
+      msgRandom: toBigint(row[2]),
+      senderUid: toStr(row[3]),
+      senderUin: toBigint(row[4]),
+      sendTime: toBigint(row[5]),
+      messageBotType: messageBotType(row[6]),
+    }));
+  }
+
   async browseRows(
     conv: string,
-    filter: BrowseFilter,
+    filter: BrowseFilter & { botEvidence?: boolean },
     cursor?: BrowseCursor,
     limit = 500,
     direction: BrowseDirection = 'older',
   ) {
+    const missingMarker = filter.botEvidence && !(await this.hasBotMessageEvidence());
+    const columns = missingMarker
+      ? SELECT_COLUMN_NAMES.filter((id) => id !== '40801')
+      : SELECT_COLUMN_NAMES;
     const rows = await this.timeIndex.read(
       conv,
       filter,
@@ -378,7 +415,7 @@ export class GroupMsgDb {
         queryBrowsePage(
           this.qq,
           'group_msg_table',
-          SELECT_COLUMN_NAMES,
+          columns,
           partition,
           filter,
           cursor,
@@ -389,7 +426,15 @@ export class GroupMsgDb {
     );
     const timeIndex = SELECT_COLUMN_NAMES.indexOf('40050');
     const bodyIndex = SELECT_COLUMN_NAMES.indexOf('40800');
-    return rows.map((row) => browseRow(row, timeIndex, bodyIndex, rowToGroupMsg));
+    const decode = filter.botEvidence
+      ? (fields: SqlRow) => {
+          // 旧库没有 40801 时补回空位，不能让随机数错位成装扮字段。
+          if (missingMarker)
+            return rowToGroupMsg([...fields.slice(0, 10), null, ...fields.slice(10)]);
+          return { ...rowToGroupMsg(fields), messageBotType: messageBotType(fields[10]) };
+        }
+      : rowToGroupMsg;
+    return rows.map((row) => browseRow(row, timeIndex, bodyIndex, decode));
   }
 
   async boundary(targetGroupCode: string, newest: boolean, bounds?: MessageBounds) {
@@ -2361,20 +2406,22 @@ export class GroupMsgDb {
     }));
   }
 
-  /** 缓存混合分析的轻量页：携带去重身份，不读取正文或装扮。 */
+  /** 混合分析轻量页不读取正文。开启机器人过滤时只带回可能含机器人标记的装扮列。 */
   async browseAnalysisHeaders(
     conv: string,
-    filter: BrowseFilter,
+    filter: BrowseFilter & { botEvidence?: boolean },
     cursor?: BrowseCursor,
     limit = 500,
   ) {
+    const withMarker = filter.botEvidence && (await this.hasBotMessageEvidence());
     const rows = await this.timeIndex.read(
       conv,
       filter,
       ({ from, clause, value }) => {
         const query = browseConditions(clause, value, filter, cursor, 'newer');
         return this.qq.query(
-          `SELECT rowid,"40001","40003","40020","40033",COALESCE("40050",0) FROM ${from}
+          `SELECT rowid,"40001","40003","40020","40033",COALESCE("40050",0)
+           ${withMarker ? `,CASE WHEN instr("40801",x'D2C719') > 0 THEN "40801" END` : ''} FROM ${from}
        WHERE ${query.clause} ORDER BY COALESCE("40050",0) ASC,rowid ASC LIMIT ?`,
           [...query.params, BigInt(limit)],
         );
@@ -2389,6 +2436,7 @@ export class GroupMsgDb {
         senderUid: toStr(row[3]),
         senderUin: toBigint(row[4]),
         sendTime: toBigint(row[5]),
+        ...(filter.botEvidence ? { messageBotType: messageBotType(row[6]) } : {}),
         elements: [],
       },
     }));
@@ -2659,43 +2707,136 @@ export class GroupMsgDb {
       elements: ReturnType<typeof decodeBody>;
     }>;
   }> {
-    if (!(await this.qq.hasTable('group_msg_table'))) return { available: false, rows: [] };
-    const columns = await this.qq.tableColumns('group_msg_table');
-    if (!columns.has('40027') || !columns.has('40800')) return { available: false, rows: [] };
+    const source = await this.grayTipSource();
+    if (!source?.usable) return { available: false, rows: [] };
     const limit = Math.max(1, Math.min(options.limit ?? 5000, 20_000));
-    const hasMsgType = columns.has('40011');
-    const hasSubType = columns.has('40012');
-    const hasSeq = columns.has('40003');
-    const hasId = columns.has('40001');
-    const hasTime = columns.has('40050');
-    const conditions = [`"40027" = ?`, `"40800" IS NOT NULL`];
-    if (hasMsgType) conditions.push(`"40011" = 5`);
-    const orderCols = [
-      hasTime ? `"40050" DESC` : null,
-      hasSeq ? `"40003" DESC` : null,
-      hasId ? `"40001" DESC` : null,
-    ]
-      .filter(Boolean)
-      .join(', ');
     const rows = await this.qq.query(
-      `SELECT ${hasId ? '"40001"' : '0'}, ${hasSeq ? '"40003"' : '0'}, ${hasTime ? '"40050"' : '0'},
-              "40800", ${hasMsgType ? '"40011"' : '5'}, ${hasSubType ? '"40012"' : '0'}
-       FROM group_msg_table
-       WHERE ${conditions.join(' AND ')}
-       ${orderCols ? `ORDER BY ${orderCols}` : ''}
-       LIMIT ?`,
+      `SELECT ${source.fields} FROM group_msg_table WHERE ${source.where} ${source.order} LIMIT ?`,
       [groupCode, limit],
     );
-    return {
-      available: true,
-      rows: rows.map((row) => ({
-        msgId: toBigint(row[0]),
-        msgSeq: toBigint(row[1]),
-        sendTime: Number(toBigint(row[2])),
-        subType: Number(toBigint(row[5])),
-        elements: decodeBody(row[3], row[4], row[5]),
-      })),
-    };
+    return { available: true, rows: this.decodeGrayTipRows(rows) };
+  }
+
+  private async grayTipSource() {
+    if (!(await this.qq.hasTable('group_msg_table'))) return;
+    const columns = await this.qq.tableColumns('group_msg_table');
+    const usable = columns.has('40027') && columns.has('40800');
+    const fields = ['40001', '40003', '40050', '40800', '40011', '40012']
+      .map((name) => (columns.has(name) ? `"${name}"` : name === '40011' ? '5' : '0'))
+      .join(',');
+    const where = `"40027" = ? AND "40800" IS NOT NULL${columns.has('40011') ? ' AND "40011" = 5' : ''}`;
+    const order = ['40050', '40003', '40001']
+      .filter((name) => columns.has(name))
+      .map((name) => `"${name}" DESC`)
+      .join(',');
+    return { fields, where, order: order ? `ORDER BY ${order}` : '', columns, usable };
+  }
+
+  private decodeGrayTipRows(rows: SqlRow[]) {
+    return rows.map((row) => ({
+      msgId: toBigint(row[0]),
+      msgSeq: toBigint(row[1]),
+      sendTime: Number(toBigint(row[2])),
+      subType: Number(toBigint(row[5])),
+      elements: decodeBody(row[3], row[4], row[5]),
+    }));
+  }
+
+  /** 精简备份缺少完整消息列时才使用。先找不被同名列遮蔽的 SQLite 行号，否则使用完整非空主键。 */
+  private async grayTipKeys(columns: ReadonlySet<string>): Promise<string[]> {
+    const names = new Set([...columns].map((name) => name.toLowerCase()));
+    const rowid = ['rowid', '_rowid_', 'oid'].find((name) => !names.has(name));
+    if (rowid) {
+      try {
+        await this.qq.query(`SELECT m.${rowid} FROM group_msg_table m LIMIT 0`);
+        return [rowid];
+      } catch (error) {
+        if (!(error instanceof Error && /no such column/i.test(error.message))) throw error;
+      }
+    }
+    const pk = await this.qq.query(
+      'SELECT name, "notnull" FROM pragma_table_info(?) WHERE pk>0 ORDER BY pk',
+      ['group_msg_table'],
+    );
+    if (pk.some(([name, required]) => !required || typeof name !== 'string' || !/^\w+$/.test(name)))
+      return [];
+    return pk.map(([name]) => `"${name}"`);
+  }
+
+  /** 入群证据按真实键续读。不要使用秒数、序列号或消息号单独翻页，旧表上它们可能重复。 */
+  async *legacyGrayTipPages(
+    groupCode: string,
+    range = { start: 1, end: 0xffffffff },
+  ): AsyncGenerator<Awaited<ReturnType<GroupMsgDb['listGrayTipRows']>> & { partial?: true }> {
+    const signal = databaseRequestSignal();
+    signal?.throwIfAborted();
+    const source = await this.grayTipSource();
+    if (!source) {
+      yield { available: false, rows: [] };
+      return;
+    }
+    if (!source.usable || !source.columns.has('40050')) {
+      // 缺少群号、正文或时间时不能将灰条归入任何一次入群。
+      yield { available: true, rows: [], partial: true };
+      return;
+    }
+    const keys = await this.grayTipKeys(source.columns);
+    const where = `${source.where} AND "40050" BETWEEN ? AND ?`;
+    const params: SqlValue[] = [groupCode, range.start, range.end];
+    let size = 128;
+    if (!keys.length) {
+      // 无唯一键时只能取一次快照。多读一行识别截断，仍然分批解码，让取消尽快生效。
+      const limit = 5000;
+      const rows = await this.qq.query(
+        `SELECT ${source.fields} FROM group_msg_table WHERE ${where} ${source.order} LIMIT ?`,
+        [...params, limit + 1],
+      );
+      const count = Math.min(rows.length, limit);
+      for (let offset = 0; offset < count; offset += size) {
+        signal?.throwIfAborted();
+        const end = Math.min(offset + size, count);
+        yield {
+          available: true,
+          rows: this.decodeGrayTipRows(rows.slice(offset, end)),
+          ...(end === count && rows.length > count ? { partial: true as const } : {}),
+        };
+        if (end < count) await yieldToEventLoop(undefined, { signal });
+      }
+      return;
+    }
+
+    const key = keys.join(',');
+    const order = keys.map((k) => `${k} DESC`).join(',');
+    const seek = ` AND (${key}) < (${keys.map(() => '?').join(',')})`;
+    let cursor: SqlValue[] = [];
+    for (;;) {
+      signal?.throwIfAborted();
+      const page = await this.qq.queryPage(
+        `SELECT ${source.fields},${key} FROM group_msg_table
+         WHERE ${where}${cursor.length ? seek : ''} ORDER BY ${order} LIMIT ?`,
+        [...params, ...cursor],
+        size,
+      );
+      signal?.throwIfAborted();
+      size = page.limit;
+      const rows = this.decodeGrayTipRows(page.rows);
+      if (rows.length < size) {
+        yield { available: true, rows };
+        return;
+      }
+      // 原样绑定整数键，不经 JS number 转换，保留负数和大于 2^53 的相邻行。
+      cursor = page.rows.at(-1)!.slice(-keys.length);
+      if (
+        cursor.some(
+          (value) => value === null || (typeof value === 'number' && !Number.isSafeInteger(value)),
+        )
+      ) {
+        yield { available: true, rows, partial: true };
+        return;
+      }
+      yield { available: true, rows };
+      await yieldToEventLoop(undefined, { signal });
+    }
   }
 
   /** Drop the cached native connection. Call on account switch / shutdown. */

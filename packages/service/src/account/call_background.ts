@@ -68,6 +68,7 @@ export async function ensureCallBackground(
   pid: number,
   options: { refresh?: boolean } = {},
 ): Promise<CallBackground> {
+  const generation = config.onlineGeneration;
   const record = config.getRecord();
   const cached = record?.homeDress;
 
@@ -85,6 +86,7 @@ export async function ensureCallBackground(
     const result = await GetUserDressUsing.invoke(nt, pid, {
       targetUin: Number(session.context.uin),
     });
+    if (generation !== config.onlineGeneration) return EMPTY;
     const item = result.items.find((entry) => entry.appId === CALL_BG_APP_ID && entry.itemId !== 0);
     const rawPreview = item?.previewUrl ?? '';
     const isDirectVideo = /\.mp4(\?|$)/i.test(rawPreview);
@@ -93,7 +95,9 @@ export async function ensureCallBackground(
     const itemId = item?.itemId ?? 0;
     const name = item?.name ?? '';
 
-    const base: HomeDressSnapshot = cached ?? {
+    // 背景读取期间首页也可能已刷新，只合并来电相关字段。
+    const current = config.getRecord();
+    const base: HomeDressSnapshot = current?.homeDress ?? {
       widgetUrl: '',
       cardUrl: '',
       cardVideoUrl: '',
@@ -120,7 +124,7 @@ export async function ensureCallBackground(
     }
 
     // 保留原有的 homeDressCheckedAt（未查过整份首页装扮时传 null，不误标为整份已刷新）。
-    config.setHomeDress(nextSnapshot, record?.homeDressCheckedAt ?? null);
+    config.setHomeDress(nextSnapshot, current?.homeDressCheckedAt ?? null);
     logger.info('resolved call background', {
       event: 'call-background-resolved',
       hasImage: Boolean(imageUrl),

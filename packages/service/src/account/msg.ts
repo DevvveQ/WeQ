@@ -2381,10 +2381,11 @@ export class MsgService {
     subMsgId: bigint,
     mediaKind: 'video' | 'file' | 'ptt',
     token: string,
+    videoPart?: 'original' | 'cover',
   ): Promise<Element | null> {
     const records = await this.listForward(kind, msgId);
     if (records.length === 0) return null;
-    return findMediaInCache(records, subMsgId, mediaKind, token);
+    return findMediaInCache(records, subMsgId, mediaKind, token, videoPart);
   }
 
   // ---- reply media enrichment ----------------------------------------------
@@ -2597,11 +2598,15 @@ function findMediaInCache(
   subMsgId: bigint,
   mediaKind: 'video' | 'file' | 'ptt',
   token: string,
+  videoPart?: 'original' | 'cover',
   depth = 0,
 ): Element | null {
   const matchesToken = (e: Element): boolean => {
     const el = e as { fileToken?: string; videoToken?: string };
-    return el.fileToken === token || (mediaKind === 'video' && el.videoToken === token);
+    return (
+      (videoPart !== 'cover' && el.fileToken === token) ||
+      (videoPart !== 'original' && mediaKind === 'video' && el.videoToken === token)
+    );
   };
   const byId = walkCache(
     records,

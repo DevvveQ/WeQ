@@ -71,7 +71,7 @@ export function decodeSsoHistoryWindow(
     if (!raw) throw Error('纯协议历史消息原始字节不完整。');
     const decoded = decodeMessage(raw);
     const header = response.messages[i]!.responseHead as
-      | { toUin?: number; grp?: { groupUin?: number } }
+      | { toUin?: number; grp?: { groupUin?: number }; forward?: { tempGroupUin?: number } }
       | undefined;
     // Group records can omit the recipient; the authenticated session and group still bind them.
     if (
@@ -131,7 +131,7 @@ export function decodeSsoHistoryWindow(
       continue;
     }
     ids.add(key);
-    const gapMsg = toGapMessage(target.kind, target.conv, decoded);
+    const gapMsg = toGapMessage(target.kind, target.conv, decoded, header?.forward?.tempGroupUin);
     messages.push({
       ...gapMsg,
       sourceFormat: 'protocol',

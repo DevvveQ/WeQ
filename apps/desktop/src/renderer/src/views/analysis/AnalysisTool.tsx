@@ -264,6 +264,7 @@ function AnalysisToolForm({
   );
   const [members, setMembers] = useState<Record<string, string>>({});
   const [chooseGroup, setChooseGroup] = useState(initialTarget?.kind !== 'member');
+  const [excludeBots, setExcludeBots] = useState(false);
   const [timeMode, setTimeMode] = useState<'all' | 'dates'>('all');
   const [start, setStart] = useState(''),
     [end, setEnd] = useState('');
@@ -276,6 +277,7 @@ function AnalysisToolForm({
   useEffect(() => {
     if (accountRef.current === account) return;
     accountRef.current = account;
+    setExcludeBots(false);
     generation.current++;
     pending.current = false;
     setBusy(false);
@@ -436,6 +438,7 @@ function AnalysisToolForm({
         expectedAccountUin: account,
         expectedAccountConfigId: config.configId,
         ...range,
+        ...(kind === 'group' && excludeBots ? { excludeBots: true } : {}),
         ...(messageIds !== undefined ? { messageIds: [...messageIds] } : {}),
       };
       onGenerate({ id: createMediaId('analysis-report'), scope, period, ...target });
@@ -554,6 +557,25 @@ function AnalysisToolForm({
               )}
             </section>
           )}
+          {kind === 'group' ? (
+            <section className="weq-analysis-card">
+              <h3>机器人消息</h3>
+              <SegmentedControl<'all' | 'exclude'>
+                label="机器人消息"
+                value={excludeBots ? 'exclude' : 'all'}
+                onChange={(value) => setExcludeBots(value === 'exclude')}
+                options={[
+                  { value: 'all', label: '全部保留' },
+                  { value: 'exclude', label: '排除已确认' },
+                ]}
+              />
+              <p className="weq-analysis-scope-note">
+                {excludeBots
+                  ? '按资料、当前群身份和单条消息标记判断。仅命中号段或证据冲突时保留。'
+                  : '仅影响本次群聊分析，原始聊天记录保持不变。'}
+              </p>
+            </section>
+          ) : null}
         </aside>
 
         <div className="weq-analysis-objects">

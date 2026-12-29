@@ -172,6 +172,8 @@ async function entries(ctx: RpcContext, selected: Set<SettingsResetCardId>): Pro
     },
     ptLoginCredentialsEnabled: () =>
       b.setPtLoginCredentialsEnabled({ enabled: defaults.ptLoginCredentialsEnabled }),
+    profileDecorationsAutoRefresh: () =>
+      b.setProfileDecorationsAutoRefresh({ enabled: defaults.profileDecorationsAutoRefresh }),
     qqSigningMode: () => b.setQqSigningMode({ mode: defaults.qqSigningMode }),
     qqStatusIndicatorEnabled: () =>
       b.setQqStatusIndicatorEnabled({ enabled: defaults.qqStatusIndicatorEnabled }),

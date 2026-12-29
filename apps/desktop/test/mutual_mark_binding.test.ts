@@ -125,7 +125,7 @@ describe('mutualMarkRouter', () => {
       .mockRejectedValueOnce(new Error('network error'))
       .mockResolvedValueOnce({ categories: [], totalNum: 3 });
 
-    await expect(caller.get({ uin: '10003' })).rejects.toThrow('互动标识要拿该账号的 QQ 票据去查');
+    await expect(caller.get({ uin: '10003' })).rejects.toThrow('读取互动标识失败，请稍后重试');
     await expect(caller.get({ uin: '10003' })).resolves.toEqual({ categories: [], totalNum: 3 });
     expect(state.query).toHaveBeenCalledTimes(2);
   });
@@ -180,4 +180,35 @@ describe('mutualMarkRouter', () => {
     await expect(caller.get({ uin: '10004' })).resolves.toEqual({ categories: [], totalNum: 99 });
     expect(state.query).toHaveBeenCalledTimes(2);
   });
+});
+
+it.each([
+  [{ status: 429, retryAfterMs: 120_000 }, '120 秒'],
+  [{ status: 403 }, '拒绝'],
+  [{ diagnostic: 'cancelled' }, '已取消'],
+  [new Error('不应显示原始内容'), '读取互动标识失败'],
+])('互动标识区分拒绝、取消和普通错误 %o', async (error, expected) => {
+  state.configId = 'config-a';
+  state.uin = 99999n;
+  state.query.mockReset().mockRejectedValue(error);
+  const api = mutualMarkRouter.createCaller({});
+  const result = await api
+    .get({ uin: '10001', expectedAccountUin: '99999', expectedAccountConfigId: 'config-a' })
+    .catch((e) => e);
+  expect(result.message).toContain(expected);
+  expect(result.message).not.toMatch(/票据|不应显示原始内容|确认.*正在运行/);
+  expect(state.query).toHaveBeenCalledOnce();
+});
+
+it('更换来源后迟到的拒绝不提示给新账号', async () => {
+  state.configId = 'config-a';
+  state.uin = 99999n;
+  state.query.mockReset().mockImplementationOnce(async () => {
+    state.configId = 'config-b';
+    throw { status: 429, retryAfterMs: 120_000 };
+  });
+  const api = mutualMarkRouter.createCaller({});
+  await expect(api.get({ uin: '10001', expectedAccountConfigId: 'config-a' })).rejects.toThrow(
+    '账号已切换',
+  );
 });

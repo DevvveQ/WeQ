@@ -196,6 +196,7 @@ import {
 } from '../lib/conversationReadingPosition';
 import { recordMessagePhase } from '../lib/messagePerformance';
 import { useReadingJumpPrompt } from './workspace/useReadingJumpPrompt';
+import { chatSendRestriction } from '../lib/restrictedMode';
 import { shouldQuerySpecialCare, specialCareBlocker } from '../lib/specialCareAccess';
 import {
   loadGroupAssistantPins,
@@ -271,6 +272,7 @@ import {
 import { isDataline } from '../lib/deviceAvatar';
 import {
   contactProfileIdentity,
+  locationCardBlockReason,
   mergeForwardTargetOf,
   normalizeGroupTempCode,
   resolveProfileDirectConversation,
@@ -1364,64 +1366,17 @@ function MainWorkspace(): ReactElement {
     staleTime: 4000,
     refetchInterval: 5000,
   });
-  // 发送能力总闸：非静态备份、非安全模式、QQ 在线且启用在线能力，且发包所需会话凭据、
-  // 设备身份与 SSO 会话均已就绪。缺任一项发送键就置灰。
-  const sendAvailable = Boolean(
-    sendAccess.data &&
-      !sendAccess.data.accountIsStatic &&
-      !sendAccess.data.safeMode &&
-      sendAccess.data.qqOnline &&
-      sendAccess.data.attachEnabled &&
-      sendAccess.data.hasA2 &&
-      sendAccess.data.hasD2 &&
-      sendAccess.data.hasD2Key &&
-      sendAccess.data.hasGuid &&
-      sendAccess.data.hasUid !== false &&
-      sendAccess.data.needsMemoryRead !== true &&
-      sendAccess.data.ssoReady !== false &&
-      !sendAccess.data.credentialsIssue,
-  );
-  const sendOnlineBlockedNotice = (action: string): { message: string; detail: string } | null => {
-    const access = sendAccess.data;
-    if (!access) {
-      return {
-        message: 'QQ 在线状态检查中',
-        detail: `暂时无法确认 QQ 在线状态，请稍后重试${action}。`,
-      };
-    }
-    if (access.accountIsStatic) {
-      return {
-        message: '静态备份不支持此操作',
-        detail: `静态备份为离线快照，无法${action}，请切换到本机 QQ 账号后重试。`,
-      };
-    }
-    if (access.safeMode) {
-      return {
-        message: '安全模式已暂停在线能力',
-        detail: `当前以安全模式启动，无法${action}，请正常重启 WeQ 后重试。`,
-      };
-    }
-    if (!access.qqOnline) {
-      return {
-        message: '当前账号未登录 QQ',
-        detail: `${action}需要当前账号在本机 QQ 在线，请先登录 QQ 后重试。`,
-      };
-    }
-    if (!access.attachEnabled) {
-      const mode = displaySettings.data?.qqCapabilityMode;
-      const message =
-        mode === 'read-only'
-          ? '当前为只读模式'
-          : mode === 'local'
-            ? '当前为本地模式'
-            : 'QQ 在线能力未启用';
-      return {
-        message,
-        detail: `${action}需要启用 QQ 在线能力，请在「QQ 能力档位」选择在线模式或完整模式后重试。`,
-      };
-    }
-    return null;
-  };
+  // 按钮和快捷操作共用一份判断，账号或数据源切换时不能复用上次的在线状态。
+  const sendBlockedReason = chatSendRestriction({
+    access: sendAccess.data,
+    source: pinSession.binding,
+    readOnly: qqReadOnly,
+    failed: sendAccess.isError,
+    mode: displaySettings.data?.qqCapabilityMode,
+  });
+  const sendAvailable = !sendBlockedReason;
+  const sendOnlineBlockedNotice = (action: string) =>
+    sendBlockedReason ? { message: sendBlockedReason, detail: `暂时无法${action}。` } : null;
   const groupBugStatus = trpc.groupFeedback.status.useQuery(undefined, {
     enabled: onlineReady,
     refetchOnWindowFocus: true,
@@ -4035,7 +3990,8 @@ function MainWorkspace(): ReactElement {
           (c): c is Extract<Conversation, { type: 'group' | 'direct' }> =>
             c.type === 'group' || c.type === 'direct',
         )
-        .map((c) => mergeForwardTargetOf(c, groupAssistantIds)),
+        .map((c) => mergeForwardTargetOf(c, groupAssistantIds))
+        .filter((target): target is MfTarget => target !== null),
     [conversations, groupAssistantIds],
   );
 
@@ -9029,7 +8985,7 @@ function MainWorkspace(): ReactElement {
     };
   }, [jumpToNotificationMessage]);
 
-  const { requestOlderMessages, requestNewerMessages, failedStage, readingPosition } =
+  const { requestOlderMessages, requestNewerMessages, failedStage, retryEntry, readingPosition } =
     useConversationWindowEntry(messageWindow, {
       selectedConversation,
       selectedUid,
@@ -9754,8 +9710,7 @@ function MainWorkspace(): ReactElement {
     const { uin, configId: source } = plan.scope;
     if (!source || uin !== user.identityValue || source !== configId)
       throw new Error('请回到原账号和数据源继续。');
-    if (!sendAccess.data?.qqOnline || !sendAccess.data.attachEnabled)
-      throw new Error('请先连接 QQ 再继续。');
+    if (sendBlockedReason) throw new Error(sendBlockedReason);
     if (plan.kind === 'merged') {
       const sourceScope = messageScopeRef.current;
       return runMergeForwardTask({
@@ -9980,6 +9935,8 @@ function MainWorkspace(): ReactElement {
   ): Promise<void> {
     const conversation = selectedConversation;
     if (!conversation) return;
+    // 阻止快捷操作与旧回调在受限时提前准备字体或生成待发送的气泡。
+    if (sendBlockedReason) throw new Error(sendBlockedReason);
     const account = openedUin;
     const scope = messageScopeRef.current;
     const submission: FontAwareSubmission = {
@@ -10009,9 +9966,7 @@ function MainWorkspace(): ReactElement {
     const target = sendTargetOf(conversation);
     const fontRequest = outgoingFontRequest(target, render.elements);
     const expectedAccountConfigId = pinSession.binding?.expectedAccountConfigId;
-    const needsFontPreparation = Boolean(
-      fontRequest && sendAccess.data?.qqOnline && sendAccess.data.attachEnabled,
-    );
+    const needsFontPreparation = Boolean(fontRequest && sendAvailable);
     submission.mediaSend = outgoingMediaSend(
       render.elements,
       { name: conversationRowName(conversation), type: conversation.type },
@@ -11402,18 +11357,11 @@ function MainWorkspace(): ReactElement {
 
   const arkContext = useMemo<ArkSegEditorContext>(() => {
     const binding = pinSession.binding;
-    const online = Boolean(
-      sendAccess.data &&
-        !sendAccess.data.accountIsStatic &&
-        !sendAccess.data.safeMode &&
-        sendAccess.data.qqOnline &&
-        sendAccess.data.attachEnabled,
-    );
     return {
       contacts: arkContacts,
-      disabled: !online,
-      disabledHint: online ? undefined : '需要启用 QQ 在线能力并保持当前账号在本机 QQ 在线',
-      ...(binding
+      disabled: !sendAvailable,
+      disabledHint: sendBlockedReason,
+      ...(binding && sendAvailable
         ? {
             onFetchContactArk: async (input) => {
               const res = await client.account.qqActions.contactArk.mutate({
@@ -11427,12 +11375,13 @@ function MainWorkspace(): ReactElement {
           }
         : {}),
     };
-  }, [arkContacts, pinSession.binding, sendAccess.data]);
+  }, [arkContacts, pinSession.binding, sendAvailable, sendBlockedReason]);
 
   async function sendElementMode(
     conversation: Conversation,
     plan: Exclude<ComposerElementSendPlan, { kind: 'normal' }>,
   ): Promise<boolean> {
+    if (sendBlockedReason) throw new Error(sendBlockedReason);
     if (plan.kind === 'forward') {
       const target = sendTargetOf(conversation);
       if (!target) throw new Error('这个会话不支持发送聊天记录。');
@@ -11523,6 +11472,10 @@ function MainWorkspace(): ReactElement {
     binding?: QQWriteBinding,
   ): Promise<{ messageId: string } | undefined | 'unconfirmed'> {
     const pushToast = sourceToastPush(conversationNotificationSource(conversation));
+    if (payload.type === 'location') {
+      const reason = locationCardBlockReason(conversation);
+      if (reason) throw new Error(reason);
+    }
     // 目标会话：群聊给群号，私聊优先给 QQ 号（服务层会顺手补上 uid）。
     const target = sendTargetOf(conversation);
     if (!target) {
@@ -11644,6 +11597,8 @@ function MainWorkspace(): ReactElement {
         controller.signal.throwIfAborted();
         const outcome = await client.account.sendLocationArkCard.mutate({
           ...outgoingReceipt(optimisticId),
+          expectedAccountUin: binding?.expectedAccountUin ?? user.identityValue,
+          expectedAccountConfigId: binding?.expectedAccountConfigId,
           peerType: target.peerType,
           targetId: target.targetId,
           address: payload.address,
@@ -13280,7 +13235,7 @@ function MainWorkspace(): ReactElement {
         onLocateReply={locatePreviewReply}
         actions={{
           conversation: resolvedPreviewConversation,
-          sendBlockedReason: sendAvailable && !qqReadOnly ? undefined : 'QQ 在线能力暂不可用',
+          sendBlockedReason,
           quote:
             !qqReadOnly &&
             ordinaryQqConversation(resolvedPreviewConversation) &&
@@ -13945,7 +13900,7 @@ function MainWorkspace(): ReactElement {
     const target = convFetchKey(conversation);
     return {
       conversation,
-      sendBlockedReason: sendAvailable && !qqReadOnly ? undefined : 'QQ 在线能力暂不可用',
+      sendBlockedReason,
       quote:
         !qqReadOnly && ordinaryQqConversation(conversation) && !isDatalineUid(target.conv)
           ? (message: Message) => {
@@ -14760,6 +14715,7 @@ function MainWorkspace(): ReactElement {
                                     : '这段聊天记录暂时无法加载'
                                   : undefined
                               }
+                              onRetryMessageLoad={retryEntry}
                               pagingLoadError={failedStage === 'entry' ? undefined : failedStage}
                               loadingNewer={loadingNewerMessages}
                               entryCalibrationRevision={entryCalibrationRevision}
@@ -14884,6 +14840,7 @@ function MainWorkspace(): ReactElement {
                               mapGroupRosterMember={mapGroupMemberWire}
                               profileLoading={groupDetail.isLoading}
                               sendAvailable={sendAvailable}
+                              sendBlockedReason={sendBlockedReason}
                               onSend={sendComposerMessage}
                               onSendMeme={sendMeme}
                               onStartOutgoingMessage={(message) => {
@@ -15672,7 +15629,7 @@ function MainWorkspace(): ReactElement {
               accountBinding={pinSession.binding ?? undefined}
               actions={{
                 conversation: chatRecordsTarget.conversation,
-                sendBlockedReason: sendAvailable && !qqReadOnly ? undefined : 'QQ 在线能力暂不可用',
+                sendBlockedReason,
                 quote: chatRecordsTarget.quote
                   ? (message) => {
                       if (selectedConversation?.id === chatRecordsTarget.conversation.id) {

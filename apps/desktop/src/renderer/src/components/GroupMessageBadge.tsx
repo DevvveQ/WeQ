@@ -1,4 +1,5 @@
 import '../styles/group-message-badge.css';
+import { describeGroupBotDecision, groupBotDecision } from '@weq/codec';
 import {
   pickGroupTitle,
   resolveGroupBadgeTone,
@@ -7,6 +8,7 @@ import {
 
 export interface GroupBadgeMember {
   role?: string;
+  botProfileType?: number;
   customTitle?: string | null;
   levelName?: string | null;
   memberLevel?: number;
@@ -46,7 +48,15 @@ export function GroupMessageBadge({
     member.memberLevel >= 0
       ? `Lv${member.memberLevel}`
       : '';
-  const title = picked?.text ?? '';
+  const bot =
+    policy.source === 'bot' && showTitle
+      ? groupBotDecision({ profileType: member.botProfileType, titleDisplay: member.titleDisplay })
+      : undefined;
+  const title = bot?.conflict
+    ? '来源未确认'
+    : bot?.source === 'xiaoq'
+      ? '小Q'
+      : (picked?.text ?? '');
   if (!title && !level) return null;
   // 配色只取决于身份与专属头衔，与最终选出的文字（含仅数字等级）无关。
   const tone =
@@ -61,9 +71,11 @@ export function GroupMessageBadge({
     showTitle && Boolean(title) && title === (member.customTitle?.trim() ?? '');
   const text = level && title && level !== title ? `${level} ${title}` : title || level;
   const tooltip =
-    policy.source === 'bot' && (member.botSourceLabel || member.botReason)
+    bot && !bot.conflict && (member.botSourceLabel || member.botReason)
       ? [member.botSourceLabel || text, member.botReason].filter(Boolean).join(' · ')
-      : text;
+      : bot
+        ? describeGroupBotDecision(bot)
+        : text;
   return (
     <small
       className={`member-badge ${tone}`}

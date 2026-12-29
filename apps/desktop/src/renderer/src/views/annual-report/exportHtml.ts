@@ -2833,6 +2833,8 @@ function devicesSlide(data: Record<string, unknown>): string {
     : [];
   const live = (data.live ?? null) as Record<string, unknown> | null;
   const liveTotal = Number(live?.total ?? 0);
+  const hasLiveRows =
+    liveTotal > 0 || Number(live?.botCount ?? 0) > 0 || Number(live?.officialCount ?? 0) > 0;
   const livePlatforms = Array.isArray(live?.platforms)
     ? (live.platforms as Array<Record<string, unknown>>).slice(0, 6)
     : [];
@@ -2853,15 +2855,14 @@ function devicesSlide(data: Record<string, unknown>): string {
         : origin === 'inferred'
           ? '按构建号推断'
           : '未收录';
-  const liveSection =
-    liveTotal > 0
-      ? `<div class="dv-group">
+  const liveSection = hasLiveRows
+    ? `<div class="dv-group">
           <div class="dv-group-head">
             <b>实时记录的发送端</b>
             <span>${fmt(liveTotal)} 条${(() => {
               const extra = [
                 Number(live?.botCount ?? 0) > 0
-                  ? `${fmt(Number(live?.botCount ?? 0))} 条机器人`
+                  ? `${fmt(Number(live?.botCount ?? 0))} 条机器人候选（来源 3091）`
                   : '',
                 Number(live?.officialCount ?? 0) > 0
                   ? `${fmt(Number(live?.officialCount ?? 0))} 条公众号`
@@ -2892,7 +2893,7 @@ function devicesSlide(data: Record<string, unknown>): string {
               : ''
           }
         </div>`
-      : '';
+    : '';
   const clusterSection =
     clusterTotal > 0
       ? `<div class="dv-group">
@@ -2919,14 +2920,14 @@ function devicesSlide(data: Record<string, unknown>): string {
     <div class="dv">
       <div class="dv-kicker">
         <span>${escapeHtml(reportEraLabel(year))} / 常用设备分布</span>
-        <span class="dv-kicker-meta">${liveTotal > 0 ? `<b>${fmt(liveTotal)}</b> 条实时记录` : ''}${liveTotal > 0 && clusterTotal > 0 ? ' / ' : ''}${clusterTotal > 0 ? `<b>${fmt(friendTotal)}</b> 位私聊好友` : ''}</span>
+        <span class="dv-kicker-meta">${hasLiveRows ? `<b>${fmt(liveTotal)}</b> 条实时记录` : ''}${hasLiveRows && clusterTotal > 0 ? ' / ' : ''}${clusterTotal > 0 ? `<b>${fmt(friendTotal)}</b> 位私聊好友` : ''}</span>
       </div>
       <div>
         <p class="dv-lede">${escapeHtml(reportNarrativeEra(year))}，对面最常拿起的设备是——</p>
         <div class="dv-word">${escapeHtml(heroLabel)}</div>
         <div class="dv-share-line">
           <span class="dv-share">${pct(heroShareRaw)}</span>
-          <span class="dv-sub">${liveTotal > 0 ? `完整模式实时记录（${fmt(liveTotal)} 条人类消息）` : `私聊特征参考（${fmt(clusterTotal)} 条消息）`}</span>
+          <span class="dv-sub">${liveTotal > 0 ? `完整模式实时记录（${fmt(liveTotal)} 条参与统计）` : `私聊特征参考（${fmt(clusterTotal)} 条消息）`}</span>
         </div>
         <p class="dv-note">${liveTotal > 0 ? '实时记录与私聊推测分开计算。群聊线索不计入私聊占比。' : '根据收到的私聊纯文本推测平台。群聊线索不计入占比。'}</p>
       </div>
@@ -2936,7 +2937,7 @@ function devicesSlide(data: Record<string, unknown>): string {
         clusterTotal > 0 || botTotal > 0
           ? `<div class="dv-band">
               ${clusterTotal > 0 ? `<div class="dv-cell"><span class="dv-dt">私聊参考</span><span class="dv-dd"><b>${fmt(c2cTotal)}</b><i>条</i></span></div><div class="dv-cell"><span class="dv-dt">群聊设备线索</span><span class="dv-dd"><b>${fmt(groupTotal)}</b><i>条</i></span></div><div class="dv-cell"><span class="dv-dt">多端活跃好友</span><span class="dv-dd"><b>${fmt(multiDeviceFriendCount)}</b><i>位</i></span></div>` : ''}
-              ${botTotal > 0 ? `<div class="dv-cell"><span class="dv-dt">已单列机器人消息</span><span class="dv-dd"><b>${fmt(botTotal)}</b><i>条</i></span>${botSourceSummary ? `<span class="dv-sub">${escapeHtml(botSourceSummary)}</span>` : ''}</div>` : ''}
+              ${botTotal > 0 ? `<div class="dv-cell"><span class="dv-dt">离线标记的机器人消息</span><span class="dv-dd"><b>${fmt(botTotal)}</b><i>条</i></span>${botSourceSummary ? `<span class="dv-sub">${escapeHtml(botSourceSummary)}</span>` : ''}</div>` : ''}
             </div>`
           : ''
       }

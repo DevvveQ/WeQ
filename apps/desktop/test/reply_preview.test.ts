@@ -33,6 +33,30 @@ const source = {
   sendTime: '1700000000',
   elements: [text, { type: 'reply' }],
 };
+it('同一 UID、序号和时间仍须核对号码，正文与历史姓名只能从匹配的原消息补全', () => {
+  const peer = { ...source, senderUid: 'u_peer', senderAtTime: { name: '当时的名字' } };
+  const other = {
+    ...peer,
+    senderUin: '30003',
+    elements: [{ type: 'text', data: { textContent: '其他人的正文' } }],
+    senderAtTime: { name: '其他人的名片' },
+  };
+  const target = { origMsgSeq: 120, origSenderUid: 'u_peer', origSenderUin: '20002' };
+  const data = { type: 'reply', data: target };
+  const conversation = { type: 'group' } as Parameters<typeof enrichReplyElements>[1];
+  const user = { identityValue: '10001', uid: 'u_self' } as Parameters<
+    typeof enrichReplyElements
+  >[2];
+  const withRows = (rows: (typeof peer)[]) =>
+    enrichReplyElements([data], conversation, user, undefined, createReplyPreviewIndex(rows), true);
+  expect(withRows([other])).toEqual([
+    { type: 'reply', data: { ...target, origSenderDisplayName: '20002' } },
+  ]);
+  expect(withRows([other, peer])).toMatchObject([
+    { data: { origSenderDisplayName: '当时的名字', origElements: [text] } },
+  ]);
+  expect(findReplyPreview('group', target, [{ ...peer, senderUin: '0' }])).toEqual([text]);
+});
 it('旧引用摘要按正确编号恢复，并排除上一层引用', () => {
   expect(findReplyPreview('group', { origMsgSeq: 120 }, [source])).toEqual([text]);
   expect(findReplyPreview('c2c', { origClientSeq: 7, origSenderUin: 20002 }, [source])).toEqual([

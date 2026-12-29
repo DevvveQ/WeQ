@@ -126,26 +126,46 @@ describe('VIP info Web ticket resolution', () => {
     expect(nt.ptFetchOidbPskey).not.toHaveBeenCalled();
   });
 
-  it('drops an invalid seed and retries with OIDB only', async () => {
-    let calls = 0;
-    vi.stubGlobal('fetch', async () => (calls++ === 0 ? authFailure() : okResponse()));
+  it('stops on explicit authorization failure without replaying the same read', async () => {
+    const fetch = vi.fn(async () => authFailure());
+    vi.stubGlobal('fetch', fetch);
     const nt = native();
-    const invalidated: string[] = [];
-    const info = await fetchAccountVipInfo({
-      nt,
-      uin: '10001',
-      pid: 4242,
-      seedPskey: { 'vip.qq.com': 'stale' },
-      onSeedInvalidated: (domain) => invalidated.push(domain),
-      now: 20,
-    });
-    expect(info).toMatchObject({ tier: 'svip', fetchedAt: 20 });
-    expect(invalidated).toEqual(['vip.qq.com']);
-    expect(nt.ptFetchOidbPskey).toHaveBeenCalledOnce();
-    expect(nt.ptFetchOidbPskey).toHaveBeenCalledWith(4242, 'vip.qq.com');
-    expect(nt.probePtLoginPort).not.toHaveBeenCalled();
-    expect(nt.ptFetchPskey).not.toHaveBeenCalled();
+    const invalidated = vi.fn();
+    await expect(
+      fetchAccountVipInfo({
+        nt,
+        uin: '10001',
+        pid: 4242,
+        seedPskey: { 'vip.qq.com': 'stale' },
+        onSeedInvalidated: invalidated,
+      }),
+    ).rejects.toBeInstanceOf(WebAuthError);
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(invalidated.mock.calls).toEqual([['vip.qq.com']]);
+    expect(nt.ptFetchOidbPskey).not.toHaveBeenCalled();
   });
+
+  it.each([403, 429, 503])(
+    'a %i response never clears an existing setting or starts another attempt',
+    async (status) => {
+      const fetch = vi.fn(async () => new Response(null, { status }));
+      vi.stubGlobal('fetch', fetch);
+      const nt = native();
+      const invalidated = vi.fn();
+      await expect(
+        fetchAccountVipInfo({
+          nt,
+          uin: '10001',
+          pid: 4242,
+          seedPskey: { 'vip.qq.com': 'sample' },
+          onSeedInvalidated: invalidated,
+        }),
+      ).rejects.toMatchObject({ status });
+      expect(fetch).toHaveBeenCalledOnce();
+      expect(invalidated).not.toHaveBeenCalled();
+      expect(nt.ptFetchOidbPskey).not.toHaveBeenCalled();
+    },
+  );
 
   it('reads a live VIP p_skey through OIDB without requesting the jump skey', async () => {
     vi.stubGlobal('fetch', async () => okResponse());

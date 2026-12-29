@@ -5,7 +5,7 @@ import type { HostBridge } from '@weq/service';
 /**
  * `dressup.peerHome` 的数据源优先级：
  *  1. SSO 成功 → 直接返回（不再打 SSR，保证毫秒级）；
- *  2. SSO 抛错 → 回退 SSR；
+ *  2. SSO 暂时失败且来源仍可用 → 才考虑 SSR，拒绝或取消即停止；
  *  3. SSO 成功但一条装扮都没有 → **不回退**（对方确实没设）。
  */
 
@@ -13,7 +13,10 @@ const state = vi.hoisted(() => ({
   using: vi.fn(),
   friendDress: vi.fn(),
   online: true,
+  shows: vi.fn(),
+  profile: vi.fn(),
   configId: 'synthetic',
+  owner: '74501',
   servicesVersion: 0,
 }));
 
@@ -30,6 +33,7 @@ vi.mock('../src/main/context/app_context', () => {
       }),
     },
     peerDress: { getUsingDress: state.using },
+    qqShow: { resolve: state.shows, resolveOne: state.profile },
     webQuery: { getFriendDress: state.friendDress },
   });
   let cachedVersion = -1;
@@ -40,7 +44,11 @@ vi.mock('../src/main/context/app_context', () => {
         cachedVersion = state.servicesVersion;
         cachedServices = makeServices();
       }
-      return { services: cachedServices, bootstrap: {}, account: { context: { uin: '99999' } } };
+      return {
+        services: cachedServices,
+        bootstrap: {},
+        account: { context: { uin: state.owner } },
+      };
     },
     requireAttachEnabled: () => {},
   };
@@ -56,7 +64,10 @@ beforeEach(() => {
   state.using.mockReset();
   state.friendDress.mockReset();
   state.online = true;
+  state.shows.mockReset();
+  state.profile.mockReset();
   state.configId = 'synthetic';
+  state.owner = '74501';
 });
 
 afterEach(() => {
@@ -155,4 +166,118 @@ it('QQ 不在线时 SSO 失败不触发 SSR 请求', async () => {
     '个性主页要拿该账号的 QQ 会员票据',
   );
   expect(state.friendDress).not.toHaveBeenCalled();
+});
+
+it.each([
+  { kind: 'rate-limit' },
+  { status: 403 },
+  new Error('涉嫌异常操作行为'),
+  { name: 'AbortError' },
+])('明确受限、拒绝或取消时不再回退到另一个接口 %j', async (error) => {
+  state.using.mockRejectedValue(error);
+  await expect(call().peerHome({ uin: '10001' })).rejects.toThrow(
+    'name' in error && error.name === 'AbortError' ? '取消' : '暂停',
+  );
+  expect(state.friendDress).not.toHaveBeenCalled();
+});
+
+it('同一服务重连后迟到的查询失败不会继续补查个性主页', async () => {
+  const { PeerDressService } = await import('@weq/service');
+  const { GetUserDressUsing } = await import('@weqbot/protocol');
+  let generation = 1;
+  const gate = Promise.withResolvers<never>();
+  const request = vi.spyOn(GetUserDressUsing, 'invoke').mockImplementation(() => gate.promise);
+  const service = new PeerDressService(
+    { sendPacket: vi.fn() },
+    () => 123,
+    () => generation,
+  );
+  state.using.mockImplementation((uin: string) => service.getUsingDress(uin));
+  try {
+    const pending = call().peerHome({ uin: '10001' });
+    await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(1));
+    generation++;
+    gate.reject(new Error('timeout'));
+    await expect(pending).rejects.toThrow('取消');
+    expect(state.friendDress).not.toHaveBeenCalled();
+  } finally {
+    request.mockRestore();
+  }
+});
+
+it('头像合批校验账号与来源，在途切源不回传旧结果，错账号请求不下发', async () => {
+  const binding = { expectedAccountUin: '74501', expectedAccountConfigId: 'synthetic' };
+  const uins = ['10001'];
+  await expect(
+    call().chatQqShows({ ...binding, expectedAccountUin: '74502', uins }),
+  ).rejects.toThrow('已切换');
+  expect(state.shows).not.toHaveBeenCalled();
+  state.shows.mockImplementationOnce(async () => {
+    state.configId = 'new';
+    return {};
+  });
+  await expect(call().chatQqShows({ ...binding, uins })).rejects.toThrow('已切换');
+  expect(state.shows).toHaveBeenCalledWith(uins, { includeWait: true });
+});
+
+it('资料页显示明确等待时长，不暴露内部详情，切源后迟到的错误也丢弃', async () => {
+  const input = {
+    uin: '10001',
+    force: true,
+    expectedAccountUin: '74501',
+    expectedAccountConfigId: 'synthetic',
+  };
+  state.profile.mockRejectedValueOnce({ status: 429, retryAfterMs: 120_000, message: '内部信息' });
+  const err = await call()
+    .peerQqShow(input)
+    .catch((e: Error) => e);
+  expect(err).toMatchObject({ message: expect.stringContaining('120 秒') });
+  expect(err).not.toMatchObject({ message: expect.stringMatching(/内部信息|正在运行/) });
+  state.profile.mockImplementationOnce(async () => {
+    state.owner = '74502';
+    throw new Error('临时失败');
+  });
+  await expect(call().peerQqShow(input)).rejects.toThrow('已切换');
+});
+
+it('销毁窗口时退订仅撤回本窗口未发请求，另一个窗口的需求继续复用', async () => {
+  const { ChatQqShowService } = await import('@weq/service');
+  const gate = Promise.withResolvers<{ hasShow: boolean; url: string }>();
+  const calls: string[] = [];
+  const service = new ChatQqShowService({
+    accountUin: '74801',
+    ttlMinutes: () => 5,
+    fetchShow: async (uin: string) => {
+      calls.push(uin);
+      if (uin === '10001') return gate.promise;
+      return { hasShow: true, url: 'show:' + uin, displayStatus: 1 };
+    },
+  });
+  state.shows.mockImplementation((uins, options) => service.resolve(uins, options));
+  const first = vi.fn();
+  const second = vi.fn();
+  const binding = { expectedAccountUin: '74501', expectedAccountConfigId: 'synthetic' };
+  const watch = async (uins: string[], next: (v: unknown) => void) => {
+    const topic = await call().watchChatQqShows({ ...binding, uins });
+    return topic.subscribe({ next });
+  };
+  const old = await watch(['10001', '10002', '10003'], first);
+  const sameWindow = await watch(['10002'], first);
+  const otherWindow = await watch(['10002'], second);
+  const onlyOld = await watch(['10003'], first);
+  expect(calls).toEqual(['10001']);
+  old.unsubscribe();
+  sameWindow.unsubscribe();
+  onlyOld.unsubscribe();
+  const signals = state.shows.mock.calls.map(([, options]) => options.signal as AbortSignal);
+  expect(signals.map((s) => s.aborted)).toEqual([true, true, false, true]);
+  gate.resolve({ hasShow: true, url: 'show:10001' });
+  await vi.waitFor(() => expect(second).toHaveBeenCalledOnce());
+  expect(second).toHaveBeenCalledWith(
+    expect.objectContaining({ '10002': expect.objectContaining({ url: 'show:10002' }) }),
+  );
+  expect(first).not.toHaveBeenCalled();
+  expect(calls).toEqual(['10001', '10002']);
+  otherWindow.unsubscribe();
+  expect(signals.every((s) => s.aborted)).toBe(true);
 });

@@ -27,3 +27,29 @@
   margin: 0;
   overflow-wrap: anywhere;
 }
+
+/* 首批记录可能已占满视口，跟随最新消息时也要能看到手动重试。 */
+.message-scroll .weq-message-load-failure.is-retryable {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  flex: none;
+  align-self: center;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  padding: 3px 10px;
+  background-color: var(--weq-bg-surface);
+}
+.weq-message-load-failure.is-retryable .weq-graytip-band-hint {
+  margin: 0;
+  font-size: 12px;
+}
+.weq-message-load-failure.is-retryable .weq-gap-band-button {
+  flex: none;
+  min-width: 44px;
+  min-height: 30px;
+  color: var(--weq-accent-ink, var(--weq-fg-primary));
+  font-weight: 500;
+}

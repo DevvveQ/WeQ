@@ -4,6 +4,7 @@
  */
 import { useContext, useMemo, type ReactElement, type ReactNode } from 'react';
 import { create, useStore, type StoreApi } from 'zustand';
+import type { SystemNotificationMeta } from '@weq/service';
 import { NOTIFICATION_GROUPS, type NotificationEvent } from '@weq/service/notification-settings';
 import {
   dismissNotificationSystem,
@@ -82,6 +83,7 @@ export interface Toast {
   source?: NotificationSource | null;
   /** 合并消息记录本批最后一个序号，独立于点击定位的首条消息。 */
   messageReadTarget?: MessageBannerTarget;
+  messageDigest?: SystemNotificationMeta['messageDigest'];
 }
 
 /** 就地改一条已在屏上的 toast —— 长任务用它把「进行中」推进成「成功/失败」。 */
@@ -136,6 +138,7 @@ interface ToastStore {
     action?: Toast['action'];
     source?: NotificationSource | null;
     messageReadTarget?: MessageBannerTarget;
+    messageDigest?: SystemNotificationMeta['messageDigest'];
     system?: false;
   }): number;
   /**
@@ -281,6 +284,7 @@ const toastStore = create<ToastStore>((set, get) => ({
     action,
     source,
     messageReadTarget,
+    messageDigest,
     system,
   }) {
     const state = get();
@@ -304,6 +308,37 @@ const toastStore = create<ToastStore>((set, get) => ({
         return 0;
     }
     const existing = key === undefined ? undefined : state.toasts.find((item) => item.key === key);
+    if (messageDigest?.replaces) {
+      // 剔除已读或已屏蔽的内容不延长横幅寿命，也不能复活退场中的旧横幅。
+      if (
+        !existing ||
+        existing.messageDigest?.id !== messageDigest.replaces ||
+        state.leaving.includes(existing.id) ||
+        !messageReadTarget ||
+        existing.messageReadTarget?.binding.expectedAccountUin !==
+          messageReadTarget.binding.expectedAccountUin ||
+        existing.messageReadTarget.binding.expectedAccountConfigId !==
+          messageReadTarget.binding.expectedAccountConfigId
+      )
+        return 0;
+      set({
+        toasts: state.toasts.map((item) =>
+          item === existing
+            ? {
+                ...item,
+                event: event ?? item.event,
+                title,
+                summary,
+                detail,
+                action,
+                messageReadTarget,
+                messageDigest,
+              }
+            : item,
+        ),
+      });
+      return existing.id;
+    }
     const id = existing?.id ?? state.seq + 1;
     // 兼容旧调用点：只传一个内容时它就是标题；传了 title 时旧 message 变成详情
     const actualTitle = title ?? message ?? '';
@@ -348,6 +383,7 @@ const toastStore = create<ToastStore>((set, get) => ({
       action,
       source,
       messageReadTarget,
+      messageDigest,
     };
     if (
       system !== false &&
@@ -363,6 +399,7 @@ const toastStore = create<ToastStore>((set, get) => ({
         'directMessage',
         'groupMessage',
         'specialCare',
+        'groupMemberFocus',
         'mentionMe',
         'mentionAll',
         'replyMe',

@@ -36,6 +36,7 @@ export type DevicesLiveBuildItem = {
 /** 完整模式实时捕获汇总（与离线 `40801` 推断严格分开）。 */
 export type DevicesLiveSummary = {
   total: number;
+  /** 仅命中实时来源 3091 的候选，单列展示，不等同于离线消息标记或全局过滤。 */
   botCount: number;
   /** 实时捕获机器人消息按来源拆分计数（第三方 / 小Q / 其他官方 / 未知来源）。 */
   botBySource?: BotSourceCounts;

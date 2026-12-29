@@ -52,6 +52,8 @@ export interface SystemNotificationMeta {
   key?: string;
   account?: SystemNotificationAccount;
   messageReadTarget?: SystemNotificationReadTarget;
+  /** replaces 仅允许修改仍在展示或待投递的同一轮摘要，不能作为新提醒投递。 */
+  messageDigest?: { id: string; replaces?: string };
   mailId?: string;
   /** 通知内容是否包含需要隐私模式/锁定保护的明文信息。 */
   containsPrivateContent?: boolean;

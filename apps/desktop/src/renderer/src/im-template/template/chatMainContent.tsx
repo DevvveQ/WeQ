@@ -41,6 +41,7 @@ export function ChatMainContent({
   selectedToolId,
   loadingMessages,
   loadError,
+  onRetryMessageLoad,
   pagingLoadError,
   loadingNewer,
   locatingMessage,
@@ -74,6 +75,7 @@ export function ChatMainContent({
   mapGroupRosterMember,
   profileLoading,
   sendAvailable,
+  sendBlockedReason,
   onSend,
   onSendMeme,
   onRepeatMessage,
@@ -160,6 +162,7 @@ export function ChatMainContent({
   | 'composerActions'
   | 'messageRenderers'
   | 'loadError'
+  | 'onRetryMessageLoad'
   | 'pagingLoadError'
   | 'loadingNewer'
   | 'locatingMessage'
@@ -187,6 +190,7 @@ export function ChatMainContent({
   | 'mapGroupRosterMember'
   | 'profileLoading'
   | 'sendAvailable'
+  | 'sendBlockedReason'
   | 'onSend'
   | 'onSendMeme'
   | 'onRepeatMessage'
@@ -368,6 +372,7 @@ export function ChatMainContent({
       messageRenderers={messageRenderers}
       loading={loadingMessages}
       loadError={loadError}
+      onRetryMessageLoad={onRetryMessageLoad}
       pagingLoadError={pagingLoadError}
       loadingNewer={loadingNewer}
       locatingMessage={locatingMessage}
@@ -398,6 +403,7 @@ export function ChatMainContent({
       mapGroupRosterMember={mapGroupRosterMember}
       profileLoading={profileLoading}
       sendAvailable={sendAvailable}
+      sendBlockedReason={sendBlockedReason}
       onSend={onSend}
       onSendMeme={onSendMeme}
       onRepeatMessage={onRepeatMessage}

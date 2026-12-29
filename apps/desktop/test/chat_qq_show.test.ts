@@ -2,9 +2,14 @@ import { act, createElement as h, useRef } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { query } = vi.hoisted(() => ({ query: vi.fn() }));
+import {
+  ChatQqShowService,
+  type QqShowResolved,
+} from '../../../packages/service/src/account/qq_show';
+
+const { query, subscribe } = vi.hoisted(() => ({ query: vi.fn(), subscribe: vi.fn() }));
 vi.mock('../src/renderer/src/trpc/client', () => ({
-  client: { account: { dressup: { chatQqShows: { query } } } },
+  client: { account: { dressup: { watchChatQqShows: { subscribe } } } },
 }));
 import {
   resetChatQqShowCache,
@@ -52,6 +57,23 @@ beforeEach(() => {
       }
     },
   );
+  subscribe.mockReset().mockImplementation((input, observer) => {
+    let active = true;
+    void query(input).then(
+      (value: unknown) => {
+        if (active) observer.onData(value);
+      },
+      () => {
+        if (active) observer.onError();
+      },
+    );
+    return {
+      unsubscribe: () => {
+        active = false;
+        observer.onComplete();
+      },
+    };
+  });
   query.mockReset();
   query.mockImplementation(async ({ uins }: { uins: string[] }) =>
     Object.fromEntries(
@@ -225,4 +247,132 @@ describe('聊天 QQ 秀按需刷新', () => {
     expect(qqShowUrl(src, 1000)).not.toBe(qqShowUrl(src, 2000));
     expect(new URL(qqShowUrl(src, 2000)).searchParams.get('src')).toBe(src);
   });
+});
+
+it('头像在合并窗口内被关闭或离开视口，尚未投递的任务会撤销', async () => {
+  act(() => root.render(h(Avatar, {})));
+  visible('10001', true);
+  await advance(5);
+  act(() => root.render(h(Avatar, { enabled: false })));
+  await advance(60_000);
+  expect(query).not.toHaveBeenCalled();
+  act(() => root.render(h(Avatar, {})));
+  visible('10001', true);
+  await advance(5);
+  visible('10001', false);
+  await advance(30);
+  expect(query).not.toHaveBeenCalled();
+});
+
+it('相同目标仍有可见头像时，移除其中一个不会取消另一处的读取', async () => {
+  act(() => root.render(h('div', null, h(Avatar, { key: 'a' }), h(Avatar, { key: 'b' }))));
+  for (const observe of observers.values()) act(() => observe(true));
+  await advance(5);
+  act(() => root.render(h('div', null, h(Avatar, { key: 'b' }))));
+  await advance(30);
+  expect(query).toHaveBeenCalledOnce();
+});
+
+it('服务端要求等待时保留旧图，不按 30 秒退避重试，到期才再次合批', async () => {
+  query
+    .mockImplementationOnce(async () => ({
+      '10001': { hasShow: true, displayStatus: 1, url: 'old', expiresAt: Date.now() + 1000 },
+    }))
+    .mockResolvedValueOnce({
+      '10001': { hasShow: false, url: '', expiresAt: 1, retryAfterMs: 120_000 },
+    });
+  act(() => root.render(h(Avatar, {})));
+  visible('10001', true);
+  await advance(24);
+  expect(host.textContent).toBe('old');
+  await advance(1024);
+  expect(query).toHaveBeenCalledTimes(2);
+  await advance(119_999);
+  expect(query).toHaveBeenCalledTimes(2);
+  expect(host.textContent).toBe('old');
+  await advance(25);
+  expect(query).toHaveBeenCalledTimes(3);
+  expect(host.textContent).toBe('show:10001');
+});
+
+it('同一账号更换数据源会取消旧队列，下一批仅绑定当前来源', async () => {
+  const source = { expectedAccountUin: '75001', expectedAccountConfigId: 'old' };
+  resetChatQqShowCache(source);
+  act(() => root.render(h(Avatar, {})));
+  visible('10001', true);
+  await advance(10);
+  const next = { ...source, expectedAccountConfigId: 'new' };
+  act(() => resetChatQqShowCache(next));
+  await advance(15);
+  expect(query).not.toHaveBeenCalled();
+  await advance(9);
+  expect(query).toHaveBeenCalledOnce();
+  expect(query).toHaveBeenCalledWith({ ...next, uins: ['10001'] });
+});
+
+it('合批送入主进程后部分头像滚走，不发 B/C，不重复 A，滚回 B 后仅新增 B', async () => {
+  const gate = Promise.withResolvers<QqShowResolved>();
+  const calls: string[] = [];
+  const show = (uin: string) => ({
+    hasShow: true,
+    displayStatus: 1,
+    chatDisplayStatus: 1,
+    url: 'show:' + uin,
+  });
+  const service = new ChatQqShowService({
+    ttlMinutes: () => 5,
+    fetchShow: async (uin) => {
+      calls.push(uin);
+      return uin === '10001' ? gate.promise : show(uin);
+    },
+  });
+  const signals: AbortSignal[] = [];
+  subscribe.mockImplementation(({ uins }, observer) => {
+    const owner = new AbortController();
+    signals.push(owner.signal);
+    // 故意投递旧回调，验证旧批的清理不会污染新批。
+    void service.resolve(uins, { signal: owner.signal }).then(observer.onData);
+    return { unsubscribe: () => owner.abort() };
+  });
+  const peers = ['10001', '10002', '10003'];
+  act(() => root.render(h('div', {}, ...peers.map((uin) => h(Avatar, { key: uin, uin })))));
+  for (const uin of peers) visible(uin, true);
+  await advance(24);
+  expect(calls).toEqual(['10001']);
+  visible('10002', false);
+  visible('10003', false);
+  expect(signals[0]?.aborted).toBe(true);
+  await advance(24);
+  expect(signals).toHaveLength(2);
+  await act(async () => gate.resolve(show('10001')));
+  expect(calls).toEqual(['10001']);
+  expect(host.textContent).toBe('show:10001');
+  visible('10002', true);
+  await advance(24);
+  expect(calls).toEqual(['10001', '10002']);
+  expect(host.textContent).toBe('show:10001show:10002');
+  expect(signals.every((s) => s.aborted)).toBe(true);
+});
+
+it('最后一个头像卸载会释放订阅，旧回调不能覆盖重新挂载后的新结果', async () => {
+  const unsub = vi.fn();
+  let delayed!: (data: unknown) => void;
+  subscribe.mockImplementationOnce((_, observer) => {
+    delayed = observer.onData;
+    return { unsubscribe: unsub };
+  });
+  act(() => root.render(h(Avatar, {})));
+  visible('10001', true);
+  await advance(24);
+  act(() => root.render(null));
+  expect(unsub).toHaveBeenCalledOnce();
+  act(() => root.render(h(Avatar, {})));
+  visible('10001', true);
+  await advance(24);
+  act(() =>
+    delayed({
+      '10001': { hasShow: true, displayStatus: 1, url: 'old', expiresAt: Date.now() + 60_000 },
+    }),
+  );
+  expect(host.textContent).toBe('show:10001');
 });

@@ -28,6 +28,7 @@
 
 import { readdirSync, statSync, watch, type FSWatcher } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
+import { sharedIndexIdentity } from '@weq/db';
 
 const DEFAULT_INTERVAL_MS = 1_000;
 /**
@@ -45,6 +46,10 @@ const UNRELIABLE_WINDOW_MS = 60_000;
 export interface DbWatchOptions {
   /** Poll interval in ms. Default 1000. */
   intervalMs?: number;
+  /** 挂载时同步记录首次身份。旧连接与本轮基线不符时，立即安排一次完整的变化处理。 */
+  baselineChanged?: (dbPath: string, sharedIndex?: string) => boolean;
+  /** 同一轮同库只准备一次。尚有写入或正在维护时返回 false，下轮再试。 */
+  beforeChange?: (dbPath: string, sharedIndex?: string) => boolean | Promise<boolean>;
 }
 
 export interface DbFileSize {
@@ -107,7 +112,7 @@ interface WatchEntry {
   /** Last size we acted on. Only advances when we actually fire the hook. */
   lastTotal: number;
   /** 各文件分别比较，不能让较新的主文件时间遮住 WAL 的原地写入。 */
-  lastSignature: string;
+  lastSignature: string | undefined;
   watcher?: FSWatcher;
   lastWatcherEventAt?: number;
   lastSilentChangeAt?: number;
@@ -119,6 +124,8 @@ interface WatchEntry {
 
 export class DbWatchService {
   private readonly intervalMs: number;
+  private readonly baselineChanged?: DbWatchOptions['baselineChanged'];
+  private readonly beforeChange?: DbWatchOptions['beforeChange'];
   private readonly entries = new Set<WatchEntry>();
   private timer: ReturnType<typeof setTimeout> | null = null;
   private eventTimer: ReturnType<typeof setTimeout> | null = null;
@@ -126,12 +133,14 @@ export class DbWatchService {
 
   constructor(opts: DbWatchOptions = {}) {
     this.intervalMs = opts.intervalMs ?? DEFAULT_INTERVAL_MS;
+    this.baselineChanged = opts.baselineChanged;
+    this.beforeChange = opts.beforeChange;
   }
 
   /**
-   * Start watching `task.dbPath`. The hook fires only on *subsequent* size
-   * changes — the size at mount time is the baseline and never fires, so a
-   * fresh mount doesn't spuriously report "changed".
+   * Start watching `task.dbPath`. A fresh mount establishes the baseline
+   * without firing. An existing reader can report a change that happened
+   * while the task was detached, so its first read also goes through beforeChange.
    *
    * Each `mount` is an independent task (mount the same path twice and both
    * hooks run). The returned handle's `unmount()` removes just this task.
@@ -139,11 +148,13 @@ export class DbWatchService {
   mount(task: DbWatchTask): DbWatchHandle {
     const dbPath = resolve(task.dbPath);
     const baseline = aggregate(dbPath);
+    const changed = this.baselineChanged?.(dbPath, baseline.sharedIndex);
     const entry: WatchEntry = {
       dbPath,
       task,
       lastTotal: baseline.total,
-      lastSignature: baseline.signature,
+      // 保留未送达的基线。尚有写入时需等下一轮重试，即便文件自挂载后没再变化。
+      lastSignature: changed ? undefined : baseline.signature,
       dirty: false,
       running: false,
     };
@@ -166,6 +177,7 @@ export class DbWatchService {
       // 不支持文件事件时仍由原有轮询检测变化。
     }
     this.ensureLoop();
+    if (changed) this.requestPoll();
 
     return {
       unmount: () => this.unmountEntry(entry),
@@ -293,11 +305,13 @@ export class DbWatchService {
       if (!entry.dirty || entry.running) continue;
 
       const prevTotal = entry.lastTotal;
+      const previousSignature = entry.lastSignature;
       entry.lastTotal = total;
       entry.lastSignature = signature;
       entry.dirty = false;
       entry.running = true;
 
+      snapshot.observation ??= {};
       const change: DbChange = {
         dbPath: entry.dbPath,
         prevTotal,
@@ -306,13 +320,26 @@ export class DbWatchService {
         // 仅本轮共享文件读取；各 hook 的可变 payload 仍互相独立。
         files: files.map((file) => ({ ...file })),
         at,
-        observation: snapshot,
+        // 不把内部文件身份、准备回调或 Promise 带进通知和 IPC。
+        observation: snapshot.observation,
       };
       // Fire-and-forget, but serialized per task via `running`. Hooks must
       // recompute their own delta (msgId diff, etc.) rather than trusting
       // `change.delta` to be exact — coalesced ticks fold multiple changes.
       Promise.resolve()
-        .then(() => {
+        .then(async () => {
+          if (!this.entries.has(entry)) return;
+          if (this.beforeChange) {
+            snapshot.ready ??= Promise.resolve()
+              .then(() => this.beforeChange!(entry.dbPath, snapshot.sharedIndex))
+              .catch(() => false);
+            if (!(await snapshot.ready)) {
+              // 延后本轮，保留上次真正送达的基线。由原轮询重试，不额外启动定时器。
+              entry.lastSignature = previousSignature;
+              entry.lastTotal = prevTotal;
+              return;
+            }
+          }
           if (this.entries.has(entry)) return entry.task.onDbFileChangeHook(change);
         })
         .catch(() => {
@@ -342,6 +369,9 @@ function aggregate(dbPath: string): {
   total: number;
   files: DbFileSize[];
   signature: string;
+  sharedIndex?: string;
+  observation?: object;
+  ready?: Promise<boolean>;
 } {
   const dir = dirname(dbPath);
   const base = basename(dbPath);
@@ -353,13 +383,18 @@ function aggregate(dbPath: string): {
   }
   const files: DbFileSize[] = [];
   let total = 0;
+  let sharedIndex: string | undefined;
   for (const name of names) {
     if (!name.startsWith(base)) continue;
     try {
-      const st = statSync(join(dir, name));
+      const path = join(dir, name);
+      const st = name === `${base}-shm` ? statSync(path, { bigint: true }) : statSync(path);
       if (!st.isFile()) continue;
-      files.push({ name, size: st.size, mtimeMs: st.mtimeMs });
-      total += st.size;
+      if (typeof st.ino === 'bigint' && typeof st.dev === 'bigint')
+        sharedIndex = sharedIndexIdentity({ dev: st.dev, ino: st.ino });
+      const size = Number(st.size);
+      files.push({ name, size, mtimeMs: Number(st.mtimeMs) });
+      total += size;
     } catch {
       /* file disappeared between readdir and stat — skip it */
     }
@@ -367,7 +402,7 @@ function aggregate(dbPath: string): {
   files.sort((a, b) => a.name.localeCompare(b.name));
   // 签名用「名字:大小:mtime」直接拼接：与 JSON.stringify 整个数组等价的变更检测，
   // 省掉每轮一遍的序列化分配（每秒一次、目录里文件越多越明显）。
-  let signature = '';
+  let signature = sharedIndex ?? '';
   for (const file of files) signature += `${file.name}:${file.size}:${file.mtimeMs};`;
-  return { total, files, signature };
+  return { total, files, signature, sharedIndex };
 }

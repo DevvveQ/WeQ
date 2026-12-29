@@ -110,12 +110,22 @@ export class ForwardMsgService {
     const media = new Map<string, MediaElement>();
     for (const row of records) {
       for (const element of row.elements) {
-        if (element.type !== 'file' && element.type !== 'video' && element.type !== 'ptt') continue;
+        if (
+          element.type !== 'file' &&
+          element.type !== 'video' &&
+          element.type !== 'bubbleVideo' &&
+          element.type !== 'ptt'
+        )
+          continue;
         const token = element.data.fileToken;
-        if (token)
+        const kind = element.type === 'bubbleVideo' ? 'video' : element.type;
+        const mediaElement = mediaElementFromRenderElement(element);
+        if (token) media.set(JSON.stringify([row.msgId, kind, token]), mediaElement);
+        // 本片与封面标识独立，转发中的多段视频也不能互相覆盖。
+        if (kind === 'video' && mediaElement.videoToken)
           media.set(
-            JSON.stringify([row.msgId, element.type, token]),
-            mediaElementFromRenderElement(element),
+            JSON.stringify([row.msgId, 'video-cover', mediaElement.videoToken]),
+            mediaElement,
           );
       }
     }
@@ -137,8 +147,17 @@ export class ForwardMsgService {
     msgId: string,
     kind: string,
     token: string,
+    videoPart?: 'original' | 'cover',
   ): MediaElement | undefined {
-    return this.fetchedMedia.get(resId)?.get(JSON.stringify([msgId, kind, token]));
+    const media = this.fetchedMedia.get(resId);
+    const original =
+      videoPart === 'cover' ? undefined : media?.get(JSON.stringify([msgId, kind, token]));
+    return (
+      original ??
+      (kind === 'video' && videoPart !== 'original'
+        ? media?.get(JSON.stringify([msgId, 'video-cover', token]))
+        : undefined)
+    );
   }
 
   /** 转发快照常常没有昵称；本地资料优先，缺项仍保留快照，不为显示名称联网。 */

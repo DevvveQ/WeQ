@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * 位置选点地图 —— **手写的 slippy map**（高德栅格瓦片），不依赖任何地图 SDK。
  *
@@ -16,6 +15,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import { Crosshair, Minus, Plus } from 'lucide-react';
+import { locationPoint } from '../../lib/locationArk';
 import { cn } from './classNames';
 import {
   MAX_LAT,
@@ -46,14 +46,6 @@ function clampView(view: View): View {
     : { ...view, lng: wrapLng(view.lng), lat, zoom };
 }
 
-function parseCoordinate(value: string, limit: number): number | null {
-  const text = typeof value === 'string' ? value.trim() : '';
-  if (!text) return null;
-  const num = Number(text);
-  if (!Number.isFinite(num) || Math.abs(num) > limit) return null;
-  return num;
-}
-
 export function LocationPicker({
   latitude,
   longitude,
@@ -70,11 +62,7 @@ export function LocationPicker({
 }) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
-  const picked = useMemo<GeoPoint | null>(() => {
-    const lat = parseCoordinate(latitude, 90);
-    const lng = parseCoordinate(longitude, 180);
-    return lat === null || lng === null ? null : { lat, lng };
-  }, [latitude, longitude]);
+  const picked = useMemo(() => locationPoint(latitude, longitude), [latitude, longitude]);
 
   const [view, setView] = useState<View>(() =>
     clampView({
@@ -183,6 +171,8 @@ export function LocationPicker({
 
   function handlePointerDown(event: ReactPointerEvent<HTMLDivElement>): void {
     if (disabled || event.button !== 0) return;
+    // 按钮自己处理点击，不能让地图捕获其指针并误把缩放当成选点。
+    if ((event.target as Element).closest('button')) return;
     dragRef.current = {
       pointerId: event.pointerId,
       startX: event.clientX,
@@ -292,9 +282,7 @@ export function LocationPicker({
           className={cn('ark-map-hint')}
           title="点一下地图落点"
           disabled={disabled}
-          onClick={() =>
-            onPick(formatCoordinate(DEFAULT_CENTER.lat), formatCoordinate(DEFAULT_CENTER.lng))
-          }
+          onClick={() => onPick(formatCoordinate(view.lat), formatCoordinate(view.lng))}
         >
           <Crosshair size={13} strokeWidth={2.2} />
           点地图落点

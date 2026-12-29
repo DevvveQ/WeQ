@@ -1,3 +1,4 @@
+import { describeGroupBotDecision, groupBotDecision } from '@weq/codec';
 import { ChatAvatarMenuContext, ProfileChatShortcutContext } from '../../lib/chatNavigation';
 import { activateProfile, type ProfileShortcut } from '../../lib/profileClick';
 import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -844,6 +845,12 @@ function MessageBubbleBody({
   ) : (
     avatar
   );
+  // 310 的来源或冲突已经由文字头衔说明，不再额外贴一个暗示已确认的机器人图标。
+  const iconBot =
+    senderKind === 'bot' && conversation.type === 'group'
+      ? groupBotDecision({ profileType: sender.botProfileType, titleDisplay: sender.titleDisplay })
+      : undefined;
+  const botLabel = iconBot?.source ? describeGroupBotDecision(iconBot) : '机器人';
   const senderHeading =
     !groupContinuation &&
     (senderNameVisible || (conversation.type === 'group' && Boolean(groupDisplay & 6))) ? (
@@ -874,8 +881,9 @@ function MessageBubbleBody({
         ) : senderNameVisible ? (
           <span data-privacy-sensitive>{senderName}</span>
         ) : null}
-        {senderKind === 'bot' ? (
-          <small className="bot-badge" aria-label="机器人" title="机器人">
+        {senderKind === 'bot' &&
+        (!iconBot || (sender.titleDisplay !== 310 && !iconBot.conflict)) ? (
+          <small className="bot-badge" aria-label={botLabel} title={botLabel}>
             <Bot size={12} strokeWidth={2.4} />
           </small>
         ) : null}

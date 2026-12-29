@@ -33,6 +33,7 @@ const LIVE_ELEMENT_FIELDS = new Set([
   'extraInfo',
   'face',
   'marketFace',
+  'videoFile',
   'commonElem',
   'transElem',
   'richMsg',
@@ -112,9 +113,35 @@ function businessEvent(
   }
 }
 
-function isLiveWireElement(element: Record<string, unknown>): boolean {
+function hasMediaText(value: unknown) {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
+function isLiveWireElement(
+  element: Record<string, unknown>,
+  siblings: readonly Record<string, unknown>[],
+): boolean {
   const keys = Object.keys(element);
   if (!keys.length || keys.some((key) => !LIVE_ELEMENT_FIELDS.has(key))) return false;
+  if ('videoFile' in element) {
+    // 老视频和新版 commonElem 可分别携带同一段视频。协议层按摘要去重；
+    // 缺摘要时仅凭相邻位置会误吞另一段视频，交给本地消息库确认。
+    const video = element.videoFile as Record<string, unknown> | undefined;
+    if (
+      keys.length !== 1 ||
+      !video ||
+      !hasMediaText(video.fileName) ||
+      !hasMediaText(video.fileUuid) ||
+      !(Number(video.fileTime) > 0)
+    )
+      return false;
+    if (video.fileMd5 !== undefined)
+      return video.fileMd5 instanceof Uint8Array && video.fileMd5.length === 16;
+    return !siblings.some(({ commonElem }) => {
+      const other = commonElem as { serviceType?: number; businessType?: number } | undefined;
+      return other?.serviceType === 48 && [11, 21].includes(other.businessType ?? 0);
+    });
+  }
   const common = element.commonElem as
     | {
         serviceType?: number;
@@ -122,8 +149,17 @@ function isLiveWireElement(element: Record<string, unknown>): boolean {
         pbElem?: Uint8Array;
       }
     | undefined;
-  if (common?.serviceType === 48)
-    return [10, 12, 14, 20, 21, 22].includes(common.businessType ?? 0) && !!common.pbElem?.length;
+  if (common?.serviceType === 48) {
+    // 一个视频元素同时带其他正文时，解码器可能只取其中一类。
+    if (
+      (common.businessType === 11 || common.businessType === 21) &&
+      keys.some((key) => !['commonElem', 'generalFlags', 'extraInfo', 'bubble'].includes(key))
+    )
+      return false;
+    return (
+      [10, 11, 12, 14, 20, 21, 22].includes(common.businessType ?? 0) && !!common.pbElem?.length
+    );
+  }
   if (common)
     return (
       common.serviceType === 2 ||
@@ -133,6 +169,31 @@ function isLiveWireElement(element: Record<string, unknown>): boolean {
   if (transfer) return transfer.elemType === 24 && !!transfer.elemValue?.length;
   const rich = element.richMsg as { serviceId?: number; template1?: Uint8Array } | undefined;
   return !rich || (rich.serviceId === 35 && !!rich.template1?.length);
+}
+
+/** 裸回复没有正文，只有在原消息本身足以显示时才提前投影；嵌套引用仍等落库。 */
+function hasLiveReplyPreview(reply: Record<string, unknown>): boolean {
+  const { origElements, origSenderUid } = reply;
+  const seq = Number(reply.origMsgSeq);
+  const uin = Number(reply.origSenderUin);
+  if (!Number.isInteger(seq) || seq <= 0 || seq > 0xffffffff) return false;
+  if (
+    !(Number.isSafeInteger(uin) && uin > 0) &&
+    !(typeof origSenderUid === 'string' && uidPattern.test(origSenderUid))
+  )
+    return false;
+  return (
+    Array.isArray(origElements) &&
+    origElements.some((entry) => {
+      if (!entry || typeof entry !== 'object') return false;
+      if (entry.kind === 'text' || entry.kind === 'at') return hasMediaText(entry.textContent);
+      return (
+        ['pic', 'face', 'mface', 'ptt', 'video', 'bubbleVideo', 'file'].includes(entry.kind) &&
+        hasRenderableLiveElements([entry])
+      );
+    }) &&
+    origElements.every((entry) => entry?.kind !== 'reply')
+  );
 }
 
 function hasRenderableLiveElements(elements: readonly Record<string, unknown>[]): boolean {
@@ -165,6 +226,7 @@ function hasRenderableLiveElements(elements: readonly Record<string, unknown>[])
           return Boolean(element.marketEmoticonId);
         case 'video':
         case 'bubbleVideo':
+          return hasMediaText(element.fileName) && hasMediaText(element.fileToken);
         case 'file':
           return Boolean(element.fileName && element.fileToken);
         case 'ark':
@@ -183,7 +245,7 @@ function hasRenderableLiveElements(elements: readonly Record<string, unknown>[])
           return false;
       }
     }) &&
-    replies < elements.length
+    (replies < elements.length || hasLiveReplyPreview(elements[0]!))
   );
 }
 
@@ -423,7 +485,7 @@ export function decodeLivePush(body: Uint8Array, selfUid: string, selfUin: strin
       !validMsgRoute ||
       age < -5000 ||
       age > LIVE_WINDOW_MS ||
-      raw.body?.richText?.elems?.some((element) => !isLiveWireElement(element))
+      wireElems?.some((element) => !isLiveWireElement(element, wireElems))
     )
       continue;
     try {
@@ -434,7 +496,10 @@ export function decodeLivePush(body: Uint8Array, selfUid: string, selfUin: strin
         !event.message.elements.some((element) => element.kind === 'file')
       )
         continue;
-      const row = toGapMessage(group ? 'group' : 'c2c', conv, event.message);
+      const tempSourceGroupCode = temporary
+        ? (peers.forward as { tempGroupUin?: number } | undefined)?.tempGroupUin
+        : undefined;
+      const row = toGapMessage(group ? 'group' : 'c2c', conv, event.message, tempSourceGroupCode);
       const elements = row.elements.map((element) =>
         element.type === 'ptt'
           ? { ...element, data: { ...element.data, livePending: true } }
@@ -450,9 +515,7 @@ export function decodeLivePush(body: Uint8Array, selfUid: string, selfUin: strin
               ...(temporary
                 ? {
                     temporary: true,
-                    tempSourceGroupCode: String(
-                      (peers.forward as { tempGroupUin?: number } | undefined)?.tempGroupUin ?? '',
-                    ),
+                    tempSourceGroupCode: String(tempSourceGroupCode ?? ''),
                   }
                 : {}),
             },

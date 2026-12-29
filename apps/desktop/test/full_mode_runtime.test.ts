@@ -2,6 +2,7 @@
 import { expect, it } from 'vitest';
 import {
   assertFullModeSource,
+  backgroundProfileReadAllowed,
   fullModeAllowed,
   retireFullModeSource,
 } from '../src/main/context/full_mode';
@@ -56,4 +57,32 @@ it('账号清理等待期间旧指针尚未替换，自动策略也不能继续�
   expect(() => assertFullModeSource(f.host, f.account)).toThrow();
   f.host.account = { ...f.account };
   expect(fullModeAllowed(f.host)).toBe(true);
+});
+
+it('后台资料跟随当前来源的在线设置，未启用、退出及同号换源均停止', () => {
+  const f = fixture();
+  expect(backgroundProfileReadAllowed(f.host, f.account)).toBe(false);
+  f.auto(true);
+  expect(backgroundProfileReadAllowed(f.host, f.account)).toBe(false);
+  f.host.bootstrap.userConfig.getSettings = () => ({
+    autoAttachQq: true,
+    profileDecorationsAutoRefresh: true,
+  });
+  expect(backgroundProfileReadAllowed(f.host, f.account)).toBe(true);
+  f.auto(false);
+  let allowed = false;
+  f.host.bootstrap.userConfig.getSettings = () => ({
+    autoAttachQq: false,
+    qqCapabilityMode: 'local',
+    ptLoginCredentialsEnabled: allowed,
+    profileDecorationsAutoRefresh: true,
+  });
+  expect(backgroundProfileReadAllowed(f.host, f.account)).toBe(false);
+  allowed = true;
+  expect(backgroundProfileReadAllowed(f.host, f.account)).toBe(true);
+  f.host.account = { ...f.account };
+  expect(backgroundProfileReadAllowed(f.host, f.account)).toBe(false);
+  f.host.account = f.account;
+  retireFullModeSource(f.host);
+  expect(backgroundProfileReadAllowed(f.host, f.account)).toBe(false);
 });

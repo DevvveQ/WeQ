@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { resolve } from 'node:path';
 import type { DatabaseReadTiming, NtHelperBinding } from '@weq/native';
-import { databaseUnderMaintenance } from './maintenance';
+import { assertQqDatabaseWritesIdle, databaseUnderMaintenance } from './maintenance';
 import {
   beginQueryTrace,
   safeQuerySource,
@@ -631,6 +631,39 @@ export function scheduleDatabase<T>(
     };
     state.pump();
   });
+}
+
+/**
+ * 复用排他队列等待同库正在执行的读、写和建索引结束。closeDb 同时释放严格、宽容
+ * 和空闲写连接，因此还要检查其他绑定和跨语句写操作。检查到释放之间不能有 await。
+ */
+export function retireIdleDatabaseConnections(
+  dbPath: string,
+  binding: Pick<NtHelperBinding, 'closeDb'>,
+  current: () => boolean,
+): Promise<boolean> {
+  const path = resolve(dbPath);
+  return withDatabasePriority('interactive', () =>
+    scheduleDatabase(
+      dbPath,
+      async () => {
+        const self = execution.getStore()?.job;
+        if (!self || !current() || databaseUnderMaintenance(path)) return false;
+        for (const queue of queues.values()) {
+          if (queue.path !== path) continue;
+          for (const active of queue.active) if (active !== self) return false;
+        }
+        try {
+          assertQqDatabaseWritesIdle();
+        } catch {
+          return false;
+        }
+        binding.closeDb(dbPath);
+        return true;
+      },
+      binding,
+    ),
+  );
 }
 
 export function recordMessagePartition(dbPath: string | undefined, indexed: boolean): void {

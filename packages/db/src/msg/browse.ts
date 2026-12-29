@@ -8,6 +8,8 @@ export interface BrowseCursor {
 }
 export interface BrowseFilter {
   messageIds?: string[];
+  /** 入群记录等系统事件只读取灰条候选，避免把普通消息正文送入解码。 */
+  grayTipsOnly?: boolean;
   start?: number;
   end?: number;
   sender?: string;
@@ -48,6 +50,7 @@ export function browseConditions(
 ) {
   const where = [clause];
   const params: SqlValue[] = Array.isArray(value) ? [...value] : [value];
+  if (filter.grayTipsOnly) where.push('"40011"=5');
   if (filter.messageIds !== undefined) {
     where.push('"40001" IN (SELECT CAST(value AS INTEGER) FROM json_each(?))');
     params.push(JSON.stringify(filter.messageIds));

@@ -260,6 +260,7 @@ type MessageGroupKey = {
   senderId?: string;
   senderUid?: string;
   senderSnapshotId?: string;
+  senderBotBadge?: string;
   historicalSenderName?: string | null;
   time: number;
   dayIndex?: number;
@@ -287,6 +288,7 @@ export function consecutiveMessageGroups<T>(
         (!key.senderSnapshotId ||
           !previous.senderSnapshotId ||
           key.senderSnapshotId === previous.senderSnapshotId) &&
+        key.senderBotBadge === previous.senderBotBadge &&
         (key.historicalSenderName === undefined ||
           previous.historicalSenderName === undefined ||
           key.historicalSenderName === previous.historicalSenderName) &&
@@ -356,9 +358,17 @@ export function messageGroups(
         return;
       const stamp = groupTime(message);
       if (stamp) {
+        const sender = message.sender;
         return {
           senderId: message.senderId,
           senderUid: message.senderUid,
+          // 组内仅首条显示身份。号码冲突、跨入群时间或来源改变时必须重新显示消息头。
+          senderSnapshotId:
+            sender && /^[1-9]\d*$/.test(sender.identityValue) ? sender.identityValue : undefined,
+          senderBotBadge:
+            sender && (sender.kind === 'bot' || sender.titleDisplay === 310)
+              ? `${sender.titleDisplay === 310 ? '310' : 'bot'}:${sender.botProfileType ?? ''}`
+              : undefined,
           // 称呼未读回时先按身份分组，确认缺失后再使用当前称呼。
           historicalSenderName:
             message.historicalSenderName ??

@@ -264,7 +264,7 @@ export function storageDetail(name: string, cache: boolean): Detail | undefined 
     if (Object.hasOwn(CACHE_DETAILS, name)) return CACHE_DETAILS[name];
     if (/^feedback-\d{4}-\d{2}-\d{2}-\d{6}$/.test(name))
       return { label: '问题反馈资料包', category: 'diagnostics' };
-    if (/^db-damage-feedback-\d+-\d{8}-\d{6}$/.test(name))
+    if (/^db-damage-feedback-(?:\d+-\d{8}-\d{6}|\d{8}-\d{6}-[a-zA-Z0-9]{6})$/.test(name))
       return { label: '数据库故障反馈包', category: 'diagnostics' };
   } else {
     if (Object.hasOwn(APP_DETAILS, name)) return APP_DETAILS[name];

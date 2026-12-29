@@ -186,7 +186,7 @@ export function MutualMarkDialog({
           <CachedMutualMarks marks={localMarks} />
           {query.error || config.error ? (
             <p className="weq-mutual-status" role="status">
-              在线更新失败，显示本地缓存。
+              {query.error?.message ?? '在线更新失败。'} 当前显示本地缓存。
             </p>
           ) : (
             <p className="weq-mutual-status" role="status">

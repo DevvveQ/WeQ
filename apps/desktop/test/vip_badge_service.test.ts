@@ -41,9 +41,11 @@ interface FixtureRecord {
   vipCheckedPid?: number;
 }
 
+let nextAccount = 74000;
 function fixture(
   seed?: string,
   extra?: {
+    account?: string;
     record?: Partial<FixtureRecord>;
     options?: VipBadgeServiceOptions;
     initialReadyPid?: number | null;
@@ -58,6 +60,7 @@ function fixture(
     ...(extra?.record ?? {}),
   };
   const config = {
+    onlineGeneration: 1,
     getRecord: () => ({
       ...recordState,
       loginPskey: currentSeed ? { 'vip.qq.com': currentSeed } : undefined,
@@ -72,7 +75,7 @@ function fixture(
     }),
   };
   const service = new VipBadgeService(
-    '10001',
+    extra?.account ?? String(++nextAccount),
     {} as unknown as WebNative,
     config as unknown as AccountConfigService,
     () => readyPid,
@@ -144,30 +147,34 @@ describe('会员徽章后台刷新（显式开启 autoRefresh）', () => {
     expect(f.config.setVipInfo.mock.calls).toEqual([[vip, expect.any(Number), 43]]);
   });
 
-  it.each([false, true])('离线请求期间收到就绪事件，按票据结果补刷：有效=%s', async (valid) => {
-    const f = fixture('saved-seed');
-    const offline = Promise.withResolvers<typeof vip>();
-    fetchVip.mockReturnValueOnce(offline.promise);
-    f.service.start();
-    expect(fetchVip).toHaveBeenCalledWith(
-      expect.objectContaining({ pid: 0, seedPskey: { 'vip.qq.com': 'saved-seed' } }),
-    );
-
-    f.credentialsReady(43);
-    expect(fetchVip).toHaveBeenCalledTimes(1);
-    if (valid) offline.resolve(vip);
-    else offline.reject(new WebAuthError('expired'));
-    await vi.advanceTimersByTimeAsync(0);
-
-    expect(fetchVip).toHaveBeenCalledTimes(valid ? 1 : 2);
-    if (!valid) {
-      expect(f.config.clearLoginPskey.mock.calls).toEqual([['vip.qq.com']]);
-      expect(fetchVip).toHaveBeenLastCalledWith(
-        expect.objectContaining({ pid: 43, seedPskey: undefined }),
+  it.each([false, true])(
+    '离线请求期间收到就绪事件，成功复用、明确拒绝不自动补刷：有效=%s',
+    async (valid) => {
+      const f = fixture('saved-seed');
+      const offline = Promise.withResolvers<typeof vip>();
+      fetchVip.mockReturnValueOnce(offline.promise);
+      f.service.start();
+      expect(fetchVip).toHaveBeenCalledWith(
+        expect.objectContaining({ pid: 0, seedPskey: { 'vip.qq.com': 'saved-seed' } }),
       );
-    }
-    expect(f.config.setVipInfo.mock.calls).toEqual([[vip, expect.any(Number), valid ? 0 : 43]]);
-  });
+
+      f.credentialsReady(43);
+      expect(fetchVip).toHaveBeenCalledTimes(1);
+      if (valid) offline.resolve(vip);
+      else offline.reject(new WebAuthError('expired'));
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(fetchVip).toHaveBeenCalledTimes(1);
+      if (!valid) {
+        expect(f.config.clearLoginPskey.mock.calls).toEqual([['vip.qq.com']]);
+        expect(f.config.setVipInfo).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(RETRY_DELAY_MS);
+        expect(fetchVip).toHaveBeenCalledTimes(1);
+      } else {
+        expect(f.config.setVipInfo.mock.calls).toEqual([[vip, expect.any(Number), 0]]);
+      }
+    },
+  );
 
   it('在线刷新期间 QQ 更换进程，只接受新会话的结果', async () => {
     const f = fixture();
@@ -315,5 +322,101 @@ describe('会员徽章后台刷新（显式开启 autoRefresh）', () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(fetchVip).toHaveBeenCalledTimes(2);
     expect(f.config.setVipInfo).toHaveBeenCalledWith(vip, expect.any(Number), 43);
+  });
+});
+
+describe('运行期间切换后台读取', () => {
+  it('关闭时取消稳定窗，重新开启与多次就绪通知合用一个任务', async () => {
+    let enabled = true;
+    const f = fixture(undefined, {
+      options: { autoRefresh: () => enabled, stabilityWindowMs: 25_000 },
+      initialReadyPid: 43,
+    });
+    f.service.start();
+    enabled = false;
+    f.service.autoRefreshChanged(false);
+    await vi.advanceTimersByTimeAsync(25_000);
+    expect(fetchVip).not.toHaveBeenCalled();
+    enabled = true;
+    f.service.autoRefreshChanged(true);
+    f.credentialsReady(43);
+    f.service.webCredentialsReady();
+    await vi.advanceTimersByTimeAsync(25_000);
+    expect(fetchVip).toHaveBeenCalledOnce();
+    expect(f.config.setVipInfo).toHaveBeenCalledOnce();
+    f.service.stop();
+  });
+
+  it('关闭后快速恢复，旧请求无权写回，达到间隔前不会补发', async () => {
+    let enabled = true;
+    const f = fixture(undefined, { options: { autoRefresh: () => enabled }, initialReadyPid: 43 });
+    const first = Promise.withResolvers<typeof vip>();
+    fetchVip.mockReturnValueOnce(first.promise);
+    f.service.start();
+    enabled = false;
+    f.service.autoRefreshChanged(false);
+    enabled = true;
+    f.service.autoRefreshChanged(true);
+    first.resolve(vip);
+    await vi.advanceTimersByTimeAsync(59_999);
+    expect(f.config.setVipInfo).not.toHaveBeenCalled();
+    expect(fetchVip).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(f.config.setVipInfo).toHaveBeenCalledOnce();
+    expect(fetchVip).toHaveBeenCalledTimes(2);
+    f.service.stop();
+  });
+
+  it('明确等待指令跨账号重开生效，到期不自动补发，另一个账号独立', async () => {
+    const options = { account: '78124', initialReadyPid: 44 };
+    fetchVip.mockRejectedValueOnce({ status: 429, retryAfterMs: 120_000 });
+    const f = fixture(undefined, options);
+    f.service.start();
+    await vi.advanceTimersByTimeAsync(0);
+    f.service.webCredentialsReady();
+    f.service.stop();
+    const restarted = fixture(undefined, options);
+    restarted.service.start();
+    await expect(restarted.service.refreshNow()).resolves.toBe(false);
+    expect(fetchVip).toHaveBeenCalledOnce();
+    const other = fixture(undefined, { initialReadyPid: 45 });
+    await expect(other.service.refreshNow()).resolves.toBe(true);
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(fetchVip).toHaveBeenCalledTimes(2);
+    await expect(restarted.service.refreshNow()).resolves.toBe(true);
+    expect(fetchVip).toHaveBeenCalledTimes(3);
+    other.service.stop();
+    restarted.service.stop();
+  });
+
+  it('临时错误后反复切换不会缩短等待', async () => {
+    let enabled = true;
+    const f = fixture(undefined, { options: { autoRefresh: () => enabled }, initialReadyPid: 43 });
+    fetchVip.mockRejectedValueOnce(new Error('temporary failure'));
+    f.service.start();
+    await vi.advanceTimersByTimeAsync(0);
+    enabled = false;
+    f.service.autoRefreshChanged(false);
+    enabled = true;
+    f.service.autoRefreshChanged(true);
+    await vi.advanceTimersByTimeAsync(RETRY_DELAY_MS - 1);
+    expect(fetchVip).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fetchVip).toHaveBeenCalledTimes(2);
+    f.service.stop();
+  });
+
+  it('进程号复用也不采纳旧轮结果', async () => {
+    const f = fixture(undefined, { initialReadyPid: 43 });
+    const first = Promise.withResolvers<typeof vip>();
+    fetchVip.mockReturnValueOnce(first.promise);
+    f.service.start();
+    f.config.onlineGeneration++;
+    f.credentialsReady(43);
+    first.resolve(vip);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetchVip).toHaveBeenCalledTimes(2);
+    expect(f.config.setVipInfo).toHaveBeenCalledOnce();
+    f.service.stop();
   });
 });

@@ -18,6 +18,7 @@ const scope = binding.extend({
   startTime: z.number().int().nonnegative().optional(),
   endTime: z.number().int().nonnegative().optional(),
   messageIds: z.array(z.string()).optional(),
+  excludeBots: z.boolean().optional(),
 });
 const request = z
   .object({
@@ -46,6 +47,10 @@ const request = z
             value.groupCode && (value.kind === 'group' || value.memberUid || value.memberUin),
           ),
     '分析对象不完整',
+  )
+  .refine(
+    (value) => !value.scope.excludeBots || value.kind === 'group',
+    '仅群聊分析支持过滤机器人',
   );
 
 const stores = new WeakMap<AccountServices, AnalysisReportsService>();

@@ -1,4 +1,8 @@
 // @ts-nocheck
+import { describeGroupBotDecision, groupBotDecision } from '@weq/codec';
+import { memberDetailTooltip } from '../../lib/groupMemberDetails';
+import { useGroupMemberNotices } from '../../hooks/useGroupMemberNotices';
+import type { GroupMemberNotice } from '@weq/service/notification-settings';
 import { ProfileChatShortcutContext } from '../../lib/chatNavigation';
 import { activateProfile, type ProfileShortcut } from '../../lib/profileClick';
 import { NumericText } from '../../components/NumericText';
@@ -84,10 +88,12 @@ type GroupMemberEvents = {
 
 const GroupMemberRow = memo(function GroupMemberRow({
   member,
+  notice,
   events,
   detail,
 }: {
   member: GroupMember;
+  notice?: GroupMemberNotice;
   detail?: GroupMemberSortDetail | null;
   events: GroupMemberEvents;
 }) {
@@ -124,12 +130,19 @@ const GroupMemberRow = memo(function GroupMemberRow({
     : null;
   const visibleDetail = detail && !(nameDiffText && detail.text === nameDiffText) ? detail : null;
   const hasSubmeta = Boolean(nameDiffText);
-  const description = [
-    roleTitle,
-    honors.length ? `群荣誉：${honors.map((h) => h.name).join('、')}` : '',
-    nameDiffText,
-    visibleDetail?.text,
-  ]
+  const bot = groupBotDecision({
+    profileType: member.botProfileType,
+    titleDisplay: member.titleDisplay,
+    uin: member.uin,
+  });
+  const botLabel =
+    member.kind === 'bot' && !bot.source && !bot.conflict
+      ? '机器人 · 资料标记'
+      : bot.evidence.length
+        ? describeGroupBotDecision(bot)
+        : '';
+  const metadata = [memberDetailTooltip(member), botLabel].filter(Boolean).join('\n');
+  const description = [roleTitle, nameDiffText, visibleDetail?.text, metadata]
     .filter(Boolean)
     .join('，');
   return (
@@ -201,11 +214,16 @@ const GroupMemberRow = memo(function GroupMemberRow({
       </div>
       <span className="member-name-text">
         <span className="member-name-with-badge">
-          <span className="member-display-name" title={name || undefined}>
+          <span className="member-display-name" title={metadata || name || undefined}>
             {name}
           </span>
-          {member.kind === 'bot' ? (
-            <small className="bot-badge" aria-label="机器人" title="机器人">
+          {notice ? (
+            <span className="weq-member-notice-mark" data-mode={notice} title="WeQ 本群提醒">
+              {notice === 'focus' ? '特别关注' : '已屏蔽'}
+            </span>
+          ) : null}
+          {member.titleDisplay !== 310 && !bot.conflict && (bot.source || member.kind === 'bot') ? (
+            <small className="bot-badge" aria-label={botLabel} title={botLabel}>
               <Bot size={12} strokeWidth={2.4} />
             </small>
           ) : null}
@@ -233,6 +251,7 @@ const GroupMemberRow = memo(function GroupMemberRow({
                 customTitle: member.customTitle,
                 levelName: member.levelName,
                 titleDisplay: member.titleDisplay,
+                botProfileType: member.botProfileType,
               }}
             />
           </span>
@@ -293,10 +312,12 @@ function GroupMemberRows({
     relationship,
     sort,
   });
+  const notices = useGroupMemberNotices(groupCode ?? '');
   return members.map((member) => (
     <GroupMemberRow
       key={member.id}
       member={member}
+      notice={notices.get(member.id)}
       events={events}
       detail={details?.get(member.id)}
     />

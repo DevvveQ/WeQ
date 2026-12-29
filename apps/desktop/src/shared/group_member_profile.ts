@@ -1,18 +1,7 @@
 import { formatUnixTime } from '@weq/time';
 
-/** 官方默认群荣誉 ID 名称表（对照 Android 9.3.90 `troop.honor.config.b`，与 `@weq/db` 保持一致）。 */
-export const GROUP_HONOR_NAMES: Readonly<Record<number, string>> = {
-  1: '龙王',
-  2: '群聊之火',
-  3: '群聊炽焰',
-  6: '快乐源泉',
-  7: '学术新星',
-  8: '顶尖学霸',
-  9: '至尊学神',
-  10: '一笔当先',
-  13: '壕礼皇冠',
-  14: '善财福禄寿',
-};
+import { GROUP_HONOR_NAMES } from '@weq/db/group-honor';
+export { GROUP_HONOR_NAMES };
 
 /** 永久专属头衔在 QQNT 数据库与 `0xFE7_3` 中的哨兵值（`0xFFFFFFFF`）。 */
 export const SPECIAL_TITLE_PERMANENT_EXPIRE_TIME = 4294967295;
@@ -112,8 +101,8 @@ export interface FriendRemarkResolution {
  * 2. 若仅存在 `autoRemark`：
  *    - 若等于已知 QQ 昵称（`nick` / `profileNick`），判定为昵称快照回落并抑制；
  *    - 若明确为非好友（`isFriend === false`），`autoRemark` 仅为历史昵称快照，抑制；
- *    - 若好友关系未知（`isFriend === undefined`）且缺少可比对的昵称，保守抑制；
- *    - 仅在已确认与已知昵称不同（且非明确非好友）时作为备注回退。
+ *    - 若好友关系未知，或缺少可比对的昵称，保守抑制；
+ *    - 仅在已确认与已知昵称不同（且已确认好友关系）时作为备注回退。
  */
 export function resolveDistinctFriendRemark(input: {
   friendRemark?: string | null;
@@ -133,13 +122,13 @@ export function resolveDistinctFriendRemark(input: {
   const knownNicks = [input.nick?.trim(), input.profileNick?.trim()].filter((v): v is string =>
     Boolean(v),
   );
-  if (knownNicks.some((known) => known === candidate)) {
-    return { remark: null, source: 'none', autoRemarkFallbackToNick: true };
-  }
-  if (input.isFriend === false) {
-    return { remark: null, source: 'none', autoRemarkFallbackToNick: true };
-  }
-  if (input.isFriend === undefined && knownNicks.length === 0) {
+  const normalized = candidate.normalize('NFKC');
+  if (
+    input.isFriend !== true ||
+    !knownNicks.length ||
+    /^u_[A-Za-z0-9_-]+$/.test(normalized) ||
+    knownNicks.some((known) => known.normalize('NFKC') === normalized)
+  ) {
     return { remark: null, source: 'none', autoRemarkFallbackToNick: true };
   }
   return { remark: candidate, source: 'autoRemark', autoRemarkFallbackToNick: false };

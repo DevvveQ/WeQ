@@ -1,7 +1,12 @@
+import type { ConfirmedBotSourceKind } from '@weq/codec';
 export interface AnalyticsRange {
   startTime?: number;
   endTime?: number;
   messageIds?: string[];
+  /** 群聊报告只排除有明确证据的机器人消息，默认保留所有消息。 */
+  excludeBots?: boolean;
+  /** 单独按来源筛选，含显式选择的未知来源。启用严格筛选时忽略本项。 */
+  excludeBotSources?: readonly ConfirmedBotSourceKind[];
 }
 
 export function validateAnalyticsRange(range: AnalyticsRange = {}): AnalyticsRange {
@@ -24,6 +29,8 @@ export function validateAnalyticsRange(range: AnalyticsRange = {}): AnalyticsRan
   return {
     startTime: range.startTime,
     endTime: range.endTime,
+    ...(range.excludeBots === true ? { excludeBots: true } : {}),
+    ...(range.excludeBotSources?.length ? { excludeBotSources: range.excludeBotSources } : {}),
     ...(range.messageIds !== undefined ? { messageIds: [...new Set(range.messageIds)] } : {}),
   };
 }

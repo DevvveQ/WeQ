@@ -30,6 +30,7 @@
  * 「切账号 / 关窗口」时的清理变得不可追踪。
  */
 import type { NtHelperBinding } from '@weq/native';
+import { type ChatRouteHints, isTemporaryChatRoute } from '@weq/codec';
 import {
   buildShareLocationElements,
   QueryLocation,
@@ -42,7 +43,7 @@ import {
 } from '@weqbot/protocol';
 
 /** 一次共享的会话定位。 */
-export interface LocationShareTarget {
+export interface LocationShareTarget extends ChatRouteHints {
   /** c2c = 私聊，group = 群聊。 */
   scene: LbsScene;
   /** 私聊：对端 QQ 号。群聊：群号。 */
@@ -83,6 +84,10 @@ export interface SendShareCardParams extends LocationShareTarget {
   peerUid?: string;
 }
 
+function assertShareRoute(route: ChatRouteHints) {
+  if (isTemporaryChatRoute(route)) throw new Error('临时会话暂不支持共享位置。');
+}
+
 export class LocationShareService {
   constructor(
     private readonly nt: Pick<NtHelperBinding, 'sendPacket'>,
@@ -95,6 +100,7 @@ export class LocationShareService {
    * 发起后**立刻开始按 `interval` 调 {@link report}**，否则房间会超时。
    */
   async start(params: StartLocationShareServiceParams): Promise<LocationShareStartResult> {
+    assertShareRoute(params);
     return StartLocationShare.invoke(this.nt, this.resolvePid(), {
       scene: params.scene,
       peer: params.peer,
@@ -109,6 +115,7 @@ export class LocationShareService {
    * 上报一次坐标。响应里的 `interval` 是服务端要求的下次间隔，调用方按它排下一次。
    */
   async report(params: ReportLocationServiceParams): Promise<LocationReportResult> {
+    assertShareRoute(params);
     return ReportLocation.invoke(this.nt, this.resolvePid(), {
       scene: params.scene,
       peer: params.peer,
@@ -126,6 +133,7 @@ export class LocationShareService {
    * 此时 `members` 会变空。
    */
   async query(params: QueryLocationServiceParams): Promise<LocationRoom> {
+    assertShareRoute(params);
     return QueryLocation.invoke(this.nt, this.resolvePid(), {
       scene: params.scene,
       peer: params.peer,
@@ -143,7 +151,8 @@ export class LocationShareService {
    * 这里**不直接调 sendMessage** —— 发消息要走 `MessageSendService`（它管 uid
    * 解析、字体、装扮）。本方法只负责给出元素，实际发送由调用方转交。
    */
-  buildShareCardElements(scene: LbsScene) {
+  buildShareCardElements(scene: LbsScene, route: ChatRouteHints = {}) {
+    assertShareRoute(route);
     return buildShareLocationElements(scene);
   }
 }

@@ -23,6 +23,8 @@ export {
   type AntiRecallInterceptTipPayload,
 } from './domain/msg/anti_recall_tip';
 export {
+  messageBotType,
+  type MessageBotType,
   analyzeOfflineClientCluster,
   analyzeOfflineClientClusterFromBlob,
   inferLiveClientClusterFromElems,
@@ -39,6 +41,8 @@ export {
 } from './client_cluster';
 export {
   BOT_SOURCE_META,
+  groupBotDecision,
+  describeGroupBotDecision,
   BOT_UIN_RANGE_RULES,
   BOT_UIN_SQL_RANGES,
   classifyBotAccount,

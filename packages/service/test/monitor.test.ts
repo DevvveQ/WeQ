@@ -1620,3 +1620,44 @@ describe('account monitor anti-risk startup hardening', () => {
     }
   });
 });
+
+it('显式关闭自动装扮后取消稳定窗任务且不影响其他后台任务', async () => {
+  let enabled = true;
+  const f = fixture(true, undefined, undefined, {
+    autoHomeDress: () => enabled,
+    stabilityWindowMs: 25_000,
+  });
+  f.monitor.start();
+  try {
+    await vi.advanceTimersByTimeAsync(2000);
+    enabled = false;
+    f.monitor.cancelHomeDressRefresh();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(tickets.dress).not.toHaveBeenCalled();
+    expect(f.config.setHomeDress).not.toHaveBeenCalled();
+    expect(tickets.rkeys).toHaveBeenCalledOnce();
+  } finally {
+    f.monitor.stop();
+  }
+});
+
+it('关闭期间不写入迟到结果，重新打开不会对同一个进程重复发起装扮读取', async () => {
+  let enabled = true;
+  const f = fixture(true, undefined, undefined, { autoHomeDress: () => enabled });
+  const dress = deferred<object>();
+  tickets.dress.mockReturnValueOnce(dress.promise);
+  f.monitor.start();
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    expect(tickets.dress).toHaveBeenCalledOnce();
+    enabled = false;
+    f.monitor.cancelHomeDressRefresh();
+    enabled = true;
+    dress.resolve({ widgetUrl: 'https://fixture.invalid/old' });
+    await vi.advanceTimersByTimeAsync(180_000);
+    expect(tickets.dress).toHaveBeenCalledOnce();
+    expect(f.config.setHomeDress).not.toHaveBeenCalled();
+  } finally {
+    f.monitor.stop();
+  }
+});

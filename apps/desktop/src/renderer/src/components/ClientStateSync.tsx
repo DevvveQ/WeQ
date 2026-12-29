@@ -14,10 +14,17 @@ import { isWebTransportError } from '../lib/webTransportError';
 import {
   acceptAccountState,
   acceptPreferences,
+  accountReadFailed,
   bindAccountState,
   initializePreferences,
+  invalidateAccountNotifications,
+  markAccountReadFailed,
   migrateAccountState,
+  RETRY_ACCOUNT_STATE,
+  retryAccountRead,
   retryPreferences,
+  startAccountRead,
+  subscribeAccountRecords,
   useClientPreferences,
 } from '../lib/clientPreferences';
 
@@ -180,6 +187,7 @@ export function ClientStateSync() {
   const uin = useViewState((state) => state.openedUin);
   const config = trpc.account.getAccountConfig.useQuery(undefined, { enabled: Boolean(uin) });
   const saveError = useClientPreferences((state) => state.error);
+  const accountUnavailable = useSyncExternalStore(subscribeAccountRecords, accountReadFailed);
   const [readFailures, setReadFailures] = useState(0);
   const refreshPreferences = useRef<(() => void) | null>(null);
   const configId = config.data?.uin === uin ? config.data.configId : undefined;
@@ -265,22 +273,30 @@ export function ClientStateSync() {
     bindAccountState(binding);
     let active = true;
     const snapshots = coalesceSnapshotReads(async () => {
+      const request = startAccountRead();
       await client.clientState.accountSnapshot
         .query(binding)
-        .then(async (snapshot) => {
-          if (active) {
-            acceptAccountState(snapshot, binding);
-            await migrateAccountState(binding);
-          }
-        })
+        .then(
+          async (snapshot) => {
+            if (active && acceptAccountState(snapshot, binding, request)) {
+              await migrateAccountState(binding);
+            }
+          },
+          () => {
+            if (active) markAccountReadFailed(request);
+          },
+        )
         .catch(() => {});
     });
     snapshots.request();
+    window.addEventListener(RETRY_ACCOUNT_STATE, snapshots.request);
     const sub = client.clientState.accountChanged.subscribe(binding, {
       onStarted: snapshots.request,
       onData: (event) => {
+        if (!active) return;
+        if (event.section === 'notifications') invalidateAccountNotifications();
         if (event.section === 'assistantSessions') {
-          if (active) void utils.account.listAssistantSessions.invalidate();
+          void utils.account.listAssistantSessions.invalidate();
           return;
         }
         if (event.section === 'reads') {
@@ -351,6 +367,7 @@ export function ClientStateSync() {
     });
     return () => {
       active = false;
+      window.removeEventListener(RETRY_ACCOUNT_STATE, snapshots.request);
       snapshots.dispose();
       sub.unsubscribe();
       bindAccountState(null);
@@ -359,15 +376,23 @@ export function ClientStateSync() {
   useEffect(() => {
     const key = 'client-preferences-sync';
     const toast = useToast.getState();
-    if (!saveError && (checkingWorkspace || !readFailures)) return;
+    if (!saveError && (checkingWorkspace || (!readFailures && !accountUnavailable))) return;
     toast.push({
       key,
       appWide: true,
       system: false,
       tone: 'error',
       event: 'failure',
-      title: saveError ? '设置未保存' : '共享设置读取失败',
-      summary: saveError ? '已保留你的更改，请重试。' : '请检查连接后重试。',
+      title: saveError
+        ? '设置未保存'
+        : accountUnavailable
+          ? '账号设置读取失败'
+          : '共享设置读取失败',
+      summary: saveError
+        ? '已保留你的更改，请重试。'
+        : accountUnavailable
+          ? '群消息提醒已暂停，请检查连接后重试。'
+          : '请检查连接后重试。',
       detail: saveError || undefined,
       ttl: 0,
       action: {
@@ -376,7 +401,8 @@ export function ClientStateSync() {
         keepOpen: true,
         run: () => {
           if (saveError) retryPreferences();
-          refreshPreferences.current?.();
+          if (accountUnavailable) retryAccountRead();
+          if (saveError || readFailures) refreshPreferences.current?.();
         },
       },
       onManualDismiss: () => {
@@ -385,6 +411,6 @@ export function ClientStateSync() {
       },
     });
     return () => toast.resolve(key);
-  }, [saveError, checkingWorkspace, readFailures]);
+  }, [saveError, checkingWorkspace, readFailures, accountUnavailable]);
   return null;
 }

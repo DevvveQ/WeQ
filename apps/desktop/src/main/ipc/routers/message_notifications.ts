@@ -16,6 +16,7 @@ import {
   type NotificationEvent,
 } from '@weq/service/notification-settings';
 import { requireBootstrap } from '../../context/app_context';
+import { messageDigestKey } from '../../../shared/message_notification_digest';
 import { claimMessageSystemNotification } from '../../message_notification_dedupe';
 import { isNotificationPrivacyHidden } from '../../notification_state';
 import {
@@ -47,6 +48,7 @@ export function createMessageNotificationsRouter(
         binding
           .extend({
             messageId: z.string().min(1).max(128),
+            replaceDigestId: z.string().startsWith('digest:').max(128).optional(),
             anchorId: z.string().min(1).max(128).optional(),
             kind: z.enum(['c2c', 'group']),
             conv: z.string().min(1),
@@ -75,6 +77,15 @@ export function createMessageNotificationsRouter(
               .optional(),
           })
           .refine((value) => {
+            if (
+              value.replaceDigestId &&
+              (value.replaceDigestId === value.messageId ||
+                !value.skipGroupClaim ||
+                !value.messageId.startsWith('digest:') ||
+                value.dismissKey !==
+                  messageDigestKey('system', value.expectedAccountConfigId, value.kind, value.conv))
+            )
+              return false;
             if (value.inputStatus || value.reasons?.includes('inputStatus')) {
               return (
                 value.kind === 'c2c' &&
@@ -109,6 +120,7 @@ export function createMessageNotificationsRouter(
           !reasons.some(
             (event) =>
               events[event].system &&
+              (event !== 'groupMemberFocus' || input.kind === 'group') &&
               (event !== 'replyMe' || input.kind === 'group') &&
               (event !== 'reaction' || input.kind === 'group') &&
               (event !== 'inputStatus' || input.kind === 'c2c'),
@@ -116,12 +128,15 @@ export function createMessageNotificationsRouter(
         )
           return false;
         const key = JSON.stringify([
+          input.expectedAccountUin,
           input.expectedAccountConfigId,
           input.kind,
           input.conv,
           input.messageId,
         ]);
-        if (shown.has(key)) return true;
+        // 剔除普通消息后可能回到先前展示过的单条 @我。宿主按上一版摘要精确匹配，
+        // 不能按历史展示记录丢掉这次撤除，也不能在原摘要已关闭后重发。
+        if (!input.replaceDigestId && shown.has(key)) return true;
         const claimGroupSeq =
           !input.skipGroupClaim &&
           input.kind === 'group' &&
@@ -187,6 +202,9 @@ export function createMessageNotificationsRouter(
                       ...(input.replySeqs?.length ? { replySeqs: input.replySeqs } : {}),
                     },
                   }
+                : {}),
+              ...(input.skipGroupClaim && input.messageId.startsWith('digest:')
+                ? { messageDigest: { id: input.messageId, replaces: input.replaceDigestId } }
                 : {}),
               containsPrivateContent: !hide,
               privateNotice,

@@ -65,6 +65,7 @@ export function useMessageWindowState({
   const [readFailure, setReadFailure] = useState<{
     key: string;
     stage: 'entry' | 'older' | 'newer';
+    retry?: () => void;
   } | null>(null);
   const entryLoadingRef = useRef(false);
   const visitedHistoryRef = useRef(false);

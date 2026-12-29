@@ -890,11 +890,11 @@ export {
 export type { AffectedObject, BadPageScanReport, ScanBadPagesInput } from './account/bad_pages';
 export {
   ACCOUNT_HEALTH_DATABASES,
+  BackgroundDbHealthReport,
   DB_HEALTH_REPORT_PREFIX,
   checkAccountDatabaseFile,
   checkAccountDatabaseHealth,
   collectDbDamageFeedback,
-  findLatestDbHealthReport,
   formatDbHealthFailures,
   renderDbHealthReportMarkdown,
   writeDbHealthReport,
@@ -972,7 +972,11 @@ export type {
 
 // nt_msg.db watch task: fans every file change into onDbChanged (always) +
 // onNewMessages (rowid-delta). Mount the returned task on a DbWatchService.
-export { createNtMsgDbHook, setProxyMessageReadSharing } from './account/nt_msg_hook';
+export {
+  createNtMsgDbHook,
+  setInitialMessageReadCheck,
+  setProxyMessageReadSharing,
+} from './account/nt_msg_hook';
 export type { NewMessages, NtMsgHooks } from './account/nt_msg_hook';
 
 // 群关键词提醒：和 SSE 推送共用 createNtMsgDbHook，监听新插入的群消息，按用户
@@ -1159,6 +1163,11 @@ export { managedMediaDownload } from './account/managed_media_download';
 export { prepareFavoriteEmojiElements } from './account/favorite_emoji_send';
 export type { MediaElement, GroupFileDownload, DownloadOutcome } from './account/media_url';
 export { PeerStatsService } from './account/peer_stats';
+export {
+  stopOptionalOnlineRead,
+  OptionalReadCooldown,
+  optionalReadFailure,
+} from './account/optional_online_read';
 export { PeerDressService } from './account/peer_dress';
 export { ProfileExtrasService } from './account/profile_extras';
 export {

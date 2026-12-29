@@ -13,6 +13,7 @@ import {
 import type { MessagePageStage } from '../src/shared/message_read';
 import type { ChatMsgWire } from '../src/renderer/src/views/workspace/types';
 import { conversationWindowKey } from '../src/renderer/src/lib/conversationWindowCache';
+import { MessageLoadFailure } from '../src/renderer/src/im-template/template/messageGap';
 import { createTemplateDemoData } from './support/templateDemoData';
 
 const f = vi.hoisted(() => ({
@@ -21,14 +22,16 @@ const f = vi.hoisted(() => ({
   subscriptions: [] as Array<{
     conv: string;
     onData: (data: MessagePageStage<ChatMsgWire>) => void;
+    onError: (error: Error) => void;
   }>,
   unsubscribe: vi.fn(),
   cancel: vi.fn(async () => {}),
   readRecovery: () => undefined,
   appliedRecovery: () => {},
   center: vi.fn(async (..._args: unknown[]) => false),
-  listBefore: vi.fn(async () => []),
-  listAfter: vi.fn(async () => []),
+  listBefore: vi.fn(async (): Promise<ChatMsgWire[]> => []),
+  listAfter: vi.fn(async (): Promise<ChatMsgWire[]> => []),
+  listLatest: vi.fn(async (): Promise<ChatMsgWire[]> => []),
 }));
 vi.mock('../src/renderer/src/lib/target.shared', async (original) => ({
   ...(await original<typeof import('../src/renderer/src/lib/target.shared')>()),
@@ -43,7 +46,7 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
       latestPage: {
         subscribe: (
           input: { conv: string },
-          callbacks: { onData: (data: MessagePageStage<ChatMsgWire>) => void },
+          callbacks: Pick<(typeof f.subscriptions)[number], 'onData' | 'onError'>,
         ) => {
           f.subscriptions.push({ conv: input.conv, ...callbacks });
           return { unsubscribe: f.unsubscribe };
@@ -52,6 +55,7 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
       cancelMessageRead: { mutate: f.cancel },
       listBefore: { query: f.listBefore },
       listAfter: { query: f.listAfter },
+      listLatest: { query: f.listLatest },
     },
   },
 }));
@@ -69,6 +73,7 @@ beforeEach(() => {
 });
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) await cleanup();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -104,7 +109,7 @@ async function fixture() {
       isGroup: false,
     });
     useMessageWindowDescriptor(state);
-    useConversationWindowEntry(state, {
+    const { failedStage, retryEntry } = useConversationWindowEntry(state, {
       selectedConversation: conversation,
       selectedUid: conversation.id,
       isDirect: true,
@@ -113,9 +118,15 @@ async function fixture() {
       resumeReadingPosition: resume,
       centerWindowOnSeq: f.center,
     });
-    return null;
+    if (failedStage !== 'entry') return null;
+    const hint = {
+      children: state.loaded.length ? '部分聊天记录暂时无法加载' : '这段聊天记录暂时无法加载',
+      onRetry: retryEntry,
+    };
+    return createElement(MessageLoadFailure, hint);
   }
-  const root = createRoot(document.createElement('div'));
+  const element = document.createElement('div');
+  const root = createRoot(element);
   const queryClient = new QueryClient();
   const render = async (next?: { config?: string; conv?: string; resume?: boolean }) => {
     if (next?.config) configId = next.config;
@@ -137,6 +148,7 @@ async function fixture() {
   cleanups.push(dispose);
   await render();
   return {
+    element,
     render,
     dispose,
     get current() {
@@ -160,6 +172,112 @@ function stage(text: string): MessagePageStage<ChatMsgWire> {
     ],
   };
 }
+
+async function failEntry() {
+  const error = new Error('synthetic read failure');
+  f.listLatest.mockRejectedValueOnce(error);
+  await act(async () => f.subscriptions.at(-1)!.onError(error));
+}
+
+it.each([false, true])(
+  '首屏失败后手动重试，保留已有消息，连点只读一次 (部分记录=%s)',
+  async (partial) => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const c = await fixture();
+    if (partial)
+      await act(async () => f.subscriptions[0]!.onData({ ...stage('已有消息'), complete: false }));
+    await failEntry();
+    expect(f.listLatest).toHaveBeenCalledOnce();
+    expect(c.element.textContent).toContain(partial ? '部分聊天记录' : '这段聊天记录');
+    const button = c.element.querySelector('button')!;
+    expect(button.textContent).toBe('重试');
+    const oldRetry = c.current.readFailure!.retry!;
+    const initial = c.current.loaded;
+    await act(async () => {
+      button.click();
+      button.click();
+    });
+    expect(c.current.messagesLoading).toBe(true);
+    expect(c.current.loaded).toBe(initial);
+    expect(c.element.querySelector('button')).toBeNull();
+    expect(f.subscriptions).toHaveLength(2);
+    const second = f.subscriptions[1]!;
+    if (partial) {
+      await act(async () => second.onData({ ...stage('新半页'), complete: false }));
+      expect(c.current.loaded).toBe(initial);
+    }
+    await failEntry();
+    expect(c.current.loaded).toBe(initial);
+    await act(async () => oldRetry());
+    expect(f.subscriptions).toHaveLength(2);
+    await act(async () => c.element.querySelector('button')!.click());
+    expect(f.subscriptions).toHaveLength(3);
+    await act(async () => f.subscriptions[2]!.onData(stage('已恢复')));
+    expect(c.current.loaded.map((row) => row.msgId)).toEqual(['已恢复']);
+    expect(c.current.messagesLoading).toBe(false);
+    expect(c.current.readFailure).toBeNull();
+    expect(c.element.textContent).toBe('');
+  },
+);
+
+it.each([{ conv: 'u_second' }, { config: 'second-source' }])(
+  '重试中切换 %j 拒收迟到结果，旧按钮不能触发新读取',
+  async (next) => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const c = await fixture();
+    await failEntry();
+    const oldRetry = c.current.readFailure!.retry!;
+    await act(async () => c.element.querySelector('button')!.click());
+    const pending = f.subscriptions[1];
+    if (!pending) throw new Error('点击重试后应已启动第二次读取');
+    await c.render(next);
+    await act(async () => {
+      oldRetry();
+      pending.onData(stage('旧重试'));
+      pending.onError(new Error('旧错误'));
+    });
+    expect(f.subscriptions).toHaveLength(3);
+    expect(f.listLatest).toHaveBeenCalledOnce();
+    expect(c.current.loaded).toEqual([]);
+    expect(c.current.readFailure).toBeNull();
+    await act(async () => f.subscriptions[2]!.onData(stage('新会话')));
+    expect(c.current.loaded.map((row) => row.msgId)).toEqual(['新会话']);
+  },
+);
+
+it('续读的锚点后半页失败，手动重试仍读取同一锚点两侧', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  const c = await fixture();
+  const conv = 'u_second';
+  const key = conversationWindowKey(c.current.messageScope, 'c2c', conv);
+  const position = { anchorSeq: '1', anchorId: 'anchor', offset: 0, scrollTop: 0 };
+  const windows = c.current.conversationWindows;
+  windows.setPosition(key, position);
+  f.listBefore.mockResolvedValueOnce(stage('之前').rows);
+  f.listAfter.mockRejectedValueOnce(new Error('后半页读取暂不可用'));
+  await c.render({ conv, resume: true });
+  expect(c.current.loaded.map((row) => row.msgId)).toEqual(['之前']);
+  expect(c.current.readFailure?.stage).toBe('entry');
+  windows.put(key, {
+    rows: c.current.loaded,
+    anchored: false,
+    hasOlder: false,
+    hasNewer: true,
+    readingPosition: position,
+    revision: windows.revision,
+    dirty: false,
+    storedAt: Date.now(),
+    verifiedAt: Date.now(),
+  });
+  f.listBefore.mockResolvedValueOnce(stage('之前').rows);
+  f.listAfter.mockResolvedValueOnce([{ ...stage('之后').rows[0]!, msgSeq: '2' }]);
+  await act(async () => c.element.querySelector('button')!.click());
+  expect(f.listBefore).toHaveBeenCalledTimes(2);
+  expect(f.listAfter).toHaveBeenCalledTimes(2);
+  expect(f.listAfter).toHaveBeenLastCalledWith(expect.objectContaining({ conv, afterSeq: '1' }));
+  expect(c.current.loaded.map((row) => row.msgId)).toEqual(['之前', '之后']);
+  expect(c.current.readFailure).toBeNull();
+});
 
 it('普通重绘不重启首屏读取、不取消窗口，控制器缓存与预取实例稳定', async () => {
   const c = await fixture();

@@ -1,3 +1,4 @@
+import { groupMemberMetadata } from '../../lib/groupMemberDetails';
 import { mutedFromNotifyLevel } from '@weq/service/notification-settings';
 import { groupDirectoryPreference } from '../../lib/groupNotifications';
 import { groupNoticeId } from '../../lib/contactNotice';
@@ -20,6 +21,7 @@ import type {
   GroupNoticeHandleState,
   User,
 } from '../../im-template/template';
+import { groupProfileMismatch } from '../../lib/profileQuery';
 import type {
   RecentContactWire,
   UserProfileWire,
@@ -406,6 +408,9 @@ export function groupMemberWireToMember(
     profileByUid: Map<string, UserProfileWire>;
   },
 ): GroupMember {
+  const cached = ctx.profileByUid.get(m.uid);
+  const mismatch = groupProfileMismatch(m.uid, m.uin, cached);
+  const profile = mismatch ? undefined : cached;
   return {
     id: m.uid,
     identityLabel: m.uin && m.uin !== '0' ? 'QQ' : 'UID',
@@ -413,16 +418,17 @@ export function groupMemberWireToMember(
     username: m.uid,
     uin: m.uin,
     card: m.card,
-    remark: ctx.profileByUid.get(m.uid)?.remark,
-    nick: m.nick || ctx.profileByUid.get(m.uid)?.nick,
+    remark: profile?.remark,
+    nick: m.nick || profile?.nick,
     displayName: displayGroupMemberName(
       m.card,
-      ctx.profileByUid.get(m.uid)?.remark,
-      m.nick || ctx.profileByUid.get(m.uid)?.nick,
+      profile?.remark,
+      m.nick || profile?.nick,
       m.uin || m.uid || 'Member',
     ),
     avatarUrl: senderAvatarSrc(m.uin),
-    kind: ctx.botUids.has(m.uid) ? 'bot' : 'human',
+    kind: profile?.extInfo?.botType === 1 || profile?.extInfo?.botType === 2 ? 'bot' : 'human',
+    botProfileType: profile?.extInfo?.botType,
     role: m.uid === ctx.ownerUid ? 'owner' : m.adminFlag > 0 ? 'admin' : 'member',
     joinedAt: toIsoTime(m.joinTime.toString()),
     lastSpeakAt: secondsToIsoTime(m.lastSpeakTime),
@@ -430,16 +436,9 @@ export function groupMemberWireToMember(
     titleDisplay: m.titleDisplay ?? null,
     customTitle: m.customTitle || null,
     memberLevel: m.memberLevel,
+    ...groupMemberMetadata(m),
     memberFlag: m.memberFlag,
     levelName: levelNameFor(ctx.levelConfigs, m.memberLevel),
-    ...(m.honorIds && m.honorIds.length > 0 ? { honorIds: m.honorIds } : {}),
-    ...(m.globalGroupLevel !== undefined ? { globalGroupLevel: m.globalGroupLevel } : {}),
-    ...(m.globalGroupPoint !== undefined ? { globalGroupPoint: m.globalGroupPoint } : {}),
-    ...(m.specialTitleExpireTime !== undefined
-      ? { specialTitleExpireTime: m.specialTitleExpireTime }
-      : {}),
-    ...(m.autoRemark ? { autoRemark: m.autoRemark } : {}),
-    ...(m.memberRealLevel !== undefined ? { memberRealLevel: m.memberRealLevel } : {}),
   };
 }
 

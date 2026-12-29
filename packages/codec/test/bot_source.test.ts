@@ -4,6 +4,10 @@ import {
   classifyBotAccount,
   classifyBotMessage,
   parse40801MergedFields,
+  groupBotDecision,
+  describeGroupBotDecision,
+  isKnownBotUin,
+  messageBotType,
   type BotAccountClassificationInput,
   type BotSourceKind,
 } from '../src/index';
@@ -494,5 +498,63 @@ describe('统一机器人来源分类器（@weq/codec/bot-source）', () => {
     expect(falsePositives).toBe(0);
     expect(falseNegatives).toBe(0);
     expect(exactSourceMatches).toBe(dataset.length);
+  });
+});
+
+describe('机器人来源与排除依据', () => {
+  it('只有号段、空标记、未识别类型或实时应用号时不下结论', () => {
+    expect(isKnownBotUin('3889999999')).toBe(true);
+    expect(isKnownBotUin('3890000000')).toBe(false);
+    expect(isKnownBotUin('bad')).toBe(false);
+    for (const profileType of [null, undefined, 0, 8]) {
+      const result = groupBotDecision({ uin: 4010000123n, fromAppId: 3091, profileType });
+      expect(result.source).toBeUndefined();
+      expect(describeGroupBotDecision(result)).toContain('保留消息');
+    }
+    expect(groupBotDecision({ fromAppId: 1016 })).toEqual({
+      source: undefined,
+      conflict: false,
+      evidence: [],
+    });
+  });
+
+  it('当前群官方身份可细分小Q，不能当作第三方依据或跨群传播', () => {
+    expect(groupBotDecision({ titleDisplay: 310 }).source).toBe('official-other');
+    expect(groupBotDecision({ titleDisplay: 310, profileType: 2, messageType: 2 }).source).toBe(
+      'xiaoq',
+    );
+    expect(groupBotDecision({ titleDisplay: 310, profileType: 1 })).toMatchObject({
+      source: undefined,
+      conflict: true,
+    });
+    expect(groupBotDecision({ profileType: 1, messageType: 2 })).toMatchObject({
+      source: undefined,
+      conflict: true,
+    });
+    expect(groupBotDecision({ profileType: 1, identityConflict: true }).source).toBeUndefined();
+    expect(groupBotDecision({ messageType: 1 }).source).toBe('third-party');
+    expect(groupBotDecision({ titleDisplay: 10315 }).source).toBeUndefined();
+  });
+
+  it('40801 相同证据只确认一次，重复标记有冲突时不采用最后一次，随机字节不命中', () => {
+    const msg = (type: number) =>
+      Buffer.from([0x8a, 0xf6, 0x13, 8, 0xd2, 0xc7, 0x19, 4, 0xe8, 0x9a, 0x0e, type]);
+    expect(messageBotType(msg(1))).toBe(1);
+    expect(messageBotType(Buffer.concat([msg(2), msg(2)]))).toBe(2);
+    const conflict = Buffer.concat([msg(1), msg(2)]);
+    expect(messageBotType(conflict)).toBe('conflict');
+    expect(analyzeOfflineClientClusterFromBlob('group', conflict, 2, 1, 0)).toMatchObject({
+      hint: null,
+      diagnostic: { status: 'ambiguous' },
+    });
+    expect(
+      messageBotType(
+        Buffer.from([
+          0x8a, 0xf6, 0x13, 12, 0xd2, 0xc7, 0x19, 8, 0xe8, 0x9a, 0x0e, 1, 0xe8, 0x9a, 0x0e, 2,
+        ]),
+      ),
+    ).toBe('conflict');
+    expect(messageBotType(msg(1).subarray(4))).toBeUndefined();
+    expect(messageBotType(msg(1).subarray(0, 10))).toBeUndefined();
   });
 });

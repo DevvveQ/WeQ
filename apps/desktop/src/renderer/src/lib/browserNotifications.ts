@@ -2,6 +2,7 @@ import type { WebNotice } from '../../../main/web/notices';
 import { messageNotificationDedupe } from '../../../shared/notification_dedupe';
 import type {
   SystemNotificationAccount,
+  SystemNotificationMeta,
   SystemNotificationReadRow,
   SystemNotificationReadTarget,
 } from '@weq/service';
@@ -12,6 +13,7 @@ export const WEB_NOTICE_OPEN = 'weq:web-notice-open';
 
 export interface BrowserNoticeMeta {
   key?: string;
+  messageDigest?: SystemNotificationMeta['messageDigest'];
   messageReadTarget?: SystemNotificationReadTarget;
   mailId?: string;
   containsPrivateContent?: boolean;
@@ -125,6 +127,19 @@ export function browserNoticeChannel() {
     show(notice: WebNotice, meta: BrowserNoticeMeta = {}) {
       if (typeof Notification === 'undefined' || Notification.permission !== 'granted')
         return false;
+      const replaces = meta.messageDigest?.replaces;
+      const previous =
+        replaces && meta.key
+          ? [...visible].find(
+              (entry) =>
+                activeBrowserNotices.has(entry) &&
+                entry.meta.key === meta.key &&
+                entry.meta.messageDigest?.id === replaces &&
+                entry.account.expectedAccountUin === notice.uin &&
+                entry.account.expectedAccountConfigId === notice.configId,
+            )
+          : undefined;
+      if (replaces && !previous) return false;
       const target = notice.target;
       const identity =
         target?.kind === 'group' && (notice.kind === 'message' || notice.kind === 'keyword')
@@ -142,6 +157,7 @@ export function browserNoticeChannel() {
           return true;
         const resolvedMeta: BrowserNoticeMeta = {
           key: meta.key,
+          messageDigest: meta.messageDigest,
           mailId: meta.mailId ?? notice.mail?.id,
           containsPrivateContent: meta.containsPrivateContent ?? false,
           messageReadTarget:
@@ -154,9 +170,11 @@ export function browserNoticeChannel() {
                 }
               : undefined),
         };
-        if (resolvedMeta.key) dismissBrowserNotificationByKey(resolvedMeta.key);
+        // 保留原 tag 供浏览器静默替换；先 close 再创建会变成全新的提示。
+        if (resolvedMeta.key && !previous) dismissBrowserNotificationByKey(resolvedMeta.key);
         const item = new Notification(notice.title, {
           body: notice.body,
+          ...(previous ? { silent: true, renotify: false } : {}),
           tag:
             resolvedMeta.key ??
             JSON.stringify([
@@ -174,6 +192,10 @@ export function browserNoticeChannel() {
           },
           meta: resolvedMeta,
         };
+        if (previous) {
+          visible.delete(previous);
+          activeBrowserNotices.delete(previous);
+        }
         visible.add(entry);
         activeBrowserNotices.add(entry);
         item.onclose = () => {
@@ -181,9 +203,10 @@ export function browserNoticeChannel() {
           activeBrowserNotices.delete(entry);
         };
         item.onclick = () => {
+          if (!activeBrowserNotices.has(entry)) return;
           window.focus();
           window.dispatchEvent(new CustomEvent(WEB_NOTICE_OPEN, { detail: notice }));
-          item.close();
+          closeBrowserEntry(entry);
         };
         while (visible.size > 20) {
           const first = visible.values().next().value!;
@@ -192,6 +215,7 @@ export function browserNoticeChannel() {
         }
         return true;
       } catch {
+        if (previous) closeBrowserEntry(previous);
         if (target && identity && !meta.skipClaim)
           claimMessage.release(notice.configId, target.kind, target.conv, identity);
         return false;

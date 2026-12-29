@@ -28,7 +28,7 @@ const state = vi.hoisted(() => ({
   account: false,
   source: 'synthetic-source',
   monitor: {} as MonitorSettings,
-  intent: {} as Record<string, unknown>,
+  intent: {} as typeof DEFAULT_INTENT_SENSE_CONFIG,
   proxyEnabled: false,
   notifications: {} as Record<string, unknown>,
   nativeDebug: false,
@@ -307,7 +307,7 @@ describe('设置预设', () => {
     });
     expect(await api.presetMatch()).toBeNull();
     const friendlyPreview = await api.previewPreset('friendly');
-    expect(friendlyPreview.items).toHaveLength(100);
+    expect(friendlyPreview.items).toHaveLength(101);
     expect(
       friendlyPreview.items.some((item) => item.id === 'message-content:animateInlineFaces'),
     ).toBe(false);
@@ -359,6 +359,7 @@ describe('设置预设', () => {
       directMessage: { banner: false, system: true },
       groupMessage: { banner: false, system: true },
       specialCare: { banner: false, system: false },
+      groupMemberFocus: { banner: false, system: true },
       redPacket: { banner: false, system: false },
       recall: { banner: false, system: false },
       poke: { banner: false, system: false },
@@ -368,7 +369,7 @@ describe('设置预设', () => {
     });
 
     const { items, revision } = await api.previewPreset('geek');
-    expect(items).toHaveLength(101);
+    expect(items).toHaveLength(102);
     for (const item of items) {
       const lines = describeSettingsReset(item, '应用后');
       expect(lines.length, item.id).toBeGreaterThan(0);
@@ -437,6 +438,7 @@ describe('设置预设', () => {
       directMessage: { banner: true, system: true },
       groupMessage: { banner: true, system: true },
       specialCare: { banner: true, system: false },
+      groupMemberFocus: { banner: true, system: true },
       redPacket: { banner: true, system: true },
       recall: { banner: true, system: true },
       poke: { banner: true, system: true },

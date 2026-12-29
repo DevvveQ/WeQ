@@ -465,6 +465,7 @@ export function AccountBasicsSection({
           <QqCapabilitySetup
             mode={settings.data?.qqCapabilityMode}
             ptLoginEnabled={settings.data?.ptLoginCredentialsEnabled}
+            autoRefreshDecorations={settings.data?.profileDecorationsAutoRefresh}
           />
           <QqSigningSettingsCard mode={settings.data?.qqSigningMode} />
           <QqStatusReminderSettings />

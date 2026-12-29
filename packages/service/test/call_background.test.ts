@@ -291,3 +291,16 @@ describe('ensureCallBackground', () => {
     });
   });
 });
+
+it('切换登录轮次后旧通话背景不能写回或展示', async () => {
+  const gate = Promise.withResolvers<object>();
+  invokeUserDressUsing.mockReturnValueOnce(gate.promise);
+  const config = { ...fakeConfig({}), onlineGeneration: 1 };
+  const bg = ensureCallBackground(nt, session, config as never, 1);
+  config.onlineGeneration++;
+  gate.resolve({
+    items: [{ appId: 17, itemId: 1, previewUrl: 'https://fixture.invalid/old.png' }],
+  });
+  expect((await bg).imageUrl).toBe('');
+  expect(config.setHomeDress).not.toHaveBeenCalled();
+});

@@ -1,5 +1,13 @@
 // @vitest-environment node
-import { mkdtempSync, readFileSync, rmSync, existsSync } from 'node:fs';
+import {
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  existsSync,
+  writeFileSync,
+  truncateSync,
+} from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -10,6 +18,9 @@ import { DatabaseCheckupTasks, runDatabaseCheckup } from '../src/main/db_checkup
 import { inspectDatabase } from '../src/main/db_checkup_core';
 
 const roots: string[] = [];
+const { DatabaseSync } = createRequire(import.meta.url)(
+  'node:sqlite',
+) as typeof import('node:sqlite');
 afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
@@ -49,6 +60,116 @@ it('已确认的明文来源执行完整只读结构检查，不把加密参数�
   });
   expect(executeSql).toHaveBeenCalledWith(target.dbPath, 'PRAGMA main.integrity_check');
   expect(health).not.toHaveBeenCalled();
+});
+
+it('只读体检区分临时独占锁、恢复读取、未知文件和真实结构损坏，全程不改原始夹具', async () => {
+  const { target } = fixture();
+  const source = { ...target, key: '' };
+  const read = vi.fn(async (path: string, sql: string) => {
+    expect(path).toBe(source.dbPath);
+    expect(sql).toBe('PRAGMA main.integrity_check');
+    const db = new DatabaseSync(path, { readOnly: true });
+    try {
+      return db.prepare(sql).all().map(Object.values);
+    } finally {
+      db.close();
+    }
+  });
+  const inspect = async () => {
+    const before = readFileSync(source.dbPath);
+    const result = await inspectDatabase(
+      { executeSql: read } as unknown as NtHelperBinding,
+      source,
+      () => {},
+      'deep',
+    );
+    expect(readFileSync(source.dbPath)).toEqual(before);
+    return result;
+  };
+  const writer = new DatabaseSync(source.dbPath);
+  try {
+    writer.exec(
+      "CREATE TABLE synthetic(id INTEGER PRIMARY KEY, text TEXT); INSERT INTO synthetic VALUES(1,'fixture')",
+    );
+    writer.exec('BEGIN EXCLUSIVE');
+    try {
+      const busy = await inspect();
+      expect(busy.integrity).toMatchObject({ ran: false, corrupt: false });
+      expect(busy.verdict).toBe('error');
+      expect(busy.summary).toContain('正忙');
+    } finally {
+      writer.exec('ROLLBACK');
+    }
+    expect((await inspect()).integrity).toMatchObject({ ran: true, healthy: true });
+  } finally {
+    writer.close();
+  }
+  // 新建的双页夹具仅保留第一页，SQLite 会报告真实结构异常。
+  truncateSync(source.dbPath, readFileSync(source.dbPath).length / 2);
+  expect((await inspect()).verdict).toBe('corrupted');
+  writeFileSync(source.dbPath, 'synthetic non-database content'.repeat(512));
+  const unknown = await inspect();
+  expect(unknown.integrity).toMatchObject({ ran: false, corrupt: false });
+  expect(unknown.summary).toContain('无法识别');
+  expect(unknown.summary).not.toContain('修复会');
+  expect(read).toHaveBeenCalledTimes(4);
+});
+
+it.each([
+  [{ errorCode: 5, message: 'wrapper says SQLITE_CORRUPT' }, '正忙'],
+  [{ errorCode: 6 }, '正忙'],
+  [{ errorCode: 8 }, '只读'],
+  [{ errorCode: 266 }, '文件暂时无法读取'],
+  [{ code: 'SQLITE_IOERR_READ' }, '文件暂时无法读取'],
+  [{ errcode: 14 }, '文件暂时无法读取'],
+  [{ errorCode: 26 }, '无法识别'],
+  [new Error('file is not a database'), '无法识别'],
+  [new Error('malformed database schema - no such module'), '尚不能确认'],
+] as const)('读取条件不足时只提示重新核验，不确认损坏 %o', async (error, hint) => {
+  const { target } = fixture();
+  const nt = {
+    executeSql: async () => {
+      throw error;
+    },
+  } as unknown as NtHelperBinding;
+  const ticks: import('@weq/service').DatabaseWorkProgress[] = [];
+  const result = await inspectDatabase(
+    nt,
+    { ...target, key: '' },
+    (tick) => ticks.push(tick),
+    'deep',
+  );
+  expect(result.verdict).toBe('error');
+  expect(result.summary).toContain(hint);
+  expect(result.integrity).toMatchObject({ ran: false, corrupt: false });
+  expect(ticks.at(-1)).toMatchObject({ step: 'integrity', outcome: 'unverified' });
+});
+
+it.each([
+  { rows: [] },
+  { rows: [['']] },
+  { rows: [[null]] },
+  { rows: [['ok'], ['ok']] },
+  { rows: [['ok', 'invalid']] },
+])('无有效检查结果不能认定文件损坏或完好 %#', async ({ rows }) => {
+  const { target } = fixture();
+  const nt = { executeSql: async () => rows } as unknown as NtHelperBinding;
+  const result = await inspectDatabase(nt, { ...target, key: '' }, () => {}, 'deep');
+  expect(result.verdict).toBe('error');
+  expect(result.summary).toContain('未返回有效结果');
+});
+
+it.each([
+  ['database is locked', 'error', '正忙'],
+  ['disk I/O error', 'error', '文件暂时无法读取'],
+  ['file is not a database', 'error', '无法识别'],
+  ['row 1 missing from index synthetic_idx', 'corrupted', '影响范围尚未确定'],
+] as const)('检查返回的行中区分读取失败与实际异常 %s', async (message, verdict, hint) => {
+  const { target } = fixture();
+  const nt = { executeSql: async () => [[message]] } as unknown as NtHelperBinding;
+  const result = await inspectDatabase(nt, { ...target, key: '' }, () => {}, 'deep');
+  expect(result.verdict).toBe(verdict);
+  expect(result.summary).toContain(hint);
 });
 
 it('停止正在运行的扫描后，等实际子进程退出才释放任务，随后可以重新体检', async () => {

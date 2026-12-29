@@ -2,7 +2,7 @@ import { createElement, act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { OfflineClientClusterHint } from '@weq/codec';
+import { classifyBotAccount, classifyBotMessage, type OfflineClientClusterHint } from '@weq/codec';
 import type { Message } from '../src/renderer/src/im-template/template/types';
 
 const trpcState = vi.hoisted(() => ({
@@ -296,6 +296,55 @@ describe('设备来源的结果和依据', () => {
       offline: { hint: { ...offlineHint, kind: 'ios-ipad', forwardedImageRisk: true } },
     };
     expect(render().summary).toContain('转发原图');
+  });
+  it('服务端融合结果也不能把仅有 3091 的候选或冲突标成明确机器人', () => {
+    const live = { fromAppId: 3091, fromInstId: 537499999 };
+    trpcState.details.data = {
+      sourceStatus: 'found',
+      live,
+      localStatus: 'missing',
+      botClassification: classifyBotMessage({ message: { ...live, scope: 'group' } }),
+    };
+    const weak = render({}, group);
+    expect(weak.summary).toContain('机器人候选');
+    expect(weak.summary).toContain('依据不足，保留消息');
+    expect(weak.details).toContain('未知来源机器人');
+    const senderClassification = classifyBotAccount({
+      profile: { botMarkPresent: true, rawBotType: 2 },
+    });
+    trpcState.details.data = {
+      sourceStatus: 'found',
+      live,
+      localStatus: 'found',
+      offline: { hint: { ...offlineHint, kind: 'bot', botType: 1, scope: 'group' } },
+      botClassification: classifyBotMessage({
+        message: { ...live, scope: 'group', offlineBotExt: { present: true, rawBotType: 1 } },
+        senderClassification,
+      }),
+    };
+    const conflict = render({}, group);
+    expect(conflict.summary).toContain('证据有冲突，保留消息');
+    expect(conflict.summary).not.toContain('第三方机器人');
+    expect(conflict.details).toContain('冲突');
+  });
+  it('3091 只有候选依据，同时有本地机器人标记时显示确切来源', () => {
+    for (const [botType, label] of [
+      [1, '第三方机器人'],
+      [2, '小Q'],
+    ] as const) {
+      trpcState.details.data = {
+        sourceStatus: 'found',
+        live: { fromAppId: 3091, fromInstId: 537499999 },
+        localStatus: 'found',
+        offline: { hint: { ...offlineHint, kind: 'bot', botType, scope: 'group' } },
+      };
+      const view = render({}, group);
+      expect(view.summary).toContain(label);
+      expect(view.summary).toContain('本条消息的机器人标记');
+      expect(view.summary).toContain('实时来源标识 3091');
+      expect(view.summary).not.toMatch(/机器人候选|依据不足/);
+      expect(view.buttons).not.toContain('手动标注');
+    }
   });
   it('读取中不提前显示未知，读取失败可重试且保留消息带来的已有依据', () => {
     trpcState.details.isInitialLoading = true;

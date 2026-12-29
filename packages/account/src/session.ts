@@ -13,6 +13,7 @@ import { createHash } from 'node:crypto';
 import { basename, dirname, join } from 'node:path';
 import {
   C2cMsgDb,
+  DatabaseReaderRefresh,
   GroupMsgDb,
   RecentContactDb,
   RecentContactTopDb,
@@ -124,6 +125,8 @@ export interface AccountSession {
   readonly context: AccountContext;
   /** Absolute path to this account's `nt_msg.db` (what the file watcher mounts). */
   readonly msgDbPath: string;
+  /** 建立本机消息库连接之前的共享索引身份。静态备份无需监听。 */
+  readonly messageReaderOpening?: ReturnType<typeof DatabaseReaderRefresh.capture>;
   /**
    * Per-chat-type "newest rowid already surfaced" baselines, owned by the
    * file-watcher hook for the new-message notification signal. See
@@ -250,6 +253,8 @@ export async function openAccount(
   if (!msgDbPath) {
     throw new Error(`nt_msg.db not found for uin=${ctx.uin}`);
   }
+
+  const messageReaderOpening = DatabaseReaderRefresh.capture(msgDbPath);
 
   // 两层包装，顺序很关键：
   //
@@ -582,6 +587,7 @@ export async function openAccount(
   return {
     context: { ...ctx, algos: resolvedAlgos },
     msgDbPath,
+    messageReaderOpening,
     lastRowIdMaps: { c2cRowId: 0n, groupRowId: 0n, guildRowId: 0n },
     uidMap,
     selfUid,

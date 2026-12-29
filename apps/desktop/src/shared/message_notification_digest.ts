@@ -3,6 +3,15 @@ import { incomingNoticePriority } from './message_notifications';
 
 export type MessageDigestChannel = 'banner' | 'system';
 
+export function messageDigestKey(
+  channel: MessageDigestChannel,
+  configId: string,
+  kind: 'c2c' | 'group',
+  conv: string,
+): string {
+  return JSON.stringify(['message-digest', channel, configId, kind, conv]);
+}
+
 export interface MessageDigestEntry {
   /** 同一条消息的稳定身份（noticeIdentity ?? msgId），同一轮不会重复计数。 */
   identity: string;
@@ -74,8 +83,9 @@ export function trimMessageDigestForRead<T extends MessageDigestEntry>(
   entries: readonly T[],
   row: MessageDigestReadRow,
 ): T[] {
-  if (row.readError) return [...entries];
-  const readThrough = row.readSeq && /^\d+$/.test(row.readSeq) ? BigInt(row.readSeq) : undefined;
+  // 会话水位可能读取失败，逐条查看回复的确认由本机独立记录，仍然有效。
+  const readThrough =
+    !row.readError && row.readSeq && /^\d+$/.test(row.readSeq) ? BigInt(row.readSeq) : undefined;
   const viewed = row.viewedReplySeqs?.length ? new Set(row.viewedReplySeqs) : undefined;
   return entries.filter(
     (entry) =>

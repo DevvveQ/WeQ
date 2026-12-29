@@ -6,6 +6,11 @@ import {
   webRequestText,
 } from '../src/account/web/http';
 
+// 固定由本测试的离线 fetch 响应，环境代理不能绕过桩走真实网络。
+vi.mock('@weq/network', () => ({
+  networkFetch: (...args: Parameters<typeof fetch>) => globalThis.fetch(...args),
+}));
+
 afterEach(() => vi.unstubAllGlobals());
 
 describe('web request bounds', () => {
@@ -264,4 +269,16 @@ describe('uncooperative transports and total retry budgets', () => {
       body: Buffer.from([0, 255, 42]),
     });
   });
+});
+
+it('收到限流时即使有读取重试预算也不自动重放', async () => {
+  const fetch = vi.fn(async () => new Response('busy', { status: 429 }));
+  vi.stubGlobal('fetch', fetch);
+  await expect(
+    webRequestText('https://fixture.invalid/read', {
+      cookie: '',
+      retry: { maxAttempts: 2, baseDelayMs: 0, maxDelayMs: 1 },
+    }),
+  ).rejects.toMatchObject({ kind: 'rate-limit', retryable: false });
+  expect(fetch).toHaveBeenCalledTimes(1);
 });

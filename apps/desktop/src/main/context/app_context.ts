@@ -135,7 +135,12 @@ import { resolveStartupQqSyncProxyAction } from './startup_qq_file_policy';
 import { isStartupSafeMode } from '../startup_recovery';
 import { hasPendingSudoPasswordPrompt } from '../sudo_prompt';
 import { hasPendingAttachHintPrompt } from '../attach_hint';
-import { fullModeAllowed, retireFullModeSource } from './full_mode';
+import {
+  accountRetired,
+  backgroundProfileReadAllowed,
+  fullModeAllowed,
+  retireFullModeSource,
+} from './full_mode';
 import { resolveSignerWrapper } from './signer_target';
 import { resolveBackupLocation, backupResourceRoots } from '../static_backup';
 import { VipBadgeService } from '../vip_badge';
@@ -144,6 +149,7 @@ import { dirname, join, resolve } from 'node:path';
 import { loadNativeSafe, readNativeBuildInfo, type NativeBuildInfo } from '@weq/native';
 import {
   AnnualReportIndexDb,
+  DatabaseReaderRefresh,
   GroupNotifyStatus,
   MessageReadIndexDb,
   configureQqDatabaseReadOnly,
@@ -323,11 +329,12 @@ import {
   DbWatchService,
   checkAccountDatabaseFile,
   createNtMsgDbHook,
+  setInitialMessageReadCheck,
   setProxyMessageReadSharing,
   waitForUnreadWrites,
   formatDbHealthFailures,
   configureDressIndexResources,
-  writeDbHealthReport,
+  BackgroundDbHealthReport,
   updateRuntimeDiagnostics,
   getLogger,
   logRequest,
@@ -460,8 +467,15 @@ export interface AccountForcedClosedEvent {
 export const accountEventBus = accountRuntimeEvents();
 const initializedRuntimes = new Set<AccountRuntime>();
 const runtimeState = accountRuntimeState(() => {
-  const dbWatch = new DbWatchService();
+  const messageReader: { path?: string; guard?: DatabaseReaderRefresh } = {};
+  const dbWatch = new DbWatchService({
+    baselineChanged: (path, sharedIndex) =>
+      path === messageReader.path && (messageReader.guard?.baselineChanged(sharedIndex) ?? false),
+    beforeChange: (path, sharedIndex) =>
+      path === messageReader.path ? (messageReader.guard?.observe(sharedIndex) ?? true) : true,
+  });
   return {
+    messageReader,
     cached: undefined as AppContext | undefined,
     pendingAccountClosures: new Set<Promise<unknown>>(),
     bootstrapCacheRoot: undefined as string | undefined,
@@ -825,7 +839,12 @@ function stopVipBadge(): void {
   runtimeState().vipBadge?.stop();
   runtimeState().vipBadge = null;
 }
-const dbHealthChecks = new WeakMap<AccountSession, Map<string, { finishedAt?: number }>>();
+interface BackgroundCheck {
+  /** 未设置表示检测中。更换共享索引或检测未能开始时，允许下一次读取错误触发复核。 */
+  nextCheckAt?: number;
+  report: BackgroundDbHealthReport;
+}
+const dbHealthChecks = new WeakMap<AccountSession, Map<string, BackgroundCheck>>();
 const reportedDbDamage = new Map<string, string>();
 
 function dbDamageKey(uin: string, configId: string | undefined, dbPath: string): string {
@@ -850,9 +869,11 @@ function cancelAnnualReportWarmup(): void {
  */
 function mountDbWatch(session: AccountSession): void {
   const state = runtimeState();
-  if (runtimeState().dbWatchHandle) return;
+  if (state.dbWatchHandle || accountRetired(session)) return;
   const watchedSince = Math.floor(Date.now() / 1000) * 1000;
-  const isCurrent = () => getAppContext().account === session;
+  let mounted = true;
+  const isCurrent = () =>
+    mounted && !accountRetired(session) && getAppContext().account === session;
   let groupRoleNotices: Set<string> | undefined;
   getAppContext().services?.interactionBadges.requestScan();
   const invalidateDoubtFriendOnNotice = createContactNoticeDoubtFriendInvalidator(
@@ -914,7 +935,7 @@ function mountDbWatch(session: AccountSession): void {
   state.groupInfoWatchHandle = mountGroupInfoWatch(
     state.dbWatch,
     session.groupMembers.dbPath,
-    () => getAppContext().account === session,
+    isCurrent,
     (change) => dbEventBus.emit('group-info-changed', change),
     () => getAppContext().services?.qqClientSync?.hasRecentGroupUpdates() === true,
     async () => {
@@ -938,7 +959,7 @@ function mountDbWatch(session: AccountSession): void {
   state.profileInfoWatchHandle = mountProfileInfoWatch(
     state.dbWatch,
     session.profileInfo.dbPath,
-    () => getAppContext().account === session,
+    isCurrent,
     async (watchedUids) => {
       const profileSvc = getAppContext().services?.profile;
       if (!profileSvc) return [];
@@ -965,13 +986,12 @@ function mountDbWatch(session: AccountSession): void {
     state.profileInfoWatchHandle.setWatchedUids(state.watchedProfileUids);
   }
   const notification = createDbChangeNotification<DbChange>((notice) => {
-    if (getAppContext().account !== session) return;
+    if (!isCurrent()) return;
     dbEventBus.emit('changed', notice);
   });
   state.dbChangeNotification = notification;
   const hasRecentPush = () =>
-    getAppContext().account === session &&
-    getAppContext().services?.qqClientSync?.hasRecentLiveMessages() === true;
+    isCurrent() && getAppContext().services?.qqClientSync?.hasRecentLiveMessages() === true;
   const isDbWatchBoosted = () => Date.now() < state.liveDbBoostUntil;
   const usesSharedRead = () => hasRecentPush() && state.liveMessageObservers.hasConsumer(session);
   const deferredChanges = new WeakSet<DbChange>();
@@ -979,7 +999,7 @@ function mountDbWatch(session: AccountSession): void {
     {
       dbPath: session.msgDbPath,
       onDbFileChangeHook(file) {
-        if (getAppContext().account !== session) return;
+        if (!isCurrent()) return;
         const services = getAppContext().services;
         services?.unreadInfo.invalidateMessageFile(file);
         services?.interactionBadges.requestScan(services.qqClientSync?.hasRecentLiveMessages());
@@ -991,12 +1011,13 @@ function mountDbWatch(session: AccountSession): void {
   );
   const messageWatch = createNtMsgDbHook(session, {
     onDbChanged: (file) => {
+      if (!isCurrent()) return;
       if (usesSharedRead()) deferredChanges.add(file);
       return reconcile.onDbFileChangeHook(file);
     },
     onNewMessages: async (change: NewMessages) => {
       const ctx = getAppContext();
-      if (ctx.account !== session) return;
+      if (!isCurrent()) return;
       const source = ctx.accountIsStatic
         ? undefined
         : ctx.services?.accountConfig.getRecord()?.configId;
@@ -1028,7 +1049,7 @@ function mountDbWatch(session: AccountSession): void {
       ctx.services?.contactDirectory?.prioritizeGroupTimes(
         change.group.map((message) => message.targetGroupCode),
       );
-      if (ctx.account === session && !deferredChanges.has(change.file)) {
+      if (!deferredChanges.has(change.file)) {
         try {
           await ctx.services?.unreadInfo.observeNewMessages(change);
         } catch (error) {
@@ -1036,7 +1057,7 @@ function mountDbWatch(session: AccountSession): void {
           throw error;
         }
       }
-      if (ctx.account !== session) return;
+      if (!isCurrent()) return;
       const sync = ctx.services?.qqClientSync;
       const live = sync?.isLiveEnabled() ? sync.liveMessages : undefined;
       const now = Date.now();
@@ -1116,7 +1137,7 @@ function mountDbWatch(session: AccountSession): void {
                   updatedAt,
                 })
                 .then((changed) => {
-                  if (changed && getAppContext().account === session) {
+                  if (changed && isCurrent()) {
                     dbEventBus.emit('group-info-changed', {
                       at: Date.now(),
                       groupCode: row.targetGroupCode,
@@ -1142,6 +1163,7 @@ function mountDbWatch(session: AccountSession): void {
     {
       ...messageWatch,
       dispose() {
+        mounted = false;
         state.flushLiveDbWatch = undefined;
         reconcile.dispose?.();
         messageWatch.dispose?.();
@@ -1172,6 +1194,16 @@ function isStoredIncomingMessage(row: {
   );
 }
 
+/** 切换账号、切到静态库或关闭账号时，在第一次异步等待前停止观察旧库。 */
+function stopAccountMessageWatches(): void {
+  unmountDbWatch();
+  const state = runtimeState();
+  state.ssePush?.stop();
+  state.ssePush = null;
+  unmountGroupKeyword();
+  unmountAntiRecallMonitor();
+}
+
 /** Stop watching the current account db, if any. */
 function unmountDbWatch(): void {
   for (const handle of runtimeState().contactNoticeWatchHandles) handle.unmount();
@@ -1195,13 +1227,14 @@ function unmountDbWatch(): void {
  * open, including when SSE push is off.
  */
 function mountGroupKeyword(session: AccountSession, rules: GroupKeywordRules): void {
+  if (accountRetired(session)) return;
   const state = runtimeState();
   if (!state.groupKeyword) {
     state.groupKeyword = new GroupKeywordService(session, {
       watch: state.liveMessageObservers.consumer(session),
       onHit: async (hit) => {
         const { services, account, platform } = getAppContext();
-        if (account !== session || !services || !platform) return;
+        if (account !== session || accountRetired(session) || !services || !platform) return;
         const configId = services.accountConfig.getRecord()?.configId;
         const records = configId
           ? clientStateStore(platform.appDataRoot(), configId).snapshot().records.notifications
@@ -1211,8 +1244,9 @@ function mountGroupKeyword(session: AccountSession, rules: GroupKeywordRules): v
           hit.groupCode,
           records ?? {},
         );
+        if (accountRetired(session) || getAppContext().account !== session) return;
         const copy = included ? await groupKeywordContent(services, hit) : undefined;
-        if (getAppContext().account !== session) return;
+        if (accountRetired(session) || getAppContext().account !== session) return;
         if (copy)
           webNotice(session, {
             kind: 'keyword',
@@ -1382,7 +1416,6 @@ function warmAnnualReportIndex(ctx: AppContext, session: AccountSession, platfor
       });
   }, ANNUAL_INDEX_WARMUP_DELAY_MS);
 }
-const closingOneBotAccounts = new WeakSet<AccountSession>();
 const closingOneBotDaemons = new Map<string, Promise<void>>();
 
 /** 关账号时先取消数据库观察，再结束 daemon；退出应用时停止非独立模式 daemon，独立上线模式仅断开连接。 */
@@ -1390,7 +1423,6 @@ async function shutdownAccountOneBot(ctx: AppContext): Promise<void> {
   const session = ctx.account;
   if (!session) return;
   const uin = String(session.context.uin);
-  closingOneBotAccounts.add(session);
   const binding = runtimeState().accountOneBot;
   runtimeState().accountOneBot = undefined;
   binding?.observer?.handle.unmount();
@@ -1416,7 +1448,7 @@ export async function syncAccountOneBot(
   const state = runtimeState();
   if (
     ctx.account !== session ||
-    closingOneBotAccounts.has(session) ||
+    accountRetired(session) ||
     ctx.accountIsStatic ||
     !ctx.services ||
     !ctx.platform
@@ -1570,8 +1602,8 @@ function startDbHealthCheck(
     dbHealthChecks.set(session, checks);
   }
   const last = checks.get(dbPath);
-  if (last && (last.finishedAt === undefined || Date.now() - last.finishedAt < 60_000)) return;
-  const check: { finishedAt?: number } = {};
+  if (last && (last.nextCheckAt === undefined || Date.now() < last.nextCheckAt)) return;
+  const check: BackgroundCheck = { report: last?.report ?? new BackgroundDbHealthReport() };
   checks.set(dbPath, check);
   const pending = checks;
   const seq = runtimeState().dbHealthCheckSeq;
@@ -1582,13 +1614,23 @@ function startDbHealthCheck(
     seq === runtimeState().dbHealthCheckSeq &&
     ctx.account === session &&
     pending.get(dbPath) === check;
+  let completed = false;
   void (async () => {
     await delay(1_000);
     if (!current() || databaseUnderMaintenance(dbPath)) return;
-    logger.info('starting database health check', { event: 'db-health-check-start' });
-    const failure = await checkAccountDatabaseFile(session, platform, dbPath);
+    const reader = runtimeState().messageReader;
+    const guard = reader.path === dbPath ? reader.guard : undefined;
+    // 即使关闭实时监听，手动读失败时也先排除同名共享索引已替换。跨代的检查不能报警。
+    if (guard && !(await guard.check())) return;
     if (!current() || databaseUnderMaintenance(dbPath)) return;
+    logger.info('starting database health check', { event: 'db-health-check-start' });
+    const revision = guard?.revision;
+    const failure = await checkAccountDatabaseFile(session, platform, dbPath);
+    if (guard && (!(await guard.check()) || guard.revision !== revision)) return;
+    if (!current() || databaseUnderMaintenance(dbPath)) return;
+    completed = true;
     if (!failure) {
+      check.report.clear();
       reportedDbDamage.delete(key);
       logger.info('database health check passed', { event: 'db-health-check-clean' });
       return;
@@ -1596,7 +1638,7 @@ function startDbHealthCheck(
 
     const failures = [failure];
     const details = formatDbHealthFailures(failures);
-    const reportPath = writeDbHealthReport({ failures, uin, dbDir: dirname(dbPath) });
+    const reportPath = check.report.record({ failures, uin, dbDir: dirname(dbPath) });
     if (failure.error !== undefined) {
       logger.warn('database health check incomplete', {
         event: 'db-health-check-incomplete',
@@ -1630,8 +1672,9 @@ function startDbHealthCheck(
   })()
     .catch((error: unknown) => {
       if (!current()) return;
+      completed = true;
       const message = error instanceof Error ? error.message : String(error);
-      const reportPath = writeDbHealthReport({
+      const reportPath = check.report.record({
         failures: [],
         uin,
         dbDir: dirname(dbPath),
@@ -1644,7 +1687,7 @@ function startDbHealthCheck(
       });
     })
     .finally(() => {
-      check.finishedAt = Date.now();
+      check.nextCheckAt = completed ? Date.now() + 60_000 : 0;
     });
 }
 
@@ -1695,6 +1738,8 @@ export interface BootstrapServices {
 /** Services that are re-created whenever an account session opens. */
 export interface AccountServices {
   contactDirectory?: ContactDirectoryRuntime;
+  /** 本机消息库的读取屏障。静态备份没有监听连接。 */
+  beforeMessageWindowRead?: () => boolean | Promise<boolean>;
   msgs: MsgService;
   sentVoiceTranscripts?: SentVoiceTranscripts;
   recentContacts: RecentContactService;
@@ -2408,9 +2453,13 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       state.dbHealthCheckSeq += 1;
       state.startupScheduler?.cancelAll();
       state.startupScheduler = null;
+      const readerSeq = state.dbHealthCheckSeq;
+      state.messageReader.guard = undefined;
+      state.messageReader.path = undefined;
       state.accountMonitor?.stop();
       state.accountMonitor = null;
       stopVipBadge();
+      stopAccountMessageWatches();
       await shutdownAccountOneBot(this);
       const previousUin = this.account?.context.uin;
       void stopMcpServer();
@@ -2438,11 +2487,6 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       this.account?.dispose();
       this.account = null;
       releaseClosedAccountAndroidIdentity(previousUin);
-      unmountDbWatch();
-      state.ssePush?.stop();
-      state.ssePush = null;
-      unmountGroupKeyword();
-      unmountAntiRecallMonitor();
       autoOcrController.dispose();
       // 日常查询出现疑似损坏时才复查该库，忽略打开期间和已结束会话的回调。
       // 日常读取自动尝试无损访问路径；跳过区间与表只由导出任务按次询问。
@@ -2455,7 +2499,8 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         accountCtx,
         (info): void => {
           const current = openedSession;
-          if (!current || this.account !== current) return;
+          // 异步退出尚在排空旧服务时，this.account 可能还没清空，不能为迟到错误启动新一轮检查。
+          if (!current || this.account !== current || state.dbHealthCheckSeq !== readerSeq) return;
           console.warn(
             '[account] suspected database corruption from query on',
             info.dbPath,
@@ -2486,6 +2531,33 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           archiveRoot: platform.appDataRoot(),
         }),
       );
+      state.messageReader.path = resolve(session.msgDbPath);
+      let readerUnreadInfo: UnreadInfoService | undefined;
+      const reader: DatabaseReaderRefresh = new DatabaseReaderRefresh(
+        session.msgDbPath,
+        platform.native.ntHelper,
+        () => this.account === session && readerSeq === state.dbHealthCheckSeq,
+        () => {
+          readerUnreadInfo?.invalidate();
+          const check = dbHealthChecks.get(session)?.get(resolve(session.msgDbPath));
+          check?.report.clear();
+          if (check?.nextCheckAt !== undefined) check.nextCheckAt = 0;
+          reportedDbDamage.delete(dbDamageKey(accountCtx.uin, exportConfigId, session.msgDbPath));
+          logger.info('消息库共享索引已换新，已释放旧连接', { event: 'message-reader-refreshed' });
+          return resumeInitialReads();
+        },
+        session.messageReaderOpening,
+      );
+      state.messageReader.guard = reader;
+      const resumeInitialReads = setInitialMessageReadCheck(session, () => reader.check());
+      // 即使用户关闭实时消息，也要在首次业务读取前排除打开账号期间换新的索引。
+      const ready = reader.check();
+      if (ready !== true) {
+        await ready;
+        if (this.account !== session || readerSeq !== state.dbHealthCheckSeq) {
+          throw new Error('账号已切换，已取消当前消息库的初始化');
+        }
+      }
       accountCacheRoots.set(this, userConfig.cacheBaseDir());
       // Online account: resources resolve against the local install as always.
       this.resourcePlatform = platform;
@@ -2561,6 +2633,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         accountConfig.getRecord()?.loginPskey,
         (domain) => accountConfig.clearLoginPskey(domain),
         {
+          onlineGeneration: () => accountConfig.onlineGeneration,
           getCapabilityMode: () => userConfig.getSetting('qqCapabilityMode'),
           isPtLoginEnabled: () => userConfig.getSetting('ptLoginCredentialsEnabled'),
           resolveClientKey: () => accountConfig.getRecord()?.clientKey,
@@ -3012,6 +3085,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         ),
       });
       this.services = {
+        beforeMessageWindowRead: () => reader.beforeWindowRead(state.dbWatchHandle !== null),
         qqClientSync,
         proxyReactions,
         msgs,
@@ -3196,6 +3270,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           {
             uid: session.selfUid,
             uin: session.context.uin,
+            generation: () => accountConfig.onlineGeneration,
             isOnline: () => {
               const record = accountConfig.getRecord();
               return Boolean(record?.qqOnline && record.qqPid);
@@ -3591,7 +3666,12 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           ),
         ),
         peerStats: new PeerStatsService(guardedNt, session, resolveOnlinePid),
-        peerDress: new PeerDressService(guardedNt, resolveOnlinePid),
+        peerDress: new PeerDressService(
+          guardedNt,
+          resolveOnlinePid,
+          () => accountConfig.onlineGeneration,
+          String(session.context.uin),
+        ),
         profileExtras: new ProfileExtrasService(
           guardedNt,
           session.context.uin,
@@ -3603,6 +3683,9 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           webQuery,
         ),
         qqShow: new ChatQqShowService({
+          accountUin: String(session.context.uin),
+          generation: () => accountConfig.onlineGeneration,
+          chatEnabled: () => userConfig.getSetting('showChatQqShow'),
           storePath: join(
             platform.appDataRoot(),
             'config',
@@ -3804,6 +3887,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       this.services.contactDirectory.history.setAvatarReader(
         async (url) => (await bootstrap.avatarCache.getLocal(url, 'avatar'))?.data ?? null,
       );
+      readerUnreadInfo = this.services.unreadInfo;
       generatedSources = { agentLab: this.services.agentLab, assistant: this.services.assistant };
       // Scheduled export manager — fires saved templates through the export
       // manager on a single setTimeout wake. Per-account cache mirrors the
@@ -3854,10 +3938,11 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         // 首次抓到快照时准备 QQ 同款装扮资源，只加入已装，不自动使用。
         async (dress) => {
           await dressInstall.syncFromQq(dress);
-          // 同步比首屏那次 getState 晚几秒，不推前端会一直显示旧清单。
-          emitDressChanged();
+          // 同步可能晚于换号，不能让旧来源通知新窗口刷新。
+          if (this.account === session) emitDressChanged();
         },
         () => {
+          if (this.account !== session) return;
           if (platform.kind === 'darwin') {
             state.signerWarmup = warmupSelectedSigner(
               platform,
@@ -3903,6 +3988,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           }),
         webQuery.credentialProvider,
         {
+          autoHomeDress: () => backgroundProfileReadAllowed(this, session),
           cooldownStore: autoOnlineCooldown,
           stabilityWindowMs: DEFAULT_STARTUP_STABILITY_WINDOW_MS,
           circuitBreaker: autoOnlineBreaker,
@@ -3916,9 +4002,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       );
       state.accountMonitor.start();
 
-      // 顶栏会员徽标：登录 seed 的 vip p_skey 立刻试一次；之后 AccountMonitor
-      // 每次登记好 SSO 会话都会发 `onlineCredentialsReady`（QQ 后上线 / 重启换
-      // pid），由这里再换活票刷新。
+      // 顶栏会员优先复用最近的结论，过期后才按当前账号的在线设置刷新。
       state.vipBadge = new VipBadgeService(
         String(session.context.uin),
         guardedNt,
@@ -3942,6 +4026,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         () => this.account === session,
         webQuery.credentialProvider,
         {
+          autoRefresh: () => backgroundProfileReadAllowed(this, session),
           cooldownStore: autoOnlineCooldown,
           stabilityWindowMs: DEFAULT_STARTUP_STABILITY_WINDOW_MS,
         },
@@ -4051,9 +4136,12 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       state.dbHealthCheckSeq += 1;
       state.startupScheduler?.cancelAll();
       state.startupScheduler = null;
+      state.messageReader.guard = undefined;
+      state.messageReader.path = undefined;
       state.accountMonitor?.stop();
       state.accountMonitor = null;
       stopVipBadge();
+      stopAccountMessageWatches();
       await shutdownAccountOneBot(this);
       const previousUin = this.account?.context.uin;
       void stopMcpServer();
@@ -4081,11 +4169,6 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       this.account?.dispose();
       this.account = null;
       releaseClosedAccountAndroidIdentity(previousUin);
-      unmountDbWatch();
-      state.ssePush?.stop();
-      state.ssePush = null;
-      unmountGroupKeyword();
-      unmountAntiRecallMonitor();
       autoOcrController.dispose();
       this.scheduler?.stop();
       this.scheduler = null;
@@ -4194,6 +4277,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         accountConfig.getRecord()?.loginPskey,
         (domain) => accountConfig.clearLoginPskey(domain),
         {
+          onlineGeneration: () => accountConfig.onlineGeneration,
           getCapabilityMode: () => userConfig.getSetting('qqCapabilityMode'),
           isPtLoginEnabled: () => userConfig.getSetting('ptLoginCredentialsEnabled'),
           resolveClientKey: () => accountConfig.getRecord()?.clientKey,
@@ -4523,6 +4607,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           {
             uid: session.selfUid,
             uin: session.context.uin,
+            generation: () => accountConfig.onlineGeneration,
             isOnline: () => {
               const record = accountConfig.getRecord();
               return Boolean(record?.qqOnline && record.qqPid);
@@ -4886,7 +4971,12 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           ),
         ),
         peerStats: new PeerStatsService(guardedNt, session, livePid),
-        peerDress: new PeerDressService(guardedNt, livePid),
+        peerDress: new PeerDressService(
+          guardedNt,
+          livePid,
+          () => accountConfig.onlineGeneration,
+          String(session.context.uin),
+        ),
         profileExtras: new ProfileExtrasService(
           guardedNt,
           session.context.uin,
@@ -4898,6 +4988,9 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           webQuery,
         ),
         qqShow: new ChatQqShowService({
+          accountUin: String(session.context.uin),
+          generation: () => accountConfig.onlineGeneration,
+          chatEnabled: () => userConfig.getSetting('showChatQqShow'),
           storePath: join(
             platform.appDataRoot(),
             'config',
@@ -5189,6 +5282,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         () => this.account === session,
         webQuery.credentialProvider,
         {
+          autoRefresh: () => backgroundProfileReadAllowed(this, session),
           cooldownStore: autoOnlineCooldown,
           stabilityWindowMs: DEFAULT_STARTUP_STABILITY_WINDOW_MS,
         },
@@ -5248,9 +5342,12 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       state.dbHealthCheckSeq += 1;
       state.startupScheduler?.cancelAll();
       state.startupScheduler = null;
+      state.messageReader.guard = undefined;
+      state.messageReader.path = undefined;
       state.accountMonitor?.stop();
       state.accountMonitor = null;
       stopVipBadge();
+      stopAccountMessageWatches();
       // Tear down the scheduler's wake timer before dropping the services
       // object — otherwise a late tick would call into a disposed
       // ExportTaskManager.
@@ -5265,15 +5362,10 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       // 还去写它的库（此刻 this.account 已改成 null，定时器里的守卫也会兜住，
       // 这里显式清掉只是不留悬挂的定时器）。
       cancelAnnualReportWarmup();
-      unmountDbWatch();
       this.services?.inputStatus.dispose();
       this.services?.reactionEvents.dispose();
       this.services?.deviceSources.dispose();
       this.services?.interactionBadges.dispose();
-      state.ssePush?.stop();
-      state.ssePush = null;
-      unmountGroupKeyword();
-      unmountAntiRecallMonitor();
       autoOcrController.dispose();
       const roamingClosed = this.services?.roamingBackfill.close();
       const favoriteImportClosed = this.services?.favoriteEmojiImport.dispose();
@@ -5347,7 +5439,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
     async applySsePush(config: SsePushConfig): Promise<void> {
       const session = this.account;
       const server = config.servers.find((s) => s.id === config.enabledServerId);
-      if (!session || !server) {
+      if (!session || accountRetired(session) || !server) {
         state.ssePush?.stop();
         state.ssePush = null;
         return;
@@ -5560,6 +5652,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
 
   let onlineEnabled = userConfig.getSetting('autoAttachQq');
   let capabilityMode = userConfig.getSetting('qqCapabilityMode');
+  let autoRefreshDecorations = userConfig.getSetting('profileDecorationsAutoRefresh');
   state.stopFullModeSettings = onSettingsChanged(
     currentAccountRuntime().bind((change) => {
       if (
@@ -5599,11 +5692,25 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         }
         capabilityMode = mode;
       }
+      if (
+        (!change || change.fields.includes('showChatQqShow')) &&
+        !userConfig.getSetting('showChatQqShow')
+      )
+        ctx.services?.qqShow.cancelChatReads();
+      if (!change || change.fields.includes('profileDecorationsAutoRefresh')) {
+        const enabled = userConfig.getSetting('profileDecorationsAutoRefresh');
+        if (enabled !== autoRefreshDecorations) {
+          autoRefreshDecorations = enabled;
+          if (!enabled) state.accountMonitor?.cancelHomeDressRefresh();
+          state.vipBadge?.autoRefreshChanged(enabled);
+        }
+      }
       if (change && !change.fields.includes('autoAttachQq')) return;
       const enabled = userConfig.getSetting('autoAttachQq');
       if (onlineEnabled === enabled) return;
       onlineEnabled = enabled;
       if (enabled) return;
+      ctx.services?.qqShow.cancelChatReads();
       ctx.services?.unreadInfo.cancelReports();
       ctx.services?.mail.suspendOnline();
       state.startupScheduler?.cancelAll();

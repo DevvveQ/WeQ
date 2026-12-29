@@ -7,6 +7,7 @@ export interface AnalysisScope {
   startTime?: number;
   endTime?: number;
   messageIds?: string[];
+  excludeBots?: boolean;
 }
 type RequestBase = { id: string; scope: AnalysisScope; period: string; existing?: true };
 /**

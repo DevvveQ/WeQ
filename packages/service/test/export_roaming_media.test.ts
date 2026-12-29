@@ -6,7 +6,14 @@ import type { MsgService } from '../src/account/msg';
 import type { GapFetchedMessage } from '../src/account/gap_history';
 import { iterateC2cMessages, iterateGroupMessages } from '../src/account/export/message_source';
 import { mediaDirsFromNtDataDir, scanConvMedia } from '../src/account/export/media_scan';
-import { copyFoundMedia, downloadMissingImages } from '../src/account/export/media_export';
+import {
+  copyFoundMedia,
+  downloadMissingImages,
+  downloadMissingVideos,
+  downloadMissingVoices,
+  type UrlDownloadCtx,
+} from '../src/account/export/media_export';
+import { renderDecodedElements } from '../src/account/msg_view';
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -19,6 +26,69 @@ const msgs = {
   getGroupAfter: async () => [],
   getGroupSeqlessAfterRowId: async () => [],
 } as unknown as MsgService;
+
+it('多媒体补全严格匹配标识，每条历史媒体使用自己的来源群，显式普通私聊不带旧群号', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'weq-media-source-'));
+  roots.push(root);
+  const conv = 'u_peer';
+  const elements = [
+    { kind: 'video', fileToken: 'main', fileName: 'movie.mp4' },
+    { kind: 'bubbleVideo', fileToken: 'bubble', fileName: 'bubble.mp4' },
+    { kind: 'ptt', fileToken: 'voice', fileName: 'voice.amr' },
+    { kind: 'video', fileToken: 'missing', fileName: 'missing.mp4' },
+  ];
+  const row = { ...cached('c2c', conv)[0]!, elements: renderDecodedElements(elements) };
+  const scan = await scanConvMedia(msgs, 'c2c', conv, mediaDirsFromNtDataDir(root), {
+    roam: () => [row],
+  });
+  expect(scan.downloadList.map((ref) => ref.fileToken).sort()).toEqual([
+    'bubble',
+    'main',
+    'missing',
+    'voice',
+  ]);
+  const video = vi.fn(async () => ''),
+    voice = vi.fn(async () => '');
+  const history = vi.fn(async (_id: string, _kind: string, token: string) => {
+    const element = elements.find((item) => item.fileToken === token);
+    return element && token !== 'missing'
+      ? {
+          conv: 'c2c' as const,
+          element: {
+            ...element,
+            privateRoute: { peerUid: conv, ...(token !== 'bubble' ? { tempGroupId: 70001 } : {}) },
+          },
+        }
+      : null;
+  });
+  const context = {
+    kind: 'c2c',
+    conv,
+    msgs: {
+      getRawElements: async () => ({
+        kind: 'c2c',
+        elements: [{ kind: 'video', fileName: 'movie.mp4', fileToken: 'unrelated' }],
+      }),
+    },
+    gapHistory: { findMediaElement: history },
+    mediaUrl: {
+      resolveTempGroupId: async () => 70002,
+      getPrivateVideoUrlFromElement: video,
+      getPrivatePttUrlFromElement: voice,
+    },
+  } as unknown as UrlDownloadCtx;
+  await downloadMissingVideos(scan, root, context);
+  await downloadMissingVoices(scan, root, context, async () => false);
+  expect(history).toHaveBeenCalledTimes(4);
+  expect(video).toHaveBeenCalledTimes(2);
+  expect(video).toHaveBeenCalledWith(expect.objectContaining({ fileToken: 'main' }), 70001, conv);
+  expect(video).toHaveBeenCalledWith(
+    expect.objectContaining({ fileToken: 'bubble' }),
+    undefined,
+    conv,
+  );
+  expect(voice).toHaveBeenCalledWith(expect.objectContaining({ fileToken: 'voice' }), 70001, conv);
+});
 
 it('暂停图片补全后不分配下一项，也不复制在途请求返回的文件', async () => {
   const root = await mkdtemp(join(tmpdir(), 'weq-image-cancel-'));

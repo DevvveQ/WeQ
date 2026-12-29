@@ -10,6 +10,7 @@ import type {
   PicElement,
   FileElement,
   VideoElement,
+  BubbleVideoElement,
   PttElement,
   FaceElement,
   ReplyElement,
@@ -171,8 +172,9 @@ export interface RenderVideoElement {
   data: BaseRenderData & {
     fileName: string;
     fileSize: number;
-    // imgWidth: number;
-    // imgHeight: number;
+    /** 封面尺寸与视频本片尺寸独立。旧漫游投影未保留这两项。 */
+    imgWidth?: number;
+    imgHeight?: number;
     isOriginal: boolean;
     /** CDN download token for the original video (mp4). */
     fileToken: string;
@@ -207,6 +209,11 @@ export interface RenderVideoElement {
     fileFlag45415?: number;
     // secondExpireTimestamp: number;
   };
+}
+
+export interface RenderBubbleVideoElement {
+  type: 'bubbleVideo';
+  data: RenderVideoElement['data'] & { templateName?: string };
 }
 
 export interface RenderPttElement {
@@ -609,6 +616,7 @@ export type RenderElement =
   | RenderPicElement
   | RenderFileElement
   | RenderVideoElement
+  | RenderBubbleVideoElement
   | RenderPttElement
   | RenderFaceElement
   | RenderReplyElement
@@ -682,7 +690,8 @@ export function toRenderElements(elements: Element[]): RenderElement[] {
       case 'file':
         return mapFile(el as FileElement);
       case 'video':
-        return mapVideo(el as VideoElement);
+      case 'bubbleVideo':
+        return mapVideo(el);
       case 'ptt':
         return mapPtt(el as PttElement);
       case 'face':
@@ -827,14 +836,27 @@ function mapFile(el: FileElement): RenderFileElement {
   };
 }
 
-function mapVideo(el: VideoElement): RenderVideoElement {
+function mapVideo(
+  el: VideoElement | BubbleVideoElement,
+): RenderVideoElement | RenderBubbleVideoElement {
+  const hashes = {
+    md5Bytes: toHex(el.md5Bytes),
+    contentHash: toHex(el.contentHash),
+    channelParams: toHex(el.channelParams),
+    videoFlag45421: toHex(el.videoFlag45421),
+  };
+  if (el.kind === 'bubbleVideo') {
+    // 保留泡泡模板等独有字段，字节值与普通视频统一为可跨 JSON 往返的十六进制。
+    const { kind, ...data } = el;
+    return { type: kind, data: { ...data, ...hashes } };
+  }
   return {
     type: 'video',
     data: {
       fileName: el.fileName,
       fileSize: el.fileSize,
-      // imgWidth: el.imgWidth,
-      // imgHeight: el.imgHeight,
+      imgWidth: el.imgWidth,
+      imgHeight: el.imgHeight,
       isOriginal: el.isOriginal,
       fileToken: el.fileToken,
       uploadTime: el.uploadTime,
@@ -848,10 +870,7 @@ function mapVideo(el: VideoElement): RenderVideoElement {
       videoToken: el.videoToken,
       expireTimestamp: el.expireTimestamp,
       validPeriodSec: el.validPeriodSec,
-      md5Bytes: toHex(el.md5Bytes),
-      contentHash: toHex(el.contentHash),
-      channelParams: toHex(el.channelParams),
-      videoFlag45421: toHex(el.videoFlag45421),
+      ...hashes,
       videoFlag45863: el.videoFlag45863,
       storeId: el.storeId,
       fileFlag45415: el.fileFlag45415,

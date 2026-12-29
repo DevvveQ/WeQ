@@ -1,16 +1,13 @@
 /**
  * `account.mutualMark.*` —— 好友/群友互动标识（任务 / 惊喜 / 限定 / 幸运字符）。
  *
- * 数据来自 ti.qq.com 的互动标识聚合页（`getFriendMutualMark`），要该账号的
- * QQ 票据（skey / p_skey @ ti.qq.com），因此必须在线实例发包。与 peerHome
- * 一样不预先按 qqOnline 短路 —— 一律先打一次，让服务端告诉我们行不行；
- * 失败统一转成「需要在线实例」的提示，底层票据错误不透给前端。
+ * 账号或来源变更时丢弃结果。明确拒绝、等待、取消和临时失败分别提示，隐藏底层详情。
  *
  * 为避免反复点开好友资料卡连打 `ti.qq.com`，这里按 `(accountUin, configId, targetUin)`
  * 做内存 TTL 缓存（15 分钟）与并发单飞（in-flight dedup）；异常结果不缓存，
  * 账号切换或销毁时清理缓存并阻止在途旧请求回填。
  */
-import { OperationError, type FriendMutualMark } from '@weq/service';
+import { OperationError, optionalReadFailure, type FriendMutualMark } from '@weq/service';
 
 import { z } from 'zod/v3';
 import {
@@ -111,9 +108,6 @@ function requireServices(): AccountServices {
   return ctx.services;
 }
 
-const MUTUAL_MARK_HINT =
-  '获取失败 —— 互动标识要拿该账号的 QQ 票据去查，请确认这个账号的 QQ 客户端正在运行。';
-
 export const mutualMarkRouter = router({
   /** 查 `uin` 与你之间的互动标识（任务 / 惊喜 / 限定 / 幸运字符）。 */
   get: procedure
@@ -145,9 +139,12 @@ export const mutualMarkRouter = router({
       const configId = services.accountConfig.getRecord()?.configId ?? '';
 
       if (!accountUin) {
-        const result = await services.webQuery.getFriendMutualMark(input.uin).catch(() => {
-          throw new Error(MUTUAL_MARK_HINT);
-        });
+        const result = await services.webQuery
+          .getFriendMutualMark(input.uin)
+          .catch((error: unknown) => {
+            check();
+            throw optionalReadFailure('互动标识', error);
+          });
         check();
         return result;
       }
@@ -199,8 +196,9 @@ export const mutualMarkRouter = router({
         pending = created;
       }
 
-      const result = await pending.promise.catch(() => {
-        throw new Error(MUTUAL_MARK_HINT);
+      const result = await pending.promise.catch((error: unknown) => {
+        check();
+        throw optionalReadFailure('互动标识', error);
       });
       check();
       return result;

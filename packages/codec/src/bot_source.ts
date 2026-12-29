@@ -1,3 +1,5 @@
+import type { MessageBotType } from './client_cluster';
+
 /**
  * 统一的、可解释的 QQ 机器人来源分类器。
  *
@@ -982,4 +984,76 @@ export function classifyBotMessage(input: BotMessageClassificationInput): BotSou
   }
 
   return reconcileClassification(evidence, sender?.crossGroup);
+}
+
+interface GroupBotSignals {
+  /** 资料 21000.29100.29101。null 表示只有空标记，不推定类型。 */
+  profileType?: number | null;
+  /** 当前消息 40801.52346.29101。 */
+  messageType?: MessageBotType;
+  /** 仅限当前群的 64022。 */
+  titleDisplay?: number | null;
+  fromAppId?: number;
+  uin?: bigint | string;
+  /** 同一身份出现多个互斥资料或 UID 与 UIN 明确不符。 */
+  identityConflict?: boolean;
+}
+
+interface GroupBotDecision {
+  source?: SpecificBotSourceKind;
+  conflict: boolean;
+  evidence: Array<'profile' | 'group' | 'message' | 'range' | 'app' | 'untyped'>;
+}
+
+// 强证据只有「资料类型 × 消息类型 × 本群 310」18 种组合。仅复用与用户身份无关的归类结论。
+const groupSources = new Map<string, Pick<GroupBotDecision, 'source' | 'conflict'>>();
+
+/** 历史群消息只归并同一条消息、对应资料和本群已核实的强证据。号段和应用号仅供解释。 */
+export function groupBotDecision(input: GroupBotSignals): GroupBotDecision {
+  const { profileType, messageType, titleDisplay } = input;
+  const evidence: GroupBotDecision['evidence'] = [];
+  const profile = profileType === 1 || profileType === 2;
+  if (profile) evidence.push('profile');
+  else if (profileType !== undefined) evidence.push('untyped');
+  if (messageType !== undefined) evidence.push('message');
+  if (titleDisplay === 310) evidence.push('group');
+  if (input.fromAppId === 3091) evidence.push('app');
+  if (isKnownBotUin(input.uin)) evidence.push('range');
+  if (input.identityConflict || messageType === 'conflict') return { conflict: true, evidence };
+  if (!profile && !messageType && titleDisplay !== 310) return { conflict: false, evidence };
+  const key = `${profile ? profileType : 0}:${messageType ?? 0}:${titleDisplay === 310}`;
+  let decision = groupSources.get(key);
+  if (!decision) {
+    const { source, conflicts } = classifyBotAccount({
+      profile: profile ? { botMarkPresent: true, rawBotType: profileType } : undefined,
+      groupMembers: titleDisplay === 310 ? [{ groupCode: 'current', titleDisplay }] : undefined,
+      messages: messageType
+        ? [{ scope: 'group', offlineBotExt: { present: true, rawBotType: messageType } }]
+        : undefined,
+    });
+    decision = {
+      source: source !== 'human' && isSpecificBotSource(source) ? source : undefined,
+      conflict: conflicts.length > 0,
+    };
+    groupSources.set(key, decision);
+  }
+  return { ...decision, evidence };
+}
+
+const EVIDENCE_LABELS: Record<GroupBotDecision['evidence'][number], string> = {
+  profile: '资料中的机器人类型',
+  group: '本群的官方机器人身份',
+  message: '本条消息的机器人标记',
+  range: '号码落在候选号段',
+  app: '实时来源标识 3091',
+  untyped: '资料中的机器人类型缺失或未知',
+};
+
+export function describeGroupBotDecision(result: GroupBotDecision): string {
+  const basis = result.evidence.map((source) => EVIDENCE_LABELS[source]);
+  if (result.conflict) basis.push('证据有冲突，保留消息');
+  else if (!result.source) basis.push('依据不足，保留消息');
+  return [result.source ? BOT_SOURCE_META[result.source].shortLabel : '来源未确认', ...basis].join(
+    ' · ',
+  );
 }

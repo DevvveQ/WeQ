@@ -490,10 +490,26 @@ describe('resolveDeviceSourcePresentation', () => {
       matchKind: 'override',
     });
 
-    // 机器人仅保留发言者行 .bot-badge，设备来源位留空
+    // 来源标识只是候选。本地消息有明确机器人标记时，可据此展示。
     expect(resolveDeviceSourcePresentation({ fromAppId: 3091 })).toMatchObject({
       iconKind: null,
+      menuLabel: '机器人候选',
+      platformLabel: '机器人候选',
+      matchKind: 'app-id',
+    });
+    expect(
+      resolveDeviceSourcePresentation(
+        { fromAppId: 3091, fromInstId: 77 },
+        undefined,
+        undefined,
+        'bot',
+      ),
+    ).toMatchObject({
+      iconKind: null,
       menuLabel: '机器人',
+      matchKind: 'offline-40801',
+      fromInstId: '77',
+      fromAppId: 3091,
     });
     expect(resolveDeviceSourcePresentation(null, undefined, undefined, 'bot')).toMatchObject({
       iconKind: null,

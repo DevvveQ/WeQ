@@ -85,7 +85,7 @@ export interface MessageDeviceOverride {
   updatedAt: number;
 }
 
-/** 主聊天流设备来源图标；机器人（3091 或 52346.29101）留空仅保留发言者行 .bot-badge。 */
+/** 主聊天流设备来源图标；机器人与 3091 候选均留空，发言者徽标另按明确证据判断。 */
 export type DeviceSourceIconKind =
   | 'windows'
   | 'macos'
@@ -542,11 +542,14 @@ function resolveDirectSource(
   }
 
   if (fromAppId === 3091) {
+    if (usableOfflineCluster === 'bot') {
+      return resolveClusterFallback('bot', fromAppId, 'offline-40801', fromInstId);
+    }
     return {
       iconKind: null,
       iconLabel: null,
-      menuLabel: '机器人',
-      platformLabel: '机器人',
+      menuLabel: '机器人候选',
+      platformLabel: '机器人候选',
       versionLabel: null,
       originLabel: '实时来源标识',
       matchKind: 'app-id',

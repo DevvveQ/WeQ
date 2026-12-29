@@ -163,6 +163,7 @@ import {
   ocrCacheFor,
   ocrCacheKey,
   OperationError,
+  stopOptionalOnlineRead,
   resolveGroupSenderPage,
   logErrorContext,
 } from '@weq/service';
@@ -8130,6 +8131,7 @@ export const AI_TOOLS: AiTool[] = [
       // 那表示对方确实没设可解析的装扮，而不是查询失败）。
       try {
         const using = await svc.peerDress.getUsingDress(uin);
+        if (services() !== svc) throw new Error('账号已切换，请重新读取资料');
         return {
           ok: true,
           targetUin: using.targetUin,
@@ -8142,10 +8144,13 @@ export const AI_TOOLS: AiTool[] = [
           })),
           ...(using.items.length === 0 ? { hint: '对方没有可解析到的装扮（或全是默认款）。' } : {}),
         };
-      } catch {
-        // SSO 不可用，回退 SSR。
+      } catch (error) {
+        if (stopOptionalOnlineRead(error))
+          throw new OperationError('个性主页查询已暂停，请稍后再试。', 'unavailable');
+        if (services() !== svc) throw new Error('账号已切换，请重新读取资料');
       }
       const dress = await svc.webQuery.getFriendDress(uin);
+      if (services() !== svc) throw new Error('账号已切换，请重新读取资料');
       if (!dress) {
         return {
           ok: false,

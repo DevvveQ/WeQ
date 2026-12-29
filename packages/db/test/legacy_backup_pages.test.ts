@@ -36,6 +36,39 @@ function fixture() {
   return { sql, nt: createSqliteStub(), opts: { dbPath } };
 }
 
+it('按群和 UID 查单人只认唯一现成员，旧档排序不影响结果，冲突不任选一行', async () => {
+  const { sql, nt, opts } = fixture();
+  sql.exec(`CREATE TABLE group_member3 (
+    "60001" INTEGER, "1000" TEXT, "1002" INTEGER, "64003" TEXT, "20002" TEXT,
+    "64007" INTEGER, "64008" INTEGER, "64009" INTEGER, "64010" INTEGER, "64016" INTEGER);
+    INSERT INTO group_member3 VALUES
+    (777,'u_a',10001,'旧','',100,0,0,0,1),
+    (777,'u_a',10001,'新','',200,0,0,0,0),
+    (777,'u_a',10001,'更早','',50,0,0,0,1),
+    (778,'u_a',10002,'另一群','',300,0,0,0,NULL),
+    (778,'u_a',10002,'早期','',60,0,0,0,1),
+    (779,'u_a',10001,'历史','',120,0,0,0,1),
+    (780,'u_a',10001,'甲','',150,0,0,0,0),
+    (780,'u_a',10002,'乙','',151,0,0,0,0),
+    (781,'u_a',10001,'旧甲','',150,0,0,0,1),
+    (781,'u_a',10002,'旧乙','',151,0,0,0,1)`);
+  const db = new GroupMemberDb(nt, opts);
+  expect(await db.getMember(777n, 'u_a')).toMatchObject({
+    memberFlag: 0,
+    joinTime: 200,
+    card: '新',
+  });
+  expect(await db.getMember(778n, 'u_a')).toMatchObject({
+    memberFlag: 0,
+    joinTime: 300,
+    card: '另一群',
+  });
+  expect(await db.getMember(779n, 'u_a')).toMatchObject({ memberFlag: 1, card: '历史' });
+  expect(await db.getMember(780n, 'u_a')).toBeNull();
+  expect(await db.getMember(781n, 'u_a')).toBeNull();
+  expect(await db.getMember(782n, 'u_a')).toBeNull();
+});
+
 it('旧群成员无头衔和等级列时，列表、搜索、单人查询仍读取真实成员', async () => {
   const { sql, nt, opts } = fixture();
   sql.exec(`CREATE TABLE group_member3 (

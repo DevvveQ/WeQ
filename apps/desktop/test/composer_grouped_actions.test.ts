@@ -178,6 +178,37 @@ it('输入框工具栏共用桌面端按钮列表，普通模式隐藏个性字�
   expect(document.querySelector('[role="menu"][aria-label="位置"]')).toBeNull();
 });
 
+it.each([
+  [100, '70001', true],
+  ['KCHATTYPETEMPC2CFROMGROUP', null, true],
+  [99, null, true],
+  [101, null, true],
+  [undefined, '70001', true],
+  ['KCHATTYPEC2C', '70001', false],
+  [1, null, false],
+] as const)(
+  '私聊位置入口识别会话类型 %s 和来源群号 %s',
+  async (chatType, tempSourceGroupCode, blocked) => {
+    const direct = createTemplateDemoData().conversations.find((row) => row.type === 'direct')!;
+    const { host } = await mount(false, '', { ...direct, chatType, tempSourceGroupCode });
+    clickTitle(host, '位置');
+    const menu = document.querySelector('[role="menu"][aria-label="位置"]')!;
+    const [send, share] = menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]');
+    expect(send!.disabled).toBe(blocked);
+    expect(share!.disabled).toBe(blocked);
+    if (blocked) {
+      expect(share!.textContent).toContain('临时会话暂不支持');
+      expect(share!.title).toContain('临时会话暂不支持共享位置');
+      act(() => share!.click());
+      expect(host.querySelector('.lbs-panel')).toBeNull();
+      expect(send!.textContent).toContain('临时会话暂不支持');
+      expect(send!.title).toContain('临时会话暂不支持发送位置卡片');
+      act(() => send!.click());
+      expect(host.querySelector('.location-card-panel')).toBeNull();
+    } else expect(send!.textContent).toBe('发送位置');
+  },
+);
+
 it('表情选择器上方的右键菜单点击及 Escape 不会穿透关闭选择器', async () => {
   const { host } = await mount();
   clickTitle(host, '表情');

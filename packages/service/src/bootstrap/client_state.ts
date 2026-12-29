@@ -6,6 +6,7 @@ import { DRAFT_MEDIA_DIR, isDraftImageName, mapDraftImagePaths } from '../common
 import { normalizeSearchPreferences } from '../account/search_policy';
 import { getLogger } from '../common/logger';
 import {
+  isGroupMemberNoticeKey,
   isNotificationOverrideKey,
   isNotificationScopeMode,
   SCOPED_NOTIFICATION_EVENTS,
@@ -389,8 +390,18 @@ export class ClientStateStore {
         continue;
       }
       if (namespace === 'notifications') {
-        if (key.startsWith('override:')) {
-          if (!isNotificationOverrideKey(key) || (value !== null && typeof value !== 'boolean'))
+        const member = key.startsWith('member:');
+        if (member || key.startsWith('override:')) {
+          if (member) {
+            if (
+              !isGroupMemberNoticeKey(key) ||
+              (value !== null && value !== 'focus' && value !== 'shield')
+            )
+              throw new Error('无效的群成员提醒设置');
+          } else if (
+            !isNotificationOverrideKey(key) ||
+            (value !== null && typeof value !== 'boolean')
+          )
             throw new Error('无效的单会话提醒设置');
           if (!seed || !Object.hasOwn(rows, key)) {
             if (value === null) delete rows[key];

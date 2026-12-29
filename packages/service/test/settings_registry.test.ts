@@ -222,6 +222,7 @@ describe('设置统一注册表', () => {
     const current = structuredClone(DEFAULT_APP_SETTINGS);
     current.startupPage = 'messages';
     current.ptLoginCredentialsEnabled = true;
+    current.profileDecorationsAutoRefresh = true;
     current.windowsStyleControls = true;
     current.externalRkey = {
       servers: [{ id: 's1', name: 'S1', baseUrl: 'https://example.invalid', accessToken: 'tok' }],
@@ -260,6 +261,12 @@ describe('设置统一注册表', () => {
     const keepAccount = globalSettingsDefaults(current, DEFAULT_APP_SETTINGS, { groups: [] });
     expect(keepAccount.startupPage).toBe('home');
     expect(keepAccount.ptLoginCredentialsEnabled).toBe(true);
+    expect(keepAccount.profileDecorationsAutoRefresh).toBe(true);
+    expect(
+      globalSettingsDefaults(current, DEFAULT_APP_SETTINGS, {
+        groups: ['accountPreferences'],
+      }).profileDecorationsAutoRefresh,
+    ).toBe(false);
     expect(keepAccount.windowsStyleControls).toBe(false);
     expect(keepAccount.externalRkey.enabledServerId).toBe('s1');
     expect(keepAccount.agentLab).toEqual(current.agentLab);

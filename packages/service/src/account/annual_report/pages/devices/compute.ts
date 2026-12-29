@@ -279,7 +279,8 @@ export const devicesPage: ReportPageDefinition<DevicesPageData> = {
       friendTotal,
       multiDeviceFriendCount,
       clusters,
-      live: live && live.total > 0 ? live : null,
+      // 页面已有可展示的私聊特征时，仍需单列展示不参与实时设备占比的来源。
+      live: live && (live.total > 0 || live.botCount > 0 || live.officialCount > 0) ? live : null,
     };
   },
 };

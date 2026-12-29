@@ -3,7 +3,13 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_TOAST_DURATIONS } from '@weq/service/toast-settings';
 import { ToastHost } from '../src/renderer/src/components/Toast';
+import { useNotificationPolicy } from '../src/renderer/src/lib/notificationPolicy';
 import { useToast } from '../src/renderer/src/components/Toast.shared';
+
+vi.mock('../src/renderer/src/trpc/client', () => ({
+  client: { bootstrap: { notifyConfiguredEvent: { mutate: async () => true } } },
+  trpc: {},
+}));
 
 let close: (() => void) | undefined;
 beforeEach(() => {
@@ -235,4 +241,62 @@ describe('通知倒计时', () => {
     await act(async () => vi.advanceTimersByTimeAsync(500));
     expect(useToast.getState().toasts).toHaveLength(0);
   });
+});
+
+it('特别关注摘要原位修改后按消息时长退场，跨来源、旧版本和退场后的修改均无效', async ({
+  onTestFinished,
+}) => {
+  const policy = useNotificationPolicy.getState();
+  policy.setEvents({ ...policy.events, groupMemberFocus: { banner: true, system: false } });
+  onTestFinished(() => useNotificationPolicy.setState(policy));
+  const host = mount();
+  const store = useToast.getState();
+  const binding = { expectedAccountUin: '10001', expectedAccountConfigId: 'fixture' };
+  const original = {
+    key: 'fixture:message-digest',
+    event: 'groupMemberFocus' as const,
+    title: '群内两条消息',
+    summary: '独立提醒与普通消息',
+    messageReadTarget: { binding, chatType: 2 as const, uid: '20001', seq: '12' },
+    messageDigest: { id: 'mixed' },
+  };
+  const revised = {
+    ...original,
+    title: '群里有人 @你',
+    summary: '仅保留独立提醒',
+    messageReadTarget: { ...original.messageReadTarget, seq: '11' },
+    messageDigest: { id: 'mention', replaces: 'mixed' },
+  };
+  act(() => {
+    store.setDurations({ messageSeconds: 2 });
+    store.push(original);
+  });
+  const id = toast().id;
+  expect(toast().ttl).toBe(2000);
+  await act(async () => vi.advanceTimersByTimeAsync(1700));
+  act(() => {
+    expect(
+      store.push({
+        ...revised,
+        messageReadTarget: {
+          ...revised.messageReadTarget,
+          binding: { ...binding, expectedAccountConfigId: 'archive' },
+        },
+      }),
+    ).toBe(0);
+    expect(store.push(revised)).toBe(id);
+    expect(store.push({ ...revised, summary: '迟到的普通消息' })).toBe(0);
+  });
+  expect(host.textContent).toContain('仅保留独立提醒');
+  expect(host.textContent).not.toContain('普通消息');
+  await act(async () => vi.advanceTimersByTimeAsync(299));
+  expect(useToast.getState().leaving).toHaveLength(0);
+  await act(async () => vi.advanceTimersByTimeAsync(1));
+  expect(useToast.getState().leaving).toEqual([id]);
+  const delayed = { ...original, messageDigest: { id: 'later', replaces: 'mention' } };
+  expect(store.push(delayed)).toBe(0);
+  await act(async () => vi.advanceTimersByTimeAsync(500));
+  expect(store.push(delayed)).toBe(0);
+  expect(host.textContent).not.toContain('独立提醒');
+  expect(useToast.getState().toasts).toHaveLength(0);
 });

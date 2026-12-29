@@ -8,6 +8,19 @@ export const PROFILE_QUERY_OPTIONS = {
   refetchOnWindowFocus: false,
 };
 
+/** 工作区、资料卡缓存可能以 UID 或号码的任一别名命中。已知双方身份矛盾时只展示本群资料。 */
+export function groupProfileMismatch(
+  uid: string,
+  uin: string | undefined,
+  profile?: { uid?: string; uin?: string } | null,
+) {
+  if (!profile) return false;
+  if (uid && profile.uid && uid !== profile.uid) return true;
+  return (
+    /^[1-9]\d*$/.test(uin ?? '') && /^[1-9]\d*$/.test(profile.uin ?? '') && uin !== profile.uin
+  );
+}
+
 export const contactCardSettingsKey = (binding: QQWriteBinding | null) =>
   ['contact-card-settings', binding] as const;
 

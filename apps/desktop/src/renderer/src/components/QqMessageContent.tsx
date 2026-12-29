@@ -60,6 +60,7 @@ import { ForwardMultiMsgPreview } from './ForwardWindow';
 import { isArkMultiMsg } from './ForwardWindow.shared';
 import { QqArk } from './ark/QqArk';
 import { parseArkData, resolveGiftArk } from './ark/arkCards';
+import { readLocationArk } from '../lib/locationArk';
 import { QqFlashTransfer, QqFlashTransferLink } from './QqFlashTransfer';
 import { QqWallet } from './QqWallet';
 import { QqGroupReceipt } from './QqGroupReceipt';
@@ -725,7 +726,9 @@ function renderArkNode(
       : null;
   const metaKeys = meta ? Object.keys(meta) : [];
   const hasGift = Boolean(resolveGiftArk(parsed));
-  const canRenderCard = hasGift || (metaKeys.length > 0 && meta?.[metaKeys[0]!] != null);
+  // 位置卡允许在附加字段之后出现 LocationShare，首项可能只是空占位。
+  const canRenderCard =
+    hasGift || (metaKeys.length > 0 && (meta?.[metaKeys[0]!] != null || readLocationArk(parsed)));
   if (canRenderCard) return <QqArk arkData={arkData} sender={sender} />;
   const prompt = typeof parsed?.prompt === 'string' ? parsed.prompt.trim() : '';
   const fallbackText = typeof arkData === 'string' && !parsed ? arkData.trim() : '';

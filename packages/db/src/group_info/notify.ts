@@ -1,3 +1,4 @@
+import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
 import { ProtoMsg } from '@weq/codec';
 import {
   GroupNotifyGroupInfoColumn,
@@ -7,6 +8,7 @@ import {
 } from '@weq/codec/proto/group_info/notify';
 import type { DatabaseAlgorithms, NtHelperBinding, SqlRow, SqlValue } from '@weq/native';
 import { QqDb } from '../qq_db';
+import { databaseRequestSignal } from '../query_schedule';
 
 const groupCodec = new ProtoMsg(GroupNotifyGroupInfoColumn);
 const operatedCodec = new ProtoMsg(GroupNotifyOperatedColumn);
@@ -78,23 +80,76 @@ export class GroupNotifyDb {
 
   /** 只取本次入群附近已获同意的申请，避免重进群误用旧记录。 */
   async approvedJoin(group: bigint, uid: string, joinedAt: number): Promise<boolean> {
-    if (!Number.isSafeInteger(joinedAt) || joinedAt <= 1) return false;
+    return (await this.approvedJoinTime(group, uid, joinedAt)) !== undefined;
+  }
+
+  /** 申请人和群号位于独立的消息体。先按时间筛选，再逐页比对，不能只看全账号的头 128 条。 */
+  async approvedJoinTime(
+    group: bigint,
+    uid: string,
+    joinedAt: number,
+    tolerance = 60,
+  ): Promise<number | undefined> {
+    if (
+      !uid ||
+      !Number.isSafeInteger(joinedAt) ||
+      joinedAt <= 1 ||
+      !Number.isSafeInteger(tolerance) ||
+      tolerance < 0 ||
+      tolerance > 60
+    )
+      return;
+    const signal = databaseRequestSignal();
+    let pageSize = 128;
+    let closest: number | undefined;
     for (const table of ['group_notify_list', 'doubt_group_notify_list'] as const) {
-      if (!(await this.qq.hasTable(table))) continue;
-      const rows = await this.qq.query(
-        'SELECT ' +
-          SELECT_COLUMNS +
-          ' FROM ' +
-          table +
-          ' WHERE "61002" = ? AND "61003" = ? AND "61008" BETWEEN ? AND ? LIMIT 128',
-        [GroupNotifyStatus.Apply, GroupNotifyVerifyStatus.Agreed, joinedAt - 60, joinedAt + 60],
-      );
-      for (const row of rows) {
-        const notice = rowToNotify(row, table);
-        if (notice.groupInfo?.groupUin === group && notice.operatedUser?.uid === uid) return true;
+      signal?.throwIfAborted();
+      const exists = await this.qq.hasTable(table);
+      signal?.throwIfAborted();
+      if (!exists) continue;
+      let cursor: bigint | undefined;
+      while (true) {
+        signal?.throwIfAborted();
+        const { rows, limit } = await this.qq.queryPage(
+          `SELECT rowid, "61004", "61005", "61008" FROM ${table}
+           WHERE "61002" = ? AND "61003" = ? AND "61008" BETWEEN ? AND ?
+           ${cursor === undefined ? '' : 'AND rowid < ?'} ORDER BY rowid DESC LIMIT ?`,
+          [
+            GroupNotifyStatus.Apply,
+            GroupNotifyVerifyStatus.Agreed,
+            joinedAt - tolerance,
+            joinedAt + tolerance,
+            ...(cursor === undefined ? [] : [cursor]),
+          ],
+          pageSize,
+        );
+        signal?.throwIfAborted();
+        for (const [, groupBlob, operatedBlob, time] of rows) {
+          if (!(groupBlob instanceof Uint8Array) || !(operatedBlob instanceof Uint8Array)) continue;
+          try {
+            if (
+              toBigint(groupCodec.decode(groupBlob).body?.groupUin) !== group ||
+              operatedCodec.decode(operatedBlob).body?.uid !== uid
+            )
+              continue;
+          } catch {
+            // 单条损坏的群信息或申请人不能遮住后面的有效记录。
+            continue;
+          }
+          const at = Number(time);
+          if (!Number.isSafeInteger(at)) continue;
+          if (at === joinedAt) return at;
+          if (closest === undefined || Math.abs(at - joinedAt) < Math.abs(closest - joinedAt))
+            closest = at;
+        }
+        if (rows.length < limit) break;
+        // 原生读取超出预算后会缩小本页，后续沿用缩小的页长，不能把它当成末页。
+        pageSize = limit;
+        cursor = toBigint(rows.at(-1)![0]);
+        await yieldToEventLoop();
       }
     }
-    return false;
+    return closest;
   }
 
   /**
@@ -102,28 +157,44 @@ export class GroupNotifyDb {
    * 用于双向入群/邀请溯源中区分「审批人」与「邀请人」。
    */
   async listApprovedJoinsForGroup(group: bigint, limit = 500): Promise<GroupNotify[]> {
-    const capped = Math.max(1, Math.min(limit, 5000));
-    const scanLimit = Math.max(capped * 4, 2000);
     const matched: GroupNotify[] = [];
+    const signal = databaseRequestSignal();
     for (const table of ['group_notify_list', 'doubt_group_notify_list'] as const) {
+      signal?.throwIfAborted();
       if (!(await this.qq.hasTable(table))) continue;
-      const rows = await this.qq.query(
-        'SELECT ' +
-          SELECT_COLUMNS +
-          ' FROM ' +
-          table +
-          ' WHERE "61002" = ? AND "61003" = ? ORDER BY "61008" DESC, "61001" DESC LIMIT ?',
-        [GroupNotifyStatus.Apply, GroupNotifyVerifyStatus.Agreed, scanLimit],
-      );
-      for (const row of rows) {
-        const notice = rowToNotify(row, table);
-        if (notice.groupInfo?.groupUin === group && notice.operatedUser?.uid) {
-          matched.push(notice);
+      const columns = await this.qq.tableColumns(table);
+      const select = SELECT_COLUMNS.split(',')
+        .map((column) => (columns.has(column.slice(1, -1)) ? column : 'NULL'))
+        .join(',');
+      let cursor: bigint | undefined;
+      let pageSize = 256;
+      for (;;) {
+        signal?.throwIfAborted();
+        const page = await this.qq.queryPage(
+          `SELECT rowid,${select} FROM ${table}
+           WHERE "61002" = ? AND "61003" = ?
+            ${cursor === undefined ? '' : 'AND rowid < ?'} ORDER BY rowid DESC LIMIT ?`,
+          [
+            GroupNotifyStatus.Apply,
+            GroupNotifyVerifyStatus.Agreed,
+            ...(cursor === undefined ? [] : [cursor]),
+          ],
+          pageSize,
+        );
+        signal?.throwIfAborted();
+        for (const [, ...fields] of page.rows) {
+          const record = rowToNotify(fields, table);
+          if (record.groupInfo?.groupUin === group && record.operatedUser?.uid)
+            matched.push(record);
         }
+        if (page.rows.length < page.limit) break;
+        pageSize = page.limit;
+        cursor = toBigint(page.rows.at(-1)![0]);
+        await yieldToEventLoop();
       }
     }
     matched.sort((a, b) => b.opTime - a.opTime || b.msgTime - a.msgTime);
-    return matched.slice(0, capped);
+    return limit === -1 ? matched : matched.slice(0, Math.max(1, Math.min(limit, 5000)));
   }
 
   async listNormal(limit = 100, offset = 0): Promise<GroupNotify[]> {

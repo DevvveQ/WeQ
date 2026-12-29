@@ -19,8 +19,10 @@ export function chooseReplySource<T>(
   const time = Number(data.origMsgTime) > 0 ? String(data.origMsgTime) : undefined;
   const viable = candidates.filter((candidate) => {
     const row = source(candidate);
-    if (uid && row.senderUid) return uid === row.senderUid;
+    // 同一 UID 不能覆盖明确冲突的号码，避免把另一人的历史称谓、正文补入引用。
+    if (uid && row.senderUid && uid !== row.senderUid) return false;
     if (uin && row.senderUin && row.senderUin !== '0') return row.senderUin === uin;
+    if (uid && row.senderUid) return true;
     return (
       !senderLocalSeq || (!uid && !uin) || (time !== undefined && String(row.sendTime) === time)
     );

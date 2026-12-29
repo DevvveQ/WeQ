@@ -3,7 +3,7 @@
  */
 
 import { join } from 'node:path';
-import { matchBotUinRange, type ConfirmedBotSourceKind } from '@weq/codec';
+import { matchBotUinRange } from '@weq/codec';
 import { BotDetectionService, type MessageExclusionStats } from './bot_detection';
 import type { MessageFilterContext } from './message_filter';
 import { JsonStore } from '../common/json_store';
@@ -75,7 +75,7 @@ import type {
   GroupTodo,
   BrowseCursor,
 } from '@weq/db';
-import { isSenderUid, withDatabaseWorkload } from '@weq/db';
+import { databaseRequestSignal, isSenderUid, withDatabaseWorkload } from '@weq/db';
 import type { Element } from '@weq/codec';
 import { MsgType } from '@weq/codec/proto/msg/40900';
 import { toRenderElements, type RenderElement } from './msg_view';
@@ -83,16 +83,19 @@ import {
   buildGroupInvitationOverview,
   buildMemberInvitationRelation,
   parseApprovedGroupNotify,
-  parseJoinGrayTipGroup,
-  parseJoinGrayTipXml,
+  readGroupJoinEvents,
   parseLiveJoinObservation,
   reconcileGroupJoinRecords,
   type GroupInvitationOverview,
   type GroupMemberInvitationRelation,
   type LiveJoinObservation,
-  type ParsedJoinEvent,
   type ProfileNameHint,
 } from './group_invitations';
+import {
+  currentInvitationTime,
+  invitationIdentityIndex,
+  JOIN_TIME_TOLERANCE,
+} from './group_invitation_search';
 import { GroupNotifyService } from './group_notify';
 import {
   JOIN_BATCH_WINDOW_SECONDS,
@@ -107,6 +110,7 @@ import {
   type ConversationGraphEdge,
 } from './conversation_graph';
 import { segmentWords } from './text_segment';
+import { groupBotFilter, type GroupBotSummary } from './group_bot_filter';
 import { AnalyticsMessageSource, type AnalyticsCacheSource } from './analytics_source';
 import {
   analyticsBrowseFilter,
@@ -239,6 +243,7 @@ export interface SelfGroupLevel {
  * to (re)build. `group` is filled in by the caller (see pickTopSelfLevelGroup).
  */
 export interface GroupStatsReport {
+  botFilter?: GroupBotSummary;
   totals: {
     totalMessages: number;
     textMessages: number;
@@ -296,6 +301,7 @@ export interface ConversationGraphNodeView {
 
 /** 小团体力图：会话切分结果 + 带昵称的节点。 */
 export interface GroupConversationGraphReport {
+  botFilter?: GroupBotSummary;
   windowSeconds: number;
   conversationCount: number;
   messageCount: number;
@@ -418,53 +424,58 @@ export class GroupInfoService {
   }
 
   observeJoins(events: MemberJoin[]): void {
-    if (!this.joins) return;
-    const next = [...this.joins.data];
+    if (!this.joins || !events.length) return;
+    const key = (e: MemberJoin) => [e.groupCode, e.uid, e.at].join(':');
+    const observed = new Map(this.joins.data.map((e) => [key(e), e]));
     let changed = false;
     for (const entry of events) {
-      const sameIndex = next.findIndex(
-        (existing) =>
-          existing.groupCode === entry.groupCode &&
-          existing.uid === entry.uid &&
-          Math.abs(existing.at - entry.at) <= 60,
-      );
-      if (sameIndex >= 0) {
-        const previous = next[sameIndex]!;
-        if (previous.at >= entry.at) {
-          if (!previous.operatorUid && entry.operatorUid && previous.method === entry.method) {
-            next[sameIndex] = { ...previous, operatorUid: entry.operatorUid };
-            changed = true;
-          }
-          continue;
-        }
-        next.splice(sameIndex, 1);
-      }
-      next.push({
-        groupCode: entry.groupCode,
-        uid: entry.uid,
-        at: entry.at,
-        method: entry.method,
-        ...(entry.operatorUid ? { operatorUid: entry.operatorUid } : {}),
-      });
+      if (!entry.uid || !Number.isSafeInteger(entry.at) || entry.at <= 1) continue;
+      const id = key(entry);
+      const previous = observed.get(id);
+      if (previous) {
+        if (previous.conflicted) continue;
+        if (
+          previous.method !== entry.method ||
+          (previous.operatorUid && entry.operatorUid && previous.operatorUid !== entry.operatorUid)
+        ) {
+          observed.set(id, { ...previous, operatorUid: undefined, conflicted: true });
+        } else if (!previous.operatorUid && entry.operatorUid) {
+          observed.set(id, { ...previous, operatorUid: entry.operatorUid });
+        } else continue;
+      } else observed.set(id, { ...entry });
       changed = true;
     }
-    if (changed) this.joins.replace(next.slice(-4096));
+    if (changed) {
+      this.joinMethodCache.clear();
+      this.joins.replace([...observed.values()].slice(-4096));
+    }
   }
 
-  observedJoinMethod(member: GroupMember): MemberJoin['method'] | undefined {
-    if (!member.uid || member.memberFlag === 1 || !(member.joinTime > 1)) return;
-    const groupCode = member.groupCode.toString();
+  private observedJoin(member: GroupMember): MemberJoin | undefined {
+    if (!member.uid || member.memberFlag !== 0 || !(member.joinTime > 1)) return;
+    const groupCode = String(member.groupCode);
     let best: MemberJoin | undefined;
-    let bestDelta = Infinity;
+    let closest = JOIN_TIME_TOLERANCE;
     for (const entry of this.joins?.data ?? []) {
       if (entry.groupCode !== groupCode || entry.uid !== member.uid) continue;
       const delta = Math.abs(entry.at - member.joinTime);
-      if (delta <= 60 && delta < bestDelta) {
-        best = entry;
-        bestDelta = delta;
-      }
+      if (delta > closest) continue;
+      if (
+        best &&
+        closest === delta &&
+        (best.conflicted || entry.conflicted || best.method !== entry.method)
+      ) {
+        best = { ...best, conflicted: true };
+      } else best = entry;
+      closest = delta;
     }
-    return best?.method;
+    return best;
+  }
+
+  observedJoinMethod(member: GroupMember): MemberJoin['method'] | undefined {
+    // 资料卡的同步结果会跳过后续查库，只有同秒且无冲突的推送才可直接采用。
+    const entry = this.observedJoin(member);
+    return entry && entry.at === member.joinTime && !entry.conflicted ? entry.method : undefined;
   }
 
   private readonly joinMethodCache = new Map<string, MemberJoin['method']>();
@@ -473,9 +484,10 @@ export class GroupInfoService {
     groupCode: string,
     uid: string,
     joinTime: number,
+    uin: string,
     method: MemberJoin['method'],
   ): void {
-    const key = `${groupCode}:${uid}:${joinTime}`;
+    const key = `${groupCode}:${uid}:${uin}:${joinTime}`;
     this.joinMethodCache.delete(key);
     this.joinMethodCache.set(key, method);
     if (this.joinMethodCache.size > 2048) {
@@ -491,7 +503,7 @@ export class GroupInfoService {
               source: 'local',
               scope: `${uid}:${joinTime}`,
               completeness: 'complete',
-              value: { uid, joinTime, method },
+              value: { uid, uin, joinTime, method, evidenceVersion: 2 },
               at: Date.now(),
               latestOnly: true,
             },
@@ -507,10 +519,10 @@ export class GroupInfoService {
 
   async cachedJoinMethod(member: GroupMember): Promise<MemberJoin['method'] | undefined> {
     if (!member.uid || member.memberFlag === 1 || !(member.joinTime > 1)) return;
-    const live = this.observedJoinMethod(member);
-    if (live) return live;
+    const live = this.observedJoin(member);
+    if (live) return this.observedJoinMethod(member);
     const groupCode = member.groupCode.toString();
-    const cacheKey = `${groupCode}:${member.uid}:${member.joinTime}`;
+    const cacheKey = `${groupCode}:${member.uid}:${member.uin}:${member.joinTime}`;
     const mem = this.joinMethodCache.get(cacheKey);
     if (mem) return mem;
     if (!this.contactHistory) return;
@@ -526,7 +538,10 @@ export class GroupInfoService {
       )
       .catch(() => null);
     const method =
-      saved?.value && typeof saved.value === 'object'
+      saved?.value &&
+      typeof saved.value === 'object' &&
+      Reflect.get(saved.value, 'evidenceVersion') === 2 &&
+      Reflect.get(saved.value, 'uin') === String(member.uin)
         ? Reflect.get(saved.value, 'method')
         : undefined;
     if (method === 'invite' || method === 'approve') {
@@ -540,94 +555,81 @@ export class GroupInfoService {
 
   async joinMethod(member: GroupMember): Promise<MemberJoin['method'] | undefined> {
     if (!member.uid || member.memberFlag === 1 || !(member.joinTime > 1)) return;
-    const cached = await this.cachedJoinMethod(member);
+    const live = this.observedJoin(member);
+    if (live?.at === member.joinTime) return live.conflicted ? undefined : live.method;
+    const cached = !live && this.contactHistory && (await this.cachedJoinMethod(member));
     if (cached) return cached;
-    const groupCode = member.groupCode.toString();
     // 只有明确标出受邀者的结构化入群灰条才算邀请。操作人也可能是审批人。
-    const self = {
-      uid: this.session.selfUid || undefined,
-      uin: this.session.context?.uin || undefined,
-    };
-    let messageError: unknown;
-    try {
-      const tips = await this.session.groupMsgs.browseRows(
-        groupCode,
-        { start: member.joinTime - 5, end: member.joinTime + 5 },
-        undefined,
-        64,
-      );
-      for (const row of tips) {
-        for (const tip of row.decode().elements) {
-          if (tip.kind !== 'grayTipXml' || !tip.grayTipXmlContent) continue;
-          const parsed = parseJoinGrayTipXml(tip.grayTipXmlContent, member.joinTime, { self });
-          if (
-            parsed.some(
-              (event) =>
-                event.method === 'invite' &&
-                ((event.member.uid && event.member.uid === member.uid) ||
-                  (member.uin > 0n && event.member.uin === String(member.uin))),
-            )
-          ) {
-            this.rememberJoinMethod(groupCode, member.uid, member.joinTime, 'invite');
-            return 'invite';
-          }
-        }
+    let readError: unknown;
+    const readTime = async (query: () => Promise<number | undefined>) => {
+      try {
+        return await query();
+      } catch (error) {
+        databaseRequestSignal()?.throwIfAborted();
+        if (error instanceof Error && error.name === 'AbortError') throw error;
+        // 精简备份可能只有一张表。读取失败时，另一来源必须精确命中才能采用。
+        if (!(error instanceof Error && /no such table/i.test(error.message))) readError ??= error;
       }
-    } catch (error) {
-      // 精简备份可能没有消息表。其他读取失败不能缓存为「暂无入群记录」。
-      if (!(error instanceof Error && /no such table/i.test(error.message))) messageError = error;
-    }
-    if (
-      await this.session.groupNotifies.approvedJoin(member.groupCode, member.uid, member.joinTime)
-    ) {
-      if (!messageError) this.rememberJoinMethod(groupCode, member.uid, member.joinTime, 'approve');
-      return 'approve';
-    }
-    if (messageError) throw messageError;
+    };
+    const invitation = await readTime(() => currentInvitationTime(this.session, member));
+    const approval = await readTime(() =>
+      this.session.groupNotifies.approvedJoinTime(
+        member.groupCode,
+        member.uid,
+        member.joinTime,
+        JOIN_TIME_TOLERANCE,
+      ),
+    );
+    if (readError && invitation !== member.joinTime && approval !== member.joinTime)
+      throw readError;
+    const distance = (method: MemberJoin['method'], at: number | undefined) =>
+      Math.min(
+        at === undefined ? Infinity : Math.abs(at - member.joinTime),
+        live && (live.conflicted || live.method === method)
+          ? Math.abs(live.at - member.joinTime)
+          : Infinity,
+      );
+    const invited = distance('invite', invitation);
+    const approved = distance('approve', approval);
+    // 两条相邻入群记录可能指向不同方式。等距冲突和无证据都保留未知。
+    if (invited === approved) return;
+    const method = invited < approved ? 'invite' : 'approve';
+    if (!readError && !live && Math.min(invited, approved) === 0)
+      this.rememberJoinMethod(
+        String(member.groupCode),
+        member.uid,
+        member.joinTime,
+        String(member.uin),
+        method,
+      );
+    return method;
   }
 
-  private async collectGroupJoinRecords(groupCode: bigint) {
+  private async collectGroupJoinRecords(groupCode: bigint, targetUid?: string) {
     const codeStr = groupCode.toString();
     const self = {
       uid: this.session.selfUid || undefined,
       uin: this.session.context?.uin || undefined,
     };
-    const [activeMembers, leftMembers] = await Promise.all([
-      this.session.groupMembers.listMembersInGroup(groupCode, -1, 0).catch(() => []),
-      this.session.groupMembers.listLeftMembersInGroup(groupCode, -1, 0).catch(() => []),
-    ]);
-    const members = [...activeMembers, ...leftMembers];
-
-    const events: ParsedJoinEvent[] = [];
-    let grayTipTableAvailable = true;
-
-    try {
-      const grayTipResult = await this.session.groupMsgs.listGrayTipRows(codeStr);
-      grayTipTableAvailable = grayTipResult.available;
-      for (const row of grayTipResult.rows) {
-        const msgSeq = row.msgSeq > 0n ? row.msgSeq.toString() : undefined;
-        for (const element of row.elements) {
-          if (element.kind === 'grayTipXml' && element.grayTipXmlContent) {
-            events.push(
-              ...parseJoinGrayTipXml(element.grayTipXmlContent, row.sendTime, { self, msgSeq }),
-            );
-          } else if (element.kind === 'grayTipGroup') {
-            const parsed = parseJoinGrayTipGroup(element, row.sendTime, msgSeq);
-            if (parsed) events.push(parsed);
-          }
-        }
-      }
-    } catch (error) {
-      if (error instanceof Error && /no such table/i.test(error.message)) {
-        grayTipTableAvailable = false;
-      } else {
-        throw error;
-      }
-    }
-
+    const signal = databaseRequestSignal();
+    const optionalTable = (error: unknown): never[] => {
+      signal?.throwIfAborted();
+      if (error instanceof Error && /no such table/i.test(error.message)) return [];
+      throw error;
+    };
+    const members = await this.session.groupMembers
+      .listInvitationMembers(groupCode)
+      .catch(optionalTable);
+    signal?.throwIfAborted();
+    const {
+      available: grayTipTableAvailable,
+      events,
+      partial: grayTipsPartial,
+    } = await readGroupJoinEvents(this.session.groupMsgs, groupCode, members, self);
+    signal?.throwIfAborted();
     const approvedNotifies = await this.session.groupNotifies
-      .listApprovedJoinsForGroup(groupCode)
-      .catch(() => []);
+      .listApprovedJoinsForGroup(groupCode, -1)
+      .catch(optionalTable);
     for (const notice of approvedNotifies) {
       const parsed = parseApprovedGroupNotify(notice);
       if (parsed) events.push(parsed);
@@ -639,23 +641,33 @@ export class GroupInfoService {
       if (parsed) events.push(parsed);
     }
 
+    // 个人资料只补齐与本人相关的身份，避免每看一张资料卡就查全群好友档案。
+    const byId = invitationIdentityIndex(members, groupCode);
     const uids = new Set<string>();
-    for (const m of members) {
-      if (m.uid) uids.add(m.uid);
-    }
+    if (targetUid) uids.add(targetUid);
+    const actorUid = (ref?: { uid?: string; uin?: string }) =>
+      ref?.uid || (ref?.uin ? byId.get(ref.uin)?.uid : undefined);
     for (const event of events) {
-      if (event.member.uid) uids.add(event.member.uid);
-      if (event.inviter?.uid) uids.add(event.inviter.uid);
-      if (event.approver?.uid) uids.add(event.approver.uid);
+      const ids = [actorUid(event.member), actorUid(event.inviter), actorUid(event.approver)];
+      if (targetUid && !ids.includes(targetUid)) continue;
+      for (const uid of ids) if (uid) uids.add(uid);
     }
-    if (self.uid) uids.add(self.uid);
 
     const profiles = new Map<string, ProfileNameHint>();
+    const ambiguousProfiles = new Set<string>();
     const uidList = [...uids];
     for (let offset = 0; offset < uidList.length; offset += 400) {
+      signal?.throwIfAborted();
       const batch = uidList.slice(offset, offset + 400);
-      const rows = await this.session.profileInfo.profilesByUids(batch).catch(() => []);
+      const rows = await this.session.profileInfo.profilesByUids(batch).catch(optionalTable);
       for (const row of rows) {
+        if (ambiguousProfiles.has(row.uid)) continue;
+        const saved = profiles.get(row.uid);
+        if (saved?.uin && row.uin > 0n && saved.uin !== String(row.uin)) {
+          profiles.delete(row.uid);
+          ambiguousProfiles.add(row.uid);
+          continue;
+        }
         profiles.set(row.uid, {
           uid: row.uid,
           uin: row.uin > 0n ? row.uin.toString() : undefined,
@@ -665,35 +677,26 @@ export class GroupInfoService {
       }
     }
 
+    signal?.throwIfAborted();
     const records = reconcileGroupJoinRecords({ events, members, profiles, self });
-    return { records, members, profiles, grayTipTableAvailable, self };
+    return { records, members, profiles, grayTipTableAvailable, grayTipsPartial, self };
   }
 
   async getMemberInvitationRelation(
     groupCode: bigint,
     targetUid: string,
   ): Promise<GroupMemberInvitationRelation> {
-    const { records, members, profiles, grayTipTableAvailable, self } =
-      await this.collectGroupJoinRecords(groupCode);
     return buildMemberInvitationRelation({
       groupCode: groupCode.toString(),
       targetUid,
-      records,
-      members,
-      profiles,
-      grayTipTableAvailable,
-      self,
+      ...(await this.collectGroupJoinRecords(groupCode, targetUid)),
     });
   }
 
   async getGroupInvitationOverview(groupCode: bigint): Promise<GroupInvitationOverview> {
-    const { records, members, grayTipTableAvailable } =
-      await this.collectGroupJoinRecords(groupCode);
     return buildGroupInvitationOverview({
       groupCode: groupCode.toString(),
-      records,
-      members,
-      grayTipTableAvailable,
+      ...(await this.collectGroupJoinRecords(groupCode)),
     });
   }
 
@@ -906,6 +909,7 @@ export class GroupInfoService {
   }
 
   setMemberRosterCache(root: string): void {
+    this.joinMethodCache.clear();
     this.memberRosterCache = new GroupMemberRosterCache(root);
     this.joins = new JsonStore<MemberJoin[]>(join(root, 'joins.json'), () => [], {
       normalize: (value) =>
@@ -924,6 +928,7 @@ export class GroupInfoService {
                 uid: row.uid,
                 at: row.at,
                 method: row.method,
+                ...(row.conflicted === true ? { conflicted: true as const } : {}),
                 ...(typeof row.operatorUid === 'string' && row.operatorUid.trim()
                   ? { operatorUid: row.operatorUid.trim() }
                   : {}),
@@ -2704,6 +2709,13 @@ export class GroupInfoService {
       .map(([word, count]) => ({ word, count }));
   }
 
+  private async analysisBotFilter(groupCode: bigint, range: AnalyticsRange) {
+    if (!range.excludeBots && !range.excludeBotSources?.length) return undefined;
+    // 显式指定来源时沿用融合名录。群聊开关只采信本群与本条消息适用的证据。
+    const directory = range.excludeBots ? undefined : await this.resolveBotContext();
+    return groupBotFilter(this.session, groupCode, range, directory);
+  }
+
   /**
    * 「入群批次」分析：三个小时里挤进来的成员够多（≥ max(3, 群总人数 ÷ 20)）就算一批。
    *
@@ -2719,15 +2731,27 @@ export class GroupInfoService {
     range: AnalyticsRange = {},
   ): Promise<GroupJoinBatchReport> {
     const filter = analyticsBrowseFilter(range);
-    const hasCachedMessages =
-      (await this.analysis.cachedMessages('group', String(groupCode))).length > 0;
+    const bots = await this.analysisBotFilter(groupCode, range);
+    const needsScan =
+      bots || (await this.analysis.cachedMessages('group', String(groupCode))).length > 0;
     const [briefs, countByUid, detail] = await Promise.all([
       this.session.groupMembers.listMemberJoinBriefs(groupCode),
-      hasCachedMessages
+      needsScan
         ? (async () => {
             const counts: Record<string, number> = {};
-            for await (const row of this.analysis.messages('group', String(groupCode), range, true))
-              if (isSenderUid(row.senderUid))
+            for await (const row of this.analysis.messages(
+              'group',
+              String(groupCode),
+              range,
+              true,
+              bots,
+            ))
+              if (
+                isSenderUid(row.senderUid) &&
+                (!bots ||
+                  row.sendTime > 0n ||
+                  (filter.start === undefined && filter.end === undefined))
+              )
                 counts[row.senderUid] = (counts[row.senderUid] ?? 0) + 1;
             return counts;
           })()
@@ -2755,7 +2779,13 @@ export class GroupInfoService {
       }));
 
     const memberTotal = detail && detail.memberCount > 0 ? detail.memberCount : briefs.length;
-    return buildJoinBatchReport(members, groupMessageTotal, memberTotal, JOIN_BATCH_WINDOW_SECONDS);
+    const report = buildJoinBatchReport(
+      members,
+      groupMessageTotal,
+      memberTotal,
+      JOIN_BATCH_WINDOW_SECONDS,
+    );
+    return bots ? { ...report, botFilter: bots.summary } : report;
   }
 
   /**
@@ -2774,15 +2804,18 @@ export class GroupInfoService {
     const timeline: ConversationMessage[] = [];
     const filter = analyticsBrowseFilter(opts ?? {});
     let cursor: BrowseCursor | undefined;
-    if ((await this.analysis.cachedMessages('group', String(groupCode))).length > 0) {
+    const bots = await this.analysisBotFilter(groupCode, opts ?? {});
+    if (bots || (await this.analysis.cachedMessages('group', String(groupCode))).length > 0) {
       for await (const row of this.analysis.messages(
         'group',
         String(groupCode),
         opts ?? {},
         true,
+        bots,
       )) {
         const sendTime = Number(row.sendTime);
-        if (analyticsDayParts(sendTime)) timeline.push({ senderUid: row.senderUid, sendTime });
+        if (analyticsDayParts(sendTime) && (!bots || isSenderUid(row.senderUid)))
+          timeline.push({ senderUid: row.senderUid, sendTime });
       }
     } else
       while (true) {
@@ -2815,6 +2848,7 @@ export class GroupInfoService {
 
     return {
       ...graph,
+      ...(bots ? { botFilter: bots.summary } : {}),
       nodes: graph.nodes.map((n) => ({
         ...n,
         uin: uinByUid.get(n.uid) ?? '',
@@ -2892,17 +2926,12 @@ export class GroupInfoService {
       wordLimit?: number;
       recentYear?: boolean;
       skipTimeline?: boolean;
-      /** 是否主动排除机器人发言（与重复消息分开计数）。 */
-      excludeBots?: boolean;
-      /** 仅排除指定来源的机器人发言（如第三方机器人 / 未知来源机器人）。 */
-      excludeBotSources?: readonly ConfirmedBotSourceKind[];
     } & AnalyticsRange,
   ): Promise<GroupStatsReport> {
     const db = this.session.groupMsgs;
     const code = String(groupCode);
     const range = validateAnalyticsRange(opts ?? {});
     const needsBotFilter = Boolean(opts?.excludeBots || opts?.excludeBotSources?.length);
-    const botContext = needsBotFilter ? await this.resolveBotContext() : undefined;
     let exclusionStats: MessageExclusionStats | undefined;
 
     // 默认窗口「最近一年」：以最后一条消息为基准，而不是 now —— 很多群早就
@@ -2953,21 +2982,19 @@ export class GroupInfoService {
       lastMessageTime: null as number | null,
     };
 
-    for await (const msg of this.analysis.messages('group', code, {
-      ...scanRange,
-      ...(opts?.excludeBots ? { excludeBots: true } : {}),
-      ...(opts?.excludeBotSources?.length ? { excludeBotSources: opts.excludeBotSources } : {}),
-      ...(botContext?.botClassifications
-        ? { botClassifications: botContext.botClassifications }
-        : {}),
-      ...(botContext?.clearedHumanUids ? { clearedHumanUids: botContext.clearedHumanUids } : {}),
-      ...(botContext?.botDirectoryAuthoritative
-        ? { botDirectoryAuthoritative: botContext.botDirectoryAuthoritative }
-        : {}),
-      onExclusionStats: (stats) => {
-        exclusionStats = stats;
+    const bots = await this.analysisBotFilter(groupCode, { ...range, startTime, endTime });
+    for await (const msg of this.analysis.messages(
+      'group',
+      code,
+      {
+        ...scanRange,
+        onExclusionStats: (stats) => {
+          exclusionStats = stats;
+        },
       },
-    })) {
+      false,
+      bots,
+    )) {
       const sendTime = Number(msg.sendTime);
       const date = analyticsDayParts(sendTime);
       if (trackTimeline && date) {
@@ -3096,6 +3123,7 @@ export class GroupInfoService {
       .sort((a, b) => a.date.localeCompare(b.date));
 
     return {
+      ...(bots ? { botFilter: bots.summary } : {}),
       totals,
       ranking,
       timeDistribution: hourly,

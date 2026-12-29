@@ -9,6 +9,11 @@ import {
   isQzonePageRequest,
 } from '../src/common/qzone_pagination';
 
+// 让分页队列始终调用测试注入的 fetch，避免环境代理把合成请求发向外部。
+vi.mock('@weq/network', () => ({
+  networkFetch: (...args: Parameters<typeof fetch>) => globalThis.fetch(...args),
+}));
+
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'] });
 });

@@ -1,25 +1,28 @@
 // @vitest-environment node
+import { EventEmitter } from 'node:events';
 import { describe, expect, it, vi } from 'vitest';
 import type { NotificationConstructorOptions } from 'electron';
 import {
   SystemNotificationCenter,
   type ActiveNotificationHandle,
+  type NotificationCloseDetails,
   type NotificationFactory,
 } from '../src/main/system_notifications';
 import { messageNoticeDismissals } from '../src/main/message_notice_bus';
 
-class FakeNotification implements ActiveNotificationHandle {
+class FakeNotification
+  extends EventEmitter<{
+    click: [];
+    close: [details?: NotificationCloseDetails];
+    failed: [event: unknown, error: string];
+  }>
+  implements ActiveNotificationHandle
+{
   closed = false;
   shown = false;
-  readonly listeners = new Map<string, Array<(...args: unknown[]) => void>>();
 
-  constructor(readonly options: NotificationConstructorOptions) {}
-
-  on(event: string, listener: (...args: unknown[]) => void) {
-    const list = this.listeners.get(event) ?? [];
-    list.push(listener);
-    this.listeners.set(event, list);
-    return this;
+  constructor(readonly options: NotificationConstructorOptions) {
+    super();
   }
 
   show() {
@@ -29,7 +32,7 @@ class FakeNotification implements ActiveNotificationHandle {
   close() {
     if (this.closed) return;
     this.closed = true;
-    for (const listener of this.listeners.get('close') ?? []) listener();
+    this.emit('close');
   }
 }
 
@@ -188,14 +191,12 @@ describe('会话摘要的系统通知身份与手动关闭', () => {
       center.show({ title: '测试群（共 2 条新消息）', body: '正文' }, vi.fn(), meta);
       expect(created[0]!.options.id).toMatch(/^weq-[0-9a-f]{40}$/);
       expect(created[0]!.options.id?.length).toBeLessThanOrEqual(64);
-      for (const listener of created[0]!.listeners.get('close') ?? [])
-        listener({ reason: 'timedOut' });
+      created[0]!.emit('close', { reason: 'timedOut' });
       expect(dismissed).not.toHaveBeenCalled();
 
       center.show({ title: '测试群（共 2 条新消息）', body: '正文' }, vi.fn(), meta);
       expect(created[1]!.options.id).toBe(created[0]!.options.id);
-      for (const listener of created[1]!.listeners.get('close') ?? [])
-        listener({ reason: 'userCanceled' });
+      created[1]!.emit('close', { reason: 'userCanceled' });
       expect(dismissed).toHaveBeenCalledWith({ key: meta.key, account: accountA });
 
       center.show({ title: '测试群（共 2 条新消息）', body: '正文' }, vi.fn(), meta);
@@ -205,4 +206,117 @@ describe('会话摘要的系统通知身份与手动关闭', () => {
       messageNoticeDismissals.off('dismissed', dismissed);
     }
   });
+});
+
+describe('修改群消息摘要时的原生通知', () => {
+  const original = {
+    account: accountA,
+    key: 'message-digest:fixture',
+    messageDigest: { id: 'mixed' },
+    messageReadTarget: { chatType: 2 as const, uid: '20001', seq: '72' },
+  };
+  const revised = {
+    ...original,
+    messageDigest: { id: 'mention', replaces: 'mixed' },
+    messageReadTarget: { ...original.messageReadTarget, seq: '71' },
+  };
+
+  it('只允许在头像加载期间替换原摘要，旧头像回调和重复替换不能再次投递', () => {
+    const { center, created } = createHarness();
+    const first = center.reserve(original);
+    expect(center.prepareMessageDigest({ ...revised, account: accountB })).toBe(false);
+    expect(
+      center.prepareMessageDigest({
+        ...revised,
+        account: { ...accountA, expectedAccountConfigId: 'archive' },
+      }),
+    ).toBe(false);
+    expect(center.prepareMessageDigest({ ...revised, key: 'other' })).toBe(false);
+    expect(first.cancelled).toBe(false);
+    expect(center.prepareMessageDigest(revised)).toBe(true);
+    const replacement = center.reserve(revised);
+    expect(first.cancelled).toBe(true);
+    expect(first.commit({ title: '旧版' }, vi.fn())).toBe(false);
+    expect(center.prepareMessageDigest(revised)).toBe(false);
+    expect(replacement.commit({ title: '@我' }, vi.fn())).toBe(true);
+    expect(center.prepareMessageDigest(revised)).toBe(false);
+    expect(created).toHaveLength(1);
+    expect(created[0]!.options.title).toBe('@我');
+    expect(created[0]!.closed).toBe(false);
+    expect(
+      center.dismissReadMessages(accountA, [{ chatType: 2, uid: '20001', readSeq: '71' }]),
+    ).toBe(1);
+  });
+
+  it.each(['已读', '屏蔽', '锁定', '新摘要'])('横幅超时后仍能按%s撤下旧通知', (mode) => {
+    const { center, created } = createHarness();
+    const dismissed = vi.fn();
+    messageNoticeDismissals.on('dismissed', dismissed);
+    try {
+      center.show({ title: '本轮摘要' }, vi.fn(), { ...original, containsPrivateContent: true });
+      const close = (reason: NotificationCloseDetails['reason']) =>
+        created[0]!.emit('close', { reason });
+      close('timedOut');
+      close('timedOut');
+      expect(
+        center.dismissReadMessages(accountB, [{ chatType: 2, uid: '20001', readSeq: '72' }]),
+      ).toBe(0);
+      expect(created[0]!.closed).toBe(false);
+      if (mode === '已读')
+        expect(
+          center.dismissReadMessages(accountA, [{ chatType: 2, uid: '20001', readSeq: '72' }]),
+        ).toBe(1);
+      else if (mode === '屏蔽') expect(center.prepareMessageDigest(revised)).toBe(false);
+      else if (mode === '锁定') expect(center.dismissPrivateContent()).toBe(1);
+      else
+        center.show({ title: '下一轮' }, vi.fn(), { ...original, messageDigest: { id: 'next' } });
+      expect(created[0]!.closed).toBe(true);
+      close('userCanceled');
+      expect(dismissed).not.toHaveBeenCalled();
+      if (mode === '新摘要') {
+        expect(created[1]!.closed).toBe(false);
+        expect(center.dismissByKey(original.key)).toBe(1);
+      }
+      expect(center.dismissByKey(original.key)).toBe(0);
+    } finally {
+      messageNoticeDismissals.off('dismissed', dismissed);
+    }
+  });
+
+  it('自动收起的通知仍受上限约束，系统主动移除的通知不再保留', () => {
+    const { center, created } = createHarness();
+    for (let i = 0; i < 21; i++) {
+      center.show({ title: String(i) }, vi.fn(), { key: String(i), containsPrivateContent: true });
+      created[i]!.emit('close', { reason: 'timedOut' });
+    }
+    expect(created[0]!.closed).toBe(true);
+    created[1]!.emit('close', { reason: 'applicationHidden' });
+    expect(center.dismissPrivateContent()).toBe(19);
+  });
+
+  it.each(['活动中', '超时', '手动关闭', '已读', '待投递时已读'])(
+    '%s时不再弹出，迟到的替换不能移除更新的摘要',
+    (state) => {
+      const { center, created } = createHarness();
+      const first = center.reserve(original);
+      const read = () =>
+        center.dismissReadMessages(accountA, [{ chatType: 2, uid: '20001', readSeq: '72' }]);
+      if (state === '待投递时已读') {
+        read();
+        expect(first.commit({ title: '已读' }, vi.fn())).toBe(false);
+      } else {
+        expect(first.commit({ title: '旧摘要' }, vi.fn())).toBe(true);
+        if (state === '超时') {
+          created[0]!.emit('close', { reason: 'timedOut' });
+        } else if (state === '手动关闭') created[0]!.close();
+        else if (state === '已读') read();
+      }
+      expect(center.prepareMessageDigest(revised)).toBe(false);
+      if (state === '活动中' || state === '超时') expect(created[0]!.closed).toBe(true);
+      expect(center.dismissByKey(original.key)).toBe(0);
+      center.show({ title: '新消息' }, vi.fn(), { ...original, messageDigest: { id: 'new' } });
+      expect(center.prepareMessageDigest(revised)).toBe(false);
+      expect(created.at(-1)!.closed).toBe(false);
+    },
+  );
 });

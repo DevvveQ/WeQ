@@ -107,14 +107,19 @@ function useQqCapabilityStatus(onlineEnabled: boolean) {
 export function QqCapabilitySetup({
   mode,
   ptLoginEnabled = false,
+  autoRefreshDecorations = false,
 }: {
   mode?: QqCapabilityMode;
   ptLoginEnabled?: boolean;
+  autoRefreshDecorations?: boolean;
 }) {
   const id = useId();
   const { changing, error, select } = useQqCapabilityChange(mode);
   const utils = trpc.useUtils();
   const ptLoginMutation = trpc.bootstrap.setPtLoginCredentialsEnabled.useMutation();
+  const decorations = trpc.bootstrap.setProfileDecorationsAutoRefresh.useMutation({
+    onSuccess: () => utils.bootstrap.getSettings.invalidate(),
+  });
   const [ptLoginError, setPtLoginError] = useState<string | null>(null);
   const onlineEnabled = mode !== undefined && qqCapabilityAllowsOnline(mode);
   const lowMode = mode === 'read-only' || mode === 'local';
@@ -221,6 +226,24 @@ export function QqCapabilitySetup({
             role={status.snapshot ? undefined : 'status'}
           >
             {statusNote}
+          </p>
+        )}
+        <Row
+          settingId="profile-decorations-auto-refresh"
+          label="自动更新装扮和会员徽章"
+          desc="默认关闭。开启后，WeQ 可按现有在线权限在后台查询本人的装扮和会员徽章。关闭后保留已有资料，仍可按需查看。"
+          control={
+            <Toggle
+              label="自动更新装扮和会员徽章"
+              checked={autoRefreshDecorations}
+              disabled={!mode || decorations.isLoading}
+              onChange={(enabled) => decorations.mutate({ enabled })}
+            />
+          }
+        />
+        {decorations.isError && (
+          <p className="weq-set-note weq-set-note-warn" role="alert">
+            设置未能保存，请重试。
           </p>
         )}
         {lowMode && (

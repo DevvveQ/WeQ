@@ -3,6 +3,7 @@
  */
 
 import { readFileSync } from 'node:fs';
+import { OptionalOnlineRead, OptionalReadCooldown } from './optional_online_read';
 import type { AccountSession } from '@weq/account';
 import type { OnlineStatusData } from '@weq/db';
 import type { NtHelperBinding } from '@weq/native';
@@ -123,10 +124,12 @@ export interface ContactOnlineStatusMeta {
 }
 
 interface OnlineStatusListSnapshot {
+  generation?: number;
   uid: string;
   pid: number;
   queriedAt: number;
   entries: OnlineStatusOverviewEntry[];
+  byUid?: Map<string, OnlineStatusOverviewEntry>;
 }
 
 interface PersistedOnlineStatusSnapshot {
@@ -290,6 +293,11 @@ function statusText(value?: string) {
 }
 
 export class OnlineStatusService {
+  private readonly statusCooldown: OptionalReadCooldown;
+  private readonly detailReads: OptionalOnlineRead<OnlineStatusData['customStatus']>;
+  private readonly stepReads: OptionalOnlineRead<{ count: number; wording: string } | undefined>;
+  private detailGeneration?: number;
+  private detailPid?: number;
   private readonly peerDetails = new Map<
     string,
     {
@@ -301,42 +309,84 @@ export class OnlineStatusService {
   private async missingPeerDetail(uid: string) {
     const pid = this.onlinePid();
     if (!this.online || !pid || !this.selfPresence?.isOnline() || !uid) return;
-    const key = JSON.stringify([pid, uid]);
+    const generation = this.selfPresence.generation?.();
+    // 若同一轮在线总览正在返回，先用已有查询的结果，避免每个头像各自补查。
+    const pending = this.currentRefresh();
+    if (pending) {
+      await pending.promise.catch(() => undefined);
+      if (
+        !this.selfPresence.isOnline() ||
+        this.onlinePid() !== pid ||
+        this.selfPresence.generation?.() !== generation
+      )
+        return;
+    }
     const now = Date.now();
-    const previous = this.peerDetails.get(key);
+    const snapshot = this.validListSnapshot();
+    if (snapshot && now >= snapshot.queriedAt && now - snapshot.queriedAt < 60_000) {
+      // 同一轮可能有多张资料卡。仅在需要补查时索引一次，保留首条匹配的语义。
+      if (!snapshot.byUid) {
+        snapshot.byUid = new Map();
+        for (const item of snapshot.entries)
+          if (!snapshot.byUid.has(item.uid)) snapshot.byUid.set(item.uid, item);
+      }
+      const row = snapshot.byUid.get(uid);
+      if (row?.status === OnlineType.ONLINE && statusText(row.customStatus?.text))
+        return row.customStatus;
+    }
+    if (pid !== this.detailPid || generation !== this.detailGeneration) {
+      this.peerDetails.clear();
+      this.detailPid = pid;
+      this.detailGeneration = generation;
+    }
+    const previous = this.peerDetails.get(uid);
     if (previous && previous.until > now) return previous.result;
-    const pidPrefix = `[${pid},`;
-    for (const [id, entry] of this.peerDetails)
-      if (entry.until <= now || !id.startsWith(pidPrefix)) this.peerDetails.delete(id);
+    if (this.peerDetails.size >= 64)
+      for (const [id, entry] of this.peerDetails)
+        if (entry.until <= now) this.peerDetails.delete(id);
     // 仅为本地标注自定义但缺少正文的联系人补查，合并并发读取及失败重试。
-    if (this.peerDetails.size >= 64) return;
+    if (this.peerDetails.size >= 64 || this.statusCooldown.until()) return;
+    const { nt } = this.online;
     const entry = {
       until: now + PEER_DETAIL_CACHE_TTL_MS,
       result: Promise.resolve(undefined) as Promise<OnlineStatusData['customStatus']>,
     };
-    entry.result = GetContactOnlineStatus.invoke(this.online.nt, pid, uid)
-      .then((peer) =>
-        peer?.uid === uid &&
-        peer.status === 10 &&
-        peer.extStatus === 2000 &&
-        this.onlinePid() === pid
-          ? peer.customStatus
-          : undefined,
+    entry.result = this.detailReads
+      .read(
+        `${generation}:${pid}:${uid}`,
+        async () => {
+          const peer = await GetContactOnlineStatus.invoke(nt, pid, uid);
+          return peer?.uid === uid && peer.status === 10 && peer.extStatus === 2000
+            ? peer.customStatus
+            : undefined;
+        },
+        () =>
+          this.onlinePid() === pid &&
+          this.selfPresence?.isOnline() === true &&
+          this.selfPresence.generation?.() === generation,
       )
       .catch(() => {
-        if (this.peerDetails.get(key) === entry) {
+        if (this.peerDetails.get(uid) === entry) {
           entry.until = Date.now() + PEER_DETAIL_ERROR_CACHE_TTL_MS;
         }
         return undefined;
       });
-    this.peerDetails.set(key, entry);
+    this.peerDetails.set(uid, entry);
     return entry.result;
   }
 
-  private confirmedSelf?: { pid: number; status: OnlineStatusRecord; previousLocal: string };
+  private confirmedSelf?: {
+    generation?: number;
+    pid: number;
+    status: OnlineStatusRecord;
+    previousLocal: string;
+  };
   private readbackRevision = 0;
   private listSnapshot?: OnlineStatusListSnapshot;
+  private diskGeneration?: number;
+  private readonly listReads: OptionalOnlineRead<OnlineStatusOverviewEntry[]>;
   private listRefresh?: {
+    generation?: number;
     uid: string;
     pid: number;
     origin: OnlineRequestOrigin;
@@ -353,7 +403,12 @@ export class OnlineStatusService {
       };
     },
     private readonly online?: OnlineStatusOnlineDeps,
-    private readonly selfPresence?: { uid: string; uin: string; isOnline: () => boolean },
+    private readonly selfPresence?: {
+      uid: string;
+      uin: string;
+      isOnline: () => boolean;
+      generation?: () => number;
+    },
     private readonly platform?: Pick<Platform, 'ntDataDir'>,
     options?: OnlineStatusServiceOptions,
   ) {
@@ -365,6 +420,13 @@ export class OnlineStatusService {
       options.primeCooldownMs >= 0
         ? Math.floor(options.primeCooldownMs)
         : DEFAULT_ONLINE_STATUS_PRIME_COOLDOWN_MS;
+    this.statusCooldown = new OptionalReadCooldown(selfPresence?.uin, 'online-status');
+    this.detailReads = new OptionalOnlineRead(0, this.statusCooldown);
+    this.listReads = new OptionalOnlineRead(0, this.statusCooldown);
+    this.stepReads = new OptionalOnlineRead(
+      60_000,
+      new OptionalReadCooldown(selfPresence?.uin, 'steps'),
+    );
   }
 
   private requireOnline(): OnlineStatusOnlineDeps {
@@ -424,7 +486,13 @@ export class OnlineStatusService {
       const local = await this.session.misc.getUserOnlineStatus(uid);
       raw = local ? { ...local, source: 'database' } : null;
     } catch (error) {
-      if (!self || !this.confirmedSelf || this.onlinePid() !== this.confirmedSelf.pid) throw error;
+      if (
+        !self ||
+        !this.confirmedSelf ||
+        this.onlinePid() !== this.confirmedSelf.pid ||
+        this.confirmedSelf.generation !== self.generation?.()
+      )
+        throw error;
       raw = null;
     }
     // 本人下线后 misc.db 仍会保留上次状态，不能用它覆盖账号监测的当前结论。
@@ -445,6 +513,7 @@ export class OnlineStatusService {
     if (self && confirmed) {
       if (
         this.onlinePid() === confirmed.pid &&
+        self.generation?.() === confirmed.generation &&
         (!raw || statusKey(raw) === confirmed.previousLocal)
       ) {
         raw = confirmed.status;
@@ -471,13 +540,19 @@ export class OnlineStatusService {
     let customStatus = isCustom ? raw.customStatus : undefined;
     const name = statusText(raw.statusName);
     if (isCustom) {
-      if (!options?.localOnly && !self && raw.uid === uid && !statusText(customStatus?.text)) {
+      // 本地字段可能只有“在线 - 正文”，仅分隔符和占位符不算有效正文。
+      const local = name === typeName ? '' : statusText(name.replace(/^在线\s*[-—·|]+\s*/u, ''));
+      if (
+        !options?.localOnly &&
+        !self &&
+        raw.uid === uid &&
+        !statusText(customStatus?.text) &&
+        !local
+      ) {
         const detail = await this.missingPeerDetail(uid);
         if (detail && statusText(detail.text)) customStatus = detail;
       }
-      const text =
-        statusText(customStatus?.text) ||
-        (name === typeName ? '' : name.replace(/^在线\s*[-—·|]\s*/u, '').trim());
+      const text = statusText(customStatus?.text) || local;
       if (customStatus || text)
         customStatus = {
           faceId: customStatus?.faceId ?? 0,
@@ -537,7 +612,9 @@ export class OnlineStatusService {
     const snapshot = this.listSnapshot;
     const self = this.selfPresence;
     if (!snapshot || !self?.uid || !self.isOnline() || snapshot.uid !== self.uid) return undefined;
-    return this.onlinePid() === snapshot.pid ? snapshot : undefined;
+    return this.onlinePid() === snapshot.pid && snapshot.generation === self.generation?.()
+      ? snapshot
+      : undefined;
   }
 
   private protocolOverview(): OnlineStatusOverview | null {
@@ -595,6 +672,7 @@ export class OnlineStatusService {
     if (!this.online || !self?.uid || !self.isOnline() || pid === undefined) return;
 
     const now = Date.now();
+    const generation = self.generation?.();
     // 1. 内存或磁盘存在同 pid 且未过冷却期的快照，直接回填内存并返回（0 次 0x116D_1）。
     const mem = this.validListSnapshot();
     if (
@@ -606,10 +684,16 @@ export class OnlineStatusService {
     ) {
       return;
     }
-    const disk = this.readDiskSnapshot(self.uin, pid, now);
+    // 磁盘快照用于跨启动复用。同一服务已观测到离线重登时，不能把旧快照归入新一轮。
+    const disk =
+      this.diskGeneration === undefined || this.diskGeneration === generation
+        ? this.readDiskSnapshot(self.uin, pid, now)
+        : null;
+    this.diskGeneration ??= generation;
     if (disk) {
       this.listSnapshot = {
         uid: self.uid,
+        generation,
         pid,
         queriedAt: disk.fetchedAt,
         entries: disk.entries,
@@ -633,7 +717,7 @@ export class OnlineStatusService {
     }
   }
 
-  /** 显式刷新（用户操作）：按 'user' 执行，不受冷却与熔断限制，成功后同步更新磁盘快照。 */
+  /** 手动刷新不受自动任务冷却限制，仍遵守服务端明确给出的等待时间。 */
   async refreshOnlineStatusList(): Promise<OnlineStatusOverview> {
     return runWithOnlineRequestOrigin('user', () => this.refreshOnlineStatusListInternal('user'));
   }
@@ -647,8 +731,10 @@ export class OnlineStatusService {
     if (!self?.uid || !self.isOnline() || pid === undefined) {
       throw new Error('该账号当前不在线，无法查询好友在线状态。');
     }
-    const existing = this.listRefresh;
-    if (existing && existing.uid === self.uid && existing.pid === pid) {
+    const generation = self.generation?.();
+    const uid = self.uid;
+    const existing = this.currentRefresh();
+    if (existing) {
       try {
         await existing.promise;
         const overview = this.protocolOverview();
@@ -662,25 +748,45 @@ export class OnlineStatusService {
       }
     }
     let tracked: Promise<OnlineStatusOverviewEntry[]>;
-    tracked = GetContactOnlineStatusList.invoke(nt, pid, self.uid)
-      .then((items) => {
-        if (!self.isOnline() || this.selfPresence?.uid !== self.uid || this.onlinePid() !== pid) {
+    tracked = this.listReads
+      .read(JSON.stringify([generation, pid, uid]), async () => {
+        const items = await GetContactOnlineStatusList.invoke(nt, pid, uid);
+        if (
+          this.listRefresh?.promise !== tracked ||
+          !self.isOnline() ||
+          this.selfPresence?.uid !== uid ||
+          this.onlinePid() !== pid ||
+          self.generation?.() !== generation
+        ) {
           throw new Error('账号已下线，在线状态结果已丢弃。');
         }
         const fetchedAt = Date.now();
         const entries = items.map(overviewEntryFromProtocol);
-        this.listSnapshot = { uid: self.uid, pid, queriedAt: fetchedAt, entries };
+        this.listSnapshot = { uid, pid, generation, queriedAt: fetchedAt, entries };
+        this.diskGeneration = generation;
         this.writeDiskSnapshot(self.uin, pid, fetchedAt, entries);
         return entries;
       })
       .finally(() => {
         if (this.listRefresh?.promise === tracked) this.listRefresh = undefined;
       });
-    this.listRefresh = { uid: self.uid, pid, origin, promise: tracked };
+    this.listRefresh = { uid, pid, generation, origin, promise: tracked };
     await tracked;
     const overview = this.protocolOverview();
     if (!overview) throw new Error('账号已下线，在线状态结果已失效。');
     return overview;
+  }
+
+  private currentRefresh() {
+    const pending = this.listRefresh;
+    const self = this.selfPresence;
+    return pending &&
+      self?.isOnline() &&
+      pending.uid === self.uid &&
+      pending.generation === self.generation?.() &&
+      pending.pid === this.onlinePid()
+      ? pending
+      : undefined;
   }
 
   /**
@@ -688,7 +794,7 @@ export class OnlineStatusService {
    * 两个来源不合并；数据库回退时同屏/时间字段保持缺失。
    */
   async getOnlineStatusOverview(): Promise<OnlineStatusOverview> {
-    const pending = this.listRefresh;
+    const pending = this.currentRefresh();
     if (pending) {
       try {
         await pending.promise;
@@ -714,7 +820,7 @@ export class OnlineStatusService {
 
   /** 单个好友的同屏在线 / 状态更新时间 / 查询时间；无有效协议记录时返回 null。 */
   async getContactOnlineStatusMeta(uid: string): Promise<ContactOnlineStatusMeta | null> {
-    const pending = this.listRefresh;
+    const pending = this.currentRefresh();
     if (pending) {
       try {
         await pending.promise;
@@ -746,16 +852,23 @@ export class OnlineStatusService {
 
   private async fetchSteps(uin: string): Promise<{ count: number; wording: string } | undefined> {
     if (!this.online || !/^[1-9]\d{0,19}$/.test(uin)) return undefined;
-    const pid = this.online.resolvePid();
-    try {
-      const result = await GetUserStep.invoke(this.online.nt, pid, { uin });
-      if (this.onlinePid() !== pid || result.uin !== uin) return undefined;
-      const wording = result.wording.trim();
-      if (!wording && result.steps <= 0) return undefined;
-      return { count: result.steps, wording: wording || `${result.steps}步` };
-    } catch {
-      return undefined;
-    }
+    const pid = this.onlinePid();
+    if (pid === undefined) return undefined;
+    const generation = this.selfPresence?.generation?.();
+    const { nt } = this.online;
+    return this.stepReads
+      .read(
+        JSON.stringify([generation, pid, uin]),
+        async () => {
+          const result = await GetUserStep.invoke(nt, pid, { uin });
+          if (result.uin !== uin) return undefined;
+          const wording = result.wording.trim();
+          if (!wording && result.steps <= 0) return undefined;
+          return { count: result.steps, wording: wording || `${result.steps}步` };
+        },
+        () => this.onlinePid() === pid && generation === this.selfPresence?.generation?.(),
+      )
+      .catch(() => undefined);
   }
 
   /** 仅保存后主动读回；普通状态展示仍使用低成本的本地查询。 */
@@ -765,8 +878,12 @@ export class OnlineStatusService {
     const pid = this.onlinePid();
     if (pid === undefined) return false;
     const revision = ++this.readbackRevision;
+    const generation = self.generation?.();
     const current = () =>
-      revision === this.readbackRevision && self.isOnline() && this.onlinePid() === pid;
+      revision === this.readbackRevision &&
+      self.generation?.() === generation &&
+      self.isOnline() &&
+      this.onlinePid() === pid;
     const local = await this.session.misc.getUserOnlineStatus(self.uid).catch(() => null);
     if (!current()) return false;
     if (matchesStatus(local, expected)) {
@@ -789,7 +906,7 @@ export class OnlineStatusService {
     };
     if (!matchesStatus(status, expected)) return false;
 
-    this.confirmedSelf = { pid, status, previousLocal: statusKey(local) };
+    this.confirmedSelf = { generation, pid, status, previousLocal: statusKey(local) };
     return true;
   }
 

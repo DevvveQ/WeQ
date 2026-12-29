@@ -5,7 +5,7 @@ import { RelationshipDirectoryContext } from '../lib/contactRelationship';
 import { useDialog } from '../components/Dialog.shared';
 import type { GroupMemberRole } from '../im-template/template/types';
 import { useTabActive } from '../components/RetainedTabs.shared';
-import { PROFILE_QUERY_OPTIONS } from '../lib/profileQuery';
+import { groupProfileMismatch, PROFILE_QUERY_OPTIONS } from '../lib/profileQuery';
 import { groupPermission } from '@weq/service/qq-permissions';
 
 export function canModerateMember(
@@ -24,6 +24,7 @@ export function canModerateMember(
 export function useGroupMemberUnmute({
   groupCode,
   uid,
+  memberUin,
   name,
   role,
   muteUntil,
@@ -31,6 +32,7 @@ export function useGroupMemberUnmute({
 }: {
   groupCode: string;
   uid: string;
+  memberUin?: string;
   name: string;
   role?: GroupMemberRole;
   muteUntil?: string | null;
@@ -53,7 +55,8 @@ export function useGroupMemberUnmute({
     enabled,
     staleTime: 0,
   });
-  const member = details.data?.uid === uid ? details.data : undefined;
+  const mismatch = groupProfileMismatch(uid, memberUin, details.data);
+  const member = !mismatch && details.data?.uid === uid ? details.data : undefined;
   const targetRole = member
     ? role === 'owner'
       ? role
@@ -66,7 +69,8 @@ export function useGroupMemberUnmute({
   const mutation = trpc.account.qqWrite.groupMemberMute.useMutation();
   const until = member ? member.muteUntil * 1000 : Date.parse(muteUntil ?? '');
   const muted = until > Date.now();
-  const available = valid && canModerate && muted && session.available && !session.busy;
+  const available =
+    !mismatch && valid && canModerate && muted && session.available && !session.busy;
   async function unmute(ownerDocument?: Document) {
     if (!available) return false;
     if (
@@ -104,7 +108,8 @@ export function useGroupMemberUnmute({
     busy: session.busy,
     unmute,
     member,
-    memberTarget: enabled ? target : null,
+    identityMismatch: mismatch,
+    memberTarget: enabled && !mismatch ? target : null,
     memberLoading: details.isInitialLoading,
   };
 }

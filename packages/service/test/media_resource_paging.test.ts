@@ -1,10 +1,17 @@
 import type { AccountSession } from '@weq/account';
 import type { Platform } from '@weq/platform';
+import { EventEmitter } from 'node:events';
+import { watch } from 'node:fs';
 import { lstat, mkdir, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { MediaResourceService } from '../src/account/media_resource';
+
+vi.mock('node:fs', async (importOriginal) => {
+  const fs = await importOriginal<typeof import('node:fs')>();
+  return { ...fs, watch: vi.fn(fs.watch) };
+});
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const fs = await importOriginal<typeof import('node:fs/promises')>();
@@ -22,13 +29,14 @@ afterEach(async () => {
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), 'weq-resource-page-'));
   roots.push(root);
+  const platform: Pick<Platform, 'ntDataDir' | 'picDir' | 'pttDir'> = {
+    ntDataDir: () => root,
+    picDir: () => join(root, 'Pic'),
+    pttDir: () => join(root, 'Ptt'),
+  };
   const service = new MediaResourceService(
     { context: { uin: 'fixture' } } as AccountSession,
-    {
-      ntDataDir: () => root,
-      picDir: () => join(root, 'Pic'),
-      pttDir: () => join(root, 'Ptt'),
-    } as Platform,
+    platform as Platform,
   );
   services.push(service);
   const put = async (relative: string, seconds: number, bytes = 'fixture') => {
@@ -129,6 +137,17 @@ it('隐藏页面时停止发出更多文件读取，回到语音页后可完整�
 });
 
 it('重开大月份只校验目录与索引版本，原地更新只重新 stat 变化的文件', async () => {
+  // macOS 可能在开始监听后才送达夹具创建时的事件。这里精确控制变更输入，
+  // 实际创建、改写和 stat 仍使用临时文件。系统监听的读回另测。
+  const watcher = Object.assign(new EventEmitter(), { close: vi.fn() });
+  vi.mocked(watch).mockImplementationOnce(((
+    _path: string,
+    _options: unknown,
+    listener: (event: string, name: string | null) => void,
+  ) => {
+    watcher.on('change', listener);
+    return watcher;
+  }) as unknown as typeof watch);
   const f = await fixture();
   for (let first = 0; first < 200; first += 20)
     await Promise.all(
@@ -148,6 +167,8 @@ it('重开大月份只校验目录与索引版本，原地更新只重新 stat �
   });
 
   await f.put('Ptt/2026-10/Ori/0.amr', 500, 'updated');
+  watcher.emit('change', 'change', '0.amr');
+  watcher.emit('change', 'change', '0.amr');
   vi.mocked(lstat).mockClear();
   await vi.waitFor(async () => {
     expect((await browse()).entries[0]).toMatchObject({ hash: '0', bytes: 7, mtimeMs: 500_000 });
@@ -155,4 +176,35 @@ it('重开大月份只校验目录与索引版本，原地更新只重新 stat �
   expect(fileStats().map(([path]) => String(path))).toEqual([
     join(f.root, 'Ptt/2026-10/Ori/0.amr'),
   ]);
+
+  watcher.emit('change', 'change', null);
+  vi.mocked(lstat).mockClear();
+  expect((await browse()).entries[0]?.hash).toBe('0');
+  expect(fileStats()).toHaveLength(200);
+  f.service.dispose();
+  expect(watcher.close).toHaveBeenCalledOnce();
+});
+
+it('真实目录监听收到语音原地更新后重新排序并显示新的大小和时间', async () => {
+  const f = await fixture();
+  await f.put('Ptt/2026-10/Ori/first.amr', 10);
+  await f.put('Ptt/2026-10/Ori/second.amr', 20);
+  const browse = () => f.service.listVoice({ limit: 2, observedIndex: true });
+  expect((await browse()).entries.map((entry) => entry.hash)).toEqual(['second', 'first']);
+  const directory = join(f.root, 'Ptt/2026-10/Ori');
+  const target = vi.mocked(watch).mock.calls.findIndex(([path]) => String(path) === directory);
+  const watcher = vi.mocked(watch).mock.results[target]?.value;
+  expect(watcher).toBeInstanceOf(EventEmitter);
+  const updated = vi.fn();
+  watcher.on('change', updated);
+  await f.put('Ptt/2026-10/Ori/first.amr', 50, 'changed length');
+  await vi.waitFor(
+    async () => {
+      const { entries } = await browse();
+      expect(updated).toHaveBeenCalled();
+      expect(entries.map((entry) => entry.hash)).toEqual(['first', 'second']);
+      expect(entries[0]).toMatchObject({ mtimeMs: 50000, bytes: 14 });
+    },
+    { timeout: 4000, interval: 20 },
+  );
 });

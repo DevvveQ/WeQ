@@ -1170,3 +1170,27 @@ html[data-theme='dark'] .weq-profile-dialog.weq-contact-profile-v2 {
   height: 1.25em;
   vertical-align: text-bottom;
 }
+
+/* 仅收窄快捷名片的标签列，完整资料页沿用统一行宽。 */
+.weq-contact-card [data-profile-anchor='group-member'] {
+  --weq-profile-label-width: 70px;
+}
+
+.weq-member-snapshot-note {
+  display: inline-block;
+  margin-inline-start: 8px;
+  color: var(--weq-fg-secondary);
+  font-size: 12px;
+}
+.weq-invitation-time-link {
+  text-decoration: underline;
+  text-decoration-color: var(--weq-border-strong);
+  text-underline-offset: 3px;
+}
+.weq-invitation-repeats {
+  text-align: end;
+}
+.weq-invitation-repeats summary {
+  cursor: pointer;
+  color: var(--weq-accent-effective);
+}

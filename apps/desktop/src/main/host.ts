@@ -225,7 +225,8 @@ export const electronHost: HostBridge = {
     return true;
   },
   showMessageNotification(notice, onClick, conversation, meta?: SystemNotificationMeta) {
-    if (!systemNotifications.isSupported()) return false;
+    if (!systemNotifications.isSupported() || !systemNotifications.prepareMessageDigest(meta))
+      return false;
     const handleClick = bindNotificationClick(onClick);
     if (!conversation) {
       return systemNotifications.show(conversationNotificationOptions(notice), handleClick, meta);

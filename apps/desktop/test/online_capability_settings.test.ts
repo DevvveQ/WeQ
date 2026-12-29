@@ -38,6 +38,7 @@ const mock = vi.hoisted(() => ({
   settings: {
     autoAttachQq: true,
     qqStatusIndicatorEnabled: true,
+    profileDecorationsAutoRefresh: false,
     qqCapabilityMode: 'complete' as QqCapabilityMode,
   },
   proxyStatus: undefined as ReturnType<typeof waitingProxy> | undefined,
@@ -46,6 +47,7 @@ const mock = vi.hoisted(() => ({
   queryOptions: vi.fn(),
   save: vi.fn(),
   saveMode: vi.fn(),
+  decorations: vi.fn(),
   platform: 'linux',
   sip: false,
   hasQqExe: true,
@@ -87,7 +89,11 @@ vi.mock('../src/renderer/src/trpc/client', () => {
           return (options?: { onSuccess?: () => unknown; onSettled?: () => unknown }) => ({
             mutateAsync: path.at(-1) === 'setQqCapabilityMode' ? mock.saveMode : mock.save,
             reset: () => {},
-            mutate: () => {
+            mutate: (input: { enabled: boolean }) => {
+              if (path.at(-1) === 'setProfileDecorationsAutoRefresh') {
+                mock.decorations(input);
+                mock.settings.profileDecorationsAutoRefresh = input.enabled;
+              }
               void options?.onSuccess?.();
               void options?.onSettled?.();
             },
@@ -111,6 +117,7 @@ beforeEach(() => {
   mock.settings = {
     autoAttachQq: true,
     qqStatusIndicatorEnabled: true,
+    profileDecorationsAutoRefresh: false,
     qqCapabilityMode: 'complete' as QqCapabilityMode,
   };
   mock.proxyStatus = undefined;
@@ -121,6 +128,7 @@ beforeEach(() => {
     mock.settings = { ...mock.settings, qqStatusIndicatorEnabled: enabled };
   });
   mock.error.mockClear();
+  mock.decorations.mockClear();
   mock.saveMode.mockReset().mockImplementation(async ({ mode }: { mode: QqCapabilityMode }) => {
     mock.settings = { ...mock.settings, qqCapabilityMode: mode };
     return { status: 'saved', mode };
@@ -240,4 +248,24 @@ it('状态提醒页一个开关同时控制窗口提示，保存失败还原', a
   await act(async () => toggle().click());
   expect(toggle().getAttribute('aria-checked')).toBe('false');
   expect(mock.error).toHaveBeenCalledWith('保存失败', '合成写入失败');
+});
+
+it.each(['local', 'complete'] as const)('后台装扮和会员更新独立于 %s 能力档位', (mode) => {
+  mock.settings.qqCapabilityMode = mode;
+  const { host, render } = mount();
+  const switcher = () =>
+    host.querySelector<HTMLButtonElement>(
+      '[data-setting-id="profile-decorations-auto-refresh"] [role="switch"]',
+    )!;
+  expect(switcher().getAttribute('aria-checked')).toBe('false');
+  act(() => switcher().click());
+  render();
+  expect(mock.decorations).toHaveBeenLastCalledWith({ enabled: true });
+  expect(switcher().getAttribute('aria-checked')).toBe('true');
+  act(() => switcher().click());
+  render();
+  expect(mock.decorations).toHaveBeenLastCalledWith({ enabled: false });
+  expect(switcher().getAttribute('aria-checked')).toBe('false');
+  expect(mock.saveMode).not.toHaveBeenCalled();
+  expect(mock.settings.qqCapabilityMode).toBe(mode);
 });

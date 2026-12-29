@@ -100,7 +100,7 @@ export interface AccountMonitorOptions {
    * 是否在启动采集阶段自动拉取首页装扮快照（手 Q Dalvik CGI `self-dress`）。
    * 默认 `false`：禁止开机齐射硬编码 Android 指纹，改为按需触发。
    */
-  autoHomeDress?: boolean;
+  autoHomeDress?: boolean | (() => boolean);
 }
 
 export class AccountMonitorService {
@@ -169,7 +169,21 @@ export class AccountMonitorService {
   private readonly stabilityWindowMs: number;
   private readonly circuitBreaker?: AutoOnlineCircuitBreaker;
   private readonly onOnlineChanged?: (online: boolean, pid: number | null) => void;
-  private readonly autoHomeDress: boolean;
+  private readonly homeDressEnabled: () => boolean;
+  private homeDressRevision = 0;
+  private get autoHomeDress(): boolean {
+    return this.homeDressEnabled();
+  }
+
+  /** 用户关闭自动装扮时，取消仍在排队的任务并丢弃在途结果。 */
+  cancelHomeDressRefresh(): void {
+    this.homeDressRevision++;
+    // 尚未发出的任务允许重新排队。在途或已完成的读取仍按每个进程一次计算。
+    if (this.stabilityScheduler.has(HOME_DRESS_COOLDOWN_TASK)) {
+      this.stabilityScheduler.cancel(HOME_DRESS_COOLDOWN_TASK);
+      this.homeDressHarvestedPid = null;
+    }
+  }
   private readonly stabilityScheduler: StabilityWindowScheduler;
   private readonly ssoRegistrations = new Map<number, string>();
   private readonly ssoInflight = new Map<number, Promise<void>>();
@@ -213,7 +227,9 @@ export class AccountMonitorService {
         : 0;
     this.circuitBreaker = options?.circuitBreaker;
     this.onOnlineChanged = options?.onOnlineChanged;
-    this.autoHomeDress = options?.autoHomeDress === true;
+    const autoHomeDress = options?.autoHomeDress;
+    this.homeDressEnabled =
+      typeof autoHomeDress === 'function' ? autoHomeDress : () => autoHomeDress === true;
     this.logger = getLogger().child({
       scope: 'account-monitor',
       accountUin: this.session.context.uin,
@@ -1106,7 +1122,14 @@ export class AccountMonitorService {
       return;
     }
     this.homeDressHarvestedPid = pid;
+    const revision = this.homeDressRevision;
+    const current = () =>
+      revision === this.homeDressRevision &&
+      this.isCurrent(generation, pid) &&
+      this.shouldAutoAttach() &&
+      this.autoHomeDress;
     this.scheduleLowPriorityTask(HOME_DRESS_COOLDOWN_TASK, pid, generation, async () => {
+      if (!current()) return;
       if (this.cooldownStore?.isCoolingDown(pid, HOME_DRESS_COOLDOWN_TASK, HOME_DRESS_TTL_MS)) {
         return;
       }
@@ -1120,14 +1143,17 @@ export class AccountMonitorService {
               pid,
               this.accountConfig.getRecord()?.loginPskey,
               // 落盘那份 seed 被 cgi 判失效时删掉：否则每次开账号都会先白失败一轮。
-              (domain) => this.accountConfig.clearLoginPskey(domain),
+              (domain) => {
+                if (current()) this.accountConfig.clearLoginPskey(domain);
+              },
               this.webCredentialProvider,
+              { generation: this.accountConfig.onlineGeneration, current },
             );
           return this.circuitBreaker
             ? runWithBypassedNativeBreaker(this.circuitBreaker, task)
             : task();
         });
-        if (!this.isCurrent(generation, pid)) return;
+        if (!current()) return;
         this.accountConfig.setHomeDress(dress, Date.now(), pid);
         this.cooldownStore?.record(pid, HOME_DRESS_COOLDOWN_TASK);
         // 只在本次会话第一次成功抓到时回调 —— 装扮同步会写清单，轮询触发的话
@@ -1137,7 +1163,7 @@ export class AccountMonitorService {
           await this.onHomeDress?.(dress);
         }
       } catch (error) {
-        if (error instanceof AutoOnlineCircuitOpenError) return;
+        if (!current() || error instanceof AutoOnlineCircuitOpenError) return;
         this.logger.warn('home dress fetch failed (non-fatal)', {
           event: 'home-dress-fetch-failed',
           pid,

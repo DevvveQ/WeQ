@@ -1039,6 +1039,13 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
     from: ['account'],
   },
   {
+    id: 'profile-decorations-auto-refresh',
+    section: 'account',
+    label: '自动更新装扮和会员徽章',
+    aliases: ['装扮自动刷新', '会员信息', 'VIP 徽章', '后台查询', '减少联网'],
+    from: ['account'],
+  },
+  {
     id: 'pt-login-credentials',
     section: 'account',
     label: '低档位 pt_login 凭据',

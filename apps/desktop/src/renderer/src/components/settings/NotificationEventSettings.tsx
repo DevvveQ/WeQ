@@ -26,6 +26,8 @@ import { NOTIFICATION_SETTING_IDS } from './NotificationEventSettings.shared';
 
 function eventHint(event: NotificationEvent): string | undefined {
   switch (event) {
+    case 'groupMemberFocus':
+      return '在群成员列表中设置，独立于好友特别关心。默认允许提醒免打扰群。';
     case 'redPacket':
       return '可突破免打扰；关闭后非免打扰会话仍随普通消息提醒';
     case 'recall':

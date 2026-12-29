@@ -1,5 +1,5 @@
 import { statSync } from 'node:fs';
-import { isLikelyCorruptionError } from '@weq/db';
+import { databaseCheckError, validateDatabaseHealth } from '@weq/db';
 import type { NtHelperBinding } from '@weq/native';
 import type { DbRepairTarget, DatabaseWorkProgress } from '@weq/service';
 import { concludeCheckup, type DbRepairCheckup } from '@weq/service/db-checkup';
@@ -31,8 +31,28 @@ export async function inspectDatabase(
         target.key === ''
           ? await (async () => {
               const rows = await nt.executeSql(target.dbPath, 'PRAGMA main.integrity_check');
+              if (!Array.isArray(rows) || !rows.length)
+                throw new Error('结构检查未返回有效结果，请稍后重新检查。');
+              let healthy = false;
+              for (const row of rows) {
+                if (
+                  !Array.isArray(row) ||
+                  row.length !== 1 ||
+                  typeof row[0] !== 'string' ||
+                  !row[0].trim()
+                )
+                  throw new Error('结构检查未返回有效结果，请稍后重新检查。');
+                if (row[0].trim().toLowerCase() === 'ok') {
+                  if (rows.length !== 1)
+                    throw new Error('结构检查未返回有效结果，请稍后重新检查。');
+                  healthy = true;
+                } else {
+                  const failure = databaseCheckError(row[0]);
+                  if (failure.kind !== 'other' && !failure.corrupt) throw new Error(row[0]);
+                }
+              }
               return {
-                healthy: rows.length === 1 && rows[0]?.[0] === 'ok',
+                healthy,
                 corruptedTables: [] as string[],
                 complete: true,
                 unverifiedTables: [] as string[],
@@ -63,6 +83,7 @@ export async function inspectDatabase(
                   : {}),
               });
             });
+      validateDatabaseHealth(health);
       checkingStructure = false;
       onProgress({
         step: 'integrity',
@@ -79,7 +100,7 @@ export async function inspectDatabase(
             : undefined
           : health.corruptedTables.length
             ? `异常表：${health.corruptedTables.join('、')}`
-            : '整体结构检查发现异常，未能定位到具体表。',
+            : '结构检查发现异常，未能定位到具体表，影响范围尚未确定。',
       });
       integrity = {
         ran: true,
@@ -90,17 +111,18 @@ export async function inspectDatabase(
           : { complete: health.complete, unverifiedTables: health.unverifiedTables }),
       };
     } catch (error) {
+      const failure = databaseCheckError(error);
       onProgress({
         step: 'integrity',
         message: '结构检查未完成',
         status: 'failed',
-        outcome: isLikelyCorruptionError(error) ? 'abnormal' : 'unverified',
-        detail: error instanceof Error ? error.message : String(error),
+        outcome: failure.corrupt ? 'abnormal' : 'unverified',
+        detail: failure.message,
       });
       integrity = {
         ran: false,
-        error: error instanceof Error ? error.message : String(error),
-        corrupt: isLikelyCorruptionError(error),
+        error: failure.message,
+        corrupt: failure.corrupt,
       };
     }
   }

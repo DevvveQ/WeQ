@@ -151,10 +151,10 @@ function applyDevicePresentation(
   >,
   m: DeviceSourcePresentation | null | undefined,
 ): void {
-  if (m?.menuLabel === '机器人' || m?.iconKind === 'official') {
+  if (m?.fromAppId === 3091 || m?.menuLabel === '机器人' || m?.iconKind === 'official') {
     row.platform = m.platformLabel;
     row.icon = m.iconKind ?? undefined;
-    row.inferred = m.matchKind !== 'app-id';
+    row.inferred = m.fromAppId === 3091 || m.matchKind !== 'app-id';
   } else if (m?.iconKind && m.menuLabel) {
     const form = deviceFormOf(m);
     const channel = deviceChannelOf(m);
