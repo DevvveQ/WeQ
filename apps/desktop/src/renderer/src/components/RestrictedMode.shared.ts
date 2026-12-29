@@ -8,8 +8,20 @@ export function ipc() {
 }
 
 export function cancelAuthorizationRequest(request: AuthorizationRequest): void {
+  if (
+    !useRestrictedMode
+      .getState()
+      .requests.some((item) => item.kind === request.kind && item.token === request.token)
+  ) {
+    return;
+  }
   if (request.kind === 'password')
     ipc()?.send('elev:respond-password', { token: request.token, password: null });
-  else ipc()?.send('attach:respond-hint', { token: request.token, choice: 'cancel', password: '' });
+  else
+    ipc()?.send('attach:respond-hint', {
+      token: request.token,
+      choice: 'cancel',
+      password: '',
+    });
   useRestrictedMode.getState().remove(request.kind, request.token);
 }
