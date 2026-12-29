@@ -1,11 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { client, trpc } from '../../trpc/client';
-import {
-  qqAutoRefreshOptions,
-  useQQAutoRefresh,
-  useQQReadActivity,
-} from '../../hooks/useQQAutoRefresh';
+import { useQQAutoRefresh, useQQReadActivity } from '../../hooks/useQQAutoRefresh';
 import type { QQWriteBinding } from '../../hooks/useQQWriteSession';
 import { groupNoticeReadId, type NoticeOperation } from '../../lib/contactNotice';
 import { createUnreadTargetRefresh } from '../../lib/unreadRefresh';
@@ -17,7 +13,7 @@ import { useQQAction } from './shared.shared';
 export function useNoticeOperations(group: boolean, open: boolean) {
   const a = useQQAction(`requests:${group ? 'group' : 'friend'}`);
   const activity = useQQAutoRefresh(open && a.available);
-  const options = group ? { ...activity, retry: false, refetchOnWindowFocus: false } : activity;
+  const options = { ...activity, retry: false, refetchOnWindowFocus: false };
   const normal = trpc.account.qqActions.requests.useQuery(
     { ...a.binding!, kind: group ? 'group' : 'friend' },
     options,
@@ -41,7 +37,9 @@ export function useNoticeOperations(group: boolean, open: boolean) {
   return { operations, error: normal.error?.message || filtered.error?.message };
 }
 
-/** 导航和面板共用在线快照，只有可见工作区定期补读。 */
+const DOUBT_FRIEND_STALE_MS = 5 * 60_000;
+
+/** 导航和面板共用在线快照，由本地通知与实时推送驱动更新，不再定时后台轮询在线接口。 */
 export function useOnlineNoticeInbox(
   enabled: boolean,
   binding: QQWriteBinding | null,
@@ -53,33 +51,47 @@ export function useOnlineNoticeInbox(
   const [settled, setSettled] = useState<{
     uin: string;
     source: string;
-    revision: number;
   }>();
-  const { enabled: active, revision } = activity;
+  const { enabled: active } = activity;
   useEffect(() => {
     if (!active || foreground || !uin || !source) return;
-    return scheduleBackgroundLoad(() => setSettled({ uin, source, revision }), 600);
-  }, [active, foreground, uin, source, revision]);
-  const ready =
-    active &&
-    (foreground ||
-      (settled?.revision === revision && settled.uin === uin && settled.source === source));
-  const options = {
-    ...qqAutoRefreshOptions(ready),
+    if (settled?.uin === uin && settled?.source === source) return;
+    return scheduleBackgroundLoad(() => setSettled({ uin, source }), 600);
+  }, [active, foreground, uin, source, settled?.uin, settled?.source]);
+  const ready = active && (foreground || (settled?.uin === uin && settled?.source === source));
+  const localOptions = {
+    enabled: ready,
+    retry: false,
     staleTime: 15_000,
     refetchOnWindowFocus: foreground,
     refetchOnReconnect: foreground,
     refetchOnMount: true,
-    refetchInterval: ready ? 60_000 : false,
+    refetchInterval: false,
+  } as const;
+  const onlineOptions = {
+    enabled: ready,
+    retry: false,
+    staleTime: DOUBT_FRIEND_STALE_MS,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: foreground,
+    refetchOnMount: foreground,
+    refetchInterval: false,
   } as const;
   const normal = trpc.account.qqActions.requestInbox.useQuery(
     { ...binding!, kind: 'friend' },
-    options,
+    localOptions,
   );
   const filtered = trpc.account.qqActions.requestInbox.useQuery(
     { ...binding!, kind: 'doubtFriend' },
-    options,
+    onlineOptions,
   );
+  const wasForeground = useRef(foreground);
+  useEffect(() => {
+    const entered = foreground && !wasForeground.current;
+    wasForeground.current = foreground;
+    if (entered && ready && filtered.isStale && !filtered.isFetching)
+      void filtered.refetch({ cancelRefetch: false });
+  }, [foreground, ready, filtered.isStale, filtered.isFetching, filtered.refetch]);
   const operations = useMemo<NoticeOperation[]>(
     () => [
       ...(normal.data?.operations ?? []).map((r): NoticeOperation => ({ ...r, kind: 'friend' })),
