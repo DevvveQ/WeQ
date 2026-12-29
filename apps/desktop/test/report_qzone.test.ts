@@ -275,4 +275,22 @@ describe('年度报告 QQ 空间拉取缓存与节流', () => {
     expect(y2025.map((p) => p.tid)).toEqual(['p2025']);
     expect(getQzoneMsgList).toHaveBeenCalledTimes(2);
   });
+
+  it('服务端尾页重复返回同一批说说时保留已拉取数据降级展示，不整页报死', async () => {
+    const now = () => Date.UTC(2026, 11, 29, 6, 0, 0);
+    const page1 = Array.from({ length: 20 }, (_, i) =>
+      makeEmotion(`dup-${i}`, Date.UTC(2026, 5, 20) / 1000 - i * 60),
+    );
+    const getQzoneMsgList = vi.fn(async () => ({ total: 40, list: page1 }));
+    const cap = createReportQzoneCapability(
+      { getQzoneMsgList, getQzoneLikes: vi.fn(async () => []) } as never,
+      '10001',
+      () => true,
+      { likeDelayMs: 0, now },
+    );
+
+    const posts = await cap.fetchPosts(0, 0);
+    expect(posts).toHaveLength(20);
+    expect(getQzoneMsgList).toHaveBeenCalledTimes(2);
+  });
 });

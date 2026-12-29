@@ -25,12 +25,28 @@ const QZONE_MAX_IMAGES = 9;
 
 type PageDataTask = {
   report: AccountServices['annualReport'];
+  year: number;
+  priority: 'foreground' | 'background';
+  demoted: boolean;
   controller: AbortController;
   task: Promise<Awaited<ReturnType<AccountServices['annualReport']['getPageData']>>>;
 };
 
 /** 单页请求只取消自己；任务完成后按 requestId 清理，避免影响同页其他请求。 */
 const pageDataTasks = new Map<string, PageDataTask>();
+
+function cancelStaleYearTasks(
+  report: AccountServices['annualReport'],
+  activeYear: number,
+  options: { backgroundOnly?: boolean } = {},
+): void {
+  for (const [requestId, entry] of pageDataTasks) {
+    if (entry.report !== report || entry.year === activeYear) continue;
+    if (options.backgroundOnly && entry.priority === 'foreground' && !entry.demoted) continue;
+    pageDataTasks.delete(requestId);
+    entry.controller.abort();
+  }
+}
 /** 每个空间分享任务独立取消；进入发表阶段后先撤下按钮再丢弃控制器。 */
 const qzoneShareControllers = new Map<string, AbortController>();
 
@@ -444,7 +460,15 @@ export const annualReportRouter = router({
         })
         .optional(),
     )
-    .query(({ input }) => requireServices(input).annualReport.getManifest(input?.year)),
+    .query(async ({ input }) => {
+      const report = requireServices(input).annualReport;
+      const manifest = await report.getManifest(input?.year);
+      // 主报告切年或 HMR 重载后立即清掉旧年份遗留的在途请求，防止旧年重查询持续占死数据库。
+      if (!input?.reportInstance) {
+        cancelStaleYearTasks(report, manifest.year);
+      }
+      return manifest;
+    }),
 
   /** 可选口径：`0`（历史以来）+ 发出过至少一条消息的年份。 */
   getAvailableYears: procedure.query(() => requireServices().annualReport.getAvailableYears()),
@@ -462,6 +486,11 @@ export const annualReportRouter = router({
     )
     .query(({ input }) => {
       const report = requireServices(input).annualReport;
+      const priority = input.priority ?? 'background';
+      if (priority === 'foreground') {
+        // 新年份前台请求到来时立即终止旧年份后台/降权重查询，防止饥饿卡死。
+        cancelStaleYearTasks(report, input.year, { backgroundOnly: true });
+      }
       if (!input.requestId) {
         return input.priority
           ? report.getPageData(input.year, input.pageId, { priority: input.priority })
@@ -474,7 +503,14 @@ export const annualReportRouter = router({
         signal: controller.signal,
         ...(input.priority ? { priority: input.priority } : {}),
       });
-      const entry: PageDataTask = { report, controller, task };
+      const entry: PageDataTask = {
+        report,
+        year: input.year,
+        priority,
+        demoted: false,
+        controller,
+        task,
+      };
       pageDataTasks.set(input.requestId, entry);
       void task.then(
         () => {
@@ -493,6 +529,9 @@ export const annualReportRouter = router({
     .mutation(({ input }) => {
       const entry = pageDataTasks.get(input.requestId);
       if (!entry || entry.controller.signal.aborted) return { promoted: false };
+      entry.priority = 'foreground';
+      entry.demoted = false;
+      cancelStaleYearTasks(entry.report, entry.year, { backgroundOnly: true });
       return { promoted: entry.report.promotePageData(entry.controller.signal) };
     }),
 
@@ -502,6 +541,8 @@ export const annualReportRouter = router({
     .mutation(({ input }) => {
       const entry = pageDataTasks.get(input.requestId);
       if (!entry || entry.controller.signal.aborted) return { demoted: false };
+      entry.priority = 'background';
+      entry.demoted = true;
       return { demoted: entry.report.demotePageData(entry.controller.signal) };
     }),
 
@@ -511,6 +552,7 @@ export const annualReportRouter = router({
     .mutation(({ input }) => {
       const entry = pageDataTasks.get(input.requestId);
       if (!entry) return { cancelled: false };
+      pageDataTasks.delete(input.requestId);
       entry.controller.abort();
       return { cancelled: true };
     }),

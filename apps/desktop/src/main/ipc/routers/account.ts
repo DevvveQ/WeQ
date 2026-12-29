@@ -6728,11 +6728,12 @@ export const accountRouter = router({
         form: input.form,
         label: input.label,
       });
-      services.annualReport.clearCache();
       try {
         await refreshHistoryDeviceOverride(services, input.subAppId);
       } catch (error) {
         console.warn('[设备标注] 刷新客户端历史索引失败', input.subAppId, error);
+      } finally {
+        services.annualReport.clearCache();
       }
       return saved;
     }),
@@ -6751,11 +6752,12 @@ export const accountRouter = router({
       const deleted = getClientBuildOverrideStore(requirePlatform().appDataRoot()).deleteOverride(
         input.subAppId,
       );
-      services.annualReport.clearCache();
       try {
         await refreshHistoryDeviceOverride(services, input.subAppId);
       } catch (error) {
         console.warn('[设备标注] 清除标注后刷新客户端历史索引失败', input.subAppId, error);
+      } finally {
+        services.annualReport.clearCache();
       }
       return deleted;
     }),

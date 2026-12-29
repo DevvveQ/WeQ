@@ -294,7 +294,11 @@ export function createReportQzoneCapability(
         },
       );
     } catch (error) {
-      if (error instanceof QzonePaginationError && error.reason === 'page-limit') {
+      if (
+        error instanceof QzonePaginationError &&
+        (error.reason === 'page-limit' ||
+          (error.reason === 'repeated-page' && error.partialRows.length > 0))
+      ) {
         emotions = [...error.partialRows].sort((a, b) => b.time - a.time);
         pageLimitReached = true;
       } else {

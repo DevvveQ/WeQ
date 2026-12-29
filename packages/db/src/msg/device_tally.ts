@@ -1,7 +1,86 @@
+import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
 import { inferOfflineClientClusterFromBlob, type OfflineClientClusterScope } from '@weq/codec';
-import type { SqlValue } from '@weq/native';
+import type { SqlRow, SqlValue } from '@weq/native';
+import { databaseRequestSignal } from '../query_schedule';
 import type { QqDb } from '../qq_db';
 import type { ClientClusterCounts, ClientClusterTally, PeerClusterTally } from './types';
+
+/** 走时间索引分片时每片目标行数；小于该值一次查完，大表自动切片防单句超时。 */
+const TIME_SLICE_TARGET_ROWS = 60_000;
+const MAX_TIME_SLICES = 366;
+/** 无时间索引或全历史扫描时按 rowid 顺序分块的初始/最小块大小。 */
+const ROWID_CHUNK_SIZE = 40_000;
+const MIN_ROWID_CHUNK_SIZE = 256;
+
+function isExecutionTimeout(error: unknown): boolean {
+  return error instanceof Error && error.message.includes('database_query_execution_timeout');
+}
+
+function indexedByClause(indexName: string): string {
+  return ` INDEXED BY "${indexName.replaceAll('"', '""')}"`;
+}
+
+function bytesKey(bytes: Uint8Array | undefined): string {
+  if (!bytes || bytes.byteLength === 0) return '';
+  return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('latin1');
+}
+
+function mergeC2cRawRows(
+  acc: Map<string, RawC2cClientClusterRow>,
+  rows: SqlRow[],
+  hasPeer: boolean,
+  offset = 0,
+): void {
+  for (const row of rows) {
+    const blob = row[offset + 1];
+    const count = Number(row[offset + 2] ?? 0);
+    if (!(blob instanceof Uint8Array) || blob.byteLength === 0 || count <= 0) continue;
+    const peerUid = hasPeer
+      ? typeof row[offset] === 'string'
+        ? (row[offset] as string)
+        : row[offset] == null
+          ? ''
+          : String(row[offset])
+      : '';
+    const isFirst = Boolean(Number(row[offset + 3]));
+    const promptBody =
+      row[offset + 4] instanceof Uint8Array ? (row[offset + 4] as Uint8Array) : undefined;
+    const key = `${peerUid}\0${bytesKey(blob)}\0${isFirst ? 1 : 0}\0${bytesKey(promptBody)}`;
+    const existing = acc.get(key);
+    if (existing) {
+      existing.count += count;
+    } else {
+      acc.set(key, {
+        peerUid,
+        blob,
+        count,
+        isFirst,
+        ...(promptBody ? { promptBody } : {}),
+      });
+    }
+  }
+}
+
+function mergeGroupRawRows(
+  acc: Map<string, RawGroupClientClusterRow>,
+  rows: SqlRow[],
+  offset = 0,
+): void {
+  for (const row of rows) {
+    const blob = row[offset];
+    const count = Number(row[offset + 1] ?? 0);
+    if (!(blob instanceof Uint8Array) || blob.byteLength === 0 || count <= 0) continue;
+    const msgType = Number(row[offset + 2]);
+    const subType = Number(row[offset + 3]);
+    const key = `${bytesKey(blob)}\0${msgType}\0${subType}`;
+    const existing = acc.get(key);
+    if (existing) {
+      existing.count += count;
+    } else {
+      acc.set(key, { blob, count, msgType, subType });
+    }
+  }
+}
 
 // 只将短提示候选交给 codec 核对全文，避免历史扫描传输所有私聊文本。
 const promptBody = `CASE WHEN length("40800") <= 512 AND instr("40800", CAST('请' AS BLOB)) > 0 THEN "40800" END`;
@@ -58,6 +137,12 @@ export type RawGroupClientClusterRow = {
 
 /**
  * 仅执行 `GROUP BY` SQL 读取原始 `40801` 分组，供 Worker 线程异步做离线端簇推断。
+ *
+ * - 带时间窗口且存在 `40050` 前导索引时显式 `INDEXED BY`，避免 SQLite 误选
+ *   `(40011, 40012, ...)` 复合索引把极小年份拖成千万级全表扫描；行数超过阈值时按
+ *   时间子窗分片并在超时时二分细化，片间检查 `AbortSignal`；
+ * - 无时间索引或全历史窗口时改走 `rowid` 顺序 `MATERIALIZED` 分块扫描，遇到执行超时
+ *   自动缩块重试，绝不单句扫爆千万行。
  */
 export async function readRawClientClusterGroups(
   db: QqDb,
@@ -65,6 +150,9 @@ export async function readRawClientClusterGroups(
   scope: OfflineClientClusterScope,
   opts: { startTime?: number; endTime?: number } = {},
 ): Promise<RawC2cClientClusterRow[] | RawGroupClientClusterRow[]> {
+  const signal = databaseRequestSignal();
+  signal?.throwIfAborted();
+
   const columns = await db.tableColumns(table);
   if (
     !columns.has('40013') ||
@@ -75,70 +163,274 @@ export async function readRawClientClusterGroups(
     return [];
   }
 
-  const conditions = [
+  const baseConditions = [
     `"40013" = 0`,
     scope === 'c2c'
       ? `("40011" = 2 AND "40012" = 1)`
       : `(("40011" = 2 AND "40012" = 1) OR ("40011" = 9 AND "40012" = 33))`,
     `length("40801") > 0`,
   ];
-  const params: SqlValue[] = [];
-  if (opts.startTime != null && opts.startTime > 0) {
-    conditions.push(`"40050" >= ?`);
-    params.push(BigInt(opts.startTime));
-  }
-  if (opts.endTime != null && opts.endTime > 0) {
-    conditions.push(`"40050" < ?`);
-    params.push(BigInt(opts.endTime));
-  }
+  const hasTimeCol = columns.has('40050');
+  const startTime =
+    hasTimeCol && opts.startTime != null && opts.startTime > 0 ? opts.startTime : undefined;
+  const endTime = hasTimeCol && opts.endTime != null && opts.endTime > 0 ? opts.endTime : undefined;
 
-  const filter = conditions.join(' AND ');
-  if (scope === 'c2c') {
-    const hasPeer = columns.has('40021');
-    const first = columns.has('40003') && columns.has('40005') ? '("40003"=1 AND "40005"=1)' : '0';
-    const sql = `SELECT ${hasPeer ? '"40021"' : "''"}, "40801", COUNT(*), ${first},
-      ${columns.has('40800') ? promptBody : 'NULL'} FROM ${table} WHERE ${filter} GROUP BY 1,2,4,5`;
-    const rows = await db.query(sql, params);
-    const out: RawC2cClientClusterRow[] = [];
-    for (const row of rows) {
-      const blob = row[1];
-      const count = Number(row[2] ?? 0);
-      if (!(blob instanceof Uint8Array) || blob.byteLength === 0 || count <= 0) continue;
-      out.push({
-        peerUid: hasPeer
-          ? typeof row[0] === 'string'
-            ? row[0]
-            : row[0] == null
-              ? ''
-              : String(row[0])
-          : '',
-        blob,
-        count,
-        isFirst: Boolean(Number(row[3])),
-        ...(row[4] instanceof Uint8Array ? { promptBody: row[4] } : {}),
-      });
+  const hasPeer = scope === 'c2c' && columns.has('40021');
+  const hasBody = scope === 'c2c' && columns.has('40800');
+  const firstExpr =
+    scope === 'c2c' && columns.has('40003') && columns.has('40005')
+      ? '("40003"=1 AND "40005"=1)'
+      : '0';
+
+  const c2cAcc = new Map<string, RawC2cClientClusterRow>();
+  const groupAcc = new Map<string, RawGroupClientClusterRow>();
+
+  const runDirectQuery = async (
+    windowStart: number | undefined,
+    windowEnd: number | undefined,
+    indexClause: string,
+  ): Promise<void> => {
+    signal?.throwIfAborted();
+    const conditions = [...baseConditions];
+    const params: SqlValue[] = [];
+    if (windowStart !== undefined) {
+      conditions.push(`"40050" >= ?`);
+      params.push(BigInt(windowStart));
     }
-    return out;
+    if (windowEnd !== undefined) {
+      conditions.push(`"40050" < ?`);
+      params.push(BigInt(windowEnd));
+    }
+    const filter = conditions.join(' AND ');
+    if (scope === 'c2c') {
+      const sql = `SELECT ${hasPeer ? '"40021"' : "''"}, "40801", COUNT(*), ${firstExpr},
+        ${hasBody ? promptBody : 'NULL'} FROM ${table}${indexClause} WHERE ${filter} GROUP BY 1,2,4,5`;
+      const rows = await db.query(sql, params);
+      mergeC2cRawRows(c2cAcc, rows, hasPeer);
+      return;
+    }
+    const rows = await db.query(
+      `SELECT "40801", COUNT(*), "40011", "40012" FROM ${table}${indexClause} WHERE ${filter}
+       GROUP BY "40801", "40011", "40012"`,
+      params,
+    );
+    mergeGroupRawRows(groupAcc, rows);
+  };
+
+  const runRowidChunked = async (
+    windowStart: number | undefined,
+    windowEnd: number | undefined,
+  ): Promise<void> => {
+    signal?.throwIfAborted();
+    const maxRow = (await db.query(`SELECT MAX(rowid) FROM ${table}`))[0]?.[0];
+    if (maxRow == null) return;
+    const endRowId = BigInt(maxRow as bigint);
+
+    const conditions = [...baseConditions];
+    const timeParams: SqlValue[] = [];
+    if (windowStart !== undefined) {
+      conditions.push(`"40050" >= ?`);
+      timeParams.push(BigInt(windowStart));
+    }
+    if (windowEnd !== undefined) {
+      conditions.push(`"40050" < ?`);
+      timeParams.push(BigInt(windowEnd));
+    }
+    const filter = conditions.join(' AND ');
+    const timeSelect = hasTimeCol ? ',"40050"' : '';
+
+    let cursor: SqlValue | undefined;
+    let limit = ROWID_CHUNK_SIZE;
+    let deadline = performance.now() + 16;
+
+    for (;;) {
+      signal?.throwIfAborted();
+      const rowidWhere = cursor === undefined ? 'rowid <= ?' : 'rowid <= ? AND rowid > ?';
+      const rowidParams: SqlValue[] =
+        cursor === undefined ? [endRowId, BigInt(limit)] : [endRowId, cursor, BigInt(limit)];
+
+      let rows: SqlRow[];
+      try {
+        if (scope === 'c2c') {
+          const sql = `WITH page AS MATERIALIZED (
+              SELECT rowid, ${hasPeer ? '"40021" AS peer' : "'' AS peer"}, "40011", "40012", "40013"${timeSelect}, "40801",
+                     ${firstExpr} AS is_first, ${hasBody ? promptBody : 'NULL'} AS prompt_body
+              FROM ${table}
+              WHERE ${rowidWhere}
+              ORDER BY rowid ASC
+              LIMIT ?
+            )
+            SELECT 0 AS kind, peer, "40801", COUNT(*), is_first, prompt_body, NULL AS last_rowid
+            FROM page
+            WHERE ${filter}
+            GROUP BY peer, "40801", is_first, prompt_body
+            UNION ALL
+            SELECT 1 AS kind, NULL, NULL, COUNT(*), NULL, NULL, MAX(rowid) AS last_rowid
+            FROM page`;
+          rows = await db.query(sql, [...rowidParams, ...timeParams]);
+        } else {
+          const sql = `WITH page AS MATERIALIZED (
+              SELECT rowid, "40011", "40012", "40013"${timeSelect}, "40801"
+              FROM ${table}
+              WHERE ${rowidWhere}
+              ORDER BY rowid ASC
+              LIMIT ?
+            )
+            SELECT 0 AS kind, "40801", COUNT(*), "40011", "40012", NULL AS last_rowid
+            FROM page
+            WHERE ${filter}
+            GROUP BY "40801", "40011", "40012"
+            UNION ALL
+            SELECT 1 AS kind, NULL, COUNT(*), NULL, NULL, MAX(rowid) AS last_rowid
+            FROM page`;
+          rows = await db.query(sql, [...rowidParams, ...timeParams]);
+        }
+      } catch (error) {
+        if (isExecutionTimeout(error) && limit > MIN_ROWID_CHUNK_SIZE) {
+          limit = Math.max(MIN_ROWID_CHUNK_SIZE, Math.floor(limit / 2));
+          await yieldToEventLoop(undefined, { signal });
+          continue;
+        }
+        throw error;
+      }
+
+      let scanned = 0;
+      let lastRowId: SqlValue | undefined;
+      const dataRows: SqlRow[] = [];
+      const lastCol = scope === 'c2c' ? 6 : 5;
+      const countCol = scope === 'c2c' ? 3 : 2;
+      for (const row of rows) {
+        if (Number(row[0]) === 1) {
+          scanned = Number(row[countCol] ?? 0);
+          lastRowId = row[lastCol];
+        } else {
+          dataRows.push(row);
+        }
+      }
+      if (scope === 'c2c') mergeC2cRawRows(c2cAcc, dataRows, hasPeer, 1);
+      else mergeGroupRawRows(groupAcc, dataRows, 1);
+
+      if (
+        scanned === 0 ||
+        lastRowId === null ||
+        lastRowId === undefined ||
+        scanned < limit ||
+        BigInt(lastRowId as bigint) >= endRowId
+      ) {
+        break;
+      }
+      cursor = lastRowId;
+      if (performance.now() >= deadline) {
+        await yieldToEventLoop(undefined, { signal });
+        deadline = performance.now() + 16;
+      }
+    }
+  };
+
+  const hasWindow = startTime !== undefined || endTime !== undefined;
+  const timeIndex = hasWindow ? await db.findIndexPrefix(table, ['40050']) : undefined;
+
+  if (timeIndex) {
+    const indexClause = indexedByClause(timeIndex);
+    const hasSrcIndex = (await db.findIndexPrefix(table, ['40050', '40013'])) === timeIndex;
+    const countConds: string[] = [];
+    const countParams: SqlValue[] = [];
+    if (startTime !== undefined) {
+      countConds.push(`"40050" >= ?`);
+      countParams.push(BigInt(startTime));
+    }
+    if (endTime !== undefined) {
+      countConds.push(`"40050" < ?`);
+      countParams.push(BigInt(endTime));
+    }
+    if (hasSrcIndex) countConds.push(`"40013" = 0`);
+
+    const countRows = await db.query(
+      `SELECT COUNT(*) FROM ${table}${indexClause} WHERE ${countConds.join(' AND ')}`,
+      countParams,
+    );
+    const estimated = Number(countRows[0]?.[0] ?? 0);
+    if (estimated <= 0) return [];
+
+    let needsSlicing = estimated > TIME_SLICE_TARGET_ROWS;
+    if (!needsSlicing) {
+      try {
+        await runDirectQuery(startTime, endTime, indexClause);
+        return scope === 'c2c' ? [...c2cAcc.values()] : [...groupAcc.values()];
+      } catch (error) {
+        if (!isExecutionTimeout(error)) throw error;
+        needsSlicing = true;
+      }
+    }
+
+    if (needsSlicing) {
+      let lo = startTime;
+      if (lo === undefined) {
+        const minConds = [`"40050" > 0`];
+        const minParams: SqlValue[] = [];
+        if (endTime !== undefined) {
+          minConds.push(`"40050" < ?`);
+          minParams.push(BigInt(endTime));
+        }
+        const minRows = await db.query(
+          `SELECT MIN("40050") FROM ${table}${indexClause} WHERE ${minConds.join(' AND ')}`,
+          minParams,
+        );
+        const minVal = minRows[0]?.[0];
+        if (minVal == null) return [];
+        lo = Number(minVal);
+      }
+      let hi = endTime;
+      if (hi === undefined) {
+        const maxRows = await db.query(
+          `SELECT MAX("40050") FROM ${table}${indexClause} WHERE "40050" >= ?`,
+          [BigInt(lo)],
+        );
+        const maxVal = maxRows[0]?.[0];
+        if (maxVal == null) return [];
+        hi = Number(maxVal) + 1;
+      }
+      if (hi <= lo) return [];
+
+      const span = hi - lo;
+      const sliceCount = Math.max(
+        2,
+        Math.min(MAX_TIME_SLICES, Math.min(span, Math.ceil(estimated / TIME_SLICE_TARGET_ROWS))),
+      );
+      const step = Math.max(1, Math.ceil(span / sliceCount));
+      const stack: Array<[number, number]> = [];
+      for (let cursor = lo; cursor < hi; cursor += step) {
+        stack.push([cursor, Math.min(hi, cursor + step)]);
+      }
+      stack.reverse();
+
+      let deadline = performance.now() + 16;
+      while (stack.length > 0) {
+        signal?.throwIfAborted();
+        const [sliceStart, sliceEnd] = stack.pop()!;
+        try {
+          await runDirectQuery(sliceStart, sliceEnd, indexClause);
+        } catch (error) {
+          if (!isExecutionTimeout(error)) throw error;
+          if (sliceEnd - sliceStart > 1) {
+            const mid = sliceStart + Math.floor((sliceEnd - sliceStart) / 2);
+            stack.push([mid, sliceEnd]);
+            stack.push([sliceStart, mid]);
+          } else {
+            await runRowidChunked(sliceStart, sliceEnd);
+          }
+        }
+        if (performance.now() >= deadline) {
+          await yieldToEventLoop(undefined, { signal });
+          deadline = performance.now() + 16;
+        }
+      }
+      return scope === 'c2c' ? [...c2cAcc.values()] : [...groupAcc.values()];
+    }
   }
 
-  const rows = await db.query(
-    `SELECT "40801", COUNT(*), "40011", "40012" FROM ${table} WHERE ${filter}
-     GROUP BY "40801", "40011", "40012"`,
-    params,
-  );
-  const out: RawGroupClientClusterRow[] = [];
-  for (const row of rows) {
-    const blob = row[0];
-    const count = Number(row[1] ?? 0);
-    if (!(blob instanceof Uint8Array) || blob.byteLength === 0 || count <= 0) continue;
-    out.push({
-      blob,
-      count,
-      msgType: Number(row[2]),
-      subType: Number(row[3]),
-    });
-  }
-  return out;
+  await runRowidChunked(startTime, endTime);
+  return scope === 'c2c' ? [...c2cAcc.values()] : [...groupAcc.values()];
 }
 
 /** 纯内存对 `readRawClientClusterGroups` 输出做 `40801` 离线端簇推断与聚合（可运行在 Worker 中）。 */
