@@ -40,6 +40,7 @@ import {
   getSignPolicyRegistry,
   getSignPolicyRuntime,
   prefetchSignPolicy,
+  refreshPidSignPolicy,
   refreshSignPolicyPath,
   resetSignPolicyRuntimeForTests,
   resolveNativeSignScanner,
@@ -1437,8 +1438,15 @@ describe('D2 换包首包、退避隔离与共享在途任务', () => {
     return { runtime, policy };
   }
 
-  it('bind 同键/新键、prefetch、refresh、缺失路径收到通知后同步回落内置并保留旧 view', async () => {
-    for (const action of ['rebind', 'newkey', 'prefetch', 'refresh', 'missing'] as const) {
+  it('bind 同键/新键、prefetch、refreshKey/refreshPath、缺失路径收到通知后同步回落内置并保留旧 view', async () => {
+    for (const action of [
+      'rebind',
+      'newkey',
+      'prefetch',
+      'refreshKey',
+      'refresh',
+      'missing',
+    ] as const) {
       resetSignPolicyRuntimeForTests();
       const root = makeRoot();
       const wrapper = join(root, 'wrapper.node');
@@ -1474,6 +1482,7 @@ describe('D2 换包首包、退避隔离与共享在途任务', () => {
       if (action === 'rebind') bindPidSignPolicy(1, wrapper);
       else if (action === 'newkey') bindPidSignPolicy(3, wrapper);
       else if (action === 'prefetch') prefetchSignPolicy(wrapper);
+      else if (action === 'refreshKey') refreshPidSignPolicy(1, null);
       else if (action === 'refresh') void refreshSignPolicyPath(wrapper);
       else bindPidSignPolicy(1, wrapper);
 
@@ -1584,6 +1593,38 @@ describe('D2 换包首包、退避隔离与共享在途任务', () => {
     expect(getSignPolicyRuntime()!.getBinding('pid:12')?.lastError).toBeUndefined();
     expect(getSignPolicyRuntime()!.getBinding('pid:12')?.retryAt).toBeUndefined();
     expect(viewForPidSignPolicy(12)?.resolve(NEW_CMD)).toEqual({ needSign: true, mode: 2 });
+
+    // 持续变化（含普通 Error 但文件指纹已变）：递增有界延迟，不忙循环，稳定后自动落地。
+    resetSignPolicyRuntimeForTests();
+    const burstRoot = makeRoot();
+    const burstWrapper = join(burstRoot, 'wrapper.node');
+    writeWrapper(burstWrapper, 'burst-start');
+    const callTimes: number[] = [];
+    let burstCalls = 0;
+    const changingScanner: ScanSignListFn = async (path, target) => {
+      callTimes.push(Date.now());
+      burstCalls += 1;
+      if (burstCalls <= 4) {
+        writeWrapper(path, `burst-change-${burstCalls}`);
+        throw new Error('wrapper metadata changed during scan');
+      }
+      return scanResult(path, { target, mode2: [NEW_CMD], mode3: [] });
+    };
+    configureSignPolicyRuntime({
+      appDataRoot: burstRoot,
+      target: TARGET,
+      expectedScannerVersion: 'test-1',
+      scanSignList: changingScanner,
+      retryBaseMs: 60_000,
+    });
+    bindPidSignPolicy(13, burstWrapper);
+    await getSignPolicyRuntime()!.whenIdle();
+    await waitFor(() => viewForPidSignPolicy(13)?.source === 'scan');
+    expect(burstCalls).toBe(5);
+    // 连续变化延迟序列 0/10/20/40ms，至少能观察到后段退让。
+    expect(callTimes[4]! - callTimes[0]!).toBeGreaterThanOrEqual(60);
+    expect(getSignPolicyRuntime()!.getBinding('pid:13')?.lastError).toBeUndefined();
+    expect(viewForPidSignPolicy(13)?.resolve(NEW_CMD)).toEqual({ needSign: true, mode: 2 });
   });
 
   it('同文件在途任务共享：100 绑定/预取绑定只哈希一次只扫一次；追加消费者失败进入退避', async () => {
@@ -1617,6 +1658,38 @@ describe('D2 换包首包、退避隔离与共享在途任务', () => {
           expect(policy.viewForSession(i).source).toBe('scan');
         }
       } finally {
+        runtime.dispose();
+      }
+    }
+
+    // 只读缓存目录（真实落盘/锁不可用）：仍共享内存结果，只扫一次。
+    {
+      const root = makeRoot();
+      const wrapper = join(root, 'wrapper.node');
+      writeWrapper(wrapper, wrapperContent);
+      const paused = pausableScanner();
+      let digestEvents = 0;
+      const { runtime, policy } = coreRuntime(root, {
+        retryBaseMs: 60_000,
+        log: (_level, event) => {
+          if (event === 'sign-policy-observed-digest') digestEvents += 1;
+        },
+      });
+      chmodSync(root, 0o500);
+      try {
+        for (let i = 1; i <= 100; i += 1) {
+          runtime.bind(String(i), { target, wrapperPath: wrapper, scanner: paused.scan });
+        }
+        await waitFor(() => paused.calls.length === 1);
+        paused.calls[0]!.resolve(scanResult(wrapper, { target, mode2: [DYNAMIC_CMD], mode3: [] }));
+        await runtime.whenIdle();
+        expect(paused.spy).toHaveBeenCalledTimes(1);
+        expect(digestEvents).toBe(1);
+        for (let i = 1; i <= 100; i += 1) {
+          expect(policy.viewForSession(i).source).toBe('scan');
+        }
+      } finally {
+        chmodSync(root, 0o700);
         runtime.dispose();
       }
     }
