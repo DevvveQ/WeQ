@@ -18,6 +18,16 @@ export function canonicalContactValue(value: unknown): string {
   return JSON.stringify(value);
 }
 
+export type ContactHistoryTimeKind = 'evidenced' | 'observed_window' | 'last_observed';
+
+export interface ContactHistoryOptions {
+  maxLatestCacheEntries?: number;
+  maxRosterSnapshots?: number;
+  maxThumbnailBytes?: number;
+  minFreeBytesForCompaction?: number;
+  freeBytesOverride?: number;
+}
+
 export interface ContactObservation {
   entity: string;
   category: string;
@@ -27,6 +37,7 @@ export interface ContactObservation {
   value: unknown;
   at?: number;
   avatarContentHash?: string;
+  avatarThumbnailBytes?: Uint8Array;
   /** 仅原地保留最新一份快照供离线回退，不追加 versions 或 content 历史链。 */
   latestOnly?: boolean;
 }
@@ -42,6 +53,77 @@ export interface ContactHistoryRow {
 export interface ContactHistoryVersion extends ContactHistoryRow {
   value: unknown;
   observedValue?: unknown;
+}
+export interface ContactFieldVersionRow {
+  id: number;
+  first_at: number;
+  last_at: number;
+  value: unknown;
+  previous_last_at?: number | null;
+  evidenced_at?: number | null;
+  time_kind?: ContactHistoryTimeKind;
+}
+export interface FormerNameMatch {
+  entity: string;
+  memberUid: string;
+  kind: string;
+  value: string;
+  firstObservedAt: number;
+  lastObservedAt: number;
+  versionId: number;
+  isCurrent: boolean;
+  timeKind: 'last_observed';
+}
+export interface DepartedGroupMember {
+  uid: string;
+  uin: string;
+  nick: string;
+  card: string;
+  role: number;
+  firstObservedAt: number;
+  lastInGroupAt: number;
+  departedObservedAt: number | null;
+  evidencedJoinAt: number | null;
+  evidencedLastSpeakAt: number | null;
+  timeKind: 'observed_window' | 'last_observed';
+}
+export interface GroupLastInRecord {
+  collectionState: 'collected' | 'uncollected';
+  status: 'present' | 'left' | 'unknown' | 'uncollected';
+  uid?: string;
+  uin?: string;
+  nick?: string;
+  card?: string;
+  role?: number;
+  firstObservedAt?: number;
+  lastInGroupAt?: number;
+  departedObservedAt?: number | null;
+  evidencedJoinAt?: number | null;
+  evidencedLastSpeakAt?: number | null;
+  timeKind?: 'observed_window' | 'last_observed';
+}
+export interface GroupMembershipChangeEvent {
+  id: number;
+  groupCode: string;
+  uid: string;
+  uin: string;
+  eventType: 'join' | 'leave' | 'admin_grant' | 'admin_revoke' | 'owner_change';
+  oldRole: number | null;
+  newRole: number | null;
+  previousObservedAt: number;
+  observedAt: number;
+  evidencedAt: number | null;
+  versionId: number;
+  detail: string | null;
+  timeKind: 'evidenced' | 'observed_window';
+}
+export interface ContactHistoryReclaimResult {
+  beforeBytes: number;
+  afterBytes: number;
+  reclaimedBytes: number;
+  mode: 'compact' | 'pruneHistory';
+  versions: number;
+  contents: number;
 }
 
 /** BigInt、Map、二进制均带类型封装，避免 JSON 丢字段或损失整数精度。 */
@@ -123,36 +205,52 @@ export class ContactHistoryService {
   setAvatarReader(reader: NonNullable<ContactHistoryService['avatarReader']>) {
     this.avatarReader = reader;
   }
-  private async avatarHash(url: string, cachedOnly: boolean) {
+  private async avatarDigest(
+    url: string,
+    cachedOnly: boolean,
+  ): Promise<{ hash: string; bytes?: Uint8Array } | undefined> {
     try {
       const bytes = await this.avatarReader?.(url, cachedOnly);
-      return bytes?.length ? createHash('sha256').update(bytes).digest('hex') : undefined;
+      if (!bytes?.length) return undefined;
+      return {
+        hash: createHash('sha256').update(bytes).digest('hex'),
+        bytes: bytes.length <= 64 * 1024 ? bytes : undefined,
+      };
     } catch {
       // 无法取得图片时保留原始资料，不把地址变化冒充已确认的头像变化。
       return undefined;
     }
+  }
+  private async avatarHash(url: string, cachedOnly: boolean) {
+    return (await this.avatarDigest(url, cachedOnly))?.hash;
   }
   private async fingerprint(input: ContactObservation): Promise<ContactObservation> {
     if (input.latestOnly || !this.avatarReader) return input;
     const avatar = projectContactHistoryFields(input.category, input.value).find(
       ([field]) => field === 'avatar',
     )?.[1];
-    return typeof avatar === 'string' && /^https?:\/\//i.test(avatar)
+    if (typeof avatar !== 'string' || !/^https?:\/\//i.test(avatar)) return input;
+    const digest = await this.avatarDigest(
+      avatar,
+      !/^(profile|getProfile|getBuddy|getBotProfile|exactProfile)$/.test(input.category),
+    );
+    return digest
       ? {
           ...input,
-          avatarContentHash: await this.avatarHash(
-            avatar,
-            !/^(profile|getProfile|getBuddy|getBotProfile|exactProfile)$/.test(input.category),
-          ),
+          avatarContentHash: digest.hash,
+          ...(digest.bytes ? { avatarThumbnailBytes: digest.bytes } : {}),
         }
       : input;
   }
-  constructor(readonly root: string) {
+  constructor(
+    readonly root: string,
+    options?: ContactHistoryOptions,
+  ) {
     this.worker = new Worker(
       `(${contactHistoryWorker.toString()})(${encodeContactValue.toString()},require,${projectContactHistoryFields.toString()},${decodeContactValue.toString()})`,
       {
         eval: true,
-        workerData: { path: join(root, 'history.sqlite') },
+        workerData: { path: join(root, 'history.sqlite'), options },
         execArgv: [],
       },
     );
@@ -382,18 +480,99 @@ export class ContactHistoryService {
     await this.migration;
     await this.drain();
     return this.request<{
-      rows: Array<{ id: number; first_at: number; last_at: number; value: unknown }>;
+      rows: ContactFieldVersionRow[];
       nextBefore: number | null;
     }>('fieldVersions', { entity, field, memberUid, before, limit });
+  }
+  async isRecordingEnabled(): Promise<boolean> {
+    await this.migration;
+    return this.request<boolean>('getRecordingEnabled');
+  }
+  async setRecordingEnabled(enabled: boolean): Promise<boolean> {
+    await this.migration;
+    await this.drain();
+    return this.request<boolean>('setRecordingEnabled', { enabled });
+  }
+  async reclaimSpace(
+    mode: 'compact' | 'pruneHistory' = 'compact',
+    options?: { minFreeBytes?: number },
+  ): Promise<ContactHistoryReclaimResult> {
+    await this.migration;
+    await this.flush();
+    return this.request<ContactHistoryReclaimResult>('reclaimSpace', {
+      mode,
+      ...(options?.minFreeBytes !== undefined ? { minFreeBytes: options.minFreeBytes } : {}),
+    });
+  }
+  async searchFormerNames(input: {
+    keyword: string;
+    entity?: string;
+    kind?: 'nick' | 'remark' | 'card' | 'customTitle' | 'groupName';
+    limit?: number;
+  }): Promise<FormerNameMatch[]> {
+    await this.migration;
+    await this.drain();
+    return this.request<FormerNameMatch[]>('searchFormerNames', input);
+  }
+  async departedMembers(
+    groupCode: string,
+    options?: { keyword?: string; before?: number; limit?: number },
+  ): Promise<{
+    collectionState: 'collected' | 'uncollected';
+    members: DepartedGroupMember[];
+    nextBefore: number | null;
+  }> {
+    await this.migration;
+    await this.drain();
+    return this.request('departedMembers', { groupCode, ...options });
+  }
+  async lastInGroupRecord(groupCode: string, identity: string): Promise<GroupLastInRecord> {
+    await this.migration;
+    await this.drain();
+    return this.request<GroupLastInRecord>('lastInGroupRecord', { groupCode, identity });
+  }
+  async groupMembershipChanges(
+    groupCode: string,
+    options?: {
+      uid?: string;
+      types?: Array<'join' | 'leave' | 'admin_grant' | 'admin_revoke' | 'owner_change'>;
+      before?: number;
+      limit?: number;
+    },
+  ): Promise<{
+    collectionState: 'collected' | 'uncollected';
+    events: GroupMembershipChangeEvent[];
+    nextBefore: number | null;
+  }> {
+    await this.migration;
+    await this.drain();
+    return this.request('groupMembershipChanges', { groupCode, ...options });
+  }
+  async avatarThumbnail(hashHex: string): Promise<Uint8Array | null> {
+    await this.migration;
+    return this.request<Uint8Array | null>('avatarThumbnail', { hash: hashHex });
+  }
+  async avatarThumbnailStats(): Promise<{ count: number; bytes: number; limitBytes: number }> {
+    await this.migration;
+    return this.request('avatarThumbnailStats');
   }
   async saveProjections(rows: ContactMetricRows) {
     await this.migration;
     await this.request('projection', { rows, replace: true });
   }
   async status() {
-    const data = await this.request<{ versions: number; contents: number; bytes: number }>(
-      'status',
-    );
+    const data = await this.request<{
+      schemaVersion: number;
+      recordingEnabled: boolean;
+      versions: number;
+      contents: number;
+      chunks: number;
+      latestCacheEntries: number;
+      activityPoints: number;
+      thumbnailBytes: number;
+      bytes: number;
+      migrationDeferredReason?: string | null;
+    }>('status');
     return {
       ...data,
       migrating: this.migrating,

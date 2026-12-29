@@ -47,6 +47,7 @@ it('清空备注后立即同步已缓存的名片与资料查询并触发失效�
   const uidProfileKey = ['contact-profile', '10001', 'source-a', 'u_peer'];
   const uinProfileKey = ['contact-profile', '10001', 'source-a', '20002'];
   const groupProfileKey = ['group-profile', binding, '123456'];
+  const groupCloudKey = ['contact-cloud-name', binding, 'group', '123456'];
   cache.setQueryData(cloudKey, { name: '昵称', remark: '旧备注' });
   cache.setQueryData(uidProfileKey, { uid: 'u_peer', uin: '20002', remark: '旧备注' });
   cache.setQueryData(uinProfileKey, { uid: 'u_peer', uin: '20002', remark: '旧备注' });
@@ -55,6 +56,7 @@ it('清空备注后立即同步已缓存的名片与资料查询并触发失效�
     groupName: '测试群',
     remark: '旧群备注',
   });
+  cache.setQueryData(groupCloudKey, { name: '测试群', remark: '旧群备注' });
   const invalidateSpy = vi.spyOn(cache, 'invalidateQueries');
 
   syncRemarkQueryCaches(cache, binding, { kind: 'user', uid: 'u_peer', uin: '20002' }, '');
@@ -71,7 +73,9 @@ it('清空备注后立即同步已缓存的名片与资料查询并触发失效�
     groupName: '测试群',
     remark: '',
   });
-  expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['group-profile'] });
+  expect(cache.getQueryData(groupCloudKey)).toEqual({ name: '测试群', remark: '' });
+  expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: groupProfileKey });
+  expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: groupCloudKey });
 
   // 未加载过的缓存项不会被凭空创建
   syncRemarkQueryCaches(cache, binding, { kind: 'user', uid: 'u_unloaded', uin: '30003' }, '');

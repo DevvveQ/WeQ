@@ -467,10 +467,75 @@ export class GroupInfoService {
     return best?.method;
   }
 
-  async joinMethod(member: GroupMember): Promise<MemberJoin['method'] | undefined> {
+  private readonly joinMethodCache = new Map<string, MemberJoin['method']>();
+
+  private rememberJoinMethod(
+    groupCode: string,
+    uid: string,
+    joinTime: number,
+    method: MemberJoin['method'],
+  ): void {
+    const key = `${groupCode}:${uid}:${joinTime}`;
+    this.joinMethodCache.delete(key);
+    this.joinMethodCache.set(key, method);
+    if (this.joinMethodCache.size > 2048) {
+      this.joinMethodCache.delete(this.joinMethodCache.keys().next().value!);
+    }
+    if (this.contactHistory) {
+      void this.contactHistory
+        .capture([
+          {
+            entity: `group:${groupCode}`,
+            category: 'memberJoinMethod',
+            source: 'local',
+            scope: `${uid}:${joinTime}`,
+            completeness: 'complete',
+            value: { uid, joinTime, method },
+            at: Date.now(),
+            latestOnly: true,
+          },
+        ])
+        .catch((error: unknown) => {
+          if (this.contactHistory) this.contactHistory.lastError = String(error);
+        });
+    }
+  }
+
+  async cachedJoinMethod(member: GroupMember): Promise<MemberJoin['method'] | undefined> {
     if (!member.uid || member.memberFlag === 1 || !(member.joinTime > 1)) return;
     const live = this.observedJoinMethod(member);
     if (live) return live;
+    const groupCode = member.groupCode.toString();
+    const cacheKey = `${groupCode}:${member.uid}:${member.joinTime}`;
+    const mem = this.joinMethodCache.get(cacheKey);
+    if (mem) return mem;
+    if (!this.contactHistory) return;
+    const saved = await this.contactHistory
+      .latest({
+        entity: `group:${groupCode}`,
+        category: 'memberJoinMethod',
+        source: 'local',
+        scope: `${member.uid}:${member.joinTime}`,
+      })
+      .catch(() => null);
+    const method =
+      saved?.value && typeof saved.value === 'object'
+        ? Reflect.get(saved.value, 'method')
+        : undefined;
+    if (method === 'invite' || method === 'approve') {
+      this.joinMethodCache.set(cacheKey, method);
+      if (this.joinMethodCache.size > 2048) {
+        this.joinMethodCache.delete(this.joinMethodCache.keys().next().value!);
+      }
+      return method;
+    }
+  }
+
+  async joinMethod(member: GroupMember): Promise<MemberJoin['method'] | undefined> {
+    if (!member.uid || member.memberFlag === 1 || !(member.joinTime > 1)) return;
+    const cached = await this.cachedJoinMethod(member);
+    if (cached) return cached;
+    const groupCode = member.groupCode.toString();
     // 只有明确标出受邀者的结构化入群灰条才算邀请。操作人也可能是审批人。
     const self = {
       uid: this.session.selfUid || undefined,
@@ -479,7 +544,7 @@ export class GroupInfoService {
     let messageError: unknown;
     try {
       const tips = await this.session.groupMsgs.browseRows(
-        member.groupCode.toString(),
+        groupCode,
         { start: member.joinTime - 5, end: member.joinTime + 5 },
         undefined,
         64,
@@ -496,6 +561,7 @@ export class GroupInfoService {
                   (member.uin > 0n && event.member.uin === String(member.uin))),
             )
           ) {
+            this.rememberJoinMethod(groupCode, member.uid, member.joinTime, 'invite');
             return 'invite';
           }
         }
@@ -506,8 +572,10 @@ export class GroupInfoService {
     }
     if (
       await this.session.groupNotifies.approvedJoin(member.groupCode, member.uid, member.joinTime)
-    )
+    ) {
+      this.rememberJoinMethod(groupCode, member.uid, member.joinTime, 'approve');
       return 'approve';
+    }
     if (messageError) throw messageError;
   }
 
@@ -937,6 +1005,7 @@ export class GroupInfoService {
     this.onlineMembersExpiry = undefined;
     this.onlineMembersCache.clear();
     this.memberRoleSnapshots.clear();
+    this.joinMethodCache.clear();
   }
 
   /** 复用完整在线分页，只更新名单，不触发联系人其他指标的观察回调。 */

@@ -60,7 +60,7 @@ export const CONTACT_HISTORY_CAPTURE: readonly Capture[] = [
   { service: 'profile', methods: ['getSelfProfile'], kind: 'friend', source: 'local', self: true },
   {
     service: 'profile',
-    methods: ['nicksByUids', 'botUids'],
+    methods: ['nicksByUids', 'nicksByUins', 'botUids'],
     kind: 'account',
     source: 'local',
     self: true,
@@ -181,6 +181,13 @@ export const CONTACT_HISTORY_CAPTURE: readonly Capture[] = [
     kind: 'group',
     source: 'online',
     page: true,
+  },
+  {
+    service: 'groupInfo',
+    methods: ['getMemberPreview'],
+    kind: 'group',
+    source: 'local',
+    latestOnly: true,
   },
   {
     service: 'groupInfo',
@@ -414,9 +421,13 @@ export function installContactHistoryCapture(
         const category = normalizeHistoryCategory(method);
         const scopeArgs = spec.self || spec.kind === 'account' ? [...args] : args.slice(1);
         if (
-          ['profilesByUids', 'nicksByUids', 'getMembersByUids', 'getMembersByUins'].includes(
-            method,
-          ) &&
+          [
+            'profilesByUids',
+            'nicksByUids',
+            'nicksByUins',
+            'getMembersByUids',
+            'getMembersByUins',
+          ].includes(method) &&
           Array.isArray(scopeArgs[0])
         )
           scopeArgs[0] = [...new Set(scopeArgs[0].map(scalar))].sort();
@@ -525,7 +536,10 @@ export function installContactHistoryCapture(
                   at: now,
                 });
             }
-          } else if (method === 'getMembersByUids' && Array.isArray(result)) {
+          } else if (
+            (method === 'getMembersByUids' || method === 'getMembersByUins') &&
+            Array.isArray(result)
+          ) {
             let allIndexed = true;
             for (const entry of result) {
               const item = rowOf(entry);
@@ -546,6 +560,25 @@ export function installContactHistoryCapture(
               });
             }
             if (allIndexed) wrapperLatestOnly = true;
+          } else if (method === 'getMemberPreview' && row && Array.isArray(row.members)) {
+            if (row.error && !row.members.length) return result;
+            for (const entry of row.members) {
+              const item = rowOf(entry);
+              const uid = scalar(item?.uid);
+              const uin = scalar(item?.uin);
+              if (uid && uin) links.push({ uid, uin });
+              if (!item || !/^u_[\w-]+$/.test(uid)) continue;
+              fanned.push({
+                entity,
+                category: 'member',
+                source: row.source === 'online' ? 'online' : spec.source,
+                scope: uid,
+                completeness: 'partial',
+                value: entry,
+                at: now,
+                latestOnly: true,
+              });
+            }
           }
           observations.push({
             ...key,
@@ -563,6 +596,17 @@ export function installContactHistoryCapture(
                   category: 'nickname',
                   source: 'local',
                   value: { uid, nick },
+                  at: now,
+                });
+          }
+          if (method === 'nicksByUins' && row) {
+            for (const [uin, nick] of Object.entries(row))
+              if (/^[1-9]\d*$/.test(uin))
+                observations.push({
+                  entity: `friend:${uin}`,
+                  category: 'nickname',
+                  source: 'local',
+                  value: { uin, nick },
                   at: now,
                 });
           }

@@ -7,15 +7,15 @@ export function projectContactHistoryFields(
 ): Array<[string, unknown]> {
   const name = category.split('.').at(-1) ?? category;
   const memberCategory =
-    /^(member|members|listUserGroups|listMembersInGroup|listLeftMembersInGroup|listMembersByLevel|searchMembersInGroup|getMemberInfo|getMembersByUids|getMembersByUins|listAnalysisMembers|listExportMembers)$/.test(
+    /^(member|members|memberJoinMethod|listUserGroups|listMembersInGroup|listLeftMembersInGroup|listMembersByLevel|searchMembersInGroup|getMemberInfo|getMembersByUids|getMembersByUins|listAnalysisMembers|listExportMembers)$/.test(
       name,
     );
   const personCategory =
-    /^(profile|getProfile|getBuddy|getBotProfile|exactProfile|nickname|profilesByUids|listProfiles|listBuddies|listFriendsByIntimacy|listExportFriends|editableSelfProfile|details|getFriendRemark|commonRelationships|friendClue|personalityLabels|educationHistory|getQqLevel|getLikeCount|getPeerStats|energy|getFriendMutualMark|getQqShow|fetchShow|getFriendDress|getSelfDress|anonymousQuestions|getOnlineStatus|fetchOnlineStatus)$/.test(
+    /^(profile|getProfile|getBuddy|getBotProfile|exactProfile|nickname|profilesByUids|listProfiles|listBuddies|listFriendsByIntimacy|listExportFriends|editableSelfProfile|details|getFriendRemark|commonRelationships|friendClue|personalityLabels|educationHistory|getQqLevel|getLikeCount|getPeerStats|energy|getFriendMutualMark|getQqShow|fetchShow|getFriendDress|getSelfDress|anonymousQuestions|getOnlineStatus|fetchOnlineStatus|qzoneSpaceProfile|sports)$/.test(
       name,
     );
   const groupCategory =
-    /^(groupDetail|groupExt|getGroupDetail|listAllGroups|listGroupDirectory|listExportGroups|listAnalysisGroups|getJoinInfo|joinValidation|joinProfile|extendedProfile|getGroupExt|listAllGroupsExt)$/.test(
+    /^(groupDetail|groupExt|getGroupDetail|listAllGroups|listGroupDirectory|listExportGroups|listAnalysisGroups|getJoinInfo|joinValidation|joinProfile|extendedProfile|getGroupExt|listAllGroupsExt|messagePolicy|getMessagePolicy)$/.test(
       name,
     );
   if (
@@ -109,6 +109,7 @@ export function projectContactHistoryFields(
       joinTime: 'joinedAt',
       lastSpeakTime: 'lastSpeakAt',
       muteUntil: 'muteUntil',
+      joinMethod: 'joinMethod',
     }))
       add(field, member[source]);
     return entries;
@@ -117,9 +118,21 @@ export function projectContactHistoryFields(
     const addReturned = (field: string, input: unknown) => {
       if (input !== null) add(field, input);
     };
+    if (name === 'messagePolicy' || name === 'getMessagePolicy') {
+      addReturned('messagePolicy', row.policy ?? row.rawPolicy);
+      return entries;
+    }
     addReturned('groupName', row.groupName ?? row.name);
-    for (const field of ['remark', 'description', 'memberCount', 'maxMemberCount', 'activityScore'])
+    for (const field of [
+      'remark',
+      'description',
+      'memberCount',
+      'maxMemberCount',
+      'activityScore',
+      'ownerUid',
+    ])
       addReturned(field, row[field]);
+    addReturned('announcement', row.pinnedAnnounce ?? row.announcement);
     for (const field of ['createTime', 'joinedAt']) {
       if (typeof row[field] === 'number' && row[field] > 1) add(field, row[field]);
     }
@@ -140,10 +153,11 @@ export function projectContactHistoryFields(
       'entranceQ',
       row.entranceQ ?? (row.questionState === 'unavailable' ? undefined : row.question),
     );
+    addReturned('joinOption', row.option);
     addReturned('addressName', row.addressName ?? object(row.address).name);
     addReturned('avatar', row.avatarUrl);
     const profile = name === 'joinProfile' || name === 'getJoinInfo' ? object(row.extensions) : row;
-    for (const field of ['grade', 'activeMemberCount', 'freezeState'])
+    for (const field of ['grade', 'activeMemberCount', 'freezeState', 'freezeReason'])
       addReturned(field, profile[field]);
     if (typeof profile.joinedAt === 'number' && profile.joinedAt > 1)
       add('joinedAt', profile.joinedAt);
@@ -155,6 +169,8 @@ export function projectContactHistoryFields(
     )
   ) {
     for (const [source, field] of Object.entries(fieldMap)) add(field, row[source]);
+    const sigTime = row.signatureTime ?? row.longNickTime ?? ext.signatureTime;
+    if (typeof sigTime === 'number' && sigTime > 0) add('signatureTime', sigTime);
     if (['birthYear', 'birthMonth', 'birthDay'].some((key) => Object.hasOwn(row, key)))
       add(
         'birthday',
@@ -173,13 +189,87 @@ export function projectContactHistoryFields(
             .map((key) => [key, ext[key]]),
         ),
       );
-    for (const field of ['occupation', 'school', 'bloodType', 'zodiac', 'company', 'email'])
+    if (
+      ['hometownCountry', 'hometownProvince', 'hometownCity'].some((key) => Object.hasOwn(ext, key))
+    )
+      add(
+        'hometown',
+        Object.fromEntries(
+          ['hometownCountry', 'hometownProvince', 'hometownCity']
+            .filter((key) => Object.hasOwn(ext, key))
+            .map((key) => [key, ext[key]]),
+        ),
+      );
+    else if (ext.hometown !== undefined && ext.hometown !== null) add('hometown', ext.hometown);
+    for (const field of [
+      'occupation',
+      'school',
+      'bloodType',
+      'zodiac',
+      'constellation',
+      'education',
+      'maritalStatus',
+      'company',
+      'email',
+    ])
       add(field, ext[field]);
+    if (
+      Object.hasOwn(ext, 'isEnterprise') ||
+      Object.hasOwn(ext, 'verified') ||
+      Object.hasOwn(ext, 'enterpriseName')
+    )
+      add(
+        'enterprise',
+        Object.fromEntries(
+          ['isEnterprise', 'verified', 'enterpriseName']
+            .filter((key) => Object.hasOwn(ext, key))
+            .map((key) => [key, ext[key]]),
+        ),
+      );
+    if (
+      name === 'getBotProfile' &&
+      ['description', 'wakeCommand', 'welcome', 'commands'].some((key) => Object.hasOwn(row, key))
+    )
+      add(
+        'botInfo',
+        Object.fromEntries(
+          ['description', 'wakeCommand', 'welcome', 'commands']
+            .filter((key) => Object.hasOwn(row, key))
+            .map((key) => [
+              key,
+              key === 'commands'
+                ? stableList(row[key], ['id', 'command', 'description'])
+                : row[key],
+            ]),
+        ),
+      );
     add('labels', stableList(ext.interests, ['id', 'text']));
     add('photos', stableList(ext.album, ['photoId']));
     add('privileges', stableList(ext.privileges, ['bizId', 'opened', 'level']));
     add('marks', ext.interactMarks);
     add('relations', row.extRelation);
+  }
+  if (name === 'qzoneSpaceProfile') {
+    if (Object.hasOwn(row, 'name') || Object.hasOwn(row, 'description'))
+      add(
+        'qzoneSpace',
+        Object.fromEntries(
+          ['name', 'description']
+            .filter((key) => Object.hasOwn(row, key) && row[key] !== null)
+            .map((key) => [key, row[key]]),
+        ),
+      );
+  }
+  if (name === 'sports') {
+    if (Object.hasOwn(row, 'steps') || Object.hasOwn(row, 'rank') || Object.hasOwn(row, 'summary'))
+      add(
+        'sports',
+        Object.fromEntries(
+          ['steps', 'rank', 'summary']
+            .filter((key) => Object.hasOwn(row, key) && row[key] !== null)
+            .map((key) => [key, row[key]]),
+        ),
+      );
   }
   if (name === 'details') {
     for (const [source, field] of Object.entries({

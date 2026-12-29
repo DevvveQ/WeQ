@@ -113,6 +113,7 @@ export interface QQWriteServices {
     recordConfirmedGroupField?: AccountServices['groupInfo']['recordConfirmedGroupField'];
     getGroupRemarkOnline?: AccountServices['groupInfo']['getGroupRemarkOnline'];
     invalidateOperationState?: AccountServices['groupInfo']['invalidateOperationState'];
+    cachedJoinMethod?: AccountServices['groupInfo']['cachedJoinMethod'];
   };
   recentContacts: Pick<AccountServices['recentContacts'], 'getTopContacts' | 'getByTargetUids'>;
   onlineStatus: Pick<
@@ -373,7 +374,9 @@ export function createQQWriteRouter(
     memberDetails: procedure.input(memberInput).query(async ({ input }) => {
       const { services, member } = await readMember(input);
       if (!member) return null;
-      const joinMethod = services.groupInfo.observedJoinMethod(member);
+      const joinMethod =
+        services.groupInfo.observedJoinMethod(member) ??
+        (await services.groupInfo.cachedJoinMethod?.(member));
       return { ...groupMemberToWire(member), ...(joinMethod ? { joinMethod } : {}) };
     }),
     memberJoinMethod: procedure

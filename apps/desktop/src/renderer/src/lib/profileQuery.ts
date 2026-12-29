@@ -11,6 +11,36 @@ export const PROFILE_QUERY_OPTIONS = {
 export const contactCardSettingsKey = (binding: QQWriteBinding | null) =>
   ['contact-card-settings', binding] as const;
 
+export const contactProfileKey = (binding: QQWriteBinding | null | undefined, id: string) =>
+  ['contact-profile', binding?.expectedAccountUin, binding?.expectedAccountConfigId, id] as const;
+
+/** 个人与群聊共用同一云端名片名称查询键，避免 group-profile-name 重复缓存与双倍失效。 */
+export const cardDisplayNameKey = (
+  binding: QQWriteBinding | null | undefined,
+  kind: 'user' | 'group',
+  target: string,
+) => ['contact-cloud-name', binding ?? null, kind, target] as const;
+
+export const groupProfileKey = (binding: QQWriteBinding | null | undefined, groupCode: string) =>
+  ['group-profile', binding ?? null, groupCode] as const;
+
+export const groupExtendedProfileKey = (
+  binding: QQWriteBinding | null | undefined,
+  groupCode: string,
+) => ['group-profile-joined-at', binding ?? null, groupCode] as const;
+
+export const contactDressKey = (binding: QQWriteBinding | null | undefined, uin: string) =>
+  ['contact-dress', binding ?? null, uin] as const;
+
+export const contactQqShowKey = (binding: QQWriteBinding | null | undefined, uin: string) =>
+  ['contact-qqshow', binding ?? null, uin] as const;
+
+export const contactBotKey = (binding: QQWriteBinding | null | undefined, uid: string) =>
+  ['contact-bot', binding ?? null, uid] as const;
+
+export const groupMemberJoinMethodKey = <T>(input: T) =>
+  ['group-member-join-method', input] as const;
+
 const profileKeys = new Set([
   'contact-profile',
   'contact-online-person',
@@ -19,12 +49,13 @@ const profileKeys = new Set([
   'contact-qqshow',
   'contact-bot',
   'group-profile',
-  'group-profile-name',
   'group-profile-joined-at',
   'group-member-join-method',
 ]);
 
 const profileProcedures = new Set([
+  'dressup.peerHome',
+  'dressup.peerQqShow',
   'dressup.peerStats',
   'profileExtras.details',
   'profileExtras.region',
@@ -40,6 +71,8 @@ const profileProcedures = new Set([
   'qqWrite.commonRelationships',
   'qqWrite.friendClue',
   'qqWrite.memberDetails',
+  'qqWrite.memberJoinMethod',
+  'qqActions.onlinePerson',
   'qqActions.qzoneSpaceProfile',
   'qqActions.groupSelectedTags',
   'groupMemberPreview',

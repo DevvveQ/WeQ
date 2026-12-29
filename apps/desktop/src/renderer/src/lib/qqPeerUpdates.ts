@@ -1,5 +1,6 @@
 import type { QueryClient } from '@tanstack/react-query';
 import type { QQWriteBinding } from '../hooks/useQQWriteSession';
+import { cardDisplayNameKey, groupProfileKey } from './profileQuery';
 
 export type QQPeerUpdate = {
   binding: QQWriteBinding;
@@ -18,7 +19,7 @@ export function replaceLoadedMembers<T extends { uid: string }>(
   return loaded.map((member) => byUid.get(member.uid) ?? member);
 }
 
-/** 群名/群备注读回确认后，立即同步群资料缓存并触发后台校准。 */
+/** 群名/群备注读回确认后，立即同步群资料与统一云端名称缓存并触发定向后台校准。 */
 export function syncGroupQueryCaches(
   cache: QueryClient,
   binding: QQWriteBinding | null,
@@ -27,21 +28,28 @@ export function syncGroupQueryCaches(
 ): void {
   if (binding) {
     cache.setQueryData<Record<string, unknown> | null | undefined>(
-      ['group-profile', binding, groupCode],
+      groupProfileKey(binding, groupCode),
       (previous) => (previous ? { ...previous, ...patch } : previous),
     );
-    if (patch.groupName !== undefined) {
+    if (patch.groupName !== undefined || patch.remark !== undefined) {
       cache.setQueryData<Record<string, unknown> | null | undefined>(
-        ['group-profile-name', binding, groupCode],
-        (previous) => (previous ? { ...previous, name: patch.groupName } : previous),
+        cardDisplayNameKey(binding, 'group', groupCode),
+        (previous) =>
+          previous
+            ? {
+                ...previous,
+                ...(patch.groupName !== undefined ? { name: patch.groupName } : {}),
+                ...(patch.remark !== undefined ? { remark: patch.remark } : {}),
+              }
+            : previous,
       );
     }
+    void cache.invalidateQueries({ queryKey: cardDisplayNameKey(binding, 'group', groupCode) });
+    void cache.invalidateQueries({ queryKey: groupProfileKey(binding, groupCode) });
+    return;
   }
-  void cache.invalidateQueries({
-    queryKey: ['contact-cloud-name', binding, 'group', groupCode],
-  });
+  void cache.invalidateQueries({ queryKey: ['contact-cloud-name'] });
   void cache.invalidateQueries({ queryKey: ['group-profile'] });
-  void cache.invalidateQueries({ queryKey: ['group-profile-name'] });
 }
 
 /** 备注读回确认后，立即把新值同步到已挂载的名片/资料查询缓存并触发后台校准。 */
@@ -59,11 +67,11 @@ export function syncRemarkQueryCaches(
   const uin = target.uin?.trim() || undefined;
   if (uin) {
     cache.setQueryData<Record<string, unknown> | null | undefined>(
-      ['contact-cloud-name', binding, 'user', uin],
+      cardDisplayNameKey(binding, 'user', uin),
       (previous) => (previous ? { ...previous, remark } : previous),
     );
     void cache.invalidateQueries({
-      queryKey: ['contact-cloud-name', binding, 'user', uin],
+      queryKey: cardDisplayNameKey(binding, 'user', uin),
     });
   } else {
     void cache.invalidateQueries({

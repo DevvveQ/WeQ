@@ -1685,8 +1685,16 @@ export {
 } from './account/contact_history';
 export type {
   ContactObservation,
+  ContactHistoryOptions,
   ContactHistoryRow,
   ContactHistoryVersion,
+  ContactHistoryTimeKind,
+  ContactFieldVersionRow,
+  FormerNameMatch,
+  DepartedGroupMember,
+  GroupLastInRecord,
+  GroupMembershipChangeEvent,
+  ContactHistoryReclaimResult,
 } from './account/contact_history';
 export {
   installContactHistoryCapture,

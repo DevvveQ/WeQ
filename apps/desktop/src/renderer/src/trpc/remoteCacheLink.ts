@@ -32,6 +32,8 @@ const accountReads = new Set([
   'listAllGroups',
   'getGroupMembersByUids',
   'getGroupDetail',
+  'getGroupExt',
+  'getGroupMemberLevelInfo',
   'getGroupExtendedProfile',
   'groupMemberPreview',
   'getCardDisplayNames',
