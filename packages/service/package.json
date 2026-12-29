@@ -60,6 +60,7 @@
     "./mail": "./src/account/mail/index.ts",
     "./mail-wire": "./src/account/mail/wire.ts",
     "./db-checkup": "./src/account/db_repair/checkup.ts",
+    "./db-checkup-core": "./src/account/db_checkup_core.ts",
     "./db-progress": "./src/account/db_repair/progress.ts",
     "./db-layout": "./src/account/db_repair/layout_migration.ts",
     "./bad-pages": "./src/account/bad_pages.ts",
