@@ -17,7 +17,7 @@
   align-items: center;
   gap: 4px;
   padding: 2px 7px;
-  border-radius: 999px;
+  border-radius: var(--weq-radius-pill);
   background: color-mix(in srgb, var(--weq-accent-effective) 11%, transparent);
   color: var(--weq-accent-ink, var(--weq-accent-effective));
   font-size: 11px;
@@ -249,7 +249,7 @@ html[data-theme='dark'] .weq-member-honor-badge:not(.is-icon) {
 .weq-invitations-filter-chip {
   padding: 3px 9px;
   border: 1px solid var(--weq-border-subtle);
-  border-radius: 999px;
+  border-radius: var(--weq-radius-pill);
   background: transparent;
   color: var(--weq-fg-secondary);
   font-size: 12px;
@@ -338,7 +338,7 @@ html[data-theme='dark'] .weq-member-honor-badge:not(.is-icon) {
   display: inline-flex;
   align-items: center;
   padding: 1px 6px;
-  border-radius: 999px;
+  border-radius: var(--weq-radius-pill);
   background: color-mix(in srgb, var(--weq-fg-primary) 7%, transparent);
   color: var(--weq-fg-secondary);
   font-size: 11px;

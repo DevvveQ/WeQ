@@ -401,11 +401,7 @@ function ArkMail({ p }: { p: ArkPayload }): ReactElement {
           {subTitle}
         </div>
       ) : null}
-      {content ? (
-        <div className="weq-ark-desc" style={{ color: 'var(--weq-fg-secondary)' }}>
-          {content}
-        </div>
-      ) : null}
+      {content ? <div className="weq-ark-desc">{content}</div> : null}
     </ArkShell>
   );
 }
@@ -1090,7 +1086,7 @@ function ArkLocation({
         {title}
       </div>
       {address && address !== title ? (
-        <div className="weq-ark-desc" style={{ color: 'var(--weq-fg-secondary)' }} title={address}>
+        <div className="weq-ark-desc" title={address}>
           {address}
         </div>
       ) : null}

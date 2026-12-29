@@ -130,6 +130,42 @@ type CollectionSource = 'db' | 'network';
 interface CollectionPageWire {
   items: CollectionItemWire[];
   hasMore: boolean;
+  cacheIncomplete?: boolean;
+  cachedCount?: number;
+}
+
+interface CollectionFetchResult {
+  items: CollectionItemWire[];
+  cacheIncomplete: boolean;
+  cachedCount: number;
+}
+
+type CollectionCloudErrorCode =
+  | 'offline'
+  | 'capability-disabled'
+  | 'credential-missing'
+  | 'auth-failed'
+  | 'rate-limited'
+  | 'network'
+  | 'service';
+
+interface CollectionCloudErrorData {
+  code: CollectionCloudErrorCode;
+  cloudUnavailable: boolean;
+  retryAfterMs?: number;
+  upstreamCode?: number;
+}
+
+function readCollectionCloudError(error: unknown): CollectionCloudErrorData | null {
+  if (!error || typeof error !== 'object') return null;
+  const data = (error as { data?: { collectionCloudError?: unknown } }).data;
+  const info = data?.collectionCloudError;
+  if (!info || typeof info !== 'object') return null;
+  const record = info as Partial<CollectionCloudErrorData>;
+  if (typeof record.code !== 'string' || typeof record.cloudUnavailable !== 'boolean') {
+    return null;
+  }
+  return record as CollectionCloudErrorData;
 }
 
 interface CollectionDetailPatch {
@@ -153,9 +189,11 @@ async function fetchAllCollections(
   source: CollectionSource,
   signal: AbortSignal,
   onPage?: (items: CollectionItemWire[]) => void,
-): Promise<CollectionItemWire[] | null> {
+): Promise<CollectionFetchResult | null> {
   const all: CollectionItemWire[] = [];
   let offset = 0;
+  let cacheIncomplete = false;
+  let cachedCount = 0;
   const seen = new Set<string>();
   for (let page = 0; page < 1000; page++) {
     signal.throwIfAborted();
@@ -166,6 +204,10 @@ async function fetchAllCollections(
     signal.throwIfAborted();
     // network 路径拿不到 p_skey / 请求失败时返回 null —— 保留已有的 db 结果。
     if (!res) return null;
+    if (res.cacheIncomplete) cacheIncomplete = true;
+    if (typeof res.cachedCount === 'number' && res.cachedCount > cachedCount) {
+      cachedCount = res.cachedCount;
+    }
     const inPage = new Set(seen);
     const fresh = res.items.filter((item) => {
       if (inPage.has(item.cid)) return false;
@@ -178,7 +220,13 @@ async function fetchAllCollections(
       all.push(item);
     }
     onPage?.([...all]);
-    if (!res.hasMore) return all;
+    if (!res.hasMore) {
+      return {
+        items: all,
+        cacheIncomplete,
+        cachedCount: cachedCount || all.length,
+      };
+    }
     offset += res.items.length;
   }
   throw new Error('收藏分页达到安全上限，未标记加载完成。');
@@ -254,20 +302,37 @@ function applyDetailPatch(
 }
 
 function isCloudUnavailableError(error: unknown): boolean {
-  const text = error instanceof Error ? error.message : String(error ?? '');
-  return /安全模式|完全离线模式|QQ 能力档位|未启用 QQ 在线能力|在线能力已关闭|pt_login|需要先登录|未登录 QQ|QQ 未在线|qqPid|no online qq|尚未登记|还没有登记|p_skey/i.test(
-    text,
+  return readCollectionCloudError(error)?.cloudUnavailable === true;
+}
+
+function isAbortError(error: unknown): boolean {
+  return (
+    (error instanceof Error && error.name === 'AbortError') ||
+    (typeof DOMException !== 'undefined' &&
+      error instanceof DOMException &&
+      error.name === 'AbortError')
   );
 }
 
 function detailErrorText(error: unknown): string {
+  if (isAbortError(error)) return '同步已取消';
+  const cloud = readCollectionCloudError(error);
   const text = error instanceof Error ? error.message : String(error ?? '');
-  if (/cancel|abort|取消/i.test(text)) return '同步已取消';
-  if (/安全模式/.test(text)) return '当前处于安全模式，已暂停在线能力，请正常重启 WeQ 后再同步详情';
-  if (/完全离线模式/.test(text)) return '当前未启用 QQ 在线能力，请在「QQ 能力档位」切换后同步详情';
-  if (/QQ 能力档位|未启用 QQ 在线能力|在线能力已关闭|pt_login/i.test(text)) return text;
-  if (/需要先登录|未登录 QQ|QQ 未在线|qqPid|no online qq/i.test(text))
-    return '需要当前账号在本机 QQ 在线才能同步详情';
+  if (cloud) {
+    switch (cloud.code) {
+      case 'offline':
+      case 'credential-missing':
+        return text || '需要当前账号在本机 QQ 在线才能同步收藏';
+      case 'capability-disabled':
+        return text || '当前未启用 QQ 在线能力，请在「QQ 能力档位」切换后再同步';
+      case 'auth-failed':
+        return text || 'QQ 收藏凭据已失效，请保持 QQ 在线后重试';
+      case 'rate-limited':
+        return text || '请求过于频繁，请稍后再试';
+      default:
+        return text || '同步收藏失败';
+    }
+  }
   return text || '同步详情失败';
 }
 
@@ -698,11 +763,19 @@ export function CollectionDialog({
   const networkActivity = useQQReadActivity(open);
   const dataCache = usePageDataCache();
   const [cached] = useState(() =>
-    dataCache.read<{ items: CollectionItemWire[]; localAt: number; cloudAt: number }>(
-      'collections',
-    ),
+    dataCache.read<{
+      items: CollectionItemWire[];
+      localAt: number;
+      cloudAt: number;
+      cacheIncomplete?: boolean;
+      cachedCount?: number;
+    }>('collections'),
   );
   const [items, setItems] = useState<CollectionItemWire[]>(cached?.items ?? []);
+  const [cacheMeta, setCacheMeta] = useState<{ incomplete: boolean; count: number }>({
+    incomplete: Boolean(cached?.cacheIncomplete),
+    count: cached?.cachedCount ?? cached?.items.length ?? 0,
+  });
   const readAt = useRef({ localAt: cached?.localAt ?? 0, cloudAt: cached?.cloudAt ?? 0 });
   const itemsRef = useRef(items);
   itemsRef.current = items;
@@ -712,8 +785,15 @@ export function CollectionDialog({
   const loadedRef = useRef(loaded);
   loadedRef.current = loaded;
   useEffect(() => {
-    if (loaded) dataCache.write('collections', { items, ...readAt.current });
-  }, [items, loaded, dataCache]);
+    if (loaded) {
+      dataCache.write('collections', {
+        items,
+        ...readAt.current,
+        cacheIncomplete: cacheMeta.incomplete,
+        cachedCount: cacheMeta.count,
+      });
+    }
+  }, [items, loaded, cacheMeta, dataCache]);
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [cloudSynced, setCloudSynced] = useState(Boolean(cached?.cloudAt));
@@ -906,8 +986,17 @@ export function CollectionDialog({
             if (cancelled) return;
             if (local) {
               readAt.current.localAt = Date.now();
-              if (!hadItems || !readAt.current.cloudAt) setItems(local);
-              else dataCache.write('collections', { items: itemsRef.current, ...readAt.current });
+              if (!hadItems || !readAt.current.cloudAt) {
+                setItems(local.items);
+                setCacheMeta({ incomplete: local.cacheIncomplete, count: local.cachedCount });
+              } else {
+                dataCache.write('collections', {
+                  items: itemsRef.current,
+                  ...readAt.current,
+                  cacheIncomplete: false,
+                  cachedCount: itemsRef.current.length,
+                });
+              }
             }
             setLoaded(true);
           } catch (e) {
@@ -925,7 +1014,8 @@ export function CollectionDialog({
             readAt.current.cloudAt = Date.now();
             setCloudSynced(true);
             setCloudHint(null);
-            setItems(fresh);
+            setItems(fresh.items);
+            setCacheMeta({ incomplete: fresh.cacheIncomplete, count: fresh.cachedCount });
             setLoaded(true);
             setError(null);
           }
@@ -962,25 +1052,14 @@ export function CollectionDialog({
   // 刚打开收藏时 QQ 在线凭据可能尚未登记完毕；就绪后若当前不在拉取中且仍未同步云端，自动补拉。
   useEffect(() => {
     if (!open || !networkActivity.enabled) return;
-    const subApi = (
-      client.account as {
-        onOnlineCredentialsReady?: {
-          subscribe: (
-            input: undefined,
-            opts: { onData: (event: { at: number }) => void },
-          ) => { unsubscribe: () => void };
-        };
-      }
-    ).onOnlineCredentialsReady;
-    if (!subApi?.subscribe) return;
-    const sub = subApi.subscribe(undefined, {
+    const sub = client.account.onOnlineCredentialsReady?.subscribe(undefined, {
       onData: () => {
         if (!syncInFlight.current && readAt.current.cloudAt === 0) {
           setReload((n) => n + 1);
         }
       },
     });
-    return () => sub.unsubscribe();
+    return () => sub?.unsubscribe();
   }, [open, networkActivity.enabled]);
 
   useEffect(() => {
@@ -1117,13 +1196,11 @@ export function CollectionDialog({
             return patch ? applyDetailPatch(current, patch) : current;
           });
         } catch (error) {
+          const cloud = readCollectionCloudError(error);
           const message = detailErrorText(error);
           failureMessage = message;
-          if (run.cancelled || /取消/.test(message)) break;
-          if (
-            message === '需要当前账号在本机 QQ 在线才能同步详情' ||
-            message === '需要登录中的 QQ 才能同步详情'
-          ) {
+          if (run.cancelled || isAbortError(error)) break;
+          if (cloud?.cloudUnavailable) {
             failed += targets.length - done;
             done = targets.length;
             setDetailSync({
@@ -1511,6 +1588,11 @@ export function CollectionDialog({
         {!selected && error && items.length > 0 ? (
           <p role="alert" className="weq-col-detail-unavailable weq-collection-banner">
             {error}
+          </p>
+        ) : null}
+        {!selected && !cloudSynced && cacheMeta.incomplete && items.length > 0 ? (
+          <p role="status" className="weq-collection-banner">
+            <NumericText>{`已显示本地缓存的前 ${cacheMeta.count || items.length} 条，联网后可加载更多`}</NumericText>
           </p>
         ) : null}
         {!selected && detailSyncNotice ? (

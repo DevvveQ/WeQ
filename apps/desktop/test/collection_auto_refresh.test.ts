@@ -178,7 +178,16 @@ it('本地为空且云端未同步时不误报无收藏，在线凭据就绪后�
   let ready = false;
   rpc.list.mockReset().mockImplementation(async ({ source }: { source: string }) => {
     if (source === 'db') return { items: [], hasMore: false };
-    if (!ready) throw new Error('QQ 未在线，且没有可用的登录 p_skey。');
+    if (!ready) {
+      throw Object.assign(new Error('QQ 未在线，且没有可用的登录 p_skey。'), {
+        data: {
+          collectionCloudError: {
+            code: 'credential-missing',
+            cloudUnavailable: true,
+          },
+        },
+      });
+    }
     return {
       items: [
         {
@@ -226,6 +235,62 @@ it('本地为空且云端未同步时不误报无收藏，在线凭据就绪后�
       rpc.onReady?.({ at: Date.now() + 1000 });
     });
     expect(host.textContent).toContain('凭据就绪后自动刷出的收藏');
+  } finally {
+    act(() => root.unmount());
+  }
+});
+
+it('离线且本地渐进缓存不完整时展示温和提示，联网同步完成后自动消退', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+  const localItem = {
+    cid: 'cached-1',
+    kind: 'text',
+    type: 1,
+    collectTime: 1,
+    createTime: 1,
+    authorName: '',
+    authorUin: '',
+    groupName: '',
+    text: '缓存首条收藏',
+    fullContent: '',
+    fullContentFormat: null,
+    link: null,
+    gallery: null,
+    audio: null,
+    video: null,
+    file: null,
+    location: null,
+    richMedia: null,
+  };
+  rpc.list.mockReset().mockImplementation(async ({ source }: { source: string }) => {
+    if (source === 'db') {
+      return { items: [localItem], hasMore: false, cacheIncomplete: true, cachedCount: 25 };
+    }
+    return {
+      items: [localItem, { ...localItem, cid: 'cloud-2', text: '完整云端收藏' }],
+      hasMore: false,
+      cacheIncomplete: false,
+      cachedCount: 2,
+    };
+  });
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  try {
+    await act(async () =>
+      root.render(
+        h(
+          TabActivity,
+          { active: true },
+          h(CollectionDialog, { open: true, embedded: true, onClose() {} }),
+        ),
+      ),
+    );
+    expect(host.textContent).toContain('已显示本地缓存的前 25 条，联网后可加载更多');
+    online.mockReturnValue(true);
+    await act(async () => window.dispatchEvent(new Event('online')));
+    expect(host.textContent).toContain('完整云端收藏');
+    expect(host.textContent).not.toContain('已显示本地缓存的前 25 条');
   } finally {
     act(() => root.unmount());
   }
