@@ -318,6 +318,19 @@ export class AccountQqSync {
   refresh() {
     void this.run();
   }
+  /** 仅向已在运行且未退出的代理快速同步当前会话凭据，供状态检查立即复核缓存帧。 */
+  async syncCredentialIfRunning(): Promise<boolean> {
+    if (this.disposed || !this.options.proxyEnabled()) return false;
+    const current = this.options.current();
+    if (!current) return false;
+    const uin = String(this.options.session.context.uin);
+    const generation = this.generationFor(current);
+    const result = await qqSyncRequestIfRunning<boolean>(this.options.root, {
+      op: 'credential',
+      value: { uin, key: current.key, generation, selfUid: this.options.session.selfUid },
+    });
+    return result === true;
+  }
   async suppressDatalineEcho(
     targetUid: string,
     text: string,

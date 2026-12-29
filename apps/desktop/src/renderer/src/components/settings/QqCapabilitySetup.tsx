@@ -27,7 +27,12 @@ import { useQqCapabilityChange } from '../../hooks/useQqCapabilityChange';
 import { LongTermAuthorizationLink } from '../LongTermAuthorizationLink';
 import { QqDebugCopyDialog } from '../QqDebugCopyDialog';
 import { QqProxyRecovery } from '../QqProxyConnection';
-import { isQqProxyWaiting, qqProxySetupGuide, QQ_PROXY_WAITING } from '../QqProxyConnection.shared';
+import {
+  isQqProxyWaiting,
+  qqProxySetupGuide,
+  qqProxyWaitingHint,
+  QQ_PROXY_WAITING,
+} from '../QqProxyConnection.shared';
 import { AuthorizationForm } from '../RestrictedMode';
 import { RestrictedQqAction } from '../RestrictedQqAction';
 import { useTabActive } from '../RetainedTabs.shared';
@@ -679,8 +684,9 @@ function QqCapabilityActions({
               默认代理端口已被占用，当前使用 127.0.0.1:{hostProxy.port}。
             </p>
           )}
-          {hostProxy?.running && !hostProxy.connected && !needsLogin && (
+          {hostProxy?.running && !hostProxy.connected && !hostProxy.connecting && !needsLogin && (
             <>
+              <p className="weq-set-note">{qqProxyWaitingHint(hostProxy)}</p>
               <p className="weq-set-note">{qqProxySetupGuide(hostProxy.port)}</p>
               <QqProxyRecovery
                 needsCurrentLogin={false}

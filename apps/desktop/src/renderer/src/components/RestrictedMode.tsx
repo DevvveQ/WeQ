@@ -20,6 +20,7 @@ import {
   QQ_PROXY_CONNECTING,
   QQ_PROXY_WAITING,
   qqProxySetupGuide,
+  qqProxyWaitingHint,
 } from './QqProxyConnection.shared';
 import { client, trpc } from '../trpc/client';
 import {
@@ -1247,7 +1248,12 @@ export function RestrictedModeHost() {
                   <>
                     {proxy.error && <p role="alert">{proxy.error}</p>}
                     {!proxy.running && !proxy.error && <p role="alert">本机代理尚未启动。</p>}
-                    {canConfigureProxy && <p>{qqProxySetupGuide(proxy.port)}</p>}
+                    {canConfigureProxy && (
+                      <>
+                        <p>{qqProxyWaitingHint(proxy)}</p>
+                        <p>{qqProxySetupGuide(proxy.port)}</p>
+                      </>
+                    )}
                   </>
                 ) : null}
                 {canConfigureProxy ? (

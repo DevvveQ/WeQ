@@ -1303,7 +1303,7 @@ export const bootstrapRouter = router({
     const sync = ctx.services?.qqClientSync;
     const protection = ctx.services?.antiRecall.protection();
     const complete = userConfig.getSetting('qqCapabilityMode') === 'complete';
-    const status = await qqSyncStatus(qqSyncRoot);
+    let status = await qqSyncStatus(qqSyncRoot);
     const uses = {
       sync: complete,
       liveMessages: complete,
@@ -1311,12 +1311,23 @@ export const bootstrapRouter = router({
     };
     const connectionExpected =
       liveAccount && Boolean(sync) && (complete || (status.enabled && uses.antiRecall));
+    if (
+      connectionExpected &&
+      status.running &&
+      !status.stopping &&
+      !status.accounts.includes(accountUin) &&
+      sync
+    ) {
+      // 若刚拿到新会话 d2Key 而 2s 周期尚未触发，立即向运行中的代理同步凭据并重读状态。
+      const pushed = await sync.syncCredentialIfRunning().catch(() => false);
+      if (pushed) status = await qqSyncStatus(qqSyncRoot);
+    }
     const connected = status.running && liveAccount && status.accounts.includes(accountUin);
     const connecting =
       status.running &&
       liveAccount &&
       !connected &&
-      (status.connectingAccounts?.includes(accountUin) ??
+      (status.connectingAccounts?.includes(accountUin) === true ||
         (status.connecting === true && status.accounts.length === 0));
     return {
       ...status,

@@ -557,8 +557,15 @@ it('代理设置入口可在统一提示关闭时打开面板，并在连接恢�
   act(() => button('打开 QQ 登录窗口').click());
   expect(mock.proxyLaunch).toHaveBeenCalledWith({ newInstance: true });
   expect(mock.proxyRestart).not.toHaveBeenCalled();
+  // QQ 已运行且等待代理连接时，不将「重新启动 QQ」突出为主按钮，并提供非破坏性的「重新检查」。
+  expect(button('重新启动 QQ').className).not.toContain('weq-set-btn-primary');
+  act(() => button('重新检查').click());
+  expect(mock.proxyRefetch).toHaveBeenCalled();
   act(() => button('重新启动 QQ').click());
   expect(mock.proxyRestart).toHaveBeenCalledOnce();
+  mock.proxy = { ...disconnectedProxy(), tunnels: 2, accounts: [] };
+  f.render();
+  expect(panel.textContent).toContain('无需重启');
   mock.proxy = { ...disconnectedProxy(), connected: true };
   f.render();
   expect(panel.textContent).toContain('已连接');

@@ -78,18 +78,38 @@ export function QqProxyRecovery({
     return (
       <>
         <p className="weq-set-note" role="status">
-          {hasDesktopHost
-            ? '请在电脑端打开或重启 QQ 后重试。'
-            : '请在运行 WeQ 服务的宿主机上打开或重启 QQ 后重试。'}
+          {needsCurrentLogin
+            ? hasDesktopHost
+              ? '请在电脑端打开并登录 QQ 后重试。'
+              : '请在运行 WeQ 服务的宿主机上打开并登录 QQ 后重试。'
+            : hasDesktopHost
+              ? '如需重新打开或重启 QQ，请在电脑端操作。'
+              : '如需重新打开或重启 QQ，请在运行 WeQ 服务的宿主机上操作。'}
         </p>
-        {children ? <div className="weq-restricted-actions">{children}</div> : null}
+        {!needsCurrentLogin || children ? (
+          <div className="weq-restricted-actions">
+            {!needsCurrentLogin && (
+              <button type="button" className="weq-set-btn" onClick={onLaunch}>
+                <RefreshCw size={14} aria-hidden />
+                重新检查
+              </button>
+            )}
+            {children}
+          </div>
+        ) : null}
       </>
     );
   }
+  const recheckButton = running && !needsCurrentLogin && (
+    <button type="button" className="weq-set-btn" onClick={refresh} disabled={busy}>
+      <RefreshCw size={14} aria-hidden />
+      重新检查
+    </button>
+  );
   const restartButton = (canRestart || restarting) && (
     <button
       type="button"
-      className={`weq-set-btn${canRestart && !stopped ? ' weq-set-btn-primary' : ''}`}
+      className="weq-set-btn"
       onClick={() => {
         launch.reset();
         restart.mutate(original ? { original } : undefined);
@@ -108,7 +128,7 @@ export function QqProxyRecovery({
   const launchButton = (
     <button
       type="button"
-      className={`weq-set-btn${stopped || !canRestart ? ' weq-set-btn-primary' : ''}`}
+      className={`weq-set-btn${stopped || needsCurrentLogin ? ' weq-set-btn-primary' : ''}`}
       onClick={() => {
         restart.reset();
         launch.mutate({ newInstance: running, ...(original ? { original } : {}) });
@@ -137,6 +157,7 @@ export function QqProxyRecovery({
       )}
       {failure && <p role="alert">{failure.message}</p>}
       <div className="weq-restricted-actions">
+        {recheckButton}
         {canRestart && !needsCurrentLogin ? (
           <>
             {restartButton}

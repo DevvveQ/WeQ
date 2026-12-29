@@ -1,6 +1,7 @@
 import { createServer, connect, type Server, type Socket } from 'node:net';
 import { randomBytes } from 'node:crypto';
 import {
+  MSG_PUSH_COMMAND,
   buildServerFrame,
   buildServerPlain,
   parseServerFrame,
@@ -28,6 +29,7 @@ type Template = {
   outer: ReturnType<typeof parseServerFrame>;
   inner: ReturnType<typeof parseServerPlain>;
   generation: string;
+  fromMsgPush: boolean;
 };
 interface Tunnel {
   id: number;
@@ -36,13 +38,15 @@ interface Tunnel {
   connectRequestedAt?: number;
   framer: FrameBuffer;
   template?: Template;
-  pendingAccount?: { uin: string; generation: string; at: number };
+  observedAccount?: { uin: string; at: number };
+  lastEncryptedFrame?: { uin: string; frame: Buffer };
   waiting: Set<() => void>;
   filtering?: boolean;
   fragmentTimer?: ReturnType<typeof setTimeout>;
 }
 
 const CONNECT_TIMEOUT_MS = 15_000;
+const MAX_CACHED_ENCRYPTED_FRAME_BYTES = 64 * 1024;
 const DEFAULT_DATALINE_SUPPRESSION_TTL_MS = 30_000;
 const MAX_DATALINE_SUPPRESSION_TTL_MS = 120_000;
 const MAX_DATALINE_SUPPRESSIONS_PER_ACCOUNT = 256;
@@ -225,9 +229,25 @@ export class QqSyncProxy {
   setCredential(value: SyncCredential) {
     if (!/^\d{4,16}$/.test(value.uin) || !/^[a-f\d]{32}$/i.test(value.key))
       throw new Error('账号会话无效');
+    const previous = this.credentials.get(value.uin);
+    const unchanged = previous?.key === value.key && previous?.generation === value.generation;
     const subscription = this.live.get(value.uin);
     if (subscription && subscription.generation !== value.generation) subscription.socket.destroy();
     this.credentials.set(value.uin, value);
+    if (unchanged) return;
+    // QQ 先于 WeQ 登录或重启接管时，复用该隧道已缓存的加密 MSF 帧立即验签，无需再等心跳或新消息。
+    for (const tunnel of this.tunnels.values()) {
+      if (tunnel.lastEncryptedFrame?.uin !== value.uin) continue;
+      if (
+        tunnel.template?.outer.uin === value.uin &&
+        tunnel.template.generation === value.generation
+      )
+        continue;
+      if (!this.verifyCachedFrame(tunnel, tunnel.lastEncryptedFrame.frame, value)) {
+        // 仅清理 observedAccount 避免旧隧道占住确认中状态；保留缓存帧以防新会话帧先于新凭据到达。
+        if (tunnel.observedAccount?.uin === value.uin) tunnel.observedAccount = undefined;
+      }
+    }
   }
   forget(uin: string) {
     this.live.get(uin)?.socket.destroy();
@@ -236,7 +256,8 @@ export class QqSyncProxy {
     this.datalineSuppressions.delete(uin);
     for (const tunnel of this.tunnels.values()) {
       if (tunnel.template?.outer.uin === uin) tunnel.template = undefined;
-      if (tunnel.pendingAccount?.uin === uin) tunnel.pendingAccount = undefined;
+      if (tunnel.observedAccount?.uin === uin) tunnel.observedAccount = undefined;
+      if (tunnel.lastEncryptedFrame?.uin === uin) tunnel.lastEncryptedFrame = undefined;
     }
   }
   status() {
@@ -244,23 +265,27 @@ export class QqSyncProxy {
     const recent = Date.now() - CONNECT_TIMEOUT_MS;
     const accounts = new Set<string>();
     const connectingAccounts = new Set<string>();
-    for (const { template, pendingAccount } of tunnels) {
+    for (const { template, observedAccount, lastEncryptedFrame } of tunnels) {
       if (template && template.generation === this.credentials.get(template.outer.uin)?.generation)
         accounts.add(template.outer.uin);
       if (
-        pendingAccount &&
-        pendingAccount.at > recent &&
-        pendingAccount.generation === this.credentials.get(pendingAccount.uin)?.generation
+        observedAccount &&
+        (observedAccount.at > recent ||
+          (!this.credentials.has(observedAccount.uin) &&
+            lastEncryptedFrame?.uin === observedAccount.uin))
       )
-        connectingAccounts.add(pendingAccount.uin);
+        connectingAccounts.add(observedAccount.uin);
     }
     for (const uin of accounts) connectingAccounts.delete(uin);
     return {
       running: Boolean(this.server?.listening),
       tunnels: tunnels.length,
       connecting: tunnels.some(
-        ({ connectRequestedAt, template }) =>
-          !template && connectRequestedAt !== undefined && connectRequestedAt > recent,
+        ({ connectRequestedAt, template, observedAccount }) =>
+          !template &&
+          !observedAccount &&
+          connectRequestedAt !== undefined &&
+          connectRequestedAt > recent,
       ),
       accounts: [...accounts],
       connectingAccounts: [...connectingAccounts],
@@ -377,7 +402,7 @@ export class QqSyncProxy {
       upstream.on('data', (data: Buffer) => {
         clearTimeout(tunnel.fragmentTimer);
         if (tunnel.framer.atBoundary) {
-          const activeUin = tunnel.template?.outer.uin ?? tunnel.pendingAccount?.uin;
+          const activeUin = tunnel.template?.outer.uin ?? tunnel.observedAccount?.uin;
           tunnel.filtering = Boolean(
             activeUin &&
               (this.recallPolicy(activeUin)?.block ||
@@ -466,29 +491,88 @@ export class QqSyncProxy {
     client.on('data', handshake);
   }
 
+  private applyVerifiedFrame(
+    tunnel: Tunnel,
+    outer: ReturnType<typeof parseServerFrame>,
+    inner: ReturnType<typeof parseServerPlain>,
+    generation: string,
+  ) {
+    if (inner.command === MSG_PUSH_COMMAND) {
+      tunnel.template = {
+        outer: { ...outer, plain: Buffer.alloc(0) },
+        inner: { ...inner, body: Buffer.alloc(0) },
+        generation,
+        fromMsgPush: true,
+      };
+    } else {
+      const sameVerified =
+        tunnel.template?.outer.uin === outer.uin && tunnel.template.generation === generation;
+      if (
+        !sameVerified ||
+        (!tunnel.template!.fromMsgPush &&
+          tunnel.template!.inner.retCode !== 0 &&
+          inner.retCode === 0)
+      ) {
+        tunnel.template = {
+          outer: { ...outer, flag: 0, plain: Buffer.alloc(0) },
+          inner: {
+            ...inner,
+            command: MSG_PUSH_COMMAND,
+            extra: Buffer.alloc(0),
+            cookies: Buffer.alloc(0),
+            reserved: Buffer.alloc(0),
+            body: Buffer.alloc(0),
+          },
+          generation,
+          fromMsgPush: false,
+        };
+      }
+    }
+    tunnel.observedAccount = undefined;
+  }
+
+  private verifyCachedFrame(tunnel: Tunnel, frame: Buffer, credential: SyncCredential): boolean {
+    try {
+      const outer = parseServerFrame(frame, Buffer.from(credential.key, 'hex'));
+      if (outer.uin !== credential.uin || outer.encryption !== 1) return false;
+      const inner = parseServerPlain(outer.plain);
+      this.applyVerifiedFrame(tunnel, outer, inner, credential.generation);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   private observe(tunnel: Tunnel, frame: Buffer, filtering = false): Buffer {
     try {
       const size = frame.readUInt32BE(10);
       if (size < 4 || size > 20 || 10 + size > frame.length) return frame;
       const uin = frame.subarray(14, 10 + size).toString();
+      if (!/^\d{4,16}$/.test(uin)) return frame;
+      if (frame[8] === 1 && frame.length <= MAX_CACHED_ENCRYPTED_FRAME_BYTES) {
+        tunnel.lastEncryptedFrame = { uin, frame: Buffer.from(frame) };
+      }
       const credential = this.credentials.get(uin);
-      if (!credential) return frame;
-      const key = Buffer.from(credential.key, 'hex');
-      const outer = parseServerFrame(frame, key);
-      const inner = parseServerPlain(outer.plain);
-      if (inner.command !== 'trpc.msg.olpush.OlPushService.MsgPush') {
-        if (
-          outer.encryption === 1 &&
-          (tunnel.template?.outer.uin !== uin ||
-            tunnel.template.generation !== credential.generation)
-        ) {
-          tunnel.template = undefined;
-          tunnel.pendingAccount = { uin, generation: credential.generation, at: Date.now() };
+      if (!credential) {
+        if (tunnel.template?.outer.uin !== uin) {
+          tunnel.observedAccount = { uin, at: Date.now() };
         }
         return frame;
       }
-      tunnel.template = { outer, inner, generation: credential.generation };
-      tunnel.pendingAccount = undefined;
+      const key = Buffer.from(credential.key, 'hex');
+      const outer = parseServerFrame(frame, key);
+      if (outer.encryption !== 1) {
+        if (
+          tunnel.template?.outer.uin !== uin ||
+          tunnel.template.generation !== credential.generation
+        ) {
+          tunnel.observedAccount = { uin, at: Date.now() };
+        }
+        return frame;
+      }
+      const inner = parseServerPlain(outer.plain);
+      this.applyVerifiedFrame(tunnel, outer, inner, credential.generation);
+      if (inner.command !== MSG_PUSH_COMMAND) return frame;
       const policy = this.recallPolicy(uin);
       const live = this.live.get(uin);
       const suppressions = this.activeDatalineSuppressions(uin);
@@ -544,9 +628,12 @@ export class QqSyncProxy {
 
   async deliver(uin: string, generation: string, identity: string, body: Buffer) {
     if (body.length > 8 * 1024 * 1024) throw new Error('同步事件过大');
-    const tunnel = [...this.tunnels.values()]
+    const matching = [...this.tunnels.values()]
       .reverse()
-      .find((item) => item.template?.outer.uin === uin && item.template.generation === generation);
+      .filter(
+        (item) => item.template?.outer.uin === uin && item.template.generation === generation,
+      );
+    const tunnel = matching.find((item) => item.template?.fromMsgPush) ?? matching[0];
     if (!tunnel) throw new Error('等待 QQ 通过代理连接');
     const key = `${uin}:${generation}:${tunnel.id}:${identity}`;
     if (this.delivered.has(key)) return { delivered: true, duplicate: true };
@@ -576,6 +663,8 @@ export class QqSyncProxy {
     if (this.delivered.has(key)) return { delivered: true, duplicate: true };
     const plain = buildServerPlain({
       ...template.inner,
+      command: MSG_PUSH_COMMAND,
+      extra: Buffer.alloc(0),
       sequence: 0x60000000 + (randomBytes(4).readUInt32BE() & 0x0fffffff),
       body,
       dataFlag: 0,
