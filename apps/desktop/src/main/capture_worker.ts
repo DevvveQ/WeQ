@@ -27,6 +27,7 @@
 
 import { randomBytes } from 'node:crypto';
 import { createRequire } from 'node:module';
+import { authenticateWorkerHost } from './worker_host_auth';
 import { createServer, type Server, type Socket } from 'node:net';
 import { dirname } from 'node:path';
 import type { NtHelperBinding } from '@weq/native';
@@ -42,7 +43,14 @@ const requireFn = createRequire(__filename);
 /** 本进程用到的 nt_helper 出口（其余不碰）。 */
 type CaptureAddon = Pick<
   NtHelperBinding,
-  'getInitStatus' | 'probeCaptureSupport' | 'startCapture' | 'takeFrames' | 'stopCapture'
+  | 'getInitStatus'
+  | 'probeCaptureSupport'
+  | 'startCapture'
+  | 'takeFrames'
+  | 'stopCapture'
+  | 'beginHostAuth'
+  | 'authenticateHost'
+  | 'getHostCapabilities'
 >;
 
 function errText(e: unknown): string {
@@ -69,6 +77,7 @@ async function main(): Promise<void> {
   let addon: CaptureAddon;
   try {
     addon = requireFn(ntHelperPath) as CaptureAddon;
+    authenticateWorkerHost(addon);
   } catch (e) {
     fail(`require nt_helper.node failed: ${errText(e)}`, 1);
   }

@@ -1,6 +1,6 @@
 // @vitest-environment node
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'vitest';
@@ -22,6 +22,8 @@ test.each([
   'imageWorker.mjs',
   'attachWorker.mjs',
   'backupProbeWorker.mjs',
+  'clientMetadataWorker.mjs',
+  'dbDecryptWorker.mjs',
   'transcribeWorker.mjs',
   'intentSenseWorker.mjs',
   'dbCheckupWorker.mjs',
@@ -61,4 +63,28 @@ test('an asar-only entry or missing worker fails before elevation', () => {
     assert.throws(() => resolveChildWorkerPath('attachWorker.mjs', dir, root), /缺少可执行/);
     assert.throws(() => resolveChildWorkerPath('missing.mjs', root, root), /缺少可执行/);
   });
+});
+
+test('fixed native workers are copied outside app.asar and emitted as mjs', () => {
+  const builder = readFileSync(new URL('../electron-builder.yml', import.meta.url), 'utf8');
+  const vite = readFileSync(new URL('../electron.vite.config.ts', import.meta.url), 'utf8');
+  for (const name of [
+    'attachWorker.mjs',
+    'backupProbeWorker.mjs',
+    'captureWorker.mjs',
+    'clientMetadataWorker.mjs',
+    'dbCheckupWorker.mjs',
+    'dbDecryptWorker.mjs',
+    'dbMaintenanceLockWorker.mjs',
+    'dbMaintenanceWorker.mjs',
+    'keyScanWorker.mjs',
+    'sourceSearchRetirementWorker.mjs',
+    'sourceSearchWorker.mjs',
+  ]) {
+    assert.ok(builder.includes(`to: out/main/${name}`), `${name} missing from extraResources`);
+    assert.ok(
+      vite.includes(`chunk.name === '${name.slice(0, -4)}'`),
+      `${name} missing from vite inputs`,
+    );
+  }
 });

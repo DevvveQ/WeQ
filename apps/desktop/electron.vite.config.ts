@@ -147,6 +147,8 @@ export default defineConfig({
           keyScanWorker: resolve(import.meta.dirname, 'src/main/key_scan_worker.ts'),
           storageCleanupWorker: resolve(import.meta.dirname, 'src/main/storage_cleanup_worker.ts'),
           backupProbeWorker: resolve(import.meta.dirname, 'src/main/backup_probe_worker.ts'),
+          clientMetadataWorker: resolve(import.meta.dirname, 'src/main/client_metadata_worker.ts'),
+          dbDecryptWorker: resolve(import.meta.dirname, 'src/main/db_decrypt_worker.ts'),
           dbCheckupWorker: resolve(import.meta.dirname, 'src/main/db_checkup_worker.ts'),
           dbMaintenanceWorker: resolve(import.meta.dirname, 'src/main/db_maintenance_worker.ts'),
           dbMaintenanceLockWorker: resolve(
@@ -183,6 +185,8 @@ export default defineConfig({
             chunk.name === 'keyScanWorker' ||
             chunk.name === 'storageCleanupWorker' ||
             chunk.name === 'backupProbeWorker' ||
+            chunk.name === 'clientMetadataWorker' ||
+            chunk.name === 'dbDecryptWorker' ||
             chunk.name === 'dbCheckupWorker' ||
             chunk.name === 'dbMaintenanceWorker' ||
             chunk.name === 'dbMaintenanceLockWorker' ||

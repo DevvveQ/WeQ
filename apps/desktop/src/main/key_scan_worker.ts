@@ -16,6 +16,7 @@
  */
 
 import { createRequire } from 'node:module';
+import { authenticateWorkerHost } from './worker_host_auth';
 import { dirname } from 'node:path';
 
 const requireFn = createRequire(__filename);
@@ -37,6 +38,9 @@ interface KeyScanProgress {
 
 /** 本进程用到的 nt_helper 出口（其余不碰）。 */
 interface KeyScanAddon {
+  beginHostAuth?(publicKey: Buffer): Buffer | null;
+  authenticateHost?(nonce: Buffer, signature: Buffer): boolean;
+  getHostCapabilities?(): { role?: string } | undefined;
   getInitStatus(): number;
   scanKeyFromDatabase(dbPath: string, pid: number): Promise<KeyScanResult>;
   scanKeyFromDatabaseWithProgress?(
@@ -86,6 +90,7 @@ async function main(): Promise<void> {
   let nt: KeyScanAddon;
   try {
     nt = requireFn(ntHelperPath) as KeyScanAddon;
+    authenticateWorkerHost(nt);
   } catch (e) {
     fail(`require nt_helper.node failed: ${e instanceof Error ? e.message : String(e)}`, 1);
   }

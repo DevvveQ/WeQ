@@ -187,6 +187,8 @@ export interface SignCheckReport {
   pathUsed?: string;
   /** 每次签名的长度。 */
   signLengths: number[];
+  /** 成功签名次数；compat 固定自检为 3（旧产物可能缺省）。 */
+  succeeded?: number;
   /** 第一次成功签名的十六进制（便于肉眼核对）。 */
   sampleSign?: string;
   failures: number;
@@ -861,6 +863,17 @@ export interface MsgBackupTempDecryptResult {
   quickCheck: string;
 }
 
+export type NativeHostRole = 'none' | 'desktop' | 'web' | 'bot' | 'compat' | 'worker';
+
+/** 原生可信宿主能力报告（新产物提供；旧产物返回 undefined）。 */
+export interface HostCapabilities {
+  apiVersion: number;
+  role: NativeHostRole;
+  authenticated: boolean;
+  hostAuthorization: 'local' | 'lease' | 'verified' | 'denied';
+  capabilities: string[];
+}
+
 export interface NtHelperBinding {
   getNetworkCost?(): Promise<{
     known: boolean;
@@ -875,6 +888,7 @@ export interface NtHelperBinding {
   // --- init / health ---
   beginHostAuth?(publicKey: Buffer): Buffer | null;
   authenticateHost?(nonce: Buffer, signature: Buffer): boolean;
+  getHostCapabilities?(): HostCapabilities | undefined;
   getInitStatus(): InitStatus;
   /**
    * Build time / validity window reported by the binary. Absent on older

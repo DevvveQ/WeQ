@@ -7,7 +7,7 @@ import { withQqFileWrite } from '@weq/db';
  */
 
 import type { ExportCheckpoint } from './export/checkpoint';
-import { constants as fsConstants, mkdirSync } from 'node:fs';
+import { constants as fsConstants, existsSync, mkdirSync } from 'node:fs';
 import { copyFile, link, lstat, mkdtemp, readdir, rm, stat } from 'node:fs/promises';
 import { basename, extname, join, resolve } from 'node:path';
 import { type AccountSession, algoFor } from '@weq/account';
@@ -254,6 +254,22 @@ async function exportInChild(
       },
   signal?: AbortSignal,
 ): Promise<void> {
+  const handshake = `
+    const crypto = require('node:crypto');
+    if (typeof nt.beginHostAuth === 'function' && typeof nt.authenticateHost === 'function') {
+      const pair = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+      const raw = pair.publicKey.export({ format: 'der', type: 'spki' }).subarray(-65);
+      const key = crypto.ECDH.convertKey(raw, 'prime256v1', undefined, undefined, 'compressed');
+      const nonce = nt.beginHostAuth(key);
+      if (nonce != null) {
+        const sig = crypto.sign('sha256', Buffer.concat([Buffer.from('NBP-HOST-SESSION-V1:'), nonce, key]), {
+          key: pair.privateKey,
+          dsaEncoding: 'ieee-p1363',
+        });
+        if (!nt.authenticateHost(nonce, sig)) throw new Error('native host authentication failed');
+      }
+    }
+  `;
   const script = `
     const { readFileSync, copyFileSync } = require('node:fs');
     const { dirname } = require('node:path');
@@ -268,6 +284,7 @@ async function exportInChild(
         if (typeof nt.getInitStatus === 'function' && nt.getInitStatus() !== 0) {
           throw new Error('nt_helper initialization failed in decrypt worker');
         }
+        ${handshake}
         nt[method](dbPath, outPath, key, algo);
       }
     } catch (error) {
@@ -275,7 +292,12 @@ async function exportInChild(
       process.exitCode = 1;
     }
   `;
-  const result = await runOwnedChild(process.execPath, ['-e', script], {
+  const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
+  const packagedWorker = resourcesPath
+    ? join(resourcesPath, 'out', 'main', 'dbDecryptWorker.mjs')
+    : undefined;
+  const worker = packagedWorker && existsSync(packagedWorker) ? packagedWorker : undefined;
+  const result = await runOwnedChild(process.execPath, worker ? [worker] : ['-e', script], {
     input: JSON.stringify({ dbPath, outPath, ...operation }),
     env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
     signal,

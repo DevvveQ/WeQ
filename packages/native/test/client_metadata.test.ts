@@ -103,3 +103,25 @@ it('未经过原生加载器的测试绑定保留原接口，不启动不明组�
   expect(await read({ resolveAppidFromMajor: sync }, '/synthetic/major.node')).toEqual(metadata);
   expect(sync).toHaveBeenCalledOnce();
 });
+
+it('inline fallback performs the host handshake when the binding exposes it', async () => {
+  const source = (accept: boolean) => `const nonce=Buffer.alloc(32,3);module.exports={
+    getInitStatus:()=>${InitStatus.Success},
+    beginHostAuth:()=>nonce,
+    authenticateHost:(echo)=>${accept}&&echo.equals(nonce),
+    resolveAppidFromMajor:()=>({appid:'456'})};`;
+  const accepted = fixture(source(true));
+  const read = createClientMetadataReader(
+    () => accepted.addon,
+    () => accepted.root,
+  );
+  await expect(read(accepted.nt, accepted.major)).resolves.toMatchObject({ appid: '456' });
+  const rejected = fixture(source(false));
+  const rejectedReader = createClientMetadataReader(
+    () => rejected.addon,
+    () => rejected.root,
+  );
+  await expect(rejectedReader(rejected.nt, rejected.major)).rejects.toThrow(
+    /host authentication failed/,
+  );
+});
