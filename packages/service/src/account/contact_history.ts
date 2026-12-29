@@ -1,13 +1,73 @@
 import { Worker } from 'node:worker_threads';
 import { createHash } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { readFile, readdir, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
 import type { StorageOptimizationEvent } from '@weq/db';
-import { contactHistoryWorker, createAtomicSwapFsyncHelpers } from './contact_history_worker';
 import type { ContactMetricRows } from './contact_metrics';
 import { validGroupProfile, validGroupRosterMember } from './contact_cache_validation';
-import { projectContactHistoryFields } from './contact_field_history';
+import {
+  decodeContactValue,
+  encodeContactValue,
+  projectContactHistoryFields,
+} from './contact_field_history';
+
+export { decodeContactValue, encodeContactValue } from './contact_field_history';
+
+/** 在源码/测试直跑 `.ts` worker 时为 Node 原生 strip-types 补齐无后缀相对 `.ts` 解析。 */
+const TS_EXTENSION_HOOK_URL =
+  'data:text/javascript,' +
+  encodeURIComponent(`
+import { registerHooks } from 'node:module';
+import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    try {
+      return nextResolve(specifier, context);
+    } catch (error) {
+      if (
+        (specifier.startsWith('./') || specifier.startsWith('../')) &&
+        !/\\.[cm]?[jt]s$/i.test(specifier) &&
+        context.parentURL
+      ) {
+        const tsUrl = new URL(specifier + '.ts', context.parentURL);
+        if (existsSync(fileURLToPath(tsUrl))) return nextResolve(tsUrl.href, context);
+      }
+      throw error;
+    }
+  },
+});
+`);
+
+function resolveContactHistoryWorker(customPath?: string | URL): {
+  workerPath: string | URL;
+  execArgv: string[];
+} {
+  if (customPath) {
+    const isTs = (typeof customPath === 'string' ? customPath : customPath.pathname).endsWith(
+      '.ts',
+    );
+    return {
+      workerPath: customPath,
+      execArgv: isTs ? ['--import', TS_EXTENSION_HOOK_URL] : [],
+    };
+  }
+  try {
+    const bundled = new URL('./contactHistoryWorker.mjs', import.meta.url);
+    if (existsSync(fileURLToPath(bundled))) {
+      return { workerPath: bundled, execArgv: [] };
+    }
+  } catch {
+    // 非 file: URL 时回退源码路径
+  }
+  return {
+    workerPath: new URL('./contact_history_worker.ts', import.meta.url),
+    execArgv: ['--import', TS_EXTENSION_HOOK_URL],
+  };
+}
 
 export function canonicalContactValue(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonicalContactValue).join(',')}]`;
@@ -32,6 +92,8 @@ export interface ContactHistoryOptions {
   maxThumbnailBytes?: number;
   minFreeBytesForCompaction?: number;
   freeBytesOverride?: number;
+  /** 可选自定义 worker 入口路径（打包后传 `contactHistoryWorker.mjs`）。 */
+  workerPath?: string | URL;
   onStorageOptimization?: (update: ContactHistoryOptimizationEvent) => void;
 }
 
@@ -133,56 +195,6 @@ export interface ContactHistoryReclaimResult {
   contents: number;
 }
 
-/** BigInt、Map、二进制均带类型封装，避免 JSON 丢字段或损失整数精度。 */
-export function encodeContactValue(value: unknown): unknown {
-  if (typeof value === 'bigint') return { $type: 'bigint', value: String(value) };
-  if (value === undefined) return { $type: 'undefined' };
-  if (value instanceof Uint8Array)
-    return { $type: 'bytes', value: Buffer.from(value).toString('base64') };
-  if (value instanceof Date) return { $type: 'date', value: value.toISOString() };
-  if (value instanceof Map)
-    return {
-      $type: 'map',
-      value: [...value].map(([key, item]) => [encodeContactValue(key), encodeContactValue(item)]),
-    };
-  if (value instanceof Set) return { $type: 'set', value: [...value].map(encodeContactValue) };
-  if (Array.isArray(value)) return value.map(encodeContactValue);
-  if (value && typeof value === 'object') {
-    const entries = Object.entries(value).map(([key, item]) => [key, encodeContactValue(item)]);
-    return Object.hasOwn(value, '$type')
-      ? { $type: 'object', value: entries }
-      : Object.fromEntries(entries);
-  }
-  if (typeof value === 'number' && !Number.isFinite(value))
-    return { $type: 'number', value: String(value) };
-  return value;
-}
-export function decodeContactValue(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(decodeContactValue);
-  if (!value || typeof value !== 'object') return value;
-  const row = value as Record<string, unknown>;
-  if (row.$type === 'bigint') return BigInt(String(row.value));
-  if (row.$type === 'undefined') return undefined;
-  if (row.$type === 'bytes') return new Uint8Array(Buffer.from(String(row.value), 'base64'));
-  if (row.$type === 'date') return new Date(String(row.value));
-  if (row.$type === 'number') return Number(row.value);
-  if (row.$type === 'map')
-    return new Map(
-      (row.value as unknown[][]).map(([key, item]) => [
-        decodeContactValue(key),
-        decodeContactValue(item),
-      ]),
-    );
-  if (row.$type === 'set') return new Set((row.value as unknown[]).map(decodeContactValue));
-  if (row.$type === 'object')
-    return Object.fromEntries(
-      (row.value as Array<[string, unknown]>).map(([key, item]) => [key, decodeContactValue(item)]),
-    );
-  return Object.fromEntries(
-    Object.entries(row).map(([key, item]) => [key, decodeContactValue(item)]),
-  );
-}
-
 export const CONTACT_HISTORY_DB_FILENAME = 'history.v2.sqlite';
 export const LEGACY_CONTACT_HISTORY_DB_FILENAME = 'history.sqlite';
 
@@ -277,18 +289,16 @@ export class ContactHistoryService {
           freeBytesOverride: options.freeBytesOverride,
         }
       : undefined;
-    this.worker = new Worker(
-      `(${contactHistoryWorker.toString()})(${encodeContactValue.toString()},require,${projectContactHistoryFields.toString()},${decodeContactValue.toString()},${createAtomicSwapFsyncHelpers.toString()})`,
-      {
-        eval: true,
-        workerData: {
-          path: this.dbPath,
-          legacyPath: join(root, LEGACY_CONTACT_HISTORY_DB_FILENAME),
-          options: workerOptions,
-        },
-        execArgv: [],
+    const { workerPath, execArgv } = resolveContactHistoryWorker(options?.workerPath);
+    this.worker = new Worker(workerPath, {
+      workerData: {
+        contactHistoryWorker: true,
+        path: this.dbPath,
+        legacyPath: join(root, LEGACY_CONTACT_HISTORY_DB_FILENAME),
+        options: workerOptions,
       },
-    );
+      execArgv,
+    });
     this.worker.unref();
     this.worker.on(
       'message',

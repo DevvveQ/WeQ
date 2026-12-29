@@ -4,7 +4,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import { ContactHistoryService } from '../src/account/contact_history';
-import { projectContactHistoryFields } from '../src/account/contact_field_history';
+import {
+  GROUP_ROSTER_EXTRA_FIELDS,
+  projectCommonProfile,
+  projectContactHistoryFields,
+} from '../src/account/contact_field_history';
 
 const { DatabaseSync } = createRequire(import.meta.url)(
   'node:sqlite',
@@ -642,10 +646,22 @@ it('全量缓存新增类别（好友名册扇出、云端公开资料、群云�
   expect(cloudFields.get('regionCode')).toEqual({ path: ['1', '11', '0'], text: '中国 北京' });
   expect(cloudFields.get('raw_fe1_num_50001')).toBe(9);
 
-  // 纯刷新哨兵指标不污染字段历史（避免与 QQ 秀 URL / 群策略混在同字段下）
-  expect(projectContactHistoryFields('metric.qqShow', { value: 1 })).toEqual([]);
-  expect(projectContactHistoryFields('metric.profileDetails', { value: 1 })).toEqual([]);
-  expect(projectContactHistoryFields('metric.groupList', { value: 1 })).toEqual([]);
+  // projectCommonProfile 与 GROUP_ROSTER_EXTRA_FIELDS 正常模块化导出复用
+  const commonEntries: Array<[string, unknown]> = [];
+  projectCommonProfile(
+    { sign: '签名', college: '高校', birthdayYear: 2000, vipFlag: 1 },
+    (field, value) => commonEntries.push([field, value]),
+  );
+  expect(new Map(commonEntries)).toEqual(
+    new Map<string, unknown>([
+      ['signature', '签名'],
+      ['college', '高校'],
+      ['birthday', { birthYear: 2000 }],
+      ['vip', { vipFlag: 1 }],
+    ]),
+  );
+  expect(GROUP_ROSTER_EXTRA_FIELDS).toContain('globalGroupLevel');
+  expect(GROUP_ROSTER_EXTRA_FIELDS).toContain('unmapped');
 
   const groupListFields = new Map(
     projectContactHistoryFields('onlineGroupList', {

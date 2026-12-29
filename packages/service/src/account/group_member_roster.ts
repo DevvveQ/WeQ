@@ -4,6 +4,9 @@ import type { UnmappedFields } from '@weqbot/protocol';
 import { writeFileAtomic } from '../common/atomic_write';
 import type { ContactHistoryService } from './contact_history';
 import { validGroupRosterMember as isRosterMember } from './contact_cache_validation';
+import { GROUP_ROSTER_EXTRA_FIELDS } from './contact_field_history';
+
+export { GROUP_ROSTER_EXTRA_FIELDS } from './contact_field_history';
 
 export interface GroupRosterMember {
   uid: string;
@@ -78,34 +81,7 @@ export class GroupMemberRosterCache {
             card: String(value.card ?? ''),
             memberLevel: Number(value.memberLevel ?? value.level ?? 0),
           };
-          for (const key of [
-            'permission',
-            'specialTitle',
-            'specialTitleExpireTime',
-            'joinTime',
-            'lastSentTime',
-            'shutUpTime',
-            'honorIds',
-            'realLevel',
-            'globalGroupLevel',
-            'globalGroupPoint',
-            'titleId',
-            'autoRemark',
-            'specialConcerned',
-            'specialShield',
-            'memberShowFlag',
-            'memberShowNewFlag',
-            'userShowFlag',
-            'userShowFlagNew',
-            'mssVipType',
-            'bigClubFlag',
-            'creditLevel',
-            'memberFlag',
-            'memberFlagEx',
-            'memberMobileFlag',
-            'memberFlagEx2',
-            'unmapped',
-          ] as const) {
+          for (const key of GROUP_ROSTER_EXTRA_FIELDS) {
             if (value[key] !== undefined) Reflect.set(item, key, value[key]);
           }
           return item;

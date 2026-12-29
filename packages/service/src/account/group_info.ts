@@ -899,12 +899,12 @@ export class GroupInfoService {
     this.groupListInflight = { pid, at: Date.now(), task };
     const rows = await task;
     if (resolvePid() !== pid) throw new Error('QQ 运行时已切换，请重新读取群列表');
-    if (this.contactMetrics) {
-      const now = Date.now();
-      for (const row of rows) {
-        if (resolvePid() !== pid) break;
-        await this.contactMetrics.project(`group:${row.groupId}`, { groupList: 1 }, now);
-      }
+    if (this.contactMetrics && rows.length > 0 && resolvePid() === pid) {
+      await this.contactMetrics.markRefreshed(
+        rows.map((row) => `group:${row.groupId}`),
+        'groupList',
+        Date.now(),
+      );
     }
     return rows;
   }

@@ -9,7 +9,226 @@ export interface UnmappedFieldMigration {
   transform?: (raw: unknown) => unknown;
 }
 
-/** 自包含投影器，随历史 worker 序列化执行；只返回实际出现的项目，不把缺字段当作清空。 */
+/** 群成员在线名单的扩展字段清单，供 `GroupMemberRosterCache` 与字段历史投影共用。 */
+export const GROUP_ROSTER_EXTRA_FIELDS = [
+  'permission',
+  'specialTitle',
+  'specialTitleExpireTime',
+  'joinTime',
+  'lastSentTime',
+  'shutUpTime',
+  'honorIds',
+  'realLevel',
+  'globalGroupLevel',
+  'globalGroupPoint',
+  'titleId',
+  'autoRemark',
+  'specialConcerned',
+  'specialShield',
+  'memberShowFlag',
+  'memberShowNewFlag',
+  'userShowFlag',
+  'userShowFlagNew',
+  'mssVipType',
+  'bigClubFlag',
+  'creditLevel',
+  'memberFlag',
+  'memberFlagEx',
+  'memberMobileFlag',
+  'memberFlagEx2',
+  'unmapped',
+] as const;
+
+export type GroupRosterExtraField = (typeof GROUP_ROSTER_EXTRA_FIELDS)[number];
+
+/** BigInt、Map、二进制均带类型封装，避免 JSON 丢字段或损失整数精度。 */
+export function encodeContactValue(value: unknown): unknown {
+  if (typeof value === 'bigint') return { $type: 'bigint', value: String(value) };
+  if (value === undefined) return { $type: 'undefined' };
+  if (value instanceof Uint8Array)
+    return { $type: 'bytes', value: Buffer.from(value).toString('base64') };
+  if (value instanceof Date) return { $type: 'date', value: value.toISOString() };
+  if (value instanceof Map)
+    return {
+      $type: 'map',
+      value: [...value].map(([key, item]) => [encodeContactValue(key), encodeContactValue(item)]),
+    };
+  if (value instanceof Set) return { $type: 'set', value: [...value].map(encodeContactValue) };
+  if (Array.isArray(value)) return value.map(encodeContactValue);
+  if (value && typeof value === 'object') {
+    const entries = Object.entries(value).map(([key, item]) => [key, encodeContactValue(item)]);
+    return Object.hasOwn(value, '$type')
+      ? { $type: 'object', value: entries }
+      : Object.fromEntries(entries);
+  }
+  if (typeof value === 'number' && !Number.isFinite(value))
+    return { $type: 'number', value: String(value) };
+  return value;
+}
+
+export function decodeContactValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(decodeContactValue);
+  if (!value || typeof value !== 'object') return value;
+  const row = value as Record<string, unknown>;
+  if (row.$type === 'bigint') return BigInt(String(row.value));
+  if (row.$type === 'undefined') return undefined;
+  if (row.$type === 'bytes') return new Uint8Array(Buffer.from(String(row.value), 'base64'));
+  if (row.$type === 'date') return new Date(String(row.value));
+  if (row.$type === 'number') return Number(row.value);
+  if (row.$type === 'map')
+    return new Map(
+      (row.value as unknown[][]).map(([key, item]) => [
+        decodeContactValue(key),
+        decodeContactValue(item),
+      ]),
+    );
+  if (row.$type === 'set') return new Set((row.value as unknown[]).map(decodeContactValue));
+  if (row.$type === 'object')
+    return Object.fromEntries(
+      (row.value as Array<[string, unknown]>).map(([key, item]) => [key, decodeContactValue(item)]),
+    );
+  return Object.fromEntries(
+    Object.entries(row).map(([key, item]) => [key, decodeContactValue(item)]),
+  );
+}
+
+const BUILTIN_MIGRATIONS: Readonly<Record<string, UnmappedFieldMigration>> = {
+  // 示例（未来查清语义时按此格式新增并递增 FIELD_INDEX_FORMAT）：
+  // 'g88d.tag_92': { field: 'msgLimitFrequency' },
+};
+
+const MEMBER_CATEGORY_RE =
+  /^(member|members|memberJoinMethod|listUserGroups|listMembersInGroup|listLeftMembersInGroup|listMembersByLevel|searchMembersInGroup|getMemberInfo|getMembersByUids|getMembersByUins|listAnalysisMembers|listExportMembers)$/;
+
+const PERSON_CATEGORY_RE =
+  /^(profile|getProfile|getBuddy|getBotProfile|exactProfile|nickname|profilesByUids|listProfiles|listBuddies|listFriendsByIntimacy|listExportFriends|editableSelfProfile|friendRosterItem|getCloudProfile|details|getFriendRemark|commonRelationships|friendClue|personalityLabels|educationHistory|getQqLevel|getLikeCount|getProfileLike|getPeerStats|energy|getFriendMutualMark|getQqShow|fetchShow|getFriendDress|getSelfDress|anonymousQuestions|getOnlineStatus|fetchOnlineStatus|qzoneSpaceProfile|sports)$/;
+
+const GROUP_CATEGORY_RE =
+  /^(groupDetail|groupExt|onlineGroupList|fetchOnlineGroupList|getGroupDetail|listAllGroups|listGroupDirectory|listExportGroups|listAnalysisGroups|getJoinInfo|joinValidation|joinProfile|extendedProfile|getGroupExt|listAllGroupsExt|messagePolicy|getMessagePolicy)$/;
+
+const LOCAL_PROFILE_CATEGORY_RE =
+  /^(profile|getProfile|getBuddy|getBotProfile|exactProfile|nickname|profilesByUids|listProfiles|listBuddies|listFriendsByIntimacy|listExportFriends|editableSelfProfile)$/;
+
+const PROFILE_FIELD_MAP: Readonly<Record<string, string>> = {
+  nick: 'nick',
+  nickname: 'nick',
+  remark: 'remark',
+  signature: 'signature',
+  gender: 'gender',
+  age: 'age',
+  qid: 'qid',
+  avatarUrl: 'avatar',
+  intimacy: 'intimacy',
+  intimacyScore: 'intimacyScore',
+  isFriend: 'relationship',
+  categoryId: 'category',
+};
+
+const METRIC_FIELD_ALIASES: Readonly<Record<string, string>> = {
+  likeCount: 'likes',
+  schools: 'school',
+  addedAt: 'addedAt',
+  direction: 'direction',
+  sourceGroup: 'sourceGroup',
+};
+
+const ROSTER_FIELD_ALIASES: Readonly<Partial<Record<GroupRosterExtraField, string>>> = {
+  specialTitle: 'customTitle',
+  permission: 'role',
+  realLevel: 'realGroupLevel',
+  joinTime: 'joinedAt',
+  lastSentTime: 'lastSpeakAt',
+  shutUpTime: 'muteUntil',
+};
+
+/** 群成员字段投影映射：共享 `GROUP_ROSTER_EXTRA_FIELDS` 并叠加本地/在线兼容别名。 */
+const MEMBER_FIELD_ENTRIES: ReadonlyArray<readonly [string, string]> = [
+  ['card', 'card'],
+  ['customTitle', 'customTitle'],
+  ['adminFlag', 'role'],
+  ['memberLevel', 'groupLevel'],
+  ['level', 'groupLevel'],
+  ['lastSpeakTime', 'lastSpeakAt'],
+  ['muteUntil', 'muteUntil'],
+  ['joinMethod', 'joinMethod'],
+  ...GROUP_ROSTER_EXTRA_FIELDS.filter((field) => field !== 'unmapped').map(
+    (field): readonly [string, string] => [field, ROSTER_FIELD_ALIASES[field] ?? field],
+  ),
+];
+
+function objectRecord(input: unknown): Record<string, unknown> {
+  return input && typeof input === 'object' && !Array.isArray(input)
+    ? (input as Record<string, unknown>)
+    : {};
+}
+
+function stableList(input: unknown, keys: readonly string[]): unknown {
+  if (!Array.isArray(input)) return input;
+  return input
+    .map((item) => {
+      if (!item || typeof item !== 'object') return item;
+      const data = objectRecord(item);
+      return Object.fromEntries(
+        keys.filter((key) => data[key] !== undefined).map((key) => [key, data[key]]),
+      );
+    })
+    .sort((a, b) => {
+      const left = String(JSON.stringify(a));
+      const right = String(JSON.stringify(b));
+      return left < right ? -1 : left > right ? 1 : 0;
+    });
+}
+
+/**
+ * 投影 `friendRosterItem`（`row.profile`）与 `getCloudProfile`（`row`）共用的云端基础资料字段。
+ */
+export function projectCommonProfile(
+  source: Record<string, unknown>,
+  add: (field: string, input: unknown) => void,
+): void {
+  const addDefined = (field: string, input: unknown) => {
+    if (input !== undefined) add(field, input);
+  };
+  addDefined('signature', source.sign);
+  addDefined('email', source.email);
+  addDefined('phoneNum', source.phoneNum);
+  addDefined('college', source.college);
+  addDefined('age', source.age);
+  addDefined('level', source.level);
+  addDefined('gender', source.sex);
+  if (['country', 'province', 'city'].some((key) => Object.hasOwn(source, key))) {
+    add(
+      'region',
+      Object.fromEntries(
+        ['country', 'province', 'city']
+          .filter((key) => Object.hasOwn(source, key))
+          .map((key) => [key, source[key]]),
+      ),
+    );
+  }
+  if (['birthdayYear', 'birthdayMonth', 'birthdayDay'].some((key) => Object.hasOwn(source, key))) {
+    add('birthday', {
+      ...(Object.hasOwn(source, 'birthdayYear') ? { birthYear: source.birthdayYear } : {}),
+      ...(Object.hasOwn(source, 'birthdayMonth') ? { birthMonth: source.birthdayMonth } : {}),
+      ...(Object.hasOwn(source, 'birthdayDay') ? { birthDay: source.birthdayDay } : {}),
+    });
+  }
+  if (
+    ['vipFlag', 'yearVipFlag', 'svipFlag', 'vipLevel'].some((key) => Object.hasOwn(source, key))
+  ) {
+    add(
+      'vip',
+      Object.fromEntries(
+        ['vipFlag', 'yearVipFlag', 'svipFlag', 'vipLevel']
+          .filter((key) => Object.hasOwn(source, key))
+          .map((key) => [key, source[key]]),
+      ),
+    );
+  }
+  if (source.privilegeIcons !== undefined) add('privilegeIcons', source.privilegeIcons);
+}
+
+/** 联系人与群资料字段历史投影器；只返回实际出现的项目，不把缺字段当作清空。 */
 export function projectContactHistoryFields(
   category: string,
   value: unknown,
@@ -17,27 +236,13 @@ export function projectContactHistoryFields(
   groupCode = '',
   extraMigrations?: Readonly<Record<string, UnmappedFieldMigration>>,
 ): Array<[string, unknown]> {
-  // 内联内置迁移表，确保随 worker 序列化执行时不依赖外部模块闭包。
-  const builtinMigrations: Record<string, UnmappedFieldMigration> = {
-    // 示例（未来查清语义时按此格式新增并递增 FIELD_INDEX_FORMAT）：
-    // 'g88d.tag_92': { field: 'msgLimitFrequency' },
-  };
-  const migrations: Record<string, UnmappedFieldMigration> = extraMigrations
-    ? { ...builtinMigrations, ...extraMigrations }
-    : builtinMigrations;
+  const migrations: Readonly<Record<string, UnmappedFieldMigration>> = extraMigrations
+    ? { ...BUILTIN_MIGRATIONS, ...extraMigrations }
+    : BUILTIN_MIGRATIONS;
   const name = category.split('.').at(-1) ?? category;
-  const memberCategory =
-    /^(member|members|memberJoinMethod|listUserGroups|listMembersInGroup|listLeftMembersInGroup|listMembersByLevel|searchMembersInGroup|getMemberInfo|getMembersByUids|getMembersByUins|listAnalysisMembers|listExportMembers)$/.test(
-      name,
-    );
-  const personCategory =
-    /^(profile|getProfile|getBuddy|getBotProfile|exactProfile|nickname|profilesByUids|listProfiles|listBuddies|listFriendsByIntimacy|listExportFriends|editableSelfProfile|friendRosterItem|getCloudProfile|details|getFriendRemark|commonRelationships|friendClue|personalityLabels|educationHistory|getQqLevel|getLikeCount|getProfileLike|getPeerStats|energy|getFriendMutualMark|getQqShow|fetchShow|getFriendDress|getSelfDress|anonymousQuestions|getOnlineStatus|fetchOnlineStatus|qzoneSpaceProfile|sports)$/.test(
-      name,
-    );
-  const groupCategory =
-    /^(groupDetail|groupExt|onlineGroupList|fetchOnlineGroupList|getGroupDetail|listAllGroups|listGroupDirectory|listExportGroups|listAnalysisGroups|getJoinInfo|joinValidation|joinProfile|extendedProfile|getGroupExt|listAllGroupsExt|messagePolicy|getMessagePolicy)$/.test(
-      name,
-    );
+  const memberCategory = MEMBER_CATEGORY_RE.test(name);
+  const personCategory = PERSON_CATEGORY_RE.test(name);
+  const groupCategory = GROUP_CATEGORY_RE.test(name);
   if (
     memberUid
       ? !memberCategory
@@ -47,19 +252,15 @@ export function projectContactHistoryFields(
   // 无关的大名单和照片正文不解压，按批索引只投影当前对象实际需要的资料。
   if (typeof value === 'function') value = value();
   const entries: Array<[string, unknown]> = [];
-  const object = (input: unknown): Record<string, unknown> =>
-    input && typeof input === 'object' && !Array.isArray(input)
-      ? (input as Record<string, unknown>)
-      : {};
   const add = (field: string, input: unknown) => {
-    if (input === undefined || object(input).$type === 'undefined') return;
+    if (input === undefined || objectRecord(input).$type === 'undefined') return;
     if (entries.some(([key]) => key === field)) return;
     entries.push([field, input]);
   };
   const projectUnmapped = (scope: string, input: unknown) => {
-    const bag = object(input);
+    const bag = objectRecord(input);
     for (const [rawKey, rawVal] of Object.entries(bag)) {
-      if (rawVal === undefined || object(rawVal).$type === 'undefined') continue;
+      if (rawVal === undefined || objectRecord(rawVal).$type === 'undefined') continue;
       const migration = migrations[`${scope}.${rawKey}`];
       if (migration) {
         const nextVal = migration.transform ? migration.transform(rawVal) : rawVal;
@@ -70,58 +271,17 @@ export function projectContactHistoryFields(
       if (safeKey) add(`raw_${scope}_${safeKey}`, rawVal);
     }
   };
-  const row = object(value);
-  const fieldMap: Record<string, string> = {
-    nick: 'nick',
-    nickname: 'nick',
-    remark: 'remark',
-    signature: 'signature',
-    gender: 'gender',
-    age: 'age',
-    qid: 'qid',
-    avatarUrl: 'avatar',
-    intimacy: 'intimacy',
-    intimacyScore: 'intimacyScore',
-    isFriend: 'relationship',
-    categoryId: 'category',
-  };
-  const ext = object(row.extInfo);
-  const stableList = (input: unknown, keys: string[]) =>
-    Array.isArray(input)
-      ? input
-          .map((item) => {
-            if (!item || typeof item !== 'object') return item;
-            const data = object(item);
-            return Object.fromEntries(
-              keys.filter((key) => data[key] !== undefined).map((key) => [key, data[key]]),
-            );
-          })
-          .sort((a, b) => {
-            const left = String(JSON.stringify(a));
-            const right = String(JSON.stringify(b));
-            return left < right ? -1 : left > right ? 1 : 0;
-          })
-      : input;
+  const row = objectRecord(value);
+  const ext = objectRecord(row.extInfo);
+
   if (category.startsWith('metric.')) {
     const metricValue = Object.hasOwn(row, 'value') ? row.value : value;
     if (metricValue === null || metricValue === undefined) return [];
     const metric = category.slice(7);
-    // 纯刷新时间戳哨兵不投影进字段历史，避免与真实资料（如 QQ 秀 URL、群策略）混在同字段下。
-    if (metric === 'qqShow' || metric === 'profileDetails' || metric === 'groupList') return [];
-    add(
-      (
-        {
-          likeCount: 'likes',
-          schools: 'school',
-          addedAt: 'addedAt',
-          direction: 'direction',
-          sourceGroup: 'sourceGroup',
-        } as Record<string, string>
-      )[metric] ?? metric,
-      metricValue,
-    );
+    add(METRIC_FIELD_ALIASES[metric] ?? metric, metricValue);
     return entries;
   }
+
   if (memberUid) {
     const candidates = Array.isArray(value)
       ? value
@@ -129,53 +289,19 @@ export function projectContactHistoryFields(
         ? row.members
         : [row];
     const member = candidates
-      .map(object)
+      .map(objectRecord)
       .find(
         (item) =>
           item.uid === memberUid &&
           (name !== 'listUserGroups' ||
-            String(object(item.groupCode).value ?? item.groupCode) === groupCode),
+            String(objectRecord(item.groupCode).value ?? item.groupCode) === groupCode),
       );
     if (!member) return [];
-    for (const [source, field] of Object.entries({
-      card: 'card',
-      customTitle: 'customTitle',
-      specialTitle: 'customTitle',
-      adminFlag: 'role',
-      permission: 'role',
-      memberLevel: 'groupLevel',
-      level: 'groupLevel',
-      realLevel: 'realGroupLevel',
-      globalGroupLevel: 'globalGroupLevel',
-      globalGroupPoint: 'globalGroupPoint',
-      titleId: 'titleId',
-      specialTitleExpireTime: 'specialTitleExpireTime',
-      autoRemark: 'autoRemark',
-      honorIds: 'honorIds',
-      specialConcerned: 'specialConcerned',
-      specialShield: 'specialShield',
-      memberShowFlag: 'memberShowFlag',
-      memberShowNewFlag: 'memberShowNewFlag',
-      userShowFlag: 'userShowFlag',
-      userShowFlagNew: 'userShowFlagNew',
-      mssVipType: 'mssVipType',
-      bigClubFlag: 'bigClubFlag',
-      creditLevel: 'creditLevel',
-      memberFlag: 'memberFlag',
-      memberFlagEx: 'memberFlagEx',
-      memberMobileFlag: 'memberMobileFlag',
-      memberFlagEx2: 'memberFlagEx2',
-      joinTime: 'joinedAt',
-      lastSpeakTime: 'lastSpeakAt',
-      lastSentTime: 'lastSpeakAt',
-      muteUntil: 'muteUntil',
-      shutUpTime: 'muteUntil',
-      joinMethod: 'joinMethod',
-    }))
-      add(field, member[source]);
+    for (const [source, field] of MEMBER_FIELD_ENTRIES) add(field, member[source]);
     projectUnmapped('fe7', member.unmapped);
     return entries;
   }
+
   if (groupCategory) {
     const addReturned = (field: string, input: unknown) => {
       if (input !== null) add(field, input);
@@ -227,7 +353,7 @@ export function projectContactHistoryFields(
       labels.customLabels = [
         ...new Set(
           row.customLabels.flatMap((label) => {
-            const content = typeof label === 'string' ? label : object(label).content;
+            const content = typeof label === 'string' ? label : objectRecord(label).content;
             return typeof content === 'string' && content.trim() ? [content.trim()] : [];
           }),
         ),
@@ -238,9 +364,10 @@ export function projectContactHistoryFields(
       row.entranceQ ?? (row.questionState === 'unavailable' ? undefined : row.question),
     );
     addReturned('joinOption', row.option);
-    addReturned('addressName', row.addressName ?? object(row.address).name);
+    addReturned('addressName', row.addressName ?? objectRecord(row.address).name);
     addReturned('avatar', row.avatarUrl);
-    const profile = name === 'joinProfile' || name === 'getJoinInfo' ? object(row.extensions) : row;
+    const profile =
+      name === 'joinProfile' || name === 'getJoinInfo' ? objectRecord(row.extensions) : row;
     for (const field of ['grade', 'activeMemberCount', 'freezeState', 'freezeReason'])
       addReturned(field, profile[field]);
     if (typeof profile.joinedAt === 'number' && profile.joinedAt > 1)
@@ -249,12 +376,9 @@ export function projectContactHistoryFields(
     projectUnmapped('g88d', row.unmapped);
     return entries;
   }
-  if (
-    /^(profile|getProfile|getBuddy|getBotProfile|exactProfile|nickname|profilesByUids|listProfiles|listBuddies|listFriendsByIntimacy|listExportFriends|editableSelfProfile)$/.test(
-      name,
-    )
-  ) {
-    for (const [source, field] of Object.entries(fieldMap)) add(field, row[source]);
+
+  if (LOCAL_PROFILE_CATEGORY_RE.test(name)) {
+    for (const [source, field] of Object.entries(PROFILE_FIELD_MAP)) add(field, row[source]);
     const sigTime = row.signatureTime ?? row.longNickTime ?? ext.signatureTime;
     if (typeof sigTime === 'number' && sigTime > 0) add('signatureTime', sigTime);
     if (['birthYear', 'birthMonth', 'birthDay'].some((key) => Object.hasOwn(row, key)))
@@ -364,7 +488,7 @@ export function projectContactHistoryFields(
     add('category', row.categoryId);
     if (row.disturbPresent) add('disturb', row.disturb);
     if (row.pinPresent) add('pin', { enabled: row.pin, time: row.pinTime ?? null });
-    const care = object(row.specialCare);
+    const care = objectRecord(row.specialCare);
     if (care.enabledPresent || care.zonePresent || care.ringPresent) {
       add('specialCare', {
         enabled: care.enabled ?? null,
@@ -372,40 +496,8 @@ export function projectContactHistoryFields(
         ring: care.ring ?? null,
       });
     }
-    const pub = object(row.profile);
-    add('signature', pub.sign);
-    add('email', pub.email);
-    add('phoneNum', pub.phoneNum);
-    add('college', pub.college);
-    add('age', pub.age);
-    add('level', pub.level);
-    add('gender', pub.sex);
-    if (['country', 'province', 'city'].some((key) => Object.hasOwn(pub, key)))
-      add(
-        'region',
-        Object.fromEntries(
-          ['country', 'province', 'city']
-            .filter((key) => Object.hasOwn(pub, key))
-            .map((key) => [key, pub[key]]),
-        ),
-      );
-    if (['birthdayYear', 'birthdayMonth', 'birthdayDay'].some((key) => Object.hasOwn(pub, key)))
-      add('birthday', {
-        ...(Object.hasOwn(pub, 'birthdayYear') ? { birthYear: pub.birthdayYear } : {}),
-        ...(Object.hasOwn(pub, 'birthdayMonth') ? { birthMonth: pub.birthdayMonth } : {}),
-        ...(Object.hasOwn(pub, 'birthdayDay') ? { birthDay: pub.birthdayDay } : {}),
-      });
-    if (['vipFlag', 'yearVipFlag', 'svipFlag', 'vipLevel'].some((key) => Object.hasOwn(pub, key)))
-      add(
-        'vip',
-        Object.fromEntries(
-          ['vipFlag', 'yearVipFlag', 'svipFlag', 'vipLevel']
-            .filter((key) => Object.hasOwn(pub, key))
-            .map((key) => [key, pub[key]]),
-        ),
-      );
-    if (pub.privilegeIcons !== undefined) add('privilegeIcons', pub.privilegeIcons);
-    const metrics = object(row.metrics);
+    projectCommonProfile(objectRecord(row.profile), add);
+    const metrics = objectRecord(row.metrics);
     add('intimacy', metrics.friendScore);
     add('intimacyScore', metrics.intimacyScore);
     add('isIntimate', metrics.isIntimate);
@@ -419,41 +511,10 @@ export function projectContactHistoryFields(
     add('nick', row.nickname);
     add('remark', row.remark);
     add('qid', row.qid);
-    add('signature', row.sign);
-    add('email', row.email);
-    add('phoneNum', row.phoneNum);
-    add('college', row.college);
-    add('age', row.age);
-    add('level', row.level);
-    add('gender', row.sex);
     add('avatarProto', row.avatarProto);
     if (Array.isArray(row.region) && row.region.length > 0)
       add('regionCode', { path: row.region, text: row.regionText ?? null });
-    if (['country', 'province', 'city'].some((key) => Object.hasOwn(row, key)))
-      add(
-        'region',
-        Object.fromEntries(
-          ['country', 'province', 'city']
-            .filter((key) => Object.hasOwn(row, key))
-            .map((key) => [key, row[key]]),
-        ),
-      );
-    if (['birthdayYear', 'birthdayMonth', 'birthdayDay'].some((key) => Object.hasOwn(row, key)))
-      add('birthday', {
-        ...(Object.hasOwn(row, 'birthdayYear') ? { birthYear: row.birthdayYear } : {}),
-        ...(Object.hasOwn(row, 'birthdayMonth') ? { birthMonth: row.birthdayMonth } : {}),
-        ...(Object.hasOwn(row, 'birthdayDay') ? { birthDay: row.birthdayDay } : {}),
-      });
-    if (['vipFlag', 'yearVipFlag', 'svipFlag', 'vipLevel'].some((key) => Object.hasOwn(row, key)))
-      add(
-        'vip',
-        Object.fromEntries(
-          ['vipFlag', 'yearVipFlag', 'svipFlag', 'vipLevel']
-            .filter((key) => Object.hasOwn(row, key))
-            .map((key) => [key, row[key]]),
-        ),
-      );
-    if (row.privilegeIcons !== undefined) add('privilegeIcons', row.privilegeIcons);
+    projectCommonProfile(row, add);
     projectUnmapped('fe1', row.unmapped);
   }
   if (name === 'details') {
@@ -464,9 +525,9 @@ export function projectContactHistoryFields(
       school: 'college',
       profession: 'occupation',
     })) {
-      if (!object(row.errors)[source] && row[source] !== null) add(field, row[source]);
+      if (!objectRecord(row.errors)[source] && row[source] !== null) add(field, row[source]);
     }
-    if (!object(row.errors).hometown && row.hometown !== undefined && row.hometown !== null)
+    if (!objectRecord(row.errors).hometown && row.hometown !== undefined && row.hometown !== null)
       add('hometown', { path: row.hometown, text: row.hometownText ?? null });
     projectUnmapped('details', row.unmapped);
   }
@@ -501,8 +562,8 @@ export function projectContactHistoryFields(
   if (name === 'getQqLevel' && value !== null) add('level', value);
   if (name === 'getLikeCount' && value !== null) add('likes', value);
   if (name === 'getProfileLike') {
-    const vote = object(row.voteInfo);
-    const fav = object(row.favoriteInfo);
+    const vote = objectRecord(row.voteInfo);
+    const fav = objectRecord(row.favoriteInfo);
     if (typeof vote.totalCount === 'number') add('likes', vote.totalCount);
     if (Object.keys(vote).length > 0) add('likeDetail', vote);
     if (Object.keys(fav).length > 0) add('favoriteDetail', fav);

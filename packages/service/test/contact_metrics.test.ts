@@ -2,7 +2,16 @@ import { mkdtemp, rm, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
-import { ContactMetricsService, type ContactMetricRows } from '../src/account/contact_metrics';
+import {
+  CONTACT_METRICS,
+  CONTACT_METRIC_META,
+  CONTACT_REFRESH_SCOPES,
+  ContactMetricsService,
+  isContactMetric,
+  isContactRefreshScope,
+  isPersonalContactMetric,
+  type ContactMetricRows,
+} from '../src/account/contact_metrics';
 import type { ContactHistoryService } from '../src/account/contact_history';
 
 const roots: string[] = [];
@@ -334,4 +343,60 @@ it('取消不再启动剩余工作，关闭后排队与在途响应均不能更�
   resolveQuery(100);
   await rejected;
   expect((await service.snapshot()).rows['friend:123']).toBeUndefined();
+});
+
+it('markRefreshed 批量更新新鲜度时间戳：不写假哨兵值、不走 history.capture、单次触发 changed()', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'weq-contact-refresh-'));
+  roots.push(root);
+  const capture = vi.fn(async () => {});
+  const fakeHistory = {
+    projections: vi.fn(async () => ({})),
+    saveProjections: vi.fn(async () => {}),
+    capture,
+  } as unknown as ContactHistoryService;
+  const service = new ContactMetricsService(
+    join(root, 'metrics.json'),
+    () => true,
+    { interval: 0, concurrency: 2 },
+    fakeHistory,
+  );
+  services.push(service);
+
+  const beforeRev = (await service.snapshot()).revision;
+  await service.markRefreshed(['group:100', 'group:200', 'group:300'], 'groupList', 5000);
+  const snap = await service.snapshot();
+  // 整批只推进一次 revision（单次 changed()）
+  expect(snap.revision).toBe(beforeRev + 1);
+  expect(capture).not.toHaveBeenCalled();
+  for (const key of ['group:100', 'group:200', 'group:300']) {
+    expect(snap.rows[key]?.groupList).toEqual({
+      state: 'ready',
+      attemptedAt: 5000,
+      updatedAt: 5000,
+    });
+    expect(snap.rows[key]?.groupList?.value).toBeUndefined();
+  }
+  // 较旧时间戳不覆盖已刷新记录
+  await service.markRefreshed(['group:100'], 'groupList', 4000);
+  expect((await service.row('group:100')).groupList?.updatedAt).toBe(5000);
+
+  // 兼容旧调用传入 profileDetails/qqShow/groupList: 1 时也剥离哨兵且不写 history.capture
+  await service.project('friend:999', { profileDetails: 1, qqShow: 1 }, 6000);
+  expect(capture).not.toHaveBeenCalled();
+  expect((await service.row('friend:999')).profileDetails).toEqual({
+    state: 'ready',
+    attemptedAt: 6000,
+    updatedAt: 6000,
+  });
+  expect((await service.row('friend:999')).qqShow?.value).toBeUndefined();
+
+  // 单源元数据校验
+  expect(CONTACT_METRICS).toHaveLength(Object.keys(CONTACT_METRIC_META).length);
+  expect(CONTACT_REFRESH_SCOPES).toEqual(['profileDetails', 'qqShow', 'groupList']);
+  expect(isContactMetric('groupList')).toBe(true);
+  expect(isContactMetric('notAMetric')).toBe(false);
+  expect(isContactRefreshScope('groupList')).toBe(true);
+  expect(isContactRefreshScope('level')).toBe(false);
+  expect(isPersonalContactMetric('qqShow')).toBe(true);
+  expect(isPersonalContactMetric('groupList')).toBe(false);
 });

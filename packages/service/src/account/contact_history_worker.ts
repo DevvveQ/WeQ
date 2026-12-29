@@ -1,3 +1,15 @@
+import { createRequire } from 'node:module';
+import {
+  isMainThread,
+  parentPort as workerParentPort,
+  workerData as threadWorkerData,
+} from 'node:worker_threads';
+import {
+  decodeContactValue,
+  encodeContactValue,
+  projectContactHistoryFields,
+} from './contact_field_history';
+
 export interface AtomicSwapFsLike {
   openSync(path: string, flags: string): number;
   fsyncSync(fd: number): void;
@@ -68,13 +80,13 @@ export function createAtomicSwapFsyncHelpers(fsModule: AtomicSwapFsLike) {
   return { fsyncFile, fsyncDir };
 }
 
-/** 自包含函数供 worker 执行；不捕获主线程闭包，桌面和 Web 共用同一实现。 */
+/** 联系人历史 SQLite 工作线程实现；以正常 ESM 模块直接导入投影器与编解码器，不再依赖 Function.prototype.toString() 注入。 */
 export function contactHistoryWorker(
-  encode: (value: unknown) => unknown,
-  load: NodeRequire,
-  projectFields: typeof import('./contact_field_history').projectContactHistoryFields,
-  decode: typeof import('./contact_history').decodeContactValue,
-  buildFsyncHelpers?: typeof createAtomicSwapFsyncHelpers,
+  encode: (value: unknown) => unknown = encodeContactValue,
+  load: NodeRequire = createRequire(import.meta.url),
+  projectFields: typeof projectContactHistoryFields = projectContactHistoryFields,
+  decode: typeof decodeContactValue = decodeContactValue,
+  buildFsyncHelpers: typeof createAtomicSwapFsyncHelpers = createAtomicSwapFsyncHelpers,
 ) {
   const { parentPort, workerData } = load(
     'node:worker_threads',
@@ -5338,4 +5350,20 @@ export function contactHistoryWorker(
     event: 'ready',
     v1MigrationPending: Boolean(pendingV1Migration),
   });
+}
+
+if (
+  !isMainThread &&
+  workerParentPort &&
+  threadWorkerData &&
+  typeof threadWorkerData === 'object' &&
+  (threadWorkerData as { contactHistoryWorker?: boolean }).contactHistoryWorker === true
+) {
+  contactHistoryWorker(
+    encodeContactValue,
+    createRequire(import.meta.url),
+    projectContactHistoryFields,
+    decodeContactValue,
+    createAtomicSwapFsyncHelpers,
+  );
 }
