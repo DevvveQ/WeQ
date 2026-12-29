@@ -48,6 +48,7 @@ import { useToast } from '../Toast.shared';
 import { SegmentedControl } from '../SegmentedControl';
 import type { McpAccountPermission } from '../../../../main/desktop_services/mcp_grants';
 import { Card, QueryError, Row, SectionHeader, Toggle } from './controls';
+import { SETTINGS_PAGE_DESCRIPTIONS } from './pageHeader';
 import '../../styles/settings-services.css';
 
 function errMsg(e: unknown): string {
@@ -325,11 +326,7 @@ export function McpServerSection(): ReactElement {
 
   return (
     <div className="weq-set weq-service-settings">
-      <SectionHeader
-        page="mcp"
-        title="MCP 服务器"
-        desc="支持 MCP 的 AI 客户端通过本机接口读取已授权账号的聊天数据。"
-      />
+      <SectionHeader page="mcp" title="MCP 服务器" desc={SETTINGS_PAGE_DESCRIPTIONS.mcp} />
 
       {/* Switch + live state */}
       <Card title="服务开关" icon={<Power size={15} strokeWidth={1.8} />}>

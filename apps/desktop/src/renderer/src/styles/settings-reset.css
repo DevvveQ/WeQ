@@ -206,7 +206,8 @@
   overflow-wrap: anywhere;
 }
 /* 页头重置是带文字的软按钮，卡片级同类按钮也随之收窄，避免挤占标题。 */
-.weq-settings-page-reset .weq-set-btn {
+html .weq-settings-page-reset .weq-set-btn {
+  min-height: 28px;
   height: 28px;
   padding: 0 10px;
   font-size: 12px;

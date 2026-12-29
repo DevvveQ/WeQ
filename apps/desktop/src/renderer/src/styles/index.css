@@ -4943,6 +4943,7 @@ html[data-theme='dark'] .app-shell .rail-footer .weq-rail-privacy-btn {
   padding: 24px 28px;
   overflow-y: auto;
   overflow-x: hidden;
+  scrollbar-gutter: stable;
   min-width: 0;
 }
 

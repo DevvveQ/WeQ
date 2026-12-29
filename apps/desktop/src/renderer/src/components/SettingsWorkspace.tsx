@@ -1,5 +1,6 @@
 import {
   useCallback,
+  useContext,
   useEffect,
   useEffectEvent,
   useMemo,
@@ -10,7 +11,7 @@ import {
   type ReactElement,
   type ReactNode,
 } from 'react';
-import { AlertTriangle, ArrowLeft, ChevronRight, Search, X } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, ChevronRight, RotateCcw, Search, X } from 'lucide-react';
 import { z } from 'zod/v3';
 import { settingFeatureAllowed } from '../../../shared/feature_access';
 import { useMobileBack, mobileBack } from '../hooks/useMobileNavigation';
@@ -50,9 +51,13 @@ import {
   type SettingsPageId,
 } from './settings/navigation';
 import { SettingsPageIcon } from './settings/pageIcons';
+import { getSettingsPageHeader } from './settings/pageHeader';
+import { SettingsResetContext } from './settings/resetContext';
 import { preloadSettingsPage } from './settings/lazyPages';
 import SettingsSearchResults from './settings/SettingsSearchResults';
 import type { SettingsSearchTarget } from './settings/searchTarget';
+import '../styles/settings-controls.css';
+import '../styles/settings-reset.css';
 import '../styles/settings-responsive.css';
 import '../styles/settings-navigation.css';
 import '../styles/mobile-web.css';
@@ -114,21 +119,64 @@ export function SettingsWorkspace({
   );
 }
 
-export function SettingsPageLoading({ activePage }: Pick<SettingsPageContentProps, 'activePage'>) {
-  return (
-    <div className="weq-settings-body">
-      <div className="weq-set">
-        <header className="weq-set-head">
-          <div className="weq-set-head-title">
-            <div className="weq-set-head-label">
-              <span className="weq-set-head-icon" aria-hidden>
-                <SettingsPageIcon page={activePage} />
-              </span>
-              <h3 className="weq-set-title">{SETTINGS_PAGE_LABELS[activePage]}</h3>
-            </div>
+export function SettingsPageLoading({
+  activePage,
+  framed = true,
+}: Pick<SettingsPageContentProps, 'activePage'> & { framed?: boolean }) {
+  const beforeLogin = useContext(BeforeLoginSettingsContext);
+  const remote = useRemoteClient();
+  const reset = useContext(SettingsResetContext);
+  const header = getSettingsPageHeader(activePage, { beforeLogin, remote });
+  const resetLabel = '恢复本页默认设置';
+  const content = (
+    <div className="weq-set">
+      <header className="weq-set-head">
+        <div className="weq-set-head-title">
+          <div className="weq-set-head-label">
+            <span className="weq-set-head-icon" aria-hidden>
+              <SettingsPageIcon page={activePage} />
+            </span>
+            <h3 className="weq-set-title">{header.title}</h3>
           </div>
-        </header>
-        <PanelLoading />
+          {header.scope ? <span className="weq-settings-scope">{header.scope.label}</span> : null}
+          {header.badge ? <span className="weq-set-badge">{header.badge}</span> : null}
+        </div>
+        {header.hasPageReset ? (
+          <div className="weq-settings-page-reset" data-setting-id={`settings-reset-${activePage}`}>
+            <button
+              type="button"
+              className="weq-set-btn weq-set-btn-soft weq-settings-reset-button"
+              data-danger="outline"
+              aria-label={resetLabel}
+              title={resetLabel}
+              tabIndex={reset ? undefined : -1}
+              onClick={reset ? () => reset.open({ page: reset.page }) : undefined}
+            >
+              <RotateCcw size={14} aria-hidden />
+              <span>恢复本页默认</span>
+            </button>
+          </div>
+        ) : null}
+        {header.desc ? <p className="weq-set-desc">{header.desc}</p> : null}
+        {header.scope?.detail ? <p className="weq-set-desc">{header.scope.detail}</p> : null}
+      </header>
+      <PanelLoading />
+    </div>
+  );
+  if (!framed) return content;
+  return (
+    <div
+      style={{
+        display: 'flex',
+        flex: 1,
+        minWidth: 0,
+        minHeight: 0,
+        flexDirection: 'column',
+        height: '100%',
+      }}
+    >
+      <div data-settings-page={activePage} className="weq-settings-page weq-settings-body">
+        {content}
       </div>
     </div>
   );

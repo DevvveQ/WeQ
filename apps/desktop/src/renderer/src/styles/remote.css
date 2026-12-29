@@ -1,6 +1,5 @@
 .weq-set.weq-remote-settings {
   width: 100%;
-  max-width: 960px;
   gap: 20px;
   color: var(--weq-fg-primary);
 }

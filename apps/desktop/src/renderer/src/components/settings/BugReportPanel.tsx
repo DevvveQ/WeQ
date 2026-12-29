@@ -44,6 +44,7 @@ import { useThemeStore } from '../../state/theme';
 import bugBanner from '@resources/brand/bug_banner.png';
 import bugBannerDark from '@resources/brand/bug_banner_2.png';
 import { Card, CheckPill, SectionHeader } from './controls';
+import { SETTINGS_PAGE_DESCRIPTIONS } from './pageHeader';
 import { BeforeLoginSettingsContext, OPEN_ACCOUNT_SETTINGS_HINT } from './controls.shared';
 import '../../styles/help-markdown.css';
 import { SegmentedControl } from '../SegmentedControl';
@@ -341,11 +342,7 @@ export function BugReportPanel({
 
   return (
     <div className="weq-set weq-help-bug">
-      <SectionHeader
-        title="反馈"
-        page="feedback"
-        desc="写清复现步骤。通过 GitHub 提交时，正文会附上 WeQ 版本和系统等运行环境。"
-      />
+      <SectionHeader title="反馈" page="feedback" desc={SETTINGS_PAGE_DESCRIPTIONS.feedback} />
       {/* 顶部 banner：底部渐变模糊 */}
       <div className="weq-help-bug-banner" style={bannerStyle}>
         <div className="weq-help-bug-banner-mask" aria-hidden />

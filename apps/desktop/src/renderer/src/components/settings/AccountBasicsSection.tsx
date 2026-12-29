@@ -36,6 +36,7 @@ import { useQQAutoRefresh } from '../../hooks/useQQAutoRefresh';
 import { useTabActive } from '../RetainedTabs.shared';
 import { useDialog } from '../Dialog.shared';
 import { Card, Row, SectionHeader, Toggle } from './controls';
+import { SETTINGS_PAGE_DESCRIPTIONS } from './pageHeader';
 import { DatabaseReadSettings } from './DatabaseReadSettings';
 import { QqCapabilitySetup } from './QqCapabilitySetup';
 import { QqStatusReminderSettings } from './QqStatusReminderSettings';
@@ -237,7 +238,7 @@ export function AccountBasicsSection({
         <SectionHeader
           page={settingsPage}
           title={page === 'listening' ? '监听与读取' : SETTINGS_PAGE_LABELS[settingsPage]}
-          desc={page === 'credentials' ? '当前账号的敏感凭据，默认隐藏。' : undefined}
+          desc={page === 'credentials' ? SETTINGS_PAGE_DESCRIPTIONS.credentials : undefined}
         />
       )}
 

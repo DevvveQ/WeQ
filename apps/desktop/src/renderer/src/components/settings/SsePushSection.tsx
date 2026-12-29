@@ -43,6 +43,7 @@ import { AutoSave } from './AutoSave';
 import { useDialog } from '../Dialog.shared';
 import { useToast } from '../Toast.shared';
 import { Card, QueryError, Row, SectionHeader, Toggle } from './controls';
+import { SETTINGS_PAGE_BADGES, SETTINGS_PAGE_DESCRIPTIONS } from './pageHeader';
 import '../../styles/external-rkey-servers.css';
 import '../../styles/settings-services.css';
 import {
@@ -223,8 +224,8 @@ export function SsePushSection(): ReactElement {
       <SectionHeader
         page="sse"
         title="SSE 推送"
-        badge="自动保存"
-        desc="通过 HTTP POST 将 QQ 新消息推送到指定地址。"
+        badge={SETTINGS_PAGE_BADGES.sse}
+        desc={SETTINGS_PAGE_DESCRIPTIONS.sse}
       />
 
       <Card

@@ -1,7 +1,6 @@
 import { AnimatedDetails } from '../AnimatedDetails';
 import { useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { TRPCClientError } from '@trpc/client';
-import { SETTINGS_FIELDS } from '@weq/service/settings-catalog';
 import { ArrowRight, ChevronRight, RotateCcw, SlidersHorizontal, X } from 'lucide-react';
 import { Modal } from '../Dialog';
 import { LoadingIndicator } from '../LoadingIndicator';
@@ -27,6 +26,7 @@ import {
 } from './resetContext';
 import { SETTINGS_PAGE_LABELS, settingsSectionFor, type SettingsPageId } from './navigation';
 import { SettingsPageIcon } from './pageIcons';
+import { pageSupportsResetProvider } from './pageHeader';
 import { SETTINGS_PRESET_ICONS } from './presetIcons';
 import '../../styles/settings-reset.css';
 import { acceptPreferences, settlePreferenceWrites } from '../../lib/clientPreferences';
@@ -36,7 +36,6 @@ import {
   formatResetModalTitle,
   formatResetValue,
 } from '../../lib/settingsResetPreview';
-import { IS_WEB } from '../../lib/target.shared';
 import { useRemoteClient } from '../../lib/remoteClient';
 
 const differs = (item: SettingsResetItem) =>
@@ -139,15 +138,7 @@ export function SettingsResetProvider({ page, children }: { page: string; childr
     )
       (logPrune ? cancelButton.current : button)?.focus();
   }, [busy, logPrune]);
-  const supported =
-    page === 'overview' ||
-    SETTINGS_RESET_CARDS.some(
-      ([id, card]) =>
-        id === page &&
-        (!IS_WEB ||
-          remote ||
-          SETTINGS_FIELDS.some((field) => field.card === card && !field.desktopOnly)),
-    );
+  const supported = pageSupportsResetProvider(page, remote);
   if (!supported) return <>{children}</>;
   const saves = (card: SettingsResetCardId) => {
     let set = queues.current.get(card);

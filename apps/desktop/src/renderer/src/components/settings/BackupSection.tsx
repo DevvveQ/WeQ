@@ -19,6 +19,7 @@ import {
 } from '../../lib/uploadContinuation';
 import { useToast } from '../Toast.shared';
 import { Card, SectionHeader } from './controls';
+import { BACKUP_BEFORE_LOGIN_DESC } from './pageHeader';
 import { BeforeLoginSettingsContext } from './controls.shared';
 import { useTabActive } from '../RetainedTabs.shared';
 import { Modal } from '../Dialog';
@@ -477,7 +478,7 @@ export function BackupSection({ api = backupApi }: { api?: BackupApi }) {
       <SectionHeader
         page="backup"
         title="配置备份与恢复"
-        desc={beforeLogin ? '打开账号后可导入备份、应用恢复或恢复全局默认设置。' : undefined}
+        desc={beforeLogin ? BACKUP_BEFORE_LOGIN_DESC : undefined}
         actions={
           (!inventory && error) || pending || result?.clientPending ? (
             <button

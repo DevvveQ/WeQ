@@ -64,6 +64,7 @@ import { PageSnapshotsFallback } from './PageSnapshots';
 import { useTabActive } from './RetainedTabs.shared';
 import { SettingsNotificationSource } from '../lib/notificationNavigation';
 import { RetainedSettingsPage } from './settings/RetainedSettingsPage';
+import { ACCOUNT_ONLY_PAGE_DETAILS } from './settings/pageHeader';
 import {
   SETTINGS_PAGE_LABELS,
   resolveSettingsTarget,
@@ -267,12 +268,6 @@ const SETTINGS_PAGE_RENDERERS: Record<
   ),
 };
 
-const ACCOUNT_ONLY_PAGE_DETAILS: Partial<Record<SettingsPageId, string>> = {
-  credentials: '打开 QQ 账号后，可以查看和管理该账号的数据库密钥与会话密钥。',
-  'qq-storage': '打开本机的 QQ 账号后，可以查看缓存占用、浏览和清理资源。',
-  onebot: '打开 QQ 账号后，可以为该账号配置 OneBot 连接，并查看服务状态。',
-};
-
 /** Quick-pick accent presets. First entry is the WeQ default blue. */
 const ACCENT_PRESETS = [
   DEFAULT_ACCENT,
@@ -331,7 +326,7 @@ export function SettingsPageContent({
           <SettingsNotificationSource section={activePage}>
             <SettingsScopeContext.Provider value={settingsScopeFor(activePage)}>
               <SettingsNavigateContext.Provider value={navigateToSetting}>
-                <Suspense fallback={<SettingsPageLoading activePage={activePage} />}>
+                <Suspense fallback={<SettingsPageLoading activePage={activePage} framed={false} />}>
                   {accountOnlyDetail ? (
                     <div className="weq-set">
                       <SectionHeader
