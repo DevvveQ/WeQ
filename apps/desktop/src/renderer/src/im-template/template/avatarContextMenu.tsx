@@ -1,7 +1,11 @@
 import {
   AtSign,
   BarChart3,
+  BellOff,
+  BellRing,
   ChevronRight,
+  Eye,
+  EyeOff,
   Hand,
   MicOff,
   Mic,
@@ -52,6 +56,9 @@ export function AvatarContextMenu({
   onClose,
   onMention,
   onAnalyze,
+  memberNoticeMode,
+  onChangeMemberNotice,
+  memberNoticeBlockedReason,
   onPoke,
   pokeBlockedReason,
   onChangeCard,
@@ -75,6 +82,12 @@ export function AvatarContextMenu({
   onClose?: () => void;
   onMention?: (sender: User) => void;
   onAnalyze?: (sender: User) => void;
+  /** 本群提醒当前状态（仅真实群聊的非本人有效成员）。 */
+  memberNoticeMode?: 'focus' | 'shield';
+  /** 切换本群提醒；传 `'default'` 表示恢复默认。 */
+  onChangeMemberNotice?: (sender: User, next: 'focus' | 'shield' | 'default') => void;
+  /** 非空 = 本群提醒暂不可操作（读取中/读取失败/保存中），按钮置灰并显示原因。 */
+  memberNoticeBlockedReason?: string | null;
   onPoke: (sender: User) => void;
   /** 非空 = 这条会话当前不能戳（QQ 未在线 / 完全离线模式），按钮置灰并显示原因。 */
   pokeBlockedReason?: string | null;
@@ -203,6 +216,48 @@ export function AvatarContextMenu({
             <BarChart3 size={17} />
             <span>分析此成员</span>
           </button>
+        ) : null}
+        {onChangeMemberNotice ? (
+          <>
+            <button
+              type="button"
+              title={
+                memberNoticeBlockedReason ??
+                (memberNoticeMode === 'focus'
+                  ? '恢复本群默认提醒'
+                  : '仅在 WeQ 本群生效，按「重点消息」提醒')
+              }
+              disabled={Boolean(memberNoticeBlockedReason)}
+              onClick={() =>
+                onChangeMemberNotice(
+                  state.sender,
+                  memberNoticeMode === 'focus' ? 'default' : 'focus',
+                )
+              }
+            >
+              {memberNoticeMode === 'focus' ? <BellOff size={17} /> : <BellRing size={17} />}
+              <span>{memberNoticeMode === 'focus' ? '取消特别关注' : '特别关注'}</span>
+            </button>
+            <button
+              type="button"
+              title={
+                memberNoticeBlockedReason ??
+                (memberNoticeMode === 'shield'
+                  ? '恢复本群默认提醒'
+                  : '仅在 WeQ 本群折叠消息并关闭普通提醒，@我等仍生效')
+              }
+              disabled={Boolean(memberNoticeBlockedReason)}
+              onClick={() =>
+                onChangeMemberNotice(
+                  state.sender,
+                  memberNoticeMode === 'shield' ? 'default' : 'shield',
+                )
+              }
+            >
+              {memberNoticeMode === 'shield' ? <Eye size={17} /> : <EyeOff size={17} />}
+              <span>{memberNoticeMode === 'shield' ? '取消屏蔽' : '屏蔽 Ta 的消息'}</span>
+            </button>
+          </>
         ) : null}
         {hasModeration ? <div className={cn('message-context-menu-separator')} /> : null}
 

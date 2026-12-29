@@ -1,24 +1,21 @@
 import { useContext, useEffect, useId, useState, useSyncExternalStore } from 'react';
 import { X } from 'lucide-react';
-import {
-  groupMemberNotice,
-  groupMemberNoticeKey,
-  type GroupMemberNotice,
-} from '@weq/service/notification-settings';
+import { groupMemberNoticeKey, type GroupMemberNotice } from '@weq/service/notification-settings';
 import {
   accountBinding,
   accountNotificationsReady,
   accountReadFailed,
   currentAccountScope,
-  patchAccountRecords,
   retryAccountRead,
-  sharedAccountRecords,
   subscribeAccountRecords,
 } from '../../lib/clientPreferences';
+import {
+  saveGroupMemberNotice,
+  type GroupMemberNoticeChoice,
+} from '../../lib/groupMemberNoticeActions';
 import { RelationshipDirectoryContext } from '../../lib/contactRelationship';
 import { useGroupMemberNotices } from '../../hooks/useGroupMemberNotices';
-import { currentNoticeMembers, validNoticeMember } from '../../../../shared/member_notice_identity';
-import { client } from '../../trpc/client';
+import { validNoticeMember } from '../../../../shared/member_notice_identity';
 import { Modal } from '../Dialog';
 import { SegmentedControl } from '../SegmentedControl';
 import { ContactRow } from '../contactProfile/ContactRow';
@@ -39,7 +36,7 @@ const choices = [
   { value: 'focus', label: '特别关注' },
   { value: 'shield', label: '屏蔽' },
 ] as const;
-type Choice = GroupMemberNotice | 'default';
+type Choice = GroupMemberNoticeChoice;
 
 export function MemberNoticeHelp() {
   return (
@@ -76,50 +73,18 @@ export function MemberNoticeChoice({
     if (disabled || value === (mode ?? 'default') || !key) return;
     setError(undefined);
     setSaving(true);
-    const current = () =>
-      groupMemberNotice(sharedAccountRecords('notifications'), groupCode, member.uid);
     try {
-      const binding = accountBinding();
-      if (!binding || !scope || scope !== currentAccountScope() || !accountNotificationsReady())
-        throw new Error('账号或数据源已切换，请重新打开');
-      if (value !== 'default') {
-        // 保存只复核这一个 UID，避开名册和资料卡缓存。失效的本地偏好始终可以解除。
-        const rows = await client.account.getGroupMembersByUids.query({
-          ...binding,
-          groupCode,
-          uids: [member.uid],
-        });
-        const latest = currentNoticeMembers(groupCode, rows).get(member.uid);
-        if (
-          binding !== accountBinding() ||
-          scope !== currentAccountScope() ||
-          !accountNotificationsReady()
-        )
-          throw new Error('账号或数据源已切换，请重新打开');
-        if (
-          restoreOnly ||
-          !latest ||
-          latest.uin !== member.uin ||
-          latest.uin === binding.expectedAccountUin
-        ) {
-          setError({ message: '未能确认当前成员身份，请重新打开核对。' });
-          return;
-        }
-      }
-      if (current() !== mode) {
-        setError({ message: '设置已变化，请核对当前选项。' });
-        return;
-      }
-      await patchAccountRecords('notifications', { [key]: value === 'default' ? null : value });
-      if (scope === currentAccountScope() && (current() ?? 'default') !== value)
-        setError({ message: '设置已变化，请核对当前选项。' });
-    } catch (cause) {
-      if (scope === currentAccountScope() && current() === mode) {
-        const detail = cause instanceof Error ? cause.message : '';
-        const message = /\bE[A-Z]{3,}\b|[/\\]/.test(detail)
-          ? '设置未保存，请检查本地存储是否可写。'
-          : detail || '设置未保存';
-        setError({ message, retry: value });
+      const result = await saveGroupMemberNotice({
+        scope,
+        groupCode,
+        uid: member.uid,
+        expectedUin: member.uin ?? '',
+        currentMode: mode,
+        value,
+        restoreOnly,
+      });
+      if (!result.ok && result.message) {
+        setError({ message: result.message, retry: result.retryable ? value : undefined });
       }
     } finally {
       setSaving(false);

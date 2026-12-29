@@ -12,12 +12,18 @@ import {
   sharedAccountRecords,
 } from '../src/renderer/src/lib/clientPreferences';
 
-const f = vi.hoisted(() => ({ roster: vi.fn(), members: vi.fn(), patch: vi.fn() }));
+const f = vi.hoisted(() => ({
+  roster: vi.fn(),
+  members: vi.fn(),
+  profiles: vi.fn(),
+  patch: vi.fn(),
+}));
 vi.mock('../src/renderer/src/trpc/client', () => ({
   client: {
     account: {
       groupMemberRoster: { query: f.roster },
       getGroupMembersByUids: { query: f.members },
+      getProfilesByUids: { query: f.profiles },
     },
     clientState: { accountPatch: { mutate: f.patch } },
   },
@@ -30,6 +36,8 @@ vi.mock('../src/renderer/src/components/Dialog', () => ({
 const account = { expectedAccountUin: '10001', expectedAccountConfigId: 'source-1' };
 const other = { ...account, expectedAccountConfigId: 'source-2' };
 const member = { uid: 'u_a', uin: '10002', card: '群友甲', specialConcerned: 2, specialShield: 2 };
+const memberB = { uid: 'u_b', uin: '10003', card: '', nick: '原昵称乙', specialConcerned: 1 };
+const selfMember = { uid: 'u_self', uin: '10001', card: '我自己', specialConcerned: 1 };
 const cleanup: (() => void)[] = [];
 afterEach(() => {
   for (const fn of cleanup.splice(0)) fn();
@@ -42,7 +50,10 @@ const state = (revision: number, notifications: Record<string, unknown>) => ({
   values: {},
 });
 
-function fixture(records: Record<string, unknown> = {}) {
+function fixture(
+  records: Record<string, unknown> = {},
+  options: { onOpenMember?: ReturnType<typeof vi.fn> } = {},
+) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('localStorage', new Storage());
   bindAccountState(account);
@@ -57,6 +68,7 @@ function fixture(records: Record<string, unknown> = {}) {
     .mockReset()
     .mockResolvedValue({ members: [{ member, displayName: '群友甲' }], total: 1 });
   f.members.mockReset().mockResolvedValue([member]);
+  f.profiles.mockReset().mockResolvedValue([]);
   let revision = 1;
   f.patch.mockReset().mockImplementation(async ({ values }) => {
     const next = { ...sharedAccountRecords('notifications'), ...values };
@@ -69,23 +81,34 @@ function fixture(records: Record<string, unknown> = {}) {
         h(
           QueryClientProvider,
           { client: query },
-          h(MemberNoticeList, { groupCode: '20001', anchor, onClose: close }),
+          h(MemberNoticeList, {
+            groupCode: '20001',
+            anchor,
+            onClose: close,
+            onOpenMember: options.onOpenMember,
+          }),
         ),
       ),
     );
   const button = (text: string) =>
-    Array.from(rootElement.querySelectorAll('button')).find((node) => node.textContent === text);
-  const modeButton = (text: string) =>
+    Array.from(rootElement.querySelectorAll('button')).find(
+      (node) => node.textContent?.trim() === text || node.textContent?.trim().startsWith(text),
+    );
+  const tabButton = (text: string) =>
+    Array.from(
+      rootElement.querySelectorAll<HTMLButtonElement>('.weq-member-notice-toolbar button'),
+    ).find((node) => node.textContent?.includes(text));
+  const modeButton = (text: string, index = 0) =>
     Array.from(
       rootElement.querySelectorAll<HTMLButtonElement>('.weq-member-notice-choice button'),
-    ).find((node) => node.textContent === text)!;
+    ).filter((node) => node.textContent?.trim() === text)[index]!;
   cleanup.push(() => {
     act(() => root.unmount());
     query.clear();
     rootElement.remove();
     anchor.remove();
   });
-  return { root, mount, button, modeButton, host: rootElement, close };
+  return { root, mount, button, tabButton, modeButton, host: rootElement, close };
 }
 async function until(predicate: () => boolean) {
   for (let i = 0; i < 40 && !predicate(); i++)
@@ -95,22 +118,27 @@ async function until(predicate: () => boolean) {
   expect(predicate()).toBe(true);
 }
 
-it('QQ 标记独立展示，群成员设置逐项回读后才切换，失败保持原值', async () => {
-  const { mount, button, modeButton, host } = fixture({ 'member:20002:u_a': 'shield' });
+it('QQ 标记独立展示，群成员设置逐项回读后才切换，失败保持原值，支持撤销且无手动翻页', async () => {
+  const { mount, tabButton, modeButton, button, host } = fixture({ 'member:20002:u_a': 'shield' });
   mount();
-  await until(() => Boolean(modeButton('默认')));
-  expect(modeButton('默认').getAttribute('aria-checked')).toBe('true');
-  expect(host.textContent).toContain('QQ 关注标记');
+  await until(() => Boolean(modeButton('特别关注')));
+  expect(modeButton('特别关注').getAttribute('aria-pressed')).toBe('false');
+  expect(modeButton('屏蔽').getAttribute('aria-pressed')).toBe('false');
+  expect(host.textContent).toContain('QQ 关注');
+  expect(host.textContent).not.toContain('上一页');
+  expect(host.textContent).not.toContain('下一页');
   expect(f.patch).not.toHaveBeenCalled();
-  await act(async () => button('QQ 标记')!.click());
-  await until(() => Boolean(modeButton('默认')));
+
+  await act(async () => tabButton('QQ 标记')!.click());
+  await until(() => Boolean(modeButton('特别关注')));
   expect(f.roster).toHaveBeenLastCalledWith(
     expect.objectContaining({ ...account, noticeView: 'qqMarked', groupCode: '20001' }),
   );
   f.patch.mockRejectedValueOnce(new Error('存储不可用'));
   await act(async () => modeButton('屏蔽').click());
   expect(host.textContent).toContain('存储不可用');
-  expect(modeButton('默认').getAttribute('aria-checked')).toBe('true');
+  expect(modeButton('屏蔽').getAttribute('aria-pressed')).toBe('false');
+
   await act(async () => modeButton('特别关注').click());
   expect(f.patch).toHaveBeenLastCalledWith({
     ...account,
@@ -118,18 +146,131 @@ it('QQ 标记独立展示，群成员设置逐项回读后才切换，失败保�
     values: { 'member:20001:u_a': 'focus' },
     seed: false,
   });
-  expect(modeButton('特别关注').getAttribute('aria-checked')).toBe('true');
+  expect(modeButton('特别关注').getAttribute('aria-pressed')).toBe('true');
   expect(host.textContent).not.toContain('存储不可用');
-  await act(async () => button('特别关注')!.click());
+
+  await act(async () => tabButton('特别关注')!.click());
   await until(() => Boolean(modeButton('屏蔽')));
   expect(f.members).toHaveBeenCalledWith({ ...account, groupCode: '20001', uids: ['u_a'] });
   await act(async () => modeButton('屏蔽').click());
   expect(host.textContent).toContain('本群还没有特别关注的成员');
-  await act(async () => button('已屏蔽')!.click());
-  await until(() => Boolean(modeButton('默认')));
-  await act(async () => modeButton('默认').click());
+  // 撤销条可一键撤回刚才的变更
+  expect(host.textContent).toContain('已将「群友甲」改为屏蔽');
+  await act(async () => button('撤销')!.click());
+  expect(sharedAccountRecords('notifications')).toEqual({
+    'member:20002:u_a': 'shield',
+    'member:20001:u_a': 'focus',
+  });
+  expect(host.textContent).toContain('群友甲');
+
+  // 切为屏蔽后再在「已屏蔽」里再次点击「屏蔽」即可恢复默认
+  await act(async () => modeButton('屏蔽').click());
+  await act(async () => tabButton('已屏蔽')!.click());
+  await until(() => Boolean(modeButton('屏蔽')));
+  expect(modeButton('屏蔽').getAttribute('aria-pressed')).toBe('true');
+  await act(async () => modeButton('屏蔽').click());
   expect(sharedAccountRecords('notifications')).toEqual({ 'member:20002:u_a': 'shield' });
   expect(host.textContent).toContain('本群还没有屏蔽的成员');
+});
+
+it('已设置成员的群默认打开对应名单，支持本地搜索、好友备注显示、无闪烁移除与资料卡联动', async () => {
+  const onOpenMember = vi.fn();
+  const { mount, modeButton, host } = fixture(
+    {
+      'member:20001:u_a': 'focus',
+      'member:20001:u_b': 'focus',
+    },
+    { onOpenMember },
+  );
+  f.members.mockResolvedValue([member, memberB]);
+  f.profiles.mockResolvedValue([{ uid: 'u_b', remark: '好友备注乙', nick: '原昵称乙' }]);
+  mount();
+  await until(() => host.querySelectorAll('.weq-member-notice-rows li').length === 2);
+  // 已存在特别关注时默认进入「特别关注」且保留搜索框
+  const search = host.querySelector<HTMLInputElement>('[aria-label="搜索本群成员"]')!;
+  expect(search).not.toBeNull();
+  expect(host.textContent).toContain('好友备注乙');
+  expect(host.querySelectorAll('.weq-member-notice-person .avatar')).toHaveLength(2);
+
+  // 点击成员可打开资料卡
+  const openBtn = host.querySelector<HTMLButtonElement>('[aria-label="查看 好友备注乙 的资料"]')!;
+  act(() => openBtn.click());
+  expect(onOpenMember).toHaveBeenCalledWith(
+    expect.objectContaining({ id: 'u_b', displayName: '好友备注乙', uin: '10003' }),
+    expect.objectContaining({ x: expect.any(Number), y: expect.any(Number) }),
+  );
+
+  // 在「特别关注」Tab 内按好友备注搜索
+  act(() => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    setter.call(search, '好友备注');
+    search.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  expect(host.querySelectorAll('.weq-member-notice-rows li')).toHaveLength(1);
+  expect(host.textContent).toContain('好友备注乙');
+  expect(host.textContent).not.toContain('群友甲');
+
+  // 清除搜索后取消其中一人，不触发整页重拉成员列表
+  act(() => host.querySelector<HTMLButtonElement>('[aria-label="清除搜索"]')!.click());
+  expect(host.querySelectorAll('.weq-member-notice-rows li')).toHaveLength(2);
+  const callsBeforeCancel = f.members.mock.calls.length;
+  await act(async () => modeButton('特别关注', 0).click());
+  expect(host.querySelectorAll('.weq-member-notice-rows li')).toHaveLength(1);
+  // 仅恢复默认不需要复核，也不重新拉取剩余成员
+  expect(f.members.mock.calls.length).toBe(callsBeforeCancel);
+});
+
+it('全部视图过滤本人、支持无限滚动加载，QQ 标记支持一键全部设为特别关注', async () => {
+  const pageOne = Array.from({ length: 20 }, (_, i) => ({
+    member: {
+      uid: `u_p1_${i}`,
+      uin: String(20000 + i),
+      card: `成员${String(i).padStart(2, '0')}`,
+      specialConcerned: 2,
+    },
+    displayName: `成员${String(i).padStart(2, '0')}`,
+  }));
+  const pageTwo = [
+    {
+      member: { uid: 'u_p2_0', uin: '30001', card: '第二页成员', specialConcerned: 1 },
+      displayName: '第二页成员',
+    },
+  ];
+  const { mount, tabButton, button, host } = fixture();
+  f.roster.mockImplementation(async ({ offset, noticeView }) => {
+    if (noticeView === 'qqMarked') {
+      return { members: [{ member, displayName: '群友甲' }], total: 1 };
+    }
+    if (offset === 0) {
+      return {
+        members: [{ member: selfMember, displayName: '我自己' }, ...pageOne],
+        total: 22,
+      };
+    }
+    return { members: pageTwo, total: 22 };
+  });
+  mount();
+  await until(() => host.querySelectorAll('.weq-member-notice-rows li').length === 20);
+  // 过滤当前登录账号自己，不占一行
+  expect(host.textContent).not.toContain('我自己');
+
+  // 滚动到底部自动加载下一页，无需翻页按钮
+  const list = host.querySelector<HTMLUListElement>('.weq-member-notice-rows')!;
+  Object.defineProperty(list, 'scrollHeight', { value: 1000, configurable: true });
+  Object.defineProperty(list, 'clientHeight', { value: 400, configurable: true });
+  Object.defineProperty(list, 'scrollTop', { value: 560, configurable: true });
+  act(() => {
+    list.dispatchEvent(new Event('scroll'));
+  });
+  await until(() => Boolean(host.textContent?.includes('第二页成员')));
+  expect(f.roster).toHaveBeenCalledWith(expect.objectContaining({ offset: 21 }));
+
+  // 切到 QQ 标记并一键设为特别关注
+  await act(async () => tabButton('QQ 标记')!.click());
+  await until(() => Boolean(button('全部设为特别关注')));
+  await act(async () => button('全部设为特别关注')!.click());
+  expect(sharedAccountRecords('notifications')).toEqual({ 'member:20001:u_a': 'focus' });
+  expect(host.textContent).toContain('已将 1 位成员设为特别关注');
 });
 
 it('切换数据源关闭旧弹层，迟到的写入回执不能改变当前群偏好', async () => {
@@ -144,7 +285,7 @@ it('切换数据源关闭旧弹层，迟到的写入回执不能改变当前群�
       }),
   );
   await act(async () => modeButton('屏蔽').click());
-  expect(modeButton('默认').disabled).toBe(true);
+  expect(modeButton('特别关注').disabled).toBe(true);
   act(() => {
     bindAccountState(other);
     acceptAccountState(state(1, {}), other);
@@ -215,11 +356,10 @@ it('资料页本人、退群、未绑定、缺 UID 时不提供设置，正常�
 it.each([true, false])(
   '已保存提醒只识别唯一现成员，旧档在前 %s 不影响名字和操作',
   async (oldFirst) => {
-    const { mount, button, modeButton, host } = fixture({ 'member:20001:u_a': 'focus' });
+    const { mount, modeButton, host } = fixture({ 'member:20001:u_a': 'focus' });
     const old = { ...member, uin: '10003', memberFlag: 1, card: '旧名片' };
     f.members.mockResolvedValue(oldFirst ? [old, member] : [member, old]);
     mount();
-    await act(async () => button('特别关注')!.click());
     await until(() => Boolean(modeButton('屏蔽')));
     expect(host.textContent).toContain('群友甲');
     expect(host.textContent).not.toContain('旧名片');
@@ -237,10 +377,9 @@ it.each([
   ['旧号新 UID', [{ ...member, uid: 'u_new' }]],
   ['其他群', [{ ...member, groupCode: '20002' }]],
 ] as const)('失效偏好仅可恢复默认，%s', async (_, rows) => {
-  const { mount, button, modeButton, host } = fixture({ 'member:20001:u_a': 'shield' });
+  const { mount, modeButton, host } = fixture({ 'member:20001:u_a': 'shield' });
   f.members.mockResolvedValue(rows);
   mount();
-  await act(async () => button('已屏蔽')!.click());
   await until(() => Boolean(modeButton('恢复默认')));
   expect(host.textContent).toContain('无当前成员资料');
   expect(modeButton('特别关注')).toBeUndefined();
@@ -265,7 +404,7 @@ it('重新打开时不显示旧名册，名册返回后不再提供离群者的�
   await until(() => f.roster.mock.calls.length === 2);
   expect(modeButton('屏蔽')).toBeUndefined();
   await act(async () => finish());
-  await until(() => Boolean(host.textContent?.includes('没有匹配的群成员')));
+  await until(() => Boolean(host.textContent?.includes('没有可设置的群成员')));
   expect(host.textContent).not.toContain('群友甲');
 });
 
@@ -279,6 +418,7 @@ it.each(['列表', '资料卡'])(
       await act(async () => host.querySelector('button')!.click());
     }
     await until(() => Boolean(modeButton('屏蔽')));
+    const initialMemberCalls = f.members.mock.calls.length;
     for (const rows of [
       [],
       [{ ...member, uin: '10003' }],
@@ -290,8 +430,9 @@ it.each(['列表', '资料卡'])(
       expect(host.textContent).toContain('未能确认当前成员身份');
       expect(f.patch).not.toHaveBeenCalled();
     }
-    await act(async () => modeButton('默认').click());
-    expect(f.members).toHaveBeenCalledTimes(4);
+    // 列表模式再次点击高亮的「特别关注」即可恢复默认；资料卡点「默认」
+    await act(async () => modeButton(source === '列表' ? '特别关注' : '默认').click());
+    expect(f.members).toHaveBeenCalledTimes(initialMemberCalls + 4);
     expect(sharedAccountRecords('notifications')).toEqual({});
   },
 );

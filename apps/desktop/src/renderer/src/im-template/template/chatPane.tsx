@@ -1,7 +1,12 @@
 import { Languages } from 'lucide-react';
 import { useChatTimelineNavigation, type BottomJumpStore } from './useChatTimelineNavigation';
 import { ChatTimeline } from './chatTimeline';
+import { groupMemberNoticeKey } from '@weq/service/notification-settings';
 import { useGroupMemberNotices } from '../../hooks/useGroupMemberNotices';
+import {
+  saveGroupMemberNotice,
+  type GroupMemberNoticeChoice,
+} from '../../lib/groupMemberNoticeActions';
 import {
   messageGroups,
   messageTimelineSpacing,
@@ -14,8 +19,12 @@ import type { ConversationInteraction } from '../../../../shared/conversation_in
 import { PICKED_BROWSER_FILE_MAX_BYTES } from '../../../../shared/browser_file_upload';
 import {
   accountBinding,
+  accountNotificationsReady,
+  accountReadFailed,
   changePreference,
+  currentAccountScope,
   preferenceValue,
+  subscribeAccountRecords,
   usePreferenceValues,
 } from '../../lib/clientPreferences';
 import {
@@ -1674,10 +1683,19 @@ function ChatPaneContent({
     joinEffectBinding?.expectedAccountUin === user.identityValue
       ? joinEffectBinding.expectedAccountConfigId
       : undefined;
-  const memberNotices = useGroupMemberNotices(
-    conversation?.type === 'group' && !conversation.generated ? conversation.id : '',
-    user.identityValue,
+  const noticeGroupCode =
+    conversation?.type === 'group' && !conversation.generated
+      ? conversation.group.identityValue || conversation.id
+      : '';
+  const memberNotices = useGroupMemberNotices(noticeGroupCode, user.identityValue);
+  const noticeAccountScope = useSyncExternalStore(subscribeAccountRecords, currentAccountScope);
+  const noticeAccountReady = useSyncExternalStore(
+    subscribeAccountRecords,
+    accountNotificationsReady,
   );
+  const noticeAccountReadFailed = useSyncExternalStore(subscribeAccountRecords, accountReadFailed);
+  const memberNoticePendingRef = useRef<Set<string>>(new Set());
+  const [, setMemberNoticeSavingTick] = useState(0);
   const joinEffectGroup =
     conversation?.type === 'group' &&
     /^[1-9]\d{0,19}$/.test(conversation.group.identityValue) &&
@@ -8513,6 +8531,89 @@ function ChatPaneContent({
       : null;
   // 头像菜单里群管理操作的可见性（按我的身份 vs 目标身份算），以及右键消息的撤回可用性。
   const avatarMenuFlags = avatarMenu ? avatarModerationFlags(avatarMenu.sender) : null;
+  const avatarMemberNotice = (() => {
+    if (!avatarMenu || !noticeGroupCode || !noticeAccountScope) return null;
+    const binding = accountBinding();
+    if (!binding || binding.expectedAccountUin !== user.identityValue) return null;
+    if (isSelfAvatar(avatarMenu.sender)) return null;
+    const uid = groupTargetUid(avatarMenu.sender);
+    if (!uid || !groupMemberNoticeKey(noticeGroupCode, uid)) return null;
+    const rawUin = avatarMenu.sender.uin || avatarMenu.sender.identityValue;
+    const uin = rawUin && /^[1-9]\d*$/.test(rawUin) ? rawUin : undefined;
+    if (uin === binding.expectedAccountUin) return null;
+    const mode = memberNotices.get(uid);
+    const pendingKey = `${noticeAccountScope}:${noticeGroupCode}:${uid}`;
+    const blockedReason = noticeAccountReadFailed
+      ? '本群提醒设置读取失败，请稍后重试'
+      : !noticeAccountReady
+        ? '正在读取本群提醒设置…'
+        : memberNoticePendingRef.current.has(pendingKey)
+          ? '正在保存本群提醒设置…'
+          : null;
+    return {
+      scope: noticeAccountScope,
+      groupCode: noticeGroupCode,
+      uid,
+      uin,
+      mode,
+      blockedReason,
+      pendingKey,
+    };
+  })();
+
+  async function changeAvatarMemberNotice(sender: User, next: GroupMemberNoticeChoice) {
+    const target = avatarMemberNotice;
+    if (!target || target.blockedReason) return;
+    if (memberNoticePendingRef.current.has(target.pendingKey)) return;
+    setAvatarMenu(null);
+    memberNoticePendingRef.current.add(target.pendingKey);
+    setMemberNoticeSavingTick((tick) => tick + 1);
+    const name = displayUserName(sender) || target.uin || target.uid;
+    try {
+      const result = await saveGroupMemberNotice({
+        scope: target.scope,
+        groupCode: target.groupCode,
+        uid: target.uid,
+        expectedUin: target.uin,
+        currentMode: target.mode,
+        value: next,
+      });
+      if (!result.ok) {
+        if (result.message) {
+          pushToast({
+            tone: 'error',
+            title: '本群提醒设置失败',
+            detail: result.message,
+          });
+        }
+        return;
+      }
+      if (result.value === 'focus') {
+        pushToast({
+          tone: 'success',
+          durationKind: 'success',
+          title: `已特别关注 ${name}`,
+          detail: '仅在 WeQ 本群按「重点消息」提醒',
+        });
+      } else if (result.value === 'shield') {
+        pushToast({
+          tone: 'success',
+          durationKind: 'success',
+          title: `已屏蔽 ${name} 的消息`,
+          detail: '仅在 WeQ 本群折叠消息，@我等仍提醒',
+        });
+      } else {
+        pushToast({
+          tone: 'success',
+          durationKind: 'success',
+          title: target.mode === 'shield' ? `已取消屏蔽 ${name}` : `已取消特别关注 ${name}`,
+        });
+      }
+    } finally {
+      memberNoticePendingRef.current.delete(target.pendingKey);
+      setMemberNoticeSavingTick((tick) => tick + 1);
+    }
+  }
   const selectionRecallBlockedReason =
     selectionBlockedReason ||
     moderationBlockedReason ||
@@ -11050,6 +11151,13 @@ function ChatPaneContent({
                 }
               : undefined
           }
+          memberNoticeMode={avatarMemberNotice?.mode}
+          onChangeMemberNotice={
+            avatarMemberNotice
+              ? (sender, next) => void changeAvatarMemberNotice(sender, next)
+              : undefined
+          }
+          memberNoticeBlockedReason={avatarMemberNotice?.blockedReason}
           onMention={conversation?.type === 'group' ? mentionAvatar : undefined}
           onPoke={pokeAvatar}
           pokeBlockedReason={restrictedSource ? qqUnavailable : pokeBlockedReason}
