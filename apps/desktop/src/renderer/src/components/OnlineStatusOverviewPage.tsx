@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Activity,
   ArrowDownWideNarrow,
+  ArrowLeft,
   ArrowUpWideNarrow,
   RefreshCw,
   Search,
@@ -10,6 +12,11 @@ import {
 import { formatUnixTime } from '@weq/time';
 import { client, trpc } from '../trpc/client';
 import { resolveAvatar } from '../lib/avatarResolver';
+import { ProfileChatShortcutContext } from '../lib/chatNavigation';
+import { activateProfile } from '../lib/profileClick';
+import { useSurfaceEscape } from '../lib/surfaceEscape';
+import { useMobileWebLayout } from '../hooks/useMobileWebViewport';
+import type { User } from '../im-template/template/types';
 import { AvatarPicture } from './AvatarPicture';
 import { EmptyState } from './EmptyState';
 import { PageShell } from './PageShell';
@@ -32,21 +39,113 @@ function statusDisplay(entry: { statusLabel: string; statusText?: string }): str
   return entry.statusText?.trim() || entry.statusLabel;
 }
 
-function statusTone(status: number, text?: string): 'online' | 'away' | 'offline' {
+export function statusTone(status: number, text?: string): 'online' | 'away' | 'offline' {
   const value = text?.trim() ?? '';
-  if (/离开|忙碌|请勿打扰|隐身/.test(value)) return 'away';
   if (status === 0 || status === 20 || value === '离线') return 'offline';
+  if (status === 40 || /隐身/.test(value)) return 'offline';
+  if (status === 30 || status === 50 || status === 70 || /离开|忙碌|勿扰/.test(value))
+    return 'away';
+  if (status === 60 || value === 'Q我吧') return 'away';
   if (status === 10 || status === 11) return 'online';
   return 'away';
+}
+
+function statusSortRank(entry: {
+  status: number;
+  statusLabel: string;
+  statusText?: string;
+  sameScreenOnline?: boolean;
+}): number {
+  const value = statusDisplay(entry);
+  const tone = statusTone(entry.status, value);
+  if (tone === 'online') return entry.sameScreenOnline ? 0 : 1;
+  if (entry.status === 60 || value === 'Q我吧') return 2;
+  if (entry.status === 30 || /离开/.test(value)) return 3;
+  if (entry.status === 50 || /忙碌/.test(value)) return 4;
+  if (entry.status === 70 || /勿扰/.test(value)) return 5;
+  if (tone === 'away') return 6;
+  if (entry.status === 40 || /隐身/.test(value)) return 7;
+  return 8;
+}
+
+function toneSortRank(tone: 'online' | 'away' | 'offline'): number {
+  return tone === 'online' ? 0 : tone === 'away' ? 1 : 2;
+}
+
+export function compareOnlineStatusRows<
+  Row extends {
+    name: string;
+    entry: {
+      status: number;
+      statusLabel: string;
+      statusText?: string;
+      statusUpdatedAt?: number;
+      lastOnlineAt?: number;
+      sameScreenOnline?: boolean;
+    };
+  },
+>(a: Row, b: Row, sortKey: SortKey, sortDir: 'asc' | 'desc'): number {
+  const nameDiff = () => a.name.localeCompare(b.name, 'zh-Hans-CN', { numeric: true });
+  if (sortKey === 'default') {
+    const pinned =
+      Number(Boolean(b.entry.sameScreenOnline)) - Number(Boolean(a.entry.sameScreenOnline));
+    if (pinned) return pinned;
+    const toneDiff =
+      toneSortRank(statusTone(a.entry.status, statusDisplay(a.entry))) -
+      toneSortRank(statusTone(b.entry.status, statusDisplay(b.entry)));
+    if (toneDiff) return toneDiff;
+    const lastDiff = (b.entry.lastOnlineAt ?? 0) - (a.entry.lastOnlineAt ?? 0);
+    if (lastDiff) return lastDiff;
+    return nameDiff();
+  }
+
+  let diff = 0;
+  switch (sortKey) {
+    case 'name':
+      diff = nameDiff();
+      break;
+    case 'status': {
+      diff = statusSortRank(a.entry) - statusSortRank(b.entry);
+      if (!diff) {
+        diff = statusDisplay(a.entry).localeCompare(statusDisplay(b.entry), 'zh-Hans-CN', {
+          numeric: true,
+        });
+      }
+      break;
+    }
+    case 'statusUpdated':
+      diff = (a.entry.statusUpdatedAt ?? 0) - (b.entry.statusUpdatedAt ?? 0);
+      break;
+    case 'lastOnline':
+      diff = (a.entry.lastOnlineAt ?? 0) - (b.entry.lastOnlineAt ?? 0);
+      break;
+  }
+  if (diff) return sortDir === 'desc' ? -diff : diff;
+  return nameDiff();
 }
 
 function formatSeconds(value: number | undefined): string {
   return value ? formatUnixTime(value) : '—';
 }
 
-export function OnlineStatusOverviewPage({ onClose }: { onClose?: () => void }) {
+export function OnlineStatusOverviewPage({
+  onClose,
+  showBack = false,
+  onOpenProfile,
+}: {
+  onClose?: () => void;
+  showBack?: boolean;
+  onOpenProfile?: (user: User, anchor: { x: number; y: number; trigger?: HTMLElement }) => void;
+}) {
   const pushToast = useToast((state) => state.push);
   const utils = trpc.useUtils();
+  const singleColumn = useMobileWebLayout();
+  const chatShortcut = useContext(ProfileChatShortcutContext);
+  const panel = useRef<HTMLElement>(null);
+  const dismiss = useCallback(() => {
+    onClose?.();
+  }, [onClose]);
+  useSurfaceEscape(panel, dismiss, Boolean(onClose), false, false);
   const [loaded, setLoaded] = useState(false);
   const [refreshing, setRefreshing] = useState(true);
   const [keyword, setKeyword] = useState('');
@@ -198,6 +297,16 @@ export function OnlineStatusOverviewPage({ onClose }: { onClose?: () => void }) 
       const name =
         [profile?.remark, profile?.nick].find((value) => value?.trim())?.trim() || '未命名';
       const avatarUrl = resolveAvatar({ uin, profileAvatarUrl: profile?.avatarUrl });
+      const user: User = {
+        id: entry.uid,
+        uid: entry.uid,
+        identityLabel: 'QQ',
+        identityValue: uin,
+        username: uin || entry.uid,
+        displayName: name,
+        avatarUrl: avatarUrl || null,
+        ...(buddy ? { isFriend: true, friendshipKnown: true } : {}),
+      };
       const searchText = [
         name,
         profile?.nick,
@@ -212,45 +321,14 @@ export function OnlineStatusOverviewPage({ onClose }: { onClose?: () => void }) 
         .filter(Boolean)
         .join(' ')
         .toLocaleLowerCase();
-      return { entry, name, avatarUrl, searchText };
+      return { entry, name, avatarUrl, user, searchText };
     });
   }, [overview.data, profileByUid, buddyByUid]);
 
   const visibleRows = useMemo(() => {
     const needle = keyword.trim().toLocaleLowerCase();
     const filtered = needle ? rows.filter((row) => row.searchText.includes(needle)) : rows;
-    const compare = (a: (typeof rows)[number], b: (typeof rows)[number]): number => {
-      const pinned =
-        Number(Boolean(b.entry.sameScreenOnline)) - Number(Boolean(a.entry.sameScreenOnline));
-      if (pinned) return pinned;
-      let diff = 0;
-      switch (sortKey) {
-        case 'name':
-          diff = a.name.localeCompare(b.name, 'zh-Hans-CN', { numeric: true });
-          break;
-        case 'status':
-          diff =
-            Number(statusTone(a.entry.status, a.entry.statusText) !== 'online') -
-            Number(statusTone(b.entry.status, b.entry.statusText) !== 'online');
-          break;
-        case 'statusUpdated':
-          diff = (a.entry.statusUpdatedAt ?? 0) - (b.entry.statusUpdatedAt ?? 0);
-          break;
-        case 'lastOnline':
-          diff = (a.entry.lastOnlineAt ?? 0) - (b.entry.lastOnlineAt ?? 0);
-          break;
-        default:
-          diff =
-            Number(statusTone(a.entry.status, a.entry.statusText) !== 'online') -
-              Number(statusTone(b.entry.status, b.entry.statusText) !== 'online') ||
-            (b.entry.lastOnlineAt ?? 0) - (a.entry.lastOnlineAt ?? 0);
-          break;
-      }
-      if (!diff && sortKey !== 'default')
-        diff = a.name.localeCompare(b.name, 'zh-Hans-CN', { numeric: true });
-      return sortDir === 'desc' ? -diff : diff;
-    };
-    return [...filtered].sort(compare);
+    return [...filtered].sort((a, b) => compareOnlineStatusRows(a, b, sortKey, sortDir));
   }, [rows, keyword, sortKey, sortDir]);
 
   const meta = overview.data
@@ -265,14 +343,33 @@ export function OnlineStatusOverviewPage({ onClose }: { onClose?: () => void }) 
       ? `本地记录（${modeStatusText}）`
       : undefined;
   const loading = !loaded || (refreshing && !overview.data) || overview.isLoading;
+  const leading =
+    onClose && (singleColumn || showBack) ? (
+      <button
+        className="weq-page-back"
+        type="button"
+        title="返回"
+        aria-label="返回"
+        onClick={onClose}
+      >
+        <ArrowLeft size={18} aria-hidden />
+      </button>
+    ) : undefined;
 
   return (
-    <div className="weq-os-page">
+    <section
+      ref={panel}
+      tabIndex={-1}
+      className="weq-os-page"
+      role="region"
+      aria-label="好友在线状态"
+      onMouseDown={(event) => event.stopPropagation()}
+    >
       <PageShell
         title="好友在线状态"
-        icon={<Users size={17} />}
+        icon={<Activity size={15} aria-hidden />}
+        leading={leading}
         meta={meta}
-        onClose={onClose}
         actions={
           <button
             type="button"
@@ -366,7 +463,6 @@ export function OnlineStatusOverviewPage({ onClose }: { onClose?: () => void }) 
                     <th>在线状态</th>
                     <th>状态更新时间</th>
                     <th>最后在线</th>
-                    <th>同屏在线</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -375,6 +471,14 @@ export function OnlineStatusOverviewPage({ onClose }: { onClose?: () => void }) 
                     const status = statusDisplay(entry);
                     const tone = statusTone(entry.status, status);
                     const sameScreen = entry.sameScreenOnline;
+                    const friendIdentity = (
+                      <>
+                        <AvatarPicture className="weq-os-avatar" src={row.avatarUrl} />
+                        <span className="weq-os-name" title={row.name}>
+                          {row.name}
+                        </span>
+                      </>
+                    );
                     return (
                       <tr
                         key={entry.uid}
@@ -382,32 +486,57 @@ export function OnlineStatusOverviewPage({ onClose }: { onClose?: () => void }) 
                         style={{ animationDelay: `${Math.min(index, 12) * 18}ms` }}
                       >
                         <td>
-                          <span className="weq-os-friend">
-                            <AvatarPicture className="weq-os-avatar" src={row.avatarUrl} />
-                            <span className="weq-os-name" title={row.name}>
-                              {row.name}
-                            </span>
-                          </span>
+                          {onOpenProfile ? (
+                            <button
+                              type="button"
+                              className="weq-os-friend weq-os-friend-button"
+                              data-weq-force-click="profile"
+                              title={`查看 ${row.name} 的名片`}
+                              aria-label={`查看 ${row.name} 的名片`}
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                const rect = event.currentTarget.getBoundingClientRect();
+                                const anchor =
+                                  event.detail === 0
+                                    ? {
+                                        x: rect.right,
+                                        y: rect.bottom,
+                                        trigger: event.currentTarget,
+                                      }
+                                    : {
+                                        x: event.clientX,
+                                        y: event.clientY,
+                                        trigger: event.currentTarget,
+                                      };
+                                activateProfile(
+                                  event,
+                                  () => onOpenProfile(row.user, anchor),
+                                  chatShortcut?.({ kind: 'direct', user: row.user }),
+                                );
+                              }}
+                            >
+                              {friendIdentity}
+                            </button>
+                          ) : (
+                            <span className="weq-os-friend">{friendIdentity}</span>
+                          )}
                         </td>
-                        <td title={status}>
-                          <span className={`weq-os-status is-${tone}`}>
-                            <i aria-hidden />
-                            {status}
+                        <td title={sameScreen ? `${status} · 同时在线` : status}>
+                          <span className="weq-os-status-cell">
+                            <span className={`weq-os-status is-${tone}`}>
+                              <i aria-hidden />
+                              <span className="weq-os-status-label">{status}</span>
+                            </span>
+                            {sameScreen ? (
+                              <span className="weq-os-same" title="同时在线">
+                                <Smartphone size={12} strokeWidth={2.2} aria-hidden />
+                                <span>同时在线</span>
+                              </span>
+                            ) : null}
                           </span>
                         </td>
                         <td className="weq-number">{formatSeconds(entry.statusUpdatedAt)}</td>
                         <td className="weq-number">{formatSeconds(entry.lastOnlineAt)}</td>
-                        <td>
-                          {sameScreen === undefined ? (
-                            '—'
-                          ) : sameScreen ? (
-                            <span className="weq-os-same">
-                              <Smartphone size={13} strokeWidth={2.2} aria-hidden />是
-                            </span>
-                          ) : (
-                            '否'
-                          )}
-                        </td>
                       </tr>
                     );
                   })}
@@ -417,6 +546,6 @@ export function OnlineStatusOverviewPage({ onClose }: { onClose?: () => void }) 
           )}
         </div>
       </PageShell>
-    </div>
+    </section>
   );
 }

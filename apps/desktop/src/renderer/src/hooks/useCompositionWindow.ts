@@ -27,7 +27,6 @@ export type ToolWindowName =
   | 'weq-performance-monitor'
   | 'weq-log-viewer'
   | 'weq-database-browser'
-  | 'weq-online-status'
   | 'weq-comic-preview'
   | GroupResourceWindowName;
 

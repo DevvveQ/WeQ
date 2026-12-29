@@ -35,6 +35,7 @@ export function ChatShell({
   query,
   contactTab,
   activeNotice,
+  activeOnlineStatus = false,
   sidebarWidth,
   mainOpen,
   messageBadgeCount,
@@ -86,6 +87,7 @@ export function ChatShell({
   query: string;
   contactTab: ContactTab;
   activeNotice: ContactNoticeView | null;
+  activeOnlineStatus?: boolean;
   sidebarWidth: number;
   mainOpen: boolean;
   messageBadgeCount: number;
@@ -227,6 +229,7 @@ export function ChatShell({
       onRefreshContacts={onRefreshContacts}
       refreshingContacts={refreshingContacts}
       activeNotice={activeNotice}
+      activeOnlineStatus={activeOnlineStatus}
       searchPanel={preview ? undefined : searchPanel}
       onSearchFocus={onSearchFocus}
       friendNoticeCount={friendNoticeCount}

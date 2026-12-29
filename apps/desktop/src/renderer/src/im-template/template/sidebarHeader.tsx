@@ -37,6 +37,7 @@ export function SidebarHeader({
   refreshingContacts = false,
   showSearch = true,
   activeNotice,
+  activeOnlineStatus = false,
   searchPanel,
   onSearchFocus,
   friendNoticeCount = 0,
@@ -57,6 +58,7 @@ export function SidebarHeader({
   refreshingContacts?: boolean;
   showSearch?: boolean;
   activeNotice: ContactNoticeView | null;
+  activeOnlineStatus?: boolean;
   /**
    * 挂在搜索框正下方的浮层（统一搜索下拉 / 最近搜索）。
    *
@@ -293,6 +295,8 @@ export function SidebarHeader({
                 type="button"
                 title="好友在线状态"
                 aria-label="好友在线状态"
+                aria-current={activeOnlineStatus ? 'page' : undefined}
+                aria-pressed={Boolean(activeOnlineStatus)}
                 onClick={onOpenOnlineOverview}
               >
                 <Activity size={16} aria-hidden />

@@ -101,8 +101,44 @@ it.each(['friends', 'groups'] as const)(
         '[aria-label="好友在线状态"]',
       );
       expect(onlineStatusButton).not.toBeNull();
+      expect(onlineStatusButton?.getAttribute('aria-pressed')).toBe('false');
+      expect(onlineStatusButton?.getAttribute('aria-current')).toBeNull();
       act(() => onlineStatusButton!.click());
       expect(openOnlineOverview).toHaveBeenCalledOnce();
+
+      act(() =>
+        root.render(
+          h(
+            SelectionContext.Provider,
+            { value: selectionContext(requestExport) },
+            h(SidebarHeader, {
+              user: {
+                id: 'self',
+                username: 'self',
+                displayName: '我',
+                identityLabel: 'QQ',
+                identityValue: '10001',
+                avatarUrl: null,
+              },
+              view: 'contacts',
+              query: '',
+              onQueryChange: vi.fn(),
+              onOpenProfile: vi.fn(),
+              onOpenNotices: openNotices,
+              onOpenOnlineOverview: openOnlineOverview,
+              contactTab,
+              activeNotice: null,
+              activeOnlineStatus: true,
+              friendNoticeCount: 1,
+              groupNoticeCount: 0,
+              showSearch: false,
+            }),
+          ),
+        ),
+      );
+      expect(noticeButton?.getAttribute('aria-pressed')).toBe('false');
+      expect(onlineStatusButton?.getAttribute('aria-pressed')).toBe('true');
+      expect(onlineStatusButton?.getAttribute('aria-current')).toBe('page');
 
       const addButton = host.querySelector<HTMLButtonElement>(
         '[aria-label="添加联系人、分组或导出名单"]',

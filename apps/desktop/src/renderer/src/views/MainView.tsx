@@ -130,7 +130,7 @@ import {
 } from '../lib/startupQueries';
 import { useContactOnlineStatuses } from '../hooks/useContactOnlineStatuses';
 import { useContactNoticeUpdates } from '../hooks/useContactNoticeUpdates';
-import { OnlineStatusOverviewWindowHost } from '../components/OnlineStatusOverviewWindow';
+import { OnlineStatusOverviewPage } from '../components/OnlineStatusOverviewPage';
 import { RegexResults, type RegexSearchSnapshot } from '../components/search/RegexResults';
 import { useInputBadges } from '../hooks/useInputBadges';
 import { useQqLiveBusiness } from '../hooks/useQqLiveBusiness';
@@ -481,7 +481,6 @@ import {
 import { useDbRepairWindow } from '../state/dbRepairWindow';
 import { useCaptureWindow } from '../state/captureWindow';
 import { useDatabaseBrowserWindow } from '../state/databaseBrowserWindow';
-import { useOnlineStatusWindow } from '../state/onlineStatusWindow';
 import { usePhoneBackupWindow } from '../state/phoneBackupWindow';
 import {
   essenceSequences,
@@ -14069,6 +14068,7 @@ function MainWorkspace(): ReactElement {
             query={shell.query}
             contactTab={shell.contactTab}
             activeNotice={shell.contactNotice}
+            activeOnlineStatus={shell.contactOnlineStatus}
             sidebarWidth={fullBleedView ? 0 : shell.sidebarWidth}
             mainOpen={
               (shell.view === 'contacts' || !mobileLayout || !mobileConversationList) &&
@@ -14388,7 +14388,9 @@ function MainWorkspace(): ReactElement {
             onOpenGroupNotices={() =>
               settingsNavigation.navigate(() => shell.openContactNotice('group'))
             }
-            onOpenOnlineOverview={() => useOnlineStatusWindow.getState().open()}
+            onOpenOnlineOverview={() =>
+              settingsNavigation.navigate(() => shell.openContactOnlineStatus())
+            }
             onContactTabChange={shell.changeContactTab}
             onRefreshContacts={() => {
               void refreshContacts();
@@ -14678,6 +14680,14 @@ function MainWorkspace(): ReactElement {
                           }
                           onOpenGroupProfile={openNoticeGroupProfile}
                         />
+                      ) : shell.view === 'contacts' && shell.contactOnlineStatus ? (
+                        <OnlineStatusOverviewPage
+                          onClose={shell.backContactOnlineStatus}
+                          showBack={shell.onlineStatusReturnPending}
+                          onOpenProfile={(member, anchor) =>
+                            setMemberCard({ member, anchor, groupContext: null })
+                          }
+                        />
                       ) : shell.view === 'group-intersection' ? (
                         <div className="weq-contact-overview">
                           <header className="weq-contact-overview-toolbar">
@@ -14946,7 +14956,12 @@ function MainWorkspace(): ReactElement {
                               onOpenGroupEssence={handleOpenGroupEssence}
                               onOpenGroupLuckyWord={handleOpenGroupLuckyWord}
                               onOpenFriendLuckyWord={handleOpenFriendLuckyWord}
-                              onOpenOnlineOverview={() => useOnlineStatusWindow.getState().open()}
+                              onOpenOnlineOverview={() =>
+                                settingsNavigation.navigate(() => {
+                                  if (shell.view === 'messages') flushAllDirtyDrafts();
+                                  shell.openContactOnlineStatus();
+                                })
+                              }
                               onOpenGroupInfoDetail={handleOpenGroupInfoDetail}
                               onRenameGroupMember={handleRenameGroupMember}
                               onChangeGroupMemberTitle={handleChangeGroupMemberTitle}
@@ -16217,7 +16232,7 @@ function MainWorkspace(): ReactElement {
                               <ContactDirectoryContext.Provider value={contactDirectoryValue}>
                                 <WorkspacePages
                                   suspended={shell.profileReturnPending}
-                                  navigationKey={`${shell.view}:${shell.activeConversationId ?? ''}:${shell.selectedContactId ?? ''}:${shell.selectedGroupConversationId ?? ''}:${surfaceNavigation}`}
+                                  navigationKey={`${shell.view}:${shell.activeConversationId ?? ''}:${shell.selectedContactId ?? ''}:${shell.selectedGroupConversationId ?? ''}:${shell.contactNotice ?? ''}:${shell.contactOnlineStatus ? 'online' : ''}:${surfaceNavigation}`}
                                   onNavigate={() => {
                                     setConvSettings(null);
                                     setRemarkTarget(null);
@@ -16434,7 +16449,6 @@ function MainWorkspace(): ReactElement {
                 <CalendarPreviewContextProvider.Provider value={calendarPreviewContext}>
                   {workspace}
                   <PhoneBackupWindowHost onOpenRecord={openPhoneBackupRecord} />
-                  <OnlineStatusOverviewWindowHost />
                 </CalendarPreviewContextProvider.Provider>
               </GroupNoticeCardNavigationContext.Provider>
             </GroupHistoryNavigationContext.Provider>

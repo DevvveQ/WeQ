@@ -33,7 +33,11 @@ html[data-theme] body .sidebar-header-contacts .weq-directory-toolbar {
 :where(html:not([data-weq-layout='single']))
   .app-shell
   > .chat-main
-  :is(.weq-notice-panel > .weq-page-head, .weq-profile-page-toolbar) {
+  :is(
+    .weq-notice-panel > .weq-page-head,
+    .weq-os-page > .weq-page-head,
+    .weq-profile-page-toolbar
+  ) {
   min-height: var(--weq-pane-toolbar-height);
   padding-block: 4px;
 }

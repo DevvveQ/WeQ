@@ -54,7 +54,7 @@ function SameScreenBadge({ uid }: { uid: string }) {
   );
   if (!meta?.sameScreenOnline) return null;
   const title = [
-    '同屏在线',
+    '同时在线',
     `状态更新时间：${meta.statusUpdatedAt ? formatUnixTime(meta.statusUpdatedAt) : '—'}`,
     `查询时间：${formatUnixTime(Math.floor(meta.queriedAt / 1000))}`,
   ].join('\n');
@@ -81,7 +81,7 @@ export function OnlineStatus({
   showBaseStatus?: boolean;
   fallbackText?: string | null;
   selfUin?: string;
-  /** 私聊顶栏：同屏在线时在状态后追加手机图标。 */
+  /** 私聊顶栏：同时在线时在状态后追加手机图标。 */
   sameScreenBadge?: boolean;
   /** 点击状态时的入口（私聊顶栏打开总览）。 */
   onClick?: () => void;
