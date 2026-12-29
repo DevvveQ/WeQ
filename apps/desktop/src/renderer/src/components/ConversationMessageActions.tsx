@@ -162,7 +162,7 @@ export function ConversationMessageActions({
     ...(luckyPeer
       ? [
           {
-            label: '幸运词',
+            label: '幸运字符',
             icon: <Sparkles size={16} />,
             action: () => {
               openResource?.({

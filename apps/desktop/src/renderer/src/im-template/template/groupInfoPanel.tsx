@@ -327,7 +327,7 @@ export function GroupInfoPanel({
   onOpenAlbums?: (anchor: HTMLElement) => void;
   onOpenFiles?: (anchor: HTMLElement) => void;
   onOpenSign?: (anchor: HTMLElement) => void;
-  /** 群幸运词：独立窗口，不需要锚点。 */
+  /** 群幸运字符：独立窗口，不需要锚点。 */
   onOpenLuckyWord?: () => void;
   activeFeature?: GroupSidebarFeature;
   onClose?: () => void;
@@ -688,7 +688,7 @@ export function GroupInfoPanel({
         </button>
       </section>
     ) : null;
-  // QQ 原生群内容拆开单行平铺（精华/相册/文件/打卡/幸运词），不再收进「更多」，也不重复放「资料」。
+  // QQ 原生群内容拆开单行平铺（精华/相册/文件/打卡/幸运字符），不再收进「更多」，也不重复放「资料」。
   const contentActions =
     onOpenEssence || onOpenAlbums || onOpenFiles || onOpenSign || onOpenLuckyWord ? (
       <nav className="weq-group-content-actions" aria-label="群内容">
@@ -735,9 +735,9 @@ export function GroupInfoPanel({
           </button>
         ) : null}
         {onOpenLuckyWord ? (
-          <button type="button" onClick={() => onOpenLuckyWord()} title="群幸运词">
+          <button type="button" onClick={() => onOpenLuckyWord()} title="群幸运字符">
             <Sparkles size={17} aria-hidden />
-            <span>幸运词</span>
+            <span>幸运字符</span>
           </button>
         ) : null}
       </nav>

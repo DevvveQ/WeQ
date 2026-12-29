@@ -800,14 +800,14 @@ export type ChatPaneProps = {
     conversation: Extract<Conversation, { type: 'group' }>,
     anchor: HTMLElement,
   ) => void;
-  /** 群幸运词独立窗口；群名后的徽标点击也走这里。 */
+  /** 群幸运字符独立窗口；群名后的徽标点击也走这里。 */
   onOpenGroupLuckyWord?: (
     conversation: Extract<Conversation, { type: 'group' }>,
     initialWordId?: string,
   ) => void;
-  /** 当前私聊对象资料（关系/幸运词顶栏徽标）；群聊、生成会话等忽略。 */
+  /** 当前私聊对象资料（关系/幸运字符顶栏徽标）；群聊、生成会话等忽略。 */
   peerProfile?: Pick<Contact, 'extRelation' | 'extInfo'> | null;
-  /** 私聊幸运词独立窗口；不传时徽标仍显示但不可点击。 */
+  /** 私聊幸运字符独立窗口；不传时徽标仍显示但不可点击。 */
   onOpenFriendLuckyWord?: (conversation: Extract<Conversation, { type: 'direct' }>) => void;
   /** 私聊顶栏在线状态入口：打开好友在线状态总览。 */
   onOpenOnlineOverview?: () => void;
@@ -8983,8 +8983,8 @@ function ChatPaneContent({
               <button
                 type="button"
                 className="direct-lucky-word-badge"
-                title={`幸运词${directLuckyWord.name ? `：${directLuckyWord.name}` : ''}`}
-                aria-label="查看私聊幸运词"
+                title={`幸运字符${directLuckyWord.name ? `：${directLuckyWord.name}` : ''}`}
+                aria-label="查看私聊幸运字符"
                 disabled={!onOpenFriendLuckyWord}
                 onClick={(event) => {
                   event.stopPropagation();
@@ -9011,8 +9011,8 @@ function ChatPaneContent({
               <button
                 type="button"
                 className="lucky-char-badge-button"
-                title={`幸运词：已点亮 ${conversation.group.luckyChar.litCount} 个字符，点击查看`}
-                aria-label="查看群幸运词"
+                title={`幸运字符：已点亮 ${conversation.group.luckyChar.litCount} 个字符，点击查看`}
+                aria-label="查看群幸运字符"
                 onClick={(event) => {
                   event.stopPropagation();
                   onOpenGroupLuckyWord?.(

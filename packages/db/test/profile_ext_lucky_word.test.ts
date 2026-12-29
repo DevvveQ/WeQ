@@ -1,5 +1,5 @@
 /**
- * 21000 互动标识 31012 皮肤子块（幸运词 mysteriousCharacter）离线解析测试。
+ * 21000 互动标识 31012 皮肤子块（幸运字符 mysteriousCharacter）离线解析测试。
  *
  * 构造真实 `ProfileExtBody` wire blob 写入临时 profile_info_v6，验证
  * `interactMarks` 把 31012.20606 名称和 20602/20607 素材 URL 解析到 `luckyWord`，
@@ -80,7 +80,7 @@ function createFixture(): void {
   db = new ProfileInfoDb(createSqliteStub(), { dbPath });
 }
 
-describe('profile_info_v6 21000 幸运词皮肤解析', () => {
+describe('profile_info_v6 21000 幸运字符皮肤解析', () => {
   it('解析 31012 的款名和素材 URL 到 InteractMark.luckyWord', async () => {
     createFixture();
     const profile = await db.getProfileByUin(10001n);

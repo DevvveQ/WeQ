@@ -25,14 +25,14 @@ export default function FriendLuckyWordDialog(props: Props) {
   return (
     <ProfileDetailSurface
       embedded={props.embedded}
-      title="私聊幸运词"
+      title="私聊幸运字符"
       presentation="sidecar"
       className="modal-scrim weq-lucky-word-scrim"
       onClose={props.onClose}
     >
       <section
         className={`weq-lucky-word-page${detached ? ' is-detached' : ''}`}
-        aria-label={`${props.name}的私聊幸运词`}
+        aria-label={`${props.name}的私聊幸运字符`}
       >
         {binding && available ? (
           <Library key={JSON.stringify(binding)} {...props} detached={detached} binding={binding} />
@@ -129,14 +129,14 @@ function Library({
         </button>
       )}
       {!detached && (
-        <button type="button" className="icon-button" aria-label="关闭幸运词" onClick={onClose}>
+        <button type="button" className="icon-button" aria-label="关闭幸运字符" onClick={onClose}>
           <X size={18} />
         </button>
       )}
     </div>
   );
   const tabs = (
-    <nav className="weq-lucky-word-tabs" aria-label="幸运词视图">
+    <nav className="weq-lucky-word-tabs" aria-label="幸运字符视图">
       <button type="button" aria-pressed={!catalog} onClick={() => setCatalog(false)}>
         共同字符库
       </button>
@@ -156,7 +156,7 @@ function Library({
         <>
           <header className="weq-lucky-word-header">
             <div>
-              <strong>私聊幸运词</strong>
+              <strong>私聊幸运字符</strong>
               <span>{name}</span>
             </div>
             {headerActions}
@@ -222,9 +222,9 @@ function Library({
               )}
               <LuckyWordCard
                 imageSrc={card?.image ?? ''}
-                title={card?.name ?? '还没有幸运词'}
+                title={card?.name ?? '还没有幸运字符'}
                 desc={current ? '正在展示' : ''}
-                emptyHint={card ? '暂无图片' : '点击「抽取」获取幸运词'}
+                emptyHint={card ? '暂无图片' : '点击「抽取」获取幸运字符'}
                 meta={[
                   `我的剩余次数：${data.remaining ?? '未知'}`,
                   `对方剩余次数：${data.friendRemaining ?? '未知'}`,

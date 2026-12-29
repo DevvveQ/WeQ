@@ -329,7 +329,7 @@ export function createQQActionsRouter(
     return result;
   };
   /**
-   * 写操作需要回执（如抽取幸运词）时用这个：互斥与发包前复核同 {@link write}，
+   * 写操作需要回执（如抽取幸运字符）时用这个：互斥与发包前复核同 {@link write}，
    * 但把服务端的结果原样返回。
    */
   const writeResult = async <T>(
@@ -2245,7 +2245,7 @@ export function createQQActionsRouter(
         write(i, (s, current) => s.webQuery.equipFriendLuckyWord(i.friendUin, i.wordId, current)),
       ),
     /**
-     * 群幸运词：词表、切换默认、抽取、启用。
+     * 群幸运字符：列表、切换默认、抽取、启用。
      *
      * 功能未开启是正常状态（`closed: true`），前端据此显示开启按钮；
      * 抽取结果需要立刻展示，所以走 `writeResult` 而不是丢弃回执的 `write`。

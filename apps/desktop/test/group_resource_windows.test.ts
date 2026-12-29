@@ -155,7 +155,7 @@ it('系统窗口只放行明确的账号来源、群号和资源种类', () => {
       sandbox: true,
     },
   });
-  // 群资源子窗同样需要浮动语义：否则平铺 WM 下新开的群幸运词等窗口会被铺满。
+  // 群资源子窗同样需要浮动语义：否则平铺 WM 下新开的群幸运字符等窗口会被铺满。
   expect(applicationToolPopupOptions('about:blank', name)?.type).toBe(
     process.platform === 'linux' && process.env.WEQ_WINDOW_TYPE !== 'normal'
       ? (process.env.WEQ_WINDOW_TYPE ?? 'toolbar')

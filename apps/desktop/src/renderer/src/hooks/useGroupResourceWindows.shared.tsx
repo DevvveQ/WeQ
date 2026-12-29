@@ -11,14 +11,14 @@ import { GroupResourceWindow } from './useGroupResourceWindows';
 
 export interface GroupResourceRequest {
   kind: GroupResourceKind;
-  /** 群号；私聊幸运词时为好友 QQ 号。 */
+  /** 群号；私聊幸运字符时为好友 QQ 号。 */
   groupCode: string;
-  /** 群名；私聊幸运词时为好友昵称。 */
+  /** 群名；私聊幸运字符时为好友昵称。 */
   groupName: string;
   initialAlbumId?: string;
   initialFolderId?: string;
   initialFileId?: string;
-  /** 幸运词：从群名后的徽标打开时带上当前词 id。 */
+  /** 幸运字符：从群名后的徽标打开时带上当前字符 id。 */
   initialWordId?: string;
   onJumpToMessage?: (sequence: string, messageId: string) => void;
 }

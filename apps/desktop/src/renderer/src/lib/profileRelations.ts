@@ -60,7 +60,7 @@ export function relationOf(profile?: RelationProfile | null) {
   return null;
 }
 
-/** 解析私聊幸运词（mysteriousCharacter 的 31012 皮肤）；无图标时不展示。 */
+/** 解析私聊幸运字符（mysteriousCharacter 的 31012 皮肤）；无图标时不展示。 */
 export function luckyWordOf(profile?: RelationProfile | null) {
   const marks = profile?.extInfo?.interactMarks ?? [];
   for (const mark of marks) {

@@ -557,7 +557,7 @@ describe('群资料面板', () => {
       '相册',
       '文件',
       '打卡',
-      '幸运词',
+      '幸运字符',
     ]);
     act(() => buttons[3]!.click());
     expect(openSign).toHaveBeenCalledOnce();

@@ -1,5 +1,5 @@
 /**
- * 群幸运词面板。
+ * 群幸运字符面板。
  *
  * 大卡片用官方浅色底图（resources/lucky-word/bg-large-card.png），所以卡片内部
  * 固定用深棕文字，不跟随深浅色；卡片外的列表、按钮全部走语义 token。
@@ -509,7 +509,7 @@
   gap: 8px;
 }
 
-/* ── 全部幸运词网格 ── */
+/* ── 全部幸运字符网格 ── */
 
 .weq-lucky-word-grid {
   display: grid;

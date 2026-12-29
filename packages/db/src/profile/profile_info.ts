@@ -52,7 +52,7 @@ export interface CustomStatus {
   desc?: string;
 }
 
-/** 幸运词等互动标识皮肤信息（31012 子块）。 */
+/** 幸运字符等互动标识皮肤信息（31012 子块）。 */
 export interface InteractMarkLuckyWord {
   /** 款名（31012.20606，如 Mangata）。 */
   name?: string;
@@ -68,7 +68,7 @@ export interface InteractMark {
   markId?: number;
   /** 小图标 URL。 */
   iconUrl?: string;
-  /** 幸运词皮肤（mysteriousCharacter 等带 31012 的标识）。 */
+  /** 幸运字符皮肤（mysteriousCharacter 等带 31012 的标识）。 */
   luckyWord?: InteractMarkLuckyWord;
 }
 

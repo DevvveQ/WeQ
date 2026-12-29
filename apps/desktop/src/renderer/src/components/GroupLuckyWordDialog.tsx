@@ -1,10 +1,10 @@
 /**
- * 群幸运词面板（独立窗口 / 内嵌）。
+ * 群幸运字符面板（独立窗口 / 内嵌）。
  *
  * 数据来源分两类：
- *   - 群内已抽取的词：`group_lucky_word/word_list`，带名称、含义、字符数、点亮进度
- *     与当前默认词的抽取者 / 时间；
- *   - 全部幸运词及预览范围来自本地 resources/lucky-words.json。
+ *   - 群内已抽取的字符：`group_lucky_word/word_list`，带名称、含义、字符数、点亮进度
+ *     与当前默认字符的抽取者 / 时间；
+ *   - 全部幸运字符及预览范围来自本地 resources/lucky-words.json。
  *
  * 所有写操作（切换默认 / 抽取 / 启用）都走 QQ 写会话，失败只提示不重放。
  */
@@ -41,7 +41,7 @@ function formatTime(seconds: number): string {
   return Number.isNaN(date.getTime()) ? '' : eventTimeFormatter.format(date);
 }
 
-/** 群默认词用真实点亮进度，其余词按「全部点亮」展示。 */
+/** 群默认字符用真实点亮进度，其余字符按「全部点亮」展示。 */
 function entryImageIndex(entry: GroupLuckyWordEntry, equipped: GroupSnapshot['equipped']): number {
   if (equipped?.word.wordId === entry.word.wordId)
     return Math.min(entry.word.charCount, Math.max(0, entry.lightUp.litCharCount));
@@ -149,7 +149,7 @@ export function GroupLuckyWordDialog({
       const message = errorText(cause);
       setError(message);
       if (snapshotRef.current) {
-        toast.push({ tone: 'error', title: '读取群幸运词失败', summary: message });
+        toast.push({ tone: 'error', title: '读取群幸运字符失败', summary: message });
       }
     } finally {
       if (bindingKeyRef.current === bindingKey && sequence === requestSeq.current)
@@ -211,12 +211,12 @@ export function GroupLuckyWordDialog({
       });
       toast.push({
         tone: 'success',
-        title: `已把「${selectedEntry.word.wording || selectedEntry.word.wordId}」设为群默认幸运词`,
+        title: `已把「${selectedEntry.word.wording || selectedEntry.word.wordId}」设为群默认幸运字符`,
       });
       await loadGroup();
       void utils.account.qqActions.luckyWordList.invalidate();
     } catch (cause) {
-      pushError('切换群幸运词失败', cause);
+      pushError('切换群幸运字符失败', cause);
     } finally {
       setBusy(null);
     }
@@ -246,11 +246,11 @@ export function GroupLuckyWordDialog({
       });
       toast.push({
         tone: 'success',
-        title: result.word.wording ? `抽到了「${result.word.wording}」` : '抽取群幸运词成功',
+        title: result.word.wording ? `抽到了「${result.word.wording}」` : '抽取群幸运字符成功',
       });
       await loadGroup();
     } catch (cause) {
-      pushError('抽取群幸运词失败', cause);
+      pushError('抽取群幸运字符失败', cause);
     } finally {
       setDrawing(false);
       setBusy(null);
@@ -267,10 +267,10 @@ export function GroupLuckyWordDialog({
         groupId,
         enabled: true,
       });
-      toast.push({ tone: 'success', title: '已启用群幸运词' });
+      toast.push({ tone: 'success', title: '已启用群幸运字符' });
       await loadGroup();
     } catch (cause) {
-      pushError('启用群幸运词失败', cause);
+      pushError('启用群幸运字符失败', cause);
     } finally {
       setBusy(null);
     }
@@ -280,7 +280,7 @@ export function GroupLuckyWordDialog({
     <button
       type="button"
       className="weq-lucky-word-draw"
-      title={drawLimit ? '今日抽取次数已用完，请明天再试' : '抽取群幸运词'}
+      title={drawLimit ? '今日抽取次数已用完，请明天再试' : '抽取群幸运字符'}
       disabled={!binding || !snapshot || snapshot.closed || busy !== null || drawLimit}
       onClick={() => void runDraw()}
     >
@@ -289,12 +289,12 @@ export function GroupLuckyWordDialog({
     </button>
   );
   const tabs = (
-    <nav className="weq-lucky-word-tabs" aria-label="幸运词视图">
+    <nav className="weq-lucky-word-tabs" aria-label="幸运字符视图">
       <button type="button" aria-pressed={tab === 'group'} onClick={() => setTab('group')}>
-        群幸运词
+        群幸运字符
       </button>
       <button type="button" aria-pressed={tab === 'catalog'} onClick={() => setTab('catalog')}>
-        全部幸运词
+        全部幸运字符
       </button>
     </nav>
   );
@@ -303,13 +303,13 @@ export function GroupLuckyWordDialog({
     <ProfileDetailSurface
       embedded={embedded}
       presentation="sidecar"
-      title="群幸运词"
+      title="群幸运字符"
       className="modal-scrim weq-lucky-word-scrim"
       onClose={onClose}
     >
       <section
         className={`weq-lucky-word-page${detached ? ' is-detached' : ''}`}
-        aria-label={`${groupName}的群幸运词`}
+        aria-label={`${groupName}的群幸运字符`}
       >
         {detached ? (
           <header className="weq-lucky-word-header weq-lucky-word-toolbar">
@@ -320,7 +320,7 @@ export function GroupLuckyWordDialog({
           <>
             <header className="weq-lucky-word-header">
               <div>
-                <strong>群幸运词</strong>
+                <strong>群幸运字符</strong>
                 <span>{groupName}</span>
               </div>
               <div className="weq-lucky-word-header-actions">
@@ -328,8 +328,8 @@ export function GroupLuckyWordDialog({
                 <button
                   className="icon-button"
                   type="button"
-                  title="关闭群幸运词"
-                  aria-label="关闭群幸运词"
+                  title="关闭群幸运字符"
+                  aria-label="关闭群幸运字符"
                   onClick={onClose}
                 >
                   <X size={18} />
@@ -354,12 +354,12 @@ export function GroupLuckyWordDialog({
               </p>
             ) : !session.available && !session.availabilityPending ? (
               <p className="weq-lucky-word-status" role="status">
-                QQ 在线能力未就绪，暂时无法读取群幸运词。
+                QQ 在线能力未就绪，暂时无法读取群幸运字符。
               </p>
             ) : (loading || session.availabilityPending) && !snapshot ? (
               <p className="weq-lucky-word-status" role="status">
                 <RefreshCw size={16} className="weq-lucky-word-spin" aria-hidden />{' '}
-                正在读取群幸运词…
+                正在读取群幸运字符…
               </p>
             ) : error && !snapshot ? (
               <div className="weq-lucky-word-status" role="alert">
@@ -371,15 +371,15 @@ export function GroupLuckyWordDialog({
             ) : snapshot?.closed ? (
               <div className="weq-lucky-word-closed">
                 <Sparkles size={28} aria-hidden />
-                <strong>这个群还没有启用群幸运词</strong>
-                <p>启用后可以抽取幸运词，群友聊天会点亮字符。</p>
+                <strong>这个群还没有启用群幸运字符</strong>
+                <p>启用后可以抽取幸运字符，群友聊天会点亮字符。</p>
                 <button
                   type="button"
                   className="weq-lucky-word-primary"
                   disabled={busy !== null}
                   onClick={() => void runEnable()}
                 >
-                  {busy === 'enable' ? '正在启用…' : '启用群幸运词'}
+                  {busy === 'enable' ? '正在启用…' : '启用群幸运字符'}
                 </button>
               </div>
             ) : (
@@ -391,7 +391,7 @@ export function GroupLuckyWordDialog({
                   }
                   title={
                     selectedEntry?.word.wording ||
-                    (selectedEntry ? `幸运词 #${selectedEntry.word.wordId}` : '还没有幸运词')
+                    (selectedEntry ? `幸运字符 #${selectedEntry.word.wordId}` : '还没有幸运字符')
                   }
                   desc={selectedEntry?.word.desc ?? ''}
                   meta={
@@ -401,10 +401,10 @@ export function GroupLuckyWordDialog({
                           `已点亮 ${equipped.lightUp.litCharCount}/${equipped.word.charCount} 个字符`,
                         ]
                       : selectedEntry
-                        ? [`字符数 ${selectedEntry.word.charCount}`, '还不是群默认幸运词']
+                        ? [`字符数 ${selectedEntry.word.charCount}`, '还不是群默认幸运字符']
                         : []
                   }
-                  emptyHint="点右上角「抽取」，为这个群抽一个幸运词。"
+                  emptyHint="点右上角「抽取」，为这个群抽一个幸运字符。"
                   extra={
                     showingEquipped && equipped && equipped.word.charCount > 0 ? (
                       <div
@@ -416,7 +416,7 @@ export function GroupLuckyWordDialog({
                           equipped.word.charCount,
                           equipped.lightUp.litCharCount,
                         )}
-                        aria-label="幸运词点亮进度"
+                        aria-label="幸运字符点亮进度"
                       >
                         <span
                           style={{
@@ -439,17 +439,17 @@ export function GroupLuckyWordDialog({
                       disabled={busy !== null}
                       onClick={() => void runEquip()}
                     >
-                      {busy === 'equip' ? '正在切换…' : '设为群默认幸运词'}
+                      {busy === 'equip' ? '正在切换…' : '设为群默认幸运字符'}
                     </button>
                   </div>
                 ) : null}
 
                 <h3 className="weq-lucky-word-section-title">
-                  群聊全部幸运词
+                  群聊全部幸运字符
                   <span>{words.length}</span>
                 </h3>
                 {words.length > 0 ? (
-                  <ul className="weq-lucky-word-list" aria-label="群聊幸运词列表">
+                  <ul className="weq-lucky-word-list" aria-label="群聊幸运字符列表">
                     {words.map((entry) => {
                       const isEquipped = equipped?.word.wordId === entry.word.wordId;
                       const selected = selectedEntry?.word.wordId === entry.word.wordId;
@@ -487,7 +487,7 @@ export function GroupLuckyWordDialog({
                     })}
                   </ul>
                 ) : (
-                  <p className="weq-lucky-word-status">这个群还没有抽取过幸运词。</p>
+                  <p className="weq-lucky-word-status">这个群还没有抽取过幸运字符。</p>
                 )}
               </>
             )
@@ -500,7 +500,7 @@ export function GroupLuckyWordDialog({
                 }
                 title={
                   catalogGroupWord?.word.wording ||
-                  (selectedCatalogId ? `幸运词 #${selectedCatalogId}` : '点一个幸运词查看')
+                  (selectedCatalogId ? `幸运字符 #${selectedCatalogId}` : '点一个幸运字符查看')
                 }
                 desc={catalogGroupWord?.word.desc ?? ''}
                 meta={
@@ -515,7 +515,7 @@ export function GroupLuckyWordDialog({
                       ]
                     : []
                 }
-                emptyHint="未选择幸运词"
+                emptyHint="未选择幸运字符"
                 extra={
                   catalogWord && (
                     <div className="weq-lucky-word-index" role="group" aria-label="预览点亮进度">
@@ -538,10 +538,10 @@ export function GroupLuckyWordDialog({
                 }
               />
               <h3 className="weq-lucky-word-section-title">
-                全部幸运词
+                全部幸运字符
                 <span>{luckyWordCatalog.length}</span>
               </h3>
-              <ul className="weq-lucky-word-grid" aria-label="全部幸运词列表">
+              <ul className="weq-lucky-word-grid" aria-label="全部幸运字符列表">
                 {luckyWordCatalog.map((entry) => (
                   <li key={entry.id}>
                     <button
@@ -630,13 +630,13 @@ export function GroupLuckyWordDialog({
             <div className="weq-lucky-word-draw-card is-result">
               <img
                 src={luckyWordImageSrc(drawResult.wordId, drawResult.charCount)}
-                alt={drawResult.wording || `幸运词 #${drawResult.wordId}`}
+                alt={drawResult.wording || `幸运字符 #${drawResult.wordId}`}
                 referrerPolicy="no-referrer"
               />
-              <strong>{drawResult.wording || `幸运词 #${drawResult.wordId}`}</strong>
+              <strong>{drawResult.wording || `幸运字符 #${drawResult.wordId}`}</strong>
               {drawResult.desc ? <p>{drawResult.desc}</p> : null}
               <small className="weq-lucky-word-row-meta">
-                <CalendarClock size={12} aria-hidden /> 已加入群聊幸运词
+                <CalendarClock size={12} aria-hidden /> 已加入群聊幸运字符
               </small>
               <button
                 type="button"

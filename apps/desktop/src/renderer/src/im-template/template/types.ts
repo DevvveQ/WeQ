@@ -31,7 +31,7 @@ export type User = {
   profileContext?: { groupCode: string; groupName: string; member?: Partial<GroupMember> };
 };
 
-/** 互动标识皮肤（31012 子块，幸运词等）。 */
+/** 互动标识皮肤（31012 子块，幸运字符等）。 */
 export type InteractMarkLuckyWord = {
   name?: string;
   iconUrl?: string;

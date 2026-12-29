@@ -152,8 +152,8 @@ export function applicationToolPopupOptions(
           : resource.kind === 'files'
             ? '群文件'
             : resource.kind === 'lucky-word'
-              ? '群幸运词'
-              : '私聊幸运词'
+              ? '群幸运字符'
+              : '私聊幸运字符'
       }`,
       width: 1060,
       height: 780,

@@ -2619,7 +2619,7 @@ function MainWorkspace(): ReactElement {
     [toggleGroupSidebarPopover],
   );
 
-  /** 群幸运词和相册 / 文件一样开独立窗口；群名后的徽标会带上当前词 id。 */
+  /** 群幸运字符和相册 / 文件一样开独立窗口；群名后的徽标会带上当前字符 id。 */
   const handleOpenGroupLuckyWord = useCallback(
     (conversation: Extract<Conversation, { type: 'group' }>, initialWordId?: string) => {
       setGroupSidebarPopover(null);
@@ -2633,7 +2633,7 @@ function MainWorkspace(): ReactElement {
     [openGroupResourceWindow],
   );
 
-  /** 私聊顶栏幸运词徽标：仅在对方是有效 QQ 号时打开独立窗口。 */
+  /** 私聊顶栏幸运字符徽标：仅在对方是有效 QQ 号时打开独立窗口。 */
   const handleOpenFriendLuckyWord = useCallback(
     (conversation: Extract<Conversation, { type: 'direct' }>) => {
       const peer = conversation.otherUser;

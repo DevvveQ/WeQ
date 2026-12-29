@@ -78,7 +78,7 @@ it('离线浏览本地目录，按主段切换预览并在换词时重置进度'
         }),
       ),
     );
-    click('全部幸运词');
+    click('全部幸运字符');
     click('#2');
     expect(stages()).toEqual(['0', '1', '2']);
     expect(preview()).toContain('/item/2/pic-2.png');
@@ -132,12 +132,12 @@ it('首次读取失败只显示面板错误，已有快照的后台刷新失败�
     expect(retry).toBeDefined();
     await act(async () => retry!.click());
     await flush();
-    expect(host.textContent).toContain('这个群还没有启用群幸运词');
+    expect(host.textContent).toContain('这个群还没有启用群幸运字符');
 
     state.setting.mockResolvedValueOnce(undefined);
     state.list.mockRejectedValueOnce(new Error('合成后台刷新失败'));
     const enable = [...host.querySelectorAll('button')].find(
-      (button) => button.textContent === '启用群幸运词',
+      (button) => button.textContent === '启用群幸运字符',
     );
     expect(enable).toBeDefined();
     await act(async () => enable!.click());
@@ -145,7 +145,7 @@ it('首次读取失败只显示面板错误，已有快照的后台刷新失败�
     expect(state.toast.push).toHaveBeenCalledWith(
       expect.objectContaining({
         tone: 'error',
-        title: '读取群幸运词失败',
+        title: '读取群幸运字符失败',
         summary: '合成后台刷新失败',
       }),
     );
@@ -234,7 +234,7 @@ it('独立子窗复用系统标题栏，不再重复页头标题和关闭按钮'
   const host = document.createElement('div');
   document.body.append(host);
   const root = createRoot(host);
-  const popupDocument = document.implementation.createHTMLDocument('独立群幸运词窗口');
+  const popupDocument = document.implementation.createHTMLDocument('独立群幸运字符窗口');
   try {
     act(() =>
       root.render(
@@ -254,10 +254,10 @@ it('独立子窗复用系统标题栏，不再重复页头标题和关闭按钮'
       true,
     );
     const toolbar = host.querySelector('.weq-lucky-word-toolbar');
-    expect(toolbar?.querySelector('nav.weq-lucky-word-tabs')?.textContent).toContain('群幸运词');
+    expect(toolbar?.querySelector('nav.weq-lucky-word-tabs')?.textContent).toContain('群幸运字符');
     expect(toolbar?.querySelector('.weq-lucky-word-draw')?.textContent).toContain('抽取');
     expect(host.querySelector('.weq-lucky-word-header strong')).toBeNull();
-    expect(host.querySelector('[aria-label="关闭群幸运词"]')).toBeNull();
+    expect(host.querySelector('[aria-label="关闭群幸运字符"]')).toBeNull();
   } finally {
     act(() => root.unmount());
     host.remove();
