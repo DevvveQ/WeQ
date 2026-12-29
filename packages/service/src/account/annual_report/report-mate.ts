@@ -26,7 +26,7 @@ export const MATE_MOOD = '世界很大，圈子很小——下次再遇见，不
 export function mateRankLabel(rank: number): string {
   if (rank <= 0) return '榜首';
   const labels = ['二', '三', '四', '五', '六', '七', '八', '九'];
-  return labels[rank - 1] ? `第 ${labels[rank - 1]!} 位` : `第 ${rank + 1} 位`;
+  return labels[rank - 1] ? `第${labels[rank - 1]!}位` : `第 ${rank + 1} 位`;
 }
 
 /** 一句榜单主语：榜首/第 N 位 + 名字。 */

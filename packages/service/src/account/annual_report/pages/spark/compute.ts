@@ -7,6 +7,7 @@ import {
 } from '../../time';
 import { segmentWords } from '../../../text_segment';
 import type { C2cMsg } from '@weq/db';
+import { resolveContactDisplayName } from '../contact-name';
 import { summarizeSparkTallies } from './aggregate';
 import type { SparkBest, SparkPageData, SparkTopDay } from './types';
 
@@ -32,7 +33,7 @@ export const sparkPage: ReportPageDefinition<SparkPageData> = {
     title: '私聊火花',
     description: '聊得最滚烫的那一天，烧得最久的那段火花。',
     order: 3,
-    version: '0.1.0',
+    version: '0.1.1',
     apiVersion: 1,
     category: '私聊',
     enabledByDefault: true,
@@ -89,7 +90,11 @@ export const sparkPage: ReportPageDefinition<SparkPageData> = {
     const byUid = new Map(profiles.map((p) => [p.uid, p]));
     const displayName = (uid: string): string => {
       const profile = byUid.get(uid);
-      return profile?.remark || profile?.nick || `QQ ${(profile?.uin || uid).slice(-4)}`;
+      return resolveContactDisplayName({
+        names: [profile?.remark, profile?.nick],
+        uin: profile?.uin,
+        role: 'friend',
+      });
     };
 
     let topDay: SparkTopDay | null = null;

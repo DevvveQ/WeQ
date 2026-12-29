@@ -1,13 +1,41 @@
 import type { PageAvailability, ReportPageDefinition } from '../../types';
 import { reportTimePhrase, reportYearUnixRange } from '../../time';
 import type { C2cInitiationTally } from '@weq/db';
+import { resolveContactDisplayName } from '../contact-name';
 import type { OpenerEntry, OpenersPageData } from './types';
 
 /**
- * 「最接近一半」的可信门槛：一场两场不足以证明两个人「互相想到」，
- * 至少要有四场才谈得上倾向。榜上的另外两项则只要真的开口过就能进候选。
+ * 占比榜（「你发起占比最高」/「TA 发起占比最高」）的默认样本门槛与阶梯放宽序列：
+ * 默认要求至少 10 场对话，避免 4/4 = 100% 这类低频联系人霸榜；当所有联系人均不足
+ * 10 场时按 5 → 3 → 1 阶梯放宽，保证小年份或轻度用户不会出现空卡。
  */
-const MIN_BALANCE_STARTS = 4;
+const RATIO_MIN_STARTS_LADDER = [10, 5, 3, 1] as const;
+
+/**
+ * 「最接近一半」的阶梯样本门槛：优先 ≥10 场，不足时退回最低 4 场
+ * （少于 4 场不足以证明两个人「互相想到」的均衡倾向）。
+ */
+const BALANCE_MIN_STARTS_LADDER = [10, 4] as const;
+
+function pickWithThresholdLadder(
+  sorted: readonly C2cInitiationTally[],
+  ladder: readonly number[],
+  excludeUids: ReadonlySet<string> = new Set(),
+): C2cInitiationTally | null {
+  for (const minStarts of ladder) {
+    const picked = sorted.find(
+      (tally) => tally.total >= minStarts && !excludeUids.has(tally.peerUid),
+    );
+    if (picked) return picked;
+  }
+  if (excludeUids.size > 0) {
+    for (const minStarts of ladder) {
+      const picked = sorted.find((tally) => tally.total >= minStarts);
+      if (picked) return picked;
+    }
+  }
+  return null;
+}
 
 /**
  * 排除已知机器人与账号自身，不再按 `buddy_list` 一刀切——已删好友、临时会话等
@@ -47,7 +75,7 @@ export const openersPage: ReportPageDefinition<OpenersPageData> = {
     title: '谁先开口',
     description: '每场聊天都有一个先开口的人。这一年，是谁总先想起谁。',
     order: 6,
-    version: '0.1.0',
+    version: '0.1.1',
     apiVersion: 1,
     category: '私聊',
     enabledByDefault: true,
@@ -88,9 +116,9 @@ export const openersPage: ReportPageDefinition<OpenersPageData> = {
 
     // ── 三位朋友 ────────────────────────────────────────────────
     // 「你发起占比最高」按我的发起率排 —— 率才是一段关系里主动性的方向；
-    // 次数在同样接近时做第二判据，并会写进页面文案让读者自己判断份量。
+    // 通过阶梯样本门槛（默认 ≥10 场，不足自动放宽）过滤低频 100% 噪声。
     const byMine = candidates
-      .slice()
+      .filter((tally) => tally.mine > 0)
       .sort(
         (a, b) =>
           b.mine / b.total - a.mine / a.total ||
@@ -100,7 +128,7 @@ export const openersPage: ReportPageDefinition<OpenersPageData> = {
       );
     // 「TA 发起占比最高」同理，按对方发起率排。
     const byTheirs = candidates
-      .slice()
+      .filter((tally) => tally.theirs > 0)
       .sort(
         (a, b) =>
           b.theirs / b.total - a.theirs / a.total ||
@@ -110,7 +138,7 @@ export const openersPage: ReportPageDefinition<OpenersPageData> = {
       );
     // 「最接近一半」按 |我的比例 - 0.5| 排；同样接近时取聊得更久的那位。
     const byBalance = candidates
-      .filter((tally) => tally.total >= MIN_BALANCE_STARTS && tally.mine > 0 && tally.theirs > 0)
+      .filter((tally) => tally.mine > 0 && tally.theirs > 0)
       .sort((a, b) => {
         const diff = Math.abs(a.mine / a.total - 0.5) - Math.abs(b.mine / b.total - 0.5);
         return (
@@ -121,16 +149,21 @@ export const openersPage: ReportPageDefinition<OpenersPageData> = {
         );
       });
 
-    const mostMineTally = byMine[0] ?? null;
-    const mostPeerTally =
-      byTheirs.find((tally) => tally.peerUid !== mostMineTally?.peerUid) ?? byTheirs[0] ?? null;
-    const balancedTally =
-      byBalance.find(
-        (tally) =>
-          tally.peerUid !== mostMineTally?.peerUid && tally.peerUid !== mostPeerTally?.peerUid,
-      ) ??
-      byBalance[0] ??
-      null;
+    const mostMineTally = pickWithThresholdLadder(byMine, RATIO_MIN_STARTS_LADDER);
+    const excludeForPeer = new Set<string>(mostMineTally ? [mostMineTally.peerUid] : []);
+    const mostPeerTally = pickWithThresholdLadder(
+      byTheirs,
+      RATIO_MIN_STARTS_LADDER,
+      excludeForPeer,
+    );
+    const excludeForBalance = new Set<string>();
+    if (mostMineTally) excludeForBalance.add(mostMineTally.peerUid);
+    if (mostPeerTally) excludeForBalance.add(mostPeerTally.peerUid);
+    const balancedTally = pickWithThresholdLadder(
+      byBalance,
+      BALANCE_MIN_STARTS_LADDER,
+      excludeForBalance,
+    );
 
     const wantedUids = new Set<string>();
     if (mostMineTally) wantedUids.add(mostMineTally.peerUid);
@@ -140,7 +173,11 @@ export const openersPage: ReportPageDefinition<OpenersPageData> = {
     const profileByUid = new Map(profiles.map((profile) => [profile.uid, profile]));
     const displayName = (uid: string): string => {
       const profile = profileByUid.get(uid);
-      return profile?.remark || profile?.nick || `QQ ${(profile?.uin || uid).slice(-4)}`;
+      return resolveContactDisplayName({
+        names: [profile?.remark, profile?.nick],
+        uin: profile?.uin,
+        role: 'friend',
+      });
     };
     const entry = (tally: C2cInitiationTally): OpenerEntry => {
       const profile = profileByUid.get(tally.peerUid);

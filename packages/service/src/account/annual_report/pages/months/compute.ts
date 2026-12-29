@@ -5,6 +5,7 @@ import {
   reportTimePhrase,
   reportYearUnixRange,
 } from '../../time';
+import { resolveContactDisplayName } from '../contact-name';
 import type { MonthCompanionCell, MonthsPageData, CarryoverMonth } from './types';
 
 /**
@@ -47,7 +48,7 @@ export const monthsPage: ReportPageDefinition<MonthsPageData> = {
     title: '陪你走过12个月',
     description: '十二个月的榜首轮流坐，有人却始终没下过榜。',
     order: 5,
-    version: '0.1.0',
+    version: '0.1.1',
     apiVersion: 1,
     category: '私聊',
     enabledByDefault: true,
@@ -79,6 +80,8 @@ export const monthsPage: ReportPageDefinition<MonthsPageData> = {
     const currentYearMonths = year === today.year ? today.month : 12;
 
     type PeerMonth = { total: number; mine: number };
+    /** 全年汇总桶：与好友榜完全同口径，先按全年判定双向好友，再按月汇总，避免漏掉单月仅单向发言的记录。 */
+    const yearBuckets = new Map<string, PeerMonth>();
     const monthBuckets: Array<Map<string, PeerMonth>> = Array.from(
       { length: currentYearMonths },
       () => new Map<string, PeerMonth>(),
@@ -87,6 +90,11 @@ export const monthsPage: ReportPageDefinition<MonthsPageData> = {
     for (const row of tallies) {
       if (!row.date || !row.peerUid) continue;
       if (excluded.has(row.peerUid)) continue;
+      const yearPrev = yearBuckets.get(row.peerUid) ?? { total: 0, mine: 0 };
+      yearPrev.total += row.total;
+      yearPrev.mine += row.mine;
+      yearBuckets.set(row.peerUid, yearPrev);
+
       const month = Number(row.date.slice(5, 7));
       if (!Number.isInteger(month) || month < 1 || month > currentYearMonths) continue;
       const bucket = monthBuckets[month - 1]!;
@@ -96,13 +104,11 @@ export const monthsPage: ReportPageDefinition<MonthsPageData> = {
       bucket.set(row.peerUid, prev);
     }
 
-    /** 全年口径的「好友」：这一年我发过、且对方也发过。 */
+    /** 全年口径的「好友」：这一年我发过、且对方也发过（与好友榜总数完全一致）。 */
     const yearTotal = new Map<string, number>();
-    for (const bucket of monthBuckets) {
-      for (const [uid, tally] of bucket) {
-        if (tally.mine > 0 && tally.total > tally.mine) {
-          yearTotal.set(uid, (yearTotal.get(uid) ?? 0) + tally.total);
-        }
+    for (const [uid, tally] of yearBuckets) {
+      if (tally.mine > 0 && tally.total > tally.mine) {
+        yearTotal.set(uid, tally.total);
       }
     }
     /** 页面上「看得见的那 12 格」的总消息量：今年 + 去年补足格。 */
@@ -112,7 +118,7 @@ export const monthsPage: ReportPageDefinition<MonthsPageData> = {
     for (let index = 0; index < currentYearMonths; index++) {
       const bucket = monthBuckets[index]!;
       const candidates = [...bucket.entries()]
-        .filter(([, tally]) => tally.mine > 0 && tally.total > tally.mine)
+        .filter(([uid, tally]) => yearTotal.has(uid) && tally.total > 0)
         .sort((a, b) => b[1].total - a[1].total || a[0].localeCompare(b[0]));
 
       const monthMessages = candidates.reduce((sum, [, tally]) => sum + tally.total, 0);
@@ -140,6 +146,7 @@ export const monthsPage: ReportPageDefinition<MonthsPageData> = {
       const lastYear = year - 1;
       const { startSec: lyStart, endSec: lyEnd } = reportYearUnixRange(lastYear);
       const lyTallies = await q.c2c.peerDayTallies(lyStart, lyEnd);
+      const lyYearBuckets = new Map<string, PeerMonth>();
       const lyBuckets: Array<Map<string, PeerMonth>> = Array.from(
         { length: 12 },
         () => new Map<string, PeerMonth>(),
@@ -147,6 +154,11 @@ export const monthsPage: ReportPageDefinition<MonthsPageData> = {
       for (const row of lyTallies) {
         if (!row.date || !row.peerUid) continue;
         if (excluded.has(row.peerUid)) continue;
+        const lyPrev = lyYearBuckets.get(row.peerUid) ?? { total: 0, mine: 0 };
+        lyPrev.total += row.total;
+        lyPrev.mine += row.mine;
+        lyYearBuckets.set(row.peerUid, lyPrev);
+
         const month = Number(row.date.slice(5, 7));
         if (!Number.isInteger(month) || month <= currentYearMonths || month > 12) continue;
         const bucket = lyBuckets[month - 1]!;
@@ -155,11 +167,16 @@ export const monthsPage: ReportPageDefinition<MonthsPageData> = {
         prev.mine += row.mine;
         bucket.set(row.peerUid, prev);
       }
-      // 补足月只取“今年尾部之后”的 12 - currentYearMonths 个月；把它们的有来有往
-      // 合并进 windowTotal，冠军的「近 12 个月聊了多少句」才算得全。
-      for (const bucket of lyBuckets) {
+      const lyMutual = new Set<string>();
+      for (const [uid, tally] of lyYearBuckets) {
+        if (tally.mine > 0 && tally.total > tally.mine) lyMutual.add(uid);
+      }
+      // 补足月只取“今年尾部之后”的 12 - currentYearMonths 个月；把去年/今年双向好友
+      // 在补足月里的消息合并进 windowTotal，冠军的「近 12 个月聊了多少句」才算得全。
+      for (let month = currentYearMonths + 1; month <= 12; month++) {
+        const bucket = lyBuckets[month - 1]!;
         for (const [uid, tally] of bucket) {
-          if (tally.mine > 0 && tally.total > tally.mine) {
+          if ((lyMutual.has(uid) || yearTotal.has(uid)) && tally.total > 0) {
             windowTotal.set(uid, (windowTotal.get(uid) ?? 0) + tally.total);
           }
         }
@@ -168,7 +185,7 @@ export const monthsPage: ReportPageDefinition<MonthsPageData> = {
       for (let month = currentYearMonths + 1; month <= 12; month++) {
         const bucket = lyBuckets[month - 1]!;
         const candidates = [...bucket.entries()]
-          .filter(([, tally]) => tally.mine > 0 && tally.total > tally.mine)
+          .filter(([uid, tally]) => (lyMutual.has(uid) || yearTotal.has(uid)) && tally.total > 0)
           .sort((a, b) => b[1].total - a[1].total || a[0].localeCompare(b[0]));
         const champion = candidates[0];
         carryover.push({
@@ -198,8 +215,11 @@ export const monthsPage: ReportPageDefinition<MonthsPageData> = {
     const byUid = new Map(profiles.map((profile) => [profile.uid, profile]));
     const nameOf = (uid: string): string => {
       const profile = byUid.get(uid);
-      if (!profile) return `QQ ${uid.slice(-4)}`;
-      return profile.remark || profile.nick || `QQ ${(profile.uin || uid).slice(-4)}`;
+      return resolveContactDisplayName({
+        names: [profile?.remark, profile?.nick],
+        uin: profile?.uin,
+        role: 'friend',
+      });
     };
 
     for (const cell of [...months, ...carryover]) {

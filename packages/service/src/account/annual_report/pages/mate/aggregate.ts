@@ -1,3 +1,4 @@
+import { resolveContactDisplayName, resolveGroupDisplayName } from '../contact-name';
 import type { MateCandidate, MatePageData, MateSharedGroup } from './types';
 
 /** 推荐位数量：冠军之外再排几位（冠军必须占页面主体，长尾小卡最多四张）。 */
@@ -148,6 +149,7 @@ export function computeMateOverlap(input: MateOverlapInput): MatePageData {
       };
       candidateMap.set(key, agg);
     }
+    if (!agg.uin && row.uin) agg.uin = row.uin;
     if (agg.seenGroups.has(row.groupCode)) continue;
     agg.seenGroups.add(row.groupCode);
     agg.score += weights.get(row.groupCode) ?? 0;
@@ -170,7 +172,7 @@ export function computeMateOverlap(input: MateOverlapInput): MatePageData {
         const meta = byCode.get(groupCode);
         const sharedGroup: MateSharedGroup = {
           groupCode,
-          groupName: meta?.groupName ?? groupCode,
+          groupName: resolveGroupDisplayName(meta?.groupName, groupCode),
           memberCount: meta?.memberCount ?? groupMemberKeys.get(groupCode)?.size ?? 0,
           weight: weights.get(groupCode) ?? 0,
         };
@@ -182,11 +184,14 @@ export function computeMateOverlap(input: MateOverlapInput): MatePageData {
     const bestName = [...person.nameCounts.entries()].sort(
       (a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'zh'),
     )[0]?.[0];
-    const tail = person.uin ? person.uin.slice(-4) : (person.uid || '').slice(-4);
     return {
       uid: person.uid,
       uin: person.uin,
-      name: bestName || (tail ? `群友 ${tail}` : '某位群友'),
+      name: resolveContactDisplayName({
+        names: [bestName],
+        uin: person.uin,
+        role: 'group-member',
+      }),
       score: round3(person.score),
       sharedCount: person.sharedCount,
       groups: groupsOf,

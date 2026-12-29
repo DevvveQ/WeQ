@@ -1,25 +1,18 @@
-import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
 import type { PageAvailability, ReportPageDefinition } from '../../types';
 import { reportTimePhrase, reportYearUnixRange } from '../../time';
-import { segmentWords } from '../../../text_segment';
-import type { HomeGroupCard, HomeGroupTop, HomePageData, HomeTopicWord } from './types';
-
-/** 词云与话题行共用的素材上限：太多颗词会让背景抢走群名的视线。 */
-const TOPIC_KEEP = 24;
+import { resolveGroupDisplayName } from '../contact-name';
+import type { HomeGroupCard, HomeGroupTop, HomePageData } from './types';
 
 /**
- * 我的主场 —— 用「自己发出的条数」给这一年待过的群排名，只取第一名。
+ * 我的主场 —— 用「自己发出的条数」给这一年待过的群排名，产出前 8 群轮盘与冠军群信息。
  *
- * 数据分两段拿，代价正好落在需要的地方：
+ * 数据只扫元数据，不解码消息正文：
+ *  1. **排行**：按「群 × 方向」的轻量统计（包含已退/解散群），群资料缺失时优雅兜底为 `群 <群号>`；
+ *  2. **轮盘曲线**：前 8 群的周发言趋势（sparkline），查询失败时降级为全 0 序列；
+ *  3. **冠军群身份**：补查我在这个群里的等级与头衔（已退群查不到时优雅降级）；
+ *     屏幕端与新版导出均不再渲染 `top.topics`，故停算全群正文分词，固定返回 `topics: []` 保持契约兼容。
  *
- *  1. **排行**：群资料（group_detail）+ 一次按「群 × 方向」的元数据轻扫描，
- *     选出自己说得最多的群 —— 这一层不碰消息正文，和总览页同量级；
- *  2. **冠军群**：只对它再做一次全正文扫描，数「大家这一年都在聊什么」
- *     （词频最高的那批词，分词阶段已把「正在 / 应该 / 但是」这类虚词滤掉），
- *     再补查我在这个群里的等级与头衔。
- *
- * 页面不问第二、第三名：它是「主场在哪」的宣告，不是群聊排行榜。显示门槛
- * 只认群聊发言（发过 ≥1 条群消息），私聊再多也不让这页出现在 deck 里。
+ * 显示门槛只认群聊发言（发过 ≥1 条群消息），私聊再多也不让这页出现在 deck 里。
  */
 export const homePage: ReportPageDefinition<HomePageData> = {
   manifest: {
@@ -27,7 +20,7 @@ export const homePage: ReportPageDefinition<HomePageData> = {
     title: '我的主场',
     description: '这一年，你把哪个群聊成了自己的主场。',
     order: 7,
-    version: '0.2.1',
+    version: '0.2.2',
     apiVersion: 1,
     category: '群聊',
     enabledByDefault: true,
@@ -68,7 +61,8 @@ export const homePage: ReportPageDefinition<HomePageData> = {
         startSec,
         endSec,
       );
-    } catch {
+    } catch (error) {
+      if (signal.aborted || (error instanceof Error && error.name === 'AbortError')) throw error;
       // sparkline 只是装饰：查询失败不能把整页弄没，卡片仍显示数字。
       weeklyRows = [];
     }
@@ -88,54 +82,33 @@ export const homePage: ReportPageDefinition<HomePageData> = {
     }
     const groups: HomeGroupCard[] = cardLeads.map((row) => ({
       groupCode: row.groupCode,
-      groupName: row.groupName,
+      groupName: resolveGroupDisplayName(row.groupName, row.groupCode),
       sentCount: row.sentCount,
       totalCount: row.totalCount,
-      memberCount: row.memberCount,
+      memberCount: row.memberCount ?? 0,
       weekly: weeklyByCode.get(row.groupCode) ?? new Array<number>(keepWeeks).fill(0),
     }));
 
     const lead = ranked[0]!;
-    let topics: HomeTopicWord[];
-    if (q.group.summarizeTopics) {
-      topics = await q.group.summarizeTopics(lead.groupCode, startSec, endSec, TOPIC_KEEP, signal);
-    } else {
-      const wordCounts = new Map<string, number>();
-      let processed = 0;
-      let deadline = performance.now() + 8;
-      for await (const rows of q.group.speechBatches(lead.groupCode, startSec, endSec)) {
-        for (const row of rows) {
-          if ((++processed & 63) === 0 && performance.now() >= deadline) {
-            await yieldToEventLoop(undefined, { signal });
-            deadline = performance.now() + 8;
-          }
-          for (const element of row.elements) {
-            if (element.kind === 'text' && element.textContent) {
-              for (const word of segmentWords(element.textContent)) {
-                wordCounts.set(word, (wordCounts.get(word) ?? 0) + 1);
-              }
-            }
-          }
-        }
-      }
-      topics = [...wordCounts.entries()]
-        .map(([word, count]) => ({ word, count }))
-        .sort(rankTopics)
-        .slice(0, TOPIC_KEEP);
+    let standing: Awaited<ReturnType<typeof q.group.standing>> = null;
+    try {
+      standing = await q.group.standing(lead.groupCode);
+    } catch (error) {
+      if (signal.aborted || (error instanceof Error && error.name === 'AbortError')) throw error;
+      standing = null;
     }
-
-    const standing = await q.group.standing(lead.groupCode);
     const top: HomeGroupTop = {
       groupCode: lead.groupCode,
-      groupName: lead.groupName,
+      groupName: resolveGroupDisplayName(lead.groupName, lead.groupCode),
       groupTotal: lead.totalCount,
       sentCount: lead.sentCount,
-      memberCount: lead.memberCount,
+      memberCount: lead.memberCount ?? 0,
       memberLevel: standing?.memberLevel ?? 0,
       levelName: standing?.levelName ?? '',
       customTitle: standing?.customTitle ?? '',
       role: standing?.role ?? 'member',
-      topics,
+      // 屏幕端与新版导出均不消费 topics，避免扫描冠军群全量正文耗时。
+      topics: [],
     };
 
     return {
@@ -147,11 +120,6 @@ export const homePage: ReportPageDefinition<HomePageData> = {
     };
   },
 };
-
-/** 次数降序、同次数字典序 —— 稳定，不给随机性留空间。 */
-function rankTopics(a: HomeTopicWord, b: HomeTopicWord): number {
-  return b.count - a.count || a.word.localeCompare(b.word, 'zh');
-}
 
 /** 报告窗口覆盖多少个「周一起点」——与 countWeeklyByGroups 的北京时间 (+28800) 整数周口径一致。 */
 export function reportWeekSpan(

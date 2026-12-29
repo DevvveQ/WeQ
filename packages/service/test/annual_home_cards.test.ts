@@ -96,4 +96,56 @@ describe('我的主场：轮盘卡片', () => {
     expect(data.groups[0]?.sentCount).toBe(100);
     expect(data.groups[0]?.weekly).toHaveLength(53);
   });
+
+  it('不再扫描冠军群全量正文算 top.topics，且对已退/解散群优雅兜底群名', async () => {
+    let speechCalled = false;
+    let summarizeCalled = false;
+    const q = {
+      group: {
+        countRows: async () => [
+          {
+            groupCode: '888123456',
+            groupName: '',
+            memberCount: 0,
+            sentCount: 320,
+            totalCount: 1200,
+          },
+          {
+            groupCode: '999654321',
+            groupName: '999654321',
+            memberCount: 0,
+            sentCount: 120,
+            totalCount: 500,
+          },
+        ],
+        weeklyCounts: async () => [{ groupCode: '888123456', week: 1, count: 10 }],
+        summarizeTopics: async () => {
+          summarizeCalled = true;
+          return [{ word: '不应出现', count: 99 }];
+        },
+        async *speechBatches() {
+          speechCalled = true;
+          yield [];
+        },
+        standing: async () => {
+          throw new Error('left group has no standing');
+        },
+      },
+    };
+    const data = await homePage.compute({
+      year: YEAR,
+      scope: {} as never,
+      q: q as never,
+      signal: new AbortController().signal,
+      dataRevision: 'test',
+    });
+
+    expect(speechCalled).toBe(false);
+    expect(summarizeCalled).toBe(false);
+    expect(data.top?.topics).toEqual([]);
+    expect(data.top?.groupName).toBe('群 888123456');
+    expect(data.groups.map((g) => g.groupName)).toEqual(['群 888123456', '群 999654321']);
+    expect(data.top?.role).toBe('member');
+    expect(data.top?.memberLevel).toBe(0);
+  });
 });

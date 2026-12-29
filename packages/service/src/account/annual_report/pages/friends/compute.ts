@@ -1,6 +1,7 @@
 import type { PageAvailability, ReportPageDefinition } from '../../types';
 import { reportTimePhrase, reportYearUnixRange } from '../../time';
 import { dayIndex, longestRun } from '../../day_runs';
+import { resolveContactDisplayName } from '../contact-name';
 import type { FriendRankEntry, FriendsPageData } from './types';
 
 /**
@@ -54,7 +55,7 @@ export const friendsPage: ReportPageDefinition<FriendsPageData> = {
     title: '好友榜',
     description: '烧得最久的火花、聊得最多的人——他们都有名字。',
     order: 4,
-    version: '0.1.0',
+    version: '0.1.1',
     apiVersion: 1,
     category: '私聊',
     enabledByDefault: true,
@@ -124,7 +125,11 @@ export const friendsPage: ReportPageDefinition<FriendsPageData> = {
       return {
         peerUid: uid,
         peerUin: profile?.uin ?? '',
-        peerName: profile?.remark || profile?.nick || `QQ ${(profile?.uin || uid).slice(-4)}`,
+        peerName: resolveContactDisplayName({
+          names: [profile?.remark, profile?.nick],
+          uin: profile?.uin,
+          role: 'friend',
+        }),
         value,
         messages,
       };

@@ -24,7 +24,7 @@ export const dressPage: ReportPageDefinition<DressPageData> = {
     title: '你最喜欢的装扮',
     description: '这一年，你把哪身行头穿得最久、穿得最开心。',
     order: 12,
-    version: '0.2.0',
+    version: '0.2.1',
     apiVersion: 1,
     category: '装扮',
     enabledByDefault: true,
@@ -108,7 +108,7 @@ function rankOutfits(q: ReportQueries, tally: DressTally): DressOutfit[] {
     fontName: names.font[outfit.fontId] ?? '',
     widgetName: names.widget[outfit.widgetId] ?? '',
     count: outfit.count,
-    samples: outfit.samples,
+    samples: selectDressSamples(outfit.samples),
     firstTime: outfit.firstTime,
     lastTime: outfit.lastTime,
   }));
@@ -116,6 +116,131 @@ function rankOutfits(q: ReportQueries, tally: DressTally): DressOutfit[] {
 
 function unique(ids: number[]): number[] {
   return [...new Set(ids.filter((id) => id > 0))];
+}
+
+/** 气泡内理想展示字数上限：自然折行、避免过长截断或贴边裁切。 */
+const IDEAL_SAMPLE_MAX_CHARS = 24;
+/** 全噪声温和回退时的截断上限。 */
+const FALLBACK_SAMPLE_MAX_CHARS = 20;
+
+const NATURAL_LETTER_RE =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{L}]/u;
+const CJK_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+const NUMERIC_ONLY_RE = /^[\d\s\-_:./+#,()[\]]+$/;
+const LONG_DIGIT_ID_RE = /\d{8,}/;
+const URL_RE =
+  /(?:https?|ftp|file|weq-[a-z-]+):\/\/|\bwww\.[a-z0-9-]+(?:\.[a-z0-9-]+)+|^[a-z0-9-]+(?:\.[a-z0-9-]+){1,}(?:\/\S*)?$/i;
+const FILE_PATH_RE = /^(?:[A-Za-z]:\\|\/(?:Users|home|var|etc|tmp|opt|usr)\/|~\/)/;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const HEX_TOKEN_RE = /\b[0-9a-f]{16,}\b/i;
+const OPAQUE_TOKEN_RE = /[A-Za-z0-9+/=_-]{20,}/g;
+const CODE_OPERATOR_RE = /(?:=>|===|!==|&&|\|\||::|<\/|\/>)/;
+const CODE_PREFIX_RE =
+  /^(?:import|export|const|let|var|function|class|return|select|insert|update|delete|git|pnpm|npm|yarn|curl|ssh|sudo)\s+/i;
+const CODE_SYMBOL_RE = /[{}[\]()<>=;$\\|/~^@#%*_+]/g;
+const BRACKET_BLOB_RE = /^(?:\{.*\}|\[.*\])$/;
+const MENTION_ONLY_RE = /^@\S+$/;
+
+function hasOpaqueToken(s: string): boolean {
+  const matches = s.match(OPAQUE_TOKEN_RE);
+  if (!matches) return false;
+  return matches.some(
+    (token) =>
+      token.length >= 28 || /[\d_+/=-]/.test(token) || (/[A-Z]/.test(token) && /[a-z]/.test(token)),
+  );
+}
+
+/** 判断一条装扮示例文本是否属于数字 ID / URL / 纯符号 / 代码等噪声。 */
+export function isNoisyDressSample(raw: string): boolean {
+  const s = raw.replace(/\s+/g, ' ').trim();
+  if (!s) return true;
+  if (!NATURAL_LETTER_RE.test(s)) return true;
+  if (NUMERIC_ONLY_RE.test(s)) return true;
+  if (LONG_DIGIT_ID_RE.test(s)) return true;
+  if (URL_RE.test(s) || FILE_PATH_RE.test(s)) return true;
+  if (UUID_RE.test(s) || BRACKET_BLOB_RE.test(s) || MENTION_ONLY_RE.test(s)) return true;
+  if (CODE_OPERATOR_RE.test(s)) return true;
+
+  const hasCjk = CJK_RE.test(s);
+  if (!hasCjk && (HEX_TOKEN_RE.test(s) || hasOpaqueToken(s) || CODE_PREFIX_RE.test(s))) {
+    return true;
+  }
+
+  const nonSpaceLen = s.replace(/\s+/g, '').length;
+  const codeSymbolCount = s.match(CODE_SYMBOL_RE)?.length ?? 0;
+  if (codeSymbolCount >= 3 && codeSymbolCount / Math.max(1, nonSpaceLen) >= 0.25) {
+    return true;
+  }
+  return false;
+}
+
+/** 尽量在自然句读处截短长文本，避免生硬腰斩出孤字。 */
+function trimBubbleSample(text: string, maxChars: number): string {
+  if (text.length <= maxChars) return text;
+  const minCut = Math.max(6, Math.floor(maxChars * 0.45));
+  for (let i = maxChars; i >= minCut; i -= 1) {
+    const ch = text[i - 1];
+    if (ch === '。' || ch === '！' || ch === '？' || ch === '!' || ch === '?') {
+      return text.slice(0, i).trim();
+    }
+  }
+  for (let i = maxChars - 1; i >= minCut; i -= 1) {
+    const ch = text[i];
+    if (ch === '，' || ch === '、' || ch === '；' || ch === '：' || ch === ',' || ch === ' ') {
+      const head = text.slice(0, i).trimEnd();
+      if (head.length >= minCut) return `${head}…`;
+    }
+  }
+  return `${text.slice(0, Math.max(1, maxChars - 1)).trimEnd()}…`;
+}
+
+function noiseFallbackPriority(s: string): number {
+  if (URL_RE.test(s) || FILE_PATH_RE.test(s)) return 4;
+  if (BRACKET_BLOB_RE.test(s) || CODE_OPERATOR_RE.test(s)) return 3;
+  if (LONG_DIGIT_ID_RE.test(s) || UUID_RE.test(s)) return 2;
+  if (NUMERIC_ONLY_RE.test(s)) return 1;
+  return 0;
+}
+
+/**
+ * 清洗并筛选装扮示例气泡文本：
+ *  1. 排除纯数字/长数字 ID、URL、路径、纯符号与代码噪声；
+ *  2. 在可读聊天句子中优先保留未截断且长度适中（≤24 字）的自然句子，
+ *     避免下游取「最长句」时抽中过长截断文本；
+ *  3. 若全部样本均为噪声，按伤害最小原则温和回退一条并控制长度，避免截断难看。
+ */
+export function selectDressSamples(rawSamples: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const normalized: string[] = [];
+  for (const raw of rawSamples) {
+    const clean = String(raw ?? '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    normalized.push(clean);
+  }
+  if (normalized.length === 0) return [];
+
+  const readable = normalized.filter((s) => !isNoisyDressSample(s));
+  if (readable.length > 0) {
+    const comfortable = readable.filter((s) => s.length <= IDEAL_SAMPLE_MAX_CHARS);
+    if (comfortable.length > 0) return comfortable;
+    return [
+      ...new Set(
+        readable.map((s) => {
+          const stripped = s.replace(/(?:…|\.{3})$/, '').trim();
+          return trimBubbleSample(stripped || s, IDEAL_SAMPLE_MAX_CHARS);
+        }),
+      ),
+    ];
+  }
+
+  // 全部都是噪声时温和回退：优先挑噪声最轻且更短的一条，并控制长度。
+  const bestFallback = normalized
+    .slice()
+    .sort((a, b) => noiseFallbackPriority(a) - noiseFallbackPriority(b) || a.length - b.length)[0];
+  return bestFallback ? [trimBubbleSample(bestFallback, FALLBACK_SAMPLE_MAX_CHARS)] : [];
 }
 
 /**
