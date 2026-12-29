@@ -5,6 +5,7 @@ import { AuthorizationForm } from '../../components/RestrictedMode';
 import { cancelAuthorizationRequest } from '../../components/RestrictedMode.shared';
 import { OverlayLayer } from '../../components/OverlayLayer';
 import { useRestrictedMode } from '../../state/restrictedMode';
+import { IS_WEB } from '../../lib/target.shared';
 import type { OnlineAccess } from '../../lib/restrictedMode';
 import type { ExportOptions } from './types';
 import { useToastApi } from '../../components/Toast.shared';
@@ -12,9 +13,17 @@ import { LongTermAuthorizationLink } from '../../components/LongTermAuthorizatio
 
 export interface ExportAuthorizationState {
   access: OnlineAccess & { needsMemoryRead?: boolean };
-  capture: { available: boolean; elevated: boolean; hint?: string; longTermAuthorized?: boolean };
+  capture: {
+    available: boolean;
+    elevated: boolean;
+    hint?: string;
+    longTermAuthorized?: boolean;
+    platform?: string;
+  };
   armed: boolean;
   syncAvailable?: boolean;
+  sipEnabled?: boolean | null;
+  isWeb?: boolean;
 }
 export type ExportAuthorizationIndicatorState = { needed: boolean; request: () => void };
 
@@ -22,7 +31,7 @@ function applyRecognitionAvailability(
   options: ExportOptions,
   state: ExportAuthorizationState,
 ): ExportOptions {
-  const online = state.access.qqOnline && state.access.attachEnabled;
+  const online = !state.access.safeMode && state.access.qqOnline && state.access.attachEnabled;
   return {
     ...options,
     ...(options.voicePriority
@@ -38,23 +47,46 @@ function applyRecognitionAvailability(
 }
 
 export function exportAuthorizationPlan(options: ExportOptions, state: ExportAuthorizationState) {
+  const safeMode = state.access.safeMode === true;
+  const issue = state.access.credentialsIssue ?? null;
+  const issueKind = issue ? (issue.kind ?? 'authorization-repair') : null;
   const voice = options.transcribeVoice && options.onlineTranscribe && !state.armed;
   const capture = voice && !state.syncAvailable;
-  const online = state.access.qqOnline && state.access.attachEnabled;
+  const online = !safeMode && state.access.qqOnline && state.access.attachEnabled;
   const credentials = state.access.hasA2 && state.access.hasD2 && state.access.hasD2Key;
   const memory = online && (state.access.needsMemoryRead ?? !credentials);
-  const unready = memory || (online && !state.access.hasGuid);
+  const unready = memory || (online && (!state.access.hasGuid || Boolean(issue))) || safeMode;
   const roaming = unready && options.completeMessages;
   const ocr = unready && options.ocrImages && options.onlineOcr;
   const media =
     unready &&
     options.exportMedia &&
     (options.completeMedia || options.downloadVideo || options.downloadFile || options.downloadPtt);
+  const needed = voice || roaming || ocr || media;
+  const isWeb = state.isWeb ?? IS_WEB;
+  const platform = state.capture.platform;
+  // Windows 普通模式、macOS 开启 SIP 或 Web 端无法/无需通过本机提权解决 QQ 内存读取。
+  const memoryElevationApplicable =
+    !isWeb && platform !== 'win32' && !(platform === 'darwin' && state.sipEnabled === true);
+  const captureElevationApplicable = !isWeb;
+  const blockedByIssue = safeMode || issueKind !== null;
   const elevate =
-    (capture || (memory && (voice || roaming || ocr || media))) &&
+    !blockedByIssue &&
+    ((capture && captureElevationApplicable) || (memory && memoryElevationApplicable && needed)) &&
     !state.capture.elevated &&
     !state.capture.longTermAuthorized;
-  return { voice, capture, roaming, ocr, media, elevate, needed: voice || roaming || ocr || media };
+  return {
+    voice,
+    capture,
+    roaming,
+    ocr,
+    media,
+    elevate,
+    safeMode,
+    issue,
+    issueKind,
+    needed,
+  };
 }
 
 export function skipExportAuthorization(
@@ -81,7 +113,21 @@ async function readReadiness(captureNeeded = false): Promise<ExportAuthorization
       ? client.account.onlineTranscribeStatus.query()
       : { armed: false, syncAvailable: false },
   ]);
-  return { access, capture, armed: status.armed, syncAvailable: status.syncAvailable };
+  const sipQuery = (
+    client.bootstrap as { sipEnabled?: { query?: () => Promise<boolean | null> } } | undefined
+  )?.sipEnabled?.query;
+  const sipEnabled =
+    capture.platform === 'darwin' && typeof sipQuery === 'function'
+      ? await sipQuery().catch(() => null)
+      : undefined;
+  return {
+    access,
+    capture,
+    armed: status.armed,
+    syncAvailable: status.syncAvailable,
+    sipEnabled,
+    isWeb: IS_WEB,
+  };
 }
 
 export function useExportAuthorization(
@@ -192,7 +238,7 @@ export function useExportAuthorization(
       const snapshot = { options: structuredClone(value), state: current };
       return await new Promise<ExportOptions | null>((done) => {
         resolve.current = done;
-        if (plan.elevate) setPending(snapshot);
+        if (plan.elevate || plan.safeMode || plan.issueKind !== null) setPending(snapshot);
         else void authorize(snapshot);
       });
     } catch (e) {
@@ -204,7 +250,8 @@ export function useExportAuthorization(
   }
   async function authorize(snapshot = pending) {
     if (!snapshot || busy) return;
-    const plan = exportAuthorizationPlan(snapshot.options, snapshot.state);
+    let currentSnapshot = snapshot;
+    let plan = exportAuthorizationPlan(currentSnapshot.options, currentSnapshot.state);
     cancelled.current = false;
     operationActive.current = true;
     setBusy(true);
@@ -212,16 +259,57 @@ export function useExportAuthorization(
     const unsubscribe = useRestrictedMode.subscribe(() => {
       if (cancelled.current || !alive.current)
         for (const request of owned()) cancelAuthorizationRequest(request);
-      else if (owned().length) setPending(snapshot);
+      else if (owned().length) setPending(currentSnapshot);
     });
     try {
+      if (plan.safeMode) {
+        throw new Error(
+          '当前以安全模式启动，已暂停 QQ 在线能力。请正常重启 WeQ 后再使用在线导出项，或跳过需在线读取项目。',
+        );
+      }
+      if (plan.issueKind !== null) {
+        const latest = await readReadiness(plan.voice);
+        if (cancelled.current || !alive.current) return;
+        setState(latest);
+        currentSnapshot = { ...currentSnapshot, state: latest };
+        plan = exportAuthorizationPlan(currentSnapshot.options, latest);
+        if (plan.safeMode) {
+          setPending(currentSnapshot);
+          throw new Error(
+            '当前以安全模式启动，已暂停 QQ 在线能力。请正常重启 WeQ 后再使用在线导出项，或跳过需在线读取项目。',
+          );
+        }
+        if (plan.issueKind !== null) {
+          setPending(currentSnapshot);
+          throw new Error(
+            plan.issue?.message || 'QQ 在线凭据当前存在待处理问题，请按上方提示处理后重试。',
+          );
+        }
+        if (!plan.needed) {
+          settle(currentSnapshot.options);
+          return;
+        }
+        if (plan.elevate) {
+          setPending(currentSnapshot);
+          return;
+        }
+      }
       if (plan.roaming || plan.ocr || plan.media) {
         await client.account.refreshRkeys.mutate();
         if (cancelled.current || !alive.current) return;
         const refreshed = await readReadiness(plan.voice);
-        const next = exportAuthorizationPlan(snapshot.options, refreshed);
-        if (next.roaming || next.ocr || next.media)
-          throw new Error('在线凭据仍未就绪，请检查授权与 QQ 登录状态，或跳过需提权项目。');
+        currentSnapshot = { ...currentSnapshot, state: refreshed };
+        setState(refreshed);
+        const next = exportAuthorizationPlan(currentSnapshot.options, refreshed);
+        if (next.roaming || next.ocr || next.media) {
+          setPending(currentSnapshot);
+          throw new Error(
+            next.issue?.message ||
+              (next.elevate
+                ? '在线凭据仍未就绪，请检查授权与 QQ 登录状态，或跳过需提权项目。'
+                : '在线凭据仍未就绪，请检查 QQ 登录状态，或跳过需在线读取项目。'),
+          );
+        }
       }
       if (plan.voice) {
         const current = await readReadiness(true);
@@ -229,8 +317,8 @@ export function useExportAuthorization(
         if (!current.armed) {
           if (!current.syncAvailable && !current.capture.available)
             throw new Error(current.capture.hint || '在线转写不可用。');
-          if (!plan.elevate && exportAuthorizationPlan(snapshot.options, current).elevate) {
-            setPending({ ...snapshot, state: current });
+          if (!plan.elevate && exportAuthorizationPlan(currentSnapshot.options, current).elevate) {
+            setPending({ ...currentSnapshot, state: current });
             return;
           }
           await client.account.onlineTranscribeArm.mutate({});
@@ -244,10 +332,10 @@ export function useExportAuthorization(
       const refreshed = await readReadiness(plan.voice);
       if (cancelled.current || !alive.current) return;
       setState(refreshed);
-      settle(snapshot.options);
+      settle(currentSnapshot.options);
     } catch (e) {
       if (!cancelled.current && alive.current) {
-        setPending(snapshot);
+        setPending(currentSnapshot);
         setError(e instanceof Error ? e.message : String(e));
       }
     } finally {
@@ -260,6 +348,30 @@ export function useExportAuthorization(
     ? exportAuthorizationPlan(applyRecognitionAvailability(options, state), state)
     : undefined;
   const pendingPlan = pending ? exportAuthorizationPlan(pending.options, pending.state) : undefined;
+  const dialogTitle = pendingPlan?.safeMode
+    ? '安全模式已暂停在线能力'
+    : pendingPlan?.issueKind !== null && pendingPlan?.issue?.title
+      ? pendingPlan.issue.title
+      : pendingPlan?.elevate
+        ? '需要提权'
+        : '准备在线功能';
+  const issueGuidance = pendingPlan?.safeMode
+    ? '当前以安全模式启动，已暂停 QQ 在线能力。请正常重启 WeQ 后再使用在线导出项，或跳过这些项目继续导出。'
+    : pendingPlan?.issue?.message || null;
+  const showLongTermLink =
+    Boolean(pendingPlan) &&
+    !busy &&
+    (pendingPlan!.elevate || pendingPlan!.issueKind === 'authorization-repair');
+  const skipLabel = pendingPlan?.elevate ? '跳过需提权项目' : '跳过需在线读取项目';
+  const primaryLabel = busy
+    ? pendingPlan?.elevate
+      ? '等待授权'
+      : '正在检查'
+    : pendingPlan?.issueKind !== null
+      ? '重新检查并继续'
+      : pendingPlan?.elevate
+        ? '提权并继续'
+        : '启用并继续';
   return {
     needsElevation: Boolean(plan?.elevate),
     state,
@@ -276,13 +388,13 @@ export function useExportAuthorization(
           <section
             role="dialog"
             aria-modal="true"
-            aria-label={pendingPlan.elevate ? '需要提权' : '准备在线功能'}
+            aria-label={dialogTitle}
             className="weq-export-authorization"
           >
             <header>
               <strong>
                 <ShieldAlert size={17} />
-                {pendingPlan.elevate ? '需要提权' : '准备在线功能'}
+                {dialogTitle}
               </strong>
               <button
                 type="button"
@@ -302,6 +414,7 @@ export function useExportAuthorization(
               {pendingPlan.ocr ? <li>官方图片识别</li> : null}
               {pendingPlan.media ? <li>在线媒体补全</li> : null}
             </ul>
+            {issueGuidance && !error ? <p role="status">{issueGuidance}</p> : null}
             {requests
               .filter(() => busy)
               .map((request, index) => (
@@ -316,7 +429,7 @@ export function useExportAuthorization(
               ))}
             {error ? <p role="alert">{error}</p> : null}
             <footer>
-              {pendingPlan.elevate && !busy && (
+              {showLongTermLink && (
                 <LongTermAuthorizationLink
                   className="weq-exp-btn"
                   beforeNavigate={() => settle(null)}
@@ -327,16 +440,18 @@ export function useExportAuthorization(
                 className="weq-exp-btn"
                 onClick={() => settle(skipExportAuthorization(pending.options, pendingPlan, local))}
               >
-                跳过需提权项目
+                {skipLabel}
               </button>
-              <button
-                type="button"
-                className="weq-exp-btn is-primary"
-                disabled={busy}
-                onClick={() => void authorize()}
-              >
-                {busy ? '等待授权' : pendingPlan.elevate ? '提权并继续' : '启用并继续'}
-              </button>
+              {!pendingPlan.safeMode && (
+                <button
+                  type="button"
+                  className="weq-exp-btn is-primary"
+                  disabled={busy}
+                  onClick={() => void authorize()}
+                >
+                  {primaryLabel}
+                </button>
+              )}
             </footer>
           </section>
         </OverlayLayer>

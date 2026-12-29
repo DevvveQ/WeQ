@@ -168,7 +168,7 @@ it('完整模式等待连接保留选择，待同步任务在连接卡片上显�
   mock.proxyStatus = waitingProxy();
   const { host, render } = mount();
   const card = host.querySelector('[data-setting-id="qq-proxy-connection"]')!;
-  expect(card.textContent).toContain('正在等待 QQ 代理连接');
+  expect(card.textContent).toContain('等待 QQ 通过代理连接');
   expect(card.textContent).toContain('待同步 7 项');
   mock.access = {
     ...ready,

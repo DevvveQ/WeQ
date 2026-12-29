@@ -36,6 +36,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { useViewState } from '../../state/view';
 import { trpc, client } from '../../trpc/client';
 import { useTabActive } from '../RetainedTabs.shared';
 import { AutoSave } from './AutoSave';
@@ -74,6 +75,10 @@ export function SsePushSection(): ReactElement {
     staleTime: 0,
     refetchOnMount: 'always',
   });
+  const openedUin = useViewState((state) => (state.view === 'main' ? state.openedUin : null));
+  const access = trpc.account.getGroupAlbumAccessState.useQuery(undefined, {
+    enabled: false,
+  });
   const saveServer = trpc.bootstrap.saveSsePushServer.useMutation();
   const deleteServer = trpc.bootstrap.deleteSsePushServer.useMutation();
   const setEnabled = trpc.bootstrap.setSsePushEnabled.useMutation();
@@ -107,6 +112,19 @@ export function SsePushSection(): ReactElement {
   );
   const servers = sse?.servers ?? [];
   const enabledServerId = sse?.enabledServerId ?? null;
+  const realtimeDisabled = settings.data?.realtimeEnabled === false;
+  const sseAccess =
+    openedUin && access.data?.source?.expectedAccountUin === openedUin ? access.data : undefined;
+  // SSE 推送基于本地 nt_msg.db 实时监听，不依赖在线发包档位或安全模式开关。
+  const enabledBadge = !openedUin
+    ? '已启用（未打开账号）'
+    : sseAccess?.accountIsStatic
+      ? '已启用（离线备份暂停）'
+      : realtimeDisabled
+        ? '已启用（实时监听已关闭）'
+        : sseAccess && !sseAccess.qqOnline
+          ? '已启用（等待 QQ 在线）'
+          : '推送中';
   const busy = saveServer.isLoading || deleteServer.isLoading || setEnabled.isLoading;
 
   async function refetch(): Promise<void> {
@@ -258,7 +276,9 @@ export function SsePushSection(): ReactElement {
                       <span className="weq-set-server-name" title={server.name}>
                         {server.name}
                       </span>
-                      {isEnabled ? <span className="weq-set-server-badge">推送中</span> : null}
+                      {isEnabled ? (
+                        <span className="weq-set-server-badge">{enabledBadge}</span>
+                      ) : null}
                     </div>
                     <div className="weq-set-server-sub" title={server.pushUrl}>
                       {server.pushUrl}（

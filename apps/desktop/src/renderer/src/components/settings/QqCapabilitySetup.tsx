@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import {
   ChevronRight,
   Database,
@@ -20,6 +20,7 @@ import { trpc } from '../../trpc/client';
 import { useViewState } from '../../state/view';
 import { useRestrictedMode } from '../../state/restrictedMode';
 import { restrictionReasons } from '../../lib/restrictedMode';
+import { isRemoteClient } from '../../lib/remoteClient';
 import { IS_WEB } from '../../lib/target.shared';
 import { AnimatedDetails } from '../AnimatedDetails';
 import { useQqCapabilityChange } from '../../hooks/useQqCapabilityChange';
@@ -45,11 +46,21 @@ function useQqCapabilityStatus(onlineEnabled: boolean) {
   const active = useTabActive();
   const uin = useViewState((state) => (state.view === 'main' ? state.openedUin : null));
   const platform = trpc.bootstrap.systemInfo.useQuery(undefined, {
-    enabled: active && onlineEnabled,
+    enabled: active,
+    staleTime: Infinity,
   });
   const mac = platform.data?.platformKind === 'darwin';
+  const hasDesktopHost = platform.data?.hasDesktopHost !== false;
   const sip = trpc.bootstrap.sipEnabled.useQuery(undefined, {
     enabled: active && onlineEnabled && mac,
+    retry: false,
+  });
+  const probeEnabled = active && onlineEnabled && !uin && !isRemoteClient();
+  const probe = trpc.bootstrap.probeOnline.useQuery(undefined, {
+    enabled: probeEnabled,
+    staleTime: 0,
+    refetchInterval: probeEnabled ? 5000 : false,
+    refetchOnWindowFocus: true,
     retry: false,
   });
   const access = trpc.account.getGroupAlbumAccessState.useQuery(undefined, { enabled: false });
@@ -61,10 +72,31 @@ function useQqCapabilityStatus(onlineEnabled: boolean) {
     (!config || source.expectedAccountConfigId === config.configId)
       ? access.data
       : undefined;
-  const snapshot = config?.static === true;
-  const reasons = restrictionReasons({ access: current, sipEnabled: sip.data });
-  const ready = Boolean(current?.qqOnline && reasons.length === 0);
-  return { active, uin, mac, sip, current, snapshot, reasons, ready, accessError: access.isError };
+  const snapshot = config?.static === true || current?.accountIsStatic === true;
+  const androidBackup = current?.accountIsAndroidBackup === true;
+  const safeMode = Boolean(platform.data?.safeMode || current?.safeMode);
+  const reasons = restrictionReasons({
+    access: current,
+    sipEnabled: sip.data,
+    isWeb: IS_WEB,
+    hasDesktopHost,
+  });
+  const ready = Boolean(!safeMode && current?.qqOnline && reasons.length === 0);
+  return {
+    active,
+    uin,
+    mac,
+    hasDesktopHost,
+    safeMode,
+    sip,
+    probe,
+    current,
+    snapshot,
+    androidBackup,
+    reasons,
+    ready,
+    accessError: access.isError,
+  };
 }
 
 export function QqCapabilitySetup({
@@ -84,7 +116,12 @@ export function QqCapabilitySetup({
   const status = useQqCapabilityStatus(onlineEnabled);
   let statusNote: string | undefined;
   if (onlineEnabled) {
-    if (status.snapshot) statusNote = '当前打开的是静态备份。打开本机 QQ 账号后可使用在线功能。';
+    if (status.safeMode)
+      statusNote = '当前以安全模式启动，已暂停 QQ 在线能力。请正常重启 WeQ 后恢复使用。';
+    else if (status.snapshot)
+      statusNote = status.androidBackup
+        ? '当前打开的是安卓备份。打开本机 QQ 账号后可使用在线功能。'
+        : '当前打开的是静态备份。打开本机 QQ 账号后可使用在线功能。';
     else if (status.ready) statusNote = '当前账号的 QQ 在线能力已就绪。';
     else if (status.uin && !status.current) {
       statusNote = status.accessError
@@ -174,7 +211,10 @@ export function QqCapabilitySetup({
           </p>
         )}
         {statusNote && (
-          <p className="weq-set-note" role={status.snapshot ? undefined : 'status'}>
+          <p
+            className={status.safeMode ? 'weq-set-note weq-set-note-warn' : 'weq-set-note'}
+            role={status.snapshot ? undefined : 'status'}
+          >
             {statusNote}
           </p>
         )}
@@ -201,7 +241,7 @@ export function QqCapabilitySetup({
           </>
         )}
       </Card>
-      {onlineEnabled && !status.snapshot && (
+      {onlineEnabled && !status.snapshot && !status.safeMode && (
         <QqCapabilityActions
           status={status}
           complete={mode === 'complete'}
@@ -224,7 +264,7 @@ function QqCapabilityActions({
   changing: boolean;
   retryProxy: () => Promise<void>;
 }) {
-  const { active, uin, mac, sip, current, reasons, ready } = status;
+  const { active, uin, mac, hasDesktopHost, sip, probe, current, reasons, ready } = status;
   const utils = trpc.useUtils();
   const install = trpc.bootstrap.describeInstall.useQuery(undefined, {
     enabled: active,
@@ -235,20 +275,33 @@ function QqCapabilityActions({
     ({ code }) =>
       code === 'credentials' ||
       code === 'authorization' ||
+      code === 'host-authorization' ||
       code === 'qq-restart' ||
       code === 'multi-instance',
   );
   const multiInstance = reasons.some(({ code }) => code === 'multi-instance');
-  const missingInstall = install.data?.hasQqExe === false && !current?.qqOnline;
+  const needsLogin =
+    !multiInstance &&
+    (uin
+      ? current !== undefined && !current.qqOnline
+      : !isRemoteClient() && probe.data?.count === 0);
+  const missingInstall =
+    install.data?.hasQqExe === false &&
+    !current?.qqOnline &&
+    !(probe.data && (probe.data.count ?? 0) > 0);
   const needsCopy =
     mac &&
     sip.data === true &&
     !ready &&
     !multiInstance &&
-    (!current?.qqOnline || reasons.some(({ code }) => code === 'sip'));
+    (needsLogin || reasons.some(({ code }) => code === 'sip'));
   const [debugOpen, setDebugOpen] = useState(false);
   const [chosenOriginal, setChosenOriginal] = useState(false);
   const [portDraft, setPortDraft] = useState<string | null>(null);
+  const [retryNotice, setRetryNotice] = useState<string | null>(null);
+  useEffect(() => {
+    if (ready) setRetryNotice(null);
+  }, [ready, uin]);
   const proxy = trpc.bootstrap.getQqClientSyncStatus.useQuery(undefined, {
     enabled: active && complete,
     staleTime: 0,
@@ -256,8 +309,25 @@ function QqCapabilityActions({
   });
   const hostProxy = proxy.data;
   const proxyWaiting = isQqProxyWaiting(hostProxy, current, uin);
-  const needsLogin = !multiInstance && !current?.qqOnline && (!uin || current !== undefined);
   const showMacChoice = mac && sip.data === false;
+  const debugCopy = trpc.bootstrap.qqDebugCopyStatus.useQuery(undefined, {
+    enabled: active && showMacChoice && !IS_WEB,
+    staleTime: 10_000,
+    retry: false,
+  });
+  const signedInToOriginalMac =
+    current?.qqOnline === true &&
+    current.qqPid != null &&
+    Boolean(debugCopy.data?.sourceRunningPids.includes(current.qqPid));
+  const copyRunningMac = Boolean(debugCopy.data?.runningPids.length);
+  const switchableSourcePidsMac =
+    debugCopy.data?.switchableSourcePids ??
+    (debugCopy.data?.sourceRunningPids.length === 1 ? debugCopy.data.sourceRunningPids : []);
+  const canSwitchMac =
+    signedInToOriginalMac &&
+    !copyRunningMac &&
+    current?.qqPid != null &&
+    switchableSourcePidsMac.includes(current.qqPid);
   const refresh = async () => {
     await Promise.all([
       utils.account.getGroupAlbumAccessState.invalidate(),
@@ -278,15 +348,45 @@ function QqCapabilityActions({
   const canSavePort =
     hostProxy && Number.isInteger(port) && port > 0 && port <= 65535 && port !== hostProxy.port;
 
+  async function handleRetryCredentials(): Promise<void> {
+    setRetryNotice(null);
+    retryCredentials.reset();
+    const ok = await retryCredentials.mutateAsync(current?.source);
+    if (!ok) {
+      const latest = await utils.account.getGroupAlbumAccessState.fetch().catch(() => current);
+      const hasDetailedReason = Boolean(
+        latest?.credentialsError || latest?.credentialsIssue || latest?.credentialsCancelled,
+      );
+      const alreadyReady =
+        latest &&
+        restrictionReasons({
+          access: latest,
+          sipEnabled: sip.data,
+          isWeb: IS_WEB,
+          hasDesktopHost,
+        }).length === 0;
+      if (!alreadyReady && !hasDetailedReason) {
+        setRetryNotice('尚未恢复 QQ 在线能力，请检查 QQ 登录状态及授权状态后重试。');
+      }
+    }
+  }
+
   const clientChoices = (
     <>
       <p className="weq-set-note">
         原版 QQ
         可继续使用现有安装，读取会话时可能需要管理员授权。调试副本在调试权限就绪后可直接读取。
       </p>
+      {!IS_WEB && signedInToOriginalMac && (
+        <p className={canSwitchMac ? 'weq-set-note' : 'weq-set-note weq-set-note-warn'}>
+          {canSwitchMac
+            ? '当前账号已在原版 QQ 登录。点击「使用调试副本」会先退出原版 QQ 再打开调试副本，避免同账号双开冲突。'
+            : '当前账号已登录原版 QQ，请勿在原版 QQ 和调试副本中同时登录同一账号。如需切换，请先退出原版 QQ 再打开调试副本。'}
+        </p>
+      )}
       {IS_WEB ? (
         <p className="weq-set-note" role="status">
-          请在电脑端切换或启动 QQ。
+          {hasDesktopHost ? '请在电脑端切换或启动 QQ。' : '请在宿主机上切换或启动 QQ。'}
         </p>
       ) : (
         <div className="weq-restricted-actions">
@@ -309,7 +409,11 @@ function QqCapabilityActions({
             onClick={() => {
               launch.reset();
               setChosenOriginal(false);
-              copy.mutate({ action: 'open' });
+              if (canSwitchMac && current?.qqPid != null) {
+                copy.mutate({ action: 'switch', expectedSourcePid: current.qqPid });
+              } else {
+                copy.mutate({ action: 'open' });
+              }
             }}
           >
             使用调试副本
@@ -319,7 +423,13 @@ function QqCapabilityActions({
           </button>
         </div>
       )}
-      {IS_WEB && <p className="weq-set-note">调试副本在运行 QQ 的 Mac 上用 WeQ 桌面端管理。</p>}
+      {IS_WEB && (
+        <p className="weq-set-note">
+          {hasDesktopHost
+            ? '调试副本在运行 QQ 的 Mac 上用 WeQ 桌面端管理。'
+            : '调试副本请在运行 QQ 的宿主机 Mac 上管理。'}
+        </p>
+      )}
       {(launch.error || copy.error) && <p role="alert">{(launch.error ?? copy.error)?.message}</p>}
     </>
   );
@@ -335,7 +445,11 @@ function QqCapabilityActions({
           {missingInstall ? (
             <Row
               label="未检测到 QQ 安装"
-              desc="请在运行 WeQ 的电脑上安装 QQ，完成后重新检查。"
+              desc={
+                IS_WEB && !hasDesktopHost
+                  ? '请在运行 WeQ 服务的宿主机上安装 QQ，完成后重新检查。'
+                  : '请在运行 WeQ 的电脑上安装 QQ，完成后重新检查。'
+              }
               control={
                 <button
                   type="button"
@@ -356,19 +470,27 @@ function QqCapabilityActions({
               )}
               {IS_WEB ? (
                 <p className="weq-set-note">
-                  请在运行 QQ 的 Mac 上用 WeQ 桌面端准备调试副本，再登录 QQ。
+                  {hasDesktopHost
+                    ? '请在运行 QQ 的 Mac 上用 WeQ 桌面端准备调试副本，再登录 QQ。'
+                    : '请在宿主机 Mac 上准备 QQ 调试副本并登录 QQ。'}
                 </p>
               ) : (
-                <RestrictedQqAction
-                  needsQq
-                  busy={changing}
-                  hasCurrentAccount={Boolean(uin)}
-                  currentAccountPid={current?.qqPid}
-                  onOpened={refresh}
-                  onEnable={async () => {
-                    await retryCredentials.mutateAsync(current?.source);
-                  }}
-                />
+                <>
+                  <RestrictedQqAction
+                    needsQq
+                    busy={changing || retryCredentials.isPending}
+                    hasCurrentAccount={Boolean(uin)}
+                    currentAccountPid={current?.qqPid}
+                    onOpened={refresh}
+                    onEnable={handleRetryCredentials}
+                    onRetryCredentials={handleRetryCredentials}
+                  />
+                  {retryNotice && (
+                    <p className="weq-set-note weq-set-note-warn" role="alert">
+                      {retryNotice}
+                    </p>
+                  )}
+                </>
               )}
             </div>
           ) : showMacChoice ? (
@@ -427,18 +549,36 @@ function QqCapabilityActions({
                 ? '重启 QQ 以恢复在线能力'
                 : credentials?.code === 'multi-instance'
                   ? credentials.title
-                  : '授权读取 QQ 会话'
+                  : credentials?.code === 'host-authorization'
+                    ? hasDesktopHost
+                      ? '电脑端等待管理员授权'
+                      : '宿主机等待管理员授权'
+                    : '授权读取 QQ 会话'
             }
             icon={<ShieldCheck size={15} strokeWidth={1.8} />}
           >
             {auth &&
             credentials?.code !== 'qq-restart' &&
-            credentials?.code !== 'multi-instance' ? (
+            credentials?.code !== 'multi-instance' &&
+            credentials?.code !== 'host-authorization' ? (
               <AuthorizationForm key={auth.token} request={auth} />
             ) : credentials?.code === 'multi-instance' ? (
               <>
                 <p className="weq-set-note weq-set-note-warn" role="status">
                   {credentials.guidance}
+                </p>
+                <div className="weq-restricted-actions">
+                  <button type="button" className="weq-set-btn" onClick={() => void refresh()}>
+                    重新检查
+                  </button>
+                </div>
+              </>
+            ) : credentials?.code === 'host-authorization' ? (
+              <>
+                <p className="weq-set-note" role="status">
+                  {hasDesktopHost
+                    ? '电脑端正在等待管理员授权，请在电脑端完成授权后自动继续。'
+                    : '宿主机正在等待管理员授权，请在宿主机完成授权后自动继续。'}
                 </p>
                 <div className="weq-restricted-actions">
                   <button type="button" className="weq-set-btn" onClick={() => void refresh()}>
@@ -453,7 +593,7 @@ function QqCapabilityActions({
                 </p>
                 {IS_WEB ? (
                   <p className="weq-set-note" role="status">
-                    请在电脑端重启 QQ 后重试。
+                    {hasDesktopHost ? '请在电脑端重启 QQ 后重试。' : '请在宿主机上重启 QQ 后重试。'}
                   </p>
                 ) : (
                   <div className="weq-restricted-actions">
@@ -478,20 +618,31 @@ function QqCapabilityActions({
                       ? '正在准备 QQ 在线能力…'
                       : credentials?.guidance}
                 </p>
+                {IS_WEB && credentials?.code === 'authorization' && (
+                  <p className="weq-set-note" role="status">
+                    {hasDesktopHost
+                      ? '请在电脑端 WeQ 桌面端「设置 → 长期授权」中修复后重试。'
+                      : '请在运行 WeQ 服务的宿主机上修复长期授权配置后重试。'}
+                  </p>
+                )}
                 {!current?.credentialsPending && (
                   <div className="weq-restricted-actions">
                     <button
                       type="button"
                       className="weq-set-btn"
                       disabled={retryCredentials.isPending}
-                      onClick={() => retryCredentials.mutate(current?.source)}
+                      onClick={() => void handleRetryCredentials().catch(() => undefined)}
                     >
                       重试获取在线凭据
                     </button>
                     <LongTermAuthorizationLink />
                   </div>
                 )}
-                {retryCredentials.error && <p role="alert">{retryCredentials.error.message}</p>}
+                {(retryNotice || retryCredentials.error) && (
+                  <p className="weq-set-note weq-set-note-warn" role="alert">
+                    {retryNotice || retryCredentials.error?.message}
+                  </p>
+                )}
               </>
             )}
           </Card>
@@ -519,13 +670,13 @@ function QqCapabilityActions({
                             : '检查中'
               }
               tone={hostProxy?.connected ? 'ready' : 'neutral'}
-              loading={proxyWaiting || hostProxy?.connecting}
+              loading={Boolean(hostProxy?.connecting)}
             />
           }
         >
           {hostProxy?.running && hostProxy.usingFallbackPort && (
             <p className="weq-set-note">
-              默认代理端口已被占用。本次测试请连接 127.0.0.1:{hostProxy.port}。
+              默认代理端口已被占用，当前使用 127.0.0.1:{hostProxy.port}。
             </p>
           )}
           {hostProxy?.running && !hostProxy.connected && !needsLogin && (

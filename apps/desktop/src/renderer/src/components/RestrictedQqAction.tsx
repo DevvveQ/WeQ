@@ -68,15 +68,33 @@ export function RestrictedQqAction({
     (data?.sourceRunningPids.length === 1 ? data.sourceRunningPids : []);
   const canSwitchOriginal =
     currentAccountPid != null && switchableSourcePids.includes(currentAccountPid);
+  const copyInvalid = data?.state === 'invalid';
+  const copyUnmanaged = data?.state === 'unmanaged';
+  const copyOutdated = data?.state === 'outdated';
   const needsLogin = needsQq && !signedInToCopy;
   const canSwitch =
-    allowSwitch && (needsLogin || Boolean(onRetryCredentials)) && !running && canSwitchOriginal;
-  const opensQq = canSwitch || needsLogin;
+    allowSwitch &&
+    !copyInvalid &&
+    !copyUnmanaged &&
+    (needsLogin || Boolean(onRetryCredentials)) &&
+    !running &&
+    canSwitchOriginal;
+  const opensQq = canSwitch || needsLogin || (needsQq && copyInvalid);
   const copyWorking = Boolean(pending || (data && data.phase !== 'idle'));
   const working = copyWorking || (!opensQq && busy);
-  const prepare = data?.state === 'missing' || data?.state === 'invalid';
+  const prepare = data?.state === 'missing' || copyInvalid;
+  const missingReader = Boolean((needsQq || canSwitch) && data && !data.readerReady);
+  const activateRunning = opensQq && !canSwitch && !prepare && running && !hasCurrentAccount;
+  const primaryAction: 'open' | 'activate' | 'switch' = canSwitch
+    ? 'switch'
+    : activateRunning
+      ? 'activate'
+      : 'open';
   const blocked =
-    opensQq && (data?.state === 'unmanaged' || (prepare && (!data?.sourceVersion || running)));
+    missingReader ||
+    copyUnmanaged ||
+    (copyInvalid && !opensQq) ||
+    (opensQq && prepare && (!data?.sourceVersion || running));
   const label = working
     ? opensQq
       ? PHASE_LABELS[data?.phase && data.phase !== 'idle' ? data.phase : (pending ?? 'checking')]
@@ -89,15 +107,15 @@ export function RestrictedQqAction({
           : '启用 QQ 在线能力'
         : data?.state === 'missing'
           ? '准备并打开 QQ'
-          : data?.state === 'invalid'
+          : copyInvalid
             ? '修复并打开 QQ'
-            : running
-              ? hasCurrentAccount
+            : activateRunning
+              ? '打开已有 QQ 窗口'
+              : running
                 ? '登录当前账号'
-                : '打开 QQ 登录窗口'
-              : '打开 QQ';
+                : '打开 QQ';
   async function run(action: 'open' | 'activate' | 'switch' = 'open') {
-    if (locked.current || copyWorking || (action === 'open' && working)) return;
+    if (locked.current || copyWorking || (action === primaryAction && working)) return;
     locked.current = true;
     setPending('checking');
     setError('');
@@ -127,31 +145,47 @@ export function RestrictedQqAction({
   }
   return (
     <>
-      {needsLogin && (
+      {needsLogin && !copyUnmanaged && (
         <p role={waiting ? 'status' : undefined}>
           {!hasCurrentAccount
-            ? '请在 QQ 调试副本中登录要使用的 QQ 账号。'
+            ? running
+              ? 'QQ 调试副本已在运行，请在已打开的窗口中登录要使用的 QQ 账号。'
+              : '请在 QQ 调试副本中登录要使用的 QQ 账号。'
             : signedInToOriginal
-              ? '当前账号已登录普通 QQ。请在 QQ 调试副本中登录同一账号。'
-              : '请在 QQ 调试副本中登录当前账号，登录后 WeQ 会自动更新状态。'}
+              ? canSwitch
+                ? '当前账号已登录普通 QQ。请在 QQ 调试副本中登录同一账号。'
+                : '当前账号已登录普通 QQ。请先退出普通 QQ，再在 QQ 调试副本中登录同一账号。'
+              : running
+                ? 'QQ 调试副本已在运行，请在已有窗口中登录当前账号（已有其他账号在线时可新开登录窗口），登录后 WeQ 会自动更新状态。'
+                : '请在 QQ 调试副本中登录当前账号，登录后 WeQ 会自动更新状态。'}
         </p>
       )}
-      {needsQq && signedInToCopy && (
+      {needsQq && signedInToCopy && !copyInvalid && !copyUnmanaged && (
         <p>当前账号已登录 QQ 调试副本。请保持登录，WeQ 会继续读取在线凭据，也可手动重试。</p>
       )}
       {canSwitch && <p>{QQ_DEBUG_COPY_SWITCH_GUIDE}</p>}
-      {opensQq && data?.state === 'unmanaged' && (
-        <p role="alert">副本位置已被其他应用占用，请在副本设置中查看。</p>
+      {copyOutdated && (
+        <p className="weq-set-note weq-set-note-warn">
+          QQ 调试副本版本落后于本机 QQ，建议在副本设置中更新。
+        </p>
       )}
-      {opensQq && prepare && running && (
+      {copyUnmanaged && <p role="alert">副本位置已被其他应用占用，请在副本设置中查看。</p>}
+      {copyInvalid && (
+        <p role="alert">
+          {signedInToCopy
+            ? '当前登录的 QQ 调试副本无效，无法继续读取在线凭据。请先从副本菜单退出 QQ，再修复并重新打开。'
+            : running
+              ? 'QQ 调试副本无效。请先从副本菜单退出 QQ，再修复并打开；其他 QQ 不受影响。'
+              : 'QQ 调试副本无效，请修复并重新打开。'}
+        </p>
+      )}
+      {!copyInvalid && opensQq && prepare && running && (
         <p role="alert">请先从副本菜单退出 QQ，再修复并打开；其他 QQ 不受影响。</p>
       )}
-      {opensQq && prepare && !data.sourceVersion && (
+      {opensQq && prepare && !data?.sourceVersion && (
         <p role="alert">尚未检测到 QQ 安装。安装后此处会自动更新。</p>
       )}
-      {(needsQq || canSwitch) && data && !data.readerReady && (
-        <p role="alert">当前 WeQ 构建缺少调试权限，请使用带调试权限的桌面构建。</p>
-      )}
+      {missingReader && <p role="alert">当前 WeQ 构建缺少调试权限，请使用带调试权限的桌面构建。</p>}
       {(error || status.error) && <p role="alert">{error || status.error?.message}</p>}
       <div className="weq-restricted-actions">
         <button
@@ -159,13 +193,13 @@ export function RestrictedQqAction({
           className="weq-set-btn weq-set-btn-primary"
           disabled={working || blocked}
           aria-busy={working}
-          onClick={() => void run(canSwitch ? 'switch' : 'open')}
+          onClick={() => void run(primaryAction)}
         >
           {working ? (
             <LoaderCircle size={14} className="weq-restricted-progress-icon" />
           ) : canSwitch ? (
             <RefreshCw size={14} />
-          ) : needsLogin ? (
+          ) : opensQq ? (
             <Play size={14} />
           ) : (
             <KeyRound size={14} />
@@ -176,11 +210,11 @@ export function RestrictedQqAction({
           <Settings size={14} />
           副本设置
         </button>
-        {running && allowSwitch && (
+        {running && allowSwitch && !activateRunning && (
           <button
             type="button"
             className="weq-set-btn"
-            disabled={copyWorking || data?.state === 'invalid'}
+            disabled={copyWorking || copyInvalid}
             onClick={() => void run('activate')}
           >
             <Play size={14} />

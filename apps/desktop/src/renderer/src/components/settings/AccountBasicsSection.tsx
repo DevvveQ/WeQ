@@ -5,8 +5,8 @@ import { preciseTimeFormatter as eventTimeFormatter } from '@weq/time';
  * 设置 → 账号基础.
  *
  * Everything tied to the open account: the database key, the live download rkeys,
- * clientkey, plus the behaviour switch (实时消息 / 自动读取 QQ 内存). Realtime +
- * 自动读取 QQ 内存 are stored globally but read most naturally here next to the
+ * clientkey, plus the behaviour switch (实时消息 / QQ 能力档位). Realtime +
+ * QQ 能力档位 are stored globally but read most naturally here next to the
  * account they affect. 「监听与读取」不再重复展示当前账号资料。
  *
  * Freshness: the QueryClient keeps data fresh 5 min and does NOT refetch on
@@ -294,8 +294,8 @@ export function AccountBasicsSection({
               <KeyValueRow label="guid" value={cfg?.guid} />
             </div>
             <p className="weq-set-note">
-              a1 来自 login.db，a2 / d2 / d2key / secToken 由在线 QQ 进程内存采集（需为当前来源启用
-              QQ 在线能力）；guid 是本机设备标识。账号下线后会话物料会被清空。
+              a1 来自 login.db，a2 / d2 / d2key / secToken 由在线 QQ 进程内存采集（需在「QQ
+              能力档位」选择在线模式或完整模式）；guid 是本机设备标识。账号下线后会话物料会被清空。
             </p>
           </Card>
 
@@ -324,8 +324,8 @@ export function AccountBasicsSection({
                   : cfg?.qqOnline
                     ? attachAllowed
                       ? '在线实例已连接，正在等待获取 rKey…'
-                      : '本次运行尚未启用 QQ 在线能力，不会获取 rKey。'
-                    : '未获取到 rKey（需要登录中的 QQ 在线，并为当前来源启用 QQ 在线能力）。'}
+                      : '当前「QQ 能力档位」未启用在线能力，不会获取 rKey。'
+                    : '未获取到 rKey（需要本机 QQ 登录当前账号，并在「QQ 能力档位」选择在线模式或完整模式）。'}
               </div>
             ) : (
               <ul className="weq-set-rkey-list">
@@ -392,8 +392,8 @@ export function AccountBasicsSection({
                   : cfg?.qqOnline
                     ? attachAllowed
                       ? '在线实例已连接，正在等待获取 ClientKey…'
-                      : '本次运行尚未启用 QQ 在线能力，不会获取 ClientKey。'
-                    : '未获取到 ClientKey（需要登录中的 QQ 在线，并为当前来源启用 QQ 在线能力）。'}
+                      : '当前「QQ 能力档位」未启用在线能力，不会获取 ClientKey。'
+                    : '未获取到 ClientKey（需要本机 QQ 登录当前账号，并在「QQ 能力档位」选择在线模式或完整模式）。'}
               </div>
             ) : (
               <div className="weq-set-rkey-item">
