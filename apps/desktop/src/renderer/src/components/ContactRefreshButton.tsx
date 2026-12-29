@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Database, RefreshCw, X } from 'lucide-react';
 import { Modal } from './Dialog';
 import { useDialog } from './Dialog.shared';
@@ -11,6 +11,41 @@ import '../styles/contact-directory-order.css';
 import type { ContactMetric } from '@weq/service';
 import { PREFERENCES_CHANGED, changePreference, preferenceValue } from '../lib/clientPreferences';
 
+export interface ContactRefreshMenuAction {
+  label: string;
+  busy: boolean;
+  disabled: boolean;
+  onTrigger: () => void;
+}
+
+export function ContactRefreshMenuHost({
+  onRefresh,
+  refreshing,
+  children,
+}: {
+  onRefresh: () => void;
+  refreshing?: boolean;
+  children: (action: ContactRefreshMenuAction) => ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const task = useContactRefreshTask();
+  const busy = Boolean(refreshing || task.active);
+  const label = busy ? '查看好友/群信息缓存更新任务' : '更新好友/群信息缓存';
+  return (
+    <>
+      {children({
+        label,
+        busy,
+        disabled: !task.ready,
+        onTrigger: () => {
+          if (task.ready && !task.openActiveTask()) setOpen(true);
+        },
+      })}
+      {open && <ContactCacheRefreshDialog onClose={() => setOpen(false)} onRefresh={onRefresh} />}
+    </>
+  );
+}
+
 export function ContactRefreshButton({
   onRefresh,
   refreshing,
@@ -18,25 +53,21 @@ export function ContactRefreshButton({
   onRefresh: () => void;
   refreshing?: boolean;
 }) {
-  const [open, setOpen] = useState(false);
-  const task = useContactRefreshTask();
-  const busy = refreshing || task.active;
   return (
-    <>
-      <button
-        type="button"
-        onClick={() => {
-          if (task.ready && !task.openActiveTask()) setOpen(true);
-        }}
-        disabled={!task.ready}
-        aria-busy={busy}
-        title={busy ? '查看好友/群信息缓存更新任务' : '更新好友/群信息缓存'}
-        aria-label={busy ? '查看好友/群信息缓存更新任务' : '更新好友/群信息缓存'}
-      >
-        <RefreshCw size={15} className={busy ? 'spin' : undefined} />
-      </button>
-      {open && <ContactCacheRefreshDialog onClose={() => setOpen(false)} onRefresh={onRefresh} />}
-    </>
+    <ContactRefreshMenuHost onRefresh={onRefresh} refreshing={refreshing}>
+      {({ label, busy, disabled, onTrigger }) => (
+        <button
+          type="button"
+          onClick={onTrigger}
+          disabled={disabled}
+          aria-busy={busy}
+          title={label}
+          aria-label={label}
+        >
+          <RefreshCw size={15} className={busy ? 'spin' : undefined} />
+        </button>
+      )}
+    </ContactRefreshMenuHost>
   );
 }
 

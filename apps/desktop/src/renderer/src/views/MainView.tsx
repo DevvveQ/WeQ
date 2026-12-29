@@ -14388,6 +14388,7 @@ function MainWorkspace(): ReactElement {
             onOpenGroupNotices={() =>
               settingsNavigation.navigate(() => shell.openContactNotice('group'))
             }
+            onOpenOnlineOverview={() => useOnlineStatusWindow.getState().open()}
             onContactTabChange={shell.changeContactTab}
             onRefreshContacts={() => {
               void refreshContacts();

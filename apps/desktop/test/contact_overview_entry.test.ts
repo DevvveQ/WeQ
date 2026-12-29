@@ -57,6 +57,7 @@ it.each(['friends', 'groups'] as const)(
     document.body.append(host);
     const root = createRoot(host);
     const openNotices = vi.fn();
+    const openOnlineOverview = vi.fn();
     const requestExport = vi.fn();
     try {
       act(() =>
@@ -78,6 +79,7 @@ it.each(['friends', 'groups'] as const)(
               onQueryChange: vi.fn(),
               onOpenProfile: vi.fn(),
               onOpenNotices: openNotices,
+              onOpenOnlineOverview: openOnlineOverview,
               contactTab,
               activeNotice: 'all',
               friendNoticeCount: 1,
@@ -95,6 +97,12 @@ it.each(['friends', 'groups'] as const)(
       expect(noticeButton?.querySelector('.weq-directory-notice-dot')).not.toBeNull();
       act(() => noticeButton!.click());
       expect(openNotices).toHaveBeenCalledOnce();
+      const onlineStatusButton = host.querySelector<HTMLButtonElement>(
+        '[aria-label="好友在线状态"]',
+      );
+      expect(onlineStatusButton).not.toBeNull();
+      act(() => onlineStatusButton!.click());
+      expect(openOnlineOverview).toHaveBeenCalledOnce();
 
       const addButton = host.querySelector<HTMLButtonElement>(
         '[aria-label="添加联系人、分组或导出名单"]',

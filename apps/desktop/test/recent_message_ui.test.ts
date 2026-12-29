@@ -839,7 +839,8 @@ describe('新增消息交互', () => {
     const fixture = mount();
     const demo = createTemplateDemoData();
     const refresh = vi.fn(),
-      select = vi.fn();
+      select = vi.fn(),
+      openOnlineOverview = vi.fn();
     const contacts = [
       { ...demo.user, id: 'u_contact', displayName: '合成好友', createdAt: '2026-10-17' },
     ];
@@ -860,6 +861,7 @@ describe('新增消息交互', () => {
             onOpenProfile: vi.fn(),
             onOpenFriendNotices: vi.fn(),
             onOpenGroupNotices: vi.fn(),
+            onOpenOnlineOverview: openOnlineOverview,
             onContactTabChange: vi.fn(),
             onRefreshContacts: refresh,
             activeNotice: null,
@@ -873,6 +875,9 @@ describe('新增消息交互', () => {
       fixture.render(h(Contacts));
       const tools = fixture.host.querySelector('.contact-tools')!;
       expect(tools.firstElementChild?.classList.contains('weq-directory-toolbar')).toBe(true);
+      act(() => button(fixture.host, '好友在线状态').click());
+      expect(openOnlineOverview).toHaveBeenCalledOnce();
+      act(() => button(fixture.host, '添加联系人、分组或更多操作').click());
       expect(button(fixture.host, '更新好友/群信息缓存').disabled).toBe(false);
       act(() => button(fixture.host, '更新好友/群信息缓存').click());
       expect(refresh).not.toHaveBeenCalled();

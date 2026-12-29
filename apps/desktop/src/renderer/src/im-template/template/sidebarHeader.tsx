@@ -1,9 +1,9 @@
 // @ts-nocheck
-import { Bell, Plus, Search, UsersRound } from 'lucide-react';
+import { Activity, Bell, Plus, Search, UsersRound } from 'lucide-react';
 import { useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useSurfaceRemovalFade } from '../../hooks/useSurfaceRemovalFade';
 import { ContactDirectoryContext } from '../../lib/conversationDirectory';
-import { ContactRefreshButton } from '../../components/ContactRefreshButton';
+import { ContactRefreshMenuHost } from '../../components/ContactRefreshButton';
 import { ReminderDot } from '../../components/ReminderBadge';
 import { FriendGroupCreateMenu } from '../../components/FriendGroupCreateMenu';
 import { QQExactLookup, type QQExactLookupKind } from '../../components/QQExactLookup';
@@ -31,6 +31,7 @@ export function SidebarHeader({
   onOpenProfile,
   onOpenNotices,
   onOpenFriendNotices,
+  onOpenOnlineOverview,
   contactTab,
   onRefreshContacts,
   refreshingContacts = false,
@@ -49,6 +50,7 @@ export function SidebarHeader({
   onOpenNotices?: () => void;
   onOpenFriendNotices?: () => void;
   onOpenGroupNotices?: () => void;
+  onOpenOnlineOverview?: () => void;
   contactTab: ContactTab;
   onContactTabChange?: (tab: ContactTab) => void;
   onRefreshContacts?: () => void;
@@ -223,32 +225,47 @@ export function SidebarHeader({
                 invertSelectionIds(directory?.ids ?? [], selection.selectedIds),
               )
             }
-            endAction={(searching, closeSearch) => (
-              <FriendGroupCreateMenu
-                showGroup={contactTab === 'friends'}
-                onLookup={setLookupOpen}
-                searching={searching}
-                onCloseSearch={closeSearch}
-                onExportContacts={
-                  requestExport
-                    ? () =>
-                        requestExport({
-                          owner: { kind: 'contacts', container: 'friends' },
-                          scope: { type: 'all' },
-                        })
-                    : undefined
-                }
-                onExportGroups={
-                  requestExport
-                    ? () =>
-                        requestExport({
-                          owner: { kind: 'contacts', container: 'group-list' },
-                          scope: { type: 'all' },
-                        })
-                    : undefined
-                }
-              />
-            )}
+            endAction={(searching, closeSearch) => {
+              const renderMenu = (
+                refreshAction?: Parameters<typeof FriendGroupCreateMenu>[0]['refreshAction'],
+              ) => (
+                <FriendGroupCreateMenu
+                  showGroup={contactTab === 'friends'}
+                  onLookup={setLookupOpen}
+                  searching={searching}
+                  onCloseSearch={closeSearch}
+                  refreshAction={refreshAction}
+                  onExportContacts={
+                    requestExport
+                      ? () =>
+                          requestExport({
+                            owner: { kind: 'contacts', container: 'friends' },
+                            scope: { type: 'all' },
+                          })
+                      : undefined
+                  }
+                  onExportGroups={
+                    requestExport
+                      ? () =>
+                          requestExport({
+                            owner: { kind: 'contacts', container: 'group-list' },
+                            scope: { type: 'all' },
+                          })
+                      : undefined
+                  }
+                />
+              );
+              return onRefreshContacts ? (
+                <ContactRefreshMenuHost
+                  onRefresh={onRefreshContacts}
+                  refreshing={refreshingContacts}
+                >
+                  {renderMenu}
+                </ContactRefreshMenuHost>
+              ) : (
+                renderMenu()
+              );
+            }}
           >
             {openNotices ? (
               <button
@@ -271,8 +288,15 @@ export function SidebarHeader({
                 )}
               </button>
             ) : null}
-            {onRefreshContacts ? (
-              <ContactRefreshButton onRefresh={onRefreshContacts} refreshing={refreshingContacts} />
+            {onOpenOnlineOverview ? (
+              <button
+                type="button"
+                title="好友在线状态"
+                aria-label="好友在线状态"
+                onClick={onOpenOnlineOverview}
+              >
+                <Activity size={16} aria-hidden />
+              </button>
             ) : null}
           </DirectoryToolbar>
         </div>

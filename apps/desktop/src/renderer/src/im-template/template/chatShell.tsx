@@ -72,6 +72,7 @@ export function ChatShell({
   onOpenNotices,
   onOpenFriendNotices,
   onOpenGroupNotices,
+  onOpenOnlineOverview,
   onContactTabChange,
   onRefreshContacts,
   refreshingContacts,
@@ -123,6 +124,7 @@ export function ChatShell({
   onOpenNotices?: () => void;
   onOpenFriendNotices?: () => void;
   onOpenGroupNotices?: () => void;
+  onOpenOnlineOverview?: () => void;
   onContactTabChange?: (tab: ContactTab) => void;
   onRefreshContacts?: () => void;
   refreshingContacts?: boolean;
@@ -219,6 +221,7 @@ export function ChatShell({
       onOpenNotices={onOpenNotices}
       onOpenFriendNotices={onOpenFriendNotices}
       onOpenGroupNotices={onOpenGroupNotices}
+      onOpenOnlineOverview={onOpenOnlineOverview}
       contactTab={contactTab}
       onContactTabChange={onContactTabChange}
       onRefreshContacts={onRefreshContacts}

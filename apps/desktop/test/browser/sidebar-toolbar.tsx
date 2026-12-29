@@ -39,6 +39,7 @@ createRoot(document.getElementById('root')!).render(
               onOpenProfile={noop}
               onOpenFriendNotices={noop}
               onOpenGroupNotices={noop}
+              onOpenOnlineOverview={noop}
               onRefreshContacts={noop}
               contactTab="friends"
               onContactTabChange={noop}
