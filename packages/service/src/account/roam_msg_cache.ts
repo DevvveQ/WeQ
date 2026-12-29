@@ -885,7 +885,9 @@ export class RoamMsgCacheDb {
     limit = 500,
     descending = false,
   ): Promise<GapFetchedMessage[]> {
-    if (!existsSync(this.dbPath)) return [];
+    if (!existsSync(this.dbPath) && !(this.legacyDbPath && existsSync(this.legacyDbPath))) {
+      return [];
+    }
     await this.ensureSchema();
     const direction = descending ? 'DESC' : 'ASC';
     const rows = await scheduleDatabase(
@@ -939,8 +941,14 @@ export class RoamMsgCacheDb {
 
   /** 只查日历当前范围内的会话，按现有索引判断有无缓存。 */
   async calendarConversations(kind: 'c2c' | 'group', convs: readonly string[]): Promise<string[]> {
-    if (!convs.length || !existsSync(this.dbPath)) return [];
-    const qq = new QqDb(this.nt as NtHelperBinding, { dbPath: this.dbPath });
+    if (!convs.length) return [];
+    const targetDbPath = existsSync(this.dbPath)
+      ? this.dbPath
+      : this.legacyDbPath && existsSync(this.legacyDbPath)
+        ? this.legacyDbPath
+        : undefined;
+    if (!targetDbPath) return [];
+    const qq = new QqDb(this.nt as NtHelperBinding, { dbPath: targetDbPath });
     const matches: string[] = [];
     // 每批独立进入后台读取队列，避免会话范围大时占满一个读取时间片。
     const batchSize = 128;
@@ -962,7 +970,12 @@ export class RoamMsgCacheDb {
     const trimmedUid = uid?.trim() || '';
     const trimmedUin = uin?.trim() || '';
     const validUin = /^[1-9]\d{0,19}$/.test(trimmedUin) ? trimmedUin : '';
-    if ((!trimmedUid && !validUin) || !existsSync(this.dbPath)) return [];
+    if (
+      (!trimmedUid && !validUin) ||
+      (!existsSync(this.dbPath) && !(this.legacyDbPath && existsSync(this.legacyDbPath)))
+    ) {
+      return [];
+    }
     await this.ensureSchema();
     const match = (uidExpr: string, uinExpr: string): { sql: string; params: SqlValue[] } => {
       if (trimmedUid && validUin)
@@ -1796,6 +1809,11 @@ export class RoamMsgCacheDb {
     let expectedSentFile = 0;
 
     try {
+      try {
+        this.nt.closeDb(legacyPath);
+      } catch {
+        /* ignore */
+      }
       legacyDb = new DatabaseSync(legacyPath, { readOnly: true });
       legacyDb.exec('PRAGMA busy_timeout = 3000; PRAGMA query_only = ON;');
 
@@ -1945,7 +1963,7 @@ export class RoamMsgCacheDb {
             let finalBlob = existingBlob;
             if (!finalBlob && rawText.length > 0) {
               try {
-                finalBlob = zlib.zstdCompressSync(Buffer.from(rawText, 'base64'));
+                finalBlob = zlib.zstdCompressSync(Buffer.from(rawText, 'utf8'));
                 finalRaw = '';
               } catch {
                 finalBlob = null;
@@ -2308,7 +2326,12 @@ export class RoamMsgCacheDb {
         }
       }
 
-      // 校验通过后自动删除旧 V1 文件，立即释放空间并防止降级读取 V2 结构
+      // 校验通过后先关闭 nt 可能仍持有的旧文件句柄（避免 Windows unlink 失败），再删除旧 V1 文件
+      try {
+        this.nt.closeDb(legacyPath);
+      } catch {
+        /* ignore */
+      }
       removeSqliteFiles(legacyPath);
       try {
         fsyncDirSync(parentDir);

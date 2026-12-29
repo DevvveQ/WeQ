@@ -546,11 +546,24 @@ describe('SQLite 掉电耐久加固与生命周期回调', () => {
     await chReopen.dispose();
 
     // 2) roam-msg/<uin>.db -> roam-msg/<uin>.v2.db
-    const nt = createSqliteStub();
+    const closedDbPaths: string[] = [];
+    const baseNt = createSqliteStub();
+    const nt: typeof baseNt = {
+      ...baseNt,
+      closeDb(dbPath: string) {
+        closedDbPaths.push(dbPath);
+        return baseNt.closeDb(dbPath);
+      },
+    };
     const roamDir = join(dir, 'roam-msg');
     mkdirSync(roamDir, { recursive: true });
     const legacyRoamPath = join(roamDir, '10001.db');
     const v2RoamPath = join(roamDir, '10001.v2.db');
+    const deletedBody = Buffer.from('[已删除]', 'utf8');
+    const deletedObsRawB64 = Buffer.concat([
+      Buffer.from([0x1a, deletedBody.length]),
+      deletedBody,
+    ]).toString('base64');
     {
       const v1 = new DatabaseSync(legacyRoamPath);
       v1.exec(`
@@ -603,11 +616,14 @@ describe('SQLite 掉电耐久加固与生命周期回调', () => {
           }),
         );
       }
+      v1.prepare(
+        'INSERT INTO protocol_gap_observation(kind, conv, msg_seq, raw_hash, reason, protocol_raw) VALUES (?, ?, ?, ?, ?, ?)',
+      ).run('group', '88801', 71, 'hash_deleted_71', 'missing_message_identity', deletedObsRawB64);
       v1.exec('COMMIT');
       v1.close();
     }
 
-    // metadataOnly=true 面对仅存旧库：只读回退旧文件，不写盘也不生成 .v2.db
+    // 未迁旧库前：calendarConversations 与 metadataOnly=true 均只读回退旧文件，不写盘也不生成 .v2.db
     const roamEvents: StorageOptimizationEvent[] = [];
     const roam = new RoamMsgCacheDb(
       nt,
@@ -615,6 +631,11 @@ describe('SQLite 掉电耐久加固与生命周期回调', () => {
       () => [],
       (e) => roamEvents.push(e),
     );
+    expect(await roam.calendarConversations('group', ['88801', '99999'])).toEqual(['88801']);
+    expect(existsSync(v2RoamPath)).toBe(false);
+    expect(existsSync(legacyRoamPath)).toBe(true);
+    expect(roamEvents).toHaveLength(0);
+
     const metaOnly = await roam.query(
       'group',
       '88801',
@@ -632,14 +653,80 @@ describe('SQLite 掉电耐久加固与生命周期回调', () => {
     expect(existsSync(legacyRoamPath)).toBe(true);
     expect(roamEvents).toHaveLength(0);
 
-    // 正常读写触发无损迁移至 .v2.db 并自动删旧
-    const fullRows = await roam.query('group', '88801', 1, 100);
-    expect(fullRows).toHaveLength(70);
+    // queryDeletedGroupSlots 面对未迁旧库：触发无损迁移并按 raw_zstd 准确还原 [已删除] 空槽，且删旧前关闭旧库句柄
+    const deletedSlots = await roam.queryDeletedGroupSlots('88801', 1, 100);
+    expect(deletedSlots).toHaveLength(1);
+    expect(deletedSlots[0]).toMatchObject({ msgSeq: '71', emptyKind: 'deleted' });
     expect(existsSync(v2RoamPath)).toBe(true);
     expect(existsSync(legacyRoamPath)).toBe(false);
+    expect(closedDbPaths).toContain(legacyRoamPath);
     expect(roamEvents[0]?.type).toBe('start');
     expect(roamEvents.at(-1)?.type).toBe('complete');
+
+    // 确认 observation 已压缩进 raw_zstd 且清空明文 protocol_raw
+    {
+      const checkV2 = new DatabaseSync(v2RoamPath, { readOnly: true });
+      const obsRow = checkV2
+        .prepare('SELECT protocol_raw, raw_zstd FROM protocol_gap_observation WHERE msg_seq = 71')
+        .get() as { protocol_raw: string; raw_zstd: Uint8Array | null } | undefined;
+      checkV2.close();
+      expect(obsRow?.protocol_raw).toBe('');
+      expect(obsRow?.raw_zstd).toBeInstanceOf(Uint8Array);
+    }
+
+    const fullRows = await roam.query('group', '88801', 1, 100);
+    expect(fullRows).toHaveLength(70);
+    expect(await roam.calendarConversations('group', ['88801', '99999'])).toEqual(['88801']);
     roam.close();
+
+    // calendarSenderGroups 面对未迁旧库：触发迁移并返回发送者所在群
+    const legacySenderRoamPath = join(roamDir, '10002.db');
+    const v2SenderRoamPath = join(roamDir, '10002.v2.db');
+    {
+      const v1 = new DatabaseSync(legacySenderRoamPath);
+      v1.exec(`
+        CREATE TABLE gap_msg (
+          kind TEXT NOT NULL, conv TEXT NOT NULL, msg_seq INTEGER NOT NULL, msg_id TEXT NOT NULL,
+          sender_uid TEXT NOT NULL, sender_uin TEXT NOT NULL, send_time INTEGER NOT NULL,
+          elements TEXT NOT NULL, decoration TEXT, fetched_at INTEGER NOT NULL,
+          PRIMARY KEY (kind, conv, msg_seq)
+        );
+        CREATE TABLE native_gap_msg (
+          kind TEXT NOT NULL, conv TEXT NOT NULL, msg_seq INTEGER NOT NULL,
+          msg_id TEXT NOT NULL, accepted INTEGER NOT NULL, payload TEXT NOT NULL,
+          PRIMARY KEY(kind,conv,msg_seq,msg_id,accepted)
+        );
+        CREATE TABLE protocol_gap_msg (
+          kind TEXT NOT NULL, conv TEXT NOT NULL, msg_seq INTEGER NOT NULL,
+          msg_id TEXT NOT NULL, nt_seq_verified INTEGER NOT NULL, payload TEXT NOT NULL,
+          PRIMARY KEY(kind,conv,msg_seq,msg_id)
+        );
+      `);
+      v1.prepare(
+        'INSERT INTO protocol_gap_msg(kind, conv, msg_seq, msg_id, nt_seq_verified, payload) VALUES (?, ?, ?, ?, 1, ?)',
+      ).run(
+        'group',
+        '88802',
+        1,
+        'm_sender_1',
+        JSON.stringify({
+          kind: 'group',
+          conv: '88802',
+          msgId: 'm_sender_1',
+          msgSeq: '1',
+          senderUid: 'u_cal_sender',
+          senderUin: '20002',
+          sendTime: '1700000100',
+          elements: [{ type: 'text', data: { text: 'hello' } }],
+        }),
+      );
+      v1.close();
+    }
+    const roamSender = new RoamMsgCacheDb(nt, v2SenderRoamPath, () => []);
+    expect(await roamSender.calendarSenderGroups('u_cal_sender', '20002')).toEqual(['88802']);
+    expect(existsSync(v2SenderRoamPath)).toBe(true);
+    expect(existsSync(legacySenderRoamPath)).toBe(false);
+    roamSender.close();
 
     // 降级后若旧路径被重建，新版仍优先读 .v2.db 且不覆盖 .v2.db
     {
