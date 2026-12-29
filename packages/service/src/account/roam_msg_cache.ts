@@ -11,15 +11,19 @@
  * zstd 压缩存储（保留 `protocolRaw` 支持 `PROTOCOL_DECODE_VERSION` 重解）并配小型 LRU 缓存。
  */
 
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { dirname } from 'node:path';
+import type { DatabaseSync } from 'node:sqlite';
 import type { NtHelperBinding, SqlRow, SqlValue } from '@weq/native';
 import { compareMessageOrder, FaceSubType } from '@weq/codec';
 import {
+  fsyncDirSync,
+  fsyncFileSync,
   isStorageDeferrableError,
   QqDb,
+  removeSqliteFiles,
   scheduleDatabase,
   sqliteSetBytes,
   storageErrorMessage,
@@ -310,6 +314,7 @@ function combineCache(
 
 export class RoamMsgCacheDb {
   readonly dbPath: string;
+  readonly legacyDbPath?: string;
   private readonly nt: Pick<NtHelperBinding, 'executeSql' | 'executeSqlWrite' | 'closeDb'>;
   private schemaReady = false;
   private schemaPending: Promise<void> | undefined;
@@ -329,6 +334,7 @@ export class RoamMsgCacheDb {
   ) {
     this.nt = nt;
     this.dbPath = dbPath;
+    this.legacyDbPath = dbPath.endsWith('.v2.db') ? `${dbPath.slice(0, -6)}.db` : undefined;
   }
 
   private getCachedChunk(chunkId: number): string[] | undefined {
@@ -418,7 +424,12 @@ export class RoamMsgCacheDb {
     ranges: UnreadSequenceRange[],
   ): Promise<Map<string, string[]>> {
     const result = new Map<string, string[]>();
-    if (!selfUid || !ranges.length || !existsSync(this.dbPath)) return result;
+    if (
+      !selfUid ||
+      !ranges.length ||
+      (!existsSync(this.dbPath) && !(this.legacyDbPath && existsSync(this.legacyDbPath)))
+    )
+      return result;
     await this.ensureSchema();
     for (let offset = 0; offset < ranges.length; offset += 128) {
       const batch = ranges.slice(offset, offset + 128);
@@ -516,11 +527,19 @@ export class RoamMsgCacheDb {
     project?: (message: GapFetchedMessage) => GapFetchedMessage | undefined,
   ): Promise<GapFetchedMessage[]> {
     if (startSeq > endSeq) return [];
+    let queryDbPath = this.dbPath;
     let hasV2Columns = this.schemaReady;
     if (metadataOnly) {
-      if (!existsSync(this.dbPath)) return [];
+      if (!existsSync(this.dbPath)) {
+        if (this.legacyDbPath && existsSync(this.legacyDbPath)) {
+          queryDbPath = this.legacyDbPath;
+          hasV2Columns = false;
+        } else {
+          return [];
+        }
+      }
       if (!hasV2Columns) {
-        const qqCheck = new QqDb(this.nt as NtHelperBinding, { dbPath: this.dbPath });
+        const qqCheck = new QqDb(this.nt as NtHelperBinding, { dbPath: queryDbPath });
         const metaExists = await qqCheck.query(
           `SELECT 1 FROM sqlite_master WHERE type='table' AND name='${SCHEMA_META_TABLE}'`,
           [],
@@ -582,7 +601,7 @@ export class RoamMsgCacheDb {
 
     const read = metadataOnly
       ? (sql: string, values: SqlValue[]) =>
-          new QqDb(this.nt as NtHelperBinding, { dbPath: this.dbPath }).query(sql, values)
+          new QqDb(this.nt as NtHelperBinding, { dbPath: queryDbPath }).query(sql, values)
       : (sql: string, values: SqlValue[]) =>
           scheduleDatabase(
             this.dbPath,
@@ -1740,7 +1759,607 @@ export class RoamMsgCacheDb {
     return added;
   }
 
+  /**
+   * 从旧版 `cache/roam-msg/<uin>.db` 只读无损迁移至 `<uin>.v2.db`：
+   * 写入 `<uin>.v2.db.tmp`（独立列 + 64 条 zstd 块 + `auto_vacuum=INCREMENTAL`）→
+   * `wal_checkpoint(TRUNCATE)` + `quick_check(1)` + `fsyncFile` → 原子 rename + `fsyncDir` →
+   * 重开核对各表行数 → 自动删除旧 `<uin>.db`（及 `-wal`/`-shm`）。
+   */
+  private migrateLegacyFileToV2(legacyPath: string): void {
+    const tmpPath = `${this.dbPath}.tmp`;
+    removeSqliteFiles(tmpPath);
+    mkdirSync(dirname(this.dbPath), { recursive: true });
+    const beforeBytes = sqliteSetBytes(legacyPath);
+    this.onStorageOptimization?.({
+      type: 'start',
+      beforeBytes,
+      stage: 'migrating',
+      stageLabel: '正在压缩漫游消息缓存…',
+    });
+
+    const { DatabaseSync } = requireFromHere('node:sqlite') as typeof import('node:sqlite');
+    let legacyDb: DatabaseSync | undefined;
+    let tmpDb: DatabaseSync | undefined;
+    const hasTable = (conn: DatabaseSync, name: string) =>
+      Boolean(conn.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name));
+    const columnsOf = (conn: DatabaseSync, table: string) =>
+      new Set(
+        (conn.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((c) =>
+          String(c.name),
+        ),
+      );
+
+    let expectedGap = 0;
+    let expectedNative = 0;
+    let expectedProto = 0;
+    let expectedObs = 0;
+    let expectedSentFile = 0;
+
+    try {
+      legacyDb = new DatabaseSync(legacyPath, { readOnly: true });
+      legacyDb.exec('PRAGMA busy_timeout = 3000; PRAGMA query_only = ON;');
+
+      tmpDb = new DatabaseSync(tmpPath);
+      tmpDb.exec(`
+        PRAGMA busy_timeout = 3000;
+        PRAGMA auto_vacuum = INCREMENTAL;
+        PRAGMA journal_mode = WAL;
+        PRAGMA synchronous = FULL;
+        CREATE TABLE ${TABLE} (
+          kind TEXT NOT NULL,
+          conv TEXT NOT NULL,
+          msg_seq INTEGER NOT NULL,
+          msg_id TEXT NOT NULL,
+          sender_uid TEXT NOT NULL,
+          sender_uin TEXT NOT NULL,
+          send_time INTEGER NOT NULL,
+          elements TEXT NOT NULL,
+          decoration TEXT,
+          fetched_at INTEGER NOT NULL,
+          nt_seq_verified INTEGER NOT NULL DEFAULT 0,
+          PRIMARY KEY (kind, conv, msg_seq)
+        );
+        CREATE TABLE ${NATIVE_TABLE} (
+          kind TEXT NOT NULL, conv TEXT NOT NULL, msg_seq INTEGER NOT NULL,
+          msg_id TEXT NOT NULL, accepted INTEGER NOT NULL, payload TEXT NOT NULL,
+          send_time INTEGER NOT NULL DEFAULT 0,
+          has_recall INTEGER NOT NULL DEFAULT 0,
+          nt_seq_verified INTEGER NOT NULL DEFAULT 0,
+          sender_uid TEXT NOT NULL DEFAULT '',
+          sender_uin TEXT NOT NULL DEFAULT '',
+          msg_random TEXT NOT NULL DEFAULT '',
+          chunk_id INTEGER,
+          chunk_idx INTEGER,
+          PRIMARY KEY(kind,conv,msg_seq,msg_id,accepted)
+        );
+        CREATE TABLE ${PROTOCOL_TABLE}(
+          kind TEXT NOT NULL, conv TEXT NOT NULL,
+          msg_seq INTEGER NOT NULL, msg_id TEXT NOT NULL,
+          nt_seq_verified INTEGER NOT NULL, payload TEXT NOT NULL,
+          send_time INTEGER NOT NULL DEFAULT 0,
+          local_sent INTEGER NOT NULL DEFAULT 0,
+          has_recall INTEGER NOT NULL DEFAULT 0,
+          sender_uid TEXT NOT NULL DEFAULT '',
+          sender_uin TEXT NOT NULL DEFAULT '',
+          msg_random TEXT NOT NULL DEFAULT '',
+          client_seq TEXT,
+          chunk_id INTEGER,
+          chunk_idx INTEGER,
+          PRIMARY KEY(kind,conv,msg_seq,msg_id)
+        );
+        CREATE TABLE ${OBSERVATION_TABLE}(
+          kind TEXT NOT NULL, conv TEXT NOT NULL,
+          msg_seq INTEGER NOT NULL, raw_hash TEXT NOT NULL,
+          reason TEXT NOT NULL, protocol_raw TEXT NOT NULL,
+          raw_zstd BLOB,
+          PRIMARY KEY(kind,conv,msg_seq,raw_hash)
+        );
+        CREATE TABLE ${SENT_FILE_TABLE}(
+          kind TEXT NOT NULL, conv TEXT NOT NULL,
+          file_token TEXT NOT NULL, sender_uid TEXT NOT NULL, sent_at INTEGER NOT NULL,
+          PRIMARY KEY(kind,conv,file_token)
+        );
+        CREATE TABLE ${CHUNK_TABLE}(
+          id INTEGER PRIMARY KEY,
+          source INTEGER NOT NULL,
+          kind TEXT NOT NULL,
+          conv TEXT NOT NULL,
+          min_seq INTEGER NOT NULL,
+          max_seq INTEGER NOT NULL,
+          row_count INTEGER NOT NULL,
+          zstd_blob BLOB NOT NULL
+        );
+        CREATE TABLE ${SCHEMA_META_TABLE}(
+          key TEXT PRIMARY KEY,
+          value TEXT NOT NULL
+        ) WITHOUT ROWID;
+      `);
+
+      tmpDb.exec('BEGIN IMMEDIATE');
+      try {
+        // 1) gap_msg
+        if (hasTable(legacyDb, TABLE)) {
+          const cols = columnsOf(legacyDb, TABLE);
+          const hasVer = cols.has('nt_seq_verified');
+          const insGap = tmpDb.prepare(
+            `INSERT INTO ${TABLE}(kind,conv,msg_seq,msg_id,sender_uid,sender_uin,send_time,elements,decoration,fetched_at,nt_seq_verified)
+             VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+          );
+          const stmt = legacyDb.prepare(
+            `SELECT kind,conv,msg_seq,msg_id,sender_uid,sender_uin,send_time,elements,decoration,fetched_at,${hasVer ? 'nt_seq_verified' : '0 AS nt_seq_verified'} FROM ${TABLE}`,
+          );
+          stmt.setReadBigInts(true);
+          for (const row of stmt.iterate() as Iterable<Record<string, unknown>>) {
+            insGap.run(
+              String(row.kind),
+              String(row.conv),
+              row.msg_seq as bigint,
+              String(row.msg_id),
+              String(row.sender_uid),
+              String(row.sender_uin),
+              row.send_time as bigint,
+              String(row.elements),
+              row.decoration == null ? null : String(row.decoration),
+              row.fetched_at as bigint,
+              Number(row.nt_seq_verified ?? 0),
+            );
+            expectedGap++;
+          }
+        }
+
+        // 2) protocol_sent_file
+        if (hasTable(legacyDb, SENT_FILE_TABLE)) {
+          const insSent = tmpDb.prepare(
+            `INSERT INTO ${SENT_FILE_TABLE}(kind,conv,file_token,sender_uid,sent_at) VALUES (?,?,?,?,?)`,
+          );
+          for (const row of legacyDb
+            .prepare(`SELECT kind,conv,file_token,sender_uid,sent_at FROM ${SENT_FILE_TABLE}`)
+            .iterate() as Iterable<Record<string, unknown>>) {
+            insSent.run(
+              String(row.kind),
+              String(row.conv),
+              String(row.file_token),
+              String(row.sender_uid),
+              Number(row.sent_at),
+            );
+            expectedSentFile++;
+          }
+        }
+
+        // 3) protocol_gap_observation
+        if (hasTable(legacyDb, OBSERVATION_TABLE)) {
+          const cols = columnsOf(legacyDb, OBSERVATION_TABLE);
+          const hasZstd = cols.has('raw_zstd');
+          const insObs = tmpDb.prepare(
+            `INSERT INTO ${OBSERVATION_TABLE}(kind,conv,msg_seq,raw_hash,reason,protocol_raw,raw_zstd) VALUES (?,?,?,?,?,?,?)`,
+          );
+          const stmt = legacyDb.prepare(
+            `SELECT kind,conv,msg_seq,raw_hash,reason,protocol_raw,${hasZstd ? 'raw_zstd' : 'NULL AS raw_zstd'} FROM ${OBSERVATION_TABLE}`,
+          );
+          stmt.setReadBigInts(true);
+          for (const row of stmt.iterate() as Iterable<Record<string, unknown>>) {
+            const rawText = String(row.protocol_raw ?? '');
+            const existingBlob =
+              row.raw_zstd instanceof Uint8Array ? Buffer.from(row.raw_zstd) : null;
+            let finalRaw = rawText;
+            let finalBlob = existingBlob;
+            if (!finalBlob && rawText.length > 0) {
+              try {
+                finalBlob = zlib.zstdCompressSync(Buffer.from(rawText, 'base64'));
+                finalRaw = '';
+              } catch {
+                finalBlob = null;
+              }
+            }
+            insObs.run(
+              String(row.kind),
+              String(row.conv),
+              row.msg_seq as bigint,
+              String(row.raw_hash),
+              String(row.reason),
+              finalRaw,
+              finalBlob,
+            );
+            expectedObs++;
+          }
+        }
+
+        // 4) msg_body_chunks（若旧库已含过渡分块则原样保留）
+        let nextChunkId = 1;
+        if (hasTable(legacyDb, CHUNK_TABLE)) {
+          const insChunk = tmpDb.prepare(
+            `INSERT INTO ${CHUNK_TABLE}(id,source,kind,conv,min_seq,max_seq,row_count,zstd_blob) VALUES (?,?,?,?,?,?,?,?)`,
+          );
+          const stmt = legacyDb.prepare(
+            `SELECT id,source,kind,conv,min_seq,max_seq,row_count,zstd_blob FROM ${CHUNK_TABLE}`,
+          );
+          stmt.setReadBigInts(true);
+          for (const row of stmt.iterate() as Iterable<Record<string, unknown>>) {
+            const cid = Number(row.id);
+            if (cid >= nextChunkId) nextChunkId = cid + 1;
+            insChunk.run(
+              cid,
+              Number(row.source),
+              String(row.kind),
+              String(row.conv),
+              row.min_seq as bigint,
+              row.max_seq as bigint,
+              Number(row.row_count),
+              Buffer.from(row.zstd_blob as Uint8Array),
+            );
+          }
+        }
+
+        // 5) protocol_gap_msg（提取独立列）
+        if (hasTable(legacyDb, PROTOCOL_TABLE)) {
+          const cols = columnsOf(legacyDb, PROTOCOL_TABLE);
+          const hasChunk = cols.has('chunk_id');
+          const hasSendTime = cols.has('send_time');
+          const insProto = tmpDb.prepare(
+            `INSERT INTO ${PROTOCOL_TABLE}(
+              kind,conv,msg_seq,msg_id,nt_seq_verified,payload,
+              send_time,local_sent,has_recall,sender_uid,sender_uin,msg_random,client_seq,
+              chunk_id,chunk_idx
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+          );
+          const stmt = legacyDb.prepare(
+            `SELECT kind,conv,msg_seq,msg_id,nt_seq_verified,payload,
+                    ${hasSendTime ? 'send_time,local_sent,has_recall,sender_uid,sender_uin,msg_random,client_seq' : "0 AS send_time,0 AS local_sent,0 AS has_recall,'' AS sender_uid,'' AS sender_uin,'' AS msg_random,NULL AS client_seq"},
+                    ${hasChunk ? 'chunk_id,chunk_idx' : 'NULL AS chunk_id,NULL AS chunk_idx'}
+             FROM ${PROTOCOL_TABLE}`,
+          );
+          stmt.setReadBigInts(true);
+          for (const row of stmt.iterate() as Iterable<Record<string, unknown>>) {
+            const payload = String(row.payload ?? '');
+            const chunkId = row.chunk_id == null ? null : Number(row.chunk_id);
+            const chunkIdx = row.chunk_idx == null ? null : Number(row.chunk_idx);
+            let meta = {
+              sendTime: Number(row.send_time ?? 0),
+              localSent: Number(row.local_sent ?? 0),
+              hasRecall: Number(row.has_recall ?? 0),
+              senderUid: String(row.sender_uid ?? ''),
+              senderUin: String(row.sender_uin ?? ''),
+              msgRandom: String(row.msg_random ?? ''),
+              clientSeq: row.client_seq == null ? null : String(row.client_seq),
+            };
+            if (payload) {
+              try {
+                meta = extractProtocolMeta(parseJson<GapFetchedMessage>(payload));
+              } catch {
+                /* 保留回退列 */
+              }
+            }
+            insProto.run(
+              String(row.kind),
+              String(row.conv),
+              row.msg_seq as bigint,
+              String(row.msg_id),
+              Number(row.nt_seq_verified ?? 0),
+              payload,
+              meta.sendTime,
+              meta.localSent,
+              meta.hasRecall,
+              meta.senderUid,
+              meta.senderUin,
+              meta.msgRandom,
+              meta.clientSeq,
+              chunkId,
+              chunkIdx,
+            );
+            expectedProto++;
+          }
+        }
+
+        // 6) native_gap_msg（提取独立列）
+        if (hasTable(legacyDb, NATIVE_TABLE)) {
+          const cols = columnsOf(legacyDb, NATIVE_TABLE);
+          const hasChunk = cols.has('chunk_id');
+          const hasSendTime = cols.has('send_time');
+          const insNative = tmpDb.prepare(
+            `INSERT INTO ${NATIVE_TABLE}(
+              kind,conv,msg_seq,msg_id,accepted,payload,
+              send_time,has_recall,nt_seq_verified,sender_uid,sender_uin,msg_random,
+              chunk_id,chunk_idx
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+          );
+          const stmt = legacyDb.prepare(
+            `SELECT kind,conv,msg_seq,msg_id,accepted,payload,
+                    ${hasSendTime ? 'send_time,has_recall,nt_seq_verified,sender_uid,sender_uin,msg_random' : "0 AS send_time,0 AS has_recall,0 AS nt_seq_verified,'' AS sender_uid,'' AS sender_uin,'' AS msg_random"},
+                    ${hasChunk ? 'chunk_id,chunk_idx' : 'NULL AS chunk_id,NULL AS chunk_idx'}
+             FROM ${NATIVE_TABLE}`,
+          );
+          stmt.setReadBigInts(true);
+          for (const row of stmt.iterate() as Iterable<Record<string, unknown>>) {
+            const payload = String(row.payload ?? '');
+            const chunkId = row.chunk_id == null ? null : Number(row.chunk_id);
+            const chunkIdx = row.chunk_idx == null ? null : Number(row.chunk_idx);
+            let meta = {
+              sendTime: Number(row.send_time ?? 0),
+              hasRecall: Number(row.has_recall ?? 0),
+              ntSeqVerified: Number(row.nt_seq_verified ?? 0),
+              senderUid: String(row.sender_uid ?? ''),
+              senderUin: String(row.sender_uin ?? ''),
+              msgRandom: String(row.msg_random ?? ''),
+            };
+            if (payload) {
+              try {
+                meta = extractNativeMeta(parseJson<GapFetchedMessage>(payload));
+              } catch {
+                /* 保留回退列 */
+              }
+            }
+            insNative.run(
+              String(row.kind),
+              String(row.conv),
+              row.msg_seq as bigint,
+              String(row.msg_id),
+              Number(row.accepted ?? 0),
+              payload,
+              meta.sendTime,
+              meta.hasRecall,
+              meta.ntSeqVerified,
+              meta.senderUid,
+              meta.senderUin,
+              meta.msgRandom,
+              chunkId,
+              chunkIdx,
+            );
+            expectedNative++;
+          }
+        }
+
+        // 7) 打包已有 ≥ 64 行的会话正文为 zstd 分块
+        const insChunk = tmpDb.prepare(
+          `INSERT INTO ${CHUNK_TABLE}(id,source,kind,conv,min_seq,max_seq,row_count,zstd_blob) VALUES (?,?,?,?,?,?,?,?)`,
+        );
+        const packScopes: Array<{
+          table: typeof PROTOCOL_TABLE | typeof NATIVE_TABLE;
+          sourceCode: number;
+          kind: string;
+          conv: string;
+        }> = [];
+        for (const [table, sourceCode] of [
+          [PROTOCOL_TABLE, SOURCE_PROTOCOL],
+          [NATIVE_TABLE, SOURCE_NATIVE],
+        ] as const) {
+          const scopes = tmpDb
+            .prepare(
+              `SELECT kind, conv FROM ${table}
+               WHERE chunk_id IS NULL AND payload <> ''
+               GROUP BY kind, conv
+               HAVING COUNT(*) >= ${CHUNK_SIZE}`,
+            )
+            .all() as Array<{ kind: string; conv: string }>;
+          for (const s of scopes) {
+            packScopes.push({ table, sourceCode, kind: String(s.kind), conv: String(s.conv) });
+          }
+        }
+        const updProtoChunk = tmpDb.prepare(
+          `UPDATE ${PROTOCOL_TABLE} SET chunk_id=?, chunk_idx=?, payload='' WHERE kind=? AND conv=? AND msg_seq=? AND msg_id=?`,
+        );
+        const updNativeChunk = tmpDb.prepare(
+          `UPDATE ${NATIVE_TABLE} SET chunk_id=?, chunk_idx=?, payload='' WHERE kind=? AND conv=? AND msg_seq=? AND msg_id=? AND accepted=?`,
+        );
+        for (let scopeIdx = 0; scopeIdx < packScopes.length; scopeIdx++) {
+          const scope = packScopes[scopeIdx]!;
+          const selectStmt = tmpDb.prepare(
+            scope.table === PROTOCOL_TABLE
+              ? `SELECT msg_seq, msg_id, payload FROM ${PROTOCOL_TABLE}
+                 WHERE kind=? AND conv=? AND chunk_id IS NULL AND payload <> ''
+                 ORDER BY msg_seq ASC, msg_id ASC LIMIT ${CHUNK_SIZE}`
+              : `SELECT msg_seq, msg_id, accepted, payload FROM ${NATIVE_TABLE}
+                 WHERE kind=? AND conv=? AND chunk_id IS NULL AND payload <> ''
+                 ORDER BY msg_seq ASC, msg_id ASC, accepted ASC LIMIT ${CHUNK_SIZE}`,
+          );
+          selectStmt.setReadBigInts(true);
+          for (;;) {
+            const batch = selectStmt.all(scope.kind, scope.conv) as Array<Record<string, unknown>>;
+            if (batch.length < CHUNK_SIZE) break;
+            const cid = nextChunkId++;
+            const payloads = batch.map((r) => String(r.payload));
+            let minSeq = batch[0]!.msg_seq as bigint;
+            let maxSeq = minSeq;
+            for (const r of batch) {
+              const seq = r.msg_seq as bigint;
+              if (seq < minSeq) minSeq = seq;
+              if (seq > maxSeq) maxSeq = seq;
+            }
+            insChunk.run(
+              cid,
+              scope.sourceCode,
+              scope.kind,
+              scope.conv,
+              minSeq,
+              maxSeq,
+              payloads.length,
+              compressChunkPayloads(payloads),
+            );
+            for (let idx = 0; idx < batch.length; idx++) {
+              const r = batch[idx]!;
+              if (scope.table === PROTOCOL_TABLE) {
+                updProtoChunk.run(
+                  cid,
+                  idx,
+                  scope.kind,
+                  scope.conv,
+                  r.msg_seq as bigint,
+                  String(r.msg_id),
+                );
+              } else {
+                updNativeChunk.run(
+                  cid,
+                  idx,
+                  scope.kind,
+                  scope.conv,
+                  r.msg_seq as bigint,
+                  String(r.msg_id),
+                  Number(r.accepted),
+                );
+              }
+            }
+          }
+          this.onStorageOptimization?.({
+            type: 'progress',
+            doneUnits: scopeIdx + 1,
+            totalUnits: packScopes.length,
+            stage: 'migrating',
+          });
+        }
+
+        // 8) 创建 V2 索引与完成标记
+        tmpDb.exec(`
+          CREATE INDEX native_gap_seq ON ${NATIVE_TABLE}(kind,conv,accepted,msg_seq);
+          CREATE INDEX protocol_sent_preview ON ${PROTOCOL_TABLE}(kind,conv,msg_seq) WHERE ${CONFIRMED_SENT_V2};
+          CREATE INDEX protocol_gap_id ON ${PROTOCOL_TABLE}(msg_id);
+          CREATE INDEX native_gap_accepted_id ON ${NATIVE_TABLE}(msg_id) WHERE accepted=1;
+          CREATE INDEX msg_body_chunks_scope ON ${CHUNK_TABLE}(source,kind,conv,min_seq);
+        `);
+        tmpDb
+          .prepare(`INSERT OR REPLACE INTO ${SCHEMA_META_TABLE}(key, value) VALUES (?, '1')`)
+          .run(BACKFILL_DONE_KEY);
+        tmpDb.exec('COMMIT');
+      } catch (error) {
+        try {
+          tmpDb.exec('ROLLBACK');
+        } catch {
+          /* ignore */
+        }
+        throw error;
+      }
+
+      const cp = tmpDb.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get() as
+        | { busy?: number }
+        | undefined;
+      if (Number(cp?.busy ?? 0) !== 0) {
+        throw new Error('漫游缓存 V2 临时库检查点受阻');
+      }
+      const quick = tmpDb.prepare('PRAGMA quick_check(1)').get() as
+        | Record<string, unknown>
+        | undefined;
+      if (String(Object.values(quick ?? {})[0] ?? '').toLowerCase() !== 'ok') {
+        throw new Error('漫游缓存 V2 迁移产物完整性校验失败');
+      }
+      tmpDb.close();
+      tmpDb = undefined;
+      legacyDb.close();
+      legacyDb = undefined;
+
+      this.onStorageOptimization?.({
+        type: 'progress',
+        stage: 'swapping',
+        stageLabel: '正在校验并安全替换旧库…',
+      });
+
+      const parentDir = dirname(this.dbPath);
+      fsyncFileSync(tmpPath);
+      renameSync(tmpPath, this.dbPath);
+      try {
+        unlinkSync(`${tmpPath}-wal`);
+      } catch {
+        /* ignore */
+      }
+      try {
+        unlinkSync(`${tmpPath}-shm`);
+      } catch {
+        /* ignore */
+      }
+      fsyncDirSync(parentDir);
+
+      // 切换后重开核验完整性与各表精确行数
+      let verified: DatabaseSync | undefined;
+      try {
+        verified = new DatabaseSync(this.dbPath, { readOnly: true });
+        verified.exec('PRAGMA busy_timeout = 1000; PRAGMA query_only = ON;');
+        const recheck = verified.prepare('PRAGMA quick_check(1)').get() as
+          | Record<string, unknown>
+          | undefined;
+        if (String(Object.values(recheck ?? {})[0] ?? '').toLowerCase() !== 'ok') {
+          throw new Error('漫游缓存 V2 切换后完整性校验失败');
+        }
+        const countOf = (t: string) =>
+          Number((verified!.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get() as { n: number }).n);
+        if (
+          countOf(TABLE) !== expectedGap ||
+          countOf(NATIVE_TABLE) !== expectedNative ||
+          countOf(PROTOCOL_TABLE) !== expectedProto ||
+          countOf(OBSERVATION_TABLE) !== expectedObs ||
+          countOf(SENT_FILE_TABLE) !== expectedSentFile
+        ) {
+          throw new Error('漫游缓存 V2 迁移记录数核对不一致');
+        }
+      } catch (verifyError) {
+        try {
+          verified?.close();
+        } catch {
+          /* ignore */
+        }
+        removeSqliteFiles(this.dbPath);
+        try {
+          fsyncDirSync(parentDir);
+        } catch {
+          /* ignore */
+        }
+        throw verifyError;
+      } finally {
+        try {
+          verified?.close();
+        } catch {
+          /* ignore */
+        }
+      }
+
+      // 校验通过后自动删除旧 V1 文件，立即释放空间并防止降级读取 V2 结构
+      removeSqliteFiles(legacyPath);
+      try {
+        fsyncDirSync(parentDir);
+      } catch {
+        /* ignore */
+      }
+
+      const afterBytes = sqliteSetBytes(this.dbPath);
+      this.onStorageOptimization?.({
+        type: 'complete',
+        beforeBytes,
+        afterBytes,
+        reclaimedBytes: Math.max(0, beforeBytes - afterBytes),
+      });
+    } catch (error) {
+      try {
+        tmpDb?.close();
+      } catch {
+        /* ignore */
+      }
+      try {
+        legacyDb?.close();
+      } catch {
+        /* ignore */
+      }
+      removeSqliteFiles(tmpPath);
+      const reason = storageErrorMessage(error);
+      if (isStorageDeferrableError(error)) {
+        this.onStorageOptimization?.({ type: 'deferred', reason, beforeBytes });
+      } else {
+        this.onStorageOptimization?.({ type: 'failed', reason });
+      }
+      throw error;
+    }
+  }
+
   private async createSchema(): Promise<void> {
+    const tmpPath = `${this.dbPath}.tmp`;
+    if (existsSync(tmpPath) || existsSync(`${tmpPath}-wal`) || existsSync(`${tmpPath}-shm`)) {
+      removeSqliteFiles(tmpPath);
+    }
+    if (
+      !existsSync(this.dbPath) &&
+      this.legacyDbPath &&
+      existsSync(this.legacyDbPath) &&
+      sqliteSetBytes(this.legacyDbPath) > 0
+    ) {
+      this.migrateLegacyFileToV2(this.legacyDbPath);
+      this.schemaReady = true;
+      return;
+    }
     const existedBefore = existsSync(this.dbPath) && sqliteSetBytes(this.dbPath) > 0;
     if (!existsSync(this.dbPath)) {
       mkdirSync(dirname(this.dbPath), { recursive: true });
@@ -2006,7 +2625,7 @@ export class RoamMsgCacheDb {
 
       // 存量库打包：把已有 ≥ 64 行的会话分块压成 zstd。
       if (migratedAny || obsAdded.length > 0) {
-        let packDeferred: string | undefined;
+        let packFailure: { deferrable: boolean; reason: string } | undefined;
         try {
           await withSyncFullAsync(
             (sql) => this.nt.executeSqlWrite(this.dbPath, sql, null),
@@ -2054,18 +2673,19 @@ export class RoamMsgCacheDb {
             },
           );
         } catch (error) {
-          if (isStorageDeferrableError(error)) {
-            packDeferred = storageErrorMessage(error);
-          }
-          /* 迁移打包遇磁盘满或写锁时保持双读可用，下次打开续迁 */
+          packFailure = {
+            deferrable: isStorageDeferrableError(error),
+            reason: storageErrorMessage(error),
+          };
+          /* 迁移打包遇磁盘满、写锁或异常时保持双读可用，下次打开续迁 */
         }
         if (hasLegacyMigrationWork) {
-          if (packDeferred) {
-            this.onStorageOptimization?.({
-              type: 'deferred',
-              reason: packDeferred,
-              beforeBytes,
-            });
+          if (packFailure) {
+            this.onStorageOptimization?.(
+              packFailure.deferrable
+                ? { type: 'deferred', reason: packFailure.reason, beforeBytes }
+                : { type: 'failed', reason: packFailure.reason },
+            );
           } else {
             this.onStorageOptimization?.({
               type: 'progress',
@@ -2074,16 +2694,18 @@ export class RoamMsgCacheDb {
             });
           }
         }
-        await this.reclaimDiskSpace(true);
-        if (hasLegacyMigrationWork && !packDeferred) {
-          const afterBytes = sqliteSetBytes(this.dbPath);
-          this.onStorageOptimization?.({
-            type: 'complete',
-            beforeBytes,
-            afterBytes,
-            reclaimedBytes:
-              beforeBytes !== undefined ? Math.max(0, beforeBytes - afterBytes) : undefined,
-          });
+        if (!packFailure) {
+          await this.reclaimDiskSpace(true);
+          if (hasLegacyMigrationWork) {
+            const afterBytes = sqliteSetBytes(this.dbPath);
+            this.onStorageOptimization?.({
+              type: 'complete',
+              beforeBytes,
+              afterBytes,
+              reclaimedBytes:
+                beforeBytes !== undefined ? Math.max(0, beforeBytes - afterBytes) : undefined,
+            });
+          }
         }
       } else {
         await this.reclaimDiskSpace(false, existedBefore);

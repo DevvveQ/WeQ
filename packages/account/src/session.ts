@@ -343,7 +343,7 @@ export async function openAccount(
         platform.appDataRoot(),
         'cache',
         'group-sender-names',
-        `${createHash('sha256').update(msgDbPath).digest('hex')}.sqlite`,
+        `${createHash('sha256').update(msgDbPath).digest('hex')}.v2.sqlite`,
       ),
     key: ctx.dbKey,
     algo: a(msgDbPath),

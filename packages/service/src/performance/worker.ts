@@ -1167,9 +1167,8 @@ export function performanceWorker(load: NodeJS.Require) {
         DELETE FROM dict_segment;
         ${hasLegacyPoints ? 'DELETE FROM points;' : ''}
         ${hasLegacyRecords ? 'DELETE FROM records;' : ''}
-        PRAGMA wal_checkpoint(TRUNCATE);
-        PRAGMA incremental_vacuum;
       `);
+      withSyncFull(() => db.exec('PRAGMA wal_checkpoint(TRUNCATE); PRAGMA incremental_vacuum;'));
       return null;
     }
     if (method === 'close') {

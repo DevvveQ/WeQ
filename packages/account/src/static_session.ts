@@ -668,7 +668,7 @@ export async function openStaticAccount(
         platform.appDataRoot(),
         'cache',
         'group-sender-names',
-        `${createHash('sha256').update(msgDbPath).digest('hex')}.sqlite`,
+        `${createHash('sha256').update(msgDbPath).digest('hex')}.v2.sqlite`,
       ),
   });
   const recentContacts = new RecentContactDb(nt, opts(msgDbPath));

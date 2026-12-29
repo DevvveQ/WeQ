@@ -344,7 +344,7 @@ export class RecallArchive {
       const hasLegacyWork = existedBefore && (legacyRecalledCount > 0 || droppedDupIndex);
       const beforeBytes = hasLegacyWork ? sqliteSetBytes(this.path) : undefined;
       let migrated = 0;
-      let migrationDeferred: string | undefined;
+      let migrationTerminated = false;
       if (hasLegacyWork) {
         const totalBatches =
           legacyRecalledCount > 0
@@ -366,9 +366,9 @@ export class RecallArchive {
         );
       } catch (error) {
         if (hasLegacyWork) {
+          migrationTerminated = true;
           const reason = storageErrorMessage(error);
           if (isStorageDeferrableError(error)) {
-            migrationDeferred = reason;
             this.onStorageOptimization?.({ type: 'deferred', reason, beforeBytes });
           } else {
             this.onStorageOptimization?.({ type: 'failed', reason });
@@ -376,7 +376,7 @@ export class RecallArchive {
         }
         /* 遇锁竞争或低磁盘时保留双读，留待下次打开续迁 */
       }
-      if (hasLegacyWork && !migrationDeferred) {
+      if (hasLegacyWork && !migrationTerminated) {
         this.onStorageOptimization?.({
           type: 'progress',
           stage: 'reclaiming',
@@ -384,7 +384,7 @@ export class RecallArchive {
         });
       }
       await this.reclaimDiskSpace(droppedDupIndex || migrated > 0, !hasLegacyWork && existedBefore);
-      if (hasLegacyWork && !migrationDeferred) {
+      if (hasLegacyWork && !migrationTerminated) {
         const afterBytes = sqliteSetBytes(this.path);
         this.onStorageOptimization?.({
           type: 'complete',

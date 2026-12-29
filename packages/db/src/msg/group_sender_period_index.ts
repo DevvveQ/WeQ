@@ -9,6 +9,7 @@ import type { StorageOptimizationListener } from '../storage_optimization';
 import { type GroupSenderName, readSenderNames } from './group_sender_history';
 import type { ProfileNameFilter } from './profile_sender_name_periods';
 import { createSenderNameBlockTables, SenderNameBlocks } from './sender_name_blocks';
+import { migrateLegacySenderNameFileToV2 } from './sender_name_v2_migration';
 import { senderNameSource, type SenderNameSourceRow } from './sender_name_source';
 import type { GroupMsg } from './types';
 
@@ -441,6 +442,7 @@ export class GroupSenderPeriodIndex {
   private database() {
     if (this.db) return this.db;
     mkdirSync(dirname(this.path), { recursive: true, mode: 0o700 });
+    migrateLegacySenderNameFileToV2(this.path, this.onStorageOptimization);
     const { DatabaseSync } = createRequire(import.meta.url)(
       'node:sqlite',
     ) as typeof import('node:sqlite');

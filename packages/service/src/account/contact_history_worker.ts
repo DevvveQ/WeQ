@@ -19,6 +19,14 @@ export function createAtomicSwapFsyncHelpers(fsModule: AtomicSwapFsLike) {
     } catch (error) {
       const code = (error as NodeJS.ErrnoException | null)?.code;
       if (code === 'EACCES' || code === 'EPERM' || code === 'EROFS') {
+        if (fd !== undefined) {
+          try {
+            fsModule.closeSync(fd);
+          } catch {
+            // ignore
+          }
+          fd = undefined;
+        }
         try {
           fd = fsModule.openSync(filePath, 'r');
           fsModule.fsyncSync(fd);
@@ -86,7 +94,7 @@ export function contactHistoryWorker(
     statfsSync,
     unlinkSync,
   } = load('node:fs') as typeof import('node:fs');
-  const { dirname } = load('node:path') as typeof import('node:path');
+  const { dirname, join } = load('node:path') as typeof import('node:path');
   const { fsyncFile, fsyncDir } = buildFsyncHelpers
     ? buildFsyncHelpers({ openSync, fsyncSync, closeSync })
     : {
@@ -156,6 +164,10 @@ export function contactHistoryWorker(
   type StatementInstance = ReturnType<DatabaseInstance['prepare']>;
 
   const dbPath = String(workerData.path);
+  const legacyPath =
+    typeof workerData.legacyPath === 'string'
+      ? workerData.legacyPath
+      : join(dirname(dbPath), 'history.sqlite');
   const options = (workerData.options ?? {}) as {
     maxLatestCacheEntries?: number;
     maxRosterSnapshots?: number;
@@ -3465,6 +3477,57 @@ export function contactHistoryWorker(
     return n.v;
   }
 
+  function installNewV2FromTmp(
+    tmpPath: string,
+    verifyFn: (reopened: DatabaseInstance) => void,
+    source: OptimizationSource,
+    legacySourcePath?: string,
+  ) {
+    emitOptimization(source, {
+      type: 'progress',
+      stage: 'swapping',
+      stageLabel: '正在校验并安全替换旧库…',
+    });
+    const parentDir = dirname(dbPath);
+    fsyncFile(tmpPath);
+    renameSync(tmpPath, dbPath);
+    unlinkQuiet(`${tmpPath}-wal`);
+    unlinkQuiet(`${tmpPath}-shm`);
+    fsyncDir(parentDir);
+    try {
+      const reopened = new DatabaseSync(dbPath);
+      try {
+        reopened.exec('PRAGMA busy_timeout=1000');
+        const check = reopened.prepare('PRAGMA quick_check(1)').get() as
+          | Record<string, unknown>
+          | undefined;
+        if (String(Object.values(check ?? {})[0] ?? '').toLowerCase() !== 'ok') {
+          throw new Error('切换后完整性校验失败');
+        }
+        verifyFn(reopened);
+      } finally {
+        reopened.close();
+      }
+    } catch (error) {
+      removeSqliteSet(dbPath);
+      try {
+        fsyncDir(parentDir);
+      } catch {
+        // ignore
+      }
+      removeSqliteSet(tmpPath);
+      throw error;
+    }
+    if (legacySourcePath && legacySourcePath !== dbPath) {
+      removeSqliteSet(legacySourcePath);
+      try {
+        fsyncDir(parentDir);
+      } catch {
+        // ignore
+      }
+    }
+  }
+
   function atomicSwap(
     tmpPath: string,
     verifyFn: (reopened: DatabaseInstance) => void,
@@ -3534,8 +3597,10 @@ export function contactHistoryWorker(
   function migrateV1FileToV2(
     v1Db: DatabaseInstance,
     optSource: OptimizationSource = 'v1-migration',
+    sourcePath: string = dbPath,
   ): void {
-    const beforeBytes = dbTotalBytes(dbPath);
+    const migratingFromLegacyFile = sourcePath !== dbPath;
+    const beforeBytes = dbTotalBytes(sourcePath);
     const minFree =
       options.minFreeBytesForCompaction ?? Math.max(4 * 1024 * 1024, Math.ceil(beforeBytes * 0.75));
     const freeBytes = getFreeBytes(dirname(dbPath));
@@ -3547,18 +3612,20 @@ export function contactHistoryWorker(
 
     const tmpPath = `${dbPath}.v2tmp`;
     removeSqliteSet(tmpPath);
-    // 提前检测外部写锁与并发读者，遇占用安全暂缓升级，避免未刷盘 WAL 帧丢失。
-    try {
-      v1Db.exec('BEGIN IMMEDIATE; ROLLBACK;');
-      checkpointTruncateStrict(v1Db, 'V1 升级检查点');
-    } catch (error) {
-      const reason = error instanceof Error ? error.message : String(error);
-      emitOptimization(optSource, {
-        type: isDeferrableError(error) ? 'deferred' : 'failed',
-        reason,
-        ...(isDeferrableError(error) ? { beforeBytes } : {}),
-      });
-      throw error;
+    if (!migratingFromLegacyFile) {
+      // 同路径原地升级时提前检测外部写锁与并发读者，遇占用安全暂缓升级。
+      try {
+        v1Db.exec('BEGIN IMMEDIATE; ROLLBACK;');
+        checkpointTruncateStrict(v1Db, 'V1 升级检查点');
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error);
+        emitOptimization(optSource, {
+          type: isDeferrableError(error) ? 'deferred' : 'failed',
+          reason,
+          ...(isDeferrableError(error) ? { beforeBytes } : {}),
+        });
+        throw error;
+      }
     }
 
     const v2Db = new DatabaseSync(tmpPath);
@@ -3831,33 +3898,34 @@ export function contactHistoryWorker(
     }
 
     v1Db.close();
-    try {
-      atomicSwap(
-        tmpPath,
-        (reopened) => {
-          const actualVersions = Number(
-            (reopened.prepare('SELECT COUNT(*) AS n FROM versions').get() as { n: number }).n,
-          );
-          const actualAliases = Number(
-            (reopened.prepare('SELECT COUNT(*) AS n FROM aliases').get() as { n: number }).n,
-          );
-          const actualProjections = Number(
-            (reopened.prepare('SELECT COUNT(*) AS n FROM projections').get() as { n: number }).n,
-          );
-          const actualLatestCache = Number(
-            (reopened.prepare('SELECT COUNT(*) AS n FROM latest_cache').get() as { n: number }).n,
-          );
-          if (
-            actualVersions !== expectedVersions ||
-            actualAliases !== expectedAliases ||
-            actualProjections !== expectedProjections ||
-            actualLatestCache !== expectedLatestCache
-          ) {
-            throw new Error('V2 迁移记录数核对不一致');
-          }
-        },
-        optSource,
+    const verifyMigratedCounts = (reopened: DatabaseInstance) => {
+      const actualVersions = Number(
+        (reopened.prepare('SELECT COUNT(*) AS n FROM versions').get() as { n: number }).n,
       );
+      const actualAliases = Number(
+        (reopened.prepare('SELECT COUNT(*) AS n FROM aliases').get() as { n: number }).n,
+      );
+      const actualProjections = Number(
+        (reopened.prepare('SELECT COUNT(*) AS n FROM projections').get() as { n: number }).n,
+      );
+      const actualLatestCache = Number(
+        (reopened.prepare('SELECT COUNT(*) AS n FROM latest_cache').get() as { n: number }).n,
+      );
+      if (
+        actualVersions !== expectedVersions ||
+        actualAliases !== expectedAliases ||
+        actualProjections !== expectedProjections ||
+        actualLatestCache !== expectedLatestCache
+      ) {
+        throw new Error('V2 迁移记录数核对不一致');
+      }
+    };
+    try {
+      if (migratingFromLegacyFile) {
+        installNewV2FromTmp(tmpPath, verifyMigratedCounts, optSource, sourcePath);
+      } else {
+        atomicSwap(tmpPath, verifyMigratedCounts, optSource);
+      }
       const afterBytes = dbTotalBytes(dbPath);
       emitOptimization(optSource, {
         type: 'complete',
@@ -4392,6 +4460,7 @@ export function contactHistoryWorker(
   let db: DatabaseInstance;
   let engine: ReturnType<typeof createEngine> | null = null;
   let v1Fallback = false;
+  let v1FallbackPath = dbPath;
   let migrationDeferredReason: string | null = null;
 
   function openV2() {
@@ -4400,19 +4469,19 @@ export function contactHistoryWorker(
     createSchemaV2(db);
     engine = createEngine(db);
     v1Fallback = false;
+    v1FallbackPath = dbPath;
     migrationDeferredReason = null;
   }
 
-  // 检查是否需要从 V1 单向升级到 V2
-  {
+  // 检查是否需要从旧 `history.sqlite` 单向升级到独立 `history.v2.sqlite`（已存在 `.v2` 时绝不覆盖）
+  if (existsSync(dbPath)) {
     const probe = new DatabaseSync(dbPath);
     probe.exec(defaultBusyTimeout);
     if (isV1Database(probe)) {
       try {
-        migrateV1FileToV2(probe);
+        migrateV1FileToV2(probe, 'v1-migration', dbPath);
         openV2();
       } catch (err) {
-        // 磁盘不足或锁竞争时，保持原 V1 库只读/兼容可用，不损坏原件。
         migrationDeferredReason = err instanceof Error ? err.message : String(err);
         try {
           probe.close();
@@ -4422,11 +4491,52 @@ export function contactHistoryWorker(
         db = new DatabaseSync(dbPath);
         db.exec(defaultBusyTimeout);
         v1Fallback = true;
+        v1FallbackPath = dbPath;
       }
     } else {
       probe.close();
       openV2();
     }
+  } else if (legacyPath !== dbPath && existsSync(legacyPath) && dbTotalBytes(legacyPath) > 0) {
+    const probe = new DatabaseSync(legacyPath, { readOnly: true });
+    probe.exec(`${defaultBusyTimeout}; PRAGMA query_only=ON;`);
+    if (isV1Database(probe)) {
+      try {
+        migrateV1FileToV2(probe, 'v1-migration', legacyPath);
+        openV2();
+      } catch (err) {
+        // 磁盘不足或锁竞争时，保持原 V1 库只读/兼容可用，不损坏原件。
+        migrationDeferredReason = err instanceof Error ? err.message : String(err);
+        try {
+          probe.close();
+        } catch {
+          // ignore
+        }
+        db = new DatabaseSync(legacyPath);
+        db.exec(defaultBusyTimeout);
+        v1Fallback = true;
+        v1FallbackPath = legacyPath;
+      }
+    } else {
+      // 兼容早期过渡版本已在 `history.sqlite` 落盘的 V2 库：刷盘并原子改名至 `history.v2.sqlite`
+      probe.close();
+      const rwLegacy = new DatabaseSync(legacyPath);
+      try {
+        rwLegacy.exec(defaultBusyTimeout);
+        checkpointTruncateStrict(rwLegacy, 'V2 文件迁移检查点');
+      } finally {
+        rwLegacy.close();
+      }
+      const parentDir = dirname(dbPath);
+      fsyncFile(legacyPath);
+      renameSync(legacyPath, dbPath);
+      unlinkQuiet(`${legacyPath}-wal`);
+      unlinkQuiet(`${legacyPath}-shm`);
+      fsyncDir(parentDir);
+      openV2();
+    }
+  } else {
+    openV2();
   }
 
   // 最小 V1 双读兜底（仅当 V1→V2 因低磁盘/锁竞争暂缓升级时生效）
@@ -4448,7 +4558,7 @@ export function contactHistoryWorker(
         latestCacheEntries: 0,
         activityPoints: 0,
         thumbnailBytes: 0,
-        bytes: dbTotalBytes(dbPath),
+        bytes: dbTotalBytes(v1FallbackPath),
         migrationDeferredReason,
       };
     }
@@ -4638,18 +4748,31 @@ export function contactHistoryWorker(
               ? message.input.minFreeBytes
               : undefined;
           if (v1Fallback) {
-            const beforeBytes = dbTotalBytes(dbPath);
+            const sourcePath = v1FallbackPath;
+            const beforeBytes = dbTotalBytes(sourcePath);
             try {
-              migrateV1FileToV2(db, 'reclaim');
+              if (sourcePath !== dbPath) {
+                try {
+                  db.close();
+                } catch {
+                  // ignore
+                }
+                const roProbe = new DatabaseSync(sourcePath, { readOnly: true });
+                roProbe.exec(`${defaultBusyTimeout}; PRAGMA query_only=ON;`);
+                migrateV1FileToV2(roProbe, 'reclaim', sourcePath);
+              } else {
+                migrateV1FileToV2(db, 'reclaim', sourcePath);
+              }
               openV2();
             } catch (err) {
               // 升级失败时恢复 V1 兼容句柄，防止 db 处于已关闭状态
               try {
                 db.prepare('SELECT 1').get();
               } catch {
-                db = new DatabaseSync(dbPath);
+                db = new DatabaseSync(sourcePath);
                 db.exec(defaultBusyTimeout);
                 v1Fallback = true;
+                v1FallbackPath = sourcePath;
               }
               throw err;
             }

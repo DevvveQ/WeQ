@@ -186,6 +186,22 @@ export class OverviewStatistics {
       this.db = db;
       return db;
     } catch (error) {
+      try {
+        if (
+          isStorageDeferrableError(error) &&
+          !this.deferredReported &&
+          this.tableExists(db, 'message_observations')
+        ) {
+          this.deferredReported = true;
+          this.onStorageOptimization?.({
+            type: 'deferred',
+            reason: storageErrorMessage(error),
+            beforeBytes: sqliteSetBytes(join(this.directory, 'overview.sqlite')),
+          });
+        }
+      } catch {
+        /* 探测失败不掩盖原始错误 */
+      }
       this.sourceIds.clear();
       this.convIds.clear();
       db.close();
@@ -254,13 +270,19 @@ export class OverviewStatistics {
       )?.n ?? 0,
     );
     const totalBatches = Math.max(1, Math.ceil(totalRows / MIGRATION_BATCH_SIZE));
-    this.onStorageOptimization?.({
-      type: 'start',
-      beforeBytes,
-      totalUnits: totalBatches,
-      stage: 'migrating',
-      stageLabel: '正在压缩总览统计旧表…',
-    });
+    let started = false;
+    const ensureStarted = () => {
+      if (started) return;
+      started = true;
+      this.onStorageOptimization?.({
+        type: 'start',
+        beforeBytes,
+        totalUnits: totalBatches,
+        stage: 'migrating',
+        stageLabel: '正在压缩总览统计旧表…',
+      });
+    };
+    if (!this.deferredReported) ensureStarted();
 
     try {
       return withSyncFull(db, () => {
@@ -279,6 +301,7 @@ export class OverviewStatistics {
           }
           throw error;
         }
+        ensureStarted();
 
         const selectBatch = db.prepare(`
       SELECT source, direction, identity, observed_at
@@ -371,6 +394,7 @@ export class OverviewStatistics {
             reclaimedBytes: Math.max(0, beforeBytes - afterBytes),
           });
         } else {
+          this.deferredReported = true;
           this.onStorageOptimization?.({
             type: 'deferred',
             reason: '本轮已达到分批上限，剩余记录稍后继续迁移',
@@ -382,7 +406,7 @@ export class OverviewStatistics {
     } catch (error) {
       const reason = storageErrorMessage(error);
       if (isStorageDeferrableError(error)) {
-        if (!this.deferredReported) {
+        if (started || !this.deferredReported) {
           this.deferredReported = true;
           this.onStorageOptimization?.({ type: 'deferred', reason, beforeBytes });
         }
@@ -402,7 +426,7 @@ export class OverviewStatistics {
         (db.prepare('PRAGMA auto_vacuum').get() as { auto_vacuum: number }).auto_vacuum,
       );
       if (mode !== 2) {
-        if (emitStandalone) {
+        if (emitStandalone && !this.deferredReported) {
           startedStandalone = true;
           this.onStorageOptimization?.({
             type: 'start',
@@ -414,7 +438,16 @@ export class OverviewStatistics {
         withSyncFull(db, () => {
           db.exec('PRAGMA auto_vacuum = INCREMENTAL; VACUUM;');
         });
-        if (startedStandalone) {
+        if (emitStandalone) {
+          if (!startedStandalone) {
+            this.onStorageOptimization?.({
+              type: 'start',
+              beforeBytes,
+              stage: 'reclaiming',
+              stageLabel: '正在回收死页…',
+            });
+          }
+          this.deferredReported = false;
           const afterBytes = sqliteSetBytes(dbPath);
           this.onStorageOptimization?.({
             type: 'complete',
@@ -432,13 +465,14 @@ export class OverviewStatistics {
         });
       }
     } catch (error) {
-      if (startedStandalone && isStorageDeferrableError(error) && !this.deferredReported) {
-        this.deferredReported = true;
-        this.onStorageOptimization?.({
-          type: 'deferred',
-          reason: storageErrorMessage(error),
-          beforeBytes,
-        });
+      if (startedStandalone) {
+        const reason = storageErrorMessage(error);
+        if (isStorageDeferrableError(error)) {
+          this.deferredReported = true;
+          this.onStorageOptimization?.({ type: 'deferred', reason, beforeBytes });
+        } else {
+          this.onStorageOptimization?.({ type: 'failed', reason });
+        }
       }
       /* 并发读锁或磁盘空间不足时留待后续维护重试，不破坏已提交迁移 */
     }

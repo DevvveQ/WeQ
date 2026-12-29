@@ -11,6 +11,7 @@ import {
   withSyncFull,
   type StorageOptimizationListener,
 } from '../storage_optimization';
+import { migrateLegacySenderNameFileToV2 } from './sender_name_v2_migration';
 import {
   SENDER_NAME_COLUMNS,
   type GroupSenderName,
@@ -86,6 +87,7 @@ export class GroupSenderNameIndex {
   private database() {
     if (this.db) return this.db;
     mkdirSync(dirname(this.path), { recursive: true, mode: 0o700 });
+    migrateLegacySenderNameFileToV2(this.path, this.onStorageOptimization);
     const { DatabaseSync } = createRequire(import.meta.url)(
       'node:sqlite',
     ) as typeof import('node:sqlite');
@@ -216,13 +218,19 @@ export class GroupSenderNameIndex {
       (db.prepare('SELECT COUNT(*) AS n FROM names').get() as { n: number } | undefined)?.n ?? 0,
     );
     const totalBatches = Math.max(1, Math.ceil(totalRows / MIGRATION_BATCH_SIZE));
-    this.onStorageOptimization?.({
-      type: 'start',
-      beforeBytes,
-      totalUnits: totalBatches,
-      stage: 'migrating',
-      stageLabel: '正在压缩群称呼索引…',
-    });
+    let started = false;
+    const ensureStarted = () => {
+      if (started) return;
+      started = true;
+      this.onStorageOptimization?.({
+        type: 'start',
+        beforeBytes,
+        totalUnits: totalBatches,
+        stage: 'migrating',
+        stageLabel: '正在压缩群称呼索引…',
+      });
+    };
+    if (!this.deferredReported) ensureStarted();
     const selectBatch = db.prepare(`
       SELECT rowid, groupCode, uid, uin, name, kind, first, last, generation
       FROM names
@@ -251,6 +259,7 @@ export class GroupSenderNameIndex {
             if (!rows.length) {
               db.exec('DROP TABLE names;');
               db.exec('COMMIT');
+              ensureStarted();
               this.hasLegacyNames = false;
               this.deferredReported = false;
               this.onStorageOptimization?.({
@@ -292,6 +301,7 @@ export class GroupSenderNameIndex {
             }
             deleteBatch.run(maxRowid);
             db.exec('COMMIT');
+            ensureStarted();
             doneBatches++;
             this.onStorageOptimization?.({
               type: 'progress',
@@ -321,7 +331,7 @@ export class GroupSenderNameIndex {
     } catch (error) {
       const reason = storageErrorMessage(error);
       if (isStorageDeferrableError(error)) {
-        if (!this.deferredReported) {
+        if (started || !this.deferredReported) {
           this.deferredReported = true;
           this.onStorageOptimization?.({ type: 'deferred', reason, beforeBytes });
         }
@@ -333,13 +343,15 @@ export class GroupSenderNameIndex {
   }
 
   private reclaimPages(db: DatabaseSync, force: boolean, emitStandalone = false): void {
+    let startedStandalone = false;
+    const beforeBytes = emitStandalone ? sqliteSetBytes(this.path) : undefined;
     try {
       const mode = Number(
         (db.prepare('PRAGMA auto_vacuum').get() as { auto_vacuum: number }).auto_vacuum,
       );
       if (mode !== 2) {
-        const beforeBytes = emitStandalone ? sqliteSetBytes(this.path) : undefined;
-        if (emitStandalone) {
+        if (emitStandalone && !this.deferredReported) {
+          startedStandalone = true;
           this.onStorageOptimization?.({
             type: 'start',
             beforeBytes,
@@ -351,6 +363,15 @@ export class GroupSenderNameIndex {
           db.exec('PRAGMA auto_vacuum=INCREMENTAL; VACUUM;');
         });
         if (emitStandalone) {
+          if (!startedStandalone) {
+            this.onStorageOptimization?.({
+              type: 'start',
+              beforeBytes,
+              stage: 'reclaiming',
+              stageLabel: '正在回收死页…',
+            });
+          }
+          this.deferredReported = false;
           const afterBytes = sqliteSetBytes(this.path);
           this.onStorageOptimization?.({
             type: 'complete',
@@ -368,13 +389,14 @@ export class GroupSenderNameIndex {
         });
       }
     } catch (error) {
-      if (emitStandalone && isStorageDeferrableError(error) && !this.deferredReported) {
-        this.deferredReported = true;
-        this.onStorageOptimization?.({
-          type: 'deferred',
-          reason: storageErrorMessage(error),
-          beforeBytes: sqliteSetBytes(this.path),
-        });
+      if (startedStandalone) {
+        const reason = storageErrorMessage(error);
+        if (isStorageDeferrableError(error)) {
+          this.deferredReported = true;
+          this.onStorageOptimization?.({ type: 'deferred', reason, beforeBytes });
+        } else {
+          this.onStorageOptimization?.({ type: 'failed', reason });
+        }
       }
       /* 并发读锁或磁盘空间不足时延后回收 */
     }

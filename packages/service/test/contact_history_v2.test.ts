@@ -240,7 +240,7 @@ describe('Schema V2 无损压缩、稀疏时序、头像参数轮转与 V1→V2 
     }
     await h.flush();
 
-    const db = new DatabaseSync(join(h.root, 'history.sqlite'));
+    const db = new DatabaseSync(join(h.root, 'history.v2.sqlite'));
     try {
       const contentCols = db.prepare('PRAGMA table_info(content)').all() as Array<{
         name: string;
@@ -574,7 +574,9 @@ describe('Schema V2 无损压缩、稀疏时序、头像参数轮转与 V1→V2 
     await h.flush();
     await h.dispose();
     opened.pop();
-    const v2Bytes = (await stat(dbPath)).size;
+    const v2DbPath = join(root, 'history.v2.sqlite');
+    await expect(stat(dbPath)).rejects.toMatchObject({ code: 'ENOENT' });
+    const v2Bytes = (await stat(v2DbPath)).size;
     const ratio = v2Bytes / v1Bytes;
     console.info(
       'v1-to-v2-benchmark',
@@ -660,9 +662,9 @@ describe('低磁盘、写锁竞争、中断恢复、可选历史开关与空间�
     opened.pop();
 
     // 模拟崩溃残留 .compact.tmp 与仅剩 .bak（切换中断）
-    await writeFile(join(root, 'history.sqlite.compact.tmp'), 'broken-temp');
-    const dbPath = join(root, 'history.sqlite');
-    const bakPath = join(root, 'history.sqlite.bak');
+    await writeFile(join(root, 'history.v2.sqlite.compact.tmp'), 'broken-temp');
+    const dbPath = join(root, 'history.v2.sqlite');
+    const bakPath = join(root, 'history.v2.sqlite.bak');
     // 把正常库移到 .bak，模拟 rename(db, bak) 后崩溃
     const fs = await import('node:fs/promises');
     await fs.rename(dbPath, bakPath);
@@ -672,7 +674,7 @@ describe('低磁盘、写锁竞争、中断恢复、可选历史开关与空间�
       (await recovered.latest({ entity: 'friend:u_safe', category: 'profile', source: 'local' }))
         ?.value,
     ).toEqual({ nick: '原值' });
-    await expect(stat(join(root, 'history.sqlite.compact.tmp'))).rejects.toMatchObject({
+    await expect(stat(join(root, 'history.v2.sqlite.compact.tmp'))).rejects.toMatchObject({
       code: 'ENOENT',
     });
     await expect(stat(bakPath)).rejects.toMatchObject({ code: 'ENOENT' });
@@ -834,7 +836,7 @@ describe('低磁盘、写锁竞争、中断恢复、可选历史开关与空间�
       value: { nick: 'WAL前值' },
       at: 100,
     });
-    const dbPath = join(h.root, 'history.sqlite');
+    const dbPath = join(h.root, 'history.v2.sqlite');
     const reader = new DatabaseSync(dbPath);
     reader.exec('BEGIN DEFERRED');
     reader.prepare('SELECT COUNT(*) FROM versions').get();

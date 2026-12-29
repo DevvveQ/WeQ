@@ -2754,7 +2754,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             throw new Error('当前未启用 QQ 在线能力，已停止漫游请求。');
           return resolveOnlinePid();
         },
-        join(userConfig.cacheDir('roam-msg'), `${session.context.uin}.db`),
+        join(userConfig.cacheDir('roam-msg'), `${session.context.uin}.v2.db`),
         deletedMsgs,
         antiRecall.archive,
         storageOptimizationTasks.observer({
@@ -4298,7 +4298,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             throw new Error('当前未启用 QQ 在线能力，已停止漫游请求。');
           return livePid();
         },
-        join(userConfig.cacheDir('roam-msg'), `${session.context.uin}.db`),
+        join(userConfig.cacheDir('roam-msg'), `${session.context.uin}.v2.db`),
         deletedMsgs,
         undefined,
         storageOptimizationTasks.observer({

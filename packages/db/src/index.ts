@@ -151,7 +151,10 @@ export {
 } from './qq_files';
 
 export {
+  fsyncDirSync,
+  fsyncFileSync,
   isStorageDeferrableError,
+  removeSqliteFiles,
   sqliteSetBytes,
   storageErrorMessage,
   withSyncFull,

@@ -558,4 +558,105 @@ describe('StorageOptimizationTaskCoordinator 与统一后台任务列表集成',
     expect((await reopened.status()).schemaVersion).toBe(2);
     expect(cleanRegistry.snapshot()).toHaveLength(0);
   });
+
+  it('重复锁竞争暂缓与独立 VACUUM 不可恢复异常：不泄漏 activeOps，不卡死在 running', () => {
+    const dir = tempDir('weq-repeat-defer-');
+    const statsDir = join(dir, 'stats');
+    mkdirSync(statsDir, { recursive: true });
+    const overviewPath = join(statsDir, 'overview.sqlite');
+
+    // 1) 构造旧版 overview.sqlite 并加外部写锁
+    {
+      const legacy = new DatabaseSync(overviewPath);
+      legacy.exec(`
+        PRAGMA journal_mode = WAL;
+        CREATE TABLE runtime (
+          id INTEGER PRIMARY KEY CHECK (id = 1), started_at INTEGER NOT NULL,
+          elapsed_ms INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE message_totals (
+          source TEXT PRIMARY KEY, started_at INTEGER NOT NULL,
+          received INTEGER NOT NULL DEFAULT 0, sent INTEGER NOT NULL DEFAULT 0,
+          last_received INTEGER
+        ) WITHOUT ROWID;
+        CREATE TABLE message_observations (
+          source TEXT NOT NULL, direction TEXT NOT NULL, identity BLOB NOT NULL,
+          observed_at INTEGER NOT NULL,
+          PRIMARY KEY (source, direction, identity)
+        ) WITHOUT ROWID;
+        INSERT INTO runtime VALUES (1, 1700000000000, 1000);
+        INSERT INTO message_observations VALUES ('acc-1', 'received', X'0102030405060708090a0b0c0d0e0f10', 1700000000000);
+      `);
+      legacy.close();
+    }
+
+    const blocker = new DatabaseSync(overviewPath);
+    blocker.exec('BEGIN IMMEDIATE');
+    cleanups.push(() => {
+      try {
+        blocker.exec('ROLLBACK');
+      } catch {
+        // ignore
+      }
+      try {
+        blocker.close();
+      } catch {
+        // ignore
+      }
+    });
+
+    const registry = new BackgroundTaskRegistry();
+    const coordinator = new StorageOptimizationTaskCoordinator({ registry });
+    const stats = new OverviewStatistics(statsDir, undefined, {
+      onStorageOptimization: coordinator.observer({ label: '总览统计' }),
+    });
+    cleanups.push(() => stats.close());
+
+    // 首次启动遇锁：进入 paused，activeOps 归零
+    expect(registry.snapshot()).toHaveLength(1);
+    expect(registry.snapshot()[0]!.status).toBe('paused');
+    expect(coordinator.hasActiveOperations()).toBe(false);
+
+    // 持锁期间反复重试：绝不卡在 running，也绝不泄漏 activeOps
+    for (let i = 0; i < 2; i++) {
+      expect(() => stats.resumeMaintenance()).toThrow();
+      expect(registry.snapshot()[0]!.status).toBe('paused');
+      expect(coordinator.hasActiveOperations()).toBe(false);
+    }
+
+    // 释放锁后重试：恢复并顺利完成
+    blocker.exec('ROLLBACK');
+    blocker.close();
+    stats.resumeMaintenance();
+    expect(registry.snapshot()).toHaveLength(1);
+    expect(registry.snapshot()[0]!.status).toBe('completed');
+    expect(coordinator.hasActiveOperations()).toBe(false);
+
+    // 2) 独立 VACUUM 抛出非暂缓异常（如 EIO）：必须配对发出 failed 并释放 activeOps
+    const vacRegistry = new BackgroundTaskRegistry();
+    const vacCoord = new StorageOptimizationTaskCoordinator({ registry: vacRegistry });
+    const vacStatsDir = join(dir, 'vac-fail');
+    mkdirSync(vacStatsDir, { recursive: true });
+    const vacStats = new OverviewStatistics(vacStatsDir, undefined, {
+      onStorageOptimization: vacCoord.observer({ label: '总览统计' }),
+    });
+    cleanups.push(() => vacStats.close());
+    const fakeDb = {
+      prepare: () => ({ get: () => ({ auto_vacuum: 0 }) }),
+      exec: (sql: string) => {
+        if (sql.includes('VACUUM')) {
+          throw Object.assign(new Error('disk I/O error'), { code: 'EIO' });
+        }
+      },
+    };
+    (
+      vacStats as unknown as {
+        ensureIncrementalVacuum(db: unknown, force: boolean, standalone: boolean): void;
+      }
+    ).ensureIncrementalVacuum(fakeDb, false, true);
+    expect(vacRegistry.snapshot()).toHaveLength(1);
+    expect(vacRegistry.snapshot()[0]!.status).toBe('failed');
+    expect(vacRegistry.snapshot()[0]!.details?.join('\n')).toContain('disk I/O error');
+    expect(vacCoord.hasActiveOperations()).toBe(false);
+  }, 30_000);
 });

@@ -1,4 +1,4 @@
-import { statSync } from 'node:fs';
+import { closeSync, fsyncSync, openSync, statSync, unlinkSync } from 'node:fs';
 
 export type StorageOptimizationStage = 'migrating' | 'reclaiming' | 'swapping';
 
@@ -34,6 +34,74 @@ export type StorageOptimizationEvent =
     };
 
 export type StorageOptimizationListener = (event: StorageOptimizationEvent) => void;
+
+const IGNORABLE_FSYNC_CODES = new Set(['EINVAL', 'EBADF', 'EPERM', 'EISDIR']);
+
+export function fsyncFileSync(filePath: string): void {
+  let fd: number | undefined;
+  try {
+    fd = openSync(filePath, 'r+');
+    fsyncSync(fd);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | null)?.code;
+    if (code === 'EACCES' || code === 'EPERM' || code === 'EROFS') {
+      if (fd !== undefined) {
+        try {
+          closeSync(fd);
+        } catch {
+          // ignore
+        }
+        fd = undefined;
+      }
+      try {
+        fd = openSync(filePath, 'r');
+        fsyncSync(fd);
+      } catch (readError) {
+        const readCode = (readError as NodeJS.ErrnoException | null)?.code;
+        if (!readCode || !IGNORABLE_FSYNC_CODES.has(readCode)) throw readError;
+      }
+    } else if (!code || !IGNORABLE_FSYNC_CODES.has(code)) {
+      throw error;
+    }
+  } finally {
+    if (fd !== undefined) {
+      try {
+        closeSync(fd);
+      } catch {
+        // ignore
+      }
+    }
+  }
+}
+
+export function fsyncDirSync(dirPath: string): void {
+  let fd: number | undefined;
+  try {
+    fd = openSync(dirPath, 'r');
+    fsyncSync(fd);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | null)?.code;
+    if (!code || !IGNORABLE_FSYNC_CODES.has(code)) throw error;
+  } finally {
+    if (fd !== undefined) {
+      try {
+        closeSync(fd);
+      } catch {
+        // ignore
+      }
+    }
+  }
+}
+
+export function removeSqliteFiles(basePath: string): void {
+  for (const suffix of ['', '-wal', '-shm']) {
+    try {
+      unlinkSync(basePath + suffix);
+    } catch {
+      // 文件不存在或已清理
+    }
+  }
+}
 
 export function sqliteSetBytes(dbPath: string): number {
   let total = 0;

@@ -739,6 +739,7 @@ export class MessageDeviceSourceStore {
     const hasLegacy = this.tableExists(db, 'message_device_sources');
     this.hasLegacyTable = hasLegacy;
     const beforeBytes = hasLegacy ? sqliteSetBytes(this.path) : undefined;
+    let legacyStarted = false;
     if (hasLegacy) {
       const totalRows = Number(
         (
@@ -748,13 +749,18 @@ export class MessageDeviceSourceStore {
         )?.n ?? 0,
       );
       const totalBatches = Math.max(1, Math.ceil(totalRows / LEGACY_MIGRATION_BATCH));
-      this.onStorageOptimization?.({
-        type: 'start',
-        beforeBytes,
-        totalUnits: totalBatches,
-        stage: 'migrating',
-        stageLabel: '正在压缩消息设备来源库…',
-      });
+      const ensureLegacyStarted = () => {
+        if (legacyStarted) return;
+        legacyStarted = true;
+        this.onStorageOptimization?.({
+          type: 'start',
+          beforeBytes,
+          totalUnits: totalBatches,
+          stage: 'migrating',
+          stageLabel: '正在压缩消息设备来源库…',
+        });
+      };
+      if (!this.deferredReported) ensureLegacyStarted();
       const { expr: sel } = this.legacySelectExpr(db);
       const selectBatch = db.prepare(
         `SELECT ${sel} FROM message_device_sources ORDER BY kind, conv, msg_seq LIMIT ?`,
@@ -792,6 +798,7 @@ export class MessageDeviceSourceStore {
               if (!batch.length) {
                 db.exec('DROP TABLE message_device_sources;');
                 db.exec('COMMIT');
+                ensureLegacyStarted();
                 this.hasLegacyTable = false;
                 this.legacyCols = undefined;
                 this.deferredReported = false;
@@ -828,6 +835,7 @@ export class MessageDeviceSourceStore {
                 deleteLegacy.run(row.kind, row.conv, row.msg_seq);
               }
               db.exec('COMMIT');
+              ensureLegacyStarted();
               doneBatches++;
               this.onStorageOptimization?.({
                 type: 'progress',
@@ -849,7 +857,7 @@ export class MessageDeviceSourceStore {
       } catch (error) {
         const reason = storageErrorMessage(error);
         if (isStorageDeferrableError(error)) {
-          if (!this.deferredReported) {
+          if (legacyStarted || !this.deferredReported) {
             this.deferredReported = true;
             this.onStorageOptimization?.({ type: 'deferred', reason, beforeBytes });
           }
@@ -865,13 +873,17 @@ export class MessageDeviceSourceStore {
     if (mode !== 2) {
       const standalone = !hasLegacy;
       const vacBeforeBytes = standalone ? sqliteSetBytes(this.path) : beforeBytes;
+      let startedStandalone = false;
       if (standalone) {
-        this.onStorageOptimization?.({
-          type: 'start',
-          beforeBytes: vacBeforeBytes,
-          stage: 'reclaiming',
-          stageLabel: '正在回收死页…',
-        });
+        if (!this.deferredReported) {
+          startedStandalone = true;
+          this.onStorageOptimization?.({
+            type: 'start',
+            beforeBytes: vacBeforeBytes,
+            stage: 'reclaiming',
+            stageLabel: '正在回收死页…',
+          });
+        }
       } else {
         this.onStorageOptimization?.({
           type: 'progress',
@@ -884,6 +896,15 @@ export class MessageDeviceSourceStore {
           db.exec('PRAGMA auto_vacuum=INCREMENTAL; VACUUM;');
         });
         if (standalone) {
+          if (!startedStandalone) {
+            this.onStorageOptimization?.({
+              type: 'start',
+              beforeBytes: vacBeforeBytes,
+              stage: 'reclaiming',
+              stageLabel: '正在回收死页…',
+            });
+          }
+          this.deferredReported = false;
           const afterBytes = sqliteSetBytes(this.path);
           this.onStorageOptimization?.({
             type: 'complete',
@@ -894,13 +915,14 @@ export class MessageDeviceSourceStore {
           });
         }
       } catch (error) {
-        if (standalone && isStorageDeferrableError(error) && !this.deferredReported) {
-          this.deferredReported = true;
-          this.onStorageOptimization?.({
-            type: 'deferred',
-            reason: storageErrorMessage(error),
-            beforeBytes: vacBeforeBytes,
-          });
+        if (startedStandalone) {
+          const reason = storageErrorMessage(error);
+          if (isStorageDeferrableError(error)) {
+            this.deferredReported = true;
+            this.onStorageOptimization?.({ type: 'deferred', reason, beforeBytes: vacBeforeBytes });
+          } else {
+            this.onStorageOptimization?.({ type: 'failed', reason });
+          }
         }
         /* 下次打开时重试 */
       }

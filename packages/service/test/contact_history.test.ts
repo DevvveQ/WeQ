@@ -105,7 +105,7 @@ it('旧历史库按需补写快照，损坏快照恢复，随后直接读取新�
     { uid: 'u_second', uin: 10002n },
   ];
   await history.observe({ ...key, value: roster, at: 100 });
-  const db = new DatabaseSync(join(history.root, 'history.sqlite'));
+  const db = new DatabaseSync(join(history.root, 'history.v2.sqlite'));
   try {
     const snapshot = db.prepare('SELECT hash FROM group_roster_snapshot WHERE entity=?');
     const initialHash = snapshot.get(key.entity)?.hash;
@@ -226,7 +226,7 @@ it('冷群名片索引等待写锁时，同一 worker 仍可读取好友资料�
     source: 'local',
     value: [member],
   });
-  const writer = new DatabaseSync(join(history.root, 'history.sqlite'));
+  const writer = new DatabaseSync(join(history.root, 'history.v2.sqlite'));
   const worker = Reflect.get(history, 'worker') as Worker;
   const requests = vi.spyOn(worker, 'postMessage');
   writer.exec('BEGIN IMMEDIATE');
@@ -276,7 +276,7 @@ it('名单的小变化复用条目，压缩占用小于重复全量 JSON，并�
   const settled = await h.status();
   expect(settled.bytes).toBeLessThan(fullBytes / 2);
   await h.dispose();
-  const bytes = (await stat(join(h.root, 'history.sqlite'))).size;
+  const bytes = (await stat(join(h.root, 'history.v2.sqlite'))).size;
   expect(bytes).toBeLessThan(fullBytes / 2);
   console.info(
     'contact-history-space',
@@ -285,7 +285,7 @@ it('名单的小变化复用条目，压缩占用小于重复全量 JSON，并�
       peakSampleBytesIncludingWal: status.bytes,
       settledBytesIncludingWal: settled.bytes,
       databaseBytes: bytes,
-      allocatedBytes: (await stat(join(h.root, 'history.sqlite'))).blocks * 512,
+      allocatedBytes: (await stat(join(h.root, 'history.v2.sqlite'))).blocks * 512,
     }),
   );
 });
@@ -835,7 +835,7 @@ it('反复读取大名单不新增版本或内容，记录接入前后返回耗�
 
 it('写锁导致保存失败时保留重试数据，解除后刷盘不会让旧观察覆盖新值', async () => {
   const h = await open();
-  const lock = new DatabaseSync(join(h.root, 'history.sqlite'));
+  const lock = new DatabaseSync(join(h.root, 'history.v2.sqlite'));
   lock.exec('BEGIN IMMEDIATE');
   const key = { entity: 'friend:u_test', category: 'profile', source: 'local' as const };
   try {

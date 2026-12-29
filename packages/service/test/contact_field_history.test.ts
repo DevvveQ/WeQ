@@ -156,7 +156,7 @@ it('升级自动重建旧字段索引且不删除原始观察版本', async () =
   await h.fieldSummary(entity);
   const entry = opened.at(-1)!;
   await h.dispose();
-  const db = new DatabaseSync(join(entry.root, 'history.sqlite'));
+  const db = new DatabaseSync(join(entry.root, 'history.v2.sqlite'));
   db.exec(
     "UPDATE field_index_meta SET version=3 WHERE key='format'; UPDATE field_versions SET value='\"stale\"';",
   );
@@ -514,7 +514,7 @@ it('升级群字段索引后读取已有历史，原始观察及个人和成员�
   await h.fieldSummary('group:12345');
   const entry = opened.at(-1)!;
   await h.dispose();
-  const db = new DatabaseSync(join(entry.root, 'history.sqlite'));
+  const db = new DatabaseSync(join(entry.root, 'history.v2.sqlite'));
   db.exec(
     "UPDATE field_index_meta SET version=4 WHERE key='format'; DELETE FROM field_versions; DELETE FROM field_changed;",
   );

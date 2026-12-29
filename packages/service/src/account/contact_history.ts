@@ -183,7 +183,11 @@ export function decodeContactValue(value: unknown): unknown {
   );
 }
 
+export const CONTACT_HISTORY_DB_FILENAME = 'history.v2.sqlite';
+export const LEGACY_CONTACT_HISTORY_DB_FILENAME = 'history.sqlite';
+
 export class ContactHistoryService {
+  readonly dbPath: string;
   private readonly worker: Worker;
   private sequence = 0;
   private pending = new Map<
@@ -255,6 +259,7 @@ export class ContactHistoryService {
     readonly root: string,
     options?: ContactHistoryOptions,
   ) {
+    this.dbPath = join(root, CONTACT_HISTORY_DB_FILENAME);
     this.onStorageOptimization = options?.onStorageOptimization;
     const workerOptions = options
       ? {
@@ -269,7 +274,11 @@ export class ContactHistoryService {
       `(${contactHistoryWorker.toString()})(${encodeContactValue.toString()},require,${projectContactHistoryFields.toString()},${decodeContactValue.toString()},${createAtomicSwapFsyncHelpers.toString()})`,
       {
         eval: true,
-        workerData: { path: join(root, 'history.sqlite'), options: workerOptions },
+        workerData: {
+          path: this.dbPath,
+          legacyPath: join(root, LEGACY_CONTACT_HISTORY_DB_FILENAME),
+          options: workerOptions,
+        },
         execArgv: [],
       },
     );

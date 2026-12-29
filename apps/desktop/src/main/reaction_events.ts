@@ -388,13 +388,19 @@ export class ReactionEventStore {
         ?.n ?? 0,
     );
     const totalBatches = Math.max(1, Math.ceil(totalRows / MIGRATION_BATCH_SIZE));
-    this.onStorageOptimization?.({
-      type: 'start',
-      beforeBytes,
-      totalUnits: totalBatches,
-      stage: 'migrating',
-      stageLabel: '正在压缩表态事件库…',
-    });
+    let started = false;
+    const ensureStarted = () => {
+      if (started) return;
+      started = true;
+      this.onStorageOptimization?.({
+        type: 'start',
+        beforeBytes,
+        totalUnits: totalBatches,
+        stage: 'migrating',
+        stageLabel: '正在压缩表态事件库…',
+      });
+    };
+    if (!this.deferredReported) ensureStarted();
     const selectBatch = db.prepare(`
       SELECT id, group_code, CAST(target_seq AS TEXT) AS target_seq, emoji_code, operator_uid,
              added, event_time, target_sender_uid, target_sender_uin, target_is_self
@@ -434,6 +440,7 @@ export class ReactionEventStore {
                 "INSERT OR REPLACE INTO schema_meta(key, value) VALUES('version', '2')",
               ).run();
               db.exec('COMMIT');
+              ensureStarted();
               this.hasLegacyTable = false;
               this.deferredReported = false;
               this.onStorageOptimization?.({
@@ -472,6 +479,7 @@ export class ReactionEventStore {
             }
             deleteBatch.run(maxId);
             db.exec('COMMIT');
+            ensureStarted();
             batches++;
             this.onStorageOptimization?.({
               type: 'progress',
@@ -497,6 +505,7 @@ export class ReactionEventStore {
             .get(),
         );
         if (!this.hasLegacyTable) {
+          ensureStarted();
           this.deferredReported = false;
           const afterBytes = sqliteSetBytes(this.path);
           this.onStorageOptimization?.({
@@ -505,7 +514,8 @@ export class ReactionEventStore {
             afterBytes,
             reclaimedBytes: Math.max(0, beforeBytes - afterBytes),
           });
-        } else {
+        } else if (started || !this.deferredReported) {
+          this.deferredReported = true;
           this.onStorageOptimization?.({
             type: 'deferred',
             reason: '本轮已达到分批上限，剩余记录稍后继续迁移',
@@ -517,7 +527,7 @@ export class ReactionEventStore {
     } catch (error) {
       const reason = storageErrorMessage(error);
       if (isStorageDeferrableError(error)) {
-        if (!this.deferredReported) {
+        if (started || !this.deferredReported) {
           this.deferredReported = true;
           this.onStorageOptimization?.({ type: 'deferred', reason, beforeBytes });
         }
@@ -536,7 +546,7 @@ export class ReactionEventStore {
         (db.prepare('PRAGMA auto_vacuum').get() as { auto_vacuum: number }).auto_vacuum,
       );
       if (mode !== 2) {
-        if (emitStandalone) {
+        if (emitStandalone && !this.deferredReported) {
           startedStandalone = true;
           this.onStorageOptimization?.({
             type: 'start',
@@ -548,7 +558,16 @@ export class ReactionEventStore {
         withSyncFull(db, () => {
           db.exec('PRAGMA auto_vacuum = INCREMENTAL; VACUUM;');
         });
-        if (startedStandalone) {
+        if (emitStandalone) {
+          if (!startedStandalone) {
+            this.onStorageOptimization?.({
+              type: 'start',
+              beforeBytes,
+              stage: 'reclaiming',
+              stageLabel: '正在回收死页…',
+            });
+          }
+          this.deferredReported = false;
           const afterBytes = sqliteSetBytes(this.path);
           this.onStorageOptimization?.({
             type: 'complete',
@@ -566,13 +585,14 @@ export class ReactionEventStore {
         });
       }
     } catch (error) {
-      if (startedStandalone && isStorageDeferrableError(error) && !this.deferredReported) {
-        this.deferredReported = true;
-        this.onStorageOptimization?.({
-          type: 'deferred',
-          reason: storageErrorMessage(error),
-          beforeBytes,
-        });
+      if (startedStandalone) {
+        const reason = storageErrorMessage(error);
+        if (isStorageDeferrableError(error)) {
+          this.deferredReported = true;
+          this.onStorageOptimization?.({ type: 'deferred', reason, beforeBytes });
+        } else {
+          this.onStorageOptimization?.({ type: 'failed', reason });
+        }
       }
       /* 并发读锁或磁盘满时延迟回收 */
     }
