@@ -30,11 +30,16 @@ test('发布预检拒绝旧原生接口、同步冒充异步及错密钥来源�
     `module.exports={getInitStatus:()=>0,getBuildInfo:()=>({isDev:false, hostAuthorization:'${state}',dressKeyIds:['${keyId}']}),getDressResourceKeyIds:()=>[],${methods}};`;
   await writeFile(addon, fixture(''));
   assert.throws(check);
-  const methods = `getDressResourceKeyId:()=>"${commit}",clearDressResourceIndexes:()=>{},validateDressResourceIndexes:()=>Promise.resolve(false),reloadDressResourceIndexes:()=>Promise.resolve(false)`;
+  const methods = `getDressResourceKeyId:()=>"${commit}",clearDressResourceIndexes:()=>{},validateDressResourceIndexes:()=>Promise.resolve(false),reloadDressResourceIndexes:()=>Promise.resolve(false),ptFetchMailDelegateCode:()=>Promise.resolve({success:false,msg:'',code:'',errorKind:''}),resolveQqRuntimeInfo:()=>Promise.resolve(null),setPacketSequence:(v)=>v`;
   await writeFile(addon, fixture(methods, 'local'));
   assert.throws(check);
   await writeFile(addon, fixture(methods));
   assert.match(check(), /配套密钥身份通过/);
+  for (const required of ['ptFetchMailDelegateCode', 'resolveQqRuntimeInfo', 'setPacketSequence']) {
+    const omitted = methods.replace(new RegExp(`,${required}:[^,]+`), '');
+    await writeFile(addon, fixture(omitted));
+    assert.throws(check);
+  }
   await writeFile(addon, fixture(methods.replace('()=>Promise.resolve(false)', '()=>false')));
   assert.throws(check);
   await writeFile(addon, fixture(methods.replace(commit, 'b'.repeat(40))));

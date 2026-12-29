@@ -7651,6 +7651,26 @@ export const AI_TOOLS: AiTool[] = [
           );
         }
       });
+      const isNonEmptyDress = (dress: unknown): boolean => {
+        if (!dress || typeof dress !== 'object') return false;
+        const d = dress as Record<string, unknown>;
+        return ['bubbleId', 'widgetId', 'fontId', 'fontId2', 'fontId1Raw', 'fontId2Raw'].some(
+          (key) => typeof d[key] === 'number' && Number.isFinite(d[key]) && d[key] !== 0,
+        );
+      };
+      const hasForwardDress = (items: readonly unknown[], depth = 0): boolean => {
+        if (depth > 16) return false;
+        for (const item of items) {
+          if (!item || typeof item !== 'object') continue;
+          const node = item as { dress?: unknown; innerForward?: unknown };
+          if (isNonEmptyDress(node.dress)) return true;
+          if (Array.isArray(node.innerForward) && hasForwardDress(node.innerForward, depth + 1)) {
+            return true;
+          }
+        }
+        return false;
+      };
+      if (hasForwardDress(parsed)) requireDevelopmentDressTools();
       onlinePid(); // 同其它发送工具：离线 / 完全离线模式先报可读错误
       const svc = services();
       const resolvedTempGroup = await resolveMcpTempGroupCode(

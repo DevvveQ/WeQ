@@ -1355,7 +1355,9 @@ async function startDesktop(): Promise<void> {
   try {
     const storage = new DesktopStorage(defaultDataRoot);
     primaryWindow.storage = storage;
-    const sessionCapabilityMode = resolveSessionCapabilityModeOverride(process.argv, process.env);
+    const sessionCapabilityMode = !app.isPackaged
+      ? resolveSessionCapabilityModeOverride(process.argv, process.env)
+      : null;
     const migrate = !fs.existsSync(accountStorageMigrationPath(defaultDataRoot));
     if (migrate || hasPendingWeqBackupRestore(defaultDataRoot)) {
       storage.initialize(() => {

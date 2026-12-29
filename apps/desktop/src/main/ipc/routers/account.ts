@@ -1596,6 +1596,24 @@ function inputStatusStore(input: z.infer<typeof inputStatusAccount>) {
     .inputStatus;
 }
 
+/** 未启用高级装扮工具时递归剥离合并转发节点里的 `dress`，保留普通聊天记录正常转发。 */
+function stripForwardNodeDress(items: readonly unknown[], depth = 0): unknown[] {
+  if (depth > 16) return [...items];
+  return items.map((item) => {
+    if (!item || typeof item !== 'object') return item;
+    const node = item as Record<string, unknown>;
+    const hasDress = 'dress' in node && node.dress !== undefined;
+    const hasInner = Array.isArray(node.innerForward);
+    if (!hasDress && !hasInner) return item;
+    const next: Record<string, unknown> = { ...node };
+    if (hasDress) delete next.dress;
+    if (hasInner) {
+      next.innerForward = stripForwardNodeDress(node.innerForward as unknown[], depth + 1);
+    }
+    return next;
+  });
+}
+
 export const accountRouter = router({
   inputStatus: router({
     listInRange: procedure
@@ -7433,6 +7451,9 @@ export const accountRouter = router({
         input.expectedAccountConfigId,
       );
       requireQqOnlineForAlbum();
+      const nodes = developmentDressToolsEnabled()
+        ? input.nodes
+        : stripForwardNodeDress(input.nodes);
       return services.messageSend.sendForward({
         beforeSend: (command?: string) => {
           outgoingGuard(input.outgoingId)(command);
@@ -7442,7 +7463,7 @@ export const accountRouter = router({
         targetId: input.targetId,
         ...(input.tempGroupCode !== undefined ? { tempGroupCode: input.tempGroupCode } : {}),
         title: input.title,
-        nodes: input.nodes as never,
+        nodes: nodes as never,
       });
     }),
 
@@ -7479,9 +7500,11 @@ export const accountRouter = router({
       };
       const task = new ChatFileForward(services, input, new Set(input.confirmed), check);
       try {
-        return content.mode === 'single'
-          ? await task.sendFile(content.source)
-          : await task.sendCard(content.nodes, content.title);
+        if (content.mode === 'single') return await task.sendFile(content.source);
+        const nodes = developmentDressToolsEnabled()
+          ? content.nodes
+          : stripForwardNodeDress(content.nodes);
+        return await task.sendCard(nodes, content.title);
       } finally {
         await task.dispose();
       }

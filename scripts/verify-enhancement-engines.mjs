@@ -34,7 +34,7 @@ if (process.argv.includes('--native-only')) {
     const info=nt.getBuildInfo();
     assert.equal(info.isDev,false,'发布不能使用开发 native');
     assert.equal(info.hostAuthorization,'denied','需要带宿主校验的新原生组件和无开发授权的验收进程');
-    for (const name of ['getDressResourceKeyId','validateDressResourceIndexes','reloadDressResourceIndexes','clearDressResourceIndexes'])
+    for (const name of ['getDressResourceKeyId','validateDressResourceIndexes','reloadDressResourceIndexes','clearDressResourceIndexes','ptFetchMailDelegateCode','resolveQqRuntimeInfo','setPacketSequence'])
       assert.equal(typeof nt[name],'function','缺少 '+name+'，请先发布配套 native 并更新版本锚');
     // 普通 Node 只能核对随密封组件发布的公开标识，实际读取由原生发布流水线在临时授权下测试。
     const keys=info.dressKeyIds;

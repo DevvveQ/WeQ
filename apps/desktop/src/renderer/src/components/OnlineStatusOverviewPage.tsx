@@ -44,6 +44,41 @@ function formatSeconds(value: number | undefined): string {
   return value ? formatUnixTime(value) : '—';
 }
 
+function isOnlineAccessAvailable(
+  data:
+    | {
+        accountIsStatic?: boolean;
+        safeMode?: boolean;
+        qqOnline?: boolean;
+        attachEnabled?: boolean;
+        hasA2?: boolean;
+        hasD2?: boolean;
+        hasD2Key?: boolean;
+        hasGuid?: boolean;
+        hasUid?: boolean;
+        needsMemoryRead?: boolean;
+        ssoReady?: boolean;
+        credentialsIssue?: unknown;
+      }
+    | undefined,
+): boolean {
+  return Boolean(
+    data &&
+      !data.accountIsStatic &&
+      !data.safeMode &&
+      data.qqOnline &&
+      data.attachEnabled &&
+      data.hasA2 &&
+      data.hasD2 &&
+      data.hasD2Key &&
+      data.hasGuid &&
+      data.hasUid !== false &&
+      data.needsMemoryRead !== true &&
+      data.ssoReady !== false &&
+      !data.credentialsIssue,
+  );
+}
+
 export function OnlineStatusOverviewPage({
   onClose,
   showBack = false,
@@ -73,21 +108,7 @@ export function OnlineStatusOverviewPage({
     staleTime: 4000,
   });
   const capabilityMode = useRestrictedMode((state) => state.capabilityMode);
-  const onlineAvailable = Boolean(
-    access.data &&
-      !access.data.accountIsStatic &&
-      !access.data.safeMode &&
-      access.data.qqOnline &&
-      access.data.attachEnabled &&
-      access.data.hasA2 &&
-      access.data.hasD2 &&
-      access.data.hasD2Key &&
-      access.data.hasGuid &&
-      access.data.hasUid !== false &&
-      access.data.needsMemoryRead !== true &&
-      access.data.ssoReady !== false &&
-      !access.data.credentialsIssue,
-  );
+  const onlineAvailable = isOnlineAccessAvailable(access.data);
   const modeStatusText = useMemo(() => {
     const data = access.data;
     if (!data || onlineAvailable) return null;
@@ -118,9 +139,23 @@ export function OnlineStatusOverviewPage({
   const buddies = trpc.account.listBuddies.useQuery({ limit: 2000 });
   const [extraProfiles, setExtraProfiles] = useState<Profile[]>([]);
 
+  const accessIsError = access.isError;
+  const refetchAccess = access.refetch;
   const runRefresh = useCallback(async () => {
     setRefreshing(true);
     try {
+      if (accessIsError) {
+        const refreshed = await refetchAccess();
+        if (refreshed.isError) {
+          pushToast({
+            tone: 'warning',
+            title: '刷新失败',
+            message: errorMessage(refreshed.error),
+          });
+          return;
+        }
+        if (!isOnlineAccessAvailable(refreshed.data)) return;
+      }
       await client.account.refreshOnlineStatusList.mutate();
       void utils.account.getContactOnlineStatusMeta.invalidate();
     } catch (error) {
@@ -130,7 +165,7 @@ export function OnlineStatusOverviewPage({
       setLoaded(true);
       void utils.account.getOnlineStatusOverview.invalidate();
     }
-  }, [pushToast, utils]);
+  }, [accessIsError, pushToast, refetchAccess, utils]);
 
   const started = useRef(false);
   useEffect(() => {
@@ -293,7 +328,7 @@ export function OnlineStatusOverviewPage({
             type="button"
             className="weq-os-refresh"
             onClick={() => void runRefresh()}
-            disabled={refreshing || (access.isFetched && !onlineAvailable)}
+            disabled={refreshing || (access.isFetched && !access.isError && !onlineAvailable)}
             title={refreshing ? '正在刷新' : (refreshBlockedTitle ?? '刷新')}
             aria-label="刷新在线状态"
           >

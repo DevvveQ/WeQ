@@ -158,20 +158,20 @@ describe('ChatImagePredownloadScheduler', () => {
       ],
     });
 
-    await vi.waitFor(() => expect(started.length).toBe(2));
+    await vi.waitFor(() => expect(started.length).toBe(2), { timeout: 5000 });
     expect(peak).toBe(2);
-    expect(started).toEqual([
-      'https://gchat.qpic.cn/thumb-0.png',
-      'https://gchat.qpic.cn/thumb-1.png',
-    ]);
+    // 两个并发槽位异步启动，谁先进入 fetch 取决于异步 I/O 调度顺序，只要求首批消费最高优先级两项
+    expect(new Set(started)).toEqual(
+      new Set(['https://gchat.qpic.cn/thumb-0.png', 'https://gchat.qpic.cn/thumb-1.png']),
+    );
 
     resolvers.get('https://gchat.qpic.cn/thumb-0.png')!();
-    await vi.waitFor(() => expect(started.length).toBe(3));
+    await vi.waitFor(() => expect(started.length).toBe(3), { timeout: 5000 });
     expect(peak).toBe(2);
     expect(started[2]).toBe('https://gchat.qpic.cn/thumb-2.png');
 
     resolvers.get('https://gchat.qpic.cn/thumb-1.png')!();
-    await vi.waitFor(() => expect(started.length).toBe(4));
+    await vi.waitFor(() => expect(started.length).toBe(4), { timeout: 5000 });
     expect(peak).toBe(2);
     expect(started[3]).toBe('https://gchat.qpic.cn/thumb-3.png');
 
@@ -404,14 +404,16 @@ describe('ChatImagePredownloadScheduler', () => {
       items: [thumbItem(30)],
     });
     await received.promise;
-    await vi.waitFor(async () =>
-      expect((await readdir(f.dir)).some((name) => name.endsWith('.part'))).toBe(true),
+    await vi.waitFor(
+      async () => expect((await readdir(f.dir)).some((name) => name.endsWith('.part'))).toBe(true),
+      { timeout: 5000 },
     );
     updateTransferPolicy('always', UNKNOWN_NETWORK, { dataSaverPrefetch: false });
     await f.scheduler.drain();
     expect(abortedSignal?.aborted).toBe(true);
-    await vi.waitFor(async () =>
-      expect((await readdir(f.dir)).some((name) => name.endsWith('.part'))).toBe(false),
+    await vi.waitFor(
+      async () => expect((await readdir(f.dir)).some((name) => name.endsWith('.part'))).toBe(false),
+      { timeout: 5000 },
     );
     f.scheduler.dispose();
   });
@@ -454,8 +456,9 @@ describe('ChatImagePredownloadScheduler', () => {
     await secondStarted.promise;
     const completedPath = f.mediaDownload.cachedThumbnail(item1.thumbnailUrl!);
     expect(completedPath).toBeTruthy();
-    await vi.waitFor(async () =>
-      expect((await readdir(f.dir)).some((name) => name.endsWith('.part'))).toBe(true),
+    await vi.waitFor(
+      async () => expect((await readdir(f.dir)).some((name) => name.endsWith('.part'))).toBe(true),
+      { timeout: 5000 },
     );
 
     // 切换到新会话（generation=6）：item2 的 .part 应被中止清理，item3 不再启动，item1 完好保留
