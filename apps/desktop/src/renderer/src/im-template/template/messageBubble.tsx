@@ -415,7 +415,7 @@ function MessageBubbleBody({
   const collapsibleContentRef = useRef<HTMLDivElement | null>(null);
   const effectiveSurface: MessageDisplaySurface =
     surface ?? (alwaysShowTime || alwaysShowDate ? 'independent' : 'timeline');
-  const collapseLongMessages = usePreferenceValue('collapseLongMessages', false);
+  const collapseLongMessages = usePreferenceValue('collapseLongMessages');
   const collapseEligible =
     collapseLongMessages &&
     variant !== 'plain' &&

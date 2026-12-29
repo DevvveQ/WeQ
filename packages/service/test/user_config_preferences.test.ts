@@ -111,19 +111,19 @@ describe('聊天阅读偏好', () => {
 });
 
 describe('消息汇总红点', () => {
-  it('联系人未读数默认关闭，独立持久保存', () => {
+  it('联系人未读数默认开启，独立持久保存', () => {
     const { platform, service } = fixture();
     expect(service.getSettings().showContactUnreadCount).toBe(
       DEFAULT_APP_SETTINGS.showContactUnreadCount,
     );
-    expect(DEFAULT_APP_SETTINGS.showContactUnreadCount).toBe(false);
-    service.setSettings({ showContactUnreadCount: true });
+    expect(DEFAULT_APP_SETTINGS.showContactUnreadCount).toBe(true);
+    service.setSettings({ showContactUnreadCount: false });
     expect(new UserConfigService(platform).getSettings()).toMatchObject({
-      showContactUnreadCount: true,
+      showContactUnreadCount: false,
       showMessageUnreadBadge: true,
     });
-    service.setSettings({ showContactUnreadCount: false });
-    expect(new UserConfigService(platform).getSettings().showContactUnreadCount).toBe(false);
+    service.setSettings({ showContactUnreadCount: true });
+    expect(new UserConfigService(platform).getSettings().showContactUnreadCount).toBe(true);
   });
   it('汇总红点默认开启，关闭后重启保留，实时监听独立设置', () => {
     const { platform, service } = fixture({
@@ -232,17 +232,17 @@ describe('输入框个性字体', () => {
     });
   });
 
-  it('默认使用普通字体，迁移旧账号字体偏好，群聊恢复默认时保留该偏好', () => {
-    expect(fixture().service.getSetting('defaultMessageFont')).toBe('plain');
-    const f = fixture({ settings: { composerFont: { choice: 8915, send: true, preview: true } } });
+  it('默认使用账号字体，迁移旧账号字体偏好，群聊恢复默认时保留该偏好', () => {
+    expect(fixture().service.getSetting('defaultMessageFont')).toBe('account');
+    const f = fixture({ settings: { composerFont: { choice: 8915, send: false, preview: true } } });
     expect(f.service.getSettings()).toMatchObject({
       composerFont: { choice: 8915 },
-      defaultMessageFont: 'account',
+      defaultMessageFont: 'plain',
     });
     f.service.setSettings({ composerFont: { choice: 'default' } });
     expect(f.open().getSettings()).toMatchObject({
       composerFont: { choice: 'default' },
-      defaultMessageFont: 'account',
+      defaultMessageFont: 'plain',
     });
   });
 });

@@ -202,13 +202,31 @@ it('任一 AI 功能开启且没有聊天 API 时提示，本地无密钥的聊�
   const settings = {
     ...DEFAULT_APP_SETTINGS,
     agentLab: { ...DEFAULT_APP_SETTINGS.agentLab, providers: [provider], models: [embeddingModel] },
+    sharedPreferences: {
+      intent: {
+        featureSettingsVersion: 2 as const,
+        enabled: false,
+        suggestionsEnabled: false,
+        profileEnabled: false,
+      },
+      groupEvents: { enabled: false },
+    },
   };
   expect(aiApiStatus(settings)).toMatchObject({
     pending: false,
     blockedReason: expect.any(String),
   });
   for (const feature of ['enabled', 'suggestionsEnabled', 'profileEnabled'] as const) {
-    settings.sharedPreferences = { intent: { featureSettingsVersion: 2, [feature]: true } };
+    settings.sharedPreferences = {
+      intent: {
+        featureSettingsVersion: 2,
+        enabled: false,
+        suggestionsEnabled: false,
+        profileEnabled: false,
+        [feature]: true,
+      },
+      groupEvents: { enabled: false },
+    };
     expect(aiApiStatus(settings).pending).toBe(true);
   }
   settings.agentLab.models.push({

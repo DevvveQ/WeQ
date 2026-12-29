@@ -1,9 +1,5 @@
 import type { IntentSenseConfig } from '../account/intent_sense';
-import {
-  normalizeGroupEventsConfig,
-  DEFAULT_GROUP_EVENTS_CONFIG,
-  type GroupEventsConfig,
-} from '../account/group_events';
+import { normalizeGroupEventsConfig, type GroupEventsConfig } from '../account/group_events';
 import type { AntiRecallConfig } from '../account/anti_recall';
 import type { AssistantConfig } from '../account/assistant';
 import type { DressConfig } from '../account/dress_config';
@@ -73,7 +69,7 @@ export const SHARED_PREFERENCE_DEFINITIONS = {
 export function normalizeSharedGroupEventsPreferences(
   value: SharedPreferenceGroups['groupEvents'] = {},
 ): GroupEventsConfig {
-  return normalizeGroupEventsConfig({ ...DEFAULT_GROUP_EVENTS_CONFIG, ...value });
+  return normalizeGroupEventsConfig(value);
 }
 
 export function normalizeSharedIntentPreferences(

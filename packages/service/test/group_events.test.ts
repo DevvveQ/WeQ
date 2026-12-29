@@ -224,6 +224,7 @@ function makeService(
 
 async function configureModels(service: GroupEventsService) {
   await service.setConfig({
+    enabled: false,
     analysisMode: 'auto',
     textProviderRef: { useDefault: true },
     imageProviderRef: { providerId: 'p1', model: 'image-model' },
@@ -232,7 +233,7 @@ async function configureModels(service: GroupEventsService) {
 }
 
 describe('配置与群隔离', () => {
-  it('默认风格为原版漫画、生图模型跟随全局默认、群设置默认关闭且自动整理关、自动生图关、提炼发言开', async () => {
+  it('默认风格为原版漫画、生图模型跟随全局默认、群设置默认开启且自动整理关、自动生图关、提炼发言开', async () => {
     const harness = makeHarness();
     const service = makeService(harness);
     const status = service.getStatus();
@@ -243,7 +244,7 @@ describe('配置与群隔离', () => {
     expect(status.textConfigured).toBe(true);
     expect(status.imageConfigured).toBe(false);
     expect(service.getGroupSettings(GROUP_A)).toEqual({
-      enabled: false,
+      enabled: true,
       autoAnalyze: false,
       autoComic: false,
       collectQuotes: true,
@@ -256,12 +257,12 @@ describe('配置与群隔离', () => {
     });
   });
 
-  it('按账号和群隔离：A 群开启不影响 B 群；风格与自定义描述可保存', async () => {
+  it('按账号和群隔离：A 群关闭不影响 B 群；风格与自定义描述可保存', async () => {
     const harness = makeHarness();
     const service = makeService(harness);
-    await service.setGroupSettings(GROUP_A, { enabled: true, autoAnalyze: false });
-    expect(service.getGroupSettings(GROUP_A).enabled).toBe(true);
-    expect(service.getGroupSettings(GROUP_B).enabled).toBe(false);
+    await service.setGroupSettings(GROUP_A, { enabled: false, autoAnalyze: false });
+    expect(service.getGroupSettings(GROUP_A).enabled).toBe(false);
+    expect(service.getGroupSettings(GROUP_B).enabled).toBe(true);
     const status = await service.setConfig({ comicStyle: 'custom', customStylePrompt: '水彩绘本' });
     expect(status.comicStyle).toBe('custom');
     expect(status.customStylePrompt).toBe('水彩绘本');
@@ -292,10 +293,12 @@ describe('配置与群隔离', () => {
   it('全局开关与单群三态覆盖独立：迁移不误开未配置群，null 恢复跟随全局且不冻结未改项', async () => {
     const harness = makeHarness();
     const service = makeService(harness);
-    expect(service.getStatus().enabled).toBe(false);
-    expect(service.getGroupSettings(GROUP_A).enabled).toBe(false);
+    expect(service.getStatus().enabled).toBe(true);
+    expect(service.getGroupSettings(GROUP_A).enabled).toBe(true);
 
-    // 仅修改 GROUP_A 的 enabled，不应把 autoAnalyze 等未改项写死进覆盖表。
+    // 全局关闭后，未覆盖群跟随关闭；单群显式开启仅写 enabled，不冻结 autoAnalyze。
+    await service.setConfig({ enabled: false });
+    expect(service.getGroupSettings(GROUP_A).enabled).toBe(false);
     await service.setGroupSettings(GROUP_A, { enabled: true });
     expect(service.getGroupSettingOverrides(GROUP_A)).toEqual({ enabled: true });
     expect(service.getGroupSettings(GROUP_A).enabled).toBe(true);

@@ -486,6 +486,7 @@ describe('设置归位后的实际页面', () => {
         '向下浏览时显示「回到最新」按钮',
         '看到缺口时自动补全',
         '跳转到缺失消息时补全附近记录',
+        '补全附近消息的条数',
       ]);
       expect(
         [...reading.querySelectorAll('.weq-set-card-title')].map((node) => node.textContent),

@@ -294,7 +294,7 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
     id: 'overview-presets',
     section: 'overview',
     label: '设置预设',
-    aliases: ['亲切', '极客'],
+    aliases: ['极客', '亲切'],
     from: ['overview'],
   },
   { id: 'notification-events', section: 'global', label: '事件通知', from: ['global'] },

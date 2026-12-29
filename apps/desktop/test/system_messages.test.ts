@@ -329,9 +329,13 @@ describe('系统消息共用行', () => {
     for (const showDate of [false, true]) {
       const html = renderToStaticMarkup(
         createElement(
-          ShowMessageDateContext.Provider,
-          { value: showDate ? 'always' : 'off' },
-          createElement(MessageRow, { message: system, conversation: group, user }),
+          ShowMessageTimeContext.Provider,
+          { value: 'off' },
+          createElement(
+            ShowMessageDateContext.Provider,
+            { value: showDate ? 'always' : 'off' },
+            createElement(MessageRow, { message: system, conversation: group, user }),
+          ),
         ),
       );
       const line = new DOMParser()

@@ -66,7 +66,7 @@ describe('本地模型下载后自动选用', () => {
       f.config.setSettings({ modelResources: { [kind]: '' } });
       createLocalModelResources(f.platform, f.config);
       expect(f.config.getLocalModelId(kind)).toBe(model.id);
-      expect(f.config.getSettings().voiceTranscribe.autoTranscribe).toBe(false);
+      expect(f.config.getSettings().voiceTranscribe.autoTranscribe).toBe(true);
     },
   );
 

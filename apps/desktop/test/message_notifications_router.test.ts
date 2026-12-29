@@ -43,6 +43,8 @@ it('私聊与群聊系统通知分别服从事件表，不再由旧总开关覆�
   f.values.messageNotifications = true;
   f.policy = normalizeNotificationEvents(undefined);
   f.policy.directMessage.system = false;
+  f.policy.inputStatus.system = false;
+  f.policy.poke.system = false;
   expect(
     await api.notify({
       ...binding,
@@ -74,6 +76,8 @@ const binding = { expectedAccountUin: '10001', expectedAccountConfigId: 'fixture
 it('输入状态与戳一戳均受统一通知开关约束，无序号与群聊共号戳一戳均可正常提交', async () => {
   f.policy = normalizeNotificationEvents(undefined);
   f.policy.directMessage.system = false;
+  f.policy.inputStatus.system = false;
+  f.policy.poke.system = false;
   const api = createMessageNotificationsRouter(() => undefined).createCaller({});
   const inputNotice = {
     ...binding,

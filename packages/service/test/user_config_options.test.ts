@@ -173,7 +173,7 @@ describe('导出识别并发设置', () => {
   it('图片自动 OCR 分层配置、按账号指定会话与备份校验正确工作', () => {
     const f = configFixture();
     expect(f.service.getSettings().ocr).toMatchObject({
-      autoMode: 'off',
+      autoMode: 'cached',
       autoIncludeStickers: false,
       autoReceivedTargets: [],
     });

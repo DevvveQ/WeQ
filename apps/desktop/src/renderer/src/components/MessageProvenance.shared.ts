@@ -1,6 +1,6 @@
 import { classifyChatType } from '@weq/codec';
 import { createContext } from 'react';
-import type { MessageMetaDisplayMode } from '@weq/service/client-preferences';
+import { preferenceDefaults, type MessageMetaDisplayMode } from '@weq/service/client-preferences';
 import {
   bundledQqClientBuildCatalog,
   type QqClientBuildCatalog,
@@ -14,11 +14,21 @@ import { readonlyConversationKind } from '../lib/conversationActions';
 import type { Conversation, Message, User } from '../im-template/template/types';
 import '../styles/message-metadata.css';
 
-export const ShowMessageSeqContext = createContext<MessageMetaDisplayMode>('off');
-export const ShowMessageDateContext = createContext<MessageMetaDisplayMode>('off');
-export const ShowMessageTimeContext = createContext<MessageMetaDisplayMode>('off');
-export const ShowMessageRoamingContext = createContext<MessageMetaDisplayMode>('off');
-export const ShowMessageDeviceContext = createContext<MessageMetaDisplayMode>('off');
+export const ShowMessageSeqContext = createContext<MessageMetaDisplayMode>(
+  preferenceDefaults.showMessageSeq,
+);
+export const ShowMessageDateContext = createContext<MessageMetaDisplayMode>(
+  preferenceDefaults.showMessageDate,
+);
+export const ShowMessageTimeContext = createContext<MessageMetaDisplayMode>(
+  preferenceDefaults.showMessageTime,
+);
+export const ShowMessageRoamingContext = createContext<MessageMetaDisplayMode>(
+  preferenceDefaults.showMessageRoaming,
+);
+export const ShowMessageDeviceContext = createContext<MessageMetaDisplayMode>(
+  preferenceDefaults.showMessageDevice,
+);
 
 export interface MessageDeviceDirectoryValue {
   catalog: QqClientBuildCatalog;

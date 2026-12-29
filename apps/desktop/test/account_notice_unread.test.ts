@@ -130,7 +130,7 @@ describe('各端通知已读同步接线', () => {
     expect(pushNotification).toHaveBeenCalledTimes(1);
   });
   it.each([
-    { label: '默认仅系统', channels: undefined, focused: true, banner: false, system: true },
+    { label: '默认双开且聚焦', channels: undefined, focused: true, banner: true, system: false },
     {
       label: '双开且聚焦',
       channels: { banner: true, system: true },

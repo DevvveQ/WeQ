@@ -390,6 +390,7 @@ describe('输入区发送交接', () => {
   });
 
   it.each(['click', 'enter'] as const)('%s 仅引用补空格，引用带空白则保留原文', async (trigger) => {
+    setClientPreferences({ sendBareReply: false });
     const f = mount();
     try {
       for (const body of ['', ' \n']) {
@@ -1620,7 +1621,8 @@ describe('输入区发送交接', () => {
       stickerClickModeNarrow?: StickerClickMode;
     }) => setClientPreferences(modes);
 
-    // 宽屏默认（insert）：空草稿单击收藏与商城表情均插入输入框而不直接发送
+    // 宽屏改为仅插入：空草稿单击收藏与商城表情均插入输入框而不直接发送
+    setModes({ stickerClickModeWide: 'insert' });
     const wide = mount();
     try {
       const openEmoji = () =>
@@ -1669,8 +1671,8 @@ describe('输入区发送交接', () => {
       wide.close();
     }
 
-    // 窄屏默认（send）：即使输入框已有草稿，单击收藏与商城表情均直接发送且保留草稿
-    setClientPreferences({});
+    // 窄屏改为直接发送：即使输入框已有草稿，单击收藏与商城表情均直接发送且保留草稿
+    setModes({ stickerClickModeNarrow: 'send' });
     stubNarrowViewport();
     const narrow = mount();
     try {

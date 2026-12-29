@@ -21,7 +21,7 @@ export function VoiceAutoTranscribeSetting() {
   const toggle = (
     <Toggle
       label="语音消息自动转文字"
-      checked={settings.data?.voiceTranscribe?.autoTranscribe ?? false}
+      checked={settings.data?.voiceTranscribe?.autoTranscribe ?? true}
       disabled={!settings.data || mutation.isLoading}
       onChange={(enabled) => void save(enabled)}
     />

@@ -2,6 +2,7 @@ import { Info, LayoutList, MessageSquareDashed, UsersRound } from 'lucide-react'
 import {
   MESSAGE_META_DISPLAY_MODES,
   normalizeMessageMetaDisplayMode,
+  preferenceDefaults,
   type InputStatusDisplayMode,
   type MessageMetaDisplayKey,
   type MessageMetaDisplayMode,
@@ -100,7 +101,7 @@ function ModeSelectControl<T extends string>({
 
 function InputStatusDisplayControl() {
   useClientPreferences((state) => state.tick);
-  const value = preferenceValue('showInputStatusEvents', 'off');
+  const value = preferenceValue('showInputStatusEvents');
   return (
     <ModeSelectControl<InputStatusDisplayMode>
       label="显示私聊输入状态动态"
@@ -113,7 +114,7 @@ function InputStatusDisplayControl() {
 
 function MultiImageLayoutControl() {
   useClientPreferences((state) => state.tick);
-  const value = preferenceValue('multiImageLayout', 'sequence');
+  const value = preferenceValue('multiImageLayout');
   return (
     <ModeSelectControl<MultiImageLayout>
       label="多图排版"
@@ -136,7 +137,7 @@ function MessageMetaDisplayControl({
   disabled?: boolean;
 }) {
   useClientPreferences((state) => state.tick);
-  const fallback = normalizeMessageMetaDisplayMode(initial, 'off');
+  const fallback = normalizeMessageMetaDisplayMode(initial, preferenceDefaults[name]);
   const raw = preferenceValue(name, fallback);
   const value = MESSAGE_META_DISPLAY_MODES.includes(raw)
     ? raw
@@ -213,8 +214,8 @@ function CollapseGrayTipsThresholdControl() {
 export function MessageDisplayOptions() {
   const active = useTabActive();
   const settings = trpc.bootstrap.getSettings.useQuery(undefined, { enabled: active });
-  const showTypingBadge = usePreferenceValue('showTypingBadge', false);
-  const collapseGrayTips = usePreferenceValue('collapseConsecutiveGrayTips', false);
+  const showTypingBadge = usePreferenceValue('showTypingBadge');
+  const collapseGrayTips = usePreferenceValue('collapseConsecutiveGrayTips');
   useClientPreferences((state) => state.tick);
   const renderGroup = (group: (typeof groups)[number]) => (
     <Row

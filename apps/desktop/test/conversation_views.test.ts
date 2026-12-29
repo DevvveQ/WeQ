@@ -330,11 +330,11 @@ it('未加载最近会话页也能从真实隐藏记录重建群聊和私聊，�
   expect(peer.lastMessage?.body).toBe('已删除会话的最后一条消息');
   expect(peer.lastMessage?.previewNodes).toEqual([{ t: 'text', text: '已删除会话的最后一条消息' }]);
 });
-it('会话视图默认不含隐藏与已删除会话，切换视图时关闭范围外会话', () => {
+it('会话视图默认不含隐藏与已删除会话，切换视图时默认保留范围外会话', () => {
   expect(preferenceDefaults.allConversationsIncludeHidden).toBe(false);
   expect(preferenceDefaults.allConversationsIncludeDeleted).toBe(false);
   expect(preferenceDefaults.showDeletedInRegularView).toBe(false);
-  expect(preferenceDefaults.closeConversationOutsideView).toBe(true);
+  expect(preferenceDefaults.closeConversationOutsideView).toBe(false);
   expect(() =>
     validatePreferencePatch({
       allConversationsIncludeHidden: true,

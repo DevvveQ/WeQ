@@ -110,7 +110,7 @@ describe('QQ 邮箱设置', () => {
       expect(view.toggle('邮箱导航未读角标').getAttribute('aria-checked')).toBe('false');
       expect(
         view.host.querySelector<HTMLButtonElement>('[aria-label="新邮件通知方式"]')?.dataset.value,
-      ).toBe('system');
+      ).toBe('both');
       expect(view.navigate).not.toHaveBeenCalled();
     } finally {
       view.close();
@@ -148,7 +148,7 @@ describe('QQ 邮箱设置', () => {
     try {
       expect(view.toggle('邮箱导航未读角标').getAttribute('aria-checked')).toBe('false');
       const select = view.host.querySelector<HTMLButtonElement>('[aria-label="新邮件通知方式"]')!;
-      expect(select.dataset.value).toBe('system');
+      expect(select.dataset.value).toBe('both');
       await act(async () => view.toggle('邮箱导航未读角标').click());
       expect(mocks.showUnread).toHaveBeenCalledWith({ showUnread: true });
       expect(mocks.setNotificationEvents).not.toHaveBeenCalled();

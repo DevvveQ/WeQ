@@ -7,7 +7,7 @@ import {
   mergeNotificationEventOverrides,
   normalizeNotificationScope,
 } from '../src/common/notification_settings';
-it('通知目录五组且事件不重复，默认对齐 QQ 亲切预设', () => {
+it('通知目录五组且事件不重复，默认与极客预设同步（前三组双渠道开启）', () => {
   expect(NOTIFICATION_GROUPS).toHaveLength(5);
   expect(new Set(NOTIFICATION_EVENTS).size).toBe(NOTIFICATION_EVENTS.length);
   expect(NOTIFICATION_GROUPS.find((group) => group.id === 'appStatus')?.events).toEqual(
@@ -15,16 +15,16 @@ it('通知目录五组且事件不重复，默认对齐 QQ 亲切预设', () => 
   );
   const values = normalizeNotificationEvents(undefined);
   expect(notificationGroupState(NOTIFICATION_GROUPS[0].events, 'banner', values)).toEqual({
-    checked: false,
+    checked: true,
     mixed: false,
   });
   expect(notificationGroupState(NOTIFICATION_GROUPS[0].events, 'system', values)).toEqual({
     checked: true,
     mixed: false,
   });
-  expect(values.redPacket).toEqual({ banner: false, system: false });
-  expect(values.recall).toEqual({ banner: false, system: false });
-  expect(values.mail).toEqual({ banner: false, system: true });
+  expect(values.redPacket).toEqual({ banner: true, system: true });
+  expect(values.recall).toEqual({ banner: true, system: true });
+  expect(values.mail).toEqual({ banner: true, system: true });
   expect(values.officialAnnouncement).toEqual({ banner: true, system: true });
 });
 it('只覆盖已提供的布尔渠道，显式关闭不丢失，也不固化其他事件默认值', () => {

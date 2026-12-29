@@ -798,7 +798,6 @@ function AppearanceSection({
                   <SharedDisplayToggle
                     name="keepConversationPositionOnHover"
                     label="鼠标停留时保持会话位置"
-                    fallback={false}
                   />
                 }
               />

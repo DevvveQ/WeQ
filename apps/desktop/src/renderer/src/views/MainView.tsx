@@ -553,7 +553,11 @@ import {
   readonlyConversationKind,
 } from '../lib/conversationActions';
 import { fetchMissingContext } from '../lib/missingMessageFetch';
-import { conversationDisplayKey, generatedMuteKey } from '@weq/service/client-preferences';
+import {
+  conversationDisplayKey,
+  generatedMuteKey,
+  preferenceDefaults,
+} from '@weq/service/client-preferences';
 import { createMediaId } from '../im-template/template/composerMedia';
 import type {
   ChatRecordSearchHit,
@@ -16124,7 +16128,8 @@ function MainWorkspace(): ReactElement {
                               onExportBatch: exportConversationRows,
                               preferences: currentViewPreferences,
                               showContactUnreadCount:
-                                displaySettings.data?.showContactUnreadCount ?? false,
+                                displaySettings.data?.showContactUnreadCount ??
+                                preferenceDefaults.showContactUnreadCount,
                               groupAssistantIds,
                               loadingError: currentViewError,
                               virtual: virtualRows,

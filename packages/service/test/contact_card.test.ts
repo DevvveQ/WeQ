@@ -36,7 +36,7 @@ describe('联系人名片偏好', () => {
     const contactCard = normalizeContactCard(legacy);
     expect(contactCard.order.filter(isContactIdentityBodyField)[0]).toBe('qid');
     expect(contactCard.visible.senderNameHistory).toBe(true);
-    expect(contactCard.visible.clientHistory).toBe(false);
+    expect(contactCard.visible.clientHistory).toBe(true);
     expect(contactCard.groupOrder).not.toContain('senderNameHistory');
     expect(contactCard.order.indexOf('senderNameHistory')).toBeGreaterThan(
       contactCard.order.indexOf('botFeatures'),
@@ -51,47 +51,11 @@ describe('联系人名片偏好', () => {
       contactCard,
     );
   });
-  it('按确认默认值配置，能量值独立且不含等级或动作开关', () => {
+  it('按确认默认值配置（与极客预设同步全开），能量值独立且不含等级或动作开关', () => {
     const value = normalizeContactCard(null);
     expect(value).toEqual(DEFAULT_CONTACT_CARD);
-    for (const key of ['age', 'birthday', 'status', 'constellation', 'groupNickname'] as const)
+    for (const key of Object.keys(value.visible) as Array<keyof typeof value.visible>)
       expect(value.visible[key]).toBe(true);
-    for (const key of [
-      'pendant',
-      'friendRelationship',
-      'category',
-      'qid',
-      'qqShow',
-      'company',
-      'description',
-      'email',
-      'school',
-      'labels',
-      'common',
-      'relations',
-      'groupTitle',
-      'groupRole',
-      'leftGroup',
-      'groupLevel',
-      'joinedAt',
-      'lastSpeakAt',
-      'muteUntil',
-      'senderNameHistory',
-      'clientHistory',
-      'signatureUpdated',
-      'occupation',
-      'zodiac',
-      'bloodType',
-      'relationshipStatus',
-      'companyRegion',
-      'companyAddress',
-      'qzoneName',
-      'qzoneDescription',
-      'energy',
-      'sports',
-      'friendClue',
-    ] as const)
-      expect(value.visible[key]).toBe(false);
     expect(value.order.filter(isContactIdentityBodyField)).toEqual([
       'qqNumber',
       'remark',
@@ -174,11 +138,11 @@ describe('联系人名片偏好', () => {
     expect(moveContactCardField(keys, keys[0]!, -1)).toBe(keys);
     expect(keys).toEqual(DEFAULT_CONTACT_CARD.order);
   });
-  it('旧顺序含密友值但缺亲密度时，补齐后紧跟密友值且默认关闭', () => {
+  it('旧顺序含密友值但缺亲密度时，补齐后紧跟密友值且默认开启', () => {
     const merged = normalizeContactCard({
       order: ['gender', 'intimacy', 'relations', 'remark', 'qqNumber'],
     });
-    expect(merged.visible.intimacyScore).toBe(false);
+    expect(merged.visible.intimacyScore).toBe(true);
     expect(merged.order.indexOf('intimacyScore')).toBe(merged.order.indexOf('intimacy') + 1);
   });
 });

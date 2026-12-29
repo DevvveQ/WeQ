@@ -39,7 +39,7 @@ describe('恢复默认设置的可读预览', () => {
     const current = { ...next, mail: { banner: false, system: false } };
     expect(
       describeSettingsReset(item('notification-events:notificationEvents', current, next)),
-    ).toEqual([{ label: '新邮件', text: '不通知 → 仅系统通知' }]);
+    ).toEqual([{ label: '新邮件', text: '不通知 → 应用内横幅与系统通知' }]);
     expect(
       describeSettingsReset(
         item(
@@ -130,15 +130,15 @@ describe('恢复默认设置的可读预览', () => {
     ]);
   });
   it('名片只列出实际改变的中文字段和分区顺序', () => {
+    const target = structuredClone(DEFAULT_CONTACT_CARD);
+    target.visible.school = false;
     const current = structuredClone(DEFAULT_CONTACT_CARD);
     current.visible.school = true;
     current.visible.age = false;
     const gender = current.order.indexOf('gender');
     const age = current.order.indexOf('age');
     [current.order[gender], current.order[age]] = [current.order[age]!, current.order[gender]!];
-    expect(
-      describeSettingsReset(item('contact-card:contactCard', current, DEFAULT_CONTACT_CARD)),
-    ).toEqual([
+    expect(describeSettingsReset(item('contact-card:contactCard', current, target))).toEqual([
       { label: '将显示', text: '年龄' },
       { label: '将隐藏', text: '学校' },
       {

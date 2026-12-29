@@ -21,6 +21,7 @@
 import { isGroupTempChatType, TipGroupElementType, type BotMessageObservation } from '@weq/codec';
 import { bundledQqClientBuildCatalog, resolveQqClientBuild } from '@weq/codec/qq-client-builds';
 import { ConfirmedFieldOverlay, type BotMessageEvidenceProvider } from '@weq/service';
+import { preferenceDefaults } from '@weq/service/client-preferences';
 import { archiveScheduledExportBatch } from '../task_archive';
 import { extractHostVideoCover } from '../video_cover';
 
@@ -2933,10 +2934,12 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             dbEventBus.emit('group-info-changed', { at, groupCode, directory });
           }
           const clientPrefs = userConfig.getSharedPreference('client');
+          const showTypingBadge = clientPrefs.showTypingBadge ?? preferenceDefaults.showTypingBadge;
+          const showInputStatusEvents =
+            clientPrefs.showInputStatusEvents ?? preferenceDefaults.showInputStatusEvents;
           const recordBadge =
-            clientPrefs.showTypingBadge === true &&
-            (clientPrefs.showInputStatusEvents === 'unsent' ||
-              clientPrefs.showInputStatusEvents === 'all');
+            showTypingBadge &&
+            (showInputStatusEvents === 'unsent' || showInputStatusEvents === 'all');
           invalidateDoubtFriendCacheForLiveBusiness(this.services, business);
           for (const event of business) {
             if (event.kind === 'group-mute') {
@@ -3077,7 +3080,8 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           ),
           () =>
             this.account === session &&
-            userConfig.getSharedPreference('client').showInteractionBadge === true,
+            (userConfig.getSharedPreference('client').showInteractionBadge ??
+              preferenceDefaults.showInteractionBadge) === true,
           () => this.services?.unreadInfo,
         ),
         recentContacts: new RecentContactService(session, () => gapHistory.latestSent()),
@@ -4435,7 +4439,8 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           ),
           () =>
             this.account === session &&
-            userConfig.getSharedPreference('client').showInteractionBadge === true,
+            (userConfig.getSharedPreference('client').showInteractionBadge ??
+              preferenceDefaults.showInteractionBadge) === true,
           () => this.services?.unreadInfo,
         ),
         recentContacts: new RecentContactService(session, () => gapHistory.latestSent()),

@@ -59,10 +59,11 @@ describe('左栏统一按钮', () => {
       const message = host.querySelector<HTMLButtonElement>('.rail-tab-messages')!;
       expect(message.getAttribute('aria-current')).toBe('page');
       const contacts = host.querySelector<HTMLButtonElement>('.rail-tab-contacts')!;
-      expect(contacts.querySelector('svg.lucide-users-round')).not.toBeNull();
-      act(() => useThemeStore.setState({ componentStyle: 'yunli' }));
       expect(contacts.querySelector('svg')?.dataset.railWeight).toBe('regular');
       expect(message.querySelector('svg')?.dataset.railWeight).toBe('fill');
+      act(() => useThemeStore.setState({ componentStyle: 'qqnt' }));
+      expect(contacts.querySelector('svg.lucide-users-round')).not.toBeNull();
+      act(() => useThemeStore.setState({ componentStyle: 'yunli' }));
       act(() => contacts.click());
       expect(navigate).toHaveBeenCalledWith('contacts');
       const badge = host.querySelector<HTMLButtonElement>('.rail-message-badge')!;

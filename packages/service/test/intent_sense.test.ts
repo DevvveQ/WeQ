@@ -1200,19 +1200,19 @@ describe('IntentSenseService', () => {
   );
 
   it.each([
-    undefined,
-    {},
-    { providerRef: null, profileProviderRef: null, suggestionProviderRef: null },
-  ])('新配置及旧空引用使用默认，三个功能开关保持关闭：%j', async (raw) => {
+    [undefined, true],
+    [{}, true],
+    [{ providerRef: null, profileProviderRef: null, suggestionProviderRef: null }, false],
+  ] as const)('新配置默认开启、旧空引用迁移保持关闭：%j', async (raw, defaultEnabled) => {
     if (raw) writeFileSync(join(dir, 'config.json'), JSON.stringify(raw));
     const service = new IntentSenseService(makeSession([]), dir);
     const expected = {
       providerRef: { useDefault: true },
       profileProviderRef: { useDefault: true },
       suggestionProviderRef: { useDefault: true },
-      enabled: false,
-      profileEnabled: false,
-      suggestionsEnabled: false,
+      enabled: defaultEnabled,
+      profileEnabled: defaultEnabled,
+      suggestionsEnabled: defaultEnabled,
     };
     expect(service.getStatus()).toMatchObject(expected);
     await service.setConfig({
@@ -3311,7 +3311,7 @@ describe('IntentSenseService', () => {
   });
 
   it.each([undefined, {}, { featureSettingsVersion: 2 }])(
-    '新配置或缺少开关字段时，意图感知与推荐回复默认关闭：%j',
+    '新配置或 v2 缺少开关字段时，意图感知与推荐回复默认开启且运行模式保持手动：%j',
     async (config) => {
       if (config !== undefined) {
         writeFileSync(join(dir, 'config.json'), JSON.stringify(config));
@@ -3321,10 +3321,17 @@ describe('IntentSenseService', () => {
       const svc = new IntentSenseService(session, dir, {
         localEngine: makeLocalPort(analyze),
       });
-      expect(svc.getStatus()).toMatchObject({ enabled: false, suggestionsEnabled: false });
+      expect(svc.getStatus()).toMatchObject({
+        enabled: true,
+        suggestionsEnabled: true,
+        analysisMode: 'manual',
+        suggestionMode: 'manual',
+      });
+      // 默认手动模式下不自动生效，也不调用模型。
       expect(svc.effectiveFor('c2c', 'u_peer')).toBe(false);
-      await svc.setConfig({ engine: 'local' });
+      await svc.setConfig({ engine: 'local', enabled: false, suggestionsEnabled: false });
       expect(svc.effectiveFor('c2c', 'u_peer')).toBe(false);
+      await svc.setConfig({ analysisMode: 'auto' });
       await svc.setConversationOverride('c2c', 'u_peer', true, 'intent');
       expect(svc.effectiveFor('c2c', 'u_peer')).toBe(true);
       expect(await svc.getSuggestions('c2c', 'u_peer')).toEqual([]);
@@ -3373,6 +3380,18 @@ describe('IntentSenseService', () => {
     expect(migrated.conversationOverrides).toEqual({ 'c2c:u_off': false, 'c2c:u_on': true });
     expect(migrated.suggestionOverrides).toEqual({ 'c2c:u_off': false });
     expect(migrated.profileOverrides).toEqual({});
+
+    // 旧版 featureSettingsVersion: 1 省略开关与常驻显示时仍安全保持关闭，不因新默认误开。
+    const legacyV1 = normalizeIntentSenseConfig({
+      featureSettingsVersion: 1,
+      analysisMode: 'auto',
+    } as never);
+    expect(legacyV1).toMatchObject({
+      enabled: false,
+      profileEnabled: false,
+      suggestionsEnabled: false,
+      persistentDisplay: false,
+    });
   });
 
   it.each([
@@ -3385,11 +3404,11 @@ describe('IntentSenseService', () => {
     expect(new IntentSenseService(makeSession([]), dir).getStatus()).toMatchObject(config);
   });
 
-  it('配置默认关闭；会话覆盖 false 强制关、清除后跟随全局', async () => {
+  it('配置默认开启（手动模式）；会话覆盖 false 强制关、清除后跟随全局', async () => {
     const svc = new IntentSenseService(makeSession([]), dir, {
       localEngine: makeLocalPort(async () => null),
     });
-    expect(svc.getStatus().enabled).toBe(false);
+    expect(svc.getStatus().enabled).toBe(true);
     expect(svc.effectiveFor('c2c', 'u_peer')).toBe(false);
 
     await svc.setConfig({ analysisMode: 'auto', enabled: true, engine: 'local' });

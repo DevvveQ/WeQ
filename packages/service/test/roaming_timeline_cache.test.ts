@@ -855,11 +855,11 @@ describe('offline roaming timeline cache pages', () => {
     const { root } = setup();
     const platform = { appDataRoot: () => root } as Platform;
     const config = new UserConfigService(platform);
-    expect(config.getSettings().showMessageSeq).toBe('off');
+    expect(config.getSettings().showMessageSeq).toBe('hover');
     expect(config.getSettings().showMessageDate).toBe('off');
-    expect(config.getSettings().showMessageTime).toBe('off');
-    expect(config.getSettings().showMessageRoaming).toBe('off');
-    expect(config.getSettings().showMessageDevice).toBe('off');
+    expect(config.getSettings().showMessageTime).toBe('always');
+    expect(config.getSettings().showMessageRoaming).toBe('hover');
+    expect(config.getSettings().showMessageDevice).toBe('always');
     config.setSettings({ showMessageSeq: 'hover' });
     config.setSettings({ showMessageDate: 'always' });
     config.setSettings({ showMessageTime: 'always' });

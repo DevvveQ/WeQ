@@ -36,7 +36,7 @@ export function StartupSection() {
   const showError = useDialog((state) => state.showError);
   const pushToast = useToast((state) => state.push);
   const data = status.data;
-  const configuredStartupPage = settings.data?.startupPage ?? 'messages';
+  const configuredStartupPage = settings.data?.startupPage ?? 'home';
   const homeHidden = settings.data?.home?.showHome === false;
   const effectiveStartupPage = resolveEffectiveStartupPage(
     configuredStartupPage,
