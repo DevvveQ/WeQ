@@ -1315,7 +1315,15 @@ export function CurrentTaskList({
             heldResult.current?.id === task.id &&
             heldResult.current.result === row.ref.result);
   });
-  const ordered = orderLongTasks(visibleItems);
+  const ordered = orderLongTasks(
+    archived
+      ? visibleItems.map((task) => ({
+          ...task,
+          archivedAt: archive.entries[task.id]?.archivedAt,
+        }))
+      : visibleItems,
+    { archived },
+  );
   useEffect(() => {
     const request = `${taskOpenRequest}:${taskFocusId}`;
     if (
