@@ -5,7 +5,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { COMPAT_TARGETS, compatCheckerReleaseTag, compatHostName } from './compat-contract.mjs';
-import { publishCompatChecker } from './publish-compat-checker.mjs';
+import {
+  planCompatPublication,
+  publishCompatChecker,
+  resolveAssetUploadUrl,
+} from './publish-compat-checker.mjs';
 
 const sha256 = (value) => createHash('sha256').update(value).digest();
 const shaHex = (value) => sha256(value).toString('hex');
@@ -78,7 +82,12 @@ function makeFixture(
       proofAsset: spec.proofAsset,
     };
     writeFileSync(join(dir, 'artifact-meta.json'), JSON.stringify(meta, null, 2));
-    digests[target] = { sha256: meta.sha256, proofSha256: meta.proofSha256 };
+    digests[target] = {
+      sha256: meta.sha256,
+      proofSha256: meta.proofSha256,
+      size: bytes.length,
+      proofSize: proof.length,
+    };
   }
   return {
     root,
@@ -90,11 +99,17 @@ function makeFixture(
   };
 }
 
+function resolveGhEndpoint(endpoint) {
+  return new URL(endpoint, 'https://api.github.com/');
+}
+
 function createFakeGh(options = {}) {
   const state = {
+    repository: options.repository ?? 'DevvveQ/WeQ',
     latestTag: options.latestTag ?? 'v2.8.13',
     releasesById: new Map(),
-    releasesByTag: new Map(options.releasesByTag ?? []),
+    releasesByTag: new Map(),
+    tags: new Map(options.tags ?? []),
     nextId: 100,
     calls: [],
     createdBodies: [],
@@ -102,22 +117,39 @@ function createFakeGh(options = {}) {
     uploadCalls: [],
     deleteCalls: [],
     fail: options.fail,
+    omitUploadUrl: options.omitUploadUrl === true,
   };
-  if (options.release) {
-    state.releasesById.set(options.release.id, options.release);
-    state.releasesByTag.set(options.release.tag_name, options.release);
-  }
   const ok = (value) => ({ status: 0, stdout: JSON.stringify(value), stderr: '' });
+  const addRelease = (release) => {
+    state.releasesById.set(release.id, release);
+    if (release.draft === false) {
+      state.releasesByTag.set(release.tag_name, release);
+      if (!state.tags.has(release.tag_name))
+        state.tags.set(release.tag_name, release.target_commitish);
+    }
+  };
+  if (options.release) addRelease(options.release);
+  for (const release of options.releasesByTag ?? []) addRelease(release);
   const runGh = (args, callOptions = {}) => {
     const methodIndex = args.indexOf('--method');
     const method = methodIndex >= 0 ? args[methodIndex + 1] : 'GET';
     const endpoint = args[args.length - 1];
     const inputIndex = args.indexOf('--input');
     const inputRaw = inputIndex >= 0 ? args[inputIndex + 1] : undefined;
+    const headers = [];
+    for (let i = 0; i < args.length - 1; i += 1) {
+      if (args[i] === '-H') headers.push(args[i + 1]);
+    }
+    const abs = resolveGhEndpoint(endpoint);
     const call = {
       method,
       endpoint,
+      url: abs.href,
+      host: abs.hostname,
+      pathname: abs.pathname,
+      query: abs.search,
       args: [...args],
+      headers,
       inputFile: inputRaw && inputRaw !== '-' ? inputRaw : undefined,
       inputText: inputRaw === '-' ? callOptions.input : undefined,
     };
@@ -126,11 +158,65 @@ function createFakeGh(options = {}) {
       const failed = state.fail(call, state);
       if (failed) return failed;
     }
-    const match = /^repos\/[^/]+\/[^/]+\/(.*)$/.exec(endpoint);
-    if (!match) return { status: 1, stdout: '', stderr: `bad endpoint ${endpoint}` };
-    const rest = match[1];
+    const match = /^\/repos\/([^/]+)\/([^/]+)\/(.*)$/.exec(abs.pathname);
+    if (!match) return { status: 1, stdout: '', stderr: `bad endpoint ${abs.href}` };
+    if (abs.hostname !== 'api.github.com' && abs.hostname !== 'uploads.github.com')
+      return { status: 1, stdout: '', stderr: `unexpected host ${abs.hostname}` };
+    const repoName = `${match[1]}/${match[2]}`;
+    const rest = match[3];
+    if (abs.hostname === 'uploads.github.com') {
+      if (method !== 'POST')
+        return { status: 1, stdout: '', stderr: 'upload host only accepts POST' };
+      const uploadMatch = /^releases\/(\d+)\/assets$/.exec(rest);
+      if (!uploadMatch) return { status: 1, stdout: '', stderr: `bad upload path ${rest}` };
+      const id = Number(uploadMatch[1]);
+      const name = abs.searchParams.get('name');
+      if (!name) return { status: 1, stdout: '', stderr: 'missing upload asset name' };
+      const release = state.releasesById.get(id);
+      if (!release) return { status: 1, stdout: '', stderr: 'missing release' };
+      if (!release.draft) return { status: 1, stdout: '', stderr: 'release is not draft' };
+      if (repoName.toLowerCase() !== state.repository.toLowerCase())
+        return { status: 1, stdout: '', stderr: 'upload repository mismatch' };
+      const path = call.inputFile;
+      if (!path) return { status: 1, stdout: '', stderr: 'missing upload input file' };
+      const bytes = readFileSync(path);
+      const lengthHeader = headers.find((item) => /^content-length:/i.test(item));
+      const declaredLength = lengthHeader
+        ? Number(lengthHeader.slice(lengthHeader.indexOf(':') + 1).trim())
+        : null;
+      if (!Number.isInteger(declaredLength) || declaredLength !== bytes.length) {
+        return {
+          status: 1,
+          stdout: '',
+          stderr: `content-length mismatch: expected ${bytes.length}, got ${declaredLength}`,
+        };
+      }
+      const asset = {
+        name,
+        size: bytes.length,
+        digest: `sha256:${shaHex(bytes)}`,
+      };
+      release.assets.push(asset);
+      state.uploadCalls.push({
+        id,
+        name,
+        path,
+        url: abs.href,
+        host: abs.hostname,
+        declaredLength,
+        size: bytes.length,
+        sha256: shaHex(bytes),
+      });
+      return ok(asset);
+    }
     if (method === 'GET' && rest === 'releases/latest')
       return ok({ tag_name: state.latestTag, draft: false, prerelease: false });
+    if (method === 'GET' && rest.startsWith('commits/')) {
+      const ref = decodeURIComponent(rest.slice('commits/'.length));
+      const commit = state.tags.get(ref) ?? state.releasesByTag.get(ref)?.target_commitish ?? null;
+      if (!commit) return { status: 1, stdout: '', stderr: 'HTTP 404: Not Found' };
+      return ok({ sha: commit });
+    }
     if (method === 'GET' && rest.startsWith('releases/tags/')) {
       const tag = decodeURIComponent(rest.slice('releases/tags/'.length));
       const release = state.releasesByTag.get(tag);
@@ -149,28 +235,16 @@ function createFakeGh(options = {}) {
         draft: body.draft,
         prerelease: body.prerelease,
         assets: [],
+        ...(state.omitUploadUrl
+          ? {}
+          : {
+              upload_url: `https://uploads.github.com/repos/${repoName}/releases/${id}/assets{?name,label}`,
+            }),
       };
       state.releasesById.set(id, release);
-      if (body.draft !== true) state.releasesByTag.set(release.tag_name, release);
+      if (body.draft !== true) addRelease(release);
       state.createdBodies.push(body);
       return ok(release);
-    }
-    const uploadMatch = /^releases\/(\d+)\/assets\?name=(.+)$/.exec(rest);
-    if (method === 'POST' && uploadMatch) {
-      const id = Number(uploadMatch[1]);
-      const name = decodeURIComponent(uploadMatch[2]);
-      const release = state.releasesById.get(id);
-      if (!release) return { status: 1, stdout: '', stderr: 'missing release' };
-      const path = call.inputFile;
-      const bytes = readFileSync(path);
-      const asset = {
-        name,
-        size: bytes.length,
-        digest: `sha256:${shaHex(bytes)}`,
-      };
-      release.assets.push(asset);
-      state.uploadCalls.push({ id, name, path });
-      return ok(asset);
     }
     const releaseIdMatch = /^releases\/(\d+)$/.exec(rest);
     if (method === 'GET' && releaseIdMatch) {
@@ -185,7 +259,10 @@ function createFakeGh(options = {}) {
       if (typeof body.draft === 'boolean') release.draft = body.draft;
       if (typeof body.prerelease === 'boolean') release.prerelease = body.prerelease;
       state.patchBodies.push(body);
-      if (release.draft === false) state.releasesByTag.set(release.tag_name, release);
+      if (release.draft === false) {
+        state.releasesByTag.set(release.tag_name, release);
+        state.tags.set(release.tag_name, release.target_commitish);
+      }
       return ok(release);
     }
     if (method === 'DELETE' && releaseIdMatch) {
@@ -196,12 +273,79 @@ function createFakeGh(options = {}) {
       state.deleteCalls.push(id);
       return { status: 0, stdout: '', stderr: '' };
     }
-    return { status: 1, stdout: '', stderr: `unexpected ${method} ${endpoint}` };
+    return { status: 1, stdout: '', stderr: `unexpected ${method} ${rest}` };
   };
   return { state, runGh };
 }
 
-test('辅助 Release 首次发布：草稿完整上传五端后才公开，不占用 Latest，无 --clobber', (t) => {
+test('解析 GitHub upload_url：模板、编码、HTTPS 官方主机、仓库与 Release id', () => {
+  const uploadUrl = 'https://uploads.github.com/repos/DevvveQ/WeQ/releases/123/assets{?name,label}';
+  assert.equal(
+    resolveAssetUploadUrl({
+      uploadUrl,
+      repository: 'DevvveQ/WeQ',
+      releaseId: 123,
+      assetName: 'weq compat+1?.bin',
+    }),
+    'https://uploads.github.com/repos/DevvveQ/WeQ/releases/123/assets?name=weq%20compat%2B1%3F.bin',
+  );
+  for (const [overrides, pattern] of [
+    [{ uploadUrl: '' }, /upload_url/],
+    [
+      { uploadUrl: 'http://uploads.github.com/repos/DevvveQ/WeQ/releases/123/assets{?name}' },
+      /HTTPS/,
+    ],
+    [{ uploadUrl: 'https://api.github.com/repos/DevvveQ/WeQ/releases/123/assets{?name}' }, /主机/],
+    [
+      {
+        uploadUrl:
+          'https://uploads.github.com.evil.test/repos/DevvveQ/WeQ/releases/123/assets{?name}',
+      },
+      /主机/,
+    ],
+    [
+      { uploadUrl: 'https://uploads.github.com:444/repos/DevvveQ/WeQ/releases/123/assets{?name}' },
+      /主机/,
+    ],
+    [
+      { uploadUrl: 'https://user@uploads.github.com/repos/DevvveQ/WeQ/releases/123/assets{?name}' },
+      /用户信息/,
+    ],
+    [
+      { uploadUrl: 'https://uploads.github.com/repos/Other/WeQ/releases/123/assets{?name}' },
+      /仓库/,
+    ],
+    [
+      { uploadUrl: 'https://uploads.github.com/repos/DevvveQ/WeQ/releases/124/assets{?name}' },
+      /Release id/,
+    ],
+    [
+      { uploadUrl: 'https://uploads.github.com/repos/DevvveQ/WeQ/releases/123/other{?name}' },
+      /路径/,
+    ],
+    [
+      { uploadUrl: 'https://uploads.github.com/repos/DevvveQ/WeQ/releases/123/assets{?label}' },
+      /name/,
+    ],
+    [
+      { uploadUrl: 'https://uploads.github.com/repos/DevvveQ/WeQ/releases/123/assets{?name' },
+      /模板/,
+    ],
+  ]) {
+    assert.throws(
+      () =>
+        resolveAssetUploadUrl({
+          repository: 'DevvveQ/WeQ',
+          releaseId: 123,
+          assetName: 'asset.bin',
+          ...overrides,
+        }),
+      pattern,
+    );
+  }
+});
+
+test('辅助 Release 首次发布：草稿按 upload_url 完整上传五端后才公开，不占用 Latest，无 --clobber', (t) => {
   const fixture = makeFixture(t);
   const fake = createFakeGh();
   const result = publishCompatChecker({
@@ -246,17 +390,93 @@ test('辅助 Release 首次发布：草稿完整上传五端后才公开，不�
     { draft: false, prerelease: true, make_latest: 'false' },
   );
   assert.equal(fake.state.uploadCalls.length, 10);
+  for (const [index, call] of fake.state.uploadCalls.entries()) {
+    assert.equal(
+      call.url.startsWith('https://uploads.github.com/repos/DevvveQ/WeQ/releases/100/assets?name='),
+      true,
+      `upload ${index}`,
+    );
+    assert.equal(call.host, 'uploads.github.com');
+    assert.equal(call.declaredLength, call.size);
+    assert.equal(call.size, readFileSync(call.path).length);
+    assert.equal(call.sha256, shaHex(readFileSync(call.path)));
+  }
+  assert.deepEqual(
+    release.assets
+      .map((asset) => [asset.name, asset.size, asset.digest])
+      .sort((a, b) => a[0].localeCompare(b[0])),
+    Object.entries(COMPAT_TARGETS)
+      .flatMap(([target, spec]) => [
+        [
+          spec.releaseAsset,
+          fixture.digests[target].size,
+          `sha256:${fixture.digests[target].sha256}`,
+        ],
+        [
+          spec.proofAsset,
+          fixture.digests[target].proofSize,
+          `sha256:${fixture.digests[target].proofSha256}`,
+        ],
+      ])
+      .sort((a, b) => a[0].localeCompare(b[0])),
+  );
+  // 资产顺序按目标/执行文件/证明；与上面的排序断言互补，确认全部十件都成功。
+  assert.equal(
+    release.assets.every((asset) => evidenceDigestMatches(asset, fixture)),
+    true,
+  );
   assert.equal(fake.state.deleteCalls.length, 0);
   assert.equal(
     fake.state.calls.some((call) => call.args.includes('--clobber')),
     false,
   );
+  assert.equal(
+    fake.state.calls.some(
+      (call) =>
+        call.method === 'POST' &&
+        call.host === 'api.github.com' &&
+        call.pathname.endsWith('/assets'),
+    ),
+    false,
+  );
   const patchIndex = fake.state.calls.findIndex((call) => call.method === 'PATCH');
   const lastUploadIndex = fake.state.calls
     .map((call, index) => ({ call, index }))
-    .filter(({ call }) => call.endpoint.includes('/assets?name='))
+    .filter(({ call }) => call.host === 'uploads.github.com')
     .at(-1).index;
   assert.ok(lastUploadIndex < patchIndex, '必须在全部上传并核对后才公开');
+});
+
+function evidenceDigestMatches(asset, fixture) {
+  for (const value of Object.values(fixture.digests)) {
+    if (
+      (asset.digest === `sha256:${value.sha256}` && asset.size === value.size) ||
+      (asset.digest === `sha256:${value.proofSha256}` && asset.size === value.proofSize)
+    )
+      return true;
+  }
+  return false;
+}
+
+test('缺少 upload_url 明确失败并只清理确认属于本次的草稿', (t) => {
+  const fixture = makeFixture(t);
+  const fake = createFakeGh({ omitUploadUrl: true });
+  assert.throws(
+    () =>
+      publishCompatChecker({
+        inputDir: fixture.inputDir,
+        anchor: fixture.anchorPending,
+        sourceCommit: SOURCE_COMMIT,
+        publicKeys: fixture.publicKeys,
+        runGh: fake.runGh,
+      }),
+    /upload_url/,
+  );
+  assert.equal(fake.state.uploadCalls.length, 0);
+  assert.equal(fake.state.patchBodies.length, 0);
+  assert.equal(fake.state.deleteCalls.length, 1);
+  assert.equal(fake.state.releasesById.size, 0);
+  assert.equal(fake.state.releasesByTag.size, 0);
 });
 
 test('同版本重跑：摘要一致幂等成功，不发任何写请求', (t) => {
@@ -289,7 +509,7 @@ test('同版本重跑：摘要一致幂等成功，不发任何写请求', (t) =
   assert.equal(fake.state.latestTag, 'v2.8.13');
 });
 
-test('摘要变化、正式同名 Release 与 Latest 占用都中止且不覆盖资产', (t) => {
+test('摘要变化、来源提交冲突、正式 Release/Latest 占用以及仅有 tag 不匹配都中止且不改旧对象', (t) => {
   const fixture = makeFixture(t);
   const fake = createFakeGh();
   publishCompatChecker({
@@ -319,10 +539,12 @@ test('摘要变化、正式同名 Release 与 Latest 占用都中止且不覆盖
   );
   assert.deepEqual(fake.state.releasesByTag.get('compat-checker-v0.1.0'), before);
 
-  // 同名辅助 Release 但来源提交不同：必须冲突，不得按幂等接受。
+  // 同名辅助 Release 但目标 tag 实际提交不同：即使 target_commitish 字段一致也必须拒绝。
   const otherCommitRelease = structuredClone(before);
-  otherCommitRelease.target_commitish = 'd'.repeat(40);
-  const otherCommitFake = createFakeGh({ release: otherCommitRelease });
+  const tagMismatchFake = createFakeGh({
+    release: otherCommitRelease,
+    tags: [['compat-checker-v0.1.0', 'd'.repeat(40)]],
+  });
   assert.throws(
     () =>
       publishCompatChecker({
@@ -330,18 +552,53 @@ test('摘要变化、正式同名 Release 与 Latest 占用都中止且不覆盖
         anchor: fixture.anchorReleased,
         sourceCommit: SOURCE_COMMIT,
         publicKeys: fixture.publicKeys,
-        runGh: otherCommitFake.runGh,
+        runGh: tagMismatchFake.runGh,
       }),
-    /来源提交/,
+    /tag|来源提交/,
   );
-  assert.equal(otherCommitFake.state.createdBodies.length, 0);
+  assert.equal(tagMismatchFake.state.createdBodies.length, 0);
+  assert.equal(tagMismatchFake.state.deleteCalls.length, 0);
+  assert.equal(tagMismatchFake.state.tags.get('compat-checker-v0.1.0'), 'd'.repeat(40));
+
+  // 仅有同名 tag、没有 Release，且 tag 指向错误提交：不得创建 Release 或改 tag。
+  const tagOnlyFake = createFakeGh({
+    tags: [['compat-checker-v0.1.0', 'e'.repeat(40)]],
+  });
+  assert.throws(
+    () =>
+      publishCompatChecker({
+        inputDir: fixture.inputDir,
+        anchor: fixture.anchorPending,
+        sourceCommit: SOURCE_COMMIT,
+        publicKeys: fixture.publicKeys,
+        runGh: tagOnlyFake.runGh,
+      }),
+    /tag|来源提交/,
+  );
+  assert.equal(tagOnlyFake.state.createdBodies.length, 0);
+  assert.equal(tagOnlyFake.state.deleteCalls.length, 0);
+  assert.equal(tagOnlyFake.state.tags.get('compat-checker-v0.1.0'), 'e'.repeat(40));
+
+  // 仅有同名 tag，但实际指向 SOURCE_COMMIT：允许继续创建并发布，且不修改 tag。
+  const sameTagFake = createFakeGh({
+    tags: [['compat-checker-v0.1.0', SOURCE_COMMIT]],
+  });
+  const sameTagResult = publishCompatChecker({
+    inputDir: fixture.inputDir,
+    anchor: fixture.anchorPending,
+    sourceCommit: SOURCE_COMMIT,
+    publicKeys: fixture.publicKeys,
+    runGh: sameTagFake.runGh,
+  });
+  assert.equal(sameTagResult.status, 'published');
+  assert.equal(sameTagFake.state.tags.get('compat-checker-v0.1.0'), SOURCE_COMMIT);
 
   // 同名正式 Release 不允许被当作辅助 Release。
-  const officialFixture = makeFixture(t);
   const officialFake = createFakeGh({
     release: {
       id: 7,
       tag_name: 'compat-checker-v0.1.0',
+      target_commitish: SOURCE_COMMIT,
       draft: false,
       prerelease: false,
       assets: [],
@@ -350,10 +607,10 @@ test('摘要变化、正式同名 Release 与 Latest 占用都中止且不覆盖
   assert.throws(
     () =>
       publishCompatChecker({
-        inputDir: officialFixture.inputDir,
-        anchor: officialFixture.anchorPending,
+        inputDir: fixture.inputDir,
+        anchor: fixture.anchorPending,
         sourceCommit: SOURCE_COMMIT,
-        publicKeys: officialFixture.publicKeys,
+        publicKeys: fixture.publicKeys,
         runGh: officialFake.runGh,
       }),
     /正式 Release/,
@@ -404,9 +661,7 @@ test('查询异常/上传中断：中止并清理草稿，不留下空或半套�
 
   const uploadFake = createFakeGh({
     fail: (call, state) =>
-      call.method === 'POST' &&
-      call.endpoint.includes('/assets?name=') &&
-      state.uploadCalls.length === 3
+      call.method === 'POST' && call.host === 'uploads.github.com' && state.uploadCalls.length === 3
         ? { status: 1, stdout: '', stderr: 'connection reset during upload' }
         : null,
   });
@@ -427,6 +682,269 @@ test('查询异常/上传中断：中止并清理草稿，不留下空或半套�
   assert.equal(uploadFake.state.patchBodies.length, 0);
   assert.equal(uploadFake.state.latestTag, 'v2.8.13');
 });
+
+test('公开结果不确定：PATCH 响应丢失/不可解析/状态异常时复查，不误删已公开 Release', (t) => {
+  const runWithWrapper = (mode, fixture, fake) => {
+    let exposed = false;
+    const wrapped = (args, opts = {}) => {
+      const op = args[args.indexOf('--method') + 1];
+      const endpoint = args.at(-1);
+      const abs = resolveGhEndpoint(endpoint);
+      if (op === 'GET' && exposed && mode === 'get-failed')
+        return { status: 1, stdout: '', stderr: 'transient response error' };
+      const result = fake.runGh(args, opts);
+      if (op === 'POST' && abs.pathname.endsWith('/releases')) {
+        const draft = JSON.parse(result.stdout);
+        draft.upload_url = `https://uploads.github.com/repos/DevvveQ/WeQ/releases/${draft.id}/assets{?name,label}`;
+        result.stdout = JSON.stringify(draft);
+      }
+      if (op === 'PATCH') {
+        exposed = fake.state.releasesByTag.size === 1;
+        if (mode === 'lost-response')
+          return { status: 1, stdout: '', stderr: 'connection closed after successful publish' };
+        if (mode === 'invalid-json') return { status: 0, stdout: '{bad json', stderr: '' };
+        if (mode === 'draft-true-response') {
+          const parsed = JSON.parse(result.stdout);
+          parsed.draft = true;
+          return { status: 0, stdout: JSON.stringify(parsed), stderr: '' };
+        }
+        if (mode === 'wrong-prerelease') {
+          result.stdout = JSON.stringify({ ...JSON.parse(result.stdout), prerelease: false });
+          return result;
+        }
+      }
+      return result;
+    };
+    return publishCompatChecker({
+      inputDir: fixture.inputDir,
+      anchor: fixture.anchorPending,
+      sourceCommit: SOURCE_COMMIT,
+      publicKeys: fixture.publicKeys,
+      runGh: wrapped,
+    });
+  };
+
+  for (const mode of ['lost-response', 'invalid-json', 'draft-true-response']) {
+    const fixture = makeFixture(t);
+    const fake = createFakeGh();
+    const result = runWithWrapper(mode, fixture, fake);
+    assert.equal(result.status, 'published-after-confirmation', mode);
+    assert.equal(fake.state.deleteCalls.length, 0, mode);
+    assert.equal(fake.state.releasesByTag.get('compat-checker-v0.1.0')?.draft, false, mode);
+    assert.equal(fake.state.releasesByTag.size, 1, mode);
+    assert.equal(fake.state.latestTag, 'v2.8.13', mode);
+  }
+
+  // PATCH 后复查失败：公开结果不确定，必须保留 Release 不删除并给出复核信息。
+  {
+    const fixture = makeFixture(t);
+    const fake = createFakeGh();
+    assert.throws(
+      () => runWithWrapper('get-failed', fixture, fake),
+      /公开结果不确定|保留对象不删除|复核/,
+    );
+    assert.equal(fake.state.deleteCalls.length, 0);
+    assert.equal(fake.state.releasesByTag.size, 1);
+    assert.equal(fake.state.releasesByTag.get('compat-checker-v0.1.0')?.draft, false);
+  }
+
+  // PATCH 返回不完整字段但服务端实际公开正确：复查后确认，不删除。
+  {
+    const fixture = makeFixture(t);
+    const fake = createFakeGh();
+    const result = runWithWrapper('wrong-prerelease', fixture, fake);
+    assert.equal(result.status, 'published-after-confirmation');
+    assert.equal(fake.state.deleteCalls.length, 0);
+    assert.equal(fake.state.releasesByTag.size, 1);
+  }
+
+  // 公开后的实际状态不符合计划（prerelease=false）：不得删除公开对象。
+  {
+    const fixture = makeFixture(t);
+    const fake = createFakeGh();
+    const wrapped = (args, opts = {}) => {
+      const op = args[args.indexOf('--method') + 1];
+      const result = fake.runGh(args, opts);
+      if (op === 'PATCH') {
+        const release = fake.state.releasesById.get(100);
+        if (release) release.prerelease = false;
+        result.stdout = JSON.stringify({
+          ...JSON.parse(result.stdout),
+          prerelease: false,
+        });
+      }
+      return result;
+    };
+    assert.throws(
+      () =>
+        publishCompatChecker({
+          inputDir: fixture.inputDir,
+          anchor: fixture.anchorPending,
+          sourceCommit: SOURCE_COMMIT,
+          publicKeys: fixture.publicKeys,
+          runGh: wrapped,
+        }),
+      /公开结果异常|复核/,
+    );
+    assert.equal(fake.state.deleteCalls.length, 0);
+    assert.equal(fake.state.releasesById.get(100)?.draft, false);
+  }
+});
+
+test('公开响应成功但复查失败/实际仍为草稿：不误删公开对象，草稿仅确认后清理', (t) => {
+  // PATCH 成功但后续 GET 失败：公开响应与复查不确定，保留对象不删除并提示复核。
+  {
+    const fixture = makeFixture(t);
+    const fake = createFakeGh();
+    let patched = false;
+    const wrapped = (args, opts = {}) => {
+      const op = args[args.indexOf('--method') + 1];
+      if (op === 'GET' && patched && args.at(-1).endsWith('/releases/100'))
+        return { status: 1, stdout: '', stderr: 'transient verify failure' };
+      const result = fake.runGh(args, opts);
+      if (op === 'PATCH') patched = true;
+      return result;
+    };
+    assert.throws(
+      () =>
+        publishCompatChecker({
+          inputDir: fixture.inputDir,
+          anchor: fixture.anchorPending,
+          sourceCommit: SOURCE_COMMIT,
+          publicKeys: fixture.publicKeys,
+          runGh: wrapped,
+        }),
+      /复查失败|保留对象不删除|复核/,
+    );
+    assert.equal(fake.state.deleteCalls.length, 0);
+    assert.equal(fake.state.releasesById.get(100)?.draft, false);
+  }
+
+  // PATCH 返回成功公开字段，但服务端实际仍是本次草稿：确认仍为草稿后清理并报异常。
+  {
+    const fixture = makeFixture(t);
+    const fake = createFakeGh();
+    const wrapped = (args, opts = {}) => {
+      const op = args[args.indexOf('--method') + 1];
+      const result = fake.runGh(args, opts);
+      if (op === 'PATCH') {
+        const release = fake.state.releasesById.get(100);
+        if (release) release.draft = true;
+        fake.state.releasesByTag.delete(release?.tag_name ?? 'compat-checker-v0.1.0');
+      }
+      return result;
+    };
+    assert.throws(
+      () =>
+        publishCompatChecker({
+          inputDir: fixture.inputDir,
+          anchor: fixture.anchorPending,
+          sourceCommit: SOURCE_COMMIT,
+          publicKeys: fixture.publicKeys,
+          runGh: wrapped,
+        }),
+      /公开未完成|草稿/,
+    );
+    assert.equal(fake.state.deleteCalls.length, 1);
+    assert.equal(fake.state.releasesById.size, 0);
+    assert.equal(fake.state.releasesByTag.size, 0);
+  }
+});
+
+test('创建结果不确定与清理前查询失败：保留对象不误删并提示复核', (t) => {
+  const fixture = makeFixture(t);
+  // 服务端创建了草稿但响应丢失：本地没有可靠 id，不执行 DELETE。
+  const createLost = createFakeGh({
+    fail: (call, state) => {
+      if (call.method === 'POST' && call.endpoint.endsWith('/releases')) {
+        // 让 fake 正常处理创建，再模拟响应丢失。
+        createFakeGhRealCreate(call, state);
+        return { status: 1, stdout: '', stderr: 'connection reset after create' };
+      }
+      return null;
+    },
+  });
+  assert.throws(
+    () =>
+      publishCompatChecker({
+        inputDir: fixture.inputDir,
+        anchor: fixture.anchorPending,
+        sourceCommit: SOURCE_COMMIT,
+        publicKeys: fixture.publicKeys,
+        runGh: createLost.runGh,
+      }),
+    /创建 Release 草稿结果不确定|复核/,
+  );
+  assert.equal(createLost.state.deleteCalls.length, 0);
+  assert.equal(createLost.state.releasesById.size, 1);
+  assert.equal(createLost.state.releasesById.get(100)?.draft, true);
+
+  // 上传已开始后查询草稿状态失败：不能确认归属/状态，不删除。
+  const verifyQueryFail = createFakeGh({
+    fail: (call, state) =>
+      call.method === 'GET' &&
+      call.pathname.endsWith('/releases/100') &&
+      state.uploadCalls.length === 2
+        ? { status: 1, stdout: '', stderr: 'transient verify error' }
+        : null,
+  });
+  // 先让上传在第 3 件失败，触发的清理查询会被 fail 拦截；必须保留草稿。
+  const failUploadFake = createFakeGh({
+    fail: (call, state) => {
+      if (
+        call.method === 'GET' &&
+        call.pathname.endsWith('/releases/100') &&
+        state.uploadCalls.length === 2
+      )
+        return { status: 1, stdout: '', stderr: 'transient verify error' };
+      if (
+        call.method === 'POST' &&
+        call.host === 'uploads.github.com' &&
+        state.uploadCalls.length === 2
+      )
+        return { status: 1, stdout: '', stderr: 'upload failed' };
+      return null;
+    },
+  });
+  assert.throws(
+    () =>
+      publishCompatChecker({
+        inputDir: fixture.inputDir,
+        anchor: fixture.anchorPending,
+        sourceCommit: SOURCE_COMMIT,
+        publicKeys: fixture.publicKeys,
+        runGh: failUploadFake.runGh,
+      }),
+    /上传|无法确认|复核/,
+  );
+  assert.equal(failUploadFake.state.deleteCalls.length, 0);
+  assert.equal(failUploadFake.state.releasesById.get(100)?.draft, true);
+  assert.equal(verifyQueryFail.state.calls.length, 0);
+});
+
+// 供上面的创建响应丢失场景复用 fake 的创建逻辑。
+function createFakeGhRealCreate(call, state) {
+  const body = JSON.parse(call.inputText);
+  const id = state.nextId++;
+  const release = {
+    id,
+    tag_name: body.tag_name,
+    target_commitish: body.target_commitish,
+    name: body.name,
+    body: body.body,
+    draft: body.draft,
+    prerelease: body.prerelease,
+    assets: [],
+    upload_url: `https://uploads.github.com/repos/${state.repository}/releases/${id}/assets{?name,label}`,
+  };
+  state.releasesById.set(id, release);
+  if (body.draft !== true) {
+    state.releasesByTag.set(release.tag_name, release);
+    state.tags.set(release.tag_name, release.target_commitish);
+  }
+  state.createdBodies.push(body);
+  return { status: 0, stdout: JSON.stringify(release), stderr: '' };
+}
 
 test('本地前置校验：缺一端、来源提交不符、版本锚状态不一致都在调用 gh 前失败', (t) => {
   const missing = makeFixture(t);
@@ -491,4 +1009,14 @@ test('本地前置校验：缺一端、来源提交不符、版本锚状态不�
     /不一致/,
   );
   assert.equal(fake.state.calls.length, 0);
+
+  // planCompatPublication 本身应返回完整五端计划。
+  const full = makeFixture(t);
+  const plan = planCompatPublication({
+    inputDir: full.inputDir,
+    anchor: full.anchorPending,
+    sourceCommit: SOURCE_COMMIT,
+    publicKeys: full.publicKeys,
+  });
+  assert.equal(plan.assets.length, 5);
 });

@@ -12,6 +12,7 @@
  *   VERSIONS        refresh job 输出的五平台最新版本 JSON（重试平台显示版本号用）
  *   REPORTS_DIR     compat job 报告目录，默认 `reports`（artifact 落成 reports/<name>/result.json）
  *   COMPAT_RESULT   compat job 的 result（success / failure / skipped / cancelled）
+ *   RECORD_RESULT   record job 的 result（success / failure / skipped / cancelled）
  *   RUN_URL         本轮 Actions 运行地址，可选
  *   VERSIONS_URL    版本清单页面地址，可选
  *
@@ -123,6 +124,8 @@ export function main() {
   const versions = JSON.parse(process.env.VERSIONS || '{}');
   const reports = readReports(process.env.REPORTS_DIR || 'reports');
   const compatResult = process.env.COMPAT_RESULT || '';
+  const recordResult = process.env.RECORD_RESULT || '';
+  const recordDone = recordResult === 'success';
 
   // 升级的平台 + 本轮 compat 实际会跑的平台（可能包含上一轮没验完的 pending）。
   const platforms = [...new Set([...upgradeByPlatform.keys(), ...unverified])];
@@ -158,7 +161,11 @@ export function main() {
   let title;
   if (hasFailure) title = '## ❌ QQ 客户端新版本验证失败';
   else if (hasUnknown) title = '## ⚠️ QQ 客户端新版本验证未完成';
-  else if (hasPending) title = '## ⏳ QQ 客户端新版本待验证';
+  else if (hasPending)
+    title = recordDone
+      ? '## ⏳ QQ 客户端新版本待验证'
+      : '## ⏳ QQ 客户端新版本待验证（登记未完成）';
+  else if (!recordDone) title = '## ⚠️ QQ 客户端新版本已验证，但版本登记未完成';
   else title = '## ✅ QQ 客户端新版本可用';
 
   const lines = [title];
@@ -179,7 +186,23 @@ export function main() {
     lines.push(`- ${label}${retry}：${item.status.text}`);
   }
 
-  if (hasFailure || hasUnknown) {
+  if (!recordDone) {
+    const statusText =
+      recordResult === 'failure'
+        ? '失败'
+        : recordResult === 'skipped'
+          ? '被跳过'
+          : recordResult === 'cancelled'
+            ? '被取消'
+            : recordResult || '未提供结果';
+    lines.push(
+      '',
+      '**版本登记**',
+      `- 未完成（record=${statusText}）：本轮不会写入 \`versions/supported.json\`，请人工复核或重跑。`,
+    );
+  }
+
+  if (hasFailure || hasUnknown || !recordDone) {
     lines.push('', '需要人工确认，详见 Actions 日志。');
   }
 

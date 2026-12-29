@@ -5,13 +5,14 @@
  *
  * 约束：
  *   - 所有五个目标的本地成品、proof、元数据与同一 SOURCE_COMMIT 先在本地校验完；
- *   - 先查询同名 Release：完整且摘要一致按幂等成功；冲突/查询异常直接中止；
- *   - 新建时先建 draft + prerelease + make_latest=false，全部上传并核对后才公开；
- *   - 任一步失败清理未公开草稿，不覆盖同 tag 已存在资产。
+ *   - 先核对同名 tag 实际指向与 SOURCE_COMMIT；仅有 tag 无 Release 也不能指向错误提交；
+ *   - 新建时先建 draft + prerelease + make_latest=false，按 upload_url 模板上传全部资产；
+ *   - 只有确认属于当前尝试且仍为草稿的对象才能清理；公开结果不确定时保留对象并提示复核；
+ *   - 不使用覆盖同 tag 已存在资产的参数。
  *
  * 用法：node scripts/publish-compat-checker.mjs --input <download-dir>
  */
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { lstatSync, readFileSync, readdirSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -29,6 +30,7 @@ import { verifyHostBytes } from './compat-host.mjs';
 import keys from '../packages/network/src/release_keys.json' with { type: 'json' };
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const OFFICIAL_UPLOAD_HOST = 'uploads.github.com';
 
 function parseArgs(argv) {
   const options = {};
@@ -76,6 +78,54 @@ function describeGhFailure(method, endpoint, result) {
 function isNotFound(result) {
   const text = [result?.stderr, result?.stdout, result?.error?.message].filter(Boolean).join('\n');
   return /HTTP 404|404 Not Found|not found/i.test(text);
+}
+
+/**
+ * 解析 GitHub 创建草稿响应里的 upload_url 模板（例如
+ * `https://uploads.github.com/repos/o/r/releases/123/assets{?name,label}`）。
+ * 只接受 HTTPS 官方上传主机、当前仓库与当前 Release id，并对资产名做 URL 编码。
+ */
+export function resolveAssetUploadUrl({ uploadUrl, repository, releaseId, assetName }) {
+  if (typeof uploadUrl !== 'string' || !uploadUrl.trim())
+    throw new Error('创建草稿响应缺少 upload_url');
+  if (typeof assetName !== 'string' || !assetName)
+    throw new Error('资产名为空，无法构造 upload_url');
+  let base = uploadUrl.trim();
+  const template = /\{\?([^}]+)\}$/.exec(base);
+  if (template) {
+    const variables = template[1].split(',').map((part) => part.trim());
+    if (!variables.includes('name')) throw new Error('upload_url 模板缺少 name 参数');
+    base = base.slice(0, template.index);
+  } else if (base.includes('{') || base.includes('}')) {
+    throw new Error('upload_url 模板无法解析');
+  }
+  let url;
+  try {
+    url = new URL(base);
+  } catch {
+    throw new Error('upload_url 不是有效 URL');
+  }
+  if (url.protocol !== 'https:') throw new Error('upload_url 必须使用 HTTPS');
+  if (url.hostname !== OFFICIAL_UPLOAD_HOST || url.port)
+    throw new Error(`upload_url 主机必须是 ${OFFICIAL_UPLOAD_HOST}`);
+  if (url.username || url.password) throw new Error('upload_url 不得包含用户信息');
+  const match = /^\/repos\/([^/]+)\/([^/]+)\/releases\/(\d+)\/assets$/.exec(url.pathname);
+  if (!match) throw new Error('upload_url 路径不是 Release 资产上传地址');
+  let owner;
+  let name;
+  try {
+    owner = decodeURIComponent(match[1]);
+    name = decodeURIComponent(match[2]);
+  } catch {
+    throw new Error('upload_url 仓库路径编码异常');
+  }
+  if (`${owner}/${name}`.toLowerCase() !== String(repository).toLowerCase())
+    throw new Error('upload_url 仓库与当前发布仓库不一致');
+  if (!Number.isInteger(releaseId) || Number(match[3]) !== releaseId)
+    throw new Error('upload_url 的 Release id 与当前草稿不一致');
+  if (url.hash) throw new Error('upload_url 不得包含 fragment');
+  url.search = `name=${encodeURIComponent(assetName)}`;
+  return url.toString();
 }
 
 /**
@@ -176,11 +226,15 @@ function createGhRunner({ token, ghBin = process.env.COMPAT_GH_BIN || 'gh', env 
   };
 }
 
-function assertRemoteAssetsMatch(remoteRelease, plan) {
-  const expected = plan.assets.flatMap((item) => [
+function expectedAssets(plan) {
+  return plan.assets.flatMap((item) => [
     { name: item.name, sha256: item.sha256, size: item.size },
     { name: item.proofName, sha256: item.proofSha256, size: item.proofSize },
   ]);
+}
+
+function assertRemoteAssetsMatch(remoteRelease, plan) {
+  const expected = expectedAssets(plan);
   const remoteAssets = Array.isArray(remoteRelease?.assets) ? remoteRelease.assets : [];
   if (remoteAssets.length !== expected.length)
     throw new Error(`公开资产数量不符：期望 ${expected.length}，实际 ${remoteAssets.length}`);
@@ -221,14 +275,15 @@ export function publishCompatChecker({
     if (result?.error) throw new Error(describeGhFailure('spawn', '', result));
     return result;
   };
-  const callRaw = (method, endpoint, { body, inputFile, inputText } = {}) => {
+  const callRaw = (method, endpoint, { body, inputFile, inputText, headers = [] } = {}) => {
     const args = ['api', '--method', method];
+    for (const header of headers) args.push('-H', header);
     let input;
     if (body !== undefined) {
       args.push('-H', 'Accept: application/vnd.github+json', '--input', '-');
       input = JSON.stringify(body);
     } else if (inputFile) {
-      args.push('-H', 'Content-Type: application/octet-stream', '--input', inputFile);
+      args.push('--input', inputFile);
     } else if (inputText !== undefined) {
       args.push('--input', '-');
       input = inputText;
@@ -237,65 +292,69 @@ export function publishCompatChecker({
     const result = renderGhResult(gh(args, input === undefined ? {} : { input }));
     return result;
   };
+  const parseJson = (text, label) => {
+    try {
+      const parsed = JSON.parse(text || 'null');
+      if (!parsed || typeof parsed !== 'object')
+        throw new Error(`gh api ${label} 返回为空或格式异常`);
+      return parsed;
+    } catch (error) {
+      if (error?.message?.startsWith('gh api ')) throw error;
+      throw new Error(`gh api ${label} 返回不是有效 JSON`);
+    }
+  };
   const callJson = (method, endpoint, options = {}) => {
     const result = callRaw(method, endpoint, options);
     if (result.status !== 0) throw new Error(describeGhFailure(method, endpoint, result));
-    let parsed;
-    try {
-      parsed = JSON.parse(result.stdout || 'null');
-    } catch {
-      throw new Error(`gh api ${method} ${endpoint} 返回不是有效 JSON`);
-    }
-    if (!parsed || typeof parsed !== 'object')
-      throw new Error(`gh api ${method} ${endpoint} 返回为空或格式异常`);
-    return parsed;
+    return parseJson(result.stdout, `${method} ${endpoint}`);
   };
-  const getOptionalRelease = (endpoint) => {
+  const getOptional = (endpoint) => {
     const result = callRaw('GET', endpoint);
     if (result.status !== 0) {
       if (isNotFound(result)) return null;
       throw new Error(describeGhFailure('GET', endpoint, result));
     }
-    try {
-      const parsed = JSON.parse(result.stdout || 'null');
-      if (!parsed || typeof parsed !== 'object') throw new Error('empty');
-      return parsed;
-    } catch {
-      throw new Error(`gh api GET ${endpoint} 返回不是有效 JSON`);
-    }
+    return parseJson(result.stdout, `GET ${endpoint}`);
   };
   const getLatestTag = () => {
-    const result = callRaw('GET', `repos/${repo}/releases/latest`);
-    if (result.status !== 0) {
-      if (isNotFound(result)) return null;
-      throw new Error(describeGhFailure('GET', `repos/${repo}/releases/latest`, result));
-    }
-    let parsed;
-    try {
-      parsed = JSON.parse(result.stdout || 'null');
-    } catch {
-      throw new Error('查询最新 Release 返回不是有效 JSON');
-    }
-    if (!parsed || typeof parsed !== 'object' || typeof parsed.tag_name !== 'string')
-      throw new Error('查询最新 Release 响应格式异常');
-    return parsed.tag_name;
+    const release = getOptional(`repos/${repo}/releases/latest`);
+    if (release === null) return null;
+    if (typeof release.tag_name !== 'string') throw new Error('查询最新 Release 响应格式异常');
+    return release.tag_name;
   };
   const assertLatestIsolation = () => {
-    if (getLatestTag() === plan.tag)
-      throw new Error(`辅助 Release ${plan.tag} 不得占用 WeQ Latest`);
+    const latest = getLatestTag();
+    if (latest === plan.tag) throw new Error(`辅助 Release ${plan.tag} 不得占用 WeQ Latest`);
   };
 
+  // 同名 tag 必须实际解析到 SOURCE_COMMIT；即使只有 tag 没有 Release 也不能忽略。
+  const tagEndpoint = `repos/${repo}/commits/${encodeURIComponent(plan.tag)}`;
+  const tagResult = callRaw('GET', tagEndpoint);
+  if (tagResult.status !== 0) {
+    if (!isNotFound(tagResult)) throw new Error(describeGhFailure('GET', tagEndpoint, tagResult));
+  } else {
+    const tagCommit = parseJson(tagResult.stdout, `GET ${tagEndpoint}`);
+    if (typeof tagCommit.sha !== 'string' || !/^[a-f0-9]{40}$/i.test(tagCommit.sha))
+      throw new Error('同名 tag 查询响应缺少有效提交 SHA');
+    if (tagCommit.sha.toLowerCase() !== plan.sourceCommit)
+      throw new Error(
+        `同名 tag ${plan.tag} 已存在并指向 ${tagCommit.sha}，与 SOURCE_COMMIT 不一致；拒绝修改旧 tag`,
+      );
+  }
+
   // 先查询同名 Release；查询异常（非 404）立即中止，不能盲目创建或覆盖。
-  const existing = getOptionalRelease(
-    `repos/${repo}/releases/tags/${encodeURIComponent(plan.tag)}`,
-  );
+  const existing = getOptional(`repos/${repo}/releases/tags/${encodeURIComponent(plan.tag)}`);
   if (existing) {
     if (existing.tag_name !== plan.tag) throw new Error('同名 Release 查询结果 tag_name 不一致');
     if (existing.draft === true)
       throw new Error(`标签 ${plan.tag} 已存在未清理草稿，拒绝覆盖，请人工处理`);
     if (existing.prerelease !== true)
       throw new Error(`标签 ${plan.tag} 已存在正式 Release，辅助产物不得占用或覆盖`);
-    if (existing.target_commitish !== plan.sourceCommit)
+    if (
+      typeof existing.target_commitish === 'string' &&
+      /^[a-f0-9]{40}$/i.test(existing.target_commitish) &&
+      existing.target_commitish.toLowerCase() !== plan.sourceCommit
+    )
       throw new Error('同名 Release 的来源提交与当前 SOURCE_COMMIT 不一致');
     assertLatestIsolation();
     assertRemoteAssetsMatch(existing, plan);
@@ -310,75 +369,253 @@ export function publishCompatChecker({
   }
 
   assertLatestIsolation();
+  const attemptToken = `weq-compat-upload-${randomUUID()}`;
   let releaseId = null;
-  let published = false;
-  const deleteDraft = () => {
-    if (!releaseId) return null;
-    const result = callRaw('DELETE', `repos/${repo}/releases/${releaseId}`);
-    if (result.status !== 0) return describeGhFailure('DELETE', `releases/${releaseId}`, result);
-    return null;
+  let ownedDraftConfirmed = false;
+  const getReleaseById = (id) => {
+    const result = callRaw('GET', `repos/${repo}/releases/${id}`);
+    if (result.status !== 0) {
+      return {
+        release: null,
+        error: describeGhFailure('GET', `repos/${repo}/releases/${id}`, result),
+      };
+    }
+    try {
+      return {
+        release: parseJson(result.stdout, `GET repos/${repo}/releases/${id}`),
+        error: null,
+      };
+    } catch (error) {
+      return { release: null, error: error instanceof Error ? error.message : String(error) };
+    }
   };
+  const isOwnedDraft = (release) =>
+    release &&
+    release.id === releaseId &&
+    release.tag_name === plan.tag &&
+    release.draft === true &&
+    typeof release.body === 'string' &&
+    release.body.includes(attemptToken) &&
+    (release.target_commitish === undefined ||
+      String(release.target_commitish).toLowerCase() === plan.sourceCommit);
+  const isMatchingPublicRelease = (release) => {
+    if (!release) return false;
+    if (release.id !== releaseId && releaseId !== null) return false;
+    if (release.tag_name !== plan.tag) return false;
+    if (release.draft !== false || release.prerelease !== true) return false;
+    if (
+      typeof release.target_commitish === 'string' &&
+      /^[a-f0-9]{40}$/i.test(release.target_commitish) &&
+      release.target_commitish.toLowerCase() !== plan.sourceCommit
+    )
+      return false;
+    try {
+      assertRemoteAssetsMatch(release, plan);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const cleanupOwnedDraft = () => {
+    if (!releaseId || !ownedDraftConfirmed) return { cleaned: false, note: null };
+    const current = getReleaseById(releaseId);
+    if (current.error)
+      return {
+        cleaned: false,
+        note: `无法确认草稿状态（${current.error}），保留 Release ${releaseId} 不删除，请人工复核`,
+      };
+    if (!isOwnedDraft(current.release))
+      return {
+        cleaned: false,
+        note: `Release ${releaseId} 已不属于本次草稿或不是草稿，保留不删除，请人工复核`,
+      };
+    const result = callRaw('DELETE', `repos/${repo}/releases/${releaseId}`);
+    ownedDraftConfirmed = false;
+    if (result.status !== 0)
+      return {
+        cleaned: false,
+        note: `草稿 ${releaseId} 删除失败（${describeGhFailure('DELETE', `releases/${releaseId}`, result)}），请人工复核`,
+      };
+    return { cleaned: true, note: null };
+  };
+  const withReview = (message, note) => new Error(note ? `${message}；${note}` : message);
+  const publishedResult = (releaseIdValue, recovered = false) => ({
+    ok: true,
+    status: recovered ? 'published-after-confirmation' : 'published',
+    tag: plan.tag,
+    sourceCommit: plan.sourceCommit,
+    releaseId: releaseIdValue,
+    assets: plan.assets,
+  });
+
+  let draft;
   try {
-    const draft = callJson('POST', `repos/${repo}/releases`, {
+    draft = callJson('POST', `repos/${repo}/releases`, {
       body: {
         tag_name: plan.tag,
         target_commitish: plan.sourceCommit,
         name: `Compat checker v${plan.version}`,
-        body: `Fixed compat checker ${plan.version}\nSource commit: ${plan.sourceCommit}`,
+        body: `Fixed compat checker ${plan.version}\nSource commit: ${plan.sourceCommit}\n${attemptToken}`,
         draft: true,
         prerelease: true,
         make_latest: 'false',
       },
     });
-    if (!Number.isInteger(draft.id) || draft.id <= 0)
-      throw new Error('创建 Release 草稿未返回有效 id');
-    releaseId = draft.id;
-    if (draft.draft !== true)
-      throw new Error('创建 Release 未保持草稿状态，中止上传并避免公开不完整资产');
+  } catch (error) {
+    throw new Error(
+      `创建 Release 草稿结果不确定：${error instanceof Error ? error.message : error}；` +
+        `可能已生成 ${plan.tag} 草稿，未执行删除，请人工复核`,
+    );
+  }
+  if (!Number.isInteger(draft.id) || draft.id <= 0)
+    throw new Error(`创建 Release 草稿未返回有效 id，无法确认归属，请人工复核 ${plan.tag}`);
+  releaseId = draft.id;
+  if (draft.draft !== true)
+    throw new Error(
+      `创建 Release 未保持草稿状态（id=${releaseId}），未执行删除，请人工复核 ${plan.tag}`,
+    );
+  if (typeof draft.tag_name === 'string' && draft.tag_name !== plan.tag)
+    throw new Error(`创建 Release 返回的 tag_name 不一致（id=${releaseId}），请人工复核`);
+  ownedDraftConfirmed = true;
+
+  let uploadTemplate;
+  try {
+    uploadTemplate = draft.upload_url;
+    if (typeof uploadTemplate !== 'string' || !uploadTemplate)
+      throw new Error('创建草稿响应缺少 upload_url');
+    resolveAssetUploadUrl({
+      uploadUrl: uploadTemplate,
+      repository: repo,
+      releaseId,
+      assetName: plan.assets[0].name,
+    });
+  } catch (error) {
+    const cleanup = cleanupOwnedDraft();
+    throw withReview(
+      `创建草稿后的上传地址无效：${error instanceof Error ? error.message : error}`,
+      cleanup.note,
+    );
+  }
+
+  try {
     for (const item of plan.staging) {
       const uploads = [
-        { name: item.asset, path: item.sourcePath },
-        { name: item.proofAsset, path: item.proofPath },
+        { name: item.asset, path: item.sourcePath, size: item.size },
+        { name: item.proofAsset, path: item.proofPath, size: item.proofSize },
       ];
       for (const upload of uploads) {
-        const endpoint = `repos/${repo}/releases/${releaseId}/assets?name=${encodeURIComponent(upload.name)}`;
-        const result = callRaw('POST', endpoint, { inputFile: upload.path });
-        if (result.status !== 0) throw new Error(describeGhFailure('POST', endpoint, result));
-        if (result.stdout) {
-          try {
-            JSON.parse(result.stdout);
-          } catch {
-            throw new Error(`上传资产 ${upload.name} 返回不是有效 JSON`);
-          }
-        }
+        const url = resolveAssetUploadUrl({
+          uploadUrl: uploadTemplate,
+          repository: repo,
+          releaseId,
+          assetName: upload.name,
+        });
+        const stat = regularFile(upload.path);
+        if (stat.size !== upload.size) throw new Error(`资产 ${upload.name} 体积在计划后发生变化`);
+        const result = callRaw('POST', url, {
+          inputFile: upload.path,
+          headers: ['Content-Type: application/octet-stream', `Content-Length: ${stat.size}`],
+        });
+        if (result.status !== 0) throw new Error(describeGhFailure('POST', url, result));
+        if (result.stdout) parseJson(result.stdout, `POST ${url}`);
       }
     }
-    const uploaded = callJson('GET', `repos/${repo}/releases/${releaseId}`);
-    if (uploaded.draft !== true) throw new Error('上传完成前草稿状态异常');
-    if (uploaded.tag_name !== plan.tag) throw new Error('草稿 tag_name 与计划不一致');
-    assertRemoteAssetsMatch(uploaded, plan);
-    const publishedRelease = callJson('PATCH', `repos/${repo}/releases/${releaseId}`, {
+    const uploaded = getReleaseById(releaseId);
+    if (uploaded.error) throw new Error(uploaded.error);
+    if (uploaded.release.draft !== true) throw new Error('上传完成前草稿状态异常');
+    if (uploaded.release.tag_name !== plan.tag) throw new Error('草稿 tag_name 与计划不一致');
+    assertRemoteAssetsMatch(uploaded.release, plan);
+  } catch (error) {
+    const cleanup = cleanupOwnedDraft();
+    throw withReview(
+      `上传 compat checker 资产失败：${error instanceof Error ? error.message : error}`,
+      cleanup.note,
+    );
+  }
+
+  // 公开操作：任何不确定结果都先复查，不根据本地布尔值直接删除。
+  let publishResponse = null;
+  let publishError = null;
+  try {
+    publishResponse = callJson('PATCH', `repos/${repo}/releases/${releaseId}`, {
       body: { draft: false, prerelease: true, make_latest: 'false' },
     });
-    published = true;
-    if (publishedRelease.draft !== false || publishedRelease.prerelease !== true)
-      throw new Error('公开后的 Release 未保持 prerelease 或仍为草稿');
-    assertLatestIsolation();
-    return {
-      ok: true,
-      status: 'published',
-      tag: plan.tag,
-      sourceCommit: plan.sourceCommit,
-      releaseId,
-      assets: plan.assets,
-    };
   } catch (error) {
-    if (!published) {
-      const cleanupError = deleteDraft();
-      if (cleanupError) throw new Error(`${error.message}；草稿清理失败：${cleanupError}`);
-    }
-    throw error;
+    publishError = error instanceof Error ? error.message : String(error);
   }
+
+  const confirmPublicOrCleanDraft = (reason) => {
+    const current = getReleaseById(releaseId);
+    if (current.error) {
+      ownedDraftConfirmed = false;
+      throw new Error(
+        `公开结果不确定：${reason}；复查 Release ${releaseId} 失败（${current.error}），` +
+          `保留对象不删除，请人工复核 ${plan.tag}`,
+      );
+    }
+    const release = current.release;
+    if (isMatchingPublicRelease(release)) {
+      ownedDraftConfirmed = false;
+      try {
+        assertLatestIsolation();
+      } catch (error) {
+        throw new Error(
+          `Release ${releaseId} 已公开但 Latest 复核失败（${error instanceof Error ? error.message : error}），` +
+            `保留对象不删除，请人工复核 ${plan.tag}`,
+        );
+      }
+      return publishedResult(releaseId, true);
+    }
+    if (isOwnedDraft(release)) {
+      const cleanup = cleanupOwnedDraft();
+      throw withReview(
+        `公开未完成：${reason}`,
+        cleanup.cleaned ? `已清理确认属于本次尝试的草稿 ${releaseId}` : cleanup.note,
+      );
+    }
+    ownedDraftConfirmed = false;
+    throw new Error(
+      `公开结果异常：${reason}；Release ${releaseId} 状态与本次草稿/预期公开结果不符，` +
+        `保留对象不删除，请人工复核 ${plan.tag}`,
+    );
+  };
+
+  if (publishError !== null) return confirmPublicOrCleanDraft(publishError);
+
+  if (publishResponse.draft === false) {
+    if (publishResponse.prerelease !== true || publishResponse.tag_name !== plan.tag)
+      return confirmPublicOrCleanDraft('PATCH 返回的公开状态字段异常');
+    if (
+      typeof publishResponse.target_commitish === 'string' &&
+      /^[a-f0-9]{40}$/i.test(publishResponse.target_commitish) &&
+      publishResponse.target_commitish.toLowerCase() !== plan.sourceCommit
+    )
+      return confirmPublicOrCleanDraft('PATCH 返回的提交来源不一致');
+    // 即使 PATCH 返回成功字段，也复核服务端实际状态，避免响应与真实草稿/公开状态不一致。
+    const current = getReleaseById(releaseId);
+    if (current.error) {
+      ownedDraftConfirmed = false;
+      throw new Error(
+        `Release ${releaseId} 公开响应后复查失败（${current.error}），保留对象不删除，请人工复核 ${plan.tag}`,
+      );
+    }
+    if (!isMatchingPublicRelease(current.release))
+      return confirmPublicOrCleanDraft('PATCH 返回已公开但复查状态与预期不符');
+    ownedDraftConfirmed = false;
+    try {
+      assertLatestIsolation();
+    } catch (error) {
+      throw new Error(
+        `Release ${releaseId} 已公开但 Latest 复核失败（${error instanceof Error ? error.message : error}），` +
+          `保留对象不删除，请人工复核 ${plan.tag}`,
+      );
+    }
+    return publishedResult(releaseId);
+  }
+  if (publishResponse.draft === true) {
+    return confirmPublicOrCleanDraft('PATCH 成功响应仍显示 draft=true');
+  }
+  return confirmPublicOrCleanDraft('PATCH 响应缺少有效 draft 状态');
 }
 
 function main() {

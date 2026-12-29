@@ -132,6 +132,10 @@ test('qq-version-watch 保留刷新/五端矩阵/force/同版换包/通知，com
   assert.match(merge.env.EXPECTED_MATRIX, /^\$\{\{ needs\.refresh\.outputs\.compat_matrix \}\}$/);
   assert.match(merge.run, /scripts\/merge-version-reports\.mjs/);
   assert.match(workflow.jobs.notify.if, /!cancelled\(\)/);
+  const reportStep = workflow.jobs.notify.steps.find((step) => step.id === 'report');
+  assert.match(reportStep.env.RECORD_RESULT, /^\$\{\{ needs\.record\.result \}\}$/);
+  assert.match(reportStep.env.COMPAT_RESULT, /^\$\{\{ needs\.compat\.result \}\}$/);
+  assert.match(workflow.jobs.notify.if, /has_upgrade == 'true'/);
   const notifySend = workflow.jobs.notify.steps.find(
     (step) => step.name === 'Send QQ notification',
   );
@@ -366,4 +370,136 @@ test('通知脚本按工作流 env 区分失败/超时/CDN 跳过，不把未登
   assert.match(output, /❌ 执行超时/);
   assert.doesNotMatch(output, /## ✅ QQ 客户端新版本可用/);
   assert.match(readFileSync(summaryFile, 'utf8'), /执行超时/);
+});
+
+test('通知接 record 实际结果：自检通过但登记失败/跳过/取消不得宣布新版可用', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'weq-watch-record-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const reports = join(dir, 'reports');
+  mkdirSync(join(reports, 'signcheck-linux-x64'), { recursive: true });
+  writeFileSync(
+    join(reports, 'signcheck-linux-x64', 'result.json'),
+    JSON.stringify({ ok: true, report: { pathUsed: 'vm' } }),
+  );
+  const render = (extraEnv = {}) => {
+    const output = join(dir, `out-${Math.random().toString(16).slice(2)}.txt`);
+    const result = spawnSync(process.execPath, ['scripts/qq-version-report.mjs'], {
+      cwd: fileURLToPath(root),
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        CHANGES: JSON.stringify([{ kind: 'upgrade', key: 'linux-x64', from: '1.0', to: '1.1' }]),
+        UNVERIFIED: JSON.stringify(['linux-x64']),
+        COMPAT_RESULT: 'success',
+        REPORTS_DIR: reports,
+        GITHUB_OUTPUT: output,
+        ...extraEnv,
+      },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    return { stdout: result.stdout, output: readFileSync(output, 'utf8') };
+  };
+
+  const ok = render({ RECORD_RESULT: 'success' });
+  assert.match(ok.stdout.split('\n')[0], /^## ✅ QQ 客户端新版本可用$/);
+  assert.doesNotMatch(ok.output, /版本登记/);
+
+  for (const state of ['failure', 'skipped', 'cancelled']) {
+    const rendered = render({ RECORD_RESULT: state });
+    const firstLine = rendered.stdout.split('\n')[0];
+    assert.doesNotMatch(firstLine, /可用/, state);
+    assert.match(firstLine, /登记|未完成/, state);
+    assert.match(rendered.output, /Linux x64：✅ 通过（VM 入口）/, state);
+    assert.match(rendered.output, /版本登记/, state);
+    assert.match(rendered.output, /未完成/, state);
+    assert.match(rendered.output, /人工复核或重跑/, state);
+  }
+});
+
+test('通知保留 CDN pending、单端失败、同版本重试语义且不误报可用', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'weq-watch-states-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const reports = join(dir, 'reports');
+  mkdirSync(join(reports, 'signcheck-windows-x64'), { recursive: true });
+  mkdirSync(join(reports, 'signcheck-linux-x64'), { recursive: true });
+  const render = (env) => {
+    const output = join(dir, `out-${Math.random().toString(16).slice(2)}.txt`);
+    const result = spawnSync(process.execPath, ['scripts/qq-version-report.mjs'], {
+      cwd: fileURLToPath(root),
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        REPORTS_DIR: reports,
+        GITHUB_OUTPUT: output,
+        ...env,
+      },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    return { stdout: result.stdout, output: readFileSync(output, 'utf8') };
+  };
+
+  // CDN pending + record 成功：仍是待验证，不宣布可用。
+  writeFileSync(
+    join(reports, 'signcheck-windows-x64', 'result.json'),
+    JSON.stringify({ skipped: 'cdn-not-ready' }),
+  );
+  let rendered = render({
+    CHANGES: JSON.stringify([{ kind: 'upgrade', key: 'windows-x64', from: '1.0', to: '1.1' }]),
+    UNVERIFIED: JSON.stringify(['windows-x64']),
+    COMPAT_RESULT: 'success',
+    RECORD_RESULT: 'success',
+  });
+  assert.match(rendered.stdout.split('\n')[0], /待验证/);
+  assert.doesNotMatch(rendered.stdout.split('\n')[0], /可用/);
+  assert.match(rendered.output, /CDN 暂未放出该版本/);
+
+  // 单端失败（compat job 失败 → record skipped）：保留各端真实判定，不写可用。
+  writeFileSync(
+    join(reports, 'signcheck-windows-x64', 'result.json'),
+    JSON.stringify({ ok: false, classification: 'rejected', error: 'HOST_ROLE_DENIED' }),
+  );
+  writeFileSync(
+    join(reports, 'signcheck-linux-x64', 'result.json'),
+    JSON.stringify({ ok: true, report: { pathUsed: 'sign-core' } }),
+  );
+  rendered = render({
+    CHANGES: JSON.stringify([
+      { kind: 'upgrade', key: 'windows-x64', from: '1.0', to: '1.1' },
+      { kind: 'upgrade', key: 'linux-x64', from: '1.0', to: '1.1' },
+    ]),
+    UNVERIFIED: JSON.stringify(['windows-x64', 'linux-x64']),
+    COMPAT_RESULT: 'failure',
+    RECORD_RESULT: 'skipped',
+  });
+  assert.match(rendered.stdout.split('\n')[0], /验证失败/);
+  assert.match(rendered.output, /Windows x64：❌ 被拒绝/);
+  assert.match(rendered.output, /Linux x64：✅ 通过（签名函数降级）/);
+  assert.match(rendered.output, /版本登记/);
+  assert.match(rendered.output, /未完成/);
+
+  // 同版本换包重试：重试平台保留原有展示，不误报可用。
+  writeFileSync(
+    join(reports, 'signcheck-windows-x64', 'result.json'),
+    JSON.stringify({ skipped: 'cdn-not-ready' }),
+  );
+  rendered = render({
+    CHANGES: '[]',
+    UNVERIFIED: JSON.stringify(['windows-x64']),
+    VERSIONS: JSON.stringify({ 'windows-x64': { version: '9.9.38' } }),
+    COMPAT_RESULT: 'success',
+    RECORD_RESULT: 'success',
+  });
+  assert.match(rendered.output, /重试 `9\.9\.38`/);
+  assert.match(rendered.stdout.split('\n')[0], /待验证/);
+  assert.doesNotMatch(rendered.stdout.split('\n')[0], /可用/);
+
+  // 无升级（无变化、无 pending）不发“可用”新版通知正文。
+  rendered = render({
+    CHANGES: '[]',
+    UNVERIFIED: '[]',
+    COMPAT_RESULT: 'success',
+    RECORD_RESULT: 'success',
+  });
+  assert.match(rendered.stdout, /本轮没有探测到新版本/);
+  assert.doesNotMatch(rendered.stdout, /可用/);
 });

@@ -584,6 +584,7 @@ jobs:
           UNVERIFIED: ${{ needs.refresh.outputs.unverified }}
           VERSIONS: ${{ needs.refresh.outputs.versions }}
           COMPAT_RESULT: ${{ needs.compat.result }}
+          RECORD_RESULT: ${{ needs.record.result }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           VERSIONS_URL: ${{ github.server_url }}/${{ github.repository }}/blob/main/versions/latest.json
         run: node scripts/qq-version-report.mjs
