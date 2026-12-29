@@ -291,6 +291,7 @@ export class ClientStateStore {
     section: ClientStateChange['section'],
     retired: string[] = [],
     draftKey?: string,
+    changedKeys?: readonly string[],
   ) {
     retired.push(...this.externalize(state));
     state.revision++;
@@ -300,9 +301,15 @@ export class ClientStateStore {
     mkdirSync(dirname(this.path), { recursive: true });
     writeFileAtomicSync(this.path, data);
     for (const path of retired) this.removeDraftFile(path);
+    const keys = changedKeys?.length ? [...new Set(changedKeys)] : undefined;
     for (const listener of this.listeners) {
       try {
-        listener({ revision: state.revision, section, ...(draftKey ? { draftKey } : {}) });
+        listener({
+          revision: state.revision,
+          section,
+          ...(draftKey ? { draftKey } : {}),
+          ...(keys ? { changedKeys: keys } : {}),
+        });
       } catch (error) {
         getLogger().child({ scope: 'client-state' }).warn('状态已提交，订阅通知失败', { error });
       }
@@ -442,7 +449,7 @@ export class ClientStateStore {
     }
     if (Object.keys(rows).length > 16384) throw new Error('账号状态超过容量限制');
     state.records[namespace] = rows;
-    return this.commit(state, namespace);
+    return this.commit(state, namespace, [], undefined, Object.keys(patch));
   }
   setDirectoryReadState(targets: readonly { key: string; position: string }[], unread: boolean) {
     const state = this.read();
@@ -462,7 +469,12 @@ export class ClientStateStore {
         changes.push({ key, before, after });
       }
     }
-    if (changes.length) this.commitDirectoryReads(state, rows);
+    if (changes.length)
+      this.commitDirectoryReads(
+        state,
+        rows,
+        changes.map((change) => change.key),
+      );
     return changes;
   }
 
@@ -470,20 +482,26 @@ export class ClientStateStore {
     const state = this.read();
     const rows = { ...state.records.reads };
     let restored = 0;
+    const keys: string[] = [];
     for (const { key, before, after } of changes) {
       const actual = directoryReadEntry(rows, key);
       if (actual.position !== after.position || actual.marker !== after.marker) continue;
       writeDirectoryReadEntry(rows, key, before);
       restored += 1;
+      keys.push(key);
     }
-    if (restored) this.commitDirectoryReads(state, rows);
+    if (restored) this.commitDirectoryReads(state, rows, keys);
     return restored;
   }
 
-  private commitDirectoryReads(state: State, rows: Record<string, unknown>) {
+  private commitDirectoryReads(
+    state: State,
+    rows: Record<string, unknown>,
+    changedKeys?: readonly string[],
+  ) {
     if (Object.keys(rows).length > 16384) throw new Error('账号状态超过容量限制');
     state.records.reads = rows;
-    this.commit(state, 'reads');
+    this.commit(state, 'reads', [], undefined, changedKeys);
   }
   draft(key: string): SharedDraft {
     return this.readDraft(this.read(), key);

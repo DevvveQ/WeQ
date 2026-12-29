@@ -53,6 +53,7 @@ import type {
   MailDetail,
   MailEvent,
   MailFolder,
+  MailMutation,
   MailPage as MailPageData,
   MailStatus,
   MailSummary,
@@ -112,6 +113,100 @@ function newestArrival(previous: MailSummary[], incoming: MailSummary[]): string
       newest = item;
   }
   return newest?.id;
+}
+
+function applyMailMutationToPage(
+  current: MailPageData,
+  mutation: Pick<MailMutation, 'action' | 'ids'>,
+  context: { folderId: number; unreadOnly: boolean },
+): MailPageData {
+  const idSet = new Set(mutation.ids);
+  if (!idSet.size || !current.items.some((item) => idSet.has(item.id))) return current;
+  if (mutation.action === 'read') {
+    if (context.unreadOnly) {
+      let removed = 0;
+      let removedUnread = 0;
+      const items = current.items.filter((item) => {
+        if (!idSet.has(item.id)) return true;
+        removed += 1;
+        if (item.unread) removedUnread += 1;
+        return false;
+      });
+      return {
+        ...current,
+        items,
+        total: Math.max(0, current.total - removed),
+        unread: Math.max(0, current.unread - removedUnread),
+      };
+    }
+    let delta = 0;
+    const items = current.items.map((item) => {
+      if (!idSet.has(item.id) || !item.unread) return item;
+      delta += 1;
+      return { ...item, unread: false };
+    });
+    return delta ? { ...current, items, unread: Math.max(0, current.unread - delta) } : current;
+  }
+  if (mutation.action === 'unread') {
+    let delta = 0;
+    const items = current.items.map((item) => {
+      if (!idSet.has(item.id) || item.unread) return item;
+      delta += 1;
+      return { ...item, unread: true };
+    });
+    return delta ? { ...current, items, unread: current.unread + delta } : current;
+  }
+  if (mutation.action === 'star') {
+    let changed = false;
+    const items = current.items.map((item) => {
+      if (!idSet.has(item.id) || item.starred) return item;
+      changed = true;
+      return { ...item, starred: true };
+    });
+    return changed ? { ...current, items } : current;
+  }
+  if (mutation.action === 'unstar') {
+    if (context.folderId === 2) {
+      let removed = 0;
+      let removedUnread = 0;
+      const items = current.items.filter((item) => {
+        if (!idSet.has(item.id)) return true;
+        removed += 1;
+        if (item.unread) removedUnread += 1;
+        return false;
+      });
+      return {
+        ...current,
+        items,
+        total: Math.max(0, current.total - removed),
+        unread: Math.max(0, current.unread - removedUnread),
+      };
+    }
+    let changed = false;
+    const items = current.items.map((item) => {
+      if (!idSet.has(item.id) || !item.starred) return item;
+      changed = true;
+      return { ...item, starred: false };
+    });
+    return changed ? { ...current, items } : current;
+  }
+  if (mutation.action === 'trash' && context.folderId !== 5) {
+    let removed = 0;
+    let removedUnread = 0;
+    const items = current.items.filter((item) => {
+      if (!idSet.has(item.id)) return true;
+      removed += 1;
+      if (item.unread) removedUnread += 1;
+      return false;
+    });
+    return {
+      ...current,
+      items,
+      total: Math.max(0, current.total - removed),
+      unread: Math.max(0, current.unread - removedUnread),
+    };
+  }
+  return current;
 }
 
 function folderIcon(id: number) {
@@ -268,6 +363,17 @@ export function MailPage({
     id: string;
     revision: number;
   } | null>(null);
+  const lastEpoch = useRef<string | undefined>(undefined);
+  const lastStatusVersion = useRef(-1);
+  const lastFoldersVersion = useRef(-1);
+  const syncEpoch = useCallback((epoch?: string) => {
+    if (!epoch || lastEpoch.current === epoch) return;
+    lastEpoch.current = epoch;
+    lastStatusVersion.current = -1;
+    lastFoldersVersion.current = -1;
+  }, []);
+  const revisionRef = useRef(revision);
+  revisionRef.current = revision;
   composeVisible.current = showCompose;
   const ready = status.state === 'ready';
   const headKey = JSON.stringify([folderId, unreadOnly, keyword]);
@@ -392,14 +498,67 @@ export function MailPage({
     }
   }, [api]);
 
+  const applyLocalMutation = useCallback(
+    (mutation: Pick<MailMutation, 'action' | 'ids' | 'folders'>, version?: number) => {
+      const idSet = new Set(mutation.ids);
+      setPage((current) => applyMailMutationToPage(current, mutation, { folderId, unreadOnly }));
+      if (listHead.current?.api === api && listHead.current.key === headKey) {
+        const nextHead = applyMailMutationToPage(
+          { ...emptyPage, items: listHead.current.items },
+          mutation,
+          { folderId, unreadOnly },
+        );
+        listHead.current = { ...listHead.current, items: nextHead.items };
+      }
+      if (mutation.action === 'trash') {
+        setSelectedId((current) => (current && idSet.has(current) ? null : current));
+        setDetail((current) => (current && idSet.has(current.id) ? null : current));
+        setChecked((current) => current.filter((id) => !idSet.has(id)));
+      } else {
+        setDetail((current) =>
+          current && idSet.has(current.id)
+            ? {
+                ...current,
+                ...(mutation.action === 'star' || mutation.action === 'unstar'
+                  ? { starred: mutation.action === 'star' }
+                  : { unread: mutation.action === 'unread' }),
+              }
+            : current,
+        );
+      }
+      if (mutation.folders && (version === undefined || version >= lastFoldersVersion.current)) {
+        if (version !== undefined) lastFoldersVersion.current = version;
+        loadedFolders.current = { api, revision: revisionRef.current };
+        setFolders(mutation.folders);
+      }
+    },
+    [api, folderId, headKey, setSelectedId, unreadOnly],
+  );
+
   const handleMailEvent = useStableCallback((event: MailEvent) => {
-    if (event.type === 'status' && event.status) setStatus(event.status);
-    if (event.type === 'new-mail' || event.type === 'changed')
+    syncEpoch(event.epoch ?? event.status?.epoch);
+    if (event.type === 'status' && event.status) {
+      if (event.status.version !== undefined && event.status.version < lastStatusVersion.current)
+        return;
+      if (event.status.version !== undefined) lastStatusVersion.current = event.status.version;
+      setStatus(event.status);
+    } else if (event.type === 'folders' && event.folders) {
+      if (event.version !== undefined && event.version < lastFoldersVersion.current) return;
+      if (event.version !== undefined) lastFoldersVersion.current = event.version;
+      loadedFolders.current = { api, revision: revisionRef.current };
+      setFolders(event.folders);
+    } else if (event.type === 'mutation' && event.mutation) {
+      applyLocalMutation(event.mutation, event.version);
+    } else if (event.type === 'new-mail' || event.type === 'changed') {
       setRevision((current) => current + 1);
+    }
   });
   useEffect(() => {
     let alive = true;
     mounted.current = true;
+    lastEpoch.current = undefined;
+    lastStatusVersion.current = -1;
+    lastFoldersVersion.current = -1;
     const unsubscribe = api.subscribe((event) => {
       if (alive) handleMailEvent(event);
     });
@@ -407,6 +566,9 @@ export function MailPage({
       .status()
       .then((value) => {
         if (!alive) return;
+        syncEpoch(value.epoch);
+        if (value.version !== undefined && value.version < lastStatusVersion.current) return;
+        if (value.version !== undefined) lastStatusVersion.current = value.version;
         if (value.state === 'ready') setStatus(value);
         else void connect();
       })
@@ -420,7 +582,7 @@ export function MailPage({
       api.dispose();
       download.current?.abort();
     };
-  }, [api, connect, handleMailEvent]);
+  }, [api, connect, handleMailEvent, syncEpoch]);
   useEffect(() => {
     if (!ready) loadedList.current = null;
     const manual = pendingListRefresh.current === headKey && ready && activity.enabled;
@@ -521,9 +683,15 @@ export function MailPage({
     if (!ready || !activity.enabled) return;
     if (loadedFolders.current?.api === api && loadedFolders.current.revision === revision) return;
     const controller = new AbortController();
+    const startedEpoch = lastEpoch.current;
+    const startedFoldersVersion = lastFoldersVersion.current;
     void readWithRetry(() => api.folders(controller.signal), controller.signal)
       .then((value) => {
-        if (!controller.signal.aborted) {
+        if (
+          !controller.signal.aborted &&
+          lastEpoch.current === startedEpoch &&
+          lastFoldersVersion.current === startedFoldersVersion
+        ) {
           loadedFolders.current = { api, revision };
           setFolders(value);
         }
@@ -633,22 +801,17 @@ export function MailPage({
     try {
       await api.action(ids, action);
       if (mounted.current) {
-        if (action === 'trash') {
-          setSelectedId((current) => (current && ids.includes(current) ? null : current));
-          setDetail((current) => (current && ids.includes(current.id) ? null : current));
-        } else
-          setDetail((current) =>
-            current && ids.includes(current.id)
-              ? {
-                  ...current,
-                  ...(action === 'star' || action === 'unstar'
-                    ? { starred: action === 'star' }
-                    : { unread: action === 'unread' }),
-                }
-              : current,
-          );
+        const remainingVisible = page.items.filter((item) => !ids.includes(item.id)).length;
+        applyLocalMutation({ action, ids });
         setChecked((current) => current.filter((id) => !ids.includes(id)));
-        setRevision((value) => value + 1);
+        const removesVisibleRows =
+          (action === 'trash' && folderId !== 5) ||
+          (action === 'read' && unreadOnly) ||
+          (action === 'unstar' && folderId === 2);
+        // 仅在操作清空当前筛选页且后续仍有页时补拉一页，避免常规标已读/星标触发整表重拉。
+        if (removesVisibleRows && remainingVisible === 0 && page.hasMore) {
+          setRevision((value) => value + 1);
+        }
       }
     } catch (error) {
       if (mounted.current) setError(mailError(error));

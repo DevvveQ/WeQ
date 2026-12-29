@@ -93,6 +93,10 @@ export interface MailStatus {
   notifications: boolean;
   lastSync: number | null;
   error: string | null;
+  /** 单调递增状态版本，防乱序 HTTP status 与推送回灌旧状态。 */
+  version?: number;
+  /** 后端邮箱服务实例标识，服务重启重建实例时允许版本序列重置。 */
+  epoch?: string;
 }
 
 export interface MailNotice {
@@ -102,10 +106,23 @@ export interface MailNotice {
   folderId: number;
 }
 
+export interface MailMutation {
+  action: MailAction;
+  ids: string[];
+  /** 已有可靠文件夹基线时随写操作一并下发更新后的文件夹计数，避免重拉整个文件夹列表。 */
+  folders?: MailFolder[];
+}
+
 export interface MailEvent {
-  type: 'status' | 'changed' | 'new-mail' | 'open';
+  type: 'status' | 'changed' | 'new-mail' | 'open' | 'mutation' | 'folders';
   status?: MailStatus;
   notice?: MailNotice;
+  mutation?: MailMutation;
+  folders?: MailFolder[];
+  /** 单调递增状态版本，防乱序响应或推送回灌旧状态。 */
+  version?: number;
+  /** 后端邮箱服务实例标识，用于区分重启后的新版本序列。 */
+  epoch?: string;
 }
 
 export type MailAction = 'read' | 'unread' | 'star' | 'unstar' | 'trash';

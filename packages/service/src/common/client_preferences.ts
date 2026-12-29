@@ -399,5 +399,7 @@ export interface ClientStateChange {
   revision: number;
   section: 'preferences' | StateNamespace | 'drafts' | 'assistantSessions';
   draftKey?: string;
+  /** 账号记录分区的定向变更键（例如 reads 下的目录键），供订阅端按作用域精确刷新。 */
+  changedKeys?: string[];
   settings?: SettingsChange;
 }

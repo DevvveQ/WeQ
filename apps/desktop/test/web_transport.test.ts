@@ -457,3 +457,75 @@ it('网关返回非 JSON 错误或截断 JSON 时保留 HTTP 状态并提示可�
     error: '与电脑的连接暂时中断，请稍后重试。',
   });
 });
+
+it('真实 HTTP 回环中慢邮箱查询独立发送，不拖住同批轻量状态/通知/公告读取', async () => {
+  let releaseMail!: () => void;
+  const heldMail = new Promise<void>((resolve) => {
+    releaseMail = resolve;
+  });
+  const t = initTRPC.create();
+  const router = t.router({
+    mail: t.router({
+      folders: t.procedure.query(async () => {
+        await heldMail;
+        return [{ id: 1, unread: 1 }];
+      }),
+      list: t.procedure.query(async () => {
+        await heldMail;
+        return { items: [], page: 0, total: 0, unread: 0, hasMore: false };
+      }),
+      status: t.procedure.query(() => ({ state: 'ready', unread: 1 })),
+      preferences: t.procedure.query(() => ({ showUnread: true })),
+    }),
+    announcements: t.router({
+      list: t.procedure.query(() => ({ unread: 0, entries: [] })),
+    }),
+  });
+  const handle = createTrpcHandler(router);
+  const requests: string[] = [];
+  const server = createServer((req, res) => {
+    requests.push(req.url ?? '');
+    handle(req, res);
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address();
+  if (!address || typeof address === 'string') throw new Error('缺少测试监听地址');
+  const origin = `http://127.0.0.1:${address.port}`;
+  const realFetch = globalThis.fetch;
+  vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) =>
+    realFetch(new URL(input instanceof Request ? input.url : input, origin), init),
+  );
+  const { createLinks } = await import('../src/renderer/src/trpc/transport.web');
+  const client = createTRPCUntypedClient({ links: createLinks() });
+  const slowFolders = client.query('mail.folders');
+  const slowList = client.query('mail.list');
+  const fastResults: string[] = [];
+  const fastQueries = Promise.all([
+    client.query('mail.status').then(() => fastResults.push('mail.status')),
+    client.query('mail.preferences').then(() => fastResults.push('mail.preferences')),
+    client.query('announcements.list').then(() => fastResults.push('announcements.list')),
+  ]);
+  try {
+    await vi.waitFor(() =>
+      expect(new Set(fastResults)).toEqual(
+        new Set(['mail.status', 'mail.preferences', 'announcements.list']),
+      ),
+    );
+    // mail.folders 与 mail.list 各自独立发送，不与轻量查询共享同一批次
+    expect(requests.some((url) => url.includes('mail.folders') && !url.includes('batch=1'))).toBe(
+      true,
+    );
+    expect(requests.some((url) => url.includes('mail.list') && !url.includes('batch=1'))).toBe(
+      true,
+    );
+    releaseMail();
+    await expect(slowFolders).resolves.toEqual([{ id: 1, unread: 1 }]);
+    await expect(slowList).resolves.toMatchObject({ total: 0 });
+    await fastQueries;
+  } finally {
+    releaseMail();
+    await Promise.allSettled([slowFolders, slowList, fastQueries]);
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});

@@ -56,6 +56,8 @@ export function AnnouncementCenter({
   const allowed = bannerAllowed || systemAllowed;
   const showBadge = useClientPreferences(() => preferenceValue('showOfficialAnnouncementBadge'));
   const utils = trpc.useUtils();
+  const lastChangeRef = useRef<number | null>(null);
+  const previousAllowedRef = useRef<boolean | null>(null);
   const query = trpc.announcements.list.useQuery(undefined, {
     enabled: active,
     retry: false,
@@ -64,13 +66,31 @@ export function AnnouncementCenter({
   });
   trpc.announcements.changed.useSubscription(undefined, {
     enabled: active,
-    onData: () => {
+    onData: (event) => {
+      const revision = typeof event === 'number' ? event : event.revision;
+      const kind =
+        typeof event === 'number'
+          ? lastChangeRef.current === null
+            ? 'initial'
+            : 'feed'
+          : event.kind;
+      const prev = lastChangeRef.current;
+      lastChangeRef.current = revision;
+      // 订阅首帧仅建立基线，避免与挂载时的 announcements.list 查询重复拉取。
+      if (kind === 'initial' || prev === null) return;
       void utils.announcements.list.invalidate();
-      void utils.announcements.detail.invalidate();
+      // 已读/关闭横幅等回执变更不改正文，避免无关重拉 announcements.detail。
+      if (kind === 'feed') void utils.announcements.detail.invalidate();
     },
   });
   useEffect(() => {
-    if (active && allowed) void utils.announcements.list.invalidate();
+    if (!active) {
+      previousAllowedRef.current = null;
+      return;
+    }
+    const previous = previousAllowedRef.current;
+    previousAllowedRef.current = allowed;
+    if (previous === false && allowed) void utils.announcements.list.invalidate();
   }, [active, allowed, utils]);
 
   const close = useCallback(() => setSelection(null), []);

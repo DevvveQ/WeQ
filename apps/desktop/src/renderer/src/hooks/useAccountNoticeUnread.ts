@@ -3,6 +3,7 @@ import { client } from '../trpc/client';
 import {
   mergeNoticeSeen,
   newerGroupNoticeRead,
+  sameNoticeSeenState,
   type GroupNoticeRead,
   type NoticeReadSnapshot,
   type NoticeSeenState,
@@ -36,8 +37,11 @@ export function useAccountNoticeUnread(
     let active = true;
     let pending: NoticeSeenState | null = null;
     let writing = false;
+    let hasSnapshot = false;
+    let subscriptionHealthy = false;
     const receive = (snapshot: NoticeReadSnapshot | null) => {
       if (!active) return;
+      hasSnapshot = true;
       setRemote((previous) => {
         const current = previous?.key === scope ? previous : null;
         const state =
@@ -51,7 +55,7 @@ export function useAccountNoticeUnread(
           current &&
           normal === known?.normal &&
           filtered === known?.filtered &&
-          JSON.stringify(current.state) === JSON.stringify(state)
+          sameNoticeSeenState(current.state, state)
         )
           return current;
         return {
@@ -81,6 +85,14 @@ export function useAccountNoticeUnread(
     return {
       binding,
       receive,
+      onSubscriptionData: (snapshot: NoticeReadSnapshot | null) => {
+        subscriptionHealthy = true;
+        receive(snapshot);
+      },
+      onSubscriptionError: () => {
+        subscriptionHealthy = false;
+      },
+      needsSnapshot: () => !hasSnapshot || !subscriptionHealthy,
       flush,
       start: () => {
         active = true;
@@ -97,26 +109,38 @@ export function useAccountNoticeUnread(
   useEffect(() => {
     if (!transport) return;
     transport.start();
-    const refresh = () => {
+    const fetchSnapshot = () => {
       void client.account.noticeRead.snapshot
         .query(transport.binding)
         .then(transport.receive, (error) => {
           console.error('[notice-read] 读取已读失败', error);
         });
+    };
+    const refresh = (force = false) => {
+      // 实时订阅健康且已有基线时不再因焦点或 30s 定时器重复拉取整份已读快照，仅补刷待提交写入。
+      if (force || transport.needsSnapshot()) fetchSnapshot();
       void transport.flush();
     };
+    const onFocus = () => refresh(false);
     const sub = client.account.noticeRead.changed.subscribe(transport.binding, {
-      onData: transport.receive,
-      onError: (error) => console.error('[notice-read] 订阅失败', error),
+      onData: transport.onSubscriptionData,
+      onError: (error) => {
+        transport.onSubscriptionError();
+        console.error('[notice-read] 订阅失败', error);
+      },
     });
-    refresh();
-    const timer = window.setInterval(refresh, 30_000);
-    window.addEventListener('focus', refresh);
+    // 若订阅尚未同步推送首帧，则补一次快照读取（不阻断已有推送）。
+    refresh(false);
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'hidden') return;
+      refresh(false);
+    }, 30_000);
+    window.addEventListener('focus', onFocus);
     return () => {
       transport.dispose();
       sub.unsubscribe();
       window.clearInterval(timer);
-      window.removeEventListener('focus', refresh);
+      window.removeEventListener('focus', onFocus);
     };
   }, [transport]);
   const sync = useMemo(

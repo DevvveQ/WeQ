@@ -11,6 +11,12 @@ import type {
   MailStatus,
 } from '@weq/service/mail';
 import { client } from '../../trpc/client';
+import {
+  cachedMailStatus,
+  mailFoldersVersion,
+  rememberMailFolders,
+  subscribeMailEvents,
+} from '../../lib/mailSessionHub';
 import { IS_WEB } from '../../lib/target.shared';
 import { pickAccountFile } from '../../lib/accountFilePicker';
 import {
@@ -72,14 +78,24 @@ export function createMailApi(selfUin: string): MailApi {
     }
   }
   return {
-    status: () => client.mail.status.query({ selfUin }),
+    status: () => {
+      const cached = cachedMailStatus(selfUin);
+      return cached ? Promise.resolve(cached) : client.mail.status.query({ selfUin });
+    },
     connect: (signal) =>
       request((requestId) => client.mail.connect.mutate({ selfUin, requestId }), signal),
     disconnect: async () => {
       await client.mail.disconnect.mutate({ selfUin });
     },
-    folders: (signal) =>
-      request((requestId) => client.mail.folders.query({ selfUin, requestId }), signal),
+    folders: async (signal) => {
+      const startedVersion = mailFoldersVersion(selfUin);
+      const result = await request(
+        (requestId) => client.mail.folders.query({ selfUin, requestId }),
+        signal,
+      );
+      rememberMailFolders(selfUin, result, startedVersion);
+      return result;
+    },
     list: (input, signal) =>
       request(
         (requestId) =>
@@ -165,10 +181,7 @@ export function createMailApi(selfUin: string): MailApi {
       client.mail.saveAttachment.mutate({ selfUin, id, savePolicy, expectedAccountConfigId }),
     exportMessages: (ids, savePolicy, expectedAccountConfigId) =>
       client.mail.exportMessages.mutate({ selfUin, ids, savePolicy, expectedAccountConfigId }),
-    subscribe: (listener) => {
-      const subscription = client.mail.events.subscribe({ selfUin }, { onData: listener });
-      return () => subscription.unsubscribe();
-    },
+    subscribe: (listener) => subscribeMailEvents(selfUin, listener),
     openLink: async (url) => {
       if (IS_WEB) {
         window.open(url, '_blank', 'noopener,noreferrer');

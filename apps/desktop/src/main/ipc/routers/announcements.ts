@@ -23,6 +23,14 @@ export const announcementsRouter = router({
     .input(id)
     .mutation(({ input }) => getAnnouncements().dismissBanner(input)),
   changed: procedure.subscription(() =>
-    observable<number>((emit) => getAnnouncements().subscribe((value) => emit.next(value))),
+    observable<{ revision: number; kind: 'initial' | 'feed' | 'receipt' }>((emit) => {
+      const announcements = getAnnouncements();
+      let initial = true;
+      return announcements.subscribe((revision) => {
+        const kind = initial ? 'initial' : announcements.changeKind();
+        initial = false;
+        emit.next({ revision, kind });
+      });
+    }),
   ),
 });

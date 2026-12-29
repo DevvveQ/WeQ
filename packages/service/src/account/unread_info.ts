@@ -143,6 +143,9 @@ export class UnreadInfoService {
   >();
   private refining?: Promise<void>;
   private loading?: Promise<void>;
+  private readonly pendingTargeted = new Map<string, UnreadInfoTarget>();
+  private targetedTimer?: ReturnType<typeof setTimeout>;
+  private targetedLoading?: Promise<void>;
   private updatedAt = 0;
   private lastReadStartedAt = Number.NEGATIVE_INFINITY;
   private dirty = true;
@@ -516,7 +519,115 @@ export class UnreadInfoService {
   }
 
   async observeNewMessages(change: NewMessages): Promise<void> {
+    if (this.disposed) return;
+    const targets = new Map<string, UnreadInfoTarget>();
+    for (const row of change.c2c) {
+      if (row.targetUid)
+        targets.set(this.key({ chatType: 1, uid: row.targetUid }), {
+          chatType: 1,
+          uid: row.targetUid,
+        });
+    }
+    for (const row of change.group) {
+      if (row.targetGroupCode)
+        targets.set(this.key({ chatType: 2, uid: row.targetGroupCode }), {
+          chatType: 2,
+          uid: row.targetGroupCode,
+        });
+    }
+    for (const row of change.dataline ?? []) {
+      if (row.targetUid)
+        targets.set(this.key({ chatType: row.chatType, uid: row.targetUid }), {
+          chatType: row.chatType,
+          uid: row.targetUid,
+        });
+    }
+    // 已有基线且存在活跃监听且变更范围明确时，直接增量读受影响会话（绕过 750ms 整快照合并节流）。
+    if (
+      this.countListeners.size > 0 &&
+      targets.size > 0 &&
+      targets.size <= 64 &&
+      this.updatedAt > 0
+    ) {
+      this.observedFiles.add(change.file);
+      for (const [peer, target] of targets) {
+        this.targets.set(peer, target);
+        this.pendingTargeted.set(peer, target);
+      }
+      this.scheduleTargetedSnapshot();
+      return;
+    }
     this.invalidateMessageFile(change.file);
+  }
+
+  private scheduleTargetedSnapshot(): void {
+    if (this.disposed || !this.pendingTargeted.size || this.targetedTimer || this.targetedLoading)
+      return;
+    this.targetedTimer = setTimeout(() => {
+      this.targetedTimer = undefined;
+      void this.refreshTargetedSnapshots();
+    }, CHANGE_COALESCE_MS);
+    this.targetedTimer.unref?.();
+  }
+
+  private async refreshTargetedSnapshots(): Promise<void> {
+    if (this.disposed || this.targetedLoading || !this.pendingTargeted.size) return;
+    const batch = [...this.pendingTargeted.values()].slice(0, 64);
+    for (const target of batch) this.pendingTargeted.delete(this.key(target));
+    const resetRevision = this.localResetRevision;
+    const before = new Map(
+      batch.map((target) => {
+        const peer = this.key(target);
+        return [
+          peer,
+          { version: this.targetVersions.get(peer), snapshot: this.snapshots.get(peer) },
+        ];
+      }),
+    );
+    const run = (async () => {
+      try {
+        const rows = await withDatabasePriority(
+          'interactive',
+          () => this.session.unreadInfo.getUnreadInfos(batch),
+          this.reads.signal,
+        );
+        if (this.disposed) return;
+        await this.applySnapshots(
+          rows.filter(
+            (row) =>
+              !row.readError &&
+              (this.sequenceRefreshes.has(row.peer) ||
+                this.isDeviceSnapshot(row) ||
+                !sameUnreadSnapshot(this.snapshots.get(row.peer), row)),
+          ),
+          (row) => {
+            const previous = before.get(row.peer);
+            return (
+              resetRevision === this.localResetRevision &&
+              previous !== undefined &&
+              previous.version === this.targetVersions.get(row.peer) &&
+              previous.snapshot === this.snapshots.get(row.peer)
+            );
+          },
+          'background',
+        );
+        if (this.disposed) return;
+        this.reconcileLiveUnread(rows);
+        this.reconcileProxyReads();
+        void this.local.flush().catch((error) => console.error('[unread] 操作保存失败', error));
+        void this.important
+          .flush()
+          .catch((error) => console.error('[unread] 重要消息保存失败', error));
+      } catch {
+        // 定向读取失败时回退到常规整快照校准，保证不丢未读更新。
+        this.invalidate();
+      }
+    })().finally(() => {
+      if (this.targetedLoading === run) this.targetedLoading = undefined;
+      if (!this.disposed && this.pendingTargeted.size) this.scheduleTargetedSnapshot();
+    });
+    this.targetedLoading = run;
+    return run;
   }
 
   /** 发送缓存写入后，即使 QQ 小表未变也重算对应会话。 */
@@ -556,13 +667,18 @@ export class UnreadInfoService {
     this.disposed = true;
     if (this.refreshTimer) clearInterval(this.refreshTimer);
     if (this.changeTimer) clearTimeout(this.changeTimer);
+    if (this.targetedTimer) clearTimeout(this.targetedTimer);
     if (this.retryTimer) clearTimeout(this.retryTimer);
+    this.pendingTargeted.clear();
     this.writes.clear();
     this.countSource?.clear();
     this.countListeners.clear();
     this.viewedReplies.clear();
     this.pushedUnread.clear();
     this.pendingRefinements.clear();
+    if (this.targetedTimer) clearTimeout(this.targetedTimer);
+    this.targetedTimer = undefined;
+    this.pendingTargeted.clear();
     this.clearProxyReads();
     this.reads.abort();
     this.cancelReports();
@@ -712,6 +828,9 @@ export class UnreadInfoService {
     this.localResetRevision++;
     this.cancelReports();
     this.writes.clear();
+    if (this.targetedTimer) clearTimeout(this.targetedTimer);
+    this.targetedTimer = undefined;
+    this.pendingTargeted.clear();
     clearTimeout(this.retryTimer);
     this.retryTimer = undefined;
     for (const [key, version] of this.targetVersions) this.targetVersions.set(key, version + 1);
@@ -742,6 +861,9 @@ export class UnreadInfoService {
     this.viewedReplies.clear();
     this.pushedUnread.clear();
     this.pendingRefinements.clear();
+    if (this.targetedTimer) clearTimeout(this.targetedTimer);
+    this.targetedTimer = undefined;
+    this.pendingTargeted.clear();
     this.clearProxyReads();
     const targets = [...this.snapshots.values()];
     await this.project(targets);

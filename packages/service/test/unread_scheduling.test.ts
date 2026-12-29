@@ -611,6 +611,62 @@ const fileChange = () => ({
   delta: 1,
   files: [],
 });
+it('observeNewMessages 携带具体会话时直接增量读取目标，绕过 750ms 整快照节流且不覆盖更新的已读写入', async () => {
+  vi.useFakeTimers({
+    toFake: ['Date', 'performance', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'],
+  });
+  const f = fixture();
+  await f.query();
+  const changed = vi.fn();
+  const stop = f.service.onCountsChanged(changed);
+  try {
+    f.service.attachMessageFileWatch();
+    await vi.advanceTimersByTimeAsync(800);
+    f.all.mockClear();
+    f.targeted.mockClear();
+    changed.mockClear();
+
+    // 模拟一次不透明文件变化刚进入 750ms 冷却窗口
+    const file = fileChange();
+    f.service.invalidateMessageFile(file);
+    await vi.advanceTimersByTimeAsync(50);
+    expect(f.all).toHaveBeenCalledTimes(1);
+    f.all.mockClear();
+    f.targeted.mockClear();
+    changed.mockClear();
+
+    // 冷却窗口内收到具体群会话新消息：50ms 内即通过定向 getUnreadInfos 更新，无需等待 750ms 或整表重查
+    f.update([row({ latestSeq: '101' })], false);
+    await f.service.observeNewMessages({
+      file: fileChange(),
+      c2c: [],
+      group: [{ targetGroupCode: '70001' } as never],
+    });
+    await vi.advanceTimersByTimeAsync(60);
+    expect(f.all).not.toHaveBeenCalled();
+    expect(f.targeted).toHaveBeenCalledOnce();
+    expect(f.targeted).toHaveBeenCalledWith([{ chatType: 2, uid: '70001' }]);
+    expect(changed).toHaveBeenCalledWith([target]);
+    expect(f.service.getCachedUnreadInfos([target])[0]?.unreadCount).toBe(11);
+  } finally {
+    stop();
+  }
+
+  // 最后一个监听退出（空闲）后，observeNewMessages 不主动发起定向数据库读取，保留 dirty 待下次查询补读
+  f.all.mockClear();
+  f.targeted.mockClear();
+  f.update([row({ latestSeq: '102' })], false);
+  await f.service.observeNewMessages({
+    file: fileChange(),
+    c2c: [],
+    group: [{ targetGroupCode: '70001' } as never],
+  });
+  await vi.advanceTimersByTimeAsync(200);
+  expect(f.targeted).not.toHaveBeenCalled();
+  expect(f.all).not.toHaveBeenCalled();
+  expect((await f.query())[0]?.unreadCount).toBe(12);
+});
+
 it('一次库文件变化及迟到消息通知共用已经完成的快照', async () => {
   vi.useFakeTimers({
     toFake: ['Date', 'performance', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'],

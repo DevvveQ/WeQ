@@ -5,11 +5,20 @@ import {
   type AutoOnlineCircuitBreaker,
 } from '../../common/auto_online_circuit_breaker';
 import { MailHttp, type MailResponse, type MailTransport } from './http';
-import { MailFailure, MAIL_VERIFICATION_REQUIRED } from './types';
-import { MAIL_ORIGIN, mailEnvelope, mailUnreadCount, text, type MailObject } from './wire';
+import { MailFailure, MAIL_VERIFICATION_REQUIRED, type MailFolder } from './types';
+import {
+  MAIL_ORIGIN,
+  mailEnvelope,
+  mailFolders,
+  mailUnreadCount,
+  text,
+  type MailObject,
+} from './wire';
 
 type MailNative = Pick<NtHelperBinding, 'ptFetchMailSession'>;
 const MAIL_SESSION_ORIGINS = new Set([MAIL_ORIGIN, 'https://mail.qq.com']);
+/** 文件夹权威计数已返回后，慢提醒接口最多额外等待的宽限时间，避免慢提醒拖住有效未读更新。 */
+export const DEFAULT_MAIL_NOTICE_TIMEOUT_MS = 3_000;
 
 function json(response: MailResponse): unknown {
   if (response.status !== 200) throw new MailFailure('network', '邮箱服务暂时不可用。');
@@ -28,15 +37,26 @@ export class MailAuth {
   private refreshing: Promise<void> | null = null;
   private disposed = false;
   readonly transport: MailTransport;
+  private readonly circuitBreaker?: AutoOnlineCircuitBreaker;
+  private readonly noticeTimeoutMs: number;
 
   constructor(
     private readonly nt: MailNative,
     readonly uin: string,
     private readonly onlinePid: () => number | null,
     transport?: MailTransport,
-    private readonly circuitBreaker?: AutoOnlineCircuitBreaker,
+    optionsOrBreaker?:
+      | AutoOnlineCircuitBreaker
+      | { circuitBreaker?: AutoOnlineCircuitBreaker; noticeTimeoutMs?: number },
   ) {
     this.transport = transport ?? new MailHttp();
+    if (optionsOrBreaker && 'assertAllowed' in optionsOrBreaker) {
+      this.circuitBreaker = optionsOrBreaker;
+      this.noticeTimeoutMs = DEFAULT_MAIL_NOTICE_TIMEOUT_MS;
+    } else {
+      this.circuitBreaker = optionsOrBreaker?.circuitBreaker;
+      this.noticeTimeoutMs = optionsOrBreaker?.noticeTimeoutMs ?? DEFAULT_MAIL_NOTICE_TIMEOUT_MS;
+    }
   }
 
   get ready(): boolean {
@@ -164,17 +184,76 @@ export class MailAuth {
     return mailUnreadCount(body.list);
   }
 
+  async mailboxSnapshot(
+    signal?: AbortSignal,
+  ): Promise<{ unread: number | null; folders: MailFolder[] | null }> {
+    const body = await this.cgi('/list/folderlist', {}, { signal });
+    const unread = mailUnreadCount(body.list);
+    return {
+      unread,
+      folders: unread !== null ? mailFolders(body.list) : null,
+    };
+  }
+
   async notificationQuery(signal?: AbortSignal): Promise<MailObject> {
     await this.connect(signal);
-    const [notice, mailbox] = await Promise.allSettled([
-      this.transport
-        .request(`${MAIL_ORIGIN}/qs/list_notify?f=json`, {
-          signal,
-          panelCookie: `p_uin=o${this.uin}; p_skey=${this.panelPskey}`,
-        })
-        .then((response) => mailEnvelope(json(response))),
-      this.mailboxUnread(signal),
-    ]);
+    const noticeController = new AbortController();
+    const forwardAbort = () => noticeController.abort();
+    if (signal?.aborted) noticeController.abort();
+    else signal?.addEventListener('abort', forwardAbort, { once: true });
+
+    let noticeSettled = false;
+    let noticeTimer: ReturnType<typeof setTimeout> | undefined;
+    const clearNoticeTimer = () => {
+      if (noticeTimer !== undefined) {
+        clearTimeout(noticeTimer);
+        noticeTimer = undefined;
+      }
+    };
+
+    const noticePromise = this.transport
+      .request(`${MAIL_ORIGIN}/qs/list_notify?f=json`, {
+        signal: noticeController.signal,
+        panelCookie: `p_uin=o${this.uin}; p_skey=${this.panelPskey}`,
+      })
+      .then((response) => mailEnvelope(json(response)))
+      .finally(() => {
+        noticeSettled = true;
+        clearNoticeTimer();
+      });
+
+    const mailboxPromise = this.mailboxSnapshot(signal).then(
+      (snapshot) => {
+        if (snapshot.unread !== null && !noticeSettled) {
+          if (this.noticeTimeoutMs <= 0) {
+            noticeController.abort();
+          } else {
+            noticeTimer = setTimeout(() => {
+              noticeTimer = undefined;
+              if (!noticeSettled) noticeController.abort();
+            }, this.noticeTimeoutMs);
+            noticeTimer.unref?.();
+          }
+        }
+        return snapshot;
+      },
+      (error) => {
+        if (error instanceof MailFailure && error.businessCode === MAIL_VERIFICATION_REQUIRED) {
+          clearNoticeTimer();
+          noticeController.abort();
+        }
+        throw error;
+      },
+    );
+
+    let notice: PromiseSettledResult<MailObject>;
+    let mailbox: PromiseSettledResult<{ unread: number | null; folders: MailFolder[] | null }>;
+    try {
+      [notice, mailbox] = await Promise.allSettled([noticePromise, mailboxPromise]);
+    } finally {
+      clearNoticeTimer();
+      signal?.removeEventListener('abort', forwardAbort);
+    }
     signal?.throwIfAborted();
     if (this.disposed) throw new MailFailure('auth', '邮箱会话已关闭。');
     if (
@@ -183,18 +262,25 @@ export class MailAuth {
       mailbox.reason.businessCode === MAIL_VERIFICATION_REQUIRED
     )
       throw mailbox.reason;
-    const unread = mailbox.status === 'fulfilled' ? mailbox.value : null;
+    const unread = mailbox.status === 'fulfilled' ? mailbox.value.unread : null;
+    const folders = mailbox.status === 'fulfilled' ? mailbox.value.folders : null;
     if (notice.status === 'rejected') {
       if (unread === null) throw notice.reason;
-      // 提醒票据失效不妨碍邮箱会话同步已读；后续仍补查提醒，不伪造新邮件基线。
+      // 提醒票据失效或慢提醒超时不妨碍邮箱会话同步有效未读；保留游标不伪造新邮件基线。
       return {
         unread,
         mailboxUnread: unread,
+        ...(folders ? { folders } : {}),
         notificationUnavailable: true,
         next_sync_time_interval_sec: 60,
       };
     }
-    return { ...notice.value, mailboxUnread: unread, ...(unread === null ? {} : { unread }) };
+    return {
+      ...notice.value,
+      mailboxUnread: unread,
+      ...(unread === null ? {} : { unread }),
+      ...(folders ? { folders } : {}),
+    };
   }
 
   async downloadCredentials(

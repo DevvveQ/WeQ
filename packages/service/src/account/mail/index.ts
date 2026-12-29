@@ -13,6 +13,7 @@ export type {
   MailExportFilter,
   MailStatus,
   MailEvent,
+  MailMutation,
   MailAction,
   MailNotice,
 } from './types';

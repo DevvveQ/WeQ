@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import type { NtHelperBinding } from '@weq/native';
 import WebSocket from 'ws';
@@ -44,6 +45,7 @@ import {
   mailAddress,
   mailFolders,
   mailSummary,
+  mailUnreadCount,
   type MailObject,
   object,
   parseMailUnread,
@@ -94,6 +96,17 @@ export class QQMailService {
   private cursor = new MailNoticeCursor();
   private noticeQueryPrimed = false;
   private noticeSyncVersion = 0;
+  private stateVersion = 0;
+  private readonly instanceEpoch = randomUUID();
+  private cachedFolders: MailFolder[] | null = null;
+  private readonly mailMeta = new Map<
+    string,
+    { folderId: number; unread: boolean; starred: boolean }
+  >();
+  private readonly confirmedMutations = new Map<
+    string,
+    { version: number; unread?: boolean; starred?: boolean; trashed?: boolean }
+  >();
   private readonly pendingNoticeReads = new Set<string>();
   private readonly pendingUnread = new Map<string, number>();
   private checkingNoticeReads = false;
@@ -170,6 +183,8 @@ export class QQMailService {
       ...this.state,
       unreadPending: this.state.unread === 0 && this.pendingUnread.size > 0,
       showUnread: this.showUnread,
+      version: this.stateVersion,
+      epoch: this.instanceEpoch,
     };
   }
 
@@ -323,10 +338,185 @@ export class QQMailService {
     await this.openSocket();
   }
 
-  private update(patch: Partial<MailStatus>): void {
+  private update(patch: Partial<MailStatus>, version?: number): void {
     if (this.closed) return;
+    if (version !== undefined && version > this.stateVersion) this.stateVersion = version;
     this.state = { ...this.state, ...patch };
     this.events.emit('change', { type: 'status', status: this.status() });
+  }
+
+  private cloneFolders(folders: readonly MailFolder[]): MailFolder[] {
+    return folders.map((folder) => ({ ...folder }));
+  }
+
+  private sameFolders(a: readonly MailFolder[] | null, b: readonly MailFolder[] | null): boolean {
+    if (!a || !b || a.length !== b.length) return false;
+    return a.every((folder, index) => {
+      const other = b[index];
+      return (
+        other !== undefined &&
+        folder.id === other.id &&
+        folder.name === other.name &&
+        folder.unread === other.unread &&
+        folder.total === other.total &&
+        folder.locked === other.locked
+      );
+    });
+  }
+
+  private rememberMeta(
+    id: string,
+    meta: { folderId: number; unread: boolean; starred: boolean },
+  ): void {
+    if (!id || isMailThreadId(id)) return;
+    this.mailMeta.delete(id);
+    this.mailMeta.set(id, { ...meta });
+    if (this.mailMeta.size > 2000) {
+      const first = this.mailMeta.keys().next().value;
+      if (first) this.mailMeta.delete(first);
+    }
+  }
+
+  private recordConfirmedMutation(
+    id: string,
+    version: number,
+    patch: { unread?: boolean; starred?: boolean; trashed?: boolean },
+  ): void {
+    if (!id || isMailThreadId(id)) return;
+    const prev = this.confirmedMutations.get(id);
+    this.confirmedMutations.delete(id);
+    this.confirmedMutations.set(id, { ...prev, ...patch, version });
+    if (this.confirmedMutations.size > 1000) {
+      const first = this.confirmedMutations.keys().next().value;
+      if (first) this.confirmedMutations.delete(first);
+    }
+  }
+
+  private checkAllReadIfNeeded(auth: MailAuth, mailboxUnread: number): void {
+    if (this.onAllRead && this.checkAllRead) {
+      this.checkAllRead = false;
+      if (mailboxUnread === 0) {
+        // 取得公众号水位后再核一次，避免把期间新到的提醒标为已读。
+        void this.onAllRead(
+          async () =>
+            this.auth === auth && (await this.scoped((current) => current.mailboxUnread())) === 0,
+        ).catch(() => undefined);
+      }
+    }
+  }
+
+  private applyConfirmedMutation(rawIds: readonly string[], action: MailAction): void {
+    const ids = [...new Set(rawIds)].filter(Boolean);
+    if (!ids.length || this.closed) return;
+    let unreadDelta = 0;
+    const folderUnreadDeltas = new Map<number, number>();
+    const folderTotalDeltas = new Map<number, number>();
+    const addDelta = (map: Map<number, number>, folderId: number, delta: number) => {
+      if (!folderId || !delta) return;
+      map.set(folderId, (map.get(folderId) ?? 0) + delta);
+    };
+    let unknownCountImpact = false;
+    const version = ++this.stateVersion;
+    // 推进同步版本，阻断早于本次写入启动的在途 syncNotice/folders 回灌旧计数。
+    this.noticeSyncVersion++;
+
+    for (const id of ids) {
+      if (isMailThreadId(id)) {
+        if (action === 'read' || action === 'unread' || action === 'trash') {
+          unknownCountImpact = true;
+        }
+        continue;
+      }
+      if (action === 'read') this.recordConfirmedMutation(id, version, { unread: false });
+      else if (action === 'unread') this.recordConfirmedMutation(id, version, { unread: true });
+      else if (action === 'star') this.recordConfirmedMutation(id, version, { starred: true });
+      else if (action === 'unstar') this.recordConfirmedMutation(id, version, { starred: false });
+      else if (action === 'trash')
+        this.recordConfirmedMutation(id, version, { trashed: true, starred: false });
+
+      const meta = this.mailMeta.get(id);
+      if (!meta?.folderId) {
+        if (action === 'read' || action === 'unread' || action === 'trash') {
+          unknownCountImpact = true;
+        }
+        continue;
+      }
+      if (action === 'read') {
+        if (meta.unread) {
+          meta.unread = false;
+          if (isMailUnreadFolder(meta.folderId)) unreadDelta -= 1;
+          addDelta(folderUnreadDeltas, meta.folderId, -1);
+          if (meta.starred) addDelta(folderUnreadDeltas, 2, -1);
+        }
+      } else if (action === 'unread') {
+        if (!meta.unread) {
+          meta.unread = true;
+          if (isMailUnreadFolder(meta.folderId)) unreadDelta += 1;
+          addDelta(folderUnreadDeltas, meta.folderId, 1);
+          if (meta.starred) addDelta(folderUnreadDeltas, 2, 1);
+        }
+      } else if (action === 'star') {
+        if (!meta.starred) {
+          meta.starred = true;
+          addDelta(folderTotalDeltas, 2, 1);
+          if (meta.unread) addDelta(folderUnreadDeltas, 2, 1);
+        }
+      } else if (action === 'unstar') {
+        if (meta.starred) {
+          meta.starred = false;
+          addDelta(folderTotalDeltas, 2, -1);
+          if (meta.unread) addDelta(folderUnreadDeltas, 2, -1);
+        }
+      } else if (action === 'trash') {
+        if (meta.folderId !== 5) {
+          addDelta(folderTotalDeltas, meta.folderId, -1);
+          addDelta(folderTotalDeltas, 5, 1);
+          if (meta.unread) {
+            if (isMailUnreadFolder(meta.folderId)) unreadDelta -= 1;
+            addDelta(folderUnreadDeltas, meta.folderId, -1);
+            addDelta(folderUnreadDeltas, 5, 1);
+          }
+          if (meta.starred) {
+            addDelta(folderTotalDeltas, 2, -1);
+            if (meta.unread) addDelta(folderUnreadDeltas, 2, -1);
+            meta.starred = false;
+          }
+          meta.folderId = 5;
+        }
+      }
+    }
+
+    if (this.cachedFolders && (folderUnreadDeltas.size > 0 || folderTotalDeltas.size > 0)) {
+      this.cachedFolders = this.cachedFolders.map((folder) => {
+        const nextUnread = Math.max(0, folder.unread + (folderUnreadDeltas.get(folder.id) ?? 0));
+        const nextTotal = Math.max(0, folder.total + (folderTotalDeltas.get(folder.id) ?? 0));
+        return nextUnread === folder.unread && nextTotal === folder.total
+          ? folder
+          : { ...folder, unread: nextUnread, total: nextTotal };
+      });
+    }
+
+    const previousPending = this.status().unreadPending;
+    const nextUnread = Math.max(0, this.state.unread + unreadDelta);
+    if (nextUnread > 0) this.pendingUnread.clear();
+    const unreadChanged = nextUnread !== this.state.unread;
+    const pendingChanged = previousPending !== (nextUnread === 0 && this.pendingUnread.size > 0);
+    if (unreadChanged || pendingChanged) {
+      this.update({ unread: nextUnread }, version);
+    }
+
+    this.events.emit('change', {
+      type: 'mutation',
+      mutation: {
+        action,
+        ids,
+        ...(this.cachedFolders ? { folders: this.cloneFolders(this.cachedFolders) } : {}),
+      },
+      version,
+      epoch: this.instanceEpoch,
+    });
+    // 缺乏可靠前态（例如未加载列表就从外部入口读信）时仍发出 changed 供列表/文件夹对账。
+    if (unknownCountImpact) this.events.emit('change', { type: 'changed' });
   }
 
   private async scoped<T>(run: (auth: MailAuth) => Promise<T>, writeResult = false): Promise<T> {
@@ -412,10 +602,59 @@ export class QQMailService {
 
   async folders(signal?: AbortSignal): Promise<MailFolder[]> {
     return this.runAsUser(async () => {
-      const folders = await this.scoped(async (auth) => {
-        const body = await auth.cgi('/list/folderlist', {}, { signal });
-        return mailFolders(body.list);
+      const auth = this.auth;
+      const startedVersion = this.stateVersion;
+      const startedAt = Date.now();
+      const { folders, mailboxUnread } = await this.scoped(async (current) => {
+        const body = await current.cgi('/list/folderlist', {}, { signal });
+        return {
+          folders: mailFolders(body.list),
+          mailboxUnread: mailUnreadCount(body.list),
+        };
       });
+      if (mailboxUnread !== null) {
+        // 直接复用本次文件夹权威响应更新未读和侧栏计数，不再额外等待 refreshUnread() 发起重复请求。
+        if (startedVersion === this.stateVersion && this.auth === auth) {
+          const syncVersion = ++this.noticeSyncVersion;
+          const version = ++this.stateVersion;
+          const zeroCountAt = mailboxUnread === 0 ? startedAt : null;
+          if (mailboxUnread > 0) this.pendingUnread.clear();
+          else if (zeroCountAt !== null) {
+            for (const [id, expires] of this.pendingUnread)
+              if (expires <= zeroCountAt && isMailThreadId(id)) this.pendingUnread.delete(id);
+          }
+          const foldersChanged = !this.sameFolders(this.cachedFolders, folders);
+          this.cachedFolders = this.cloneFolders(folders);
+          const statusChanged =
+            mailboxUnread !== this.state.unread ||
+            this.state.state !== 'ready' ||
+            this.state.error !== null;
+          this.state = {
+            ...this.state,
+            state: 'ready',
+            error: null,
+            unread: mailboxUnread,
+            lastSync: Date.now(),
+          };
+          if (statusChanged || foldersChanged) {
+            this.events.emit('change', { type: 'status', status: this.status() });
+          }
+          if (foldersChanged) {
+            this.events.emit('change', {
+              type: 'folders',
+              folders: this.cloneFolders(folders),
+              version,
+              epoch: this.instanceEpoch,
+            });
+          }
+          this.checkAllReadIfNeeded(auth, mailboxUnread);
+          void this.syncNoticeReads(syncVersion, zeroCountAt, signal);
+          return this.cloneFolders(folders);
+        }
+        // 请求期间已有更新的写操作或同步落地：拒绝用旧响应覆盖新状态。
+        return this.cachedFolders ? this.cloneFolders(this.cachedFolders) : folders;
+      }
+      // 响应缺失收件箱或未读字段时不能伪装成零未读，回退到补查。
       return this.scoped(async () => {
         await this.refreshUnread(signal);
         return folders;
@@ -425,6 +664,7 @@ export class QQMailService {
 
   async list(input: MailListInput, signal?: AbortSignal): Promise<MailPage> {
     return this.runAsUser(async () => {
+      const startedVersion = this.stateVersion;
       const size = Math.min(100, Math.max(1, input.pageSize ?? MAIL_PAGE_SIZE));
       const func =
         input.folderId === 2
@@ -456,9 +696,38 @@ export class QQMailService {
           { signal },
         ),
       );
-      const rows = items(body.list)
+      const rawRows = items(body.list)
         .map(mailSummary)
         .filter((entry) => entry.id);
+      const rows: MailSummary[] = [];
+      for (const entry of rawRows) {
+        const newer = this.confirmedMutations.get(entry.id);
+        if (newer && newer.version > startedVersion) {
+          if (newer.trashed && input.folderId !== 5) continue;
+          const patched: MailSummary = {
+            ...entry,
+            ...(newer.unread !== undefined ? { unread: newer.unread } : {}),
+            ...(newer.starred !== undefined ? { starred: newer.starred } : {}),
+          };
+          if (input.unreadOnly && !patched.unread) continue;
+          if (input.folderId === 2 && !patched.starred) continue;
+          rows.push(patched);
+        } else {
+          rows.push(entry);
+          const folderId =
+            entry.folderId ||
+            (input.folderId !== 2 && !(input.folderId >= 4000 && input.folderId <= 4064)
+              ? input.folderId
+              : 0);
+          if (folderId) {
+            this.rememberMeta(entry.id, {
+              folderId,
+              unread: entry.unread,
+              starred: entry.starred,
+            });
+          }
+        }
+      }
       const key = `${keyword ?? input.folderId}:${Boolean(input.unreadOnly)}`;
       const reportedTotal = input.unreadOnly && !keyword ? body.unread_num : body.total_num;
       if (reportedTotal !== undefined) this.totals.set(key, count(reportedTotal));
@@ -591,8 +860,18 @@ export class QQMailService {
             .filter((item) => item.id),
         };
       }
+      const knownBefore = this.mailMeta.get(id);
       const entry = await this.fetchMailItem(id, 'body', signal);
       const detail = await this.mailDetail(entry, id);
+      const folderId = detail.folderId || knownBefore?.folderId || 0;
+      if (folderId) {
+        // 正文接口可能已在服务端先翻转为已读，优先保留打开前已知的未读前态供确认扣数。
+        this.rememberMeta(id, {
+          folderId,
+          unread: knownBefore ? knownBefore.unread : detail.unread,
+          starred: knownBefore ? knownBefore.starred || detail.starred : detail.starred,
+        });
+      }
       if (markRead) {
         await this.action([id], 'read', signal);
         detail.unread = false;
@@ -606,8 +885,8 @@ export class QQMailService {
       if (action === 'read') return this.markRead(ids, signal);
       await this.manage(ids, action, signal);
       if (action === 'trash') this.clearPendingUnread(ids);
+      this.applyConfirmedMutation(ids, action);
       if (action === 'unread' || action === 'trash') void this.refreshUnread(signal);
-      this.events.emit('change', { type: 'changed' });
     });
   }
 
@@ -620,28 +899,28 @@ export class QQMailService {
 
   private async markRead(ids: string[], signal?: AbortSignal): Promise<void> {
     const auth = this.auth;
-    let confirmed = 0;
+    const confirmedIds: string[] = [];
     try {
-      while (confirmed < ids.length) {
+      while (confirmedIds.length < ids.length) {
         signal?.throwIfAborted();
         if (this.auth !== auth) throw new MailFailure('auth', '邮箱账号状态已变化，请重新打开。');
-        const batch = ids.slice(confirmed, confirmed + 100);
+        const batch = ids.slice(confirmedIds.length, confirmedIds.length + 100);
         await this.manage(batch, 'read', signal);
-        confirmed += batch.length;
+        confirmedIds.push(...batch);
         // 防止排队中的推送或提醒查询再次提示刚读过的邮件。
         this.confirmNoticeReads(batch);
       }
     } catch (error) {
-      if (!confirmed) throw error;
+      if (!confirmedIds.length) throw error;
       throw new MailFailure(
         'business',
-        `已确认 ${confirmed} 封邮件标为已读，另有 ${ids.length - confirmed} 封尚未确认。请重新统计后重试。`,
+        `已确认 ${confirmedIds.length} 封邮件标为已读，另有 ${ids.length - confirmedIds.length} 封尚未确认。请重新统计后重试。`,
       );
     } finally {
-      if (confirmed && this.auth === auth) {
+      if (confirmedIds.length && this.auth === auth) {
         this.checkAllRead = Boolean(this.onAllRead);
+        this.applyConfirmedMutation(confirmedIds, 'read');
         void this.refreshUnread();
-        this.events.emit('change', { type: 'changed' });
       }
     }
   }
@@ -864,11 +1143,12 @@ export class QQMailService {
   }
 
   private async syncNotice(prime: boolean, signal?: AbortSignal): Promise<void> {
+    const auth = this.auth;
     const version = ++this.noticeSyncVersion;
     const startedAt = Date.now();
-    const body = await this.scoped((auth) => auth.notificationQuery(signal));
-    // 页面刷新、推送和后台轮询可能重叠，旧响应不能覆盖较新的已读状态。
-    if (version !== this.noticeSyncVersion) return;
+    const body = await this.scoped((current) => current.notificationQuery(signal));
+    // 页面刷新、推送、本地确认写操作和后台轮询可能重叠，旧响应不能覆盖较新的状态。
+    if (version !== this.noticeSyncVersion || this.auth !== auth) return;
     const notices = items(body.newmaillist).map((value) => {
       const entry = object(value);
       const sender = object(entry.senderinfo ?? entry.sender_info);
@@ -899,23 +1179,32 @@ export class QQMailService {
         for (const [id, expires] of this.pendingUnread)
           if (expires <= zeroCountAt && isMailThreadId(id)) this.pendingUnread.delete(id);
     }
-    this.update({
-      state: 'ready',
-      error: body.notificationUnavailable === true ? '邮箱已连接，提醒同步暂不可用。' : null,
-      unread,
-      lastSync: Date.now(),
-    });
+    const eventVersion = ++this.stateVersion;
+    const incomingFolders = Array.isArray(body.folders) ? (body.folders as MailFolder[]) : null;
+    const foldersChanged = Boolean(
+      incomingFolders && !this.sameFolders(this.cachedFolders, incomingFolders),
+    );
+    if (incomingFolders) this.cachedFolders = this.cloneFolders(incomingFolders);
+    this.update(
+      {
+        state: 'ready',
+        error: body.notificationUnavailable === true ? '邮箱已连接，提醒同步暂不可用。' : null,
+        unread,
+        lastSync: Date.now(),
+      },
+      eventVersion,
+    );
+    if (incomingFolders && foldersChanged) {
+      this.events.emit('change', {
+        type: 'folders',
+        folders: this.cloneFolders(incomingFolders),
+        version: eventVersion,
+        epoch: this.instanceEpoch,
+      });
+    }
     for (const notice of newNotices) this.announce(notice);
-    if (this.onAllRead && this.checkAllRead && typeof body.mailboxUnread === 'number') {
-      this.checkAllRead = false;
-      if (body.mailboxUnread === 0) {
-        const auth = this.auth;
-        // 取得公众号水位后再核一次，避免把期间新到的提醒标为已读。
-        void this.onAllRead(
-          async () =>
-            this.auth === auth && (await this.scoped((current) => current.mailboxUnread())) === 0,
-        ).catch(() => undefined);
-      }
+    if (typeof body.mailboxUnread === 'number') {
+      this.checkAllReadIfNeeded(auth, body.mailboxUnread);
     }
     // 列表失效与横幅提醒独立；相同结果不再触发文件夹补查，避免刷新循环。
     if (!prime && (changed || newNotices.length)) this.events.emit('change', { type: 'changed' });
@@ -1015,6 +1304,7 @@ export class QQMailService {
           this.cursor.sequence = event.sequence;
           if (!this.cursor.primed) this.cursor.prime([]);
           if (sequenceChanged) {
+            this.noticeSyncVersion++;
             this.events.emit('change', { type: 'changed' });
             this.runAutoNoticeSync();
           } else if (!wasConnected && this.pollTimer) {
@@ -1027,10 +1317,11 @@ export class QQMailService {
           event.sequence > this.cursor.sequence
         ) {
           this.cursor.sequence = Math.max(this.cursor.sequence, event.sequence);
+          this.noticeSyncVersion++;
           if (event.kind === 'mail' && this.cursor.accept(event.notice.id)) {
             const previous = this.status().unreadPending;
             this.rememberPendingUnread(event.notice);
-            if (previous !== this.status().unreadPending) this.update({});
+            if (previous !== this.status().unreadPending) this.update({}, ++this.stateVersion);
             this.announce(event.notice);
           }
           this.events.emit('change', { type: 'changed' });
@@ -1091,17 +1382,24 @@ export class QQMailService {
   /** 运行态失活只释放网络会话，不改变用户的提醒/后台偏好。 */
   suspendOnline(): void {
     if (this.closed) return;
+    this.noticeSyncVersion++;
+    this.stateVersion++;
     this.checkAllRead = false;
     this.pendingCredentials = false;
+    this.cachedFolders = null;
+    this.mailMeta.clear();
+    this.confirmedMutations.clear();
     this.stopNotifications();
     for (const transfer of this.transfers) transfer.abort();
     this.auth.dispose();
     this.auth = this.makeAuth();
-    this.update({ state: 'disconnected', error: null });
+    this.update({ state: 'disconnected', error: null }, this.stateVersion);
   }
 
   disconnect(): void {
     if (this.closed) return;
+    this.noticeSyncVersion++;
+    this.stateVersion++;
     this.checkAllRead = false;
     this.backgroundStopped = true;
     this.pendingCredentials = false;
@@ -1111,26 +1409,37 @@ export class QQMailService {
     this.auth = this.makeAuth();
     this.attachments.clear();
     this.totals.clear();
+    this.cachedFolders = null;
+    this.mailMeta.clear();
+    this.confirmedMutations.clear();
     this.pendingNoticeReads.clear();
     this.pendingUnread.clear();
     this.cursor = new MailNoticeCursor();
     this.noticeQueryPrimed = false;
-    this.update({
-      state: 'disconnected',
-      unread: 0,
-      notifications: false,
-      error: null,
-      lastSync: null,
-    });
+    this.update(
+      {
+        state: 'disconnected',
+        unread: 0,
+        notifications: false,
+        error: null,
+        lastSync: null,
+      },
+      this.stateVersion,
+    );
   }
 
   dispose(): void {
     this.closed = true;
+    this.noticeSyncVersion++;
+    this.stateVersion++;
     this.stopNotifications();
     for (const transfer of this.transfers) transfer.abort();
     this.auth.dispose();
     this.attachments.clear();
     this.totals.clear();
+    this.cachedFolders = null;
+    this.mailMeta.clear();
+    this.confirmedMutations.clear();
     this.events.removeAllListeners();
   }
 }

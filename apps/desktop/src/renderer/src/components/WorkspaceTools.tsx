@@ -285,17 +285,46 @@ export function WorkspaceTools({
       void taskUtils.account.mediaResource.groupFileLocations.invalidate();
     }
   }, [localMediaOutputs, taskUtils]);
+  const seenRecoveredClones = useRef<{ scope: string; entries: Map<string, number> } | null>(null);
   const recoveredClones = JSON.stringify(
     background.tasks.flatMap(({ task }) =>
-      task.kind === 'clone' && task.status === 'completed' ? [[task.id, task.updatedAt]] : [],
+      task.kind === 'clone' && task.status === 'completed'
+        ? [[task.id, task.updatedAt, task.clonePersonaId ?? '']]
+        : [],
     ),
   );
   useEffect(() => {
-    if (recoveredClones === '[]') return;
+    if (!background.query.data) return;
+    const entries = JSON.parse(recoveredClones) as Array<[string, number, string]>;
+    if (!seenRecoveredClones.current || seenRecoveredClones.current.scope !== accountScope) {
+      // 首份后台任务快照只建立基线，历史已完成克隆任务不在挂载时触发无关刷新。
+      seenRecoveredClones.current = {
+        scope: accountScope,
+        entries: new Map(entries.map(([id, updatedAt]) => [id, updatedAt])),
+      };
+      return;
+    }
+    const previous = seenRecoveredClones.current.entries;
+    const newlyCompleted: string[] = [];
+    let hasUnknownTarget = false;
+    for (const [id, updatedAt, targetId] of entries) {
+      if (previous.get(id) === updatedAt) continue;
+      previous.set(id, updatedAt);
+      if (targetId) newlyCompleted.push(targetId);
+      else hasUnknownTarget = true;
+    }
+    if (!newlyCompleted.length && !hasUnknownTarget) return;
     void taskUtils.account.listAgentLabPersonas.invalidate();
-    void taskUtils.account.getAgentLabPersonaDetail.invalidate();
-    void taskUtils.account.getAgentLabPersona.invalidate();
-  }, [recoveredClones, taskUtils]);
+    if (hasUnknownTarget) {
+      void taskUtils.account.getAgentLabPersonaDetail.invalidate();
+      void taskUtils.account.getAgentLabPersona.invalidate();
+    } else {
+      for (const personaId of new Set(newlyCompleted)) {
+        void taskUtils.account.getAgentLabPersonaDetail.invalidate({ personaId });
+        void taskUtils.account.getAgentLabPersona.invalidate({ personaId });
+      }
+    }
+  }, [accountScope, background.query.data, recoveredClones, taskUtils]);
   const taskDataReady =
     tasks.data !== undefined &&
     roamingTasks.data !== undefined &&

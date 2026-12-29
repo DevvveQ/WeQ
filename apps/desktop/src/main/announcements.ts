@@ -59,6 +59,7 @@ export class Announcements {
   private timer?: ReturnType<typeof setInterval>;
   private receiptTimer?: ReturnType<typeof setInterval>;
   private change = 0;
+  private lastKind: 'initial' | 'feed' | 'receipt' = 'initial';
 
   constructor(private readonly host: AnnouncementHostOptions) {
     this.directory = join(host.dataRoot, 'announcements');
@@ -87,7 +88,7 @@ export class Announcements {
     if (this.host.sharedDataRoot) {
       this.receiptTimer ??= setInterval(() => {
         try {
-          if (this.receipts?.pollChanged?.()) this.emit();
+          if (this.receipts?.pollChanged?.()) this.emit('receipt');
         } catch (error) {
           logger.debug('跨窗口公告回执检查失败', { error: String(error) });
         }
@@ -102,8 +103,13 @@ export class Announcements {
     };
   }
 
-  private emit() {
+  changeKind(): 'initial' | 'feed' | 'receipt' {
+    return this.lastKind;
+  }
+
+  private emit(kind: 'feed' | 'receipt' = 'feed') {
     this.change++;
+    this.lastKind = kind;
     for (const listener of this.listeners) listener();
   }
 
@@ -313,7 +319,7 @@ export class Announcements {
       if (seen.length) {
         if (!this.receipts) throw new Error('公告已读状态暂不可用');
         const feedIds = entries.map(({ id }) => id);
-        if (await this.receipts.markRead(seen, feedIds)) this.emit();
+        if (await this.receipts.markRead(seen, feedIds)) this.emit('receipt');
       }
       return this.list();
     });
@@ -325,7 +331,7 @@ export class Announcements {
       if (!entry || !this.withinReminderPeriod(entry, this.now())) return;
       if (!this.receipts) throw new Error('公告提醒状态暂不可用');
       const feedIds = this.current?.feed.entries.map(({ id }) => id) ?? [];
-      if (await this.receipts.dismissBanner(id, feedIds)) this.emit();
+      if (await this.receipts.dismissBanner(id, feedIds)) this.emit('receipt');
     });
   }
 }
