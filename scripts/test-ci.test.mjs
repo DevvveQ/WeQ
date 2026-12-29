@@ -20,15 +20,15 @@ const { load } = libraryRequire('js-yaml');
 const workflow = load(
   readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8'),
 );
+const releaseWorkflow = load(
+  readFileSync(new URL('../.github/workflows/release.yml', import.meta.url), 'utf8'),
+);
 const { scripts } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 
 test('安装依赖的 CI 与发布任务先检出文档子模块，匹配冻结锁文件', () => {
-  const release = load(
-    readFileSync(new URL('../.github/workflows/release.yml', import.meta.url), 'utf8'),
-  );
   for (const [name, config] of [
     ['CI', workflow],
-    ['Release', release],
+    ['Release', releaseWorkflow],
   ]) {
     for (const [job, definition] of Object.entries(config.jobs)) {
       const steps = definition.steps ?? [];
@@ -369,8 +369,26 @@ test('大包分片连续无缺口，其他包和 Web 仍完整运行，全部结
   const bootstrap = workflow.jobs['dev-bootstrap'];
   assert.match(bootstrap.strategy.matrix.os, /ubuntu-latest/);
   assert.match(bootstrap.strategy.matrix.os, /windows-latest/);
-  assert.match(bootstrap.strategy.matrix.os, /macos-15/);
+  assert.match(bootstrap.strategy.matrix.os, /"macos"/);
   assert.match(bootstrap.strategy.matrix.os, /refs\/heads\/main/);
+  assert.doesNotMatch(bootstrap.strategy.matrix.os, /github\.run_attempt/);
+  assert.match(bootstrap['runs-on'], /macos-15/);
+  assert.match(bootstrap['runs-on'], /macos-26/);
+  assert.match(bootstrap['runs-on'], /github\.run_attempt/);
+  for (const [jobName, altRe] of [
+    ['macos-x64', /macos-15-intel.*macos-26-intel/],
+    ['macos-arm64', /macos-15.*macos-26/],
+    ['candidate-macos-x64', /macos-15-intel.*macos-26-intel/],
+    ['candidate-macos-arm64', /macos-15.*macos-26/],
+  ]) {
+    assert.match(releaseWorkflow.jobs[jobName]['runs-on'], /github\.run_attempt/, jobName);
+    assert.match(releaseWorkflow.jobs[jobName]['runs-on'], altRe, jobName);
+  }
+  for (const jobName of ['web', 'candidate-web']) {
+    assert.match(releaseWorkflow.jobs[jobName]['runs-on'], /github\.run_attempt/, jobName);
+    assert.match(releaseWorkflow.jobs[jobName]['runs-on'], /macos-26-intel/, jobName);
+    assert.match(releaseWorkflow.jobs[jobName]['runs-on'], /macos-26/, jobName);
+  }
   assert.deepEqual(scripts['test:dev-bootstrap'].trim().split(/\s+/), [
     'node',
     '--test',

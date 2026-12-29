@@ -1,0 +1,171 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  buildDevLineage,
+  computeDualScales,
+  computeMonthlyTicks,
+  formatLocTick,
+  formatStarTick,
+  isCodePath,
+  isMajorReleaseTag,
+  isSemverMajorTag,
+  renderStatsSvg,
+  simplifyPolyline,
+} from './generate-repo-stats-chart.mjs';
+
+test('isCodePath filters source files and excludes bundled runtimes', () => {
+  assert.equal(isCodePath('apps/desktop/src/main.ts'), true);
+  assert.equal(isCodePath('packages/codec/index.mts'), true);
+  assert.equal(isCodePath('resources/assistant/tailwind.runtime.js'), false);
+  assert.equal(isCodePath('resources/bot-runtime/bot.mjs'), false);
+  assert.equal(isCodePath('README.md'), false);
+  assert.equal(isCodePath('resources/brand/banner.png'), false);
+  assert.equal(isCodePath('LICENSE'), false);
+});
+
+test('buildDevLineage picks the richer branch across merge commits', () => {
+  // Root A -> B (main release) and A -> C -> D -> E (dev PR branch) -> M (merge)
+  const order = ['A', 'B', 'C', 'D', 'E', 'M'];
+  const meta = new Map([
+    ['A', { ts: 100, parents: [], subj: 'init' }],
+    ['B', { ts: 200, parents: ['A'], subj: 'Release v1.0.0' }],
+    ['C', { ts: 120, parents: ['A'], subj: 'feat 1' }],
+    ['D', { ts: 150, parents: ['C'], subj: 'feat 2' }],
+    ['E', { ts: 180, parents: ['D'], subj: 'feat 3' }],
+    ['M', { ts: 210, parents: ['B', 'E'], subj: 'Merge pull request #1' }],
+  ]);
+  const totals = new Map([
+    ['A', 100],
+    ['B', 100],
+    ['C', 200],
+    ['D', 350],
+    ['E', 500],
+    ['M', 500],
+  ]);
+
+  const chain = buildDevLineage(order, meta, totals);
+  assert.deepEqual(
+    chain.map((c) => c.sha),
+    ['A', 'C', 'D', 'E', 'M'],
+  );
+  assert.equal(chain[chain.length - 1].total, 500);
+});
+
+test('computeDualScales scales cleanly across current and future magnitudes', () => {
+  for (const [loc, stars] of [
+    [1_502_000, 408],
+    [2_850_000, 1_420],
+    [5_400_000, 12_500],
+    [85_000, 25],
+  ]) {
+    const s = computeDualScales(loc, stars);
+    assert.ok(s.intervals >= 5 && s.intervals <= 8);
+    assert.ok(s.locMax >= loc, `locMax ${s.locMax} should cover ${loc}`);
+    assert.ok(s.starMax >= stars, `starMax ${s.starMax} should cover ${stars}`);
+    assert.equal(s.locStep * s.intervals, s.locMax);
+    assert.equal(s.starStep * s.intervals, s.starMax);
+  }
+});
+
+test('computeMonthlyTicks adapts stride for long multi-year spans', () => {
+  const june2026 = Math.floor(Date.parse('2026-06-07T00:00:00Z') / 1000);
+  const dec2026 = Math.floor(Date.parse('2026-12-29T00:00:00Z') / 1000);
+  const shortSpan = computeMonthlyTicks(june2026, dec2026);
+  assert.equal(shortSpan.ticks[0].label, '2026-06');
+  assert.ok(shortSpan.ticks.length >= 7 && shortSpan.ticks.length <= 9);
+
+  const dec2028 = Math.floor(Date.parse('2028-12-20T00:00:00Z') / 1000);
+  const longSpan = computeMonthlyTicks(june2026, dec2028);
+  assert.ok(longSpan.ticks.length <= 14, `expected adaptive stride, got ${longSpan.ticks.length}`);
+});
+
+test('tag classification and formatting helpers', () => {
+  assert.equal(isMajorReleaseTag('v0.1.0'), true);
+  assert.equal(isMajorReleaseTag('v2.10.0'), true);
+  assert.equal(isMajorReleaseTag('v2.8.13'), false);
+  assert.equal(isMajorReleaseTag('v2.8.0-beta.1'), false);
+
+  assert.equal(isSemverMajorTag('v1.0.0'), true);
+  assert.equal(isSemverMajorTag('v2.0.0'), true);
+  assert.equal(isSemverMajorTag('v0.1.0'), false);
+  assert.equal(isSemverMajorTag('v2.8.0'), false);
+
+  assert.equal(formatLocTick(0), '0');
+  assert.equal(formatLocTick(200_000, 200_000), '200K');
+  assert.equal(formatLocTick(1_000_000, 200_000), '1.0M');
+  assert.equal(formatLocTick(1_600_000, 200_000), '1.6M');
+  assert.equal(formatStarTick(480), '480');
+  assert.equal(formatStarTick(12_000), '12K');
+});
+
+test('simplifyPolyline preserves endpoints and bends while removing collinear clutter', () => {
+  const pts = [
+    [0, 0],
+    [1, 0],
+    [2, 0],
+    [3, 0],
+    [10, 0],
+    [10, 50],
+  ];
+  const simplified = simplifyPolyline(pts, 0.35);
+  assert.deepEqual(simplified, [
+    [0, 0],
+    [10, 0],
+    [10, 50],
+  ]);
+});
+
+test('renderStatsSvg produces valid light and dark SVGs with zero overlapping milestone pills', () => {
+  const baseTs = Math.floor(Date.parse('2026-06-07T00:00:00Z') / 1000);
+  const day = 86400;
+  const commits = [];
+  for (let i = 0; i <= 180; i++) {
+    commits.push({
+      sha: `c${i}`,
+      ts: baseTs + i * day,
+      total: Math.round(15_000 + i * i * 45),
+    });
+  }
+  const releases = [
+    { tag: 'v0.1.0', commitTs: baseTs + 20 * day, total: commits[20].total },
+    { tag: 'v0.1.1', commitTs: baseTs + 28 * day, total: commits[28].total },
+    { tag: 'v1.0.0', commitTs: baseTs + 90 * day, total: commits[90].total },
+    { tag: 'v2.0.0', commitTs: baseTs + 130 * day, total: commits[130].total },
+    { tag: 'v2.1.0', commitTs: baseTs + 140 * day, total: commits[140].total },
+    { tag: 'v2.2.0', commitTs: baseTs + 148 * day, total: commits[148].total },
+    { tag: 'v2.3.0', commitTs: baseTs + 158 * day, total: commits[158].total },
+  ];
+  const stars = [];
+  for (let i = 1; i <= 420; i++) {
+    stars.push({ ts: baseTs + Math.floor((i / 420) * 180 * day), stars: i });
+  }
+  const dataset = { createdTs: baseTs, commits, releases, stars };
+
+  for (const theme of ['light', 'dark']) {
+    const { svg, placedMilestones } = renderStatsSvg(dataset, theme);
+    assert.ok(svg.startsWith('<svg '));
+    assert.ok(svg.includes('>DevvveQ</tspan>') && svg.includes('>WeQ</tspan>'));
+    assert.equal(
+      /[\u4e00-\u9fff]/.test(svg),
+      false,
+      `${theme} SVG should contain zero CJK characters`,
+    );
+    assert.ok(svg.includes('v1.0.0'));
+    assert.ok(svg.includes('v2.3.0'));
+    assert.equal(placedMilestones.length, 6);
+
+    // Assert zero pairwise overlap among placed milestone pills
+    for (let i = 0; i < placedMilestones.length; i++) {
+      for (let j = i + 1; j < placedMilestones.length; j++) {
+        const a = placedMilestones[i].rect;
+        const b = placedMilestones[j].rect;
+        const overlaps = a.x1 < b.x2 && a.x2 > b.x1 && a.y1 < b.y2 && a.y2 > b.y1;
+        assert.equal(
+          overlaps,
+          false,
+          `Overlap in ${theme}: ${placedMilestones[i].tag} vs ${placedMilestones[j].tag}`,
+        );
+      }
+    }
+  }
+});

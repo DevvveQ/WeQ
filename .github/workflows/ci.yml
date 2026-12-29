@@ -39,17 +39,21 @@ jobs:
       !(github.event_name == 'pull_request' &&
         github.event.pull_request.head.repo.full_name == github.repository &&
         (github.head_ref == 'dev' || github.head_ref == 'main'))
-    runs-on: ${{ matrix.os }}
+    runs-on: >-
+      ${{ matrix.os != 'macos' && matrix.os
+        || (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch')
+          && (contains(fromJson('["2","4","6","8","10","12"]'), github.run_attempt) && 'macos-15' || 'macos-26')
+        || contains(fromJson('["2","4","6","8","10","12"]'), github.run_attempt) && 'macos-26'
+        || 'macos-15' }}
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
         # 日常 dev / 特性 PR 只跑 Linux 验证启动与集成；main、标签发布和手动预检跑全三端（含 Apple Silicon）。
+        # matrix 保持稳定，由 runs-on 按触发来源错开 macos-15 / macos-26 池，并在 Re-run failed jobs 时奇偶轮换备用池。
         os: >-
-          ${{ github.event_name == 'workflow_dispatch' && github.run_attempt == '1'
-            && fromJson('["ubuntu-latest","windows-latest","macos-26"]')
-            || (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main')
-            && fromJson('["ubuntu-latest","windows-latest","macos-15"]')
+          ${{ (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main')
+            && fromJson('["ubuntu-latest","windows-latest","macos"]')
             || fromJson('["ubuntu-latest"]') }}
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'

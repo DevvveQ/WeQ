@@ -1,0 +1,75 @@
+name: Repo stats chart
+
+# 定时（每 6 小时）与发版时重算 WeQ 代码量与 GitHub Stars 趋势图，
+# 生成亮/暗双版纯矢量 SVG，以单提交 orphan 分支推送至 `stats`，供 README.md 静态引用。
+# 不改动 `dev` / `main` 提交历史，也不触发 ci.yml。
+on:
+  schedule:
+    # 避开整点，减少 GitHub cron 排队延迟（每 6 小时一次）
+    - cron: '17 */6 * * *'
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: repo-stats-chart
+  cancel-in-progress: true
+
+jobs:
+  update-stats-chart:
+    name: Generate and publish repo stats SVGs
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: dev
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+
+      - name: Run offline unit tests
+        run: node --test scripts/generate-repo-stats-chart.test.mjs
+
+      - name: Generate light and dark SVG charts
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          node scripts/generate-repo-stats-chart.mjs \
+            --repo-dir . \
+            --repo "${{ github.repository }}" \
+            --ref dev \
+            --out-dir /tmp/repo-stats
+
+      - name: Publish orphan stats branch when changed
+        run: |
+          set -euo pipefail
+          LIGHT_BLOB="$(git hash-object -w /tmp/repo-stats/repo-stats-light.svg)"
+          DARK_BLOB="$(git hash-object -w /tmp/repo-stats/repo-stats-dark.svg)"
+
+          if git ls-remote --exit-code --heads origin stats >/dev/null 2>&1; then
+            git fetch --depth=1 origin stats
+            PREV_LIGHT="$(git rev-parse origin/stats:repo-stats-light.svg 2>/dev/null || true)"
+            PREV_DARK="$(git rev-parse origin/stats:repo-stats-dark.svg 2>/dev/null || true)"
+            if [ "$LIGHT_BLOB" = "$PREV_LIGHT" ] && [ "$DARK_BLOB" = "$PREV_DARK" ]; then
+              echo "Charts unchanged; skipping stats branch push."
+              exit 0
+            fi
+          fi
+
+          TREE="$(printf '100644 blob %s\trepo-stats-dark.svg\n100644 blob %s\trepo-stats-light.svg\n' "$DARK_BLOB" "$LIGHT_BLOB" | git mktree)"
+          COMMIT="$(
+            GIT_AUTHOR_NAME='github-actions[bot]' \
+            GIT_AUTHOR_EMAIL='41898282+github-actions[bot]@users.noreply.github.com' \
+            GIT_COMMITTER_NAME='github-actions[bot]' \
+            GIT_COMMITTER_EMAIL='41898282+github-actions[bot]@users.noreply.github.com' \
+            git commit-tree "$TREE" -m 'chore(stats): update repository LOC & stars chart'
+          )"
+          git push --force origin "$COMMIT:refs/heads/stats"
+          echo "Published stats commit: ${COMMIT:0:9}"
