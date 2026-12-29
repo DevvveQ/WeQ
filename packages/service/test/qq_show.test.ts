@@ -519,8 +519,57 @@ it('已发出的头像被撤回后仍遵守迟到的等待，不给重新滚入�
   pending.reject({ status: 429, retryAfterMs: 120_000 });
   await expect(request).resolves.toEqual({});
   await expect(again).resolves.toMatchObject({
-    '50001': { retryAfterMs: 120_000 },
-    '50002': { retryAfterMs: 120_000 },
+    '50001': { retryAfterMs: 120_000, visibleInChat: false },
+    '50002': { retryAfterMs: 120_000, visibleInChat: false },
   });
   expect(calls).toEqual(['50001']);
+});
+
+it('chatQqShows 返回结果包含语义字段 visibleInChat 并兼容保留原始状态码字段', async () => {
+  const service = harness({
+    fetchShow: async (uin) => {
+      if (uin === '90001')
+        return {
+          hasShow: true,
+          url: 'https://images.qqshow.gtimg.com/images/90001/1.png',
+          displayStatus: 1,
+          chatDisplayStatus: 1,
+        };
+      if (uin === '90002')
+        return {
+          hasShow: true,
+          url: 'https://images.qqshow.gtimg.com/images/90002/1.png',
+          displayStatus: 1,
+          chatDisplayStatus: 2,
+        };
+      if (uin === '90003')
+        return {
+          hasShow: true,
+          url: 'https://images.qqshow.gtimg.com/images/90003/1.png',
+          displayStatus: 0,
+          chatDisplayStatus: 1,
+        };
+      return { hasShow: false, url: '', displayStatus: 1, chatDisplayStatus: 1 };
+    },
+  });
+  const result = await service.resolve(['90001', '90002', '90003', '90004']);
+  expect(result['90001']).toMatchObject({
+    displayStatus: 1,
+    chatDisplayStatus: 1,
+    visibleInChat: true,
+  });
+  expect(result['90002']).toMatchObject({
+    displayStatus: 1,
+    chatDisplayStatus: 2,
+    visibleInChat: false,
+  });
+  expect(result['90003']).toMatchObject({
+    displayStatus: 0,
+    chatDisplayStatus: 1,
+    visibleInChat: false,
+  });
+  expect(result['90004']).toMatchObject({
+    hasShow: false,
+    visibleInChat: false,
+  });
 });

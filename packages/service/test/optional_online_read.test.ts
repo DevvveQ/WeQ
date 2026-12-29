@@ -1,14 +1,18 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import {
+  clearOptionalReadCooldown,
+  markOptionalReadAuthRefused,
   OptionalOnlineRead,
   OptionalReadCooldown,
   stopOptionalOnlineRead,
   optionalReadFailure,
 } from '../src/account/optional_online_read';
+import { WebAuthError } from '../src/account/web/credential';
 import { GetUserDressUsing } from '@weqbot/protocol';
 import { PeerDressService } from '../src/account/peer_dress';
 
 afterEach(() => {
+  clearOptionalReadCooldown();
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
@@ -167,4 +171,32 @@ it('账号同用途只共享明确等待，迟来的较短等待不会覆盖更�
   expect(() => gate.requireReady()).not.toThrow();
   await expect(new OptionalOnlineRead(0, reopened()).read('new', load)).resolves.toBe('new');
   expect(load).toHaveBeenCalledOnce();
+});
+
+it('普通单次 WebAuthError 不触发 60 秒全局冷却，换票仍被拒标记才触发，且 PID 变更与显式清理可清空冷却', () => {
+  vi.useFakeTimers();
+  let pid = 100;
+  const gate = new OptionalReadCooldown('74010', 'peer-dress', () => pid);
+
+  const plainAuth = new WebAuthError('ticket expired', -3000);
+  expect(stopOptionalOnlineRead(plainAuth)).toBe(false);
+  expect(gate.record(plainAuth)).toBe(0);
+  expect(() => gate.requireReady()).not.toThrow();
+
+  const refusedAuth = markOptionalReadAuthRefused(new WebAuthError('still refused', -3000));
+  expect(stopOptionalOnlineRead(refusedAuth)).toBe(true);
+  expect(gate.record(refusedAuth)).toBe(60_000);
+  expect(() => gate.requireReady()).toThrow('暂停');
+
+  // QQ 重连换 PID 后旧冷却自动失效。
+  pid = 200;
+  expect(() => gate.requireReady()).not.toThrow();
+
+  // 显式清理仅影响指定账号。
+  const other = new OptionalReadCooldown('74011', 'peer-dress', () => 300);
+  gate.record({ status: 429, retryAfterMs: 90_000 });
+  other.record({ status: 429, retryAfterMs: 90_000 });
+  clearOptionalReadCooldown('74010');
+  expect(() => gate.requireReady()).not.toThrow();
+  expect(() => other.requireReady()).toThrow('暂停');
 });

@@ -3,7 +3,11 @@
  */
 
 import { readFileSync } from 'node:fs';
-import { OptionalOnlineRead, OptionalReadCooldown } from './optional_online_read';
+import {
+  OptionalOnlineRead,
+  OptionalReadCooldown,
+  stopOptionalOnlineRead,
+} from './optional_online_read';
 import type { AccountSession } from '@weq/account';
 import type { OnlineStatusData } from '@weq/db';
 import type { NtHelperBinding } from '@weq/native';
@@ -296,15 +300,21 @@ export class OnlineStatusService {
   private readonly statusCooldown: OptionalReadCooldown;
   private readonly detailReads: OptionalOnlineRead<OnlineStatusData['customStatus']>;
   private readonly stepReads: OptionalOnlineRead<{ count: number; wording: string } | undefined>;
-  private detailGeneration?: number;
-  private detailPid?: number;
-  private readonly peerDetails = new Map<
-    string,
-    {
-      until: number;
-      result: Promise<OnlineStatusData['customStatus']>;
+  /** 仅记录瞬时空结果或瞬时错误的短期负缓存截止时间；正向缓存、并发去重与冷却均交由 detailReads 单一承载。 */
+  private readonly detailMissUntil = new Map<string, number>();
+
+  private rememberDetailMiss(key: string, now: number): void {
+    if (this.detailMissUntil.size >= 64 && !this.detailMissUntil.has(key)) {
+      for (const [id, until] of this.detailMissUntil) {
+        if (until <= now) this.detailMissUntil.delete(id);
+      }
+      if (this.detailMissUntil.size >= 64) {
+        const oldest = this.detailMissUntil.keys().next().value;
+        if (oldest !== undefined) this.detailMissUntil.delete(oldest);
+      }
     }
-  >();
+    this.detailMissUntil.set(key, now + PEER_DETAIL_ERROR_CACHE_TTL_MS);
+  }
 
   private async missingPeerDetail(uid: string) {
     const pid = this.onlinePid();
@@ -334,26 +344,16 @@ export class OnlineStatusService {
       if (row?.status === OnlineType.ONLINE && statusText(row.customStatus?.text))
         return row.customStatus;
     }
-    if (pid !== this.detailPid || generation !== this.detailGeneration) {
-      this.peerDetails.clear();
-      this.detailPid = pid;
-      this.detailGeneration = generation;
+    const key = `${generation}:${pid}:${uid}`;
+    const missUntil = this.detailMissUntil.get(key);
+    if (missUntil !== undefined) {
+      if (now < missUntil) return undefined;
+      this.detailMissUntil.delete(key);
     }
-    const previous = this.peerDetails.get(uid);
-    if (previous && previous.until > now) return previous.result;
-    if (this.peerDetails.size >= 64)
-      for (const [id, entry] of this.peerDetails)
-        if (entry.until <= now) this.peerDetails.delete(id);
-    // 仅为本地标注自定义但缺少正文的联系人补查，合并并发读取及失败重试。
-    if (this.peerDetails.size >= 64 || this.statusCooldown.until()) return;
     const { nt } = this.online;
-    const entry = {
-      until: now + PEER_DETAIL_CACHE_TTL_MS,
-      result: Promise.resolve(undefined) as Promise<OnlineStatusData['customStatus']>,
-    };
-    entry.result = this.detailReads
-      .read(
-        `${generation}:${pid}:${uid}`,
+    try {
+      const value = await this.detailReads.read(
+        key,
         async () => {
           const peer = await GetContactOnlineStatus.invoke(nt, pid, uid);
           return peer?.uid === uid && peer.status === 10 && peer.extStatus === 2000
@@ -364,15 +364,16 @@ export class OnlineStatusService {
           this.onlinePid() === pid &&
           this.selfPresence?.isOnline() === true &&
           this.selfPresence.generation?.() === generation,
-      )
-      .catch(() => {
-        if (this.peerDetails.get(uid) === entry) {
-          entry.until = Date.now() + PEER_DETAIL_ERROR_CACHE_TTL_MS;
-        }
-        return undefined;
-      });
-    this.peerDetails.set(uid, entry);
-    return entry.result;
+      );
+      if (value === undefined) this.rememberDetailMiss(key, Date.now());
+      else this.detailMissUntil.delete(key);
+      return value;
+    } catch (error) {
+      if (!stopOptionalOnlineRead(error)) {
+        this.rememberDetailMiss(key, Date.now());
+      }
+      return undefined;
+    }
   }
 
   private confirmedSelf?: {
@@ -420,12 +421,15 @@ export class OnlineStatusService {
       options.primeCooldownMs >= 0
         ? Math.floor(options.primeCooldownMs)
         : DEFAULT_ONLINE_STATUS_PRIME_COOLDOWN_MS;
-    this.statusCooldown = new OptionalReadCooldown(selfPresence?.uin, 'online-status');
-    this.detailReads = new OptionalOnlineRead(0, this.statusCooldown);
+    const resolvePid = () => this.onlinePid();
+    this.statusCooldown = new OptionalReadCooldown(selfPresence?.uin, 'online-status', resolvePid);
+    this.detailReads = new OptionalOnlineRead(PEER_DETAIL_CACHE_TTL_MS, this.statusCooldown, {
+      maxEntries: 64,
+    });
     this.listReads = new OptionalOnlineRead(0, this.statusCooldown);
     this.stepReads = new OptionalOnlineRead(
       60_000,
-      new OptionalReadCooldown(selfPresence?.uin, 'steps'),
+      new OptionalReadCooldown(selfPresence?.uin, 'steps', resolvePid),
     );
   }
 

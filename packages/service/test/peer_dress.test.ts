@@ -162,4 +162,70 @@ describe('toPeerDressFromUsing', () => {
 
 afterEach(() => {
   setDefaultClientIdentity(null);
+  vi.restoreAllMocks();
+});
+
+import { GetUserDressUsing } from '@weqbot/protocol';
+import { clearOptionalReadCooldown } from '../src/account/optional_online_read';
+import { PeerDressService } from '../src/account/peer_dress';
+
+describe('PeerDressService.resolveFriendDress', () => {
+  afterEach(() => clearOptionalReadCooldown());
+
+  it('SSO 成功（含空列表）直接返回且不回退 SSR', async () => {
+    network.fetch.mockResolvedValue({ ok: true });
+    vi.spyOn(GetUserDressUsing, 'invoke').mockResolvedValueOnce({ targetUin: 20001, items: [] });
+    const webQuery = { getFriendDress: vi.fn() };
+    const service = new PeerDressService(
+      { sendPacket: vi.fn() },
+      () => 42,
+      () => 1,
+      '75001',
+    );
+    const resolved = await service.resolveFriendDress('20001', {
+      webQuery,
+      includeSnapshot: true,
+    });
+    expect(resolved).toMatchObject({
+      source: 'sso',
+      using: { targetUin: 20001, items: [] },
+      dress: null,
+      snapshot: { source: 'sso', widgetUrl: '' },
+    });
+    expect(webQuery.getFriendDress).not.toHaveBeenCalled();
+  });
+
+  it('SSO 临时失败回退 SSR；收到 429 冷却拒绝时停止且不回退 SSR', async () => {
+    network.fetch.mockResolvedValue({ ok: true });
+    vi.spyOn(GetUserDressUsing, 'invoke')
+      .mockRejectedValueOnce(new Error('sso timeout'))
+      .mockRejectedValueOnce({ status: 429, retryAfterMs: 90_000 });
+    const webQuery = {
+      getFriendDress: vi.fn(async () => ({
+        targetUin: '20002',
+        avatarUrl: 'https://cdn.test/a.png',
+        isSvip: true,
+        items: [],
+      })),
+    };
+    const service = new PeerDressService(
+      { sendPacket: vi.fn() },
+      () => 42,
+      () => 1,
+      '75002',
+    );
+    const fallback = await service.resolveFriendDress('20002', {
+      webQuery,
+      includeSnapshot: true,
+    });
+    expect(fallback).toMatchObject({
+      source: 'ssr',
+      using: null,
+      snapshot: { source: 'ssr', isSvip: true, avatarUrl: 'https://cdn.test/a.png' },
+    });
+    expect(webQuery.getFriendDress).toHaveBeenCalledTimes(1);
+
+    await expect(service.resolveFriendDress('20003', { webQuery })).rejects.toThrow('过于频繁');
+    expect(webQuery.getFriendDress).toHaveBeenCalledTimes(1);
+  });
 });

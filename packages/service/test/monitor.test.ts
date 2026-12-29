@@ -15,6 +15,11 @@ import {
   wrapNativeWithAutoCircuitBreaker,
 } from '../src/common/auto_online_circuit_breaker';
 import { WebCredentialProvider, type WebNative } from '../src/account/web/credential';
+import {
+  clearOptionalReadCooldown,
+  markOptionalReadAuthRefused,
+  OptionalReadCooldown,
+} from '../src/account/optional_online_read';
 import { AutoOnlineCooldownStore } from '../src/common/auto_online_cooldown';
 import {
   CredentialRepairRequiredError,
@@ -28,7 +33,10 @@ vi.mock('../src/account/online_ticket', () => ({
   fetchDownloadRkeys: tickets.rkeys,
   fetchClientKey: tickets.clientKey,
 }));
-vi.mock('../src/account/home_dress', () => ({ fetchHomeDress: tickets.dress }));
+vi.mock('../src/account/home_dress', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../src/account/home_dress')>()),
+  fetchHomeDress: tickets.dress,
+}));
 vi.mock('../src/account/user_config', () => ({
   rkeyExpiryMs: (key: { expiresAt: number }) => key.expiresAt,
   clientKeyExpiryMs: (key: { expiresAt: number }) => key.expiresAt,
@@ -1826,4 +1834,40 @@ it('手动刷新在 stop/重启后清掉挂起的 inflight，并在中途收回�
   } finally {
     f2.monitor.stop();
   }
+});
+
+it('monitor stop 与 QQ PID 重连会按账号清理可选在线读取冷却且不误伤其他账号', async () => {
+  clearOptionalReadCooldown();
+  const f = fixture(true);
+  const selfCooldown = new OptionalReadCooldown('12345', 'web');
+  const otherCooldown = new OptionalReadCooldown('20002', 'web');
+  const now = Date.now();
+  selfCooldown.record(markOptionalReadAuthRefused(new Error('refused')), true, now);
+  otherCooldown.record(markOptionalReadAuthRefused(new Error('refused')), true, now);
+  expect(selfCooldown.until(now + 1000)).toBeGreaterThan(now);
+  expect(otherCooldown.until(now + 1000)).toBeGreaterThan(now);
+
+  f.monitor.start();
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    // 附着在线 PID 时清理当前账号冷却，其他账号保持不变
+    expect(selfCooldown.until(Date.now())).toBe(0);
+    expect(otherCooldown.until(Date.now())).toBeGreaterThan(0);
+
+    // 再次进入冷却后，PID 切换应清理冷却
+    selfCooldown.record(markOptionalReadAuthRefused(new Error('refused')), true, Date.now());
+    expect(selfCooldown.until(Date.now())).toBeGreaterThan(0);
+    f.setPid(99);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(selfCooldown.until(Date.now())).toBe(0);
+
+    // 再次进入冷却后，stop() 应立即清理冷却
+    selfCooldown.record(markOptionalReadAuthRefused(new Error('refused')), true, Date.now());
+    expect(selfCooldown.until(Date.now())).toBeGreaterThan(0);
+  } finally {
+    f.monitor.stop();
+  }
+  expect(selfCooldown.until(Date.now())).toBe(0);
+  expect(otherCooldown.until(Date.now())).toBeGreaterThan(0);
+  clearOptionalReadCooldown();
 });

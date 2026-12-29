@@ -233,7 +233,13 @@ export type {
   DownloadRkey,
   ClientKey,
 } from './account/user_config';
-export { fetchHomeDress, toPeerDress, toPeerDressFromUsing } from './account/home_dress';
+export {
+  buildHomeDressSnapshot,
+  fetchHomeDress,
+  HOME_DRESS_TTL_MS,
+  toPeerDress,
+  toPeerDressFromUsing,
+} from './account/home_dress';
 export { ensureCallBackground } from './account/call_background';
 export type { CallBackground } from './account/call_background';
 export {
@@ -1030,6 +1036,7 @@ export type {
 // ---- web cgi (group notice write / sign-in / album upload / qzone write) ----
 export {
   WebQueryService,
+  MUTUAL_MARK_CACHE_TTL_MS,
   HonorType,
   computeBkn,
   fetchVipInfo,
@@ -1182,20 +1189,27 @@ export { prepareFavoriteEmojiElements } from './account/favorite_emoji_send';
 export type { MediaElement, GroupFileDownload, DownloadOutcome } from './account/media_url';
 export { PeerStatsService } from './account/peer_stats';
 export {
+  clearOptionalReadCooldown,
+  markOptionalReadAuthRefused,
   stopOptionalOnlineRead,
   OptionalReadCooldown,
   optionalReadFailure,
 } from './account/optional_online_read';
-export { PeerDressService } from './account/peer_dress';
+export {
+  PeerDressService,
+  type ResolveFriendDressOptions,
+  type ResolvedFriendDress,
+} from './account/peer_dress';
 export { ProfileExtrasService } from './account/profile_extras';
 export {
   ChatQqShowService,
+  isQqShowVisibleInChat,
   DEFAULT_QQ_SHOW_CACHE_MINUTES,
   QQ_SHOW_CACHE_MAX_MINUTES,
   QQ_SHOW_CACHE_MIN_MINUTES,
   QQ_SHOW_FETCH_CONCURRENCY,
 } from './account/qq_show';
-export type { ChatQqShowOptions, QqShowResolved } from './account/qq_show';
+export type { ChatQqShowOptions, QqShowCached, QqShowResolved } from './account/qq_show';
 export {
   EMPTY_STOP as QQSHOW_GALLERY_EMPTY_STOP,
   MAX_PROBE as QQSHOW_GALLERY_MAX_PROBE,

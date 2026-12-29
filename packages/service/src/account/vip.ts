@@ -7,8 +7,8 @@
  */
 
 import type { Privilege } from '@weq/db';
-import { WebAuthError, WebCredentialProvider, type WebNative } from './web/credential';
-import { fetchVipInfo } from './web/vip_info';
+import { WebQueryService } from './web';
+import type { WebCredentialProvider, WebNative } from './web/credential';
 
 /** 会员档位，从高到低：大会员 > 超级会员 > 普通会员。 */
 export type VipTier = 'vip' | 'svip' | 'bvip';
@@ -94,39 +94,35 @@ export interface FetchAccountVipOptions {
   onSeedInvalidated?: (domain: string) => void;
   /** 账号服务共享的 Web 凭据缓存。 */
   credentialProvider?: WebCredentialProvider;
+  /** 可选复用账号级 `WebQueryService`（统一冷却与凭据刷新）。 */
+  webQuery?: Pick<WebQueryService, 'getVipInfo'>;
   /** 现在（unix ms），仅测试用。 */
   now?: number;
   beforeRequest?: () => void;
 }
 
 /**
- * 拿本账号的会员身份（在线优先，离线可只用 seed 票据）。不是会员返回 null。
+ * 拿本账号的会员身份（在线优先，离线 `pid === 0` 仅消费 seeded `p_skey`）。不是会员返回 null。
  *
- * 每次只发起一次查询，明确失效时清理当前轮对应的缓存，不在同一次刷新中重放。
- *
- * 抽在 service 层而不是桌面主进程：凭据来源由共享的 `WebCredentialProvider` 管理，
- * 主进程只负责选择刷新时机。
+ * 统一收口到 `WebQueryService` / `OptionalOnlineRead` 单一范式：
+ * - 任意 `WebAuthError`（无论是否 seeded、无论在线或离线）均先驱逐旧票；
+ * - 在线（`pid > 0`）换票重取一次，仍被拒才触发冷却；离线（`pid === 0`）直接报错不触发冷却。
  */
 export async function fetchAccountVipInfo(
   options: FetchAccountVipOptions,
 ): Promise<VipInfo | null> {
-  const { nt, uin, pid, seedPskey, onSeedInvalidated, now } = options;
+  const { nt, uin, pid, seedPskey, onSeedInvalidated, now, beforeRequest } = options;
   const seed = seedPskey?.[VIP_PSKEY_DOMAIN];
-
-  const provider =
-    options.credentialProvider ?? new WebCredentialProvider(nt, uin, () => pid, onSeedInvalidated);
-  if (!options.credentialProvider && seed) provider.seedPskey({ [VIP_PSKEY_DOMAIN]: seed });
-  if (!seed && pid <= 0) throw new Error('QQ 未在线，没有可用于会员信息的 Web 票据。');
-  options.beforeRequest?.();
-  const value = await provider.forDomain(VIP_PSKEY_DOMAIN);
-  options.beforeRequest?.();
-  try {
-    return await fetchVipInfo(value, now);
-  } catch (error) {
-    if (error instanceof WebAuthError && seed && pid > 0) {
-      options.beforeRequest?.();
-      provider.invalidate(VIP_PSKEY_DOMAIN);
-    }
-    throw error;
+  if (options.webQuery) {
+    return options.webQuery.getVipInfo({ now, beforeRequest });
   }
+  const webQuery = new WebQueryService(
+    nt,
+    { context: { uin } } as never,
+    () => pid,
+    !options.credentialProvider && seed ? { [VIP_PSKEY_DOMAIN]: seed } : undefined,
+    onSeedInvalidated,
+    options.credentialProvider ? { credentialProvider: options.credentialProvider } : undefined,
+  );
+  return webQuery.getVipInfo({ now, beforeRequest });
 }

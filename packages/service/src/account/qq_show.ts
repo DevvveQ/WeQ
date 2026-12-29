@@ -49,8 +49,19 @@ export interface QqShowResolved {
 
 export interface QqShowCached extends QqShowResolved {
   expiresAt: number;
+  /** 语义化布尔字段：当前条目是否应在聊天头像场景展示 QQ 秀。 */
+  visibleInChat: boolean;
   /** 无缓存时只用来通知界面下次可查询的时间，不代表对方没有 QQ 秀。 */
   retryAfterMs?: number;
+}
+
+/** 聚合 hasShow、url、总开关(47237) 与聊天场景开关(47257)，供聊天界面直接消费。 */
+export function isQqShowVisibleInChat(
+  entry: Pick<QqShowResolved, 'hasShow' | 'url' | 'displayStatus' | 'chatDisplayStatus'>,
+): boolean {
+  return Boolean(
+    entry.hasShow && entry.url && entry.displayStatus === 1 && entry.chatDisplayStatus !== 2,
+  );
 }
 
 interface QqShowEntry extends QqShowResolved {
@@ -111,8 +122,13 @@ export class ChatQqShowService {
     return revision === this.chatRevision && this.opts.chatEnabled?.() !== false;
   }
 
-  private retryAt(): number {
-    return Math.max(this.retryAfter, this.cooldown.until(this.now()));
+  private retryAt(now = this.now()): number {
+    return Math.max(this.retryAfter, this.cooldown.until(now));
+  }
+
+  private resetTransientBackoff(): void {
+    this.consecutiveFailures = 0;
+    this.retryAfter = 0;
   }
 
   /** 只读缓存：未过期才返回，未命中返回 null（不联网）。 */
@@ -172,13 +188,21 @@ export class ChatQqShowService {
       if (options?.includeWait && until > now) {
         for (const uin of misses) {
           if (!out[uin])
-            out[uin] = { hasShow: false, url: '', expiresAt: until, retryAfterMs: until - now };
+            out[uin] = {
+              hasShow: false,
+              url: '',
+              visibleInChat: false,
+              expiresAt: until,
+              retryAfterMs: until - now,
+            };
         }
       }
       return out;
     };
-    if (this.now() < this.retryAt()) {
-      fillStale(misses, this.retryAt());
+    const now = this.now();
+    const blockedUntil = this.retryAt(now);
+    if (now < blockedUntil) {
+      fillStale(misses, blockedUntil);
       return finish();
     }
 
@@ -189,7 +213,11 @@ export class ChatQqShowService {
         await this.fetchOne(uin, false, revision, options?.signal);
         out[uin] = this.withExpiry(this.entries.get(uin)!);
       } catch {
-        fillStale(misses.slice(index), this.retryAt() || this.now() + OFFLINE_STALE_RETRY_MS);
+        const currentNow = this.now();
+        fillStale(
+          misses.slice(index),
+          this.retryAt(currentNow) || currentNow + OFFLINE_STALE_RETRY_MS,
+        );
         break;
       }
     }
@@ -208,11 +236,13 @@ export class ChatQqShowService {
       return this.withExpiry(this.entries.get(uin)!);
     } catch (error) {
       const stale = this.entries.get(uin);
-      if (stale)
+      if (stale) {
+        const now = this.now();
         return this.withExpiry(
           stale,
-          Math.max(this.retryAt(), this.now() + QQ_SHOW_FAILURE_BACKOFF_BASE_MS),
+          Math.max(this.retryAt(now), now + QQ_SHOW_FAILURE_BACKOFF_BASE_MS),
         );
+      }
       throw error;
     } finally {
       this.flush();
@@ -284,8 +314,7 @@ export class ChatQqShowService {
           chatDisplayStatus: info.chatDisplayStatus ?? null,
         };
         this.entries.set(uin, { ...resolved, fetchedAt: this.now() });
-        this.consecutiveFailures = 0;
-        this.retryAfter = 0;
+        this.resetTransientBackoff();
         this.dirty = true;
         return resolved;
       })
@@ -329,7 +358,7 @@ export class ChatQqShowService {
 
   private withExpiry(entry: QqShowEntry, expiresAt = entry.fetchedAt + this.ttlMs()): QqShowCached {
     const { fetchedAt: _, ...show } = entry;
-    return { ...show, expiresAt };
+    return { ...show, visibleInChat: isQqShowVisibleInChat(entry), expiresAt };
   }
 
   private load(): void {

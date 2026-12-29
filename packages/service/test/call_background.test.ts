@@ -304,3 +304,21 @@ it('切换登录轮次后旧通话背景不能写回或展示', async () => {
   expect((await bg).imageUrl).toBe('');
   expect(config.setHomeDress).not.toHaveBeenCalled();
 });
+
+import {
+  clearOptionalReadCooldown,
+  OptionalReadCooldown,
+} from '../src/account/optional_online_read';
+
+it('复用 PeerDressService 冷却：peer-dress 冷却期间不再绕开冷却直调 GetUserDressUsing', async () => {
+  const cooldown = new OptionalReadCooldown('1707889225', 'peer-dress', () => 99);
+  cooldown.record({ status: 429, retryAfterMs: 120_000 });
+  try {
+    const config = fakeConfig({});
+    const bg = await ensureCallBackground(nt, session, config as never, 99);
+    expect(bg).toEqual({ imageUrl: '', videoUrl: '', itemId: 0, name: '' });
+    expect(invokeUserDressUsing).not.toHaveBeenCalled();
+  } finally {
+    clearOptionalReadCooldown('1707889225');
+  }
+});

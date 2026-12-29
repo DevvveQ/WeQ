@@ -12,6 +12,7 @@
  * 相册管理写入及可选的装扮、会员和互动标识仅尝试一次，授权拒绝后停止。
  */
 import {
+  markOptionalReadAuthRefused,
   OptionalOnlineRead,
   OptionalReadCooldown,
   optionalReadTarget,
@@ -73,6 +74,7 @@ import {
   drawGroupLuckyWord,
   equipGroupLuckyWord,
   fetchGroupLuckyWordList,
+  GroupLuckyWordError,
   setGroupLuckyWordEnabled,
   type GroupLuckyWordEquipResult,
   type GroupLuckyWordPage,
@@ -235,13 +237,19 @@ const VIP_DOMAIN = 'vip.qq.com';
 const TI_DOMAIN = 'ti.qq.com';
 const YUNDONG_DOMAIN = 'yundong.qq.com';
 
+/** 互动标识实例级内存缓存有效期（15 分钟）。 */
+export const MUTUAL_MARK_CACHE_TTL_MS = 15 * 60 * 1000;
+
 export class WebQueryService {
   private readonly creds: WebCredentialProvider;
+  private readonly resolvePid: () => number;
   private readonly onlineGeneration?: () => number;
   private readonly friendDressReads: OptionalOnlineRead<FriendDress | null>;
   private readonly mutualMarkReads: OptionalOnlineRead<FriendMutualMark>;
+  private readonly ownDressCooldown: OptionalReadCooldown;
   // 本人装扮和会员状态可被用户主动刷新，成功后不保留结果。
   private readonly selfDressReads: OptionalOnlineRead<SelfDress>;
+  private readonly homeDressReads: OptionalOnlineRead<unknown>;
   private readonly vipReads: OptionalOnlineRead<VipInfo | null>;
   private readonly uin: string;
   private readonly mediaTypes?: QzoneMediaTypesService;
@@ -254,7 +262,8 @@ export class WebQueryService {
 
   /**
    * @param loginPskey 登录时通过 OIDB 收下的 p_skey（域 → p_skey）。seed 进来后第一次
-   *   cgi 不必重复请求 OIDB。票据失效时 {@link withRetry} 清掉该域缓存后重取。
+   *   cgi 不必重复请求 OIDB，离线（`pid === 0`）时也可仅消费 seeded `p_skey`。
+   *   票据失效时 {@link withRetry} / {@link optionalRead} 清掉该域缓存；在线时重取。
    * @param onSeedInvalidated seed 的票据被判失效时调用（落盘那份一起删掉）。
    */
   constructor(
@@ -263,37 +272,55 @@ export class WebQueryService {
     resolvePid: () => number,
     loginPskey?: Record<string, string>,
     onSeedInvalidated?: (domain: string) => void,
-    credentialOptions?: WebCredentialProviderOptions & { onlineGeneration?: () => number },
+    credentialOptions?: WebCredentialProviderOptions & {
+      onlineGeneration?: () => number;
+      credentialProvider?: WebCredentialProvider;
+    },
   ) {
     this.uin = session.context.uin;
+    this.resolvePid = credentialOptions?.resolvePid ?? resolvePid;
+    const safePid = () => {
+      try {
+        return this.resolvePid();
+      } catch {
+        return 0;
+      }
+    };
     this.friendDressReads = new OptionalOnlineRead(
       60_000,
-      new OptionalReadCooldown(this.uin, 'peer-dress'),
+      new OptionalReadCooldown(this.uin, 'peer-dress', safePid),
     );
     this.mutualMarkReads = new OptionalOnlineRead(
-      60_000,
-      new OptionalReadCooldown(this.uin, 'mutual-mark'),
+      MUTUAL_MARK_CACHE_TTL_MS,
+      new OptionalReadCooldown(this.uin, 'mutual-mark', safePid),
+      { maxEntries: 512 },
     );
-    this.selfDressReads = new OptionalOnlineRead(
-      0,
-      new OptionalReadCooldown(this.uin, 'own-dress'),
-    );
-    this.vipReads = new OptionalOnlineRead(0, new OptionalReadCooldown(this.uin, 'vip'));
+    this.ownDressCooldown = new OptionalReadCooldown(this.uin, 'own-dress', safePid);
+    this.selfDressReads = new OptionalOnlineRead(0, this.ownDressCooldown);
+    this.homeDressReads = new OptionalOnlineRead(0, this.ownDressCooldown);
+    this.vipReads = new OptionalOnlineRead(0, new OptionalReadCooldown(this.uin, 'vip', safePid));
     this.onlineGeneration = credentialOptions?.onlineGeneration;
-    this.creds = new WebCredentialProvider(
-      nt,
-      session.context.uin,
-      resolvePid,
-      onSeedInvalidated,
-      credentialOptions,
-    );
+    this.creds =
+      credentialOptions?.credentialProvider ??
+      new WebCredentialProvider(
+        nt,
+        session.context.uin,
+        this.resolvePid,
+        onSeedInvalidated,
+        credentialOptions,
+      );
     if (nt.sendPacket) {
       this.mediaTypes = new QzoneMediaTypesService(
         { sendPacket: nt.sendPacket.bind(nt) },
-        resolvePid,
+        this.resolvePid,
       );
     }
-    if (loginPskey) this.creds.seedPskey(loginPskey);
+    if (loginPskey && !credentialOptions?.credentialProvider) this.creds.seedPskey(loginPskey);
+  }
+
+  /** 清空实例级互动标识缓存（账号切换或显式刷新时调用）。 */
+  clearMutualMarkCache(): void {
+    this.mutualMarkReads.clearCache();
   }
 
   /** The account-scoped provider shared with startup and one-shot Web features. */
@@ -334,8 +361,7 @@ export class WebQueryService {
   }
 
   async uploadGroupAlbumVideo(params: GroupAlbumVideoUpload) {
-    const cred = await this.creds.forDomain(QZONE_DOMAIN);
-    return uploadGroupAlbumVideo(cred, params);
+    return this.runWriteOnce(QZONE_DOMAIN, (cred) => uploadGroupAlbumVideo(cred, params));
   }
 
   async getQzoneFriendPermissionList(kind: QzoneFriendPermission) {
@@ -349,9 +375,11 @@ export class WebQueryService {
     beforeSend: () => void,
   ) {
     await withRetry(this.creds, QZONE_DOMAIN, (cred) => getQzonePermissionList(cred, kind));
-    beforeSend();
-    const cred = await this.creds.forDomain(QZONE_DOMAIN);
-    await setQzoneFriendPermission(cred, kind, target, enabled, beforeSend);
+    await this.runWriteOnce(
+      QZONE_DOMAIN,
+      (cred) => setQzoneFriendPermission(cred, kind, target, enabled),
+      beforeSend,
+    );
   }
 
   async getGroupEssence(
@@ -416,18 +444,26 @@ export class WebQueryService {
 
   /** 相册写入不走换票重放；beforeSend 在异步取票之后、HTTP 发出之前执行。 */
   async createGroupAlbum(params: CreateGroupAlbumParams) {
-    const cred = await this.creds.forDomain(QZONE_DOMAIN);
-    return createGroupAlbum(cred, params);
+    const { beforeSend, ...rest } = params;
+    return this.runWriteOnce(QZONE_DOMAIN, (cred) => createGroupAlbum(cred, rest), beforeSend);
   }
 
   async modifyGroupAlbum(params: ModifyGroupAlbumParams) {
-    const cred = await this.creds.forDomain(QZONE_DOMAIN);
-    return modifyGroupAlbum(cred, params);
+    const { beforeSend, ...rest } = params;
+    return this.runWriteOnce(QZONE_DOMAIN, (cred) => modifyGroupAlbum(cred, rest), beforeSend);
   }
 
   async deleteGroupAlbum(params: DeleteGroupAlbumParams) {
-    const cred = await this.creds.forDomain(QZONE_DOMAIN);
-    return deleteGroupAlbum(cred, params);
+    const { beforeSend, ...rest } = params;
+    return this.runWriteOnce(QZONE_DOMAIN, (cred) => deleteGroupAlbum(cred, rest), beforeSend);
+  }
+
+  private currentPid(): number {
+    try {
+      return this.resolvePid();
+    } catch {
+      return 0;
+    }
   }
 
   private async optionalRead<T>(
@@ -435,24 +471,48 @@ export class WebQueryService {
     key: string,
     domain: string,
     read: (credential: WebCredential) => Promise<T>,
+    options?: {
+      current?: () => boolean;
+      beforeRequest?: () => void;
+      force?: boolean;
+    },
   ) {
     const generation = this.onlineGeneration?.();
-    const current = () => generation === this.onlineGeneration?.();
+    const current = () =>
+      generation === this.onlineGeneration?.() && (options?.current ? options.current() : true);
+    const executeOnce = async (): Promise<T> => {
+      options?.beforeRequest?.();
+      const credential = await this.creds.forDomain(domain);
+      requireCurrentRead(current());
+      reads.requireReady();
+      options?.beforeRequest?.();
+      return read(credential);
+    };
     return reads.read(
       `${generation}:${key}`,
       async () => {
-        const credential = await this.creds.forDomain(domain);
-        requireCurrentRead(current());
-        reads.requireReady();
         try {
-          return await read(credential);
+          return await executeOnce();
         } catch (error) {
-          // 可选资料被拒时只失效本轮的旧缓存，不在同一次读取中重放。
-          if (current() && error instanceof WebAuthError) this.creds.invalidate(domain);
-          throw error;
+          if (!(error instanceof WebAuthError)) throw error;
+          if (!current()) throw error;
+          // 单次常规 WebAuthError（票据过期）：只驱逐旧票；离线（pid === 0）直接抛出不冷却，
+          // 在线（pid > 0）换票重取一次，仅换票后仍被拒才标记为真实鉴权拒绝触发冷却。
+          this.creds.invalidate(domain);
+          if (this.currentPid() <= 0) throw error;
+          try {
+            return await executeOnce();
+          } catch (retryError) {
+            if (retryError instanceof WebAuthError && current()) {
+              this.creds.invalidate(domain);
+              throw markOptionalReadAuthRefused(retryError);
+            }
+            throw retryError;
+          }
         }
       },
       current,
+      options?.force ? { force: true } : undefined,
     );
   }
 
@@ -465,8 +525,31 @@ export class WebQueryService {
   }
 
   /** 查**本账号**正在用的全部装扮 —— 含查他人拿不到的气泡/字体。 */
-  async getSelfDress(): Promise<SelfDress> {
-    return this.optionalRead(this.selfDressReads, '', VIP_DOMAIN, getSelfDress);
+  async getSelfDress(options?: {
+    current?: () => boolean;
+    beforeRequest?: () => void;
+  }): Promise<SelfDress> {
+    return this.optionalRead(this.selfDressReads, '', VIP_DOMAIN, getSelfDress, options);
+  }
+
+  /**
+   * 统一收口首页装扮快照的并发去重、票据失效刷新与冷却，避免模块级 WeakMap 平行状态。
+   */
+  async readOwnDressWith<T>(
+    key: string,
+    project: (self: SelfDress) => Promise<T>,
+    options?: { current?: () => boolean; beforeRequest?: () => void },
+  ): Promise<T> {
+    return this.optionalRead(
+      this.homeDressReads as OptionalOnlineRead<T>,
+      key,
+      VIP_DOMAIN,
+      async (credential) => {
+        const self = await getSelfDress(credential);
+        return project(self);
+      },
+      options,
+    );
   }
 
   /** 设置自定义在线设备名称；写入不走换票重放，beforeSend 在 HTTP 发出前执行。 */
@@ -474,17 +557,29 @@ export class WebQueryService {
     display: { description: string; modelShow: string },
     beforeSend?: () => void,
   ): Promise<void> {
-    const cred = await this.creds.forDomain(VIP_DOMAIN);
-    beforeSend?.();
-    await requestSetCustomDeviceName(cred, { ...display, uin: this.uin });
+    await this.runWriteOnce(
+      VIP_DOMAIN,
+      (cred) => requestSetCustomDeviceName(cred, { ...display, uin: this.uin }),
+      beforeSend,
+    );
   }
 
   /**
    * 查本账号的会员身份（VIP / SVIP / 大会员 + 年费 + 等级）。
-   * 不是会员返回 null。授权失效时暂停查询，等待下一次主动读取。
+   * 不是会员返回 null；离线（`pid === 0`）时仅消费 seeded `p_skey`。
    */
-  async getVipInfo(): Promise<VipInfo | null> {
-    return this.optionalRead(this.vipReads, '', VIP_DOMAIN, fetchVipInfo);
+  async getVipInfo(options?: {
+    now?: number;
+    beforeRequest?: () => void;
+    current?: () => boolean;
+  }): Promise<VipInfo | null> {
+    return this.optionalRead(
+      this.vipReads,
+      '',
+      VIP_DOMAIN,
+      (cred) => fetchVipInfo(cred, options?.now),
+      options,
+    );
   }
 
   /** 读取礼物商城首页推荐、愿望单和服务端页签。 */
@@ -536,8 +631,11 @@ export class WebQueryService {
     beforeSend: () => void,
   ): Promise<GiftMallBuyItemResponse> {
     const request = buildGiftMallBuyItemRequest(options);
-    const cred = await this.creds.forDomain(QZONE_DOMAIN);
-    return submitGiftMallOrder(cred, request, beforeSend);
+    return this.runWriteOnce(
+      QZONE_DOMAIN,
+      (cred) => submitGiftMallOrder(cred, request),
+      beforeSend,
+    );
   }
 
   /** 查 `targetUin` 与你之间的互动标识(任务进度/关系标识),按 ti.qq.com 域取 skey/pskey。 */
@@ -557,15 +655,15 @@ export class WebQueryService {
   }
 
   async equipFriendLuckyWord(friendUin: string, wordId: string, beforeSend: () => void) {
-    const cred = await this.creds.forDomain(TI_DOMAIN);
-    beforeSend();
-    await equipFriendLuckyWord(cred, friendUin, wordId);
+    await this.runWriteOnce(
+      TI_DOMAIN,
+      (cred) => equipFriendLuckyWord(cred, friendUin, wordId),
+      beforeSend,
+    );
   }
 
   async drawFriendLuckyWord(friendUin: string, beforeSend: () => void) {
-    const cred = await this.creds.forDomain(TI_DOMAIN);
-    beforeSend();
-    return drawFriendLuckyWord(cred, friendUin);
+    return this.runWriteOnce(TI_DOMAIN, (cred) => drawFriendLuckyWord(cred, friendUin), beforeSend);
   }
 
   /** QQ 运动：某人某天的运动状态（按 `yundong.qq.com` 域取 p_skey / CookieJar）。 */
@@ -674,9 +772,11 @@ export class WebQueryService {
     enable = true,
     beforeSend?: () => void,
   ): Promise<QzonePublicJson> {
-    const cred = await this.creds.forDomain(QZONE_DOMAIN);
-    beforeSend?.();
-    return setQzonePublicUpvote(cred, feed, enable);
+    return this.runWriteOnce(
+      QZONE_DOMAIN,
+      (cred) => setQzonePublicUpvote(cred, feed, enable),
+      beforeSend,
+    );
   }
 
   async setQzonePublicLike(
@@ -684,9 +784,11 @@ export class WebQueryService {
     enable = true,
     beforeSend?: () => void,
   ): Promise<QzonePublicJson> {
-    const cred = await this.creds.forDomain(QZONE_DOMAIN);
-    beforeSend?.();
-    return setQzonePublicLike(cred, feed, enable);
+    return this.runWriteOnce(
+      QZONE_DOMAIN,
+      (cred) => setQzonePublicLike(cred, feed, enable),
+      beforeSend,
+    );
   }
 
   /** 给评论点赞;给 `reply` 时改为给该回复点赞。 */
@@ -697,9 +799,11 @@ export class WebQueryService {
     reply?: QzonePublicComment,
     beforeSend?: () => void,
   ): Promise<QzonePublicJson> {
-    const cred = await this.creds.forDomain(QZONE_DOMAIN);
-    beforeSend?.();
-    return setQzonePublicCommentLike(cred, feed, comment, enable, reply);
+    return this.runWriteOnce(
+      QZONE_DOMAIN,
+      (cred) => setQzonePublicCommentLike(cred, feed, comment, enable, reply),
+      beforeSend,
+    );
   }
 
   /** 加关注 / 取消关注推荐动态作者。 */
@@ -708,9 +812,11 @@ export class WebQueryService {
     enable = true,
     beforeSend?: () => void,
   ): Promise<QzonePublicJson> {
-    const cred = await this.creds.forDomain(QZONE_DOMAIN);
-    beforeSend?.();
-    return setQzonePublicFollow(cred, feed, enable);
+    return this.runWriteOnce(
+      QZONE_DOMAIN,
+      (cred) => setQzonePublicFollow(cred, feed, enable),
+      beforeSend,
+    );
   }
 
   /**
@@ -723,9 +829,11 @@ export class WebQueryService {
     content: QzonePublicContent,
     beforeSend?: () => void,
   ): Promise<QzonePublicJson> {
-    const cred = await this.creds.forDomain(QZONE_DOMAIN);
-    beforeSend?.();
-    return commentQzonePublic(cred, feed, self, content);
+    return this.runWriteOnce(
+      QZONE_DOMAIN,
+      (cred) => commentQzonePublic(cred, feed, self, content),
+      beforeSend,
+    );
   }
 
   /** 回复推荐动态里的某条评论;给 `reply` 时变成回复该回复。 */
@@ -737,9 +845,11 @@ export class WebQueryService {
     reply?: QzonePublicComment,
     beforeSend?: () => void,
   ): Promise<QzonePublicJson> {
-    const cred = await this.creds.forDomain(QZONE_DOMAIN);
-    beforeSend?.();
-    return replyQzonePublic(cred, feed, self, comment, content, reply);
+    return this.runWriteOnce(
+      QZONE_DOMAIN,
+      (cred) => replyQzonePublic(cred, feed, self, comment, content, reply),
+      beforeSend,
+    );
   }
 
   async deleteQzonePublicComment(
@@ -747,9 +857,11 @@ export class WebQueryService {
     comment: QzonePublicComment,
     beforeSend?: () => void,
   ): Promise<QzonePublicJson> {
-    const cred = await this.creds.forDomain(QZONE_DOMAIN);
-    beforeSend?.();
-    return deleteQzonePublicComment(cred, feed, comment);
+    return this.runWriteOnce(
+      QZONE_DOMAIN,
+      (cred) => deleteQzonePublicComment(cred, feed, comment),
+      beforeSend,
+    );
   }
 
   async deleteQzonePublicReply(
@@ -758,9 +870,11 @@ export class WebQueryService {
     reply: QzonePublicComment,
     beforeSend?: () => void,
   ): Promise<QzonePublicJson> {
-    const cred = await this.creds.forDomain(QZONE_DOMAIN);
-    beforeSend?.();
-    return deleteQzonePublicReply(cred, feed, comment, reply);
+    return this.runWriteOnce(
+      QZONE_DOMAIN,
+      (cred) => deleteQzonePublicReply(cred, feed, comment, reply),
+      beforeSend,
+    );
   }
 
   async forwardQzonePublicFeed(
@@ -768,9 +882,11 @@ export class WebQueryService {
     reason = '',
     beforeSend?: () => void,
   ): Promise<QzonePublicJson> {
-    const cred = await this.creds.forDomain(QZONE_DOMAIN);
-    beforeSend?.();
-    return forwardQzonePublicFeed(cred, feed, reason);
+    return this.runWriteOnce(
+      QZONE_DOMAIN,
+      (cred) => forwardQzonePublicFeed(cred, feed, reason),
+      beforeSend,
+    );
   }
 
   /** 可见媒体的原生类型补全，不影响 Web 列表与正文读取。 */
@@ -935,10 +1051,11 @@ export class WebQueryService {
     patch: QzoneProfilePatch,
     beforeSend: () => void,
   ) {
-    const cred = await this.creds.forDomain(QZONE_DOMAIN);
-    if (cred.uin !== targetUin) throw new Error('只能编辑本人空间资料');
-    beforeSend();
-    await setQzoneProfile(cred, targetUin, patch);
+    await this.runWriteOnce(QZONE_DOMAIN, async (cred) => {
+      if (cred.uin !== targetUin) throw new Error('只能编辑本人空间资料');
+      beforeSend();
+      await setQzoneProfile(cred, targetUin, patch);
+    });
   }
 
   async qzoneOrdinaryDetail(hostUin: string, tid: string) {
@@ -953,16 +1070,20 @@ export class WebQueryService {
   }
 
   async qzoneFeedShare(feed: Record<string, unknown>) {
-    const cred = await this.creds.forDomain(QZONE_DOMAIN);
-    return getQzoneShareArk(cred, feed);
+    return withRetry(this.creds, QZONE_DOMAIN, (cred) => getQzoneShareArk(cred, feed));
   }
 
   async removeQzonePost(hostUin: string, tid: string, current: () => void) {
-    const cred = await this.creds.forDomain(QZONE_DOMAIN);
-    if (cred.uin !== hostUin) throw new Error('只能删除本人空间的说说');
+    if (this.uin && this.uin !== hostUin) throw new Error('只能删除本人空间的说说');
     await this.qzoneOrdinaryDetail(hostUin, tid);
-    current();
-    await deleteQzoneMsg(cred, hostUin, tid);
+    await this.runWriteOnce(
+      QZONE_DOMAIN,
+      async (cred) => {
+        if (cred.uin !== hostUin) throw new Error('只能删除本人空间的说说');
+        await deleteQzoneMsg(cred, hostUin, tid);
+      },
+      current,
+    );
     return (
       (await this.confirmQzonePostWrite(hostUin, tid, 'missing', current))?.state === 'missing'
     );
@@ -982,15 +1103,15 @@ export class WebQueryService {
     visibility: QzoneTextVisibility,
     current: () => void,
   ) {
-    const cred = await this.creds.forDomain(QZONE_DOMAIN, { requireFullCookie: true });
-    current();
-    if (cred.uin !== selfUin) throw new Error('账号已切换，请重新打开说说。');
-    try {
-      return await setQzoneTextPostVisibility(cred, tid, expected, visibility, current);
-    } catch (error) {
-      if (error instanceof WebAuthError) this.creds.invalidate(QZONE_DOMAIN);
-      throw error;
-    }
+    return this.runWriteOnce(
+      QZONE_DOMAIN,
+      (cred) => {
+        if (cred.uin !== selfUin) throw new Error('账号已切换，请重新打开说说。');
+        return setQzoneTextPostVisibility(cred, tid, expected, visibility, current);
+      },
+      current,
+      { requireFullCookie: true },
+    );
   }
 
   async readPublishedQzonePost(hostUin: string, tid: string, current: () => void) {
@@ -1316,7 +1437,7 @@ export class WebQueryService {
     imageBase64: string,
     beforeSend?: () => void,
   ): Promise<QzoneUploadImageResult> {
-    return withRetry(this.creds, QZONE_DOMAIN, (c) => uploadQzoneImage(c, imageBase64), beforeSend);
+    return this.runWriteOnce(QZONE_DOMAIN, (c) => uploadQzoneImage(c, imageBase64), beforeSend);
   }
 
   /**
@@ -1329,9 +1450,12 @@ export class WebQueryService {
     richvals: string[],
     ugcRight: QzoneUgcRight = 1,
     targetUins?: string[],
+    beforeSend?: () => void,
   ): Promise<QzonePublishResult> {
-    return withRetry(this.creds, QZONE_DOMAIN, (c) =>
-      publishQzoneMsg(c, content, richvals, ugcRight, targetUins),
+    return this.runWriteOnce(
+      QZONE_DOMAIN,
+      (c) => publishQzoneMsg(c, content, richvals, ugcRight, targetUins),
+      beforeSend,
     );
   }
 
@@ -1361,34 +1485,28 @@ export class WebQueryService {
 
   // ───────────────────────── 群公告 / 打卡 / 相册（写） ─────────────────────────
 
-  /** 发送群公告（普通 / 新成员）。 */
+  /** 发送群公告（普通 / 新成员）；写操作不自动重放。 */
   async setGroupNotice(
     groupCode: string,
     content: string,
     options: SetGroupNoticeOptions = {},
     beforeSend?: () => void,
   ): Promise<{ noticeId?: string }> {
-    return withRetry(
-      this.creds,
+    return this.runWriteOnce(
       QUN_DOMAIN,
       (c) => setGroupNotice(c, groupCode, content, options),
       beforeSend,
     );
   }
 
-  /** 删除一条群公告（`fid` = 列表里的 `noticeId`）。 */
+  /** 删除一条群公告（`fid` = 列表里的 `noticeId`）；写操作不自动重放。 */
   async deleteGroupNotice(groupCode: string, fid: string, beforeSend?: () => void): Promise<void> {
-    return withRetry(
-      this.creds,
-      QUN_DOMAIN,
-      (c) => deleteGroupNotice(c, groupCode, fid),
-      beforeSend,
-    );
+    await this.runWriteOnce(QUN_DOMAIN, (c) => deleteGroupNotice(c, groupCode, fid), beforeSend);
   }
 
-  /** 上传公告图片，返回可直接填进 `setGroupNotice({ picId })` 的元数据。 */
+  /** 上传公告图片，返回可直接填进 `setGroupNotice({ picId })` 的元数据；写操作不自动重放。 */
   async uploadGroupNoticeImage(image: Uint8Array, beforeSend?: () => void) {
-    return withRetry(this.creds, QUN_DOMAIN, (c) => uploadGroupNoticeImage(c, image), beforeSend);
+    return this.runWriteOnce(QUN_DOMAIN, (c) => uploadGroupNoticeImage(c, image), beforeSend);
   }
 
   /** 某群某天的打卡列表（`dayYmd` 缺省今天，本地时区）。 */
@@ -1436,10 +1554,11 @@ export class WebQueryService {
     domain: string,
     fn: (cred: WebCredential) => Promise<T>,
     beforeSend?: () => void,
-    options?: { requireSkey?: boolean },
+    options?: { requireSkey?: boolean; requireFullCookie?: boolean },
   ): Promise<T> {
     const requireSkey = options?.requireSkey === true;
-    const cred = await this.creds.forDomain(domain, { requireSkey });
+    const requireFullCookie = options?.requireFullCookie === true;
+    const cred = await this.creds.forDomain(domain, { requireSkey, requireFullCookie });
     beforeSend?.();
     try {
       return await fn(cred);
@@ -1451,7 +1570,7 @@ export class WebQueryService {
     }
   }
 
-  /** 切换群默认幸运字符（写操作，不重放）；非群主 / 管理员按正常结果返回。 */
+  /** 切换群默认幸运字符（写操作，不重放）；兼容协议层抛 `GroupLuckyWordError(kind: 'permission')` 与旧返回形。 */
   async equipGroupLuckyWord(
     groupCode: string,
     wordId: string,
@@ -1459,7 +1578,21 @@ export class WebQueryService {
   ): Promise<GroupLuckyWordEquipResult> {
     return this.runWriteOnce(
       QUN_DOMAIN,
-      (c) => equipGroupLuckyWord(c, groupCode, wordId),
+      async (c) => {
+        try {
+          const result = (await equipGroupLuckyWord(c, groupCode, wordId)) as
+            | GroupLuckyWordEquipResult
+            | undefined;
+          return result?.permissionDenied === true
+            ? { permissionDenied: true }
+            : { permissionDenied: false };
+        } catch (error) {
+          if (error instanceof GroupLuckyWordError && error.kind === 'permission') {
+            return { permissionDenied: true };
+          }
+          throw error;
+        }
+      },
       beforeSend,
       { requireSkey: true },
     );
@@ -1486,17 +1619,24 @@ export class WebQueryService {
     );
   }
 
-  /** 上传一张图片到群相册（写操作，不自动重试）。 */
+  /** 上传一张图片到群相册（写操作，不自动重试；严格先取票再执行 beforeSend）。 */
   async uploadGroupAlbumImage(params: UploadGroupAlbumImageParams): Promise<{ session: string }> {
     params.signal?.throwIfAborted();
-    params.beforeSend?.();
-    const cred = await this.creds.forDomain(QZONE_DOMAIN, { requireSkey: true });
-    params.signal?.throwIfAborted();
-    if (!cred.skey) throw new OperationError('全局 skey 暂不可用，请稍后重试。', 'unavailable');
-    return uploadGroupAlbumImage(cred, params);
+    return this.runWriteOnce(
+      QZONE_DOMAIN,
+      (cred) => {
+        if (!cred.skey) throw new OperationError('全局 skey 暂不可用，请稍后重试。', 'unavailable');
+        return uploadGroupAlbumImage(cred, params);
+      },
+      () => {
+        params.signal?.throwIfAborted();
+        params.beforeSend?.();
+      },
+      { requireSkey: true },
+    );
   }
 
-  /** 点赞 / 取消一条说说。 */
+  /** 点赞 / 取消一条说说（写操作，不自动重放）。 */
   async setQzoneLike(
     targetUin: string,
     tid: string,
@@ -1504,8 +1644,7 @@ export class WebQueryService {
     abstime = 0,
     beforeSend?: () => void,
   ): Promise<void> {
-    return withRetry(
-      this.creds,
+    await this.runWriteOnce(
       QZONE_DOMAIN,
       (c) => setQzoneLike(c, targetUin, tid, like, abstime),
       beforeSend,
@@ -1520,8 +1659,7 @@ export class WebQueryService {
     imageUrl?: string,
     beforeSend?: () => void,
   ): Promise<void> {
-    return withRetry(
-      this.creds,
+    await this.runWriteOnce(
       QZONE_DOMAIN,
       (cred) => replyQzoneMsg(cred, hostUin, tid, target, content, imageUrl),
       beforeSend,
@@ -1534,15 +1672,14 @@ export class WebQueryService {
     reason: string,
     beforeSend?: () => void,
   ): Promise<void> {
-    return withRetry(
-      this.creds,
+    await this.runWriteOnce(
       QZONE_DOMAIN,
       (cred) => forwardQzoneMsg(cred, hostUin, tid, reason),
       beforeSend,
     );
   }
 
-  /** 评论一条说说（`richType` / `richval` 用于带图评论，必须成对）。 */
+  /** 评论一条说说（`richType` / `richval` 用于带图评论，必须成对；写操作不自动重放）。 */
   async commentQzone(
     hostUin: string,
     tid: string,
@@ -1551,8 +1688,7 @@ export class WebQueryService {
     richval?: string,
     beforeSend?: () => void,
   ): Promise<QzoneCommentResult> {
-    return withRetry(
-      this.creds,
+    return this.runWriteOnce(
       QZONE_DOMAIN,
       (c) => commentQzoneMsg(c, hostUin, tid, content, richType, richval),
       beforeSend,

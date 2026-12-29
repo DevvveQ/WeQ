@@ -35,7 +35,9 @@ import { rkeyExpiryMs } from './user_config';
 import { createDirectAttachHook, type AttachHook } from '../bootstrap/attach';
 import { registerSsoSessionInTurn, resolveSsoClientSnapshot } from './sso_session';
 import { queueSsoWork, ssoWorkState, type SsoWorkState } from './sso_lifecycle';
-import { fetchHomeDress, type HomeDressSnapshot } from './home_dress';
+import { fetchHomeDress, HOME_DRESS_TTL_MS, type HomeDressSnapshot } from './home_dress';
+import { clearOptionalReadCooldown } from './optional_online_read';
+import type { WebQueryService } from './web';
 import type { WebCredentialProvider } from './web/credential';
 import { fetchDownloadRkeys } from './online_ticket';
 import { getLogger, logErrorContext } from '../common/logger';
@@ -72,8 +74,6 @@ const RKEY_REFRESH_SKEW_MS = 5 * 60 * 1000;
 const PACKET_SEQUENCE_RESUME_STEP = 64;
 /** 发包序号安全上界，避免越界/异常持久化值写入原生计数器。 */
 const MAX_SAFE_SEQUENCE_START = 0x7000_0000;
-/** 首页个性装扮快照冷却 / 复用时长（7 天，长周期缓存减少手 Q 装饰 CGI 请求）。 */
-const HOME_DRESS_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const HARVEST_RETRY_MS = 30_000;
 const HARVEST_MAX_RETRY_MS = 5 * 60 * 1000;
 /** QQ 刚启动时 db 锁已出现、SessionForNt 实例还没建好：短时间内快速补采。 */
@@ -103,6 +103,8 @@ export interface AccountMonitorOptions {
    * 默认 `false`：禁止开机齐射硬编码 Android 指纹，改为按需触发。
    */
   autoHomeDress?: boolean | (() => boolean);
+  /** 可选复用账号级 `WebQueryService` 承载首页装扮读取。 */
+  webQuery?: Pick<WebQueryService, 'readOwnDressWith'>;
 }
 
 export class AccountMonitorService {
@@ -173,6 +175,7 @@ export class AccountMonitorService {
   private readonly onOnlineChanged?: (online: boolean, pid: number | null) => void;
   private readonly onHomeDressUpdated?: (dress: HomeDressSnapshot) => void;
   private readonly homeDressEnabled: () => boolean;
+  private readonly webQuery?: Pick<WebQueryService, 'readOwnDressWith'>;
   private homeDressRevision = 0;
   private homeDressManualInflight: Promise<boolean> | null = null;
   private get autoHomeDress(): boolean {
@@ -242,7 +245,7 @@ export class AccountMonitorService {
               if (current()) this.accountConfig.clearLoginPskey(domain);
             },
             this.webCredentialProvider,
-            { generation: onlineGeneration, current },
+            { generation: onlineGeneration, current, webQuery: this.webQuery },
           ),
         );
         if (!current()) return false;
@@ -322,6 +325,7 @@ export class AccountMonitorService {
     const autoHomeDress = options?.autoHomeDress;
     this.homeDressEnabled =
       typeof autoHomeDress === 'function' ? autoHomeDress : () => autoHomeDress === true;
+    this.webQuery = options?.webQuery;
     this.logger = getLogger().child({
       scope: 'account-monitor',
       accountUin: this.session.context.uin,
@@ -611,6 +615,7 @@ export class AccountMonitorService {
     this.lastPersistedPacketSequence = null;
     this.rkeyCircuitSkipUntil = null;
     this.ssoRegistrations.clear();
+    clearOptionalReadCooldown(this.uin);
     this.logger.info('stopped account monitor', { event: 'monitor-stop' });
   }
 
@@ -651,6 +656,7 @@ export class AccountMonitorService {
     }
 
     this.attachedPid = pid;
+    clearOptionalReadCooldown(this.uin);
     this.harvestRetry = null;
     this.rkeyCircuitSkipUntil = null;
     this.credentialIssueState = null;
@@ -740,6 +746,7 @@ export class AccountMonitorService {
       this.attachHook.reset(attached);
       this.platform.forgetQqRuntimeWrapper?.(attached);
       this.forgetSsoSession(attached);
+      clearOptionalReadCooldown(this.uin);
       this.logger.info('account online probe no longer confirms QQ; marking offline', {
         event: 'account-offline',
         pid: attached,
@@ -775,6 +782,7 @@ export class AccountMonitorService {
       this.attachHook.reset(attached);
       this.platform.forgetQqRuntimeWrapper?.(attached);
       this.forgetSsoSession(attached);
+      clearOptionalReadCooldown(this.uin);
       this.attachedPid = pid;
       this.harvestRetry = null;
       this.rkeyCircuitSkipUntil = null;
@@ -1252,7 +1260,11 @@ export class AccountMonitorService {
                   if (current()) this.accountConfig.clearLoginPskey(domain);
                 },
                 this.webCredentialProvider,
-                { generation: this.accountConfig.onlineGeneration, current },
+                {
+                  generation: this.accountConfig.onlineGeneration,
+                  current,
+                  webQuery: this.webQuery,
+                },
               );
             return this.circuitBreaker
               ? runWithBypassedNativeBreaker(this.circuitBreaker, task)

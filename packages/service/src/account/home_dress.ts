@@ -29,15 +29,11 @@ import { networkFetch } from '@weq/network';
 
 import type { AccountSession } from '@weq/account';
 import { dressKind, getDefaultClientIdentity, type UserDressUsingResult } from '@weqbot/protocol';
-import { WebAuthError, WebCredentialProvider } from './web/credential';
-import {
-  OptionalOnlineRead,
-  OptionalReadCooldown,
-  requireCurrentRead,
-} from './optional_online_read';
-import type { WebNative } from './web/credential';
+import { WebQueryService } from './web';
+import type { WebCredentialProvider, WebNative } from './web/credential';
+import { requireCurrentRead } from './optional_online_read';
 import type { FriendDress } from './web/friend_dress';
-import { getSelfDress } from './web/self_dress';
+import type { SelfDress } from './web/self_dress';
 import { getLogger, logErrorContext } from '../common/logger';
 
 const BUBBLE = 2;
@@ -49,9 +45,8 @@ const CARD = 15;
 const CALL_BG = 17;
 const SCREEN = 22;
 
-const VIP_DOMAIN = 'vip.qq.com';
-
-const snapshots = new WeakMap<AccountSession, OptionalOnlineRead<HomeDressSnapshot>>();
+/** 首页个性装扮快照统一缓存 / 冷却时长（7 天，单源供 home_dress 与 monitor 共用）。 */
+export const HOME_DRESS_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 export interface HomeDressSnapshot {
   /** 最近一次完整读取的时间（毫秒），本地选择通话背景不刷新此字段。 */
@@ -159,9 +154,12 @@ async function resolveCardVideoUrl(itemId: number): Promise<string> {
 /**
  * 抓取本账号的首页装扮快照。
  *
+ * 统一收口到 `WebQueryService` / `OptionalOnlineRead` 单一范式与 7 天 `HOME_DRESS_TTL_MS`，
+ * 不再维护模块级 `WeakMap` 平行状态。
+ *
  * @param nt       native helper（用于获取 web 凭证）
  * @param session  当前账号 session（取 uin + profileInfo db）
- * @param pid      已注入的 QQ 进程 pid
+ * @param pid      已注入的 QQ 进程 pid（`0` 时仅消费 seeded `p_skey`）
  * @param seedPskey 登录时收下的 p_skey（域 → p_skey），用来省掉一次 hook 往返
  * @param onSeedInvalidated 上面那份票据被判失效时调用（让落盘那份也删掉）
  */
@@ -172,60 +170,45 @@ export async function fetchHomeDress(
   seedPskey?: Record<string, string>,
   onSeedInvalidated?: (domain: string) => void,
   credentialProvider?: WebCredentialProvider,
-  options?: { generation?: number; current: () => boolean; startupCache?: HomeDressSnapshot },
+  options?: {
+    generation?: number;
+    current: () => boolean;
+    startupCache?: HomeDressSnapshot;
+    webQuery?: Pick<WebQueryService, 'readOwnDressWith'>;
+  },
 ): Promise<HomeDressSnapshot> {
   const current = options?.current ?? (() => true);
   requireCurrentRead(current());
   const cached = options?.startupCache;
   if (cached?.fetchedAt) {
     const age = Date.now() - cached.fetchedAt;
-    if (age >= 0 && age < 6 * 60 * 60 * 1000) return cached;
+    if (age >= 0 && age < HOME_DRESS_TTL_MS) return cached;
   }
-  let reads = snapshots.get(session);
-  if (!reads) {
-    reads = new OptionalOnlineRead<HomeDressSnapshot>(
-      0,
-      new OptionalReadCooldown(session.context.uin, 'own-dress'),
+  const webQuery =
+    options?.webQuery ??
+    new WebQueryService(
+      nt,
+      session,
+      () => pid,
+      credentialProvider ? undefined : seedPskey,
+      onSeedInvalidated,
+      credentialProvider ? { credentialProvider } : undefined,
     );
-    snapshots.set(session, reads);
-  }
-  return reads.read(
+  return webQuery.readOwnDressWith(
     JSON.stringify([pid, options?.generation]),
-    async () => {
-      const uin = session.context.uin;
-      const credential = await resolveCred(
-        nt,
-        uin,
-        pid,
-        seedPskey,
-        onSeedInvalidated,
-        credentialProvider,
-      );
+    async (self) => {
       requireCurrentRead(current());
-      reads.requireReady();
-      let self: Awaited<ReturnType<typeof getSelfDress>>;
-      try {
-        self = await getSelfDress(credential);
-      } catch (error) {
-        // 可选装饰查询只尝试一次。被限流或普通网络失败不代表原有授权已失效。
-        if (error instanceof WebAuthError && current()) {
-          if (credentialProvider) credentialProvider.invalidate(VIP_DOMAIN);
-          else if (seedPskey?.[VIP_DOMAIN]) dropSeededDomain(onSeedInvalidated, VIP_DOMAIN);
-        }
-        throw error;
-      }
-      requireCurrentRead(current());
-      return buildSnapshot(session, self, current);
+      return buildHomeDressSnapshot(session, self, current);
     },
-    current,
+    { current },
   );
 }
 
-async function buildSnapshot(
+export async function buildHomeDressSnapshot(
   session: AccountSession,
-  self: Awaited<ReturnType<typeof getSelfDress>>,
+  self: SelfDress,
   current: () => boolean,
-) {
+): Promise<HomeDressSnapshot> {
   const uin = session.context.uin;
   const logger = getLogger().child({ scope: 'home-dress', accountUin: uin });
   const pick = (appId: number) => self.items.find((i) => i.appId === appId);
@@ -316,42 +299,6 @@ async function buildSnapshot(
   });
 
   return snapshot;
-}
-
-/**
- * 调持有方的「把落盘 seed 删掉」钩子。删盘失败只记日志 —— 装扮抓取本身不该因此
- * 失败（与 `WebCredentialProvider.dropSeededPskey` 同一套容错）。
- */
-function dropSeededDomain(
-  onSeedInvalidated: ((domain: string) => void) | undefined,
-  domain: string,
-): void {
-  try {
-    onSeedInvalidated?.(domain);
-  } catch (error) {
-    getLogger()
-      .child({ scope: 'home-dress' })
-      .warn('failed to drop invalid login pskey', {
-        event: 'drop-seeded-pskey-failed',
-        domain,
-        ...logErrorContext(error),
-      });
-  }
-}
-
-/** vip.qq.com 的凭证。`seedPskey` 为空时强制走活 hook。 */
-async function resolveCred(
-  nt: WebNative,
-  uin: string,
-  pid: number,
-  seedPskey: Record<string, string> | undefined,
-  onSeedInvalidated?: (domain: string) => void,
-  credentialProvider?: WebCredentialProvider,
-) {
-  const creds =
-    credentialProvider ?? new WebCredentialProvider(nt, uin, () => pid, onSeedInvalidated);
-  if (seedPskey && !credentialProvider) creds.seedPskey(seedPskey);
-  return creds.forDomain(VIP_DOMAIN);
 }
 
 /** 一条非主三类的真实装扮（来电 / 戳一戳 / 输入状态 …），仅 SSO 路径有。 */

@@ -21,9 +21,9 @@
 
 import type { AccountSession } from '@weq/account';
 import type { NtHelperBinding } from '@weq/native';
-import { GetUserDressUsing } from '@weqbot/protocol';
 import { getLogger, logErrorContext } from '../common/logger';
 import type { HomeDressSnapshot } from './home_dress';
+import { PeerDressService } from './peer_dress';
 import type { AccountConfigService } from './user_config';
 
 const logger = getLogger().child({ scope: 'call-background' });
@@ -66,7 +66,7 @@ export async function ensureCallBackground(
   session: AccountSession,
   config: AccountConfigService,
   pid: number,
-  options: { refresh?: boolean } = {},
+  options: { refresh?: boolean; peerDress?: Pick<PeerDressService, 'getUsingDress'> } = {},
 ): Promise<CallBackground> {
   const generation = config.onlineGeneration;
   const record = config.getRecord();
@@ -83,8 +83,16 @@ export async function ensureCallBackground(
   }
 
   try {
-    const result = await GetUserDressUsing.invoke(nt, pid, {
-      targetUin: Number(session.context.uin),
+    const peerDress =
+      options.peerDress ??
+      new PeerDressService(
+        nt,
+        () => pid,
+        () => config.onlineGeneration,
+        session.context.uin,
+      );
+    const result = await peerDress.getUsingDress(session.context.uin, {
+      force: options.refresh === true,
     });
     if (generation !== config.onlineGeneration) return EMPTY;
     const item = result.items.find((entry) => entry.appId === CALL_BG_APP_ID && entry.itemId !== 0);

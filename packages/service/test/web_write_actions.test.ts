@@ -365,4 +365,82 @@ describe('群幸运字符凭据与重试', () => {
     expect(ptFetchOidbPskey).toHaveBeenCalledTimes(2);
     expect(ptFetchWebSkey).toHaveBeenCalledTimes(2);
   });
+
+  it('equipGroupLuckyWord 兼容处理非管理员权限拒绝而不失效凭据', async () => {
+    const { service } = createWebQuery();
+    const invalidateSpy = vi.spyOn(service.credentialProvider, 'invalidate');
+    mockFetch({ retcode: 10001, msg: 'user auth unpass' });
+    await expect(service.equipGroupLuckyWord('123456', 'w1')).resolves.toEqual({
+      permissionDenied: true,
+    });
+    expect(invalidateSpy).not.toHaveBeenCalled();
+  });
+
+  it('WebQueryService 写操作统一走 runWriteOnce：遇 WebAuthError 仅失效票据且不重放', async () => {
+    const { service } = createWebQuery();
+    const invalidateSpy = vi.spyOn(service.credentialProvider, 'invalidate');
+    const calls: FetchCall[] = [];
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      calls.push({ url, init });
+      return new Response(JSON.stringify({ ec: 100001, code: -3000, msg: 'auth expired' }), {
+        status: 200,
+      });
+    });
+    const order: string[] = [];
+    const forDomainSpy = vi
+      .spyOn(service.credentialProvider, 'forDomain')
+      .mockImplementation(async (domain) => {
+        order.push(`forDomain:${domain}`);
+        return { uin: '10001', skey: '@skey-1', pskey: 'p1' };
+      });
+
+    // 原先套 withRetry 的非幂等写接口：forwardQzone 遇 WebAuthError 只失效票据且绝不重放
+    await expect(
+      service.forwardQzone('20002', 'tid-1', 'reason', () => order.push('beforeSend:forward')),
+    ).rejects.toThrow();
+    expect(calls).toHaveLength(1);
+    expect(order).toEqual(['forDomain:qzone.qq.com', 'beforeSend:forward']);
+    expect(invalidateSpy).toHaveBeenCalledWith('qzone.qq.com', { includeSkey: false });
+
+    // uploadGroupAlbumImage：严格先异步取票再执行 beforeSend（修正时序倒置）
+    order.length = 0;
+    calls.length = 0;
+    await expect(
+      service.uploadGroupAlbumImage({
+        groupId: '123',
+        albumId: 'a1',
+        albumName: 'album',
+        image: new Uint8Array([1, 2, 3]),
+        fileName: 'a.jpg',
+        beforeSend: () => {
+          order.push('beforeSend:album');
+          throw new Error('switched-during-cred');
+        },
+      }),
+    ).rejects.toThrow('switched-during-cred');
+    expect(order).toEqual(['forDomain:qzone.qq.com', 'beforeSend:album']);
+    expect(calls).toHaveLength(0);
+
+    // 原先裸调 forDomain 不清票的写接口：setQzonePublicLike 遇 WebAuthError 时也必须清票且不重放
+    invalidateSpy.mockClear();
+    const publicFetch = vi.fn(
+      async () => new Response(JSON.stringify({ retcode: -3000, message: 'expired' })),
+    );
+    vi.stubGlobal('fetch', publicFetch);
+    await expect(
+      service.setQzonePublicLike(
+        {
+          cell_common: {
+            union_id: { uf_key: 'feed-1', feed_id: 'f1' },
+            cur_like_key: 'like-key',
+          },
+          cell_feed_transfer: { opaque: 'transfer' },
+        } as never,
+        true,
+      ),
+    ).rejects.toThrow();
+    expect(publicFetch).toHaveBeenCalledTimes(1);
+    expect(invalidateSpy).toHaveBeenCalledWith('qzone.qq.com', { includeSkey: false });
+    forDomainSpy.mockRestore();
+  });
 });

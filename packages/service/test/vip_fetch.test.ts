@@ -1,8 +1,9 @@
 /** Offline tests for the VIP badge's seeded and live OIDB p_skey sources. */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { clearOptionalReadCooldown } from '../src/account/optional_online_read';
 import { fetchAccountVipInfo } from '../src/account/vip';
-import { WebAuthError } from '../src/account/web/credential';
+import { WebAuthError, WebCredentialProvider } from '../src/account/web/credential';
 import type { WebNative } from '../src/account/web/credential';
 
 const DATA = { isVip: true, isSvip: true, isBvip: false, vipLevel: 5 };
@@ -46,7 +47,10 @@ function native(
   };
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  clearOptionalReadCooldown();
+  vi.unstubAllGlobals();
+});
 
 describe('VIP info Web ticket resolution', () => {
   it('stops before native and network work when the account runtime is disabled', async () => {
@@ -108,13 +112,26 @@ describe('VIP info Web ticket resolution', () => {
     expect(nt.ptFetchOidbPskey).not.toHaveBeenCalled();
   });
 
-  it('does not refresh an invalid seed while offline', async () => {
+  it('invalidates an expired seed while offline without triggering 60s cooldown or native calls', async () => {
     vi.stubGlobal('fetch', async () => authFailure());
     const nt = native();
+    const invalidated = vi.fn();
     await expect(
-      fetchAccountVipInfo({ nt, uin: '10001', pid: 0, seedPskey: { 'vip.qq.com': 'stale' } }),
+      fetchAccountVipInfo({
+        nt,
+        uin: '10001',
+        pid: 0,
+        seedPskey: { 'vip.qq.com': 'stale' },
+        onSeedInvalidated: invalidated,
+      }),
     ).rejects.toBeInstanceOf(WebAuthError);
+    expect(invalidated.mock.calls).toEqual([['vip.qq.com']]);
     expect(nt.ptFetchOidbPskey).not.toHaveBeenCalled();
+    // 离线单次票据过期不触发 60 秒全局冷却，后续上线即可立即刷新。
+    vi.stubGlobal('fetch', async () => okResponse());
+    await expect(
+      fetchAccountVipInfo({ nt, uin: '10001', pid: 4242, now: 20 }),
+    ).resolves.toMatchObject({ tier: 'svip', level: 5, fetchedAt: 20 });
   });
 
   it('does not request a ticket when offline without a seed', async () => {
@@ -126,11 +143,12 @@ describe('VIP info Web ticket resolution', () => {
     expect(nt.ptFetchOidbPskey).not.toHaveBeenCalled();
   });
 
-  it('stops on explicit authorization failure without replaying the same read', async () => {
-    const fetch = vi.fn(async () => authFailure());
+  it('evicts stale ticket and refreshes once online; recovers without cooldown, or enters cooldown if retry still fails', async () => {
+    const fetch = vi.fn().mockResolvedValueOnce(authFailure()).mockResolvedValueOnce(okResponse());
     vi.stubGlobal('fetch', fetch);
     const nt = native();
     const invalidated = vi.fn();
+    // 单次常规 WebAuthError：驱逐旧 seed 并从 OIDB 换票重取一次，成功且无冷却。
     await expect(
       fetchAccountVipInfo({
         nt,
@@ -138,11 +156,35 @@ describe('VIP info Web ticket resolution', () => {
         pid: 4242,
         seedPskey: { 'vip.qq.com': 'stale' },
         onSeedInvalidated: invalidated,
+        now: 100,
+      }),
+    ).resolves.toMatchObject({ tier: 'svip', level: 5, fetchedAt: 100 });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(invalidated.mock.calls).toEqual([['vip.qq.com']]);
+    expect(nt.ptFetchOidbPskey).toHaveBeenCalledTimes(1);
+
+    // 换票重取后仍然返回 WebAuthError：判定为真实拒绝并进入 60s 冷却；同时修补无 seed 时也 invalidate 的脏票漏洞。
+    const provider = new WebCredentialProvider(nt, '10001', () => 4242);
+    const invalidateSpy = vi.spyOn(provider, 'invalidate');
+    fetch.mockReset().mockImplementation(async () => authFailure());
+    await expect(
+      fetchAccountVipInfo({
+        nt,
+        uin: '10001',
+        pid: 4242,
+        credentialProvider: provider,
       }),
     ).rejects.toBeInstanceOf(WebAuthError);
-    expect(fetch).toHaveBeenCalledOnce();
-    expect(invalidated.mock.calls).toEqual([['vip.qq.com']]);
-    expect(nt.ptFetchOidbPskey).not.toHaveBeenCalled();
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(invalidateSpy).toHaveBeenCalledWith('vip.qq.com');
+    await expect(
+      fetchAccountVipInfo({
+        nt,
+        uin: '10001',
+        pid: 4242,
+        credentialProvider: provider,
+      }),
+    ).rejects.toThrow('暂停');
   });
 
   it.each([403, 429, 503])(

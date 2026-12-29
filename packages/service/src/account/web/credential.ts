@@ -19,6 +19,7 @@ import { getLogger, logErrorContext } from '../../common/logger';
 import { createNativeSingleFlight } from '../../common/native_single_flight';
 import { OperationError } from '../../common/operation_error';
 import { fetchClientKey } from '../online_ticket';
+import { clearOptionalReadCooldown } from '../optional_online_read';
 import { resolvePskeySource } from './pskey_policy';
 
 export { computeBkn, cookieHeader, WebAuthError, withRetry } from '@weqbot/protocol';
@@ -229,8 +230,14 @@ export class WebCredentialProvider {
     this.skeyPid = null;
     this.skeySource = null;
     this.skeyTask = null;
-    // 在线模式下的全局 skey 与 QZone CookieJar 同源签发，清 skey 时一并丢弃旧 jar，避免被回落复活。
+    // 在线模式下的全局 skey 与 QZone CookieJar 同源签发，清 skey 时一并丢弃旧 jar；
+    // 同时清除所有其它已缓存域 CookieJar 中残留的旧 skey，避免后续从任意域 jar 回落复活。
     this.cookieByDomain.delete(QZONE_DOMAIN);
+    for (const [domain, jar] of this.cookieByDomain) {
+      const cleaned = replaceCookie(jar, 'skey', '');
+      if (cleaned) this.cookieByDomain.set(domain, cleaned);
+      else this.cookieByDomain.delete(domain);
+    }
     if (this.lastPid !== undefined && this.lastPid > 0) {
       webSkeyReads.forget(this.nt, JSON.stringify([this.lastPid, this.uin]));
       ptLoginSkeyReads.forget(this.nt, nativeKey(this.lastPid, this.uin));
@@ -257,6 +264,7 @@ export class WebCredentialProvider {
   private trackPid(pid: number): void {
     if (this.lastPid !== undefined && this.lastPid !== pid) {
       this.clearSkey();
+      clearOptionalReadCooldown(this.uin);
       for (const key of this.pskeyByDomain.keys())
         if (!this.seededDomains.has(key)) this.pskeyByDomain.delete(key);
       this.cookieByDomain.clear();

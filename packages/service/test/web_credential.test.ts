@@ -506,6 +506,40 @@ it('invalidate with includeSkey also clears QZone CookieJar so stale skey is not
   expect(ptFetchWebSkey).toHaveBeenCalledTimes(2);
 });
 
+it('invalidate with includeSkey strips stale skey from all other cached domain CookieJars', async () => {
+  const nt = native({
+    ptFetchPskey: vi.fn(async () => ({
+      success: true,
+      msg: 'ok',
+      skey: 'stale-ti-skey',
+      pskey: 'ti-pskey',
+      cookie: 'uin=o10001; p_uin=o10001; skey=stale-ti-skey; p_skey=ti-pskey; RK=ti-rk',
+    })),
+    ptFetchWebSkey: vi
+      .fn()
+      .mockResolvedValueOnce({ success: true, msg: 'ok', skey: 'fresh-global-skey', cookie: '' }),
+  });
+  const provider = new WebCredentialProvider(nt, '10001', () => 42);
+
+  // 先缓存 ti.qq.com（pt_login 返回带旧 skey 的 CookieJar）。
+  const tiBefore = await provider.forDomain('ti.qq.com');
+  expect(tiBefore.skey).toBe('stale-ti-skey');
+  expect(tiBefore.cookie).toContain('skey=stale-ti-skey');
+
+  // 其它域触发 clearSkey 后，ti.qq.com 缓存的 CookieJar 里的旧 skey 也必须同步清除，不能回落复活。
+  provider.invalidate('qun.qq.com', { includeSkey: true });
+  const tiAfter = await provider.forDomain('ti.qq.com');
+  expect(tiAfter.skey).toBe('');
+  expect(tiAfter.cookie).not.toContain('stale-ti-skey');
+  expect(tiAfter.cookie).toContain('RK=ti-rk');
+  expect(tiAfter.cookie).toContain('p_skey=ti-pskey');
+
+  // 当 requireSkey: true 时必须重新获取新 skey，而非从 ti.qq.com 的旧 jar 复活。
+  const tiWithFreshSkey = await provider.forDomain('ti.qq.com', { requireSkey: true });
+  expect(tiWithFreshSkey.skey).toBe('fresh-global-skey');
+  expect(tiWithFreshSkey.cookie).toContain('skey=fresh-global-skey');
+});
+
 it('offline seeded p_skey rejects when requireSkey is true instead of returning empty skey', async () => {
   const nt = native();
   const provider = new WebCredentialProvider(nt, '10001', () => 0);
