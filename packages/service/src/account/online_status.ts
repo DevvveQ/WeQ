@@ -2,6 +2,7 @@
  * OnlineStatusService — fetch and format user online status.
  */
 
+import { readFileSync } from 'node:fs';
 import type { AccountSession } from '@weq/account';
 import type { OnlineStatusData } from '@weq/db';
 import type { NtHelperBinding } from '@weq/native';
@@ -19,12 +20,29 @@ import {
   type SetOnlineStatusParams,
   type UserOnlineStatus,
 } from '@weqbot/protocol';
+import { writeFileAtomicSync } from '../common/atomic_write';
+import {
+  AutoOnlineCircuitOpenError,
+  runWithOnlineRequestOrigin,
+  type OnlineRequestOrigin,
+} from '../common/auto_online_circuit_breaker';
+import type { AutoOnlineCooldownStore } from '../common/auto_online_cooldown';
 import {
   fallbackOnlineStatusCatalog,
   loadAccountOnlineStatusCatalog,
   type OnlineStatusCatalog,
   type OnlineStatusCatalogEntry,
 } from './online_status_catalog';
+
+/** 启动自动预拉批量在线状态的默认冷却时长（15 分钟）。 */
+const DEFAULT_ONLINE_STATUS_PRIME_COOLDOWN_MS = 15 * 60 * 1000;
+const ONLINE_STATUS_PRIME_TASK = 'online-status-prime';
+
+export interface OnlineStatusServiceOptions {
+  cacheFilePath?: string;
+  cooldownStore?: AutoOnlineCooldownStore;
+  primeCooldownMs?: number;
+}
 
 /** 在线写操作 / 实时查询需要的最小原生面。 */
 export interface OnlineStatusOnlineDeps {
@@ -109,6 +127,86 @@ interface OnlineStatusListSnapshot {
   pid: number;
   queriedAt: number;
   entries: OnlineStatusOverviewEntry[];
+}
+
+interface PersistedOnlineStatusSnapshot {
+  version: 1;
+  uin: string;
+  pid: number;
+  fetchedAt: number;
+  items: OnlineStatusOverviewEntry[];
+}
+
+function parsePersistedSnapshot(
+  raw: string,
+  expectedUin: string,
+  expectedPid: number,
+): { fetchedAt: number; entries: OnlineStatusOverviewEntry[] } | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+  const record = parsed as Record<string, unknown>;
+  if (record.version !== 1 || record.uin !== expectedUin || record.pid !== expectedPid) return null;
+  if (
+    typeof record.fetchedAt !== 'number' ||
+    !Number.isFinite(record.fetchedAt) ||
+    record.fetchedAt <= 0
+  ) {
+    return null;
+  }
+  if (!Array.isArray(record.items)) return null;
+  const entries: OnlineStatusOverviewEntry[] = [];
+  for (const item of record.items) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const rawEntry = item as Record<string, unknown>;
+    if (
+      typeof rawEntry.uid !== 'string' ||
+      rawEntry.uid.length === 0 ||
+      typeof rawEntry.status !== 'number' ||
+      !Number.isFinite(rawEntry.status) ||
+      typeof rawEntry.statusLabel !== 'string'
+    ) {
+      continue;
+    }
+    const entry: OnlineStatusOverviewEntry = {
+      uid: rawEntry.uid,
+      status: rawEntry.status,
+      statusLabel: rawEntry.statusLabel,
+    };
+    if (typeof rawEntry.uin === 'string' && rawEntry.uin) entry.uin = rawEntry.uin;
+    if (typeof rawEntry.statusText === 'string' && rawEntry.statusText)
+      entry.statusText = rawEntry.statusText;
+    if (typeof rawEntry.statusUpdatedAt === 'number' && Number.isFinite(rawEntry.statusUpdatedAt))
+      entry.statusUpdatedAt = rawEntry.statusUpdatedAt;
+    if (typeof rawEntry.lastOnlineAt === 'number' && Number.isFinite(rawEntry.lastOnlineAt))
+      entry.lastOnlineAt = rawEntry.lastOnlineAt;
+    if (typeof rawEntry.sameScreenOnline === 'boolean')
+      entry.sameScreenOnline = rawEntry.sameScreenOnline;
+    if (
+      rawEntry.customStatus &&
+      typeof rawEntry.customStatus === 'object' &&
+      !Array.isArray(rawEntry.customStatus)
+    ) {
+      const custom = rawEntry.customStatus as Record<string, unknown>;
+      if (
+        typeof custom.faceId === 'number' &&
+        typeof custom.text === 'string' &&
+        typeof custom.faceType === 'number'
+      ) {
+        entry.customStatus = {
+          faceId: custom.faceId,
+          text: custom.text,
+          faceType: custom.faceType,
+        };
+      }
+    }
+    entries.push(entry);
+  }
+  return { fetchedAt: record.fetchedAt, entries };
 }
 
 const STEPS_STATUS = 2017;
@@ -241,8 +339,12 @@ export class OnlineStatusService {
   private listRefresh?: {
     uid: string;
     pid: number;
+    origin: OnlineRequestOrigin;
     promise: Promise<OnlineStatusOverviewEntry[]>;
   };
+  private readonly cacheFilePath?: string;
+  private readonly cooldownStore?: AutoOnlineCooldownStore;
+  private readonly primeCooldownMs: number;
 
   constructor(
     private readonly session: {
@@ -253,7 +355,17 @@ export class OnlineStatusService {
     private readonly online?: OnlineStatusOnlineDeps,
     private readonly selfPresence?: { uid: string; uin: string; isOnline: () => boolean },
     private readonly platform?: Pick<Platform, 'ntDataDir'>,
-  ) {}
+    options?: OnlineStatusServiceOptions,
+  ) {
+    this.cacheFilePath = options?.cacheFilePath;
+    this.cooldownStore = options?.cooldownStore;
+    this.primeCooldownMs =
+      options?.primeCooldownMs !== undefined &&
+      Number.isFinite(options.primeCooldownMs) &&
+      options.primeCooldownMs >= 0
+        ? Math.floor(options.primeCooldownMs)
+        : DEFAULT_ONLINE_STATUS_PRIME_COOLDOWN_MS;
+  }
 
   private requireOnline(): OnlineStatusOnlineDeps {
     if (!this.online) throw new Error('该账号当前不在线，无法执行在线状态操作。');
@@ -438,18 +550,97 @@ export class OnlineStatusService {
     };
   }
 
-  /** 账号上线（凭据登记完成）时触发一次；不轮询。 */
+  private readDiskSnapshot(
+    uin: string,
+    pid: number,
+    now: number,
+  ): { fetchedAt: number; entries: OnlineStatusOverviewEntry[] } | null {
+    if (!this.cacheFilePath || !uin || this.primeCooldownMs <= 0) return null;
+    try {
+      const raw = readFileSync(this.cacheFilePath, 'utf-8');
+      const parsed = parsePersistedSnapshot(raw, uin, pid);
+      if (!parsed) return null;
+      if (parsed.fetchedAt > now || now - parsed.fetchedAt >= this.primeCooldownMs) return null;
+      return parsed;
+    } catch {
+      return null;
+    }
+  }
+
+  private writeDiskSnapshot(
+    uin: string,
+    pid: number,
+    fetchedAt: number,
+    items: OnlineStatusOverviewEntry[],
+  ): void {
+    if (!this.cacheFilePath || !uin) return;
+    const payload: PersistedOnlineStatusSnapshot = {
+      version: 1,
+      uin,
+      pid,
+      fetchedAt,
+      items,
+    };
+    try {
+      writeFileAtomicSync(this.cacheFilePath, JSON.stringify(payload));
+    } catch {
+      // 快照落盘失败不影响内存态与正常查询。
+    }
+  }
+
+  /** 账号上线（凭据登记完成）时触发一次；不轮询，同 pid 冷却期内复用内存/磁盘快照。 */
   async primeOnlineStatusList(): Promise<void> {
     const self = this.selfPresence;
     const pid = this.onlinePid();
     if (!this.online || !self?.uid || !self.isOnline() || pid === undefined) return;
-    // 重新上线后旧快照可能属于同一 pid，先丢弃；查询失败时回退本地库。
+
+    const now = Date.now();
+    // 1. 内存或磁盘存在同 pid 且未过冷却期的快照，直接回填内存并返回（0 次 0x116D_1）。
+    const mem = this.validListSnapshot();
+    if (
+      mem &&
+      mem.pid === pid &&
+      this.primeCooldownMs > 0 &&
+      mem.queriedAt <= now &&
+      now - mem.queriedAt < this.primeCooldownMs
+    ) {
+      return;
+    }
+    const disk = this.readDiskSnapshot(self.uin, pid, now);
+    if (disk) {
+      this.listSnapshot = {
+        uid: self.uid,
+        pid,
+        queriedAt: disk.fetchedAt,
+        entries: disk.entries,
+      };
+      return;
+    }
+
+    // 2. 同 pid 仍在冷却期时直接跳过。
+    if (this.cooldownStore?.isCoolingDown(pid, ONLINE_STATUS_PRIME_TASK, this.primeCooldownMs)) {
+      return;
+    }
+
+    // 3. 过期旧快照先丢弃，按 'auto' 来源拉取并落盘；熔断静默降级返回。
     this.listSnapshot = undefined;
-    await this.refreshOnlineStatusList();
+    try {
+      await runWithOnlineRequestOrigin('auto', () => this.refreshOnlineStatusListInternal('auto'));
+      this.cooldownStore?.record(pid, ONLINE_STATUS_PRIME_TASK);
+    } catch (error) {
+      if (error instanceof AutoOnlineCircuitOpenError) return;
+      throw error;
+    }
   }
 
-  /** 走 OIDB 0x116D_1 拉取一次批量在线状态列表并更新内存快照。 */
+  /** 显式刷新（用户操作）：按 'user' 执行，不受冷却与熔断限制，成功后同步更新磁盘快照。 */
   async refreshOnlineStatusList(): Promise<OnlineStatusOverview> {
+    return runWithOnlineRequestOrigin('user', () => this.refreshOnlineStatusListInternal('user'));
+  }
+
+  private async refreshOnlineStatusListInternal(
+    origin: OnlineRequestOrigin,
+  ): Promise<OnlineStatusOverview> {
     const { nt } = this.requireOnline();
     const self = this.selfPresence;
     const pid = this.onlinePid();
@@ -458,10 +649,17 @@ export class OnlineStatusService {
     }
     const existing = this.listRefresh;
     if (existing && existing.uid === self.uid && existing.pid === pid) {
-      await existing.promise;
-      const overview = this.protocolOverview();
-      if (!overview) throw new Error('账号已下线，在线状态结果已失效。');
-      return overview;
+      try {
+        await existing.promise;
+        const overview = this.protocolOverview();
+        if (!overview) throw new Error('账号已下线，在线状态结果已失效。');
+        return overview;
+      } catch (error) {
+        if (!(origin === 'user' && error instanceof AutoOnlineCircuitOpenError)) {
+          throw error;
+        }
+        // 在途的 'auto' 请求被熔断时，用户手动刷新继续按 'user' 执行。
+      }
     }
     let tracked: Promise<OnlineStatusOverviewEntry[]>;
     tracked = GetContactOnlineStatusList.invoke(nt, pid, self.uid)
@@ -469,14 +667,16 @@ export class OnlineStatusService {
         if (!self.isOnline() || this.selfPresence?.uid !== self.uid || this.onlinePid() !== pid) {
           throw new Error('账号已下线，在线状态结果已丢弃。');
         }
+        const fetchedAt = Date.now();
         const entries = items.map(overviewEntryFromProtocol);
-        this.listSnapshot = { uid: self.uid, pid, queriedAt: Date.now(), entries };
+        this.listSnapshot = { uid: self.uid, pid, queriedAt: fetchedAt, entries };
+        this.writeDiskSnapshot(self.uin, pid, fetchedAt, entries);
         return entries;
       })
       .finally(() => {
         if (this.listRefresh?.promise === tracked) this.listRefresh = undefined;
       });
-    this.listRefresh = { uid: self.uid, pid, promise: tracked };
+    this.listRefresh = { uid: self.uid, pid, origin, promise: tracked };
     await tracked;
     const overview = this.protocolOverview();
     if (!overview) throw new Error('账号已下线，在线状态结果已失效。');

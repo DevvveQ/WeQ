@@ -37,8 +37,18 @@ import { registerSsoSessionInTurn, resolveSsoClientSnapshot } from './sso_sessio
 import { queueSsoWork, ssoWorkState, type SsoWorkState } from './sso_lifecycle';
 import { fetchHomeDress, type HomeDressSnapshot } from './home_dress';
 import type { WebCredentialProvider } from './web/credential';
-import { fetchClientKey, fetchDownloadRkeys } from './online_ticket';
+import { fetchDownloadRkeys } from './online_ticket';
 import { getLogger, logErrorContext } from '../common/logger';
+import {
+  AutoOnlineCircuitOpenError,
+  runWithBypassedNativeBreaker,
+  runWithOnlineRequestOrigin,
+  type AutoOnlineCircuitBreaker,
+} from '../common/auto_online_circuit_breaker';
+import {
+  StabilityWindowScheduler,
+  type AutoOnlineCooldownStore,
+} from '../common/auto_online_cooldown';
 import {
   canReuseSessionMaterial,
   isCompleteSessionMaterial,
@@ -58,6 +68,12 @@ const PID_POLL_MS = 5000;
 const PROBE_FAILURE_GRACE_MS = 30_000;
 /** Refresh rkeys this long before they expire. */
 const RKEY_REFRESH_SKEW_MS = 5 * 60 * 1000;
+/** 同 QQ 进程重启续接发包序号的最小安全步进。 */
+const PACKET_SEQUENCE_RESUME_STEP = 64;
+/** 发包序号安全上界，避免越界/异常持久化值写入原生计数器。 */
+const MAX_SAFE_SEQUENCE_START = 0x7000_0000;
+/** 首页个性装扮快照冷却 / 复用时长（6 小时）。 */
+const HOME_DRESS_TTL_MS = 6 * 60 * 60 * 1000;
 const HARVEST_RETRY_MS = 30_000;
 const HARVEST_MAX_RETRY_MS = 5 * 60 * 1000;
 /** QQ 刚启动时 db 锁已出现、SessionForNt 实例还没建好：短时间内快速补采。 */
@@ -66,13 +82,21 @@ const HARVEST_STARTUP_RETRY_ATTEMPTS = 2;
 const SESSION_INSTANCE_NOT_READY_MESSAGE = '未在堆中找到目标会话实例';
 const GROUP_JOIN_EFFECTS_TTL_MS = 24 * 60 * 60 * 1000;
 const GROUP_JOIN_EFFECTS_RETRY_MS = 5 * 60 * 1000;
-const WEB_SKEY_BASE_RETRY_MS = 60_000;
-const WEB_SKEY_MAX_AUTO_FAILURES = 5;
+const HOME_DRESS_COOLDOWN_TASK = 'home-dress';
+const GROUP_JOIN_EFFECTS_COOLDOWN_TASK = 'group-join-effects';
+const RKEYS_COOLDOWN_TASK = 'rkeys';
 /**
  * 身份暂缺时仅退避重查配置及离线设备身份，不读内存、不请求密码。
  * 与用户明确取消授权区分，避免身份稍晚就绪后永远无法自动恢复。
  */
 const IDENTITY_INCOMPLETE_SENTINEL = 'SSO 会话身份不完整';
+
+export interface AccountMonitorOptions {
+  cooldownStore?: AutoOnlineCooldownStore;
+  stabilityWindowMs?: number;
+  circuitBreaker?: AutoOnlineCircuitBreaker;
+  onOnlineChanged?: (online: boolean, pid: number | null) => void;
+}
 
 export class AccountMonitorService {
   private running = false;
@@ -126,16 +150,19 @@ export class AccountMonitorService {
   private credentialIssueState: OnlineCredentialIssue | null = null;
   private ptLoginCredentialAttempt: { pid: number; retryAt: number; complete: boolean } | null =
     null;
-  private webSkeyAttempt: {
-    pid: number;
-    retryAt: number;
-    complete: boolean;
-    failures?: number;
-  } | null = null;
-  /** 每个 QQ 进程只自动拉一次 clientKey（供启动预热 skey），避免每 25 分钟周期发 0x102a_1。 */
-  private clientKeyHarvestedPid: number | null = null;
   /** 每个 QQ 进程只自动拉一次主页装扮快照，不随 rkey 续期反复请求。 */
   private homeDressHarvestedPid: number | null = null;
+  /** 已针对哪个 QQ 进程完成本轮发包序号续接 / 重置。 */
+  private packetSequenceResumedPid: number | null = null;
+  /** 最近一次已落盘的发包序号（按 pid 记录，用于跳过无变化的磁盘写入）。 */
+  private lastPersistedPacketSequence: { pid: number; last: number } | null = null;
+  /** 后台 rkeys 遇熔断打开时的静默跳过截止时刻。 */
+  private rkeyCircuitSkipUntil: { pid: number; until: number } | null = null;
+  private readonly cooldownStore?: AutoOnlineCooldownStore;
+  private readonly stabilityWindowMs: number;
+  private readonly circuitBreaker?: AutoOnlineCircuitBreaker;
+  private readonly onOnlineChanged?: (online: boolean, pid: number | null) => void;
+  private readonly stabilityScheduler: StabilityWindowScheduler;
   private readonly ssoRegistrations = new Map<number, string>();
   private readonly ssoInflight = new Map<number, Promise<void>>();
   private readonly logger;
@@ -144,7 +171,7 @@ export class AccountMonitorService {
    * @param shouldAutoAttach Checked live before each attach — when it
    *   returns false (用户关掉了「自动 attach QQ」, 完全离线模式), online/pid
    *   tracking keeps running but memory reading AND all harvesting
-   *   (rkey / clientkey / 首页装扮快照) are skipped. Defaults to always-on.
+   *   (rkey / 首页装扮快照) are skipped. Defaults to always-on.
    * @param attachHook Reads the session material out of a running QQ pid.
    *   Defaults to the in-process reader (win32). On linux/macOS the desktop app
    *   passes a sudo-elevated hook. A single shared instance across all monitors
@@ -163,15 +190,26 @@ export class AccountMonitorService {
     private readonly onHomeDress?: (dress: HomeDressSnapshot) => Promise<void>,
     private readonly onCredentialsReady?: () => void,
     private readonly onGroupJoinEffectsChanged?: () => void,
-    private readonly onWebSkeyReady?: (pid: number, clientKey?: ClientKey) => void | Promise<void>,
+    _onWebSkeyReady?: (pid: number, clientKey?: ClientKey) => void | Promise<void>,
     private readonly shouldTryPtLoginCredentials: () => boolean = () => false,
     private readonly onPtLoginSkeyReady?: (pid: number) => void | Promise<void>,
     private readonly webCredentialProvider?: WebCredentialProvider,
+    options?: AccountMonitorOptions,
   ) {
+    this.cooldownStore = options?.cooldownStore;
+    this.stabilityWindowMs =
+      options?.stabilityWindowMs !== undefined &&
+      Number.isFinite(options.stabilityWindowMs) &&
+      options.stabilityWindowMs > 0
+        ? Math.floor(options.stabilityWindowMs)
+        : 0;
+    this.circuitBreaker = options?.circuitBreaker;
+    this.onOnlineChanged = options?.onOnlineChanged;
     this.logger = getLogger().child({
       scope: 'account-monitor',
       accountUin: this.session.context.uin,
     });
+    this.stabilityScheduler = new StabilityWindowScheduler();
   }
 
   /** 包含等待授权、登记和自动重试；取票等网络请求不延长启用 QQ 在线能力的状态。 */
@@ -227,29 +265,125 @@ export class AccountMonitorService {
     this.stopped = false;
     this.credentialIssueState = null;
     this.ptLoginCredentialAttempt = null;
-    this.webSkeyAttempt = null;
+    this.packetSequenceResumedPid = null;
+    this.lastPersistedPacketSequence = null;
+    this.rkeyCircuitSkipUntil = null;
     if (this.readAbort.signal.aborted) this.readAbort = new AbortController();
     this.generation += 1;
     this.logger.info('started account monitor', { event: 'monitor-start' });
-    // 发包序号（sequence）的起点：一次账号会话重置一次。QQ 本体也在推进同一账户的
-    // 序号带，所以不能沿用上次会话残留的值，得重新取「now + 扰动」。
-    try {
-      const start = this.nt.resetPacketSequence();
-      this.logger.debug('reset packet sequence start point', {
-        event: 'reset-packet-sequence',
-        start,
-      });
-    } catch (error) {
-      this.logger.warn('failed to reset packet sequence (non-fatal)', {
-        event: 'reset-packet-sequence-failed',
-        ...logErrorContext(error),
-      });
-    }
+    // 发包序号（sequence）的起点：同 QQ 进程重启 WeQ 时优先单调续接上次水位；
+    // 否则重新取「now + 扰动」。
+    const rec = this.accountConfig.getRecord();
+    const knownPid = rec?.qqOnline && rec.qqPid ? rec.qqPid : null;
+    const resumed = this.resetPacketSequenceForPid(knownPid);
+    if (resumed && knownPid !== null) this.packetSequenceResumedPid = knownPid;
     // 设备 guid 从数据根路径离线读，不需权限；启动刷新，暂缺时在恢复流程里补读。
     this.refreshDeviceGuid();
     // 老版本存下的会话物料没有 pid，补一个（见方法说明）。
     this.backfillStoredSessionPid();
     this.scheduleLoginPoll(0);
+  }
+
+  /**
+   * 初始化/续接发包序号起点。返回 true 表示命中同 pid 持久化水位并按单调步进续接。
+   */
+  private resetPacketSequenceForPid(pid?: number | null): boolean {
+    try {
+      const stored = this.accountConfig.getRecord()?.packetSequence;
+      if (
+        pid != null &&
+        pid > 0 &&
+        stored &&
+        stored.pid === pid &&
+        Number.isFinite(stored.last) &&
+        stored.last > 0
+      ) {
+        const minStart = Math.floor(stored.last) + PACKET_SEQUENCE_RESUME_STEP;
+        if (Number.isFinite(minStart) && minStart > 0 && minStart <= MAX_SAFE_SEQUENCE_START) {
+          let start = this.nt.resetPacketSequence(minStart);
+          if (start < minStart && typeof this.nt.setPacketSequence === 'function') {
+            start = this.nt.setPacketSequence(minStart);
+          }
+          this.logger.debug('resumed packet sequence monotonically', {
+            event: 'reset-packet-sequence',
+            pid,
+            previousLast: stored.last,
+            minStart,
+            start,
+          });
+          return true;
+        }
+      }
+      const start = this.nt.resetPacketSequence();
+      this.logger.debug('reset packet sequence start point', {
+        event: 'reset-packet-sequence',
+        start,
+      });
+      return false;
+    } catch (error) {
+      this.logger.warn('failed to reset packet sequence (non-fatal)', {
+        event: 'reset-packet-sequence-failed',
+        ...logErrorContext(error),
+      });
+      return false;
+    }
+  }
+
+  private ensurePacketSequenceForOnlinePid(pid: number): void {
+    if (this.packetSequenceResumedPid === pid) return;
+    const stored = this.accountConfig.getRecord()?.packetSequence;
+    if (stored && stored.pid === pid && Number.isFinite(stored.last) && stored.last > 0) {
+      this.resetPacketSequenceForPid(pid);
+      this.packetSequenceResumedPid = pid;
+      return;
+    }
+    if (stored && stored.pid !== pid) {
+      this.accountConfig.setPacketSequence?.(undefined);
+    }
+    if (this.packetSequenceResumedPid !== null) {
+      this.resetPacketSequenceForPid(pid);
+    }
+    this.packetSequenceResumedPid = pid;
+  }
+
+  private persistPacketSequence(pid: number | null): void {
+    if (
+      pid == null ||
+      pid <= 0 ||
+      typeof this.nt.currentPacketSequence !== 'function' ||
+      typeof this.accountConfig.setPacketSequence !== 'function'
+    ) {
+      return;
+    }
+    try {
+      const raw = this.nt.currentPacketSequence();
+      if (typeof raw !== 'number' || !Number.isFinite(raw) || raw <= 0) return;
+      const last = Math.floor(raw);
+      if (
+        this.lastPersistedPacketSequence?.pid === pid &&
+        last <= this.lastPersistedPacketSequence.last
+      ) {
+        return;
+      }
+      this.accountConfig.setPacketSequence({
+        pid,
+        last,
+        updatedAt: Date.now(),
+      });
+      this.lastPersistedPacketSequence = { pid, last };
+    } catch (error) {
+      this.logger.debug('failed to persist packet sequence (non-fatal)', {
+        event: 'persist-packet-sequence-failed',
+        pid,
+        ...logErrorContext(error),
+      });
+    }
+  }
+
+  /** 同步落盘当前在线 QQ 进程的发包序号水位（供应用退出清理路径调用）。 */
+  flushPacketSequence(): void {
+    if (this.stopped) return;
+    this.persistPacketSequence(this.attachedPid);
   }
 
   /**
@@ -285,6 +419,7 @@ export class AccountMonitorService {
     if (pid == null || !this.isCurrent(generation)) return false;
     // An explicit refresh is the user's request to retry, including after cancellation.
     this.harvestRetry = null;
+    this.rkeyCircuitSkipUntil = null;
     this.credentialIssueState = null;
     let credentialsReady = false;
     try {
@@ -293,8 +428,9 @@ export class AccountMonitorService {
       credentialsReady = true;
       const rkeys = imageRkeys(await fetchDownloadRkeys(this.nt, pid, undefined, this.uin));
       this.assertCurrent(generation, pid);
+      this.persistPacketSequence(pid);
       if (rkeys.length === 0) return false;
-      this.accountConfig.setRkeys(rkeys);
+      this.accountConfig.setRkeys(rkeys, pid);
       this.harvestRetry = null;
       this.logger.debug('harvested rkeys on demand', {
         event: 'harvest-rkeys-now',
@@ -315,6 +451,8 @@ export class AccountMonitorService {
   }
 
   stop(): void {
+    this.persistPacketSequence(this.attachedPid);
+    this.stabilityScheduler.cancelAll();
     this.running = false;
     this.stopped = true;
     this.readAbort.abort(new Error('账号会话已结束，读取已取消。'));
@@ -337,9 +475,10 @@ export class AccountMonitorService {
     this.harvestRetry = null;
     this.credentialIssueState = null;
     this.ptLoginCredentialAttempt = null;
-    this.webSkeyAttempt = null;
-    this.clientKeyHarvestedPid = null;
     this.homeDressHarvestedPid = null;
+    this.packetSequenceResumedPid = null;
+    this.lastPersistedPacketSequence = null;
+    this.rkeyCircuitSkipUntil = null;
     this.ssoRegistrations.clear();
     this.logger.info('stopped account monitor', { event: 'monitor-stop' });
   }
@@ -382,11 +521,17 @@ export class AccountMonitorService {
 
     this.attachedPid = pid;
     this.harvestRetry = null;
+    this.rkeyCircuitSkipUntil = null;
     this.credentialIssueState = null;
     this.markOnline(pid);
+    this.ensurePacketSequenceForOnlinePid(pid);
     this.logger.info('account detected online', { event: 'account-online', pid });
     void this.tryPtLoginCredentials(pid, generation);
-    await this.harvest(pid, generation);
+    const rec = this.accountConfig.getRecord();
+    await this.harvest(pid, generation, {
+      rkeys: isRkeysStale(rec, pid, Date.now()),
+      startup: true,
+    });
     if (this.isCurrent(generation)) this.schedulePidPoll(PID_POLL_MS);
   }
 
@@ -455,6 +600,7 @@ export class AccountMonitorService {
       } else this.missingPidPolls = 0;
     }
     if (pid == null) {
+      this.stabilityScheduler.cancelAll();
       this.generation += 1;
       this.ssoInflight.clear();
       this.readAbort.abort();
@@ -469,6 +615,9 @@ export class AccountMonitorService {
       });
       this.attachedPid = null;
       this.harvestRetry = null;
+      this.rkeyCircuitSkipUntil = null;
+      this.packetSequenceResumedPid = null;
+      this.lastPersistedPacketSequence = null;
       if (this.credentialIssueState?.kind !== 'qq-multi-instance-conflict') {
         this.credentialIssueState = null;
       }
@@ -476,13 +625,12 @@ export class AccountMonitorService {
       this.missingPidPolls = 0;
       this.markOffline();
       this.ptLoginCredentialAttempt = null;
-      this.webSkeyAttempt = null;
-      this.clientKeyHarvestedPid = null;
       this.homeDressHarvestedPid = null;
       return this.scheduleLoginPoll(LOGIN_POLL_MS);
     }
 
     if (pid !== attached) {
+      this.stabilityScheduler.cancelAll();
       generation = ++this.generation;
       this.readAbort.abort();
       this.readAbort = new AbortController();
@@ -495,11 +643,14 @@ export class AccountMonitorService {
       this.forgetSsoSession(attached);
       this.attachedPid = pid;
       this.harvestRetry = null;
+      this.rkeyCircuitSkipUntil = null;
       this.credentialIssueState = null;
       this.ptLoginCredentialAttempt = null;
-      this.webSkeyAttempt = null;
-      this.clientKeyHarvestedPid = null;
       this.homeDressHarvestedPid = null;
+      this.lastPersistedPacketSequence = null;
+      this.accountConfig.setPacketSequence?.(undefined);
+      this.resetPacketSequenceForPid(pid);
+      this.packetSequenceResumedPid = pid;
       // 同步 config 里的 pid：发包那侧（`resolveOnlinePid`）就是读它拿 pid 的。
       // 不刷新的话它会一直用旧 pid 发包 → 原生 SSO 表里那个 pid 早被
       // `forgetSsoSession` 清掉了 → 报「pid X 还没有登记 SSO 会话」。
@@ -523,13 +674,16 @@ export class AccountMonitorService {
 
     if (!this.isCurrent(generation, pid)) return;
     if (this.harvestRetry?.pid === pid && this.harvestRetry.pausedUntilRestart) {
+      this.persistPacketSequence(pid);
       this.schedulePidPoll(PID_POLL_MS);
       return;
     }
     void this.tryPtLoginCredentials(pid, generation);
     await this.harvestIfStale(pid, generation);
-    void this.preloadWebSkey(pid, generation);
-    if (this.isCurrent(generation)) this.schedulePidPoll(PID_POLL_MS);
+    if (this.isCurrent(generation)) {
+      this.persistPacketSequence(pid);
+      this.schedulePidPoll(PID_POLL_MS);
+    }
   }
 
   private async tryPtLoginCredentials(pid: number, generation: number): Promise<void> {
@@ -568,55 +722,6 @@ export class AccountMonitorService {
     }
   }
 
-  private async preloadWebSkey(
-    pid: number,
-    generation: number,
-    clientKey = this.accountConfig.getRecord()?.clientKey,
-  ): Promise<void> {
-    // 预热依赖原生 SSO 会话发包；采集尚未登记成功时先跳过，等下一轮轮询或按需触发。
-    if (
-      !this.onWebSkeyReady ||
-      !this.isCurrent(generation, pid) ||
-      !this.shouldAutoAttach() ||
-      !this.isSsoReady(pid)
-    )
-      return;
-    const previous = this.webSkeyAttempt;
-    if (previous?.pid === pid && (previous.complete || Date.now() < previous.retryAt)) return;
-    const priorFailures = previous?.pid === pid ? (previous.failures ?? 0) : 0;
-    // 请求在途期间阻塞同 PID 并发重入，并保留已有失败计数避免超长耗时后计数归零。
-    this.webSkeyAttempt = {
-      pid,
-      retryAt: Number.POSITIVE_INFINITY,
-      complete: false,
-      failures: priorFailures,
-    };
-    try {
-      await this.onWebSkeyReady(pid, clientKey);
-      if (!this.isCurrent(generation, pid)) return;
-      this.webSkeyAttempt = { pid, retryAt: Number.POSITIVE_INFINITY, complete: true };
-    } catch (error) {
-      if (!this.isCurrent(generation, pid)) return;
-      const failures = priorFailures + 1;
-      const exhausted = failures >= WEB_SKEY_MAX_AUTO_FAILURES;
-      const backoffMs = WEB_SKEY_BASE_RETRY_MS * 2 ** Math.max(0, failures - 1);
-      this.webSkeyAttempt = {
-        pid,
-        retryAt: exhausted ? Number.POSITIVE_INFINITY : Date.now() + backoffMs,
-        complete: false,
-        failures,
-      };
-      // 后台预热失败按指数退避，连续失败达上限后停止同进程自动重试，由业务侧按需 waitForSkey() 兜底。
-      this.logger[exhausted ? 'warn' : 'debug']('failed to preload Web skey', {
-        event: 'preload-web-skey-failed',
-        pid,
-        failures,
-        nextRetryMs: exhausted ? null : backoffMs,
-        ...logErrorContext(error),
-      });
-    }
-  }
-
   // ---- config writes ------------------------------------------------------
 
   private markOnline(pid: number): void {
@@ -624,23 +729,44 @@ export class AccountMonitorService {
   }
 
   private markOffline(clearSession = true): void {
+    this.stabilityScheduler.cancelAll();
+    if (!clearSession) this.persistPacketSequence(this.attachedPid);
+    else {
+      this.packetSequenceResumedPid = null;
+      this.lastPersistedPacketSequence = null;
+    }
     this.writeOnline(false, null, clearSession);
   }
 
   /** Persist online state only when it actually changed since last write. */
   private writeOnline(online: boolean, pid: number | null, clearSession = true): void {
+    let changed = false;
     try {
       if (this.lastOnline !== online || this.lastPid !== pid) {
         this.lastOnline = online;
         this.lastPid = pid;
         this.accountConfig.setOnline(online, pid);
+        changed = true;
       }
-      // 账号下线，上一轮的会话密钥就作废了（pid 复用 / 换账号都会让它们失效）。
+      // 账号下线，上一轮的会话密钥与发包序号水位就作废了（pid 复用 / 换账号都会让它们失效）。
       // 设备 guid 不在这里清 —— 它是设备标识，和登录无关。
-      if (!online && clearSession && this.accountConfig.getRecord()?.session)
-        this.accountConfig.setSessionMaterial(null);
+      if (!online && clearSession) {
+        const rec = this.accountConfig.getRecord();
+        if (rec?.session) this.accountConfig.setSessionMaterial(null);
+        if (rec?.packetSequence) this.accountConfig.setPacketSequence?.(undefined);
+      }
     } catch {
       /* config write failed — non-fatal */
+    }
+    if (changed && this.onOnlineChanged) {
+      try {
+        this.onOnlineChanged(online, pid);
+      } catch (error) {
+        this.logger.debug('online state change callback failed', {
+          event: 'online-changed-callback-failed',
+          ...logErrorContext(error),
+        });
+      }
     }
   }
 
@@ -833,8 +959,9 @@ export class AccountMonitorService {
   }
 
   /**
-   * Attach + harvest rkey / clientkey / 首页装扮快照. 完全离线模式（自动
+   * Attach + harvest rkey / 首页装扮快照. 完全离线模式（自动
    * attach QQ 关闭）下整体跳过 —— 不读内存、不采集任何凭证。
+   * `clientKey` 与 Web `skey` 改为由 `WebCredentialProvider` 按需懒取，不再在启动时主动预热。
    */
   private async harvest(
     pid: number,
@@ -854,62 +981,45 @@ export class AccountMonitorService {
       this.assertCurrent(generation, pid);
       credentialsReady = true;
       this.credentialIssueState = null;
-      void this.refreshGroupJoinEffects(pid, generation, this.accountConfig.getRecord());
-      if (options.rkeys !== false) {
-        const rkeys = imageRkeys(await fetchDownloadRkeys(this.nt, pid, undefined, this.uin));
-        this.assertCurrent(generation, pid);
-        if (rkeys.length > 0) this.accountConfig.setRkeys(rkeys);
-        if (rkeys.length > 0) {
-          this.logger.debug('harvested download rkeys', {
-            event: 'harvest-rkeys',
-            pid,
-            count: rkeys.length,
+      const rec = this.accountConfig.getRecord();
+      this.scheduleGroupJoinEffects(pid, generation, rec);
+      if (
+        options.rkeys !== false &&
+        !(this.rkeyCircuitSkipUntil?.pid === pid && Date.now() < this.rkeyCircuitSkipUntil.until)
+      ) {
+        try {
+          const rkeys = await runWithOnlineRequestOrigin('auto', async () => {
+            this.circuitBreaker?.assertAllowed(pid, RKEYS_COOLDOWN_TASK);
+            const raw = await (this.circuitBreaker
+              ? runWithBypassedNativeBreaker(this.circuitBreaker, () =>
+                  fetchDownloadRkeys(this.nt, pid, undefined, this.uin),
+                )
+              : fetchDownloadRkeys(this.nt, pid, undefined, this.uin));
+            return imageRkeys(raw);
           });
+          this.assertCurrent(generation, pid);
+          if (rkeys.length > 0) {
+            this.accountConfig.setRkeys(rkeys, pid);
+            this.cooldownStore?.record(pid, RKEYS_COOLDOWN_TASK);
+            this.rkeyCircuitSkipUntil = null;
+            this.logger.debug('harvested download rkeys', {
+              event: 'harvest-rkeys',
+              pid,
+              count: rkeys.length,
+            });
+          }
+        } catch (error) {
+          if (error instanceof AutoOnlineCircuitOpenError) {
+            this.rkeyCircuitSkipUntil = { pid, until: Date.now() + error.retryAfterMs };
+          } else {
+            throw error;
+          }
         }
       }
-      if (options.startup !== false && this.clientKeyHarvestedPid !== pid) {
-        const key = await fetchClientKey(this.nt, pid, this.uin);
-        this.assertCurrent(generation, pid);
-        this.clientKeyHarvestedPid = pid;
-        const storedKey = { ...key, fetchedAt: Date.now() };
-        this.accountConfig.setClientKey(storedKey);
-        void this.preloadWebSkey(pid, generation, storedKey);
-        this.logger.debug('harvested client key', {
-          event: 'harvest-client-key',
-          pid,
-          ttlSeconds: key.ttlSeconds,
-        });
-      }
       this.harvestRetry = null;
-      // 首页装扮快照：每个 QQ 进程只抓一次，不随 rkey 续期重复发 Web 凭据/装扮请求。
+      // 首页装扮快照：同 pid 在冷却 / TTL 内复用；实际拉取走稳定窗延迟与 'auto' 熔断保护。
       if (options.startup !== false && this.homeDressHarvestedPid !== pid) {
-        this.homeDressHarvestedPid = pid;
-        void fetchHomeDress(
-          this.nt,
-          this.session,
-          pid,
-          this.accountConfig.getRecord()?.loginPskey,
-          // 落盘那份 seed 被 cgi 判失效时删掉：否则每次开账号都会先白失败一轮。
-          (domain) => this.accountConfig.clearLoginPskey(domain),
-          this.webCredentialProvider,
-        )
-          .then(async (dress) => {
-            if (!this.isCurrent(generation, pid)) return;
-            this.accountConfig.setHomeDress(dress);
-            // 只在本次会话第一次成功抓到时回调 —— 装扮同步会写清单，轮询触发的话
-            // 会反复覆盖用户在装扮页里的选择。
-            if (!this.homeDressSynced) {
-              this.homeDressSynced = true;
-              await this.onHomeDress?.(dress);
-            }
-          })
-          .catch((e) => {
-            this.logger.warn('home dress fetch failed (non-fatal)', {
-              event: 'home-dress-fetch-failed',
-              pid,
-              ...logErrorContext(e),
-            });
-          });
+        this.scheduleHomeDress(pid, generation, this.accountConfig.getRecord());
       }
     } catch (error) {
       if (!this.isCurrent(generation, pid)) return;
@@ -929,29 +1039,143 @@ export class AccountMonitorService {
         });
         /* Preserve existing credentials; retry after the bounded backoff. */
       }
+    } finally {
+      if (credentialsReady && this.isCurrent(generation, pid)) {
+        this.persistPacketSequence(pid);
+      }
     }
   }
 
-  private async refreshGroupJoinEffects(
+  private scheduleLowPriorityTask(
+    key: string,
+    pid: number,
+    generation: number,
+    run: () => Promise<void>,
+  ): void {
+    const execute = async () => {
+      if (!this.isCurrent(generation, pid) || !this.shouldAutoAttach()) return;
+      await run();
+    };
+    if (this.stabilityWindowMs > 0) {
+      this.stabilityScheduler.schedule(key, this.stabilityWindowMs, execute);
+    } else {
+      void execute();
+    }
+  }
+
+  private scheduleHomeDress(pid: number, generation: number, rec: AccountConfig | null): void {
+    const now = Date.now();
+    const homeDressFresh =
+      Boolean(rec?.homeDress) &&
+      typeof rec?.homeDressCheckedAt === 'number' &&
+      rec.homeDressCheckedAt <= now &&
+      now - rec.homeDressCheckedAt < HOME_DRESS_TTL_MS &&
+      (rec.homeDressCheckedPid === undefined || rec.homeDressCheckedPid === pid);
+    if (
+      homeDressFresh ||
+      this.cooldownStore?.isCoolingDown(pid, HOME_DRESS_COOLDOWN_TASK, HOME_DRESS_TTL_MS)
+    ) {
+      this.homeDressHarvestedPid = pid;
+      return;
+    }
+    this.homeDressHarvestedPid = pid;
+    this.scheduleLowPriorityTask(HOME_DRESS_COOLDOWN_TASK, pid, generation, async () => {
+      if (this.cooldownStore?.isCoolingDown(pid, HOME_DRESS_COOLDOWN_TASK, HOME_DRESS_TTL_MS)) {
+        return;
+      }
+      try {
+        const dress = await runWithOnlineRequestOrigin('auto', async () => {
+          this.circuitBreaker?.assertAllowed(pid, HOME_DRESS_COOLDOWN_TASK);
+          const task = () =>
+            fetchHomeDress(
+              this.nt,
+              this.session,
+              pid,
+              this.accountConfig.getRecord()?.loginPskey,
+              // 落盘那份 seed 被 cgi 判失效时删掉：否则每次开账号都会先白失败一轮。
+              (domain) => this.accountConfig.clearLoginPskey(domain),
+              this.webCredentialProvider,
+            );
+          return this.circuitBreaker
+            ? runWithBypassedNativeBreaker(this.circuitBreaker, task)
+            : task();
+        });
+        if (!this.isCurrent(generation, pid)) return;
+        this.accountConfig.setHomeDress(dress, Date.now(), pid);
+        this.cooldownStore?.record(pid, HOME_DRESS_COOLDOWN_TASK);
+        // 只在本次会话第一次成功抓到时回调 —— 装扮同步会写清单，轮询触发的话
+        // 会反复覆盖用户在装扮页里的选择。
+        if (!this.homeDressSynced) {
+          this.homeDressSynced = true;
+          await this.onHomeDress?.(dress);
+        }
+      } catch (error) {
+        if (error instanceof AutoOnlineCircuitOpenError) return;
+        this.logger.warn('home dress fetch failed (non-fatal)', {
+          event: 'home-dress-fetch-failed',
+          pid,
+          ...logErrorContext(error),
+        });
+      } finally {
+        if (this.isCurrent(generation, pid)) this.persistPacketSequence(pid);
+      }
+    });
+  }
+
+  private scheduleGroupJoinEffects(
     pid: number,
     generation: number,
     record: AccountConfig | null,
-  ): Promise<void> {
+  ): void {
     const now = Date.now();
     const fetchedAt = record?.groupJoinEffects?.fetchedAt ?? 0;
     const retry = this.groupJoinEffectsRetry;
     if (
       !record ||
       this.groupJoinEffectsPending ||
+      this.stabilityScheduler.has(GROUP_JOIN_EFFECTS_COOLDOWN_TASK) ||
       (fetchedAt > 0 && fetchedAt <= now && now - fetchedAt < GROUP_JOIN_EFFECTS_TTL_MS) ||
+      this.cooldownStore?.isCoolingDown(
+        pid,
+        GROUP_JOIN_EFFECTS_COOLDOWN_TASK,
+        GROUP_JOIN_EFFECTS_TTL_MS,
+      ) ||
       (retry?.generation === generation && retry.at > now)
     )
       return;
     const owner = this.ssoOwners.get(pid);
     if (!owner || this.ssoState(pid).owner !== owner) return;
+    this.scheduleLowPriorityTask(GROUP_JOIN_EFFECTS_COOLDOWN_TASK, pid, generation, async () => {
+      await this.refreshGroupJoinEffects(pid, generation, owner);
+    });
+  }
+
+  private async refreshGroupJoinEffects(
+    pid: number,
+    generation: number,
+    owner: object,
+  ): Promise<void> {
+    if (
+      this.groupJoinEffectsPending ||
+      !this.isCurrent(generation, pid) ||
+      !this.shouldAutoAttach() ||
+      this.ssoState(pid).owner !== owner ||
+      this.cooldownStore?.isCoolingDown(
+        pid,
+        GROUP_JOIN_EFFECTS_COOLDOWN_TASK,
+        GROUP_JOIN_EFFECTS_TTL_MS,
+      )
+    )
+      return;
     this.groupJoinEffectsPending = true;
     try {
-      const groups = await getGroupJoinEffects(this.nt, { sessionId: pid, uin: this.uin });
+      const groups = await runWithOnlineRequestOrigin('auto', async () => {
+        this.circuitBreaker?.assertAllowed(pid, GROUP_JOIN_EFFECTS_COOLDOWN_TASK);
+        const task = () => getGroupJoinEffects(this.nt, { sessionId: pid, uin: this.uin });
+        return this.circuitBreaker
+          ? runWithBypassedNativeBreaker(this.circuitBreaker, task)
+          : task();
+      });
       if (
         !this.isCurrent(generation, pid) ||
         !this.shouldAutoAttach() ||
@@ -959,9 +1183,14 @@ export class AccountMonitorService {
       )
         return;
       this.accountConfig.setGroupJoinEffects({ fetchedAt: Date.now(), groups });
+      this.cooldownStore?.record(pid, GROUP_JOIN_EFFECTS_COOLDOWN_TASK);
       this.groupJoinEffectsRetry = undefined;
       this.onGroupJoinEffectsChanged?.();
     } catch (error) {
+      if (error instanceof AutoOnlineCircuitOpenError) {
+        this.groupJoinEffectsRetry = { generation, at: Date.now() + error.retryAfterMs };
+        return;
+      }
       this.groupJoinEffectsRetry = { generation, at: Date.now() + GROUP_JOIN_EFFECTS_RETRY_MS };
       this.logger.warn('group join effects fetch failed (non-fatal)', {
         event: 'group-join-effects-fetch-failed',
@@ -969,6 +1198,7 @@ export class AccountMonitorService {
       });
     } finally {
       this.groupJoinEffectsPending = false;
+      if (this.isCurrent(generation, pid)) this.persistPacketSequence(pid);
     }
   }
 
@@ -1048,7 +1278,7 @@ export class AccountMonitorService {
     });
   }
 
-  /** Refresh rkey/clientkey when they're stale. 完全离线模式下不采集。 */
+  /** Refresh rkeys when they're stale. 完全离线模式下不采集。 */
   private async harvestIfStale(pid: number, generation = this.generation): Promise<void> {
     if (!this.isCurrent(generation, pid) || !this.shouldAutoAttach()) return;
     const rec = this.accountConfig.getRecord();
@@ -1061,7 +1291,10 @@ export class AccountMonitorService {
     const stored = rec?.session;
     // 在线票据尚未过期，也不代表当前 QQ 进程的 SSO 凭据与身份已经可用。
     if (!rec?.uid || !rec.guid || stored?.pid !== pid || !isCompleteSessionMaterial(stored)) {
-      await this.harvest(pid, generation);
+      await this.harvest(pid, generation, {
+        rkeys: isRkeysStale(rec, pid, Date.now()),
+        startup: true,
+      });
       return;
     }
     // Check the owning monitor's metadata even while HTTP tickets remain fresh.
@@ -1082,16 +1315,23 @@ export class AccountMonitorService {
       if (this.isCurrent(generation, pid)) this.deferHarvest(pid, error);
       return;
     }
-    void this.refreshGroupJoinEffects(pid, generation, rec);
+    this.scheduleGroupJoinEffects(pid, generation, rec);
     const now = Date.now();
-    const rkeys = rec?.rkeys ?? [];
     const rkeyStale =
-      rkeys.length === 0 || rkeys.some((r) => rkeyExpiryMs(r) - now < RKEY_REFRESH_SKEW_MS);
-    const startupPending = this.clientKeyHarvestedPid !== pid || this.homeDressHarvestedPid !== pid;
-    // clientKey 与主页装扮仅在当前 QQ 进程首次就绪时采一次，后续只按 rkey 自身有效期单独续期。
+      isRkeysStale(rec, pid, now) &&
+      !(this.rkeyCircuitSkipUntil?.pid === pid && now < this.rkeyCircuitSkipUntil.until);
+    const startupPending = this.homeDressHarvestedPid !== pid;
+    // 主页装扮仅在当前 QQ 进程首次就绪时按 TTL/冷却判一次，后续只按 rkey 自身有效期单独续期。
     if (rkeyStale || startupPending)
       await this.harvest(pid, generation, { rkeys: rkeyStale, startup: startupPending });
   }
+}
+
+function isRkeysStale(rec: AccountConfig | null, pid: number, now: number): boolean {
+  const rkeys = rec?.rkeys ?? [];
+  if (rkeys.length === 0) return true;
+  if (rec?.rkeyPid !== undefined && rec.rkeyPid !== pid) return true;
+  return rkeys.some((r) => rkeyExpiryMs(r) - now < RKEY_REFRESH_SKEW_MS);
 }
 
 /** Keep only image rkeys (10/20); drop anything else the server may return. */

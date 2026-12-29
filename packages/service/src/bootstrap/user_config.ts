@@ -1621,17 +1621,32 @@ export class UserConfigService {
   private readonly root: string;
   private readonly configPath: string;
   private cached: UserConfig | undefined;
-  private settingsCache?: { source: UserConfig['settings']; value: AppSettings };
+  private settingsCache?: {
+    source: UserConfig['settings'];
+    override: QqCapabilityMode | null;
+    value: AppSettings;
+  };
   private readFailure: unknown;
   private skipAutoEnterThisStartup: boolean | undefined;
   private startupPageThisStartup: AppSettings['startupPage'] | undefined;
+  private sessionCapabilityModeOverride: QqCapabilityMode | null = null;
   private readonly logger = getLogger().child({ scope: 'user-config' });
   private inSharedWrite = false;
 
   constructor(
     platform: Pick<Platform, 'appDataRoot'>,
     private readonly shared = false,
+    options?: { sessionCapabilityModeOverride?: QqCapabilityMode | null },
   ) {
+    if (
+      options?.sessionCapabilityModeOverride !== undefined &&
+      options.sessionCapabilityModeOverride !== null
+    ) {
+      if (!isQqCapabilityMode(options.sessionCapabilityModeOverride)) {
+        throw new Error(`无效的会话能力档位覆盖：${String(options.sessionCapabilityModeOverride)}`);
+      }
+      this.sessionCapabilityModeOverride = options.sessionCapabilityModeOverride;
+    }
     this.root = platform.appDataRoot();
     this.configPath = join(this.root, 'config.json');
     // 群关键词迁移先跑：它从 settings 里搬走旧键，而设置类迁移不保证原样保留
@@ -2351,6 +2366,45 @@ export class UserConfigService {
     return value !== null && typeof value === 'object' ? structuredClone(value) : value;
   }
 
+  isReadOnlyMode(): boolean {
+    return this.getSetting('qqCapabilityMode') === 'read-only';
+  }
+
+  getSessionCapabilityModeOverride(): QqCapabilityMode | null {
+    return this.sessionCapabilityModeOverride;
+  }
+
+  setSessionCapabilityModeOverride(mode: QqCapabilityMode | null): void {
+    if (mode !== null && !isQqCapabilityMode(mode)) {
+      throw new Error(`无效的会话能力档位覆盖：${String(mode)}`);
+    }
+    if (this.sessionCapabilityModeOverride === mode) return;
+    const previous = this.settingsSnapshot();
+    this.sessionCapabilityModeOverride = mode;
+    this.settingsCache = undefined;
+    const next = this.settingsSnapshot();
+    const change = diffSettings(previous, next);
+    if (change.fields.length || change.groups.length) {
+      emitSettingsChanged(change);
+    }
+  }
+
+  private persistedCapabilitySettings(s: UserConfig['settings'] | undefined): {
+    qqCapabilityMode: QqCapabilityMode;
+    autoAttachQq: boolean;
+  } {
+    // 兼容旧键名：这个开关历史上叫 `autoInjectQq`（注入时代），旧配置里存的
+    // 是那个键，读的时候一并认，免得升级后被静默重置成默认值。
+    const legacyAutoAttachQq = (s as { autoInjectQq?: boolean } | undefined)?.autoInjectQq;
+    const qqCapabilityMode = isQqCapabilityMode(s?.qqCapabilityMode)
+      ? s.qqCapabilityMode
+      : legacyQqCapabilityMode((s?.autoAttachQq ?? legacyAutoAttachQq) === true, false);
+    return {
+      qqCapabilityMode,
+      autoAttachQq: qqCapabilityAllowsOnline(qqCapabilityMode),
+    };
+  }
+
   /** 同时移除已装条目与当前选择，字体素材仍可用于历史消息。 */
   removeComposerFont(itemId: number): ComposerFontSettings {
     const dress = normalizeDressConfig(this.getSharedPreference('dress'));
@@ -2371,7 +2425,8 @@ export class UserConfigService {
   private settingsSnapshot(): AppSettings {
     const s = this.read().settings;
     const cached = this.settingsCache;
-    if (cached && cached.source === s) return cached.value;
+    if (cached && cached.source === s && cached.override === this.sessionCapabilityModeOverride)
+      return cached.value;
     const d = DEFAULT_APP_SETTINGS;
     // 旧版 agentLab 把模型内嵌在 provider 里，读取到即迁移为独立 models 并写回。
     const legacyAgentLab = rawAgentLabSettings(s);
@@ -2448,13 +2503,9 @@ export class UserConfigService {
     // 三端现在都能读内存：macOS 需要 root **且**目标未开启强化运行时保护
     // （QQ 已开启，所以要先关 SIP），但门槛只是「能不能读」，不再是平台开关 ——
     // 由用户在设置里自己决定，这里不再按平台归一化。
-    //
-    // 兼容旧键名：这个开关历史上叫 `autoInjectQq`（注入时代），旧配置里存的
-    // 是那个键，读的时候一并认，免得升级后被静默重置成默认值。
-    const legacyAutoAttachQq = (s as { autoInjectQq?: boolean } | undefined)?.autoInjectQq;
-    const qqCapabilityMode = isQqCapabilityMode(s?.qqCapabilityMode)
-      ? s.qqCapabilityMode
-      : legacyQqCapabilityMode((s?.autoAttachQq ?? legacyAutoAttachQq) === true, false);
+    const persistedCapability = this.persistedCapabilitySettings(s);
+    const qqCapabilityMode =
+      this.sessionCapabilityModeOverride ?? persistedCapability.qqCapabilityMode;
     const autoAttachQq = qqCapabilityAllowsOnline(qqCapabilityMode);
     //
     // 同一个道理：这个开关原名 `suppressPtraceHint`（把「引导提权」笼统叫成 ptrace），
@@ -2669,7 +2720,7 @@ export class UserConfigService {
       },
       aiImages: normalizeImagePreferences(s?.aiImages),
     };
-    this.settingsCache = { source: s, value };
+    this.settingsCache = { source: s, override: this.sessionCapabilityModeOverride, value };
     return value;
   }
 
@@ -2685,6 +2736,7 @@ export class UserConfigService {
 
   migrateQqCapabilityMode(proxyEnabled: boolean): void {
     this.updateShared(() => {
+      if (this.sessionCapabilityModeOverride !== null) return;
       if (isQqCapabilityMode(this.read().settings?.qqCapabilityMode)) return;
       this.applySettings({
         qqCapabilityMode: legacyQqCapabilityMode(this.getSetting('autoAttachQq'), proxyEnabled),
@@ -2706,6 +2758,12 @@ export class UserConfigService {
 
   private applySettings(patch: AppSettingsPatch): AppSettings {
     const current = this.getSettings();
+    const rawSettings = this.read().settings;
+    const persistedCapability = this.persistedCapabilitySettings(rawSettings);
+    const explicitCapabilityChange =
+      patch.qqCapabilityMode !== undefined || patch.autoAttachQq !== undefined;
+    const previousOverride = this.sessionCapabilityModeOverride;
+    const nextOverride = explicitCapabilityChange ? null : previousOverride;
     const resources: LocalModelResources = {
       voice:
         patch.modelResources?.voice ??
@@ -2716,11 +2774,14 @@ export class UserConfigService {
         patch.modelResources?.filter ?? patch.ocr?.filterModelId ?? current.modelResources.filter,
       intent: patch.modelResources?.intent ?? current.modelResources.intent,
     };
-    const qqCapabilityMode =
-      patch.qqCapabilityMode ??
-      (patch.autoAttachQq !== undefined && patch.autoAttachQq !== current.autoAttachQq
-        ? legacyQqCapabilityMode(patch.autoAttachQq, false)
-        : current.qqCapabilityMode);
+    const persistedQqCapabilityMode = explicitCapabilityChange
+      ? (patch.qqCapabilityMode ??
+        (patch.autoAttachQq !== undefined && patch.autoAttachQq !== persistedCapability.autoAttachQq
+          ? legacyQqCapabilityMode(patch.autoAttachQq, false)
+          : persistedCapability.qqCapabilityMode))
+      : persistedCapability.qqCapabilityMode;
+    const persistedAutoAttachQq = qqCapabilityAllowsOnline(persistedQqCapabilityMode);
+    const qqCapabilityMode = nextOverride ?? persistedQqCapabilityMode;
     const autoAttachQq = qqCapabilityAllowsOnline(qqCapabilityMode);
     const fonts = messageFontSettings(patch);
     const next: AppSettings = {
@@ -3007,26 +3068,30 @@ export class UserConfigService {
       },
       aiImages: normalizeImagePreferences({ ...current.aiImages, ...patch.aiImages }),
     };
-    const stored: DeepPartial<AppSettings> = { ...next };
-    if (
-      patch.qqCapabilityMode === undefined &&
-      patch.autoAttachQq === undefined &&
-      this.read().settings?.qqCapabilityMode === undefined
-    )
+    const stored: DeepPartial<AppSettings> = {
+      ...next,
+      qqCapabilityMode: persistedQqCapabilityMode,
+      autoAttachQq: persistedAutoAttachQq,
+    };
+    if (!explicitCapabilityChange && rawSettings?.qqCapabilityMode === undefined)
       delete stored.qqCapabilityMode;
     // 首次打开旧账号前的无关设置保存，不提前固化尚未迁入的通知值。
-    if (
-      patch.notificationEvents === undefined &&
-      this.read().settings?.notificationEvents === undefined
-    )
+    if (patch.notificationEvents === undefined && rawSettings?.notificationEvents === undefined)
       delete stored.notificationEvents;
     else
       stored.notificationEvents = mergeNotificationEventOverrides(
-        this.read().settings?.notificationEvents,
+        rawSettings?.notificationEvents,
         patch.notificationEvents,
       );
-    // 比较生效值，首次保存补齐的默认字段不算实际变化。
-    this.write({ settings: stored }, diffSettings(current, next));
+    this.sessionCapabilityModeOverride = nextOverride;
+    try {
+      // 比较生效值，首次保存补齐的默认字段不算实际变化。
+      this.write({ settings: stored }, diffSettings(current, next));
+    } catch (error) {
+      this.sessionCapabilityModeOverride = previousOverride;
+      this.settingsCache = undefined;
+      throw error;
+    }
     applyQzonePagination(next.qzonePagination);
     configureDatabaseReadConcurrency(next.databaseReadConcurrency);
     this.logger.info('updated app settings', {

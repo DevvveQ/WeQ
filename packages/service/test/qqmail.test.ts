@@ -13,6 +13,11 @@ import {
 } from '../src/account/mail/http';
 import { MailFailure } from '../src/account/mail/types';
 import { QQMailService, type MailSocket } from '../src/account/mail/client';
+import {
+  AutoOnlineCircuitBreaker,
+  currentOnlineRequestOrigin,
+} from '../src/common/auto_online_circuit_breaker';
+import { AutoOnlineCooldownStore } from '../src/common/auto_online_cooldown';
 import { MailAttachmentRegistry } from '../src/account/mail/attachments';
 import { decodeMailSocketFrame, MailNoticeCursor } from '../src/account/mail/notifications';
 import {
@@ -1320,5 +1325,236 @@ describe('邮箱认证边界', () => {
     };
     await expect(auth.cgi('/send/sendmail', {}, { write: true })).rejects.toThrow('登录已失效');
     expect(sent).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('邮箱启动防风控：稳定窗、冷却与熔断隔离', () => {
+  it('开启稳定窗后延迟后台建连，重复 credentialsAvailable 不提前触发，满窗后按 auto 建连并记冷却', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-10-11T00:00:00Z'));
+    let observedOrigin: string | null = null;
+    const nt = {
+      ptFetchMailSession: vi.fn(async () => {
+        observedOrigin = currentOnlineRequestOrigin();
+        return okMailSession();
+      }),
+    };
+    const cooldownStore = new AutoOnlineCooldownStore({ uin: '12345678', now: () => Date.now() });
+    const transport = new FakeMailTransport();
+    const auth = new MailAuth(nt, '12345678', () => 42, transport);
+    vi.spyOn(auth, 'notificationQuery').mockResolvedValue({ unread: 1, newmaillist: [] });
+    const socket = Object.assign(new EventEmitter(), {
+      send: vi.fn(),
+      close: vi.fn(),
+      terminate: vi.fn(),
+    });
+    const service = new QQMailService(nt, '12345678', () => 42, {
+      authFactory: () => auth,
+      socketFactory: () => socket,
+      cooldownStore,
+      stabilityWindowMs: 25_000,
+      backgroundConnectCooldownMs: 15 * 60 * 1000,
+    });
+    try {
+      service.startBackground({ notifications: true, showUnread: true });
+      await vi.advanceTimersByTimeAsync(10_000);
+      service.credentialsAvailable();
+      await vi.advanceTimersByTimeAsync(14_999);
+      expect(nt.ptFetchMailSession).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(1);
+      expect(nt.ptFetchMailSession).toHaveBeenCalledTimes(1);
+      expect(observedOrigin).toBe('auto');
+      expect(service.status().state).toBe('ready');
+      expect(cooldownStore.isCoolingDown(42, 'mail-background', 15 * 60 * 1000)).toBe(true);
+    } finally {
+      service.dispose();
+      expect(vi.getTimerCount()).toBe(0);
+      vi.useRealTimers();
+    }
+  });
+
+  it('同 pid 命中冷却期跳过启动自动建连，用户主动调用交互方法取消延迟并按 user 立即连接', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-10-11T00:00:00Z'));
+    let observedOrigin: string | null = null;
+    const nt = {
+      ptFetchMailSession: vi.fn(async () => {
+        observedOrigin = currentOnlineRequestOrigin();
+        return okMailSession();
+      }),
+    };
+    const cooldownStore = new AutoOnlineCooldownStore({ uin: '12345678', now: () => Date.now() });
+    cooldownStore.record(42, 'mail-background');
+    const breaker = new AutoOnlineCircuitBreaker({
+      uin: '12345678',
+      maxEvents: 0,
+      now: () => Date.now(),
+    });
+    const transport = new FakeMailTransport();
+    const auth = new MailAuth(nt, '12345678', () => 42, transport, breaker);
+    vi.spyOn(auth, 'notificationQuery').mockResolvedValue({ unread: 0, newmaillist: [] });
+    const socket = Object.assign(new EventEmitter(), {
+      send: vi.fn(),
+      close: vi.fn(),
+      terminate: vi.fn(),
+    });
+    const service = new QQMailService(nt, '12345678', () => 42, {
+      authFactory: () => auth,
+      socketFactory: () => socket,
+      cooldownStore,
+      circuitBreaker: breaker,
+      stabilityWindowMs: 25_000,
+      backgroundConnectCooldownMs: 15 * 60 * 1000,
+    });
+    try {
+      service.startBackground({ notifications: true, showUnread: true });
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(nt.ptFetchMailSession).not.toHaveBeenCalled();
+      expect(service.status()).toMatchObject({ state: 'disconnected', error: null });
+
+      // 用户主动读取文件夹：无视稳定窗、冷却与熔断，按 user 立即建连
+      await service.folders();
+      expect(nt.ptFetchMailSession).toHaveBeenCalledTimes(1);
+      expect(observedOrigin).toBe('user');
+    } finally {
+      service.dispose();
+      expect(vi.getTimerCount()).toBe(0);
+      vi.useRealTimers();
+    }
+  });
+
+  it('后台建连遇内部 MailAuth 熔断静默跳过不报故障，用户显式 connect 正常恢复，dispose 清理稳定窗定时器', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-10-11T00:00:00Z'));
+    const nt = mailNative();
+    const breaker = new AutoOnlineCircuitBreaker({
+      uin: '12345678',
+      maxEvents: 0,
+      now: () => Date.now(),
+    });
+    const service = new QQMailService(nt, '12345678', () => 42, {
+      circuitBreaker: breaker,
+      stabilityWindowMs: 25_000,
+    });
+    try {
+      service.startBackground({ notifications: false, showUnread: true });
+      await vi.advanceTimersByTimeAsync(25_000);
+      // 熔断透传进内部 MailAuth：未调用 native，状态不报 error
+      expect(nt.ptFetchMailSession).not.toHaveBeenCalled();
+      expect(service.status()).toMatchObject({ state: 'disconnected', error: null });
+
+      // 关闭后台偏好或 dispose 清理全部定时器
+      service.startBackground({ notifications: false, showUnread: false });
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      service.dispose();
+      expect(vi.getTimerCount()).toBe(0);
+      vi.useRealTimers();
+    }
+  });
+
+  it('用户手动打开邮箱建立 WebSocket 后，后续推送同步与断线重连仍按 auto 走熔断并按 retryAfterMs 安排恢复', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-10-11T00:00:00Z'));
+    const observedOrigins: string[] = [];
+    const nt = {
+      ptFetchMailSession: vi.fn(async () => {
+        observedOrigins.push(currentOnlineRequestOrigin());
+        return okMailSession();
+      }),
+    };
+    const breaker = new AutoOnlineCircuitBreaker({
+      uin: '12345678',
+      windowMs: 600_000,
+      maxEvents: 0,
+      now: () => Date.now(),
+    });
+    const transport = new FakeMailTransport();
+    const auth = new MailAuth(nt, '12345678', () => 42, transport, breaker);
+    const noticeOrigins: string[] = [];
+    let failNoticeWithCircuit = false;
+    vi.spyOn(auth, 'notificationQuery').mockImplementation(async () => {
+      noticeOrigins.push(currentOnlineRequestOrigin());
+      if (failNoticeWithCircuit) {
+        breaker.assertAllowed(42, 'mail-notice-sync');
+      }
+      return { unread: 0, newmaillist: [] };
+    });
+    const socketOrigins: string[] = [];
+    let failSocketWithCircuit = false;
+    vi.spyOn(auth, 'socketCredentials').mockImplementation(async () => {
+      socketOrigins.push(currentOnlineRequestOrigin());
+      if (failSocketWithCircuit) {
+        breaker.assertAllowed(42, 'mail-socket-reconnect');
+      }
+      return { cookie: 'sid=fixture-sid', frame: 'connect-frame' };
+    });
+    const sockets: Array<
+      EventEmitter & {
+        send: ReturnType<typeof vi.fn>;
+        close: ReturnType<typeof vi.fn>;
+        terminate: ReturnType<typeof vi.fn>;
+      }
+    > = [];
+    const service = new QQMailService(nt, '12345678', () => 42, {
+      authFactory: () => auth,
+      socketFactory: () => {
+        const s = Object.assign(new EventEmitter(), {
+          send: vi.fn(),
+          close: vi.fn(),
+          terminate: vi.fn(),
+        });
+        sockets.push(s);
+        return s;
+      },
+      circuitBreaker: breaker,
+      pollIntervalMinutes: 5,
+    });
+    try {
+      // 用户主动开启通知并连接（user 来源，忽略 maxEvents=0 熔断）
+      await service.setNotifications(true);
+      expect(observedOrigins).toEqual(['user']);
+      expect(socketOrigins).toEqual(['user']);
+      expect(sockets).toHaveLength(1);
+
+      // 1) WebSocket 收到推送消息触发 syncNotice(false)：必须在 auto 来源执行并受熔断保护
+      failNoticeWithCircuit = true;
+      const pushFrame = JSON.stringify({
+        cmd: 1,
+        content: Buffer.from(
+          JSON.stringify({ cid: '148', z: 5, e: 'mail-push', u: '主题', sn: '发件人', d: '1' }),
+        ).toString('base64'),
+      });
+      sockets[0]?.emit('message', Buffer.from(pushFrame));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(noticeOrigins.at(-1)).toBe('auto');
+
+      // 2) WebSocket 断开后重连：必须在 auto 来源执行，命中熔断后按 retryAfterMs（10 分钟）恢复而非 5 分钟
+      failNoticeWithCircuit = false;
+      failSocketWithCircuit = true;
+      sockets[0]?.emit('close');
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(socketOrigins.at(-1)).toBe('auto');
+      expect(sockets).toHaveLength(1);
+
+      // 推进 5 分钟（原 pollIntervalMinutes）不应触发恢复，因为 retryAfterMs = 600_000 (10 分钟)
+      const noticeCallsBefore = noticeOrigins.length;
+      const socketCallsBefore = socketOrigins.length;
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+      expect(noticeOrigins.length).toBe(noticeCallsBefore);
+      expect(socketOrigins.length).toBe(socketCallsBefore);
+
+      // 再推进 5 分钟到达 retryAfterMs 后触发恢复（syncNotice + openSocket 均按 auto 执行）
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+      expect(noticeOrigins.length).toBeGreaterThan(noticeCallsBefore);
+      expect(noticeOrigins.at(-1)).toBe('auto');
+      expect(socketOrigins.length).toBeGreaterThan(socketCallsBefore);
+      expect(socketOrigins.at(-1)).toBe('auto');
+    } finally {
+      service.dispose();
+      expect(vi.getTimerCount()).toBe(0);
+      vi.useRealTimers();
+    }
   });
 });

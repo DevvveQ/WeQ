@@ -1,6 +1,16 @@
 import { EventEmitter } from 'node:events';
 import type { NtHelperBinding } from '@weq/native';
 import WebSocket from 'ws';
+import {
+  AutoOnlineCircuitOpenError,
+  runWithOnlineRequestOrigin,
+  type AutoOnlineCircuitBreaker,
+  type OnlineRequestOrigin,
+} from '../../common/auto_online_circuit_breaker';
+import {
+  StabilityWindowScheduler,
+  type AutoOnlineCooldownStore,
+} from '../../common/auto_online_cooldown';
 import { MailAuth } from './auth';
 import { MailAttachmentRegistry } from './attachments';
 import { uploadMailFile, downloadMailFile, loadMailInlineImage } from './files';
@@ -45,6 +55,9 @@ const NEW_MAIL_COUNT_GRACE_MS = 10_000;
 const LIVE_SOCKET_RECONCILE_MIN_MINUTES = 10;
 /** 后台提醒恢复失败时的最大指数退避间隔（30 分钟）。 */
 const MAX_RECOVERY_BACKOFF_MS = 30 * 60_000;
+const DEFAULT_MAIL_BACKGROUND_CONNECT_COOLDOWN_MS = 15 * 60 * 1000;
+const MAIL_BACKGROUND_TASK = 'mail-background';
+const MAIL_STABILITY_KEY = 'mail-background-connect';
 
 export interface MailSocket {
   on(event: 'open', listener: () => void): this;
@@ -96,7 +109,13 @@ export class QQMailService {
   private backgroundConnect: Promise<void> | null = null;
   private pendingCredentials = false;
   private verificationBlocked = false;
+  private readonly onlinePid: () => number | null;
   private readonly allowOnline: () => boolean;
+  private readonly cooldownStore?: AutoOnlineCooldownStore;
+  private readonly circuitBreaker?: AutoOnlineCircuitBreaker;
+  private readonly stabilityWindowMs: number;
+  private readonly backgroundConnectCooldownMs: number;
+  private readonly stabilityScheduler = new StabilityWindowScheduler();
   private pollIntervalMinutes = DEFAULT_MAIL_POLL_INTERVAL_MINUTES;
 
   constructor(
@@ -112,9 +131,30 @@ export class QQMailService {
       onAllRead?: (confirm: () => Promise<boolean>) => Promise<void>;
       socketFactory?: (options: WebSocket.ClientOptions) => MailSocket;
       allowOnline?: () => boolean;
+      cooldownStore?: AutoOnlineCooldownStore;
+      circuitBreaker?: AutoOnlineCircuitBreaker;
+      stabilityWindowMs?: number;
+      backgroundConnectCooldownMs?: number;
     } = {},
   ) {
-    this.makeAuth = options.authFactory ?? (() => new MailAuth(nt, uin, onlinePid));
+    this.onlinePid = onlinePid;
+    this.cooldownStore = options.cooldownStore;
+    this.circuitBreaker = options.circuitBreaker;
+    this.stabilityWindowMs =
+      options.stabilityWindowMs !== undefined &&
+      Number.isFinite(options.stabilityWindowMs) &&
+      options.stabilityWindowMs > 0
+        ? Math.floor(options.stabilityWindowMs)
+        : 0;
+    this.backgroundConnectCooldownMs =
+      options.backgroundConnectCooldownMs !== undefined &&
+      Number.isFinite(options.backgroundConnectCooldownMs) &&
+      options.backgroundConnectCooldownMs >= 0
+        ? Math.floor(options.backgroundConnectCooldownMs)
+        : DEFAULT_MAIL_BACKGROUND_CONNECT_COOLDOWN_MS;
+    this.makeAuth =
+      options.authFactory ??
+      (() => new MailAuth(nt, uin, onlinePid, undefined, this.circuitBreaker));
     this.allowOnline = options.allowOnline ?? (() => true);
     this.auth = this.makeAuth();
     this.state.notifications = options.notificationsEnabled ?? false;
@@ -144,6 +184,10 @@ export class QQMailService {
     this.backgroundStopped = false;
     this.recoveryAttempt = 0;
     this.update({ notifications: preferences.notifications });
+    if (!preferences.notifications && !preferences.showUnread) {
+      this.stopNotifications();
+      return;
+    }
     this.credentialsAvailable();
   }
 
@@ -157,8 +201,51 @@ export class QQMailService {
     );
   }
 
-  /** QQ 凭据刚就绪时立即连接，不必等离线重试计时器。 */
+  private cancelPendingAutoConnect(): void {
+    this.stabilityScheduler.cancel(MAIL_STABILITY_KEY);
+  }
+
+  /** QQ 凭据刚就绪时安排后台连接：受同 pid 冷却、稳定窗与 'auto' 熔断约束。 */
   credentialsAvailable(): void {
+    if (!this.backgroundEnabled) return;
+    if (this.auth.ready && this.state.state === 'ready') return;
+    if (this.backgroundConnect) {
+      this.pendingCredentials = true;
+      return;
+    }
+    const pid = this.onlinePid();
+    if (pid && this.cooldownStore) {
+      const remaining = this.cooldownStore.remainingCooldownMs(
+        pid,
+        MAIL_BACKGROUND_TASK,
+        this.backgroundConnectCooldownMs,
+      );
+      if (remaining > 0) {
+        this.cancelPendingAutoConnect();
+        this.scheduleNoticeRecovery(remaining);
+        return;
+      }
+    }
+    if (this.pollTimer) {
+      clearTimeout(this.pollTimer);
+      this.pollTimer = null;
+    }
+    if (this.recoveryTimer) {
+      clearTimeout(this.recoveryTimer);
+      this.recoveryTimer = null;
+    }
+    if (this.stabilityWindowMs > 0) {
+      if (this.stabilityScheduler.has(MAIL_STABILITY_KEY)) return;
+      this.stabilityScheduler.schedule(MAIL_STABILITY_KEY, this.stabilityWindowMs, () => {
+        if (!this.backgroundEnabled || (this.auth.ready && this.state.state === 'ready')) return;
+        this.runBackgroundConnect();
+      });
+      return;
+    }
+    this.runBackgroundConnect();
+  }
+
+  private runBackgroundConnect(): void {
     if (!this.backgroundEnabled) return;
     if (this.backgroundConnect) {
       this.pendingCredentials = true;
@@ -167,9 +254,37 @@ export class QQMailService {
     if (this.pollTimer) clearTimeout(this.pollTimer);
     if (this.recoveryTimer) clearTimeout(this.recoveryTimer);
     this.pollTimer = this.recoveryTimer = null;
-    this.backgroundConnect = this.connect()
-      .then(() => this.syncBackground())
-      .catch(() => this.scheduleNoticeRecovery())
+    const alreadyReady = this.auth.ready && this.state.state === 'ready';
+    const pid = this.onlinePid();
+    if (!alreadyReady && pid && this.cooldownStore) {
+      const remaining = this.cooldownStore.remainingCooldownMs(
+        pid,
+        MAIL_BACKGROUND_TASK,
+        this.backgroundConnectCooldownMs,
+      );
+      if (remaining > 0) {
+        this.scheduleNoticeRecovery(remaining, true);
+        return;
+      }
+    }
+    this.backgroundConnect = runWithOnlineRequestOrigin('auto', async () => {
+      if (!alreadyReady) {
+        await this.connectInternal(undefined, 'auto');
+        const activePid = this.onlinePid() ?? pid;
+        if (activePid) this.cooldownStore?.record(activePid, MAIL_BACKGROUND_TASK);
+      }
+      await this.syncBackground();
+    })
+      .catch((error) => {
+        if (error instanceof AutoOnlineCircuitOpenError) {
+          this.scheduleNoticeRecovery(
+            Math.max(this.pollIntervalMinutes * 60_000, error.retryAfterMs),
+            true,
+          );
+          return;
+        }
+        this.scheduleNoticeRecovery();
+      })
       .finally(() => {
         this.backgroundConnect = null;
         const retry = this.pendingCredentials;
@@ -193,6 +308,7 @@ export class QQMailService {
     if (this.pollTimer) clearTimeout(this.pollTimer);
     if (this.recoveryTimer) clearTimeout(this.recoveryTimer);
     this.pollTimer = this.recoveryTimer = null;
+    if (this.stabilityScheduler.has(MAIL_STABILITY_KEY)) return;
     // 仅在会话与实时通道均已就绪（或正在重连）时直接排普通轮询；否则走恢复链路补建 WS。
     if (this.auth.ready && this.state.state === 'ready' && (this.socket || this.reconnectTimer)) {
       this.scheduleNextPoll();
@@ -243,11 +359,25 @@ export class QQMailService {
     return result;
   }
 
+  private runAsUser<T>(fn: () => Promise<T>): Promise<T> {
+    this.cancelPendingAutoConnect();
+    return runWithOnlineRequestOrigin('user', fn);
+  }
+
   async connect(signal?: AbortSignal): Promise<MailStatus> {
+    return this.runAsUser(() => this.connectInternal(signal, 'user'));
+  }
+
+  private async connectInternal(
+    signal: AbortSignal | undefined,
+    origin: OnlineRequestOrigin,
+  ): Promise<MailStatus> {
     if (!this.allowOnline()) throw new MailFailure('auth', '本次运行尚未启用 QQ 在线能力。');
     // 明确验证提示后只由手动连接恢复；后台入口已由 backgroundEnabled 拦住。
     this.verificationBlocked = false;
     if (this.auth.ready && this.state.state === 'ready') return this.status();
+    const previousState = this.state.state;
+    const previousError = this.state.error;
     this.update({ state: 'connecting', error: null });
     const auth = this.auth;
     try {
@@ -262,6 +392,12 @@ export class QQMailService {
         await this.openSocket().catch(() => this.scheduleNoticeRecovery());
       return this.status();
     } catch (error) {
+      if (origin === 'auto' && error instanceof AutoOnlineCircuitOpenError) {
+        if (this.auth === auth && this.state.state === 'connecting') {
+          this.update({ state: previousState, error: previousError });
+        }
+        throw error;
+      }
       if (this.auth === auth)
         this.update({
           state: 'error',
@@ -275,113 +411,119 @@ export class QQMailService {
   }
 
   async folders(signal?: AbortSignal): Promise<MailFolder[]> {
-    const folders = await this.scoped(async (auth) => {
-      const body = await auth.cgi('/list/folderlist', {}, { signal });
-      return mailFolders(body.list);
-    });
-    return this.scoped(async () => {
-      await this.refreshUnread(signal);
-      return folders;
+    return this.runAsUser(async () => {
+      const folders = await this.scoped(async (auth) => {
+        const body = await auth.cgi('/list/folderlist', {}, { signal });
+        return mailFolders(body.list);
+      });
+      return this.scoped(async () => {
+        await this.refreshUnread(signal);
+        return folders;
+      });
     });
   }
 
   async list(input: MailListInput, signal?: AbortSignal): Promise<MailPage> {
-    const size = Math.min(100, Math.max(1, input.pageSize ?? MAIL_PAGE_SIZE));
-    const func =
-      input.folderId === 2
-        ? 2
-        : input.folderId === 4000
-          ? 7
-          : input.folderId > 4000 && input.folderId <= 4064
-            ? 3
-            : input.folderId === 2000
-              ? 6
-              : 1;
-    const keyword = input.keyword?.trim();
-    const body = await this.scoped((auth) =>
-      auth.cgi(
-        keyword ? '/list/search' : '/list/maillist',
-        {
-          func: keyword ? undefined : func,
-          dir: keyword ? undefined : input.folderId,
-          dirid: keyword ? undefined : input.folderId,
-          keyword,
-          page_now: input.page,
-          page_size: size,
-          sort_type: 1,
-          sort_direction: 1,
-          only_unread: keyword ? undefined : input.unreadOnly || undefined,
-          unread_flag: keyword && input.unreadOnly ? 1 : undefined,
-          enable_topmail: true,
-        },
-        { signal },
-      ),
-    );
-    const rows = items(body.list)
-      .map(mailSummary)
-      .filter((entry) => entry.id);
-    const key = `${keyword ?? input.folderId}:${Boolean(input.unreadOnly)}`;
-    const reportedTotal = input.unreadOnly && !keyword ? body.unread_num : body.total_num;
-    if (reportedTotal !== undefined) this.totals.set(key, count(reportedTotal));
-    if (this.totals.size > 100) {
-      const first = this.totals.keys().next().value;
-      if (first) this.totals.delete(first);
-    }
-    const total = this.totals.get(key) ?? rows.length;
-    this.update({ state: 'ready', error: null, lastSync: Date.now() });
-    return {
-      items: rows,
-      page: input.page,
-      total,
-      unread: count(body.unread_num),
-      hasMore:
-        reportedTotal === undefined && !this.totals.has(key)
-          ? rows.length >= size
-          : (input.page + 1) * size < total,
-    };
+    return this.runAsUser(async () => {
+      const size = Math.min(100, Math.max(1, input.pageSize ?? MAIL_PAGE_SIZE));
+      const func =
+        input.folderId === 2
+          ? 2
+          : input.folderId === 4000
+            ? 7
+            : input.folderId > 4000 && input.folderId <= 4064
+              ? 3
+              : input.folderId === 2000
+                ? 6
+                : 1;
+      const keyword = input.keyword?.trim();
+      const body = await this.scoped((auth) =>
+        auth.cgi(
+          keyword ? '/list/search' : '/list/maillist',
+          {
+            func: keyword ? undefined : func,
+            dir: keyword ? undefined : input.folderId,
+            dirid: keyword ? undefined : input.folderId,
+            keyword,
+            page_now: input.page,
+            page_size: size,
+            sort_type: 1,
+            sort_direction: 1,
+            only_unread: keyword ? undefined : input.unreadOnly || undefined,
+            unread_flag: keyword && input.unreadOnly ? 1 : undefined,
+            enable_topmail: true,
+          },
+          { signal },
+        ),
+      );
+      const rows = items(body.list)
+        .map(mailSummary)
+        .filter((entry) => entry.id);
+      const key = `${keyword ?? input.folderId}:${Boolean(input.unreadOnly)}`;
+      const reportedTotal = input.unreadOnly && !keyword ? body.unread_num : body.total_num;
+      if (reportedTotal !== undefined) this.totals.set(key, count(reportedTotal));
+      if (this.totals.size > 100) {
+        const first = this.totals.keys().next().value;
+        if (first) this.totals.delete(first);
+      }
+      const total = this.totals.get(key) ?? rows.length;
+      this.update({ state: 'ready', error: null, lastSync: Date.now() });
+      return {
+        items: rows,
+        page: input.page,
+        total,
+        unread: count(body.unread_num),
+        hasMore:
+          reportedTotal === undefined && !this.totals.has(key)
+            ? rows.length >= size
+            : (input.page + 1) * size < total,
+      };
+    });
   }
 
   async unreadIds(signal?: AbortSignal): Promise<string[]> {
-    return this.scoped(async () => {
-      const unread = new Set<string>();
-      const threads = new Set<string>();
-      const collect = (item: MailSummary) => {
-        if (isMailThreadId(item.id)) threads.add(item.id);
-        else if (item.unread) unread.add(item.id);
-      };
-      for (const folder of await this.folders(signal)) {
-        // 星标和标签是聚合入口，实际邮件从所属文件夹取得。
-        if (folder.id === 2 || (folder.id >= 4000 && folder.id <= 4064)) continue;
-        if (folder.locked) {
-          if (folder.unread > 0)
-            throw new MailFailure('business', '有未读邮件位于加锁文件夹，请解锁后重试。');
-          continue;
-        }
-        const listed = new Set<string>();
-        for (let page = 0; ; page++) {
-          signal?.throwIfAborted();
-          const result = await this.list(
-            { folderId: folder.id, page, pageSize: 100, unreadOnly: true },
-            signal,
-          );
-          const before = listed.size;
-          for (const item of result.items) {
-            if (listed.has(item.id)) continue;
-            listed.add(item.id);
-            collect(item);
+    return this.runAsUser(() =>
+      this.scoped(async () => {
+        const unread = new Set<string>();
+        const threads = new Set<string>();
+        const collect = (item: MailSummary) => {
+          if (isMailThreadId(item.id)) threads.add(item.id);
+          else if (item.unread) unread.add(item.id);
+        };
+        for (const folder of await this.folders(signal)) {
+          // 星标和标签是聚合入口，实际邮件从所属文件夹取得。
+          if (folder.id === 2 || (folder.id >= 4000 && folder.id <= 4064)) continue;
+          if (folder.locked) {
+            if (folder.unread > 0)
+              throw new MailFailure('business', '有未读邮件位于加锁文件夹，请解锁后重试。');
+            continue;
           }
-          if (!result.hasMore || !result.items.length) break;
-          if (listed.size === before)
-            throw new MailFailure('business', '未读邮件分页未能继续，请重新统计。');
+          const listed = new Set<string>();
+          for (let page = 0; ; page++) {
+            signal?.throwIfAborted();
+            const result = await this.list(
+              { folderId: folder.id, page, pageSize: 100, unreadOnly: true },
+              signal,
+            );
+            const before = listed.size;
+            for (const item of result.items) {
+              if (listed.has(item.id)) continue;
+              listed.add(item.id);
+              collect(item);
+            }
+            if (!result.hasMore || !result.items.length) break;
+            if (listed.size === before)
+              throw new MailFailure('business', '未读邮件分页未能继续，请重新统计。');
+          }
         }
-      }
-      for (const id of threads) {
-        signal?.throwIfAborted();
-        const detail = await this.read(id, signal, false);
-        for (const item of detail.thread ?? []) collect(item);
-      }
-      return [...unread];
-    });
+        for (const id of threads) {
+          signal?.throwIfAborted();
+          const detail = await this.read(id, signal, false);
+          for (const item of detail.thread ?? []) collect(item);
+        }
+        return [...unread];
+      }),
+    );
   }
 
   private async fetchMailItem(id: string, mode: 'body' | 'metadata', signal?: AbortSignal) {
@@ -406,13 +548,15 @@ export class QQMailService {
     id: string,
     signal?: AbortSignal,
   ): Promise<MailDetail & { bodyAvailable: boolean }> {
-    if (isMailThreadId(id))
-      return { ...(await this.read(id, signal, false)), bodyAvailable: false };
-    const entry = await this.fetchMailItem(id, 'metadata', signal);
-    return {
-      ...(await this.mailDetail(entry, id)),
-      bodyAvailable: typeof entry.content === 'string',
-    };
+    return this.runAsUser(async () => {
+      if (isMailThreadId(id))
+        return { ...(await this.read(id, signal, false)), bodyAvailable: false };
+      const entry = await this.fetchMailItem(id, 'metadata', signal);
+      return {
+        ...(await this.mailDetail(entry, id)),
+        bodyAvailable: typeof entry.content === 'string',
+      };
+    });
   }
 
   private async mailDetail(entry: MailObject, id: string): Promise<MailDetail> {
@@ -428,39 +572,43 @@ export class QQMailService {
   }
 
   async read(id: string, signal?: AbortSignal, markRead = true): Promise<MailDetail> {
-    if (isMailThreadId(id)) {
-      const match = /^C(\d+)T(.+)$/.exec(id);
-      if (!match) throw new MailFailure('business', '会话邮件标识无效。');
-      const body = await this.scoped((auth) =>
-        auth.cgi('/list/collo_maillist', { dirid: Number(match[1]), tid: match[2] }, { signal }),
-      );
-      if (!body.colloinfo) throw new MailFailure('business', '会话邮件已删除或不可访问。');
-      return {
-        ...mailSummary(body.colloinfo),
-        id,
-        html: '',
-        replyTo: null,
-        attachments: [],
-        thread: items(body.sublist)
-          .map(mailSummary)
-          .filter((item) => item.id),
-      };
-    }
-    const entry = await this.fetchMailItem(id, 'body', signal);
-    const detail = await this.mailDetail(entry, id);
-    if (markRead) {
-      await this.action([id], 'read', signal);
-      detail.unread = false;
-    }
-    return detail;
+    return this.runAsUser(async () => {
+      if (isMailThreadId(id)) {
+        const match = /^C(\d+)T(.+)$/.exec(id);
+        if (!match) throw new MailFailure('business', '会话邮件标识无效。');
+        const body = await this.scoped((auth) =>
+          auth.cgi('/list/collo_maillist', { dirid: Number(match[1]), tid: match[2] }, { signal }),
+        );
+        if (!body.colloinfo) throw new MailFailure('business', '会话邮件已删除或不可访问。');
+        return {
+          ...mailSummary(body.colloinfo),
+          id,
+          html: '',
+          replyTo: null,
+          attachments: [],
+          thread: items(body.sublist)
+            .map(mailSummary)
+            .filter((item) => item.id),
+        };
+      }
+      const entry = await this.fetchMailItem(id, 'body', signal);
+      const detail = await this.mailDetail(entry, id);
+      if (markRead) {
+        await this.action([id], 'read', signal);
+        detail.unread = false;
+      }
+      return detail;
+    });
   }
 
   async action(ids: string[], action: MailAction, signal?: AbortSignal): Promise<void> {
-    if (action === 'read') return this.markRead(ids, signal);
-    await this.manage(ids, action, signal);
-    if (action === 'trash') this.clearPendingUnread(ids);
-    if (action === 'unread' || action === 'trash') void this.refreshUnread(signal);
-    this.events.emit('change', { type: 'changed' });
+    return this.runAsUser(async () => {
+      if (action === 'read') return this.markRead(ids, signal);
+      await this.manage(ids, action, signal);
+      if (action === 'trash') this.clearPendingUnread(ids);
+      if (action === 'unread' || action === 'trash') void this.refreshUnread(signal);
+      this.events.emit('change', { type: 'changed' });
+    });
   }
 
   private async manage(ids: string[], action: MailAction, signal?: AbortSignal): Promise<void> {
@@ -512,55 +660,59 @@ export class QQMailService {
     draft = false,
     signal?: AbortSignal,
   ): Promise<{ id: string; messageId: string }> {
-    if (this.sending) throw new MailFailure('business', '当前邮件正在提交，请等待结果。');
-    const sender: MailAddress = { email: `${this.uin}@qq.com`, name: '' };
-    const params = composeMailForm(input, sender, draft);
-    const attachments = this.attachments.sendParams(input.attachments);
-    params.attachment = attachments.normal;
-    params.big_attachment = attachments.big;
-    this.sending = true;
-    try {
-      const body = await this.scoped(
-        (auth) => auth.cgi('/send/sendmail', params, { signal, write: true }),
-        true,
-      );
-      const id = text(body.mailid),
-        messageId = text(body.messageid);
-      if (!id && !messageId)
-        throw new MailFailure(
-          'unknown-send',
-          '邮箱未返回提交结果，请先检查草稿箱或已发送，不要直接重试。',
+    return this.runAsUser(async () => {
+      if (this.sending) throw new MailFailure('business', '当前邮件正在提交，请等待结果。');
+      const sender: MailAddress = { email: `${this.uin}@qq.com`, name: '' };
+      const params = composeMailForm(input, sender, draft);
+      const attachments = this.attachments.sendParams(input.attachments);
+      params.attachment = attachments.normal;
+      params.big_attachment = attachments.big;
+      this.sending = true;
+      try {
+        const body = await this.scoped(
+          (auth) => auth.cgi('/send/sendmail', params, { signal, write: true }),
+          true,
         );
-      this.events.emit('change', { type: 'changed' });
-      return { id, messageId };
-    } catch (error) {
-      if (!(error instanceof MailFailure) || error.kind === 'network')
-        throw new MailFailure(
-          'unknown-send',
-          draft
-            ? '草稿保存结果未知，请先刷新草稿箱确认。'
-            : '发送结果未知，请先检查已发送邮件，不要直接重发。',
-        );
-      throw error;
-    } finally {
-      this.sending = false;
-    }
+        const id = text(body.mailid),
+          messageId = text(body.messageid);
+        if (!id && !messageId)
+          throw new MailFailure(
+            'unknown-send',
+            '邮箱未返回提交结果，请先检查草稿箱或已发送，不要直接重试。',
+          );
+        this.events.emit('change', { type: 'changed' });
+        return { id, messageId };
+      } catch (error) {
+        if (!(error instanceof MailFailure) || error.kind === 'network')
+          throw new MailFailure(
+            'unknown-send',
+            draft
+              ? '草稿保存结果未知，请先刷新草稿箱确认。'
+              : '发送结果未知，请先检查已发送邮件，不要直接重发。',
+          );
+        throw error;
+      } finally {
+        this.sending = false;
+      }
+    });
   }
 
   private async transfer<T>(
     run: (auth: MailAuth, signal: AbortSignal) => Promise<T>,
     signal?: AbortSignal,
   ): Promise<T> {
-    if (this.transfers.size >= 4) throw new MailFailure('business', '请等待当前附件传输完成。');
-    const controller = new AbortController();
-    this.transfers.add(controller);
-    try {
-      return await this.scoped((auth) =>
-        run(auth, signal ? AbortSignal.any([signal, controller.signal]) : controller.signal),
-      );
-    } finally {
-      this.transfers.delete(controller);
-    }
+    return this.runAsUser(async () => {
+      if (this.transfers.size >= 4) throw new MailFailure('business', '请等待当前附件传输完成。');
+      const controller = new AbortController();
+      this.transfers.add(controller);
+      try {
+        return await this.scoped((auth) =>
+          run(auth, signal ? AbortSignal.any([signal, controller.signal]) : controller.signal),
+        );
+      } finally {
+        this.transfers.delete(controller);
+      }
+    });
   }
 
   async upload(path: string, signal?: AbortSignal): Promise<MailAttachment> {
@@ -592,20 +744,22 @@ export class QQMailService {
   }
 
   async setNotifications(enabled: boolean): Promise<MailStatus> {
-    this.backgroundStopped = false;
-    this.update({ notifications: enabled });
-    if (!this.backgroundEnabled) this.stopNotifications();
-    else {
-      await this.connect();
-      try {
-        await this.syncNotice(true);
-      } catch {
-        this.update({ error: '提醒查询暂不可用，正在使用实时连接。' });
-        this.scheduleNoticeRecovery();
+    return this.runAsUser(async () => {
+      this.backgroundStopped = false;
+      this.update({ notifications: enabled });
+      if (!this.backgroundEnabled) this.stopNotifications();
+      else {
+        await this.connect();
+        try {
+          await this.syncNotice(true);
+        } catch {
+          this.update({ error: '提醒查询暂不可用，正在使用实时连接。' });
+          this.scheduleNoticeRecovery();
+        }
+        await this.openSocket().catch(() => this.scheduleNoticeRecovery());
       }
-      await this.openSocket().catch(() => this.scheduleNoticeRecovery());
-    }
-    return this.status();
+      return this.status();
+    });
   }
 
   private announce(notice: MailNotice): void {
@@ -788,28 +942,44 @@ export class QQMailService {
     if (this.pollTimer) clearTimeout(this.pollTimer);
     this.pollTimer = setTimeout(() => {
       this.pollTimer = null;
-      void this.syncNotice(false).catch(() => this.scheduleNoticeRecovery());
+      this.runAutoNoticeSync();
     }, this.effectivePollIntervalMs());
     this.pollTimer.unref();
   }
 
-  private scheduleNoticeRecovery(): void {
-    if (!this.backgroundEnabled || this.recoveryTimer) return;
+  private runAutoNoticeSync(): void {
+    void runWithOnlineRequestOrigin('auto', () => this.syncNotice(false)).catch((error) => {
+      if (error instanceof AutoOnlineCircuitOpenError) {
+        this.scheduleNoticeRecovery(
+          Math.max(this.pollIntervalMinutes * 60_000, error.retryAfterMs),
+          true,
+        );
+        return;
+      }
+      this.scheduleNoticeRecovery();
+    });
+  }
+
+  private scheduleNoticeRecovery(delayMs?: number, replace = false): void {
+    if (!this.backgroundEnabled) return;
+    if (this.recoveryTimer) {
+      if (!replace) return;
+      clearTimeout(this.recoveryTimer);
+      this.recoveryTimer = null;
+    }
     if (this.pollTimer) {
       clearTimeout(this.pollTimer);
       this.pollTimer = null;
     }
     const baseMs = this.pollIntervalMinutes * 60_000;
-    const delayMs = Math.min(
-      MAX_RECOVERY_BACKOFF_MS,
-      baseMs * 2 ** Math.min(5, this.recoveryAttempt++),
-    );
+    const waitMs =
+      delayMs !== undefined && Number.isFinite(delayMs) && delayMs >= 0
+        ? Math.floor(delayMs)
+        : Math.min(MAX_RECOVERY_BACKOFF_MS, baseMs * 2 ** Math.min(5, this.recoveryAttempt++));
     this.recoveryTimer = setTimeout(() => {
       this.recoveryTimer = null;
-      void this.connect()
-        .then(() => this.syncBackground())
-        .catch(() => this.scheduleNoticeRecovery());
-    }, delayMs);
+      this.runBackgroundConnect();
+    }, waitMs);
     this.recoveryTimer.unref();
   }
 
@@ -846,7 +1016,7 @@ export class QQMailService {
           if (!this.cursor.primed) this.cursor.prime([]);
           if (sequenceChanged) {
             this.events.emit('change', { type: 'changed' });
-            void this.syncNotice(false).catch(() => this.scheduleNoticeRecovery());
+            this.runAutoNoticeSync();
           } else if (!wasConnected && this.pollTimer) {
             // 收到首个有效协议帧后确认实时通道活跃，再将已有短周期保底轮询拉长（不覆盖恢复定时器）。
             this.scheduleNextPoll();
@@ -864,7 +1034,7 @@ export class QQMailService {
             this.announce(event.notice);
           }
           this.events.emit('change', { type: 'changed' });
-          void this.syncNotice(false).catch(() => this.scheduleNoticeRecovery());
+          this.runAutoNoticeSync();
         } else if (!wasConnected && this.pollTimer) {
           this.scheduleNextPoll();
         }
@@ -886,13 +1056,23 @@ export class QQMailService {
       const delay = Math.min(300_000, 5000 * 2 ** Math.min(6, this.reconnectAttempt++));
       this.reconnectTimer = setTimeout(() => {
         this.reconnectTimer = null;
-        void this.openSocket().catch(() => this.scheduleNoticeRecovery());
+        void runWithOnlineRequestOrigin('auto', () => this.openSocket()).catch((error) => {
+          if (error instanceof AutoOnlineCircuitOpenError) {
+            this.scheduleNoticeRecovery(
+              Math.max(delay, this.pollIntervalMinutes * 60_000, error.retryAfterMs),
+              true,
+            );
+            return;
+          }
+          this.scheduleNoticeRecovery();
+        });
       }, delay);
       this.reconnectTimer.unref();
     });
   }
 
   private stopNotifications(): void {
+    this.stabilityScheduler.cancelAll();
     if (this.pollTimer) clearTimeout(this.pollTimer);
     if (this.recoveryTimer) clearTimeout(this.recoveryTimer);
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
