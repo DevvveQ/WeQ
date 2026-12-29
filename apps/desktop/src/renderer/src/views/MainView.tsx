@@ -1535,7 +1535,18 @@ function MainWorkspace(): ReactElement {
         deletedSessions.refetch(),
         buddyRequests.refetch(),
         groupNotifies.refetch(),
-        ...(specialCareUnavailable === null ? [specialCare.refetch()] : []),
+        ...(onlineReady && accountUin && specialCareUnavailable === null
+          ? [
+              client.account.specialCare
+                .query({ selfUin: accountUin, refresh: true })
+                .then((data) => {
+                  if (useViewState.getState().openedUin === accountUin)
+                    utils.account.specialCare.setData({ selfUin: accountUin }, data);
+                  return { isError: false };
+                })
+                .catch(() => ({ isError: true })),
+            ]
+          : []),
       ]);
       if (
         useViewState.getState().openedUin === accountUin &&

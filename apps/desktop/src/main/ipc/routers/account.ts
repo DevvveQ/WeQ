@@ -81,7 +81,7 @@ import {
 import { networkScope } from '@weq/service/network-scope';
 import { hostDataSaver } from '../../data_saver';
 import { cardDisplayNames } from './card_display_names';
-import { readContactSpecialCare } from './contact_special_care';
+import { readCachedContactSpecialCare } from './contact_special_care';
 import {
   openFlashDownloadOutput,
   prepareFlashDownload,
@@ -5231,7 +5231,12 @@ export const accountRouter = router({
   }),
 
   specialCare: procedure
-    .input(z.object({ selfUin: z.string().regex(/^[1-9]\d{4,19}$/) }))
+    .input(
+      z.object({
+        selfUin: z.string().regex(/^[1-9]\d{4,19}$/),
+        refresh: z.boolean().optional(),
+      }),
+    )
     .query(async ({ input }) => {
       const services = requireServices();
       if (String(getAppContext().account?.context.uin) !== input.selfUin)
@@ -5242,7 +5247,11 @@ export const accountRouter = router({
       if (getAppContext().services !== services)
         throw new Error('账号已切换，请重新读取特别关心。');
       requireQqOnlineForAlbum(services);
-      const result = await readContactSpecialCare(services);
+      const pid = services.accountConfig.getRecord()?.qqPid ?? null;
+      const result = await readCachedContactSpecialCare(services, {
+        pid,
+        forceRefresh: input.refresh,
+      });
       if (getAppContext().services !== services)
         throw new Error('账号已切换，请重新读取特别关心。');
       return result;

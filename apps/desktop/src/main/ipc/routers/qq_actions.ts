@@ -24,6 +24,7 @@ import { withDatabasePriority } from '@weq/db';
 import { getAppContext, type AccountServices } from '../../context/app_context';
 import { procedure, router } from '../trpc';
 import type { QQWriteBinding } from './qq_write';
+import { invalidateContactSpecialCare } from './contact_special_care';
 import { exportSavePolicyInput } from './export_save';
 import { AlbumVideoStaging, StagedUploadUnavailable } from './album_video_staging';
 import { backgroundTasks, taskError } from '../../background_tasks';
@@ -821,6 +822,7 @@ export function createQQActionsRouter(
         const outcome: { state: 'confirmed' | 'unconfirmed' } = { state: 'unconfirmed' };
         await write(i, async (s, current) => {
           const result = await s.accountWrite.deleteFriend(i.targetUid, current);
+          invalidateContactSpecialCare(s);
           if (result.state === 'confirmed') outcome.state = 'confirmed';
         });
         return outcome;

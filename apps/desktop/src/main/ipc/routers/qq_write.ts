@@ -6,6 +6,7 @@ import { groupMemberToWire, userProfileToWire } from '../serde';
 import { QQ_REGIONS, QQ_PROFESSIONS } from '@weqbot/protocol';
 import { BATTERY_STATUS, PROFILE_DISPLAY_KEYS, WEATHER_STATUS } from '@weqbot/protocol';
 import { fetchStatusWeather } from '@weq/service';
+import { invalidateContactSpecialCare } from './contact_special_care';
 
 const binding = z.object({
   expectedAccountUin: z.string().min(1),
@@ -407,9 +408,12 @@ export function createQQWriteRouter(
     }),
     friendSpecialCare: procedure
       .input(binding.extend({ uid, enabled: z.boolean() }))
-      .mutation(({ input }) =>
-        resolve(input).accountWrite.friendSpecialCare(input.uid, input.enabled),
-      ),
+      .mutation(async ({ input }) => {
+        const services = resolve(input);
+        const result = await services.accountWrite.friendSpecialCare(input.uid, input.enabled);
+        invalidateContactSpecialCare(services);
+        return result;
+      }),
     memberState: procedure.input(binding.extend({ groupId, uid })).query(async ({ input }) => {
       const services = read(input);
       const [member, group] = await Promise.all([
