@@ -26,8 +26,8 @@ export type XmlJoinEvidence = {
 type Member = Pick<GroupMember, 'uid' | 'uin'>;
 
 const MAX_LENGTH = 32_768;
-const UID = /^u_[A-Za-z0-9_-]{1,128}$/;
-const UIN = /^[1-9]\d{0,18}$/;
+export const INVITATION_UID_RE = /^u_[A-Za-z0-9_-]{1,128}$/;
+export const INVITATION_UIN_RE = /^[1-9]\d{0,18}$/;
 function actor(ids: unknown[], label: unknown) {
   let uid: string | undefined;
   let uin: string | undefined;
@@ -35,10 +35,10 @@ function actor(ids: unknown[], label: unknown) {
     if (value == null || value === '') continue;
     if (typeof value !== 'string') return;
     const id = value.trim();
-    if (UID.test(id)) {
+    if (INVITATION_UID_RE.test(id)) {
       if (uid && uid !== id) return;
       uid = id;
-    } else if (UIN.test(id) && BigInt(id) <= 0x7fff_ffff_ffff_ffffn) {
+    } else if (INVITATION_UIN_RE.test(id) && BigInt(id) <= 0x7fff_ffff_ffff_ffffn) {
       if (uin && uin !== id) return;
       uin = id;
     } else return;
@@ -46,7 +46,8 @@ function actor(ids: unknown[], label: unknown) {
   const id = uid || uin;
   if (!id) return;
   const text = typeof label === 'string' ? label.trim().slice(0, 128) : '';
-  const name = UID.test(text) || text === uin || /^(你|我|自己)$/.test(text) ? '' : text;
+  const name =
+    INVITATION_UID_RE.test(text) || text === uin || /^(你|我|自己)$/.test(text) ? '' : text;
   return { id, name, ...(uid && uin ? { uin } : {}) };
 }
 
@@ -67,7 +68,7 @@ function merge(a: InvitationActor, b: InvitationActor) {
 /** 只允许同一位置的一份纯 UID 与另一份纯号码进入待查队列。 */
 function pairRepresentations(a: InvitationActor, b: InvitationActor): InvitationActor | undefined {
   if (same(a, b)) return merge(a, b);
-  if (a.uin || b.uin || UID.test(a.id) === UID.test(b.id)) return;
+  if (a.uin || b.uin || INVITATION_UID_RE.test(a.id) === INVITATION_UID_RE.test(b.id)) return;
   const pair = actor([a.id, b.id], a.name || b.name);
   return pair && { ...pair, requiresRoster: true };
 }

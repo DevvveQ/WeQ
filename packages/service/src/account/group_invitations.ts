@@ -18,6 +18,8 @@ import type { GroupNotify } from '@weq/db';
 import type { AccountSession } from '@weq/account';
 import { databaseRequestSignal } from '@weq/db';
 import {
+  INVITATION_UID_RE,
+  INVITATION_UIN_RE,
   xmlJoinEvidence,
   messageInvitations,
   type InvitationActor,
@@ -26,6 +28,7 @@ import {
 import {
   type InvitationMember,
   invitationIdentityIndex,
+  isActorIdentityConsistent,
   joinMessagePages,
   validatedInvitations,
   JOIN_TIME_TOLERANCE,
@@ -142,17 +145,61 @@ export interface LiveJoinObservation {
   conflicted?: true;
 }
 
-const UID_RE = /^u_[A-Za-z0-9_-]+$/;
-const UIN_RE = /^[1-9]\d{0,18}$/;
 const JOIN_MERGE_WINDOW_SECONDS = 60;
 
 function actorRef(person: InvitationActor): GroupInvitationActorRef {
   return {
-    ...(UID_RE.test(person.id)
+    ...(INVITATION_UID_RE.test(person.id)
       ? { uid: person.id, ...(person.uin ? { uin: person.uin } : {}) }
       : { uin: person.id }),
     ...(person.name ? { name: person.name } : {}),
   };
+}
+
+/** 从单条群消息元素提取经过双向名册校验的标准入群事件（供全量读取与增量扫描共用）。 */
+export function extractJoinEventsFromElements(
+  elements: readonly Element[],
+  at: number,
+  id: bigint,
+  seq: bigint,
+  byId: ReadonlyMap<string, InvitationMember | null>,
+  verified: ReadonlySet<string>,
+  self: SelfIdentity,
+): ParsedJoinEvent[] {
+  const events: ParsedJoinEvent[] = [];
+  const msgSeq = seq > 0n ? String(seq) : undefined;
+  const msgId = id ? String(id) : undefined;
+  const invitations = messageInvitations(undefined, elements, self);
+  // 任一载荷相互矛盾时整条灰条不可证明邀请，不能再单读 XML 绕过校验。
+  if (!invitations) return events;
+  const edges = validatedInvitations(invitations, byId, verified);
+  for (const { inviter, invitee, approver } of edges) {
+    events.push({
+      member: actorRef(invitee),
+      inviter: actorRef(inviter),
+      ...(approver ? { approver: actorRef(approver) } : {}),
+      method: 'invite',
+      source: 'grayTipXml',
+      joinedAt: at,
+      msgSeq,
+      msgId,
+    });
+  }
+  for (const element of elements) {
+    if (element.kind === 'grayTipGroup') {
+      const event = parseJoinGrayTipGroup(element, at, msgSeq);
+      if (event) events.push({ ...event, msgId });
+    } else if (
+      !invitations.length &&
+      (element.kind === 'grayTipXml' || element.kind === 'grayTipPoke') &&
+      element.grayTipXmlContent
+    ) {
+      for (const event of parseJoinGrayTipXml(element.grayTipXmlContent, at, { self, msgSeq })) {
+        if (event.method !== 'invite') events.push({ ...event, msgId });
+      }
+    }
+  }
+  return events;
 }
 
 /** 单条 XML 的公开解析接口。与双载荷解析共用结构校验，不能只按「邀请」关键字认人。 */
@@ -186,44 +233,22 @@ export async function readGroupJoinEvents(
   const byId = invitationIdentityIndex(members, groupCode);
   const verified = new Set([...byId.values()].filter((m) => m && m.uin > 0n).map((m) => m!.uid));
   const signal = databaseRequestSignal();
-  function consume(elements: readonly Element[], at: number, id: bigint, seq: bigint) {
-    const msgSeq = seq > 0n ? String(seq) : undefined;
-    const msgId = id ? String(id) : undefined;
-    const invitations = messageInvitations(undefined, elements, self);
-    // 任一载荷相互矛盾时整条灰条不可证明邀请，不能再单读 XML 绕过校验。
-    if (!invitations) return;
-    const edges = validatedInvitations(invitations, byId, verified);
-    for (const { inviter, invitee, approver } of edges) {
-      events.push({
-        member: actorRef(invitee),
-        inviter: actorRef(inviter),
-        ...(approver ? { approver: actorRef(approver) } : {}),
-        method: 'invite',
-        source: 'grayTipXml',
-        joinedAt: at,
-        msgSeq,
-        msgId,
-      });
-    }
-    for (const element of elements) {
-      if (element.kind === 'grayTipGroup') {
-        const event = parseJoinGrayTipGroup(element, at, msgSeq);
-        if (event) events.push({ ...event, msgId });
-      } else if (
-        !invitations.length &&
-        (element.kind === 'grayTipXml' || element.kind === 'grayTipPoke') &&
-        element.grayTipXmlContent
-      ) {
-        for (const event of parseJoinGrayTipXml(element.grayTipXmlContent, at, { self, msgSeq })) {
-          if (event.method !== 'invite') events.push({ ...event, msgId });
-        }
-      }
-    }
-  }
   for await (const page of joinMessagePages(groupMsgs, group)) {
     signal?.throwIfAborted();
     if (!page.available) return { available: false, events: [] };
-    for (const row of page.rows) consume(row.elements, row.sendTime, row.msgId, row.msgSeq);
+    for (const row of page.rows) {
+      events.push(
+        ...extractJoinEventsFromElements(
+          row.elements,
+          row.sendTime,
+          row.msgId,
+          row.msgSeq,
+          byId,
+          verified,
+          self,
+        ),
+      );
+    }
     if (page.partial) return { available: true, events, partial: true };
   }
   return { available: true, events };
@@ -249,8 +274,8 @@ export function parseJoinGrayTipGroup(
   const hasApprover = Boolean(operatorUid && operatorUid !== memberUid);
   return {
     member: {
-      ...(memberUid && UID_RE.test(memberUid) ? { uid: memberUid } : {}),
-      ...(memberUid && UIN_RE.test(memberUid) ? { uin: memberUid } : {}),
+      ...(memberUid && INVITATION_UID_RE.test(memberUid) ? { uid: memberUid } : {}),
+      ...(memberUid && INVITATION_UIN_RE.test(memberUid) ? { uin: memberUid } : {}),
       ...(memberName ? { name: memberName } : {}),
     },
     joinedAt,
@@ -258,8 +283,8 @@ export function parseJoinGrayTipGroup(
     ...(hasApprover
       ? {
           approver: {
-            ...(UID_RE.test(operatorUid!) ? { uid: operatorUid } : {}),
-            ...(UIN_RE.test(operatorUid!) ? { uin: operatorUid } : {}),
+            ...(INVITATION_UID_RE.test(operatorUid!) ? { uid: operatorUid } : {}),
+            ...(INVITATION_UIN_RE.test(operatorUid!) ? { uin: operatorUid } : {}),
             ...(operatorName ? { name: operatorName } : {}),
           },
         }
@@ -285,8 +310,8 @@ export function parseApprovedGroupNotify(notice: GroupNotify): ParsedJoinEvent |
   const hasApprover = Boolean(approverUid && approverUid !== memberUid);
   return {
     member: {
-      ...(UID_RE.test(memberUid) ? { uid: memberUid } : {}),
-      ...(notice.operatedUser?.uin && UIN_RE.test(notice.operatedUser.uin)
+      ...(INVITATION_UID_RE.test(memberUid) ? { uid: memberUid } : {}),
+      ...(notice.operatedUser?.uin && INVITATION_UIN_RE.test(notice.operatedUser.uin)
         ? { uin: notice.operatedUser.uin }
         : {}),
       ...(notice.operatedUser?.nick?.trim() ? { name: notice.operatedUser.nick.trim() } : {}),
@@ -296,8 +321,8 @@ export function parseApprovedGroupNotify(notice: GroupNotify): ParsedJoinEvent |
     ...(hasApprover
       ? {
           approver: {
-            ...(UID_RE.test(approverUid!) ? { uid: approverUid } : {}),
-            ...(notice.operatorUser?.uin && UIN_RE.test(notice.operatorUser.uin)
+            ...(INVITATION_UID_RE.test(approverUid!) ? { uid: approverUid } : {}),
+            ...(notice.operatorUser?.uin && INVITATION_UIN_RE.test(notice.operatorUser.uin)
               ? { uin: notice.operatorUser.uin }
               : {}),
             ...(notice.operatorUser?.nick?.trim() ? { name: notice.operatorUser.nick.trim() } : {}),
@@ -313,9 +338,13 @@ export function parseLiveJoinObservation(entry: LiveJoinObservation): ParsedJoin
   const uid = entry.uid?.trim();
   if (!uid || !Number.isSafeInteger(entry.at) || entry.at <= 1) return null;
   const op = entry.operatorUid?.trim();
-  const hasOp = Boolean(op && op !== uid && UID_RE.test(op));
+  const hasOp = Boolean(op && op !== uid && INVITATION_UID_RE.test(op));
   return {
-    member: UID_RE.test(uid) ? { uid } : UIN_RE.test(uid) ? { uin: uid } : { name: uid },
+    member: INVITATION_UID_RE.test(uid)
+      ? { uid }
+      : INVITATION_UIN_RE.test(uid)
+        ? { uin: uid }
+        : { name: uid },
     joinedAt: entry.at,
     method: entry.conflicted ? 'unknown' : entry.method,
     ...(entry.conflicted ? { conflicted: true as const } : {}),
@@ -348,8 +377,8 @@ function createIdentityResolver(
   const selfUid =
     self?.uid &&
     self.uin &&
-    UID_RE.test(self.uid) &&
-    UIN_RE.test(self.uin) &&
+    INVITATION_UID_RE.test(self.uid) &&
+    INVITATION_UIN_RE.test(self.uin) &&
     !identities.has(self.uid) &&
     !identities.has(self.uin)
       ? self.uid
@@ -422,16 +451,7 @@ export function reconcileGroupJoinRecords(input: {
   const byId = resolver.identities;
   function valid(ref: GroupInvitationActorRef | undefined) {
     if (!ref) return true;
-    const uid = ref.uid ? byId.get(ref.uid) : undefined;
-    const num = ref.uin ? byId.get(ref.uin) : undefined;
-    return Boolean(
-      (ref.uid || ref.uin) &&
-        uid !== null &&
-        !(num === null && (!uid || String(uid.uin) !== ref.uin)) &&
-        (!ref.uid || !num || num.uid === ref.uid) &&
-        (!ref.uin || !uid || uid.uin <= 0n || String(uid.uin) === ref.uin) &&
-        (!num || byId.get(num.uid) !== null),
-    );
+    return isActorIdentityConsistent(ref.uid, ref.uin, byId);
   }
 
   // 按时间升序聚簇同一人的同一次入群

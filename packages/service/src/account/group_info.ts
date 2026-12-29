@@ -89,13 +89,21 @@ import {
   type GroupInvitationOverview,
   type GroupMemberInvitationRelation,
   type LiveJoinObservation,
+  type ParsedJoinEvent,
   type ProfileNameHint,
 } from './group_invitations';
 import {
   currentInvitationTime,
   invitationIdentityIndex,
   JOIN_TIME_TOLERANCE,
+  type InvitationMember,
 } from './group_invitation_search';
+import type { GroupInvitationIndexStore } from './group_invitation_store';
+import {
+  GroupInvitationScanner,
+  type GroupInvitationBatchOptions,
+  type GroupInvitationScanProgress,
+} from './group_invitation_scanner';
 import { GroupNotifyService } from './group_notify';
 import {
   JOIN_BATCH_WINDOW_SECONDS,
@@ -609,42 +617,25 @@ export class GroupInfoService {
     return method;
   }
 
-  private async collectGroupJoinRecords(groupCode: bigint, targetUid?: string) {
-    const codeStr = groupCode.toString();
-    const self = {
-      uid: this.session.selfUid || undefined,
-      uin: this.session.context?.uin || undefined,
-    };
+  private invitationScanner?: GroupInvitationScanner;
+
+  /** 挂载独立群邀请 SQLite 索引库，供首屏轻量快扫与后台增量分批扫描复用。 */
+  setInvitationIndexStore(store: GroupInvitationIndexStore | undefined): void {
+    this.invitationScanner = store ? new GroupInvitationScanner(this.session, store) : undefined;
+  }
+
+  private async resolveInvitationProfiles(
+    groupCode: bigint,
+    members: readonly InvitationMember[],
+    events: readonly ParsedJoinEvent[],
+    targetUid?: string,
+  ): Promise<Map<string, ProfileNameHint>> {
     const signal = databaseRequestSignal();
     const optionalTable = (error: unknown): never[] => {
       signal?.throwIfAborted();
       if (error instanceof Error && /no such table/i.test(error.message)) return [];
       throw error;
     };
-    const members = await this.session.groupMembers
-      .listInvitationMembers(groupCode)
-      .catch(optionalTable);
-    signal?.throwIfAborted();
-    const {
-      available: grayTipTableAvailable,
-      events,
-      partial: grayTipsPartial,
-    } = await readGroupJoinEvents(this.session.groupMsgs, groupCode, members, self);
-    signal?.throwIfAborted();
-    const approvedNotifies = await this.session.groupNotifies
-      .listApprovedJoinsForGroup(groupCode, -1)
-      .catch(optionalTable);
-    for (const notice of approvedNotifies) {
-      const parsed = parseApprovedGroupNotify(notice);
-      if (parsed) events.push(parsed);
-    }
-
-    for (const entry of this.joins?.data ?? []) {
-      if (entry.groupCode !== codeStr) continue;
-      const parsed = parseLiveJoinObservation(entry);
-      if (parsed) events.push(parsed);
-    }
-
     // 个人资料只补齐与本人相关的身份，避免每看一张资料卡就查全群好友档案。
     const byId = invitationIdentityIndex(members, groupCode);
     const uids = new Set<string>();
@@ -680,10 +671,205 @@ export class GroupInfoService {
         });
       }
     }
+    return profiles;
+  }
 
+  private liveJoinEventsForGroup(codeStr: string): ParsedJoinEvent[] {
+    const out: ParsedJoinEvent[] = [];
+    for (const entry of this.joins?.data ?? []) {
+      if (entry.groupCode !== codeStr) continue;
+      const parsed = parseLiveJoinObservation(entry);
+      if (parsed) out.push(parsed);
+    }
+    return out;
+  }
+
+  private async collectGroupJoinRecords(groupCode: bigint, targetUid?: string) {
+    const codeStr = groupCode.toString();
+    const self = {
+      uid: this.session.selfUid || undefined,
+      uin: this.session.context?.uin || undefined,
+    };
+    const signal = databaseRequestSignal();
+    const optionalTable = (error: unknown): never[] => {
+      signal?.throwIfAborted();
+      if (error instanceof Error && /no such table/i.test(error.message)) return [];
+      throw error;
+    };
+    const members = await this.session.groupMembers
+      .listInvitationMembers(groupCode)
+      .catch(optionalTable);
+    signal?.throwIfAborted();
+
+    let grayTipTableAvailable = true;
+    let grayTipsPartial: true | undefined;
+    let events: ParsedJoinEvent[];
+
+    if (this.invitationScanner) {
+      const progress = await this.invitationScanner.scanAll(groupCode, {
+        members,
+        signal,
+        priority: 'interactive',
+      });
+      grayTipTableAvailable = progress.grayTipTableAvailable;
+      grayTipsPartial = progress.grayTipsPartial;
+      const targetMember = targetUid
+        ? invitationIdentityIndex(members, groupCode).get(targetUid)
+        : undefined;
+      events = targetUid
+        ? this.invitationScanner.store.queryMemberEvents(codeStr, {
+            uid: targetUid,
+            uin: targetMember && targetMember.uin > 0n ? targetMember.uin.toString() : undefined,
+          })
+        : this.invitationScanner.store.queryGroupEvents(codeStr);
+      events.push(...this.liveJoinEventsForGroup(codeStr));
+    } else {
+      const gray = await readGroupJoinEvents(this.session.groupMsgs, groupCode, members, self);
+      grayTipTableAvailable = gray.available;
+      grayTipsPartial = gray.partial;
+      events = gray.events;
+      signal?.throwIfAborted();
+      const approvedNotifies = await this.session.groupNotifies
+        .listApprovedJoinsForGroup(groupCode, -1)
+        .catch(optionalTable);
+      for (const notice of approvedNotifies) {
+        const parsed = parseApprovedGroupNotify(notice);
+        if (parsed) events.push(parsed);
+      }
+      events.push(...this.liveJoinEventsForGroup(codeStr));
+    }
+
+    const profiles = await this.resolveInvitationProfiles(groupCode, members, events, targetUid);
     signal?.throwIfAborted();
     const records = reconcileGroupJoinRecords({ events, members, profiles, self });
     return { records, members, profiles, grayTipTableAvailable, grayTipsPartial, self };
+  }
+
+  /**
+   * 首屏轻量快扫单成员邀请关系：仅扫其 `joinTime` 窄窗口 + 增量新记录，毫秒级从 SQLite 索引返回当前已知结果。
+   */
+  async quickScanMemberInvitationRelation(
+    groupCode: bigint,
+    targetUid: string,
+    options?: { signal?: AbortSignal; batchSize?: number },
+  ): Promise<{ relation: GroupMemberInvitationRelation; progress: GroupInvitationScanProgress }> {
+    if (!this.invitationScanner) {
+      const relation = await this.getMemberInvitationRelation(groupCode, targetUid);
+      return {
+        relation,
+        progress: {
+          done: true,
+          scanned: 0,
+          found: relation.joinHistory.length + relation.invitedEventCount,
+          grayTipTableAvailable: relation.grayTipTableAvailable,
+          ...(relation.grayTipsPartial ? { grayTipsPartial: true as const } : {}),
+        },
+      };
+    }
+    const codeStr = groupCode.toString();
+    const self = {
+      uid: this.session.selfUid || undefined,
+      uin: this.session.context?.uin || undefined,
+    };
+    const members = await this.session.groupMembers
+      .listInvitationMembers(groupCode)
+      .catch((error) => {
+        options?.signal?.throwIfAborted();
+        if (error instanceof Error && /no such table/i.test(error.message)) return [];
+        throw error;
+      });
+    const targetMember = invitationIdentityIndex(members, groupCode).get(targetUid);
+    const targetUin =
+      targetMember && targetMember.uin > 0n ? targetMember.uin.toString() : undefined;
+    const progress = await this.invitationScanner.quickScanMember(
+      groupCode,
+      {
+        uid: targetUid,
+        uin: targetUin,
+        joinTime:
+          targetMember && targetMember.memberFlag === 0 && targetMember.joinTime > 1
+            ? targetMember.joinTime
+            : undefined,
+      },
+      { members, signal: options?.signal, batchSize: options?.batchSize },
+    );
+    const events = [
+      ...this.invitationScanner.store.queryMemberEvents(codeStr, {
+        uid: targetUid,
+        uin: targetUin,
+      }),
+      ...this.liveJoinEventsForGroup(codeStr),
+    ];
+    const profiles = await this.resolveInvitationProfiles(groupCode, members, events, targetUid);
+    const records = reconcileGroupJoinRecords({ events, members, profiles, self });
+    const relation = buildMemberInvitationRelation({
+      groupCode: codeStr,
+      targetUid,
+      records,
+      members,
+      profiles,
+      grayTipTableAvailable: progress.grayTipTableAvailable,
+      grayTipsPartial: progress.grayTipsPartial,
+      self,
+    });
+    return { relation, progress };
+  }
+
+  /** 后台可暂停/可继续分批推进群邀请索引，供 Wave 2 接入 `backgroundTasks`。 */
+  async scanGroupInvitationsBatch(
+    groupCode: bigint,
+    options?: GroupInvitationBatchOptions,
+  ): Promise<GroupInvitationScanProgress> {
+    if (!this.invitationScanner) {
+      const overview = await this.getGroupInvitationOverview(groupCode);
+      return {
+        done: true,
+        scanned: overview.records.length,
+        found: overview.records.length,
+        grayTipTableAvailable: overview.grayTipTableAvailable,
+        ...(overview.grayTipsPartial ? { grayTipsPartial: true as const } : {}),
+      };
+    }
+    return this.invitationScanner.scanBatch(groupCode, options);
+  }
+
+  /** 直接从已持久化 SQLite 索引读取当前已知的整群邀请总览（不阻塞扫描全表）。 */
+  async getCachedGroupInvitationOverview(
+    groupCode: bigint,
+  ): Promise<{ overview: GroupInvitationOverview; complete: boolean }> {
+    if (!this.invitationScanner) {
+      return { overview: await this.getGroupInvitationOverview(groupCode), complete: true };
+    }
+    const codeStr = groupCode.toString();
+    const self = {
+      uid: this.session.selfUid || undefined,
+      uin: this.session.context?.uin || undefined,
+    };
+    const members = await this.session.groupMembers
+      .listInvitationMembers(groupCode)
+      .catch((error) => {
+        if (error instanceof Error && /no such table/i.test(error.message)) return [];
+        throw error;
+      });
+    const cursor = this.invitationScanner.store.getCursor(codeStr);
+    const events = [
+      ...this.invitationScanner.store.queryGroupEvents(codeStr),
+      ...this.liveJoinEventsForGroup(codeStr),
+    ];
+    const profiles = await this.resolveInvitationProfiles(groupCode, members, events);
+    const records = reconcileGroupJoinRecords({ events, members, profiles, self });
+    const overview = buildGroupInvitationOverview({
+      groupCode: codeStr,
+      records,
+      members,
+      grayTipTableAvailable: cursor.grayTableAvailable,
+      ...(cursor.grayPartial ? { grayTipsPartial: true as const } : {}),
+    });
+    return { overview, complete: cursor.grayComplete && cursor.notifyComplete };
+  }
+
+  resetGroupInvitationIndex(groupCode: bigint): void {
+    this.invitationScanner?.resetGroup(groupCode);
   }
 
   async getMemberInvitationRelation(

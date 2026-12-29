@@ -1,8 +1,10 @@
 import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
 import type { AccountSession } from '@weq/account';
-import { GrayTipSubType, type Element } from '@weq/codec';
+import * as codec from '@weq/codec';
+import type { Element } from '@weq/codec';
 import { databaseRequestSignal, type GroupMember } from '@weq/db';
 import {
+  INVITATION_UID_RE,
   messageInvitations,
   type InvitationActor,
   type InvitationEvent,
@@ -14,8 +16,80 @@ export type InvitationMember = Awaited<
 const PAGE_SIZE = 128;
 /** 仅容忍入群事件及灰条之间的秒级时间差，避免复用上一次入群。 */
 export const JOIN_TIME_TOLERANCE = 5;
-const JOIN = Buffer.from('加入');
-type JoinRow = { elements: readonly Element[]; sendTime: number; msgId: bigint; msgSeq: bigint };
+const JOIN_BYTES = Buffer.from('加入');
+const XML_ENTITY_BYTES = Buffer.from('&#');
+const JSON_ESCAPE_BYTES = Buffer.from('\\u');
+/** Protobuf wire: tag 45003 (varint) = GrayTipSubType.GROUP_TIP (4) */
+const GRAY_TIP_GROUP_SUBTYPE_WIRE_BYTES = Buffer.from([0xd8, 0xfc, 0x15, 0x04]);
+/** Protobuf wire: tag 48501 (varint) = TipGroupElementType.KMEMBERADD (1) */
+const GROUP_TIP_MEMBER_ADD_WIRE_BYTES = Buffer.from([0xa8, 0xd7, 0x17, 0x01]);
+
+export type JoinRow = {
+  elements: readonly Element[];
+  sendTime: number;
+  msgId: bigint;
+  msgSeq: bigint;
+  rowId?: string;
+};
+
+/**
+ * 精准预判 `40800` 字节流是否可能包含群邀请/入群灰条（修复原先 `bytes.includes(4)` 误查单字节 `0x04` 的 Bug）：
+ * 优先复用 `@weq/codec` 导出的同签名预判函数；未导出时使用完全等价的 UTF-8 关键词与精确 protobuf wire 字段组合判定。
+ */
+export function mayContainGroupInvitationGrayTip(
+  body: Uint8Array | null | undefined,
+  options?: { includeStructuredGroupTip?: boolean },
+): boolean {
+  const codecPrefilter = (
+    codec as {
+      mayContainGroupInvitationGrayTip?: (
+        body: Uint8Array | null | undefined,
+        options?: { includeStructuredGroupTip?: boolean },
+      ) => boolean;
+    }
+  ).mayContainGroupInvitationGrayTip;
+  if (typeof codecPrefilter === 'function') {
+    return codecPrefilter(body, options);
+  }
+  if (!body || body.byteLength === 0) return false;
+  const bytes = Buffer.from(body.buffer, body.byteOffset, body.byteLength);
+  if (
+    bytes.includes(JOIN_BYTES) ||
+    bytes.includes(XML_ENTITY_BYTES) ||
+    bytes.includes(JSON_ESCAPE_BYTES)
+  ) {
+    return true;
+  }
+  if (options?.includeStructuredGroupTip === false) return false;
+  return (
+    bytes.includes(GRAY_TIP_GROUP_SUBTYPE_WIRE_BYTES) &&
+    bytes.includes(GROUP_TIP_MEMBER_ADD_WIRE_BYTES)
+  );
+}
+
+/**
+ * 统一的双向 UID / UIN 身份冲突校验（同时供 `validatedInvitations` 与 `reconcileGroupJoinRecords` 复用）：
+ * - 任一标识已在本群名册标为冲突（`null`）时拒绝（除非另一侧明确给出匹配的 UID 且名册号码一致）；
+ * - UID 与 UIN 同时存在时，必须指向本群名册里的同一个人且号码不矛盾。
+ */
+export function isActorIdentityConsistent(
+  uid: string | undefined,
+  uin: string | undefined,
+  byId: ReadonlyMap<string, InvitationMember | null>,
+): boolean {
+  if (!uid && !uin) return false;
+  const person = uid ? byId.get(uid) : undefined;
+  const other = uin ? byId.get(uin) : undefined;
+  if (person === null) return false;
+  if (other === null && !(person && person.uin > 0n && String(person.uin) === uin)) {
+    return false;
+  }
+  if (uid && other?.uid && other.uid !== uid) return false;
+  if (uin && person && person.uin > 0n && String(person.uin) !== uin) return false;
+  const resolvedUid = uid || other?.uid;
+  if (resolvedUid && byId.get(resolvedUid) === null) return false;
+  return true;
+}
 
 /** 总览与个人时间窗共用同一只读游标。旧表按主键读取时没有时间顺序，不能提前截断。 */
 export async function* joinMessagePages(
@@ -45,16 +119,13 @@ export async function* joinMessagePages(
     signal?.throwIfAborted();
     const rows: JoinRow[] = [];
     for (const row of page) {
-      if (row.body) {
-        // XML 实体和 JSON 转义可能隐藏关键词。总览还要保留没有文字的结构化入群通知。
-        const bytes = Buffer.from(row.body.buffer, row.body.byteOffset, row.body.byteLength);
-        if (
-          !bytes.includes(JOIN) &&
-          !bytes.includes('&#') &&
-          !bytes.includes('\\u') &&
-          (joinTime || !bytes.includes(GrayTipSubType.GROUP_TIP))
-        )
-          continue;
+      if (
+        row.body &&
+        !mayContainGroupInvitationGrayTip(row.body, {
+          includeStructuredGroupTip: !joinTime,
+        })
+      ) {
+        continue;
       }
       const msg = row.decode();
       if (msg.targetGroupCode === group)
@@ -63,6 +134,7 @@ export async function* joinMessagePages(
           sendTime: Number(row.time),
           msgId: msg.msgId,
           msgSeq: msg.msgSeq,
+          rowId: row.rowId,
         });
     }
     if (page.length < PAGE_SIZE) {
@@ -87,7 +159,7 @@ export function validatedInvitations(
   const numberByUid = new Map<string, string>();
   for (const { inviter, invitees } of events) {
     for (const actor of [inviter, ...invitees]) {
-      const uid = actor.id.startsWith('u_') ? actor.id : undefined;
+      const uid = INVITATION_UID_RE.test(actor.id) ? actor.id : undefined;
       const uin = uid ? actor.uin : actor.id;
       const person = uid ? byId.get(uid) : undefined;
       const other = uin ? byId.get(uin) : undefined;
@@ -102,17 +174,10 @@ export function validatedInvitations(
           String(person.uin) !== uin)
       )
         return [];
-      if (
-        person === null ||
-        (other === null && !(person && person.uin > 0n && String(person.uin) === uin)) ||
-        (uid && other?.uid && other.uid !== uid) ||
-        (uin && person && person.uin > 0n && String(person.uin) !== uin)
-      )
-        return [];
+      if (!isActorIdentityConsistent(uid, uin, byId)) return [];
       const known = person ?? other;
       const resolvedUid = uid || known?.uid;
       const resolvedNumber = uin || (known && known.uin > 0n ? String(known.uin) : undefined);
-      if (resolvedUid && byId.get(resolvedUid) === null) return [];
       if (resolvedUid && resolvedNumber) {
         const oldNumber = numberByUid.get(resolvedUid);
         const oldUid = uidByNumber.get(resolvedNumber);
@@ -163,8 +228,8 @@ async function candidateIdentities(
         if (actor.uin) keys.add(actor.uin);
       }
   }
-  const requestedUids = new Set([...keys].filter((id) => id.startsWith('u_')));
-  const uins = [...keys].filter((id) => !id.startsWith('u_')).map(BigInt);
+  const requestedUids = new Set([...keys].filter((id) => INVITATION_UID_RE.test(id)));
+  const uins = [...keys].filter((id) => !INVITATION_UID_RE.test(id)).map(BigInt);
   const people: GroupMember[] = [member];
   const signal = databaseRequestSignal();
   const fromNumbers = new Set<string>();
