@@ -621,7 +621,53 @@ export class GroupInfoService {
 
   /** 挂载独立群邀请 SQLite 索引库，供首屏轻量快扫与后台增量分批扫描复用。 */
   setInvitationIndexStore(store: GroupInvitationIndexStore | undefined): void {
+    const previous = this.invitationScanner?.store;
+    if (previous && previous !== store) {
+      try {
+        previous.close();
+      } catch {
+        /* 释放旧索引库失败不阻断新绑定 */
+      }
+    }
     this.invitationScanner = store ? new GroupInvitationScanner(this.session, store) : undefined;
+  }
+
+  /** 关闭并解绑当前账号挂载的群邀请索引库（账号关闭时释放文件句柄）。 */
+  closeInvitationIndexStore(): void {
+    this.setInvitationIndexStore(undefined);
+  }
+
+  /** 读取指定群当前索引游标与事件数量状态（纯本地 SQLite 毫秒级读取）。 */
+  getInvitationIndexStatus(groupCode: bigint): {
+    hasStore: boolean;
+    complete: boolean;
+    indexedEvents: number;
+    updatedAt: number;
+    scannedTime?: number;
+  } {
+    if (!this.invitationScanner) {
+      return { hasStore: false, complete: true, indexedEvents: 0, updatedAt: 0 };
+    }
+    const codeStr = groupCode.toString();
+    const cursor = this.invitationScanner.store.getCursor(codeStr);
+    const indexedEvents = this.invitationScanner.store.countGroupEvents(codeStr);
+    const scannedTime = cursor.grayCursorTime ?? cursor.grayHighTime;
+    return {
+      hasStore: true,
+      complete: cursor.grayComplete && cursor.notifyComplete,
+      indexedEvents,
+      updatedAt: cursor.updatedAt,
+      ...(scannedTime !== undefined ? { scannedTime } : {}),
+    };
+  }
+
+  /** 仅扫高于已记录高水位的新增灰条与已同意入群通知（首屏总览轻量增量刷新用）。 */
+  async scanGroupInvitationsIncremental(
+    groupCode: bigint,
+    options?: { signal?: AbortSignal; batchSize?: number; priority?: 'interactive' | 'background' },
+  ): Promise<{ scanned: number; found: number; scannedTime?: number }> {
+    if (!this.invitationScanner) return { scanned: 0, found: 0 };
+    return this.invitationScanner.scanIncrementalNew(groupCode, options);
   }
 
   private async resolveInvitationProfiles(

@@ -263,6 +263,8 @@ import {
   MediaUrlService,
   ForwardMsgService,
   GroupInfoService,
+  GroupInvitationIndexStore,
+  resolveGroupInvitationIndexPath,
   BuddyAnalyticsService,
   GroupNotifyService,
   ProfileService,
@@ -2514,6 +2516,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       this.services?.deviceSources.dispose();
       this.services?.interactionBadges.dispose();
       await waitForUnreadWrites();
+      this.services?.groupInfo.closeInvitationIndexStore?.();
       await this.services?.contactDirectory?.dispose();
       this.account?.dispose();
       this.account = null;
@@ -2707,6 +2710,17 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         nt: guardedNt,
         resolvePid: resolveOnlinePid,
       });
+      groupInfo.setInvitationIndexStore(
+        new GroupInvitationIndexStore(
+          resolveGroupInvitationIndexPath({
+            uin: session.context.uin,
+            configId: exportConfigId,
+            msgDbPath: session.msgDbPath,
+            groupNotifyDbPath: session.groupMembers.dbPath,
+            cacheRoot: userConfig.cacheBaseDir(),
+          }),
+        ),
+      );
       const confirmedOverlay = new ConfirmedFieldOverlay({
         filePath: join(userConfig.cacheDir('confirmed-overlays'), `${exportConfigId}.json`),
         legacyRemarkPath: join(userConfig.cacheDir('remark-overrides'), `${exportConfigId}.json`),
@@ -4226,6 +4240,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       this.services?.deviceSources.dispose();
       this.services?.interactionBadges.dispose();
       await waitForUnreadWrites();
+      this.services?.groupInfo.closeInvitationIndexStore?.();
       await this.services?.contactDirectory?.dispose();
       this.account?.dispose();
       this.account = null;
@@ -4351,6 +4366,17 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       );
       // 静态账号默认离线：在线写操作会通过 `livePid` 抛错，读路径回退本地库。
       const groupInfo = new GroupInfoService(session);
+      groupInfo.setInvitationIndexStore(
+        new GroupInvitationIndexStore(
+          resolveGroupInvitationIndexPath({
+            uin: session.context.uin,
+            configId: exportConfigId,
+            msgDbPath: session.msgDbPath,
+            groupNotifyDbPath: session.groupMembers.dbPath,
+            cacheRoot: userConfig.cacheBaseDir(),
+          }),
+        ),
+      );
       // 静态备份账号不挂接或写入云端覆盖层，始终保持本地快照。
       groupInfo.setWebQueryService(webQuery);
       groupInfo.setOperationGuard(() => {

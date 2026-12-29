@@ -263,6 +263,7 @@ import { mediaSaveRouter } from './media_save';
 import { mediaPredownloadRouter } from './media_predownload';
 import { resourceCleanupRouter } from './resource_cleanup';
 import { conversationCalendarRouter } from './conversation_calendar';
+import { groupInvitationScanStatus, manageGroupInvitationTask } from '../../group_invitation_tasks';
 import { personHistoryRouter } from './person_history';
 import { refreshHistoryDeviceOverride } from '../../person_history';
 import { roamingMsgToWire } from '../roaming_message_wire';
@@ -6156,7 +6157,8 @@ export const accountRouter = router({
 
   /**
    * 双向查询指定群成员的入群与邀请关系（由谁邀请入群 / 邀请过谁入群）。
-   * 完全离线读取本地入群灰条、群通知与实时入群记录，区分邀请人与审批人。
+   * 首屏优先命中独立 SQLite 索引 + 成员入群时间窗与高水位轻量快扫，不阻塞全表扫描，
+   * 并附带 `scan` 元数据指示整群完整扫描状态。
    */
   getGroupMemberInvitations: procedure
     .input(
@@ -6168,16 +6170,36 @@ export const accountRouter = router({
     )
     .query(({ input }) =>
       scopedGroupRead(input, (services) => {
-        const read = () =>
-          services.groupInfo.getMemberInvitationRelation(BigInt(input.groupCode), input.uid);
+        const read = async () => {
+          const groupCode = BigInt(input.groupCode);
+          if (typeof services.groupInfo.quickScanMemberInvitationRelation === 'function') {
+            const { relation, progress } =
+              await services.groupInfo.quickScanMemberInvitationRelation(groupCode, input.uid, {
+                signal: databaseRequestSignal(),
+              });
+            return {
+              ...relation,
+              scan: groupInvitationScanStatus(services, input.groupCode, progress),
+            };
+          }
+          const relation = await services.groupInfo.getMemberInvitationRelation(
+            groupCode,
+            input.uid,
+          );
+          return {
+            ...relation,
+            scan: groupInvitationScanStatus(services, input.groupCode),
+          };
+        };
         return input.readWindow
-          ? messageWindowsFor(services).run(input.readWindow, read, 'background')
-          : withDatabasePriority('background', read);
+          ? messageWindowsFor(services).run(input.readWindow, read, 'interactive')
+          : withDatabasePriority('interactive', read);
       }),
     ),
 
   /**
    * 双向查询整群本地入群与邀请关系总览（供群管理与群资料页查看）。
+   * 首屏优先读取已落盘 SQLite 索引 + 高水位增量快扫，并返回 `scan` 状态供后台分批扫描接管。
    */
   getGroupInvitationOverview: procedure
     .input(
@@ -6188,12 +6210,55 @@ export const accountRouter = router({
     )
     .query(({ input }) =>
       scopedGroupRead(input, (services) => {
-        const read = () => services.groupInfo.getGroupInvitationOverview(BigInt(input.groupCode));
+        const read = async () => {
+          const groupCode = BigInt(input.groupCode);
+          if (typeof services.groupInfo.getCachedGroupInvitationOverview === 'function') {
+            const inc =
+              (await services.groupInfo.scanGroupInvitationsIncremental?.(groupCode, {
+                signal: databaseRequestSignal(),
+                priority: 'interactive',
+              })) ?? undefined;
+            const { overview } =
+              await services.groupInfo.getCachedGroupInvitationOverview(groupCode);
+            return {
+              ...overview,
+              scan: groupInvitationScanStatus(services, input.groupCode, inc),
+            };
+          }
+          const overview = await services.groupInfo.getGroupInvitationOverview(groupCode);
+          return {
+            ...overview,
+            scan: groupInvitationScanStatus(services, input.groupCode),
+          };
+        };
         return input.readWindow
-          ? messageWindowsFor(services).run(input.readWindow, read, 'background')
-          : withDatabasePriority('background', read);
+          ? messageWindowsFor(services).run(input.readWindow, read, 'interactive')
+          : withDatabasePriority('interactive', read);
       }),
     ),
+
+  /** 控制指定群的群邀请后台增量分批扫描（启动 / 暂停 / 继续 / 重扫 / 转后台 / 查询状态）。 */
+  controlGroupInvitationScan: procedure
+    .input(
+      exportAccountBindingInput.required().extend({
+        groupCode: z.string().regex(/^[1-9]\d{0,14}$/),
+        groupName: z.string().max(256).optional(),
+        action: z.enum(['start', 'pause', 'resume', 'restart', 'background', 'close', 'status']),
+        pageId: z.string().uuid().optional(),
+      }),
+    )
+    .mutation(({ input }) => {
+      const services = requireExpectedAccount(
+        input.expectedAccountUin,
+        input.expectedAccountConfigId,
+      );
+      return manageGroupInvitationTask(services, {
+        groupCode: input.groupCode,
+        groupName: input.groupName,
+        action: input.action,
+        pageId: input.pageId,
+      });
+    }),
 
   /**
    * List a group's members ordered by member level (高→低), paginated. Backs
