@@ -47,6 +47,7 @@ import { useToast } from '../components/Toast.shared';
 import { useQQReadActivity } from '../hooks/useQQAutoRefresh';
 import type { QQWriteBinding } from '../hooks/useQQWriteSession';
 import { openExternalLink } from '../lib/openExternalLink';
+import { APP_NAVIGATION } from '../lib/appNavigation';
 import { client, trpc } from '../trpc/client';
 import { fadeInSurface } from '../lib/surfaceMotion';
 import '../styles/channel.css';
@@ -57,6 +58,7 @@ type FeedCard = GuildOutput['feed']['items'][number];
 type FeedImage = FeedCard['images'][number];
 type SearchHit = GuildOutput['search']['items'][number];
 
+const ChannelHeaderIcon = APP_NAVIGATION.channel.icon;
 const countFormat = new Intl.NumberFormat();
 const queryOptions = { staleTime: 30_000, cacheTime: 60_000, retry: false } as const;
 const emptyBinding = { expectedAccountUin: '', expectedAccountConfigId: '' };
@@ -381,7 +383,6 @@ export function ChannelView({
   initialDirectOpen = false,
   binding,
   nickname,
-  avatarUrl,
   online,
   onOpenDirect,
 }: {
@@ -726,9 +727,9 @@ export function ChannelView({
     >
       <header className="weq-channel-bar">
         <div className="weq-channel-identity">
-          <QqAvatar uin={binding?.expectedAccountUin} url={avatarUrl} size={36} />
+          <ChannelHeaderIcon size={20} strokeWidth={1.9} aria-hidden />
           <div>
-            <h1>QQ 频道</h1>
+            <h1>{APP_NAVIGATION.channel.label}</h1>
             <span>{nickname}</span>
           </div>
         </div>

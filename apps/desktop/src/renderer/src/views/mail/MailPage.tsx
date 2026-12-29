@@ -94,7 +94,10 @@ import { useRequestContentExport } from '../../state/contentSelection.shared';
 import { useMobileBack } from '../../hooks/useMobileNavigation';
 import type { MailOpenTarget } from '../../lib/mailNavigation';
 import { scrollToNewest } from '../../lib/scrollToNewest';
+import { APP_NAVIGATION } from '../../lib/appNavigation';
 import { useRestrictedMode } from '../../state/restrictedMode';
+
+const MailHeaderIcon = APP_NAVIGATION.mail.icon;
 
 const initialStatus: MailStatus = {
   state: 'disconnected',
@@ -281,12 +284,16 @@ export function MailPage({
     }
     return null;
   }, [accountIsStatic, capabilityMode, restrictedReasons]);
-  const [status, setStatus] = useState(initialStatus);
+  const initialCachedStatus = api.cachedStatus?.() ?? null;
+  const [status, setStatus] = useState<MailStatus>(() => initialCachedStatus ?? initialStatus);
+  const [statusChecked, setStatusChecked] = useState<boolean>(
+    () => initialCachedStatus !== null && initialCachedStatus.state !== 'disconnected',
+  );
   const savedWidth = usePreferenceValue('mailListWidth');
   const [dragWidth, setDragWidth] = useState<number | null>(null);
   const layout = useRef<HTMLDivElement>(null);
   const [maxListWidth, setMaxListWidth] = useState(560);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = layout.current;
     if (!element || typeof ResizeObserver === 'undefined') return;
     const measure = () => {
@@ -299,10 +306,12 @@ export function MailPage({
     const observer = new ResizeObserver(measure);
     observer.observe(element);
     return () => observer.disconnect();
-  }, [status.state]);
+  }, [status.state, active]);
   useEffect(() => setDragWidth(null), [savedWidth]);
   const listWidth = Math.min(dragWidth ?? savedWidth, maxListWidth);
-  const [folders, setFolders] = useState<MailFolder[]>([...SYSTEM_MAIL_FOLDERS]);
+  const [folders, setFolders] = useState<MailFolder[]>(
+    () => api.cachedFolders?.() ?? [...SYSTEM_MAIL_FOLDERS],
+  );
   const [folderId, setFolderId] = usePageState('folder', 1, pageValue.number),
     [pageNumber, setPageNumber] = usePageState('page', 0, pageValue.number);
   const [unreadOnly, setUnreadOnly] = usePageState('unread', false, pageValue.boolean),
@@ -520,6 +529,7 @@ export function MailPage({
 
   const connect = useCallback(async () => {
     setError('');
+    setStatusChecked(true);
     setStatus((current) => ({ ...current, state: 'connecting' }));
     try {
       const value = await api.connect();
@@ -578,6 +588,7 @@ export function MailPage({
       if (event.status.version !== undefined && event.status.version < lastStatusVersion.current)
         return;
       if (event.status.version !== undefined) lastStatusVersion.current = event.status.version;
+      if (event.status.state !== 'disconnected') setStatusChecked(true);
       setStatus(event.status);
     } else if (event.type === 'folders' && event.folders) {
       if (event.version !== undefined && event.version < lastFoldersVersion.current) return;
@@ -604,10 +615,15 @@ export function MailPage({
       .then((value) => {
         if (!alive) return;
         syncEpoch(value.epoch);
-        if (value.version !== undefined && value.version < lastStatusVersion.current) return;
+        if (value.version !== undefined && value.version < lastStatusVersion.current) {
+          setStatusChecked(true);
+          return;
+        }
         if (value.version !== undefined) lastStatusVersion.current = value.version;
-        if (value.state === 'ready') setStatus(value);
-        else {
+        if (value.state === 'ready') {
+          setStatusChecked(true);
+          setStatus(value);
+        } else {
           const modeState = useRestrictedMode.getState();
           const blockedByMode =
             modeState.accountIsStatic ||
@@ -617,10 +633,17 @@ export function MailPage({
               (reason) => reason.code === 'safe-mode' || reason.code === 'disabled',
             );
           if (!blockedByMode) void connect();
+          else {
+            setStatusChecked(true);
+            setStatus(value);
+          }
         }
       })
       .catch((error) => {
-        if (alive) setError(mailError(error));
+        if (alive) {
+          setStatusChecked(true);
+          setError(mailError(error));
+        }
       });
     return () => {
       alive = false;
@@ -962,6 +985,12 @@ export function MailPage({
     [page.items],
   );
 
+  const listPending =
+    ready &&
+    activity.enabled &&
+    !listFailed &&
+    !(loadedList.current?.api === api && loadedList.current.key === listRequestKey);
+
   // 邮件连接与通知继续运行；非活动时释放整个阅读/编辑界面。在途提交完成后再卸载。
   if (!active && !composeBusy && !actionBusy && !downloading) return null;
   return (
@@ -975,9 +1004,9 @@ export function MailPage({
       )}
       <header className="weq-mail-topbar">
         <div className="weq-mail-brand">
-          <Mail size={22} />
+          <MailHeaderIcon size={20} strokeWidth={1.9} aria-hidden />
           <div>
-            <h1>QQ 邮箱</h1>
+            <h1>{APP_NAVIGATION.mail.label}</h1>
             <span className="weq-mail-sensitive">{selfEmail}</span>
           </div>
         </div>
@@ -1103,51 +1132,58 @@ export function MailPage({
         </div>
       ) : null}
       {!ready ? (
-        <div className="weq-mail-connection">
-          <Mail size={36} />
-          <h2>
-            {status.state === 'connecting'
-              ? '正在连接邮箱'
-              : mailModeRestriction
-                ? mailModeRestriction.title
-                : status.state === 'error'
-                  ? '邮箱连接失败'
-                  : '邮箱未连接'}
-          </h2>
-          {status.state !== 'connecting' ? (
-            <p>
-              {mailModeRestriction
-                ? mailModeRestriction.body
-                : '连接当前 QQ 账号的邮箱后，可以收发邮件、搜索历史邮件和查看附件。'}
-            </p>
-          ) : null}
-          {mailModeRestriction ? (
-            mailModeRestriction.canOpenCapability ? (
+        !statusChecked && !mailModeRestriction ? (
+          <div className="weq-mail-empty weq-mail-loading-delayed" role="status">
+            <LoaderCircle size={24} className="weq-mail-spin" aria-hidden />
+            <span>正在检查邮箱状态</span>
+          </div>
+        ) : (
+          <div className="weq-mail-connection">
+            <Mail size={36} />
+            <h2>
+              {status.state === 'connecting'
+                ? '正在连接邮箱'
+                : mailModeRestriction
+                  ? mailModeRestriction.title
+                  : status.state === 'error'
+                    ? '邮箱连接失败'
+                    : '邮箱未连接'}
+            </h2>
+            {status.state !== 'connecting' ? (
+              <p>
+                {mailModeRestriction
+                  ? mailModeRestriction.body
+                  : '连接当前 QQ 账号的邮箱后，可以收发邮件、搜索历史邮件和查看附件。'}
+              </p>
+            ) : null}
+            {mailModeRestriction ? (
+              mailModeRestriction.canOpenCapability ? (
+                <button
+                  type="button"
+                  className="weq-mail-primary"
+                  onClick={() => useRestrictedMode.getState().setOpen(true, 'online')}
+                >
+                  <Settings size={16} />
+                  调整 QQ 能力档位
+                </button>
+              ) : null
+            ) : (
               <button
                 type="button"
                 className="weq-mail-primary"
-                onClick={() => useRestrictedMode.getState().setOpen(true, 'online')}
+                disabled={status.state === 'connecting'}
+                onClick={() => void connect()}
               >
-                <Settings size={16} />
-                调整 QQ 能力档位
+                {status.state === 'connecting' ? (
+                  <LoaderCircle size={16} className="weq-mail-spin" />
+                ) : (
+                  <Link size={16} />
+                )}
+                连接当前 QQ
               </button>
-            ) : null
-          ) : (
-            <button
-              type="button"
-              className="weq-mail-primary"
-              disabled={status.state === 'connecting'}
-              onClick={() => void connect()}
-            >
-              {status.state === 'connecting' ? (
-                <LoaderCircle size={16} className="weq-mail-spin" />
-              ) : (
-                <Link size={16} />
-              )}
-              连接当前 QQ
-            </button>
-          )}
-        </div>
+            )}
+          </div>
+        )
       ) : (
         <div
           className="weq-mail-layout"
@@ -1287,9 +1323,14 @@ export function MailPage({
                 <Trash2 size={16} />
               </button>
             </div>
-            <div {...multi.rootProps} ref={setRows} className="weq-mail-rows" aria-busy={loading}>
-              {loading && !refreshingList && !page.items.length ? (
-                <div className="weq-mail-empty" role="status">
+            <div
+              {...multi.rootProps}
+              ref={setRows}
+              className="weq-mail-rows"
+              aria-busy={loading || listPending}
+            >
+              {(loading || listPending) && !refreshingList && !page.items.length ? (
+                <div className="weq-mail-empty weq-mail-loading-delayed" role="status">
                   <LoaderCircle size={24} className="weq-mail-spin" aria-hidden />
                   <span>正在加载邮件</span>
                 </div>
@@ -1565,7 +1606,7 @@ export function MailPage({
                 ) : null}
               </div>
               {reading ? (
-                <div className="weq-mail-empty" role="status">
+                <div className="weq-mail-empty weq-mail-loading-delayed" role="status">
                   <LoaderCircle size={24} className="weq-mail-spin" aria-hidden />
                   <span>正在读取邮件</span>
                 </div>

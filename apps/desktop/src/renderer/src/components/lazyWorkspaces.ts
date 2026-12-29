@@ -1,4 +1,4 @@
-import { createElement, type ComponentProps } from 'react';
+import { createElement, useEffect, useState, type ComponentProps } from 'react';
 import { lazyPanel, lazyRetainedPanel } from '../lib/lazyPanel';
 import { surfaceLoading } from './DeferredSurfaceLoading.shared';
 import { DeferredSurfaceLoading } from './DeferredSurfaceLoading';
@@ -47,6 +47,20 @@ export const CollectionDialog = lazyPanel<
 export const QzoneWorkspace = lazyPanel<
   ComponentProps<typeof import('../views/QzoneView').QzoneWorkspace>
 >(() => import('../views/QzoneView').then((m) => ({ default: m.QzoneWorkspace })), 'inline');
+const MailPanel = lazyPanel<ComponentProps<typeof import('../views/MailView').MailWorkspace>>(
+  () => import('../views/MailView').then((module) => ({ default: module.MailWorkspace })),
+  ({ active }) => (active ? createElement(PanelLoading) : null),
+);
+export const MailWorkspace = Object.assign(
+  function MailWorkspace(props: ComponentProps<typeof MailPanel>) {
+    const [visited, setVisited] = useState(props.active);
+    useEffect(() => {
+      if (props.active) setVisited(true);
+    }, [props.active]);
+    return props.active || visited ? createElement(MailPanel, props) : null;
+  },
+  { preload: MailPanel.preload },
+);
 export const ChannelView = lazyRetainedPanel<
   ComponentProps<typeof import('../views/ChannelView').ChannelView>
 >(() => import('../views/ChannelView').then((m) => ({ default: m.ChannelView })));

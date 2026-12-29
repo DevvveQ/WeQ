@@ -502,9 +502,9 @@ describe('主聊天区域的频道私聊', () => {
         'QQ 频道',
         'QQ 邮箱',
         '收藏',
+        '个性装扮',
         '群交集',
         '年度报告',
-        '个性装扮',
         '应用',
       ]);
       const settingsButton = f.host.querySelector<HTMLButtonElement>(

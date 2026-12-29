@@ -74,15 +74,43 @@ html[data-theme]
   flex-shrink: 0;
   min-height: 64px;
   gap: 12px;
-  padding: 14px 20px;
+  padding: 10px 20px;
   border-bottom: 1px solid var(--weq-border-subtle);
   background: var(--weq-page-bar);
+}
+
+html[data-theme] :is(.weq-workspace-content, .weq-workspace-page-fallback) .weq-dress-head {
+  flex-wrap: nowrap;
 }
 
 html[data-theme]
   .weq-workspace-page
   :is(.weq-collection-head, .weq-market-head, .weq-wtools-pane-head) {
   padding-right: 56px;
+}
+
+html[data-theme]
+  :is(.weq-workspace-content, .weq-workspace-page-fallback)
+  :is(
+    .weq-qzn-identity,
+    .weq-channel-identity,
+    .weq-mail-brand,
+    .weq-collection-title-row,
+    .weq-dress-title-row
+  ) {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+html[data-theme]
+  :is(.weq-workspace-content, .weq-workspace-page-fallback)
+  :is(.weq-qzn-identity > div, .weq-channel-identity > div, .weq-mail-brand > div) {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
 }
 
 html[data-theme]
@@ -101,21 +129,49 @@ html[data-theme]
   color: var(--weq-fg-primary);
   font-size: 16px;
   font-weight: 600;
-  line-height: 24px;
+  line-height: 22px;
   overflow-wrap: anywhere;
 }
 
 html[data-theme]
   :is(.weq-workspace-content, .weq-workspace-page-fallback)
   :is(
-    .weq-collection-title-row,
+    .weq-qzn-identity button.weq-qzn-person-link,
+    .weq-channel-identity > div > span,
+    .weq-mail-brand > div > span
+  ) {
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 16px;
+  color: var(--weq-fg-muted);
+}
+
+html[data-theme]
+  :is(.weq-workspace-content, .weq-workspace-page-fallback)
+  :is(
+    .weq-collection-title-row > svg,
     .weq-market-title,
-    .weq-dress-title-row,
+    .weq-dress-title-row > svg,
     .weq-wtools-pane-title,
     .weq-mail-brand > svg,
-    .weq-qzn-identity > svg
+    .weq-qzn-identity > svg,
+    .weq-channel-identity > svg
   ) {
+  flex: none;
   color: var(--weq-page-accent-ink);
+}
+
+html[data-theme]
+  :is(.weq-workspace-content, .weq-workspace-page-fallback)
+  :is(
+    .weq-collection-title-row > svg,
+    .weq-dress-title-row > svg,
+    .weq-mail-brand > svg,
+    .weq-qzn-identity > svg,
+    .weq-channel-identity > svg
+  ) {
+  width: 20px;
+  height: 20px;
 }
 
 html[data-theme]
@@ -241,23 +297,28 @@ html[data-theme]
 }
 
 html[data-theme]
-  .weq-workspace-page
+  :is(.weq-workspace-content, .weq-workspace-page, .weq-workspace-page-fallback)
   :is(.weq-collection-search, .weq-dress-search, .weq-dress-scope) {
   border: 1px solid var(--weq-border-subtle);
   border-radius: var(--weq-radius-control, 6px);
   background: var(--weq-page-item);
   color: var(--weq-fg-secondary);
 }
-html[data-theme] .weq-workspace-page :is(.weq-collection-search, .weq-dress-search) input {
+html[data-theme]
+  :is(.weq-workspace-content, .weq-workspace-page, .weq-workspace-page-fallback)
+  :is(.weq-collection-search, .weq-dress-search)
+  input {
   color: var(--weq-fg-primary);
 }
-html[data-theme] .weq-workspace-page :is(.weq-collection-search, .weq-dress-search):focus-within {
+html[data-theme]
+  :is(.weq-workspace-content, .weq-workspace-page, .weq-workspace-page-fallback)
+  :is(.weq-collection-search, .weq-dress-search):focus-within {
   border-color: var(--weq-accent-effective);
   box-shadow: none;
 }
 
 html[data-theme]
-  .weq-workspace-page
+  :is(.weq-workspace-content, .weq-workspace-page, .weq-workspace-page-fallback)
   :is(.weq-collection-body, .weq-dress-body, .weq-wtools-pane-body) {
   padding: 20px;
 }
@@ -273,6 +334,12 @@ html[data-theme] .weq-workspace-page .weq-dress-card.is-active {
 }
 html[data-theme] .weq-workspace-page .weq-dress-kinds {
   flex: 0 1 auto;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+html[data-theme] .weq-workspace-page .weq-dress-kinds::-webkit-scrollbar {
+  display: none;
 }
 html[data-theme]
   .weq-workspace-page
@@ -474,6 +541,9 @@ html[data-theme='dark'] .weq-workspace-content .weq-mail-workspace {
     padding: 12px;
     gap: 8px;
   }
+  html[data-theme] .weq-workspace-page .weq-dress-kinds {
+    flex: 1 1 100%;
+  }
   html[data-theme]
     .weq-workspace-page
     :is(.weq-collection-head, .weq-market-head, .weq-wtools-pane-head) {
@@ -492,7 +562,7 @@ html[data-theme='dark'] .weq-workspace-content .weq-mail-workspace {
     right: 10px;
   }
   html[data-theme]
-    .weq-workspace-page
+    :is(.weq-workspace-content, .weq-workspace-page, .weq-workspace-page-fallback)
     :is(.weq-settings-body, .weq-collection-body, .weq-dress-body, .weq-wtools-pane-body) {
     padding: 16px 12px;
   }

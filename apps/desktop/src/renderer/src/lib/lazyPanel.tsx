@@ -1,4 +1,4 @@
-import { lazy, Suspense, type ComponentType, type ReactNode } from 'react';
+import { lazy, Suspense, useRef, type ComponentType, type ReactNode } from 'react';
 import { PanelLoading } from '../components/LoadingIndicator';
 import { reportRemoteStartupImportFailure } from './remoteStartup';
 
@@ -9,17 +9,28 @@ export function lazyPanel<Props extends object>(
   fallback: 'startup' | 'inline' | ((props: Props) => ReactNode),
 ) {
   let pending: ReturnType<typeof load> | undefined;
+  let Resolved: ComponentType<Props> | undefined;
   const module = () => {
-    pending ??= load().catch((error: unknown) => {
-      pending = undefined;
-      if (fallback === 'startup') reportRemoteStartupImportFailure();
-      throw error;
-    });
+    pending ??= load()
+      .then((loaded) => {
+        Resolved = loaded.default;
+        return loaded;
+      })
+      .catch((error: unknown) => {
+        pending = undefined;
+        if (fallback === 'startup') reportRemoteStartupImportFailure();
+        throw error;
+      });
     return pending;
   };
   const Component = lazy(module);
   return Object.assign(
     function DeferredPanel(props: Props) {
+      // 预热已完成时首帧直接同步渲染，避免 React.lazy 再抛一次已结算 Promise 闪出空白占位；
+      // 首次经 React.lazy 挂载的实例在生命周期内保持同一元素类型，避免父级重渲染触发卸载重挂。
+      const syncTargetRef = useRef<ComponentType<Props> | undefined>(Resolved);
+      const SyncTarget = syncTargetRef.current;
+      if (SyncTarget) return <SyncTarget {...props} />;
       return (
         <Suspense
           fallback={

@@ -14618,7 +14618,11 @@ function MainWorkspace(): ReactElement {
                     }}
                   />
                 ) : null}
-                {settingsOpen || dressUpOpen ? null : (
+                {settingsOpen ||
+                dressUpOpen ||
+                shell.view === 'qzone' ||
+                shell.view === 'mail' ||
+                channelActive ? null : (
                   <RetainedTabs snapshotKey="main" activeKey={shell.view} panelRef={mainPanelRef}>
                     <TabActivity
                       active={
@@ -14707,11 +14711,7 @@ function MainWorkspace(): ReactElement {
                             if (!mobileLayout || !mobileBack()) shell.switchView('messages');
                           }}
                         />
-                      ) : shell.view === 'qzone' ||
-                        shell.view === 'mail' ||
-                        shell.view === 'settings' ||
-                        shell.view === 'dressup' ||
-                        channelActive ? null : shell.view === 'contacts' && shell.contactNotice ? (
+                      ) : shell.view === 'contacts' && shell.contactNotice ? (
                         <ContactNoticesPanel
                           open
                           tab={shell.contactNotice}

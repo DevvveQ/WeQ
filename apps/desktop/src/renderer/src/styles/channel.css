@@ -41,7 +41,7 @@
   box-sizing: border-box;
   justify-content: space-between;
   min-height: 64px;
-  padding: 14px 20px;
+  padding: 10px 20px;
   border-bottom: 1px solid var(--weq-border-subtle);
 }
 
@@ -50,24 +50,32 @@
   gap: 10px;
 }
 
+.weq-channel-identity > svg {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  color: var(--weq-page-accent-ink, var(--weq-accent-effective));
+}
+
 .weq-channel-identity > div {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
   min-width: 0;
 }
 
 .weq-channel-identity h1 {
   margin: 0;
-  font-size: 15px;
-  font-weight: 650;
-  letter-spacing: 0.01em;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 22px;
 }
 
 .weq-channel-identity span {
   overflow: hidden;
-  color: var(--weq-fg-secondary);
+  color: var(--weq-fg-muted, var(--weq-fg-secondary));
   font-size: 12px;
+  line-height: 16px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }

@@ -10,7 +10,6 @@ import {
   useWorkspaceSidecarOpen,
   useWorkspaceMobilePage,
 } from '../../components/WorkspacePages.shared';
-import { fadeInSurface } from '../../lib/surfaceMotion';
 import { cn } from './classNames';
 import { AppRail } from './rail';
 import { SidebarHeader, SidebarResizeHandle } from './sidebar';
@@ -146,15 +145,6 @@ export function ChatShell({
   const mainPageOpen = useWorkspaceMainPageOpen();
   const sidecarOpen = useWorkspaceSidecarOpen();
   const sidebarHidden = sidebarWidth <= 0 || mainPageOpen || (view === 'messages' && sidecarOpen);
-  // 宽屏主视图原位替换时淡入；单栏由 MobileNavigationRuntime 负责转场。
-  const previousView = useRef(view);
-  useLayoutEffect(() => {
-    if (previousView.current === view) return;
-    previousView.current = view;
-    if (singleColumn) return;
-    fadeInSurface(mainRef.current);
-    fadeInSurface(sidebarBodyRef.current);
-  }, [singleColumn, view]);
   const shellStyle = {
     '--sidebar-width': `${sidebarHidden ? 0 : sidebarWidth}px`,
   } as CSSProperties;

@@ -1,4 +1,4 @@
-import { act, createElement as h, createRef } from 'react';
+import { act, createElement as h, createRef, useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -23,6 +23,8 @@ import { QqAvatar } from '../src/renderer/src/components/QqAvatar';
 import { Avatar } from '../src/renderer/src/im-template/template/primitives';
 import { GridSkeleton } from '../src/renderer/src/views/cache/CacheSkeleton';
 import { stabilizeRows } from '../src/renderer/src/lib/stableRows';
+import { lazyPanel } from '../src/renderer/src/lib/lazyPanel';
+import { APP_NAVIGATION } from '../src/renderer/src/lib/appNavigation';
 
 const rendererRoot = resolve(import.meta.dirname, '../src/renderer/src');
 
@@ -712,5 +714,71 @@ describe('加载完毕后防闪烁回归验证', () => {
       act(() => root.unmount());
       host.remove();
     }
+  });
+
+  it('lazyPanel 预热完成后首帧同步直出组件不闪 Suspense 占位，冷挂载解析后重渲染也不卸载重挂', async () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      // 1) 已预热的面板：首帧同步渲染真实组件，从不触发 fallback
+      const fallbackSpy = vi.fn(() => h('div', { 'data-fallback': 'preloaded' }, '占位'));
+      const Preloaded = lazyPanel<{ label: string }>(
+        async () => ({
+          default: ({ label }) => h('div', { 'data-ready': 'preloaded' }, label),
+        }),
+        fallbackSpy,
+      );
+      await Preloaded.preload();
+      act(() => root.render(h(Preloaded, { label: '已预热内容' })));
+      expect(fallbackSpy).not.toHaveBeenCalled();
+      expect(host.querySelector('[data-ready="preloaded"]')?.textContent).toBe('已预热内容');
+
+      // 2) 未预热的冷挂载：解析后父组件重渲染保持同一实例，不卸载重挂
+      let release!: () => void;
+      const pending = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const mounts = vi.fn();
+      const unmounts = vi.fn();
+      const Cold = lazyPanel<{ tick: number }>(
+        async () => {
+          await pending;
+          return {
+            default: function ColdContent({ tick }: { tick: number }) {
+              useEffect(() => {
+                mounts();
+                return () => unmounts();
+              }, []);
+              return h('div', { 'data-ready': 'cold' }, `tick-${tick}`);
+            },
+          };
+        },
+        () => h('div', { 'data-fallback': 'cold' }, '加载中'),
+      );
+      await act(async () => root.render(h(Cold, { tick: 1 })));
+      expect(host.querySelector('[data-fallback="cold"]')).not.toBeNull();
+      await act(async () => release());
+      const firstNode = host.querySelector('[data-ready="cold"]');
+      expect(firstNode?.textContent).toBe('tick-1');
+      await act(async () => root.render(h(Cold, { tick: 2 })));
+      expect(host.querySelector('[data-ready="cold"]')).toBe(firstNode);
+      expect(firstNode?.textContent).toBe('tick-2');
+      expect(unmounts).not.toHaveBeenCalled();
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+    }
+  });
+
+  it('邮箱入口已接入工作区预热且 ChatShell 切页不再对主内容区做透明闪入', () => {
+    expect(APP_NAVIGATION.mail.workspace).toBe('mail');
+    const shellSource = readFileSync(
+      resolve(rendererRoot, 'im-template/template/chatShell.tsx'),
+      'utf8',
+    );
+    expect(shellSource).not.toContain('fadeInSurface(mainRef.current)');
+    expect(shellSource).not.toContain('fadeInSurface(sidebarBodyRef.current)');
   });
 });

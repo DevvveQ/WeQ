@@ -1,3 +1,5 @@
+@import './loading-delay.css';
+
 .weq-mail-retained {
   height: 100%;
   min-height: 0;
@@ -108,11 +110,12 @@ html[data-theme='dark'] .weq-mail-workspace {
   margin: 0;
 }
 .weq-mail-topbar {
+  box-sizing: border-box;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  min-height: 68px;
+  gap: 12px;
+  min-height: 64px;
   padding: 10px 20px;
   border-bottom: 1px solid var(--weq-border-subtle);
   background: var(--mail-surface);
@@ -121,23 +124,32 @@ html[data-theme='dark'] .weq-mail-workspace {
 .weq-mail-brand {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   min-width: 0;
 }
 .weq-mail-brand > svg {
+  width: 20px;
+  height: 20px;
   color: var(--mail-accent-ink);
   flex: none;
 }
+.weq-mail-brand > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
 .weq-mail-brand h1 {
-  font-size: 18px;
-  line-height: 24px;
+  font-size: 16px;
+  line-height: 22px;
   margin: 0;
-  font-weight: 650;
+  font-weight: 600;
   white-space: nowrap;
 }
 .weq-mail-brand span {
   display: block;
   font-size: 12px;
+  line-height: 16px;
   color: var(--weq-fg-muted);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -640,6 +652,9 @@ html[data-theme='dark'] .weq-mail-workspace {
   padding: 24px;
   color: var(--weq-fg-muted);
   text-align: center;
+}
+.weq-mail-loading-delayed {
+  animation: var(--weq-loading-delay-animation, weq-loading-delay 260ms ease-out both);
 }
 .weq-mail-connection h2 {
   font-size: 18px;
