@@ -1,4 +1,5 @@
 import { formatSources, PARTIAL_INVITATIONS_NOTICE, formatJoinTime } from './invitationFormat';
+import { GroupInvitationScanBar } from './GroupInvitationScanBar';
 import { InvitationPersonLink, InvitationMessageTime, InvitationTimes } from './InvitationEvidence';
 import { readMemberHistory } from './memberHistoryRead';
 import { useId, useState } from 'react';
@@ -6,6 +7,12 @@ import { useQuery } from '@tanstack/react-query';
 import { UserPlus, UsersRound, X } from 'lucide-react';
 import { contactCardFieldHint } from '@weq/service/contact-card';
 import type { GroupMemberInvitationRelation } from '@weq/service';
+import type { QQWriteBinding } from '../../hooks/useQQWriteSession';
+import {
+  groupInvitationRefetchInterval,
+  readGroupInvitationScan,
+  type GroupInvitationScanMeta,
+} from '../../lib/groupInvitationScan';
 import { PROFILE_QUERY_OPTIONS } from '../../lib/profileQuery';
 import { useGroupReadScope } from '../../hooks/useGroupProfile';
 import { client } from '../../trpc/client';
@@ -50,6 +57,7 @@ export function GroupMemberInvitationsRow({
         ),
       ),
     enabled: active && valid && Boolean(binding),
+    refetchInterval: (value) => groupInvitationRefetchInterval(value),
   });
 
   if (!valid) return null;
@@ -75,6 +83,8 @@ export function GroupMemberInvitationsRow({
   }
 
   const data = query.data;
+  const scan = readGroupInvitationScan(data);
+  const scanIncomplete = Boolean(scan && !scan.complete);
   const incomingSummary =
     data.currentJoinStatus === 'invited'
       ? data.currentJoin?.inviter
@@ -88,7 +98,7 @@ export function GroupMemberInvitationsRow({
   const outgoingSummary =
     data.invitedCount > 0
       ? `邀请过 ${data.invitedCount} 人`
-      : data.grayTipsPartial
+      : data.grayTipsPartial || scanIncomplete
         ? '已查范围内未见邀请'
         : '未查到邀请他人';
 
@@ -114,11 +124,20 @@ export function GroupMemberInvitationsRow({
           <span>
             <NumericText>{outgoingSummary}</NumericText>
           </span>
+          {scanIncomplete ? (
+            <span className="weq-group-card-diff-hint">
+              {scan?.taskStatus === 'running' ? '（历史扫描中）' : '（点击补全历史）'}
+            </span>
+          ) : null}
         </span>
       </ContactRow>
       {anchor ? (
         <GroupMemberInvitationsDialog
           data={data}
+          scan={scan}
+          binding={binding}
+          active={active}
+          onRefresh={() => query.refetch()}
           groupName={groupName}
           memberName={memberName}
           onNavigate={onNavigate}
@@ -132,6 +151,10 @@ export function GroupMemberInvitationsRow({
 
 export function GroupMemberInvitationsDialog({
   data,
+  scan,
+  binding = null,
+  active = true,
+  onRefresh,
   groupName,
   memberName,
   onNavigate,
@@ -139,6 +162,10 @@ export function GroupMemberInvitationsDialog({
   onClose,
 }: {
   data: GroupMemberInvitationRelation;
+  scan?: GroupInvitationScanMeta;
+  binding?: QQWriteBinding | null;
+  active?: boolean;
+  onRefresh?: () => unknown;
   groupName?: string;
   memberName: string;
   onNavigate?: () => void;
@@ -153,6 +180,7 @@ export function GroupMemberInvitationsDialog({
   const [tab, setTab] = useState<'incoming' | 'outgoing'>(
     data.joinHistory.length === 0 && data.invitedMembers.length > 0 ? 'outgoing' : 'incoming',
   );
+  const scanIncomplete = Boolean(scan && !scan.complete);
 
   return (
     <Modal
@@ -198,6 +226,17 @@ export function GroupMemberInvitationsDialog({
         ]}
       />
 
+      <GroupInvitationScanBar
+        binding={binding}
+        groupCode={data.groupCode}
+        groupName={groupName}
+        scan={scan}
+        active={active}
+        autoStart
+        onRefresh={() => onRefresh?.()}
+        onBackground={onClose}
+      />
+
       {data.grayTipsPartial ? (
         <p className="weq-invitations-notice" role="status">
           {PARTIAL_INVITATIONS_NOTICE}
@@ -211,7 +250,7 @@ export function GroupMemberInvitationsDialog({
               本次入群附近的记录互相冲突，无法确认来源。下方保留各条记录。
             </p>
           ) : null}
-          {data.missingCurrentJoinRecord && !data.grayTipsPartial ? (
+          {data.missingCurrentJoinRecord && !data.grayTipsPartial && !scanIncomplete ? (
             <p className="weq-invitations-notice" role="status">
               本次入群（<NumericText>{formatJoinTime(data.target.joinTime)}</NumericText>
               ）缺少本地入群灰条或通知记录，来源标记为未知。
@@ -290,9 +329,13 @@ export function GroupMemberInvitationsDialog({
             <EmptyState
               compact
               icon={<UsersRound />}
-              title={data.grayTipsPartial ? '已查范围内没有邀请记录' : '暂无本地邀请记录'}
+              title={
+                data.grayTipsPartial || scanIncomplete
+                  ? '已查范围内没有邀请记录'
+                  : '暂无本地邀请记录'
+              }
               body={
-                data.grayTipsPartial
+                data.grayTipsPartial || scanIncomplete
                   ? undefined
                   : '本地入群灰条与实时记录中未查到该成员邀请他人入群。'
               }

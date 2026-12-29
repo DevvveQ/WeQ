@@ -41,6 +41,21 @@ import type { GroupConversationView } from '../src/renderer/src/im-template/temp
 const mockState = vi.hoisted(() => ({
   memberDetails: null as Record<string, unknown> | null,
   memberJoinMethod: vi.fn(async () => null as string | null),
+  controlInvitationScan: vi.fn(async (input: { action: string }) => ({
+    complete: input.action === 'status',
+    taskStatus:
+      input.action === 'pause'
+        ? ('paused' as const)
+        : input.action === 'start' || input.action === 'resume' || input.action === 'restart'
+          ? ('running' as const)
+          : ('idle' as const),
+    background: input.action === 'background',
+    pausedByUser: input.action === 'pause',
+    scanned: 256,
+    indexedEvents: 12,
+    scannedTime: 1725120000,
+    updatedAt: 1725200000,
+  })),
   memberInvitations: vi.fn(
     async (): Promise<GroupMemberInvitationRelation> => ({
       groupCode: '20001',
@@ -176,6 +191,14 @@ vi.mock('../src/renderer/src/hooks/useQQWriteSession', () => ({
 
 vi.mock('../src/renderer/src/trpc/client', () => ({
   client: {
+    backgroundTasks: {
+      onTaskPage: {
+        subscribe: (_input: unknown, opts: { onData: (id: string) => void }) => {
+          opts.onData('page-1');
+          return { unsubscribe: () => {} };
+        },
+      },
+    },
     account: {
       qqWrite: {
         memberJoinMethod: { query: (...args: unknown[]) => mockState.memberJoinMethod(...args) },
@@ -186,9 +209,15 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
       getGroupInvitationOverview: {
         query: (...args: unknown[]) => mockState.groupInvitationOverview(...args),
       },
+      controlGroupInvitationScan: {
+        mutate: (...args: unknown[]) => mockState.controlInvitationScan(...(args as [never])),
+      },
     },
   },
   trpc: {
+    useUtils: () => ({
+      backgroundTasks: { list: { invalidate: vi.fn() } },
+    }),
     account: {
       getAccountConfig: {
         useQuery: () => ({ data: { uin: '10001', configId: 'src-a' }, refetch: vi.fn() }),
@@ -674,5 +703,97 @@ describe('资料卡、成员列表与群管理邀请关系 UI 组件', () => {
     await flush();
     expect(dialog.textContent).toContain('申请成员');
     expect(dialog.textContent).not.toContain('邀请人小王');
+  });
+
+  it('GroupInvitationsDialog 接入增量扫描状态与暂停/继续/重新扫描控制（拍板 5）', async () => {
+    let scanState = {
+      complete: false,
+      taskStatus: 'idle' as 'idle' | 'running' | 'paused' | 'failed' | 'completed',
+      background: false,
+      pausedByUser: false,
+      scanned: 128,
+      indexedEvents: 6,
+      scannedTime: 1725120000,
+      updatedAt: 1725200000,
+    };
+    const baseOverview = await mockState.groupInvitationOverview();
+    mockState.groupInvitationOverview.mockImplementation(async () => ({
+      ...baseOverview,
+      scan: { ...scanState },
+    }));
+    mockState.controlInvitationScan.mockImplementation(async (input: { action: string }) => {
+      if (input.action === 'start' || input.action === 'resume' || input.action === 'restart') {
+        scanState = { ...scanState, taskStatus: 'running', pausedByUser: false };
+      } else if (input.action === 'pause') {
+        scanState = { ...scanState, taskStatus: 'paused', pausedByUser: true };
+      }
+      return { ...scanState };
+    });
+
+    const host = document.createElement('div');
+    const anchor = document.createElement('button');
+    document.body.append(host, anchor);
+    const root = createRoot(host);
+    roots.push(root);
+    hosts.push(host, anchor);
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+    act(() => {
+      root.render(
+        createElement(
+          QueryClientProvider,
+          { client: queryClient },
+          createElement(GroupInvitationsDialog, {
+            groupCode: '20001',
+            groupName: '测试群',
+            anchor,
+            onClose: vi.fn(),
+          }),
+        ),
+      );
+    });
+    await flush();
+    await flush();
+
+    // 自动启动增量扫描并显示扫描进度与暂停/后台进行入口
+    expect(mockState.controlInvitationScan).toHaveBeenCalledWith(
+      expect.objectContaining({
+        expectedAccountUin: '10001',
+        expectedAccountConfigId: 'src-a',
+        groupCode: '20001',
+        action: 'start',
+        pageId: 'page-1',
+      }),
+    );
+    const dialog = document.querySelector('.weq-invitations-dialog')!;
+    expect(dialog.textContent).toContain('扫描历史记录中');
+    expect(dialog.textContent).toContain('已索引 6 条记录');
+
+    // 点击「暂停」
+    const pauseBtn = [...dialog.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent === '暂停',
+    )!;
+    await act(async () => pauseBtn.click());
+    await flush();
+    expect(mockState.controlInvitationScan).toHaveBeenCalledWith(
+      expect.objectContaining({ groupCode: '20001', action: 'pause' }),
+    );
+    expect(dialog.textContent).toContain('扫描已暂停');
+
+    // 点击「继续扫描」与「重新扫描」
+    const resumeBtn = [...dialog.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent === '继续扫描',
+    )!;
+    const restartBtn = [...dialog.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent === '重新扫描',
+    )!;
+    expect(resumeBtn).toBeDefined();
+    expect(restartBtn).toBeDefined();
+
+    await act(async () => resumeBtn.click());
+    await flush();
+    expect(mockState.controlInvitationScan).toHaveBeenCalledWith(
+      expect.objectContaining({ groupCode: '20001', action: 'resume' }),
+    );
   });
 });

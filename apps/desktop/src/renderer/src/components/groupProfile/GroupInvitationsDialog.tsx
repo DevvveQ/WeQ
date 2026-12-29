@@ -1,4 +1,5 @@
 import { formatSources, PARTIAL_INVITATIONS_NOTICE } from '../contactProfile/invitationFormat';
+import { GroupInvitationScanBar } from '../contactProfile/GroupInvitationScanBar';
 import {
   InvitationPersonLink,
   InvitationMessageTime,
@@ -9,6 +10,10 @@ import { useId, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { SearchX, UserPlus, UsersRound, X } from 'lucide-react';
 import type { GroupInvitationPerson, GroupJoinRecordMethod } from '@weq/service';
+import {
+  groupInvitationRefetchInterval,
+  readGroupInvitationScan,
+} from '../../lib/groupInvitationScan';
 import { PROFILE_QUERY_OPTIONS } from '../../lib/profileQuery';
 import { useGroupReadScope } from '../../hooks/useGroupProfile';
 import { client } from '../../trpc/client';
@@ -58,10 +63,12 @@ export function GroupInvitationsDialog({
         ),
       ),
     enabled: active && Boolean(binding) && /^[1-9]\d{0,14}$/.test(groupCode),
+    refetchInterval: (value) => groupInvitationRefetchInterval(value),
   });
 
   const needle = keyword.trim().toLowerCase();
   const data = query.data;
+  const scan = readGroupInvitationScan(data);
 
   const filteredInviters = useMemo(() => {
     if (!data) return [];
@@ -169,14 +176,27 @@ export function GroupInvitationsDialog({
         ) : null}
       </div>
 
+      <GroupInvitationScanBar
+        binding={binding}
+        groupCode={groupCode}
+        groupName={groupName}
+        scan={scan}
+        active={active}
+        autoStart
+        onRefresh={() => query.refetch()}
+        onBackground={onClose}
+      />
+
       {data &&
       (!data.grayTipTableAvailable ||
         data.grayTipsPartial ||
-        data.stats.activeMembersWithoutRecord > 0) ? (
+        ((!scan || scan.complete) && data.stats.activeMembersWithoutRecord > 0)) ? (
         <p className="weq-invitations-notice" role="status">
           {!data.grayTipTableAvailable ? '当前数据源不含群消息表，仅显示群通知与实时记录。' : null}
           {data.grayTipsPartial ? PARTIAL_INVITATIONS_NOTICE : null}
-          {!data.grayTipsPartial && data.stats.activeMembersWithoutRecord > 0 ? (
+          {!data.grayTipsPartial &&
+          (!scan || scan.complete) &&
+          data.stats.activeMembersWithoutRecord > 0 ? (
             <NumericText>
               {`${data.grayTipTableAvailable ? '' : ' '}另有 ${data.stats.activeMembersWithoutRecord} 位当前成员缺少本地入群记录，保留为来源未知。`}
             </NumericText>
