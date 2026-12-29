@@ -17,7 +17,7 @@ import { networkFetch } from '@weq/network';
  */
 
 import { createHash } from 'node:crypto';
-import { readFile, readdir, stat, unlink, writeFile } from 'node:fs/promises';
+import { readFile, readdir, stat, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { UserConfigService } from './user_config';
 import { networkScope, scopedNetworkAllowed } from '../common/network_scope';
@@ -360,7 +360,7 @@ export class MediaCacheService {
 
   private async fetchAndStore(url: string, subdir: CacheSubdir): Promise<MediaBlob> {
     const res = await networkFetch(url, {
-      headers: { Referer: '', 'User-Agent': 'Mozilla/5.0' },
+      headers: { Referer: '' },
     });
     if (!res.ok) {
       throw new Error(`media upstream ${res.status} for ${url}`);
@@ -373,7 +373,7 @@ export class MediaCacheService {
 
     const ext = extFor(contentType, url);
     try {
-      await writeFile(`${this.basePath(url, subdir)}.${ext}`, data);
+      await writeFileAtomic(`${this.basePath(url, subdir)}.${ext}`, data);
       // 回源失败时保留旧图供离线回退；写新图成功后再清理旧扩展名，避免优先命中旧格式。
       await Promise.all(
         ['png', 'jpg', 'gif', 'webp']

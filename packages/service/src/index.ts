@@ -110,6 +110,7 @@ export type {
 
 export {
   UserConfigService,
+  ACCOUNT_CONFIG_ID_DIRS,
   DEFAULT_APP_SETTINGS,
   DEFAULT_AI_PRIVACY_SETTINGS,
   normalizeAiPrivacySettings,
@@ -508,7 +509,12 @@ export {
   type PanelRelatedGif,
 } from './account/emoji';
 export type { EmojiOnlineDeps } from './account/emoji';
-export { favoriteEmojiFileRevision } from './account/favorite_emoji_cache';
+export {
+  favoriteEmojiFileRevision,
+  favoriteEmojiOriginalUrl,
+  fetchVerifiedFavoriteEmojiBytes,
+  type FetchFavoriteEmojiBytesOptions,
+} from './account/favorite_emoji_cache';
 export {
   createFavoriteEmojiBundle,
   readFavoriteEmojiBundle,

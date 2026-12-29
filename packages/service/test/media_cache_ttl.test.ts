@@ -164,3 +164,26 @@ it('缓存过期后离线回源失败时保留本地旧图，getLocal 仍可兜�
   expect(local?.fromCache).toBe(true);
   expect(local?.data.toString()).toBe('cached-honor');
 });
+
+it('fetchAndStore 不发送硬编码 Mozilla/5.0 User-Agent 并原子落盘', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'weq-media-ua-'));
+  roots.push(root);
+  const cache = new MediaCacheService({
+    cacheDir: (subdir) => {
+      const dir = join(root, subdir);
+      mkdirSync(dir, { recursive: true });
+      return dir;
+    },
+  });
+  let seenHeaders: HeadersInit | undefined;
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (_url: string, init?: RequestInit) => {
+      seenHeaders = init?.headers;
+      return new Response('ok-bytes', { headers: { 'content-type': 'image/png' } });
+    }),
+  );
+  const blob = await cache.get('https://p.qpic.cn/test/ua.png', 'collection');
+  expect(blob.data.toString()).toBe('ok-bytes');
+  expect(new Headers(seenHeaders).get('user-agent')).toBeNull();
+});

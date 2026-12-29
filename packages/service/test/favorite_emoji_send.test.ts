@@ -1,14 +1,16 @@
+import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, rm, truncate, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { FavoriteEmojiCache } from '../src/account/favorite_emoji_cache';
 import {
   FAVORITE_EMOJI_MAX_BYTES,
   prepareFavoriteEmojiElements,
 } from '../src/account/favorite_emoji_send';
 
-const hash = 'aabbccddeeff00112233445566778899';
 const gif = Buffer.from('4749463839610100010000003b', 'hex');
+const hash = createHash('md5').update(gif).digest('hex');
 const source = {
   kind: 'favoriteEmoji',
   scope: 'personal',
@@ -20,7 +22,7 @@ const row = {
   hash,
   oriPath: `/qq/emoji-recv/2026-09/Ori/${hash}.gif`,
   thumbPath: `/qq/personal_emoji/Thumb/${hash}.png`,
-  remoteUrl: 'https://example.invalid/original',
+  remoteUrl: 'https://gchat.qpic.cn/original',
 };
 const dirs: string[] = [];
 afterEach(async () => {
@@ -31,16 +33,15 @@ async function setup(bytes = gif) {
   dirs.push(dir);
   const path = join(dir, 'original');
   await writeFile(path, bytes);
+  const cache = new FavoriteEmojiCache(join(dir, 'cache'));
   const deps = {
     listRows: vi.fn(async () => [row]),
     resolveFile: vi.fn(async () => path as string | null),
     checkCurrent: vi.fn(),
-    download: vi.fn(async (_url: string, target: string) => {
-      await writeFile(target, gif);
-      return { ok: true as const, bytes: gif.length, sha256: '', contentType: 'image/gif' };
-    }),
+    cache,
+    readRemote: vi.fn(async () => new Uint8Array(gif)),
   };
-  return { path, deps };
+  return { dir, path, cache, deps };
 }
 describe('收藏表情发送资源', () => {
   it('静态 PNG 保留原始内容并按真实格式上传', async () => {
@@ -82,20 +83,32 @@ describe('收藏表情发送资源', () => {
       height: 1,
     });
     expect(deps.resolveFile).toHaveBeenCalledWith('recv', '2026-09', 'ori', `${hash}.gif`);
-    expect(deps.download).not.toHaveBeenCalled();
+    expect(deps.readRemote).not.toHaveBeenCalled();
     expect(await readFile(path)).toEqual(gif);
   });
-  it('原图不在时只下载收藏记录的在线原图，并清理临时文件', async () => {
-    const { deps } = await setup();
+  it('原图不在时走统一 MD5 校验通道下载并落盘缓存', async () => {
+    const { deps, cache } = await setup();
     deps.resolveFile.mockResolvedValue(null);
     const result = await prepareFavoriteEmojiElements([{ kind: 'image', source }], deps);
     expect(result[0]).toMatchObject({ source: gif, fileName: `${hash}.gif` });
-    expect(deps.download).toHaveBeenCalledWith(
-      row.remoteUrl,
-      expect.any(String),
-      expect.objectContaining({ maxBytes: FAVORITE_EMOJI_MAX_BYTES, expectedKind: 'image' }),
+    expect(deps.readRemote).toHaveBeenCalledWith(row.remoteUrl, undefined);
+    const cached = cache.resolveByHash(hash);
+    expect(cached).not.toBeNull();
+    expect(await readFile(cached!.path)).toEqual(gif);
+  });
+  it('远端字节 MD5 不符或主机不可信时拒绝发送且不落盘缓存', async () => {
+    const { deps, cache } = await setup();
+    deps.resolveFile.mockResolvedValue(null);
+    deps.readRemote.mockResolvedValueOnce(Buffer.from('4749463839610200010000003b', 'hex'));
+    await expect(prepareFavoriteEmojiElements([{ kind: 'image', source }], deps)).rejects.toThrow(
+      '校验',
     );
-    await expect(readFile(deps.download.mock.calls[0]![1])).rejects.toThrow();
+    expect(cache.resolveByHash(hash)).toBeNull();
+
+    deps.listRows.mockResolvedValueOnce([{ ...row, remoteUrl: 'https://evil.invalid/original' }]);
+    await expect(prepareFavoriteEmojiElements([{ kind: 'image', source }], deps)).rejects.toThrow(
+      '在线原图',
+    );
   });
   it('损坏原图拒绝发送，不拿静态缩略图冒充原图', async () => {
     const { deps } = await setup(Buffer.from('broken'));
@@ -114,7 +127,7 @@ describe('收藏表情发送资源', () => {
       await expect(prepareFavoriteEmojiElements([element], deps)).rejects.toThrow();
     }
     expect(deps.resolveFile).not.toHaveBeenCalled();
-    expect(deps.download).not.toHaveBeenCalled();
+    expect(deps.readRemote).not.toHaveBeenCalled();
   });
   it('一条消息重复使用同一收藏仅读取一次，普通图片不变', async () => {
     const { deps } = await setup();
@@ -141,30 +154,27 @@ describe('收藏表情发送资源', () => {
     );
     expect(deps.resolveFile).not.toHaveBeenCalled();
   });
-  it('下载失败不发送，不回退缩略图；临时目录仍被清理', async () => {
+  it('下载失败不发送，不回退缩略图', async () => {
     const { deps } = await setup();
     deps.resolveFile.mockResolvedValue(null);
-    deps.download.mockImplementation(async () => {
+    deps.readRemote.mockImplementation(async () => {
       throw new Error('下载中断');
     });
     await expect(prepareFavoriteEmojiElements([{ kind: 'image', source }], deps)).rejects.toThrow(
       '下载中断',
     );
-    await expect(readFile(deps.download.mock.calls[0]![1])).rejects.toThrow();
   });
-  it('下载返回时切换来源会丢弃资源并清理临时目录', async () => {
+  it('下载返回时切换来源会丢弃资源', async () => {
     const { deps } = await setup();
     deps.resolveFile.mockResolvedValue(null);
-    deps.download.mockImplementation(async (_url, target) => {
-      await writeFile(target, gif);
+    deps.readRemote.mockImplementation(async () => {
       deps.checkCurrent.mockImplementation(() => {
         throw new Error('来源已切换');
       });
-      return { ok: true, bytes: gif.length, sha256: '', contentType: 'image/gif' };
+      return new Uint8Array(gif);
     });
     await expect(prepareFavoriteEmojiElements([{ kind: 'image', source }], deps)).rejects.toThrow(
       '来源已切换',
     );
-    await expect(readFile(deps.download.mock.calls[0]![1])).rejects.toThrow();
   });
 });

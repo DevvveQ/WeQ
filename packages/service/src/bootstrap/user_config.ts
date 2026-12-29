@@ -166,6 +166,9 @@ import {
  */
 export const ACCOUNT_CONFIG_ID_DIRS = [
   'collection-history',
+  'collection-cloud',
+  'favorite-emoji',
+  'group-invitations',
   'dress',
   'agentlab',
   'deleted',

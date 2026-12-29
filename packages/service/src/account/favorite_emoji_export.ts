@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
 import { customFaceRemoteUrl, parseCustomFaceId } from '@weqbot/protocol';
 import { canonicalHash, type FavEmojiRow } from './export/emoji_export';
-import { webRequestBytes } from './web/http';
 import type { ExportCheckpoint } from './export/checkpoint';
 import {
   createFavoriteEmojiBundle,
@@ -9,6 +8,13 @@ import {
   FAVORITE_EMOJI_MAX_ITEMS,
   type FavoriteEmojiExportSource,
 } from './favorite_emoji_bundle';
+import {
+  favoriteEmojiOriginalUrl,
+  fetchVerifiedFavoriteEmojiBytes,
+  type FavoriteEmojiCache,
+} from './favorite_emoji_cache';
+
+export { favoriteEmojiOriginalUrl };
 
 export interface FavoriteEmojiExportPort {
   fetchOnlineFavoriteIds(): Promise<string[]>;
@@ -17,24 +23,8 @@ export interface FavoriteEmojiExportPort {
     refs: { emojiId: string; md5: string }[],
   ): Promise<readonly { emojiId: string; desc: string }[]>;
   listFavEmojiRows(): Promise<FavEmojiRow[]>;
-}
-
-/** 只使用缓存明确登记的 QQ 原图 URL，不推导 CDN 地址，也不跟随重定向。 */
-export function favoriteEmojiOriginalUrl(raw: string): string | null {
-  try {
-    const url = new URL(raw);
-    if (
-      !['https:', 'http:'].includes(url.protocol) ||
-      url.username ||
-      url.password ||
-      url.port ||
-      !(url.hostname.endsWith('.qpic.cn') || url.hostname === 'gxh.vip.qq.com')
-    )
-      return null;
-    return url.href;
-  } catch {
-    return null;
-  }
+  /** 可选：远端校验落盘后顺手回填 WeQ 收藏原图缓存。 */
+  rememberFavorite?(bytes: Uint8Array): Promise<unknown>;
 }
 
 export async function exportOnlineFavoriteEmojiBundle(
@@ -43,6 +33,7 @@ export async function exportOnlineFavoriteEmojiBundle(
     current: () => void;
     readLocal: (path: string, signal?: AbortSignal) => Promise<Uint8Array | null>;
     readRemote?: (url: string, signal?: AbortSignal) => Promise<Uint8Array | null>;
+    cache?: FavoriteEmojiCache;
     signal?: AbortSignal;
     progress?: (done: number, total: number) => void;
     checkpoint?: ExportCheckpoint;
@@ -111,9 +102,19 @@ export async function exportOnlineFavoriteEmojiBundle(
         if (!url) continue;
         current();
         try {
-          const bytes = await (options.readRemote ?? readRemote)(url, options.signal);
+          const bytes = await fetchVerifiedFavoriteEmojiBytes(url, {
+            expectedMd5: source.md5,
+            signal: options.signal,
+            cache: options.cache,
+            readRemote: options.readRemote,
+          });
           current();
-          if (matches(bytes)) return bytes;
+          if (bytes) {
+            if (!options.cache && port.rememberFavorite) {
+              await port.rememberFavorite(bytes).catch(() => undefined);
+            }
+            return bytes;
+          }
         } catch {
           current();
         }
@@ -124,13 +125,4 @@ export async function exportOnlineFavoriteEmojiBundle(
   );
   current();
   return result;
-}
-
-function readRemote(url: string, signal?: AbortSignal) {
-  return webRequestBytes(url, {
-    cookie: '',
-    redirect: 'error',
-    maxResponseBytes: FAVORITE_EMOJI_MAX_IMAGE_BYTES,
-    signal,
-  });
 }

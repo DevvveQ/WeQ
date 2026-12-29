@@ -10,7 +10,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { UserConfigService } from '../src/bootstrap/user_config';
+import { ACCOUNT_CONFIG_ID_DIRS, UserConfigService } from '../src/bootstrap/user_config';
 import { listStorageDataFiles } from '../src/bootstrap/storage_usage';
 
 const roots: string[] = [];
@@ -260,5 +260,40 @@ describe('WeQ 存储管理', () => {
     await f.service.clearCache(['media'], roots);
     expect(existsSync(join(f.root, 'cache/media/protected/session'))).toBe(true);
     expect(existsSync(join(f.root, 'cache/media/preview'))).toBe(true);
+  });
+
+  it('已补登 favorite-emoji / collection-cloud / group-invitations / auto-online 的目录治理与分类', async () => {
+    expect(ACCOUNT_CONFIG_ID_DIRS).toEqual(
+      expect.arrayContaining(['favorite-emoji', 'collection-cloud', 'group-invitations']),
+    );
+    const f = fixture();
+    f.file('cache/collection-cloud/acc-1/cloud-list.json', 15);
+    f.file('cache/auto-online/cooldown.json', 16);
+    f.file('cache/group-invitations/acc-1/index.sqlite', 17);
+    const items = await f.service.listStorageUsage();
+    expect(items.find((item) => item.id === 'collection-cloud')).toMatchObject({
+      bytes: 15,
+      clearable: true,
+      requiresExit: false,
+      category: 'cache',
+    });
+    expect(items.find((item) => item.id === 'auto-online')).toMatchObject({
+      bytes: 16,
+      clearable: true,
+      requiresExit: false,
+      category: 'cache',
+    });
+    expect(
+      items.find((item) => item.path === join(f.root, 'cache/group-invitations')),
+    ).toMatchObject({
+      bytes: 17,
+      clearable: true,
+      requiresExit: true,
+      category: 'account-data',
+    });
+    const cleared = await f.service.clearCache(['collection-cloud', 'auto-online']);
+    expect(cleared.cleared).toEqual(expect.arrayContaining(['collection-cloud', 'auto-online']));
+    expect(cleared.freedBytes).toBe(31);
+    expect(existsSync(join(f.root, 'cache/group-invitations/acc-1/index.sqlite'))).toBe(true);
   });
 });

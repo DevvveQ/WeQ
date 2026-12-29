@@ -252,4 +252,67 @@ describe('新增收藏原图缓存', () => {
     expect(sendResult).toBeTruthy();
     expect(await readFile(sendResult!)).toEqual(gif);
   });
+
+  it('addFavorite 同步更新已存在的 catalog.json，clearCache 失效内存目录且不发硬编码 Mozilla/5.0 UA', async () => {
+    const secondGif = Buffer.from(
+      '47494638396101000100800000ffffff00000021f90401000000002c00000000010001000002024401003b',
+      'hex',
+    );
+    const secondHash = createHash('md5').update(secondGif).digest('hex');
+    const secondId = `10001_0_0_0_${secondHash.toUpperCase()}_0_0`;
+
+    vi.spyOn(FetchCustomFaceListWithMeta, 'invoke').mockResolvedValue({
+      faceIds: [emojiId],
+      bid: 'qq_expression',
+      totalCount: 1,
+    });
+    vi.spyOn(FetchCustomFaceDetail, 'invoke').mockResolvedValue([{ emojiId, desc: '第一张' }]);
+    const emoji = service('source-catalog-sync');
+    await emoji.fetchOnlineFavoriteCatalog();
+
+    vi.mocked(AddCustomFace.invoke).mockResolvedValueOnce(secondId);
+    await emoji.addFavorite(secondGif);
+
+    // 重开后 catalog.json 已包含新增项且排在首位。
+    const reopened = service('source-catalog-sync');
+    const listed = await reopened.listFavoriteEmojis();
+    expect(listed.map((item) => item.hash)).toEqual([secondHash, hash]);
+
+    // 下载不携带硬编码 'Mozilla/5.0' UA。
+    const observedHeaders: Array<Record<string, string>> = [];
+    await withNetworkTransport(
+      async (_input, init) => {
+        observedHeaders.push(Object.fromEntries(new Headers(init?.headers).entries()));
+        return new Response(gif, { status: 200 });
+      },
+      () => reopened.ensureFavoriteEmojiCachedByHash(hash),
+    );
+    expect(observedHeaders).toHaveLength(1);
+    expect(observedHeaders[0]?.['user-agent']).toBeUndefined();
+
+    // 删除缓存目录并调用 clearCache 后，内存目录立刻失效。
+    await rm(join(dir, 'cache', 'source-catalog-sync'), { recursive: true, force: true });
+    reopened.clearCache();
+    expect(await reopened.listFavoriteEmojis()).toEqual([]);
+  });
+
+  it('marketface / marketpack 遵循注入的 cacheDir 而不是硬编码 appDataRoot/cache', async () => {
+    const customCache = join(dir, 'custom-cache');
+    const emoji = new EmojiService(
+      { context: { uin: '10001', dbKey: '', algos: {} } } as Pick<AccountSession, 'context'>,
+      {
+        ...platform,
+        appDataRoot: () => join(dir, 'app-data'),
+        marketFaceDir: () => null,
+      } as unknown as Platform,
+      undefined,
+      join(customCache, 'favorite-emoji', 'acc'),
+      join(customCache, 'sysemoji'),
+    );
+    const faceDir = join(customCache, 'marketface');
+    await mkdir(faceDir, { recursive: true });
+    const expectedPath = join(faceDir, 'abcdef123456.gif');
+    await writeFile(expectedPath, gif);
+    expect(await emoji.getMarketFace('12345', 'abcdef123456', true)).toBe(expectedPath);
+  });
 });

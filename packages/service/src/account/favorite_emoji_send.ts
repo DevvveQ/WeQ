@@ -1,9 +1,11 @@
-import { mkdtemp, open, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { open } from 'node:fs/promises';
 import { detectImageFormat } from '@weqbot/protocol';
 import { previewFromPath, type EmojiPreviewAddress } from './export/emoji_export';
-import { downloadUrlToFile } from './media_url';
+import {
+  favoriteEmojiOriginalUrl,
+  fetchVerifiedFavoriteEmojiBytes,
+  type FavoriteEmojiCache,
+} from './favorite_emoji_cache';
 
 export const FAVORITE_EMOJI_MAX_BYTES = 20 * 1024 * 1024;
 const MAX_TOTAL_BYTES = 40 * 1024 * 1024;
@@ -26,7 +28,10 @@ interface FavoriteSendDeps {
   resolveCachedFavorite?(file: string): string | null;
   resolveCachedFavoriteByHash?(hash: string): string | null;
   ensureCachedFavoriteByHash?(hash: string): Promise<string | null>;
-  download?: typeof downloadUrlToFile;
+  /** 可选：统一远端下载通过 MD5 校验后同步落盘缓存。 */
+  cache?: FavoriteEmojiCache;
+  /** 仅测试注入远端字节读取实现；缺省走统一 `fetchVerifiedFavoriteEmojiBytes`。 */
+  readRemote?: (url: string, signal?: AbortSignal) => Promise<Uint8Array | null>;
 }
 
 function record(value: unknown): Record<string, unknown> | null {
@@ -154,21 +159,27 @@ export async function prepareFavoriteEmojiElements(
       if (path) {
         bytes = await readOriginal(path);
       } else {
-        if (!/^https?:\/\//i.test(row.remoteUrl))
-          throw new Error('收藏表情原图不存在，且没有可用的在线原图');
-        const dir = await mkdtemp(join(tmpdir(), 'weq-favorite-send-'));
-        try {
-          const target = join(dir, 'original');
-          const result = await (deps.download ?? downloadUrlToFile)(row.remoteUrl, target, {
-            expectedKind: 'image',
+        const lowerHash = row.hash.toLowerCase();
+        const cachedPath =
+          deps.resolveCachedFavoriteByHash?.(lowerHash) ??
+          (await deps.ensureCachedFavoriteByHash?.(lowerHash)) ??
+          null;
+        deps.checkCurrent();
+        if (cachedPath) {
+          bytes = await readOriginal(cachedPath);
+        } else {
+          const safeUrl = favoriteEmojiOriginalUrl(row.remoteUrl);
+          if (!safeUrl) throw new Error('收藏表情原图不存在，且没有可用的在线原图');
+          const downloaded = await fetchVerifiedFavoriteEmojiBytes(safeUrl, {
+            expectedMd5: /^[0-9a-f]{32}$/.test(lowerHash) ? lowerHash : undefined,
             maxBytes: FAVORITE_EMOJI_MAX_BYTES,
             timeoutMs: 30_000,
+            cache: deps.cache,
+            readRemote: deps.readRemote,
           });
           deps.checkCurrent();
-          if (!result.ok) throw new Error(`收藏表情原图下载失败：${result.reason}`);
-          bytes = await readOriginal(target);
-        } finally {
-          await rm(dir, { recursive: true, force: true });
+          if (!downloaded) throw new Error('收藏表情原图下载或校验失败');
+          bytes = Buffer.from(downloaded);
         }
       }
       hash = row.hash;
