@@ -154,7 +154,7 @@ describe('concludeCheckup', () => {
 
   it('两格都没跑成 → error，且摘要里带原因（而不是空白）', () => {
     const result = concludeCheckup(
-      { ran: false, error: '账号配置里没有密钥' },
+      { ran: false, error: '账号配置里没有密钥', errorKind: 'unrecognized' },
       { ran: false, error: '账号配置里没有密钥' },
     );
     expect(result.verdict).toBe('error');

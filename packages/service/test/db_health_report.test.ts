@@ -32,19 +32,34 @@ describe('数据库健康报告的证据分类', () => {
       });
       expect((await inspect())?.error).toBeDefined();
       expect(checkDatabaseHealth).not.toHaveBeenCalled();
-      for (const [error, reason] of [
-        [{ errorCode: 5 }, '正忙'],
-        [{ errcode: 6 }, '正忙'],
-        [{ code: 'SQLITE_IOERR_READ' }, '暂时无法读取'],
-        [new Error('file is not a database'), '无法识别'],
-        [{ errorCode: 26 }, '无法识别'],
-        [new Error('malformed database schema - no such module'), '尚不能确认'],
+      for (const [error, reason, expectedKind] of [
+        [{ errorCode: 5 }, '正忙', 'busy'],
+        [{ errcode: 6 }, '正忙', 'busy'],
+        [{ code: 'SQLITE_IOERR_READ' }, '暂时无法读取', 'io'],
+        [new Error('file is not a database'), '无法识别', 'unrecognized'],
+        [{ errorCode: 26 }, '无法识别', 'unrecognized'],
+        [new Error('malformed database schema - no such module'), '尚不能确认', 'suspect'],
       ] as const) {
         checkDatabaseHealth.mockRejectedValueOnce(error);
         const result = await inspect();
         expect(result?.error).toContain(reason);
+        expect(result?.errorKind).toBe(expectedKind);
         expect(formatDbHealthFailures([result!])[0]).toContain('无法完成健康检查');
       }
+      // 端到端验证：checkAccountDatabaseFile 捕获的解密/无法识别错误带 errorKind='unrecognized'，
+      // 送入 renderDbHealthReportMarkdown 时按结构化 errorKind 精确输出密钥提示（修复正则漏命中 Bug）。
+      checkDatabaseHealth.mockRejectedValueOnce(
+        new Error('Failed to decrypt database with provided key'),
+      );
+      const decryptFailure = await inspect();
+      expect(decryptFailure?.errorKind).toBe('unrecognized');
+      const decryptReport = renderDbHealthReportMarkdown({
+        failures: [decryptFailure!],
+        uin: '10001',
+        dbDir: root,
+      });
+      expect(decryptReport).toContain('请先核对账号数据源、密钥和加密算法');
+      expect(decryptReport).not.toContain('检出数据库损坏');
       checkDatabaseHealth.mockResolvedValueOnce({
         healthy: true,
         complete: false,
@@ -100,7 +115,18 @@ describe('数据库健康报告的证据分类', () => {
     );
     const cycle: { message: string; cause?: unknown } = { message: 'database is locked' };
     cycle.cause = cycle;
-    expect(databaseCheckError(cycle).kind).toBe('busy');
+    expect(databaseCheckError(cycle)).toMatchObject({
+      kind: 'busy',
+      rawMessage: 'database is locked',
+      corrupt: false,
+    });
+    expect(
+      databaseCheckError(new Error('Failed to decrypt database with provided key')),
+    ).toMatchObject({
+      kind: 'unrecognized',
+      rawMessage: 'Failed to decrypt database with provided key',
+      corrupt: false,
+    });
   });
   it('检查正常或仅被忙锁中断时不建议恢复或更换数据源参数', () => {
     for (const failures of [
@@ -113,8 +139,43 @@ describe('数据库健康报告的证据分类', () => {
       expect(report).not.toContain('检出数据库损坏');
     }
   });
-  it('无法解密不等于确认损坏，不提供破坏性修复建议', () => {
+  it('无法解密不等于确认损坏，按 errorKind 精确决定密钥提示而不依赖文案正则', () => {
     const report = renderDbHealthReportMarkdown({
+      uin: '10001',
+      dbDir: '/fixture/nt_db',
+      failures: [
+        {
+          dbName: 'nt_msg.db',
+          dbPath: '/fixture/nt_db/nt_msg.db',
+          corruptedTables: [],
+          error: '自定义本地化文案（不含英文或密钥关键词）',
+          errorKind: 'unrecognized',
+        },
+      ],
+    });
+    expect(report).toContain('健康检查未能完成');
+    expect(report).not.toContain('检出数据库损坏');
+    expect(report).not.toContain('tail -c');
+    expect(report).toContain('请先核对账号数据源、密钥和加密算法');
+
+    // 非 unrecognized 的失败即使文案偶然包含“密钥”也不应误出密钥核对提示。
+    const busyReport = renderDbHealthReportMarkdown({
+      uin: '10001',
+      dbDir: '/fixture/nt_db',
+      failures: [
+        {
+          dbName: 'nt_msg.db',
+          dbPath: '/fixture/nt_db/nt_msg.db',
+          corruptedTables: [],
+          error: '文件正忙（不含密钥问题）',
+          errorKind: 'busy',
+        },
+      ],
+    });
+    expect(busyReport).not.toContain('请先核对账号数据源、密钥和加密算法');
+
+    // 兼容未传 errorKind 但传入原始英文解密失败文案的旧调用方。
+    const legacyReport = renderDbHealthReportMarkdown({
       uin: '10001',
       dbDir: '/fixture/nt_db',
       failures: [
@@ -126,10 +187,7 @@ describe('数据库健康报告的证据分类', () => {
         },
       ],
     });
-    expect(report).toContain('健康检查未能完成');
-    expect(report).not.toContain('检出数据库损坏');
-    expect(report).not.toContain('tail -c');
-    expect(report).toContain('密钥');
+    expect(legacyReport).toContain('请先核对账号数据源、密钥和加密算法');
   });
   it('真正完成检查并发现坏表时保留损坏结论及修复建议', () => {
     const report = renderDbHealthReportMarkdown({

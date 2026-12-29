@@ -14,6 +14,7 @@
  * "两格各自跑成没跑成"和页级报告的形状，不碰文件、不碰 native。
  */
 
+import type { DatabaseReadFailureKind } from '@weq/db';
 import type { BadPageScanReport } from '../bad_pages';
 export class DatabaseScanUnsupportedError extends Error {
   constructor(message: string) {
@@ -74,6 +75,8 @@ export type DbRepairCheckupIntegrity =
   | {
       ran: false;
       error: string;
+      /** 结构化失败类型（供上层区分无法识别/忙锁/损坏等，无需匹配中文文案）。 */
+      errorKind?: DatabaseReadFailureKind;
       /**
        * 检查**没跑成，但错误本身就是损坏信号**（SQLITE_CORRUPT、
        * `database disk image is malformed` 等）。

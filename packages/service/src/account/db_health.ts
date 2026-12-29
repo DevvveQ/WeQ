@@ -4,7 +4,12 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { type AccountSession, algoFor } from '@weq/account';
-import { databaseCheckError, validateDatabaseHealth } from '@weq/db';
+import {
+  databaseCheckError,
+  validateDatabaseHealth,
+  type DatabaseCheckErrorResult,
+  type DatabaseReadFailureKind,
+} from '@weq/db';
 import type { Platform } from '@weq/platform';
 import { getLogDir, getLogger } from '../common/logger';
 import { getHost } from '../common/host';
@@ -21,13 +26,39 @@ export const ACCOUNT_HEALTH_DATABASES = [
   'file_assistant.db',
 ] as const;
 
+export type DbHealthErrorKind = DatabaseReadFailureKind | 'missing' | 'no-algo' | 'incomplete';
+
 export interface DbHealthFailure {
   dbName: string;
   dbPath: string;
   corruptedTables: string[];
   error?: string;
+  /** 结构化失败分类（供报告与 UI 精确判定提示，避免对中文文案做正则猜测）。 */
+  errorKind?: DbHealthErrorKind;
 }
 const UNKNOWN_DAMAGE_SCOPE = '结构检查发现异常，未能定位到具体表，影响范围尚未确定。';
+
+/** 由服务层统一将底层结构化读取错误映射为中文用户引导文案。 */
+export function formatDbCheckErrorMessage(
+  failure: Pick<DatabaseCheckErrorResult, 'kind' | 'rawMessage'>,
+): string {
+  switch (failure.kind) {
+    case 'busy':
+      return '数据库正忙或被占用，请稍后重新检查。';
+    case 'readonly':
+      return '当前读取遇到只读限制，请核对数据源和访问权限后重试。';
+    case 'io':
+      return '数据库文件暂时无法读取，请检查存储空间、文件位置和访问权限后重试。';
+    case 'unrecognized':
+      return '无法识别当前数据库格式，请核对所选数据源、密钥和加密算法。尚不能确认文件损坏。';
+    case 'suspect':
+      return '结构检查未能完成，尚不能确认损坏。请核对数据源后重新检查。';
+    case 'corrupt':
+      return failure.rawMessage || 'SQLite 报告结构异常';
+    case 'other':
+      return failure.rawMessage || '检查未完成，请稍后重试。';
+  }
+}
 
 export async function checkAccountDatabaseHealth(
   session: AccountSession,
@@ -76,50 +107,86 @@ export async function checkAccountDatabaseFile(
       dbPath,
       corruptedTables: [],
       error: '文件不存在',
+      errorKind: 'missing',
     };
   }
 
-  let checkingStructure = false;
+  let algo: ReturnType<typeof algoFor>;
   try {
-    const algo = algoFor(session.context, dbPath);
-    if (!algo) {
-      return {
-        dbName,
-        dbPath,
-        corruptedTables: [],
-        error: '无加密算法信息，跳过检查',
-      };
-    }
-    checkingStructure = true;
-    const result = await platform.native.ntHelper.checkDatabaseHealth(
-      dbPath,
-      session.context.dbKey,
-      algo,
-    );
-    checkingStructure = false;
-    validateDatabaseHealth(result);
-    if (result.healthy && result.complete !== false) return null;
-    if (result.healthy)
-      return {
-        dbName,
-        dbPath,
-        corruptedTables: [],
-        error: `部分结构未核验：${result.unverifiedTables?.join('、') || 'QQ 专用虚拟表或整体结构检查'}`,
-      };
-    return {
-      dbName,
-      dbPath,
-      corruptedTables: result.corruptedTables,
-    };
+    algo = algoFor(session.context, dbPath);
   } catch (e) {
     const failure = databaseCheckError(e);
     return {
       dbName,
       dbPath,
       corruptedTables: [],
-      ...(checkingStructure && failure.corrupt ? {} : { error: failure.message }),
+      error: formatDbCheckErrorMessage(failure),
+      errorKind: failure.kind,
     };
   }
+  if (!algo) {
+    return {
+      dbName,
+      dbPath,
+      corruptedTables: [],
+      error: '无加密算法信息，跳过检查',
+      errorKind: 'no-algo',
+    };
+  }
+
+  let result: Awaited<ReturnType<Platform['native']['ntHelper']['checkDatabaseHealth']>>;
+  try {
+    result = await platform.native.ntHelper.checkDatabaseHealth(
+      dbPath,
+      session.context.dbKey,
+      algo,
+    );
+  } catch (e) {
+    const failure = databaseCheckError(e);
+    if (failure.corrupt) {
+      return {
+        dbName,
+        dbPath,
+        corruptedTables: [],
+      };
+    }
+    return {
+      dbName,
+      dbPath,
+      corruptedTables: [],
+      error: formatDbCheckErrorMessage(failure),
+      errorKind: failure.kind,
+    };
+  }
+
+  try {
+    validateDatabaseHealth(result);
+  } catch (e) {
+    const failure = databaseCheckError(e);
+    return {
+      dbName,
+      dbPath,
+      corruptedTables: [],
+      error: formatDbCheckErrorMessage(failure),
+      errorKind: failure.kind,
+    };
+  }
+
+  if (result.healthy && result.complete !== false) return null;
+  if (result.healthy) {
+    return {
+      dbName,
+      dbPath,
+      corruptedTables: [],
+      error: `部分结构未核验：${result.unverifiedTables?.join('、') || 'QQ 专用虚拟表或整体结构检查'}`,
+      errorKind: 'incomplete',
+    };
+  }
+  return {
+    dbName,
+    dbPath,
+    corruptedTables: result.corruptedTables,
+  };
 }
 
 // ---- damage report ----
@@ -188,8 +255,18 @@ export function renderDbHealthReportMarkdown(input: DbHealthReportInput): string
   if (!confirmedDamage) {
     if (!input.checkError && !input.failures.length) return lines.join('\n');
     lines.push('');
-    const messages = [input.checkError, ...input.failures.map((f) => f.error)];
-    if (messages.some((text) => text && /failed to decrypt|密钥|加密算法/i.test(text)))
+    const needsCredentialHint =
+      input.failures.some(
+        (f) =>
+          f.errorKind === 'unrecognized' ||
+          f.errorKind === 'no-algo' ||
+          (f.errorKind === undefined &&
+            f.error !== undefined &&
+            databaseCheckError(f.error).kind === 'unrecognized'),
+      ) ||
+      (input.checkError !== undefined &&
+        databaseCheckError(input.checkError).kind === 'unrecognized');
+    if (needsCredentialHint)
       lines.push('请先核对账号数据源、密钥和加密算法，读取失败不能单独证明文件损坏。');
     lines.push('请在排除读取问题后重新检查。确认原因前不要替换原库或执行修复。');
     return lines.join('\n');
@@ -225,7 +302,7 @@ export class BackgroundDbHealthReport {
       input.uin,
       input.dbDir,
       input.checkError,
-      input.failures.map((f) => [f.dbPath, f.error, [...f.corruptedTables].sort()]),
+      input.failures.map((f) => [f.dbPath, f.errorKind, f.error, [...f.corruptedTables].sort()]),
     ]);
     const old = this.previous;
     if (old?.signature === signature && existsSync(old.path)) return old.path;
