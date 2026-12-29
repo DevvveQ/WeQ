@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { encode } from '@weqbot/protocol';
 import { decodePushEnvelope } from '../../../vendor/weqbot/packages/protocol/src/push/decode';
@@ -23,6 +23,7 @@ import {
   hashDatalineText,
 } from '../src/main/qq_sync/dataline_echo';
 import {
+  QQ_SYNC_CONTROL_VERSION,
   readQqSyncBuildId,
   requestProxy,
   type SyncProxyConfig,
@@ -41,10 +42,13 @@ import {
   ensureQqSyncProxy,
   isQqSyncProxyEnabled,
   qqSyncRequestIfRunning,
+  qqSyncStatus,
   resolveExpectedQqSyncBuildId,
   setQqSyncPort,
   setQqSyncProxyEnabled,
   shutdownQqSyncIfIdle,
+  upgradeQqSyncProxy,
+  upgradeQqSyncProxyIfIdle,
 } from '../src/main/qq_sync/runtime';
 import {
   buildServerFrame,
@@ -1465,3 +1469,252 @@ it('上游半关闭在分片超时前清理定时器，超时后半关闭也不�
   await c2Ended;
   expect(Buffer.concat(c2.chunks).subarray(c2.baseLen)).toEqual(partial);
 });
+
+it('qqSyncWorker 静态依赖图不引入 @weq/db 桶、@weq/codec 或完整协议解码树', () => {
+  const repoRoot = fileURLToPath(new URL('../../..', import.meta.url));
+  const entry = fileURLToPath(new URL('../src/main/qq_sync/worker.ts', import.meta.url));
+  const workspaceExports: Record<string, string> = {
+    '@weq/service/atomic-write': join(repoRoot, 'packages/service/src/common/atomic_write.ts'),
+    '@weq/db/qq-files': join(repoRoot, 'packages/db/src/qq_files.ts'),
+    '@weqbot/protocol/qq-sync/proxy': join(
+      repoRoot,
+      'vendor/weqbot/packages/protocol/src/qq-sync/proxy.ts',
+    ),
+    '@weqbot/protocol/protobuf': join(repoRoot, 'vendor/weqbot/packages/protocol/src/protobuf.ts'),
+  };
+  const forbiddenSpecifiers = new Set([
+    '@weq/db',
+    '@weq/codec',
+    '@weqbot/protocol',
+    '@weqbot/protocol/qq-sync',
+  ]);
+  const visited = new Set<string>();
+  const stack = [entry];
+  const importPattern = /(?:import|export)\s+(?:type\s+)?(?:[\s\S]*?\s+from\s+)?['"]([^'"]+)['"]/g;
+  while (stack.length > 0) {
+    const file = stack.pop()!;
+    if (visited.has(file)) continue;
+    visited.add(file);
+    const source = readFileSync(file, 'utf8');
+    for (const match of source.matchAll(importPattern)) {
+      const spec = match[1]!;
+      expect(forbiddenSpecifiers.has(spec), `${file} 不应引入宽桶 ${spec}`).toBe(false);
+      if (spec.startsWith('node:') || spec === 'zod/v3') continue;
+      if (workspaceExports[spec]) {
+        stack.push(workspaceExports[spec]!);
+        continue;
+      }
+      if (spec.startsWith('.')) {
+        const base = resolve(dirname(file), spec);
+        const target = existsSync(`${base}.ts`)
+          ? `${base}.ts`
+          : existsSync(join(base, 'index.ts'))
+            ? join(base, 'index.ts')
+            : base;
+        stack.push(target);
+      } else {
+        throw new Error(`${file} 引入了未登记的外部依赖 ${spec}，请确认是否会污染代理 buildId`);
+      }
+    }
+  }
+  const normalized = [...visited].map((file) => file.replaceAll('\\', '/'));
+  for (const path of normalized) {
+    expect(path).not.toMatch(/packages\/db\/src\/index\.ts$/);
+    expect(path).not.toMatch(/packages\/codec\//);
+    expect(path).not.toMatch(/packages\/protocol\/src\/(push|msg|oidb|highway)\//);
+  }
+});
+
+it('兼容版本存在活跃隧道时暂缓升级，空闲自动切换，强制升级与协议不兼容立即切换', async () => {
+  const previousGlobal = globalThis.__WEQ_QQ_SYNC_BUILD_ID__;
+  const proc = process as NodeJS.Process & { resourcesPath?: string };
+  const previousResourcesPath = proc.resourcesPath;
+  const fakeResources = mkdtempSync(join(tmpdir(), 'qq-sync-res-'));
+  roots.push(fakeResources);
+  const newBuildId = 'e'.repeat(64);
+  const oldBuildId = 'a'.repeat(64);
+  const stubDir = join(fakeResources, 'out', 'main');
+  mkdirSync(stubDir, { recursive: true });
+  // 最小桩 worker：支持 status/listen/SIGTERM，用于离线验证升级切换状态机。
+  writeFileSync(
+    join(stubDir, 'qqSyncWorker.mjs'),
+    `const __WEQ_QQ_SYNC_BUILD_ID__ = "${newBuildId}";
+import { createServer } from 'node:net';
+import { readFileSync, unlinkSync } from 'node:fs';
+const cfgPath = process.argv[process.argv.indexOf('--config') + 1];
+const cfg = JSON.parse(readFileSync(cfgPath, 'utf8'));
+if (process.platform !== 'win32') { try { unlinkSync(cfg.socket); } catch {} }
+const server = createServer((socket) => {
+  let buf = '';
+  socket.on('data', (chunk) => {
+    buf += chunk.toString();
+    if (!buf.includes('\\n')) return;
+    const req = JSON.parse(buf.slice(0, buf.indexOf('\\n')));
+    if (req.op === 'status') {
+      socket.end(JSON.stringify({ ok: true, result: { running: true, enabled: true, tunnels: 0, accounts: [], delivered: 0, pid: process.pid, port: cfg.port, protocolVersion: ${QQ_SYNC_CONTROL_VERSION}, buildId: __WEQ_QQ_SYNC_BUILD_ID__ } }) + '\\n');
+    } else if (req.op === 'listen') {
+      socket.end(JSON.stringify({ ok: true, result: { port: cfg.port } }) + '\\n');
+    } else {
+      socket.end(JSON.stringify({ ok: true, result: true }) + '\\n');
+    }
+  });
+});
+server.listen(cfg.socket);
+const stop = () => { server.close(() => { if (process.platform !== 'win32') { try { unlinkSync(cfg.socket); } catch {} } process.exit(0); }); };
+process.once('SIGTERM', stop);
+process.once('SIGINT', stop);
+`,
+  );
+
+  async function spawnOldStub(
+    root: string,
+    port: number,
+    options: { protocolVersion: number; tunnels: number },
+  ) {
+    const dir = join(root, 'qq-client-sync');
+    mkdirSync(dir, { recursive: true });
+    const socket =
+      process.platform === 'win32'
+        ? `\\\\.\\pipe\\weq-test-upgrade-${randomUUID()}`
+        : join(root, 'c.sock');
+    const config: SyncProxyConfig = { port, enabled: true, socket, token: 'test-token' };
+    writeFileSync(join(dir, 'config.json'), JSON.stringify(config));
+    const script = join(root, 'old-worker.mjs');
+    const stateFile = join(root, 'tunnels.json');
+    writeFileSync(stateFile, JSON.stringify({ tunnels: options.tunnels }));
+    writeFileSync(
+      script,
+      `import { createServer } from 'node:net';
+import { readFileSync, unlinkSync } from 'node:fs';
+const cfg = ${JSON.stringify(config)};
+const stateFile = ${JSON.stringify(stateFile)};
+if (process.platform !== 'win32') { try { unlinkSync(cfg.socket); } catch {} }
+const server = createServer((socket) => {
+  let buf = '';
+  socket.on('data', (chunk) => {
+    buf += chunk.toString();
+    if (!buf.includes('\\n')) return;
+    const req = JSON.parse(buf.slice(0, buf.indexOf('\\n')));
+    const { tunnels } = JSON.parse(readFileSync(stateFile, 'utf8'));
+    if (req.op === 'status') {
+      socket.end(JSON.stringify({ ok: true, result: { running: true, enabled: true, tunnels, accounts: tunnels > 0 ? ['10001'] : [], delivered: 0, pid: process.pid, port: cfg.port, protocolVersion: ${options.protocolVersion}, buildId: "${oldBuildId}" } }) + '\\n');
+    } else {
+      socket.end(JSON.stringify({ ok: true, result: { port: cfg.port } }) + '\\n');
+    }
+  });
+});
+server.listen(cfg.socket);
+const stop = () => { server.close(() => { if (process.platform !== 'win32') { try { unlinkSync(cfg.socket); } catch {} } process.exit(0); }); };
+process.once('SIGTERM', stop);
+process.once('SIGINT', stop);
+`,
+    );
+    const child = spawn(process.execPath, [script], { stdio: 'ignore' });
+    await vi.waitFor(() => requestProxy<SyncProxyStatus>(config, { op: 'status' }, 500), {
+      timeout: 5000,
+    });
+    return {
+      child,
+      config,
+      setTunnels: (t: number) => writeFileSync(stateFile, JSON.stringify({ tunnels: t })),
+    };
+  }
+
+  const cleanupPids = new Set<number>();
+  try {
+    globalThis.__WEQ_QQ_SYNC_BUILD_ID__ = newBuildId;
+    proc.resourcesPath = fakeResources;
+
+    // 1) 协议兼容 + 存在活跃隧道：暂缓升级，复用旧进程，状态报告 upgradePending=true
+    const root1 = mkdtempSync(join(tmpdir(), 'wq-defer-'));
+    roots.push(root1);
+    const old1 = await spawnOldStub(root1, 19081, {
+      protocolVersion: QQ_SYNC_CONTROL_VERSION,
+      tunnels: 1,
+    });
+    cleanupPids.add(old1.child.pid!);
+    await ensureQqSyncProxy(root1);
+    const deferredStatus = await qqSyncStatus(root1);
+    expect(deferredStatus.pid).toBe(old1.child.pid);
+    expect(deferredStatus.buildId).toBe(oldBuildId);
+    expect(deferredStatus.upgradePending).toBe(true);
+
+    // 2) 强制升级：即使仍有活跃隧道也立刻切换到新 buildId
+    const old1Exit = once(old1.child, 'exit');
+    await upgradeQqSyncProxy(root1);
+    await old1Exit;
+    const upgraded1 = await qqSyncStatus(root1);
+    cleanupPids.add(upgraded1.pid);
+    expect(upgraded1.pid).not.toBe(old1.child.pid);
+    expect(upgraded1.buildId).toBe(newBuildId);
+    expect(upgraded1.upgradePending).toBe(false);
+
+    // 3) 兼容版本先暂缓，隧道归零后通过 upgradeQqSyncProxyIfIdle 自动升级（覆盖 QQ 退出离线窗口）
+    const root2 = mkdtempSync(join(tmpdir(), 'wq-idle-'));
+    roots.push(root2);
+    const old2 = await spawnOldStub(root2, 19082, {
+      protocolVersion: QQ_SYNC_CONTROL_VERSION,
+      tunnels: 2,
+    });
+    cleanupPids.add(old2.child.pid!);
+    await ensureQqSyncProxy(root2);
+    expect((await qqSyncStatus(root2)).pid).toBe(old2.child.pid);
+    await expect(upgradeQqSyncProxyIfIdle(root2)).resolves.toBe(false);
+
+    old2.setTunnels(0);
+    const old2Exit = once(old2.child, 'exit');
+    await expect(upgradeQqSyncProxyIfIdle(root2)).resolves.toBe(true);
+    await old2Exit;
+    const upgraded2 = await qqSyncStatus(root2);
+    cleanupPids.add(upgraded2.pid);
+    expect(upgraded2.pid).not.toBe(old2.child.pid);
+    expect(upgraded2.buildId).toBe(newBuildId);
+    expect(upgraded2.upgradePending).toBe(false);
+    // 已切换为最新版本后再次检查直接返回 false
+    await expect(upgradeQqSyncProxyIfIdle(root2)).resolves.toBe(false);
+
+    // 4) 协议不兼容：即使有活跃隧道也立刻升级
+    const root3 = mkdtempSync(join(tmpdir(), 'wq-incompat-'));
+    roots.push(root3);
+    const old3 = await spawnOldStub(root3, 19083, {
+      protocolVersion: QQ_SYNC_CONTROL_VERSION - 1,
+      tunnels: 1,
+    });
+    cleanupPids.add(old3.child.pid!);
+    const old3Exit = once(old3.child, 'exit');
+    await ensureQqSyncProxy(root3);
+    await old3Exit;
+    const upgraded3 = await qqSyncStatus(root3);
+    cleanupPids.add(upgraded3.pid);
+    expect(upgraded3.pid).not.toBe(old3.child.pid);
+    expect(upgraded3.buildId).toBe(newBuildId);
+    expect(upgraded3.upgradePending).toBe(false);
+
+    // 5) 缺少可执行新 worker 时强制升级直接报错，不杀掉正在运行的旧代理
+    const root4 = mkdtempSync(join(tmpdir(), 'wq-missing-worker-'));
+    roots.push(root4);
+    const old4 = await spawnOldStub(root4, 19084, {
+      protocolVersion: QQ_SYNC_CONTROL_VERSION,
+      tunnels: 1,
+    });
+    cleanupPids.add(old4.child.pid!);
+    const missingResources = mkdtempSync(join(tmpdir(), 'qq-sync-empty-res-'));
+    roots.push(missingResources);
+    proc.resourcesPath = missingResources;
+    await expect(upgradeQqSyncProxy(root4)).rejects.toThrow('缺少可执行的 qqSyncWorker.mjs');
+    const stillAlive = await requestProxy<SyncProxyStatus>(old4.config, { op: 'status' }, 500);
+    expect(stillAlive.pid).toBe(old4.child.pid);
+    expect(stillAlive.running).toBe(true);
+  } finally {
+    for (const pid of cleanupPids) {
+      try {
+        process.kill(pid, 'SIGTERM');
+      } catch {
+        /* 已退出 */
+      }
+    }
+    if (previousGlobal === undefined) delete globalThis.__WEQ_QQ_SYNC_BUILD_ID__;
+    else globalThis.__WEQ_QQ_SYNC_BUILD_ID__ = previousGlobal;
+    proc.resourcesPath = previousResourcesPath;
+  }
+}, 20000);

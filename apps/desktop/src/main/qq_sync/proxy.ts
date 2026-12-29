@@ -8,7 +8,7 @@ import {
   parseServerPlain,
   decodedBody,
   inspectRecallPush,
-} from '@weqbot/protocol/qq-sync';
+} from '@weqbot/protocol/qq-sync/proxy';
 import { filterDatalineEchoPush, type DatalineTextEcho } from './dataline_echo';
 import type { RecallJournal } from './recall_journal';
 

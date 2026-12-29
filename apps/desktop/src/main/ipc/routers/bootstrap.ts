@@ -34,6 +34,7 @@ import {
   qqSyncStatus,
   setQqSyncPort,
   setQqSyncProxyEnabled,
+  upgradeQqSyncProxy,
 } from '../../qq_sync/runtime';
 import {
   consumeNotificationClick,
@@ -1351,6 +1352,10 @@ export const bootstrapRouter = router({
   setQqClientSyncPort: procedure
     .input(z.object({ port: z.number().int().min(1).max(65535) }).strict())
     .mutation(({ input }) => setQqSyncPort(requireBootstrap().qqSyncRoot, input.port)),
+
+  restartQqClientSyncProxy: procedure.mutation(() =>
+    upgradeQqSyncProxy(requireBootstrap().qqSyncRoot),
+  ),
 
   /**
    * 空闲自动上锁阈值（分钟）。0 = 关闭自动上锁。渲染层的 AppLockOverlay

@@ -29,6 +29,7 @@ function waitingProxy() {
     connected: false,
     connecting: false,
     running: true,
+    upgradePending: false,
     port: 19082,
     error: '',
     tasks: { pending: 7, error: '等待 QQ 通过代理连接' },
@@ -48,6 +49,7 @@ const mock = vi.hoisted(() => ({
   save: vi.fn(),
   saveMode: vi.fn(),
   decorations: vi.fn(),
+  restartProxy: vi.fn(),
   platform: 'linux',
   sip: false,
   hasQqExe: true,
@@ -89,10 +91,13 @@ vi.mock('../src/renderer/src/trpc/client', () => {
           return (options?: { onSuccess?: () => unknown; onSettled?: () => unknown }) => ({
             mutateAsync: path.at(-1) === 'setQqCapabilityMode' ? mock.saveMode : mock.save,
             reset: () => {},
-            mutate: (input: { enabled: boolean }) => {
-              if (path.at(-1) === 'setProfileDecorationsAutoRefresh') {
+            mutate: (input?: { enabled: boolean }) => {
+              if (path.at(-1) === 'setProfileDecorationsAutoRefresh' && input) {
                 mock.decorations(input);
                 mock.settings.profileDecorationsAutoRefresh = input.enabled;
+              }
+              if (path.at(-1) === 'restartQqClientSyncProxy') {
+                mock.restartProxy();
               }
               void options?.onSuccess?.();
               void options?.onSettled?.();
@@ -129,6 +134,7 @@ beforeEach(() => {
   });
   mock.error.mockClear();
   mock.decorations.mockClear();
+  mock.restartProxy.mockClear();
   mock.saveMode.mockReset().mockImplementation(async ({ mode }: { mode: QqCapabilityMode }) => {
     mock.settings = { ...mock.settings, qqCapabilityMode: mode };
     return { status: 'saved', mode };
@@ -190,9 +196,16 @@ it('完整模式等待连接保留选择，待同步任务在连接卡片上显�
   render();
   expect(card.textContent).toContain('未连接');
   mock.access = ready;
-  mock.proxyStatus = { ...waitingProxy(), connected: true };
+  mock.proxyStatus = { ...waitingProxy(), connected: true, upgradePending: true };
   render();
   expect(card.textContent).toContain('已连接');
+  expect(card.textContent).toContain('代理有新版本待生效');
+  const restartProxyButton = [...card.querySelectorAll('button')].find((button) =>
+    button.textContent?.includes('立即重启代理'),
+  );
+  expect(restartProxyButton).toBeTruthy();
+  await act(async () => restartProxyButton!.click());
+  expect(mock.restartProxy).toHaveBeenCalledOnce();
   expect(host.querySelector('[role="radio"][value="complete"]')?.getAttribute('aria-checked')).toBe(
     'true',
   );

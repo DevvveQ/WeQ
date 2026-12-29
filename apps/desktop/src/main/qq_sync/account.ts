@@ -25,7 +25,12 @@ import {
 import type { RecallJournalEntry } from './recall_journal';
 import type { SyncProxyStatus } from './ipc';
 import { hashDatalineText } from './dataline_echo';
-import { qqSyncRequest, qqSyncRequestIfRunning, subscribeQqLive } from './runtime';
+import {
+  qqSyncRequest,
+  qqSyncRequestIfRunning,
+  subscribeQqLive,
+  upgradeQqSyncProxyIfIdle,
+} from './runtime';
 import type { LiveDeviceSourceInput } from '../message_device_sources';
 import {
   decodeLivePush,
@@ -527,6 +532,8 @@ export class AccountQqSync {
     if (!current) {
       this.stopLive();
       this.options.antiRecall?.setProxyState(false);
+      // QQ 离线导致隧道归零时，趁空闲窗口自动切换先前暂缓的新版代理。
+      void upgradeQqSyncProxyIfIdle(this.options.root).catch(() => undefined);
       return;
     }
     if (

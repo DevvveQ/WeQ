@@ -1,4 +1,4 @@
-import { assertQqFileWriteAllowed, withQqFileWrite } from '@weq/db';
+import { assertQqFileWriteAllowed, withQqFileWrite } from '@weq/db/qq-files';
 /**
  * 原子写小工具：写 `.tmp` 再 `rename` 覆盖目标（同目录 rename 在主流文件系统上是原子的）。
  *

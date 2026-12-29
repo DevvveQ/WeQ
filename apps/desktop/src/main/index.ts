@@ -185,6 +185,7 @@ import { isQqCapabilityMode, type QqCapabilityMode } from '@weq/service/qq-capab
 import {
   cancelApplicationRestart,
   electronHost,
+  isApplicationRestarting,
   migrateLegacyAutostart,
   restartApplication,
 } from './host';
@@ -1927,12 +1928,14 @@ if (hasSingleInstanceLock) {
           }),
         );
         const qqSyncCleanup = (async () => {
+          const restarting = isApplicationRestarting();
           for (const root of qqSyncRoots) markQqSyncClosing(root);
           await Promise.allSettled(
             runtimes.map((runtime) =>
               runtime.run(() => getAppContext().services?.qqClientSync?.dispose()),
             ),
           );
+          if (restarting) return;
           await Promise.all(
             qqSyncRoots.map((root) =>
               shutdownQqSyncIfIdle(root, 1500, { closing: true }).catch((error: unknown) =>

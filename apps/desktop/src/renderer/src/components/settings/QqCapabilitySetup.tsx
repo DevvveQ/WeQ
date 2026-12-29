@@ -372,6 +372,9 @@ function QqCapabilityActions({
       await proxy.refetch();
     },
   });
+  const restartProxy = trpc.bootstrap.restartQqClientSyncProxy.useMutation({
+    onSettled: refresh,
+  });
   const port = Number(portDraft);
   const canSavePort =
     hostProxy && Number.isInteger(port) && port > 0 && port <= 65535 && port !== hostProxy.port;
@@ -728,9 +731,30 @@ function QqCapabilityActions({
               启动 QQ 代理
             </button>
           )}
+          {hostProxy?.running && hostProxy.upgradePending && (
+            <Row
+              label="代理有新版本待生效"
+              desc="已保留当前 QQ 连接，连接空闲后会自动切换，也可立即重启代理。"
+              control={
+                <button
+                  type="button"
+                  className="weq-set-btn"
+                  disabled={changing || savePort.isPending || restartProxy.isPending}
+                  onClick={() => {
+                    savePort.reset();
+                    restartProxy.mutate();
+                  }}
+                >
+                  {restartProxy.isPending ? '正在重启代理…' : '立即重启代理'}
+                </button>
+              }
+            />
+          )}
           {proxy.isError && <p role="alert">无法读取代理状态。</p>}
-          {(hostProxy?.error || savePort.error) && (
-            <p role="alert">{savePort.error?.message ?? hostProxy?.error}</p>
+          {(hostProxy?.error || savePort.error || restartProxy.error) && (
+            <p role="alert">
+              {restartProxy.error?.message ?? savePort.error?.message ?? hostProxy?.error}
+            </p>
           )}
           {hostProxy && (
             <Row
@@ -740,7 +764,10 @@ function QqCapabilityActions({
                   className="weq-set-btn-group"
                   onSubmit={(event) => {
                     event.preventDefault();
-                    if (canSavePort) savePort.mutate({ port });
+                    if (canSavePort) {
+                      restartProxy.reset();
+                      savePort.mutate({ port });
+                    }
                   }}
                 >
                   <input
@@ -755,7 +782,9 @@ function QqCapabilityActions({
                   <button
                     type="submit"
                     className="weq-set-btn"
-                    disabled={!canSavePort || changing || savePort.isPending}
+                    disabled={
+                      !canSavePort || changing || savePort.isPending || restartProxy.isPending
+                    }
                   >
                     保存端口
                   </button>

@@ -40,6 +40,10 @@ export function cancelApplicationRestart(): void {
   applicationRestart = undefined;
 }
 
+export function isApplicationRestarting(): boolean {
+  return Boolean(applicationRestart && !applicationRestart.signal.aborted);
+}
+
 export async function restartApplication(): Promise<void> {
   if (applicationRestart) return;
   const request = new AbortController();

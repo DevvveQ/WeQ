@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, readdirSync, readFileSync, unlinkSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { writeFileAtomicSync } from '@weq/service/atomic-write';
-import type { ObservedPush } from '@weqbot/protocol/qq-sync';
+import type { ObservedPush } from '@weqbot/protocol/qq-sync/proxy';
 
 export interface RecallJournalEntry {
   id: string;

@@ -30,6 +30,8 @@ const closingRoots = new Set<string>();
 const disablingRoots = new Set<string>();
 const enabledByRoot = new Map<string, { enabled: boolean; expiresAt: number }>();
 const expectedBuildIds = new Map<string, string>();
+const deferredUpgradeLogs = new Set<string>();
+const deferredUpgradeRoots = new Set<string>();
 const moduleDir = dirname(fileURLToPath(import.meta.url));
 const runCommand = promisify(execFile);
 
@@ -43,6 +45,17 @@ export function resolveExpectedQqSyncBuildId(entry: string): string | undefined 
   const buildId = readQqSyncBuildId(entry);
   if (buildId) expectedBuildIds.set(entry, buildId);
   return buildId;
+}
+
+function tryResolveExpectedQqSyncBuildId(): string | undefined {
+  if (typeof globalThis.__WEQ_QQ_SYNC_BUILD_ID__ === 'string') {
+    return globalThis.__WEQ_QQ_SYNC_BUILD_ID__;
+  }
+  try {
+    return resolveExpectedQqSyncBuildId(resolveChildWorkerPath('qqSyncWorker.mjs', moduleDir));
+  } catch {
+    return undefined;
+  }
 }
 
 export function markQqSyncClosing(root: string): void {
@@ -228,9 +241,10 @@ async function persistConfig(root: string, config: SyncProxyConfig): Promise<voi
 async function ensureQqSyncController(
   root: string,
   deferListen = false,
-  options?: { allowDisabled?: boolean },
+  options?: { allowDisabled?: boolean; forceUpgrade?: boolean },
 ) {
   const allowDisabled = options?.allowDisabled === true;
+  const forceUpgrade = options?.forceUpgrade === true;
   if (closingRoots.has(root)) throw new Error('QQ 同步代理正在退出');
   const prior = starting.get(root);
   if (prior) return prior;
@@ -247,21 +261,42 @@ async function ensureQqSyncController(
       return current;
     };
     let config = await readFreshConfig();
-    const entry = resolveChildWorkerPath('qqSyncWorker.mjs', moduleDir);
-    const expectedBuildId = resolveExpectedQqSyncBuildId(entry);
+    const expectedBuildId = tryResolveExpectedQqSyncBuildId();
+    const isCompatible = (candidate: SyncProxyStatus | undefined): candidate is SyncProxyStatus =>
+      Boolean(candidate && (candidate.protocolVersion ?? 1) >= QQ_SYNC_CONTROL_VERSION);
     const isCurrent = (candidate: SyncProxyStatus | undefined): boolean =>
-      Boolean(
-        candidate &&
-          (candidate.protocolVersion ?? 1) >= QQ_SYNC_CONTROL_VERSION &&
-          (!expectedBuildId || candidate.buildId === expectedBuildId),
-      );
+      isCompatible(candidate) && (!expectedBuildId || candidate.buildId === expectedBuildId);
     const readStatus = (target: SyncProxyConfig) =>
       requestProxy<SyncProxyStatus>(target, { op: 'status' }, 1000);
     const status = await readStatus(config).catch(() => undefined);
     if (status && isCurrent(status) && !status.stopping) {
       if (closingRoots.has(root)) throw new Error('QQ 同步代理正在退出');
+      deferredUpgradeRoots.delete(root);
       return { config, status };
     }
+    if (status && !status.stopping && !forceUpgrade && isCompatible(status) && status.tunnels > 0) {
+      if (closingRoots.has(root)) throw new Error('QQ 同步代理正在退出');
+      deferredUpgradeRoots.add(root);
+      const deferKey = `${root}:${status.pid}:${status.buildId ?? ''}:${expectedBuildId ?? ''}`;
+      if (!deferredUpgradeLogs.has(deferKey)) {
+        deferredUpgradeLogs.add(deferKey);
+        if (deferredUpgradeLogs.size > 32) {
+          deferredUpgradeLogs.delete(deferredUpgradeLogs.values().next().value!);
+        }
+        getLogger().info('检测到新版 QQ 同步代理，因存在活跃连接暂缓升级', {
+          scope: 'qq-sync',
+          event: 'qq-proxy-upgrade-deferred',
+          pid: status.pid,
+          tunnels: status.tunnels,
+          protocolVersion: status.protocolVersion ?? 1,
+          fromBuildId: status.buildId?.slice(0, 12),
+          toBuildId: expectedBuildId?.slice(0, 12),
+        });
+      }
+      return { config, status };
+    }
+    // 先确认可执行的新 worker 存在，再停止运行中的旧代理，避免产物缺失时破坏性断连。
+    const entry = resolveChildWorkerPath('qqSyncWorker.mjs', moduleDir);
     if (status?.stopping) {
       await waitForControllerExit(root, status.pid);
     } else if (status) {
@@ -269,6 +304,8 @@ async function ensureQqSyncController(
         scope: 'qq-sync',
         event: 'qq-proxy-upgrade',
         pid: status.pid,
+        tunnels: status.tunnels,
+        forced: forceUpgrade,
         fromProtocol: status.protocolVersion ?? 1,
         toProtocol: QQ_SYNC_CONTROL_VERSION,
         fromBuildId: status.buildId?.slice(0, 12),
@@ -313,7 +350,10 @@ async function ensureQqSyncController(
     for (let attempt = 0; attempt < 30; attempt++) {
       await new Promise((resolve) => setTimeout(resolve, 200));
       const current = await readStatus(config).catch(() => undefined);
-      if (current && isCurrent(current)) return { config, status: current };
+      if (current && isCurrent(current)) {
+        deferredUpgradeRoots.delete(root);
+        return { config, status: current };
+      }
     }
     throw new Error(status ? 'QQ 同步代理升级后未就绪' : 'QQ 同步代理控制进程未就绪');
   })();
@@ -337,6 +377,53 @@ export async function ensureQqSyncProxy(root: string): Promise<SyncProxyConfig> 
   if (status.running) return { ...config, port: status.port ?? config.port };
   const { port } = await requestProxy<{ port: number }>(config, { op: 'listen' });
   return { ...config, port };
+}
+
+/** 主动重启并切换 QQ 同步代理到当前构建版本（即使仍存在活跃隧道）。 */
+export async function upgradeQqSyncProxy(root: string): Promise<SyncProxyConfig> {
+  if (closingRoots.has(root)) throw new Error('QQ 同步代理正在退出');
+  if (!isQqSyncProxyEnabled(root)) throw new Error('QQ 代理已关闭');
+  return withControlOp(root, async () => {
+    if (closingRoots.has(root)) throw new Error('QQ 同步代理正在退出');
+    if (!isQqSyncProxyEnabled(root)) throw new Error('QQ 代理已关闭');
+    await starting.get(root)?.catch(() => undefined);
+    const { config, status } = await ensureQqSyncController(root, false, { forceUpgrade: true });
+    if (closingRoots.has(root)) throw new Error('QQ 同步代理正在退出');
+    if (status.running) return { ...config, port: status.port ?? config.port };
+    const { port } = await requestProxy<{ port: number }>(config, { op: 'listen' });
+    return { ...config, port };
+  });
+}
+
+/** 仅在存在暂缓升级且当前隧道已空闲时自动切换到新版代理，正常路径零开销。 */
+export async function upgradeQqSyncProxyIfIdle(root: string): Promise<boolean> {
+  if (
+    !deferredUpgradeRoots.has(root) ||
+    closingRoots.has(root) ||
+    disablingRoots.has(root) ||
+    controlOps.has(root) ||
+    starting.has(root) ||
+    !isQqSyncProxyEnabled(root)
+  )
+    return false;
+  const config = await loadConfig(root).catch(() => undefined);
+  if (!config || config.enabled === false) {
+    deferredUpgradeRoots.delete(root);
+    return false;
+  }
+  const status = await readRunningStatus(config).catch(() => undefined);
+  if (!status || status.stopping) {
+    deferredUpgradeRoots.delete(root);
+    return false;
+  }
+  const expectedBuildId = tryResolveExpectedQqSyncBuildId();
+  if (!expectedBuildId || status.buildId === expectedBuildId) {
+    deferredUpgradeRoots.delete(root);
+    return false;
+  }
+  if (status.tunnels > 0) return false;
+  await ensureQqSyncProxy(root);
+  return true;
 }
 
 export async function setQqSyncProxyEnabled(root: string, enabled: boolean): Promise<void> {
@@ -527,11 +614,24 @@ export async function qqSyncStatus(root: string) {
       port = config.port;
       enabled = config.enabled !== false;
       const status = await requestProxy<SyncProxyStatus>(config, { op: 'status' }, 1000);
+      const expectedBuildId = tryResolveExpectedQqSyncBuildId();
+      const upgradePending = Boolean(
+        status.running && !status.stopping && expectedBuildId && status.buildId !== expectedBuildId,
+      );
+      if (upgradePending) {
+        deferredUpgradeRoots.add(root);
+        if (status.tunnels === 0 && (status.enabled ?? enabled) && !closingRoots.has(root)) {
+          void upgradeQqSyncProxyIfIdle(root).catch(() => undefined);
+        }
+      } else {
+        deferredUpgradeRoots.delete(root);
+      }
       return recordProxyStatus({
         ...status,
         enabled: status.enabled ?? enabled,
         port: status.port ?? port,
         error: status.error ?? '',
+        upgradePending,
       });
     }
   } catch (cause) {
