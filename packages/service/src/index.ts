@@ -1674,3 +1674,25 @@ export {
   sendDebugPacket,
 } from './common/debug_packet_gate';
 export type { SendDebugPacketInput } from './common/debug_packet_gate';
+export {
+  DEFAULT_STARTUP_STABILITY_WINDOW_MS,
+  AutoOnlineCooldownStore,
+  StabilityWindowScheduler,
+} from './common/auto_online_cooldown';
+export type { AutoOnlineCooldownStoreOptions } from './common/auto_online_cooldown';
+export {
+  DEFAULT_AUTO_ONLINE_WINDOW_MS,
+  DEFAULT_AUTO_ONLINE_MAX_EVENTS,
+  runWithOnlineRequestOrigin,
+  currentOnlineRequestOrigin,
+  AutoOnlineCircuitOpenError,
+  AutoOnlineCircuitBreaker,
+  unwrapAutoCircuitBreakerNative,
+  wrapNativeWithAutoCircuitBreaker,
+} from './common/auto_online_circuit_breaker';
+export type {
+  OnlineRequestOrigin,
+  AutoOnlineCircuitSnapshot,
+  AutoOnlineCircuitAcquireResult,
+  AutoOnlineCircuitBreakerOptions,
+} from './common/auto_online_circuit_breaker';

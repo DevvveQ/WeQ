@@ -9,6 +9,11 @@
  */
 
 import type { NtHelperBinding } from '@weq/native';
+import {
+  AutoOnlineCircuitOpenError,
+  runWithBypassedNativeBreaker,
+  type AutoOnlineCircuitBreaker,
+} from '../../common/auto_online_circuit_breaker';
 import { qqCapabilityAllowsOnline, type QqCapabilityMode } from '../../common/qq_capability_mode';
 import { getLogger, logErrorContext } from '../../common/logger';
 import { createNativeSingleFlight } from '../../common/native_single_flight';
@@ -44,6 +49,7 @@ export interface WebCredentialProviderOptions {
   isPtLoginEnabled?: () => boolean;
   resolveClientKey?: () => WebClientKey | null | undefined;
   resolvePid?: () => number;
+  circuitBreaker?: AutoOnlineCircuitBreaker;
 }
 
 const webSkeyReads = createNativeSingleFlight<Awaited<ReturnType<WebNative['ptFetchWebSkey']>>>();
@@ -255,6 +261,7 @@ export class WebCredentialProvider {
   private async readSkey(pid: number, storedClientKey?: WebClientKey): Promise<void> {
     try {
       const mode = this.trackCapabilityMode();
+      const breaker = this.options.circuitBreaker;
       if (qqCapabilityAllowsOnline(mode)) {
         const resolvedClientKey = this.options.resolveClientKey?.();
         const cached = isFreshClientKey(storedClientKey)
@@ -262,11 +269,17 @@ export class WebCredentialProvider {
           : isFreshClientKey(resolvedClientKey)
             ? resolvedClientKey
             : undefined;
-        const key = cached ?? (await fetchClientKey(this.nt, pid, this.uin));
-        const requestKey = JSON.stringify([pid, this.uin]);
-        const result = await webSkeyReads.run(this.nt, requestKey, () =>
-          this.nt.ptFetchWebSkey(this.uin, key.clientKey, key.keyIndex),
-        );
+        breaker?.assertAllowed(pid, 'web-skey');
+        const fetchSkey = async () => {
+          const key = cached ?? (await fetchClientKey(this.nt, pid, this.uin));
+          const requestKey = JSON.stringify([pid, this.uin]);
+          return webSkeyReads.run(this.nt, requestKey, () =>
+            this.nt.ptFetchWebSkey(this.uin, key.clientKey, key.keyIndex),
+          );
+        };
+        const result = await (breaker
+          ? runWithBypassedNativeBreaker(breaker, fetchSkey)
+          : fetchSkey());
         if (this.trackCapabilityMode() !== mode)
           throw new OperationError('QQ 能力档位已变化，已丢弃旧 skey。', 'expected');
         if (!result.success || !result.skey)
@@ -280,7 +293,10 @@ export class WebCredentialProvider {
       } else {
         if (!this.options.isPtLoginEnabled?.())
           throw new OperationError('低档位 pt_login 凭据选项未开启。', 'unavailable');
-        const result = await skeyFromPtLogin(this.nt, pid, this.uin);
+        breaker?.assertAllowed(pid, 'web-skey');
+        const result = await (breaker
+          ? runWithBypassedNativeBreaker(breaker, () => skeyFromPtLogin(this.nt, pid, this.uin))
+          : skeyFromPtLogin(this.nt, pid, this.uin));
         if (this.trackCapabilityMode() !== mode)
           throw new OperationError('QQ 能力档位已变化，已丢弃旧 skey。', 'expected');
         if (!result.success || !result.skey)
@@ -292,10 +308,13 @@ export class WebCredentialProvider {
         this.skeySource = 'pt-login';
       }
     } catch (error) {
-      this.logger[error instanceof OperationError ? 'debug' : 'error'](
-        'failed to preload account skey',
-        { event: 'preload-web-skey-failed', pid, ...logErrorContext(error) },
-      );
+      const expected =
+        error instanceof OperationError || error instanceof AutoOnlineCircuitOpenError;
+      this.logger[expected ? 'debug' : 'error']('failed to preload account skey', {
+        event: 'preload-web-skey-failed',
+        pid,
+        ...logErrorContext(error),
+      });
       throw error;
     }
   }
@@ -327,10 +346,15 @@ export class WebCredentialProvider {
       ptLoginEnabled: this.options.isPtLoginEnabled?.() === true,
     });
     if (!source) throw new OperationError('低档位 pt_login 凭据选项未开启。', 'unavailable');
-    const result =
+    const breaker = this.options.circuitBreaker;
+    breaker?.assertAllowed(pid, `web-pskey:${domain}`);
+    const fetchPskey = () =>
       source === 'oidb'
-        ? await pskeyFromOidb(this.nt, pid, this.uin, domain)
-        : await pskeyFromPtLogin(this.nt, pid, this.uin, domain);
+        ? pskeyFromOidb(this.nt, pid, this.uin, domain)
+        : pskeyFromPtLogin(this.nt, pid, this.uin, domain);
+    const result = await (breaker
+      ? runWithBypassedNativeBreaker(breaker, fetchPskey)
+      : fetchPskey());
     if (this.trackCapabilityMode() !== mode)
       throw new OperationError('QQ 能力档位已变化，已丢弃旧 p_skey。', 'expected');
     if (!result.success || !result.pskey)
@@ -417,10 +441,14 @@ export class WebCredentialProvider {
       if (cookieJar) return { ...base, cookie: qzoneCookieHeader(cookieJar, base) };
       return { ...base, cookie: cookieHeader(base) };
     } catch (error) {
-      this.logger[error instanceof OperationError ? 'debug' : 'error'](
-        'failed to resolve Web domain credential',
-        { event: 'resolve-web-credential-failed', pid, domain, ...logErrorContext(error) },
-      );
+      const expected =
+        error instanceof OperationError || error instanceof AutoOnlineCircuitOpenError;
+      this.logger[expected ? 'debug' : 'error']('failed to resolve Web domain credential', {
+        event: 'resolve-web-credential-failed',
+        pid,
+        domain,
+        ...logErrorContext(error),
+      });
       throw error;
     }
   }

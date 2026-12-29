@@ -4,6 +4,26 @@ import { tmpdir } from 'node:os';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { NtHelperBinding, AppidInfo } from '@weq/native';
 import {
+  AutoOnlineCircuitBreaker,
+  wrapNativeWithAutoCircuitBreaker,
+} from '../src/common/auto_online_circuit_breaker';
+
+const nativeSpies = vi.hoisted(() => ({
+  resolveAppidFromMajorAsync: vi.fn(),
+}));
+
+vi.mock('@weq/native', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@weq/native')>();
+  nativeSpies.resolveAppidFromMajorAsync.mockImplementation((nt, majorPath) =>
+    actual.resolveAppidFromMajorAsync(nt, majorPath),
+  );
+  return {
+    ...actual,
+    resolveAppidFromMajorAsync: nativeSpies.resolveAppidFromMajorAsync,
+  };
+});
+
+import {
   registerSsoSession,
   registerSsoSessionInTurn,
   resolveSsoClientSnapshot,
@@ -139,5 +159,17 @@ describe('running-client registration snapshots', () => {
     unlinkSync(f.major);
     expect(await registerSsoSession(f.nt, f.platform, 42, identity, material)).toBe(false);
     expect(f.setSsoSession).not.toHaveBeenCalled();
+  });
+  it('passes unwrapped raw native binding to resolveAppidFromMajorAsync when wrapped by circuit breaker proxy', async () => {
+    const f = fixture();
+    const breaker = new AutoOnlineCircuitBreaker({ uin: '10001' });
+    const guardedNt = wrapNativeWithAutoCircuitBreaker(f.nt, breaker, () => 42);
+    nativeSpies.resolveAppidFromMajorAsync.mockClear();
+
+    const snapshot = await resolveSsoClientSnapshot(guardedNt, f.platform, 42, identity);
+    expect(snapshot.identity.subAppId).toBe(123);
+    expect(nativeSpies.resolveAppidFromMajorAsync).toHaveBeenCalledOnce();
+    expect(nativeSpies.resolveAppidFromMajorAsync.mock.calls[0]?.[0]).toBe(f.nt);
+    expect(nativeSpies.resolveAppidFromMajorAsync.mock.calls[0]?.[0]).not.toBe(guardedNt);
   });
 });

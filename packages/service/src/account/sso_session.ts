@@ -26,6 +26,7 @@ import { getSignerHints } from '../bootstrap/signer_cache';
 import { getLogger } from '../common/logger';
 import { isCompleteSessionMaterial } from '../common/session_material';
 import { queueSsoWork, ssoWorkState } from './sso_lifecycle';
+import { unwrapAutoCircuitBreakerNative } from '../common/auto_online_circuit_breaker';
 
 type SsoRegistrationPlatform = Pick<
   Platform,
@@ -157,19 +158,20 @@ export async function resolveSsoClientSnapshot(
       throw new Error('运行中 QQ 的 major.node 不可用，无法确认 App ID。');
     if (majorPath) {
       try {
+        const ntKey = unwrapAutoCircuitBreakerNative(nt);
         const key = JSON.stringify([pid, majorPath, wrapperPath]);
         const before = moduleStamp(majorPath);
-        const cached = clientMetadata.get(nt)?.get(key);
+        const cached = clientMetadata.get(ntKey)?.get(key);
         if (before && cached?.stamp === before) info = cached.info;
         else {
-          info = await resolveAppidFromMajorAsync(nt, majorPath);
+          info = await resolveAppidFromMajorAsync(ntKey, majorPath);
           const after = moduleStamp(majorPath);
           if (before !== after) throw new Error('QQ 模块在读取期间发生变化，请稍后重试。');
           if (after) {
-            let entries = clientMetadata.get(nt);
+            let entries = clientMetadata.get(ntKey);
             if (!entries) {
               entries = new Map();
-              clientMetadata.set(nt, entries);
+              clientMetadata.set(ntKey, entries);
             }
             if (entries.size >= 64) entries.clear();
             entries.set(key, { stamp: after, info: { ...info } });

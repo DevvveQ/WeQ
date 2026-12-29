@@ -1,12 +1,15 @@
+import { unwrapAutoCircuitBreakerNative } from './auto_online_circuit_breaker';
+
 /** 只合并同一原生实例的在途读取，不延长凭据有效期，也不保留完成结果。 */
 export function createNativeSingleFlight<T>() {
   const owners = new WeakMap<object, Map<string, Promise<T>>>();
   return {
     run(owner: object, key: string, read: () => Promise<T>): Promise<T> {
-      let requests = owners.get(owner);
+      const target = unwrapAutoCircuitBreakerNative(owner);
+      let requests = owners.get(target);
       if (!requests) {
         requests = new Map();
-        owners.set(owner, requests);
+        owners.set(target, requests);
       }
       const existing = requests.get(key);
       if (existing) return existing;
@@ -18,7 +21,7 @@ export function createNativeSingleFlight<T>() {
       return task;
     },
     forget(owner: object, key: string): void {
-      owners.get(owner)?.delete(key);
+      owners.get(unwrapAutoCircuitBreakerNative(owner))?.delete(key);
     },
   };
 }

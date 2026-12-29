@@ -1090,10 +1090,12 @@ export interface NtHelperBinding {
   /**
    * 初始化成功（登录/绑定完成）时重置发包序号起点（`now + 随机`）。
    *
-   * 与 Lagrange 的固定区间随机起点不同；两个进程仍在推进同一账户的序号带，
-   * 可能与 QQ 本体冲突，暂不做回退。
+   * 传入正数 `minStart`（且不超过安全上界 `0x7000_0000`）时，新起点不低于 `minStart`，
+   * 保证重启/重连后序号单调向前；旧产物会忽略该参数。
    */
-  resetPacketSequence(): number;
+  resetPacketSequence(minStart?: number): number;
+  /** 把发包序号起点设为指定值（诊断用；旧产物可能无此导出）。 */
+  setPacketSequence?(value: number): number;
   /** 当前发包序号（诊断用）。 */
   currentPacketSequence(): number;
 

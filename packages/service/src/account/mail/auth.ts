@@ -1,5 +1,9 @@
 import type { NtHelperBinding } from '@weq/native';
 import { Cookie } from 'tough-cookie';
+import {
+  runWithBypassedNativeBreaker,
+  type AutoOnlineCircuitBreaker,
+} from '../../common/auto_online_circuit_breaker';
 import { MailHttp, type MailResponse, type MailTransport } from './http';
 import { MailFailure, MAIL_VERIFICATION_REQUIRED } from './types';
 import { MAIL_ORIGIN, mailEnvelope, mailUnreadCount, text, type MailObject } from './wire';
@@ -30,6 +34,7 @@ export class MailAuth {
     readonly uin: string,
     private readonly onlinePid: () => number | null,
     transport?: MailTransport,
+    private readonly circuitBreaker?: AutoOnlineCircuitBreaker,
   ) {
     this.transport = transport ?? new MailHttp();
   }
@@ -54,7 +59,12 @@ export class MailAuth {
     if (!/^[1-9]\d{4,19}$/.test(this.uin)) throw new MailFailure('auth', 'QQ 账号无效。');
     const pid = this.onlinePid();
     if (!pid) throw new MailFailure('offline', '请先登录当前账号的 QQ。');
-    const result = await this.nt.ptFetchMailSession(pid, this.uin);
+    this.circuitBreaker?.assertAllowed(pid, 'mail-login');
+    const result = await (this.circuitBreaker
+      ? runWithBypassedNativeBreaker(this.circuitBreaker, () =>
+          this.nt.ptFetchMailSession(pid, this.uin),
+        )
+      : this.nt.ptFetchMailSession(pid, this.uin));
     signal?.throwIfAborted();
     if (this.disposed || this.onlinePid() !== pid)
       throw new MailFailure('auth', 'QQ 账号状态已变化，请重新连接邮箱。');

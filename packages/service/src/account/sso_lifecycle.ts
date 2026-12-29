@@ -1,6 +1,7 @@
 /** Registration and cleanup share one queue for every native binding/PID. */
 
 import type { QqSigningMode } from '@weq/platform';
+import { unwrapAutoCircuitBreakerNative } from '../common/auto_online_circuit_breaker';
 
 export interface SsoWorkState {
   queue: Promise<void>;
@@ -11,10 +12,11 @@ export interface SsoWorkState {
 const work = new WeakMap<object, Map<number, SsoWorkState>>();
 
 export function ssoWorkState(binding: object, pid: number): SsoWorkState {
-  let entries = work.get(binding);
+  const key = unwrapAutoCircuitBreakerNative(binding);
+  let entries = work.get(key);
   if (!entries) {
     entries = new Map();
-    work.set(binding, entries);
+    work.set(key, entries);
   }
   let state = entries.get(pid);
   if (!state) {
