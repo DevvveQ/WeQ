@@ -6,14 +6,15 @@ import type { QqDb } from '../qq_db';
 import { withDatabasePriority } from '../query_schedule';
 import {
   SENDER_NAME_COLUMNS,
-  readSenderNames,
+  type GroupSenderName,
   type GroupSenderNameFilter,
 } from './group_sender_history';
 
 const BATCH = 8192;
 const RECONCILE_MS = 24 * 60 * 60 * 1000;
 const CHECK_MS = 10_000;
-const READER_IDLE_MS = 5000;
+const READER_IDLE_MS = 30_000;
+const MIGRATION_BATCH_SIZE = 5_000;
 
 type Checkpoint = {
   source: string;
@@ -25,6 +26,28 @@ type Checkpoint = {
   rebuilding: boolean;
 };
 
+type ParsedEvidence = { sendTime: bigint; msgId: bigint; msgSeq: bigint };
+
+function parseEvidenceTriple(raw: string): ParsedEvidence {
+  const [t, id, seq] = raw.split(':');
+  return {
+    sendTime: toBigInt(t),
+    msgId: toBigInt(id),
+    msgSeq: toBigInt(seq),
+  };
+}
+
+function toBigInt(raw: unknown): bigint {
+  if (typeof raw === 'bigint') return raw;
+  const text = String(raw ?? '').trim();
+  if (!text) return 0n;
+  try {
+    return BigInt(text);
+  } catch {
+    return 0n;
+  }
+}
+
 export class GroupSenderNameIndex {
   private db?: DatabaseSync;
   private running?: Promise<void>;
@@ -33,6 +56,9 @@ export class GroupSenderNameIndex {
   private readonly searchReaders = new Map<AbortSignal, number>();
   private error?: unknown;
   private readonly stop = new AbortController();
+  private readonly groupIds = new Map<string, number>();
+  private readonly uidIds = new Map<string, number>();
+  private hasLegacyNames = false;
   pending = false;
 
   constructor(
@@ -42,6 +68,8 @@ export class GroupSenderNameIndex {
 
   close() {
     this.stop.abort();
+    this.groupIds.clear();
+    this.uidIds.clear();
     this.db?.close();
     this.db = undefined;
   }
@@ -53,18 +81,215 @@ export class GroupSenderNameIndex {
       'node:sqlite',
     ) as typeof import('node:sqlite');
     const db = new DatabaseSync(this.path);
-    db.exec(`
-      PRAGMA busy_timeout=1000;
-      PRAGMA journal_mode=WAL;
-      CREATE TABLE IF NOT EXISTS state (id INTEGER PRIMARY KEY, checkpoint TEXT);
-      CREATE TABLE IF NOT EXISTS names (
-        groupCode TEXT, uid TEXT, uin TEXT, name TEXT, kind TEXT,
-        first TEXT, last TEXT, generation INTEGER,
-        PRIMARY KEY (uid,groupCode,kind,name)
+    try {
+      db.exec(`
+        PRAGMA busy_timeout=5000;
+        PRAGMA auto_vacuum=INCREMENTAL;
+        PRAGMA journal_mode=WAL;
+        PRAGMA synchronous=NORMAL;
+        PRAGMA journal_size_limit=4194304;
+        CREATE TABLE IF NOT EXISTS state (id INTEGER PRIMARY KEY, checkpoint TEXT);
+        CREATE TABLE IF NOT EXISTS name_dict_group (id INTEGER PRIMARY KEY, val TEXT UNIQUE NOT NULL);
+        CREATE TABLE IF NOT EXISTS name_dict_uid (id INTEGER PRIMARY KEY, val TEXT UNIQUE NOT NULL);
+        CREATE TABLE IF NOT EXISTS names_v2 (
+          uid_id INTEGER NOT NULL,
+          group_id INTEGER NOT NULL,
+          kind INTEGER NOT NULL,
+          name TEXT NOT NULL,
+          uin INTEGER NOT NULL,
+          first_time INTEGER NOT NULL,
+          first_msg_id INTEGER NOT NULL,
+          first_seq INTEGER NOT NULL,
+          last_time INTEGER NOT NULL,
+          last_msg_id INTEGER NOT NULL,
+          last_seq INTEGER NOT NULL,
+          generation INTEGER NOT NULL,
+          PRIMARY KEY (uid_id, group_id, kind, name)
+        ) WITHOUT ROWID;
+      `);
+      this.hasLegacyNames = Boolean(
+        db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='names'").get(),
       );
+      if (this.hasLegacyNames) {
+        try {
+          this.migrateLegacyNames(db);
+        } catch {
+          /* 写锁竞争或磁盘满时保留双读，下次操作续迁 */
+        }
+      } else {
+        this.reclaimPages(db, false);
+      }
+      // 修复旧版本在完成时遗漏将 rebuilding 归零的历史状态。
+      const rawCheckpoint = this.checkpoint(db);
+      if (rawCheckpoint) {
+        try {
+          const parsed = JSON.parse(rawCheckpoint) as Checkpoint;
+          if (parsed.completedAt > 0 && parsed.rebuilding) {
+            this.commit(db, rawCheckpoint, () => {
+              this.save(db, { ...parsed, rebuilding: false, next: null });
+            });
+          }
+        } catch {
+          /* ignore */
+        }
+      }
+      this.db = db;
+      return db;
+    } catch (error) {
+      this.groupIds.clear();
+      this.uidIds.clear();
+      db.close();
+      throw error;
+    }
+  }
+
+  private intern(
+    db: DatabaseSync,
+    cache: Map<string, number>,
+    table: 'name_dict_group' | 'name_dict_uid',
+    val: string,
+  ): number {
+    const cached = cache.get(val);
+    if (cached !== undefined) return cached;
+    const found = db.prepare(`SELECT id FROM ${table} WHERE val=?`).get(val) as
+      | { id: number }
+      | undefined;
+    if (found) {
+      const id = Number(found.id);
+      cache.set(val, id);
+      return id;
+    }
+    const id = Number(db.prepare(`INSERT INTO ${table}(val) VALUES(?)`).run(val).lastInsertRowid);
+    cache.set(val, id);
+    return id;
+  }
+
+  private lookup(
+    db: DatabaseSync,
+    cache: Map<string, number>,
+    table: 'name_dict_group' | 'name_dict_uid',
+    val: string,
+  ): number | undefined {
+    const cached = cache.get(val);
+    if (cached !== undefined) return cached;
+    const found = db.prepare(`SELECT id FROM ${table} WHERE val=?`).get(val) as
+      | { id: number }
+      | undefined;
+    if (!found) return undefined;
+    const id = Number(found.id);
+    cache.set(val, id);
+    return id;
+  }
+
+  private upsertNameStatement(db: DatabaseSync) {
+    return db.prepare(`
+      INSERT INTO names_v2(
+        uid_id, group_id, kind, name, uin,
+        first_time, first_msg_id, first_seq,
+        last_time, last_msg_id, last_seq, generation
+      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
+      ON CONFLICT(uid_id, group_id, kind, name) DO UPDATE SET
+        uin = CASE WHEN excluded.generation <> names_v2.generation OR names_v2.uin = 0 THEN excluded.uin ELSE names_v2.uin END,
+        first_time = CASE WHEN excluded.generation <> names_v2.generation OR (excluded.first_time, excluded.first_msg_id, excluded.first_seq) < (names_v2.first_time, names_v2.first_msg_id, names_v2.first_seq) THEN excluded.first_time ELSE names_v2.first_time END,
+        first_msg_id = CASE WHEN excluded.generation <> names_v2.generation OR (excluded.first_time, excluded.first_msg_id, excluded.first_seq) < (names_v2.first_time, names_v2.first_msg_id, names_v2.first_seq) THEN excluded.first_msg_id ELSE names_v2.first_msg_id END,
+        first_seq = CASE WHEN excluded.generation <> names_v2.generation OR (excluded.first_time, excluded.first_msg_id, excluded.first_seq) < (names_v2.first_time, names_v2.first_msg_id, names_v2.first_seq) THEN excluded.first_seq ELSE names_v2.first_seq END,
+        last_time = CASE WHEN excluded.generation <> names_v2.generation OR (excluded.last_time, excluded.last_msg_id, excluded.last_seq) > (names_v2.last_time, names_v2.last_msg_id, names_v2.last_seq) THEN excluded.last_time ELSE names_v2.last_time END,
+        last_msg_id = CASE WHEN excluded.generation <> names_v2.generation OR (excluded.last_time, excluded.last_msg_id, excluded.last_seq) > (names_v2.last_time, names_v2.last_msg_id, names_v2.last_seq) THEN excluded.last_msg_id ELSE names_v2.last_msg_id END,
+        last_seq = CASE WHEN excluded.generation <> names_v2.generation OR (excluded.last_time, excluded.last_msg_id, excluded.last_seq) > (names_v2.last_time, names_v2.last_msg_id, names_v2.last_seq) THEN excluded.last_seq ELSE names_v2.last_seq END,
+        generation = excluded.generation
     `);
-    this.db = db;
-    return db;
+  }
+
+  /** 分批原子迁移旧 `names` 表到整数化 + 字典化 + WITHOUT ROWID 的 `names_v2`。 */
+  private migrateLegacyNames(db: DatabaseSync): void {
+    const selectBatch = db.prepare(`
+      SELECT rowid, groupCode, uid, uin, name, kind, first, last, generation
+      FROM names
+      ORDER BY rowid ASC
+      LIMIT ?
+    `);
+    const upsert = this.upsertNameStatement(db);
+    const deleteBatch = db.prepare('DELETE FROM names WHERE rowid <= ?');
+    for (;;) {
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        const rows = selectBatch.all(MIGRATION_BATCH_SIZE) as Array<{
+          rowid: number;
+          groupCode: string | null;
+          uid: string;
+          uin: string | null;
+          name: string;
+          kind: string;
+          first: string;
+          last: string;
+          generation: number;
+        }>;
+        if (!rows.length) {
+          db.exec('DROP TABLE names;');
+          db.exec('COMMIT');
+          this.hasLegacyNames = false;
+          this.reclaimPages(db, true);
+          return;
+        }
+        let maxRowid = 0;
+        for (const row of rows) {
+          const rid = Number(row.rowid);
+          if (rid > maxRowid) maxRowid = rid;
+          const uidId = this.intern(db, this.uidIds, 'name_dict_uid', String(row.uid));
+          const groupId = this.intern(
+            db,
+            this.groupIds,
+            'name_dict_group',
+            row.groupCode == null ? '' : String(row.groupCode),
+          );
+          const kindCode = row.kind === 'display' ? 1 : 0;
+          const first = parseEvidenceTriple(String(row.first ?? '0:0:0'));
+          const last = parseEvidenceTriple(String(row.last ?? '0:0:0'));
+          upsert.run(
+            uidId,
+            groupId,
+            kindCode,
+            String(row.name),
+            toBigInt(row.uin),
+            first.sendTime,
+            first.msgId,
+            first.msgSeq,
+            last.sendTime,
+            last.msgId,
+            last.msgSeq,
+            Number(row.generation ?? 1),
+          );
+        }
+        deleteBatch.run(maxRowid);
+        db.exec('COMMIT');
+      } catch (error) {
+        try {
+          db.exec('ROLLBACK');
+        } catch {
+          /* ignore */
+        }
+        this.groupIds.clear();
+        this.uidIds.clear();
+        throw error;
+      }
+    }
+  }
+
+  private reclaimPages(db: DatabaseSync, force: boolean): void {
+    try {
+      const mode = Number(
+        (db.prepare('PRAGMA auto_vacuum').get() as { auto_vacuum: number }).auto_vacuum,
+      );
+      if (mode !== 2) {
+        db.exec('PRAGMA auto_vacuum=INCREMENTAL; VACUUM;');
+      } else if (force) {
+        db.exec(
+          'PRAGMA wal_checkpoint(TRUNCATE); PRAGMA incremental_vacuum; PRAGMA wal_checkpoint(TRUNCATE);',
+        );
+      }
+    } catch {
+      /* 并发读锁或磁盘空间不足时延后回收 */
+    }
   }
 
   private checkpoint(db: DatabaseSync) {
@@ -79,7 +304,13 @@ export class GroupSenderNameIndex {
       if (this.checkpoint(db) === current) write();
       db.exec('COMMIT');
     } catch (error) {
-      db.exec('ROLLBACK');
+      try {
+        db.exec('ROLLBACK');
+      } catch {
+        /* ignore */
+      }
+      this.groupIds.clear();
+      this.uidIds.clear();
       throw error;
     }
   }
@@ -102,7 +333,7 @@ export class GroupSenderNameIndex {
     return this.readerUntil > now || this.searchReaders.size > 0;
   }
 
-  async search(filter: GroupSenderNameFilter) {
+  async search(filter: GroupSenderNameFilter): Promise<GroupSenderName[]> {
     this.stop.signal.throwIfAborted();
     filter.signal?.throwIfAborted();
     const until = Date.now() + READER_IDLE_MS;
@@ -117,7 +348,15 @@ export class GroupSenderNameIndex {
         .finally(() => {
           this.running = undefined;
           this.pending = false;
-          this.checkAfter = this.hasReader() ? Date.now() + CHECK_MS : 0;
+          // 仅在扫描确实完成后才开启 CHECK_MS 节流；未收尾或中途中断时立即允许下次续扫。
+          let completed = false;
+          try {
+            const meta = this.db ? this.checkpoint(this.db) : undefined;
+            completed = Boolean(meta && (JSON.parse(meta) as Checkpoint).completedAt > 0);
+          } catch {
+            completed = false;
+          }
+          this.checkAfter = completed && this.hasReader() ? Date.now() + CHECK_MS : 0;
         });
     }
     const db = this.database();
@@ -129,44 +368,134 @@ export class GroupSenderNameIndex {
       if (this.error) throw this.error;
       return [];
     }
+
     const where: string[] = [];
     const params: Array<string | number> = [];
+    let emptyByDict = false;
     if (filter.senderUid) {
-      where.push('uid=?');
-      params.push(filter.senderUid);
+      const uidId = this.lookup(db, this.uidIds, 'name_dict_uid', filter.senderUid);
+      if (uidId === undefined) emptyByDict = true;
+      else {
+        where.push('n.uid_id=?');
+        params.push(uidId);
+      }
     }
     if (filter.groupCode) {
-      where.push('groupCode=?');
-      params.push(filter.groupCode);
+      const groupId = this.lookup(db, this.groupIds, 'name_dict_group', filter.groupCode);
+      if (groupId === undefined) emptyByDict = true;
+      else {
+        where.push('n.group_id=?');
+        params.push(groupId);
+      }
     }
     if (filter.keyword) {
-      where.push('instr(lower(name),lower(?))>0');
+      where.push('instr(lower(n.name),lower(?))>0');
       params.push(filter.keyword);
     }
-    const subset = `SELECT * FROM names ${where.length ? `WHERE ${where.join(' AND ')}` : ''}`;
-    const order = filter.keyword ? 'length(name),last DESC,' : 'last DESC,';
+
+    if (emptyByDict && !this.hasLegacyNames) {
+      if (this.error) throw this.error;
+      return [];
+    }
+
+    const v2Select = emptyByDict
+      ? ''
+      : `SELECT NULLIF(g.val,'') AS groupCode, u.val AS uid, n.uin AS uin, n.name AS name,
+                CASE WHEN n.kind=1 THEN 'display' ELSE 'nickname' END AS kind,
+                n.first_time, n.first_msg_id, n.first_seq,
+                n.last_time, n.last_msg_id, n.last_seq
+         FROM names_v2 n
+         JOIN name_dict_uid u ON u.id = n.uid_id
+         JOIN name_dict_group g ON g.id = n.group_id
+         ${where.length ? `WHERE ${where.join(' AND ')}` : ''}`;
+
+    const legacyWhere: string[] = [];
+    const legacyParams: Array<string | number> = [];
+    if (this.hasLegacyNames) {
+      if (filter.senderUid) {
+        legacyWhere.push('uid=?');
+        legacyParams.push(filter.senderUid);
+      }
+      if (filter.groupCode) {
+        legacyWhere.push('groupCode=?');
+        legacyParams.push(filter.groupCode);
+      }
+      if (filter.keyword) {
+        legacyWhere.push('instr(lower(name),lower(?))>0');
+        legacyParams.push(filter.keyword);
+      }
+    }
+    const legacySelect = this.hasLegacyNames
+      ? `SELECT groupCode, uid, CAST(uin AS INTEGER) AS uin, name, kind,
+                CAST(substr(first, 1, 20) AS INTEGER) AS first_time,
+                CAST(substr(first, 22, 20) AS INTEGER) AS first_msg_id,
+                CAST(substr(first, 43, 20) AS INTEGER) AS first_seq,
+                CAST(substr(last, 1, 20) AS INTEGER) AS last_time,
+                CAST(substr(last, 22, 20) AS INTEGER) AS last_msg_id,
+                CAST(substr(last, 43, 20) AS INTEGER) AS last_seq
+         FROM names ${legacyWhere.length ? `WHERE ${legacyWhere.join(' AND ')}` : ''}`
+      : '';
+
+    const subset =
+      v2Select && legacySelect ? `${v2Select} UNION ALL ${legacySelect}` : v2Select || legacySelect;
+    const allParams = [
+      ...(v2Select ? params : []),
+      ...(legacySelect ? legacyParams : []),
+      filter.limit,
+      filter.offset ?? 0,
+    ];
+    const order = filter.keyword
+      ? 'length(name), last_time DESC, last_msg_id DESC, last_seq DESC,'
+      : 'last_time DESC, last_msg_id DESC, last_seq DESC,';
     const sql = filter.distinctSenders
       ? `WITH matches AS (${subset}), ranked AS (
-           SELECT *, ROW_NUMBER() OVER (PARTITION BY uid ORDER BY ${order} groupCode,name,kind) AS rank
+           SELECT *, ROW_NUMBER() OVER (PARTITION BY uid ORDER BY ${order} groupCode, name, kind) AS rank
            FROM matches
          )
-         SELECT groupCode,uid,uin,name,kind,first,last FROM ranked WHERE rank=1
-           ORDER BY ${order} groupCode,uid,name,kind LIMIT ? OFFSET ?`
-      : `SELECT groupCode,uid,uin,name,kind,first,last FROM (${subset})
-           ORDER BY ${order} groupCode,uid,name,kind LIMIT ? OFFSET ?`;
-    const rows = db.prepare(sql).all(...params, filter.limit, filter.offset ?? 0);
+         SELECT groupCode, uid, uin, name, kind,
+                first_time, first_msg_id, first_seq,
+                last_time, last_msg_id, last_seq
+         FROM ranked WHERE rank=1
+         ORDER BY ${order} groupCode, uid, name, kind LIMIT ? OFFSET ?`
+      : `SELECT groupCode, uid, uin, name, kind,
+                first_time, first_msg_id, first_seq,
+                last_time, last_msg_id, last_seq
+         FROM (${subset})
+         ORDER BY ${order} groupCode, uid, name, kind LIMIT ? OFFSET ?`;
+
+    const stmt = db.prepare(sql);
+    stmt.setReadBigInts(true);
+    const rows = stmt.all(...allParams) as Array<{
+      groupCode: string | null;
+      uid: string;
+      uin: bigint;
+      name: string;
+      kind: string;
+      first_time: bigint;
+      first_msg_id: bigint;
+      first_seq: bigint;
+      last_time: bigint;
+      last_msg_id: bigint;
+      last_seq: bigint;
+    }>;
     if (!rows.length && this.error) throw this.error;
-    return readSenderNames(
-      rows.map((row) => [
-        row.groupCode == null ? null : String(row.groupCode),
-        String(row.uid),
-        String(row.uin),
-        String(row.name),
-        String(row.kind),
-        String(row.first),
-        String(row.last),
-      ]),
-    );
+    return rows.map((row) => ({
+      groupCode: row.groupCode == null ? null : String(row.groupCode),
+      senderUid: String(row.uid),
+      senderUin: String(row.uin ?? 0n),
+      name: String(row.name),
+      kind: row.kind === 'display' ? 'display' : 'nickname',
+      first: {
+        sendTime: Number(row.first_time),
+        msgId: String(row.first_msg_id),
+        msgSeq: String(row.first_seq),
+      },
+      last: {
+        sendTime: Number(row.last_time),
+        msgId: String(row.last_msg_id),
+        msgSeq: String(row.last_seq),
+      },
+    }));
   }
 
   private async scan() {
@@ -188,7 +517,8 @@ export class GroupSenderNameIndex {
     const highKey = high == null ? null : String(high);
     if (!loaded || loaded.source !== identity) {
       this.commit(db, previous, () => {
-        db.exec('DELETE FROM names');
+        db.exec('DELETE FROM names_v2');
+        if (this.hasLegacyNames) db.exec('DELETE FROM names');
         this.save(db, {
           source: identity,
           generation: 1,
@@ -217,25 +547,27 @@ export class GroupSenderNameIndex {
       );
     }
 
-    const collect = db.prepare(`
-      INSERT INTO names VALUES(?,?,?,?,?,?,?,?)
-      ON CONFLICT(uid,groupCode,kind,name) DO UPDATE SET
-        uin=CASE WHEN excluded.generation<>names.generation OR names.uin='0' THEN excluded.uin ELSE names.uin END,
-        first=CASE WHEN excluded.generation=names.generation THEN min(names.first,excluded.first) ELSE excluded.first END,
-        last=CASE WHEN excluded.generation=names.generation THEN max(names.last,excluded.last) ELSE excluded.last END,
-        generation=excluded.generation
-    `);
+    if (this.hasLegacyNames) {
+      try {
+        this.migrateLegacyNames(db);
+      } catch {
+        /* 写锁竞争或磁盘满时继续扫描，收尾阶段再统一清理 */
+      }
+    }
+    const collect = this.upsertNameStatement(db);
     while (this.hasReader()) {
       signal.throwIfAborted();
       previous = this.checkpoint(db);
       if (!previous) return;
       const state = JSON.parse(previous) as Checkpoint;
       if (state.completedAt || state.source !== identity) return;
-      const rows =
-        state.high === null
-          ? []
-          : await query(
-              `
+      const exhaustedByBounds =
+        state.high === null ||
+        (state.next !== null && state.floor !== null && BigInt(state.next) <= BigInt(state.floor));
+      const rows = exhaustedByBounds
+        ? []
+        : await query(
+            `
         WITH page AS MATERIALIZED (
           SELECT rowid AS cursor,"40027" AS grp,"40020" AS uid,"40033" AS uin,"40011" AS type,
             "40050" AS sent,${nameFields.join(',')},
@@ -249,27 +581,65 @@ export class GroupSenderNameIndex {
         )
         SELECT grp,uid,max(uin),name,kind,min(evidence),max(evidence)
           FROM observations WHERE name<>'' GROUP BY grp,uid,name,kind
-        UNION ALL SELECT min(cursor),NULL,NULL,NULL,NULL,NULL,NULL FROM page
+        UNION ALL SELECT min(cursor),count(*),NULL,NULL,NULL,NULL,NULL FROM page
       `,
-              [
-                BigInt(state.next ?? state.high),
-                ...(state.floor === null ? [] : [BigInt(state.floor)]),
-              ],
-            );
+            [
+              BigInt(state.next ?? state.high!),
+              ...(state.floor === null ? [] : [BigInt(state.floor)]),
+            ],
+          );
       signal.throwIfAborted();
-      const last = rows.pop()?.[0];
+      const sentinel = exhaustedByBounds ? undefined : rows.pop();
+      const last = sentinel?.[0];
+      const scanned = sentinel ? Number(sentinel[1] ?? 0) : 0;
+      const finished = last == null || scanned < BATCH;
       this.commit(db, previous, () => {
-        if (last == null) {
-          if (state.rebuilding)
-            db.prepare('DELETE FROM names WHERE generation<>?').run(state.generation);
-          this.save(db, { ...state, completedAt: Date.now(), next: null });
+        for (const row of rows) {
+          const groupId = this.intern(
+            db,
+            this.groupIds,
+            'name_dict_group',
+            row[0] == null ? '' : String(row[0]),
+          );
+          const uidId = this.intern(db, this.uidIds, 'name_dict_uid', String(row[1] ?? ''));
+          const uin = toBigInt(row[2]);
+          const name = String(row[3] ?? '');
+          const kindCode = String(row[4]) === 'display' ? 1 : 0;
+          const first = parseEvidenceTriple(String(row[5] ?? '0:0:0'));
+          const lastEv = parseEvidenceTriple(String(row[6] ?? '0:0:0'));
+          collect.run(
+            uidId,
+            groupId,
+            kindCode,
+            name,
+            uin,
+            first.sendTime,
+            first.msgId,
+            first.msgSeq,
+            lastEv.sendTime,
+            lastEv.msgId,
+            lastEv.msgSeq,
+            state.generation,
+          );
+        }
+        if (finished) {
+          if (state.rebuilding) {
+            db.prepare('DELETE FROM names_v2 WHERE generation<>?').run(state.generation);
+            if (this.hasLegacyNames) {
+              db.exec('DROP TABLE IF EXISTS names');
+              this.hasLegacyNames = false;
+            }
+          }
+          // 收尾时必须将 rebuilding 归零，并一步写入 completedAt 防止尾页悬挂。
+          this.save(db, { ...state, completedAt: Date.now(), rebuilding: false, next: null });
           return;
         }
-        for (const row of rows)
-          collect.run(...row.map((value) => String(value ?? '0')), state.generation);
         this.save(db, { ...state, next: String(last) });
       });
-      if (last == null && this.checkpoint(db) !== previous) return;
+      if (finished) {
+        if (state.rebuilding) this.reclaimPages(db, true);
+        return;
+      }
       await new Promise<void>((done) => setTimeout(done, 10));
     }
   }
