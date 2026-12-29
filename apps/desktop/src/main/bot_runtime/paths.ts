@@ -1,32 +1,26 @@
 /**
  * daemon 可执行文件与 socket 的路径解析。
  *
- * 三种形态都要能跑，且**不能靠猜**：
+ * 两种形态且**不能靠猜**：
  *
- *   - 打包（electron-builder）：`resources/bot-runtime/weqbot-daemon.mjs`；
- *   - dev（`pnpm dev`）：仓库里 `vendor/weqbot/packages/node/src/daemon-entry.ts`，
- *     用 tsx 直接跑；
- *   - 测试：调用方传 `entry` / `socketPath` 覆盖。
+ *   - 正式打包（electron-builder）：固定入口 `<resources>/resources/weqbot/weq-bot[.exe]`，
+ *     配同目录 `weq-bot.sig` 与 `packages/node/src/daemon.mjs` 清单；必须存在，缺件直接报安装损坏。
+ *   - dev（`pnpm dev`）：优先 `resources/weqbot/weqbot-daemon.mjs`，否则
+ *     `vendor/weqbot/packages/node/src/daemon-entry.ts`（tsx 直跑），保持原授权条件。
  *
  * native 目录直接复用 `@weq/native` 的解析（`WEQ_NATIVE_DIR` → 打包 → dev 上溯），
- * 这样 desktop 和 daemon 永远加载**同一个** `.node`，不会因为两套路径逻辑漂移成
- * 两个不同版本（`subAppId` 不一致会让服务端静默丢弃注册）。
+ * 正式固定宿主和桌面共用安装包里的同一份 `native/<platform>/<arch>/nt_helper.node`。
  */
 
 import { existsSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defaultControlSocketPath } from '@weqbot/control';
 
 const here = dirname(fileURLToPath(import.meta.url));
-
-/**
- * 打包后的入口：`<resourcesPath>/resources/weqbot/weqbot-daemon.mjs`。
- *
- * 走 `resources/**` 这一整棵树的 extraResources（与品牌资源同一套），**不是**
- * `bot-runtime/` —— 那里是 AI 克隆体的产物目录，两者不是一回事。
- */
-const PACKAGED_ENTRY = join('resources', 'weqbot', 'weqbot-daemon.mjs');
+const PACKAGED_HOST_DIR = join('resources', 'weqbot');
+const PACKAGED_DAEMON = join('packages', 'node', 'src', 'daemon.mjs');
+const fixedHostName = process.platform === 'win32' ? 'weq-bot.exe' : 'weq-bot';
 
 /** Electron 的 `process.resourcesPath`（打包后才存在）。 */
 function resourcesPath(): string | undefined {
@@ -34,16 +28,18 @@ function resourcesPath(): string | undefined {
 }
 
 export interface DaemonPaths {
-  /** `node` 可执行文件；dev 下是当前 Node。 */
+  /** 可执行入口：dev 下是 node/Electron；正式打包是固定宿主。 */
   node: string;
   /** 传给 node 的前置参数：dev 下是 `--import tsx`，打包后为空。 */
   nodeArgs: string[];
-  /** 入口脚本（`.mjs` 或 `.ts`）。 */
+  /** 入口脚本（`.mjs` 或 `.ts`）；固定宿主下仅用于 buildId 与诊断。 */
   entry: string;
   /** native 目录（`<root>/<platform>/<arch>`）。 */
   nativeDir: string;
   /** 控制通道 socket。 */
   socketPath: string;
+  /** 正式打包的固定宿主：spawn 时直接执行 node 且不追加 entry 参数。 */
+  fixedHost?: boolean;
 }
 
 export interface ResolveDaemonPathsOptions {
@@ -53,6 +49,16 @@ export interface ResolveDaemonPathsOptions {
   socketPath?: string;
   /** 覆盖 native 平台目录（测试）。 */
   nativeDir?: string;
+  /** 覆盖 Electron resources 根（测试）。 */
+  resourcesPath?: string;
+}
+
+function isFile(path: string): boolean {
+  try {
+    return existsSync(path) && basename(path).length > 0;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -63,7 +69,7 @@ export interface ResolveDaemonPathsOptions {
  */
 export function resolveDaemonPaths(options: ResolveDaemonPathsOptions): DaemonPaths {
   const socketPath = options.socketPath ?? defaultControlSocketPath(options.uin);
-  const nativeDir = options.nativeDir ?? resolveNativePlatformDir();
+  const nativeDir = options.nativeDir ?? resolveNativePlatformDir(options.resourcesPath);
 
   if (options.entry) {
     return {
@@ -75,15 +81,29 @@ export function resolveDaemonPaths(options: ResolveDaemonPathsOptions): DaemonPa
     };
   }
 
-  /** 构建好的单文件产物：打包后在 resourcesPath 下，dev 在仓库的 `resources/`。 */
+  const packaged = options.resourcesPath ?? resourcesPath();
+  // 真正打包态才强制固定宿主；开发态即使 Electron 给了 resourcesPath 也允许源码入口。
+  if (packaged && existsSync(join(packaged, 'app.asar'))) {
+    const hostRoot = resolve(packaged, PACKAGED_HOST_DIR);
+    const host = join(hostRoot, fixedHostName);
+    const proof = join(hostRoot, 'weq-bot.sig');
+    const entry = join(hostRoot, PACKAGED_DAEMON);
+    if (!isFile(host) || !isFile(proof) || !isFile(entry)) {
+      throw new Error(
+        `固定 WeqBot daemon 宿主不完整：需要 ${host}、${proof} 与 ${entry}；请重新安装完整安装包。`,
+      );
+    }
+    return { node: host, nodeArgs: [], entry, nativeDir, socketPath, fixedHost: true };
+  }
+
+  /** 构建好的单文件产物：dev 在仓库的 `resources/`。 */
   const bundled = (candidate: string): DaemonPaths | null =>
     existsSync(candidate)
       ? { node: process.execPath, nodeArgs: [], entry: candidate, nativeDir, socketPath }
       : null;
 
-  const packaged = resourcesPath();
   if (packaged) {
-    const found = bundled(join(packaged, PACKAGED_ENTRY));
+    const found = bundled(join(packaged, PACKAGED_HOST_DIR, 'weqbot-daemon.mjs'));
     if (found) return found;
   }
 
@@ -110,17 +130,17 @@ export function resolveDaemonPaths(options: ResolveDaemonPathsOptions): DaemonPa
   }
 
   throw new Error(
-    `找不到 weqbot daemon 入口。打包产物应位于 ${join(packaged ?? '<resources>', PACKAGED_ENTRY)}；` +
+    `找不到 weqbot daemon 入口。打包产物应位于 ${join(packaged ?? '<resources>', PACKAGED_HOST_DIR, fixedHostName)}；` +
       `开发环境应能从 ${here} 上溯到 vendor/weqbot/packages/node/src/daemon-entry.ts。`,
   );
 }
 
 /** `native/<platform>/<arch>`；与 `@weq/native` 的解析保持一致。 */
-function resolveNativePlatformDir(): string {
+function resolveNativePlatformDir(resourcesOverride?: string): string {
   const override = process.env.WEQ_NATIVE_DIR;
   const candidates: string[] = [];
   if (override) candidates.push(join(override, process.platform, process.arch), override);
-  const packaged = resourcesPath();
+  const packaged = resourcesOverride ?? resourcesPath();
   if (packaged) {
     candidates.push(join(dirname(packaged), 'native', process.platform, process.arch));
     candidates.push(join(packaged, 'native', process.platform, process.arch));

@@ -143,6 +143,10 @@ win:
   extraResources:
     - from: .artifacts/enhancements/win32-${arch}/manifest.json
       to: enhancements/manifest.json
+    - from: ../../native/.installed.json
+      to: native/.installed.json
+    - from: ../../native/pinned.json
+      to: native/pinned.json
   target:
     - target: nsis
       arch:
@@ -189,6 +193,10 @@ linux:
       to: resources/assistant/fonts
     - from: .artifacts/enhancements/linux-${arch}/manifest.json
       to: enhancements/manifest.json
+    - from: ../../native/.installed.json
+      to: native/.installed.json
+    - from: ../../native/pinned.json
+      to: native/pinned.json
   extraFiles:
     - from: ../../LICENSE
       to: LICENSE
@@ -235,6 +243,10 @@ mac:
       to: LICENSE
     - from: ../../native/darwin/${arch}
       to: native/darwin/${arch}
+    - from: ../../native/.installed.json
+      to: native/.installed.json
+    - from: ../../native/pinned.json
+      to: native/pinned.json
     - from: ../../resources/assistant/fonts
       to: resources/assistant/fonts
     - from: .artifacts/enhancements/darwin-${arch}/manifest.json

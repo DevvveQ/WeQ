@@ -19,9 +19,10 @@
  */
 
 import { createHash } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -105,4 +106,95 @@ if (resolve(process.argv[1] ?? '') === fileURLToPath(import.meta.url)) {
   process.stdout.write(
     `[weqbot-daemon] ${(result.size / 1024 / 1024).toFixed(1)} MB → ${result.outfile.replace(`${root}/`, '')}\n`,
   );
+}
+
+/**
+ * 打包 WeQ 内嵌的固定 Bot 宿主（`resources/weqbot/weq-bot[.exe]`）。
+ *
+ * 复用 vendor/weqbot 的纯 JS stage 逻辑，但用 WeQ 自己的 esbuild（子模块在
+ * WeQ 安装时不一定带 node_modules）。不读取签名私钥；正式签名由 release
+ * 步骤的 scripts/sign-host.mjs desktop 一并完成。
+ */
+export async function buildWeqbotHost({
+  platform = process.platform,
+  arch = process.arch,
+  version,
+  stageDir = resolve(root, 'resources', 'weqbot'),
+  nativeDir = resolve(root, 'native', platform, arch),
+  markerFile = resolve(root, 'native', '.installed.json'),
+  pinFile = resolve(root, 'native', 'pinned.json'),
+  webuiDist,
+  skipExecutable = false,
+} = {}) {
+  const hostKeys = JSON.parse(
+    await readFile(join(vendorRoot, 'packages', 'node', 'src', 'host-keys.json'), 'utf8'),
+  );
+  const { createHostStage } = await import(
+    pathToFileURL(join(vendorRoot, 'scripts', 'host-stage.mjs')).href
+  );
+  const resolvedVersion =
+    version ?? JSON.parse(await readFile(join(root, 'package.json'), 'utf8')).version;
+  const shared = {
+    bundle: true,
+    absWorkingDir: vendorRoot,
+    platform: 'node',
+    format: 'esm',
+    target: 'node22',
+    legalComments: 'none',
+    logLevel: 'warning',
+    define: {
+      'process.env.WEQBOT_VERSION': JSON.stringify(resolvedVersion),
+      __WEQBOT_MANIFEST_ROOT_PUBKEY__: JSON.stringify(hostKeys.manifestRootPubkey),
+      __WEQBOT_ALLOW_UNSEALED_HOST__: 'false',
+    },
+    banner: {
+      js: "import { createRequire as __weqbotCreateRequire } from 'node:module'; const require = __weqbotCreateRequire(import.meta.url);",
+    },
+  };
+  const [cli, daemon] = await Promise.all([
+    build({
+      ...shared,
+      entryPoints: [join(vendorRoot, 'packages', 'node', 'src', 'cli.ts')],
+      outfile: join(root, '.weq-host-bundle', 'cli.mjs'),
+      write: false,
+    }),
+    build({
+      ...shared,
+      entryPoints: [join(vendorRoot, 'packages', 'node', 'src', 'daemon-entry.ts')],
+      outfile: join(root, '.weq-host-bundle', 'daemon.mjs'),
+      write: false,
+    }),
+  ]);
+  const cliContents = Buffer.from(cli.outputFiles[0].contents);
+  const daemonRaw = Buffer.from(daemon.outputFiles[0].contents);
+  const bundleId = createHash('sha256').update(daemonRaw).digest('hex');
+  const daemonContents = Buffer.concat([
+    Buffer.from(`globalThis.__WEQBOT_BUNDLE_ID__ = "${bundleId}";\n`),
+    daemonRaw,
+  ]);
+  const layout =
+    platform === 'darwin'
+      ? { base: '../..', hostPrefix: 'resources/weqbot', copyNative: false }
+      : { base: '../../..', hostPrefix: 'resources/resources/weqbot', copyNative: false };
+  const result = createHostStage({
+    stageDir,
+    platform,
+    arch,
+    version: resolvedVersion,
+    cliBundle: cliContents,
+    daemonBundle: daemonContents,
+    ...(webuiDist && existsSync(join(webuiDist, 'index.html')) ? { webuiDist } : {}),
+    nativeFile: join(nativeDir, 'nt_helper.node'),
+    markerFile,
+    pinFile,
+    layout,
+    hostPublicKeys: hostKeys.hostPublicKeys,
+    manifestRootPubkey: hostKeys.manifestRootPubkey,
+    allowUnsealedHost: false,
+    ...(skipExecutable ? { skipExecutable: true } : {}),
+  });
+  return {
+    ...result,
+    outfile: join(stageDir, platform === 'win32' ? 'weq-bot.exe' : 'weq-bot'),
+  };
 }

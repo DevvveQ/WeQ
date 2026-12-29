@@ -260,6 +260,8 @@ export async function assertNativeUnused(root, options = {}) {
 function repoDaemonEntries(repoRoots) {
   return repoRoots.flatMap((dir) => [
     join(dir, 'resources/weqbot/weqbot-daemon.mjs'),
+    join(dir, 'resources/weqbot/weq-bot.exe'),
+    join(dir, 'resources/weqbot/weq-bot'),
     join(dir, 'vendor/weqbot/packages/node/src/daemon-entry.ts'),
   ]);
 }

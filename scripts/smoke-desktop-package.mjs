@@ -13,6 +13,12 @@ const resources = resolve(process.argv[2]);
 const asar = join(resources, 'app.asar');
 const require = createRequire(join(asar, 'package.json'));
 const workerRequire = createRequire(join(resources, 'out/main/ocrWorker.mjs'));
+const fixedHostDir = join(resources, 'resources', 'weqbot');
+const fixedHostName = process.platform === 'win32' ? 'weq-bot.exe' : 'weq-bot';
+assert.ok(existsSync(join(fixedHostDir, fixedHostName)), '缺少固定 Bot 宿主');
+assert.ok(lstatSync(join(fixedHostDir, 'weq-bot.sig')).isFile(), '缺少固定 Bot 宿主证明');
+assert.equal(lstatSync(join(fixedHostDir, 'weq-bot.sig')).size, 64, '固定 Bot 宿主证明长度错误');
+assert.ok(existsSync(join(fixedHostDir, 'packages/node/src/daemon.mjs')), '缺少固定 daemon 入口');
 
 function packagedModule(resolver, name) {
   const file = resolver.resolve(name);

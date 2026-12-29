@@ -40,6 +40,15 @@ export enum InitStatus {
  * `expireTime` is `buildTime + validitySecs`. Local dev builds (no
  * `BUILD_TIMESTAMP`) report `null` for both times and `isDev: true`.
  */
+/** E 的宿主角色能力 ABI v1。 */
+export interface HostCapabilities {
+  apiVersion: number;
+  role: 'none' | 'desktop' | 'web' | 'bot' | 'compat';
+  authenticated: boolean;
+  hostAuthorization: 'local' | 'lease' | 'verified' | 'denied';
+  capabilities: string[];
+}
+
 export interface NativeBuildInfo {
   /**
    * Unix seconds baked in at compile time. **Absent** (undefined) for dev builds —
@@ -875,6 +884,7 @@ export interface NtHelperBinding {
   // --- init / health ---
   beginHostAuth?(publicKey: Buffer): Buffer | null;
   authenticateHost?(nonce: Buffer, signature: Buffer): boolean;
+  getHostCapabilities?(): HostCapabilities;
   getInitStatus(): InitStatus;
   /**
    * Build time / validity window reported by the binary. Absent on older

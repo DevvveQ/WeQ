@@ -16,7 +16,7 @@
 
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, readFileSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync } from 'node:fs';
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
@@ -383,6 +383,46 @@ it('独立模式旧 daemon 不自动重启，保留在线会话', async () => {
     await runtime.shutdown('10002', 'test');
   } finally {
     if (old.exitCode === null && old.signalCode === null) old.kill();
+  }
+});
+
+it('固定宿主模式直接执行宿主且不继承 Node/native 覆盖环境', async () => {
+  if (process.platform === 'win32') return;
+  const launcher = join(dir, 'weq-bot');
+  const envLog = join(dir, 'fixed-host-env.json');
+  await writeFile(
+    launcher,
+    `#!/bin/sh\n` +
+      `${JSON.stringify(process.execPath)} --import tsx -e ` +
+      `"require('node:fs').writeFileSync(process.argv[1], JSON.stringify({args:process.argv.slice(2),native:process.env.WEQBOT_NATIVE_DIR||null,electron:process.env.ELECTRON_RUN_AS_NODE||null,nodeOptions:process.env.NODE_OPTIONS||null}))" ` +
+      `${JSON.stringify(envLog)} "$@"\n` +
+      `exec ${JSON.stringify(process.execPath)} --import tsx ${JSON.stringify(FAKE_DAEMON)} "$@"\n`,
+  );
+  chmodSync(launcher, 0o755);
+  const dummyEntry = join(dir, 'daemon.mjs');
+  await writeFile(dummyEntry, 'export {};\n');
+  const fixed = new BotRuntime({
+    resolvePaths: ({ uin }) => ({
+      node: launcher,
+      nodeArgs: [],
+      entry: dummyEntry,
+      nativeDir: dir,
+      socketPath: socketOf(uin),
+      fixedHost: true,
+    }),
+    connectTimeoutMs: 15_000,
+  });
+  try {
+    const handle = await fixed.ensure('10002');
+    expect(handle.paths.fixedHost).toBe(true);
+    const logged = JSON.parse(await readFile(envLog, 'utf8'));
+    expect(logged.args).toEqual(['--serve', '--account', '10002', '--socket', socketOf('10002')]);
+    expect(logged.native).toBeNull();
+    expect(logged.electron).toBeNull();
+    expect(logged.nodeOptions).toBeNull();
+    await fixed.shutdown('10002', 'test');
+  } finally {
+    fixed.disconnectAll();
   }
 });
 

@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync, copyFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { signHost, verifyHost, webHostName } from './host-proof.mjs';
+import { botHostName, signHost, verifyHost, webHostName } from './host-proof.mjs';
 
 test('宿主签名绑定程序、角色及桌面应用内容', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'weq host proof '));
@@ -32,4 +32,21 @@ test('宿主签名绑定程序、角色及桌面应用内容', (t) => {
   assert.throws(() => verifyHost(root, 'web', keys), /验证失败/);
   writeFileSync(join(root, 'weq-web.sig'), 'short');
   assert.throws(() => verifyHost(root, 'web', keys), /验证失败/);
+});
+
+test('Bot 宿主证明绑定 weq-bot 成品、角色域与摘要', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'weq-bot-host-proof-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+  const keys = [publicKey];
+  const bot = join(root, botHostName);
+  writeFileSync(bot, 'bot fixture');
+  signHost(root, 'bot', privateKey, keys);
+  verifyHost(root, 'bot', keys);
+  writeFileSync(join(root, webHostName), 'web fixture');
+  copyFileSync(join(root, 'weq-bot.sig'), join(root, 'weq-web.sig'));
+  assert.throws(() => verifyHost(root, 'web', keys), /验证失败/);
+  writeFileSync(bot, 'modified bot');
+  assert.throws(() => verifyHost(root, 'bot', keys), /验证失败/);
+  assert.throws(() => signHost(root, 'bot', undefined, keys), /缺少/);
 });

@@ -588,6 +588,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.event_name == 'push' && secrets.GITHUB_TOKEN || '' }}
           WEQ_MAC_SIGNING_MODE: self-signed
+          WEQ_RELEASE_SIGNING_KEY: ${{ secrets.WEQ_RELEASE_SIGNING_KEY }}
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
           DEBUG: electron-builder
 
@@ -731,6 +732,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.event_name == 'push' && secrets.GITHUB_TOKEN || '' }}
           WEQ_MAC_SIGNING_MODE: self-signed
+          WEQ_RELEASE_SIGNING_KEY: ${{ secrets.WEQ_RELEASE_SIGNING_KEY }}
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
           DEBUG: electron-builder
 

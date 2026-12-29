@@ -917,6 +917,14 @@ test('解析本仓库 weqbot daemon 命令行（含空格路径）并排除其�
     ),
     null,
   );
+  const fixedHost = join(repo, 'resources/weqbot/weq-bot');
+  assert.deepEqual(
+    parseRepoWeqbotDaemonCommand(
+      `${fixedHost} --serve --account 1541519346 --socket ${socketPath}`,
+      [repo],
+    ),
+    { entry: fixedHost, uin: '1541519346', socketPath },
+  );
 });
 
 test('更新 native 时仅优雅停止本仓库非独立模式 weqbot daemon，独立模式与混合占用均不误停', async (t) => {
