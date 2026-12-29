@@ -2085,9 +2085,22 @@ export function createQQActionsRouter(
     groupJoinSettings: procedure
       .input(group)
       .query(({ input: i }) => read(i, (s) => s.groupInfo.getJoinInfo(i.groupId))),
-    groupJoinManagement: procedure
-      .input(group)
-      .query(({ input: i }) => read(i, (s) => s.groupModeration.joinValidation(i.groupId))),
+    groupJoinManagement: procedure.input(group).query(({ input: i }) =>
+      read(i, async (s) => {
+        // 0x88D_0 仅对当前已加入的群可用；未入群或服务端不可访问群会返回 result=72。
+        const directory = await s.groupInfo.listGroupDirectory(BigInt(i.groupId));
+        if (resolve(i) !== s) throw new Error('账号已切换，请刷新');
+        if (!directory.some((row) => row.groupCode === String(i.groupId)))
+          return { option: null, question: null };
+        try {
+          return await s.groupModeration.joinValidation(i.groupId);
+        } catch (error) {
+          if (error instanceof Error && /0x88D_0 群资料读取失败（72）/.test(error.message))
+            return { option: null, question: null };
+          throw error;
+        }
+      }),
+    ),
     verifyGroupJoinAnswer: procedure
       .input(group.extend({ question: z.string().max(256), answer: z.string().min(1).max(256) }))
       .mutation(async ({ input: i }) => {

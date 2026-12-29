@@ -40,12 +40,21 @@ vi.mock('../src/renderer/src/im-template/template/primitives', async (importOrig
   };
 });
 const groupEventsEnabledMock = vi.hoisted(() => ({ value: true }));
+const groupJoinManagementQuery = vi.hoisted(() => vi.fn(() => ({ data: undefined })));
+const accountAccessState = vi.hoisted(() => ({
+  config: undefined as { uin: string; configId: string } | undefined,
+  access: undefined as { qqOnline: boolean; attachEnabled: boolean } | undefined,
+}));
+vi.mock('../src/renderer/src/state/view', () => ({
+  useViewState: (select: (state: { openedUin: string | null }) => unknown) =>
+    select({ openedUin: accountAccessState.config?.uin ?? null }),
+}));
 vi.mock('../src/renderer/src/trpc/client', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../src/renderer/src/trpc/client')>()),
   trpc: {
     account: {
-      getAccountConfig: { useQuery: () => ({ data: undefined }) },
-      getGroupAlbumAccessState: { useQuery: () => ({ data: undefined }) },
+      getAccountConfig: { useQuery: () => ({ data: accountAccessState.config }) },
+      getGroupAlbumAccessState: { useQuery: () => ({ data: accountAccessState.access }) },
       groupEvents: {
         getGroupSettings: {
           useQuery: () => ({
@@ -55,7 +64,7 @@ vi.mock('../src/renderer/src/trpc/client', async (importOriginal) => ({
         onJob: { useSubscription: () => undefined },
       },
       qqActions: {
-        groupJoinManagement: { useQuery: () => ({ data: undefined }) },
+        groupJoinManagement: { useQuery: groupJoinManagementQuery },
         groupSelectedTags: { useQuery: () => ({}) },
       },
       contactMetrics: {
@@ -631,6 +640,48 @@ describe('群资料面板', () => {
       expect(document.querySelector('.weq-group-weq-card')).toBeNull();
     } finally {
       groupEventsEnabledMock.value = true;
+    }
+  });
+  it('侧栏与已退出群的完整资料均不发起在线入群验证查询，完整资料保留本地入群问题', () => {
+    groupJoinManagementQuery.mockClear();
+    accountAccessState.config = { uin: '10001', configId: 'source-a' };
+    accountAccessState.access = { qqOnline: true, attachEnabled: true };
+    try {
+      mountPanel(undefined, undefined, {
+        layout: 'sidebar',
+        conversation: {
+          ...CONVERSATION,
+          id: '123456',
+          group: { ...CONVERSATION.group, membershipKnown: true, listed: true },
+        },
+      });
+      expect(groupJoinManagementQuery).toHaveBeenLastCalledWith(
+        expect.objectContaining({ groupId: 123456 }),
+        expect.objectContaining({ enabled: false }),
+      );
+
+      groupJoinManagementQuery.mockClear();
+      mountPanel(undefined, undefined, {
+        layout: 'profile',
+        conversation: {
+          ...CONVERSATION,
+          id: '123456',
+          group: {
+            ...CONVERSATION.group,
+            membershipKnown: true,
+            listed: false,
+            entranceQ: '旧问题',
+          },
+        },
+      });
+      expect(groupJoinManagementQuery).toHaveBeenLastCalledWith(
+        expect.objectContaining({ groupId: 123456 }),
+        expect.objectContaining({ enabled: false }),
+      );
+      expect(metaRow('入群问题')?.querySelector('strong')?.textContent).toBe('旧问题');
+    } finally {
+      accountAccessState.config = undefined;
+      accountAccessState.access = undefined;
     }
   });
 });

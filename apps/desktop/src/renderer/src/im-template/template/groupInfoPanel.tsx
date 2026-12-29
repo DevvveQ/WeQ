@@ -473,7 +473,15 @@ export function GroupInfoPanel({
     memberSearch?.keyword,
   ]);
   const group = conversation.group;
-  const readEntranceQuestion = active && !suspended && !membersOnly && !conversation.generated;
+  const isCurrentMember = !group.membershipKnown || group.listed !== false;
+  // 仅完整资料视图展示入群问题，且 0x88D_0 仅对当前已加入的群可用；侧栏与已退出群不发起在线查询。
+  const readEntranceQuestion =
+    active &&
+    !suspended &&
+    !membersOnly &&
+    layout === 'profile' &&
+    !conversation.generated &&
+    isCurrentMember;
   const { binding } = useGroupReadScope(readEntranceQuestion);
   const entranceQ = useGroupEntranceQuestion(
     conversation.id,

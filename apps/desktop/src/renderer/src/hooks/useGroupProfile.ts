@@ -174,15 +174,15 @@ export function useGroupProfile(
     enabled && local?.groupCode === conversation.id && local.selfJoinedAt && local.selfJoinedAt > 1
       ? local.selfJoinedAt
       : null;
+  const isCurrentMember =
+    !conversation.group.membershipKnown || conversation.group.listed !== false;
   const entranceQ = useGroupEntranceQuestion(
     conversation.id,
     binding,
-    enabled && readEntranceQuestion,
+    enabled && readEntranceQuestion && isCurrentMember,
     local?.entranceQ || conversation.group.entranceQ,
   );
   const knownName = local?.groupName?.trim() || conversation.group.name?.trim();
-  const isCurrentMember =
-    !conversation.group.membershipKnown || conversation.group.listed !== false;
   const cloudName = useQuery({
     queryKey: cardDisplayNameKey(binding, 'group', conversation.id),
     queryFn: () =>
