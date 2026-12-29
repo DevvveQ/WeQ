@@ -146,4 +146,41 @@ describe('account Web credential concurrency and invalidation', () => {
     await rejected;
     await expect(provider.forDomain('vip.qq.com')).resolves.toMatchObject({ pskey: 'new-seed' });
   });
+
+  it('rejects in-flight requireSkey read and drops stale skey when invalidated with includeSkey', async () => {
+    const firstSkey = deferred<{ success: boolean; msg: string; skey: string; cookie: string }>();
+    const ptFetchOidbPskey = vi
+      .fn()
+      .mockResolvedValueOnce(result('old-p'))
+      .mockResolvedValueOnce(result('new-p'));
+    const ptFetchWebSkey = vi
+      .fn()
+      .mockReturnValueOnce(firstSkey.promise)
+      .mockResolvedValueOnce({ success: true, msg: 'ok', skey: 'new-s', cookie: '' });
+    const nt = native({ ptFetchOidbPskey, ptFetchWebSkey });
+    const provider = new WebCredentialProvider(nt, '10001', () => 42);
+
+    const first = provider.forDomain('qun.qq.com', { requireSkey: true });
+    // 等第一轮拿到 old-p 并进入 ptFetchWebSkey 在途等待。
+    await vi.waitFor(() => expect(ptFetchWebSkey).toHaveBeenCalledTimes(1));
+
+    const firstRejected = expect(first).rejects.toThrow('失效');
+    provider.invalidate('qun.qq.com', { includeSkey: true });
+
+    // 第二轮快速拿回新 p_skey 与新 skey，随后第一轮旧 skey 才迟到返回。
+    await expect(provider.forDomain('qun.qq.com', { requireSkey: true })).resolves.toMatchObject({
+      pskey: 'new-p',
+      skey: 'new-s',
+    });
+    firstSkey.resolve({ success: true, msg: 'ok', skey: 'old-s', cookie: '' });
+    await firstRejected;
+
+    // 迟到的旧 skey 不得覆盖已刷新的新 skey。
+    await expect(provider.forDomain('qun.qq.com', { requireSkey: true })).resolves.toMatchObject({
+      pskey: 'new-p',
+      skey: 'new-s',
+    });
+    expect(ptFetchOidbPskey).toHaveBeenCalledTimes(2);
+    expect(ptFetchWebSkey).toHaveBeenCalledTimes(2);
+  });
 });

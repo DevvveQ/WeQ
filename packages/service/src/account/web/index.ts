@@ -28,6 +28,7 @@ import {
   withRetry,
   type WebCredentialProviderOptions,
   type WebCredential,
+  type WebCredentialSource,
   type WebNative,
   type WebTokens,
 } from './credential';
@@ -315,8 +316,7 @@ export class WebQueryService {
     domain: string,
     { needSkey = false }: { needSkey?: boolean } = {},
   ): Promise<WebTokens> {
-    if (needSkey) await this.creds.waitForSkey();
-    const credential = await this.creds.forDomain(domain);
+    const credential = await this.creds.forDomain(domain, { requireSkey: needSkey });
     return {
       skey: needSkey ? credential.skey : '',
       pskey: credential.pskey,
@@ -1405,6 +1405,14 @@ export class WebQueryService {
     );
   }
 
+  /** 需要全局 `skey` 的 Web 接口：取票时按需补齐 `skey`，鉴权失效时连同 `skey` 一起刷新。 */
+  private skeyCredentials(): WebCredentialSource {
+    return {
+      forDomain: (domain) => this.creds.forDomain(domain, { requireSkey: true }),
+      invalidate: (domain) => this.creds.invalidate(domain, { includeSkey: true }),
+    };
+  }
+
   /**
    * 群幸运字符列表（含默认字符与点亮进度）。功能未开启时返回 `closed: true`。
    *
@@ -1414,7 +1422,7 @@ export class WebQueryService {
     groupCode: string,
     options: { start?: number; limit?: number } = {},
   ): Promise<GroupLuckyWordPage> {
-    return withRetry(this.creds, QUN_DOMAIN, (c) =>
+    return withRetry(this.skeyCredentials(), QUN_DOMAIN, (c) =>
       fetchGroupLuckyWordList(c, {
         groupCode,
         ...(options.start !== undefined ? { start: options.start } : {}),
@@ -1427,13 +1435,17 @@ export class WebQueryService {
     domain: string,
     fn: (cred: WebCredential) => Promise<T>,
     beforeSend?: () => void,
+    options?: { requireSkey?: boolean },
   ): Promise<T> {
-    const cred = await this.creds.forDomain(domain);
+    const requireSkey = options?.requireSkey === true;
+    const cred = await this.creds.forDomain(domain, { requireSkey });
     beforeSend?.();
     try {
       return await fn(cred);
     } catch (error) {
-      if (error instanceof WebAuthError) this.creds.invalidate(domain);
+      if (error instanceof WebAuthError) {
+        this.creds.invalidate(domain, { includeSkey: requireSkey });
+      }
       throw error;
     }
   }
@@ -1448,12 +1460,15 @@ export class WebQueryService {
       QUN_DOMAIN,
       (c) => equipGroupLuckyWord(c, groupCode, wordId),
       beforeSend,
+      { requireSkey: true },
     );
   }
 
   /** 抽取一个新的群幸运字符（写操作，不重放）。 */
   async drawGroupLuckyWord(groupCode: string, beforeSend?: () => void) {
-    return this.runWriteOnce(QUN_DOMAIN, (c) => drawGroupLuckyWord(c, groupCode), beforeSend);
+    return this.runWriteOnce(QUN_DOMAIN, (c) => drawGroupLuckyWord(c, groupCode), beforeSend, {
+      requireSkey: true,
+    });
   }
 
   /** 启用 / 关闭群幸运字符功能（写操作，不重放）。 */
@@ -1466,6 +1481,7 @@ export class WebQueryService {
       QUN_DOMAIN,
       (c) => setGroupLuckyWordEnabled(c, groupCode, enabled),
       beforeSend,
+      { requireSkey: true },
     );
   }
 
@@ -1473,9 +1489,7 @@ export class WebQueryService {
   async uploadGroupAlbumImage(params: UploadGroupAlbumImageParams): Promise<{ session: string }> {
     params.signal?.throwIfAborted();
     params.beforeSend?.();
-    await this.creds.waitForSkey();
-    params.signal?.throwIfAborted();
-    const cred = await this.creds.forDomain(QZONE_DOMAIN);
+    const cred = await this.creds.forDomain(QZONE_DOMAIN, { requireSkey: true });
     params.signal?.throwIfAborted();
     if (!cred.skey) throw new OperationError('全局 skey 暂不可用，请稍后重试。', 'unavailable');
     return uploadGroupAlbumImage(cred, params);
