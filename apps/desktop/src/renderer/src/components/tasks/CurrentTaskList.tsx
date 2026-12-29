@@ -5,6 +5,7 @@ import {
   Fragment,
   useContext,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -69,6 +70,11 @@ import {
   taskSourceAction,
 } from './backgroundTaskNavigation';
 import { EmptyState } from '../EmptyState';
+import {
+  CompactTaskLoadingSection,
+  CompactTaskSummary,
+  type CompactTaskFallbackPreview,
+} from './CompactTaskListShell';
 import { TaskProgressDetails } from './TaskProgressDetails';
 import { FlashTaskLog } from './FlashTaskLog';
 import { TaskProgressBar } from './TaskProgressBar';
@@ -134,6 +140,8 @@ export function CurrentTaskList({
   cleanupBinding,
   exportActions,
   archived = false,
+  compactLoadingPreview,
+  onCompactLoadingChange,
 }: {
   exports: UiTask[];
   exportError?: string;
@@ -150,6 +158,8 @@ export function CurrentTaskList({
   cleanupBinding?: { expectedAccountUin: string; expectedAccountConfigId: string } | null;
   exportActions?: ExportTaskActions;
   archived?: boolean;
+  compactLoadingPreview?: CompactTaskFallbackPreview;
+  onCompactLoadingChange?: (loading: boolean) => void;
 }) {
   const { enabled: active } = useQQReadActivity(true, { onlineOnly: false });
   const archive = useTaskArchive(cleanupBinding, active);
@@ -1339,10 +1349,10 @@ export function CurrentTaskList({
     }
   }, [taskFocusId, taskOpenRequest, ordered, layout, setSelected]);
   const loading =
-    loadingExports ||
-    roaming.isLoading ||
-    flash.isLoading ||
-    background.query.isLoading ||
+    Boolean(loadingExports) ||
+    Boolean(active && (roaming.isInitialLoading ?? roaming.isLoading)) ||
+    Boolean(active && (flash.isInitialLoading ?? flash.isLoading)) ||
+    background.loading ||
     !archive.ready;
   const selectedId = ordered.some((item) => item.id === selected) ? selected : null;
   const missingFocusedTask =
@@ -1499,27 +1509,38 @@ export function CurrentTaskList({
       </Fragment>
     );
   };
+  const compactWaiting = layout === 'compact' && !archived && loading && !hasError;
+  useLayoutEffect(() => {
+    if (layout !== 'compact' || archived) return;
+    onCompactLoadingChange?.(compactWaiting);
+  }, [layout, archived, compactWaiting, onCompactLoadingChange]);
   const selectedTask = ordered.find((task) => task.id === selectedId);
   const transfers = ordered.filter((task) => task.transfer);
   const otherTasks = ordered.filter((task) => !task.transfer);
   const ended = paged && !archived ? otherTasks.filter(isEnded) : [];
   const showHeader = !paged && (visibleItems.length > 0 || Boolean(toolbarAction));
-  const list = (
+  const list = compactWaiting ? (
+    <CompactTaskLoadingSection
+      toolbarAction={toolbarAction}
+      onOpenArchivedTasks={onOpenArchivedTasks}
+      preview={compactLoadingPreview}
+    />
+  ) : (
     <section
       className={`weq-current-tasks is-${layout}${!visibleItems.length ? ' is-empty' : ''}`}
+      data-compact-task-count={
+        layout === 'compact' && !archived ? String(visibleItems.length) : undefined
+      }
       aria-label={archived ? '已归档任务列表' : '当前任务列表'}
     >
       {showHeader ? (
         <header ref={observeCompactToolbar} className="weq-current-tasks-head">
           <div className="weq-current-tasks-summary">
-            {visibleItems.length > 0 ? (
-              <span>
-                <span className="weq-number weq-number-inherit">{visibleItems.length}</span> 项任务
-                <NumericText>{running ? `（${running} 项进行中）` : ''}</NumericText>
-              </span>
-            ) : (
-              <span>{archived ? '已归档任务' : '任务'}</span>
-            )}
+            <CompactTaskSummary
+              visibleCount={visibleItems.length}
+              runningCount={running}
+              archived={archived}
+            />
             {toolbarAction}
           </div>
           {!archived &&
@@ -1598,9 +1619,11 @@ export function CurrentTaskList({
           <div className="weq-current-task-list">
             {transfers.length ? (
               <section aria-label="传输">
-                <header className="weq-task-ended-head">
-                  <h3>传输</h3>
-                </header>
+                {layout === 'compact' && visibleItems.length === 1 ? null : (
+                  <header className="weq-task-ended-head">
+                    <h3>传输</h3>
+                  </header>
+                )}
                 {transfers.map(renderRow)}
               </section>
             ) : null}

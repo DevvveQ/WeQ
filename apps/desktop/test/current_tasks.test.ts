@@ -1799,4 +1799,50 @@ describe('统一当前任务', () => {
       act(() => root.unmount());
     }
   });
+
+  it('紧凑菜单加载中保持单槽占位不提前露出部分任务，就绪后一次性提交并通知完成', () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const host = document.createElement('div');
+    const root = createRoot(host);
+    const onLoadingChange = vi.fn();
+    try {
+      act(() =>
+        root.render(
+          h(CurrentTaskList, {
+            exports: [],
+            loadingExports: true,
+            renderExport: () => null,
+            layout: 'compact',
+            toolbarAction: h('button', { type: 'button', 'aria-label': '展开' }),
+            onCompactLoadingChange: onLoadingChange,
+          }),
+        ),
+      );
+      expect(onLoadingChange).toHaveBeenLastCalledWith(true);
+      expect(host.querySelector('.weq-current-tasks.is-loading')).not.toBeNull();
+      expect(host.querySelector('.weq-long-task')).toBeNull();
+      expect(host.querySelector('[aria-label="展开"]')).not.toBeNull();
+
+      act(() =>
+        root.render(
+          h(CurrentTaskList, {
+            exports: [],
+            loadingExports: false,
+            renderExport: () => null,
+            layout: 'compact',
+            toolbarAction: h('button', { type: 'button', 'aria-label': '展开' }),
+            onCompactLoadingChange: onLoadingChange,
+          }),
+        ),
+      );
+      expect(onLoadingChange).toHaveBeenLastCalledWith(false);
+      expect(host.querySelector('.weq-current-tasks.is-loading')).toBeNull();
+      expect(
+        host.querySelector('.weq-current-tasks')?.getAttribute('data-compact-task-count'),
+      ).toBe('3');
+      expect(host.querySelectorAll('.weq-long-task').length).toBe(3);
+    } finally {
+      act(() => root.unmount());
+    }
+  });
 });
