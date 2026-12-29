@@ -25,8 +25,31 @@ export type {
   ForwardRecordTarget,
   MessageCategory,
   ConversationRecordType,
+  MessageFilter,
+  MessageFilterContext,
+  MessageFilterEvaluation,
 } from './account/message_filter';
-export { CONVERSATION_RECORD_TYPES, MESSAGE_CATEGORIES } from './account/message_filter';
+export {
+  CONVERSATION_RECORD_TYPES,
+  MESSAGE_CATEGORIES,
+  compileMessageFilter,
+  evaluateMessageFilter,
+  hasBotMessageFilter,
+  matchesMessageFilter,
+  resolveMessageBotClassification,
+} from './account/message_filter';
+export {
+  BotDetectionService,
+  MessageExclusionTracker,
+  createEmptyBotSourceCounts,
+} from './account/bot_detection';
+export type {
+  BotMessageEvidenceProvider,
+  BotSourceCountMap,
+  ExcludedBotProvenanceEntry,
+  MessageExclusionStats,
+} from './account/bot_detection';
+export type { AnalyticsBotFilterOptions } from './account/analytics_source';
 export { installContentSearchCapture } from './account/content_search_capture';
 export { writeCompositionBundle } from './account/export/composition_export';
 export { fileDigest } from './account/export/archive_resource';

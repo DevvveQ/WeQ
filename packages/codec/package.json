@@ -12,6 +12,7 @@
     "./pinyin-search": "./src/pinyin_search.ts",
     "./qq-client-builds": "./src/qq_client_builds.ts",
     "./client-cluster": "./src/client_cluster.ts",
+    "./bot-source": "./src/bot_source.ts",
     "./proto/*": "./src/proto/*.ts"
   },
   "scripts": {

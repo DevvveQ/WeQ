@@ -158,10 +158,25 @@ export interface GroupMember {
   globalGroupPoint?: number;
   /** `64024`（`specialTitleExpireTime`：专属头衔到期时间戳，`4294967295` 永久）。 */
   specialTitleExpireTime?: number;
+  /** `64027`（`mssVipType`：官方机器人伴随字段常为 1，但普通会员也可能为 1）。 */
+  mssVipType?: number;
   /** `64029`（`autoRemark`：好友备注，无备注时回落昵称快照）。 */
   autoRemark?: string;
   /** `64034`（`memberRealLevel`：真实群等级）。 */
   memberRealLevel?: number;
+}
+
+/** 供机器人来源分类器跨群核验的精简群成员字段。 */
+export interface GroupMemberBotSignal {
+  groupCode: string;
+  uid: string;
+  uin: string;
+  titleDisplay: number | null;
+  mssVipType: number | null;
+  globalGroupLevel: number | null;
+  memberLevel: number | null;
+  memberLevelNull: boolean;
+  privilege: number | null;
 }
 
 /** One group-member search hit (across all groups). */
@@ -202,6 +217,7 @@ const MEMBER_COLUMNS = [
   '64020',
   '64021',
   '64024',
+  '64027',
   '64029',
   '64034',
 ];
@@ -216,6 +232,7 @@ const OPTIONAL_MEMBER_COLUMNS = new Set([
   '64020',
   '64021',
   '64024',
+  '64027',
   '64029',
   '64034',
 ]);
@@ -776,6 +793,48 @@ export class GroupMemberDb {
     return rows.map(rowToMember);
   }
 
+  /**
+   * 扫描全部活跃群成员中命中 `64022 = 310`（官方机器人）的行，用于补充未在 `profile_info_v6`
+   * 留下 `21000.botMark` 的官方机器人与跨群核验。旧库缺列时安全返回空数组。
+   */
+  async listOfficialBotSignals(): Promise<GroupMemberBotSignal[]> {
+    const columns = await this.getColumns();
+    if (!columns.has('64022')) return [];
+    const col = (id: string) => (columns.has(id) ? `"${id}"` : 'NULL');
+    const rows = await this.qq.query(
+      `SELECT "60001","1000","1002",${col('64022')},${col('64027')},${col('64020')},${col('64035')},${col('64017')}
+       FROM group_member3
+       WHERE ${ACTIVE_MEMBERSHIP} AND "64022" = 310`,
+    );
+    return rows.map((row) => rowToMemberBotSignal(row, columns.has('64035')));
+  }
+
+  /**
+   * 按 uid 批量读取跨群成员信号（所有在群记录），用于核查同一账号跨群差异与冲突
+   * （如 A 群 `64022=310`，B 群缺列或存在真实群等级）。
+   */
+  async listMemberBotSignalsByUids(uids: readonly string[]): Promise<GroupMemberBotSignal[]> {
+    const unique = [...new Set(uids.filter((uid) => uid))];
+    if (unique.length === 0) return [];
+    const columns = await this.getColumns();
+    const col = (id: string) => (columns.has(id) ? `"${id}"` : 'NULL');
+    const hasLevelCol = columns.has('64035');
+    const out: GroupMemberBotSignal[] = [];
+    const chunkSize = 400;
+    for (let i = 0; i < unique.length; i += chunkSize) {
+      const chunk = unique.slice(i, i + chunkSize);
+      const placeholders = chunk.map(() => '?').join(',');
+      const rows = await this.qq.query(
+        `SELECT "60001","1000","1002",${col('64022')},${col('64027')},${col('64020')},${col('64035')},${col('64017')}
+         FROM group_member3
+         WHERE ${ACTIVE_MEMBERSHIP} AND "1000" IN (${placeholders})`,
+        chunk,
+      );
+      for (const row of rows) out.push(rowToMemberBotSignal(row, hasLevelCol));
+    }
+    return out;
+  }
+
   close(): void {
     this.qq.close();
   }
@@ -821,10 +880,27 @@ function rowToMember(row: SqlRow): GroupMember {
   if (globalGroupPoint !== null) member.globalGroupPoint = globalGroupPoint;
   const specialTitleExpireTime = toOptionalNumber(row[19]);
   if (specialTitleExpireTime !== null) member.specialTitleExpireTime = specialTitleExpireTime;
-  if (typeof row[20] === 'string' && row[20] !== '') member.autoRemark = row[20];
-  const memberRealLevel = toOptionalNumber(row[21]);
+  const mssVipType = toOptionalNumber(row[20]);
+  if (mssVipType !== null) member.mssVipType = mssVipType;
+  if (typeof row[21] === 'string' && row[21] !== '') member.autoRemark = row[21];
+  const memberRealLevel = toOptionalNumber(row[22]);
   if (memberRealLevel !== null) member.memberRealLevel = memberRealLevel;
   return member;
+}
+
+function rowToMemberBotSignal(row: SqlRow, hasLevelCol: boolean): GroupMemberBotSignal {
+  const memberLevel = toOptionalNumber(row[6]);
+  return {
+    groupCode: String(row[0] ?? ''),
+    uid: String(row[1] ?? ''),
+    uin: row[2] === null || row[2] === undefined ? '' : String(row[2]),
+    titleDisplay: toOptionalNumber(row[3]),
+    mssVipType: toOptionalNumber(row[4]),
+    globalGroupLevel: toOptionalNumber(row[5]),
+    memberLevel,
+    memberLevelNull: hasLevelCol && (row[6] === null || row[6] === undefined),
+    privilege: toOptionalNumber(row[7]),
+  };
 }
 
 /** 缺列时查询会填 `NULL`，不能把它当成 `0`（`0` 有「全部不显示」的语义）。 */

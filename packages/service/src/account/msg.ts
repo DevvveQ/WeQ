@@ -67,13 +67,16 @@ import type { AntiRecallService } from './anti_recall';
 import type { ExportSkippedRanges } from './export/message_source';
 import {
   compileMessageFilter,
+  hasBotMessageFilter,
   isChatVideoAttachment,
   isChatImageFilePreview,
   matchesMessageFilter,
   messageSearchText,
   messageSelectionKey,
   type MessageFilter,
+  type MessageFilterContext,
 } from './message_filter';
+import { BotDetectionService } from './bot_detection';
 import type { GapFetchedMessage } from './gap_history';
 import { elementsToText } from './export/element_text';
 import { sourceStamp } from './export/resume';
@@ -233,6 +236,23 @@ export class MsgService {
   exportGroupMessages?: (groupCode: string, pageSize: number) => AsyncGenerator<RenderGroupMsg>;
   exportJournal?: import('./export/message_journal').MessageJournal;
   exportFetchForward?: (resId: string) => Promise<import('./forward').FetchedForwardRecord[]>;
+  exportFilterContext?: MessageFilterContext;
+  onExportExclusionStats?: (stats: import('./bot_detection').MessageExclusionStats) => void;
+  private botFilterContextProvider?: () => Promise<MessageFilterContext>;
+  private botDetector?: BotDetectionService;
+
+  setBotFilterContextProvider(provider?: () => Promise<MessageFilterContext>): void {
+    this.botFilterContextProvider = provider;
+  }
+
+  async resolveBotFilterContext(filter?: MessageFilter): Promise<MessageFilterContext | undefined> {
+    if (!hasBotMessageFilter(filter)) return undefined;
+    if (this.botFilterContextProvider) {
+      return this.botFilterContextProvider().catch(() => undefined);
+    }
+    this.botDetector ??= new BotDetectionService(this.session);
+    return this.botDetector.filterContext().catch(() => undefined);
+  }
 
   constructor(
     private readonly session: AccountSession,
@@ -249,7 +269,7 @@ export class MsgService {
     signal?: AbortSignal,
     salvage = this.salvage,
   ): MsgService {
-    return new MsgService(
+    const next = new MsgService(
       this.session,
       this.deleted,
       this.antiRecall,
@@ -258,6 +278,8 @@ export class MsgService {
       signal,
       this.datalineSent,
     );
+    next.setBotFilterContextProvider(this.botFilterContextProvider);
+    return next;
   }
 
   exportDatabasePath(kind: 'group' | 'c2c', conv: string): string {
@@ -542,10 +564,11 @@ export class MsgService {
     signal?: AbortSignal,
   ) {
     const resolvedFilter = await this.resolveBrowseFilter(kind, conv, filter);
+    const botContext = await this.resolveBotFilterContext(resolvedFilter);
     if (resolvedFilter.regex && resolvedFilter.keyword) {
       const plain = { ...resolvedFilter, keyword: undefined, regex: false };
       const recalls = await this.recallMapFor(kind, conv);
-      const matches = compileMessageFilter(plain);
+      const matches = compileMessageFilter(plain, botContext);
       return withMessageRegex(
         resolvedFilter.keyword,
         async (match) => {
@@ -689,7 +712,8 @@ export class MsgService {
     let hasMore = true;
     const recalls = await this.recallMapFor(kind, conv);
     const keyword = filter.keyword?.toLocaleLowerCase();
-    const matches = compileMessageFilter({ ...filter, keyword: undefined });
+    const botContext = await this.resolveBotFilterContext(filter);
+    const matches = compileMessageFilter({ ...filter, keyword: undefined }, botContext);
     let scannedTime: number | undefined;
     while (items.length < limit && scanned < 5000) {
       // 首屏先取小批候选。有命中就返回，稀疏时继续用常规批次推进。
@@ -898,10 +922,11 @@ export class MsgService {
     if (descending) merged.reverse();
     const window = merged.slice(0, 300);
     const hidden = new Set(this.getHiddenDeletedMsgIds(kind, conv));
+    const botContext = await this.resolveBotFilterContext(filter);
     const items = window.filter(
       (message) =>
         !hidden.has(String(message.msgId)) &&
-        matchesMessageFilter(message, filter) &&
+        matchesMessageFilter(message, filter, undefined, undefined, botContext) &&
         (filter.start === undefined || Number(message.sendTime) >= filter.start) &&
         (filter.end === undefined || Number(message.sendTime) <= filter.end) &&
         message.elements.some(

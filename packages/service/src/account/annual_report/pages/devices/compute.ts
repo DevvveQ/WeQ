@@ -1,4 +1,10 @@
-import type { ClientClusterCounts, ClientClusterTally, PeerClusterTally } from '@weq/db';
+import {
+  emptyBotSourceCounts,
+  type BotSourceCounts,
+  type ClientClusterCounts,
+  type ClientClusterTally,
+  type PeerClusterTally,
+} from '@weq/db';
 import type { PageAvailability, ReportPageDefinition, ReportQueries } from '../../types';
 import { reportTimePhrase, reportYearUnixRange } from '../../time';
 import type {
@@ -33,19 +39,41 @@ function emptyTally(): ClientClusterTally {
   return { totals: emptyCounts(), peers: [] };
 }
 
+function normalizeBotBySource(
+  raw: Partial<BotSourceCounts> | undefined,
+  botTotal: number,
+): BotSourceCounts | undefined {
+  if (botTotal <= 0 && !raw) return undefined;
+  const counts: BotSourceCounts = {
+    'third-party': Number(raw?.['third-party'] ?? 0) || 0,
+    xiaoq: Number(raw?.xiaoq ?? 0) || 0,
+    'official-other': Number(raw?.['official-other'] ?? 0) || 0,
+    'unknown-bot': Number(raw?.['unknown-bot'] ?? 0) || 0,
+  };
+  const sum =
+    counts['third-party'] + counts.xiaoq + counts['official-other'] + counts['unknown-bot'];
+  if (botTotal > sum) {
+    counts['unknown-bot'] += botTotal - sum;
+  }
+  return counts;
+}
+
 function normalizeClusterTally(
   tally: Partial<ClientClusterTally> | null | undefined,
 ): ClientClusterTally {
   if (!tally) return emptyTally();
   const totals = tally.totals;
+  const bot = Number(totals?.bot ?? 0) || 0;
+  const botBySource = normalizeBotBySource(tally.botBySource, bot);
   return {
     totals: {
       android: Number(totals?.android ?? 0) || 0,
       ios: Number(totals?.ios ?? 0) || 0,
       desktop: Number(totals?.desktop ?? 0) || 0,
-      bot: Number(totals?.bot ?? 0) || 0,
+      bot,
     },
     peers: Array.isArray(tally.peers) ? tally.peers : [],
+    ...(botBySource ? { botBySource } : {}),
   };
 }
 
@@ -205,6 +233,23 @@ export const devicesPage: ReportPageDefinition<DevicesPageData> = {
     // 群聊的桌面端覆盖率较低，命中条数单列，不混入私聊占比。
     const clusterTotal = c2cTotal;
     const botTotal = c2c.totals.bot + group.totals.bot;
+    let botBySource: BotSourceCounts | undefined;
+    if (botTotal > 0) {
+      botBySource = emptyBotSourceCounts();
+      for (const part of [c2c.botBySource, group.botBySource]) {
+        if (!part) continue;
+        botBySource['third-party'] += part['third-party'];
+        botBySource.xiaoq += part.xiaoq;
+        botBySource['official-other'] += part['official-other'];
+        botBySource['unknown-bot'] += part['unknown-bot'];
+      }
+      const sum =
+        botBySource['third-party'] +
+        botBySource.xiaoq +
+        botBySource['official-other'] +
+        botBySource['unknown-bot'];
+      if (botTotal > sum) botBySource['unknown-bot'] += botTotal - sum;
+    }
     const { friendCounts, friendTotal, multiDeviceFriendCount } = summarizePeers(c2c.peers);
 
     const clusters: DevicesClusterItem[] = CLUSTER_META.map(({ key, label }) => {
@@ -230,6 +275,7 @@ export const devicesPage: ReportPageDefinition<DevicesPageData> = {
       c2cTotal,
       groupTotal,
       botTotal,
+      ...(botBySource ? { botBySource } : {}),
       friendTotal,
       multiDeviceFriendCount,
       clusters,

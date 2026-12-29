@@ -1,4 +1,14 @@
-import { parsePokeParties, TipGroupElementType } from '@weq/codec';
+import {
+  classifyBotAccount,
+  classifyBotMessage,
+  matchBotUinRange,
+  parsePokeParties,
+  TipGroupElementType,
+  type BotSourceClassification,
+  type ConfirmedBotSourceKind,
+  type OfflineClientClusterHint,
+  type OfflineClientClusterKind,
+} from '@weq/codec';
 import type { RenderElement } from './msg_view';
 import { elementsToText } from './export/element_text';
 import { parseArkData } from '../common/arkCards';
@@ -55,6 +65,36 @@ export interface MessageFilter {
   recordType?: ConversationRecordType;
   keyword?: string;
   category?: MessageCategory;
+  /** 是否主动排除所有被判定为机器人的消息（保留完整来源分类依据供统计）。 */
+  excludeBots?: boolean;
+  /** 仅主动排除指定来源的机器人消息（如仅排除第三方或未知来源，保留小Q）。 */
+  excludeBotSources?: ConfirmedBotSourceKind[];
+  /** 仅保留指定来源的机器人消息（用于定向排查机器人发言）。 */
+  onlyBotSources?: ConfirmedBotSourceKind[];
+}
+
+export interface MessageFilterContext {
+  /** 发送者 uid（或 `uin:<qq>`）→ 统一机器人来源分类映射。 */
+  botClassifications?: ReadonlyMap<string, BotSourceClassification>;
+  /** 经人类客户端证据核验、已排除机器人候选号段误标的普通用户 uid（或 `uin:<qq>`）集合。 */
+  clearedHumanUids?: ReadonlySet<string>;
+  /** 为 true 时表示 `botClassifications` 来自完整融合扫描，未命中的宽号段不再退回纯 UIN 猜测。 */
+  botDirectoryAuthoritative?: boolean;
+  /** 可选自定义消息级机器人判定（优先于映射表查表）。 */
+  resolveBotClassification?: (message: FilterableMessage) => BotSourceClassification | null;
+}
+
+export function hasBotMessageFilter(filter?: MessageFilter): boolean {
+  return Boolean(
+    filter?.excludeBots || filter?.excludeBotSources?.length || filter?.onlyBotSources?.length,
+  );
+}
+
+export interface MessageFilterEvaluation {
+  matched: boolean;
+  /** 未命中时的具体原因：区分机器人主动排除与其他筛选条件。 */
+  reason?: 'bot-excluded' | 'bot-source-mismatch' | 'other-filter';
+  botClassification?: BotSourceClassification | null;
 }
 
 interface FilterableMessage {
@@ -65,6 +105,84 @@ interface FilterableMessage {
   senderUid: string;
   senderUin: string | bigint;
   elements: RenderElement[];
+  /** 可选：消息自身已附带的机器人来源分类结果。 */
+  botClassification?: BotSourceClassification | null;
+  /** 可选：实时来源标识（如 `from_appid=3091`）。 */
+  deviceSource?: {
+    fromAppId?: number;
+    fromInstId?: number;
+    liveCluster?: OfflineClientClusterKind;
+    sentFromWeq?: true;
+  } | null;
+  /** 可选：离线 `40801` 推断提示（含 `botSource` / `botType` / `rawBotType`）。 */
+  offlineDeviceHint?: OfflineClientClusterHint | null;
+  offlineDeviceCluster?: OfflineClientClusterKind | null;
+}
+
+export function resolveMessageBotClassification(
+  message: FilterableMessage,
+  context?: MessageFilterContext,
+): BotSourceClassification | null {
+  if (context?.resolveBotClassification) {
+    return context.resolveBotClassification(message);
+  }
+  if (message.botClassification) return message.botClassification;
+
+  const uid = typeof message.senderUid === 'string' ? message.senderUid.trim() : '';
+  const uinStr = String(message.senderUin ?? '').trim();
+  const map = context?.botClassifications;
+  const cleared = context?.clearedHumanUids;
+  const senderClassification =
+    (uid ? map?.get(uid) : undefined) ??
+    (uinStr && uinStr !== '0' ? map?.get(`uin:${uinStr}`) : undefined) ??
+    null;
+  const explicitlyClearedHuman =
+    (senderClassification !== null && !senderClassification.isBot) ||
+    Boolean(
+      (uid && cleared?.has(uid)) || (uinStr && uinStr !== '0' && cleared?.has(`uin:${uinStr}`)),
+    );
+
+  const hasMsgSignal =
+    message.deviceSource?.fromAppId === 3091 ||
+    message.deviceSource?.liveCluster === 'bot' ||
+    message.offlineDeviceHint?.kind === 'bot' ||
+    message.offlineDeviceCluster === 'bot';
+
+  if (hasMsgSignal) {
+    const hint = message.offlineDeviceHint;
+    const offlineBotExt =
+      hint?.kind === 'bot'
+        ? {
+            present: true,
+            rawBotType: hint.rawBotType ?? hint.botType,
+          }
+        : null;
+    return classifyBotMessage({
+      message: {
+        fromAppId: message.deviceSource?.fromAppId ?? null,
+        fromInstId: message.deviceSource?.fromInstId ?? null,
+        liveCluster: message.deviceSource?.liveCluster ?? null,
+        offlineBotExt,
+        offlineCluster: message.offlineDeviceCluster ?? hint?.kind ?? null,
+        sentFromWeq: message.deviceSource?.sentFromWeq,
+      },
+      senderClassification: senderClassification?.isBot ? senderClassification : null,
+    });
+  }
+
+  if (explicitlyClearedHuman) return senderClassification ?? null;
+  if (senderClassification) return senderClassification;
+  if (uinStr && uinStr !== '0') {
+    // 当调用方已提供完整融合目录时，禁止对未命中宽号段（3889/401）重新触发纯 UIN 猜测，
+    // 仅允许精确官方固定号（如 66600000 小Q / 2854196310 Q群管家）兜底。
+    if (context?.botDirectoryAuthoritative) {
+      const rule = matchBotUinRange(uinStr);
+      if (rule?.kind !== 'exact') return null;
+    }
+    const uinOnly = classifyBotAccount({ profile: { uid, uin: uinStr } });
+    if (uinOnly.isBot) return uinOnly;
+  }
+  return null;
 }
 
 export function messageSelectionKey(
@@ -78,11 +196,12 @@ export function messageSelectionKey(
 
 export function compileMessageFilter(
   filter?: MessageFilter,
+  context?: MessageFilterContext,
 ): (message: FilterableMessage) => boolean {
   const snapshot = filter ? { ...filter } : undefined;
   const ids = filter?.messageIds ? new Set(filter.messageIds) : undefined;
   const senders = filter?.senders ? new Set(filter.senders) : undefined;
-  return (message) => matchesMessageFilter(message, snapshot, ids, senders);
+  return (message) => matchesMessageFilter(message, snapshot, ids, senders, context);
 }
 
 export function messageSearchText(elements: RenderElement[]): string {
@@ -310,29 +429,56 @@ function matchesSenderTargets(message: FilterableMessage, targets: ReadonlySet<s
   return hasNoPersonalSender(message) && matchesUnattributedGrayTipActor(message.elements, targets);
 }
 
-export function matchesMessageFilter(
+export function evaluateMessageFilter(
   message: FilterableMessage,
   filter?: MessageFilter,
   selectedIds?: ReadonlySet<string>,
   selectedSenders?: ReadonlySet<string>,
-): boolean {
-  if (!filter) return true;
+  context?: MessageFilterContext,
+): MessageFilterEvaluation {
+  if (!filter) return { matched: true };
   if (filter.messageIds !== undefined) {
     const key = messageSelectionKey(message);
-    if (key === null || !(selectedIds ?? new Set(filter.messageIds)).has(key)) return false;
+    if (key === null || !(selectedIds ?? new Set(filter.messageIds)).has(key)) {
+      return { matched: false, reason: 'other-filter' };
+    }
+  }
+  if (filter.excludeBots || filter.excludeBotSources?.length || filter.onlyBotSources?.length) {
+    const bot = resolveMessageBotClassification(message, context);
+    const botSource = bot?.isBot && bot.source !== 'human' ? bot.source : null;
+    if (filter.excludeBots && bot?.isBot) {
+      return { matched: false, reason: 'bot-excluded', botClassification: bot };
+    }
+    if (
+      filter.excludeBotSources?.length &&
+      botSource &&
+      filter.excludeBotSources.includes(botSource)
+    ) {
+      return { matched: false, reason: 'bot-excluded', botClassification: bot };
+    }
+    if (filter.onlyBotSources?.length) {
+      if (!botSource || !filter.onlyBotSources.includes(botSource)) {
+        return { matched: false, reason: 'bot-source-mismatch', botClassification: bot };
+      }
+    }
   }
   if (filter.sender || filter.senderUin) {
     const singleTargets = new Set(
       [filter.sender, filter.senderUin].filter((v): v is string => Boolean(v && v !== '0')),
     );
-    if (singleTargets.size && !matchesSenderTargets(message, singleTargets)) return false;
+    if (singleTargets.size && !matchesSenderTargets(message, singleTargets)) {
+      return { matched: false, reason: 'other-filter' };
+    }
   }
   if (filter.senders?.length) {
     const senders = selectedSenders ?? new Set(filter.senders);
-    if (!matchesSenderTargets(message, senders)) return false;
+    if (!matchesSenderTargets(message, senders)) {
+      return { matched: false, reason: 'other-filter' };
+    }
   }
-  if (filter.recordType && !matchesConversationRecordType(message.elements, filter.recordType))
-    return false;
+  if (filter.recordType && !matchesConversationRecordType(message.elements, filter.recordType)) {
+    return { matched: false, reason: 'other-filter' };
+  }
   const { category } = filter;
   if (category) {
     const { elements } = message;
@@ -346,12 +492,23 @@ export function matchesMessageFilter(
                 categoryOf(element) === category ||
                 (category === 'image' && isChatImageFilePreview(element)),
             );
-    if (!matches) return false;
+    if (!matches) return { matched: false, reason: 'other-filter' };
   }
   if (
     filter.keyword &&
     !messageSearchText(message.elements).includes(filter.keyword.toLocaleLowerCase())
-  )
-    return false;
-  return true;
+  ) {
+    return { matched: false, reason: 'other-filter' };
+  }
+  return { matched: true };
+}
+
+export function matchesMessageFilter(
+  message: FilterableMessage,
+  filter?: MessageFilter,
+  selectedIds?: ReadonlySet<string>,
+  selectedSenders?: ReadonlySet<string>,
+  context?: MessageFilterContext,
+): boolean {
+  return evaluateMessageFilter(message, filter, selectedIds, selectedSenders, context).matched;
 }

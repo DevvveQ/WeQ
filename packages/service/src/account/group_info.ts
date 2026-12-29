@@ -3,6 +3,9 @@
  */
 
 import { join } from 'node:path';
+import { matchBotUinRange, type ConfirmedBotSourceKind } from '@weq/codec';
+import { BotDetectionService, type MessageExclusionStats } from './bot_detection';
+import type { MessageFilterContext } from './message_filter';
 import { JsonStore } from '../common/json_store';
 import { parseArkData } from '../common/arkCards';
 import { randomUUID } from 'node:crypto';
@@ -262,6 +265,8 @@ export interface GroupStatsReport {
   timeline: GroupStatsTimeline;
   /** 区间周序列（周一起点），成员卡 sparkline 与选中区间对齐。 */
   weeks: string[];
+  /** 去重丢弃与机器人主动排除的分离统计（开启机器人过滤或存在去重副本时返回）。 */
+  exclusionStats?: MessageExclusionStats;
 }
 
 /** 入群批次的类型与纯函数在 ./join_batches，这里只做转出。 */
@@ -390,6 +395,27 @@ const OWN_ADMIN_PERMISSION_TTL_MS = 5 * 60_000;
 
 export class GroupInfoService {
   private joins?: JsonStore<MemberJoin[]>;
+  private botFilterContextProvider?: () => Promise<MessageFilterContext>;
+
+  /** 注入共享的机器人融合过滤上下文提供者（如主进程已挂接实时消息证据的 ProfileService）。 */
+  setBotFilterContextProvider(provider?: () => Promise<MessageFilterContext>): void {
+    this.botFilterContextProvider = provider;
+  }
+
+  private async resolveBotContext(): Promise<MessageFilterContext> {
+    if (this.botFilterContextProvider) {
+      return this.botFilterContextProvider().catch(() => ({
+        botClassifications: new Map(),
+        clearedHumanUids: new Set(),
+        botDirectoryAuthoritative: true,
+      }));
+    }
+    return new BotDetectionService(this.session).filterContext().catch(() => ({
+      botClassifications: new Map(),
+      clearedHumanUids: new Set(),
+      botDirectoryAuthoritative: true,
+    }));
+  }
 
   observeJoins(events: MemberJoin[]): void {
     if (!this.joins) return;
@@ -1241,6 +1267,9 @@ export class GroupInfoService {
     const selfUin = String(this.session.context.uin ?? '');
     const excluded = new Set(EXCLUDED_UINS);
     if (selfUin) excluded.add(selfUin);
+    const botContext = await this.resolveBotContext();
+    const botClassifications = botContext.botClassifications;
+    const clearedHumanUids = botContext.clearedHumanUids;
 
     // 1) My groups (code → name / remark / memberCount).
     // SQLite LIMIT -1 读取全部记录；统计数据不跟随前端展示数量截断。
@@ -1284,6 +1313,10 @@ export class GroupInfoService {
         if (!m.uid) continue;
         if (m.uin && m.uin === selfUin) myLevelByGroup.set(code, m.memberLevel);
         if (m.uin && excluded.has(m.uin)) continue;
+        if (botClassifications?.has(m.uid)) continue;
+        // 已核清的号段普通用户不再按号段误标；未收录时仅排除精确官方固定号（如 66600000 / 2854196310）。
+        if (!clearedHumanUids?.has(m.uid) && m.uin && matchBotUinRange(m.uin)?.kind === 'exact')
+          continue;
         let info = agg.get(m.uid);
         if (!info) {
           info = { uin: m.uin, nick: m.nick, card: m.card, groups: new Set() };
@@ -2781,11 +2814,18 @@ export class GroupInfoService {
       wordLimit?: number;
       recentYear?: boolean;
       skipTimeline?: boolean;
+      /** 是否主动排除机器人发言（与重复消息分开计数）。 */
+      excludeBots?: boolean;
+      /** 仅排除指定来源的机器人发言（如第三方机器人 / 未知来源机器人）。 */
+      excludeBotSources?: readonly ConfirmedBotSourceKind[];
     } & AnalyticsRange,
   ): Promise<GroupStatsReport> {
     const db = this.session.groupMsgs;
     const code = String(groupCode);
     const range = validateAnalyticsRange(opts ?? {});
+    const needsBotFilter = Boolean(opts?.excludeBots || opts?.excludeBotSources?.length);
+    const botContext = needsBotFilter ? await this.resolveBotContext() : undefined;
+    let exclusionStats: MessageExclusionStats | undefined;
 
     // 默认窗口「最近一年」：以最后一条消息为基准，而不是 now —— 很多群早就
     // 不活跃了，按 now 切会把整段历史排除在外、打开就是空图。
@@ -2835,7 +2875,21 @@ export class GroupInfoService {
       lastMessageTime: null as number | null,
     };
 
-    for await (const msg of this.analysis.messages('group', code, scanRange)) {
+    for await (const msg of this.analysis.messages('group', code, {
+      ...scanRange,
+      ...(opts?.excludeBots ? { excludeBots: true } : {}),
+      ...(opts?.excludeBotSources?.length ? { excludeBotSources: opts.excludeBotSources } : {}),
+      ...(botContext?.botClassifications
+        ? { botClassifications: botContext.botClassifications }
+        : {}),
+      ...(botContext?.clearedHumanUids ? { clearedHumanUids: botContext.clearedHumanUids } : {}),
+      ...(botContext?.botDirectoryAuthoritative
+        ? { botDirectoryAuthoritative: botContext.botDirectoryAuthoritative }
+        : {}),
+      onExclusionStats: (stats) => {
+        exclusionStats = stats;
+      },
+    })) {
       const sendTime = Number(msg.sendTime);
       const date = analyticsDayParts(sendTime);
       if (trackTimeline && date) {
@@ -2981,6 +3035,12 @@ export class GroupInfoService {
         weekly: timelineWeekly,
       },
       weeks,
+      ...(exclusionStats &&
+      (needsBotFilter ||
+        exclusionStats.duplicateMessages > 0 ||
+        exclusionStats.excludedBotMessages > 0)
+        ? { exclusionStats }
+        : {}),
     };
   }
 

@@ -19,7 +19,7 @@ export { GroupBulletinDb } from './bulletin';
 export type { GroupBulletinDbOptions, GroupBulletin } from './bulletin';
 
 export { GroupMemberDb, GROUP_HONOR_NAMES, decodeMemberHonorIds } from './member';
-export type { GroupMemberDbOptions, GroupMember } from './member';
+export type { GroupMemberDbOptions, GroupMember, GroupMemberBotSignal } from './member';
 
 export { GroupNotifyDb } from './notify';
 export type {

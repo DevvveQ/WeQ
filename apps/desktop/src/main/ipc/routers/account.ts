@@ -24,6 +24,8 @@ import { chatFileThumbnailCacheKey } from '@weq/service/file-image';
 import { chatImageFileLocalPath } from '@weq/service/message-filter';
 import { qqActionUnavailableOn } from '../../../shared/qq_action_availability';
 import { MsgType } from '@weq/codec/proto/msg/40900';
+import { classifyBotMessage, type BotSourceClassification } from '@weq/codec';
+import { bundledQqClientBuildCatalog, resolveQqClientBuild } from '@weq/codec/qq-client-builds';
 
 import { z } from 'zod/v3';
 import { plainContentText } from '@weq/service/message-plain-text';
@@ -5430,13 +5432,43 @@ export const accountRouter = router({
     }),
 
   /**
-   * The uids of every bot with a cached profile. The renderer fetches this
-   * once and uses it to badge bots in member / contact / conversation lists.
+   * The uids of every bot with a cached profile / group `64022=310` / adelie record.
+   * The renderer fetches this once and uses it to badge bots in member / contact /
+   * conversation lists.
    */
   botUids: directoryProcedure
     .input(z.object({ refresh: z.boolean().optional() }).optional())
     .query(async ({ input }) => {
       return [...(await requireServices().profile.botUids(input?.refresh))];
+    }),
+
+  /** 统一机器人来源目录（uid → 来源类别、证据链、跨群差异与冲突说明）。 */
+  botDirectory: directoryProcedure
+    .input(z.object({ refresh: z.boolean().optional() }).optional())
+    .query(async ({ input }) => {
+      const map = await requireServices().profile.botClassifications(input?.refresh);
+      const out: Record<string, BotSourceClassification> = {};
+      for (const [uid, classification] of map) out[uid] = classification;
+      return out;
+    }),
+
+  /** 单个账号 / 群成员的完整机器人来源核验（融合资料、跨群成员、adelie 与已挂接的实时消息证据）。 */
+  botClassification: procedure
+    .input(
+      z
+        .object({
+          uid: z.string().min(1),
+          uin: z.string().optional(),
+        })
+        .merge(exportAccountBindingInput),
+    )
+    .query(async ({ input }) => {
+      const { services, check } = groupAlbumReadScope(input);
+      const result = await services.profile.classifyBotAccount(input.uid, {
+        uin: input.uin,
+      });
+      check();
+      return result;
     }),
 
   /**
@@ -6690,6 +6722,8 @@ export const accountRouter = router({
       let localStatus: 'unavailable' | 'found' | 'missing' | 'error' = 'unavailable';
       let msgTimeMs: number | null = null;
       let sendType: string | null = null;
+      let senderUid = '';
+      let senderUin = '';
       if (input.msgId && input.msgId !== '0' && /^-?\d{1,20}$/.test(input.msgId)) {
         try {
           const details = await services.msgs.messageRecordDetails({
@@ -6698,6 +6732,18 @@ export const accountRouter = router({
             msgId: input.msgId,
           });
           if (details) {
+            if (typeof details.columns['40020'] === 'string') {
+              senderUid = details.columns['40020'].trim();
+            }
+            const rawSenderUin = details.columns['40033'];
+            if (
+              typeof rawSenderUin === 'bigint' ||
+              typeof rawSenderUin === 'number' ||
+              typeof rawSenderUin === 'string'
+            ) {
+              const str = String(rawSenderUin).trim();
+              if (/^[1-9]\d+$/.test(str)) senderUin = str;
+            }
             const rawSendType = details.columns['40013'];
             if (typeof rawSendType === 'number' && Number.isInteger(rawSendType)) {
               sendType = String(rawSendType);
@@ -6741,7 +6787,54 @@ export const accountRouter = router({
       }
       const record = services.accountConfig?.getRecord?.();
       const allowLocalSendType = !(record?.static || record?.mobile);
-      return { live, sourceStatus, localStatus, offline, coverage, allowLocalSendType, sendType };
+      let botClassification: BotSourceClassification | null = null;
+      const offlineBotHint = offline?.hint?.kind === 'bot' ? offline.hint : null;
+      const liveIsBot = live?.fromAppId === 3091 || live?.liveCluster === 'bot';
+      const resolvedBuild = live?.fromInstId
+        ? resolveQqClientBuild(String(live.fromInstId), bundledQqClientBuildCatalog)
+        : null;
+      const senderClassification = senderUid
+        ? await services.profile
+            .classifyBotAccount(senderUid, { uin: senderUin || undefined })
+            .catch(() => null)
+        : null;
+      if (
+        liveIsBot ||
+        offlineBotHint ||
+        senderClassification?.isBot ||
+        senderClassification?.conflicts.length
+      ) {
+        botClassification = classifyBotMessage({
+          message: {
+            msgKey: `${input.kind}:${input.conv}:${input.msgSeq ?? input.msgId ?? '0'}`,
+            scope: input.kind,
+            fromAppId: live?.fromAppId ?? null,
+            fromInstId: live?.fromInstId ?? null,
+            hasVerifiedHumanBuild: resolvedBuild?.matchKind === 'verified',
+            liveCluster: live?.liveCluster ?? null,
+            offlineBotExt: offlineBotHint
+              ? {
+                  present: true,
+                  rawBotType: offlineBotHint.rawBotType ?? offlineBotHint.botType,
+                  hasProtoVersion22: offlineBotHint.basis.includes('41502=22'),
+                }
+              : null,
+            offlineCluster: offline?.hint?.kind ?? null,
+            sentFromWeq: live?.sentFromWeq,
+          },
+          senderClassification,
+        });
+      }
+      return {
+        live,
+        sourceStatus,
+        localStatus,
+        offline,
+        coverage,
+        allowLocalSendType,
+        sendType,
+        botClassification,
+      };
     }),
 
   setDeviceBuildOverride: procedure

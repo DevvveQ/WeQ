@@ -198,6 +198,24 @@ export function DevicesPage({
                   <b className="weq-number">{fmt(data.botTotal)}</b>
                   <i>条</i>
                 </span>
+                {data.botBySource ? (
+                  <span className="weq-dev-band-sub">
+                    {[
+                      data.botBySource['third-party'] > 0
+                        ? `第三方 ${fmt(data.botBySource['third-party'])}`
+                        : '',
+                      data.botBySource.xiaoq > 0 ? `小Q ${fmt(data.botBySource.xiaoq)}` : '',
+                      data.botBySource['official-other'] > 0
+                        ? `其他官方 ${fmt(data.botBySource['official-other'])}`
+                        : '',
+                      data.botBySource['unknown-bot'] > 0
+                        ? `未知来源 ${fmt(data.botBySource['unknown-bot'])}`
+                        : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </span>
+                ) : null}
               </div>
             ) : null}
           </footer>

@@ -1,5 +1,7 @@
 /** 年度「常用设备分布」（devices）数据契约。 */
 
+import type { BotSourceCounts } from '@weq/db';
+
 export type DeviceClusterKey = 'android' | 'ios' | 'desktop';
 
 /** 离线 `40801` 参考端簇单项（仅含人类端，机器人单独计数）。 */
@@ -35,6 +37,8 @@ export type DevicesLiveBuildItem = {
 export type DevicesLiveSummary = {
   total: number;
   botCount: number;
+  /** 实时捕获机器人消息按来源拆分计数（第三方 / 小Q / 其他官方 / 未知来源）。 */
+  botBySource?: BotSourceCounts;
   officialCount: number;
   platforms: DevicesLivePlatformItem[];
   topBuilds: DevicesLiveBuildItem[];
@@ -50,6 +54,8 @@ export type DevicesPageData = {
   groupTotal: number;
   /** 离线识别到的机器人消息数（不计入人类占比）。 */
   botTotal: number;
+  /** 离线识别到的机器人消息按来源拆分计数（第三方 / 小Q / 其他官方 / 未知来源）。 */
+  botBySource?: BotSourceCounts;
   /** 纳入私聊主导端统计的好友人数。 */
   friendTotal: number;
   /** 私聊中至少使用两种端簇（各 ≥3 条且占比 ≥10%）的好友人数。 */

@@ -162,4 +162,49 @@ describe('GroupMemberDb 读取 64022（头衔展示配置）', () => {
     expect(decodeMemberHonorIds(Buffer.alloc(0))).toEqual([]);
     expect(decodeMemberHonorIds('not-bytes')).toEqual([]);
   });
+
+  it('读取 64027 (mssVipType) 并支持跨群 listOfficialBotSignals / listMemberBotSignalsByUids', async () => {
+    open(`
+      CREATE TABLE group_detail_info_ver1 ("60001" INTEGER, "60002" TEXT);
+      CREATE TABLE group_member3 (
+        "60001" INTEGER, "1000" TEXT, "1002" INTEGER,
+        "64003" TEXT, "20002" TEXT, "64007" INTEGER, "64008" INTEGER, "64009" INTEGER,
+        "64010" INTEGER, "64016" INTEGER, "64022" INTEGER, "64023" TEXT, "64035" INTEGER,
+        "64017" INTEGER, "64020" INTEGER, "64027" INTEGER
+      );
+      INSERT INTO group_member3 VALUES
+        (777,'u_qgj',2854196310,'','Q群管家',0,0,0,0,0,310,'',NULL,2,9,1),
+        (888,'u_qgj',2854196310,'','Q群管家',0,0,0,0,0,NULL,'',NULL,0,9,1),
+        (777,'u_vip',1707889225,'','普通会员',0,0,0,0,0,10315,'',12,0,8,1);
+    `);
+
+    const member = await db.getMember(GROUP, 'u_qgj');
+    expect(member?.mssVipType).toBe(1);
+
+    const officialBots = await db.listOfficialBotSignals();
+    expect(officialBots).toEqual([
+      {
+        groupCode: '777',
+        uid: 'u_qgj',
+        uin: '2854196310',
+        titleDisplay: 310,
+        mssVipType: 1,
+        globalGroupLevel: 9,
+        memberLevel: null,
+        memberLevelNull: true,
+        privilege: 2,
+      },
+    ]);
+
+    const crossGroup = await db.listMemberBotSignalsByUids(['u_qgj', 'u_vip']);
+    expect(crossGroup).toHaveLength(3);
+    expect(
+      crossGroup
+        .filter((r) => r.uid === 'u_qgj')
+        .map((r) => r.groupCode)
+        .sort(),
+    ).toEqual(['777', '888']);
+    expect(crossGroup.find((r) => r.uid === 'u_vip')?.memberLevelNull).toBe(false);
+    expect(crossGroup.find((r) => r.uid === 'u_vip')?.memberLevel).toBe(12);
+  });
 });

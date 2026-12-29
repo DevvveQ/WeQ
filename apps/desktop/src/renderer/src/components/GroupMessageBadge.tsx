@@ -12,6 +12,10 @@ export interface GroupBadgeMember {
   memberLevel?: number;
   /** `group_member3.64022`：QQ 的头衔展示配置，缺省按自动策略。 */
   titleDisplay?: number | null;
+  /** 可选机器人来源名称（如 第三方机器人 / 小Q / 其他官方机器人 / 未知来源机器人），用于悬停说明。 */
+  botSourceLabel?: string | null;
+  /** 可选机器人分类依据摘要，用于悬停说明。 */
+  botReason?: string | null;
 }
 
 export function GroupMessageBadge({
@@ -56,10 +60,14 @@ export function GroupMessageBadge({
   const customTitleVisible =
     showTitle && Boolean(title) && title === (member.customTitle?.trim() ?? '');
   const text = level && title && level !== title ? `${level} ${title}` : title || level;
+  const tooltip =
+    policy.source === 'bot' && (member.botSourceLabel || member.botReason)
+      ? [member.botSourceLabel || text, member.botReason].filter(Boolean).join(' · ')
+      : text;
   return (
     <small
       className={`member-badge ${tone}`}
-      title={text}
+      title={tooltip}
       data-privacy-title={(showTitle && customTitleVisible) || undefined}
     >
       {level ? <span className="weq-number weq-number-inherit">{level}</span> : null}

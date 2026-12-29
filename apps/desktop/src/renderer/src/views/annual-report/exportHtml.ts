@@ -2807,6 +2807,23 @@ function devicesSlide(data: Record<string, unknown>): string {
   const c2cTotal = Number(data.c2cTotal ?? 0);
   const groupTotal = Number(data.groupTotal ?? 0);
   const botTotal = Number(data.botTotal ?? 0);
+  const botBySource = (data.botBySource ?? null) as Record<string, unknown> | null;
+  const botSourceSummary = botBySource
+    ? [
+        Number(botBySource['third-party'] ?? 0) > 0
+          ? `第三方 ${fmt(Number(botBySource['third-party']))}`
+          : '',
+        Number(botBySource.xiaoq ?? 0) > 0 ? `小Q ${fmt(Number(botBySource.xiaoq))}` : '',
+        Number(botBySource['official-other'] ?? 0) > 0
+          ? `其他官方 ${fmt(Number(botBySource['official-other']))}`
+          : '',
+        Number(botBySource['unknown-bot'] ?? 0) > 0
+          ? `未知来源 ${fmt(Number(botBySource['unknown-bot']))}`
+          : '',
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    : '';
   const friendTotal = Number(data.friendTotal ?? 0);
   const multiDeviceFriendCount = Number(data.multiDeviceFriendCount ?? 0);
   const clusters = Array.isArray(data.clusters)
@@ -2919,7 +2936,7 @@ function devicesSlide(data: Record<string, unknown>): string {
         clusterTotal > 0 || botTotal > 0
           ? `<div class="dv-band">
               ${clusterTotal > 0 ? `<div class="dv-cell"><span class="dv-dt">私聊参考</span><span class="dv-dd"><b>${fmt(c2cTotal)}</b><i>条</i></span></div><div class="dv-cell"><span class="dv-dt">群聊设备线索</span><span class="dv-dd"><b>${fmt(groupTotal)}</b><i>条</i></span></div><div class="dv-cell"><span class="dv-dt">多端活跃好友</span><span class="dv-dd"><b>${fmt(multiDeviceFriendCount)}</b><i>位</i></span></div>` : ''}
-              ${botTotal > 0 ? `<div class="dv-cell"><span class="dv-dt">已单列机器人消息</span><span class="dv-dd"><b>${fmt(botTotal)}</b><i>条</i></span></div>` : ''}
+              ${botTotal > 0 ? `<div class="dv-cell"><span class="dv-dt">已单列机器人消息</span><span class="dv-dd"><b>${fmt(botTotal)}</b><i>条</i></span>${botSourceSummary ? `<span class="dv-sub">${escapeHtml(botSourceSummary)}</span>` : ''}</div>` : ''}
             </div>`
           : ''
       }

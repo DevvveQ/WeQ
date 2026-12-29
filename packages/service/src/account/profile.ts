@@ -3,7 +3,9 @@
  */
 
 import type { AccountSession } from '@weq/account';
+import type { BotMessageObservation, BotSourceClassification } from '@weq/codec';
 import type { NtHelperBinding } from '@weq/native';
+import { BotDetectionService, type BotMessageEvidenceProvider } from './bot_detection';
 import {
   ConfirmedFieldOverlay,
   profileOverlayKey,
@@ -50,12 +52,14 @@ const SELF_PROFILE_CACHE_MS = 1_000;
 export class ProfileService {
   private cachedSelfProfile?: { result: Promise<UserProfile | null>; expiresAt: number };
   private readonly overlay: ConfirmedFieldOverlay;
+  private readonly botDetector: BotDetectionService;
 
   constructor(
     private readonly session: AccountSession,
     private readonly online?: ProfileOnlineDeps,
     options?: ProfileServiceOptions,
   ) {
+    this.botDetector = new BotDetectionService(session);
     this.overlay =
       options?.confirmedOverlay ??
       new ConfirmedFieldOverlay(
@@ -345,17 +349,45 @@ export class ProfileService {
   }
 
   /**
-   * The uids of every bot this account has cached a profile for.
-   *
-   * Cached for the session's lifetime: the underlying scan touches all 50k+
-   * profile rows, and the renderer wants this set on every member / contact /
-   * conversation render to draw the bot badge. New bots only appear once QQ
-   * itself writes a new profile row, so a stale set at worst misses a badge
-   * until the next launch or an explicit contact-list refresh.
+   * 融合资料 21000、UIN 号段、跨群成员 `64022=310`、`profile_info_adelie`
+   * 与可选实时消息证据的统一机器人来源映射（按账号会话缓存）。
+   */
+  async botClassifications(refresh = false): Promise<Map<string, BotSourceClassification>> {
+    return this.botDetector.listBotClassifications(refresh);
+  }
+
+  /** 对单个账号 / 群成员做完整来源与证据核验（含跨群差异与冲突说明）。 */
+  async classifyBotAccount(
+    uid: string,
+    opts?: {
+      uin?: bigint | string | null;
+      extraMessages?: readonly BotMessageObservation[];
+      isAiAssistantSession?: boolean;
+    },
+  ): Promise<BotSourceClassification> {
+    return this.botDetector.classifyAccount(uid, opts);
+  }
+
+  /** 融合资料、跨群成员、adelie 与实时消息证据生成权威消息过滤上下文（含已核清的号段普通用户）。 */
+  async botFilterContext(refresh = false) {
+    return this.botDetector.filterContext(refresh);
+  }
+
+  /** 注入实时 / 离线消息证据提供者（如桌面主进程的 MessageDeviceSourceStore）。 */
+  setBotMessageEvidenceProvider(provider?: BotMessageEvidenceProvider): void {
+    this.botDetector.setMessageEvidenceProvider(provider);
+    this.botUidsCache = null;
+  }
+
+  /**
+   * The uids of every bot detected across profile (`21000` / UIN ranges),
+   * group members (`64022=310`), adelie profiles, and optional realtime evidence.
    */
   async botUids(refresh = false): Promise<Set<string>> {
     if (refresh) this.botUidsCache = null;
-    this.botUidsCache ??= this.session.profileInfo.botUids();
+    this.botUidsCache ??= this.botDetector
+      .botUids(refresh)
+      .catch(() => this.session.profileInfo.botUids());
     return this.botUidsCache;
   }
 

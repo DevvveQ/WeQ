@@ -69,8 +69,10 @@ export interface UserProfileWire {
   sigUpdateTime: number;
   isFriend: boolean;
   friendshipKnown?: boolean;
-  /** 是否 QQ 机器人（21000 里的 22007.29100 标志）。 */
+  /** 是否 QQ 机器人（综合 21000 标记与号段）。 */
   isBot: boolean;
+  /** 机器人来源分类与判断依据（含证据链与冲突说明）。 */
+  botClassification?: import('@weq/codec').BotSourceClassification;
   customStatus?: {
     id?: number;
     desc?: string;
@@ -752,6 +754,7 @@ export function userProfileToWire(p: UserProfile): UserProfileWire {
     isFriend: p.isFriend,
     friendshipKnown: p.friendshipKnown,
     isBot: p.isBot,
+    ...(p.botClassification ? { botClassification: p.botClassification } : {}),
     customStatus: p.customStatus,
     extRelation: p.extRelation,
     extInfo: p.extInfo,

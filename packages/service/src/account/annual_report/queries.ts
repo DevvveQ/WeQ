@@ -1,4 +1,6 @@
 import type { AccountSession } from '@weq/account';
+import type { BotSourceClassification } from '@weq/codec';
+import { BotDetectionService } from '../bot_detection';
 import { displayGroupName } from '../../common/display_name';
 import {
   databaseRequestPriority,
@@ -298,6 +300,8 @@ export function createReportQueries(
   > | null = null;
   let buddyListCache: Promise<Array<{ uid: string; uin: string }>> | null = null;
   let botUidsCache: Promise<Set<string>> | null = null;
+  let botClassificationsCache: Promise<Map<string, BotSourceClassification>> | null = null;
+  const botDetector = new BotDetectionService(session);
   let oldestCache: Promise<number | null> | null = null;
   let yearsWithMessagesCache: Promise<number[]> | null = null;
 
@@ -325,6 +329,8 @@ export function createReportQueries(
     memberSweepCache = null;
     buddyListCache = null;
     botUidsCache = null;
+    botClassificationsCache = null;
+    botDetector.invalidate();
     oldestCache = null;
     yearsWithMessagesCache = null;
     snapshotEndPromise = null;
@@ -1048,10 +1054,26 @@ export function createReportQueries(
       selfIdentity() {
         return Promise.resolve({ uid: selfUid, uin: String(selfUin) });
       },
-      /** 机器人 uid 集合。profile_info 的 21000 大列预过滤只解疑似行。 */
+      /** 统一机器人来源分类映射（融合资料 21000、UIN 号段与群内 `64022=310`）。 */
+      botClassifications() {
+        if (!botClassificationsCache) {
+          botClassificationsCache = botDetector.listBotClassifications();
+          void botClassificationsCache.catch(() => {
+            botClassificationsCache = null;
+          });
+        }
+        return botClassificationsCache;
+      },
+      /** 机器人 uid 集合（与 `botClassifications()` 同源，最小夹具缺表时回落 `profileInfo.botUids()`）。 */
       botUids() {
         if (!botUidsCache) {
-          botUidsCache = session.profileInfo.botUids();
+          botUidsCache = botDetector
+            .botUids()
+            .then(async (uids) => {
+              if (uids.size > 0 || typeof session.profileInfo?.botUids !== 'function') return uids;
+              return session.profileInfo.botUids();
+            })
+            .catch(() => session.profileInfo.botUids());
           void botUidsCache.catch(() => {
             botUidsCache = null;
           });

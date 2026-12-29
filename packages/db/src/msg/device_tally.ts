@@ -1,9 +1,18 @@
 import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
-import { inferOfflineClientClusterFromBlob, type OfflineClientClusterScope } from '@weq/codec';
+import {
+  inferOfflineClientClusterFromBlob,
+  type ConfirmedBotSourceKind,
+  type OfflineClientClusterScope,
+} from '@weq/codec';
 import type { SqlRow, SqlValue } from '@weq/native';
 import { databaseRequestSignal } from '../query_schedule';
 import type { QqDb } from '../qq_db';
-import type { ClientClusterCounts, ClientClusterTally, PeerClusterTally } from './types';
+import type {
+  BotSourceCounts,
+  ClientClusterCounts,
+  ClientClusterTally,
+  PeerClusterTally,
+} from './types';
 
 /** 走时间索引分片时每片目标行数；小于该值一次查完，大表自动切片防单句超时。 */
 const TIME_SLICE_TARGET_ROWS = 60_000;
@@ -88,6 +97,10 @@ export const privateDeviceBody = `CASE WHEN "40011" = 2 THEN CASE
   WHEN "40012" IN (2,4096) THEN "40800"
   WHEN "40012" = 1 THEN ${promptBody} END END`;
 
+export function emptyBotSourceCounts(): BotSourceCounts {
+  return { 'third-party': 0, xiaoq: 0, 'official-other': 0, 'unknown-bot': 0 };
+}
+
 export function emptyClientClusterCounts(): ClientClusterCounts {
   return { android: 0, ios: 0, desktop: 0, bot: 0 };
 }
@@ -113,11 +126,16 @@ function addCluster(
   counts: ClientClusterCounts,
   kind: 'android-main' | 'ios-ipad' | 'desktop' | 'bot',
   delta: number,
+  botBySource?: BotSourceCounts,
+  botSource?: ConfirmedBotSourceKind,
 ) {
   if (kind === 'android-main') counts.android += delta;
   else if (kind === 'ios-ipad') counts.ios += delta;
   else if (kind === 'desktop') counts.desktop += delta;
-  else counts.bot += delta;
+  else {
+    counts.bot += delta;
+    if (botBySource) botBySource[botSource ?? 'unknown-bot'] += delta;
+  }
 }
 
 export type RawC2cClientClusterRow = {
@@ -452,60 +470,78 @@ export function classifyRawClientClusterGroups(
   rows: readonly RawC2cClientClusterRow[] | readonly RawGroupClientClusterRow[],
 ): ClientClusterTally {
   const totals = emptyClientClusterCounts();
+  const botBySource = emptyBotSourceCounts();
   if (scope === 'c2c') {
-    const cache = new Map<string, 'android-main' | 'ios-ipad' | 'desktop' | 'bot' | null>();
+    const cache = new Map<
+      string,
+      {
+        kind: 'android-main' | 'ios-ipad' | 'desktop' | 'bot';
+        botSource?: ConfirmedBotSourceKind;
+      } | null
+    >();
     const byPeer = new Map<string, PeerClusterTally>();
     const classifyBlob = (blob: Uint8Array) => {
       const key = Buffer.from(blob.buffer, blob.byteOffset, blob.byteLength).toString('latin1');
       let hit = cache.get(key);
       if (hit === undefined) {
         const inferred = inferOfflineClientClusterFromBlob('c2c', blob, 2, 1, 0);
-        hit = inferred?.kind ?? null;
+        hit = inferred ? { kind: inferred.kind, botSource: inferred.botSource } : null;
         cache.set(key, hit);
       }
       return hit;
     };
     for (const row of rows as readonly RawC2cClientClusterRow[]) {
       if (row.count <= 0) continue;
-      const kind =
+      const inferred =
         row.isFirst || row.promptBody
-          ? inferOfflineClientClusterFromBlob(
-              'c2c',
-              row.blob,
-              2,
-              1,
-              0,
-              row.promptBody,
-              row.isFirst ? { seq: 1, clientSeq: 1 } : undefined,
-            )?.kind
+          ? (() => {
+              const hit = inferOfflineClientClusterFromBlob(
+                'c2c',
+                row.blob,
+                2,
+                1,
+                0,
+                row.promptBody,
+                row.isFirst ? { seq: 1, clientSeq: 1 } : undefined,
+              );
+              return hit ? { kind: hit.kind, botSource: hit.botSource } : null;
+            })()
           : classifyBlob(row.blob);
-      if (!kind) continue;
-      addCluster(totals, kind, row.count);
+      if (!inferred) continue;
+      addCluster(totals, inferred.kind, row.count, botBySource, inferred.botSource);
       if (!row.peerUid) continue;
       let bucket = byPeer.get(row.peerUid);
       if (!bucket) {
         bucket = { peerUid: row.peerUid, ...emptyClientClusterCounts() };
         byPeer.set(row.peerUid, bucket);
       }
-      addCluster(bucket, kind, row.count);
+      addCluster(bucket, inferred.kind, row.count);
     }
-    return { totals, peers: [...byPeer.values()] };
+    return {
+      totals,
+      peers: [...byPeer.values()],
+      ...(totals.bot > 0 ? { botBySource } : {}),
+    };
   }
 
   for (const row of rows as readonly RawGroupClientClusterRow[]) {
     if (row.count <= 0) continue;
     // 引用和纯文本可能有相同装扮，只有后者能推断苹果或桌面。
-    const kind = inferOfflineClientClusterFromBlob(
+    const inferred = inferOfflineClientClusterFromBlob(
       'group',
       row.blob,
       row.msgType,
       row.subType,
       0,
-    )?.kind;
-    if (!kind) continue;
-    addCluster(totals, kind, row.count);
+    );
+    if (!inferred) continue;
+    addCluster(totals, inferred.kind, row.count, botBySource, inferred.botSource);
   }
-  return { totals, peers: [] };
+  return {
+    totals,
+    peers: [],
+    ...(totals.bot > 0 ? { botBySource } : {}),
+  };
 }
 
 /**

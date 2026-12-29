@@ -910,17 +910,57 @@ function BotDescription({ person }: { person: ProfilePerson }) {
 
 function BotFeaturesRow({ person }: { person: ProfilePerson }) {
   const session = useQQWriteSession(`contact-bot:${person.id}`, true);
+  const targetUid = person.uid || person.id;
   const query = useQuery({
-    queryKey: ['contact-bot', session.binding, person.uid || person.id],
-    queryFn: () =>
-      client.account.getBotProfile.query({ uid: person.uid || person.id, ...session.binding }),
+    queryKey: ['contact-bot', session.binding, targetUid],
+    queryFn: () => client.account.getBotProfile.query({ uid: targetUid, ...session.binding }),
     enabled: Boolean(session.binding),
     ...PROFILE_QUERY_OPTIONS,
   });
+  const classificationQuery = useQuery({
+    queryKey: ['contact-bot-classification', session.binding, targetUid, person.identityValue],
+    queryFn: () =>
+      client.account.botClassification.query({
+        uid: targetUid,
+        ...(person.identityValue && /^\d+$/.test(person.identityValue)
+          ? { uin: person.identityValue }
+          : {}),
+        ...session.binding,
+      }),
+    enabled: Boolean(session.binding && targetUid),
+    ...PROFILE_QUERY_OPTIONS,
+  });
   const data = query.data;
-  if (!data?.wakeCommand && !data?.welcome && !(data?.commands.length ?? 0)) return null;
+  const classification = classificationQuery.data;
+  const hasBotCard = Boolean(data?.wakeCommand || data?.welcome || (data?.commands.length ?? 0));
+  const hasClassification = Boolean(
+    classification && (classification.isBot || classification.conflicts.length > 0),
+  );
+  if (!hasBotCard && !hasClassification) return null;
   return (
     <>
+      {hasClassification && classification ? (
+        <>
+          <ContactRow label="来源类型" value={classification.label} />
+          <ContactRow label="判断依据">
+            <AnimatedDetails className="weq-contact-command-list">
+              <summary>{classification.summary}</summary>
+              {classification.evidence.map((item) => (
+                <p key={item.id}>
+                  <code>{item.label}</code> {item.detail}
+                  {item.coSourcedWith?.length ? '（同源证据）' : ''}
+                  {item.defaultFilled ? '（默认补值）' : ''}
+                </p>
+              ))}
+              {classification.conflicts.map((conflict) => (
+                <p key={`${conflict.kind}:${conflict.evidenceIds.join(',')}`}>
+                  冲突提示：{conflict.summary}
+                </p>
+              ))}
+            </AnimatedDetails>
+          </ContactRow>
+        </>
+      ) : null}
       <ContactRow label="唤醒指令" value={data?.wakeCommand} mono />
       <ContactRow label="欢迎语" value={data?.welcome} />
       {data?.commands.length ? (

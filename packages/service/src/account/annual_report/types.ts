@@ -1,5 +1,6 @@
 /** Shared contracts for the compile-time annual-report page system. */
 
+import type { BotSourceClassification } from '@weq/codec';
 import type {
   C2cInitiationTally,
   C2cMsg,
@@ -381,10 +382,12 @@ export type ReportQueries = {
      */
     selfIdentity(): Promise<{ uid: string; uin: string }>;
     /**
-     * 本地资料缓存里判定为机器人账号的 uid 集合 —— 群成员扫描会撞见群机器人，
+     * 本地资料缓存与群成员 `64022=310` 融合判定为机器人账号的 uid 集合 —— 群成员扫描会撞见群机器人，
      * 它们不是「可以加好友的群友」，生态位页要把它们筛掉。
      */
     botUids(): Promise<Set<string>>;
+    /** 统一机器人来源分类映射（含判断依据与冲突记录，供年度报告按来源统计与解释）。 */
+    botClassifications?(): Promise<Map<string, BotSourceClassification>>;
   };
   /**
    * 私聊专用聚合 —— 年度报告「私聊火花」页的素材。SQL 全部封装在

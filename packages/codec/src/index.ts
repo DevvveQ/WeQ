@@ -37,6 +37,34 @@ export {
   type OfflineClientClusterKind,
   type OfflineClientClusterScope,
 } from './client_cluster';
+export {
+  BOT_SOURCE_META,
+  BOT_UIN_RANGE_RULES,
+  BOT_UIN_SQL_RANGES,
+  classifyBotAccount,
+  classifyBotMessage,
+  isKnownBotUin,
+  matchBotUinRange,
+  parseUinBigInt,
+  type BotAccountClassificationInput,
+  type BotCrossGroupSummary,
+  type BotEvidenceConflict,
+  type BotEvidenceConflictKind,
+  type BotEvidenceItem,
+  type BotEvidenceOriginGroup,
+  type BotEvidenceStrength,
+  type BotGroupMemberObservation,
+  type BotMessageClassificationInput,
+  type BotMessageObservation,
+  type BotOffline40801Evidence,
+  type BotProfileEvidenceInput,
+  type BotProvenanceLayer,
+  type BotSourceClassification,
+  type BotSourceDisplayMeta,
+  type BotSourceKind,
+  type ConfirmedBotSourceKind,
+  type SpecificBotSourceKind,
+} from './bot_source';
 
 // Wire schemas are intentionally NOT re-exported wholesale here — import them
 // directly from `@weq/codec/proto/<area>/<table>` so the import path stays

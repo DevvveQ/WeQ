@@ -351,7 +351,16 @@ export function MessageDeviceTab({
     </button>
   );
   const version = 'version' in headline ? headline.version : null;
-  const isBot = serviceSource || cluster === 'bot';
+  const isBot = serviceSource || cluster === 'bot' || Boolean(data?.botClassification?.isBot);
+  const botClassification = data?.botClassification ?? null;
+  const effectiveTitle =
+    !waiting && !cannotRead && botClassification?.isBot ? botClassification.label : title;
+  const effectiveMethod =
+    !waiting && !cannotRead && botClassification?.isBot
+      ? botClassification.conflicts.length > 0
+        ? '机器人依据（含冲突）'
+        : '机器人来源识别'
+      : method;
   const showDetails = !waiting && !cannotRead;
   const original =
     override && automatic
@@ -373,10 +382,10 @@ export function MessageDeviceTab({
         ) : cannotRead ? (
           <CircleAlert size={21} />
         ) : icon ? (
-          <MessageDeviceIcon kind={icon} form={resolved?.iconForm} label={title} />
+          <MessageDeviceIcon kind={icon} form={resolved?.iconForm} label={effectiveTitle} />
         ) : null}
         <h3>
-          {title}
+          {effectiveTitle}
           {version ? (
             <small>
               <NumericText>{version}</NumericText>
@@ -385,7 +394,7 @@ export function MessageDeviceTab({
         </h3>
         {showDetails ? (
           <span className="weq-device-method" data-neutral={!resolved || match === 'unknown'}>
-            {method}
+            {effectiveMethod}
           </span>
         ) : null}
       </div>
@@ -681,6 +690,26 @@ export function MessageDeviceTab({
                   <EvidenceRow label="本地样本">{offline?.sampleLabel}</EvidenceRow>
                   <EvidenceRow label="本地依据">{offline?.basis ?? diagnostic?.reason}</EvidenceRow>
                   <EvidenceRow label="参考范围">{offline?.note}</EvidenceRow>
+                  {botClassification ? (
+                    <>
+                      <EvidenceRow label="机器人来源">
+                        {botClassification.label}（{botClassification.summary}）
+                      </EvidenceRow>
+                      <EvidenceRow label="识别依据">
+                        {botClassification.evidence
+                          .map(
+                            (item) =>
+                              `${item.label}：${item.detail}${item.coSourcedWith?.length ? '（同源）' : ''}${item.defaultFilled ? '（默认补值）' : ''}`,
+                          )
+                          .join('；')}
+                      </EvidenceRow>
+                      {botClassification.conflicts.length > 0 ? (
+                        <EvidenceRow label="证据冲突">
+                          {botClassification.conflicts.map((item) => item.summary).join('；')}
+                        </EvidenceRow>
+                      ) : null}
+                    </>
+                  ) : null}
                   <EvidenceRow label="已出现字段">
                     {deviceFieldList(diagnostic?.presentTags)}
                   </EvidenceRow>

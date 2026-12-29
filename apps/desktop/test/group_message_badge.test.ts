@@ -143,6 +143,15 @@ describe('群消息头衔固定展示', () => {
     });
     expect(bot?.textContent).toBe('机器人');
     expect(bot?.classList.contains('neutral')).toBe(true);
+    const botWithProvenance = render({
+      titleDisplay: 310,
+      botSourceLabel: '其他官方机器人',
+      botReason: '群内官方机器人身份 (64022=310)',
+    });
+    expect(botWithProvenance?.textContent).toBe('机器人');
+    expect(botWithProvenance?.getAttribute('title')).toBe(
+      '其他官方机器人 · 群内官方机器人身份 (64022=310)',
+    );
     expect(
       render(
         { role: 'admin', memberLevel: 5, levelName: '活跃', titleDisplay: 310 },

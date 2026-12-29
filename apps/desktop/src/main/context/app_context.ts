@@ -18,10 +18,41 @@
  * `requireBootstrap()` / `requireGlobalConfig()` guards) is enough.
  */
 
-import { isGroupTempChatType, TipGroupElementType } from '@weq/codec';
-import { ConfirmedFieldOverlay } from '@weq/service';
+import { isGroupTempChatType, TipGroupElementType, type BotMessageObservation } from '@weq/codec';
+import { bundledQqClientBuildCatalog, resolveQqClientBuild } from '@weq/codec/qq-client-builds';
+import { ConfirmedFieldOverlay, type BotMessageEvidenceProvider } from '@weq/service';
 import { archiveScheduledExportBatch } from '../task_archive';
 import { extractHostVideoCover } from '../video_cover';
+
+function createBotMessageEvidenceProvider(
+  deviceSources: Pick<MessageDeviceSourceStore, 'recentGroupSources'>,
+): BotMessageEvidenceProvider {
+  return {
+    getSenderEvidence(uid: string): BotMessageObservation[] {
+      let recent: ReturnType<MessageDeviceSourceStore['recentGroupSources']>;
+      try {
+        recent = deviceSources.recentGroupSources(uid);
+      } catch {
+        return [];
+      }
+      return recent.slice(0, 64).map((row) => {
+        const instId = row.source.fromInstId;
+        const resolved = instId
+          ? resolveQqClientBuild(String(instId), bundledQqClientBuildCatalog)
+          : null;
+        return {
+          msgKey: `group:${row.conv}:${row.seq}`,
+          scope: 'group',
+          fromAppId: row.source.fromAppId ?? null,
+          fromInstId: instId ?? null,
+          hasVerifiedHumanBuild: resolved?.matchKind === 'verified',
+          liveCluster: row.source.liveCluster ?? null,
+          sentFromWeq: row.source.sentFromWeq,
+        };
+      });
+    },
+  };
+}
 
 async function resolveNonFriendRemarkGroupId(
   session: {
@@ -2954,15 +2985,21 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             'reaction-events.sqlite',
           ),
         ),
-        deviceSources: new MessageDeviceSourceStore(
-          join(
-            platform.appDataRoot(),
-            'config',
-            'accounts',
-            exportConfigId,
-            'message-device-sources.sqlite',
-          ),
-        ),
+        deviceSources: (() => {
+          const store = new MessageDeviceSourceStore(
+            join(
+              platform.appDataRoot(),
+              'config',
+              'accounts',
+              exportConfigId,
+              'message-device-sources.sqlite',
+            ),
+          );
+          profile.setBotMessageEvidenceProvider(createBotMessageEvidenceProvider(store));
+          groupInfo.setBotFilterContextProvider(() => profile.botFilterContext());
+          msgs.setBotFilterContextProvider(() => profile.botFilterContext());
+          return store;
+        })(),
         interactionBadges: new ConversationInteractionBadges(
           session,
           join(
@@ -3206,6 +3243,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             },
             // Cache-first avatar resolution for the 导出头像 option.
             guildDirect,
+            botFilterContext: () => profile.botFilterContext(),
             phoneBackup: createPhoneBackupExportDeps(() => ({
               nt: platform.native.ntHelper,
               cacheRoot: join(userConfig.cacheDir('phone-backup'), exportConfigId),
@@ -4256,15 +4294,21 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             'reaction-events.sqlite',
           ),
         ),
-        deviceSources: new MessageDeviceSourceStore(
-          join(
-            platform.appDataRoot(),
-            'config',
-            'accounts',
-            exportConfigId,
-            'message-device-sources.sqlite',
-          ),
-        ),
+        deviceSources: (() => {
+          const store = new MessageDeviceSourceStore(
+            join(
+              platform.appDataRoot(),
+              'config',
+              'accounts',
+              exportConfigId,
+              'message-device-sources.sqlite',
+            ),
+          );
+          profile.setBotMessageEvidenceProvider(createBotMessageEvidenceProvider(store));
+          groupInfo.setBotFilterContextProvider(() => profile.botFilterContext());
+          msgs.setBotFilterContextProvider(() => profile.botFilterContext());
+          return store;
+        })(),
         interactionBadges: new ConversationInteractionBadges(
           session,
           join(
@@ -4439,6 +4483,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           userConfig.cacheDir(join('export', exportConfigId)),
           {
             guildDirect,
+            botFilterContext: () => profile.botFilterContext(),
             phoneBackup: createPhoneBackupExportDeps(() => ({
               nt: staticPlatform.native.ntHelper,
               cacheRoot: join(userConfig.cacheDir('phone-backup'), exportConfigId),

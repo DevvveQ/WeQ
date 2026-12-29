@@ -240,7 +240,11 @@ import type { GuildDirectService } from '../guild_direct';
 const MAX_TASK_LOGS = 400;
 /** 多格式导出并行度：DB 读已有并发调度，小并发即可隐藏格式写出的 IO 等待。 */
 const MESSAGE_FORMAT_CONCURRENCY = 2;
-import type { MessageFilter } from '../message_filter';
+import {
+  hasBotMessageFilter,
+  type MessageFilter,
+  type MessageFilterContext,
+} from '../message_filter';
 
 export type TaskStatus = 'pending' | 'running' | 'paused' | 'completed' | 'failed' | 'cancelled';
 export type { ConvKind };
@@ -527,6 +531,8 @@ export interface ExportTask {
   /** Inclusive send-time window for this export, if narrowed from 全部时间. */
   range?: ExportTimeRange;
   filter?: MessageFilter;
+  /** 导出筛选与去重分离统计（区分重复副本丢弃与主动排除机器人消息）。 */
+  filteringStats?: import('../bot_detection').MessageExclusionStats;
   /** 频道私聊导出任务（kind 仍为 'c2c'，conv = peerTinyId，消息源走 guild_msg.db）。 */
   guild?: GuildExportTaskMeta;
   /** 手机备份导出任务：消息源走 WeQ 解密缓存里的 msg_<类型>_<chatUin> 表。 */
@@ -913,6 +919,8 @@ export interface MediaDeps {
   messageBackfill?: MessageBackfillDeps;
   /** 漫游缓存元素回退（缺失消息补全的消息不在本地 msg 表，导出下载用它定位媒体元素）。 */
   gapHistory?: Pick<GapHistoryService, 'findMediaElement'>;
+  /** 统一机器人来源过滤上下文提供者（供导出启用机器人过滤时按融合结果判定并保留来源统计）。 */
+  botFilterContext?: () => Promise<MessageFilterContext>;
 }
 
 function foregroundOutputPending(task: ExportTask): boolean {
@@ -928,6 +936,7 @@ export class ExportTaskManager extends EventEmitter {
   private finalizing = new Set<string>();
   private startedAt = Date.now();
   private filteredSources = new Map<string, MsgService>();
+  private filterContexts = new Map<string, MessageFilterContext>();
   private databaseRecoveryGates = new Map<string, DatabaseRecoveryGate>();
   private queueReleases = new Map<string, () => void>();
   private executions = new Map<string, Promise<void>>();
@@ -996,6 +1005,7 @@ export class ExportTaskManager extends EventEmitter {
   private releaseTask(task: ExportTask): void {
     delete task.databaseRecovery;
     this.databaseRecoveryGates.delete(task.id);
+    this.filterContexts.delete(task.id);
     this.abortControllers.delete(task.id);
     this.finalizing.delete(task.id);
     if (task.status === 'completed' || task.status === 'cancelled') this.clearResumeState(task);
@@ -2743,10 +2753,22 @@ export class ExportTaskManager extends EventEmitter {
         this.filteredSources.set(task.id, source);
       }
       source.exportJournal = this.journals.get(task.id);
+      source.exportFilterContext = this.filterContexts.get(task.id);
       source.exportFetchForward =
         task.filter?.forwardTarget || task.media?.completeMessages
           ? this.deps.fetchForward
           : undefined;
+      source.onExportExclusionStats = (stats) => {
+        if (
+          stats.duplicateMessages > 0 ||
+          stats.excludedBotMessages > 0 ||
+          task.filter?.excludeBots ||
+          task.filter?.excludeBotSources?.length ||
+          task.filter?.onlyBotSources?.length
+        ) {
+          task.filteringStats = stats;
+        }
+      };
       return source;
     }
     let src = this.guildSources.get(task.id);
@@ -3039,8 +3061,15 @@ export class ExportTaskManager extends EventEmitter {
     const abort = new AbortController();
     this.abortControllers.set(id, abort);
     this.filteredSources.delete(id);
+    this.filterContexts.delete(id);
     this.guildSources.delete(id);
     this.phoneBackupSources.delete(id);
+    if (hasBotMessageFilter(task.filter)) {
+      const botContext = this.deps.botFilterContext
+        ? await this.deps.botFilterContext().catch(() => undefined)
+        : await this.msgs.resolveBotFilterContext?.(task.filter).catch(() => undefined);
+      if (botContext) this.filterContexts.set(id, botContext);
+    }
     const aborted = (): boolean => abort.signal.aborted;
     const paused = (): boolean => this.tasks.get(id)?.status === 'paused';
 
