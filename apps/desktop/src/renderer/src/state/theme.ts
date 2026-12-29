@@ -26,9 +26,9 @@ export type ThemeComponentStyle = (typeof componentStyles)[number]['value'];
 export type ThemeDensity = 'comfortable' | 'compact';
 export const DEFAULT_THEME_SETTINGS = {
   preference: 'system',
-  accent: '',
-  background: 'plain',
-  componentStyle: 'qqnt',
+  accent: '#8b5cf6',
+  background: 'dots',
+  componentStyle: 'yunli',
   density: 'comfortable',
 } as const;
 
@@ -120,7 +120,7 @@ function readAccent(): string {
   try {
     return preferenceValue(
       'accent',
-      window.localStorage.getItem(storageKeys.accent) || DEFAULT_THEME_SETTINGS.accent,
+      window.localStorage.getItem(storageKeys.accent) ?? DEFAULT_THEME_SETTINGS.accent,
     );
   } catch {
     return DEFAULT_THEME_SETTINGS.accent;
@@ -131,7 +131,7 @@ function readBackground(): ThemeBackground {
   try {
     const value = preferenceValue(
       'background',
-      window.localStorage.getItem(storageKeys.background) ?? 'plain',
+      window.localStorage.getItem(storageKeys.background) ?? DEFAULT_THEME_SETTINGS.background,
     );
     return isThemeBackground(value) ? value : DEFAULT_THEME_SETTINGS.background;
   } catch {
@@ -143,7 +143,8 @@ function readComponentStyle(): ThemeComponentStyle {
   try {
     const value = preferenceValue(
       'componentStyle',
-      window.localStorage.getItem(storageKeys.componentStyle) ?? 'qqnt',
+      window.localStorage.getItem(storageKeys.componentStyle) ??
+        DEFAULT_THEME_SETTINGS.componentStyle,
     );
     // 旧设备与备份仍可能同步旧「简约」；合并后沿用经典预设的标识。
     if (value === 'minimal') return 'classic';

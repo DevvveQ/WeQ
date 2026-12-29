@@ -21,6 +21,22 @@ const mocks = vi.hoisted(() => ({
       unsubscribe() {},
     }),
   ),
+  accountSubscribe: vi.fn(
+    (
+      _input: unknown,
+      _options: {
+        onStarted: () => void;
+        onData: (event: {
+          revision: number;
+          section: string;
+          draftKey?: string;
+          changedKeys?: string[];
+        }) => void;
+      },
+    ) => ({
+      unsubscribe() {},
+    }),
+  ),
 }));
 
 vi.mock('../src/renderer/src/trpc/client', () => {
@@ -41,7 +57,7 @@ vi.mock('../src/renderer/src/trpc/client', () => {
         changed: { subscribe: mocks.subscribe },
         snapshot: { query: mocks.snapshot },
         accountSnapshot: { query: mocks.accountSnapshot },
-        accountChanged: { subscribe: () => ({ unsubscribe() {} }) },
+        accountChanged: { subscribe: mocks.accountSubscribe },
       },
     },
     trpc: {
@@ -80,6 +96,7 @@ afterEach(() => {
 async function fixture(initialize = async () => {}) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   mocks.subscribe.mockReturnValue({ unsubscribe() {} });
+  mocks.accountSubscribe.mockReturnValue({ unsubscribe() {} });
   mocks.initialize.mockImplementation(initialize);
   mocks.snapshot.mockResolvedValue({});
   mocks.accountSnapshot.mockResolvedValue({});
@@ -90,7 +107,11 @@ async function fixture(initialize = async () => {}) {
   mocks.invalidations.length = 0;
   mocks.snapshot.mockClear();
   mocks.accountSnapshot.mockClear();
-  return { event: mocks.subscribe.mock.calls[0]?.[1].onData, container };
+  return {
+    event: mocks.subscribe.mock.calls[0]?.[1].onData,
+    accountEvent: mocks.accountSubscribe.mock.calls[0]?.[1].onData,
+    container,
+  };
 }
 
 it('单个普通页面设置变更刷新全局设置和预设匹配，不访问其他业务或账号快照', async () => {
@@ -227,4 +248,13 @@ it('真正的读取失败可以关闭，重试成功也会收起提示', async (
   mocks.initialize.mockResolvedValue(undefined);
   await act(async () => status()!.action!.run());
   expect(status()).toBeUndefined();
+});
+
+it('合并转发草稿 composition:<id> 仅失效 mergeForward 相关查询，不波及普通会话草稿', async () => {
+  const { accountEvent } = await fixture();
+  await act(async () =>
+    accountEvent!({ revision: 1, section: 'drafts', draftKey: 'composition:draft-1' }),
+  );
+  expect(mocks.invalidations).toEqual(['mergeForward.workspaceDrafts', 'mergeForward.archiveList']);
+  expect(mocks.accountSnapshot).not.toHaveBeenCalled();
 });

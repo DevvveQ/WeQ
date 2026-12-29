@@ -127,7 +127,7 @@ export function GroupBugDialog({
         if (res.reason === 'offline') {
           pushToast({ tone: 'error', title: 'QQ 未在线', detail: res.message });
         } else if (res.reason === 'offline-mode') {
-          pushToast({ tone: 'error', title: '完全离线模式已开启', detail: res.message });
+          pushToast({ tone: 'error', title: 'QQ 在线能力未启用', detail: res.message });
         } else {
           pushToast({ tone: 'error', title: '发送失败', detail: res.message });
         }
@@ -228,7 +228,7 @@ export function GroupBugDialog({
           tone: 'error',
           title:
             res.reason === 'offline-mode'
-              ? '完全离线模式已开启'
+              ? 'QQ 在线能力未启用'
               : res.reason === 'offline'
                 ? 'QQ 未在线'
                 : '发送失败',

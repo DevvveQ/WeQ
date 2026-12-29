@@ -25,6 +25,20 @@ export function noticeTimestamp(id: string): number | null {
   return Number.isSafeInteger(time) && time > 0 ? time : null;
 }
 
+export function sameNoticeSeenState(
+  left: NoticeSeenState | null | undefined,
+  right: NoticeSeenState | null | undefined,
+): boolean {
+  if (left === right) return true;
+  if (!left || !right) return false;
+  if (left.readThrough !== right.readThrough || left.seen.length !== right.seen.length)
+    return false;
+  for (let i = 0; i < left.seen.length; i++) {
+    if (left.seen[i] !== right.seen[i]) return false;
+  }
+  return true;
+}
+
 export function mergeNoticeSeen(
   previous: NoticeSeenState | null | undefined,
   incoming: NoticeSeenState,

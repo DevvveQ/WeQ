@@ -3,6 +3,7 @@ import {
   NOTIFICATION_GROUPS,
   NOTIFICATION_EVENTS,
   DEFAULT_NOTIFICATION_EVENTS,
+  FRIENDLY_NOTIFICATION_EVENTS,
   normalizeNotificationEvents,
   notificationGroupState,
   normalizeNotificationScope,
@@ -17,26 +18,20 @@ import { ClientStateStore } from '../src/bootstrap/client_state';
 import { join } from 'node:path';
 import { migrateSharedPreferences } from '../src/bootstrap/shared_preferences_migration';
 
-it('默认对齐 QQ 亲切预设：普通/重点消息（除红包）与联系人、邮件仅系统通知，撤回/戳一戳/表情回应/输入状态默认双关，应用高危项双开', () => {
+it('默认与极客预设同步（前三组双渠道开启），亲切预设对齐 QQ NT，应用高危项双开', () => {
   expect(NOTIFICATION_GROUPS).toHaveLength(5);
   expect(NOTIFICATION_EVENTS).toHaveLength(27);
   expect(new Set(NOTIFICATION_EVENTS).size).toBe(NOTIFICATION_EVENTS.length);
   const values = normalizeNotificationEvents(undefined);
-  expect(values.redPacket).toEqual({ banner: false, system: false });
-  expect(values.recall).toEqual({ banner: false, system: false });
-  expect(values.poke).toEqual({ banner: false, system: false });
-  expect(values.reaction).toEqual({ banner: false, system: false });
-  expect(values.inputStatus).toEqual({ banner: false, system: false });
   for (const event of NOTIFICATION_GROUPS.slice(0, 3).flatMap(({ events }) => [...events])) {
-    if (
-      event !== 'redPacket' &&
-      event !== 'recall' &&
-      event !== 'poke' &&
-      event !== 'reaction' &&
-      event !== 'inputStatus'
-    )
-      expect(values[event]).toEqual({ banner: false, system: true });
+    expect(values[event]).toEqual({ banner: true, system: true });
   }
+  expect(FRIENDLY_NOTIFICATION_EVENTS.redPacket).toEqual({ banner: false, system: false });
+  expect(FRIENDLY_NOTIFICATION_EVENTS.recall).toEqual({ banner: false, system: false });
+  expect(FRIENDLY_NOTIFICATION_EVENTS.poke).toEqual({ banner: false, system: false });
+  expect(FRIENDLY_NOTIFICATION_EVENTS.reaction).toEqual({ banner: false, system: false });
+  expect(FRIENDLY_NOTIFICATION_EVENTS.inputStatus).toEqual({ banner: false, system: false });
+  expect(FRIENDLY_NOTIFICATION_EVENTS.directMessage).toEqual({ banner: false, system: true });
   expect(values.progress).toEqual({ banner: true, system: false });
   expect(values.taskComplete).toEqual({ banner: true, system: false });
   expect(values.taskFailure).toEqual({ banner: true, system: true });
@@ -83,29 +78,29 @@ it('普通消息已明确选择的横幅渠道保留，缺省渠道使用新默�
   });
   expect(values.directMessage).toEqual({ banner: true, system: true });
   expect(values.groupMessage).toEqual({ banner: false, system: true });
-  expect(values.assistantReply).toEqual({ banner: false, system: false });
+  expect(values.assistantReply).toEqual({ banner: true, system: false });
 });
-it('首次读取及重开使用普通消息横幅关闭的默认值，显式开启后可持久保留', () => {
+it('首次读取及重开使用普通消息双渠道开启的默认值，显式关闭后可持久保留', () => {
   const f = configFixture();
   for (const service of [f.service, f.open()]) {
     for (const event of NOTIFICATION_GROUPS[0].events)
       expect(service.getSettings().notificationEvents[event]).toEqual({
-        banner: false,
+        banner: true,
         system: true,
       });
   }
   f.service.setSettings({
     notificationEvents: {
-      directMessage: { banner: true },
+      directMessage: { banner: false },
       groupMessage: { system: false },
       recall: { system: false },
     },
   });
   const values = f.open().getSettings().notificationEvents;
-  expect(values.directMessage).toEqual({ banner: true, system: true });
-  expect(values.groupMessage).toEqual({ banner: false, system: false });
-  expect(values.recall).toEqual({ banner: false, system: false });
-  expect(values.assistantReply).toEqual({ banner: false, system: true });
+  expect(values.directMessage).toEqual({ banner: false, system: true });
+  expect(values.groupMessage).toEqual({ banner: true, system: false });
+  expect(values.recall).toEqual({ banner: true, system: false });
+  expect(values.assistantReply).toEqual({ banner: true, system: true });
 });
 it('旧明确值保留，新配置逐列优先；无效值不污染其他项和默认对象', () => {
   const before = structuredClone(DEFAULT_NOTIFICATION_EVENTS);
@@ -129,9 +124,10 @@ it('旧明确值保留，新配置逐列优先；无效值不污染其他项和�
 it('大项按列独立汇总，部分开启不冒充未知值', () => {
   const values = normalizeNotificationEvents(undefined);
   const events = NOTIFICATION_GROUPS[1].events;
-  expect(notificationGroupState(events, 'system', values)).toEqual({ checked: false, mixed: true });
-  for (const event of events) values[event].system = true;
   expect(notificationGroupState(events, 'system', values)).toEqual({ checked: true, mixed: false });
+  values.redPacket.system = false;
+  expect(notificationGroupState(events, 'system', values)).toEqual({ checked: false, mixed: true });
+  for (const event of events) values[event].banner = false;
   expect(notificationGroupState(events, 'banner', values)).toEqual({
     checked: false,
     mixed: false,
@@ -255,9 +251,9 @@ it('首次打开全新账号不把旧版缺省关闭误迁成新事件表的显�
   const f = configFixture();
   migrateSharedPreferences(f.service, f.root, join(f.root, 'cache'), 'fresh');
   const values = f.service.getSettings().notificationEvents;
-  expect(values.groupMessage).toEqual({ banner: false, system: true });
-  expect(values.mail).toEqual({ banner: false, system: true });
-  expect(values.recall).toEqual({ banner: false, system: false });
+  expect(values.groupMessage).toEqual({ banner: true, system: true });
+  expect(values.mail).toEqual({ banner: true, system: true });
+  expect(values.recall).toEqual({ banner: true, system: true });
 });
 it('仅定制一个事件不固化其他事件，随后迁入的旧提醒值仍能补全', () => {
   const f = configFixture();

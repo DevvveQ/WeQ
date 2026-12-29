@@ -16,6 +16,7 @@ export { resolveProfileTableSchema } from './profile_table';
 export type { ProfileTableSchema } from './profile_table';
 export type {
   ProfileInfoDbOptions,
+  ProfileBotCandidate,
   CachedContactSearchHit,
   UserProfile,
   ExtensionRelation,

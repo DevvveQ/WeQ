@@ -193,6 +193,96 @@ describe('群成员列表排序', () => {
     expect(nonFriends.total).toBe(2);
     expect(nonFriends.rosterComplete).toBe(true);
   });
+
+  it('按备注排序时校验好友关系，区分未设置备注与非好友，且不重复主名或暴露非好友快照', async () => {
+    const roster: GroupMember[] = [
+      { ...member('u_1', '甲', 5), nick: '新昵称', autoRemark: '旧昵称快照' },
+      { ...member('u_2', '乙', 5), nick: '好友昵称', autoRemark: '好友真实备注' },
+      { ...member('u_3', '丙', 5), nick: '同昵称', autoRemark: '同昵称' },
+      { ...member('u_4', '', 5), nick: '丁昵称' },
+      { ...member('u_5', '本人名片', 5), nick: '本人昵称' },
+    ];
+    const source = {
+      groupInfo: {
+        listMembersInGroup: vi.fn(async () => roster),
+        getGroupDetail: async () => ({ ownerUid: 'u_owner' }),
+      },
+      profile: {
+        memberNamesByUids: async () => [{ uid: 'u_4', remark: '好友丁备注', nick: '丁昵称' }],
+        listBuddies: vi.fn(async () => [
+          { uid: 'u_2', uin: 20002n },
+          { uid: 'u_3', uin: 20003n },
+          { uid: 'u_4', uin: 20004n },
+        ]),
+      },
+      accountWrite: {
+        selfIdentity: () => ({ uid: 'u_5', uin: '20005' }),
+      },
+    } as unknown as AccountServices;
+
+    const all = await listOrderedGroupMembers(source, {
+      ...input,
+      sort: 'remark',
+      limit: 'all',
+    });
+    expect(all.members.map(({ member: m, sortDetail }) => [m.uid, sortDetail])).toEqual([
+      ['u_4', null],
+      ['u_2', { text: '好友备注：好友真实备注' }],
+      ['u_5', null],
+      ['u_3', { text: '未设置备注' }],
+      ['u_1', { text: '非好友' }],
+    ]);
+
+    const nonFriend = await listOrderedGroupMembers(source, {
+      ...input,
+      relationship: 'nonfriend',
+      sort: 'remark',
+      limit: 'all',
+    });
+    expect(nonFriend.members.map(({ member: m, sortDetail }) => [m.uid, sortDetail])).toEqual([
+      ['u_1', { text: '非好友' }],
+    ]);
+
+    const byNick = await listOrderedGroupMembers(source, {
+      ...input,
+      sort: 'nick',
+      limit: 'all',
+    });
+    expect(
+      byNick.members
+        .filter(({ member: m }) => m.uid === 'u_1' || m.uid === 'u_3')
+        .map(({ member: m, sortDetail }) => [m.uid, sortDetail]),
+    ).toEqual([
+      ['u_3', { text: '昵称：同昵称' }],
+      ['u_1', { text: '昵称：新昵称' }],
+    ]);
+  });
+
+  it('按昵称排序时主名已等于昵称则不重复显示副行', async () => {
+    const roster: GroupMember[] = [
+      { ...member('u_1', '', 5), nick: '纯昵称' },
+      { ...member('u_2', '群名片', 5), nick: '原昵称' },
+    ];
+    const source = {
+      groupInfo: {
+        listMembersInGroup: vi.fn(async () => roster),
+        getGroupDetail: async () => ({ ownerUid: 'u_owner' }),
+      },
+      profile: {
+        memberNamesByUids: async () => [],
+      },
+    } as unknown as AccountServices;
+
+    const byNick = await listOrderedGroupMembers(source, {
+      ...input,
+      sort: 'nick',
+      limit: 'all',
+    });
+    expect(byNick.members.map(({ member: m, sortDetail }) => [m.uid, sortDetail])).toEqual([
+      ['u_1', null],
+      ['u_2', { text: '昵称：原昵称' }],
+    ]);
+  });
 });
 
 it.each([false, true])('补取排序资料结束前离开才显示任务（中途离开：%s）', async (leavesEarly) => {

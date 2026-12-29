@@ -288,7 +288,7 @@ export function matchedAppEntryHint(
 
 export function rankAppEntries(
   keyword: string,
-  developmentDressTools = false,
+  _developmentDressTools = true,
   showHome = true,
   surface: SettingsClient = clientSurface(),
 ) {
@@ -298,7 +298,6 @@ export function rankAppEntries(
   const pinyin = createPinyinMatcher(query);
   const tokens = query.split(/\s+/).filter(Boolean);
   const ranked = appSearchEntries
-    .filter((entry) => entry.target.kind !== 'dressup' || developmentDressTools)
     .filter((entry) => showHome || !(entry.target.kind === 'view' && entry.target.view === 'home'))
     .filter((entry) => searchEntryAllowed(entry, surface))
     .map((entry, index) => {
@@ -327,11 +326,11 @@ export function rankAppEntries(
 
 export function searchAppEntries(
   keyword: string,
-  developmentDressTools = false,
+  _developmentDressTools = true,
   showHome = true,
   surface: SettingsClient = clientSurface(),
 ): AppSearchEntry[] {
-  return rankAppEntries(keyword, developmentDressTools, showHome, surface).entries;
+  return rankAppEntries(keyword, _developmentDressTools, showHome, surface).entries;
 }
 
 export function findLinkedAppEntry(featureId: string, showHome = true): AppSearchEntry | undefined {

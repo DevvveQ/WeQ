@@ -453,7 +453,7 @@ export function BootstrapView(): ReactElement {
 
   if (homeStage === 'booting' || nativeLoading) {
     return (
-      <BootstrapShell>
+      <BootstrapShell showRestrictedIndicator={false}>
         <WarmupSplash
           progress={warmup}
           hint={
@@ -470,7 +470,7 @@ export function BootstrapView(): ReactElement {
 
   if (!install.data) {
     return (
-      <BootstrapShell>
+      <BootstrapShell showRestrictedIndicator={false}>
         <WarmupSplash hint="正在加载账号列表" />
       </BootstrapShell>
     );
@@ -493,10 +493,12 @@ export function BootstrapView(): ReactElement {
 export function BootstrapShell({
   children,
   showWindowActions = true,
+  showRestrictedIndicator = true,
   ready = false,
 }: {
   children: ReactNode;
   showWindowActions?: boolean;
+  showRestrictedIndicator?: boolean;
   ready?: boolean;
 }): ReactElement {
   const root = useRef<HTMLElement>(null);
@@ -511,7 +513,7 @@ export function BootstrapShell({
       {showWindowActions && (
         <header className="weq-startup-titlebar">
           <div className="weq-startup-drag" />
-          <BootstrapWindowActions />
+          <BootstrapWindowActions showRestrictedIndicator={showRestrictedIndicator} />
         </header>
       )}
       <div className="relative z-10 h-full">{children}</div>

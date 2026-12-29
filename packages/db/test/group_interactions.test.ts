@@ -19,7 +19,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { encodeElement, GrayTipSubType, ProtoMsg, type Element } from '@weq/codec';
 import { MsgBody } from '@weq/codec/proto/msg/40800';
 import { MsgEmoji } from '@weq/codec/proto/msg/40062';
-import { GroupMsgDb } from '@weq/db';
+import { GroupMsgDb, withDatabaseSignal } from '@weq/db';
+import { createGroupInteractionAggregator } from '../src/msg/group_interactions_agg';
 import { closeAllFixtureDbs, createSqliteStub, fixtureDb } from '@weq/testkit';
 
 const GROUP = '777';
@@ -253,5 +254,144 @@ describe('GroupMsgDb.tallyInteractions (offline fixture)', () => {
     expect(tally.echo.longest?.text).toBe('哈哈哈');
     expect(tally.echo.mineLongest?.count).toBe(4);
     expect(tally.echo.mineLongest?.groupCode).toBe(GROUP);
+  });
+
+  it('原生互动扫描超时时平滑返回 null 供上层回退分块扫描，不再炸整页', async () => {
+    createFixture();
+    const nt = createSqliteStub();
+    nt.annualReportTallyInteractions = async () => {
+      throw new Error('database_query_execution_timeout');
+    };
+    const nativeDb = new GroupMsgDb(nt, { dbPath: join(dir, 'nt_msg.db') });
+    try {
+      expect(await nativeDb.tallyInteractionsNative({ senderUid: SELF_UID })).toBeNull();
+    } finally {
+      nativeDb.close();
+    }
+  });
+
+  it('带 (40027, 40003) 索引时走跳扫列群、分块缩批容错并支持片间取消', async () => {
+    createFixture();
+    const sql = fixtureDb(join(dir, 'nt_msg.db'));
+    sql.exec('CREATE INDEX group_seq_idx ON group_msg_table("40027", "40003")');
+
+    const nt = createSqliteStub();
+    const orig = nt.executeSql.bind(nt);
+    const executed: string[] = [];
+    let timedOutOnce = false;
+    nt.executeSql = async (p, q, params) => {
+      executed.push(q);
+      if (q.includes('ORDER BY "40003" ASC, rowid ASC') && !timedOutOnce) {
+        timedOutOnce = true;
+        throw new Error('database_query_execution_timeout');
+      }
+      return orig(p, q, params);
+    };
+
+    const indexedDb = new GroupMsgDb(nt, { dbPath: join(dir, 'nt_msg.db') });
+    try {
+      const tally = await indexedDb.tallyInteractions({
+        startTime: 1699999000,
+        endTime: 1700001000,
+        senderUid: SELF_UID,
+      });
+      expect(tally.echo.runs).toBe(1);
+      expect(tally.at.total).toBe(2);
+      expect(tally.poke.total).toBe(1);
+      expect(tally.pokeMe.total).toBe(1);
+      // 确认群号列举走 WITH RECURSIVE 跳扫且不触碰 40800。
+      expect(executed.some((q) => q.includes('WITH RECURSIVE groups'))).toBe(true);
+      expect(executed.some((q) => q.includes('DISTINCT "40027"') && q.includes('40800'))).toBe(
+        false,
+      );
+
+      // 验证 AbortSignal 立即中止分块扫描。
+      const ctrl = new AbortController();
+      ctrl.abort();
+      await expect(
+        withDatabaseSignal(ctrl.signal, () => indexedDb.tallyInteractions({ senderUid: SELF_UID })),
+      ).rejects.toMatchObject({ name: 'AbortError' });
+    } finally {
+      indexedDb.close();
+    }
+  });
+
+  it('countAllGroupsByDirection 聚合含退群在内的全部群并按 40013 与总览同口径扣除同步空壳', async () => {
+    createFixture();
+    const dbPath = join(dir, 'all_groups.db');
+    const sql = fixtureDb(dbPath);
+    sql.exec(`
+      CREATE TABLE group_msg_table (
+        "40011" INTEGER,
+        "40012" INTEGER,
+        "40013" INTEGER,
+        "40020" TEXT,
+        "40027" TEXT,
+        "40050" INTEGER,
+        "40800" BLOB
+      );
+      CREATE INDEX weq_annual_sendtime_src_group ON group_msg_table("40050", "40013");
+    `);
+    const body = encodeBody(text('hi'));
+    const ins = sql.prepare(
+      'INSERT INTO group_msg_table ("40011","40012","40013","40020","40027","40050","40800") VALUES (?,?,?,?,?,?,?)',
+    );
+    // 在群 10001：我发 2、收到 1
+    ins.run(2, 1, 1, SELF_UID, '10001', 1700000100, body);
+    ins.run(2, 1, 2, SELF_UID, '10001', 1700000110, body);
+    ins.run(2, 1, 0, 'u_other', '10001', 1700000120, body);
+    // 已退/解散群 20002：我发 3、收到 2 + 1 条同步空壳
+    ins.run(2, 1, 1, SELF_UID, '20002', 1700000200, body);
+    ins.run(2, 1, 4, SELF_UID, '20002', 1700000210, body);
+    ins.run(2, 1, 5, SELF_UID, '20002', 1700000220, body);
+    ins.run(2, 1, 0, 'u_other', '20002', 1700000230, body);
+    ins.run(2, 1, 0, 'u_other', '20002', 1700000240, body);
+    ins.run(1, 1, 0, '20002', '20002', 1700000250, null);
+    // 脏分区 0：必须排除
+    ins.run(2, 1, 1, SELF_UID, '0', 1700000300, body);
+
+    const allDb = new GroupMsgDb(createSqliteStub(), { dbPath });
+    try {
+      const rows = await allDb.countAllGroupsByDirection({
+        startTime: 1700000000,
+        endTime: 1700001000,
+      });
+      expect(rows).toEqual(
+        expect.arrayContaining([
+          { groupCode: '10001', sent: 2, total: 3 },
+          { groupCode: '20002', sent: 3, total: 5 },
+        ]),
+      );
+      expect(rows).toHaveLength(2);
+      expect(await allDb.latestSendTime()).toBe(1700000300n);
+    } finally {
+      allDb.close();
+    }
+  });
+
+  it('跨批次分块与中间空文本行不会截断或重复计入同一群的复读回合', () => {
+    const agg = createGroupInteractionAggregator({ senderUid: SELF_UID });
+    const echoBody = encodeBody(text('确实'));
+    const emptyBody = encodeBody(text('   '));
+    // 同一群分两批传入 3 + 3（中间夹一条空白文本），必须合并为 1 场 6 条，而非漏算或算 2 场。
+    agg.processGroup('999', [
+      { senderUid: 'u_a', senderUin: 1n, body: echoBody },
+      { senderUid: SELF_UID, senderUin: 2n, body: echoBody },
+      { senderUid: 'u_b', senderUin: 3n, body: echoBody },
+    ]);
+    agg.processGroup('999', [
+      { senderUid: 'u_c', senderUin: 4n, body: emptyBody },
+      { senderUid: 'u_a', senderUin: 1n, body: echoBody },
+      { senderUid: 'u_b', senderUin: 3n, body: echoBody },
+      { senderUid: SELF_UID, senderUin: 2n, body: echoBody },
+    ]);
+    // 切群后自动结算上一群，不串群。
+    agg.processGroup('1000', [{ senderUid: 'u_d', senderUin: 5n, body: echoBody }]);
+    const tally = agg.finish();
+    expect(tally.echo.runs).toBe(1);
+    expect(tally.echo.messages).toBe(6);
+    expect(tally.echo.participatedRuns).toBe(1);
+    expect(tally.echo.longest).toEqual({ groupCode: '999', count: 6, text: '确实' });
+    expect(tally.echo.mineLongest).toEqual({ groupCode: '999', count: 6, text: '确实' });
   });
 });

@@ -77,6 +77,81 @@ export function createContactMetricsRouter(
           }),
         )
         .query(({ input }) => resolve(input).history.diff(input.entity, input.id)),
+      setRecordingEnabled: procedure
+        .input(binding.extend({ enabled: z.boolean() }))
+        .mutation(({ input }) => resolve(input).history.setRecordingEnabled(input.enabled)),
+      reclaimSpace: procedure
+        .input(binding.extend({ mode: z.enum(['compact', 'pruneHistory']).default('compact') }))
+        .mutation(({ input }) => resolve(input).history.reclaimSpace(input.mode)),
+      searchFormerNames: procedure
+        .input(
+          binding.extend({
+            keyword: z.string().trim().min(1).max(128),
+            entity: z
+              .string()
+              .regex(/^(friend|group):[\w-]+$/)
+              .optional(),
+            kind: z.enum(['nick', 'remark', 'card', 'customTitle', 'groupName']).optional(),
+            limit: z.number().int().min(1).max(100).default(30),
+          }),
+        )
+        .query(({ input }) =>
+          resolve(input).history.searchFormerNames({
+            keyword: input.keyword,
+            entity: input.entity,
+            kind: input.kind,
+            limit: input.limit,
+          }),
+        ),
+      departedMembers: procedure
+        .input(
+          binding.extend({
+            groupCode: z.string().regex(/^[1-9]\d{0,14}$/),
+            keyword: z.string().max(128).optional(),
+            before: z.number().positive().optional(),
+            limit: z.number().int().min(1).max(200).default(50),
+          }),
+        )
+        .query(({ input }) =>
+          resolve(input).history.departedMembers(input.groupCode, {
+            keyword: input.keyword,
+            before: input.before,
+            limit: input.limit,
+          }),
+        ),
+      lastInGroupRecord: procedure
+        .input(
+          binding.extend({
+            groupCode: z.string().regex(/^[1-9]\d{0,14}$/),
+            identity: z.string().regex(/^(u_[\w-]+|[1-9]\d{0,19})$/),
+          }),
+        )
+        .query(({ input }) =>
+          resolve(input).history.lastInGroupRecord(input.groupCode, input.identity),
+        ),
+      groupMembershipChanges: procedure
+        .input(
+          binding.extend({
+            groupCode: z.string().regex(/^[1-9]\d{0,14}$/),
+            uid: z
+              .string()
+              .regex(/^u_[\w-]+$/)
+              .optional(),
+            types: z
+              .array(z.enum(['join', 'leave', 'admin_grant', 'admin_revoke', 'owner_change']))
+              .optional(),
+            before: z.number().int().positive().safe().optional(),
+            limit: z.number().int().min(1).max(200).default(50),
+          }),
+        )
+        .query(({ input }) =>
+          resolve(input).history.groupMembershipChanges(input.groupCode, {
+            uid: input.uid,
+            types: input.types,
+            before: input.before,
+            limit: input.limit,
+          }),
+        ),
     }),
     status: procedure.input(binding).query(({ input }) => resolve(input).status()),
     snapshot: procedure.input(binding).query(({ input }) => resolve(input).snapshot()),
@@ -92,6 +167,9 @@ export function createContactMetricsRouter(
       .query(({ input }) => resolve(input).localMaxSeqs('groups')),
     cachedProfiles: procedure.input(binding).query(({ input }) => resolve(input).cachedProfiles()),
     localJoins: procedure.input(binding).query(({ input }) => resolve(input).localJoins()),
+    localGroupCharms: procedure
+      .input(binding)
+      .query(({ input }) => resolve(input).localGroupCharms()),
     groupFriendSources: procedure
       .input(binding.extend({ groupCode: z.string().regex(/^[1-9]\d{0,14}$/) }))
       .query(({ input }) => resolve(input).groupFriendSources(input.groupCode)),

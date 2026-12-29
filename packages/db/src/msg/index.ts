@@ -87,6 +87,7 @@ export {
 export { decodeBody, decodeDress, emptyDressTally, mergeDressTally, tallyDressBlobs } from './util';
 export {
   classifyRawClientClusterGroups,
+  emptyBotSourceCounts,
   emptyClientClusterCounts,
   emptyClientClusterTally,
   mergeClientClusterCounts,
@@ -94,6 +95,7 @@ export {
   type RawGroupClientClusterRow,
 } from './device_tally';
 export type {
+  BotSourceCounts,
   C2cMsg,
   C2cPeerDayTally,
   C2cInitiationTally,

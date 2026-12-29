@@ -3,13 +3,22 @@ import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolveChildWorkerPath } from './worker_path';
 import type {
+  AnimatedPreviewOptions,
   ImageMetadata,
   ImageReply,
   ImageRequest,
   ImageResult,
   ImageRgba,
 } from './image_worker_protocol';
-export { PREVIEW_MAX_SIDE, QR_DECODE_MAX_SIDE } from './image_worker_protocol';
+export {
+  ANIMATED_MAX_INTERMEDIATE_PIXELS,
+  ANIMATED_PREVIEW_MAX_SIDE,
+  ANIMATED_TARGET_MAX_FRAMES,
+  ANIMATED_TARGET_OUTPUT_PIXELS,
+  PREVIEW_MAX_SIDE,
+  QR_DECODE_MAX_SIDE,
+  type AnimatedPreviewOptions,
+} from './image_worker_protocol';
 
 /** 只有原生崩溃才说明这个 worker 运行时本身不可用，普通超时可以换一张图重试。 */
 const NATIVE_CRASH_SIGNALS = new Set<NodeJS.Signals>([
@@ -161,6 +170,17 @@ export async function imageThumbnail(
     input,
     maxPixels,
     preserveAnimation,
+  })) as Buffer;
+}
+
+export async function imageAnimatedThumbnail(
+  input: Uint8Array,
+  options: AnimatedPreviewOptions,
+): Promise<Buffer> {
+  return (await imageProcessor.run({
+    operation: 'animatedPreview',
+    input,
+    ...options,
   })) as Buffer;
 }
 

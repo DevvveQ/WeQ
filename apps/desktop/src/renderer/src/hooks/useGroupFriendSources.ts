@@ -24,7 +24,9 @@ export function useGroupFriendSources(groupCode: string) {
     { enabled, staleTime: 0, cacheTime: 0, retry: false, refetchOnWindowFocus: false },
   );
   const data = enabled ? summary.data : undefined;
-  const incomplete = Boolean(data && (!data.rosterComplete || data.pendingUids.length));
+  const hasPending = Boolean(data && data.pendingUids.length > 0);
+  const rosterIncomplete = Boolean(data && !data.rosterComplete);
+  const incomplete = hasPending || rosterIncomplete;
 
   async function collect() {
     if (!enabled || !binding || collectRun.current || !available) return;
@@ -54,18 +56,37 @@ export function useGroupFriendSources(groupCode: string) {
   }
 
   const fetching = enabled && Boolean(summary.isFetching);
+  const hasAdded = Boolean(data && data.addedUids.length > 0);
+  const canCollect = hasPending && available;
   const count = data ? `${data.addedUids.length}${incomplete || data.unknown ? '+' : ''}` : '';
   const text = collecting
     ? '统计中…'
     : data
-      ? `${count}${incomplete ? '，点击统计' : ''}`
+      ? `${count}${canCollect ? '，点击统计' : ''}`
       : fetching
         ? '读取中…'
         : summary.isError
           ? '读取失败，点击重试'
           : '读取中…';
   const disabled =
-    !enabled || collecting || (data ? incomplete && !available : fetching || !summary.isError);
+    !enabled ||
+    collecting ||
+    (data ? hasPending && !available && !hasAdded : fetching || !summary.isError);
+  const reason = collecting
+    ? undefined
+    : hasPending && !available
+      ? hasAdded
+        ? '点击查看已统计名单，QQ 在线后可补齐其余好友线索'
+        : 'QQ 在线后可补齐好友线索'
+      : !hasPending && rosterIncomplete
+        ? '本地群成员名单尚未完整，点击查看已识别名单'
+        : undefined;
+  const partialNotice =
+    hasPending && !available
+      ? '当前离线，仅显示本地已识别记录；QQ 在线后可补齐其余好友线索。'
+      : !hasPending && rosterIncomplete
+        ? '本地群成员名单尚未完整，仅显示已识别记录。'
+        : undefined;
 
   return {
     data,
@@ -73,11 +94,12 @@ export function useGroupFriendSources(groupCode: string) {
     text,
     settled: Boolean(data && !incomplete && !collecting),
     disabled,
-    reason: incomplete && !available ? 'QQ 在线后可补齐好友线索' : undefined,
+    reason,
+    partialNotice,
     activate(openList: () => void) {
       if (disabled) return;
       if (!data) void summary.refetch();
-      else if (incomplete) void collect();
+      else if (canCollect) void collect();
       else openList();
     },
   };

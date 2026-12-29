@@ -257,7 +257,7 @@ try {
           JSON.stringify(tools) ===
             JSON.stringify([
               '拉取漫游消息',
-              ...(kind === 'direct' ? ['幸运词'] : []),
+              '幸运字符',
               '会话分析',
               '导出聊天记录',
               ...(kind === 'group' ? ['导出群成员名单', '群聊侧栏'] : []),

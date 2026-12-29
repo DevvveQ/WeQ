@@ -25,8 +25,31 @@ export type {
   ForwardRecordTarget,
   MessageCategory,
   ConversationRecordType,
+  MessageFilter,
+  MessageFilterContext,
+  MessageFilterEvaluation,
 } from './account/message_filter';
-export { CONVERSATION_RECORD_TYPES, MESSAGE_CATEGORIES } from './account/message_filter';
+export {
+  CONVERSATION_RECORD_TYPES,
+  MESSAGE_CATEGORIES,
+  compileMessageFilter,
+  evaluateMessageFilter,
+  hasBotMessageFilter,
+  matchesMessageFilter,
+  resolveMessageBotClassification,
+} from './account/message_filter';
+export {
+  BotDetectionService,
+  MessageExclusionTracker,
+  createEmptyBotSourceCounts,
+} from './account/bot_detection';
+export type {
+  BotMessageEvidenceProvider,
+  BotSourceCountMap,
+  ExcludedBotProvenanceEntry,
+  MessageExclusionStats,
+} from './account/bot_detection';
+export type { AnalyticsBotFilterOptions } from './account/analytics_source';
 export { installContentSearchCapture } from './account/content_search_capture';
 export { writeCompositionBundle } from './account/export/composition_export';
 export { fileDigest } from './account/export/archive_resource';
@@ -355,6 +378,14 @@ export {
   GROUP_PTT_RKEY_TYPE,
 } from './account/media_download';
 export type { DownloadOptions, ExternalRkeySource } from './account/media_download';
+export { ChatImagePredownloadScheduler } from './account/media_predownload';
+export type {
+  ChatImagePredownloadItem,
+  ChatImagePredownloadPolicyContext,
+  ChatImagePredownloadScheduleInput,
+  ChatImagePredownloadSchedulerOptions,
+  ChatImagePredownloadStats,
+} from './account/media_predownload';
 export { ExternalRkeyService } from './account/external_rkey';
 export { normalizeNapcatBaseUrl, fetchNapcatRkeys } from './account/rkey_server';
 export type { NapcatRkeyServerResult } from './account/rkey_server';
@@ -401,6 +432,26 @@ export {
   type GroupConversationGraphReport,
   type GroupTodoView,
 } from './account/group_info';
+export {
+  parseJoinGrayTipXml,
+  parseJoinGrayTipGroup,
+  parseApprovedGroupNotify,
+  parseLiveJoinObservation,
+  reconcileGroupJoinRecords,
+  buildMemberInvitationRelation,
+  buildGroupInvitationOverview,
+  type GroupJoinRecordSource,
+  type GroupJoinRecordMethod,
+  type GroupInvitationActorRef,
+  type GroupInvitationPerson,
+  type GroupJoinRecord,
+  type GroupInvitedMemberSummary,
+  type GroupMemberInvitationRelation,
+  type GroupInviterSummary,
+  type GroupInvitationOverview,
+  type ParsedJoinEvent,
+  type LiveJoinObservation,
+} from './account/group_invitations';
 export {
   BuddyAnalyticsService,
   type BuddyAnalytics,
@@ -495,7 +546,13 @@ export type { FileType, SearchResult } from './account/file_search';
 export { OnlineStatusService } from './account/online_status';
 export { fetchStatusWeather } from './account/status_weather';
 export type { OnlineStatusOnlineDeps } from './account/online_status';
-export type { FormattedOnlineStatus } from './account/online_status';
+export type {
+  FormattedOnlineStatus,
+  OnlineStatusSource,
+  OnlineStatusOverview,
+  OnlineStatusOverviewEntry,
+  ContactOnlineStatusMeta,
+} from './account/online_status';
 export {
   fallbackOnlineStatusCatalog,
   fallbackOnlineStatusIconUrl,
@@ -1242,6 +1299,7 @@ export type { PeerStats } from './account/peer_stats';
 export { findChatVoiceRef, toOnlineVoiceRequest } from './account/export';
 export {
   fetchQzoneEmotionRange,
+  QzonePaginationError,
   exportGroupToJson,
   exportGroupToJsonl,
   exportGroupToTxt,
@@ -1474,8 +1532,13 @@ export { OperationError } from './common/operation_error';
 export type { Logger, LoggerContext, LogLevel } from './common/logger';
 export { getHost, setHost, tryGetHost, withHost } from './common/host';
 export {
+  DEVELOPMENT_DRESS_FLAG,
+  canEnableDevelopmentDressTools,
+  configureDevelopmentDressTools,
   developmentDressToolsEnabled,
+  dismissDevelopmentDressCliFlag,
   requireDevelopmentDressTools,
+  resolveDevelopmentDressTools,
 } from './common/development_dress';
 export type {
   AppAutostartStatus,
@@ -1625,11 +1688,29 @@ export {
   encodeContactValue,
   decodeContactValue,
 } from './account/contact_history';
+export {
+  createAtomicSwapFsyncHelpers,
+  type AtomicSwapFsLike,
+} from './account/contact_history_worker';
 export type {
   ContactObservation,
+  ContactHistoryOptions,
+  ContactHistoryOptimizationEvent,
   ContactHistoryRow,
   ContactHistoryVersion,
+  ContactHistoryTimeKind,
+  ContactFieldVersionRow,
+  FormerNameMatch,
+  DepartedGroupMember,
+  GroupLastInRecord,
+  GroupMembershipChangeEvent,
+  ContactHistoryReclaimResult,
 } from './account/contact_history';
+export type {
+  StorageOptimizationEvent,
+  StorageOptimizationListener,
+  StorageOptimizationStage,
+} from '@weq/db';
 export {
   installContactHistoryCapture,
   CONTACT_HISTORY_CAPTURE,
@@ -1667,3 +1748,67 @@ export {
   sendDebugPacket,
 } from './common/debug_packet_gate';
 export type { SendDebugPacketInput } from './common/debug_packet_gate';
+export {
+  DEFAULT_STARTUP_STABILITY_WINDOW_MS,
+  AutoOnlineCooldownStore,
+  StabilityWindowScheduler,
+} from './common/auto_online_cooldown';
+export type { AutoOnlineCooldownStoreOptions } from './common/auto_online_cooldown';
+export {
+  DEFAULT_AUTO_ONLINE_WINDOW_MS,
+  DEFAULT_AUTO_ONLINE_MAX_EVENTS,
+  runWithOnlineRequestOrigin,
+  currentOnlineRequestOrigin,
+  AutoOnlineCircuitOpenError,
+  AutoOnlineCircuitBreaker,
+  unwrapAutoCircuitBreakerNative,
+  wrapNativeWithAutoCircuitBreaker,
+} from './common/auto_online_circuit_breaker';
+export type {
+  OnlineRequestOrigin,
+  AutoOnlineCircuitSnapshot,
+  AutoOnlineCircuitAcquireResult,
+  AutoOnlineCircuitBreakerOptions,
+} from './common/auto_online_circuit_breaker';
+export {
+  createHttpTransport,
+  HttpTransportError,
+  UndiciHttpTransport,
+  type HttpTransport,
+  type HttpTransportErrorKind,
+  type HttpTransportRequest,
+  type HttpTransportResponse,
+  type HttpTransportTlsOptions,
+  type UndiciHttpTransportOptions,
+} from '@weq/network';
+export {
+  createClientIdentityProfile,
+  getDefaultClientIdentity,
+  setDefaultClientIdentity,
+  DEFAULT_CHROME_VERSION,
+  DEFAULT_ACCEPT_LANGUAGE,
+  DEFAULT_ACCEPT_ENCODING,
+  createAndroidIdentityProfile,
+  getDefaultAndroidIdentity,
+  setDefaultAndroidIdentity,
+  bindDefaultAndroidIdentity,
+  ANDROID_DEVICE_POOL,
+  DEFAULT_ANDROID_QQ_VERSION,
+  DEFAULT_ANDROID_QQ_FULL_VERSION,
+  DEFAULT_ANDROID_QQ_QUA,
+  DEFAULT_ANDROID_QQ_APP_ID,
+  DEFAULT_ANDROID_CHROME_VERSION,
+  DEFAULT_ANDROID_TBS_VERSION,
+  DEFAULT_ANDROID_NET_TYPE,
+  type ClientIdentityProfile,
+  type ClientIdentityOptions,
+  type QqRuntimeIdentity,
+  type IdentityTier,
+  type RequestSemantics,
+  type SecFetchSite,
+  type RequestHeaderExtras,
+  type AndroidDevicePreset,
+  type AndroidIdentityOptions,
+  type AndroidDalvikUaOverride,
+  type AndroidIdentityProfile,
+} from '@weqbot/protocol';

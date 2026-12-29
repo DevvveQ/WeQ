@@ -23,6 +23,7 @@ import {
 } from '../src/renderer/src/im-template/template/conversationLists';
 import { createTemplateDemoData } from './support/templateDemoData';
 import { ContentSelectionProvider } from '../src/renderer/src/state/contentSelection';
+import { acceptPreferences } from '../src/renderer/src/lib/clientPreferences';
 import {
   sortConversationRows,
   updateConversationOrder,
@@ -207,6 +208,17 @@ it('切换会话和打开行菜单不重扫未变目录的选择 ID，目录更�
       ),
     );
   try {
+    act(() =>
+      acceptPreferences(
+        {
+          epoch: 'conversation-order-perf',
+          revision: 1,
+          values: { keepConversationPositionOnHover: false },
+          records: {},
+        },
+        false,
+      ),
+    );
     render('synthetic-0000');
     expect(host.querySelectorAll('[data-conversation-id]').length).toBeLessThan(100);
     offscreenReads = 0;

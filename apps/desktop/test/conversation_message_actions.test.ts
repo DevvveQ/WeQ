@@ -5,6 +5,7 @@ import { ConversationMessageActions } from '../src/renderer/src/components/Conve
 import { createTemplateDemoData } from './support/templateDemoData';
 import type { Conversation } from '../src/renderer/src/im-template/template/types';
 import { ConversationDirectoryContext } from '../src/renderer/src/lib/conversationDirectory';
+import { GroupResourceNavigationContext } from '../src/renderer/src/lib/conversationSettingsNavigation';
 import { ContentSelectionProvider } from '../src/renderer/src/state/contentSelection';
 import { useContentExportRequest } from '../src/renderer/src/state/contentSelection.shared';
 
@@ -26,6 +27,7 @@ function mount(
   const root = createRoot(host);
   const onAnalyze = vi.fn();
   const onRoaming = vi.fn();
+  const openResource = vi.fn();
   function Probe() {
     return h('output', null, JSON.stringify(useContentExportRequest()?.selection ?? null));
   }
@@ -36,9 +38,13 @@ function mount(
           ContentSelectionProvider,
           null,
           h(
-            ConversationDirectoryContext.Provider,
-            { value: { virtual: [], onVirtual: vi.fn(), onCreate: vi.fn(), onAnalyze } },
-            h(ConversationMessageActions, { conversation: row, onRoaming, ...props }),
+            GroupResourceNavigationContext.Provider,
+            { value: openResource },
+            h(
+              ConversationDirectoryContext.Provider,
+              { value: { virtual: [], onVirtual: vi.fn(), onCreate: vi.fn(), onAnalyze } },
+              h(ConversationMessageActions, { conversation: row, onRoaming, ...props }),
+            ),
           ),
           h(Probe),
         ),
@@ -49,6 +55,7 @@ function mount(
     host,
     onAnalyze,
     onRoaming,
+    openResource,
     render,
     open: (label = '工具') =>
       act(() => host.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!.click()),
@@ -77,7 +84,12 @@ describe('会话消息与工具菜单', () => {
       f.open();
       expect(
         [...f.host.querySelectorAll('[role="menuitem"]')].map((node) => node.textContent),
-      ).toEqual(['拉取漫游消息', '会话分析', '导出聊天记录', '导出群成员名单']);
+      ).toEqual(['拉取漫游消息', '幸运字符', '会话分析', '导出聊天记录', '导出群成员名单']);
+      f.click('幸运字符');
+      expect(f.openResource).toHaveBeenCalledWith(
+        expect.objectContaining({ kind: 'lucky-word', groupCode: '10001' }),
+      );
+      f.open();
       f.click('会话分析');
       expect(f.onAnalyze).toHaveBeenCalledWith(group);
       expect(f.host.querySelector('[role="menu"]')).toBeNull();
@@ -112,7 +124,7 @@ describe('会话消息与工具菜单', () => {
       f.open();
       expect(
         [...f.host.querySelectorAll('[role="menuitem"]')].map((node) => node.textContent),
-      ).toEqual(['拉取漫游消息', '幸运词', '会话分析', '导出聊天记录']);
+      ).toEqual(['拉取漫游消息', '幸运字符', '会话分析', '导出聊天记录']);
       f.click('导出聊天记录');
       expect(f.selection().owner).toEqual({ kind: 'messages', container: 'direct:u_friend' });
     } finally {

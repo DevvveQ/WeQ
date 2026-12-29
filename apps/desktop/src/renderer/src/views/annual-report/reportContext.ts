@@ -10,12 +10,21 @@ import type { AnalysisScope } from '../analysis/model';
  * 自证 —— `ALL_TIME_YEAR` 就是「历史以来」，不用再和「最早有记录的年份」
  * 比较。少一个必须在四种产物之间保持同步的参数。
  */
+export type ReportDeckSummary = {
+  total: number;
+  ready: number;
+  pending: number;
+  failed: number;
+};
+
 export type ReportViewContextValue = {
   year: number;
   scopeLabel: string;
   readScope?: AnalysisScope;
   /** 已加载成功的页面（含数据），供结尾页拼装导出产物。 */
   slides: ExportSlide[];
+  /** 当前报告目录的整体就绪摘要，供结尾页与分享灯箱识别残缺导出。 */
+  deckSummary?: ReportDeckSummary;
   /**
    * 当前的报告主字体 itemId（0 = 用默认排印）。由装扮页设置，作用于**整份报告**
    * ——包括已经翻过的总览页和之后加入的任何一页。

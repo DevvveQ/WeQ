@@ -1,4 +1,4 @@
-import { act, createElement as h, type ReactNode } from 'react';
+import { act, createElement as h, useLayoutEffect, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Storage } from 'happy-dom';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -6,6 +6,7 @@ import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WorkspaceTools } from '../src/renderer/src/components/WorkspaceTools';
 import { WorkspaceMenuButton } from '../src/renderer/src/components/WorkspaceMenuButton';
+import { CompactTaskListFallback } from '../src/renderer/src/components/tasks/CompactTaskListShell';
 import { useWorkspaceMenu } from '../src/renderer/src/state/workspaceMenu';
 function viewCompletedTasks() {
   const store = useWorkspaceMenu.getState();
@@ -21,6 +22,8 @@ import { AnnouncementUnread } from '../src/renderer/src/lib/announcementPresenta
 const fixture = vi.hoisted(() => ({
   clones: [],
   exports: [] as { id: string; status: 'running' | 'completed' | 'failed' }[],
+  compactLoading: false,
+  onCompactLoadingChange: undefined as ((loading: boolean) => void) | undefined,
 }));
 // 工具行为在这里同步验证，懒加载生命周期由页面卸载测试覆盖。
 vi.mock('../src/renderer/src/components/lazyWorkspaces', async () => ({
@@ -84,17 +87,24 @@ vi.mock('../src/renderer/src/views/ExportView', () => ({
     taskLayout,
     onTaskExpand,
     taskToolbarAction,
+    onCompactLoadingChange,
   }: {
     taskLayout: string;
     onTaskExpand?: () => void;
     taskToolbarAction?: ReactNode;
-  }) =>
-    h(
+    onCompactLoadingChange?: (loading: boolean) => void;
+  }) => {
+    fixture.onCompactLoadingChange = onCompactLoadingChange;
+    useLayoutEffect(() => {
+      if (taskLayout === 'compact') onCompactLoadingChange?.(fixture.compactLoading);
+    }, [taskLayout, onCompactLoadingChange]);
+    return h(
       'div',
       null,
       taskToolbarAction,
       h('button', { onClick: onTaskExpand, 'data-task-layout': taskLayout }, '合成任务'),
-    ),
+    );
+  },
 }));
 vi.mock('../src/renderer/src/views/ExportViewer', () => ({ ExportViewer: () => null }));
 vi.mock('../src/renderer/src/views/analysis/AnalysisTool', () => ({ AnalysisTool: () => null }));
@@ -108,6 +118,8 @@ beforeEach(() => {
   vi.spyOn(document, 'hasFocus').mockReturnValue(true);
   useToast.setState({ toasts: [], leaving: [], seq: 0 });
   fixture.exports = [];
+  fixture.compactLoading = false;
+  fixture.onCompactLoadingChange = undefined;
   useWorkspaceMenu.setState({
     anchor: null,
     running: 0,
@@ -328,8 +340,7 @@ describe('统一竖向工作菜单', () => {
         unreadFailed: 1,
       });
       act(() => document.querySelector<HTMLButtonElement>('[aria-label="收起到菜单"]')!.click());
-      expect(taskBadge()?.getAttribute('data-tone')).toBe('running');
-      expect(taskBadge()?.textContent).toBe('1');
+      expect(taskBadge()).toBeNull();
       expect(trigger().querySelector('.is-running')?.textContent).toBe('1');
       expect(trigger().title).toContain('1 项任务失败');
       render(1);
@@ -349,6 +360,8 @@ describe('统一竖向工作菜单', () => {
       expect(trigger().title).not.toContain('任务失败');
       expect(trigger().querySelector('.weq-reminder')).toBeNull();
       fixture.exports = [];
+      fixture.compactLoading = false;
+      fixture.onCompactLoadingChange = undefined;
       render();
       expect(taskBadge()).toBeNull();
       expect(trigger().querySelector('.weq-reminder')).toBeNull();
@@ -432,6 +445,132 @@ describe('统一竖向工作菜单', () => {
       expect(useWorkspaceMenu.getState().unreadFailed).toBe(1);
     } finally {
       act(() => root.unmount());
+    }
+  });
+
+  it('紧凑菜单向上锚定固定底边；0/1 任务加载后不变形不播伸长，多任务仅优雅缓动伸长一次', async () => {
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    const finishAnim = Promise.withResolvers<void>();
+    const animate = vi.fn(() => ({
+      finished: finishAnim.promise,
+      cancel: vi.fn(),
+    }));
+    let cardHeight = 301;
+    try {
+      fixture.compactLoading = true;
+      act(() =>
+        root.render(
+          h(
+            'div',
+            null,
+            h(WorkspaceMenuButton),
+            h(WorkspaceTools, {
+              accountScope: 'compact-growth',
+              footerControls: null,
+              onOpenAnalysis: vi.fn(),
+            }),
+          ),
+        ),
+      );
+      const trigger = host.querySelector<HTMLButtonElement>('.weq-workspace-menu-trigger')!;
+      trigger.getBoundingClientRect = () => new DOMRect(12, 748, 40, 40);
+      vi.stubGlobal('innerHeight', 800);
+      vi.stubGlobal('innerWidth', 1200);
+      const card = document.querySelector<HTMLElement>('.weq-workspace-menu')!;
+      Object.defineProperty(card, 'offsetHeight', {
+        configurable: true,
+        get: () => cardHeight,
+      });
+      Object.defineProperty(card, 'offsetWidth', {
+        configurable: true,
+        get: () => 366,
+      });
+      card.animate = animate as unknown as HTMLElement['animate'];
+
+      act(() => trigger.click());
+      const layer = card.closest<HTMLElement>('.weq-dialog-layer')!;
+      expect(layer.getAttribute('data-popover-placement')).toBe('above');
+      expect(layer.style.getPropertyValue('--weq-popover-bottom')).toBe('60px');
+
+      // 1) 无任务 / 单任务：加载完成后高度不变，不触发伸长动画。
+      act(() => fixture.onCompactLoadingChange?.(false));
+      expect(animate).not.toHaveBeenCalled();
+
+      // 2) 关闭再打开并模拟多任务：加载后仅伸长一次，重复通知不再触发。
+      act(() => trigger.click());
+      cardHeight = 301;
+      act(() => trigger.click());
+      cardHeight = 480;
+      act(() => fixture.onCompactLoadingChange?.(false));
+      expect(animate).toHaveBeenCalledTimes(1);
+      expect(animate).toHaveBeenCalledWith(
+        [{ height: '301px' }, { height: '480px' }],
+        expect.objectContaining({ duration: 220 }),
+      );
+      expect(card.classList.contains('is-expanding')).toBe(true);
+      expect(card.hasAttribute('data-weq-height-animating')).toBe(true);
+
+      // 重复回调不二次伸长
+      cardHeight = 520;
+      act(() => fixture.onCompactLoadingChange?.(false));
+      expect(animate).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        finishAnim.resolve();
+        await Promise.resolve();
+      });
+      expect(card.classList.contains('is-expanding')).toBe(false);
+      expect(card.hasAttribute('data-weq-height-animating')).toBe(false);
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+    }
+  });
+
+  it('紧凑菜单懒加载占位保留标题栏与展开按钮，已知空任务直接渲染空态不闪加载文案', () => {
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    const onLoading = vi.fn();
+    try {
+      act(() =>
+        root.render(
+          h(CompactTaskListFallback, {
+            toolbarAction: h('button', { type: 'button', 'aria-label': '打开完整任务面板' }),
+            preview: { ready: true, visibleCount: 0, runningCount: 0, hasArchived: false },
+            onCompactLoadingChange: onLoading,
+          }),
+        ),
+      );
+      expect(onLoading).toHaveBeenCalledWith(true);
+      expect(host.querySelector('.weq-current-tasks-head')).not.toBeNull();
+      expect(host.querySelector('[aria-label="打开完整任务面板"]')).not.toBeNull();
+      expect(host.querySelector('.weq-current-tasks')?.classList.contains('is-loading')).toBe(
+        false,
+      );
+      expect(host.textContent).toContain('暂无任务');
+
+      act(() =>
+        root.render(
+          h(CompactTaskListFallback, {
+            toolbarAction: h('button', { type: 'button', 'aria-label': '打开完整任务面板' }),
+            preview: { ready: true, visibleCount: 1, runningCount: 1, hasArchived: false },
+            onCompactLoadingChange: onLoading,
+          }),
+        ),
+      );
+      expect(host.querySelector('.weq-current-tasks')?.getAttribute('data-compact-slot')).toBe(
+        'single',
+      );
+      expect(host.querySelector('.weq-current-tasks')?.classList.contains('is-loading')).toBe(true);
+      expect(host.querySelector('.weq-current-tasks-summary')?.textContent).toContain(
+        '1 项任务（1 项进行中）',
+      );
+    } finally {
+      act(() => root.unmount());
+      host.remove();
     }
   });
 });

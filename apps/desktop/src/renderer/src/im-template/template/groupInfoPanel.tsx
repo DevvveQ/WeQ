@@ -13,7 +13,6 @@ import {
   ListFilter,
   MoreHorizontal,
   Search,
-  Sparkles,
   RefreshCw,
   UserMinus,
   UserPlus,
@@ -60,8 +59,14 @@ import {
   type ConversationMenuAction,
 } from '../../components/ConversationActionsMenu';
 import { GroupMemberActionsMenu } from '../../components/groupProfile/GroupMemberActionsMenu';
+import { RelationshipDirectoryContext } from '../../lib/contactRelationship';
+import {
+  resolveCardRemarkDifference,
+  resolveKnownGroupHonors,
+} from '../../../../shared/group_member_profile';
 import '../../styles/conversation-actions.css';
 import '../../styles/group-sidebar-sections.css';
+import '../../styles/group-invitations.css';
 
 export type GroupInfoDetail = 'profile' | 'albums';
 export type GroupSidebarFeature = 'announcements' | 'todos' | 'sign' | 'essence';
@@ -73,6 +78,8 @@ type GroupMemberEvents = {
   menu?: (event: ReactMouseEvent, member: GroupMember) => void;
   groupCode?: string;
   groupName?: string;
+  relationship?: GroupMemberRelationshipFilter;
+  sort?: GroupMemberSort;
 };
 
 const GroupMemberRow = memo(function GroupMemberRow({
@@ -85,15 +92,52 @@ const GroupMemberRow = memo(function GroupMemberRow({
   events: GroupMemberEvents;
 }) {
   const chatShortcut = useContext(ProfileChatShortcutContext);
+  const directory = useContext(RelationshipDirectoryContext);
   const name = member.displayName;
   const profileLabel = name ? `查看 ${name} 的资料` : '查看成员资料';
   const roleTitle = member.role === 'owner' ? '群主' : member.role === 'admin' ? '管理员' : '';
-  const description = [roleTitle, detail?.text].filter(Boolean).join('，');
+  const honors = resolveKnownGroupHonors(member.honorIds);
+  const visibleHonors = honors.slice(0, 2);
+  const hiddenHonorCount = Math.max(0, honors.length - visibleHonors.length);
+  const resolvedIsFriend =
+    events.relationship === 'friend'
+      ? true
+      : events.relationship === 'nonfriend'
+        ? false
+        : directory?.friendsComplete
+          ? Boolean(
+              directory.friends.has(member.id) ||
+                (member.identityValue && directory.friends.has(member.identityValue)),
+            )
+          : undefined;
+  const cardRemarkDiff = resolveCardRemarkDifference({
+    card: member.card,
+    friendRemark: member.remark,
+    autoRemark: member.autoRemark,
+    nick: member.nick,
+    isFriend: resolvedIsFriend,
+  });
+  const nameDiffText = cardRemarkDiff.differs
+    ? events.relationship === 'friend'
+      ? `群名片：${cardRemarkDiff.card}`
+      : `好友备注：${cardRemarkDiff.remark}`
+    : null;
+  const visibleDetail = detail && !(nameDiffText && detail.text === nameDiffText) ? detail : null;
+  const hasSubmeta = Boolean(nameDiffText);
+  const description = [
+    roleTitle,
+    honors.length ? `群荣誉：${honors.map((h) => h.name).join('、')}` : '',
+    nameDiffText,
+    visibleDetail?.text,
+  ]
+    .filter(Boolean)
+    .join('，');
   return (
     <div
       className={cn(
         'group-info-member-row',
-        detail && 'has-sort-detail',
+        visibleDetail && 'has-sort-detail',
+        hasSubmeta && 'has-submeta',
         events.open && 'is-clickable',
         member.role === 'owner' && 'is-owner',
         member.role === 'admin' && 'is-admin',
@@ -165,21 +209,52 @@ const GroupMemberRow = memo(function GroupMemberRow({
               <Bot size={12} strokeWidth={2.4} />
             </small>
           ) : null}
-          <GroupMessageBadge
-            member={{
-              role: member.role,
-              customTitle: member.customTitle,
-              levelName: member.levelName,
-              titleDisplay: member.titleDisplay,
-            }}
-          />
+          <span className="weq-member-row-badges">
+            {visibleHonors.map((honor) => (
+              <small
+                key={honor.id}
+                className="weq-member-honor-badge"
+                title={`群荣誉：${honors.map((h) => h.name).join('、')}`}
+              >
+                {honor.name}
+              </small>
+            ))}
+            {hiddenHonorCount > 0 ? (
+              <small
+                className="weq-member-honor-badge"
+                title={`群荣誉：${honors.map((h) => h.name).join('、')}`}
+              >
+                +{hiddenHonorCount}
+              </small>
+            ) : null}
+            <GroupMessageBadge
+              member={{
+                role: member.role,
+                customTitle: member.customTitle,
+                levelName: member.levelName,
+                titleDisplay: member.titleDisplay,
+              }}
+            />
+          </span>
         </span>
-        {detail ? (
-          <span className="weq-directory-sort-detail" title={detail.title || detail.text}>
-            {detail.qqLevel === undefined ? (
-              detail.text
+        {hasSubmeta ? (
+          <span className="weq-member-submeta">
+            {nameDiffText ? (
+              <span className="weq-member-name-diff" title={nameDiffText}>
+                {nameDiffText}
+              </span>
+            ) : null}
+          </span>
+        ) : null}
+        {visibleDetail ? (
+          <span
+            className="weq-directory-sort-detail"
+            title={visibleDetail.title || visibleDetail.text}
+          >
+            {visibleDetail.qqLevel === undefined ? (
+              visibleDetail.text
             ) : (
-              <QQLevel level={detail.qqLevel} tooltipDetail={detail.title} />
+              <QQLevel level={visibleDetail.qqLevel} tooltipDetail={visibleDetail.title} />
             )}
           </span>
         ) : null}
@@ -196,6 +271,8 @@ function GroupMemberRows({
   details,
   groupCode,
   groupName,
+  relationship,
+  sort,
 }: {
   details?: ReadonlyMap<string, GroupMemberSortDetail | null>;
   members: GroupMember[];
@@ -204,6 +281,8 @@ function GroupMemberRows({
   onMemberContextMenu?: GroupMemberEvents['menu'];
   groupCode?: string;
   groupName?: string;
+  relationship?: GroupMemberRelationshipFilter;
+  sort?: GroupMemberSort;
 }) {
   const events = useEventContextValue<GroupMemberEvents>({
     open: onOpenMember,
@@ -211,6 +290,8 @@ function GroupMemberRows({
     menu: onMemberContextMenu,
     groupCode,
     groupName,
+    relationship,
+    sort,
   });
   return members.map((member) => (
     <GroupMemberRow
@@ -255,7 +336,6 @@ export function GroupInfoPanel({
   onOpenAlbums,
   onOpenFiles,
   onOpenSign,
-  onOpenLuckyWord,
   activeFeature,
   onClose,
   onSidebarHoverChange,
@@ -327,8 +407,6 @@ export function GroupInfoPanel({
   onOpenAlbums?: (anchor: HTMLElement) => void;
   onOpenFiles?: (anchor: HTMLElement) => void;
   onOpenSign?: (anchor: HTMLElement) => void;
-  /** 群幸运词：独立窗口，不需要锚点。 */
-  onOpenLuckyWord?: () => void;
   activeFeature?: GroupSidebarFeature;
   onClose?: () => void;
   /** 侧栏悬停时通知外层 .chat-pane 显隐切换把手，避免 :has(> .weq-group-sections:hover)。 */
@@ -395,7 +473,15 @@ export function GroupInfoPanel({
     memberSearch?.keyword,
   ]);
   const group = conversation.group;
-  const readEntranceQuestion = active && !suspended && !membersOnly && !conversation.generated;
+  const isCurrentMember = !group.membershipKnown || group.listed !== false;
+  // 仅完整资料视图展示入群问题，且 0x88D_0 仅对当前已加入的群可用；侧栏与已退出群不发起在线查询。
+  const readEntranceQuestion =
+    active &&
+    !suspended &&
+    !membersOnly &&
+    layout === 'profile' &&
+    !conversation.generated &&
+    isCurrentMember;
   const { binding } = useGroupReadScope(readEntranceQuestion);
   const entranceQ = useGroupEntranceQuestion(
     conversation.id,
@@ -688,9 +774,9 @@ export function GroupInfoPanel({
         </button>
       </section>
     ) : null;
-  // QQ 原生群内容拆开单行平铺（精华/相册/文件/打卡/幸运词），不再收进「更多」，也不重复放「资料」。
+  // 群聊侧栏保留 4 个高频原生入口单行等宽平铺（精华/相册/文件/打卡）；低频「幸运字符」收纳进顶栏「工具」菜单并与顶栏徽标联动。
   const contentActions =
-    onOpenEssence || onOpenAlbums || onOpenFiles || onOpenSign || onOpenLuckyWord ? (
+    onOpenEssence || onOpenAlbums || onOpenFiles || onOpenSign ? (
       <nav className="weq-group-content-actions" aria-label="群内容">
         {onOpenEssence ? (
           <button
@@ -732,12 +818,6 @@ export function GroupInfoPanel({
           >
             <CalendarCheck size={17} aria-hidden />
             <span>打卡</span>
-          </button>
-        ) : null}
-        {onOpenLuckyWord ? (
-          <button type="button" onClick={() => onOpenLuckyWord()} title="群幸运词">
-            <Sparkles size={17} aria-hidden />
-            <span>幸运词</span>
           </button>
         ) : null}
       </nav>
@@ -945,6 +1025,8 @@ export function GroupInfoPanel({
           details={memberOrder?.details}
           groupCode={conversation.generated ? undefined : conversation.group.identityValue}
           groupName={conversation.generated ? undefined : conversation.group.name}
+          relationship={relationship}
+          sort={sortField}
         />
         {searching && rows.length > 0 && memberSearch?.hasMore ? (
           <div className={cn('group-info-member-hint')}>继续滚动加载更多</div>

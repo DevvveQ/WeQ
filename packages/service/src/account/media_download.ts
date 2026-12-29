@@ -82,6 +82,8 @@ export interface DownloadOptions {
   signal?: AbortSignal;
   /** 可选体积上限（字节），超过时由底层下载器中止。 */
   maxBytes?: number;
+  /** 下载优先级：前台请求默认 `'foreground'`，后台预下载传 `'prefetch'`。 */
+  priority?: 'foreground' | 'prefetch';
 }
 
 /**
@@ -173,6 +175,8 @@ export class MediaDownloadService {
   private readonly downloading = new Map<string, Transfer>();
   private readonly chatStickers = new Map<string, string>();
   private readonly logger = getLogger().child({ scope: 'media-download' });
+  private readonly foregroundListeners = new Set<() => void>();
+  private foregroundConsumers = 0;
   private outgoing?: { accountId: string; cache: SentMediaCache };
 
   constructor(
@@ -181,6 +185,58 @@ export class MediaDownloadService {
     private readonly externalRkey?: ExternalRkeySource,
     private readonly allowOnline: () => boolean = () => true,
   ) {}
+
+  /** 当前账号来源是否允许发起在线媒体下载。 */
+  isOnlineAllowed(): boolean {
+    return this.allowOnline();
+  }
+
+  /** 当前活跃的前台图片/媒体下载消费者数量，用于后台预下载主动让行。 */
+  get activeForegroundCount(): number {
+    return this.foregroundConsumers;
+  }
+
+  /** 订阅前台下载活跃状态变化（开始或全部结束时触发）。 */
+  subscribeForeground(listener: () => void): () => void {
+    this.foregroundListeners.add(listener);
+    return () => {
+      this.foregroundListeners.delete(listener);
+    };
+  }
+
+  private notifyForeground(): void {
+    for (const listener of [...this.foregroundListeners]) {
+      try {
+        listener();
+      } catch {
+        /* 单个监听异常不影响下载主流程。 */
+      }
+    }
+  }
+
+  hasInFlightDownload(fileToken: string, ext = ''): boolean {
+    if (!fileToken) return false;
+    const path = join(this.cacheDir, `${hashToken(fileToken)}${ext}`);
+    const task = this.downloading.get(path);
+    return Boolean(task && !task.controller.signal.aborted);
+  }
+
+  hasInFlightThumbnail(raw: string): boolean {
+    const path = this.thumbnailCachePath(raw);
+    if (!path) return false;
+    const task = this.downloadingThumbnails.get(path);
+    return Boolean(task && !task.controller.signal.aborted);
+  }
+
+  private thumbnailCachePath(raw: string): string | null {
+    const url = parseThumbnailUrl(raw);
+    return url ? join(this.cacheDir, `${hashToken(`thumbnail:${url.href}`)}.thumb`) : null;
+  }
+
+  cachedThumbnail(raw: string): string | null {
+    const path = this.thumbnailCachePath(raw);
+    return path && existsSync(path) ? path : null;
+  }
 
   get sentMedia(): SentMediaCache | undefined {
     const accountId = this.accountConfig.getConfigId?.();
@@ -221,33 +277,32 @@ export class MediaDownloadService {
   }
 
   /** 仅使用消息真实携带的小图地址，不将 spec=0 原图地址变造为缩图。 */
-  async thumbnail(raw: string, localOnly = false, signal?: AbortSignal): Promise<string | null> {
+  async thumbnail(
+    raw: string,
+    localOnly = false,
+    signal?: AbortSignal,
+    options?: { priority?: 'foreground' | 'prefetch' },
+  ): Promise<string | null> {
     signal?.throwIfAborted();
-    let url: URL;
-    try {
-      url = new URL(offpicImageUrl(raw) ?? raw, MEDIA_HOST);
-    } catch {
-      return null;
-    }
-    if (
-      url.protocol !== 'https:' ||
-      url.username ||
-      url.password ||
-      url.port ||
-      !['multimedia.nt.qq.com.cn', 'gchat.qpic.cn', 'c2cpicdw.qpic.cn', 'offpic.qq.com'].includes(
-        url.hostname,
-      )
-    )
-      return null;
+    const url = parseThumbnailUrl(raw);
+    if (!url) return null;
     const path = join(this.cacheDir, `${hashToken(`thumbnail:${url.href}`)}.thumb`);
     if (existsSync(path)) return path;
     if (localOnly || !this.allowOnline()) return null;
-    return this.consume(this.downloadingThumbnails, path, signal, (transferSignal) =>
-      writeMedia(path, transferSignal, async () => {
-        transferSignal.throwIfAborted();
-        if (existsSync(path)) return path;
-        return this.downloadThumbnail(url, path, transferSignal);
-      }),
+    return this.consume(
+      this.downloadingThumbnails,
+      path,
+      signal,
+      (transferSignal) =>
+        writeMedia(path, transferSignal, async () => {
+          transferSignal.throwIfAborted();
+          if (existsSync(path)) return path;
+          return this.downloadThumbnail(url, path, transferSignal);
+        }),
+      undefined,
+      false,
+      undefined,
+      options?.priority ?? 'foreground',
     );
   }
 
@@ -347,6 +402,7 @@ export class MediaDownloadService {
       onProgress,
       opts.reportActivity,
       opts.maxBytes,
+      opts.priority ?? 'foreground',
     );
   }
 
@@ -363,6 +419,7 @@ export class MediaDownloadService {
     onProgress?: MediaProgress,
     reportActivity = false,
     maxBytes?: number,
+    priority: 'foreground' | 'prefetch' = 'foreground',
   ): Promise<string | null> {
     let task: Transfer | undefined;
     for (;;) {
@@ -412,8 +469,20 @@ export class MediaDownloadService {
       maxBytes: maxBytes && maxBytes > 0 ? maxBytes : Infinity,
     };
     active.consumers.add(consumer);
+    const isForeground = priority === 'foreground';
+    if (isForeground) {
+      this.foregroundConsumers += 1;
+      if (this.foregroundConsumers === 1) this.notifyForeground();
+    }
+    let released = false;
     const release = () => {
+      if (released) return;
+      released = true;
       active.consumers.delete(consumer);
+      if (isForeground) {
+        this.foregroundConsumers = Math.max(0, this.foregroundConsumers - 1);
+        if (this.foregroundConsumers === 0) this.notifyForeground();
+      }
       if (!active.consumers.size && tasks.get(key) === active)
         active.controller.abort(signal?.reason);
     };
@@ -587,6 +656,32 @@ export class MediaDownloadService {
 
 function isAllDigits(s: string): boolean {
   return /^\d+$/.test(s);
+}
+
+const THUMBNAIL_HOSTS = new Set([
+  'multimedia.nt.qq.com.cn',
+  'gchat.qpic.cn',
+  'c2cpicdw.qpic.cn',
+  'offpic.qq.com',
+]);
+
+function parseThumbnailUrl(raw: string): URL | null {
+  if (!raw) return null;
+  let url: URL;
+  try {
+    url = new URL(offpicImageUrl(raw) ?? raw, MEDIA_HOST);
+  } catch {
+    return null;
+  }
+  if (
+    url.protocol !== 'https:' ||
+    url.username ||
+    url.password ||
+    url.port ||
+    !THUMBNAIL_HOSTS.has(url.hostname)
+  )
+    return null;
+  return url;
 }
 
 /** QQ 消息里的小图常只有相对路径。补同场景票据时保留原 fileid 和 spec。 */

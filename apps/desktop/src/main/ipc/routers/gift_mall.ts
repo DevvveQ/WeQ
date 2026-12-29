@@ -38,7 +38,8 @@ function webQqOnline(services = requireServices()): boolean {
   return fullModeAllowed(getAppContext());
 }
 
-const OFFLINE_HINT = '礼物商城需要在线 QQ 实例 —— 请先登录该账号的 QQ 客户端，并退出完全离线模式。';
+const OFFLINE_HINT =
+  '礼物商城需要启用 QQ 在线能力并保持当前账号在本机 QQ 在线（可在「QQ 能力档位」切换）。';
 
 function requireWebOnline(services = requireServices()): void {
   if (!webQqOnline(services)) throw new Error(OFFLINE_HINT);

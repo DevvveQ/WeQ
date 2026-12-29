@@ -11,6 +11,8 @@ import {
 } from '../src/renderer/src/im-template/template/shellController';
 import type { Contact, GroupConversation } from '../src/renderer/src/im-template/template/types';
 import { mobileBack, resetMobileRoot } from '../src/renderer/src/hooks/useMobileNavigation';
+import { applicationToolPopupOptions } from '../src/main/tool_window';
+import { compareOnlineStatusRows } from '../src/renderer/src/components/OnlineStatusOverviewPage.shared';
 
 const person: Contact = {
   id: 'u_known',
@@ -569,4 +571,178 @@ it('单栏从更多进入设置后按返回恢复原页', () => {
   expect(p.state().view).toBe('settings');
   act(() => p.state().backPage('messages'));
   expect(p.state().view).toBe('more');
+});
+
+it('好友在线状态总览在联系人右侧区与通知互斥，不再登记独立工具窗口', () => {
+  expect(applicationToolPopupOptions('about:blank', 'weq-online-status')).toBeNull();
+
+  const p = mount();
+  act(() => p.state().switchView('contacts'));
+  act(() => p.state().openContactNotice('all'));
+  expect(p.state().contactNotice).toBe('all');
+  expect(p.state().contactOnlineStatus).toBe(false);
+
+  act(() => p.state().openContactOnlineStatus());
+  expect(p.state().view).toBe('contacts');
+  expect(p.state().contactOnlineStatus).toBe(true);
+  expect(p.state().contactNotice).toBeNull();
+  expect(p.state().mainOpen).toBe(true);
+  expect(p.state().onlineStatusReturnPending).toBe(false);
+
+  act(() => p.state().selectContact(person));
+  expect(p.state().contactOnlineStatus).toBe(false);
+  expect(p.state().selectedContactId).toBe(person.id);
+
+  act(() => p.state().openContactOnlineStatus());
+  expect(p.state().selectedContactId).toBeNull();
+  expect(p.state().contactOnlineStatus).toBe(true);
+
+  act(() => p.state().changeContactTab('groups'));
+  expect(p.state().contactOnlineStatus).toBe(false);
+
+  act(() => p.state().openContactOnlineStatus());
+  act(() => p.state().backContactOnlineStatus());
+  expect(p.state().view).toBe('contacts');
+  expect(p.state().contactOnlineStatus).toBe(false);
+});
+
+it('再次点击联系人目录的通知或好友在线状态按钮可切换关闭', () => {
+  const p = mount();
+  act(() => p.state().switchView('contacts'));
+
+  // 通知：打开 -> 页内切到好友通知 -> 再次点按钮关闭。
+  act(() => p.state().toggleContactNotice('all'));
+  expect(p.state().contactNotice).toBe('all');
+  act(() => p.state().openContactNotice('friend'));
+  expect(p.state().contactNotice).toBe('friend');
+  act(() => p.state().toggleContactNotice('all'));
+  expect(p.state().view).toBe('contacts');
+  expect(p.state().contactNotice).toBeNull();
+  expect(p.state().mainOpen).toBe(false);
+
+  // 好友在线状态：打开 -> 再次点按钮关闭。
+  act(() => p.state().toggleContactOnlineStatus());
+  expect(p.state().contactOnlineStatus).toBe(true);
+  act(() => p.state().toggleContactOnlineStatus());
+  expect(p.state().view).toBe('contacts');
+  expect(p.state().contactOnlineStatus).toBe(false);
+  expect(p.state().mainOpen).toBe(false);
+
+  // 互斥切换：通知开着时点在线状态直接切换，再点在线状态关闭。
+  act(() => p.state().toggleContactNotice('all'));
+  expect(p.state().contactNotice).toBe('all');
+  act(() => p.state().toggleContactOnlineStatus());
+  expect(p.state().contactNotice).toBeNull();
+  expect(p.state().contactOnlineStatus).toBe(true);
+  act(() => p.state().toggleContactOnlineStatus());
+  expect(p.state().contactOnlineStatus).toBe(false);
+
+  // 从私聊进入在线状态后，再次点击目录按钮关闭并回原会话。
+  act(() => p.state().selectConversation('fixture-conversation'));
+  act(() => p.state().openContactOnlineStatus());
+  expect(p.state().view).toBe('contacts');
+  expect(p.state().contactOnlineStatus).toBe(true);
+  act(() => p.state().toggleContactOnlineStatus());
+  expect(p.state().view).toBe('messages');
+  expect(p.state().activeConversationId).toBe('fixture-conversation');
+  expect(p.state().contactOnlineStatus).toBe(false);
+});
+
+it('宽屏与单栏从私聊切入好友在线状态总览后，返回可直达原会话', () => {
+  const desktop = mount();
+  act(() => desktop.state().selectConversation('fixture-conversation'));
+  act(() => desktop.state().openContactOnlineStatus());
+  expect(desktop.state().view).toBe('contacts');
+  expect(desktop.state().contactOnlineStatus).toBe(true);
+  expect(desktop.state().onlineStatusReturnPending).toBe(true);
+
+  // 重复点击不覆盖已记录的来源会话。
+  act(() => desktop.state().openContactOnlineStatus());
+  expect(desktop.state().onlineStatusReturnPending).toBe(true);
+
+  act(() => desktop.state().backContactOnlineStatus());
+  expect(desktop.state().view).toBe('messages');
+  expect(desktop.state().activeConversationId).toBe('fixture-conversation');
+  expect(desktop.state().contactOnlineStatus).toBe(false);
+  expect(desktop.state().onlineStatusReturnPending).toBe(false);
+
+  // 切到通知后清除原私聊回跳记录。
+  act(() => desktop.state().openContactOnlineStatus());
+  act(() => desktop.state().openContactNotice('friend'));
+  expect(desktop.state().contactOnlineStatus).toBe(false);
+  expect(desktop.state().onlineStatusReturnPending).toBe(false);
+
+  vi.stubGlobal('matchMedia', (media: string) =>
+    Object.assign(new EventTarget(), { matches: media.includes('max-width'), media }),
+  );
+  const mobile = mount();
+  act(() => mobile.state().selectConversation('fixture-conversation'));
+  act(() => mobile.state().openContactOnlineStatus());
+  expect(mobile.state().view).toBe('contacts');
+  expect(mobile.state().contactOnlineStatus).toBe(true);
+  expect(mobile.state().mainOpen).toBe(true);
+
+  act(() => mobile.state().backContactOnlineStatus());
+  expect(mobile.state().view).toBe('messages');
+  expect(mobile.state().activeConversationId).toBe('fixture-conversation');
+  expect(mobile.state().contactOnlineStatus).toBe(false);
+
+  act(() => mobile.state().switchView('contacts'));
+  act(() => mobile.state().openContactNotice('all'));
+  act(() => mobile.state().openContactOnlineStatus());
+  expect(mobile.state().contactOnlineStatus).toBe(true);
+  expect(mobile.state().contactNotice).toBeNull();
+  // 同级目录内从通知切到在线状态总览不叠加冗余返回栈，一次返回直接回到联系人列表。
+  act(() => expect(mobileBack()).toBe(true));
+  expect(mobile.state().view).toBe('contacts');
+  expect(mobile.state().contactOnlineStatus).toBe(false);
+  expect(mobile.state().contactNotice).toBeNull();
+  expect(mobileBack()).toBe(false);
+});
+
+it('按在线状态排序严格按状态层级与具体文案归组，升降序可反转', () => {
+  const sample = [
+    { name: '甲', entry: { status: 20, statusLabel: '离线' } },
+    { name: '乙', entry: { status: 10, statusLabel: '在线', statusText: '手机在线' } },
+    { name: '丙', entry: { status: 50, statusLabel: '忙碌', statusText: '忙碌' } },
+    { name: '丁', entry: { status: 10, statusLabel: '在线', statusText: '电脑在线' } },
+    { name: '戊', entry: { status: 30, statusLabel: '离开', statusText: '离开' } },
+    {
+      name: '己',
+      entry: { status: 10, statusLabel: '在线', statusText: '手机在线', sameScreenOnline: true },
+    },
+    { name: '庚', entry: { status: 10, statusLabel: '在线', statusText: '电脑在线' } },
+    { name: '辛', entry: { status: 40, statusLabel: '隐身', statusText: '隐身' } },
+    { name: '壬', entry: { status: 70, statusLabel: '勿扰', statusText: '请勿打扰' } },
+  ];
+
+  const asc = [...sample]
+    .sort((a, b) => compareOnlineStatusRows(a, b, 'status', 'asc'))
+    .map((row) => `${row.name}:${row.entry.statusText ?? row.entry.statusLabel}`);
+  expect(asc).toEqual([
+    '己:手机在线',
+    '丁:电脑在线',
+    '庚:电脑在线',
+    '乙:手机在线',
+    '戊:离开',
+    '丙:忙碌',
+    '壬:请勿打扰',
+    '辛:隐身',
+    '甲:离线',
+  ]);
+
+  const desc = [...sample]
+    .sort((a, b) => compareOnlineStatusRows(a, b, 'status', 'desc'))
+    .map((row) => `${row.name}:${row.entry.statusText ?? row.entry.statusLabel}`);
+  expect(desc).toEqual([
+    '甲:离线',
+    '辛:隐身',
+    '壬:请勿打扰',
+    '丙:忙碌',
+    '戊:离开',
+    '乙:手机在线',
+    '丁:电脑在线',
+    '庚:电脑在线',
+    '己:手机在线',
+  ]);
 });

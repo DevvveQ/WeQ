@@ -200,19 +200,19 @@ function mount() {
  */
 const sharedToggles = [
   ['在消息图标上显示红点', 'showMessageUnreadBadge', true],
-  ['在联系人界面显示未读消息数', 'showContactUnreadCount', false],
+  ['在联系人界面显示未读消息数', 'showContactUnreadCount', true],
   ['增强包更新', 'showUpdateBadge', true],
   ['软件更新', 'showSoftwareUpdateBadge', true],
   ['群助手显示总消息数', 'showGroupAssistantMessageCount', false],
-  ['会话互动红点', 'showInteractionBadge', false],
-  ['正在输入红点', 'showTypingBadge', false],
+  ['会话互动红点', 'showInteractionBadge', true],
+  ['正在输入红点', 'showTypingBadge', true],
   ['显示会话预览', 'showConversationPreview', true],
-  ['鼠标停留时保持会话位置', 'keepConversationPositionOnHover', false],
+  ['鼠标停留时保持会话位置', 'keepConversationPositionOnHover', true],
   ['消息气泡', 'showMessageBubble', true],
-  ['消息字体', 'showMessageFont', false],
-  ['聊天头像挂件', 'showAvatarPendant', false],
+  ['消息字体', 'showMessageFont', true],
+  ['聊天头像挂件', 'showAvatarPendant', true],
   ['聊天 QQ 秀替换头像', 'showChatQqShow', true],
-  ['群聊引用时自动 @ 对方', 'autoMentionOnQuote', true],
+  ['群聊引用时自动 @ 对方', 'autoMentionOnQuote', false],
   ['按退格键移除引用', 'backspaceRemovesQuote', true],
   ['显示群消息发送者名称', 'showGroupMemberName', true],
   ['显示群成员等级', 'showGroupMemberLevel', true],
@@ -338,7 +338,7 @@ it('阅读位置开关切换时显示相应子项，并保留未读计数偏好'
   const child = () => f.toggle('按阅读进度更新未读数');
   try {
     expect(child()).toBeUndefined();
-    expect(manualMode()?.textContent).toBe('不显示');
+    expect(manualMode()?.textContent).toBe('仅首次提示');
     act(() => parent().click());
     f.render();
     expect(manual()).toBeNull();
@@ -350,7 +350,7 @@ it('阅读位置开关切换时显示相应子项，并保留未读计数偏好'
     act(() => parent().click());
     f.render();
     expect(child()).toBeUndefined();
-    expect(manualMode()?.textContent).toBe('不显示');
+    expect(manualMode()?.textContent).toBe('仅首次提示');
     act(() => parent().click());
     f.render();
     expect(manual()).toBeNull();

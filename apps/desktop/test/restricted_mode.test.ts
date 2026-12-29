@@ -89,6 +89,7 @@ const mock = vi.hoisted(() => ({
   invalidateAccess: vi.fn(async () => {}),
   invalidateDebug: vi.fn(async () => {}),
   debugState: 'missing' as QqDebugCopyStatus['state'],
+  readerReady: true,
   debugPids: [] as number[],
   originalPids: [] as number[],
 }));
@@ -165,7 +166,7 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
             state: mock.debugState,
             sourceVersion: '7.0.1-1',
             path: '/synthetic/QQ-WeQ.app',
-            readerReady: false,
+            readerReady: mock.readerReady,
             runningPids: mock.debugPids,
             sourceRunningPids: mock.originalPids,
             message: '合成副本状态',
@@ -468,10 +469,10 @@ it('依次引导登录和连接代理，全部恢复后收起菜单', () => {
 
   mock.access = { ...ready, source };
   f.render();
-  expect(indicators()[0]?.textContent).toBe('正在等待 QQ 代理连接');
-  expect(indicators()[0]?.getAttribute('aria-busy')).toBe('true');
+  expect(indicators()[0]?.textContent).toBe('等待 QQ 通过代理连接');
+  expect(indicators()[0]?.getAttribute('aria-busy')).toBe('false');
   expect(online()).toBeNull();
-  expect(proxy()?.querySelector('[role="status"]')?.textContent).toBe('正在等待 QQ 代理连接');
+  expect(proxy()?.querySelector('[role="status"]')?.textContent).toBe('等待 QQ 通过代理连接');
   expect(proxy()?.textContent).toContain('本人消息与已读同步');
   expect(proxy()?.textContent).not.toContain('代理防撤回');
   expect(proxy()?.textContent).toContain('19082');
@@ -556,8 +557,15 @@ it('代理设置入口可在统一提示关闭时打开面板，并在连接恢�
   act(() => button('打开 QQ 登录窗口').click());
   expect(mock.proxyLaunch).toHaveBeenCalledWith({ newInstance: true });
   expect(mock.proxyRestart).not.toHaveBeenCalled();
+  // QQ 已运行且等待代理连接时，不将「重新启动 QQ」突出为主按钮，并提供非破坏性的「重新检查」。
+  expect(button('重新启动 QQ').className).not.toContain('weq-set-btn-primary');
+  act(() => button('重新检查').click());
+  expect(mock.proxyRefetch).toHaveBeenCalled();
   act(() => button('重新启动 QQ').click());
   expect(mock.proxyRestart).toHaveBeenCalledOnce();
+  mock.proxy = { ...disconnectedProxy(), tunnels: 2, accounts: [] };
+  f.render();
+  expect(panel.textContent).toContain('无需重启');
   mock.proxy = { ...disconnectedProxy(), connected: true };
   f.render();
   expect(panel.textContent).toContain('已连接');
@@ -844,9 +852,11 @@ it('数据目录不可读时先给出处理方法，并保留待处理授权', (
   act(() => useRestrictedMode.getState().setOpen(true));
   const buttons = [...f.host.querySelectorAll<HTMLButtonElement>('button')];
   expect(buttons.filter((button) => button.textContent === '重新检查')).toHaveLength(0);
-  expect(buttons.filter((button) => button.textContent === '重新检测')).toHaveLength(0);
+  expect(buttons.filter((button) => button.textContent === '重新检测')).toHaveLength(1);
   expect(buttons.filter((button) => button.textContent === '管理长期授权')).toHaveLength(0);
+  expect(buttons.filter((button) => button.textContent === 'QQ 能力档位')).toHaveLength(0);
   expect(f.host.querySelector('[role="dialog"]')?.textContent).toContain('QQ 数据读取受限');
+  expect(f.host.querySelector('[role="dialog"]')?.textContent).toContain('彻底退出并重启 WeQ');
   expect(f.host.querySelector('form')).toBeNull();
   expect(mock.send).not.toHaveBeenCalled();
   expect(useRestrictedMode.getState().requests).toHaveLength(2);
@@ -1701,5 +1711,82 @@ describe('非阻塞提权入口', () => {
     expect(f.host.querySelector('input')?.value).toBe('');
     event('elev:cancel-password', { token: 9 });
     expect(f.host.querySelector('input')).toBeNull();
+  });
+
+  it('安全模式、静态备份、取消授权、终态凭据错误与宿主待提权均给出准确原因且不含扫码登录误导', () => {
+    const safe = restrictionReasons({ access: { ...ready, attachEnabled: false, safeMode: true } });
+    expect(safe.map((r) => r.code)).toEqual(['safe-mode']);
+    expect(safe[0]?.guidance).toContain('安全模式');
+
+    const staticReasons = restrictionReasons({
+      access: { ...ready, qqOnline: false, accountIsStatic: true },
+    });
+    expect(staticReasons).toEqual([]);
+
+    const cancelled = restrictionReasons({
+      access: { ...ready, ssoReady: false, credentialsCancelled: true },
+    });
+    expect(cancelled[0]?.code).toBe('credentials');
+    expect(cancelled[0]?.guidance).toContain('暂停自动重试');
+    expect(cancelled[0]?.guidance).not.toContain('后台会自动重试');
+    expect(cancelled[0]?.guidance).not.toContain('扫码登录');
+
+    const failed = restrictionReasons({
+      access: { ...ready, ssoReady: false, credentialsError: '请以 root 运行 WeQ 服务。' },
+    });
+    expect(failed[0]?.guidance).toContain('请以 root 运行 WeQ 服务');
+
+    const hostAuth = restrictionReasons({
+      access: { ...ready, ssoReady: false, awaitingHostAuthorization: true },
+      isWeb: true,
+      hasDesktopHost: true,
+    });
+    expect(hostAuth[0]?.code).toBe('host-authorization');
+    expect(hostAuth[0]?.guidance).toContain('电脑端');
+
+    const sip = restrictionReasons({ access: { ...ready, hasD2Key: false }, sipEnabled: true });
+    expect(sip[0]?.guidance).not.toContain('扫码登录');
+  });
+
+  it('存在离线或关闭前置原因时，活跃提权请求仍优先渲染表单且支持显式「暂不提权」', () => {
+    mock.access = { ...ready, qqOnline: false, attachEnabled: false };
+    mock.autoAttach = false;
+    mock.indicator = false;
+    const f = fixture();
+    event('elev:request-password', { token: 77, title: '管理长期授权', message: '请输入密码' });
+    // 即使隐藏了普通状态提示，活跃待提权入口仍必须可见。
+    expect(f.host.querySelector('.weq-restricted-indicator')?.textContent).toBe('待提权');
+    act(() => useRestrictedMode.getState().setOpen(true));
+    expect(f.host.querySelector('form')).not.toBeNull();
+    const cancelBtn = [...f.host.querySelectorAll<HTMLButtonElement>('form button')].find(
+      (b) => b.textContent === '暂不提权',
+    )!;
+    expect(cancelBtn).toBeDefined();
+    act(() => cancelBtn.click());
+    expect(mock.send).toHaveBeenCalledWith('elev:respond-password', { token: 77, password: null });
+    expect(useRestrictedMode.getState().requests).toHaveLength(0);
+    expect(useRestrictedMode.getState().enteringSince).toBeNull();
+  });
+
+  it('macOS 调试权限缺失时禁用副本主操作，已登录损坏副本不隐藏修复警告', () => {
+    mock.sip = true;
+    mock.debugState = 'ready';
+    mock.readerReady = false;
+    mock.access = { ...ready, qqOnline: false };
+    const f = fixture();
+    act(() => useRestrictedMode.getState().setOpen(true));
+    const primary = f.host.querySelector<HTMLButtonElement>('.weq-set-btn-primary')!;
+    expect(primary.disabled).toBe(true);
+    expect(f.host.textContent).toContain('缺少调试权限');
+
+    mock.readerReady = true;
+    mock.debugState = 'invalid';
+    mock.debugPids = [42];
+    mock.access = { ...ready, qqOnline: true, qqPid: 42, hasD2Key: false };
+    f.render();
+    expect(f.host.textContent).toContain('请先从副本菜单退出 QQ，再修复并重新打开');
+    expect(f.host.querySelector<HTMLButtonElement>('.weq-set-btn-primary')?.disabled).toBe(true);
+    mock.debugPids = [];
+    mock.debugState = 'missing';
   });
 });

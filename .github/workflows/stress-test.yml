@@ -1,0 +1,65 @@
+name: Stress Test
+
+# 独立于 push/PR 主 CI 的定时大库压力测试，回归查询延迟、事件循环阻塞、堆峰值增量与索引覆盖。
+on:
+  schedule:
+    # 每日北京时间 03:00（UTC 19:00）自动回归
+    - cron: '0 19 * * *'
+  workflow_dispatch:
+    inputs:
+      scale:
+        description: '大库压测规模（large / medium / light）'
+        type: choice
+        default: 'large'
+        options:
+          - large
+          - medium
+          - light
+      seed:
+        description: '确定性随机种子'
+        type: string
+        default: '20261229'
+
+concurrency:
+  group: stress-test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  stress-test:
+    name: large-db-stress
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      WEQ_STRESS_SCALE: ${{ inputs.scale || 'large' }}
+      WEQ_STRESS_SEED: ${{ inputs.seed || '20261229' }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v5
+
+      - name: Setup Node
+        uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run large-DB stress suite
+        env:
+          WEQ_STRESS_REPORT: ${{ runner.temp }}/stress-report.json
+        run: WEQ_STRESS_STEP_SUMMARY="$GITHUB_STEP_SUMMARY" pnpm test:stress
+
+      - name: Upload stress metrics report
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: stress-report-${{ env.WEQ_STRESS_SCALE }}
+          path: ${{ runner.temp }}/stress-report.json
+          retention-days: 14
+          if-no-files-found: warn

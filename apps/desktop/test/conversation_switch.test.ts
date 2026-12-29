@@ -1259,7 +1259,7 @@ it('切回前台先补当前聊天，合并焦点和可见事件后再校准会�
         .click(),
     );
     await act(async () => f.reads.at(-1)!.show({ complete: true, rows: [original] }));
-    await act(async () => vi.advanceTimersByTimeAsync(500));
+    await act(async () => vi.advanceTimersByTimeAsync(5_000));
     f.refreshRows = [original];
     f.refreshReads.length = 0;
     f.headRefreshes = 0;

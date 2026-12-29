@@ -9,6 +9,7 @@ import { ChatHeader } from '../src/renderer/src/components/ChatHeader';
 import { ProfileNavigationContext } from '../src/renderer/src/lib/profileNavigation';
 import { AnnouncementUnread } from '../src/renderer/src/lib/announcementPresentation';
 import { useUpdateStore } from '../src/renderer/src/state/update';
+import { useRestrictedMode } from '../src/renderer/src/state/restrictedMode';
 import { useWorkspaceMenu } from '../src/renderer/src/state/workspaceMenu';
 
 import { DialogHost } from '../src/renderer/src/components/Dialog';
@@ -30,10 +31,17 @@ vi.mock('../src/renderer/src/lib/accountGateway', async (importOriginal) => ({
 vi.mock('../src/renderer/src/trpc/client', () => ({
   trpc: {
     useUtils: () => ({}),
+    bootstrap: {
+      getSettings: { useQuery: () => ({ data: { autoAttachQq: true } }) },
+      getQqClientSyncStatus: {
+        useQuery: () => ({ data: undefined, isError: false, refetch: vi.fn() }),
+      },
+      systemInfo: { useQuery: () => ({ data: undefined }) },
+    },
     account: {
       getOnlineStatus: { useQuery: onlineStatusQuery },
       getAccountConfig: { useQuery: () => ({ data: undefined }) },
-      getGroupAlbumAccessState: { useQuery: () => ({ data: undefined }) },
+      getGroupAlbumAccessState: { useQuery: () => ({ data: undefined, isError: false }) },
     },
   },
   client: {},
@@ -81,6 +89,7 @@ const props = {
 beforeEach(() => {
   vi.clearAllMocks();
   onlineStatusQuery.mockReturnValue({ data: null });
+  useRestrictedMode.setState({ reasons: [], requests: [], enteringSince: null, open: false });
   host = document.createElement('div');
   document.body.append(host);
   root = createQueryRoot(host);
@@ -565,7 +574,12 @@ it.each([
   expect(host.querySelector('.weq-mobile-online-status')?.textContent).toBe(expected);
   expect(onlineStatusQuery).toHaveBeenCalledWith(
     { uid: 'u_fixture' },
-    { refetchInterval: 15_000, refetchOnMount: 'always' },
+    {
+      staleTime: 15_000,
+      refetchInterval: 15_000,
+      refetchOnMount: true,
+      refetchOnWindowFocus: false,
+    },
   );
 });
 
@@ -679,7 +693,12 @@ it.each(['self', 'peer'])('%s 状态变化后更新实际文案，缺失时不�
   }
   expect(onlineStatusQuery).toHaveBeenCalledWith(
     { uid },
-    { refetchInterval: 15_000, refetchOnMount: 'always' },
+    {
+      staleTime: 15_000,
+      refetchInterval: 15_000,
+      refetchOnMount: true,
+      refetchOnWindowFocus: false,
+    },
   );
 });
 

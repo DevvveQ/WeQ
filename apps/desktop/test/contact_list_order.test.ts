@@ -314,6 +314,8 @@ it.each(Object.keys(FRIEND_SORTS) as FriendSort[])('好友全部排序依据可�
       addedAt: ready(1),
       commonFriends: ready(1),
       commonGroups: { value: [], attemptedAt: 1, state: 'ready' },
+      globalGroupLevel: ready(8),
+      globalGroupPoint: ready(3012),
       maxSeq: { ...ready(1), value: '1' },
     },
   };

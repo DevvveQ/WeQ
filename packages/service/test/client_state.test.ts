@@ -235,7 +235,7 @@ describe('跨端偏好与功能状态', () => {
     ['showGroupMemberName', true],
     ['showGroupMemberLevel', true],
     ['showGroupMemberTitle', true],
-    ['autoMentionOnQuote', true],
+    ['autoMentionOnQuote', false],
     ['backspaceRemovesQuote', true],
   ] as const)('%s 使用统一默认值、持久共享且只接受布尔值', (key, defaultValue) => {
     const state = store();
@@ -308,12 +308,12 @@ describe('跨端偏好与功能状态', () => {
     expect(() => state.saveDraft('copy:legacy', { content: 'old' }, null)).toThrow('标识无效');
     expect(Object.keys(state.exportState().drafts)).toEqual([]);
   });
-  it('悬停保持会话位置默认关闭，保存后跨端持久共享且只接受布尔值', () => {
+  it('悬停保持会话位置默认开启，保存后跨端持久共享且只接受布尔值', () => {
     const state = store();
-    expect(preferenceDefaults.keepConversationPositionOnHover).toBe(false);
-    state.patch({ keepConversationPositionOnHover: true });
+    expect(preferenceDefaults.keepConversationPositionOnHover).toBe(true);
+    state.patch({ keepConversationPositionOnHover: false });
     expect(new ClientStateStore(state.path).snapshot().values.keepConversationPositionOnHover).toBe(
-      true,
+      false,
     );
     expect(() => state.patch({ keepConversationPositionOnHover: 'true' })).toThrow();
   });

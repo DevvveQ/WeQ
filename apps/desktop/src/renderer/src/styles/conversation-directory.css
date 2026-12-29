@@ -186,6 +186,14 @@
   font-size: 12px;
   white-space: nowrap;
 }
+.weq-directory-scope-menu button svg {
+  flex-shrink: 0;
+}
+.weq-directory-scope-menu button > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .weq-directory-scope-menu button[aria-checked='true'] {
   color: var(--weq-accent-effective);
   background: color-mix(in srgb, var(--weq-accent-effective) 12%, transparent);

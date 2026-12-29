@@ -14,7 +14,7 @@ import '../../src/renderer/src/styles/mobile-web.css';
 
 ensureThemeInitialized();
 seedMobileSurfaceData({
-  'settingsReset.presetMatch': 'friendly',
+  'settingsReset.presetMatch': 'geek',
   'settingsReset.previewPreset': {
     revision: 'preset-fixture',
     items: [
@@ -22,8 +22,8 @@ seedMobileSurfaceData({
         id: 'startup-page:startupPage',
         label: '启动时进入',
         scope: '全局',
-        current: 'messages',
-        defaultValue: 'home',
+        current: 'home',
+        defaultValue: 'messages',
       },
     ],
   },

@@ -1,6 +1,15 @@
 import { useObservedForwardResults } from '../hooks/useObservedForwardResults';
 import type { RefObject } from 'react';
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from 'react';
 import { CalendarTaskNavigationContext } from '../lib/calendarNavigation';
 import { TaskResultNavigationContext } from '../lib/taskResultNavigation';
 import { onNotificationNavigation } from '../lib/notificationNavigation.shared';
@@ -55,6 +64,7 @@ import { useBackgroundTasks, backgroundTaskId } from '../hooks/useBackgroundTask
 import type { ContentSelection } from '../../../shared/content_selection';
 import type { ExportMode } from '../views/export/types';
 import { IS_ELECTRON } from '../lib/target.shared';
+import { prefersReducedMotion, surfaceMotionTiming } from '../lib/surfaceMotion';
 import {
   analysisTargetForWorkspace,
   selectionForWorkspace,
@@ -69,7 +79,9 @@ function TaskToolbarAction({ onExpand }: { onExpand: () => void }) {
   const badge = useWorkspaceTaskBadge();
   return (
     <>
-      <WorkspaceStatusDot badge={badge} overlay={false} />
+      {badge && badge.kind !== 'running' ? (
+        <WorkspaceStatusDot badge={badge} overlay={false} />
+      ) : null}
       <button
         type="button"
         className="weq-workspace-control"
@@ -285,17 +297,46 @@ export function WorkspaceTools({
       void taskUtils.account.mediaResource.groupFileLocations.invalidate();
     }
   }, [localMediaOutputs, taskUtils]);
+  const seenRecoveredClones = useRef<{ scope: string; entries: Map<string, number> } | null>(null);
   const recoveredClones = JSON.stringify(
     background.tasks.flatMap(({ task }) =>
-      task.kind === 'clone' && task.status === 'completed' ? [[task.id, task.updatedAt]] : [],
+      task.kind === 'clone' && task.status === 'completed'
+        ? [[task.id, task.updatedAt, task.clonePersonaId ?? '']]
+        : [],
     ),
   );
   useEffect(() => {
-    if (recoveredClones === '[]') return;
+    if (!background.query.data) return;
+    const entries = JSON.parse(recoveredClones) as Array<[string, number, string]>;
+    if (!seenRecoveredClones.current || seenRecoveredClones.current.scope !== accountScope) {
+      // 首份后台任务快照只建立基线，历史已完成克隆任务不在挂载时触发无关刷新。
+      seenRecoveredClones.current = {
+        scope: accountScope,
+        entries: new Map(entries.map(([id, updatedAt]) => [id, updatedAt])),
+      };
+      return;
+    }
+    const previous = seenRecoveredClones.current.entries;
+    const newlyCompleted: string[] = [];
+    let hasUnknownTarget = false;
+    for (const [id, updatedAt, targetId] of entries) {
+      if (previous.get(id) === updatedAt) continue;
+      previous.set(id, updatedAt);
+      if (targetId) newlyCompleted.push(targetId);
+      else hasUnknownTarget = true;
+    }
+    if (!newlyCompleted.length && !hasUnknownTarget) return;
     void taskUtils.account.listAgentLabPersonas.invalidate();
-    void taskUtils.account.getAgentLabPersonaDetail.invalidate();
-    void taskUtils.account.getAgentLabPersona.invalidate();
-  }, [recoveredClones, taskUtils]);
+    if (hasUnknownTarget) {
+      void taskUtils.account.getAgentLabPersonaDetail.invalidate();
+      void taskUtils.account.getAgentLabPersona.invalidate();
+    } else {
+      for (const personaId of new Set(newlyCompleted)) {
+        void taskUtils.account.getAgentLabPersonaDetail.invalidate({ personaId });
+        void taskUtils.account.getAgentLabPersona.invalidate({ personaId });
+      }
+    }
+  }, [accountScope, background.query.data, recoveredClones, taskUtils]);
   const taskDataReady =
     tasks.data !== undefined &&
     roamingTasks.data !== undefined &&
@@ -515,6 +556,105 @@ export function WorkspaceTools({
         exportDraft.draft.selection.scope.type === 'items' &&
         exportDraft.draft.selection.scope.ids.length > 0));
 
+  const compactMenuOpen = !hidden && Boolean(anchor) && !expanded && !mobile;
+  const menuBodyRef = useRef<HTMLDivElement | null>(null);
+  const compactGrowthRef = useRef<{
+    hadLoading: boolean;
+    fromHeight: number;
+    settled: boolean;
+    animation: Animation | null;
+    card: HTMLElement | null;
+  }>({
+    hadLoading: false,
+    fromHeight: 0,
+    settled: false,
+    animation: null,
+    card: null,
+  });
+  const resetCompactGrowth = useCallback(() => {
+    const state = compactGrowthRef.current;
+    if (state.animation) {
+      state.animation.cancel();
+      state.animation = null;
+    }
+    if (state.card) {
+      state.card.classList.remove('is-expanding');
+      state.card.removeAttribute('data-weq-height-animating');
+      state.card = null;
+    }
+    state.hadLoading = false;
+    state.fromHeight = 0;
+    state.settled = false;
+  }, []);
+  useLayoutEffect(() => {
+    if (!compactMenuOpen) resetCompactGrowth();
+    return resetCompactGrowth;
+  }, [compactMenuOpen, accountScope, resetCompactGrowth]);
+  const handleCompactLoadingChange = useCallback((isLoading: boolean) => {
+    const card = menuBodyRef.current?.closest<HTMLElement>('.weq-workspace-menu.is-compact');
+    if (!card) return;
+    const state = compactGrowthRef.current;
+    if (isLoading) {
+      if (!state.settled && !state.hadLoading) {
+        state.hadLoading = true;
+        state.fromHeight = card.offsetHeight;
+        state.card = card;
+      }
+      return;
+    }
+    if (!state.hadLoading || state.settled) return;
+    state.settled = true;
+    const fromHeight = state.fromHeight;
+    const toHeight = card.offsetHeight;
+    if (
+      fromHeight <= 0 ||
+      toHeight <= fromHeight + 1 ||
+      prefersReducedMotion(card) ||
+      typeof card.animate !== 'function'
+    ) {
+      return;
+    }
+    state.animation?.cancel();
+    state.card = card;
+    card.classList.add('is-expanding');
+    card.setAttribute('data-weq-height-animating', '');
+    const animation = card.animate([{ height: `${fromHeight}px` }, { height: `${toHeight}px` }], {
+      duration: 220,
+      easing: surfaceMotionTiming.easing,
+    });
+    state.animation = animation;
+    const finish = () => {
+      if (state.animation !== animation) return;
+      state.animation = null;
+      card.classList.remove('is-expanding');
+      card.removeAttribute('data-weq-height-animating');
+    };
+    void animation.finished.then(finish, finish);
+  }, []);
+  const latestCompactPreview = useMemo(() => {
+    const activeItems = taskItems.filter((item) => !item.archived);
+    return {
+      ready: taskDataReady,
+      visibleCount: activeItems.length,
+      runningCount: activeItems.filter((item) => item.activity === 'running').length,
+      hasArchived: taskItems.some((item) => item.archived),
+    };
+  }, [taskDataReady, taskItems]);
+  // 本次紧凑菜单打开期间锁定占位槽位快照，避免加载中途从 pending 硬切到 single 引发跳变。
+  const lockedCompactPreviewRef = useRef<{
+    sessionKey: string;
+    preview: typeof latestCompactPreview;
+  } | null>(null);
+  const compactSessionKey = compactMenuOpen ? `${accountScope}:${anchor ? 'open' : 'closed'}` : '';
+  if (!compactMenuOpen) {
+    lockedCompactPreviewRef.current = null;
+  } else if (lockedCompactPreviewRef.current?.sessionKey !== compactSessionKey) {
+    lockedCompactPreviewRef.current = {
+      sessionKey: compactSessionKey,
+      preview: latestCompactPreview,
+    };
+  }
+  const compactFallbackPreview = lockedCompactPreviewRef.current?.preview ?? latestCompactPreview;
   const items = navigationEntries('workspace')
     .filter(({ target }) => target.kind !== 'composition' || onOpenComposition)
     .map(({ id, label, icon: Icon, target }) => ({
@@ -580,7 +720,7 @@ export function WorkspaceTools({
             </div>
           </header>
         ) : null}
-        <div className="weq-workspace-menu-body">
+        <div ref={menuBodyRef} className="weq-workspace-menu-body">
           <RetainedTabs snapshotKey="workspace-tools" activeKey="tasks">
             {!hidden && (anchor || expanded) ? (
               <TaskResultNavigationContext.Provider
@@ -609,6 +749,10 @@ export function WorkspaceTools({
                     key={accountScope}
                     surface="tasks"
                     taskLayout={expanded ? (mobile ? 'page' : 'split') : 'compact'}
+                    compactFallbackPreview={compactFallbackPreview}
+                    onCompactLoadingChange={
+                      compactMenuOpen ? handleCompactLoadingChange : undefined
+                    }
                     onTaskExpand={() => setExpanded(true)}
                     onOpenArchivedTasks={() => {
                       useWorkspaceMenu.setState({ taskFocusId: null });

@@ -6,7 +6,12 @@ import { useTabActive } from '../components/RetainedTabs.shared';
 import type { GroupConversation, GroupMember } from '../im-template/template/types';
 import { displayGroupMemberName } from '../im-template/template/user';
 import { avatarFromUin } from '../lib/avatarResolver';
-import { PROFILE_QUERY_OPTIONS } from '../lib/profileQuery';
+import {
+  cardDisplayNameKey,
+  groupExtendedProfileKey,
+  groupProfileKey,
+  PROFILE_QUERY_OPTIONS,
+} from '../lib/profileQuery';
 import { useQQAutoRefresh } from './useQQAutoRefresh';
 import { useStableAccountScopeKey } from './useStableAccountScopeKey';
 import { mergeGroupPreviewMembers } from '../lib/groupPreviewMembers';
@@ -39,6 +44,14 @@ export function previewMemberView(row: MemberWire, owner?: string): GroupMember 
     memberFlag: row.memberFlag,
     titleDisplay: row.titleDisplay ?? null,
     customTitle: row.customTitle,
+    ...(row.honorIds && row.honorIds.length > 0 ? { honorIds: row.honorIds } : {}),
+    ...(row.globalGroupLevel !== undefined ? { globalGroupLevel: row.globalGroupLevel } : {}),
+    ...(row.globalGroupPoint !== undefined ? { globalGroupPoint: row.globalGroupPoint } : {}),
+    ...(row.specialTitleExpireTime !== undefined
+      ? { specialTitleExpireTime: row.specialTitleExpireTime }
+      : {}),
+    ...(row.autoRemark ? { autoRemark: row.autoRemark } : {}),
+    ...(row.memberRealLevel !== undefined ? { memberRealLevel: row.memberRealLevel } : {}),
   };
 }
 export function useGroupReadScope(needed = true) {
@@ -96,7 +109,7 @@ export function useGroupProfile(
   const enabled =
     active && Boolean(binding) && !conversation.generated && /^[1-9]\d{0,9}$/.test(conversation.id);
   const detail = useQuery({
-    queryKey: ['group-profile', binding, conversation.id],
+    queryKey: groupProfileKey(binding, conversation.id),
     queryFn: () => client.account.getGroupDetail.query({ ...binding!, groupCode: conversation.id }),
     enabled,
     ...PROFILE_QUERY_OPTIONS,
@@ -124,7 +137,7 @@ export function useGroupProfile(
   const forceExtended = useRef(false);
   const extendedRefresh = useQQAutoRefresh(enabled);
   const extended = useQuery({
-    queryKey: ['group-profile-joined-at', binding, conversation.id],
+    queryKey: groupExtendedProfileKey(binding, conversation.id),
     queryFn: () => {
       const force = forceExtended.current;
       forceExtended.current = false;
@@ -161,17 +174,17 @@ export function useGroupProfile(
     enabled && local?.groupCode === conversation.id && local.selfJoinedAt && local.selfJoinedAt > 1
       ? local.selfJoinedAt
       : null;
+  const isCurrentMember =
+    !conversation.group.membershipKnown || conversation.group.listed !== false;
   const entranceQ = useGroupEntranceQuestion(
     conversation.id,
     binding,
-    enabled && readEntranceQuestion,
+    enabled && readEntranceQuestion && isCurrentMember,
     local?.entranceQ || conversation.group.entranceQ,
   );
   const knownName = local?.groupName?.trim() || conversation.group.name?.trim();
-  const isCurrentMember =
-    !conversation.group.membershipKnown || conversation.group.listed !== false;
   const cloudName = useQuery({
-    queryKey: ['group-profile-name', binding, conversation.id],
+    queryKey: cardDisplayNameKey(binding, 'group', conversation.id),
     queryFn: () =>
       client.account.getCardDisplayNames.query({
         kind: 'group',

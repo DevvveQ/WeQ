@@ -68,6 +68,30 @@ type MediaState =
   | { status: 'loading'; album: GroupAlbumWire; items: AlbumMediaWire[]; error: string | null }
   | { status: 'ready'; album: GroupAlbumWire; items: AlbumMediaWire[]; error: string | null };
 
+function albumCapabilityError(
+  access: {
+    qqOnline?: boolean;
+    attachEnabled?: boolean;
+    safeMode?: boolean;
+    accountIsStatic?: boolean;
+  },
+  requireAttach = true,
+): string | null {
+  if (access.accountIsStatic) {
+    return '静态备份不支持在线查看群相册，请切换到本机 QQ 账号后重试。';
+  }
+  if (access.safeMode) {
+    return '当前处于安全模式，已暂停 QQ 在线能力，请正常重启 WeQ 后查看群相册。';
+  }
+  if (!access.qqOnline) {
+    return '需要先登录该账号的 QQ 客户端。';
+  }
+  if (requireAttach && access.attachEnabled === false) {
+    return '群相册需要启用 QQ 在线能力，请在「QQ 能力档位」选择在线模式或完整模式后重试。';
+  }
+  return null;
+}
+
 export interface GroupAlbumDialogProps {
   embedded?: boolean;
   standalone?: boolean;
@@ -203,14 +227,18 @@ function GroupAlbumDialogBody({
     };
     const controller = new AbortController();
     setLoadingAlbums(true);
-    readWithRetry(
-      () =>
-        client.account.listGroupAlbumBrowse.query(
-          { groupCode, ...binding },
-          { signal: controller.signal },
-        ),
-      controller.signal,
-    )
+    readWithRetry(async () => {
+      const access = await client.account.getGroupAlbumAccessState.query(undefined, {
+        signal: controller.signal,
+      });
+      // 列表走 requireOnlineQqForWeb，支持低档位开启 pt_login 时浏览，不在此处硬拦 attachEnabled === false。
+      const blocked = albumCapabilityError(access, false);
+      if (blocked) throw new Error(blocked);
+      return client.account.listGroupAlbumBrowse.query(
+        { groupCode, ...binding },
+        { signal: controller.signal },
+      );
+    }, controller.signal)
       .then((page) => {
         if (controller.signal.aborted) return;
         const checkedAt = page.complete ? Date.now() : 0;
@@ -276,8 +304,9 @@ function GroupAlbumDialogBody({
         signal: controller.signal,
       });
       if (!alive.current || revision !== run.current) return;
-      if (!access.qqOnline) {
-        throw new Error('需要先登录该账号的 QQ 客户端。');
+      const blocked = albumCapabilityError(access);
+      if (blocked) {
+        throw new Error(blocked);
       }
       const items = await readWithRetry(
         () =>

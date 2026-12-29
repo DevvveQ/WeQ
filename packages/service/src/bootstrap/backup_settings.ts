@@ -49,6 +49,7 @@ export type WeqAppBackupSettings = Omit<
   | 'ssePush'
   | 'voiceTranscribe'
   | 'sharedPreferences'
+  | 'dressToolsEnabled'
 > & {
   sharedPreferences: Omit<SharedPreferences, 'assistant'>;
   voiceTranscribe: Pick<
@@ -77,6 +78,7 @@ export function snapshotWeqSettings(settings: AppSettings): WeqAppBackupSettings
     oneBotByUin: _oneBot,
     externalRkey: _rkey,
     ssePush: _sse,
+    dressToolsEnabled: _dressTools,
     voiceTranscribe,
     sharedPreferences,
     ...app

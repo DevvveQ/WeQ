@@ -89,24 +89,33 @@ export function DressPage({ page, data, active }: ReportPageProps<DressPageData>
 /** 三类单品各自的展柜文案与量词。 */
 const KIND_META: Record<
   'bubble' | 'font' | 'widget',
-  { title: string; unit: string; verb: string; empty: (year: number) => string }
+  {
+    title: string;
+    unit: string;
+    verb: string;
+    unnamed: string;
+    empty: (year: number) => string;
+  }
 > = {
   bubble: {
     title: '气泡',
     unit: '款',
     verb: '用过',
+    unnamed: '未收录气泡',
     empty: (year) => `${reportTimePhrase(year)}没换过气泡——素颜上阵，话却说得最真。`,
   },
   font: {
     title: '字体',
     unit: '款',
     verb: '用过',
+    unnamed: '未收录字体',
     empty: (year) => `${reportTimePhrase(year)}一直用系统默认字，心意却不打折扣。`,
   },
   widget: {
     title: '挂件',
     unit: '款',
     verb: '戴过',
+    unnamed: '未收录挂件',
     empty: (year) => `${reportTimePhrase(year)}头像上干干净净，一个小饰物都没戴。`,
   },
 };
@@ -151,9 +160,9 @@ function DressWindow({
   const fontReady = outfit.fontId > 0 && assets.fonts.has(outfit.fontId);
   const skin = outfit.bubbleId > 0 ? (assets.bubbles.get(outfit.bubbleId) ?? null) : null;
   const widget = outfit.widgetId > 0 ? (assets.widgets.get(outfit.widgetId) ?? null) : null;
-  /** 气泡里写真话：那套说过的最长一句最像「当年的自己」。 */
+  /** 气泡里写真话：避开纯数字 ID、URL 与代码噪声，挑一句自然可读的聊天短句。 */
   const line = useMemo(
-    () => longest(outfit.samples) || heroFallback(data.year),
+    () => pickHeroSample(outfit.samples) || heroFallback(data.year),
     [outfit.samples, data.year],
   );
   /** 装扮率可能极小（0.x% 被整数化掉），与旧数据带同一档显示成 <1%。 */
@@ -161,7 +170,7 @@ function DressWindow({
   const coverageText = coverage > 0 ? fmt(coverage) : '<1';
   const heroDigits = String(Math.max(0, Math.round(outfit.count))).length;
   const heroNumClass = `weq-dress-hero-num${
-    heroDigits >= 9 ? ' is-xl' : heroDigits >= 7 ? ' is-long' : ''
+    heroDigits >= 9 ? ' is-xl' : heroDigits >= 7 ? ' is-long' : heroDigits >= 5 ? ' is-med' : ''
   }`;
 
   useEffect(() => {
@@ -296,7 +305,11 @@ function ShowcaseShelf({
           <li className="weq-dress-item" key={item.itemId}>
             <CaseArt kind={kind} item={item} assets={assets} />
             <p className="weq-dress-item-meta">
-              {item.name ? <em title={item.name}>{item.name}</em> : <i aria-hidden />}
+              {item.name ? (
+                <em title={item.name}>{item.name}</em>
+              ) : (
+                <em className="is-unnamed">{meta.unnamed}</em>
+              )}
               <span>
                 {meta.verb} {fmt(item.count)} 次
               </span>
@@ -336,17 +349,21 @@ function CaseArt({
 
   if (kind === 'font') {
     const ready = assets.fonts.has(item.itemId);
+    const specimen = item.name || '岁岁安暖';
+    const len = [...specimen].length;
+    const sizeClass = len >= 6 ? ' is-tight' : len >= 4 ? ' is-compact' : '';
     return (
       <span className="weq-dress-item-art is-font" aria-hidden>
         <span
-          className="weq-dress-item-sample"
+          className={`weq-dress-item-sample${sizeClass}`}
+          title={item.name || undefined}
           style={
             ready
               ? { fontFamily: `"${reportFontFamily(item.itemId)}", var(--rp-serif)` }
               : undefined
           }
         >
-          {item.name || '这款字'}
+          {specimen}
         </span>
       </span>
     );
@@ -441,7 +458,7 @@ function FontAdoption({
     <div className="weq-dress-adopt">
       <span className="weq-dress-adopt-ask">
         {/* 用那款字体自己写自己 —— 比写出款名更能说明「换上会长这样」。 */}
-        <em style={{ fontFamily: family }}>{fontName || '这款字'}</em>
+        <em style={{ fontFamily: family }}>{fontName || '这套字体'}</em>
         也拿来写这份报告？
       </span>
       <button
@@ -527,11 +544,36 @@ function Pendant({
   );
 }
 
-/** 那套说过的最长一句 —— 最长的通常最完整，也最像句人话。 */
-function longest(samples: string[]): string {
+/** 过滤纯数字 ID、网址与长串代码噪声，挑一句自然可读的聊天短句。 */
+function isNoisySample(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed) return true;
+  if (/^[\d\s\-_./:+()]+$/.test(trimmed)) return true;
+  if (/\d{10,}/.test(trimmed)) return true;
+  if (/^(?:https?:\/\/|www\.)/i.test(trimmed) || /https?:\/\/\S+/i.test(trimmed)) return true;
+  if (/^[\p{P}\p{S}\s]+$/u.test(trimmed)) return true;
+  // 无汉字且含超长无空格 ASCII token（通常是订单号、哈希或代码片段）
+  if (!/\p{Script=Han}/u.test(trimmed) && /\S{16,}/.test(trimmed)) return true;
+  return false;
+}
+
+function pickHeroSample(samples: string[]): string {
+  const clean = samples
+    .map((sample) => sample.replace(/\s+/g, ' ').trim())
+    .filter((sample) => !isNoisySample(sample));
+  if (clean.length === 0) return '';
   let best = '';
-  for (const sample of samples) {
-    if (sample.length > best.length) best = sample;
+  let bestScore = -1;
+  for (const sample of clean) {
+    const len = [...sample].length;
+    const hasHan = /\p{Script=Han}/u.test(sample);
+    // 4~24 字的自然短句在主气泡里观感最好，优先选中。
+    const lengthFit = len >= 4 && len <= 24 ? 100 + len : Math.max(1, 60 - Math.abs(len - 14));
+    const score = lengthFit + (hasHan ? 40 : 0);
+    if (score > bestScore) {
+      bestScore = score;
+      best = sample;
+    }
   }
   return best;
 }

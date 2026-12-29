@@ -12,9 +12,9 @@ const GALLERY_LIMIT = 18;
  * 会让整页等太久，也会让空间接口暴露在风控下 —— 超过就退回「评论最多」口径，
  * 页面上这句话依然诚实（它说评论，不说赞）。
  */
-const LIKE_FETCH_LIMIT = 100;
-/** 点赞补拉的并发数 —— 与好友空间导出的 qz_opcnt2 补拉同一档，克制不轰炸。 */
-const LIKE_CONCURRENCY = 4;
+const LIKE_FETCH_LIMIT = 30;
+/** 点赞补拉的并发数 —— 保持克制，配合宿主节流与缓存避免触发空间风控。 */
+const LIKE_CONCURRENCY = 2;
 
 /**
  * QQ 空间回忆 —— 年度报告的最后一页正文（end 之前）。
@@ -56,9 +56,11 @@ export const qzonePage: ReportPageDefinition<QzoneMemoriesPageData> = {
       reason: posts.length > 0 ? undefined : `${reportTimePhrase(year)}你没有在 QQ 空间发表过说说`,
     };
   },
-  compute: async ({ year, q }): Promise<QzoneMemoriesPageData> => {
+  compute: async ({ year, q, signal }): Promise<QzoneMemoriesPageData> => {
+    signal?.throwIfAborted();
     const { startSec, endSec } = reportYearUnixRange(year);
     const shared = await q.qzone.posts(startSec, endSec);
+    signal?.throwIfAborted();
     // q.posts 的数组是共享只读的；点赞补拉要原位记数，先逐条浅拷贝再写。
     const posts = shared
       .map((post) => ({ ...post, likeCount: post.likeCount ?? null }))
@@ -75,13 +77,20 @@ export const qzonePage: ReportPageDefinition<QzoneMemoriesPageData> = {
       };
     }
 
-    // 数量在门槛内才逐帖补权威赞数；补不齐（任一帖失败 → null）就整组放弃赞口径。
+    // 数量在门槛内才逐帖补权威赞数；任一帖失败立即短路放弃赞口径，不再继续打剩余帖子。
     let likeMetricAvailable = false;
     if (posts.length <= LIKE_FETCH_LIMIT) {
-      const counts = await mapWithConcurrency(posts, LIKE_CONCURRENCY, (post) =>
-        q.qzone.likeCount(post.tid),
-      );
-      const allKnown = counts.every((count): count is number => count !== null);
+      let failed = false;
+      const counts = await mapWithConcurrency(posts, LIKE_CONCURRENCY, async (post) => {
+        signal?.throwIfAborted();
+        if (failed) return null;
+        const count = await q.qzone.likeCount(post.tid);
+        signal?.throwIfAborted();
+        if (count === null) failed = true;
+        return count;
+      });
+      signal?.throwIfAborted();
+      const allKnown = !failed && counts.every((count): count is number => count !== null);
       if (allKnown) {
         posts.forEach((post, index) => {
           post.likeCount = counts[index] ?? null;

@@ -62,8 +62,11 @@ async function fixture() {
         }
         await rm(path, { recursive: true, force: true });
       } else if (command === '/usr/bin/plutil') {
+        const inputPath = args[args.length - 1]!;
         if (args[0] === '-extract')
-          stdout = JSON.parse(await readFile(args[args.length - 1]!, 'utf8'))[args[1]!];
+          stdout = JSON.parse(await readFile(inputPath, 'utf8'))[args[1]!];
+        else if (args[0] === '-convert' && inputPath !== '-')
+          stdout = await readFile(inputPath, 'utf8');
         else stdout = options?.input ?? '';
       } else if (command === '/bin/cp') {
         await blockCopy?.();
@@ -250,16 +253,38 @@ it('轮询复用版本与签名检查，但每次只用一次进程快照更新�
   expect(await f.manager.status()).toMatchObject({ runningPids: [], sourceRunningPids: [] });
   expect(f.run.mock.calls.map(([command]) => command)).toEqual(['/bin/ps', '/bin/ps']);
 });
-it('并发查询共用一次静态检查，缓存过期后自动复查', async () => {
+it('并发查询共用一次静态检查，缓存过期后自动复查且宿主权限只查一次', async () => {
   const f = await fixture();
   vi.useFakeTimers({ toFake: ['Date'] });
   try {
-    await Promise.all([f.manager.status(), f.manager.status(), f.manager.status()]);
-    expect(f.run.mock.calls.filter(([cmd]) => cmd === '/usr/bin/codesign')).toHaveLength(1);
+    await f.manager.perform('prepare');
+    const fresh = new QqDebugCopyManager(f.options);
     f.run.mockClear();
-    vi.setSystemTime(Date.now() + 61_000);
-    await f.manager.status();
-    expect(f.run.mock.calls.filter(([cmd]) => cmd === '/usr/bin/codesign')).toHaveLength(1);
+    await Promise.all([fresh.status(), fresh.status(), fresh.status()]);
+    const coldCodesigns = f.run.mock.calls.filter(([cmd]) => cmd === '/usr/bin/codesign');
+    // 3 次并发冷查合并为 1 次 inspect：宿主 entitlements + 副本快速验签 + 副本 entitlements。
+    expect(coldCodesigns).toHaveLength(3);
+    expect(coldCodesigns.filter(([, args]) => args.includes('/synthetic/WeQ'))).toHaveLength(1);
+    f.run.mockClear();
+    vi.setSystemTime(Date.now() + 5 * 60_000 + 1_000);
+    await fresh.status();
+    const refreshCodesigns = f.run.mock.calls.filter(([cmd]) => cmd === '/usr/bin/codesign');
+    // 缓存过期复查只检验副本本身（快速验签 + entitlements），不重复查宿主读取权限。
+    expect(refreshCodesigns).toHaveLength(2);
+    expect(
+      refreshCodesigns.some(
+        ([, args]) =>
+          args.includes('--verify') &&
+          args.includes('--ignore-resources') &&
+          !args.includes('--deep'),
+      ),
+    ).toBe(true);
+    expect(refreshCodesigns.some(([, args]) => args.includes('/synthetic/WeQ'))).toBe(false);
+    // 源与副本的 Info.plist 各只需单次 plutil -convert json，不重复提取。
+    const plistReads = f.run.mock.calls.filter(
+      ([cmd, args]) => cmd === '/usr/bin/plutil' && args[0] === '-convert' && args.at(-1) !== '-',
+    );
+    expect(plistReads).toHaveLength(2);
   } finally {
     vi.useRealTimers();
   }

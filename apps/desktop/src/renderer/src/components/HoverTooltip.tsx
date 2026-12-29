@@ -5,6 +5,12 @@ import { useRenderDocument } from '../lib/renderDocument';
 import { useRestrictedMode } from '../state/restrictedMode';
 import { restrictedActionTitle } from '../lib/restrictedMode';
 import { shouldDismissHoverHint } from '../lib/hoverHint';
+import {
+  containsNormalizedText,
+  extractReadableText,
+  hasTruncatedContent,
+  isTextTruncatedElement,
+} from '../lib/truncatedHint';
 import { usePrivacyStore } from '../state/privacy';
 import { useExitMotion } from '../hooks/useExitMotion';
 
@@ -48,8 +54,48 @@ export function HoverTooltip() {
     let touchTimer: ReturnType<typeof setTimeout> | undefined;
     let touchStart: { x: number; y: number } | null = null;
     let consumedTouch = false;
-    const hint = (element: Element) => {
+    const explicitRawHint = (element: Element): string => {
       const title = element.getAttribute('title') || titles.get(element)?.text || '';
+      const restriction = useRestrictedMode.getState();
+      if (
+        element.matches(':disabled, [aria-disabled="true"]') &&
+        element.closest('[data-qq-action]') &&
+        (restriction.reasons.length || restriction.requests.length || restriction.accountIsStatic)
+      ) {
+        const label = element.getAttribute('aria-label') || element.textContent?.trim() || '此项';
+        const editing = element.matches(
+          'input, textarea, select, [role="switch"], [role="checkbox"]',
+        );
+        return restrictedActionTitle(title || (editing ? `修改${label}` : label), {
+          reasons: restriction.reasons,
+          mode: restriction.capabilityMode,
+          isStatic: restriction.accountIsStatic,
+        });
+      }
+      const inherited = element.closest('fieldset:disabled')?.getAttribute('data-disabled-reason');
+      if (inherited && title) return `${title}：${inherited}`;
+      // 当 title 与节点自身未截断的可见文本完全一致时，不再重复弹出多余悬浮提示。
+      const trimmedTitle = title.trim();
+      if (trimmedTitle && !element.hasAttribute('data-hover-delay')) {
+        const visibleText = extractReadableText(element);
+        if (visibleText && visibleText === trimmedTitle && !hasTruncatedContent(element, window))
+          return '';
+      }
+      return title;
+    };
+    const rawHint = (element: Element): string => {
+      if (element.matches(HINT_OWNER)) {
+        const explicit = explicitRawHint(element);
+        if (explicit.trim()) return explicit;
+      }
+      if (isTextTruncatedElement(element, window)) {
+        return extractReadableText(element);
+      }
+      return '';
+    };
+    const hint = (element: Element): string => {
+      const resolved = rawHint(element);
+      if (!resolved.trim()) return '';
       if (usePrivacyStore.getState().effective) {
         const sensitive = (node: Element) =>
           window.getComputedStyle(node).getPropertyValue('--weq-privacy-sensitive').trim() === '1';
@@ -60,34 +106,7 @@ export function HoverTooltip() {
         )
           return '内容已隐藏';
       }
-      const restriction = useRestrictedMode.getState();
-      if (
-        element.matches(':disabled, [aria-disabled="true"]') &&
-        element.closest('[data-qq-action]') &&
-        (restriction.reasons.length || restriction.requests.length)
-      ) {
-        const label = element.getAttribute('aria-label') || element.textContent?.trim() || '此项';
-        const editing = element.matches(
-          'input, textarea, select, [role="switch"], [role="checkbox"]',
-        );
-        return restrictedActionTitle(title || (editing ? `修改${label}` : label));
-      }
-      const inherited = element.closest('fieldset:disabled')?.getAttribute('data-disabled-reason');
-      if (inherited && title) return `${title}：${inherited}`;
-      // 当 title 与节点自身未截断的可见文本完全一致时，不再重复弹出多余悬浮提示。
-      const trimmedTitle = title.trim();
-      if (trimmedTitle && !element.hasAttribute('data-hover-delay')) {
-        const visibleText = element.textContent?.trim() ?? '';
-        if (
-          visibleText &&
-          visibleText === trimmedTitle &&
-          element instanceof window.HTMLElement &&
-          element.scrollWidth <= element.clientWidth + 1 &&
-          element.scrollHeight <= element.clientHeight + 1
-        )
-          return '';
-      }
-      return title;
+      return resolved;
     };
 
     const removeDescription = (element: Element): void => {
@@ -171,13 +190,42 @@ export function HoverTooltip() {
     for (const element of body.querySelectorAll(NATIVE_HINT)) captureTitle(element);
     observe();
     const findOwner = (target: EventTarget | null): Element | null => {
-      const element =
+      const start =
         target instanceof window.Element
           ? target
           : target instanceof window.Node
             ? target.parentElement
             : null;
-      return element?.closest(HINT_OWNER) ?? null;
+      if (!start || start.closest('.weq-hover-tooltip, [role="tooltip"]')) return null;
+
+      let truncatedOwner: Element | null = null;
+      let truncatedText = '';
+
+      for (
+        let node: Element | null = start;
+        node && node !== body && node !== document.documentElement;
+        node = node.parentElement
+      ) {
+        if (node.matches(HINT_OWNER)) {
+          const explicit = explicitRawHint(node);
+          if (explicit.trim()) {
+            if (!truncatedOwner) return node;
+            // 外层显式提示已包含被截断子节点的完整文本时（如带基础状态或同时在线后缀的状态胶囊），
+            // 优先展示更完整的外层提示，同时保持在胶囊内移动指针时 owner 稳定不闪烁。
+            if (containsNormalizedText(explicit, truncatedText)) return node;
+            return truncatedOwner;
+          }
+        }
+        if (!truncatedOwner && isTextTruncatedElement(node, window)) {
+          const extracted = extractReadableText(node);
+          if (extracted) {
+            truncatedOwner = node;
+            truncatedText = extracted;
+          }
+        }
+      }
+
+      return truncatedOwner;
     };
     const enter = (next: Element | null, x: number, y: number, immediate = false): void => {
       if (next && next === owner) return;
@@ -193,6 +241,12 @@ export function HoverTooltip() {
           clear();
           return;
         }
+        const latest = hint(owner);
+        if (!latest.trim()) {
+          clear();
+          return;
+        }
+        text = latest;
         const ids = new Set(
           (owner.getAttribute('aria-describedby') ?? '').split(/\s+/).filter(Boolean),
         );
@@ -231,7 +285,7 @@ export function HoverTooltip() {
       )
         keyboardNavigation = true;
       if ((event.key === 'Enter' || event.key === ' ') && event.target instanceof window.Element) {
-        const next = event.target.closest('[data-time-detail]');
+        const next = event.target.closest('[data-time-detail], [data-hint-trigger]');
         if (next && !next.closest('.selection-mode')) {
           event.preventDefault();
           event.stopPropagation();
@@ -250,9 +304,9 @@ export function HoverTooltip() {
       clearTimeout(touchTimer);
       consumedTouch = false;
       const element = event.target instanceof window.Element ? event.target : null;
-      const timeDetail = element?.closest('[data-time-detail]') ?? null;
-      // 保留当前已打开的时间浮层，让紧接着的 click 能将其切换关闭。
-      if (!(event.button === 0 && visible && owner && timeDetail === owner)) clear();
+      const clickTrigger = element?.closest('[data-time-detail], [data-hint-trigger]') ?? null;
+      // 保留当前已打开的点击式浮层，让紧接着的 click 能将其切换关闭。
+      if (!(event.button === 0 && visible && owner && clickTrigger === owner)) clear();
       if (event.pointerType !== 'touch' || !element?.closest('[data-hover-delay="0"] button'))
         return;
       touchStart = { x: event.clientX, y: event.clientY };
@@ -271,7 +325,9 @@ export function HoverTooltip() {
     };
     const touchClick = (event: MouseEvent): void => {
       const next =
-        event.target instanceof window.Element ? event.target.closest('[data-time-detail]') : null;
+        event.target instanceof window.Element
+          ? event.target.closest('[data-time-detail], [data-hint-trigger]')
+          : null;
       if (next && !next.closest('.selection-mode')) {
         event.preventDefault();
         event.stopImmediatePropagation();

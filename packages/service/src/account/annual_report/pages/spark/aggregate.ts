@@ -29,14 +29,17 @@ export type SparkTallySummary = {
  */
 export function summarizeSparkTallies(input: SparkTallyInput): SparkTallySummary {
   const { year, rolling, tallies } = input;
+  /** 仅报告口径内（不含 rolling 去年补足段）且自己真正发过言（mine > 0）的日期。 */
   const selfByDate = new Map<string, number>();
+  /** 绿墙展示用的自己发言日期（rolling 时允许包含去年补足段，同样只收 mine > 0）。 */
+  const wallSelfByDate = new Map<string, number>();
   const peerBuckets = new Map<string, number[]>();
   let sentTotal = 0;
   let bestTotal = 0;
   let bestMine = 0;
   let bestRow: { peerUid: string; date: string; total: number; mine: number } | null = null;
 
-  /** 主指标（最忙一天 / 火花 / 发言总量）始终只算报告口径内的天数。 */
+  /** 主指标（最忙一天 / 火花 / 发言总量 / 开口天数 / 最长连续发言）始终只算报告口径内的天数。 */
   const inReportWindow = (date: string): boolean => {
     const rowYear = Number(date.slice(0, 4));
     return year === 0 || rowYear === year;
@@ -47,6 +50,9 @@ export function summarizeSparkTallies(input: SparkTallyInput): SparkTallySummary
     const countsForStats = inReportWindow(row.date);
     if (countsForStats) {
       sentTotal += row.mine;
+      if (row.mine > 0) {
+        selfByDate.set(row.date, (selfByDate.get(row.date) ?? 0) + row.mine);
+      }
       if (row.mine > 0 && row.total > row.mine) {
         const days = peerBuckets.get(row.peerUid);
         if (days) days.push(dayIndex(row.date));
@@ -62,21 +68,26 @@ export function summarizeSparkTallies(input: SparkTallyInput): SparkTallySummary
         bestRow = row;
       }
     }
-    // 绿墙吃整个窗口（含去年补足段）：滚动时把窗口外未来的日期也挡掉。
+    if (row.mine <= 0) continue;
+    // 绿墙吃整个窗口（含去年补足段）：滚动时把窗口外未来的日期也挡掉；非滚动时仍严守报告年份。
     if (rolling) {
       const y = Number(row.date.slice(0, 4));
       const m = Number(row.date.slice(5, 7));
       const before = y < rolling.fromYear || (y === rolling.fromYear && m < rolling.fromMonth);
       const after = y > rolling.toYear || (y === rolling.toYear && m > rolling.toMonth);
       if (before || after) continue;
+    } else if (!countsForStats) {
+      continue;
     }
-    selfByDate.set(row.date, (selfByDate.get(row.date) ?? 0) + row.mine);
+    wallSelfByDate.set(row.date, (wallSelfByDate.get(row.date) ?? 0) + row.mine);
   }
 
   // 绿墙：自己发过消息的每一天，按 (year, date) 升序。
   const wallDays: SparkWallDay[] = [];
   const wallYears = new Set<number>();
-  for (const [date, count] of [...selfByDate.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
+  for (const [date, count] of [...wallSelfByDate.entries()].sort((a, b) =>
+    a[0].localeCompare(b[0]),
+  )) {
     const [y, m, d] = date.split('-').map(Number);
     if (!y || !m || !d) continue;
     wallDays.push({ year: y, month: m, day: d, count });
@@ -86,7 +97,7 @@ export function summarizeSparkTallies(input: SparkTallyInput): SparkTallySummary
   const wallYear = year > 0 && sortedYears.includes(year) ? year : (sortedYears.at(-1) ?? 0);
   const wallWindow = rolling && wallYear === year ? rolling : null;
 
-  // 自己：发过消息的天数 + 最长连续发言。
+  // 自己：报告口径内真正发过消息的天数 + 最长连续发言。
   const activeDays = selfByDate.size;
   const sortedSelfDates = [...selfByDate.keys()].sort();
   const longestSelfRun = longestRun(sortedSelfDates.map((date) => dayIndex(date)));

@@ -14,6 +14,7 @@ import {
 import {
   CONTACT_CARD_FIELDS,
   CONTACT_GROUP_FIELDS,
+  contactCardFieldHint,
   isContactIdentityBodyField,
   moveContactCardField,
   normalizeContactCard,
@@ -31,6 +32,7 @@ import {
 import { trpc } from '../../trpc/client';
 import { AutoSave } from './AutoSave';
 import { Card, SectionHeader, Toggle } from './controls';
+import { SETTINGS_PAGE_DESCRIPTIONS } from './pageHeader';
 import { SettingsResetCardContext, SettingsResetContext } from './resetContext';
 import { ContactFieldSort } from './contactCard/ContactFieldSort';
 import '../../styles/contact-card.css';
@@ -90,7 +92,7 @@ export function ContactCardSettings() {
         <SectionHeader
           title="联系人名片"
           page="contact-card"
-          desc="拖动把手调整顺序。群内资料仅在群聊中显示。"
+          desc={SETTINGS_PAGE_DESCRIPTIONS['contact-card']}
         />
         <Card
           title="全部字段"
@@ -150,6 +152,7 @@ export function ContactCardSettings() {
                     : value.order.filter((key) => contactCardFieldGroup(key) === section.key)
                 }
                 labels={(key: ContactCardField) => cardLabels.get(key) ?? key}
+                hints={contactCardFieldHint}
                 disabled={disabled}
                 sortable={section.key === 'identity' ? isContactIdentityBodyField : true}
                 control={(key) => (
@@ -179,6 +182,7 @@ export function ContactCardSettings() {
                   title="群内资料"
                   keys={value.groupOrder}
                   labels={(key: ContactGroupField) => groupLabels.get(key) ?? key}
+                  hints={contactCardFieldHint}
                   disabled={disabled}
                   control={(key) => (
                     <Toggle

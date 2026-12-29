@@ -53,7 +53,6 @@ import { EditorDialog } from '../../components/EditorDialog';
 import { ConversationActionsMenu } from '../../components/ConversationActionsMenu';
 import { DressSearchForm } from '../../components/DressSearchForm';
 import { ShimmerImage } from '../../components/ShimmerImage';
-import { useDevelopmentDressTools } from '../../hooks/useDevelopmentDressTools';
 import { useMobileWebLayout } from '../../hooks/useMobileWebViewport';
 import { useSurfaceRemovalFade } from '../../hooks/useSurfaceRemovalFade';
 import { fadeInSurface } from '../../lib/surfaceMotion';
@@ -932,7 +931,6 @@ function MarketPackDetail({
   onInsert?: (item: EmojiItem) => void;
 }) {
   const detail = trpc.account.emojiPanel.marketPackDetail.useQuery({ packId });
-  const development = useDevelopmentDressTools();
   const [menu, setMenu] = useState<{ x: number; y: number; item: EmojiItem } | null>(null);
   const items = detail.data?.items ?? [];
   return (
@@ -964,12 +962,7 @@ function MarketPackDetail({
           items={items.map((it) => ({
             key: it.hash,
             title: it.name || it.hash,
-            item: marketFaceItem(
-              packId,
-              it.hash,
-              it.name,
-              development && detail.data?.source === 'online',
-            ),
+            item: marketFaceItem(packId, it.hash, it.name, detail.data?.source === 'online'),
           }))}
           onSelect={onSelect}
           onContextAction={
@@ -1010,7 +1003,6 @@ function EmojiCatalogLightbox({
   const [draft, setDraft] = useState('');
   const [keyword, setKeyword] = useState('');
   const [partial, setPartial] = useState('');
-  const development = useDevelopmentDressTools();
   const packages = trpc.account.emojiPanel.marketPackages.useQuery();
   const utils = trpc.useUtils();
   const addPack = trpc.account.marketEmoji.addComposerPack.useMutation({
@@ -1064,7 +1056,7 @@ function EmojiCatalogLightbox({
               add: (packId) => addPack.mutate({ packId }),
               insert: (packId, item) => {
                 flushSync(onClose);
-                onSelect(marketFaceItem(packId, item.hash, item.name, development));
+                onSelect(marketFaceItem(packId, item.hash, item.name, true));
               },
             }}
           />

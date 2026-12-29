@@ -139,4 +139,115 @@ describe('GroupMemberDb 读取 64022（头衔展示配置）', () => {
     expect(decodeMemberHonorIds(Buffer.from('1001', 'hex'))).toEqual([]);
     expect(decodeMemberHonorIds(null)).toEqual([]);
   });
+
+  it('完整覆盖 64004 官方群荣誉枚举及 packed/重复/损坏载荷解码边界', () => {
+    expect(GROUP_HONOR_NAMES).toEqual({
+      1: '龙王',
+      2: '群聊之火',
+      3: '群聊炽焰',
+      6: '快乐源泉',
+      7: '学术新星',
+      8: '顶尖学霸',
+      9: '至尊学神',
+      10: '一笔当先',
+      13: '壕礼皇冠',
+      14: '善财福禄寿',
+    });
+    // packed tag 1 (0x0a) 包含全部 10 个官方枚举 + 重复 1 + 无效 0 + 跳过 tag 2 (0x10 0x2a)
+    const packed = Buffer.from([0x0a, 0x0c, 1, 2, 3, 6, 7, 8, 9, 10, 13, 14, 1, 0, 0x10, 0x2a]);
+    expect(decodeMemberHonorIds(packed)).toEqual([1, 2, 3, 6, 7, 8, 9, 10, 13, 14]);
+    // 截断 varint 与损坏 wire type 安全降级不抛异常
+    expect(decodeMemberHonorIds(Buffer.from([0x08, 0x80]))).toEqual([]);
+    expect(decodeMemberHonorIds(Buffer.from([0x0f, 0x01]))).toEqual([]);
+    expect(decodeMemberHonorIds(Buffer.alloc(0))).toEqual([]);
+    expect(decodeMemberHonorIds('not-bytes')).toEqual([]);
+  });
+
+  it('读取 64027 (mssVipType) 并支持跨群 listOfficialBotSignals / listMemberBotSignalsByUids', async () => {
+    open(`
+      CREATE TABLE group_detail_info_ver1 ("60001" INTEGER, "60002" TEXT);
+      CREATE TABLE group_member3 (
+        "60001" INTEGER, "1000" TEXT, "1002" INTEGER,
+        "64003" TEXT, "20002" TEXT, "64007" INTEGER, "64008" INTEGER, "64009" INTEGER,
+        "64010" INTEGER, "64016" INTEGER, "64022" INTEGER, "64023" TEXT, "64035" INTEGER,
+        "64017" INTEGER, "64020" INTEGER, "64027" INTEGER
+      );
+      INSERT INTO group_member3 VALUES
+        (777,'u_qgj',2854196310,'','Q群管家',0,0,0,0,0,310,'',NULL,2,9,1),
+        (888,'u_qgj',2854196310,'','Q群管家',0,0,0,0,0,NULL,'',NULL,0,9,1),
+        (777,'u_vip',1707889225,'','普通会员',0,0,0,0,0,10315,'',12,0,8,1);
+    `);
+
+    const member = await db.getMember(GROUP, 'u_qgj');
+    expect(member?.mssVipType).toBe(1);
+
+    const officialBots = await db.listOfficialBotSignals();
+    expect(officialBots).toEqual([
+      {
+        groupCode: '777',
+        uid: 'u_qgj',
+        uin: '2854196310',
+        titleDisplay: 310,
+        mssVipType: 1,
+        globalGroupLevel: 9,
+        memberLevel: null,
+        memberLevelNull: true,
+        privilege: 2,
+      },
+    ]);
+
+    const crossGroup = await db.listMemberBotSignalsByUids(['u_qgj', 'u_vip']);
+    expect(crossGroup).toHaveLength(3);
+    expect(
+      crossGroup
+        .filter((r) => r.uid === 'u_qgj')
+        .map((r) => r.groupCode)
+        .sort(),
+    ).toEqual(['777', '888']);
+    expect(crossGroup.find((r) => r.uid === 'u_vip')?.memberLevelNull).toBe(false);
+    expect(crossGroup.find((r) => r.uid === 'u_vip')?.memberLevel).toBe(12);
+  });
+
+  it('listGlobalGroupCharmsByPeers 跨群聚合原群魅力与积分，验证在群优先、uid/uin 一致、过滤全零/负值与缺列旧库', async () => {
+    open(`
+      CREATE TABLE group_detail_info_ver1 ("60001" INTEGER, "60002" TEXT);
+      CREATE TABLE group_member3 (
+        "60001" INTEGER, "1000" TEXT, "1002" INTEGER,
+        "64016" INTEGER, "64020" INTEGER, "64021" INTEGER
+      );
+      INSERT INTO group_member3 VALUES
+        (100, 'u_active', 10001, 1, 10, 10020),
+        (200, 'u_active', 10001, 0, 8, 3012),
+        (100, 'u_split', 10006, 1, 6, 405),
+        (200, '', 10006, 0, 9, 6008),
+        (100, 'u_left', 10002, 1, 7, 1005),
+        (100, 'u_zero', 10003, 0, 0, 0),
+        (100, 'u_neg', 10004, 0, 11, -3),
+        (100, '', 10005, 0, 9, 6008);
+    `);
+
+    const charms = await db.listGlobalGroupCharmsByPeers(
+      ['u_active', 'u_split', 'u_left', 'u_zero', 'u_neg'],
+      [10001n, 10002n, 10003n, 10004n, 10005n, 10006n, 99999n],
+    );
+    expect(charms.u_active).toEqual({ level: 8, point: 3012 });
+    expect(charms['10001']).toEqual({ level: 8, point: 3012 });
+    expect(charms.u_split).toEqual({ level: 9, point: 6008 });
+    expect(charms['10006']).toEqual({ level: 9, point: 6008 });
+    expect(charms.u_left).toEqual({ level: 7, point: 1005 });
+    expect(charms.u_zero).toBeUndefined();
+    expect(charms['10003']).toBeUndefined();
+    expect(charms.u_neg).toEqual({ level: 11 });
+    expect(charms['10005']).toEqual({ level: 9, point: 6008 });
+    expect(charms['99999']).toBeUndefined();
+
+    // 缺 64020/64021 列的旧库安全返回空对象
+    db.close();
+    open(`
+      CREATE TABLE group_detail_info_ver1 ("60001" INTEGER, "60002" TEXT);
+      CREATE TABLE group_member3 ("60001" INTEGER, "1000" TEXT, "1002" INTEGER, "64016" INTEGER);
+      INSERT INTO group_member3 VALUES (100, 'u_old', 10001, 0);
+    `);
+    expect(await db.listGlobalGroupCharmsByPeers(['u_old'], [10001n])).toEqual({});
+  });
 });

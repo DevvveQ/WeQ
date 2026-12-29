@@ -5,15 +5,27 @@ import {
   withSharedConfigLock,
   type WeqFileStartup,
 } from '@weq/service';
+import type { QqCapabilityMode } from '@weq/service/qq-capability-mode';
 import { configureStartupQqFilePolicy } from './startup_qq_file_policy';
 
 let current: WeqFileStartup | undefined;
 let sharedStorage = false;
-export function initBackupContext(root = weqAppDataRoot(), shared = sharedStorage): WeqFileStartup {
+let sessionCapabilityModeOverride: QqCapabilityMode | null = null;
+export function initBackupContext(
+  root = weqAppDataRoot(),
+  shared = sharedStorage,
+  capabilityModeOverride?: QqCapabilityMode | null,
+): WeqFileStartup {
   sharedStorage = shared;
+  if (capabilityModeOverride !== undefined) {
+    sessionCapabilityModeOverride = capabilityModeOverride;
+  }
   if (!current) {
-    configureStartupQqFilePolicy(root);
+    configureStartupQqFilePolicy(root, sessionCapabilityModeOverride);
     current = bootstrapWeqBackupFiles(root, shared);
+    if (sessionCapabilityModeOverride && current.ok) {
+      current.config.setSessionCapabilityModeOverride(sessionCapabilityModeOverride);
+    }
   }
   return current;
 }

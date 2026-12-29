@@ -1,0 +1,370 @@
+/*
+ * 群成员资料增强（群荣誉、专属头衔期限、名片与备注差异）与双向入群邀请关系样式。
+ * 遵循 WeQ 语义 token、中性低饱和微标及深浅色主题一致规范。
+ */
+
+/* ---------- 资料卡与资料页内联提示 ---------- */
+
+.weq-group-honor-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.weq-group-honor-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--weq-accent-effective) 11%, transparent);
+  color: var(--weq-accent-ink, var(--weq-accent-effective));
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.45;
+  white-space: nowrap;
+}
+
+.weq-group-honor-tag.is-unknown {
+  background: color-mix(in srgb, var(--weq-fg-primary) 7%, transparent);
+  color: var(--weq-fg-secondary);
+}
+
+html[data-theme='dark'] .weq-group-honor-tag {
+  background: color-mix(in srgb, var(--weq-accent-effective) 20%, transparent);
+}
+
+.weq-group-title-value,
+.weq-group-card-value {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 8px;
+  row-gap: 2px;
+  min-width: 0;
+}
+
+.weq-group-title-expire,
+.weq-group-card-diff-hint {
+  color: var(--weq-fg-muted);
+  font-size: 11px;
+  line-height: 1.4;
+  font-weight: 400;
+}
+
+.weq-group-title-expire.is-expired {
+  color: var(--weq-fg-secondary);
+}
+
+.weq-group-invite-summary {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 8px;
+  row-gap: 2px;
+  text-align: start;
+}
+
+.weq-group-invite-summary-sep {
+  color: var(--weq-fg-muted);
+}
+
+/* ---------- 群成员列表紧凑附注（不挤占主徽标与聊天流） ---------- */
+
+.group-info-member-row.has-submeta {
+  height: auto;
+  min-height: 44px;
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+
+.group-info-member-row.has-submeta.has-sort-detail {
+  min-height: 60px;
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
+
+.weq-member-honor-badge {
+  display: inline-block;
+  flex: 0 2 auto;
+  min-inline-size: 0;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--weq-accent-effective) 10%, transparent);
+  color: var(--weq-accent-ink, var(--weq-accent-effective));
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1.4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+html[data-theme='dark'] .weq-member-honor-badge {
+  background: color-mix(in srgb, var(--weq-accent-effective) 18%, transparent);
+}
+
+.weq-member-submeta {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  margin-top: 2px;
+  color: var(--weq-fg-muted);
+  font-size: 11px;
+  line-height: 1.3;
+  overflow: hidden;
+}
+
+.weq-member-name-diff {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---------- 双向邀请关系弹窗 ---------- */
+
+.weq-invitations-dialog {
+  display: flex;
+  flex-direction: column;
+  width: min(460px, calc(100vw - 24px));
+  max-height: min(560px, calc(100dvh - 32px));
+  padding: 16px;
+  gap: 10px;
+  border: 1px solid var(--weq-border-subtle);
+  border-radius: 14px;
+  background: var(--weq-bg-surface);
+  color: var(--weq-fg-primary);
+  box-shadow: var(--weq-shadow-card);
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+.weq-invitations-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.weq-invitations-title {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.weq-invitations-title h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.weq-invitations-subtitle {
+  margin: 2px 0 0;
+  color: var(--weq-fg-muted);
+  font-size: 12px;
+  line-height: 1.35;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.weq-invitations-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--weq-fg-secondary);
+  cursor: pointer;
+}
+
+.weq-invitations-close:hover {
+  background: color-mix(in srgb, var(--weq-fg-primary) 6%, transparent);
+  color: var(--weq-fg-primary);
+}
+
+.weq-invitations-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.weq-invitations-search {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 7px 10px;
+  border: 1px solid var(--weq-border-subtle);
+  border-radius: 8px;
+  background: var(--weq-bg-elevated, var(--weq-bg-surface));
+  color: var(--weq-fg-primary);
+  font-size: 13px;
+}
+
+.weq-invitations-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.weq-invitations-filter-chip {
+  padding: 3px 9px;
+  border: 1px solid var(--weq-border-subtle);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--weq-fg-secondary);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.weq-invitations-filter-chip[aria-pressed='true'] {
+  border-color: color-mix(in srgb, var(--weq-accent-effective) 45%, transparent);
+  background: color-mix(in srgb, var(--weq-accent-effective) 12%, transparent);
+  color: var(--weq-accent-ink, var(--weq-accent-effective));
+  font-weight: 500;
+}
+
+.weq-invitations-notice {
+  margin: 0;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--weq-fg-primary) 4%, transparent);
+  color: var(--weq-fg-secondary);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.weq-invitations-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-inline-end: 2px;
+}
+
+.weq-invitation-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--weq-border-subtle);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--weq-fg-primary) 2%, transparent);
+}
+
+.weq-invitation-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.weq-invitation-person-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--weq-fg-primary);
+  font-size: 13px;
+  font-weight: 500;
+  text-align: start;
+  cursor: pointer;
+}
+
+.weq-invitation-person-btn:hover {
+  color: var(--weq-accent-effective);
+}
+
+.weq-invitation-person-btn .avatar {
+  width: 22px;
+  height: 22px;
+  font-size: 11px;
+  flex: 0 0 auto;
+}
+
+.weq-invitation-person-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.weq-invitation-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--weq-fg-primary) 7%, transparent);
+  color: var(--weq-fg-secondary);
+  font-size: 11px;
+  line-height: 1.4;
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+
+.weq-invitation-tag.is-invite {
+  background: color-mix(in srgb, var(--weq-accent-effective) 12%, transparent);
+  color: var(--weq-accent-ink, var(--weq-accent-effective));
+}
+
+.weq-invitation-tag.is-current {
+  border: 1px solid color-mix(in srgb, var(--weq-accent-effective) 35%, transparent);
+}
+
+.weq-invitation-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  color: var(--weq-fg-secondary);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.weq-invitation-meta-pair {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.weq-invitation-meta-label {
+  color: var(--weq-fg-muted);
+  flex: 0 0 auto;
+}
+
+.weq-invitation-sublist {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--weq-border-subtle);
+}
+
+.weq-invitation-subrow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  font-size: 12px;
+}
+
+.weq-invitation-time {
+  color: var(--weq-fg-muted);
+  font-size: 11px;
+  white-space: nowrap;
+  flex: 0 0 auto;
+}

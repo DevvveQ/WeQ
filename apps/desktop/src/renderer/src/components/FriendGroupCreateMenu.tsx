@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { Plus, Search, UserRound, Users, UsersRound } from 'lucide-react';
+import { Plus, RefreshCw, Search, UserRound, Users, UsersRound } from 'lucide-react';
+import type { ContactRefreshMenuAction } from './ContactRefreshButton';
 import { useFriendDirectory } from './FriendDirectoryControls.shared';
 import { useRenderDocument } from '../lib/renderDocument';
 import type { QQExactLookupKind } from './QQExactLookup';
@@ -12,6 +13,7 @@ export function FriendGroupCreateMenu({
   onCloseSearch,
   onExportContacts,
   onExportGroups,
+  refreshAction,
 }: {
   onLookup: (kind: QQExactLookupKind) => void;
   showGroup?: boolean;
@@ -19,6 +21,7 @@ export function FriendGroupCreateMenu({
   onCloseSearch?: () => void;
   onExportContacts?: () => void;
   onExportGroups?: () => void;
+  refreshAction?: ContactRefreshMenuAction;
 }) {
   const directory = useFriendDirectory();
   const document = useRenderDocument();
@@ -26,7 +29,13 @@ export function FriendGroupCreateMenu({
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const hasExport = Boolean(onExportContacts || onExportGroups);
-  const label = hasExport ? '添加联系人、分组或导出名单' : '添加联系人或分组';
+  const hasRefresh = Boolean(refreshAction);
+  const label = hasRefresh
+    ? '添加联系人、分组或更多操作'
+    : hasExport
+      ? '添加联系人、分组或导出名单'
+      : '添加联系人或分组';
+  const menuLabel = hasRefresh ? '联系人操作菜单' : hasExport ? '添加或导出菜单' : '添加联系人菜单';
   useEffect(() => {
     if (!open) return;
     root.current?.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')?.focus();
@@ -73,7 +82,7 @@ export function FriendGroupCreateMenu({
         <div
           className="weq-directory-scope-menu"
           role="menu"
-          aria-label={hasExport ? '添加或导出菜单' : '添加联系人菜单'}
+          aria-label={menuLabel}
           onKeyDown={(event) => {
             const buttons = [
               ...(root.current?.querySelectorAll<HTMLButtonElement>(
@@ -132,7 +141,9 @@ export function FriendGroupCreateMenu({
               </button>
             </>
           )}
-          {hasExport && <div className="weq-directory-scope-divider" role="separator" />}
+          {(hasExport || hasRefresh) && (
+            <div className="weq-directory-scope-divider" role="separator" />
+          )}
           {onExportContacts && (
             <button
               type="button"
@@ -157,6 +168,26 @@ export function FriendGroupCreateMenu({
             >
               <Users size={16} />
               导出群聊名单
+            </button>
+          )}
+          {refreshAction && (
+            <button
+              type="button"
+              role="menuitem"
+              disabled={refreshAction.disabled}
+              aria-busy={refreshAction.busy || undefined}
+              title={refreshAction.label}
+              onClick={() => {
+                setOpen(false);
+                refreshAction.onTrigger();
+              }}
+            >
+              <RefreshCw
+                size={16}
+                className={refreshAction.busy ? 'weq-spin' : undefined}
+                aria-hidden
+              />
+              <span>{refreshAction.label}</span>
             </button>
           )}
         </div>

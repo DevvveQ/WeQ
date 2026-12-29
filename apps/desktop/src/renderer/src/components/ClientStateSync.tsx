@@ -62,6 +62,9 @@ function invalidateModelSettings(utils: SettingsUtils) {
 function invalidateSettingsChange(utils: SettingsUtils, change?: SettingsChange) {
   void utils.bootstrap.getSettings.invalidate();
   void utils.settingsReset.presetMatch.invalidate();
+  if (!change || change.fields.includes('dressToolsEnabled')) {
+    void utils.bootstrap.getDevelopmentFeatures.invalidate();
+  }
   if (
     !change ||
     change.fields.includes('qqCapabilityMode') ||
@@ -218,6 +221,7 @@ export function ClientStateSync() {
       snapshots.request();
       if (invalidate) {
         void utils.bootstrap.getSettings.invalidate();
+        void utils.bootstrap.getDevelopmentFeatures.invalidate();
         void utils.settingsReset.presetMatch.invalidate();
         invalidateModelSettings(utils);
       }
@@ -280,23 +284,68 @@ export function ClientStateSync() {
           return;
         }
         if (event.section === 'reads') {
-          void utils.account.listAssistantSessions.invalidate();
-          void utils.account.listAgentLabPersonas.invalidate();
-          void utils.account.listAgentLabGroups.invalidate();
-          void utils.account.listOfficialAccounts.invalidate();
-          void utils.account.listServiceAccounts.invalidate();
-          void utils.account.guildDirectListSessions.invalidate();
+          const keys = event.changedKeys?.map((key) =>
+            key.startsWith('unread:') ? key.slice('unread:'.length) : key,
+          );
+          if (!keys?.length) {
+            void utils.account.listAssistantSessions.invalidate();
+            void utils.account.listAgentLabPersonas.invalidate();
+            void utils.account.listAgentLabGroups.invalidate();
+            void utils.account.listOfficialAccounts.invalidate();
+            void utils.account.listServiceAccounts.invalidate();
+            void utils.account.guildDirectListSessions.invalidate();
+          } else {
+            const scopes = new Set<string>();
+            let unknown = false;
+            for (const key of keys) {
+              if (key.startsWith('assistant:')) scopes.add('assistant');
+              else if (key.startsWith('persona:')) scopes.add('persona');
+              else if (key.startsWith('clone-group:')) scopes.add('clone-group');
+              else if (key.startsWith('official:')) scopes.add('official');
+              else if (key.startsWith('service:')) scopes.add('service');
+              else if (key.startsWith('guild:')) scopes.add('guild');
+              else unknown = true;
+            }
+            if (unknown || scopes.has('assistant'))
+              void utils.account.listAssistantSessions.invalidate();
+            if (unknown || scopes.has('persona'))
+              void utils.account.listAgentLabPersonas.invalidate();
+            if (unknown || scopes.has('clone-group'))
+              void utils.account.listAgentLabGroups.invalidate();
+            if (unknown || scopes.has('official'))
+              void utils.account.listOfficialAccounts.invalidate();
+            if (unknown || scopes.has('service'))
+              void utils.account.listServiceAccounts.invalidate();
+            if (unknown || scopes.has('guild'))
+              void utils.account.guildDirectListSessions.invalidate();
+          }
         }
         if (event.section === 'drafts') {
           window.dispatchEvent(new Event('weq-shared-drafts'));
-          void utils.account.listDrafts.invalidate();
-          void utils.mergeForward.workspaceDrafts.invalidate();
-          void utils.mergeForward.archiveList.invalidate();
-          void utils.account.listAssistantSessions.invalidate();
-          if (event.draftKey?.startsWith('virtual:clone:persona:'))
+          const key = event.draftKey;
+          if (!key) {
+            void utils.account.listDrafts.invalidate();
+            void utils.mergeForward.workspaceDrafts.invalidate();
+            void utils.mergeForward.archiveList.invalidate();
+            void utils.account.listAssistantSessions.invalidate();
             void utils.account.listAgentLabPersonas.invalidate();
-          if (event.draftKey?.startsWith('virtual:clone:group:'))
             void utils.account.listAgentLabGroups.invalidate();
+          } else if (key.startsWith('virtual:clone:persona:')) {
+            void utils.account.listAgentLabPersonas.invalidate();
+          } else if (key.startsWith('virtual:clone:group:')) {
+            void utils.account.listAgentLabGroups.invalidate();
+          } else if (key.startsWith('assistant:')) {
+            void utils.account.listAssistantSessions.invalidate();
+          } else if (
+            key.startsWith('composition:') ||
+            key.startsWith('merge-forward') ||
+            key.includes('mergeForward')
+          ) {
+            void utils.mergeForward.workspaceDrafts.invalidate();
+            void utils.mergeForward.archiveList.invalidate();
+          } else {
+            void utils.account.listDrafts.invalidate();
+          }
         } else snapshots.request();
       },
     });

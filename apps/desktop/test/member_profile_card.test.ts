@@ -131,6 +131,7 @@ vi.mock('@renderer/trpc/client', () => ({
         personalityLabels: { useQuery: () => ({ data: undefined }) },
       },
       dressup: { peerStats: { useQuery: () => ({ data: undefined, isLoading: false }) } },
+      mutualMark: { get: { useQuery: () => ({ data: undefined }) } },
       intentSense: {
         getProfile: {
           useQuery: () => ({ data: undefined, isLoading: false }),
@@ -528,14 +529,13 @@ describe('群成员资料卡浮层', () => {
     const body = layer().querySelector('.weq-contact-identity-body')!;
     expect(
       [...body.querySelectorAll('.weq-profile-data-label')].map((el) => el.textContent),
-    ).toEqual(['QQ', '备注', '个性签名']);
-    expect(body.textContent).not.toContain('synthetic-qid');
+    ).toEqual(['QQ', '备注', '个性签名', 'QID']);
+    expect(body.textContent).toContain('synthetic-qid');
     expect(body.textContent).toContain('10001');
     expect(layer().querySelector('.weq-contact-meta:has(.weq-contact-number)')).toBeNull();
     expect(layer().querySelectorAll('.weq-contact-signature')).toHaveLength(1);
     expect(layer().querySelector('.weq-contact-title-line')?.textContent).toContain('正在听音乐');
     expect(layer().querySelector('[data-profile-field="status"]')).toBeNull();
-    expect(layer().querySelector('[data-profile-field="qid"]')).toBeNull();
     expect(
       layer().querySelector('[data-profile-field="birthday"] .weq-profile-data-label svg'),
     ).toBeNull();
@@ -876,7 +876,7 @@ describe('群成员资料卡浮层', () => {
     expect(section.querySelector('[title="解除禁言"]')).toBeNull();
     expect(section.textContent).not.toContain('历史称呼');
     expect(layer().textContent).toContain('历史称呼');
-    expect(layer().textContent).not.toContain('使用过的客户端');
+    expect(layer().textContent).toContain('使用过的客户端');
   });
   it('禁言截止、历史称呼和群身份可隐藏，最后发言仍显示', async () => {
     preferences.visible = {
@@ -887,6 +887,7 @@ describe('群成员资料卡浮层', () => {
       lastSpeakAt: true,
       muteUntil: false,
       senderNameHistory: false,
+      clientHistory: false,
     };
     await mountCard(
       () => {},

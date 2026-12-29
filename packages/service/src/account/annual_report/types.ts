@@ -1,5 +1,6 @@
 /** Shared contracts for the compile-time annual-report page system. */
 
+import type { BotSourceClassification } from '@weq/codec';
 import type {
   C2cInitiationTally,
   C2cMsg,
@@ -124,14 +125,14 @@ export type ReportQzoneCapability = {
   canQuery(): Promise<boolean> | boolean;
   /**
    * 拉取本账号在 [startSec, endSec)（unix 秒，0/0 = 不限）内的全部说说。
-   * 分页去重、倒序返回；宿主负责 600ms 翻页间隔与翻页上限（与好友空间导出同源）。
+   * 分页去重、倒序返回；宿主负责翻页间隔、上限、缓存与取消信号透传。
    */
-  fetchPosts(startSec: number, endSec: number): Promise<ReportQzonePost[]>;
+  fetchPosts(startSec: number, endSec: number, signal?: AbortSignal): Promise<ReportQzonePost[]>;
   /**
    * 读一条说说的权威点赞数（qz_opcnt2）。失败返回 null —— 点赞是增强项，
    * 补不齐时页面退回「评论最多」，不让整页因此失败。
    */
-  fetchLikeCount(tid: string): Promise<number | null>;
+  fetchLikeCount(tid: string, signal?: AbortSignal): Promise<number | null>;
 };
 
 export type ReportPageStatus = 'ok' | 'error' | 'unavailable';
@@ -381,10 +382,12 @@ export type ReportQueries = {
      */
     selfIdentity(): Promise<{ uid: string; uin: string }>;
     /**
-     * 本地资料缓存里判定为机器人账号的 uid 集合 —— 群成员扫描会撞见群机器人，
+     * 本地资料缓存与群成员 `64022=310` 融合判定为机器人账号的 uid 集合 —— 群成员扫描会撞见群机器人，
      * 它们不是「可以加好友的群友」，生态位页要把它们筛掉。
      */
     botUids(): Promise<Set<string>>;
+    /** 统一机器人来源分类映射（含判断依据与冲突记录，供年度报告按来源统计与解释）。 */
+    botClassifications?(): Promise<Map<string, BotSourceClassification>>;
   };
   /**
    * 私聊专用聚合 —— 年度报告「私聊火花」页的素材。SQL 全部封装在

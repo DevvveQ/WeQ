@@ -134,7 +134,7 @@ async function main() {
     next = Date.now() + (tty ? 100 : 5000);
     process.stderr.write(tty ? `\r\x1b[2K${line}` : `${line}\n`);
   });
-  if (!result.maxX) throw new Error('未找到幸运词，保留已有结果');
+  if (!result.maxX) throw new Error('未找到幸运字符，保留已有结果');
   await mkdir(dirname(output), { recursive: true });
   await writeFile(output, `${JSON.stringify(result, null, 2)}\n`);
   console.error(`\n最大 x=${result.maxX}，已写入 ${result.items.length} 条到 ${output}`);

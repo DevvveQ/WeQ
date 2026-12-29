@@ -1475,7 +1475,7 @@ function QqMessageContentBody({
   const textMarkdownOn = useContext(TextMarkdownContext);
   const { enabled: linkPreviewOn } = useContext(LinkPreviewContext);
   const openGallery = useChatMediaOpen();
-  const multiImageLayout = usePreferenceValue('multiImageLayout', 'sequence');
+  const multiImageLayout = usePreferenceValue('multiImageLayout');
   const groupImages = !preserveOrder && Boolean(openGallery) && multiImageLayout === 'grid';
   /**
    * 通话气泡查录音要用的会话身份。`conversation` 没传时（转发窗口 / 导出预览）

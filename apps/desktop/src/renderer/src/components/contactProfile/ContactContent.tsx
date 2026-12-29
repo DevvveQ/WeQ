@@ -19,6 +19,7 @@ import {
 } from '@weqbot/protocol/profile-values';
 import {
   CONTACT_IDENTITY_BODY_FIELDS,
+  contactCardFieldHint,
   isContactIdentityBodyField,
   type ContactCardContent,
   type ContactCardSettings,
@@ -29,6 +30,7 @@ import { Avatar } from '../../im-template/template/primitives';
 import type { Contact } from '../../im-template/template/types';
 import { displayUserName } from '../../im-template/template/user';
 import { CopyButton } from '../CopyButton';
+import { FieldHintIcon } from '../FieldHintIcon';
 import { contactBirth, contactBirthdayText } from '../../lib/contactBirth';
 import { albumMediaUrl, collectionImageUrl, dressUrl, qqShowUrl } from '../../lib/resourceUrl';
 import { ShimmerImage } from '../ShimmerImage';
@@ -93,6 +95,15 @@ import {
   ContactOnlineSchool,
   ContactSchoolRow,
 } from './ContactOnlineFields';
+import {
+  formatGlobalGroupLevel,
+  formatGlobalGroupPoint,
+  formatSpecialTitleExpireHint,
+  resolveCardRemarkDifference,
+  resolveDistinctFriendRemark,
+  resolveGroupHonors,
+} from '../../../../shared/group_member_profile';
+import { GroupMemberInvitationsRow } from './GroupMemberInvitations';
 import { useTabActive } from '../RetainedTabs.shared';
 export type { ContactCardGroup } from '../../lib/contactCardSections';
 
@@ -164,7 +175,16 @@ function useContactIdentityExtras({
     person.identityValue,
     showRemark && !person.clone && ['QQ', 'UIN'].includes(person.identityLabel),
   );
-  const remark = person.clone ? undefined : (names?.remark ?? person.remark)?.trim();
+  const remark = person.clone
+    ? undefined
+    : (resolveDistinctFriendRemark({
+        friendRemark: names?.remark ?? person.remark,
+        autoRemark: person.profileContext?.member?.autoRemark,
+        nick: person.profileContext?.member?.nick,
+        profileNick: names?.name ?? person.nick,
+        isFriend:
+          relationship === 'friend' ? true : relationship === 'nonfriend' ? false : undefined,
+      }).remark ?? undefined);
   const identity = person.clone ? person.id.replace(/^virtual:/, '') : person.identityValue;
   const identityLabel = person.clone ? 'ID' : person.identityLabel;
   const remarkGroupCode =
@@ -241,6 +261,7 @@ function useContactIdentityExtras({
     qid: showQid ? (
       <ContactRow
         label="QID"
+        hint={contactCardFieldHint('qid')}
         value={qidValue}
         number
         copyValue={qidValue ?? undefined}
@@ -250,6 +271,7 @@ function useContactIdentityExtras({
     uid: showUid ? (
       <ContactRow
         label="UID"
+        hint={contactCardFieldHint('uid')}
         value={person.uid || person.id}
         number
         copyValue={person.uid || person.id}
@@ -514,10 +536,14 @@ export function ContactIdentity({
             <div className="weq-contact-meta">
               {showNumber ? <IdentityNumber label={identityLabel} value={identity} /> : null}
               {!omitBody && showQid && person.qid ? (
-                <IdentityNumber label="QID" value={person.qid} />
+                <IdentityNumber label="QID" value={person.qid} hint={contactCardFieldHint('qid')} />
               ) : null}
               {!omitBody && showUid ? (
-                <IdentityNumber label="UID" value={person.uid || person.id} />
+                <IdentityNumber
+                  label="UID"
+                  value={person.uid || person.id}
+                  hint={contactCardFieldHint('uid')}
+                />
               ) : null}
             </div>
           ) : null}
@@ -528,7 +554,7 @@ export function ContactIdentity({
   );
 }
 
-function IdentityNumber({ label, value }: { label: string; value: string }) {
+function IdentityNumber({ label, value, hint }: { label: string; value: string; hint?: string }) {
   if (!['QQ', 'QID', 'UID'].includes(label))
     return (
       <span className="weq-contact-number">
@@ -537,7 +563,8 @@ function IdentityNumber({ label, value }: { label: string; value: string }) {
     );
   return (
     <span className="weq-contact-number">
-      {label}{' '}
+      {label}
+      <FieldHintIcon label={label} hint={hint} />{' '}
       <CopyButton
         text={value}
         className="weq-contact-value"
@@ -737,6 +764,7 @@ function EnergyRow({ person }: { person: ProfilePerson }) {
   return (
     <ContactRow
       label="QQ 能量值"
+      hint={contactCardFieldHint('energy')}
       value={typeof score === 'number' ? <NumericText>{score}</NumericText> : null}
     />
   );
@@ -892,17 +920,57 @@ function BotDescription({ person }: { person: ProfilePerson }) {
 
 function BotFeaturesRow({ person }: { person: ProfilePerson }) {
   const session = useQQWriteSession(`contact-bot:${person.id}`, true);
+  const targetUid = person.uid || person.id;
   const query = useQuery({
-    queryKey: ['contact-bot', session.binding, person.uid || person.id],
-    queryFn: () =>
-      client.account.getBotProfile.query({ uid: person.uid || person.id, ...session.binding }),
+    queryKey: ['contact-bot', session.binding, targetUid],
+    queryFn: () => client.account.getBotProfile.query({ uid: targetUid, ...session.binding }),
     enabled: Boolean(session.binding),
     ...PROFILE_QUERY_OPTIONS,
   });
+  const classificationQuery = useQuery({
+    queryKey: ['contact-bot-classification', session.binding, targetUid, person.identityValue],
+    queryFn: () =>
+      client.account.botClassification.query({
+        uid: targetUid,
+        ...(person.identityValue && /^\d+$/.test(person.identityValue)
+          ? { uin: person.identityValue }
+          : {}),
+        ...session.binding,
+      }),
+    enabled: Boolean(session.binding && targetUid),
+    ...PROFILE_QUERY_OPTIONS,
+  });
   const data = query.data;
-  if (!data?.wakeCommand && !data?.welcome && !(data?.commands.length ?? 0)) return null;
+  const classification = classificationQuery.data;
+  const hasBotCard = Boolean(data?.wakeCommand || data?.welcome || (data?.commands.length ?? 0));
+  const hasClassification = Boolean(
+    classification && (classification.isBot || classification.conflicts.length > 0),
+  );
+  if (!hasBotCard && !hasClassification) return null;
   return (
     <>
+      {hasClassification && classification ? (
+        <>
+          <ContactRow label="来源类型" value={classification.label} />
+          <ContactRow label="判断依据">
+            <AnimatedDetails className="weq-contact-command-list">
+              <summary>{classification.summary}</summary>
+              {classification.evidence.map((item) => (
+                <p key={item.id}>
+                  <code>{item.label}</code> {item.detail}
+                  {item.coSourcedWith?.length ? '（同源证据）' : ''}
+                  {item.defaultFilled ? '（默认补值）' : ''}
+                </p>
+              ))}
+              {classification.conflicts.map((conflict) => (
+                <p key={`${conflict.kind}:${conflict.evidenceIds.join(',')}`}>
+                  冲突提示：{conflict.summary}
+                </p>
+              ))}
+            </AnimatedDetails>
+          </ContactRow>
+        </>
+      ) : null}
       <ContactRow label="唤醒指令" value={data?.wakeCommand} mono />
       <ContactRow label="欢迎语" value={data?.welcome} />
       {data?.commands.length ? (
@@ -1053,6 +1121,7 @@ export function ContactGroupContent({
 }) {
   const context = person.profileContext;
   const relationship = useGroupRelationship({ id: context?.groupCode });
+  const personRelationship = usePersonRelationship(person);
   const cachedMember = { ...person, ...context?.member };
   const visibleOrder = settings.groupOrder.filter((key) => full || settings.visible[key]);
   const action = useGroupMemberUnmute({
@@ -1093,14 +1162,38 @@ export function ContactGroupContent({
     onNavigate,
   );
   if (!context || !visibleOrder.length) return null;
-  const groupLevel = member.memberLevel ? (
-    <>
-      <span className="weq-number weq-number-inherit">{`Lv.${member.memberLevel}`}</span>
-      {member.levelName ? ` ${member.levelName}` : null}
-    </>
-  ) : (
-    member.levelName
+  const isOfficialBotTitle = member.titleDisplay === 310;
+  const groupLevel =
+    member.memberLevel && !isOfficialBotTitle ? (
+      <>
+        <span className="weq-number weq-number-inherit">{`Lv.${member.memberLevel}`}</span>
+        {member.levelName ? ` ${member.levelName}` : null}
+      </>
+    ) : !isOfficialBotTitle ? (
+      member.levelName
+    ) : null;
+  const honors = resolveGroupHonors(member.honorIds);
+  const globalLevel = formatGlobalGroupLevel(member.globalGroupLevel, member.globalGroupPoint);
+  const globalPoint = formatGlobalGroupPoint(member.globalGroupPoint, member.globalGroupLevel);
+  const titleExpireHint = formatSpecialTitleExpireHint(
+    member.specialTitleExpireTime,
+    member.customTitle,
   );
+  const cardRemarkDiff = resolveCardRemarkDifference({
+    card: member.card,
+    friendRemark: person.remark,
+    autoRemark: member.autoRemark,
+    nick: member.nick,
+    profileNick: person.nick,
+    isFriend:
+      personRelationship === 'friend'
+        ? true
+        : personRelationship === 'nonfriend'
+          ? false
+          : undefined,
+  });
+  const cardDiffHint =
+    cardRemarkDiff.differs && cardRemarkDiff.remark ? `好友备注：${cardRemarkDiff.remark}` : null;
   function memberTimeRow(key: 'joinedAt' | 'lastSpeakAt', label: string, value?: string | null) {
     const time = memberTimeReadout(value);
     const row = (
@@ -1124,12 +1217,33 @@ export function ContactGroupContent({
   const editorProps = { groupCode: context.groupCode, uid: person.uid || person.id, profile };
   const rows: Record<ContactGroupField, ReactNode> = {
     groupNickname: editable ? (
-      <QQGroupMemberControls {...editorProps} field="card" />
+      <QQGroupMemberControls {...editorProps} field="card" cardHint={cardDiffHint} />
+    ) : member.card?.trim() && cardDiffHint ? (
+      <ContactRow label="群昵称">
+        <span className="weq-group-card-value">
+          <span>{member.card}</span>
+          <span className="weq-group-card-diff-hint">{cardDiffHint}</span>
+        </span>
+      </ContactRow>
     ) : (
       <ContactRow label="群昵称" value={member.card} />
     ),
     groupTitle: editable ? (
-      <QQGroupMemberControls {...editorProps} field="title" />
+      <QQGroupMemberControls
+        {...editorProps}
+        field="title"
+        titleHint={titleExpireHint?.text}
+        titleHintExpired={titleExpireHint?.expired}
+      />
+    ) : member.customTitle?.trim() && titleExpireHint ? (
+      <ContactRow label="专属头衔">
+        <span className="weq-group-title-value">
+          <span>{member.customTitle}</span>
+          <span className={`weq-group-title-expire${titleExpireHint.expired ? ' is-expired' : ''}`}>
+            {titleExpireHint.text}
+          </span>
+        </span>
+      </ContactRow>
     ) : (
       <ContactRow label="专属头衔" value={member.customTitle} />
     ),
@@ -1140,8 +1254,45 @@ export function ContactGroupContent({
       />
     ),
     leftGroup: member.leftGroup ? <ContactEmptyState>已退出这个群</ContactEmptyState> : null,
-    groupLevel: <ContactRow label="群等级" value={groupLevel} />,
+    groupLevel: <ContactRow label="群内等级" historyField="groupLevel" value={groupLevel} />,
+    groupHonors: honors.length ? (
+      <ContactRow label="群荣誉">
+        <div className="weq-group-honor-tags">
+          {honors.map((honor) => (
+            <span
+              key={honor.id}
+              className={`weq-group-honor-tag${honor.known ? '' : ' is-unknown'}`}
+            >
+              {honor.name}
+            </span>
+          ))}
+        </div>
+      </ContactRow>
+    ) : null,
+    globalGroupLevel: (
+      <ContactRow
+        label="原群魅力"
+        hint={contactCardFieldHint('globalGroupLevel')}
+        value={globalLevel ? <NumericText>{globalLevel}</NumericText> : null}
+      />
+    ),
+    globalGroupPoint: (
+      <ContactRow
+        label="原群魅力积分"
+        hint={contactCardFieldHint('globalGroupPoint')}
+        value={globalPoint ? <NumericText>{globalPoint}</NumericText> : null}
+      />
+    ),
     joinedAt: memberTimeRow('joinedAt', '入群时间', member.joinedAt),
+    groupInvitations: (
+      <GroupMemberInvitationsRow
+        groupCode={context.groupCode}
+        groupName={context.groupName}
+        uid={person.uid || person.id}
+        memberName={displayUserName(person)}
+        joinTime={action.member?.joinTime}
+      />
+    ),
     lastSpeakAt: memberTimeRow('lastSpeakAt', '最后群发言', member.lastSpeakAt),
     muteUntil: <MemberMuteUntil action={action} />,
   };
@@ -1526,12 +1677,14 @@ export function ContactContent({
     intimacy: (
       <ContactRow
         label="密友值"
+        hint={contactCardFieldHint('intimacy')}
         value={person.intimacy ? <NumericText>{person.intimacy}</NumericText> : null}
       />
     ),
     intimacyScore: (
       <ContactRow
         label="亲密度"
+        hint={contactCardFieldHint('intimacyScore')}
         value={person.intimacyScore ? <NumericText>{person.intimacyScore}</NumericText> : null}
       />
     ),
@@ -1594,6 +1747,7 @@ export function ContactContent({
     uid: (
       <ContactRow
         label="UID"
+        hint={contactCardFieldHint('uid')}
         value={/^u_/.test(person.uid || person.id) ? person.uid || person.id : null}
         mono
         copyValue={person.uid || person.id}

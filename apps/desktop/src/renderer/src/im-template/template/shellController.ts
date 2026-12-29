@@ -21,6 +21,7 @@ export type ShellNavigation = 'open' | 'detail';
 type ShellSelectionState = {
   activeConversationId: string | null;
   contactNotice: ContactNoticeView | null;
+  contactOnlineStatus: boolean;
   selectedContactId: string | null;
   selectedGroupConversationId: string | null;
   view: MainView;
@@ -125,6 +126,11 @@ export function useChatShellController({
     null,
     z.enum(['all', 'friend', 'group']).nullable(),
   );
+  const [contactOnlineStatus, setContactOnlineStatus] = usePageState<boolean>(
+    'shell:online-status',
+    false,
+    pageValue.boolean,
+  );
   const contactOverviewOpen = view === 'group-intersection';
   const [selectedContactId, setSelectedContactId] = usePageState<string | null>(
     'shell:contact',
@@ -155,6 +161,7 @@ export function useChatShellController({
   const backStateRef = useRef<ShellSelectionState>({
     activeConversationId,
     contactNotice,
+    contactOnlineStatus,
     selectedContactId,
     selectedGroupConversationId,
     view,
@@ -165,6 +172,8 @@ export function useChatShellController({
   );
   // 连续查看不同资料时保留最初的外部来源，主动切栏目或选目录对象后清除。
   const profileReturn = useRef<(() => void) | null>(null);
+  // 从私聊等外部栏目切进好友在线状态总览时保留来源，点返回可回原会话。
+  const onlineStatusReturn = useRef<(() => void) | null>(null);
   // 设置、装扮等平级页面支持从哪来回哪去；主动切换到其他平级栏目后清除。
   const pageReturn = useRef<(() => void) | null>(null);
   const mobileDetailReturns = useRef<Array<() => void>>([]);
@@ -172,6 +181,7 @@ export function useChatShellController({
     const snapshot = {
       activeConversationId,
       contactNotice,
+      contactOnlineStatus,
       selectedContactId,
       selectedGroupConversationId,
       view,
@@ -181,16 +191,19 @@ export function useChatShellController({
       expandedContact,
       expandedGroup,
       profileReturn: profileReturn.current,
+      onlineStatusReturn: onlineStatusReturn.current,
       pageReturn: pageReturn.current,
       query,
       ...selection,
     };
     return () => {
       profileReturn.current = snapshot.profileReturn;
+      onlineStatusReturn.current = snapshot.onlineStatusReturn;
       pageReturn.current = snapshot.pageReturn;
       setView(snapshot.view);
       setActiveConversationId(snapshot.activeConversationId);
       setContactNotice(snapshot.contactNotice);
+      setContactOnlineStatus(snapshot.contactOnlineStatus);
       setSelectedContactId(snapshot.selectedContactId);
       setSelectedGroupConversationId(snapshot.selectedGroupConversationId);
       setContactTab(snapshot.contactTab);
@@ -235,6 +248,7 @@ export function useChatShellController({
         }
         if (nextView === 'contacts') {
           if (current.contactNotice) push(() => setContactNotice(null), false);
+          if (current.contactOnlineStatus) push(() => setContactOnlineStatus(false), false);
           if (current.selectedContactId || current.selectedGroupConversationId) {
             push(() => {
               setSelectedContactId(null);
@@ -246,11 +260,12 @@ export function useChatShellController({
       pushShellDetail: () => (isMobileNavigation() ? push() : historyAdapter.pushShellDetail()),
       pushContactDirectoryDetail: () => {
         if (!isMobileNavigation()) return historyAdapter.pushShellDetail();
-        // 横屏手机也使用返回栈。直接选目录对象不继承之前打开的通知或资料。
+        // 横屏手机也使用返回栈。直接选目录对象不继承之前打开的通知、在线状态总览或资料。
         const current = backStateRef.current;
         if (
           mobileDetailReturns.current.length &&
           (current.contactNotice ||
+            current.contactOnlineStatus ||
             current.selectedContactId ||
             current.selectedGroupConversationId)
         )
@@ -258,6 +273,7 @@ export function useChatShellController({
         push(
           restoreRef.current({
             contactNotice: null,
+            contactOnlineStatus: false,
             selectedContactId: null,
             selectedGroupConversationId: null,
           }),
@@ -271,6 +287,7 @@ export function useChatShellController({
     captureMobileReturn,
     setActiveConversationId,
     setContactNotice,
+    setContactOnlineStatus,
     setSelectedContactId,
     setSelectedGroupConversationId,
   ]);
@@ -283,11 +300,19 @@ export function useChatShellController({
     backStateRef.current = {
       activeConversationId,
       contactNotice,
+      contactOnlineStatus,
       selectedContactId,
       selectedGroupConversationId,
       view,
     };
-  }, [activeConversationId, contactNotice, selectedContactId, selectedGroupConversationId, view]);
+  }, [
+    activeConversationId,
+    contactNotice,
+    contactOnlineStatus,
+    selectedContactId,
+    selectedGroupConversationId,
+    view,
+  ]);
 
   useEffect(() => {
     if (view === 'messages' && activeConversationId) {
@@ -305,11 +330,14 @@ export function useChatShellController({
         setActiveConversationId(null);
       } else {
         backStateRef.current.contactNotice = null;
+        backStateRef.current.contactOnlineStatus = false;
         backStateRef.current.selectedContactId = null;
         backStateRef.current.selectedGroupConversationId = null;
+        onlineStatusReturn.current = null;
         setSelectedContactId(null);
         setSelectedGroupConversationId(null);
         setContactNotice(null);
+        setContactOnlineStatus(false);
       }
     }
 
@@ -328,7 +356,10 @@ export function useChatShellController({
 
       if (
         current.view === 'contacts' &&
-        (current.contactNotice || current.selectedContactId || current.selectedGroupConversationId)
+        (current.contactNotice ||
+          current.contactOnlineStatus ||
+          current.selectedContactId ||
+          current.selectedGroupConversationId)
       ) {
         clearMobileDetailState('contacts');
         window.setTimeout(() => clearMobileDetailState('contacts'), 0);
@@ -345,6 +376,7 @@ export function useChatShellController({
     setActiveConversationId,
     setView,
     setContactNotice,
+    setContactOnlineStatus,
   ]);
 
   const listedConversation = useMemo(
@@ -387,7 +419,9 @@ export function useChatShellController({
     view === 'messages'
       ? Boolean(activeConversation)
       : view === 'contacts'
-        ? Boolean(selectedContact || selectedGroupConversation || contactNotice)
+        ? Boolean(
+            selectedContact || selectedGroupConversation || contactNotice || contactOnlineStatus,
+          )
         : false;
 
   const switchView = useCallback(
@@ -399,6 +433,7 @@ export function useChatShellController({
         history.replaceShell();
       }
       profileReturn.current = null;
+      onlineStatusReturn.current = null;
       pageReturn.current = null;
       if (navigation !== 'detail') history.restoreRootDetails(nextView);
       setView(nextView);
@@ -455,9 +490,17 @@ export function useChatShellController({
     (tab: ContactTab) => {
       setContactDetailTab(activeContactDetailTab);
       setContactTab(tab);
+      onlineStatusReturn.current = null;
       setContactNotice(null);
+      setContactOnlineStatus(false);
     },
-    [activeContactDetailTab, setContactDetailTab, setContactTab, setContactNotice],
+    [
+      activeContactDetailTab,
+      setContactDetailTab,
+      setContactTab,
+      setContactNotice,
+      setContactOnlineStatus,
+    ],
   );
 
   const openContactNotice = useCallback(
@@ -466,16 +509,19 @@ export function useChatShellController({
         backStateRef.current.view === 'contacts' && backStateRef.current.contactNotice !== null;
       if (!alreadyOpen) history.pushShellDetail();
       profileReturn.current = null;
+      onlineStatusReturn.current = null;
       pageReturn.current = null;
       backStateRef.current = {
         ...backStateRef.current,
         contactNotice: kind,
+        contactOnlineStatus: false,
         selectedContactId: null,
         selectedGroupConversationId: null,
         view: 'contacts',
       };
       setView('contacts');
       setContactNotice(kind);
+      setContactOnlineStatus(false);
       setSelectedContactId(null);
       setSelectedGroupConversationId(null);
       onOpenContactNotice?.(kind);
@@ -487,8 +533,42 @@ export function useChatShellController({
       setSelectedGroupConversationId,
       setView,
       setContactNotice,
+      setContactOnlineStatus,
     ],
   );
+
+  const openContactOnlineStatus = useCallback(() => {
+    const alreadyOpen =
+      backStateRef.current.view === 'contacts' && backStateRef.current.contactOnlineStatus;
+    if (alreadyOpen) return;
+    const fromContacts = backStateRef.current.view === 'contacts';
+    const returnSnapshot = fromContacts ? null : restoreRef.current();
+    if (fromContacts) history.pushContactDirectoryDetail();
+    else history.pushShellDetail();
+    profileReturn.current = null;
+    pageReturn.current = null;
+    onlineStatusReturn.current = returnSnapshot;
+    backStateRef.current = {
+      ...backStateRef.current,
+      contactNotice: null,
+      contactOnlineStatus: true,
+      selectedContactId: null,
+      selectedGroupConversationId: null,
+      view: 'contacts',
+    };
+    setView('contacts');
+    setContactNotice(null);
+    setContactOnlineStatus(true);
+    setSelectedContactId(null);
+    setSelectedGroupConversationId(null);
+  }, [
+    history,
+    setContactNotice,
+    setContactOnlineStatus,
+    setSelectedContactId,
+    setSelectedGroupConversationId,
+    setView,
+  ]);
 
   const openContactOverview = useCallback(() => {
     switchView('group-intersection', 'open');
@@ -499,6 +579,7 @@ export function useChatShellController({
       if (view === 'messages' && activeConversationId === conversationId) return;
       history.pushConversationDetail(conversationId);
       profileReturn.current = null;
+      onlineStatusReturn.current = null;
       pageReturn.current = null;
       setView('messages');
       setActiveConversationId(conversationId);
@@ -510,34 +591,53 @@ export function useChatShellController({
     (contact: Contact) => {
       history.pushContactDirectoryDetail();
       profileReturn.current = null;
+      onlineStatusReturn.current = null;
       setContactNotice(null);
+      setContactOnlineStatus(false);
       setSelectedContactId(contact.id);
       setContactDetailTab('friends');
       setContactWorkspaceTab('profile');
     },
-    [history, setContactWorkspaceTab, setSelectedContactId, setContactDetailTab, setContactNotice],
+    [
+      history,
+      setContactWorkspaceTab,
+      setSelectedContactId,
+      setContactDetailTab,
+      setContactNotice,
+      setContactOnlineStatus,
+    ],
   );
 
   const selectGroup = useCallback(
     (conversationId: string) => {
       history.pushContactDirectoryDetail();
       profileReturn.current = null;
+      onlineStatusReturn.current = null;
       setContactNotice(null);
+      setContactOnlineStatus(false);
       setSelectedGroupConversationId(conversationId);
       setContactDetailTab('groups');
     },
-    [history, setSelectedGroupConversationId, setContactDetailTab, setContactNotice],
+    [
+      history,
+      setSelectedGroupConversationId,
+      setContactDetailTab,
+      setContactNotice,
+      setContactOnlineStatus,
+    ],
   );
 
   const openContactDetails = useCallback(
     (contact: Contact, tab: ContactWorkspaceTab = 'profile') => {
       history.pushShellDetail();
       if (view !== 'contacts') profileReturn.current = restoreRef.current();
+      onlineStatusReturn.current = null;
       setView('contacts');
       setContactTab('friends');
       if (!isSingleColumnLayout()) setQuery('');
       setContactDetailTab('friends');
       setContactNotice(null);
+      setContactOnlineStatus(false);
       setExpandedContact(contact);
       setSelectedContactId(contact.id);
       setContactWorkspaceTab(tab);
@@ -553,6 +653,7 @@ export function useChatShellController({
       setSelectedContactId,
       setView,
       setContactNotice,
+      setContactOnlineStatus,
     ],
   );
 
@@ -560,11 +661,13 @@ export function useChatShellController({
     (conversation: GroupConversation) => {
       history.pushShellDetail();
       if (view !== 'contacts') profileReturn.current = restoreRef.current();
+      onlineStatusReturn.current = null;
       setView('contacts');
       setContactTab('groups');
       if (!isSingleColumnLayout()) setQuery('');
       setContactDetailTab('groups');
       setContactNotice(null);
+      setContactOnlineStatus(false);
       setExpandedGroup(conversation);
       setSelectedGroupConversationId(conversation.id);
     },
@@ -577,6 +680,7 @@ export function useChatShellController({
       setContactDetailTab,
       setView,
       setContactNotice,
+      setContactOnlineStatus,
     ],
   );
 
@@ -588,6 +692,7 @@ export function useChatShellController({
         history.replaceShell();
       }
       profileReturn.current = null;
+      onlineStatusReturn.current = null;
       pageReturn.current = null;
       setView('messages');
       setActiveConversationId(conversationId);
@@ -612,12 +717,20 @@ export function useChatShellController({
     }
     const restore = profileReturn.current;
     profileReturn.current = null;
+    onlineStatusReturn.current = null;
     setSelectedContactId(null);
     setSelectedGroupConversationId(null);
     setContactNotice(null);
+    setContactOnlineStatus(false);
     restore?.();
     history.replaceShell();
-  }, [history, setSelectedContactId, setSelectedGroupConversationId, setContactNotice]);
+  }, [
+    history,
+    setSelectedContactId,
+    setSelectedGroupConversationId,
+    setContactNotice,
+    setContactOnlineStatus,
+  ]);
 
   const backGroup = backContact;
 
@@ -628,9 +741,43 @@ export function useChatShellController({
 
   const backContactNotice = useCallback(() => {
     if (mobileBack()) return;
+    backStateRef.current = { ...backStateRef.current, contactNotice: null };
     setContactNotice(null);
     history.replaceShell();
   }, [history, setContactNotice]);
+
+  const backContactOnlineStatus = useCallback(() => {
+    const mobileReturn = isMobileNavigation() && mobileDetailReturns.current.at(-1);
+    if (mobileReturn) {
+      mobileReturn();
+      return;
+    }
+    const restore = onlineStatusReturn.current;
+    onlineStatusReturn.current = null;
+    backStateRef.current = { ...backStateRef.current, contactOnlineStatus: false };
+    setContactOnlineStatus(false);
+    restore?.();
+    history.replaceShell();
+  }, [history, setContactOnlineStatus]);
+
+  const toggleContactNotice = useCallback(
+    (kind: ContactNoticeView = 'all') => {
+      if (backStateRef.current.view === 'contacts' && backStateRef.current.contactNotice !== null) {
+        backContactNotice();
+        return;
+      }
+      openContactNotice(kind);
+    },
+    [backContactNotice, openContactNotice],
+  );
+
+  const toggleContactOnlineStatus = useCallback(() => {
+    if (backStateRef.current.view === 'contacts' && backStateRef.current.contactOnlineStatus) {
+      backContactOnlineStatus();
+      return;
+    }
+    openContactOnlineStatus();
+  }, [backContactOnlineStatus, openContactOnlineStatus]);
 
   const backConversation = useCallback(() => {
     if (mobileBack()) return;
@@ -643,12 +790,14 @@ export function useChatShellController({
     activeConversationId,
     backContact,
     backContactNotice,
+    backContactOnlineStatus,
     backContactOverview,
     backConversation,
     backGroup,
     backPage,
     changeContactTab,
     contactNotice,
+    contactOnlineStatus,
     contactOverviewOpen,
     contactTab,
     contactWorkspaceTab,
@@ -656,11 +805,14 @@ export function useChatShellController({
     setContactWorkspaceTab,
     mainOpen,
     openContactNotice,
+    openContactOnlineStatus,
     openContactOverview,
     openConversation,
     openPage,
     openContactDetails,
     openGroupDetails,
+    onlineStatusReturnPending:
+      view === 'contacts' && contactOnlineStatus && onlineStatusReturn.current !== null,
     profileReturnPending: view === 'contacts' && profileReturn.current !== null,
     query,
     selectContact,
@@ -674,6 +826,8 @@ export function useChatShellController({
     setQuery,
     sidebarWidth,
     switchView,
+    toggleContactNotice,
+    toggleContactOnlineStatus,
     updateSidebarWidth,
     view,
   };

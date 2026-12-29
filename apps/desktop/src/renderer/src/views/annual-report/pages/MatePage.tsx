@@ -70,6 +70,8 @@ type SwapFlight = {
   downRank: number;
   up: SwapBoxes;
   down: SwapBoxes;
+  /** 下方未离场的名册小卡在换人前的位置，用于平移补位而不闪烁重绘。 */
+  shiftedCards: Array<{ rank: number; rect: DOMRect }>;
 };
 export function MatePage({ page, data, active }: ReportPageProps<MatePageData>): ReactElement {
   const top = data.top;
@@ -121,12 +123,24 @@ export function MatePage({ page, data, active }: ReportPageProps<MatePageData>):
     const downFace = focusedRank >= 0 ? boxOf('face', focusedRank) : null;
     const downName = focusedRank >= 0 ? boxOf('name', focusedRank) : null;
     if (upFace && upName && downFace && downName) {
+      const shiftedCards: Array<{ rank: number; rect: DOMRect }> = [];
+      for (const row of others) {
+        if (row.rank === rank) continue;
+        const cardEl = rootRef.current?.querySelector<HTMLElement>(
+          `[data-mate-card="${row.rank}"]`,
+        );
+        const rect = cardEl?.getBoundingClientRect();
+        if (rect && rect.width > 0 && rect.height > 0) {
+          shiftedCards.push({ rank: row.rank, rect });
+        }
+      }
       flightAtRef.current = performance.now();
       setFlight({
         upRank: rank,
         downRank: focusedRank,
         up: { face: upFace, name: upName },
         down: { face: downFace, name: downName },
+        shiftedCards,
       });
     } else {
       // 量不到就退回旧的「整组重播」，不飞也不会错位。
@@ -171,7 +185,24 @@ export function MatePage({ page, data, active }: ReportPageProps<MatePageData>):
     fly('name', flight.upRank, flight.up.name);
     fly('face', flight.downRank, flight.down.face);
     fly('name', flight.downRank, flight.down.name);
+    for (const item of flight.shiftedCards) {
+      const cardEl = root.querySelector<HTMLElement>(`[data-mate-card="${item.rank}"]`);
+      if (!cardEl) continue;
+      const to = cardEl.getBoundingClientRect();
+      const dx = (item.rect.left - to.left) / scale;
+      const dy = (item.rect.top - to.top) / scale;
+      if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) continue;
+      cardEl.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'none' }], {
+        duration: SWAP_FLIGHT_MS,
+        easing: 'cubic-bezier(0.16, 1, 0.3, 1)',
+      });
+    }
   }, [flight]);
+
+  const shownGroups = focused ? focused.groups.slice(0, HERO_GROUPS_SHOW) : [];
+  const hiddenGroupCount = focused
+    ? Math.max(0, focused.sharedCount - Math.min(HERO_GROUPS_SHOW, focused.groups.length))
+    : 0;
 
   return (
     <PageFrame page={page} active={active} ghost="缘" tone="#3e7f77">
@@ -202,13 +233,16 @@ export function MatePage({ page, data, active }: ReportPageProps<MatePageData>):
             </div>
 
             {/*
-              换人时整组重新挂载：下面每个 `--i` 都在这组里按序重播一次浮现。
-              参与上下对飞的那两组停掉浮现（`data-flying`）—— 它们的动由 FLIP 负责，
-              见 useLayoutEffect。
+              换人时只重挂主位与共同群展示：下方的 4 张换人小卡留在树里不重挂载，
+              避免未移动的 3 张卡全灭再淡入闪烁；换到主位与落回名册的头像/昵称由 FLIP 接管。
             */}
             <Fragment key={swapTick}>
               <section className="weq-mt-hero">
-                <p className="weq-mt-lede weq-mt-anim" style={{ '--i': 1 } as CSSProperties}>
+                <p
+                  className="weq-mt-lede weq-mt-anim"
+                  data-flying={swapTick > 0 ? 'yes' : undefined}
+                  style={{ '--i': 1 } as CSSProperties}
+                >
                   你们还不是好友，却总在同一个圈子里碰面。
                 </p>
                 <div
@@ -222,6 +256,7 @@ export function MatePage({ page, data, active }: ReportPageProps<MatePageData>):
                   className={`weq-mt-name weq-mt-anim ${nameSize(focused.name)}`}
                   data-flying={heroFlying ? 'yes' : undefined}
                   data-mate-fly={`name:${focusedRank}`}
+                  data-privacy-sensitive
                   style={{ '--i': 3 } as CSSProperties}
                 >
                   {focused.name}
@@ -255,57 +290,59 @@ export function MatePage({ page, data, active }: ReportPageProps<MatePageData>):
               <section className="weq-mt-cluster weq-mt-anim" style={{ '--i': 7 } as CSSProperties}>
                 <p className="weq-mt-cluster-in">你们这些共同出没的地方</p>
                 <div className="weq-mt-crest">
-                  {focused.groups.slice(0, HERO_GROUPS_SHOW).map((group, index) => (
+                  {shownGroups.map((group, index) => (
                     <GroupCrest group={group} rank={index} key={group.groupCode} />
                   ))}
-                  {focused.sharedCount > focused.groups.length ? (
-                    <span className="weq-mt-crest-plus">
-                      +{fmt(focused.sharedCount - focused.groups.length)}
-                    </span>
+                  {hiddenGroupCount > 0 ? (
+                    <span className="weq-mt-crest-plus">+{fmt(hiddenGroupCount)}</span>
                   ) : null}
                 </div>
               </section>
-
-              {others.length > 0 ? (
-                <div className="weq-mt-switchwrap">
-                  <p className="weq-mt-more-in weq-mt-anim" style={{ '--i': 8 } as CSSProperties}>
-                    前五里的其他同路人，点一下换到主位
-                  </p>
-                  <ol className="weq-mt-more">
-                    {others.map(({ candidate, rank }, index) => (
-                      <li
-                        className="weq-mt-more-item weq-mt-anim"
-                        key={mateKey(candidate)}
-                        data-flying={flight?.downRank === rank ? 'yes' : undefined}
-                        style={{ '--i': 9 + index } as CSSProperties}
-                      >
-                        <button
-                          type="button"
-                          className="weq-mt-switch"
-                          onClick={() => focusOn(mateKey(candidate), rank)}
-                        >
-                          <span className="weq-mt-switch-top">
-                            <span className="weq-mt-more-rank" aria-hidden>
-                              {String(rank + 1).padStart(2, '0')}
-                            </span>
-                            <Face uin={candidate.uin} fly={`face:${rank}`} />
-                            <span className="weq-mt-more-name" data-mate-fly={`name:${rank}`}>
-                              {candidate.name}
-                            </span>
-                          </span>
-                          <span className="weq-mt-switch-bottom">
-                            <b className="weq-mt-more-val weq-number">
-                              {fmt(candidate.sharedCount)}
-                            </b>
-                            <i className="weq-mt-more-unit">个群</i>
-                          </span>
-                        </button>
-                      </li>
-                    ))}
-                  </ol>
-                </div>
-              ) : null}
             </Fragment>
+
+            {others.length > 0 ? (
+              <div className="weq-mt-switchwrap">
+                <p className="weq-mt-more-in weq-mt-anim" style={{ '--i': 8 } as CSSProperties}>
+                  前五里的其他同路人，点一下换到主位
+                </p>
+                <ol className="weq-mt-more">
+                  {others.map(({ candidate, rank }, index) => (
+                    <li
+                      className="weq-mt-more-item weq-mt-anim"
+                      key={mateKey(candidate)}
+                      data-mate-card={rank}
+                      data-flying={flight?.downRank === rank ? 'yes' : undefined}
+                      style={{ '--i': 9 + index } as CSSProperties}
+                    >
+                      <button
+                        type="button"
+                        className="weq-mt-switch"
+                        onClick={() => focusOn(mateKey(candidate), rank)}
+                      >
+                        <span className="weq-mt-switch-top">
+                          <span className="weq-mt-more-rank" aria-hidden>
+                            {String(rank + 1).padStart(2, '0')}
+                          </span>
+                          <Face uin={candidate.uin} fly={`face:${rank}`} />
+                          <span
+                            className="weq-mt-more-name"
+                            data-mate-fly={`name:${rank}`}
+                            data-privacy-sensitive
+                            title={candidate.name}
+                          >
+                            {candidate.name}
+                          </span>
+                        </span>
+                        <span className="weq-mt-switch-bottom">
+                          <b className="weq-mt-more-val weq-number">{fmt(candidate.sharedCount)}</b>
+                          <i className="weq-mt-more-unit">个群</i>
+                        </span>
+                      </button>
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            ) : null}
 
             <p className="weq-mt-mood weq-mt-anim" style={{ '--i': 13 } as CSSProperties}>
               {MATE_MOOD}

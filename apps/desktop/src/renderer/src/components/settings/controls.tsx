@@ -13,6 +13,7 @@ import {
   type ButtonHTMLAttributes,
   type ReactElement,
   type ReactNode,
+  type Ref,
 } from 'react';
 import { useMultiSelection } from '../../hooks/useMultiSelection';
 import { ChevronRight, LoaderCircle, RefreshCw } from 'lucide-react';
@@ -121,6 +122,7 @@ export function SectionHeader({
 
 /** A bordered card grouping related rows, with an optional title + action. */
 export function Card({
+  cardRef,
   settingId,
   title: titleOverride,
   titleBadge,
@@ -131,6 +133,7 @@ export function Card({
   remoteUnsupported = false,
   children,
 }: {
+  cardRef?: Ref<HTMLElement>;
   settingId?: string;
   title?: string;
   titleBadge?: ReactNode;
@@ -169,7 +172,7 @@ export function Card({
   const canReset = card && (!remote || remoteResetCardAvailable(card));
   return (
     <SettingsResetCardContext.Provider value={reset && card ? reset.saves(card) : null}>
-      <section className="weq-set-card" data-setting-id={identity}>
+      <section ref={cardRef} className="weq-set-card" data-setting-id={identity}>
         {title || action || card ? (
           <div className="weq-set-card-head">
             <div className="weq-set-card-heading">

@@ -9,8 +9,10 @@ import {
   type ReactElement,
 } from 'react';
 import {
+  Check,
   ChevronDown,
   ChevronUp,
+  Home,
   LoaderCircle,
   Maximize2,
   Minimize2,
@@ -37,6 +39,7 @@ import { applyReportFont, clearReportFont } from './reportFont';
 import {
   ReportViewContext,
   type PageTurnGuard,
+  type ReportDeckSummary,
   type ReportViewContextValue,
 } from './reportContext';
 import '../../styles/annual-report.css';
@@ -45,6 +48,7 @@ import { usePageDataCache, usePageState } from '../../components/PageSnapshots.s
 import { pageValue } from '../../lib/pageSnapshots';
 import { useMobileBack } from '../../hooks/useMobileNavigation';
 import { scheduleBackgroundLoad } from '../../lib/backgroundLoad';
+import { useOverlayLayer } from '../../lib/overlayStack';
 import type { ExportSlide } from './exportHtml';
 import type { AnalysisScope } from '../analysis/model';
 
@@ -65,11 +69,67 @@ const EMPTY_PAGES: ReportManifest['pages'] = [];
 const IDLE_PAGE: PageState = { status: 'idle' };
 const EMPTY_SLIDES: ExportSlide[] = [];
 
+/** 共享同一重查询来源的页面组：用户取消其中一页后，后台预取不再立刻拉起同源邻页。 */
+const SHARED_HEAVY_PAGE_GROUPS: readonly (readonly string[])[] = [['at', 'poke', 'echo']];
+
+function sharedHeavySiblings(pageId: string): readonly string[] {
+  for (const group of SHARED_HEAVY_PAGE_GROUPS) {
+    if (group.includes(pageId)) return group;
+  }
+  return [pageId];
+}
+
 function isAbortError(error: unknown) {
   return (
     error instanceof Error &&
     (error.name === 'AbortError' || error.message === 'This operation was aborted')
   );
+}
+
+/** 把底层错误码或英文异常翻译为清晰友好的中文说明，避免裸露内部标识。 */
+function formatReportError(raw?: string | null, code?: string | null): string {
+  const text = (raw ?? '').trim();
+  const combined = `${code ?? ''} ${text}`.toLowerCase();
+  if (
+    combined.includes('database_query_execution_timeout') ||
+    combined.includes('query_timeout') ||
+    /\btimeout\b/.test(combined) ||
+    combined.includes('timed out')
+  ) {
+    return '这一页涉及的消息较多，本地查询超时了。你可以重试本页，或先翻看其他页面。';
+  }
+  if (combined.includes('sqlite_busy') || combined.includes('database is locked')) {
+    return '本地聊天数据库正被占用，暂时无法读取，请稍后重试。';
+  }
+  if (
+    combined.includes('sqlite_corrupt') ||
+    combined.includes('malformed') ||
+    combined.includes('not a database')
+  ) {
+    return '本地聊天数据库读取异常，暂时无法统计这一页。';
+  }
+  if (
+    combined.includes('enotfound') ||
+    combined.includes('econnrefused') ||
+    combined.includes('etimedout') ||
+    combined.includes('fetch failed') ||
+    combined.includes('failed to fetch') ||
+    combined.includes('network')
+  ) {
+    return '网络连接异常，暂时无法获取这一页的数据，请检查网络后重试。';
+  }
+  if (
+    combined.includes('unauthorized') ||
+    combined.includes('not_logged_in') ||
+    combined.includes('qq offline')
+  ) {
+    return '需要 QQ 保持在线才能拉取这一页的数据，请确认登录状态后重试。';
+  }
+  if (!text) return '这一页暂时加载失败，请稍后重试。';
+  // 含有中文说明的错误（如 QQ 空间分页提示）直接保留。
+  if (/[\u4e00-\u9fff]/.test(text)) return text;
+  // 其余裸露英文码或堆栈统一收束为中文提示。
+  return '本地统计遇到异常，暂时无法生成这一页，请稍后重试。';
 }
 
 /** 从当前页向两侧扩散选取最近的空闲页，让后台预取优先覆盖相邻页面。 */
@@ -110,7 +170,7 @@ function computationDescription(pageId: string, year: number): string {
   const timePhrase = reportTimePhrase(year);
   switch (pageId) {
     case 'overview':
-      return `正在扫描私聊与群聊消息，统计${timePhrase}发出 / 收到多少条`;
+      return `正在扫描私聊与群聊消息，统计${timePhrase}发出与收到的消息数`;
     case 'dress':
       return `正在扫描${timePhrase}发出的消息，统计用过的气泡、字体与挂件`;
     case 'spark':
@@ -124,7 +184,7 @@ function computationDescription(pageId: string, year: number): string {
     case 'voice':
       return '正在逐条解码你发出的消息并分词，最慢的一页，请稍候';
     case 'home':
-      return '正在统计各群发言量，并读取说得最多的那个群的正文';
+      return '正在统计各群发言量与每周活跃趋势';
     case 'at':
       return '正在扫描群消息正文，数你 @ 过谁、谁在人群里喊过你';
     case 'poke':
@@ -135,6 +195,8 @@ function computationDescription(pageId: string, year: number): string {
       return '正在把私聊按月分桶，排出每个月的聊天第一名';
     case 'mate':
       return '正在扫群成员与好友名册，计算跨群兴趣重合度';
+    case 'devices':
+      return '正在汇总实时发送端记录与私聊消息特征，整理常用设备分布';
     case 'qzone':
       return '正在从你的 QQ 空间逐页拉取说说（需要 QQ 在线）';
     case 'end':
@@ -201,7 +263,7 @@ function ReportPageLoading({
       ) : (
         <>
           <div
-            className="weq-report-page-ring"
+            className={`weq-report-page-ring${queued ? ' is-queued' : ' is-busy'}`}
             role="progressbar"
             aria-valuemin={0}
             aria-valuemax={total}
@@ -211,6 +273,13 @@ function ReportPageLoading({
           >
             <svg viewBox="0 0 104 104" aria-hidden>
               <circle className="weq-report-page-ring-track" cx="52" cy="52" r={radius} />
+              <circle
+                className="weq-report-page-ring-orbit"
+                cx="52"
+                cy="52"
+                r={radius}
+                strokeDasharray={`${Math.round(circumference * 0.24)} ${Math.round(circumference * 0.76)}`}
+              />
               <circle
                 className="weq-report-page-ring-bar"
                 cx="52"
@@ -399,9 +468,17 @@ function ReportDeckView({
     [entry, pages, pageOffset, year, setSavedSlide],
   );
   const [states, setStates] = useState<Record<string, PageState>>(() => restoreSnapshot().states);
+  const [deckVersion, setDeckVersion] = useState(0);
   const appliedDeckKeyRef = useRef(deckKey);
   const generationRef = useRef(0);
   const fontRequest = useRef(0);
+  /** 用户手动取消后屏蔽后台预取的页 ID（含共享重查询的邻页），仅主动翻到或点重试才恢复。 */
+  const suppressedPrefetchRef = useRef(new Set<string>());
+  /** 在报告正文内通过顶栏切换年份时，新目录就绪后直接落到正文第 1 页而非回到封面。 */
+  const pendingDeckYearRef = useRef<number | null>(null);
+  const [yearMenuOpen, setYearMenuOpen] = useState(false);
+  const yearMenuRef = useRef<HTMLDivElement>(null);
+  const yearMenuLayer = useOverlayLayer(yearMenuOpen, 'menu');
   const inFlight = useRef(
     new Map<
       string,
@@ -488,18 +565,51 @@ function ReportDeckView({
 
   useLayoutEffect(() => {
     if (appliedDeckKeyRef.current === deckKey) return;
+    // 正文内通过顶栏切换年份时，等待新目录返回的过渡期不把 deck 清回封面，避免先闪回封面再跳正文第 1 页。
+    if (pendingDeckYearRef.current === year && !manifestCurrent && manifestFetching) {
+      cancelAllInFlight();
+      generationRef.current += 1;
+      return;
+    }
     appliedDeckKeyRef.current = deckKey;
     cancelAllInFlight();
+    suppressedPrefetchRef.current.clear();
     const restored = restoreSnapshot();
-    setDeck(restored.deck);
+    const jumpToFirstPage =
+      entry &&
+      manifestCurrent &&
+      pendingDeckYearRef.current === year &&
+      restored.deck.pages.length > 0;
+    if (manifestCurrent && pendingDeckYearRef.current === year) {
+      pendingDeckYearRef.current = null;
+    }
+    const nextDeck = jumpToFirstPage
+      ? { pages: restored.deck.pages, index: pageOffset }
+      : restored.deck;
+    setDeck(nextDeck);
+    if (jumpToFirstPage) {
+      const firstPageId = restored.deck.pages[0]?.id;
+      setSavedSlide(firstPageId ? { year, pageId: firstPageId } : null);
+    }
     setStates(restored.states);
+    setDeckVersion((version) => version + 1);
     pageScroll.current.clear();
     homeCardIndex.current = 0;
     generationRef.current += 1;
     setReportFontIdState(0);
     fontRequest.current++;
     clearReportFont([rootRef.current, overlayHostRef.current]);
-  }, [deckKey, restoreSnapshot, cancelAllInFlight]);
+  }, [
+    deckKey,
+    restoreSnapshot,
+    cancelAllInFlight,
+    entry,
+    manifestCurrent,
+    manifestFetching,
+    year,
+    pageOffset,
+    setSavedSlide,
+  ]);
 
   /**
    * 全屏播放：把整个报告根节点交给 Fullscreen API。
@@ -553,7 +663,10 @@ function ReportDeckView({
   }, [entry]);
 
   /** 回到第 0 页（年份选择海报）。错误/空态用它兜底：海报是常驻的第 0 页。 */
-  const backToEntry = useCallback(() => setIndex(0), [setIndex]);
+  const backToEntry = useCallback(() => {
+    pendingDeckYearRef.current = null;
+    setIndex(0);
+  }, [setIndex]);
 
   /** 本页今年没有数据：把它从 deck 摘掉，并保持“当前正在看的内容”不跳变。 */
   const dropUnavailablePage = useCallback(
@@ -659,7 +772,10 @@ function ReportDeckView({
             clearInFlight();
             setStates((current) => ({
               ...current,
-              [pageId]: { status: 'error', error: result.error?.message ?? '页面加载失败' },
+              [pageId]: {
+                status: 'error',
+                error: formatReportError(result.error?.message, result.error?.code),
+              },
             }));
           }
         } catch (error) {
@@ -673,7 +789,7 @@ function ReportDeckView({
             ...current,
             [pageId]: {
               status: 'error',
-              error: error instanceof Error ? error.message : String(error),
+              error: formatReportError(error instanceof Error ? error.message : String(error)),
             },
           }));
         } finally {
@@ -691,42 +807,96 @@ function ReportDeckView({
   const currentPage = pages[index - pageOffset];
   const currentSlide = onEntry ? ENTRY_SLIDE : currentPage?.id;
   currentSlideRef.current = currentSlide;
+  const isStatusSlide = (pageId: string | undefined) => {
+    if (!pageId || pageId === ENTRY_SLIDE) return false;
+    return states[pageId]?.status !== 'ok';
+  };
   const [navigation, setNavigation] = useState({
+    deckVersion,
     current: currentSlide,
     index,
     leaving: undefined as string | undefined,
     direction: 1,
+    /** 两张未就绪状态页之间跳切时固化无动画切入标记，直到下次真正切页才清除，
+     * 避免退场计时结束或页面加载完成时移除 .is-instant-status 凭空重播 rp-slide-in。 */
+    instantSlide: undefined as string | undefined,
+    transitionId: 0,
   });
-  // 同一页因前面的候选页被摘掉而改变序号时，保留页面和滚动位置。
-  if (navigation.current !== currentSlide || navigation.index !== index) {
-    setNavigation({
+  if (navigation.deckVersion !== deckVersion) {
+    // 切换年份或重置目录时直接落到新首帧，不拖带旧目录的退场层或状态页切入标记。
+    setNavigation((nav) => ({
+      deckVersion,
       current: currentSlide,
       index,
-      leaving: navigation.current !== currentSlide ? navigation.current : navigation.leaving,
-      direction: index >= navigation.index ? 1 : -1,
-    });
+      leaving: undefined,
+      direction: 1,
+      instantSlide: undefined,
+      transitionId: nav.transitionId + 1,
+    }));
+  } else if (navigation.current !== currentSlide) {
+    // 两张未就绪的加载/状态页之间跳切时直接不挂退场层，避免中段闪白或后续退场层诈尸重现。
+    const suppressTransition = isStatusSlide(navigation.current) && isStatusSlide(currentSlide);
+    setNavigation((nav) => ({
+      deckVersion,
+      current: currentSlide,
+      index,
+      leaving: suppressTransition ? undefined : nav.current,
+      direction: index >= nav.index ? 1 : -1,
+      instantSlide: suppressTransition ? currentSlide : undefined,
+      transitionId: nav.transitionId + 1,
+    }));
+  } else if (navigation.index !== index) {
+    // 同一页因前面的候选页被摘掉而改变序号时，只同步 index，不翻转方向也不重置退场计时。
+    setNavigation((nav) => ({ ...nav, index }));
   }
   const leaving = tabActive && !reduceMotion ? navigation.leaving : undefined;
+  const transitionId = navigation.transitionId;
   useEffect(() => {
     if (!navigation.leaving) return;
-    const finish = () => setNavigation((nav) => ({ ...nav, leaving: undefined }));
+    const finish = () =>
+      setNavigation((nav) =>
+        nav.transitionId === transitionId ? { ...nav, leaving: undefined } : nav,
+      );
     if (!leaving) {
       finish();
       return;
     }
     const timer = window.setTimeout(finish, SLIDE_EXIT_MS);
     return () => window.clearTimeout(timer);
-  }, [leaving, navigation]);
+  }, [leaving, navigation.leaving, transitionId]);
 
   const currentStatus = currentPage ? states[currentPage.id]?.status : undefined;
   const cancelPage = useCallback((pageId: string) => {
-    const pending = inFlight.current.get(pageId);
-    if (!pending) return;
-    inFlight.current.delete(pageId);
-    setStates((current) => ({ ...current, [pageId]: { status: 'cancelled' } }));
-    void client.account.annualReport.cancelPageData
-      .mutate({ requestId: pending.requestId })
-      .catch(() => undefined);
+    const siblings = sharedHeavySiblings(pageId);
+    const toCancel = new Set<string>([pageId]);
+    for (const sibling of siblings) {
+      suppressedPrefetchRef.current.add(sibling);
+      if (sibling !== pageId && inFlight.current.get(sibling)?.demoted) {
+        toCancel.add(sibling);
+      }
+    }
+    const cancelledIds: string[] = [];
+    for (const id of toCancel) {
+      const pending = inFlight.current.get(id);
+      if (!pending) continue;
+      inFlight.current.delete(id);
+      cancelledIds.push(id);
+      void client.account.annualReport.cancelPageData
+        .mutate({ requestId: pending.requestId })
+        .catch(() => undefined);
+    }
+    if (cancelledIds.length === 0) return;
+    setStates((current) => {
+      const next = { ...current };
+      for (const id of cancelledIds) {
+        if (id === pageId) {
+          next[id] = { status: 'cancelled' };
+        } else {
+          delete next[id];
+        }
+      }
+      return next;
+    });
   }, []);
 
   const demotePage = useCallback((pageId: string) => {
@@ -775,6 +945,8 @@ function ReportDeckView({
         return;
       }
       if (isIdle(currentPage.id)) {
+        // 用户主动翻到了之前因同源取消而被屏蔽预取的页面：前景按需正常加载。
+        suppressedPrefetchRef.current.delete(currentPage.id);
         if (currentPage.id !== 'qzone' && localBusy) {
           for (const [pageId, entry] of activeLocal) {
             if (!entry.demoted) demotePage(pageId);
@@ -783,29 +955,70 @@ function ReportDeckView({
         void loadPage(currentPage.id, true);
         return;
       }
+      // 当前正停在用户刚取消的页面上时，不立刻在后台启动新的本地重查询，避免「刚取消又卡住」。
+      if (states[currentPage.id]?.status === 'cancelled') return;
     }
 
-    const nextLocal = pickNearestIdlePage(
-      pages,
-      currentIndex,
-      isIdle,
-      (pageId) => pageId !== 'qzone',
+    const canPrefetch = (pageId: string) =>
+      pageId !== 'qzone' && !suppressedPrefetchRef.current.has(pageId);
+    const nextLocal = pickNearestIdlePage(pages, currentIndex, isIdle, canPrefetch);
+    const qzone = pages.find(
+      (page) =>
+        page.id === 'qzone' && isIdle(page.id) && !suppressedPrefetchRef.current.has(page.id),
     );
-    const qzone = pages.find((page) => page.id === 'qzone' && isIdle(page.id));
     const next = localBusy ? (!nextLocal ? qzone : undefined) : (nextLocal ?? qzone);
     if (next)
       return scheduleBackgroundLoad(() => {
-        if (isIdle(next.id)) return loadPage(next.id);
+        if (isIdle(next.id) && !suppressedPrefetchRef.current.has(next.id))
+          return loadPage(next.id);
       }, SLIDE_EXIT_MS);
   }, [tabActive, onEntry, manifestCurrent, currentPage, pages, states, loadPage, demotePage]);
 
   const retryPage = (pageId: string) => {
+    for (const sibling of sharedHeavySiblings(pageId)) {
+      suppressedPrefetchRef.current.delete(sibling);
+    }
     setStates((current) => {
       const next = { ...current };
       delete next[pageId];
       return next;
     });
   };
+
+  useEffect(() => {
+    if (!yearMenuOpen) return;
+    if (onEntry || !tabActive) {
+      setYearMenuOpen(false);
+      return;
+    }
+    const onPointerDown = (event: PointerEvent) => {
+      if (!yearMenuRef.current?.contains(event.target as Node)) setYearMenuOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        setYearMenuOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown, true);
+    document.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true);
+      document.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [yearMenuOpen, onEntry, tabActive]);
+
+  const switchYearFromDeck = useCallback(
+    (nextYear: number) => {
+      setYearMenuOpen(false);
+      if (nextYear === year) return;
+      pendingDeckYearRef.current = nextYear;
+      setSavedSlide(null);
+      onSelectYear(nextYear);
+    },
+    [year, setSavedSlide, onSelectYear],
+  );
 
   const moveTo = useCallback(
     (next: number) => {
@@ -842,9 +1055,21 @@ function ReportDeckView({
       ),
     [pages, states],
   );
+  const deckSummary = useMemo<ReportDeckSummary>(() => {
+    let ready = 0;
+    let failed = 0;
+    for (const page of pages) {
+      const status = states[page.id]?.status;
+      if (status === 'ok') ready += 1;
+      else if (status === 'error' || status === 'cancelled') failed += 1;
+    }
+    const total = pages.length;
+    const pending = Math.max(0, total - ready - failed);
+    return { total, ready, pending, failed };
+  }, [pages, states]);
   const endContext = useMemo(
-    () => ({ ...contextValue, slides: readyPages }),
-    [contextValue, readyPages],
+    () => ({ ...contextValue, slides: readyPages, deckSummary }),
+    [contextValue, readyPages, deckSummary],
   );
 
   if ((manifestLoading && !manifest) || (!entry && !manifestCurrent && manifestFetching)) {
@@ -882,6 +1107,8 @@ function ReportDeckView({
 
   const readyCount = readyPages.length;
   const visiblePages = pages.filter((page) => page.id === currentSlide || page.id === leaving);
+  const availableYears = manifest.availableYears ?? [];
+  const canSwitchYear = entry && !onEntry;
 
   return (
     <div
@@ -907,12 +1134,79 @@ function ReportDeckView({
           )}
           <span>{isFullscreen || immersive ? '退出全屏' : '全屏播放'}</span>
         </button>
-        <div className="weq-report-brand">
-          <span
-            className={`weq-report-brand-year${year === ALL_TIME_YEAR ? ' is-all-time' : ' weq-number'}`}
-          >
-            {reportPeriodLabel(year)}
-          </span>
+        <div className="weq-report-brand" ref={yearMenuRef}>
+          {canSwitchYear ? (
+            <div className="weq-report-year-switcher">
+              <button
+                type="button"
+                className="weq-report-year-trigger"
+                aria-haspopup="menu"
+                aria-expanded={yearMenuOpen}
+                aria-label={`切换报告年份或回到封面（当前：${reportPeriodLabel(year)}）`}
+                onClick={() => setYearMenuOpen((open) => !open)}
+              >
+                <span
+                  className={`weq-report-brand-year${year === ALL_TIME_YEAR ? ' is-all-time' : ' weq-number'}`}
+                >
+                  {reportPeriodLabel(year)}
+                </span>
+                <ChevronDown
+                  size={13}
+                  className={`weq-report-year-chevron${yearMenuOpen ? ' is-open' : ''}`}
+                  aria-hidden
+                />
+              </button>
+              {yearMenuOpen ? (
+                <div
+                  className="weq-report-year-menu"
+                  role="menu"
+                  aria-label="切换报告年份"
+                  style={yearMenuLayer ? { zIndex: yearMenuLayer } : undefined}
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="weq-report-year-option is-cover"
+                    onClick={() => {
+                      setYearMenuOpen(false);
+                      backToEntry();
+                    }}
+                  >
+                    <Home size={13} aria-hidden />
+                    <span>回到封面</span>
+                  </button>
+                  {availableYears.length > 0 ? (
+                    <div className="weq-report-year-sep" role="separator" />
+                  ) : null}
+                  {availableYears.map((itemYear) => {
+                    const isAll = isAllTimeYear(itemYear);
+                    const selected = itemYear === year;
+                    return (
+                      <button
+                        key={itemYear}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={selected}
+                        className={`weq-report-year-option${selected ? ' is-selected' : ''}`}
+                        onClick={() => switchYearFromDeck(itemYear)}
+                      >
+                        <span className={isAll ? undefined : 'weq-number'}>
+                          {isAll ? '历史以来' : `${itemYear} 年`}
+                        </span>
+                        {selected ? <Check size={13} aria-hidden /> : null}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : null}
+            </div>
+          ) : (
+            <span
+              className={`weq-report-brand-year${year === ALL_TIME_YEAR ? ' is-all-time' : ' weq-number'}`}
+            >
+              {reportPeriodLabel(year)}
+            </span>
+          )}
           <span className="weq-report-brand-name">{reportKindLabel(year)}</span>
           {scopeLabel ? <span className="weq-report-brand-scope">{scopeLabel}</span> : null}
         </div>
@@ -968,10 +1262,13 @@ function ReportDeckView({
           // 退场页在 rp-slide-out 期间冻结离开前的渲染态（不立刻翻 active=false），
           // 避免销毁里程表滚轮或触发 data-enter="out" 反向过渡与退场动画打架。
           const pageActive = (current || page.id === leaving) && tabActive;
+          const isInstantSlide = current && navigation.instantSlide === page.id;
           return (
             <div
-              className={`weq-report-slide${current ? ' is-active' : ''}`}
-              key={page.id}
+              className={`weq-report-slide${current ? ' is-active' : ''}${
+                isInstantSlide ? ' is-instant-status' : ''
+              }`}
+              key={`${deckVersion}:${page.id}`}
               data-slide-direction={navigation.direction}
               aria-hidden={!interactive}
               inert={!interactive}
@@ -999,11 +1296,12 @@ function ReportDeckView({
                 />
               ) : null}
               {state.status === 'error' ? (
-                <div className="weq-report-page-status">
-                  <p>{state.error}</p>
+                <div className="weq-report-page-status is-error" role="alert">
+                  <p className="weq-report-page-status-title">「{page.title}」未能加载</p>
+                  <p className="weq-report-page-status-desc">{state.error}</p>
                   <button type="button" onClick={() => retryPage(page.id)}>
-                    <RefreshCw size={16} />
-                    重试
+                    <RefreshCw size={15} aria-hidden />
+                    重新计算
                   </button>
                 </div>
               ) : null}
@@ -1018,41 +1316,52 @@ function ReportDeckView({
       </AnnualReportStage>
 
       <div className="weq-report-rail" aria-label="报告翻页">
-        <button
-          type="button"
-          className="weq-report-rail-arrow"
-          onClick={() => moveTo(index - 1)}
-          disabled={index === 0}
-          aria-label="上一页"
-        >
-          <ChevronUp size={16} aria-hidden />
-        </button>
-        <div className="weq-report-ticks">
-          {pages.map((page, pageIndex) => (
-            <button
-              key={page.id}
-              type="button"
-              className={`weq-report-tick${pageIndex + pageOffset === index ? ' is-active' : ''}`}
-              onClick={() => moveTo(pageIndex + pageOffset)}
-              aria-label={`第 ${pageIndex + 1} 页：${page.title}`}
-              aria-current={pageIndex + pageOffset === index}
-            >
-              <span className="weq-report-tick-name" aria-hidden>
-                {page.title}
-              </span>
-              <span className="weq-report-tick-mark" aria-hidden />
-            </button>
-          ))}
+        {currentPage ? (
+          <div className="weq-report-rail-current" aria-hidden>
+            <span className="weq-report-rail-current-index weq-number">
+              {String(Math.max(1, index - pageOffset + 1)).padStart(2, '0')}
+            </span>
+            <span className="weq-report-rail-current-title">{currentPage.title}</span>
+          </div>
+        ) : null}
+        <div className="weq-report-rail-controls">
+          <button
+            type="button"
+            className="weq-report-rail-arrow"
+            onClick={() => moveTo(index - 1)}
+            disabled={index === 0}
+            aria-label="上一页"
+          >
+            <ChevronUp size={16} aria-hidden />
+          </button>
+          <div className="weq-report-ticks">
+            {pages.map((page, pageIndex) => (
+              <button
+                key={page.id}
+                type="button"
+                className={`weq-report-tick${pageIndex + pageOffset === index ? ' is-active' : ''}`}
+                onClick={() => moveTo(pageIndex + pageOffset)}
+                aria-label={`第 ${pageIndex + 1} 页：${page.title}`}
+                aria-current={pageIndex + pageOffset === index}
+                title={`第 ${pageIndex + 1} 页：${page.title}`}
+              >
+                <span className="weq-report-tick-name" aria-hidden>
+                  {page.title}
+                </span>
+                <span className="weq-report-tick-mark" aria-hidden />
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            className="weq-report-rail-arrow"
+            onClick={() => moveTo(index + 1)}
+            disabled={index === pages.length + pageOffset - 1}
+            aria-label="下一页"
+          >
+            <ChevronDown size={16} aria-hidden />
+          </button>
         </div>
-        <button
-          type="button"
-          className="weq-report-rail-arrow"
-          onClick={() => moveTo(index + 1)}
-          disabled={index === pages.length + pageOffset - 1}
-          aria-label="下一页"
-        >
-          <ChevronDown size={16} aria-hidden />
-        </button>
       </div>
       <div className="weq-report-hint" data-visible={index === 1 ? 'yes' : 'no'}>
         <span className="weq-report-hint-arrow" aria-hidden />

@@ -168,8 +168,13 @@ it('完整模式等待连接保留选择，待同步任务在连接卡片上显�
   mock.proxyStatus = waitingProxy();
   const { host, render } = mount();
   const card = host.querySelector('[data-setting-id="qq-proxy-connection"]')!;
-  expect(card.textContent).toContain('正在等待 QQ 代理连接');
+  expect(card.textContent).toContain('等待 QQ 通过代理连接');
   expect(card.textContent).toContain('待同步 7 项');
+  mock.proxyStatus = { ...waitingProxy(), connecting: true };
+  render();
+  expect(card.textContent).toContain('正在确认连接');
+  expect(card.textContent).not.toContain('19082');
+  mock.proxyStatus = waitingProxy();
   mock.access = {
     ...ready,
     source: { expectedAccountUin: '10001', expectedAccountConfigId: 'other' },

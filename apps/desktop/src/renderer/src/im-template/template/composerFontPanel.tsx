@@ -155,19 +155,21 @@ export function ComposerFontPanel({
           })}
         </div>
       </div>
-      <div className="composer-font-sizes" role="group" aria-label="字号特效">
-        <span className="composer-font-sizes-label" aria-hidden>
-          字号特效
-        </span>
-        <button
-          type="button"
-          aria-pressed={mixedSize}
-          disabled={disabled}
-          onClick={() => save.mutate({ size: mixedSize ? 'none' : 'mixed' })}
-        >
-          大小字
-        </button>
-      </div>
+      {development ? (
+        <div className="composer-font-sizes" role="group" aria-label="字号特效">
+          <span className="composer-font-sizes-label" aria-hidden>
+            字号特效
+          </span>
+          <button
+            type="button"
+            aria-pressed={mixedSize}
+            disabled={disabled}
+            onClick={() => save.mutate({ size: mixedSize ? 'none' : 'mixed' })}
+          >
+            大小字
+          </button>
+        </div>
+      ) : null}
       {menu ? (
         <ConversationActionsMenu
           x={menu.x}

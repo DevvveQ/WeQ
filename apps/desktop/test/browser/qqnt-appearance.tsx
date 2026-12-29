@@ -170,6 +170,7 @@ function Fixture() {
                   onOpenProfile={noop}
                   onOpenFriendNotices={noop}
                   onOpenGroupNotices={noop}
+                  onOpenOnlineOverview={noop}
                   contactTab="friends"
                   onContactTabChange={noop}
                   onRefreshContacts={noop}

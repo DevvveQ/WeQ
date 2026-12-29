@@ -124,17 +124,18 @@
 
 :is(.weq-title-online-status, .weq-mobile-online-status),
 :is(.weq-title-online-status, .weq-mobile-online-status) > .weq-online-status,
-:is(
-    .chat-status-desktop,
-    .chat-status-mobile,
-    .weq-contact-status-line,
-    .weq-contact-self-status-row
-  )
+:is(.chat-status-desktop, .chat-status-mobile, .weq-contact-status-line, .weq-contact-self-status)
   .weq-online-status {
   display: inline-flex;
   align-items: center;
   overflow: hidden;
   white-space: nowrap;
+}
+
+.weq-contact-self-status > .weq-online-status {
+  color: inherit;
+  font-size: inherit;
+  line-height: inherit;
 }
 
 .chat-status-desktop .weq-online-status {
@@ -157,11 +158,78 @@
     .chat-status-desktop,
     .chat-status-mobile,
     .weq-contact-status-line,
-    .weq-contact-self-status-row
+    .weq-contact-self-status
   )
   .weq-online-status-text {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.weq-online-status-button {
+  --weq-online-status-pad-x: 6px;
+  --weq-online-status-pad-y: 2px;
+  display: inline-flex;
+  align-items: center;
+  min-inline-size: 0;
+  max-width: calc(100% + var(--weq-online-status-pad-x) * 2);
+  max-inline-size: calc(100% + var(--weq-online-status-pad-x) * 2);
+  padding: var(--weq-online-status-pad-y) var(--weq-online-status-pad-x);
+  margin: calc(var(--weq-online-status-pad-y) * -1) calc(var(--weq-online-status-pad-x) * -1);
+  border: 0;
+  border-radius: var(--weq-radius-pill, 999px);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease;
+}
+
+.weq-online-status-button:hover {
+  background: color-mix(in srgb, var(--weq-accent-effective) 10%, transparent);
+  color: var(--weq-fg-primary);
+}
+
+.weq-online-status-button:focus-visible {
+  outline: 2px solid var(--weq-accent-effective);
+  outline-offset: 2px;
+}
+
+.weq-online-status-same-screen {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  margin-inline-start: 4px;
+  color: color-mix(in srgb, var(--weq-accent-effective) 82%, var(--weq-fg-primary));
+  animation: weq-same-screen-in 180ms ease-out both;
+}
+
+.weq-online-status-same-screen > svg {
+  display: block;
+}
+
+@keyframes weq-same-screen-in {
+  from {
+    opacity: 0;
+    transform: translateY(1px) scale(0.9);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .weq-online-status-button {
+    transition: none;
+  }
+
+  .weq-online-status-same-screen {
+    animation: none;
+  }
 }

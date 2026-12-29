@@ -111,10 +111,18 @@ export function friendSortDetail(
   }
   if (
     (contact.identityLabel === '设备' || contact.clone) &&
-    ['energy', 'affinity', 'lastMessageAt'].includes(sort)
+    ['energy', 'affinity', 'lastMessageAt', 'globalGroupLevel', 'globalGroupPoint'].includes(sort)
   )
     return {
-      text: `${{ energy: 'QQ 能量值', affinity: 'AI 好感度', lastMessageAt: '私聊联系时间' }[sort as 'energy' | 'affinity' | 'lastMessageAt']}不适用`,
+      text: `${
+        {
+          energy: 'QQ 能量值',
+          affinity: 'AI 好感度',
+          lastMessageAt: '私聊联系时间',
+          globalGroupLevel: '原群魅力',
+          globalGroupPoint: '原群魅力积分',
+        }[sort as 'energy' | 'affinity' | 'lastMessageAt' | 'globalGroupLevel' | 'globalGroupPoint']
+      }不适用`,
     };
   if (isPersonalContactMetric(sort) && isNonPersonalContact(contact)) return null;
   if (sort === 'remark' || sort === 'nick') return null;
@@ -158,6 +166,18 @@ export function friendSortDetail(
     rows[`friend:${contact.identityValue}`]?.[sort]?.value != null
       ? rows[`friend:${contact.identityValue}`]?.[sort]
       : (rows[`friend:${contact.id}`]?.[sort] ?? rows[`friend:${contact.identityValue}`]?.[sort]);
+  if (sort === 'globalGroupLevel') {
+    if (cell?.state === 'ready' && cell.value === undefined) return { text: '无原群魅力记录' };
+    return metricDetail('原群魅力', cell, (value) =>
+      typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+        ? `原群魅力：Lv.${value}`
+        : null,
+    );
+  }
+  if (sort === 'globalGroupPoint') {
+    if (cell?.state === 'ready' && cell.value === undefined) return { text: '无原群魅力积分记录' };
+    return metricDetail('原群魅力积分', cell, (value) => countDetail('原群魅力积分', value));
+  }
   if (sort === 'affinity' && cell?.value === undefined) return { text: 'AI 好感度未分析' };
   if (sort === 'addedAt')
     return metricDetail('添加时间', cell, (value) =>

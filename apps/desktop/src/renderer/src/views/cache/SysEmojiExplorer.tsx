@@ -108,8 +108,8 @@ export function SysEmojiExplorer(): ReactElement {
       <div className="weq-cache-sysemoji-bar">
         <span className="weq-cache-data-name">系统表情</span>
         <span className="weq-cache-data-meta">
-          <span className="weq-number weq-number-inherit">{total ?? entries.length}</span> 个，
-          默认动图(APNG)预览，点击查看全部格式
+          <span className="weq-number weq-number-inherit">{total ?? entries.length}</span>{' '}
+          个，默认动图(APNG)预览，点击查看全部格式
           {status && !status.qqRoot ? '；QQ 资源目录缺失，已改用下载补全' : ''}
           {status?.usingFallback ? '；emoji.db 无表情数据，用内置地址表兜底' : ''}
         </span>
@@ -157,7 +157,18 @@ export function SysEmojiExplorer(): ReactElement {
         </p>
       ) : progress?.phase === 'finished' ? (
         <p className="weq-cache-sysemoji-progress" role="status">
-          <NumericText>{`补全结束：新下载 ${progress.result.downloaded} 个，已有 ${progress.result.skipped} 个，失败 ${progress.result.failed} 个`}</NumericText>
+          {(() => {
+            const parts = [
+              progress.result.downloaded > 0 ? `新下载 ${progress.result.downloaded} 个` : '',
+              progress.result.skipped > 0 ? `已有 ${progress.result.skipped} 个` : '',
+              progress.result.failed > 0 ? `失败 ${progress.result.failed} 个` : '',
+            ].filter(Boolean);
+            return parts.length ? (
+              <NumericText>{`补全结束：${parts.join('，')}`}</NumericText>
+            ) : (
+              '补全结束：无需下载新表情'
+            );
+          })()}
         </p>
       ) : null}
 

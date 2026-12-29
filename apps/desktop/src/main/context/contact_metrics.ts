@@ -23,6 +23,7 @@ import { classifyChatType } from '@weq/codec';
 import { isNonPersonalContact, isPersonalContactMetric } from '../../shared/contact_metric_policy';
 import type { AccountServices } from './app_context';
 import { archiveCompletedTask, backgroundTasks } from '../background_tasks';
+import { storageOptimizationTasks } from '../storage_optimization_tasks';
 import { GroupDirectoryTimeCache } from './group_directory_times';
 const validContactUid = (uid: string) => /^u_[A-Za-z0-9_-]+$/.test(uid);
 type RefreshContact = { uid: string; uin: bigint };
@@ -248,7 +249,23 @@ export class ContactDirectoryRuntime {
     );
     services.groupInfo.setMemberRosterCache(join(cacheDir, 'group-members'));
     services.groupInfo.setGroupProfileCache(join(cacheDir, 'group-profiles'));
-    this.history = new ContactHistoryService(cacheDir);
+    const autoHistoryOptimization = storageOptimizationTasks.observer({
+      label: '联系人资料历史',
+      scope: this.scope,
+      archiveRoot: this.archiveRoot,
+    });
+    const manualHistoryOptimization = storageOptimizationTasks.observer({
+      label: '联系人资料历史',
+      scope: this.scope,
+      archiveRoot: this.archiveRoot,
+      forceSeparateWhenIdle: true,
+    });
+    this.history = new ContactHistoryService(cacheDir, {
+      onStorageOptimization: ({ source, event }) => {
+        if (source === 'reclaim') manualHistoryOptimization(event);
+        else autoHistoryOptimization(event);
+      },
+    });
     services.groupInfo.setContactHistory?.(this.history);
     this.stopHistoryCapture = installContactHistoryCapture(
       services,
@@ -433,6 +450,24 @@ export class ContactDirectoryRuntime {
         return Object.fromEntries(
           Object.entries(times).filter(([, value]) => validJoinTime(value)),
         );
+      },
+      this.lifetime.signal,
+    );
+  }
+  async localGroupCharms() {
+    return withDatabasePriority(
+      'background',
+      async () => {
+        this.assertCurrent();
+        const buddies = await this.services.profile.listBuddies();
+        this.assertCurrent();
+        const uids = buddies.map((row) => row.uid).filter(Boolean);
+        const uins = buddies.map((row) => row.uin).filter((uin) => uin > 0n);
+        if (this.selfUid) uids.push(this.selfUid);
+        if (/^[1-9]\d*$/.test(this.scope.uin)) uins.push(BigInt(this.scope.uin));
+        const charms = await this.session.groupMembers.listGlobalGroupCharmsByPeers(uids, uins);
+        this.assertCurrent();
+        return charms;
       },
       this.lifetime.signal,
     );

@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { afterEach, describe, expect, it } from 'vitest';
-import { C2cMsgDb, GroupMsgDb } from '@weq/db';
+import { C2cMsgDb, GroupMsgDb, withDatabaseSignal } from '@weq/db';
 import { closeAllFixtureDbs, createSqliteStub, fixtureDb } from '@weq/testkit';
 
 function varint(value: number): number[] {
@@ -174,6 +174,126 @@ describe('tallyClientClusters 离线 40801 参考端簇聚合', () => {
       totals: { android: 0, ios: 0, desktop: 0, bot: 0 },
       peers: [],
     });
+  });
+
+  it('带时间窗且存在 40050 索引时显式 INDEXED BY，并在单句超时时自动二分时间片完成聚合', async () => {
+    root = mkdtempSync(join(tmpdir(), 'weq-device-tally-indexed-'));
+    const dbPath = join(root, 'msg.db');
+    const sql = fixtureDb(dbPath);
+    sql.exec(`
+      CREATE TABLE group_msg_table (
+        "40011" INTEGER,
+        "40012" INTEGER,
+        "40013" INTEGER,
+        "40027" TEXT,
+        "40050" INTEGER,
+        "40801" BLOB
+      );
+      CREATE INDEX group_msg_table_idx40011_40012_40027 ON group_msg_table("40011", "40012", "40027");
+      CREATE INDEX weq_annual_sendtime_src_group ON group_msg_table("40050", "40013");
+    `);
+    const badge = fieldVarint(41502, 2);
+    const groupAndroid = wrap40801(badge, [
+      ...fieldVarint(41502, 0),
+      ...fieldVarint(41511, 0),
+      ...fieldVarint(41512, 0),
+      ...fieldVarint(41521, 0),
+      ...fieldVarint(41532, 0),
+    ]);
+    const groupDesktop = wrap40801(
+      badge,
+      [41528, 41531].flatMap((t) => fieldVarint(t, 0)),
+    );
+    const insert = sql.prepare(
+      'INSERT INTO group_msg_table ("40011","40012","40013","40027","40050","40801") VALUES (?,?,?,?,?,?)',
+    );
+    insert.run(2, 1, 0, '10001', 1000, groupAndroid);
+    insert.run(2, 1, 0, '10001', 1500, groupAndroid);
+    insert.run(2, 1, 0, '10002', 1900, groupDesktop);
+    // 窗口外的历史行不应影响结果
+    insert.run(2, 1, 0, '10001', 5000, groupDesktop);
+
+    const nt = createSqliteStub();
+    const orig = nt.executeSql.bind(nt);
+    const groupBySqls: string[] = [];
+    let simulatedTimeout = false;
+    nt.executeSql = async (p, q, params) => {
+      if (q.includes('GROUP BY "40801", "40011", "40012"')) {
+        groupBySqls.push(q);
+        // 首次整窗查询模拟超时，验证自适应时间片二分恢复。
+        if (!simulatedTimeout) {
+          simulatedTimeout = true;
+          throw new Error('database_query_execution_timeout');
+        }
+      }
+      return orig(p, q, params);
+    };
+
+    const group = new GroupMsgDb(nt, { dbPath });
+    const result = await group.tallyClientClusters({ startTime: 1000, endTime: 2000 });
+    expect(result.totals).toEqual({ android: 2, ios: 0, desktop: 1, bot: 0 });
+    expect(groupBySqls.length).toBeGreaterThanOrEqual(3);
+    expect(groupBySqls.every((q) => q.includes('INDEXED BY "weq_annual_sendtime_src_group"'))).toBe(
+      true,
+    );
+  });
+
+  it('无时间索引时走 rowid 分块并在超时时缩块重试，且片间响应 AbortSignal', async () => {
+    root = mkdtempSync(join(tmpdir(), 'weq-device-tally-rowid-'));
+    const dbPath = join(root, 'msg.db');
+    const sql = fixtureDb(dbPath);
+    sql.exec(`
+      CREATE TABLE group_msg_table (
+        "40011" INTEGER,
+        "40012" INTEGER,
+        "40013" INTEGER,
+        "40050" INTEGER,
+        "40801" BLOB
+      );
+    `);
+    const badge = fieldVarint(41502, 2);
+    const groupAndroid = wrap40801(badge, [
+      ...fieldVarint(41502, 0),
+      ...fieldVarint(41511, 0),
+      ...fieldVarint(41512, 0),
+      ...fieldVarint(41521, 0),
+      ...fieldVarint(41532, 0),
+    ]);
+    const insert = sql.prepare(
+      'INSERT INTO group_msg_table ("40011","40012","40013","40050","40801") VALUES (?,?,?,?,?)',
+    );
+    for (let i = 0; i < 600; i++) {
+      insert.run(2, 1, 0, 1000 + i, groupAndroid);
+    }
+
+    const nt = createSqliteStub();
+    const orig = nt.executeSql.bind(nt);
+    const limitsSeen: number[] = [];
+    nt.executeSql = async (p, q, params) => {
+      if (q.includes('WITH page AS MATERIALIZED')) {
+        const limit = Number(params?.[1] ?? params?.[2] ?? 0);
+        limitsSeen.push(limit);
+        if (limit > 500) {
+          throw new Error('database_query_execution_timeout');
+        }
+      }
+      return orig(p, q, params);
+    };
+
+    const group = new GroupMsgDb(nt, { dbPath });
+    const res = await group.tallyClientClusters({ startTime: 1000, endTime: 2000 });
+    expect(res.totals.android).toBe(600);
+    expect(limitsSeen.some((l) => l > 500)).toBe(true);
+    expect(limitsSeen.some((l) => l <= 500)).toBe(true);
+
+    // 取消信号应立即中止扫描。
+    const aborted = new AbortController();
+    aborted.abort();
+    await expect(
+      withDatabaseSignal(aborted.signal, () =>
+        group.tallyClientClusters({ startTime: 1000, endTime: 2000 }),
+      ),
+    ).rejects.toMatchObject({ name: 'AbortError' });
   });
 });
 

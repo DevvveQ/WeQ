@@ -8,13 +8,15 @@ import {
 import {
   AnnualReportCache,
   ReportPageFiles,
+  reportDatabaseIdentity,
   reportDatabaseRevision,
   scopeKey,
   type InFlightPageEntry,
+  type ReportPageReadOptions,
 } from './cache';
 import { createReportQueries, type SharedSignalBinding } from './queries';
 import { AnnualReportWorkerClient } from './worker_client';
-import { ALL_TIME_YEAR, currentReportYear, normalizeReportYear } from './time';
+import { ALL_TIME_YEAR, currentReportYear, normalizeReportYear, reportYearUnixRange } from './time';
 import { findReportPage, reportPages, resolveReportPageManifest } from './pages';
 import type { DevicesLiveSummary } from './pages/devices/types';
 import {
@@ -32,6 +34,8 @@ import {
 } from './types';
 
 const DEFAULT_PREFERENCES = DEFAULT_ANNUAL_REPORT_PREFERENCES;
+/** 当年与「历史以来」磁盘缓存的默认刷新粒度（10 分钟），避免 QQ 每收到 1 条消息就整会话零落盘。 */
+const DEFAULT_ACTIVE_YEAR_CACHE_TTL_MS = 10 * 60 * 1000;
 
 /** 让无进度的底层 Promise 也能响应页面请求取消，不阻塞调用方。 */
 function raceWithSignal<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
@@ -74,6 +78,12 @@ export type AnnualReportServiceOptions = {
   summarizeLiveDevices?: (startTime: number, endTime: number) => Promise<DevicesLiveSummary | null>;
   /** 可选独立 Worker 脚本路径，用于把重正文解码与分词从主线程移出。 */
   workerPath?: string | URL;
+  /** 活跃年份（当年 / 历史以来）磁盘缓存有效期（毫秒），默认 10 分钟。 */
+  activeYearCacheTtlMs?: number;
+  /** 可选时钟注入（供单测控制时间与跨年封存边界）。 */
+  now?: () => number;
+  /** 可选快照截止秒（unix 秒，半开上界），供单测冻结跨页时间窗。 */
+  snapshotEndSec?: number;
 };
 
 export class AnnualReportService {
@@ -82,10 +92,12 @@ export class AnnualReportService {
   private readonly worker?: AnnualReportWorkerClient;
   /** One shared query surface: availability / compute / MIN share memoized scans. */
   private readonly queries: ReturnType<typeof createReportQueries>;
+  private clearQueriesCache?: () => void;
   private readonly scope: ReportScope;
   private readonly dataRevision: string;
-  private readonly diskRevision?: string;
   private readonly disk?: ReportPageFiles;
+  private readonly activeYearCacheTtlMs: number;
+  private readonly now: () => number;
   private preferences: AnnualReportPreferences;
   /** Memoized selectable periods; keyed by dataRevision. */
   private availableYearsCache: { key: string; years: number[] } | null = null;
@@ -102,9 +114,10 @@ export class AnnualReportService {
   ) {
     this.scope = options.scope ?? DEFAULT_REPORT_SCOPE;
     this.dataRevision = options.dataRevision ?? session.msgDbPath;
+    this.activeYearCacheTtlMs = options.activeYearCacheTtlMs ?? DEFAULT_ACTIVE_YEAR_CACHE_TTL_MS;
+    this.now = options.now ?? Date.now;
     if (options.pageCacheDirectory) {
-      this.diskRevision = reportDatabaseRevision(session.msgDbPath);
-      if (this.diskRevision) this.disk = new ReportPageFiles(options.pageCacheDirectory);
+      this.disk = new ReportPageFiles(options.pageCacheDirectory);
     }
     if (options.workerPath) {
       this.worker = new AnnualReportWorkerClient(options.workerPath);
@@ -116,6 +129,11 @@ export class AnnualReportService {
       summarizeLiveDevices: options.summarizeLiveDevices,
       worker: this.worker,
       signal: this.lifetime.signal,
+      now: this.now,
+      snapshotEndSec: options.snapshotEndSec,
+      onRegisterClear: (clear) => {
+        this.clearQueriesCache = clear;
+      },
       onLinkSignal: (parent, binding) => {
         let children = this.subSignals.get(parent);
         if (!children) {
@@ -156,7 +174,7 @@ export class AnnualReportService {
       this.lifetime.signal,
     );
     this.lifetime.signal.throwIfAborted();
-    const nowYear = currentReportYear();
+    const nowYear = currentReportYear(new Date(this.now()));
     const years =
       yearsWithMessages.length === 0
         ? []
@@ -190,7 +208,9 @@ export class AnnualReportService {
     // 有数据的年份，账号完全没有数据时落到「历史以来」（页面集会是空的）。
     const availableYears = await this.getAvailableYears();
     const normalizedYear =
-      year === undefined ? await this.getDefaultYear() : normalizeReportYear(year);
+      year === undefined
+        ? await this.getDefaultYear()
+        : normalizeReportYear(year, new Date(this.now()));
     const candidates = this.resolveCandidates();
     return {
       year: normalizedYear,
@@ -216,12 +236,15 @@ export class AnnualReportService {
 
   clearCache(): void {
     this.cache.clear();
+    this.availableYearsCache = null;
+    this.clearQueriesCache?.();
   }
 
   dispose(): void {
     this.lifetime.abort();
     this.worker?.dispose();
     this.cache.clear();
+    this.clearQueriesCache?.();
   }
 
   private promoteEntry(entry: InFlightPageEntry): void {
@@ -259,7 +282,7 @@ export class AnnualReportService {
   ): Promise<ReportPageResult> {
     this.lifetime.signal.throwIfAborted();
     options.signal?.throwIfAborted();
-    const normalizedYear = normalizeReportYear(year);
+    const normalizedYear = normalizeReportYear(year, new Date(this.now()));
     const page = findReportPage(pageId);
     if (!page) {
       return {
@@ -288,6 +311,7 @@ export class AnnualReportService {
       const controller = new AbortController();
       const entrySignal = AbortSignal.any([this.lifetime.signal, controller.signal]);
       const dbPriority = initialForeground ? 'interactive' : 'background';
+      if (initialForeground) promoteDatabaseSignal(entrySignal);
       const created: InFlightPageEntry = {
         key,
         controller,
@@ -301,15 +325,32 @@ export class AnnualReportService {
         withDatabasePriority(
           dbPriority,
           async () => {
-            const disk =
-              this.disk &&
-              page.cacheable !== false &&
-              this.diskRevision === reportDatabaseRevision(this.session.msgDbPath)
-                ? this.disk
+            const dbIdentity =
+              this.disk && page.cacheable !== false
+                ? reportDatabaseIdentity(this.session.msgDbPath)
                 : undefined;
-            const diskKey = JSON.stringify([key, this.diskRevision]);
+            const disk = dbIdentity ? this.disk : undefined;
+            const diskKey = dbIdentity ? JSON.stringify([key, dbIdentity]) : '';
+            const nowMs = this.now();
+            const nowYear = currentReportYear(new Date(nowMs));
+            const isSealedPastYear = normalizedYear > 0 && normalizedYear < nowYear;
+            const readOptions: ReportPageReadOptions = isSealedPastYear
+              ? {
+                  // 已封存历史年份不再绑死 `-wal` 实时 mtime/size，只需确认缓存落盘于该年结束之后。
+                  minSavedAtMs: reportYearUnixRange(normalizedYear).endSec * 1000,
+                  now: this.now,
+                }
+              : {
+                  // 当年与历史以来按合理 TTL 刷新；若源库未改动（静态/离线库）则持久复用。
+                  maxAgeMs: this.activeYearCacheTtlMs,
+                  currentRevision: reportDatabaseRevision(this.session.msgDbPath),
+                  now: this.now,
+                };
             const saved = disk
-              ? await raceWithSignal(disk.read(diskKey, pageId, page.manifest.version), entrySignal)
+              ? await raceWithSignal(
+                  disk.read(diskKey, pageId, page.manifest.version, readOptions),
+                  entrySignal,
+                )
               : undefined;
             entrySignal.throwIfAborted();
             if (saved) {
@@ -324,16 +365,17 @@ export class AnnualReportService {
               page.cacheable !== false,
               entrySignal,
             );
-            if (
-              disk &&
-              result.status !== 'error' &&
-              !entrySignal.aborted &&
-              this.diskRevision === reportDatabaseRevision(this.session.msgDbPath)
-            )
+            if (disk && result.status !== 'error' && !entrySignal.aborted) {
               await raceWithSignal(
-                disk.save(diskKey, result).catch(() => undefined),
+                disk
+                  .save(diskKey, result, {
+                    savedAt: this.now(),
+                    dbRevision: reportDatabaseRevision(this.session.msgDbPath),
+                  })
+                  .catch(() => undefined),
                 entrySignal,
               ).catch(() => undefined);
+            }
             return result;
           },
           entrySignal,

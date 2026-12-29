@@ -157,12 +157,13 @@ it('名片首屏保留本地身份，公告／入群问题／扩展指标不进�
   const labels = [...host.querySelectorAll('.weq-profile-data-label')].map(
     (node) => node.textContent,
   );
-  expect(labels.slice(-5)).toEqual([
+  expect(labels.slice(-6)).toEqual([
     '群容量',
     '群成员数',
     '群内好友数',
     '群内非好友数',
     '在本群添加的好友数',
+    '入群邀请关系',
   ]);
   act(() => (host.querySelector('[aria-label="查看群成员列表"]') as HTMLButtonElement).click());
   act(() => (host.querySelector('[aria-label="群成员"] button') as HTMLButtonElement).click());

@@ -55,12 +55,14 @@ const MAX_CONTENT_SIDE = 16_000;
  * 顺带关掉平滑滚动 —— 一旦滚动被平滑动画接管，截图就会在滚动途中抓到半页或
  * 上一页，这正是分享图「错位、重复」的来源之一。
  */
-const CAPTURE_CSS = `
+export const CAPTURE_CSS = `
   @media screen {
     body { display: block !important; gap: 0 !important; padding: 0 !important; align-items: stretch !important; }
     .slide { transition: none !important; opacity: 1 !important; transform: none !important; box-shadow: none !important; margin: 0 !important; }
   }
   html { scroll-behavior: auto !important; overflow-anchor: none !important; }
+  html, body { scrollbar-width: none !important; }
+  html::-webkit-scrollbar, body::-webkit-scrollbar, *::-webkit-scrollbar { display: none !important; width: 0 !important; height: 0 !important; }
 `;
 
 type SlideSize = { width: number; height: number };

@@ -668,7 +668,8 @@ export const wonderfulToolsRouter = router({
         if (!fullModeAllowed(getAppContext())) {
           return {
             success: false,
-            error: '已开启完全离线模式（自动读取 QQ 内存 已关闭），无法向在线 QQ 请求密钥。',
+            error:
+              '当前未启用 QQ 在线能力，无法向在线 QQ 请求密钥，请在「QQ 能力档位」选择在线模式或完整模式后重试。',
           };
         }
         const result = await fetchOtherDeviceDatabaseKey(

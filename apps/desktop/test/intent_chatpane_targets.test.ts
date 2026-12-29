@@ -191,33 +191,33 @@ it.each([
 
 it.each([
   { results: ['success'], tone: null, counts: '' },
-  { results: ['empty'], tone: 'error', counts: '成功 0 条，失败 1 条' },
-  { results: ['error'], tone: 'error', counts: '成功 0 条，失败 1 条' },
-  { results: ['success', 'success'], tone: 'success', counts: '成功 2 条，失败 0 条' },
-  { results: ['empty', 'error'], tone: 'error', counts: '成功 0 条，失败 2 条' },
+  { results: ['empty'], tone: 'error', counts: '失败 1 条' },
+  { results: ['error'], tone: 'error', counts: '失败 1 条' },
+  { results: ['success', 'success'], tone: 'success', counts: '成功 2 条' },
+  { results: ['empty', 'error'], tone: 'error', counts: '失败 2 条' },
   { results: ['success', 'error'], tone: 'warning', counts: '成功 1 条，失败 1 条' },
-  { results: ['success', 'media'], tone: 'success', counts: '成功 1 条，失败 0 条，跳过 1 条' },
+  { results: ['success', 'media'], tone: 'success', counts: '成功 1 条，跳过 1 条' },
   { results: ['media', 'media'], tone: null, counts: '' },
   { results: ['success'], cached: ['1'], tone: null, counts: '' },
   {
     results: ['success', 'success'],
     cached: ['1'],
     tone: 'success',
-    counts: '成功 1 条，失败 0 条，跳过 1 条',
+    counts: '成功 1 条，跳过 1 条',
   },
   {
     results: ['success', 'success'],
     cached: ['1', '2'],
     confirm: true,
     tone: 'success',
-    counts: '成功 2 条，失败 0 条',
+    counts: '成功 2 条',
   },
   { results: ['success', 'success'], cached: ['1', '2'], confirm: false, tone: null, counts: '' },
   {
     results: ['success', 'success'],
     progress: true,
     tone: 'success',
-    counts: '成功 2 条，失败 0 条',
+    counts: '成功 2 条',
   },
 ])(
   '手动意图横幅按真实结果汇总：$results / $cached / $confirm',
@@ -350,6 +350,7 @@ it.each([
       if (tone) {
         expect(toasts[0]!.tone).toBe(tone);
         expect(toasts[0]!.detail).toContain(counts);
+        expect(toasts[0]!.detail).not.toContain('0 条');
         expect(host.querySelector(`.weq-toast-${tone}`)).not.toBeNull();
         if (results.includes('error')) expect(toasts[0]!.detail).toContain('合成模型请求失败');
       }

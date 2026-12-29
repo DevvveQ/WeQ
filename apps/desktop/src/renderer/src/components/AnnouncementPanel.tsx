@@ -89,12 +89,20 @@ export default function AnnouncementPanel({
     retry: false,
   });
   const refresh = trpc.announcements.refresh.useMutation({
-    onSettled: () => utils.announcements.list.invalidate(),
+    onSuccess: (next) => {
+      if (next) utils.announcements.list.setData?.(undefined, next);
+      else void utils.announcements.list.invalidate();
+    },
+    onError: () => utils.announcements.list.invalidate(),
   });
   const { mutate: refreshFeed } = refresh;
   useEffect(() => refreshFeed({ ifStale: true }), [refreshFeed]);
   const mark = trpc.announcements.markRead.useMutation({
-    onSettled: () => utils.announcements.list.invalidate(),
+    onSuccess: (next) => {
+      if (next) utils.announcements.list.setData?.(undefined, next);
+      else void utils.announcements.list.invalidate();
+    },
+    onError: () => utils.announcements.list.invalidate(),
   });
   const { mutate, reset } = mark;
   const requested = useRef<string | null>(null);

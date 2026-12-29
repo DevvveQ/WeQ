@@ -28,7 +28,7 @@ export function BadgeSettingRow(
 }
 
 export function ConversationListBadgeRows() {
-  const showInputStatusEvents = usePreferenceValue('showInputStatusEvents', 'off');
+  const showInputStatusEvents = usePreferenceValue('showInputStatusEvents');
   const typingBadgeDesc =
     showInputStatusEvents === 'off'
       ? '在会话外收到对方输入状态时，以呼吸灯圆点提示实时输入（约 12 秒超时、收到停止推送或新消息时消失）。当前未开启「显示私聊输入状态动态」，不保留「曾输入」静止圆点。未读数字优先。'
@@ -40,14 +40,12 @@ export function ConversationListBadgeRows() {
         settingId="conversation-interaction-badge"
         label="会话互动红点"
         desc="提示撤回、戳一戳和表情回应。收到消息后优先显示未读数字。"
-        fallback={false}
       />
       <BadgeSettingRow
         name="showTypingBadge"
         settingId="conversation-typing-badge"
         label="正在输入红点"
         desc={typingBadgeDesc}
-        fallback={false}
       />
       {AGGREGATE_BADGE_SETTINGS.map(([, key, id, label]) => (
         <BadgeSettingRow
@@ -80,7 +78,6 @@ export function ContactAppearanceSettings() {
           settingId="contact-unread-count"
           label={CONTACT_UNREAD_COUNT_LABEL}
           desc="在好友和群聊列表的对应会话旁显示未读消息数量。"
-          fallback={false}
         />
       </Card>
     </div>

@@ -24,6 +24,7 @@ export interface ConsoleSummary {
 
 const labels: Record<string, string> = {
   version: '版本',
+  qqVersion: 'QQ 版本',
   mode: '模式',
   logDir: '日志',
   address: '地址',
@@ -265,7 +266,7 @@ export function formatConsoleRecord(
           ? levelColors[level]
           : key === 'failed' && value !== 0
             ? 31
-            : key === 'count' || key === 'artifactCount' || key === 'version'
+            : key === 'count' || key === 'artifactCount' || key === 'version' || key === 'qqVersion'
               ? 32
               : 36;
     parts.push(`${paint(37, label)} ${paint(tone, text)}`);
@@ -323,6 +324,10 @@ export function formatConsoleRecord(
       continue;
     if (options.summary && key in consoleTimingLabels) continue;
     if (key === 'failed' && context[key] === 0) continue;
+    if (key === 'qqVersion' && context[key] === null) {
+      parts.push(`${paint(37, labels.qqVersion ?? 'QQ 版本')} ${paint(33, '未检测到')}`);
+      continue;
+    }
     add(key, context[key]);
   }
   const failures = context.failures;

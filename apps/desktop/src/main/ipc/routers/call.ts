@@ -14,12 +14,7 @@
 
 import { z } from 'zod/v3';
 import { observable } from '@trpc/server/observable';
-import {
-  developmentDressToolsEnabled,
-  ensureCallBackground,
-  getLogger,
-  type DressConversationEntry,
-} from '@weq/service';
+import { ensureCallBackground, getLogger, type DressConversationEntry } from '@weq/service';
 import { procedure, router } from '../trpc';
 import { getAppContext, requireAttachEnabled } from '../../context/app_context';
 import { callManagerFor, findCallManager, withCallStart } from '../../call_registry';
@@ -77,9 +72,7 @@ export const callRouter = router({
         // `ensureCallBackground` 自己有缓存策略 —— 快照里查过这一项就不会再联网。
         let choice: DressConversationEntry['callbg'];
         try {
-          choice = developmentDressToolsEnabled()
-            ? ctx.services?.dressConversations.get({ kind: 'c2c', conv: peerUid })?.callbg
-            : undefined;
+          choice = ctx.services?.dressConversations.get({ kind: 'c2c', conv: peerUid })?.callbg;
         } catch {
           choice = undefined;
         }

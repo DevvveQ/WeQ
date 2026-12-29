@@ -1347,7 +1347,7 @@ export class WebQueryService {
   }
 
   /**
-   * 群幸运词列表（含默认词与点亮进度）。功能未开启时返回 `closed: true`。
+   * 群幸运字符列表（含默认字符与点亮进度）。功能未开启时返回 `closed: true`。
    *
    * 读请求走换票重试；`start` 传上一次的 `nextPos` 续页。
    */
@@ -1364,7 +1364,7 @@ export class WebQueryService {
     );
   }
 
-  /** 切换群默认幸运词（写操作，不重放）。 */
+  /** 切换群默认幸运字符（写操作，不重放）。 */
   async equipGroupLuckyWord(
     groupCode: string,
     wordId: string,
@@ -1378,12 +1378,12 @@ export class WebQueryService {
     );
   }
 
-  /** 抽取一个新的群幸运词（写操作，不重放）。 */
+  /** 抽取一个新的群幸运字符（写操作，不重放）。 */
   async drawGroupLuckyWord(groupCode: string, beforeSend?: () => void) {
     return withRetry(this.creds, QUN_DOMAIN, (c) => drawGroupLuckyWord(c, groupCode), beforeSend);
   }
 
-  /** 启用 / 关闭群幸运词功能（写操作，不重放）。 */
+  /** 启用 / 关闭群幸运字符功能（写操作，不重放）。 */
   async setGroupLuckyWordEnabled(
     groupCode: string,
     enabled = true,

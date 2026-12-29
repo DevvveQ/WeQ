@@ -465,6 +465,8 @@ function OpenQzoneAlbumDialog({
   const [access, setAccess] = useState<{
     qqOnline: boolean;
     attachEnabled: boolean;
+    safeMode?: boolean;
+    accountIsStatic?: boolean;
   } | null>(null);
   const [albums, setAlbums] = useState<QzoneAlbumWire[] | null>(cachedList?.albums ?? null);
   const [albumsLoading, setAlbumsLoading] = useState(false);
@@ -622,13 +624,11 @@ function OpenQzoneAlbumDialog({
     setAlbumsLoading(true);
     setAlbumsError(null);
     void (async () => {
-      const { qqOnline, attachEnabled } = await client.account.getGroupAlbumAccessState.query(
-        undefined,
-        { signal },
-      );
+      const { qqOnline, attachEnabled, safeMode, accountIsStatic } =
+        await client.account.getGroupAlbumAccessState.query(undefined, { signal });
       if (signal.aborted) return;
-      setAccess({ qqOnline, attachEnabled });
-      if (!qqOnline) return;
+      setAccess({ qqOnline, attachEnabled, safeMode, accountIsStatic });
+      if (!qqOnline || safeMode || accountIsStatic) return;
       if (albumRetry === 0 && cachedList && isRecentPageRead(cachedList.checkedAt)) {
         albumLoaded.current = true;
         return;
@@ -986,7 +986,9 @@ function OpenQzoneAlbumDialog({
     () => surface.current,
   );
 
-  const offline = access ? !access.qqOnline : false;
+  const offline = access
+    ? !access.qqOnline || Boolean(access.safeMode || access.accountIsStatic)
+    : false;
   const offlineMode = access ? !access.attachEnabled : false;
   const hasMore = selected ? media.length < mediaTotal : false;
   const title = selected ? albumName || '相册' : '空间相册';
@@ -1047,11 +1049,23 @@ function OpenQzoneAlbumDialog({
         ) : offline && !albums && !hasMedia ? (
           <div className="weq-qzone-album-empty weq-qzone-album-offline">
             <Inbox size={26} />
-            <span>{offlineMode ? '完全离线模式已开启' : '需要登录 QQ 客户端'}</span>
+            <span>
+              {access?.accountIsStatic
+                ? '静态备份不支持空间相册'
+                : access?.safeMode
+                  ? '安全模式已暂停在线能力'
+                  : offlineMode
+                    ? 'QQ 在线能力未启用'
+                    : '需要登录 QQ 客户端'}
+            </span>
             <small>
-              {offlineMode
-                ? '已关闭「启用 QQ 在线能力」，空间相册需要在线 QQ 实例的 pskey 凭证才能访问。请在设置中开启后重试。'
-                : '空间相册需要当前账号的 QQ 客户端在线以获取访问凭证（pskey）。请打开并登录 QQ 后重试。'}
+              {access?.accountIsStatic
+                ? '当前打开的是静态备份，请切换到本机 QQ 账号后查看空间相册。'
+                : access?.safeMode
+                  ? '当前以安全模式启动，请正常重启 WeQ 后查看空间相册。'
+                  : offlineMode
+                    ? '空间相册需要在线凭据才能访问。请在「QQ 能力档位」选择在线模式或完整模式后重试。'
+                    : '空间相册需要当前账号在本机 QQ 在线以获取访问凭据。请打开并登录 QQ 后重试。'}
             </small>
           </div>
         ) : albumsError && !albums && !selected ? (

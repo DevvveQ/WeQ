@@ -392,3 +392,17 @@ html[data-theme] .weq-set-chk:disabled .weq-set-chk-box::after {
   align-items: center;
   gap: 7px;
 }
+
+.weq-set-card-collapse-chevron {
+  transition: transform 140ms ease;
+}
+
+.weq-set-card-collapse-chevron.is-open {
+  transform: rotate(180deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .weq-set-card-collapse-chevron {
+    transition: none;
+  }
+}

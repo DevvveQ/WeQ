@@ -20,9 +20,98 @@
 
 .weq-workspace-menu.is-compact,
 .weq-dialog-layer.is-anchored-popover[tabindex] > .weq-workspace-menu.is-compact {
+  --weq-wmenu-task-slot-height: 132px;
   height: auto;
   max-height: min(560px, calc(100dvh - 32px));
   overflow: hidden;
+}
+
+.weq-dialog-layer.is-anchored-popover[data-popover-placement='above'][tabindex]
+  > .weq-workspace-menu.is-compact {
+  top: auto;
+  bottom: var(--weq-popover-bottom);
+  max-height: min(560px, var(--weq-popover-above-max-height, calc(100dvh - 32px)));
+}
+
+.weq-workspace-menu.is-compact .weq-current-tasks-head {
+  flex-wrap: nowrap;
+}
+
+.weq-workspace-menu.is-compact .weq-current-tasks-summary > span,
+.weq-workspace-menu.is-compact .weq-current-tasks-actions > .weq-set-btn {
+  white-space: nowrap;
+}
+
+.weq-workspace-menu.is-compact .weq-current-tasks-actions {
+  flex: none;
+  flex-wrap: nowrap;
+}
+
+.weq-workspace-menu.is-compact .weq-current-tasks.is-empty > .weq-empty-state {
+  box-sizing: border-box;
+  min-height: var(--weq-wmenu-task-slot-height);
+  height: var(--weq-wmenu-task-slot-height);
+  padding: 12px 16px;
+}
+
+.weq-workspace-menu.is-compact
+  .weq-current-tasks.is-loading
+  > .weq-empty-state
+  > :is(.weq-empty-state-icon, .weq-empty-state-copy) {
+  animation: var(--weq-loading-delay-animation, weq-loading-delay 260ms ease-out both);
+}
+
+.weq-workspace-menu.is-compact
+  .weq-current-tasks[data-compact-task-count='1']
+  .weq-current-task-list {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: var(--weq-wmenu-task-slot-height);
+}
+
+.weq-workspace-menu.is-compact .weq-long-task {
+  padding: 10px 12px;
+}
+
+.weq-workspace-menu.is-compact .weq-long-task-entry > .weq-long-task {
+  padding: 9px 12px 5px;
+}
+
+.weq-workspace-menu.is-compact .weq-long-task-main {
+  gap: 3px;
+}
+
+.weq-workspace-menu.is-compact .weq-long-task-name {
+  line-height: 1.4;
+}
+
+.weq-workspace-menu.is-compact .weq-long-task-meta,
+.weq-workspace-menu.is-compact .weq-long-task-metrics {
+  line-height: 1.4;
+  -webkit-line-clamp: 1;
+}
+
+.weq-workspace-menu.is-compact .weq-task-quick-actions {
+  padding: 0 12px 7px;
+}
+
+.weq-workspace-menu.is-compact .weq-task-quick-actions > .weq-set-btn {
+  height: 30px;
+}
+
+.weq-workspace-menu.is-compact .weq-task-quick-actions > .weq-set-btn:not(.weq-task-quick-labeled) {
+  width: 30px;
+}
+
+.weq-workspace-menu.is-compact .weq-current-task-list > :last-child,
+.weq-workspace-menu.is-compact .weq-current-task-list > section:last-child > :last-child {
+  border-bottom: 0;
+}
+
+.weq-workspace-menu.is-compact.is-expanding .weq-current-tasks,
+.weq-workspace-menu.is-compact.is-expanding .weq-current-task-list {
+  overflow-y: hidden;
 }
 
 html[data-component-style='yunli'] {
@@ -54,13 +143,38 @@ html[data-component-style='yunli'] {
   .weq-workspace-menu.is-compact .weq-current-tasks.is-empty > .weq-empty-state {
     flex-direction: row;
     min-height: 62px;
+    height: 62px;
     margin-inline: var(--weq-wmenu-island-inset);
     padding: 12px;
     border-radius: var(--weq-wmenu-island-radius);
     background: var(--weq-task-island);
   }
-  .weq-workspace-menu.is-compact .weq-current-tasks.is-empty > .weq-current-tasks-results {
-    display: none;
+  .weq-workspace-menu.is-compact
+    .weq-current-tasks.is-empty
+    > .weq-empty-state
+    .weq-empty-state-copy {
+    flex-direction: row;
+    align-items: center;
+    gap: 10px;
+  }
+  .weq-workspace-menu.is-compact
+    .weq-current-tasks.is-empty
+    > .weq-empty-state
+    .weq-empty-state-action {
+    margin-top: 0;
+  }
+  .weq-workspace-menu.is-compact
+    .weq-current-tasks.is-empty[data-compact-slot='single']
+    > .weq-empty-state {
+    flex-direction: column;
+    min-height: var(--weq-wmenu-task-slot-height);
+    height: var(--weq-wmenu-task-slot-height);
+  }
+  .weq-workspace-menu.is-compact
+    .weq-current-tasks.is-empty[data-compact-slot='single']
+    > .weq-empty-state
+    .weq-empty-state-copy {
+    flex-direction: column;
   }
   .weq-workspace-menu.is-compact .weq-current-tasks-head {
     border: 0;
@@ -81,6 +195,30 @@ html[data-component-style='yunli'] {
     border: 0;
     border-radius: var(--weq-wmenu-island-radius);
     background: var(--weq-task-island);
+  }
+  .weq-workspace-menu.is-compact
+    .weq-current-task-list
+    > :is(.weq-long-task-entry, .weq-long-task):last-child,
+  .weq-workspace-menu.is-compact
+    .weq-current-task-list
+    > section:last-child
+    > :is(.weq-long-task-entry, .weq-long-task):last-child {
+    margin-block-end: 0;
+  }
+  .weq-workspace-menu.is-compact
+    .weq-current-tasks[data-compact-task-count='1']
+    .weq-current-task-list
+    :is(.weq-long-task-entry, .weq-long-task:not(.weq-long-task-entry > *)) {
+    min-height: var(--weq-wmenu-task-slot-height);
+    margin-block-end: 0;
+  }
+  .weq-workspace-menu.is-compact
+    .weq-current-tasks[data-compact-task-count='1']
+    .weq-current-task-list
+    .weq-long-task-entry {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
   }
   .weq-workspace-menu.is-compact
     .weq-current-task-list

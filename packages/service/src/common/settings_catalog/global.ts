@@ -86,6 +86,7 @@ export const APP_SETTINGS_RESET_POLICY = {
   aiPrivacy: 'preference',
   callRecording: 'preference',
   callDisableP2P: 'preference',
+  dressToolsEnabled: 'preference',
 } as const satisfies Record<
   RequiredSettingKey,
   'preference' | 'api' | 'connection' | 'directory' | 'shared'

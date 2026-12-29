@@ -81,10 +81,47 @@ describe('ProfileInfoDb.botUids (offline fixture)', () => {
 
     const rangeBot = await db.getProfileByUin(3889001776n);
     expect(rangeBot?.isBot).toBe(true);
-    // 21000 为空，extInfo 也不存在 —— isBot 只能来自号段。
+    // 21000 为空，extInfo 也不存在 —— isBot 只能来自号段，且来源归为未知来源机器人而非第三方。
     expect(rangeBot?.extInfo?.botType).toBeUndefined();
+    expect(rangeBot?.botClassification?.source).toBe('unknown-bot');
 
     const human = await db.getProfileByUin(1707889225n);
     expect(human?.isBot).toBe(false);
+    expect(human?.botClassification?.source).toBe('human');
+  });
+
+  it('does not default-fill missing or zero botType into third-party bot', async () => {
+    createFixture();
+    const sql = fixtureDb(dbPath);
+    const ins = sql.prepare(`INSERT INTO profile_info_v6 ("1000","1002","21000") VALUES (?,?,?)`);
+    ins.run('u_bot_default_missing', 3889008888n, extBlob({ ext: { miscFlags: { botMark: {} } } }));
+    ins.run(
+      'u_bot_default_zero',
+      199000001n,
+      extBlob({ ext: { miscFlags: { botMark: { botType: 0 } } } }),
+    );
+
+    const missing = await db.getProfile('u_bot_default_missing');
+    expect(missing?.isBot).toBe(true);
+    expect(missing?.extInfo?.botMarkPresent).toBe(true);
+    expect(missing?.extInfo?.botType).toBeUndefined();
+    expect(missing?.botClassification?.source).toBe('unknown-bot');
+    expect(
+      missing?.botClassification?.conflicts.some((c) => c.kind === 'default-fill-ambiguous'),
+    ).toBe(true);
+
+    const zero = await db.getProfile('u_bot_default_zero');
+    expect(zero?.isBot).toBe(true);
+    expect(zero?.extInfo?.botMarkPresent).toBe(true);
+    expect(zero?.extInfo?.rawBotType).toBe(0);
+    expect(zero?.extInfo?.botType).toBeUndefined();
+    expect(zero?.botClassification?.source).toBe('unknown-bot');
+
+    const candidates = await db.botCandidates();
+    const byUid = new Map(candidates.map((c) => [c.uid, c]));
+    expect(byUid.get('u_bot_ai')?.classification.source).toBe('xiaoq');
+    expect(byUid.get('u_bot_third')?.classification.source).toBe('third-party');
+    expect(byUid.get('u_bot_default_missing')?.classification.source).toBe('unknown-bot');
+    expect(byUid.get('u_bot_default_zero')?.classification.source).toBe('unknown-bot');
   });
 });

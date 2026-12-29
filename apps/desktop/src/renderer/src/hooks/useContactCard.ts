@@ -7,7 +7,13 @@ import type { Contact, GroupMember, User } from '../im-template/template/types';
 import { useTabActive } from '../components/RetainedTabs.shared';
 import { resolveAvatar } from '../lib/avatarResolver';
 
-import { contactCardSettingsKey, PROFILE_QUERY_OPTIONS } from '../lib/profileQuery';
+import {
+  contactCardSettingsKey,
+  contactDressKey,
+  contactProfileKey,
+  contactQqShowKey,
+  PROFILE_QUERY_OPTIONS,
+} from '../lib/profileQuery';
 export { PROFILE_QUERY_OPTIONS } from '../lib/profileQuery';
 export type ProfilePerson = User &
   Partial<Contact> &
@@ -30,7 +36,7 @@ export function useContactQqShow(uin: string, enabled = true) {
   const session = useQQWriteSession(`contact-show:${uin}`, true);
   const active = useTabActive();
   return useQuery({
-    queryKey: ['contact-qqshow', session.binding, uin],
+    queryKey: contactQqShowKey(session.binding, uin),
     queryFn: () => client.account.dressup.peerQqShow.query({ uin, ...session.binding }),
     enabled: active && enabled && Boolean(session.binding) && /^[1-9]\d{4,19}$/.test(uin),
     ...PROFILE_QUERY_OPTIONS,
@@ -40,7 +46,7 @@ export function useContactDress(uin: string, enabled = true) {
   const session = useQQWriteSession(`contact-pendant:${uin}`, true);
   const active = useTabActive();
   return useQuery<Awaited<ReturnType<typeof client.account.dressup.peerHome.query>>, Error>({
-    queryKey: ['contact-dress', session.binding, uin],
+    queryKey: contactDressKey(session.binding, uin),
     queryFn: () => client.account.dressup.peerHome.query({ uin, ...session.binding }),
     enabled: active && enabled && Boolean(session.binding) && /^[1-9]\d{4,19}$/.test(uin),
     ...PROFILE_QUERY_OPTIONS,
@@ -78,7 +84,7 @@ export function useContactProfile(person: ProfilePerson) {
   const uin = ['QQ', 'UIN'].includes(person.identityLabel) ? person.identityValue : '';
   const enabled = !person.clone && Boolean(uid || /^[1-9]\d{4,19}$/.test(uin));
   const query = useQuery({
-    queryKey: ['contact-profile', ...scope, uid || uin],
+    queryKey: contactProfileKey(session.binding, uid || uin),
     queryFn: async () => {
       const data = uid
         ? await client.account.getProfile.query({ uid, ...session.binding })
@@ -90,7 +96,7 @@ export function useContactProfile(person: ProfilePerson) {
             identity !== (uid || uin) &&
             (/^u_/.test(identity) || /^[1-9]\d{4,19}$/.test(identity))
           )
-            cache.setQueryData(['contact-profile', ...scope, identity], data);
+            cache.setQueryData(contactProfileKey(session.binding, identity), data);
         }
       return data;
     },

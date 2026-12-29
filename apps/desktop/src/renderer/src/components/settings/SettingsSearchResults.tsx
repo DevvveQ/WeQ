@@ -12,8 +12,11 @@ import {
   type SettingsPageId,
 } from './navigation';
 import { SettingsPageIcon } from './pageIcons';
+import { ACCOUNT_ONLY_PAGE_DETAILS } from './pageHeader';
 
-const ACCOUNT_ONLY_PAGES = new Set<SettingsPageId>(['credentials', 'qq-storage', 'onebot']);
+const ACCOUNT_ONLY_PAGES = new Set<SettingsPageId>(
+  Object.keys(ACCOUNT_ONLY_PAGE_DETAILS) as SettingsPageId[],
+);
 
 function createSettingsHighlighter(keyword: string) {
   const full = createSearchHighlighter(keyword, true);

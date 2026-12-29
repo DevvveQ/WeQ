@@ -24,7 +24,6 @@ import {
 } from '@weq/service/search-policy';
 import { AppSearchResults } from './AppSearchResults';
 import { rankAppEntries, type AppSearchEntry } from './appSearchCatalog';
-import { useDevelopmentDressTools } from '../../hooks/useDevelopmentDressTools';
 import { restoreSearchPosition } from './searchPosition.shared';
 import type { SearchPosition } from './searchPosition';
 import { SEARCH_CATEGORY_ICONS, SEARCH_SOURCE_ICONS } from './searchIcons';
@@ -122,7 +121,6 @@ export function SearchDropdown({
   onSelectHistory?: (hit: SearchHistoryHit) => void;
 }): ReactElement {
   const hasKeyword = keyword.trim().length > 0;
-  const developmentDressTools = useDevelopmentDressTools();
   const [filtersExpanded, setFiltersExpanded] = useState(false);
   const [localSources, setLocalSources] = useState<SearchSource[]>(['qq', 'clone', 'assistant']);
   const activeSources = useMemo(
@@ -156,8 +154,8 @@ export function SearchDropdown({
   );
   const appResultsExpanded = expandedAppKeyword === keyword;
   const { entries: appEntries, bestRank: appRank } = useMemo(
-    () => rankAppEntries(appEnabled ? keyword : '', developmentDressTools, showHome),
-    [keyword, appEnabled, developmentDressTools, showHome],
+    () => rankAppEntries(appEnabled ? keyword : '', true, showHome),
+    [keyword, appEnabled, showHome],
   );
   const rememberPosition = (focusKey: string) =>
     onNavigate?.({

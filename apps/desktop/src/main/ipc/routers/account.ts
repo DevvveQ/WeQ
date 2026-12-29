@@ -14,16 +14,21 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { databaseRequestSignal } from '@weq/db';
 import { serialize } from 'node:v8';
 import {
+  AutoOnlineCircuitOpenError,
   CONVERSATION_RECORD_TYPES,
   MESSAGE_CATEGORIES,
   OperationError,
+  developmentDressToolsEnabled,
   fetchQqUrlInfo,
+  runWithOnlineRequestOrigin,
 } from '@weq/service';
 import { MESSAGE_REGEX_MAX_LENGTH } from '@weq/service/regex-search-pattern';
 import { chatFileThumbnailCacheKey } from '@weq/service/file-image';
 import { chatImageFileLocalPath } from '@weq/service/message-filter';
 import { qqActionUnavailableOn } from '../../../shared/qq_action_availability';
 import { MsgType } from '@weq/codec/proto/msg/40900';
+import { classifyBotMessage, type BotSourceClassification } from '@weq/codec';
+import { bundledQqClientBuildCatalog, resolveQqClientBuild } from '@weq/codec/qq-client-builds';
 
 import { z } from 'zod/v3';
 import { plainContentText } from '@weq/service/message-plain-text';
@@ -80,8 +85,9 @@ import {
 } from '@weq/db';
 import { networkScope } from '@weq/service/network-scope';
 import { hostDataSaver } from '../../data_saver';
+import { isStartupSafeMode } from '../../startup_recovery';
 import { cardDisplayNames } from './card_display_names';
-import { readContactSpecialCare } from './contact_special_care';
+import { readCachedContactSpecialCare } from './contact_special_care';
 import {
   openFlashDownloadOutput,
   prepareFlashDownload,
@@ -253,6 +259,7 @@ import { emojiPackRouter } from './emoji_export';
 import { fileResourceRouter } from './file_resource';
 import { mediaResourceRouter } from './media_resource';
 import { mediaSaveRouter } from './media_save';
+import { mediaPredownloadRouter } from './media_predownload';
 import { resourceCleanupRouter } from './resource_cleanup';
 import { conversationCalendarRouter } from './conversation_calendar';
 import { personHistoryRouter } from './person_history';
@@ -1016,7 +1023,7 @@ function ocrOnlineBlocker(services = requireServices()): string | null {
   const state = albumAccessState(services);
   if (!state.qqOnline) return '需要先登录该账号的 QQ 客户端才能识别文字。';
   if (!state.attachEnabled) {
-    return '已开启完全离线模式（自动读取 QQ 内存 已关闭），该功能需要在线 QQ 实例。';
+    return '当前未启用 QQ 在线能力，请在「QQ 能力档位」选择在线模式或完整模式后重试。';
   }
   if (!state.hasA2 || !state.hasD2 || !state.hasD2Key || !state.hasGuid) {
     return '本机账号物料不全（a2 / d2 / d2key / guid），暂时发不了包。';
@@ -1589,6 +1596,24 @@ function inputStatusStore(input: z.infer<typeof inputStatusAccount>) {
     .inputStatus;
 }
 
+/** 未启用高级装扮工具时递归剥离合并转发节点里的 `dress`，保留普通聊天记录正常转发。 */
+function stripForwardNodeDress(items: readonly unknown[], depth = 0): unknown[] {
+  if (depth > 16) return [...items];
+  return items.map((item) => {
+    if (!item || typeof item !== 'object') return item;
+    const node = item as Record<string, unknown>;
+    const hasDress = 'dress' in node && node.dress !== undefined;
+    const hasInner = Array.isArray(node.innerForward);
+    if (!hasDress && !hasInner) return item;
+    const next: Record<string, unknown> = { ...node };
+    if (hasDress) delete next.dress;
+    if (hasInner) {
+      next.innerForward = stripForwardNodeDress(node.innerForward as unknown[], depth + 1);
+    }
+    return next;
+  });
+}
+
 export const accountRouter = router({
   inputStatus: router({
     listInRange: procedure
@@ -2003,6 +2028,7 @@ export const accountRouter = router({
   // ---- 图片墙 / QQ空间 / 图片 / 视频 local media cache browser ----
   mediaResource: mediaResourceRouter,
   mediaSave: mediaSaveRouter,
+  mediaPredownload: mediaPredownloadRouter,
   // ---- nt_data 资源清理释放 (本地资源整理 → 清理释放) ----
   resourceCleanup: resourceCleanupRouter,
   // ---- 个性装扮（气泡九宫格 / 聊天字体）----
@@ -5231,7 +5257,12 @@ export const accountRouter = router({
   }),
 
   specialCare: procedure
-    .input(z.object({ selfUin: z.string().regex(/^[1-9]\d{4,19}$/) }))
+    .input(
+      z.object({
+        selfUin: z.string().regex(/^[1-9]\d{4,19}$/),
+        refresh: z.boolean().optional(),
+      }),
+    )
     .query(async ({ input }) => {
       const services = requireServices();
       if (String(getAppContext().account?.context.uin) !== input.selfUin)
@@ -5242,7 +5273,12 @@ export const accountRouter = router({
       if (getAppContext().services !== services)
         throw new Error('账号已切换，请重新读取特别关心。');
       requireQqOnlineForAlbum(services);
-      const result = await readContactSpecialCare(services);
+      const pid = services.accountConfig.getRecord()?.qqPid ?? null;
+      const result = await readCachedContactSpecialCare(services, {
+        pid,
+        uin: input.selfUin,
+        forceRefresh: input.refresh,
+      });
       if (getAppContext().services !== services)
         throw new Error('账号已切换，请重新读取特别关心。');
       return result;
@@ -5340,23 +5376,51 @@ export const accountRouter = router({
       };
     }),
 
-  /** 通知中的陌生人可能只有 UID，按可见项补全头像。 */
+  /** 通知中的陌生人可能只有 UID，按可见项补全头像（以及缺失的昵称）。 */
   getNoticeAvatar: procedure
     .input(
       z
-        .object({ uid: z.string().regex(/^u_[A-Za-z0-9_-]+$/) })
+        .object({
+          uid: z.string().regex(/^u_[A-Za-z0-9_-]+$/),
+          needNick: z.boolean().optional(),
+        })
         .merge(exportAccountBindingInput.required()),
     )
     .query(async ({ input }) => {
       const { services, check } = groupAlbumReadScope(input);
       const mapped = getAppContext().account?.uidMap.uinByUid(input.uid);
-      if (mapped && mapped > 0n) return { uin: String(mapped), avatarUrl: '' };
+      const mappedUin = mapped && mapped > 0n ? String(mapped) : '';
+      if (mappedUin && !input.needNick) {
+        return { uin: mappedUin, avatarUrl: '', nick: '' };
+      }
+      if (mappedUin && input.needNick) {
+        const localProfile = await services.profile.getProfile(input.uid);
+        check();
+        const localNick = localProfile?.remark?.trim() || localProfile?.nick?.trim() || '';
+        if (localNick) {
+          return {
+            uin: mappedUin,
+            avatarUrl: localProfile?.avatarUrl || '',
+            nick: localNick,
+          };
+        }
+      }
       const access = albumAccessState(services);
-      const { uin, avatarUrl } = await services.profile.getIdentity(input.uid, {
-        online: Boolean(access.qqOnline && access.attachEnabled),
+      const online = Boolean(access.qqOnline && access.attachEnabled);
+      const identity = await runWithOnlineRequestOrigin('auto', () =>
+        services.profile.getIdentity(input.uid, { online }),
+      ).catch((error) => {
+        if (error instanceof AutoOnlineCircuitOpenError) {
+          return services.profile.getIdentity(input.uid, { online: false });
+        }
+        throw error;
       });
       check();
-      return { uin, avatarUrl };
+      return {
+        uin: identity.uin || mappedUin,
+        avatarUrl: identity.avatarUrl,
+        nick: identity.remark || identity.nick,
+      };
     }),
 
   /** 标签设置者只补全指定人物，不为一个来源读取整群成员。 */
@@ -5418,13 +5482,43 @@ export const accountRouter = router({
     }),
 
   /**
-   * The uids of every bot with a cached profile. The renderer fetches this
-   * once and uses it to badge bots in member / contact / conversation lists.
+   * The uids of every bot with a cached profile / group `64022=310` / adelie record.
+   * The renderer fetches this once and uses it to badge bots in member / contact /
+   * conversation lists.
    */
   botUids: directoryProcedure
     .input(z.object({ refresh: z.boolean().optional() }).optional())
     .query(async ({ input }) => {
       return [...(await requireServices().profile.botUids(input?.refresh))];
+    }),
+
+  /** 统一机器人来源目录（uid → 来源类别、证据链、跨群差异与冲突说明）。 */
+  botDirectory: directoryProcedure
+    .input(z.object({ refresh: z.boolean().optional() }).optional())
+    .query(async ({ input }) => {
+      const map = await requireServices().profile.botClassifications(input?.refresh);
+      const out: Record<string, BotSourceClassification> = {};
+      for (const [uid, classification] of map) out[uid] = classification;
+      return out;
+    }),
+
+  /** 单个账号 / 群成员的完整机器人来源核验（融合资料、跨群成员、adelie 与已挂接的实时消息证据）。 */
+  botClassification: procedure
+    .input(
+      z
+        .object({
+          uid: z.string().min(1),
+          uin: z.string().optional(),
+        })
+        .merge(exportAccountBindingInput),
+    )
+    .query(async ({ input }) => {
+      const { services, check } = groupAlbumReadScope(input);
+      const result = await services.profile.classifyBotAccount(input.uid, {
+        uin: input.uin,
+      });
+      check();
+      return result;
     }),
 
   /**
@@ -5960,6 +6054,38 @@ export const accountRouter = router({
     }),
 
   /**
+   * 双向查询指定群成员的入群与邀请关系（由谁邀请入群 / 邀请过谁入群）。
+   * 完全离线读取本地入群灰条、群通知与实时入群记录，区分邀请人与审批人。
+   */
+  getGroupMemberInvitations: procedure
+    .input(
+      exportAccountBindingInput.extend({
+        groupCode: z.string().regex(/^[1-9]\d{0,14}$/),
+        uid: z.string().min(1),
+      }),
+    )
+    .query(({ input }) =>
+      scopedGroupRead(input, (services) =>
+        services.groupInfo.getMemberInvitationRelation(BigInt(input.groupCode), input.uid),
+      ),
+    ),
+
+  /**
+   * 双向查询整群本地入群与邀请关系总览（供群管理与群资料页查看）。
+   */
+  getGroupInvitationOverview: procedure
+    .input(
+      exportAccountBindingInput.extend({
+        groupCode: z.string().regex(/^[1-9]\d{0,14}$/),
+      }),
+    )
+    .query(({ input }) =>
+      scopedGroupRead(input, (services) =>
+        services.groupInfo.getGroupInvitationOverview(BigInt(input.groupCode)),
+      ),
+    ),
+
+  /**
    * List a group's members ordered by member level (高→低), paginated. Backs
    * the "群成员等级排行" lightbox (one query per scrolled page, never per member).
    */
@@ -6284,10 +6410,30 @@ export const accountRouter = router({
 
   /** Get formatted online status for a user. */
   getOnlineStatus: procedure
+    .input(z.object({ uid: z.string().min(1), localOnly: z.boolean().optional() }))
+    .query(async ({ input }) => {
+      const status = await requireServices().onlineStatus.getOnlineStatus(
+        input.uid,
+        input.localOnly ? { localOnly: true } : undefined,
+      );
+      return status ? onlineStatusToWire(status) : null;
+    }),
+
+  /** 好友在线状态总览：有效协议快照优先，否则整表回退 misc.db。 */
+  getOnlineStatusOverview: procedure.query(async () => {
+    return requireServices().onlineStatus.getOnlineStatusOverview();
+  }),
+
+  /** 页内刷新 / 手动刷新：发起一次 OIDB 0x116D_1 批量查询。 */
+  refreshOnlineStatusList: procedure.mutation(async () => {
+    return requireServices().onlineStatus.refreshOnlineStatusList();
+  }),
+
+  /** 私聊顶栏同屏在线徽标：读取协议快照里的单个好友元数据。 */
+  getContactOnlineStatusMeta: procedure
     .input(z.object({ uid: z.string().min(1) }))
     .query(async ({ input }) => {
-      const status = await requireServices().onlineStatus.getOnlineStatus(input.uid);
-      return status ? onlineStatusToWire(status) : null;
+      return requireServices().onlineStatus.getContactOnlineStatusMeta(input.uid);
     }),
 
   /** Unified sidebar search — fast categories (conversations / friends / group members). */
@@ -6448,10 +6594,10 @@ export const accountRouter = router({
       const records =
         msgId === null || msgId <= 0n ? [] : await service.getLocal(input.kind, msgId);
       if (records.length === 0 && input.resId) {
-        // 40900 缓存为空 -> 走协议在线拉取。要求 QQ 在线且未开「完全离线模式」。
+        // 40900 缓存为空 -> 走协议在线拉取。要求 QQ 在线且已启用在线能力。
         const state = albumAccessState(requireServices());
         if (!state.qqOnline || !state.attachEnabled) {
-          throw new Error('QQ 未在线或处于完全离线模式，无法拉取合并转发');
+          throw new Error('QQ 未在线或未启用 QQ 在线能力，无法拉取合并转发。');
         }
         return finalizeMessageWires(
           requireServices(),
@@ -6626,6 +6772,8 @@ export const accountRouter = router({
       let localStatus: 'unavailable' | 'found' | 'missing' | 'error' = 'unavailable';
       let msgTimeMs: number | null = null;
       let sendType: string | null = null;
+      let senderUid = '';
+      let senderUin = '';
       if (input.msgId && input.msgId !== '0' && /^-?\d{1,20}$/.test(input.msgId)) {
         try {
           const details = await services.msgs.messageRecordDetails({
@@ -6634,6 +6782,18 @@ export const accountRouter = router({
             msgId: input.msgId,
           });
           if (details) {
+            if (typeof details.columns['40020'] === 'string') {
+              senderUid = details.columns['40020'].trim();
+            }
+            const rawSenderUin = details.columns['40033'];
+            if (
+              typeof rawSenderUin === 'bigint' ||
+              typeof rawSenderUin === 'number' ||
+              typeof rawSenderUin === 'string'
+            ) {
+              const str = String(rawSenderUin).trim();
+              if (/^[1-9]\d+$/.test(str)) senderUin = str;
+            }
             const rawSendType = details.columns['40013'];
             if (typeof rawSendType === 'number' && Number.isInteger(rawSendType)) {
               sendType = String(rawSendType);
@@ -6677,7 +6837,54 @@ export const accountRouter = router({
       }
       const record = services.accountConfig?.getRecord?.();
       const allowLocalSendType = !(record?.static || record?.mobile);
-      return { live, sourceStatus, localStatus, offline, coverage, allowLocalSendType, sendType };
+      let botClassification: BotSourceClassification | null = null;
+      const offlineBotHint = offline?.hint?.kind === 'bot' ? offline.hint : null;
+      const liveIsBot = live?.fromAppId === 3091 || live?.liveCluster === 'bot';
+      const resolvedBuild = live?.fromInstId
+        ? resolveQqClientBuild(String(live.fromInstId), bundledQqClientBuildCatalog)
+        : null;
+      const senderClassification = senderUid
+        ? await services.profile
+            .classifyBotAccount(senderUid, { uin: senderUin || undefined })
+            .catch(() => null)
+        : null;
+      if (
+        liveIsBot ||
+        offlineBotHint ||
+        senderClassification?.isBot ||
+        senderClassification?.conflicts.length
+      ) {
+        botClassification = classifyBotMessage({
+          message: {
+            msgKey: `${input.kind}:${input.conv}:${input.msgSeq ?? input.msgId ?? '0'}`,
+            scope: input.kind,
+            fromAppId: live?.fromAppId ?? null,
+            fromInstId: live?.fromInstId ?? null,
+            hasVerifiedHumanBuild: resolvedBuild?.matchKind === 'verified',
+            liveCluster: live?.liveCluster ?? null,
+            offlineBotExt: offlineBotHint
+              ? {
+                  present: true,
+                  rawBotType: offlineBotHint.rawBotType ?? offlineBotHint.botType,
+                  hasProtoVersion22: offlineBotHint.basis.includes('41502=22'),
+                }
+              : null,
+            offlineCluster: offline?.hint?.kind ?? null,
+            sentFromWeq: live?.sentFromWeq,
+          },
+          senderClassification,
+        });
+      }
+      return {
+        live,
+        sourceStatus,
+        localStatus,
+        offline,
+        coverage,
+        allowLocalSendType,
+        sendType,
+        botClassification,
+      };
     }),
 
   setDeviceBuildOverride: procedure
@@ -6702,11 +6909,12 @@ export const accountRouter = router({
         form: input.form,
         label: input.label,
       });
-      services.annualReport.clearCache();
       try {
         await refreshHistoryDeviceOverride(services, input.subAppId);
       } catch (error) {
         console.warn('[设备标注] 刷新客户端历史索引失败', input.subAppId, error);
+      } finally {
+        services.annualReport.clearCache();
       }
       return saved;
     }),
@@ -6725,11 +6933,12 @@ export const accountRouter = router({
       const deleted = getClientBuildOverrideStore(requirePlatform().appDataRoot()).deleteOverride(
         input.subAppId,
       );
-      services.annualReport.clearCache();
       try {
         await refreshHistoryDeviceOverride(services, input.subAppId);
       } catch (error) {
         console.warn('[设备标注] 清除标注后刷新客户端历史索引失败', input.subAppId, error);
+      } finally {
+        services.annualReport.clearCache();
       }
       return deleted;
     }),
@@ -7242,6 +7451,9 @@ export const accountRouter = router({
         input.expectedAccountConfigId,
       );
       requireQqOnlineForAlbum();
+      const nodes = developmentDressToolsEnabled()
+        ? input.nodes
+        : stripForwardNodeDress(input.nodes);
       return services.messageSend.sendForward({
         beforeSend: (command?: string) => {
           outgoingGuard(input.outgoingId)(command);
@@ -7251,7 +7463,7 @@ export const accountRouter = router({
         targetId: input.targetId,
         ...(input.tempGroupCode !== undefined ? { tempGroupCode: input.tempGroupCode } : {}),
         title: input.title,
-        nodes: input.nodes as never,
+        nodes: nodes as never,
       });
     }),
 
@@ -7288,9 +7500,11 @@ export const accountRouter = router({
       };
       const task = new ChatFileForward(services, input, new Set(input.confirmed), check);
       try {
-        return content.mode === 'single'
-          ? await task.sendFile(content.source)
-          : await task.sendCard(content.nodes, content.title);
+        if (content.mode === 'single') return await task.sendFile(content.source);
+        const nodes = developmentDressToolsEnabled()
+          ? content.nodes
+          : stripForwardNodeDress(content.nodes);
+        return await task.sendCard(nodes, content.title);
       } finally {
         await task.dispose();
       }
@@ -7498,11 +7712,13 @@ export const accountRouter = router({
     )
     .mutation(async ({ input }) => {
       requireQqOnlineForAlbum();
-      await requireServices().groupModeration.muteMember({
+      const services = requireServices();
+      await services.groupModeration.muteMember({
         groupId: input.groupId,
         targetUid: input.targetUid,
         duration: input.duration,
       });
+      services.groupInfo.invalidateOperationState(input.groupId);
       return { ok: true };
     }),
 
@@ -7528,6 +7744,7 @@ export const accountRouter = router({
           targetUid: input.targetUid,
           enable: input.enable,
         });
+        services.groupInfo.invalidateOperationState(groupId);
       } catch (error) {
         if (
           !input.enable ||
@@ -7916,15 +8133,22 @@ export const accountRouter = router({
       Boolean(getAppContext().platform) &&
       (probeCaptureBackend().available ||
         Boolean(record?.uin && (await onlineTranscriber.canUseQqSync(record.uin))));
+    const ctx = getAppContext();
     return {
       ...access,
       attachEnabled,
+      safeMode: isStartupSafeMode(),
+      accountIsStatic: ctx.accountIsStatic === true,
+      accountIsAndroidBackup: ctx.accountIsAndroidBackup === true,
       hasUid: Boolean(record?.uid),
       needsMemoryRead,
       ssoReady: attachEnabled && ssoReady,
       voiceOnlineAvailable: Boolean(access.qqOnline && attachEnabled && voiceOnlineBackendReady),
-      credentialsPending: getAppContext().onlineCredentialsPending(),
-      credentialsIssue: getAppContext().onlineCredentialsIssue(),
+      credentialsPending: ctx.onlineCredentialsPending(),
+      credentialsIssue: ctx.onlineCredentialsIssue(),
+      credentialsCancelled: ctx.onlineCredentialsCancelled?.() ?? false,
+      credentialsError: ctx.onlineCredentialsError?.() ?? null,
+      awaitingHostAuthorization: ctx.awaitingHostAuthorization?.() ?? false,
     };
   }),
 
@@ -8236,7 +8460,9 @@ export const accountRouter = router({
       const state = albumAccessState(services);
       if (!state.qqOnline) throw new Error('需要先登录该账号的 QQ 客户端。');
       if (!state.attachEnabled) {
-        throw new Error('已开启完全离线模式（自动读取 QQ 内存 已关闭），无法开启在线转写。');
+        throw new Error(
+          '当前未启用 QQ 在线能力，无法开启在线转写，请在「QQ 能力档位」选择在线模式或完整模式后重试。',
+        );
       }
       const uin = services.accountConfig.getRecord()?.uin;
       if (!uin || (input?.uin && input.uin !== uin))
@@ -8374,6 +8600,21 @@ export const accountRouter = router({
         },
       );
       checkCurrent();
+      if (!developmentDressToolsEnabled() && input.preparedChatFont) {
+        const font = input.preparedChatFont;
+        if (font.fontId2Raw >>> 24 === 1 || font.fontSizeRaw === 2000) {
+          throw new Error('当前未启用高级装扮工具');
+        }
+        const ownFontId = services.accountConfig.getRecord()?.homeDress?.fontId;
+        const defaultFont = getAppContext().bootstrap?.userConfig.getSetting('defaultMessageFont');
+        if (
+          font.fontId > 0 &&
+          (defaultFont !== 'account' || !ownFontId || font.fontId !== ownFontId)
+        ) {
+          throw new Error('当前未启用高级装扮工具');
+        }
+      }
+      const allowedDress = developmentDressToolsEnabled() ? input.dress : undefined;
       return observeUpload(services, input.transferId, (update) =>
         services.messageSend.sendElements({
           peerType: input.peerType,
@@ -8386,7 +8627,7 @@ export const accountRouter = router({
             ? { preparedChatFont: input.preparedChatFont }
             : {}),
           ...(input.allowBareReply ? { allowBareReply: true } : {}),
-          ...(input.dress ? { dress: input.dress as never } : {}),
+          ...(allowedDress ? { dress: allowedDress as never } : {}),
           beforeSend: checkCurrent,
           ...(input.transferId
             ? {
@@ -9338,7 +9579,8 @@ export const accountRouter = router({
             return {
               ok: false,
               reason: 'offline',
-              message: '已开启完全离线模式（自动读取 QQ 内存 已关闭），闪传分享需要在线 QQ。',
+              message:
+                '当前未启用 QQ 在线能力，闪传分享请在「QQ 能力档位」选择在线模式或完整模式后重试。',
             };
           }
           return { ok: false, reason: 'offline' };
@@ -9369,7 +9611,9 @@ export const accountRouter = router({
       const record = services.accountConfig.getRecord();
       const offlineMode = !fullModeAllowed(ctx);
       if (offlineMode) {
-        throw new Error('已开启完全离线模式，无法读取闪传变更记录。');
+        throw new Error(
+          '当前未启用 QQ 在线能力，无法读取闪传变更记录，请在「QQ 能力档位」选择在线模式或完整模式后重试。',
+        );
       }
       if (!uin || !record?.qqOnline || !record.qqPid) {
         throw new Error('QQ 未在线，无法读取闪传变更记录。');

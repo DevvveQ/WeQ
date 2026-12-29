@@ -6,6 +6,7 @@ import type { GroupMember } from '@weq/db';
 import type { ContactMetricRows } from '@weq/service';
 import { isNonPersonalContact, isPersonalContactMetric } from '../../shared/contact_metric_policy';
 import { holdTaskOnPage } from '../task_page';
+import { resolveDistinctFriendRemark } from '../../shared/group_member_profile';
 import {
   GROUP_MEMBER_SORTS,
   GROUP_MEMBER_ONLINE_SORTS,
@@ -100,6 +101,7 @@ function orderValue(
   birth: ReturnType<typeof contactBirth> | undefined,
   messageTime: number | null | undefined,
   affinity: number | undefined,
+  isFriend: boolean | undefined,
 ): GroupMemberOrderValue {
   switch (sort) {
     case 'displayName':
@@ -107,7 +109,15 @@ function orderValue(
     case 'nick':
       return member.nick.trim() || profile?.nick.trim() || null;
     case 'remark':
-      return profile?.remark.trim() || null;
+      return (
+        resolveDistinctFriendRemark({
+          friendRemark: profile?.remark,
+          autoRemark: member.autoRemark,
+          nick: member.nick,
+          profileNick: profile?.nick,
+          isFriend,
+        }).remark ?? null
+      );
     case 'uin':
       return String(member.uin);
     case 'joinedAt':
@@ -116,6 +126,16 @@ function orderValue(
       return positive(member.lastSpeakTime);
     case 'memberLevel':
       return positive(member.memberLevel);
+    case 'globalGroupLevel': {
+      const level = member.globalGroupLevel;
+      if (typeof level !== 'number' || !Number.isSafeInteger(level) || level < 0) return null;
+      return level > 0 || (member.globalGroupPoint ?? 0) > 0 ? level : null;
+    }
+    case 'globalGroupPoint': {
+      const point = member.globalGroupPoint;
+      if (typeof point !== 'number' || !Number.isSafeInteger(point) || point < 0) return null;
+      return point > 0 || (member.globalGroupLevel ?? 0) > 0 ? point : null;
+    }
     case 'age':
       return birth?.ageOrder ?? null;
     case 'birthday':
@@ -137,16 +157,39 @@ function orderValue(
 function orderDetail(
   sort: GroupMemberSort,
   value: GroupMemberOrderValue,
-  birth?: ReturnType<typeof contactBirth>,
+  options?: {
+    birth?: ReturnType<typeof contactBirth>;
+    displayName?: string;
+    isFriend?: boolean;
+    isSelf?: boolean;
+  },
 ) {
   if (sort === 'displayName') return null;
-  if (birth) {
+  if (options?.birth) {
+    const birth = options.birth;
     const date = contactBirthdayText(birth);
     const age = birth.age === null ? '' : `${birth.age} 岁`;
     return {
       text: date ? (age ? `${date}（${age}）` : date) : age || '未读取',
       title: birthRangeText(birth) ?? undefined,
     };
+  }
+  if (sort === 'remark') {
+    if (typeof value === 'string') {
+      if (options?.displayName && value === options.displayName) return null;
+      return { text: `好友备注：${value}` };
+    }
+    if (options?.isSelf) return null;
+    if (options?.isFriend === false) return { text: '非好友' };
+    if (options?.isFriend === true) return { text: '未设置备注' };
+    return { text: '未读取' };
+  }
+  if (sort === 'nick') {
+    if (typeof value === 'string') {
+      if (options?.displayName && value === options.displayName) return null;
+      return { text: `昵称：${value}` };
+    }
+    return { text: '未读取' };
   }
   if (value === null) return { text: '未读取' };
   if (sort === 'level' && typeof value === 'number')
@@ -157,7 +200,11 @@ function orderDetail(
         ? formatUnixTime(value, 'minute')
         : sort === 'memberLevel'
           ? `Lv${value}`
-          : numbers.format(value)
+          : sort === 'globalGroupLevel'
+            ? `原群魅力 Lv.${value}`
+            : sort === 'globalGroupPoint'
+              ? `${numbers.format(value)} 积分`
+              : numbers.format(value)
       : value;
   return { text: display };
 }
@@ -179,12 +226,15 @@ export async function listOrderedGroupMembers(
   const { groupCode, keyword, sort, descending, prioritizeAdmins, offset, limit } = input;
   const relationship = input.relationship ?? 'all';
   const directory = services.contactDirectory;
+  const needBuddies = relationship !== 'all' || sort === 'remark';
   const [roster, detail, buddies] = await Promise.all([
     activeRoster(services, groupCode),
     services.groupInfo.getGroupDetail(BigInt(groupCode)),
-    relationship === 'all' ? undefined : services.profile.listBuddies(),
+    needBuddies && typeof services.profile.listBuddies === 'function'
+      ? services.profile.listBuddies()
+      : undefined,
   ]);
-  const self = relationship === 'all' ? undefined : services.accountWrite?.selfIdentity?.();
+  const self = needBuddies ? services.accountWrite?.selfIdentity?.() : undefined;
   const selfUid = self?.uid || '';
   const selfUin = self?.uin || input.selfUin || '';
   const buddyUids = buddies ? new Set(buddies.map((row) => row.uid).filter(Boolean)) : undefined;
@@ -236,6 +286,16 @@ export async function listOrderedGroupMembers(
     const birth =
       sort === 'age' || sort === 'birthday' ? contactBirth(profile ?? {}, reference) : undefined;
     const inapplicable = isPersonalContactMetric(sort) && isNonPersonalContact(profile);
+    const uin = String(member.uin);
+    const isSelf = Boolean((selfUid && member.uid === selfUid) || (selfUin && uin === selfUin));
+    const isFriend =
+      relationship === 'friend'
+        ? true
+        : relationship === 'nonfriend'
+          ? false
+          : buddyUids || buddyUins
+            ? !isSelf && Boolean(buddyUids?.has(member.uid) || buddyUins?.has(uin))
+            : undefined;
     const value = inapplicable
       ? null
       : orderValue(
@@ -247,11 +307,12 @@ export async function listOrderedGroupMembers(
           birth,
           times?.rows[member.uid]?.time ?? times?.rows[String(member.uin)]?.time,
           affinityByUid.get(member.uid),
+          isFriend,
         );
     const role = prioritizeAdmins
       ? groupMemberRoleOrder(detail?.ownerUid === member.uid, member.adminFlag > 0)
       : 0;
-    return [{ member, name, birth, value, role, inapplicable }];
+    return [{ member, name, birth, value, role, inapplicable, isFriend, isSelf }];
   });
   ordered.sort(
     (a, b) =>
@@ -266,13 +327,15 @@ export async function listOrderedGroupMembers(
   return {
     members: ordered
       .slice(offset, limit === 'all' ? undefined : offset + limit)
-      .map(({ member, name, birth, value, inapplicable }) => ({
+      .map(({ member, name, birth, value, inapplicable, isFriend, isSelf }) => ({
         member: groupMemberToWire(member),
         displayName: name,
         remark: profiles.get(member.uid)?.remark,
         nick: member.nick.trim() || profiles.get(member.uid)?.nick,
         isBot: profiles.get(member.uid)?.isBot || undefined,
-        sortDetail: inapplicable ? null : orderDetail(sort, value, birth),
+        sortDetail: inapplicable
+          ? null
+          : orderDetail(sort, value, { birth, displayName: name, isFriend, isSelf }),
       })),
     ownerUid: detail?.ownerUid,
     total: ordered.length,

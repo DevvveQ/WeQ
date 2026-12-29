@@ -90,6 +90,8 @@ import {
   type IntentAnalysis,
   type IntentSenseContextValue,
 } from './intentSense/context.shared';
+import { useRestrictedMode } from '../state/restrictedMode';
+import { restrictedActionTitle } from '../lib/restrictedMode';
 
 export interface ForwardActions {
   binding: QQWriteBinding | null;
@@ -139,6 +141,16 @@ export function ForwardRecordList({
   ) => ReactNode;
   dismissRef: { current: (() => boolean) | null };
 }) {
+  const restrictedReasons = useRestrictedMode((state) => state.reasons);
+  const accountIsStatic = useRestrictedMode((state) => state.accountIsStatic);
+  const capabilityMode = useRestrictedMode((state) => state.capabilityMode);
+  const forwardBlockedReason = actions.sendAvailable
+    ? undefined
+    : restrictedActionTitle('转发消息', {
+        reasons: restrictedReasons,
+        mode: capabilityMode,
+        isStatic: accountIsStatic,
+      });
   const bodyRef = useRef<HTMLDivElement>(null);
   const messageImage = useMessageImage();
   const anchor = useRef<string | null>(null);
@@ -579,12 +591,25 @@ export function ForwardRecordList({
     if (!isCurrent()) return;
     inFlight.current = null;
     setStoppingIntent(false);
-    if (list.length > 1 || failure)
+    if (list.length > 1 || failure) {
+      const failedCount = eligible.length - succeeded;
+      const skippedCount = list.length - eligible.length;
+      const counts =
+        list.length > 1
+          ? [
+              succeeded > 0 ? `成功 ${succeeded} 条` : '',
+              failedCount > 0 ? `失败 ${failedCount} 条` : '',
+              skippedCount > 0 ? `跳过 ${skippedCount} 条` : '',
+            ]
+              .filter(Boolean)
+              .join('，')
+          : '';
       pushToast({
         tone: failure ? (succeeded ? 'warning' : 'error') : 'success',
         title: failure ? (succeeded ? '意图感知部分完成' : '意图感知失败') : '意图感知完成',
-        detail: `${list.length > 1 ? `成功 ${succeeded} 条，失败 ${eligible.length - succeeded} 条，跳过 ${list.length - eligible.length} 条` : ''}${failure ? `${list.length > 1 ? '\n' : ''}${failure}` : ''}`,
+        detail: [counts, failure].filter(Boolean).join('\n'),
       });
+    }
   }
 
   function stopAnalyze() {
@@ -812,7 +837,7 @@ export function ForwardRecordList({
             label="转发"
             menu
             disabled={!ids.size || merging || !actions.sendAvailable}
-            reason={actions.sendAvailable ? undefined : '在线能力受限，无法转发消息'}
+            reason={forwardBlockedReason}
             run={(button) => openTools('forward', button)}
           >
             <Share2 size={17} />
@@ -903,7 +928,7 @@ export function ForwardRecordList({
             closeMenu();
             actions.forward([message]);
           }}
-          forwardBlockedReason={actions.sendAvailable ? null : 'QQ 在线能力暂不可用'}
+          forwardBlockedReason={forwardBlockedReason ?? null}
           onAddToComposition={
             actions.binding
               ? (message) => {

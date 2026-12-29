@@ -161,7 +161,7 @@ it('预览的引用优先定位可见原文，隐藏后交给来源会话处理'
     const jump = useContext(ReplyJumpContext);
     return createElement(
       'button',
-      { type: 'button', onClick: () => void jump({ seq: '70' }) },
+      { type: 'button', 'data-quote-probe': '', onClick: () => void jump({ seq: '70' }) },
       '定位引用',
     );
   }
@@ -195,7 +195,7 @@ it('预览的引用优先定位可见原文，隐藏后交给来源会话处理'
   const clickQuote = () =>
     act(async () =>
       host
-        .querySelector<HTMLButtonElement>('[data-message-id="preview-reply"] button:last-child')!
+        .querySelector<HTMLButtonElement>('[data-message-id="preview-reply"] [data-quote-probe]')!
         .click(),
     );
   try {

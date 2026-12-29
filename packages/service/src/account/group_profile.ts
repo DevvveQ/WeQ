@@ -178,15 +178,19 @@ export class GroupProfileReader {
         current();
         if (result.groupId === groupId && this.history)
           await this.history
-            .capture([
-              {
-                entity: `group:${groupId}`,
-                category: 'joinProfile',
-                source: 'online',
-                value: result,
-                at: Date.now(),
-              },
-            ])
+            .capture(
+              [
+                {
+                  entity: `group:${groupId}`,
+                  category: 'joinProfile',
+                  source: 'online',
+                  value: result,
+                  at: Date.now(),
+                },
+              ],
+              [],
+              { nonBlocking: true },
+            )
             .catch((error: unknown) => {
               historySaveFailed = true;
               this.history!.lastError = String(error);

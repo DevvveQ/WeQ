@@ -26,7 +26,7 @@ const PROMPT_TIMEOUT_MS = 10 * 60 * 1000;
 
 const state = accountRuntimeState(() => ({
   pendingResolve: null as ((password: string | null) => void) | null,
-  pendingSender: null as WebContents | null,
+  pendingSenders: new Set<WebContents>(),
   prompt: new SharedPrompt<string | null>(null),
   pendingToken: 0,
 }));
@@ -35,7 +35,7 @@ const state = accountRuntimeState(() => ({
 export function registerElevationIpc(): void {
   accountIpc.on(RESPOND_CHANNEL, (event, raw: unknown) => {
     const request = state();
-    if (event.sender !== request.pendingSender || event.senderFrame !== event.sender.mainFrame)
+    if (!request.pendingSenders.has(event.sender) || event.senderFrame !== event.sender.mainFrame)
       return;
     const payload = (raw ?? {}) as { token?: unknown; password?: unknown };
     if (typeof payload.token !== 'number' || payload.token !== request.pendingToken) return;
@@ -47,14 +47,18 @@ export function registerElevationIpc(): void {
     });
     request.pendingResolve?.(password);
   });
-  setSudoPasswordPrompt((title, message, signal) =>
-    requestSudoPasswordImpl(title, message, signal),
+  setSudoPasswordPrompt(
+    (title, message, signal) => requestSudoPasswordImpl(title, message, signal),
+    () => state().pendingResolve !== null,
   );
 }
 
 /**
  * 请求渲染层弹密码框并等待输入。返回密码；取消 / 超时 / 无主窗口返回
  * null。并发请求合并：多个调用方共享同一个对话框和答案。
+ *
+ * 向同一账号运行时的主窗口和登录前设置窗口广播请求，避免切换去密码管理器或
+ * 在设置窗操作时焦点变化导致密码框路由丢失；任一窗口主页面响应后立即取消其余窗口。
  */
 function requestSudoPasswordImpl(
   title: string,
@@ -66,26 +70,42 @@ function requestSudoPasswordImpl(
     const token = ++request.pendingToken;
     const owner = getMainWindow();
     const settings = getBootstrapSettingsWindow(owner);
-    const win = settings?.isFocused() ? settings : owner;
-    if (!win || win.isDestroyed() || win.webContents.isDestroyed()) {
+    const windows = [settings, owner].filter((win): win is NonNullable<typeof owner> =>
+      Boolean(win && !win.isDestroyed() && !win.webContents.isDestroyed()),
+    );
+    const uniqueWindows = [...new Set(windows)];
+    if (uniqueWindows.length === 0) {
       finish(null);
       return () => {};
     }
-    const onClosed = (): void => finish(null);
+    const alive = new Set(uniqueWindows);
+    const onClosed = (win: (typeof uniqueWindows)[number]) => (): void => {
+      alive.delete(win);
+      if (alive.size === 0) finish(null);
+    };
+    const closedHandlers = new Map<(typeof uniqueWindows)[number], () => void>();
     request.pendingResolve = finish;
-    request.pendingSender = win.webContents;
+    request.pendingSenders = new Set(uniqueWindows.map((win) => win.webContents));
     const timer = setTimeout(() => finish(null), PROMPT_TIMEOUT_MS);
-    win.once('closed', onClosed);
-    win.webContents.send(REQUEST_CHANNEL, { token, title, message });
+    for (const win of uniqueWindows) {
+      const handler = onClosed(win);
+      closedHandlers.set(win, handler);
+      win.once('closed', handler);
+      win.webContents.send(REQUEST_CHANNEL, { token, title, message });
+    }
     return () => {
       clearTimeout(timer);
-      win.removeListener('closed', onClosed);
+      for (const [win, handler] of closedHandlers) {
+        win.removeListener('closed', handler);
+      }
       if (request.pendingToken === token) {
         request.pendingResolve = null;
-        request.pendingSender = null;
+        request.pendingSenders.clear();
       }
-      if (!win.isDestroyed() && !win.webContents.isDestroyed()) {
-        win.webContents.send('elev:cancel-password', { token });
+      for (const win of uniqueWindows) {
+        if (!win.isDestroyed() && !win.webContents.isDestroyed()) {
+          win.webContents.send('elev:cancel-password', { token });
+        }
       }
     };
   }, signal);

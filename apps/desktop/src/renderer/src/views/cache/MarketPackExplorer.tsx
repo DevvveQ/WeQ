@@ -18,7 +18,6 @@ import { eventTimeFormatter } from '@weq/time';
 import { useState, type ReactElement } from 'react';
 import { useDebouncedLoading } from '../../hooks/useDebouncedLoading';
 import { useDevelopmentDressTools } from '../../hooks/useDevelopmentDressTools';
-import { MarketEmojiExplorer } from './MarketEmojiExplorer';
 import {
   ArrowLeft,
   KeyRound,
@@ -52,31 +51,29 @@ function packImageUrl(packId: string, hash: string): string {
 }
 
 export function MarketPackExplorer(): ReactElement {
-  const enabled = useDevelopmentDressTools();
-  return enabled ? <DevelopmentMarketPackExplorer /> : <MarketEmojiExplorer />;
-}
-
-function DevelopmentMarketPackExplorer(): ReactElement {
+  const showKeyTools = useDevelopmentDressTools();
   const visible = useTabActive();
   const [openPackId, setOpenPackId] = useState<string | null>(null);
   const [showKeyTool, setShowKeyTool] = useState(false);
   const packages = trpc.account.marketEmoji.listPackages.useQuery(undefined, { enabled: visible });
 
-  const keyDialog = showKeyTool ? (
-    <MarketKeyDialog
-      onClose={() => setShowKeyTool(false)}
-      onView={(packId) => {
-        setOpenPackId(packId);
-        setShowKeyTool(false);
-      }}
-    />
-  ) : null;
+  const keyDialog =
+    showKeyTools && showKeyTool ? (
+      <MarketKeyDialog
+        onClose={() => setShowKeyTool(false)}
+        onView={(packId) => {
+          setOpenPackId(packId);
+          setShowKeyTool(false);
+        }}
+      />
+    ) : null;
 
   if (openPackId) {
     return (
       <>
         <PackDetail
           packId={openPackId}
+          showKeyTools={showKeyTools}
           onBack={() => setOpenPackId(null)}
           onOpenKeyTool={() => setShowKeyTool(true)}
         />
@@ -100,15 +97,17 @@ function DevelopmentMarketPackExplorer(): ReactElement {
         <span className="weq-cache-data-name">商城表情包</span>
         <span className="weq-cache-data-meta">
           <span className="weq-number weq-number-inherit">{list.length}</span> 个，
-          点击表情包在线获取表情列表并解密查看
+          {showKeyTools ? '点击表情包在线获取表情列表并解密查看' : '点击表情包在线查看表情列表'}
         </span>
-        <button
-          type="button"
-          className="weq-mpack-keytool-btn"
-          onClick={() => setShowKeyTool(true)}
-        >
-          <Calculator size={14} /> 密钥计算器
-        </button>
+        {showKeyTools ? (
+          <button
+            type="button"
+            className="weq-mpack-keytool-btn"
+            onClick={() => setShowKeyTool(true)}
+          >
+            <Calculator size={14} /> 密钥计算器
+          </button>
+        ) : null}
       </div>
       {list.length === 0 ? (
         <EmptyState icon={<Store />} title="未找到本地添加的商城表情包" />
@@ -209,16 +208,21 @@ function PackCard({
 /** 详情页：信息条（来源/介绍/密钥 + 原理）+ 表情网格。 */
 function PackDetail({
   packId,
+  showKeyTools,
   onBack,
   onOpenKeyTool,
 }: {
   packId: string;
+  showKeyTools: boolean;
   onBack: () => void;
   onOpenKeyTool: () => void;
 }): ReactElement {
   const visible = useTabActive();
   const detail = trpc.account.marketEmoji.getPackDetail.useQuery({ packId }, { enabled: visible });
-  const keyInfo = trpc.account.marketEmoji.getPackKey.useQuery({ packId }, { enabled: visible });
+  const keyInfo = trpc.account.marketEmoji.getPackKey.useQuery(
+    { packId },
+    { enabled: visible && showKeyTools },
+  );
   const [showPrinciple, setShowPrinciple] = useState(false);
 
   const fee = FEE_META[detail.data?.feeType ?? 'unknown'];
@@ -234,9 +238,11 @@ function PackDetail({
           {detail.data?.name || `表情包 ${packId}`}
           <em className={`weq-mpack-fee is-${fee.tone}`}>{fee.label}</em>
         </span>
-        <button type="button" className="weq-mpack-keytool-btn" onClick={onOpenKeyTool}>
-          <Calculator size={14} /> 密钥计算器
-        </button>
+        {showKeyTools ? (
+          <button type="button" className="weq-mpack-keytool-btn" onClick={onOpenKeyTool}>
+            <Calculator size={14} /> 密钥计算器
+          </button>
+        ) : null}
       </div>
 
       {detail.isLoading ? (
@@ -268,54 +274,60 @@ function PackDetail({
                 )}
               </span>
             </div>
-            <div className="weq-mpack-panel-row">
-              <span className="weq-mpack-panel-label">
-                <KeyRound size={13} /> 解密密钥
-              </span>
-              <span className="weq-mpack-panel-val">
-                {keyInfo.data ? (
-                  <>
-                    <code className="weq-mpack-key">{keyInfo.data.key}</code>
-                    <em className="weq-mpack-key-src">
-                      {keySourceLabel(keyInfo.data.source)}，时间戳{' '}
-                      <span className="weq-number weq-number-inherit">
-                        {keyInfo.data.timestamp}
+            {showKeyTools ? (
+              <>
+                <div className="weq-mpack-panel-row">
+                  <span className="weq-mpack-panel-label">
+                    <KeyRound size={13} /> 解密密钥
+                  </span>
+                  <span className="weq-mpack-panel-val">
+                    {keyInfo.data ? (
+                      <>
+                        <code className="weq-mpack-key">{keyInfo.data.key}</code>
+                        <em className="weq-mpack-key-src">
+                          {keySourceLabel(keyInfo.data.source)}，时间戳{' '}
+                          <span className="weq-number weq-number-inherit">
+                            {keyInfo.data.timestamp}
+                          </span>
+                        </em>
+                      </>
+                    ) : keyInfo.isLoading ? (
+                      <span className="weq-mpack-loading">恢复密钥中…</span>
+                    ) : (
+                      <span className="weq-mpack-key-fail">
+                        未能恢复密钥（可用密钥计算器手动查询）
                       </span>
-                    </em>
-                  </>
-                ) : keyInfo.isLoading ? (
-                  <span className="weq-mpack-loading">恢复密钥中…</span>
-                ) : (
-                  <span className="weq-mpack-key-fail">未能恢复密钥（可用密钥计算器手动查询）</span>
-                )}
-              </span>
-            </div>
+                    )}
+                  </span>
+                </div>
 
-            {/* 解密原理（可展开，放在信息条末尾，不打断密钥行） */}
-            <button
-              type="button"
-              className={`weq-mpack-principle-toggle${showPrinciple ? ' is-open' : ''}`}
-              onClick={() => setShowPrinciple((v) => !v)}
-            >
-              <Sparkles size={13} /> 解密原理
-              <ChevronDown size={14} className="weq-mpack-chevron" />
-            </button>
-            {showPrinciple ? (
-              <div className="weq-mpack-principle">
-                <p>
-                  商城表情的加密动图对所有人公开可下载，付费门禁只在「能否拿到密钥」。密钥
-                  <b>完全由资源生成的秒级时间戳派生</b>，与账号无关：
-                </p>
-                <code className="weq-mpack-principle-code">key = md5( str(时间戳) )[:16]</code>
-                <p>
-                  时间戳有两条来源：① 免费/VIP 包的 xydata 元数据直接带；② 付费包拿不到时， 在{' '}
-                  <b>上架时间(updateTime) 附近的时间窗内爆破</b>——用已知明文 GIF 头验证 TEA
-                  前两块即可秒级命中。
-                </p>
-                <code className="weq-mpack-principle-code">
-                  明文ᵢ = Dec( 密文ᵢ ⊕ 上块中间值 ) ⊕ 上块密文　（腾讯交织链式 TEA，非标准 CBC）
-                </code>
-              </div>
+                {/* 解密原理（可展开，放在信息条末尾，不打断密钥行） */}
+                <button
+                  type="button"
+                  className={`weq-mpack-principle-toggle${showPrinciple ? ' is-open' : ''}`}
+                  onClick={() => setShowPrinciple((v) => !v)}
+                >
+                  <Sparkles size={13} /> 解密原理
+                  <ChevronDown size={14} className="weq-mpack-chevron" />
+                </button>
+                {showPrinciple ? (
+                  <div className="weq-mpack-principle">
+                    <p>
+                      商城表情的加密动图对所有人公开可下载，付费门禁只在「能否拿到密钥」。密钥
+                      <b>完全由资源生成的秒级时间戳派生</b>，与账号无关：
+                    </p>
+                    <code className="weq-mpack-principle-code">key = md5( str(时间戳) )[:16]</code>
+                    <p>
+                      时间戳有两条来源：① 免费/VIP 包的 xydata 元数据直接带；② 付费包拿不到时， 在{' '}
+                      <b>上架时间(updateTime) 附近的时间窗内爆破</b>——用已知明文 GIF 头验证 TEA
+                      前两块即可秒级命中。
+                    </p>
+                    <code className="weq-mpack-principle-code">
+                      明文ᵢ = Dec( 密文ᵢ ⊕ 上块中间值 ) ⊕ 上块密文　（腾讯交织链式 TEA，非标准 CBC）
+                    </code>
+                  </div>
+                ) : null}
+              </>
             ) : null}
           </div>
 

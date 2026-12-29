@@ -211,13 +211,19 @@ function GitWall({
     else onPrev?.();
   }
 
-  const monthMarks = useMemo(() => buildMonthMarks(year, grid.length), [year, grid.length]);
+  const monthMarks = useMemo(
+    () =>
+      rollingWindow
+        ? buildRollingMonthMarks(rollingWindow, grid.length)
+        : buildMonthMarks(year, grid.length),
+    [year, grid.length, rollingWindow],
+  );
 
   return (
     <section className="weq-sp-wall weq-report-line" style={{ '--i': 3 } as CSSProperties}>
       <div className="weq-sp-wall-head">
         <p className="weq-sp-wall-title">
-          {allTime ? (yearLabel ?? `${year} 年`) : `${year} 年`}
+          {yearLabel ?? `${year} 年`}
           <span className="weq-sp-wall-sub">我发出的私聊</span>
         </p>
         {allTime && (onPrev || onNext) ? (
@@ -252,8 +258,8 @@ function GitWall({
       >
         <div className="weq-sp-wall-months" aria-hidden>
           {monthMarks.map((mark) => (
-            <span key={mark.month} style={{ left: `${mark.left}%` }}>
-              {mark.month}
+            <span key={mark.key} style={{ left: `${mark.left}%` }}>
+              {mark.label}
             </span>
           ))}
         </div>
@@ -263,6 +269,15 @@ function GitWall({
             // biome-ignore lint/suspicious/noArrayIndexKey: 周列是固定序号，不会重排。
             <div className="weq-sp-wall-col" key={weekIndex} aria-hidden>
               {week.map((cell, dayIndex) => {
+                if (cell.date == null) {
+                  return (
+                    <span
+                      // biome-ignore lint/suspicious/noArrayIndexKey: 一周七格位置即稳定键。
+                      key={dayIndex}
+                      className="weq-sp-wall-cell is-pad"
+                    />
+                  );
+                }
                 const level =
                   cell.count === 0
                     ? 0
@@ -273,7 +288,7 @@ function GitWall({
                     key={dayIndex}
                     className={`weq-sp-wall-cell is-${level}`}
                     data-tooltip={
-                      cell.count > 0 ? `${cell.date}：${cell.count} 条` : (cell.date ?? '')
+                      cell.count > 0 ? `${cell.date}：${cell.count} 条` : `${cell.date}：未发私聊`
                     }
                   />
                 );
@@ -373,15 +388,48 @@ function buildYearGrid(year: number, days: SparkWallDay[]): GridCell[][] {
   return grid;
 }
 
-/** 每个月的首月大致落在第几列，用来在墙顶标 1..12。 */
-function buildMonthMarks(year: number, weekCount: number): Array<{ month: number; left: number }> {
+type MonthMark = { key: string; label: string; left: number };
+
+/** 每个月的首日大致落在第几列，用来在墙顶标 1..12。 */
+function buildMonthMarks(year: number, weekCount: number): MonthMark[] {
   const start = new Date(Date.UTC(year, 0, 1));
   const mondayOffset = (start.getUTCDay() + 6) % 7;
-  const marks: Array<{ month: number; left: number }> = [];
+  const marks: MonthMark[] = [];
   for (let month = 1; month <= 12; month++) {
     const dayOfYear = Math.floor((Date.UTC(year, month - 1, 1) - start.getTime()) / 86_400_000);
     const week = Math.floor((dayOfYear + mondayOffset) / 7);
-    marks.push({ month, left: (week / Math.max(1, weekCount)) * 100 });
+    marks.push({
+      key: `${year}-${month}`,
+      label: String(month),
+      left: (week / Math.max(1, weekCount)) * 100,
+    });
+  }
+  return marks;
+}
+
+/** 滚动窗口（近 12 个月）的月份标尺：按窗口真实起止月份顺序排布。 */
+function buildRollingMonthMarks(
+  window: { fromYear: number; fromMonth: number; toYear: number; toMonth: number },
+  weekCount: number,
+): MonthMark[] {
+  const start = new Date(Date.UTC(window.fromYear, window.fromMonth - 1, 1));
+  const mondayOffset = (start.getUTCDay() + 6) % 7;
+  const marks: MonthMark[] = [];
+  let y = window.fromYear;
+  let m = window.fromMonth;
+  while (y < window.toYear || (y === window.toYear && m <= window.toMonth)) {
+    const dayOffset = Math.floor((Date.UTC(y, m - 1, 1) - start.getTime()) / 86_400_000);
+    const week = Math.floor((dayOffset + mondayOffset) / 7);
+    marks.push({
+      key: `${y}-${m}`,
+      label: String(m),
+      left: (week / Math.max(1, weekCount)) * 100,
+    });
+    m += 1;
+    if (m > 12) {
+      m = 1;
+      y += 1;
+    }
   }
   return marks;
 }

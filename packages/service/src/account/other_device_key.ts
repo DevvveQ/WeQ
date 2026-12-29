@@ -38,7 +38,7 @@ export async function fetchOtherDeviceDatabaseKey(
   { success: true; key: string; pid: number; uin: string } | { success: false; error: string }
 > {
   if (!options.enabled)
-    return { success: false, error: '完全离线模式已开启，未请求其他设备密钥。' };
+    return { success: false, error: '当前未启用 QQ 在线能力，未请求其他设备密钥。' };
   const context = options.context ?? createOtherDeviceKeyContext();
   let instances: OtherDeviceInstance[];
   try {

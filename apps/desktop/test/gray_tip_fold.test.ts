@@ -158,8 +158,8 @@ const antiRecallIntercept = (id: string) =>
   });
 
 describe('连续灰条折叠偏好与设备来源保护', () => {
-  it('默认关闭且默认阈值为 3，校验范围 2–50', () => {
-    expect(preferenceDefaults.collapseConsecutiveGrayTips).toBe(false);
+  it('默认开启且默认阈值为 3，校验范围 2–50', () => {
+    expect(preferenceDefaults.collapseConsecutiveGrayTips).toBe(true);
     expect(preferenceDefaults.collapseGrayTipsThreshold).toBe(3);
     expect(() => validatePreferencePatch({ collapseConsecutiveGrayTips: true })).not.toThrow();
     expect(() => validatePreferencePatch({ collapseGrayTipsThreshold: 2 })).not.toThrow();

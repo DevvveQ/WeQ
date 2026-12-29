@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useRef,
   useState,
@@ -14,6 +15,7 @@ import { Odometer } from '../Odometer';
 import { useReportView } from '../reportContext';
 import { AvatarPicture } from '../../../components/AvatarPicture';
 import { avatarFromGroupCode } from '../../../lib/avatarResolver';
+import { topSurface } from '../../../lib/surfaceEscape';
 
 function fmt(n: number): string {
   return new Intl.NumberFormat('zh-CN').format(n);
@@ -33,9 +35,9 @@ const WHEEL_IDLE_MS = 260;
 const DRAG_STEP = 36;
 
 /**
- * 我的主场 —— 这一页现在回答的是「你把话留给了哪些群」：前 8 个群做成一条
- * **没有边界的轮盘**，卡片从画面左右边缘进出。向下滚动先转轮盘，转到最后一
- * 张后再滚才翻到下一页（由报告舞台的翻页守卫完成）。
+ * 我的主场 —— 这一页回答「你把话留给了哪些群」：前 8 个群做成一条无边界轮盘，
+ * 卡片从画面左右边缘进出。垂直滚轮与上下方向键直接正常翻页；轮盘切换通过点击卡片、
+ * 底部圆点、水平拖动、横向滚轮或左右方向键完成。
  *
  * 冠军群仍然保留「主场的仪式感」：第一张卡片带群等级 / 头衔这些签名信息，
  * 其余卡片只讲数字与一年内的周曲线。
@@ -68,8 +70,10 @@ export function HomePage({ page, data, active }: ReportPageProps<HomePageData>):
     }))
     .slice(0, 8);
 
-  const { registerPageGuard, homeCardIndex } = useReportView();
+  const { homeCardIndex } = useReportView();
   const [wheel, setWheel] = useState(() => homeCardIndex.current);
+  /** 页面内切换过卡片后关闭 Odometer 重播，避免切卡时闪出无关大数。 */
+  const [hasSwitched, setHasSwitched] = useState(false);
   const cardCount = cards.length;
   const activeIndex = Math.min(wheel, Math.max(0, cardCount - 1));
   const indexRef = useRef(activeIndex);
@@ -82,38 +86,58 @@ export function HomePage({ page, data, active }: ReportPageProps<HomePageData>):
   } | null>(null);
   const suppressClickRef = useRef(false);
 
+  const selectCard = useCallback(
+    (next: number) => {
+      const clamped = Math.max(0, Math.min(Math.max(0, cardCount - 1), next));
+      if (clamped !== indexRef.current) {
+        setHasSwitched(true);
+        setWheel(clamped);
+      }
+    },
+    [cardCount],
+  );
+
   useEffect(() => {
-    if (active) homeCardIndex.current = activeIndex;
+    if (!active) {
+      setHasSwitched(false);
+      return;
+    }
+    homeCardIndex.current = activeIndex;
   }, [active, activeIndex, homeCardIndex]);
 
   useEffect(() => {
     setWheel((current) => Math.min(current, Math.max(0, cardCount - 1)));
   }, [cardCount]);
 
-  // 键盘 / 竖向滑动经过报告舞台的 guard：一次手势转一格，转到边界才放行翻页。
-  // 只有当前页能注册，退场页的守卫需要立即释放。
+  // 左右方向键切换轮盘卡片；上下方向键与垂直滚轮留给舞台正常翻页。
   useEffect(() => {
     if (!active || cardCount <= 1) return undefined;
-    return registerPageGuard((direction) => {
-      const current = indexRef.current;
-      if (direction > 0 && current < cardCount - 1) {
-        setWheel(current + 1);
-        return true;
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+      if (
+        event.defaultPrevented ||
+        topSurface(document) ||
+        (event.target instanceof Element &&
+          event.target.closest('input, textarea, select, [contenteditable="true"]'))
+      ) {
+        return;
       }
-      if (direction < 0 && current > 0) {
-        setWheel(current - 1);
-        return true;
-      }
-      return false;
-    });
-  }, [active, registerPageGuard, cardCount]);
+      const delta = event.key === 'ArrowRight' ? 1 : -1;
+      const next = Math.max(0, Math.min(cardCount - 1, indexRef.current + delta));
+      if (next === indexRef.current) return;
+      event.preventDefault();
+      selectCard(next);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [active, cardCount, selectCard]);
 
   /**
-   * 滚轮：在轮盘内部先把这一甩吃掉；转到边界后**不再 stopPropagation**，
-   * 让报告舞台拿到后续滚动去翻页。这与舞台自己的「一甩一页」判定互补。
+   * 仅响应横向滚轮（触控板左右滑）转动轮盘；纵向滚轮直接交给舞台翻页。
    */
   const onWheel = (event: ReactWheelEvent<HTMLDivElement>): void => {
     if (cardCount <= 1) return;
+    if (Math.abs(event.deltaX) <= Math.abs(event.deltaY)) return;
     const now = performance.now();
     const gesture = wheelGesture.current;
     if (now - gesture.lastAt > WHEEL_IDLE_MS) {
@@ -126,7 +150,7 @@ export function HomePage({ page, data, active }: ReportPageProps<HomePageData>):
       event.stopPropagation();
       return;
     }
-    gesture.acc += event.deltaY;
+    gesture.acc += event.deltaX;
     if (Math.abs(gesture.acc) < WHEEL_STEP) {
       event.stopPropagation();
       return;
@@ -135,14 +159,11 @@ export function HomePage({ page, data, active }: ReportPageProps<HomePageData>):
     const direction = gesture.acc > 0 ? 1 : -1;
     gesture.acc = 0;
     const current = indexRef.current;
-    const atEdge = direction > 0 ? current >= cardCount - 1 : current <= 0;
-    if (atEdge) {
-      // 到底了：放给舞台，继续滚就翻页。
-      return;
-    }
+    const next = Math.max(0, Math.min(cardCount - 1, current + direction));
+    if (next === current) return;
     gesture.fired = true;
     event.stopPropagation();
-    setWheel(current + direction);
+    selectCard(next);
   };
 
   const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>): void => {
@@ -177,7 +198,7 @@ export function HomePage({ page, data, active }: ReportPageProps<HomePageData>):
     if (Math.abs(dx) < DRAG_STEP) return;
     const current = indexRef.current;
     const next = dx < 0 ? current + 1 : current - 1;
-    setWheel(Math.max(0, Math.min(cardCount - 1, next)));
+    selectCard(next);
   };
 
   const trackStyle = {
@@ -239,7 +260,7 @@ export function HomePage({ page, data, active }: ReportPageProps<HomePageData>):
                           suppressClickRef.current = false;
                           return;
                         }
-                        setWheel(index);
+                        selectCard(index);
                       }}
                     >
                       <div className="weq-home-wheel-top">
@@ -253,7 +274,11 @@ export function HomePage({ page, data, active }: ReportPageProps<HomePageData>):
                         </span>
                       </div>
 
-                      <strong className="weq-home-wheel-name" title={card.groupName}>
+                      <strong
+                        className="weq-home-wheel-name"
+                        title={card.groupName}
+                        data-privacy-sensitive
+                      >
                         {card.groupName}
                       </strong>
 
@@ -261,7 +286,7 @@ export function HomePage({ page, data, active }: ReportPageProps<HomePageData>):
                         <Odometer
                           value={card.sentCount}
                           active={active && isActive}
-                          instant={!isActive}
+                          instant={!isActive || hasSwitched}
                           className="weq-home-wheel-number weq-number"
                           durationMs={1300}
                         />
@@ -269,7 +294,7 @@ export function HomePage({ page, data, active }: ReportPageProps<HomePageData>):
                           <b>条</b>
                           <i>发言</i>
                         </span>
-                        <span className="weq-home-wheel-share">{share}% 的群聊</span>
+                        <span className="weq-home-wheel-share">占群发言 {share}%</span>
                       </p>
 
                       <div className="weq-home-wheel-spark" aria-hidden>
@@ -311,15 +336,24 @@ export function HomePage({ page, data, active }: ReportPageProps<HomePageData>):
               className="weq-home-wheel-caption weq-report-line"
               style={{ '--i': 3 } as CSSProperties}
             >
-              <span className="weq-home-wheel-dots" aria-hidden>
+              <span className="weq-home-wheel-dots" role="group" aria-label="切换群聊卡片">
                 {cards.map((card, index) => (
-                  <i key={card.groupCode} data-on={index === activeIndex ? 'yes' : 'no'} />
+                  <button
+                    // biome-ignore lint/suspicious/noArrayIndexKey: 轮盘顺序稳定，群号可能因缓存数据缺失而重复
+                    key={`${card.groupCode}:${index}`}
+                    type="button"
+                    className="weq-home-wheel-dot"
+                    data-on={index === activeIndex ? 'yes' : 'no'}
+                    aria-label={`查看第 ${index + 1} 个群：${card.groupName}`}
+                    aria-pressed={index === activeIndex}
+                    onClick={() => selectCard(index)}
+                  />
                 ))}
               </span>
               <span>
                 {String(activeIndex + 1).padStart(2, '0')} / {String(cards.length).padStart(2, '0')}
               </span>
-              <span className="weq-home-wheel-hint">滚动转动轮盘，到底继续向下翻页</span>
+              <span className="weq-home-wheel-hint">点击卡片、圆点，或左右拖动 / 方向键切换</span>
             </div>
           </>
         ) : (

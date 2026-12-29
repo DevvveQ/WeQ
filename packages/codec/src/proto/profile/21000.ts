@@ -12,7 +12,7 @@
  *         #31015 smallIcon 小图标 URL(文件名首段=视觉等级)
  *         #31019 iconTpl   图标 URL 模板 {level}_{sub}_{style}_{size}
  *         #31024 type      类型名(pat/spray/…)
- *         #31012 幸运词等皮肤子块(mysteriousCharacter)
+ *         #31012 幸运字符等皮肤子块(mysteriousCharacter)
  *           #20602 imageUrl  素材 URL
  *           #20606 name      名称(如 Mangata)
  *           #20607 iconUrl   素材 URL
@@ -59,7 +59,7 @@
 
 import { ProtoField, ScalarType } from '../../core';
 
-/** #22003/#31000/#31012 —— 互动标识的皮肤/主题子块(幸运词等)。 */
+/** #22003/#31000/#31012 —— 互动标识的皮肤/主题子块(幸运字符等)。 */
 export const InteractMarkSkinWire = {
   /** #20602: 素材图片 URL。 */
   imageUrl: ProtoField(20602, ScalarType.STRING, { optional: true }),
@@ -79,7 +79,7 @@ export const InteractMarkWire = {
   iconTemplate: ProtoField(31019, ScalarType.STRING, { optional: true }),
   /** #31024: 类型名(pat/spray/friend_tree/fire/…)。 */
   type: ProtoField(31024, ScalarType.STRING, { optional: true }),
-  /** #31012: 皮肤/主题子块(幸运词 mysteriousCharacter 的款名与素材)。 */
+  /** #31012: 皮肤/主题子块(幸运字符 mysteriousCharacter 的款名与素材)。 */
   skin: ProtoField(31012, () => InteractMarkSkinWire, { optional: true }),
 };
 

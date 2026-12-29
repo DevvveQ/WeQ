@@ -377,12 +377,12 @@ describe('主页显示与偏好', () => {
   it('有个性标签仍显示一言，三个开关独立生效', () => {
     const view = mount(ChatHome);
     try {
-      expect(view.host.querySelector('[data-tags="1"]')).not.toBeNull();
+      expect(view.host.querySelectorAll('.weq-home-tag')).toHaveLength(1);
       expect(view.host.querySelector('h1')).not.toBeNull();
       expect(view.host.textContent).toContain('今天也要开心');
       fixture.home = { ...fixture.home, showTags: false, showGreeting: false };
       view.render();
-      expect(view.host.querySelector('[data-tags="0"]')).not.toBeNull();
+      expect(view.host.querySelectorAll('.weq-home-tag')).toHaveLength(0);
       expect(view.host.querySelector('h1')).toBeNull();
       expect(view.host.textContent).toContain('今天也要开心');
       fixture.home = { ...fixture.home, showHitokoto: false };

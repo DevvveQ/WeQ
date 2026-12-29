@@ -40,12 +40,21 @@ vi.mock('../src/renderer/src/im-template/template/primitives', async (importOrig
   };
 });
 const groupEventsEnabledMock = vi.hoisted(() => ({ value: true }));
+const groupJoinManagementQuery = vi.hoisted(() => vi.fn(() => ({ data: undefined })));
+const accountAccessState = vi.hoisted(() => ({
+  config: undefined as { uin: string; configId: string } | undefined,
+  access: undefined as { qqOnline: boolean; attachEnabled: boolean } | undefined,
+}));
+vi.mock('../src/renderer/src/state/view', () => ({
+  useViewState: (select: (state: { openedUin: string | null }) => unknown) =>
+    select({ openedUin: accountAccessState.config?.uin ?? null }),
+}));
 vi.mock('../src/renderer/src/trpc/client', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../src/renderer/src/trpc/client')>()),
   trpc: {
     account: {
-      getAccountConfig: { useQuery: () => ({ data: undefined }) },
-      getGroupAlbumAccessState: { useQuery: () => ({ data: undefined }) },
+      getAccountConfig: { useQuery: () => ({ data: accountAccessState.config }) },
+      getGroupAlbumAccessState: { useQuery: () => ({ data: accountAccessState.access }) },
       groupEvents: {
         getGroupSettings: {
           useQuery: () => ({
@@ -55,7 +64,7 @@ vi.mock('../src/renderer/src/trpc/client', async (importOriginal) => ({
         onJob: { useSubscription: () => undefined },
       },
       qqActions: {
-        groupJoinManagement: { useQuery: () => ({ data: undefined }) },
+        groupJoinManagement: { useQuery: groupJoinManagementQuery },
         groupSelectedTags: { useQuery: () => ({}) },
       },
       contactMetrics: {
@@ -401,11 +410,13 @@ describe('群资料面板', () => {
     act(() => trigger.click());
     const menu = document.querySelector('[role="dialog"][aria-label="排序"]')!;
     const options = [...menu.querySelectorAll<HTMLButtonElement>('[role="option"]')];
-    expect(options.slice(0, 5).map((option) => option.dataset.value)).toEqual([
+    expect(options.slice(0, 7).map((option) => option.dataset.value)).toEqual([
       'displayName',
       'joinedAt',
       'lastSpeakAt',
       'memberLevel',
+      'globalGroupLevel',
+      'globalGroupPoint',
       'remark',
     ]);
     act(() => options[2]!.click());
@@ -458,7 +469,7 @@ describe('群资料面板', () => {
         .find((button) => button.textContent === '拼音 Z–A')!
         .click(),
     );
-    expect(values()).toEqual(['Bob', 'Alice']);
+    expect(values()).toEqual(['昵称：Bob', '昵称：Alice']);
 
     open('clone-2');
     showSort();
@@ -467,7 +478,66 @@ describe('群资料面板', () => {
     open('clone-1');
     showSort();
     expect(selectedSort()).toBe('昵称');
-    expect(values()).toEqual(['Bob', 'Alice']);
+    expect(values()).toEqual(['昵称：Bob', '昵称：Alice']);
+  });
+  it('按备注排序时合并与名片差异重复的副行，按其他字段排序保留双副行并归组右侧徽标', () => {
+    const members = [
+      {
+        ...CONVERSATION.members[0],
+        id: 'uid-diff',
+        displayName: '孤影残歌_',
+        card: '孤影残歌_',
+        remark: '影歌（04.3.14）',
+        nick: '孤影残歌_',
+        role: 'admin',
+        levelName: '夏日',
+        honorIds: [2],
+      },
+    ];
+    mountPanel(undefined, undefined, {
+      conversation: { ...CONVERSATION, members },
+      memberOrder: {
+        options: GROUP_MEMBER_SORTS,
+        sort: 'remark',
+        descending: false,
+        details: new Map([['uid-diff', { text: '好友备注：影歌（04.3.14）' }]]),
+        onSort: vi.fn(),
+        onDirection: vi.fn(),
+      },
+    });
+    const remarkRow = document.querySelector('.group-info-member-row')!;
+    expect(remarkRow.classList.contains('has-submeta')).toBe(true);
+    expect(remarkRow.classList.contains('has-sort-detail')).toBe(false);
+    expect(remarkRow.querySelector('.weq-member-name-diff')?.textContent).toBe(
+      '好友备注：影歌（04.3.14）',
+    );
+    expect(remarkRow.querySelector('.weq-directory-sort-detail')).toBeNull();
+    const badgeGroup = remarkRow.querySelector('.weq-member-row-badges')!;
+    expect([...badgeGroup.querySelectorAll('small')].map((el) => el.textContent)).toEqual([
+      '群聊之火',
+      '管理员',
+    ]);
+
+    mountPanel(undefined, undefined, {
+      conversation: { ...CONVERSATION, members },
+      memberOrder: {
+        options: GROUP_MEMBER_SORTS,
+        sort: 'joinedAt',
+        descending: true,
+        details: new Map([['uid-diff', { text: '2024-03-14 10:00' }]]),
+        onSort: vi.fn(),
+        onDirection: vi.fn(),
+      },
+    });
+    const joinedRow = [...document.querySelectorAll('.group-info-member-row')].at(-1)!;
+    expect(joinedRow.classList.contains('has-submeta')).toBe(true);
+    expect(joinedRow.classList.contains('has-sort-detail')).toBe(true);
+    expect(joinedRow.querySelector('.weq-member-name-diff')?.textContent).toBe(
+      '好友备注：影歌（04.3.14）',
+    );
+    expect(joinedRow.querySelector('.weq-directory-sort-detail')?.textContent).toBe(
+      '2024-03-14 10:00',
+    );
   });
   it('合成群不提供真实群的等级查询入口', () => {
     mountPanel(undefined, undefined, { conversation: { ...CONVERSATION, generated: true } });
@@ -546,19 +616,12 @@ describe('群资料面板', () => {
       onOpenEssence: vi.fn(),
       onOpenAlbums: vi.fn(),
       onOpenFiles: vi.fn(),
-      onOpenLuckyWord: vi.fn(),
       onOpenGroupEvents: openEvents,
     });
     const buttons = [
       ...document.querySelectorAll<HTMLButtonElement>('.weq-group-content-actions button'),
     ];
-    expect(buttons.map((button) => button.textContent)).toEqual([
-      '精华',
-      '相册',
-      '文件',
-      '打卡',
-      '幸运词',
-    ]);
+    expect(buttons.map((button) => button.textContent)).toEqual(['精华', '相册', '文件', '打卡']);
     act(() => buttons[3]!.click());
     expect(openSign).toHaveBeenCalledOnce();
     expect(openSign).toHaveBeenLastCalledWith(buttons[3]);
@@ -577,6 +640,48 @@ describe('群资料面板', () => {
       expect(document.querySelector('.weq-group-weq-card')).toBeNull();
     } finally {
       groupEventsEnabledMock.value = true;
+    }
+  });
+  it('侧栏与已退出群的完整资料均不发起在线入群验证查询，完整资料保留本地入群问题', () => {
+    groupJoinManagementQuery.mockClear();
+    accountAccessState.config = { uin: '10001', configId: 'source-a' };
+    accountAccessState.access = { qqOnline: true, attachEnabled: true };
+    try {
+      mountPanel(undefined, undefined, {
+        layout: 'sidebar',
+        conversation: {
+          ...CONVERSATION,
+          id: '123456',
+          group: { ...CONVERSATION.group, membershipKnown: true, listed: true },
+        },
+      });
+      expect(groupJoinManagementQuery).toHaveBeenLastCalledWith(
+        expect.objectContaining({ groupId: 123456 }),
+        expect.objectContaining({ enabled: false }),
+      );
+
+      groupJoinManagementQuery.mockClear();
+      mountPanel(undefined, undefined, {
+        layout: 'profile',
+        conversation: {
+          ...CONVERSATION,
+          id: '123456',
+          group: {
+            ...CONVERSATION.group,
+            membershipKnown: true,
+            listed: false,
+            entranceQ: '旧问题',
+          },
+        },
+      });
+      expect(groupJoinManagementQuery).toHaveBeenLastCalledWith(
+        expect.objectContaining({ groupId: 123456 }),
+        expect.objectContaining({ enabled: false }),
+      );
+      expect(metaRow('入群问题')?.querySelector('strong')?.textContent).toBe('旧问题');
+    } finally {
+      accountAccessState.config = undefined;
+      accountAccessState.access = undefined;
     }
   });
 });

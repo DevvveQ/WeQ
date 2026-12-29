@@ -48,7 +48,12 @@ import type { SalvageSkippedRange } from '@weq/native';
 import type { MsgSalvageSource, MsgService, RenderGroupMsg, RenderC2cMsg } from '../msg';
 import type { GapFetchedMessage } from '../gap_history';
 import type { ConvKind, ExportedMessage, ExportTimeRange } from './types';
-import { compileMessageFilter, messageSelectionKey } from '../message_filter';
+import {
+  evaluateMessageFilter,
+  messageSelectionKey,
+  type MessageFilterContext,
+} from '../message_filter';
+import { MessageExclusionTracker, type MessageExclusionStats } from '../bot_detection';
 import { expandForwards } from './forward_expand';
 
 /** 允许分块容错续读的最低宽容级别（跳过数据必须由用户授权）。 */
@@ -169,6 +174,10 @@ export interface IterateOptions {
    * 不传则整条链路与以前完全一样（也不会去读任何宽容设置）。
    */
   salvage?: SalvageSourceOptions;
+  /** 可选机器人来源上下文，供 `excludeBots` / `excludeBotSources` / `onlyBotSources` 使用。 */
+  filterContext?: MessageFilterContext;
+  /** 可选过滤统计回调：分别汇报去重丢弃条数与主动排除机器人条数。 */
+  onExclusionStats?: (stats: MessageExclusionStats) => void;
 }
 
 const DEFAULT_PAGE_SIZE = 2000;
@@ -255,15 +264,19 @@ async function* roamMessageStream(
   yield* adapted;
 }
 
-/** 合并后按 msgId 去重：本地 DB 行（先到）优先，漫游重复副本丢弃。 */
+/** 合并后按 msgId 去重：本地 DB 行（先到）优先，漫游重复副本丢弃并单独计入重复计数。 */
 async function* dedupeByMsgId<T extends { msgId: bigint }>(
   source: AsyncGenerator<T>,
   identity: (message: T) => string | null = (message) => String(message.msgId),
+  tracker?: MessageExclusionTracker,
 ): AsyncGenerator<T> {
   const seen = new Set<string>();
   for await (const m of source) {
     const key = identity(m) ?? m.msgId.toString();
-    if (seen.has(key)) continue;
+    if (seen.has(key)) {
+      tracker?.recordDuplicate();
+      continue;
+    }
     seen.add(key);
     yield m;
   }
@@ -282,7 +295,9 @@ export async function* iterateGroupMessages(
   opts: IterateOptions = {},
 ): AsyncGenerator<RenderGroupMsg> {
   const pageSize = opts.pageSize ?? DEFAULT_PAGE_SIZE;
-  const matches = compileMessageFilter(msgs.exportFilter);
+  const filterContext = opts.filterContext ?? msgs.exportFilterContext;
+  const onExclusionStats = opts.onExclusionStats ?? msgs.onExportExclusionStats;
+  const tracker = onExclusionStats ? new MessageExclusionTracker() : undefined;
   const salvage = opts.salvage ?? msgs.salvage;
   let merged: AsyncGenerator<RenderGroupMsg> =
     msgs.exportGroupMessages?.(groupCode, pageSize) ??
@@ -294,29 +309,61 @@ export async function* iterateGroupMessages(
     merged = mergeBySendTime(merged, roamMessageStream('group', groupCode, opts.roam));
   }
   const deduped = opts.roam
-    ? dedupeByMsgId(merged, msgs.exportFilter?.messageIds ? messageSelectionKey : undefined)
-    : merged;
-  const selected = selectMessages(deduped, msgs, opts.range, matches, 'group');
-  yield* msgs.exportJournal
-    ? msgs.exportJournal.capture(selected, async (row) =>
-        expandForwards(msgs, 'group', toExportedMessage(row)),
+    ? dedupeByMsgId(
+        merged,
+        msgs.exportFilter?.messageIds ? messageSelectionKey : undefined,
+        tracker,
       )
-    : selected;
+    : merged;
+  const selected = selectMessages(deduped, msgs, opts.range, filterContext, 'group', tracker);
+  try {
+    yield* msgs.exportJournal
+      ? msgs.exportJournal.capture(selected, async (row) =>
+          expandForwards(msgs, 'group', toExportedMessage(row)),
+        )
+      : selected;
+  } finally {
+    if (tracker && onExclusionStats) onExclusionStats(tracker.snapshot());
+  }
 }
 
 async function* selectMessages<T extends RenderGroupMsg | RenderC2cMsg>(
   source: AsyncGenerator<T>,
   msgs: MsgService,
   range: ExportTimeRange | undefined,
-  matches: (message: T) => boolean,
+  filterContext: MessageFilterContext | undefined,
   kind: ConvKind,
+  tracker?: MessageExclusionTracker,
 ): AsyncGenerator<T> {
+  const filter = msgs.exportFilter;
+  const selectedIds = filter?.messageIds ? new Set(filter.messageIds) : undefined;
+  const selectedSenders = filter?.senders ? new Set(filter.senders) : undefined;
   for await (const message of source) {
     msgs.exportSignal?.throwIfAborted();
-    if (withinRange(Number(message.sendTime), range) && matches(message)) {
-      if (!msgs.exportJournal) await expandForwards(msgs, kind, toExportedMessage(message));
-      yield message;
+    if (!withinRange(Number(message.sendTime), range)) {
+      tracker?.recordExcludedOther();
+      continue;
     }
+    const evaluated = evaluateMessageFilter(
+      message,
+      filter,
+      selectedIds,
+      selectedSenders,
+      filterContext,
+    );
+    if (!evaluated.matched) {
+      if (evaluated.reason === 'bot-excluded' && evaluated.botClassification) {
+        const senderKey =
+          message.senderUid || (message.senderUin > 0n ? `uin:${message.senderUin}` : 'unknown');
+        tracker?.recordExcludedBot(senderKey, evaluated.botClassification);
+      } else {
+        tracker?.recordExcludedOther();
+      }
+      continue;
+    }
+    tracker?.recordRetained();
+    if (!msgs.exportJournal) await expandForwards(msgs, kind, toExportedMessage(message));
+    yield message;
   }
 }
 
@@ -409,9 +456,14 @@ export async function* iterateC2cMessages(
   peerUid: string,
   opts: IterateOptions = {},
 ): AsyncGenerator<RenderC2cMsg> {
-  if (msgs.exportFilter?.messageIds?.length === 0) return;
+  const filterContext = opts.filterContext ?? msgs.exportFilterContext;
+  const onExclusionStats = opts.onExclusionStats ?? msgs.onExportExclusionStats;
+  const tracker = onExclusionStats ? new MessageExclusionTracker() : undefined;
+  if (msgs.exportFilter?.messageIds?.length === 0) {
+    if (tracker && onExclusionStats) onExclusionStats(tracker.snapshot());
+    return;
+  }
   const pageSize = opts.pageSize ?? DEFAULT_PAGE_SIZE;
-  const matches = compileMessageFilter(msgs.exportFilter);
   const salvage = opts.salvage ?? msgs.salvage;
   let merged: AsyncGenerator<RenderC2cMsg> =
     msgs.exportC2cMessages?.(peerUid, pageSize) ??
@@ -423,14 +475,22 @@ export async function* iterateC2cMessages(
     merged = mergeBySendTime(merged, roamMessageStream('c2c', peerUid, opts.roam));
   }
   const deduped = opts.roam
-    ? dedupeByMsgId(merged, msgs.exportFilter?.messageIds ? messageSelectionKey : undefined)
-    : merged;
-  const selected = selectMessages(deduped, msgs, opts.range, matches, 'c2c');
-  yield* msgs.exportJournal
-    ? msgs.exportJournal.capture(selected, async (row) =>
-        expandForwards(msgs, 'c2c', toExportedMessage(row)),
+    ? dedupeByMsgId(
+        merged,
+        msgs.exportFilter?.messageIds ? messageSelectionKey : undefined,
+        tracker,
       )
-    : selected;
+    : merged;
+  const selected = selectMessages(deduped, msgs, opts.range, filterContext, 'c2c', tracker);
+  try {
+    yield* msgs.exportJournal
+      ? msgs.exportJournal.capture(selected, async (row) =>
+          expandForwards(msgs, 'c2c', toExportedMessage(row)),
+        )
+      : selected;
+  } finally {
+    if (tracker && onExclusionStats) onExclusionStats(tracker.snapshot());
+  }
 }
 
 /** C2c seq cursor (`40003 > lastSeq`): all messages that carry a real seq. */
@@ -553,8 +613,7 @@ async function* selectFeedMessages(
   range: ExportTimeRange | undefined,
   kind: 'official' | 'service',
 ): AsyncGenerator<RenderC2cMsg> {
-  const filter = compileMessageFilter(msgs.exportFilter);
-  const selected = selectMessages(source, msgs, range, filter, kind);
+  const selected = selectMessages(source, msgs, range, undefined, kind);
   yield* msgs.exportJournal
     ? msgs.exportJournal.capture(selected, async (row) =>
         expandForwards(msgs, kind, toExportedMessage(row)),

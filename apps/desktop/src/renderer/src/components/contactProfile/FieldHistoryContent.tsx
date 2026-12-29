@@ -55,6 +55,14 @@ export function FieldHistoryContent({
           return (
             <li key={row.id}>
               <div className="weq-field-record-time">
+                {row.time_kind === 'evidenced' && typeof row.evidenced_at === 'number' ? (
+                  <small className="weq-field-evidenced-time">
+                    实证时间{' '}
+                    <span className="weq-number weq-number-inherit">
+                      {preciseTimeFormatter.format(row.evidenced_at)}
+                    </span>
+                  </small>
+                ) : null}
                 <time dateTime={new Date(row.first_at).toISOString()}>
                   观察于{' '}
                   {
@@ -71,6 +79,16 @@ export function FieldHistoryContent({
                         {preciseTimeFormatter.format(row.last_at)}
                       </span>
                     }
+                  </small>
+                ) : null}
+                {row.time_kind === 'observed_window' &&
+                typeof row.previous_last_at === 'number' &&
+                row.previous_last_at < row.first_at ? (
+                  <small className="weq-field-observed-window">
+                    上次观察{' '}
+                    <span className="weq-number weq-number-inherit">
+                      {preciseTimeFormatter.format(row.previous_last_at)}
+                    </span>
                   </small>
                 ) : null}
               </div>

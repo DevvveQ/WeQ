@@ -294,7 +294,7 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
     id: 'overview-presets',
     section: 'overview',
     label: '设置预设',
-    aliases: ['亲切', '极客'],
+    aliases: ['极客', '亲切'],
     from: ['overview'],
   },
   { id: 'notification-events', section: 'global', label: '事件通知', from: ['global'] },
@@ -501,6 +501,11 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
       id: `contact-card-${key}`,
       section: 'contact-card',
       label,
+      ...(key === 'globalGroupLevel'
+        ? { aliases: ['全局群等级'] }
+        : key === 'globalGroupPoint'
+          ? { aliases: ['全局群积分'] }
+          : {}),
       from: ['contact-card'],
     }),
   ),
@@ -939,6 +944,16 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
         '内网穿透',
       ],
       ['remote-pairing', 'remote', '配对新设备', '配对手机', '设备配对', '手机配对', '配对二维码'],
+      [
+        'remote-download',
+        'remote',
+        '获取 WeQ Remote 客户端',
+        '下载 WeQ Remote',
+        '手机客户端下载',
+        '扫码下载',
+        'APK',
+        'IPA',
+      ],
       ['remote-devices', 'remote', '已配对设备', '已配对手机', '设备授权', '撤销设备授权'],
     ] as const
   ).map(

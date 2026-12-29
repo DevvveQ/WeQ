@@ -104,9 +104,9 @@ try {
         await openSetting('高级工具');
         assert.deepEqual(
           await page.locator('.weq-settings-body .weq-set-card-title').allTextContents(),
-          ['QQNT 抓包', '通话抓包', '签名器（wrapper.node）', 'Protobuf / JCE 逆向'],
+          ['WeQ 已读记录', '签名器（wrapper.node）', '抓包', 'Protobuf / JCE 逆向', '账号测试配置'],
         );
-        await checkButton('qqnt-capture', '打开抓包', 'QQNT 抓包', 'capture');
+        await checkButton('qqnt-capture', '打开抓包', '抓包', 'capture');
         if (output)
           await page.screenshot({ path: resolve(output, `capture-${width}-${theme}.png`) });
         if (advancedOnly) {

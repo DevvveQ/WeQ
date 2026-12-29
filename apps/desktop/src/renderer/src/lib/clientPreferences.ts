@@ -421,7 +421,10 @@ export function effectiveDisplaySettings<T extends object>(settings: T): T {
     if (MESSAGE_META_DISPLAY_KEYS.some((modeKey) => modeKey === key)) {
       if (key in shared || pending.has(key))
         Object.assign(result, {
-          [key]: normalizeMessageMetaDisplayMode(preferenceValue(key)),
+          [key]: normalizeMessageMetaDisplayMode(
+            preferenceValue(key),
+            preferenceDefaults[key] as 'off' | 'hover' | 'always',
+          ),
         });
       else if (key in result)
         Object.assign(result, {

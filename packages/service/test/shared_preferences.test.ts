@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 import { configFixture } from './support/user_config';
 import {
   normalizedSharedPreferences,
+  normalizeSharedGroupEventsPreferences,
   sharedPreferencePersistence,
 } from '../src/common/shared_preferences';
 import { JsonStore } from '../src/common/json_store';
@@ -24,6 +25,14 @@ function save(root: string, name: string, value: unknown) {
 }
 
 describe('统一设置来源', () => {
+  it('群聊事件空配置默认开启，旧版缺失 enabled 的非空共享配置迁移保持关闭', () => {
+    expect(normalizeSharedGroupEventsPreferences({}).enabled).toBe(true);
+    expect(normalizeSharedGroupEventsPreferences({ analysisMode: 'auto' }).enabled).toBe(false);
+    expect(
+      normalizedSharedPreferences({ groupEvents: { analysisMode: 'auto' } }).groupEvents.enabled,
+    ).toBe(false);
+  });
+
   it('防撤回灰条与本人自撤开关默认开启，明确保存的关闭保持不变', () => {
     expect(normalizedSharedPreferences({}).antiRecall).toMatchObject({
       recallTip: true,
@@ -42,7 +51,7 @@ describe('统一设置来源', () => {
       showGroupMemberName: true,
       showGroupMemberLevel: true,
       showGroupMemberTitle: true,
-      autoMentionOnQuote: true,
+      autoMentionOnQuote: false,
       backspaceRemovesQuote: true,
     };
     expect(snapshotWeqSettings(f.service.getSettings()).sharedPreferences.client).toMatchObject(
@@ -110,7 +119,7 @@ describe('统一设置来源', () => {
     });
     expect(f.service.getSharedPreference('mail').mailNotifications).toBeUndefined();
     expect(f.service.getSettings().notificationEvents.mail).toEqual({
-      banner: false,
+      banner: true,
       system: true,
     });
     expect(f.service.getSharedPreference('dress')).toMatchObject({

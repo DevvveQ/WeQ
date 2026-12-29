@@ -1,9 +1,10 @@
 import { lazy, Suspense, useState, useEffect } from 'react';
 import { ChevronRight } from 'lucide-react';
-import type { ContactCardSettings } from '@weq/service/contact-card';
+import { contactCardFieldHint, type ContactCardSettings } from '@weq/service/contact-card';
 import type { ProfilePerson } from '../../hooks/useContactCard';
 import type { HistoryTarget } from '../../../../shared/person_history';
 import { DeferredSurfaceLoading } from '../DeferredSurfaceLoading';
+import { FieldHintIcon } from '../FieldHintIcon';
 import { ContactSection } from './ContactRow';
 
 const HistoryDialog = lazy(() => import('./PersonHistoryDialog'));
@@ -35,27 +36,29 @@ export function PersonHistory({
     <ContactSection title="历史记录">
       <div className="weq-profile-entry-list">
         {entries.map((key) => (
-          <button
-            key={key}
-            type="button"
-            aria-haspopup="dialog"
-            className="weq-profile-entry-row"
-            onClick={() =>
-              setTarget({
-                uid,
-                name: person.remark || person.nick || person.displayName || uid,
-                nickname: person.nick || undefined,
-                tab: key === 'senderNameHistory' ? 'names' : 'devices',
-                scope: groupCode ? 'current' : 'all',
-                groupCode,
-                groupName: groupCode ? person.profileContext?.groupName : undefined,
-                namesOnly: namesOnly || undefined,
-              })
-            }
-          >
-            <span>{fields[key]}</span>
-            <ChevronRight size={15} aria-hidden />
-          </button>
+          <div key={key} className="weq-profile-entry-item">
+            <button
+              type="button"
+              aria-haspopup="dialog"
+              className="weq-profile-entry-row"
+              onClick={() =>
+                setTarget({
+                  uid,
+                  name: person.remark || person.nick || person.displayName || uid,
+                  nickname: person.nick || undefined,
+                  tab: key === 'senderNameHistory' ? 'names' : 'devices',
+                  scope: groupCode ? 'current' : 'all',
+                  groupCode,
+                  groupName: groupCode ? person.profileContext?.groupName : undefined,
+                  namesOnly: namesOnly || undefined,
+                })
+              }
+            >
+              <span>{fields[key]}</span>
+            </button>
+            <FieldHintIcon label={fields[key]} hint={contactCardFieldHint(key)} />
+            <ChevronRight className="weq-profile-entry-chevron" size={15} aria-hidden />
+          </div>
         ))}
       </div>
       {target ? (

@@ -7,6 +7,7 @@ import { client, trpc } from '../../trpc/client';
 import { IS_WEB } from '../../lib/target.shared';
 import { newOutgoingRequestId } from '../../hooks/useOutgoingReceipts';
 import type { AiImageAssetRef } from '../../lib/aiImageDraft';
+import { latestGeneratedActivity } from '../../../../shared/generated_reply';
 
 export type LiveCloneDelivery = {
   optimistic?: 'sending' | 'failed';
@@ -42,7 +43,13 @@ export function useLiveCloneConversation<
     stoppedTimer.current = undefined;
     setStopped(false);
   }, []);
+  const lastActivityMessage = useRef<{
+    kind: 'persona' | 'group';
+    id: string;
+    message: T;
+  } | null>(null);
   useEffect(() => {
+    lastActivityMessage.current = null;
     setStopping(false);
     clearStopped();
     return () => {
@@ -50,6 +57,105 @@ export function useLiveCloneConversation<
       stoppedTimer.current = undefined;
     };
   }, [kind, id, clearStopped]);
+  const patchListSummary = (message?: T): boolean => {
+    const cached =
+      lastActivityMessage.current?.kind === kind && lastActivityMessage.current.id === id
+        ? lastActivityMessage.current.message
+        : null;
+    const targetMessage = message ?? cached;
+    if (!targetMessage) return false;
+    if (kind === 'persona') {
+      const current = utils.account.listAgentLabPersonas.getData?.(undefined);
+      if (!Array.isArray(current) || !current.some((item) => item.id === id)) return false;
+      const activity = latestGeneratedActivity([
+        targetMessage as unknown as Parameters<typeof latestGeneratedActivity>[0][number],
+      ]);
+      utils.account.listAgentLabPersonas.setData?.(undefined, (items) =>
+        items?.map((item) =>
+          item.id === id && activity.lastMessageTime >= item.lastMessageTime
+            ? {
+                ...item,
+                lastMessageTime: activity.lastMessageTime,
+                ...(activity.preview
+                  ? { preview: activity.preview, previewMine: activity.previewMine }
+                  : {}),
+              }
+            : item,
+        ),
+      );
+      return true;
+    }
+    const current = utils.account.listAgentLabGroups.getData?.(undefined);
+    if (!Array.isArray(current) || !current.some((item) => item.id === id)) return false;
+    const personas = utils.account.listAgentLabPersonas.getData?.(undefined);
+    const senderRecord = targetMessage as unknown as {
+      senderKind?: string;
+      senderId?: string;
+    };
+    const senderLookup = Array.isArray(personas)
+      ? (senderId: string) => personas.find((persona) => persona.id === senderId)?.name
+      : undefined;
+    // 群聊非用户回复若本地未缓存对应成员名，回退列表刷新以免显示占位名称。
+    if (
+      senderRecord.senderKind !== 'user' &&
+      senderRecord.senderId &&
+      !senderLookup?.(senderRecord.senderId)
+    )
+      return false;
+    const activity = latestGeneratedActivity(
+      [targetMessage as unknown as Parameters<typeof latestGeneratedActivity>[0][number]],
+      senderLookup,
+    );
+    utils.account.listAgentLabGroups.setData?.(undefined, (items) =>
+      items?.map((item) =>
+        item.id === id && activity.lastMessageTime >= item.lastMessageTime
+          ? {
+              ...item,
+              lastMessageTime: activity.lastMessageTime,
+              ...(activity.preview
+                ? {
+                    preview: activity.preview,
+                    previewMine: activity.previewMine,
+                    previewSender: activity.previewSender,
+                  }
+                : {}),
+            }
+          : item,
+      ),
+    );
+    return true;
+  };
+  const patchConversationCache = (message: T): boolean => {
+    if (!message.id) return false;
+    if (kind === 'persona') {
+      const current = utils.account.getAgentLabConversation.getData?.({ personaId: id });
+      if (!Array.isArray(current)) return false;
+      utils.account.getAgentLabConversation.setData?.({ personaId: id }, (items) => {
+        if (!items) return items;
+        const idx = items.findIndex((item) => item.id === message.id);
+        if (idx >= 0) {
+          const next = [...items];
+          next[idx] = message as unknown as (typeof items)[number];
+          return next;
+        }
+        return [...items, message as unknown as (typeof items)[number]].sort((a, b) => a.ts - b.ts);
+      });
+      return true;
+    }
+    const current = utils.account.getAgentLabGroupConversation.getData?.({ groupId: id });
+    if (!Array.isArray(current)) return false;
+    utils.account.getAgentLabGroupConversation.setData?.({ groupId: id }, (items) => {
+      if (!items) return items;
+      const idx = items.findIndex((item) => item.id === message.id);
+      if (idx >= 0) {
+        const next = [...items];
+        next[idx] = message as unknown as (typeof items)[number];
+        return next;
+      }
+      return [...items, message as unknown as (typeof items)[number]].sort((a, b) => a.ts - b.ts);
+    });
+    return true;
+  };
   const refresh = (reset = false) => {
     if (kind === 'persona') {
       if (reset) utils.account.getAgentLabConversation.setData({ personaId: id }, []);
@@ -69,12 +175,20 @@ export function useLiveCloneConversation<
       return;
     }
     if (event.kind === 'cleared') {
+      lastActivityMessage.current = null;
       setChanges(new Map());
       reported.current.clear();
       refresh(true);
       return;
     }
     if (event.kind === 'settled') {
+      // 增量流已将本轮消息写入会话与列表摘要缓存时，结束态无需整表重查。
+      const hasConvCache =
+        kind === 'persona'
+          ? Array.isArray(utils.account.getAgentLabConversation.getData?.({ personaId: id }))
+          : Array.isArray(utils.account.getAgentLabGroupConversation.getData?.({ groupId: id }));
+      const patchedList = patchListSummary();
+      if (hasConvCache && patchedList) return;
       refresh();
       return;
     }
@@ -85,9 +199,12 @@ export function useLiveCloneConversation<
     const message = messageFrom(event);
     if (!message?.id) return;
     if (confirmed.current.has(message.id)) confirmed.current.set(message.id, true);
+    lastActivityMessage.current = { kind, id, message };
     setChanges((previous) => new Map(previous).set(message.id!, message));
+    patchConversationCache(message);
     if (reported.current.has(message.id)) return;
     reported.current.add(message.id);
+    if (patchListSummary(message)) return;
     if (kind === 'persona') void utils.account.listAgentLabPersonas.invalidate();
     else void utils.account.listAgentLabGroups.invalidate();
   };
@@ -149,12 +266,17 @@ export function useLiveCloneConversation<
       if (accountBinding() === binding) {
         // 实时事件可能已经给同一条消息补上了图片解读，迟到的提交回执不覆盖它。
         const message = messageFrom(event);
-        if (message)
+        if (message) {
+          lastActivityMessage.current = { kind, id, message };
           setChanges((previous) =>
             previous.get(requestId)?.optimistic === 'sending'
               ? new Map(previous).set(requestId, message)
               : previous,
           );
+          const convPatched = patchConversationCache(message);
+          const listPatched = patchListSummary(message);
+          if (convPatched && listPatched) return;
+        }
         refresh();
       }
     } catch (error) {

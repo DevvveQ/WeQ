@@ -226,6 +226,15 @@ export type GroupMemberWire = {
   titleDisplay?: number | null;
   customTitle?: string;
   memberLevel?: number;
+  honorIds?: number[];
+  privilege?: number;
+  specialConcerned?: number;
+  specialShield?: number;
+  globalGroupLevel?: number;
+  globalGroupPoint?: number;
+  specialTitleExpireTime?: number;
+  autoRemark?: string;
+  memberRealLevel?: number;
 };
 
 export type BuddyWire = {

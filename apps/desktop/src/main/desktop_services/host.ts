@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { z } from 'zod/v3';
 import type { UserConfigService } from '@weq/service';
 import { getLogger, MediaCacheService } from '@weq/service';
+import { preferenceDefaults } from '@weq/service/client-preferences';
 import { onSettingsChanged } from '@weq/service/settings-changes';
 import { DesktopWebRuntime, desktopWebRuntime } from '../web/runtime';
 import { DesktopAccountRoutes } from './accounts';
@@ -89,7 +90,7 @@ async function runDesktopServices(
     helper: options.remoteHelper,
     stateDir: options.remoteDirectory,
     web: () => new RemoteWebGateway(remote.pairing, createWebEntry),
-    readThemeAccent: () => config.getSharedPreference('client').accent ?? '',
+    readThemeAccent: () => config.getSharedPreference('client').accent ?? preferenceDefaults.accent,
     resolveSystemProxy: options.resolveSystemProxy,
     onRequest: () => {
       void accounts

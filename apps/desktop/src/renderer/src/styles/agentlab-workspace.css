@@ -49,23 +49,4 @@
   html[data-theme='dark'] .weq-agentlab-mobile-nav {
     border-color: var(--weq-border-strong);
   }
-
-  .weq-agentlab-workspace .weq-agentlab-head {
-    flex-wrap: wrap;
-    gap: 8px;
-    padding: 10px 12px;
-  }
-
-  .weq-agentlab-head-left,
-  .weq-agentlab-head-left > div {
-    min-width: 0;
-  }
-
-  .weq-agentlab-head-left span {
-    overflow-wrap: anywhere;
-  }
-
-  .weq-agentlab-head-actions {
-    flex-wrap: wrap;
-  }
 }

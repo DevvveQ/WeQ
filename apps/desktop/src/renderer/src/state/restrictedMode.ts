@@ -11,22 +11,28 @@ export interface AuthorizationRequest {
 interface RestrictedModeState {
   reasons: Restriction[];
   reasonSource: string | null;
+  accountIsStatic: boolean;
+  capabilityMode: string | undefined;
   requests: AuthorizationRequest[];
   open: boolean;
   settingsSection: 'online' | 'proxy' | null;
   enteringSince: number | null;
   enteringManually: boolean;
   setReasons(reasons: Restriction[], source?: string | null): void;
+  setContextMeta(meta: { accountIsStatic?: boolean; capabilityMode?: string }): void;
   setOpen(open: boolean, section?: 'online' | 'proxy'): void;
   beginEntering(manual?: boolean): void;
   endEntering(): void;
   request(request: AuthorizationRequest): void;
   remove(kind: AuthorizationRequest['kind'], token: number): void;
+  clearRequests(): void;
 }
 
 export const useRestrictedMode = create<RestrictedModeState>((set) => ({
   reasons: [],
   reasonSource: null,
+  accountIsStatic: false,
+  capabilityMode: undefined,
   requests: [],
   open: false,
   settingsSection: null,
@@ -45,6 +51,14 @@ export const useRestrictedMode = create<RestrictedModeState>((set) => ({
         ? state
         : { reasons, reasonSource },
     ),
+  setContextMeta: (meta) =>
+    set((state) => {
+      const nextStatic = meta.accountIsStatic ?? state.accountIsStatic;
+      const nextMode =
+        meta.capabilityMode !== undefined ? meta.capabilityMode : state.capabilityMode;
+      if (nextStatic === state.accountIsStatic && nextMode === state.capabilityMode) return state;
+      return { accountIsStatic: nextStatic, capabilityMode: nextMode };
+    }),
   setOpen: (open, section) => set({ open, settingsSection: open ? (section ?? null) : null }),
   beginEntering: (manual = true) => set({ enteringSince: Date.now(), enteringManually: manual }),
   endEntering: () => set({ enteringSince: null, enteringManually: false }),
@@ -56,4 +70,5 @@ export const useRestrictedMode = create<RestrictedModeState>((set) => ({
     set((state) => ({
       requests: state.requests.filter((item) => item.kind !== kind || item.token !== token),
     })),
+  clearRequests: () => set((state) => (state.requests.length ? { requests: [] } : state)),
 }));

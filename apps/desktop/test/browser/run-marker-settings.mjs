@@ -73,7 +73,7 @@ try {
         assert.equal(await page.getByRole('button', { name: label, exact: true }).count(), 0);
       assert.equal(await page.locator('.weq-set-head .weq-set-iconbtn').count(), 0);
       assert.equal(await page.locator('.weq-current-tasks-head .weq-set-iconbtn').count(), 0);
-      assert.equal(await page.locator('.weq-current-tasks-results').innerText(), '1 项已结束');
+      assert.equal(await page.locator('.weq-current-tasks-results').count(), 0);
       assert.equal(await page.locator('.weq-directory-notice').count(), 1);
       assert.equal(await page.locator('button .lucide-settings2').count(), 0);
       for (const [label, settingId] of [
@@ -119,8 +119,9 @@ try {
       await page.goto(
         `http://127.0.0.1:${server.httpServer.address().port}/test/browser/marker-settings.html?empty`,
       );
-      await page.locator('.weq-current-tasks-results').waitFor();
-      assert.equal(await page.locator('.weq-current-tasks-results').innerText(), '0 项已结束');
+      await page.getByText('暂无任务', { exact: true }).waitFor();
+      assert.equal(await page.locator('.weq-current-tasks-results').count(), 0);
+      assert.equal(await page.locator('.weq-current-tasks-head').count(), 0);
       assert.equal(
         await page.getByRole('button', { name: '任务结果标记设置', exact: true }).count(),
         0,

@@ -106,7 +106,7 @@ describe('宿主全局设置接口', () => {
   });
   it('没有账号也能读取和保存三项 AI、邮箱及助手偏好', async () => {
     const caller = sharedSettingsRouter.createCaller({});
-    expect(await caller.intent.getStatus()).toMatchObject({ enabled: false, apiConfigured: false });
+    expect(await caller.intent.getStatus()).toMatchObject({ enabled: true, apiConfigured: false });
     await caller.intent.setConfig({
       loadingAnimation: false,
       suggestionFallbackTexts: [],

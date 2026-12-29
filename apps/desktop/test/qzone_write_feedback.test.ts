@@ -2275,3 +2275,50 @@ it('转发结果未确认时保留文案和弹窗，不自动重复提交', asyn
   );
   expect(document.querySelector('.weq-qzn-forward-dialog')!.textContent).toContain('未确认');
 });
+
+it('无权访问好友空间时只显示一处预期状态，不重复展示原始错误', async () => {
+  state.spaceProfile.mockRejectedValue(
+    new Error('空间资料失败：code=-4009 subcode=-4009 您无权访问'),
+  );
+  state.blogs.mockRejectedValue(new Error('您没有访问权限'));
+  state.shares.mockRejectedValue(new Error('QQ 空间未返回可读取的分享列表。'));
+  state.homeQuery.mockImplementation(function useDeniedHomeQuery(
+    input: unknown,
+    { enabled }: { enabled: boolean },
+  ) {
+    return useInfiniteQuery({
+      queryKey: ['space-home-denied', input],
+      queryFn: async () => {
+        throw new Error('空友 GetMainPageFeeds 失败：retcode=10023 [backend] 无权限访问');
+      },
+      enabled,
+      retry: false,
+    });
+  });
+  const view = await mount(false, '主页', {
+    timelineOnly: true,
+    request: {
+      accountUin: '10001',
+      uin: '10002',
+      revision: 'friend-no-access',
+      target: { kind: 'space', uin: '10002' },
+    },
+  });
+  const home = view.host.querySelector('.weq-qzn-home')!;
+  await act(async () =>
+    vi.waitFor(() => {
+      expect(home.querySelector('.weq-empty-state')?.textContent).toContain('没有访问权限');
+      expect(state.spaceProfile).toHaveBeenCalled();
+      expect(state.blogs).toHaveBeenCalled();
+      expect(state.shares).toHaveBeenCalled();
+    }),
+  );
+  expect(home.querySelectorAll('.weq-empty-state')).toHaveLength(1);
+  expect(home.textContent).not.toContain('空间资料失败');
+  expect(home.textContent).not.toContain('GetMainPageFeeds');
+  expect(home.textContent).not.toContain('您没有访问权限');
+  expect(home.textContent).not.toContain('分享列表');
+  expect(
+    [...home.querySelectorAll('button')].filter((button) => button.textContent?.trim() === '重试'),
+  ).toHaveLength(0);
+});

@@ -84,6 +84,7 @@ const chromeSelector = [
   '.weq-web-shell .app-shell > .app-rail',
   '.weq-web-shell .weq-mobile-settings-header',
   '.weq-web-shell .weq-profile-page-toolbar',
+  '.weq-web-shell .weq-contact-overview-toolbar',
   '.weq-web-shell .weq-page-head',
   '.weq-announcements-head',
   '.weq-web-shell .group-album-dialog > header',

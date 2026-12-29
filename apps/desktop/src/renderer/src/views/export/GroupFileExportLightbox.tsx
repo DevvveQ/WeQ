@@ -293,11 +293,17 @@ export function GroupFileExportLightbox({
               </span>
             </div>
             <span className="group-file-summary">
-              {listing ? (
-                <NumericText>{`${listing.folders.length} 个文件夹，${listing.files.length} 个文件`}</NumericText>
-              ) : (
-                ''
-              )}
+              {listing
+                ? (() => {
+                    const summary = [
+                      listing.folders.length > 0 ? `${listing.folders.length} 个文件夹` : '',
+                      listing.files.length > 0 ? `${listing.files.length} 个文件` : '',
+                    ]
+                      .filter(Boolean)
+                      .join('、');
+                    return summary ? <NumericText>{summary}</NumericText> : '';
+                  })()
+                : ''}
             </span>
           </div>
 

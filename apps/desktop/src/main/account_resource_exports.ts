@@ -215,7 +215,7 @@ export function requireQqOnlineForAlbum(services: AccountServices): void {
   }
   if (!state.attachEnabled) {
     throw new OperationError(
-      '已开启完全离线模式（自动读取 QQ 内存 已关闭），该功能需要在线 QQ 实例。',
+      '当前未启用 QQ 在线能力，请在「QQ 能力档位」选择在线模式或完整模式后重试。',
       'expected',
     );
   }
@@ -228,7 +228,7 @@ export function requireFreshClientKeyForAlbum(services: AccountServices): void {
   }
   if (!state.attachEnabled) {
     throw new OperationError(
-      '已开启完全离线模式（自动读取 QQ 内存 已关闭），群相册等在线功能不可用。',
+      '当前未启用 QQ 在线能力，群相册等在线功能不可用，请在「QQ 能力档位」选择在线模式或完整模式后重试。',
       'expected',
     );
   }

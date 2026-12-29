@@ -342,11 +342,17 @@ export function RoamingBackfillPanel({
         <div className="weq-roaming-statusline">
           <span
             className={`weq-roaming-chip${state.data?.online ? ' is-online' : ' is-offline'}`}
-            title={state.data?.online ? '在线拉取可用' : '离线时先读取缓存，需联网的区间会暂停保留'}
+            title={
+              state.data?.onlineAllowed === false
+                ? '当前未启用 QQ 在线能力（可在「QQ 能力档位」切换），离线时仅读取本地缓存'
+                : state.data?.online
+                  ? '在线拉取可用'
+                  : '离线时先读取缓存，需联网的区间会暂停保留'
+            }
           >
             {state.data?.online ? <Radio size={13} /> : <WifiOff size={13} />}
             {state.data?.onlineAllowed === false
-              ? '完全离线模式'
+              ? '未启用在线能力'
               : state.data
                 ? state.data.online
                   ? 'QQ 在线'

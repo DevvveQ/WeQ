@@ -19,7 +19,13 @@ import type {
 const DEBUGGER = 'com.apple.security.cs.debugger';
 const GET_TASK_ALLOW = 'com.apple.security.get-task-allow';
 const markerName = 'weq-debug-copy.json';
-const STATUS_CACHE_MS = 60_000;
+const STATUS_CACHE_MS = 5 * 60_000;
+const infoPlistSchema = z.object({
+  CFBundleIdentifier: z.string().optional(),
+  CFBundleExecutable: z.string().optional(),
+  CFBundleShortVersionString: z.string().optional(),
+  CFBundleVersion: z.string().optional(),
+});
 const markerSchema = z.object({
   format: z.literal(1),
   source: z.string(),
@@ -61,6 +67,7 @@ export class QqDebugCopyManager {
     expiresAt: number;
     result: Promise<QqDebugCopyStatus>;
   };
+  private readerReadyCache?: Promise<boolean>;
   constructor(
     private readonly options: {
       source: () => string | null;
@@ -129,14 +136,33 @@ export class QqDebugCopyManager {
   }
   private async version(path: string): Promise<string> {
     const plist = join(path, 'Contents/Info.plist');
-    const field = async (key: string) =>
-      (await this.command('/usr/bin/plutil', ['-extract', key, 'raw', '-o', '-', plist])).trim();
+    const json = await this.command('/usr/bin/plutil', [
+      '-convert',
+      'json',
+      '-o',
+      '-',
+      '--',
+      plist,
+    ]);
+    const info = infoPlistSchema.parse(JSON.parse(json));
     if (
-      (await field('CFBundleIdentifier')) !== 'com.tencent.qq' ||
-      (await field('CFBundleExecutable')) !== 'QQ'
+      info.CFBundleIdentifier?.trim() !== 'com.tencent.qq' ||
+      info.CFBundleExecutable?.trim() !== 'QQ'
     )
       throw new Error('检测到的应用不是 QQ 主程序。');
-    return `${await field('CFBundleShortVersionString')}-${await field('CFBundleVersion')}`;
+    const shortVersion = info.CFBundleShortVersionString?.trim();
+    const buildVersion = info.CFBundleVersion?.trim();
+    if (!shortVersion || !buildVersion) throw new Error('无法读取 QQ 版本信息。');
+    return `${shortVersion}-${buildVersion}`;
+  }
+  private readReaderReady(): Promise<boolean> {
+    if (!this.readerReadyCache) {
+      this.readerReadyCache = this.entitlements(this.options.executable ?? process.execPath).then(
+        (entitlements) => entitlements[DEBUGGER] === true,
+        () => false,
+      );
+    }
+    return this.readerReadyCache;
   }
   private async owned(path = this.path): Promise<boolean> {
     try {
@@ -273,23 +299,30 @@ export class QqDebugCopyManager {
     if ((await this.pids()).length)
       throw new Error('QQ 调试副本正在运行，请先从副本菜单退出 QQ，再重试；不会自动退出其他 QQ。');
   }
-  private async verify(path: string, deep = true): Promise<void> {
+  private async verify(
+    path: string,
+    mode: 'deep' | 'quick' = 'deep',
+    precheckedVersion?: string,
+  ): Promise<void> {
     if ((await lstat(path)).isSymbolicLink())
       throw new Error('副本路径是软链接，请使用普通应用目录。');
-    await this.version(path);
+    if (precheckedVersion === undefined) await this.version(path);
     const marker = markerSchema.parse(
       JSON.parse(await readFile(join(path, 'Contents/Resources', markerName), 'utf8')),
     );
     if (!marker.signingVersion)
       throw new Error('副本使用旧签名方式，可能导致 QQ 子进程启动失败，请重新准备副本。');
     await this.assertCleanCopyEntry(path);
-    await this.command('/usr/bin/codesign', [
-      '--verify',
-      ...(deep ? ['--deep'] : []),
-      '--strict',
-      path,
+    const [, entitlements] = await Promise.all([
+      this.command('/usr/bin/codesign', [
+        '--verify',
+        ...(mode === 'deep' ? ['--deep'] : ['--ignore-resources']),
+        '--strict',
+        path,
+      ]),
+      this.entitlements(path),
     ]);
-    if ((await this.entitlements(path))[GET_TASK_ALLOW] !== true)
+    if (entitlements[GET_TASK_ALLOW] !== true)
       throw new Error('副本缺少调试读取权限，请重新准备副本。');
   }
   async permission(
@@ -388,6 +421,35 @@ export class QqDebugCopyManager {
       switchableSourcePids,
     };
   }
+  private async inspectCopy(): Promise<{
+    present: boolean;
+    owned: boolean;
+    version: string | null;
+    valid: boolean;
+    errorMessage?: string;
+  }> {
+    if (!(await exists(this.path))) {
+      return { present: false, owned: false, version: null, valid: false };
+    }
+    if (!(await this.owned())) {
+      return { present: true, owned: false, version: null, valid: false };
+    }
+    let version: string | null = null;
+    try {
+      version = await this.version(this.path);
+      // 状态查询跳过 600MB+ 资源文件全量哈希校验，实际启动/修复前 perform() 仍执行完整 --deep 校验。
+      await this.verify(this.path, 'quick', version);
+      return { present: true, owned: true, version, valid: true };
+    } catch (error) {
+      return {
+        present: true,
+        owned: true,
+        version,
+        valid: false,
+        errorMessage: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }
   private async inspect(source: string | null): Promise<QqDebugCopyStatus> {
     const supported = (this.options.platform ?? process.platform) === 'darwin';
     const result: QqDebugCopyStatus = {
@@ -405,36 +467,41 @@ export class QqDebugCopyManager {
       message: supported ? '尚未创建 QQ 调试副本。' : '请在运行 QQ 的 Mac 桌面端管理调试副本。',
     };
     if (!supported) return result;
-    try {
-      result.readerReady =
-        (await this.entitlements(this.options.executable ?? process.execPath))[DEBUGGER] === true;
-    } catch {
-      /* 未签名开发宿主必须明确显示读取端未就绪。 */
+    const hasDistinctSource = Boolean(source && resolve(source) !== resolve(this.path));
+    if (hasDistinctSource) result.sourcePath = source;
+    const [readerReady, sourceCheck, copyCheck] = await Promise.all([
+      this.readReaderReady(),
+      hasDistinctSource
+        ? this.version(source!).then(
+            (version) => ({ version, errorMessage: undefined }),
+            (error) => ({
+              version: null,
+              errorMessage: error instanceof Error ? error.message : String(error),
+            }),
+          )
+        : Promise.resolve({ version: null, errorMessage: undefined }),
+      this.inspectCopy(),
+    ]);
+    result.readerReady = readerReady;
+    result.sourceVersion = sourceCheck.version;
+    if (sourceCheck.errorMessage) result.message = sourceCheck.errorMessage;
+    if (!copyCheck.present) return { ...result, phase: this.phase };
+    if (!copyCheck.owned) {
+      result.state = 'unmanaged';
+      result.message = '此位置已有非 WeQ 管理的应用，未覆盖或删除；请先将它移到其他位置。';
+      return { ...result, phase: this.phase };
     }
-    if (source && resolve(source) !== resolve(this.path)) {
-      result.sourcePath = source;
-      try {
-        result.sourceVersion = await this.version(source);
-      } catch (error) {
-        result.message = error instanceof Error ? error.message : String(error);
-      }
-    }
-    if (!(await exists(this.path))) return { ...result, phase: this.phase };
-    result.state = 'unmanaged';
-    result.message = '此位置已有非 WeQ 管理的应用，未覆盖或删除；请先将它移到其他位置。';
-    if (!(await this.owned())) return { ...result, phase: this.phase };
-    try {
-      result.version = await this.version(this.path);
-      await this.verify(this.path, false);
+    result.version = copyCheck.version;
+    if (copyCheck.valid) {
       result.state =
         result.sourceVersion && result.sourceVersion !== result.version ? 'outdated' : 'ready';
       result.message =
         result.state === 'outdated'
           ? '原安装版本已变化，请退出副本后更新。'
           : '副本签名与调试权限已就绪；启动并登录后检查在线凭据。';
-    } catch (error) {
+    } else {
       result.state = 'invalid';
-      result.message = error instanceof Error ? error.message : String(error);
+      result.message = copyCheck.errorMessage ?? '副本校验失败，请重新准备副本。';
     }
     return { ...result, phase: this.phase };
   }

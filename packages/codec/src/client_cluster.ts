@@ -1,4 +1,5 @@
 import { specialFallbackKind } from '@weqbot/protocol/message-fallbacks';
+import type { ConfirmedBotSourceKind } from './bot_source';
 
 export type OfflineClientClusterKind = 'android-main' | 'desktop' | 'ios-ipad' | 'bot';
 
@@ -17,6 +18,10 @@ export interface OfflineClientClusterHint {
   forwardedImageRisk?: true;
   note: string;
   botType?: 1 | 2;
+  /** 细分机器人来源（区分第三方机器人 / 小Q / 其他官方机器人 / 未知来源机器人）。 */
+  botSource?: ConfirmedBotSourceKind;
+  /** `52346.29101` 原始值（含默认补值 0 或未识别枚举，供排障与依据展示）。 */
+  rawBotType?: number;
   scope: OfflineClientClusterScope;
   /** 命中的样本范围说明（区分收到 / 本机 / 他端，以及纯文本 / 引用回复）。 */
   sampleLabel: string;
@@ -52,8 +57,12 @@ export interface Merged40801Fields {
   tags: Set<number>;
   /** 各分项出现的 41502 取值（如 0=装扮与会员，2=群名牌，22=机器人扩展）。 */
   protoVersions: Set<number>;
-  /** 命中 52346.29101 时的机器人类型（1=第三方机器人，2=小Q）。 */
+  /** 命中 52346.29101 且为已确认枚举时的机器人类型（1=第三方机器人，2=小Q）。 */
   botType?: number;
+  /** 是否出现 52346 机器人扩展子块（含缺省 29101 或 29101=0 的默认补值场景）。 */
+  hasBotExt: boolean;
+  /** `52346.29101` 的原始整数值（不把缺失/0 强行补值为 1）。 */
+  rawBotType?: number;
   /** 实际解析到的 outer tag 40801 分项数量。 */
   entryCount: number;
 }
@@ -351,6 +360,8 @@ export function parse40801MergedFields(bytes: Uint8Array): Merged40801Fields {
   const tags = new Set<number>();
   const protoVersions = new Set<number>();
   let botType: number | undefined;
+  let hasBotExt = false;
+  let rawBotType: number | undefined;
   let entryCount = 0;
 
   let outerOffset = 0;
@@ -386,8 +397,12 @@ export function parse40801MergedFields(bytes: Uint8Array): Merged40801Fields {
           if (!subLen) break;
           const size = Number(subLen.value);
           if (!Number.isSafeInteger(size) || size < 0 || subLen.next + size > inner.length) break;
+          hasBotExt = true;
           const parsedBot = parseBotInfo(inner.subarray(subLen.next, subLen.next + size));
-          if (parsedBot === 1 || parsedBot === 2) botType = parsedBot;
+          if (parsedBot !== undefined) {
+            rawBotType = parsedBot;
+            if (parsedBot === 1 || parsedBot === 2) botType = parsedBot;
+          }
           innerOffset = subLen.next + size;
           continue;
         }
@@ -404,7 +419,7 @@ export function parse40801MergedFields(bytes: Uint8Array): Merged40801Fields {
     outerOffset = next;
   }
 
-  return { tags, protoVersions, botType, entryCount };
+  return { tags, protoVersions, botType, hasBotExt, rawBotType, entryCount };
 }
 
 // 群纯文本的同一组属性有线上和落库两种编号。显式零也算出现。
@@ -486,7 +501,8 @@ export function analyzeOfflineClientClusterFromBlob(
       },
     };
   }
-  const { tags, botType, entryCount } = parse40801MergedFields(blob);
+  const { tags, protoVersions, botType, hasBotExt, rawBotType, entryCount } =
+    parse40801MergedFields(blob);
   if (entryCount === 0) {
     return {
       hint: null,
@@ -497,15 +513,28 @@ export function analyzeOfflineClientClusterFromBlob(
     };
   }
 
-  if (botType === 1 || botType === 2) {
+  if (botType === 1 || botType === 2 || hasBotExt) {
+    const isKnown = botType === 1 || botType === 2;
+    const botSource: ConfirmedBotSourceKind =
+      botType === 1 ? 'third-party' : botType === 2 ? 'xiaoq' : 'unknown-bot';
+    const protoPrefix = protoVersions.has(22) ? '41502=22, ' : '';
+    const basis = isKnown
+      ? `40801.52346.29101=${botType}`
+      : rawBotType === undefined || rawBotType === 0
+        ? `40801(${protoPrefix}52346 存在但 29101=${rawBotType ?? '缺失'}，未默认归类第三方)`
+        : `40801(${protoPrefix}52346.29101=${rawBotType}，未识别机器人类型)`;
     const hint: OfflineClientClusterHint = {
       kind: 'bot',
-      botType,
-      shortLabel: botType === 1 ? '机器人' : '小Q',
-      label: botType === 1 ? '第三方机器人' : '小Q（官方 AI）',
+      ...(isKnown ? { botType } : {}),
+      botSource,
+      ...(rawBotType !== undefined ? { rawBotType } : {}),
+      shortLabel: botType === 2 ? '小Q' : '机器人',
+      label: botType === 1 ? '第三方机器人' : botType === 2 ? '小Q（官方 AI）' : '未知来源机器人',
       originLabel: ORIGIN_LABEL,
-      basis: `40801.52346.29101=${botType}`,
-      note: '来自本地消息的机器人扩展字段。',
+      basis,
+      note: isKnown
+        ? '来自本地消息的机器人扩展字段。'
+        : '命中本地消息 40801.52346 机器人扩展，但 botType 缺失、为 0 或未识别，保留为未知来源。',
       scope,
       sampleLabel: scope === 'c2c' ? '私聊机器人扩展字段' : '群聊机器人扩展字段',
     };

@@ -8,6 +8,9 @@ export interface FieldHistoryRow {
   first_at: number;
   last_at: number;
   value: unknown;
+  previous_last_at?: number | null;
+  evidenced_at?: number | null;
+  time_kind?: 'evidenced' | 'observed_window' | 'last_observed';
 }
 export type FieldHistoryMode = 'trend' | 'changes' | 'collection' | 'gallery';
 const trends = new Set([
@@ -35,7 +38,14 @@ const collections = new Set([
   'questions',
   'relations',
 ]);
-const dates = new Set(['addedAt', 'joinedAt', 'lastSpeakAt', 'muteUntil', 'createTime']);
+const dates = new Set([
+  'addedAt',
+  'joinedAt',
+  'lastSpeakAt',
+  'muteUntil',
+  'createTime',
+  'signatureTime',
+]);
 const units: Record<string, string> = {
   level: '级',
   groupLevel: '级',
@@ -119,6 +129,22 @@ export function fieldHistoryText(field: string, value: unknown): string {
         .join(' ') || '未设置'
     );
   }
+  if (field === 'joinMethod')
+    return value === 'invite' ? '受邀入群' : value === 'approve' ? '申请获批' : text(value);
+  if (field === 'hometown' && typeof value === 'object')
+    return (
+      [
+        ...new Set(
+          [row.hometownCountry, row.hometownProvince, row.hometownCity].filter(
+            (v) => typeof v === 'string' && v,
+          ),
+        ),
+      ].join(' ') || '未设置'
+    );
+  if (field === 'qzoneSpace' && typeof value === 'object')
+    return (
+      [row.name, row.description].filter((v) => typeof v === 'string' && v).join(' · ') || '未设置'
+    );
   if (field === 'region' && typeof value === 'object')
     return (
       [

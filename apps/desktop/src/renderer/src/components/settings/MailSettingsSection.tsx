@@ -4,6 +4,7 @@ import { TimeLabel } from '../TimeLabel';
 import { BellRing } from 'lucide-react';
 import { trpc } from '../../trpc/client';
 import { Card, Row, SectionHeader } from './controls';
+import { SETTINGS_PAGE_BADGES } from './pageHeader';
 import { DurationInput } from '../DurationInput';
 import { SegmentedControl } from '../SegmentedControl';
 import { MailNotificationSettings } from './MailNotificationSettings';
@@ -67,7 +68,7 @@ export function MailSettingsSection() {
 
   return (
     <div className="weq-set">
-      <SectionHeader page="mail" title="QQ 邮箱" badge="自动保存" />
+      <SectionHeader page="mail" title="QQ 邮箱" badge={SETTINGS_PAGE_BADGES.mail} />
       <Card title="同步与阅读" icon={<BellRing size={15} strokeWidth={1.8} />} resetId="mail">
         <AutoSave
           value={minutes.trim() ? interval : ''}

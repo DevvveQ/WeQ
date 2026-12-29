@@ -159,7 +159,7 @@ export interface GroupEventsConfig extends GroupEventsGlobalConfig {
 }
 
 export const DEFAULT_GROUP_EVENTS_CONFIG: GroupEventsConfig = {
-  enabled: false,
+  enabled: true,
   analysisMode: 'manual',
   textProviderRef: { useDefault: true },
   textReasoningEffort: 'balanced',
@@ -512,8 +512,29 @@ export function normalizeGroupEventsConfig(raw: unknown): GroupEventsConfig {
   const rawMode = normalizeGroupEventsAnalysisMode(p.analysisMode);
   const analysisMode: GroupEventsAnalysisMode =
     rawMode === 'auto' && legacyDefaultAutoAnalyze !== false ? 'auto' : 'manual';
+  const isFresh =
+    !raw ||
+    typeof raw !== 'object' ||
+    Array.isArray(raw) ||
+    Object.entries(p).every(([key, value]) => {
+      if (value === undefined) return true;
+      if (key === 'groupOverrides') {
+        return (
+          value !== null &&
+          typeof value === 'object' &&
+          !Array.isArray(value) &&
+          Object.keys(value).length === 0
+        );
+      }
+      return false;
+    });
   return {
-    enabled: p.enabled === true,
+    enabled:
+      typeof p.enabled === 'boolean'
+        ? p.enabled
+        : isFresh
+          ? DEFAULT_GROUP_EVENTS_CONFIG.enabled
+          : false,
     analysisMode,
     textProviderRef: textRef,
     textReasoningEffort:

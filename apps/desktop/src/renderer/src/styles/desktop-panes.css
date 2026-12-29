@@ -111,7 +111,13 @@ html[data-theme][data-component-style='yunli']:not([data-weq-layout='single'])
 /* 桌面顶部由分栏本身区分层级，不再横贯两条分隔线。 */
 html[data-theme][data-component-style='yunli']:not([data-weq-layout='single']) .app-shell-root
   .app-shell
-  :is(.sidebar .weq-directory-toolbar, .chat-main .chat-header) {
+  :is(
+    .sidebar .weq-directory-toolbar,
+    .chat-main .chat-header,
+    .chat-main .weq-notice-panel > .weq-page-head,
+    .chat-main .weq-os-page > .weq-page-head,
+    .chat-main .weq-profile-page-toolbar
+  ) {
   border-bottom: 0;
   box-shadow: none;
 }

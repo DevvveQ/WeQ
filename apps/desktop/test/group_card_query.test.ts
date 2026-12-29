@@ -358,3 +358,46 @@ it('离线或未附加账号不请求在线入群验证方式', () => {
   act(() => root.unmount());
   queryClient.clear();
 });
+
+it('已退群或非成员群在完整群资料中不请求在线入群验证方式，保留本地缓存问题', () => {
+  mock.join.mockClear();
+  mock.access = { qqOnline: true, attachEnabled: true };
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  mock.config = 'source-a';
+  mock.detail.mockReset().mockResolvedValue(null);
+  mock.preview
+    .mockReset()
+    .mockResolvedValue({ members: [], source: 'local', partial: true, error: null });
+  mock.snapshots.mockReset().mockResolvedValue({ rows: {} });
+  mock.names.mockReset().mockResolvedValue({ name: '补全的群名称' });
+  mock.extended.mockReset().mockResolvedValue({ groupId: 12345, joinedAt: null });
+  mock.tags.mockReset().mockReturnValue({});
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  cleanup.push(() => {
+    act(() => root.unmount());
+    queryClient.clear();
+  });
+  const exitedGroup = {
+    ...group,
+    group: {
+      ...group.group,
+      membershipKnown: true,
+      listed: false,
+      entranceQ: '退群前本地问题',
+    },
+  } as unknown as GroupConversation;
+  const Probe = () => {
+    const profile = useGroupProfile(exitedGroup, false, true);
+    return h('div', null, profile.conversation.group.entranceQ ?? '');
+  };
+  act(() => {
+    root.render(h(QueryClientProvider, { client: queryClient }, h(Probe)));
+  });
+  expect(mock.join).toHaveBeenLastCalledWith(
+    { expectedAccountUin: '10001', expectedAccountConfigId: 'source-a', groupId: 12345 },
+    expect.objectContaining({ enabled: false }),
+  );
+  expect(host.textContent).toBe('退群前本地问题');
+});

@@ -16,6 +16,7 @@ import {
 import { CONTACT_CARD_FIELDS, CONTACT_GROUP_FIELDS } from '@weq/service/contact-card';
 import {
   DEFAULT_NOTIFICATION_EVENTS,
+  FRIENDLY_NOTIFICATION_EVENTS,
   NOTIFICATION_LABELS,
   PRESET_NOTIFICATION_EVENTS,
   type NotificationEventOverrides,
@@ -32,7 +33,8 @@ import { procedure } from '../trpc';
 
 type PresetValues<T> = { [K in keyof T]?: readonly [T[K], T[K]] };
 
-// 预设只覆盖两套预设取值不同的设置项；「亲切」通知渠道直接复用 DEFAULT_NOTIFICATION_EVENTS 保持单源一致。
+// 预设只覆盖两套预设取值不同的设置项；默认配置与「极客」预设保持同步（单源核对见 settings_scoped_reset.test.ts）。
+// 通知渠道分别复用 FRIENDLY_NOTIFICATION_EVENTS 与 DEFAULT_NOTIFICATION_EVENTS；
 // 两边取值相同的项属于普通设置：修改它们不影响预设匹配，应用预设时也不改写它们。
 const appValues = {
   startupPage: ['messages', 'home'],
@@ -110,7 +112,11 @@ const contactFields = [
   'groupRole',
   'leftGroup',
   'groupLevel',
+  'groupHonors',
+  'globalGroupLevel',
+  'globalGroupPoint',
   'joinedAt',
+  'groupInvitations',
   'lastSpeakAt',
   'muteUntil',
   'senderNameHistory',
@@ -154,7 +160,7 @@ function planSettingsPreset(current: AppSettings, preset: SettingsPresetId) {
         shared.client?.showReadingPositionButton,
       ),
       ...shared.client,
-      accent: normalizeHex(accent) ?? preferenceDefaults.accent,
+      accent: accent === '' ? '' : (normalizeHex(accent) ?? preferenceDefaults.accent),
       componentStyle:
         componentStyle === 'minimal'
           ? 'classic'
@@ -249,7 +255,10 @@ function planSettingsPreset(current: AppSettings, preset: SettingsPresetId) {
   const notifications: NotificationEventOverrides = {};
   for (const event of PRESET_NOTIFICATION_EVENTS) {
     for (const channel of ['banner', 'system'] as const) {
-      const targets = [DEFAULT_NOTIFICATION_EVENTS[event][channel], true] as const;
+      const targets = [
+        FRIENDLY_NOTIFICATION_EVENTS[event][channel],
+        DEFAULT_NOTIFICATION_EVENTS[event][channel],
+      ] as const;
       // 两边同为开启的渠道是共同项，不属于预设。
       if (targets[0] === targets[1]) continue;
       const target = targets[column];
@@ -272,7 +281,7 @@ function planSettingsPreset(current: AppSettings, preset: SettingsPresetId) {
   return { items, patch, revision };
 }
 
-const presetId = z.enum(['friendly', 'geek']);
+const presetId = z.enum(['geek', 'friendly']);
 export const settingsPresetProcedures = {
   presetMatch: procedure.query(() => {
     const current = requireBootstrap().userConfig.getSettings();

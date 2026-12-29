@@ -6,9 +6,9 @@ import {
 import { preferenceDefaults, validatePreferencePatch } from '@weq/service/client-preferences';
 
 describe('缺失消息自动拉取', () => {
-  it('默认保留手动拉取，设置只接受布尔值与有界整数', () => {
+  it('默认仅跳转补全，设置只接受布尔值与有界整数', () => {
     expect(preferenceDefaults.autoFetchMissingMessages).toBe(false);
-    expect(preferenceDefaults.autoFetchMissingContext).toBe(false);
+    expect(preferenceDefaults.autoFetchMissingContext).toBe(true);
     expect(() =>
       validatePreferencePatch({
         autoFetchMissingMessages: true,

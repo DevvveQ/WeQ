@@ -203,6 +203,7 @@ describe('任务结果已读状态', () => {
     'qzone-albums',
     'group-files',
     'mail-attachment',
+    'annual-report',
   ] as const)('单文件快捷保存 %s 不展开列表，批量导出保持原行为', (kind) => {
     const store = useWorkspaceMenu.getState();
     store.syncTasks('save', []);
@@ -235,7 +236,7 @@ describe('任务结果已读状态', () => {
     expect(useWorkspaceMenu.getState().taskOpenRequest).toBe(initial + 1);
   });
 
-  it('手动导出和报告可展开任务列表，定时导出、克隆与闪传留在原页', () => {
+  it('手动导出可展开任务列表，报告单文件保存、定时导出、克隆与闪传留在原页', () => {
     const store = useWorkspaceMenu.getState();
     store.syncTasks('exports', []);
     const initial = useWorkspaceMenu.getState().taskOpenRequest;
@@ -269,12 +270,12 @@ describe('任务结果已读状态', () => {
       summarizeWorkspaceTasks({ flash: [{ id: 'flash', status: 'downloading' }] }),
     ])
       store.syncTasks('exports', summary.items);
-    expect(useWorkspaceMenu.getState().taskOpenRequest).toBe(initial + 2);
+    expect(useWorkspaceMenu.getState().taskOpenRequest).toBe(initial + 1);
     store.syncTasks(
       'exports',
       summarizeWorkspaceTasks({ clones: [{ personaId: 'clone', status: 'running' }] }).items,
     );
-    expect(useWorkspaceMenu.getState().taskOpenRequest).toBe(initial + 2);
+    expect(useWorkspaceMenu.getState().taskOpenRequest).toBe(initial + 1);
   });
 
   it('首次加载和切换账号不弹出，同账号新增任务自动打开，刷新和进度变化不重复弹出', () => {

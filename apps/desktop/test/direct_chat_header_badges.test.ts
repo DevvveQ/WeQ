@@ -122,8 +122,8 @@ function mountChat(overrides: Partial<ChatPaneProps> = {}) {
   return { host };
 }
 
-describe('私聊顶栏关系与幸运词徽标', () => {
-  it('展示特殊关系和幸运词徽标，点击幸运词触发独立窗口回调', () => {
+describe('私聊顶栏关系与幸运字符徽标', () => {
+  it('展示特殊关系和幸运字符徽标，点击幸运字符触发独立窗口回调', () => {
     const onOpenFriendLuckyWord = vi.fn();
     const { host } = mountChat({
       peerProfile: luckyProfile,
@@ -134,8 +134,8 @@ describe('私聊顶栏关系与幸运词徽标', () => {
     expect(relation?.getAttribute('title')).toBe('亲密关系：情侣');
     expect(relation?.querySelector('svg')).not.toBeNull();
 
-    const lucky = host.querySelector<HTMLButtonElement>('[aria-label="查看私聊幸运词"]');
-    expect(lucky?.getAttribute('title')).toBe('幸运词：Mangata');
+    const lucky = host.querySelector<HTMLButtonElement>('[aria-label="查看私聊幸运字符"]');
+    expect(lucky?.getAttribute('title')).toBe('幸运字符：Mangata');
     expect(lucky?.classList.contains('direct-lucky-word-badge')).toBe(true);
     expect(lucky?.disabled).toBe(false);
     expect(lucky?.querySelector('img')?.getAttribute('src')).toContain('mangata.png');
@@ -144,12 +144,12 @@ describe('私聊顶栏关系与幸运词徽标', () => {
     expect(onOpenFriendLuckyWord).toHaveBeenCalledWith(direct);
   });
 
-  it('没有幸运词回调时仍显示徽标但不可点击', () => {
+  it('没有幸运字符回调时仍显示徽标但不可点击', () => {
     const { host } = mountChat({ peerProfile: luckyProfile });
-    const lucky = host.querySelector<HTMLButtonElement>('[aria-label="查看私聊幸运词"]');
+    const lucky = host.querySelector<HTMLButtonElement>('[aria-label="查看私聊幸运字符"]');
     expect(lucky).not.toBeNull();
     expect(lucky?.disabled).toBe(true);
-    expect(lucky?.getAttribute('title')).toBe('幸运词：Mangata');
+    expect(lucky?.getAttribute('title')).toBe('幸运字符：Mangata');
   });
 
   it('displayId 缺失时从互动标识推断已知关系，忽略 pat 与默认游戏搭子', () => {

@@ -24,7 +24,7 @@
 .weq-group-card .weq-profile-hero {
   flex-direction: row;
   align-items: flex-start;
-  gap: var(--weq-profile-row-gap);
+  gap: var(--weq-profile-hero-gap);
   text-align: start;
 }
 

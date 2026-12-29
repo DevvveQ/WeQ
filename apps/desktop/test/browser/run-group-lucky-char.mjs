@@ -101,7 +101,7 @@ try {
       });
       assert.equal(
         await page.locator('.lucky-char-badge-button').getAttribute('title'),
-        '幸运词：已点亮 3 个字符，点击查看',
+        '幸运字符：已点亮 3 个字符，点击查看',
       );
       if (output)
         await page.locator('.chat-header').screenshot({

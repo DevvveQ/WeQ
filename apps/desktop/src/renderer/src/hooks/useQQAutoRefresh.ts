@@ -4,6 +4,11 @@ import { useRenderDocument } from '../lib/renderDocument';
 import { useRemoteClient } from '../lib/remoteClient';
 import { useWebConnection } from '../state/webConnection';
 
+/** 切回前台时允许合并的最小静默窗（5 秒），避免频繁切窗触发连续重拉。 */
+const FOCUS_REFRESH_DEBOUNCE_MS = 5_000;
+/** 在线读取短鲜度窗口（30 秒）：切窗/重挂时在鲜度内复用缓存，过期后正常自动刷新。 */
+export const QQ_AUTO_REFRESH_STALE_MS = 30_000;
+
 /** 手写异步页与查询缓存共用可读状态，不用定时器维持前台刷新。 */
 export function useQQReadActivity(
   available: boolean,
@@ -27,8 +32,10 @@ export function useQQReadActivity(
       const active =
         document.visibilityState !== 'hidden' && (!requiresNetwork || owner.navigator.onLine);
       const now = Date.now();
-      const focusRefresh = active && event?.type === 'focus' && now - lastResume.current > 250;
-      if (active) lastResume.current = now;
+      const focusRefresh =
+        active && event?.type === 'focus' && now - lastResume.current >= FOCUS_REFRESH_DEBOUNCE_MS;
+      // 被防抖窗口抑制的 focus 不推后 lastResume，避免连续轻触导致长期饿死刷新。
+      if (active && (event?.type !== 'focus' || focusRefresh)) lastResume.current = now;
       setState((current) => {
         const resumed = active && (!current.active || focusRefresh);
         return current.active === active && !resumed
@@ -72,9 +79,9 @@ export function qqAutoRefreshOptions(enabled: boolean) {
     enabled,
     retry: 2,
     retryDelay: (attempt: number) => Math.min(1000 * 2 ** attempt, 4000),
-    staleTime: 0,
-    refetchOnMount: 'always' as const,
-    refetchOnWindowFocus: 'always' as const,
-    refetchOnReconnect: 'always' as const,
+    staleTime: QQ_AUTO_REFRESH_STALE_MS,
+    refetchOnMount: true,
+    refetchOnWindowFocus: true,
+    refetchOnReconnect: true,
   };
 }

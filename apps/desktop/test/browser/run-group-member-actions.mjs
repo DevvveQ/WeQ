@@ -117,7 +117,7 @@ try {
       await groupSection.getByText('禁言截止', { exact: true }).waitFor();
       const labels = await groupSection.locator('.weq-profile-data-label').allTextContents();
       assert.ok(labels.includes('入群时间'));
-      assert.ok(labels.includes('群等级'));
+      assert.ok(labels.includes('群内等级'));
       assert.deepEqual(labels.slice(-2), ['最后群发言', '禁言截止']);
       assert.equal(await card.getByTitle('解除禁言', { exact: true }).count(), 0);
       const grayBounds = await card.boundingBox();

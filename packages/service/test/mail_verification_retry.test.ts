@@ -6,21 +6,29 @@ import { QQMailService } from '../src/account/mail/client';
 
 function fixture(message: string) {
   const nt = {
-    ptFetchMailSession: vi.fn(async () => ({
+    ptFetchMailDelegateCode: vi.fn(async () => ({
       success: false,
       msg: message,
-      sid: '',
-      panelPskey: '',
-      cookie: '',
+      code: '',
       errorKind: 'auth',
     })),
   };
   const auth = new MailAuth(nt, '10001', () => 42, {
     jar: new CookieJar(),
-    request: vi.fn(async () => ({
-      status: 200,
-      body: JSON.stringify({ head: { ret: 0 }, body: {} }),
-    })),
+    request: vi.fn(async (raw: string | URL) => {
+      const path = new URL(raw).pathname;
+      if (path === '/list/readtemplate') return { status: 200, body: '<html></html>' };
+      if (path === '/login/login') {
+        return {
+          status: 200,
+          body: JSON.stringify({ head: { ret: 0 }, body: { sid: 'synthetic-sid' } }),
+        };
+      }
+      return {
+        status: 200,
+        body: JSON.stringify({ head: { ret: 0 }, body: {} }),
+      };
+    }),
     dispose: vi.fn(),
   });
   vi.spyOn(auth, 'notificationQuery').mockResolvedValue({ unread: 0, newmaillist: [] });
@@ -46,21 +54,19 @@ it.each([
   try {
     service.startBackground({ notifications: true, showUnread: true });
     await vi.advanceTimersByTimeAsync(0);
-    expect(nt.ptFetchMailSession).toHaveBeenCalledOnce();
+    expect(nt.ptFetchMailDelegateCode).toHaveBeenCalledOnce();
     service.credentialsAvailable();
     await vi.advanceTimersByTimeAsync(60 * 60_000);
-    expect(nt.ptFetchMailSession).toHaveBeenCalledOnce();
+    expect(nt.ptFetchMailDelegateCode).toHaveBeenCalledOnce();
     expect(service.status()).toMatchObject({ state: 'error', notifications: true, error: message });
-    nt.ptFetchMailSession.mockResolvedValueOnce({
+    nt.ptFetchMailDelegateCode.mockResolvedValueOnce({
       success: true,
       msg: '',
-      sid: 'synthetic-sid',
-      panelPskey: 'synthetic-p',
-      cookie: '',
+      code: 'synthetic-delegate-code',
       errorKind: '',
     });
     await service.connect();
-    expect(nt.ptFetchMailSession).toHaveBeenCalledTimes(2);
+    expect(nt.ptFetchMailDelegateCode).toHaveBeenCalledTimes(2);
     expect(service.status().state).toBe('ready');
   } finally {
     service.dispose();
@@ -74,10 +80,12 @@ it('普通认证或网络故障保留原有后台恢复，不能都当成风控�
   try {
     service.startBackground({ notifications: false, showUnread: true });
     await vi.advanceTimersByTimeAsync(0);
-    expect(nt.ptFetchMailSession).toHaveBeenCalledOnce();
-    // 默认查询间隔为 1 分钟，5 分钟内应按间隔持续重试（首次 + 5 次）。
+    expect(nt.ptFetchMailDelegateCode).toHaveBeenCalledOnce();
+    // 普通故障按指数退避持续恢复（1m → 2m → 4m），既不像风控限制永久停试，也不每分钟死循环。
     await vi.advanceTimersByTimeAsync(5 * 60_000);
-    expect(nt.ptFetchMailSession).toHaveBeenCalledTimes(6);
+    expect(nt.ptFetchMailDelegateCode).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(2 * 60_000);
+    expect(nt.ptFetchMailDelegateCode).toHaveBeenCalledTimes(4);
   } finally {
     service.dispose();
     vi.useRealTimers();

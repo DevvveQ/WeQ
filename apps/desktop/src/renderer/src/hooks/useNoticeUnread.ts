@@ -3,6 +3,7 @@ import {
   mergeNoticeSeen,
   noticeTimestamp,
   NOTICE_SEEN_LIMIT,
+  sameNoticeSeenState,
   type GroupNoticeRead,
   type NoticeSeenState,
 } from '../../../shared/notice_seen';
@@ -189,7 +190,7 @@ export function useNoticeUnread(
       // 本地存储失败仍向账号端保存。
     }
     const remote = sync.state && mergeNoticeSeen(null, sync.state);
-    if (JSON.stringify(state) !== JSON.stringify(remote)) sync.publish(state);
+    if (!sameNoticeSeenState(state, remote)) sync.publish(state);
   }, [sync, synchronized, ready, accountKey, key, revision, snapshot]);
   const unreadForDisplay = open && unread ? [] : unread;
   useNewNoticeNotification(key, ids, unreadForDisplay, readIds, readThrough, notification);

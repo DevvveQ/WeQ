@@ -1,11 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { client, trpc } from '../../trpc/client';
-import {
-  qqAutoRefreshOptions,
-  useQQAutoRefresh,
-  useQQReadActivity,
-} from '../../hooks/useQQAutoRefresh';
+import { useQQAutoRefresh, useQQReadActivity } from '../../hooks/useQQAutoRefresh';
 import type { QQWriteBinding } from '../../hooks/useQQWriteSession';
 import { groupNoticeReadId, type NoticeOperation } from '../../lib/contactNotice';
 import { createUnreadTargetRefresh } from '../../lib/unreadRefresh';
@@ -17,7 +13,7 @@ import { useQQAction } from './shared.shared';
 export function useNoticeOperations(group: boolean, open: boolean) {
   const a = useQQAction(`requests:${group ? 'group' : 'friend'}`);
   const activity = useQQAutoRefresh(open && a.available);
-  const options = group ? { ...activity, retry: false, refetchOnWindowFocus: false } : activity;
+  const options = { ...activity, retry: false, refetchOnWindowFocus: false };
   const normal = trpc.account.qqActions.requests.useQuery(
     { ...a.binding!, kind: group ? 'group' : 'friend' },
     options,
@@ -41,45 +37,88 @@ export function useNoticeOperations(group: boolean, open: boolean) {
   return { operations, error: normal.error?.message || filtered.error?.message };
 }
 
-/** 导航和面板共用在线快照，只有可见工作区定期补读。 */
+const FRIEND_INBOX_STALE_MS = 5 * 60_000;
+
+/** 导航和面板共用在线快照，由本地通知与实时推送驱动更新，不再定时后台轮询在线接口。 */
 export function useOnlineNoticeInbox(
   enabled: boolean,
   binding: QQWriteBinding | null,
   foreground: boolean,
 ) {
   const activity = useQQReadActivity(enabled && Boolean(binding));
+  const utils = trpc.useUtils();
   const uin = binding?.expectedAccountUin;
   const source = binding?.expectedAccountConfigId;
   const [settled, setSettled] = useState<{
     uin: string;
     source: string;
-    revision: number;
   }>();
-  const { enabled: active, revision } = activity;
+  const { enabled: active } = activity;
   useEffect(() => {
     if (!active || foreground || !uin || !source) return;
-    return scheduleBackgroundLoad(() => setSettled({ uin, source, revision }), 600);
-  }, [active, foreground, uin, source, revision]);
-  const ready =
-    active &&
-    (foreground ||
-      (settled?.revision === revision && settled.uin === uin && settled.source === source));
-  const options = {
-    ...qqAutoRefreshOptions(ready),
-    staleTime: 15_000,
-    refetchOnWindowFocus: foreground,
+    if (settled?.uin === uin && settled?.source === source) return;
+    return scheduleBackgroundLoad(() => setSettled({ uin, source }), 600);
+  }, [active, foreground, uin, source, settled?.uin, settled?.source]);
+  const ready = active && (foreground || (settled?.uin === uin && settled?.source === source));
+  const onlineOptions = {
+    enabled: ready,
+    retry: false,
+    staleTime: FRIEND_INBOX_STALE_MS,
+    refetchOnWindowFocus: false,
     refetchOnReconnect: foreground,
-    refetchOnMount: true,
-    refetchInterval: ready ? 60_000 : false,
+    refetchOnMount: foreground,
+    refetchInterval: false,
   } as const;
   const normal = trpc.account.qqActions.requestInbox.useQuery(
     { ...binding!, kind: 'friend' },
-    options,
+    onlineOptions,
   );
   const filtered = trpc.account.qqActions.requestInbox.useQuery(
     { ...binding!, kind: 'doubtFriend' },
-    options,
+    onlineOptions,
   );
+  const wasForeground = useRef(foreground);
+  useEffect(() => {
+    const entered = foreground && !wasForeground.current;
+    wasForeground.current = foreground;
+    if (!entered || !ready) return;
+    if (normal.isStale && !normal.isFetching) void normal.refetch({ cancelRefetch: false });
+    if (filtered.isStale && !filtered.isFetching) void filtered.refetch({ cancelRefetch: false });
+  }, [
+    foreground,
+    ready,
+    normal.isStale,
+    normal.isFetching,
+    normal.refetch,
+    filtered.isStale,
+    filtered.isFetching,
+    filtered.refetch,
+  ]);
+  const action = useMutation(async ({ account }: { account: QQWriteBinding }) => {
+    const errors: unknown[] = [];
+    for (const kind of ['friend', 'doubtFriend'] as const) {
+      const key = { ...account, kind };
+      try {
+        const data = await client.account.qqActions.requestInbox.query({
+          ...key,
+          manual: true,
+        });
+        utils.account.qqActions.requestInbox.setData(key, data);
+      } catch (error) {
+        errors.push(error);
+      }
+    }
+    try {
+      await utils.account.listBuddyRequests.invalidate();
+    } catch {
+      /* 本地查询自身保留读取错误提示。 */
+    }
+    if (errors.length) throw errors[0];
+  });
+  const actionHere =
+    action.variables?.account.expectedAccountUin === binding?.expectedAccountUin &&
+    action.variables?.account.expectedAccountConfigId === binding?.expectedAccountConfigId;
+  const actionError = actionHere ? action.error : undefined;
   const operations = useMemo<NoticeOperation[]>(
     () => [
       ...(normal.data?.operations ?? []).map((r): NoticeOperation => ({ ...r, kind: 'friend' })),
@@ -89,12 +128,25 @@ export function useOnlineNoticeInbox(
     ],
     [normal.data?.operations, filtered.data?.operations],
   );
+  const onRefresh =
+    active && binding
+      ? () => {
+          if (!(actionHere && action.isLoading)) action.mutate({ account: binding });
+        }
+      : undefined;
   return {
     operations,
-    error: normal.error?.message || filtered.error?.message,
+    buddyRequests: normal.data?.buddyRequests,
+    error:
+      actionError instanceof Error
+        ? actionError.message
+        : normal.error?.message || normal.data?.error || filtered.error?.message,
     ready: normal.isSuccess || filtered.isSuccess,
+    settled: normal.isFetched && filtered.isFetched,
     readSequence: normal.data?.readSequence,
     canReportRead: enabled && normal.data?.canReportRead === true,
+    loading: normal.isFetching || filtered.isFetching || (actionHere && action.isLoading),
+    onRefresh,
   };
 }
 
@@ -251,6 +303,11 @@ export function useGroupNoticeInbox(
         } catch (error) {
           errors.push(error);
         }
+      }
+      try {
+        await utils.account.listGroupNotifies.invalidate();
+      } catch {
+        /* 本地查询自身保留读取错误提示。 */
       }
       if (errors.length) throw errors[0];
     },

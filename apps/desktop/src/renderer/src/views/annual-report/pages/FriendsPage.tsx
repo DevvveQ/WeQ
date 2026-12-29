@@ -128,9 +128,11 @@ function FuseBoard({
       {champion ? (
         <div className="weq-fr-fuse">
           <div className="weq-fr-fuse-head">
-            <Face uin={champion.peerUin} champion />
+            <Face uin={champion.peerUin} name={champion.peerName} champion />
             <div className="weq-fr-fuse-who">
-              <span className="weq-fr-fuse-name">{champion.peerName}</span>
+              <span className="weq-fr-fuse-name" data-privacy-sensitive title={champion.peerName}>
+                {champion.peerName}
+              </span>
               <span className="weq-fr-fuse-msgs">{fmt(champion.messages)} 条私聊</span>
             </div>
             <div className="weq-fr-fuse-val">
@@ -164,8 +166,10 @@ function FuseBoard({
                   <span className="weq-fr-fuse-rank" aria-hidden>
                     0{index + 2}
                   </span>
-                  <Face uin={entry.peerUin} />
-                  <span className="weq-fr-fuse-rname">{entry.peerName}</span>
+                  <Face uin={entry.peerUin} name={entry.peerName} />
+                  <span className="weq-fr-fuse-rname" data-privacy-sensitive title={entry.peerName}>
+                    {entry.peerName}
+                  </span>
                   <span className="weq-fr-fuse-rtrack" aria-hidden>
                     <i
                       style={{
@@ -230,8 +234,10 @@ function StackBoard({
               <span className="weq-fr-vol-unit">条</span>
             </div>
             <div className="weq-fr-vol-who">
-              <Face uin={champion.peerUin} champion />
-              <span className="weq-fr-vol-name">{champion.peerName}</span>
+              <Face uin={champion.peerUin} name={champion.peerName} champion />
+              <span className="weq-fr-vol-name" data-privacy-sensitive title={champion.peerName}>
+                {champion.peerName}
+              </span>
             </div>
           </div>
 
@@ -261,8 +267,10 @@ function StackBoard({
                   }
                 />
                 <span className="weq-fr-stack-foot">
-                  <Face uin={entry.peerUin} />
-                  <span className="weq-fr-stack-name">{entry.peerName}</span>
+                  <Face uin={entry.peerUin} name={entry.peerName} />
+                  <span className="weq-fr-stack-name" data-privacy-sensitive title={entry.peerName}>
+                    {entry.peerName}
+                  </span>
                 </span>
               </li>
             ))}
@@ -275,11 +283,27 @@ function StackBoard({
   );
 }
 
-function Face({ uin, champion = false }: { uin: string; champion?: boolean }): ReactElement {
+function avatarInitial(name: string): string {
+  const trimmed = name.trim();
+  if (!trimmed) return '?';
+  return [...trimmed][0] ?? '?';
+}
+
+function Face({
+  uin,
+  name,
+  champion = false,
+}: {
+  uin: string;
+  name: string;
+  champion?: boolean;
+}): ReactElement {
   return (
     <AvatarPicture
       className={`weq-fr-face${champion ? ' is-champion' : ''}`}
       src={avatarFromUin(uin)}
+      eager
+      data-initial={avatarInitial(name)}
     />
   );
 }

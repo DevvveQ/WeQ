@@ -88,7 +88,6 @@ export function RhythmPage({ page, data, active }: ReportPageProps<RhythmPageDat
               hourly={data.hourly}
               peakHour={data.peakHour}
               peakCount={data.peakCount}
-              activeHours={data.activeHours}
               drawn={isDrawn}
             />
             <WeekWall matrix={data.weekdayHourly} mainKind={data.label.kind} drawn={isDrawn} />
@@ -125,13 +124,11 @@ function Pulse({
   hourly,
   peakHour,
   peakCount,
-  activeHours,
   drawn,
 }: {
   hourly: number[];
   peakHour: number;
   peakCount: number;
-  activeHours: number;
   drawn: boolean;
 }): ReactElement {
   const W = 448;
@@ -141,14 +138,18 @@ function Pulse({
   const max = Math.max(1, ...hourly);
 
   const { line, area, peak } = useMemo(() => {
-    const xs = (hour: number): number => (hour / 23) * W;
+    // 24 个小时段落在 [0, 24] 轴的各自中点 (hour + 0.5) / 24，与下方 00..24 标尺和 7×24 周墙对齐，
+    // 同时让 23:00 峰值圆点自然缩回右边缘内侧，不再被裁成半圆。
+    const xs = (hour: number): number => ((hour + 0.5) / 24) * W;
     const ys = (count: number): number => H - BOTTOM - (count / max) * (H - TOP - BOTTOM);
     const points = hourly.map((count, hour) => [xs(hour), ys(count)] as const);
     const smooth = smoothLine(points);
     const baselineY = H - BOTTOM;
+    const firstX = xs(0);
+    const lastX = xs(Math.max(0, hourly.length - 1));
     return {
       line: `M ${smooth}`,
-      area: `M 0 ${baselineY} L 0 ${ys(hourly[0] ?? 0)} ${smooth} L ${W} ${baselineY} Z`,
+      area: `M ${firstX} ${baselineY} L ${firstX} ${ys(hourly[0] ?? 0)} ${smooth} L ${lastX} ${baselineY} Z`,
       peak: { x: xs(peakHour), y: ys(hourly[peakHour] ?? 0) },
     };
   }, [H, W, hourly, max, peakHour]);
@@ -158,8 +159,8 @@ function Pulse({
       <div className="weq-rh-evidence-head">
         <p className="weq-rh-evidence-name">一天的心率</p>
         <p className="weq-rh-evidence-note">
-          <b className="weq-number">{String(peakHour).padStart(2, '0')}:00</b>（{fmt(peakCount)}{' '}
-          条），{activeHours}/24 小时有人说话
+          最活跃 <b className="weq-number">{String(peakHour).padStart(2, '0')}:00</b>（
+          {fmt(peakCount)} 条）
         </p>
       </div>
       <svg

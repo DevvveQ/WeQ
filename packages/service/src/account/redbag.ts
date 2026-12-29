@@ -206,7 +206,9 @@ export class RedBagService {
   async pskey(): Promise<string> {
     const cred = await this.creds.forDomain(RED_BAG_PSKEY_DOMAIN);
     if (!cred.pskey) {
-      throw new Error('拿不到 tenpay.com 的 p_skey：需要在线且已注入的 QQ。');
+      throw new Error(
+        '无法获取红包所需的 tenpay.com 登录态，请先在「设置 → QQ → 能力档位」启用 QQ 在线能力并保持当前账号在本机 QQ 在线。',
+      );
     }
     return cred.pskey;
   }

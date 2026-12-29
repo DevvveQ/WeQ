@@ -16,16 +16,6 @@ export function QqProxySettingsLink({
   beforeNavigate?: () => void;
 }) {
   const navigate = useContext(SettingsNavigateContext);
-  if (IS_WEB) {
-    return (
-      <>
-        <p className="weq-set-note" role="status">
-          请在电脑端打开或重启 QQ 后重试。
-        </p>
-        {children ? <div className="weq-restricted-actions">{children}</div> : null}
-      </>
-    );
-  }
   return (
     <button
       type="button"
@@ -54,10 +44,15 @@ export function QqProxyRecovery({
   children?: ReactNode;
 }) {
   const active = useTabActive();
+  const systemInfo = trpc.bootstrap.systemInfo?.useQuery?.(undefined, {
+    enabled: IS_WEB && active,
+    staleTime: Infinity,
+  });
+  const hasDesktopHost = systemInfo?.data?.hasDesktopHost !== false;
   const qqProcess = trpc.bootstrap.getQqProcessState.useQuery(undefined, {
-    enabled: active,
+    enabled: !IS_WEB && active,
     staleTime: 0,
-    refetchInterval: active ? 3000 : false,
+    refetchInterval: !IS_WEB && active ? 3000 : false,
     refetchOnWindowFocus: true,
     retry: false,
   });
@@ -83,12 +78,78 @@ export function QqProxyRecovery({
     return (
       <>
         <p className="weq-set-note" role="status">
-          请在电脑端打开或重启 QQ 后重试。
+          {needsCurrentLogin
+            ? hasDesktopHost
+              ? '请在电脑端打开并登录 QQ 后重试。'
+              : '请在运行 WeQ 服务的宿主机上打开并登录 QQ 后重试。'
+            : hasDesktopHost
+              ? '如需重新打开或重启 QQ，请在电脑端操作。'
+              : '如需重新打开或重启 QQ，请在运行 WeQ 服务的宿主机上操作。'}
         </p>
-        {children ? <div className="weq-restricted-actions">{children}</div> : null}
+        {!needsCurrentLogin || children ? (
+          <div className="weq-restricted-actions">
+            {!needsCurrentLogin && (
+              <button type="button" className="weq-set-btn" onClick={onLaunch}>
+                <RefreshCw size={14} aria-hidden />
+                重新检查
+              </button>
+            )}
+            {children}
+          </div>
+        ) : null}
       </>
     );
   }
+  const recheckButton = running && !needsCurrentLogin && (
+    <button type="button" className="weq-set-btn" onClick={refresh} disabled={busy}>
+      <RefreshCw size={14} aria-hidden />
+      重新检查
+    </button>
+  );
+  const restartButton = (canRestart || restarting) && (
+    <button
+      type="button"
+      className="weq-set-btn"
+      onClick={() => {
+        launch.reset();
+        restart.mutate(original ? { original } : undefined);
+      }}
+      disabled={busy || !canRestart}
+      aria-busy={restarting}
+    >
+      {restarting ? (
+        <LoaderCircle size={14} className="weq-restricted-progress-icon" aria-hidden />
+      ) : (
+        <RefreshCw size={14} aria-hidden />
+      )}
+      {restarting ? '正在重新启动 QQ' : '重新启动 QQ'}
+    </button>
+  );
+  const launchButton = (
+    <button
+      type="button"
+      className={`weq-set-btn${stopped || needsCurrentLogin ? ' weq-set-btn-primary' : ''}`}
+      onClick={() => {
+        restart.reset();
+        launch.mutate({ newInstance: running, ...(original ? { original } : {}) });
+      }}
+      disabled={busy}
+      aria-busy={opening}
+    >
+      {opening ? (
+        <LoaderCircle size={14} className="weq-restricted-progress-icon" aria-hidden />
+      ) : (
+        <Play size={14} aria-hidden />
+      )}
+      {launch.isLoading
+        ? '正在打开 QQ'
+        : running
+          ? needsCurrentLogin
+            ? '登录当前账号'
+            : '打开 QQ 登录窗口'
+          : '打开 QQ'}
+    </button>
+  );
   return (
     <>
       {canRestart && qqProcess.data?.switchingToDebugCopy && (
@@ -96,47 +157,17 @@ export function QqProxyRecovery({
       )}
       {failure && <p role="alert">{failure.message}</p>}
       <div className="weq-restricted-actions">
-        <button
-          type="button"
-          className={`weq-set-btn${stopped ? ' weq-set-btn-primary' : ''}`}
-          onClick={() => {
-            restart.reset();
-            launch.mutate({ newInstance: running, ...(original ? { original } : {}) });
-          }}
-          disabled={busy}
-          aria-busy={opening}
-        >
-          {opening ? (
-            <LoaderCircle size={14} className="weq-restricted-progress-icon" aria-hidden />
-          ) : (
-            <Play size={14} aria-hidden />
-          )}
-          {launch.isLoading
-            ? '正在打开 QQ'
-            : running
-              ? needsCurrentLogin
-                ? '登录当前账号'
-                : '打开 QQ 登录窗口'
-              : '打开 QQ'}
-        </button>
-        {(canRestart || restarting) && (
-          <button
-            type="button"
-            className="weq-set-btn"
-            onClick={() => {
-              launch.reset();
-              restart.mutate();
-            }}
-            disabled={busy || !canRestart}
-            aria-busy={restarting}
-          >
-            {restarting ? (
-              <LoaderCircle size={14} className="weq-restricted-progress-icon" aria-hidden />
-            ) : (
-              <RefreshCw size={14} aria-hidden />
-            )}
-            {restarting ? '正在重新启动 QQ' : '重新启动 QQ'}
-          </button>
+        {recheckButton}
+        {canRestart && !needsCurrentLogin ? (
+          <>
+            {restartButton}
+            {launchButton}
+          </>
+        ) : (
+          <>
+            {launchButton}
+            {restartButton}
+          </>
         )}
         {children}
       </div>

@@ -347,6 +347,12 @@ it('前插同人发言时移动组头像，且只在缺口可见时拆组', () =
   const line = (id: string) => host.querySelector<HTMLElement>(`[data-message-id="${id}"]`)!;
   const avatar = (id: string) => line(id).querySelector('.avatar');
   try {
+    act(() =>
+      acceptPreferences(
+        { revision: 0, values: { groupConsecutiveMessages: false }, records: {} },
+        false,
+      ),
+    );
     render(rows.slice(1));
     expect(avatar('3')).not.toBeNull();
     act(() =>
@@ -384,11 +390,16 @@ it('前插同人发言时移动组头像，且只在缺口可见时拆组', () =
     render(multipleMissing, { resolvedGapIds: new Set(['gap:1:4']) });
     expect(avatar('3')).toBeNull();
     expect(line('gap:1:4')).toBeNull();
-    act(() => acceptPreferences({ revision: 2, values: {}, records: {} }, false));
+    act(() =>
+      acceptPreferences(
+        { revision: 2, values: { groupConsecutiveMessages: false }, records: {} },
+        false,
+      ),
+    );
     expect(avatar('3')).not.toBeNull();
   } finally {
     act(() => root.unmount());
-    acceptPreferences({ revision: 2, values: {}, records: {} }, false);
+    acceptPreferences({ revision: 3, values: {}, records: {} }, false);
     host.remove();
   }
 });

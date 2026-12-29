@@ -1,4 +1,5 @@
 import type { AccountSession } from '@weq/account';
+import type { BotSourceClassification, ConfirmedBotSourceKind } from '@weq/codec';
 import {
   databaseRequestSignal,
   type BrowseCursor,
@@ -8,7 +9,24 @@ import {
 } from '@weq/db';
 import { mergeRoamingTimeline, timelineRowKey, type TimelineRow } from '../common/roaming_timeline';
 import { validateAnalyticsRange, type AnalyticsRange } from '../common/analytics_time';
+import { MessageExclusionTracker, type MessageExclusionStats } from './bot_detection';
+import { resolveMessageBotClassification } from './message_filter';
 import type { GapFetchedMessage } from './gap_history';
+
+export interface AnalyticsBotFilterOptions {
+  /** 是否主动排除所有机器人消息（与重复消息分别计数）。 */
+  excludeBots?: boolean;
+  /** 仅主动排除指定来源的机器人消息。 */
+  excludeBotSources?: readonly ConfirmedBotSourceKind[];
+  /** 发送者 uid（或 `uin:<qq>`）→ 机器人来源分类映射。 */
+  botClassifications?: ReadonlyMap<string, BotSourceClassification>;
+  /** 经人类客户端证据核验、已排除机器人候选号段误标的普通用户 uid 集合。 */
+  clearedHumanUids?: ReadonlySet<string>;
+  /** 为 true 时不回退宽号段纯 UIN 猜测。 */
+  botDirectoryAuthoritative?: boolean;
+  /** 可选回调：流结束后上报重复消息与主动排除机器人消息的分离统计。 */
+  onExclusionStats?: (stats: MessageExclusionStats) => void;
+}
 
 export interface AnalyticsCacheSource {
   cachedForExport(kind: 'c2c' | 'group', conv: string): Promise<GapFetchedMessage[]>;
@@ -64,12 +82,52 @@ export class AnalyticsMessageSource {
   async *messages(
     kind: 'c2c' | 'group',
     conv: string,
-    scope: AnalyticsRange & Pick<BrowseFilter, 'sender' | 'senderUin'> = {},
+    scope: AnalyticsRange &
+      Pick<BrowseFilter, 'sender' | 'senderUin'> &
+      AnalyticsBotFilterOptions = {},
     headersOnly = false,
   ): AsyncGenerator<AnalyticsMessage> {
     databaseRequestSignal()?.throwIfAborted();
     const range = validateAnalyticsRange(scope);
-    if (range.messageIds?.length === 0) return;
+    const tracker = new MessageExclusionTracker();
+    const excludeAllBots = scope.excludeBots === true;
+    const excludeSources = scope.excludeBotSources?.length
+      ? new Set<ConfirmedBotSourceKind>(scope.excludeBotSources)
+      : null;
+    const hasBotFilter = excludeAllBots || excludeSources !== null;
+    const botContext =
+      scope.botClassifications || scope.clearedHumanUids || scope.botDirectoryAuthoritative
+        ? {
+            ...(scope.botClassifications ? { botClassifications: scope.botClassifications } : {}),
+            ...(scope.clearedHumanUids ? { clearedHumanUids: scope.clearedHumanUids } : {}),
+            ...(scope.botDirectoryAuthoritative !== undefined
+              ? { botDirectoryAuthoritative: scope.botDirectoryAuthoritative }
+              : {}),
+          }
+        : undefined;
+
+    const shouldExcludeBot = (message: AnalyticsMessage): BotSourceClassification | null => {
+      if (!hasBotFilter) return null;
+      const classification = resolveMessageBotClassification(
+        {
+          msgId: message.msgId,
+          msgSeq: message.msgSeq,
+          senderUid: message.senderUid,
+          senderUin: message.senderUin,
+          elements: [],
+        },
+        botContext,
+      );
+      if (!classification?.isBot || classification.source === 'human') return null;
+      if (excludeAllBots) return classification;
+      if (excludeSources?.has(classification.source)) return classification;
+      return null;
+    };
+
+    if (range.messageIds?.length === 0) {
+      scope.onExclusionStats?.(tracker.snapshot());
+      return;
+    }
     const sortNo = kind === 'c2c' ? this.session.uidMap.sortNoByUid(conv) : undefined;
     const part = sortNo === undefined ? { uid: conv } : { sortNo };
     const cached = await this.cachedMessages(kind, conv);
@@ -136,6 +194,15 @@ export class AnalyticsMessageSource {
       (!scope.sender && !scope.senderUin) ||
       (scope.sender && row.senderUid === scope.sender) ||
       (scope.senderUin && row.senderUin === scope.senderUin);
+    // 仅对落在本次分析区间 / 发送者 / 选区内的去重漫游副本计入 duplicateMessages，
+    // 避免窗外或非目标发送者的缓存副本污染统计口径。
+    for (const row of roaming) {
+      const key = timelineRowKey(row);
+      if (retainedCache.has(key)) continue;
+      if (selected && !selected.has(key)) continue;
+      if (!inRange(BigInt(row.sendTime)) || !matchesSender(row)) continue;
+      tracker.recordDuplicate();
+    }
     const incoming = roaming
       .filter(
         (row) =>
@@ -165,23 +232,48 @@ export class AnalyticsMessageSource {
       sender: scope.sender,
       senderUin: scope.senderUin,
     };
-    for (;;) {
-      databaseRequestSignal()?.throwIfAborted();
-      const batch =
-        kind === 'c2c'
-          ? await this.session.c2cMsgs.browse(part, filter, cursor, 500, 'newer')
-          : headersOnly
-            ? await this.session.groupMsgs.browseAnalysisHeaders(conv, filter, cursor, 500)
-            : await this.session.groupMsgs.browse(conv, filter, cursor, 500, 'newer');
-      for (const { message } of batch) {
-        while (index < incoming.length && incoming[index]!.sendTime < message.sendTime)
-          yield incoming[index++]!;
-        if (!suppressedLocal.has(String(message.msgId))) yield message;
+    const emitOrExclude = (message: AnalyticsMessage): AnalyticsMessage | null => {
+      const bot = shouldExcludeBot(message);
+      if (bot) {
+        const senderKey =
+          message.senderUid || (message.senderUin > 0n ? `uin:${message.senderUin}` : 'unknown');
+        tracker.recordExcludedBot(senderKey, bot);
+        return null;
       }
-      if (batch.length < 500) break;
-      const last = batch.at(-1)!;
-      cursor = { time: last.message.sendTime, rowId: last.rowId };
+      tracker.recordRetained();
+      return message;
+    };
+    try {
+      for (;;) {
+        databaseRequestSignal()?.throwIfAborted();
+        const batch =
+          kind === 'c2c'
+            ? await this.session.c2cMsgs.browse(part, filter, cursor, 500, 'newer')
+            : headersOnly
+              ? await this.session.groupMsgs.browseAnalysisHeaders(conv, filter, cursor, 500)
+              : await this.session.groupMsgs.browse(conv, filter, cursor, 500, 'newer');
+        for (const { message } of batch) {
+          while (index < incoming.length && incoming[index]!.sendTime < message.sendTime) {
+            const kept = emitOrExclude(incoming[index++]!);
+            if (kept) yield kept;
+          }
+          if (suppressedLocal.has(String(message.msgId))) {
+            tracker.recordDuplicate();
+            continue;
+          }
+          const kept = emitOrExclude(message);
+          if (kept) yield kept;
+        }
+        if (batch.length < 500) break;
+        const last = batch.at(-1)!;
+        cursor = { time: last.message.sendTime, rowId: last.rowId };
+      }
+      while (index < incoming.length) {
+        const kept = emitOrExclude(incoming[index++]!);
+        if (kept) yield kept;
+      }
+    } finally {
+      scope.onExclusionStats?.(tracker.snapshot());
     }
-    while (index < incoming.length) yield incoming[index++]!;
   }
 }

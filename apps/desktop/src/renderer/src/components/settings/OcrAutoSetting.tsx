@@ -77,7 +77,7 @@ export function OcrAutoSetting() {
   const setAutoReceivedTargets = trpc.bootstrap.setOcrAutoReceivedTargets.useMutation();
   const [error, setError] = useState<string | null>(null);
 
-  const autoMode: AutoOcrMode = settings.data?.ocr.autoMode ?? 'off';
+  const autoMode: AutoOcrMode = settings.data?.ocr.autoMode ?? 'cached';
   const includeStickers = settings.data?.ocr.autoIncludeStickers ?? false;
   const accountUin = beforeLogin ? undefined : account.data?.uin;
   const accountConfigId = beforeLogin ? undefined : account.data?.configId;

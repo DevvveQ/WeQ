@@ -23,6 +23,7 @@ type MemberListProps = {
   ownerUid?: string;
   kind: 'members' | 'friends' | 'nonfriends' | 'addedFriends';
   includedUids?: ReadonlySet<string>;
+  notice?: string;
   anchor: HTMLElement;
   onClose: () => void;
   onOpenMember?: (member: GroupMember, anchor: { x: number; y: number }) => void;
@@ -107,6 +108,7 @@ function ScopedMemberList({
   ownerUid,
   kind,
   includedUids,
+  notice,
   anchor,
   onClose,
   onOpenMember,
@@ -279,6 +281,7 @@ function ScopedMemberList({
         value={keyword}
         onChange={(event) => setKeyword(event.target.value)}
       />
+      {notice ? <p role="status">{notice}</p> : null}
       {!friendsReady ? <p role="status">好友名单尚未就绪</p> : null}
       {!generated && !binding ? <p role="status">正在确认当前账号…</p> : null}
       <ul

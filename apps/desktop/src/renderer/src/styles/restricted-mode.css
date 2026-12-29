@@ -42,10 +42,10 @@
 }
 .weq-restricted-panel {
   position: fixed;
-  top: 46px;
+  top: calc(46px + env(safe-area-inset-top, 0px));
   right: 12px;
   width: min(390px, calc(100vw - 24px));
-  max-height: calc(100dvh - 58px);
+  max-height: calc(100dvh - 58px - env(safe-area-inset-top, 0px));
   display: flex;
   flex-direction: column;
   color: var(--weq-fg-primary);
@@ -54,6 +54,16 @@
   border-radius: 8px;
   box-shadow: var(--weq-shadow-card);
   -webkit-app-region: no-drag;
+}
+:root[data-weq-layout='single'] .weq-mobile-header .weq-restricted-indicator {
+  margin-right: 0;
+  padding: 0 8px;
+  max-width: 140px;
+}
+:root[data-weq-layout='single'] .weq-mobile-header .weq-restricted-indicator span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .weq-restricted-panel header {
   display: flex;

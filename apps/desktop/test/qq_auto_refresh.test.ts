@@ -131,20 +131,25 @@ describe('QQ 自动读取', () => {
     const render = () => act(() => root.render(h(Reader)));
     render();
     expect(read).toHaveBeenCalledTimes(1);
-    now = 1000;
+    // 5 秒防抖窗口内的连续 focus 不触发重复读取。
+    now = 1_000;
+    act(() => window.dispatchEvent(new Event('focus')));
+    expect(read).toHaveBeenCalledTimes(1);
+    // 超过 5 秒防抖窗口后的连续 focus 合并为一次读取。
+    now = 6_000;
     act(() => window.dispatchEvent(new Event('focus')));
     act(() => window.dispatchEvent(new Event('focus')));
     expect(read).toHaveBeenCalledTimes(2);
     visibility.mockReturnValue('hidden');
     act(() => document.dispatchEvent(new Event('visibilitychange')));
-    now = 2000;
+    now = 7_000;
     visibility.mockReturnValue('visible');
     act(() => document.dispatchEvent(new Event('visibilitychange')));
     act(() => window.dispatchEvent(new Event('focus')));
     expect(read).toHaveBeenCalledTimes(3);
     online.mockReturnValue(false);
     act(() => window.dispatchEvent(new Event('offline')));
-    now = 3000;
+    now = 15_000;
     act(() => window.dispatchEvent(new Event('focus')));
     expect(read).toHaveBeenCalledTimes(3);
     available = false;
@@ -156,17 +161,30 @@ describe('QQ 自动读取', () => {
     render();
     expect(read).toHaveBeenCalledTimes(4);
   });
-  it('进入与恢复前台自动更新，隐藏及离线时不读取', async () => {
+  it('鲜度窗口内切窗复用缓存不并发重拉，过期后恢复前台与重连自动更新', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
     const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
     const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
     const read = vi.fn(async () => 'ok');
     fixture(read);
     await act(async () => {});
     expect(read).toHaveBeenCalledTimes(1);
+    // 30 秒鲜度窗口内切走再切回，直接复用缓存不重打线上接口。
     visibility.mockReturnValue('hidden');
+    act(() => document.dispatchEvent(new Event('visibilitychange', { bubbles: true })));
+    await act(async () => {
+      vi.advanceTimersByTime(10_000);
+    });
+    visibility.mockReturnValue('visible');
     act(() => document.dispatchEvent(new Event('visibilitychange', { bubbles: true })));
     await act(async () => {});
     expect(read).toHaveBeenCalledTimes(1);
+    // 超过 30 秒鲜度窗口后恢复前台，正常自动刷新。
+    visibility.mockReturnValue('hidden');
+    act(() => document.dispatchEvent(new Event('visibilitychange', { bubbles: true })));
+    await act(async () => {
+      vi.advanceTimersByTime(25_000);
+    });
     visibility.mockReturnValue('visible');
     act(() => document.dispatchEvent(new Event('visibilitychange', { bubbles: true })));
     await act(async () => {});
@@ -175,6 +193,9 @@ describe('QQ 自动读取', () => {
     act(() => window.dispatchEvent(new Event('offline')));
     visibility.mockReturnValue('hidden');
     act(() => document.dispatchEvent(new Event('visibilitychange', { bubbles: true })));
+    await act(async () => {
+      vi.advanceTimersByTime(35_000);
+    });
     visibility.mockReturnValue('visible');
     act(() => document.dispatchEvent(new Event('visibilitychange', { bubbles: true })));
     await act(async () => {});

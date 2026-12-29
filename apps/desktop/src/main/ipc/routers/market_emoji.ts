@@ -227,7 +227,6 @@ export const marketEmojiRouter = router({
       }),
     )
     .query(({ input }) => {
-      if (!input.composer) requireDevelopmentDressTools();
       return searchCatalog({
         keyword: input.keyword,
         feeTypes: input.feeTypes,

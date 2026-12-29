@@ -305,6 +305,14 @@ export interface DressTally {
   outfits: Record<string, DressOutfitTally>;
 }
 
+/** 机器人来源细分计数（第三方 / 小Q / 其他官方 / 未知来源）。 */
+export interface BotSourceCounts {
+  'third-party': number;
+  xiaoq: number;
+  'official-other': number;
+  'unknown-bot': number;
+}
+
 /** 离线 `40801` 参考端簇计数（排除机器人后的人类端簇为 android / ios / desktop）。 */
 export interface ClientClusterCounts {
   android: number;
@@ -320,6 +328,8 @@ export interface PeerClusterTally extends ClientClusterCounts {
 export interface ClientClusterTally {
   totals: ClientClusterCounts;
   peers: PeerClusterTally[];
+  /** 当 `totals.bot > 0` 时附带按机器人来源拆分的计数（与 `totals.bot` 一致）。 */
+  botBySource?: BotSourceCounts;
 }
 
 /**

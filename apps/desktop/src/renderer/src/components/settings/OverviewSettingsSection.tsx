@@ -294,6 +294,9 @@ function cardStatuses(
     if (current?.mode !== mode) {
       capability.detail = '正在确认模式是否生效…';
       capability.tone = 'attention';
+    } else if (current.safeMode) {
+      capability.detail = '安全模式已暂停在线能力';
+      capability.tone = 'attention';
     } else if (current.source === 'none') {
       capability.detail = '尚未打开 QQ 账号';
       capability.state = 'idle';
@@ -303,8 +306,10 @@ function cardStatuses(
     } else if (current.pending) {
       capability.detail = {
         login: '等待登录 QQ',
-        credentials: '需要配置登录凭据',
+        credentials: '在线凭据未就绪',
         authorization: '等待 QQ 读取授权',
+        'qq-restart': '需要重启 QQ',
+        'multi-instance': '检测到 QQ 多开冲突',
         proxy: '等待 QQ 连接代理',
       }[current.pending];
       capability.tone = 'attention';

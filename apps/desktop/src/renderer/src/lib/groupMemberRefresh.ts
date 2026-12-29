@@ -44,7 +44,7 @@ export function groupInfoQueries(
   binding: { expectedAccountUin: string; expectedAccountConfigId: string },
 ) {
   const cardScope = `${binding.expectedAccountUin}:${binding.expectedAccountConfigId}`;
-  const groupOf = ([path, options, id]: readonly unknown[]): string | undefined => {
+  const groupOf = ([path, options, id, fourth]: readonly unknown[]): string | undefined => {
     if (
       path === 'chat-group-members' ||
       path === 'group-card-member-list' ||
@@ -52,6 +52,38 @@ export function groupInfoQueries(
     ) {
       const owner = path === 'chat-group-members' ? scope : cardScope;
       return options === owner && typeof id === 'string' && id ? id : undefined;
+    }
+    if (path === 'group-profile' || path === 'group-profile-joined-at') {
+      const keyBinding = options as Partial<typeof binding> | null | undefined;
+      return keyBinding?.expectedAccountUin === binding.expectedAccountUin &&
+        keyBinding?.expectedAccountConfigId === binding.expectedAccountConfigId &&
+        typeof id === 'string' &&
+        id
+        ? id
+        : undefined;
+    }
+    if (path === 'contact-cloud-name' && id === 'group') {
+      const keyBinding = options as Partial<typeof binding> | null | undefined;
+      return keyBinding?.expectedAccountUin === binding.expectedAccountUin &&
+        keyBinding?.expectedAccountConfigId === binding.expectedAccountConfigId &&
+        typeof fourth === 'string' &&
+        fourth
+        ? fourth
+        : undefined;
+    }
+    if (path === 'group-member-join-method') {
+      const input = options as
+        | (Partial<typeof binding> & { groupId?: number; groupCode?: string })
+        | null
+        | undefined;
+      if (
+        input?.expectedAccountUin !== binding.expectedAccountUin ||
+        input?.expectedAccountConfigId !== binding.expectedAccountConfigId
+      )
+        return undefined;
+      if (typeof input.groupCode === 'string' && input.groupCode) return input.groupCode;
+      if (typeof input.groupId === 'number' && input.groupId > 0) return String(input.groupId);
+      return undefined;
     }
     if (!Array.isArray(path) || !groupInfoProcedures.has(path.join('.'))) return undefined;
     const input = (options as { input?: Record<string, unknown> } | undefined)?.input;

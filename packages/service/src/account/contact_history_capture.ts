@@ -60,7 +60,7 @@ export const CONTACT_HISTORY_CAPTURE: readonly Capture[] = [
   { service: 'profile', methods: ['getSelfProfile'], kind: 'friend', source: 'local', self: true },
   {
     service: 'profile',
-    methods: ['nicksByUids', 'botUids'],
+    methods: ['nicksByUids', 'nicksByUins', 'botUids'],
     kind: 'account',
     source: 'local',
     self: true,
@@ -181,6 +181,13 @@ export const CONTACT_HISTORY_CAPTURE: readonly Capture[] = [
     kind: 'group',
     source: 'online',
     page: true,
+  },
+  {
+    service: 'groupInfo',
+    methods: ['getMemberPreview'],
+    kind: 'group',
+    source: 'local',
+    latestOnly: true,
   },
   {
     service: 'groupInfo',
@@ -414,9 +421,13 @@ export function installContactHistoryCapture(
         const category = normalizeHistoryCategory(method);
         const scopeArgs = spec.self || spec.kind === 'account' ? [...args] : args.slice(1);
         if (
-          ['profilesByUids', 'nicksByUids', 'getMembersByUids', 'getMembersByUins'].includes(
-            method,
-          ) &&
+          [
+            'profilesByUids',
+            'nicksByUids',
+            'nicksByUins',
+            'getMembersByUids',
+            'getMembersByUins',
+          ].includes(method) &&
           Array.isArray(scopeArgs[0])
         )
           scopeArgs[0] = [...new Set(scopeArgs[0].map(scalar))].sort();
@@ -429,7 +440,7 @@ export function installContactHistoryCapture(
           result = await Reflect.apply(original, this, args);
         } catch (error) {
           if (!current() || online() || spec.fallback === false) throw error;
-          const cached = await history.latest(lookupKey).catch(() => null);
+          const cached = await history.latest(lookupKey, false).catch(() => null);
           if (!cached) throw error;
           history.lastError = `已回退到 ${cached.last_at} 的资料：${error instanceof Error ? error.message : String(error)}`;
           return cached.value;
@@ -439,7 +450,9 @@ export function installContactHistoryCapture(
         if (result === null || result === undefined) {
           if (method === 'getLikeCount' && result === null)
             await history
-              .capture([{ ...key, value: null, completeness: 'complete', at: Date.now() }])
+              .capture([{ ...key, value: null, completeness: 'complete', at: Date.now() }], [], {
+                nonBlocking: true,
+              })
               .catch((error: unknown) => {
                 history.lastError = String(error);
               });
@@ -447,7 +460,7 @@ export function installContactHistoryCapture(
             !['getProfile', 'getProfileByUin', 'getSelfProfile', 'getBotProfile'].includes(method)
           )
             return result;
-          const cached = await history.latest(lookupKey).catch(() => null);
+          const cached = await history.latest(lookupKey, false).catch(() => null);
           return cached ? cached.value : result;
         }
         try {
@@ -525,7 +538,10 @@ export function installContactHistoryCapture(
                   at: now,
                 });
             }
-          } else if (method === 'getMembersByUids' && Array.isArray(result)) {
+          } else if (
+            (method === 'getMembersByUids' || method === 'getMembersByUins') &&
+            Array.isArray(result)
+          ) {
             let allIndexed = true;
             for (const entry of result) {
               const item = rowOf(entry);
@@ -546,6 +562,25 @@ export function installContactHistoryCapture(
               });
             }
             if (allIndexed) wrapperLatestOnly = true;
+          } else if (method === 'getMemberPreview' && row && Array.isArray(row.members)) {
+            if (row.error && !row.members.length) return result;
+            for (const entry of row.members) {
+              const item = rowOf(entry);
+              const uid = scalar(item?.uid);
+              const uin = scalar(item?.uin);
+              if (uid && uin) links.push({ uid, uin });
+              if (!item || !/^u_[\w-]+$/.test(uid)) continue;
+              fanned.push({
+                entity,
+                category: 'member',
+                source: row.source === 'online' ? 'online' : spec.source,
+                scope: uid,
+                completeness: 'partial',
+                value: entry,
+                at: now,
+                latestOnly: true,
+              });
+            }
           }
           observations.push({
             ...key,
@@ -566,6 +601,17 @@ export function installContactHistoryCapture(
                   at: now,
                 });
           }
+          if (method === 'nicksByUins' && row) {
+            for (const [uin, nick] of Object.entries(row))
+              if (/^[1-9]\d*$/.test(uin))
+                observations.push({
+                  entity: `friend:${uin}`,
+                  category: 'nickname',
+                  source: 'local',
+                  value: { uin, nick },
+                  at: now,
+                });
+          }
           if (spec.kind === 'group' && Array.isArray(result)) {
             for (const member of result) {
               const identity = rowOf(member);
@@ -573,7 +619,7 @@ export function installContactHistoryCapture(
                 links.push({ uid: scalar(identity.uid), uin: scalar(identity.uin) });
             }
           }
-          await history.capture(observations, links);
+          await history.capture(observations, links, { nonBlocking: true });
         } catch (error) {
           history.lastError = error instanceof Error ? error.message : String(error);
           console.error('[contacts] 资料历史保存失败', error);
@@ -599,15 +645,19 @@ export function installContactHistoryCapture(
       const result = await original.call(writer, kind, target);
       if (current())
         try {
-          await history.capture([
-            {
-              entity: `${kind === 'user' ? 'friend' : 'group'}:${target}`,
-              category: 'exactProfile',
-              source: 'online',
-              value: result,
-              at: Date.now(),
-            },
-          ]);
+          await history.capture(
+            [
+              {
+                entity: `${kind === 'user' ? 'friend' : 'group'}:${target}`,
+                category: 'exactProfile',
+                source: 'online',
+                value: result,
+                at: Date.now(),
+              },
+            ],
+            [],
+            { nonBlocking: true },
+          );
         } catch (error) {
           history.lastError = String(error);
         }

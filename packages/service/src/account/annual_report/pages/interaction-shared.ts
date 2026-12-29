@@ -6,6 +6,7 @@
  * 这里，避免三份拷贝慢慢跑偏。
  */
 import type { PageComputeCtx } from '../types';
+import { resolveContactDisplayName, resolveGroupDisplayName } from './contact-name';
 
 /** 被戳/被 @ 最多的人。名字已由 compute 解析为最终展示名。 */
 export type InteractionsPerson = {
@@ -49,7 +50,7 @@ export async function personWithName(
   groupNameOf: Map<string, string>,
 ): Promise<InteractionsPerson | null> {
   if (!top) return null;
-  let name = '';
+  let memberName = '';
   try {
     if (top.groupCode && (top.targetUid || top.targetUin)) {
       const members = await q.group.memberBriefs(
@@ -58,24 +59,24 @@ export async function personWithName(
         top.targetUin ? [top.targetUin] : [],
       );
       const member = members[0];
-      const memberName = member
+      memberName = member
         ? String(member.card ?? '').trim() || String(member.nick ?? '').trim()
         : '';
-      name = memberName;
     }
   } catch {
-    name = '';
+    memberName = '';
   }
-  if (!name) name = top.displayName;
-  if (!name) {
-    name = top.targetUin ? `尾号 ${top.targetUin.slice(-4)}` : '某位群友';
-  }
+  const name = resolveContactDisplayName({
+    names: [memberName, top.displayName],
+    uin: top.targetUin,
+    role: 'group-member',
+  });
   return {
     uid: top.targetUid,
     uin: top.targetUin,
     name,
     groupCode: top.groupCode,
-    groupName: groupNameOf.get(top.groupCode) ?? top.groupCode,
+    groupName: resolveGroupDisplayName(groupNameOf.get(top.groupCode), top.groupCode),
     count: top.count,
   };
 }
@@ -87,7 +88,7 @@ export function groupTop(
   if (!top) return null;
   return {
     groupCode: top.groupCode,
-    groupName: groupNameOf.get(top.groupCode) ?? top.groupCode,
+    groupName: resolveGroupDisplayName(groupNameOf.get(top.groupCode), top.groupCode),
     count: top.count,
   };
 }
@@ -99,7 +100,7 @@ export function echoWithGroup(
   if (!top) return null;
   return {
     groupCode: top.groupCode,
-    groupName: groupNameOf.get(top.groupCode) ?? top.groupCode,
+    groupName: resolveGroupDisplayName(groupNameOf.get(top.groupCode), top.groupCode),
     count: top.count,
     text: top.text,
   };

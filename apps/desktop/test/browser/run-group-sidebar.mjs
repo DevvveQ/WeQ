@@ -461,7 +461,7 @@ try {
         };
       }),
     );
-    assert.equal(slots.length, 5);
+    assert.equal(slots.length, 4);
     assert.ok(
       slots.every(
         (slot) => slot.centered && slot.stacked && Math.abs(slot.width - slots[0].width) < 1,

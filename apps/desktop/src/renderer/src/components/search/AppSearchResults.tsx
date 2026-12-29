@@ -2,7 +2,6 @@ import { EmptyState } from '../EmptyState';
 import { SearchX } from 'lucide-react';
 import { createSearchHighlighter } from './SearchResultCard.shared';
 import { appSearchIcon, searchAppEntries, type AppSearchEntry } from './appSearchCatalog';
-import { useDevelopmentDressTools } from '../../hooks/useDevelopmentDressTools';
 import '../../styles/app-search.css';
 
 export function AppSearchResults({
@@ -22,10 +21,9 @@ export function AppSearchResults({
   showHome?: boolean;
   aiCreateBlockedReason?: string;
 }) {
-  const developmentDressTools = useDevelopmentDressTools();
-  const entries = (providedEntries ?? searchAppEntries(keyword, developmentDressTools, showHome))
-    .filter((entry) => entry.target.kind !== 'dressup' || developmentDressTools)
-    .filter((entry) => showHome || !(entry.target.kind === 'view' && entry.target.view === 'home'));
+  const entries = (providedEntries ?? searchAppEntries(keyword, true, showHome)).filter(
+    (entry) => showHome || !(entry.target.kind === 'view' && entry.target.view === 'home'),
+  );
   const names = createSearchHighlighter(keyword, true);
   const paths = createSearchHighlighter(keyword);
   return (

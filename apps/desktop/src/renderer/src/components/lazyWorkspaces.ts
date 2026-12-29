@@ -2,6 +2,8 @@ import { createElement, type ComponentProps } from 'react';
 import { lazyPanel, lazyRetainedPanel } from '../lib/lazyPanel';
 import { surfaceLoading } from './DeferredSurfaceLoading.shared';
 import { DeferredSurfaceLoading } from './DeferredSurfaceLoading';
+import { PanelLoading } from './LoadingIndicator';
+import { CompactTaskListFallback } from './tasks/CompactTaskListShell';
 import {
   SettingsPageLoading,
   SettingsWorkspace,
@@ -66,7 +68,18 @@ export const GroupBugDialog = lazyPanel<
 );
 export const ExportTool = lazyPanel<
   ComponentProps<typeof import('../views/ExportView').ExportTool>
->(() => import('../views/ExportView').then((m) => ({ default: m.ExportTool })), 'inline');
+>(
+  () => import('../views/ExportView').then((m) => ({ default: m.ExportTool })),
+  (props) =>
+    props.surface === 'tasks' && props.taskLayout === 'compact'
+      ? createElement(CompactTaskListFallback, {
+          toolbarAction: props.taskToolbarAction,
+          onOpenArchivedTasks: props.onOpenArchivedTasks,
+          preview: props.compactFallbackPreview,
+          onCompactLoadingChange: props.onCompactLoadingChange,
+        })
+      : createElement(PanelLoading),
+);
 export const AnalysisTool = lazyPanel<
   ComponentProps<typeof import('../views/analysis/AnalysisTool').AnalysisTool>
 >(

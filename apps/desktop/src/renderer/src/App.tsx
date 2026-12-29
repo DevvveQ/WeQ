@@ -137,19 +137,34 @@ function TextMarkdownProvider({
         <ChatQqShowEnabledContext.Provider value={settings.data?.showChatQqShow ?? true}>
           <MsgDecorationEnabledContext.Provider value={messageDecoration}>
             <ShowMessageSeqContext.Provider
-              value={normalizeMessageMetaDisplayMode(settings.data?.showMessageSeq)}
+              value={normalizeMessageMetaDisplayMode(
+                settings.data?.showMessageSeq,
+                preferenceDefaults.showMessageSeq,
+              )}
             >
               <ShowMessageDateContext.Provider
-                value={normalizeMessageMetaDisplayMode(settings.data?.showMessageDate)}
+                value={normalizeMessageMetaDisplayMode(
+                  settings.data?.showMessageDate,
+                  preferenceDefaults.showMessageDate,
+                )}
               >
                 <ShowMessageTimeContext.Provider
-                  value={normalizeMessageMetaDisplayMode(settings.data?.showMessageTime)}
+                  value={normalizeMessageMetaDisplayMode(
+                    settings.data?.showMessageTime,
+                    preferenceDefaults.showMessageTime,
+                  )}
                 >
                   <ShowMessageRoamingContext.Provider
-                    value={normalizeMessageMetaDisplayMode(settings.data?.showMessageRoaming)}
+                    value={normalizeMessageMetaDisplayMode(
+                      settings.data?.showMessageRoaming,
+                      preferenceDefaults.showMessageRoaming,
+                    )}
                   >
                     <ShowMessageDeviceContext.Provider
-                      value={normalizeMessageMetaDisplayMode(settings.data?.showMessageDevice)}
+                      value={normalizeMessageMetaDisplayMode(
+                        settings.data?.showMessageDevice,
+                        preferenceDefaults.showMessageDevice,
+                      )}
                     >
                       <ChatImageCacheProvider
                         scope={cacheScope}

@@ -222,22 +222,22 @@ it('自己的漫游消息遵循自己发送后分析开关，缓存故障不阻�
   expect((await f.service.ensureAnalysis('c2c', 'u_peer')).analyzed).toBe(1);
 });
 
-it('显示开关默认仅开启悬停显示，独立持久化且不清空分析缓存或重跑模型', async () => {
+it('显示开关默认开启常驻与悬停显示，独立持久化且不清空分析缓存或重跑模型', async () => {
   const f = await fixture([roaming(2)]);
-  expect(f.service.getStatus()).toMatchObject({ persistentDisplay: false, hoverDisplay: true });
+  expect(f.service.getStatus()).toMatchObject({ persistentDisplay: true, hoverDisplay: true });
   await f.service.ensureAnalysis('c2c', 'u_peer');
   const revision = f.service.getStatus().analysisRevision;
   const before = f.service.listMessageAnalyses('c2c', 'u_peer');
-  await f.service.setConfig({ persistentDisplay: true });
+  await f.service.setConfig({ persistentDisplay: false });
   expect(f.service.getStatus()).toMatchObject({
-    persistentDisplay: true,
+    persistentDisplay: false,
     hoverDisplay: true,
     analysisRevision: revision,
   });
   await f.service.setConfig({ hoverDisplay: false });
   expect(f.service.listMessageAnalyses('c2c', 'u_peer')).toEqual(before);
   const reopened = new IntentSenseService({} as AccountSession, dir);
-  expect(reopened.getStatus()).toMatchObject({ persistentDisplay: true, hoverDisplay: false });
+  expect(reopened.getStatus()).toMatchObject({ persistentDisplay: false, hoverDisplay: false });
   expect((await f.service.ensureAnalysis('c2c', 'u_peer')).analyzed).toBe(0);
   expect(f.analyze).toHaveBeenCalledTimes(2);
 });

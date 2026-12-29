@@ -8,7 +8,6 @@ import { pickAccountFile } from '../lib/accountFilePicker';
 import { IS_WEB } from '../lib/target.shared';
 import { dressUrl } from '../lib/resourceUrl';
 import { conversationDressLabel } from '../lib/conversationDress';
-import { useDevelopmentDressTools } from '../hooks/useDevelopmentDressTools';
 import { resolveChatBackdrop } from '../hooks/useDressSkin';
 import { ChatBackdrop, ScreenWidget } from './ChatBackdrop';
 import { DressOpacityControl } from './DressOpacityControl';
@@ -429,7 +428,6 @@ export function ConversationDressSettings({
   const binding = useRef(accountBinding());
   const dialog = useAppDialog();
   const utils = trpc.useUtils();
-  const tools = useDevelopmentDressTools();
   const state = trpc.account.dressup.getState.useQuery(undefined, { staleTime: 60_000 });
   const setOverride = trpc.account.dressup.setConversationOverride.useMutation();
   const setOpacity = trpc.account.dressup.setConversationOpacity.useMutation();
@@ -438,7 +436,7 @@ export function ConversationDressSettings({
   const [busy, setBusy] = useState(false);
   const initialRow = useRef<HTMLDivElement>(null);
   const loaded = Boolean(state.data);
-  const showCallBackground = tools && kind === 'c2c';
+  const showCallBackground = kind === 'c2c';
   useLayoutEffect(() => {
     if (!loaded || !initialRow.current) return;
     return keepElementAnchored({ getTarget: () => initialRow.current, block: 'nearest' });

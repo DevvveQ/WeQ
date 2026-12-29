@@ -267,7 +267,11 @@ function applyDetailPatch(
 function detailErrorText(error: unknown): string {
   const text = error instanceof Error ? error.message : String(error ?? '');
   if (/cancel|abort|取消/i.test(text)) return '同步已取消';
-  if (/p_skey|online|pid|在线|登录|account/i.test(text)) return '需要登录中的 QQ 才能同步详情';
+  if (/安全模式/.test(text)) return '当前处于安全模式，已暂停在线能力，请正常重启 WeQ 后再同步详情';
+  if (/完全离线模式/.test(text)) return '当前未启用 QQ 在线能力，请在「QQ 能力档位」切换后同步详情';
+  if (/QQ 能力档位|未启用 QQ 在线能力|在线能力已关闭|pt_login/i.test(text)) return text;
+  if (/需要先登录|未登录 QQ|QQ 未在线|qqPid|no online qq/i.test(text))
+    return '需要当前账号在本机 QQ 在线才能同步详情';
   return text || '同步详情失败';
 }
 

@@ -1694,8 +1694,8 @@ export function CapturePanel({
         <div className="weq-cap-banner is-warn" role="alert">
           <AlertTriangle size={13} aria-hidden />
           <span>
-            本次会话没拿到 <b>d2key</b>：TEA 加密的帧只能看原始密文。请确认该账号的 QQ
-            正在运行、且「设置 → 账号基础 → 自动读取 QQ 内存」没有被关掉，然后重新开始抓包。
+            本次会话没拿到 <b>d2key</b>：TEA 加密的帧只能看原始密文。请确认当前账号的 QQ
+            正在运行，且已在「QQ 能力档位」启用在线模式或完整模式，然后重新开始抓包。
           </span>
         </div>
       ) : needsElevation ? (
@@ -1703,7 +1703,7 @@ export function CapturePanel({
           <AlertTriangle size={13} aria-hidden />
           <span>
             {support?.platform === 'win32'
-              ? 'Windows 抓包需要管理员权限（Npcap 驱动默认只允许管理员访问）。若「开始抓包」报权限错误，请以管理员身份重新运行 WeQ。'
+              ? 'Windows 抓包需要管理员权限（Npcap 驱动默认仅允许管理员访问）。WeQ 本体不以管理员身份运行，点「开始抓包」时会弹出 UAC 授权提示，由临时的提权抓包助手完成抓包。'
               : '抓包需要管理员权限（原始套接字）。WeQ 不能以管理员身份运行，点「开始抓包」时会弹出授权窗口，由临时的管理员子进程完成抓包。'}
           </span>
         </div>

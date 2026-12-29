@@ -34,7 +34,7 @@ function px(value: number): string {
  * （见 lib/dressSkin.ts 文件头）；报告里同屏十几个气泡各自播一套 keyframes 太吵，
  * 所以叠加层只定格在第 1 帧，主角气泡的动效交给入场动画去做。
  */
-function bubbleStyle(skin: BubbleSkin, scale: number): CSSProperties {
+function bubbleStyle(skin: BubbleSkin, scale: number, hasContent: boolean): CSSProperties {
   const { left, top, right, bottom } = skin.slice;
   const wTop = top * scale;
   const wRight = right * scale;
@@ -45,6 +45,10 @@ function bubbleStyle(skin: BubbleSkin, scale: number): CSSProperties {
   const avg = (top + bottom) / 2;
   const topPad = wTop * PAD_RATIO + (avg - top) * scale * 0.5;
   const bottomPad = wBottom * PAD_RATIO + (avg - bottom) * scale * 0.5;
+  // 有文字的主气泡适当加宽左右留白并兜底最小内边距，避免首字紧贴九宫格左框被微裁。
+  const sideBase = Math.max(wLeft, wRight) * (hasContent ? 0.72 : PAD_RATIO);
+  const leftPad = hasContent ? Math.max(sideBase, wLeft * 0.78, 14) : sideBase;
+  const rightPad = hasContent ? Math.max(sideBase, wRight * 0.78, 14) : sideBase;
 
   return {
     // 动效叠加层（下面的 bubbleOverlayStyle）是绝对定位的子元素，靠负 z-index 压在
@@ -58,8 +62,7 @@ function bubbleStyle(skin: BubbleSkin, scale: number): CSSProperties {
     borderImageSlice: `${top} ${right} ${bottom} ${left} fill`,
     borderImageWidth: `${px(wTop)} ${px(wRight)} ${px(wBottom)} ${px(wLeft)}`,
     borderImageRepeat: 'stretch',
-    // 横向与纵向同一个比例（理由见 lib/dressSkin.ts 的 PAD_RATIO）。
-    padding: `${px(topPad)} ${px(Math.max(wLeft, wRight) * PAD_RATIO)} ${px(bottomPad)}`,
+    padding: `${px(topPad)} ${px(rightPad)} ${px(bottomPad)} ${px(leftPad)}`,
     minWidth: px((left + right) * scale),
     minHeight: px((top + bottom) * scale),
   };
@@ -103,8 +106,12 @@ export function DressBubble({
   children: ReactNode;
 }): ReactElement {
   const cls = `weq-dress-bubble${skin ? '' : ' is-bare'}${className ? ` ${className}` : ''}`;
+  const hasContent = children !== null && children !== undefined && children !== false;
   return (
-    <div className={cls} style={{ ...style, ...(skin ? bubbleStyle(skin, scale) : null) }}>
+    <div
+      className={cls}
+      style={{ ...style, ...(skin ? bubbleStyle(skin, scale, hasContent) : null) }}
+    >
       {skin?.animationFrameCount ? (
         <span style={bubbleOverlayStyle(skin, scale)} aria-hidden="true" />
       ) : null}

@@ -67,6 +67,7 @@ export {
 export {
   exportQzone,
   fetchQzoneEmotionRange,
+  QzonePaginationError,
   type QzoneExportDeps,
   type QzoneExportOpts,
   type QzoneExportResult,

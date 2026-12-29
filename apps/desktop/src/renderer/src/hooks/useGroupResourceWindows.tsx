@@ -26,8 +26,8 @@ export function GroupResourceWindow({ entry, onClose }: { entry: Entry; onClose:
       : request.kind === 'files'
         ? '群文件'
         : request.kind === 'lucky-word'
-          ? '群幸运词'
-          : '私聊幸运词'
+          ? '群幸运字符'
+          : '私聊幸运字符'
   }`;
   const locked = useAppLock((state) => state.locked);
   const tool = useToolWindow({

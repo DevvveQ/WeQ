@@ -34,12 +34,22 @@ html[data-weq-layout='single'][data-weq-inline-native-controls]
 }
 html[data-weq-inline-native-controls]
   .is-desktop-shell
-  :is(.weq-mobile-header, .weq-mobile-settings-header, .weq-profile-page-toolbar) {
+  :is(
+    .weq-mobile-header,
+    .weq-mobile-settings-header,
+    .weq-profile-page-toolbar,
+    .weq-contact-overview-toolbar
+  ) {
   -webkit-app-region: drag;
 }
 html[data-weq-inline-native-controls]
   .is-desktop-shell
-  :is(.weq-mobile-header, .weq-mobile-settings-header, .weq-profile-page-toolbar)
+  :is(
+    .weq-mobile-header,
+    .weq-mobile-settings-header,
+    .weq-profile-page-toolbar,
+    .weq-contact-overview-toolbar
+  )
   :is(button, input, a, [role='button'], .weq-titlebar-search) {
   -webkit-app-region: no-drag;
 }

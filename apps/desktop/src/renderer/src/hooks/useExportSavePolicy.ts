@@ -102,6 +102,14 @@ export function useExportSavePolicy() {
     prepareSave,
     accountUin,
     binding,
+    bindingLoading: Boolean(
+      accountUin &&
+        !binding &&
+        !config.error &&
+        (config.isInitialLoading ||
+          config.isFetching ||
+          (config.data === undefined && config.isLoading)),
+    ),
     isCurrent: current,
   };
 }

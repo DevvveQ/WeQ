@@ -99,7 +99,11 @@ try {
     const heights = [];
     for (const count of [0, 1, 24]) {
       await page.evaluate((count) => window.cleanupMenuTasks(count), count);
-      await menu.getByText(`${count} 项任务`, { exact: false }).waitFor();
+      await menu
+        .locator('.weq-current-tasks-summary > span')
+        .getByText(count ? `${count} 项任务` : '任务', { exact: count === 0 })
+        .waitFor();
+      assert.equal(await menu.locator('.weq-current-tasks-results').count(), 0);
       const bounds = await menu.boundingBox();
       heights.push(bounds.height);
       assert.ok(bounds.height <= Math.min(560, height - 32) + 1, '菜单只限制最大高度');

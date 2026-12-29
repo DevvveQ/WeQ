@@ -18,9 +18,10 @@ import { useViewState } from '../../state/view';
 import type { GlobalInstallInfo } from '@weq/service';
 import { AccountSelector } from './AccountSelector';
 import { LoginPanel } from './LoginPanel';
+import { QqDataAccessNotice } from './QqDataAccessNotice';
 import { StaticBackupPanel } from './StaticBackupPanel';
 import { StatsPanel } from './StatsPanel';
-import { IS_MAC } from '../../lib/target.shared';
+import { IS_MAC, IS_WEB } from '../../lib/target.shared';
 import { useRemoteClient } from '../../lib/remoteClient';
 import { BootstrapWindowActions } from '../../components/BootstrapWindowActions';
 import { useDocumentBodyFlag } from '../../lib/documentSurfaceFlags';
@@ -106,12 +107,18 @@ export function SelectScreen({
   const selected = localSelected ?? savedSelected;
   const accounts = adding ? localAccounts : savedAccounts;
   const accountQuery = adding ? historical : savedConfigs;
+  const systemInfo = trpc.bootstrap.systemInfo?.useQuery?.(undefined, {
+    enabled: IS_WEB,
+    staleTime: Infinity,
+  });
+  const macHost = IS_MAC || (IS_WEB && systemInfo?.data?.platformKind === 'darwin');
   const dataAccess = trpc.bootstrap.qqDataAccess.useQuery(undefined, {
-    enabled: IS_MAC,
+    enabled: macHost,
     retry: false,
     refetchOnWindowFocus: false,
   });
-  const dataDenied = IS_MAC && dataAccess.data?.status === 'denied';
+  const dataDenied =
+    macHost && (dataAccess.data?.status === 'denied' || dataAccess.data?.status === 'error');
 
   function showLocalAccounts(): void {
     setSelection((previous) => ({ ...previous, new: null }));
@@ -206,6 +213,7 @@ export function SelectScreen({
           className="weq-account-grid"
         >
           <section className="weq-account-detail" aria-label="打开选中账号">
+            {dataDenied && <QqDataAccessNotice />}
             <LoginPanel
               mode={localSelected ? 'new' : 'existing'}
               accounts={localAccounts}

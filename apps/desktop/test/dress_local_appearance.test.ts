@@ -291,8 +291,20 @@ it('会话背景和浮屏独立处理跟随、单独选款及明确关闭', () =
   });
 });
 
-it('普通模式只保留聊天背景，商城直达不显示安装、覆盖或密钥工具', async () => {
+it('普通模式开放完整装扮页签与本地换肤，仅隐藏下载与多选批量下载', async () => {
   fixture.developmentTools = false;
+  fixture.rankItems = [
+    {
+      appId: 2,
+      itemId: 501,
+      name: '普通模式气泡',
+      previewUrl: 'https://example.test/bubble.png',
+      previewLargeUrl: '',
+      labels: [],
+      price: 0,
+      mallName: '',
+    },
+  ];
   const host = document.createElement('div');
   const root = createRoot(host);
   try {
@@ -300,12 +312,18 @@ it('普通模式只保留聊天背景，商城直达不显示安装、覆盖或�
       root.render(createElement(DressUpDialog, { initialKind: 'bubble', onClose: () => {} })),
     );
     expect(Array.from(host.querySelectorAll('[role="tab"]'), (tab) => tab.textContent)).toEqual([
+      '聊天气泡',
+      '聊天字体',
+      '头像挂件',
+      '通话背景',
       '聊天背景',
+      '商城表情',
+      '红包封面',
+      '使用中',
     ]);
-    expect(host.querySelector('.weq-dress-search')).toBeNull();
-    expect(host.querySelector('.weq-dress-use')).toBeNull();
-    expect(host.querySelector('[aria-label="聊天气泡渲染范围"]')).toBeNull();
-    expect(host.textContent).not.toContain('商城表情');
+    expect(host.querySelector('.weq-dress-use')).not.toBeNull();
+    expect(host.querySelector('.weq-dress-save')).toBeNull();
+    expect(host.querySelector('[aria-label="多选装扮"]')).toBeNull();
     expect(fixture.activate).not.toHaveBeenCalled();
     const layout = process.env.WEQ_DRESS_LAYOUT;
     if (layout) {

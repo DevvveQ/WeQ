@@ -3,7 +3,10 @@ import { act, createElement as h } from 'react';
 import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { useGroupNoticeInbox } from '../src/renderer/src/components/qq-actions/RequestActions.shared';
+import {
+  useGroupNoticeInbox,
+  useOnlineNoticeInbox,
+} from '../src/renderer/src/components/qq-actions/RequestActions.shared';
 import { useContactNoticeUpdates } from '../src/renderer/src/hooks/useContactNoticeUpdates';
 import type { QQWriteBinding } from '../src/renderer/src/hooks/useQQWriteSession';
 import type { GroupJoinRequest } from '../src/renderer/src/im-template/template/types';
@@ -49,6 +52,12 @@ vi.mock('../src/renderer/src/components/qq-actions/shared.shared', () => ({
 vi.mock('../src/renderer/src/hooks/useQQAutoRefresh', () => ({
   useQQReadActivity: (enabled: boolean) => ({ enabled }),
   useQQAutoRefresh: vi.fn(),
+}));
+vi.mock('../src/renderer/src/lib/backgroundLoad', () => ({
+  scheduleBackgroundLoad: (run: () => void, delay = 300) => {
+    const timer = setTimeout(run, delay);
+    return () => clearTimeout(timer);
+  },
 }));
 const cleanups: Array<() => void> = [];
 beforeEach(() => {
@@ -235,6 +244,7 @@ it('群通知只在打开时读取；空闲期间无轮询，在线刷新失败�
     'group',
     'filteredGroup',
   ]);
+  expect(f.utils.account.listGroupNotifies.invalidate).toHaveBeenCalledTimes(1);
   expect(inbox?.error).toBe('服务端限制');
   expect(inbox?.operations).toHaveLength(2);
 });
@@ -311,4 +321,101 @@ it('同源重绘不重建订阅，换源后清理定时器并拒绝旧订阅的�
   expect(reads.friend).toHaveBeenCalledTimes(2);
   render(null);
   expect(subscriptions[1]!.unsubscribe).toHaveBeenCalledTimes(1);
+});
+
+it('好友在线通知不在后台按分钟轮询，切回前景且过期时才补读', async () => {
+  const queryClient = new QueryClient();
+  const root = createRoot(document.createElement('div'));
+  const binding = { expectedAccountUin: '10001', expectedAccountConfigId: 'source-a' };
+  f.queryInbox.mockResolvedValue({ operations: [], readSequence: null, canReportRead: false });
+  function Reader({ foreground }: { foreground: boolean }) {
+    useOnlineNoticeInbox(true, binding, foreground);
+    return null;
+  }
+  const render = (foreground: boolean) =>
+    act(() =>
+      root.render(h(QueryClientProvider, { client: queryClient }, h(Reader, { foreground }))),
+    );
+  cleanups.push(() => {
+    act(() => root.unmount());
+    queryClient.clear();
+  });
+
+  render(false);
+  await tick(700);
+  expect(f.queryInbox.mock.calls.map(([input]) => input.kind)).toEqual(['friend', 'doubtFriend']);
+
+  // 挂机 10 分钟不应再自动轮询任何在线接口。
+  await tick(10 * 60_000);
+  expect(f.queryInbox).toHaveBeenCalledTimes(2);
+
+  // 超过 5 分钟过期后切入好友通知页，补读普通好友与可疑好友在线快照。
+  render(true);
+  await tick(1);
+  expect(f.queryInbox.mock.calls.slice(2).map(([input]) => input.kind)).toEqual([
+    'friend',
+    'doubtFriend',
+  ]);
+
+  // 刚刷新过未过期，离开再切回不应重复请求。
+  render(false);
+  render(true);
+  await tick(1);
+  expect(f.queryInbox).toHaveBeenCalledTimes(4);
+});
+
+it('好友在线通知支持手动刷新并暴露合并后的 buddyRequests，刷新失败保留已有数据', async () => {
+  const queryClient = new QueryClient();
+  const root = createRoot(document.createElement('div'));
+  const binding = { expectedAccountUin: '10001', expectedAccountConfigId: 'source-a' };
+  let inbox: ReturnType<typeof useOnlineNoticeInbox> | undefined;
+  f.utils.account.qqActions.requestInbox.setData.mockImplementation((key, data) =>
+    queryClient.setQueryData(['group-inbox', key], data),
+  );
+  f.queryInbox.mockImplementation(async ({ kind }: { kind: string }) =>
+    kind === 'friend'
+      ? {
+          operations: [{ token: 'u_online', noticeId: 'buddy-request:u_online:200' }],
+          buddyRequests: [
+            {
+              timestamp: 200,
+              peerUid: 'u_online',
+              nick: '',
+              isAccepted: 0,
+              verifyMsg: '你好',
+              source: '搜索账号',
+              status: 1,
+              sourceGroupCode: '0',
+              initiator: 0,
+            },
+          ],
+          readSequence: null,
+          canReportRead: false,
+        }
+      : { operations: [], readSequence: null, canReportRead: false },
+  );
+  function Reader() {
+    inbox = useOnlineNoticeInbox(true, binding, true);
+    return null;
+  }
+  act(() => root.render(h(QueryClientProvider, { client: queryClient }, h(Reader))));
+  cleanups.push(() => {
+    act(() => root.unmount());
+    queryClient.clear();
+  });
+
+  await tick(1);
+  expect(inbox?.buddyRequests).toHaveLength(1);
+  expect(inbox?.buddyRequests?.[0]?.peerUid).toBe('u_online');
+
+  f.queryInbox.mockRejectedValueOnce(new Error('刷新受限'));
+  act(() => inbox?.onRefresh?.());
+  await tick(1);
+  expect(f.queryInbox.mock.calls.slice(2)).toEqual([
+    [{ ...binding, kind: 'friend', manual: true }],
+    [{ ...binding, kind: 'doubtFriend', manual: true }],
+  ]);
+  expect(f.utils.account.listBuddyRequests.invalidate).toHaveBeenCalledTimes(1);
+  expect(inbox?.error).toBe('刷新受限');
+  expect(inbox?.buddyRequests).toHaveLength(1);
 });

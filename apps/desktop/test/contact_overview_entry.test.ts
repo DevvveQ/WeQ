@@ -57,6 +57,7 @@ it.each(['friends', 'groups'] as const)(
     document.body.append(host);
     const root = createRoot(host);
     const openNotices = vi.fn();
+    const openOnlineOverview = vi.fn();
     const requestExport = vi.fn();
     try {
       act(() =>
@@ -78,6 +79,7 @@ it.each(['friends', 'groups'] as const)(
               onQueryChange: vi.fn(),
               onOpenProfile: vi.fn(),
               onOpenNotices: openNotices,
+              onOpenOnlineOverview: openOnlineOverview,
               contactTab,
               activeNotice: 'all',
               friendNoticeCount: 1,
@@ -91,10 +93,56 @@ it.each(['friends', 'groups'] as const)(
       expect(host.querySelector('.contact-tab-switch')).toBeNull();
       const noticeButton = host.querySelector<HTMLButtonElement>('[aria-label="通知"]');
       expect(noticeButton).not.toBeNull();
+      expect(noticeButton?.title).toBe('关闭通知');
       expect(noticeButton?.getAttribute('aria-current')).toBe('page');
       expect(noticeButton?.querySelector('.weq-directory-notice-dot')).not.toBeNull();
       act(() => noticeButton!.click());
       expect(openNotices).toHaveBeenCalledOnce();
+      const onlineStatusButton = host.querySelector<HTMLButtonElement>(
+        '[aria-label="好友在线状态"]',
+      );
+      expect(onlineStatusButton).not.toBeNull();
+      expect(onlineStatusButton?.title).toBe('好友在线状态');
+      expect(onlineStatusButton?.getAttribute('aria-pressed')).toBe('false');
+      expect(onlineStatusButton?.getAttribute('aria-current')).toBeNull();
+      act(() => onlineStatusButton!.click());
+      expect(openOnlineOverview).toHaveBeenCalledOnce();
+
+      act(() =>
+        root.render(
+          h(
+            SelectionContext.Provider,
+            { value: selectionContext(requestExport) },
+            h(SidebarHeader, {
+              user: {
+                id: 'self',
+                username: 'self',
+                displayName: '我',
+                identityLabel: 'QQ',
+                identityValue: '10001',
+                avatarUrl: null,
+              },
+              view: 'contacts',
+              query: '',
+              onQueryChange: vi.fn(),
+              onOpenProfile: vi.fn(),
+              onOpenNotices: openNotices,
+              onOpenOnlineOverview: openOnlineOverview,
+              contactTab,
+              activeNotice: null,
+              activeOnlineStatus: true,
+              friendNoticeCount: 1,
+              groupNoticeCount: 0,
+              showSearch: false,
+            }),
+          ),
+        ),
+      );
+      expect(noticeButton?.title).toBe('通知');
+      expect(noticeButton?.getAttribute('aria-pressed')).toBe('false');
+      expect(onlineStatusButton?.title).toBe('关闭好友在线状态');
+      expect(onlineStatusButton?.getAttribute('aria-pressed')).toBe('true');
+      expect(onlineStatusButton?.getAttribute('aria-current')).toBe('page');
 
       const addButton = host.querySelector<HTMLButtonElement>(
         '[aria-label="添加联系人、分组或导出名单"]',

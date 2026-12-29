@@ -49,6 +49,7 @@ import {
   chatTypeKind,
   currentUser,
   buddyToContact,
+  buddyRequestToContactRequest,
   groupMemberWireToMember,
 } from './workspace/identity';
 import type {
@@ -129,6 +130,7 @@ import {
 } from '../lib/startupQueries';
 import { useContactOnlineStatuses } from '../hooks/useContactOnlineStatuses';
 import { useContactNoticeUpdates } from '../hooks/useContactNoticeUpdates';
+import { OnlineStatusOverviewPage } from '../components/OnlineStatusOverviewPage';
 import { RegexResults, type RegexSearchSnapshot } from '../components/search/RegexResults';
 import { useInputBadges } from '../hooks/useInputBadges';
 import { useQqLiveBusiness } from '../hooks/useQqLiveBusiness';
@@ -194,7 +196,7 @@ import {
 } from '../lib/conversationReadingPosition';
 import { recordMessagePhase } from '../lib/messagePerformance';
 import { useReadingJumpPrompt } from './workspace/useReadingJumpPrompt';
-import { specialCareBlocker } from '../lib/specialCareAccess';
+import { shouldQuerySpecialCare, specialCareBlocker } from '../lib/specialCareAccess';
 import {
   loadGroupAssistantPins,
   saveGroupAssistantPins,
@@ -258,6 +260,7 @@ import {
   friendNoticeCopy,
   groupNoticeCopy,
   groupNoticeReadId,
+  mergeBuddyRequestWires,
   noticeBadgeList,
 } from '../lib/contactNotice';
 import {
@@ -550,7 +553,11 @@ import {
   readonlyConversationKind,
 } from '../lib/conversationActions';
 import { fetchMissingContext } from '../lib/missingMessageFetch';
-import { conversationDisplayKey, generatedMuteKey } from '@weq/service/client-preferences';
+import {
+  conversationDisplayKey,
+  generatedMuteKey,
+  preferenceDefaults,
+} from '@weq/service/client-preferences';
 import { createMediaId } from '../im-template/template/composerMedia';
 import type {
   ChatRecordSearchHit,
@@ -1350,23 +1357,71 @@ function MainWorkspace(): ReactElement {
     );
   }, [displaySettings.data, profileAccount, profileSource, queryClient]);
 
-  // 与互动标识等在线能力使用同一套前置条件：QQ 账号在线，且没有开启
-  // 「完全离线模式」（自动读取 QQ 内存 总闸开启）。状态未读到前按不可发送处理。
+  // 与互动标识等在线能力使用同一套前置条件：当前账号非静态备份、非安全模式、
+  // QQ 在线且已启用在线能力。状态未读到前按不可发送处理。
   const sendAccess = trpc.account.getGroupAlbumAccessState.useQuery(undefined, {
     refetchOnWindowFocus: true,
     staleTime: 4000,
     refetchInterval: 5000,
   });
-  // 发送能力总闸：QQ 在线 + 未开完全离线模式，且本地账号配置里 a2 / d2 / d2key / guid
-  // 都非空（发包要拿它们做 TEA 加密与设备身份）。缺任一项发送键就置灰。
+  // 发送能力总闸：非静态备份、非安全模式、QQ 在线且启用在线能力，且发包所需会话凭据、
+  // 设备身份与 SSO 会话均已就绪。缺任一项发送键就置灰。
   const sendAvailable = Boolean(
-    sendAccess.data?.qqOnline &&
+    sendAccess.data &&
+      !sendAccess.data.accountIsStatic &&
+      !sendAccess.data.safeMode &&
+      sendAccess.data.qqOnline &&
       sendAccess.data.attachEnabled &&
       sendAccess.data.hasA2 &&
       sendAccess.data.hasD2 &&
       sendAccess.data.hasD2Key &&
-      sendAccess.data.hasGuid,
+      sendAccess.data.hasGuid &&
+      sendAccess.data.hasUid !== false &&
+      sendAccess.data.needsMemoryRead !== true &&
+      sendAccess.data.ssoReady !== false &&
+      !sendAccess.data.credentialsIssue,
   );
+  const sendOnlineBlockedNotice = (action: string): { message: string; detail: string } | null => {
+    const access = sendAccess.data;
+    if (!access) {
+      return {
+        message: 'QQ 在线状态检查中',
+        detail: `暂时无法确认 QQ 在线状态，请稍后重试${action}。`,
+      };
+    }
+    if (access.accountIsStatic) {
+      return {
+        message: '静态备份不支持此操作',
+        detail: `静态备份为离线快照，无法${action}，请切换到本机 QQ 账号后重试。`,
+      };
+    }
+    if (access.safeMode) {
+      return {
+        message: '安全模式已暂停在线能力',
+        detail: `当前以安全模式启动，无法${action}，请正常重启 WeQ 后重试。`,
+      };
+    }
+    if (!access.qqOnline) {
+      return {
+        message: '当前账号未登录 QQ',
+        detail: `${action}需要当前账号在本机 QQ 在线，请先登录 QQ 后重试。`,
+      };
+    }
+    if (!access.attachEnabled) {
+      const mode = displaySettings.data?.qqCapabilityMode;
+      const message =
+        mode === 'read-only'
+          ? '当前为只读模式'
+          : mode === 'local'
+            ? '当前为本地模式'
+            : 'QQ 在线能力未启用';
+      return {
+        message,
+        detail: `${action}需要启用 QQ 在线能力，请在「QQ 能力档位」选择在线模式或完整模式后重试。`,
+      };
+    }
+    return null;
+  };
   const groupBugStatus = trpc.groupFeedback.status.useQuery(undefined, {
     enabled: onlineReady,
     refetchOnWindowFocus: true,
@@ -1467,7 +1522,12 @@ function MainWorkspace(): ReactElement {
   const specialCare = trpc.account.specialCare.useQuery(
     { selfUin: openedUin ?? '' },
     {
-      enabled: onlineReady && Boolean(openedUin && specialCareUnavailable === null),
+      enabled: shouldQuerySpecialCare({
+        onlineReady,
+        openedUin,
+        specialCareUnavailable,
+        contactsPageOpen,
+      }),
       staleTime: 30 * 60 * 1000,
       refetchOnWindowFocus: false,
       retry: false,
@@ -1533,7 +1593,18 @@ function MainWorkspace(): ReactElement {
         deletedSessions.refetch(),
         buddyRequests.refetch(),
         groupNotifies.refetch(),
-        ...(specialCareUnavailable === null ? [specialCare.refetch()] : []),
+        ...(onlineReady && accountUin && specialCareUnavailable === null
+          ? [
+              client.account.specialCare
+                .query({ selfUin: accountUin, refresh: true })
+                .then((data) => {
+                  if (useViewState.getState().openedUin === accountUin)
+                    utils.account.specialCare.setData({ selfUin: accountUin }, data);
+                  return { isError: false };
+                })
+                .catch(() => ({ isError: true })),
+            ]
+          : []),
       ]);
       if (
         useViewState.getState().openedUin === accountUin &&
@@ -2606,7 +2677,7 @@ function MainWorkspace(): ReactElement {
     [toggleGroupSidebarPopover],
   );
 
-  /** 群幸运词和相册 / 文件一样开独立窗口；群名后的徽标会带上当前词 id。 */
+  /** 群幸运字符和相册 / 文件一样开独立窗口；群名后的徽标会带上当前字符 id。 */
   const handleOpenGroupLuckyWord = useCallback(
     (conversation: Extract<Conversation, { type: 'group' }>, initialWordId?: string) => {
       setGroupSidebarPopover(null);
@@ -2620,7 +2691,7 @@ function MainWorkspace(): ReactElement {
     [openGroupResourceWindow],
   );
 
-  /** 私聊顶栏幸运词徽标：仅在对方是有效 QQ 号时打开独立窗口。 */
+  /** 私聊顶栏幸运字符徽标：仅在对方是有效 QQ 号时打开独立窗口。 */
   const handleOpenFriendLuckyWord = useCallback(
     (conversation: Extract<Conversation, { type: 'direct' }>) => {
       const peer = conversation.otherUser;
@@ -3407,12 +3478,9 @@ function MainWorkspace(): ReactElement {
     captureMobileReturn,
   });
   const settingsOpen = shell.view === 'settings';
-  const dressUpOpen = developmentDressTools && shell.view === 'dressup';
+  const dressUpOpen = shell.view === 'dressup';
   const openShellPage = useStableCallback((page: 'settings' | 'dressup') => shell.openPage(page));
   const backShellPage = useStableCallback(() => shell.backPage(defaultMainView));
-  useEffect(() => {
-    if (!developmentDressTools && shell.view === 'dressup') shell.switchView(defaultMainView);
-  }, [developmentDressTools, shell, defaultMainView]);
   useEffect(() => {
     if (!showHome && shell.view === 'home') shell.switchView('messages');
   }, [showHome, shell]);
@@ -3590,6 +3658,29 @@ function MainWorkspace(): ReactElement {
     pinSession.binding,
     viewingFriendNotices,
   );
+  const mergedBuddyRequests = useMemo(
+    () =>
+      mergeBuddyRequestWires(
+        (buddyRequests.data ?? []) as BuddyRequestWire[],
+        friendNoticeInbox.buddyRequests,
+      ),
+    [buddyRequests.data, friendNoticeInbox.buddyRequests],
+  );
+  const effectiveContactRequests = useMemo(
+    () =>
+      friendNoticeInbox.buddyRequests?.length
+        ? mergedBuddyRequests.map((request) =>
+            buddyRequestToContactRequest(request, profileByUid, groupNameByCode),
+          )
+        : contactRequests,
+    [
+      friendNoticeInbox.buddyRequests?.length,
+      mergedBuddyRequests,
+      profileByUid,
+      groupNameByCode,
+      contactRequests,
+    ],
+  );
   const groupNoticeInbox = useGroupNoticeInbox(
     pinSession.available && viewingGroupNotices,
     pinSession.binding,
@@ -3597,8 +3688,8 @@ function MainWorkspace(): ReactElement {
     user?.uid,
   );
   const { ids: friendNoticeIds } = useMemo(
-    () => noticeBadgeList(contactRequests, friendNoticeInbox.operations),
-    [contactRequests, friendNoticeInbox.operations],
+    () => noticeBadgeList(effectiveContactRequests, friendNoticeInbox.operations),
+    [effectiveContactRequests, friendNoticeInbox.operations],
   );
   const { ids: groupNoticeIds, legacyIds: legacyGroupNoticeIds } = useMemo(
     () => noticeBadgeList(groupRequests, groupNoticeInbox.operations, user),
@@ -3634,13 +3725,13 @@ function MainWorkspace(): ReactElement {
   const handledFriendNotices = useMemo(
     () =>
       new Set(
-        contactRequests.flatMap(({ id, direction, status }) =>
+        effectiveContactRequests.flatMap(({ id, direction, status }) =>
           direction === 'incoming' && ['accepted', 'rejected', 'cancelled'].includes(status)
             ? [id]
             : [],
         ),
       ),
-    [contactRequests],
+    [effectiveContactRequests],
   );
   const handledGroupNotices = useMemo(
     () =>
@@ -3656,7 +3747,7 @@ function MainWorkspace(): ReactElement {
   const openFriendNotice = useStableCallback(() => shell.openContactNotice('friend'));
   const openGroupNotice = useStableCallback(() => shell.openContactNotice('group'));
   const describeFriendNotice = useStableCallback((id: string) => {
-    const notice = contactRequests.find((item) => item.id === id);
+    const notice = effectiveContactRequests.find((item) => item.id === id);
     return notice && friendNoticeCopy(notice);
   });
   const describeGroupNotice = useStableCallback((id: string) => {
@@ -3684,12 +3775,16 @@ function MainWorkspace(): ReactElement {
       });
     },
   );
+  const friendNoticeReady = pinSession.available
+    ? (buddyRequests.isFetched && friendNoticeInbox.settled) ||
+      (!buddyRequests.isSuccess && friendNoticeInbox.ready)
+    : buddyRequests.isSuccess;
   const friendNoticeCount = useAccountNoticeUnread(
     noticeAccountKey,
     'friend',
     friendNoticeIds,
     viewingContactNotices && (shell.contactNotice === 'all' || shell.contactNotice === 'friend'),
-    buddyRequests.isSuccess || friendNoticeInbox.ready,
+    friendNoticeReady,
     {
       title: '好友通知',
       onOpen: openFriendNotice,
@@ -5973,8 +6068,7 @@ function MainWorkspace(): ReactElement {
     if (!profiles.isFetched) return;
     const uids: string[] = [];
     for (const buddy of effectiveBuddies.buddies ?? []) uids.push(buddy.uid);
-    for (const request of (buddyRequests.data ?? []) as BuddyRequestWire[])
-      uids.push(request.peerUid);
+    for (const request of mergedBuddyRequests) uids.push(request.peerUid);
     for (const notify of (groupNotifies.data ?? []) as GroupNotifyWire[]) {
       if (notify.operatedUid) uids.push(notify.operatedUid);
       if (notify.operatorUid) uids.push(notify.operatorUid);
@@ -5992,7 +6086,7 @@ function MainWorkspace(): ReactElement {
     resolveProfiles(uids);
   }, [
     effectiveBuddies.buddies,
-    buddyRequests.data,
+    mergedBuddyRequests,
     groupNotifies.data,
     hiddenSessions.data,
     deletedSessions.data,
@@ -6582,7 +6676,10 @@ function MainWorkspace(): ReactElement {
   // 凭据登记事件可能早于能力轮询，立即刷新以恢复特殊消息补拉。
   useEffect(() => {
     const sub = client.account.onOnlineCredentialsReady.subscribe(undefined, {
-      onData: () => void utils.account.getGroupAlbumAccessState.invalidate(),
+      onData: () => {
+        void utils.account.getGroupAlbumAccessState.invalidate();
+        void utils.account.getContactOnlineStatusMeta.invalidate();
+      },
     });
     return () => sub.unsubscribe();
   }, [utils]);
@@ -9705,7 +9802,8 @@ function MainWorkspace(): ReactElement {
     const settings = utils.bootstrap.getSettings.getData();
     if (settings?.showMessageFont === false) return;
     const fontSize = settings?.composerFont?.size;
-    if (target.peerType === 'group' && fontSize === 'mixed') return 'configured';
+    if (target.peerType === 'group' && developmentDressTools && fontSize === 'mixed')
+      return 'configured';
     if (target.peerType === 'group' && developmentDressTools) {
       const choice = settings?.composerFont?.choice;
       if (typeof choice === 'number') {
@@ -10054,15 +10152,6 @@ function MainWorkspace(): ReactElement {
       throw new Error('no conversation');
     }
     let mediaSend = submission?.mediaSend;
-    if (!sendAccess.data?.qqOnline || !sendAccess.data.attachEnabled) {
-      if (!mediaSend)
-        pushToast({
-          tone: 'warning',
-          message: 'QQ 未在线或处于完全离线模式',
-          detail: '发送消息需要在线 QQ 实例，请先登录 QQ 并退出完全离线模式后重试。',
-        });
-      throw new Error(mediaSend ? '请登录 QQ 并退出完全离线模式后重试' : 'qq offline');
-    }
     const target = sendTargetOf(conversation);
     if (!target) {
       if (!mediaSend)
@@ -10073,6 +10162,16 @@ function MainWorkspace(): ReactElement {
           detail: '服务号 / 公众号这类聚合会话不能作为发送目标。',
         });
       throw new Error(mediaSend ? '这个会话不支持发送附件' : 'unsupported conversation');
+    }
+    const blocked = sendOnlineBlockedNotice('发送消息');
+    if (blocked) {
+      if (!mediaSend)
+        pushToast({
+          tone: 'warning',
+          message: blocked.message,
+          detail: blocked.detail,
+        });
+      throw new Error(mediaSend ? blocked.detail : 'qq offline');
     }
 
     // 正文回显与请求共用字体快照，目录、媒体和提及仍在回显后准备。
@@ -10476,11 +10575,12 @@ function MainWorkspace(): ReactElement {
       });
       throw new Error('unsupported conversation');
     }
-    if (!sendAccess.data?.qqOnline || !sendAccess.data.attachEnabled) {
+    const blocked = sendOnlineBlockedNotice('发送表情');
+    if (blocked) {
       pushToast({
         tone: 'warning',
-        message: 'QQ 未在线或处于完全离线模式',
-        detail: '发送表情需要在线 QQ 实例，请先登录 QQ 并退出完全离线模式后重试。',
+        message: blocked.message,
+        detail: blocked.detail,
       });
       throw new Error('qq offline');
     }
@@ -10564,11 +10664,12 @@ function MainWorkspace(): ReactElement {
     media: 'audio' | 'video' = 'audio',
   ) {
     const pushToast = sourceToastPush(conversationNotificationSource(conversation));
-    if (!sendAccess.data?.qqOnline || !sendAccess.data.attachEnabled) {
+    const blocked = sendOnlineBlockedNotice('发起通话');
+    if (blocked) {
       pushToast({
         tone: 'warning',
-        message: 'QQ 未在线或处于完全离线模式',
-        detail: '通话需要借用在线 QQ 实例的凭据，请先登录 QQ 并退出完全离线模式。',
+        message: blocked.message,
+        detail: blocked.detail,
       });
       throw new Error('qq offline');
     }
@@ -10734,14 +10835,6 @@ function MainWorkspace(): ReactElement {
     const scope = messageScopeRef.current;
     const expectedAccountConfigId = pinSession.binding?.expectedAccountConfigId;
     const pushToast = sourceToastPush(conversationNotificationSource(conversation));
-    if (!sendAccess.data?.qqOnline || !sendAccess.data.attachEnabled) {
-      pushToast({
-        tone: 'warning',
-        message: 'QQ 未在线或处于完全离线模式',
-        detail: '发送闪照需要在线 QQ 实例，请先登录 QQ 并退出完全离线模式后重试。',
-      });
-      throw new Error('qq offline');
-    }
     const target = sendTargetOf(conversation);
     if (!target) {
       pushToast({
@@ -10770,6 +10863,15 @@ function MainWorkspace(): ReactElement {
         detail: '请通过「发送图片」或「发送文件」向设备传输图片。',
       });
       throw new Error('dataline flash photo unsupported');
+    }
+    const blocked = sendOnlineBlockedNotice('发送闪照');
+    if (blocked) {
+      pushToast({
+        tone: 'warning',
+        message: blocked.message,
+        detail: blocked.detail,
+      });
+      throw new Error('qq offline');
     }
     // 乐观气泡：先拿本地字节画一张预览图（与真实闪照气泡同形），上传完成后再换真图。
     const previewUrl = URL.createObjectURL(
@@ -10914,14 +11016,6 @@ function MainWorkspace(): ReactElement {
     const scope = messageScopeRef.current;
     const expectedAccountConfigId = pinSession.binding?.expectedAccountConfigId;
     const pushToast = sourceToastPush(conversationNotificationSource(conversation));
-    if (!sendAccess.data?.qqOnline || !sendAccess.data.attachEnabled) {
-      pushToast({
-        tone: 'warning',
-        message: 'QQ 未在线或处于完全离线模式',
-        detail: '发送泡泡消息需要在线 QQ 实例，请先登录 QQ 并退出完全离线模式后重试。',
-      });
-      throw new Error('qq offline');
-    }
     const target = sendTargetOf(conversation);
     if (!target) {
       pushToast({
@@ -10940,6 +11034,15 @@ function MainWorkspace(): ReactElement {
         detail: '请通过「发送视频」或「发送文件」向设备传输视频。',
       });
       throw new Error('dataline bubble video unsupported');
+    }
+    const blocked = sendOnlineBlockedNotice('发送泡泡消息');
+    if (blocked) {
+      pushToast({
+        tone: 'warning',
+        message: blocked.message,
+        detail: blocked.detail,
+      });
+      throw new Error('qq offline');
     }
 
     const bytes = new Uint8Array(payload.bytes ?? new Uint8Array(0));
@@ -11083,14 +11186,6 @@ function MainWorkspace(): ReactElement {
     payload: FlashSendPayload,
   ): Promise<void> {
     const pushToast = sourceToastPush(conversationNotificationSource(conversation));
-    if (!sendAccess.data?.qqOnline || !sendAccess.data.attachEnabled) {
-      pushToast({
-        tone: 'warning',
-        message: 'QQ 未在线或处于完全离线模式',
-        detail: '闪传需要在线 QQ 实例，请先登录 QQ 并退出完全离线模式后重试。',
-      });
-      throw new Error('qq offline');
-    }
     const target = sendTargetOf(conversation);
     if (!target) {
       pushToast({
@@ -11109,6 +11204,15 @@ function MainWorkspace(): ReactElement {
         detail: '请通过「发送文件」向设备传输文件。',
       });
       throw new Error('dataline flash transfer unsupported');
+    }
+    const blocked = sendOnlineBlockedNotice('发送闪传');
+    if (blocked) {
+      pushToast({
+        tone: 'warning',
+        message: blocked.message,
+        detail: blocked.detail,
+      });
+      throw new Error('qq offline');
     }
 
     const first = payload.files[0];
@@ -11233,14 +11337,6 @@ function MainWorkspace(): ReactElement {
    */
   async function sendRedPacket(conversation: Conversation, draft: RedPacketDraft): Promise<void> {
     const pushToast = sourceToastPush(conversationNotificationSource(conversation));
-    if (!sendAccess.data?.qqOnline || !sendAccess.data.attachEnabled) {
-      pushToast({
-        tone: 'warning',
-        message: 'QQ 未在线或处于完全离线模式',
-        detail: '发红包需要在线 QQ 实例，请先登录 QQ 并退出完全离线模式后重试。',
-      });
-      throw new Error('qq offline');
-    }
     const target = sendTargetOf(conversation);
     if (!target) {
       pushToast({
@@ -11250,6 +11346,23 @@ function MainWorkspace(): ReactElement {
         detail: '服务号 / 公众号这类聚合会话不能作为发送目标。',
       });
       throw new Error('unsupported conversation');
+    }
+    if (isDatalineUid(target.targetId)) {
+      pushToast({
+        tone: 'warning',
+        message: '设备会话暂不支持发红包',
+        durationKind: 'success',
+      });
+      throw new Error('dataline red packet unsupported');
+    }
+    const blocked = sendOnlineBlockedNotice('发红包');
+    if (blocked) {
+      pushToast({
+        tone: 'warning',
+        message: blocked.message,
+        detail: blocked.detail,
+      });
+      throw new Error('qq offline');
     }
 
     // 私聊给 uid（路由器会查 uid→uin），群聊给群号。
@@ -11289,11 +11402,17 @@ function MainWorkspace(): ReactElement {
 
   const arkContext = useMemo<ArkSegEditorContext>(() => {
     const binding = pinSession.binding;
-    const online = Boolean(sendAccess.data?.qqOnline && sendAccess.data?.attachEnabled);
+    const online = Boolean(
+      sendAccess.data &&
+        !sendAccess.data.accountIsStatic &&
+        !sendAccess.data.safeMode &&
+        sendAccess.data.qqOnline &&
+        sendAccess.data.attachEnabled,
+    );
     return {
       contacts: arkContacts,
       disabled: !online,
-      disabledHint: online ? undefined : '需要在线 QQ 实例才能由服务端生成卡片',
+      disabledHint: online ? undefined : '需要启用 QQ 在线能力并保持当前账号在本机 QQ 在线',
       ...(binding
         ? {
             onFetchContactArk: async (input) => {
@@ -11308,7 +11427,7 @@ function MainWorkspace(): ReactElement {
           }
         : {}),
     };
-  }, [arkContacts, pinSession.binding, sendAccess.data?.attachEnabled, sendAccess.data?.qqOnline]);
+  }, [arkContacts, pinSession.binding, sendAccess.data]);
 
   async function sendElementMode(
     conversation: Conversation,
@@ -11404,15 +11523,6 @@ function MainWorkspace(): ReactElement {
     binding?: QQWriteBinding,
   ): Promise<{ messageId: string } | undefined | 'unconfirmed'> {
     const pushToast = sourceToastPush(conversationNotificationSource(conversation));
-    if (!sendAccess.data?.qqOnline || !sendAccess.data.attachEnabled) {
-      pushToast({
-        tone: 'warning',
-        message: 'QQ 未在线或处于完全离线模式',
-        detail: '发送卡片需要在线 QQ 实例，请先登录 QQ 并退出完全离线模式后重试。',
-      });
-      throw new Error('qq offline');
-    }
-
     // 目标会话：群聊给群号，私聊优先给 QQ 号（服务层会顺手补上 uid）。
     const target = sendTargetOf(conversation);
     if (!target) {
@@ -11423,6 +11533,15 @@ function MainWorkspace(): ReactElement {
         detail: '服务号 / 公众号这类聚合会话不能作为发送目标。',
       });
       throw new Error('unsupported conversation');
+    }
+    const blocked = sendOnlineBlockedNotice('发送卡片');
+    if (blocked) {
+      pushToast({
+        tone: 'warning',
+        message: blocked.message,
+        detail: blocked.detail,
+      });
+      throw new Error('qq offline');
     }
 
     // ── 乐观卡片 ───────────────────────────────────────────────────────────
@@ -13373,7 +13492,6 @@ function MainWorkspace(): ReactElement {
       leaveTransientPage();
       openAnnouncements();
     } else if (target.kind === 'dressup') {
-      if (!developmentDressTools) return;
       if (shell.view === 'messages') flushAllDirtyDrafts();
       setDressUpTarget(target.dressKind ? { kind: target.dressKind, revision: Date.now() } : null);
       shell.openPage('dressup');
@@ -13954,6 +14072,7 @@ function MainWorkspace(): ReactElement {
             query={shell.query}
             contactTab={shell.contactTab}
             activeNotice={shell.contactNotice}
+            activeOnlineStatus={shell.contactOnlineStatus}
             sidebarWidth={fullBleedView ? 0 : shell.sidebarWidth}
             mainOpen={
               (shell.view === 'contacts' || !mobileLayout || !mobileConversationList) &&
@@ -14266,12 +14385,17 @@ function MainWorkspace(): ReactElement {
                 groupResourceSearchPanel
               )
             }
-            onOpenNotices={() => settingsNavigation.navigate(() => shell.openContactNotice('all'))}
+            onOpenNotices={() =>
+              settingsNavigation.navigate(() => shell.toggleContactNotice('all'))
+            }
             onOpenFriendNotices={() =>
               settingsNavigation.navigate(() => shell.openContactNotice('friend'))
             }
             onOpenGroupNotices={() =>
               settingsNavigation.navigate(() => shell.openContactNotice('group'))
+            }
+            onOpenOnlineOverview={() =>
+              settingsNavigation.navigate(() => shell.toggleContactOnlineStatus())
             }
             onContactTabChange={shell.changeContactTab}
             onRefreshContacts={() => {
@@ -14366,9 +14490,13 @@ function MainWorkspace(): ReactElement {
                     online={
                       sendAccess.data?.source?.expectedAccountConfigId === configId &&
                       sendAccess.data
-                        ? sendAccess.data.qqOnline && sendAccess.data.attachEnabled
+                        ? sendAccess.data.accountIsStatic
+                          ? 'static'
+                          : sendAccess.data.safeMode
+                            ? 'safe-mode'
+                            : sendAccess.data.qqOnline && sendAccess.data.attachEnabled
                         : sendAccess.isError
-                          ? false
+                          ? 'error'
                           : undefined
                     }
                     onOpenDirect={() => {
@@ -14527,10 +14655,24 @@ function MainWorkspace(): ReactElement {
                           open
                           tab={shell.contactNotice}
                           onTabChange={shell.openContactNotice}
-                          friendRequests={contactRequests}
+                          friendRequests={effectiveContactRequests}
                           groupRequests={groupRequests}
                           friendInbox={friendNoticeInbox}
                           groupInbox={groupNoticeInbox}
+                          friendError={
+                            buddyRequests.isError
+                              ? buddyRequests.error instanceof Error
+                                ? buddyRequests.error.message
+                                : String(buddyRequests.error ?? '读取好友通知失败')
+                              : undefined
+                          }
+                          groupError={
+                            groupNotifies.isError
+                              ? groupNotifies.error instanceof Error
+                                ? groupNotifies.error.message
+                                : String(groupNotifies.error ?? '读取群通知失败')
+                              : undefined
+                          }
                           friendUnreadCount={unreadMarkers.requests ? friendNoticeCount : 0}
                           groupUnreadCount={unreadMarkers.requests ? groupNoticeCount : 0}
                           onViewedGroup={
@@ -14543,6 +14685,14 @@ function MainWorkspace(): ReactElement {
                             setMemberCard({ member, anchor, groupContext: group ?? null })
                           }
                           onOpenGroupProfile={openNoticeGroupProfile}
+                        />
+                      ) : shell.view === 'contacts' && shell.contactOnlineStatus ? (
+                        <OnlineStatusOverviewPage
+                          onClose={shell.backContactOnlineStatus}
+                          showBack={shell.onlineStatusReturnPending}
+                          onOpenProfile={(member, anchor) =>
+                            setMemberCard({ member, anchor, groupContext: null })
+                          }
                         />
                       ) : shell.view === 'group-intersection' ? (
                         <div className="weq-contact-overview">
@@ -14812,6 +14962,12 @@ function MainWorkspace(): ReactElement {
                               onOpenGroupEssence={handleOpenGroupEssence}
                               onOpenGroupLuckyWord={handleOpenGroupLuckyWord}
                               onOpenFriendLuckyWord={handleOpenFriendLuckyWord}
+                              onOpenOnlineOverview={() =>
+                                settingsNavigation.navigate(() => {
+                                  if (shell.view === 'messages') flushAllDirtyDrafts();
+                                  shell.openContactOnlineStatus();
+                                })
+                              }
                               onOpenGroupInfoDetail={handleOpenGroupInfoDetail}
                               onRenameGroupMember={handleRenameGroupMember}
                               onChangeGroupMemberTitle={handleChangeGroupMemberTitle}
@@ -15972,7 +16128,8 @@ function MainWorkspace(): ReactElement {
                               onExportBatch: exportConversationRows,
                               preferences: currentViewPreferences,
                               showContactUnreadCount:
-                                displaySettings.data?.showContactUnreadCount ?? false,
+                                displaySettings.data?.showContactUnreadCount ??
+                                preferenceDefaults.showContactUnreadCount,
                               groupAssistantIds,
                               loadingError: currentViewError,
                               virtual: virtualRows,
@@ -16082,7 +16239,7 @@ function MainWorkspace(): ReactElement {
                               <ContactDirectoryContext.Provider value={contactDirectoryValue}>
                                 <WorkspacePages
                                   suspended={shell.profileReturnPending}
-                                  navigationKey={`${shell.view}:${shell.activeConversationId ?? ''}:${shell.selectedContactId ?? ''}:${shell.selectedGroupConversationId ?? ''}:${surfaceNavigation}`}
+                                  navigationKey={`${shell.view}:${shell.activeConversationId ?? ''}:${shell.selectedContactId ?? ''}:${shell.selectedGroupConversationId ?? ''}:${shell.contactNotice ?? ''}:${shell.contactOnlineStatus ? 'online' : ''}:${surfaceNavigation}`}
                                   onNavigate={() => {
                                     setConvSettings(null);
                                     setRemarkTarget(null);

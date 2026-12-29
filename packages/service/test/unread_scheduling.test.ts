@@ -611,6 +611,62 @@ const fileChange = () => ({
   delta: 1,
   files: [],
 });
+it('observeNewMessages 携带具体会话时直接增量读取目标，绕过 750ms 整快照节流且不覆盖更新的已读写入', async () => {
+  vi.useFakeTimers({
+    toFake: ['Date', 'performance', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'],
+  });
+  const f = fixture();
+  await f.query();
+  const changed = vi.fn();
+  const stop = f.service.onCountsChanged(changed);
+  try {
+    f.service.attachMessageFileWatch();
+    await vi.advanceTimersByTimeAsync(800);
+    f.all.mockClear();
+    f.targeted.mockClear();
+    changed.mockClear();
+
+    // 模拟一次不透明文件变化刚进入 750ms 冷却窗口
+    const file = fileChange();
+    f.service.invalidateMessageFile(file);
+    await vi.advanceTimersByTimeAsync(50);
+    expect(f.all).toHaveBeenCalledTimes(1);
+    f.all.mockClear();
+    f.targeted.mockClear();
+    changed.mockClear();
+
+    // 冷却窗口内收到具体群会话新消息：50ms 内即通过定向 getUnreadInfos 更新，无需等待 750ms 或整表重查
+    f.update([row({ latestSeq: '101' })], false);
+    await f.service.observeNewMessages({
+      file: fileChange(),
+      c2c: [],
+      group: [{ targetGroupCode: '70001' } as never],
+    });
+    await vi.advanceTimersByTimeAsync(60);
+    expect(f.all).not.toHaveBeenCalled();
+    expect(f.targeted).toHaveBeenCalledOnce();
+    expect(f.targeted).toHaveBeenCalledWith([{ chatType: 2, uid: '70001' }]);
+    expect(changed).toHaveBeenCalledWith([target]);
+    expect(f.service.getCachedUnreadInfos([target])[0]?.unreadCount).toBe(11);
+  } finally {
+    stop();
+  }
+
+  // 最后一个监听退出（空闲）后，observeNewMessages 不主动发起定向数据库读取，保留 dirty 待下次查询补读
+  f.all.mockClear();
+  f.targeted.mockClear();
+  f.update([row({ latestSeq: '102' })], false);
+  await f.service.observeNewMessages({
+    file: fileChange(),
+    c2c: [],
+    group: [{ targetGroupCode: '70001' } as never],
+  });
+  await vi.advanceTimersByTimeAsync(200);
+  expect(f.targeted).not.toHaveBeenCalled();
+  expect(f.all).not.toHaveBeenCalled();
+  expect((await f.query())[0]?.unreadCount).toBe(12);
+});
+
 it('一次库文件变化及迟到消息通知共用已经完成的快照', async () => {
   vi.useFakeTimers({
     toFake: ['Date', 'performance', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'],
@@ -1154,4 +1210,101 @@ it('QQ 离线期间自动已读暂存上报，恢复在线补报且手动标未�
   service.flushDeferredReports();
   await Promise.resolve();
   expect(onAcknowledged).not.toHaveBeenCalled();
+});
+
+it('flushDeferredReports 对多条离线积压已读按间隔限速，取消后立刻停止且不留悬空定时器', async () => {
+  vi.useFakeTimers();
+  try {
+    let pid: number | null = null;
+    const rows = [
+      row({ uid: '71001', peer: '2_71001', msgSeq: 90, latestSeq: '100' }),
+      row({ uid: '71002', peer: '2_71002', msgSeq: 90, latestSeq: '100' }),
+      row({ uid: '71003', peer: '2_71003', msgSeq: 90, latestSeq: '100' }),
+    ];
+    const sendPacket = vi.fn(async () => ({ retCode: 0, extra: '', payload: Buffer.alloc(0) }));
+    const onAcknowledged = vi.fn();
+    const session = {
+      selfUid: 'u_self',
+      context: { uin: '10001' },
+      unreadInfo: {
+        getAllUnreadInfos: vi.fn(async () => rows.map((item) => ({ ...item }))),
+        getUnreadInfos: vi.fn(async (targets: Array<{ chatType: number; uid: string }>) =>
+          rows
+            .filter((item) =>
+              targets.some((t) => t.chatType === item.chatType && t.uid === item.uid),
+            )
+            .map((item) => ({ ...item })),
+        ),
+        markRead: vi.fn(async (chatType: number, uid: string, sequence: string) => {
+          const index = rows.findIndex((item) => item.chatType === chatType && item.uid === uid);
+          if (index >= 0)
+            rows[index] = { ...rows[index]!, msgSeq: Number(sequence), markUnread: false };
+          return true;
+        }),
+      },
+    } as unknown as AccountSession;
+    const service = new UnreadInfoService(session, {
+      nt: { sendPacket, hasSsoSession: vi.fn(async () => pid !== null) },
+      resolvePid: () => pid,
+      onAcknowledged,
+      deferredReportPacingMs: 250,
+    });
+    services.push(service);
+    await service.getUnreadInfos(rows.map((item) => ({ chatType: 2, uid: item.uid })));
+    await service.markReadAndReport(2, '71001', '100');
+    await service.markReadAndReport(2, '71002', '100');
+    await service.markReadAndReport(2, '71003', '100');
+
+    pid = 1234;
+    service.flushDeferredReports();
+    await vi.advanceTimersByTimeAsync(0);
+    // 第 1 条立即发出，第 2 条须等待 250ms 限速间隔，不会瞬间齐射。
+    expect(onAcknowledged).toHaveBeenCalledTimes(1);
+    expect(onAcknowledged).toHaveBeenLastCalledWith({
+      kind: 'group',
+      groupUin: 71001,
+      sequence: 100,
+    });
+
+    await vi.advanceTimersByTimeAsync(249);
+    expect(onAcknowledged).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(onAcknowledged).toHaveBeenCalledTimes(2);
+    expect(onAcknowledged).toHaveBeenLastCalledWith({
+      kind: 'group',
+      groupUin: 71002,
+      sequence: 100,
+    });
+
+    // 等待第 3 条期间 cancelReports(false) 保留未发条目，且紧接着 flushDeferredReports 可立即续发。
+    service.cancelReports(false);
+    expect(vi.getTimerCount()).toBe(0);
+    service.flushDeferredReports();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(onAcknowledged).toHaveBeenCalledTimes(3);
+    expect(onAcknowledged).toHaveBeenLastCalledWith({
+      kind: 'group',
+      groupUin: 71003,
+      sequence: 100,
+    });
+
+    // 再排队 2 条，等待限速期间 cancelReports(true) 彻底清空且不留悬空定时器。
+    pid = null;
+    rows.push(
+      row({ uid: '71004', peer: '2_71004', msgSeq: 90, latestSeq: '100' }),
+      row({ uid: '71005', peer: '2_71005', msgSeq: 90, latestSeq: '100' }),
+    );
+    await service.markReadAndReport(2, '71004', '100');
+    await service.markReadAndReport(2, '71005', '100');
+    pid = 1234;
+    service.flushDeferredReports();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(onAcknowledged).toHaveBeenCalledTimes(4);
+    service.cancelReports(true);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(onAcknowledged).toHaveBeenCalledTimes(4);
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
 });

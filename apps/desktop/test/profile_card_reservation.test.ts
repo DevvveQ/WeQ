@@ -139,6 +139,7 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
   trpc: {
     useUtils: () => ({}),
     account: {
+      getAccountConfig: { useQuery: () => ({ data: { uin: '10001', configId: 'source' } }) },
       getOnlineStatus: { useQuery: () => ({ data: undefined }) },
       profileExtras: {
         details: {

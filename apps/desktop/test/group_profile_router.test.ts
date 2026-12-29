@@ -109,14 +109,14 @@ it('通知头像优先用本地映射，陌生人按在线状态补全，切换�
   const api = accountRouter.createCaller({});
   const target = { ...input, uid: 'u_peer' };
   rpc.uinByUid.mockReturnValueOnce(10002n);
-  expect(await api.getNoticeAvatar(target)).toEqual({ uin: '10002', avatarUrl: '' });
+  expect(await api.getNoticeAvatar(target)).toEqual({ uin: '10002', avatarUrl: '', nick: '' });
   expect(rpc.identity).not.toHaveBeenCalled();
   rpc.identity.mockResolvedValueOnce({ uin: '', avatarUrl: '' });
   await api.getNoticeAvatar(target);
   expect(rpc.identity).toHaveBeenLastCalledWith('u_peer', { online: false });
   rpc.qqOnline = true;
   rpc.identity.mockResolvedValueOnce({ uin: '10003', avatarUrl: '', nick: '昵称' });
-  expect(await api.getNoticeAvatar(target)).toEqual({ uin: '10003', avatarUrl: '' });
+  expect(await api.getNoticeAvatar(target)).toEqual({ uin: '10003', avatarUrl: '', nick: '昵称' });
   expect(rpc.identity).toHaveBeenLastCalledWith('u_peer', { online: true });
   rpc.identity.mockImplementationOnce(async () => {
     rpc.configId = 'source-b';

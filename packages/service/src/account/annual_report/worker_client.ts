@@ -82,13 +82,27 @@ export class AnnualReportWorkerClient {
     this.idleTimer.unref();
   }
 
-  private call<T>(payload: Record<string, unknown>): Promise<T> {
+  private call<T>(payload: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
+    signal?.throwIfAborted();
     const worker = this.ensureWorker();
     const id = this.nextMsgId++;
     worker.ref();
-    return new Promise<T>((resolve, reject) => {
+    const pending = new Promise<T>((resolve, reject) => {
       this.pending.set(id, { resolve: (value) => resolve(value as T), reject });
       worker.postMessage({ ...payload, id });
+    });
+    if (!signal) return pending;
+    return new Promise<T>((resolve, reject) => {
+      const finish = (run: () => void) => {
+        signal.removeEventListener('abort', onAbort);
+        run();
+      };
+      const onAbort = () => finish(() => reject(signal.reason));
+      signal.addEventListener('abort', onAbort, { once: true });
+      pending.then(
+        (value) => finish(() => resolve(value)),
+        (error: unknown) => finish(() => reject(error)),
+      );
     });
   }
 
@@ -98,12 +112,12 @@ export class AnnualReportWorkerClient {
   ): Promise<VoiceAggregateSummary> {
     const jobId = this.nextJobId++;
     signal?.throwIfAborted();
-    await this.call({ kind: 'voice:start', jobId, jiebaDirs: getJiebaDictDirs() });
+    await this.call({ kind: 'voice:start', jobId, jiebaDirs: getJiebaDictDirs() }, signal);
     const inFlight: Promise<unknown>[] = [];
     try {
       for await (const rows of batches) {
         signal?.throwIfAborted();
-        const task = this.call({ kind: 'voice:batch', jobId, rows });
+        const task = this.call({ kind: 'voice:batch', jobId, rows }, signal);
         inFlight.push(task);
         if (inFlight.length >= MAX_IN_FLIGHT_BATCHES) {
           await inFlight.shift();
@@ -111,7 +125,7 @@ export class AnnualReportWorkerClient {
       }
       await Promise.all(inFlight);
       signal?.throwIfAborted();
-      return await this.call<VoiceAggregateSummary>({ kind: 'voice:finish', jobId });
+      return await this.call<VoiceAggregateSummary>({ kind: 'voice:finish', jobId }, signal);
     } catch (error) {
       await Promise.allSettled(inFlight);
       if (!this.disposed && this.worker) {
@@ -128,12 +142,12 @@ export class AnnualReportWorkerClient {
   ): Promise<Array<{ word: string; count: number }>> {
     const jobId = this.nextJobId++;
     signal?.throwIfAborted();
-    await this.call({ kind: 'topics:start', jobId, limit, jiebaDirs: getJiebaDictDirs() });
+    await this.call({ kind: 'topics:start', jobId, limit, jiebaDirs: getJiebaDictDirs() }, signal);
     const inFlight: Promise<unknown>[] = [];
     try {
       for await (const rows of batches) {
         signal?.throwIfAborted();
-        const task = this.call({ kind: 'topics:batch', jobId, rows });
+        const task = this.call({ kind: 'topics:batch', jobId, rows }, signal);
         inFlight.push(task);
         if (inFlight.length >= MAX_IN_FLIGHT_BATCHES) {
           await inFlight.shift();
@@ -141,10 +155,10 @@ export class AnnualReportWorkerClient {
       }
       await Promise.all(inFlight);
       signal?.throwIfAborted();
-      return await this.call<Array<{ word: string; count: number }>>({
-        kind: 'topics:finish',
-        jobId,
-      });
+      return await this.call<Array<{ word: string; count: number }>>(
+        { kind: 'topics:finish', jobId },
+        signal,
+      );
     } catch (error) {
       await Promise.allSettled(inFlight);
       if (!this.disposed && this.worker) {
@@ -161,17 +175,20 @@ export class AnnualReportWorkerClient {
   ): Promise<GroupInteractionTally> {
     const jobId = this.nextJobId++;
     signal?.throwIfAborted();
-    await this.call({
-      kind: 'interactions:start',
-      jobId,
-      senderUid: opts.senderUid,
-      selfUin: opts.selfUin,
-    });
+    await this.call(
+      {
+        kind: 'interactions:start',
+        jobId,
+        senderUid: opts.senderUid,
+        selfUin: opts.selfUin,
+      },
+      signal,
+    );
     const inFlight: Promise<unknown>[] = [];
     try {
       for await (const { groupCode, rows } of groups) {
         signal?.throwIfAborted();
-        const task = this.call({ kind: 'interactions:group', jobId, groupCode, rows });
+        const task = this.call({ kind: 'interactions:group', jobId, groupCode, rows }, signal);
         inFlight.push(task);
         if (inFlight.length >= MAX_IN_FLIGHT_BATCHES) {
           await inFlight.shift();
@@ -179,7 +196,7 @@ export class AnnualReportWorkerClient {
       }
       await Promise.all(inFlight);
       signal?.throwIfAborted();
-      return await this.call<GroupInteractionTally>({ kind: 'interactions:finish', jobId });
+      return await this.call<GroupInteractionTally>({ kind: 'interactions:finish', jobId }, signal);
     } catch (error) {
       await Promise.allSettled(inFlight);
       if (!this.disposed && this.worker) {
@@ -191,14 +208,14 @@ export class AnnualReportWorkerClient {
 
   async runMateOverlap(input: MateOverlapInput, signal?: AbortSignal): Promise<MatePageData> {
     signal?.throwIfAborted();
-    const result = await this.call<MatePageData>({ kind: 'mate:compute', input });
+    const result = await this.call<MatePageData>({ kind: 'mate:compute', input }, signal);
     signal?.throwIfAborted();
     return result;
   }
 
   async runSparkTallies(input: SparkTallyInput, signal?: AbortSignal): Promise<SparkTallySummary> {
     signal?.throwIfAborted();
-    const result = await this.call<SparkTallySummary>({ kind: 'spark:tallies', input });
+    const result = await this.call<SparkTallySummary>({ kind: 'spark:tallies', input }, signal);
     signal?.throwIfAborted();
     return result;
   }
@@ -209,12 +226,15 @@ export class AnnualReportWorkerClient {
     signal?: AbortSignal,
   ): Promise<string[]> {
     signal?.throwIfAborted();
-    const result = await this.call<string[]>({
-      kind: 'spark:topWords',
-      bodies,
-      limit,
-      jiebaDirs: getJiebaDictDirs(),
-    });
+    const result = await this.call<string[]>(
+      {
+        kind: 'spark:topWords',
+        bodies,
+        limit,
+        jiebaDirs: getJiebaDictDirs(),
+      },
+      signal,
+    );
     signal?.throwIfAborted();
     return result;
   }
@@ -225,11 +245,14 @@ export class AnnualReportWorkerClient {
     signal?: AbortSignal,
   ): Promise<{ c2c: ClientClusterTally; group: ClientClusterTally }> {
     signal?.throwIfAborted();
-    const result = await this.call<{ c2c: ClientClusterTally; group: ClientClusterTally }>({
-      kind: 'devices:clusters',
-      c2cRows,
-      groupRows,
-    });
+    const result = await this.call<{ c2c: ClientClusterTally; group: ClientClusterTally }>(
+      {
+        kind: 'devices:clusters',
+        c2cRows,
+        groupRows,
+      },
+      signal,
+    );
     signal?.throwIfAborted();
     return result;
   }

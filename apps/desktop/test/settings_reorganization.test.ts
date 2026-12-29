@@ -15,6 +15,7 @@ import { useViewState } from '../src/renderer/src/state/view';
 import { SETTINGS_ITEM_TARGETS } from '../src/renderer/src/components/settings/navigation';
 import { SETTINGS_RESET_CARDS } from '../src/shared/settings_reset';
 import { acceptPreferences } from '../src/renderer/src/lib/clientPreferences';
+import type { OnlineAccess } from '../src/renderer/src/lib/restrictedMode';
 
 const conditional = vi.hoisted(() => ({
   settings: undefined as
@@ -26,6 +27,7 @@ const conditional = vi.hoisted(() => ({
   mode: undefined as QqCapabilityMode | undefined,
   platform: 'linux',
   sip: true as boolean | null,
+  access: undefined as OnlineAccess | undefined,
   nativeInfo: undefined as Partial<NativeBuildInfo> | undefined,
 }));
 
@@ -38,6 +40,7 @@ vi.mock('../src/renderer/src/trpc/client', () => {
     if (name === 'systemInfo') return { platformKind: conditional.platform };
     if (name === 'getNativeBuildInfo') return conditional.nativeInfo;
     if (name === 'sipEnabled') return conditional.sip;
+    if (name === 'getGroupAlbumAccessState') return conditional.access;
     if (name === 'getAccountConfig')
       return {
         uin: '10001',
@@ -93,6 +96,7 @@ afterEach(() => {
   conditional.platform = 'linux';
   conditional.mode = undefined;
   conditional.sip = true;
+  conditional.access = undefined;
   conditional.nativeInfo = undefined;
   vi.unstubAllGlobals();
 });
@@ -100,8 +104,8 @@ afterEach(() => {
 function mount(initialSection?: SectionId) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('localStorage', new Storage());
-  const previousUin = useViewState.getState().openedUin;
-  useViewState.setState({ openedUin: '10001' });
+  const { view: previousView, openedUin: previousUin } = useViewState.getState();
+  useViewState.setState({ view: 'main', openedUin: '10001' });
   const host = document.createElement('div');
   document.body.append(host);
   const root = createRoot(host);
@@ -132,7 +136,7 @@ function mount(initialSection?: SectionId) {
     body: () => host.querySelector('.weq-settings-body')!,
     close: () => {
       act(() => root.unmount());
-      useViewState.setState({ openedUin: previousUin });
+      useViewState.setState({ view: previousView, openedUin: previousUin });
       queryClient.clear();
       host.remove();
     },
@@ -267,6 +271,15 @@ describe('设置归位后的实际页面', () => {
   ])('旧在线能力与授权入口 %s 定位到 %s', async (settingId, page, id = settingId) => {
     conditional.platform = 'darwin';
     conditional.mode = 'complete';
+    conditional.access = {
+      source: { expectedAccountUin: '10001', expectedAccountConfigId: 'fixture' },
+      qqOnline: false,
+      attachEnabled: true,
+      hasA2: false,
+      hasD2: false,
+      hasD2Key: false,
+      hasGuid: false,
+    };
     const f = mount('account');
     try {
       await act(async () => f.render('account', { section: 'account', settingId, revision: 1 }));
@@ -430,10 +443,11 @@ describe('设置归位后的实际页面', () => {
       expect(cards[1]?.querySelector('.weq-login-acc-list')).not.toBeNull();
       expect(f.body().querySelector('.weq-maintenance-entry')).toBeNull();
       f.render('diagnostics');
-      expect(f.body().querySelector('[data-setting-id="reverse-tool"] textarea')).not.toBeNull();
-      expect(
-        f.body().querySelector('[data-setting-id="reverse-tool"] .weq-maintenance-entry'),
-      ).toBeNull();
+      const reverseCard = f.body().querySelector('[data-setting-id="reverse-tool"]');
+      expect(reverseCard?.querySelector('textarea')).toBeNull();
+      act(() => reverseCard?.querySelector<HTMLButtonElement>('button[aria-expanded]')?.click());
+      expect(reverseCard?.querySelector('textarea')).not.toBeNull();
+      expect(reverseCard?.querySelector('.weq-maintenance-entry')).toBeNull();
       expect(document.querySelector('.weq-tool-modal')).toBeNull();
       expect(f.onOpenMaintenance).not.toHaveBeenCalled();
     } finally {
@@ -472,6 +486,7 @@ describe('设置归位后的实际页面', () => {
         '向下浏览时显示「回到最新」按钮',
         '看到缺口时自动补全',
         '跳转到缺失消息时补全附近记录',
+        '补全附近消息的条数',
       ]);
       expect(
         [...reading.querySelectorAll('.weq-set-card-title')].map((node) => node.textContent),
@@ -500,6 +515,7 @@ describe('设置归位后的实际页面', () => {
         '显示他人表情回应动态',
         '显示私聊输入状态动态',
         '自动折叠连续灰条',
+        '折叠阈值',
         '播放小表情动画',
         '语音消息自动转文字',
         '文本消息自动渲染为 Markdown',

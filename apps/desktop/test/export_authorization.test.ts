@@ -298,7 +298,7 @@ it('免密准备失败时显示错误并允许跳过，不直接提交导出', a
     await flush();
     expect(view.host.querySelector('[role="alert"]')?.textContent).toBe('合成抓包失败');
     expect(view.result).not.toHaveBeenCalled();
-    click(view.host, '跳过需提权项目');
+    click(view.host, '跳过需在线读取项目');
     await flush();
     expect(view.result).toHaveBeenCalledWith(expect.objectContaining({ onlineTranscribe: false }));
   } finally {

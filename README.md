@@ -19,6 +19,7 @@
 
 <p align="center">
   <a href="https://github.com/DevvveQ/WeQ/releases"><b>下载桌面版</b></a> ·
+  <a href="https://github.com/DevvveQ/WeQ-Remote"><b>手机客户端 WeQ Remote</b></a> ·
   <a href="https://devvveq.github.io/WeqDocs/guide/getting-started">快速上手</a> ·
   <a href="https://devvveq.github.io/WeqDocs/">文档站</a> ·
   <a href="./CHANGELOG.md">更新日志</a> ·
@@ -90,15 +91,31 @@
 
 ## 在浏览器和手机上使用
 
-| 方式 | 适用场景 | 入口与文档 |
-| --- | --- | --- |
-| **桌面版内置 Web** | 电脑已运行 WeQ，希望通过本机或局域网浏览器访问同一份数据 | 「设置 → 服务 → 浏览器访问」，详见 [Web 服务与手机连接](https://devvveq.github.io/WeqDocs/guide/remote-web) |
-| **独立 WeQ Web** | NAS、服务器或 WSL 等无桌面环境 | [独立部署说明](./apps/web/README.md) |
-| **WeQ Remote** | 手机与电脑配对，在移动端浏览电脑里的聊天记录 | [WeQ-Remote 仓库](https://github.com/DevvveQ/WeQ-Remote) |
+### 手机客户端：WeQ Remote
 
-内置 Web 与手机配对的跨网连接、HTTPS 入口配置见 [Web 服务与手机连接](https://devvveq.github.io/WeqDocs/guide/remote-web)。
+电脑运行 WeQ 后，用手机上的 **WeQ Remote** 扫码配对，就能在移动端查阅、搜索和导出电脑里的 QQ 聊天记录。
+
+<p align="center">
+  <img src="./.github/readme-assets/remote-preview.png" alt="WeQ Remote 手机端界面预览" width="920">
+  <br>
+  <sub>WeQ Remote：手机竖屏阅读界面与离线缓存，界面随电脑端 WeQ 自动同步</sub>
+</p>
+
+- **平台支持**：Android 8.0+（arm64 APK）与 iOS 17+（真机 arm64 未签名 IPA，安装前需自签 App 与内嵌 Framework）。
+- **局域网与跨网直连**：同局域网通过 HTTPS 直连；离开局域网后可用内置 Tailscale 扫码入网，支持多台电脑切换。
+- **离线缓存回看**：已浏览的会话、消息正文、头像与媒体会缓存在手机本机，电脑离线时仍可打开回看。
+- **免重复装包**：聊天界面、业务功能与主题色跟随电脑端 WeQ 自动同步，电脑更新后手机重新加载即可生效。
+
+入口：[下载最新版客户端](https://github.com/DevvveQ/WeQ-Remote/releases/latest) · [WeQ-Remote 仓库](https://github.com/DevvveQ/WeQ-Remote) · [Web 服务与手机连接](https://devvveq.github.io/WeqDocs/guide/remote-web)
 
 WeQ Remote 连接后，可在「设置 → 服务 → MCP 服务器」查看电脑上的服务状态、启停服务和修改端口。MCP 仍只在电脑本机监听，令牌与账号授权在电脑端管理。
+
+### 浏览器访问与独立 Web
+
+| 方式 | 适用场景 | 入口与文档 |
+| --- | --- | --- |
+| **桌面版内置 Web** | 电脑已运行 WeQ，希望通过本机浏览器访问同一份数据 | 「设置 → 服务 → 浏览器访问」，详见 [Web 服务与手机连接](https://devvveq.github.io/WeqDocs/guide/remote-web) |
+| **独立 WeQ Web** | NAS、服务器或 WSL 等无桌面环境 | [独立部署说明](./apps/web/README.md) |
 
 ## 参与开发
 

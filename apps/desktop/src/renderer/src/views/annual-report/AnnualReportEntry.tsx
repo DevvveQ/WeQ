@@ -138,7 +138,12 @@ export function AnnualReportEntry({
             })}
           </div>
         )}
-        {error ? <p className="weq-entry-error">目录加载失败：{error}</p> : null}
+        {error ? (
+          <p className="weq-entry-error">
+            目录加载失败：
+            {/[\u4e00-\u9fff]/.test(error) ? error : '本地数据读取异常，请稍后重试。'}
+          </p>
+        ) : null}
       </div>
 
       <button type="button" className="weq-entry-cta" disabled={!canGenerate} onClick={onGenerate}>

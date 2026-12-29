@@ -247,8 +247,8 @@ const DEFAULT_CONFIG: IntentSenseConfig = {
   analysisMode: 'manual',
   profileMode: 'manual',
   suggestionMode: 'manual',
-  profileEnabled: false,
-  enabled: false,
+  profileEnabled: true,
+  enabled: true,
   engine: 'api',
   providerRef: { useDefault: true },
   analysisReasoningEffort: 'prefer_off',
@@ -258,9 +258,9 @@ const DEFAULT_CONFIG: IntentSenseConfig = {
   profileProviderRef: { useDefault: true },
   profileReasoningEffort: 'lowest',
   profileLocalModelId: 'auto',
-  suggestionsEnabled: false,
+  suggestionsEnabled: true,
   analyzeAfterSelf: true,
-  persistentDisplay: false,
+  persistentDisplay: true,
   hoverDisplay: true,
   loadingAnimation: false,
   suggestionFallbackEnabled: false,
@@ -794,8 +794,24 @@ export function normalizeIntentSenseConfig(
 ): IntentSenseConfig {
   const p = (raw ?? {}) as Partial<IntentSenseConfig>;
   const ref = p.providerRef as AgentLabModelSelection | null | undefined;
-  const migrateFeatures = p.featureSettingsVersion === undefined;
-  const migrateProfile = p.featureSettingsVersion !== 2;
+  const isFresh =
+    !raw ||
+    typeof raw !== 'object' ||
+    Array.isArray(raw) ||
+    Object.entries(p).every(([key, value]) => {
+      if (value === undefined) return true;
+      if (
+        key === 'conversationOverrides' ||
+        key === 'suggestionOverrides' ||
+        key === 'profileOverrides'
+      ) {
+        return Object.keys(normalizeBooleanOverrides(value)).length === 0;
+      }
+      return false;
+    });
+  const migrateFeatures = !isFresh && p.featureSettingsVersion === undefined;
+  const isModern = isFresh || p.featureSettingsVersion === 2;
+  const migrateProfile = !isModern;
   const follows = !p.profileEngine || (p.profileEngine as string) === 'follow';
   const migrateSuggestionRef = p.suggestionProviderRef === undefined;
   // 旧本地引擎不继承历史分析模型；缺少推荐模型时使用全局默认。
@@ -814,8 +830,18 @@ export function normalizeIntentSenseConfig(
     analysisMode: p.analysisMode === 'auto' ? 'auto' : 'manual',
     profileMode: p.profileMode === 'auto' ? 'auto' : 'manual',
     suggestionMode: p.suggestionMode === 'auto' ? 'auto' : 'manual',
-    profileEnabled: migrateFeatures ? p.enabled === true : p.profileEnabled === true,
-    enabled: p.enabled === true,
+    profileEnabled: migrateFeatures
+      ? p.enabled === true
+      : isModern
+        ? typeof p.profileEnabled === 'boolean'
+          ? p.profileEnabled
+          : DEFAULT_CONFIG.profileEnabled
+        : p.profileEnabled === true,
+    enabled: isModern
+      ? typeof p.enabled === 'boolean'
+        ? p.enabled
+        : DEFAULT_CONFIG.enabled
+      : p.enabled === true,
     engine: p.engine === 'local' ? 'local' : 'api',
     providerRef: ref == null ? { useDefault: true } : normalizeModelSelection(ref),
     analysisReasoningEffort: normalizeReasoningEffort(
@@ -828,7 +854,13 @@ export function normalizeIntentSenseConfig(
       p.suggestionReasoningEffort,
       DEFAULT_CONFIG.suggestionReasoningEffort,
     ),
-    suggestionsEnabled: p.suggestionsEnabled === true && (!migrateFeatures || p.enabled === true),
+    suggestionsEnabled: migrateFeatures
+      ? p.suggestionsEnabled === true && p.enabled === true
+      : isModern
+        ? typeof p.suggestionsEnabled === 'boolean'
+          ? p.suggestionsEnabled
+          : DEFAULT_CONFIG.suggestionsEnabled
+        : p.suggestionsEnabled === true,
     profileEngine:
       p.profileEngine === 'api' || p.profileEngine === 'local' || p.profileEngine === 'heuristic'
         ? p.profileEngine
@@ -858,7 +890,9 @@ export function normalizeIntentSenseConfig(
     persistentDisplay:
       typeof p.persistentDisplay === 'boolean'
         ? p.persistentDisplay
-        : DEFAULT_CONFIG.persistentDisplay,
+        : isModern
+          ? DEFAULT_CONFIG.persistentDisplay
+          : false,
     hoverDisplay: p.hoverDisplay !== false,
     loadingAnimation:
       typeof p.loadingAnimation === 'boolean'

@@ -9,6 +9,7 @@ export function NumericText({
   as?: 'span' | 'tspan';
 }) {
   const text = children === undefined ? '' : String(children);
+  if (text === '') return null;
   const parts: ReactNode[] = [];
   let end = 0;
   for (const match of text.matchAll(/\d+(?:[.,:/\u2013-]\d+)*%?/g)) {
@@ -21,5 +22,6 @@ export function NumericText({
     end = match.index + match[0].length;
   }
   parts.push(text.slice(end));
-  return <>{parts}</>;
+  if (Tag === 'tspan') return <>{parts}</>;
+  return <span>{parts}</span>;
 }

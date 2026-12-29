@@ -8,7 +8,14 @@ import {
 } from '@weq/platform';
 import type { AccountConfig, AccountConfigService } from '../src/account/user_config';
 import { createCachedAttachHook, type AttachHook } from '../src/bootstrap/attach';
-import { AccountMonitorService } from '../src/account/monitor';
+import { AccountMonitorService, type AccountMonitorOptions } from '../src/account/monitor';
+import {
+  AutoOnlineCircuitBreaker,
+  currentOnlineRequestOrigin,
+  wrapNativeWithAutoCircuitBreaker,
+} from '../src/common/auto_online_circuit_breaker';
+import { WebCredentialProvider, type WebNative } from '../src/account/web/credential';
+import { AutoOnlineCooldownStore } from '../src/common/auto_online_cooldown';
 import {
   CredentialRepairRequiredError,
   DebugReadUnavailableError,
@@ -33,6 +40,8 @@ function fixture(
   stored = false,
   onCredentialsReady?: () => void,
   onWebSkeyReady?: () => Promise<void>,
+  monitorOptions?: AccountMonitorOptions,
+  webCredentialProvider?: WebCredentialProvider,
 ) {
   let pid: number | null = 42;
   let enabled = true;
@@ -41,14 +50,22 @@ function fixture(
     uid: 'u_fixture',
     guid: 'ab'.repeat(16),
     qqOnline: true,
-    qqPid: 42,
+    qqPid: 42 as number | null,
     session: stored ? { ...material, pid: 42 } : null,
     rkeys: [] as Array<{ type: number; expiresAt: number }>,
+    rkeyPid: undefined as number | undefined,
     clientKey: null as null | { expiresAt: number },
+    clientKeyPid: undefined as number | undefined,
+    homeDress: undefined as AccountConfig['homeDress'],
+    homeDressCheckedAt: undefined as number | undefined,
+    homeDressCheckedPid: undefined as number | undefined,
+    packetSequence: undefined as AccountConfig['packetSequence'],
     groupJoinEffects: undefined as AccountConfig['groupJoinEffects'],
   };
   const nt = {
-    resetPacketSequence: vi.fn(() => 1),
+    resetPacketSequence: vi.fn((minStart?: number) => minStart ?? 1),
+    setPacketSequence: vi.fn((value: number) => value),
+    currentPacketSequence: vi.fn(() => 0),
     readDeviceGuid: vi.fn(() => record.guid),
     resolveAppidFromMajor: vi.fn(() => ({ appid: '123' })),
     setSsoSession: vi.fn(async () => {
@@ -65,20 +82,31 @@ function fixture(
     setGuid: (guid: string) => {
       record.guid = guid;
     },
-    setOnline: (online: boolean, currentPid: number) => {
+    setOnline: (online: boolean, currentPid: number | null) => {
       record.qqOnline = online;
       record.qqPid = currentPid;
     },
     setSessionMaterial: (value: typeof record.session) => {
       record.session = value;
     },
-    setRkeys: vi.fn((value: typeof record.rkeys) => {
+    setRkeys: vi.fn((value: typeof record.rkeys, currentPid?: number) => {
       record.rkeys = value;
+      if (currentPid !== undefined) record.rkeyPid = currentPid;
     }),
-    setClientKey: vi.fn((value: { expiresAt: number }) => {
+    setClientKey: vi.fn((value: { expiresAt: number }, currentPid?: number) => {
       record.clientKey = value;
+      if (currentPid !== undefined) record.clientKeyPid = currentPid;
     }),
-    setHomeDress: vi.fn(),
+    setHomeDress: vi.fn(
+      (value: AccountConfig['homeDress'], checkedAt = Date.now(), currentPid?: number) => {
+        record.homeDress = value;
+        record.homeDressCheckedAt = checkedAt;
+        if (currentPid !== undefined) record.homeDressCheckedPid = currentPid;
+      },
+    ),
+    setPacketSequence: vi.fn((value: AccountConfig['packetSequence']) => {
+      record.packetSequence = value;
+    }),
     setGroupJoinEffects: vi.fn((value: NonNullable<AccountConfig['groupJoinEffects']>) => {
       record.groupJoinEffects = value;
     }),
@@ -105,6 +133,10 @@ function fixture(
     onCredentialsReady,
     undefined,
     onWebSkeyReady,
+    undefined,
+    undefined,
+    webCredentialProvider,
+    monitorOptions,
   );
   return {
     monitor,
@@ -821,7 +853,7 @@ describe('account monitor closed-session isolation', () => {
   });
 
   it('ignores late dress results from an ended session', async () => {
-    const f = fixture(true);
+    const f = fixture(true, undefined, undefined, { autoHomeDress: true });
     const dress = deferred<object>();
     tickets.dress.mockReturnValueOnce(dress.promise);
     f.monitor.start();
@@ -976,11 +1008,11 @@ describe('account monitor closed-session isolation', () => {
     expect(f.nt.setSsoSession).toHaveBeenCalledTimes(2);
     expect(f.nt.setSsoSession.mock.calls[1]?.[1]).toMatchObject({
       subAppId: 123,
-      clientVersion: '7.0.2-200',
+      clientVersion: '',
     });
     expect(f.hook.ensure).not.toHaveBeenCalled();
     expect(tickets.rkeys).toHaveBeenCalledOnce();
-    expect(tickets.clientKey).toHaveBeenCalledOnce();
+    expect(tickets.clientKey).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(10000);
     expect(f.nt.setSsoSession).toHaveBeenCalledTimes(2);
     f.monitor.stop();
@@ -1024,7 +1056,7 @@ describe('account monitor closed-session isolation', () => {
     expect(f.nt.setSsoSession).toHaveBeenCalledTimes(2);
     expect(f.hook.ensure).not.toHaveBeenCalled();
     expect(tickets.rkeys).toHaveBeenCalledOnce();
-    expect(tickets.clientKey).toHaveBeenCalledOnce();
+    expect(tickets.clientKey).not.toHaveBeenCalled();
     f.monitor.stop();
   });
 
@@ -1084,31 +1116,28 @@ describe('account monitor closed-session isolation', () => {
     await flushPromises();
   });
 
-  it('同一 QQ 进程下 clientKey 过期不周期重拉，rkey 续期也不连带重拉 clientKey 和主页装扮', async () => {
+  it('同一 QQ 进程下启动与 rkey 续期均不主动拉取 clientKey，rkey 续期也不连带重拉主页装扮', async () => {
     const f = fixture(true);
     tickets.rkeys.mockImplementation(async () => [{ type: 10, expiresAt: Date.now() + 3_600_000 }]);
-    tickets.clientKey.mockImplementation(async () => ({
-      expiresAt: Date.now() + 1_800_000,
-      ttlSeconds: 1800,
-    }));
     f.monitor.start();
     try {
       await vi.advanceTimersByTimeAsync(0);
       expect(tickets.rkeys).toHaveBeenCalledTimes(1);
-      expect(tickets.clientKey).toHaveBeenCalledTimes(1);
-      expect(tickets.dress).toHaveBeenCalledTimes(1);
+      expect(tickets.clientKey).not.toHaveBeenCalled();
+      // 默认关闭启动期自动拉取 homeDress（避免开机齐射 Android Dalvik self-dress CGI）。
+      expect(tickets.dress).not.toHaveBeenCalled();
 
-      // 35 分钟后 clientKey 已过 30 分钟有效期，但不应触发后台周期续期。
+      // 35 分钟后不应触发 clientKey 周期续期或拉装扮。
       await vi.advanceTimersByTimeAsync(35 * 60 * 1000);
       expect(tickets.rkeys).toHaveBeenCalledTimes(1);
-      expect(tickets.clientKey).toHaveBeenCalledTimes(1);
-      expect(tickets.dress).toHaveBeenCalledTimes(1);
+      expect(tickets.clientKey).not.toHaveBeenCalled();
+      expect(tickets.dress).not.toHaveBeenCalled();
 
-      // 到达 rkey 提前续期窗口（55 分钟）时仅单独续拉 rkey，不重复拉 clientKey 与主页装扮。
+      // 到达 rkey 提前续期窗口（55 分钟）时仅单独续拉 rkey，不拉 clientKey 与主页装扮。
       await vi.advanceTimersByTimeAsync(25 * 60 * 1000);
       expect(tickets.rkeys).toHaveBeenCalledTimes(2);
-      expect(tickets.clientKey).toHaveBeenCalledTimes(1);
-      expect(tickets.dress).toHaveBeenCalledTimes(1);
+      expect(tickets.clientKey).not.toHaveBeenCalled();
+      expect(tickets.dress).not.toHaveBeenCalled();
     } finally {
       f.monitor.stop();
     }
@@ -1184,46 +1213,25 @@ describe('account monitor closed-session isolation', () => {
     }
   });
 
-  it('keeps transient Web skey preload failures at debug and warns only after sustained failures', async () => {
-    const logger = getLogger().child({});
-    const debug = vi.spyOn(logger, 'debug');
-    const warn = vi.spyOn(logger, 'warn');
-    const child = vi.spyOn(getLogger(), 'child').mockReturnValueOnce(logger);
-    const onWebSkeyReady = vi.fn(async () => {
-      throw new Error('ptlogin2 jump 未下发 skey');
-    });
-    const f = fixture(false, undefined, onWebSkeyReady);
-    child.mockRestore();
-    // preloadWebSkey 需要已登记的原生 SSO 会话，先完成一次采集。
-    await f.monitor.harvestRkeysNow();
-    const driver = f.monitor as unknown as {
-      preloadWebSkey: (pid: number, generation: number) => Promise<void>;
-      generation: number;
-    };
-    const preloadEvents = () =>
-      [...debug.mock.calls, ...warn.mock.calls].filter(
-        ([, context]) => context?.event === 'preload-web-skey-failed',
-      );
-    const warnEvents = () =>
-      warn.mock.calls.filter(([, context]) => context?.event === 'preload-web-skey-failed');
-
+  it('启动与轮询不再自动预热 clientKey / Web skey（改为真正按需懒取）', async () => {
+    const onWebSkeyReady = vi.fn(async () => {});
+    const f = fixture(true, undefined, onWebSkeyReady);
+    f.monitor.start();
     try {
-      for (let attempt = 1; attempt <= 4; attempt += 1) {
-        await driver.preloadWebSkey(42, driver.generation);
-        expect(preloadEvents()).toHaveLength(attempt);
-        expect(warnEvents()).toHaveLength(0);
-        vi.setSystemTime(Date.now() + 61_000);
-      }
-      await driver.preloadWebSkey(42, driver.generation);
-      expect(preloadEvents()).toHaveLength(5);
-      expect(warnEvents()).toHaveLength(1);
-      expect(warn.mock.calls.at(-1)?.[1]).toMatchObject({ failures: 5 });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(f.nt.setSsoSession).toHaveBeenCalledTimes(1);
+      expect(tickets.clientKey).not.toHaveBeenCalled();
+      expect(onWebSkeyReady).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
+      expect(tickets.clientKey).not.toHaveBeenCalled();
+      expect(onWebSkeyReady).not.toHaveBeenCalled();
     } finally {
       f.monitor.stop();
     }
   });
 
-  it('未完成原生 SSO 登记时跳过 Web skey 预热，登记后自动补上', async () => {
+  it('未完成原生 SSO 登记时跳过后台采集，退避恢复登记后补齐 rkey 与装扮但不预热 skey', async () => {
     const onWebSkeyReady = vi.fn(async () => {});
     const f = fixture(false, undefined, onWebSkeyReady);
     f.hook.ensure.mockRejectedValueOnce(new Error('scan temporarily unavailable'));
@@ -1232,17 +1240,22 @@ describe('account monitor closed-session isolation', () => {
       await vi.advanceTimersByTimeAsync(0);
       expect(f.hook.ensure).toHaveBeenCalledTimes(1);
       expect(f.nt.setSsoSession).not.toHaveBeenCalled();
+      expect(tickets.rkeys).not.toHaveBeenCalled();
+      expect(tickets.dress).not.toHaveBeenCalled();
 
-      // 退避期间的 pidPoll 不应在 SSO 未登记时预热 skey。
+      // 退避期间的 pidPoll 不应在 SSO 未登记时发包。
       await vi.advanceTimersByTimeAsync(5000);
       expect(f.hook.ensure).toHaveBeenCalledTimes(1);
       expect(onWebSkeyReady).not.toHaveBeenCalled();
 
-      // 常规退避到期后采集成功并登记 SSO，之后才预热 skey。
+      // 常规退避到期后采集成功并登记 SSO，补齐 rkey，但不自动齐射装扮，也不预热 skey / clientKey。
       await vi.advanceTimersByTimeAsync(25_000);
       expect(f.hook.ensure).toHaveBeenCalledTimes(2);
       expect(f.nt.setSsoSession).toHaveBeenCalledTimes(1);
-      expect(onWebSkeyReady).toHaveBeenCalledTimes(1);
+      expect(tickets.rkeys).toHaveBeenCalledTimes(1);
+      expect(tickets.dress).not.toHaveBeenCalled();
+      expect(tickets.clientKey).not.toHaveBeenCalled();
+      expect(onWebSkeyReady).not.toHaveBeenCalled();
     } finally {
       f.monitor.stop();
     }
@@ -1273,6 +1286,335 @@ describe('account monitor closed-session isolation', () => {
       expect(f.hook.ensure).toHaveBeenCalledTimes(3);
       await vi.advanceTimersByTimeAsync(1);
       expect(f.hook.ensure).toHaveBeenCalledTimes(4);
+    } finally {
+      f.monitor.stop();
+    }
+  });
+});
+
+describe('account monitor anti-risk startup hardening', () => {
+  it('同 pid 启动时单调续接发包序号，老原生忽略参数时用 setPacketSequence 兜底，并在 harvest/stop 落盘、下线或换 pid 时清理', async () => {
+    const f = fixture(true);
+    f.record.packetSequence = { pid: 42, last: 5000, updatedAt: Date.now() - 10_000 };
+    // 模拟老 .node 忽略 minStart，返回较小值。
+    f.nt.resetPacketSequence.mockReturnValueOnce(100);
+    f.nt.currentPacketSequence.mockReturnValue(5120);
+
+    f.monitor.start();
+    try {
+      expect(f.nt.resetPacketSequence).toHaveBeenCalledWith(5064);
+      expect(f.nt.setPacketSequence).toHaveBeenCalledWith(5064);
+
+      await vi.advanceTimersByTimeAsync(0);
+      // harvest 末尾落盘当前序号
+      expect(f.record.packetSequence).toMatchObject({ pid: 42, last: 5120 });
+
+      // stop 前再次持久化最新序号
+      f.nt.currentPacketSequence.mockReturnValue(5200);
+      f.monitor.stop();
+      expect(f.record.packetSequence).toMatchObject({ pid: 42, last: 5200 });
+
+      // 再次启动同一 pid：以 5200 + 64 = 5264 续接
+      f.nt.resetPacketSequence.mockClear();
+      f.nt.setPacketSequence.mockClear();
+      f.nt.resetPacketSequence.mockImplementation((minStart?: number) => minStart ?? 1);
+      f.monitor.start();
+      expect(f.nt.resetPacketSequence).toHaveBeenCalledWith(5264);
+      expect(f.nt.setPacketSequence).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(0);
+
+      // QQ 换 pid 后清理旧记录并重新取起点
+      f.nt.resetPacketSequence.mockClear();
+      f.nt.currentPacketSequence.mockReturnValue(9000);
+      f.setPid(99);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(f.nt.resetPacketSequence).toHaveBeenCalledWith();
+      expect(f.record.packetSequence).toMatchObject({ pid: 99, last: 9000 });
+
+      // 确认下线后清理 packetSequence
+      f.setPid(null);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(f.record.packetSequence).toBeUndefined();
+    } finally {
+      f.monitor.stop();
+    }
+  });
+
+  it('同 pid 未过期 rkeys 启动直接复用，换 pid 或过期后才重拉并写入 rkeyPid', async () => {
+    const f = fixture(true);
+    f.record.rkeys = [{ type: 10, expiresAt: Date.now() + 3_600_000 }];
+    f.record.rkeyPid = 42;
+    f.monitor.start();
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(tickets.rkeys).not.toHaveBeenCalled();
+
+      // QQ 换 pid 后即使旧 rkeys 尚未到时间也重新拉取并记录新 rkeyPid
+      f.setPid(99);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(tickets.rkeys).toHaveBeenCalledTimes(1);
+      expect(f.config.setRkeys).toHaveBeenCalledWith(expect.any(Array), 99);
+      expect(f.record.rkeyPid).toBe(99);
+    } finally {
+      f.monitor.stop();
+    }
+  });
+
+  it('显式开启 autoHomeDress 时在 7 天 TTL 内或冷却期内直接跳过，超期后走稳定窗与 auto 来源拉取', async () => {
+    const cooldownStore = new AutoOnlineCooldownStore({ uin: '12345', now: () => Date.now() });
+    const f = fixture(true, undefined, undefined, {
+      cooldownStore,
+      stabilityWindowMs: 25_000,
+      autoHomeDress: true,
+    });
+    f.record.rkeys = [{ type: 10, expiresAt: Date.now() + 3_600_000 }];
+    f.record.rkeyPid = 42;
+    f.record.homeDress = {
+      widgetUrl: '',
+      cardUrl: '',
+      cardVideoUrl: '',
+      screenUrl: '',
+      tags: [],
+    };
+    f.record.homeDressCheckedAt = Date.now() - 60_000;
+    f.record.homeDressCheckedPid = 42;
+
+    f.monitor.start();
+    try {
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(tickets.dress).not.toHaveBeenCalled();
+    } finally {
+      f.monitor.stop();
+    }
+
+    // 超出 7 天 TTL 后重新启动：在稳定窗内不触发，满 25s 后在 auto 来源触发并记冷却
+    let observedOrigin: string | null = null;
+    tickets.dress.mockImplementation(async () => {
+      observedOrigin = currentOnlineRequestOrigin();
+      return { widgetUrl: 'w', cardUrl: '', cardVideoUrl: '', screenUrl: '', tags: [] };
+    });
+    const sendPacket = vi.fn(async () => Buffer.from('08001a00', 'hex'));
+    Object.assign(f.nt, { sendPacket });
+    f.record.homeDressCheckedAt = Date.now() - 8 * 24 * 60 * 60 * 1000;
+    f.monitor.start();
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(tickets.dress).not.toHaveBeenCalled();
+      expect(sendPacket).not.toHaveBeenCalled();
+
+      // 多次 5 秒 pidPoll 不应重置 25 秒稳定窗计时器
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(tickets.dress).not.toHaveBeenCalled();
+      expect(sendPacket).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(tickets.dress).toHaveBeenCalledTimes(1);
+      expect(observedOrigin).toBe('auto');
+      expect(sendPacket).toHaveBeenCalledTimes(1);
+      expect(cooldownStore.isCoolingDown(42, 'home-dress', 7 * 24 * 60 * 60 * 1000)).toBe(true);
+      expect(cooldownStore.isCoolingDown(42, 'group-join-effects', 24 * 60 * 60 * 1000)).toBe(true);
+    } finally {
+      f.monitor.stop();
+    }
+
+    // 即使清空 homeDressCheckedAt，cooldownStore 命中仍直接跳过
+    f.record.homeDressCheckedAt = undefined;
+    tickets.dress.mockClear();
+    f.monitor.start();
+    try {
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(tickets.dress).not.toHaveBeenCalled();
+    } finally {
+      f.monitor.stop();
+    }
+  });
+
+  it('stop / 下线 / 换 pid 会取消稳定窗内尚未触发的低优先级任务', async () => {
+    const f = fixture(true, undefined, undefined, { stabilityWindowMs: 25_000 });
+    f.record.rkeys = [{ type: 10, expiresAt: Date.now() + 3_600_000 }];
+    f.record.rkeyPid = 42;
+    const sendPacket = vi.fn(async () => Buffer.from('08001a00', 'hex'));
+    Object.assign(f.nt, { sendPacket });
+
+    // stop 取消
+    f.monitor.start();
+    await vi.advanceTimersByTimeAsync(10_000);
+    f.monitor.stop();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(tickets.dress).not.toHaveBeenCalled();
+    expect(sendPacket).not.toHaveBeenCalled();
+
+    // 下线取消
+    f.monitor.start();
+    await vi.advanceTimersByTimeAsync(0);
+    f.setPid(null);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(tickets.dress).not.toHaveBeenCalled();
+    expect(sendPacket).not.toHaveBeenCalled();
+    f.monitor.stop();
+  });
+
+  it('后台 rkeys / homeDress / groupJoinEffects 遇熔断静默跳过不刷警告，手动 harvestRkeysNow 仍按 user 放行', async () => {
+    const circuitBreaker = new AutoOnlineCircuitBreaker({
+      uin: '12345',
+      maxEvents: 0,
+      now: () => Date.now(),
+    });
+    const logger = getLogger().child({});
+    const warn = vi.spyOn(logger, 'warn');
+    const child = vi.spyOn(getLogger(), 'child').mockReturnValueOnce(logger);
+    const f = fixture(true, undefined, undefined, { circuitBreaker });
+    child.mockRestore();
+    const sendPacket = vi.fn(async () => Buffer.from('08001a00', 'hex'));
+    Object.assign(f.nt, { sendPacket });
+
+    f.monitor.start();
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(tickets.rkeys).not.toHaveBeenCalled();
+      expect(tickets.dress).not.toHaveBeenCalled();
+      expect(sendPacket).not.toHaveBeenCalled();
+      expect(warn).not.toHaveBeenCalled();
+
+      // 手动刷新不受熔断限制
+      expect(await f.monitor.harvestRkeysNow()).toBe(true);
+      expect(tickets.rkeys).toHaveBeenCalledTimes(1);
+    } finally {
+      f.monitor.stop();
+    }
+  });
+
+  it('越界 packetSequence 水位不调用 resetPacketSequence(minStart) / setPacketSequence(minStart)，安全回退为无参重置', async () => {
+    for (const badLast of [0x7000_0000, Number.MAX_SAFE_INTEGER]) {
+      const f = fixture(true);
+      f.record.packetSequence = { pid: 42, last: badLast, updatedAt: Date.now() - 10_000 };
+      f.nt.resetPacketSequence.mockReturnValue(12345);
+
+      f.monitor.start();
+      try {
+        expect(f.nt.resetPacketSequence).toHaveBeenCalledWith();
+        expect(f.nt.setPacketSequence).not.toHaveBeenCalled();
+      } finally {
+        f.monitor.stop();
+      }
+    }
+  });
+
+  it('flushPacketSequence 与 pidPoll 仅在序号推进时落盘，markOffline(true) 清理续接状态后同 pid 再次上线重新初始化', async () => {
+    const f = fixture(true);
+    f.record.rkeys = [{ type: 10, expiresAt: Date.now() + 3_600_000 }];
+    f.record.rkeyPid = 42;
+    f.nt.currentPacketSequence.mockReturnValue(6000);
+
+    f.monitor.start();
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(f.config.setPacketSequence).toHaveBeenCalledTimes(1);
+      expect(f.record.packetSequence).toMatchObject({ pid: 42, last: 6000 });
+
+      // 序号未变化时，flushPacketSequence 与 pidPoll 不重复写盘
+      f.monitor.flushPacketSequence();
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(f.config.setPacketSequence).toHaveBeenCalledTimes(1);
+
+      // 序号推进后，flushPacketSequence 立即同步落盘
+      f.nt.currentPacketSequence.mockReturnValue(6010);
+      f.monitor.flushPacketSequence();
+      expect(f.config.setPacketSequence).toHaveBeenCalledTimes(2);
+      expect(f.record.packetSequence).toMatchObject({ pid: 42, last: 6010 });
+
+      // 序号再次推进后，pidPoll 自动落盘
+      f.nt.currentPacketSequence.mockReturnValue(6025);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(f.config.setPacketSequence).toHaveBeenCalledTimes(3);
+      expect(f.record.packetSequence).toMatchObject({ pid: 42, last: 6025 });
+    } finally {
+      f.monitor.stop();
+    }
+
+    // loginPoll 发现离线（markOffline(true)）时清理 packetSequenceResumedPid 与 lastPersistedPacketSequence
+    const f2 = fixture(true);
+    f2.record.packetSequence = { pid: 42, last: 7000, updatedAt: Date.now() };
+    f2.setPid(null);
+    f2.monitor.start();
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(f2.record.packetSequence).toBeUndefined();
+
+      // 同一 pid 随后重新上线且外部写入了新水位：由于 resumedPid 已清理，不会误跳过续接
+      f2.record.packetSequence = { pid: 42, last: 8000, updatedAt: Date.now() };
+      f2.nt.resetPacketSequence.mockClear();
+      f2.nt.currentPacketSequence.mockReturnValue(8100);
+      f2.setPid(42);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(f2.nt.resetPacketSequence).toHaveBeenCalledWith(8064);
+      expect(f2.record.packetSequence).toMatchObject({ pid: 42, last: 8100 });
+    } finally {
+      f2.monitor.stop();
+    }
+  });
+
+  it('scheduleHomeDress 内嵌套 WebCredentialProvider.forDomain 共享同一熔断器时不重复计次', async () => {
+    const breaker = new AutoOnlineCircuitBreaker({
+      uin: '12345',
+      windowMs: 600_000,
+      maxEvents: 5,
+      now: () => Date.now(),
+    });
+    const rawWebNt: WebNative = {
+      ptFetchOidbPskey: vi.fn(async () => ({
+        success: true,
+        msg: 'ok',
+        skey: '',
+        pskey: 'oidb-pskey',
+        cookie: '',
+      })),
+      ptFetchWebSkey: vi.fn(async () => ({ success: true, msg: 'ok', skey: 's', cookie: '' })),
+      ptFetchClientKey: vi.fn(async () => ({
+        success: true,
+        msg: 'ok',
+        clientKey: 'ck',
+        keyIndex: '1',
+        ttlSeconds: 1800,
+      })),
+      probePtLoginPort: vi.fn(() => ({ success: false, msg: 'off', port: 0 })),
+      ptFetchSkey: vi.fn(async () => ({ success: false, msg: 'off', skey: '' })),
+      ptFetchPskey: vi.fn(async () => ({
+        success: false,
+        msg: 'off',
+        skey: '',
+        pskey: '',
+        cookie: '',
+      })),
+    };
+    const guardedWebNt = wrapNativeWithAutoCircuitBreaker(rawWebNt, breaker, () => 42);
+    const provider = new WebCredentialProvider(guardedWebNt, '12345', () => 42, undefined, {
+      getCapabilityMode: () => 'online',
+      circuitBreaker: breaker,
+    });
+    const f = fixture(
+      true,
+      undefined,
+      undefined,
+      { circuitBreaker: breaker, autoHomeDress: true },
+      provider,
+    );
+    f.record.rkeys = [{ type: 10, expiresAt: Date.now() + 3_600_000 }];
+    f.record.rkeyPid = 42;
+    f.record.groupJoinEffects = { fetchedAt: Date.now(), groups: [] };
+    tickets.dress.mockImplementationOnce(
+      async (_nt, _session, _pid, _seed, _onInv, webProvider) => {
+        await webProvider?.forDomain('gxh.vip.qq.com');
+        return { widgetUrl: 'w', cardUrl: '', cardVideoUrl: '', screenUrl: '', tags: [] };
+      },
+    );
+
+    f.monitor.start();
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(rawWebNt.ptFetchOidbPskey).toHaveBeenCalledTimes(1);
+      // 外层 home-dress 计 1 次，内层 readPskey 与 guardedWebNt 均去重，总计仍为 1 次
+      expect(breaker.snapshot(42).count).toBe(1);
     } finally {
       f.monitor.stop();
     }

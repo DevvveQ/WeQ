@@ -43,7 +43,6 @@ export function ContactDirectoryOrder({
   onContactTabChange,
   filters,
   filtersApplied = false,
-  filtersDisabled = false,
   active = true,
 }: {
   kind: 'friends' | 'groups';
@@ -52,7 +51,6 @@ export function ContactDirectoryOrder({
   onContactTabChange?: (tab: ContactTab) => void;
   filters?: ReactNode;
   filtersApplied?: boolean;
-  filtersDisabled?: boolean;
   active?: boolean;
 }) {
   const { grouping, sort, descending } = order.preferences;
@@ -114,7 +112,6 @@ export function ContactDirectoryOrder({
               <DirectoryMenu
                 label="筛选"
                 active={active}
-                disabled={filtersDisabled}
                 highlighted={filtersApplied}
                 className="weq-directory-order-icon"
                 title={filtersApplied ? '筛选（已启用）' : '筛选'}

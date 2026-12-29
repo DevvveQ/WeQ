@@ -115,6 +115,7 @@ const remoteHostDirectoryProcedures = new Set([
 
 /** 禁止 Remote 通过 MCP 默认令牌、账号授权或跨账号工具绕过自身授权范围。 */
 const remoteScopeProcedures = new Set([
+  'bootstrap.setDressToolsEnabled',
   'bootstrap.getMcpClientConfig',
   'bootstrap.regenerateMcpToken',
   'bootstrap.getMcpAccountGrants',

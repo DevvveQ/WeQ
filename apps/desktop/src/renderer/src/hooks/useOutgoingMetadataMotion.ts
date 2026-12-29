@@ -22,6 +22,7 @@ export function useOutgoingMetadataMotion<T extends HTMLElement>(
       ],
       outgoingMetadataTiming,
     );
+    animation.finished?.catch(() => {});
     return () => animation.cancel();
   }, [enabled, value]);
   return ref;

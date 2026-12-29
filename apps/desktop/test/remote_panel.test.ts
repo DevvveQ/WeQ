@@ -1,12 +1,24 @@
 import { act, createElement, Fragment } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { REPOS } from '@weq/network/repositories';
 import { DialogHost } from '../src/renderer/src/components/Dialog';
+import { useToast } from '../src/renderer/src/components/Toast.shared';
 import {
   RemotePanel,
   type RemoteStatus,
 } from '../src/renderer/src/components/settings/RemotePanel';
 import { REMOTE_ACTIVITY_WINDOW } from '../src/shared/remote_device';
+
+const external = vi.hoisted(() => ({
+  openExternalLink: vi.fn(async () => ({ ok: true }) as { ok: boolean; error?: string }),
+}));
+
+vi.mock('../src/renderer/src/lib/openExternalLink', () => ({
+  openExternalLink: external.openExternalLink,
+}));
+
+const EXPECTED_REMOTE_RELEASES_URL = `https://github.com/${REPOS.weqRemote}/releases/latest`;
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -24,6 +36,9 @@ describe('电脑端远程连接面板', () => {
     devices: [],
   };
   beforeEach(() => {
+    external.openExternalLink.mockReset();
+    external.openExternalLink.mockResolvedValue({ ok: true });
+    useToast.setState({ toasts: [] });
     container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
@@ -31,6 +46,7 @@ describe('电脑端远程连接面板', () => {
   afterEach(async () => {
     await act(async () => root.unmount());
     container.remove();
+    useToast.setState({ toasts: [] });
     vi.useRealTimers();
   });
   async function render(data: RemoteStatus, extra = {}) {
@@ -381,5 +397,73 @@ describe('电脑端远程连接面板', () => {
     await act(async () => button('保存').click());
     expect(onLanPort).toHaveBeenCalledWith(9691);
     expect(input.value).toBe('9691');
+  });
+
+  it('未启用远程连接时也提供 WeQ Remote 客户端下载入口与扫码下载弹窗', async () => {
+    await render({
+      ...base,
+      helperInstalled: false,
+      enabled: false,
+      network: { state: 'offline' },
+    });
+    expect(container.textContent).toContain('获取 WeQ Remote 客户端');
+    expect(container.textContent).toContain('Android 8.0+');
+    expect(container.textContent).toContain('iOS 17+');
+
+    const downloadButton = button('前往下载');
+    const qrButton = button('扫码下载');
+    expect(downloadButton.disabled).toBe(false);
+    expect(qrButton.disabled).toBe(false);
+
+    await act(async () => downloadButton.click());
+    expect(external.openExternalLink).toHaveBeenCalledWith(EXPECTED_REMOTE_RELEASES_URL, window);
+
+    await act(async () => qrButton.click());
+    const downloadDialog = () =>
+      document.querySelector<HTMLElement>('[aria-labelledby="weq-remote-download-title"]');
+    expect(downloadDialog()).not.toBeNull();
+    expect(downloadDialog()!.textContent).toContain(EXPECTED_REMOTE_RELEASES_URL);
+    await vi.waitFor(() => {
+      const qrImg = downloadDialog()!.querySelector<HTMLImageElement>('img');
+      expect(qrImg?.getAttribute('src')).toMatch(/^data:image\/svg\+xml;/);
+    });
+
+    external.openExternalLink.mockClear();
+    await act(async () => button('前往下载', downloadDialog()!).click());
+    expect(external.openExternalLink).toHaveBeenCalledWith(EXPECTED_REMOTE_RELEASES_URL, window);
+
+    await act(async () => button('关闭', downloadDialog()!).click());
+    expect(downloadDialog()).toBeNull();
+    expect(document.activeElement).toBe(qrButton);
+  });
+
+  it('配对弹窗的连接方式页与扫码页都提供 WeQ Remote 下载入口，并在打开失败时提示', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1000);
+    const toastPush = vi.spyOn(useToast.getState(), 'push');
+    await render(
+      { ...base, pairingAttempt: { id: qr.id, state: 'waiting' } },
+      { onInvite: async () => qr },
+    );
+
+    await openPairing();
+    expect(dialog()!.textContent).toContain('还没安装 WeQ Remote？');
+    await act(async () => button('前往下载', dialog()!).click());
+    expect(external.openExternalLink).toHaveBeenCalledWith(EXPECTED_REMOTE_RELEASES_URL, window);
+
+    external.openExternalLink.mockReset();
+    external.openExternalLink.mockResolvedValueOnce({ ok: false, error: '浏览器未启动' });
+    await act(async () => button('生成配对码', dialog()!).click());
+    expect(dialog()!.textContent).toContain('用手机或车机上的 WeQ Remote 扫码');
+    expect(dialog()!.textContent).toContain('还没安装 WeQ Remote？');
+    await act(async () => button('前往下载', dialog()!).click());
+    expect(external.openExternalLink).toHaveBeenCalledWith(EXPECTED_REMOTE_RELEASES_URL, window);
+    expect(toastPush).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tone: 'error',
+        title: '无法打开下载页面',
+        message: '浏览器未启动',
+      }),
+    );
   });
 });

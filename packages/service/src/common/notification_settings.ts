@@ -98,24 +98,8 @@ export const NOTIFICATION_LABELS: Record<NotificationEvent, string> = {
   failure: '操作失败或结果未确认',
 };
 export const NOTIFICATION_EVENTS = NOTIFICATION_GROUPS.flatMap((group) => [...group.events]);
-const BANNER_DISABLED_DEFAULTS = new Set<NotificationEvent>([
-  'directMessage',
-  'groupMessage',
-  'assistantReply',
-  'specialCare',
-  'mentionMe',
-  'mentionAll',
-  'replyMe',
-  'redPacket',
-  'keyword',
-  'recall',
-  'poke',
-  'reaction',
-  'inputStatus',
-  'contact',
-  'mail',
-]);
-const SYSTEM_DEFAULTS = new Set<NotificationEvent>([
+const FRIENDLY_BANNER_DISABLED = new Set<NotificationEvent>(PRESET_NOTIFICATION_EVENTS);
+const FRIENDLY_SYSTEM_DEFAULTS = new Set<NotificationEvent>([
   'directMessage',
   'groupMessage',
   'assistantReply',
@@ -132,11 +116,25 @@ const SYSTEM_DEFAULTS = new Set<NotificationEvent>([
   'connection',
   'taskFailure',
 ]);
-export const DEFAULT_NOTIFICATION_EVENTS = Object.fromEntries(
+/** 「亲切」预设通知策略：贴合 QQ NT，前 3 组关闭横幅，红包/撤回/戳一戳/表情回应/输入状态双关。 */
+export const FRIENDLY_NOTIFICATION_EVENTS = Object.fromEntries(
   NOTIFICATION_EVENTS.map((event) => [
     event,
-    { banner: !BANNER_DISABLED_DEFAULTS.has(event), system: SYSTEM_DEFAULTS.has(event) },
+    { banner: !FRIENDLY_BANNER_DISABLED.has(event), system: FRIENDLY_SYSTEM_DEFAULTS.has(event) },
   ]),
+) as NotificationEvents;
+
+const SYSTEM_DEFAULTS = new Set<NotificationEvent>([
+  ...PRESET_NOTIFICATION_EVENTS,
+  'officialAnnouncement',
+  'request',
+  'databaseDamage',
+  'connection',
+  'taskFailure',
+]);
+/** 默认配置与「极客」预设保持同步：普通消息、重点消息与其他通知全部 15 项双渠道开启。 */
+export const DEFAULT_NOTIFICATION_EVENTS = Object.fromEntries(
+  NOTIFICATION_EVENTS.map((event) => [event, { banner: true, system: SYSTEM_DEFAULTS.has(event) }]),
 ) as NotificationEvents;
 
 export interface LegacyNotificationSettings {

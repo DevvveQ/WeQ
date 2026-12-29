@@ -15,8 +15,10 @@
 import {
   COMPOSER_FONT_SIZES,
   OperationError,
+  canEnableDevelopmentDressTools,
   developmentDressToolsEnabled,
   developmentPacketToolsEnabled,
+  dismissDevelopmentDressCliFlag,
   MAX_LOG_RETENTION_DAYS,
 } from '@weq/service';
 import { isHistoryCapacityMiB, type HistoryCapacityMiB } from '@weq/service/settings-catalog';
@@ -113,7 +115,6 @@ import {
   getAppContext,
   requireBootstrap,
   requirePlatform,
-  emitDressChanged,
   isSsePushActive,
   rememberAccountUid,
   awaitSignerWarmup,
@@ -141,7 +142,6 @@ import { fullModeAllowed } from '../../context/full_mode';
 import { backupProcedures } from './backup';
 import {
   accountConfigId,
-  fetchHomeDress,
   getHost,
   getLogger,
   getVoiceModel,
@@ -620,18 +620,23 @@ export const bootstrapRouter = router({
 
   /** Platform kind, so the renderer can branch linux-only key behaviour. */
   systemInfo: procedure.query(() => {
-    return { platformKind: process.platform as NodeJS.Platform };
+    return {
+      platformKind: process.platform as NodeJS.Platform,
+      hasDesktopHost: getHost().canReveal,
+      safeMode: isStartupSafeMode(),
+    };
   }),
 
   // ---- detection (via global config cache) ----
 
   qqDataAccess: procedure.query(() => {
+    const macHost = process.platform === 'darwin';
     const desktop = getHost().canReveal;
     return checkQqDataAccess({
-      kind: desktop ? requirePlatform().kind : 'web',
-      roots: desktop ? requirePlatform().tencentFilesRoots() : [],
+      kind: macHost ? requirePlatform().kind : 'web',
+      roots: macHost ? requirePlatform().tencentFilesRoots() : [],
       executable: getHost().currentExePath(),
-      launchApplicationPath: desktop ? macLaunchApplication() : null,
+      launchApplicationPath: macHost && desktop ? macLaunchApplication() : null,
     });
   }),
 
@@ -661,11 +666,17 @@ export const bootstrapRouter = router({
       const pid = currentLiveAccountPid();
       const switchable =
         switchableSourcePids ?? (sourceRunningPids.length === 1 ? sourceRunningPids : []);
+      const sipOffOriginal =
+        pid !== null &&
+        !runningPids.includes(pid) &&
+        sourceRunningPids.includes(pid) &&
+        (await readSipEnabledAsync()) === false;
       const switchingToDebugCopy =
-        pid !== null && runningPids.length === 0 && switchable.includes(pid);
+        !sipOffOriginal && pid !== null && runningPids.length === 0 && switchable.includes(pid);
       return {
         running: sourceRunningPids.length > 0 || runningPids.length > 0,
-        canRestart: switchingToDebugCopy || (pid !== null && runningPids.includes(pid)),
+        canRestart:
+          sipOffOriginal || switchingToDebugCopy || (pid !== null && runningPids.includes(pid)),
         switchingToDebugCopy,
         restarting: qqRestartInProgress() || phase !== 'idle',
       };
@@ -691,31 +702,36 @@ export const bootstrapRouter = router({
       return true;
     }),
 
-  restartQq: procedure.mutation(async () => {
-    if (qqRestartInProgress()) throw new Error('正在重新启动 QQ，请稍候。');
-    const platform = requirePlatform();
-    const uin = currentLiveAccountUin();
-    if (platform.kind === 'darwin' && (await qqDebugCopy.isConfigured())) {
-      const { runningPids, sourceRunningPids, switchableSourcePids } = await qqDebugCopy.status();
-      const switchable =
-        switchableSourcePids ?? (sourceRunningPids.length === 1 ? sourceRunningPids : []);
-      const pid = uin
-        ? await (platform.resolveQqPidAsync?.(uin) ?? platform.resolveQqPid(uin))
-        : null;
-      if (pid === null) throw new Error('尚未检测到当前账号登录 QQ，请先登录。');
-      if (runningPids.includes(pid)) {
-        await restartQq({ ...platform, qqExePath: () => qqDebugCopy.executablePath }, uin);
-      } else if (runningPids.length === 0 && switchable.includes(pid)) {
-        await qqDebugCopy.perform('switch', pid);
+  restartQq: procedure
+    .input(z.object({ original: z.boolean().optional() }).optional())
+    .mutation(async ({ input }) => {
+      if (qqRestartInProgress()) throw new Error('正在重新启动 QQ，请稍候。');
+      const platform = requirePlatform();
+      const uin = currentLiveAccountUin();
+      if (!input?.original && platform.kind === 'darwin' && (await qqDebugCopy.isConfigured())) {
+        const { runningPids, sourceRunningPids, switchableSourcePids } = await qqDebugCopy.status();
+        const switchable =
+          switchableSourcePids ?? (sourceRunningPids.length === 1 ? sourceRunningPids : []);
+        const pid = uin
+          ? await (platform.resolveQqPidAsync?.(uin) ?? platform.resolveQqPid(uin))
+          : null;
+        if (pid === null) throw new Error('尚未检测到当前账号登录 QQ，请先登录。');
+        if (runningPids.includes(pid)) {
+          await restartQq({ ...platform, qqExePath: () => qqDebugCopy.executablePath }, uin);
+        } else if (sourceRunningPids.includes(pid) && (await readSipEnabledAsync()) === false) {
+          // SIP 关闭且账号登录在原版 QQ 时，尊重用户对原版 QQ 的选择，不擅自切去历史副本。
+          await restartQq(platform, uin);
+        } else if (runningPids.length === 0 && switchable.includes(pid)) {
+          await qqDebugCopy.perform('switch', pid);
+        } else {
+          throw new Error('当前 QQ 进程状态已变化，请重新检查或打开 QQ 登录窗口。');
+        }
       } else {
-        throw new Error('当前 QQ 进程状态已变化，请重新检查或打开 QQ 登录窗口。');
+        if (!currentLiveAccountPid()) throw new Error('尚未检测到当前账号登录 QQ，请先登录。');
+        await restartQq(platform, uin);
       }
-    } else {
-      if (!currentLiveAccountPid()) throw new Error('尚未检测到当前账号登录 QQ，请先登录。');
-      await restartQq(platform, uin);
-    }
-    return true;
-  }),
+      return true;
+    }),
 
   // ---- 签名器（wrapper.node）诊断 ----
   //
@@ -975,8 +991,30 @@ export const bootstrapRouter = router({
 
   getDevelopmentFeatures: procedure.query(() => ({
     dressTools: developmentDressToolsEnabled(),
+    dressToolsCanEnable: canEnableDevelopmentDressTools(),
     packetTools: developmentPacketToolsEnabled(),
   })),
+
+  setDressToolsEnabled: procedure
+    .input(z.object({ enabled: z.boolean() }))
+    .mutation(({ input }) => {
+      if (getHost().remoteClient) {
+        throw new Error('远程客户端不支持修改宿主机高级装扮工具开关');
+      }
+      if (input.enabled && !canEnableDevelopmentDressTools()) {
+        throw new Error('正式版不支持开启高级装扮工具');
+      }
+      dismissDevelopmentDressCliFlag(!input.enabled);
+      const saved = requireBootstrap().userConfig.setSettings({
+        dressToolsEnabled: input.enabled,
+      }).dressToolsEnabled;
+      emitSettingsChanged({ fields: ['dressToolsEnabled'], groups: [], clientFields: [] });
+      return {
+        enabled: saved,
+        dressTools: developmentDressToolsEnabled(),
+        dressToolsCanEnable: canEnableDevelopmentDressTools(),
+      };
+    }),
 
   /**
    * 内置 native 组件的构建信息（构建时间 / 过期时间 / 有效期长度）。
@@ -1265,7 +1303,7 @@ export const bootstrapRouter = router({
     const sync = ctx.services?.qqClientSync;
     const protection = ctx.services?.antiRecall.protection();
     const complete = userConfig.getSetting('qqCapabilityMode') === 'complete';
-    const status = await qqSyncStatus(qqSyncRoot);
+    let status = await qqSyncStatus(qqSyncRoot);
     const uses = {
       sync: complete,
       liveMessages: complete,
@@ -1273,12 +1311,23 @@ export const bootstrapRouter = router({
     };
     const connectionExpected =
       liveAccount && Boolean(sync) && (complete || (status.enabled && uses.antiRecall));
+    if (
+      connectionExpected &&
+      status.running &&
+      !status.stopping &&
+      !status.accounts.includes(accountUin) &&
+      sync
+    ) {
+      // 若刚拿到新会话 d2Key 而 2s 周期尚未触发，立即向运行中的代理同步凭据并重读状态。
+      const pushed = await sync.syncCredentialIfRunning().catch(() => false);
+      if (pushed) status = await qqSyncStatus(qqSyncRoot);
+    }
     const connected = status.running && liveAccount && status.accounts.includes(accountUin);
     const connecting =
       status.running &&
       liveAccount &&
       !connected &&
-      (status.connectingAccounts?.includes(accountUin) ??
+      (status.connectingAccounts?.includes(accountUin) === true ||
         (status.connecting === true && status.accounts.length === 0));
     return {
       ...status,
@@ -1865,9 +1914,12 @@ export const bootstrapRouter = router({
     .mutation(({ input }) => {
       const { userConfig } = requireBootstrap();
       if (typeof input.choice === 'number') {
-        if (!developmentDressToolsEnabled()) throw new Error('当前未开启个性装扮功能');
+        if (!developmentDressToolsEnabled()) throw new Error('当前未启用高级装扮工具');
         if (!userConfig.getSharedPreference('dress').installedFonts?.includes(input.choice))
           throw new Error('这款字体已移除，请重新选择。');
+      }
+      if (input.size !== undefined && input.size !== 'none' && !developmentDressToolsEnabled()) {
+        throw new Error('当前未启用高级装扮工具');
       }
       return userConfig.setSettings({ composerFont: input }).composerFont;
     }),
@@ -3769,33 +3821,11 @@ export const bootstrapRouter = router({
         }
       }
       // Must land AFTER setAccount — that's what seeds the config record the
-      // patch writes into.
+      // patch writes into. 登录完成不再自动齐射 Android Dalvik `self-dress` CGI
+      // （`fetchHomeDress`），改为按需触发以消除开机/登录后齐射风险。
       if (input.pskey && Object.keys(input.pskey).length > 0) {
         const services = ctx.services;
-        const session = ctx.account;
         services?.accountConfig.setLoginPskey(input.pskey);
-
-        // The login flow already killed QQ, so `monitor.harvest` (which needs a
-        // live, hooked pid) will never run for this open — fetch the home-dress
-        // snapshot here instead, off the seeded ticket. pid=0 is never dialled:
-        // the seed short-circuits the p_skey lookup. Fire-and-forget so a slow
-        // CDN can't hold up entering the account.
-        if (services && session) {
-          void fetchHomeDress(platform.native.ntHelper, session, 0, input.pskey)
-            .then(async (dress) => {
-              services.accountConfig.setHomeDress(dress);
-              // 准备 QQ 同款装扮资源，只加入已装，不自动使用；失败不阻断登录。
-              await services.dressInstall.syncFromQq(dress);
-              emitDressChanged();
-            })
-            .catch((e) => {
-              logger.warn('home dress fetch from login pskey failed (non-fatal)', {
-                event: 'router-home-dress-failed',
-                accountUin: input.uin,
-                ...logErrorContext(e),
-              });
-            });
-        }
       }
       return ctx.account!.context;
     }),

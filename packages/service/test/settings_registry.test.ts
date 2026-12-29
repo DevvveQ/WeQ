@@ -220,7 +220,7 @@ describe('设置统一注册表', () => {
     //    startupPage 与 windowsStyleControls 不挂在 startup；externalRkey 随 services/api 重置；
     //    agentLab（含「API 服务」页全部设置）仅在 api 组开启时重置。
     const current = structuredClone(DEFAULT_APP_SETTINGS);
-    current.startupPage = 'home';
+    current.startupPage = 'messages';
     current.ptLoginCredentialsEnabled = true;
     current.windowsStyleControls = true;
     current.externalRkey = {
@@ -258,7 +258,7 @@ describe('设置统一注册表', () => {
       defaultMaxOutputTokens: 2048,
     };
     const keepAccount = globalSettingsDefaults(current, DEFAULT_APP_SETTINGS, { groups: [] });
-    expect(keepAccount.startupPage).toBe('messages');
+    expect(keepAccount.startupPage).toBe('home');
     expect(keepAccount.ptLoginCredentialsEnabled).toBe(true);
     expect(keepAccount.windowsStyleControls).toBe(false);
     expect(keepAccount.externalRkey.enabledServerId).toBe('s1');

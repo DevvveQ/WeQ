@@ -132,8 +132,8 @@ it('只替换光标前的斜杠片段，选择不发送，取消后不会原地�
   }
 });
 
-it('自动替换默认开启，设置仅接受布尔值', () => {
-  expect(preferenceDefaults.slashEmojiAutoReplace).toBe(true);
+it('自动替换默认关闭，设置仅接受布尔值', () => {
+  expect(preferenceDefaults.slashEmojiAutoReplace).toBe(false);
   expect(() => validatePreferencePatch({ slashEmojiAutoReplace: true })).not.toThrow();
   expect(() => validatePreferencePatch({ slashEmojiAutoReplace: 'true' })).toThrow();
 });

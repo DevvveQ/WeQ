@@ -130,6 +130,11 @@ const independentReads = new Set([
   'account.emojiPanel.catalog',
   'account.emojiPanel.favorites',
   'account.qqActions.qzoneSpaceProfile',
+  // 邮箱外部网络查询独立发送，不拖住同批轻量状态/设置/未读读取。
+  'mail.folders',
+  'mail.list',
+  'mail.previewUnread',
+  'mail.image',
 ]);
 
 // 首屏的摘要、未读和设置共用一批，并保留大输入的 URL 长度限制。

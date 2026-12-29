@@ -29,7 +29,12 @@
  */
 
 import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
-import { ProtoMsg } from '@weq/codec';
+import {
+  BOT_UIN_SQL_RANGES,
+  ProtoMsg,
+  classifyBotAccount,
+  type BotSourceClassification,
+} from '@weq/codec';
 import { GroupRelationBody } from '@weq/codec/proto/profile/20072';
 import { CustomStatusBody } from '@weq/codec/proto/profile/20057';
 import { ProfileExtBody } from '@weq/codec/proto/profile/21000';
@@ -52,7 +57,7 @@ export interface CustomStatus {
   desc?: string;
 }
 
-/** 幸运词等互动标识皮肤信息（31012 子块）。 */
+/** 幸运字符等互动标识皮肤信息（31012 子块）。 */
 export interface InteractMarkLuckyWord {
   /** 款名（31012.20606，如 Mangata）。 */
   name?: string;
@@ -68,7 +73,7 @@ export interface InteractMark {
   markId?: number;
   /** 小图标 URL。 */
   iconUrl?: string;
-  /** 幸运词皮肤（mysteriousCharacter 等带 31012 的标识）。 */
+  /** 幸运字符皮肤（mysteriousCharacter 等带 31012 的标识）。 */
   luckyWord?: InteractMarkLuckyWord;
 }
 
@@ -127,9 +132,15 @@ export interface ProfileExtInfo {
   /** QQ空间相册。 */
   album: AlbumPhoto[];
   /**
-   * 机器人类型（1 = 第三方机器人，2 = QQ 官方 AI 小Q）。只有机器人的资料里有
-   * 这一块（见 `21000.ts` 的 `BotMarkWire`），但**很多机器人至今没被回写**，
-   * 所以不能单靠它判定 —— 见 `BOT_UIN_RANGES` 的号段兜底。
+   * 21000 里的 `22007.29100` 机器人标记子块是否存在。
+   * 独立于 `botType` 保留，避免子块存在但 `29101` 缺失或写 0 时被静默默认补成第三方。
+   */
+  botMarkPresent?: boolean;
+  /** `21000.22007.29100.29101` 原始数值（含 0 或未识别枚举，不做默认补值）。 */
+  rawBotType?: number;
+  /**
+   * 显式机器人类型（1 = 第三方机器人，2 = QQ 官方 AI 小Q）。
+   * 仅在 `29101` 显式存在且大于 0 时赋值；缺省或 0 不再静默补成 1。
    */
   botType?: number;
 }
@@ -158,8 +169,10 @@ export interface UserProfile {
   extRelation?: ExtensionRelation;
   /** 21000 列 —— VIP/特权、互动标识、教育、所在地、兴趣、相册。 */
   extInfo?: ProfileExtInfo;
-  /** 是否机器人（`extInfo.botType` 存在，或 uin 落在机器人号段内）。 */
+  /** 是否机器人（由统一分类器综合 `21000.botMark` 与号段判定）。 */
   isBot: boolean;
+  /** 资料层机器人来源分类与完整证据依据。 */
+  botClassification?: BotSourceClassification;
 }
 
 /** One friend-search hit (buddy_list joined with profile_info_v6). */
@@ -208,34 +221,18 @@ const PROFILE_COLUMN_IDS = [
 ];
 const SELECT_COLUMNS = PROFILE_COLUMN_IDS.map((id) => `"${id}"`).join(',');
 
-/**
- * QQ 机器人专属的 uin 号段（闭区间，两端含）。
- *
- * 21000 里的 `botMark`（见 `21000.ts` 的 `BotMarkWire`）只在**客户端拉过并回写过**
- * 某个机器人资料时才落库，很多真机器人（DKbot / 小冰 / 麦麦子MaiBot…）的 `21000`
- * 至今是 NULL —— 光靠 botMark 会漏判。这些号段是 QQ 官方分配给机器人的固定区间，
- * 拿它当**兜底**判据：只多认不漏认（现有 botMark 命中项全部落在号段内）。
- *
- * 注意这是**静态**名单，QQ 新增/回收号段时需要同步维护。
- */
-const BOT_UIN_RANGES: ReadonlyArray<readonly [bigint, bigint]> = [
-  [3328144510n, 3328144510n],
-  [2854196301n, 2854216399n],
-  [66600000n, 66600000n],
-  [3889000000n, 3889999999n],
-  [4010000000n, 4019999999n],
-];
-
-/** 按 uin 号段判断是否机器人（兜底；botMark 缺失时的补充判据）。 */
-function isBotUin(uin: bigint): boolean {
-  for (const [min, max] of BOT_UIN_RANGES) {
-    if (uin >= min && uin <= max) return true;
-  }
-  return false;
+/** `ProfileInfoDb.botCandidates()` 返回的单条机器人候选记录（含原始 21000 标记与初步分类）。 */
+export interface ProfileBotCandidate {
+  uid: string;
+  uin: bigint;
+  botMarkPresent: boolean;
+  rawBotType?: number;
+  isEnterprise: boolean;
+  classification: BotSourceClassification;
 }
 
-/** `botUids` 里号段预筛的 SQL 片段：`"1002"` 落在任一机器人区间内。 */
-const BOT_UIN_RANGE_SQL = BOT_UIN_RANGES.map(([min, max]) =>
+/** `botUids` 里号段预筛的 SQL 片段：`"1002"` 落在任一机器人区间内（单源来自 `@weq/codec`）。 */
+const BOT_UIN_RANGE_SQL = BOT_UIN_SQL_RANGES.map(([min, max]) =>
   min === max ? `"1002" = ${min}` : `"1002" BETWEEN ${min} AND ${max}`,
 ).join(' OR ');
 
@@ -547,28 +544,20 @@ export class ProfileInfoDb {
   }
 
   /**
-   * The uids of every bot this account has ever cached a profile for.
-   *
-   * Two cheap prefilters, OR-ed together:
-   *  - `instr("21000", x'E29A0E')` — `x'E29A0E'` is the wire key of tag 29100
-   *    (29100<<3 | 2), so SQLite only has to decode the handful of 21000 blobs
-   *    that contain those bytes (on a 52k-row table that's ~25 ms versus
-   *    decoding every blob);
-   *  - `"1002"` in a known bot uin range — hits `profile_info_v6_idx1002` and
-   *    catches bots whose 21000 has no botMark yet (see `BOT_UIN_RANGES`).
-   * Callers cache the result per account and use it to mark bots in member /
-   * contact / conversation lists.
+   * 扫描 `profile_info_v6` 中命中机器人号段或 `21000.22007.29100` 的候选记录，
+   * 保留原始 `botMarkPresent` / `rawBotType`（不做默认补值）与初步分类依据，
+   * 供服务层进一步与群成员字段及消息证据融合。
    */
-  async botUids(): Promise<Set<string>> {
+  async botCandidates(): Promise<ProfileBotCandidate[]> {
     const hasExtCol = !this.columns || this.columns.has('21000');
     const extCol = this.column('21000');
     const sql = hasExtCol
-      ? `SELECT "1000", "1002", CASE WHEN ${BOT_UIN_RANGE_SQL} THEN NULL ELSE ${extCol} END
+      ? `SELECT "1000", "1002", CASE WHEN (${extCol} IS NOT NULL AND instr(${extCol}, x'E29A0E') > 0) THEN ${extCol} ELSE NULL END
          FROM ${this.table}
          WHERE ${BOT_UIN_RANGE_SQL} OR (${extCol} IS NOT NULL AND instr(${extCol}, x'E29A0E') > 0)`
       : `SELECT "1000", "1002", NULL FROM ${this.table} WHERE ${BOT_UIN_RANGE_SQL}`;
     const rows = await this.qq.query(sql);
-    const out = new Set<string>();
+    const out: ProfileBotCandidate[] = [];
     const signal = databaseRequestSignal();
     let processed = 0;
     let deadline = performance.now() + 8;
@@ -579,14 +568,46 @@ export class ProfileInfoDb {
       }
       const uid = String(row[0] ?? '');
       if (!uid) continue;
-      // A uin in a bot range is conclusive on its own; otherwise instr can
-      // match the same bytes inside an unrelated field, so confirm by actually
-      // decoding — the marker must survive the real parse.
-      if (isBotUin(toBigint(row[1])) || hasBotMark(row[2])) {
-        out.add(uid);
-      }
+      const uin = toBigint(row[1]);
+      const parsed = parseBotMarkSummary(row[2]);
+      const classification = classifyBotAccount({
+        profile: {
+          uid,
+          uin,
+          botMarkPresent: parsed.botMarkPresent,
+          rawBotType: parsed.rawBotType,
+          isEnterprise: parsed.isEnterprise,
+        },
+      });
+      if (!classification.isBot) continue;
+      out.push({
+        uid,
+        uin,
+        botMarkPresent: parsed.botMarkPresent,
+        ...(parsed.rawBotType !== undefined ? { rawBotType: parsed.rawBotType } : {}),
+        isEnterprise: parsed.isEnterprise,
+        classification,
+      });
     }
     return out;
+  }
+
+  /**
+   * The uids of every bot this account has ever cached a profile for.
+   *
+   * Two cheap prefilters, OR-ed together:
+   *  - `instr("21000", x'E29A0E')` — `x'E29A0E'` is the wire key of tag 29100
+   *    (29100<<3 | 2), so SQLite only has to decode the handful of 21000 blobs
+   *    that contain those bytes (on a 52k-row table that's ~25 ms versus
+   *    decoding every blob);
+   *  - `"1002"` in a known bot uin range — hits `profile_info_v6_idx1002` and
+   *    catches bots whose 21000 has no botMark yet (see `BOT_UIN_RANGE_RULES`).
+   * Callers cache the result per account and use it to mark bots in member /
+   * contact / conversation lists.
+   */
+  async botUids(): Promise<Set<string>> {
+    const candidates = await this.botCandidates();
+    return new Set(candidates.map((item) => item.uid));
   }
 
   /**
@@ -673,11 +694,22 @@ function rowToProfile(row: SqlRow): UserProfile {
   }
 
   const extInfo = parseExtInfo(row[16]);
+  const uid = String(row[0] ?? '');
+  const uin = toBigint(row[2]);
+  const botClassification = classifyBotAccount({
+    profile: {
+      uid,
+      uin,
+      botMarkPresent: extInfo?.botMarkPresent === true,
+      rawBotType: extInfo?.rawBotType,
+      isEnterprise: extInfo?.isEnterprise === true,
+    },
+  });
 
   return {
-    uid: String(row[0] ?? ''),
+    uid,
     qid: String(row[1] ?? ''),
-    uin: toBigint(row[2]),
+    uin,
     nick: String(row[3] ?? ''),
     avatarUrl: String(row[4] ?? ''),
     birthYear: Number(row[5] ?? 0),
@@ -695,19 +727,35 @@ function rowToProfile(row: SqlRow): UserProfile {
     customStatus,
     extRelation,
     extInfo,
-    // botMark (21000) is authoritative but often not backfilled yet, so fall
-    // back to the bot uin ranges — same superset rule as `botUids()`.
-    isBot: extInfo?.botType !== undefined || isBotUin(toBigint(row[2])),
+    isBot: botClassification.isBot,
+    botClassification,
   };
 }
 
-/** 仅校验 21000 扩展信息是否包含真实 botMark，避免在 botUids 扫描里分配完整资料对象。 */
-function hasBotMark(blob: SqlValue | undefined): boolean {
-  if (!(blob instanceof Uint8Array) || blob.byteLength === 0) return false;
+/** 轻量读取 21000 中的 botMark 与企点标记，保留缺失与 0 值不做默认补值。 */
+function parseBotMarkSummary(blob: SqlValue | undefined): {
+  botMarkPresent: boolean;
+  rawBotType?: number;
+  isEnterprise: boolean;
+} {
+  if (!(blob instanceof Uint8Array) || blob.byteLength === 0) {
+    return { botMarkPresent: false, isEnterprise: false };
+  }
   try {
-    return extCodec.decode(blob).ext?.miscFlags?.botMark !== undefined;
+    const ext = extCodec.decode(blob).ext;
+    const mark = ext?.miscFlags?.botMark;
+    const isEnterprise = [
+      ext?.buddySettings?.qidianMasterFlag,
+      ext?.buddySettings?.qidianCrewFlag,
+      ext?.buddySettings?.qidianCrewFlag2,
+    ].some((value) => (value ?? 0) > 0);
+    return {
+      botMarkPresent: mark !== undefined,
+      ...(mark?.botType !== undefined ? { rawBotType: mark.botType } : {}),
+      isEnterprise,
+    };
   } catch {
-    return false;
+    return { botMarkPresent: false, isEnterprise: false };
   }
 }
 
@@ -781,7 +829,14 @@ function parseExtInfo(blob: SqlValue | undefined): ProfileExtInfo | undefined {
     occupation: ext.extInfo?.occupation || undefined,
     interests,
     album,
-    botType: ext.miscFlags?.botMark ? (ext.miscFlags.botMark.botType ?? 1) : undefined,
+    botMarkPresent: ext.miscFlags?.botMark !== undefined || undefined,
+    rawBotType: ext.miscFlags?.botMark?.botType,
+    botType:
+      ext.miscFlags?.botMark &&
+      ext.miscFlags.botMark.botType !== undefined &&
+      ext.miscFlags.botMark.botType > 0
+        ? ext.miscFlags.botMark.botType
+        : undefined,
   };
 
   // 全空则不占位
@@ -801,6 +856,7 @@ function parseExtInfo(blob: SqlValue | undefined): ProfileExtInfo | undefined {
     !info.occupation &&
     interests.length === 0 &&
     album.length === 0 &&
+    !info.botMarkPresent &&
     info.botType === undefined;
   return empty ? undefined : info;
 }

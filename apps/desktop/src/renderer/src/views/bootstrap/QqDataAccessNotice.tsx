@@ -2,7 +2,7 @@ import { AnimatedDetails } from '../../components/AnimatedDetails';
 import { useState } from 'react';
 import { FolderOpen, RefreshCw } from 'lucide-react';
 import { client, trpc } from '../../trpc/client';
-import { IS_MAC } from '../../lib/target.shared';
+import { IS_MAC, IS_WEB } from '../../lib/target.shared';
 import type { QqDataAccess } from '../../../../main/qq_data_access';
 import '../../styles/qq-data-access.css';
 
@@ -13,8 +13,13 @@ export function QqDataAccessNotice({
   showRetry?: boolean;
   checked?: boolean;
 }) {
+  const systemInfo = trpc.bootstrap.systemInfo?.useQuery?.(undefined, {
+    enabled: IS_WEB,
+    staleTime: Infinity,
+  });
+  const macHost = IS_MAC || (IS_WEB && systemInfo?.data?.platformKind === 'darwin');
   const access = trpc.bootstrap.qqDataAccess.useQuery(undefined, {
-    enabled: IS_MAC,
+    enabled: macHost,
     retry: false,
     refetchOnWindowFocus: false,
     staleTime: 0,
@@ -24,7 +29,7 @@ export function QqDataAccessNotice({
   const [error, setError] = useState('');
   const [retried, setRetried] = useState(false);
   if (
-    !IS_MAC ||
+    !macHost ||
     (!access.error && access.data?.status !== 'denied' && access.data?.status !== 'error')
   )
     return null;
@@ -57,6 +62,7 @@ export function QqDataAccessNotice({
       busy={busy || access.isFetching}
       retried={retried || checked}
       showRetry={showRetry}
+      canOpenSettings={!IS_WEB}
       error={error || access.error?.message}
       onRetry={() => void retry()}
       onSettings={() => {
@@ -77,6 +83,7 @@ export function QqDataAccessPrompt({
   onRetry,
   onSettings,
   showRetry = true,
+  canOpenSettings = !IS_WEB,
 }: {
   access?: QqDataAccess;
   busy: boolean;
@@ -85,6 +92,7 @@ export function QqDataAccessPrompt({
   onRetry: () => void;
   onSettings: () => void;
   showRetry?: boolean;
+  canOpenSettings?: boolean;
 }) {
   const denied = access?.status === 'denied';
   return (
@@ -93,8 +101,11 @@ export function QqDataAccessPrompt({
       {denied ? (
         <>
           <p>
-            请在「系统设置 → 隐私与安全性 → 完全磁盘访问权限」中添加并开启当前应用。
-            {showRetry ? '完成后请重新检测。' : 'WeQ 会自动重新检测。'}
+            请在{canOpenSettings ? '' : '运行 WeQ 的 Mac 上打开'}
+            「系统设置 → 隐私与安全性 → 完全磁盘访问权限」中添加并开启当前应用。
+            {showRetry
+              ? '授权后通常需要彻底退出并重启 WeQ，再点击重新检测。'
+              : '授权后请彻底退出并重启 WeQ。'}
           </p>
           <p>如果此前已授权，更新后可能需要移除旧条目并重新添加当前应用。</p>
         </>
@@ -126,7 +137,7 @@ export function QqDataAccessPrompt({
       )}
       {error && <p>{error}</p>}
       <div className="weq-restricted-actions">
-        {denied && (
+        {denied && canOpenSettings && (
           <button type="button" className="weq-set-btn" disabled={busy} onClick={onSettings}>
             <FolderOpen size={15} aria-hidden />
             打开系统设置

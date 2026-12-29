@@ -66,6 +66,17 @@ createRoot(document.getElementById('root')!).render(
       <ContactRow label="普通文字" value={text} />
       <ContactRow label="复制文字" value={text} copyValue={text} />
       <ContactRow label="编辑文字" value={text} onActivate={() => {}} />
+      <ContactRow label="最后群发言" value="2026-12-29 19:11" />
+      <ContactRow label="全局群等级" value="Lv.6" />
+      <ContactRow label="全局群积分" value="411" />
+      <ContactRow label="公司详细地址" value="北京市海淀区中关村大街 1 号" />
+      <ContactRow label="我的入群时间" icon={<img src={image} alt="" />} value="2026-01-01" />
+      <ContactRow label="在本群添加的好友数" value="3 人" />
+      <ContactRow
+        label="用于测试超长动态标签安全折行的外部字段标题"
+        value="超长标签应封顶换行而不挤爆值列"
+        valueClassName="weq-test-oversized-label"
+      />
       <ContactRow label="互动标识">
         <div className="weq-profile-tags">
           {['友谊的小船', '友谊的巨轮', '聊天之火', '幸运字符', '亲密互动'].map((name) => (

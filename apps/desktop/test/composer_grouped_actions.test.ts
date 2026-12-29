@@ -12,12 +12,19 @@ import {
 } from '../src/renderer/src/im-template/template/composerMedia';
 import { composerTextToElements } from '../src/renderer/src/im-template/template/draftElements';
 
+const dressState = vi.hoisted(() => ({ dressTools: false }));
+
 vi.mock('../src/renderer/src/trpc/client', () => {
   const proxy = (path: string[] = []): unknown =>
     new Proxy(() => proxy(path), {
       get: (_target, key) => {
         const name = String(key);
         if (name === 'useQuery') {
+          if (path.join('.') === 'bootstrap.getDevelopmentFeatures')
+            return () => ({
+              data: { dressTools: dressState.dressTools, dressToolsCanEnable: false },
+              isLoading: false,
+            });
           if (path.join('.') === 'account.sysEmoji.randomFaces')
             return () => ({
               data: {
@@ -61,6 +68,7 @@ vi.mock('../src/renderer/src/trpc/client', () => {
 
 const cleanups: (() => void)[] = [];
 afterEach(() => {
+  dressState.dressTools = false;
   for (const cleanup of cleanups.splice(0)) cleanup();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -128,7 +136,21 @@ function choose(label: string) {
   act(() => button!.click());
 }
 
-it('输入框工具栏共用桌面端按钮列表，位置只保留一个入口且可再次点击收起', async () => {
+it('输入框工具栏共用桌面端按钮列表，普通模式隐藏个性字体，开启后显示字号特效并可再次收起位置', async () => {
+  const normal = await mount(true);
+  const normalToolbar = normal.host.querySelector('.composer-tools')!;
+  expect([...normalToolbar.querySelectorAll('button')].map((button) => button.title)).toEqual([
+    '表情',
+    '红包 / 礼物',
+    '通话',
+    '语音',
+    '发送图片或文件',
+    '推荐好友或群',
+    '位置',
+    '元素编辑模式',
+  ]);
+
+  dressState.dressTools = true;
   const { host } = await mount(true);
   const toolbar = host.querySelector('.composer-tools')!;
   expect([...toolbar.querySelectorAll('button')].map((button) => button.title)).toEqual([

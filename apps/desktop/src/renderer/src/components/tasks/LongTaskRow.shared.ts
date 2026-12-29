@@ -15,6 +15,7 @@ export interface LongTaskItem {
   name: string;
   display?: import('@weq/service/task-display').TaskDisplay;
   createdAt?: number;
+  archivedAt?: number;
   kind: string;
   status: LongTaskStatus;
   statusLabel?: string;
@@ -53,6 +54,26 @@ export const longTaskProgress = (progress?: number) =>
     ? Math.max(0, Math.min(100, Math.round(progress)))
     : undefined;
 
-export function orderLongTasks(items: LongTaskItem[]): LongTaskItem[] {
-  return [...items].sort((a, b) => PRIORITY[a.status] - PRIORITY[b.status]);
+function validTimestamp(value: number | undefined): number {
+  return value !== undefined && Number.isFinite(value) && value > 0 ? value : 0;
+}
+
+function orderTimestamp(item: LongTaskItem): number {
+  return validTimestamp(item.createdAt) || validTimestamp(item.archivedAt);
+}
+
+export function orderLongTasks(
+  items: LongTaskItem[],
+  options?: { archived?: boolean },
+): LongTaskItem[] {
+  const archived = options?.archived ?? false;
+  return [...items].sort((a, b) => {
+    if (!archived) {
+      const statusDiff = PRIORITY[a.status] - PRIORITY[b.status];
+      if (statusDiff !== 0) return statusDiff;
+    }
+    const timeDiff = orderTimestamp(b) - orderTimestamp(a);
+    if (timeDiff !== 0) return timeDiff;
+    return archived ? validTimestamp(b.archivedAt) - validTimestamp(a.archivedAt) : 0;
+  });
 }

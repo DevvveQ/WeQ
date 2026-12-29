@@ -47,6 +47,7 @@ const QUICK_SAVE_RESOURCE_KINDS = new Set<NonNullable<ExportTask['resource']>['k
   'qzone-albums',
   'group-files',
   'mail-attachment',
+  'annual-report',
 ]);
 
 export function workspaceIndicator(running: number, finished: number) {

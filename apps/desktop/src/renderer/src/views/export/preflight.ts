@@ -65,8 +65,8 @@ export async function preflightExportEstimate(
 
 /**
  * Pre-flight for 补全缺失媒体: needs an online QQ (to harvest a fresh rkey).
- * Returns false to abort the export. Offline → hard block; 完全离线模式（自动
- * 读取 QQ 内存 关闭）→ warn but allow; then force one fresh rkey harvest.
+ * Returns false to abort the export. Offline → hard block; 当前「QQ 能力档位」未启用
+ * 在线能力 → warn but allow; then force one fresh rkey harvest.
  */
 export async function preflightMediaCompletion(dialog: AppDialogApi): Promise<boolean> {
   let online = false;
@@ -105,8 +105,8 @@ export async function preflightMediaCompletion(dialog: AppDialogApi): Promise<bo
   }
   if (!attachOn) {
     const ok = await dialog.confirm(
-      '本次运行未启用 QQ 在线能力',
-      '当前来源未启用 QQ 在线能力或状态尚未确认，缺失的图片 / 表情无法从云端补全。是否仅使用本地资源继续导出？',
+      '当前未启用 QQ 在线能力',
+      '当前「QQ 能力档位」未启用在线能力或状态尚未确认，缺失的图片 / 表情无法从云端补全。是否仅使用本地资源继续导出？',
       { okLabel: '继续导出', cancelLabel: '返回', tone: 'warning' },
     );
     if (!ok) return false;
@@ -161,7 +161,7 @@ export interface OcrReadiness {
   filterReady: boolean;
   /** 全局非手动 OCR 预筛选开关。 */
   prefilterEnabled: boolean;
-  /** 在线那条腿能不能走：QQ 在线 + 未开完全离线 + a2 / d2 / d2key / guid 齐全。 */
+  /** 在线那条腿能不能走：QQ 在线 + 「QQ 能力档位」已启用在线能力 + a2 / d2 / d2key / guid 齐全。 */
   onlineCapable: boolean;
   /**
    * 本机**没有可用的推理引擎**时的原因（如 macOS Intel 没有 onnxruntime 二进制）。
@@ -239,9 +239,9 @@ export async function preflightOcrImages(dialog: AppDialogApi, online: boolean):
     await dialog.info(
       online ? 'QQ 在线识别未就绪' : '本地文字识别未就绪',
       online
-        ? '请确认 QQ 已登录并启用 QQ 在线能力。也可以在增强包中准备本地文字识别。'
+        ? '请确认 QQ 已登录，并在「QQ 能力档位」选择在线模式或完整模式。也可以在增强包中准备本地文字识别。'
         : ready.localEngineBlocker ||
-            '请在「设置 → 应用 → 增强包」准备「本地文字识别」，或登录 QQ 并启用 QQ 在线能力。',
+            '请在「设置 → 应用 → 增强包」准备「本地文字识别」，或登录 QQ 并在「QQ 能力档位」选择在线模式或完整模式。',
     );
     return false;
   }
@@ -260,8 +260,8 @@ export async function preflightOcrImages(dialog: AppDialogApi, online: boolean):
 }
 
 /**
- * Pre-flight for 补全缺失消息: needs an online QQ *and* 完全离线模式 off
- * (自动读取 QQ 内存 开启) — the roam pull goes through the live SSO channel.
+ * Pre-flight for 补全缺失消息: needs an online QQ *and* 「QQ 能力档位」处于在线模式或
+ * 完整模式 — the roam pull goes through the live SSO channel.
  * 离线时不再硬阻断：仍会从本地漫游缓存读取已缓存的消息（聊天页此前拉过的
  * 窗口直接命中），只是无法联网补拉。
  */
@@ -282,8 +282,8 @@ export async function preflightMessageCompletion(dialog: AppDialogApi): Promise<
   }
   if (!state.attachEnabled) {
     await dialog.info(
-      '完全离线模式已开启',
-      '「启用 QQ 在线能力」已关闭，无法联网补拉服务端消息；将仅从本地漫游缓存读取。',
+      '当前未启用 QQ 在线能力',
+      '当前「QQ 能力档位」未启用在线能力，无法联网补拉服务端消息；将仅从本地漫游缓存读取。',
     );
     return true;
   }

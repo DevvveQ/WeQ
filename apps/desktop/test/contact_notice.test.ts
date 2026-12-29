@@ -7,6 +7,7 @@ import {
   confirmedGroupNoticeReads,
   formatNoticeTimestamp,
   groupNoticeId,
+  mergeBuddyRequestWires,
   noticeBadgeList,
   type NoticeOperation,
 } from '../src/renderer/src/lib/contactNotice';
@@ -479,5 +480,114 @@ describe('通知红点', () => {
     render('a', 'friend', ['3'], true, false);
     render('a', 'friend', ['3']);
     expect(host.textContent).toBe('1');
+  });
+
+  it('mergeBuddyRequestWires 按 uid 与时间合并本地和在线记录，保留本地昵称并取在线最新状态', () => {
+    const merged = mergeBuddyRequestWires(
+      [
+        {
+          peerUid: 'u_a',
+          timestamp: 100,
+          nick: '本地昵称',
+          verifyMsg: '你好',
+          source: 'QQ群',
+          sourceGroupCode: '12345',
+          status: 1,
+          isAccepted: 0,
+          initiator: 0,
+        },
+      ],
+      [
+        {
+          peerUid: 'u_b',
+          timestamp: 200,
+          nick: '',
+          verifyMsg: '新申请',
+          source: '搜索账号',
+          sourceGroupCode: '0',
+          status: 1,
+          isAccepted: 0,
+          initiator: 0,
+        },
+        {
+          peerUid: 'u_a',
+          timestamp: 100,
+          nick: '',
+          verifyMsg: '',
+          source: '',
+          sourceGroupCode: '0',
+          status: 3,
+          isAccepted: 0,
+          initiator: 1,
+        },
+      ],
+    );
+    expect(merged).toEqual([
+      {
+        peerUid: 'u_b',
+        timestamp: 200,
+        nick: '',
+        verifyMsg: '新申请',
+        source: '搜索账号',
+        sourceGroupCode: '0',
+        status: 1,
+        isAccepted: 0,
+        initiator: 0,
+      },
+      {
+        peerUid: 'u_a',
+        timestamp: 100,
+        nick: '本地昵称',
+        verifyMsg: '你好',
+        source: 'QQ群',
+        sourceGroupCode: '12345',
+        status: 3,
+        isAccepted: 0,
+        initiator: 1,
+      },
+    ]);
+
+    // 过期在线快照（未处理）不得把本地已处理状态回退成待处理。
+    const monotonic = mergeBuddyRequestWires(
+      [
+        {
+          peerUid: 'u_decided',
+          timestamp: 150,
+          nick: '已同意对象',
+          verifyMsg: '你好',
+          source: 'QQ群',
+          sourceGroupCode: '0',
+          status: 3,
+          isAccepted: 0,
+          initiator: 1,
+        },
+      ],
+      [
+        {
+          peerUid: 'u_decided',
+          timestamp: 150,
+          nick: '',
+          verifyMsg: '你好',
+          source: 'QQ群',
+          sourceGroupCode: '99999',
+          status: 1,
+          isAccepted: 0,
+          initiator: 0,
+        },
+      ],
+    );
+    expect(monotonic).toEqual([
+      {
+        peerUid: 'u_decided',
+        timestamp: 150,
+        nick: '已同意对象',
+        verifyMsg: '你好',
+        source: 'QQ群',
+        sourceGroupCode: '99999',
+        status: 3,
+        isAccepted: 0,
+        initiator: 1,
+      },
+    ]);
   });
 });

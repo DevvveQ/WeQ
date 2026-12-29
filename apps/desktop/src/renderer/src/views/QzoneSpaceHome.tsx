@@ -32,12 +32,14 @@ import { qzoneBlogSortTime, type QzoneBlog, type QzoneBlogIndex } from './QzoneB
 import { QzoneSharePost } from './QzoneMore';
 import type { QzoneShareIndex } from './QzoneMore.shared';
 import { QzoneAutoPage } from './QzonePagination';
-import { QzoneMediaGrid, State } from './qzoneShared';
+import { QzoneMediaGrid, QzoneNoAccess, State } from './qzoneShared';
 import { QzonePageContext, type QzoneHomeDestination } from './qzoneShared.shared';
 import { qzoneNickname } from '../lib/qzonePeople';
 import { QzoneVirtualRows } from './QzoneVirtualRows';
 import { useQzoneRefresh } from './qzoneRefresh';
 import { useFeedCardState } from './qzoneCardState';
+import { useQzoneSpaceProfile } from '../hooks/useQzoneSpaceProfile';
+import { isQzoneNoAccessError } from '../lib/qzoneAccess';
 
 function FeedContent({ feed, share }: { feed: PublicFeedView; share?: QzoneShare }) {
   const preview = projectQzoneHomeFeed(feed);
@@ -402,6 +404,7 @@ export function QzoneSpaceHome({
   const session = useQQAction(`qzone-home:${hostUin}`, 'failure-only');
   const binding = session.binding?.expectedAccountUin === selfUin ? session.binding : null;
   const available = Boolean(binding && session.available);
+  const profile = useQzoneSpaceProfile(binding, hostUin, available && active);
   const query = trpc.account.qqActions.qzoneHome.useInfiniteQuery(
     { ...session.binding!, hostUin },
     {
@@ -415,9 +418,15 @@ export function QzoneSpaceHome({
       retry: false,
     },
   );
+  const profileDenied = isQzoneNoAccessError(profile.error);
+  const homeDenied = isQzoneNoAccessError(query.error);
+  const blogDenied = isQzoneNoAccessError(blogIndex.error);
+  const shareDenied = isQzoneNoAccessError(shareIndex.error);
+  const accessDenied = profileDenied || homeDenied || blogDenied || shareDenied;
   // 主页首次读取结束后才展示各来源的合并结果。缓存命中或首次失败后的重试期间保留已有内容。
   const waitingForHome =
     active &&
+    !accessDenied &&
     !query.data &&
     !query.isFetched &&
     (session.availabilityPending || (available && query.isInitialLoading));
@@ -426,6 +435,10 @@ export function QzoneSpaceHome({
       homeRows(query.data?.pages ?? [], blogIndex.items, shareIndex.items, hostUin, deletedPosts),
     [query.data?.pages, blogIndex.items, shareIndex.items, hostUin, deletedPosts],
   );
+  // 主页、资料与日志/分享会并发读取；任一来源确认无权限时只保留一处预期态。
+  const noAccess =
+    !rows.length &&
+    (profileDenied || homeDenied || (!query.isFetching && (blogDenied || shareDenied)));
   const virtualRows = useMemo(
     () =>
       rows.map(([key, row]) => ({
@@ -487,6 +500,7 @@ export function QzoneSpaceHome({
   const cursor = pages.at(-1)?.next_cursor;
   const cursorStalled = !!cursor && pages.slice(0, -1).some((page) => page.next_cursor === cursor);
   const error = query.error?.message ?? '';
+  const visibleError = homeDenied ? '' : error;
   const nextPageFailed = useRef(false);
   const next = () => {
     void query.fetchNextPage({ cancelRefetch: false }).then((result) => {
@@ -498,16 +512,18 @@ export function QzoneSpaceHome({
     else void query.refetch({ cancelRefetch: false });
   };
   // 先续已读范围最浅的来源，不为合并提前扫完整历史。
-  const nextPage = [
-    { floor: feedFloor, next: available && query.hasNextPage && !error ? next : undefined },
-    {
-      floor: blogFloor,
-      next: blogIndex.hasNextPage && !blogIndex.error ? blogIndex.next : undefined,
-    },
-    { floor: shareFloor, next: !shareIndex.error ? shareIndex.onNext : undefined },
-  ]
-    .filter((source) => source.next)
-    .sort((a, b) => b.floor - a.floor)[0]?.next;
+  const nextPage = noAccess
+    ? undefined
+    : [
+        { floor: feedFloor, next: available && query.hasNextPage && !error ? next : undefined },
+        {
+          floor: blogFloor,
+          next: blogIndex.hasNextPage && !blogIndex.error ? blogIndex.next : undefined,
+        },
+        { floor: shareFloor, next: !shareIndex.error ? shareIndex.onNext : undefined },
+      ]
+        .filter((source) => source.next)
+        .sort((a, b) => b.floor - a.floor)[0]?.next;
   const loading = query.isFetching || blogIndex.loading || shareIndex.loading;
   return (
     <div className="weq-qzn-timeline weq-qzn-home">
@@ -520,9 +536,12 @@ export function QzoneSpaceHome({
           blogCount={blogIndex.total}
           onOwnerNickname={onOwnerNickname}
           onOpenPane={onOpenPane}
+          accessDenied={accessDenied}
         />
       ) : null}
-      {waitingForHome ? (
+      {noAccess ? (
+        <QzoneNoAccess />
+      ) : waitingForHome ? (
         <State loading error="" empty="" />
       ) : !rows.length ? (
         !available ? (
@@ -535,13 +554,13 @@ export function QzoneSpaceHome({
         ) : (
           <State
             loading={loading}
-            error={error}
+            error={visibleError}
             empty={query.isSuccess && !nextPage && !loading ? '这个空间暂无可查看的动态。' : ''}
             retry={retry}
           />
         )
-      ) : error ? (
-        <State loading={false} error={error} empty="" retry={retry} />
+      ) : visibleError ? (
+        <State loading={false} error={visibleError} empty="" retry={retry} />
       ) : null}
       <div {...multi.rootProps} data-qzone-refresh-start="">
         {!waitingForHome && rows.length ? (
@@ -656,10 +675,10 @@ export function QzoneSpaceHome({
           />
         ) : null}
       </div>
-      {blogIndex.error ? (
+      {!noAccess && blogIndex.error && !blogDenied ? (
         <State loading={false} error={blogIndex.error} empty="" retry={blogIndex.retry} />
       ) : null}
-      {shareIndex.error ? (
+      {!noAccess && shareIndex.error && !shareDenied ? (
         <State
           loading={false}
           error={`历史分享：${shareIndex.error}`}
@@ -672,7 +691,7 @@ export function QzoneSpaceHome({
           主页分页未推进，请刷新核对。
         </p>
       ) : null}
-      {!waitingForHome && nextPage ? (
+      {!noAccess && !waitingForHome && nextPage ? (
         <QzoneAutoPage
           key={`${pages.length}:${blogIndex.pages}:${shareIndex.pageCount}`}
           loading={loading}

@@ -52,6 +52,46 @@ const {
   reportPokeFigureUrl,
 } = createReportAssetUrls(REPORT_URL_PREFIXES);
 
+function reportMediaUrl(kind: string, params: Record<string, string | number>): string {
+  const q = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) q.set(k, String(v));
+  return `${REPORT_URL_PREFIXES.mediaPrefix}${kind}?${q.toString()}`;
+}
+
+/** 装扮字体 ttf 的协议 URL（桌面走 weq-media://，Web 走 /_media/）。 */
+export function reportDressFontUrl(itemId: number): string {
+  return reportMediaUrl('dressfont', { id: itemId, v: 0 });
+}
+
+/** QQ 空间配图代理 URL（附带空间 Referer，由主进程拉取并内联成 data URI）。 */
+export function reportAlbumMediaUrl(src: string): string {
+  return src ? reportMediaUrl('album', { src, kind: 'image' }) : '';
+}
+
+function exportFontFamily(itemId: number): string {
+  return `weq-export-font-${itemId}`;
+}
+
+export type ReportHtmlBubbleSkin = {
+  itemId: number;
+  textColor?: string;
+  slice: { left: number; top: number; right: number; bottom: number };
+  animationFrameCount?: number;
+};
+
+export type ReportHtmlOptions = {
+  /** 用户在装扮页选中的报告主字体 itemId（0 或省略 = 默认排印）。 */
+  reportFontId?: number;
+  /** 用户自己的 QQ 号（优先按报告统一协议生成头像 URL，用于装扮页补齐用户头像）。 */
+  selfUin?: string;
+  /** 用户自己的头像 URL（显式传入时优先于 selfUin）。 */
+  selfAvatarUrl?: string;
+  /** 用户自己的昵称（头像缺失时的首字兜底）。 */
+  selfNick?: string;
+  /** 装扮气泡的 9-slice 切片元数据（可选，缺席时用安全默认比例）。 */
+  bubbleSkins?: ReadonlyMap<number, ReportHtmlBubbleSkin>;
+};
+
 export type ExportSlide = {
   page: ReportPageManifest;
   data: unknown;
@@ -94,6 +134,8 @@ const CSS = `
     --rhythm: #9a7440;
     --serif: "Playfair Display", Georgia, "Noto Serif CJK SC", "Noto Serif SC",
       "Source Han Serif SC", "Songti SC", SimSun, "Times New Roman", serif;
+    --serif-base: "Playfair Display", Georgia, "Noto Serif CJK SC", "Noto Serif SC",
+      "Source Han Serif SC", "Songti SC", SimSun, "Times New Roman", serif;
     --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", "PingFang SC",
       "Microsoft YaHei", sans-serif;
     --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -104,9 +146,9 @@ const CSS = `
       --paper-deep: #060505;
       --ink: #f4f0e6;
       --ink-soft: rgba(244,240,230,0.76);
-      --ink-muted: rgba(244,240,230,0.46);
-      --ink-faint: rgba(244,240,230,0.20);
-      --hair: rgba(244,240,230,0.13);
+      --ink-muted: rgba(244,240,230,0.66);
+      --ink-faint: rgba(244,240,230,0.48);
+      --hair: rgba(244,240,230,0.18);
       --accent: #c9a227;
       --ghost-stroke: rgba(201,162,39,0.14);
       --leaf: #3fae70;
@@ -217,13 +259,18 @@ const CSS = `
   .sp-wall-head { display: flex; justify-content: space-between; align-items: baseline; }
   .sp-wall-title { font-family: var(--serif); font-size: 12pt; letter-spacing: 2px; color: var(--ink); }
   .sp-wall-sub { font-size: 7pt; letter-spacing: 2px; color: var(--ink-faint); }
-  .sp-cols { margin-top: 3mm; display: flex; gap: 0.65mm; }
-  .sp-col { display: flex; flex-direction: column; gap: 0.65mm; }
-  .sp-cell { width: 1.65mm; height: 1.65mm; border-radius: 0.25mm; background: transparent; outline: 0.2mm solid var(--hair); outline-offset: -0.2mm; }
+  .sp-wall-months { position: relative; height: 4mm; margin-top: 2.5mm; font-family: var(--mono); font-size: 6.5pt; color: var(--ink-faint); }
+  .sp-wall-months span { position: absolute; top: 0; line-height: 1; }
+  .sp-cols { margin-top: 1.2mm; display: grid; grid-template-columns: repeat(var(--weeks, 53), minmax(0, 1fr)); gap: 0.65mm; width: 100%; }
+  .sp-col { display: flex; flex-direction: column; gap: 0.65mm; min-width: 0; }
+  .sp-cell { display: block; width: 100%; aspect-ratio: 1; border-radius: 0.25mm; background: transparent; outline: 0.2mm solid var(--hair); outline-offset: -0.2mm; }
+  .sp-cell.is-pad { background: transparent; outline: none; }
   .sp-cell.is-1 { background: color-mix(in srgb, var(--leaf) 18%, transparent); }
   .sp-cell.is-2 { background: color-mix(in srgb, var(--leaf) 38%, transparent); }
   .sp-cell.is-3 { background: color-mix(in srgb, var(--leaf) 62%, transparent); }
   .sp-cell.is-4 { background: var(--leaf); outline: none; }
+  .sp-wall-legend { display: flex; align-items: center; justify-content: flex-end; gap: 1.2mm; margin-top: 2mm; font-size: 6.5pt; color: var(--ink-faint); }
+  .sp-wall-legend .sp-cell { width: 2.2mm; height: 2.2mm; flex: 0 0 auto; }
   .sp-band { display: flex; margin-top: 10mm; border-top: 0.25mm solid var(--hair); }
   .sp-cell-band { flex: 1; padding: 3mm 3mm 0 0; }
   .sp-cell-band + .sp-cell-band { padding-left: 3mm; border-left: 0.25mm solid var(--hair); }
@@ -232,62 +279,67 @@ const CSS = `
   .sp-num { font-family: var(--serif); font-size: 17pt; font-weight: 600; color: var(--ink); }
   .sp-unit { font-size: 8pt; color: var(--ink-muted); }
   .sp-note { margin-top: 1mm; font-size: 7pt; color: var(--leaf); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  /* 装扮页。预热成功的导出画真实九宫格气泡（border-image，同屏幕版几何），
-     失败/未预热时退回排印引号（.dr-say）—— 两种表达都不会破版。主体与
-     「装扮展柜」同屏：左栏最爱的一身（真气泡 + 巨数），右栏三类单品收进一格。 */
+  /* 装扮页。A4 竖版上下排布：上方最爱的一身（头像+挂件+真九宫格气泡 + 巨数），
+     下方三类单品展柜（全宽单行 5 格，不折行不溢出），底部单行款名与覆盖率注脚。 */
+  .dr { display: flex; flex-direction: column; }
   .dr-kicker { margin-top: 1mm; display: flex; align-items: center; gap: 6mm; font-family: var(--serif); font-size: 13pt; letter-spacing: 3px; color: var(--ink-soft); }
   .dr-kicker-rule { flex: 1; height: 0.25mm; background: linear-gradient(90deg, var(--ink-faint), transparent); }
-  .dr-window { display: grid; grid-template-columns: minmax(0, 0.82fr) minmax(0, 1.18fr); align-items: center; column-gap: 9mm; margin-top: 4mm; }
-  .dr-hero-col { display: flex; min-width: 0; flex-direction: column; align-items: flex-start; }
-  .dr-bubble-line { display: flex; align-items: flex-end; gap: 4mm; }
-  .dr-punch { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2mm 4mm; margin-top: 3mm; }
-  .dr-hero-num { font-family: var(--serif); font-size: 46pt; font-weight: 600; line-height: 1; letter-spacing: -1px; color: var(--ink); font-variant-numeric: tabular-nums; }
-  .dr-hero-unit { font-family: var(--serif); font-size: 11pt; letter-spacing: 2px; color: var(--ink-muted); }
-  .dr-hero-mini { margin-top: 1.5mm; font-size: 8.5pt; letter-spacing: 1px; color: var(--ink-faint); }
-  .dr-hero-mini b { font-family: var(--serif); font-size: 11pt; font-weight: 600; color: var(--ink-soft); }
-  .dr-hero-mini i { font-style: normal; margin: 0 2mm; opacity: 0.55; }
-  .dr-showcase { min-width: 0; box-sizing: border-box; padding: 5mm 6mm 3mm; border: 0.25mm solid color-mix(in srgb, var(--accent) 30%, var(--hair)); background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 4%, transparent), transparent 38%), color-mix(in srgb, var(--paper-deep) 88%, transparent); }
-  .dr-sh-head { display: flex; align-items: baseline; gap: 4mm; margin-bottom: 1mm; }
+  .dr-window { display: flex; flex-direction: column; gap: 5mm; margin-top: 5mm; }
+  .dr-hero-col { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr); align-items: center; gap: 6mm; min-width: 0; padding: 4mm 0 2mm; }
+  .dr-bubble-line { display: flex; align-items: flex-end; gap: 4.5mm; min-width: 0; }
+  .dr-face { position: relative; display: inline-grid; flex: 0 0 auto; place-items: center; width: 17mm; height: 17mm; overflow: visible; }
+  .dr-face-img { width: 100%; height: 100%; font-size: 7.5mm; }
+  .dr-face-pendant { position: absolute; top: -35%; left: -12.5%; width: 125%; height: 147.5%; max-width: none; max-height: none; object-fit: contain; pointer-events: none; }
+  .dr-hero-stats { display: flex; flex-direction: column; align-items: flex-end; text-align: right; min-width: 0; }
+  .dr-punch { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: flex-end; gap: 1.5mm 3mm; }
+  .dr-hero-num { font-family: var(--serif-base); font-size: 44pt; font-weight: 600; line-height: 1; letter-spacing: -1px; color: var(--ink); font-variant-numeric: tabular-nums; }
+  .dr-hero-unit { font-family: var(--serif); font-size: 10.5pt; letter-spacing: 2px; color: var(--ink-muted); white-space: nowrap; }
+  .dr-hero-mini { margin-top: 2mm; font-size: 8.5pt; letter-spacing: 1px; color: var(--ink-faint); }
+  .dr-hero-mini b { font-family: var(--serif-base); font-size: 11pt; font-weight: 600; color: var(--ink-soft); }
+  .dr-showcase { min-width: 0; box-sizing: border-box; padding: 4.5mm 5.5mm 3mm; border: 0.25mm solid color-mix(in srgb, var(--accent) 30%, var(--hair)); background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 4%, transparent), transparent 38%), color-mix(in srgb, var(--paper-deep) 88%, transparent); }
+  .dr-sh-head { display: flex; align-items: baseline; gap: 4mm; margin-bottom: 1.5mm; }
   .dr-sh-head b { font-family: var(--serif); font-size: 12pt; font-weight: 600; letter-spacing: 4px; color: var(--ink); }
   .dr-sh-head span { font-size: 7pt; letter-spacing: 3px; color: var(--ink-faint); }
-  .dr-shelf { display: grid; grid-template-columns: 22mm minmax(0, 1fr); align-items: center; column-gap: 4mm; padding: 3mm 0; }
+  .dr-shelf { display: grid; grid-template-columns: 20mm minmax(0, 1fr); align-items: center; column-gap: 4mm; padding: 2.8mm 0; }
   .dr-shelf + .dr-shelf { border-top: 0.25mm solid var(--hair); }
   .dr-shelf-label { display: flex; flex-direction: column; gap: 0.8mm; }
   .dr-shelf-label b { font-size: 9pt; font-weight: 600; letter-spacing: 3px; color: var(--ink-soft); }
   .dr-shelf-count { display: flex; align-items: baseline; gap: 0.5mm; font-size: 7pt; letter-spacing: 1px; color: var(--ink-faint); }
-  .dr-shelf-count i { font-family: var(--serif); font-size: 13pt; font-weight: 600; font-style: normal; color: var(--ink-soft); }
-  .dr-shelf-items { display: grid; grid-template-columns: repeat(auto-fit, minmax(20mm, 1fr)); gap: 2.5mm; }
-  .dr-item { display: flex; min-width: 0; flex-direction: column; align-items: center; padding: 2mm 1mm 1.5mm; border: 0.2mm solid var(--hair); border-radius: 1.5mm; background: var(--paper); }
-  .dr-item-art { display: flex; align-items: center; justify-content: center; width: 100%; height: 22mm; min-width: 0; }
-  .dr-case-bubble { display: inline-flex; align-items: center; justify-content: center; max-width: 100%; box-sizing: border-box; padding: 2mm 3mm; min-width: 12mm; min-height: 7mm; border-style: solid; border-width: 0; border-image-slice: 48 48 48 48 fill; border-image-width: 2.4mm 2.4mm 2.4mm 2.4mm; border-image-repeat: stretch; font-size: 8pt; color: #16130d; }
-  .dr-font-sample { max-width: 100%; overflow: hidden; color: var(--ink); font-family: var(--serif); font-size: 13pt; text-overflow: ellipsis; white-space: nowrap; }
+  .dr-shelf-count i { font-family: var(--serif-base); font-size: 12.5pt; font-weight: 600; font-style: normal; color: var(--ink-soft); }
+  .dr-shelf-more { margin-top: 0.5mm; font-size: 6.5pt; color: var(--ink-faint); }
+  .dr-shelf-items { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 2.2mm; min-width: 0; }
+  .dr-item { display: flex; min-width: 0; flex-direction: column; align-items: center; padding: 2mm 1.5mm 1.6mm; border: 0.2mm solid var(--hair); border-radius: 1.5mm; background: var(--paper); }
+  .dr-item-art { display: flex; align-items: center; justify-content: center; width: 100%; height: 17mm; min-width: 0; overflow: hidden; }
+  .dr-case-bubble { display: inline-flex; align-items: center; justify-content: center; width: 22mm; min-width: 18mm; min-height: 12.5mm; max-width: 100%; max-height: 16mm; box-sizing: border-box; padding: 3mm 4mm; border-style: solid; border-width: 0; border-image-slice: 36% 36% 36% 36% fill; border-image-width: 4.2mm 4.2mm 4.2mm 4.2mm; border-image-repeat: stretch; font-size: 8pt; color: #16130d; }
+  .dr-font-sample { max-width: 100%; overflow: hidden; color: var(--ink); font-family: var(--serif-base); font-size: 11pt; line-height: 1.3; text-overflow: ellipsis; white-space: nowrap; }
   .dr-pendant-art { height: 100%; display: flex; align-items: center; justify-content: center; }
-  .dr-pendant-art img { width: auto; height: 100%; max-height: 20mm; max-width: 24mm; object-fit: contain; }
-  .dr-pendant-art.is-hero { width: 22mm; height: 22mm; flex: 0 0 auto; }
-  .dr-pendant-art.is-hero img { max-height: none; max-width: none; }
-  .dr-hero-note-line { margin: 2mm 0 0; overflow: hidden; font-size: 8pt; letter-spacing: 2px; color: var(--ink-faint); text-overflow: ellipsis; white-space: nowrap; }
-  .dr-item-meta { display: flex; flex-direction: column; align-items: center; gap: 0.3mm; margin-top: 1mm; min-width: 0; }
-  .dr-item-name { max-width: 100%; overflow: hidden; font-size: 7pt; letter-spacing: 0.2px; color: var(--ink-muted); text-overflow: ellipsis; white-space: nowrap; }
-  .dr-item-count { font-size: 6.5pt; letter-spacing: 1px; color: var(--ink-faint); white-space: nowrap; }
+  .dr-pendant-art img { width: auto; height: 100%; max-height: 16mm; max-width: 21mm; object-fit: contain; }
+  .dr-item-meta { display: flex; flex-direction: column; align-items: center; gap: 0.3mm; margin-top: 1.2mm; width: 100%; min-width: 0; }
+  .dr-item-name { max-width: 100%; overflow: hidden; font-size: 6.8pt; letter-spacing: 0.2px; color: var(--ink-muted); text-overflow: ellipsis; white-space: nowrap; }
+  .dr-item-count { font-size: 6.2pt; letter-spacing: 0.5px; color: var(--ink-faint); white-space: nowrap; }
   .dr-item-empty { grid-column: 2; margin: 0; font-family: var(--serif); font-size: 9pt; color: var(--ink-faint); }
-  .dr-foot { display: flex; justify-content: space-between; align-items: baseline; gap: 6mm; margin-top: 4mm; padding-top: 3mm; border-top: 0.25mm solid var(--hair); }
-  .dr-foot-note { flex: 1; min-width: 0; overflow: hidden; font-size: 8pt; letter-spacing: 2px; color: var(--ink-faint); text-overflow: ellipsis; white-space: nowrap; }
-  .dr-foot-sum { flex: 0 0 auto; font-size: 8.5pt; letter-spacing: 2px; color: var(--ink-soft); }
-  .dr-foot-sum b { font-family: var(--serif); font-size: 13pt; font-weight: 600; color: var(--ink); }
+  .dr-foot { display: flex; justify-content: space-between; align-items: baseline; gap: 6mm; margin-top: 4.5mm; padding-top: 3mm; border-top: 0.25mm solid var(--hair); }
+  .dr-foot-note { flex: 1; min-width: 0; overflow: hidden; font-size: 8pt; letter-spacing: 1.5px; color: var(--ink-faint); text-overflow: ellipsis; white-space: nowrap; }
+  .dr-foot-sum { flex: 0 0 auto; font-size: 8.5pt; letter-spacing: 1.5px; color: var(--ink-soft); }
+  .dr-foot-sum b { font-family: var(--serif-base); font-size: 12.5pt; font-weight: 600; color: var(--ink); }
   .dr-bubble {
-    display: inline-block;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     align-self: flex-start;
-    max-width: 52mm;
-    padding: 3mm 4mm;
+    min-width: 28mm;
+    min-height: 15mm;
+    max-width: 72mm;
+    padding: 4mm 5.5mm;
     border-style: solid;
     border-width: 0;
-    border-image-slice: 48 48 48 48 fill;
-    border-image-width: 3.2mm 3.2mm 3.2mm 3.2mm;
+    border-image-slice: 36% 36% 36% 36% fill;
+    border-image-width: 4.5mm 4.5mm 4.5mm 4.5mm;
     border-image-repeat: stretch;
     font-family: var(--serif);
     font-size: 11pt;
     line-height: 1.55;
-    letter-spacing: 1px;
+    letter-spacing: 0.8px;
     color: #16130d;
     word-break: break-word;
   }
@@ -350,37 +402,37 @@ const CSS = `
   .fr-fuse-rtrack span { display: block; height: 100%; border-radius: 0.35mm; background: color-mix(in srgb, var(--tone) 58%, transparent); }
   .fr-fuse-rnum { font-family: var(--serif); font-size: 13pt; font-weight: 600; color: var(--ink); }
   .fr-fuse-runit { font-size: 7pt; color: var(--ink-faint); }
-  /* ── 消息幕：纵向柱阵。巨数在左，八根柱共基线在右（列宽等分，名字截断）。 ── */
-  .fr-vol { display: flex; align-items: flex-end; gap: 9mm; margin-top: 2mm; }
-  .fr-vol-champ { display: flex; flex-direction: column; padding-bottom: 1mm; }
+  /* ── 消息幕：纵向柱阵。顶部冠军摘要，下方全宽 8 列等分柱阵，避免第 8 根柱子溢出右边界。 ── */
+  .fr-vol { display: flex; flex-direction: column; gap: 4mm; margin-top: 2mm; }
+  .fr-vol-champ { display: flex; align-items: baseline; justify-content: space-between; gap: 4mm; }
   .fr-vol-row { display: flex; align-items: baseline; gap: 2.5mm; }
-  .fr-vol-num { font-size: 40pt; }
+  .fr-vol-num { font-size: 38pt; }
   .fr-vol-unit { font-family: var(--serif); font-size: 12pt; letter-spacing: 3px; color: var(--tone); }
-  .fr-vol-name { margin-top: 1.5mm; font-family: var(--serif); font-size: 12pt; letter-spacing: 1px; color: var(--ink); }
-  .fr-stacks { flex: 1; display: flex; align-items: flex-end; gap: 2mm; }
-  .fr-stack { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 1.4mm; }
-  .fr-stack-val { display: flex; align-items: baseline; gap: 0.6mm; }
-  .fr-stack-val b { font-family: var(--serif); font-size: 8pt; font-weight: 600; color: var(--ink-muted); }
-  .fr-stack.champ .fr-stack-val b { font-size: 12pt; color: var(--tone); }
+  .fr-vol-name { font-family: var(--serif); font-size: 13pt; letter-spacing: 1px; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .fr-stacks { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); align-items: end; gap: 2mm; width: 100%; min-width: 0; }
+  .fr-stack { min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 1.4mm; }
+  .fr-stack-val { display: flex; align-items: baseline; justify-content: center; gap: 0.6mm; max-width: 100%; }
+  .fr-stack-val b { font-family: var(--serif-base); font-size: 7.5pt; font-weight: 600; color: var(--ink-muted); white-space: nowrap; }
+  .fr-stack.champ .fr-stack-val b { font-size: 10pt; color: var(--tone); }
   .fr-stack-val i { font-size: 6pt; font-style: normal; color: var(--ink-faint); }
   /* 八列并排时「条」字只会撑宽列、挤掉名字 —— 只有冠军那根保留。 */
   .fr-stack:not(.champ) .fr-stack-val i { display: none; }
   /* 柱身的横纹 = 一层层摞起来的消息。冠军那根更宽、更实。 */
   .fr-stack-bar {
     width: 100%;
-    max-width: 6mm;
+    max-width: 8mm;
     border-radius: 0.6mm 0.6mm 0 0;
     background: repeating-linear-gradient(180deg, color-mix(in srgb, var(--tone) 42%, transparent) 0 0.8mm, transparent 0.8mm 1.6mm);
     outline: 0.2mm solid color-mix(in srgb, var(--tone) 24%, transparent);
     outline-offset: -0.2mm;
   }
   .fr-stack.champ .fr-stack-bar {
-    max-width: 11mm;
+    max-width: 12mm;
     outline: none;
     background: repeating-linear-gradient(180deg, color-mix(in srgb, var(--tone) 82%, transparent) 0 0.8mm, color-mix(in srgb, var(--tone) 28%, transparent) 0.8mm 1.6mm);
   }
-  .fr-stack-name { max-width: 100%; overflow: hidden; font-size: 6pt; letter-spacing: 0; color: var(--ink-muted); text-overflow: ellipsis; white-space: nowrap; }
-  .fr-stack.champ .fr-stack-name { font-size: 7pt; color: var(--ink-soft); }
+  .fr-stack-name { max-width: 100%; overflow: hidden; font-size: 6.5pt; letter-spacing: 0; color: var(--ink-muted); text-overflow: ellipsis; white-space: nowrap; }
+  .fr-stack.champ .fr-stack-name { font-size: 7.5pt; color: var(--ink-soft); }
   /* 谁先开口页 */
   .op-kicker { display: flex; justify-content: space-between; align-items: baseline; font-size: 8pt; letter-spacing: 3px; color: var(--ink-soft); }
   .op-kicker-meta { font-size: 7.5pt; letter-spacing: 2px; color: var(--ink-faint); }
@@ -509,41 +561,41 @@ const CSS = `
   @media (prefers-color-scheme: dark) {
     .vc { --voice: #e0a878; }
   }
-  /* 我的主场页。静态产物画不了漂动的背景词云，所以让「群名 + 巨数」占据
-     整页的视觉重心；等级 / 头衔只在页底签成一行小签名，五颗话题词收成
-     一句可读的话 —— 换皮不换骨。 */
-  .hm { flex: 1; display: flex; flex-direction: column; justify-content: center; text-align: center; }
+  /* 我的主场页 —— 与屏幕版 8 群轮盘同步：冠军群在上方展开为聚焦卡片（群头像、巨数、
+     占比、群签名与周曲线），第 2–8 群排成紧凑的 7 行榜单（头像 + 群名 + 周曲线 + 条数）。 */
+  .hm { flex: 1; display: flex; flex-direction: column; justify-content: center; }
   .hm { --home: #9a6b21; }
-  .hm-kicker { display: flex; justify-content: space-between; align-items: baseline; text-align: left; font-size: 8pt; letter-spacing: 3px; color: var(--ink-soft); }
+  .hm-kicker { display: flex; justify-content: space-between; align-items: baseline; font-size: 8pt; letter-spacing: 3px; color: var(--ink-soft); }
   .hm-kicker-meta { font-size: 7.5pt; letter-spacing: 2px; color: var(--ink-faint); }
-  .hm-kicker-meta b { font-family: var(--serif); font-size: 10pt; font-weight: 600; color: var(--ink-soft); }
-  .hm-lede { margin-top: 14mm; font-family: var(--serif); font-size: 12pt; letter-spacing: 3px; color: var(--ink-soft); }
-  .hm-name { margin-top: 2mm; font-family: var(--serif); font-size: 58pt; font-weight: 600; line-height: 1.08; letter-spacing: -1px; color: var(--ink); white-space: nowrap; }
-  .hm-name.long { font-size: 42pt; letter-spacing: 1px; }
-  .hm-name.xl { font-size: 32pt; letter-spacing: 1px; }
-  .hm-countline { display: flex; justify-content: center; align-items: baseline; gap: 4mm; margin-top: 1mm; }
-  .hm-count { font-family: var(--serif); font-size: 94pt; font-weight: 600; letter-spacing: -3px; color: var(--home); line-height: 1.05; }
-  .hm-unit { display: flex; flex-direction: column; gap: 1mm; font-family: var(--serif); color: var(--ink); line-height: 1; }
-  .hm-unit b { font-size: 14pt; font-weight: 600; letter-spacing: 1px; }
-  .hm-unit i { font-size: 7pt; font-style: normal; letter-spacing: 4px; color: var(--ink-muted); }
-  .hm-share { display: flex; justify-content: center; align-items: center; gap: 3mm; margin-top: 2mm; font-family: var(--serif); font-size: 9.5pt; letter-spacing: 3px; color: var(--ink-soft); }
-  .hm-share i { display: inline-block; width: 8mm; height: 0.25mm; background: color-mix(in srgb, var(--home) 60%, transparent); }
-  .hm-sig { display: flex; justify-content: center; margin-top: 9mm; padding-top: 3mm; border-top: 0.25mm solid var(--hair); }
-  .hm-sig-item { display: flex; align-items: baseline; gap: 2mm; }
-  .hm-sig-item + .hm-sig-item { margin-left: 7mm; padding-left: 7mm; border-left: 0.25mm solid var(--hair); }
-  .hm-sig-item i { font-size: 7pt; font-weight: 600; letter-spacing: 4px; color: var(--ink-faint); }
-  .hm-sig-item b { font-family: var(--serif); font-size: 15pt; font-weight: 600; color: var(--ink); }
-  .hm-sig-item em { font-family: var(--serif); font-size: 9pt; color: var(--home); }
-  .hm-topics { margin-top: 10mm; }
-  .hm-topics-in { font-size: 7.5pt; letter-spacing: 5px; color: var(--ink-faint); }
-  .hm-topics-words { display: flex; justify-content: center; align-items: baseline; gap: 8mm; margin-top: 3mm; }
-  .hm-topic { font-family: var(--serif); font-weight: 600; line-height: 1; color: var(--home); }
-  .hm-topic.rank-0 { font-size: 30pt; }
-  .hm-topic.rank-1 { font-size: 22pt; }
-  .hm-topic.rank-2 { font-size: 19pt; }
-  .hm-topic.rank-3 { font-size: 17pt; }
-  .hm-topic.rank-4 { font-size: 15pt; }
-  .hm-mood { margin: 9mm auto 0; max-width: 150mm; font-family: var(--serif); font-size: 10.5pt; line-height: 2; letter-spacing: 2px; color: var(--ink-soft); }
+  .hm-kicker-meta b { font-family: var(--serif-base); font-size: 10pt; font-weight: 600; color: var(--ink-soft); }
+  .hm-lede { margin-top: 5mm; font-family: var(--serif); font-size: 11.5pt; letter-spacing: 2px; color: var(--ink-soft); }
+  .hm-champ { margin-top: 4mm; padding: 5mm 6mm; border: 0.25mm solid color-mix(in srgb, var(--home) 38%, var(--hair)); border-radius: 2mm; background: linear-gradient(180deg, color-mix(in srgb, var(--home) 7%, transparent), transparent 55%), color-mix(in srgb, var(--paper-deep) 82%, transparent); }
+  .hm-champ-top { display: flex; align-items: center; gap: 4mm; }
+  .hm-champ-face { width: 13mm; height: 13mm; font-size: 5.8mm; }
+  .hm-champ-title { flex: 1; min-width: 0; }
+  .hm-champ-rank { font-family: var(--serif-base); font-size: 8pt; font-weight: 600; letter-spacing: 2px; color: var(--home); }
+  .hm-champ-name { margin-top: 0.6mm; font-family: var(--serif); font-size: 20pt; font-weight: 600; line-height: 1.15; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .hm-champ-numbox { display: flex; align-items: baseline; gap: 1.8mm; flex: 0 0 auto; }
+  .hm-champ-num { font-family: var(--serif-base); font-size: 36pt; font-weight: 600; line-height: 1; letter-spacing: -1.5px; color: var(--home); font-variant-numeric: tabular-nums; }
+  .hm-champ-unit { font-family: var(--serif); font-size: 9pt; color: var(--ink-muted); }
+  .hm-champ-spark { display: flex; align-items: flex-end; gap: 0.6mm; height: 12mm; margin-top: 4mm; padding-top: 2mm; border-top: 0.2mm solid var(--hair); }
+  .hm-spark-bar { flex: 1; min-width: 0.5mm; border-radius: 0.4mm 0.4mm 0 0; background: color-mix(in srgb, var(--home) 72%, transparent); }
+  .hm-spark-bar.is-empty { background: var(--hair); }
+  .hm-champ-meta { display: flex; justify-content: space-between; align-items: center; gap: 4mm; margin-top: 3mm; font-size: 7.8pt; color: var(--ink-muted); }
+  .hm-champ-badges { display: flex; flex-wrap: wrap; gap: 1.5mm; }
+  .hm-badge { padding: 0.5mm 2mm; border: 0.2mm solid color-mix(in srgb, var(--home) 36%, var(--hair)); border-radius: 999px; font-size: 7pt; color: var(--home); }
+  .hm-list { margin: 4.5mm 0 0; padding: 0; list-style: none; border-top: 0.25mm solid var(--hair); }
+  .hm-row { display: grid; grid-template-columns: 7mm 8.5mm minmax(0, 1fr) 26mm 24mm; align-items: center; gap: 3mm; padding: 2.6mm 0; border-bottom: 0.2mm solid var(--hair); }
+  .hm-row-rank { font-family: var(--serif-base); font-size: 9pt; font-weight: 600; color: var(--ink-faint); }
+  .hm-row-face { width: 7.5mm; height: 7.5mm; font-size: 3.4mm; }
+  .hm-row-info { min-width: 0; display: flex; flex-direction: column; gap: 0.5mm; }
+  .hm-row-name { font-family: var(--serif); font-size: 10.5pt; font-weight: 600; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .hm-row-sub { font-size: 6.8pt; color: var(--ink-faint); }
+  .hm-row-spark { display: flex; align-items: flex-end; gap: 0.35mm; height: 6.5mm; }
+  .hm-row-stat { text-align: right; white-space: nowrap; }
+  .hm-row-stat b { font-family: var(--serif-base); font-size: 12pt; font-weight: 600; color: var(--ink); }
+  .hm-row-stat i { display: block; font-style: normal; font-size: 6.5pt; color: var(--home); }
+  .hm-mood { margin: 5mm auto 0; max-width: 150mm; text-align: center; font-family: var(--serif); font-size: 9.5pt; line-height: 1.85; letter-spacing: 1.5px; color: var(--ink-soft); }
   @media (prefers-color-scheme: dark) {
     .hm { --home: #e6b866; }
   }
@@ -718,8 +770,8 @@ const CSS = `
   .mt-crest-item.r2 .mt-crest-face { width: 8.6mm; height: 8.6mm; font-size: 3.6mm; }
   .mt-crest-item.r3 .mt-crest-face { width: 7.6mm; height: 7.6mm; font-size: 3.2mm; }
   .mt-crest-item.r4 .mt-crest-face { width: 6.8mm; height: 6.8mm; font-size: 2.9mm; }
-  .mt-crest-plus { display: inline-flex; align-items: center; justify-content: center; width: 6.8mm; height: 6.8mm; margin-left: 0.6mm; border: 0.25mm dashed color-mix(in srgb, var(--mt) 42%, transparent); border-radius: 50%; font-family: var(--serif); font-size: 3pt; font-weight: 600; color: var(--ink-muted); }
-  .mt-mini { display: flex; flex: 0 0 auto; align-items: center; justify-content: center; width: 5.6mm; height: 5.6mm; border-radius: 50%; border: 0.2mm solid color-mix(in srgb, var(--mt) 44%, transparent); font-family: var(--serif); font-size: 2.7mm; color: var(--ink-muted); }
+  .mt-crest-plus { display: inline-flex; align-items: center; justify-content: center; min-width: 7.2mm; height: 7.2mm; padding: 0 1.2mm; margin-left: 0.6mm; border: 0.25mm dashed color-mix(in srgb, var(--mt) 48%, transparent); border-radius: 999px; font-family: var(--serif-base); font-size: 7.5pt; font-weight: 600; color: var(--ink-muted); }
+  .avatar.mt-mini { width: 6.4mm; height: 6.4mm; font-size: 3mm; border: 0.2mm solid color-mix(in srgb, var(--mt) 44%, transparent); outline: none; }
   .mt-mood { position: relative; z-index: 1; margin: 7mm auto 0; max-width: 150mm; font-family: var(--serif); font-size: 11.5pt; line-height: 2; letter-spacing: 2px; color: var(--ink-muted); }
   /* 同路人：排序说明与「其他四位」名册。PDF/HTML 点不了换人，所以剩下四位
      只能一次排开 —— 2×2 的窄条，每人只留名次、头像、名字和共同群数；
@@ -796,13 +848,18 @@ const CSS = `
   .dv-dd b { font-family: var(--serif); font-size: 18pt; font-weight: 600; color: var(--ink); }
   .dv-dd i { font-style: normal; font-size: 8pt; color: var(--ink-muted); }
   .qz-gem-mark { display: flex; align-items: center; justify-content: center; width: 36mm; height: 24mm; border: 0.3mm solid color-mix(in srgb, var(--qz) 58%, transparent); font-family: var(--serif); font-size: 14mm; color: color-mix(in srgb, var(--qz) 62%, transparent); }
-  .qz-reel { margin-top: 8mm; padding-top: 3mm; border-top: 0.25mm solid var(--hair); }
+  .qz-gem-cover { width: 36mm; height: 26mm; overflow: hidden; border: 0.3mm solid color-mix(in srgb, var(--qz) 45%, transparent); background: var(--paper-deep); }
+  .qz-gem-cover img { display: block; width: 100%; height: 100%; object-fit: cover; }
+  .qz-reel { margin-top: 6mm; padding-top: 3mm; border-top: 0.25mm solid var(--hair); }
   .qz-reel-in { font-size: 7pt; letter-spacing: 5px; color: var(--ink-faint); }
-  .qz-frames { display: flex; justify-content: center; gap: 2.6mm; margin-top: 3mm; }
-  .qz-frame { flex: 1 1 0; min-width: 0; height: 17mm; padding: 1.6mm 2mm; background: color-mix(in srgb, var(--qz) 7%, var(--paper-deep)); border: 0.2mm solid color-mix(in srgb, var(--qz) 24%, var(--hair)); text-align: left; overflow: hidden; }
+  .qz-frames { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2.6mm; margin-top: 3mm; }
+  .qz-frame { min-width: 0; display: flex; flex-direction: column; height: 32mm; background: color-mix(in srgb, var(--qz) 7%, var(--paper-deep)); border: 0.2mm solid color-mix(in srgb, var(--qz) 24%, var(--hair)); text-align: left; overflow: hidden; }
+  .qz-frame-thumb { display: block; width: 100%; height: 17mm; flex: 0 0 auto; object-fit: cover; }
+  .qz-frame-body { flex: 1; min-height: 0; padding: 1.4mm 1.8mm; overflow: hidden; }
   .qz-frame-date { font-family: var(--serif); font-size: 6.5pt; color: var(--qz); letter-spacing: 1px; }
   .qz-frame-tag { margin-left: 1mm; font-size: 5.5pt; letter-spacing: 1px; color: var(--qz-gold); }
-  .qz-frame-text { display: -webkit-box; margin-top: 1mm; overflow: hidden; font-family: var(--serif); font-size: 7pt; line-height: 1.45; letter-spacing: 0.5px; color: var(--ink-muted); -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+  .qz-frame-text { display: -webkit-box; margin-top: 0.8mm; overflow: hidden; font-family: var(--serif); font-size: 6.8pt; line-height: 1.4; letter-spacing: 0.4px; color: var(--ink-muted); -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+  .qz-frame.is-text-only .qz-frame-text { -webkit-line-clamp: 5; }
   @media (prefers-color-scheme: dark) {
     .qz { --qz: #8fc0e8; --qz-gold: #e2ae74; }
   }
@@ -923,18 +980,91 @@ function overviewSlide(data: Record<string, unknown>): string {
         <div class="band-dt">你说 100 句，世界回了</div>
         <div class="band-dd"><span class="band-num">${fmt(echo)}</span><span class="band-unit">句</span></div>
       </div>
-    </div>${slideFoot(`${reportPeriodLabel(year)} / 01`)}`;
+    </div>${slideFoot(`${reportPeriodLabel(year)} / OVERVIEW`)}`;
+}
+
+/** 装扮页示例文案筛选：跳过纯数字/长数字 ID、URL、纯符号与代码片段。 */
+function isNoisyDressSample(raw: string): boolean {
+  const s = raw.trim();
+  if (!s) return true;
+  if (/^[\d\s\-_#.:/+]+$/.test(s)) return true;
+  if (/\d{8,}/.test(s)) return true;
+  if (/https?:\/\/|www\.|[a-z0-9-]+\.(com|cn|net|org|io|gg|tv|me|app|top|xyz)\b/i.test(s))
+    return true;
+  if (/[{}[\];<>]{2,}/.test(s)) return true;
+  if (!/[\p{Script=Han}A-Za-z]/u.test(s)) return true;
+  return false;
+}
+
+function pickDressSample(samples: string[], year: number): string {
+  const clean = samples.map((s) => s.trim()).filter((s) => !isNoisyDressSample(s));
+  if (clean.length > 0) {
+    const withHan = clean.filter((s) => /\p{Script=Han}/u.test(s));
+    const pool = withHan.length > 0 ? withHan : clean;
+    const preferred = pool.filter((s) => s.length >= 4 && s.length <= 42);
+    const candidates = preferred.length > 0 ? preferred : pool;
+    const best = candidates.reduce((acc, s) => (s.length > acc.length ? s : acc), '');
+    return best.length > 48 ? `${best.slice(0, 48)}…` : best;
+  }
+  return isAllTimeYear(year) ? '一直最爱这身。' : '这一年，我最爱这身。';
+}
+
+/** 按九宫格切片元数据拼内联样式（与屏幕版 DressBubble 几何同源）；无元数据时走安全默认。 */
+function exportBubbleStyle(
+  uri: string,
+  skin: ReportHtmlBubbleSkin | null,
+  scale: number,
+  extraFontFamily?: string | null,
+  isCase = false,
+): string {
+  const parts: string[] = [`border-image-source:url('${uri}')`];
+  if (skin) {
+    const { left, top, right, bottom } = skin.slice;
+    const px = (v: number): string => `${Math.round(v * 100) / 100}px`;
+    const wTop = top * scale;
+    const wRight = right * scale;
+    const wBottom = bottom * scale;
+    const wLeft = left * scale;
+    const avg = (top + bottom) / 2;
+    const padRatio = 0.6;
+    const topPad = Math.max(2, wTop * padRatio + (avg - top) * scale * 0.5);
+    const bottomPad = Math.max(2, wBottom * padRatio + (avg - bottom) * scale * 0.5);
+    const sidePad = Math.max(4, Math.max(wLeft, wRight) * padRatio);
+    parts.push(`border-image-slice:${top} ${right} ${bottom} ${left} fill`);
+    parts.push(`border-image-width:${px(wTop)} ${px(wRight)} ${px(wBottom)} ${px(wLeft)}`);
+    parts.push(`padding:${px(topPad)} ${px(sidePad)} ${px(bottomPad)}`);
+    parts.push(`min-width:${px((left + right) * scale)}`);
+    parts.push(`min-height:${px((top + bottom) * scale)}`);
+    if (isCase) {
+      parts.push('width:auto');
+    }
+    if (skin.textColor && isSafeCssColor(skin.textColor)) parts.push(`color:${skin.textColor}`);
+  }
+  if (extraFontFamily) {
+    parts.push(`font-family:"${extraFontFamily}", var(--serif)`);
+  }
+  return parts.join(';');
+}
+
+function isSafeCssColor(color: string): boolean {
+  const trimmed = color.trim();
+  return /^#[0-9a-fA-F]{3,8}$|^rgba?\(\s*[\d.,\s%]+\)$|^hsla?\(\s*[\d.,\s%a-zA-Z]+\)$/.test(
+    trimmed,
+  );
 }
 
 /**
  * 装扮页的导出版。
  *
- * 屏幕上那一页是「最爱的一身 + 装扮展柜」。导出产物自包含：九宫格 PNG / 挂件帧
- * 在预热后以 data URI 内联，画得出来；没预热/解析失败的那一件退回排印表达，不破版。
- * 版式与屏幕版一致：左栏真气泡 + 巨数，右栏气泡/字体/挂件三类各一格。
- * 装扮编号一律不出现（屏幕版也不出现）：款名有就写，没有就只写话。
+ * A4 竖版上下布局：上方最爱的一身（头像 + 挂件 + 真九宫格气泡 + 巨数），
+ * 下方三类单品展柜（全宽单行 5 格，避免多行折行溢出裁切），页脚单次展示
+ * 套装三件名与覆盖率。装扮编号一律不出现。
  */
-function dressSlide(data: Record<string, unknown>, inlinedAsset: AssetLookup): string {
+function dressSlide(
+  data: Record<string, unknown>,
+  inlinedAsset: AssetLookup,
+  options?: ReportHtmlOptions,
+): string {
   const year = Number(data.year ?? 0);
   const decorated = Number(data.decorated ?? 0);
   const totalSent = Number(data.totalSent ?? 0);
@@ -947,6 +1077,7 @@ function dressSlide(data: Record<string, unknown>, inlinedAsset: AssetLookup): s
     count: number;
     samples: string[];
     bubbleId?: number;
+    fontId?: number;
     widgetId?: number;
     bubbleName: string;
     fontName: string;
@@ -957,10 +1088,20 @@ function dressSlide(data: Record<string, unknown>, inlinedAsset: AssetLookup): s
   const hero = outfits[0];
   const heroBubble =
     hero?.bubbleId && hero.bubbleId > 0 ? inlinedAsset(reportDressBubbleUrl(hero.bubbleId)) : null;
+  const heroBubbleSkin =
+    hero?.bubbleId && hero.bubbleId > 0 ? (options?.bubbleSkins?.get(hero.bubbleId) ?? null) : null;
+  const heroFontReady =
+    hero?.fontId && hero.fontId > 0
+      ? Boolean(inlinedAsset(reportDressFontUrl(hero.fontId)))
+      : false;
+  const heroFontFamily = heroFontReady && hero?.fontId ? exportFontFamily(hero.fontId) : null;
   const heroPendant =
     hero?.widgetId && hero.widgetId > 0
       ? inlinedAsset(reportDressPendantUrl(hero.widgetId, 1))
       : null;
+  const resolvedSelfAvatarUrl = options?.selfAvatarUrl || reportAvatarUrl(options?.selfUin);
+  const selfAvatarSrc = resolvedSelfAvatarUrl ? inlinedAsset(resolvedSelfAvatarUrl) : null;
+  const selfInitial = Array.from(options?.selfNick || '我')[0] ?? '我';
   const outfitCount = Number(data.outfitCount ?? outfits.length);
 
   /** 那套的三件款名连成一行。都没记过元数据就是空串，整行不出现。 */
@@ -973,11 +1114,9 @@ function dressSlide(data: Record<string, unknown>, inlinedAsset: AssetLookup): s
       .filter(Boolean)
       .join('、');
 
-  const heroLine = hero
-    ? hero.samples.reduce((best, s) => (s.length > best.length ? s : best), '')
-    : '';
+  const heroLine = hero ? pickDressSample(hero.samples ?? [], year) : '';
 
-  /** 一个展柜的三种陈列。 */
+  /** 一个展柜的三种陈列（每类最多 5 件，单行排齐不折行不溢出）。 */
   const kindRows = (
     [
       ['bubble', '气泡', '款', '用过'],
@@ -996,14 +1135,26 @@ function dressSlide(data: Record<string, unknown>, inlinedAsset: AssetLookup): s
       .map((item) => {
         let art = '';
         if (kindKey === 'bubble') {
-          const uri =
-            Number(item.itemId) > 0 ? inlinedAsset(reportDressBubbleUrl(item.itemId)) : null;
+          const itemId = Number(item.itemId);
+          const uri = itemId > 0 ? inlinedAsset(reportDressBubbleUrl(itemId)) : null;
+          const skin = itemId > 0 ? (options?.bubbleSkins?.get(itemId) ?? null) : null;
           art = uri
-            ? `<div class="dr-item-art"><div class="dr-case-bubble" style="border-image-source:url('${uri}')">&nbsp;</div></div>`
+            ? `<div class="dr-item-art"><div class="dr-case-bubble" style="${exportBubbleStyle(
+                uri,
+                skin,
+                0.28,
+                null,
+                true,
+              )}"></div></div>`
             : `<div class="dr-item-art"><span class="dr-font-sample">气泡</span></div>`;
         } else if (kindKey === 'font') {
-          art = `<div class="dr-item-art"><span class="dr-font-sample">${escapeHtml(
-            item.name || '这款字',
+          const itemId = Number(item.itemId);
+          const hasFont = itemId > 0 && Boolean(inlinedAsset(reportDressFontUrl(itemId)));
+          const fontStyle = hasFont
+            ? ` style="font-family:'${exportFontFamily(itemId)}', var(--serif-base)"`
+            : '';
+          art = `<div class="dr-item-art"><span class="dr-font-sample"${fontStyle}>${escapeHtml(
+            item.name || '岁岁安暖',
           )}</span></div>`;
         } else {
           const uri =
@@ -1024,52 +1175,57 @@ function dressSlide(data: Record<string, unknown>, inlinedAsset: AssetLookup): s
         </div>`;
       })
       .join('');
-    const moreHtml =
-      more > 0
-        ? `<div class="dr-item"><span class="dr-item-art"><b class="dr-font-sample">+${fmt(more)}</b></span>
-         <span class="dr-item-meta"><span class="dr-item-name">${escapeHtml(unit)}</span></span></div>`
-        : '';
     return `<div class="dr-shelf">
       <div class="dr-shelf-label">
         <b>${title}</b>
         <span class="dr-shelf-count"><i>${fmt(Number(kind.distinct ?? items.length))}</i>${unit}</span>
+        ${more > 0 ? `<span class="dr-shelf-more">另有 ${fmt(more)} ${unit}</span>` : ''}
       </div>
       ${
         items.length > 0
-          ? `<div class="dr-shelf-items">${itemHtml}${moreHtml}</div>`
+          ? `<div class="dr-shelf-items">${itemHtml}</div>`
           : `<p class="dr-item-empty">${escapeHtml(reportTimePhrase(year))}没有换过新的${title}，一直保持原样。</p>`
       }
     </div>`;
   });
 
+  const selfFaceHtml = `<span class="dr-face">${
+    selfAvatarSrc
+      ? `<img class="avatar dr-face-img" src="${selfAvatarSrc}" alt="">`
+      : `<span class="avatar dr-face-img">${escapeHtml(selfInitial)}</span>`
+  }${heroPendant ? `<img class="dr-face-pendant" src="${heroPendant}" alt="">` : ''}</span>`;
+
   const heroBlock = hero
     ? `<div class="dr-hero-col">
         <div class="dr-bubble-line">
-          ${
-            heroPendant
-              ? `<span class="dr-pendant-art is-hero"><img src="${heroPendant}" alt=""></span>`
-              : ''
-          }
+          ${selfFaceHtml}
           ${
             heroBubble
-              ? `<div class="dr-bubble" style="border-image-source:url('${heroBubble}')">${
-                  heroLine ? escapeHtml(heroLine) : '&nbsp;'
-                }</div>`
-              : heroLine
-                ? `<div class="dr-say">${escapeHtml(heroLine)}</div>`
-                : ''
+              ? `<div class="dr-bubble" style="${exportBubbleStyle(
+                  heroBubble,
+                  heroBubbleSkin,
+                  0.34,
+                  heroFontFamily,
+                  false,
+                )}">${escapeHtml(heroLine)}</div>`
+              : `<div class="dr-say"${
+                  heroFontFamily ? ` style="font-family:'${heroFontFamily}', var(--serif)"` : ''
+                }>${escapeHtml(heroLine)}</div>`
           }
         </div>
-        <div class="dr-punch">
-          <span class="dr-hero-num">${fmt(Number(hero.count ?? 0))}</span>
-          <span class="dr-hero-unit">条消息穿这身</span>
+        <div class="dr-hero-stats">
+          <div class="dr-punch">
+            <span class="dr-hero-num">${fmt(Number(hero.count ?? 0))}</span>
+            <span class="dr-hero-unit">条消息穿这身</span>
+          </div>
+          <p class="dr-hero-mini">${escapeHtml(reportWholeSpanLabel(year))} <b>${coverageText}%</b> 的发言带着装扮${
+            outfitCount > 0 ? `，换过 <b>${fmt(outfitCount)}</b> 身` : ''
+          }</p>
         </div>
-        <p class="dr-hero-mini">${escapeHtml(reportWholeSpanLabel(year))} <b>${coverageText}%</b> 的发言带着装扮${
-          outfitCount > 0 ? `，换过 <b>${fmt(outfitCount)}</b> 身` : ''
-        }</p>
-        ${wornAs(hero) ? `<p class="dr-hero-note-line">${escapeHtml(wornAs(hero))}</p>` : ''}
       </div>`
     : '';
+
+  const heroWornAs = hero ? wornAs(hero) : '';
 
   return `${slideOpen(isAllTimeYear(year) ? 'ALL' : String(year), year)}
     <div class="dr">
@@ -1085,7 +1241,7 @@ function dressSlide(data: Record<string, unknown>, inlinedAsset: AssetLookup): s
               </aside>
             </div>
             <div class="dr-foot">
-              <span class="dr-foot-note">${escapeHtml(wornAs(hero) || '这套三件，陪你说了很多话。')}</span>
+              <span class="dr-foot-note">${escapeHtml(heroWornAs || '这套三件，陪你说了很多话。')}</span>
               <span class="dr-foot-sum">打扮了 <b>${fmt(decorated)}</b> 条消息（${escapeHtml(reportWholeSpanLabel(year))} ${
                 coverageText
               }%）</span>
@@ -1113,6 +1269,12 @@ function sparkSlide(data: Record<string, unknown>): string {
     words: string[];
   } | null;
   const wallYear = Number(data.wallYear ?? year);
+  const wallWindow = (data.wallWindow ?? null) as {
+    fromYear: number;
+    fromMonth: number;
+    toYear: number;
+    toMonth: number;
+  } | null;
   const wallDays = (data.wallDays ?? []) as Array<{
     year: number;
     month: number;
@@ -1126,7 +1288,10 @@ function sparkSlide(data: Record<string, unknown>): string {
   const sentTotal = Number(data.sentTotal ?? 0);
   const activeDays = Number(data.activeDays ?? 0);
   const longestSelfRun = Number(data.longestSelfRun ?? 0);
-  const wall = wallDays.filter((day) => day.year === wallYear);
+  const wall = wallWindow ? wallDays : wallDays.filter((day) => day.year === wallYear);
+  const wallTitle = wallWindow
+    ? `${timeFormat.formatPartialDate({ year: wallWindow.fromYear, month: wallWindow.fromMonth })} — ${timeFormat.formatPartialDate({ year: wallWindow.toYear, month: wallWindow.toMonth })}`
+    : `${wallYear} 年`;
 
   const hero =
     top == null
@@ -1163,10 +1328,10 @@ function sparkSlide(data: Record<string, unknown>): string {
     ${hero}
     <div class="sp-wall">
       <div class="sp-wall-head">
-        <span class="sp-wall-title">${wallYear} 年</span>
+        <span class="sp-wall-title">${escapeHtml(wallTitle)}</span>
         <span class="sp-wall-sub">我发出的私聊</span>
       </div>
-      ${exportWall(wallYear, wall)}
+      ${exportWall(wallYear, wall, wallWindow)}
     </div>
     <div class="sp-band">
       ${bands
@@ -1182,31 +1347,80 @@ function sparkSlide(data: Record<string, unknown>): string {
     </div>${slideFoot(`${reportPeriodLabel(year)} / SPARK`)}`;
 }
 
-/** GitHub 绿墙的静态 HTML：一周一列、一列七格，颜色 = 当天自己发出的条数。 */
+/** GitHub 绿墙的静态 HTML：全宽铺满、带月份标尺与图例，非当年占位格与 0 发言格区分。 */
 function exportWall(
   year: number,
-  days: Array<{ month: number; day: number; count: number }>,
+  days: Array<{ year?: number; month: number; day: number; count: number }>,
+  wallWindow?: { fromYear: number; fromMonth: number; toYear: number; toMonth: number } | null,
 ): string {
-  const countByDay = new Map<string, number>();
-  for (const day of days) countByDay.set(`${day.month}-${day.day}`, day.count);
-  const start = new Date(Date.UTC(year, 0, 1));
+  const start = wallWindow
+    ? new Date(Date.UTC(wallWindow.fromYear, wallWindow.fromMonth - 1, 1))
+    : new Date(Date.UTC(year, 0, 1));
+  const end = wallWindow
+    ? new Date(Date.UTC(wallWindow.toYear, wallWindow.toMonth, 0))
+    : new Date(Date.UTC(year, 11, 31));
+  const totalDays = Math.max(1, Math.round((end.getTime() - start.getTime()) / 86_400_000) + 1);
   const mondayOffset = (start.getUTCDay() + 6) % 7;
-  const leap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
-  const totalDays = leap ? 366 : 365;
   const weekCount = Math.ceil((mondayOffset + totalDays) / 7);
+
+  const countByDay = new Map<string, number>();
+  for (const day of days) {
+    const key = wallWindow
+      ? `${day.year ?? year}-${day.month}-${day.day}`
+      : `${day.month}-${day.day}`;
+    countByDay.set(key, day.count);
+  }
   const counts = [...countByDay.values()];
   const maxCount = counts.length ? Math.max(...counts) : 1;
-  const columns: string[] = [];
 
+  const marks: Array<{ label: string; left: number }> = [];
+  if (wallWindow) {
+    let cursorYear = wallWindow.fromYear;
+    let cursorMonth = wallWindow.fromMonth;
+    for (let i = 0; i < 14; i++) {
+      if (
+        cursorYear > wallWindow.toYear ||
+        (cursorYear === wallWindow.toYear && cursorMonth > wallWindow.toMonth)
+      )
+        break;
+      const dayOffset = Math.floor(
+        (Date.UTC(cursorYear, cursorMonth - 1, 1) - start.getTime()) / 86_400_000,
+      );
+      const week = Math.floor((dayOffset + mondayOffset) / 7);
+      marks.push({
+        label: String(cursorMonth),
+        left: (week / Math.max(1, weekCount)) * 100,
+      });
+      cursorMonth += 1;
+      if (cursorMonth > 12) {
+        cursorMonth = 1;
+        cursorYear += 1;
+      }
+    }
+  } else {
+    for (let month = 1; month <= 12; month++) {
+      const dayOffset = Math.floor((Date.UTC(year, month - 1, 1) - start.getTime()) / 86_400_000);
+      const week = Math.floor((dayOffset + mondayOffset) / 7);
+      marks.push({
+        label: String(month),
+        left: (week / Math.max(1, weekCount)) * 100,
+      });
+    }
+  }
+
+  const columns: string[] = [];
   for (let week = 0; week < weekCount; week++) {
     let column = '<div class="sp-col">';
     for (let dow = 0; dow < 7; dow++) {
-      const dayOfYear = week * 7 + dow - mondayOffset;
-      if (dayOfYear < 0 || dayOfYear >= totalDays) {
-        column += '<span class="sp-cell is-0"></span>';
+      const dayOffset = week * 7 + dow - mondayOffset;
+      if (dayOffset < 0 || dayOffset >= totalDays) {
+        column += '<span class="sp-cell is-pad"></span>';
       } else {
-        const date = new Date(Date.UTC(year, 0, 1 + dayOfYear));
-        const count = countByDay.get(`${date.getUTCMonth() + 1}-${date.getUTCDate()}`) ?? 0;
+        const date = new Date(start.getTime() + dayOffset * 86_400_000);
+        const key = wallWindow
+          ? `${date.getUTCFullYear()}-${date.getUTCMonth() + 1}-${date.getUTCDate()}`
+          : `${date.getUTCMonth() + 1}-${date.getUTCDate()}`;
+        const count = countByDay.get(key) ?? 0;
         const level = count === 0 ? 0 : Math.min(4, 1 + Math.ceil((count / maxCount) * 3));
         column += `<span class="sp-cell is-${level}"></span>`;
       }
@@ -1214,7 +1428,13 @@ function exportWall(
     column += '</div>';
     columns.push(column);
   }
-  return `<div class="sp-cols">${columns.join('')}</div>`;
+  const monthMarksHtml = `<div class="sp-wall-months">${marks
+    .map((m) => `<span style="left:${m.left.toFixed(2)}%">${escapeHtml(m.label)}</span>`)
+    .join('')}</div>`;
+  const legendHtml = `<div class="sp-wall-legend"><span>少</span>${[0, 1, 2, 3, 4]
+    .map((lvl) => `<span class="sp-cell is-${lvl}"></span>`)
+    .join('')}<span>多</span></div>`;
+  return `${monthMarksHtml}<div class="sp-cols" style="--weeks:${weekCount}">${columns.join('')}</div>${legendHtml}`;
 }
 
 /**
@@ -1271,7 +1491,8 @@ function friendsSlide(data: Record<string, unknown>, inlinedAsset: AssetLookup):
     : '<div class="fr-empty">还没有一段连续几天都舍不得断的聊天</div>';
 
   // ── 第二幕：纵向柱阵（前八名）。最高柱 30mm，最矮也留 3mm。 ──
-  const champMsg = messageTop[0];
+  const topBars = messageTop.slice(0, 8);
+  const champMsg = topBars[0];
   const vol = champMsg
     ? `<div class="fr-vol">
          <div class="fr-vol-champ">
@@ -1281,8 +1502,8 @@ function friendsSlide(data: Record<string, unknown>, inlinedAsset: AssetLookup):
            </div>
            <div class="fr-vol-name">${escapeHtml(champMsg.peerName)}</div>
          </div>
-         <div class="fr-stacks">
-           ${messageTop
+         <div class="fr-stacks" style="grid-template-columns:repeat(${topBars.length}, minmax(0, 1fr))">
+           ${topBars
              .map((entry, index) => {
                const h = Math.max(
                  3,
@@ -1405,8 +1626,8 @@ function openersSlide(data: Record<string, unknown>, inlinedAsset: AssetLookup):
       <span>${escapeHtml(reportEraLabel(year))} / 谁先开口</span>
       <span class="op-kicker-meta">${fmt(peerCount)} 位朋友 / ${fmt(totalStarts)} 场开场</span>
     </div>
-    <div class="op-lede">${escapeHtml(reportTimePhrase(year))}，你鼓起勇气发起了 <b>${fmt(
-      selfStarts,
+    <div class="op-lede">${escapeHtml(reportTimePhrase(year))}，你们一共开启了 <b>${fmt(
+      totalStarts,
     )}</b> 场聊天，其中</div>
     <div class="op-punch">
       <span class="op-num">${selfPct}</span>
@@ -1505,12 +1726,14 @@ function exportPulse(hourly: number[], peakHour: number): string {
   const top = 14;
   const bottom = 12;
   const max = Math.max(1, ...hourly);
-  const xs = (hour: number): number => (hour / 23) * W;
+  const xs = (hour: number): number => ((hour + 0.5) / 24) * W;
   const ys = (count: number): number => H - bottom - (count / max) * (H - top - bottom);
   const points = hourly.map((count, hour) => [xs(hour), ys(count)] as const);
   const smooth = smoothExportPath(points);
   const line = `M ${smooth}`;
-  const area = `M 0 ${H - bottom} L 0 ${ys(hourly[0] ?? 0)} ${smooth} L ${W} ${H - bottom} Z`;
+  const firstX = xs(0);
+  const lastX = xs(Math.max(0, hourly.length - 1));
+  const area = `M ${firstX} ${H - bottom} L ${firstX} ${ys(hourly[0] ?? 0)} ${smooth} L ${lastX} ${H - bottom} Z`;
   const peakX = xs(peakHour);
   const peakY = ys(hourly[peakHour] ?? 0);
   return `<svg class="rh-pulse-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="一天 24 小时发出的消息曲线">
@@ -2005,9 +2228,11 @@ function echoSlide(data: Record<string, unknown>): string {
         )}</b> 条重复</span>
       </div>
       <p class="ec-lede">${era}，${
-        featured
-          ? `有一句话你跟着接了 ${fmt(Number(featured.count ?? 0))} 次——`
-          : '你们还没有聊到齐声。'
+        !featured
+          ? '你们还没有聊到齐声。'
+          : mineFeatured
+            ? `有一轮齐声连着响了 ${fmt(Number(featured.count ?? 0))} 次，你也跟着接了一句——`
+            : `群里有一句话被大家连着接了 ${fmt(Number(featured.count ?? 0))} 次——`
       }</p>
       ${body}
       <div class="ec-band">
@@ -2020,14 +2245,48 @@ function echoSlide(data: Record<string, unknown>): string {
     </div>${slideFoot(`${reportPeriodLabel(year)} / ECHO`)}`;
 }
 
+/** 群头像（静态产物内联版）：有图画群头像，否则首字圆牌。 */
+function groupAvatarImg(
+  inlinedAsset: AssetLookup,
+  groupCode: unknown,
+  groupName: string,
+  cls: string,
+): string {
+  const initial = Array.from(groupName)[0] ?? '群';
+  const url = reportGroupAvatarUrl(groupCode);
+  const src = url ? inlinedAsset(url) : null;
+  if (!src) return `<span class="avatar ${cls}">${escapeHtml(initial)}</span>`;
+  return `<img class="avatar ${cls}" src="${src}" alt="">`;
+}
+
+/** 紧凑周曲线柱阵（最多 26/53 柱，用于我的主场卡片）。 */
+function homeSparkHtml(weekly: number[], maxBars: number): string {
+  if (!Array.isArray(weekly) || weekly.length === 0) return '';
+  let series = weekly.map((n) => Math.max(0, Number(n) || 0));
+  if (series.length > maxBars) {
+    const step = series.length / maxBars;
+    series = Array.from({ length: maxBars }, (_, i) => {
+      const start = Math.floor(i * step);
+      const end = Math.max(start + 1, Math.floor((i + 1) * step));
+      let sum = 0;
+      for (let j = start; j < end; j++) sum += series[j] ?? 0;
+      return sum;
+    });
+  }
+  const peak = Math.max(1, ...series);
+  return series
+    .map((count) => {
+      const pct = count === 0 ? 8 : Math.round(16 + (count / peak) * 84);
+      return `<span class="hm-spark-bar${count === 0 ? ' is-empty' : ''}" style="height:${pct}%"></span>`;
+    })
+    .join('');
+}
+
 /**
- * 我的主场页的导出版。
- *
- * 屏幕版飘在后面的词云动画进不了自包含 HTML，因此这一版把排印钉死在静态上：
- * 群名 + 巨数占住视觉中心，等级 / 头衔 / 群规模作为发丝线分隔的小签名收在
- * 页底，五颗高频话题词排成一句可读的话。数据与屏幕版同源，不做二次统计。
+ * 我的主场页的导出版 —— 与屏幕版 8 群轮盘同步，消费 `data.groups`（最多 8 群），
+ * 淘汰废弃的「单冠军群 + top.topics」旧模板。冠军群居首展开，其余 2–8 名排成紧凑榜单。
  */
-function homeSlide(data: Record<string, unknown>): string {
+function homeSlide(data: Record<string, unknown>, inlinedAsset: AssetLookup): string {
   const year = Number(data.year ?? 0);
   const activeGroupCount = Number(data.activeGroupCount ?? 0);
   const groupSentTotal = Number(data.groupSentTotal ?? 0);
@@ -2041,10 +2300,40 @@ function homeSlide(data: Record<string, unknown>): string {
     levelName?: string;
     customTitle?: string;
     role?: string;
-    topics?: Array<{ word?: string; count?: number }>;
   } | null;
+  type GroupCard = {
+    groupCode?: string;
+    groupName?: string;
+    sentCount?: number;
+    totalCount?: number;
+    memberCount?: number;
+    weekly?: number[];
+  };
+  const rawGroups =
+    Array.isArray(data.groups) && data.groups.length > 0
+      ? (data.groups as GroupCard[])
+      : top
+        ? [
+            {
+              groupCode: top.groupCode ?? '',
+              groupName: top.groupName,
+              sentCount: top.sentCount ?? 0,
+              totalCount: top.groupTotal ?? 0,
+              memberCount: top.memberCount ?? 0,
+              weekly: [],
+            },
+          ]
+        : [];
+  const cards = rawGroups.slice(0, 8).map((card) => ({
+    groupCode: String(card.groupCode ?? ''),
+    groupName: String(card.groupName || card.groupCode || '未命名群聊'),
+    sentCount: Number(card.sentCount ?? 0),
+    totalCount: Number(card.totalCount ?? 0),
+    memberCount: Number(card.memberCount ?? 0),
+    weekly: Array.isArray(card.weekly) ? card.weekly.map((n) => Number(n) || 0) : [],
+  }));
 
-  if (!top) {
+  if (cards.length === 0) {
     return `${slideOpen('群', year)}
       <div class="hm">
         <div class="hm-kicker"><span>${escapeHtml(reportEraLabel(year))} / 我的主场</span></div>
@@ -2052,57 +2341,41 @@ function homeSlide(data: Record<string, unknown>): string {
       </div>${slideFoot(`${reportPeriodLabel(year)} / HOME`)}`;
   }
 
-  const name = String(top.groupName ?? top.groupCode ?? '这个群');
-  const count = Number(top.sentCount ?? 0);
-  const memberLevel = Number(top.memberLevel ?? 0);
-  const memberCount = Number(top.memberCount ?? 0);
-  const levelName = String(top.levelName ?? '');
-  const customTitle = String(top.customTitle ?? '');
-  const role = String(top.role ?? 'member');
-  const share = groupSentTotal > 0 ? Math.round((count / groupSentTotal) * 100) : 0;
-
-  const sig: Array<{ label: string; value: string; note: string }> = [];
-  if (memberLevel > 0) {
-    sig.push({ label: '群等级', value: `LV.${memberLevel}`, note: levelName });
+  const champ = cards[0]!;
+  const champShare = groupSentTotal > 0 ? Math.round((champ.sentCount / groupSentTotal) * 100) : 0;
+  const badges: string[] = [];
+  if (top && (!champ.groupCode || top.groupCode === champ.groupCode)) {
+    if (Number(top.memberLevel ?? 0) > 0) {
+      badges.push(`LV.${Number(top.memberLevel)}${top.levelName ? ` · ${top.levelName}` : ''}`);
+    }
+    if (top.customTitle) badges.push(top.customTitle);
+    else if (top.role === 'owner') badges.push('群主');
+    else if (top.role === 'admin') badges.push('管理员');
   }
-  if (customTitle) {
-    sig.push({ label: '群头衔', value: customTitle, note: '' });
-  } else if (role === 'owner' || role === 'admin') {
-    sig.push({ label: '群头衔', value: role === 'owner' ? '群主' : '管理员', note: '' });
-  }
-  if (memberCount > 0) {
-    sig.push({ label: '群成员', value: fmt(memberCount), note: '人' });
-  }
-  const sigHtml =
-    sig.length > 0
-      ? `<p class="hm-sig">${sig
-          .map(
-            (item) =>
-              `<span class="hm-sig-item"><i>${escapeHtml(item.label)}</i><b>${escapeHtml(
-                item.value,
-              )}</b>${item.note ? `<em>${escapeHtml(item.note)}</em>` : ''}</span>`,
-          )
-          .join('')}</p>`
+  const champSpark = homeSparkHtml(champ.weekly, 52);
+  const restCards = cards.slice(1);
+  const restHtml =
+    restCards.length > 0
+      ? `<ol class="hm-list">${restCards
+          .map((card, index) => {
+            const share =
+              groupSentTotal > 0 ? Math.round((card.sentCount / groupSentTotal) * 100) : 0;
+            const spark = homeSparkHtml(card.weekly, 24);
+            return `<li class="hm-row">
+              <span class="hm-row-rank">${String(index + 2).padStart(2, '0')}</span>
+              ${groupAvatarImg(inlinedAsset, card.groupCode, card.groupName, 'hm-row-face')}
+              <span class="hm-row-info">
+                <span class="hm-row-name">${escapeHtml(card.groupName)}</span>
+                <span class="hm-row-sub">${
+                  card.memberCount > 0 ? `${fmt(card.memberCount)} 位成员` : '群聊主场'
+                }</span>
+              </span>
+              <span class="hm-row-spark">${spark}</span>
+              <span class="hm-row-stat"><b>${fmt(card.sentCount)} 条</b><i>占群聊 ${share}%</i></span>
+            </li>`;
+          })
+          .join('')}</ol>`
       : '';
-
-  const topics = (top.topics ?? []).slice(0, 5);
-  const topicsHtml =
-    topics.length > 0
-      ? `<div class="hm-topics">
-          <p class="hm-topics-in">${escapeHtml(reportTimePhrase(year))}，这里的人都在聊</p>
-          <p class="hm-topics-words">
-            ${topics
-              .map(
-                (topic, rank) =>
-                  `<span class="hm-topic rank-${rank}">${escapeHtml(String(topic.word ?? ''))}</span>`,
-              )
-              .join('')}
-          </p>
-        </div>`
-      : '';
-
-  const width = [...name].reduce((sum, char) => sum + (/\p{Script=Han}/u.test(char) ? 1 : 0.62), 0);
-  const nameClass = width > 11 ? ' xl' : width > 7 ? ' long' : '';
 
   return `${slideOpen('群', year)}
     <div class="hm">
@@ -2112,18 +2385,35 @@ function homeSlide(data: Record<string, unknown>): string {
           groupSentTotal,
         )}</b> 条群消息</span>
       </div>
-      <p class="hm-lede">${escapeHtml(reportNarrativeEra(year))}，你把最多的话，留给了一个地方——</p>
-      <h2 class="hm-name${nameClass}">${escapeHtml(name)}</h2>
-      <p class="hm-countline">
-        <span class="hm-count">${fmt(count)}</span>
-        <span class="hm-unit"><b>条</b><i>消息</i></span>
-      </p>
-      <p class="hm-share"><i aria-hidden></i>${
-        share >= 95 ? '你的群消息，几乎都落在这里' : `占你全部群消息的 ${share}%`
-      }<i aria-hidden></i></p>
-      ${sigHtml}
-      ${topicsHtml}
-      <p class="hm-mood">${fmt(count)} 次开口，次次都有人接。热闹从来不是噪音—— 是有人一直在，把你的话稳稳接住。</p>
+      <p class="hm-lede">${escapeHtml(reportNarrativeEra(year))}，你把最多的话，留给了这些地方——</p>
+      <div class="hm-champ">
+        <div class="hm-champ-top">
+          ${groupAvatarImg(inlinedAsset, champ.groupCode, champ.groupName, 'hm-champ-face')}
+          <div class="hm-champ-title">
+            <div class="hm-champ-rank">NO.01 主场群</div>
+            <h2 class="hm-champ-name">${escapeHtml(champ.groupName)}</h2>
+          </div>
+          <div class="hm-champ-numbox">
+            <span class="hm-champ-num">${fmt(champ.sentCount)}</span>
+            <span class="hm-champ-unit">条发言</span>
+          </div>
+        </div>
+        ${champSpark ? `<div class="hm-champ-spark">${champSpark}</div>` : ''}
+        <div class="hm-champ-meta">
+          <span>${
+            champShare >= 95 ? '你的群消息，几乎都落在这里' : `占全部群发言的 ${champShare}%`
+          }${champ.memberCount > 0 ? ` · ${fmt(champ.memberCount)} 位成员` : ''}</span>
+          ${
+            badges.length > 0
+              ? `<span class="hm-champ-badges">${badges
+                  .map((b) => `<span class="hm-badge">${escapeHtml(b)}</span>`)
+                  .join('')}</span>`
+              : ''
+          }
+        </div>
+      </div>
+      ${restHtml}
+      <p class="hm-mood">热闹从来不是噪音——总有几个地方，把你的每一句开口稳稳接住。</p>
     </div>${slideFoot(`${reportPeriodLabel(year)} / HOME`)}`;
 }
 
@@ -2263,12 +2553,12 @@ function mateSlide(data: Record<string, unknown>, inlinedAsset: AssetLookup): st
   const more = (data.more ?? []) as Array<{
     uid?: string;
     uin?: string;
+    peerUin?: string;
     name?: string;
     sharedCount?: number;
     score?: number;
     groups?: Array<{ groupCode?: string; groupName?: string }>;
   }>;
-  const initial = (name: string): string => Array.from(name)[0] ?? '?';
   const fmtScore = (value: number): string =>
     value >= 100 ? fmt(Math.round(value)) : value.toFixed(value >= 10 ? 1 : 2);
   const nameClass = (name: string): string => {
@@ -2283,23 +2573,20 @@ function mateSlide(data: Record<string, unknown>, inlinedAsset: AssetLookup): st
     const angle = index * 45;
     return `<i class="mt-dot" style="transform: rotate(${angle}deg) translateY(-79mm) rotate(${-angle}deg)"></i>`;
   }).join('');
-  const crests = (top?.groups ?? [])
-    .slice(0, 5)
+  const shownGroups = (top?.groups ?? []).slice(0, 5);
+  const crests = shownGroups
     .map((group, index) =>
       groupCrestImg(inlinedAsset, group.groupCode, String(group.groupName ?? ''), index),
     )
     .join('');
+  const extraGroups = Math.max(0, Number(top?.sharedCount ?? 0) - shownGroups.length);
   const crestsPlus =
-    (top?.sharedCount ?? 0) > (top?.groups ?? []).length
-      ? `<span class="mt-crest-plus">+${fmt(
-          Number(top?.sharedCount ?? 0) - (top?.groups ?? []).length,
-        )}</span>`
-      : '';
+    extraGroups > 0 ? `<span class="mt-crest-plus">+${fmt(extraGroups)}</span>` : '';
   const moreHtml = more
     .map(
       (candidate, index) => `<li class="mt-other">
         <span class="mt-other-rank">${String(index + 2).padStart(2, '0')}</span>
-        <span class="mt-mini">${escapeHtml(initial(String(candidate.name ?? '')))}</span>
+        ${avatarImg(inlinedAsset, candidate.uin ?? candidate.peerUin, String(candidate.name ?? ''), 'mt-mini')}
         <span class="mt-other-name">${escapeHtml(String(candidate.name ?? ''))}</span>
         <b class="mt-other-val">${fmt(Number(candidate.sharedCount ?? 0))}</b>
         <i class="mt-other-unit">个群</i>
@@ -2420,7 +2707,7 @@ function qzoneDay(sec: number, withYear: boolean): string {
 }
 
 /** QQ 空间回忆页的导出版。 */
-function qzoneSlide(data: Record<string, unknown>): string {
+function qzoneSlide(data: Record<string, unknown>, inlinedAsset: AssetLookup): string {
   const year = Number(data.year ?? 0);
   const allTime = isAllTimeYear(year);
   const gallery = (data.gallery ?? []) as Array<{
@@ -2442,22 +2729,30 @@ function qzoneSlide(data: Record<string, unknown>): string {
   const firstYear = Number(data.firstPostTime ?? 0)
     ? `${reportCalendarParts(new Date(Number(data.firstPostTime) * 1000)).year} 年`
     : '';
+  const coverOf = (post: (typeof gallery)[number] | undefined): string =>
+    post?.images?.[0] || post?.videoCover || '';
   const frames = gallery
     .slice(0, 8)
     .map((post) => {
+      const cover = coverOf(post);
+      const thumb = cover ? inlinedAsset(reportAlbumMediaUrl(cover)) : null;
       const tags: string[] = [];
-      if ((post.images?.length ?? 0) > 0) tags.push('图');
+      if (!thumb && (post.images?.length ?? 0) > 0) tags.push('图');
       if (post.hasVideo) tags.push('影');
       if (post.likeCount) tags.push(`♥${fmt(post.likeCount)}`);
       const date = qzoneDay(Number(post.time ?? 0), allTime);
-      return `<div class="qz-frame"><span class="qz-frame-date">${escapeHtml(
+      return `<div class="qz-frame${thumb ? '' : ' is-text-only'}">${
+        thumb ? `<img class="qz-frame-thumb" src="${thumb}" alt="">` : ''
+      }<div class="qz-frame-body"><span class="qz-frame-date">${escapeHtml(
         date,
       )}</span>${tags.length > 0 ? `<span class="qz-frame-tag">${tags.join(' ')}</span>` : ''}<p class="qz-frame-text">${escapeHtml(
         qzoneQuote(post.content),
-      )}</p></div>`;
+      )}</p></div></div>`;
     })
     .join('');
 
+  const gemCover = highlight?.post ? coverOf(highlight.post) : '';
+  const gemThumb = gemCover ? inlinedAsset(reportAlbumMediaUrl(gemCover)) : null;
   const gem = highlight?.post
     ? `<div class="qz-gem">
         <div class="qz-gem-copy">
@@ -2467,9 +2762,18 @@ function qzoneSlide(data: Record<string, unknown>): string {
             qzoneDay(Number(highlight.post.time ?? 0), allTime),
           )}，<b>${fmt(Number(highlight.count ?? 0))}</b> ${highlight.metric === 'like' ? '次赞' : '条评论'}</p>
         </div>
-        <div class="qz-gem-mark" aria-hidden>”</div>
+        ${
+          gemThumb
+            ? `<div class="qz-gem-cover"><img src="${gemThumb}" alt=""></div>`
+            : '<div class="qz-gem-mark" aria-hidden>”</div>'
+        }
       </div>`
     : '';
+
+  const moodText =
+    highlight && Number(highlight.count ?? 0) > 0
+      ? '每一条写下的瞬间，都替你收着那年那天的光景与回响。'
+      : '无论热闹还是安静，它们都一直替你收着——那年那天的你。';
 
   return `${slideOpen('忆', year)}
     <div class="qz">
@@ -2484,7 +2788,7 @@ function qzoneSlide(data: Record<string, unknown>): string {
         <span class="qz-count">${fmt(Number(data.total ?? 0))}</span>
         <span class="qz-unit"><b>条</b><i>写下的说说</i></span>
       </div>
-      <p class="qz-mood">它们没等来多少点赞，却一直替你收着——那年那天的你。</p>
+      <p class="qz-mood">${escapeHtml(moodText)}</p>
       ${gem}
       ${
         frames
@@ -2503,6 +2807,23 @@ function devicesSlide(data: Record<string, unknown>): string {
   const c2cTotal = Number(data.c2cTotal ?? 0);
   const groupTotal = Number(data.groupTotal ?? 0);
   const botTotal = Number(data.botTotal ?? 0);
+  const botBySource = (data.botBySource ?? null) as Record<string, unknown> | null;
+  const botSourceSummary = botBySource
+    ? [
+        Number(botBySource['third-party'] ?? 0) > 0
+          ? `第三方 ${fmt(Number(botBySource['third-party']))}`
+          : '',
+        Number(botBySource.xiaoq ?? 0) > 0 ? `小Q ${fmt(Number(botBySource.xiaoq))}` : '',
+        Number(botBySource['official-other'] ?? 0) > 0
+          ? `其他官方 ${fmt(Number(botBySource['official-other']))}`
+          : '',
+        Number(botBySource['unknown-bot'] ?? 0) > 0
+          ? `未知来源 ${fmt(Number(botBySource['unknown-bot']))}`
+          : '',
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    : '';
   const friendTotal = Number(data.friendTotal ?? 0);
   const multiDeviceFriendCount = Number(data.multiDeviceFriendCount ?? 0);
   const clusters = Array.isArray(data.clusters)
@@ -2576,8 +2897,8 @@ function devicesSlide(data: Record<string, unknown>): string {
     clusterTotal > 0
       ? `<div class="dv-group">
           <div class="dv-group-head">
-            <b>本地消息特征分布</b>
-            <span>私聊 ${fmt(c2cTotal)} 条，群聊 ${fmt(groupTotal)} 条</span>
+            <b>私聊消息特征分布</b>
+            <span>${fmt(c2cTotal)} 条私聊纯文本</span>
           </div>
           ${clusters
             .map((item) => {
@@ -2605,17 +2926,17 @@ function devicesSlide(data: Record<string, unknown>): string {
         <div class="dv-word">${escapeHtml(heroLabel)}</div>
         <div class="dv-share-line">
           <span class="dv-share">${pct(heroShareRaw)}</span>
-          <span class="dv-sub">${liveTotal > 0 ? `完整模式实时记录（${fmt(liveTotal)} 条人类消息）` : `本地消息特征参考（${fmt(clusterTotal)} 条消息）`}</span>
+          <span class="dv-sub">${liveTotal > 0 ? `完整模式实时记录（${fmt(liveTotal)} 条人类消息）` : `私聊特征参考（${fmt(clusterTotal)} 条消息）`}</span>
         </div>
-        <p class="dv-note">${liveTotal > 0 ? '实时记录源自完整模式接收的消息构建号；本地特征参考基于收到的纯文本与群引用回复，两套数据分开统计。' : '依据收到的私聊纯文本、群纯文本与引用回复特征推断，不区分具体桌面系统或 iPhone / iPad。'}</p>
+        <p class="dv-note">${liveTotal > 0 ? '实时记录与私聊推测分开计算。群聊线索不计入私聊占比。' : '根据收到的私聊纯文本推测平台。群聊线索不计入占比。'}</p>
       </div>
       ${liveSection}
       ${clusterSection}
       ${
         clusterTotal > 0 || botTotal > 0
           ? `<div class="dv-band">
-              ${clusterTotal > 0 ? `<div class="dv-cell"><span class="dv-dt">私聊参考</span><span class="dv-dd"><b>${fmt(c2cTotal)}</b><i>条</i></span></div><div class="dv-cell"><span class="dv-dt">群聊参考</span><span class="dv-dd"><b>${fmt(groupTotal)}</b><i>条</i></span></div><div class="dv-cell"><span class="dv-dt">多端活跃好友</span><span class="dv-dd"><b>${fmt(multiDeviceFriendCount)}</b><i>位</i></span></div>` : ''}
-              ${botTotal > 0 ? `<div class="dv-cell"><span class="dv-dt">已单列机器人消息</span><span class="dv-dd"><b>${fmt(botTotal)}</b><i>条</i></span></div>` : ''}
+              ${clusterTotal > 0 ? `<div class="dv-cell"><span class="dv-dt">私聊参考</span><span class="dv-dd"><b>${fmt(c2cTotal)}</b><i>条</i></span></div><div class="dv-cell"><span class="dv-dt">群聊设备线索</span><span class="dv-dd"><b>${fmt(groupTotal)}</b><i>条</i></span></div><div class="dv-cell"><span class="dv-dt">多端活跃好友</span><span class="dv-dd"><b>${fmt(multiDeviceFriendCount)}</b><i>位</i></span></div>` : ''}
+              ${botTotal > 0 ? `<div class="dv-cell"><span class="dv-dt">已单列机器人消息</span><span class="dv-dd"><b>${fmt(botTotal)}</b><i>条</i></span>${botSourceSummary ? `<span class="dv-sub">${escapeHtml(botSourceSummary)}</span>` : ''}</div>` : ''}
             </div>`
           : ''
       }
@@ -2641,13 +2962,14 @@ export type AssetInliner = (url: string) => Promise<string | null>;
 
 type AssetLookup = (url: string | null | undefined) => string | null;
 
-/** 每次导出持有自己的图片快照，并限制并发读取与 base64 解码。 */
+/** 每次导出持有自己的图片与字体快照，并限制并发读取与 base64 解码。 */
 export async function preloadReportAssets(
   slides: ExportSlide[],
   resolve: AssetInliner,
   isCurrent: () => boolean = () => true,
+  options?: Pick<ReportHtmlOptions, 'reportFontId' | 'selfUin' | 'selfAvatarUrl'>,
 ): Promise<Map<string, string>> {
-  const urls = collectAssetUrls(slides).values();
+  const urls = collectAssetUrls(slides, options).values();
   const assets = new Map<string, string>();
   async function load() {
     while (isCurrent()) {
@@ -2657,7 +2979,7 @@ export async function preloadReportAssets(
         const value = await resolve(next.value);
         if (value) assets.set(next.value, value);
       } catch {
-        // 单张图片失败时保留文字版。
+        // 单张图片或单个字体失败时保留退化版。
       }
     }
   }
@@ -2665,10 +2987,99 @@ export async function preloadReportAssets(
   return assets;
 }
 
-function collectAssetUrls(slides: ExportSlide[]): string[] {
-  return collectReportAssetUrls(
-    slides.map((slide) => ({ pageId: slide.page.id, data: slide.data })),
+/** 收集本次导出需要内联的字体 ID（全局选中字体 + 装扮页主角/展柜字体）。 */
+function collectExportFontIds(slides: ExportSlide[], reportFontId?: number): number[] {
+  const ids = new Set<number>();
+  if (reportFontId && reportFontId > 0) ids.add(reportFontId);
+  for (const slide of slides) {
+    if (slide.page.id !== 'dress') continue;
+    const data = (slide.data ?? {}) as Record<string, unknown>;
+    const outfits = (data.outfits ?? []) as Array<{ fontId?: number }>;
+    if (Number(outfits[0]?.fontId) > 0) ids.add(Number(outfits[0]!.fontId));
+    const fontItems = ((data.font as { items?: Array<{ itemId?: number }> } | undefined)?.items ??
+      []) as Array<{ itemId?: number }>;
+    for (const item of fontItems.slice(0, 5)) {
+      if (Number(item.itemId) > 0) ids.add(Number(item.itemId));
+    }
+  }
+  return [...ids];
+}
+
+function collectAssetUrls(
+  slides: ExportSlide[],
+  options?: Pick<ReportHtmlOptions, 'reportFontId' | 'selfUin' | 'selfAvatarUrl'>,
+): string[] {
+  const urls = new Set<string>(
+    collectReportAssetUrls(slides.map((slide) => ({ pageId: slide.page.id, data: slide.data }))),
   );
+  for (const fontId of collectExportFontIds(slides, options?.reportFontId)) {
+    urls.add(reportDressFontUrl(fontId));
+  }
+  const resolvedSelfAvatar = options?.selfAvatarUrl || reportAvatarUrl(options?.selfUin);
+  for (const slide of slides) {
+    const data = (slide.data ?? {}) as Record<string, unknown>;
+    if (slide.page.id === 'dress' && resolvedSelfAvatar) {
+      urls.add(resolvedSelfAvatar);
+    } else if (slide.page.id === 'home') {
+      const groups = (data.groups ?? []) as Array<{ groupCode?: unknown }>;
+      for (const group of groups.slice(0, 8)) {
+        const url = reportGroupAvatarUrl(group.groupCode);
+        if (url) urls.add(url);
+      }
+      const topCode = (data.top as { groupCode?: unknown } | null)?.groupCode;
+      const topUrl = reportGroupAvatarUrl(topCode);
+      if (topUrl) urls.add(topUrl);
+    } else if (slide.page.id === 'mate') {
+      const more = (data.more ?? []) as Array<{ uin?: unknown; peerUin?: unknown }>;
+      for (const item of more) {
+        const url = reportAvatarUrl(item.uin ?? item.peerUin);
+        if (url) urls.add(url);
+      }
+    } else if (slide.page.id === 'qzone') {
+      const gallery = (data.gallery ?? []) as Array<{
+        images?: string[];
+        videoCover?: string;
+      }>;
+      const highlightPost = (
+        data.highlight as { post?: { images?: string[]; videoCover?: string } } | null
+      )?.post;
+      const addCover = (post?: { images?: string[]; videoCover?: string }) => {
+        const cover = post?.images?.[0] || post?.videoCover || '';
+        const url = cover ? reportAlbumMediaUrl(cover) : '';
+        if (url) urls.add(url);
+      };
+      addCover(highlightPost);
+      for (const post of gallery.slice(0, 8)) addCover(post);
+    }
+  }
+  return [...urls];
+}
+
+/** 为所有已内联的自定义字体生成 @font-face 与全局主字体覆写样式。 */
+function buildInlinedFontCss(
+  slides: ExportSlide[],
+  inlinedAsset: AssetLookup,
+  reportFontId?: number,
+): string {
+  const fontIds = collectExportFontIds(slides, reportFontId);
+  const rules: string[] = [];
+  for (const id of fontIds) {
+    const uri = inlinedAsset(reportDressFontUrl(id));
+    if (!uri) continue;
+    rules.push(
+      `@font-face { font-family: "${exportFontFamily(id)}"; src: url("${uri}"); font-display: block; }`,
+    );
+  }
+  if (reportFontId && reportFontId > 0 && inlinedAsset(reportDressFontUrl(reportFontId))) {
+    const family = exportFontFamily(reportFontId);
+    rules.push(`:root {
+      --serif: "${family}", "Playfair Display", Georgia, "Noto Serif CJK SC", "Noto Serif SC",
+        "Source Han Serif SC", "Songti SC", SimSun, "Times New Roman", serif;
+      --sans: "${family}", ui-sans-serif, system-ui, -apple-system, "Segoe UI", "PingFang SC",
+        "Microsoft YaHei", sans-serif;
+    }`);
+  }
+  return rules.length > 0 ? `\n  ${rules.join('\n  ')}` : '';
 }
 
 /**
@@ -2676,31 +3087,34 @@ function collectAssetUrls(slides: ExportSlide[]): string[] {
  * 由每页数据里的 `year` 自证，与屏幕版共用 `@weq/service/report-time`。
  *
  * 传了 `assets`（先 preloadReportAssets 预热过）时，装扮页画真实气泡贴图、
- * 人物页画真实头像（data URI 内联）；否则维持纯排印的退化版。
+ * 字体样本与用户选中的自定义字体、人物/群聊/空间画真实图片（data URI 内联）；
+ * 否则维持纯排印的退化版。
  */
 export function buildReportHtml(
   year: number,
   slides: ExportSlide[],
   assets?: ReadonlyMap<string, string>,
+  options?: ReportHtmlOptions,
 ): string {
   const inlinedAsset: AssetLookup = (url) => (url ? (assets?.get(url) ?? null) : null);
+  const fontCss = buildInlinedFontCss(slides, inlinedAsset, options?.reportFontId);
   const body = slides
     .map((slide) => {
       const data = (slide.data ?? {}) as Record<string, unknown>;
       if (slide.page.id === 'overview') return overviewSlide(data);
-      if (slide.page.id === 'dress') return dressSlide(data, inlinedAsset);
+      if (slide.page.id === 'dress') return dressSlide(data, inlinedAsset, options);
       if (slide.page.id === 'spark') return sparkSlide(data);
       if (slide.page.id === 'friends') return friendsSlide(data, inlinedAsset);
       if (slide.page.id === 'openers') return openersSlide(data, inlinedAsset);
       if (slide.page.id === 'rhythm') return rhythmSlide(data);
       if (slide.page.id === 'voice') return voiceSlide(data, inlinedAsset);
-      if (slide.page.id === 'home') return homeSlide(data);
+      if (slide.page.id === 'home') return homeSlide(data, inlinedAsset);
       if (slide.page.id === 'at') return atSlide(data);
       if (slide.page.id === 'poke') return pokeSlide(data, inlinedAsset);
       if (slide.page.id === 'echo') return echoSlide(data);
       if (slide.page.id === 'months') return monthsSlide(data, inlinedAsset);
       if (slide.page.id === 'mate') return mateSlide(data, inlinedAsset);
-      if (slide.page.id === 'qzone') return qzoneSlide(data);
+      if (slide.page.id === 'qzone') return qzoneSlide(data, inlinedAsset);
       if (slide.page.id === 'devices') return devicesSlide(data);
       if (slide.page.id === 'end') return endSlide(data);
       return genericSlide(slide, year);
@@ -2712,7 +3126,7 @@ export function buildReportHtml(
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escapeHtml(reportDocumentTitle(year))}</title>
-<style>${CSS}${INTERACTIVE_CSS}</style>
+<style>${CSS}${fontCss}${INTERACTIVE_CSS}</style>
 </head>
 <body>
 ${body}

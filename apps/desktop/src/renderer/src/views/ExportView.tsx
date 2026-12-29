@@ -68,6 +68,7 @@ import { SingleSelectPicker } from './export/SingleSelectPicker';
 import { EmojiPackExportPane } from './export/EmojiPackExportPane';
 import { TaskList, type UiFailure, type UiLogLine, type UiTask } from './export/TaskList';
 import { CurrentTaskList, type TaskLayout } from '../components/tasks/CurrentTaskList';
+import type { CompactTaskFallbackPreview } from '../components/tasks/CompactTaskListShell';
 import { TaskDetailPage } from '../components/tasks/TaskDetailPage';
 import { TaskQuickActions } from '../components/tasks/TaskQuickActions';
 import { useStableAccountScopeKey } from '../hooks/useStableAccountScopeKey';
@@ -475,6 +476,8 @@ function ExportToolBody({
   taskTabRequest,
   onTaskTabRequestApplied,
   taskToolbarAction,
+  compactFallbackPreview,
+  onCompactLoadingChange,
   onNewSchedule,
   databaseTarget,
 }: {
@@ -485,6 +488,8 @@ function ExportToolBody({
   taskTabRequest?: TaskPanelTab;
   onTaskTabRequestApplied?: () => void;
   taskToolbarAction?: ReactNode;
+  compactFallbackPreview?: CompactTaskFallbackPreview;
+  onCompactLoadingChange?: (loading: boolean) => void;
   onNewSchedule?: () => void;
   initialSelection?: ContentSelection;
   databaseTarget?: DatabaseExportTarget;
@@ -541,6 +546,7 @@ function ExportToolBody({
     serverLocation,
     chooseServerLocation,
     binding: saveBinding,
+    bindingLoading: saveBindingLoading,
     isCurrent,
   } = useExportSavePolicy();
   const saveBindingScopeKey = useStableAccountScopeKey(
@@ -555,7 +561,9 @@ function ExportToolBody({
   }, [saveBinding?.expectedAccountUin, saveBinding?.expectedAccountConfigId]);
 
   const tasks = trpc.account.listExportTasks.useQuery();
-  const schedules = trpc.account.listSchedules.useQuery();
+  const schedules = trpc.account.listSchedules.useQuery(undefined, {
+    enabled: active && (surface === 'export' || taskLayout !== 'compact'),
+  });
 
   const [mode, setMode] = usePageState<ExportMode>(
     'export:mode',
@@ -2910,7 +2918,9 @@ function ExportToolBody({
                 exports={uiTasks}
                 exportError={tasks.error?.message}
                 exportErrorCause={tasks.error}
-                loadingExports={tasks.isLoading}
+                loadingExports={tasks.isLoading || saveBindingLoading}
+                compactLoadingPreview={compactFallbackPreview}
+                onCompactLoadingChange={onCompactLoadingChange}
                 onOpenClone={onOpenClone}
                 autoSelectId={autoSelectTaskId}
                 selection={visibleTaskTab === 'archived' ? archivedTaskSelection : taskSelection}

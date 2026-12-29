@@ -8,6 +8,7 @@ import {
   LogOut,
   MoreHorizontal,
   Trash2,
+  UserPlus,
   X,
   ListTodo,
   UserRoundX,
@@ -29,6 +30,7 @@ import { client, trpc } from '../../trpc/client';
 import { useQQAutoRefresh, useQQReadActivity } from '../../hooks/useQQAutoRefresh';
 import { GroupCategorySettings } from './GroupCategorySettings';
 import { GroupManagementRules } from './GroupManagementRules';
+import { GroupInvitationsDialog } from '../groupProfile/GroupInvitationsDialog';
 import '../../styles/group-management.css';
 import { ActionFeedback, ActionIcon } from './shared';
 import { useQQAction, useQQGroupPermissions, withQQAccountScope } from './shared.shared';
@@ -47,10 +49,34 @@ function GroupActionsBody({
   const exits = useGroupExitActions(a);
   const role = permissions.error ? null : permissions.data?.role;
   const exit = role === 'owner' ? exits.disband : role ? exits.leave : null;
+  const [invitationsAnchor, setInvitationsAnchor] = useState<HTMLElement | null>(null);
   return (
     <div key={groupId} className="weq-group-management">
       <GroupManagementRules groupId={groupId} canManage={canManage} />
+      <Card title="入群邀请记录" icon={<UserPlus />}>
+        <Row
+          label="查看成员由谁邀请入群及邀请过谁（基于本地记录）"
+          control={
+            <button
+              type="button"
+              className="weq-set-btn"
+              aria-label="查看入群邀请关系"
+              onClick={(event) => setInvitationsAnchor(event.currentTarget)}
+            >
+              查看邀请关系
+            </button>
+          }
+        />
+      </Card>
       <GroupCategorySettings groupId={groupId} canManage={canManage} action={a} />
+      {invitationsAnchor ? (
+        <GroupInvitationsDialog
+          groupCode={String(groupId)}
+          groupName={groupName}
+          anchor={invitationsAnchor}
+          onClose={() => setInvitationsAnchor(null)}
+        />
+      ) : null}
       {exit && (
         <Card title="其他操作" icon={<MoreHorizontal />}>
           <Row

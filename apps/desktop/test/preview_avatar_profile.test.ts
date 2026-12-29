@@ -43,7 +43,10 @@ it.each(['direct', 'group'] as const)(
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     const demo = createTemplateDemoData();
     const conversation = demo.conversations.find((item) => item.type === kind)!;
-    const peer = kind === 'direct' ? conversation.otherUser! : conversation.members[0]!;
+    const peer =
+      kind === 'direct'
+        ? conversation.otherUser!
+        : conversation.members.find((member) => member.id !== demo.user.id)!;
     const messages = [peer, demo.user].map((sender, index) => ({
       ...demo.messages[0]!,
       id: `preview-${index}`,

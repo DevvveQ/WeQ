@@ -2409,9 +2409,10 @@ button.group-info-heading {
 }
 
 .member-name-with-badge {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: 6px;
+  width: 100%;
   min-width: 0;
   max-width: 100%;
 }
@@ -2425,14 +2426,35 @@ button.group-info-heading {
   line-height: 1.2;
 }
 
-.group-info-member-row .member-name-with-badge > .member-badge {
+.weq-member-row-badges {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
   margin-inline-start: auto;
-  flex: 0 0 auto;
-  max-inline-size: min(48%, 10em);
+  min-inline-size: 0;
+  flex: 0 1 auto;
+  overflow: hidden;
+}
+
+.weq-member-row-badges:empty {
+  display: none;
+}
+
+.group-info-member-row .member-name-with-badge .member-badge {
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  max-inline-size: 8.5em;
+}
+
+.group-info-member-row .weq-member-row-badges:has(.weq-member-honor-badge) > .member-badge {
+  max-inline-size: 6em;
 }
 
 .group-info-member-row.has-sort-detail {
+  height: auto;
   min-height: 44px;
+  padding-block: 5px;
 }
 
 .group-info-member-actions .group-info-sort-button[data-active] {
@@ -2645,6 +2667,20 @@ html[data-theme='dark'] .member-role-badge.admin {
   min-height: 34px;
   gap: 8px;
   padding: 0 14px;
+}
+
+.group-info-panel .group-info-member-row.has-sort-detail,
+.group-info-panel .group-info-member-row.has-submeta {
+  height: auto;
+  min-height: 44px;
+  padding-top: 5px;
+  padding-bottom: 5px;
+}
+
+.group-info-panel .group-info-member-row.has-submeta.has-sort-detail {
+  min-height: 60px;
+  padding-top: 6px;
+  padding-bottom: 6px;
 }
 
 .group-info-panel .group-info-member-row::after {

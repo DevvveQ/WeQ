@@ -49,6 +49,17 @@ export function useContactNoticeUpdates(
             utils.account.getProfile.invalidate(),
             utils.account.getProfilesByUids.invalidate(),
             queryClient.invalidateQueries({ queryKey: ['contact-profile', uin, configId] }),
+            queryClient.invalidateQueries({ queryKey: ['contact-online-person', uin, configId] }),
+            queryClient.invalidateQueries({
+              predicate: ({ queryKey }) => {
+                if (queryKey[0] !== 'contact-cloud-name' || queryKey[2] !== 'user') return false;
+                const keyBinding = queryKey[1] as Partial<QQWriteBinding> | null | undefined;
+                return (
+                  keyBinding?.expectedAccountUin === uin &&
+                  keyBinding?.expectedAccountConfigId === configId
+                );
+              },
+            }),
           ]);
           onProfiles?.();
           continue;

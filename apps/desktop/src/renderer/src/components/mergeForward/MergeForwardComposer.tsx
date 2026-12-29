@@ -93,6 +93,7 @@ import { cn } from '../../im-template/template/classNames';
 import { dedupePersons, personKey, searchPeople } from './SenderPicker.shared';
 import { SenderPicker, type MfPerson } from './SenderPicker';
 import { MsgDressEditor } from './MsgDressEditor';
+import { useDevelopmentDressTools } from '../../hooks/useDevelopmentDressTools';
 import { moveCompositionNode } from './workspaceModel';
 import { NodeTimeInput } from './NodeTimeInput';
 import { ShowMessageSeqContext } from '../MessageProvenance.shared';
@@ -196,8 +197,12 @@ export function MergeForwardComposer({
   >(null);
   const [menu, setMenu] = useState<{ nodeId: string; x: number; y: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const developmentDressTools = useDevelopmentDressTools();
   /** 正在编辑装扮的节点 id（null = 没开卡片）。 */
   const [dressFor, setDressFor] = useState<string | null>(null);
+  useEffect(() => {
+    if (!developmentDressTools) setDressFor(null);
+  }, [developmentDressTools]);
   const [dragging, setDragging] = useState<string | null>(null);
   const [sortAt, setSortAt] = useState<number | null>(null);
   // 回到预览时收起编辑浮层，复用消息列表和滚动容器。
@@ -571,7 +576,7 @@ export function MergeForwardComposer({
                   </CompositionButton>
                 }
                 onOpen={() => startEdit(node, index)}
-                onEditDress={() => setDressFor(node.id)}
+                onEditDress={developmentDressTools ? () => setDressFor(node.id) : undefined}
                 onAvatar={() => setPickerFor({ kind: 'node', id: node.id })}
                 onContextMenu={(x, y) => setMenu({ nodeId: node.id, x, y })}
               />
@@ -621,7 +626,7 @@ export function MergeForwardComposer({
         ) : null}
       </div>
 
-      {dressFor ? (
+      {dressFor && developmentDressTools ? (
         <MsgDressEditor
           decoration={nodes.find((n) => n.id === dressFor)?.decoration}
           uin={nodes.find((n) => n.id === dressFor)?.sender?.uin}
@@ -754,7 +759,7 @@ function PreviewRow({
   onChangeTime: (time: number) => void;
   onChangeSeq: (seq: number | undefined) => void;
   onOpen: () => void;
-  onEditDress: () => void;
+  onEditDress?: () => void;
   onAvatar: () => void;
   onContextMenu: (x: number, y: number) => void;
   dragHandle?: ReactNode;
@@ -809,14 +814,16 @@ function PreviewRow({
       <CompositionButton type="button" className="weq-mf-row-edit" onClick={onOpen}>
         <Pencil size={12} /> 编辑
       </CompositionButton>
-      <CompositionButton
-        type="button"
-        className={cn('weq-mf-row-dress', node.decoration && 'is-on')}
-        title="编辑装扮（气泡 / 挂件 / 字体）"
-        onClick={onEditDress}
-      >
-        <Sparkles size={12} /> 装扮
-      </CompositionButton>
+      {onEditDress ? (
+        <CompositionButton
+          type="button"
+          className={cn('weq-mf-row-dress', node.decoration && 'is-on')}
+          title="编辑装扮（气泡 / 挂件 / 字体）"
+          onClick={onEditDress}
+        >
+          <Sparkles size={12} /> 装扮
+        </CompositionButton>
+      ) : null}
     </>
   );
   return (

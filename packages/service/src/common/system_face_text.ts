@@ -1,10 +1,14 @@
 import supplement from '../../../../resources/emoji/supplement.json';
 import catalog from '../../../../resources/emoji/emoji_config.json';
+import watchFaces from '../../../../resources/emoji/watch_faces.json';
 import { classicPanelFaces } from '../account/emoji_panel_catalog';
 
 const descriptions = new Map<string, string>(
   classicPanelFaces.map(([id, name]) => [id, `/${name}`]),
 );
+for (const { id, desc } of watchFaces) {
+  if (!descriptions.has(id)) descriptions.set(id, desc);
+}
 for (const { QSid, QDes } of catalog) descriptions.set(QSid, QDes);
 
 for (const { id, desc } of supplement) descriptions.set(id, desc);
@@ -31,7 +35,8 @@ export function bundledSystemFaceCatalog(): readonly {
       desc: QDes,
       hidden: QHide === '1',
     }))
-    .concat(supplement.map(({ id, desc, type }) => ({ id, desc, hidden: type === 5 })));
+    .concat(supplement.map(({ id, desc, type }) => ({ id, desc, hidden: type === 5 })))
+    .concat(watchFaces.map(({ id, desc }) => ({ id, desc, hidden: true })));
 }
 
 export function suppliedSystemFaceText(faceId: number | string, text?: string): string | undefined {

@@ -27,6 +27,29 @@ import type { VipInfo } from './vip';
 import type { SharedPreferenceOwner } from '../common/shared_preferences';
 import { DEFAULT_NOTIFICATION_EVENTS } from '../common/notification_settings';
 
+/** 允许持久化的 QQ 邮箱非敏感设备 Cookie 白名单（严禁写入任何会话/鉴权凭据）。 */
+export const MAIL_DEVICE_COOKIE_KEYS = new Set([
+  'qm_device_id',
+  'xm_device_id',
+  'xm_envid',
+  'xm_pcache',
+]);
+
+export function sanitizeMailDeviceCookies(
+  raw: Record<string, unknown> | undefined,
+): Record<string, string> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const clean: Record<string, string> = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (!MAIL_DEVICE_COOKIE_KEYS.has(key)) continue;
+    if (typeof value !== 'string') continue;
+    const trimmed = value.trim();
+    if (!trimmed || trimmed.length > 512 || /[;\r\n\0]/.test(trimmed)) continue;
+    clean[key] = trimmed;
+  }
+  return clean;
+}
+
 /**
  * A download rkey issued by QQ's OIDB service (`FetchDownloadRkeys`). Used
  * to authenticate CDN media downloads when a file isn't on disk locally.
@@ -96,6 +119,11 @@ export interface AccountConfig {
   mailShowUnread?: boolean;
   /** 后台邮箱查询间隔，单位分钟；旧配置默认一分钟。 */
   mailPollIntervalMinutes?: number;
+  /**
+   * QQ 邮箱非敏感设备标识 Cookie（仅白名单：`qm_device_id` / `xm_device_id` /
+   * `xm_envid` / `xm_pcache`），严禁写入 `sid` / `xm_skey` / `xm_ws` / `p_skey` 等会话凭据。
+   */
+  mailDeviceCookies?: Record<string, string>;
   /**
    * Stable record id derived from (uin, dataDir). Filename is
    * `<configId>.json`. Older configs written before this field existed fall
@@ -182,8 +210,12 @@ export interface AccountConfig {
   rkeys?: DownloadRkey[];
   /** Unix ms the rkeys were last refreshed. */
   rkeyUpdatedAt?: number;
+  /** 获取这份 rkeys 时对应的 QQ 进程 PID，供重启复用判断。 */
+  rkeyPid?: number;
   /** Latest clientkey harvested from the online instance (when 自动读取 QQ 内存 is on). */
   clientKey?: ClientKey;
+  /** 获取这份 clientKey 时对应的 QQ 进程 PID。 */
+  clientKeyPid?: number;
   /**
    * True for static / offline accounts opened from a directory of
    * already-decrypted (or SQLCipher-keyed) databases. Drives the
@@ -221,8 +253,14 @@ export interface AccountConfig {
    * 旧资料会把徽标又顶回来。有这个字段就以它的结论为准。
    */
   vipCheckedAt?: number;
+  /** 最近一次在线确认会员身份时对应的 QQ 进程 PID。 */
+  vipCheckedPid?: number;
   /** 当前账号在各群的入群特效及最近一次在线同步时间。 */
   groupJoinEffects?: { fetchedAt: number; groups: GroupJoinEffect[] };
+  /** 最近一次在线拉取首页个性装扮快照的时刻（unix ms）。 */
+  homeDressCheckedAt?: number;
+  /** 最近一次在线拉取首页个性装扮快照时对应的 QQ 进程 PID。 */
+  homeDressCheckedPid?: number;
   /** 首页个性装扮快照（挂件/名片/浮屏/个性标签 + 气泡/字体 id），在线注入后写入。 */
   homeDress?: {
     widgetUrl: string;
@@ -269,6 +307,11 @@ export interface AccountConfig {
      */
     callBgCheckedAt?: number;
   };
+  /**
+   * 最近一次在线发包序号水位（仅含 pid / last / updatedAt，无凭据）。
+   * 用于同 QQ 进程重启 WeQ 后单调续接发包序号，下线或换 pid 时清理。
+   */
+  packetSequence?: { pid: number; last: number; updatedAt: number };
   /**
    * QQ 频道（pd.qq.com）写接口的 turing 凭据缓存。
    *
@@ -552,30 +595,50 @@ export class AccountConfigService {
     });
   }
 
-  /** Replace the stored download rkeys (and stamp the refresh time). */
-  setRkeys(rkeys: DownloadRkey[]): void {
-    this.patch({ rkeys, rkeyUpdatedAt: Date.now() });
+  /** Replace the stored download rkeys (and stamp the refresh time / optional pid). */
+  setRkeys(rkeys: DownloadRkey[], pid?: number): void {
+    this.patch({
+      rkeys,
+      rkeyUpdatedAt: Date.now(),
+      ...(pid !== undefined ? { rkeyPid: pid } : {}),
+    });
     this.logger.info('stored download rkeys', {
       event: 'set-rkeys',
       count: rkeys.length,
       types: rkeys.map((r) => r.type),
+      ...(pid !== undefined ? { pid } : {}),
     });
   }
 
-  /** Replace the stored clientkey. */
-  setClientKey(clientKey: ClientKey): void {
-    this.patch({ clientKey });
+  /** Replace the stored clientkey (and optional pid). */
+  setClientKey(clientKey: ClientKey, pid?: number): void {
+    this.patch({
+      clientKey,
+      ...(pid !== undefined ? { clientKeyPid: pid } : {}),
+    });
     this.logger.info('stored client key', {
       event: 'set-client-key',
       ttlSeconds: clientKey.ttlSeconds,
       keyIndex: clientKey.keyIndex,
+      ...(pid !== undefined ? { pid } : {}),
     });
   }
 
-  /** Persist the home-dress snapshot (widget / card / screen / tags). */
-  setHomeDress(homeDress: AccountConfig['homeDress']): void {
-    this.patch({ homeDress });
-    this.logger.info('stored home dress snapshot', { event: 'set-home-dress' });
+  /** Persist the home-dress snapshot (widget / card / screen / tags) and check metadata. */
+  setHomeDress(
+    homeDress: AccountConfig['homeDress'],
+    checkedAt: number | null = Date.now(),
+    pid?: number,
+  ): void {
+    this.patch({
+      homeDress,
+      ...(checkedAt !== null ? { homeDressCheckedAt: checkedAt } : {}),
+      ...(pid !== undefined ? { homeDressCheckedPid: pid } : {}),
+    });
+    this.logger.info('stored home dress snapshot', {
+      event: 'set-home-dress',
+      ...(pid !== undefined ? { pid } : {}),
+    });
   }
 
   setGroupJoinEffects(groupJoinEffects: NonNullable<AccountConfig['groupJoinEffects']>): void {
@@ -589,14 +652,38 @@ export class AccountConfigService {
    * 同时记下 `vipCheckedAt`：它是「这次结论来自在线接口」的凭据，读取方据此
    * 决定要不要退回本地特权清单（见 {@link AccountConfig.vipCheckedAt}）。
    */
-  setVipInfo(vip: VipInfo | null, checkedAt = Date.now()): void {
-    this.patch({ vip: vip ?? undefined, vipCheckedAt: checkedAt });
+  setVipInfo(vip: VipInfo | null, checkedAt = Date.now(), pid?: number): void {
+    this.patch({
+      vip: vip ?? undefined,
+      vipCheckedAt: checkedAt,
+      ...(pid !== undefined ? { vipCheckedPid: pid } : {}),
+    });
     this.logger.info('stored account vip snapshot', {
       event: 'set-vip',
       tier: vip?.tier ?? null,
       year: vip?.year ?? null,
       level: vip?.level ?? null,
+      ...(pid !== undefined ? { pid } : {}),
     });
+  }
+
+  /** 记录或清空当前在线 QQ 进程的发包序号水位，供同 pid 重启后单调续接。 */
+  setPacketSequence(value: { pid: number; last: number; updatedAt: number } | undefined): void {
+    if (value === undefined && this.readRecord()?.packetSequence === undefined) return;
+    this.patch({ packetSequence: value });
+  }
+
+  /** 读取当前账号持久化的 QQ 邮箱非敏感设备 Cookie（严格白名单过滤）。 */
+  getMailDeviceCookies(): Record<string, string> {
+    return sanitizeMailDeviceCookies(this.readRecord()?.mailDeviceCookies);
+  }
+
+  /** 持久化 QQ 邮箱非敏感设备 Cookie（严格白名单，拒绝写入任何会话凭据）。 */
+  setMailDeviceCookies(cookies: Record<string, string>): void {
+    const next = sanitizeMailDeviceCookies(cookies);
+    const current = sanitizeMailDeviceCookies(this.readRecord()?.mailDeviceCookies);
+    if (JSON.stringify(next) === JSON.stringify(current)) return;
+    this.patch({ mailDeviceCookies: Object.keys(next).length > 0 ? next : undefined });
   }
 
   /**

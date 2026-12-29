@@ -14,16 +14,27 @@ import {
 } from '@weqbot/protocol';
 import { isIncomingPendingBuddyRequest } from '@weq/service/buddy-request';
 import {
+  AutoOnlineCircuitOpenError,
   FAVORITE_EMOJI_MAX_ARCHIVE_BYTES,
   FAVORITE_EMOJI_MAX_ITEMS,
   OperationError,
   runFavoriteEmojiImport,
+  runWithOnlineRequestOrigin,
   type PanelFavItem,
 } from '@weq/service';
 import { withDatabasePriority } from '@weq/db';
 import { getAppContext, type AccountServices } from '../../context/app_context';
 import { procedure, router } from '../trpc';
 import type { QQWriteBinding } from './qq_write';
+import { invalidateContactSpecialCare } from './contact_special_care';
+import {
+  invalidateDoubtFriendCache,
+  readCachedDoubtFriendInbox,
+  readCachedOnlineFriendRequests,
+  readStaleDoubtFriendSnapshot,
+  readStaleOnlineFriendRequests,
+} from './doubt_friend_cache';
+import { buddyRequestToWire, type BuddyRequestWire } from '../serde';
 import { exportSavePolicyInput } from './export_save';
 import { AlbumVideoStaging, StagedUploadUnavailable } from './album_video_staging';
 import { backgroundTasks, taskError } from '../../background_tasks';
@@ -328,7 +339,7 @@ export function createQQActionsRouter(
     return result;
   };
   /**
-   * 写操作需要回执（如抽取幸运词）时用这个：互斥与发包前复核同 {@link write}，
+   * 写操作需要回执（如抽取幸运字符）时用这个：互斥与发包前复核同 {@link write}，
    * 但把服务端的结果原样返回。
    */
   const writeResult = async <T>(
@@ -436,34 +447,122 @@ export function createQQActionsRouter(
     return true;
   }
 
+  function mergeBuddyRequests(
+    local: readonly BuddyRequestWire[],
+    online: readonly BuddyRequestWire[],
+  ): BuddyRequestWire[] {
+    const byKey = new Map<string, BuddyRequestWire>();
+    for (const row of local) {
+      byKey.set(`${row.peerUid}:${row.timestamp}`, row);
+    }
+    for (const row of online) {
+      const key = `${row.peerUid}:${row.timestamp}`;
+      const existing = byKey.get(key);
+      if (!existing) {
+        byKey.set(key, row);
+        continue;
+      }
+      const keepLocalDecided = existing.initiator === 1 && row.initiator === 0;
+      byKey.set(key, {
+        ...row,
+        ...(keepLocalDecided
+          ? {
+              status: existing.status,
+              isAccepted: existing.isAccepted,
+              initiator: existing.initiator,
+            }
+          : {}),
+        nick: existing.nick || row.nick,
+        verifyMsg: row.verifyMsg || existing.verifyMsg,
+        source: row.source || existing.source,
+        sourceGroupCode:
+          row.sourceGroupCode && row.sourceGroupCode !== '0'
+            ? row.sourceGroupCode
+            : existing.sourceGroupCode,
+      });
+    }
+    return [...byKey.values()].sort((a, b) => b.timestamp - a.timestamp);
+  }
+
+  async function readOnlineFriendRequests(
+    s: QQActionServices,
+    isManual: boolean,
+  ): Promise<BuddyRequestWire[]> {
+    const fetchList = s.profile.listOnlineBuddyRequests;
+    if (typeof fetchList !== 'function') return [];
+    const record = s.accountConfig.getRecord();
+    const pid = record?.qqPid ?? null;
+    const uin = record?.uin ?? s.accountWrite.selfIdentity().uin;
+    const fetchNormalFriends = async (): Promise<BuddyRequestWire[]> =>
+      (await fetchList.call(s.profile)).map(buddyRequestToWire);
+    try {
+      return await readCachedOnlineFriendRequests(
+        s,
+        { pid, uin: uin || undefined, forceRefresh: isManual },
+        () =>
+          isManual ? fetchNormalFriends() : runWithOnlineRequestOrigin('auto', fetchNormalFriends),
+      );
+    } catch (error) {
+      if (!isManual && error instanceof AutoOnlineCircuitOpenError) {
+        return readStaleOnlineFriendRequests(s, { pid, uin: uin || undefined }) ?? [];
+      }
+      throw error;
+    }
+  }
+
   async function loadRequestInbox(
     s: QQActionServices,
     kind: z.infer<typeof requestInboxBinding>['kind'],
     options: { cursor?: string; maxPages?: number; manual?: boolean } = {},
   ): Promise<{
     operations: NoticeOperationWire[];
+    buddyRequests?: BuddyRequestWire[];
+    error?: string;
     readSequence: string | null;
     nextCursor?: string;
   }> {
-    if (kind === 'friend')
+    if (kind === 'friend') {
+      let local: BuddyRequestWire[] = [];
+      let localError: unknown;
+      try {
+        local = (await s.profile.listBuddyRequests(2000)).map(buddyRequestToWire);
+      } catch (error) {
+        localError = error;
+      }
+      let online: BuddyRequestWire[] = [];
+      let onlineError: unknown;
+      try {
+        online = await readOnlineFriendRequests(s, options.manual === true);
+      } catch (error) {
+        onlineError = error;
+      }
+      if (localError && onlineError) throw localError;
+      const merged = mergeBuddyRequests(local, online);
+      const degraded = onlineError ?? localError;
+      const errorMessage =
+        degraded instanceof Error ? degraded.message : degraded ? String(degraded) : undefined;
       return {
-        operations: (await s.profile.listBuddyRequests(2000))
-          .filter(isIncomingPendingBuddyRequest)
-          .map((r) => ({
-            token: r.peerUid,
-            noticeId: r.timestamp > 0 ? `buddy-request:${r.peerUid}:${r.timestamp}` : undefined,
-            uid: r.peerUid,
-            uin: '',
-            groupId: '',
-            name: r.nick || r.peerUid,
-            message: r.verifyMsg,
-            groupName: '',
-          })),
+        operations: merged.filter(isIncomingPendingBuddyRequest).map((r) => ({
+          token: r.peerUid,
+          noticeId: r.timestamp > 0 ? `buddy-request:${r.peerUid}:${r.timestamp}` : undefined,
+          uid: r.peerUid,
+          uin: '',
+          groupId: '',
+          name: r.nick || r.peerUid,
+          message: r.verifyMsg,
+          groupName: '',
+        })),
+        buddyRequests: merged,
+        ...(errorMessage ? { error: errorMessage } : {}),
         readSequence: null,
       };
-    if (kind === 'doubtFriend')
-      return {
-        operations: (await s.profile.listDoubtFriendRequests()).map((r) => ({
+    }
+    if (kind === 'doubtFriend') {
+      const record = s.accountConfig.getRecord();
+      const pid = record?.qqPid ?? null;
+      const uin = record?.uin ?? s.accountWrite.selfIdentity().uin;
+      const fetchDoubtFriends = async (): Promise<NoticeOperationWire[]> =>
+        (await s.profile.listDoubtFriendRequests()).map((r) => ({
           token: r.uid,
           noticeId:
             r.requestTime > 0
@@ -475,9 +574,24 @@ export function createQQActionsRouter(
           name: r.nick || r.uid,
           message: `${r.message} ${r.reason}`,
           groupName: '',
-        })),
-        readSequence: null,
-      };
+        }));
+      const isManual = options.manual === true;
+      try {
+        const operations = await readCachedDoubtFriendInbox(
+          s,
+          { pid, uin: uin || undefined, forceRefresh: isManual },
+          () =>
+            isManual ? fetchDoubtFriends() : runWithOnlineRequestOrigin('auto', fetchDoubtFriends),
+        );
+        return { operations, readSequence: null };
+      } catch (error) {
+        if (!isManual && error instanceof AutoOnlineCircuitOpenError) {
+          const fallback = readStaleDoubtFriendSnapshot(s, { pid, uin: uin || undefined });
+          return { operations: fallback ?? [], readSequence: null };
+        }
+        throw error;
+      }
+    }
     const filtered = kind === 'filteredGroup';
     const pid = s.accountConfig.getRecord()?.qqPid;
     const inbox = await s.groupNotify.fetchOnlineInbox({
@@ -821,6 +935,7 @@ export function createQQActionsRouter(
         const outcome: { state: 'confirmed' | 'unconfirmed' } = { state: 'unconfirmed' };
         await write(i, async (s, current) => {
           const result = await s.accountWrite.deleteFriend(i.targetUid, current);
+          invalidateContactSpecialCare(s);
           if (result.state === 'confirmed') outcome.state = 'confirmed';
         });
         return outcome;
@@ -1197,6 +1312,7 @@ export function createQQActionsRouter(
             ...(i.kickMember === undefined ? {} : { kickMember: i.kickMember }),
             ...(i.kickMemberPerDay === undefined ? {} : { kickMemberPerDay: i.kickMemberPerDay }),
           });
+          s.groupInfo.invalidateOperationState?.(i.groupId);
         });
       }),
     groupAdminReceiveVerify: procedure
@@ -1257,9 +1373,11 @@ export function createQQActionsRouter(
         }),
       )
       .mutation(({ input: i }) =>
-        write(i, (s, current) =>
-          s.groupModeration.setAdvancedSetting(i.groupId, i.change, current),
-        ),
+        write(i, async (s, current) => {
+          const result = await s.groupModeration.setAdvancedSetting(i.groupId, i.change, current);
+          s.groupInfo.invalidateOperationState?.(i.groupId);
+          return result;
+        }),
       ),
     extendedStatuses: procedure
       .input(binding)
@@ -1859,18 +1977,35 @@ export function createQQActionsRouter(
           if (i.kind === 'friend' || i.kind === 'doubtFriend') {
             uid.parse(i.token);
             if (i.kind === 'friend') {
-              const rows = await s.profile.listBuddyRequests(2000);
+              const localRows = (await s.profile.listBuddyRequests(2000)).map(buddyRequestToWire);
               current();
-              if (!rows.some((r) => r.peerUid === i.token && isIncomingPendingBuddyRequest(r)))
-                throw new Error('申请已变化，请刷新');
-              await s.profile.handleFriendRequest(i.token, i.approve);
+              let pendingFound = localRows.some(
+                (r) => r.peerUid === i.token && isIncomingPendingBuddyRequest(r),
+              );
+              if (!pendingFound && typeof s.profile.listOnlineBuddyRequests === 'function') {
+                const onlineRows = await readOnlineFriendRequests(s, true);
+                current();
+                pendingFound = mergeBuddyRequests(localRows, onlineRows).some(
+                  (r) => r.peerUid === i.token && isIncomingPendingBuddyRequest(r),
+                );
+              }
+              if (!pendingFound) throw new Error('申请已变化，请刷新');
+              try {
+                await s.profile.handleFriendRequest(i.token, i.approve);
+              } finally {
+                invalidateDoubtFriendCache(s);
+              }
             } else {
               const rows = await s.profile.listDoubtFriendRequests();
               current();
               if (!rows.some((r) => r.uid === i.token)) throw new Error('申请已变化，请刷新');
-              await (i.approve
-                ? s.profile.approveDoubtFriendRequest(i.token)
-                : s.profile.rejectDoubtFriendRequest(i.token));
+              try {
+                await (i.approve
+                  ? s.profile.approveDoubtFriendRequest(i.token)
+                  : s.profile.rejectDoubtFriendRequest(i.token));
+              } finally {
+                invalidateDoubtFriendCache(s);
+              }
             }
             current();
             if (!i.approve) return;
@@ -1950,9 +2085,22 @@ export function createQQActionsRouter(
     groupJoinSettings: procedure
       .input(group)
       .query(({ input: i }) => read(i, (s) => s.groupInfo.getJoinInfo(i.groupId))),
-    groupJoinManagement: procedure
-      .input(group)
-      .query(({ input: i }) => read(i, (s) => s.groupModeration.joinValidation(i.groupId))),
+    groupJoinManagement: procedure.input(group).query(({ input: i }) =>
+      read(i, async (s) => {
+        // 0x88D_0 仅对当前已加入的群可用；未入群或服务端不可访问群会返回 result=72。
+        const directory = await s.groupInfo.listGroupDirectory(BigInt(i.groupId));
+        if (resolve(i) !== s) throw new Error('账号已切换，请刷新');
+        if (!directory.some((row) => row.groupCode === String(i.groupId)))
+          return { option: null, question: null };
+        try {
+          return await s.groupModeration.joinValidation(i.groupId);
+        } catch (error) {
+          if (error instanceof Error && /0x88D_0 群资料读取失败（72）/.test(error.message))
+            return { option: null, question: null };
+          throw error;
+        }
+      }),
+    ),
     verifyGroupJoinAnswer: procedure
       .input(group.extend({ question: z.string().max(256), answer: z.string().min(1).max(256) }))
       .mutation(async ({ input: i }) => {
@@ -2243,7 +2391,7 @@ export function createQQActionsRouter(
         write(i, (s, current) => s.webQuery.equipFriendLuckyWord(i.friendUin, i.wordId, current)),
       ),
     /**
-     * 群幸运词：词表、切换默认、抽取、启用。
+     * 群幸运字符：列表、切换默认、抽取、启用。
      *
      * 功能未开启是正常状态（`closed: true`），前端据此显示开启按钮；
      * 抽取结果需要立刻展示，所以走 `writeResult` 而不是丢弃回执的 `write`。

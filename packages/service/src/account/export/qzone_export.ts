@@ -226,7 +226,21 @@ const MAX_PAGES = 100;
 const PAGE_DELAY_MS = 600;
 const PAGE_OVERLAP = 5;
 
-const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+const sleep = (ms: number, signal?: AbortSignal): Promise<void> => {
+  if (!signal) return new Promise((r) => setTimeout(r, ms));
+  if (signal.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+};
 
 export interface QzonePageCapture {
   targetUin: string;
@@ -251,6 +265,8 @@ export interface QzonePaginationOptions {
   expectedAnchors?: Array<{ tid: string; time: number }>;
   /** Re-find the last saved overlap using bounded existing CGI reads. */
   relocateCursor?: boolean;
+  /** Override the page ceiling for bounded callers (clamped to MAX_PAGES). */
+  maxPages?: number;
   /** Save rows and the next cursor together; failure leaves this page retryable. */
   onPage?: (page: QzonePageCapture) => Promise<void>;
 }
@@ -328,7 +344,14 @@ export async function fetchQzoneEmotionRange(
     }
   };
 
-  for (let page = 0; page < MAX_PAGES; page++) {
+  const maxPages =
+    pagination.maxPages !== undefined &&
+    Number.isSafeInteger(pagination.maxPages) &&
+    pagination.maxPages >= 1
+      ? Math.min(pagination.maxPages, MAX_PAGES)
+      : MAX_PAGES;
+
+  for (let page = 0; page < maxPages; page++) {
     if (signal?.aborted)
       throw new QzonePaginationError('空间导出已取消，尚未完成。', all, pos, 'cancelled');
     let res: QzoneMsgListResult;
@@ -397,7 +420,7 @@ export async function fetchQzoneEmotionRange(
           if (tried.has(candidate) || relocationReads >= 8) continue;
           relocationReads++;
           tried.add(candidate);
-          await sleep(PAGE_DELAY_MS);
+          await sleep(PAGE_DELAY_MS, signal);
           const probe = await read(candidate);
           if (overlaps(probe.list)) {
             res = probe;
@@ -422,7 +445,7 @@ export async function fetchQzoneEmotionRange(
       !readPositions.has(0)
     ) {
       relocationReads++;
-      await sleep(PAGE_DELAY_MS);
+      await sleep(PAGE_DELAY_MS, signal);
       await read(0);
     }
     const pageAnchors = res.list
@@ -514,8 +537,10 @@ export async function fetchQzoneEmotionRange(
     );
 
     if (termination !== 'more') return [...all].sort((a, b) => b.time - a.time);
-    await sleep(PAGE_DELAY_MS);
+    if (page + 1 < maxPages) await sleep(PAGE_DELAY_MS, signal);
   }
+  if (signal?.aborted)
+    throw new QzonePaginationError('空间导出已取消，尚未完成。', all, pos, 'cancelled');
   throw new QzonePaginationError('空间分页达到安全上限，尚未完成。', all, pos, 'page-limit');
 }
 

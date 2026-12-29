@@ -9,6 +9,11 @@
  */
 
 import type { NtHelperBinding } from '@weq/native';
+import {
+  AutoOnlineCircuitOpenError,
+  runWithBypassedNativeBreaker,
+  type AutoOnlineCircuitBreaker,
+} from '../../common/auto_online_circuit_breaker';
 import { qqCapabilityAllowsOnline, type QqCapabilityMode } from '../../common/qq_capability_mode';
 import { getLogger, logErrorContext } from '../../common/logger';
 import { createNativeSingleFlight } from '../../common/native_single_flight';
@@ -44,6 +49,7 @@ export interface WebCredentialProviderOptions {
   isPtLoginEnabled?: () => boolean;
   resolveClientKey?: () => WebClientKey | null | undefined;
   resolvePid?: () => number;
+  circuitBreaker?: AutoOnlineCircuitBreaker;
 }
 
 const webSkeyReads = createNativeSingleFlight<Awaited<ReturnType<WebNative['ptFetchWebSkey']>>>();
@@ -169,16 +175,26 @@ export class WebCredentialProvider {
   }
 
   /** Preload the account-wide skey once after the current QQ session is ready. */
-  primeSkey(pid = this.resolvePid(), clientKey?: WebClientKey): Promise<void> {
+  primeSkey(
+    pid = this.resolvePid(),
+    clientKey?: WebClientKey,
+    options?: { force?: boolean },
+  ): Promise<void> {
     if (pid <= 0)
       return Promise.reject(new OperationError('QQ 未在线，无法预取 skey。', 'unavailable'));
     this.trackPid(pid);
     const mode = this.trackCapabilityMode();
     const online = qqCapabilityAllowsOnline(mode);
     if (!online && !this.options.isPtLoginEnabled?.())
-      return Promise.reject(new OperationError('低档位 pt_login 凭据选项未开启。', 'unavailable'));
+      return Promise.reject(
+        new OperationError(
+          '当前未启用 QQ 在线能力，且「检测本地 pt_login 端口」未开启。请在「设置 → QQ → 能力档位」切换为在线模式或开启该选项。',
+          'unavailable',
+        ),
+      );
     const source = online ? 'oidb-jump' : 'pt-login';
-    if (this.skeyPid === pid && this.skey && this.skeySource === source) return Promise.resolve();
+    if (!options?.force && this.skeyPid === pid && this.skey && this.skeySource === source)
+      return Promise.resolve();
     if (this.skeyTask?.pid === pid) return this.skeyTask.task;
 
     const task = this.readSkey(pid, clientKey);
@@ -250,6 +266,7 @@ export class WebCredentialProvider {
   private async readSkey(pid: number, storedClientKey?: WebClientKey): Promise<void> {
     try {
       const mode = this.trackCapabilityMode();
+      const breaker = this.options.circuitBreaker;
       if (qqCapabilityAllowsOnline(mode)) {
         const resolvedClientKey = this.options.resolveClientKey?.();
         const cached = isFreshClientKey(storedClientKey)
@@ -257,11 +274,17 @@ export class WebCredentialProvider {
           : isFreshClientKey(resolvedClientKey)
             ? resolvedClientKey
             : undefined;
-        const key = cached ?? (await fetchClientKey(this.nt, pid, this.uin));
-        const requestKey = JSON.stringify([pid, this.uin]);
-        const result = await webSkeyReads.run(this.nt, requestKey, () =>
-          this.nt.ptFetchWebSkey(this.uin, key.clientKey, key.keyIndex),
-        );
+        breaker?.assertAllowed(pid, 'web-skey');
+        const fetchSkey = async () => {
+          const key = cached ?? (await fetchClientKey(this.nt, pid, this.uin));
+          const requestKey = JSON.stringify([pid, this.uin]);
+          return webSkeyReads.run(this.nt, requestKey, () =>
+            this.nt.ptFetchWebSkey(this.uin, key.clientKey, key.keyIndex),
+          );
+        };
+        const result = await (breaker
+          ? runWithBypassedNativeBreaker(breaker, fetchSkey)
+          : fetchSkey());
         if (this.trackCapabilityMode() !== mode)
           throw new OperationError('QQ 能力档位已变化，已丢弃旧 skey。', 'expected');
         if (!result.success || !result.skey)
@@ -274,8 +297,14 @@ export class WebCredentialProvider {
         if (result.cookie) this.cookieByDomain.set(QZONE_DOMAIN, result.cookie);
       } else {
         if (!this.options.isPtLoginEnabled?.())
-          throw new OperationError('低档位 pt_login 凭据选项未开启。', 'unavailable');
-        const result = await skeyFromPtLogin(this.nt, pid, this.uin);
+          throw new OperationError(
+            '当前未启用 QQ 在线能力，且「检测本地 pt_login 端口」未开启。请在「设置 → QQ → 能力档位」切换为在线模式或开启该选项。',
+            'unavailable',
+          );
+        breaker?.assertAllowed(pid, 'web-skey');
+        const result = await (breaker
+          ? runWithBypassedNativeBreaker(breaker, () => skeyFromPtLogin(this.nt, pid, this.uin))
+          : skeyFromPtLogin(this.nt, pid, this.uin));
         if (this.trackCapabilityMode() !== mode)
           throw new OperationError('QQ 能力档位已变化，已丢弃旧 skey。', 'expected');
         if (!result.success || !result.skey)
@@ -287,10 +316,13 @@ export class WebCredentialProvider {
         this.skeySource = 'pt-login';
       }
     } catch (error) {
-      this.logger[error instanceof OperationError ? 'debug' : 'error'](
-        'failed to preload account skey',
-        { event: 'preload-web-skey-failed', pid, ...logErrorContext(error) },
-      );
+      const expected =
+        error instanceof OperationError || error instanceof AutoOnlineCircuitOpenError;
+      this.logger[expected ? 'debug' : 'error']('failed to preload account skey', {
+        event: 'preload-web-skey-failed',
+        pid,
+        ...logErrorContext(error),
+      });
       throw error;
     }
   }
@@ -321,11 +353,20 @@ export class WebCredentialProvider {
       mode,
       ptLoginEnabled: this.options.isPtLoginEnabled?.() === true,
     });
-    if (!source) throw new OperationError('低档位 pt_login 凭据选项未开启。', 'unavailable');
-    const result =
+    if (!source)
+      throw new OperationError(
+        '当前未启用 QQ 在线能力，且「检测本地 pt_login 端口」未开启。请在「设置 → QQ → 能力档位」切换为在线模式或开启该选项。',
+        'unavailable',
+      );
+    const breaker = this.options.circuitBreaker;
+    breaker?.assertAllowed(pid, `web-pskey:${domain}`);
+    const fetchPskey = () =>
       source === 'oidb'
-        ? await pskeyFromOidb(this.nt, pid, this.uin, domain)
-        : await pskeyFromPtLogin(this.nt, pid, this.uin, domain);
+        ? pskeyFromOidb(this.nt, pid, this.uin, domain)
+        : pskeyFromPtLogin(this.nt, pid, this.uin, domain);
+    const result = await (breaker
+      ? runWithBypassedNativeBreaker(breaker, fetchPskey)
+      : fetchPskey());
     if (this.trackCapabilityMode() !== mode)
       throw new OperationError('QQ 能力档位已变化，已丢弃旧 p_skey。', 'expected');
     if (!result.success || !result.pskey)
@@ -343,7 +384,8 @@ export class WebCredentialProvider {
       throw new OperationError('该域没有可用的完整 CookieJar。', 'unavailable');
     let cookie = this.cookieByDomain.get(domain);
     if (!cookie) {
-      await this.primeSkey(pid).catch(() => undefined);
+      // QZone 域凭据失效后 cookieByDomain 会被清空但全局 skey 仍在内存，必须强制重走一次跳转补回完整 CookieJar。
+      await this.primeSkey(pid, undefined, { force: true }).catch(() => undefined);
       cookie = this.cookieByDomain.get(domain);
     }
     if (!cookie)
@@ -371,7 +413,12 @@ export class WebCredentialProvider {
 
     try {
       let pskey = this.pskeyByDomain.get(domain);
-      if (!pskey || requireFullCookie) {
+      // 在线档位下 readPskey 走 OIDB 0x102a_0（不返回 CookieJar），完整 Cookie 由下方
+      // fullCookieIfRequired 单独保证；已有 pskey 时不应因 requireFullCookie 穿透重打 0x102a_0。
+      // 低档位 pt_login 模式下 readPskey 同时返回该域 CookieJar，仅当本地尚无 CookieJar 时补拉一次。
+      const needsCookieFromPskeyRead =
+        requireFullCookie && !qqCapabilityAllowsOnline(mode) && !this.cookieByDomain.has(domain);
+      if (!pskey || needsCookieFromPskeyRead) {
         if (pid <= 0)
           throw new OperationError('QQ 未在线，且没有可用的登录 p_skey。', 'unavailable');
         const result = await this.readPskey(pid, domain);
@@ -406,10 +453,14 @@ export class WebCredentialProvider {
       if (cookieJar) return { ...base, cookie: qzoneCookieHeader(cookieJar, base) };
       return { ...base, cookie: cookieHeader(base) };
     } catch (error) {
-      this.logger[error instanceof OperationError ? 'debug' : 'error'](
-        'failed to resolve Web domain credential',
-        { event: 'resolve-web-credential-failed', pid, domain, ...logErrorContext(error) },
-      );
+      const expected =
+        error instanceof OperationError || error instanceof AutoOnlineCircuitOpenError;
+      this.logger[expected ? 'debug' : 'error']('failed to resolve Web domain credential', {
+        event: 'resolve-web-credential-failed',
+        pid,
+        domain,
+        ...logErrorContext(error),
+      });
       throw error;
     }
   }

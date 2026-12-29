@@ -162,7 +162,7 @@
   border-top: 1px solid var(--weq-border-subtle);
 }
 .weq-qzn-forward-row .weq-qzn-identity-link {
-  max-width: 100%;
+  max-width: calc(100% + var(--weq-pill-md-pad, 3px));
   justify-content: flex-start;
   font: inherit;
   font-size: 12px;

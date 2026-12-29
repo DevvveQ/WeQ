@@ -21,6 +21,47 @@ import { openRunningDevelopmentWindow } from './dev-window.mjs';
 const root = fileURLToPath(new URL('..', import.meta.url));
 // 固定的 nil UUID 只用于开发入口，避免每次启动都创建一份 Electron 缓存。
 const developmentPickerArg = '--weq-account-picker=00000000-0000-0000-0000-000000000000';
+export const DEV_CAPABILITY_MODES = Object.freeze(['read-only', 'local', 'online', 'complete']);
+const DEV_CAPABILITY_MODE_LABELS = Object.freeze({
+  'read-only': '只读模式',
+  local: '本地模式',
+  online: '在线模式',
+  complete: '完整模式',
+});
+
+export function parseDevModeArg(args = []) {
+  let mode = null;
+  const restArgs = [];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === '--mode') {
+      const value = args[i + 1];
+      if (value === undefined || value === '' || value.startsWith('-')) {
+        throw new Error(`缺少 --mode 参数值，可选值：${DEV_CAPABILITY_MODES.join(' | ')}`);
+      }
+      if (!DEV_CAPABILITY_MODES.includes(value)) {
+        throw new Error(
+          `无效的 --mode 参数「${value}」，可选值：${DEV_CAPABILITY_MODES.join(' | ')}`,
+        );
+      }
+      mode = value;
+      i++;
+      continue;
+    }
+    if (arg.startsWith('--mode=')) {
+      const value = arg.slice('--mode='.length);
+      if (!DEV_CAPABILITY_MODES.includes(value)) {
+        throw new Error(
+          `无效的 --mode 参数「${value}」，可选值：${DEV_CAPABILITY_MODES.join(' | ')}`,
+        );
+      }
+      mode = value;
+      continue;
+    }
+    restArgs.push(arg);
+  }
+  return { mode, restArgs };
+}
 
 export async function runDevelopment({
   repo = root,
@@ -28,9 +69,14 @@ export async function runDevelopment({
   log = startupLog,
   ...options
 } = {}) {
+  const { mode } = parseDevModeArg(args);
   const lock = join(repo, '.weq-dev/running');
   const windowSession = args.includes('--prepare-only') ? null : randomUUID();
-  const canOpenWindow = args.every((arg) => arg === '--' || arg === '--enable-dress-tools');
+  const effectiveEnv = options.env ?? process.env;
+  const canOpenWindow =
+    !mode &&
+    !effectiveEnv.WEQ_CAPABILITY_MODE &&
+    args.every((arg) => arg === '--' || arg === '--enable-dress-tools');
   const ownerDeadline = Date.now() + 2000;
   let release;
   while (!release) {
@@ -77,8 +123,9 @@ export async function startDevelopment({
 } = {}) {
   if (Number(process.versions.node.split('.')[0]) < 24)
     throw new Error('开发启动需要 Node.js >= 24');
-  const fresh = args.includes('--fresh');
-  const hasProfile = args.some(
+  const { mode, restArgs } = parseDevModeArg(args);
+  const fresh = restArgs.includes('--fresh');
+  const hasProfile = restArgs.some(
     (arg) => arg === '--user-data-dir' || arg.startsWith('--user-data-dir='),
   );
   if (fresh && hasProfile) throw new Error('--fresh 与 --user-data-dir 只能选用一个');
@@ -108,13 +155,22 @@ export async function startDevelopment({
   childEnv.WEQ_DEV_STDERR_TTY ??= process.stderr.isTTY ? '1' : '0';
   const platform = nativePlatform();
   childEnv.WEQ_AUTHORIZATION_HELPER_PATH ??= join(repo, platform.directory, platform.helper);
-  if (args.includes('--prepare-only')) {
+  if (restArgs.includes('--prepare-only')) {
     log(
       `开发环境准备完成（未启动应用${nativeResult?.fallback ? '；使用旧 native，本次源码改动未生效' : ''}）`,
     );
     return;
   }
-  const launchArgs = (args[0] === '--' ? args.slice(1) : args).filter((arg) => arg !== '--fresh');
+  const launchArgs = (restArgs[0] === '--' ? restArgs.slice(1) : restArgs).filter(
+    (arg) => arg !== '--fresh' && !(mode && arg.startsWith('--weq-capability-mode=')),
+  );
+  if (mode) {
+    childEnv.WEQ_CAPABILITY_MODE = mode;
+    launchArgs.push(`--weq-capability-mode=${mode}`);
+    log(
+      `当前开发会话临时覆盖 QQ 能力档位为 ${mode}（${DEV_CAPABILITY_MODE_LABELS[mode]}），不会改写用户配置`,
+    );
+  }
   if (!fresh && !hasProfile) {
     if (config.userDataDir) launchArgs.push(`--user-data-dir=${config.userDataDir}`);
     else if (
@@ -152,7 +208,7 @@ export async function startDevelopment({
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   if (process.argv.includes('--help') || process.argv.includes('-h')) {
     console.log(
-      '用法：pnpm dev [--prepare-only] [--fresh] [-- Electron 参数]\n自动补齐依赖、准备 native 与构建后启动。\n默认读取 weq.dev.json 和 weq.dev.local.json；native.mode 为 release 或 local。\n--prepare-only 只准备环境，不启动应用。\n--fresh 用全新的临时数据目录启动，退出开发会话时清理。\n--enable-dress-tools 仅在开发运行环境启用装扮实验工具。',
+      '用法：pnpm dev [--prepare-only] [--fresh] [--mode <read-only|local|online|complete>] [-- Electron 参数]\n自动补齐依赖、准备 native 与构建后启动。\n默认读取 weq.dev.json 和 weq.dev.local.json；native.mode 为 release 或 local。\n--prepare-only 只准备环境，不启动应用。\n--fresh 用全新的临时数据目录启动，退出开发会话时清理。\n--mode <read-only|local|online|complete> 仅在当前开发会话临时覆盖 QQ 能力档位，不改写用户配置。\n--enable-dress-tools 仅在开发运行环境启用装扮实验工具。',
     );
   } else {
     try {

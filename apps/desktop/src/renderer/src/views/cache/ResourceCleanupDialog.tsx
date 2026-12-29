@@ -512,7 +512,7 @@ export function ResourceCleanupDialog({
               <>
                 <span>
                   {operation.current ? `${describeTarget(operation.current)}，` : ''}
-                  <NumericText>{`已处理 ${operation.processed} / ${operation.total} 类，失败 ${operation.failed} 个文件`}</NumericText>
+                  <NumericText>{`已处理 ${operation.processed} / ${operation.total} 类${operation.failed > 0 ? `，失败 ${operation.failed} 个文件` : ''}`}</NumericText>
                 </span>
                 <TaskProgressBar
                   label="资源清理进度"

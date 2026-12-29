@@ -25,6 +25,10 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import {
+  QQ_CAPABILITY_MODE_LABELS,
+  qqCapabilityAllowsOnline,
+} from '@weq/service/qq-capability-mode';
 import { client, trpc } from '../../trpc/client';
 import { useTabActive } from '../RetainedTabs.shared';
 import { useDialog } from '../Dialog.shared';
@@ -224,6 +228,17 @@ export function OneBotSection(): ReactElement {
     refetchOnMount: 'always',
     refetchInterval: active ? 5000 : false,
   });
+  const settings = trpc.bootstrap.getSettings.useQuery(undefined, {
+    enabled: active,
+    staleTime: 60_000,
+    refetchOnWindowFocus: false,
+  });
+  const access = trpc.account.getGroupAlbumAccessState.useQuery(undefined, {
+    enabled: false,
+  });
+  const systemInfo = trpc.bootstrap.systemInfo.useQuery(undefined, {
+    enabled: false,
+  });
   const save = trpc.bootstrap.saveOneBotConfig.useMutation();
   const showError = useDialog((s) => s.showError);
   const toast = useToast((s) => s.push);
@@ -387,6 +402,33 @@ export function OneBotSection(): ReactElement {
   const listenerByName = new Map<string, ControlOneBotListener>(
     (data?.listeners ?? []).map((listener) => [`${listener.kind}:${listener.name}`, listener]),
   );
+  const mode = settings.data?.qqCapabilityMode;
+  const modeBlocksOnline = mode !== undefined && !qqCapabilityAllowsOnline(mode);
+  const currentAccess =
+    access.data &&
+    (!data?.uin ||
+      !access.data.source?.expectedAccountUin ||
+      access.data.source.expectedAccountUin === data.uin)
+      ? access.data
+      : undefined;
+  const safeMode = Boolean(currentAccess?.safeMode || systemInfo.data?.safeMode);
+  const pauseReason = safeMode
+    ? '安全模式暂停'
+    : currentAccess?.accountIsStatic
+      ? currentAccess.accountIsAndroidBackup
+        ? '当前为安卓备份，暂停转发'
+        : '当前为静态备份，暂停转发'
+      : modeBlocksOnline
+        ? `当前为${QQ_CAPABILITY_MODE_LABELS[mode]}，暂停转发`
+        : data?.uin && currentAccess && !currentAccess.qqOnline
+          ? '等待 QQ 在线'
+          : null;
+  const runningCount =
+    data?.listeners.filter(
+      (listener) => listener.state === 'listening' || listener.state === 'connected',
+    ).length ?? 0;
+  const clientCount =
+    data?.listeners.reduce((sum, listener) => sum + (listener.clients ?? 0), 0) ?? 0;
 
   const draftMeta = draft ? NETWORKS.find((meta) => meta.key === draft.key) : null;
   const draftDirty =
@@ -417,7 +459,9 @@ export function OneBotSection(): ReactElement {
               {data?.daemonCheck
                 ? '服务未就绪'
                 : (data?.listeners.length ?? 0) > 0
-                  ? `${data?.listeners.filter((listener) => listener.state === 'listening' || listener.state === 'connected').length ?? 0} 个运行中，${data?.listeners.reduce((sum, listener) => sum + (listener.clients ?? 0), 0) ?? 0} 个连接`
+                  ? pauseReason
+                    ? `监听中（${pauseReason}），${runningCount} 个端点，${clientCount} 个连接`
+                    : `${runningCount} 个运行中，${clientCount} 个连接`
                   : data?.enabled
                     ? '尚未监听'
                     : '未配置'}
@@ -426,8 +470,24 @@ export function OneBotSection(): ReactElement {
         />
         <Row
           label="事件推送"
-          desc="QQ 在线时，WeQ 运行期间可调用操作并转发私聊和群聊新消息；退出 WeQ 会停止此服务，仅独立上线模式继续运行。"
-          control={<span>随 WeQ 运行</span>}
+          desc={
+            pauseReason
+              ? `当前${pauseReason}。切回在线模式或完整模式并保持 QQ 在线后，WeQ 运行期间可调用操作并转发私聊和群聊新消息。`
+              : 'QQ 在线时，WeQ 运行期间可调用操作并转发私聊和群聊新消息；退出 WeQ 会停止此服务，仅独立上线模式继续运行。'
+          }
+          control={
+            <span>
+              {safeMode
+                ? '安全模式已暂停'
+                : currentAccess?.accountIsStatic
+                  ? '离线备份不可用'
+                  : modeBlocksOnline
+                    ? `${QQ_CAPABILITY_MODE_LABELS[mode]}已暂停`
+                    : data?.uin && currentAccess && !currentAccess.qqOnline
+                      ? '等待 QQ 在线'
+                      : '随 WeQ 运行'}
+            </span>
+          }
         />
       </Card>
 
@@ -464,9 +524,13 @@ export function OneBotSection(): ReactElement {
                   const label = !enabled
                     ? '未启用'
                     : live
-                      ? meta.mode === 'listen'
-                        ? `运行中，${listener?.clients ?? 0} 个连接`
-                        : '已连接'
+                      ? pauseReason
+                        ? meta.mode === 'listen'
+                          ? `监听中（${pauseReason}），${listener?.clients ?? 0} 个连接`
+                          : `已连接（${pauseReason}）`
+                        : meta.mode === 'listen'
+                          ? `运行中，${listener?.clients ?? 0} 个连接`
+                          : '已连接'
                       : listener?.state === 'error'
                         ? '启动失败'
                         : data?.daemonCheck

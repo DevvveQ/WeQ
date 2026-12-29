@@ -183,16 +183,24 @@ function ScopedGroupRosterPanel({
       );
       return matches
         .map((member) => {
+          const displayName = displayUserName(member);
           const value =
             sort === 'displayName'
-              ? displayUserName(member)
+              ? displayName
               : sort === 'nick'
                 ? member.nick?.trim() || null
                 : null;
           return {
             member,
             value,
-            sortDetail: sort === 'nick' ? { text: value ?? '未读取' } : null,
+            sortDetail:
+              sort === 'nick'
+                ? value
+                  ? value === displayName
+                    ? null
+                    : { text: `昵称：${value}` }
+                  : { text: '未读取' }
+                : null,
           };
         })
         .sort(

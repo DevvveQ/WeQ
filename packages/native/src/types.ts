@@ -220,8 +220,13 @@ export interface SsoSessionConfig {
    * appid（9.9.35 → 537382819，9.9.36 → 537391628）。
    */
   subAppId: number;
-  /** Current QQ client version, e.g. `7.0.1-52892`. */
+  /** Current QQ client version; real captures send empty string `""` in SSO header. */
   clientVersion?: string;
+  /**
+   * 可选覆盖宿主平台（`"win32" | "darwin" | "linux"`），控制 `NT_HEAD_PREAMBLE`
+   * 与 `proto 12` `field20/28`；缺省按编译目标自动判定。
+   */
+  platform?: string | null;
   /**
    * 完整的 QUA（如 `V1_LNX_NQ_3.2.34_53644_GW_B`），由 WeQ 从 `major.node` 扫出后传入。
    *
@@ -244,6 +249,18 @@ export interface SsoSessionConfig {
 
 /** Native images actually mapped by a QQ process, including macOS hot updates. */
 export interface QqRuntimeModules {
+  wrapperPath: string;
+  majorPath: string;
+}
+
+/** 运行中 QQ 进程的统一元信息快照（供身份画像与 SSO 复用）。 */
+export interface QqRuntimeInfo {
+  appId: string;
+  qua?: string;
+  version?: string;
+  build?: string;
+  platform: string;
+  arch: string;
   wrapperPath: string;
   majorPath: string;
 }
@@ -329,13 +346,21 @@ export interface PtJumpUrlResult {
   keyIndex: string;
 }
 
-/** QQ 邮箱登录会话。 */
+/** QQ 邮箱登录会话（旧版兼容结构；新链路改为 `ptFetchMailDelegateCode` + TS 传输层）。 */
 export interface PtMailSessionResult {
   success: boolean;
   msg: string;
   sid: string;
   panelPskey: string;
   cookie: string;
+  errorKind: string;
+}
+
+/** 纯原生 OIDB `0x90fa_4` 邮箱授权码结果。 */
+export interface PtMailDelegateCodeResult {
+  success: boolean;
+  msg: string;
+  code: string;
   errorKind: string;
 }
 
@@ -891,8 +916,12 @@ export interface NtHelperBinding {
   ptFetchClientKey(pid: number, uin: string): Promise<PtClientKeyResult>;
   /** 生成 ptlogin2 免登录跳转 URL。`landingUrl` 必须是 https。 */
   ptFetchJumpUrl(pid: number, uin: string, landingUrl: string): Promise<PtJumpUrlResult>;
-  /** QQ 邮箱登录：优先使用客户端 delegateCode 换取 sid，兼容 ptlogin；提醒 p_skey 独立获取。 */
-  ptFetchMailSession(pid: number, uin: string): Promise<PtMailSessionResult>;
+  /** 纯原生通过 `major.node` 票据 + OIDB `0x90fa_4` 获取 QQ 邮箱短期 `delegateCode`。 */
+  ptFetchMailDelegateCode(pid: number, uin: string): Promise<PtMailDelegateCodeResult>;
+  /**
+   * @deprecated 旧版 Rust 内置 `ureq` 网页登录接口；新链路已迁至 `ptFetchMailDelegateCode` + TS 共享传输层。
+   */
+  ptFetchMailSession?(pid: number, uin: string): Promise<PtMailSessionResult>;
   /**
    * Probe which processes have an account's `nt_msg.db` open / locked — the
    * cross-platform way to attribute a running QQ to an account AND recover its
@@ -1090,10 +1119,12 @@ export interface NtHelperBinding {
   /**
    * 初始化成功（登录/绑定完成）时重置发包序号起点（`now + 随机`）。
    *
-   * 与 Lagrange 的固定区间随机起点不同；两个进程仍在推进同一账户的序号带，
-   * 可能与 QQ 本体冲突，暂不做回退。
+   * 传入正数 `minStart`（且不超过安全上界 `0x7000_0000`）时，新起点不低于 `minStart`，
+   * 保证重启/重连后序号单调向前；旧产物会忽略该参数。
    */
-  resetPacketSequence(): number;
+  resetPacketSequence(minStart?: number): number;
+  /** 把发包序号起点设为指定值（诊断用；旧产物可能无此导出）。 */
+  setPacketSequence?(value: number): number;
   /** 当前发包序号（诊断用）。 */
   currentPacketSequence(): number;
 
@@ -1150,6 +1181,8 @@ export interface NtHelperBinding {
   hasSsoSession(pid: number): Promise<boolean>;
   /** macOS libproc metadata; no administrator permission or memory attachment. */
   resolveQqRuntimeModules(pid: number): QqRuntimeModules | null;
+  /** 异步读取运行中 QQ 元信息（`appId`/`version`/`build`/`platform`/`arch`/模块路径）。 */
+  resolveQqRuntimeInfo?(pid: number): Promise<QqRuntimeInfo | null>;
   /** 同步跨进程扫描确认的活跃 `wrapper.node` 路径到原生缓存。 */
   rememberQqRuntimeWrapper?(pid: number, wrapperPath: string): void;
   /** 清除已退出或重置 QQ PID 的原生活跃模块记忆。 */
@@ -1397,6 +1430,7 @@ export interface NtHelperBinding {
     isUid: boolean,
     needSign?: boolean,
     mode?: number,
+    requestType?: number | null,
   ): Promise<Buffer>;
   /**
    * Send a raw SSO packet with an explicit command string (no OIDB envelope) —
@@ -1412,6 +1446,7 @@ export interface NtHelperBinding {
     body: Buffer,
     needSign?: boolean,
     mode?: number,
+    requestType?: number | null,
   ): Promise<Buffer>;
 
   /** 新版 native 显式按 QQ 进程号发送；旧发布构建仍使用同名主入口。 */

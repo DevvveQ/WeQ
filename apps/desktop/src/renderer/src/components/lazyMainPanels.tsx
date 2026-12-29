@@ -155,13 +155,13 @@ export const GroupLuckyWordDialog = lazyPanel<
   ComponentProps<typeof import('./GroupLuckyWordDialog').GroupLuckyWordDialog>
 >(
   () => import('./GroupLuckyWordDialog').then((m) => ({ default: m.GroupLuckyWordDialog })),
-  surfaceLoading('群幸运词', { presentation: 'sidecar' }),
+  surfaceLoading('群幸运字符', { presentation: 'sidecar' }),
 );
 export const FriendLuckyWordDialog = lazyPanel<
   ComponentProps<typeof import('./FriendLuckyWordDialog').default>
 >(
   () => import('./FriendLuckyWordDialog').then((m) => ({ default: m.default })),
-  surfaceLoading('私聊幸运词', { presentation: 'sidecar' }),
+  surfaceLoading('私聊幸运字符', { presentation: 'sidecar' }),
 );
 function ProfileLoading({
   onClose,

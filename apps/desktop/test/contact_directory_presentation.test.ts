@@ -206,6 +206,24 @@ it('缺失不冒充零，读取失败与陈旧缓存保留状态及北京时间�
   expect(friendSortDetail({ ...friend, identityLabel: '设备' }, 'uin', rows)?.text).toBe(
     'QQ 号未读取',
   );
+  expect(
+    friendSortDetail(friend, 'globalGroupLevel', {
+      'friend:12345': { globalGroupLevel: ready(8) },
+    })?.text,
+  ).toBe('原群魅力：Lv.8');
+  expect(
+    friendSortDetail(friend, 'globalGroupPoint', {
+      'friend:12345': { globalGroupPoint: ready(3012) },
+    })?.text,
+  ).toBe('原群魅力积分：3,012');
+  expect(
+    friendSortDetail(friend, 'globalGroupLevel', {
+      'friend:12345': { globalGroupLevel: { state: 'ready', attemptedAt: 1 } },
+    })?.text,
+  ).toBe('无原群魅力记录');
+  expect(
+    friendSortDetail({ ...friend, identityLabel: '设备' }, 'globalGroupLevel', rows)?.text,
+  ).toBe('原群魅力不适用');
 });
 it('每个排序选项都有明确的行内展示策略', () => {
   for (const sort of Object.keys(FRIEND_SORTS) as FriendSort[]) {

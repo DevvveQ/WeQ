@@ -14,6 +14,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type CSSProperties,
   type ReactElement,
   type ReactNode,
 } from 'react';
@@ -224,6 +225,7 @@ export function Modal({
       ref={ref}
       tabIndex={-1}
       className={`weq-dialog-layer${IS_WEB ? ' weq-web-dialog-layer' : ''}${layerClassName ? ` ${layerClassName}` : ''}${presentation !== 'modal' ? ' weq-nonmodal-layer' : ''}${presentation === 'panel' ? ' weq-centered-panel' : ''}${presentation === 'popover' ? ' is-popover' : ''}${placement.anchored ? ' is-anchored-popover' : ''}`}
+      data-popover-placement={placement.anchored ? placement.placement : undefined}
       data-weq-surface-motion={
         tabActive
           ? effectiveEnterMotion
@@ -240,6 +242,12 @@ export function Modal({
       aria-hidden={!active || undefined}
       style={{
         ...placement.position,
+        ...(placement.anchored && placement.aboveAnchor
+          ? ({
+              '--weq-popover-bottom': `${placement.aboveAnchor.bottom}px`,
+              '--weq-popover-above-max-height': `${placement.aboveAnchor.maxHeight}px`,
+            } as CSSProperties)
+          : undefined),
         zIndex: active ? layer : OVERLAY_BASE_LAYER,
         display: active ? undefined : 'none',
       }}

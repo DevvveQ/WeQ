@@ -726,7 +726,9 @@ export function PhoneBackupManager({
                   : '（未找到账号备份目录）'}
               </p> */}
             </div>
-            <span className="weq-phone-backup-count">{candidates.length} 份</span>
+            {candidates.length > 0 ? (
+              <span className="weq-phone-backup-count">{candidates.length} 份</span>
+            ) : null}
           </div>
           {candidates.length > 0 ? (
             <div className="weq-phone-backup-cards">
@@ -805,7 +807,9 @@ export function PhoneBackupManager({
               </h3>
               {/* <p>「打开查看」会在主界面会话列表打开手机备份视图；删除只清理 WeQ 解密缓存。</p> */}
             </div>
-            <span className="weq-phone-backup-count">{records.length} 条</span>
+            {records.length > 0 ? (
+              <span className="weq-phone-backup-count">{records.length} 条</span>
+            ) : null}
           </div>
           {records.length === 0 ? (
             <div className="weq-phone-backup-empty-card">

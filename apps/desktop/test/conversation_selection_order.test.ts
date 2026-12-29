@@ -173,8 +173,9 @@ it('保持期间新会话追加且不插队，删除目标后不保留旧行，�
   }
 });
 
-it('默认不开启保持时菜单仍标识原对象，重排后高亮跟随稳定身份', () => {
+it('关闭保持时菜单仍标识原对象，重排后高亮跟随稳定身份', () => {
   const f = fixture();
+  freezeOrder(false);
   try {
     f.render([f.row('a', 2), f.row('b', 1)]);
     act(() =>
@@ -338,8 +339,9 @@ it.each(['row', 'ancestor'] as const)(
   },
 );
 
-it('鼠标悬停不影响排序，没有重排的普通点击只打开一次', () => {
+it('关闭保持时鼠标悬停不影响排序，没有重排的普通点击只打开一次', () => {
   const f = fixture();
+  freezeOrder(false);
   try {
     f.render([f.row('a', 2), f.row('b', 1)]);
     pointer(f.rows()[0]!, 'pointerover');

@@ -390,7 +390,7 @@ export function ChannelView({
   binding: QQWriteBinding | null;
   nickname: string;
   avatarUrl?: string | null;
-  online: boolean | undefined;
+  online: boolean | 'error' | 'static' | 'safe-mode' | undefined;
   onOpenDirect: () => void;
 }): ReactElement {
   useEffect(() => {
@@ -762,6 +762,7 @@ export function ChannelView({
             type="button"
             className="weq-channel-button"
             aria-label="频道私聊"
+            disabled={online === 'error'}
             onClick={onOpenDirect}
           >
             <MessagesSquare size={15} aria-hidden /> 频道私聊
@@ -769,10 +770,26 @@ export function ChannelView({
         </div>
       </header>
 
-      {online === false ? (
+      {online === 'error' ? (
+        <EmptyState title="暂时无法连接服务，请检查网络后重试" icon={<WifiOff />} role="status" />
+      ) : online === 'static' ? (
+        <EmptyState
+          title="静态备份不支持使用频道"
+          body="请切换到本机 QQ 账号后使用频道功能。"
+          icon={<WifiOff />}
+          role="status"
+        />
+      ) : online === 'safe-mode' ? (
+        <EmptyState
+          title="安全模式下已暂停在线能力"
+          body="请正常重启 WeQ 后使用频道功能。"
+          icon={<WifiOff />}
+          role="status"
+        />
+      ) : online === false ? (
         <EmptyState
           title="QQ 未在线，无法使用频道"
-          body="请登录当前账号的 QQ 并启用在线能力。"
+          body="请在本机 QQ 登录当前账号，并在「QQ 能力档位」选择在线模式或完整模式。"
           icon={<WifiOff />}
           role="status"
         />

@@ -140,9 +140,14 @@ describe('countWeeklyByGroups', () => {
       { groupCode: '10001', week: 0, count: 2 },
       { groupCode: '10001', week: 1, count: 1 },
     ]);
-    const weeklyMainSql = executed.find((q) => q.includes('GROUP BY "40027", week'));
-    expect(weeklyMainSql).toBeDefined();
-    expect(weeklyMainSql).not.toContain('julianday');
-    expect(weeklyMainSql).not.toContain('"40800"');
+    const weeklyMainSqls = executed.filter(
+      (q) => q.includes('GROUP BY week') && !q.includes('"40800"'),
+    );
+    expect(weeklyMainSqls).toHaveLength(2);
+    for (const q of weeklyMainSqls) {
+      expect(q).toContain('"40027" = ?');
+      expect(q).not.toContain('julianday');
+      expect(q).not.toContain('"40800"');
+    }
   });
 });

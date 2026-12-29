@@ -131,3 +131,36 @@ it('explicit 为 null 时禁用 OverlayAnchorContext 回退，undefined 仍保�
     layer.remove();
   }
 });
+
+it('矮屏且触发器靠上时，上方空间小于下方时不启用 aboveAnchor 底边压缩', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('innerWidth', 1000);
+  vi.stubGlobal('innerHeight', 300);
+  const host = document.createElement('div');
+  const trigger = document.createElement('button');
+  const layer = document.createElement('div');
+  const card = document.createElement('div');
+  layer.append(card);
+  document.body.append(host, trigger, layer);
+  trigger.getBoundingClientRect = () => new DOMRect(12, 12, 40, 40);
+  card.getBoundingClientRect = () => new DOMRect(0, 0, 366, 280);
+  const ref = { current: layer };
+  function Fixture() {
+    const placement = useOverlayAnchor(ref, true, true, trigger, 'above');
+    return h(
+      'output',
+      null,
+      JSON.stringify({ placement: placement.placement, aboveAnchor: placement.aboveAnchor }),
+    );
+  }
+  const root = createRoot(host);
+  try {
+    act(() => root.render(h(Fixture)));
+    expect(JSON.parse(host.textContent!)).toEqual({ placement: 'below', aboveAnchor: null });
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    trigger.remove();
+    layer.remove();
+  }
+});

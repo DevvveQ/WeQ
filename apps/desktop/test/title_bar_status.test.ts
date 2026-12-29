@@ -2,6 +2,7 @@ import { act, createElement as h, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TitleBar } from '../src/renderer/src/im-template/template/TitleBar';
+import { OnlineStatus } from '../src/renderer/src/components/OnlineStatus';
 import type { User } from '../src/renderer/src/im-template/template/types';
 import { useRestrictedMode } from '../src/renderer/src/state/restrictedMode';
 import { TitleBarSearch } from '../src/renderer/src/components/TitleBarSearch';
@@ -174,7 +175,12 @@ describe('标题栏在线状态', () => {
     expect(identity.nextElementSibling?.nextElementSibling?.textContent).toBe('个性签名');
     expect(state.query).toHaveBeenCalledWith(
       { uid: 'u_self' },
-      expect.objectContaining({ refetchInterval: 15_000, refetchOnMount: 'always' }),
+      expect.objectContaining({
+        staleTime: 15_000,
+        refetchInterval: 15_000,
+        refetchOnMount: true,
+        refetchOnWindowFocus: false,
+      }),
     );
   });
   it('扩展状态沿用现有图标和完整文案，更新后同步显示', () => {
@@ -212,5 +218,39 @@ describe('标题栏在线状态', () => {
     f.user.uid = undefined;
     f.render();
     expect(state.query).not.toHaveBeenCalled();
+  });
+  it('联系人列表紧凑括号形态保留点击编辑且阻止冒泡到外层行', async () => {
+    const onRowClick = vi.fn();
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      act(() =>
+        root.render(
+          h(
+            'div',
+            { role: 'button', onClick: onRowClick },
+            h(OnlineStatus, {
+              uid: 'u_self',
+              selfUin: '10001',
+              bracketed: true,
+              className: 'contact-card-status weq-contact-self-status',
+            }),
+          ),
+        ),
+      );
+      const trigger = host.querySelector<HTMLButtonElement>('[aria-label="编辑在线状态"]')!;
+      expect(trigger.classList.contains('contact-card-status')).toBe(true);
+      expect(trigger.textContent).toBe('[在线]');
+      await act(async () => trigger.click());
+      expect(onRowClick).not.toHaveBeenCalled();
+      expect(document.querySelector('[aria-label="修改在线状态"]')?.textContent).toContain(
+        '统一状态编辑器',
+      );
+      act(() => document.querySelector<HTMLButtonElement>('[aria-label="关闭在线状态"]')!.click());
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+    }
   });
 });

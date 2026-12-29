@@ -58,6 +58,56 @@ function ContactNoticeBackButton({ onBack }: { onBack: () => void }) {
   );
 }
 
+const REFRESH_DONE_HINT_MS = 2000;
+
+/** 手动刷新反馈：旋转按钮配合页头状态文案，避免接口快返回或无新通知时看起来无响应。 */
+function useNoticeRefreshFeedback(refreshing: boolean, hasError: boolean, resetKey?: string) {
+  const [phase, setPhase] = useState<'idle' | 'pending' | 'done'>('idle');
+  const sawRefreshing = useRef(false);
+
+  useEffect(() => {
+    setPhase('idle');
+    sawRefreshing.current = false;
+  }, [resetKey]);
+
+  useEffect(() => {
+    if (phase !== 'pending') return;
+    if (refreshing) {
+      sawRefreshing.current = true;
+      return;
+    }
+    if (!sawRefreshing.current) return;
+    sawRefreshing.current = false;
+    setPhase(hasError ? 'idle' : 'done');
+  }, [phase, refreshing, hasError]);
+
+  useEffect(() => {
+    if (phase !== 'done') return;
+    const timer = window.setTimeout(() => setPhase('idle'), REFRESH_DONE_HINT_MS);
+    return () => window.clearTimeout(timer);
+  }, [phase]);
+
+  const status: 'idle' | 'refreshing' | 'done' =
+    phase === 'pending' && refreshing ? 'refreshing' : phase === 'done' ? 'done' : 'idle';
+
+  const trigger = (run: () => void) => {
+    sawRefreshing.current = false;
+    setPhase('pending');
+    run();
+  };
+
+  return { status, trigger };
+}
+
+function noticeRefreshMeta(status: 'idle' | 'refreshing' | 'done') {
+  if (status === 'idle') return null;
+  return (
+    <span role="status" aria-live="polite">
+      {status === 'refreshing' ? '正在刷新…' : '已刷新'}
+    </span>
+  );
+}
+
 export type NoticeProfileHandler = (
   user: User,
   anchor: { x: number; y: number },
@@ -120,6 +170,7 @@ function ContactNoticeDialogBody({
   onOpenProfile?: NoticeProfileHandler;
   onOpenGroupProfile?: NoticeGroupProfileHandler;
 }) {
+  const singleColumn = useMobileWebLayout();
   const fallbackInbox = useNoticeOperations(false, open && !onlineInbox);
   const inbox = onlineInbox ?? fallbackInbox;
   const requestAction = useQQAction('request-action:friend');
@@ -149,6 +200,8 @@ function ContactNoticeDialogBody({
         title={APP_NAVIGATION['friend-notice'].label}
         icon={<FriendNoticeIcon size={15} aria-hidden />}
         leading={<ContactNoticeBackButton onBack={onClose} />}
+        onClose={!singleColumn ? onClose : undefined}
+        closeLabel="关闭好友通知"
       >
         <div
           className={cn(
@@ -329,6 +382,7 @@ function GroupNoticeDialogBody({
   onOpenProfile?: NoticeProfileHandler;
   onOpenGroupProfile?: NoticeGroupProfileHandler;
 }) {
+  const singleColumn = useMobileWebLayout();
   const fallbackInbox = useNoticeOperations(true, open && !onlineInbox);
   const inbox = onlineInbox ?? fallbackInbox;
   const requestAction = useQQAction('request-action:group');
@@ -343,12 +397,10 @@ function GroupNoticeDialogBody({
     reported.current = sequence;
     onViewed(sequence);
   }, [activity.enabled, sequence, onViewed]);
+  const refreshing = Boolean(onlineInbox?.loading);
+  const refreshFeedback = useNoticeRefreshFeedback(refreshing, Boolean(inbox.error));
   if (!open) return null;
-  const emptyTitle = inbox.error
-    ? '暂无本地群通知'
-    : onlineInbox?.loading
-      ? '正在读取群通知'
-      : '暂无群通知';
+  const emptyTitle = inbox.error ? '暂无本地群通知' : refreshing ? '正在读取群通知' : '暂无群通知';
   return (
     <section
       ref={panel}
@@ -362,17 +414,21 @@ function GroupNoticeDialogBody({
         title={APP_NAVIGATION['group-notice'].label}
         icon={<GroupNoticeIcon size={15} aria-hidden />}
         leading={<ContactNoticeBackButton onBack={onClose} />}
+        meta={noticeRefreshMeta(refreshFeedback.status)}
+        onClose={!singleColumn ? onClose : undefined}
+        closeLabel="关闭群通知"
         actions={
           onlineInbox?.onRefresh && (
             <button
               type="button"
               className="weq-page-close"
-              title="刷新群通知"
+              title={refreshing ? '正在刷新…' : '刷新群通知'}
               aria-label="刷新群通知"
-              disabled={onlineInbox.loading}
-              onClick={onlineInbox.onRefresh}
+              aria-busy={refreshing || undefined}
+              disabled={refreshing}
+              onClick={() => refreshFeedback.trigger(() => onlineInbox.onRefresh?.())}
             >
-              <RefreshCw size={16} aria-hidden />
+              <RefreshCw size={16} className={refreshing ? 'weq-spin' : undefined} aria-hidden />
             </button>
           )
         }
@@ -612,14 +668,31 @@ function NoticeGroupName({
   );
 }
 
-function VisibleNoticeAvatar({ uid, name }: { uid: string; name: string }) {
+function NoticeIdentityFetcher({
+  uid,
+  needNick,
+  onResolved,
+}: {
+  uid: string;
+  needNick: boolean;
+  onResolved: (data: { uin: string; avatarUrl: string; nick: string }) => void;
+}) {
   const session = useQQWriteSession('notice-avatar', true);
+  const onResolvedRef = useRef(onResolved);
+  onResolvedRef.current = onResolved;
   const result = trpc.account.getNoticeAvatar.useQuery(
-    { ...session.binding!, uid },
+    { ...session.binding!, uid, ...(needNick ? { needNick: true } : {}) },
     { ...PROFILE_QUERY_OPTIONS, enabled: session.available },
   );
-  const avatarUrl = avatarFromUin(result.data?.uin) || result.data?.avatarUrl;
-  return <Avatar name={name} avatarUrl={avatarUrl || null} seed={uid} />;
+  useEffect(() => {
+    if (!result.data) return;
+    onResolvedRef.current({
+      uin: result.data.uin ?? '',
+      avatarUrl: result.data.avatarUrl ?? '',
+      nick: result.data.nick ?? '',
+    });
+  }, [result.data]);
+  return null;
 }
 
 function NoticeAvatar({
@@ -632,20 +705,43 @@ function NoticeAvatar({
   onOpenProfile?: NoticeProfileHandler;
 }) {
   const chatShortcut = useContext(ProfileChatShortcutContext);
-  const name = displayUserName(user);
+  const baseName = displayUserName(user);
   const label = useRef<HTMLSpanElement>(null);
-  const missing =
-    !user.avatarUrl && user.identityLabel === 'UID' && /^u_[A-Za-z0-9_-]+$/.test(user.id);
+  const isNtUid = /^u_[A-Za-z0-9_-]+$/.test(user.id);
+  const missingAvatar = !user.avatarUrl && user.identityLabel === 'UID' && isNtUid;
+  const missingNick = baseName === user.id && isNtUid;
+  const missing = missingAvatar || missingNick;
   const { near } = useNearViewport(label, { enabled: missing, rootMargin: '0px' });
-  const avatar =
-    missing && near ? (
-      <VisibleNoticeAvatar uid={user.id} name={name} />
-    ) : (
-      <Avatar name={name} avatarUrl={user.avatarUrl} seed={user.identityValue} />
-    );
+  const [resolved, setResolved] = useState<{
+    uid: string;
+    uin: string;
+    avatarUrl: string;
+    nick: string;
+  } | null>(null);
+  const matched = resolved?.uid === user.id ? resolved : null;
+  const name = (missingNick && matched?.nick?.trim()) || baseName;
+  const avatarUrl = user.avatarUrl || avatarFromUin(matched?.uin) || matched?.avatarUrl || null;
+  const resolvedUser: User =
+    matched && (name !== baseName || avatarUrl !== user.avatarUrl || matched.uin)
+      ? {
+          ...user,
+          displayName: name,
+          avatarUrl,
+          ...(matched.uin && user.identityLabel === 'UID'
+            ? { identityLabel: 'QQ' as const, identityValue: matched.uin }
+            : {}),
+        }
+      : user;
   const identity = (
     <>
-      {avatar}
+      {missing && near ? (
+        <NoticeIdentityFetcher
+          uid={user.id}
+          needNick={missingNick}
+          onResolved={(data) => setResolved({ uid: user.id, ...data })}
+        />
+      ) : null}
+      <Avatar name={name} avatarUrl={avatarUrl} seed={resolvedUser.identityValue} />
       <span ref={label} className="notice-who" title={name}>
         {name}
       </span>
@@ -669,10 +765,10 @@ function NoticeAvatar({
             : { x: event.clientX, y: event.clientY, trigger: event.currentTarget };
         activateProfile(
           event,
-          () => onOpenProfile(user, anchor, group),
+          () => onOpenProfile(resolvedUser, anchor, group),
           chatShortcut?.({
             kind: 'direct',
-            user,
+            user: resolvedUser,
             ...(group
               ? {
                   pokeGroupCode: group.code,
@@ -888,6 +984,8 @@ function ContactNoticesPanelBody({
   groupRequests,
   friendInbox,
   groupInbox,
+  friendError,
+  groupError,
   friendUnreadCount = 0,
   groupUnreadCount = 0,
   onViewedGroup,
@@ -902,6 +1000,8 @@ function ContactNoticesPanelBody({
   groupRequests: GroupJoinRequest[];
   friendInbox?: NoticeInbox;
   groupInbox?: GroupNoticeInbox;
+  friendError?: string | null;
+  groupError?: string | null;
   friendUnreadCount?: number;
   groupUnreadCount?: number;
   onViewedGroup?: (sequence: string) => void;
@@ -909,6 +1009,7 @@ function ContactNoticesPanelBody({
   onOpenProfile?: NoticeProfileHandler;
   onOpenGroupProfile?: NoticeGroupProfileHandler;
 }) {
+  const singleColumn = useMobileWebLayout();
   const showFriend = tab === 'all' || tab === 'friend';
   const showGroup = tab === 'all' || tab === 'group';
   const fallbackFriendInbox = useNoticeOperations(false, open && showFriend && !friendInbox);
@@ -984,6 +1085,14 @@ function ContactNoticesPanelBody({
     return items;
   }, [tab, friendBound.cards, groupBound.cards]);
 
+  const friendFailure = friendError || activeFriendInbox.error;
+  const groupFailure = groupError || activeGroupInbox.error;
+  const friendLoading = Boolean(friendInbox?.loading);
+  const groupLoading = Boolean(groupInbox?.loading);
+  const refreshing = (showFriend && friendLoading) || (showGroup && groupLoading);
+  const hasVisibleError = Boolean((showFriend && friendFailure) || (showGroup && groupFailure));
+  const refreshFeedback = useNoticeRefreshFeedback(refreshing, hasVisibleError, tab);
+
   if (!open) return null;
 
   const friendCount = friendBound.cards.length + friendBound.remaining.length;
@@ -994,39 +1103,62 @@ function ContactNoticesPanelBody({
       : tab === 'group'
         ? groupCount === 0
         : friendCount === 0 && groupCount === 0;
-  const groupEmptyTitle = activeGroupInbox.error
+  const friendEmptyTitle = friendFailure
+    ? '暂无本地好友通知'
+    : friendLoading
+      ? '正在读取好友通知'
+      : '暂无好友通知';
+  const groupEmptyTitle = groupFailure
     ? '暂无本地群通知'
-    : groupInbox?.loading
+    : groupLoading
       ? '正在读取群通知'
       : '暂无群通知';
+  const allFailure = friendFailure || groupFailure;
   const emptyTitle =
     tab === 'friend'
-      ? '暂无好友通知'
+      ? friendEmptyTitle
       : tab === 'group'
         ? groupEmptyTitle
-        : groupInbox?.loading
-          ? '正在读取通知'
-          : '暂无通知';
+        : allFailure
+          ? '暂无本地通知'
+          : friendLoading || groupLoading
+            ? '正在读取通知'
+            : '暂无通知';
   const emptyBody =
     tab === 'friend'
-      ? '收到或发出的好友申请会显示在这里。'
+      ? friendFailure || friendLoading
+        ? undefined
+        : '收到或发出的好友申请会显示在这里。'
       : tab === 'group'
-        ? activeGroupInbox.error || groupInbox?.loading
+        ? groupFailure || groupLoading
           ? undefined
           : '入群申请和处理结果会显示在这里。'
-        : groupInbox?.loading
+        : allFailure || friendLoading || groupLoading
           ? undefined
           : '好友申请和入群申请会显示在这里。';
   const emptyIcon =
     tab === 'friend' ? <FriendNoticeIcon /> : tab === 'group' ? <GroupNoticeIcon /> : <Bell />;
-  const errors = [
-    ...(showFriend && activeFriendInbox.error
-      ? [{ key: 'friend', message: activeFriendInbox.error }]
-      : []),
-    ...(showGroup && activeGroupInbox.error
-      ? [{ key: 'group', message: activeGroupInbox.error }]
-      : []),
-  ];
+  const errorSeen = new Set<string>();
+  const errors: Array<{ key: string; message: string }> = [];
+  const pushError = (key: string, message?: string | null) => {
+    const trimmed = message?.trim();
+    if (!trimmed || errorSeen.has(trimmed)) return;
+    errorSeen.add(trimmed);
+    errors.push({ key, message: trimmed });
+  };
+  if (showFriend) {
+    pushError('friend-local', friendError);
+    pushError('friend-online', activeFriendInbox.error);
+  }
+  if (showGroup) {
+    pushError('group-local', groupError);
+    pushError('group-online', activeGroupInbox.error);
+  }
+  const canRefreshFriend = showFriend && Boolean(friendInbox?.onRefresh);
+  const canRefreshGroup = showGroup && Boolean(groupInbox?.onRefresh);
+  const canRefresh = canRefreshFriend || canRefreshGroup;
+  const refreshLabel =
+    tab === 'friend' ? '刷新好友通知' : tab === 'group' ? '刷新群通知' : '刷新通知';
 
   return (
     <section
@@ -1041,6 +1173,9 @@ function ContactNoticesPanelBody({
         title="通知"
         icon={<Bell size={15} aria-hidden />}
         leading={<ContactNoticeBackButton onBack={onClose} />}
+        meta={noticeRefreshMeta(refreshFeedback.status)}
+        onClose={!singleColumn ? onClose : undefined}
+        closeLabel="关闭通知"
         actions={
           <>
             <div
@@ -1112,16 +1247,22 @@ function ContactNoticesPanelBody({
                 )}
               </button>
             </div>
-            {showGroup && groupInbox?.onRefresh ? (
+            {canRefresh ? (
               <button
                 type="button"
                 className="weq-page-close"
-                title="刷新群通知"
-                aria-label="刷新群通知"
-                disabled={groupInbox.loading}
-                onClick={groupInbox.onRefresh}
+                title={refreshing ? '正在刷新…' : refreshLabel}
+                aria-label={refreshLabel}
+                aria-busy={refreshing || undefined}
+                disabled={refreshing}
+                onClick={() =>
+                  refreshFeedback.trigger(() => {
+                    if (canRefreshFriend) friendInbox?.onRefresh?.();
+                    if (canRefreshGroup) groupInbox?.onRefresh?.();
+                  })
+                }
               >
-                <RefreshCw size={16} aria-hidden />
+                <RefreshCw size={16} className={refreshing ? 'weq-spin' : undefined} aria-hidden />
               </button>
             ) : null}
           </>

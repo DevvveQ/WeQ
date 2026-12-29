@@ -346,3 +346,46 @@ export {
   fixtureDb,
   closeAllFixtureDbs,
 } from './sqlite_stub';
+export { SeededPrng, normalizeSeed } from './seed_prng';
+export {
+  encodeTextMsgBody,
+  encodeFileMsgBody,
+  encodeMsgDress,
+  encodeMsgEmojiStickers,
+  encodeRecentPreview,
+  encodeCategoryList,
+  encodeProfileExt,
+  encodeMemberHonor,
+  type DressBlobInput,
+  type EmojiStickerInput,
+  type CategoryInput,
+  type ProfileExtInput,
+} from './wire_encode';
+export {
+  createSeededLargeDb,
+  LARGE_DB_SCALE_PRESETS,
+  type LargeDbScale,
+  type LargeDbCounts,
+  type LargeDbFactoryOptions,
+  type LargeDbPaths,
+  type LargeDbMetadata,
+  type SeededLargeDbFixture,
+} from './large_db_factory';
+export {
+  measureEventLoopLag,
+  measureHeapDelta,
+  measureStressWorkload,
+  assertStressBudgets,
+  parseQueryPlanDetails,
+  explainQueryPlan,
+  assertQueryPlanIndexed,
+  createQueryRecorder,
+  type EventLoopLagStats,
+  type HeapDeltaStats,
+  type StressWorkloadMeasurement,
+  type StressBudgets,
+  type QueryPlanAnalysis,
+  type QueryPlanAssertionOptions,
+  type RecordedQuery,
+  type QueryRecorder,
+} from './stress_assertions';

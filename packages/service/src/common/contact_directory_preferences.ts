@@ -29,6 +29,8 @@ export const FRIEND_SORTS = {
   lastMessageAt: '最近联系时间',
   maxSeq: '最大 seq',
   energy: 'QQ 能量值',
+  globalGroupLevel: '原群魅力',
+  globalGroupPoint: '原群魅力积分',
   affinity: 'AI 好感度',
 };
 export const FRIEND_GROUPS = {

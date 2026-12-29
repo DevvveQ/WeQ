@@ -304,7 +304,9 @@ function onlinePid(): number {
     throw new Error('需要先登录该账号的 QQ 客户端（本工具要走在线实例）。');
   }
   if (!fullModeAllowed(ctx)) {
-    throw new Error('已开启完全离线模式（自动读取 QQ 内存 已关闭），本工具不可用。');
+    throw new Error(
+      '当前未启用 QQ 在线能力，本工具不可用（可在「QQ 能力档位」切换为在线模式或完整模式）。',
+    );
   }
   return record.qqPid;
 }
@@ -318,9 +320,11 @@ function webCredentialPid(): number {
   const lowMode = mode === 'read-only' || mode === 'local';
   if (lowMode) {
     if (!ctx.bootstrap?.userConfig.getSetting('ptLoginCredentialsEnabled'))
-      throw new Error('请在 QQ 能力档位中开启低档位 pt_login 凭据获取。');
+      throw new Error(
+        '请在「设置 → QQ → 能力档位」切换为在线模式，或开启「检测本地 pt_login 端口」。',
+      );
   } else if (!fullModeAllowed(ctx)) {
-    throw new Error('本次运行尚未启用 QQ 在线能力。');
+    throw new Error('当前未启用 QQ 在线能力，请在「QQ 能力档位」选择在线模式或完整模式后重试。');
   }
   return record.qqPid;
 }
@@ -345,7 +349,7 @@ function ocrOnlineBlocker(): string | null {
   const record = services().accountConfig.getRecord();
   if (!record?.qqOnline || !record.qqPid) return '该账号的 QQ 未在线，走不了在线识别。';
   if (!fullModeAllowed(toolContext())) {
-    return '已开启完全离线模式（自动读取 QQ 内存 已关闭），在线识别不可用。';
+    return '当前未启用 QQ 在线能力，在线识别不可用（可在「QQ 能力档位」切换为在线模式或完整模式）。';
   }
   const session = record.session;
   if (!session?.a2 || !session?.d2 || !session?.d2Key || !record.guid) {
@@ -1150,7 +1154,9 @@ function dressFromArgs(args: {
   if (args.dressBubbleId !== undefined) dress.bubbleId = args.dressBubbleId;
   if (args.dressFontId !== undefined) dress.fontId = args.dressFontId;
   if (args.dressWidgetId !== undefined) dress.widgetId = args.dressWidgetId;
-  return Object.keys(dress).length > 0 ? dress : undefined;
+  if (Object.keys(dress).length === 0) return undefined;
+  requireDevelopmentDressTools();
+  return dress;
 }
 
 function antiRecallHint(status: AntiRecallStatus): string {
@@ -7007,7 +7013,7 @@ export const AI_TOOLS: AiTool[] = [
   tool({
     name: 'get_client_key',
     description:
-      '获取当前账号的 clientKey（客户端票据，可换一次性免登跳转 URL）。需要已注入的在线 QQ。' +
+      '获取当前账号的 clientKey（客户端票据，可换一次性免登跳转 URL）。需要当前账号在本机 QQ 在线并启用 QQ 在线能力。' +
       '⚠️ 一次性敏感凭据，不要泄露。',
     input: z.object({}),
     run: async () => {
@@ -7016,7 +7022,8 @@ export const AI_TOOLS: AiTool[] = [
       if (!ck.clientKey) {
         return {
           ok: false,
-          error: 'clientKey 获取失败 —— 确认 QQ 在线且已开启「启用 QQ 在线能力」。',
+          error:
+            'clientKey 获取失败 —— 请确认当前账号在本机 QQ 在线，且已在「QQ 能力档位」启用在线模式或完整模式。',
         };
       }
       return { ok: true, clientKey: ck.clientKey, keyIndex: ck.keyIndex };
@@ -7062,7 +7069,7 @@ export const AI_TOOLS: AiTool[] = [
     name: 'get_ptlogin_jump_url',
     description:
       '生成一个 QQ 空间 / QQ频道 的【免登录跳转 URL】——浏览器打开即已登录（ptlogin2 跳转链，302 落 cookie）。' +
-      'site=qzone 落地到空间个人中心，site=channel 落地到频道 pd.qq.com。URL 含一次性 clientKey，点击时现取。需要在线且已注入的 QQ。',
+      'site=qzone 落地到空间个人中心，site=channel 落地到频道 pd.qq.com。URL 含一次性 clientKey，点击时现取。需要当前账号在本机 QQ 在线并启用 QQ 在线能力。',
     input: z.object({
       site: z.enum(['qzone', 'channel']).describe('目标站点'),
     }),
@@ -7229,7 +7236,7 @@ export const AI_TOOLS: AiTool[] = [
     description:
       '给群聊或私聊发送一条【真实的文本消息】（MessageSvc.PbSendMsg）。' +
       '⚠️ 这是真实的发送行为：会直接出现在对方/群里，且**本工具不能撤回**（需要撤回时走界面）。' +
-      '⚠️ 需要该账号的 QQ 在线（完全离线模式下不可用），失败会如实返回 result / errMsg。' +
+      '⚠️ 需要该账号在本机 QQ 在线并启用 QQ 在线能力，失败会如实返回 result / errMsg。' +
       '\n【目标怎么写】群聊传群号（纯数字）；私聊传 QQ 号，或传 uid（find_contact / search_buddies 能拿到 uid，更稳）。' +
       '\n【@ 与引用】at 传 QQ 号/uid 数组。引用回复群聊传 replyToMsgSeq（get_messages 返回的 msgSeq 即可）；' +
       '**私聊必须再传 replyToClientSeq** —— 私聊引用指针用的是「发送方本地 client sequence」，' +
@@ -7644,6 +7651,26 @@ export const AI_TOOLS: AiTool[] = [
           );
         }
       });
+      const isNonEmptyDress = (dress: unknown): boolean => {
+        if (!dress || typeof dress !== 'object') return false;
+        const d = dress as Record<string, unknown>;
+        return ['bubbleId', 'widgetId', 'fontId', 'fontId2', 'fontId1Raw', 'fontId2Raw'].some(
+          (key) => typeof d[key] === 'number' && Number.isFinite(d[key]) && d[key] !== 0,
+        );
+      };
+      const hasForwardDress = (items: readonly unknown[], depth = 0): boolean => {
+        if (depth > 16) return false;
+        for (const item of items) {
+          if (!item || typeof item !== 'object') continue;
+          const node = item as { dress?: unknown; innerForward?: unknown };
+          if (isNonEmptyDress(node.dress)) return true;
+          if (Array.isArray(node.innerForward) && hasForwardDress(node.innerForward, depth + 1)) {
+            return true;
+          }
+        }
+        return false;
+      };
+      if (hasForwardDress(parsed)) requireDevelopmentDressTools();
       onlinePid(); // 同其它发送工具：离线 / 完全离线模式先报可读错误
       const svc = services();
       const resolvedTempGroup = await resolveMcpTempGroupCode(
@@ -7699,7 +7726,7 @@ export const AI_TOOLS: AiTool[] = [
     name: 'recall_message',
     description:
       '撤回一条私聊或群聊消息（群聊走 SsoGroupRecallMsg，私聊走 SsoC2CRecallMsg；权限如 2 分钟窗口或群主/管理员越级由 QQ 服务端判定）。' +
-      '⚠️ 真实撤回操作，不可恢复；需要该账号 QQ 在线且已注入。' +
+      '⚠️ 真实撤回操作，不可恢复；需要该账号在本机 QQ 在线并启用 QQ 在线能力。' +
       '支持直接传 msgId（自动从本地消息表或缓存补全 sequence/random/timestamp/clientSequence），或显式传 sequence（可选附带 random/timestamp/clientSequence）。',
     input: z.object({
       kind: z.enum(['c2c', 'group']).describe('会话类型：c2c=私聊，group=群聊'),
@@ -8218,7 +8245,6 @@ export const AI_TOOLS: AiTool[] = [
         .describe(`每页条数（默认 20，最多 ${MCP_QZONE_LIMIT_MAX}）`),
     }),
     run: async ({ kind, mode, keyword, pageIndex, pageSize }): Promise<unknown> => {
-      requireDevelopmentDressTools();
       const appId =
         kind === 'bubble'
           ? DressAppId.Bubble
@@ -8309,6 +8335,7 @@ export const AI_TOOLS: AiTool[] = [
       outputPath: z.string().min(1).describe('输出 TTF 的绝对路径'),
     }),
     run: async ({ inputPath, outputPath }) => {
+      requireDevelopmentDressTools();
       const message = await convertNativeFont(ntHelper(), inputPath.trim(), outputPath.trim());
       return { ok: true, inputPath, outputPath, message };
     },
@@ -8337,7 +8364,6 @@ export const AI_TOOLS: AiTool[] = [
       cursor: z.string().default('').describe('翻页游标（上一页返回的 nextCursor）'),
     }),
     run: async ({ keyword, feeTypes, limit, cursor }) => {
-      requireDevelopmentDressTools();
       const page = searchCatalog({
         keyword,
         ...(feeTypes.length ? { feeTypes } : {}),
@@ -8638,7 +8664,7 @@ export const AI_TOOLS: AiTool[] = [
   tool({
     name: 'get_red_bag_detail',
     description:
-      '只读查看 QQ 红包领取明细（不领取、不改状态，需 QQ 在线且已注入）。传入 kind、conv 与红包消息 msgId（来自 get_messages/get_messages_by_date 的 includeIds=true）。' +
+      '只读查看 QQ 红包领取明细（不领取、不改状态，需本机 QQ 在线并启用 QQ 在线能力）。传入 kind、conv 与红包消息 msgId（来自 get_messages/get_messages_by_date 的 includeIds=true）。' +
       '返回总额/已领金额（单位均为分）、总个数、已领人数、祝福语、selfClaim 及完整领取列表。',
     input: z.object({
       kind: z.enum(['c2c', 'group']).describe('c2c=私聊，group=群聊'),
@@ -8669,7 +8695,7 @@ export const AI_TOOLS: AiTool[] = [
       '本条返回 ok=false + 业务错误。' +
       '\n【怎么定位红包】msgId / kind / conv 与 get_red_bag_detail 完全一致；orderId、packetId、领取 token 会自动从消息本体解出。' +
       '\n【建议】先 get_red_bag_detail 看 selfClaim：如果已经有了就别再抢（重复调用会被拒）；自己发的红包也不要抢。' +
-      '\n【前置条件】需要该账号 QQ **在线且已注入**（完全离线模式不可用）。' +
+      '\n【前置条件】需要该账号在本机 QQ 在线并启用 QQ 在线能力。' +
       '\n【结果怎么看】ok=true 时 amount（单位分）就是自己领到的钱；ok=false 时 error 是服务端原始原因（如已领完 / 已领过 / 该红包不可领）。',
     input: z.object({
       kind: z.enum(['c2c', 'group']).describe('c2c=私聊，group=群聊'),

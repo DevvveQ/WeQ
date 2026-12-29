@@ -74,15 +74,27 @@ afterEach(async () => {
 });
 function frame(
   body = Buffer.from([8, 1]),
-  { uin = '10001', key = 7, command = 'trpc.msg.olpush.OlPushService.MsgPush' } = {},
+  {
+    uin = '10001',
+    key = 7,
+    command = 'trpc.msg.olpush.OlPushService.MsgPush',
+    encryption = 1,
+    cookies = Buffer.alloc(0),
+    reserved = Buffer.alloc(0),
+    headTail = Buffer.alloc(0),
+  } = {},
 ) {
   return buildServerFrame({
     uin,
     key: Buffer.alloc(16, key),
+    encryption,
     plain: buildServerPlain({
       sequence: 0x90000001,
       command,
       body,
+      cookies,
+      reserved,
+      headTail,
     }),
   });
 }
@@ -577,8 +589,9 @@ it('同一端口分别确认两个账号，并将推送发给各自的订阅', a
     const upstream = upstreams.at(-1)!;
     return {
       write,
-      async receive(body: Buffer, command?: string) {
-        const packet = frame(body, { uin, key, command });
+      take,
+      async receive(body: Buffer, command?: string, encryption = 1) {
+        const packet = frame(body, { uin, key, command, encryption });
         upstream.write(packet);
         expect(await take(packet.length)).toEqual(packet);
       },
@@ -589,15 +602,221 @@ it('同一端口分别确认两个账号，并将推送发给各自的订阅', a
   await first.receive(Buffer.from([8, 1]));
   const second = await openAccount('10002', 8);
   expect(proxy.status()).toMatchObject({ accounts: ['10001'], connectingAccounts: [] });
-  await second.receive(Buffer.from([8, 2]), 'Heartbeat.Alive');
+  // 登录握手的零密钥帧（encryption=2）仅标记确认中，不提前视为已连接。
+  await second.receive(Buffer.from([8, 2]), 'wtlogin.login', 2);
   expect(proxy.status()).toMatchObject({ accounts: ['10001'], connectingAccounts: ['10002'] });
   expect(second.write).not.toHaveBeenCalled();
+  // 任意使用当前会话 d2Key 解密成功的 encryption=1 服务端帧（如心跳）即立即确认连接，无需干等 MsgPush。
+  await second.receive(Buffer.from([8, 2]), 'Heartbeat.Alive');
+  expect(proxy.status()).toMatchObject({ accounts: ['10001', '10002'], connectingAccounts: [] });
+  expect(second.write).not.toHaveBeenCalled();
+  // 即使尚未收到真实 MsgPush，也能立即补投合法的 MsgPush 帧且不因 15 秒超时回退。
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60_000);
+  expect(proxy.status()).toMatchObject({ accounts: ['10001', '10002'], connectingAccounts: [] });
+  clock.mockRestore();
+  await expect(
+    proxy.deliver('10002', '10002', 'read:before-push', Buffer.from([8, 9])),
+  ).resolves.toEqual({ delivered: true, duplicate: false });
+  const injectedLen = (await second.take(4)).readUInt32BE();
+  const injectedRaw = Buffer.alloc(injectedLen);
+  injectedRaw.writeUInt32BE(injectedLen);
+  (await second.take(injectedLen - 4)).copy(injectedRaw, 4);
+  const injectedPlain = parseServerPlain(parseServerFrame(injectedRaw, Buffer.alloc(16, 8)).plain);
+  expect(injectedPlain.command).toBe('trpc.msg.olpush.OlPushService.MsgPush');
+  expect(injectedPlain.body).toEqual(Buffer.from([8, 9]));
   await second.receive(Buffer.from([8, 2]));
   expect(proxy.status()).toMatchObject({ accounts: ['10001', '10002'], connectingAccounts: [] });
   expect(first.write.mock.calls).toEqual([[`${JSON.stringify({ body: 'CAE=' })}\n`]]);
   expect(second.write.mock.calls).toEqual([[`${JSON.stringify({ body: 'CAI=' })}\n`]]);
   proxy.forget('10001');
   expect(proxy.status()).toMatchObject({ accounts: ['10002'], connectingAccounts: [] });
+});
+
+it('QQ 先于凭据就绪经代理收发加密帧时，补推凭据可立即复核并确认连接', async () => {
+  let upstream!: Socket;
+  const remote = createServer((socket) => {
+    upstream = socket;
+    sockets.push(socket);
+  });
+  servers.push(remote);
+  remote.listen(0, '127.0.0.1');
+  await once(remote, 'listening');
+  const { port: remotePort } = remote.address() as { port: number };
+  const proxy = new QqSyncProxy();
+  proxies.push(proxy);
+  const port = await proxy.start(0);
+
+  const client = connect(port, '127.0.0.1');
+  sockets.push(client);
+  const take = reader(client);
+  await once(client, 'connect');
+  client.write(`CONNECT 127.0.0.1:${remotePort} HTTP/1.1\r\n\r\n`);
+  await take(Buffer.byteLength('HTTP/1.1 200 Connection Established\r\n\r\n'));
+
+  // 凭据尚未下发前，QQ 经代理收到加密心跳帧：进入 connectingAccounts 并缓存待复核帧。
+  const heartbeat = frame(Buffer.from([8, 3]), {
+    uin: '10001',
+    key: 7,
+    command: 'Heartbeat.Alive',
+    reserved: Buffer.from([1, 2, 3, 4, 5, 6]),
+    headTail: Buffer.from([0, 0, 0, 0]),
+  });
+  upstream.write(heartbeat);
+  expect(await take(heartbeat.length)).toEqual(heartbeat);
+  expect(proxy.status()).toMatchObject({ accounts: [], connectingAccounts: ['10001'] });
+
+  // 即使超过 15 秒后才下发凭据，setCredential 仍通过缓存帧零延迟确认连接且不误触发历史推送。
+  const now = Date.now();
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(now + 30_000);
+  expect(proxy.status()).toMatchObject({ accounts: [], connectingAccounts: ['10001'] });
+  proxy.setCredential({
+    uin: '10001',
+    key: Buffer.alloc(16, 7).toString('hex'),
+    generation: 'gen-1',
+  });
+  expect(proxy.status()).toMatchObject({ accounts: ['10001'], connectingAccounts: [] });
+  clock.mockRestore();
+
+  // 切换为不匹配的新密钥时，旧缓存帧复核失败会被清理，不会伪造连接中或已连接状态。
+  proxy.setCredential({
+    uin: '10001',
+    key: Buffer.alloc(16, 9).toString('hex'),
+    generation: 'gen-2',
+  });
+  expect(proxy.status()).toMatchObject({ accounts: [], connectingAccounts: [] });
+});
+
+it('重复推送相同旧凭据不会冲掉新会话缓存帧，非 MsgPush 降级模板会清理 RPC 元数据并优先真实 MsgPush 隧道', async () => {
+  const upstreams: Socket[] = [];
+  const remote = createServer((socket) => {
+    sockets.push(socket);
+    upstreams.push(socket);
+  });
+  servers.push(remote);
+  remote.listen(0, '127.0.0.1');
+  await once(remote, 'listening');
+  const { port: remotePort } = remote.address() as { port: number };
+  const proxy = new QqSyncProxy();
+  proxies.push(proxy);
+  const port = await proxy.start(0);
+
+  async function openTunnel() {
+    const client = connect(port, '127.0.0.1');
+    sockets.push(client);
+    const take = reader(client);
+    await once(client, 'connect');
+    client.write(`CONNECT 127.0.0.1:${remotePort} HTTP/1.1\r\n\r\n`);
+    await take(Buffer.byteLength('HTTP/1.1 200 Connection Established\r\n\r\n'));
+    return { client, take, upstream: upstreams.at(-1)! };
+  }
+
+  // 场景 A：凭据前收到 encryption=2 登录帧（无缓存加密帧），超过 15 秒应退出 connectingAccounts，且不触发通用 connecting。
+  const loginOnly = await openTunnel();
+  const loginPacket = frame(Buffer.from([8, 1]), {
+    uin: '20001',
+    key: 1,
+    command: 'wtlogin.login',
+    encryption: 2,
+  });
+  loginOnly.upstream.write(loginPacket);
+  expect(await loginOnly.take(loginPacket.length)).toEqual(loginPacket);
+  expect(proxy.status()).toMatchObject({
+    connecting: false,
+    accounts: [],
+    connectingAccounts: ['20001'],
+  });
+  const loginExpired = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 20_000);
+  expect(proxy.status()).toMatchObject({ accounts: [], connectingAccounts: [] });
+  loginExpired.mockRestore();
+  loginOnly.client.destroy();
+  await vi.waitFor(() => expect(proxy.status().tunnels).toBe(0), { timeout: 2000 });
+
+  // 场景 B：QQ 重启换成新密钥 K2 并发帧，期间 WeQ 周期重复推送旧密钥 K1，不得清空 K2 缓存帧。
+  const restartTunnel = await openTunnel();
+  proxy.setCredential({
+    uin: '10001',
+    key: Buffer.alloc(16, 1).toString('hex'),
+    generation: 'gen-old',
+  });
+  const rpcWithMeta = buildServerFrame({
+    uin: '10001',
+    key: Buffer.alloc(16, 2),
+    flag: 1,
+    plain: buildServerPlain({
+      sequence: 0x90000002,
+      retCode: -100,
+      extra: Buffer.from('rpc-error'),
+      command: 'OidbSvcTrpcTcp.0xfe1_2',
+      cookies: Buffer.from([1, 2, 3, 4]),
+      reserved: Buffer.from([0x12, 0x02, 0x08, 0x01]),
+      headTail: Buffer.from([0, 0, 0, 0]),
+      body: Buffer.from([8, 5]),
+    }),
+  });
+  restartTunnel.upstream.write(rpcWithMeta);
+  expect(await restartTunnel.take(rpcWithMeta.length)).toEqual(rpcWithMeta);
+  // 重复推送相同旧凭据：不清除 K2 缓存帧。
+  proxy.setCredential({
+    uin: '10001',
+    key: Buffer.alloc(16, 1).toString('hex'),
+    generation: 'gen-old',
+  });
+  expect(proxy.status()).toMatchObject({ accounts: [] });
+  // 推送新凭据 K2：零延迟验签成功，且补投的 MsgPush 已清理 RPC 的 extra/cookies/reserved/flag。
+  proxy.setCredential({
+    uin: '10001',
+    key: Buffer.alloc(16, 2).toString('hex'),
+    generation: 'gen-new',
+  });
+  expect(proxy.status()).toMatchObject({ accounts: ['10001'], connectingAccounts: [] });
+  await expect(
+    proxy.deliver('10001', 'gen-new', 'fallback:sanitized', Buffer.from([8, 6])),
+  ).resolves.toEqual({ delivered: true, duplicate: false });
+  const fallbackLen = (await restartTunnel.take(4)).readUInt32BE();
+  const fallbackRaw = Buffer.alloc(fallbackLen);
+  fallbackRaw.writeUInt32BE(fallbackLen);
+  (await restartTunnel.take(fallbackLen - 4)).copy(fallbackRaw, 4);
+  const fallbackOuter = parseServerFrame(fallbackRaw, Buffer.alloc(16, 2));
+  const fallbackInner = parseServerPlain(fallbackOuter.plain);
+  expect(fallbackOuter.flag).toBe(0);
+  expect(fallbackInner.command).toBe('trpc.msg.olpush.OlPushService.MsgPush');
+  expect(fallbackInner.retCode).toBe(0);
+  expect(fallbackInner.extra.length).toBe(0);
+  expect(fallbackInner.cookies.length).toBe(0);
+  expect(fallbackInner.reserved.length).toBe(0);
+  expect(fallbackInner.headTail).toEqual(Buffer.from([0, 0, 0, 0]));
+
+  // 场景 C：真实 MsgPush 升级隧道后，即使另有更新的非 MsgPush 隧道，deliver 仍优先发往真实 MsgPush 隧道。
+  const realPush = frame(Buffer.from([8, 7]), {
+    uin: '10001',
+    key: 2,
+    reserved: Buffer.from([0x08, 0x01, 0x10, 0x02, 0x18, 0x03]),
+    headTail: Buffer.from([0, 0, 0, 0]),
+  });
+  restartTunnel.upstream.write(realPush);
+  expect(await restartTunnel.take(realPush.length)).toEqual(realPush);
+
+  const auxTunnel = await openTunnel();
+  const auxHeartbeat = frame(Buffer.from([8, 8]), {
+    uin: '10001',
+    key: 2,
+    command: 'Heartbeat.Alive',
+  });
+  auxTunnel.upstream.write(auxHeartbeat);
+  expect(await auxTunnel.take(auxHeartbeat.length)).toEqual(auxHeartbeat);
+
+  await expect(
+    proxy.deliver('10001', 'gen-new', 'prefer:real-push', Buffer.from([8, 9])),
+  ).resolves.toEqual({ delivered: true, duplicate: false });
+  const preferredLen = (await restartTunnel.take(4)).readUInt32BE();
+  const preferredRaw = Buffer.alloc(preferredLen);
+  preferredRaw.writeUInt32BE(preferredLen);
+  (await restartTunnel.take(preferredLen - 4)).copy(preferredRaw, 4);
+  const preferredInner = parseServerPlain(
+    parseServerFrame(preferredRaw, Buffer.alloc(16, 2)).plain,
+  );
+  expect(preferredInner.reserved).toEqual(Buffer.from([0x08, 0x01, 0x10, 0x02, 0x18, 0x03]));
+  expect(preferredInner.body).toEqual(Buffer.from([8, 9]));
 });
 
 it('分片、连续帧与前导登录数据保持完整边界', () => {

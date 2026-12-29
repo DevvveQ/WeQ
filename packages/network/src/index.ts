@@ -3,6 +3,18 @@ import { EnvHttpProxyAgent, fetch as proxyFetch } from 'undici';
 import { Readable } from 'node:stream';
 import { FILE_MIRRORS } from './mirrors.mjs';
 
+export {
+  createHttpTransport,
+  HttpTransportError,
+  UndiciHttpTransport,
+  type HttpTransport,
+  type HttpTransportErrorKind,
+  type HttpTransportRequest,
+  type HttpTransportResponse,
+  type HttpTransportTlsOptions,
+  type UndiciHttpTransportOptions,
+} from './http_transport';
+
 export type NetworkFetch = typeof fetch;
 let installed: NetworkFetch | undefined;
 const scoped = new AsyncLocalStorage<NetworkFetch>();

@@ -18,16 +18,19 @@
 .weq-self-online-status > span {
   min-width: 0;
 }
-.weq-contact-self-status-row {
-  display: flex;
-  align-items: flex-start;
-  padding: 0 12px 8px 78px;
+.weq-self-online-status.weq-contact-self-status {
+  flex-shrink: 0;
+  font-size: 12px;
+  line-height: inherit;
 }
-.weq-contact-self-status-row:empty {
-  display: none;
+.weq-self-online-status.weq-contact-self-status:focus-visible {
+  outline-offset: -1px;
 }
-html[data-density='compact'] .weq-contact-self-status-row {
-  padding-left: 60px;
+@media (hover: hover) {
+  .contact-row:not(.active)
+    .weq-self-online-status.weq-contact-self-status:not(.is-readonly):hover {
+    color: var(--weq-fg-primary);
+  }
 }
 .weq-self-online-status:focus-visible {
   outline: 2px solid var(--weq-accent-effective);

@@ -56,7 +56,18 @@ export function registerMediaThumbnailIpc(): void {
         await response.body?.cancel();
         return response.headers.get('X-WeQ-Media-State') === 'deferred' ? 'deferred' : null;
       }
-      return { bytes: await response.arrayBuffer(), type: response.headers.get('Content-Type') };
+      const tier = response.headers.get('X-WeQ-Animated-Tier');
+      const animated =
+        tier === 'direct' || tier === 'transcoded' || tier === 'stream'
+          ? tier
+          : response.headers.get('X-WeQ-Animated') === '1'
+            ? 'direct'
+            : undefined;
+      return {
+        bytes: await response.arrayBuffer(),
+        type: response.headers.get('Content-Type'),
+        ...(animated ? { animated } : {}),
+      };
     } finally {
       active.delete(id);
     }

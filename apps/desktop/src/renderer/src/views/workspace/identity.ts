@@ -432,6 +432,14 @@ export function groupMemberWireToMember(
     memberLevel: m.memberLevel,
     memberFlag: m.memberFlag,
     levelName: levelNameFor(ctx.levelConfigs, m.memberLevel),
+    ...(m.honorIds && m.honorIds.length > 0 ? { honorIds: m.honorIds } : {}),
+    ...(m.globalGroupLevel !== undefined ? { globalGroupLevel: m.globalGroupLevel } : {}),
+    ...(m.globalGroupPoint !== undefined ? { globalGroupPoint: m.globalGroupPoint } : {}),
+    ...(m.specialTitleExpireTime !== undefined
+      ? { specialTitleExpireTime: m.specialTitleExpireTime }
+      : {}),
+    ...(m.autoRemark ? { autoRemark: m.autoRemark } : {}),
+    ...(m.memberRealLevel !== undefined ? { memberRealLevel: m.memberRealLevel } : {}),
   };
 }
 

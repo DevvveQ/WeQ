@@ -198,7 +198,13 @@ export interface LiveReactionUpdate {
 }
 
 export interface LivePushUpdates {
-  joins?: Array<{ groupCode: string; uid: string; at: number; method: 'invite' | 'approve' }>;
+  joins?: Array<{
+    groupCode: string;
+    uid: string;
+    at: number;
+    method: 'invite' | 'approve';
+    operatorUid?: string;
+  }>;
   reads: Array<{ chatType: 1 | 2; uid: string; sequence: string }>;
   groups: Array<{ groupCode: string; directory: boolean }>;
   reactions: LiveReactionUpdate[];
@@ -323,11 +329,18 @@ export function decodeLivePush(body: Uint8Array, selfUid: string, selfUin: strin
           age <= LIVE_WINDOW_MS
         ) {
           updates.joins ??= [];
+          const operatorUid =
+            event.operatorUid &&
+            uidPattern.test(event.operatorUid) &&
+            event.operatorUid !== event.memberUid
+              ? event.operatorUid
+              : undefined;
           updates.joins.push({
             groupCode: code,
             uid: event.memberUid,
             at: event.time,
             method: event.joinType,
+            ...(operatorUid ? { operatorUid } : {}),
           });
         }
         const directory =

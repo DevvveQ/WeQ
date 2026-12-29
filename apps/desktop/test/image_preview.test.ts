@@ -1,7 +1,11 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
 import sharp from 'sharp';
-import { createImagePreviewer, PREVIEW_MAX_SIDE } from '../src/main/image_preview';
+import {
+  createAnimatedImagePreviewer,
+  createImagePreviewer,
+  PREVIEW_MAX_SIDE,
+} from '../src/main/image_preview';
 import { setupImageWorker } from './support/image-worker';
 
 setupImageWorker();
@@ -143,5 +147,51 @@ describe('受限图片预览', () => {
     const [a, b] = await Promise.all([first, second]);
     expect(a).toBeInstanceOf(Buffer);
     expect(b.equals(a)).toBe(true);
+  });
+
+  it('动图转码队列支持并发隔离、在途去重、取消释放与硬像素上限拦截', async () => {
+    const width = 32;
+    const height = 32;
+    const pages = 20;
+    const raw = Buffer.alloc(width * height * pages * 3);
+    for (let frame = 0; frame < pages; frame++) {
+      raw.fill(
+        (frame * 29 + 10) % 255,
+        frame * width * height * 3,
+        (frame + 1) * width * height * 3,
+      );
+    }
+    const gif = await sharp(raw, {
+      raw: { width, height: height * pages, channels: 3, pageHeight: height },
+    })
+      .gif({ delay: Array(pages).fill(40) })
+      .toBuffer();
+
+    const animated = createAnimatedImagePreviewer({
+      maxConcurrent: 1,
+      maxPending: 1,
+      maxFrames: 8,
+      maxSide: 16,
+    });
+    const [first, second] = await Promise.all([
+      animated(async () => gif),
+      animated(async () => gif),
+    ]);
+    expect(first.equals(second)).toBe(true);
+    const meta = await sharp(first).metadata();
+    expect(meta.format).toBe('webp');
+    expect(meta.width).toBe(16);
+    expect(meta.pages).toBeGreaterThan(1);
+    expect(meta.pages).toBeLessThanOrEqual(8);
+
+    // 超过单帧或总像素硬上限时均拒绝转码（libvips 单帧护栏 + 总像素护栏）。
+    const strictFrame = createAnimatedImagePreviewer({ maxPixels: 100, maxFramePixels: 100 });
+    await expect(strictFrame(async () => gif)).rejects.toThrow(/pixel limit/i);
+
+    const strictTotal = createAnimatedImagePreviewer({
+      maxFramePixels: 4096,
+      maxPixels: 32 * 32 * 5,
+    });
+    await expect(strictTotal(async () => gif)).rejects.toThrow('animated pixel limit');
   });
 });

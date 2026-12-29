@@ -77,5 +77,18 @@ export function useBackgroundTasks(enabled: boolean, archive?: TaskArchive) {
     }
   }, [archive, local, scope]);
   const error = host.error ?? (uin && !configId ? config.error : null);
-  return { tasks, scope, query: host, error };
+  const configPending = Boolean(
+    enabled &&
+      uin &&
+      !configId &&
+      !config.error &&
+      (config.isInitialLoading ||
+        config.isFetching ||
+        (config.data === undefined && config.isLoading)),
+  );
+  const hostEnabled = enabled && (!uin || Boolean(configId));
+  const hostPending = Boolean(
+    hostEnabled && (host.isInitialLoading ?? (host.data === undefined && host.isLoading)),
+  );
+  return { tasks, scope, query: host, error, loading: configPending || hostPending };
 }

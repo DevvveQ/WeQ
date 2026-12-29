@@ -57,6 +57,7 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
   },
   trpc: {
     account: {
+      getAccountConfig: { useQuery: () => ({ data: { uin: '10001', configId: 'source' } }) },
       getOnlineStatus: { useQuery: () => ({ data: undefined }) },
       profileExtras: {
         details: { useQuery: state.details },
@@ -272,7 +273,10 @@ describe('名片在线基础资料补全、冷却与强刷', () => {
       host.querySelector('[data-profile-field="qzoneName"]')?.closest('section')?.textContent,
     ).toContain('QQ 账号');
     expect(host.querySelector('[data-profile-field="qzoneDescription"] .is-summary')).toBeNull();
-    await render(false);
+    await render(
+      false,
+      normalizeContactCard({ visible: { qzoneName: false, qzoneDescription: false } }),
+    );
     expect(host.textContent).not.toContain('合成空间');
     await render(
       false,

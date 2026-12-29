@@ -5,9 +5,11 @@ import type { DatabaseSync } from 'node:sqlite';
 import type { SqlRow } from '@weq/native';
 import type { QqDb } from '../qq_db';
 import { databaseRequestSignal, withDatabasePriority } from '../query_schedule';
+import type { StorageOptimizationListener } from '../storage_optimization';
 import { type GroupSenderName, readSenderNames } from './group_sender_history';
 import type { ProfileNameFilter } from './profile_sender_name_periods';
 import { createSenderNameBlockTables, SenderNameBlocks } from './sender_name_blocks';
+import { migrateLegacySenderNameFileToV2 } from './sender_name_v2_migration';
 import { senderNameSource, type SenderNameSourceRow } from './sender_name_source';
 import type { GroupMsg } from './types';
 
@@ -62,6 +64,7 @@ export class GroupSenderPeriodIndex {
   constructor(
     private readonly qq: QqDb,
     private readonly path: string,
+    private readonly onStorageOptimization?: StorageOptimizationListener,
   ) {}
 
   close() {
@@ -93,6 +96,7 @@ export class GroupSenderPeriodIndex {
       this.synchronized.delete(target);
       this.errors.delete(target);
       this.transaction(db, () => {
+        this.blocks!.deleteTarget(target);
         db.prepare('DELETE FROM sender_history_targets WHERE target=?').run(target);
         db.prepare(`INSERT INTO sender_history_targets
           (target,uid,grp,identity,revision,phase,generation,version,updated,accessed)
@@ -212,11 +216,7 @@ export class GroupSenderPeriodIndex {
           const version = sourceVersion(this.qq.dbPath);
           this.transaction(db, () => {
             const keys = ids.map((id) => `${group}:${id}`);
-            const existing = db
-              .prepare(`SELECT DISTINCT target FROM sender_history_observations
-            WHERE message IN (SELECT value FROM json_each(?))`)
-              .all(JSON.stringify(keys));
-            const targets = new Set(existing.map((row) => String(row.target)));
+            const targets = new Set(this.blocks!.targetsForMessages(group, ids));
             for (const row of rows) {
               targets.add(`${row.uid}:`);
               targets.add(`${row.uid}:${group}`);
@@ -410,6 +410,7 @@ export class GroupSenderPeriodIndex {
       .all(keep, MAX_PROFILES - 1);
     for (const row of removed) {
       const target = String(row.target);
+      this.blocks?.deleteTarget(target);
       this.readers.delete(target);
       this.errors.delete(target);
       this.synchronized.delete(target);
@@ -428,7 +429,12 @@ export class GroupSenderPeriodIndex {
       write();
       db.exec('COMMIT');
     } catch (error) {
-      db.exec('ROLLBACK');
+      try {
+        db.exec('ROLLBACK');
+      } catch {
+        /* ignore */
+      }
+      this.blocks?.clearCaches();
       throw error;
     }
   }
@@ -436,14 +442,18 @@ export class GroupSenderPeriodIndex {
   private database() {
     if (this.db) return this.db;
     mkdirSync(dirname(this.path), { recursive: true, mode: 0o700 });
+    migrateLegacySenderNameFileToV2(this.path, this.onStorageOptimization);
     const { DatabaseSync } = createRequire(import.meta.url)(
       'node:sqlite',
     ) as typeof import('node:sqlite');
     const db = new DatabaseSync(this.path);
     try {
       db.exec(`
-        PRAGMA busy_timeout=1000;
+        PRAGMA busy_timeout=5000;
+        PRAGMA auto_vacuum=INCREMENTAL;
         PRAGMA journal_mode=WAL;
+        PRAGMA synchronous=NORMAL;
+        PRAGMA journal_size_limit=4194304;
         PRAGMA foreign_keys=ON;
         CREATE TABLE IF NOT EXISTS sender_history_targets (
           target TEXT PRIMARY KEY, uid TEXT NOT NULL, grp TEXT NOT NULL,
@@ -451,7 +461,10 @@ export class GroupSenderPeriodIndex {
           generation INTEGER NOT NULL, version INTEGER NOT NULL, updated INTEGER NOT NULL, accessed INTEGER NOT NULL
         ) WITHOUT ROWID;
       `);
-      createSenderNameBlockTables(db);
+      createSenderNameBlockTables(db, {
+        dbPath: this.path,
+        onStorageOptimization: this.onStorageOptimization,
+      });
       this.legacy = Boolean(
         db.prepare(`SELECT 1 FROM sqlite_master WHERE name='profile_name_targets'`).get(),
       );

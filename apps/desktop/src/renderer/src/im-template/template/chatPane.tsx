@@ -390,6 +390,7 @@ import { GroupRosterPanel } from '../../components/groupProfile/GroupRosterPanel
 import { EmojiPanel } from './emojiPanel';
 import { ComposerFontPanel } from './composerFontPanel';
 import { useComposerFont } from './composerFontPanel.shared';
+import { useDevelopmentDressTools } from '../../hooks/useDevelopmentDressTools';
 import { useTabActive } from '../../components/RetainedTabs.shared';
 import { loadHiddenMessageIds, saveHiddenMessageIds } from './hiddenMessages';
 import { MessageRow } from './messageRow';
@@ -800,15 +801,17 @@ export type ChatPaneProps = {
     conversation: Extract<Conversation, { type: 'group' }>,
     anchor: HTMLElement,
   ) => void;
-  /** 群幸运词独立窗口；群名后的徽标点击也走这里。 */
+  /** 群幸运字符独立窗口；群名后的徽标点击也走这里。 */
   onOpenGroupLuckyWord?: (
     conversation: Extract<Conversation, { type: 'group' }>,
     initialWordId?: string,
   ) => void;
-  /** 当前私聊对象资料（关系/幸运词顶栏徽标）；群聊、生成会话等忽略。 */
+  /** 当前私聊对象资料（关系/幸运字符顶栏徽标）；群聊、生成会话等忽略。 */
   peerProfile?: Pick<Contact, 'extRelation' | 'extInfo'> | null;
-  /** 私聊幸运词独立窗口；不传时徽标仍显示但不可点击。 */
+  /** 私聊幸运字符独立窗口；不传时徽标仍显示但不可点击。 */
   onOpenFriendLuckyWord?: (conversation: Extract<Conversation, { type: 'direct' }>) => void;
+  /** 私聊顶栏在线状态入口：打开好友在线状态总览。 */
+  onOpenOnlineOverview?: () => void;
   /** 群资料面板「群资料」入口：卡片本体在应用层（components/groupProfile/GroupProfileSurface）。 */
   onOpenGroupInfoDetail?: (
     conversation: Extract<Conversation, { type: 'group' }>,
@@ -1057,6 +1060,7 @@ function ChatPaneContent({
   onOpenGroupLuckyWord,
   peerProfile,
   onOpenFriendLuckyWord,
+  onOpenOnlineOverview,
   onOpenGroupInfoDetail,
   onRenameGroupMember,
   onChangeGroupMemberTitle,
@@ -1311,9 +1315,13 @@ function ChatPaneContent({
   const [conversationActionsVisible, setConversationActionsVisible] = useState(false);
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [fontOpen, setFontOpen] = useState(false);
+  const developmentDressTools = useDevelopmentDressTools();
   const composerFontAvailable = Boolean(
-    conversation?.type === 'group' && composerVisible && !restrictedSource,
+    developmentDressTools && conversation?.type === 'group' && composerVisible && !restrictedSource,
   );
+  useEffect(() => {
+    if (!composerFontAvailable) setFontOpen(false);
+  }, [composerFontAvailable]);
   const composerFont = useComposerFont(composerFontAvailable && tabActive, fontOpen);
   const canInsertCustomEmoji = conversation?.type === 'group' || conversation?.type === 'direct';
   const [composerMenu, setComposerMenu] = useState<{
@@ -1704,8 +1712,9 @@ function ChatPaneContent({
     {
       enabled:
         conversation?.type === 'group' && Boolean(recallBinding) && sendAvailable && tabActive,
-      staleTime: 15_000,
-      refetchInterval: tabActive ? 15_000 : false,
+      staleTime: 5 * 60_000,
+      refetchInterval: false,
+      refetchOnWindowFocus: false,
       retry: false,
     },
   );
@@ -2886,6 +2895,14 @@ function ChatPaneContent({
           !grayTipOf(message) && !isLocalOutgoingMessage(message) && messageHasIntentText(message),
       );
       const skipped = selected.length - targets.length;
+      const formatCounts = (ok: number, fail: number, skip: number) =>
+        [
+          ok > 0 ? `成功 ${ok} 条` : '',
+          fail > 0 ? `失败 ${fail} 条` : '',
+          skip > 0 ? `跳过 ${skip} 条` : '',
+        ]
+          .filter(Boolean)
+          .join('，');
       setIntentBusy(true);
       if (batch)
         progressId = pushToast({
@@ -2893,7 +2910,7 @@ function ChatPaneContent({
           loading: true,
           dismissible: false,
           title: `正在分析消息意图 0/${targets.length}`,
-          detail: `跳过 ${skipped} 条已有结果或不可分析的消息`,
+          ...(skipped > 0 ? { detail: `跳过 ${skipped} 条已有结果或不可分析的消息` } : {}),
         });
       setManualIntentPending({
         scope: `${intentKind}:${intentConv}`,
@@ -2926,7 +2943,7 @@ function ChatPaneContent({
           if (progressId !== undefined)
             useToast.getState().update(progressId, {
               title: `正在分析消息意图 ${succeeded + failed}/${targets.length}`,
-              detail: `成功 ${succeeded} 条，失败 ${failed} 条，跳过 ${skipped} 条`,
+              detail: formatCounts(succeeded, failed, skipped) || undefined,
             });
           setManualIntentPending((current) => {
             if (current?.run !== run) return current;
@@ -2948,10 +2965,9 @@ function ChatPaneContent({
             : succeeded
               ? '意图感知完成'
               : '没有可分析的消息',
-          detail: [
-            `成功 ${succeeded} 条，失败 ${failed} 条，跳过 ${skipped} 条`,
-            ...failureReasons,
-          ].join('\n'),
+          detail: [formatCounts(succeeded, failed, skipped), ...failureReasons]
+            .filter(Boolean)
+            .join('\n'),
         } as const;
         if (progressId !== undefined) useToast.getState().update(progressId, completion);
         else pushToast(completion);
@@ -7801,6 +7817,14 @@ function ChatPaneContent({
   const conversationScope = conversation
     ? JSON.stringify([user.id, conversation.type, conversation.id])
     : '';
+  const predownloadScene =
+    conversation &&
+    !conversation.generated &&
+    (conversation.type === 'group' || conversation.type === 'direct')
+      ? conversation.type === 'group'
+        ? ('group' as const)
+        : ('c2c' as const)
+      : undefined;
   // 隔离时间线子树：开关表情/字体/更多/语音面板或悬浮菜单时不再重建消息行数组与时间线 JSX。
   const chatTimelineElement = useMemo(() => {
     if (!conversation) return null;
@@ -7822,6 +7846,7 @@ function ChatPaneContent({
         keepLatestInView={keepLatestInView}
         loading={Boolean(loading || loadingOlder || loadingNewer)}
         jumpRevision={jumpRequestRevision}
+        predownloadScene={predownloadScene}
         deleted={deletedKeys}
         isHidden={isTimelineMessageHidden}
         unreadBoundary={visibleUnreadBoundaryId}
@@ -8225,6 +8250,7 @@ function ChatPaneContent({
     keepLatestInView,
     loadError,
     loading,
+    predownloadScene,
     loadingNewer,
     loadingOlder,
     marquee.box,
@@ -8980,8 +9006,8 @@ function ChatPaneContent({
               <button
                 type="button"
                 className="direct-lucky-word-badge"
-                title={`幸运词${directLuckyWord.name ? `：${directLuckyWord.name}` : ''}`}
-                aria-label="查看私聊幸运词"
+                title={`幸运字符${directLuckyWord.name ? `：${directLuckyWord.name}` : ''}`}
+                aria-label="查看私聊幸运字符"
                 disabled={!onOpenFriendLuckyWord}
                 onClick={(event) => {
                   event.stopPropagation();
@@ -9008,8 +9034,8 @@ function ChatPaneContent({
               <button
                 type="button"
                 className="lucky-char-badge-button"
-                title={`幸运词：已点亮 ${conversation.group.luckyChar.litCount} 个字符，点击查看`}
-                aria-label="查看群幸运词"
+                title={`幸运字符：已点亮 ${conversation.group.luckyChar.litCount} 个字符，点击查看`}
+                aria-label="查看群幸运字符"
                 onClick={(event) => {
                   event.stopPropagation();
                   onOpenGroupLuckyWord?.(
@@ -9063,6 +9089,8 @@ function ChatPaneContent({
                   ? user.identityValue
                   : undefined
               }
+              sameScreenBadge={Boolean(onOpenOnlineOverview)}
+              onClick={onOpenOnlineOverview}
             />
           ) : null
         }
@@ -9094,7 +9122,9 @@ function ChatPaneContent({
                   : undefined
               }
               showBaseStatus
-              refetchInterval={15_000}
+              refetchInterval={60_000}
+              sameScreenBadge={Boolean(onOpenOnlineOverview)}
+              onClick={onOpenOnlineOverview}
             />
           ) : null
         }
@@ -9436,9 +9466,6 @@ function ChatPaneContent({
                 onOpenGroupEssence
                   ? (anchor) => onOpenGroupEssence(conversation, anchor)
                   : undefined
-              }
-              onOpenLuckyWord={
-                onOpenGroupLuckyWord ? () => onOpenGroupLuckyWord(conversation) : undefined
               }
               onOpenAlbums={onOpenGroupAlbums ? () => onOpenGroupAlbums(conversation) : undefined}
               onOpenFiles={onOpenGroupFiles ? () => onOpenGroupFiles(conversation) : undefined}

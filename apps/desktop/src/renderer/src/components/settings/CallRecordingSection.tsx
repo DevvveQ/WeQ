@@ -9,7 +9,7 @@
  */
 
 import { useContext, type ReactElement } from 'react';
-import { FolderOpen, Info, PhoneCall, Radio, Waypoints } from 'lucide-react';
+import { FolderOpen, Info, PhoneCall, Waypoints } from 'lucide-react';
 import { trpc } from '../../trpc/client';
 import { useTabActive } from '../RetainedTabs.shared';
 import { SegmentedControl } from '../SegmentedControl';
@@ -187,19 +187,18 @@ export function CallUdpTraceSettings(): ReactElement | null {
   const config = settings.data?.callRecording;
 
   return (
-    <Card resetId="call-trace" icon={<Radio size={15} strokeWidth={1.8} />} remoteUnsupported>
-      <Row
-        settingId="call-udp-trace"
-        desc="发起通话时自动开始，把本机收发的全部 UDP 数据报写到录音目录下的 udp 文件夹，格式与 UDP 抓包面板的导出相同（pcapng，Wireshark 可直接打开）。视频通话的文件可能有几个 GB，用完记得清理。"
-        control={
-          <Toggle
-            checked={config?.udpTrace === true}
-            disabled={setSettings.isLoading || !config}
-            onChange={(next) => setSettings.mutate({ udpTrace: next })}
-            label="记录 UDP 流量"
-          />
-        }
-      />
-    </Card>
+    <Row
+      settingId="call-udp-trace"
+      remoteUnsupported
+      desc="发起通话时自动开始，把本机收发的全部 UDP 数据报写到录音目录下的 udp 文件夹，格式与 UDP 抓包面板的导出相同（pcapng，Wireshark 可直接打开）。视频通话的文件可能有几个 GB，用完记得清理。"
+      control={
+        <Toggle
+          checked={config?.udpTrace === true}
+          disabled={setSettings.isLoading || !config}
+          onChange={(next) => setSettings.mutate({ udpTrace: next })}
+          label="记录 UDP 流量"
+        />
+      }
+    />
   );
 }

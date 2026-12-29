@@ -2,7 +2,7 @@
  * 联系人资料的行模型：名片、资料页、名片预览共用同一个行组件。
  *
  * 约定（设计契约 v1）：
- * - label 固定 96px、13px muted；值 13px、左对齐、可换行。
+ * - label 基准 96px（窄屏 84px）、13px muted，按内容自适至安全上限避免 5–9 字标签意外折行；值 13px、左对齐、可换行。
  * - 可选内容为空时整行不渲染（`empty` 可显式覆盖判断）。
  * - 协议字段不进正文，由 `ContactTechnicalDetails` 收进默认折叠的技术详情。
  */
@@ -11,6 +11,7 @@ import { AnimatedDetails } from '../AnimatedDetails';
 import { useId, type ReactNode } from 'react';
 import { CopyButton } from '../CopyButton';
 import { EmptyState } from '../EmptyState';
+import { FieldHintIcon } from '../FieldHintIcon';
 import { ContactFieldHistoryButton } from './ContactFieldHistory';
 import { useContactFieldHistoryAvailable } from './ContactFieldHistory.shared';
 import '../../styles/profile-workspace.css';
@@ -24,6 +25,7 @@ function isBlank(value: ReactNode): boolean {
 
 export function ContactRow({
   label,
+  hint,
   icon,
   value,
   children,
@@ -38,6 +40,8 @@ export function ContactRow({
   historyField,
 }: {
   label: string;
+  /** 字段名旁的轻量问号悬停说明（仅用于易歧义或历史字段）。 */
+  hint?: string | null;
   /** label 前的小图标，与设置页 SectionHeader 的图标语言一致；不是每行都需要。 */
   icon?: ReactNode;
   /** 纯文本值（与 children 二选一）。 */
@@ -101,6 +105,7 @@ export function ContactRow({
           </span>
         ) : null}
         {label}
+        <FieldHintIcon label={label} hint={hint} />
         <ContactFieldHistoryButton label={label} field={historyField} />
       </span>
       <div

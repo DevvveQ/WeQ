@@ -576,6 +576,28 @@ describe('加群方式读回', () => {
     expect(f.s.groupModeration.joinSettings).not.toHaveBeenCalled();
   });
 
+  it('未入群跳过 0x88D_0，服务端返回 72 时安静降级为空结果，其他错误仍抛出', async () => {
+    const f = fixture();
+    f.s.groupInfo.listGroupDirectory.mockResolvedValueOnce([]);
+    await expect(f.caller.groupJoinManagement(group)).resolves.toEqual({
+      option: null,
+      question: null,
+    });
+    expect(f.s.groupModeration.joinValidation).not.toHaveBeenCalled();
+
+    f.s.groupInfo.listGroupDirectory.mockResolvedValue([{ groupCode: '123', role: 'member' }]);
+    f.s.groupModeration.joinValidation.mockRejectedValueOnce(
+      new Error('0x88D_0 群资料读取失败（72）'),
+    );
+    await expect(f.caller.groupJoinManagement(group)).resolves.toEqual({
+      option: null,
+      question: null,
+    });
+
+    f.s.groupModeration.joinValidation.mockRejectedValueOnce(new Error('0x88D_0 回包的群号不一致'));
+    await expect(f.caller.groupJoinManagement(group)).rejects.toThrow('0x88D_0 回包的群号不一致');
+  });
+
   it('管理设置核对正确答案，答案缺失或不一致时保持未确认', async () => {
     const f = fixture();
     const check = { ...group, question: '为什么加入', answer: '合成答案' };

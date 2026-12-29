@@ -18,20 +18,20 @@ describe('识别与转写设置', () => {
     expect(() => validateWeqAppSettings({ ocr: { priority: 'other' } })).toThrow();
   });
 
-  it('旧配置默认关闭，独立持久化且不丢失模型选择', () => {
+  it('旧配置默认开启，独立持久化且不丢失模型选择', () => {
     const f = configFixture({ settings: { voiceTranscribe: { modelId: 'legacy-model' } } });
-    expect(f.open().getSettings().voiceTranscribe.autoTranscribe).toBe(false);
-    f.service.setSettings({ voiceTranscribe: { autoTranscribe: true } });
+    expect(f.open().getSettings().voiceTranscribe.autoTranscribe).toBe(true);
+    f.service.setSettings({ voiceTranscribe: { autoTranscribe: false } });
     f.service.setSettings({ showMessageTime: 'always' });
     expect(f.open().getSettings().voiceTranscribe).toMatchObject({
       modelId: 'legacy-model',
-      autoTranscribe: true,
+      autoTranscribe: false,
       ttsProviders: [],
     });
     f.service.setSettings({ voiceTranscribe: { modelId: '' } });
-    expect(f.open().getSettings().voiceTranscribe.autoTranscribe).toBe(true);
-    f.service.setSettings({ voiceTranscribe: { autoTranscribe: false } });
     expect(f.open().getSettings().voiceTranscribe.autoTranscribe).toBe(false);
+    f.service.setSettings({ voiceTranscribe: { autoTranscribe: true } });
+    expect(f.open().getSettings().voiceTranscribe.autoTranscribe).toBe(true);
   });
 
   it('备份恢复保留开关，兼容旧备份并拒绝非布尔值', () => {

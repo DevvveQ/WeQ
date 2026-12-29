@@ -1634,4 +1634,215 @@ describe('统一当前任务', () => {
     expect(markup).not.toContain('NaN');
     expect(markup).not.toContain('%');
   });
+
+  it('已归档任务不因失败等状态置顶，按时间照常参与排序', () => {
+    const base: LongTaskItem = {
+      id: 'base',
+      name: '合成任务',
+      kind: '合成',
+      status: 'completed',
+      icon: null,
+      detail: null,
+    };
+    const items: LongTaskItem[] = [
+      { ...base, id: 'old-failed', status: 'failed', createdAt: 100, archivedAt: 500 },
+      { ...base, id: 'newest-done', status: 'completed', createdAt: 400, archivedAt: 410 },
+      { ...base, id: 'mid-cancelled', status: 'cancelled', createdAt: 300, archivedAt: 310 },
+      { ...base, id: 'paused-older', status: 'paused', createdAt: 200, archivedAt: 600 },
+      { ...base, id: 'fallback-archived', status: 'completed', createdAt: 0, archivedAt: 350 },
+    ];
+    expect(orderLongTasks(items, { archived: true }).map((item) => item.id)).toEqual([
+      'newest-done',
+      'fallback-archived',
+      'mid-cancelled',
+      'paused-older',
+      'old-failed',
+    ]);
+    expect(orderLongTasks(items).map((item) => item.id)).toEqual([
+      'paused-older',
+      'old-failed',
+      'newest-done',
+      'fallback-archived',
+      'mid-cancelled',
+    ]);
+  });
+
+  it('已归档任务列表跨来源混合时失败任务与已完成任务统一按时间降序排列', () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const binding = {
+      expectedAccountUin: fixture.accountId,
+      expectedAccountConfigId: 'fixture-config',
+    };
+    const exportDone: UiTask = {
+      id: 'exp-new',
+      name: '较新完成导出',
+      kind: 'c2c',
+      format: 'json',
+      status: 'completed',
+      progress: 100,
+      current: 1,
+      total: 1,
+      createdAt: 4_000,
+    };
+    const exportFailed: UiTask = {
+      ...exportDone,
+      id: 'exp-fail-old',
+      name: '较早失败导出',
+      status: 'failed',
+      createdAt: 1_000,
+    };
+    const bgMidFailed: BackgroundTask = {
+      id: 'bg-fail-mid',
+      kind: 'contacts',
+      name: '中间失败后台',
+      scope: { uin: binding.expectedAccountUin, configId: binding.expectedAccountConfigId },
+      status: 'failed',
+      actions: [],
+      startedAt: 3_000,
+      updatedAt: 3_100,
+    };
+    const bgOldDone: BackgroundTask = {
+      ...bgMidFailed,
+      id: 'bg-done-older',
+      name: '较早完成后台',
+      status: 'completed',
+      startedAt: 2_000,
+      updatedAt: 2_100,
+    };
+    fixture.background = [bgOldDone, bgMidFailed];
+    fixture.archive = {
+      'export:exp-new': { result: 'completed::', archivedAt: 4_100 },
+      'export:exp-fail-old': { result: 'failed::', archivedAt: 9_000 },
+      'background:host:bg-fail-mid': { result: 'failed:3100', archivedAt: 3_200 },
+      'background:host:bg-done-older': { result: 'completed:2100', archivedAt: 2_200 },
+    };
+    const host = document.createElement('div');
+    const root = createRoot(host);
+    try {
+      act(() =>
+        root.render(
+          h(CurrentTaskList, {
+            archived: true,
+            cleanupBinding: binding,
+            exports: [exportDone, exportFailed],
+            renderExport: () => null,
+          }),
+        ),
+      );
+      expect(
+        [...host.querySelectorAll('.weq-long-task-name')].map((node) => node.textContent),
+      ).toEqual([
+        '导出聊天记录：较新完成导出',
+        '更新联系人信息：中间失败后台',
+        '更新联系人信息：较早完成后台',
+        '导出聊天记录：较早失败导出',
+      ]);
+    } finally {
+      act(() => root.unmount());
+    }
+  });
+
+  it('不渲染多余的已结束计数底栏；空列表不显示 0 项任务，有工具栏动作时保留简洁标题', () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const host = document.createElement('div');
+    const root = createRoot(host);
+    try {
+      act(() =>
+        root.render(
+          h(CurrentTaskList, {
+            archived: true,
+            exports: [],
+            renderExport: () => null,
+            layout: 'split',
+          }),
+        ),
+      );
+      expect(host.querySelector('.weq-current-tasks-results')).toBeNull();
+      expect(host.querySelector('.weq-current-tasks-head')).toBeNull();
+      expect(host.textContent).not.toContain('0 项任务');
+      expect(host.textContent).not.toContain('项已结束');
+
+      act(() =>
+        root.render(
+          h(CurrentTaskList, {
+            archived: true,
+            exports: [],
+            renderExport: () => null,
+            layout: 'compact',
+            toolbarAction: h('button', { type: 'button' }, '展开'),
+          }),
+        ),
+      );
+      expect(host.querySelector('.weq-current-tasks-head')).not.toBeNull();
+      expect(host.querySelector('.weq-current-tasks-summary > span')?.textContent).toBe(
+        '已归档任务',
+      );
+      expect(host.textContent).not.toContain('0 项任务');
+      expect(host.querySelector('.weq-current-tasks-results')).toBeNull();
+
+      act(() =>
+        root.render(
+          h(CurrentTaskList, {
+            exports: [],
+            renderExport: () => null,
+            layout: 'compact',
+            toolbarAction: h('button', { type: 'button' }, '展开'),
+          }),
+        ),
+      );
+      expect(host.querySelector('.weq-current-tasks-summary > span')?.textContent).toBe(
+        '3 项任务（1 项进行中）',
+      );
+      expect(host.querySelector('.weq-current-tasks-results')).toBeNull();
+      expect(host.textContent).not.toContain('项已结束');
+    } finally {
+      act(() => root.unmount());
+    }
+  });
+
+  it('紧凑菜单加载中保持单槽占位不提前露出部分任务，就绪后一次性提交并通知完成', () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const host = document.createElement('div');
+    const root = createRoot(host);
+    const onLoadingChange = vi.fn();
+    try {
+      act(() =>
+        root.render(
+          h(CurrentTaskList, {
+            exports: [],
+            loadingExports: true,
+            renderExport: () => null,
+            layout: 'compact',
+            toolbarAction: h('button', { type: 'button', 'aria-label': '展开' }),
+            onCompactLoadingChange: onLoadingChange,
+          }),
+        ),
+      );
+      expect(onLoadingChange).toHaveBeenLastCalledWith(true);
+      expect(host.querySelector('.weq-current-tasks.is-loading')).not.toBeNull();
+      expect(host.querySelector('.weq-long-task')).toBeNull();
+      expect(host.querySelector('[aria-label="展开"]')).not.toBeNull();
+
+      act(() =>
+        root.render(
+          h(CurrentTaskList, {
+            exports: [],
+            loadingExports: false,
+            renderExport: () => null,
+            layout: 'compact',
+            toolbarAction: h('button', { type: 'button', 'aria-label': '展开' }),
+            onCompactLoadingChange: onLoadingChange,
+          }),
+        ),
+      );
+      expect(onLoadingChange).toHaveBeenLastCalledWith(false);
+      expect(host.querySelector('.weq-current-tasks.is-loading')).toBeNull();
+      expect(
+        host.querySelector('.weq-current-tasks')?.getAttribute('data-compact-task-count'),
+      ).toBe('3');
+      expect(host.querySelectorAll('.weq-long-task').length).toBe(3);
+    } finally {
+      act(() => root.unmount());
+    }
+  });
 });
