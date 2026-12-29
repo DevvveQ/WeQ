@@ -247,6 +247,7 @@
 }
 
 .weq-os-friend-button {
+  max-width: calc(100% + var(--weq-pill-sm-pad, 2px) + var(--weq-pill-sm-end, 8px));
   padding-block: var(--weq-pill-sm-pad, 2px);
   padding-inline: var(--weq-pill-sm-pad, 2px) var(--weq-pill-sm-end, 8px);
   margin-block: calc(var(--weq-pill-sm-pad, 2px) * -1);

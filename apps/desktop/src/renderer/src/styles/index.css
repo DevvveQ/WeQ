@@ -3017,7 +3017,7 @@ html[data-theme='dark'] .weq-mface-detail-nav {
   }
   /* Path rendered as a button: strip native chrome, add a subtle hover hint. */
   .weq-stats-path-btn {
-    max-width: 100%;
+    max-width: calc(100% + 0.3rem);
     padding: 0.1rem 0.3rem;
     margin-left: -0.3rem;
     background: transparent;

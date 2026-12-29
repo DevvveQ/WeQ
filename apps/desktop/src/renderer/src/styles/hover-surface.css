@@ -14,7 +14,9 @@
  * - 纯文字/线框小图标控件、列表行与弹窗头：严格双轴对称（top = bottom, left = right）；
  *   容器末端有透明图标按钮时，由按钮自身用 --weq-icon-btn-optical-inset 做负外边距光学补偿，不在容器上砍 padding-right。
  * - 嵌入式身份链接 / 行内文字动作：用 padding + 等值负 margin-block / margin-inline-start
- *   做光学补偿，保留静止态基线与左对齐，避免向右越出父容器引起横向溢出。
+ *   做光学补偿，保留静止态基线与左对齐，避免向右越出父容器引起横向溢出；若同时受 `100%`
+ *   宽限约束（含组合类名继承的 `max-width` / `max-inline-size: 100%`），必须用
+ *   `calc(100% + <横向负外边距之和>)` 补足，防止 `border-box` 反噬内容区导致短文案意外截断。
  */
 
 :root,

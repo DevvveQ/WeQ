@@ -168,14 +168,17 @@
 }
 
 .weq-online-status-button {
+  --weq-online-status-pad-x: 6px;
+  --weq-online-status-pad-y: 2px;
   display: inline-flex;
   align-items: center;
   min-inline-size: 0;
-  max-inline-size: 100%;
-  padding: 2px 6px;
-  margin: -2px -6px;
+  max-width: calc(100% + var(--weq-online-status-pad-x) * 2);
+  max-inline-size: calc(100% + var(--weq-online-status-pad-x) * 2);
+  padding: var(--weq-online-status-pad-y) var(--weq-online-status-pad-x);
+  margin: calc(var(--weq-online-status-pad-y) * -1) calc(var(--weq-online-status-pad-x) * -1);
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--weq-radius-pill, 999px);
   background: transparent;
   color: inherit;
   font: inherit;
@@ -194,11 +197,6 @@
 .weq-online-status-button:focus-visible {
   outline: 2px solid var(--weq-accent-effective);
   outline-offset: 2px;
-}
-
-.chat-status-desktop > .weq-online-status-button {
-  min-inline-size: 0;
-  max-inline-size: 100%;
 }
 
 .weq-online-status-same-screen {

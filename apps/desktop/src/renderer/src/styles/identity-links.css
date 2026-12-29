@@ -33,7 +33,7 @@
   justify-content: flex-start;
   gap: 8px;
   min-width: 0;
-  max-width: 100%;
+  max-width: calc(100% + var(--weq-pill-md-pad, 3px));
   padding-block: var(--weq-pill-md-pad, 3px);
   padding-inline: var(--weq-pill-md-pad, 3px) var(--weq-pill-md-end, 10px);
   margin-block: calc(var(--weq-pill-md-pad, 3px) * -1);
@@ -70,6 +70,7 @@
   gap: 6px;
   min-height: 24px;
   width: 100%;
+  max-width: 100%;
   margin: 0;
   line-height: 1.4;
 }
@@ -85,9 +86,11 @@
   padding-left: 34px;
 }
 .weq-qzn-comment-with-avatar > .weq-qzn-identity-link {
+  max-width: calc(100% + 34px + var(--weq-pill-md-pad, 3px));
   margin-left: calc(-34px - var(--weq-pill-md-pad, 3px));
 }
 .weq-qzn-comment-with-avatar > .weq-identity-link {
+  max-width: calc(100% + 34px);
   margin-left: -34px;
 }
 .weq-qzn-related-card .weq-qzn-related-action-line {
@@ -96,7 +99,7 @@
 }
 .weq-qzn .weq-qzn-related-card .weq-qzn-related-action-line > .weq-qzn-identity-link {
   display: inline-flex;
-  max-width: 100%;
+  max-width: calc(100% + var(--weq-pill-md-pad, 3px));
 }
 .group-left-member-identity {
   flex: 1;
@@ -173,7 +176,7 @@
   width: auto;
   height: auto;
   min-height: 36px;
-  max-width: 100%;
+  max-width: calc(100% + var(--weq-pill-lg-end, 10px));
   gap: 8px;
   padding-block: var(--weq-pill-lg-pad, 3px);
   padding-inline: var(--weq-pill-lg-pad, 3px) var(--weq-pill-lg-end, 10px);
