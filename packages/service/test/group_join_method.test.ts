@@ -57,9 +57,10 @@ it('精简备份可单查群通知，临时读取失败不能作为无记录复�
   browseRows.mockRejectedValueOnce(new Error('no such table: group_msg_table'));
   approvedJoin.mockResolvedValueOnce(true);
   await expect(group.joinMethod(member)).resolves.toBe('approve');
+  const other = { ...member, uid: 'u_other' };
   browseRows.mockRejectedValueOnce(busy);
-  await expect(group.joinMethod(member)).rejects.toBe(busy);
+  await expect(group.joinMethod(other)).rejects.toBe(busy);
   approvedJoin.mockRejectedValueOnce(busy);
-  await expect(group.joinMethod(member)).rejects.toBe(busy);
-  await expect(group.joinMethod(member)).resolves.toBeUndefined();
+  await expect(group.joinMethod(other)).rejects.toBe(busy);
+  await expect(group.joinMethod(other)).resolves.toBeUndefined();
 });

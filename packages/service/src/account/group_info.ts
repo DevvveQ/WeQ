@@ -573,7 +573,7 @@ export class GroupInfoService {
     if (
       await this.session.groupNotifies.approvedJoin(member.groupCode, member.uid, member.joinTime)
     ) {
-      this.rememberJoinMethod(groupCode, member.uid, member.joinTime, 'approve');
+      if (!messageError) this.rememberJoinMethod(groupCode, member.uid, member.joinTime, 'approve');
       return 'approve';
     }
     if (messageError) throw messageError;

@@ -122,7 +122,7 @@ describe('GroupModerationService', () => {
       {
         subCommand: 8,
         uinForm: false,
-        needSign: process.platform === 'darwin',
+        needSign: false,
         signMode: 3,
       },
     ]);

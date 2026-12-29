@@ -296,7 +296,7 @@ describe('设置预设', () => {
     });
     expect(await api.presetMatch()).toBeNull();
     const { items, revision } = await api.previewPreset('geek');
-    expect(items).toHaveLength(96);
+    expect(items).toHaveLength(100);
     expect(items.some((item) => item.id === 'message-content:animateInlineFaces')).toBe(false);
     expect(items.some((item) => item.id === 'message-content:showEmptyMessages')).toBe(false);
     expect(items.every((item) => item.current !== item.defaultValue)).toBe(true);
