@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider, focusManager, useQuery } from '@tanst
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { QzoneFriendPermissions } from '../src/renderer/src/components/qq-actions/QzoneFriendPermissions';
 import { useGroupProfile } from '../src/renderer/src/hooks/useGroupProfile';
+import { QQ_AUTO_REFRESH_STALE_MS } from '../src/renderer/src/hooks/useQQAutoRefresh';
 import { TabActivity } from '../src/renderer/src/components/RetainedTabs';
 import { createTemplateDemoData } from './support/templateDemoData';
 
@@ -112,20 +113,28 @@ async function focus() {
     await new Promise((resolve) => setTimeout(resolve, 10));
   });
 }
-it('空间权限名单进入、重新进入与恢复前台自动读取，不显示常驻刷新', async () => {
+it('空间权限名单进入、重新进入与恢复前台自动读取，鲜度窗口内不重复请求且不显示常驻刷新', async () => {
+  let now = Date.now();
+  vi.spyOn(Date, 'now').mockImplementation(() => now);
   const f = await fixture(h(QzoneFriendPermissions));
   expect(rpc.permissions).toHaveBeenCalledTimes(2);
   expect(f.host.textContent).toContain('1 人');
   expect(f.host.querySelector('[aria-label^="刷新"]')).toBeNull();
   await focus();
+  expect(rpc.permissions).toHaveBeenCalledTimes(2);
+  now += QQ_AUTO_REFRESH_STALE_MS + 1;
+  await focus();
   expect(rpc.permissions).toHaveBeenCalledTimes(4);
   await f.render(false);
+  now += QQ_AUTO_REFRESH_STALE_MS + 1;
   await focus();
   expect(rpc.permissions).toHaveBeenCalledTimes(4);
   await f.render(true);
   expect(rpc.permissions).toHaveBeenCalledTimes(6);
 });
-it('群状态恢复前台自动重读，不强制绕过服务端缓存，失活页不发请求', async () => {
+it('群状态恢复前台在鲜度窗口后自动重读，不强制绕过服务端缓存，失活页不发请求', async () => {
+  let now = Date.now();
+  vi.spyOn(Date, 'now').mockImplementation(() => now);
   const original = createTemplateDemoData().conversations.find((row) => row.type === 'group')!;
   const conversation = { ...original, id: '123456' };
   function Reader() {
@@ -136,8 +145,12 @@ it('群状态恢复前台自动重读，不强制绕过服务端缓存，失活�
   expect(rpc.extended).toHaveBeenCalledTimes(1);
   expect(rpc.extended).toHaveBeenLastCalledWith({ ...binding, groupId: 123456, refresh: true });
   await focus();
+  expect(rpc.extended).toHaveBeenCalledTimes(1);
+  now += 5 * 60_000 + 1;
+  await focus();
   expect(rpc.extended).toHaveBeenCalledTimes(2);
   await f.render(false);
+  now += 5 * 60_000 + 1;
   await focus();
   expect(rpc.extended).toHaveBeenCalledTimes(2);
   expect(f.host.textContent).toBe('loading');
